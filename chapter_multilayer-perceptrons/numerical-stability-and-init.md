@@ -3,12 +3,12 @@
 tab.interact_select('mxnet', 'pytorch', 'tensorflow', 'jax')
 ```
 
-# Numerical Stability and Initialization
+# 数值稳定性与初始化（Numerical Stability and Initialization）
 :label:`sec_numerical_stability`
 
-In :numref:`sec_mlp-implementation`, initializing our one-hidden-layer MLP with $\mathcal{N}(0, 0.01^2)$ weights caused a sluggish first epoch, yet the network recovered and reached $87\%$ accuracy. What happens if we stack *ten* hidden layers of width $256$ with that same $\mathcal{N}(0, 0.01^2)$ initialization? Ten epochs later, the loss has not budged from $\log 10 \approx 2.30$ and accuracy sits at $10\%$ random guessing. Conversely, if we initialize the weights with $\mathcal{N}(0, 1)$, activations and gradients come out astronomically large, and a single SGD update throws the weights so far that the next forward pass overflows to `inf` and `NaN`.
+在 :numref:`sec_mlp-implementation` 中，我们把只有一个隐藏层（hidden layer）的多层感知机（multilayer perceptron, MLP）的权重（weight）初始化为 $\mathcal{N}(0, 0.01^2)$，第一轮（epoch）因此十分迟缓，但网络随后恢复，并达到 $87\%$ 的准确率（accuracy）。如果仍用这个 $\mathcal{N}(0, 0.01^2)$ 初始化，把*十*个宽度（width）为 $256$ 的隐藏层叠起来，会发生什么？十轮之后，损失（loss）丝毫没有离开 $\log 10 \approx 2.30$，准确率停在 $10\%$ 的随机猜测。反过来，若把权重初始化为 $\mathcal{N}(0, 1)$，激活（activation）和梯度（gradient）会变得极大，仅仅一次随机梯度下降（stochastic gradient descent, SGD）更新就把权重甩出很远，下一次前向传播（forward pass）便溢出为 `inf` 和 `NaN`。
 
-As we saw in :numref:`sec_backprop`, forward activations and backward gradients pass through a product of $K$ weight and slope matrices across a $K$-layer network. Unless each layer preserves the signal variance, keeping its multiplicative factor near $1$, signals either *vanish* exponentially to zero or *explode* exponentially to infinity. In this section, we quantify per-layer variance propagation, derive *Xavier* and *He* initialization, verify them on a 10-layer MLP on Fashion-MNIST, and prove why initial weights must be *random* to break permutation symmetry among hidden units.
+正如 :numref:`sec_backprop` 所见，在一个 $K$ 层的网络里，前向激活和反向梯度都要穿过 $K$ 个权重矩阵（matrix）与斜率（slope）矩阵的乘积。除非每一层都保持信号（signal）的方差（variance），把乘性因子（multiplicative factor）维持在 $1$ 附近，否则信号要么指数式地*消失*到零，也就是梯度消失（vanishing gradient），要么指数式地*爆炸*到无穷，也就是梯度爆炸（exploding gradient）。本节量化逐层的方差传播，推导 *Xavier* 初始化（Xavier initialization）与 *He* 初始化（He initialization），在 Fashion-MNIST 上的 10 层 MLP 中加以验证，并证明初始权重必须是*随机*的，才能打破隐藏单元（hidden unit）之间的对称性（symmetry）：同一层里的单元本可以相互置换。
 
 ```{.python .input #numerical-stability-and-init-numerical-stability-and-initialization}
 %%tab mxnet
@@ -50,18 +50,18 @@ from d2l import jax as d2l
 ```
 
 
-## Vanishing and Exploding Gradients
+## 梯度消失与梯度爆炸（Vanishing and Exploding Gradients）
 
-### A Product over Layers
+### 层上的乘积（A Product over Layers）
 
-In a $K$-layer MLP with hidden layers $\mathbf{Z}^{(k)} = \mathbf{H}^{(k-1)}\mathbf{W}^{(k)} + \mathbf{b}^{(k)}$ and $\mathbf{H}^{(k)} = \phi(\mathbf{Z}^{(k)})$ of width $h$, the backward recurrence from :numref:`sec_backprop` propagates activation gradients one layer down via
+在宽度为 $h$ 的 $K$ 层 MLP 中，隐藏层写成 $\mathbf{Z}^{(k)} = \mathbf{H}^{(k-1)}\mathbf{W}^{(k)} + \mathbf{b}^{(k)}$ 与 $\mathbf{H}^{(k)} = \phi(\mathbf{Z}^{(k)})$。来自 :numref:`sec_backprop` 的反向传播（backpropagation）递推，把激活梯度向下一层传播：
 
 $$
 \frac{\partial L}{\partial \mathbf{H}^{(k-1)}} = \Bigl(\frac{\partial L}{\partial \mathbf{H}^{(k)}} \odot \phi'\bigl(\mathbf{Z}^{(k)}\bigr)\Bigr)\, \mathbf{W}^{(k)\top}.
 $$
 :eqlabel:`eq_grad-step`
 
-Unrolling :eqref:`eq_grad-step` from the top hidden layer $K - 1$ down to layer $k$ expresses the gradient at layer $k$ as a product of $K - 1 - k$ matrix--slope factors:
+把 :eqref:`eq_grad-step` 从最上面的隐藏层 $K - 1$ 展开到第 $k$ 层，第 $k$ 层的梯度就表示为 $K - 1 - k$ 个矩阵–斜率因子的乘积：
 
 $$
 \begin{aligned}
@@ -73,7 +73,7 @@ $$
 $$
 :eqlabel:`eq_grad-product`
 
-For a single example with upstream gradient row $\mathbf{g}'$ and downstream gradient row $\mathbf{g}$ across a layer of width $h$ whose weights $w_{ij}$ are drawn i.i.d. with mean $0$ and variance $\tau^2$, each coordinate $g_i = \sum_{j=1}^h w_{ij}\,\phi'(z_j)\,g'_j$ has expected square (treating weights, slopes, and upstream gradients as approximately independent at initialization)
+对单个样本，考虑宽度为 $h$ 的一层：上游梯度（upstream gradient）行是 $\mathbf{g}'$，下游梯度（downstream gradient）行是 $\mathbf{g}$，权重 $w_{ij}$ 按独立同分布（independent and identically distributed, i.i.d.）抽取，均值（mean）为 $0$、方差为 $\tau^2$。每个坐标（coordinate）$g_i = \sum_{j=1}^h w_{ij}\,\phi'(z_j)\,g'_j$ 的期望（expectation）平方如下（在初始化时，把权重、斜率与上游梯度近似看成相互独立）：
 
 $$
 \begin{aligned}
@@ -83,13 +83,13 @@ $$
 $$
 :eqlabel:`eq_grad-factor`
 
-Across $t$ layers, the gradient's mean square is multiplied by $\big(h\,\tau^2\,\mathbb{E}[\phi'(z)^2]\big)^t$. For symmetric pre-activations and ReLU, $\phi'(z) \in \{0, 1\}$ is $1$ half the time, so $\mathbb{E}[\phi'(z)^2] = 1/2$ and the per-layer multiplier is $\frac{1}{2}h\tau^2$. At width $h = 256$:
+跨过 $t$ 层，梯度的均方（mean square）被乘以 $\big(h\,\tau^2\,\mathbb{E}[\phi'(z)^2]\big)^t$。对于对称的预激活（pre-activation）与修正线性单元（rectified linear unit, ReLU），$\phi'(z) \in \{0, 1\}$ 有一半时间为 $1$，因此 $\mathbb{E}[\phi'(z)^2] = 1/2$，逐层乘数为 $\frac{1}{2}h\tau^2$。当宽度 $h = 256$ 时：
 
-- With $\tau = 0.01$: the multiplier is $256 \times 10^{-4} / 2 = 0.0128$, which after $9$ hops shrinks the gradient mean square by $0.0128^9 \approx 10^{-17}$ (**vanishing gradients**).
-- With $\tau = 1$: the multiplier is $256 \times 1 / 2 = 128$, which after $9$ hops inflates the gradient mean square by $128^9 \approx 10^{19}$ (**exploding gradients**).
-- With sigmoid activations ($\sigma'(z) \leq 1/4$, so $\mathbb{E}[\sigma'(z)^2] \leq 1/16$): even if $h\tau^2 = 1$, every layer shrinks the gradient mean square by at least a factor of $16$ (:cite:`bengio1994learning`).
+- 取 $\tau = 0.01$：乘数为 $256 \times 10^{-4} / 2 = 0.0128$，经过 $9$ 次层间传递后，梯度均方缩小为原来的 $0.0128^9 \approx 10^{-17}$（**梯度消失**）。
+- 取 $\tau = 1$：乘数为 $256 \times 1 / 2 = 128$，经过 $9$ 次层间传递后，梯度均方放大为原来的 $128^9 \approx 10^{19}$（**梯度爆炸**）。
+- 若用 sigmoid 激活（$\sigma'(z) \leq 1/4$，故 $\mathbb{E}[\sigma'(z)^2] \leq 1/16$）：即便 $h\tau^2 = 1$，每一层也至少把梯度均方缩小 $16$ 倍（:cite:`bengio1994learning`）。
 
-Let us verify these three predictions directly on a 10-layer, width-256 network at initialization using `moments`:
+我们用 `moments`，直接在初始化时的 10 层、宽度为 256 的网络上验证这三个预测：
 
 ```{.python .input #numerical-stability-and-init-vanishing-gradients}
 %%tab mxnet
@@ -174,9 +174,7 @@ sigmoid = (jax.nn.sigmoid,
            lambda Z: jax.nn.sigmoid(Z) * (1 - jax.nn.sigmoid(Z)))
 ```
 
-Let us compare three setups: ReLU with $\tau = 0.01$ (as in
-:numref:`sec_mlp-implementation`), ReLU with $\tau = 1$, and sigmoid with
-$\tau^2 = 1/256$ (so $h\tau^2 = 1$, isolating pure activation attenuation).
+比较三种设置：$\tau = 0.01$ 的 ReLU（如 :numref:`sec_mlp-implementation`）、$\tau = 1$ 的 ReLU，以及 $\tau^2 = 1/256$ 的 sigmoid（于是 $h\tau^2 = 1$，从而单独看激活本身造成的衰减）。
 
 ```{.python .input #numerical-stability-and-init-exploding-gradients}
 runs = {'ReLU, N(0, 0.01²)': moments(*relu, 0.01),
@@ -190,40 +188,40 @@ d2l.plot(list(range(1, 11)), [grads for acts, grads in runs.values()],
 ```
 
 
-On a logarithmic vertical axis, all three curves are straight lines whose slopes match our analytical multiplier :eqref:`eq_grad-factor` ($10^{-17}$, $10^{19}$, and $5 \times 10^{-12}$ at layer 1).
+在对数纵轴上，三条曲线都是直线，其斜率与解析乘数 :eqref:`eq_grad-factor` 一致（在第 1 层分别为 $10^{-17}$、$10^{19}$ 与 $5 \times 10^{-12}$）。
 
-## Parameter Initialization
+## 参数初始化（Parameter Initialization）
 
-### Xavier Initialization
+### Xavier 初始化（Xavier Initialization）
 :label:`subsec_xavier`
 
-How do we choose the initial weight variance $\tau^2$ so that every layer's multiplier equals $1$? Consider a linear layer $o_j = \sum_{i=1}^{n_{\textrm{in}}} x_i w_{ij}$ with $n_{\textrm{in}}$ inputs (the layer's *fan-in*) and $n_{\textrm{out}}$ outputs (its *fan-out*), where weights $w_{ij}$ are i.i.d. with mean $0$ and variance $\tau^2$ and inputs $x_i$ are uncorrelated with mean $0$ and variance $\gamma^2$. In the forward pass, $\mathbb{E}[o_j] = 0$ and
+怎样选取初始权重方差 $\tau^2$，才能使每一层的乘数都等于 $1$？考虑线性层（linear layer）$o_j = \sum_{i=1}^{n_{\textrm{in}}} x_i w_{ij}$，它有 $n_{\textrm{in}}$ 个输入（该层的*扇入*（fan-in））和 $n_{\textrm{out}}$ 个输出（它的*扇出*（fan-out）），权重 $w_{ij}$ 独立同分布，均值为 $0$、方差为 $\tau^2$，输入 $x_i$ 互不相关，均值为 $0$、方差为 $\gamma^2$。在前向传播中，$\mathbb{E}[o_j] = 0$，并且
 
 $$\mathrm{Var}[o_j] = \mathbb{E}[o_j^2] = \sum_{i=1}^{n_{\textrm{in}}} \mathbb{E}[x_i^2]\,\mathbb{E}[w_{ij}^2] = n_{\textrm{in}}\, \tau^2 \gamma^2.$$
 
-Preserving forward variance across the layer requires $n_{\textrm{in}}\tau^2 = 1$. By :eqref:`eq_grad-factor` with unit slope, preserving backward gradient variance requires $n_{\textrm{out}}\tau^2 = 1$. When $n_{\textrm{in}} \neq n_{\textrm{out}}$, *Xavier initialization* (or *Glorot initialization*, :cite:`Glorot.Bengio.2010`) averages the two fan counts:
+要跨过这一层保持前向方差，需要 $n_{\textrm{in}}\tau^2 = 1$。按单位斜率下的 :eqref:`eq_grad-factor`，要保持反向梯度的方差，需要 $n_{\textrm{out}}\tau^2 = 1$。当 $n_{\textrm{in}} \neq n_{\textrm{out}}$ 时，*Xavier 初始化*（又称 *Glorot 初始化*（Glorot initialization），:cite:`Glorot.Bengio.2010`）对两个扇数取平均：
 
 $$\frac{1}{2}(n_{\textrm{in}} + n_{\textrm{out}})\,\tau^2 = 1 \quad \Longleftrightarrow \quad \tau^2 = \frac{2}{n_{\textrm{in}} + n_{\textrm{out}}},$$
 
-drawing weights either from $\mathcal{N}\!\left(0, \frac{2}{n_{\textrm{in}} + n_{\textrm{out}}}\right)$ or from the variance-matched uniform interval $U\!\left(-\sqrt{\frac{6}{n_{\textrm{in}} + n_{\textrm{out}}}},\, \sqrt{\frac{6}{n_{\textrm{in}} + n_{\textrm{out}}}}\right)$. Xavier initialization is the standard choice for linear and zero-centered unit-slope activations such as $\tanh$.
+权重既可以抽自 $\mathcal{N}\!\left(0, \frac{2}{n_{\textrm{in}} + n_{\textrm{out}}}\right)$，也可以抽自方差与之匹配的均匀区间 $U\!\left(-\sqrt{\frac{6}{n_{\textrm{in}} + n_{\textrm{out}}}},\, \sqrt{\frac{6}{n_{\textrm{in}} + n_{\textrm{out}}}}\right)$。Xavier 初始化是线性激活，以及 $\tanh$ 这类零中心、单位斜率激活的标准选择。
 
-### He Initialization
+### He 初始化（He Initialization）
 :label:`subsec_he_init`
 
-For ReLU layers, zeroing out the negative half of a symmetric zero-mean pre-activation $z$ cuts its mean square in half: $\mathbb{E}[\mathrm{ReLU}(z)^2] = \frac{1}{2}\mathbb{E}[z^2]$. Because $\mathbb{E}[o_j^2] = n_{\textrm{in}}\tau^2\,\mathbb{E}[x_i^2]$ holds for zero-mean independent weights even when the inputs $x_i = \mathrm{ReLU}(z_i)$ have positive mean, the activation mean square $v^{(k)} = \mathbb{E}[(h_i^{(k)})^2]$ evolves across a ReLU layer as
+对 ReLU 层而言，把对称、零均值的预激活 $z$ 的负半轴置零，会把它的均方削减一半：$\mathbb{E}[\mathrm{ReLU}(z)^2] = \frac{1}{2}\mathbb{E}[z^2]$。只要权重独立且均值为零，即便输入 $x_i = \mathrm{ReLU}(z_i)$ 的均值为正，$\mathbb{E}[o_j^2] = n_{\textrm{in}}\tau^2\,\mathbb{E}[x_i^2]$ 仍然成立，因此激活均方 $v^{(k)} = \mathbb{E}[(h_i^{(k)})^2]$ 经过一个 ReLU 层时按
 
 $$v^{(k)} = \frac{1}{2}\, n_{\textrm{in}}\, \tau^2\, v^{(k-1)}.$$
 
-Keeping $v^{(k)} = v^{(k-1)}$ constant across depth therefore requires doubling the variance:
+演化。于是，要让 $v^{(k)} = v^{(k-1)}$ 沿深度（depth）保持不变，就必须把方差加倍：
 
 $$\tau^2 = \frac{2}{n_{\textrm{in}}}.$$
 
-This is *He initialization* (or *Kaiming initialization*, :cite:`He.Zhang.Ren.ea.2015`), the default for ReLU networks (note that standard framework layers often default to $1/(3n_{\textrm{in}})$, $1/n_{\textrm{in}}$, or Xavier unless He is requested explicitly).
+这就是 *He 初始化*（又称 *Kaiming 初始化*（Kaiming initialization），:cite:`He.Zhang.Ren.ea.2015`），也是 ReLU 网络的默认选择（请注意，标准框架（framework）的层除非显式要求 He 初始化，否则常常默认取 $1/(3n_{\textrm{in}})$、$1/n_{\textrm{in}}$ 或 Xavier）。
 
-### Activations, Gradients, and Training across Depth
+### 沿深度的激活、梯度与训练（Activations, Gradients, and Training across Depth）
 :label:`subsec_variance_propagation`
 
-Let us first compare $\mathcal{N}(0, 0.01^2)$, Xavier ($\tau^2 = 1/256$), and He ($\tau^2 = 2/256$) across our 10-layer synthetic ReLU probe `moments(*relu, ...)`:
+先在 10 层的合成 ReLU 探针 `moments(*relu, ...)` 上比较 $\mathcal{N}(0, 0.01^2)$、Xavier（$\tau^2 = 1/256$）与 He（$\tau^2 = 2/256$）：
 
 ```{.python .input #numerical-stability-and-init-depth-sweep}
 runs = {'N(0, 0.01²)': moments(*relu, 0.01),
@@ -237,7 +235,7 @@ d2l.plot(list(range(1, 11)), [acts for acts, grads in runs.values()],
          yscale='log', figsize=(4.5, 3))
 ```
 
-Notice how $\mathcal{N}(0, 0.01^2)$ crushes layer-10 activations to $\sim 10^{-19}$ and Xavier halves the activation mean square at every ReLU layer ($\sim 2^{-10} \approx 10^{-3}$ by layer 10), whereas He initialization keeps both activations and gradients near $O(1)$. To see how this variance propagation governs real training, we now define a 10-hidden-layer ReLU classifier `DeepMLP` parameterized by a per-layer standard-deviation rule `std(n_in, n_out)`:
+注意，$\mathcal{N}(0, 0.01^2)$ 把第 10 层的激活压到 $\sim 10^{-19}$，Xavier 在每一个 ReLU 层都把激活均方减半（到第 10 层约为 $\sim 2^{-10} \approx 10^{-3}$），而 He 初始化让激活和梯度都保持在 $O(1)$ 附近。为了看清这种方差传播如何支配真实的训练，现在定义一个有 10 个隐藏层的 ReLU 分类器（classifier）`DeepMLP`，它由逐层的标准差（standard deviation）规则 `std(n_in, n_out)` 来参数化：
 
 ```{.python .input #numerical-stability-and-init-training-a-deep-network-1}
 %%tab mxnet
@@ -308,9 +306,7 @@ class DeepMLP(d2l.Classifier):
         return self.net(X.reshape((X.shape[0], -1)))  # Flatten each image
 ```
 
-All three runs share the exact same architecture and hyperparameters,
-varying only `std(n_in, n_out)`. Let us compare their training curves and
-final validation accuracies.
+三次运行共用完全相同的架构（architecture）和超参数（hyperparameter），只改变 `std(n_in, n_out)`。下面比较它们的训练曲线和最终的验证（validation）准确率。
 
 ```{.python .input #numerical-stability-and-init-training-a-deep-network-2}
 inits = {'N(0, 0.01²)': lambda n_in, n_out: 0.01,
@@ -329,17 +325,17 @@ d2l.plot(list(range(1, 11)), list(losses.values()), 'epoch', 'training loss',
 ```
 
 
-Look at how closely the 10-epoch training curves follow our variance analysis:
+看 10 轮的训练曲线与方差分析吻合得多么紧密：
 
-- Under $\mathcal{N}(0, 0.01^2)$, layer-10 activations ($\sim 10^{-19}$) and layer-1 gradients ($\sim 10^{-17}$) vanish completely, leaving the training loss frozen at $\log 10 \approx 2.30$ and validation accuracy at $10\%$.
-- Under Xavier, losing a factor of $2$ per ReLU layer shrinks signals by $2^{-10} \approx 10^{-3}$, causing a slower first epoch before training recovers to above $80\%$ accuracy.
-- Under He initialization, both activations and gradients stay near order $1$ across all 10 layers and training drops smoothly from the very first epoch.
+- 在 $\mathcal{N}(0, 0.01^2)$ 下，第 10 层的激活（$\sim 10^{-19}$）和第 1 层的梯度（$\sim 10^{-17}$）完全消失，训练损失冻结在 $\log 10 \approx 2.30$，验证准确率停在 $10\%$。
+- 在 Xavier 下，每个 ReLU 层损失一个因子 $2$，信号缩小为 $2^{-10} \approx 10^{-3}$，于是第一轮较慢，随后训练恢复到 $80\%$ 以上的准确率。
+- 在 He 初始化下，全部 10 层的激活和梯度都保持在 $1$ 的量级附近，训练从第一轮起就平滑下降。
 
-Initialization is not the whole answer to depth, though. The variance argument describes the network at step $0$ only: once SGD has moved the weights, nothing keeps the per-layer factor of :eqref:`eq_grad-factor` near $1$. Networks with dozens or hundreds of layers therefore rely on mechanisms that act throughout training. Normalization layers (:numref:`sec_batch_norm`) rescale the activations at every step, residual connections (:numref:`sec_resnet`) give signals and gradients a path around each layer, and gradient clipping (:numref:`sec_rnn`) caps the occasional exploding gradient. A good initialization gets training started. These mechanisms keep the signals scaled afterwards.
+不过，初始化并不是深度问题的全部答案。方差论证只描述第 $0$ 步时的网络：一旦 SGD 移动了权重，就没有任何东西再把 :eqref:`eq_grad-factor` 的逐层因子维持在 $1$ 附近。因此，几十层乃至几百层的网络要依靠在整个训练过程中持续起作用的机制。归一化（normalization）层（:numref:`sec_batch_norm`）在每一步重新缩放激活，残差连接（residual connection）（:numref:`sec_resnet`）为信号和梯度提供绕过每一层的通路，梯度裁剪（gradient clipping）（:numref:`sec_rnn`）则截住偶尔出现的梯度爆炸。好的初始化让训练得以起步。这些机制在此后把信号保持在合适的尺度上。
 
-## Symmetry among Hidden Units
+## 隐藏单元之间的对称性（Symmetry among Hidden Units）
 
-Why must initial weights be *random* rather than setting every entry of $\mathbf{W}^{(1)}$ to the deterministic constant $c = \sqrt{2 / n_{\textrm{in}}}$? Because hidden units within a layer are permutation-symmetric: if all columns of $\mathbf{W}^{(1)}$ start identical (and all rows of $\mathbf{W}^{(2)}$ start identical), then every hidden unit computes the same forward activation, receives the same backward gradient, and takes the same SGD update step forever, collapsing a 256-unit layer into a single effective neuron. Let us verify on a 16-unit layer that constant He-scaled weights give identical gradient columns (`0.00` difference between units), whereas random He-scaled weights give every unit a distinct gradient direction:
+初始权重为什么必须*随机*？为什么不能把 $\mathbf{W}^{(1)}$ 的每个元素都设成确定性（deterministic）常数 $c = \sqrt{2 / n_{\textrm{in}}}$？因为同一层里的隐藏单元是置换对称的：若 $\mathbf{W}^{(1)}$ 的所有列一开始相同（并且 $\mathbf{W}^{(2)}$ 的所有行一开始相同），那么每个隐藏单元都算出相同的前向激活、收到相同的反向梯度，并永远走出相同的 SGD 更新步，于是一个 256 单元的层塌缩成单个有效神经元（neuron）。我们在一个 16 单元的层上验证：按 He 缩放的常数权重给出完全相同的梯度列（单元之间的差异为 `0.00`），而按 He 缩放的随机权重让每个单元得到不同的梯度方向：
 
 ```{.python .input #numerical-stability-and-init-symmetry-among-hidden-units}
 %%tab mxnet
@@ -426,113 +422,64 @@ for name, (W1, W2) in inits.items():
 ```
 
 
-## Summary
+## 小结
 
-Across a $K$-layer MLP of width $h$ and initial weight variance $\tau^2$, each layer multiplies activation and gradient mean squares by roughly $h\tau^2\,\mathbb{E}[\phi'(z)^2]$, causing signals to vanish or explode exponentially with depth unless that factor stays close to $1$. Xavier initialization sets $\tau^2 = 2/(n_{\textrm{in}} + n_{\textrm{out}})$ to balance forward and backward variance in linear and $\tanh$ layers, while He initialization doubles the variance to $\tau^2 = 2/n_{\textrm{in}}$ to offset ReLU zeroing out its negative half-line, allowing deep ReLU stacks to train cleanly from the first epoch. Because hidden units within a layer are permutation-symmetric, weights must also be drawn independently at random rather than set to a constant; otherwise every unit receives identical gradients and updates throughout training. Beyond step $0$, deeper architectures pair variance-preserving initialization with normalization layers and residual connections to keep signals well scaled as weights evolve.
+在宽度为 $h$、初始权重方差为 $\tau^2$ 的 $K$ 层 MLP 中，每一层大约把激活与梯度的均方乘以 $h\tau^2\,\mathbb{E}[\phi'(z)^2]$；除非这个因子保持在接近 $1$，信号就会随深度指数式地消失或爆炸。Xavier 初始化取 $\tau^2 = 2/(n_{\textrm{in}} + n_{\textrm{out}})$，以平衡线性层与 $\tanh$ 层中的前向方差和反向方差；He 初始化把方差加倍为 $\tau^2 = 2/n_{\textrm{in}}$，用来抵消 ReLU 把负半轴置零的效果，使深层的 ReLU 堆叠从第一轮起就能干净地训练。因为同一层内的隐藏单元是置换对称的，权重还必须独立地随机抽取，而不能设成常数；否则每个单元在整个训练中都会收到相同的梯度，并做出相同的更新。在第 $0$ 步之后，更深的架构把保持方差的初始化与归一化层、残差连接搭配起来，以便在权重演化时仍让信号处在良好的尺度上。
 
-## Exercises
+## 练习
 
-1. **Spectral norm bounds.** For a single example, written as a column
-   vector, the step :eqref:`eq_grad-step` multiplies the gradient
-   $\mathbf{g}'$ above layer $k$ by the matrix
-   $\mathbf{M}^{(k)} = \mathbf{W}^{(k)} \operatorname{diag}\bigl(\phi'(\mathbf{z}^{(k)})\bigr)$,
-   where $\operatorname{diag}(\cdot)$ places the entries of a vector on the
-   diagonal of an otherwise zero matrix, so the gradient in
-   :eqref:`eq_grad-product` is a product of $K - 1 - k$ such matrices times
-   the gradient at the top. The spectral norm (the largest singular value)
-   is submultiplicative:
-   $\|\mathbf{A}\mathbf{B}\|_2 \le \|\mathbf{A}\|_2 \|\mathbf{B}\|_2$.
-    1. Prove submultiplicativity from the definition
-       $\|\mathbf{A}\|_2 = \max_{\mathbf{x} \neq 0} \|\mathbf{A}\mathbf{x}\| / \|\mathbf{x}\|$.
-    1. Use it to bound the norm of the gradient in terms of the norms
-       $\|\mathbf{M}^{(k)}\|_2$ of the factors. Which condition on these
-       norms keeps the bound from growing geometrically with depth?
-    1. This bound is only an upper bound. Explain why the condition of the
-       previous part rules out exploding gradients but not vanishing ones,
-       and give two $2 \times 2$ matrices that satisfy the condition with
-       equality but whose product has spectral norm strictly smaller than
-       one.
-1. **Other symmetries.** Permuting the hidden units is not the only change
-   of parameters that leaves the function of an MLP unchanged. Consider a
-   one-hidden-layer MLP in which hidden unit $j$ has incoming weights
-   $\mathbf{w}_j$, bias $b_j$, and outgoing weights $\mathbf{v}_j$.
-    1. Prove that $\textrm{ReLU}(\alpha z) = \alpha\, \textrm{ReLU}(z)$ for
-       $\alpha > 0$. Use this identity to show that replacing
-       $(\mathbf{w}_j, b_j, \mathbf{v}_j)$ by
-       $(\alpha \mathbf{w}_j, \alpha b_j, \mathbf{v}_j / \alpha)$ leaves the
-       function of a ReLU network unchanged.
-    1. Find a transformation of the parameters of a single hidden unit that
-       leaves the function of a $\tanh$ network unchanged.
-    1. Identical hidden units are a fixed point of the permutation, and
-       gradient descent started at that fixed point stays there. Find the
-       parameters of a unit that the transformation of the previous part
-       leaves unchanged. Then show that if all weights and biases of a
-       $\tanh$ network are initialized to zero, gradient descent changes
-       only the output bias, at every step.
+1. **谱范数界。** 对写成列向量（column vector）的单个样本，步骤 :eqref:`eq_grad-step` 把第 $k$ 层之上的梯度 $\mathbf{g}'$ 乘以矩阵 $\mathbf{M}^{(k)} = \mathbf{W}^{(k)} \operatorname{diag}\bigl(\phi'(\mathbf{z}^{(k)})\bigr)$，其中 $\operatorname{diag}(\cdot)$ 把一个向量（vector）的各个分量放到一个其余位置为零的矩阵的对角线上，因此 :eqref:`eq_grad-product` 中的梯度是 $K - 1 - k$ 个这样的矩阵与最上层梯度的乘积。谱范数（spectral norm）（最大奇异值（singular value））具有次乘性（submultiplicative）：
+   $\|\mathbf{A}\mathbf{B}\|_2 \le \|\mathbf{A}\|_2 \|\mathbf{B}\|_2$。
+    1. 由定义 $\|\mathbf{A}\|_2 = \max_{\mathbf{x} \neq 0} \|\mathbf{A}\mathbf{x}\| / \|\mathbf{x}\|$ 证明次乘性。
+    1. 用它把梯度的范数用各因子的范数 $\|\mathbf{M}^{(k)}\|_2$ 来给出上界。对这些范数的什么条件，能使这个界不随深度几何增长？
+    1. 这个界只是上界。解释为什么上一部分的条件排除了梯度爆炸，却没有排除梯度消失，并给出两个 $2 \times 2$ 矩阵，它们使该条件的等号成立，但乘积的谱范数严格小于 1。
+1. **其他对称性。** 置换隐藏单元，并不是使 MLP 所表示的函数保持不变的唯一一种参数改变。考虑一个单隐藏层 MLP，其中隐藏单元 $j$ 的传入权重为 $\mathbf{w}_j$，偏置（bias）为 $b_j$，传出权重为 $\mathbf{v}_j$。
+    1. 证明当 $\alpha > 0$ 时 $\textrm{ReLU}(\alpha z) = \alpha\, \textrm{ReLU}(z)$。利用这一恒等式说明：把 $(\mathbf{w}_j, b_j, \mathbf{v}_j)$ 换成 $(\alpha \mathbf{w}_j, \alpha b_j, \mathbf{v}_j / \alpha)$，ReLU 网络的函数不变。
+    1. 找出单个隐藏单元的一种参数变换，使得 $\tanh$ 网络的函数保持不变。
+    1. 彼此相同的隐藏单元是该置换的不动点（fixed point），从该不动点出发的梯度下降（gradient descent）会留在那里。找出上一小问的变换所不改变的单元参数。然后证明：若一个 $\tanh$ 网络的全部权重和偏置都初始化为零，则梯度下降在每一步只改变输出偏置。
 
-    *Adapted from Simon Prince,
-    [Understanding Deep Learning](https://udlbook.github.io/udlbook/),
-    Problems 3.5, 4.3, and 7.15.*
-1. **Fan-in versus averaged fans.** Following
-   :citet:`He.Zhang.Ren.ea.2015`, consider a linear network with $K$ layers
-   in which layer $k$ maps $n_{k-1}$ inputs to $n_k$ outputs and draws its
-   weights with variance $\tau_k^2$. By the computation of
-   :numref:`subsec_xavier`, layer $k$ multiplies the variance of the forward
-   signal by $n_{k-1}\tau_k^2$ and that of the backward signal by
-   $n_k\tau_k^2$.
-    1. Set $\tau_k^2 = 1/n_{k-1}$ in every layer. Show that the forward
-       variance is preserved and that the backward variance changes by the
-       total factor $n_K / n_0$ at any depth.
-    1. Let the widths alternate as $100, 400, 100, 400, \ldots$, and use
-       Xavier initialization in every layer. Compute the factor by which
-       one $100 \to 400 \to 100$ pair of layers multiplies the forward
-       variance, and the factor after 50 such pairs.
-    1. Which of the two rules keeps both variances within a
-       depth-independent factor of their initial values for every sequence
-       of widths?
+    *改编自 Simon Prince，
+    [Understanding Deep Learning](https://udlbook.github.io/udlbook/)，
+    习题 3.5、4.3 与 7.15。*
+1. **扇入与平均扇数。** 遵循
+   :citet:`He.Zhang.Ren.ea.2015`，考虑一个有 $K$ 层的线性网络，其中第 $k$ 层把 $n_{k-1}$ 个输入映射到 $n_k$ 个输出，并以方差 $\tau_k^2$ 抽取权重。按照
+   :numref:`subsec_xavier` 的计算，第 $k$ 层把前向信号的方差乘以 $n_{k-1}\tau_k^2$，把反向信号的方差乘以
+   $n_k\tau_k^2$。
+    1. 在每一层取 $\tau_k^2 = 1/n_{k-1}$。证明前向方差得以保持，并且在任何深度上，反向方差改变的总因子都是 $n_K / n_0$。
+    1. 设宽度交替为 $100, 400, 100, 400, \ldots$，每一层都用 Xavier 初始化。计算一对 $100 \to 400 \to 100$ 的层把前向方差乘上的因子，以及 50 对这样的层之后的因子。
+    1. 两种规则中，哪一种对每一种宽度序列，都能把两种方差保持在其初始值的、与深度无关的某个因子之内？
 
-1. **Variance under ReLU.** ● The derivation in :numref:`subsec_he_init`
-   tracks the mean square $\mathbb{E}[\textrm{ReLU}(z)^2]$ rather than the variance,
-   because the next layer's pre-activation $o = \sum_i x_i w_i$, with inputs $x_i = \textrm{ReLU}(z_i)$ and
-   independent zero-mean weights has
-   $\textrm{Var}[o] = n_\textrm{in}\tau^2 \mathbb{E}[x_i^2]$ for any mean of
-   $x_i$.
-    1. For $z \sim \mathcal{N}(0, \nu^2)$, compute $\mathbb{E}[\textrm{ReLU}(z)]$ and
-       $\textrm{Var}[\textrm{ReLU}(z)]$, and show that the variance equals
-       $\left(\tfrac{1}{2} - \tfrac{1}{2\pi}\right)\nu^2$ rather than
-       $\tfrac{1}{2}\nu^2$.
-    1. A tempting shortcut substitutes $\textrm{Var}[x_i]$ for $\mathbb{E}[x_i^2]$ in
-       the Xavier computation. Show that this shortcut prescribes
-       $\tau^2 = 2 / \bigl(n_\textrm{in}(1 - 1/\pi)\bigr)$ instead of
-       $2/n_\textrm{in}$. Compute the factor by which each ReLU layer
-       initialized this way actually multiplies the mean square, and the
-       total factor over fifty layers.
-1. [code] **Tanh networks.** ● Repeat the measurement of
-   :numref:`subsec_variance_propagation` with $\tanh$ in place of ReLU, with
-   Xavier initialization and fifty layers. A layer then maps the mean square
-   $m$ of its input to $m' = \mathbb{E}[\tanh(z)^2]$, where $z$ is approximately
-   $\mathcal{N}(0, m)$.
-    1. Use $\tanh(z)^2 \approx z^2 - \tfrac{2}{3}z^4$ for small $z$ to show
-       that $m' \approx m - 2m^2$. Over many layers, does the mean square
-       stay constant, decay geometrically, or decay more slowly? Show that
-       the mean square at layer $k$ is about $1/(2k)$ for large $k$.
-    1. Check the prediction by plotting the measured mean square against
-       the layer on logarithmic axes. What happens to the gradient?
+1. **ReLU 下的方差。** ● :numref:`subsec_he_init` 中的推导追踪的是均方 $\mathbb{E}[\textrm{ReLU}(z)^2]$，而不是方差，因为下一层的预激活 $o = \sum_i x_i w_i$ 在输入为 $x_i = \textrm{ReLU}(z_i)$、权重独立且均值为零时，对 $x_i$ 的任意均值都有
+   $\textrm{Var}[o] = n_\textrm{in}\tau^2 \mathbb{E}[x_i^2]$。
+    1. 对 $z \sim \mathcal{N}(0, \nu^2)$，计算 $\mathbb{E}[\textrm{ReLU}(z)]$ 与
+       $\textrm{Var}[\textrm{ReLU}(z)]$，并证明方差等于
+       $\left(\tfrac{1}{2} - \tfrac{1}{2\pi}\right)\nu^2$，而不是
+       $\tfrac{1}{2}\nu^2$。
+    1. 一条诱人的捷径，是在 Xavier 的计算里用 $\textrm{Var}[x_i]$ 代替 $\mathbb{E}[x_i^2]$。证明这条捷径给出的是
+       $\tau^2 = 2 / \bigl(n_\textrm{in}(1 - 1/\pi)\bigr)$，而不是
+       $2/n_\textrm{in}$。计算按这种方式初始化的每个 ReLU 层实际把均方乘上的因子，以及五十层上的总因子。
+1. [code] **tanh 网络。** ● 用 $\tanh$ 代替 ReLU，重复
+   :numref:`subsec_variance_propagation` 的测量，采用 Xavier 初始化，并取五十层。此时一层把输入的均方
+   $m$ 映射为 $m' = \mathbb{E}[\tanh(z)^2]$，其中 $z$ 近似为
+   $\mathcal{N}(0, m)$。
+    1. 对较小的 $z$ 用 $\tanh(z)^2 \approx z^2 - \tfrac{2}{3}z^4$，证明
+       $m' \approx m - 2m^2$。经过许多层之后，均方是保持不变、按几何速率衰减，还是衰减得更慢？证明当 $k$ 很大时，第 $k$ 层的均方大约是 $1/(2k)$。
+    1. 在对数坐标轴上画出测得的均方对层号的关系，以检验这一预测。梯度会怎样？
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/103)
+[讨论](https://d2l.discourse.group/t/103)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/104)
+[讨论](https://d2l.discourse.group/t/104)
 :end_tab:
 
 :begin_tab:`tensorflow`
-[Discussions](https://d2l.discourse.group/t/235)
+[讨论](https://d2l.discourse.group/t/235)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/17986)
+[讨论](https://d2l.discourse.group/t/17986)
 :end_tab:
 
 <!-- slides -->
@@ -541,18 +488,18 @@ Across a $K$-layer MLP of width $h$ and initial weight variance $\tau^2$, each l
 ::: {.cover}
 [Dive into Deep Learning · §4.4]{.kicker}
 
-Numerical Stability & Variance-Preserving Initialization<br>**vanishing & exploding products · per-layer variance scaling · Xavier & He initialization · symmetry breaking**
+数值稳定性与保方差初始化<br>**消失与爆炸的乘积 · 逐层方差缩放 · Xavier 与 He 初始化 · 破除对称性**
 :::
 :::
 
-::: {.slide title="Why a 10-Layer MLP Fails with N(0, 0.01²) or N(0, 1)"}
-[The Depth Bottleneck]{.kicker}
+::: {.slide title="为何 10 层 MLP 在 N(0, 0.01²) 或 N(0, 1) 下失败"}
+[深度瓶颈]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Too small ($\mathcal{N}(0, 0.01^2)$):** Across $9$ hidden hops of width $h = 256$, gradient mean squares shrink by $10^{-17}$, leaving the loss frozen at $\log 10 \approx 2.30$ ($10\%$ random guessing).
-- **Too large ($\mathcal{N}(0, 1)$):** Across $9$ hops, gradient mean squares explode by $10^{19}$; deeper stacks overflow `float32` past $3.4 \times 10^{38}$ to `inf`/`NaN` on step $1$.
-- **Variance-preservation principle:** Both forward activations and backward gradients must maintain $O(1)$ variance across every layer from step $0$.
+- **过小（$\mathcal{N}(0, 0.01^2)$）：** 在宽度 $h = 256$ 的 $9$ 次隐藏层传递中，梯度均方缩小为原来的 $10^{-17}$，损失冻结在 $\log 10 \approx 2.30$（$10\%$ 的随机猜测）。
+- **过大（$\mathcal{N}(0, 1)$）：** 经过 $9$ 次传递，梯度均方放大为原来的 $10^{19}$；更深的堆叠会在第 $1$ 步让 `float32` 越过 $3.4 \times 10^{38}$，溢出为 `inf`/`NaN`。
+- **保方差原则：** 从第 $0$ 步起，前向激活和反向梯度都必须在每一层保持 $O(1)$ 的方差。
 :::
 
 ::: {.col .fig .big}
@@ -561,15 +508,15 @@ Numerical Stability & Variance-Preserving Initialization<br>**vanishing & explod
 :::
 :::
 
-::: {.slide title="The Backward Gradient Is a Product of Layer Matrices"}
-[Vanishing & Exploding Products]{.kicker}
+::: {.slide title="反向梯度是层矩阵的乘积"}
+[消失与爆炸的乘积]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\frac{\partial L}{\partial \mathbf{H}^{(k-1)}} = \Bigl(\frac{\partial L}{\partial \mathbf{H}^{(k)}} \odot \phi'\bigl(\mathbf{Z}^{(k)}\bigr)\Bigr)\, \mathbf{W}^{(k)\top}$$
 
-- **Matrix product across depth:** Unrolling from layer $K-1$ down to layer $k$ multiplies $t = K - 1 - k$ matrix-slope operators $\odot\,\phi'(\mathbf{Z}^{(l)})\mathbf{W}^{(l)\top}$.
-- **Exponential sensitivity:** Even a $10\%$ per-layer drift compounds across $50$ layers to $0.9^{50} \approx 0.005$ (vanishing) or $1.1^{50} \approx 117$ (exploding).
+- **沿深度的矩阵乘积：** 从第 $K-1$ 层展开到第 $k$ 层，要乘上 $t = K - 1 - k$ 个矩阵–斜率算子 $\odot\,\phi'(\mathbf{Z}^{(l)})\mathbf{W}^{(l)\top}$。
+- **指数式敏感：** 即便每层只有 $10\%$ 的漂移，跨过 $50$ 层也会复合为 $0.9^{50} \approx 0.005$（消失）或 $1.1^{50} \approx 117$（爆炸）。
 :::
 
 ::: {.col .fig}
@@ -578,15 +525,15 @@ $$\frac{\partial L}{\partial \mathbf{H}^{(k-1)}} = \Bigl(\frac{\partial L}{\part
 :::
 :::
 
-::: {.slide title="Per-Layer Gradient Variance Multiplier: hτ²𝔼[φ′(z)²]"}
-[Analytical Variance Scaling]{.kicker}
+::: {.slide title="逐层梯度方差乘数：hτ²𝔼[φ′(z)²]"}
+[解析的方差缩放]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\mathbb{E}[g_i^2] = \underbrace{h\, \tau^2\, \mathbb{E}\bigl[\phi'(z)^2\bigr]}_{\textrm{per-layer multiplier}}\, \mathbb{E}[(g'_j)^2]$$
 
-- **ReLU ($\mathbb{E}[\phi'(z)^2] = 1/2$):** At $h = 256$, $\tau = 0.01$ multiplies variance by $0.0128\times$ per layer ($10^{-17}$ after $9$ hops), while $\tau = 1$ multiplies by $128\times$ ($10^{19}$ after $9$ hops).
-- **Sigmoid ($\mathbb{E}[\sigma'(z)^2] \le 1/16$):** Even with $h\tau^2 = 1$, variance shrinks by at least $16\times$ per layer ($\le 1.5 \times 10^{-11}$ after $9$ hops).
+- **ReLU（$\mathbb{E}[\phi'(z)^2] = 1/2$）：** 当 $h = 256$ 时，$\tau = 0.01$ 每层把方差乘以 $0.0128\times$（$9$ 次传递后为 $10^{-17}$），而 $\tau = 1$ 每层乘以 $128\times$（$9$ 次传递后为 $10^{19}$）。
+- **sigmoid（$\mathbb{E}[\sigma'(z)^2] \le 1/16$）：** 即便 $h\tau^2 = 1$，方差每层至少缩小 $16\times$（$9$ 次传递后 $\le 1.5 \times 10^{-11}$）。
 :::
 
 ::: {.col .fig}
@@ -595,17 +542,17 @@ $$\mathbb{E}[g_i^2] = \underbrace{h\, \tau^2\, \mathbb{E}\bigl[\phi'(z)^2\bigr]}
 :::
 :::
 
-::: {.slide title="Empirical Verification across 10 Layers"}
-[Measuring Vanishing & Exploding Gradients]{.kicker}
+::: {.slide title="跨 10 层的实验核验"}
+[测量梯度消失与梯度爆炸]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Setup:** Activation and gradient mean squares of a 10-layer, width-256 network at initialization, for our three regimes.
-- **Exact exponential lines on a log axis:** Every layer multiplies the mean square by a constant factor, producing straight lines on a semilog plot.
-- **Predicted vs. measured at Layer 1:**
-  - ReLU, $\tau = 0.01$: $\sim 10^{-17}$ (vanished)
-  - ReLU, $\tau = 1$: $\sim 10^{19}$ (exploded)
-  - Sigmoid, $\tau = 1/16$: $\sim 5 \times 10^{-12}$
+- **设置：** 初始化时，一个 10 层、宽度为 256 的网络在三种情形下的激活均方与梯度均方。
+- **对数轴上精确的指数直线：** 每一层都把均方乘以一个常数因子，于是在半对数图上得到直线。
+- **第 1 层的预测与实测：**
+  - ReLU，$\tau = 0.01$：$\sim 10^{-17}$（已消失）
+  - ReLU，$\tau = 1$：$\sim 10^{19}$（已爆炸）
+  - sigmoid，$\tau = 1/16$：$\sim 5 \times 10^{-12}$
 :::
 
 ::: {.col .fig}
@@ -614,13 +561,13 @@ $$\mathbb{E}[g_i^2] = \underbrace{h\, \tau^2\, \mathbb{E}\bigl[\phi'(z)^2\bigr]}
 :::
 :::
 
-::: {.slide title="Why Sigmoid Vanishes Even with Scaled Weights"}
-[Vanishing & Exploding Mechanisms]{.kicker}
+::: {.slide title="为何缩放权重之后 sigmoid 仍然消失"}
+[消失与爆炸的机制]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **The sigmoid catch-22:** Since $\sigma'(z) \le 1/4$, setting $h\tau^2 = 1$ divides gradient variance by $\ge 16$ per layer, and inflating weights ($h\tau^2 \ge 16$) pushes pre-activations $z$ into the saturated tails ($|z| \gg 3$) where $\sigma'(z) \to 0$ even faster.
-- **Exploding gradients ruin step-size conditioning:** When layer-1 gradients are $10^9\times$ larger than layer-10 gradients, no single learning rate $\eta$ can train both layers simultaneously.
+- **sigmoid 的两难：** 由于 $\sigma'(z) \le 1/4$，令 $h\tau^2 = 1$ 会使梯度方差每层除以 $\ge 16$；而加大权重（$h\tau^2 \ge 16$）又把预激活 $z$ 推进饱和的尾部（$|z| \gg 3$），那里 $\sigma'(z) \to 0$ 甚至更快。
+- **梯度爆炸破坏步长的条件：** 当第 1 层的梯度比第 10 层的梯度大 $10^9\times$ 时，没有任何单一学习率（learning rate）$\eta$ 能同时训练这两层。
 :::
 
 ::: {.col .fig .big}
@@ -629,15 +576,15 @@ $$\mathbb{E}[g_i^2] = \underbrace{h\, \tau^2\, \mathbb{E}\bigl[\phi'(z)^2\bigr]}
 :::
 :::
 
-::: {.slide title="Forward & Backward Variance Balance: Xavier Init"}
-[Xavier (Glorot) Initialization]{.kicker}
+::: {.slide title="前向与反向的方差平衡：Xavier 初始化"}
+[Xavier（Glorot）初始化]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\begin{aligned}\mathrm{Var}[o_j] &= \bigl(n_{\textrm{in}}\,\tau^2\bigr)\,\gamma^2, \\ \mathrm{Var}[g_i] &= \bigl(n_{\textrm{out}}\,\tau^2\bigr)\,\mathrm{Var}[g'_j]\end{aligned}$$
 
-- **Dual preservation criteria:** Forward variance preservation requires $n_{\textrm{in}}\tau^2 = 1$; backward gradient preservation requires $n_{\textrm{out}}\tau^2 = 1$.
-- **Xavier compromise (Glorot & Bengio, 2010):** Average the two fan counts $\frac{1}{2}(n_{\textrm{in}} + n_{\textrm{out}})\tau^2 = 1 \implies \tau^2 = \frac{2}{n_{\textrm{in}} + n_{\textrm{out}}}$.
+- **两条保持准则：** 保持前向方差要求 $n_{\textrm{in}}\tau^2 = 1$；保持反向梯度要求 $n_{\textrm{out}}\tau^2 = 1$。
+- **Xavier 的折中（Glorot 与 Bengio，2010）：** 对两个扇数取平均，$\frac{1}{2}(n_{\textrm{in}} + n_{\textrm{out}})\tau^2 = 1 \implies \tau^2 = \frac{2}{n_{\textrm{in}} + n_{\textrm{out}}}$。
 :::
 
 ::: {.col .fig}
@@ -646,15 +593,15 @@ $$\begin{aligned}\mathrm{Var}[o_j] &= \bigl(n_{\textrm{in}}\,\tau^2\bigr)\,\gamm
 :::
 :::
 
-::: {.slide title="He (Kaiming) Initialization for ReLU Networks"}
-[He Initialization]{.kicker}
+::: {.slide title="面向 ReLU 网络的 He（Kaiming）初始化"}
+[He 初始化]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$v^{(k)} = \frac{1}{2}\, n_{\textrm{in}}\, \tau^2\, v^{(k-1)} \quad \Longrightarrow \quad \tau^2 = \frac{2}{n_{\textrm{in}}}$$
 
-- **ReLU halves the second moment:** Zeroing out the negative half of a symmetric zero-mean pre-activation $z$ gives $\mathbb{E}[\mathrm{ReLU}(z)^2] = \frac{1}{2}\mathbb{E}[z^2]$.
-- **He / Kaiming rule (He et al., 2015):** Double the weight variance to $\tau^2 = 2 / n_{\textrm{in}}$ so $\frac{1}{2}n_{\textrm{in}}\tau^2 = 1$ holds across arbitrarily deep ReLU stacks.
+- **ReLU 把二阶矩（second moment）减半：** 把对称、零均值的预激活 $z$ 的负半轴置零，得到 $\mathbb{E}[\mathrm{ReLU}(z)^2] = \frac{1}{2}\mathbb{E}[z^2]$。
+- **He / Kaiming 规则（He 等人，2015）：** 把权重方差加倍为 $\tau^2 = 2 / n_{\textrm{in}}$，使得 $\frac{1}{2}n_{\textrm{in}}\tau^2 = 1$ 在任意深度的 ReLU 堆叠上都成立。
 :::
 
 ::: {.col .fig}
@@ -663,15 +610,15 @@ $$v^{(k)} = \frac{1}{2}\, n_{\textrm{in}}\, \tau^2\, v^{(k-1)} \quad \Longrighta
 :::
 :::
 
-::: {.slide title="Measured Activation Variance Across 10 ReLU Layers"}
-[Xavier vs. He in Depth]{.kicker}
+::: {.slide title="10 个 ReLU 层上测得的激活方差"}
+[深度上的 Xavier 与 He]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Setup:** 10 ReLU layers of width $h = 256$ under three initializations; Xavier and He differ by a factor of 2 per layer.
-- **$\mathcal{N}(0, 0.01^2)$:** Collapses to $\sim 10^{-19}$ by layer 10.
-- **Xavier ($\tau^2 = 1/h$):** Loses a factor of $1/2$ at every ReLU layer, decaying by $2^{-10} \approx 10^{-3}$ across 10 layers.
-- **He ($\tau^2 = 2/h$):** Holds both activation mean squares and backward gradient mean squares near $1$, within a factor of about $2$, across all 10 layers.
+- **设置：** 宽度 $h = 256$ 的 10 个 ReLU 层，三种初始化；Xavier 与 He 每层相差一个因子 2。
+- **$\mathcal{N}(0, 0.01^2)$：** 到第 10 层塌缩到 $\sim 10^{-19}$。
+- **Xavier（$\tau^2 = 1/h$）：** 每个 ReLU 层损失因子 $1/2$，10 层上衰减 $2^{-10} \approx 10^{-3}$。
+- **He（$\tau^2 = 2/h$）：** 在全部 10 层上，激活均方和反向梯度均方都保持在 $1$ 附近，大约在因子 $2$ 之内。
 :::
 
 ::: {.col .fig}
@@ -680,23 +627,23 @@ $$v^{(k)} = \frac{1}{2}\, n_{\textrm{in}}\, \tau^2\, v^{(k-1)} \quad \Longrighta
 :::
 :::
 
-::: {.slide title="Building a 10-Layer Parameterized DeepMLP"}
-[Deep Network Construction]{.kicker}
+::: {.slide title="构造参数化的 10 层 DeepMLP"}
+[深层网络的构造]{.kicker}
 
-To test how initial weight scale determines trainability, `DeepMLP(std, lr, depth=10, width=256)` stacks $10$ hidden ReLU layers ($784 \to 256 \times 10 \to 10$) and initializes each layer's weights with standard deviation `std(n_in, n_out)`:
+为检验初始权重的尺度如何决定可训练性，`DeepMLP(std, lr, depth=10, width=256)` 堆叠 $10$ 个隐藏 ReLU 层（$784 \to 256 \times 10 \to 10$），并用标准差 `std(n_in, n_out)` 初始化每一层的权重：
 
 @-numerical-stability-and-init-training-a-deep-network-1
 :::
 
-::: {.slide title="Training a 10-Layer MLP on Fashion-MNIST"}
-[Impact on Real Training]{.kicker}
+::: {.slide title="在 Fashion-MNIST 上训练 10 层 MLP"}
+[对真实训练的影响]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Setup:** A 10-hidden-layer ReLU `DeepMLP` ($784 \to 256 \times 10 \to 10$), 10 epochs on Fashion-MNIST at $\eta = 0.05$.
-- **$\mathcal{N}(0, 0.01^2)$:** Completely untrainable—loss stays flat at $\log 10 \approx 2.30$ ($10\%$ accuracy).
-- **Xavier:** Starts slowly on epoch 1 (due to the $2^{-10}$ signal attenuation) before recovering to above $80\%$ accuracy.
-- **He initialization:** Drops the training loss steeply from epoch 1 and reaches $85$–$87\%$ validation accuracy cleanly.
+- **设置：** 一个有 10 个隐藏层的 ReLU `DeepMLP`（$784 \to 256 \times 10 \to 10$），在 Fashion-MNIST 上以 $\eta = 0.05$ 训练 10 轮。
+- **$\mathcal{N}(0, 0.01^2)$：** 完全无法训练——损失平停在 $\log 10 \approx 2.30$（准确率 $10\%$）。
+- **Xavier：** 第 1 轮起步很慢（因为信号衰减了 $2^{-10}$），随后恢复到 $80\%$ 以上的准确率。
+- **He 初始化：** 从第 1 轮起训练损失就陡峭下降，并干净地达到 $85$–$87\%$ 的验证准确率。
 :::
 
 ::: {.col .fig}
@@ -705,69 +652,69 @@ To test how initial weight scale determines trainability, `DeepMLP(std, lr, dept
 :::
 :::
 
-::: {.slide title="Beware: Framework Default Initializers Are Rarely He" only="pytorch"}
-[Framework Defaults Pitfall]{.kicker}
+::: {.slide title="注意：框架的默认初始化很少是 He" only="pytorch"}
+[框架默认值的陷阱]{.kicker}
 
-Standard framework linear layers do *not* default to He initialization—leaving defaults untouched in a deep plain ReLU stack causes progressive signal decay:
+标准框架的线性层*并不*默认使用 He 初始化——在很深的普通 ReLU 堆叠里若原样保留默认值，信号会逐步衰减：
 
-| Framework Layer | Built-In Default Distribution | Weight Variance $\tau^2$ | ReLU Multiplier $\frac{1}{2}h\tau^2$ ($h = 256$) |
+| 框架层 | 内置默认分布 | 权重方差 $\tau^2$ | ReLU 乘数 $\frac{1}{2}h\tau^2$（$h = 256$） |
 |:--|:--|--:|--:|
-| **PyTorch** `nn.Linear` | $U(-1/\sqrt{n_{\textrm{in}}}, 1/\sqrt{n_{\textrm{in}}})$ | $\frac{1}{3 n_{\textrm{in}}}$ | $\frac{1}{6} \approx 0.167$ per layer |
-| **Explicit He Normal** | $\mathcal{N}(0, 2/n_{\textrm{in}})$ | $\frac{2}{n_{\textrm{in}}}$ | **$1.000$ per layer** |
+| **PyTorch** `nn.Linear` | $U(-1/\sqrt{n_{\textrm{in}}}, 1/\sqrt{n_{\textrm{in}}})$ | $\frac{1}{3 n_{\textrm{in}}}$ | $\frac{1}{6} \approx 0.167$（每层） |
+| **显式 He 正态** | $\mathcal{N}(0, 2/n_{\textrm{in}})$ | $\frac{2}{n_{\textrm{in}}}$ | **$1.000$（每层）** |
 :::
 
-::: {.slide title="Beware: Framework Default Initializers Are Rarely He" only="tensorflow"}
-[Framework Defaults Pitfall]{.kicker}
+::: {.slide title="注意：框架的默认初始化很少是 He" only="tensorflow"}
+[框架默认值的陷阱]{.kicker}
 
-Standard framework linear layers do *not* default to He initialization—leaving defaults untouched in a deep plain ReLU stack causes progressive signal decay:
+标准框架的线性层*并不*默认使用 He 初始化——在很深的普通 ReLU 堆叠里若原样保留默认值，信号会逐步衰减：
 
-| Framework Layer | Built-In Default Distribution | Weight Variance $\tau^2$ | ReLU Multiplier $\frac{1}{2}h\tau^2$ ($h = 256$) |
+| 框架层 | 内置默认分布 | 权重方差 $\tau^2$ | ReLU 乘数 $\frac{1}{2}h\tau^2$（$h = 256$） |
 |:--|:--|--:|--:|
-| **TensorFlow** `Dense` | Glorot uniform ($n_{\textrm{in}} = n_{\textrm{out}} = h$) | $\frac{1}{n_{\textrm{in}}}$ | $\frac{1}{2} = 0.500$ per layer |
-| **Explicit He Normal** | $\mathcal{N}(0, 2/n_{\textrm{in}})$ | $\frac{2}{n_{\textrm{in}}}$ | **$1.000$ per layer** |
+| **TensorFlow** `Dense` | Glorot 均匀（$n_{\textrm{in}} = n_{\textrm{out}} = h$） | $\frac{1}{n_{\textrm{in}}}$ | $\frac{1}{2} = 0.500$（每层） |
+| **显式 He 正态** | $\mathcal{N}(0, 2/n_{\textrm{in}})$ | $\frac{2}{n_{\textrm{in}}}$ | **$1.000$（每层）** |
 :::
 
-::: {.slide title="Beware: Framework Default Initializers Are Rarely He" only="jax"}
-[Framework Defaults Pitfall]{.kicker}
+::: {.slide title="注意：框架的默认初始化很少是 He" only="jax"}
+[框架默认值的陷阱]{.kicker}
 
-Standard framework linear layers do *not* default to He initialization—leaving defaults untouched in a deep plain ReLU stack causes progressive signal decay:
+标准框架的线性层*并不*默认使用 He 初始化——在很深的普通 ReLU 堆叠里若原样保留默认值，信号会逐步衰减：
 
-| Framework Layer | Built-In Default Distribution | Weight Variance $\tau^2$ | ReLU Multiplier $\frac{1}{2}h\tau^2$ ($h = 256$) |
+| 框架层 | 内置默认分布 | 权重方差 $\tau^2$ | ReLU 乘数 $\frac{1}{2}h\tau^2$（$h = 256$） |
 |:--|:--|--:|--:|
-| **JAX / Flax** `nnx.Linear` | LeCun normal $\mathcal{N}(0, 1/n_{\textrm{in}})$ | $\frac{1}{n_{\textrm{in}}}$ | $\frac{1}{2} = 0.500$ per layer |
-| **Explicit He Normal** | $\mathcal{N}(0, 2/n_{\textrm{in}})$ | $\frac{2}{n_{\textrm{in}}}$ | **$1.000$ per layer** |
+| **JAX / Flax** `nnx.Linear` | LeCun 正态 $\mathcal{N}(0, 1/n_{\textrm{in}})$ | $\frac{1}{n_{\textrm{in}}}$ | $\frac{1}{2} = 0.500$（每层） |
+| **显式 He 正态** | $\mathcal{N}(0, 2/n_{\textrm{in}})$ | $\frac{2}{n_{\textrm{in}}}$ | **$1.000$（每层）** |
 :::
 
-::: {.slide title="Beware: Framework Default Initializers Are Rarely He" only="mxnet"}
-[Framework Defaults Pitfall]{.kicker}
+::: {.slide title="注意：框架的默认初始化很少是 He" only="mxnet"}
+[框架默认值的陷阱]{.kicker}
 
-Standard framework linear layers do *not* default to He initialization—leaving defaults untouched in a deep plain ReLU stack causes progressive signal decay:
+标准框架的线性层*并不*默认使用 He 初始化——在很深的普通 ReLU 堆叠里若原样保留默认值，信号会逐步衰减：
 
-| Framework Layer | Built-In Default Distribution | Weight Variance $\tau^2$ | ReLU Multiplier $\frac{1}{2}h\tau^2$ ($h = 256$) |
+| 框架层 | 内置默认分布 | 权重方差 $\tau^2$ | ReLU 乘数 $\frac{1}{2}h\tau^2$（$h = 256$） |
 |:--|:--|--:|--:|
-| **MXNet** `nn.Dense` | Uniform $U(-0.07, 0.07)$ | $\frac{0.07^2}{3} \approx 0.00163$ | $\approx 0.209$ per layer |
-| **Explicit He Normal** | $\mathcal{N}(0, 2/n_{\textrm{in}})$ | $\frac{2}{n_{\textrm{in}}}$ | **$1.000$ per layer** |
+| **MXNet** `nn.Dense` | 均匀 $U(-0.07, 0.07)$ | $\frac{0.07^2}{3} \approx 0.00163$ | $\approx 0.209$（每层） |
+| **显式 He 正态** | $\mathcal{N}(0, 2/n_{\textrm{in}})$ | $\frac{2}{n_{\textrm{in}}}$ | **$1.000$（每层）** |
 :::
 
-::: {.slide title="Symmetry Breaking: Why Weights Cannot Be Constant"}
-[Permutation Symmetry]{.kicker}
+::: {.slide title="破除对称性：权重为什么不能是常数"}
+[置换对称性]{.kicker}
 
-Why not initialize every entry of $\mathbf{W}^{(1)}$ deterministically to the constant $c = \sqrt{2/n_{\textrm{in}}}$, which has the exact He mean square $c^2 = 2/n_{\textrm{in}}$?
+为什么不把 $\mathbf{W}^{(1)}$ 的每个元素确定性地初始化为常数 $c = \sqrt{2/n_{\textrm{in}}}$？它的均方恰好是 He 所要求的 $c^2 = 2/n_{\textrm{in}}$。
 
 @!numerical-stability-and-init-symmetry-among-hidden-units
 
-- **Permutation invariance:** An MLP's output is unchanged if we permute the columns of $\mathbf{W}^{(1)}$ and the corresponding rows of $\mathbf{W}^{(2)}$.
-- **Deterministic fixed point of SGD:** If all columns of $\mathbf{W}^{(1)}$ start identical ($c$) and all rows of $\mathbf{W}^{(2)}$ start identical ($c_{\textrm{out}}$), every hidden unit receives the same gradient (`0.00` difference above) and remains identical forever, reducing width $h$ to $1$ effective unit.
+- **置换不变性（permutation invariance）：** 若置换 $\mathbf{W}^{(1)}$ 的列以及 $\mathbf{W}^{(2)}$ 中对应的行，MLP 的输出不变。
+- **SGD 的确定性不动点：** 若 $\mathbf{W}^{(1)}$ 的所有列一开始相同（$c$），并且 $\mathbf{W}^{(2)}$ 的所有行一开始相同（$c_{\textrm{out}}$），则每个隐藏单元收到相同的梯度（上面的差异为 `0.00`），并永远保持相同，于是宽度 $h$ 变成 $1$ 个有效单元。
 :::
 
-::: {.slide title="What Initialization Alone Cannot Fix During Training"}
-[Limits of Initialization]{.kicker}
+::: {.slide title="仅靠初始化在训练中无法修好的事情"}
+[初始化的限度]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Post-step-1 correlation drift:** $\mathrm{Var}[o_j] = n_{\textrm{in}}\tau^2\gamma^2$ assumes independent weights and inputs at step $0$; once SGD updates $\mathbf{W}^{(k)}$, layer gains can drift away from $1$.
-- **ReLU rescaling symmetry:** Because $\mathrm{ReLU}(\alpha z) = \alpha\,\mathrm{ReLU}(z)$ for $\alpha > 0$, multiplying incoming weights by $\alpha$ and outgoing weights by $1/\alpha$ preserves the function while distorting gradient norms.
-- **Deep architectural stabilizers ($K \ge 50$):** Combine He/Xavier init with **BatchNorm / LayerNorm** and **residual skip connections**.
+- **第 1 步之后的相关漂移：** $\mathrm{Var}[o_j] = n_{\textrm{in}}\tau^2\gamma^2$ 假定第 $0$ 步的权重与输入相互独立；一旦 SGD 更新了 $\mathbf{W}^{(k)}$，层的增益（gain）就可能漂离 $1$。
+- **ReLU 的重缩放对称性：** 因为当 $\alpha > 0$ 时 $\mathrm{ReLU}(\alpha z) = \alpha\,\mathrm{ReLU}(z)$，把传入权重乘以 $\alpha$、传出权重乘以 $1/\alpha$ 会保持函数不变，同时扭曲梯度范数。
+- **深层架构的稳定手段（$K \ge 50$）：** 把 He/Xavier 初始化与 **批量归一化（batch normalization, BatchNorm）/ 层归一化（layer normalization, LayerNorm）** 以及**残差跳跃连接**结合起来。
 :::
 
 ::: {.col .fig .big}
@@ -776,34 +723,33 @@ Why not initialize every entry of $\mathbf{W}^{(1)}$ deterministically to the co
 :::
 :::
 
-::: {.slide title="Concept Check: Initialization Scales & Symmetry"}
-[Check]{.kicker}
+::: {.slide title="概念检查：初始化尺度与对称性"}
+[检查]{.kicker}
 
-Test your understanding of variance propagation and symmetry breaking:
+检验你对方差传播和破除对称性的理解：
 
-1. **He scale calculation:** For the first layer of our Fashion-MNIST ReLU MLP ($n_{\textrm{in}} = 784 \to n_{\textrm{out}} = 256$), what weight standard deviation $\tau$ do Xavier and He prescribe?
-2. **Leaky ReLU initialization:** Suppose a hidden layer uses Leaky ReLU $\phi(z) = \max(z, \alpha z)$ with $\alpha = 0.1$. For symmetric zero-mean $z$, what is $\mathbb{E}[\phi'(z)^2]$, and what weight variance $\tau^2$ preserves the mean square?
-3. **Bias symmetry breaking:** If all weights start at zero ($\mathbf{W}^{(1)} = \mathbf{0}, \mathbf{W}^{(2)} = \mathbf{0}$), does initializing $\mathbf{b}^{(1)}$ to distinct random numbers break hidden-unit symmetry on step 1?
+1. **He 尺度的计算：** 对我们这个 Fashion-MNIST ReLU MLP 的第一层（$n_{\textrm{in}} = 784 \to n_{\textrm{out}} = 256$），Xavier 和 He 分别规定的权重标准差 $\tau$ 是多少？
+2. **带泄漏 ReLU 的初始化：** 设某一隐藏层使用带泄漏的 ReLU（Leaky ReLU）$\phi(z) = \max(z, \alpha z)$，其中 $\alpha = 0.1$。对对称、零均值的 $z$，$\mathbb{E}[\phi'(z)^2]$ 是多少？什么样的权重方差 $\tau^2$ 能保持均方？
+3. **用偏置破除对称性：** 若全部权重从零开始（$\mathbf{W}^{(1)} = \mathbf{0}, \mathbf{W}^{(2)} = \mathbf{0}$），把 $\mathbf{b}^{(1)}$ 初始化为彼此不同的随机数，能否在第 1 步打破隐藏单元的对称性？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. **First-layer $\tau$:** Xavier gives $\tau = \sqrt{2/(784 + 256)} = \sqrt{2/1040} \approx 0.0439$; He gives $\tau = \sqrt{2/784} = 1/19.8 \approx 0.0505$ ($5\times$ larger than $0.01$).
-2. **Leaky ReLU:** $\phi'(z)^2 = 1$ for $z > 0$ (prob $1/2$) and $\alpha^2$ for $z < 0$ (prob $1/2$), so $\mathbb{E}[\phi'(z)^2] = \frac{1 + \alpha^2}{2}$ and $\tau^2 = \frac{2}{(1 + \alpha^2)n_{\textrm{in}}}$.
-3. **Zero weights:** If $\mathbf{W}^{(2)} = \mathbf{0}$, then $\partial L / \partial \mathbf{H} = (\partial L / \partial \mathbf{O})\mathbf{W}^{(2)\top} = \mathbf{0}$, so $\partial L / \partial \mathbf{W}^{(1)} = \mathbf{0}$ for *all* hidden units on step 1 regardless of $\mathbf{b}^{(1)}$. Random weights are essential.
+1. **第一层的 $\tau$：** Xavier 给出 $\tau = \sqrt{2/(784 + 256)} = \sqrt{2/1040} \approx 0.0439$；He 给出 $\tau = \sqrt{2/784} = 1/19.8 \approx 0.0505$（比 $0.01$ 大 $5\times$）。
+2. **带泄漏的 ReLU：** $z > 0$ 时 $\phi'(z)^2 = 1$（概率 $1/2$），$z < 0$ 时为 $\alpha^2$（概率 $1/2$），因此 $\mathbb{E}[\phi'(z)^2] = \frac{1 + \alpha^2}{2}$，并且 $\tau^2 = \frac{2}{(1 + \alpha^2)n_{\textrm{in}}}$。
+3. **零权重：** 若 $\mathbf{W}^{(2)} = \mathbf{0}$，则 $\partial L / \partial \mathbf{H} = (\partial L / \partial \mathbf{O})\mathbf{W}^{(2)\top} = \mathbf{0}$，因此无论 $\mathbf{b}^{(1)}$ 取何值，第 1 步上*所有*隐藏单元都有 $\partial L / \partial \mathbf{W}^{(1)} = \mathbf{0}$。随机权重必不可少。
 :::
 :::
 
-::: {.slide title="Summary: Numerical Stability and Initialization"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：数值稳定性与初始化"}
+[要点]{.kicker}
 
-| Initialization / Regime | Weight Variance $\tau^2$ | Per-Layer Multiplier ($\text{ReLU}$) | 10-Layer Signal Scaling | Deep Learning Role & Behavior |
+| 初始化 / 情形 | 权重方差 $\tau^2$ | 逐层乘数（$\text{ReLU}$） | 10 层信号缩放 | 深度学习中的角色与行为 |
 |:--|:--|--:|--:|:--|
-| **Small Fixed $\mathcal{N}(0, 0.01^2)$** | $10^{-4}$ | $\frac{1}{2}h(10^{-4}) = 0.0128$ | $\sim 10^{-17}$ (vanishes) | Freezes early layers; 10-layer MLP stays stuck at $\log 10$ |
-| **Large Fixed $\mathcal{N}(0, 1)$** | $1$ | $\frac{1}{2}h(1) = 128$ | $\sim 10^{19}$ (explodes) | Overflows `float32` to `inf`/`NaN` or destabilizes SGD |
-| **Sigmoid ($\sigma(z)$)** | $1/n_{\textrm{in}}$ | $\mathbb{E}[\sigma'(z)^2] \le 1/16$ | $\le 16^{-9} \approx 10^{-11}$ | Slope $\le 1/4$ plus tail saturation causes vanishing gradients |
-| **Xavier / Glorot** | $\frac{2}{n_{\textrm{in}} + n_{\textrm{out}}}$ | $\frac{1}{2}$ (on ReLU); $1$ (on $\tanh$) | $2^{-10} \approx 10^{-3}$ (on ReLU) | Standard for linear, $\tanh$, and attention projection layers |
-| **He / Kaiming** | $\frac{2}{n_{\textrm{in}}}$ | $\frac{1}{2}n_{\textrm{in}}\bigl(\frac{2}{n_{\textrm{in}}}\bigr) = 1$ | $\approx 1.0$ across all layers | Standard for ReLU/GELU networks; trains immediately at depth |
-| **Constant Weights ($w_{ij} = c$)** | $c^2 = 2/n_{\textrm{in}}$ | Preserves norm, rank $1$ | All columns identical | Fails to break permutation symmetry; $h$ units act as $1$ |
+| **小的固定 $\mathcal{N}(0, 0.01^2)$** | $10^{-4}$ | $\frac{1}{2}h(10^{-4}) = 0.0128$ | $\sim 10^{-17}$（消失） | 冻住靠前的层；10 层 MLP 一直卡在 $\log 10$ |
+| **大的固定 $\mathcal{N}(0, 1)$** | $1$ | $\frac{1}{2}h(1) = 128$ | $\sim 10^{19}$（爆炸） | 使 `float32` 溢出为 `inf`/`NaN`，或让 SGD 失去稳定 |
+| **sigmoid（$\sigma(z)$）** | $1/n_{\textrm{in}}$ | $\mathbb{E}[\sigma'(z)^2] \le 1/16$ | $\le 16^{-9} \approx 10^{-11}$ | 斜率 $\le 1/4$，再加上尾部饱和，造成梯度消失 |
+| **Xavier / Glorot** | $\frac{2}{n_{\textrm{in}} + n_{\textrm{out}}}$ | $\frac{1}{2}$（在 ReLU 上）；$1$（在 $\tanh$ 上） | $2^{-10} \approx 10^{-3}$（在 ReLU 上） | 线性层、$\tanh$ 以及注意力（attention）投影层的标准选择 |
+| **He / Kaiming** | $\frac{2}{n_{\textrm{in}}}$ | $\frac{1}{2}n_{\textrm{in}}\bigl(\frac{2}{n_{\textrm{in}}}\bigr) = 1$ | $\approx 1.0$（所有层） | ReLU/GELU 网络的标准选择；在深处也能立刻开始训练 |
+| **常数权重（$w_{ij} = c$）** | $c^2 = 2/n_{\textrm{in}}$ | 保持范数，秩（rank）为 $1$ | 所有列都相同 | 未能打破置换对称性；$h$ 个单元表现得如同 $1$ 个 |
 :::
-

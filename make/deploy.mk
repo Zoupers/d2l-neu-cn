@@ -104,6 +104,20 @@ deploy:
 		echo "ERROR: deploy had failures (colab=$$colab_rc r2=$$r2_rc)"; exit 1; \
 	fi; } 2>&1 | tee $(LOGDIR)/deploy-$(TS).log
 
+# ── GitHub Pages (project site) ──────────────────────────────────────────────
+# HTML book only, from the committed outputs/ store. QUARTO_PROFILE selects
+# _quarto-gh-pages.yml (site-url under <user>.github.io/<repo>/). The html
+# recipe does not depend on that profile, so drop _book/index.html first: a
+# leftover root-site render must not be published as the project site.
+# tools/gh_pages_prefix.py then rewrites the root-absolute navbar links.
+# Pushing is the workflow's job (.github/workflows/pages.yml).
+.PHONY: html-gh-pages
+html-gh-pages:
+	rm -f _book/index.html
+	QUARTO_PROFILE=gh-pages $(MAKE) html
+	python3 tools/gh_pages_prefix.py _book
+	touch _book/.nojekyll
+
 # ── English releases (tags that translations build against) ─────────────────
 # `make release TAG=en-YYYY.MM.DD` tags HEAD and pushes the tag (HTTPS via gh,
 # never SSH) — but only on a commit of origin/main with a clean tree, a fresh

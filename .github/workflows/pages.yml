@@ -1,0 +1,62 @@
+# Publish the HTML book to GitHub Pages.
+#
+# Project site: https://zoupers.github.io/d2l-neu-cn/
+# (site-url in _quarto-gh-pages.yml). GitHub turns the gh-pages branch into
+# that site for a public project repo; no custom domain.
+#
+# The book is rendered from the committed outputs/ store (no notebook
+# execution). Slide decks, PDFs and notebook zips are not built here: the
+# navbar links for those fall back to https://d2l.ai (tools/gh_pages_prefix.py)
+# unless a later step stages them into _book/.
+name: GitHub Pages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      # The HTML render outgrew an 8 GiB V8 heap. Hosted runners have 16 GiB
+      # of RAM; a swap file lets the heap sit above what is free without
+      # asking V8 for the 40 GiB floor the GPU box uses for slide fleets.
+      - name: Add swap
+        run: |
+          sudo fallocate -l 16G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+
+      - name: Bootstrap the document toolchain
+        run: ./bootstrap.sh
+
+      - name: Render the HTML book for GitHub Pages
+        env:
+          QUARTO_PROFILE: gh-pages
+          RENDER_V8_HEAP_MIB: "12288"
+        run: make html-gh-pages
+
+      - name: Publish to gh-pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./_book
+          force_orphan: true
+          user_name: github-actions[bot]
+          user_email: github-actions[bot]@users.noreply.github.com
+          commit_message: "Publish HTML book"

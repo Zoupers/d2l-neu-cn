@@ -52,7 +52,8 @@
 | induction head | 归纳头（induction head） |
 | QK circuit / OV circuit | QK 回路（QK circuit）/ OV 回路（OV circuit） |
 | in-context learning | 上下文学习（in-context learning） |
-| attention sink | 注意力汇（attention sink） |
+| attention sink | 注意力汇聚（attention sink） |
+| sink logit | 汇聚 logit（sink logit） |
 | receptive field | 感受野（receptive field） |
 
 ## Transformer（第 11 章）
@@ -75,13 +76,14 @@
 | perplexity | 困惑度（perplexity） |
 | weight tying | 权重绑定（weight tying） |
 | KV cache | 键值缓存（key–value cache, KV cache） |
+| uptraining | 继续训练（uptraining） |
 | prefill / decode | 预填充（prefill）/ 解码（decode） |
 | roofline | 屋顶线（roofline） |
 | encoder / decoder | 编码器（encoder）/ 解码器（decoder） |
 | encoder–decoder | 编码器–解码器（encoder–decoder） |
 | masked language modeling, MLM | 掩码语言建模（masked language modeling, MLM） |
 | Vision Transformer, ViT | 视觉 Transformer（Vision Transformer, ViT） |
-| patch | 图块（patch） |
+| patch | 图像块（patch） |
 | scaling law | 缩放定律（scaling law） |
 | compute-optimal | 计算最优（compute-optimal） |
 | mixture of experts, MoE | 混合专家（mixture of experts, MoE） |
@@ -117,6 +119,7 @@
 | label | 标签（label） |
 | feature | 特征（feature） |
 | dropout | 暂退法（dropout） |
+| data augmentation | 数据增广（data augmentation） |
 | activation function | 激活函数（activation function） |
 | fully connected layer | 全连接层（fully connected layer） |
 | pooling | 池化（pooling） |

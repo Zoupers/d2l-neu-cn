@@ -676,7 +676,7 @@ d2l.plot(list(range(every, num_steps + 1, every)),
 ::: {.slide title="向量化分发、成批 SwiGLU 与收集" only="pytorch"}
 [MoELayer 实现]{.kicker}
 
-`MoELayer.forward` 用独热（one-hot）累积和为每个词元的排队位置编号，把词元散射进 `buf`（槽位 `E * S` 用作虚拟溢出汇），在一次成批的 `bmm` 中运行全部 $E$ 个专家，再把结果收集回来：
+`MoELayer.forward` 用独热（one-hot）累积和为每个词元的排队位置编号，把词元散射进 `buf`（槽位 `E * S` 用作虚拟溢出槽），在一次成批的 `bmm` 中运行全部 $E$ 个专家，再把结果收集回来：
 
 ```{.python #moe-exercises-1}
 e = idx.flatten()                              # (n*k,) selected expert indices

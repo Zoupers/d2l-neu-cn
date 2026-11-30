@@ -16,13 +16,13 @@
 ### 不必和为 1 的权重（Weights That Need Not Sum to One）
 :label:`subsec_attention-fr-sinks`
 
-因为 softmax 的一行必须和为 1，没有相关键的查询常常把概率质量倒在起始词元（token）上，这就是 :numref:`subsec_cross-attention-alignment` 与 :numref:`sec_what-attention-computes` 里的*注意力汇*（attention sink）（另见 :numref:`subsec_kv-cache-sinks`）。:citet:`Sun.Chen.Kolter.ea.2024` 把注意力汇与残差流（residual stream）中充当隐式偏置（bias）项的巨大离群激活联系起来，而 :citet:`Barbero.Arroyo.Gu.ea.2025` 认为，注意力汇通过提供一个空操作目标，防止深度长上下文（context）Transformer 里的表示坍缩。
+因为 softmax 的一行必须和为 1，没有相关键的查询常常把概率质量倒在起始词元（token）上，这就是 :numref:`subsec_cross-attention-alignment` 与 :numref:`sec_what-attention-computes` 里的*注意力汇聚*（attention sink）（另见 :numref:`subsec_kv-cache-sinks`）。:citet:`Sun.Chen.Kolter.ea.2024` 把注意力汇聚与残差流（residual stream）中充当隐式偏置（bias）项的巨大离群激活联系起来，而 :citet:`Barbero.Arroyo.Gu.ea.2025` 认为，注意力汇聚通过提供一个空操作目标，防止深度长上下文（context）Transformer 里的表示坍缩。
 
-若干近期设计放宽了和为 1 的约束，使注意力头可以在没有输入词元充当汇的情况下空转：
+若干近期设计放宽了和为 1 的约束，使注意力头可以在没有输入词元充当注意力汇聚的情况下空转：
 
 * **sigmoid 注意力** :cite:`Ramapuram.Danieli.Dhekane.ea.2025` 用逐元素的 logistic sigmoid 取代按行的 softmax，并平移 $-\log n$，把权重初始化在 $1/(n + 1)$ 附近。
 * **门控注意力** :cite:`Qiu.Wang.Zheng.ea.2025`，用于 Qwen3-Next :cite:`Qwen.Team.2025`，把每个头的 softmax 输出乘以一个依赖于输入的 sigmoid 门。
-* **可学习的汇 logit**，用于 `gpt-oss` :cite:`OpenAI.2025`，向 softmax 的分母追加一个可训练的虚拟键得分（score），而没有配套的值向量。
+* **可学习的汇聚 logit**，用于 `gpt-oss` :cite:`OpenAI.2025`，向 softmax 的分母追加一个可训练的虚拟键得分（score），而没有配套的值向量。
 * **差分注意力** :cite:`Ye.Dong.Xia.ea.2025` 在每个头里把两个 softmax 分布相减，以抵消无关键上的共模背景权重。
 
 ## 自注意力与头（Self-Attention and Heads）

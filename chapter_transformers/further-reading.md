@@ -23,13 +23,13 @@
 由于解码（decode）受显存带宽限制（:numref:`subsec_kv-cache-prefill-decode`），减少键值缓存的访存量（memory traffic）是高效服务的核心：
 
 - **分组查询注意力（grouped-query attention, GQA）与多头潜变量注意力（multi-head latent attention, MLA）。**多查询注意力（multi-query attention, MQA） :cite:`Shazeer.2019` 与分组查询注意力 :cite:`Ainslie.Lee-Thorp.Jong.ea.2023` 让一组查询头共享键头与值（value）头（:numref:`sec_kv-cache-reduction`）。**多头潜变量注意力**由 DeepSeek-V2 :cite:`DeepSeek-AI.2024` 引入，并保留在 DeepSeek-V3 :cite:`Liu.Feng.Xue.ea.2024` 之中。它推广了低秩键值压缩（:numref:`subsec_kv-cache-low-rank`）：把键与值联合投影到单个缓存在显存中的低维潜向量 $c_t^{\textrm{KV}} \in \mathbb{R}^{d_c}$（$d_c \ll H d_h$），并配上一个解耦的低维旋转位置编码（rotary position embedding, RoPE）键向量，使旋转位置编码在解码期间仍与权重吸收兼容。
-- **滑动窗口、注意力汇（attention sink）与混合栈。**在最近词元的滚动窗口之外还保留最初的提示词元（**StreamingLLM** :cite:`Xiao.Tian.Chen.ea.2024`，:numref:`subsec_kv-cache-sinks`），可以在流式推理（inference）中保持生成质量，因为 softmax 的分母会把多余的概率质量吸收到最初的汇词元上。若干近期架构把局部滑动窗口注意力（sliding-window attention）层与完整的全局因果注意力层交错排列（Gemma 3 中每五个局部层配一个全局层，gpt-oss 中则逐层交替），或者把注意力层与线性时间的状态空间层或循环（recurrent）层交错排列（:numref:`chap_modern_rnn`）。
+- **滑动窗口、注意力下沉（attention sink）与混合栈。**在最近词元的滚动窗口之外还保留最初的提示词元（**StreamingLLM** :cite:`Xiao.Tian.Chen.ea.2024`，:numref:`subsec_kv-cache-sinks`），可以在流式推理（inference）中保持生成质量，因为 softmax 的分母会把多余的概率质量吸收到最初的下沉词元上。若干近期架构把局部滑动窗口注意力（sliding-window attention）层与完整的全局因果注意力层交错排列（Gemma 3 中每五个局部层配一个全局层，gpt-oss 中则逐层交替），或者把注意力层与线性时间的状态空间层或循环（recurrent）层交错排列（:numref:`chap_modern_rnn`）。
 - **推测解码（speculative decoding）。**由于并行验证 $m$ 个候选词元的显存带宽成本与解码单个词元几乎相同（:numref:`subsec_kv-cache-prefill-decode`），**推测解码** :cite:`Leviathan.Kalman.Matias.2023,Chen.Borgeaud.Irving.ea.2023` 用一个快速的草稿模型（或接在目标模型上的额外多词元预测头）提出 $m$ 个词元，并在目标模型的一次前向传播中，用一条保持精确目标分布的拒绝采样规则验证它们。
 
 ## 编码器、交叉注意力（cross-attention）与视觉骨干（Encoders, Cross-Attention, and Vision Backbones）
 
 - **双向编码器与检索。**尽管因果解码器（decoder）主导着开放式生成，双向编码器（encoder）仍是稠密文本嵌入（embedding）、重排序与词元级分类的主力（:numref:`sec_transformer`）。RoBERTa :cite:`Liu.Ott.Goyal.ea.2019` 与 DeBERTa :cite:`He.Liu.Gao.ea.2021` 改进了 BERT 的掩码语言建模（masked language modeling, MLM）预训练（pretraining）方案，而 ModernBERT :cite:`Warner.Chaffin.Clavie.ea.2024` 把现代的前置归一化、旋转位置编码、SwiGLU 以及不做填充（padding）的 FlashAttention 栈带进了双向编码器。
-- **视觉 Transformer（Vision Transformer, ViT）与层次化混合架构。**要在中等数据规模上有效地训练视觉 Transformer，依赖于强的数据增广与正则化（DeiT :cite:`touvron2021training`）、自监督的掩码图块（patch）预测（MAE :cite:`he2022masked`）或自蒸馏（DINOv2 :cite:`Oquab.Darcet.Moutakanni.ea.2024`），以及二维旋转位置嵌入（positional embedding）。对于需要多尺度特征（feature）图的稠密预测任务（检测、分割），Swin Transformer :cite:`liu2021swin` 把自注意力（self-attention）限制在层次化金字塔之中、经过移位的局部二维窗口内，而 ConvNeXt :cite:`liu2022convnet` 则把 Transformer 块的设计选择搬回纯粹的深度可分离卷积神经网络（convolutional neural network）。
+- **视觉 Transformer（Vision Transformer, ViT）与层次化混合架构。**要在中等数据规模上有效地训练视觉 Transformer，依赖于强的数据增广与正则化（DeiT :cite:`touvron2021training`）、自监督的掩码图像块（patch）预测（MAE :cite:`he2022masked`）或自蒸馏（DINOv2 :cite:`Oquab.Darcet.Moutakanni.ea.2024`），以及二维旋转位置嵌入（positional embedding）。对于需要多尺度特征（feature）图的稠密预测任务（检测、分割），Swin Transformer :cite:`liu2021swin` 把自注意力（self-attention）限制在层次化金字塔之中、经过移位的局部二维窗口内，而 ConvNeXt :cite:`liu2022convnet` 则把 Transformer 块的设计选择搬回纯粹的深度可分离卷积神经网络（convolutional neural network）。
 
 ## 缩放定律与混合专家设计（Scaling Laws and Mixture-of-Experts Design）
 

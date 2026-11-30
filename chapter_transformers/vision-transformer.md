@@ -3,7 +3,7 @@
 
 卷积神经网络（convolutional neural network, CNN）（:numref:`chap_cnn`、:numref:`chap_modern_cnn`）把关于图像的两条几何先验直接写进架构：**空间局部性（spatial locality）**（$k \times k$ 的卷积核（kernel）只耦合相邻像素）和**平移等变性（translation equivariance）**（同一组核的权重（weight）滑过每一个 $(r, c)$ 位置）。标准的双向（bidirectional）Transformer 编码器（encoder）（:numref:`sec_transformer`）*并没有*内建的二维网格邻居概念，也没有平移等变性，它能否有竞争力地对图像分类？
 
-直接对单个像素施加自注意力（self-attention），代价关于像素数是二次的：即便一张 $96 \times 96$ 的图像也有 $9{,}216$ 个像素（每个注意力头（attention head）有 $9216^2 \approx 8.5 \times 10^7$ 对）。:citet:`Dosovitskiy.Beyer.Kolesnikov.ea.2021` 提出**视觉 Transformer**（:numref:`fig_vit`），把图像词元化（token）为网格上互不重叠的 $p \times p$ **图块（patch）**：一张 $96 \times 96$ 的图像在图块大小 $p = 16$ 时，变成一条短序列（sequence），只有 $m = (96 / 16)^2 = 36$ 个图块词元。每个图块被投影到宽度 $d$，前面拼上一个可学习的 `<cls>` 词元，再加上学到的一维位置嵌入（positional embedding），这 37 个词元经过 $L$ 个双向的前置归一化（pre-norm）Transformer 块（Transformer block）。
+直接对单个像素施加自注意力（self-attention），代价关于像素数是二次的：即便一张 $96 \times 96$ 的图像也有 $9{,}216$ 个像素（每个注意力头（attention head）有 $9216^2 \approx 8.5 \times 10^7$ 对）。:citet:`Dosovitskiy.Beyer.Kolesnikov.ea.2021` 提出**视觉 Transformer**（:numref:`fig_vit`），把图像词元化（token）为网格上互不重叠的 $p \times p$ **图像块（patch）**：一张 $96 \times 96$ 的图像在图像块大小 $p = 16$ 时，变成一条短序列（sequence），只有 $m = (96 / 16)^2 = 36$ 个图像块词元。每个图像块被投影到宽度 $d$，前面拼上一个可学习的 `<cls>` 词元，再加上学到的一维位置嵌入（positional embedding），这 37 个词元经过 $L$ 个双向的前置归一化（pre-norm）Transformer 块（Transformer block）。
 
 ```{.python .input #vision-transformer}
 %%tab pytorch
@@ -26,9 +26,9 @@ import optax
 from d2l import jax as d2l
 ```
 
-## 图块即词元（Patches as Tokens）（`PatchEmbedding`）
+## 图像块即词元（Patches as Tokens）（`PatchEmbedding`）
 
-把形状为 $(B, C, H, W)$ 的图像张量（tensor）划分成互不重叠的 $p \times p$ 图块，再对每个图块施加共享的线性投影 $\mathbb{R}^{C p^2} \to \mathbb{R}^d$，这等价于**核大小为 $p \times p$、步幅（stride）为 $p$、输出通道（channel）数为 $d$ 的二维卷积**，随后把高度 $H/p$、宽度 $W/p$ 的二维空间网格展平成一条由 $m = (H/p)(W/p)$ 个词元向量组成的序列：
+把形状为 $(B, C, H, W)$ 的图像张量（tensor）划分成互不重叠的 $p \times p$ 图像块，再对每个图像块施加共享的线性投影 $\mathbb{R}^{C p^2} \to \mathbb{R}^d$，这等价于**核大小为 $p \times p$、步幅（stride）为 $p$、输出通道（channel）数为 $d$ 的二维卷积**，随后把高度 $H/p$、宽度 $W/p$ 的二维空间网格展平成一条由 $m = (H/p)(W/p)$ 个词元向量组成的序列：
 
 ```{.python .input #vision-transformer-patches-as-tokens-1}
 %%tab pytorch
@@ -70,7 +70,7 @@ class PatchEmbedding(nnx.Module):  #@save
         return X.reshape(X.shape[0], -1, X.shape[-1])
 ```
 
-在四张 $96 \times 96$ 单通道图像、图块大小 $p = 16$ 的小批量（minibatch）上，`PatchEmbedding` 输出 $(96 / 16)^2 = 36$ 个宽度为 $d = 512$ 的图块词元：
+在四张 $96 \times 96$ 单通道图像、图像块大小 $p = 16$ 的小批量（minibatch）上，`PatchEmbedding` 输出 $(96 / 16)^2 = 36$ 个宽度为 $d = 512$ 的图像块词元：
 
 ```{.python .input #vision-transformer-patches-as-tokens-2}
 %%tab pytorch
@@ -93,7 +93,7 @@ d2l.check_shape(patch_emb(X),
 
 ## 视觉 Transformer 的架构（The Vision Transformer Architecture）
 
-![在一张 $96 \times 96$ 的图像上的视觉 Transformer。一次步幅卷积把 $6 \times 6$ 网格上的 $16 \times 16$ 图块变成 36 个词元。前面拼上一个学到的“&lt;cls&gt;”词元，并加上学到的位置嵌入；$L$ 个前置归一化 Transformer 块处理全部 37 个词元，线性头对“&lt;cls&gt;”词元的最终表示做分类。](../img/mdl-transformers-vit.svg)
+![在一张 $96 \times 96$ 的图像上的视觉 Transformer。一次步幅卷积把 $6 \times 6$ 网格上的 $16 \times 16$ 图像块变成 36 个词元。前面拼上一个学到的“&lt;cls&gt;”词元，并加上学到的位置嵌入；$L$ 个前置归一化 Transformer 块处理全部 37 个词元，线性头对“&lt;cls&gt;”词元的最终表示做分类。](../img/mdl-transformers-vit.svg)
 :label:`fig_vit`
 
 ### 编码器块（The Encoder Block）（`ViTBlock`）
@@ -132,7 +132,7 @@ class ViTBlock(d2l.TransformerBlock):  #@save
 
 ### `<cls>` 词元、位置嵌入与 `ViT`（The `<cls>` Token, Position Embeddings, and ViT）
 
-为了把 $m$ 个图块表示聚合成单一的图像级向量，且不偏向任何一个空间位置，`ViT` 在索引 $0$ 处前置一个形状为 $(1, 1, d)$ 的可学习参数（parameter）向量 `cls_token`，在全部 $m + 1$ 个位置上加上形状为 $(1, m + 1, d)$ 的可学习位置嵌入表 `pos_embedding`，运行 $L$ 个 `ViTBlock` 层（layer），用 `LayerNorm` 做归一化（normalization），再把索引 $0$（`X[:, 0]`）送入线性分类头：
+为了把 $m$ 个图像块表示聚合成单一的图像级向量，且不偏向任何一个空间位置，`ViT` 在索引 $0$ 处前置一个形状为 $(1, 1, d)$ 的可学习参数（parameter）向量 `cls_token`，在全部 $m + 1$ 个位置上加上形状为 $(1, m + 1, d)$ 的可学习位置嵌入表 `pos_embedding`，运行 $L$ 个 `ViTBlock` 层（layer），用 `LayerNorm` 做归一化（normalization），再把索引 $0$（`X[:, 0]`）送入线性分类头：
 
 ```{.python .input #vision-transformer-the-full-model}
 %%tab pytorch
@@ -242,7 +242,7 @@ hparams = dict(img_size=96, patch_size=16, num_hiddens=512,
                emb_dropout=0.1, blk_dropout=0.1, num_steps=num_steps)
 ```
 
-训练之前，我们实例化 `model = vit()`，并保存一份初始的随机图块位置嵌入 `pos_init`，以便之后测量训练在初始化之外额外带来了多少空间结构：
+训练之前，我们实例化 `model = vit()`，并保存一份初始的随机图像块位置嵌入 `pos_init`，以便之后测量训练在初始化之外额外带来了多少空间结构：
 
 ```{.python .input #vision-transformer-a-first-run-3}
 %%tab pytorch
@@ -273,7 +273,7 @@ print(f'ViT: {vit_params/1e6:.1f}M parameters, '
 ### 空间位置的作用与学到的二维网格拓扑（The Role of Spatial Position and Learned 2D Grid Topology）
 :label:`subsec_vit-pos-grid`
 
-没有 `pos_embedding` 时，`ViT` 对 $m = 36$ 个图块是**置换不变（permutation-invariant）**的：36 个图块的任意置换，只是把每个注意力矩阵的第 $1 \dots 36$ 行做同样的置换，而第 $0$ 行（`<cls>`）严格保持不变。有了学到的 `pos_embedding`，图块 $k$ 会按其落入的槽位 $k$ 得到位置向量 $\mathbf{p}_k$。我们可以在测试时，对每张验证图像的 36 个图块做 5 次随机置换（`shuffled_accuracy`），以此来检验训练好的 `ViT` 在多大程度上依赖空间布局：
+没有 `pos_embedding` 时，`ViT` 对 $m = 36$ 个图像块是**置换不变（permutation-invariant）**的：36 个图像块的任意置换，只是把每个注意力矩阵的第 $1 \dots 36$ 行做同样的置换，而第 $0$ 行（`<cls>`）严格保持不变。有了学到的 `pos_embedding`，图像块 $k$ 会按其落入的槽位 $k$ 得到位置向量 $\mathbf{p}_k$。我们可以在测试时，对每张验证图像的 36 个图像块做 5 次随机置换（`shuffled_accuracy`），以此来检验训练好的 `ViT` 在多大程度上依赖空间布局：
 
 ```{.python .input #vision-transformer-does-the-vit-use-position-1}
 %%tab pytorch
@@ -307,7 +307,7 @@ def shuffled_accuracy(model, data, perm):
                                          for X, y in data.val_dataloader()))
 ```
 
-在 $36$ 个图块的五个固定随机置换上评估 `shuffled_accuracy`，可以度量测试时打乱空间布局后准确率下降得有多厉害：
+在 $36$ 个图像块的五个固定随机置换上评估 `shuffled_accuracy`，可以度量测试时打乱空间布局后准确率下降得有多厉害：
 
 ```{.python .input #vision-transformer-does-the-vit-use-position-2}
 %%tab pytorch, jax
@@ -318,9 +318,9 @@ print(f'trained ViT: {vit_acc:.3f} as is, '
       f'{min(accs):.2f} to {max(accs):.2f} with its patches shuffled')
 ```
 
-打乱 $6 \times 6$ 的图块排列后，验证准确率从大约 0.89 降到大约 0.25–0.45，具体取决于那一次置换，因此训练好的 `ViT` 强烈依赖每个图块所在的位置。它仍然远高于随机猜测的 0.1，因为局部的 $16 \times 16$ 图块纹理，例如鞋跟或领口形状，已经能以“一袋图块”（bag of patches）的方式认出许多粗粒度的服装类别。
+打乱 $6 \times 6$ 的图像块排列后，验证准确率从大约 0.89 降到大约 0.25–0.45，具体取决于那一次置换，因此训练好的 `ViT` 强烈依赖每个图像块所在的位置。它仍然远高于随机猜测的 0.1，因为局部的 $16 \times 16$ 图像块纹理，例如鞋跟或领口形状，已经能以“一袋图像块”（bag of patches）的方式认出许多粗粒度的服装类别。
 
-这条无结构的一维位置表 `pos_embedding`（$36 \times d$）是否真的发现了 $6 \times 6$ 图像网格的二维几何？把图块位置向量之间的平均余弦相似度，写成它们在 $6 \times 6$ 网格上的二维网格距离 $\max(|r - r'|, |c - c'|)$ 的函数（`grid_similarity`），就能回答这个问题；作为参照，我们对二维正弦位置编码（sinusoidal encoding）计算同一条曲线，它按构造就编码了网格，也对随机向量计算同一条曲线，而随机向量并不编码网格：
+这条无结构的一维位置表 `pos_embedding`（$36 \times d$）是否真的发现了 $6 \times 6$ 图像网格的二维几何？把图像块位置向量之间的平均余弦相似度，写成它们在 $6 \times 6$ 网格上的二维网格距离 $\max(|r - r'|, |c - c'|)$ 的函数（`grid_similarity`），就能回答这个问题；作为参照，我们对二维正弦位置编码（sinusoidal encoding）计算同一条曲线，它按构造就编码了网格，也对随机向量计算同一条曲线，而随机向量并不编码网格：
 
 ```{.python .input #vision-transformer-do-the-position-embeddings-discover-the-grid}
 %%tab pytorch
@@ -377,7 +377,7 @@ d2l.plot(list(range(1, 6)), list(curves.values())[:3], 'grid distance',
          'mean cosine similarity', legend=list(curves)[:3])
 ```
 
-十轮之后的答案是：几乎没有。相邻图块（距离 1）和位于对边的图块（距离 5）只比随机向量略微更相似（大约 $+0.05$，对照为 $-0.03$）；在这之间，学到的曲线略低于零，而训练在初始噪声之上新增的部分在距离 5 处最大。作为对照，二维正弦位置编码从距离 1 处的大约 $0.75$ 一直降到远低于零。 :citet:`Dosovitskiy.Beyer.Kolesnikov.ea.2021` 在视觉 Transformer 的位置嵌入里发现的清晰二维结构，来自长得多的训练和规模大得多的数据集（dataset）。
+十轮之后的答案是：几乎没有。相邻图像块（距离 1）和位于对边的图像块（距离 5）只比随机向量略微更相似（大约 $+0.05$，对照为 $-0.03$）；在这之间，学到的曲线略低于零，而训练在初始噪声之上新增的部分在距离 5 处最大。作为对照，二维正弦位置编码从距离 1 处的大约 $0.75$ 一直降到远低于零。 :citet:`Dosovitskiy.Beyer.Kolesnikov.ea.2021` 在视觉 Transformer 的位置嵌入里发现的清晰二维结构，来自长得多的训练和规模大得多的数据集（dataset）。
 
 ## 与参数量匹配的卷积神经网络比较（Comparison with a Parameter-Matched Convolutional Network）
 :label:`subsec_vit-cnn-baseline`
@@ -494,30 +494,30 @@ d2l.plot(list(range(1, 11)), [vit_history['val_acc'], cnn_history['val_acc']],
          'epoch', 'validation accuracy', legend=['ViT', 'CNN'])
 ```
 
-在没有数据增广（data augmentation）、也没有大规模预训练（pretraining）的 60,000 张图像的小数据集上，`CompactResNet` 收敛更快，结束时大约领先 `ViT` 5 个百分点。这说明了 :citet:`Dosovitskiy.Beyer.Kolesnikov.ea.2021` 指出的根本权衡：卷积神经网络硬编码的二维局部性与平移等变性，在小数据区间提供了很强的**归纳偏置（inductive bias）**；而视觉 Transformer 从数据中灵活地学习空间关系——在未经增广的小数据集上落后于卷积神经网络，但在数千万张图像上预训练时（或者辅以强增广、蒸馏（distillation） :cite:`touvron2021training`，或掩码（mask）图块重建 :cite:`he2022masked`）便能与之持平或超过它们。
+在没有数据增广（data augmentation）、也没有大规模预训练（pretraining）的 60,000 张图像的小数据集上，`CompactResNet` 收敛更快，结束时大约领先 `ViT` 5 个百分点。这说明了 :citet:`Dosovitskiy.Beyer.Kolesnikov.ea.2021` 指出的根本权衡：卷积神经网络硬编码的二维局部性与平移等变性，在小数据区间提供了很强的**归纳偏置（inductive bias）**；而视觉 Transformer 从数据中灵活地学习空间关系——在未经增广的小数据集上落后于卷积神经网络，但在数千万张图像上预训练时（或者辅以强增广、蒸馏（distillation） :cite:`touvron2021training`，或掩码（mask）图像块重建 :cite:`he2022masked`）便能与之持平或超过它们。
 
 ## 小结
 
-**视觉 Transformer**把形状为 $(C, H, W)$ 的图像，经由步幅为 $p$ 的卷积（`PatchEmbedding`），变成一条 $m = (H/p)(W/p)$ 个词元的序列，前面拼上一个 `<cls>` 词元，加上学到的一维位置嵌入，再接一个双向的前置归一化 Transformer 编码器（:numref:`fig_vit`）。没有位置嵌入时，视觉 Transformer 对其图块严格置换不变；有了学到的一维位置嵌入，训练好的模型强烈依赖图块布局，尽管在 Fashion-MNIST 上训练十轮，也只把二维网格微弱地印进位置表。因为视觉 Transformer 缺少卷积内建的二维局部性与平移等变性，参数量匹配的 ResNet 在小型、未做增广的数据集上从零训练时会超过它，而视觉 Transformer 在大规模预训练下会超过卷积神经网络，并为多模态（multimodal）模型提供统一的词元接口。
+**视觉 Transformer**把形状为 $(C, H, W)$ 的图像，经由步幅为 $p$ 的卷积（`PatchEmbedding`），变成一条 $m = (H/p)(W/p)$ 个词元的序列，前面拼上一个 `<cls>` 词元，加上学到的一维位置嵌入，再接一个双向的前置归一化 Transformer 编码器（:numref:`fig_vit`）。没有位置嵌入时，视觉 Transformer 对其图像块严格置换不变；有了学到的一维位置嵌入，训练好的模型强烈依赖图像块布局，尽管在 Fashion-MNIST 上训练十轮，也只把二维网格微弱地印进位置表。因为视觉 Transformer 缺少卷积内建的二维局部性与平移等变性，参数量匹配的 ResNet 在小型、未做增广的数据集上从零训练时会超过它，而视觉 Transformer 在大规模预训练下会超过卷积神经网络，并为多模态（multimodal）模型提供统一的词元接口。
 
 ## 练习
 
-1. **图块大小 $p$、参数量与注意力浮点运算次数（FLOPs）。** 在我们这个 $96 \times 96$ 的 `ViT` 里，图块大小为 $p = 16$（$m = 36$ 个图块）。
-   1. 把图块大小减半到 $p = 8$（$m = 144$），或减到四分之一 $p = 4$（$m = 576$）时，`PatchEmbedding` 的参数量、`pos_embedding` 的参数量，以及 $L$ 个 `ViTBlock` 层的参数量，分别如何变化？
+1. **图像块大小 $p$、参数量与注意力浮点运算次数（FLOPs）。** 在我们这个 $96 \times 96$ 的 `ViT` 里，图像块大小为 $p = 16$（$m = 36$ 个图像块）。
+   1. 把图像块大小减半到 $p = 8$（$m = 144$），或减到四分之一 $p = 4$（$m = 576$）时，`PatchEmbedding` 的参数量、`pos_embedding` 的参数量，以及 $L$ 个 `ViTBlock` 层的参数量，分别如何变化？
    2. 每层注意力得分（score）矩阵的大小 $(m + 1)^2$，从 $p = 16$ 到 $p = 8$、再到 $p = 4$，增大了多少倍？把 $p = 8$ 的 `ViT` 训练 10 轮，并将其墙钟时间、验证准确率与 $p = 16$ 比较。
    :exlabel:`ex_vision-transformer-parameters-compute`
 
-2. **`<cls>` 读出与全局平均池化。** 把 `ViT` 中的 `<cls>` 词元读出替换为对 $m = 36$ 个图块词元做全局平均池化（pooling）（`self.head(X[:, 1:].mean(1))`，或者干脆去掉 `cls_token`，对全部 36 个词元取平均）。在 Fashion-MNIST 上训练 10 轮，并把验证准确率与 `<cls>` 读出比较。
+2. **`<cls>` 读出与全局平均池化。** 把 `ViT` 中的 `<cls>` 词元读出替换为对 $m = 36$ 个图像块词元做全局平均池化（pooling）（`self.head(X[:, 1:].mean(1))`，或者干脆去掉 `cls_token`，对全部 36 个词元取平均）。在 Fashion-MNIST 上训练 10 轮，并把验证准确率与 `<cls>` 读出比较。
 
 3. **没有位置嵌入时的精确置换不变性。** 把 `model.pos_embedding` 全部置零，并把 `model` 切换到评估模式（从而关闭暂退法（dropout））。请从代数上证明，并在一个验证批量（batch）上数值验证到 $10^{-6}$ 以内：对 $\{0, \dots, 35\}$ 的任意置换 `perm`，施加 `shuffle_patches(X, perm)` 之后，输出 logit `model(X)` 完全不变。
    :exlabel:`ex_vision-transformer-position-information`
 
-4. **二维网格发现的统计置换检验。** 令 $\Delta$ 为训练好的 `model.pos_embedding` 上，相邻图块（网格距离 1）与网格距离 $\ge 4$ 的图块之间 `grid_similarity` 的差。在 `pos_embedding` 的 36 行的 1,000 次随机置换上计算 $\Delta$ 的零分布（null distribution），并报告经验 $p$ 值。学到的位置嵌入中那一点微弱的网格结构，能否与偶然区分开？
+4. **二维网格发现的统计置换检验。** 令 $\Delta$ 为训练好的 `model.pos_embedding` 上，相邻图像块（网格距离 1）与网格距离 $\ge 4$ 的图像块之间 `grid_similarity` 的差。在 `pos_embedding` 的 36 行的 1,000 次随机置换上计算 $\Delta$ 的零分布（null distribution），并报告经验 $p$ 值。学到的位置嵌入中那一点微弱的网格结构，能否与偶然区分开？
    :exlabel:`ex_vision-transformer-grid-test`
 
-5. **亚图块与整图块的平移敏感性。** 在卷积神经网络中，把输入图像平移 $s$ 个像素，内部特征（feature）图也平移 $s$ 个像素（平移量还要按池化步幅折算）。在 `ViT`（$p = 16$）中，把图像平移 $s = 16$ 个像素（整整一个图块的宽度）只是把每个图块移到相邻的图块槽，而平移 $s = 8$ 个像素（半个图块）会切过每一个 $16 \times 16$ 图块的边界。请在向右平移 $s \in \{0, 2, 4, 8, 12, 16\}$ 个像素（左侧边界做零填充（padding））的验证图像上，评估我们训练好的 `ViT` 和 `CompactResNet` 的验证准确率。为什么相对于 $s = 16$，`ViT` 在 $s = 8$ 处出现非单调的下凹？
+5. **亚图像块与整图像块的平移敏感性。** 在卷积神经网络中，把输入图像平移 $s$ 个像素，内部特征（feature）图也平移 $s$ 个像素（平移量还要按池化步幅折算）。在 `ViT`（$p = 16$）中，把图像平移 $s = 16$ 个像素（整整一个图像块的宽度）只是把每个图像块移到相邻的图像块槽，而平移 $s = 8$ 个像素（半个图像块）会切过每一个 $16 \times 16$ 图像块的边界。请在向右平移 $s \in \{0, 2, 4, 8, 12, 16\}$ 个像素（左侧边界做零填充（padding））的验证图像上，评估我们训练好的 `ViT` 和 `CompactResNet` 的验证准确率。为什么相对于 $s = 16$，`ViT` 在 $s = 8$ 处出现非单调的下凹？
 
-6. **随深度变化的平均注意力距离。** :citet:`Dosovitskiy.Beyer.Kolesnikov.ea.2021` 把一个头的**平均注意力距离（mean attention distance）**定义为按注意力加权的平均二维欧氏像素距离 $\sum_{i,j=1}^{36} \alpha_{ij} \, d_{\textrm{pixel}}(i, j) / 36$，即查询（query）图块 $i$ 与键（key）图块 $j$ 之间的距离。请计算我们训练好的 `ViT` 中第 1 块与第 2 块里 8 个头各自的平均注意力距离。较浅层的头是否比较深层的头更局部，类似于卷积神经网络逐渐增大的感受野（receptive field）？
+6. **随深度变化的平均注意力距离。** :citet:`Dosovitskiy.Beyer.Kolesnikov.ea.2021` 把一个头的**平均注意力距离（mean attention distance）**定义为按注意力加权的平均二维欧氏像素距离 $\sum_{i,j=1}^{36} \alpha_{ij} \, d_{\textrm{pixel}}(i, j) / 36$，即查询（query）图像块 $i$ 与键（key）图像块 $j$ 之间的距离。请计算我们训练好的 `ViT` 中第 1 块与第 2 块里 8 个头各自的平均注意力距离。较浅层的头是否比较深层的头更局部，类似于卷积神经网络逐渐增大的感受野（receptive field）？
 
 [讨论](https://d2l.discourse.group/t/36778)
 
@@ -527,7 +527,7 @@ d2l.plot(list(range(1, 11)), [vit_history['val_acc'], cnn_history['val_acc']],
 ::: {.cover}
 [Dive into Deep Learning · §11.5]{.kicker}
 
-视觉 Transformer<br>**图块即词元 · 步幅卷积词干（stem） · `<cls>` 与位置嵌入 · 二维网格探测 · 与匹配的卷积神经网络比较**
+视觉 Transformer<br>**图像块即词元 · 步幅卷积词干（stem） · `<cls>` 与位置嵌入 · 二维网格探测 · 与匹配的卷积神经网络比较**
 :::
 :::
 
@@ -537,7 +537,7 @@ d2l.plot(list(range(1, 11)), [vit_history['val_acc'], cnn_history['val_acc']],
 ::: {.cols .vc}
 ::: {.col}
 - **像素词元（$96 \times 96$）：** $m = 9{,}216$ 个词元 $\to$ 每个注意力头、每一层有 $m^2 = 84.9\text{M}$ 对注意力（$224 \times 224$ 的 ImageNet 上有 $2.52\text{B}$ 对）。
-- **$16 \times 16$ 的图块词元（`ViT`）：** 把图像划分成互不重叠的 $p \times p$ 图块，序列长度缩小 $p^2$ 倍（$256\times$），注意力得分缩小 $p^4$ 倍（**少了 $65{,}536\times$ 对**）。
+- **$16 \times 16$ 的图像块词元（`ViT`）：** 把图像划分成互不重叠的 $p \times p$ 图像块，序列长度缩小 $p^2$ 倍（$256\times$），注意力得分缩小 $p^4$ 倍（**少了 $65{,}536\times$ 对**）。
 :::
 
 ::: {.col .fig .big}
@@ -546,7 +546,7 @@ d2l.plot(list(range(1, 11)), [vit_history['val_acc'], cnn_history['val_acc']],
 :::
 :::
 
-::: {.slide title="归纳偏置：卷积神经网络的局部性与全局图块混合"}
+::: {.slide title="归纳偏置：卷积神经网络的局部性与全局图像块混合"}
 [架构上的权衡]{.kicker}
 
 ::: {.cols .vc}
@@ -566,7 +566,7 @@ d2l.plot(list(range(1, 11)), [vit_history['val_acc'], cnn_history['val_acc']],
 
 ::: {.cols .vc}
 ::: {.col}
-- **1. 图块化词干（`PatchEmbedding`）：** 把一张 $96 \times 96$ 的图像按图块大小 $p = 16$ 映射成 $6 \times 6$ 网格上的 $m = 36$ 个图块向量，每个向量属于 $\mathbb{R}^d$。
+- **1. 图像块化词干（`PatchEmbedding`）：** 把一张 $96 \times 96$ 的图像按图像块大小 $p = 16$ 映射成 $6 \times 6$ 网格上的 $m = 36$ 个图像块向量，每个向量属于 $\mathbb{R}^d$。
 - **2. `<cls>` 词元与位置表：** 前置 1 个可学习的 `<cls>` 向量，并在全部 $m + 1 = 37$ 个槽位上加上学到的一维位置嵌入。
 - **3. 双向编码器与分类头：** 让这 37 个词元通过 $L$ 个无掩码的前置归一化 `ViTBlock` 层，并对最终的 `<cls>` 向量 `X[:, 0]` 做分类。
 :::
@@ -578,11 +578,11 @@ d2l.plot(list(range(1, 11)), [vit_history['val_acc'], cnn_history['val_acc']],
 :::
 
 ::: {.slide title="用一次步幅卷积完成切块与投影"}
-[图块嵌入词干]{.kicker}
+[图像块嵌入词干]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- 把一张 $(H, W, C)$ 图像切成 $m = (H/p)(W/p)$ 个互不重叠的 $p \times p$ 图块，再让每个图块乘以 $\mathbf{W}_E \in \mathbb{R}^{C p^2 \times d}$，这等价于一次 **`kernel_size=p, stride=p` 的二维卷积**。
+- 把一张 $(H, W, C)$ 图像切成 $m = (H/p)(W/p)$ 个互不重叠的 $p \times p$ 图像块，再让每个图像块乘以 $\mathbf{W}_E \in \mathbb{R}^{C p^2 \times d}$，这等价于一次 **`kernel_size=p, stride=p` 的二维卷积**。
 - 把卷积输出 $(B, d, H/p, W/p)$ 重排成 $(B, m, d)$，就在一个融合的 GPU 计算核（kernel）里得到词元序列。
 :::
 
@@ -623,7 +623,7 @@ $$\mathbf{H} = \mathbf{X} + \mathrm{MHA}\bigl(\mathrm{LN}_1(\mathbf{X})\bigr), \
 ::: {.slide title="`<cls>` 读出词元与视觉 Transformer 的前向计算" only="pytorch"}
 [读出与前向计算]{.kicker}
 
-为了把 $m = 36$ 个图块词元池化成单一的图像表示，且不偏向任何一个具体的图块位置，`ViT` 在索引 $0$ 处前置 `self.cls_token`，并在 $L$ 个块之后读取 `X[:, 0]`：
+为了把 $m = 36$ 个图像块词元池化成单一的图像表示，且不偏向任何一个具体的图像块位置，`ViT` 在索引 $0$ 处前置 `self.cls_token`，并在 $L$ 个块之后读取 `X[:, 0]`：
 
 ```{.python #vision-transformer-exercises-1}
 def forward(self, X):                  # X: (batch, 1, 96, 96) images
@@ -636,14 +636,14 @@ def forward(self, X):                  # X: (batch, 1, 96, 96) images
 ```
 
 ::: {.d2l-note}
-对 $m$ 个图块输出做全局平均池化（`X[:, 1:].mean(dim=1)`）在实践中效果相当；`<cls>` 是从 BERT 继承来的一个干净约定。
+对 $m$ 个图像块输出做全局平均池化（`X[:, 1:].mean(dim=1)`）在实践中效果相当；`<cls>` 是从 BERT 继承来的一个干净约定。
 :::
 :::
 
 ::: {.slide title="`<cls>` 读出词元与视觉 Transformer 的前向计算" only="jax"}
 [读出与前向计算]{.kicker}
 
-为了把 $m = 36$ 个图块词元池化成单一的图像表示，且不偏向任何一个具体的图块位置，`ViT` 在索引 $0$ 处前置 `self.cls_token`，并在 $L$ 个块之后读取 `X[:, 0]`：
+为了把 $m = 36$ 个图像块词元池化成单一的图像表示，且不偏向任何一个具体的图像块位置，`ViT` 在索引 $0$ 处前置 `self.cls_token`，并在 $L$ 个块之后读取 `X[:, 0]`：
 
 ```{.python #vision-transformer-exercises-2}
 def forward(self, X):                  # X: (batch, 96, 96, 1) images
@@ -656,7 +656,7 @@ def forward(self, X):                  # X: (batch, 96, 96, 1) images
 ```
 
 ::: {.d2l-note}
-对 $m$ 个图块输出做全局平均池化（`X[:, 1:].mean(axis=1)`）在实践中效果相当；`<cls>` 是从 BERT 继承来的一个干净约定。
+对 $m$ 个图像块输出做全局平均池化（`X[:, 1:].mean(axis=1)`）在实践中效果相当；`<cls>` 是从 BERT 继承来的一个干净约定。
 :::
 :::
 
@@ -696,7 +696,7 @@ def forward(self, X):                  # X: (batch, 96, 96, 1) images
 
 ::: {.cols .vc}
 ::: {.col}
-- **模型配置：** $96 \times 96$ 的图像，图块大小 $p = 16$（$m = 36$ 个图块），宽度 $d = 512$，多层感知机宽度 $d_{\text{mlp}} = 2{,}048$，$H = 8$ 个头，$L = 2$ 个块（$\mathbf{6.46\text{M}}$ 个参数）。
+- **模型配置：** $96 \times 96$ 的图像，图像块大小 $p = 16$（$m = 36$ 个图像块），宽度 $d = 512$，多层感知机宽度 $d_{\text{mlp}} = 2{,}048$，$H = 8$ 个头，$L = 2$ 个块（$\mathbf{6.46\text{M}}$ 个参数）。
 - **10 轮的轨迹：** 验证准确率在 $10$ 轮、每批 $128$ 张图像的小批量中平滑升到 **$\approx 89\%$**（不同种子之间为 $0.888\text{--}0.892$）。
 :::
 
@@ -706,15 +706,15 @@ def forward(self, X):                  # X: (batch, 96, 96, 1) images
 :::
 :::
 
-::: {.slide title="训练好的视觉 Transformer 依赖图块布局吗？"}
+::: {.slide title="训练好的视觉 Transformer 依赖图像块布局吗？"}
 [空间置换探测]{.kicker}
 
-我们检验训练好的 `ViT` 对二维空间布局的依赖有多强：在测试时，把每张验证图像的 $36$ 个图块做五次随机置换（`shuffle_patches`）：
+我们检验训练好的 `ViT` 对二维空间布局的依赖有多强：在测试时，把每张验证图像的 $36$ 个图像块做五次随机置换（`shuffle_patches`）：
 
 @!vision-transformer-does-the-vit-use-position-2
 
-- **强烈的空间依赖（$89\% \to 25\%\text{--}45\%$）：** 打乱图块的落点大约削去 **45–65 个百分点**，证明分类器严重依赖图块位置。
-- **一袋图块的下限（$\gg 10\%$ 的随机猜测）：** 即便打乱后的图像仍比 $10\%$ 的偶然下限高出 $2.5\text{--}4.5\times$，因为局部的 $16 \times 16$ 纹理（靴底、领口切口）无需全局几何就能认出若干服装类别。
+- **强烈的空间依赖（$89\% \to 25\%\text{--}45\%$）：** 打乱图像块的落点大约削去 **45–65 个百分点**，证明分类器严重依赖图像块位置。
+- **一袋图像块的下限（$\gg 10\%$ 的随机猜测）：** 即便打乱后的图像仍比 $10\%$ 的偶然下限高出 $2.5\text{--}4.5\times$，因为局部的 $16 \times 16$ 纹理（靴底、领口切口）无需全局几何就能认出若干服装类别。
 :::
 
 ::: {.slide title="学到的位置嵌入发现了二维网格吗？"}
@@ -767,7 +767,7 @@ def forward(self, X):                  # X: (batch, 96, 96, 1) images
 ::: {.cols .vc}
 ::: {.col}
 - **数据集规模的交叉点（Dosovitskiy 等人，2021）：** 图像少于 $10\text{M}$ 张时 ResNet 领先，但在 $30\text{M}\text{--}300\text{M}$ 张图像上视觉 Transformer 超过 ResNet，此时全局注意力的增长超过了固定的局部滤波器。
-- **统一的多模态接口：** 因为视觉 Transformer 把图像变成标准词元向量，把视觉图块送进语言模型或 Perceiver 重采样器（resampler）**不需要任何架构改动**。
+- **统一的多模态接口：** 因为视觉 Transformer 把图像变成标准词元向量，把图像块送进语言模型或 Perceiver 重采样器（resampler）**不需要任何架构改动**。
 :::
 
 ::: {.col .fig .big}
@@ -776,23 +776,23 @@ def forward(self, X):                  # X: (batch, 96, 96, 1) images
 :::
 :::
 
-::: {.slide title="概念检查：图块大小、浮点运算与不变性"}
+::: {.slide title="概念检查：图像块大小、浮点运算与不变性"}
 [检查你的理解]{.kicker}
 
 请完成下面三个定量问题：
 
-1. **把图块大小减半：** 在我们这个 $96 \times 96$ 的 `ViT`（$d = 512, L = 2$）中，假设把图块大小从 $p = 16$ 减半到 $p = 8$。（a）图块词元数 $m$、（b）$L$ 个 `ViTBlock` 层的参数量、（c）每张图像的前向浮点运算，分别会怎样？
-2. **ImageNet 的词元数：** 一张 $224 \times 224$ 的 ImageNet 图像在 $p = 16$ 与 $p = 8$ 时，分别产生多少个图块词元 $m$，以及每个头多少个注意力得分 $m^2$？
+1. **把图像块大小减半：** 在我们这个 $96 \times 96$ 的 `ViT`（$d = 512, L = 2$）中，假设把图像块大小从 $p = 16$ 减半到 $p = 8$。（a）图像块词元数 $m$、（b）$L$ 个 `ViTBlock` 层的参数量、（c）每张图像的前向浮点运算，分别会怎样？
+2. **ImageNet 的词元数：** 一张 $224 \times 224$ 的 ImageNet 图像在 $p = 16$ 与 $p = 8$ 时，分别产生多少个图像块词元 $m$，以及每个头多少个注意力得分 $m^2$？
 3. **置零的位置嵌入：** 如果在测试时调用 `model.pos_embedding.zero_()`，并在 5 个不同的随机置换 `perm` 上评估 `shuffled_accuracy(model, data, perm)`，这 5 个准确率彼此会相差多少？
 :::
 
-::: {.slide title="概念检查：图块大小、浮点运算与不变性（答案）"}
+::: {.slide title="概念检查：图像块大小、浮点运算与不变性（答案）"}
 [检查你的理解]{.kicker}
 
 ::: {.d2l-note}
 **答案：**
 
-1. （a）图块词元变为四倍：**$m = 36 \to 144$**（$12 \times 12$ 网格）。（b）`ViTBlock` 的参数量（$12 L d^2$）**完全不变**（而且总参数量下降 $<1\%$，因为 $16 \times 16$ 的卷积词干缩小为 $8 \times 8$）。（c）前向浮点运算**变为四倍**（$0.48 \to 1.92\text{ GFLOPs}$）。
+1. （a）图像块词元变为四倍：**$m = 36 \to 144$**（$12 \times 12$ 网格）。（b）`ViTBlock` 的参数量（$12 L d^2$）**完全不变**（而且总参数量下降 $<1\%$，因为 $16 \times 16$ 的卷积词干缩小为 $8 \times 8$）。（c）前向浮点运算**变为四倍**（$0.48 \to 1.92\text{ GFLOPs}$）。
 2. $p = 16$ 时：**$m = 14^2 = 196$ tokens**（每个头 $38{,}416$ 个得分）。$p = 8$ 时：**$m = 28^2 = 784$ tokens**（每个头 $614{,}656$ 个得分，**注意力得分多了 $16\times$**）。
 3. **差别为零（在浮点舍入范围内完全相同）：** 没有位置嵌入时，自注意力严格置换等变（permutation equivariance），`<cls>` 读出严格置换不变。
 :::
@@ -803,8 +803,8 @@ def forward(self, X):                  # X: (batch, 96, 96, 1) images
 
 ::: {.cols .vc}
 ::: {.col}
-- **步幅为 $p$ 的图块词干：** 用一个卷积层完成 $(C, H, W) \to m = HW / p^2$ 的词元映射，同时块参数（$12 L d^2$）与 $m$ 无关。
-- **空间归纳偏置：** 没有位置嵌入时，视觉 Transformer 对图块置换不变；测试时打乱图块，准确率从 $89\%$ 降到 $25\%\text{--}45\%$。
+- **步幅为 $p$ 的图像块词干：** 用一个卷积层完成 $(C, H, W) \to m = HW / p^2$ 的词元映射，同时块参数（$12 L d^2$）与 $m$ 无关。
+- **空间归纳偏置：** 没有位置嵌入时，视觉 Transformer 对图像块置换不变；测试时打乱图像块，准确率从 $89\%$ 降到 $25\%\text{--}45\%$。
 - **小数据与规模：** 匹配的 ResNet 在小数据上从零训练时领先 $5\%$，而预训练的视觉 Transformer 在基础模型规模上占优。
 :::
 

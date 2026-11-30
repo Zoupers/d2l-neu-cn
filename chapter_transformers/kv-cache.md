@@ -5,7 +5,7 @@
 
 把过去的键和值存进**键值缓存（key–value cache, KV cache）**（:numref:`fig_kv-cache`），就能消除这种冗余：在步骤 $t$，每一层只把单个新词元 $x_t$ 投影成 $(\mathbf{q}_t, \mathbf{k}_t, \mathbf{v}_t)$，把 $(\mathbf{k}_t, \mathbf{v}_t)$ 写入预分配缓冲区的槽位 $t$，再让 $\mathbf{q}_t$ 对已缓存的前缀 $(\mathbf{K}_{1:t}, \mathbf{V}_{1:t})$ 做注意力。
 
-去掉冗余的浮点运算次数（FLOPs），却暴露出硬件瓶颈：**显存容量（memory capacity）与显存带宽（memory bandwidth）**。单词元解码时，每生成一个词元，都必须把模型权重和整份键值缓存从 GPU 的高带宽显存（high-bandwidth memory, HBM）里搬出来，才能做完寥寥几次矩阵–向量积（matrix–vector product）。上下文（context）一长，或者批量（batch）一大，键值缓存就会涨到数十 GB，并给解码吞吐（throughput）封顶。本节前半部分建立带缓存的前向传播，并在硬件屋顶线（roofline）上分析**预填充（prefill）**、**解码**和**批量处理（batching）**。后半部分（:numref:`sec_kv-cache-reduction`）沿三个维度压缩键值缓存：注意力头（attention head）的数目（**分组查询注意力（grouped-query attention, GQA）/多查询注意力（multi-query attention, MQA）**）、通道（channel）宽度（**低秩（low-rank）键值投影**），以及序列（sequence）长度（**带注意力汇（attention sink）的滑动窗口**）。
+去掉冗余的浮点运算次数（FLOPs），却暴露出硬件瓶颈：**显存容量（memory capacity）与显存带宽（memory bandwidth）**。单词元解码时，每生成一个词元，都必须把模型权重和整份键值缓存从 GPU 的高带宽显存（high-bandwidth memory, HBM）里搬出来，才能做完寥寥几次矩阵–向量积（matrix–vector product）。上下文（context）一长，或者批量（batch）一大，键值缓存就会涨到数十 GB，并给解码吞吐（throughput）封顶。本节前半部分建立带缓存的前向传播，并在硬件屋顶线（roofline）上分析**预填充（prefill）**、**解码**和**批量处理（batching）**。后半部分（:numref:`sec_kv-cache-reduction`）沿三个维度压缩键值缓存：注意力头（attention head）的数目（**分组查询注意力（grouped-query attention, GQA）/多查询注意力（multi-query attention, MQA）**）、通道（channel）宽度（**低秩（low-rank）键值投影**），以及序列（sequence）长度（**带注意力下沉（attention sink）的滑动窗口**）。
 
 ```{.python .input #kv-cache-generation-and-the-kv-cache}
 %%tab pytorch
@@ -475,17 +475,17 @@ d2l.plot(batches, measured + bounds, 'batch size', 'tokens per second',
 
 1. **更少的键值头（$H_{\textrm{kv}} < H$）：** 分组查询注意力 :cite:`Ainslie.Lee-Thorp.Jong.ea.2023` 与多查询注意力 :cite:`Shazeer.2019` 让每个键值头由 $G = H / H_{\textrm{kv}}$ 个查询头共享（:numref:`fig_gqa`）。
 2. **更窄的逐词元表示（$2 H_{\textrm{kv}} d_h \to r$）：** 低秩键值投影与多头潜变量注意力（Multi-Head Latent Attention, MLA）:cite:`Liu.Feng.Xue.ea.2024` 把所有头的键和值压进一个低维潜向量（:numref:`subsec_kv-cache-low-rank`）。
-3. **更短的缓存上下文（$n \to w + s$）：** 滑动窗口注意力（sliding-window attention）驱逐早于窗口 $w$ 的词元，同时保留 $s \ge 1$ 个开头的**注意力汇**词元 :cite:`Xiao.Tian.Chen.ea.2024`，使 softmax 的分母保持稳定（:numref:`subsec_kv-cache-sinks`）。
+3. **更短的缓存上下文（$n \to w + s$）：** 滑动窗口注意力（sliding-window attention）驱逐早于窗口 $w$ 的词元，同时保留 $s \ge 1$ 个开头的**注意力下沉**词元 :cite:`Xiao.Tian.Chen.ea.2024`，使 softmax 的分母保持稳定（:numref:`subsec_kv-cache-sinks`）。
 
 ![查询头，以及它们所读取的键值头。多头注意力给每个查询头各自的键值头；分组查询注意力让每一组查询头共享一个；多查询注意力让所有查询头共享单独的一个。缓存的大小随键值头的数目成比例变化。](../img/mdl-transformers-gqa.svg)
 :label:`fig_gqa`
 
-### 轴 1：分组查询注意力与检查点上训练（Grouped-Query Attention and Checkpoint Uptraining）
+### 轴 1：分组查询注意力与检查点继续训练（Grouped-Query Attention and Checkpoint Uptraining）
 :label:`subsec_kv-cache-gqa-quality`
 
-我们的 `CausalAttention` 类（:numref:`sec_gpt`）已经接受 `num_kv_heads`：令 $H_{\textrm{kv}} = H / G$，就会缩小 $\mathbf{W}_{qkv}$，并使 $M_{\textrm{KV}}$ 缩小的倍数为 $G = H / H_{\textrm{kv}}$。此外，:citet:`Ainslie.Lee-Thorp.Jong.ea.2023` 表明，已有的多头注意力（multi-head attention, MHA）检查点（checkpoint）（$H_{\textrm{kv}} = H$）可以转换成分组查询注意力或多查询注意力模型，办法是对每组 $G$ 个键投影头和值投影头做**均值池化（mean-pooling）**（`pool_heads`），再用原训练（training）预算的一小部分（$\sim 5\text{--}10\%$）做**上训练（uptraining）**。
+我们的 `CausalAttention` 类（:numref:`sec_gpt`）已经接受 `num_kv_heads`：令 $H_{\textrm{kv}} = H / G$，就会缩小 $\mathbf{W}_{qkv}$，并使 $M_{\textrm{KV}}$ 缩小的倍数为 $G = H / H_{\textrm{kv}}$。此外，:citet:`Ainslie.Lee-Thorp.Jong.ea.2023` 表明，已有的多头注意力（multi-head attention, MHA）检查点（checkpoint）（$H_{\textrm{kv}} = H$）可以转换成分组查询注意力或多查询注意力模型，办法是对每组 $G$ 个键投影头和值投影头做**均值池化（mean-pooling）**（`pool_heads`），再用原训练（training）预算的一小部分（$\sim 5\text{--}10\%$）做**继续训练（uptraining）**。
 
-我们分两次运行，把两件事放在一起比较：一是把 6 个块、字节级（byte-level）的 `GPT`（$H = 8$）在 $H_{\textrm{kv}} \in \{8, 2\}$ 下从头训练 1,000 步（并且 $H_{\textrm{kv}} = 2$ 只训练 50 步）；二是把训练好的 $H_{\textrm{kv}} = 8$ 检查点降到 $H_{\textrm{kv}} = 2$，降的办法有均值池化，也有保留每组的第一个头，并且既看零样本（zero-shot，0 步），也看上训练 50 步和 100 步（$10\%$）之后：
+我们分两次运行，把两件事放在一起比较：一是把 6 个块、字节级（byte-level）的 `GPT`（$H = 8$）在 $H_{\textrm{kv}} \in \{8, 2\}$ 下从头训练 1,000 步（并且 $H_{\textrm{kv}} = 2$ 只训练 50 步）；二是把训练好的 $H_{\textrm{kv}} = 8$ 检查点降到 $H_{\textrm{kv}} = 2$，降的办法有均值池化，也有保留每组的第一个头，并且既看零样本（zero-shot，0 步），也看继续训练 50 步和 100 步（$10\%$）之后：
 
 ```{.python .input #kv-cache-reduction-cache-size-and-validation-loss-1}
 %%tab pytorch
@@ -532,7 +532,7 @@ def pool_heads(target, source, pool):
     return target
 ```
 
-现在我们在 `WikiText103` 上、于 $H_{\textrm{kv}} \in \{8, 2\}$ 训练这个 6 个块、字节级的 `GPT`，并在 $0$、$50$ 和 $100$ 步上训练上，用 `'mean'` 和 `'first'` 两种头池化来评估 `pool_heads`：
+现在我们在 `WikiText103` 上、于 $H_{\textrm{kv}} \in \{8, 2\}$ 训练这个 6 个块、字节级的 `GPT`，并在继续训练 $0$、$50$ 和 $100$ 步时，用 `'mean'` 和 `'first'` 两种头池化来评估 `pool_heads`：
 
 ```{.python .input #kv-cache-cache-against-quality}
 %%tab pytorch, jax
@@ -565,7 +565,7 @@ for run in (1, 2):
               f'steps {losses[1]:.2f}, after 100 steps {losses[2]:.2f}')
 ```
 
-让 4 个查询头共享键和值（$H_{\textrm{kv}} = 2$，键值缓存缩小 $4\times$），从头训练时没有可测量的质量损失（1.34–1.35，对照 1.34 奈特/字节（nat/byte））。头池化从接近 2.8 奈特/字节起步，100 步上训练把均值池化的模型带到大约 1.47，大约收回了 90% 的差距；而从头只训练 50 步只能到大约 2.7，并且上训练之后，保留每组第一个头的做法仍然落后于均值池化。
+让 4 个查询头共享键和值（$H_{\textrm{kv}} = 2$，键值缓存缩小 $4\times$），从头训练时没有可测量的质量损失（1.34–1.35，对照 1.34 奈特/字节（nat/byte））。头池化从接近 2.8 奈特/字节起步，100 步继续训练把均值池化的模型带到大约 1.47，大约收回了 90% 的差距；而从头只训练 50 步只能到大约 2.7，并且继续训练之后，保留每组第一个头的做法仍然落后于均值池化。
 
 ### 轴 2：低秩键值投影（Low-Rank Key–Value Projections）
 :label:`subsec_kv-cache-low-rank`
@@ -729,7 +729,7 @@ for r in (512, 256, 128):
 
 每个块只用一个矩阵和一个偏置（bias），从单独一个 $d$ 维输入算出它的 $2d$ 个键和值，因此它们落在只有 $d = 768$ 维的仿射子空间里，输出里的「of 768」就是这个意思。即便只是事后的线性投影，也能把 GPT-2 的键值向量压缩 $6\times$（从 $2d = 1536$ 中取 $r = 256$），而没有可测量的变差（3.61 对照 3.58 奈特）；$r = 128$ 的代价则超过半个奈特。若像 DeepSeek-V2/V3 的**多头潜变量注意力**那样，把这个低秩瓶颈端到端地训练 :cite:`Liu.Feng.Xue.ea.2024`，一个 512 维的潜向量就取代所有头的键和值，压缩达到 $>16\times$。
 
-### 轴 3：滑动窗口与注意力汇（Sliding Windows and Attention Sinks）
+### 轴 3：滑动窗口与注意力下沉（Sliding Windows and Attention Sinks）
 :label:`subsec_kv-cache-sinks`
 
 第三条轴把缓存中存放的序列长度 $n$ 限制为最近 $w$ 个词元的滚动窗口（:numref:`sec_windowed-linear-attention`）。可是，若把纯滑动窗口（$w = 256$）用到预训练 GPT-2 的一段 1,024 个词元上，尾部词元（$t \ge 512$）的交叉熵（cross-entropy）会从 $\sim 3.6$ 奈特跳到 $8$ 奈特以上。
@@ -778,9 +778,9 @@ print('block ' + ''.join(f'{i:6d}' for i in range(len(masses))))
 print('weight' + ''.join(f'{m:6.2f}' for m in jax.device_get(masses)))
 ```
 
-在 GPT-2 的中层和上层，查询把**全部注意力权重（attention weight）的 30% 到将近 60% 放在词元 0 上**，不管位置 0 上到底是什么词。因为 softmax 的概率必须和为 $1$，当没有局部词元能够匹配时，注意力头就把最早的那些词元——对*每一个*因果查询都可见的唯一位置——当作默认的**注意力汇** :cite:`Xiao.Tian.Chen.ea.2024`。一旦纯滑动窗口滑过位置 0（$t \ge w$），把词元 0 从 softmax 的分母里拿掉，就会迫使那 $30\text{--}60\%$ 的概率质量落到窗口内其余的词元上，并扰乱残差流（residual stream）。
+在 GPT-2 的中层和上层，查询把**全部注意力权重（attention weight）的 30% 到将近 60% 放在词元 0 上**，不管位置 0 上到底是什么词。因为 softmax 的概率必须和为 $1$，当没有局部词元能够匹配时，注意力头就把最早的那些词元——对*每一个*因果查询都可见的唯一位置——当作默认的**注意力下沉** :cite:`Xiao.Tian.Chen.ea.2024`。一旦纯滑动窗口滑过位置 0（$t \ge w$），把词元 0 从 softmax 的分母里拿掉，就会迫使那 $30\text{--}60\%$ 的概率质量落到窗口内其余的词元上，并扰乱残差流（residual stream）。
 
-只把 $s \in \{1, 4\}$ 个开头的注意力汇词元固定在缓存最前面，并与最近的 $w = 256$ 个词元放在一起（缓存中一共 $w + s$ 个词元），就能把 GPT-2 的验证损失（loss）几乎完全恢复到全上下文基线：
+只把 $s \in \{1, 4\}$ 个开头的注意力下沉词元固定在缓存最前面，并与最近的 $w = 256$ 个词元放在一起（缓存中一共 $w + s$ 个词元），就能把 GPT-2 的验证损失（loss）几乎完全恢复到全上下文基线：
 
 ```{.python .input #kv-cache-a-window-needs-a-sink-2}
 %%tab pytorch
@@ -825,13 +825,13 @@ print(f'full attention:            loss {full:.2f}, '
 
 | 方法 | 被缩减的因子 | 每条序列存储的数值个数 | 是否需要训练？ |
 |:--|:--|:--|:--|
-| **共享键值头（分组查询注意力、多查询注意力）** :cite:`Shazeer.2019,Ainslie.Lee-Thorp.Jong.ea.2023` | 头数 $H_{\textrm{kv}} < H$ | $2 L n H_{\textrm{kv}} d_h$ | 需要：从头训练，或上训练（$\sim 5\text{--}10\%$） |
+| **共享键值头（分组查询注意力、多查询注意力）** :cite:`Shazeer.2019,Ainslie.Lee-Thorp.Jong.ea.2023` | 头数 $H_{\textrm{kv}} < H$ | $2 L n H_{\textrm{kv}} d_h$ | 需要：从头训练，或继续训练（$\sim 5\text{--}10\%$） |
 | **低秩潜变量（多头潜变量注意力）** :cite:`Liu.Feng.Xue.ea.2024` | 宽度 $2 H_{\textrm{kv}} d_h \to r$ | $\approx L n r$（外加一个很小的旋转键） | 多头潜变量注意力需要训练；事后的奇异值分解基可以做到 $\sim 6\times$ |
-| **带注意力汇的滑动窗口** :cite:`Xiao.Tian.Chen.ea.2024` | 长度 $n \to w + s$ | $2 L (w + s) H_{\textrm{kv}} d_h$ | 当 $s \ge 1$ 时，可在预训练模型上零样本使用 |
+| **带注意力下沉的滑动窗口** :cite:`Xiao.Tian.Chen.ea.2024` | 长度 $n \to w + s$ | $2 L (w + s) H_{\textrm{kv}} d_h$ | 当 $s \ge 1$ 时，可在预训练模型上零样本使用 |
 
 ## 小结
 
-**键值缓存**保存过去词元在旋转位置编码之后的键和值，因此每个解码步骤只投影单独一个新词元（`n = 1`），把 $T$ 个生成词元上的投影工作从 $O(T^2)$ 次词元计算降到 $O(T)$（注意力得分从 $O(T^3)$ 降到 $O(T^2)$），同时得到完全相同的 logit。在硬件屋顶线上（:numref:`fig_kv-cache-roofline`），服务（serving）分成计算受限的**预填充**（以高算术强度并行处理 $n = T_p$ 个提示词元）和显存带宽受限的**解码**（每步 $n = 1$ 个词元，算术强度很低）。**批量解码**把权重读取摊销（amortize）到 $B$ 条并发序列上（:eqref:`eq_kv-cache-batch-throughput`），吞吐随 $B$ 线性增长，直到键值缓存的访存量占主导，吞吐在 $\mathcal{B}_{\textrm{HBM}} / M_{\textrm{KV}}(n, 1)$ 处饱和。要想同时提高容量和大批量下的吞吐，现代架构就沿三条正交的轴压缩 $M_{\textrm{KV}} = 2 b L n H_{\textrm{kv}} d_h$（:eqref:`eq_kv-cache-bytes`，:numref:`tab_kv-cache-reduction`）：头数（**分组查询注意力/多查询注意力**）、通道宽度（**低秩键值/多头潜变量注意力**）和序列长度（**带注意力汇的滑动窗口**）。
+**键值缓存**保存过去词元在旋转位置编码之后的键和值，因此每个解码步骤只投影单独一个新词元（`n = 1`），把 $T$ 个生成词元上的投影工作从 $O(T^2)$ 次词元计算降到 $O(T)$（注意力得分从 $O(T^3)$ 降到 $O(T^2)$），同时得到完全相同的 logit。在硬件屋顶线上（:numref:`fig_kv-cache-roofline`），服务（serving）分成计算受限的**预填充**（以高算术强度并行处理 $n = T_p$ 个提示词元）和显存带宽受限的**解码**（每步 $n = 1$ 个词元，算术强度很低）。**批量解码**把权重读取摊销（amortize）到 $B$ 条并发序列上（:eqref:`eq_kv-cache-batch-throughput`），吞吐随 $B$ 线性增长，直到键值缓存的访存量占主导，吞吐在 $\mathcal{B}_{\textrm{HBM}} / M_{\textrm{KV}}(n, 1)$ 处饱和。要想同时提高容量和大批量下的吞吐，现代架构就沿三条正交的轴压缩 $M_{\textrm{KV}} = 2 b L n H_{\textrm{kv}} d_h$（:eqref:`eq_kv-cache-bytes`，:numref:`tab_kv-cache-reduction`）：头数（**分组查询注意力/多查询注意力**）、通道宽度（**低秩键值/多头潜变量注意力**）和序列长度（**带注意力下沉的滑动窗口**）。
 
 ## 练习
 
@@ -851,9 +851,9 @@ print(f'full attention:            loss {full:.2f}, '
 4. **INT8 / FP8 键值缓存量化（quantization）。** 在 `forward_blocks` 里，用按词元对称的 8 位整数量化存放 GPT-2 的缓存键和值：对每个词元向量 $\mathbf{u} \in \mathbb{R}^d$，计算尺度 $s = \max_j |u_j| / 127$，量化为 $\tilde{\mathbf{u}} = s \cdot \textrm{round}(\mathbf{u} / s)$，并在注意力中使用 $\tilde{\mathbf{u}}$。测量把键和值量化到 8 位（比我们的 FP32 缓存小 $4\times$，比 BF16 小 $2\times$）与量化到 4 位（`max / 7`，$8\times$ / $4\times$）时，`x` 上 `tail_loss` 的变化。
    :exlabel:`ex_kv-cache-quantization`
 
-5. **注意力汇与虚拟汇 logit（$\textrm{softmax}_1$）。** :citet:`Xiao.Tian.Chen.ea.2024` 和 gpt-oss（:numref:`tab_modern-recipe`）指出，注意力头之所以需要注意力汇，是因为标准 softmax 迫使注意力权重之和为 $1$。
-   1. 把 `forward_blocks` 中的 softmax 换成 $\textrm{softmax}_1(\mathbf{s})_j = \frac{e^{s_j}}{e^{b} + \sum_{m} e^{s_m}}$（在分母里加上一个不属于任何词元的汇 logit $b = 5.0$，而不添加任何值向量）。
-   2. 在 GPT-2 上取 $b = 5.0$，评估纯滑动窗口（$w = 256, s = 0$ 个保留的汇词元）。这个虚拟的分母 logit 消除了多少 $s = 0$ 时的损失尖峰？
+5. **注意力下沉与虚拟下沉 logit（$\textrm{softmax}_1$）。** :citet:`Xiao.Tian.Chen.ea.2024` 和 gpt-oss（:numref:`tab_modern-recipe`）指出，注意力头之所以需要注意力下沉，是因为标准 softmax 迫使注意力权重之和为 $1$。
+   1. 把 `forward_blocks` 中的 softmax 换成 $\textrm{softmax}_1(\mathbf{s})_j = \frac{e^{s_j}}{e^{b} + \sum_{m} e^{s_m}}$（在分母里加上一个不属于任何词元的下沉 logit $b = 5.0$，而不添加任何值向量）。
+   2. 在 GPT-2 上取 $b = 5.0$，评估纯滑动窗口（$w = 256, s = 0$ 个保留的下沉词元）。这个虚拟的分母 logit 消除了多少 $s = 0$ 时的损失尖峰？
    :exlabel:`ex_kv-cache-sink-logit`
 
 6. **把低秩键值重建吸收进 $\mathbf{W}_q$ 和 $\mathbf{W}_o$。** 设第 $\ell$ 层把每个词元 $j$ 压缩成单个潜向量 $\mathbf{c}_j \in \mathbb{R}^r$（$r \ll d_h H$），头 $m$ 的键和值由此重建：$\mathbf{k}_{j,m} = \mathbf{c}_j \mathbf{B}_{k,m}$，以及 $\mathbf{v}_{j,m} = \mathbf{c}_j \mathbf{B}_{v,m}$（$\mathbf{B}_{k,m}, \mathbf{B}_{v,m} \in \mathbb{R}^{r \times d_h}$）。
@@ -861,7 +861,7 @@ print(f'full attention:            loss {full:.2f}, '
    2. 解释为什么在解码时把 $\mathbf{B}_{k,m}^\top$ 吸收进 $\mathbf{W}_{q,m}$、把 $\mathbf{B}_{v,m}$ 吸收进 $\mathbf{W}_{o,m}$，就可以始终不在高带宽显存中物化（materialize）完整的键 $\mathbf{k}_{j,m}$ 或值 $\mathbf{v}_{j,m}$；并解释为什么 DeepSeek-V2/V3 把旋转位置编码用在单独一条较窄的解耦键 $\mathbf{k}_j^{\textrm{RoPE}}$ 上，而不是去旋转 $\mathbf{c}_j \mathbf{B}_{k,m}$。
    :exlabel:`ex_kv-cache-absorbed`
 
-7. **实现固定大小的流式环形缓冲（ring buffer）缓存。** 为 `init_cache` 和 `forward_cached` 写一个 `StreamingCache` 变体，每一层只预分配 $s + w$ 个词元槽位（把前 $s = 4$ 个注意力汇位置留在槽位 $0 \dots s-1$，并在 $t \ge s$ 时于环形缓冲中覆写槽位 $s + ((t - s) \bmod w)$），并验证它用常数级的 $O(s + w)$ 缓存显存生成 2,048 个词元。`gpt2` 只有 1,024 个学习到的位置，因此要么使用带旋转位置的模型（`pos='rope'`），其位置下标可以无限增长，要么像 :citet:`Xiao.Tian.Chen.ea.2024` 那样，把 `gpt2` 的每个词元指定为其缓存槽位所对应的位置。
+7. **实现固定大小的流式环形缓冲（ring buffer）缓存。** 为 `init_cache` 和 `forward_cached` 写一个 `StreamingCache` 变体，每一层只预分配 $s + w$ 个词元槽位（把前 $s = 4$ 个注意力下沉位置留在槽位 $0 \dots s-1$，并在 $t \ge s$ 时于环形缓冲中覆写槽位 $s + ((t - s) \bmod w)$），并验证它用常数级的 $O(s + w)$ 缓存显存生成 2,048 个词元。`gpt2` 只有 1,024 个学习到的位置，因此要么使用带旋转位置的模型（`pos='rope'`），其位置下标可以无限增长，要么像 :citet:`Xiao.Tian.Chen.ea.2024` 那样，把 `gpt2` 的每个词元指定为其缓存槽位所对应的位置。
    :exlabel:`ex_kv-cache-streaming`
 
 [讨论](https://d2l.discourse.group/t/36776)
@@ -872,7 +872,7 @@ print(f'full attention:            loss {full:.2f}, '
 ::: {.cover}
 [Dive into Deep Learning · §11.3]{.kicker}
 
-键值缓存、硬件屋顶线与缓存缩减<br>**键值缓存 · 预填充与解码 · 算术强度 · 批量吞吐 · 分组查询注意力与上训练 · 低秩多头潜变量注意力 · 注意力汇**
+键值缓存、硬件屋顶线与缓存缩减<br>**键值缓存 · 预填充与解码 · 算术强度 · 批量吞吐 · 分组查询注意力与继续训练 · 低秩多头潜变量注意力 · 注意力下沉**
 :::
 :::
 
@@ -1082,7 +1082,7 @@ $$\mathrm{Throughput}(B, n) \le \frac{B \, \mathcal{B}_{\mathrm{HBM}}}{M_{\mathr
 - 因为显存容量和大批量吞吐上限 $\mathcal{B}_{\text{HBM}} / M_{\text{KV}}(n, 1)$ 都与 $M_{\text{KV}}(n, 1) = 2 b L n H_{\text{kv}} d_h$ 成反比，现代大语言模型（large language model, LLM）把三个因子全部压缩：
   1. **头数（$H_{\text{kv}}$）：** 分组查询注意力与多查询注意力（$4\text{--}8\times$）。
   2. **特征（feature）宽度（$2 H_{\text{kv}} d_h$）：** 低秩奇异值分解 / 多头潜变量注意力（$6\text{--}16\times$）。
-  3. **序列长度（$n$）：** 滑动窗口 $w$ 加上 $s$ 个注意力汇。
+  3. **序列长度（$n$）：** 滑动窗口 $w$ 加上 $s$ 个注意力下沉。
 :::
 
 ::: {.col .fig .big}
@@ -1107,8 +1107,8 @@ $$\mathrm{Throughput}(B, n) \le \frac{B \, \mathcal{B}_{\mathrm{HBM}}}{M_{\mathr
 :::
 :::
 
-::: {.slide title="用上训练把多头注意力检查点转成分组查询注意力"}
-[检查点上训练]{.kicker}
+::: {.slide title="用继续训练把多头注意力检查点转成分组查询注意力"}
+[检查点继续训练]{.kicker}
 
 能否把一个已经训练好的多头检查点（$H_{\text{kv}} = H$）转换成一个分组查询注意力模型（$H_{\text{kv}} = H/G$），而不必从头重新训练？
 
@@ -1117,7 +1117,7 @@ $$\mathbf{W}_k^{(\mathcal{G})} = \frac{1}{G}\sum_{h \in \mathcal{G}} \mathbf{W}_
 @!kv-cache-cache-against-quality
 
 - **从头训练：** 分组查询注意力（$H_{\text{kv}} = 2$，缓存缩小 $4\times$）与多头注意力（$H_{\text{kv}} = 8$）同为 **$1.34\text{ nats/byte}$**。
-- **均值池化加上 $5\text{--}10\%$ 的上训练：** 零样本转换从接近 $2.8\text{ nats}$ 起步，但只需 $100$ 步（$10\%$）上训练就恢复到 **$1.47\text{--}1.48\text{ nats}$**——远好于只保留第一个头（`first`），也远好于从头训练 50 步（$2.7\text{ nats}$）。
+- **均值池化加上 $5\text{--}10\%$ 的继续训练：** 零样本转换从接近 $2.8\text{ nats}$ 起步，但只需 $100$ 步（$10\%$）继续训练就恢复到 **$1.47\text{--}1.48\text{ nats}$**——远好于只保留第一个头（`first`），也远好于从头训练 50 步（$2.7\text{ nats}$）。
 :::
 
 ::: {.slide title="轴 2：低秩键值子空间与潜变量注意力"}
@@ -1137,8 +1137,8 @@ $$\mathbf{W}_k^{(\mathcal{G})} = \frac{1}{G}\sum_{h \in \mathcal{G}} \mathbf{W}_
 :::
 :::
 
-::: {.slide title="轴 3：没有注意力汇，滑动窗口就会失败"}
-[注意力汇现象]{.kicker}
+::: {.slide title="轴 3：没有注意力下沉，滑动窗口就会失败"}
+[注意力下沉现象]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
@@ -1154,15 +1154,15 @@ $$\mathbf{W}_k^{(\mathcal{G})} = \frac{1}{G}\sum_{h \in \mathcal{G}} \mathbf{W}_
 :::
 :::
 
-::: {.slide title="用汇词元恢复滑动窗口的困惑度"}
-[StreamingLLM 与注意力汇]{.kicker}
+::: {.slide title="用下沉词元恢复滑动窗口的困惑度"}
+[StreamingLLM 与注意力下沉]{.kicker}
 
-只把 $s \in \{1, 4\}$ 个开头的**注意力汇**词元永久留在缓存槽位 $0 \dots s-1$ 里，并与 $w = 256$ 个滚动窗口槽位放在一起（缓存词元一共 $w + s$ 个，Xiao 等人 2024），即可零样本地治好这种崩溃：
+只把 $s \in \{1, 4\}$ 个开头的**注意力下沉**词元永久留在缓存槽位 $0 \dots s-1$ 里，并与 $w = 256$ 个滚动窗口槽位放在一起（缓存词元一共 $w + s$ 个，Xiao 等人 2024），即可零样本地治好这种崩溃：
 
 @!kv-cache-a-window-needs-a-sink-2
 
 ::: {.d2l-note}
-只保留一个注意力汇词元（$s = 1$），就能把困惑度从 $\approx 3{,}840$ 降回 $47$（$s = 4$ 达到 $43$，而完整的 $1{,}024$ 个词元注意力是 $36$）。现代架构（例如 `gpt-oss`）更进一步，在 softmax 分母里给每个注意力头一个可学习的虚拟汇偏置。
+只保留一个注意力下沉词元（$s = 1$），就能把困惑度从 $\approx 3{,}840$ 降回 $47$（$s = 4$ 达到 $43$，而完整的 $1{,}024$ 个词元注意力是 $36$）。现代架构（例如 `gpt-oss`）更进一步，在 softmax 分母里给每个注意力头一个可学习的虚拟下沉偏置。
 :::
 :::
 
@@ -1173,7 +1173,7 @@ $$\mathbf{W}_k^{(\mathcal{G})} = \frac{1}{G}\sum_{h \in \mathcal{G}} \mathbf{W}_
 
 1. **70B 分组查询注意力的缓存占用：** Llama 3.1 70B 有 $L = 80$ 层、$H = 64$ 个查询头、宽度为 $d_h = 128$ 的 $H_{\text{kv}} = 8$ 个键值头，以及 BF16 权重（$140\text{ GB}$）和缓存（$b = 2\text{ B}$）。它的键值缓存每词元是多少千字节？单条序列的缓存占用在什么上下文长度 $n$ 上等于 $140\text{ GB}$ 的权重（分组查询注意力与多头注意力分别是多少）？
 2. **半饱和批量大小：** 对 FP32 的 GPT-2 Small（$M_{\text{weights}} \approx 498\text{ MB}$，每词元 $72\text{ KiB/token}$），在上下文 $n = 4{,}096$ 时，键值缓存流量等于权重流量的批量大小 $B_{1/2}$ 是多少？在 $1\text{ TB/s}$ 下，解码吞吐的渐近上限是多少？
-3. **窗口加注意力汇的显存：** 在 GPT-2 Small（FP32）上生成 $100{,}000$ 个词元时，窗口 $w = 256$、注意力汇 $s = 4$ 的流式缓存要用多少显存？
+3. **窗口加注意力下沉的显存：** 在 GPT-2 Small（FP32）上生成 $100{,}000$ 个词元时，窗口 $w = 256$、注意力下沉 $s = 4$ 的流式缓存要用多少显存？
 :::
 
 ::: {.slide title="概念检查：屋顶线与键值缓存大小（答案）"}
@@ -1197,6 +1197,6 @@ $$\mathbf{W}_k^{(\mathcal{G})} = \frac{1}{G}\sum_{h \in \mathcal{G}} \mathbf{W}_
 | **键值缓存占用** | $M_{\text{KV}}(n, B) = 2 b B L n H_{\text{kv}} d_h$ | 随批量 $B$ 和上下文 $n$ 线性增长（GPT-2 上 $n = 4096$ 时为 $288\text{ MiB}$） |
 | **预填充与解码** | $I_{\text{prefill}} \approx \frac{2Bn}{b_w} \gg I^*$；$I_{\text{decode}} \le \frac{2}{b_w} \ll I^*$ | 预填充是**计算受限**（$>10^5\text{ tok/s}$）；解码是**带宽受限**（$\sim 10^3\text{ tok/s}$） |
 | **批量解码** | $\text{Throughput}(B,n) \le \frac{B \mathcal{B}_{\text{HBM}}}{M_{\text{weights}} + B M_{\text{KV}}(n,1)}$ | 当 $B \ll B_{1/2}$ 时线性加速；在 $\mathcal{B}_{\text{HBM}} / M_{\text{KV}}(n,1)$ 处饱和 |
-| **分组查询注意力 / 多查询注意力** | $G = H / H_{\text{kv}}$ 个查询头共享 1 个键值头 | 缓存缩小 $G\times$；多头注意力检查点经均值池化加上 $5\text{--}10\%$ 的上训练即可转换 |
-| **低秩 / 多头潜变量注意力与注意力汇** | 秩为 $r$ 的潜变量 $\mathbf{c}_t \in \mathbb{R}^r$；窗口 $w + s$ 个注意力汇 | 宽度压缩 $6\text{--}16\times$；$s \ge 1$ 个注意力汇词元可防止滑动窗口的 softmax 崩溃 |
+| **分组查询注意力 / 多查询注意力** | $G = H / H_{\text{kv}}$ 个查询头共享 1 个键值头 | 缓存缩小 $G\times$；多头注意力检查点经均值池化加上 $5\text{--}10\%$ 的继续训练即可转换 |
+| **低秩 / 多头潜变量注意力与注意力下沉** | 秩为 $r$ 的潜变量 $\mathbf{c}_t \in \mathbb{R}^r$；窗口 $w + s$ 个注意力下沉 | 宽度压缩 $6\text{--}16\times$；$s \ge 1$ 个注意力下沉词元可防止滑动窗口的 softmax 崩溃 |
 :::

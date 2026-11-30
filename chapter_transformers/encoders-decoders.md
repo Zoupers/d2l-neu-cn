@@ -1,7 +1,7 @@
 # 编码器、解码器与交叉注意力（Encoders, Decoders, and Cross-Attention）
 :label:`sec_transformer`
 
-我们迄今构建的每一个 Transformer 栈都是**因果解码器（causal decoder）**（:numref:`sec_gpt`）：三角掩码（mask）把词元（token） $i$ 限制为只能关注前缀（prefix）位置 $j \le i$，从而把单次前向传播变成 $T$ 个并行的下一词元预测（next-token prediction）。逐个生成词元时，因果掩码（causal mask）必不可少，因为未来的词元在推理（inference）时尚不存在。当*整个*输入序列（sequence）已经可用时，例如为检索嵌入（embedding）一篇文档、对词元分类、为翻译编码源句，或编码图像图块（patch）网格（:numref:`sec_vision-transformer`），禁止位置 $i$ 读取位置 $j > i$ 就会丢掉周围上下文（context）的一半。
+我们迄今构建的每一个 Transformer 栈都是**因果解码器（causal decoder）**（:numref:`sec_gpt`）：三角掩码（mask）把词元（token） $i$ 限制为只能关注前缀（prefix）位置 $j \le i$，从而把单次前向传播变成 $T$ 个并行的下一词元预测（next-token prediction）。逐个生成词元时，因果掩码（causal mask）必不可少，因为未来的词元在推理（inference）时尚不存在。当*整个*输入序列（sequence）已经可用时，例如为检索嵌入（embedding）一篇文档、对词元分类、为翻译编码源句，或编码图像块（patch）网格（:numref:`sec_vision-transformer`），禁止位置 $i$ 读取位置 $j > i$ 就会丢掉周围上下文（context）的一半。
 
 取决于计算开始时哪些词元可用，以及输入与输出是否属于同一序列，同一个 `TransformerBlock`（Transformer 块（Transformer block），:numref:`sec_transformer-block`）支持三种典型接线（wiring）（:numref:`fig_three-wirings`）：
 

@@ -670,7 +670,7 @@ for name, row in rows.items():
 我们的考察说明，为何仅凭注意力热图并不足以充当机制性解释：
 
 * **重要的注意力头可以有不起眼的图：** 块1里那些不是前一词元头的头，在热图中看起来毫无作为，然而消融它们却破坏了块2的检索。
-* **尖锐的图可以几乎没有作用：** 在预训练语言模型中，闲置的注意力头常常把大部分权重放在第一个词元上（一个*注意力汇（attention sink）*），其 OV 向量的范数接近于零 :cite:`Xiao.Tian.Chen.ea.2024,Gu.Pang.Du.ea.2025`。
+* **尖锐的图可以几乎没有作用：** 在预训练语言模型中，闲置的注意力头常常把大部分权重放在第一个词元上（一个*注意力下沉（attention sink）*），其 OV 向量的范数接近于零 :cite:`Xiao.Tian.Chen.ea.2024,Gu.Pang.Du.ea.2025`。
 
 :numref:`tab_induction-evidence` 总结了用来验证归纳回路的证据层级。
 
@@ -1044,20 +1044,20 @@ $$\mathbb{E}\!\left[\frac{1}{K}\right] = \frac{1 - (1 - p)^L}{L p} \approx 0.84 
 | **5. 置零 / 均值消融** | 因果干预 | 块1的两组以及块2的注意力头在因果上都是必需的 | 置零消融会挪动流的范数（用均值消融来核验） |
 :::
 
-::: {.slide title="概念检查：回路、复合与注意力汇"}
+::: {.slide title="概念检查：回路、复合与注意力下沉"}
 [检查你的理解]{.kicker}
 
 检验你对 QK/OV 回路与机制性干预的理解：
 
 1. **Q 复合、K 复合与 V 复合：** 当块2的注意力头计算得分 $\mathbf{h}_i^{(1)\top}\mathbf{W}_{\mathrm{QK}}^{2}\mathbf{h}_j^{(1)}$ 时，为何归纳回路依赖的是 **K 复合**（$\mathbf{e}_{x_i}^\top \mathbf{W}_{\mathrm{QK}}^{2} \mathbf{W}_{\mathrm{OV}}^{1} \mathbf{e}_{x_{j-1}}$），而不是 Q 复合？
-2. **注意力汇：** 在预训练的大语言模型中，许多注意力头在几乎所有查询上都把 $> 80\%$ 的注意力权重放在最开头的词元（`<bos>`）上。在声称 `<bos>` 携带关键的语义信息之前，你应当测量哪两个量？
+2. **注意力下沉：** 在预训练的大语言模型中，许多注意力头在几乎所有查询上都把 $> 80\%$ 的注意力权重放在最开头的词元（`<bos>`）上。在声称 `<bos>` 携带关键的语义信息之前，你应当测量哪两个量？
 3. **零块的二元组环：** 为何一个嵌入与反嵌入 logit 相绑定、从而 $\mathbf{z}_i = \mathbf{E}\,\mathbf{e}_{x_i}$ 的零块模型，永远不能使 `t` $\to$ `h` $\to$ `e` $\to$ `␣` $\to$ `t` 成为每个词元的最优预测后继？
 
 ::: {.d2l-note .fragment .fade-up}
 **答案：**
 
 1. 因为目标位置 $i$ 处的查询就是当前词元 $x_i = [\mathrm{A}]$ 本身（$\mathbf{e}_{x_i}$），而源位置 $j$（$x_j = [\mathrm{B}]$）处的*键*必须包含块1的 OV 输出，该输出编码着它的前驱是 $x_{j-1} = [\mathrm{A}]$。
-2. （1）OV 输出向量的范数 $\|\mathbf{W}_{\mathrm{OV}}\mathbf{h}_{\langle\mathrm{bos}\rangle}\|$（对一个吸收未被使用的 softmax 质量的**注意力汇**而言，该范数接近于零），以及（2）在注意力头消融下损失的变化。
+2. （1）OV 输出向量的范数 $\|\mathbf{W}_{\mathrm{OV}}\mathbf{h}_{\langle\mathrm{bos}\rangle}\|$（对一个吸收未被使用的 softmax 质量的**注意力下沉**而言，该范数接近于零），以及（2）在注意力头消融下损失的变化。
 3. 要让 $b \neq a$ 压过 $a$ 的自身 logit $\mathbf{e}_a^\top\mathbf{e}_a$，柯西–施瓦茨（Cauchy–Schwarz）不等式要求 $\|\mathbf{e}_b\| > \|\mathbf{e}_a\|$，而这不可能在一个闭环 $\|\mathbf{e}_{\texttt{t}}\| < \|\mathbf{e}_{\texttt{h}}\| < \|\mathbf{e}_{\texttt{e}}\| < \|\mathbf{e}_{\texttt{␣}}\| < \|\mathbf{e}_{\texttt{t}}\|$ 上成立。
 :::
 :::
@@ -1072,5 +1072,5 @@ $$\mathbb{E}\!\left[\frac{1}{K}\right] = \frac{1 - (1 - p)^L}{L p} \approx 0.84 
 | **残差流** | $\mathbf{h}_i^{(\ell)} = \mathbf{h}_i^{(\ell-1)} + \sum_{m, j \le i} \alpha_{ij}^{\ell m}\mathbf{W}_{\mathrm{OV}}^{\ell m}\mathbf{h}_j^{(\ell-1)}$ | 共享的宽度为 $d$ 的向量总线 | 让更后面的层能够读取并复合更早注意力头的输出 |
 | **跳跃三元组** | 由 $\alpha_{ij}^m$ 加权的 $\mathbf{E}\,\mathbf{W}_{\mathrm{OV}}^m\,\mathbf{e}_{x_j}$ | $N = 1$ 层注意力 | 实现 $x_j \ldots x_i \to x_{\textrm{next}}$ 与单词元复制 |
 | **归纳回路** | K 复合 $\mathbf{e}_{x_i}^\top \mathbf{W}_{\mathrm{QK}}^{2m'} \mathbf{W}_{\mathrm{OV}}^{1m} \mathbf{e}_{x_{j-1}}$ | **$N \ge 2$ 层注意力** | 完成新颖的上下文模式 $[\mathrm{A}][\mathrm{B}] \ldots [\mathrm{A}]$ $\to$ $[\mathrm{B}]$ |
-| **复制矩阵与消融** | $C_{ab} = \mathbf{e}_b^\top \mathbf{W}_{\mathrm{OV}}\bar{\mathbf{h}}_a$；置零/均值 $\mathbf{W}_o^m$ | 权重 + 干预 | 把真正的因果回路与注意力汇、捷径区分开 |
+| **复制矩阵与消融** | $C_{ab} = \mathbf{e}_b^\top \mathbf{W}_{\mathrm{OV}}\bar{\mathbf{h}}_a$；置零/均值 $\mathbf{W}_o^m$ | 权重 + 干预 | 把真正的因果回路与注意力下沉、捷径区分开 |
 :::

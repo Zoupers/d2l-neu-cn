@@ -450,7 +450,7 @@ d2l.show_heatmaps(attention.attention_weights[None], xlabel='keys',
 
 1. 唯一的匹配（`i`、`o`）把几乎全部权重集中到它们的配对字母上。
 2. 重复的匹配（`a`、`t`、`n`）把权重均分到 `"translation"` 里该字母的每一次出现上，因为只含内容的键并不携带位置身份。
-3. 没有匹配上的查询（`e`）把概率质量铺到随机的键上，因为即便不存在相关的键，softmax 权重也必须求和为 1（在训练好的语言模型里，起始词元常常作为*注意力汇*（attention sink）吸收这些用不上的质量，:cite:`Xiao.Tian.Chen.ea.2024`）。
+3. 没有匹配上的查询（`e`）把概率质量铺到随机的键上，因为即便不存在相关的键，softmax 权重也必须求和为 1（在训练好的语言模型里，起始词元常常作为*注意力下沉*（attention sink）吸收这些用不上的质量，:cite:`Xiao.Tian.Chen.ea.2024`）。
 
 ## 作为学习对齐的注意力（Attention as Learned Alignment）
 :label:`subsec_learned-alignment`
@@ -919,7 +919,7 @@ d2l.show_heatmaps(maps[None], xlabel='source', ylabel='target',
 - 给 `"attention"` 和 `"translation"` 里每一个不同的字母一个随机嵌入 $\mathbf{e} \in \mathbb{R}^{32}$（相同字母的得分 $\approx \sqrt{32} \approx 5.7$；不同字母的得分 $\approx 0 \pm 1$）：
 - **唯一匹配（`i`、`o`）：** 把将近 $100\%$ 的权重集中到自己的配对字母上。
 - **重复匹配（`a`、`t`、`n`）：** 把权重*均分*到所有副本上——仅凭内容无法区分位置。
-- **没有匹配的查询（`e`）：** 被迫求和为 $1$，把质量铺到随机的键上（这促使人们在大语言模型（LLM）里使用**注意力汇**）。
+- **没有匹配的查询（`e`）：** 被迫求和为 $1$，把质量铺到随机的键上（这促使人们在大语言模型（LLM）里使用**注意力下沉**）。
 :::
 
 ::: {.col .fig}

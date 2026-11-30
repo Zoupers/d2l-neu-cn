@@ -148,7 +148,7 @@ Word-for-word:    Have you yourself already this excellent textbook looked at?
 ![判别式模型把数据映射到标签；生成式模型把一段描述映射到数据。](../img/intro-generative.svg)
 :label:`fig_discriminative_generative`
 
-其中影响最为重大的，是*自监督学习*。它直接从无标签数据制造出监督目标：预测网页文本中的下一个词元，填入被掩码的词 :cite:`Devlin.Chang.Lee.ea.2018`，或重建被掩码的图像图块（patch） :cite:`he2022masked`。在数万亿个词上预测每一个下一个词元，迫使单独一个网络把句法、世界知识、代码结构和推理模式内化下来，而无须任何一条人工标签。把这样一个通用的*基座模型*（base model）训练一次，称为*预训练*；其后经由监督*微调*（fine-tuning）、人类偏好对齐（human-preference alignment）以及工具的使用来适配它，就把一个预训练的骨干（backbone）变成分类器、助手，或自主的编程智能体（agent）（:numref:`fig_pretrain_adapt`）。
+其中影响最为重大的，是*自监督学习*。它直接从无标签数据制造出监督目标：预测网页文本中的下一个词元，填入被掩码的词 :cite:`Devlin.Chang.Lee.ea.2018`，或重建被掩码的图像块（patch） :cite:`he2022masked`。在数万亿个词上预测每一个下一个词元，迫使单独一个网络把句法、世界知识、代码结构和推理模式内化下来，而无须任何一条人工标签。把这样一个通用的*基座模型*（base model）训练一次，称为*预训练*；其后经由监督*微调*（fine-tuning）、人类偏好对齐（human-preference alignment）以及工具的使用来适配它，就把一个预训练的骨干（backbone）变成分类器、助手，或自主的编程智能体（agent）（:numref:`fig_pretrain_adapt`）。
 
 ![预训练一次，适配许多次。单独一个模型在网页文本上通过预测下一个词元来预训练，没有任何标签。在带标签的样例上微调、从人类偏好中学习，以及使用工具，把得到的基座模型变成分类器、助手或智能体。](../img/intro-pretrain-adapt.svg)
 :label:`fig_pretrain_adapt`

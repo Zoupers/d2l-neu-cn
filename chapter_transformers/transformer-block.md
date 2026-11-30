@@ -1,13 +1,13 @@
-# The Transformer Block
+# Transformer 块（The Transformer Block）
 :label:`sec_transformer-block`
 
-Self-attention (:numref:`chap_attention`) mixes information across sequence positions: each token's output is a weighted average of value vectors from the positions it attends to. On its own, however, an attention layer applies only linear projections ($W_Q, W_K, W_V, W_O$) around the weighted sum. Without a position-wise nonlinearity, residual connections, and normalization, stacking attention layers cannot build hierarchical per-token features or propagate signals reliably across dozens of layers.
+自注意力（self-attention）（:numref:`chap_attention`）在序列（sequence）的各个位置之间混合信息：每个词元（token）的输出，是它所关注的那些位置上的值（value）向量的加权平均。然而，注意力（attention）层（layer）本身只在这个加权和的周围施加线性投影（$W_Q, W_K, W_V, W_O$）。若没有逐位置的非线性、残差连接（residual connection）和归一化（normalization），把注意力层堆叠起来，既无法构建层次化的逐词元特征，也无法在数十层之间可靠地传播信号。
 
-The **Transformer block** :cite:`Vaswani.Shazeer.Parmar.ea.2017` pairs multi-head attention with a position-wise **feed-forward network (FFN)**, wraps each sublayer in an additive **residual connection** :cite:`He.Zhang.Ren.ea.2016`, and stabilizes activations with **layer normalization** (:numref:`fig_transformer-block`). Three design upgrades separate modern blocks from the original 2017 Transformer:
+**Transformer 块（Transformer block）** :cite:`Vaswani.Shazeer.Parmar.ea.2017` 把多头注意力（multi-head attention）与逐位置的**前馈网络（feed-forward network, FFN）**配对，用可加的**残差连接**包住每个子层 :cite:`He.Zhang.Ren.ea.2016`，并用**层归一化（layer normalization, LayerNorm）**稳定激活（:numref:`fig_transformer-block`）。三项设计升级把现代的块与 2017 年最初的 Transformer 区分开来：
 
-1. **Normalization placement:** Moving normalization from the residual stream itself (**post-norm**) to the input of each sublayer (**pre-norm**) preserves an unattenuated identity path across depth.
-2. **Normalization form:** Replacing mean-centered `LayerNorm` with root-mean-square normalization (**`RMSNorm`**) and optional per-head **query--key normalization (`QK-Norm`)** bounds activations and attention logits with less memory-bandwidth overhead.
-3. **Gated feed-forward networks:** Replacing the two-matrix ReLU/GELU MLP ($d_{\textrm{ff}} = 4d$) with a gated **`SwiGLU`** network ($d_{\textrm{ff}} \approx \frac{8}{3}d$) improves representation quality at the exact same $8d^2$ parameter and FLOP budget.
+1. **归一化的放置：**把归一化从残差流（residual stream）本身（**后置归一化（post-norm）**）移到每个子层的输入（**前置归一化（pre-norm）**），从而在深度上保留一条不被衰减的恒等路径。
+2. **归一化的形式：**用均方根归一化（root mean square normalization, RMSNorm）（**`RMSNorm`**），以及可选的、逐注意力头（attention head）的**查询–键归一化（query–key normalization, QK-Norm）**（`QK-Norm`），替换以均值为中心的 `LayerNorm`，从而以更少的显存带宽开销约束激活与注意力 logit。
+3. **门控前馈网络：**用门控的 **`SwiGLU`** 网络（$d_{\textrm{ff}} \approx \frac{8}{3}d$）替换双矩阵的 ReLU/GELU 多层感知机（multilayer perceptron, MLP）（$d_{\textrm{ff}} = 4d$），在完全相同的 $8d^2$ 参数（parameter）与浮点运算（FLOP）预算下提升表示质量。
 
 ```{.python .input #transformer-block-the-transformer-block}
 %%tab pytorch
@@ -30,14 +30,14 @@ import optax
 from d2l import jax as d2l
 ```
 
-## Components of a Transformer Block
+## Transformer 块的组成部分（Components of a Transformer Block）
 
-A Transformer block operates on a shared **residual stream** $\mathbf{X} \in \mathbb{R}^{B \times n \times d}$ (:numref:`sec_what-attention-computes`). Rather than overwriting $\mathbf{X}$, two consecutive sublayers read from the stream, compute an update, and add their result back:
+Transformer 块作用在共享的**残差流** $\mathbf{X} \in \mathbb{R}^{B \times n \times d}$ 上（:numref:`sec_what-attention-computes`）。两个相继的子层并不覆盖 $\mathbf{X}$，而是从流中读取、计算一份更新，再把结果加回去：
 
-- **Multi-head attention (token mixing)** is the only place where sequence positions interact: each token queries the sequence (:numref:`sec_multihead-attention`) and adds the retrieved context vector to its stream.
-- **Position-wise feed-forward network (channel mixing)** applies the same MLP independently to each token vector $\mathbf{x}_i \in \mathbb{R}^d$, transforming the features accumulated by attention. Roughly two-thirds of a dense block's parameters reside in the FFN.
+- **多头注意力（词元混合）**是序列位置发生交互的唯一之处：每个词元查询（query）序列（:numref:`sec_multihead-attention`），并把取回的上下文（context）向量加到自己的流上。
+- **逐位置前馈网络（通道（channel）混合）**对每个词元向量 $\mathbf{x}_i \in \mathbb{R}^d$ 独立地施加同一个多层感知机，变换注意力所累积的特征（feature）。一个稠密（dense）块大约三分之二的参数位于前馈网络之中。
 
-In the **pre-norm** arrangement used by modern Transformers (:numref:`fig_transformer-block`), each sublayer normalizes its own input before computing its update:
+在现代 Transformer 所用的**前置归一化**安排中（:numref:`fig_transformer-block`），每个子层在计算自己的更新之前，先归一化自己的输入：
 
 $$
 \begin{aligned}
@@ -47,14 +47,14 @@ $$
 $$
 :eqlabel:`eq_preln-block`
 
-![The transformer block: attention and a position-wise FFN read from the residual stream and add their results back. Left, the 2017 arrangement: normalization sits on the stream itself, after each addition. Right, the modern arrangement: normalization moves onto each branch, and the stream runs uninterrupted from input to output.](../img/mdl-transformers-block-anatomy.svg)
+![Transformer 块：注意力与逐位置前馈网络从残差流读取，再把结果加回去。左侧是 2017 年的安排：归一化位于流本身之上，在每次相加之后。右侧是现代安排：归一化移到每个分支上，流从输入到输出不间断地贯通。](../img/mdl-transformers-block-anatomy.svg)
 :label:`fig_transformer-block`
 
-## Normalization
+## 归一化（Normalization）
 
-### Pre-Norm vs. Post-Norm
+### 前置归一化与后置归一化（Pre-Norm vs. Post-Norm）
 
-The original 2017 Transformer :cite:`Vaswani.Shazeer.Parmar.ea.2017` and BERT :cite:`Devlin.Chang.Lee.ea.2018` used **post-norm**, placing normalization *on the residual stream itself* after each addition:
+2017 年最初的 Transformer :cite:`Vaswani.Shazeer.Parmar.ea.2017` 与 BERT :cite:`Devlin.Chang.Lee.ea.2018` 使用**后置归一化**，在每次相加之后把归一化放在*残差流本身*上：
 
 $$
 \begin{aligned}
@@ -64,7 +64,7 @@ $$
 $$
 :eqlabel:`eq_postln-block`
 
-Why did modern architectures switch from :eqref:`eq_postln-block` to :eqref:`eq_preln-block`? We can see the difference directly at initialization without training a single step, using a minimal block `MiniBlock` whose flag `pre_norm` switches between the two arrangements:
+现代架构为何从 :eqref:`eq_postln-block` 切换到 :eqref:`eq_preln-block`？不必训练（training）哪怕一步，就能在初始化处直接看出差别。我们使用一个最小的块 `MiniBlock`，其标志 `pre_norm` 在两种安排之间切换：
 
 ```{.python .input #transformer-block-two-arrangements}
 %%tab pytorch
@@ -115,14 +115,14 @@ class MiniBlock(nnx.Module):
         return self.norm2(X + self.ffn(X))
 ```
 
-### Signal Propagation and Token Collapse at Initialization
+### 初始化时的信号传播与词元坍缩（Signal Propagation and Token Collapse at Initialization）
 :label:`subsec_signal-propagation`
 
-Consider passing a batch of random unit-variance token vectors $\mathbf{X}^{(0)} \in \mathbb{R}^{B \times n \times d}$ through $L = 32$ freshly initialized blocks. The function `signal_stats` below draws every weight matrix of the stack afresh, with Xavier initialization as in the 2017 Transformer, or with $\mathcal{N}(0, \textrm{std}^2)$ entries if `std` is given. At each block $\ell \in \{1, \dots, L\}$, we track three quantities:
+考虑把一个批量（batch）的、单位方差的随机词元向量 $\mathbf{X}^{(0)} \in \mathbb{R}^{B \times n \times d}$ 送过 $L = 32$ 个刚刚初始化的块。下面的函数 `signal_stats` 为栈中每一个权重（weight）矩阵重新抽样：要么像 2017 年的 Transformer 那样采用 Xavier 初始化，要么在给定 `std` 时让元素取自 $\mathcal{N}(0, \textrm{std}^2)$。在每个块 $\ell \in \{1, \dots, L\}$，我们跟踪三个量：
 
-1. **Stream standard deviation** across all entries of $\mathbf{X}^{(\ell)}$;
-2. **Token spread**, measured as the standard deviation across the $n$ sequence positions (which vanishes if all $n$ tokens collapse onto the same vector); and
-3. **Query gradient norm** $\|\partial \mathcal{L} / \partial W_q^{(\ell)}\|_F$ flowing back from a unit scalar loss at the top of the stack:
+1. **流的标准差**，对 $\mathbf{X}^{(\ell)}$ 的全部元素计算；
+2. **词元散布**，衡量为跨 $n$ 个序列位置的标准差（若全部 $n$ 个词元坍缩到同一个向量上，则该值为零）；
+3. **查询的梯度（gradient）范数** $\|\partial \mathcal{L} / \partial W_q^{(\ell)}\|_F$，从栈顶的单位标量损失（loss）反向流回：
 
 ```{.python .input #transformer-block-signal-propagation-at-initialization-1}
 %%tab pytorch
@@ -187,21 +187,21 @@ def signal_stats(pre_norm, std=None, num_blks=32, num_hiddens=256):
             'grad_q': jnp.stack(grad_q).tolist(), 'proj': proj}
 ```
 
-Why does post-norm lose token diversity across depth? Split each token into the part that all tokens share and the part that is its own, $\mathbf{x}_i = \boldsymbol{\mu} + \boldsymbol{\delta}_i$, where $\boldsymbol{\mu} = \frac{1}{n}\sum_j \mathbf{x}_j$ is the mean over the $n$ positions (:numref:`fig_mdl-transformers-token-collapse`). At initialization the attention weights are close to uniform, so every token receives nearly the same update $\mathbf{u} \approx \mathbf{W}_o\mathbf{W}_v\boldsymbol{\mu}$: the deviations average out and only the mean is passed on. Each of the two projections multiplies the squared length of its input by $g^2 = d\sigma^2$, where $\sigma^2$ is the variance of a weight entry, and the random vector $\mathbf{u}$ is nearly orthogonal to $\boldsymbol{\mu}$. The energy of the shared part therefore grows by the factor $1 + g^4$, while the deviations stay as they were. The normalization that follows cannot repair this. It rescales every token by the same factor, which restores the length of the stream but not the balance between the mean and the deviations.
+后置归一化为何会随深度失去词元多样性？把每个词元分成所有词元共享的部分与它自己的部分，$\mathbf{x}_i = \boldsymbol{\mu} + \boldsymbol{\delta}_i$，其中 $\boldsymbol{\mu} = \frac{1}{n}\sum_j \mathbf{x}_j$ 是 $n$ 个位置上的均值（:numref:`fig_mdl-transformers-token-collapse`）。初始化时注意力权重接近均匀，因此每个词元收到几乎相同的更新 $\mathbf{u} \approx \mathbf{W}_o\mathbf{W}_v\boldsymbol{\mu}$：偏差被平均掉，只有均值被传递下去。两个投影各自把其输入的平方长度乘以 $g^2 = d\sigma^2$，其中 $\sigma^2$ 是一个权重元素的方差，而随机向量 $\mathbf{u}$ 与 $\boldsymbol{\mu}$ 近乎正交。于是共享部分的能量以因子 $1 + g^4$ 增长，偏差则保持原样。随后的归一化无法弥补这一点。它用同一个因子重新缩放每个词元，这恢复了流的长度，却恢复不了均值与偏差之间的平衡。
 
-![Token collapse in one post-norm block. Each token splits into the shared mean $\boldsymbol{\mu}$ and its own deviation $\boldsymbol{\delta}_i$. Nearly uniform attention adds the same update $\mathbf{u} \approx \mathbf{W}_o\mathbf{W}_v\boldsymbol{\mu}$ to every token, so only the mean grows. The normalization that follows rescales all tokens by one factor, which shrinks the deviations. Drawn for Xavier initialization ($g = 1$), where $\mathbf{u}$ is as long as $\boldsymbol{\mu}$ and the factor is $1/\sqrt{2}$.](../img/mdl-transformers-token-collapse.svg)
+![单个后置归一化块中的词元坍缩。每个词元分成共享均值 $\boldsymbol{\mu}$ 与自身偏差 $\boldsymbol{\delta}_i$。近乎均匀的注意力给每个词元加上同一个更新 $\mathbf{u} \approx \mathbf{W}_o\mathbf{W}_v\boldsymbol{\mu}$，因此只有均值在增长。随后的归一化用一个因子重新缩放所有词元，从而缩小偏差。图按 Xavier 初始化（$g = 1$）绘制，此时 $\mathbf{u}$ 与 $\boldsymbol{\mu}$ 等长，该因子为 $1/\sqrt{2}$。](../img/mdl-transformers-token-collapse.svg)
 :label:`fig_mdl-transformers-token-collapse`
 
-Let $\rho = n\|\boldsymbol{\mu}\|^2 / \sum_i \|\boldsymbol{\delta}_i\|^2$ be the ratio of shared to token-specific energy. Each block multiplies $\rho$ by $1 + g^4$. The token spread, the fraction of the stream's norm that lies in the deviations, is $s = (1 + \rho)^{-1/2}$, and $n$ independent random tokens start at $\rho_0 = 1/(n-1)$. After $k$ blocks we thus expect
+令 $\rho = n\|\boldsymbol{\mu}\|^2 / \sum_i \|\boldsymbol{\delta}_i\|^2$ 为共享能量与词元特有能量之比。每个块把 $\rho$ 乘以 $1 + g^4$。词元散布，即流的范数中落在偏差上的那一部分，为 $s = (1 + \rho)^{-1/2}$，而 $n$ 个独立的随机词元从 $\rho_0 = 1/(n-1)$ 出发。因此经过 $k$ 个块之后，我们预期
 
 $$
 s_k \approx \Bigl(1 + \frac{(1 + g^4)^k}{n - 1}\Bigr)^{-1/2}.
 $$
 :eqlabel:`eq_collapse-rate`
 
-Once the mean dominates, the spread shrinks by the factor $1/\sqrt{1 + g^4}$ per block, which is $1/\sqrt{2}$ under Xavier initialization ($g = 1$). Note that the FFN does not appear in :eqref:`eq_collapse-rate`. It acts on each token separately and cannot tell the mean from the deviations, so it changes their ratio very little (Exercise :exref:`ex_transformer-block-ffn-width-rounding`).
+一旦均值占主导，散布就以每个块 $1/\sqrt{1 + g^4}$ 的因子收缩，在 Xavier 初始化（$g = 1$）下即为 $1/\sqrt{2}$。注意前馈网络并不出现在 :eqref:`eq_collapse-rate` 中。它分别作用于每个词元，分不清均值与偏差，因此几乎不改变二者之比（练习 :exref:`ex_transformer-block-ffn-width-rounding`）。
 
-Under pre-norm (:eqref:`eq_preln-block`), the residual stream is never divided by a normalization denominator: unrolling $L$ blocks gives a direct sum $\mathbf{X}^{(L)} = \mathbf{X}^{(0)} + \sum_{\ell=1}^{2L} \mathbf{U}^{(\ell)}$. Because $2L$ independent sublayer outputs add variance to the stream, the unscaled pre-norm stream RMS grows with depth as $\sqrt{1 + 2\ell\sigma^2}$ (to keep the total variance deposited by all $2L$ sublayers $O(1)$ at any depth $L$, GPT-2 :cite:`Radford.Wu.Child.ea.2019` scales the initialization standard deviation of each block's residual output projections `W_o` and `W_2` by $1/\sqrt{2L}$, as we implement in :numref:`sec_gpt` and test in Exercise :exref:`ex_transformer-block-stream-variance`). Meanwhile, in post-norm, BERT :cite:`Devlin.Chang.Lee.ea.2018` slows down the collapse :eqref:`eq_collapse-rate` by initializing all linear weights with a smaller standard deviation $\sigma = 0.02$ (so $g^2 \approx 0.10$ and $g^4 \approx 0.01$ at $d = 256$). Let us compare these three configurations (`post-norm`, `pre-norm`, and `post-norm, std 0.02`) across 32 blocks:
+在前置归一化下（:eqref:`eq_preln-block`），残差流从不被归一化的分母所除：把 $L$ 个块展开，得到直接和 $\mathbf{X}^{(L)} = \mathbf{X}^{(0)} + \sum_{\ell=1}^{2L} \mathbf{U}^{(\ell)}$。由于 $2L$ 个独立的子层输出向流中加入方差，未缩放的前置归一化流的均方根随深度按 $\sqrt{1 + 2\ell\sigma^2}$ 增长（为了使全部 $2L$ 个子层所存入的总方差在任意深度 $L$ 上都是 $O(1)$，GPT-2 :cite:`Radford.Wu.Child.ea.2019` 把每个块的残差输出投影 `W_o` 与 `W_2` 的初始化标准差缩放 $1/\sqrt{2L}$，我们在 :numref:`sec_gpt` 中实现这一点，并在练习 :exref:`ex_transformer-block-stream-variance` 中检验）。与此同时，在后置归一化中，BERT :cite:`Devlin.Chang.Lee.ea.2018` 用更小的标准差 $\sigma = 0.02$ 初始化全部线性权重，从而放慢 :eqref:`eq_collapse-rate` 的坍缩（因此在 $d = 256$ 时 $g^2 \approx 0.10$，且 $g^4 \approx 0.01$）。让我们在 32 个块上比较这三种配置（`post-norm`、`pre-norm` 与 `post-norm, std 0.02`）：
 
 ```{.python .input #transformer-block-signal-propagation-at-initialization}
 %%tab pytorch, jax
@@ -223,7 +223,7 @@ for name, (pre_norm, std) in arms.items():
         f'{n} {g:.1e}' for n, g in s['proj'].items()))
 ```
 
-We plot the measured token spread across blocks $k = 1, \ldots, 32$ next to the prediction :eqref:`eq_collapse-rate` for the two post-norm arms (dotted, with $n = 64$):
+我们把测得的词元散布随块 $k = 1, \ldots, 32$ 的变化，与两条后置归一化分支的预测 :eqref:`eq_collapse-rate` 画在一起（虚线，$n = 64$）：
 
 ```{.python .input #transformer-block-signal-propagation-at-initialization-3}
 %%tab pytorch, jax
@@ -234,11 +234,11 @@ d2l.plot(list(range(1, 33)), [s['spread'] for s in stats.values()]
          legend_loc='lower left')
 ```
 
-Under standard Xavier post-norm (`post-norm`), token spread collapses to nearly zero ($\sim 10^{-4}$) by block 32, closely tracking the prediction :eqref:`eq_collapse-rate`: all tokens in the sequence have been squeezed into nearly identical vectors. The measured curve runs slightly below the dotted one, which is the small contribution of the FFN. Shrinking the post-norm initialization (`post-norm, std 0.02`) slows the per-block contraction enough to preserve token spread across 32 blocks. Pre-norm (`pre-norm`) is not immune, since its attention sublayers also add to the shared mean. But its stream grows with depth, so each update weighs less than the one before, and the spread decays slowly: more than a third of it is left after 32 blocks, even at Xavier scale (the stream RMS meanwhile grows as $\sqrt{L}$ unless paired with $1/\sqrt{2L}$ output-projection scaling; Exercise :exref:`ex_transformer-block-stream-variance`).
+在标准的 Xavier 后置归一化（`post-norm`）下，词元散布到第 32 块时坍缩到近乎为零（$\sim 10^{-4}$），并紧贴预测 :eqref:`eq_collapse-rate`：序列中的所有词元都被挤成近乎相同的向量。实测曲线略低于虚线，这是前馈网络的微小贡献。缩小后置归一化的初始化（`post-norm, std 0.02`）把逐块收缩放慢到足以在 32 个块上保住词元散布。前置归一化（`pre-norm`）也并非免疫，因为它的注意力子层同样会加到共享均值上。但它的流随深度增长，因此每一次更新所占的比重都小于前一次，散布缓慢衰减：即便在 Xavier 尺度下，32 个块之后仍留下三分之一以上（与此同时，流的均方根按 $\sqrt{L}$ 增长，除非配上 $1/\sqrt{2L}$ 的输出投影缩放；练习 :exref:`ex_transformer-block-stream-variance`）。
 
-### Gradients at Initialization
+### 初始化时的梯度（Gradients at Initialization）
 
-Token collapse is a property of the forward pass, but it also decides which weights can learn. We plot the gradient norm $\|\partial \mathcal{L} / \partial W_q^{(\ell)}\|_F$ of the query projection across block index $\ell \in \{1, \dots, 32\}$:
+词元坍缩是前向传播的一种性质，但它也决定哪些权重能够学习。我们绘制查询投影的梯度范数 $\|\partial \mathcal{L} / \partial W_q^{(\ell)}\|_F$ 随块下标 $\ell \in \{1, \dots, 32\}$ 的变化：
 
 ```{.python .input #transformer-block-signal-propagation-at-initialization-2}
 %%tab pytorch, jax
@@ -249,14 +249,14 @@ d2l.plot(list(range(1, 33)), [s['grad_q'] for s in stats.values()],
          legend_loc='lower left')
 ```
 
-In `post-norm`, the query gradient is largest at block 1, around $10^{-2}$, and falls to about $10^{-9}$ at block 32. This is the reverse of the vanishing gradients of a deep MLP, where the layers farthest from the loss receive the least. The gradient is not lost on the way back. It is lost because of what the deep blocks see on the way forward: once the tokens entering a block nearly coincide, every key receives the same score and every value is the same, so moving a query changes nothing in the output. The query gradient accordingly shrinks with the square of the token spread, one factor because the scores differ only through the deviations $\boldsymbol{\delta}_i$ and a second because the values do, and the key gradient shrinks with it. The other weights are not affected. At block 32 the gradients of `W_v` and `W_o` have the same order of magnitude in `post-norm` and `pre-norm` (the last line printed for each arm above).
+在 `post-norm` 中，查询梯度在第 1 块最大，约为 $10^{-2}$，到第 32 块降到约 $10^{-9}$。这与深层多层感知机的梯度消失相反：在后者中，离损失最远的层收到的梯度最少。梯度并不是在回传的路上丢失的。它之所以丢失，是因为深层的块在前向路上所看到的东西：一旦进入某个块的词元近乎重合，每个键（key）都得到相同的得分（score），每个值也相同，因此挪动查询不会改变输出中的任何东西。查询梯度因而随词元散布的平方缩小，一个因子是因为得分只通过偏差 $\boldsymbol{\delta}_i$ 而有所不同，另一个因子是因为值也如此；键的梯度也随之缩小。其他权重不受影响。在第 32 块，`W_v` 与 `W_o` 的梯度在 `post-norm` 与 `pre-norm` 中具有相同的数量级（上面每种配置所打印的最后一行）。
 
-In `pre-norm`, the identity term $I$ in $\partial \mathbf{X}^{(L)} / \partial \mathbf{X}^{(\ell)} = I + \cdots$ carries the gradient from the loss to every block. Its query gradient is not uniform either: it declines by a factor of about 30 over the stack, as the token spread slowly decays. But it stays above $10^{-3}$ where post-norm loses more than six orders of magnitude. :citet:`xiong2020layer` analyze a different imbalance of post-norm Transformers at initialization, namely large gradients for the parameters near the output, and show that this is why post-norm training depends on a learning-rate warmup while pre-norm trains without one.
+在 `pre-norm` 中，$\partial \mathbf{X}^{(L)} / \partial \mathbf{X}^{(\ell)} = I + \cdots$ 里的恒等项 $I$ 把梯度从损失带到每一个块。它的查询梯度同样并不均匀：随着词元散布缓慢衰减，它在整栈上大约下降 30 倍。但它保持在 $10^{-3}$ 以上，而后置归一化则损失六个以上的数量级。:citet:`xiong2020layer` 分析了后置归一化 Transformer 在初始化时的另一种失衡，即靠近输出的参数有很大的梯度，并表明这就是后置归一化的训练依赖学习率（learning rate）预热、而前置归一化不需要预热就能训练的原因。
 
 ### RMSNorm
 :label:`subsec_rmsnorm`
 
-Standard LayerNorm (:numref:`sec_batch_norm`) centers each token vector $\mathbf{x} \in \mathbb{R}^d$ by its mean $\mu = \frac{1}{d}\sum_j x_j$, scales by its standard deviation, and applies learned gain $\boldsymbol{\gamma}$ and bias $\boldsymbol{\beta}$. :citet:`Zhang.Sennrich.2019` showed that mean-centering and the additive bias contribute little to training stability: what matters is normalizing the root-mean-square magnitude. Dropping $\mu$ and $\boldsymbol{\beta}$ yields **RMSNorm**:
+标准的层归一化（:numref:`sec_batch_norm`）用均值 $\mu = \frac{1}{d}\sum_j x_j$ 把每个词元向量 $\mathbf{x} \in \mathbb{R}^d$ 中心化，再按标准差缩放，并施加学到的增益 $\boldsymbol{\gamma}$ 与偏置（bias） $\boldsymbol{\beta}$。:citet:`Zhang.Sennrich.2019` 表明，均值中心化与加性偏置对训练稳定性贡献很小：要紧的是把均方根幅度归一化。丢掉 $\mu$ 与 $\boldsymbol{\beta}$，便得到 **RMSNorm**：
 
 $$
 \begin{aligned}
@@ -266,7 +266,7 @@ $$
 $$
 :eqlabel:`eq_rmsnorm`
 
-where $\boldsymbol{\gamma} \in \mathbb{R}^d$ is initialized to ones and $\epsilon = 10^{-5}$. Because RMSNorm computes only a single mean-of-squares reduction $\frac{1}{d}\sum_j x_j^2$ per token instead of both mean and variance, it performs fewer memory reductions while matching LayerNorm accuracy:
+其中 $\boldsymbol{\gamma} \in \mathbb{R}^d$ 初始化为全 1，且 $\epsilon = 10^{-5}$。因为 RMSNorm 对每个词元只计算一次平方均值归约 $\frac{1}{d}\sum_j x_j^2$，而不是同时计算均值与方差，所以它执行的显存归约更少，同时准确率（accuracy）与层归一化相当：
 
 ```{.python .input #transformer-block-rmsnorm}
 %%tab pytorch
@@ -300,12 +300,12 @@ for name, v in (('x', x), ('3x', 3 * x), ('x + 10', x + 10)):
           f'LayerNorm {show(layernorm(v))}')
 ```
 
-### Query--Key Normalization (QK-Norm)
+### 查询–键归一化（Query–Key Normalization (QK-Norm)）
 :label:`subsec_qk-norm`
 
-Pre-norm normalizes the input $\mathbf{X}$ entering the attention sublayer, but inside attention the queries $\mathbf{Q} = \textrm{Norm}(\mathbf{X})\mathbf{W}_q$ and keys $\mathbf{K} = \textrm{Norm}(\mathbf{X})\mathbf{W}_k$ are multiplied by learned projection matrices $\mathbf{W}_q, \mathbf{W}_k$. If the singular values of $\mathbf{W}_q$ and $\mathbf{W}_k$ grow during training, the scaled dot-product logits $\mathbf{q}_i^\top \mathbf{k}_j / \sqrt{d_h}$ grow quadratically with weight scale, pushing softmax into one-hot saturation where its gradients vanish :cite:`Henry.Dachapally.Pawar.ea.2020,Dehghani.Djolonga.Mustafa.ea.2023`.
+前置归一化所归一化的，是进入注意力子层的输入 $\mathbf{X}$，但在注意力内部，查询 $\mathbf{Q} = \textrm{Norm}(\mathbf{X})\mathbf{W}_q$ 与键 $\mathbf{K} = \textrm{Norm}(\mathbf{X})\mathbf{W}_k$ 还要乘上学到的投影矩阵 $\mathbf{W}_q, \mathbf{W}_k$。若 $\mathbf{W}_q$ 与 $\mathbf{W}_k$ 的奇异值在训练过程中增长，缩放点积（scaled dot-product）logit $\mathbf{q}_i^\top \mathbf{k}_j / \sqrt{d_h}$ 会随权重尺度二次增长，把 softmax 推进独热（one-hot）饱和，梯度在那里消失 :cite:`Henry.Dachapally.Pawar.ea.2020,Dehghani.Djolonga.Mustafa.ea.2023`。
 
-**QK-Norm** applies per-head `RMSNorm` of width $d_h$ to $\mathbf{Q}$ and $\mathbf{K}$ immediately before computing attention scores. By Cauchy--Schwarz, two vectors of unit RMS have dot product bounded by $d_h$, so the scaled logit $\mathbf{q}_i^\top \mathbf{k}_j / \sqrt{d_h}$ is bounded in magnitude by $\sqrt{d_h}$ (and has unit variance for random directions) regardless of how large $\|\mathbf{W}_q\|$ and $\|\mathbf{W}_k\|$ grow:
+**查询–键归一化**在计算注意力得分之前，立即对 $\mathbf{Q}$ 与 $\mathbf{K}$ 施加宽度为 $d_h$ 的逐头 `RMSNorm`。由柯西–施瓦茨（Cauchy–Schwarz）不等式，两个单位均方根向量的点积（dot-product）以 $d_h$ 为界，因此缩放后的 logit $\mathbf{q}_i^\top \mathbf{k}_j / \sqrt{d_h}$ 的幅度以 $\sqrt{d_h}$ 为界（对随机方向则具有单位方差），不论 $\|\mathbf{W}_q\|$ 与 $\|\mathbf{W}_k\|$ 增长到多大：
 
 ```{.python .input #transformer-block-normalizing-queries-and-keys}
 %%tab pytorch
@@ -345,11 +345,11 @@ for lam in (1, 4, 16):
           f'QK-norm: logit std {s_n:.2f}, entropy {h_n:.2f}')
 ```
 
-When $Q$ and $K$ are scaled by $\lambda = 4\times$ and $\lambda = 16\times$ without QK-Norm, the logit standard deviation jumps quadratically ($\approx 16$ and $\approx 256$) and softmax entropy collapses toward zero; with `rms_norm` applied to $Q$ and $K$, logit spread and attention entropy remain completely invariant to the weight scale.
+当 $Q$ 与 $K$ 在没有查询–键归一化时被缩放 $\lambda = 4\times$ 与 $\lambda = 16\times$，logit 的标准差二次跃升（$\approx 16$ 与 $\approx 256$），softmax 熵向零坍缩；若对 $Q$ 与 $K$ 施加 `rms_norm`，logit 散布与注意力熵对权重尺度完全不变。
 
-## The Feed-Forward Network: From GELU to SwiGLU
+## 前馈网络：从 GELU 到 SwiGLU（The Feed-Forward Network: From GELU to SwiGLU）
 
-The original Transformer feed-forward network is a two-layer MLP that expands channel width from $d$ to $d_{\textrm{ff}} = 4d$, applies an elementwise activation ($\textrm{ReLU}$ in :citet:`Vaswani.Shazeer.Parmar.ea.2017`, $\textrm{GELU}$ in GPT-2 and BERT), and projects back to $d$:
+最初的 Transformer 前馈网络是一个两层的多层感知机，把通道宽度从 $d$ 扩展到 $d_{\textrm{ff}} = 4d$，施加逐元素激活函数（activation function）（:citet:`Vaswani.Shazeer.Parmar.ea.2017` 中为 $\textrm{ReLU}$，GPT-2 与 BERT 中为 $\textrm{GELU}$），再投影回 $d$：
 
 $$
 \begin{aligned}
@@ -359,16 +359,16 @@ $$
 $$
 :eqlabel:`eq_ffn`
 
-using $2 \cdot d \cdot 4d = 8d^2$ weight parameters.
+使用 $2 \cdot d \cdot 4d = 8d^2$ 个权重参数。
 
-Following :citet:`Dauphin.Fan.Auli.ea.2017` and :citet:`Shazeer.2020`, modern Transformers replace :eqref:`eq_ffn` with a bias-free **SwiGLU** gated linear unit, which takes the elementwise product of a $\textrm{SiLU}$-activated gate projection $\mathbf{x}\mathbf{W}_g$ ($\textrm{SiLU}(z) = z \sigma(z)$) and a linear up-projection $\mathbf{x}\mathbf{W}_1$ before projecting back down to $\mathbb{R}^d$ with $\mathbf{W}_2$:
+遵循 :citet:`Dauphin.Fan.Auli.ea.2017` 与 :citet:`Shazeer.2020`，现代 Transformer 用无偏置的 **SwiGLU** 门控线性单元替换 :eqref:`eq_ffn`。它取经 $\textrm{SiLU}$ 激活的门控投影 $\mathbf{x}\mathbf{W}_g$（$\textrm{SiLU}(z) = z \sigma(z)$）与线性升维投影 $\mathbf{x}\mathbf{W}_1$ 的逐元素积，再用 $\mathbf{W}_2$ 投影回 $\mathbb{R}^d$：
 
 $$
 \textrm{FFN}_{\textrm{SwiGLU}}(\mathbf{x}) = \bigl(\textrm{SiLU}(\mathbf{x}\mathbf{W}_g) \odot (\mathbf{x}\mathbf{W}_1)\bigr)\mathbf{W}_2.
 $$
 :eqlabel:`eq_swiglu`
 
-Because `SwiGLU` uses *three* matrices of shape $d \times d_{\textrm{ff}}$ ($\mathbf{W}_g, \mathbf{W}_1$) and $d_{\textrm{ff}} \times d$ ($\mathbf{W}_2$), setting $d_{\textrm{ff}} = \operatorname{round}(\frac{8}{3}d)$ gives $3 d d_{\textrm{ff}} \approx 8d^2$, matching both the parameter count and the FLOP count of the $4d$ GELU MLP:
+因为 `SwiGLU` 使用*三个*形状为 $d \times d_{\textrm{ff}}$（$\mathbf{W}_g, \mathbf{W}_1$）与 $d_{\textrm{ff}} \times d$（$\mathbf{W}_2$）的矩阵，取 $d_{\textrm{ff}} = \operatorname{round}(\frac{8}{3}d)$ 便得到 $3 d d_{\textrm{ff}} \approx 8d^2$，与 $4d$ 的 GELU 多层感知机在参数量和浮点运算次数（FLOPs）上都相匹配：
 
 ```{.python .input #transformer-block-the-feed-forward-network-1}
 %%tab pytorch
@@ -414,9 +414,9 @@ class FeedForward(nnx.Module):  #@save
         return self.W_2(jax.nn.silu(self.W_g(X)) * self.W_1(X))
 ```
 
-## A Configurable `TransformerBlock`
+## 可配置的 `TransformerBlock`（A Configurable `TransformerBlock`）
 
-We now assemble `TransformerBlock` combining pre-norm or post-norm placement (`pre_norm`), `RMSNorm` or `LayerNorm` (`norm`), `SwiGLU` or `GELU` FFN (`act`), bias toggle (`bias`), and pluggable `attn_factory` and `ffn_factory` hooks (which allow upcoming sections to drop in causal RoPE attention in :numref:`sec_gpt` or Mixture-of-Experts layers in :numref:`sec_moe` without rewriting the block):
+现在我们组装 `TransformerBlock`。它组合了前置归一化或后置归一化的放置（`pre_norm`）、`RMSNorm` 或 `LayerNorm`（`norm`）、`SwiGLU` 或 `GELU` 前馈网络（`act`）、偏置开关（`bias`），以及可插拔的 `attn_factory` 与 `ffn_factory` 钩子（后面的节因此可以在 :numref:`sec_gpt` 中换上因果旋转位置编码（rotary position embedding, RoPE）注意力，或在 :numref:`sec_moe` 中换上混合专家（mixture of experts, MoE）层，而无需重写这个块）：
 
 ```{.python .input #transformer-block-a-configurable-block}
 %%tab pytorch
@@ -484,9 +484,9 @@ class TransformerBlock(nnx.Module):  #@save
         return self.norm2(X + self.dropout(self.ffn(X)))
 ```
 
-### Parameter Count
+### 参数量（Parameter Count）
 
-Comparing the default modern block (`RMSNorm`, `SwiGLU`, `bias=False`) against the 2017/GPT-2 variants (`GELU`, `LayerNorm`, `bias=True`) at $d = 256, H = 8$ confirms that every configuration holds $\approx 12 d^2 = 786{,}432$ parameters ($4d^2$ in attention and $8d^2$ in the FFN):
+在 $d = 256, H = 8$ 下，把默认的现代块（`RMSNorm`、`SwiGLU`、`bias=False`）与 2017/GPT-2 变体（`GELU`、`LayerNorm`、`bias=True`）比较，可以确认每种配置都持有 $\approx 12 d^2 = 786{,}432$ 个参数（注意力中 $4d^2$，前馈网络中 $8d^2$）：
 
 ```{.python .input #transformer-block-shapes-and-parameters-1}
 %%tab pytorch
@@ -515,32 +515,32 @@ for name, blk in blocks.items():
           f'= {total / 256 ** 2:.2f} d^2')
 ```
 
-## Summary
+## 小结
 
-A **Transformer block** separates **token mixing** (multi-head attention across sequence positions) from **channel mixing** (a position-wise feed-forward network across the $d$ features), adding both updates to a shared residual stream. **Pre-norm** (:eqref:`eq_preln-block`) normalizes only the input to each sublayer and leaves the residual stream an uninterrupted identity path, whereas **post-norm** (:eqref:`eq_postln-block`) normalizes the stream itself; at Xavier scale a deep post-norm stack loses inter-token differences exponentially fast (:eqref:`eq_collapse-rate`) and starves the query and key gradients of its upper blocks, whereas scaling each block's residual output projections (`W_o` and `W_2`) by $1/\sqrt{2L}$ keeps pre-norm stream variance $O(1)$ across arbitrary depth $L$. Modern blocks pair **RMSNorm** (:eqref:`eq_rmsnorm`), which drops LayerNorm's mean subtraction and additive bias, with per-head **QK-Norm** to bound attention logits via Cauchy--Schwarz regardless of projection weight growth. Finally, **SwiGLU** (:eqref:`eq_swiglu`) replaces the two-matrix $4d$ feed-forward network with a three-matrix gated product at width $d_{\textrm{ff}} = \operatorname{round}(\frac{8}{3}d)$, matching the $8d^2$ parameter and FLOP budget of a standard FFN.
+**Transformer 块**把**词元混合**（跨序列位置的多头注意力）与**通道混合**（跨 $d$ 个特征的逐位置前馈网络）分开，并把两份更新都加到共享的残差流上。**前置归一化**（:eqref:`eq_preln-block`）只归一化每个子层的输入，使残差流保持为一条不间断的恒等路径，而**后置归一化**（:eqref:`eq_postln-block`）归一化的是流本身；在 Xavier 尺度下，深层后置归一化栈以指数速度失去词元之间的差异（:eqref:`eq_collapse-rate`），并使其上层块的查询梯度与键梯度枯竭，而对每个块的残差输出投影（`W_o` 与 `W_2`）乘以 $1/\sqrt{2L}$，则使前置归一化的流方差在任意深度 $L$ 上保持 $O(1)$。现代的块把 **RMSNorm**（:eqref:`eq_rmsnorm`）与逐头的**查询–键归一化**配对：前者丢掉层归一化的均值减法与加性偏置，后者借助柯西–施瓦茨不等式约束注意力 logit，而不论投影权重如何增长。最后，**SwiGLU**（:eqref:`eq_swiglu`）用宽度为 $d_{\textrm{ff}} = \operatorname{round}(\frac{8}{3}d)$ 的三矩阵门控乘积，替换双矩阵的 $4d$ 前馈网络，与标准前馈网络的 $8d^2$ 参数和浮点运算预算相匹配。
 
-## Exercises
+## 练习
 
-1. **Scale invariance of RMSNorm and its Jacobian.** Let $\mathbf{y} = \textrm{RMSNorm}(\mathbf{x})$ act as in :eqref:`eq_rmsnorm` with $\epsilon = 0$ and $\boldsymbol{\gamma} = \mathbf{1}$.
-   1. Show that $\textrm{RMSNorm}(c\mathbf{x}) = \textrm{RMSNorm}(\mathbf{x})$ for every scalar $c > 0$.
-   2. Differentiate $\mathbf{y} = \sqrt{d}\, \mathbf{x} / \|\mathbf{x}\|_2$ to show that the Jacobian is $J(\mathbf{x}) = \frac{\sqrt{d}}{\|\mathbf{x}\|_2}\bigl(\mathbf{I} - \frac{\mathbf{x}\mathbf{x}^\top}{\|\mathbf{x}\|_2^2}\bigr)$, and verify that $J(\mathbf{x})\mathbf{x} = \mathbf{0}$. Why must any radial perturbation parallel to $\mathbf{x}$ lie in the null space of $J(\mathbf{x})$?
+1. **RMSNorm 的尺度不变性及其雅可比（Jacobian）。** 令 $\mathbf{y} = \textrm{RMSNorm}(\mathbf{x})$ 如 :eqref:`eq_rmsnorm` 那样作用，其中 $\epsilon = 0$、$\boldsymbol{\gamma} = \mathbf{1}$。
+   1. 证明对每一个标量 $c > 0$，都有 $\textrm{RMSNorm}(c\mathbf{x}) = \textrm{RMSNorm}(\mathbf{x})$。
+   2. 对 $\mathbf{y} = \sqrt{d}\, \mathbf{x} / \|\mathbf{x}\|_2$ 求导，证明雅可比为 $J(\mathbf{x}) = \frac{\sqrt{d}}{\|\mathbf{x}\|_2}\bigl(\mathbf{I} - \frac{\mathbf{x}\mathbf{x}^\top}{\|\mathbf{x}\|_2^2}\bigr)$，并验证 $J(\mathbf{x})\mathbf{x} = \mathbf{0}$。为何任何平行于 $\mathbf{x}$ 的径向扰动都必须落在 $J(\mathbf{x})$ 的零空间之中？
 
-2. **Unrolled residual stream and gradient identity path.** Number the $2L$ sublayers of an $L$-block pre-norm stack as $f_1, f_2, \dots, f_{2L}$, where odd indices are attention sublayers and even indices are FFN sublayers.
-   1. Unroll :eqref:`eq_preln-block` to express $\mathbf{X}^{(L)}$ explicitly as $\mathbf{X}^{(0)} + \sum_{m=1}^{2L} f_m(\textrm{Norm}(\mathbf{X}^{(m-1)/2}))$.
-   2. Apply the chain rule to write $\partial \mathbf{X}^{(L)} / \partial \mathbf{X}^{(0)}$ as a product of $2L$ Jacobians, expand the leading terms, and contrast the resulting identity term $\mathbf{I}$ with the post-norm product where every factor is premultiplied by $J_{\textrm{Norm}}$.
+2. **展开的残差流与梯度的恒等路径。** 把一个 $L$ 块前置归一化栈的 $2L$ 个子层编号为 $f_1, f_2, \dots, f_{2L}$，其中奇数下标是注意力子层，偶数下标是前馈网络子层。
+   1. 展开 :eqref:`eq_preln-block`，把 $\mathbf{X}^{(L)}$ 显式写成 $\mathbf{X}^{(0)} + \sum_{m=1}^{2L} f_m(\textrm{Norm}(\mathbf{X}^{(m-1)/2}))$。
+   2. 用链式法则把 $\partial \mathbf{X}^{(L)} / \partial \mathbf{X}^{(0)}$ 写成 $2L$ 个雅可比的乘积，展开前面的项，并把所得的恒等项 $\mathbf{I}$ 与后置归一化的乘积相对照：后者的每一个因子都被 $J_{\textrm{Norm}}$ 左乘。
 
-3. **QK-Norm inside `TransformerBlock`.** Write an `attn_factory` that wraps `d2l.MultiHeadAttention` and applies an RMSNorm of width `d // h` to queries and keys per head before computing attention scores. Verify on a 16-block stack with projection weights multiplied by $4\times$ (or $16\times$) that attention entropy remains bounded away from zero.
+3. **`TransformerBlock` 内部的查询–键归一化。** 编写一个 `attn_factory`，它包装 `d2l.MultiHeadAttention`，并在计算注意力得分之前，对每个头的查询与键施加宽度为 `d // h` 的 RMSNorm。在投影权重被乘以 $4\times$（或 $16\times$）的 16 块栈上，验证注意力熵保持远离零、有下界。
 
-4. **Stream variance budget across depth.** In the pre-norm arrangement, every sublayer adds an update to the residual stream. Modify `signal_stats` so that `W_o` and `W_2` are drawn with std $0.02/\sqrt{2L}$ and all other matrices with std $0.02$, and compare against all matrices at std $0.02$ for $L \in \{8, 16, 32, 64\}$. Verify that the final stream RMS grows with $L$ without the scaling but stays near a constant under the $1/\sqrt{2L}$ rule.
+4. **跨深度的流方差预算。** 在前置归一化安排中，每个子层都向残差流添加一份更新。修改 `signal_stats`，使 `W_o` 与 `W_2` 以标准差 $0.02/\sqrt{2L}$ 抽取，其余所有矩阵以标准差 $0.02$ 抽取，并在 $L \in \{8, 16, 32, 64\}$ 上与全部矩阵均为标准差 $0.02$ 的情形比较。验证：若不加该缩放，最终流的均方根随 $L$ 增长；在 $1/\sqrt{2L}$ 规则下则保持接近常数。
    :exlabel:`ex_transformer-block-stream-variance`
 
-5. **Rate of token collapse.** The prediction :eqref:`eq_collapse-rate` has no factor for the FFN, on the argument that only the attention sublayer mixes across tokens while the FFN acts position-wise.
-   1. Modify `MiniBlock` so that the attention sublayer is skipped ($\mathbf{H} = \textrm{Norm}(\mathbf{X})$) and only the post-norm FFN runs, and re-run `signal_stats(pre_norm=False)` (remove its gradient lines, since no attention weight is used any more). How much token spread is left after 32 blocks?
-   2. Now skip the FFN and keep the attention sublayer. How close does the measured spread come to :eqref:`eq_collapse-rate` at $k = 8, 16, 32$?
-   3. The FFN-only stack does contract a little. Which property of GELU lets a position-wise network add a small vector that all tokens share?
+5. **词元坍缩的速率。** 预测 :eqref:`eq_collapse-rate` 不含前馈网络的因子，其论据是：只有注意力子层跨词元混合，而前馈网络逐位置作用。
+   1. 修改 `MiniBlock`，使注意力子层被跳过（$\mathbf{H} = \textrm{Norm}(\mathbf{X})$），只运行后置归一化的前馈网络，并重新运行 `signal_stats(pre_norm=False)`（删去其中的梯度行，因为不再使用任何注意力权重）。32 个块之后还剩下多少词元散布？
+   2. 现在跳过前馈网络，保留注意力子层。在 $k = 8, 16, 32$ 处，测得的散布与 :eqref:`eq_collapse-rate` 有多接近？
+   3. 仅含前馈网络的栈确实会略微收缩。GELU 的哪一性质，使一个逐位置的网络能够加上一个所有词元共享的小向量？
    :exlabel:`ex_transformer-block-ffn-width-rounding`
 
-[Discussions](https://d2l.discourse.group/t/36774)
+[讨论](https://d2l.discourse.group/t/36774)
 
 <!-- slides -->
 
@@ -548,17 +548,17 @@ A **Transformer block** separates **token mixing** (multi-head attention across 
 ::: {.cover}
 [Dive into Deep Learning · §11.1]{.kicker}
 
-The Transformer Block: Pre-Norm, SwiGLU, and Signal Propagation<br>**residual stream · pre-norm vs. post-norm · token collapse · RMSNorm & QK-Norm · SwiGLU · 12d² census**
+Transformer 块：前置归一化、SwiGLU 与信号传播<br>**残差流 · 前置归一化与后置归一化 · 词元坍缩 · RMSNorm 与查询–键归一化 · SwiGLU · 12d² 普查**
 :::
 :::
 
-::: {.slide title="Why Stacking Attention Alone Fails at Depth"}
-[Motivation]{.kicker}
+::: {.slide title="为何只堆叠注意力会在深度上失败"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **No per-token nonlinearity:** Without a position-wise FFN between attention layers, linear projections collapse to a single low-rank map on each token's channels.
-- **Token collapse & starved gradients:** Stacking $L = 32$ post-norm blocks with Xavier initialization collapses token spread to $\sim 10^{-4}$ and drops the query gradients of block 32, $\|\partial \mathcal{L} / \partial \mathbf{W}_q^{(32)}\|_F$, to $\sim 10^{-9}$.
+- **没有逐词元非线性：**若注意力层之间没有逐位置前馈网络，线性投影会在每个词元的通道上坍缩成单个低秩映射。
+- **词元坍缩与梯度枯竭：**用 Xavier 初始化堆叠 $L = 32$ 个后置归一化块，会把词元散布坍缩到 $\sim 10^{-4}$，并把第 32 块的查询梯度 $\|\partial \mathcal{L} / \partial \mathbf{W}_q^{(32)}\|_F$ 降到 $\sim 10^{-9}$。
 :::
 
 ::: {.col .fig .big}
@@ -567,14 +567,14 @@ The Transformer Block: Pre-Norm, SwiGLU, and Signal Propagation<br>**residual st
 :::
 :::
 
-::: {.slide title="Token Mixing vs. Channel Mixing on a Residual Stream"}
-[Block Anatomy]{.kicker}
+::: {.slide title="残差流上的词元混合与通道混合"}
+[块的结构]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Shared residual stream $\mathbf{X} \in \mathbb{R}^{B \times n \times d}$:** Rather than overwriting representations, each sublayer reads from the stream, computes an update in $\mathbb{R}^{B \times n \times d}$, and adds it back.
-- **Multi-head attention (token mixing):** The *only* operator where sequence positions $1, \dots, n$ communicate ($4d^2$ parameters).
-- **Position-wise FFN (channel mixing):** Applies an identical MLP to each token vector $\mathbf{x}_i \in \mathbb{R}^d$ independently, transforming the context gathered by attention ($8d^2$ parameters, or two-thirds of the block).
+- **共享残差流 $\mathbf{X} \in \mathbb{R}^{B \times n \times d}$：**各子层并不覆盖表示，而是从流中读取，在 $\mathbb{R}^{B \times n \times d}$ 中计算一份更新，再把它加回去。
+- **多头注意力（词元混合）：**序列位置 $1, \dots, n$ 得以交流的*唯一*算子（$4d^2$ 个参数）。
+- **逐位置前馈网络（通道混合）：**对每个词元向量 $\mathbf{x}_i \in \mathbb{R}^d$ 独立地施加同一个多层感知机，变换注意力所收集的上下文（$8d^2$ 个参数，约占该块的三分之二）。
 :::
 
 ::: {.col .fig}
@@ -583,14 +583,14 @@ The Transformer Block: Pre-Norm, SwiGLU, and Signal Propagation<br>**residual st
 :::
 :::
 
-::: {.slide title="Normalization Placement: Post-Norm vs. Pre-Norm"}
-[Normalization Placement]{.kicker}
+::: {.slide title="归一化的放置：后置归一化与前置归一化"}
+[归一化的放置]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Post-norm (2017 / BERT):** Places normalization on the main residual stream itself:
+- **后置归一化（2017 / BERT）：**把归一化放在主残差流本身上：
   $$\mathbf{H} = \mathrm{Norm}_1(\mathbf{X} + \mathrm{Attn}(\mathbf{X})), \quad \mathbf{Y} = \mathrm{Norm}_2(\mathbf{H} + \mathrm{FFN}(\mathbf{H}))$$
-- **Pre-norm (GPT-2 / Llama / Qwen):** Moves normalization onto each sublayer's input branch so the main stream runs uninterrupted:
+- **前置归一化（GPT-2 / Llama / Qwen）：**把归一化移到每个子层的输入分支上，使主流不间断地贯通：
   $$\mathbf{H} = \mathbf{X} + \mathrm{Attn}(\mathrm{Norm}_1(\mathbf{X})), \quad \mathbf{Y} = \mathbf{H} + \mathrm{FFN}(\mathrm{Norm}_2(\mathbf{H}))$$
 :::
 
@@ -600,10 +600,10 @@ The Transformer Block: Pre-Norm, SwiGLU, and Signal Propagation<br>**residual st
 :::
 :::
 
-::: {.slide title="Post-Norm and Pre-Norm Differ by Two Lines of Code"}
-[Implementation]{.kicker}
+::: {.slide title="后置归一化与前置归一化只差两行代码"}
+[实现]{.kicker}
 
-Our diagnostic `MiniBlock` uses identical weights for both placements, switching only whether `norm1` and `norm2` wrap the residual sum or the branch inputs:
+我们的诊断用 `MiniBlock` 对两种放置使用相同的权重，只切换 `norm1` 与 `norm2` 所包裹的是残差和，还是分支的输入：
 
 ```{.python #transformer-block-exercises-1}
 def forward(self, X):
@@ -616,18 +616,18 @@ def forward(self, X):
 ```
 
 ::: {.d2l-note}
-Because an untrained $L$-block stack is a deterministic random function, we can measure how both placements propagate signal variance, inter-token diversity, and gradients at initialization ($t = 0$).
+因为未经训练的 $L$ 块栈是一个确定性的随机函数，我们可以在初始化（$t = 0$）时测量两种放置如何传播信号方差、词元间多样性与梯度。
 :::
 :::
 
-::: {.slide title="Why Post-Norm Squeezes Tokens Together Across Depth"}
-[Mechanism of Token Collapse]{.kicker}
+::: {.slide title="后置归一化为何会随深度把词元挤到一起"}
+[词元坍缩的机制]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Decompose each token vector $\mathbf{x}_i = \boldsymbol{\mu} + \boldsymbol{\delta}_i$ into the sequence mean $\boldsymbol{\mu} = \frac{1}{n}\sum_j \mathbf{x}_j$ and token-specific deviation $\boldsymbol{\delta}_i$.
-- **Random attention reinforces $\boldsymbol{\mu}$:** Uniform initial weights add $\mathbf{W}_o\mathbf{W}_v\boldsymbol{\mu}$ to every token while deviations $\boldsymbol{\delta}_i$ cancel.
-- **Post-norm rescales downward:** Dividing every token by the same factor restores the stream's length but shrinks $\boldsymbol{\delta}_i$ relative to $\boldsymbol{\mu}$ at every layer (`LayerNorm` centers *channels*, not tokens).
+- 把每个词元向量分解为 $\mathbf{x}_i = \boldsymbol{\mu} + \boldsymbol{\delta}_i$，即序列均值 $\boldsymbol{\mu} = \frac{1}{n}\sum_j \mathbf{x}_j$ 加上词元特有的偏差 $\boldsymbol{\delta}_i$。
+- **随机注意力强化 $\boldsymbol{\mu}$：**均匀的初始权重给每个词元加上 $\mathbf{W}_o\mathbf{W}_v\boldsymbol{\mu}$，而偏差 $\boldsymbol{\delta}_i$ 相互抵消。
+- **后置归一化向下重新缩放：**用同一个因子去除每个词元，恢复了流的长度，但在每一层都使 $\boldsymbol{\delta}_i$ 相对于 $\boldsymbol{\mu}$ 变小（`LayerNorm` 中心化的是*通道*，而不是词元）。
 :::
 
 ::: {.col .fig .big}
@@ -636,13 +636,13 @@ Because an untrained $L$-block stack is a deterministic random function, we can 
 :::
 :::
 
-::: {.slide title="Predicting the Exponential Rate of Token Collapse"}
-[Mathematical Derivation]{.kicker}
+::: {.slide title="预测词元坍缩的指数速率"}
+[数学推导]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Let $\rho = n\|\boldsymbol{\mu}\|^2 / \sum_{i=1}^n \|\boldsymbol{\delta}_i\|^2$ be the ratio of common-to-distinct token energy, so relative token spread is $s = (1 + \rho)^{-1/2}$.
-- With per-projection variance gain $g^2 = d\sigma^2$, each post-norm block amplifies $\rho \mapsto (1 + g^4)\rho$:
+- 令 $\rho = n\|\boldsymbol{\mu}\|^2 / \sum_{i=1}^n \|\boldsymbol{\delta}_i\|^2$ 为共有词元能量与特有词元能量之比，于是相对词元散布为 $s = (1 + \rho)^{-1/2}$。
+- 若每个投影的方差增益为 $g^2 = d\sigma^2$，则每个后置归一化块都按 $\rho \mapsto (1 + g^4)\rho$ 放大：
   $$s_k \approx \left(1 + \frac{(1 + g^4)^k}{63}\right)^{-1/2}$$
 :::
 
@@ -652,14 +652,14 @@ Because an untrained $L$-block stack is a deterministic random function, we can 
 :::
 :::
 
-::: {.slide title="Measured Token Spread Matches the Analytical Law"}
-[Empirical Verification]{.kicker}
+::: {.slide title="测得的词元散布与解析定律相符"}
+[实证检验]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Post-norm + Xavier (`C0`):** Token spread decays exponentially across depth, falling to $\sim 10^{-4}$ by block 32 (slightly below the attention-only dotted curve because `GELU`'s positive mean adds a small shared vector in the FFN too).
-- **Post-norm + $\mathcal{N}(0, 0.02^2)$ (`C2`):** Small weights keep $g^4 \approx 0.01$, holding token spread at $0.97$ through 32 layers at width $d = 256$.
-- **Pre-norm + Xavier (`C1`):** Even with large Xavier weights ($g = 1$), pre-norm preserves substantial token diversity ($s_{32} \approx 0.37$) without exponential collapse.
+- **后置归一化 + Xavier（`C0`）：**词元散布随深度指数衰减，到第 32 块降到 $\sim 10^{-4}$（略低于仅含注意力的虚线，因为 `GELU` 的正均值也会在前馈网络里加上一个小小的共享向量）。
+- **后置归一化 + $\mathcal{N}(0, 0.02^2)$（`C2`）：**小权重使 $g^4 \approx 0.01$，在宽度 $d = 256$ 下，词元散布经过 32 层仍保持在 $0.97$。
+- **前置归一化 + Xavier（`C1`）：**即便权重取较大的 Xavier 尺度（$g = 1$），前置归一化仍保住可观的词元多样性（$s_{32} \approx 0.37$），而不会指数坍缩。
 :::
 
 ::: {.col .fig}
@@ -668,14 +668,14 @@ Because an untrained $L$-block stack is a deterministic random function, we can 
 :::
 :::
 
-::: {.slide title="Pitfall: Fixed Weight Scale 0.02 Grows With Model Width"}
-[Width Scaling Pitfall]{.kicker}
+::: {.slide title="陷阱：固定的权重尺度 0.02 会随模型宽度增长"}
+[宽度缩放的陷阱]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- For $\mathbf{W} \in \mathbb{R}^{d \times d}$ with fixed entry variance $\sigma^2 = 0.02^2$, the per-projection variance gain grows linearly with width $d$:
+- 对于元素方差固定为 $\sigma^2 = 0.02^2$ 的 $\mathbf{W} \in \mathbb{R}^{d \times d}$，每个投影的方差增益随宽度 $d$ 线性增长：
   $$g^2 = d \sigma^2 = 0.0004\,d$$
-- A fixed $\sigma = 0.02$ is only small for $d \ll 2{,}500$; at frontier widths ($d = 4{,}096$), $g^2 = 1.64 > 1$ collapses post-norm stacks even faster than Xavier.
+- 固定的 $\sigma = 0.02$ 只在 $d \ll 2{,}500$ 时才算小；在前沿宽度（$d = 4{,}096$）下，$g^2 = 1.64 > 1$，后置归一化栈坍缩得比 Xavier 还快。
 :::
 
 ::: {.col .fig}
@@ -684,13 +684,13 @@ Because an untrained $L$-block stack is a deterministic random function, we can 
 :::
 :::
 
-::: {.slide title="Token Collapse Starves Query and Key Gradients"}
-[Backward Signal Propagation]{.kicker}
+::: {.slide title="词元坍缩使查询与键的梯度枯竭"}
+[反向信号传播]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Vanishing $\mathbf{W}_q, \mathbf{W}_k$ gradients at the top:** When incoming tokens $\mathbf{x}_1, \dots, \mathbf{x}_n$ at block 32 are nearly identical, perturbing $\mathbf{W}_q$ or $\mathbf{W}_k$ shifts all attention scores equally and leaves the softmax weighted average unchanged ($\|\nabla_{\mathbf{W}_q^{(32)}} \mathcal{L}\|_F \sim 10^{-9}$).
-- **Not backward attenuation:** The post-norm $\mathbf{W}_q$ gradient is largest at block 1 ($\sim 10^{-2}$) and shrinks with the square of the token spread; $\mathbf{W}_v$ and $\mathbf{W}_o$ gradients at block 32 match pre-norm in order of magnitude. **Pre-norm** (`C1`) loses a factor of about 30 over 32 blocks, not more than six orders of magnitude.
+- **顶部的 $\mathbf{W}_q, \mathbf{W}_k$ 梯度消失：**当第 32 块的输入词元 $\mathbf{x}_1, \dots, \mathbf{x}_n$ 近乎相同时，扰动 $\mathbf{W}_q$ 或 $\mathbf{W}_k$ 会等量移动全部得分，softmax 加权平均保持不变（$\|\nabla_{\mathbf{W}_q^{(32)}} \mathcal{L}\|_F \sim 10^{-9}$）。
+- **并非反向衰减：**后置归一化的 $\mathbf{W}_q$ 梯度在第 1 块最大（$\sim 10^{-2}$），并随词元散布的平方缩小；第 32 块的 $\mathbf{W}_v$ 与 $\mathbf{W}_o$ 梯度在数量级上与前置归一化相当。**前置归一化**（`C1`）在 32 个块上大约损失 30 倍，而不是六个以上的数量级。
 :::
 
 ::: {.col .fig}
@@ -699,14 +699,14 @@ Because an untrained $L$-block stack is a deterministic random function, we can 
 :::
 :::
 
-::: {.slide title="Pre-Norm Unrolled Stream and 1/√(2L) Residual Scaling"}
-[Pre-Norm Variance Control]{.kicker}
+::: {.slide title="前置归一化的展开流与 1/√(2L) 残差缩放"}
+[前置归一化的方差控制]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Unrolling $L$ pre-norm blocks reveals an uninterrupted identity highway:
+- 把 $L$ 个前置归一化块展开，便看到一条不间断的恒等高速公路：
   $$\mathbf{X}^{(L)} = \mathbf{X}^{(0)} + \sum_{\ell=1}^{L} \bigl(\mathrm{Attn}_\ell(\mathrm{Norm}(\mathbf{X}^{(\ell-1)})) + \mathrm{FFN}_\ell(\mathrm{Norm}(\mathbf{H}^{(\ell)}))\bigr)$$
-- **GPT-2's $1/\sqrt{2L}$ scaling rule:** Scaling the initial std of the two residual write matrices per block (`W_o` and `W_2`) by $1/\sqrt{2L}$ keeps cumulative stream variance $\sum_{m=1}^{2L} \frac{\sigma^2}{2L} = \sigma^2 = O(1)$ at any depth $L$.
+- **GPT-2 的 $1/\sqrt{2L}$ 缩放规则：**把每个块里两个残差写入矩阵（`W_o` 与 `W_2`）的初始标准差缩放 $1/\sqrt{2L}$，可使累积流方差在任意深度 $L$ 上满足 $\sum_{m=1}^{2L} \frac{\sigma^2}{2L} = \sigma^2 = O(1)$。
 :::
 
 ::: {.col .fig}
@@ -715,27 +715,27 @@ Because an untrained $L$-block stack is a deterministic random function, we can 
 :::
 :::
 
-::: {.slide title="RMSNorm: Dropping Mean-Centering for Speed"}
-[Normalization Form]{.kicker}
+::: {.slide title="RMSNorm：丢掉均值中心化以换取速度"}
+[归一化形式]{.kicker}
 
-Zhang & Sennrich (2019) showed that `LayerNorm`'s stability comes from bounding root-mean-square magnitude rather than centering the channel mean $\mu = \frac{1}{d}\sum_j x_j$:
+Zhang 与 Sennrich（2019）表明，`LayerNorm` 的稳定性来自约束均方根幅度，而不是把通道均值 $\mu = \frac{1}{d}\sum_j x_j$ 中心化：
 
 $$\mathrm{RMSNorm}(\mathbf{x}) = \frac{\mathbf{x}}{\mathrm{RMS}(\mathbf{x})} \odot \boldsymbol{\gamma}, \qquad \mathrm{RMS}(\mathbf{x}) = \sqrt{\frac{1}{d}\sum_{j=1}^{d} x_j^2 + \epsilon}$$
 
 @!transformer-block-rmsnorm
 
 ::: {.d2l-note}
-**Scale vs. shift invariance:** Both norms are invariant to positive rescaling ($\mathbf{x} \mapsto 3\mathbf{x}$), whereas adding a constant shift ($\mathbf{x} \mapsto \mathbf{x} + 10$) alters `RMSNorm` but leaves `LayerNorm` unchanged. Dropping $\mu$ and $\boldsymbol{\beta}$ saves one reduction pass over HBM per token.
+**尺度不变与平移不变：**两种归一化对正的重新缩放都不变（$\mathbf{x} \mapsto 3\mathbf{x}$），而加上一个常数平移（$\mathbf{x} \mapsto \mathbf{x} + 10$）会改变 `RMSNorm`，却不改变 `LayerNorm`。丢掉 $\mu$ 与 $\boldsymbol{\beta}$，可以为每个词元省去一次在高带宽显存（high-bandwidth memory, HBM）上的归约。
 :::
 :::
 
-::: {.slide title="Query–Key Normalization (QK-Norm) Bounds Logits"}
-[Attention Stability]{.kicker}
+::: {.slide title="查询–键归一化（QK-Norm）约束 logit"}
+[注意力的稳定性]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Quadratic logit blow-up:** If the spectral norms of $\mathbf{W}_q$ and $\mathbf{W}_k$ grow by $\lambda$ during training, attention logits $\mathbf{q}_i^\top \mathbf{k}_j / \sqrt{d_h}$ grow as **$\lambda^2$**, saturating softmax.
-- **Per-head `QK-Norm`:** Applying width-$d_h$ `RMSNorm` to queries and keys enforces $\|\hat{\mathbf{q}}_i\|_2 = \|\hat{\mathbf{k}}_j\|_2 = \sqrt{d_h}$, imposing a hard Cauchy–Schwarz bound:
+- **logit 的二次膨胀：**若 $\mathbf{W}_q$ 与 $\mathbf{W}_k$ 的谱范数在训练中增长到 $\lambda$ 倍，注意力 logit $\mathbf{q}_i^\top \mathbf{k}_j / \sqrt{d_h}$ 会按 **$\lambda^2$** 增长，使 softmax 饱和。
+- **逐头 `QK-Norm`：**对查询与键施加宽度为 $d_h$ 的 `RMSNorm`，强制 $\|\hat{\mathbf{q}}_i\|_2 = \|\hat{\mathbf{k}}_j\|_2 = \sqrt{d_h}$，从而给出硬的柯西–施瓦茨上界：
   $$\frac{|\hat{\mathbf{q}}_i^\top \hat{\mathbf{k}}_j|}{\sqrt{d_h}} \le \sqrt{d_h}$$
 :::
 
@@ -745,32 +745,32 @@ $$\mathrm{RMSNorm}(\mathbf{x}) = \frac{\mathbf{x}}{\mathrm{RMS}(\mathbf{x})} \od
 :::
 :::
 
-::: {.slide title="Empirical Logit and Entropy Invariance Under QK-Norm"}
-[QK-Norm Verification]{.kicker}
+::: {.slide title="QK-Norm 下 logit 与熵的经验不变性"}
+[查询–键归一化的验证]{.kicker}
 
-Scaling $\mathbf{W}_q$ and $\mathbf{W}_k$ by $\lambda \in \{1, 4, 16\}$ on $n = 64$ random tokens ($d_h = 64$, uniform entropy $\ln 64 \approx 4.16$ nats) demonstrates softmax collapse and `QK-Norm` recovery:
+在 $n = 64$ 个随机词元（$d_h = 64$，均匀熵 $\ln 64 \approx 4.16$ 奈特）上，把 $\mathbf{W}_q$ 与 $\mathbf{W}_k$ 按 $\lambda \in \{1, 4, 16\}$ 缩放，可以展示 softmax 的坍缩以及 `QK-Norm` 的恢复：
 
 @-transformer-block-normalizing-queries-and-keys
 :::
 
-::: {.slide title="QK-Norm Holds Logit Spread and Entropy Fixed"}
-[QK-Norm Verification]{.kicker}
+::: {.slide title="QK-Norm 使 logit 散布与熵保持不变"}
+[查询–键归一化的验证]{.kicker}
 
 @!transformer-block-normalizing-queries-and-keys
 
 ::: {.d2l-note}
-Without `QK-Norm`, a $16\times$ weight growth inflates logit standard deviation by $16^2 = 256\times$ and collapses attention entropy to $\approx 0.01\text{--}0.03$ nats (one-hot); with `QK-Norm`, logit spread ($\approx 1.0$) and entropy ($\approx 3.7$) remain completely invariant.
+没有 `QK-Norm` 时，$16\times$ 的权重增长会使 logit 标准差膨胀 $16^2 = 256\times$，并把注意力熵坍缩到 $\approx 0.01\text{--}0.03$ 奈特（独热）；有 `QK-Norm` 时，logit 散布（$\approx 1.0$）与熵（$\approx 3.7$）完全保持不变。
 :::
 :::
 
-::: {.slide title="The Feed-Forward Network as a Key–Value Memory"}
-[Channel Mixing]{.kicker}
+::: {.slide title="作为键值记忆的前馈网络"}
+[通道混合]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Writing the two-layer FFN in terms of columns $\mathbf{w}_{1,j} \in \mathbb{R}^d$ of $\mathbf{W}_1$ and rows $\mathbf{w}_{2,j} \in \mathbb{R}^d$ of $\mathbf{W}_2$ reveals a content-addressed memory bank (Geva et al., 2021):
+- 用 $\mathbf{W}_1$ 的列 $\mathbf{w}_{1,j} \in \mathbb{R}^d$ 与 $\mathbf{W}_2$ 的行 $\mathbf{w}_{2,j} \in \mathbb{R}^d$ 来书写两层前馈网络，便看到一个内容寻址的记忆库（Geva et al., 2021）：
   $$\mathrm{FFN}_{\mathrm{GELU}}(\mathbf{x}) = \sum_{j=1}^{4d} \mathrm{GELU}(\mathbf{x}^\top \mathbf{w}_{1,j})\, \mathbf{w}_{2,j}$$
-- **Dominant parameter share:** Two $d \times 4d$ matrices hold $8d^2$ parameters ($3{,}072$ detector slots per block in GPT-2 Small).
+- **占主导的参数份额：**两个 $d \times 4d$ 矩阵持有 $8d^2$ 个参数（GPT-2 Small 中每个块有 $3{,}072$ 个检测槽）。
 :::
 
 ::: {.col .fig}
@@ -779,14 +779,14 @@ Without `QK-Norm`, a $16\times$ weight growth inflates logit standard deviation 
 :::
 :::
 
-::: {.slide title="From GELU MLPs to Gated SwiGLU Networks"}
-[Gated Feed-Forward Networks]{.kicker}
+::: {.slide title="从 GELU 多层感知机到门控 SwiGLU 网络"}
+[门控前馈网络]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Modern Transformers replace the two-matrix `GELU` MLP with a bias-free gated **`SwiGLU`** network (Shazeer, 2020):
+- 现代 Transformer 用无偏置的门控 **`SwiGLU`** 网络替换双矩阵的 `GELU` 多层感知机（Shazeer, 2020）：
   $$\mathrm{FFN}_{\mathrm{SwiGLU}}(\mathbf{x}) = \bigl(\mathrm{SiLU}(\mathbf{x}\mathbf{W}_g) \odot (\mathbf{x}\mathbf{W}_1)\bigr)\mathbf{W}_2$$
-- **Matching the $8d^2$ budget:** Shrinking hidden width from $4d$ to $d_{\text{ff}} = \operatorname{round}(\frac{8}{3}d)$ keeps the 3-matrix parameter count at $3 \times d \times \frac{8}{3}d = 8d^2$.
+- **对齐 $8d^2$ 预算：**把隐藏宽度从 $4d$ 缩到 $d_{\text{ff}} = \operatorname{round}(\frac{8}{3}d)$，使三个矩阵的参数量保持为 $3 \times d \times \frac{8}{3}d = 8d^2$。
 :::
 
 ::: {.col .fig}
@@ -795,10 +795,10 @@ Without `QK-Norm`, a $16\times$ weight growth inflates logit standard deviation 
 :::
 :::
 
-::: {.slide title="Both FFN Variants in One Parameter-Matched Class"}
-[FeedForward Implementation]{.kicker}
+::: {.slide title="两种前馈网络放在同一个参数量匹配的类里"}
+[前馈网络的实现]{.kicker}
 
-Our `FeedForward` module switches cleanly between a $4d$ `GELU` MLP and an $\frac{8}{3}d$ `SwiGLU` network at the exact same $8d^2$ parameter and FLOP budget:
+我们的 `FeedForward` 模块在 $4d$ 的 `GELU` 多层感知机与 $\frac{8}{3}d$ 的 `SwiGLU` 网络之间干净地切换，参数量与浮点运算预算都恰好是 $8d^2$：
 
 ```{.python #transformer-block-exercises-2}
 width = 4 * num_hiddens if act == 'gelu' else round(8 * num_hiddens / 3)
@@ -810,48 +810,48 @@ def forward(self, X):
 ```
 
 ::: {.d2l-note}
-At $d = 256$, `act='gelu'` uses $2 \times 256 \times 1024 = 524{,}288$ parameters, while `act='swiglu'` uses $3 \times 256 \times 683 = 524{,}544$ parameters ($8.004\,d^2$ due to rounding $\frac{8}{3}\cdot 256 = 682.67 \to 683$).
+在 $d = 256$ 时，`act='gelu'` 使用 $2 \times 256 \times 1024 = 524{,}288$ 个参数，而 `act='swiglu'` 使用 $3 \times 256 \times 683 = 524{,}544$ 个参数（由于把 $\frac{8}{3}\cdot 256 = 682.67 \to 683$ 舍入，相当于 $8.004\,d^2$）。
 :::
 :::
 
-::: {.slide title="One Configurable TransformerBlock & Parameter Census"}
-[Unified Block & Census]{.kicker}
+::: {.slide title="一个可配置的 TransformerBlock 与参数普查"}
+[统一的块与参数普查]{.kicker}
 
-`TransformerBlock` unifies `norm` (`'rms'` or `'layer'`), `act` (`'swiglu'` or `'gelu'`), `pre_norm`, `bias`, and pluggable `attn_factory` / `ffn_factory` hooks, always holding $\approx 12d^2$ parameters:
+`TransformerBlock` 把 `norm`（`'rms'` 或 `'layer'`）、`act`（`'swiglu'` 或 `'gelu'`）、`pre_norm`、`bias` 以及可插拔的 `attn_factory` / `ffn_factory` 钩子统一起来，参数量始终持有 $\approx 12d^2$：
 
 @transformer-block-shapes-and-parameters-1
 
 ::: {.d2l-note .rule}
-**The $12d^2$ rule of thumb:** In every dense block with $H_{\text{kv}} = H$, multi-head attention holds **$4d^2$** parameters ($\mathbf{W}_q, \mathbf{W}_k, \mathbf{W}_v, \mathbf{W}_o$) and the FFN holds **$8d^2$** parameters, totaling **$12d^2$** per layer ($7.08\text{M}$ per block at GPT-2's $d = 768$).
+**$12d^2$ 的经验法则：**在每一个满足 $H_{\text{kv}} = H$ 的稠密块中，多头注意力持有 **$4d^2$** 个参数（$\mathbf{W}_q, \mathbf{W}_k, \mathbf{W}_v, \mathbf{W}_o$），前馈网络持有 **$8d^2$** 个参数，每层合计 **$12d^2$**（在 GPT-2 的 $d = 768$ 下，每个块为 $7.08\text{M}$）。
 :::
 :::
 
-::: {.slide title="Concept Check: Designing a Transformer Block"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：设计一个 Transformer 块"}
+[检查你的理解]{.kicker}
 
-Work out the following three design questions:
+请解答下面三个设计问题：
 
-1. **Unfair ablation trap:** A researcher replaces a $4d$ `GELU` FFN at $d = 768$ with a `SwiGLU` FFN but forgets to change the hidden width from $4d = 3{,}072$ to $\frac{8}{3}d = 2{,}048$. How many extra parameters per block did they accidentally add?
-2. **`QK-Norm` scaling:** Without `QK-Norm`, multiplying $\mathbf{W}_q$ and $\mathbf{W}_k$ by $\lambda = 8$ scales attention logit standard deviation by what factor? What is the factor with `QK-Norm`?
-3. **Depth scaling:** In a 32-block pre-norm model, by what factor does GPT-2 scale the initial standard deviation of $\mathbf{W}_o$ and $\mathbf{W}_2$?
+1. **不公平的消融（ablation）陷阱：**一位研究者把 $d = 768$ 处的 $4d$ `GELU` 前馈网络换成 `SwiGLU` 前馈网络，但忘了把隐藏宽度从 $4d = 3{,}072$ 改成 $\frac{8}{3}d = 2{,}048$。他们在每个块上意外多加了多少参数？
+2. **`QK-Norm` 缩放：**没有 `QK-Norm` 时，把 $\mathbf{W}_q$ 与 $\mathbf{W}_k$ 乘以 $\lambda = 8$，注意力 logit 的标准差会放大多少倍？有 `QK-Norm` 时这个倍数是多少？
+3. **深度缩放：**在一个 32 块的前置归一化模型中，GPT-2 把 $\mathbf{W}_o$ 与 $\mathbf{W}_2$ 的初始标准差缩放多少倍？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. **$+4d^2 \approx 2.36\text{M}$ extra parameters per block** ($12d^2 = 7.08\text{M}$ vs. $8d^2 = 4.72\text{M}$, a $50\%$ FFN size increase), confounding architecture quality with model capacity.
-2. **$\lambda^2 = 64\times$** without `QK-Norm` (driving softmax to one-hot); **$1\times$ (invariant)** with `QK-Norm`.
-3. **$1 / \sqrt{2L} = 1 / \sqrt{64} = 1/8 = 0.125$**, keeping the variance sum of all $2L = 64$ residual branches $O(1)$.
+1. **每个块多出 $+4d^2 \approx 2.36\text{M}$ 个参数**（$12d^2 = 7.08\text{M}$ 对 $8d^2 = 4.72\text{M}$，前馈网络规模增加 $50\%$），从而把架构质量与模型容量混为一谈。
+2. 没有 `QK-Norm` 时为 **$\lambda^2 = 64\times$**（把 softmax 推向独热）；有 `QK-Norm` 时为 **$1\times$（不变）**。
+3. **$1 / \sqrt{2L} = 1 / \sqrt{64} = 1/8 = 0.125$**，使全部 $2L = 64$ 条残差分支的方差之和保持 $O(1)$。
 :::
 :::
 
-::: {.slide title="Summary: Anatomy and Stability of the Transformer Block"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：Transformer 块的结构与稳定性"}
+[要点]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Token Mixing ($4d^2$) + Channel Mixing ($8d^2$):** Multi-head attention and `SwiGLU` FFN ($d_{\text{ff}} = \frac{8}{3}d$) total $12d^2$ parameters per block.
-- **Pre-Norm + $1/\sqrt{2L}$ Output Scaling:** Preserves the identity gradient highway while keeping cumulative stream variance $O(1)$ across depth $L$.
-- **`RMSNorm` & `QK-Norm`:** Fast scale normalization and Cauchy–Schwarz logit bound ($\le \sqrt{d_h}$).
+- **词元混合（$4d^2$）+ 通道混合（$8d^2$）：**多头注意力与 `SwiGLU` 前馈网络（$d_{\text{ff}} = \frac{8}{3}d$）合计每个块 $12d^2$ 个参数。
+- **前置归一化 + $1/\sqrt{2L}$ 输出缩放：**保住恒等梯度高速公路，同时使累积流方差在深度 $L$ 上保持 $O(1)$。
+- **`RMSNorm` 与 `QK-Norm`：**快速的尺度归一化，以及柯西–施瓦茨 logit 上界（$\le \sqrt{d_h}$）。
 :::
 
 ::: {.col .fig .big}

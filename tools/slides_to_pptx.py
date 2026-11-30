@@ -278,7 +278,7 @@ def build_pptx(qmd: Path, pptx: Path, reference_doc: Path = None,
                 cover=deck_cover(sec), logo=LOGO)
         tmp_out = work / 'deck.pptx'
         cmd = [str(QUARTO), 'pandoc', str(md_path),
-               '-f', 'markdown', '-t', 'pptx', '--slide-level=2',
+               '-f', 'markdown+east_asian_line_breaks', '-t', 'pptx', '--slide-level=2',
                '-V', 'monofont=Consolas', '--reference-doc', str(ref),
                '-o', str(tmp_out)]
         r = subprocess.run(cmd, capture_output=True, text=True)

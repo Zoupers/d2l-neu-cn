@@ -508,7 +508,10 @@ crossref:
 # @eq-x in the page renders as a bare number with no link and no warning. A
 # wrapped exercise line like "   @eq-temperature. Write ..." triggers it. The
 # book uses no example lists, so turn the extension off.
-from: markdown-example_lists
+# east_asian_line_breaks: a newline between two wide characters is not a
+# space, so wrapped Chinese prose does not gain gaps. Latin wrapping is
+# unchanged.
+from: markdown-example_lists+east_asian_line_breaks
 
 filters:
   - _svg-to-pdf.lua

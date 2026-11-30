@@ -1,252 +1,243 @@
-# Introduction
+# 引言（Introduction）
 :label:`chap_introduction`
 
-Until recently, nearly every computer program that you interacted with during an ordinary day was coded up as a rigid set of rules specifying how it should behave. Say that we wanted to write an application to run an online store. After huddling around a whiteboard for a few hours, we might settle on the broad strokes of a working design: users interact with the store through a browser or mobile app; a database tracks inventories, customer carts, and past orders; and at the heart of the system, the *business logic* spells out rules mapping every anticipated event to the corresponding action. When a customer clicks to add an item to their cart, the program inserts a row linking that user's ID to the product's ID. We step through corner cases (what happens if someone checks out with an empty cart?), fix a few bugs in testing, and launch the system *before* ever seeing a real customer. When you can devise explicit rules that work $100\%$ of the time, you should not be worrying about machine learning.
+直到不久以前，你在平常一天里接触到的几乎每一个计算机程序，都被编写成一套刚性的规则，规定它应当如何行事。比方说，我们想写一个用来经营网店的应用程序。围着白板商量几个小时之后，我们或许能敲定一个能工作的设计的大致轮廓：用户通过浏览器或移动应用与商店交互；数据库记录库存、顾客的购物车和历史订单；而在系统的核心，*业务逻辑*（business logic）写明规则，把每一个预料之中的事件映射到相应的动作。当顾客点击、把一件商品加入购物车时，程序就插入一行，把该用户的 ID 与该商品的 ID 关联起来。我们把边界情形过一遍（如果有人推着空购物车去结账，会怎样？），在测试里修好几个缺陷，并在见到任何真实顾客*之前*就发布系统。当你能设计出 $100\%$ 都奏效的显式规则时，就不必为机器学习（machine learning）操心了。
 
-Fortunately for the machine learning community, many tasks that we would love to automate do not bend so easily to human ingenuity. Imagine returning to that whiteboard with the smartest programmers you know to tackle any of the following problems:
+对机器学习社区而言，幸运的是，许多我们很想自动化的任务，并不那么轻易地向人的巧思低头。想象你带着自己认识的最聪明的程序员回到那块白板前，去对付下面任何一个问题：
 
-* Write a program that predicts tomorrow's weather given geographic information, satellite imagery, and a trailing window of past observations.
-* Write a program that takes a question in free-form text and answers it accurately, writing and running code when the answer requires a calculation.
-* Write a program that identifies every person and vehicle in a street scene and traces an outline around each one.
-* Write a program that recommends books or music a user will enjoy, drawn from millions of candidates they would never encounter on their own.
-* Write a program that predicts the three-dimensional structure into which a protein folds from its sequence of amino acids alone.
+* 编写一个程序，根据地理信息、卫星图像，以及紧挨着的一段历史观测窗口，预测明天的天气。
+* 编写一个程序，接受自由形式文本中的问题并准确地回答；当答案需要计算时，还要编写并运行代码。
+* 编写一个程序，识别街景中的每一个人和每一辆车，并沿着每一个对象描出轮廓。
+* 编写一个程序，从用户自己永远不会遇到的数百万个候选中，推荐他们会喜欢的书或音乐。
+* 编写一个程序，仅根据氨基酸序列，预测蛋白质将折叠成的三维结构。
 
-For each of these tasks, even elite programmers would struggle to write explicit rules from scratch. Sometimes the underlying pattern shifts over time, so any successful system must adapt continuously. More often, the relationship between inputs and outputs, whether between raw pixels and object boundaries or between amino-acid sequences and folded geometries, depends on millions of subtle interactions whose rules we cannot state consciously, even when our own eyes and ears solve the task effortlessly.
+对于其中每一项任务，即便是顶尖的程序员，也难以从零开始（from scratch）写出显式规则。有时底层的模式会随时间改变，因此任何成功的系统都必须持续地适应。更常见的是，输入与输出之间的关系，无论是原始像素与物体边界之间，还是氨基酸序列与折叠后的几何形状之间，都依赖于数百万种我们无法有意识讲清的细微相互作用，即便我们自己的眼睛和耳朵能毫不费力地完成这些任务。
 
-*Machine learning* is the study of algorithms that improve at a task through experience, typically in the form of observational data or interaction with an environment. Whereas a rule-based store behaves identically on its millionth customer as on its first until a developer rewrites the code, a machine learning system refines its behavior from data. This book teaches the foundations and practice of *deep learning*: the family of multi-layered learning methods driving modern advances across language, vision, speech, science, and decision-making.
+*机器学习*研究的是这样一类算法：它们借助经验在一项任务上变得更好，经验的形式通常是观测数据，或是与环境（environment）的交互。基于规则的商店，在开发者改写代码之前，对待第一百万位顾客与对待第一位顾客完全一样；机器学习系统则从数据中改进自己的行为。本书讲授*深度学习*（deep learning）的基础与实践：那一族由多个层（layer）组成的学习方法，正推动着语言、视觉、语音、科学与决策方面的现代进展。
 
-## A Motivating Example
+## 一个启发性的例子（A Motivating Example）
 
-Suppose you hop into a car, call out *"Hey Siri"*, and ask for directions to the nearest coffee shop. Within a second or two, the phone wakes up, transcribes your request, chooses a route, and estimates your arrival time. That brief exchange already engages several machine learning models.
+假设你跳上一辆车，喊一声“Hey Siri”，打听去最近一家咖啡店的路。一两秒之内，手机被唤醒，转写你的请求，选定一条路线，并估计你的到达时间。这一次短暂的交流，已经用上了好几个机器学习模型（model）。
 
-Consider just the first step: responding to a *wake word* such as *"Alexa"*, *"OK Google"*, or *"Hey Siri"* (:numref:`fig_wake_word`). Imagine sitting down in a quiet room with nothing but a computer and a code editor to write a wake-word recognizer from first principles. Every second, a phone microphone records roughly $16{,}000$ numbers (or $44{,}100$ on compact-disc audio), each measuring air-pressure amplitude at an instant. What explicit rule could map a one-second array of $16{,}000$ raw numbers reliably to $\{\textrm{yes}, \textrm{no}\}$ across different voices, accents, rooms, and background traffic? If you are stuck, do not worry. Nobody knows how to write that rule by hand either.
+只看第一步：响应一个*唤醒词*（wake word），例如“Alexa”、“OK Google”或“Hey Siri”（:numref:`fig_wake_word`）。想象你坐在一间安静的房间里，手头只有一台计算机和一个代码编辑器，要从第一性原理写出一个唤醒词识别器。每一秒，手机麦克风大约录下 $16{,}000$ 个数（若是光盘音质，则为 $44{,}100$ 个），每个数测量某一瞬间的气压振幅。有什么样的显式规则，能把一秒钟里由 $16{,}000$ 个原始数组成的数组，跨越不同的嗓音、口音、房间和背景车流，可靠地映射到 $\{\textrm{yes}, \textrm{no}\}$？如果你卡住了，不必担心。也没有人知道怎样用手把那条规则写出来。
 
-![The two models behind a spoken request. A small wake-word model on the phone listens continuously and answers yes or no. Once it fires, a large assistant model in a data center handles the request itself. Both are trained by the same recipe.](../img/wake-word.svg)
+![一次语音请求背后的两个模型。手机上的小型唤醒词模型持续聆听，并回答是或否。它一旦触发，数据中心里的大型助手模型就处理请求本身。二者都用同一套方法来训练。](../img/wake-word.svg)
 :label:`fig_wake_word`
 
-Here is the trick. Even though we cannot spell out the rule mapping sound waves to words, we can effortlessly label examples ourselves. We can therefore collect a *dataset* of thousands of audio snippets paired with labels indicating whether each snippet contains the wake word. Rather than hard-coding a recognizer, we write a flexible program whose input--output behavior is governed by adjustable numerical *parameters*, which act like knobs that we can turn. Once the parameters are fixed, we call the program a *model*; the set of all mappings reachable by turning the knobs is a *model family*; and the meta-program that adjusts the knobs using data is a *learning algorithm*.
+窍门是这样的。尽管我们写不出把声波映射成词语的那条规则，我们自己却能毫不费力地为样例（example）标注。因此我们可以收集一个*数据集*（dataset），其中有数千段音频片段，并配有*标签*（label），标明每一段是否包含该唤醒词。与其把识别器硬编码出来，我们不如写一个灵活的程序，它的输入–输出行为由可调的数值*参数*（parameter）支配，这些参数就像我们可以转动的旋钮。参数一旦固定，我们就把这个程序称为*模型*；转动旋钮所能到达的全部映射，构成一个*模型族*（model family）；而用数据来调节旋钮的那个元程序，则是*学习算法*（learning algorithm）。
 
-Chosen well, the same model family could recognize *"Alexa"* under one setting of its knobs and *"Apricot"* under another. With random knob settings, of course, it recognizes neither. *Training* is the iterative loop by which data guide the knobs toward useful values (:numref:`fig_ml_loop`):
+若选择得当，同一个模型族可以在旋钮的一组设定下识别“Alexa”，在另一组设定下识别“Apricot”。当然，若旋钮是随机设定的，它两者都不认识。*训练*（training）就是这样一个迭代循环：数据借此把旋钮导向有用的取值（:numref:`fig_ml_loop`）：
 
-1. Initialize the model's parameters randomly, so it starts out knowing nothing.
-1. Sample examples from the dataset (audio snippets paired with $\{\textrm{yes}, \textrm{no}\}$ labels).
-1. Adjust the parameters slightly so the model's predictions better match the labels on those examples.
-1. Repeat Steps 2 and 3 until performance stops improving.
+1. 随机初始化模型的参数，让它从一无所知起步。
+1. 从数据集中抽取样例（与 $\{\textrm{yes}, \textrm{no}\}$ 标签配对的音频片段）。
+1. 略微调整参数，使模型在这些样例上的预测更好地符合标签。
+1. 重复第 2 步和第 3 步，直到性能不再提高。
 
-![A typical training process.](../img/ml-loop.svg)
+![典型的训练过程。](../img/ml-loop.svg)
 :label:`fig_ml_loop`
 
-You can think of this paradigm as *programming with data*. Remarkably, looking back at :numref:`fig_wake_word`, this exact same recipe powers both ends of your spoken request: the tiny wake-word detector running continuously on milliwatts on the phone (with roughly a hundred thousand parameters) and the conversational assistant in a data center (with hundreds of billions of parameters) capable of answering open-ended questions, translating languages, or debugging software.
+可以把这一范式想成*用数据编程*（programming with data）。令人惊讶的是，回看 :numref:`fig_wake_word`，完全相同的这套方法支撑着你这次语音请求的两端：在手机上以毫瓦级功耗持续运行的微型唤醒词检测器（大约有十万个参数），以及数据中心里的对话助手（有数千亿个参数），后者能够回答开放式的问题、翻译语言，或调试软件。
 
+## 关键组件（Key Components）
 
-## Key Components
+从输入预测已知的标签，就像唤醒词检测那样，称为*监督学习*（supervised learning）。在监督学习以及本书中的每一种其他范式里，都反复出现四种核心成分：
 
-Predicting known labels from inputs, as in wake-word detection, is called *supervised learning*. Across supervised learning and every other paradigm in this book, four core ingredients recur:
+1. 供学习所用的**数据**。
+1. 规定输入如何变换成输出的**模型**。
+1. 量化模型表现好坏的**目标函数**（objective function）。
+1. 调整模型的参数以改进该目标的**优化算法**（optimization algorithm）。
 
-1. **Data** from which to learn.
-1. A **model** specifying how inputs are transformed into outputs.
-1. An **objective function** quantifying how well the model performs.
-1. An **optimization algorithm** that adjusts the model's parameters to improve the objective.
+### 数据（Data）
 
-### Data
+数据集是*样例*的集合（也称*数据点*（data point）、*实例*（instance）或*样本*（sample））。每个样例都带有称为*特征*（feature）的数值属性（或称输入 / *协变量*（covariate）），而在监督问题中，还有一个指定的目标，称为*标签*。
 
-A dataset is a collection of *examples* (also called *data points*, *instances*, or *samples*). Each example carries numerical attributes called *features* (or *inputs* / *covariates*), and in supervised problems a designated target called the *label*.
+有时每个样例的特征个数相同，形成一个定长*向量*（vector），其长度就是输入的*维数*（dimensionality）。一张 $200 \times 200$ 的彩色照片，在红、绿、蓝*通道*（channel）上共有 $200 \times 200 \times 3 = 120{,}000$ 个亮度值；一位住院患者的入院记录，可能会收集一个由生命体征、化验测量和诊断组成的定长向量，用来预测 30 天的生存情况。定长向量很方便，然而世界上的许多事物拒绝整齐地装进一个固定的盒子。网上的照片有各种分辨率和宽高比，顾客的评论则从两个词（“真难闻！”）到好几页不等。实践中，我们把文本切成离散的*词元*（token）（单词或子词片段），并把每篇文档表示成一条变长的词元 ID *序列*（sequence）。深度学习的一个标志性长处，是现代架构能够多么自然地直接处理变长的图像、音频和文本。
 
-Sometimes every example has the same number of features, forming a fixed-length vector whose length is the *dimensionality* of the input. A $200 \times 200$ color photograph holds $200 \times 200 \times 3 = 120{,}000$ brightness values across red, green, and blue channels; a hospital patient's admission record might collect a fixed vector of vital signs, lab measurements, and diagnoses to predict 30-day survival. Fixed-length vectors are convenient, yet much of the world refuses to fit neatly into a fixed box. Photographs on the web come in every resolution and aspect ratio, and customer reviews range from two words (*"it stinks!"*) to several pages. In practice, we split text into discrete *tokens* (words or subword pieces) and represent each document as a variable-length sequence of token IDs. A signature strength of deep learning is how naturally modern architectures handle variable-length images, audio, and text directly.
+数据的数量和质量都要紧。表达能力强的深度网络靠规模而兴盛：现代语言模型（language model）在量级约为十万亿（$10^{13}$）个词元的语料上训练，在那里，刚性的简化假设可以让位于丰富的习得结构。然而规模永远挽救不了腐坏的或不具代表性的数据（*垃圾进，垃圾出*（garbage in, garbage out））。一个只在浅色皮肤上训练的皮肤病变分类器，会在深色皮肤上危险地失败；一个在带有偏见的历史招聘决策上训练的简历筛选器，会在没有任何工程师有此意图的情况下，无意中把过去的偏见自动化。追问一个数据集覆盖了什么、又把谁排除在外，是在工程上构建这个系统的一部分，而不是事后才想起的事。
 
-Both quantity and quality of data matter. Expressive deep networks thrive on scale: modern language models train on corpora of order ten trillion ($10^{13}$) tokens, where rigid simplifying assumptions can give way to rich learned structure. Yet volume never rescues corrupt or unrepresentative data (*garbage in, garbage out*). A skin-lesion classifier trained exclusively on light skin will fail dangerously on dark skin, and a resume screener trained on biased historical hiring decisions will inadvertently automate past prejudices without any engineer intending it. Asking what a dataset covers, and whom it leaves out, is part of engineering the system rather than an afterthought.
+### 模型（Models）
 
-### Models
+*模型*是一种参数化的计算映射，把一种类型的输入变换成另一种类型的预测。深度学习模型自下而上串联许多参数化的层，这些层做线性变换与非线性变换，*深度*学习因此得名；其规模从确定一条直线的两个数，一直到前沿语言模型中的数千亿个*权重*（weight）。
 
-A *model* is the parameterized computational mapping that transforms inputs of one type into predictions of another. Deep learning models chain many parameterized layers of linear and nonlinear transformations from bottom to top, giving *deep* learning its name, and range in scale from two numbers specifying a line to hundreds of billions of *weights* in a frontier language model.
+### 目标函数（Objective Functions）
 
-### Objective Functions
+要想在数学上谈论“靠经验改进”，我们就需要一个衡量误差的标量（scalar），称为*目标函数*（按照惯例，取值越低越好，因此也称*损失函数*（loss function））。对于连续的数值目标，主力损失是*平方误差*（squared error），也就是预测与真实值之差的平方。对于分类（classification），我们最终关心的往往是错误率（error rate）（被分错的样例所占的比例）。它随着参数的移动而不连续地变化，因此没有光滑的斜坡可循。我们改为最小化一个光滑的*替代损失*（surrogate loss），最常见的是*交叉熵*（cross-entropy）：每当模型赋给真实类别的概率（probability）偏低，它就惩罚该模型（:numref:`chap_mdl-information-theory`）。
 
-To speak mathematically about "improving with experience", we need a scalar measure of error called an *objective function* (or, because by convention lower values are better, a *loss function*). For continuous numerical targets, the workhorse loss is *squared error*, the squared gap between prediction and truth. For classification, our ultimate interest is often the error rate (the fraction of misclassified examples), which changes discontinuously as parameters move and therefore provides no smooth slope to follow. Instead, we minimize a smooth *surrogate* loss, most commonly *cross-entropy*, which penalizes the model whenever it assigns low probability to the true class (:numref:`chap_mdl-information-theory`).
+关键在于，把用来调节旋钮的那些样例上的损失压到零，并不能保证在新输入上的准确率（accuracy）。我们在乎的是对未见样例的*泛化*（generalization）。正如一个背熟了去年模拟卷的学生，仍可能在含有新题目的期末考试里考砸，一个高容量的模型也可能记住其训练样例的怪癖，这种失败称为*过拟合*（overfitting）。因此我们把数据划分成用来拟合参数的*训练集*（training set），以及只用来衡量所学模型泛化得如何的留出*测试集*（test set）（实践中还有一个用于模型选择（model selection）的*验证集*（validation set））。
 
-Crucially, driving loss to zero on the examples used to tune the knobs does not guarantee accuracy on new inputs. What we care about is *generalization* to unseen examples. Just as a student who memorizes last year's practice exam can still bomb a final exam containing fresh questions, a high-capacity model can memorize quirks of its training examples, a failure called *overfitting*. We therefore partition data into a *training set* used to fit parameters and a held-out *test set* (plus, in practice, a *validation set* for model selection) used solely to measure how well the learned model generalizes.
+### 优化算法（Optimization Algorithms）
 
-### Optimization Algorithms
+给定数据、一个模型族和损失函数，我们需要一种算法来搜索好的参数取值。本书中几乎每一个模型，都用*梯度下降*（gradient descent）的变体来训练：每一步，我们计算对每个参数的一次微小推动会怎样改变损失，并朝下坡的方向迈出一步。因为若每一步都在数百万乃至数万亿个训练样例上把该计算做平均，会慢到无法承受，所以我们在每次更新时，在随机抽取的一小批样例、即一个*小批量*（minibatch）上估计它。这个算法就是*随机梯度下降*（stochastic gradient descent, SGD），它那些现代的自适应近亲（:numref:`chap_optimization`）训练着我们将遇到的每一个深度网络。训练一旦结束、权重被冻结，在新输入上前向运行该模型，就称为*推理*（inference）。
 
-Given data, a model family, and a loss function, we need an algorithm to search for good parameter values. Nearly every model in this book is trained by variants of *gradient descent*: at each step, we compute how a tiny nudge to each parameter would change the loss and step in the downhill direction. Because averaging that calculation over millions or trillions of training examples per step would be prohibitively slow, we estimate it on a small randomly sampled *minibatch* of examples at each update. This algorithm is *stochastic gradient descent* (SGD), whose modern adaptive relatives (:numref:`chap_optimization`) train every deep network we will meet. Once training finishes and the weights are frozen, running the model forward on new inputs is called *inference*.
+## 机器学习问题的种类（Kinds of Machine Learning Problems）
 
+有了这四种成分，让我们把你将在全书中遇到的主要问题形式巡览一遍。
 
-## Kinds of Machine Learning Problems
+### 监督学习（Supervised Learning）
 
-With these four components in hand, let us tour the main problem formulations you will encounter throughout the book.
+在监督学习中，由特征–标签对组成的数据集教导学习算法输出一个模型，把新的输入映射到预测的标签（:numref:`fig_supervised_learning`），或者从概率上估计给定特征时标签的条件分布（conditional distribution）。从在计算机断层扫描（computed tomography, CT）中诊断肿瘤，到预测下一小时的用电需求，范围极广的实际决策都符合这一模式。
 
-### Supervised Learning
-
-In supervised learning, a dataset of feature--label pairs teaches a learning algorithm to output a model mapping new inputs to predicted labels (:numref:`fig_supervised_learning`), or probabilistically, to estimate the conditional distribution of the label given the features. A remarkably wide range of practical decisions fit this mold, from diagnosing tumors in CT scans to forecasting next hour's electricity demand.
-
-![Supervised learning.](../img/supervised-learning.svg)
+![监督学习。](../img/supervised-learning.svg)
 :label:`fig_supervised_learning`
 
-#### Regression
+#### 回归（Regression）
 
-Whenever the target is a continuous number, answering *how much?* or *how many?*, the task is *regression*. Consider estimating a home's sale price from `[square footage, bedrooms, bathrooms, walk-minutes to downtown]`: perhaps `[600, 1, 1, 60]` in Manhattan versus `[3000, 4, 3, 10]` in Pittsburgh. Predicting hospital length of stay, operation duration, or six-hour rainfall follows the same template. Because unmeasured factors always introduce variability, predictions rarely hit targets on the nose; minimizing squared error corresponds, as we will see, to modeling those residuals as Gaussian noise.
+每当目标是一个连续的数，要回答的是*有多少？*或*有多少个？*，这项任务就是*回归*。考虑由 `[square footage, bedrooms, bathrooms, walk-minutes to downtown]` 估计一处住宅的售价：也许曼哈顿是 `[600, 1, 1, 60]`，而匹兹堡是 `[3000, 4, 3, 10]`。预测住院天数、手术时长或六小时的降雨量，遵循的是同一个模板。因为未测量的因素总会引入变异，预测很少正好命中目标；我们将看到，最小化平方误差，对应于把这些残差建模为高斯噪声（Gaussian noise）。
 
-#### Classification
+#### 分类（Classification）
 
-Whenever the target picks from a discrete set of categories, answering *which one?*, the task is *classification*: *binary* for two classes (`{cat, dog}` or `{benign, malignant}`) and *multiclass* for more (such as digits `{0, ..., 9}`). Rather than emitting a brittle hard label, classifiers output a probability distribution across classes, expressing calibrated confidence ($90\%$ cat, $10\%$ dog) that can be trained smoothly via cross-entropy.
+每当目标是从一组离散的类别里选取，要回答的是*是哪一个？*，这项任务就是*分类*：两类时称为*二分类*（binary）（`{cat, dog}` 或 `{benign, malignant}`），更多类时称为*多类*（multiclass）（例如数字 `{0, ..., 9}`）。分类器并不输出一个脆弱的硬标签（hard label），而是输出各类别上的概率分布（probability distribution），表达经过校准的置信度（$90\%$ 是猫，$10\%$ 是狗），并可以经由交叉熵光滑地训练。
 
-Probabilities are not yet decisions, however, because different mistakes carry wildly different costs. Suppose you spot a mushroom in your yard (:numref:`fig_death_cap`) and a photo classifier estimates a $0.2$ probability that it is a deadly death cap ($80\%$ likely safe).
+然而概率还不是决策，因为不同的错误带着截然不同的代价。假设你在院子里发现一朵蘑菇（:numref:`fig_death_cap`），一个照片分类器估计它是致命的死亡帽（death cap）的概率为 $0.2$（有 $80\%$ 的可能是安全的）。
 
-![Death cap---do not eat!](../img/death-cap.jpg)
+![死亡帽——不要吃！](../img/death-cap.jpg)
 :width:`200px`
 :label:`fig_death_cap`
 
-Picking the most probable class says *"eat it"*---and you would be a fool to listen. A delicious dinner is not worth a $20\%$ chance of liver failure: the expected loss of eating ($0.2 \times \infty + 0.8 \times 0 = \infty$) dwarfs the minor regret of tossing a good mushroom ($0.8$). Rational decisions weigh predicted probabilities by asymmetric action costs. Here that caution saves your life, as :numref:`fig_death_cap` really is a death cap.
+选取概率最大的类别，就等于说“吃掉它”——而你若听信，便是傻瓜。一顿美味的晚餐，不值得去换 $20\%$ 的肝衰竭机会：吃下去的期望损失（expected loss）（$0.2 \times \infty + 0.8 \times 0 = \infty$）远超过扔掉一朵好蘑菇的那点遗憾（$0.8$）。理性的决策用不对称的行动代价来给预测概率加权。在这里，这份谨慎能救你的命，因为 :numref:`fig_death_cap` 确实是一朵死亡帽。
 
-Multiclass classification also scales to huge label sets. At heart, a modern *language model* is a multiclass classifier over a vocabulary of roughly $100{,}000$ tokens, repeatedly answering one question: *given the text so far, which token comes next?* (:numref:`fig_next_token`). Sampling a token from that distribution, appending it to the prompt, and repeating generates coherent prose, equations, or code one token at a time.
+多类分类也能扩展到巨大的标签集。归根结底，一个现代*语言模型*就是词表（vocabulary）上大约 $100{,}000$ 个词元的多类分类器，它反复回答一个问题：*给定迄今为止的文本，下一个词元是什么？*（:numref:`fig_next_token`）。从该分布中抽取一个词元，把它追加到提示（prompt）之后，再重复这一过程，就一次一个词元地生成连贯的散文、公式或代码。
 
-![Next-token prediction as classification. Given the text so far, the model assigns a probability to every token in its vocabulary. Of about 100,000 classes, the five most probable are shown.](../img/intro-next-token.svg)
+![作为分类的下一词元预测。给定迄今为止的文本，模型为其词表中的每一个词元分配一个概率。在大约 100,000 个类别里，图中显示概率最大的五个。](../img/intro-next-token.svg)
 :label:`fig_next_token`
 
-#### Detection, Segmentation, and Tagging
+#### 检测、分割与标注（Detection, Segmentation, and Tagging）
 
-Single-label classification assumes one category describes an entire input. Even a near-perfect cat-versus-dog classifier runs into trouble when handed an illustration of the *Town Musicians of Bremen* (:numref:`fig_stackedanimals`), showing a rooster perched on a cat standing on a dog standing on a donkey.
+单标签分类假定一个类别就描述了整个输入。即便一个近乎完美的猫狗分类器，拿到《不来梅的城市乐手》（*Town Musicians of Bremen*）的插图（:numref:`fig_stackedanimals`）时也会陷入麻烦：图中一只公鸡栖在一只猫上，猫站在一条狗上，狗又站在一头驴上。
 
-![A donkey, a dog, a cat, and a rooster.](../img/stackedanimals.png)
+![一头驴、一条狗、一只猫和一只公鸡。](../img/stackedanimals.png)
 :width:`300px`
 :label:`fig_stackedanimals`
 
-What output do we actually want on a complex scene? If we only care *which* categories appear without regard to location, *multi-label classification* (or *tagging*) predicts an independent binary probability for every candidate label (`donkey`, `dog`, `cat`, `rooster`). In computer vision (:numref:`chap_cv`), however, we usually want spatial structure too: *object detection* predicts a bounding box and category for each individual animal, *instance segmentation* traces pixel-accurate masks even where one animal overlaps another, and multimodal vision--language models describe their arrangement directly in natural language.
+面对一个复杂的场景，我们实际上想要什么样的输出？如果我们只关心*哪些*类别出现，而不管位置，*多标签分类*（multi-label classification）（或*标注*（tagging））就为每一个候选标签预测一个独立的二元概率（`donkey`、`dog`、`cat`、`rooster`）。然而在计算机视觉（computer vision）中（:numref:`chap_cv`），我们通常还想要空间结构：*目标检测*（object detection）为每一只动物预测一个边界框（bounding box）和类别，*实例分割*（instance segmentation）即便在一只动物与另一只重叠的地方，也勾勒出像素级精确的掩码（mask），而多模态（multimodal）的视觉–语言模型则直接用自然语言描述它们如何排列。
 
-#### Search, Ranking, and Recommendation
+#### 搜索、排序与推荐（Search, Ranking, and Recommendation）
 :label:`subsec_recommender_systems`
 
-In search and retrieval, the goal is to score candidates against a query and return the most relevant items at the top, whether ranking web pages or retrieving reference passages from a document collection so a language model can ground its answers (:numref:`chap_lm_encoders`). *Recommender systems* add *personalization*: matching millions of movies, songs, or products to individual tastes using both explicit feedback (star ratings) and implicit signals (clicks, watch time, skipped tracks).
+在搜索和检索中，目标是对照一条查询（query）为候选打分，并把最相关的项目排在最前面，无论是给网页排序，还是从文档集合中检索参考段落，好让语言模型能为自己的回答提供依据（:numref:`chap_lm_encoders`）。*推荐系统*（recommender system）再加上*个性化*（personalization）：既用显式反馈（星级评分），也用隐式信号（点击、观看时长、被跳过的曲目），把数百万的电影、歌曲或商品匹配到个人的口味。
 
-Naive predictive recommenders harbor subtle traps. Feedback is *censored*, because people rate movies they loved or hated far more often than mediocre ones. Worse, deployed recommendations alter what users see next, creating *feedback loops* in which popular items accrue clicks simply because they were shown, which in turn makes a retrained model push them harder still.
+朴素的预测式推荐器暗藏着微妙的陷阱。反馈是*删失*（censored）的，因为人们给自己喜爱或厌恶的电影打分的次数，远多于给平庸的电影打分。更糟的是，已经部署的推荐会改变用户接下来看到什么，从而形成*反馈回路*（feedback loop）：热门项目仅仅因为被展示过就积累点击，这又使重新训练的模型更加起劲地推送它们。
 
-#### Sequence Learning
+#### 序列学习（Sequence Learning）
 
-Regression and image classification treat successive inputs as independent: once an example is scored, the model forgets it. Yet speech, text, video, and ICU vital-sign streams are *variable-length sequences* whose meaning lives in temporal order and long-range context. *Sequence-to-sequence* problems map an input sequence to an output sequence whose length and alignment can differ dramatically:
+回归和图像分类把相继而来的输入当作相互独立的：一个样例一旦被打完分，模型就把它忘掉。然而语音、文本、视频，以及重症监护室（intensive care unit, ICU）的生命体征流，都是*变长序列*，其意义存在于时间顺序和长程上下文（context）之中。*序列到序列*（sequence-to-sequence）问题把一条输入序列映射到一条输出序列，二者的长度和对齐方式可以差别极大：
 
-* **Automatic speech recognition and synthesis.** A spoken phrase (:numref:`fig_speech`) spans tens of thousands of audio samples per second for just a handful of text characters, with no one-to-one alignment between samples and letters; text-to-speech runs the mapping in reverse.
+* **自动语音识别（automatic speech recognition）与语音合成（speech synthesis）。** 一个说出的短语（:numref:`fig_speech`）每秒跨越数万个音频采样，对应的文本字符却只有寥寥几个，采样与字母之间没有一一对齐；文本转语音（text-to-speech）则把这一映射反过来做。
 
-![An audio recording and its transcript, sampled 44,100 times per second as on a compact disc. Each spoken word spans thousands of amplitude samples, so there is no one-to-one correspondence between input and output.](../img/intro-speech.svg)
+![一段录音及其转写文本，如同光盘那样每秒采样 44,100 次。每一个说出的词都跨越数千个振幅采样，因此输入与输出之间没有一一对应。](../img/intro-speech.svg)
 :label:`fig_speech`
 
-* **Machine translation and language tasks.** Translating between languages reorders clauses non-monotonically. German, for instance, famously parks verbs at the end of the clause:
+* **机器翻译（machine translation）与语言任务。** 在语言之间翻译，会非单调地重排从句。例如，德语有一个出名的习惯，就是把动词放在从句的末尾：
 
-```text
-German:           Haben Sie sich schon dieses grossartige Lehrwerk angeschaut?
-English:          Have you already looked at this excellent textbook?
-Word-for-word:    Have you yourself already this excellent textbook looked at?
-```
+⟦CODEBLOCK:index.md:0⟧
 
-Whereas a decade ago speech transcription, translation, summarization, and dialogue each demanded a bespoke pipeline, modern sequence architectures (:numref:`chap_rnn` through :numref:`chap_modern_rnn`) allow a single pretrained model to handle all of them.
+而在十年前，语音转写、翻译、摘要和对话各自需要一条专门打造的流水线；现代的序列架构（:numref:`chap_rnn` 至 :numref:`chap_modern_rnn`）则允许单独一个预训练（pretraining）模型处理所有这些任务。
 
-### Unsupervised and Self-Supervised Learning
+### 无监督与自监督学习（Unsupervised and Self-Supervised Learning）
 
-Human-annotated labels are expensive and task-specific; raw text, images, audio, and scientific measurements are abundant. *Unsupervised learning* asks what structure we can extract from unlabeled data alone:
+人工标注的标签既昂贵，又专属于特定任务；原始的文本、图像、音频和科学测量则非常丰富。*无监督学习*追问：仅从无标签的数据中，我们能提取出什么样的结构：
 
-* **Clustering and subspace estimation:** grouping photos or customer behaviors into coherent clusters without predefined categories, or finding low-dimensional coordinates (*principal component analysis* and nonlinear manifolds) that capture the essential degrees of freedom of high-dimensional observations.
-* **Representation learning:** embedding discrete symbols or multimodal objects into Euclidean space so semantic relationships become geometric, classically illustrated by vector analogies such as `"Rome"` $-$ `"Italy"` $+$ `"France"` $\approx$ `"Paris"`.
-* **Generative modeling:** whereas a *discriminative* model maps high-dimensional data to a label (photo in, `"cat"` out), a *generative* model learns the data distribution well enough to synthesize realistic new samples (:numref:`fig_discriminative_generative`). Following early breakthroughs with *variational autoencoders* :cite:`Kingma.Welling.2014,rezende2014stochastic`, *generative adversarial networks* :cite:`Goodfellow.Pouget-Abadie.Mirza.ea.2014`, and *normalizing flows* :cite:`dinh2014nice,dinh2017density`, *diffusion* and flow-matching models :cite:`sohl2015deep,song2019generative,ho2020denoising,song2021score` now generate high-resolution images, audio, video, and molecular structures by learning to turn random noise step by step into structured data.
+* **聚类（clustering）与子空间估计（subspace estimation）：** 在没有预先定义类别的情况下，把照片或顾客行为归入连贯的簇，或者寻找低维坐标（*主成分分析*（principal component analysis）以及非线性流形），以抓住高维观测的本质自由度。
+* **表示学习（representation learning）：** 把离散符号或多模态对象嵌入（embedding）欧氏空间，使语义关系变成几何关系，其经典的说明便是诸如 `"Rome"` $-$ `"Italy"` $+$ `"France"` $\approx$ `"Paris"` 这样的向量类比。
+* **生成式建模（generative modeling）：** *判别式*（discriminative）模型把高维数据映射到一个标签（照片进去，`"cat"` 出来），而*生成式*（generative）模型把数据分布学到足以合成逼真新样本的程度（:numref:`fig_discriminative_generative`）。在*变分自编码器*（variational autoencoder） :cite:`Kingma.Welling.2014,rezende2014stochastic`、*生成对抗网络*（generative adversarial network） :cite:`Goodfellow.Pouget-Abadie.Mirza.ea.2014` 和*归一化流*（normalizing flow） :cite:`dinh2014nice,dinh2017density` 的早期突破之后，*扩散*（diffusion）模型与流匹配（flow-matching）模型 :cite:`sohl2015deep,song2019generative,ho2020denoising,song2021score` 如今通过学习把随机噪声逐步变成结构化的数据，来生成高分辨率的图像、音频、视频和分子结构。
 
-![A discriminative model maps data to a label; a generative model maps a description to data.](../img/intro-generative.svg)
+![判别式模型把数据映射到标签；生成式模型把一段描述映射到数据。](../img/intro-generative.svg)
 :label:`fig_discriminative_generative`
 
-Most consequential of all has been *self-supervised learning*, which manufactures supervisory targets directly from unlabeled data: predicting the next token in web text, filling in masked words :cite:`Devlin.Chang.Lee.ea.2018`, or reconstructing masked image patches :cite:`he2022masked`. Predicting every next token across trillions of words forces a single network to internalize syntax, world knowledge, code structure, and reasoning patterns without a single manual label. Training such a general-purpose *base model* once is called *pretraining*; adapting it afterward via supervised *fine-tuning*, human-preference alignment, and tool access turns one pretrained backbone into a classifier, an assistant, or an autonomous coding agent (:numref:`fig_pretrain_adapt`).
+其中影响最为重大的，是*自监督学习*。它直接从无标签数据制造出监督目标：预测网页文本中的下一个词元，填入被掩码的词 :cite:`Devlin.Chang.Lee.ea.2018`，或重建被掩码的图像图块（patch） :cite:`he2022masked`。在数万亿个词上预测每一个下一个词元，迫使单独一个网络把句法、世界知识、代码结构和推理模式内化下来，而无须任何一条人工标签。把这样一个通用的*基座模型*（base model）训练一次，称为*预训练*；其后经由监督*微调*（fine-tuning）、人类偏好对齐（human-preference alignment）以及工具的使用来适配它，就把一个预训练的骨干（backbone）变成分类器、助手，或自主的编程智能体（agent）（:numref:`fig_pretrain_adapt`）。
 
-![Pretrain once, adapt many times. A single model is pretrained on web text by predicting the next token, with no labels. Fine-tuning on labeled examples, learning from human preferences, and access to tools turn the resulting base model into a classifier, an assistant, or an agent.](../img/intro-pretrain-adapt.svg)
+![预训练一次，适配许多次。单独一个模型在网页文本上通过预测下一个词元来预训练，没有任何标签。在带标签的样例上微调、从人类偏好中学习，以及使用工具，把得到的基座模型变成分类器、助手或智能体。](../img/intro-pretrain-adapt.svg)
 :label:`fig_pretrain_adapt`
 
-### Interacting with an Environment
+### 与环境交互（Interacting with an Environment）
 
-Supervised and self-supervised pretraining operate *offline*: data are collected once from the world, and learning proceeds inside a closed room (:numref:`fig_data_collection`).
+监督的和自监督的预训练是*离线*（offline）进行的：数据从世界里收集一次，学习在一间封闭的房间里进行（:numref:`fig_data_collection`）。
 
-![Collecting data for supervised learning from an environment.](../img/data-collection.svg)
+![从环境中为监督学习收集数据。](../img/data-collection.svg)
 :label:`fig_data_collection`
 
-Once a model is deployed into the world, however, that tidy separation breaks down. Environments change naturally over time, and adversaries or users react to the model itself. Spammers craft messages specifically to slip past yesterday's spam filter, creating *distribution shift* between training and deployment data.
+然而一旦模型被部署到世界之中，这种整齐的分离就破裂了。环境会随时间自然地变化，对手或用户也会针对模型本身作出反应。垃圾信息的发送者专门炮制消息，以便溜过昨天的垃圾邮件过滤器，从而在训练数据与部署数据之间造成*分布偏移*（distribution shift）。
 
-### Reinforcement Learning and Agents
+### 强化学习与智能体（Reinforcement Learning and Agents）
 
-When a system must choose *actions* whose consequences alter future states of the world, we enter *reinforcement learning* (:numref:`fig_rl-environment`). At each step, an *agent* receives an *observation*, selects an *action* according to its *policy*, and receives a scalar *reward* while the environment transitions to a new state.
+当一个系统必须选择*动作*（action），而这些动作的后果会改变世界的未来状态时，我们就进入了*强化学习*（:numref:`fig_rl-environment`）。在每一步，*智能体*收到一个*观测*（observation），依照自己的*策略*（policy）选择一个动作，并收到一个标量*奖励*（reward），与此同时环境转移到一个新的状态。
 
-![The interaction between reinforcement learning and an environment.](../img/rl-environment.svg)
+![强化学习与环境之间的交互。](../img/rl-environment.svg)
 :label:`fig_rl-environment`
 
-Deep reinforcement learning first captured public imagination by mastering Atari games from pixels :cite:`mnih2015human` and defeating the human world champion at Go :cite:`Silver.Huang.Maddison.ea.2016`. Today it also sits at the core of post-training language models: candidate responses are scored either by learned human-preference models :cite:`Christiano.Leike.Brown.ea.2017,ouyang2022training` or by automated verifiers that execute unit tests or check mathematical proofs :cite:`DeepSeekAI.2025`. Equipped with external *tools* (running shell commands, reading files, querying search engines) in a multi-turn observation--action loop, a language model becomes an autonomous *agent* (:numref:`chap_lm_agents`).
+深度强化学习最先抓住公众的想象力，是靠从像素掌握 Atari 游戏 :cite:`mnih2015human`，以及在围棋中击败人类世界冠军 :cite:`Silver.Huang.Maddison.ea.2016`。今天，它也处于语言模型后训练（post-training）的核心：候选的回答要么由学到的人类偏好模型来打分 :cite:`Christiano.Leike.Brown.ea.2017,ouyang2022training`，要么由自动验证器来打分，这些验证器执行单元测试，或检验数学证明 :cite:`DeepSeekAI.2025`。在一个多轮的观测–动作循环中配备外部的*工具*（运行 shell 命令、读取文件、查询搜索引擎），语言模型就成为一个自主的*智能体*（:numref:`chap_lm_agents`）。
 
-Reinforcement learning confronts three challenges absent from standard supervised learning: *credit assignment* (when a chess game ends in a win or loss after 60 moves, which earlier move deserved the credit or blame?), *partial observability* (observations may hide parts of the true world state), and the tension between *exploitation* (collecting reward from the best known strategy) and *exploration* (trying unfamiliar actions that might prove better). Useful special cases arise when full state is observed (*Markov decision processes*), when actions do not alter future states (*contextual bandits*), or when there is no state at all (*multi-armed bandits*).
+强化学习面对着标准的监督学习所没有的三个挑战：*信用分配*（credit assignment）（当一盘国际象棋在 60 步之后以胜或负结束时，更早的哪一步该记功，哪一步该受过？）、*部分可观测性*（partial observability）（观测可能藏起真实世界状态的一部分），以及*利用*（exploitation）（从已知最好的策略中收取奖励）与*探索*（exploration）（尝试那些可能被证明更好的、不熟悉的动作）之间的张力。一些有用的特例是：观测到完整状态时（*马尔可夫决策过程*（Markov decision process）），动作并不改变未来状态时（*上下文赌博机*（contextual bandit）），或者根本没有状态时（*多臂赌博机*（multi-armed bandit））。
 
+## 通往深度学习之路（The Road to Deep Learning）
 
-## The Road to Deep Learning
+尽管现代的架构是新近才有的，从带噪声的数据中学习这一数学上的冲动，却深深贯穿着科学：Bernoulli 的概率演算，Legendre 与 Gauss 的最小二乘法（least squares） :cite:`Legendre.1805`，Shannon 的信息论（information theory），Turing 在 1950 年对机器智能的表述 :cite:`Turing.1950`，以及 Hebb 关于突触强化的假说 :cite:`Hebb.1949`。早期的*神经网络*（neural network）受到生物回路的大致启发 :cite:`McCulloch.Pitts.1943`，确立了两根经久不衰的支柱：在堆叠的*层*上，让线性变换与逐元素的非线性交替进行；以及经由链式法则（chain rule）对整个堆叠做端到端（end-to-end）的微分，这就是*反向传播*（backpropagation） :cite:`Rumelhart.Hinton.Williams.ea.1988`。
 
-While modern architectures are recent, the mathematical impulse to learn from noisy data runs deep through science: Bernoulli's probability calculus, Legendre and Gauss's method of least squares :cite:`Legendre.1805`, Shannon's information theory, Turing's 1950 formulation of machine intelligence :cite:`Turing.1950`, and Hebb's hypothesis on synaptic reinforcement :cite:`Hebb.1949`. Inspired loosely by biological circuits :cite:`McCulloch.Pitts.1943`, early *neural networks* established two enduring pillars: alternating linear transformations with elementwise nonlinearities across stacked *layers*, and differentiating the whole stack end to end via the chain rule, known as *backpropagation* :cite:`Rumelhart.Hinton.Williams.ea.1988`.
+然而大约在 1995 年到 2005 年之间，神经网络在很大程度上输给了核方法（kernel method）、决策树（decision tree）和图模型（graphical model）。后者给出更强的保证，并且能在小数据集上可靠地训练（Fisher 在 1936 年采集的 150 朵 Iris 花，直到后来仍经常出现在论文里，而 60,000 个 MNIST 数字就算是“大”的）。扭转这一结论的，是数十年来自万维网和廉价传感器的数字数据大爆发，以及原本为电子游戏而制造的图形处理器（graphics processing unit, GPU）上的并行计算（:numref:`tab_intro_decade`）。因为计算量的增长远快于内存带宽或内存容量，那些参数丰富、用小批量随机梯度下降走许多遍来训练的神经网络，正好打在硬件的甜点上，使卷积神经网络（convolutional neural network） :cite:`LeCun.Bottou.Bengio.ea.1998`、门控循环（gated recurrence） :cite:`Hochreiter.Schmidhuber.1997` 和 Q 学习（Q-learning） :cite:`Watkins.Dayan.1992` 的核心思想，在大得多的规模上重新兴起。
 
-Yet between roughly 1995 and 2005, neural networks largely lost out to kernel methods, decision trees, and graphical models, which offered stronger guarantees and trained reliably on small datasets (Fisher's 150 Iris flowers from 1936 still appeared regularly in papers, and 60,000 MNIST digits counted as "large"). What reversed that verdict was a multi-decade explosion in digital data from the Web and cheap sensors alongside parallel computation on GPUs originally built for video games (:numref:`tab_intro_decade`). Because compute grew far faster than memory bandwidth or capacity, parameter-rich neural networks trained by many passes of minibatch SGD hit the hardware sweet spot, reviving core ideas from convolutional networks :cite:`LeCun.Bottou.Bengio.ea.1998`, gated recurrences :cite:`Hochreiter.Schmidhuber.1997`, and Q-learning :cite:`Watkins.Dayan.1992` at vastly greater scale.
-
-:Datasets, the largest models trained on them, and the compute spent on one training run, by order of magnitude. Dataset sizes are in examples (flowers, digits, images) or tokens.
+:数据集、在其上训练的最大模型，以及一次训练运行所花费的计算量，均按数量级列出。数据集的规模以样例（花、数字、图像）或词元来计。
 :label:`tab_intro_decade`
 
-|Year|Dataset|Largest trained model (parameters)|Compute per training run (floating-point operations)|
+|年份|数据集|已训练的最大模型（参数量）|一次训练运行的计算量（浮点运算次数（floating-point operations））|
 |:--|:-|:-|:-|
-|1970|Iris, $10^2$ flowers|$10^1$|$10^5$|
-|1998|MNIST, $10^5$ handwritten digits|$10^5$|$10^{13}$|
-|2012|ImageNet, $10^6$ labeled images|$10^8$|$10^{18}$|
-|2020|Web text, $10^{11}$ tokens|$10^{11}$|$10^{23}$|
-|2025|Web text, $10^{13}$ tokens|$10^{12}$|$10^{26}$|
+|1970|Iris，$10^2$ 朵花|$10^1$|$10^5$|
+|1998|MNIST，$10^5$ 个手写数字|$10^5$|$10^{13}$|
+|2012|ImageNet，$10^6$ 张带标签的图像|$10^8$|$10^{18}$|
+|2020|网页文本，$10^{11}$ 个词元|$10^{11}$|$10^{23}$|
+|2025|网页文本，$10^{13}$ 个词元|$10^{12}$|$10^{26}$|
 
-Raw scale alone was not enough; several algorithmic and systems breakthroughs unlocked modern deep learning:
+仅有原始的规模还不够；若干算法上和系统上的突破，才开启了现代的深度学习：
 
-* **End-to-end visual hierarchies.** In 2012, AlexNet, an eight-layer convolutional network trained on two gaming GPUs, cut the ImageNet top-5 error rate from roughly $26\%$ to $15\%$ :cite:`Krizhevsky.Sutskever.Hinton.2012` (soon driven below $3\%$ :cite:`Hu.Shen.Sun.2018`). Learned filters trained directly on pixels outperformed decades of hand-engineered vision pipelines, aided by regularization techniques such as *dropout* :cite:`Bishop.1995,Srivastava.Hinton.Krizhevsky.ea.2014`.
-* **Attention and the Transformer.** *Attention mechanisms* :cite:`Bahdanau.Cho.Bengio.2014` freed sequence models from squeezing arbitrarily long inputs into a single fixed-size vector, acting instead as learnable content-based lookup. Built purely around attention, the *Transformer* :cite:`Vaswani.Shazeer.Parmar.ea.2017` unified modeling across language :cite:`Devlin.Chang.Lee.ea.2018,brown2020language`, vision :cite:`Dosovitskiy.Beyer.Kolesnikov.ea.2021,liu2021swin`, speech :cite:`gulati2020conformer`, and decision-making :cite:`chen2021decision`.
-* **Foundation models, alignment, and reasoning.** Next-token pretraining on web-scale corpora :cite:`brown2020language,hoffmann2022training`, followed by preference alignment :cite:`Christiano.Leike.Brown.ea.2017,ouyang2022training` and reinforcement learning against code and math verifiers :cite:`DeepSeekAI.2025`, turned language models into general-purpose assistants and multi-step reasoning agents.
-* **Deep generative synthesis.** Adversarial training :cite:`Goodfellow.Pouget-Abadie.Mirza.ea.2014` and iterative denoising via *diffusion models* :cite:`sohl2015deep,ho2020denoising,song2021score` made photorealistic synthesis of images, audio, and video from text descriptions routine :cite:`Rombach.Blattmann.Lorenz.ea.2022,ramesh2022hierarchical,saharia2022photorealistic`.
-* **Distributed systems and open frameworks.** Distributed training algorithms now coordinate thousands of accelerators on a single run, while imperative NumPy-like frameworks with automatic differentiation and compilation (PyTorch, JAX, and TensorFlow) compressed what was a week-long Ph.D. assignment at Carnegie Mellon in 2014 into half a dozen readable lines of Python.
+* **端到端的视觉层次。** 2012 年，AlexNet，一个在两块游戏 GPU 上训练的八层卷积网络，把 ImageNet 的 top-5 错误率从大约 $26\%$ 降到了 $15\%$ :cite:`Krizhevsky.Sutskever.Hinton.2012`（不久后又被压到 $3\%$ 以下 :cite:`Hu.Shen.Sun.2018`）。直接在像素上训练得到的滤波器，胜过了数十年手工打造的视觉流水线，这还得益于诸如*暂退法*（dropout）之类的正则化（regularization）技术 :cite:`Bishop.1995,Srivastava.Hinton.Krizhevsky.ea.2014`。
+* **注意力与 Transformer。** *注意力机制*（attention mechanism） :cite:`Bahdanau.Cho.Bengio.2014` 把序列模型从“必须把任意长的输入挤进单个固定大小的向量”里解放出来，转而充当可学习的、基于内容的查找。纯粹围绕注意力构建的 *Transformer* :cite:`Vaswani.Shazeer.Parmar.ea.2017` 统一了语言 :cite:`Devlin.Chang.Lee.ea.2018,brown2020language`、视觉 :cite:`Dosovitskiy.Beyer.Kolesnikov.ea.2021,liu2021swin`、语音 :cite:`gulati2020conformer` 和决策 :cite:`chen2021decision` 上的建模。
+* **基础模型（foundation model）、对齐与推理（reasoning）。** 在网络规模的语料上做下一词元的预训练 :cite:`brown2020language,hoffmann2022training`，继之以偏好对齐 :cite:`Christiano.Leike.Brown.ea.2017,ouyang2022training`，以及针对代码和数学验证器的强化学习 :cite:`DeepSeekAI.2025`，把语言模型变成了通用的助手和多步推理的智能体。
+* **深度的生成式合成。** 对抗训练（adversarial training） :cite:`Goodfellow.Pouget-Abadie.Mirza.ea.2014` 以及经由*扩散模型*的迭代去噪 :cite:`sohl2015deep,ho2020denoising,song2021score`，使根据文本描述来对图像、音频和视频做照片级真实的合成，成了常事 :cite:`Rombach.Blattmann.Lorenz.ea.2022,ramesh2022hierarchical,saharia2022photorealistic`。
+* **分布式系统与开放的框架。** 分布式的训练算法如今在单次运行中协调数千个加速器，而带有自动微分（automatic differentiation）和编译的、命令式的、类似 NumPy 的框架（framework）（PyTorch、JAX 和 TensorFlow），把 2014 年在 Carnegie Mellon 一份需要一周才能完成的博士作业，压缩成了大约六行可读的 Python。
 
+## 深度学习的本质（The Essence of Deep Learning）
 
-## The Essence of Deep Learning
+最终把深度学习与经典流水线区分开来的，是*端到端的表示学习*。2012 年之前，视觉或语音中的应用机器学习意味着要花上数年，手工打造领域专用的特征提取器（feature extractor），例如 Canny 边缘检测器 :cite:`Canny.1987`，或尺度不变特征变换描述子（scale-invariant feature transform, SIFT） :cite:`Lowe.2004`，再把它们固定的输出送进一个浅层分类器。深度学习用可微的层替换整条流水线，这些层被联合地调节，一起面向最终的目标。去掉领域专用的特征工程（feature engineering），也拆掉了隔开各个领域的墙：同一套核心架构的不同变体，如今翻译语音 :cite:`Xiong.Wu.Alleva.ea.2018`，在数秒之内预报十天的全球天气，并为超过两亿种已编目的蛋白质预测三维结构——这一突破所得到的承认，是 2024 年诺贝尔化学奖的一半。
 
-What ultimately sets deep learning apart from classical pipelines is *end-to-end representation learning*. Before 2012, applied machine learning in vision or speech meant spending years hand-crafting domain-specific feature extractors, such as Canny edge detectors :cite:`Canny.1987` or SIFT descriptors :cite:`Lowe.2004`, and feeding their fixed outputs to a shallow classifier. Deep learning replaces the entire pipeline with differentiable layers tuned jointly toward the final objective. Removing domain-specific feature engineering also dissolved the walls separating fields: variations of the same core architectures now translate speech :cite:`Xiong.Wu.Alleva.ea.2018`, forecast ten-day global weather in seconds, and predict three-dimensional structures for over two hundred million catalogued proteins---a breakthrough recognized with half of the 2024 Nobel Prize in Chemistry.
+同样惊人的是*可预测的缩放*（predictable scaling）（:numref:`fig_scaling_schematic`）。当模型的规模、数据集的规模和训练的计算量一同增长时，交叉熵损失在对数坐标轴上遵循一条光滑的幂律（power law）前沿 :cite:`kaplan2020scaling,hoffmann2022training`。把规模做大，成了一门定量的工程学科，而不再是盲目的一击，这正说明了 Rich Sutton（2019）所称的*苦涩的教训*（bitter lesson）：那些随计算而扩展的通用学习方法与搜索方法，始终会超过围绕手工编码的人类启发式（heuristic）建立起来的做法。当然，规模并不会自己把自己设计出来；打造能高效使用内存与计算的架构，以及能引出可靠行为的目标，正是本书进阶（Advanced）部分与语言模型部分的动机。
 
-Equally striking is *predictable scaling* (:numref:`fig_scaling_schematic`). As model size, dataset size, and training compute grow in tandem, cross-entropy loss follows a smooth power-law frontier on logarithmic axes :cite:`kaplan2020scaling,hoffmann2022training`. Scaling up became a quantitative engineering discipline rather than a shot in the dark, illustrating what Rich Sutton (2019) termed the *bitter lesson*: general learning and search methods that scale with computation consistently overtake approaches built around hand-coded human heuristics. Of course, scale does not design itself; crafting architectures that use memory and compute efficiently, and objectives that elicit reliable behavior, motivates the Advanced and Language Models parts of this book.
-
-![Schematic of a scaling law. Loss against training compute on logarithmic axes for models of increasing size; each model levels off, and the envelope of the family, the best model for each budget, is a straight line. The axes carry only powers of ten because the figure is a sketch; measured curves are in :numref:`sec_scaling-laws`.](../img/intro-scaling.svg)
+![缩放定律（scaling law）的示意图。在对数坐标轴上，损失相对于训练计算量画出，对应规模越来越大的模型；每个模型都会趋于平缓，而这一族的包络，也就是每个预算下最好的那个模型，是一条直线。坐标轴上只有十的幂，因为此图只是一幅示意图；测得的曲线见 :numref:`sec_scaling-laws`。](../img/intro-scaling.svg)
 :label:`fig_scaling_schematic`
 
-Real-world deployment nonetheless demands humility. Even as autonomous vehicles operate commercially in several cities, full autonomy everywhere remains hard because of the *long tail*: rare, one-in-a-million street scenarios with no close precedent in training logs. More broadly, AI systems are neither magic nor incipiently sentient; they are statistical models optimizing human-chosen objectives on finite human-collected data. When models screen loans, assist clinicians, or automate routine cognitive work, the questions that matter are concrete: *who chose the objective, what did the training data cover, and how does the system behave when handed an input outside its experience?*
+尽管如此，真实世界中的部署仍然要求我们保持谦逊。即便自动驾驶汽车已经在若干城市商业运营，要在所有地方都实现完全的自主仍然困难，原因在于*长尾*（long tail）：那些罕见的、百万分之一的街道情景，在训练日志里没有相近的先例。更广泛地说，人工智能系统既不是魔法，也并非刚刚萌生出感知；它们是统计模型，在人类所收集的有限数据上，优化由人类选定的目标。当模型审查贷款、协助临床医生，或把例行的认知工作自动化时，要紧的问题是具体的：*是谁选定了目标，训练数据覆盖了什么，以及当交给系统一个超出其经验的输入时，它会如何表现？*
 
-From the start, progress in deep learning has been accelerated by a culture of open sharing: publishing architectures, releasing open-source libraries and model weights, and making reproducible code accessible across academic and industrial boundaries. It is in that spirit that every chapter of this book pairs mathematical foundations directly with runnable notebooks. Let us get started.
+从一开始，深度学习的进展就被一种开放共享的文化所加速：发表架构，发布开源的程序库和模型权重，并让可复现的代码跨越学术界与工业界的边界、可供使用。正是本着这种精神，本书的每一章都把数学基础直接与可运行的笔记本（notebook）配在一起。让我们开始吧。
 
+## 小结
 
-## Summary
+机器学习构建出行为能借助数据和交互而改进的程序，而不是依靠手写的规则。每一种问题形式都组合四种成分：数据、一个参数化的模型、一个目标（损失）函数，以及一个优化算法（几乎总是随机梯度下降的一种小批量变体），并在留出的数据上加以评估，以检验泛化。跨越监督学习（回归、分类、有结构的空间感知、排序，以及序列转导（sequence transduction））、无监督与自监督的预训练、生成式建模和强化学习，深度学习的突出之处在于从原始输入*端到端*地学习多层的表示。在网络规模的数据集、GPU 上的并行计算、可预测的缩放定律，以及开源的自动微分框架推动下，一套统一的架构如今支撑着语言、视觉、科学与自主智能体上的现代人工智能。
 
-Machine learning builds programs whose behavior improves through data and interaction rather than hand-written rules. Every formulation combines four ingredients: data, a parameterized model, an objective (loss) function, and an optimization algorithm (almost always a minibatch variant of stochastic gradient descent), evaluated on held-out data to test generalization. Across supervised learning (regression, classification, structured spatial perception, ranking, and sequence transduction), unsupervised and self-supervised pretraining, generative modeling, and reinforcement learning, deep learning stands out by learning multi-layered representations *end to end* from raw inputs. Fuelled by web-scale datasets, parallel GPU computation, predictable scaling laws, and open-source automatic-differentiation frameworks, a unified set of architectures now powers modern AI across language, vision, science, and autonomous agents.
+## 练习
 
-## Exercises
+1. **规则与学习。** 你眼下正在编写的代码里，哪些部分可以“被学习”，也就是通过学习来改进，并自动确定你在代码中作出的那些设计选择？你的代码是否包含启发式的设计选择（例如一个手工调好的阈值，或一条优先级规则）？
+    1. 把这样一个决策陈述为从输入到输出的一个映射，并描述一个使该启发式失败的输入。
+    1. 你可以收集什么样的数据和标签，来改为把所期望的行为学出来；训练期间你会最小化哪个目标函数；以及你将如何对照该启发式来评估学到的模型？
+1. **问题形式。** 把下面的每一项任务归入本章中的某一种问题形式（*回归*、*分类*、*多标签分类*、*目标检测*、*序列到序列学习*、*聚类*或*强化学习*），并说明模型是从标签学习、从奖励学习，还是两者都不是：
+    1. 根据一辆二手车的车龄、里程和型号，估计它的转售价格。
+    1. 在行车记录仪的一帧画面里，为每一块交通标志画出边界框和类别标签。
+    1. 对每一封进来的客服邮件，从一份固定的清单中，标出该邮件所涉及的每一个产品领域。
+    1. 为一篇新闻写一段话的摘要。
+    1. 当事先并没有定义任何组别时，按照基因在许多实验中的表达模式把它们分组。
+    1. 每十分钟调节一次建筑物的供暖，以便在保持房间舒适的同时降低能耗，并且只从每次调节之后随之而来的能耗读数和舒适方面的投诉中学习。
+1. **决策阈值。** 一个分类器输出一朵蘑菇是死亡帽的概率 $p$。吃下一朵死亡帽招致的损失为 $L > 0$，扔掉一朵可食用的蘑菇招致的损失为 $1$。吃下可食用的蘑菇，以及扔掉死亡帽，都不招致损失。
+    1. 推导作为 $L$ 的函数的、关于 $p$ 的阈值：高于该阈值时，扔掉这朵蘑菇的期望损失低于吃掉它。
+    1. 对 $L = 1$ 和 $L = 1000$ 求出该阈值，并把每一个阈值与“只选取概率较大的那个类别”这条规则相比较。
+1. **算法、数据与计算。** 利用 :numref:`tab_intro_decade`，其中 $n$ 是数据集的规模（样例或词元），$p$ 是最大模型的参数个数，$c$ 是一次训练运行的计算量，以浮点运算次数计：
+    1. 对每一行，计算每个数据对应的参数量 $p/n$ 和每个参数对应的计算量 $c/p$，并描述这些比值从 1970 年到 2025 年如何演变。
+    1. 一个对每个词元只处理一次的稠密（dense）Transformer，每个词元大约花费 $6p$ 次运算（前向传播（forward pass）中 $2p$ 次，反向传播中 $4p$ 次），或者说每把数据过一遍大约 $6pn$ 次运算。把这一估计与 2020 年和 2025 年的行相对照，并解释它为什么会把 2012 年的 ImageNet 行低估好几个数量级（那是一个卷积网络，在这些图像上大约训练了 90 遍）。
+    1. 一种把每一对训练样例都互相比较的方法（精确的核方法就是这样做的）会存储一个 $n \times n$ 的矩阵（matrix），并需要量级为 $n^2$ 的运算。对每一行，计算以每一项 4 字节来存储一个 $n \times n$ 矩阵所需的内存，找出该矩阵第一次装不进一个太字节（terabyte）（$10^{12}$ 字节）的那一行，并解释为什么这些趋势有利于深度神经网络。
+1. **端到端训练。** 考虑一个分三个阶段的驾驶辅助系统：一个感知网络，被训练来把每一个相机像素标注为车辆、行人或背景（以被标错的像素所占比例来评分），其后是手工调节的运动规划器和控制器。
+    1. 描述感知网络的一种像素标注错误：它几乎不改变被标错像素的总体比例，却导致规划器选择一条危险的轨迹。
+    1. 如果规划器和控制器也是神经网络，并与感知网络一起端到端地联合训练，需要什么样的数据，以及需要哪一个单一的目标？为什么工程师可能仍然宁愿保留模块化的阶段？
+1. **下一词元预测与预训练。** 考虑一个语言模型，词表中有 $100{,}000$ 个词元，并在网页文本上做了预训练。
+    1. 用本章的术语陈述问题形式、输入、输出和损失函数，并解释为什么不需要人工标注。
+    1. 给出一个该模型仅凭预训练就能执行的任务，以及一个需要随后的微调或偏好对齐才能执行的任务。
+1. **推荐系统中的反馈回路。** 假设一个推荐系统在去年的点击上训练，部署了一年，然后在部署期间收集到的点击上重新训练。
+    1. 解释新的训练数据与用户偏好的一个无偏样本有何不同，并各举一例：一个这些数据会高估的项目，和一个它们会低估的项目。
+    1. 提出一个在部署的这一年里进行的在线实验，用来发现并度量这一反馈回路。
 
-1. **Rules versus learning.** Which parts of code that you are currently writing could be "learned", i.e., improved by learning and automatically determining design choices that are made in your code? Does your code include heuristic design choices (such as a hand-tuned threshold or priority rule)?
-    1. State one such decision as a mapping from inputs to outputs, and describe an input on which the heuristic fails.
-    1. What data and labels might you collect to learn the desired behavior instead, what objective function would you minimize during training, and how would you evaluate the learned model against the heuristic?
-1. **Problem formulations.** Assign each task below to one of the formulations in this chapter (*regression*, *classification*, *multi-label classification*, *object detection*, *sequence-to-sequence learning*, *clustering*, or *reinforcement learning*), and state whether the model learns from a label, a reward, or neither:
-    1. Estimating the resale price of a used car from its age, mileage, and model.
-    1. Drawing a bounding box and category label around every traffic sign in a dashcam frame.
-    1. Assigning to each incoming support email every product area, from a fixed list, that the email concerns.
-    1. Writing a one-paragraph summary of a news article.
-    1. Grouping genes by their expression patterns across many experiments when no groups are defined in advance.
-    1. Adjusting a building's heating every ten minutes to reduce energy use while keeping rooms comfortable, learning only from the energy readings and comfort complaints that follow each adjustment.
-1. **Decision threshold.** A classifier outputs the probability $p$ that a mushroom is a death cap. Eating a death cap incurs a loss of $L > 0$, and discarding an edible mushroom incurs a loss of $1$. Eating an edible mushroom and discarding a death cap incur no loss.
-    1. Derive, as a function of $L$, the threshold on $p$ above which discarding the mushroom has a lower expected loss than eating it.
-    1. Evaluate the threshold for $L = 1$ and for $L = 1000$, and compare each threshold with the rule that simply picks the more probable class.
-1. **Algorithms, data, and computation.** Using :numref:`tab_intro_decade`, where $n$ is the dataset size (examples or tokens), $p$ is the parameter count of the largest model, and $c$ is the compute of one training run in floating-point operations:
-    1. For each row, compute the parameters per datum $p/n$ and the compute per parameter $c/p$, and describe how these ratios evolved from 1970 to 2025.
-    1. A dense transformer that processes each token once spends roughly $6p$ operations per token ($2p$ in the forward pass and $4p$ in the backward pass), or about $6pn$ operations per pass over the data. Check this estimate against the 2020 and 2025 rows, and explain why it underestimates the 2012 ImageNet row (a convolutional network trained for roughly 90 passes over the images) by several orders of magnitude.
-    1. A method that compares every pair of training examples (as exact kernel methods do) stores an $n \times n$ matrix and requires on the order of $n^2$ operations. For each row, compute the memory required to store an $n \times n$ matrix at 4 bytes per entry, find the first row where that matrix no longer fits in a terabyte ($10^{12}$ bytes), and explain why these trends favored deep neural networks.
-1. **End-to-end training.** Consider a driver-assistance system with three stages: a perception network trained to label each camera pixel as vehicle, pedestrian, or background (scored by the fraction of mislabeled pixels), followed by a hand-tuned motion planner and controller.
-    1. Describe a pixel-labeling error by the perception network that barely changes the overall fraction of mislabeled pixels but causes the planner to choose a dangerous trajectory.
-    1. If the planner and controller were also neural networks trained jointly end to end with the perception network, what data and single objective would be required, and why might engineers still prefer to keep modular stages?
-1. **Next-token prediction and pretraining.** Consider a language model with a vocabulary of $100{,}000$ tokens pretrained on web text.
-    1. State the problem formulation, input, output, and loss function in the terminology of this chapter, and explain why no manual labeling was required.
-    1. Give one task the model can perform after pretraining alone, and one task that requires subsequent fine-tuning or preference alignment.
-1. **Feedback loops in recommender systems.** Suppose a recommender system is trained on last year's clicks, deployed for a year, and then retrained on the clicks collected during deployment.
-    1. Explain how the new training data differ from an unbiased sample of user preferences, giving an example of an item that the data will overstate and one that they will understate.
-    1. Propose an online experiment during the deployment year that would detect and measure this feedback loop.
-
-[Discussions](https://d2l.discourse.group/t/22)
+[讨论](https://d2l.discourse.group/t/22)

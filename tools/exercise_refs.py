@@ -59,7 +59,7 @@ def labels_in(text, with_count=False):
             count = int(m.group(1)) if count is None else count + 1
             cur, in_item = count, True
             continue
-        if l.strip() and not l[0].isspace() and not l.startswith('*Adapted from'):
+        if l.strip() and not l[0].isspace() and not l.startswith(('*Adapted from', '*改编自')):
             count, in_item = None, False  # an unindented paragraph ends the list
             continue
         lm = LABEL_LINE.match(l)

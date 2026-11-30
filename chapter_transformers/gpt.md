@@ -1,10 +1,10 @@
-# Decoder-Only Language Models (GPT)
+# 仅解码器语言模型（Decoder-Only Language Models, GPT）
 :label:`sec_gpt`
 
-A single `TransformerBlock` (:numref:`sec_transformer-block`) maps a sequence of $d$-dimensional token representations to a sequence of the same shape $(B, T, d)$. To turn a stack of causal Transformer blocks into an autoregressive **Generative Pre-trained Transformer (GPT)** :cite:`Radford.Narasimhan.Salimans.ea.2018,Radford.Wu.Child.ea.2019,brown2020language`, we wrap $L$ blocks between two boundary layers (:numref:`fig_gpt-stack`):
+单个 `TransformerBlock`（Transformer 块（Transformer block））（:numref:`sec_transformer-block`）把一列 $d$ 维词元（token）表示映射为形状同为 $(B, T, d)$ 的序列。要把一叠因果（causal）Transformer 块变成自回归（autoregressive）的**生成式预训练 Transformer（Generative Pre-trained Transformer, GPT）** :cite:`Radford.Narasimhan.Salimans.ea.2018,Radford.Wu.Child.ea.2019,brown2020language`，我们把 $L$ 个块包在两个边界层（layer）之间（:numref:`fig_gpt-stack`）：
 
-1. **Input embedding:** A token embedding table $\mathbf{E} \in \mathbb{R}^{V \times d}$ maps discrete token IDs $x_1, \dots, x_T \in \{0, \dots, V-1\}$ to vectors in $\mathbb{R}^d$ (optionally adding learned absolute position embeddings $\mathbf{P} \in \mathbb{R}^{T_{\max} \times d}$ when rotary position embeddings are not used inside attention).
-2. **Final normalization and language-modeling head:** After $L$ causal `TransformerBlock` layers, a final normalization layer stabilizes the residual stream $\mathbf{H}^{(L)}$ and a linear head projects each position $t$ to next-token logits $\mathbf{Z} = \textrm{Norm}(\mathbf{H}^{(L)})\mathbf{E}^\top \in \mathbb{R}^{B \times T \times V}$, **tying** the output projection weights to the input embedding table $\mathbf{E}$ :cite:`Press.Wolf.2017,Inan.Khosravi.Socher.2017`.
+1. **输入嵌入（embedding）：**词元嵌入表 $\mathbf{E} \in \mathbb{R}^{V \times d}$ 把离散词元 ID $x_1, \dots, x_T \in \{0, \dots, V-1\}$ 映射为 $\mathbb{R}^d$ 中的向量（若注意力（attention）内部并未使用旋转位置编码（rotary position embedding, RoPE），还可以加上可学习的绝对位置嵌入（absolute position embedding）$\mathbf{P} \in \mathbb{R}^{T_{\max} \times d}$）。
+2. **最终归一化（normalization）与语言建模头：**在 $L$ 个因果 `TransformerBlock` 层之后，最后的归一化层使残差流（residual stream）$\mathbf{H}^{(L)}$ 保持稳定，线性头把每个位置 $t$ 投影为下一词元的 logit $\mathbf{Z} = \textrm{Norm}(\mathbf{H}^{(L)})\mathbf{E}^\top \in \mathbb{R}^{B \times T \times V}$，并把输出投影的权重（weight）与输入嵌入表 $\mathbf{E}$ 做**权重绑定（weight tying）** :cite:`Press.Wolf.2017,Inan.Khosravi.Socher.2017`。
 
 ```{.python .input #gpt-a-gpt-from-scratch}
 %%tab pytorch
@@ -27,13 +27,13 @@ import optax
 from d2l import jax as d2l
 ```
 
-## From Blocks to a Language Model
+## 从块到语言模型（From Blocks to a Language Model）
 :label:`subsec_gpt-blocks-to-lm`
 
-![A GPT from bottom to top. A table $\mathbf{E}$ embeds the token ids into the residual stream; $L$ causal `TransformerBlock` layers read from and write to the stream; a final normalization and the transposed table $\mathbf{E}^\top$ turn each position's vector into logits over the vocabulary. The modern configuration shown here rotates queries and keys inside each attention layer via RoPE; GPT-2 instead adds learned position vectors once at the bottom.](../img/mdl-transformers-gpt-stack.svg)
+![自下而上的 GPT。表 $\mathbf{E}$ 把词元 ID 嵌入残差流；$L$ 个因果 `TransformerBlock` 层从残差流中读取，也向残差流写入；最终的归一化与转置表 $\mathbf{E}^\top$ 把每个位置的向量变成词表（vocabulary）上的 logit。这里所示的现代配置，在每个注意力层内部用旋转位置编码旋转查询（query）和键（key）；GPT-2 则在底部一次性加上可学习的位置向量。](../img/mdl-transformers-gpt-stack.svg)
 :label:`fig_gpt-stack`
 
-Inside each block, `CausalAttention` fuses the query, key, and value projections, supports **grouped-query attention** (`num_kv_heads` $\le$ `num_heads`, :numref:`sec_multihead-attention`), optionally rotates queries and keys via **RoPE** (`rope=True`, :numref:`sec_positional-information`), and applies the causal mask so position $t$ attends only to positions $s \le t$:
+在每个块内部，`CausalAttention`（因果注意力）融合查询、键与值（value）的投影，支持**分组查询注意力（grouped-query attention, GQA）**（`num_kv_heads` $\le$ `num_heads`，:numref:`sec_multihead-attention`），并可选地用**旋转位置编码**旋转查询和键（`rope=True`，:numref:`sec_positional-information`），再施加因果掩码（causal mask），使位置 $t$ 只关注 $s \le t$ 的位置：
 
 ```{.python .input #gpt-from-blocks-to-a-language-model-4}
 %%tab pytorch
@@ -122,7 +122,7 @@ class CausalAttention(nnx.Module):  #@save
         return self.W_o(Y.reshape(*X.shape[:2], -1))  # (batch, length, d)
 ```
 
-Our `GPT` class stacks `num_blks` configurable `TransformerBlock` modules (`norm='rms'`, `act='swiglu'`, `pos='rope'`, `pre_norm=True` by default, while also supporting GPT-2's `norm='layer'`, `act='gelu'`, `pos='learned'`, `bias=True`) and ties the output projection to the token embedding table `token_emb`:
+我们的 `GPT` 类把 `num_blks` 个可配置的 `TransformerBlock` 模块堆叠起来（默认 `norm='rms'`、`act='swiglu'`、`pos='rope'`、`pre_norm=True`，同时也支持 GPT-2 的 `norm='layer'`、`act='gelu'`、`pos='learned'`、`bias=True`），并把输出投影绑定到词元嵌入表 `token_emb`：
 
 ```{.python .input #gpt-from-blocks-to-a-language-model-1}
 %%tab pytorch
@@ -213,7 +213,7 @@ class GPT(nnx.Module):  #@save
         return self.token_emb.attend(self.norm(H))  # (batch, T, V), tied
 ```
 
-Following GPT-2 :cite:`Radford.Wu.Child.ea.2019` and :numref:`subsec_signal-propagation`, `init_weights` draws linear and embedding weights from $\mathcal{N}(0, 0.02^2)$ while scaling the two residual output projections of each block (`attention.W_o` and `ffn.W_2`) by $1 / \sqrt{2L}$:
+遵循 GPT-2 :cite:`Radford.Wu.Child.ea.2019` 与 :numref:`subsec_signal-propagation`，`init_weights` 从 $\mathcal{N}(0, 0.02^2)$ 抽取线性层权重和嵌入权重，同时把每个块的两个残差输出投影（`attention.W_o` 与 `ffn.W_2`）按 $1 / \sqrt{2L}$ 缩放：
 
 ```{.python .input #gpt-from-blocks-to-a-language-model-5}
 %%tab pytorch
@@ -249,10 +249,10 @@ def init_weights(self, rngs):
                 m.bias[...] = jnp.zeros(m.bias.shape)
 ```
 
-## Training a Byte-Level GPT on WikiText-103
+## 在 WikiText-103 上训练字节级 GPT（Training a Byte-Level GPT on WikiText-103）
 :label:`subsec_gpt-training`
 
-To keep our from-scratch experiments self-contained and free of tokenizer artifacts, we train directly on raw UTF-8 bytes ($V = 256$) from **WikiText-103** :cite:`Merity.Xiong.Bradbury.ea.2016` using mini-batches of $B = 64$ windows of length $T = 128$ bytes ($8{,}192$ tokens per step):
+为了让从零开始的实验自包含，并且不受分词器（tokenizer）伪影的影响，我们直接在来自 **WikiText-103** :cite:`Merity.Xiong.Bradbury.ea.2016` 的原始 UTF-8 字节（$V = 256$）上训练，小批量（minibatch）含 $B = 64$ 个长度为 $T = 128$ 字节的窗口（每步 $8{,}192$ 个词元）：
 
 ```{.python .input #gpt-training-the-model-1}
 %%tab pytorch, jax
@@ -262,14 +262,14 @@ print(f'{len(data.train) / 1e6:.0f}M training bytes, '
       f'vocabulary of {len(data.vocab)}')
 ```
 
-We also define a convenience constructor `gpt(...)` that builds a freshly initialized `GPT` ready to train:
+我们还定义了便捷构造函数 `gpt(...)`，用来构建一个刚刚初始化、即可训练的 `GPT`：
 
 :begin_tab:`pytorch`
-`gpt` moves the model to the GPU, compiles it with `torch.compile`, and lets fp32 matrix products use the tf32 tensor cores.
+`gpt` 把模型移到 GPU 上，用 `torch.compile` 编译，并让 fp32 矩阵乘使用 tf32 张量核心（tensor core）。
 :end_tab:
 
 :begin_tab:`jax`
-`gpt` draws fresh random weights from `d2l.get_key()` for every model.
+`gpt` 借助 `d2l.get_key()` 为每一个模型抽取一套新的随机权重。
 :end_tab:
 
 ```{.python .input #gpt-training-the-model-3}
@@ -286,17 +286,17 @@ def gpt(*args, **kwargs):  # Fresh random weights for every model
     return GPT(*args, **kwargs, rngs=nnx.Rngs(d2l.get_key()))
 ```
 
-### The Autoregressive Objective
+### 自回归目标（The Autoregressive Objective）
 :label:`subsec_gpt-objective`
 
-Given an input window $\mathbf{x} = (x_1, \dots, x_T)$ and shifted target window $\mathbf{y} = (x_2, \dots, x_{T+1})$, the causal mask ensures that row $t$ of the output logits $\mathbf{z}_t \in \mathbb{R}^V$ depends only on $(x_1, \dots, x_t)$. Training minimizes the mean cross-entropy loss across all $T$ positions in parallel:
+给定输入窗口 $\mathbf{x} = (x_1, \dots, x_T)$ 与移位后的目标窗口 $\mathbf{y} = (x_2, \dots, x_{T+1})$，因果掩码保证输出 logit 的第 $t$ 行 $\mathbf{z}_t \in \mathbb{R}^V$ 只依赖于 $(x_1, \dots, x_t)$。训练在全部 $T$ 个位置上并行最小化平均交叉熵（cross-entropy）损失（loss）：
 
 $$
 \mathcal{L}(\boldsymbol{\theta}) = -\frac{1}{T}\sum_{t=1}^{T} \log \textrm{softmax}(\mathbf{z}_t)_{x_{t+1}}.
 $$
 :eqlabel:`eq_gpt-loss`
 
-At initialization, before any learning occurs, the model assigns roughly uniform probability $1/V$ to every byte, so the initial cross-entropy loss is close to $\ln V = \ln 256 \approx 5.55$ nats/byte. First, we inspect one shifted input--target window pair `(X[0], Y[0])` alongside a $5 \times 5$ lower-triangular causal mask:
+在初始化之后、任何学习发生之前，模型给每个字节大致均匀的概率 $1/V$，因此初始交叉熵损失接近 $\ln V = \ln 256 \approx 5.55$ 纳特（nat）/字节。我们先检视一对移位后的输入–目标窗口 `(X[0], Y[0])`，旁边是一个 $5 \times 5$ 的下三角因果掩码：
 
 ```{.python .input #gpt-the-objective}
 %%tab pytorch, jax
@@ -307,7 +307,7 @@ print('Y[0]:', repr(data.vocab.decode(Y[0, :24].tolist())))
 print(np.asarray(d2l.causal_mask(5)).astype(int))
 ```
 
-Evaluating our freshly initialized 6-block `GPT` ($\approx 4.79\textrm{M}$ parameters) on a validation minibatch confirms that its untrained cross-entropy sits close to $\ln 256 \approx 5.55$ nats/byte:
+在一个验证小批量上评估刚刚初始化的 6 块 `GPT`（$\approx 4.79\textrm{M}$ 个参数（parameter）），可以确认它未经训练的交叉熵接近 $\ln 256 \approx 5.55$ 纳特/字节：
 
 ```{.python .input #gpt-from-blocks-to-a-language-model-2}
 %%tab pytorch, jax
@@ -317,9 +317,9 @@ print(f'{d2l.num_params(model) / 1e6:.2f}M parameters; loss before '
       f'training {loss:.2f} nats per byte, log 256 = {math.log(256):.2f}')
 ```
 
-### The Training Recipe (`LMOptimizer`)
+### 训练配方（The Training Recipe, `LMOptimizer`）
 
-Modern LLM pretraining pairs **AdamW** (:numref:`sec_adam`, using standard momentum parameters $\beta_1 = 0.9, \beta_2 = 0.999$ by default, or $\beta_2 = 0.95$ in large-batch runs) with **selective weight decay** (applying weight decay $\lambda = 0.1$ only to 2D linear projection matrices while exempting embeddings, biases, and 1D normalization scales), **linear warmup followed by cosine learning-rate decay** (:numref:`sec_scheduler`), and **global gradient-norm clipping** ($\|\nabla \mathcal{L}\|_2 \le 1.0$):
+现代大语言模型（large language model, LLM）的预训练把 **AdamW**（:numref:`sec_adam`，默认使用标准动量（momentum）参数 $\beta_1 = 0.9, \beta_2 = 0.999$，大批量（batch）运行中则用 $\beta_2 = 0.95$）与**选择性权重衰减（selective weight decay）**（只对二维线性投影矩阵施加权重衰减 $\lambda = 0.1$，同时豁免嵌入、偏置（bias）以及一维归一化缩放）搭配起来，再接上**线性预热（linear warmup）后的余弦学习率（learning rate）衰减**（:numref:`sec_scheduler`），以及**全局梯度（gradient）范数裁剪**（$\|\nabla \mathcal{L}\|_2 \le 1.0$）：
 
 ```{.python .input #gpt-training-the-model-2}
 %%tab pytorch
@@ -377,7 +377,7 @@ class LMOptimizer(nnx.Optimizer):  #@save
             self.opt_state.hyperparams[name][...] = value
 ```
 
-Training our 6-block byte-level `GPT` ($d = 256, H = 8, L = 6$, $\approx 4.8\textrm{M}$ parameters) for 1,000 steps ($\approx 8.2\textrm{M}$ bytes) drives validation cross-entropy well below both the empirical unigram entropy ($3.17$ nats/byte) and the empirical bigram entropy ($2.45$ nats/byte) of English Wikipedia text:
+把 6 块的字节级 `GPT`（$d = 256, H = 8, L = 6$，参数量 $\approx 4.8\textrm{M}$）训练 1,000 步（$\approx 8.2\textrm{M}$ 字节），会把验证交叉熵压到远低于英文维基百科文本的经验一元（unigram）熵（entropy）$3.17$ 纳特/字节，也远低于经验二元（bigram）熵 $2.45$ 纳特/字节：
 
 ```{.python .input #gpt-training-the-modern-configuration}
 %%tab pytorch, jax
@@ -399,7 +399,7 @@ print(f'step {num_steps}: train {train_curve[-1]:.2f}, '
       f'{timer.sum():.0f} s of training')
 ```
 
-For reference, we compute the empirical unigram and bigram byte entropies directly from the first $10\textrm{M}$ bytes of the training corpus to verify how far the 6-block Transformer progresses beyond local character statistics:
+作为参照，我们直接用训练语料的前 $10\textrm{M}$ 字节计算经验一元字节熵和经验二元字节熵，用来核验这个 6 块的 Transformer 超出局部字符统计多远：
 
 ```{.python .input #gpt-training-the-model-4}
 %%tab pytorch, jax
@@ -414,13 +414,13 @@ print(f'unigram {-(p * np.log(p)).sum():.2f}, '
       f'nats per byte')
 ```
 
-## Controlled Comparisons
+## 受控比较（Controlled Comparisons）
 :label:`subsec_gpt-comparisons`
 
-### Run-to-Run Spread and FFN Activation (`SwiGLU` vs. `GELU`)
+### 运行间波动与前馈网络激活（Run-to-Run Spread and FFN Activation, `SwiGLU` vs. `GELU`）
 :label:`subsec_gpt-run-to-run`
 
-To separate genuine architectural improvements from random seed noise, we train three independent seeds of our default `SwiGLU` model and three seeds of a parameter-matched `GELU` model (`act='gelu'`):
+为了把真正的架构改进和随机种子（random seed）的噪声分开，我们以默认的 `SwiGLU` 模型训练三个独立种子，再以参数量匹配的 `GELU` 模型（`act='gelu'`）训练三个种子：
 
 ```{.python .input #gpt-run-to-run-spread}
 %%tab pytorch, jax
@@ -445,9 +445,9 @@ for act, repeats in (('swiglu', 2), ('gelu', 3)):
           + f'; mean {np.mean(runs[act]):.3f}, range {np.ptp(runs[act]):.3f}')
 ```
 
-Run-to-run variation across random seeds is only $\sim 0.01$ nats/byte, whereas `SwiGLU` consistently beats `GELU` at the same parameter and FLOP budget by $\sim 0.06$ nats/byte.
+不同随机种子之间的运行间波动只有 $\sim 0.01$ 纳特/字节，而在相同的参数量与浮点运算（FLOP）预算下，`SwiGLU` 始终比 `GELU` 好 $\sim 0.06$ 纳特/字节。
 
-With `train_lm` we can also test the other design choice of :numref:`sec_transformer-block`, the placement of the normalization. At initialization, :numref:`subsec_signal-propagation` found nothing wrong with post-norm at the weight scale $0.02$ that `init_weights` uses: tokens stay apart and the query gradients survive. Whether post-norm also *trains* as well is a separate question. We train the same model with post-norm blocks (`pre_norm=False`) three times: with 500 warmup steps, with the 100 steps of the main run, and with none. The peak learning rate is that of the main run in all three:
+借助 `train_lm`，我们还可以检验 :numref:`sec_transformer-block` 的另一项设计选择：归一化放在什么位置。在初始化时，:numref:`subsec_signal-propagation` 发现，在 `init_weights` 所使用的权重尺度 $0.02$ 上，后置归一化（post-norm）并没有问题：词元保持分开，查询的梯度得以保留。后置归一化是否也同样*训练*得好，则是另一个问题。我们用后置归一化的块（`pre_norm=False`）把同一个模型训练三次：一次用 500 步预热，一次用主实验的那 100 步，一次完全不用。这三次的峰值学习率都与主实验相同：
 
 ```{.python .input #gpt-run-to-run-spread-and-ffn-activation-swiglu-vs-gelu-1}
 %%tab pytorch, jax
@@ -458,14 +458,14 @@ for warmup in (500, 100, 0):  # Post-norm: long, pre-norm's, and no warmup
     print(f'post-norm, warmup {warmup:>3}: validation {loss:.3f}')
 ```
 
-The answer depends on the warmup. With the 100 warmup steps that train the pre-norm model to about $1.34$ nats per byte, the post-norm model ends at $3.17$, and so does the run without warmup. We have seen this number before: it is the unigram entropy computed above, so these two models have learned how often each byte occurs and nothing about the bytes that precede it. The early updates are too large. When the learning rate rises to its peak within a few steps, the outputs of the attention and FFN sublayers grow far larger than the normalized residual stream to which they are added. After the normalizations every token then ends with nearly the same final vector, and from the same vector at every position only the byte frequencies can be predicted. The gradients that could pull the tokens apart again shrink with the token spread (:numref:`subsec_signal-propagation`), so training does not recover.
+答案取决于预热。用那 100 步预热可以把前置归一化（pre-norm）模型训练到约 $1.34$ 纳特/字节，后置归一化模型则停在 $3.17$，完全不预热的那一次也是如此。这个数字我们见过：它就是上面算出的一元熵，所以这两个模型学到的是每个字节出现得有多频繁，对排在它前面的字节则一无所获。早期的更新过大。当学习率在少数几步之内升到峰值时，注意力子层和前馈网络（feed-forward network, FFN）子层的输出会变得远大于它们被加到其上的那个已经归一化的残差流。这些归一化做完之后，每个词元最终几乎都落到同一个向量上，而从每个位置上的同一个向量出发，只能预测字节频率。那些还能再把词元拉开的梯度，会随词元散布（token spread）一起变小（:numref:`subsec_signal-propagation`），于是训练无法恢复。
 
-With 500 warmup steps the sublayer outputs stay smaller than the stream, and the post-norm model trains to about $1.38$ nats per byte, a little behind the pre-norm model. The warmup that suffices for pre-norm is thus not enough for post-norm. Where the boundary lies we cannot say: it is not sharp, and at intermediate warmup lengths some runs train and others collapse. This is the behavior :citet:`xiong2020layer` reported for the original Transformer: post-norm needs a long warmup, whereas pre-norm trains without one and converges faster.
+用 500 步预热时，子层输出保持小于残差流，后置归一化模型训练到约 $1.38$ 纳特/字节，略微落后于前置归一化模型。因此，对前置归一化已经足够的预热，对后置归一化并不够。边界落在何处，我们无法断言：它并不尖锐，而在中等的预热长度上，有的运行能够训练，有的则会崩溃。这正是 :citet:`xiong2020layer` 对最初那个 Transformer 所报告的行为：后置归一化需要很长的预热，而前置归一化没有预热也能训练，并且收敛更快。
 
-### Comparing Against a Matched Recurrent Baseline
+### 与匹配的循环基线比较（Comparing Against a Matched Recurrent Baseline）
 :label:`subsec_gpt-rnn-baseline`
 
-How does our 6-block `GPT` compare against the recurrent language model (`d2l.RNNLM`, :numref:`sec_rnn-scratch`) given the **same parameter count** ($d_{\textrm{rnn}} = 1920$, $\approx 4.7\textrm{M}$ parameters) and training steps? We sweep the RNN learning rate across $\{10^{-3}, 2\times 10^{-3}, 4\times 10^{-3}\}$ and compare validation loss as a function of window position $t \in \{0, \dots, 127\}$ (`loss_by_position`):
+在**相同的参数量**（$d_{\textrm{rnn}} = 1920$，参数量 $\approx 4.7\textrm{M}$）和相同的训练步数下，我们这个 6 块的 `GPT` 与循环语言模型（`d2l.RNNLM`，:numref:`sec_rnn-scratch`）相比如何？我们在 $\{10^{-3}, 2\times 10^{-3}, 4\times 10^{-3}\}$ 上扫描循环神经网络（recurrent neural network, RNN）的学习率，并把验证损失作为窗口位置 $t \in \{0, \dots, 127\}$ 的函数来比较（`loss_by_position`）：
 
 ```{.python .input #gpt-against-a-recurrent-network-1}
 %%tab pytorch
@@ -506,7 +506,7 @@ def loss_by_position(model, data):
     return (total / count).tolist()
 ```
 
-We now train two `RNNLM` seeds at each candidate peak learning rate $\{10^{-3}, 2\times 10^{-3}, 4\times 10^{-3}\}$ and compare the best recurrent run against `GPT` across window positions $t \in \{0, 1, 4, 16, 64, 127\}$:
+现在，我们在每个候选峰值学习率 $\{10^{-3}, 2\times 10^{-3}, 4\times 10^{-3}\}$ 上训练两个 `RNNLM` 种子，并在窗口位置 $t \in \{0, 1, 4, 16, 64, 127\}$ 上把最好的一次循环运行与 `GPT` 做比较：
 
 ```{.python .input #gpt-against-a-recurrent-network}
 %%tab pytorch, jax
@@ -528,12 +528,12 @@ for name, net, ms in (('GPT', model, np.mean(times['swiglu'])),
           + f'; {ms:.1f} ms per training step')
 ```
 
-At position $t = 0$ (where only a single byte of context is available), `GPT` and `RNNLM` start at nearly the same loss. As more prefix context becomes available ($t \to 127$), the Transformer's validation loss drops more steeply than the RNN's because self-attention reads any prior byte in $O(1)$ hops rather than compressing history through $t$ sequential recurrent steps.
+在位置 $t = 0$（此时只有一个字节的上下文（context）可用），`GPT` 与 `RNNLM` 的损失几乎相同。随着更多前缀上下文变得可用（$t \to 127$），Transformer 的验证损失比循环神经网络下降得更陡，因为自注意力（self-attention）读取任何一个先前字节只需要 $O(1)$ 跳，而不是把历史压缩进 $t$ 次顺序的循环步骤。
 
-## Sampling from the Model
+## 从模型中采样（Sampling from the Model）
 :label:`subsec_gpt-sampling`
 
-Autoregressive generation (`GPT.generate`) appends one token at a time: at each step it feeds the current prefix through the model, divides the final position's logits $\mathbf{z}_t$ by a **temperature** $\tau > 0$, optionally masks all but the **top-$k$** highest logits to $-\infty$ :cite:`Fan.Lewis.Dauphin.2018`, and samples the next token from $\textrm{softmax}(\mathbf{z}_t / \tau)$ (greedy decoding, the limit $\tau \to 0$, is the case `top_k=1`):
+自回归生成（`GPT.generate`）每次追加一个词元：每一步都把当前前缀送进模型，把最后一个位置的 logit $\mathbf{z}_t$ 除以**温度（temperature）** $\tau > 0$，可选地把**最高 $k$ 个（top-k）**以外的 logit 全部掩成 $-\infty$ :cite:`Fan.Lewis.Dauphin.2018`，再从 $\textrm{softmax}(\mathbf{z}_t / \tau)$ 中采样下一个词元（贪心解码（greedy decoding）就是极限 $\tau \to 0$，也就是 `top_k=1` 的情形）：
 
 ```{.python .input #gpt-sampling-from-the-model-1}
 %%tab pytorch
@@ -581,7 +581,7 @@ def generate(self, prefix, num_tokens, temperature=1.0, top_k=None):
     return list(prefix) + [int(i) for i in jax.device_get(tokens)]
 ```
 
-Sampling 120-byte continuations of `'The history of the '` under three `(temperature, top_k)` settings shows how lower temperature and top-$k$ filtering trade diversity for local coherence:
+在三种 `(temperature, top_k)` 设置下，对 `'The history of the '` 做 120 字节续写，可以看出更低的温度与最高 $k$ 个过滤怎样用多样性换取局部连贯性：
 
 ```{.python .input #gpt-sampling-from-the-model-2}
 %%tab pytorch, jax
@@ -592,10 +592,10 @@ for temperature, top_k in ((1.0, None), (0.7, 8), (2.0, None)):
                       + repr(data.vocab.decode(out)))
 ```
 
-## Loading Pretrained GPT-2 (`124M`)
+## 加载预训练的 GPT-2（Loading Pretrained GPT-2, `124M`）
 :label:`subsec_gpt-loading`
 
-Because our `GPT` class supports `norm='layer'`, `act='gelu'`, `pos='learned'`, and `bias=True`, it can instantiate OpenAI's 124M-parameter **GPT-2 Small** architecture ($V = 50{,}257, d = 768, H = 12, L = 12, T_{\max} = 1024$) and load the official `model.safetensors` weights and byte-level BPE tokenizer (`gpt2_tokenizer`) directly:
+由于我们的 `GPT` 类支持 `norm='layer'`、`act='gelu'`、`pos='learned'` 和 `bias=True`，它可以实例化 OpenAI 参数量为 124M 的 **GPT-2 Small** 架构（$V = 50{,}257, d = 768, H = 12, L = 12, T_{\max} = 1024$），并直接加载官方 `model.safetensors` 权重和字节级字节对编码（byte-pair encoding, BPE）分词器（`gpt2_tokenizer`）：
 
 ```{.python .input #gpt-loading-gpt-2-1}
 %%tab pytorch, jax
@@ -626,25 +626,25 @@ ids = enc.encode('Attention is all you need.')
 print(ids, [enc.decode([i]) for i in ids])
 ```
 
-:Mapping between OpenAI's GPT-2 `safetensors` checkpoint keys and our `GPT` module attributes (`Conv1D` weights have shape `(in, out)`).
+:OpenAI 的 GPT-2 `safetensors` 检查点（checkpoint）键与我们的 `GPT` 模块属性之间的对应（`Conv1D` 权重的形状为 `(in, out)`）。
 :label:`tab_gpt2-weight-map`
 
-| Checkpoint tensor | `GPT` attribute | Note |
+| 检查点张量 | `GPT` 属性 | 说明 |
 |:--|:--|:--|
-| `wte.weight` | `token_emb` | Shared with output head (`V x d`) |
-| `wpe.weight` | `pos_emb` | 1,024 learned position vectors |
-| `h.i.ln_1`, `h.i.ln_2` | `blks[i].norm1`, `blks[i].norm2` | Pre-attention and pre-FFN LayerNorms |
-| `h.i.attn.c_attn` | `blks[i].attention.W_qkv` | Fused QKV (`Conv1D`) |
-| `h.i.attn.c_proj` | `blks[i].attention.W_o` | Output projection (`Conv1D`) |
-| `h.i.mlp.c_fc`, `h.i.mlp.c_proj` | `blks[i].ffn.W_1`, `blks[i].ffn.W_2` | Two-layer GELU MLP (`Conv1D`) |
-| `ln_f` | `norm` | Final LayerNorm before output head |
+| `wte.weight` | `token_emb` | 与输出头共享（`V x d`） |
+| `wpe.weight` | `pos_emb` | 1,024 个可学习位置向量 |
+| `h.i.ln_1`, `h.i.ln_2` | `blks[i].norm1`, `blks[i].norm2` | 注意力之前与前馈网络之前的层归一化（layer normalization, LayerNorm） |
+| `h.i.attn.c_attn` | `blks[i].attention.W_qkv` | 融合的 QKV（`Conv1D`） |
+| `h.i.attn.c_proj` | `blks[i].attention.W_o` | 输出投影（`Conv1D`） |
+| `h.i.mlp.c_fc`, `h.i.mlp.c_proj` | `blks[i].ffn.W_1`, `blks[i].ffn.W_2` | 两层 GELU 多层感知机（multilayer perceptron, MLP）（`Conv1D`） |
+| `ln_f` | `norm` | 输出头之前的最终层归一化 |
 
 :begin_tab:`pytorch`
-`nn.Linear` stores `(out, in)`, so `load_gpt2` transposes every `Conv1D` weight.
+`nn.Linear` 按 `(out, in)` 存储，因此 `load_gpt2` 会转置每一个 `Conv1D` 权重。
 :end_tab:
 
 :begin_tab:`jax`
-An `nnx.Linear` kernel is `(in, out)`, the `Conv1D` layout, so `load_gpt2` copies the weights unchanged.
+`nnx.Linear` 的核（kernel）是 `(in, out)`，与 `Conv1D` 的布局一致，因此 `load_gpt2` 原样复制权重。
 :end_tab:
 
 ```{.python .input #gpt-loading-gpt-2-2}
@@ -712,7 +712,7 @@ gpt2 = load_gpt2()
 print(f'{d2l.num_params(gpt2) / 1e6:.1f}M parameters')
 ```
 
-We verify the loaded checkpoint by computing its cross-entropy on the opening paragraph of *The Time Machine* ($\approx 3.9$ nats/token, or perplexity $\approx 49$) and generating continuations:
+我们核验所加载的检查点：在《时间机器》（*The Time Machine*）的开篇段落上计算它的交叉熵（$\approx 3.9$ 纳特/词元，或困惑度（perplexity）$\approx 49$），并生成续写：
 
 ```{.python .input #gpt-loading-gpt-2-3}
 %%tab pytorch
@@ -736,7 +736,7 @@ loss = optax.softmax_cross_entropy_with_integer_labels(
 print(f'per-token loss {loss:.2f}, perplexity {jnp.exp(loss):.0f}')
 ```
 
-With the pretrained weights verified, we can prompt `gpt2.generate` using greedy decoding (`top_k=1`) for a deterministic continuation:
+预训练权重核验之后，我们可以用贪心解码（`top_k=1`）去提示 `gpt2.generate`，得到一段确定的续写：
 
 ```{.python .input #gpt-loading-gpt-2-4}
 %%tab pytorch, jax
@@ -745,7 +745,7 @@ out = gpt2.generate(enc.encode('Alan Turing theorized that computers '
 d2l.print_wrapped(enc.decode(out))
 ```
 
-Switching to stochastic top-$k$ sampling (`temperature=0.8, top_k=50`) over 40 subword tokens produces a fluent, varied completion:
+换成随机的最高 $k$ 个采样（`temperature=0.8, top_k=50`），在 40 个子词（subword）词元上，得到的是一段流畅、富于变化的补全：
 
 ```{.python .input #gpt-loading-gpt-2-5}
 %%tab pytorch, jax
@@ -755,57 +755,57 @@ out = gpt2.generate(enc.encode('The secret of a good deep learning '
 d2l.print_wrapped(enc.decode(out))
 ```
 
-## The Modern Recipe
+## 现代配方（The Modern Recipe）
 :label:`sec_modern-recipe`
 
-Comparing the 2019 `load_gpt2()` configuration against our default `GPT` highlights the four core upgrades that define modern open-weights decoder-only language models (:numref:`tab_modern-recipe`):
+把 2019 年的 `load_gpt2()` 配置和我们默认的 `GPT` 加以对照，可以看出定义现代开放权重（open-weights）、仅解码器语言模型的四项核心升级（:numref:`tab_modern-recipe`）：
 
-1. **Normalization:** Pre-norm `RMSNorm` without biases (:numref:`subsec_rmsnorm`) instead of `LayerNorm`, often paired with per-head **QK-Norm** (:numref:`subsec_qk-norm`) or sublayer-output normalization (OLMo 2, Gemma 3).
-2. **Positions:** **Rotary Position Embeddings (RoPE)** (:numref:`sec_positional-information`) inside each attention layer instead of a fixed learned position table `wpe`.
-3. **Feed-forward network:** Bias-free gated **`SwiGLU`** (or `GeGLU`) instead of a two-layer `GELU` MLP.
-4. **Inference cache & capacity scaling:** **Grouped-query attention (GQA)**, **sliding-window attention**, or **low-rank latent compression (MLA)** to shrink the KV cache (:numref:`sec_kv-cache`), and **Mixture-of-Experts (MoE)** layers (:numref:`sec_moe`) to scale total parameters without scaling per-token FLOPs.
+1. **归一化：**无偏置的前置均方根归一化（root mean square normalization, RMSNorm）（:numref:`subsec_rmsnorm`）取代层归一化，并常与逐注意力头（attention head）的**查询–键归一化（query–key normalization, QK-Norm）**（:numref:`subsec_qk-norm`）或子层输出归一化（OLMo 2、Gemma 3）一起使用。
+2. **位置：**在每个注意力层内部使用**旋转位置编码**（:numref:`sec_positional-information`），取代固定的可学习位置表 `wpe`。
+3. **前馈网络：**无偏置的门控（gated）**`SwiGLU`**（或 `GeGLU`），取代两层 `GELU` 多层感知机。
+4. **推理（inference）缓存与容量扩展：**用**分组查询注意力**、**滑动窗口注意力（sliding-window attention）**或**低秩潜变量压缩（low-rank latent compression, MLA）**来缩小键值缓存（key–value cache, KV cache）（:numref:`sec_kv-cache`），并用**混合专家（mixture of experts, MoE）**层（:numref:`sec_moe`）扩展总参数量，同时不增加每个词元的浮点运算次数（FLOPs）。
 
-:Architectures of seven open-weights model families, as reported in their technical reports, 2023 to 2025. Attention and cache: :numref:`sec_kv-cache-reduction`. Normalization: :numref:`sec_transformer-block`. Positions: :numref:`sec_positional-information`. Mixture of experts: :numref:`sec_moe`.
+:七个开放权重模型家族的架构，如其技术报告所述，时间为 2023 年至 2025 年。注意力与缓存：:numref:`sec_kv-cache-reduction`。归一化：:numref:`sec_transformer-block`。位置：:numref:`sec_positional-information`。混合专家：:numref:`sec_moe`。
 :label:`tab_modern-recipe`
 
-| Model | Attention and cache | Normalization | Positions | FFN | Dense or MoE |
+| 模型 | 注意力与缓存 | 归一化 | 位置 | 前馈网络 | 稠密（dense）或混合专家 |
 |:--|:--|:--|:--|:--|:--|
-| Mistral 7B (2023) :cite:`Jiang.Sablayrolles.Mensch.ea.2023` | GQA $32{:}8$; sliding window 4096 | RMSNorm, pre | RoPE, base $10^4$ | SwiGLU | Dense |
-| Llama 3 (2024) | GQA $32{:}8$ (8B), $64{:}8$ (70B), $128{:}8$ (405B) | RMSNorm, pre | RoPE, base $5 \times 10^5$ | SwiGLU | Dense |
-| Qwen3 (2025) :cite:`Yang.Li.Yang.ea.2025` | GQA: $64{:}8$ dense (32B), $64{:}4$ MoE (235B-A22B) | RMSNorm, pre; QK-norm | RoPE, base $10^6$; YaRN | SwiGLU | Dense, and MoE: 128 experts, 8 active |
-| OLMo 2/3 (2024/25) :cite:`OLMo.2025,OLMo3.2025` | MHA (7B), GQA (32B); OLMo 3: window 4096 on 3 of 4 layers | RMSNorm on sublayer outputs; QK-norm | RoPE | SwiGLU | Dense |
-| DeepSeek-V3 (2024) :cite:`Liu.Feng.Xue.ea.2024` | MLA: KV compressed to a 512-dim latent | RMSNorm, pre | Decoupled RoPE (64-dim shared key) | SwiGLU | MoE: 256 experts + 1 shared, 8 active |
-| Gemma 3 (2025) :cite:`Gemma.Team.2025` | GQA; local:global $5{:}1$, window 1024 | RMSNorm, pre and post; QK-norm | RoPE, base $10^6$ global, $10^4$ local | GeGLU | Dense |
-| gpt-oss (2025) :cite:`OpenAI.2025` | GQA $64{:}8$; window 128 on alternate layers; learned sinks | RMSNorm, pre | RoPE; YaRN | SwiGLU, clamped | MoE: 128 or 32 experts, 4 active |
+| Mistral 7B（2023） :cite:`Jiang.Sablayrolles.Mensch.ea.2023` | 分组查询注意力 $32{:}8$；滑动窗口 4096 | 均方根归一化，前置 | 旋转位置编码，基数 $10^4$ | SwiGLU | 稠密 |
+| Llama 3（2024） | 分组查询注意力 $32{:}8$（8B）、$64{:}8$（70B）、$128{:}8$（405B） | 均方根归一化，前置 | 旋转位置编码，基数 $5 \times 10^5$ | SwiGLU | 稠密 |
+| Qwen3（2025） :cite:`Yang.Li.Yang.ea.2025` | 分组查询注意力：$64{:}8$ 稠密（32B），$64{:}4$ 混合专家（235B-A22B） | 均方根归一化，前置；查询–键归一化 | 旋转位置编码，基数 $10^6$；YaRN | SwiGLU | 稠密，以及混合专家：128 个专家（expert），8 个激活专家 |
+| OLMo 2/3（2024/25） :cite:`OLMo.2025,OLMo3.2025` | 多头注意力（multi-head attention, MHA）（7B），分组查询注意力（32B）；OLMo 3：4 层中有 3 层的窗口为 4096 | 子层输出上的均方根归一化；查询–键归一化 | 旋转位置编码 | SwiGLU | 稠密 |
+| DeepSeek-V3（2024） :cite:`Liu.Feng.Xue.ea.2024` | 低秩潜变量压缩：键值被压缩到 512 维潜变量 | 均方根归一化，前置 | 解耦的旋转位置编码（64 维共享键） | SwiGLU | 混合专家：256 个专家 + 1 个共享专家，8 个激活专家 |
+| Gemma 3（2025） :cite:`Gemma.Team.2025` | 分组查询注意力；局部:全局 $5{:}1$，窗口 1024 | 均方根归一化，前置与后置；查询–键归一化 | 旋转位置编码，全局基数 $10^6$，局部基数 $10^4$ | GeGLU | 稠密 |
+| gpt-oss（2025） :cite:`OpenAI.2025` | 分组查询注意力 $64{:}8$；交替层上窗口 128；可学习的注意力汇（attention sink） | 均方根归一化，前置 | 旋转位置编码；YaRN | SwiGLU，钳制（clamped） | 混合专家：128 或 32 个专家，4 个激活专家 |
 
-## Summary
+## 小结
 
-A **decoder-only GPT** places $L$ causal `TransformerBlock` layers between a token embedding table $\mathbf{E} \in \mathbb{R}^{V \times d}$ and a final normalization plus weight-tied output projection $\mathbf{E}^\top$, predicting next-token logits at all $T$ sequence positions in a single parallel forward pass (:eqref:`eq_gpt-loss`). Training with **AdamW** (applying weight decay selectively to 2D matrices), linear warmup, cosine decay, and gradient clipping (`LMOptimizer`) drives our 4.8M-parameter byte-level `GPT` well below the bigram entropy of English text within 1,000 steps. In controlled comparisons at matched parameter count and compute, `SwiGLU` outperforms `GELU` by roughly $0.06$ nats/byte against a $0.01$-nat seed spread, and `GPT` opens a steadily widening advantage over a matched `RNNLM` at deeper context positions $t$. Contemporary open-weights LLMs (:numref:`tab_modern-recipe`) share this pre-norm `RMSNorm` + `RoPE` + `SwiGLU`/`GeGLU` recipe, differing mainly in how they compress the KV cache (:numref:`sec_kv-cache`) and whether they replace the dense FFN with a Mixture of Experts (:numref:`sec_moe`).
+**仅解码器 GPT** 把 $L$ 个因果 `TransformerBlock` 层放在词元嵌入表 $\mathbf{E} \in \mathbb{R}^{V \times d}$ 与最终归一化加上权重绑定的输出投影 $\mathbf{E}^\top$ 之间，在一次并行前向中、于全部 $T$ 个序列位置上预测下一词元 logit（:eqref:`eq_gpt-loss`）。用 **AdamW**（有选择地对二维矩阵施加权重衰减）、线性预热、余弦衰减和梯度裁剪（`LMOptimizer`）来训练，我们这个 4.8M 参数的字节级 `GPT` 在 1,000 步之内就远低于英文文本的二元熵。在参数量与计算量都匹配的对照比较里，`SwiGLU` 比 `GELU` 大约好 $0.06$ 纳特/字节，对照的是 $0.01$ 纳特的种子波动；并且在更深的上下文位置 $t$ 上，`GPT` 相对匹配的 `RNNLM` 拉开持续扩大的优势。当代开放权重的大语言模型（:numref:`tab_modern-recipe`）共享这套前置归一化 `RMSNorm` + `RoPE` + `SwiGLU`/`GeGLU` 配方，主要差别在于如何压缩键值缓存（:numref:`sec_kv-cache`），以及是否用混合专家替换稠密前馈网络（:numref:`sec_moe`）。
 
-## Exercises
+## 练习
 
-1. **Ablating the training recipe (`LMOptimizer`).** `LMOptimizer` combines four ingredients: selective weight decay ($\lambda = 0.1$ on 2D weight matrices only), linear warmup (100 steps), cosine decay, and global gradient clipping ($\|\nabla \mathcal{L}\|_2 \le 1.0$). Train our 6-block byte-level `GPT` for 1,000 steps while disabling one ingredient at a time: (a) applying weight decay to *all* parameters including embeddings and RMSNorm gains, (b) no warmup (`warmup=0`), (c) constant learning rate (`lr=2e-3` throughout), and (d) no gradient clipping. Which single change hurts validation loss the most?
+1. **消融（ablation）训练配方（`LMOptimizer`）。** `LMOptimizer` 把四种成分合在一起：选择性权重衰减（只在二维权重矩阵上 $\lambda = 0.1$）、线性预热（100 步）、余弦衰减，以及全局梯度裁剪（$\|\nabla \mathcal{L}\|_2 \le 1.0$）。把我们的 6 块字节级 `GPT` 训练 1,000 步，每次关掉其中一项：（a）对*所有*参数施加权重衰减，包括嵌入和均方根归一化的增益；（b）不做预热（`warmup=0`）；（c）学习率保持恒定（全程 `lr=2e-3`）；（d）不做梯度裁剪。哪一项单独的改动对验证损失伤害最大？
    :exlabel:`ex_gpt-recipe`
 
-2. **Auditing the GPT-2 checkpoint tensor map.** The GPT-2 `model.safetensors` file holds 148 weight/bias tensors (plus 12 legacy causal mask buffers `h.i.attn.bias`). Write a short check verifying that `d2l.num_params(gpt2)` equals the total element count of the 148 parameter tensors in the file ($124{,}439{,}808$), and explain from your framework's linear-layer weight layout whether `c_attn.weight` must be transposed on load.
+2. **审计 GPT-2 检查点的张量映射。** GPT-2 的 `model.safetensors` 文件里有 148 个权重/偏置张量（外加 12 个遗留的因果掩码缓冲区 `h.i.attn.bias`）。请写一段简短的检查，验证 `d2l.num_params(gpt2)` 等于文件中这 148 个参数张量的元素总数（$124{,}439{,}808$），并根据你所用框架的线性层权重布局，说明加载时 `c_attn.weight` 是否必须转置。
    :exlabel:`ex_gpt-checkpoint-mismatches`
 
-3. **Zero-layer tied-embedding baseline ($L = 0$).** Consider `GPT` with `num_blks=0`: input token $x_t$ is embedded as $\mathbf{e}_{x_t}$, normalized by `RMSNorm`, and dotted with $\mathbf{E}^\top$ to produce logits $\mathbf{z}_t \propto \mathbf{e}_{x_t} \mathbf{E}^\top$.
-   1. What class of statistical language model ($n$-gram order) can a 0-block model represent?
-   2. Why does tying the input and output embeddings ($\mathbf{W}_{\textrm{LM}} = \mathbf{E}^\top$) force the symmetric matrix $\mathbf{E}\mathbf{E}^\top$ to assign its largest diagonal entry to $x_{t+1} = x_t$ if all rows of $\mathbf{E}$ have equal norm, and how does the untied or 1-block model break this symmetry?
+3. **零层的绑定嵌入基线（$L = 0$）。** 考虑 `num_blks=0` 的 `GPT`：输入词元 $x_t$ 被嵌入为 $\mathbf{e}_{x_t}$，经 `RMSNorm` 归一化，再与 $\mathbf{E}^\top$ 做点积（dot-product），得到 logit $\mathbf{z}_t \propto \mathbf{e}_{x_t} \mathbf{E}^\top$。
+   1. 一个 0 块的模型能够表示哪一类统计语言模型（$n$-gram 的阶）？
+   2. 为什么把输入嵌入与输出嵌入按 $\mathbf{W}_{\textrm{LM}} = \mathbf{E}^\top$ 绑定之后，会迫使对称矩阵 $\mathbf{E}\mathbf{E}^\top$ 把最大的对角元赋给 $x_{t+1} = x_t$（当 $\mathbf{E}$ 的每一行范数都相等时）？未绑定的模型，或者只有 1 个块的模型，又怎样打破这个对称？
    :exlabel:`ex_gpt-tied-head`
 
-4. **Comparing bits-per-byte across tokenizers (Byte-level GPT vs. BPE GPT-2).** A byte-level model reports cross-entropy in nats/byte, whereas GPT-2 reports cross-entropy in nats/subword-token.
-   1. Show that on any passage of $N_B$ UTF-8 bytes that `enc.encode` tokenizes into $N_T$ subword tokens, the exact **bits-per-byte (bpb)** of a subword model with mean per-token negative log-likelihood $\mathcal{L}_{\textrm{tok}}$ (in nats/token) is $\textrm{bpb} = \frac{N_T \, \mathcal{L}_{\textrm{tok}}}{N_B \ln 2}$.
-   2. Evaluate both our 4.8M-parameter byte-level `model` and pretrained 124M-parameter `gpt2` in bits-per-byte on the first 10,000 bytes of the WikiText-103 validation set.
+4. **跨分词器比较每字节比特（字节级 GPT 与 BPE GPT-2）。** 字节级模型以纳特/字节报告交叉熵，而 GPT-2 以纳特/子词词元报告交叉熵。
+   1. 证明：任意一段文本若含有 $N_B$ 个 UTF-8 字节，并且 `enc.encode` 把它切成 $N_T$ 个子词词元，那么一个每词元平均负对数似然（negative log-likelihood）为 $\mathcal{L}_{\textrm{tok}}$（单位是纳特/词元）的子词模型，其精确的**每字节比特（bits-per-byte, bpb）**就是 $\textrm{bpb} = \frac{N_T \, \mathcal{L}_{\textrm{tok}}}{N_B \ln 2}$。
+   2. 在 WikiText-103 验证集的前 10,000 个字节上，用每字节比特同时评估我们这个 4.8M 参数的字节级 `model` 和预训练的 124M 参数 `gpt2`。
    :exlabel:`ex_gpt-bits-per-byte`
 
-5. **Top-$p$ (nucleus) sampling.** Extend `GPT.generate` with an optional `top_p` argument ($0 < p < 1$) :cite:`Holtzman.Buys.Du.ea.2020` that sorts the temperature-scaled probabilities in descending order and masks out tokens beyond the smallest prefix whose cumulative probability exceeds $p$. Compare completions from `gpt2` on the prompt `"Alan Turing theorized that computers would"` using `top_p=0.9, temperature=0.8` versus unfiltered `temperature=1.2`.
+5. **Top-$p$（核采样，nucleus sampling）。** 为 `GPT.generate` 增加一个可选的 `top_p` 参数（$0 < p < 1$） :cite:`Holtzman.Buys.Du.ea.2020`，它把按温度缩放后的概率按降序排列，并掩掉最小前缀之外的词元，这个最小前缀的累积概率超过 $p$。在提示 `"Alan Turing theorized that computers would"` 上，比较 `gpt2` 使用 `top_p=0.9, temperature=0.8` 与未过滤的 `temperature=1.2` 时给出的补全。
 
-6. **Learning-rate stability with QK-Norm.** Train our 6-block byte-level `GPT` across peak learning rates $\eta \in \{2\times 10^{-3}, 6\times 10^{-3}, 1.5\times 10^{-2}\}$ with standard `CausalAttention` versus a variant that applies `RMSNorm(d_h)` to `q` and `k` inside `CausalAttention.qkv` (:numref:`subsec_qk-norm`). How does QK-Norm shift the maximum stable learning rate?
+6. **查询–键归一化下的学习率稳定性。** 在峰值学习率 $\eta \in \{2\times 10^{-3}, 6\times 10^{-3}, 1.5\times 10^{-2}\}$ 上训练我们的 6 块字节级 `GPT`，一边用标准的 `CausalAttention`，一边用在 `CausalAttention.qkv` 内部对 `q` 和 `k` 施加 `RMSNorm(d_h)` 的变体（:numref:`subsec_qk-norm`）。查询–键归一化会把最大稳定学习率推移多少？
    :exlabel:`ex_gpt-qk-norm-sensitivity`
 
-[Discussions](https://d2l.discourse.group/t/36775)
+[讨论](https://d2l.discourse.group/t/36775)
 
 <!-- slides -->
 
@@ -813,17 +813,17 @@ A **decoder-only GPT** places $L$ causal `TransformerBlock` layers between a tok
 ::: {.cover}
 [Dive into Deep Learning · §11.2]{.kicker}
 
-Decoder-Only Language Models (GPT)<br>**causal stack & tied embeddings · byte-level pretraining · SwiGLU & RNN baselines · sampling · loading GPT-2 · modern recipe**
+仅解码器语言模型（GPT）<br>**因果栈与绑定嵌入 · 字节级预训练 · SwiGLU 与循环神经网络基线 · 采样 · 加载 GPT-2 · 现代配方**
 :::
 :::
 
-::: {.slide title="One Window of Length T Trains T Prediction Problems"}
-[Motivation]{.kicker}
+::: {.slide title="长度为 T 的一个窗口训练 T 个预测问题"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- An autoregressive language model factors sequence probability via the chain rule $P(x_{1:T+1}) = \prod_{t=1}^T P(x_{t+1} \mid x_{1:t})$.
-- **Parallel teacher forcing:** Rather than running $T$ separate forward passes for prefixes of length $1, \dots, T$, a **decoder-only GPT** scores all $T$ prefix predictions in **one parallel forward pass** under a causal mask.
+- 自回归语言模型依照链式法则（chain rule）把序列概率分解为 $P(x_{1:T+1}) = \prod_{t=1}^T P(x_{t+1} \mid x_{1:t})$。
+- **并行教师强制（teacher forcing）：**不必为各个前缀分别做 $T$ 次前向，那些前缀的长度是 $1, \dots, T$；**仅解码器 GPT** 在因果掩码下，用**一次并行前向**为全部 $T$ 个前缀预测打分。
 :::
 
 ::: {.col .fig}
@@ -832,14 +832,14 @@ Decoder-Only Language Models (GPT)<br>**causal stack & tied embeddings · byte-l
 :::
 :::
 
-::: {.slide title="GPT Architecture: Embeddings, Causal Stack, Tied Head"}
-[Architecture Overview]{.kicker}
+::: {.slide title="GPT 架构：嵌入、因果栈与绑定头"}
+[架构总览]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Input embedding ($\mathbf{E} \in \mathbb{R}^{V \times d}$):** Maps discrete token IDs $x_1, \dots, x_T$ into initial residual stream vectors in $\mathbb{R}^{B \times T \times d}$.
-- **Causal Transformer stack ($L$ blocks):** Each `TransformerBlock` applies causal self-attention and a position-wise FFN to the stream.
-- **Final norm & weight-tied output head ($\mathbf{E}^\top$):** Projects normalized stream vectors to vocabulary logits $\mathbf{Z} = \mathrm{Norm}(\mathbf{H}^{(L)})\mathbf{E}^\top \in \mathbb{R}^{B \times T \times V}$, reusing $\mathbf{E}$ to save $V d$ parameters ($38.6\text{M}$ in GPT-2 Small).
+- **输入嵌入（$\mathbf{E} \in \mathbb{R}^{V \times d}$）：**把离散词元 ID $x_1, \dots, x_T$ 映射为初始残差流向量，位于 $\mathbb{R}^{B \times T \times d}$ 之中。
+- **因果 Transformer 栈（$L$ 个块）：**每个 `TransformerBlock` 都对残差流施加因果自注意力和逐位置的前馈网络。
+- **最终归一化与权重绑定的输出头（$\mathbf{E}^\top$）：**把归一化后的残差流向量投影为词表上的 logit，$\mathbf{Z} = \mathrm{Norm}(\mathbf{H}^{(L)})\mathbf{E}^\top \in \mathbb{R}^{B \times T \times V}$，并复用 $\mathbf{E}$，从而省下 $V d$ 个参数（GPT-2 Small 中为 $38.6\text{M}$）。
 :::
 
 ::: {.col .fig}
@@ -848,13 +848,13 @@ Decoder-Only Language Models (GPT)<br>**causal stack & tied embeddings · byte-l
 :::
 :::
 
-::: {.slide title="Fused Causal Self-Attention with RoPE and GQA"}
-[Causal Attention]{.kicker}
+::: {.slide title="融合的因果自注意力：旋转位置编码与分组查询注意力"}
+[因果注意力]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Fused QKV projection:** Multiplies $\mathbf{X}$ by one matrix $\mathbf{W}_{qkv} \in \mathbb{R}^{d \times (d + 2 H_{\text{kv}} d_h)}$ and splits into $H$ query heads and $H_{\text{kv}} \le H$ key–value heads.
-- **RoPE + Causal mask (`is_causal=True`):** Rotates queries and keys by position angles and masks $s > t$ to $-\infty$ so $\partial \mathbf{z}_t / \partial \mathbf{x}_s = \mathbf{0}$.
+- **融合的 QKV 投影：**把 $\mathbf{X}$ 乘以一个矩阵 $\mathbf{W}_{qkv} \in \mathbb{R}^{d \times (d + 2 H_{\text{kv}} d_h)}$，再拆成 $H$ 个查询头和 $H_{\text{kv}} \le H$ 个键值头。
+- **旋转位置编码 + 因果掩码（`is_causal=True`）：**按位置角旋转查询和键，并把 $s > t$ 掩成 $-\infty$，于是 $\partial \mathbf{z}_t / \partial \mathbf{x}_s = \mathbf{0}$。
 :::
 
 ::: {.col .fig}
@@ -863,13 +863,13 @@ Decoder-Only Language Models (GPT)<br>**causal stack & tied embeddings · byte-l
 :::
 :::
 
-::: {.slide title="Positional Information: Learned Tables vs. RoPE"}
-[Positional Encodings]{.kicker}
+::: {.slide title="位置信息：可学习的表与旋转位置编码"}
+[位置编码]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **`pos='learned'` (GPT-2, 2019):** Adds a lookup row $\mathbf{p}_t \in \mathbb{R}^d$ from `pos_emb` ($T_{\max} \times d$) once at the bottom of the stack; hard ceiling at $T_{\max} = 1{,}024$.
-- **`pos='rope'` (Default / Llama / Qwen):** Rotates $(\mathbf{q}_t, \mathbf{k}_s)$ inside *every* attention layer using precomputed `d2l.rope_tables(T, head_width)`, giving relative scores that scale to $32\text{K}$–$1\text{M}$ tokens.
+- **`pos='learned'`（GPT-2，2019）：**在栈的底部一次性加上从 `pos_emb` 查得的一行 $\mathbf{p}_t \in \mathbb{R}^d$（形状为 $T_{\max} \times d$）；硬上限是 $T_{\max} = 1{,}024$。
+- **`pos='rope'`（默认 / Llama / Qwen）：**在*每一*个注意力层内部，用预先算好的 `d2l.rope_tables(T, head_width)` 旋转 $(\mathbf{q}_t, \mathbf{k}_s)$，从而得到可以扩展到 $32\text{K}$–$1\text{M}$ 个词元的相对得分。
 :::
 
 ::: {.col .fig .big}
@@ -878,10 +878,10 @@ Decoder-Only Language Models (GPT)<br>**causal stack & tied embeddings · byte-l
 :::
 :::
 
-::: {.slide title="The Complete GPT Forward Pass in Ten Lines" only="pytorch"}
-[Forward Implementation]{.kicker}
+::: {.slide title="十行之内的完整 GPT 前向计算" only="pytorch"}
+[前向实现]{.kicker}
 
-Given token IDs `X` of shape `(batch, T)`, `GPT.forward` returns next-token logits of shape `(batch, T, V)` at every position simultaneously:
+给定形状为 `(batch, T)` 的词元 ID `X`，`GPT.forward` 在每一个位置上同时返回形状为 `(batch, T, V)` 的下一词元 logit：
 
 ```{.python #gpt-exercises-1}
 def forward(self, X):                     # X: (batch, T) token ids
@@ -896,14 +896,14 @@ def forward(self, X):                     # X: (batch, T) token ids
 ```
 
 ::: {.d2l-note}
-Tying the output projection to `self.token_emb.weight` means rare tokens receive gradient updates both when they appear in the input prefix and when they are contrasted in the softmax denominator.
+把输出投影绑定到 `self.token_emb.weight`，意味着罕见词元会在两处收到梯度更新：既在它们出现于输入前缀之时，也在它们于 softmax 分母中被拿来对比之时。
 :::
 :::
 
-::: {.slide title="The Complete GPT Forward Pass in Ten Lines" only="jax"}
-[Forward Implementation]{.kicker}
+::: {.slide title="十行之内的完整 GPT 前向计算" only="jax"}
+[前向实现]{.kicker}
 
-Given token IDs `X` of shape `(batch, T)`, `GPT.__call__` returns next-token logits of shape `(batch, T, V)` at every position simultaneously:
+给定形状为 `(batch, T)` 的词元 ID `X`，`GPT.__call__` 在每一个位置上同时返回形状为 `(batch, T, V)` 的下一词元 logit：
 
 ```{.python #gpt-exercises-2}
 def __call__(self, X):                    # X: (batch, T) token ids
@@ -918,17 +918,17 @@ def __call__(self, X):                    # X: (batch, T) token ids
 ```
 
 ::: {.d2l-note}
-Tying the output projection via `self.token_emb.attend` means rare tokens receive gradient updates both when they appear in the input prefix and when they are contrasted in the softmax denominator.
+经由 `self.token_emb.attend` 把输出投影绑定起来，意味着罕见词元会在两处收到梯度更新：既在它们出现于输入前缀之时，也在它们于 softmax 分母中被拿来对比之时。
 :::
 :::
 
-::: {.slide title="Depth-Scaled Weight Initialization (1/√(2L))"}
-[Initialization]{.kicker}
+::: {.slide title="按深度缩放的权重初始化（1/√(2L)）"}
+[初始化]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- `init_weights` draws embeddings and projections from $\mathcal{N}(0, 0.02^2)$ and scales the two residual write matrices (`W_o`, `W_2`) by $1/\sqrt{2L}$.
-- With $2L$ sublayers writing to the pre-norm stream, this keeps the initial stream variance near the embedding variance from block 1 on.
+- `init_weights` 从 $\mathcal{N}(0, 0.02^2)$ 抽取嵌入和投影，并把两个残差写回矩阵（`W_o`、`W_2`）按 $1/\sqrt{2L}$ 缩放。
+- 有 $2L$ 个子层向前置归一化的残差流写入，因此从第 1 块起，初始残差流的方差就保持在嵌入方差附近。
 :::
 
 ::: {.col .fig .narrow}
@@ -939,38 +939,38 @@ Tying the output projection via `self.token_emb.attend` means rare tokens receiv
 @gpt-from-blocks-to-a-language-model-5
 :::
 
-::: {.slide title="The Autoregressive Cross-Entropy Objective"}
-[Training Objective]{.kicker}
+::: {.slide title="自回归交叉熵目标"}
+[训练目标]{.kicker}
 
-Given input window $\mathbf{x} = (x_1, \dots, x_T)$ and shifted targets $\mathbf{y} = (x_2, \dots, x_{T+1})$, training minimizes mean negative log-likelihood across all $B \times T$ positions:
+给定输入窗口 $\mathbf{x} = (x_1, \dots, x_T)$ 与移位后的目标 $\mathbf{y} = (x_2, \dots, x_{T+1})$，训练在全部 $B \times T$ 个位置上最小化平均负对数似然：
 
 $$\mathcal{L}(\boldsymbol{\theta}) = -\frac{1}{BT} \sum_{b=1}^{B} \sum_{t=1}^{T} \log \mathrm{softmax}\bigl(\mathbf{z}_{b,t}(\boldsymbol{\theta})\bigr)_{x_{b, t+1}}$$
 
 @!gpt-the-objective
 :::
 
-::: {.slide title="Byte-Level Language Modeling on WikiText-103"}
-[Corpus & Initialization Check]{.kicker}
+::: {.slide title="WikiText-103 上的字节级语言建模"}
+[语料与初始化核对]{.kicker}
 
-We train a 6-block byte-level `GPT` ($V = 256, d = 256, H = 8, L = 6, T = 128$, $4.79\text{M}$ parameters) on $270\text{M}$ raw UTF-8 bytes of **WikiText-103**:
+我们训练一个 6 块的字节级 `GPT`（$V = 256, d = 256, H = 8, L = 6, T = 128$，参数量 $4.79\text{M}$），语料是 **WikiText-103** 的 $270\text{M}$ 个原始 UTF-8 字节：
 
 @gpt-training-the-model-1
 
 @gpt-from-blocks-to-a-language-model-2
 
 ::: {.d2l-note}
-**Sanity check before training:** At step $0$, random logits assign roughly uniform probability $1/256$ to every byte, so the initial loss ($5.5\text{--}5.7\text{ nats/byte}$) is close to $\ln 256 \approx 5.55\text{ nats/byte}$.
+**训练前的健全性检查：**在第 $0$ 步，随机 logit 给每个字节大致均匀的概率 $1/256$，因此初始损失（$5.5\text{--}5.7\text{ nats/byte}$）接近 $\ln 256 \approx 5.55\text{ nats/byte}$。
 :::
 :::
 
-::: {.slide title="The Modern Pretraining Optimizer (LMOptimizer)"}
-[Optimization Recipe]{.kicker}
+::: {.slide title="现代预训练优化器（optimizer，LMOptimizer）"}
+[优化配方]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- `LMOptimizer` combines AdamW ($\eta_{\max} = 2 \times 10^{-3}$), linear warmup + cosine decay, and global gradient clipping ($\le 1.0$):
+- `LMOptimizer` 把 AdamW（$\eta_{\max} = 2 \times 10^{-3}$）、线性预热 + 余弦衰减，以及全局梯度裁剪（$\le 1.0$）组合在一起：
   $$\eta_t = \eta_{\max} \cdot \frac{1}{2}\Bigl(1 + \cos\bigl(\pi \tfrac{t - t_w}{S - t_w}\bigr)\Bigr)$$
-- **Selective weight decay ($\lambda = 0.1$ on 2D matrices only):** Exempts embeddings (`*emb*`), 1D `RMSNorm` gains, and biases.
+- **选择性权重衰减（只对二维矩阵取 $\lambda = 0.1$）：**豁免嵌入（`*emb*`）、一维 `RMSNorm` 增益，以及偏置。
 :::
 
 ::: {.col .fig}
@@ -979,16 +979,16 @@ We train a 6-block byte-level `GPT` ($V = 256, d = 256, H = 8, L = 6, T = 128$, 
 :::
 :::
 
-::: {.slide title="Training Curve and Empirical Entropy Yardsticks"}
-[Training Results]{.kicker}
+::: {.slide title="训练曲线与经验熵标尺"}
+[训练结果]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Rapid convergence:** In $1{,}000$ steps ($8.2\text{M}$ bytes, $\sim 3\%$ of the corpus), validation cross-entropy drops from $\approx 5.6$ to **$1.34\text{ nats/byte}$** ($\approx 1.93\text{ bits/byte}$).
-- **Count-based benchmarks on the same bytes:**
-  - Uniform guess ($\ln 256$): **$5.55\text{ nats/byte}$**
-  - Empirical unigram frequencies: **$3.17\text{ nats/byte}$**
-  - Empirical bigram transitions: **$2.45\text{ nats/byte}$**
+- **快速收敛：**在 $1{,}000$ 步（$8.2\text{M}$ 字节，约为语料的 $\sim 3\%$）内，验证交叉熵从 $\approx 5.6$ 降到 **$1.34\text{ nats/byte}$**（$\approx 1.93\text{ bits/byte}$）。
+- **同一批字节上、基于计数的基准：**
+  - 均匀猜测（$\ln 256$）：**$5.55\text{ nats/byte}$**
+  - 经验一元频率：**$3.17\text{ nats/byte}$**
+  - 经验二元转移：**$2.45\text{ nats/byte}$**
 :::
 
 ::: {.col .fig}
@@ -997,44 +997,44 @@ We train a 6-block byte-level `GPT` ($V = 256, d = 256, H = 8, L = 6, T = 128$, 
 :::
 :::
 
-::: {.slide title="Training Curve and Empirical Entropy Yardsticks (cont.)"}
-[Training Results]{.kicker}
+::: {.slide title="训练曲线与经验熵标尺（续）"}
+[训练结果]{.kicker}
 
-The unigram and bigram yardsticks are plain counts over the first $10\text{M}$ training bytes:
+一元标尺和二元标尺，就是训练字节的前 $10\text{M}$ 个字节上的普通计数：
 
 @gpt-training-the-model-4
 :::
 
-::: {.slide title="Controlled Ablation: Seed Spread vs. SwiGLU Gain"}
-[Experimental Rigor]{.kicker}
+::: {.slide title="受控消融：种子波动与 SwiGLU 的收益"}
+[实验严谨性]{.kicker}
 
-To distinguish genuine architectural improvements from random initialization noise, we train three independent seeds of `act='swiglu'` and three seeds of parameter-matched `act='gelu'`:
+为了把真正的架构改进和随机初始化噪声区分开，我们把 `act='swiglu'` 训练了三个独立种子，并把参数量匹配的 `act='gelu'` 也训练了三个种子：
 
 @!gpt-run-to-run-spread
 
-- **Tight run-to-run repeatability:** Across three random seeds, validation loss varies by **less than $0.01\text{ nats/byte}$**.
-- **Statistically clear `SwiGLU` win:** At identical parameter count ($4.79\text{M}$) and step time, `SwiGLU` beats `GELU` by **$\sim 0.06\text{ nats/byte}$** ($> 5\times$ the seed spread).
-- **Post-norm arm:** `pre_norm=False` blocks with the same 100 warmup steps, or none, end at the unigram entropy, **$3.17\text{ nats/byte}$**: the sublayer outputs outgrow the normalized stream, all tokens end with the same vector, and training does not recover. With 500 warmup steps post-norm trains to about $1.38$, a little behind pre-norm ($1.34$).
+- **运行间可重复性很高：**在三个随机种子上，验证损失的变化**小于 $0.01\text{ nats/byte}$**。
+- **`SwiGLU` 的优势在统计上很清楚：**在相同的参数量（$4.79\text{M}$）和每步耗时下，`SwiGLU` 比 `GELU` 好 **$\sim 0.06\text{ nats/byte}$**（$> 5\times$ 种子波动）。
+- **后置归一化组：**带有同样 100 步预热、或者完全不预热的 `pre_norm=False` 块，会停在一元熵 **$3.17\text{ nats/byte}$**：子层输出长得超过了归一化后的残差流，所有词元都以同一个向量结束，训练无法恢复。用 500 步预热时，后置归一化训练到约 $1.38$，略落后于前置归一化（$1.34$）。
 :::
 
-::: {.slide title="Comparison With a Parameter-Matched Recurrent Model"}
-[Transformer vs. RNNLM]{.kicker}
+::: {.slide title="与参数量匹配的循环模型比较"}
+[Transformer 与 RNNLM]{.kicker}
 
-We train a matched `d2l.RNNLM` ($d_{\text{rnn}} = 1{,}920$, $4.74\text{M}$ parameters) across three learning rates and inspect validation loss by window position $t \in \{0, 1, 4, 16, 64, 127\}$:
+我们训练一个匹配的 `d2l.RNNLM`（$d_{\text{rnn}} = 1{,}920$，参数量 $4.74\text{M}$），学习率取三个值，并按窗口位置 $t \in \{0, 1, 4, 16, 64, 127\}$ 查看验证损失：
 
 @!gpt-against-a-recurrent-network
 
 ::: {.d2l-note}
-**Why the gap widens with context position $t$:** At $t = 0$ (1 byte of context), both models score about $2.5\text{ nats}$ (the bigram limit is $2.45$). By $t = 16 \dots 127$, the RNN levels off at about $1.4\text{ nats}$ because history must squeeze through $t$ sequential $\tanh$ steps, whereas `GPT` attends directly to any prior byte in $O(1)$ hops (about $1.3\text{ nats}$).
+**差距为何随上下文位置 $t$ 变大：**在 $t = 0$（1 字节上下文）时，两个模型的得分都约为 $2.5\text{ nats}$（二元上限是 $2.45$）。到了 $t = 16 \dots 127$，循环神经网络在约 $1.4\text{ nats}$ 处走平，因为历史必须挤过 $t$ 次顺序的 $\tanh$ 步骤，而 `GPT` 用 $O(1)$ 跳直接关注任何一个先前字节（约 $1.3\text{ nats}$）。
 :::
 :::
 
-::: {.slide title="Autoregressive Decoding: Temperature and Top-k"}
-[Sampling Mechanics]{.kicker}
+::: {.slide title="自回归解码：温度与最高 k 个"}
+[采样机制]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- At each decode step, `GPT.generate` scales logits $\mathbf{z}_t \in \mathbb{R}^V$ by **temperature $\tau > 0$** and truncates to the **top-$k$** candidates:
+- 在每一个解码步，`GPT.generate` 把 logit $\mathbf{z}_t \in \mathbb{R}^V$ 按**温度 $\tau > 0$**缩放，并截断到**最高 $k$ 个**候选：
   $$p_v = \frac{\exp(z_{t,v} / \tau)}{\sum_{u \in \mathcal{V}_k} \exp(z_{t,u} / \tau)}$$
 :::
 
@@ -1044,20 +1044,20 @@ We train a matched `d2l.RNNLM` ($d_{\text{rnn}} = 1{,}920$, $4.74\text{M}$ param
 :::
 :::
 
-::: {.slide title="Autoregressive Decoding: Temperature and Top-k (cont.)"}
-[Sampling Mechanics]{.kicker}
+::: {.slide title="自回归解码：温度与最高 k 个（续）"}
+[采样机制]{.kicker}
 
-$\tau = 0.7, k = 8$ concentrates probability mass on clean English words, whereas $\tau = 2.0$ flattens toward gibberish:
+$\tau = 0.7, k = 8$ 把概率质量集中到干净的英文单词上，而 $\tau = 2.0$ 则会向乱码摊平：
 
 @!gpt-sampling-from-the-model-2
 :::
 
-::: {.slide title="Loading Pretrained OpenAI GPT-2 Small (124M)"}
-[Checkpoint Loading]{.kicker}
+::: {.slide title="加载预训练的 OpenAI GPT-2 Small（124M）"}
+[检查点加载]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Passing GPT-2's 2019 settings (`norm='layer'`, `act='gelu'`, `pos='learned'`, `bias=True`) into `d2l.GPT` instantiates the exact **GPT-2 Small** architecture:
+- 把 GPT-2 在 2019 年的设置（`norm='layer'`、`act='gelu'`、`pos='learned'`、`bias=True`）传给 `d2l.GPT`，就会实例化出完全一致的 **GPT-2 Small** 架构：
 ```{.python #gpt-exercises-3}
 gpt2 = GPT(vocab_size=50257, num_hiddens=768,
            num_heads=12, num_blks=12, max_len=1024,
@@ -1072,10 +1072,10 @@ gpt2 = GPT(vocab_size=50257, num_hiddens=768,
 :::
 :::
 
-::: {.slide title="Pitfall: Transposing Conv1D Weights in PyTorch" only="pytorch"}
-[Weight Layout Pitfall]{.kicker}
+::: {.slide title="陷阱：在 PyTorch 中转置 Conv1D 权重" only="pytorch"}
+[权重布局陷阱]{.kicker}
 
-OpenAI's original TensorFlow GPT-2 code used `Conv1D` layers that store weight matrices as `(in_features, out_features)`, whereas PyTorch's `nn.Linear` stores `(out_features, in_features)`:
+OpenAI 最初的 TensorFlow 版 GPT-2 代码使用 `Conv1D` 层，权重矩阵按 `(in_features, out_features)` 存储，而 PyTorch 的 `nn.Linear` 按 `(out_features, in_features)` 存储：
 
 ```{.python #gpt-exercises-4}
 for i, blk in enumerate(gpt2.blks):
@@ -1090,14 +1090,14 @@ for i, blk in enumerate(gpt2.blks):
 ```
 
 ::: {.d2l-note .warn}
-**Silent bug hazard:** Because `c_proj` has square shape `(768, 768)`, forgetting `.T` passes every shape assertion without error—only a perplexity check on real text catches the transposed matrix.
+**静默错误隐患：**因为 `c_proj` 的形状是正方形 `(768, 768)`，忘掉 `.T` 也会通过每一项形状断言而不报错——只有在真实文本上做困惑度检查，才能抓住这个被转置的矩阵。
 :::
 :::
 
-::: {.slide title="Matching Conv1D and nnx.Linear Layouts in JAX" only="jax"}
-[Weight Layout Pitfall]{.kicker}
+::: {.slide title="在 JAX 中匹配 Conv1D 与 nnx.Linear 的布局" only="jax"}
+[权重布局陷阱]{.kicker}
 
-OpenAI's original TensorFlow GPT-2 code used `Conv1D` layers that store weight matrices as `(in_features, out_features)`—the exact kernel layout of Flax's `nnx.Linear`:
+OpenAI 最初的 TensorFlow 版 GPT-2 代码使用 `Conv1D` 层，权重矩阵按 `(in_features, out_features)` 存储——这正是 Flax 中 `nnx.Linear` 的核布局：
 
 ```{.python #gpt-exercises-5}
 for i, blk in enumerate(gpt2.blks):
@@ -1110,35 +1110,35 @@ for i, blk in enumerate(gpt2.blks):
 ```
 
 ::: {.d2l-note .warn}
-**Silent bug hazard:** Forgetting whether a framework stores linear weights as `(in, out)` or `(out, in)` silently scrambles square projections like `c_proj` `(768, 768)` without raising a shape error—always verify loaded checkpoints via held-out perplexity.
+**静默错误隐患：**如果忘了某个框架把线性层权重存成 `(in, out)` 还是 `(out, in)`，就会静默打乱 `c_proj` `(768, 768)` 这样的正方形投影，而且不抛出形状错误——加载后的检查点一定要用留出文本上的困惑度来核验。
 :::
 :::
 
-::: {.slide title="Validating Loaded GPT-2 Small via Perplexity & Text"}
-[Checkpoint Verification]{.kicker}
+::: {.slide title="用困惑度与文本核验加载的 GPT-2 Small"}
+[检查点核验]{.kicker}
 
-Evaluating the loaded `124.4M`-parameter `gpt2` model on *The Time Machine* yields a per-token cross-entropy of $3.89\text{ nats}$ (perplexity $e^{3.89} \approx 49$, compared to $50{,}257$ for uniform guessing) and coherent greedy/sampled continuations:
+在《时间机器》上评估加载后的、参数量为 `124.4M` 的 `gpt2` 模型，得到的每词元交叉熵为 $3.89\text{ nats}$（困惑度 $e^{3.89} \approx 49$，均匀猜测则对应 $50{,}257$），以及连贯的贪心续写和采样续写：
 
 @gpt-loading-gpt-2-3
 :::
 
-::: {.slide title="Greedy and Sampled Continuations from GPT-2 Small"}
-[Checkpoint Verification]{.kicker}
+::: {.slide title="GPT-2 Small 的贪心续写与采样续写"}
+[检查点核验]{.kicker}
 
 @!gpt-loading-gpt-2-4
 
 @!gpt-loading-gpt-2-5
 :::
 
-::: {.slide title="The Architectural Recipe of Modern Open-Weights LLMs"}
-[Frontier Comparison]{.kicker}
+::: {.slide title="现代开放权重大语言模型的架构配方"}
+[前沿比较]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Every major open-weights decoder-only family (2023–2025) shares our default `GPT` backbone (`RMSNorm`, `RoPE`, `SwiGLU`).
-- **Two frontier axes of differentiation:**
-  1. **KV-cache compression (§{sec_kv-cache}):** GQA ($32{:}8$ or $64{:}8$), $5{:}1$ local/global windows (Gemma 3), or low-rank MLA (DeepSeek-V3).
-  2. **FFN sparsity (§{sec_moe}):** Dense `SwiGLU` vs. fine-grained MoE ($128$–$256$ experts).
+- 2023–2025 年间每一个主要的开放权重、仅解码器家族，都共享我们默认的 `GPT` 主干（`RMSNorm`、`RoPE`、`SwiGLU`）。
+- **前沿上的两条分化轴：**
+  1. **键值缓存压缩（§{sec_kv-cache}）：**分组查询注意力（$32{:}8$ 或 $64{:}8$）、$5{:}1$ 的局部/全局窗口（Gemma 3），或低秩 MLA（DeepSeek-V3）。
+  2. **前馈网络稀疏性（sparse）（§{sec_moe}）：**稠密的 `SwiGLU` 对比细粒度混合专家（$128$–$256$ 个专家）。
 :::
 
 ::: {.col .fig .big}
@@ -1147,32 +1147,32 @@ Evaluating the loaded `124.4M`-parameter `gpt2` model on *The Time Machine* yiel
 :::
 :::
 
-::: {.slide title="Concept Check: Parameters, Perplexity, and Symmetry"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：参数、困惑度与对称性"}
+[检验你的理解]{.kicker}
 
-Test your understanding with three concrete calculations:
+用三道具体计算来检验你的理解：
 
-1. **Sizing GPT-2 Medium:** GPT-2 Medium has $L = 24$ blocks, width $d = 1024$, vocabulary $V = 50{,}257$, $T_{\max} = 1024$ learned positions, and a weight-tied head. Estimate its total parameter count.
-2. **Perplexity as effective branching factor:** Our byte-level GPT reaches $1.35\text{ nats/byte}$, while GPT-2 Small scores $3.89\text{ nats/token}$ on *The Time Machine*. How many equally likely choices does each loss correspond to?
-3. **Zero-layer weight-tying pitfall:** If `num_blks=0` and all rows of $\mathbf{E}$ have unit norm, which next token $x_{t+1}$ always receives the highest logit in $\mathbf{z}_t = \mathbf{e}_{x_t}\mathbf{E}^\top$?
+1. **估算 GPT-2 Medium 的规模：**GPT-2 Medium 有 $L = 24$ 个块，宽度 $d = 1024$，词表 $V = 50{,}257$，可学习位置 $T_{\max} = 1024$，以及一个权重绑定的头。请估算它的总参数量。
+2. **困惑度作为有效分支因子（branching factor）：**我们的字节级 GPT 达到 $1.35\text{ nats/byte}$，而 GPT-2 Small 在《时间机器》上的得分是 $3.89\text{ nats/token}$。每一种损失各对应于多少个等可能的选择？
+3. **零层权重绑定的陷阱：**若 `num_blks=0`，且 $\mathbf{E}$ 的每一行都是单位范数，那么哪一个下一词元 $x_{t+1}$ 在 $\mathbf{z}_t = \mathbf{e}_{x_t}\mathbf{E}^\top$ 中总是得到最高的 logit？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. **$\approx 355\text{M}$ parameters:** $24 \times 12(1024)^2 \approx 302.0\text{M}$ in the blocks $+ 50{,}257 \times 1024 \approx 51.5\text{M}$ in `token_emb` $+ 1.0\text{M}$ in `pos_emb`.
-2. **$e^{1.35} \approx 3.9$ bytes** out of $256$ for our byte model; **$e^{3.89} \approx 49$ subword tokens** out of $50{,}257$ for GPT-2.
-3. **$x_{t+1} = x_t$ (repeating the current token):** the symmetric Gram matrix $\mathbf{E}\mathbf{E}^\top$ maximizes $\mathbf{e}_i^\top \mathbf{e}_j$ on the diagonal $j = i$. Attention and FFNs break this symmetry.
+1. **$\approx 355\text{M}$ 个参数：**块中 $24 \times 12(1024)^2 \approx 302.0\text{M}$，`token_emb` 中 $+ 50{,}257 \times 1024 \approx 51.5\text{M}$，`pos_emb` 中 $+ 1.0\text{M}$。
+2. 字节模型对应 **$e^{1.35} \approx 3.9$ 个字节**（出自 $256$ 个）；GPT-2 对应 **$e^{3.89} \approx 49$ 个子词词元**（出自 $50{,}257$ 个）。
+3. **$x_{t+1} = x_t$（重复当前词元）：**对称的格拉姆矩阵（Gram matrix）$\mathbf{E}\mathbf{E}^\top$ 使 $\mathbf{e}_i^\top \mathbf{e}_j$ 在对角线 $j = i$ 上达到最大。注意力与前馈网络打破这一对称。
 :::
 :::
 
-::: {.slide title="Summary: Building and Training a Decoder-Only GPT"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：构建并训练仅解码器 GPT"}
+[要点]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Causal Stack & Tied Head:** Fused $\mathbf{W}_{qkv}$, RoPE, lower-triangular mask, and shared $\mathbf{E} \in \mathbb{R}^{V \times d}$ train all $T$ prefix predictions in one pass.
-- **`1/√(2L)` Init & `LMOptimizer`:** AdamW with 2D-only weight decay and warmup + cosine decay reaches $1.34\text{ nats/byte}$ in $1{,}000$ steps.
-- **Controlled Baselines & GPT-2 Loading:** `SwiGLU` beats `GELU` by $0.06\text{ nats}$; loads official `124M` GPT-2 directly.
+- **因果栈与绑定头：**融合的 $\mathbf{W}_{qkv}$、旋转位置编码、下三角掩码，以及共享的 $\mathbf{E} \in \mathbb{R}^{V \times d}$，在一次前向中训练全部 $T$ 个前缀预测。
+- **`1/√(2L)` 初始化与 `LMOptimizer`：**只对二维矩阵做权重衰减的 AdamW，加上预热 + 余弦衰减，达到 $1.34\text{ nats/byte}$，用了 $1{,}000$ 步。
+- **受控基线与 GPT-2 加载：**`SwiGLU` 比 `GELU` 好 $0.06\text{ nats}$；直接加载官方的 `124M` GPT-2。
 :::
 
 ::: {.col .fig .big}

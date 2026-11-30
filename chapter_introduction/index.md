@@ -129,7 +129,11 @@
 
 * **机器翻译（machine translation）与语言任务。** 在语言之间翻译，会非单调地重排从句。例如，德语有一个出名的习惯，就是把动词放在从句的末尾：
 
-⟦CODEBLOCK:index.md:0⟧
+```text
+German:           Haben Sie sich schon dieses grossartige Lehrwerk angeschaut?
+English:          Have you already looked at this excellent textbook?
+Word-for-word:    Have you yourself already this excellent textbook looked at?
+```
 
 而在十年前，语音转写、翻译、摘要和对话各自需要一条专门打造的流水线；现代的序列架构（:numref:`chap_rnn` 至 :numref:`chap_modern_rnn`）则允许单独一个预训练（pretraining）模型处理所有这些任务。
 
@@ -241,3 +245,4 @@
     1. 提出一个在部署的这一年里进行的在线实验，用来发现并度量这一反馈回路。
 
 [讨论](https://d2l.discourse.group/t/22)
+

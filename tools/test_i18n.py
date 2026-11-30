@@ -134,13 +134,15 @@ class PseudoLocale(unittest.TestCase):
     def test_zh_font_and_toc_gloss(self):
         with Env():
             head = i18n._head_extras()
-            self.assertNotIn('Noto Sans SC', head)
+            self.assertNotIn('Noto Serif SC', head)
             self.assertNotIn('menu-text', head)
         with Env(D2L_LANG='zh'):
             head = i18n._head_extras()
-            self.assertIn("font-family: 'Noto Sans SC'", head)
-            self.assertLess(head.index('Noto Sans SC'), head.index('Source Sans 3'))
-            self.assertIn('Noto+Sans+SC:wght@400;500;600;700', head)
+            self.assertIn("font-family: 'Noto Serif SC'", head)
+            self.assertLess(head.index('Noto Serif SC'), head.index('Songti SC'))
+            self.assertIn('SimSun', head)
+            self.assertNotIn('Noto Sans SC', head)
+            self.assertIn('Noto+Serif+SC:wght@400;500;600;700', head)
             self.assertIn('#quarto-sidebar .menu-text', head)
             self.assertIn('#TOC a', head)
             self.assertEqual(head.count('<style>'), 1)

@@ -7,11 +7,11 @@ dir: ltr
 forum.mode: english
 forum.category: 5
 forum.url: https://d2l.discourse.group
-# 思源黑体（Noto Sans SC）作主字体：拉丁字母和汉字同一套字面。
-# 载入失败时用苹方、微软雅黑、思源黑体的本机安装。
-fonts.html.sans: "'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Source Han Sans SC', 'Noto Sans CJK SC', 'WenQuanYi Micro Hei', 'Source Sans 3', sans-serif"
-fonts.html.mono: "'JetBrains Mono', 'Noto Sans SC', 'Sarasa Mono SC', 'WenQuanYi Micro Hei Mono', ui-monospace, monospace"
-fonts.html.google: ["Noto Sans SC:wght@400;500;600;700"]
+# 思源宋体（Noto Serif SC）作主字体，屏幕上的宋体。
+# 载入失败时用本机宋体：macOS 的 Songti SC、Windows 的 SimSun。
+fonts.html.sans: "'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', 'SimSun', 'NSimSun', serif"
+fonts.html.mono: "'JetBrains Mono', 'Sarasa Mono SC', 'Noto Sans Mono CJK SC', 'WenQuanYi Micro Hei Mono', ui-monospace, monospace"
+fonts.html.google: ["Noto Serif SC:wght@400;500;600;700"]
 toc.drop_gloss: true
 # 正文里的中文由 static/d2l-preamble.tex 的 Noto Sans SC 子集承接，
 # 不再另载 xeCJK（与该前言冲突）。

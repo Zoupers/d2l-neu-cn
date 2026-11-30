@@ -52,8 +52,8 @@
 | induction head | 归纳头（induction head） |
 | QK circuit / OV circuit | QK 回路（QK circuit）/ OV 回路（OV circuit） |
 | in-context learning | 上下文学习（in-context learning） |
-| attention sink | 注意力下沉（attention sink） |
-| sink logit | 下沉 logit（sink logit） |
+| attention sink | 注意力汇聚（attention sink） |
+| sink logit | 汇聚 logit（sink logit） |
 | receptive field | 感受野（receptive field） |
 
 ## Transformer（第 11 章）

@@ -23,7 +23,7 @@
 由于解码（decode）受显存带宽限制（:numref:`subsec_kv-cache-prefill-decode`），减少键值缓存的访存量（memory traffic）是高效服务的核心：
 
 - **分组查询注意力（grouped-query attention, GQA）与多头潜变量注意力（multi-head latent attention, MLA）。**多查询注意力（multi-query attention, MQA） :cite:`Shazeer.2019` 与分组查询注意力 :cite:`Ainslie.Lee-Thorp.Jong.ea.2023` 让一组查询头共享键头与值（value）头（:numref:`sec_kv-cache-reduction`）。**多头潜变量注意力**由 DeepSeek-V2 :cite:`DeepSeek-AI.2024` 引入，并保留在 DeepSeek-V3 :cite:`Liu.Feng.Xue.ea.2024` 之中。它推广了低秩键值压缩（:numref:`subsec_kv-cache-low-rank`）：把键与值联合投影到单个缓存在显存中的低维潜向量 $c_t^{\textrm{KV}} \in \mathbb{R}^{d_c}$（$d_c \ll H d_h$），并配上一个解耦的低维旋转位置编码（rotary position embedding, RoPE）键向量，使旋转位置编码在解码期间仍与权重吸收兼容。
-- **滑动窗口、注意力下沉（attention sink）与混合栈。**在最近词元的滚动窗口之外还保留最初的提示词元（**StreamingLLM** :cite:`Xiao.Tian.Chen.ea.2024`，:numref:`subsec_kv-cache-sinks`），可以在流式推理（inference）中保持生成质量，因为 softmax 的分母会把多余的概率质量吸收到最初的下沉词元上。若干近期架构把局部滑动窗口注意力（sliding-window attention）层与完整的全局因果注意力层交错排列（Gemma 3 中每五个局部层配一个全局层，gpt-oss 中则逐层交替），或者把注意力层与线性时间的状态空间层或循环（recurrent）层交错排列（:numref:`chap_modern_rnn`）。
+- **滑动窗口、注意力汇聚（attention sink）与混合栈。**在最近词元的滚动窗口之外还保留最初的提示词元（**StreamingLLM** :cite:`Xiao.Tian.Chen.ea.2024`，:numref:`subsec_kv-cache-sinks`），可以在流式推理（inference）中保持生成质量，因为 softmax 的分母会把多余的概率质量吸收到最初的汇聚词元上。若干近期架构把局部滑动窗口注意力（sliding-window attention）层与完整的全局因果注意力层交错排列（Gemma 3 中每五个局部层配一个全局层，gpt-oss 中则逐层交替），或者把注意力层与线性时间的状态空间层或循环（recurrent）层交错排列（:numref:`chap_modern_rnn`）。
 - **推测解码（speculative decoding）。**由于并行验证 $m$ 个候选词元的显存带宽成本与解码单个词元几乎相同（:numref:`subsec_kv-cache-prefill-decode`），**推测解码** :cite:`Leviathan.Kalman.Matias.2023,Chen.Borgeaud.Irving.ea.2023` 用一个快速的草稿模型（或接在目标模型上的额外多词元预测头）提出 $m$ 个词元，并在目标模型的一次前向传播中，用一条保持精确目标分布的拒绝采样规则验证它们。
 
 ## 编码器、交叉注意力（cross-attention）与视觉骨干（Encoders, Cross-Attention, and Vision Backbones）

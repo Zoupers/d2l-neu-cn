@@ -5,7 +5,7 @@
 
 数据库把记录原样存下来，从而避免过早压缩，直到查询（query）到来才决定检索什么。然而，精确的数据库查找是不连续的：给定键值对（key–value pair）$\mathcal{D}=\{(2,10),(5,20)\}$，精确查询 $q=5$ 返回 $20$，而 $q=4$ 匹配不到任何键（key）。为了能用梯度下降（gradient descent）来训练，我们用*软*查找取代硬查找：对每个键打分，例如用负平方距离 $a(q,k)=-(q-k)^2$，再经由 softmax 把得分（score）变成凸的权重（weight）。当 $q=4$ 时，键 $2$ 与 $5$ 的得分是 $-4$ 与 $-1$，权重为 $e^{-4}/(e^{-4}+e^{-1}) \approx 0.05$ 和 $0.95$，加权后的值（value）为 $0.05 \cdot 10 + 0.95 \cdot 20 \approx 19.5$。输出随查询光滑变化，可以扩展到任意数量的已存储记录，并且在查询之前不需要固定大小的瓶颈。
 
-这种可微的键值查找就是注意力机制（attention mechanism） :cite:`Bahdanau.Cho.Bengio.2014`。我们先针对向量形式的查询、键和值表述注意力汇聚（attention pooling），再考察它的经典非参数前身 Nadaraya–Watson 核回归（Nadaraya–Watson kernel regression），其中单个带宽（bandwidth）参数（parameter）控制查找的尖锐程度。
+这种可微的键值查找就是注意力机制（attention mechanism） :cite:`Bahdanau.Cho.Bengio.2014`。我们先针对向量形式的查询、键和值表述注意力池化（attention pooling），再考察它的经典非参数前身 Nadaraya–Watson 核回归（Nadaraya–Watson kernel regression），其中单个带宽（bandwidth）参数（parameter）控制查找的尖锐程度。
 
 ```{.python .input #queries-keys-values-queries-keys-and-values}
 %%tab pytorch
@@ -30,12 +30,12 @@ from d2l import jax as d2l
 
 ## 注意力作为可微查找（Attention as Differentiable Lookup）
 
-设 $\mathcal{D} \stackrel{\textrm{def}}{=} \{(\mathbf{k}_1, \mathbf{v}_1), \ldots, (\mathbf{k}_m, \mathbf{v}_m)\}$ 是由 $m$ 个键值对组成的数据库，键 $\mathbf{k}_i \in \mathbb{R}^{d}$，值 $\mathbf{v}_i \in \mathbb{R}^{d_v}$。给定查询 $\mathbf{q} \in \mathbb{R}^{d}$，*注意力汇聚*返回各值的加权和：
+设 $\mathcal{D} \stackrel{\textrm{def}}{=} \{(\mathbf{k}_1, \mathbf{v}_1), \ldots, (\mathbf{k}_m, \mathbf{v}_m)\}$ 是由 $m$ 个键值对组成的数据库，键 $\mathbf{k}_i \in \mathbb{R}^{d}$，值 $\mathbf{v}_i \in \mathbb{R}^{d_v}$。给定查询 $\mathbf{q} \in \mathbb{R}^{d}$，*注意力池化*返回各值的加权和：
 
 $$\textrm{Attention}(\mathbf{q}, \mathcal{D}) \stackrel{\textrm{def}}{=} \sum_{i=1}^m \alpha(\mathbf{q}, \mathbf{k}_i) \mathbf{v}_i,$$
 :eqlabel:`eq_attention_pooling`
 
-其中 $\alpha(\mathbf{q},\mathbf{k}_i) \ge 0$，且 $\sum_{i=1}^m \alpha(\mathbf{q},\mathbf{k}_i) = 1$。因此输出是各值的凸组合（convex combination），在精确查找（独热权重向量）与平均汇聚（均匀权重 $1/m$）之间插值。
+其中 $\alpha(\mathbf{q},\mathbf{k}_i) \ge 0$，且 $\sum_{i=1}^m \alpha(\mathbf{q},\mathbf{k}_i) = 1$。因此输出是各值的凸组合（convex combination），在精确查找（独热权重向量）与平均池化（均匀权重 $1/m$）之间插值。
 
 要把任意实值的相容性得分 $a(\mathbf{q}, \mathbf{k}_i)$ 映射成凸权重，我们使用 softmax 函数（:numref:`sec_softmax`）：
 
@@ -55,7 +55,7 @@ $$\mathbf{o} = 0.67\,(1, 3) + 0.24\,(0, 0) + 0.09\,(4, 1) \approx (1.0, 2.1).$$
 
 注意力规则 :eqref:`eq_attention_pooling` 对任意数量的记录 $m$ 都同样适用，因此单个层（layer）可以处理任意长度的序列（sequence），而无须把它们压缩进固定大小的状态。代价转移到了内存上：宽度为 768 的循环层只保留 768 个数，而 GPT-2 small 的一个有 12 个注意力头（attention head）的注意力层（每个头 $d = 64$）在 1,024 个词元上，为每个头存储 $2 \times 1{,}024 \times 64 = 131{,}072$ 条键和值，12 个头合计大约 $1.6 \times 10^6$ 个数。
 
-## 使用固定核的注意力汇聚（Attention Pooling with Fixed Kernels）
+## 使用固定核的注意力池化（Attention Pooling with Fixed Kernels）
 :label:`sec_attention-pooling`
 
 早在深度学习之前，*Nadaraya–Watson 核回归* :cite:`Nadaraya.1964,Watson.1964` 就把 :eqref:`eq_attention_pooling` 用于非参数回归，把训练（training）输入当作键，把训练标签（label）当作值，把固定的相似核（kernel）当作打分规则。
@@ -148,7 +148,7 @@ d2l.show_heatmaps(d2l.stack([w_narrow, w_wide])[None],
 
 ## 小结
 
-注意力汇聚计算值向量的凸组合 $\sum_i \alpha(\mathbf{q}, \mathbf{k}_i)\mathbf{v}_i$，其 softmax 权重 $\alpha(\mathbf{q}, \mathbf{k}_i)$ 在精确的字典查找与均匀平均汇聚之间光滑插值。与固定大小的循环状态不同，注意力用一条与配对数量 $m$ 无关的规则直接访问所有已存储的键值对，同时工作内存随 $m$ 线性增长。Nadaraya–Watson 核回归对应于使用固定欧氏相似核的注意力汇聚，其带宽 $\sigma$ 充当 softmax 的温度，支配偏差–方差权衡。尽管注意力热图可以显示查询与键的对齐，要超出固定的输入空间距离，就需要可训练的投影以及学习得到的打分函数。
+注意力池化计算值向量的凸组合 $\sum_i \alpha(\mathbf{q}, \mathbf{k}_i)\mathbf{v}_i$，其 softmax 权重 $\alpha(\mathbf{q}, \mathbf{k}_i)$ 在精确的字典查找与均匀平均池化之间光滑插值。与固定大小的循环状态不同，注意力用一条与配对数量 $m$ 无关的规则直接访问所有已存储的键值对，同时工作内存随 $m$ 线性增长。Nadaraya–Watson 核回归对应于使用固定欧氏相似核的注意力池化，其带宽 $\sigma$ 充当 softmax 的温度，支配偏差–方差权衡。尽管注意力热图可以显示查询与键的对齐，要超出固定的输入空间距离，就需要可训练的投影以及学习得到的打分函数。
 
 ## 练习
 
@@ -248,15 +248,15 @@ d2l.show_heatmaps(d2l.stack([w_narrow, w_wide])[None],
 :::
 :::
 
-::: {.slide title="在向量记录上形式化注意力汇聚"}
+::: {.slide title="在向量记录上形式化注意力池化"}
 [数学表述]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **注意力汇聚：**在 $m$ 条记录 $\mathcal{D} = \{(\mathbf{k}_i, \mathbf{v}_i)\}_{i=1}^m$ 上，$\mathbf{q}, \mathbf{k}_i \in \mathbb{R}^d$，且 $\mathbf{v}_i \in \mathbb{R}^{d_v}$：
+- **注意力池化：**在 $m$ 条记录 $\mathcal{D} = \{(\mathbf{k}_i, \mathbf{v}_i)\}_{i=1}^m$ 上，$\mathbf{q}, \mathbf{k}_i \in \mathbb{R}^d$，且 $\mathbf{v}_i \in \mathbb{R}^{d_v}$：
   $$\textrm{Attention}(\mathbf{q}, \mathcal{D}) \stackrel{\textrm{def}}{=} \sum_{i=1}^m \alpha(\mathbf{q}, \mathbf{k}_i)\,\mathbf{v}_i \in \mathbb{R}^{d_v}$$
 - **单纯形（simplex）约束：**$\alpha(\mathbf{q}, \mathbf{k}_i) \ge 0$ 且 $\sum_{i=1}^m \alpha(\mathbf{q}, \mathbf{k}_i) = 1$，把输出限制在 $\{\mathbf{v}_i\}$ 的凸包内。
-- **插值的谱：**独热权重 $\mathbf{e}_{i^*}$ 恢复精确查找；均匀权重 $1/m$ 恢复平均汇聚。
+- **插值的谱：**独热权重 $\mathbf{e}_{i^*}$ 恢复精确查找；均匀权重 $1/m$ 恢复平均池化。
 :::
 
 ::: {.col .fig}
@@ -319,7 +319,7 @@ d2l.show_heatmaps(d2l.stack([w_narrow, w_wide])[None],
 
 ::: {.cols .vc}
 ::: {.col}
-- **与长度无关的规则：**注意力汇聚算子 $\sum_{i=1}^m \alpha(\mathbf{q}, \mathbf{k}_i)\mathbf{v}_i$ 没有绑定到上下文长度 $m$ 上的参数。
+- **与长度无关的规则：**注意力池化算子 $\sum_{i=1}^m \alpha(\mathbf{q}, \mathbf{k}_i)\mathbf{v}_i$ 没有绑定到上下文长度 $m$ 上的参数。
 - **线性的键值内存：**在 GPT-2 small（$d = 768, H = 12, d_h = 64$）中，当 $m = 1{,}024$ 时，一个头存储 $2 \times 1{,}024 \times 64 = 131{,}072$ 个浮点数（$12$ 个头共 $1.57\text{M}$ 个浮点数，而循环神经网络是 $768$ 个）。
 - **直接的一跳访问：**词元 $m$ 经由 $\alpha(\mathbf{q}_m, \mathbf{k}_1)$ 直接对词元 $1$ 打分，而无须循环压缩。
 :::
@@ -333,7 +333,7 @@ d2l.show_heatmaps(d2l.stack([w_narrow, w_wide])[None],
 ::: {.slide title="经典前身：Nadaraya–Watson 回归"}
 [非参数统计（1964）]{.kicker}
 
-早在深度学习之前，Nadaraya（1964）与 Watson（1964）就把非参数回归表述为训练数据集 $\{(x_i, y_i)\}_{i=1}^n$ 上的注意力汇聚：
+早在深度学习之前，Nadaraya（1964）与 Watson（1964）就把非参数回归表述为训练数据集 $\{(x_i, y_i)\}_{i=1}^n$ 上的注意力池化：
 
 $$f(q) = \sum_{i=1}^n y_i \, \frac{K(q, x_i)}{\sum_{j=1}^n K(q, x_j)}, \qquad K(q, k) = \exp\!\left(-\frac{\|q - k\|^2}{2\sigma^2}\right)$$
 
@@ -439,7 +439,7 @@ $$\textrm{Var}\!\left(\sum_{i=1}^n \alpha_i(q)\, y_i \,\middle|\, \mathbf{x}\rig
 ::: {.slide title="陷阱 2：为什么固定核与热图会误导"}
 [可解释性与建模限度]{.kicker}
 
-在构建深层注意力层之前，请记住固定核汇聚的两个根本局限：
+在构建深层注意力层之前，请记住固定核池化的两个根本局限：
 
 - **1. 注意力权重显示的是层*看向何处*，而不是它*传递什么*：**在我们的二维向量例子中，键 $\mathbf{k}_2 = (2, 1)$ 获得了 $24\%$ 的注意力权重，尽管它的值 $\mathbf{v}_2 = (0, 0)$ 什么也没有传递。在深度网络中，一个被高度关注的词元，若其值落在下游投影的零空间里，因果效应就是零。
 - **2. 固定的输入空间度量无法捕捉句法相关性或任务相关性：**Nadaraya–Watson 用单一的各向同性带宽 $\sigma$，在原始输入坐标中度量欧氏距离 $\|q - k\|^2$。
@@ -469,7 +469,7 @@ $$\textrm{Var}\!\left(\sum_{i=1}^n \alpha_i(q)\, y_i \,\middle|\, \mathbf{x}\rig
 
 ::: {.cols .vc}
 ::: {.col}
-- **软凸汇聚：**$\textrm{Attention}(\mathbf{q}, \mathcal{D}) = \sum_{i=1}^m \alpha(\mathbf{q}, \mathbf{k}_i)\,\mathbf{v}_i$，其中 $\boldsymbol{\alpha} \in \Delta^{m-1}$。
+- **软凸池化：**$\textrm{Attention}(\mathbf{q}, \mathcal{D}) = \sum_{i=1}^m \alpha(\mathbf{q}, \mathbf{k}_i)\,\mathbf{v}_i$，其中 $\boldsymbol{\alpha} \in \Delta^{m-1}$。
 - **温度与有效键：**带宽 $\sigma$ 从最近邻（$\sigma \to 0, n_{\textrm{eff}} \to 1$）插值到均匀均值（$\sigma \to \infty, n_{\textrm{eff}} \to m$）。
 - **减去最大值以保持稳定：**减去 $m(\mathbf{q}) = \max_j a(\mathbf{q}, \mathbf{k}_j)$，可以防止 `0/0 = NaN` 的下溢。
 :::

@@ -92,7 +92,7 @@ further-reading
 
 ::: {.cols .vc}
 ::: {.col}
-- **第 1 部分：构建这一层（§§{sec_queries-keys-values}–§{num:sec_multihead-attention}）：**软键值查找、Nadaraya–Watson 核（kernel）汇聚、$1/\sqrt{d}$ 的缩放点积得分、布尔掩码代数，以及多头注意力与分组查询注意力。
+- **第 1 部分：构建这一层（§§{sec_queries-keys-values}–§{num:sec_multihead-attention}）：**软键值查找、Nadaraya–Watson 核（kernel）池化、$1/\sqrt{d}$ 的缩放点积得分、布尔掩码代数，以及多头注意力与分组查询注意力。
 - **第 2 部分：序列顺序（§{sec_positional-information}）：**置换等变性（permutation equivariance）、正弦位置编码（sinusoidal encoding）的旋转、**RoPE**、**ALiBi**，以及零样本上下文扩展。
 - **第 3 与第 4 部分：规模与回路（§§{sec_attention-at-scale}–§{num:sec_what-attention-computes}）：**分块在线 softmax（**FlashAttention**）、滑动窗口、线性注意力递推，以及两层**归纳头**。
 :::

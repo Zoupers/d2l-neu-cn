@@ -772,7 +772,7 @@ def forward(self, X, mask=None):          # X: (batch, n) token ids
 ```
 
 ::: {.d2l-note}
-每个输出向量 $\mathbf{h}_i^{(L)} \in \mathbb{R}^d$ 都从位置 $i$ 的视角概括整个序列；跨位置汇聚（pooling）（均值汇聚，或读取下标 0）为每篇文档产生一个固定宽度的嵌入。
+每个输出向量 $\mathbf{h}_i^{(L)} \in \mathbb{R}^d$ 都从位置 $i$ 的视角概括整个序列；跨位置池化（pooling）（均值池化，或读取下标 0）为每篇文档产生一个固定宽度的嵌入。
 :::
 :::
 
@@ -790,7 +790,7 @@ def __call__(self, X, mask=None):         # X: (batch, n) token ids
 ```
 
 ::: {.d2l-note}
-每个输出向量 $\mathbf{h}_i^{(L)} \in \mathbb{R}^d$ 都从位置 $i$ 的视角概括整个序列；跨位置汇聚（均值汇聚，或读取下标 0）为每篇文档产生一个固定宽度的嵌入。
+每个输出向量 $\mathbf{h}_i^{(L)} \in \mathbb{R}^d$ 都从位置 $i$ 的视角概括整个序列；跨位置池化（均值池化，或读取下标 0）为每篇文档产生一个固定宽度的嵌入。
 :::
 :::
 

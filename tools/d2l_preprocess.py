@@ -445,6 +445,27 @@ BARE_LABEL_MAP = {
 }
 
 
+def crossref_at(ident, source, start, end):
+    """Return an ``@ident`` citation that stays a citation next to Chinese.
+
+    Pandoc's citation key keeps consuming Unicode letters and digits, and a
+    citation will not start immediately after one. Chinese prose writes the
+    reference against the surrounding words (``在:numref:`sec_x`的``). Without
+    a break, the ``@`` is literal text; with a break only in front, the
+    following word is swallowed and Quarto warns that the cross-reference
+    does not resolve. A zero-width space ends the preceding word, and an
+    empty suffix ends the key. Neither is visible. ASCII around a reference
+    is left alone: the English book already has a space or punctuation there.
+    A bare ``.`` is the one ASCII character pandoc parses as part of that
+    word, so it gets the same break.
+    """
+    prev = source[start - 1:start] if start else ''
+    nxt = source[end:end + 1]
+    prefix = '\u200b' if prev and (prev.isalnum() or prev == '.') else ''
+    suffix = '{}' if nxt and (nxt.isalnum() or nxt == '_') else ''
+    return f'{prefix}@{ident}{suffix}'
+
+
 def translate_directives(text):
     """Translate all d2l directives in markdown text to Quarto equivalents."""
 
@@ -535,13 +556,15 @@ def translate_directives(text):
     # eqref always produces eq- prefix
     text = re.sub(
         r':eqref:`([^`\s]+)`',
-        lambda m: f'@{eqlabel_to_eq(m.group(1))}',
+        lambda m, source=text: crossref_at(
+            eqlabel_to_eq(m.group(1)), source, m.start(), m.end()),
         text)
 
     # ── Numbered cross-references (single or double backticks) ──
     text = re.sub(
         r':numref:`{1,2}([^`\s]+)`{1,2}',
-        lambda m: f'@{convert_label_id(m.group(1))}',
+        lambda m, source=text: crossref_at(
+            convert_label_id(m.group(1)), source, m.start(), m.end()),
         text)
 
     # ── Section range references ──
@@ -557,7 +580,8 @@ def translate_directives(text):
     # ── Named cross-references ──
     text = re.sub(
         r':ref:`([^`\s]+)`',
-        lambda m: f'@{convert_label_id(m.group(1))}',
+        lambda m, source=text: crossref_at(
+            convert_label_id(m.group(1)), source, m.start(), m.end()),
         text)
 
     # ── Citations (parenthetical) ──
@@ -579,10 +603,17 @@ def translate_directives(text):
 
     # ── Citations (textual) ──
     # :citet:`Key.2023` → @Key.2023
-    # Ensure trailing sentence punctuation doesn't attach to the citation key
-    def replace_citet(m):
+    # Chinese on either side is the same problem as a cross-reference.
+    def replace_citet(m, source=text):
         keys = [k.strip() for k in m.group(1).split(',')]
-        return '; '.join(cite_key(k) for k in keys)
+        rendered = [cite_key(k) for k in keys]
+        prev = source[m.start() - 1:m.start()] if m.start() else ''
+        nxt = source[m.end():m.end() + 1]
+        prefix = '\u200b' if prev and (prev.isalnum() or prev == '.') else ''
+        if (rendered and nxt and (nxt.isalnum() or nxt == '_')
+                and not rendered[-1].startswith('@{')):
+            rendered[-1] += '{}'
+        return prefix + '; '.join(rendered)
 
     text = re.sub(r':citet:`([^`]+)`', replace_citet, text)
 

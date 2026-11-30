@@ -216,6 +216,7 @@ Details: [`build-system.md` §6.4.2](build-system.md#642-execution-venvs-one-per
 | `locks`, `rerun-locked FILES=...` | List locked notebooks; execute named ones | `rerun-locked` only | its hardware |
 | `figures` | Re-run changed figure generators | no | `.venv-pytorch` |
 | `deploy` | `all-quick`, then `publish-colab` and `upload-r2-delete` | no | credentials |
+| `html-gh-pages` | HTML book with the `gh-pages` profile, then prefix root-absolute links | no | any host |
 | `test-trap` | CPU regression tests for freshness, library deps, locks and venv routing | no | any host |
 | `test-lm` | CPU unit tests of the Language Models library code (`tools/test_lm_*.py`, `test_build_lib_async.py`) | no | `.venv-lm` |
 | `upload-data FILES=... PREFIX=lm/` | Upload versioned `DATA_HUB` artifacts to the `d2l-data` bucket; prints URL and sha1 | no | `~/.config/d2l/r2-data.env`, `aws` |
@@ -239,7 +240,7 @@ framework.
 | Keep a paid-API or A100 notebook from re-running | [4.8](#48-lock-an-expensive-notebook-paid-api-a100-multi-node) |
 | PDFs and part PDFs | [4.9](#49-build-pdfs-and-part-pdfs) |
 | Inspect the state of a notebook run | [4.10](#410-diagnose-a-notebook-run-you-did-not-start) |
-| Publish (R2, Colab, forum) | [4.11](#411-publish) |
+| Publish (R2, Colab, forum, GitHub Pages) | [4.11](#411-publish) |
 | Publish a data file for a `DATA_HUB` entry | [4.13](#413-publish-a-data-artifact-data_hub) |
 | `make html` says outputs are stale | [4.12](#412-diagnose-a-stale-or-failing-freshness-gate) |
 | Build a translated edition, or build in another checkout | [4.14](#414-build-a-translated-edition-or-in-any-checkout) |
@@ -616,6 +617,28 @@ Rules: the `notebooks` branch is an orphan serving branch; never open a PR
 from it or merge it. Forum topics need the key in
 `~/.config/d2l/discourse.env`; commit the `[Discussions](...)` links the
 script inserts.
+
+**GitHub Pages.** `.github/workflows/pages.yml` publishes the HTML book to
+`https://zoupers.github.io/d2l-neu-cn/` on every push to `main` (and from
+the Actions tab, which also builds `main`). It runs `make html-gh-pages`:
+render with `QUARTO_PROFILE=gh-pages` (`_quarto-gh-pages.yml` sets
+`site-url` / `site-path`, so chapter links and the sitemap use that path)
+and `tools/gh_pages_prefix.py`. A run publishes only when its commit is
+still the tip of `main`, checked again after the render, so an older build
+cannot overwrite a newer one. The `gh-pages` commit message is that commit,
+and `_book/.source-sha` records it
+(`https://zoupers.github.io/d2l-neu-cn/.source-sha`). The same run builds
+the Colab notebooks (`make hosted-notebooks`, with `D2L_HOSTED_REPOSITORY`
+set to this repository) and publishes them to the orphan `notebooks`
+branch. Open-in-Colab buttons use that branch. The workflow does not build
+slides, PDFs or notebook zips; those links point at the same paths on
+`https://d2l.ai` unless the files were staged into `_book/` first. MXNet
+has no hosted notebook. GitHub serves the orphan `gh-pages` branch for
+this project site; that
+branch is build output, same rule as `notebooks` — never open a PR from it.
+The first time, turn the site on under Settings → Pages → Deploy from a
+branch → `gh-pages`, folder `/ (root)`. A renamed repo means editing
+`site-url` in `_quarto-gh-pages.yml`.
 
 Common failures: a standalone `make html` empties `_book/`, removing the
 PDFs and notebook zips; `upload-r2-delete` would then delete them from the

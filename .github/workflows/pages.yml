@@ -1,0 +1,121 @@
+# Publish the HTML book to GitHub Pages.
+#
+# Project site: https://zoupers.github.io/d2l-neu-cn/
+# (site-url in _quarto-gh-pages.yml). The site is the orphan `gh-pages`
+# branch. Turn it on once: Settings → Pages → Deploy from a branch →
+# `gh-pages`, folder `/ (root)`.
+#
+# Every push to main rebuilds the book from that commit. A run whose commit
+# is no longer the tip of main does not publish, before the render and again
+# just before the push, so a slower older build cannot replace a newer one.
+# The published tree's `.source-sha` is the commit the site was built from.
+#
+# The book is rendered from the committed outputs/ store (no notebook
+# execution). Slide decks and PDFs are not built here. Colab notebooks are:
+# D2L_HOSTED_REPOSITORY points the book's Open-in-Colab buttons at this
+# repository, and the same run publishes the orphan `notebooks` branch those
+# buttons open. Navbar zip links still fall back to https://d2l.ai.
+name: GitHub Pages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      D2L_HOSTED_REPOSITORY: ${{ github.repository }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Keep this run only if it is still main
+        id: freshness
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          tip=$(git rev-parse origin/main)
+          if [ "$tip" = "$GITHUB_SHA" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "This commit is origin/main ($tip)."
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "Skip: this run is $GITHUB_SHA; origin/main is $tip."
+          fi
+
+      # The HTML render outgrew an 8 GiB V8 heap. Hosted runners have 16 GiB
+      # of RAM; a swap file lets the heap sit above what is free without
+      # asking V8 for the 40 GiB floor the GPU box uses for slide fleets.
+      - name: Add swap
+        if: steps.freshness.outputs.publish == 'true'
+        run: |
+          sudo fallocate -l 16G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+
+      - name: Bootstrap the document toolchain
+        if: steps.freshness.outputs.publish == 'true'
+        run: ./bootstrap.sh
+
+      - name: Render the HTML book for GitHub Pages
+        if: steps.freshness.outputs.publish == 'true'
+        env:
+          QUARTO_PROFILE: gh-pages
+          RENDER_V8_HEAP_MIB: "12288"
+        run: make html-gh-pages
+
+      - name: Build Colab notebooks
+        if: steps.freshness.outputs.publish == 'true'
+        run: make hosted-notebooks
+
+      - name: Confirm this commit is still main
+        id: confirm
+        if: steps.freshness.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          tip=$(git rev-parse origin/main)
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "Not publishing: origin/main moved to $tip during the render."
+            exit 0
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+          printf '%s\nref=%s\nrun=%s/%s/actions/runs/%s\n' \
+            "$GITHUB_SHA" "$GITHUB_REF" \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" \
+            > _book/.source-sha
+
+      - name: Publish to gh-pages
+        if: steps.confirm.outputs.publish == 'true'
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./_book
+          force_orphan: true
+          user_name: github-actions[bot]
+          user_email: github-actions[bot]@users.noreply.github.com
+          commit_message: "Publish ${{ github.sha }}"
+
+      - name: Publish Colab notebooks
+        if: steps.confirm.outputs.publish == 'true'
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: github-actions[bot]@users.noreply.github.com
+        run: tools/publish_colab_notebooks.sh --no-build

@@ -369,12 +369,21 @@
   }
 
   function getDepth() {
+    // How many "../" the slides link needs to reach the book root.
+    // d2l.ai serves the book at /, a local preview under /.../_book/, and
+    // GitHub Pages under /<repo>/. A chapter page is always one directory
+    // below the book root, so an extra prefix must not add a "../".
     var segs = window.location.pathname.split('/').filter(Boolean);
     var bookIdx = segs.lastIndexOf('_book');
     if (bookIdx >= 0) {
       return Math.max(0, segs.length - bookIdx - 2);
     }
-    return Math.max(0, segs.length - 1);
+    if (segs.length && /\.html$/.test(segs[segs.length - 1])) segs.pop();
+    if (!segs.length) return 0;
+    if (/^chapter_/.test(segs[segs.length - 1])) return 1;
+    if (segs[segs.length - 1] === 'slides') return 1;
+    if (segs.length === 1 && !/^(slides|pdf|notebooks)$/.test(segs[0])) return 0;
+    return segs.length;
   }
 
   var FALLBACK_ORDER = ['pytorch', 'jax', 'tensorflow', 'mxnet'];

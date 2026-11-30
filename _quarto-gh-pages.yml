@@ -1,0 +1,10 @@
+# Quarto profile for the GitHub Pages project site.
+# Render with QUARTO_PROFILE=gh-pages (see `make html-gh-pages`).
+# The default profile stays a domain-root site (d2l.ai). tools/gh_pages_prefix.py
+# reads site-url from this file; the workflow publishes that same site.
+book:
+  site-url: https://zoupers.github.io/d2l-neu-cn/
+website:
+  site-url: https://zoupers.github.io/d2l-neu-cn/
+  site-path: /d2l-neu-cn/
+  repo-url: https://github.com/Zoupers/d2l-neu-cn

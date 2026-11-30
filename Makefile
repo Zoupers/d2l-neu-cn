@@ -139,6 +139,7 @@ help:
 	@echo "  render-fresh           [GPU*] refresh-stale, then rebuild slides + html + pdfs"
 	@echo "  all                     [GPU] Full pipeline: generate, execute, rebuild with outputs"
 	@echo "  clean / veryclean       [any] Remove build artifacts (veryclean also drops data/)"
+	@echo "  html-gh-pages           [any] HTML book for GitHub Pages (profile gh-pages; does not push)"
 	@echo "  release-check           [any] Check HEAD is releasable (origin/main, clean, fresh, all-quick green)"
 	@echo "  release TAG=en-Y.M.D    [any] release-check, then tag + push (DRY_RUN=1 prints the git commands)"
 	@echo "  i18n                    [any] Render UI-string includes for D2L_LANG / D2L_LOCALE_FILE"

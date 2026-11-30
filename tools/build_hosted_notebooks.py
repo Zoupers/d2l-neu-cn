@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -48,7 +49,21 @@ DEFAULT_INPUT = ROOT / "_notebooks"
 DEFAULT_OUTPUT = ROOT / "_hosted_notebooks"
 DEFAULT_DATA = ROOT / "_d2l-notebooks-data.html"
 DEFAULT_KAGGLE_MAP = ROOT / "hosted_notebooks_kaggle.json"
-REPOSITORY = "smolix/d2l-neu"
+# Upstream stays the default. A fork sets D2L_HOSTED_REPOSITORY=owner/repo so
+# Colab opens that fork's `notebooks` branch and the setup cell downloads
+# d2l from the same repository.
+_REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+
+
+def _repository() -> str:
+    value = os.environ.get("D2L_HOSTED_REPOSITORY", "smolix/d2l-neu").strip()
+    if not _REPO_RE.fullmatch(value):
+        raise SystemExit(
+            f"D2L_HOSTED_REPOSITORY must be owner/repo, got {value!r}")
+    return value
+
+
+REPOSITORY = _repository()
 BRANCH = "notebooks"
 HOSTED_FRAMEWORKS = ("pytorch", "tensorflow", "jax")
 

@@ -31,6 +31,14 @@
     var i = path.lastIndexOf('/_book/');
     path = i >= 0 ? path.slice(i + 7) : path.replace(/^\/+/, '');
     if (path === '' || /\/$/.test(path)) path += 'index.html';
+    // GitHub Pages project sites mount the book at /<repo>/.... Drop that
+    // one leading segment when it is not itself a book path, so a chapter
+    // still matches the other languages' `pages` lists.
+    var segs = path.split('/');
+    var book = /^(index\.html|404\.html|references\.html|search\.json|chapter_[^/]+|slides|pdf|notebooks)$/;
+    if (segs.length > 1 && !book.test(segs[0]) && book.test(segs[1])) {
+      path = segs.slice(1).join('/');
+    }
     return path;
   }
 

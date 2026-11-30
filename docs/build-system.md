@@ -2304,7 +2304,7 @@ consumes.
 | `make/hosted.mk` | hosted/Colab notebook staging + downloadable zips |
 | `make/render.mk` | `html`, `pdf-<fw>`, `pdfs`, `pdf-parts`, `pdf-preflight`, `slides-<fw>`, `slides` |
 | `make/universities.mk` | landing-page adoption grid (independent of the book) |
-| `make/deploy.mk` | `publish-colab`, `upload-r2*`, `upload-data`, `deploy` |
+| `make/deploy.mk` | `publish-colab`, `upload-r2*`, `upload-data`, `deploy`, `html-gh-pages` |
 
 **Extracted recipe scripts.** Two large inline-shell recipe bodies now live in
 `tools/`: `tools/build_one_pdf.sh <fw>` (the PDF pipeline, §6.6) and
@@ -2312,7 +2312,7 @@ consumes.
 quadruple-`$$$$` escaping that `define`/`$(eval)` templates force, and makes both
 independently runnable and lintable.
 
-**Deploy targets (`make/deploy.mk`).** `make deploy` = `all-quick` → then
+**Deploy targets (`make/deploy.mk`).** `make html-gh-pages` renders the HTML book for the GitHub Pages project site (`_quarto-gh-pages.yml`, `.github/workflows/pages.yml`); it does not push. The Pages workflow also runs `make hosted-notebooks` with `D2L_HOSTED_REPOSITORY` set to the repository being built, then publishes the orphan `notebooks` branch those Open-in-Colab buttons open. `make deploy` = `all-quick` → then
 `publish-colab` **and** `upload-r2-delete`, both gated on the build passing but
 independent of each other (a Colab failure does not block the R2 upload).
 `make publish-colab` is the *verified* Colab path (`tools/publish_colab_notebooks.sh`

@@ -59,13 +59,28 @@ jobs:
       # The HTML render outgrew an 8 GiB V8 heap. Hosted runners have 16 GiB
       # of RAM; a swap file lets the heap sit above what is free without
       # asking V8 for the 40 GiB floor the GPU box uses for slide fleets.
+      # ubuntu-latest already swaps on /swapfile, and fallocate there fails
+      # with "Text file busy", so a second file is added only when that
+      # swap is under 16 GiB.
       - name: Add swap
         if: steps.freshness.outputs.publish == 'true'
         run: |
-          sudo fallocate -l 16G /swapfile
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile
-          sudo swapon /swapfile
+          set -euo pipefail
+          have_mib=$(awk '/SwapTotal/ {print int($2/1024)}' /proc/meminfo)
+          echo "SwapTotal: ${have_mib} MiB"
+          swapon --show || true
+          if [ "$have_mib" -ge 16384 ]; then
+            echo "Existing swap is enough."
+            exit 0
+          fi
+          need_mib=$((16384 - have_mib))
+          path="${RUNNER_TEMP}/d2l-swap"
+          echo "Adding ${need_mib} MiB at ${path}"
+          sudo fallocate -l "${need_mib}M" "$path"
+          sudo chmod 600 "$path"
+          sudo mkswap "$path"
+          sudo swapon "$path"
+          swapon --show
 
       - name: Bootstrap the document toolchain
         if: steps.freshness.outputs.publish == 'true'

@@ -11,9 +11,10 @@
 # The published tree's `.source-sha` is the commit the site was built from.
 #
 # The book is rendered from the committed outputs/ store (no notebook
-# execution). Slide decks, PDFs and notebook zips are not built here: the
-# navbar links for those fall back to https://d2l.ai (tools/gh_pages_prefix.py)
-# unless a later step stages them into _book/.
+# execution). Slide decks and PDFs are not built here. Colab notebooks are:
+# D2L_HOSTED_REPOSITORY points the book's Open-in-Colab buttons at this
+# repository, and the same run publishes the orphan `notebooks` branch those
+# buttons open. Navbar zip links still fall back to https://d2l.ai.
 name: GitHub Pages
 
 on:
@@ -33,6 +34,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    env:
+      D2L_HOSTED_REPOSITORY: ${{ github.repository }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -75,6 +78,10 @@ jobs:
           RENDER_V8_HEAP_MIB: "12288"
         run: make html-gh-pages
 
+      - name: Build Colab notebooks
+        if: steps.freshness.outputs.publish == 'true'
+        run: make hosted-notebooks
+
       - name: Confirm this commit is still main
         id: confirm
         if: steps.freshness.outputs.publish == 'true'
@@ -103,3 +110,12 @@ jobs:
           user_name: github-actions[bot]
           user_email: github-actions[bot]@users.noreply.github.com
           commit_message: "Publish ${{ github.sha }}"
+
+      - name: Publish Colab notebooks
+        if: steps.confirm.outputs.publish == 'true'
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: github-actions[bot]@users.noreply.github.com
+        run: tools/publish_colab_notebooks.sh --no-build

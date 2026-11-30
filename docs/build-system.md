@@ -2312,7 +2312,7 @@ consumes.
 quadruple-`$$$$` escaping that `define`/`$(eval)` templates force, and makes both
 independently runnable and lintable.
 
-**Deploy targets (`make/deploy.mk`).** `make html-gh-pages` renders the HTML book for the GitHub Pages project site (`_quarto-gh-pages.yml`, `.github/workflows/pages.yml`); it does not push. `make deploy` = `all-quick` → then
+**Deploy targets (`make/deploy.mk`).** `make html-gh-pages` renders the HTML book for the GitHub Pages project site (`_quarto-gh-pages.yml`, `.github/workflows/pages.yml`); it does not push. The Pages workflow also runs `make hosted-notebooks` with `D2L_HOSTED_REPOSITORY` set to the repository being built, then publishes the orphan `notebooks` branch those Open-in-Colab buttons open. `make deploy` = `all-quick` → then
 `publish-colab` **and** `upload-r2-delete`, both gated on the build passing but
 independent of each other (a Colab failure does not block the R2 upload).
 `make publish-colab` is the *verified* Colab path (`tools/publish_colab_notebooks.sh`

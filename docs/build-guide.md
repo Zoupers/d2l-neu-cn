@@ -627,10 +627,14 @@ and `tools/gh_pages_prefix.py`. A run publishes only when its commit is
 still the tip of `main`, checked again after the render, so an older build
 cannot overwrite a newer one. The `gh-pages` commit message is that commit,
 and `_book/.source-sha` records it
-(`https://zoupers.github.io/d2l-neu-cn/.source-sha`). The workflow does not
-build slides, PDFs or notebook zips; links to those point at the same paths
-on `https://d2l.ai` unless the files were staged into `_book/` first.
-GitHub serves the orphan `gh-pages` branch for this project site; that
+(`https://zoupers.github.io/d2l-neu-cn/.source-sha`). The same run builds
+the Colab notebooks (`make hosted-notebooks`, with `D2L_HOSTED_REPOSITORY`
+set to this repository) and publishes them to the orphan `notebooks`
+branch. Open-in-Colab buttons use that branch. The workflow does not build
+slides, PDFs or notebook zips; those links point at the same paths on
+`https://d2l.ai` unless the files were staged into `_book/` first. MXNet
+has no hosted notebook. GitHub serves the orphan `gh-pages` branch for
+this project site; that
 branch is build output, same rule as `notebooks` — never open a PR from it.
 The first time, turn the site on under Settings → Pages → Deploy from a
 branch → `gh-pages`, folder `/ (root)`. A renamed repo means editing

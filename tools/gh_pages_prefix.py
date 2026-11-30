@@ -19,6 +19,52 @@ from pathlib import Path
 
 CANONICAL = 'https://d2l.ai'
 PROFILE = Path('_quarto-gh-pages.yml')
+UPSTREAM_REPO = 'smolix/d2l-neu'
+# MXNet is not a hosted-notebook target; leave those links on the upstream.
+HOSTED_NOTEBOOK_FRAMEWORKS = ('pytorch', 'tensorflow', 'jax', 'numpy')
+
+
+def project_repo(profile: Path = PROFILE) -> str:
+    """owner/repo from the profile's repo-url, or '' when it is absent."""
+    text = profile.read_text(encoding='utf-8')
+    match = re.search(
+        r'^\s*repo-url:\s*https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/?\s*$',
+        text, re.M)
+    return match.group(1) if match else ''
+
+
+def retarget_hosted_notebooks(text: str, repo: str) -> str:
+    """Point Colab / GitHub notebook links at this fork's notebooks branch.
+
+    Landing-page captions are written against the upstream repository. The
+    HTML manifest is already this repo when D2L_HOSTED_REPOSITORY is set;
+    replacing the upstream URLs is then a no-op.
+    """
+    if not repo or repo == UPSTREAM_REPO:
+        return text
+    encoded_repo = repo.replace('/', '%2F')
+    for framework in HOSTED_NOTEBOOK_FRAMEWORKS:
+        text = text.replace(
+            f'https://colab.research.google.com/github/{UPSTREAM_REPO}/blob/notebooks/{framework}/',
+            f'https://colab.research.google.com/github/{repo}/blob/notebooks/{framework}/',
+        )
+        text = text.replace(
+            f'https://github.com/{UPSTREAM_REPO}/blob/notebooks/{framework}/',
+            f'https://github.com/{repo}/blob/notebooks/{framework}/',
+        )
+        text = text.replace(
+            f'https://raw.githubusercontent.com/{UPSTREAM_REPO}/notebooks/{framework}/',
+            f'https://raw.githubusercontent.com/{repo}/notebooks/{framework}/',
+        )
+        text = text.replace(
+            f'raw.githubusercontent.com%2Fsmolix%2Fd2l-neu%2Fnotebooks%2F{framework}%2F',
+            f'raw.githubusercontent.com%2F{encoded_repo}%2Fnotebooks%2F{framework}%2F',
+        )
+    text = text.replace(
+        f'https://raw.githubusercontent.com/{UPSTREAM_REPO}/notebooks/img/',
+        f'https://raw.githubusercontent.com/{repo}/notebooks/img/',
+    )
+    return text
 
 
 def project_prefix(profile: Path = PROFILE) -> str:
@@ -58,7 +104,7 @@ def _split_asset(original: str):
     return kind, rel
 
 
-def _rewrite(text: str, book: Path, prefix: str) -> str:
+def _rewrite(text: str, book: Path, prefix: str, repo: str = '') -> str:
     def rel_or_root(m: re.Match) -> str:
         original = m.group(1)
         parsed = _split_asset(original)
@@ -80,16 +126,16 @@ def _rewrite(text: str, book: Path, prefix: str) -> str:
     # English home in the language menu, only when it is still domain-root.
     # Quarto usually rewrites this to "./" or "../" under site-path.
     text = re.sub(r'href="/"', f'href="{prefix}"', text)
-    return text
+    return retarget_hosted_notebooks(text, repo)
 
 
-def rewrite_tree(book: Path, prefix: str) -> int:
+def rewrite_tree(book: Path, prefix: str, repo: str = '') -> int:
     n = 0
     for path in book.rglob('*.html'):
         if not path.is_file():
             continue
         old = path.read_text(encoding='utf-8', errors='surrogateescape')
-        new = _rewrite(old, book, prefix)
+        new = _rewrite(old, book, prefix, repo)
         if new != old:
             path.write_text(new, encoding='utf-8', errors='surrogateescape')
             n += 1
@@ -109,11 +155,13 @@ def _self_test() -> None:
         '<a href="../pdf/Dive-into-Deep-Learning-pytorch.pdf">rel</a>'
         '<a href="./notebooks/d2l-pytorch.zip">relzip</a>'
         '<a href="pdf/parts/Dive-into-Deep-Learning-basics-pytorch.pdf">bare</a>'
+        '<a href="https://colab.research.google.com/github/smolix/d2l-neu/blob/notebooks/pytorch/chapter_linear-classification/softmax-regression-scratch.ipynb">colab</a>'
+        '<a href="https://colab.research.google.com/github/smolix/d2l-neu/blob/notebooks/mxnet/chapter_linear-classification/softmax-regression-scratch.ipynb">mxnet</a>'
         '<a href="https://cs231n.github.io/assignments2026/assignment1/">ext</a>'
         '<a href="https://d2l.ai/">canon</a>'
         '<a href="/d2l-neu-cn/">already</a>'
     )
-    out = _rewrite(src, book, prefix)
+    out = _rewrite(src, book, prefix, 'Zoupers/d2l-neu-cn')
     assert 'href="https://d2l.ai/pdf/Dive-into-Deep-Learning-pytorch.pdf"' in out
     assert 'href="https://d2l.ai/notebooks/d2l-pytorch.zip"' in out
     assert 'href="/d2l-neu-cn/static/apple-touch-icon.png"' in out
@@ -122,6 +170,8 @@ def _self_test() -> None:
     assert 'href="https://d2l.ai/notebooks/d2l-pytorch.zip"' in out
     assert 'href="https://d2l.ai/pdf/parts/Dive-into-Deep-Learning-basics-pytorch.pdf"' in out
     assert out.count('href="https://d2l.ai/slides/index.html"') == 2
+    assert 'href="https://colab.research.google.com/github/Zoupers/d2l-neu-cn/blob/notebooks/pytorch/chapter_linear-classification/softmax-regression-scratch.ipynb"' in out
+    assert 'href="https://colab.research.google.com/github/smolix/d2l-neu/blob/notebooks/mxnet/' in out
     assert 'href="https://cs231n.github.io/assignments2026/assignment1/"' in out
     assert 'href="https://d2l.ai/">' in out
     again = _rewrite(out, book, prefix)
@@ -154,7 +204,7 @@ def main(argv: list[str]) -> int:
     if not (args.book / 'index.html').is_file():
         raise SystemExit(f'{args.book}/index.html not found; run make html first')
     prefix = project_prefix(args.profile)
-    n = rewrite_tree(args.book, prefix)
+    n = rewrite_tree(args.book, prefix, project_repo(args.profile))
     print(f'gh-pages: prefixed {n} html files with {prefix}')
     return 0
 

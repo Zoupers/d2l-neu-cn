@@ -131,6 +131,23 @@ class PseudoLocale(unittest.TestCase):
                 self.assertIn('xeCJK', i18n.latex_cjk_preamble())
                 self.assertEqual(i18n.quarto_lang_yaml(), 'lang: "ja"\n')
 
+    def test_zh_font_and_toc_gloss(self):
+        with Env():
+            head = i18n._head_extras()
+            self.assertNotIn('Noto Serif SC', head)
+            self.assertNotIn('menu-text', head)
+        with Env(D2L_LANG='zh'):
+            head = i18n._head_extras()
+            self.assertIn("font-family: 'Noto Serif SC'", head)
+            self.assertLess(head.index('Noto Serif SC'), head.index('Songti SC'))
+            self.assertIn('SimSun', head)
+            self.assertNotIn('Noto Sans SC', head)
+            self.assertIn('Noto+Serif+SC:wght@400;500;600;700', head)
+            self.assertIn('#quarto-sidebar .menu-text', head)
+            self.assertIn('#TOC a', head)
+            self.assertEqual(head.count('<style>'), 1)
+            self.assertIn('line-height: 1.5', head)
+
     def test_emphasis_setting(self):
         with Env():
             self.assertEqual(i18n.emphasis(), 'italic')

@@ -57,7 +57,7 @@ TEMPLATES = ('_d2l-favicon.html', '_d2l-tabs.html', '_d2l-notebooks.html',
 
 # Keys whose values are not strings (settings); every other key is a UI string.
 SETTINGS = ('code', 'lang', 'dir', 'site.', 'forum.', 'fonts.', 'pdf.lang',
-            'quarto.')
+            'toc.', 'quarto.')
 
 _PLACEHOLDER = re.compile(r'\{([a-z_]+)\}')
 _TEMPLATE = re.compile(r'\{\{(t|tjs):([A-Za-z0-9_.\-]+)\}\}')
@@ -341,8 +341,38 @@ RTL_DECK_CSS = ('[dir=rtl] .reveal .progress span { transform-origin: 100% 0; } 
                 '[dir=rtl] .reveal code { direction: ltr; unicode-bidi: isolate; }')
 
 
+# Drop a trailing fullwidth gloss, （English）, from navigation titles. The
+# page heading keeps it. Only a parenthesis with no CJK and at least one
+# Latin letter is a gloss, so （K 折交叉验证） stays.
+_TOC_GLOSS_JS = (
+    '<script>\n'
+    '(function () {\n'
+    '  var re = /（[^（）\\u4e00-\\u9fff]*[A-Za-z][^（）\\u4e00-\\u9fff]*）\\s*$/;\n'
+    '  function strip(el) {\n'
+    '    var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);\n'
+    '    var last = null, node;\n'
+    '    while ((node = walker.nextNode())) last = node;\n'
+    '    if (!last) return;\n'
+    '    var next = last.nodeValue.replace(re, "");\n'
+    '    if (next !== last.nodeValue) last.nodeValue = next;\n'
+    '  }\n'
+    '  function run() {\n'
+    '    document.querySelectorAll('
+    '"#quarto-sidebar .menu-text, #d2l-drawer .menu-text, '
+    '#TOC a, nav[role=\\"doc-toc\\"] a").forEach(strip);\n'
+    '  }\n'
+    '  if (document.readyState === "loading")\n'
+    '    document.addEventListener("DOMContentLoaded", run);\n'
+    '  else run();\n'
+    '  document.addEventListener("DOMContentLoaded", function () {'
+    ' setTimeout(run, 0); });\n'
+    '})();\n'
+    '</script>'
+)
+
+
 def _head_extras() -> str:
-    """Extra <head> markup for a locale: fonts and text direction."""
+    """Extra <head> markup for a locale: fonts, text direction, TOC gloss."""
     cat, base = catalog(), english()
     out = []
     google = cat.get('fonts.html.google') or []
@@ -351,16 +381,27 @@ def _head_extras() -> str:
         out.append('<link rel="stylesheet" href="https://fonts.googleapis.com/'
                    f'css2?{fams}&display=swap">')
     css = []
+    # !important: the theme stylesheet sets Source Sans 3 on body, and it may
+    # be linked after this include. A CJK locale's face has to win, including
+    # on the sidebar, or Han falls back to whatever the system has left.
     if cat['fonts.html.sans'] != base['fonts.html.sans']:
-        css.append(f'body, .d2l-landing {{ font-family: {cat["fonts.html.sans"]}; }}')
+        css.append(
+            'body, .d2l-landing, h1, h2, h3, h4, h5, h6, '
+            '#quarto-sidebar, #TOC, .navbar, .quarto-title '
+            f'{{ font-family: {cat["fonts.html.sans"]} !important; }}')
     if cat['fonts.html.mono'] != base['fonts.html.mono']:
-        css.append(f'code, pre, kbd, samp {{ font-family: {cat["fonts.html.mono"]}; }}')
+        css.append('code, pre, kbd, samp '
+                   f'{{ font-family: {cat["fonts.html.mono"]} !important; }}')
     if emphasis() == 'bold':
         css.append('em { font-style: normal; font-weight: bold; }')
+    if cat.get('toc.drop_gloss'):
+        css.append('#quarto-sidebar .sidebar-item-text { line-height: 1.5; }')
     if cat['dir'] == 'rtl':
         css.append(RTL_HTML_CSS)
     if css:
         out.append('<style>\n' + '\n'.join(css) + '\n</style>')
+    if cat.get('toc.drop_gloss'):
+        out.append(_TOC_GLOSS_JS)
     return ''.join(x + '\n' for x in out)
 
 

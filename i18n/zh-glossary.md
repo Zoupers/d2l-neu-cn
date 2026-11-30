@@ -174,3 +174,34 @@
 | model | 模型（model） |
 | notebook | 笔记本（notebook） |
 | framework | 框架（framework） |
+
+## 线性分类
+
+| 英文 | 中文 |
+|---|---|
+| linear classification | 线性分类（linear classification） |
+| classification | 分类（classification） |
+| classifier | 分类器（classifier） |
+| class | 类别（class） |
+| one-hot | 独热（one-hot） |
+| decision region / decision boundary | 决策区域（decision region）/ 决策边界（decision boundary） |
+| cross-entropy loss | 交叉熵损失（cross-entropy loss） |
+| error rate | 错误率（error rate） |
+| confusion matrix | 混淆矩阵（confusion matrix） |
+| class imbalance | 类别不平衡（class imbalance） |
+| precision / recall | 精确率（precision）/ 召回率（recall） |
+| calibration | 校准（calibration） |
+| reliability diagram | 可靠性图（reliability diagram） |
+| temperature scaling | 温度缩放（temperature scaling） |
+| confidence | 置信度（confidence） |
+| confidence interval | 置信区间（confidence interval） |
+| distribution shift | 分布偏移（distribution shift） |
+| covariate shift | 协变量偏移（covariate shift） |
+| label shift | 标签偏移（label shift） |
+| concept shift | 概念偏移（concept shift） |
+| importance weight | 重要性权重（importance weight） |
+| domain | 域（domain） |
+| uniform convergence | 一致收敛（uniform convergence） |
+| VC dimension | VC 维（VC dimension） |
+| Hoeffding's inequality | Hoeffding 不等式（Hoeffding's inequality） |
+| automatic differentiation / autograd | 自动微分（automatic differentiation）；引擎名写「自动微分（autograd）」，不要写成「自动求导」 |

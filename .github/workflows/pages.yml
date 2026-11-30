@@ -1,8 +1,14 @@
 # Publish the HTML book to GitHub Pages.
 #
 # Project site: https://zoupers.github.io/d2l-neu-cn/
-# (site-url in _quarto-gh-pages.yml). GitHub turns the gh-pages branch into
-# that site for a public project repo; no custom domain.
+# (site-url in _quarto-gh-pages.yml). The site is the orphan `gh-pages`
+# branch. Turn it on once: Settings → Pages → Deploy from a branch →
+# `gh-pages`, folder `/ (root)`.
+#
+# Every push to main rebuilds the book from that commit. A run whose commit
+# is no longer the tip of main does not publish, before the render and again
+# just before the push, so a slower older build cannot replace a newer one.
+# The published tree's `.source-sha` is the commit the site was built from.
 #
 # The book is rendered from the committed outputs/ store (no notebook
 # execution). Slide decks, PDFs and notebook zips are not built here: the
@@ -24,6 +30,7 @@ permissions:
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -32,10 +39,25 @@ jobs:
         with:
           lfs: true
 
+      - name: Keep this run only if it is still main
+        id: freshness
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          tip=$(git rev-parse origin/main)
+          if [ "$tip" = "$GITHUB_SHA" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "This commit is origin/main ($tip)."
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "Skip: this run is $GITHUB_SHA; origin/main is $tip."
+          fi
+
       # The HTML render outgrew an 8 GiB V8 heap. Hosted runners have 16 GiB
       # of RAM; a swap file lets the heap sit above what is free without
       # asking V8 for the 40 GiB floor the GPU box uses for slide fleets.
       - name: Add swap
+        if: steps.freshness.outputs.publish == 'true'
         run: |
           sudo fallocate -l 16G /swapfile
           sudo chmod 600 /swapfile
@@ -43,15 +65,36 @@ jobs:
           sudo swapon /swapfile
 
       - name: Bootstrap the document toolchain
+        if: steps.freshness.outputs.publish == 'true'
         run: ./bootstrap.sh
 
       - name: Render the HTML book for GitHub Pages
+        if: steps.freshness.outputs.publish == 'true'
         env:
           QUARTO_PROFILE: gh-pages
           RENDER_V8_HEAP_MIB: "12288"
         run: make html-gh-pages
 
+      - name: Confirm this commit is still main
+        id: confirm
+        if: steps.freshness.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          tip=$(git rev-parse origin/main)
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "Not publishing: origin/main moved to $tip during the render."
+            exit 0
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+          printf '%s\nref=%s\nrun=%s/%s/actions/runs/%s\n' \
+            "$GITHUB_SHA" "$GITHUB_REF" \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" \
+            > _book/.source-sha
+
       - name: Publish to gh-pages
+        if: steps.confirm.outputs.publish == 'true'
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
@@ -59,4 +102,4 @@ jobs:
           force_orphan: true
           user_name: github-actions[bot]
           user_email: github-actions[bot]@users.noreply.github.com
-          commit_message: "Publish HTML book"
+          commit_message: "Publish ${{ github.sha }}"

@@ -620,17 +620,21 @@ script inserts.
 
 **GitHub Pages.** `.github/workflows/pages.yml` publishes the HTML book to
 `https://zoupers.github.io/d2l-neu-cn/` on every push to `main` (and from
-the Actions tab). It runs `make html-gh-pages`: render with
-`QUARTO_PROFILE=gh-pages` (`_quarto-gh-pages.yml` sets `site-url` /
-`site-path`, so chapter links and the sitemap use that path) and
-`tools/gh_pages_prefix.py`. The workflow does not build slides, PDFs or
-notebook zips; links to those point at the same paths on `https://d2l.ai`
-unless the files were staged into `_book/` first. GitHub serves the orphan
-`gh-pages` branch for this project site; that branch is build output, same
-rule as `notebooks` — never open a PR from it. The first time, turn the
-site on under Settings → Pages → Deploy from a branch → `gh-pages`, folder
-`/ (root)`. A renamed repo means editing `site-url` in
-`_quarto-gh-pages.yml`.
+the Actions tab, which also builds `main`). It runs `make html-gh-pages`:
+render with `QUARTO_PROFILE=gh-pages` (`_quarto-gh-pages.yml` sets
+`site-url` / `site-path`, so chapter links and the sitemap use that path)
+and `tools/gh_pages_prefix.py`. A run publishes only when its commit is
+still the tip of `main`, checked again after the render, so an older build
+cannot overwrite a newer one. The `gh-pages` commit message is that commit,
+and `_book/.source-sha` records it
+(`https://zoupers.github.io/d2l-neu-cn/.source-sha`). The workflow does not
+build slides, PDFs or notebook zips; links to those point at the same paths
+on `https://d2l.ai` unless the files were staged into `_book/` first.
+GitHub serves the orphan `gh-pages` branch for this project site; that
+branch is build output, same rule as `notebooks` — never open a PR from it.
+The first time, turn the site on under Settings → Pages → Deploy from a
+branch → `gh-pages`, folder `/ (root)`. A renamed repo means editing
+`site-url` in `_quarto-gh-pages.yml`.
 
 Common failures: a standalone `make html` empties `_book/`, removing the
 PDFs and notebook zips; `upload-r2-delete` would then delete them from the

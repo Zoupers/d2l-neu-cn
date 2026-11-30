@@ -3,12 +3,12 @@
 tab.interact_select('mxnet', 'pytorch', 'tensorflow', 'jax')
 ```
 
-# Generalization
+# 泛化（Generalization）
 :label:`sec_generalization_basics`
 
-Imagine two college students, Ellie and Irene, preparing for a statistics final exam by practicing on past exams. Ellie memorizes every past question and its exact numerical answer word for word; scored on those practice exams, she gets 100%. Irene instead works to understand the underlying concepts and formulas; she gets 92% on the practice questions because of occasional arithmetic slips, yet when the real final exam arrives with brand-new problems, Irene scores 90% while Ellie flounders.
+想象两位大学生 Ellie 与 Irene，正靠做往年试卷准备一场统计学（statistics）期末考试。Ellie 把每一道往年题目及其精确的数值答案逐字背下；拿这些练习卷来评分，她得到 100%。Irene 则致力于理解底层的概念与公式；由于偶尔的算术失误，她在练习题上得到 92%，然而当真正的期末考试带着全新的题目到来时，Irene 得到 90%，Ellie 却答得一塌糊涂。
 
-Machine learning models face the same divide. Our ultimate goal is never simply to score well on the finite *training set* we already have; it is to make accurate predictions on unseen examples drawn from the broader population, a property called *generalization*. In our synthetic linear regression earlier, we fitted 3 parameters to 1,000 examples, so memorization was impossible and training loss tracked validation loss closely. Once a model class becomes rich enough to bend around individual data points, however, driving training error to zero can make predictions on new data *worse*. In this section, we formalize the distinction between training error and generalization error, demonstrate *underfitting* and *overfitting* through polynomial curve fitting, unpack the *bias--variance decomposition*, and introduce *validation sets* and *$K$-fold cross-validation* for principled model selection.
+机器学习（machine learning）模型（model）面对的是同样的分界。我们的最终目标从来不是仅仅在已经拥有的有限*训练集*（training set）上取得好分数，而是要对从更广的总体（population）中抽取的未见样本（example）做出准确预测，这一性质称为*泛化*（generalization）。在前面的合成线性回归（linear regression）里，我们用 1,000 个样本拟合 3 个参数（parameter），死记硬背并无可能，训练损失（loss）紧随着验证（validation）损失。然而，一旦模型类（model class）丰富到能够绕着个别数据点弯曲，把训练误差（training error）压到零，反而会使新数据上的预测*更差*。在本节中，我们形式化训练误差与泛化误差的区别，通过多项式（polynomial）曲线拟合（curve fitting）演示*欠拟合*（underfitting）与*过拟合*（overfitting），拆开*偏差–方差分解*（bias–variance decomposition），并引入*验证集*（validation set）与*$K$ 折交叉验证*（$K$-fold cross-validation），以便有原则地做模型选择（model selection）。
 
 ```{.python .input #generalization-polynomial-curve-fitting-1}
 %%tab pytorch
@@ -49,46 +49,46 @@ from d2l import mxnet as d2l
 npx.set_np()
 ```
 
-## Training Error and Generalization Error
+## 训练误差与泛化误差（Training Error and Generalization Error）
 :label:`subsec_empirical-risk-and-risk`
 
-In supervised learning, we assume that both our training examples and the future test examples we will encounter at deployment are drawn independently from the same underlying probability distribution $P(\mathbf{x}, y)$—the *independent and identically distributed* (i.i.d.) assumption.
+在监督学习（supervised learning）中，我们假定训练样本以及部署（deployment）时将遇到的未来测试样本，都独立地抽自同一个底层概率分布（probability distribution）$P(\mathbf{x}, y)$——这就是*独立同分布*（independent and identically distributed, i.i.d.）假设。
 
-Given a finite training dataset $\mathcal{D} = \{(\mathbf{x}^{(1)}, y^{(1)}), \ldots, (\mathbf{x}^{(n)}, y^{(n)})\}$ of $n$ examples drawn i.i.d. from $P$, the *training error* (or *empirical risk*) of a predictor $f$ under loss $l$ is the sample average over $\mathcal{D}$:
+给定从 $P$ 中独立同分布抽取的 $n$ 个样本所组成的有限训练数据集（dataset）$\mathcal{D} = \{(\mathbf{x}^{(1)}, y^{(1)}), \ldots, (\mathbf{x}^{(n)}, y^{(n)})\}$，预测器（predictor）$f$ 在损失 $l$ 下的*训练误差*（或*经验风险*（empirical risk））是 $\mathcal{D}$ 上的样本平均：
 
 $$R_{\textrm{emp}}[f] = \frac{1}{n} \sum_{i=1}^n l\left(\mathbf{x}^{(i)}, y^{(i)}, f(\mathbf{x}^{(i)})\right).$$
 :eqlabel:`eq_empirical-risk-min`
 
-By contrast, the *generalization error* (or *true risk* / *population risk*) is the expected loss on a fresh example $(\mathbf{x}, y)$ drawn from $P$:
+与此相对，*泛化误差*（或*真实风险*（true risk）/ *总体风险*（population risk））是从 $P$ 中新抽的一个样本 $(\mathbf{x}, y)$ 上的期望（expectation）损失：
 
 $$R[f] = \mathbb{E}_{(\mathbf{x}, y) \sim P}\Big[l\big(\mathbf{x}, y, f(\mathbf{x})\big)\Big] = \int l\big(\mathbf{x}, y, f(\mathbf{x})\big)\, dP(\mathbf{x}, y).$$
 :eqlabel:`eq_true-risk`
 
-We want to find a function $f$ that minimizes the true risk $R[f]$, yet we never have direct access to the distribution $P$: we only observe the finite sample $\mathcal{D}$, so our training algorithm minimizes $R_{\textrm{emp}}[f]$ instead (*empirical risk minimization*).
+我们希望找到使真实风险 $R[f]$ 最小的函数 $f$，却无法直接接触分布 $P$：能观测到的只有有限样本 $\mathcal{D}$，因此训练算法（algorithm）转而最小化 $R_{\textrm{emp}}[f]$（*经验风险最小化*（empirical risk minimization））。
 
-Why can $R_{\textrm{emp}}[\hat{f}]$ underestimate $R[\hat{f}]$ so severely? If we picked a *fixed* function $f$ in advance, before looking at $\mathcal{D}$, then by the law of large numbers $R_{\textrm{emp}}[f]$ would be an unbiased estimate of $R[f]$ with fluctuations of order $1/\sqrt{n}$. However, our trained model $\hat{f}$ is *not* fixed independent of $\mathcal{D}$: it was specifically selected from an entire model class $\mathcal{F}$ to minimize error on $\mathcal{D}$. Whenever $\mathcal{F}$ is flexible enough to latch onto accidental noise quirks in $\mathcal{D}$, the training error $R_{\textrm{emp}}[\hat{f}]$ becomes optimistically biased downward relative to the true risk $R[\hat{f}]$ (Exercise :exref:`ex_generalization-optimism`). To measure $R[\hat{f}]$ honestly, we must evaluate $\hat{f}$ on an independent held-out *test set* (or *validation set*) $\mathcal{D}'$ that played no role in fitting its parameters.
+为什么 $R_{\textrm{emp}}[\hat{f}]$ 会如此严重地低估 $R[\hat{f}]$？倘若在看到 $\mathcal{D}$ 之前就预先选定一个*固定*的函数 $f$，那么根据大数定律（law of large numbers），$R_{\textrm{emp}}[f]$ 会是 $R[f]$ 的无偏估计（unbiased estimate），涨落的量级为 $1/\sqrt{n}$。然而，训练得到的模型 $\hat{f}$ *并不是*独立于 $\mathcal{D}$ 而固定的：它是为了最小化 $\mathcal{D}$ 上的误差，从整个模型类 $\mathcal{F}$ 中专门挑出来的。只要 $\mathcal{F}$ 灵活到能够抓住 $\mathcal{D}$ 里偶然的噪声（noise）巧合，训练误差 $R_{\textrm{emp}}[\hat{f}]$ 相对于真实风险 $R[\hat{f}]$ 就会乐观地偏低（练习 :exref:`ex_generalization-optimism`）。要如实地度量 $R[\hat{f}]$，必须在一份独立的、留出（held-out）的*测试集*（test set）（或验证集）$\mathcal{D}'$ 上评估 $\hat{f}$，而这份数据在拟合其参数时没有起过任何作用。
 
-## Underfitting and Overfitting
+## 欠拟合与过拟合（Underfitting and Overfitting）
 
-Comparing training error against validation error diagnoses two opposite failure modes:
+把训练误差与验证误差加以比较，可以诊断两种相反的失效模式：
 
-- **Underfitting (high bias):** The model is too rigid to capture the true underlying trend in the data, so *both* training error and validation error remain high and close together.
-- **Overfitting (high variance):** The model is so flexible relative to the dataset size that it fits the random noise in the training examples in addition to the signal; training error becomes tiny while validation error climbs much higher, opening a large *generalization gap* $R[\hat{f}] - R_{\textrm{emp}}[\hat{f}]$.
+- **欠拟合（高偏差）：**模型过于刚硬，捕捉不到数据中真实的底层趋势，于是训练误差与验证误差*都*居高不下，并且彼此接近。
+- **过拟合（高方差）：**相对于数据集的规模，模型灵活到在信号（signal）之外还拟合了训练样本里的随机噪声；训练误差变得极小，验证误差却升得高得多，从而拉开很大的*泛化差距*（generalization gap）$R[\hat{f}] - R_{\textrm{emp}}[\hat{f}]$。
 
-### Polynomial Curve Fitting
+### 多项式曲线拟合（Polynomial Curve Fitting）
 :label:`subsec_polynomial-curve-fitting`
 
-We can watch underfitting, balanced fitting, and catastrophic overfitting unfold without leaving linear regression. Suppose a scalar input $x$ is drawn uniformly from $[-1, 1]$ and the true label is generated by a smooth curve plus Gaussian noise,
+不必离开线性回归，就能看到欠拟合、匹配得当的拟合，以及灾难性的过拟合如何展开。设标量（scalar）输入 $x$ 从 $[-1, 1]$ 上均匀抽取，真实标签（label）由一条光滑曲线加上高斯噪声（Gaussian noise）生成，
 
 $$y = f^*(x) + \epsilon, \qquad f^*(x) = 5 + 1.2x - 3.4x^2 + 5.6x^3, \qquad \epsilon \sim \mathcal{N}(0, \sigma^2),$$
 
-with $\sigma = 0.1$. Note that the irreducible population noise floor for the squared error $(\hat{y} - y)^2$ is $\sigma^2 = 0.01$: even the true function $f^*(x)$ incurs an expected squared error of $0.01$ because of the unpredictable noise $\epsilon$.
+其中 $\sigma = 0.1$。注意，平方误差（squared error）$(\hat{y} - y)^2$ 的不可约（irreducible）总体噪声底是 $\sigma^2 = 0.01$：即便真实函数 $f^*(x)$，也会因为不可预测的噪声 $\epsilon$ 而承担 $0.01$ 的期望平方误差。
 
-To fit a curved function using linear regression, we map the scalar input $x$ to a vector of monomial *polynomial features* $(1, x, x^2, \ldots, x^k)^\top \in \mathbb{R}^{k+1}$. A degree-$k$ polynomial
+要用线性回归去拟合一条弯曲的函数，我们把标量输入 $x$ 映射成单项式（monomial）*多项式特征*（polynomial features）组成的向量 $(1, x, x^2, \ldots, x^k)^\top \in \mathbb{R}^{k+1}$。一个 $k$ 次多项式
 
 $$\hat{y} = \sum_{j=0}^k w_j x^j$$
 
-is nonlinear in $x$, yet **linear in the weights $\mathbf{w} = (w_0, \ldots, w_k)^\top$**. Thus we can fit any degree-$k$ polynomial on $n$ training points by constructing the Vandermonde design matrix $\mathbf{X} \in \mathbb{R}^{n \times (k+1)}$ with entries $X_{ij} = (x^{(i)})^j$ and calling `lstsq` (just as we did in :numref:`subsec_linear-regression-analytic-solution`). Let us generate $n = 20$ training points and $1{,}000$ test points (enough to estimate test error accurately), and then compare three degrees: $k = 1$ (a straight line), $k = 3$ (a cubic), and $k = 19$ (a degree-19 polynomial with $20$ parameters for $20$ points):
+对 $x$ 是非线性的，但**对权重（weight）$\mathbf{w} = (w_0, \ldots, w_k)^\top$ 是线性的**。因此，构造元素为 $X_{ij} = (x^{(i)})^j$ 的 Vandermonde 设计矩阵（Vandermonde design matrix）$\mathbf{X} \in \mathbb{R}^{n \times (k+1)}$，再调用 `lstsq`（正如 :numref:`subsec_linear-regression-analytic-solution` 中所做的那样），就可以在 $n$ 个训练点上拟合任意的 $k$ 次多项式。让我们生成 $n = 20$ 个训练点和 $1{,}000$ 个测试点（多到足以准确估计测试误差），然后比较三个次数：$k = 1$（一条直线）、$k = 3$（一条三次曲线），以及 $k = 19$（一个 19 次多项式，用 $20$ 个参数对应 $20$ 个点）：
 
 ```{.python .input #generalization-polynomial-curve-fitting-2}
 def target(x):
@@ -106,10 +106,7 @@ x_train, y_train = make_data(rng, 20, sigma)  # few, so high degrees overfit
 x_test, y_test = make_data(rng, 1000, sigma)
 ```
 
-Below, `features(x, d)` builds the design matrix $[1, x, \ldots, x^d]$,
-`fit_degree` finds the exact least-squares weights, and `mse` computes the plain
-mean squared error (omitting the factor of $\frac{1}{2}$ so the noise floor sits
-neatly at $\sigma^2 = 0.01$):
+下面，`features(x, d)` 构造设计矩阵 $[1, x, \ldots, x^d]$，`fit_degree` 求出精确的最小二乘（least squares）权重，`mse` 计算普通的均方误差（mean squared error）（省去 $\frac{1}{2}$ 这一因子，使噪声底恰好落在 $\sigma^2 = 0.01$）：
 
 ```{.python .input #generalization-polynomial-curve-fitting-3}
 def features(x, d):
@@ -125,7 +122,7 @@ def mse(w, x, y):
     return ((features(x, len(w) - 1) @ w - y) ** 2).mean()
 ```
 
-Let us plot the fits of degree $1$, $3$, and $19$ against the $20$ noisy training points and the true cubic:
+让我们把次数为 $1$、$3$ 和 $19$ 的拟合，与 $20$ 个带噪声的训练点以及真实的三次曲线对照着画出来：
 
 ```{.python .input #generalization-polynomial-curve-fitting-6}
 xs = np.linspace(-1, 1, 200)
@@ -139,14 +136,13 @@ for ax, d in zip(axes, (1, 3, 19)):
     ax.set_title(f'degree {d}')
 ```
 
-Those three panels tell the whole story of the two classic failure modes of
-supervised learning:
+这三幅图讲完了监督学习两种经典失效模式的全部故事：
 
-- **Degree $k = 1$ (underfitting):** A straight line cannot bend to follow the S-shaped cubic; it misses training and test points alike.
-- **Degree $k = 3$ (well matched):** A cubic has exactly the flexibility of $f^*$; its fit is nearly indistinguishable from the true curve.
-- **Degree $k = 19$ (overfitting):** With $k + 1 = 20$ parameters and $n = 20$ distinct training points, the polynomial has enough degrees of freedom to interpolate every single training point (Exercise :exref:`ex_generalization-exact-polynomial`). Between the data points, however, the curve oscillates wildly, sending the test error soaring by orders of magnitude.
+- **次数 $k = 1$（欠拟合）：**直线无法弯曲去追随 S 形的三次曲线；训练点和测试点它都对不准。
+- **次数 $k = 3$（匹配得当）：**三次多项式恰好具有 $f^*$ 的灵活程度；其拟合与真实曲线几乎无法区分。
+- **次数 $k = 19$（过拟合）：**当 $k + 1 = 20$ 个参数面对 $n = 20$ 个互不相同的训练点时，该多项式有足够的自由度（degrees of freedom），可以插值（interpolate）每一个训练点（练习 :exref:`ex_generalization-exact-polynomial`）。然而在数据点之间，曲线剧烈振荡，使测试误差跃升若干个数量级。
 
-What happens to the learned weights $w_j$ themselves when the polynomial overfits? Let us print the training error, the test error, and the largest weight magnitude $\max_j |\hat{w}_j|$ for each of the three degrees:
+多项式过拟合时，学到的权重 $w_j$ 本身会怎样？让我们对这三个次数分别打印训练误差、测试误差，以及最大的权重幅度 $\max_j |\hat{w}_j|$：
 
 ```{.python .input #generalization-polynomial-curve-fitting-4}
 for d in (1, 3, 19):
@@ -156,18 +152,9 @@ for d in (1, 3, 19):
           f'largest |weight| {np.abs(w).max():.2g}')
 ```
 
-Although exact numbers vary slightly with each random draw, the contrast is
-dramatic. Degree $1$ suffers large errors on both splits (a test MSE around $2$,
-roughly $200\times$ the $\sigma^2 = 0.01$ noise floor). Degree $3$ pushes both
-training and test errors right down to the $\sigma^2 = 0.01$ floor, with its
-largest weight sitting near the true leading coefficient $5.6$. Degree $19$ drives
-training error far below the noise floor—essentially to zero—while its test error
-explodes by many orders of magnitude. Look at its weights to see the mechanism:
-degree $19$ relies on huge positive and negative coefficients that
-delicately cancel at the $20$ training inputs and blow up everywhere else.
+尽管确切的数字会随每一次随机抽取略有变化，对照却非常悬殊。次数 $1$ 在两份划分上误差都很大（测试均方误差大约为 $2$，约为噪声底 $\sigma^2 = 0.01$ 的 $200$ 倍）。次数 $3$ 把训练误差和测试误差都压到 $\sigma^2 = 0.01$ 这一噪声底，其最大权重接近真实的首项系数（leading coefficient）$5.6$。次数 $19$ 把训练误差压到远低于噪声底——实质上为零——而其测试误差则爆炸许多个数量级。看看它的权重便知道机制：次数 $19$ 依赖巨大的正系数与负系数，它们在 $20$ 个训练输入上精巧地抵消，而在其余任何地方都爆炸。
 
-Sweeping across every degree from $1$ to $19$ maps out the full transition on a
-logarithmic scale:
+把每一个次数从 $1$ 扫到 $19$，便在对数尺度（logarithmic scale）上画出完整的过渡：
 
 ```{.python .input #generalization-polynomial-curve-fitting-5}
 degrees = list(range(1, 20))
@@ -179,11 +166,11 @@ d2l.plot(degrees, [train_err, test_err], xlabel='polynomial degree',
          yscale='log', ylim=(1e-4, 1e3))
 ```
 
-As $k$ increases, the training error decreases monotonically (since adding $x^{k+1}$ only enlarges the subspace of functions available to least squares), plunging far below $\sigma^2$ by $k = 19$. The test error, by contrast, traces a classic **U-shaped curve**: it drops steeply to its minimum at $k = 3$ (or a nearby degree) as underfitting disappears, and then climbs by orders of magnitude as extra powers of $x$ fit the random noise in our 20 training points. Because $x^{17}$ and $x^{19}$ look almost identical on $[-1, 1]$, the high-degree fit cancels giant positive multiples of one against giant negative multiples of the other to thread the 20 noisy points, an instability that we cure directly with weight decay in :numref:`sec_weight_decay`.
+随着 $k$ 增大，训练误差单调下降（因为添上 $x^{k+1}$ 只会扩大最小二乘所能使用的函数子空间（subspace）），到 $k = 19$ 时已远低于 $\sigma^2$。测试误差则走出一条经典的 **U 形曲线**：随着欠拟合消失，它陡降到 $k = 3$（或邻近的次数）处的最小值，随后又因 $x$ 的额外幂次去拟合我们那 20 个训练点中的随机噪声而攀升若干个数量级。由于 $x^{17}$ 与 $x^{19}$ 在 $[-1, 1]$ 上几乎一模一样，高次拟合用其中一者的巨大正倍数去抵消另一者的巨大负倍数，从而穿过这 20 个带噪声的点；这种不稳定性，我们在 :numref:`sec_weight_decay` 中用权重衰减（weight decay）直接加以克服。
 
-### Bias and Variance
+### 偏差与方差（Bias and Variance）
 
-Why does model complexity produce a U-shaped generalization curve? Let us decompose the expected squared error of a model $\hat{f}_{\mathcal{D}}$ trained on a random dataset $\mathcal{D}$ at a test point $x$ where $y = f^*(x) + \epsilon$ (with $\mathbb{E}[\epsilon] = 0$, $\mathrm{Var}(\epsilon) = \sigma^2$, and $\epsilon$ independent of $\mathcal{D}$). Write $\bar{f}(x) = \mathbb{E}_{\mathcal{D}}[\hat{f}_{\mathcal{D}}(x)]$ for the average predictor across all possible training sets of size $n$. Adding and subtracting $f^*(x)$ and $\bar{f}(x)$ inside $\mathbb{E}_{\mathcal{D}, \epsilon}[(\hat{f}_{\mathcal{D}}(x) - y)^2]$ and noting that the cross terms vanish yields the famous *bias--variance decomposition*:
+为什么模型复杂度（complexity）会制造出一条 U 形的泛化曲线？让我们分解在随机数据集 $\mathcal{D}$ 上训练得到的模型 $\hat{f}_{\mathcal{D}}$ 于测试点 $x$ 处的期望平方误差，该处 $y = f^*(x) + \epsilon$（其中 $\mathbb{E}[\epsilon] = 0$，$\mathrm{Var}(\epsilon) = \sigma^2$，且 $\epsilon$ 独立于 $\mathcal{D}$）。把 $\bar{f}(x) = \mathbb{E}_{\mathcal{D}}[\hat{f}_{\mathcal{D}}(x)]$ 写成全部大小为 $n$ 的可能训练集上的平均预测器。在 $\mathbb{E}_{\mathcal{D}, \epsilon}[(\hat{f}_{\mathcal{D}}(x) - y)^2]$ 内部加上再减去 $f^*(x)$ 与 $\bar{f}(x)$，并注意到交叉项（cross term）消失，便得到著名的*偏差–方差分解*：
 
 $$
 \begin{aligned}
@@ -193,13 +180,13 @@ $$
 $$
 :eqlabel:`eq_generalization-bias-variance`
 
-Every model's expected test error is the sum of three nonnegative pieces:
+每个模型的期望测试误差都是三块非负项之和：
 
-1. **Squared bias $(\bar{f}(x) - f^*(x))^2$:** How far the *average* fitted model (even averaged over infinitely many training datasets) sits from the true function $f^*(x)$. Rigid models (like a straight line $k = 1$ on a cubic) have high bias.
-2. **Variance $\mathbb{E}_{\mathcal{D}}[(\hat{f}_{\mathcal{D}}(x) - \bar{f}(x))^2]$:** How sensitively the fitted model fluctuates from one random training sample $\mathcal{D}$ to the next. Overly flexible models ($k = 12$) swing wildly with every new draw of 20 points, suffering huge variance.
-3. **Irreducible noise $\sigma^2$:** The variance of the label $y$ around $f^*(x)$ itself, which no predictor can ever beat.
+1. **平方偏差 $(\bar{f}(x) - f^*(x))^2$：**即便在无穷多个训练数据集上取平均，*平均*拟合模型距离真实函数 $f^*(x)$ 有多远。刚硬的模型（例如在三次曲线上使用直线 $k = 1$）具有很高的偏差。
+2. **方差 $\mathbb{E}_{\mathcal{D}}[(\hat{f}_{\mathcal{D}}(x) - \bar{f}(x))^2]$：**拟合模型从一个随机训练样本 $\mathcal{D}$ 到下一个波动得有多敏感。过于灵活的模型（$k = 12$）会随着 20 个点的每一次新抽取而剧烈摇摆，承受巨大的方差。
+3. **不可约噪声 $\sigma^2$：**标签 $y$ 围绕 $f^*(x)$ 本身的方差，没有任何预测器能够胜过它。
 
-In our polynomial experiment we can measure all three terms directly. Let us keep the $20$ training inputs fixed and redraw only their label noise. Because the least-squares weights depend linearly on $\mathbf{y}$ and the noise has mean zero, the average fit $\bar{f}$ is simply the fit to the noiseless labels $f^*(x^{(i)})$, which gives the squared bias exactly; refitting across $200$ independent draws of the training noise estimates the variance at every test point:
+在这个多项式实验里，三项都可以直接测量。让我们保持 $20$ 个训练输入固定，只重抽它们的标签噪声。因为最小二乘权重线性地依赖于 $\mathbf{y}$，而且噪声的均值为零，平均拟合 $\bar{f}$ 就是对无噪声标签 $f^*(x^{(i)})$ 的拟合，这恰好给出平方偏差；在训练噪声的 $200$ 次独立抽取上重新拟合，则估计出每一个测试点处的方差：
 
 ```{.python .input #generalization-bias-variance-decomposition}
 noise = rng.normal(0, sigma, (len(x_train), 200))   # 200 draws of the noise
@@ -218,29 +205,19 @@ d2l.plt.legend(['bias$^2$', 'variance', r'noise $\sigma^2$',
                loc='lower center', bbox_to_anchor=(0.5, 1));  # above the plot
 ```
 
-Look how cleanly the curves explain the U-shape of test error: squared bias is
-large at degrees $1$ and $2$, then collapses to zero at degree $3$ (the first
-family rich enough to contain the cubic). Variance, meanwhile, climbs with every
-added degree, starting around $\sigma^2(k+1)/n$ (the noise variance scaled by
-parameters per example; see exercise :exref:`ex_generalization-optimism`) and
-eventually rising orders of magnitude past the noise floor. Underfitting is
-error dominated by *bias*; overfitting is error dominated by *variance*. The
-idealized trade-off shown in :numref:`fig_capacity_vs_error` recurs across
-classical statistics and machine learning: training error drops steadily with
-complexity, while test error reaches its minimum at an intermediate sweet spot
-(never dropping below $\sigma^2$).
+看这些曲线如何干净地解释测试误差的 U 形：平方偏差在次数 $1$ 和 $2$ 上很大，然后在次数 $3$（第一个丰富到能够包含这条三次曲线的函数族）处塌缩为零。与此同时，方差随着每一个新增的次数攀升，大约从 $\sigma^2(k+1)/n$ 起步（也就是按每个样本的参数个数缩放之后的噪声方差；见练习 :exref:`ex_generalization-optimism`），最终升到比噪声底高出若干个数量级。欠拟合是由*偏差*主导的误差；过拟合是由*方差*主导的误差。:numref:`fig_capacity_vs_error` 中画出的理想化权衡，在经典统计学与机器学习里反复出现：训练误差随复杂度稳步下降，而测试误差在一个中间的最佳位置达到最小（永远不会降到 $\sigma^2$ 以下）。
 
-![Training and test error against model complexity. To the left of the best complexity the model underfits and both errors are high; to the right it overfits, its training error falls below the noise level, and the generalization gap widens.](../img/mdl-gen-capacity-error.svg)
+![训练误差与测试误差随模型复杂度的变化。在最佳复杂度的左侧，模型欠拟合，两种误差都高；在右侧，模型过拟合，其训练误差落到噪声水平以下，泛化差距变宽。](../img/mdl-gen-capacity-error.svg)
 :label:`fig_capacity_vs_error`
 
 
-### Model Complexity
+### 模型复杂度（Model Complexity）
 
-As :numref:`fig_capacity_vs_error` summarizes schematically, increasing model complexity (capacity) reduces bias while increasing variance. The optimal generalization performance sits at the sweet spot where the sum of squared bias and variance reaches its minimum. In classical parametric models, complexity is governed by the number of parameters $p$ and the magnitude of the weights $\|\mathbf{w}\|$; in deep learning (:numref:`sec_generalization_deep`), we will see how regularization, architecture design, and dataset scale reshape this curve.
+正如 :numref:`fig_capacity_vs_error` 用示意图所总结的，提高模型复杂度，也就是容量（capacity），会降低偏差，同时增大方差。最优的泛化表现坐落在平方偏差与方差之和达到最小的那个最佳位置。在经典的参数模型中，复杂度由参数个数 $p$ 以及权重的幅度 $\|\mathbf{w}\|$ 支配；到了深度学习（deep learning）（:numref:`sec_generalization_deep`），我们将看到正则化（regularization）、架构（architecture）设计与数据集规模如何重塑这条曲线。
 
-### Dataset Size
+### 数据集规模（Dataset Size）
 
-Besides restricting model complexity, the most direct way to crush variance is to collect *more training data*. For a fixed polynomial degree $k$, fitting to $n = 1{,}000$ points instead of $n = 20$ averages out the random noise and pins down even high-degree coefficients cleanly (with estimation variance decaying as $(k + 1)\sigma^2 / n$). Let us watch how degrees $1$, $3$, and $19$ respond as we grow a fresh training set from $n = 20$ to $n = 1{,}000$ examples:
+除了限制模型复杂度，压低方差最直接的办法是收集*更多的训练数据*。对固定的多项式次数 $k$，拟合 $n = 1{,}000$ 个点而不是 $n = 20$ 个点，会把随机噪声平均掉，并把即便是高次的系数也干净地确定下来（估计方差按 $(k + 1)\sigma^2 / n$ 衰减）。让我们观察，当一份新的训练集从 $n = 20$ 增长到 $n = 1{,}000$ 个样本时，次数 $1$、$3$ 和 $19$ 各自如何响应：
 
 ```{.python .input #generalization-dataset-size}
 for n in (20, 50, 100, 1000):
@@ -250,34 +227,29 @@ for n in (20, 50, 100, 1000):
           ', '.join(f'{e:.2g}' for e in errs))
 ```
 
-Look at the contrast. Growing the dataset rescues the overfitting degree-19
-polynomial dramatically: its test error plunges by orders of magnitude by
-$n = 100$, and by $n = 1{,}000$ it matches the true cubic. Meanwhile, the
-underfitting straight line barely budges (its test error remains stuck around
-$2$): collecting more data shrinks *variance*, but it can never cure
-*bias*. A model is never "too complex" in isolation; it is only too complex *relative to the signal and data available to constrain it*. That scaling principle is one major reason deep learning surged once massive digital datasets became commonplace, though deep networks will add important twists to the classical curve in :numref:`sec_generalization_deep`.
+看看这一对照。扩大数据集，戏剧性地挽救了那个过拟合的 19 次多项式：到 $n = 100$ 时，它的测试误差已跃降若干个数量级，到 $n = 1{,}000$ 时它与真实的三次曲线不相上下。与此同时，欠拟合的直线几乎纹丝不动（它的测试误差一直卡在 $2$ 附近）：收集更多数据会缩小*方差*，却永远治不好*偏差*。一个模型不会孤立地“过于复杂”；它只是相对于*能够约束它的信号与数据*才过于复杂。这一随数据规模变化的原则，是海量数字化数据集变得寻常之后深度学习得以兴起的一大原因，尽管深度网络还会在 :numref:`sec_generalization_deep` 中给这条经典曲线添上重要的转折。
 
-## Model Selection
+## 模型选择（Model Selection）
 :label:`subsec_generalization-model-selection`
 
-### Validation Sets
+### 验证集（Validation Sets）
 
-In our synthetic experiment we knew $f^*(x)$ and generated 1,000 test points at will. In a real problem, how should we choose hyperparameters, such as the polynomial degree $k$, the learning rate $\eta$, or the weight decay strength $\lambda$?
+在合成实验里，我们知道 $f^*(x)$，也可以随意生成 1,000 个测试点。在真实问题中，应当如何选择超参数（hyperparameter），例如多项式次数 $k$、学习率（learning rate）$\eta$，或者权重衰减的强度 $\lambda$？
 
-We can never choose hyperparameters by minimizing training error, because training error always favors the most complex, memorization-prone model ($k = 19$). Nor should we tune hyperparameters by repeatedly consulting the final *test set*, which would leak test-set noise into our design choices (:numref:`chap_classification_generalization`). Instead, we partition our available data into three disjoint splits:
+绝不能靠最小化训练误差来选择超参数，因为训练误差总是偏向最复杂、最倾向于死记硬背的模型（$k = 19$）。也不应当通过反复查阅最终的*测试集*来调节超参数，那会把测试集的噪声泄漏（leakage）进我们的设计选择（:numref:`chap_classification_generalization`）。我们把可用数据划分成三份互不相交的部分：
 
-1. **Training set:** Used to fit the model parameters $(\mathbf{w}, b)$ for each candidate hyperparameter setting.
-2. **Validation set:** Used to compare candidate hyperparameter settings and select the winner (*model selection*).
-3. **Test set:** Held in a vault and evaluated *once* at the very end to report an unbiased estimate of the selected model's generalization error.
+1. **训练集：**用来对每一组候选超参数拟合模型参数 $(\mathbf{w}, b)$。
+2. **验证集：**用来比较各组候选超参数并选出胜者（*模型选择*）。
+3. **测试集：**封存起来，到最后*只*评估一次，以报告所选模型泛化误差的一份无偏估计。
 
-### Cross-Validation
+### 交叉验证（Cross-Validation）
 
-When a dataset is small (say, $n = 20$ or $n = 100$ clinical records), carving off a fixed 20% validation set leaves too few examples to train on and too few to validate reliably. *$K$-fold cross-validation* (:numref:`fig_kfold_cv`) makes every example do double duty. We partition the dataset randomly into $K$ equal-sized disjoint subsets (*folds*) $\mathcal{D}_1, \ldots, \mathcal{D}_K$ (typically $K = 5$ or $K = 10$). In round $i \in \{1, \ldots, K\}$, we train the model from scratch on the $K - 1$ folds $\mathcal{D} \setminus \mathcal{D}_i$ and evaluate its validation loss on the held-out fold $\mathcal{D}_i$. Averaging the $K$ held-out losses gives the $K$-fold cross-validation score, and once the winning hyperparameter is chosen, we retrain the model on all $n$ examples. (In the extreme case $K = n$, called *leave-one-out cross-validation*, each fold is a single data point; for linear least squares, a remarkable algebraic identity computes all $n$ leave-one-out residuals from a *single* fit without retraining $n$ times—see Exercise :exref:`ex_generalization-leave-one-out-shortcut`.)
+当数据集很小（比方说 $n = 20$ 或 $n = 100$ 份临床记录）时，切出固定的 20% 当作验证集，会让剩下的样本既不够用来训练，也不够用来可靠地验证。*$K$ 折交叉验证*（:numref:`fig_kfold_cv`）让每一个样本承担双重职责。我们把数据集随机划分成 $K$ 个大小相等、互不相交的子集（*折*（fold））$\mathcal{D}_1, \ldots, \mathcal{D}_K$（通常 $K = 5$ 或 $K = 10$）。在第 $i$ 轮（$i \in \{1, \ldots, K\}$）里，我们在 $K - 1$ 折 $\mathcal{D} \setminus \mathcal{D}_i$ 上从头训练模型，并在留出的那一折 $\mathcal{D}_i$ 上评估它的验证损失。把这 $K$ 个留出损失加以平均，就得到 $K$ 折交叉验证的得分；一旦选出获胜的超参数，再在全部 $n$ 个样本上重新训练模型。（极端情形 $K = n$ 称为*留一交叉验证*（leave-one-out cross-validation），每一折只有一个数据点；对线性最小二乘而言，一条出色的代数恒等式可以从*一次*拟合算出全部 $n$ 个留一残差（residual），而不必重新训练 $n$ 次——见练习 :exref:`ex_generalization-leave-one-out-shortcut`。）
 
-![In $K$-fold cross-validation ($K = 5$ shown), the dataset is partitioned into $K$ folds; each round holds out one fold for validation (orange) and trains on the remaining $K - 1$ folds.](../img/mdl-mlp-kfold.svg)
+![在 $K$ 折交叉验证中（图中 $K = 5$），数据集被划分成 $K$ 折；每一轮留出一折用于验证（橙色），并在其余 $K - 1$ 折上训练。](../img/mdl-mlp-kfold.svg)
 :label:`fig_kfold_cv`
 
-Folds must come from a *random* permutation, because real datasets often arrive sorted, and with folds of only four points a single split is noisy. So `kfold_splits` below draws ten independent random partitions into $K = 5$ folds (*repeated* cross-validation), and `cv_error` averages the validation error of a polynomial fit over all of their folds:
+这些折必须来自一次*随机*置换（permutation），因为真实的数据集往往是排好序送来的，而每一折只有四个点时，单次划分的噪声会很大。因此下面的 `kfold_splits` 抽取十次相互独立的随机划分，每次分成 $K = 5$ 折（*重复交叉验证*（repeated cross-validation）），`cv_error` 则把多项式拟合在所有这些折上的验证误差取平均：
 
 ```{.python .input #generalization-cross-validation-1}
 def kfold_splits(rng, n, K=5, repeats=10):
@@ -290,9 +262,7 @@ def cv_error(x, y, d, splits):
                         x[f], y[f]) for folds in splits for f in folds])
 ```
 
-Let us select the polynomial degree using strictly the $20$ training examples, evaluating
-every degree on the same folds for a fair comparison, and check how closely
-that choice matches the true test-set optimum (which cross-validation never sees):
+让我们严格只用这 $20$ 个训练样本来选择多项式的次数，在同一批折上评估每一个次数，以便公平比较，并检查这个选择与真实的测试集最优值（交叉验证永远看不到它）靠近到什么程度：
 
 ```{.python .input #generalization-cross-validation-2}
 splits = kfold_splits(rng, len(x_train))  # the same folds for every degree
@@ -301,8 +271,7 @@ print('cross-validation picks degree:', degrees[np.argmin(cv_err)])
 print('lowest test error at degree:  ', degrees[np.argmin(test_err)])
 ```
 
-Let us plot the 5-fold cross-validation curve right alongside the test-error
-curve across all 19 degrees:
+让我们把 5 折交叉验证曲线与测试误差曲线并排画在全部 19 个次数上：
 
 ```{.python .input #generalization-cross-validation-3}
 d2l.plot(degrees, [test_err, cv_err], xlabel='polynomial degree',
@@ -312,38 +281,11 @@ d2l.plt.legend(['test', '5-fold cross-validation'], ncol=2, frameon=False,
                loc='lower center', bbox_to_anchor=(0.5, 1));  # above the plot
 ```
 
-Without ever glancing at the test set, repeated 5-fold cross-validation reliably
-locates the bottom of the test-error bowl, usually selecting degree $3$ or
-occasionally a nearby degree whose test error is nearly indistinguishable.
-Near the minimum, the two
-curves track within a small factor, with cross-validation naturally a bit noisier
-since it averages over $20$ points instead of $1{,}000$. At high degrees both
-curves shoot up by orders of magnitude. Cross-validation has a reason to rise
-even earlier than the test error: each fold trains on only $16$ points rather
-than $20$, so degree $15$ already interpolates all $16$ training points, and any
-validation point near the edges of $[-1, 1]$ falls outside the fitted range
-where high-degree polynomials explode. With a single draw of $20$ points,
-however, either curve may be the first to rise.
+哪怕从不看一眼测试集，重复的 5 折交叉验证也能可靠地找到测试误差那只碗的碗底，通常选出次数 $3$，偶尔选出一个测试误差几乎无法区分的邻近次数。在最小值附近，两条曲线相差不超过一个不大的因子；交叉验证天然更吵一些，因为它平均的是 $20$ 个点，而不是 $1{,}000$ 个。到了高次，两条曲线都跃升若干个数量级。交叉验证有理由比测试误差更早上升：每一折只在 $16$ 个点而不是 $20$ 个点上训练，因此次数 $15$ 已经插值了全部 $16$ 个训练点，而任何一个靠近 $[-1, 1]$ 两端的验证点都会落在拟合范围之外，高次多项式在那里会爆炸。不过，只抽取一次 $20$ 个点时，两条曲线里的任何一条都可能先上升。
 
-How should we pick $K$? Because every fold trains on only a fraction
-$(K - 1) / K$ of the dataset, its fitted model is slightly worse than a model
-trained on all $n$ examples, giving $K$-fold cross-validation a slight pessimistic
-bias (exercise :exref:`ex_generalization-fold-cross-validation` works it out
-exactly). Pushing $K = n$ (*leave-one-out* cross-validation) nearly eliminates
-that bias. For a general learner, however, it demands $n$ separate fits per
-candidate. And for an unstable learner such as a decision tree, where removing
-a single example can change the whole model, its $n$ nearly identical training
-sets can make the estimate noisier than that of a coarser split. This is why
-$K = 5$ or $K = 10$ is the usual default when each fit is expensive
-:cite:`Kohavi.1995`. Least squares is neither expensive nor unstable: a single
-fit yields all $n$ leave-one-out residuals, and the fit changes smoothly with
-the data.
+应当如何选取 $K$？因为每一折只在数据集的一个比例 $(K - 1) / K$ 上训练，它拟合出的模型比在全部 $n$ 个样本上训练的模型稍差，这使 $K$ 折交叉验证带有轻微的悲观偏差（练习 :exref:`ex_generalization-fold-cross-validation` 把它精确地算了出来）。把 $K$ 推到 $n$（*留一*交叉验证）几乎消除这一偏差。然而对一般的学习器（learner）来说，每一个候选都需要 $n$ 次单独的拟合。而对决策树（decision tree）这类不稳定的学习器，去掉一个样本就可能改变整个模型，它那 $n$ 份几乎相同的训练集反而会使估计比更粗的划分更吵。因此，当每一次拟合都很贵时，通常的默认是 $K = 5$ 或 $K = 10$ :cite:`Kohavi.1995`。最小二乘既不贵，也不不稳定：一次拟合就给出全部 $n$ 个留一残差，而且拟合随着数据光滑地变化。
 
-Let us measure the bias and the noise for our cubic. On each of 500 fresh
-training sets of 20 points, we fit the cubic to all 20 points and record its
-test error, together with three estimates of that error that use the 20 points
-alone: leave-one-out ($K = 20$, one point per fold), 5-fold on a single random
-split, and 5-fold repeated over ten splits:
+让我们来测量这条三次曲线上的偏差与噪声。在 500 份各含 20 个点的新训练集上，我们把三次多项式拟合到全部 20 个点并记录它的测试误差，同时给出只用这 20 个点做出的三种误差估计：留一（$K = 20$，每折一个点）、单次随机划分上的 5 折，以及在十次划分上重复的 5 折：
 
 ```{.python .input #generalization-cross-validation-4}
 loo = kfold_splits(rng, 20, K=20, repeats=1)  # K = n: one point per fold
@@ -360,133 +302,63 @@ for name, e in est.items():
     print(f'{name:18s} mean {np.mean(e):.4f}   std {np.std(e):.4f}')
 ```
 
-On average, leave-one-out lands close to the test error, within about a tenth
-of it. Both 5-fold estimates sit above the leave-one-out estimate, reflecting the
-pessimistic bias of training on 16 points instead of 19. Among the three cross-validation estimates, leave-one-out also
-has the smallest standard deviation across the 500 draws, so here the folklore that
-it is the noisier estimate does not hold. Repeating the 5-fold split ten times
-narrows its spread, but not down to that of leave-one-out: much of the spread
-comes from the luck of which 20 points were drawn, not from how they were
-split. For least squares, then, leave-one-out is both cheap and
-the most accurate of the three; for the networks of later chapters, where a
-single fit takes minutes or hours, a coarse split remains the practical choice.
+平均而言，留一法落在离测试误差很近的地方，差距大约在测试误差的十分之一以内。两种 5 折估计都高于留一估计，这反映了在 16 个点而不是 19 个点上训练所带来的悲观偏差。在这三种交叉验证估计里，留一法在 500 次抽取上的标准差（standard deviation）也是最小的，因此“留一法是更吵的那种估计”这则经验之谈在这里并不成立。把 5 折划分重复十次会收窄它的散布，但收不到留一法那么窄：散布的很大一部分来自抽到的是哪 20 个点这一运气，而不是它们如何被划分。因此对最小二乘而言，留一法既便宜，又是三者之中最准确的；对后面各章的网络来说，一次拟合就要花上数分钟乃至数小时，较粗的划分仍然是实际的选择。
 
-Selecting a discrete polynomial degree worked here because our features came in a natural hierarchy $1, x, x^2, \ldots, x^k$. What should we do when a dataset arrives with hundreds of unordered features and no obvious way to drop columns one by one? In :numref:`sec_weight_decay`, we replace discrete feature selection with a continuous penalty on the weight norm.
+这里能够选出一个离散的多项式次数，是因为我们的特征有着天然的层次 $1, x, x^2, \ldots, x^k$。当一份数据集带着数百个没有顺序的特征到来，又没有显而易见的办法把列一个一个丢掉时，应当怎么办？在 :numref:`sec_weight_decay` 中，我们用加在权重范数（norm）上的连续惩罚（penalty），取代离散的特征选择（feature selection）。
 
-## Summary
+## 小结
 
-Supervised learning minimizes empirical risk $R_{\textrm{emp}}[f]$ on a finite training sample while aiming for low population risk $R[f] = \mathbb{E}[l(f(\mathbf{x}), y)]$ on unseen data. Because optimization chooses $\hat{f}$ specifically to fit the training set, $R_{\textrm{emp}}[\hat{f}]$ is optimistically biased downward whenever the model class is flexible enough to absorb label noise. Expected squared test error decomposes into squared bias, estimation variance, and irreducible noise $\sigma^2$: rigid models underfit with high bias, overly flexible models on small samples overfit with high variance, and collecting more training data shrinks variance as $1/n$ without reducing bias. Because training error always favors memorization and repeated queries contaminate the final test set, hyperparameters must be chosen on a held-out validation split or via $K$-fold cross-validation.
+监督学习在有限的训练样本上最小化经验风险 $R_{\textrm{emp}}[f]$，同时追求未见数据上较低的总体风险 $R[f] = \mathbb{E}[l(f(\mathbf{x}), y)]$。因为优化（optimization）专门挑选 $\hat{f}$ 去拟合训练集，只要模型类灵活到能够吸收标签噪声，$R_{\textrm{emp}}[\hat{f}]$ 就会乐观地偏低。期望的平方测试误差分解为平方偏差、估计方差以及不可约噪声 $\sigma^2$：刚硬的模型以高偏差欠拟合，小样本上过于灵活的模型以高方差过拟合，而收集更多训练数据会按 $1/n$ 缩小方差，却不降低偏差。因为训练误差总是偏向死记硬背，反复查询又会污染最终的测试集，超参数必须在留出的验证划分上选择，或者经由 $K$ 折交叉验证来选择。
 
-## Exercises
+## 练习
 
-1. **When IID fails.** Give three examples in which dependent observations
-   make treating a dataset as IID inadvisable. For each, state whether a
-   random train/validation split overestimates or underestimates the
-   generalization error, and describe a split that avoids the problem.
+1. **当独立同分布失效时。**给出三个例子，说明相依（dependent）的观测使得不宜把一份数据集当作独立同分布来对待。对每一个例子，说明随机的训练/验证划分会高估还是低估泛化误差，并描述一种能避开该问题的划分。
 
-
-1. **Exact polynomial regression.** Show that when the $n$ training inputs
-   $x^{(1)}, \ldots, x^{(n)}$ are distinct, a polynomial of degree $n-1$
-   fits the $n$ labels exactly, and explain where distinctness is used.
-   What does least squares return when two inputs coincide but their
-   labels differ?
+1. **精确的多项式回归。**证明：当 $n$ 个训练输入 $x^{(1)}, \ldots, x^{(n)}$ 互不相同时，$n-1$ 次多项式精确地拟合这 $n$ 个标签，并说明“互不相同”这一条件用在何处。当两个输入重合、但它们的标签不同时，最小二乘会返回什么？
    :exlabel:`ex_generalization-exact-polynomial`
 
-1. [code] **A better basis for degree 19.** The high powers $x^{17}$ and
-   $x^{19}$ differ by less than 0.05 anywhere on $[-1, 1]$, so the columns
-   of `features(x, 19)` are nearly parallel. The Chebyshev polynomials
-   $T_0, \ldots, T_{19}$ span the same functions but stay between $-1$
-   and $1$ on the interval.
-    1. Predict first: if we fit degree 19 to the 20 training points in the
-       Chebyshev basis, which of the training error, the test error, and
-       the largest weight will change, and by how much?
-    1. Check your prediction over several runs: replace `features(x, 19)`
-       by `np.polynomial.chebyshev.chebvander(x, 19)` for both the training
-       and the test inputs, and compare the two design matrices'
-       condition numbers (`np.linalg.cond`), the training and test errors,
-       and the largest weights.
-    1. Explain why the two fits are the same polynomial in exact
-       arithmetic, and which of your numbers differ in float64 and why. Does
-       the better basis rescue degree 19 on 20 points? What does your answer
-       say about the size of the weights as a measure of complexity?
+1. [code] **次数 19 的一组更好的基底。**高次幂 $x^{17}$ 与 $x^{19}$ 在 $[-1, 1]$ 上任何一处相差都不到 0.05，因此 `features(x, 19)` 的各列近乎平行。切比雪夫多项式（Chebyshev polynomials）$T_0, \ldots, T_{19}$ 张成同样的函数，但在该区间上停留在 $-1$ 与 $1$ 之间。
+    1. 先做预测：若在切比雪夫基底（basis）上把次数 19 拟合到这 20 个训练点，训练误差、测试误差和最大的权重之中，哪些会改变，改变多少？
+    1. 用若干次运行来检验你的预测：对训练输入和测试输入，都把 `features(x, 19)` 替换成 `np.polynomial.chebyshev.chebvander(x, 19)`，并比较两个设计矩阵的条件数（condition number）（`np.linalg.cond`）、训练误差与测试误差，以及最大的权重。
+    1. 解释为什么在精确算术（exact arithmetic）下两个拟合是同一个多项式，以及你的哪些数字在 float64 中并不相同、为什么不同。更好的基底能否在 20 个点上挽救次数 19？你的答案对于“把权重的大小当作复杂度的度量”说明了什么？
    :exlabel:`ex_generalization-chebyshev-basis`
 
-1. **Optimism of the training error.** ● Consider least squares with a
-   fixed $n \times p$ design matrix $\mathbf{X}$ of full column rank and
-   labels $\mathbf{y} = \mathbf{X}\mathbf{w}^* + \boldsymbol{\epsilon}$,
-   whose noise terms are independent with mean zero and variance
-   $\sigma^2$. The fitted predictions are
-   $\hat{\mathbf{y}} = \mathbf{H}\mathbf{y}$ with
-   $\mathbf{H} = \mathbf{X}(\mathbf{X}^\top\mathbf{X})^{-1}\mathbf{X}^\top$.
-    1. Show that the expected training error is
-       $\mathbb{E}[\|\mathbf{y} - \hat{\mathbf{y}}\|^2]/n = \sigma^2 (n - p)/n$.
-       Hint: $\mathbf{y} - \hat{\mathbf{y}} = (\mathbf{I} - \mathbf{H})\boldsymbol{\epsilon}$,
-       and the trace of $\mathbf{I} - \mathbf{H}$ is $n - p$.
-    1. Draw fresh labels $\mathbf{y}' = \mathbf{X}\mathbf{w}^* + \boldsymbol{\epsilon}'$
-       at the same inputs. Show that the expected error of
-       $\hat{\mathbf{y}}$ on them is $\sigma^2 (n + p)/n$, so that the
-       training error underestimates it by $2\sigma^2 p/n$. Show that
-       $\sigma^2 p/n$ is the variance of the predictions, averaged over
-       the $n$ inputs.
-    1. Evaluate both expressions for the cubic fit of
-       :numref:`subsec_polynomial-curve-fitting` ($n = 20$, $p = 4$,
-       $\sigma = 0.1$) and compare them with the training and test errors
-       of degree 3 over several runs of the experiment. Explain the
-       differences: how much does the training error of a single run
-       spread around its expectation, and why does the formula of (b),
-       which holds at the training inputs, not apply exactly to the test
-       inputs?
+1. **训练误差的乐观性。** ● 考虑最小二乘，其设计矩阵 $\mathbf{X}$ 是固定的 $n \times p$ 矩阵，且列满秩（full column rank），标签为 $\mathbf{y} = \mathbf{X}\mathbf{w}^* + \boldsymbol{\epsilon}$，噪声项相互独立、均值为零、方差为 $\sigma^2$。拟合得到的预测是 $\hat{\mathbf{y}} = \mathbf{H}\mathbf{y}$，其中 $\mathbf{H} = \mathbf{X}(\mathbf{X}^\top\mathbf{X})^{-1}\mathbf{X}^\top$。
+    1. 证明期望训练误差为 $\mathbb{E}[\|\mathbf{y} - \hat{\mathbf{y}}\|^2]/n = \sigma^2 (n - p)/n$。提示：$\mathbf{y} - \hat{\mathbf{y}} = (\mathbf{I} - \mathbf{H})\boldsymbol{\epsilon}$，且 $\mathbf{I} - \mathbf{H}$ 的迹（trace）为 $n - p$。
+    1. 在同一组输入上抽取新的标签 $\mathbf{y}' = \mathbf{X}\mathbf{w}^* + \boldsymbol{\epsilon}'$。证明 $\hat{\mathbf{y}}$ 在这些新标签上的期望误差为 $\sigma^2 (n + p)/n$，因此训练误差把它低估了 $2\sigma^2 p/n$。证明 $\sigma^2 p/n$ 是这些预测的方差，并且已经在 $n$ 个输入上取了平均。
+    1. 对 :numref:`subsec_polynomial-curve-fitting` 中的三次拟合（$n = 20$，$p = 4$，$\sigma = 0.1$）计算这两个表达式，并与该实验若干次运行里次数 3 的训练误差和测试误差相比较。解释其中的差别：单次运行的训练误差在其期望周围散开多大，以及为什么 (b) 的公式在训练输入上成立，却不能精确地用到测试输入上？
    :exlabel:`ex_generalization-optimism`
 
-1. **$K$-fold cross-validation.**
-    1. Suppose that a model trained on $m$ examples has expected
-       generalization error $R(m) = R_\infty + c/m$ with $c > 0$. Each
-       fold's model trains on $(K-1)n/K$ examples. Compute the bias of the
-       $K$-fold estimate relative to $R(n)$, the error of the model trained
-       on all $n$ examples. Express the bias as a fraction of
-       $R(n) - R_\infty$ and evaluate this fraction for $K = 2$, $5$, $10$,
-       and $n$.
-    1. After selecting a hyperparameter by cross-validation, the final
-       model is retrained on all $n$ examples. Explain why a hyperparameter
-       whose best value depends on the training-set size complicates this
-       step, and give an example.
+1. **$K$ 折交叉验证。**
+    1. 设一个在 $m$ 个样本上训练的模型具有期望泛化误差 $R(m) = R_\infty + c/m$，其中 $c > 0$。每一折的模型在 $(K-1)n/K$ 个样本上训练。计算 $K$ 折估计相对于 $R(n)$ 的偏差，这里 $R(n)$ 是在全部 $n$ 个样本上训练的那个模型的误差。把该偏差表示成 $R(n) - R_\infty$ 的一个比例，并对 $K = 2$、$5$、$10$ 以及 $n$ 算出这个比例。
+    1. 用交叉验证选出超参数之后，最终的模型会在全部 $n$ 个样本上重新训练。解释为什么一个其最佳值依赖于训练集大小的超参数会使这一步变复杂，并给出一个例子。
    :exlabel:`ex_generalization-fold-cross-validation`
 
-1. **Leave-one-out shortcut.** ● Leave-one-out cross-validation requires
-   $n$ model fits for a general learner. Consider least squares with the
-   design matrix $\mathbf{X}$, whose rows are $\mathbf{x}^{(i)\top}$. Let
-   $\mathbf{A} = \mathbf{X}^\top\mathbf{X}$ and assume that it remains
-   invertible when any one row of $\mathbf{X}$ is removed. Let
-   $\hat{y}^{(i)}$ be the prediction at $\mathbf{x}^{(i)}$ of the fit on
-   all $n$ examples, let $\hat{y}^{(-i)}$ be the prediction at
-   $\mathbf{x}^{(i)}$ of the fit that omits example $i$, and let
-   $h_i = \mathbf{x}^{(i)\top}\mathbf{A}^{-1}\mathbf{x}^{(i)}$. Use the
-   Sherman--Morrison identity (:numref:`sec_mdl-linear-maps`)
+1. **留一法的捷径。** ● 对一般的学习器，留一交叉验证需要 $n$ 次模型拟合。考虑设计矩阵为 $\mathbf{X}$ 的最小二乘，它的各行是 $\mathbf{x}^{(i)\top}$。令 $\mathbf{A} = \mathbf{X}^\top\mathbf{X}$，并假设去掉 $\mathbf{X}$ 的任意一行之后它仍然可逆。令 $\hat{y}^{(i)}$ 为在全部 $n$ 个样本上的拟合于 $\mathbf{x}^{(i)}$ 处的预测，令 $\hat{y}^{(-i)}$ 为省略样本 $i$ 的那个拟合于 $\mathbf{x}^{(i)}$ 处的预测，并令 $h_i = \mathbf{x}^{(i)\top}\mathbf{A}^{-1}\mathbf{x}^{(i)}$。利用 Sherman–Morrison 恒等式（:numref:`sec_mdl-linear-maps`）
 
    $$(\mathbf{A} - \mathbf{u}\mathbf{u}^\top)^{-1} = \mathbf{A}^{-1} + \frac{\mathbf{A}^{-1}\mathbf{u}\mathbf{u}^\top\mathbf{A}^{-1}}{1 - \mathbf{u}^\top\mathbf{A}^{-1}\mathbf{u}}$$
 
-   with $\mathbf{u} = \mathbf{x}^{(i)}$ to show that
+   取 $\mathbf{u} = \mathbf{x}^{(i)}$，证明
 
    $$y^{(i)} - \hat{y}^{(-i)} = \frac{y^{(i)} - \hat{y}^{(i)}}{1 - h_i}.$$
 
-   State what leave-one-out cross-validation then costs for least
-   squares compared with a single fit.
+   说明与一次拟合相比，最小二乘的留一交叉验证此时的代价是什么。
    :exlabel:`ex_generalization-leave-one-out-shortcut`
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/96)
+[讨论](https://d2l.discourse.group/t/96)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/97)
+[讨论](https://d2l.discourse.group/t/97)
 :end_tab:
 
 :begin_tab:`tensorflow`
-[Discussions](https://d2l.discourse.group/t/234)
+[讨论](https://d2l.discourse.group/t/234)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/17978)
+[讨论](https://d2l.discourse.group/t/17978)
 :end_tab:
 
 <!-- slides -->
@@ -495,33 +367,33 @@ Supervised learning minimizes empirical risk $R_{\textrm{emp}}[f]$ on a finite t
 ::: {.cover}
 [Dive into Deep Learning · §2.6]{.kicker}
 
-Generalization, Bias–Variance & Model Selection<br>
-**empirical vs. population risk · underfitting & overfitting · bias–variance decomposition · cross-validation**
+泛化、偏差–方差与模型选择<br>
+**经验风险与总体风险 · 欠拟合与过拟合 · 偏差–方差分解 · 交叉验证**
 :::
 :::
 
-::: {.slide title="Memorizing Samples vs. Learning Population Patterns"}
-[The Central Problem of Supervised Learning]{.kicker}
+::: {.slide title="死记样本，还是学习总体中的模式"}
+[监督学习的核心问题]{.kicker}
 
-Fitting 20 polynomial weights to 20 noisy points from a cubic curve drives the training loss to zero while failing catastrophically on new inputs:
+把一条三次曲线上 20 个带噪声的点，拿去拟合 20 个多项式权重，会把训练损失压到零，同时在新的输入上灾难性地失败：
 
 @!generalization-polynomial-curve-fitting-6
 
-- **Degree 1 (left — underfitting):** Too rigid to bend; misses both the points and the true curve.
-- **Degree 3 (middle — balanced):** Matches the cubic family and tracks the dashed true curve.
-- **Degree 19 (right — overfitting):** $20$ parameters thread all $20$ noisy points, oscillating wildly between them.
+- **次数 1（左——欠拟合）：**过于刚硬，弯不过来；那些点对不准，真实曲线也对不准。
+- **次数 3（中——平衡）：**与三次多项式这一族相配，并贴着虚线画出的真实曲线。
+- **次数 19（右——过拟合）：**$20$ 个参数穿过全部 $20$ 个带噪声的点，在它们之间剧烈振荡。
 :::
 
-::: {.slide title="Empirical Risk (Training Error) vs. Population Risk"}
-[Statistical Foundations]{.kicker}
+::: {.slide title="经验风险（训练误差）与总体风险"}
+[统计基础]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$R_{\textrm{emp}}[f] = \frac{1}{n} \sum_{i=1}^n l\bigl(f(\mathbf{x}^{(i)}), y^{(i)}\bigr), \quad R[f] = \mathbb{E}_{(\mathbf{x}, y) \sim P}\Bigl[l\bigl(f(\mathbf{x}), y\bigr)\Bigr]$$
 
-- **Empirical risk ($R_{\textrm{emp}}[f]$):** Average loss on the $n$ training examples $\mathcal{D}$; minimized during training.
-- **Population risk ($R[f]$):** Expected loss on unseen examples drawn from $P(\mathbf{x}, y)$; governs deployment accuracy.
-- **Generalization gap ($R[\hat{f}] - R_{\textrm{emp}}[\hat{f}]$):** Measures how much worse $\hat{f}$ performs on new data than on $\mathcal{D}$.
+- **经验风险（$R_{\textrm{emp}}[f]$）：**$n$ 个训练样本 $\mathcal{D}$ 上的平均损失；在训练过程中被最小化。
+- **总体风险（$R[f]$）：**从 $P(\mathbf{x}, y)$ 抽取的未见样本上的期望损失；它支配部署时的准确率（accuracy）。
+- **泛化差距（$R[\hat{f}] - R_{\textrm{emp}}[\hat{f}]$）：**度量 $\hat{f}$ 在新数据上比在 $\mathcal{D}$ 上差多少。
 :::
 
 ::: {.col .fig}
@@ -530,15 +402,15 @@ $$R_{\textrm{emp}}[f] = \frac{1}{n} \sum_{i=1}^n l\bigl(f(\mathbf{x}^{(i)}), y^{
 :::
 :::
 
-::: {.slide title="Why Training Error Is Optimistically Biased Downward"}
-[The Optimism of Empirical Risk Minimization]{.kicker}
+::: {.slide title="为什么训练误差会乐观地偏低"}
+[经验风险最小化的乐观性]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\mathbb{E}\bigl[R_{\textrm{emp}}\bigr] = \sigma^2\Bigl(1 - \frac{p}{n}\Bigr), \qquad \mathbb{E}\bigl[R_{\textrm{in-sample}}\bigr] = \sigma^2\Bigl(1 + \frac{p}{n}\Bigr)$$
 
-- **Selection bias of optimization:** Because $\hat{f}$ is chosen to minimize loss *on $\mathcal{D}$*, each fitted parameter absorbs $\sigma^2/n$ of training noise.
-- **Exact interpolation at $p = n = 20$:** Expected training MSE vanishes ($\sigma^2(1 - 20/20) = 0$) even when fitting pure noise.
+- **优化的选择偏差（selection bias）：**因为 $\hat{f}$ 被选来最小化*$\mathcal{D}$ 上*的损失，每一个拟合出来的参数都吸收了 $\sigma^2/n$ 的训练噪声。
+- **$p = n = 20$ 处的精确插值：**即便拟合的是纯噪声，期望的训练均方误差也会消失（$\sigma^2(1 - 20/20) = 0$）。
 :::
 
 ::: {.col .fig}
@@ -547,14 +419,14 @@ $$\mathbb{E}\bigl[R_{\textrm{emp}}\bigr] = \sigma^2\Bigl(1 - \frac{p}{n}\Bigr), 
 :::
 :::
 
-::: {.slide title="Polynomial Regression: Linear Fitting on Monomials"}
-[Controlled Capacity Benchmark]{.kicker}
+::: {.slide title="多项式回归：在单项式上做线性拟合"}
+[容量受控的基准]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 @generalization-polynomial-curve-fitting-3
 
-- **Linear in the weights $\mathbf{w}$:** Mapping $x \in [-1, 1]$ to $[1, x, x^2, \ldots, x^d]$ turns degree-$d$ polynomial fitting into linear least squares $\hat{\mathbf{y}} = \mathbf{X}\mathbf{w}$ on $n = 20$ points from $f^*(x) = 5 + 1.2x - 3.4x^2 + 5.6x^3$ ($\sigma = 0.1$).
+- **对权重 $\mathbf{w}$ 是线性的：**把 $x \in [-1, 1]$ 映射到 $[1, x, x^2, \ldots, x^d]$，就把 $d$ 次多项式的拟合变成 $n = 20$ 个点上的线性最小二乘 $\hat{\mathbf{y}} = \mathbf{X}\mathbf{w}$，这些点来自 $f^*(x) = 5 + 1.2x - 3.4x^2 + 5.6x^3$（$\sigma = 0.1$）。
 :::
 
 ::: {.col .fig}
@@ -563,14 +435,14 @@ $$\mathbb{E}\bigl[R_{\textrm{emp}}\bigr] = \sigma^2\Bigl(1 - \frac{p}{n}\Bigr), 
 :::
 :::
 
-::: {.slide title="Degrees 1, 3, and 19: Errors and Weight Explosion"}
-[Quantitative Diagnosis]{.kicker}
+::: {.slide title="次数 1、3 与 19：误差与权重爆炸"}
+[定量诊断]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 @!generalization-polynomial-curve-fitting-4
 
-- **Why weights explode at degree 19:** High powers $x^{17}$ and $x^{19}$ are nearly collinear on $[-1, 1]$, so least squares cancels huge alternating coefficients ($|\hat{w}_j| > 10^6$) to thread the 20 points.
+- **次数 19 处权重为何会爆炸：**高次幂 $x^{17}$ 与 $x^{19}$ 在 $[-1, 1]$ 上近乎共线（collinear），于是最小二乘用巨大的、正负交替的系数（$|\hat{w}_j| > 10^6$）相互抵消，以穿过这 20 个点。
 :::
 
 ::: {.col .fig}
@@ -579,16 +451,16 @@ $$\mathbb{E}\bigl[R_{\textrm{emp}}\bigr] = \sigma^2\Bigl(1 - \frac{p}{n}\Bigr), 
 :::
 :::
 
-::: {.slide title="The U-Shaped Test Error Curve Across Degrees 1 to 19"}
-[Training vs. Generalization Trajectory]{.kicker}
+::: {.slide title="从次数 1 到 19 的 U 形测试误差曲线"}
+[训练与泛化的轨迹]{.kicker}
 
-Sweeping polynomial degree $d$ from $1$ to $19$ contrasts the monotonic decline of training error with the U-shaped trajectory of test error:
+把多项式次数 $d$ 从 $1$ 扫到 $19$，训练误差的单调下降与测试误差的 U 形轨迹形成对照：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Monotonic training error:** Because degree $d+1$ strictly contains degree $d$ (by setting $w_{d+1} = 0$), adding monomials can *never* increase least-squares training error.
-- **Test error sweet spot ($d = 3$):** Test MSE drops by two orders of magnitude from $d = 1$ to $d = 3$, then climbs relentlessly as extra parameters fit noise.
-- **Diagnostic rule:** High training error signals **underfitting**; low training error paired with a large generalization gap signals **overfitting**.
+- **单调的训练误差：**因为次数 $d+1$ 严格包含次数 $d$（只要令 $w_{d+1} = 0$），增加单项式*永远不会*提高最小二乘的训练误差。
+- **测试误差的最佳位置（$d = 3$）：**测试均方误差从 $d = 1$ 到 $d = 3$ 下降两个数量级，然后随着额外的参数去拟合噪声而持续攀升。
+- **诊断规则：**训练误差高，表示**欠拟合**；训练误差低、同时泛化差距大，表示**过拟合**。
 :::
 
 ::: {.col .fig .big}
@@ -597,15 +469,15 @@ Sweeping polynomial degree $d$ from $1$ to $19$ contrasts the monotonic decline 
 :::
 :::
 
-::: {.slide title="The Bias–Variance Decomposition of Expected Test Error"}
-[Theoretical Decomposition]{.kicker}
+::: {.slide title="期望测试误差的偏差–方差分解"}
+[理论分解]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\mathbb{E}_{\mathcal{D}, \epsilon}\Bigl[\bigl(y - \hat{f}_{\mathcal{D}}(x)\bigr)^2\Bigr] = \bigl(f^*(x) - \bar{f}(x)\bigr)^2 + \operatorname{Var}_{\mathcal{D}}\bigl(\hat{f}_{\mathcal{D}}(x)\bigr) + \sigma^2$$
 
-- **Squared bias:** Systematic approximation error of the model family even with infinite data (dominates in rigid models $d = 1, 2$).
-- **Variance & noise $\sigma^2$:** Sensitivity of $\hat{f}_{\mathcal{D}}$ to random training sample noise (dominates in flexible models $d \gg 3$), above the irreducible floor $\sigma^2$.
+- **平方偏差：**即便拥有无穷的数据，模型族仍然存在的系统性逼近误差（在刚硬的模型 $d = 1, 2$ 中占主导）。
+- **方差与噪声 $\sigma^2$：**$\hat{f}_{\mathcal{D}}$ 对训练样本中随机噪声的敏感程度（在灵活的模型 $d \gg 3$ 中占主导），位于不可约的底 $\sigma^2$ 之上。
 :::
 
 ::: {.col .fig}
@@ -614,16 +486,16 @@ $$\mathbb{E}_{\mathcal{D}, \epsilon}\Bigl[\bigl(y - \hat{f}_{\mathcal{D}}(x)\big
 :::
 :::
 
-::: {.slide title="Empirical Bias² and Variance Across Polynomial Degrees"}
-[Measuring the Decomposition]{.kicker}
+::: {.slide title="各多项式次数上的经验平方偏差与方差"}
+[测量这一分解]{.kicker}
 
-By redrawing the 20-point training noise $200$ times at fixed inputs, we compute $\textrm{bias}^2$ (from the noiseless average fit) and $\textrm{variance}$ (from the spread across the 200 fits) at every degree:
+在固定的输入上把 20 个点的训练噪声重抽 $200$ 次，我们在每一个次数上计算 $\textrm{bias}^2$（来自无噪声的平均拟合）和 $\textrm{variance}$（来自这 200 次拟合的散布）：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Squared bias collapses at $d = 3$:** Huge at $d = 1, 2$ (where lines and parabolas cannot match a cubic), then drops to zero for all $d \geq 3$ because every family $d \geq 3$ contains $f^*(x)$.
-- **Variance climbs monotonically:** Scales as $\approx \sigma^2 (d + 1) / n$ at low degrees before exploding as the Vandermonde matrix becomes nearly singular near $d = 19$.
-- **Optimal trade-off:** The sum $\textrm{bias}^2 + \textrm{variance} + \sigma^2$ achieves its minimum at $d = 3$.
+- **平方偏差在 $d = 3$ 处塌缩：**在 $d = 1, 2$ 处非常大（直线和抛物线（parabola）无法匹配一条三次曲线），然后对所有 $d \geq 3$ 降到零，因为每一个族 $d \geq 3$ 都包含 $f^*(x)$。
+- **方差单调攀升：**在低次数处大约按 $\sigma^2 (d + 1) / n$ 缩放，然后在 Vandermonde 矩阵于 $d = 19$ 附近近乎奇异（singular）时爆炸。
+- **最优的权衡：**和 $\textrm{bias}^2 + \textrm{variance} + \sigma^2$ 在 $d = 3$ 处达到最小。
 :::
 
 ::: {.col .fig}
@@ -632,16 +504,16 @@ By redrawing the 20-point training noise $200$ times at fixed inputs, we compute
 :::
 :::
 
-::: {.slide title="Model Complexity and the Classical Capacity Curve"}
-[Bias–Variance Trade-Off]{.kicker}
+::: {.slide title="模型复杂度与经典的容量曲线"}
+[偏差–方差权衡]{.kicker}
 
-Across classical parametric model families, increasing capacity shifts error from bias to variance:
+在经典的参数模型族里，提高容量会把误差从偏差转移到方差：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Left of optimum (Underfitting):** Model capacity is too low; high bias keeps both training risk and population risk elevated.
-- **Right of optimum (Overfitting):** Capacity outstrips the information in $n$ examples; training error drops below the noise floor $\sigma^2$ while variance drives test risk up.
-- **Weight norm as continuous capacity:** Even at degree 19, functions with small coefficients $\|\mathbf{w}\|_2$ cannot oscillate wildly—motivating weight decay in the next section.
+- **最优点的左侧（欠拟合）：**模型容量太低；高偏差使训练风险和总体风险都居高不下。
+- **最优点的右侧（过拟合）：**容量超出了 $n$ 个样本里的信息；训练误差降到噪声底 $\sigma^2$ 以下，方差则把测试风险推高。
+- **权重范数作为连续的容量：**即便在次数 19，系数 $\|\mathbf{w}\|_2$ 很小的函数也无法剧烈振荡——这正是下一节引入权重衰减的动机。
 :::
 
 ::: {.col .fig .big}
@@ -650,14 +522,14 @@ Across classical parametric model families, increasing capacity shifts error fro
 :::
 :::
 
-::: {.slide title="Dataset Scale: More Data Cures Variance, Never Bias"}
-[Sample Complexity]{.kicker}
+::: {.slide title="数据集规模：更多数据治好方差，治不了偏差"}
+[样本复杂度（sample complexity）]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 @!generalization-dataset-size
 
-- **Variance decays as $O(p / n)$:** Growing $n$ from $20$ to $1{,}000$ brings degree-19 test MSE right down to the $\sigma^2 = 0.01$ floor, whereas the underfitted degree-1 line stays stuck near $2$.
+- **方差按 $O(p / n)$ 衰减：**把 $n$ 从 $20$ 增到 $1{,}000$，会把次数 19 的测试均方误差一直压到噪声底 $\sigma^2 = 0.01$，而欠拟合的次数 1 那条直线仍然卡在 $2$ 附近。
 :::
 
 ::: {.col .fig}
@@ -666,14 +538,14 @@ Across classical parametric model families, increasing capacity shifts error fro
 :::
 :::
 
-::: {.slide title="Principled Model Selection: The Three-Way Data Split"}
-[Preventing Test-Set Leakage]{.kicker}
+::: {.slide title="有原则的模型选择：三路数据划分"}
+[防止测试集泄漏]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Never select on training error:** Training error always favors the most complex, memorization-prone model ($d = 19$).
-- **Never tune on the test set:** Repeatedly querying the test set fits hyperparameters to test-set noise.
-- **Three-way partition:** Fit $(\mathbf{w}, b)$ on the **training split**, select hyperparameters $(d, \eta, \lambda)$ on the **validation split**, and evaluate the winner **once** on the **test split**.
+- **不要根据训练误差来选择：**训练误差总是偏向最复杂、最倾向于死记硬背的模型（$d = 19$）。
+- **不要在测试集上调节：**反复查询测试集，会把超参数拟合到测试集的噪声上。
+- **三路划分：**在**训练划分**上拟合 $(\mathbf{w}, b)$，在**验证划分**上选择超参数 $(d, \eta, \lambda)$，再在**测试划分**上对胜者**只**评估一次。
 :::
 
 ::: {.col .fig .big}
@@ -682,16 +554,16 @@ Across classical parametric model families, increasing capacity shifts error fro
 :::
 :::
 
-::: {.slide title="K-Fold Cross-Validation When Data Are Scarce"}
-[Sample-Efficient Validation]{.kicker}
+::: {.slide title="数据稀缺时的 K 折交叉验证"}
+[省样本的验证]{.kicker}
 
-When total data are scarce ($n = 20$), carving out a separate validation split wastes precious training examples. **$K$-fold cross-validation** partitions the $n$ examples into $K$ equal folds:
+当数据总量稀缺（$n = 20$）时，单独切出一份验证划分会浪费宝贵的训练样本。**$K$ 折交叉验证**把 $n$ 个样本划分成 $K$ 个大小相等的折：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Rotate the held-out fold:** In round $k \in \{1, \ldots, K\}$, train from scratch on $K - 1$ folds ($\frac{K-1}{K}n$ examples) and validate on held-out fold $k$; average the $K$ validation scores.
-- **Refit the winner:** Once the best hyperparameter $d^*$ is selected, retrain the final model on all $n$ examples.
-- **Choosing $K$ ($5$ or $10$ vs. $K = n$):** Smaller $K$ trains on fewer examples per fold (slight pessimistic bias); leave-one-out ($K = n$) is nearly unbiased but costs $n$ fits for a general learner (one for least squares).
+- **轮换留出的那一折：**在第 $k$ 轮（$k \in \{1, \ldots, K\}$）里，在 $K - 1$ 折（$\frac{K-1}{K}n$ 个样本）上从头训练，并在留出的第 $k$ 折上验证；再对 $K$ 个验证得分取平均。
+- **重新拟合胜者：**一旦选出最佳超参数 $d^*$，就在全部 $n$ 个样本上重新训练最终的模型。
+- **如何选择 $K$（$5$ 或 $10$，对比 $K = n$）：**较小的 $K$ 使每一折在更少的样本上训练（带有轻微的悲观偏差）；留一（$K = n$）几乎无偏，但对一般的学习器要付出 $n$ 次拟合的代价（最小二乘只需要一次）。
 :::
 
 ::: {.col .fig}
@@ -700,17 +572,17 @@ When total data are scarce ($n = 20$), carving out a separate validation split w
 :::
 :::
 
-::: {.slide title="Selecting Degree via 5-Fold Cross-Validation"}
-[Cross-Validation in Code]{.kicker}
+::: {.slide title="用 5 折交叉验证选择次数"}
+[代码中的交叉验证]{.kicker}
 
-Using strictly the $n = 20$ training examples ($K = 5$, so each fold trains on $16$ points and validates on $4$), 5-fold cross-validation locates the bottom of the test-error curve without ever seeing the test set:
+严格只用 $n = 20$ 个训练样本（$K = 5$，因此每一折在 $16$ 个点上训练、在 $4$ 个点上验证），5 折交叉验证就能找到测试误差曲线的底部，而永远看不到测试集：
 
 ::: {.cols .vc}
 ::: {.col}
 @!generalization-cross-validation-2
 
-- **Accurate model selection:** Cross-validation consistently picks degree $3$ (or a neighboring degree whose test MSE is within a tiny fraction of optimal).
-- **Why CV can rise earlier at high degrees:** Each fold trains on $16$ points rather than $20$, so degree $15$ already interpolates the fold and explodes on held-out boundary points.
+- **准确的模型选择：**交叉验证始终选出次数 $3$（或者一个相邻的次数，其测试均方误差与最优只差极小的一个比例）。
+- **为什么高次处交叉验证可能更早上升：**每一折在 $16$ 个点而不是 $20$ 个点上训练，因此次数 $15$ 已经插值了这一折，并在留出的边界点上爆炸。
 :::
 
 ::: {.col .fig}
@@ -719,32 +591,32 @@ Using strictly the $n = 20$ training examples ($K = 5$, so each fold trains on $
 :::
 :::
 
-::: {.slide title="Concept Check: Risk Gaps, Sample Size & CV Cost"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：风险差距、样本量与交叉验证的代价"}
+[检查你的理解]{.kicker}
 
-Apply the principles of generalization and model selection to these three problems:
+把泛化与模型选择的原则用到下面三个问题上：
 
-1. **Statistical significance of a gap:** A model achieves training loss $0.020$ and validation loss $0.030$ on $n' = 400$ held-out examples, where per-example loss has standard deviation $\sigma_l = 0.04$. Could this $0.010$ gap be a random fluctuation of the validation set?
-2. **When to collect more data:** Model A has training error $1.9$ and validation error $2.0$. Model B has training error $10^{-14}$ and validation error $10^4$. For which model will collecting $10\times$ more training examples improve validation performance?
-3. **Leave-one-out shortcut:** Naive leave-one-out CV over $19$ polynomial degrees on $n = 20$ points needs $19 \times 20 = 380$ fits. With the identity $y^{(i)} - \hat{y}^{(-i)} = (y^{(i)} - \hat{y}^{(i)}) / (1 - H_{ii})$, $\mathbf{H} = \mathbf{X}(\mathbf{X}^\top\mathbf{X})^{-1}\mathbf{X}^\top$, how many fits are needed?
+1. **差距的统计显著性（statistical significance）：**一个模型在 $n' = 400$ 个留出样本上达到训练损失 $0.020$、验证损失 $0.030$，其中逐个样本的损失具有标准差 $\sigma_l = 0.04$。这个 $0.010$ 的差距，会不会只是验证集的一次随机波动？
+2. **何时去收集更多数据：**模型 A 的训练误差为 $1.9$，验证误差为 $2.0$。模型 B 的训练误差为 $10^{-14}$，验证误差为 $10^4$。对哪个模型而言，再收集 $10$ 倍的训练样本会改善验证表现？
+3. **留一法的捷径：**在 $n = 20$ 个点上，对 $19$ 个多项式次数做朴素的留一交叉验证，需要 $19 \times 20 = 380$ 次拟合。利用恒等式 $y^{(i)} - \hat{y}^{(-i)} = (y^{(i)} - \hat{y}^{(i)}) / (1 - H_{ii})$，其中 $\mathbf{H} = \mathbf{X}(\mathbf{X}^\top\mathbf{X})^{-1}\mathbf{X}^\top$，需要多少次拟合？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. The standard error is $\sigma_l / \sqrt{n'} = 0.04 / 20 = 0.002$, so the $0.010$ gap is $5$ standard errors: a genuine gap.
-2. **Model B** (overfitting, high variance; more data crushes variance). Model A underfits (high bias): more data leaves it near $2.0$, so it needs a richer model class.
-3. Only **$19$ fits** (one per degree): one fit's residuals and the diagonal $H_{ii}$ give the exact leave-one-out residuals in $O(n)$ arithmetic.
+1. 标准误（standard error）为 $\sigma_l / \sqrt{n'} = 0.04 / 20 = 0.002$，因此 $0.010$ 的差距相当于 $5$ 个标准误：这是真正的差距。
+2. **模型 B**（过拟合，方差很高；更多的数据会压低方差）。模型 A 欠拟合（偏差很高）：更多的数据仍让它停在 $2.0$ 附近，因此它需要一个更丰富的模型类。
+3. 只需要 **$19$ 次拟合**（每个次数一次）：一次拟合的残差与对角线 $H_{ii}$，就能以 $O(n)$ 次算术运算给出精确的留一残差。
 :::
 :::
 
-::: {.slide title="Summary & Key Takeaways"}
-[Summary]{.kicker}
+::: {.slide title="小结与要点"}
+[小结]{.kicker}
 
-| Concept / Phenomenon | Mathematical Expression | Scaling / Behavior | Practical Action / Remedy |
+| 概念 / 现象 | 数学表达式 | 规模规律 / 行为 | 实际做法 / 补救 |
 |---|---|---|---|
-| **Empirical vs. True Risk** | $R_{\textrm{emp}}[f] = \frac{1}{n}\sum_i l_i$ vs. $R[f] = \mathbb{E}[l]$ | $\mathbb{E}[R_{\textrm{emp}}] = \sigma^2(1 - p/n) < \mathbb{E}[R]$ | Never evaluate or select models on training error |
-| **Underfitting (High Bias)** | $\textrm{bias}^2(x) = (\bar{f}(x) - f^*(x))^2 \gg \sigma^2$ | Both train and val errors high ($d=1$) | Increase model capacity / add features (more data won't help) |
-| **Overfitting (High Variance)** | $\operatorname{Var}(\hat{f}_{\mathcal{D}}(x)) \approx \sigma^2 p / n \gg \sigma^2$ | Train error $\to 0$, val error explodes ($d=19$) | Add training data ($n \uparrow$), reduce $p$, or apply weight decay (§{sec_weight_decay}) |
-| **Bias–Variance Identity** | $\mathbb{E}[(y - \hat{f}(x))^2] = \textrm{bias}^2 + \operatorname{Var} + \sigma^2$ | U-shaped test risk minimized at intermediate $d^*$ | Balance approximation capacity against sample size $n$ |
-| **Validation & $K$-Fold CV** | Average loss across $K$ held-out folds $\mathcal{D}_k$ | Trains on $\frac{K-1}{K}n$ points per fold ($K=5$ or $10$) | Tune all hyperparameters on val/CV; touch test set only once |
+| **经验风险与真实风险** | $R_{\textrm{emp}}[f] = \frac{1}{n}\sum_i l_i$ 对比 $R[f] = \mathbb{E}[l]$ | $\mathbb{E}[R_{\textrm{emp}}] = \sigma^2(1 - p/n) < \mathbb{E}[R]$ | 不要根据训练误差评估或选择模型 |
+| **欠拟合（高偏差）** | $\textrm{bias}^2(x) = (\bar{f}(x) - f^*(x))^2 \gg \sigma^2$ | 训练误差与验证误差都高（$d=1$） | 提高模型容量 / 增加特征（更多数据没有帮助） |
+| **过拟合（高方差）** | $\operatorname{Var}(\hat{f}_{\mathcal{D}}(x)) \approx \sigma^2 p / n \gg \sigma^2$ | 训练误差 $\to 0$，验证误差爆炸（$d=19$） | 增加训练数据（$n \uparrow$），减小 $p$，或使用权重衰减（§{sec_weight_decay}） |
+| **偏差–方差恒等式** | $\mathbb{E}[(y - \hat{f}(x))^2] = \textrm{bias}^2 + \operatorname{Var} + \sigma^2$ | U 形的测试风险在中间的 $d^*$ 处达到最小 | 在逼近容量与样本量 $n$ 之间取得平衡 |
+| **验证与 $K$ 折交叉验证** | 对 $K$ 个留出折 $\mathcal{D}_k$ 上的损失取平均 | 每一折在 $\frac{K-1}{K}n$ 个点上训练（$K=5$ 或 $10$） | 在验证或交叉验证上调节全部超参数；测试集只使用一次 |
 :::

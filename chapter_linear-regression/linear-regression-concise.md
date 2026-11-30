@@ -3,12 +3,12 @@
 tab.interact_select('mxnet', 'pytorch', 'tensorflow', 'jax')
 ```
 
-# Concise Implementation of Linear Regression
+# 线性回归的简洁实现（Concise Implementation of Linear Regression）
 :label:`sec_linear_concise`
 
-In :numref:`sec_linear_scratch`, we built every piece of linear regression from raw tensors: parameter allocation, the affine forward pass, the squared loss, reverse-mode differentiation, the minibatch generator, and the SGD update step. In :numref:`sec_oo-design`, we organized those components into reusable base classes (`d2l.Module`, `d2l.DataModule`, and `d2l.Trainer`) and verified that `LinearRegressionScratch` trained through `trainer.fit(model, data)` reproduced our benchmark results.
+在 :numref:`sec_linear_scratch` 中，我们用原始张量（tensor）搭起线性回归（linear regression）的每一块：参数（parameter）的分配、仿射前向传播（affine forward pass）、平方损失（squared loss）、反向模式微分（reverse-mode differentiation）、小批量（minibatch）生成器，以及随机梯度下降（stochastic gradient descent, SGD）的更新步骤。在 :numref:`sec_oo-design` 中，我们把这些组件组织成可复用的基类（base class）`d2l.Module`、`d2l.DataModule` 和 `d2l.Trainer`，并验证了经由 `trainer.fit(model, data)` 训练（training）的 `LinearRegressionScratch` 复现了我们的基准（benchmark）结果。
 
-Writing and testing raw parameter tensors and update rules by hand was straightforward for a 3-parameter linear model, but modern architectures like ResNet-50 (:numref:`sec_resnet`) or GPT (:numref:`sec_gpt`) manage millions to billions of parameters across dozens of layers and train with stateful adaptive optimizers. Deep learning frameworks—PyTorch :cite:`Paszke.Gross.Massa.ea.2019`, JAX :cite:`Frostig.Johnson.Leary.2018` (with Flax and Optax), TensorFlow :cite:`Abadi.Barham.Chen.ea.2016`, and MXNet :cite:`Chen.Li.Li.ea.2015`—therefore provide hardware-tuned layers, numerically tested loss primitives, and standard optimizers out of the box. In this section, we see how concisely we can express linear regression by plugging those high-level building blocks into `d2l.Module` and `d2l.Trainer`.
+亲手编写并测试原始的参数张量与更新规则，对一个只有 3 个参数的线性模型（linear model）来说十分直接；但 ResNet-50（:numref:`sec_resnet`）或 GPT（:numref:`sec_gpt`）这类现代架构（architecture），要在几十个层（layer）里管理从数百万到数十亿个参数，并用有状态的自适应优化器（stateful adaptive optimizer）来训练。因此，深度学习（deep learning）框架（framework）——PyTorch :cite:`Paszke.Gross.Massa.ea.2019`、JAX :cite:`Frostig.Johnson.Leary.2018`（连同 Flax 与 Optax）、TensorFlow :cite:`Abadi.Barham.Chen.ea.2016`，以及 MXNet :cite:`Chen.Li.Li.ea.2015`——开箱即提供针对硬件调优（hardware-tuned）的层、经过数值检验的损失原语（primitive），以及标准的优化器。本节要看的是，把这些高层构件（building block）接进 `d2l.Module` 和 `d2l.Trainer` 之后，线性回归可以表达得有多么简洁。
 
 ```{.python .input #linear-regression-concise-concise-implementation-of-linear-regression}
 %%tab mxnet
@@ -49,24 +49,24 @@ import optax
 from d2l import jax as d2l
 ```
 
-## The Fully Connected Layer
+## 全连接层（The Fully Connected Layer）
 
-In our concise implementation, a subclass `LinearRegression(d2l.Module)` wraps a single built-in fully connected layer with one output unit, initializing its weights from $\mathcal{N}(0, 0.01^2)$ and its bias to zero.
+在我们的简洁实现（concise implementation）里，子类 `LinearRegression(d2l.Module)` 包住一个内置的全连接层（fully connected layer），它只有一个输出单元（output unit），权重（weight）从 $\mathcal{N}(0, 0.01^2)$ 初始化，偏置（bias）则置为零。
 
 :begin_tab:`pytorch`
-PyTorch's `nn.LazyLinear(1)` requires only the output dimension at construction time and infers the number of input features $d$ automatically on the first forward pass.
+PyTorch 的 `nn.LazyLinear(1)` 在构造时只需要输出维度，并在第一次前向传播时自动推断输入特征（feature）的个数 $d$。
 :end_tab:
 
 :begin_tab:`mxnet`
-Gluon's `nn.Dense(1)` likewise infers its input dimension lazily when the first minibatch passes through it.
+Gluon 的 `nn.Dense(1)` 同样在第一个小批量通过时，延迟（lazy）推断其输入维度。
 :end_tab:
 
 :begin_tab:`tensorflow`
-Keras's `layers.Dense(1)` also infers its input width lazily on the first call.
+Keras 的 `layers.Dense(1)` 也在第一次调用时延迟推断其输入宽度。
 :end_tab:
 
 :begin_tab:`jax`
-Flax NNX layers allocate parameters eagerly upon construction, so `nnx.Linear` takes both the input dimension (`num_inputs`, which we set to `2`) and the output dimension (`1`).
+Flax NNX 的层在构造时就急切（eager）分配参数，因此 `nnx.Linear` 同时接收输入维度（`num_inputs`，我们设为 `2`）和输出维度（`1`）。
 :end_tab:
 
 ```{.python .input #linear-regression-concise-defining-the-model-1}
@@ -119,16 +119,14 @@ class LinearRegression(d2l.Module):  #@save
             rngs=rngs)
 ```
 
-Notice that `LinearRegression` does not even need to define `forward`: it
-inherits `Module.forward` from :numref:`sec_oo-design`, which delegates directly
-to `self.net(X)`.
+注意，`LinearRegression` 甚至不必定义 `forward`：它继承 :numref:`sec_oo-design` 中的 `Module.forward`，而该方法直接委托给 `self.net(X)`。
 
-## The Loss Function
+## 损失函数（The Loss Function）
 
-Instead of writing $(\hat{y} - y)^2 / 2$ by hand, we delegate `loss` to the framework's built-in mean squared error primitive. Standard mean squared error omits the $\frac{1}{2}$ factor of our scratch loss, so it is twice our scratch value and levels off at $\sigma^2 = 10^{-4}$ rather than $\sigma^2 / 2$.
+我们不再手写 $(\hat{y} - y)^2 / 2$，而是把 `loss` 委托给框架内置的均方误差（mean squared error, MSE）原语。标准均方误差省去了我们从零开始（from scratch）的损失里的 $\frac{1}{2}$ 因子，因此它是从零开始那个值的两倍，并在 $\sigma^2 = 10^{-4}$ 而不是 $\sigma^2 / 2$ 处趋于平稳。
 
 :begin_tab:`mxnet`
-MXNet's `gluon.loss.L2Loss` already includes the $\frac{1}{2}$ factor, so we multiply it by $2$ to match standard mean squared error.
+MXNet 的 `gluon.loss.L2Loss` 已经包含 $\frac{1}{2}$ 因子，因此我们把它乘以 $2$，使之与标准均方误差一致。
 :end_tab:
 
 ```{.python .input #linear-regression-concise-defining-the-loss-function}
@@ -162,9 +160,9 @@ def loss(self, y_hat, y):
     return optax.squared_error(y_hat, y).mean()
 ```
 
-## The Optimizer
+## 优化器（The Optimizer）
 
-Similarly, `configure_optimizers` returns the framework's built-in minibatch SGD optimizer, wired to the module's registered parameters and learning rate `self.lr`:
+类似地，`configure_optimizers` 返回框架内置的小批量随机梯度下降优化器，并把它接到模块（module）已注册的参数与学习率（learning rate）`self.lr` 上：
 
 ```{.python .input #linear-regression-concise-defining-the-optimization-algorithm}
 %%tab pytorch
@@ -195,9 +193,9 @@ def configure_optimizers(self):
                          'sgd', {'learning_rate': self.lr})
 ```
 
-## Training with Framework Components
+## 用框架组件训练（Training with Framework Components）
 
-With `LinearRegression` defined, training reduces to instantiating the data module, the model (with learning rate $\eta = 0.015$, halved from our scratch rate $\eta = 0.03$ to compensate for the doubled MSE gradient), and `d2l.Trainer(max_epochs=10)`, then calling `trainer.fit(model, data)`:
+定义好 `LinearRegression` 之后，训练就简化为实例化数据模块和模型，以及 `d2l.Trainer(max_epochs=10)`，然后调用 `trainer.fit(model, data)`。模型的学习率取 $\eta = 0.015$，即把我们从零开始时的学习率 $\eta = 0.03$ 减半，用以补偿加倍后的均方误差梯度（gradient）：
 
 ```{.python .input #linear-regression-concise-training-1}
 %%tab pytorch
@@ -232,8 +230,7 @@ trainer.fit(model, data)
 print(f"validation loss: {trainer.history['val_loss'][-1]:.2e}")
 ```
 
-The final validation loss lands within roughly $3\%$ of the theoretical noise
-floor $\sigma^2 = 10^{-4}$, mirroring our from-scratch implementation. Let us add a small helper method `get_w_b` to extract the learned weight tensor and bias from the framework layer and compare them against $(\mathbf{w}^*, b^*)$:
+最终的验证损失（validation loss）与理论噪声下限（noise floor）$\sigma^2 = 10^{-4}$ 的相对差距大约在 $3\%$ 以内，与我们从零开始的实现一致。我们再加一个小的辅助方法 `get_w_b`，从框架的层中取出学到的权重张量与偏置，并把它们同 $(\mathbf{w}^*, b^*)$ 比较：
 
 ```{.python .input #linear-regression-concise-training-2}
 %%tab pytorch
@@ -271,102 +268,48 @@ print('error in w:', ', '.join(f'{e:.1e}' for e in w_error))
 print('error in b:', ', '.join(f'{e:.1e}' for e in b_error))
 ```
 
-Once again, the errors in $\hat{\mathbf{w}}$ and $\hat{b}$ stay within about a
-thousandth, matching our scratch run because the dominant error sources (label
-noise across $1{,}000$ examples and the remaining distance after $10$ epochs) are
-identical regardless of who wrote the layer.
+$\hat{\mathbf{w}}$ 与 $\hat{b}$ 的误差再次保持在大约千分之一以内，与从零开始的那次运行相符。占主导的误差来源是相同的，不论这层出自谁的手笔：一是散布在 $1{,}000$ 个样例（example）上的标签（label）噪声，二是 $10$ 轮（epoch）之后剩余的距离。
 
-Everything we checked in the past three sections leaned on knowing the
-ground-truth parameters, a luxury we never have on real datasets; in
-:numref:`sec_generalization_basics`, we tackle how to judge models strictly from
-held-out data.
+前三节里我们所核对的一切，都倚仗知道真值（ground truth）参数；在真实的数据集（dataset）上，我们从来没有这种奢侈。在 :numref:`sec_generalization_basics` 中，我们转而讨论如何严格依据留出数据（held-out data）来评判模型。
 
-## Summary
+## 小结
 
-Using high-level framework APIs, linear regression reduces to a single dense layer inside a `d2l.Module` subclass that delegates `loss` to built-in mean squared error and `configure_optimizers` to built-in SGD. Because standard mean squared error omits the $\frac{1}{2}$ factor of our scratch objective, both the loss (plateauing at $\sigma^2 = 10^{-4}$) and its gradient double, so halving the learning rate to $\eta = 0.015$ reproduces the parameter updates of our scratch implementation. Because `LinearRegression` satisfies the `d2l.Module` contract, `d2l.Trainer` fits it without a single change to the data pipeline or training loop.
+使用高层框架的应用程序接口（API），线性回归就归结为 `d2l.Module` 子类里的单个稠密层（dense layer）：这个子类把 `loss` 委托给内置的均方误差，把 `configure_optimizers` 委托给内置的随机梯度下降。由于标准均方误差省去了我们从零开始的目标（objective）里的 $\frac{1}{2}$ 因子，损失（在 $\sigma^2 = 10^{-4}$ 处进入平台）及其梯度都会加倍，因此把学习率减半为 $\eta = 0.015$，就能复现从零开始的实现中的参数更新。由于 `LinearRegression` 满足 `d2l.Module` 的约定（contract），`d2l.Trainer` 拟合它时，无须对数据流水线（data pipeline）或训练循环（training loop）做任何改动。
 
-## Exercises
+## 练习
 
-1. [code] **A layer without a bias.** Build `LinearRegression` with a
-   layer that has no bias (every framework's dense layer has an argument
-   that turns the bias off), and train it as in this section.
-    1. Before training, predict the value at which the validation loss
-       levels off, using the expected squared error formula from
-       :numref:`sec_linear_scratch` (accounting for the factor of $2$ in the
-       mean squared error). Then check your prediction.
-    1. Predict what the weights converge to and how far they end from
-       $\mathbf{w}^*$. Since the features have mean zero, the missing bias
-       acts on the weights like label noise of standard deviation
-       $b^* = 4.2$; it enters both the estimation error of
-       :numref:`subsec_synthetic-regression-data-recovery` and the noise
-       ball of minibatch SGD (:numref:`sec_linear_regression`). Compare
-       your prediction with the errors of the trained weights.
+1. [code] **没有偏置的层。** 用一个没有偏置的层来构建 `LinearRegression`（每个框架的稠密层都有一个用来关闭偏置的参数），并按本节的做法训练它。
+    1. 训练之前，利用 :numref:`sec_linear_scratch` 中的期望平方误差（expected squared error）公式（计入均方误差里的因子 $2$），预测验证损失趋于平稳的取值，然后核对自己的预测。
+    1. 预测权重会收敛（convergence）到什么值，以及它们最终距 $\mathbf{w}^*$ 有多远。由于这些特征的均值为零，缺失的偏置作用在权重上时，就像标准差（standard deviation）为 $b^* = 4.2$ 的标签噪声；它既进入 :numref:`subsec_synthetic-regression-data-recovery` 的估计误差（estimation error），也进入小批量随机梯度下降（:numref:`sec_linear_regression`）的噪声球（noise ball）。把你的预测与训练所得权重的误差相比较。
    :exlabel:`ex_linear-regression-concise-no-bias`
 
-1. [code] **Several outputs.** Change the output width of the layer in
-   `LinearRegression` from 1 to 2. After constructing `data`, append to
-   `data.y` a second label column
-   $y_2 = \mathbf{x}^\top \mathbf{w}_2^* + b_2^* + \epsilon_2$, computed
-   from `data.X` with generating parameters of your choice and noise of
-   the same size.
-    1. Show that the squared loss summed over the two outputs splits into
-       two independent linear regressions, one per output. Conclude that
-       the parameters learned for one output do not depend on the labels of
-       the other.
-    1. The framework losses average over every entry of the
-       $|\mathcal{B}| \times 2$ matrix of errors of a minibatch
-       $\mathcal{B}$, not only over its examples. State by which factor
-       the gradient of each output's parameters shrinks relative to the
-       single-output model, and which learning rate reproduces the
-       single-output training run. Confirm this by training both models
-       from the same initial parameters on the same minibatches.
+1. [code] **多个输出。** 把 `LinearRegression` 里该层的输出宽度从 1 改为 2。构造 `data` 之后，给 `data.y` 追加第二列标签 $y_2 = \mathbf{x}^\top \mathbf{w}_2^* + b_2^* + \epsilon_2$，这一列由 `data.X` 按你选定的生成参数、以及同样大小的噪声计算得到。
+    1. 证明：对两个输出求和的平方损失可以拆成两个彼此独立的线性回归，每个输出对应一个。由此得出，为一个输出学到的参数并不依赖于另一个输出的标签。
+    1. 框架的损失会对一个小批量 $\mathcal{B}$ 的 $|\mathcal{B}| \times 2$ 误差矩阵中的每一个元素取平均，而不是只对其中的样例取平均。请指出每个输出的参数梯度相对于单输出模型会缩小到几分之一，以及哪一个学习率能够复现单输出的训练过程。用相同的初始参数、在相同的小批量上训练两个模型，以此确认。
 
-1. [code] **Feature scale and step size.** Multiply the first column of
-   `data.X` by 100 after constructing `data`, leaving `data.y` unchanged,
-   so that the generating weight of that feature becomes $0.02$. Recall
-   from exercise :exref:`ex_linear-regression-scratch-stability` that
-   gradient descent diverges once $\eta$ exceeds $2/\mu_{\max}$, where
-   $\mu_{\max}$ is the largest eigenvalue of the Hessian $\mathbf{H}$ of
-   the loss.
-    1. Compute $\mathbf{H}$ for `LinearRegression.loss` and estimate its
-       eigenvalues before and after the rescaling.
-    1. Predict the largest learning rate for which training does not
-       diverge, before and after the rescaling, and check both predictions
-       by training at learning rates around them.
-    1. At a learning rate just below the new limit, predict how many
-       updates the second weight needs to reduce its error by a factor of
-       100, and compare the prediction with a measurement. Then standardize
-       the rescaled feature as in :numref:`sec_pandas`, and show that
-       `lr=0.015` works again.
+1. [code] **特征尺度（feature scale）与步长（step size）。** 构造 `data` 之后把 `data.X` 的第一列乘以 100，并保持 `data.y` 不变，使该特征的生成权重变为 $0.02$。回忆练习 :exref:`ex_linear-regression-scratch-stability`：一旦 $\eta$ 超过 $2/\mu_{\max}$，梯度下降（gradient descent）就会发散（diverge），其中 $\mu_{\max}$ 是损失的黑塞矩阵（Hessian）$\mathbf{H}$ 的最大特征值（eigenvalue）。
+    1. 对 `LinearRegression.loss` 计算 $\mathbf{H}$，并估计重新缩放（rescaling）前后它的特征值。
+    1. 预测重新缩放前后、能使训练不发散的最大学习率，并在这些学习率附近训练，以核验两个预测。
+    1. 在略低于新上限的学习率处，预测第二个权重需要多少次更新才能把误差降为原来的百分之一，并把预测与实测相比较。然后像 :numref:`sec_pandas` 中那样把重新缩放后的特征标准化（standardize），并说明 `lr=0.015` 再次有效。
 
-1. [code] **Optimization versus estimation error.** ● Train
-   `LinearRegression` with `lr=0.015` and `max_epochs=10` on
-   `SyntheticRegressionData` with `num_train` set to each of
-   $5, 50, 500, 5{,}000$ and `batch_size=min(32, num_train)`. For each run,
-   compare the distance $\|\hat{\mathbf{w}} - \mathbf{w}^*\|_2$ of the
-   trained weights from the generating weights $\mathbf{w}^*$, stored in
-   `data.w`, with the same distance for the least-squares solution on the
-   same training data, computed as in the recovery subsection
-   (:numref:`subsec_synthetic-regression-data-recovery`).
-    1. Count the parameter updates in each run, and explain the ratio of
-       the two errors at each `num_train`.
-    1. Find the number of epochs after which the run with `num_train=5`
-       comes within a factor of two of its least-squares error.
+1. [code] **优化误差（optimization error）与估计误差。** ● 在 `SyntheticRegressionData` 上以 `lr=0.015`、`max_epochs=10` 训练 `LinearRegression`，`num_train` 依次取 $5, 50, 500, 5{,}000$，且 `batch_size=min(32, num_train)`。对每一次运行，比较训练所得权重到生成权重 $\mathbf{w}^*$（保存在 `data.w` 中）的距离 $\|\hat{\mathbf{w}} - \mathbf{w}^*\|_2$，与同一份训练数据上最小二乘（least squares）解的同一距离；该最小二乘解按恢复小节（:numref:`subsec_synthetic-regression-data-recovery`）中的方式计算。
+    1. 数出每次运行里的参数更新次数，并解释每一个 `num_train` 下这两种误差之比。
+    1. 找出经过多少轮之后，`num_train=5` 的那次运行会落到其最小二乘误差的两倍以内。
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/44)
+[讨论](https://d2l.discourse.group/t/44)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/45)
+[讨论](https://d2l.discourse.group/t/45)
 :end_tab:
 
 :begin_tab:`tensorflow`
-[Discussions](https://d2l.discourse.group/t/204)
+[讨论](https://d2l.discourse.group/t/204)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/17977)
+[讨论](https://d2l.discourse.group/t/17977)
 :end_tab:
 
 <!-- slides -->
@@ -375,19 +318,19 @@ Using high-level framework APIs, linear regression reduces to a single dense lay
 ::: {.cover}
 [Dive into Deep Learning · §2.5]{.kicker}
 
-Concise Implementation of Linear Regression<br>
-**framework layers · lazy shape inference · MSE loss scaling · built-in optimizers · Trainer reuse**
+线性回归的简洁实现<br>
+**框架层 · 延迟形状推断（lazy shape inference） · 均方误差的损失缩放（loss scaling） · 内置优化器 · Trainer 的复用**
 :::
 :::
 
-::: {.slide title="Why Move From Scratch Code to Concise Framework APIs?"}
-[Scaling Up to Deep Networks]{.kicker}
+::: {.slide title="为何把从零开始的代码换成简洁的框架 API"}
+[扩展到深度网络（deep network）]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Hardware-tuned layers:** Replace manual `w, b` allocation and `matmul(X, w) + b` with the framework's single dense layer.
-- **Tested losses & optimizers:** Replace manual `squared_loss` and parameter loops with the framework's built-in MSE and `SGD`.
-- **Zero Trainer changes:** Reuses the exact same `SyntheticRegressionData` and `d2l.Trainer` from the object-oriented design section.
+- **针对硬件调优的层：** 用框架的单个稠密层，取代手工分配的 `w, b` 以及 `matmul(X, w) + b`。
+- **经过检验的损失与优化器：** 用框架内置的均方误差和 `SGD`，取代手工的 `squared_loss` 与参数循环。
+- **Trainer 零改动：** 复用面向对象设计（object-oriented design）那一节里完全相同的 `SyntheticRegressionData` 和 `d2l.Trainer`。
 :::
 
 ::: {.col .fig .big}
@@ -396,14 +339,14 @@ Concise Implementation of Linear Regression<br>
 :::
 :::
 
-::: {.slide title="Concise Model: A Single Fully Connected Layer" except="jax"}
-[Framework Layer API]{.kicker}
+::: {.slide title="简洁模型：单个全连接层" except="jax"}
+[框架层 API]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 @linear-regression-concise-defining-the-model-1
 
-- **Inherited `forward` & lazy shape inference:** `d2l.Module.forward(X)` delegates directly to `self.net(X)`; the framework's dense layer infers input dimension $d = 2$ automatically on the first minibatch.
+- **继承来的 `forward` 与延迟形状推断：** `d2l.Module.forward(X)` 直接委托给 `self.net(X)`；框架的稠密层在第一个小批量上自动推断输入维度 $d = 2$。
 :::
 
 ::: {.col .fig}
@@ -412,20 +355,20 @@ Concise Implementation of Linear Regression<br>
 :::
 :::
 
-::: {.slide title="Concise Model: A Single Fully Connected Layer" only="jax"}
-[Framework Layer API]{.kicker}
+::: {.slide title="简洁模型：单个全连接层" only="jax"}
+[框架层 API]{.kicker}
 
 @linear-regression-concise-defining-the-model-1
 
-- **Inherited `forward` & eager shapes:** `d2l.Module.forward(X)` delegates directly to `self.net(X)`; `nnx.Linear` allocates its parameters at construction, so we pass the input dimension $d = 2$ explicitly.
+- **继承来的 `forward` 与急切的形状：** `d2l.Module.forward(X)` 直接委托给 `self.net(X)`；`nnx.Linear` 在构造时分配参数，因此我们把输入维度 $d = 2$ 显式传进去。
 :::
 
-::: {.slide title="Parameter Initialization: Small Gaussian Weights, Zero Bias" only="pytorch"}
-[Weight & Bias Initialization]{.kicker}
+::: {.slide title="参数初始化：小的高斯（Gaussian）权重、零偏置" only="pytorch"}
+[权重与偏置的初始化]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Lazy layer (`LazyLinear`):** Materialize shapes with a dummy call `model(data.X[:1])`, then apply `normal_(0, 0.01)` to the weight and `zeros_` to the bias.
+- **延迟层（`LazyLinear`）：** 先用一次哑调用（dummy call）`model(data.X[:1])` 物化（materialize）形状，再对权重施加 `normal_(0, 0.01)`，对偏置施加 `zeros_`。
 
 @-linear-regression-concise-training-1
 :::
@@ -436,12 +379,12 @@ Concise Implementation of Linear Regression<br>
 :::
 :::
 
-::: {.slide title="Parameter Initialization: Small Gaussian Weights, Zero Bias" only="tensorflow"}
-[Weight & Bias Initialization]{.kicker}
+::: {.slide title="参数初始化：小的高斯权重、零偏置" only="tensorflow"}
+[权重与偏置的初始化]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Deferred initializer (`Dense`):** Attach `RandomNormal(stddev=0.01)` at construction; the weights materialize on the first minibatch, and the bias starts at zero.
+- **延迟初始化器（deferred initializer，`Dense`）：** 在构造时挂上 `RandomNormal(stddev=0.01)`；权重在第一个小批量上物化，偏置从零开始。
 :::
 
 ::: {.col .fig .big}
@@ -450,12 +393,12 @@ Concise Implementation of Linear Regression<br>
 :::
 :::
 
-::: {.slide title="Parameter Initialization: Small Gaussian Weights, Zero Bias" only="mxnet"}
-[Weight & Bias Initialization]{.kicker}
+::: {.slide title="参数初始化：小的高斯权重、零偏置" only="mxnet"}
+[权重与偏置的初始化]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Deferred initializer (`Dense`):** Attach `init.Normal(0.01)` at construction; the weights materialize on the first minibatch, and the bias starts at zero.
+- **延迟初始化器（`Dense`）：** 在构造时挂上 `init.Normal(0.01)`；权重在第一个小批量上物化，偏置从零开始。
 :::
 
 ::: {.col .fig .big}
@@ -464,12 +407,12 @@ Concise Implementation of Linear Regression<br>
 :::
 :::
 
-::: {.slide title="Parameter Initialization: Small Gaussian Weights, Zero Bias" only="jax"}
-[Weight & Bias Initialization]{.kicker}
+::: {.slide title="参数初始化：小的高斯权重、零偏置" only="jax"}
+[权重与偏置的初始化]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Eager layer (`nnx.Linear`):** Allocates the arrays at construction using `num_inputs=2`, `kernel_init=normal(0.01)`, and `rngs`; the bias starts at zero.
+- **急切层（`nnx.Linear`）：** 在构造时用 `num_inputs=2`、`kernel_init=normal(0.01)` 和 `rngs` 分配数组；偏置从零开始。
 :::
 
 ::: {.col .fig .big}
@@ -478,14 +421,14 @@ Concise Implementation of Linear Regression<br>
 :::
 :::
 
-::: {.slide title="Framework MSE Loss and Halving the Learning Rate"}
-[Loss Scaling & Hyperparameter Coupling]{.kicker}
+::: {.slide title="框架的均方误差损失，以及把学习率减半"}
+[损失缩放与超参数（hyperparameter）的耦合]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 @linear-regression-concise-defining-the-loss-function
 
-- **Why halve $\eta$ from $0.03$ to $0.015$:** Standard framework MSE omits our $\frac{1}{2}$ factor, doubling both the loss value (floor $\sigma^2 = 10^{-4}$) and its gradient ($2\mathbf{g}$); halving $\eta = 0.015$ makes $-\eta(2\mathbf{g}) = -0.03\mathbf{g}$ identical to our scratch step.
+- **为何把 $\eta$ 从 $0.03$ 减半到 $0.015$：** 框架的标准均方误差省去了我们的 $\frac{1}{2}$ 因子，于是损失值（下限为 $\sigma^2 = 10^{-4}$）及其梯度（$2\mathbf{g}$）都加倍；把学习率取为 $\eta = 0.015$ 之后，$-\eta(2\mathbf{g}) = -0.03\mathbf{g}$ 就与我们从零开始的那一步完全相同。
 :::
 
 ::: {.col .fig}
@@ -494,14 +437,14 @@ Concise Implementation of Linear Regression<br>
 :::
 :::
 
-::: {.slide title="Configuring the Built-In Framework Optimizer"}
-[Optimizer Abstraction]{.kicker}
+::: {.slide title="配置内置的框架优化器"}
+[优化器抽象]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 @linear-regression-concise-defining-the-optimization-algorithm
 
-- **Automatic parameter discovery:** The framework collects every registered parameter by traversing the module tree, so the optimizer needs no hand-made list of tensors.
+- **参数的自动发现：** 框架通过遍历模块树（module tree）收集每一个已注册的参数，因此优化器不需要一份手工编制的张量清单。
 :::
 
 ::: {.col .fig}
@@ -510,10 +453,10 @@ Concise Implementation of Linear Regression<br>
 :::
 :::
 
-::: {.slide title="Training and Parameter Recovery With Framework Parts"}
-[End-to-End Concise Execution]{.kicker}
+::: {.slide title="用框架部件训练并恢复参数"}
+[端到端（end-to-end）的简洁执行]{.kicker}
 
-Fitting `LinearRegression(lr=0.015)` with `d2l.Trainer(max_epochs=10)` reproduces the exact $7\times$-per-epoch convergence and parameter recovery to within about $10^{-3}$:
+用 `d2l.Trainer(max_epochs=10)` 拟合 `LinearRegression(lr=0.015)`，复现了每一轮恰好 $7\times$ 的收敛，以及大约 $10^{-3}$ 以内的参数恢复（parameter recovery）：
 
 ::: {.cols .vc}
 ::: {.col}
@@ -521,7 +464,7 @@ Fitting `LinearRegression(lr=0.015)` with `d2l.Trainer(max_epochs=10)` reproduce
 
 @!linear-regression-concise-training-4
 
-- **Floor at $\sigma^2 = 10^{-4}$:** Because framework MSE omits the $\frac{1}{2}$ factor, the loss settles at $\sigma^2 = 10^{-4}$ (whose square root $\sqrt{10^{-4}} = 0.01 = \sigma$ gives the root-mean-square prediction error in label units).
+- **下限在 $\sigma^2 = 10^{-4}$：** 因为框架均方误差省去了 $\frac{1}{2}$ 因子，损失稳定在 $\sigma^2 = 10^{-4}$。其平方根 $\sqrt{10^{-4}} = 0.01 = \sigma$ 就是以标签为单位的均方根（root-mean-square）预测误差。
 :::
 
 ::: {.col .fig}
@@ -530,8 +473,8 @@ Fitting `LinearRegression(lr=0.015)` with `d2l.Trainer(max_epochs=10)` reproduce
 :::
 :::
 
-::: {.slide title="Extracting and Verifying the Learned Layer Parameters"}
-[Inspecting Framework Layer Weights]{.kicker}
+::: {.slide title="取出并核验学到的层参数"}
+[查看框架层的权重]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
@@ -539,7 +482,7 @@ Fitting `LinearRegression(lr=0.015)` with `d2l.Trainer(max_epochs=10)` reproduce
 
 @!linear-regression-concise-training-3
 
-- **Matching ground truth:** Both weights and bias match $(\mathbf{w}^*, b^*)$ within a few $\sigma / \sqrt{n} \approx 3 \times 10^{-4}$.
+- **与真值相符：** 权重和偏置都在几个 $\sigma / \sqrt{n} \approx 3 \times 10^{-4}$ 以内与 $(\mathbf{w}^*, b^*)$ 相符。
 :::
 
 ::: {.col .fig}
@@ -548,14 +491,14 @@ Fitting `LinearRegression(lr=0.015)` with `d2l.Trainer(max_epochs=10)` reproduce
 :::
 :::
 
-::: {.slide title="Three Levels of Abstraction: Scratch → OO Scratch → Concise"}
-[The Chapter’s Pedagogical Progression]{.kicker}
+::: {.slide title="三层抽象：从零开始 → 面向对象的从零开始 → 简洁实现"}
+[本章的教学递进]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Bare Functions:** Raw tensors `w, b`, manual `linreg` & `squared_loss`, a manual backward pass, and a one-pass `minibatches` generator.
-- **OO Scratch (`LinearRegressionScratch`):** Wraps raw tensors and custom `SGD(lr=0.03)` inside `d2l.Module`, trained via `SyntheticRegressionData` and `d2l.Trainer`.
-- **Concise (`LinearRegression`):** Swaps in framework dense layers, built-in MSE, and built-in `SGD(lr=0.015)` while reusing `DataModule` and `Trainer` unchanged.
+- **裸函数：** 原始张量 `w, b`，手工的 `linreg` 与 `squared_loss`，一次手工的反向传播（backpropagation），以及单遍的 `minibatches` 生成器。
+- **面向对象的从零开始（`LinearRegressionScratch`）：** 把原始张量和自定义的 `SGD(lr=0.03)` 包进 `d2l.Module`，经由 `SyntheticRegressionData` 和 `d2l.Trainer` 来训练。
+- **简洁实现（`LinearRegression`）：** 换上框架的稠密层、内置均方误差和内置的 `SGD(lr=0.015)`，同时原样复用 `DataModule` 与 `Trainer`。
 :::
 
 ::: {.col .fig .big}
@@ -564,31 +507,31 @@ Fitting `LinearRegression(lr=0.015)` with `d2l.Trainer(max_epochs=10)` reproduce
 :::
 :::
 
-::: {.slide title="Concept Check: Loss Scaling, Missing Bias & Multi-Output"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：损失缩放、缺失的偏置与多输出"}
+[检验你的理解]{.kicker}
 
-Test your understanding of framework layer and loss conventions on these three questions:
+用下面三个问题，检验你对框架的层与损失约定的理解：
 
-1. **Why the concise loss plateaus twice as high:** Why does our concise run plateau near $10^{-4}$ while our scratch run plateaued near $5 \times 10^{-5}$ on the exact same synthetic generator?
-2. **Omitting the bias (`bias=False`):** If you disable the bias in `LinearRegression` on our dataset ($b^* = 4.2$, zero-mean features $\mathbf{x} \sim \mathcal{N}(\mathbf{0}, \mathbf{I}_2)$), what value does the validation MSE plateau at?
-3. **Two-output MSE scaling:** If `LinearRegression` predicts $2$ outputs instead of $1$, framework MSE averages over all $2|\mathcal{B}|$ entries of the residual matrix. How does that affect each output's gradient and equivalent learning rate?
+1. **为何简洁实现的损失平台要高出一倍：** 为什么我们的简洁实现会在 $10^{-4}$ 附近进入平台，而从零开始的运行在完全相同的合成（synthetic）生成器上却在 $5 \times 10^{-5}$ 附近进入平台？
+2. **省去偏置（`bias=False`）：** 如果在我们的数据集上关闭 `LinearRegression` 的偏置，其中 $b^* = 4.2$，特征为零均值（zero-mean）且 $\mathbf{x} \sim \mathcal{N}(\mathbf{0}, \mathbf{I}_2)$，验证均方误差会在什么数值进入平台？
+3. **双输出均方误差的缩放：** 如果 `LinearRegression` 预测 $2$ 个输出而不是 $1$ 个，框架均方误差会对残差（residual）矩阵的全部 $2|\mathcal{B}|$ 个元素取平均。这会如何影响每个输出的梯度，以及等价的学习率？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. Framework MSE computes $\frac{1}{|\mathcal{B}|}\|\hat{\mathbf{y}} - \mathbf{y}\|_2^2$ without our $\frac{1}{2}$ factor, so at the true parameters its expected value is $\mathbb{E}[\epsilon^2] = \sigma^2 = (0.01)^2 = 10^{-4}$ rather than $\frac{1}{2}\sigma^2 = 5 \times 10^{-5}$.
-2. Because $\mathbb{E}[\mathbf{x}] = \mathbf{0}$, the weights still converge near $\mathbf{w}^* = (2, -3.4)^\top$, while the unmodeled intercept $b^* = 4.2$ remains in every residual, raising the MSE floor to $(b^*)^2 + \sigma^2 = 4.2^2 + 10^{-4} \approx 17.64$.
-3. Dividing by $2|\mathcal{B}|$ instead of $|\mathcal{B}|$ halves the gradient with respect to each output's parameters, so doubling the learning rate to $\eta = 0.03$ restores the single-output step size.
+1. 框架均方误差计算的是 $\frac{1}{|\mathcal{B}|}\|\hat{\mathbf{y}} - \mathbf{y}\|_2^2$，其中不含我们的 $\frac{1}{2}$ 因子，因此在真实参数处，其期望值是 $\mathbb{E}[\epsilon^2] = \sigma^2 = (0.01)^2 = 10^{-4}$，而不是 $\frac{1}{2}\sigma^2 = 5 \times 10^{-5}$。
+2. 因为 $\mathbb{E}[\mathbf{x}] = \mathbf{0}$，权重仍会收敛到 $\mathbf{w}^* = (2, -3.4)^\top$ 附近，而未被建模的截距（intercept）$b^* = 4.2$ 留在每一个残差里，把均方误差的下限抬到 $(b^*)^2 + \sigma^2 = 4.2^2 + 10^{-4} \approx 17.64$。
+3. 除以 $2|\mathcal{B}|$ 而不是 $|\mathcal{B}|$，会使关于每个输出的参数的梯度减半，因此把学习率加倍到 $\eta = 0.03$ 就能恢复单输出的步长。
 :::
 :::
 
-::: {.slide title="Summary & Key Takeaways"}
-[Summary]{.kicker}
+::: {.slide title="小结与要点"}
+[小结]{.kicker}
 
-| Component | From-Scratch | Concise Framework | Key Invariant / Takeaway |
+| 组件 | 从零开始 | 简洁框架 | 关键不变性 / 要点 |
 |---|---|---|---|
-| **Model & Parameters** | `LinearRegressionScratch` (`self.w`, `self.b`) | `LinearRegression` (the framework's dense layer) | Inherits `Module.forward(X) -> self.net(X)` |
-| **Loss Function** | $\frac{1}{2|\mathcal{B}|}\|\hat{\mathbf{y}} - \mathbf{y}\|_2^2$ | Built-in MSE | Omits $1/2 \implies$ loss & gradient are $2\times$ larger |
-| **Optimizer & Step Size** | Custom `SGD` at $\eta = 0.03$ | Built-in `SGD` at $\eta = 0.015$ | Halving $\eta$ preserves the exact parameter update $-\eta\nabla L$ |
-| **Noise Floor & Recovery** | Floor $\sigma^2/2 = 5 \times 10^{-5}$ | Floor $\sigma^2 = 10^{-4}$ ($\sqrt{\text{MSE}} = \sigma = 0.01$) | Both recover $(\mathbf{w}^*, b^*)$ within $\sim 3\sigma/\sqrt{n} \approx 10^{-3}$ |
+| **模型与参数** | `LinearRegressionScratch`（`self.w`、`self.b`） | `LinearRegression`（框架的稠密层） | 继承 `Module.forward(X) -> self.net(X)` |
+| **损失函数** | $\frac{1}{2|\mathcal{B}|}\|\hat{\mathbf{y}} - \mathbf{y}\|_2^2$ | 内置均方误差 | 省去 $1/2 \implies$ 损失与梯度均为 $2\times$ |
+| **优化器与步长** | 自定义的 `SGD`，$\eta = 0.03$ | 内置的 `SGD`，$\eta = 0.015$ | 把 $\eta$ 减半，参数更新 $-\eta\nabla L$ 保持不变 |
+| **噪声下限与恢复** | 下限 $\sigma^2/2 = 5 \times 10^{-5}$ | 下限 $\sigma^2 = 10^{-4}$（$\sqrt{\text{MSE}} = \sigma = 0.01$） | 两者都在 $\sim 3\sigma/\sqrt{n} \approx 10^{-3}$ 以内恢复 $(\mathbf{w}^*, b^*)$ |
 :::

@@ -679,7 +679,7 @@ def _number_exercise_items(seg):
         if m:
             count = int(m.group(1)) if count is None else count + 1
             n = count
-        elif l.strip() and not l[0].isspace() and not l.startswith('*Adapted from'):
+        elif l.strip() and not l[0].isspace() and not l.startswith(('*Adapted from', '*改编自')):
             count = None
         out.append((l, n))
     return out
@@ -810,7 +810,7 @@ def expand_exercise_tabs(text, primary, frameworks=None):
                         pane += ['', '<!-- -->', '']
                     prev = n
                 elif (l.strip() and not l[0].isspace()
-                      and not l.startswith('*Adapted from')):
+                      and not l.startswith(('*Adapted from', '*改编自'))):
                     prev = None
                 pane.append(l)
         if fw != primary:

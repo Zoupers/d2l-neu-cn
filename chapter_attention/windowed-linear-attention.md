@@ -1,29 +1,14 @@
-# Windowed and Linear Attention
+# 窗口注意力与线性注意力（Windowed and Linear Attention）
 :label:`sec_windowed-linear-attention`
 
-Fused kernels (:numref:`sec_attention-at-scale`) eliminate the $O(n^2)$
-intermediate score matrix, yet both their $\Theta(n^2 d)$ FLOP count and
-their key--value cache still grow with sequence length $n$. When processing a
-100,000-token document, however, most tokens depend primarily on local
-context, while only occasional lookups require long-range retrieval.
+融合计算核（kernel）（:numref:`sec_attention-at-scale`）消除了$O(n^2)$的中间得分（score）矩阵，然而其$\Theta(n^2 d)$浮点运算次数（FLOPs）与键值缓存（key–value cache, KV cache）仍随序列（sequence）长度$n$增长。不过，在处理一份100,000个词元（token）的文档时，大多数词元主要依赖局部上下文（context），只有偶尔的查找才需要长程检索。
 
-Two primary architectural strategies reduce attention's computational cost to
-$O(n)$:
+有两种主要的架构策略，可以把注意力的计算代价降到$O(n)$：
 
-1. **Sliding-window attention** :cite:`child2019generating,beltagy2020longformer`
-   restricts each query to its $w$ most recent keys, reducing per-layer work
-   to $O(nw)$ and bounding the key--value cache at $w$ tokens.
-2. **Linear attention** :cite:`Katharopoulos.Vyas.Pappas.ea.2020` replaces
-   the softmax kernel $\exp(\mathbf{q}^\top\mathbf{k}/\sqrt{d_h})$ with a
-   factorized kernel $\phi(\mathbf{q})^\top \phi(\mathbf{k})$, allowing keys
-   and values to be accumulated into a fixed-size $d_h \times d_v$ recurrent
-   state matrix.
+1. **滑动窗口注意力（sliding-window attention）** :cite:`child2019generating,beltagy2020longformer`把每个查询（query）限制在它最近的$w$个键（key）上，把每层（layer）的工作量降到$O(nw)$，并把键值缓存限制在$w$个词元。
+2. **线性注意力** :cite:`Katharopoulos.Vyas.Pappas.ea.2020`把softmax核（kernel）$\exp(\mathbf{q}^\top\mathbf{k}/\sqrt{d_h})$替换为可分解的核$\phi(\mathbf{q})^\top \phi(\mathbf{k})$，从而可以把键和值（value）累加进一个大小固定的$d_h \times d_v$循环状态矩阵。
 
-Both approaches compute a different function from dense softmax attention.
-This section analyzes how sliding windows trade single-hop reach for tile
-sparsity, derives the parallel, recurrent, and chunked forms of linear
-attention, and demonstrates why factorized feature maps lack the sharpening
-temperature of softmax.
+这两种做法计算出来的函数都与稠密（dense）softmax注意力不同。本节分析滑动窗口如何以单跳（single-hop）可达范围换取分块（tile）的稀疏（sparse）性，推导线性注意力的并行形式、循环形式与组块（chunk）形式，并说明可分解的特征映射（feature map）为何缺少softmax的锐化温度（temperature）。
 
 ```{.python .input #windowed-linear-attention-windowed-and-linear-attention-1}
 %%tab pytorch
@@ -51,14 +36,11 @@ from d2l import jax as d2l
 from torch.nn.attention.flex_attention import create_block_mask, flex_attention
 ```
 
-## Sliding-Window Attention
+## 滑动窗口注意力
 
-### The Band Mask
+### 带状掩码（Band Mask）
 
-In causal *sliding-window attention* of width $w$, query $i$ attends to key
-$j$ only if $j \le i$ and $i - j < w$. This conjunction of causality and
-locality replaces the lower triangle of $n(n+1)/2$ active pairs with a
-diagonal band of at most $nw$ pairs:
+在宽度为$w$的因果滑动窗口注意力中，查询$i$只有在$j \le i$且$i - j < w$时才关注键$j$。因果性与局部性的这一合取（conjunction），把由$n(n+1)/2$个活跃对组成的下三角，替换为至多$nw$个对的一条对角带：
 
 ```{.python .input #attention-at-scale-attention-through-a-window}
 %%tab pytorch
@@ -76,54 +58,31 @@ def window_mask(n, w):
     return d2l.causal_mask(n) & (i[:, None] - i[None, :] < w)
 ```
 
-### Receptive Field Growth with Depth
+### 感受野随深度增长（Receptive Field Growth with Depth）
 :label:`subsec_attn-receptive-field`
 
-Just as stacked convolutions expand their receptive field with depth
-(:numref:`chap_cnn`), stacking $L$ sliding-window layers of width $w$ allows
-information to propagate $w - 1$ steps backward per layer, yielding a
-theoretical receptive field of
+正如堆叠的卷积（convolution，:numref:`chap_cnn`）会随深度扩大感受野，把$L$个宽度为$w$的滑动窗口层叠起来后，信息每层可以向后传播$w - 1$步，从而得到理论感受野
 
 $$1 + L(w - 1)$$
 
-tokens. For example, Mistral 7B v0.1
-:cite:`Jiang.Sablayrolles.Mensch.ea.2023` used $w = 4{,}096$ across $L = 32$
-layers, spanning up to $131{,}041$ tokens. However, theoretical reach differs from direct retrieval: whereas
-full self-attention connects any two tokens in a single hop, a stack of
-windows requires $\lceil \Delta / (w - 1) \rceil$ sequential hops across
-layers to relay a fact across distance $\Delta$. A relayed fact is also
-diluted at every hop. :numref:`fig_window-receptive-field` shows the smallest
-case: under uniform window averaging ($w = 4$, $L = 4$), a token at the
-boundary $\Delta = 12$ arrives along a single four-hop path with weight
-$(1/4)^4 = 1/256$, compared to $1/13$ in a single global layer.
+个词元。例如，Mistral 7B v0.1 :cite:`Jiang.Sablayrolles.Mensch.ea.2023`在$L = 32$层上使用$w = 4{,}096$，覆盖范围最多达到$131{,}041$个词元。然而，理论可达范围不同于直接检索：完整的自注意力（self-attention）能在单跳内连接任意两个词元，而窗口的堆叠要把一个事实传过距离$\Delta$，就需要跨层依次经过$\lceil \Delta / (w - 1) \rceil$跳。被中继的事实还会在每一跳被稀释。:numref:`fig_window-receptive-field`给出最小的情形：在均匀的窗口平均下（$w = 4$，$L = 4$），边界处$\Delta = 12$的词元沿着唯一一条四跳路径到达，注意力权重（attention weight）为$(1/4)^4 = 1/256$，而在单个全局（global）层中这一权重是$1/13$。
 
-![Stacked windows against one global layer. Left: with four windowed layers of width $w = 4$, the output at the top right depends on a cone of earlier positions, and the input $\Delta = 12$ positions back reaches it along a single path of four hops (blue), with weight $(1/4)^4 = 1/256$ under uniform attention weights. Right: one global layer connects the same two positions in one hop, with weight $1/13$.](../img/mdl-attention-window-receptive-field.svg)
+![堆叠的窗口对照单个全局层。左：四层宽度为$w = 4$的窗口层中，右上方的输出依赖于更早位置构成的一个锥，向后$\Delta = 12$个位置的输入沿着唯一一条四跳路径（蓝色）到达该输出，在均匀的注意力权重下权重为$(1/4)^4 = 1/256$。右：单个全局层用一跳连接同样两个位置，权重为$1/13$。](../img/mdl-attention-window-receptive-field.svg)
 :label:`fig_window-receptive-field`
 
-### Global Layers
+### 全局层
 
-To preserve one-hop long-range retrieval while retaining most of the memory
-and compute savings of local windows, modern long-context architectures
-interleave $r$ windowed layers with one full (*global*) attention layer—for
-example, Gemma 3 uses $r = 5$ windowed layers ($w = 1{,}024$) per global
-layer :cite:`Gemma.Team.2025`. Because a windowed layer caches only the last
-$\min(n, w)$ keys and values during generation (:numref:`sec_kv-cache`),
-interleaving reduces the total KV cache to the fraction
+为了保住单跳的长程检索，同时保留局部窗口在内存与计算上的大部分节省，现代长上下文架构把$r$个窗口层与一个完整的（*全局*）注意力层交错。例如，Gemma 3对每个全局层使用$r = 5$个窗口层（$w = 1{,}024$）:cite:`Gemma.Team.2025`。因为窗口层在生成期间只缓存最近的$\min(n, w)$个键和值（:numref:`sec_kv-cache`），交错排列把键值缓存总量降到全部由全局层组成的堆叠的如下分数
 
 $$
 \frac{r \min(n, w) + n}{(r + 1)\, n} \;\xrightarrow{n \gg w}\; \frac{1}{r + 1}
 $$
 
-of an all-global stack ($\approx 27\%$ at $n = 8{,}192$ and $1/6$
-asymptotically for $r = 5, w = 1{,}024$).
+（$r = 5$、$w = 1{,}024$时，在$n = 8{,}192$处为$\approx 27\%$，渐近地为$1/6$）。
 
-### Tiles in a Fused Kernel
+### 融合计算核中的分块
 
-Applying `window_mask` inside a dense $n \times n$ matrix multiplication
-still computes all $n^2$ scores. To realize $O(nw)$ time and memory, an
-implementation must evaluate only the active band—for instance, by grouping
-queries into blocks of size $w$ and attending only to the current and
-immediately preceding key blocks ($2nw$ scores total):
+在稠密的$n \times n$矩阵乘法里套用`window_mask`（窗口掩码），仍然会算出全部$n^2$个得分。要达到$O(nw)$的时间与内存，实现必须只对活跃带求值，例如把查询分成大小为$w$的区块（block），并且只关注当前的键区块和紧邻的前一个键区块（得分合计$2nw$个）：
 
 ```{.python .input #attention-at-scale-a-linear-cost-implementation-1}
 %%tab pytorch
@@ -162,14 +121,7 @@ def windowed_attention(Q, K, V, w):
     return (d2l.masked_softmax(scores, mask) @ Vb).reshape(n, -1)
 ```
 
-In a tiled GPU kernel such as FlashAttention or FlexAttention
-:cite:`Dong.Feng.Guessous.ea.2025`, computation proceeds in $b \times b$
-tiles ($b = 128$ by default in FlexAttention), and a tile is skipped only
-when *all* $b^2$ of its entries are masked out. At $n = 2{,}048$ and $b = w = 128$, the causal
-mask visits $T(T+1)/2$ of the $T^2$ tiles ($53.1\%$ for $T = n/b = 16$),
-whereas the sliding window visits only the diagonal tile and its left
-neighbor in each tile row ($2T - 1 = 31$ tiles, or $12.1\%$;
-:numref:`fig_window-tiles`):
+在FlashAttention或FlexAttention这类分块的GPU计算核中 :cite:`Dong.Feng.Guessous.ea.2025`，计算按$b \times b$的分块进行（FlexAttention中$b$默认为$128$），并且只有当一个分块的*全部*$b^2$个条目都被掩码排除时才跳过该分块。在$n = 2{,}048$且$b = w = 128$时，因果掩码（causal mask）访问$T^2$个分块中的$T(T+1)/2$个（$T = n/b = 16$时为$53.1\%$），而滑动窗口在每个分块行中只访问对角分块及其左邻（$2T - 1 = 31$个分块，即$12.1\%$；:numref:`fig_window-tiles`）：
 
 ```{.python .input #attention-at-scale-a-linear-cost-implementation-3}
 %%tab pytorch
@@ -195,19 +147,17 @@ print(f'causal:  {tiles_visited(d2l.causal_mask(n), b):.1%} of tiles')
 print(f'window:  {tiles_visited(window_mask(n, w), b):.1%} of tiles')
 ```
 
-![Tiles visited by a fused kernel, for $T = 16$ tile rows. Solid entries are allowed scores, and the faint remainder of a square marks a tile that the mask cuts but the kernel must still visit. The causal mask (left) visits $T(T+1)/2 = 136$ tiles and cuts only the $16$ on the diagonal. The window of width $w = b$ (right) visits the diagonal tile and its left neighbor in each row, $2T - 1 = 31$ tiles, and cuts every one of them.](../img/mdl-attention-window-tiles.svg)
+![融合计算核所访问的分块，$T = 16$个分块行。实心条目是允许的得分，方块中较淡的剩余部分标出被掩码切到、但计算核仍必须访问的分块。因果掩码（左）访问$T(T+1)/2 = 136$个分块，并且只切到对角线上的那$16$个。宽度为$w = b$的窗口（右）在每一行访问对角分块及其左邻，共$2T - 1 = 31$个分块，并且它们每一个都被切到。](../img/mdl-attention-window-tiles.svg)
 :label:`fig_window-tiles`
 
-Both `windowed_attention` and the framework's fused sliding-window kernel
-match the
-dense masked definition up to float32 round-off:
+`windowed_attention`（窗口注意力）和框架自带的融合滑动窗口计算核都与稠密的带掩码定义一致，差别只在float32舍入之内：
 
 :begin_tab:`pytorch`
-The fused kernel is `flex_attention` with `create_block_mask`.
+融合计算核是带`create_block_mask`的`flex_attention`。
 :end_tab:
 
 :begin_tab:`jax`
-The fused kernel is `dot_product_attention` with `local_window_size=(w - 1, 0)`.
+融合计算核是`dot_product_attention`，并带有`local_window_size=(w - 1, 0)`。
 :end_tab:
 
 ```{.python .input #attention-at-scale-a-linear-cost-implementation-2}
@@ -247,13 +197,9 @@ with jax.default_matmul_precision('highest'):
               f'{float(jnp.abs(O - reference).max()):.2e}')
 ```
 
-### Windowed and Dense Kernels Compared
+### 窗口计算核与稠密计算核的比较
 
-With $T = n / 128$ tile rows, the ratio of active causal tiles to active
-windowed tiles ($w = b = 128$) is $T(T + 1) / (2(2T - 1)) \approx T/4$,
-predicting a $64\times$ theoretical tile reduction at $n = 32{,}768$ ($T =
-256$). We benchmark both masks inside the same fused bfloat16 kernel across
-$n \in [512, 32{,}768]$ ($H = 32$ heads, $d_h = 64$):
+在$T = n / 128$个分块行时，活跃因果分块与活跃窗口分块（$w = b = 128$）之比为$T(T + 1) / (2(2T - 1)) \approx T/4$，据此预测在$n = 32{,}768$（$T = 256$）处分块数理论上减少$64\times$。我们在同一个融合的bfloat16计算核里，对$n \in [512, 32{,}768]$（$H = 32$个注意力头（attention head），$d_h = 64$）的两种掩码做基准测试：
 
 ```{.python .input #attention-at-scale-the-price-of-attention-measured}
 %%tab pytorch
@@ -301,43 +247,28 @@ d2l.plot(lengths, list(times.values()), 'sequence length n', 'time (ms)',
          legend=list(times), xscale='log', yscale='log', figsize=(4.5, 3))
 ```
 
-Beyond $n \approx 2{,}048$, dense causal runtime scales quadratically while
-windowed runtime scales linearly, reaching a $> 30\times$ speedup at $n =
-32{,}768$. This is between one half and three quarters of the $64\times$ that
-the tile count predicts. The count treats every visited tile as the same
-amount of work, so it is an upper bound on the gain and not an estimate of it.
+在$n \approx 2{,}048$之后，稠密因果的运行时间呈二次增长，窗口的运行时间呈线性增长，在$n = 32{,}768$处加速超过$30\times$。这相当于分块计数所预测的那$64\times$的一半到四分之三。该计数把每一个被访问的分块当成同样多的工作量，因此它是收益的上界，而不是对收益的估计。
 
 :begin_tab:`pytorch`
-In FlexAttention every visited tile of a width-$b$ band is cut by the mask
-boundary (:numref:`fig_window-tiles`) and pays for elementwise masking,
-whereas the interior tiles of the causal triangle run unmasked.
+在FlexAttention中，宽度为$b$的带上每一个被访问的分块都被掩码边界切开（:numref:`fig_window-tiles`），并要付出逐元素掩码的代价，而因果三角形内部的分块则不加掩码地运行。
 :end_tab:
 
 :begin_tab:`jax`
-cuDNN does not document how it tiles the score matrix, so $b = 128$ is our
-assumption here.
+cuDNN并没有说明它如何为得分矩阵分块，因此这里的$b = 128$是我们的假设。
 :end_tab:
 
-## Linear Attention
+## 线性注意力
 
-### Kernelizing the Score
+### 得分的核化
 
-Rather than restricting which pairs are scored, *linear attention*
-:cite:`Katharopoulos.Vyas.Pappas.ea.2020` replaces the exponential similarity
-$\exp(\mathbf{q}^\top\mathbf{k}/\sqrt{d_h})$ with a factorized kernel
-$K(\mathbf{q}, \mathbf{k}) = \phi(\mathbf{q})^\top \phi(\mathbf{k})$ using a
-nonnegative elementwise feature map $\phi: \mathbb{R}^{d_h} \to
-\mathbb{R}_+^{d_h}$. By the associativity of matrix multiplication,
+*线性注意力* :cite:`Katharopoulos.Vyas.Pappas.ea.2020`并不限制哪些对被打分，而是用一个非负的逐元素特征映射$\phi: \mathbb{R}^{d_h} \to \mathbb{R}_+^{d_h}$，把指数相似度$\exp(\mathbf{q}^\top\mathbf{k}/\sqrt{d_h})$替换为可分解的核$K(\mathbf{q}, \mathbf{k}) = \phi(\mathbf{q})^\top \phi(\mathbf{k})$。由矩阵乘法的结合律（associativity），
 
 $$
 \bigl(\phi(\mathbf{Q})\,\phi(\mathbf{K})^\top\bigr)\,\mathbf{V}
 = \phi(\mathbf{Q})\,\bigl(\phi(\mathbf{K})^\top \mathbf{V}\bigr),
 $$
 
-avoiding the $n \times n$ matrix $\phi(\mathbf{Q})\phi(\mathbf{K})^\top$ in
-favor of a $d_h \times d_v$ summary matrix. Under a causal mask ($s \le t$),
-factoring $\phi(\mathbf{q}_t)^\top$ out of the numerator and denominator sums
-yields
+这样就避开了$n \times n$矩阵$\phi(\mathbf{Q})\phi(\mathbf{K})^\top$，改为使用一个$d_h \times d_v$的汇总矩阵。在因果掩码下（$s \le t$），把$\phi(\mathbf{q}_t)^\top$从分子与分母的求和中提出来，得到
 
 $$
 \begin{aligned}
@@ -354,10 +285,7 @@ $$
 $$
 :eqlabel:`eq_linear-attn`
 
-Following :citet:`Katharopoulos.Vyas.Pappas.ea.2020`, we choose $\phi(x) =
-\mathrm{elu}(x) + 1 > 0$ elementwise (with a small $\epsilon = 10^{-6}$ in
-the denominator against float32 underflow). The prefix sums $(\mathbf{S}_t,
-\mathbf{z}_t)$ satisfy the linear recurrence
+按照:citet:`Katharopoulos.Vyas.Pappas.ea.2020`，我们逐元素选取$\phi(x) = \mathrm{elu}(x) + 1 > 0$（在分母中放入一个很小的$\epsilon = 10^{-6}$，以防float32下溢）。前缀和$(\mathbf{S}_t, \mathbf{z}_t)$满足线性递推
 
 $$
 \begin{aligned}
@@ -367,11 +295,7 @@ $$
 $$
 :eqlabel:`eq_linear-attn-recurrence`
 
-turning causal attention into an RNN whose hidden state is a $d_h \times d_v$
-associative memory matrix updated by outer products (a *fast weight
-programmer*, :cite:`Schlag.Irie.Schmidhuber.2021`). We can evaluate
-:eqref:`eq_linear-attn` either in parallel via cumulative sums (`cumsum`) or
-recurrently step by step in $O(d_h d_v)$ memory:
+于是因果注意力变成一个循环神经网络（recurrent neural network, RNN），其隐藏状态（hidden state）是一个$d_h \times d_v$的联想记忆（associative memory）矩阵，由外积（outer product）更新（即一个*快速权重编程器*（fast weight programmer），:cite:`Schlag.Irie.Schmidhuber.2021`）。我们可以用累积和（`cumsum`）并行地计算:eqref:`eq_linear-attn`，也可以以$O(d_h d_v)$的内存逐步循环计算：
 
 ```{.python .input #attention-at-scale-kernelizing-the-score-1}
 %%tab pytorch
@@ -426,15 +350,9 @@ def linear_attention_recurrent(Q, K, V, eps=1e-6):
     return outputs
 ```
 
-### Chunked Computation
+### 组块计算
 
-During training on GPUs, materializing all $n$ intermediate matrices
-$\mathbf{S}_t \in \mathbb{R}^{d_h \times d_v}$ in `linear_attention_parallel`
-consumes $O(n d_h d_v)$ memory (256 MiB per head at $n = 16{,}384, d_h = d_v
-= 64$), whereas `linear_attention_recurrent` executes $n$ sequential vector
-steps that underutilize GPU matrix cores. Partitioning the sequence into
-chunks of length $c$ :cite:`Yang.Wang.Shen.ea.2024` combines both: for a
-chunk starting at $t_0$ with pre-chunk state $(\mathbf{S}, \mathbf{z})$,
+在GPU上训练（training）时，把`linear_attention_parallel`（并行线性注意力）中全部$n$个中间矩阵$\mathbf{S}_t \in \mathbb{R}^{d_h \times d_v}$物化出来，会消耗$O(n d_h d_v)$内存（在$n = 16{,}384$、$d_h = d_v = 64$时，每个注意力头为256 MiB），而`linear_attention_recurrent`（循环线性注意力）执行$n$个顺序的向量步骤，未能充分利用GPU的矩阵核心（matrix core）。把序列划分成长度为$c$的组块 :cite:`Yang.Wang.Shen.ea.2024`，则把两者结合起来：对于从$t_0$开始、组块前状态为$(\mathbf{S}, \mathbf{z})$的一个组块，
 
 $$
 \mathbf{o}_t^\top = \frac{\phi(\mathbf{q}_t)^\top \mathbf{S}
@@ -445,9 +363,7 @@ $$
 $$
 :eqlabel:`eq_linear-attn-chunked`
 
-so both intra-chunk attention ($c \times c$) and inter-chunk state propagation
-use dense matrix multiplications in $O(nc(d_h + d_v) + n d_h d_v)$ FLOPs and
-store only $n/c$ chunk states:
+因此组块内注意力（$c \times c$）与组块间的状态传播都使用稠密矩阵乘法，浮点运算次数为$O(nc(d_h + d_v) + n d_h d_v)$，并且只存储$n/c$个组块状态：
 
 ```{.python .input #attention-at-scale-chunked-computation-1}
 %%tab pytorch
@@ -487,9 +403,7 @@ def linear_attention_chunked(Q, K, V, c=64, eps=1e-6):
     return (num / den).reshape(n, -1)
 ```
 
-All three forms compute the exact same outputs up to float32 rounding, and
-the recurrent state occupies a constant 16 KiB per head ($64 \times 64 + 64$
-floats) regardless of sequence length:
+三种形式算出的输出完全相同，差别只在float32舍入，而且循环状态每个注意力头恒定占用16 KiB（$64 \times 64 + 64$个浮点数），与序列长度无关：
 
 ```{.python .input #attention-at-scale-kernelizing-the-score-2}
 %%tab pytorch
@@ -519,24 +433,12 @@ print(f'recurrent state: {d_h}x{d_h} + {d_h} floats '
       f'= {(d_h * d_h + d_h) * 4 / 1024:.0f} KiB at any sequence length')
 ```
 
-### Capacity and Sharpness
+### 容量与锐度（Capacity and Sharpness）
 
-Compressing an arbitrary number of key--value pairs into a $d_h \times d_v$
-state matrix incurs two fundamental costs:
+把任意多个键值对（key–value pair）压缩进一个$d_h \times d_v$的状态矩阵，会带来两项根本的代价：
 
-1. **Finite associative capacity:** Because $\phi(\mathbf{k}_s) \in
-   \mathbb{R}_+^{d_h}$ is nonnegative, a query can isolate a single stored
-   value without cross-talk only if key feature vectors are nearly orthogonal
-   (nearly disjoint supports), limiting exact retrieval to at most $d_h$
-   keys.
-2. **Lack of temperature sharpening:** In softmax attention, scaling a query
-   by $\beta > 1$ exponentiates score differences ($e^{\beta \Delta}$),
-   driving the distribution toward a one-hot lookup as $\beta \to \infty$. In
-   linear attention with $\phi(x) = \mathrm{elu}(x) + 1$, scaling $\mathbf{q}$
-   by large $\beta$ yields $\phi(\beta \mathbf{q}) \approx \beta\,
-   \mathrm{relu}(\mathbf{q})$, so the scale factor $\beta$ cancels out between
-   numerator and denominator (Exercise
-   :exref:`ex_attention-at-scale-feature-map`):
+1. **有限的联想容量：**因为$\phi(\mathbf{k}_s) \in \mathbb{R}_+^{d_h}$是非负的，查询要在没有串扰（cross-talk）的情况下分离出单独一个已存储的值，只有当键的特征向量近乎正交、支撑（support）近乎不相交时才可能，这就把精确检索限制在至多$d_h$个键。
+2. **缺少温度锐化：**在softmax注意力中，把查询乘以$\beta > 1$会把得分之差指数放大（$e^{\beta \Delta}$），当$\beta \to \infty$时分布趋向独热（one-hot）查找。在$\phi(x) = \mathrm{elu}(x) + 1$的线性注意力中，用很大的$\beta$缩放$\mathbf{q}$会得到$\phi(\beta \mathbf{q}) \approx \beta\, \mathrm{relu}(\mathbf{q})$，于是缩放因子$\beta$在分子与分母之间消去（练习 :exref:`ex_attention-at-scale-feature-map`）：
 
 ```{.python .input #windowed-linear-attention-sharpening}
 %%tab pytorch
@@ -562,18 +464,9 @@ for beta in (1, 4, 16):  # Scale the queries up; 8 keys: uniform is 0.125
           f'{soft.max(-1).mean():.2f}, elu+1 {lin.max(-1).mean():.2f}')
 ```
 
-### Recall Under Each Mechanism
+### 各机制下的召回（Recall Under Each Mechanism）
 
-Both limits, and the limit of a window, appear in the simplest lookup we can
-pose. We store $N$ random key--value pairs of width $d_h = 64$, query with one
-of the stored keys, and count a hit when the output has a larger inner product
-with the right value than with any other stored value. Four mechanisms answer
-the query: dense softmax attention; a window that sees only the last $w = 16$
-pairs; linear attention with the elu+1 feature map; and the *outer-product
-state* $\mathbf{q}^\top \sum_i \mathbf{k}_i \mathbf{v}_i^\top$, which is
-linear attention with the identity feature map and no normalizer. The last
-one sets the feature map aside, so that it shows the capacity of a $d_h
-\times d_v$ state by itself:
+这两项限制，以及窗口的限制，都会出现在我们所能提出的最简单查找里。我们存储$N$个宽度为$d_h = 64$的随机键值对，用其中一个已存储的键来查询，并且当输出与正确值的内积（inner product）大于它与任何其他已存储值的内积时，记为一次命中。有四种机制回答这个查询：稠密softmax注意力；只看得到最后$w = 16$个对的窗口；使用elu+1特征映射的线性注意力；以及*外积状态*$\mathbf{q}^\top \sum_i \mathbf{k}_i \mathbf{v}_i^\top$，也就是使用恒等特征映射、并且没有归一化（normalization）因子的线性注意力。最后一种把特征映射放到一边，因而它单独展示一个$d_h \times d_v$状态本身的容量：
 
 ```{.python .input #windowed-linear-attention-recall-under-each-mechanism}
 %%tab pytorch
@@ -624,131 +517,49 @@ for N in (16, 64, 256, 1024):
                                      for name, hit in recall(N).items()))
 ```
 
-Softmax attention finds the pair at every $N$. The window finds it only when
-the pair lies among the last $w$, so its recall is about $w/N$: perfect at
-$N = 16$, a quarter at $N = 64$, and a few percent at $N = 1{,}024$. More
-striking is elu+1 linear attention, which fails even at $N = 16$, where the
-state has four times as many rows as there are pairs to store. Its weights
-cannot sharpen, so the output is close to the average of all stored values,
-and the right one barely stands out.
+softmax注意力在每一个$N$都能找到这一对。窗口只有当这一对位于最后的$w$个之中时才找得到，因此它的召回大约是$w/N$：在$N = 16$时完全召回，在$N = 64$时为四分之一，在$N = 1{,}024$时只有几个百分点。更突出的是elu+1线性注意力，它甚至在$N = 16$时就失败了，而此时状态的行数是待存储对的数量的四倍。它的权重无法锐化，所以输出接近全部已存储值的平均，正确的那个几乎显不出来。
 
-The outer-product state does much better, and it shows the capacity limit
-cleanly. For the query $\mathbf{q} = \mathbf{k}_j$ its output is
-$\|\mathbf{k}_j\|^2\, \mathbf{v}_j \approx d_h \mathbf{v}_j$ plus crosstalk
-$\sum_{i \ne j} (\mathbf{k}_j^\top \mathbf{k}_i)\, \mathbf{v}_i$ from the
-other pairs. Each crosstalk coefficient has size about $\sqrt{d_h}$, so the
-noise relative to the signal is about $\sqrt{(N - 1)/d_h}$. Recall is nearly
-perfect up to $N \approx d_h$, drops to about two thirds at $N = 4 d_h$, and
-has collapsed at $N = 16 d_h$. Softmax attention keeps all $N$ pairs and
-recalls at every $N$; a state of fixed size recalls only while $N$ stays near
-its width.
+外积状态好得多，而且它把容量限制展示得很清楚。对于查询$\mathbf{q} = \mathbf{k}_j$，其输出是$\|\mathbf{k}_j\|^2\, \mathbf{v}_j \approx d_h \mathbf{v}_j$，再加上来自其他对的串扰$\sum_{i \ne j} (\mathbf{k}_j^\top \mathbf{k}_i)\, \mathbf{v}_i$。每个串扰系数的大小约为$\sqrt{d_h}$，因此噪声相对于信号约为$\sqrt{(N - 1)/d_h}$。召回在$N \approx d_h$之前近乎完全，在$N = 4 d_h$时降到大约三分之二，在$N = 16 d_h$时已经崩溃。softmax注意力保留全部$N$个对，并且在每一个$N$都能召回；大小固定的状态只有当$N$停留在其宽度附近时才能召回。
 
-## Choosing a Mechanism
+## 机制的选择
 
-* **Exact fused attention** is the default for short-to-medium contexts,
-  providing exact one-hop retrieval in $O(n)$ working memory.
-* **Interleaved sliding-window and global layers** are the standard for
-  long-context transformers (e.g., Gemma 3), cutting KV-cache memory and tile
-  FLOPs on local layers while preserving one-hop global routing on periodic
-  global layers.
-* **Linear attention** requires data-dependent decay gates (so old entries
-  can be forgotten; see Exercise :exref:`ex_attention-at-scale-decaying-state`
-  and :numref:`chap_modern_rnn`) and hybrid interleaving with full softmax
-  layers (e.g., MiniMax-01, :cite:`MiniMax.2025`) to handle exact associative
-  recall :cite:`Arora.Eyuboglu.Zhang.ea.2024,Yang.Wang.Shen.ea.2024`.
+* **精确的融合注意力**是短到中等长度上下文的默认选择，它以$O(n)$的工作内存提供精确的单跳检索。
+* **交错的滑动窗口层与全局层**是长上下文Transformer的标准做法（例如Gemma 3），它削减局部层上的键值缓存内存和分块浮点运算次数，同时在周期性的全局层上保留单跳的全局路由（routing）。
+* **线性注意力**需要数据相关（data-dependent）的衰减门（decay gate），这样旧条目才可以被遗忘（见练习 :exref:`ex_attention-at-scale-decaying-state`与:numref:`chap_modern_rnn`），并且要与完整的softmax层做混合（hybrid）交错（例如MiniMax-01，:cite:`MiniMax.2025`），才能处理精确的联想召回 :cite:`Arora.Eyuboglu.Zhang.ea.2024,Yang.Wang.Shen.ea.2024`。
 
-## Summary
+## 小结
 
-Sliding-window attention restricts each query to the $w$ most recent keys, reducing arithmetic to $O(nw)$ and cache memory to $O(w)$ while expanding its effective receptive field to $1 + L(w - 1)$ tokens across $L$ layers; modern long-context models interleave these local layers with periodic global attention layers to preserve single-hop retrieval. On GPUs, tiled kernels realize this speedup by skipping completely masked $b \times b$ score tiles, up to boundary masking overhead. Linear attention takes an algebraic route instead, replacing the exponential score with a factorized similarity kernel $\phi(\mathbf{q})^\top \phi(\mathbf{k})$ that collapses causal attention into an $O(n)$ recurrence over a fixed $d_h \times d_v$ matrix state trainable in parallel chunks. Because a fixed-size state with nonnegative features cannot sharpen weights via query scaling or store more than $O(d_h)$ orthogonal keys without cross-talk, practical linear-attention architectures incorporate data-dependent decay gates and hybrid softmax layers.
+滑动窗口注意力把每个查询限制在最近的$w$个键上，把运算量降到$O(nw)$、把缓存内存降到$O(w)$，同时把有效感受野扩大到跨$L$层的$1 + L(w - 1)$个词元；现代长上下文模型把这些局部层与周期性的全局注意力层交错，以保留单跳检索。在GPU上，分块计算核通过跳过被完全掩码的$b \times b$得分分块来实现这一加速，剩下的代价是边界掩码的开销。线性注意力则走代数路线，用可分解的相似核$\phi(\mathbf{q})^\top \phi(\mathbf{k})$替换指数得分，把因果注意力折叠成固定$d_h \times d_v$矩阵状态上的$O(n)$递推，并且可以按组块并行训练。因为带有非负特征的固定大小状态，既不能靠缩放查询来锐化权重，也不能在没有串扰的情况下存储超过$O(d_h)$个正交键，实用的线性注意力架构会加入数据相关的衰减门和混合的softmax层。
 
-## Exercises
+## 练习
 
-1. [code] **Tiles of a fused kernel.** A fused kernel works on tiles of
-   $b \times b$ scores and skips a tile only if the mask excludes all of it.
-   Let $T = n/b$.
-    1. Show that a causal mask leaves $T(T+1)/2$ of the $T^2$ tiles, and
-       that a window of width $w = kb$, for a whole number $k < T$, leaves
-       $T(k + 1) - k(k + 1)/2$. Check both counts with `tiles_visited`.
-       How does the count change when $w$ is not a multiple of $b$?
-    1. Several documents are packed into one sequence of $n = 2048$ tokens,
-       and the mask combines causality with "same document" as in the
-       masks of :numref:`sec_attention-scoring-functions`. Using
-       `tiles_visited` with $b = 128$, compare four documents of 512 tokens
-       with documents of 1,000, 600, 300, and 148 tokens. Explain why
-       documents whose boundaries do not fall on tile boundaries cost more
-       tiles.
+1. [code] **融合计算核的分块。**融合计算核在$b \times b$的得分分块上工作，并且只有当掩码把整个分块都排除时才跳过它。令$T = n/b$。
+    1. 证明因果掩码留下$T^2$个分块中的$T(T+1)/2$个，并且对于整数$k < T$，宽度$w = kb$的窗口留下$T(k + 1) - k(k + 1)/2$个。用`tiles_visited`（被访问的分块数）检验这两个计数。当$w$不是$b$的倍数时，这个计数如何变化？
+    1. 若干文档被打包进一条$n = 2048$个词元的序列，掩码把因果性与“同一文档”结合起来，如同:numref:`sec_attention-scoring-functions`中的掩码。用$b = 128$的`tiles_visited`，把四份各512个词元的文档，与长度分别为1,000、600、300和148个词元的文档作比较。解释为什么边界没有落在分块边界上的文档会花费更多分块。
 
-1. [code] **The feature map.** The feature map $\phi(x) =
-   \mathrm{elu}(x) + 1$ in `phi` is one choice among many. Compare it with
-   $\phi(x) = \mathrm{relu}(x)$ and $\phi(x) = \exp(x)$, both applied
-   elementwise, on $n = 512$ random queries and keys of width `d_h`.
-    1. For each map, compute the causal linear-attention weight matrix
-       with entries
+1. [code] **特征映射。**`phi`中的特征映射$\phi(x) = \mathrm{elu}(x) + 1$只是众多选择之一。把它与$\phi(x) = \mathrm{relu}(x)$和$\phi(x) = \exp(x)$比较，二者都逐元素作用在$n = 512$个、宽度为`d_h`的随机查询和键上。
+    1. 对每一种映射，计算因果线性注意力的权重矩阵，其条目为
        $$\frac{\phi(\mathbf{q}_t)^\top \phi(\mathbf{k}_s)}{\sum_{s' \leq t} \phi(\mathbf{q}_t)^\top \phi(\mathbf{k}_{s'})}, \qquad s \leq t,$$
-       and measure its maximum absolute difference from the causal softmax
-       weight matrix `d2l.masked_softmax(Q @ K.T / math.sqrt(d_h),
-       d2l.causal_mask(n))`, and the mean entropy of its rows.
-    1. Under which condition on $\mathbf{q}_t$ and the keys
-       $\mathbf{k}_1, \ldots, \mathbf{k}_t$ does the ReLU map produce an
-       undefined row? Derive the probability of this event for row $t$
-       when all entries are independent standard normal, and evaluate it
-       for $t = 1$ at width $64$ and at width $4$.
-    1. The section scaled the queries by $\beta \in \{1, 4, 16\}$ and
-       watched the largest weight. Do the same for the ReLU and exponential
-       maps, measuring the mean row entropy instead. Derive, for each of
-       the three maps, the limit of the normalized weights as
-       $\beta \to \infty$, and explain why none of them becomes one-hot
-       where softmax does.
+       并测量它与因果softmax权重矩阵`d2l.masked_softmax(Q @ K.T / math.sqrt(d_h), d2l.causal_mask(n))`的最大绝对差，以及它各行的平均熵（entropy）。
+    1. 在$\mathbf{q}_t$与键$\mathbf{k}_1, \ldots, \mathbf{k}_t$的什么条件下，ReLU映射会产生一个未定义的行？当所有条目都是独立的标准正态时，推导第$t$行发生这一事件的概率，并在宽度$64$与宽度$4$下对$t = 1$求值。
+    1. 本节把查询缩放为$\beta \in \{1, 4, 16\}$并观察最大的权重。对ReLU映射和指数映射做同样的事，改为测量平均行熵。对这三种映射分别推导归一化权重在$\beta \to \infty$时的极限，并解释为什么在softmax变成独热的地方，它们没有一个会变成独热。
    :exlabel:`ex_attention-at-scale-feature-map`
 
-1. **An exact feature map.** ● The softmax kernel $K(\mathbf{q},
-   \mathbf{k}) = \exp(\mathbf{q}^\top \mathbf{k} / \sqrt{d_h})$ also
-   factorizes, but only with infinitely many features.
-    1. Expand $K$ in its Taylor series, and show that the degree-$p$
-       term equals $\phi_p(\mathbf{q})^\top \phi_p(\mathbf{k})$ for a
-       feature map $\phi_p$ of dimension $d_h^p$ built from the $p$-fold
-       tensor product of its argument.
-    1. Truncate the series after degree $2$. Show that the truncated kernel
-       is positive for every pair of $\mathbf{q}$ and $\mathbf{k}$, so the
-       normalizer of :eqref:`eq_linear-attn` cannot vanish, and give the
-       dimension of the feature map that concatenates $\phi_0$, $\phi_1$,
-       and $\phi_2$. For $d_h = 64$ and values of width $64$, compute the
-       size of the state $(\mathbf{S}, \mathbf{z})$ in single precision and
-       the length $n$ at which the key--value cache of a softmax head
-       reaches the same size. A truncation of this kind is the feature map
-       of Based :cite:`Arora.Eyuboglu.Zhang.ea.2024`.
-    1. Take as given that the $n \times n$ matrix with entries
-       $K(\mathbf{x}_i, \mathbf{x}_j)$ is positive definite for
-       distinct $\mathbf{x}_1, \ldots, \mathbf{x}_n$. Show that no feature
-       map of dimension $D < n$ reproduces $K$ exactly on these points
-       when queries and keys coincide.
+1. **一个精确的特征映射。** ● softmax核$K(\mathbf{q}, \mathbf{k}) = \exp(\mathbf{q}^\top \mathbf{k} / \sqrt{d_h})$同样可以分解，但只有用无穷多个特征时才行。
+    1. 把$K$展开成它的泰勒（Taylor）级数，并证明$p$次项等于$\phi_p(\mathbf{q})^\top \phi_p(\mathbf{k})$，其中特征映射$\phi_p$的维数为$d_h^p$，由其自变量的$p$重张量积（tensor product）构成。
+    1. 在2次之后截断该级数。证明截断后的核对每一对$\mathbf{q}$和$\mathbf{k}$都为正，因此:eqref:`eq_linear-attn`的归一化因子不可能为零，并给出把$\phi_0$、$\phi_1$和$\phi_2$拼接起来的特征映射的维数。对于$d_h = 64$且值的宽度为$64$，计算单精度下状态$(\mathbf{S}, \mathbf{z})$的大小，以及一个softmax注意力头的键值缓存达到同一大小时的长度$n$。Based的特征映射就是这样一种截断 :cite:`Arora.Eyuboglu.Zhang.ea.2024`。
+    1. 已知条目为$K(\mathbf{x}_i, \mathbf{x}_j)$的$n \times n$矩阵，对互不相同的$\mathbf{x}_1, \ldots, \mathbf{x}_n$是正定（positive definite）的。证明当查询与键重合时，任何维数$D < n$的特征映射都不能在这些点上精确复现$K$。
 
-1. [code] **A decaying state.** ● Give the state of
-   :eqref:`eq_linear-attn-recurrence` a scalar decay $\gamma \in (0, 1)$,
+1. [code] **一个衰减状态。** ● 给:eqref:`eq_linear-attn-recurrence`的状态一个标量衰减$\gamma \in (0, 1)$，
    $$\mathbf{S}_t = \gamma\, \mathbf{S}_{t-1} + \phi(\mathbf{k}_t)\,\mathbf{v}_t^\top, \qquad \mathbf{z}_t = \gamma\, \mathbf{z}_{t-1} + \phi(\mathbf{k}_t).$$
-    1. Show that the parallel form now weights the contribution of position
-       $s$ to the output at $t$ by $\gamma^{t-s}$, and implement it by
-       rescaling the cumulative sums of `linear_attention_parallel` with
-       powers of $\gamma$.
-    1. Add the decay to `linear_attention_recurrent`, and verify that the
-       two forms agree for $n = 512$ and $\gamma = 0.99$.
-    1. The rescaling multiplies position $s$ by $\gamma^{-s}$ before the
-       cumulative sum. For which $n$ does this overflow single precision at
-       $\gamma = 0.9$ and at $\gamma = 0.5$?
-    1. Add the decay to `linear_attention_chunked`: rescale each position
-       relative to the start of its chunk, and carry the state from one
-       chunk to the next with the decayed recurrence. Show that no factor
-       larger than $\gamma^{-c}$ appears, run the result for $\gamma = 0.5$,
-       $n = 512$, and $c = 64$, and compare it with the recurrent form.
-    1. Compute the lag at which the weight $\gamma^{t-s}$ falls below
-       $0.01$ for $\gamma = 0.99$. A task requires recalling one token
-       from $2000$ positions back, while the tokens in between are filler.
-       Explain why no fixed $\gamma$ serves both that token and the
-       filler, and what a decay computed from each token's own input could
-       do instead.
+    1. 证明并行形式现在把位置$s$对$t$处输出的贡献乘以权重$\gamma^{t-s}$，并通过用$\gamma$的幂重新缩放`linear_attention_parallel`的累积和来实现它。
+    1. 把衰减加到`linear_attention_recurrent`上，并验证两种形式在$n = 512$且$\gamma = 0.99$时彼此一致。
+    1. 这种重新缩放在累积和之前把位置$s$乘以$\gamma^{-s}$。在$\gamma = 0.9$和$\gamma = 0.5$时，对哪个$n$这会溢出单精度？
+    1. 把衰减加到`linear_attention_chunked`（组块线性注意力）上：相对每个位置所在组块的起点重新缩放该位置，并用带衰减的递推把状态从一个组块带到下一个组块。证明不会出现大于$\gamma^{-c}$的因子，对$\gamma = 0.5$、$n = 512$和$c = 64$运行该结果，并与循环形式比较。
+    1. 计算权重$\gamma^{t-s}$降到$0.01$以下时的滞后，其中$\gamma = 0.99$。有一项任务需要召回$2000$个位置之前的一个词元，而中间的词元都是填充。解释为什么没有任何固定的$\gamma$能同时服务那个词元和这些填充，以及由每个词元自身的输入算出的衰减可以改做什么。
    :exlabel:`ex_attention-at-scale-decaying-state`
 
-[Discussions](https://d2l.discourse.group/t/36882)
+[讨论](https://d2l.discourse.group/t/36882)
 
 <!-- slides -->
 
@@ -756,17 +567,17 @@ Sliding-window attention restricts each query to the $w$ most recent keys, reduc
 ::: {.cover}
 [Dive into Deep Learning · §10.6]{.kicker}
 
-Windowed, Sparse, and Linear Attention<br>**sliding-window masks · multi-hop receptive fields · tile sparsity · kernelized linear attention · recurrent & chunked forms**
+窗口注意力、稀疏注意力与线性注意力<br>**滑动窗口掩码 · 多跳感受野 · 分块稀疏性 · 核化的线性注意力 · 循环形式与组块形式**
 :::
 :::
 
-::: {.slide title="Why Fused Exact Attention Still Costs O(n²) Time"}
-[Motivation]{.kicker}
+::: {.slide title="融合的精确注意力为何仍要花费O(n²)时间"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- FlashAttention eliminates the $O(n^2)$ score matrix in HBM, yet at $n = 32{,}768$ ($T = 256$ tile rows of $b = 128$) it still visits $T(T+1)/2 = \mathbf{32{,}896}$ tiles and caches all $32{,}768$ KV tokens.
-- To cut arithmetic below $\Theta(n^2 d)$ and bound generation memory, we must either **score fewer pairs** (windows: $511$ tiles) or **factorize the similarity kernel** (linear attention: $d_h \times d_v$ state).
+- FlashAttention消除了高带宽显存（high-bandwidth memory, HBM）中的$O(n^2)$得分矩阵，但在$n = 32{,}768$（$b = 128$的$T = 256$个分块行）时，它仍然访问$T(T+1)/2 = \mathbf{32{,}896}$个分块，并缓存全部$32{,}768$个键值词元。
+- 要把运算量降到$\Theta(n^2 d)$以下并限制生成时的内存，我们必须或者**给更少的对打分**（窗口：$511$个分块），或者**分解相似核**（线性注意力：$d_h \times d_v$状态）。
 :::
 
 ::: {.col .fig .big}
@@ -775,13 +586,13 @@ Windowed, Sparse, and Linear Attention<br>**sliding-window masks · multi-hop re
 :::
 :::
 
-::: {.slide title="Two Architectural Routes to O(n) Attention"}
-[Design Trade-Offs]{.kicker}
+::: {.slide title="通向O(n)注意力的两条架构路线"}
+[设计权衡]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Route 1 — Sliding-Window Attention:** Restricts each query $i$ to its $w$ most recent keys ($i - w < j \le i$), preserving exact softmax sharpness locally at $O(nw)$ cost.
-- **Route 2 — Linear Attention:** Replaces $\exp(\mathbf{q}^\top\mathbf{k}/\sqrt{d_h})$ with a nonnegative feature map product $\phi(\mathbf{q})^\top\phi(\mathbf{k})$, collapsing all past keys/values into a fixed $d_h \times d_v$ state matrix.
+- **路线1——滑动窗口注意力：**把每个查询$i$限制在它最近的$w$个键上（$i - w < j \le i$），以$O(nw)$的代价在局部保留精确的softmax锐度。
+- **路线2——线性注意力：**用非负特征映射的乘积$\phi(\mathbf{q})^\top\phi(\mathbf{k})$替换$\exp(\mathbf{q}^\top\mathbf{k}/\sqrt{d_h})$，把过去的全部键和值塌缩进一个固定的$d_h \times d_v$状态矩阵。
 :::
 
 ::: {.col .fig .big}
@@ -790,25 +601,25 @@ Windowed, Sparse, and Linear Attention<br>**sliding-window masks · multi-hop re
 :::
 :::
 
-::: {.slide title="Sliding-Window Attention: The Causal Band Mask"}
-[Local Attention]{.kicker}
+::: {.slide title="滑动窗口注意力：因果带状掩码"}
+[局部注意力]{.kicker}
 
-A causal sliding window of width $w$ permits query $i$ to attend to key $j$ if and only if $j \le i$ (causality) and $i - j < w$ (locality):
+宽度为$w$的因果滑动窗口允许查询$i$关注键$j$，当且仅当$j \le i$（因果性）且$i - j < w$（局部性）：
 
 @attention-at-scale-attention-through-a-window
 
-- **Boolean Conjunction:** `window_mask(n, w)` is the logical AND (`&`) of `d2l.causal_mask(n)` and the offset constraint `i[:, None] - i[None, :] < w`.
-- **Linear Pair Count:** Whereas the causal triangle retains $n(n+1)/2$ active pairs, the sliding band retains at most $nw$ pairs ($\approx 4.2 \times 10^6$ vs. $5.4 \times 10^8$ at $n = 32{,}768, w = 128$).
+- **布尔合取：**`window_mask(n, w)`是`d2l.causal_mask(n)`与偏移约束`i[:, None] - i[None, :] < w`的逻辑与（`&`）。
+- **线性的对计数：**因果三角形保留$n(n+1)/2$个活跃对，而滑动带至多保留$nw$个对（在$n = 32{,}768, w = 128$时为$\approx 4.2 \times 10^6$，相比$5.4 \times 10^8$）。
 :::
 
-::: {.slide title="Receptive Field Growth Across Stacked Window Layers"}
-[Multi-Hop Propagation]{.kicker}
+::: {.slide title="堆叠窗口层上感受野的增长"}
+[多跳传播]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Stacking $L$ sliding-window layers of width $w$ steps up to $w - 1$ positions back per layer:
+- 把$L$个宽度为$w$的滑动窗口层叠起来，每层最多向后走$w - 1$个位置：
   $$\textrm{Receptive Field}(L, w) = 1 + L(w - 1)$$
-- **Theoretical Reach vs. Effective Attenuation:** Reaching distance $\Delta$ requires $\lceil \Delta / (w - 1) \rceil$ hops across layers; under uniform window weights ($w = 4, L = 4$), a boundary token at $\Delta = 12$ arrives with weight $(1/4)^4 = 1/256$.
+- **理论可达范围与有效衰减：**到达距离$\Delta$需要跨层$\lceil \Delta / (w - 1) \rceil$跳；在均匀的窗口权重下（$w = 4, L = 4$），边界词元$\Delta = 12$到达时的权重为$(1/4)^4 = 1/256$。
 :::
 
 ::: {.col .fig}
@@ -817,14 +628,14 @@ A causal sliding window of width $w$ permits query $i$ to attend to key $j$ if a
 :::
 :::
 
-::: {.slide title="Interleaving Windowed and Global Attention Layers"}
-[Hybrid Long-Context Architectures]{.kicker}
+::: {.slide title="交错窗口注意力层与全局注意力层"}
+[混合的长上下文架构]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Modern long-context transformers interleave $r$ windowed layers with $1$ full global layer:
+- 现代长上下文Transformer把$r$个窗口层与$1$个完整的全局层交错：
   $$\frac{\textrm{Hybrid Cache}}{\textrm{All-Global Cache}} = \frac{r \min(n, w) + n}{(r + 1)\,n} \;\xrightarrow{\;n \gg w\;}\; \frac{1}{r + 1}$$
-- **Gemma 3 ($r = 5, w = 1{,}024$):** Shrinks the KV cache to **$17.3\%$** at $n = 128\text{K}$ while guaranteeing a 1-hop global attention path every 6th layer.
+- **Gemma 3（$r = 5, w = 1{,}024$）：**在$n = 128\text{K}$时把键值缓存缩到**$17.3\%$**，同时保证每第6层都有一条1跳的全局注意力路径。
 :::
 
 ::: {.col .fig}
@@ -833,23 +644,23 @@ A causal sliding window of width $w$ permits query $i$ to attend to key $j$ if a
 :::
 :::
 
-::: {.slide title="Realizing O(nw) Cost via Blocked Band Evaluation"}
-[Blocked Implementation]{.kicker}
+::: {.slide title="用分块的带状求值实现O(nw)代价"}
+[区块实现]{.kicker}
 
-Passing `window_mask(n, w)` into a dense $n \times n$ matrix product still computes all $n^2$ scores. To run in true $O(nw)$ time and memory, `windowed_attention` tiles queries into blocks of $w$ and scores each block only against its own and the previous key block ($2nw$ scores):
+把`window_mask(n, w)`送进稠密的$n \times n$矩阵乘积，仍然会计算全部$n^2$个得分。要真正以$O(nw)$的时间和内存运行，`windowed_attention`把查询切成大小为$w$的区块，并且每个区块只对自己的键区块和前一个键区块打分（$2nw$个得分）：
 
 @attention-at-scale-a-linear-cost-implementation-1
 :::
 
-::: {.slide title="How Fused Kernels Exploit Block-Mask Tile Sparsity"}
-[Hardware Tile Skipping]{.kicker}
+::: {.slide title="融合计算核如何利用区块掩码的分块稀疏性"}
+[硬件上的分块跳过]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Tiled GPU kernels (FlashAttention, flex-attention-style kernels, cuDNN) partition the $n \times n$ score matrix into $b \times b$ tiles (typically $b = 128$) and skip a tile **only if all $b^2$ of its entries are masked out**.
-- At $n = 2{,}048$ and $b = w = 128$ ($T = n/b = 16$ tile rows):
-  - **Causal mask:** Visits $T(T+1)/2 = 136$ of $256$ tiles (**$53.1\%$**).
-  - **Sliding window ($w = 128$):** Visits only the diagonal tile and its immediate left neighbor per row: $2T - 1 = 31$ tiles (**$12.1\%$**).
+- 分块的GPU计算核（FlashAttention、flex-attention风格的计算核、cuDNN）把$n \times n$得分矩阵划分成$b \times b$的分块（通常$b = 128$），并且**只有当一个分块的全部$b^2$个条目都被掩码排除时**才跳过它。
+- 在$n = 2{,}048$且$b = w = 128$（$T = n/b = 16$个分块行）时：
+  - **因果掩码：**访问$256$个分块中的$T(T+1)/2 = 136$个（**$53.1\%$**）。
+  - **滑动窗口（$w = 128$）：**每行只访问对角分块及其紧邻的左邻：$2T - 1 = 31$个分块（**$12.1\%$**）。
 :::
 
 ::: {.col .fig}
@@ -860,14 +671,14 @@ Passing `window_mask(n, w)` into a dense $n \times n$ matrix product still compu
 :::
 :::
 
-::: {.slide title="Benchmarking Windowed vs. Dense Causal Kernels" layout="tight"}
-[Wall-Clock Scaling up to 32K]{.kicker}
+::: {.slide title="窗口计算核与稠密因果计算核的基准测试" layout="tight"}
+[直至32K的墙上时钟缩放]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- We time dense causal vs. sliding-window ($w = 128$) attention inside the same compiled `bfloat16` fused kernel ($H = 32, d_h = 64$) from $n = 512$ to $n = 32{,}768$:
-- **Linear vs. Quadratic Slope:** Above $n = 2{,}048$, dense runtime quadruples per doubling of $n$, while windowed runtime grows linearly ($2\times$ per doubling).
-- **$> 30\times$ Speedup at $32\text{K}$:** One half to three quarters of the $64.4\times$ tile ratio. The tile count treats every visited tile as equal work, so it is an upper bound on the gain.
+- 我们在同一个编译好的`bfloat16`融合计算核（$H = 32, d_h = 64$）里，对从$n = 512$到$n = 32{,}768$的稠密因果注意力与滑动窗口（$w = 128$）注意力计时：
+- **线性斜率与二次斜率：**在$n = 2{,}048$以上，$n$每加倍一次，稠密运行时间变为四倍，而窗口运行时间线性增长（每次加倍为$2\times$）。
+- **在$32\text{K}$处加速$> 30\times$：**这是$64.4\times$分块比的一半到四分之三。分块计数把每一个被访问的分块当成同样的工作量，因此它是收益的上界。
 
 @!attention-at-scale-the-price-of-attention-measured[out=1]
 :::
@@ -878,14 +689,14 @@ Passing `window_mask(n, w)` into a dense $n \times n$ matrix product still compu
 :::
 :::
 
-::: {.slide title="Linear Attention: Factorizing the Similarity Kernel"}
-[Factorized Kernels]{.kicker}
+::: {.slide title="线性注意力：分解相似核"}
+[分解后的核]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Linear attention** (Katharopoulos et al., 2020) replaces $\exp(\mathbf{q}^\top\mathbf{k}/\sqrt{d_h})$ with $K(\mathbf{q}, \mathbf{k}) = \phi(\mathbf{q})^\top \phi(\mathbf{k})$ where $\phi(x) = \mathrm{elu}(x) + 1 > 0$:
+- **线性注意力**（Katharopoulos等人，2020）用$K(\mathbf{q}, \mathbf{k}) = \phi(\mathbf{q})^\top \phi(\mathbf{k})$替换$\exp(\mathbf{q}^\top\mathbf{k}/\sqrt{d_h})$，其中$\phi(x) = \mathrm{elu}(x) + 1 > 0$：
   $$\bigl(\phi(\mathbf{Q})\,\phi(\mathbf{K})^\top\bigr)\,\mathbf{V} \;=\; \phi(\mathbf{Q})\,\bigl(\phi(\mathbf{K})^\top \mathbf{V}\bigr)$$
-- **The Associativity Trick:** Computing $\phi(\mathbf{K})^\top \mathbf{V} \in \mathbb{R}^{d_h \times d_v}$ first reduces cost from $\Theta(n^2 d_h)$ to **$\Theta(n d_h d_v)$** without ever forming an $n \times n$ matrix.
+- **结合律技巧：**先计算$\phi(\mathbf{K})^\top \mathbf{V} \in \mathbb{R}^{d_h \times d_v}$，把代价从$\Theta(n^2 d_h)$降到**$\Theta(n d_h d_v)$**，并且始终不形成$n \times n$矩阵。
 :::
 
 ::: {.col .fig}
@@ -894,14 +705,14 @@ Passing `window_mask(n, w)` into a dense $n \times n$ matrix product still compu
 :::
 :::
 
-::: {.slide title="Causal Linear Attention as a Fast-Weight RNN"}
-[Recurrent Matrix State]{.kicker}
+::: {.slide title="作为快速权重循环神经网络的因果线性注意力"}
+[循环的矩阵状态]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Under a causal mask ($s \le t$), factoring $\phi(\mathbf{q}_t)^\top$ out of the sums turns causal linear attention into an exact recurrence:
+- 在因果掩码下（$s \le t$），把$\phi(\mathbf{q}_t)^\top$从求和中提出来，因果线性注意力就变成一条精确的递推：
   $$\mathbf{o}_t^\top = \frac{\phi(\mathbf{q}_t)^\top \mathbf{S}_t}{\phi(\mathbf{q}_t)^\top \mathbf{z}_t + \epsilon}, \qquad \mathbf{S}_t = \mathbf{S}_{t-1} + \phi(\mathbf{k}_t)\,\mathbf{v}_t^\top$$
-- **Constant Generation State:** $(\mathbf{S}_t, \mathbf{z}_t)$ has fixed size $d_h d_v + d_h$ ($16.25\text{ KiB}$ in `float32` at $d_h = d_v = 64$) for any sequence length $n$.
+- **恒定的生成状态：**$(\mathbf{S}_t, \mathbf{z}_t)$的大小固定为$d_h d_v + d_h$（在$d_h = d_v = 64$的`float32`中为$16.25\text{ KiB}$），对任何序列长度$n$都一样。
 :::
 
 ::: {.col .fig}
@@ -910,30 +721,30 @@ Passing `window_mask(n, w)` into a dense $n \times n$ matrix product still compu
 :::
 :::
 
-::: {.slide title="Parallel and Recurrent Linear Attention in Code"}
-[Two Equivalent Evaluations]{.kicker}
+::: {.slide title="代码中的并行与循环线性注意力"}
+[两种等价的求值]{.kicker}
 
-Because the state recurrence $\mathbf{S}_t = \sum_{s \le t} \phi(\mathbf{k}_s)\mathbf{v}_s^\top$ is a prefix sum, we can evaluate it in parallel via `cumsum` or sequentially step by step. The parallel (training) form:
+因为状态递推$\mathbf{S}_t = \sum_{s \le t} \phi(\mathbf{k}_s)\mathbf{v}_s^\top$是一个前缀和，我们可以用`cumsum`并行求值，也可以逐步顺序求值。并行（训练）形式：
 
 @-attention-at-scale-kernelizing-the-score-1[1-10]
 :::
 
-::: {.slide title="Parallel and Recurrent Linear Attention in Code (cont.)"}
-[Two Equivalent Evaluations]{.kicker}
+::: {.slide title="代码中的并行与循环线性注意力（续）"}
+[两种等价的求值]{.kicker}
 
-The recurrent (generation) form carries a $(d_h, d_v)$ state and updates it token by token:
+循环（生成）形式携带一个$(d_h, d_v)$状态，并逐词元更新它：
 
 @-attention-at-scale-kernelizing-the-score-1[12-]
 :::
 
-::: {.slide title="Chunked Linear Attention: Hardware-Friendly Training"}
-[Chunkwise Parallel Form]{.kicker}
+::: {.slide title="组块线性注意力：适合硬件的训练"}
+[按组块的并行形式]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Chunked Decomposition (Yang et al., 2024):** Split the sequence into $n/c$ chunks of length $c$ ($c = 64$); for a chunk starting at $t_0$ with pre-chunk state $(\mathbf{S}, \mathbf{z})$:
+- **组块分解（Yang等人，2024）：**把序列分成$n/c$个长度为$c$的组块（$c = 64$）；对于从$t_0$开始、组块前状态为$(\mathbf{S}, \mathbf{z})$的组块：
   $$\mathbf{o}_t^\top = \frac{\phi(\mathbf{q}_t)^\top \mathbf{S} + \sum_{t_0 \le s \le t} \big(\phi(\mathbf{q}_t)^\top\phi(\mathbf{k}_s)\big)\,\mathbf{v}_s^\top}{\phi(\mathbf{q}_t)^\top \mathbf{z} + \sum_{t_0 \le s \le t} \phi(\mathbf{q}_t)^\top\phi(\mathbf{k}_s) + \epsilon}$$
-- Runs both inter-chunk ($\mathbf{Q}_p \mathbf{S}$) and intra-chunk ($\mathrm{tril}(\mathbf{Q}_p \mathbf{K}_p^\top)\mathbf{V}_c$) terms as dense Tensor Core GEMMs while storing only $n/c$ chunk states.
+- 把组块间项（$\mathbf{Q}_p \mathbf{S}$）和组块内项（$\mathrm{tril}(\mathbf{Q}_p \mathbf{K}_p^\top)\mathbf{V}_c$）都作为稠密的张量核心（Tensor Core）通用矩阵乘（GEMM）来运行，同时只存储$n/c$个组块状态。
 :::
 
 ::: {.col .fig}
@@ -942,24 +753,24 @@ The recurrent (generation) form carries a $(d_h, d_v)$ state and updates it toke
 :::
 :::
 
-::: {.slide title="Implementing and Verifying Chunked Linear Attention"}
-[Chunked Code & Equivalence]{.kicker}
+::: {.slide title="实现并验证组块线性注意力"}
+[组块代码与等价性]{.kicker}
 
-`linear_attention_chunked` matches both other forms to `float32` precision ($\sim 10^{-7}$):
+`linear_attention_chunked`与另外两种形式在`float32`精度下一致（$\sim 10^{-7}$）：
 
 @attention-at-scale-chunked-computation-1
 
 @!attention-at-scale-kernelizing-the-score-2
 :::
 
-::: {.slide title="Three Execution Modes of Linear Attention Compared"}
-[Systems Comparison]{.kicker}
+::: {.slide title="线性注意力三种执行模式的对比"}
+[系统比较]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Parallel (`cumsum`):** Materializes all $n$ state matrices ($256\text{ MiB}$ at $n = 16\text{K}$); useful only for short debug sequences.
-- **Recurrent Loop:** Constant $16\text{ KiB}$ state ($O(1)$ per step); ideal for token-by-token generation.
-- **Chunked ($c = 64$):** Combines Tensor Core GEMMs with $64\times$ smaller state memory for fast parallel training and prefill.
+- **并行（`cumsum`）：**把全部$n$个状态矩阵物化出来（在$n = 16\text{K}$时为$256\text{ MiB}$）；只对较短的调试序列有用。
+- **循环步进：**状态恒为$16\text{ KiB}$（每步$O(1)$）；最适合逐词元生成。
+- **组块（$c = 64$）：**把张量核心通用矩阵乘与缩小$64\times$的状态内存结合起来，用于快速的并行训练和预填充（prefill）。
 :::
 
 ::: {.col .fig .big}
@@ -968,15 +779,15 @@ The recurrent (generation) form carries a $(d_h, d_v)$ state and updates it toke
 :::
 :::
 
-::: {.slide title="Limits of Linear Attention: Capacity and Sharpness"}
-[Fundamental Limitations]{.kicker}
+::: {.slide title="线性注意力的极限：容量与锐度"}
+[根本限制]{.kicker}
 
-Compressing an unbounded history of key–value pairs into a fixed $d_h \times d_v$ matrix with a finite feature map $\phi$ incurs two fundamental retrieval penalties:
+用有限的特征映射$\phi$，把键值对的无界历史压缩进固定的$d_h \times d_v$矩阵，会带来两项根本的检索惩罚：
 
 ::: {.cols .vc}
 ::: {.col}
-- **1. Finite Orthogonal Capacity ($\le d_h$ Keys):** Because $\mathbf{S}_t = \sum_{s \le t} \phi(\mathbf{k}_s)\mathbf{v}_s^\top$ sums outer products in $\mathbb{R}^{d_h \times d_v}$, retrieving $\mathbf{v}_s$ without cross-talk requires $\phi(\mathbf{q}_t)$ to be orthogonal to $\phi(\mathbf{k}_{s'})$ for $s' \neq s$—possible for at most $d_h$ keys.
-- **2. No Temperature Sharpening:** In softmax, scaling $\mathbf{q} \mapsto \beta \mathbf{q}$ exponentiates score gaps ($e^{\beta\Delta} \to \infty$), converging to a 1-hot lookup. For $\phi(x) = \mathrm{elu}(x) + 1$, large $\beta$ gives $\phi(\beta \mathbf{q}) \approx \beta\,\mathrm{relu}(\mathbf{q})$, and $\beta$ **cancels between numerator and denominator**.
+- **1. 有限的正交容量（至多$d_h$个键）：**因为$\mathbf{S}_t = \sum_{s \le t} \phi(\mathbf{k}_s)\mathbf{v}_s^\top$是在$\mathbb{R}^{d_h \times d_v}$里对外积求和，要不带串扰地取回$\mathbf{v}_s$，就需要$\phi(\mathbf{q}_t)$与所有$s' \neq s$的$\phi(\mathbf{k}_{s'})$正交，而这至多对$d_h$个键是可能的。
+- **2. 没有温度锐化：**在softmax中，缩放$\mathbf{q} \mapsto \beta \mathbf{q}$会把得分差距指数放大（$e^{\beta\Delta} \to \infty$），从而收敛到独热查找。对于$\phi(x) = \mathrm{elu}(x) + 1$，很大的$\beta$给出$\phi(\beta \mathbf{q}) \approx \beta\,\mathrm{relu}(\mathbf{q})$，而$\beta$**在分子与分母之间消去**。
 :::
 
 ::: {.col .fig}
@@ -985,14 +796,14 @@ Compressing an unbounded history of key–value pairs into a fixed $d_h \times d
 :::
 :::
 
-::: {.slide title="Engineering Guide: Choosing an Attention Mechanism"}
-[Architectural Decision Guide]{.kicker}
+::: {.slide title="工程指南：选择一种注意力机制"}
+[架构决策指南]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Short/medium contexts ($n \le 32\text{K}$):** Exact fused FlashAttention ($\Theta(n^2 d)$ time, full 1-hop recall).
-- **Long contexts ($n = 128\text{K}\text{--}1\text{M}$):** Interleaved sliding window + periodic global layers (e.g., Gemma 3 $5{:}1$ schedule cuts KV cache to $17\%$).
-- **Constant-state streaming:** Gated linear attention / modern RNNs with input-dependent decay gates $\gamma_t$ + hybrid softmax layers.
+- **短或中等上下文（$n \le 32\text{K}$）：**精确的融合FlashAttention（时间$\Theta(n^2 d)$，完整的1跳召回）。
+- **长上下文（$n = 128\text{K}\text{--}1\text{M}$）：**交错的滑动窗口加上周期性的全局层（例如Gemma 3的$5{:}1$排布把键值缓存降到$17\%$）。
+- **恒定状态的流式处理：**带有依赖输入的衰减门$\gamma_t$的门控线性注意力（gated linear attention）或现代循环神经网络，再加上混合的softmax层。
 :::
 
 ::: {.col .fig .big}
@@ -1001,35 +812,35 @@ Compressing an unbounded history of key–value pairs into a fixed $d_h \times d
 :::
 :::
 
-::: {.slide title="Concept Check: Tiles, Caches, and Linear Kernels"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：分块、缓存与线性核"}
+[检查你的理解]{.kicker}
 
-1. **Sub-Tile Window Width:** In a fused kernel with tile size $b = 128$ at sequence length $n = 2{,}048$ ($T = 16$ tile rows), a causal window of width $w = 128$ visits $2T - 1 = 31$ tiles. How many $128 \times 128$ tiles does the kernel visit if you shrink the window to $w = 32$?
-2. **ReLU Feature Map Scaling:** If you use $\phi(x) = \mathrm{relu}(x)$ in linear attention and multiply a query vector $\mathbf{q}_t$ by $\beta = 16$ (assuming $\phi(\mathbf{q}_t)^\top \mathbf{z}_t > 0$), by how much do the attention weights change?
-3. **Degree-2 Taylor Feature Map (Based):** Expanding $\exp(\mathbf{q}^\top\mathbf{k}/\sqrt{d_h}) \approx 1 + \frac{\mathbf{q}^\top\mathbf{k}}{\sqrt{d_h}} + \frac{(\mathbf{q}^\top\mathbf{k})^2}{2d_h}$ factorizes into a feature map of dimension $D = 1 + d_h + d_h^2$. For $d_h = 64$, how large is the state $\mathbf{S}_t \in \mathbb{R}^{D \times d_v}$ ($d_v = 64$), and at what sequence length $n$ does a softmax KV cache exceed it?
+1. **小于分块的窗口宽度：**在序列长度$n = 2{,}048$（$T = 16$个分块行）、分块大小$b = 128$的融合计算核中，宽度$w = 128$的因果窗口访问$2T - 1 = 31$个分块。如果把窗口缩小到$w = 32$，计算核会访问多少个$128 \times 128$的分块？
+2. **ReLU特征映射的缩放：**如果在线性注意力中使用$\phi(x) = \mathrm{relu}(x)$，并把查询向量$\mathbf{q}_t$乘以$\beta = 16$（假设$\phi(\mathbf{q}_t)^\top \mathbf{z}_t > 0$），注意力权重会改变多少？
+3. **二次泰勒特征映射（Based）：**把$\exp(\mathbf{q}^\top\mathbf{k}/\sqrt{d_h}) \approx 1 + \frac{\mathbf{q}^\top\mathbf{k}}{\sqrt{d_h}} + \frac{(\mathbf{q}^\top\mathbf{k})^2}{2d_h}$展开后，可以分解成维数$D = 1 + d_h + d_h^2$的特征映射。对于$d_h = 64$，状态$\mathbf{S}_t \in \mathbb{R}^{D \times d_v}$（$d_v = 64$）有多大，以及在什么序列长度$n$上，softmax的键值缓存会超过它？
 :::
 
-::: {.slide title="Concept Check: Tiles, Caches, and Linear Kernels (answers)"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：分块、缓存与线性核（答案）"}
+[检查你的理解]{.kicker}
 
 ::: {.d2l-note}
-**Answers:**
+**答案：**
 
-1. **Still $31$ tiles.** Because a kernel skips only completely empty $128 \times 128$ tiles, any window $2 \le w \le 128$ crosses the boundary into the left-neighbor tile and visits the exact same $2T - 1 = 31$ tiles.
-2. **Zero change.** Because $\mathrm{relu}(16x) = 16\,\mathrm{relu}(x)$ is positively homogeneous of degree 1, the factor $16$ cancels identically between numerator and denominator.
-3. **$D = 1 + 64 + 4{,}096 = 4{,}161$**, so $\mathbf{S}_t$ holds $4{,}161 \times 64$ floats ($1.02\text{ MiB}$ in fp32), matching a softmax KV cache ($2 \times 64$ floats/token) at **$n = 2{,}081$ tokens**.
+1. **仍然是$31$个分块。**因为计算核只跳过完全为空的$128 \times 128$分块，任何$2 \le w \le 128$的窗口都会跨过边界进入左邻分块，并访问完全相同的$2T - 1 = 31$个分块。
+2. **改变为零。**因为$\mathrm{relu}(16x) = 16\,\mathrm{relu}(x)$是一次正齐次（positively homogeneous of degree 1）的，因子$16$在分子与分母之间恒等地消去。
+3. **$D = 1 + 64 + 4{,}096 = 4{,}161$**，因此$\mathbf{S}_t$持有$4{,}161 \times 64$个浮点数（fp32下为$1.02\text{ MiB}$），与softmax键值缓存（每个词元$2 \times 64$个浮点数）在**$n = 2{,}081$个词元**处大小相同。
 :::
 :::
 
-::: {.slide title="Summary: Windowed and Linear Attention"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：窗口注意力与线性注意力"}
+[要点]{.kicker}
 
-| Concept / Variant | Mathematical Rule | Time & Memory Cost | Key Trade-Off / Engineering Lesson |
+| 概念 / 变体 | 数学规则 | 时间与内存代价 | 关键权衡 / 工程教训 |
 | :--- | :--- | :--- | :--- |
-| **Causal Sliding Window** | $j \le i$ and $i - j < w$ | $\Theta(nwd)$ FLOPs, $O(wd)$ cache | $L$ layers reach $1 + L(w-1)$ tokens via multi-hop relays |
-| **Hybrid Window + Global** | $r$ window layers per $1$ global layer | Cache fraction $\to \dfrac{1}{r+1}$ for $n \gg w$ | Preserves 1-hop long-range retrieval at a fraction of the KV cache |
-| **Tiled Block Sparsity** | Skip $b \times b$ tile iff all $b^2$ entries `False` | Window $w=b$ visits $2T-1$ vs. $T(T+1)/2$ tiles | $> 30\times$ speedup at $n=32\text{K}$; align $w$ and packed docs to tile size $b$ |
-| **Linear Attention** | $\mathbf{o}_t^\top = \dfrac{\phi(\mathbf{q}_t)^\top \mathbf{S}_t}{\phi(\mathbf{q}_t)^\top \mathbf{z}_t + \epsilon}$ | $\Theta(n d_h d_v)$ FLOPs, **$O(d_h d_v)$ state** | Associativity $(\phi(\mathbf{Q})\phi(\mathbf{K})^\top)\mathbf{V} = \phi(\mathbf{Q})(\phi(\mathbf{K})^\top\mathbf{V})$ removes $n^2$ |
-| **Chunked Linear Form** | Intra-chunk $c \times c$ + inter-chunk $\mathbf{Q}_p\mathbf{S}$ | $\Theta(nc d_h + n d_h d_v)$ FLOPs | Runs on GPU Tensor Cores without storing $n$ full state matrices |
-| **Capacity & Sharpness** | $\operatorname{rank}(\mathbf{S}_t) \le d_h$; $\beta$ cancels for $\mathrm{elu}+1$ | Stores at most $d_h$ orthogonal keys | Requires data-dependent decay gates $\gamma_t$ and hybrid softmax layers |
+| **因果滑动窗口** | $j \le i$且$i - j < w$ | $\Theta(nwd)$次浮点运算，$O(wd)$缓存 | $L$层经由多跳中继到达$1 + L(w-1)$个词元 |
+| **混合的窗口加全局** | 每$1$个全局层配$r$个窗口层 | 当$n \gg w$时，缓存比例$\to \dfrac{1}{r+1}$ | 以键值缓存的一个分数保留1跳的长程检索 |
+| **分块级稀疏** | 当且仅当全部$b^2$个条目为`False`时才跳过$b \times b$分块 | 窗口$w=b$访问$2T-1$个分块，相比$T(T+1)/2$个 | 在$n=32\text{K}$处加速$> 30\times$；把$w$和打包的文档对齐到分块大小$b$ |
+| **线性注意力** | $\mathbf{o}_t^\top = \dfrac{\phi(\mathbf{q}_t)^\top \mathbf{S}_t}{\phi(\mathbf{q}_t)^\top \mathbf{z}_t + \epsilon}$ | $\Theta(n d_h d_v)$次浮点运算，**$O(d_h d_v)$状态** | 结合律$(\phi(\mathbf{Q})\phi(\mathbf{K})^\top)\mathbf{V} = \phi(\mathbf{Q})(\phi(\mathbf{K})^\top\mathbf{V})$去掉了$n^2$ |
+| **组块线性形式** | 组块内$c \times c$，再加上组块间$\mathbf{Q}_p\mathbf{S}$ | $\Theta(nc d_h + n d_h d_v)$次浮点运算 | 在GPU张量核心上运行，而不必存储$n$个完整的状态矩阵 |
+| **容量与锐度** | $\operatorname{rank}(\mathbf{S}_t) \le d_h$；对$\mathrm{elu}+1$，$\beta$会消去 | 至多存储$d_h$个正交键 | 需要数据相关的衰减门$\gamma_t$，以及混合的softmax层 |
 :::

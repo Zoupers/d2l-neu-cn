@@ -1,0 +1,179 @@
+# 中文版界面文案。键与 i18n/en.yml 相同；缺的键仍用英文。
+# 构建：D2L_LANG=zh（本仓库的 Makefile 已默认导出）。
+
+code: zh
+lang: zh
+dir: ltr
+forum.mode: english
+forum.category: 5
+forum.url: https://d2l.discourse.group
+fonts.html.sans: "'Source Sans 3', 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'WenQuanYi Micro Hei', 'Droid Sans Fallback', sans-serif"
+fonts.html.mono: "'JetBrains Mono', 'Noto Sans SC', 'WenQuanYi Micro Hei Mono', ui-monospace, monospace"
+fonts.html.google: ["Noto Sans SC:wght@400;500;700"]
+# 正文里的中文由 static/d2l-preamble.tex 的 Noto Sans SC 子集承接，
+# 不再另载 xeCJK（与该前言冲突）。
+fonts.pdf.cjk: null
+fonts.pdf.cjk_sans: null
+fonts.pdf.cjk_mono: null
+fonts.emphasis: bold
+pdf.lang: null
+
+book.title: 动手学深度学习
+book.exercises_heading: 练习
+book.discussions_link: 讨论
+
+nav.slides: 幻灯片
+nav.courses: 课程
+nav.github: GitHub
+nav.discuss: 讨论
+nav.pdf: PDF
+nav.pdf_parts: 分册（PyTorch）
+nav.part_basics: 基础
+nav.part_advanced: 进阶
+nav.part_language_models: 语言模型
+nav.part_mathematics: 深度学习数学
+nav.notebooks: 笔记本
+nav.language: 语言
+
+toc_slides.label: "幻灯片 · {fw}"
+toc_slides.label_missing: "幻灯片 · {fw} 暂无"
+toc_slides.html: HTML
+toc_slides.pdf: PDF
+toc_slides.pptx: PowerPoint
+toc_slides.latex: LaTeX
+toc_slides.open_html: 打开本节的 {fw} 幻灯片
+toc_slides.open_pdf: 打开本节的 {fw} 幻灯片 PDF（Beamer）
+toc_slides.open_pptx: 下载本节的 {fw} 幻灯片（可编辑的 PowerPoint）
+toc_slides.open_latex: 下载本节 {fw} 幻灯片的 Beamer LaTeX 源文件（zip）
+toc_slides.export_missing: 这些幻灯片暂无此格式
+toc_slides.deck_missing: "没有 {fw} 幻灯片。可用：{list}"
+toc_slides.none: 本节没有幻灯片
+
+share.label: 分享
+share.x: 分享到 X（Twitter）
+share.facebook: 分享到 Facebook
+share.threads: 分享到 Threads
+share.linkedin: 分享到 LinkedIn
+
+notebook.label: "运行笔记本 · {fw}"
+notebook.colab: Colab
+notebook.kaggle: Kaggle
+notebook.download: 下载
+notebook.unavailable: 笔记本不可用
+notebook.unavailable_title: 本页没有可在线运行的笔记本
+notebook.open_colab: 在 Colab 中打开 {fw} 笔记本
+notebook.open_kaggle: 把 {fw} 笔记本导入 Kaggle
+notebook.kaggle_missing: 此笔记本不能导入 Kaggle
+notebook.open_download: 下载 {fw} 笔记本
+
+mobilenav.open: 打开菜单
+mobilenav.home: 首页
+mobilenav.home_alt: 动手学深度学习 — 首页
+mobilenav.close: 关闭
+mobilenav.contents: 目录
+mobilenav.menu: 菜单
+
+languages.current: 当前语言
+notfound.title: 找不到页面
+notfound.text: 这一版书里没有这一页。正在带你回到首页。
+notfound.link: 回到首页
+
+deck.home_title: 动手学深度学习 — 图书首页
+deck.book_chapter: 书中章节
+deck.fullscreen: 全屏
+deck.fullscreen_title: "切换全屏（快捷键：F）"
+deck.fullscreen_aria: 切换全屏
+deck.fullscreen_exit_title: 退出全屏（Esc）
+deck.fullscreen_mobile_title: "在手机、平板或投影仪上切换全屏（快捷键：F）"
+deck.fullscreen_mobile_aria: 切换全屏
+deck.presenter_title: "在另一个窗口打开演讲者视图（快捷键：S）"
+deck.presenter_aria: 演讲者视图
+slides.code_label: 输入
+slides.output_label: 输出
+slides.cover: "{book}  ·  {sec}"
+slides.footer: "{sec} {title}  ·  {host}"
+slides.beamer_readme: |
+  {title}（{sec}），{book}，https://{host}
+  幻灯片的 Beamer 源文件，用 XeLaTeX 编译（TeX Live 2022 或更新）：
+
+      xelatex {stem}.tex
+
+  文件：{stem}.tex（幻灯片）、d2l-beamer.tex（D2L 主题）、sizes.tex
+  （逐帧调好的字号，避免溢出）、figures/、d2l-logo.png。
+  字体：若已安装则用 Source Sans 3 与 Inconsolata（Google Fonts，免费），
+  否则用 TeX Live 的 Source Sans Pro 与 Inconsolata（zi4），再否则用默认字体。
+  中文由书的 CJK 回退字体承接。
+  要把某一帧用到自己的 Beamer 文稿里，连同 \input{d2l-beamer} 的导言区一起复制；
+  \dtlstart/\dtlend 只设置该帧的字号。
+
+slides_index.title: 幻灯片
+slides_index.page_title: "幻灯片 – {book}"
+slides_index.lead: >-
+  书中每一节都有一套供授课和自学的幻灯片，一共 {n} 套。幻灯片在浏览器里播放，
+  代码和输出对应当前选择的框架。也可以下载为 PDF、可编辑的 PowerPoint，
+  或 Beamer LaTeX 源文件，以便改成自己的课程。
+slides_index.framework: 框架
+slides_index.parts: 部分
+slides_index.chapter_overview: 本章概览
+slides_index.read_chapter: 在书中阅读本章
+slides_index.read_section: 在书中阅读本节
+slides_index.pdf: PDF
+slides_index.pptx: PPTX
+slides_index.latex: LaTeX
+slides_index.pdf_title: 以 PDF 打开这套幻灯片
+slides_index.pptx_title: 下载可编辑的 PowerPoint
+slides_index.latex_title: 下载这套幻灯片的 Beamer LaTeX 源文件（zip）
+slides_index.chapter: 第 {n} 章
+slides_index.chapters: 第 {first}–{last} 章
+slides_index.decks.one: "{n} 套"
+slides_index.decks.other: "{n} 套"
+slides_index.all_frameworks: 全部四个框架
+slides_index.only: "仅 {list}"
+slides_index.list_and: "{head}和{last}"
+slides_index.list_sep: "、"
+slides_index.part_fallback: "这一部分没有 {fw} 幻灯片；幻灯片以 {first} 打开。"
+
+pdf.subtitle: "{fw} 版"
+pdf.blurb: 一本交互式的深度学习书，含代码、数学与讨论。
+pdf.references: 参考文献
+pdf.chapter: 章
+pdf.section: 节
+pdf.online_appendix: 在线附录「{title}」
+pdf.version: "{book}，版本 {date}。"
+
+notebooks.readme: |
+  # {book} — {fw} 笔记本
+
+  这些是书中已经运行过的 {fw} 笔记本。计算结果，以及笔记本引用的图，都在里面。
+  对应的 `d2l` 源码和固定版本的环境也一并附上。
+
+  最新源码见 <https://github.com/smolix/d2l-neu>。
+
+  ## CPU 环境（建议先用这个）
+
+  安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)，然后运行：
+
+      uv venv --python 3.12
+      uv pip sync pylock.cpu.toml
+      uv run --no-sync jupyter lab
+
+  {cpu_note}## NVIDIA GPU 环境
+
+  在带有兼容 NVIDIA 驱动的 Linux/x86-64 上，把上面的 CPU 锁文件换成：
+
+      uv pip sync pylock.gpu.toml
+      uv run --no-sync jupyter lab
+
+  GPU 锁文件依框架而不同；使用前先确认 `nvidia-smi` 可用。笔记本导入后端的写法例如：
+
+      from d2l import {mod} as d2l
+
+  笔记本的输出可以离线阅读。运行用到数据集或预训练模型的笔记本时，第一次会下载这些文件，因此需要网络和额外的磁盘空间。
+notebooks.cpu_note_pytorch: |+
+  语言模型各章（`chapter_lm-*`）在 PyTorch 之外还需要 Transformers 和 OpenAI 客户端：
+  请在单独的虚拟环境里使用 `pylock.lm-cpu.toml`（或 `pylock.lm-gpu.toml`），例如
+  `uv venv --python 3.12 .venv-lm`，然后
+  `VIRTUAL_ENV=.venv-lm uv pip sync pylock.lm-cpu.toml`。
+
+notebooks.cpu_note_mxnet: |+
+  在 Apple Silicon 上，用 `pylock.cpu-macos.toml` 代替 `pylock.cpu.toml`。

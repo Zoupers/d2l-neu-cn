@@ -3,21 +3,21 @@
 tab.interact_select('mxnet', 'pytorch', 'tensorflow', 'jax')
 ```
 
-# Linear Algebra
+# 线性代数（Linear Algebra）
 :label:`sec_linear-algebra`
 
-Dividing an image minibatch by $255$ rescales each pixel in isolation, whereas a predictive model must combine hundreds or thousands of input features into a decision. *Linear algebra* is the mathematical language of such weighted combinations, allowing us to express the forward pass of an entire layer across a minibatch in one compact equation and read off its output shape and floating-point cost ahead of time.
+把一个图像小批量（minibatch）除以$255$，只是把每个像素（pixel）各自重缩放一遍；而预测模型（model）必须把几百个乃至几千个输入特征（feature）组合成一项决策。*线性代数*是这种加权组合的数学语言，使我们能用一个紧凑的方程写出一整层（layer）在一个小批量上的前向传播（forward pass），并事先读出它的输出形状（shape）和浮点（floating-point）代价。
 
-Consider a linear image classifier sorting $28 \times 28$ grayscale clothing images (:numref:`chap_classification`) into $10$ categories. Flattening each photograph yields $28 \times 28 = 784$ pixels. Stacking a minibatch of $256$ flattened images as the rows of a data matrix $\mathbf{X} \in \mathbb{R}^{256 \times 784}$, arranging the $784$ weights for each of the $10$ categories as the columns of $\mathbf{W} \in \mathbb{R}^{784 \times 10}$, and collecting the $10$ category offsets into $\mathbf{b} \in \mathbb{R}^{10}$ ($7{,}850$ parameters in all), all $256 \times 10 = 2{,}560$ category scores across the minibatch are given by
+考虑一个线性图像分类器（classifier），它把$28 \times 28$的灰度（grayscale）服装图像（:numref:`chap_classification`）分成$10$个类别（category）。把每张照片展平（flatten），得到$28 \times 28 = 784$个像素。把含$256$张展平图像的小批量按行堆成数据矩阵（matrix）$\mathbf{X} \in \mathbb{R}^{256 \times 784}$，把$784$个权重（weight）按$10$个类别分别排成$\mathbf{W} \in \mathbb{R}^{784 \times 10}$的各列，再把$10$个类别偏移（offset）收进$\mathbf{b} \in \mathbb{R}^{10}$（共计$7{,}850$个参数（parameter）），则整个小批量上全部$256 \times 10 = 2{,}560$个类别得分（score）由下式给出
 
 $$\mathbf{O} = \mathbf{X}\mathbf{W} + \mathbf{b},$$
 
-where $\mathbf{b}$ is added to every row via broadcasting (:numref:`fig_la_matmul`).
+其中$\mathbf{b}$经由广播（broadcasting）加到每一行（:numref:`fig_la_matmul`）。
 
-![The scores of a linear classifier for a minibatch of 256 images and 10 categories. Row $i$ of $\mathbf{X}$ holds image $i$, column $j$ of $\mathbf{W}$ holds the weights of category $j$, and the two meet in the score $o_{ij}$.](../img/linear-algebra-matmul.svg)
+![线性分类器对一个含256张图像、10个类别的小批量给出的得分。第$i$行是$\mathbf{X}$中的图像$i$，第$j$列是$\mathbf{W}$中类别$j$的权重，二者在得分$o_{ij}$处相遇。](../img/linear-algebra-matmul.svg)
 :label:`fig_la_matmul`
 
-In this section, we build up to $\mathbf{O} = \mathbf{X}\mathbf{W} + \mathbf{b}$ starting from scalars, vectors, matrices, and tensors, through reductions, dot products, and matrix products, and conclude with *norms* and *eigenvalues* (notational conventions are summarized in :numref:`chap_notation`).
+本节从标量（scalar）、向量（vector）、矩阵和张量（tensor）讲起，经过归约（reduction）、点积（dot-product）和矩阵乘积（matrix product），一直建立到$\mathbf{O} = \mathbf{X}\mathbf{W} + \mathbf{b}$，最后以*范数*（norm）和*特征值*（eigenvalue）收束（符号（notation）约定汇总于:numref:`chap_notation`）。
 
 ```{.python .input #linear-algebra}
 %%tab mxnet
@@ -42,13 +42,13 @@ import jax
 from jax import numpy as jnp
 ```
 
-## Scalars, Vectors, Matrices, and Tensors
+## 标量、向量、矩阵与张量（Scalars, Vectors, Matrices, and Tensors）
 
-We already created and reshaped $0^\textrm{th}$-, $1^\textrm{st}$-, $2^\textrm{nd}$-, and $4^\textrm{th}$-order arrays in :numref:`sec_ndarray`; here we pair each order (`ndim` in code) with its standard mathematical name and notation.
+我们已在:numref:`sec_ndarray`里创建并重塑过$0^\textrm{th}$、$1^\textrm{st}$、$2^\textrm{nd}$和$4^\textrm{th}$阶（order）数组（array）；这里把每一阶（代码中的`ndim`）配上它的标准数学名称和记号。
 
-### Scalars
+### 标量（Scalars）
 
-Single numbers are called *scalars*, denoted by ordinary lowercase italic letters ($x, y, z$). Writing $x \in \mathbb{R}$ states that $x$ is a real number. In code, a scalar is a $0^\textrm{th}$-order tensor with empty shape `()`:
+单个的数称为*标量*，用普通的小写斜体字母表示（$x, y, z$）。写成$x \in \mathbb{R}$，是在说$x$是一个实数。在代码里，标量是形状为空`()`的$0^\textrm{th}$阶张量：
 
 ```{.python .input #linear-algebra-scalars}
 %%tab mxnet
@@ -74,14 +74,14 @@ x = jnp.array(3.0)
 x, x.shape
 ```
 
-### Vectors
+### 向量（Vectors）
 
-A *vector* is a fixed-length 1D array of scalars (its *elements* or *components*), denoted by bold lowercase letters ($\mathbf{x}, \mathbf{y}, \mathbf{w}$). We write $\mathbf{x} \in \mathbb{R}^n$ for an $n$-dimensional real vector, treated by default as a *column vector*:
+*向量*是由标量组成的、长度固定的一维数组，其中的标量称为它的*元素*（element）或*分量*（component），向量本身用粗体小写字母表示（$\mathbf{x}, \mathbf{y}, \mathbf{w}$）。我们用$\mathbf{x} \in \mathbb{R}^n$表示一个$n$维实向量，并且默认把它当作*列向量*（column vector）：
 
 $$\mathbf{x} =\begin{bmatrix}x_{1} \\ \vdots \\ x_{n}\end{bmatrix},$$
 :eqlabel:`eq_vec_def`
 
-or written inline as $\mathbf{x} = (x_1, \ldots, x_n)$. In code, a vector is a $1^\textrm{st}$-order tensor:
+或者行内写成$\mathbf{x} = (x_1, \ldots, x_n)$。在代码里，向量是$1^\textrm{st}$阶张量：
 
 ```{.python .input #linear-algebra-vectors-1}
 %%tab mxnet
@@ -107,28 +107,28 @@ x = jnp.arange(3, dtype=jnp.float32)
 x
 ```
 
-Whereas mathematical notation uses 1-based indexing ($x_1, \ldots, x_n$), Python uses 0-based indexing, so the third component $x_3$ is accessed via `x[2]`:
+数学记号使用从1开始的索引（1-based indexing）（$x_1, \ldots, x_n$），而Python使用从0开始的索引（0-based indexing），因此第三个分量$x_3$要通过`x[2]`来访问：
 
 ```{.python .input #linear-algebra-vectors-2}
 x[2]
 ```
 
-A vector's *dimensionality* $n$ (its number of components) is returned by Python's built-in `len(x)` or as the sole entry in its 1-tuple shape `x.shape`:
+向量的*维数*（dimensionality）$n$（即分量的个数）由Python的内置函数`len(x)`返回，或者作为它那个一元组形状`x.shape`里唯一的一项：
 
 ```{.python .input #linear-algebra-vectors-4}
 len(x), x.shape
 ```
 
-To prevent confusion when "dimension" is used informally, we reserve *order* (`ndim`) for the number of axes of a tensor and *dimensionality* for the number of components of a vector.
+为避免“维（dimension）”在非正式说法里引起混淆，我们把*阶*留给张量的轴（axis）数（`ndim`），把*维数*留给向量的分量个数。
 
-### Matrices
+### 矩阵（Matrices）
 
-*Matrices* are $2^\textrm{nd}$-order tensors, denoted by bold uppercase letters ($\mathbf{A}, \mathbf{X}, \mathbf{W}$). Writing $\mathbf{A} \in \mathbb{R}^{m \times n}$ indicates $m$ rows and $n$ columns (when $m = n$, $\mathbf{A}$ is *square*), with entry $a_{ij}$ in row $i$ and column $j$:
+*矩阵*是$2^\textrm{nd}$阶张量，用粗体大写字母表示（$\mathbf{A}, \mathbf{X}, \mathbf{W}$）。写成$\mathbf{A} \in \mathbb{R}^{m \times n}$，表示有$m$行、$n$列（当$m = n$时，$\mathbf{A}$是*方阵*（square matrix）），元素$a_{ij}$位于第$i$行、第$j$列：
 
 $$\mathbf{A}=\begin{bmatrix} a_{11} & a_{12} & \cdots & a_{1n} \\ a_{21} & a_{22} & \cdots & a_{2n} \\ \vdots & \vdots & \ddots & \vdots \\ a_{m1} & a_{m2} & \cdots & a_{mn} \\ \end{bmatrix}.$$
 :eqlabel:`eq_matrix_def`
 
-Tabular and flattened minibatch matrices $\mathbf{X} \in \mathbb{R}^{n \times d}$ store one example per row and one feature per column. Below, we construct a $2 \times 3$ matrix `A`:
+表格形式的、以及展平之后的小批量矩阵$\mathbf{X} \in \mathbb{R}^{n \times d}$每行存放一个样本（example），每列存放一个特征。下面构造一个$2 \times 3$矩阵`A`：
 
 ```{.python .input #linear-algebra-matrices-1}
 %%tab mxnet
@@ -154,10 +154,10 @@ A = jnp.arange(6, dtype=jnp.float32).reshape(2, 3)
 A
 ```
 
-Exchanging a matrix's rows and columns yields its *transpose* $\mathbf{A}^\top \in \mathbb{R}^{n \times m}$, with $[\mathbf{A}^\top]_{ij} = a_{ji}$, accessed in code via `.T`:
+交换矩阵的行与列，就得到它的*转置*（transpose）$\mathbf{A}^\top \in \mathbb{R}^{n \times m}$，满足$[\mathbf{A}^\top]_{ij} = a_{ji}$，在代码里通过`.T`取得：
 
 :begin_tab:`tensorflow`
-In TensorFlow, use `tf.transpose(A)`.
+在TensorFlow中，使用`tf.transpose(A)`。
 :end_tab:
 
 ```{.python .input #linear-algebra-matrices-2}
@@ -170,7 +170,7 @@ A.T
 tf.transpose(A)
 ```
 
-A square matrix is *symmetric* if $\mathbf{S} = \mathbf{S}^\top$ ($s_{ij} = s_{ji}$ for all $i, j$):
+若$\mathbf{S} = \mathbf{S}^\top$（$s_{ij} = s_{ji}$对所有$i, j$都成立），则这个方阵是*对称*（symmetric）的：
 
 ```{.python .input #linear-algebra-matrices-3}
 %%tab mxnet
@@ -196,9 +196,9 @@ S = jnp.array([[2.0, 1.0], [1.0, 2.0]])
 (S == S.T).all()
 ```
 
-### Higher-Order Tensors
+### 高阶张量（Higher-Order Tensors）
 
-Tensors with three or more axes are denoted by sans-serif uppercase letters ($\mathsf{X}, \mathsf{Y}, \mathsf{Z}$). Below, we generate a synthetic 4D image minibatch `images` of shape $(256, 1, 28, 28)$ with entries in $[0, 1]$ and flatten each image to form the 2D matrix $\mathbf{X} \in \mathbb{R}^{256 \times 784}$:
+具有三个或更多轴的张量用无衬线大写字母表示（$\mathsf{X}, \mathsf{Y}, \mathsf{Z}$）。下面生成一个形状为$(256, 1, 28, 28)$、元素取值在$[0, 1]$中的合成四维图像小批量`images`，并把每张图像展平，得到二维矩阵$\mathbf{X} \in \mathbb{R}^{256 \times 784}$：
 
 ```{.python .input #linear-algebra-tensors}
 %%tab mxnet
@@ -230,22 +230,22 @@ X = images.reshape(256, -1)  # One row of 784 pixels per image
 images.shape, X.shape
 ```
 
-## Elementwise Operations and Reductions
+## 逐元素运算与归约（Elementwise Operations and Reductions）
 
-### Elementwise Operations and the Hadamard Product
+### 逐元素运算与Hadamard积（Elementwise Operations and the Hadamard Product）
 
-The elementwise product of two identically shaped matrices $\mathbf{A}, \mathbf{B} \in \mathbb{R}^{m \times n}$ is their *Hadamard product* $\mathbf{A} \odot \mathbf{B}$, with entries $[\mathbf{A} \odot \mathbf{B}]_{ij} = a_{ij} b_{ij}$, computed in code with `*`:
+两个形状相同的矩阵$\mathbf{A}, \mathbf{B} \in \mathbb{R}^{m \times n}$的逐元素（elementwise）乘积，就是它们的*Hadamard积*（Hadamard product）$\mathbf{A} \odot \mathbf{B}$，其元素为$[\mathbf{A} \odot \mathbf{B}]_{ij} = a_{ij} b_{ij}$，在代码里用`*`计算：
 
 ```{.python .input #linear-algebra-basic-properties-of-tensor-arithmetic-1}
 A * A
 ```
 
-### Reductions Along Axes
+### 沿轴的归约（Reductions Along Axes）
 :label:`subsec_lin-alg-reduction`
 
-Passing `axis=0` to `.sum()` sums over rows to produce a vector of column sums ($\sum_{i=1}^m a_{ij}$), whereas `axis=1` sums over columns to produce a vector of row sums ($\sum_{j=1}^n a_{ij}$); omitting `axis` sums all entries (:numref:`fig_la_reduce`):
+向`.sum()`传入`axis=0`，是沿行求和，得到由各列之和组成的向量（$\sum_{i=1}^m a_{ij}$）；而`axis=1`是沿列求和，得到由各行之和组成的向量（$\sum_{j=1}^n a_{ij}$）；省去`axis`则把全部元素加起来（:numref:`fig_la_reduce`）：
 
-![Reductions of a $2 \times 3$ matrix. Summing over axis 0 leaves one sum per column, and summing over axis 1 leaves one sum per row; the reduced axis disappears from the shape. With `keepdims=True`, the row sums keep the shape $(2, 1)$, so broadcasting stretches them across the three columns and the division `A / sum_A` scales every row to sum to 1.](../img/linear-algebra-reduce-axes.svg)
+![$2 \times 3$矩阵的归约。沿轴0求和后每列留下一个和，沿轴1求和后每行留下一个和；被归约掉的轴从形状中消失。加上`keepdims=True`时，行和保持形状$(2, 1)$，于是广播把它们拉伸到三列上，除法`A / sum_A`把每一行缩放到和为1。](../img/linear-algebra-reduce-axes.svg)
 :label:`fig_la_reduce`
 
 ```{.python .input #linear-algebra-reduction-2}
@@ -258,10 +258,10 @@ A.sum(), A.sum(axis=0), A.sum(axis=1)
 tf.reduce_sum(A), tf.reduce_sum(A, axis=0), tf.reduce_sum(A, axis=1)
 ```
 
-### Keeping the Reduced Axis for Broadcasting
+### 为广播保留被归约的轴（Keeping the Reduced Axis for Broadcasting）
 :label:`subsec_lin-alg-non-reduction`
 
-To normalize each row of `A` (shape `(2, 3)`) by its row sum, `A.sum(axis=1)` (shape `(2,)`) cannot broadcast against `(2, 3)` because trailing dimensions $2$ and $3$ clash. Passing `keepdims=True` retains the reduced axis with length $1$ so `sum_A` has shape `(2, 1)`:
+要用各自的行和去归一化（normalization）`A`的每一行（形状`(2, 3)`），`A.sum(axis=1)`（形状`(2,)`）无法对`(2, 3)`做广播，因为尾部维度（trailing dimension）$2$和$3$互相冲突。传入`keepdims=True`会把被归约的轴保留成长度$1$，于是`sum_A`的形状为`(2, 1)`：
 
 ```{.python .input #linear-algebra-non-reduction-sum-1}
 %%tab mxnet, pytorch, jax
@@ -276,20 +276,20 @@ sum_A, sum_A.shape
 ```
 
 :begin_tab:`pytorch`
-PyTorch accepts both `dim`/`keepdim` and the NumPy aliases `axis`/`keepdims`.
+PyTorch同时接受`dim`/`keepdim`，以及NumPy里的别名`axis`/`keepdims`。
 :end_tab:
 
 :begin_tab:`tensorflow`
-TensorFlow tensors have no `.sum` or `.mean` method: use `tf.reduce_sum(A, axis=1)` and `tf.reduce_mean(X, axis=1)` instead.
+TensorFlow的张量没有`.sum`或`.mean`方法：请改用`tf.reduce_sum(A, axis=1)`和`tf.reduce_mean(X, axis=1)`。
 :end_tab:
 
-Because `sum_A` has shape `(2, 1)`, dividing `A / sum_A` broadcasts each row sum across all three columns so that every row of the resulting $2 \times 3$ matrix sums to $1$:
+因为`sum_A`的形状是`(2, 1)`，相除`A / sum_A`会把每个行和广播到全部三列，使所得$2 \times 3$矩阵的每一行都求和为$1$：
 
 ```{.python .input #linear-algebra-non-reduction-sum-2}
 A / sum_A
 ```
 
-On our $256 \times 784$ minibatch $\mathbf{X}$, subtracting per-pixel column means (`axis=0`, shape `(784,)`) broadcasts directly, whereas subtracting per-image row means (`axis=1`) requires `keepdims=True` (shape `(256, 1)`):
+在我们这个$256 \times 784$的小批量$\mathbf{X}$上，减去逐像素的列均值（mean）（`axis=0`，形状`(784,)`）可以直接广播，而减去逐图像的行均值（`axis=1`）则需要`keepdims=True`（形状`(256, 1)`）：
 
 ```{.python .input #linear-algebra-keeping-reduced-axes-1}
 %%tab mxnet, pytorch, jax
@@ -305,20 +305,20 @@ row_means = tf.reduce_mean(X, axis=1, keepdims=True)
 col_means.shape, row_means.shape, (X - row_means).shape
 ```
 
-Beware: if $\mathbf{X}$ happens to be square ($784 \times 784$), omitting `keepdims=True` in `X - X.mean(axis=1)` raises no error and silently subtracts image $j$'s mean from column $j$ of every image (Exercise :exref:`ex_linear-algebra-shape-prediction`).
+要当心：若$\mathbf{X}$恰好是方阵（$784 \times 784$），在`X - X.mean(axis=1)`里省去`keepdims=True`并不会报错，而是悄悄地从每张图像的第$j$列减去图像$j$的均值（练习:exref:`ex_linear-algebra-shape-prediction`）。
 
-## Products
+## 乘积（Products）
 
-### Dot Products
+### 点积（Dot Products）
 
-Given two vectors $\mathbf{x}, \mathbf{y} \in \mathbb{R}^d$, their *dot product* (or *inner product*) $\mathbf{x}^\top \mathbf{y}$ (also written $\langle \mathbf{x}, \mathbf{y} \rangle$) sums the products of corresponding entries:
+给定两个向量$\mathbf{x}, \mathbf{y} \in \mathbb{R}^d$，它们的*点积*（或*内积*（inner product））$\mathbf{x}^\top \mathbf{y}$（也写成$\langle \mathbf{x}, \mathbf{y} \rangle$）把对应元素的乘积加起来：
 
 $$\mathbf{x}^\top \mathbf{y} = \sum_{i=1}^{d} x_i y_i.$$
 
-In code, we compute the dot product of two 1D vectors `x` and `y` directly with the framework's `dot` function:
+在代码里，我们用框架（framework）的`dot`函数直接计算两个一维向量`x`和`y`的点积：
 
 :begin_tab:`tensorflow`
-TensorFlow computes it with `tf.tensordot(x, y, axes=1)`.
+TensorFlow用`tf.tensordot(x, y, axes=1)`来计算。
 :end_tab:
 
 ```{.python .input #linear-algebra-dot-products-1}
@@ -345,7 +345,7 @@ y = jnp.ones(3)
 x, y, jnp.dot(x, y)
 ```
 
-Equivalently, we can multiply `x * y` elementwise and sum the resulting products with `sum` (returning $\sum_i x_i = 0 + 1 + 2 = 3$ when $\mathbf{y} = \mathbf{1}$):
+等价地，可以先把`x * y`逐元素相乘，再用`sum`把得到的乘积加起来（返回$\sum_i x_i = 0 + 1 + 2 = 3$，此时$\mathbf{y} = \mathbf{1}$）：
 
 ```{.python .input #linear-algebra-dot-products-2}
 %%tab mxnet
@@ -367,9 +367,9 @@ tf.reduce_sum(x * y)
 jnp.sum(x * y)
 ```
 
-### Matrix--Vector Products
+### 矩阵–向量积（Matrix–Vector Products）
 
-Partitioning $\mathbf{A} \in \mathbb{R}^{m \times n}$ into its $m$ row vectors $\mathbf{a}_1^\top, \ldots, \mathbf{a}_m^\top \in \mathbb{R}^n$, the *matrix--vector product* $\mathbf{A}\mathbf{x}$ with $\mathbf{x} \in \mathbb{R}^n$ is the $m$-vector of row dot products (:numref:`fig_la_matvec`):
+把$\mathbf{A} \in \mathbb{R}^{m \times n}$划分成它的$m$个行向量$\mathbf{a}_1^\top, \ldots, \mathbf{a}_m^\top \in \mathbb{R}^n$，则*矩阵–向量积*$\mathbf{A}\mathbf{x}$（其中$\mathbf{x} \in \mathbb{R}^n$）就是由各行点积组成的$m$维向量（:numref:`fig_la_matvec`）：
 
 $$
 \mathbf{A}\mathbf{x}
@@ -385,15 +385,15 @@ $$
 \end{bmatrix} \in \mathbb{R}^m.
 $$
 
-![The matrix--vector product $\mathbf{A}\mathbf{x}$ takes one dot product per row of $\mathbf{A}$, so a $2\times3$ matrix maps a vector of length 3 to a vector of length 2. The first row gives $0 \cdot 0 + 1 \cdot 1 + 2 \cdot 2 = 5$.](../img/linear-algebra-matvec.svg)
+![矩阵–向量积$\mathbf{A}\mathbf{x}$对$\mathbf{A}$的每一行做一个点积，因此一个$2\times3$矩阵把长度为3的向量映成长度为2的向量。第一行给出$0 \cdot 0 + 1 \cdot 1 + 2 \cdot 2 = 5$。](../img/linear-algebra-matvec.svg)
 :label:`fig_la_matvec`
 
 :begin_tab:`mxnet, pytorch, jax`
-In Python, the infix operator `@` computes both matrix--vector and matrix--matrix products:
+在Python中，中缀运算符（infix operator）`@`既计算矩阵–向量积，也计算矩阵–矩阵积：
 :end_tab:
 
 :begin_tab:`tensorflow`
-In TensorFlow, `@` requires 2D matrices, so matrix--vector products use `tf.linalg.matvec(A, x)`:
+在TensorFlow中，`@`要求二维矩阵，因此矩阵–向量积使用`tf.linalg.matvec(A, x)`：
 :end_tab:
 
 ```{.python .input #linear-algebra-matrix-vector-products}
@@ -406,14 +406,14 @@ A.shape, x.shape, A @ x
 A.shape, x.shape, tf.linalg.matvec(A, x).numpy()
 ```
 
-Viewed column by column, $\mathbf{A}\mathbf{x} = \sum_{j=1}^n x_j (\mathbf{A}\mathbf{e}_j)$ is a linear combination of the columns of $\mathbf{A}$, where the $j^\textrm{th}$ column $\mathbf{A}\mathbf{e}_j$ is the image of the $j^\textrm{th}$ standard basis vector $\mathbf{e}_j$. In $\mathbb{R}^2$, a $2 \times 2$ matrix maps the unit square spanned by $\mathbf{e}_1, \mathbf{e}_2$ onto the parallelogram spanned by its columns (:numref:`fig_la_maps`).
+按列来看，$\mathbf{A}\mathbf{x} = \sum_{j=1}^n x_j (\mathbf{A}\mathbf{e}_j)$是$\mathbf{A}$各列的线性组合（linear combination），其中第$j^\textrm{th}$列$\mathbf{A}\mathbf{e}_j$是第$j^\textrm{th}$个标准基向量（standard basis vector）$\mathbf{e}_j$的像。在$\mathbb{R}^2$中，一个$2 \times 2$矩阵把由$\mathbf{e}_1, \mathbf{e}_2$张成的单位正方形映成由其各列张成的平行四边形（:numref:`fig_la_maps`）。
 
-![A $2 \times 2$ matrix maps the unit square (dashed) to the parallelogram spanned by its columns $\mathbf{A}\mathbf{e}_1$ and $\mathbf{A}\mathbf{e}_2$. From left to right: a rotation by $90^\circ$, a scaling by 2 along $\mathbf{e}_1$ and by $1/2$ along $\mathbf{e}_2$, and a shear.](../img/mdl-prelim-linear-maps.svg)
+![$2 \times 2$矩阵把单位正方形（虚线）映成由其列$\mathbf{A}\mathbf{e}_1$和$\mathbf{A}\mathbf{e}_2$张成的平行四边形。从左到右：旋转（rotation）$90^\circ$、沿$\mathbf{e}_1$缩放（scaling）2倍并按$1/2$沿$\mathbf{e}_2$缩放，以及剪切（shear）。](../img/mdl-prelim-linear-maps.svg)
 :label:`fig_la_maps`
 
-### Matrix--Matrix Products
+### 矩阵–矩阵积（Matrix–Matrix Products）
 
-Given $\mathbf{A} \in \mathbb{R}^{m \times k}$ and $\mathbf{B} \in \mathbb{R}^{k \times n}$, their matrix product $\mathbf{C} = \mathbf{A}\mathbf{B} \in \mathbb{R}^{m \times n}$ has $(i, j)$ entry equal to the dot product of row $i$ of $\mathbf{A}$ with column $j$ of $\mathbf{B}$:
+给定$\mathbf{A} \in \mathbb{R}^{m \times k}$和$\mathbf{B} \in \mathbb{R}^{k \times n}$，它们的矩阵乘积$\mathbf{C} = \mathbf{A}\mathbf{B} \in \mathbb{R}^{m \times n}$的$(i, j)$元素，等于第$i$行（属于$\mathbf{A}$）与第$j$列（属于$\mathbf{B}$）的点积：
 
 $$c_{ij} = \sum_{l=1}^{k} a_{il}\, b_{lj}.$$
 :eqlabel:`eq_matmul`
@@ -442,7 +442,7 @@ B = jnp.ones((3, 4))
 A @ B
 ```
 
-We can now evaluate our 10-class linear classifier $\mathbf{O} = \mathbf{X}\mathbf{W} + \mathbf{b}$ on the $256 \times 784$ minibatch `X` and pick each image's highest-scoring category via `argmax` along axis $1$:
+现在可以计算我们这个10类线性分类器$\mathbf{O} = \mathbf{X}\mathbf{W} + \mathbf{b}$，用的是$256 \times 784$的小批量`X`，并沿轴$1$用`argmax`挑出每张图像得分最高的类别：
 
 ```{.python .input #linear-algebra-matrix-matrix-products-1}
 %%tab mxnet
@@ -477,9 +477,9 @@ O = X @ W + b                                 # Row i: image i
 O.shape, O.argmax(axis=1).shape
 ```
 
-Multiplying an $m \times k$ matrix by a $k \times n$ matrix computes $mn$ dot products of length $k$, costing $\approx 2mkn$ FLOPs ($2 \times 256 \times 784 \times 10 \approx 4 \times 10^6$ FLOPs for `X @ W`, or $2n^3$ FLOPs against only $3n^2$ memory entries for two $n \times n$ matrices; see :numref:`chap_performance`). Two special square matrices recur throughout linear algebra: the *identity matrix* $\mathbf{I} \in \mathbb{R}^{n \times n}$ ($1$s on the main diagonal and $0$s elsewhere), which leaves every vector unchanged ($\mathbf{I}\mathbf{x} = \mathbf{x}$), and the *inverse* $\mathbf{A}^{-1}$ of an invertible matrix $\mathbf{A}$, defined by $\mathbf{A}^{-1}\mathbf{A} = \mathbf{A}\mathbf{A}^{-1} = \mathbf{I}$ (:numref:`subsec_mdl-inverses`).
+把一个$m \times k$矩阵乘上一个$k \times n$矩阵，就是计算$mn$个长度为$k$的点积，代价为$\approx 2mkn$次浮点运算（FLOPs）（对`X @ W`而言是$2 \times 256 \times 784 \times 10 \approx 4 \times 10^6$次浮点运算，或者是$2n^3$次浮点运算，相对仅仅$3n^2$个内存元素，这是两个$n \times n$矩阵的情形；见:numref:`chap_performance`）。有两种特殊的方阵在线性代数里反复出现：*单位矩阵*（identity matrix）$\mathbf{I} \in \mathbb{R}^{n \times n}$（主对角线上是$1$，其余是$0$），它不改变任何向量（$\mathbf{I}\mathbf{x} = \mathbf{x}$）；以及*逆*（inverse）$\mathbf{A}^{-1}$，它属于可逆（invertible）矩阵$\mathbf{A}$，由$\mathbf{A}^{-1}\mathbf{A} = \mathbf{A}\mathbf{A}^{-1} = \mathbf{I}$定义（:numref:`subsec_mdl-inverses`）。
 
-Later models multiply a whole stack of matrices at once, one for each example in the minibatch. The `@` operator does this without a loop: on tensors with more than two axes it multiplies along the last two and broadcasts over the leading ones (:numref:`subsec_broadcasting`). Where `@` does not fit, `einsum` lets us write the sum in :eqref:`eq_matmul` out index by index. The string `'bil,lj->bij'` names the axes of each factor and of the result, and an index that is missing from the result, here `l`, is summed over. We stack three multiples of `A` and multiply them all by `B`:
+后面的模型会一次乘上一整叠矩阵，小批量里的每个样本各对应一个。`@`运算符不用循环就能完成这件事：对轴数多于二的张量，它沿最后两个轴相乘，并在靠前的那些轴上广播（:numref:`subsec_broadcasting`）。在`@`不适用的地方，`einsum`让我们把:eqref:`eq_matmul`里的求和按指标（index）逐个写出来。字符串`'bil,lj->bij'`为每个因子以及结果的各个轴命名，结果里没有出现的指标（这里是`l`）会被求和。我们把`A`的三个倍数堆叠起来，再让它们全都乘以`B`：
 
 ```{.python .input #linear-algebra-matrix-matrix-products-2}
 %%tab mxnet
@@ -509,38 +509,38 @@ C = As @ B                         # B is broadcast across the batch
 C.shape, (jnp.einsum('bil,lj->bij', As, B) == C).all()
 ```
 
-The result holds three $2 \times 4$ products, one per matrix in the stack, and `einsum` agrees with `@` in every entry.
+结果里是三个$2 \times 4$的乘积，叠里的每个矩阵各一个，并且`einsum`与`@`在每一个元素上都一致。
 
-## Norms
+## 范数（Norms）
 :label:`subsec_lin-algebra-norms`
 
-*Norms* measure the magnitude of a vector or matrix, serving in machine learning both as *loss functions* (measuring prediction error $\hat{\mathbf{y}} - \mathbf{y}$) and as *regularization penalties* (constraining weight magnitude).
+*范数*度量向量或矩阵的大小。在机器学习（machine learning）里，它既充当*损失函数*（loss function）（度量预测误差$\hat{\mathbf{y}} - \mathbf{y}$），也充当*正则化惩罚*（regularization penalty）（约束权重的大小）。
 
-### Euclidean Length and Angle
+### 欧几里得长度与夹角（Euclidean Length and Angle）
 
-The *$\ell_2$ norm* (or *Euclidean norm*) of $\mathbf{x} \in \mathbb{R}^n$ is
+*$\ell_2$范数*（或*欧几里得范数*（Euclidean norm））对$\mathbf{x} \in \mathbb{R}^n$而言是
 
 $$\|\mathbf{x}\|_2 = \sqrt{\mathbf{x}^\top \mathbf{x}} = \sqrt{\sum_{i=1}^n x_i^2},$$
 
-often abbreviated $\|\mathbf{x}\|$. For two planar vectors $\mathbf{x}, \mathbf{y}$ separated by angle $\theta$, equating the law of cosines $\|\mathbf{x} - \mathbf{y}\|^2 = \|\mathbf{x}\|^2 + \|\mathbf{y}\|^2 - 2\|\mathbf{x}\|\|\mathbf{y}\|\cos\theta$ with the bilinear expansion $(\mathbf{x} - \mathbf{y})^\top(\mathbf{x} - \mathbf{y}) = \|\mathbf{x}\|^2 - 2\mathbf{x}^\top\mathbf{y} + \|\mathbf{y}\|^2$ yields (:numref:`fig_la_dot`)
+常简写为$\|\mathbf{x}\|$。对平面上的两个向量$\mathbf{x}, \mathbf{y}$，若其夹角为$\theta$，把余弦定理（law of cosines）$\|\mathbf{x} - \mathbf{y}\|^2 = \|\mathbf{x}\|^2 + \|\mathbf{y}\|^2 - 2\|\mathbf{x}\|\|\mathbf{y}\|\cos\theta$与双线性展开（bilinear expansion）$(\mathbf{x} - \mathbf{y})^\top(\mathbf{x} - \mathbf{y}) = \|\mathbf{x}\|^2 - 2\mathbf{x}^\top\mathbf{y} + \|\mathbf{y}\|^2$等同起来，就得到（:numref:`fig_la_dot`）
 
 $$\mathbf{x}^\top \mathbf{y} = \|\mathbf{x}\| \|\mathbf{y}\| \cos\theta.$$
 :eqlabel:`eq_dot_cos`
 
-In arbitrary dimension $d$, we read :eqref:`eq_dot_cos` in reverse to define the *cosine similarity* between nonzero vectors:
+在任意维数$d$中，我们把:eqref:`eq_dot_cos`倒过来读，用以定义非零向量之间的*余弦相似度*（cosine similarity）：
 
 $$\cos\theta = \frac{\mathbf{x}^\top \mathbf{y}}{\|\mathbf{x}\| \|\mathbf{y}\|},$$
 :eqlabel:`eq_cos_sim`
 
-which depends only on direction and ranges from $+1$ (aligned) through $0$ (orthogonal) to $-1$ (opposed) (:numref:`fig_la_cosine`).
+它只依赖于方向，取值从$+1$（同向）经过$0$（正交（orthogonal））直到$-1$（反向）（:numref:`fig_la_cosine`）。
 
-![The dot product $\mathbf{x}^\top\mathbf{y} = \|\mathbf{x}\|\|\mathbf{y}\|\cos\theta$ is the length of $\mathbf{x}$ times the signed length $\|\mathbf{y}\|\cos\theta$ of the projection of $\mathbf{y}$ onto the line through $\mathbf{x}$.](../img/linear-algebra-dot.svg)
+![点积$\mathbf{x}^\top\mathbf{y} = \|\mathbf{x}\|\|\mathbf{y}\|\cos\theta$等于$\mathbf{x}$的长度乘以带符号长度$\|\mathbf{y}\|\cos\theta$，后者是$\mathbf{y}$在经过$\mathbf{x}$的直线上的投影（projection）。](../img/linear-algebra-dot.svg)
 :label:`fig_la_dot`
 
-![Two unit vectors at angle $\theta$: their dot product equals $\cos\theta$, ranging from $1$ (aligned) through $0$ (perpendicular) to $-1$ (opposed).](../img/mdl-prelim-cosine.svg)
+![夹角为$\theta$的两个单位向量：它们的点积等于$\cos\theta$，从$1$（同向）经过$0$（垂直（perpendicular））直到$-1$（反向）。](../img/mdl-prelim-cosine.svg)
 :label:`fig_la_cosine`
 
-The *Cauchy--Schwarz inequality* guarantees that $|\mathbf{x}^\top\mathbf{y}| \leq \|\mathbf{x}\|\|\mathbf{y}\|$ (so $\cos\theta \in [-1, 1]$): for unit vectors $\mathbf{u} = \mathbf{x}/\|\mathbf{x}\|$ and $\mathbf{v} = \mathbf{y}/\|\mathbf{y}\|$, expanding $0 \leq \|\mathbf{u} \mp \mathbf{v}\|^2 = 2 \mp 2\mathbf{u}^\top\mathbf{v}$ gives $|\mathbf{u}^\top\mathbf{v}| \leq 1$.
+*柯西–施瓦茨不等式*（Cauchy–Schwarz inequality）保证$|\mathbf{x}^\top\mathbf{y}| \leq \|\mathbf{x}\|\|\mathbf{y}\|$（因此$\cos\theta \in [-1, 1]$）：对单位向量$\mathbf{u} = \mathbf{x}/\|\mathbf{x}\|$和$\mathbf{v} = \mathbf{y}/\|\mathbf{y}\|$，展开$0 \leq \|\mathbf{u} \mp \mathbf{v}\|^2 = 2 \mp 2\mathbf{u}^\top\mathbf{v}$即得$|\mathbf{u}^\top\mathbf{v}| \leq 1$。
 
 ```{.python .input #linear-algebra-dot-products-3}
 %%tab mxnet
@@ -579,13 +579,13 @@ x, y = jnp.array([1.0, 1, 1, 1]), jnp.array([1.0, 1, 1, -1])
 cosine(x, y), cosine(2 * x, y), jnp.arccos(cosine(x, y))
 ```
 
-### The $\ell_1$, $\ell_p$, and Frobenius Norms
+### $\ell_1$范数、$\ell_p$范数与Frobenius范数（The ℓ₁, ℓₚ, and Frobenius Norms）
 
-The *$\ell_1$ norm* (or *Manhattan distance*) sums the absolute values of the components (:numref:`fig_la_norms`):
+*$\ell_1$范数*（或*曼哈顿距离*（Manhattan distance））把各分量的绝对值加起来（:numref:`fig_la_norms`）：
 
 $$\|\mathbf{x}\|_1 = \sum_{i=1}^n |x_i|.$$
 
-![The $\ell_2$ norm of $\mathbf{x}$ is the length of the straight path to $\mathbf{x}$; the $\ell_1$ norm is the length of the path along the grid.](../img/linear-algebra-norms.svg)
+![$\ell_2$范数（就$\mathbf{x}$而言）是到达$\mathbf{x}$的直线路径长度；$\ell_1$范数是沿网格行走的路径长度。](../img/linear-algebra-norms.svg)
 :label:`fig_la_norms`
 
 ```{.python .input #linear-algebra-norms-2}
@@ -612,9 +612,9 @@ x = jnp.array([3.0, -4.0])
 jnp.linalg.norm(x), jnp.abs(x).sum()
 ```
 
-Because $\ell_2$ squares components while $\ell_1$ does not, $\ell_1$ loss is more robust to large outlier errors, and $\ell_1$ weight penalties drive weights to exact zero (sparsity). Both belong to the family of *$\ell_p$ norms* $\|\mathbf{x}\|_p = (\sum_{i=1}^n |x_i|^p)^{1/p}$ ($p \geq 1$), with $\|\mathbf{x}\|_\infty = \max_i |x_i|$ as $p \to \infty$. Any valid norm satisfies (i) absolute homogeneity $\|\alpha\mathbf{x}\| = |\alpha|\|\mathbf{x}\|$, (ii) the triangle inequality $\|\mathbf{x} + \mathbf{y}\| \leq \|\mathbf{x}\| + \|\mathbf{y}\|$, and (iii) positive definiteness ($\|\mathbf{x}\| > 0$ for $\mathbf{x} \neq \mathbf{0}$).
+因为$\ell_2$会把分量平方，而$\ell_1$不会，所以$\ell_1$损失对很大的离群误差（outlier）更稳健，并且$\ell_1$权重惩罚会把权重驱向精确的零（稀疏性（sparsity））。二者都属于*$\ell_p$范数*这一族，$\|\mathbf{x}\|_p = (\sum_{i=1}^n |x_i|^p)^{1/p}$（$p \geq 1$），并且$\|\mathbf{x}\|_\infty = \max_i |x_i|$，这出现在$p \to \infty$时。任何一个合格的范数都满足：（i）绝对齐次性（absolute homogeneity）$\|\alpha\mathbf{x}\| = |\alpha|\|\mathbf{x}\|$，（ii）三角不等式（triangle inequality）$\|\mathbf{x} + \mathbf{y}\| \leq \|\mathbf{x}\| + \|\mathbf{y}\|$，（iii）正定性（positive definiteness）（$\|\mathbf{x}\| > 0$，只要$\mathbf{x} \neq \mathbf{0}$）。
 
-For an $m \times n$ matrix $\mathbf{A}$, the *Frobenius norm* computes the $\ell_2$ norm of its $mn$ entries:
+对一个$m \times n$矩阵$\mathbf{A}$，*Frobenius范数*（Frobenius norm）计算的是$\ell_2$范数，对象是它的$mn$个元素：
 
 $$\|\mathbf{A}\|_\textrm{F} = \sqrt{\sum_{i=1}^m \sum_{j=1}^n a_{ij}^2}.$$
 
@@ -639,22 +639,22 @@ jnp.linalg.norm(jnp.ones((4, 9)))
 ```
 
 :begin_tab:`pytorch`
-PyTorch separates `torch.linalg.vector_norm` from `torch.linalg.matrix_norm`; the latter treats a 3D tensor as a batch of 2D matrices.
+PyTorch把`torch.linalg.vector_norm`和`torch.linalg.matrix_norm`分开；后者把一个三维张量当作一批二维矩阵。
 :end_tab:
 
-## Eigenvectors and Eigenvalues
+## 特征向量与特征值（Eigenvectors and Eigenvalues）
 :label:`subsec_lin-alg-eigenvalues`
 
-What happens when a 50-layer network multiplies an input vector $\mathbf{x}$ by matrices repeatedly? A nonzero vector $\mathbf{v} \neq \mathbf{0}$ is an *eigenvector* of $\mathbf{A} \in \mathbb{R}^{n \times n}$ with scalar *eigenvalue* $\lambda$ if multiplying by $\mathbf{A}$ simply scales $\mathbf{v}$ without rotating it:
+一个50层的网络反复用矩阵去乘输入向量$\mathbf{x}$时，会发生什么？非零向量$\mathbf{v} \neq \mathbf{0}$是$\mathbf{A} \in \mathbb{R}^{n \times n}$的一个*特征向量*，标量*特征值*为$\lambda$，如果乘以$\mathbf{A}$只是把$\mathbf{v}$缩放、而不旋转：
 
 $$\mathbf{A}\mathbf{v} = \lambda \mathbf{v} \quad \Longrightarrow \quad \mathbf{A}^k\mathbf{v} = \lambda^k\mathbf{v}.$$
 
-For our symmetric matrix $\mathbf{S} = \left[\begin{smallmatrix} 2 & 1 \\ 1 & 2 \end{smallmatrix}\right]$, $(1, 1)$ is an eigenvector with $\lambda = 3$ and $(-1, 1)$ is an eigenvector with $\lambda = 1$ (:numref:`fig_la_eigen`).
+对我们的对称矩阵$\mathbf{S} = \left[\begin{smallmatrix} 2 & 1 \\ 1 & 2 \end{smallmatrix}\right]$而言，$(1, 1)$是$\lambda = 3$的特征向量，$(-1, 1)$是$\lambda = 1$的特征向量（:numref:`fig_la_eigen`）。
 
-![Left: $\mathbf{S}$ maps the unit circle (dashed) to an ellipse whose axes are its eigenvectors, stretched by $\lambda = 3$ and $\lambda = 1$, while $\mathbf{e}_1$ is turned to $\mathbf{S}\mathbf{e}_1 = (2, 1)$. Right: the directions of $\mathbf{S}^k\mathbf{e}_1$ for $k = 0, \ldots, 4$ approach the eigenvector $(1, 1)$ of the largest eigenvalue.](../img/mdl-prelim-eigen.svg)
+![左：$\mathbf{S}$把单位圆（虚线）映成一个椭圆，椭圆的轴就是它的特征向量，分别被$\lambda = 3$和$\lambda = 1$拉伸，而$\mathbf{e}_1$被转到$\mathbf{S}\mathbf{e}_1 = (2, 1)$。右：$\mathbf{S}^k\mathbf{e}_1$在$k = 0, \ldots, 4$时的方向趋近最大特征值所对应的特征向量$(1, 1)$。](../img/mdl-prelim-eigen.svg)
 :label:`fig_la_eigen`
 
-We compute eigenvalues and unit eigenvectors of a real symmetric matrix using `linalg.eigh`:
+我们用`linalg.eigh`计算实对称矩阵的特征值与单位特征向量：
 
 ```{.python .input #linear-algebra-eigenvalues-1}
 %%tab mxnet
@@ -684,12 +684,12 @@ eigenvalues, eigenvectors = jnp.linalg.eigh(S)
 eigenvalues, eigenvectors
 ```
 
-By the *spectral theorem* (:numref:`sec_mdl-eigendecompositions`), every real symmetric $n \times n$ matrix $\mathbf{A}$ has $n$ real eigenvalues and a complete orthonormal basis of eigenvectors $\mathbf{v}_1, \ldots, \mathbf{v}_n$. Expanding any vector $\mathbf{x} = \sum_{i=1}^n c_i \mathbf{v}_i$ (with $c_i = \mathbf{v}_i^\top \mathbf{x}$) gives
+根据*谱定理*（spectral theorem）（:numref:`sec_mdl-eigendecompositions`），每一个实对称的$n \times n$矩阵$\mathbf{A}$都有$n$个实特征值，以及一组完备的特征向量标准正交基（orthonormal basis）$\mathbf{v}_1, \ldots, \mathbf{v}_n$。把任意向量展开为$\mathbf{x} = \sum_{i=1}^n c_i \mathbf{v}_i$（其中$c_i = \mathbf{v}_i^\top \mathbf{x}$），就得到
 
 $$\mathbf{A}^k \mathbf{x} = \sum_{i=1}^n c_i \lambda_i^k \mathbf{v}_i.$$
 :eqlabel:`eq_matrix_power`
 
-As $k$ grows, the term with the largest $|\lambda_i|$ dominates: $\mathbf{A}^k\mathbf{x}$ aligns with the dominant eigenvector and grows by $\max_i |\lambda_i|$ per step (*power iteration*). For a symmetric matrix this growth rate is also the largest factor by which the matrix can stretch any vector, its *spectral norm* $\|\mathbf{A}\|_2 = \max_{\mathbf{x}\neq\mathbf{0}} \|\mathbf{A}\mathbf{x}\|/\|\mathbf{x}\|$.
+随着$k$增大，$|\lambda_i|$最大的那一项居于主导：$\mathbf{A}^k\mathbf{x}$与主特征向量对齐，并且每一步按$\max_i |\lambda_i|$增长（*幂迭代*（power iteration））。对对称矩阵而言，这个增长率也是该矩阵能把任意向量拉伸的最大倍数，即它的*谱范数*（spectral norm）$\|\mathbf{A}\|_2 = \max_{\mathbf{x}\neq\mathbf{0}} \|\mathbf{A}\mathbf{x}\|/\|\mathbf{x}\|$。
 
 ```{.python .input #linear-algebra-eigenvalues-2}
 %%tab mxnet
@@ -728,7 +728,7 @@ growth = jnp.linalg.norm(v) / jnp.linalg.norm(v_prev)
 growth, v / jnp.linalg.norm(v)
 ```
 
-Returning to our 50-layer thought experiment: for $\mathbf{M} = \left[\begin{smallmatrix} 1 & 0.1 \\ 0.1 & 1 \end{smallmatrix}\right]$, whose eigenvalues $\lambda_1 = 1.1$ and $\lambda_2 = 0.9$ differ from $1$ by just $10\%$, multiplying its two unit eigenvectors by $\mathbf{M}$ $50$ times amplifies the first by $1.1^{50} \approx 117.4$ and shrinks the second to $0.9^{50} \approx 0.0052$:
+回到前面那个50层的思想实验：对$\mathbf{M} = \left[\begin{smallmatrix} 1 & 0.1 \\ 0.1 & 1 \end{smallmatrix}\right]$，它的特征值$\lambda_1 = 1.1$和$\lambda_2 = 0.9$与$1$仅仅相差$10\%$，把两个单位特征向量各乘以$\mathbf{M}$共$50$次，会把第一个放大$1.1^{50} \approx 117.4$倍，把第二个缩小到$0.9^{50} \approx 0.0052$：
 
 ```{.python .input #linear-algebra-powers-of-a-matrix-1}
 %%tab mxnet
@@ -770,7 +770,7 @@ for _ in range(50):  # 50 "layers"
 jnp.linalg.norm(V, axis=0)
 ```
 
-The weight matrices of a network are not symmetric, and most are not even square. Do eigenvalues still tell us how far such a matrix stretches a vector? They do not. Both eigenvalues of $\mathbf{A} = \left[\begin{smallmatrix} 0 & 2 \\ 0 & 0 \end{smallmatrix}\right]$ are $0$, and $\mathbf{A}^2 = \mathbf{0}$, yet $\mathbf{A}$ maps $\mathbf{e}_2$ to $2\mathbf{e}_1$ and so doubles its length. Since $\|\mathbf{A}\mathbf{x}\|_2^2 = \mathbf{x}^\top\mathbf{A}^\top\mathbf{A}\mathbf{x}$, stretching is governed by the symmetric matrix $\mathbf{A}^\top\mathbf{A}$. The square roots of its eigenvalues, $\sigma_i = \sqrt{\lambda_i(\mathbf{A}^\top\mathbf{A})}$, are the *singular values* of $\mathbf{A}$, and they exist for every matrix, square or not. We compute them for $\mathbf{S}$ and for $\mathbf{A}$:
+网络的权重矩阵并不对称，而且大多数甚至不是方阵。特征值是否仍然能告诉我们，这样一个矩阵把向量拉伸了多远？并不能。$\mathbf{A} = \left[\begin{smallmatrix} 0 & 2 \\ 0 & 0 \end{smallmatrix}\right]$的两个特征值都是$0$，而且$\mathbf{A}^2 = \mathbf{0}$，然而$\mathbf{A}$把$\mathbf{e}_2$映到$2\mathbf{e}_1$，从而把它的长度变成两倍。由于$\|\mathbf{A}\mathbf{x}\|_2^2 = \mathbf{x}^\top\mathbf{A}^\top\mathbf{A}\mathbf{x}$，拉伸是由对称矩阵$\mathbf{A}^\top\mathbf{A}$决定的。它的特征值的平方根$\sigma_i = \sqrt{\lambda_i(\mathbf{A}^\top\mathbf{A})}$，就是$\mathbf{A}$的*奇异值*（singular value），而且每一个矩阵都有奇异值，无论它是不是方阵。我们对$\mathbf{S}$和$\mathbf{A}$计算这些奇异值：
 
 ```{.python .input #linear-algebra-eigenvectors-and-eigenvalues-1}
 %%tab mxnet
@@ -803,79 +803,79 @@ A = jnp.array([[0.0, 2.0], [0.0, 0.0]])  # Both eigenvalues are 0
  jnp.sqrt(jnp.linalg.eigvalsh(A.T @ A)), jnp.linalg.matrix_rank(A))
 ```
 
-For the symmetric $\mathbf{S}$ the singular values are $3$ and $1$ (up to rounding), the magnitudes of its eigenvalues: for a symmetric matrix the two notions agree. For $\mathbf{A}$ they are $2$ and $0$, and the eigenvalues of $\mathbf{A}^\top\mathbf{A}$ return the same two numbers in ascending order. The largest singular value is the spectral norm of any matrix. The number of nonzero singular values is its *rank*, the number of independent directions that survive the multiplication, which is one for $\mathbf{A}$. Both facts follow from the singular value decomposition (:numref:`sec_mdl-svd-low-rank`).
+对对称的$\mathbf{S}$，奇异值是$3$和$1$（除去舍入），也就是它特征值的绝对值：对对称矩阵，这两个概念是一致的。对$\mathbf{A}$，它们是$2$和$0$，而$\mathbf{A}^\top\mathbf{A}$的特征值按升序给出同样的两个数。最大的奇异值就是任意矩阵的谱范数。非零奇异值的个数是它的*秩*（rank），也就是乘法之后仍然留下来的独立方向的个数；对$\mathbf{A}$而言，这个个数是一。这两件事都来自奇异值分解（singular value decomposition）（:numref:`sec_mdl-svd-low-rank`）。
 
-Unless each layer's weight matrix keeps vector lengths close to $1$ on average, activations and gradients *explode* or *vanish* exponentially with depth (:numref:`sec_numerical_stability`).
+除非每一层的权重矩阵都让向量长度在平均意义上接近$1$，否则激活（activation）和梯度（gradient）会随着深度按指数*爆炸*（explode）或*消失*（vanish）（:numref:`sec_numerical_stability`）。
 
-## Summary
+## 小结
 
-Linear algebra expresses whole-minibatch models compactly: stacking $256$ flattened images as $\mathbf{X} \in \mathbb{R}^{256 \times 784}$ computes all $2{,}560$ category scores via $\mathbf{O} = \mathbf{X}\mathbf{W} + \mathbf{b}$. Reductions aggregate along specified axes (`keepdims=True` retains the axis as length $1$ for broadcasting). Dot products $\mathbf{x}^\top\mathbf{y} = \sum_i x_i y_i$ build matrix--vector products $\mathbf{A}\mathbf{x}$ and matrix--matrix products $\mathbf{A}\mathbf{B}$ (costing $\approx 2mkn$ FLOPs). Norms ($\ell_2$, $\ell_1$, $\ell_p$, Frobenius, and spectral) measure vector and matrix magnitudes, normalized dot products give cosine similarity $\cos\theta = \mathbf{x}^\top\mathbf{y}/(\|\mathbf{x}\|\|\mathbf{y}\|)$, and eigenvectors ($\mathbf{A}\mathbf{v} = \lambda\mathbf{v}$) explain why repeated matrix multiplication scales components as $\lambda^k$. For a matrix that is not symmetric, the singular values measure the stretching, and the largest of them is the spectral norm.
+线性代数把整个小批量上的模型写得紧凑：把$256$张展平的图像堆成$\mathbf{X} \in \mathbb{R}^{256 \times 784}$，就算出全部$2{,}560$个类别得分，算式是$\mathbf{O} = \mathbf{X}\mathbf{W} + \mathbf{b}$。归约沿指定的轴聚合（`keepdims=True`把该轴保留为长度$1$，以便广播）。点积$\mathbf{x}^\top\mathbf{y} = \sum_i x_i y_i$构成矩阵–向量积$\mathbf{A}\mathbf{x}$和矩阵–矩阵积$\mathbf{A}\mathbf{B}$（代价为$\approx 2mkn$次浮点运算）。范数（$\ell_2$、$\ell_1$、$\ell_p$、Frobenius范数和谱范数）度量向量与矩阵的大小，归一化之后的点积给出余弦相似度$\cos\theta = \mathbf{x}^\top\mathbf{y}/(\|\mathbf{x}\|\|\mathbf{y}\|)$，特征向量（$\mathbf{A}\mathbf{v} = \lambda\mathbf{v}$）则解释了为什么反复做矩阵乘法会把分量按$\lambda^k$缩放。对不对称的矩阵，奇异值用来度量拉伸，其中最大的那个就是谱范数。
 
-## Exercises
+## 练习
 
-1. **Transposes and matrix products.** Prove the following algebraic identities:
-    1. Show that the transpose of a matrix product reverses the order of the factors: $(\mathbf{A}\mathbf{B})^\top = \mathbf{B}^\top\mathbf{A}^\top$ whenever $\mathbf{A}\mathbf{B}$ is defined. (Write out the $(i, j)$ entry of both sides using :eqref:`eq_matmul`.)
-    1. Show that for *any* rectangular matrix $\mathbf{X} \in \mathbb{R}^{m \times n}$, the product $\mathbf{X}\mathbf{X}^\top$ is always square and symmetric (and likewise for $\mathbf{X}^\top\mathbf{X}$). For our $256 \times 784$ image minibatch $\mathbf{X}$, what is the shape of $\mathbf{X}\mathbf{X}^\top$, and what does its $(i, j)$ entry measure?
+1. **转置与矩阵乘积。** 证明下列代数恒等式：
+    1. 证明矩阵乘积的转置会颠倒各因子的次序：$(\mathbf{A}\mathbf{B})^\top = \mathbf{B}^\top\mathbf{A}^\top$，只要$\mathbf{A}\mathbf{B}$有定义。（利用:eqref:`eq_matmul`写出两边的$(i, j)$元素。）
+    1. 证明对*任意*矩形矩阵（rectangular matrix）$\mathbf{X} \in \mathbb{R}^{m \times n}$，乘积$\mathbf{X}\mathbf{X}^\top$总是方阵并且对称（$\mathbf{X}^\top\mathbf{X}$同样如此）。对我们的$256 \times 784$图像小批量$\mathbf{X}$而言，$\mathbf{X}\mathbf{X}^\top$的形状是什么？它的$(i, j)$元素度量的是什么？
 
 :begin_tab:`mxnet, pytorch, jax`
-2. [code] **Predicting reduction and broadcasting shapes.** Without running any code, predict the shape (or error) of each expression below for `images` of shape $(256, 1, 28, 28)$ and `X` of shape $(256, 784)$, then verify your answers in code:
-    1. What does `len(images)` return? What are the shapes of `images.sum(axis=(2, 3))` with `keepdims=False` versus `keepdims=True`? Which of the two can divide `images` directly via broadcasting, and what does `images / images.sum(axis=(2, 3), keepdims=True)` compute?
-    1. What happens when you evaluate `X - X.mean(axis=1)` on our $256 \times 784$ matrix `X`, and how does `keepdims=True` fix it?
-    1. Now suppose your minibatch happens to contain $n = 784$ images, so that `X` is a square $784 \times 784$ matrix. Show that `X - X.mean(axis=1)` executes *without raising any error*. Write out what entry $(i, j)$ of `X - X.mean(axis=1)` actually computes in terms of the entries of `X`, and explain why a silent broadcasting bug on a square matrix is far more dangerous than a shape error.
+2. [code] **预测归约与广播的形状。** 不运行任何代码，先预测下面每个表达式对形状为$(256, 1, 28, 28)$的`images`和形状为$(256, 784)$的`X`会得到什么形状（或者什么错误），再在代码里核验你的答案：
+    1. `len(images)`返回什么？`images.sum(axis=(2, 3))`在`keepdims=False`和`keepdims=True`下的形状分别是什么？二者之中哪一个可以经由广播直接用来除`images`？`images / images.sum(axis=(2, 3), keepdims=True)`计算的是什么？
+    1. 在我们的$256 \times 784$矩阵`X`上计算`X - X.mean(axis=1)`会发生什么？`keepdims=True`如何把它修正过来？
+    1. 现在假设你的小批量恰好含有$n = 784$张图像，因此`X`是$784 \times 784$的方阵。证明`X - X.mean(axis=1)`会*不引发任何错误*就执行完毕。写出`X - X.mean(axis=1)`的$(i, j)$元素实际上用`X`的元素计算的是什么，并解释为什么方阵上这种悄无声息的广播错误比一个形状错误危险得多。
    :exlabel:`ex_linear-algebra-shape-prediction`
 :end_tab:
 
 :begin_tab:`tensorflow`
-2. [code] **Predicting reduction and broadcasting shapes.** Without running any code, predict the shape (or error) of each expression below for `images` of shape $(256, 1, 28, 28)$ (cast to `float32`) and `X` of shape $(256, 784)$, then verify your answers in code:
-    1. What does `len(images)` return? What are the shapes of `tf.reduce_sum(images, axis=(2, 3))` with `keepdims=False` versus `keepdims=True`? Which of the two can divide `images` directly via broadcasting, and what does `images / tf.reduce_sum(images, axis=(2, 3), keepdims=True)` compute?
-    1. What happens when you evaluate `X - tf.reduce_mean(X, axis=1)` on our $256 \times 784$ matrix `X`, and how does `keepdims=True` fix it?
-    1. Now suppose your minibatch happens to contain $n = 784$ images, so that `X` is a square $784 \times 784$ matrix. Show that `X - tf.reduce_mean(X, axis=1)` executes *without raising any error*. Write out what entry $(i, j)$ of `X - tf.reduce_mean(X, axis=1)` actually computes in terms of the entries of `X`, and explain why a silent broadcasting bug on a square matrix is far more dangerous than a shape error.
+2. [code] **预测归约与广播的形状。** 不运行任何代码，先预测下面每个表达式对形状为$(256, 1, 28, 28)$（转换为`float32`）的`images`和形状为$(256, 784)$的`X`会得到什么形状（或者什么错误），再在代码里核验你的答案：
+    1. `len(images)`返回什么？`tf.reduce_sum(images, axis=(2, 3))`在`keepdims=False`和`keepdims=True`下的形状分别是什么？二者之中哪一个可以经由广播直接用来除`images`？`images / tf.reduce_sum(images, axis=(2, 3), keepdims=True)`计算的是什么？
+    1. 在我们的$256 \times 784$矩阵`X`上计算`X - tf.reduce_mean(X, axis=1)`会发生什么？`keepdims=True`如何把它修正过来？
+    1. 现在假设你的小批量恰好含有$n = 784$张图像，因此`X`是$784 \times 784$的方阵。证明`X - tf.reduce_mean(X, axis=1)`会*不引发任何错误*就执行完毕。写出`X - tf.reduce_mean(X, axis=1)`的$(i, j)$元素实际上用`X`的元素计算的是什么，并解释为什么方阵上这种悄无声息的广播错误比一个形状错误危险得多。
    :exlabel:`ex_linear-algebra-shape-prediction`
 :end_tab:
 
-3. **How mutually obtuse can a set of vectors be?** The following questions explore how negative all pairwise dot products among $k$ vectors can simultaneously be.
-    1. Can three vectors $\mathbf{u}, \mathbf{v}, \mathbf{w} \in \mathbb{R}^2$ in the plane satisfy $\mathbf{u}^\top\mathbf{v} < 0$, $\mathbf{v}^\top\mathbf{w} < 0$, and $\mathbf{u}^\top\mathbf{w} < 0$ simultaneously? Provide a concrete numerical example, or prove that none exists.
-    1. Suppose $k \geq 2$ unit vectors $\mathbf{u}_1, \ldots, \mathbf{u}_k \in \mathbb{R}^d$ ($d \geq k - 1$) are arranged symmetrically so that every distinct pair has the exact same dot product $\mathbf{u}_i^\top\mathbf{u}_j = c$ for all $i \neq j$. By expanding $0 \leq \|\mathbf{u}_1 + \cdots + \mathbf{u}_k\|_2^2$, prove that $c \geq -\frac{1}{k - 1}$. What does this bound imply about the pairwise cosine similarity of $10$ unit-length class templates in a 10-class classifier when all $10$ templates are separated by equal angles?
+3. **一组向量彼此能钝到什么程度？** 下面的问题探讨：$k$个向量的全部两两点积能够同时负到什么程度。
+    1. 平面上的三个向量$\mathbf{u}, \mathbf{v}, \mathbf{w} \in \mathbb{R}^2$能否同时满足$\mathbf{u}^\top\mathbf{v} < 0$、$\mathbf{v}^\top\mathbf{w} < 0$和$\mathbf{u}^\top\mathbf{w} < 0$？请给出一个具体的数值例子，或者证明这样的向量不存在。
+    1. 设有$k \geq 2$个单位向量$\mathbf{u}_1, \ldots, \mathbf{u}_k \in \mathbb{R}^d$（$d \geq k - 1$），它们对称地排列，使得每一对不同的向量都有完全相同的点积$\mathbf{u}_i^\top\mathbf{u}_j = c$（对所有$i \neq j$）。通过展开$0 \leq \|\mathbf{u}_1 + \cdots + \mathbf{u}_k\|_2^2$，证明$c \geq -\frac{1}{k - 1}$。这个界对一个10类分类器中$10$个单位长度的类别模板的两两余弦相似度意味着什么？此时全部$10$个模板都以相等的夹角彼此分开。
 
-    *Adapted from MIT 18.06, [Problem Set 1](https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/22297c2a6dcf06d82e93ee4af115e91a_MIT18_06S10_pset1_s10_soln.pdf), Section 1.2, Problem 28.*
+    *改编自MIT 18.06，[习题集1](https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/22297c2a6dcf06d82e93ee4af115e91a_MIT18_06S10_pset1_s10_soln.pdf)，第1.2节习题28。*
 
-1. [code] **Norms across multiple parameter tensors.** The vector-norm routines introduced in this section can also be applied to higher-order tensors.
-    1. Evaluate the vector norm with default arguments on a 3D tensor of shape $(2, 3, 4)$, state in words what mathematical formula it computes, and confirm your answer by squaring, summing, and taking the square root of the entries manually.
-    1. A deep neural network stores its learnable parameters across a list of weight and bias tensors of varying orders and shapes. When monitoring training or clipping gradients (:numref:`sec_rnn-scratch`), we often need the single global $\ell_2$ norm of all parameters concatenated into one giant vector. Express this global $\ell_2$ norm in terms of the individual tensor norms without flattening or concatenating the tensors, and verify your formula in code on three tensors of shapes $(3, 4)$, $(4,)$, and $(2, 3, 5)$.
+1. [code] **跨多个参数张量的范数。** 本节引入的向量范数例程也可以用到更高阶的张量上。
+    1. 对一个形状为$(2, 3, 4)$的三维张量，用默认参数计算向量范数，用文字说明它计算的数学公式是什么，并通过手工把各元素平方、求和再开平方根来确认你的答案。
+    1. 一个深度神经网络（deep neural network）把它的可学习参数存放在一列阶数与形状各不相同的权重张量和偏置（bias）张量里。在监控训练（training）或裁剪（clipping）梯度（:numref:`sec_rnn-scratch`）时，我们常常需要全部参数拼接成一个巨大向量之后的那一个全局$\ell_2$范数。把这个全局$\ell_2$范数用各个张量自己的范数表示出来，而不把这些张量展平或拼接，并在形状为$(3, 4)$、$(4,)$和$(2, 3, 5)$的三个张量上用代码验证你的公式。
 
-1. **Associativity of matrix multiplication and computational cost.** Although matrix multiplication is associative, meaning $(\mathbf{A}\mathbf{B})\mathbf{C} = \mathbf{A}(\mathbf{B}\mathbf{C})$ mathematically, the order in which you parenthesize a chain of matrix products can change its computational cost by orders of magnitude. Given $\mathbf{A} \in \mathbb{R}^{1000 \times 50000}$, $\mathbf{B} \in \mathbb{R}^{50000 \times 20}$, and $\mathbf{C} \in \mathbb{R}^{20 \times 10000}$, calculate the total FLOP count and the number of entries in the intermediate product matrix under both $(\mathbf{A}\mathbf{B})\mathbf{C}$ and $\mathbf{A}(\mathbf{B}\mathbf{C})$. By what factors do the two evaluation orders differ in arithmetic work and intermediate memory?
+1. **矩阵乘法的结合性与计算代价。** 尽管矩阵乘法是结合的，也就是说在数学上$(\mathbf{A}\mathbf{B})\mathbf{C} = \mathbf{A}(\mathbf{B}\mathbf{C})$，给一串矩阵乘积加括号的顺序仍可能使计算代价相差几个数量级。给定$\mathbf{A} \in \mathbb{R}^{1000 \times 50000}$、$\mathbf{B} \in \mathbb{R}^{50000 \times 20}$和$\mathbf{C} \in \mathbb{R}^{20 \times 10000}$，分别计算$(\mathbf{A}\mathbf{B})\mathbf{C}$和$\mathbf{A}(\mathbf{B}\mathbf{C})$两种顺序下的总浮点运算次数，以及中间乘积矩阵的元素个数。两种求值顺序在算术工作量和中间内存上各相差多少倍？
 
-1. [code] **All-pairs Euclidean distance matrix without loops.** ● Given two collections of $50$ vectors in $\mathbb{R}^8$ stacked as the rows of $\mathbf{X} \in \mathbb{R}^{50 \times 8}$ and $\mathbf{Y} \in \mathbb{R}^{50 \times 8}$, we want to compute the $50 \times 50$ matrix $\mathbf{D}$ of squared Euclidean distances $D_{ij} = \|\mathbf{x}_i - \mathbf{y}_j\|_2^2$ without Python loops:
-    1. Compute $\mathbf{D}$ first via 3D broadcasting: reshape $\mathbf{X}$ to $(50, 1, 8)$ and $\mathbf{Y}$ to $(1, 50, 8)$, subtract, square, and sum along the last axis. Second, compute $\mathbf{D}$ via the quadratic expansion $\|\mathbf{x}_i - \mathbf{y}_j\|_2^2 = \|\mathbf{x}_i\|_2^2 + \|\mathbf{y}_j\|_2^2 - 2\mathbf{x}_i^\top\mathbf{y}_j$, which requires only row-norm reductions, 2D broadcasting, and a single matrix multiplication $\mathbf{X}\mathbf{Y}^\top$. Verify that both results match to floating-point precision.
-    1. When $\mathbf{X}$ and $\mathbf{Y}$ each contain $10{,}000$ vectors in $\mathbb{R}^{128}$, how many intermediate floating-point numbers must the 3D-broadcasting method allocate compared with the matrix-product method? Which method should you use at scale?
-    1. Explain why floating-point rounding in $\|\mathbf{x}_i\|_2^2 + \|\mathbf{y}_j\|_2^2 - 2\mathbf{x}_i^\top\mathbf{y}_j$ can occasionally produce tiny negative numbers (such as $-10^{-7}$) when $\mathbf{x}_i = \mathbf{y}_j$, and show how to clamp the output before taking a square root.
+1. [code] **不用循环的两两欧几里得距离矩阵。** ● 给定两组向量，每组$50$个，都位于$\mathbb{R}^8$中，分别作为$\mathbf{X} \in \mathbb{R}^{50 \times 8}$和$\mathbf{Y} \in \mathbb{R}^{50 \times 8}$的行堆叠起来。我们希望算出$50 \times 50$的平方欧几里得距离矩阵$\mathbf{D}$，其中$D_{ij} = \|\mathbf{x}_i - \mathbf{y}_j\|_2^2$，并且不用Python循环：
+    1. 先经由三维广播计算$\mathbf{D}$：把$\mathbf{X}$重塑为$(50, 1, 8)$，把$\mathbf{Y}$重塑为$(1, 50, 8)$，相减、平方，并沿最后一轴求和。再经由二次展开计算$\mathbf{D}$，展开式为$\|\mathbf{x}_i - \mathbf{y}_j\|_2^2 = \|\mathbf{x}_i\|_2^2 + \|\mathbf{y}_j\|_2^2 - 2\mathbf{x}_i^\top\mathbf{y}_j$，这只需要行范数的归约、二维广播，以及一次矩阵乘法$\mathbf{X}\mathbf{Y}^\top$。验证两个结果在浮点精度内相符。
+    1. 当$\mathbf{X}$和$\mathbf{Y}$各自含有$10{,}000$个位于$\mathbb{R}^{128}$中的向量时，三维广播方法必须分配的中间浮点数，与矩阵乘积方法相比多多少？在大规模情形下应该使用哪一种？
+    1. 解释为什么$\|\mathbf{x}_i\|_2^2 + \|\mathbf{y}_j\|_2^2 - 2\mathbf{x}_i^\top\mathbf{y}_j$里的浮点舍入偶尔会产生微小的负数（例如$-10^{-7}$），这发生在$\mathbf{x}_i = \mathbf{y}_j$时，并说明在开平方根之前如何把输出钳制（clamp）为非负。
 
-    *Adapted from Stanford CS231n, [Assignment 1](https://cs231n.github.io/assignments2026/assignment1/) ($k$-nearest-neighbor distances), and fast.ai, [Deep Learning from the Foundations](https://github.com/fastai/course-v3/blob/master/files/dl-2019/notes/notes-2-8.md), Lesson 8.*
+    *改编自Stanford CS231n，[作业1](https://cs231n.github.io/assignments2026/assignment1/)（$k$近邻距离），以及fast.ai的[Deep Learning from the Foundations](https://github.com/fastai/course-v3/blob/master/files/dl-2019/notes/notes-2-8.md)，第8课。*
 
-1. [code] **Power iteration and convergence rate.** ● Implement normalized power iteration, repeatedly updating $\mathbf{v}_{k+1} = \mathbf{A}\mathbf{v}_k / \|\mathbf{A}\mathbf{v}_k\|_2$ from a random unit vector $\mathbf{v}_0$, on the $3 \times 3$ symmetric matrix
+1. [code] **幂迭代与收敛速率。** ● 实现归一化的幂迭代，反复更新$\mathbf{v}_{k+1} = \mathbf{A}\mathbf{v}_k / \|\mathbf{A}\mathbf{v}_k\|_2$，起点是一个随机单位向量$\mathbf{v}_0$，作用在下面这个$3 \times 3$对称矩阵上
 
    $$\mathbf{A} = \begin{bmatrix} 1 & 2 & 3 \\ 2 & 0 & 4 \\ 3 & 4 & 5 \end{bmatrix}.$$
 
-    1. Record the first iteration $k$ at which the absolute cosine similarity $|\mathbf{v}_k^\top \mathbf{v}_{k-1}|$ between consecutive iterates exceeds $0.999$. Compare your converged vector $\mathbf{v}_k$ against the dominant eigenvector returned by `eigh(A)`, and explain why the two vectors may differ by an overall sign $\pm 1$.
-    1. At each step, measure the sine of the angle between $\mathbf{v}_k$ and the true dominant eigenvector $\mathbf{u}_{\max}$, $\sin\theta_k = \sqrt{1 - (\mathbf{v}_k^\top \mathbf{u}_{\max})^2}$, and compute the per-step shrinkage ratio $\sin\theta_{k+1} / \sin\theta_k$. Express this asymptotic ratio in terms of the eigenvalues of $\mathbf{A}$ using :eqref:`eq_matrix_power`, and use it to explain why power iteration converged in so few steps.
-    1. Now run power iteration on the shifted matrix $\mathbf{B} = \mathbf{A} - 9\mathbf{I}$. Which eigenvalue and eigenvector of $\mathbf{A}$ does power iteration converge to now, what happens to the sign of consecutive iterates $\mathbf{v}_k$ and $\mathbf{v}_{k+1}$, and why?
+    1. 记录首次达到的迭代$k$，此时相邻迭代之间的绝对余弦相似度$|\mathbf{v}_k^\top \mathbf{v}_{k-1}|$超过$0.999$。把你收敛得到的向量$\mathbf{v}_k$与`eigh(A)`返回的主特征向量比较，并解释为什么这两个向量可能整体相差一个符号$\pm 1$。
+    1. 在每一步测量$\mathbf{v}_k$与真实主特征向量$\mathbf{u}_{\max}$之间夹角的正弦，$\sin\theta_k = \sqrt{1 - (\mathbf{v}_k^\top \mathbf{u}_{\max})^2}$，并计算逐步收缩比$\sin\theta_{k+1} / \sin\theta_k$。利用:eqref:`eq_matrix_power`，把这个渐近比用$\mathbf{A}$的特征值表示出来，并用它解释为什么幂迭代在如此少的步数内就收敛了。
+    1. 现在对移位（shift）之后的矩阵$\mathbf{B} = \mathbf{A} - 9\mathbf{I}$做幂迭代。此时幂迭代收敛到$\mathbf{A}$的哪个特征值和哪个特征向量？相邻迭代$\mathbf{v}_k$与$\mathbf{v}_{k+1}$的符号发生了什么？为什么？
 
-    *Adapted from MIT 18.06, [Problem Set 1](https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/22297c2a6dcf06d82e93ee4af115e91a_MIT18_06S10_pset1_s10_soln.pdf), Section 2.1, Problems 29–30.*
+    *改编自MIT 18.06，[习题集1](https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/22297c2a6dcf06d82e93ee4af115e91a_MIT18_06S10_pset1_s10_soln.pdf)，第2.1节习题29–30。*
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/30)
+[讨论](https://d2l.discourse.group/t/30)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/31)
+[讨论](https://d2l.discourse.group/t/31)
 :end_tab:
 
 :begin_tab:`tensorflow`
-[Discussions](https://d2l.discourse.group/t/196)
+[讨论](https://d2l.discourse.group/t/196)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/17968)
+[讨论](https://d2l.discourse.group/t/17968)
 :end_tab:
 
 <!-- slides -->
@@ -884,18 +884,18 @@ Linear algebra expresses whole-minibatch models compactly: stacking $256$ flatte
 ::: {.cover}
 [Dive into Deep Learning · §1.3]{.kicker}
 
-Linear Algebra: The Computational Engine of Deep Learning<br>**tensors & symmetry · axis reductions · projections & matrix products · norms · spectral dynamics**
+线性代数：深度学习（deep learning）的计算引擎<br>**张量与对称 · 沿轴归约 · 投影与矩阵乘积 · 范数 · 谱动力学**
 :::
 :::
 
-::: {.slide title="Why Linear Algebra Powers Deep Learning"}
-[Motivation]{.kicker}
+::: {.slide title="为什么线性代数驱动深度学习"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Alternating linear and nonlinear maps:** Every dense, convolutional, and attention layer alternates between **linear transformations** ($\mathbf{O} = \mathbf{X}\mathbf{W} + \mathbf{b}$) and **nonlinear activations**.
-- **From single vectors to hardware batches:** Stacking $256$ flattened Fashion-MNIST images into $\mathbf{X} \in \mathbb{R}^{256 \times 784}$ and $10$ class templates into $\mathbf{W} \in \mathbb{R}^{784 \times 10}$ runs $256$ evaluations as **one matrix product** on GPU Tensor Cores.
-- **Predictable shapes and cost:** Output shape $(256, 10)$ and work ($2 \times 256 \times 784 \times 10 \approx 4.0 \times 10^6\text{ FLOPs}$) are known before execution.
+- **线性映射与非线性映射交替：**每一个稠密（dense）层、卷积（convolutional）层和注意力（attention）层，都在**线性变换**（linear transformation）（$\mathbf{O} = \mathbf{X}\mathbf{W} + \mathbf{b}$）和**非线性激活**之间交替。
+- **从单个向量到硬件上的批量（batch）：**把$256$张展平的Fashion-MNIST图像堆进$\mathbf{X} \in \mathbb{R}^{256 \times 784}$，把$10$个类别模板放进$\mathbf{W} \in \mathbb{R}^{784 \times 10}$，就在GPU Tensor Core上把$256$次求值作为**一次矩阵乘积**来运行。
+- **可预知的形状与代价：**输出形状$(256, 10)$和工作量（$2 \times 256 \times 784 \times 10 \approx 4.0 \times 10^6\text{ FLOPs}$）在执行之前就已经知道。
 :::
 
 ::: {.col .fig .big}
@@ -904,14 +904,14 @@ Linear Algebra: The Computational Engine of Deep Learning<br>**tensors & symmetr
 :::
 :::
 
-::: {.slide title="Scalars, Vectors, and Dimensionality vs. Tensor Order"}
-[Building Blocks]{.kicker}
+::: {.slide title="标量、向量，以及维数与张量的阶"}
+[基本构件]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Scalars ($x \in \mathbb{R}$):** $0^\textrm{th}$-order tensors with empty shape `()` (e.g., loss $\mathcal{L}$ or learning rate $\eta$).
-- **Vectors ($\mathbf{x} \in \mathbb{R}^d$):** $1^\textrm{st}$-order tensors of shape `(d,)`, treated mathematically as column vectors $\mathbf{x} = [x_1, \ldots, x_d]^\top$.
-- **Terminology trap:** A vector's **dimensionality** $d$ is its length along axis 0 (`len(x)`), whereas a tensor's **order (rank)** is its number of axes (`ndim`). A $784$-D vector is a $1^\textrm{st}$-order tensor.
+- **标量（$x \in \mathbb{R}$）：**形状为空`()`的$0^\textrm{th}$阶张量（例如损失$\mathcal{L}$，或学习率（learning rate）$\eta$）。
+- **向量（$\mathbf{x} \in \mathbb{R}^d$）：**形状为`(d,)`的$1^\textrm{st}$阶张量，在数学上当作列向量$\mathbf{x} = [x_1, \ldots, x_d]^\top$。
+- **术语陷阱：**向量的**维数**$d$是它沿轴0的长度（`len(x)`），而张量的**阶（rank）**是它的轴数（`ndim`）。一个$784$维的向量是$1^\textrm{st}$阶张量。
 
 @linear-algebra-scalars
 :::
@@ -924,14 +924,14 @@ Linear Algebra: The Computational Engine of Deep Learning<br>**tensors & symmetr
 :::
 :::
 
-::: {.slide title="Matrices, Transposition, and Symmetry"}
-[2D Representations]{.kicker}
+::: {.slide title="矩阵、转置与对称"}
+[二维表示]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Design matrices ($\mathbf{X} \in \mathbb{R}^{n \times d}$):** Store one example per row $i$ and one feature per column $j$.
-- **Transpose ($[\mathbf{A}^\top]_{ij} = a_{ji}$):** Reflects entries across the main diagonal, turning $(m, n) \to (n, m)$.
-- **Symmetric ($\mathbf{S} = \mathbf{S}^\top$):** Covariances $\frac{1}{n}\mathbf{X}^\top\mathbf{X}$ and Hessians $\nabla^2 \mathcal{L}$.
+- **设计矩阵（design matrix）（$\mathbf{X} \in \mathbb{R}^{n \times d}$）：**第$i$行存放一个样本，第$j$列存放一个特征。
+- **转置（$[\mathbf{A}^\top]_{ij} = a_{ji}$）：**把元素沿主对角线反射，使$(m, n) \to (n, m)$。
+- **对称（$\mathbf{S} = \mathbf{S}^\top$）：**协方差（covariance）$\frac{1}{n}\mathbf{X}^\top\mathbf{X}$与海森矩阵（Hessian）$\nabla^2 \mathcal{L}$。
 
 @linear-algebra-matrices-2
 :::
@@ -942,13 +942,13 @@ Linear Algebra: The Computational Engine of Deep Learning<br>**tensors & symmetr
 :::
 :::
 
-::: {.slide title="Higher-Order Tensors and Elementwise (Hadamard) Arithmetic"}
-[Tensors & Hadamard Product]{.kicker}
+::: {.slide title="高阶张量与逐元素（Hadamard）运算"}
+[张量与Hadamard积]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Higher-order tensors:** 3D token sequences `(B, T, d)` and 4D images `(256, 1, 28, 28)` unroll to 2D matrices via `reshape(256, -1)`.
-- **Hadamard product ($\mathbf{A} \odot \mathbf{B}$, `A * B`):** Multiplies matching entries $[\mathbf{A} \odot \mathbf{B}]_{ij} = a_{ij} b_{ij}$ for gating (LSTMs, SwiGLU), distinct from matrix product `A @ B`.
+- **高阶张量：**三维的词元（token）序列（sequence）`(B, T, d)`，以及四维图像`(256, 1, 28, 28)`，都经由`reshape(256, -1)`展开成二维矩阵。
+- **Hadamard积（$\mathbf{A} \odot \mathbf{B}$，`A * B`）：**把对应元素相乘，$[\mathbf{A} \odot \mathbf{B}]_{ij} = a_{ij} b_{ij}$，用于门控（gating）（LSTM、SwiGLU），与矩阵乘积`A @ B`不同。
 
 @linear-algebra-basic-properties-of-tensor-arithmetic-1
 :::
@@ -959,15 +959,15 @@ Linear Algebra: The Computational Engine of Deep Learning<br>**tensors & symmetr
 :::
 :::
 
-::: {.slide title="Axis Reductions: Collapsing Dimensions"}
-[Reductions]{.kicker}
+::: {.slide title="沿轴归约：折叠维度"}
+[归约]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Reductions (`.sum()`, `.mean()`) aggregate entries along a chosen axis and **remove that axis from the shape**:
-  - **All axes (`A.sum()`):** collapses `(2, 3) -> ()`, a scalar.
-  - **Down rows (`axis=0`):** $c_j = \sum_{i=1}^m a_{ij}$ leaves column totals of shape **`(3,)`**.
-  - **Across columns (`axis=1`):** $r_i = \sum_{j=1}^n a_{ij}$ leaves row totals of shape **`(2,)`**.
+- 归约（`.sum()`、`.mean()`）沿选定的轴聚合元素，并且**把该轴从形状中去掉**：
+  - **全部轴（`A.sum()`）：**折叠成`(2, 3) -> ()`，也就是一个标量。
+  - **沿行向下（`axis=0`）：**$c_j = \sum_{i=1}^m a_{ij}$留下形状为**`(3,)`**的列合计。
+  - **跨列（`axis=1`）：**$r_i = \sum_{j=1}^n a_{ij}$留下形状为**`(2,)`**的行合计。
 
 @linear-algebra-reduction-2
 :::
@@ -978,14 +978,14 @@ Linear Algebra: The Computational Engine of Deep Learning<br>**tensors & symmetr
 :::
 :::
 
-::: {.slide title="Non-Reduction Sums (keepdims=True) and Broadcasting Normalization"}
-[Reduction + Broadcasting]{.kicker}
+::: {.slide title="非归约求和（keepdims=True）与广播归一化"}
+[归约 + 广播]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Why `A / A.sum(axis=1)` fails:** Dividing `(2, 3)` by `(2,)` right-aligns as `(2, 3)` vs. `(1, 2)`—trailing dimensions $3 \neq 2$ clash.
-- **`keepdims=True` retains length 1 (`(2, 1)`):** Now `A / sum_A` broadcasts across columns so each row sums to $1$ (**softmax**, **attention**).
-- **Centering $\mathbf{X} \in \mathbb{R}^{256 \times 784}$:** Per-pixel means (`axis=0`, `(784,)`) broadcast directly; per-image means (`axis=1`, `(256, 1)`) need `keepdims=True` (**LayerNorm**).
+- **为什么`A / A.sum(axis=1)`会失败：**用`(2,)`去除`(2, 3)`时会右对齐成`(2, 3)`对`(1, 2)`，尾部维度$3 \neq 2$发生冲突。
+- **`keepdims=True`保留长度1（`(2, 1)`）：**此时`A / sum_A`沿列广播，使每一行的和为$1$（**softmax**、**注意力**）。
+- **中心化（centering）$\mathbf{X} \in \mathbb{R}^{256 \times 784}$：**逐像素均值（`axis=0`，`(784,)`）直接广播；逐图像均值（`axis=1`，`(256, 1)`）需要`keepdims=True`（**层归一化**（layer normalization, LayerNorm））。
 :::
 
 ::: {.col}
@@ -996,14 +996,14 @@ Linear Algebra: The Computational Engine of Deep Learning<br>**tensors & symmetr
 :::
 :::
 
-::: {.slide title="The Dot Product: Weighted Sums and Geometric Projection"}
-[Inner Products]{.kicker}
+::: {.slide title="点积：加权和与几何投影"}
+[内积]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Given $\mathbf{x}, \mathbf{y} \in \mathbb{R}^d$, their **dot product** (inner product) sums the products of corresponding coordinates:
+- 给定$\mathbf{x}, \mathbf{y} \in \mathbb{R}^d$，它们的**点积**（内积）把对应坐标的乘积加起来：
   $$\mathbf{x}^\top \mathbf{y} = \langle \mathbf{x}, \mathbf{y} \rangle = \sum_{i=1}^{d} x_i y_i = \|\mathbf{x}\|_2 \|\mathbf{y}\|_2 \cos\theta$$
-- **Deep learning role:** A single neuron's pre-activation $\mathbf{w}^\top \mathbf{x} + b$ is an offset dot product; when $w_i \geq 0$ and $\sum_i w_i = 1$, $\mathbf{w}^\top \mathbf{x}$ computes a convex weighted average.
+- **在深度学习中的作用：**单个神经元（neuron）的预激活（pre-activation）$\mathbf{w}^\top \mathbf{x} + b$是一个带偏移的点积；当$w_i \geq 0$且$\sum_i w_i = 1$时，$\mathbf{w}^\top \mathbf{x}$计算的是一个凸（convex）加权平均。
 
 @linear-algebra-dot-products-1
 :::
@@ -1016,15 +1016,15 @@ Linear Algebra: The Computational Engine of Deep Learning<br>**tensors & symmetr
 :::
 :::
 
-::: {.slide title="Cosine Similarity and the Cauchy–Schwarz Inequality"}
-[Angles in High Dimensions]{.kicker}
+::: {.slide title="余弦相似度与柯西–施瓦茨不等式"}
+[高维中的夹角]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Dividing by Euclidean lengths defines **cosine similarity** in any dimension $d$:
+- 除以欧几里得长度，就在任意维数$d$上定义了**余弦相似度**：
   $$\cos\theta = \frac{\mathbf{x}^\top \mathbf{y}}{\|\mathbf{x}\|_2 \|\mathbf{y}\|_2} \in [-1, 1]$$
-- **Scale invariance:** Rescaling brightness or embedding magnitude (`2 * x`) leaves $\cos\theta$ unchanged—making it the workhorse similarity score for token, image, and retrieval embeddings.
-- **Cauchy–Schwarz ($|\mathbf{x}^\top\mathbf{y}| \leq \|\mathbf{x}\|_2\|\mathbf{y}\|_2$):** Follows directly from $0 \leq \|\mathbf{u} \mp \mathbf{v}\|_2^2 = 2 \mp 2\mathbf{u}^\top\mathbf{v}$ on unit vectors $\mathbf{u}, \mathbf{v}$.
+- **尺度不变性（scale invariance）：**重缩放亮度或嵌入（embedding）的幅度（`2 * x`）不会改变$\cos\theta$，因此它成为词元、图像和检索（retrieval）嵌入的主力相似度得分。
+- **柯西–施瓦茨（$|\mathbf{x}^\top\mathbf{y}| \leq \|\mathbf{x}\|_2\|\mathbf{y}\|_2$）：**由$0 \leq \|\mathbf{u} \mp \mathbf{v}\|_2^2 = 2 \mp 2\mathbf{u}^\top\mathbf{v}$直接得到，其中$\mathbf{u}, \mathbf{v}$是单位向量。
 :::
 
 ::: {.col}
@@ -1035,14 +1035,14 @@ Linear Algebra: The Computational Engine of Deep Learning<br>**tensors & symmetr
 :::
 :::
 
-::: {.slide title="Matrix–Vector Products: Linear Maps on Feature Spaces"}
-[Matrix–Vector Products]{.kicker}
+::: {.slide title="矩阵–向量积：特征空间上的线性映射"}
+[矩阵–向量积]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- A matrix $\mathbf{A} \in \mathbb{R}^{m \times n}$ defines a linear map $\mathbb{R}^n \to \mathbb{R}^m$, with two complementary views:
-  1. **Row-wise ($m$ parallel dot products):** $[\mathbf{A}\mathbf{x}]_i = \mathbf{a}_i^\top \mathbf{x}$ projects input $\mathbf{x}$ onto each of the $m$ row templates of $\mathbf{A}$.
-  2. **Column-wise (basis combination):** $\mathbf{A}\mathbf{x} = \sum_{j=1}^n x_j \mathbf{a}_{:,j}$ forms a linear combination of the columns of $\mathbf{A}$ weighted by the coordinates of $\mathbf{x}$.
+- 矩阵$\mathbf{A} \in \mathbb{R}^{m \times n}$定义了一个线性映射（linear map）$\mathbb{R}^n \to \mathbb{R}^m$，有两种互补的看法：
+  1. **按行（$m$个并行的点积）：**$[\mathbf{A}\mathbf{x}]_i = \mathbf{a}_i^\top \mathbf{x}$把输入$\mathbf{x}$投影到$m$个行模板的每一个上，这些模板属于$\mathbf{A}$。
+  2. **按列（基的组合）：**$\mathbf{A}\mathbf{x} = \sum_{j=1}^n x_j \mathbf{a}_{:,j}$构成$\mathbf{A}$各列的线性组合，权重是$\mathbf{x}$的坐标。
 
 @linear-algebra-matrix-vector-products
 :::
@@ -1053,44 +1053,44 @@ Linear Algebra: The Computational Engine of Deep Learning<br>**tensors & symmetr
 :::
 :::
 
-::: {.slide title="Geometric View: How Matrices Transform Space"}
-[Linear Geometry]{.kicker}
+::: {.slide title="几何观点：矩阵如何变换空间"}
+[线性几何]{.kicker}
 
 ![](../img/mdl-prelim-linear-maps.svg){.nostretch width=95% fig-align="center"}
 
-- Because $\mathbf{A}\mathbf{e}_j$ extracts the $j^\textrm{th}$ column of $\mathbf{A}$, the columns show where the standard basis vectors $\mathbf{e}_1, \mathbf{e}_2$ land:
-  - **Rotations, axis rescalings, and shears** deform the dashed unit square into the parallelogram spanned by $\mathbf{A}\mathbf{e}_1$ and $\mathbf{A}\mathbf{e}_2$.
-  - Across layers of a neural network, each weight matrix $\mathbf{W}$ rotates, stretches, and projects feature space so that tangled classes become linearly separable.
+- 因为$\mathbf{A}\mathbf{e}_j$抽出的是第$j^\textrm{th}$列，这一列属于$\mathbf{A}$，这些列表明标准基向量$\mathbf{e}_1, \mathbf{e}_2$落在何处：
+  - **旋转、沿轴重新缩放和剪切**把虚线的单位正方形变形成由$\mathbf{A}\mathbf{e}_1$和$\mathbf{A}\mathbf{e}_2$张成的平行四边形。
+  - 在神经网络（neural network）的一层又一层里，每个权重矩阵$\mathbf{W}$都在旋转、拉伸并投影特征空间，使缠结在一起的类别变得线性可分（linearly separable）。
 :::
 
-::: {.slide title="Matrix–Matrix Multiplication: Batching Linear Layers"}
-[Matrix–Matrix Products]{.kicker}
+::: {.slide title="矩阵–矩阵乘法：把线性层做成批量"}
+[矩阵–矩阵积]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- For $\mathbf{A} \in \mathbb{R}^{m \times k}$ and $\mathbf{B} \in \mathbb{R}^{k \times n}$, $\mathbf{C} = \mathbf{A}\mathbf{B} \in \mathbb{R}^{m \times n}$ (`A @ B`) computes $mn$ dot products of length $k$:
+- 对$\mathbf{A} \in \mathbb{R}^{m \times k}$和$\mathbf{B} \in \mathbb{R}^{k \times n}$，$\mathbf{C} = \mathbf{A}\mathbf{B} \in \mathbb{R}^{m \times n}$（`A @ B`）计算$mn$个长度为$k$的点积：
   $$c_{ij} = \mathbf{a}_i^\top \mathbf{b}_{:,j} = \sum_{l=1}^{k} a_{il}\, b_{lj}$$
-- **Shape rule:** $(m, k) \times (k, n) \to (m, n)$—inner dimensions $k$ must match and contract away.
+- **形状规则：**$(m, k) \times (k, n) \to (m, n)$，内维度$k$必须相符，并且会被收缩掉。
 
 @linear-algebra-matrix-matrix-multiplication
 :::
 
 ::: {.col}
-- **Batching a 10-class classifier ($\mathbf{O} = \mathbf{X}\mathbf{W} + \mathbf{b}$):** `(256, 784) @ (784, 10) + (10,) -> (256, 10)` evaluates all $2{,}560$ logits at once; `argmax` along axis 1 predicts each image's class:
+- **把10类分类器做成批量（$\mathbf{O} = \mathbf{X}\mathbf{W} + \mathbf{b}$）：**`(256, 784) @ (784, 10) + (10,) -> (256, 10)`一次性算出全部$2{,}560$个logit；沿轴1做`argmax`，就预测出每张图像的类别：
 
 @linear-algebra-matrix-matrix-products-1
 :::
 :::
 :::
 
-::: {.slide title="Computational Complexity and Arithmetic Intensity of Matmul"}
-[Systems & FLOPs]{.kicker}
+::: {.slide title="矩阵乘的计算复杂度与算术强度"}
+[系统与浮点运算]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **FLOP count:** Multiplying $(m, k) \times (k, n)$ computes $mn$ dot products of length $k$, costing **$\approx 2mkn\text{ FLOPs}$**.
-- **$O(n^2)$ bytes vs. $O(n^3)$ FLOPs:** Elementwise ops ($0.33\text{ FLOP/el}$) and single-vector matvecs ($2\text{ FLOP/el}$) starve on HBM bandwidth.
-- **Why we batch:** Grouping vectors into a matrix $\mathbf{X}\mathbf{W}$ raises arithmetic intensity to $O(n)$ ($2{,}730\text{ FLOP/el}$ at $n=4096$), saturating GPU Tensor Cores.
+- **浮点运算次数：**乘以$(m, k) \times (k, n)$要计算$mn$个长度为$k$的点积，代价为**$\approx 2mkn\text{ FLOPs}$**。
+- **$O(n^2)$字节对上$O(n^3)$次浮点运算：**逐元素运算（$0.33\text{ FLOP/el}$）和单向量的矩阵–向量乘（$2\text{ FLOP/el}$）会因高带宽显存（high-bandwidth memory, HBM）的带宽而吃不饱。
+- **为什么要做批量：**把若干向量收进矩阵$\mathbf{X}\mathbf{W}$，把算术强度（arithmetic intensity）提高到$O(n)$（达到$2{,}730\text{ FLOP/el}$，此时$n=4096$），从而使GPU Tensor Core达到饱和。
 :::
 
 ::: {.col .fig .big}
@@ -1099,33 +1099,33 @@ Linear Algebra: The Computational Engine of Deep Learning<br>**tensors & symmetr
 :::
 :::
 
-::: {.slide title="Concept Check: Predicting Reduction, Broadcast, and Matmul Shapes"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：预测归约、广播与矩阵乘的形状"}
+[检查你的理解]{.kicker}
 
-Given flattened minibatch `X` of shape `(256, 784)` and weight matrix `W_T` stored row-wise with shape `(10, 784)`:
+给定展平后的小批量`X`，形状为`(256, 784)`，以及按行存放、形状为`(10, 784)`的权重矩阵`W_T`：
 
-1. Why does `X @ W_T` fail, and what expression computes the `(256, 10)` logit matrix?
-2. What are the shapes of `X.sum(axis=0)` and `X.sum(axis=1, keepdims=True)`?
-3. Suppose a minibatch happens to contain $n = 784$ images so `X` is square `(784, 784)`. What happens if you evaluate `X - X.mean(axis=1)` *without* `keepdims=True`?
+1. 为什么`X @ W_T`会失败？哪个表达式能算出形状为`(256, 10)`的logit矩阵？
+2. `X.sum(axis=0)`和`X.sum(axis=1, keepdims=True)`的形状是什么？
+3. 假设一个小批量恰好含有$n = 784$张图像，因此`X`是方阵`(784, 784)`。如果*不加*`keepdims=True`就去计算`X - X.mean(axis=1)`，会发生什么？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. Inner dimensions $784 \neq 10$ mismatch; transposing via **`X @ W_T.T`** aligns `(256, 784) @ (784, 10) -> (256, 10)`.
-2. `X.sum(axis=0)` has shape **`(784,)`** (per-pixel totals); `X.sum(axis=1, keepdims=True)` has shape **`(256, 1)`** (per-image totals).
-3. **Silent broadcasting bug:** `X.mean(axis=1)` has shape `(784,)`, which right-aligns to `(1, 784)` and subtracts *image $j$'s mean from pixel $j$ of every image* without raising an error.
+1. 内维度$784 \neq 10$不匹配；经由**`X @ W_T.T`**做转置，就对齐成`(256, 784) @ (784, 10) -> (256, 10)`。
+2. `X.sum(axis=0)`的形状是**`(784,)`**（逐像素的合计）；`X.sum(axis=1, keepdims=True)`的形状是**`(256, 1)`**（逐图像的合计）。
+3. **悄无声息的广播错误：**`X.mean(axis=1)`的形状是`(784,)`，它右对齐到`(1, 784)`，于是*从每张图像的像素$j$中减去图像$j$的均值*，并且不报错。
 :::
 :::
 
-::: {.slide title="Vector and Matrix Norms: Measuring Magnitude"}
-[Norms]{.kicker}
+::: {.slide title="向量范数与矩阵范数：度量大小"}
+[范数]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Every norm $\|\cdot\|$ satisfies $\|\alpha\mathbf{x}\| = |\alpha|\|\mathbf{x}\|$, $\|\mathbf{x} + \mathbf{y}\| \leq \|\mathbf{x}\| + \|\mathbf{y}\|$, and $\|\mathbf{x}\| > 0$ for $\mathbf{x} \neq \mathbf{0}$:
-  - **Euclidean ($\ell_2$):** $\|\mathbf{x}\|_2 = \sqrt{\sum_i x_i^2}$ (for $(3, -4)$, $\|\mathbf{x}\|_2 = 5$).
-  - **Manhattan ($\ell_1$):** $\|\mathbf{x}\|_1 = \sum_i |x_i|$ (for $(3, -4)$, $\|\mathbf{x}\|_1 = 7$).
-  - **$\ell_p$ & Frobenius:** $\|\mathbf{x}\|_p = (\sum_i |x_i|^p)^{1/p}$, $\|\mathbf{A}\|_\textrm{F} = \sqrt{\sum_{i,j} a_{ij}^2}$.
+- 每一个范数$\|\cdot\|$都满足$\|\alpha\mathbf{x}\| = |\alpha|\|\mathbf{x}\|$、$\|\mathbf{x} + \mathbf{y}\| \leq \|\mathbf{x}\| + \|\mathbf{y}\|$，并且$\|\mathbf{x}\| > 0$，只要$\mathbf{x} \neq \mathbf{0}$：
+  - **欧几里得（$\ell_2$）：**$\|\mathbf{x}\|_2 = \sqrt{\sum_i x_i^2}$（对$(3, -4)$，$\|\mathbf{x}\|_2 = 5$）。
+  - **曼哈顿（$\ell_1$）：**$\|\mathbf{x}\|_1 = \sum_i |x_i|$（对$(3, -4)$，$\|\mathbf{x}\|_1 = 7$）。
+  - **$\ell_p$与Frobenius：**$\|\mathbf{x}\|_p = (\sum_i |x_i|^p)^{1/p}$，$\|\mathbf{A}\|_\textrm{F} = \sqrt{\sum_{i,j} a_{ij}^2}$。
 
 @linear-algebra-norms-2
 :::
@@ -1138,14 +1138,14 @@ Given flattened minibatch `X` of shape `(256, 784)` and weight matrix `W_T` stor
 :::
 :::
 
-::: {.slide title="Why Choice of Norm Matters: Outliers, Weight Decay, and Sparsity"}
-[Norms in Machine Learning]{.kicker}
+::: {.slide title="范数的选择为何重要：离群点、权重衰减与稀疏性"}
+[机器学习中的范数]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Outliers ($\ell_2^2$ vs. $\ell_1$ loss):** On $\mathbf{r} = (1, -1, 1, -1, 10)$, the single outlier $10$ dominates **$96\%$** of $\|\mathbf{r}\|_2^2$ (slope $2r$), versus **$71\%$** of $\|\mathbf{r}\|_1$ (bounded slope $\pm 1$).
-- **Weight decay ($\frac{\lambda}{2}\|\mathbf{W}\|_\textrm{F}^2$):** Round $\ell_2$ ball shrinks weights smoothly toward zero.
-- **Sparsity ($\lambda\|\mathbf{w}\|_1$):** Sharp axis corners of the $\ell_1$ diamond drive irrelevant weights to **exact zero**.
+- **离群点（$\ell_2^2$对$\ell_1$损失）：**在$\mathbf{r} = (1, -1, 1, -1, 10)$上，单个离群点$10$占据**$96\%$**的$\|\mathbf{r}\|_2^2$（斜率是$2r$），相对地只占**$71\%$**的$\|\mathbf{r}\|_1$（斜率有界，为$\pm 1$）。
+- **权重衰减（weight decay）（$\frac{\lambda}{2}\|\mathbf{W}\|_\textrm{F}^2$）：**圆形的$\ell_2$球把权重光滑地收向零。
+- **稀疏性（$\lambda\|\mathbf{w}\|_1$）：**$\ell_1$菱形那些尖锐的轴向拐角，把无关的权重驱向**精确的零**。
 :::
 
 ::: {.col .fig .big}
@@ -1154,13 +1154,13 @@ Given flattened minibatch `X` of shape `(256, 784)` and weight matrix `W_T` stor
 :::
 :::
 
-::: {.slide title="Eigendecomposition: Invariant Directions and the Spectral Theorem"}
-[Eigendecomposition]{.kicker}
+::: {.slide title="特征分解（Eigendecomposition）：不变方向与谱定理"}
+[特征分解]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- A nonzero $\mathbf{v}$ is an **eigenvector** of $\mathbf{A} \in \mathbb{R}^{n \times n}$ with **eigenvalue** $\lambda$ if $\mathbf{A}\mathbf{v} = \lambda \mathbf{v} \Longrightarrow \mathbf{A}^k \mathbf{v} = \lambda^k \mathbf{v}$.
-- **Spectral theorem:** Every real symmetric matrix $\mathbf{S} = \mathbf{S}^\top$ has $n$ **real eigenvalues** and an **orthonormal eigenbasis** (`linalg.eigh`).
+- 非零的$\mathbf{v}$是$\mathbf{A} \in \mathbb{R}^{n \times n}$的**特征向量**，对应的**特征值**为$\lambda$，如果$\mathbf{A}\mathbf{v} = \lambda \mathbf{v} \Longrightarrow \mathbf{A}^k \mathbf{v} = \lambda^k \mathbf{v}$。
+- **谱定理：**每一个实对称矩阵$\mathbf{S} = \mathbf{S}^\top$都有$n$个**实特征值**，以及一组**标准正交的特征基**（eigenbasis）（`linalg.eigh`）。
 
 @linear-algebra-eigenvalues-1
 :::
@@ -1171,15 +1171,15 @@ Given flattened minibatch `X` of shape `(256, 784)` and weight matrix `W_T` stor
 :::
 :::
 
-::: {.slide title="Power Iteration and the Spectral Norm"}
-[Repeated Matrix Multiplication]{.kicker}
+::: {.slide title="幂迭代与谱范数"}
+[反复的矩阵乘法]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Expanding any input $\mathbf{x} = \sum_{i=1}^n c_i \mathbf{v}_i$ in the orthonormal eigenbasis shows how repeated multiplication evolves:
+- 把任意输入在标准正交特征基中展开为$\mathbf{x} = \sum_{i=1}^n c_i \mathbf{v}_i$，就可以看出反复乘法如何演化：
   $$\mathbf{A}^k \mathbf{x} = \sum_{i=1}^n c_i \lambda_i^k \mathbf{v}_i$$
-- **Power iteration:** As $k$ grows, the term with the largest $|\lambda_i|$ dominates—aligning $\mathbf{A}^k\mathbf{x}$ with the dominant eigenvector and stretching its norm by $\max_i |\lambda_i|$ per step.
-- For symmetric $\mathbf{A}$, $\max_i |\lambda_i|$ equals the **spectral norm** $\|\mathbf{A}\|_2 = \max_{\mathbf{x}\neq\mathbf{0}} \|\mathbf{A}\mathbf{x}\|_2 / \|\mathbf{x}\|_2$ (maximum stretch factor).
+- **幂迭代：**随着$k$增大，$|\lambda_i|$最大的那一项居于主导，使$\mathbf{A}^k\mathbf{x}$与主特征向量对齐，并且每一步把它的范数拉伸$\max_i |\lambda_i|$倍。
+- 对对称的$\mathbf{A}$而言，$\max_i |\lambda_i|$等于**谱范数**$\|\mathbf{A}\|_2 = \max_{\mathbf{x}\neq\mathbf{0}} \|\mathbf{A}\mathbf{x}\|_2 / \|\mathbf{x}\|_2$（最大的拉伸倍数）。
 :::
 
 ::: {.col}
@@ -1188,13 +1188,13 @@ Given flattened minibatch `X` of shape `(256, 784)` and weight matrix `W_T` stor
 :::
 :::
 
-::: {.slide title="Spectral Dynamics in Deep Networks: Exploding and Vanishing Signals"}
-[Why Initialization & Normalization Matter]{.kicker}
+::: {.slide title="深度网络中的谱动力学：爆炸与消失的信号"}
+[为什么初始化与归一化重要]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Across $L = 50$ layers, even a $10\%$ eigenvalue deviation ($\lambda_1 = 1.1$, $\lambda_2 = 0.9$) explodes as $1.1^{50} \approx \mathbf{117.4\times}$ or vanishes as $0.9^{50} \approx \mathbf{0.0052\times}$.
-- Keeping each layer's stretch factors (its singular values) near $1$ motivates **Xavier/He initialization**, **residual connections**, and **LayerNorm**.
+- 跨过$L = 50$层，即便特征值只偏离$10\%$（$\lambda_1 = 1.1$，$\lambda_2 = 0.9$），也会爆炸到$1.1^{50} \approx \mathbf{117.4\times}$，或消失到$0.9^{50} \approx \mathbf{0.0052\times}$。
+- 让每一层的拉伸因子（也就是它的奇异值）保持在$1$附近，这正是采用**Xavier/He初始化**（initialization）、**残差连接**（residual connection）和**层归一化**的原因。
 
 @linear-algebra-powers-of-a-matrix-1
 :::
@@ -1205,16 +1205,17 @@ Given flattened minibatch `X` of shape `(256, 784)` and weight matrix `W_T` stor
 :::
 :::
 
-::: {.slide title="Summary: Linear Algebra Operations, Shapes, and Roles"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：线性代数的运算、形状与作用"}
+[要点]{.kicker}
 
-| Operation | Form | Shape Rule | FLOPs | Deep Learning Role |
+| 运算 | 形式 | 形状规则 | 浮点运算次数 | 深度学习中的作用 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Hadamard Product** | $\mathbf{A} \odot \mathbf{B}$ (`A * B`) | $(m, n) \to (m, n)$ | $mn$ | Gating in LSTMs, SwiGLU, masks |
-| **Axis Reduction** | `sum(axis=1, keepdims=True)` | $(m, n) \to (m, 1)$ | $mn$ | Softmax normalization, LayerNorm |
-| **Dot Product & Cosine** | $\mathbf{x}^\top\mathbf{y} = \|\mathbf{x}\|_2\|\mathbf{y}\|_2\cos\theta$ | $(d,), (d,) \to ()$ | $2d$ | Neuron logit, query–key similarity |
-| **Matrix–Vector** | $\mathbf{A}\mathbf{x}$ (`A @ x`) | $(m, n) \times (n,) \to (m,)$ | $2mn$ | Single-example linear map |
-| **Matrix–Matrix** | $\mathbf{C} = \mathbf{X}\mathbf{W}$ (`X @ W`) | $(n, k) \times (k, m) \to (n, m)$ | $2nkm$ | Batched dense & attention layers |
-| **Norms ($\ell_2, \ell_1, \textrm{F}$)** | $\|\mathbf{x}\|_2, \|\mathbf{x}\|_1, \|\mathbf{W}\|_\textrm{F}$ | Any tensor $\to ()$ | $2N$ | MSE/MAE loss, weight decay, clipping |
-| **Eigendecomposition** | $\mathbf{A}\mathbf{v} = \lambda\mathbf{v} \Rightarrow \mathbf{A}^k\mathbf{v} = \lambda^k\mathbf{v}$ | $(n, n) \to (\lambda_i, \mathbf{v}_i)$ | $O(n^3)$ | Exploding/vanishing signals, curvature |
+| **Hadamard积** | $\mathbf{A} \odot \mathbf{B}$ (`A * B`) | $(m, n) \to (m, n)$ | $mn$ | LSTM、SwiGLU与掩码（mask）中的门控 |
+| **沿轴归约** | `sum(axis=1, keepdims=True)` | $(m, n) \to (m, 1)$ | $mn$ | softmax归一化、层归一化 |
+| **点积与余弦** | $\mathbf{x}^\top\mathbf{y} = \|\mathbf{x}\|_2\|\mathbf{y}\|_2\cos\theta$ | $(d,), (d,) \to ()$ | $2d$ | 神经元的logit、查询（query）–键（key）相似度 |
+| **矩阵–向量** | $\mathbf{A}\mathbf{x}$ (`A @ x`) | $(m, n) \times (n,) \to (m,)$ | $2mn$ | 单样本的线性映射 |
+| **矩阵–矩阵** | $\mathbf{C} = \mathbf{X}\mathbf{W}$ (`X @ W`) | $(n, k) \times (k, m) \to (n, m)$ | $2nkm$ | 批量的稠密层与注意力层 |
+| **范数（$\ell_2, \ell_1, \textrm{F}$）** | $\|\mathbf{x}\|_2, \|\mathbf{x}\|_1, \|\mathbf{W}\|_\textrm{F}$ | 任意张量 $\to ()$ | $2N$ | 均方误差（mean squared error, MSE）/平均绝对误差（mean absolute error, MAE）损失、权重衰减、裁剪 |
+| **特征分解** | $\mathbf{A}\mathbf{v} = \lambda\mathbf{v} \Rightarrow \mathbf{A}^k\mathbf{v} = \lambda^k\mathbf{v}$ | $(n, n) \to (\lambda_i, \mathbf{v}_i)$ | $O(n^3)$ | 爆炸与消失的信号、曲率（curvature） |
 :::
+

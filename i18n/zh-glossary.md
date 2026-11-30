@@ -1,0 +1,176 @@
+# 中文版术语（中英双语）
+
+译文给会读论文的读者。每个源文件里，一个技术术语**第一次**出现写成「中文（English）」；同一文件后文只用中文。缩写保留英文，首次给出中文全称。不要把每一次出现都写成双语，也不要只写中文、把英文省掉。
+
+标题用「中文（English 短语）」，例如 `# 查询、键和值（Queries, Keys, and Values）`。
+
+## 注意力（第 10 章）
+
+| 英文 | 中文 |
+|---|---|
+| attention | 注意力（attention） |
+| attention mechanism | 注意力机制（attention mechanism） |
+| attention pooling | 注意力汇聚（attention pooling） |
+| attention weight | 注意力权重（attention weight） |
+| query | 查询（query） |
+| key | 键（key） |
+| value | 值（value） |
+| key–value pair | 键值对（key–value pair） |
+| head / attention head | 注意力头（attention head） |
+| multi-head attention | 多头注意力（multi-head attention） |
+| self-attention | 自注意力（self-attention） |
+| cross-attention | 交叉注意力（cross-attention） |
+| scaled dot-product attention | 缩放点积注意力（scaled dot-product attention） |
+| dot-product | 点积（dot-product） |
+| score / compatibility score | 得分（score） |
+| softmax | softmax（不另译） |
+| logit | logit（softmax 之前的未归一化得分，不译成「对数几率」） |
+| mask / masking | 掩码（mask） |
+| causal mask | 因果掩码（causal mask） |
+| positional encoding | 位置编码（positional encoding） |
+| positional embedding | 位置嵌入（positional embedding） |
+| absolute position embedding | 绝对位置嵌入（absolute position embedding） |
+| sinusoidal encoding | 正弦位置编码（sinusoidal encoding） |
+| rotary position embedding, RoPE | 旋转位置编码（rotary position embedding, RoPE） |
+| relative position | 相对位置（relative position） |
+| Attention with Linear Biases, ALiBi | 线性偏置注意力（Attention with Linear Biases, ALiBi） |
+| permutation equivariance | 置换等变性（permutation equivariance） |
+| order blindness | 顺序盲（order blindness） |
+| Nadaraya–Watson kernel regression | Nadaraya–Watson 核回归（Nadaraya–Watson kernel regression） |
+| kernel（相似度核） | 核（kernel） |
+| kernel（GPU / fused kernel） | 计算核（kernel） |
+| bandwidth（核的 σ） | 带宽（bandwidth） |
+| FlashAttention | FlashAttention（不译） |
+| online softmax | 在线 softmax（online softmax） |
+| sliding-window attention | 滑动窗口注意力（sliding-window attention） |
+| linear attention | 线性注意力（linear attention） |
+| grouped-query attention, GQA | 分组查询注意力（grouped-query attention, GQA） |
+| multi-query attention, MQA | 多查询注意力（multi-query attention, MQA） |
+| residual stream | 残差流（residual stream） |
+| induction head | 归纳头（induction head） |
+| QK circuit / OV circuit | QK 回路（QK circuit）/ OV 回路（OV circuit） |
+| in-context learning | 上下文学习（in-context learning） |
+| attention sink | 注意力汇（attention sink） |
+| receptive field | 感受野（receptive field） |
+
+## Transformer（第 11 章）
+
+| 英文 | 中文 |
+|---|---|
+| Transformer | Transformer（不译成「变换器」） |
+| transformer block | Transformer 块（Transformer block） |
+| feed-forward network, FFN | 前馈网络（feed-forward network, FFN） |
+| residual connection | 残差连接（residual connection） |
+| pre-norm / post-norm | 前置归一化（pre-norm）/ 后置归一化（post-norm） |
+| normalization | 归一化（normalization） |
+| RMSNorm | 均方根归一化（root mean square normalization, RMSNorm） |
+| layer normalization, LayerNorm | 层归一化（layer normalization, LayerNorm） |
+| QK-Norm | 查询–键归一化（query–key normalization, QK-Norm） |
+| SwiGLU, GELU | 保留英文 |
+| token | 词元（token） |
+| embedding | 嵌入（embedding） |
+| language model | 语言模型（language model） |
+| perplexity | 困惑度（perplexity） |
+| weight tying | 权重绑定（weight tying） |
+| KV cache | 键值缓存（key–value cache, KV cache） |
+| prefill / decode | 预填充（prefill）/ 解码（decode） |
+| roofline | 屋顶线（roofline） |
+| encoder / decoder | 编码器（encoder）/ 解码器（decoder） |
+| encoder–decoder | 编码器–解码器（encoder–decoder） |
+| masked language modeling, MLM | 掩码语言建模（masked language modeling, MLM） |
+| Vision Transformer, ViT | 视觉 Transformer（Vision Transformer, ViT） |
+| patch | 图块（patch） |
+| scaling law | 缩放定律（scaling law） |
+| compute-optimal | 计算最优（compute-optimal） |
+| mixture of experts, MoE | 混合专家（mixture of experts, MoE） |
+| expert / router | 专家（expert）/ 路由器（router） |
+| load balancing | 负载均衡（load balancing） |
+| auxiliary loss | 辅助损失（auxiliary loss） |
+| dense / sparse | 稠密（dense）/ 稀疏（sparse） |
+| active parameters | 激活参数（active parameters） |
+| speculative decoding | 推测解码（speculative decoding） |
+
+## 全书共用
+
+| 英文 | 中文 |
+|---|---|
+| recurrent neural network, RNN | 循环神经网络（recurrent neural network, RNN） |
+| hidden state | 隐藏状态（hidden state） |
+| convolutional neural network | 卷积神经网络（convolutional neural network） |
+| multilayer perceptron | 多层感知机（multilayer perceptron） |
+| layer | 层（layer） |
+| parameter / weight / bias | 参数（parameter）/ 权重（weight）/ 偏置（bias） |
+| gradient | 梯度（gradient） |
+| backpropagation | 反向传播（backpropagation） |
+| loss / loss function | 损失（loss）/ 损失函数（loss function） |
+| learning rate | 学习率（learning rate） |
+| epoch | 轮（epoch） |
+| batch / minibatch | 批量（batch）/ 小批量（minibatch） |
+| training / inference | 训练（training）/ 推理（inference） |
+| pretraining / fine-tuning | 预训练（pretraining）/ 微调（fine-tuning） |
+| overfitting / underfitting | 过拟合（overfitting）/ 欠拟合（underfitting） |
+| generalization | 泛化（generalization） |
+| accuracy | 准确率（accuracy） |
+| dataset | 数据集（dataset） |
+| label | 标签（label） |
+| feature | 特征（feature） |
+| dropout | 暂退法（dropout） |
+| activation function | 激活函数（activation function） |
+| fully connected layer | 全连接层（fully connected layer） |
+| pooling | 汇聚（pooling） |
+| stride / padding | 步幅（stride）/ 填充（padding） |
+| channel | 通道（channel） |
+| softmax regression | softmax 回归（softmax regression） |
+| cross-entropy | 交叉熵（cross-entropy） |
+| mean squared error | 均方误差（mean squared error） |
+| gradient descent | 梯度下降（gradient descent） |
+| stochastic gradient descent, SGD | 随机梯度下降（stochastic gradient descent, SGD） |
+| optimizer | 优化器（optimizer） |
+| checkpoint | 检查点（checkpoint） |
+| context / sequence | 上下文（context）/ 序列（sequence） |
+| vocabulary | 词表（vocabulary） |
+| end-to-end | 端到端（end-to-end） |
+| FLOP / FLOPs | 浮点运算（FLOP）/ 浮点运算次数（FLOPs） |
+| high-bandwidth memory, HBM | 高带宽显存（high-bandwidth memory, HBM） |
+| memory traffic | 访存量（memory traffic） |
+| ablation | 消融（ablation） |
+| baseline | 基线（baseline） |
+| convex combination | 凸组合（convex combination） |
+
+模型与数据集名不译：GPT-2、BERT、ResNet、Chinchilla、WikiText-103、Fashion-MNIST、Switch、FlexAttention、Adam。代码里的类名与函数名用反引号保留英文。
+
+## 书首与预备知识
+
+| 英文 | 中文 |
+|---|---|
+| Preface | 前言（Preface） |
+| Installation | 安装（Installation） |
+| Notation | 符号（Notation） |
+| Introduction | 引言（Introduction） |
+| Basics | 基础（Basics） |
+| Advanced | 进阶（Advanced） |
+| Preliminaries | 预备知识（Preliminaries） |
+| Data Manipulation / ndarray | 数据操作（data manipulation） |
+| Data Preprocessing | 数据预处理（data preprocessing） |
+| linear algebra | 线性代数（linear algebra） |
+| calculus | 微积分（calculus） |
+| automatic differentiation | 自动微分（automatic differentiation） |
+| probability | 概率（probability） |
+| statistics | 统计学（statistics） |
+| tensor | 张量（tensor） |
+| scalar / vector / matrix | 标量（scalar）/ 向量（vector）/ 矩阵（matrix） |
+| derivative / partial derivative | 导数（derivative）/ 偏导数（partial derivative） |
+| chain rule | 链式法则（chain rule） |
+| probability distribution | 概率分布（probability distribution） |
+| expectation / variance | 期望（expectation）/ 方差（variance） |
+| random variable | 随机变量（random variable） |
+| independent and identically distributed, i.i.d. | 独立同分布（independent and identically distributed, i.i.d.） |
+| maximum likelihood | 最大似然（maximum likelihood） |
+| machine learning | 机器学习（machine learning） |
+| deep learning | 深度学习（deep learning） |
+| training set / test set | 训练集（training set）/ 测试集（test set） |
+| validation set | 验证集（validation set） |
+| hyperparameter | 超参数（hyperparameter） |
+| model | 模型（model） |
+| notebook | 笔记本（notebook） |
+| framework | 框架（framework） |

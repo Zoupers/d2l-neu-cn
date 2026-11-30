@@ -534,7 +534,7 @@ crossref:
 
 # Same as the HTML _quarto.yml: a line starting "@label." is otherwise an
 # example-list item whose label shadows the crossref.
-from: markdown-example_lists
+from: markdown-example_lists+east_asian_line_breaks
 
 filters:
   - _svg-to-pdf.lua

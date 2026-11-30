@@ -35,6 +35,10 @@ SHELL      := /bin/bash
 .SHELLFLAGS := -o pipefail -c
 .DEFAULT_GOAL := help
 
+# This checkout is the Chinese edition. UI strings come from i18n/zh.yml.
+# Override with `make D2L_LANG=en html`, or by exporting D2L_LANG first.
+export D2L_LANG ?= zh
+
 # ── Require GNU Make >= 4.3 ────────────────────────────────────────────
 # This build relies on grouped targets (`a b &: prereqs`, GNU Make 4.3+).
 # Older make (notably macOS's system /usr/bin/make = GNU Make 3.81) silently

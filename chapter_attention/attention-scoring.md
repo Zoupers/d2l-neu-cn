@@ -1,25 +1,11 @@
-# Attention Scoring and Masking
+# 注意力得分与掩码（Attention Scoring and Masking）
 :label:`sec_attention-scoring-functions`
 
-In :numref:`sec_attention-pooling`, attention weights were determined by a
-fixed Gaussian kernel over Euclidean distance in input space. In a sequence
-model, however, similarity must be learned—a verb seeking its subject needs
-the word playing that syntactic role, not the closest raw embedding. Turning
-soft lookup into a trainable network layer raises two questions: which
-scoring function $a(\mathbf{q}, \mathbf{k})$ should the layer compute, and
-which query--key pairs should be excluded from the lookup?
+在 :numref:`sec_attention-pooling` 中，注意力权重（attention weight）由输入空间里欧氏距离（Euclidean distance）上的一个固定高斯核（Gaussian kernel）决定。然而在序列（sequence）模型中，相似度必须学习得到——动词在寻找自己的主语时，要的是扮演该句法角色的那个词，而不是原始嵌入（embedding）离得最近的词。把这种软查找做成可训练的网络层（layer），会引出两个问题：这一层应当计算哪种得分（score）函数 $a(\mathbf{q}, \mathbf{k})$，以及哪些查询（query）–键（key）对应当被排除在查找之外？
 
-Because a head reading $n = 1{,}024$ tokens evaluates $n^2 = 1{,}048{,}576$
-query--key pairs per sequence, the score must be inexpensive and map cleanly
-onto matrix multiplication hardware. Furthermore, invalid pairs—such as
-padding tokens in a variable-length minibatch or future tokens in an
-autoregressive language model—must be zeroed out before normalization.
+一个注意力头（attention head）在读取 $n = 1{,}024$ 个词元（token）时，每个序列都要评估 $n^2 = 1{,}048{,}576$ 个查询–键对，因此得分必须足够便宜，并能干净地映射到矩阵乘法（matrix multiplication）硬件上。此外，无效的对——例如变长小批量（minibatch）中的填充（padding）词元，或自回归（autoregressive）语言模型（language model）中的未来词元——必须在归一化（normalization）之前被置零。
 
-This section derives *scaled dot-product attention*
-($\mathbf{q}^\top\mathbf{k}/\sqrt{d}$), explains how the $1/\sqrt{d}$ factor
-prevents softmax saturation at initialization, implements boolean masking and
-mask composition, and demonstrates how learned attention recovers sequence
-alignments from output supervision alone.
+本节推导*缩放点积注意力*（scaled dot-product attention）（$\mathbf{q}^\top\mathbf{k}/\sqrt{d}$），解释因子 $1/\sqrt{d}$ 如何在初始化（initialization）时防止 softmax 饱和，实现布尔掩码（mask）及其复合，并展示学习得到的注意力如何仅凭输出监督就恢复序列对齐（alignment）。
 
 ```{.python .input #attention-scoring-attention-scoring-and-masking}
 %%tab pytorch
@@ -42,71 +28,40 @@ import optax
 from d2l import jax as d2l
 ```
 
-## Dot-Product Attention
+## 点积注意力（Dot-Product Attention）
 
-Expanding the negative squared distance of the unit-bandwidth Gaussian kernel
-from :numref:`sec_attention-pooling` reveals an inner product plus two squared
-norms:
+把 :numref:`sec_attention-pooling` 中单位带宽（bandwidth）高斯核的负平方距离展开，可以得到一个内积（inner product），再加上两个平方范数（norm）：
 
 $$
 a(\mathbf{q}, \mathbf{k}_i) = -\frac{1}{2} \|\mathbf{q} - \mathbf{k}_i\|^2 = \mathbf{q}^\top \mathbf{k}_i -\frac{1}{2} \|\mathbf{k}_i\|^2 -\frac{1}{2} \|\mathbf{q}\|^2.
 $$
 :eqlabel:`eq_gaussian-expansion`
 
-Because $-\tfrac{1}{2}\|\mathbf{q}\|^2$ is constant across all keys $i$, the
-softmax normalization cancels it out. If all keys have equal norm,
-$-\tfrac{1}{2}\|\mathbf{k}_i\|^2$ cancels as well. Dropping both norm terms
-even when key norms vary yields the *dot-product score* $\mathbf{q}^\top
-\mathbf{k}_i$. Unlike the Gaussian kernel, which penalizes large
-$\|\mathbf{k}_i\|$, the dot product allows a key's norm to act as a multiplicative
-prior: a longer key attracts larger weight from every query aligned with it
-(Exercise :exref:`ex_queries-keys-values-average-two-values`c).
+由于 $-\tfrac{1}{2}\|\mathbf{q}\|^2$ 对所有键 $i$ 都是常数，softmax 归一化会把它消掉。若所有键的范数相等，$-\tfrac{1}{2}\|\mathbf{k}_i\|^2$ 同样会被消掉。即便键的范数并不相同，丢掉这两项范数，就得到*点积得分* $\mathbf{q}^\top \mathbf{k}_i$。不同于会惩罚较大 $\|\mathbf{k}_i\|$ 的高斯核，点积允许键的范数充当乘性先验（prior）：更长的键会从每一个与它对齐的查询那里吸引到更大的权重（练习 :exref:`ex_queries-keys-values-average-two-values`c）。
 
-Early neural machine translation models instead used a one-hidden-layer MLP
-known as *additive attention* :cite:`Bahdanau.Cho.Bengio.2014`:
+早期的神经机器翻译（neural machine translation）模型用的则是一个单隐藏层的多层感知机（multilayer perceptron, MLP），称为*加性注意力*（additive attention） :cite:`Bahdanau.Cho.Bengio.2014`：
 
 $$a(\mathbf{q}, \mathbf{k}) = \mathbf{w}_v^\top \tanh(\mathbf{W}_q \mathbf{q} + \mathbf{W}_k \mathbf{k}) \in \mathbb{R},$$
 :eqlabel:`eq_additive-attn`
 
-with learned matrices $\mathbf{W}_q \in \mathbb{R}^{r \times d_q}$,
-$\mathbf{W}_k \in \mathbb{R}^{r \times d_k}$, and weight vector
-$\mathbf{w}_v \in \mathbb{R}^{r}$. Although additive and dot-product scoring
-have similar asymptotic operation counts ($O(nmr)$ versus $O(nmd)$ for $n$
-queries and $m$ keys), additive attention must materialize an $n \times m
-\times r$ tensor of hidden activations and apply $\tanh$ elementwise.
-Dot-product attention computes all $n \times m$ scores in a single matrix
-multiplication $\mathbf{Q}\mathbf{K}^\top$. A bilinear score is less general
-than an MLP, but the loss is of no practical consequence when queries and keys
-are themselves produced by learned projections
-$(\mathbf{W}_q \mathbf{q})^\top (\mathbf{W}_k \mathbf{k})$ (see also Exercise
-:exref:`ex_attention-scoring-additive-near-zero`).
+其中学习得到的矩阵为 $\mathbf{W}_q \in \mathbb{R}^{r \times d_q}$、$\mathbf{W}_k \in \mathbb{R}^{r \times d_k}$，权重向量为 $\mathbf{w}_v \in \mathbb{R}^{r}$。尽管加性得分与点积得分的渐近运算次数相近（对 $n$ 个查询和 $m$ 个键而言，$O(nmr)$ 相对于 $O(nmd)$），加性注意力必须物化一个 $n \times m \times r$ 的隐藏激活（activation）张量（tensor），并逐元素施加 $\tanh$。点积注意力则用单独一次矩阵乘法 $\mathbf{Q}\mathbf{K}^\top$ 算出全部 $n \times m$ 个得分。双线性（bilinear）得分不如多层感知机一般，不过当查询和键本身是由学习得到的投影（projection）$(\mathbf{W}_q \mathbf{q})^\top (\mathbf{W}_k \mathbf{k})$ 产生时，少掉的这点一般性在实践上并无影响（另见练习 :exref:`ex_attention-scoring-additive-near-zero`）。
 
-One crucial scaling factor remains. Suppose the coordinates of $\mathbf{q},
-\mathbf{k} \in \mathbb{R}^d$ are independent random variables with mean $0$
-and variance $1$. Then each term $q_j k_j$ has mean $0$ and variance $1$, so
-the sum $\mathbf{q}^\top \mathbf{k}$ has mean $0$ and variance $d$ (standard
-deviation $8$ at $d = 64$). To prevent large dot products from pushing the
-softmax into regions of vanishing gradients at large $d$,
-:citet:`Vaswani.Shazeer.Parmar.ea.2017` divide by $\sqrt{d}$ to restore unit
-variance, giving the *scaled dot-product* score:
+还剩下一个关键的缩放因子。设 $\mathbf{q}, \mathbf{k} \in \mathbb{R}^d$ 的各个坐标是均值为 $0$、方差（variance）为 $1$ 的独立随机变量。于是每一项 $q_j k_j$ 的均值都是 $0$、方差都是 $1$，因此和 $\mathbf{q}^\top \mathbf{k}$ 的均值为 $0$、方差为 $d$（$d = 64$ 时标准差（standard deviation）为 $8$）。为避免过大的点积在 $d$ 很大时把 softmax 推进梯度（gradient）消失的区域，:citet:`Vaswani.Shazeer.Parmar.ea.2017` 将其除以 $\sqrt{d}$ 以恢复单位方差，得到*缩放点积*得分：
 
 $$a(\mathbf{q}, \mathbf{k}_i) = \mathbf{q}^\top \mathbf{k}_i / \sqrt{d}.$$
 :eqlabel:`eq_dot_product_attention`
 
-Here $1/\sqrt{d}$ plays the role of the inverse temperature $1/\sigma^2$ in
-:numref:`sec_attention-pooling`, calibrated automatically to the vector width
-$d$. Softmax normalization then yields the attention weights
+这里 $1/\sqrt{d}$ 扮演的是 :numref:`sec_attention-pooling` 中逆温度（inverse temperature）$1/\sigma^2$ 的角色，并自动按向量宽度 $d$ 标定。随后 softmax 归一化给出注意力权重
 
 $$\alpha(\mathbf{q}, \mathbf{k}_i) = \mathrm{softmax}(a(\mathbf{q}, \mathbf{k}_i)) = \frac{\exp(\mathbf{q}^\top \mathbf{k}_i / \sqrt{d})}{\sum_{j=1}^m \exp(\mathbf{q}^\top \mathbf{k}_j / \sqrt{d})},$$
 :eqlabel:`eq_attn-scoring-alpha`
 
-and the output $\sum_{i=1}^m \alpha(\mathbf{q}, \mathbf{k}_i)\, \mathbf{v}_i$.
+而输出为 $\sum_{i=1}^m \alpha(\mathbf{q}, \mathbf{k}_i)\, \mathbf{v}_i$。
 
-### A Worked Example
+### 一个手算示例（A Worked Example）
 :label:`subsec_attention-worked-example`
 
-Let $d = 4$ (so $1/\sqrt{d} = 1/2$) with two queries and three key--value
-pairs:
+设 $d = 4$（因此 $1/\sqrt{d} = 1/2$），并有两个查询和三个键值对（key–value pair）：
 
 $$
 \begin{aligned}
@@ -116,45 +71,25 @@ $$
 \end{aligned}
 $$
 
-1. *Scores:* $\mathbf{q}_1$ has raw dot products $(4, 0, 0)$ with the three
-   keys; $\mathbf{q}_2$ has $(0, 2, 2)$.
-2. *Scaling:* Dividing by $\sqrt{4} = 2$ gives $(2, 0, 0)$ and $(0, 1, 1)$.
-3. *Softmax:* $\mathbf{q}_1$ assigns weights
-   $\big(e^2/(e^2 + 2),\, 1/(e^2 + 2),\, 1/(e^2 + 2)\big) \approx
-   (0.787, 0.107, 0.107)$; $\mathbf{q}_2$ assigns
-   $\big(1/(1 + 2e),\, e/(1 + 2e),\, e/(1 + 2e)\big) \approx
-   (0.155, 0.422, 0.422)$.
-4. *Weighted sum:* $\mathbf{o}_1 = 0.787\,\mathbf{v}_1 + 0.107\,\mathbf{v}_2
-   + 0.107\,\mathbf{v}_3 \approx (0.893, 0.213)$ and $\mathbf{o}_2 \approx
-   (0.578, 0.845)$.
+1. *得分：* $\mathbf{q}_1$ 与三个键的原始点积为 $(4, 0, 0)$；$\mathbf{q}_2$ 的原始点积为 $(0, 2, 2)$。
+2. *缩放：* 除以 $\sqrt{4} = 2$，得到 $(2, 0, 0)$ 和 $(0, 1, 1)$。
+3. *Softmax：* $\mathbf{q}_1$ 分配的权重为 $\big(e^2/(e^2 + 2),\, 1/(e^2 + 2),\, 1/(e^2 + 2)\big) \approx (0.787, 0.107, 0.107)$；$\mathbf{q}_2$ 分配的权重为 $\big(1/(1 + 2e),\, e/(1 + 2e),\, e/(1 + 2e)\big) \approx (0.155, 0.422, 0.422)$。
+4. *加权和：* $\mathbf{o}_1 = 0.787\,\mathbf{v}_1 + 0.107\,\mathbf{v}_2 + 0.107\,\mathbf{v}_3 \approx (0.893, 0.213)$，以及 $\mathbf{o}_2 \approx (0.578, 0.845)$。
 
-Even an orthogonal key receives nonzero softmax weight ($0.107$), and keys
-that tie on the active coordinates of a query ($\mathbf{k}_2$ and
-$\mathbf{k}_3$ under $\mathbf{q}_2$) split the remaining weight equally.
-Omitting the $1/2$ scaling factor would sharpen $\mathbf{q}_1$'s weight on
-$\mathbf{k}_1$ from $0.787$ to $e^4/(e^4 + 2) \approx 0.96$.
+即便一个正交（orthogonal）的键也会得到非零的 softmax 权重（$0.107$），而在某个查询的有效坐标上打成平手的键（$\mathbf{q}_2$ 之下的 $\mathbf{k}_2$ 与 $\mathbf{k}_3$）会把剩余权重均分。若省去 $1/2$ 这个缩放因子，$\mathbf{q}_1$ 在 $\mathbf{k}_1$ 上的权重会从 $0.787$ 锐化到 $e^4/(e^4 + 2) \approx 0.96$。
 
-### Score Variance and the $1/\sqrt{d}$ Factor
+### 得分方差与 $1/\sqrt{d}$ 因子（Score Variance and the $1/\sqrt{d}$ Factor）
 
-When one score exceeds all others by a wide margin, the weight vector
-$\boldsymbol{\alpha}$ approaches a one-hot vector and the softmax *saturates*.
-The Jacobian of $\boldsymbol{\alpha} = \mathrm{softmax}(\mathbf{a})$,
+当某一个得分大幅超过其余所有得分时，权重向量 $\boldsymbol{\alpha}$ 会趋近一个独热（one-hot）向量，softmax 随之*饱和*。$\boldsymbol{\alpha} = \mathrm{softmax}(\mathbf{a})$ 的雅可比矩阵（Jacobian）
 
 $$
 \frac{\partial \boldsymbol{\alpha}}{\partial \mathbf{a}} = \mathrm{diag}(\boldsymbol{\alpha}) - \boldsymbol{\alpha} \boldsymbol{\alpha}^\top,
 $$
 :eqlabel:`eq_softmax-jacobian`
 
-converges to the zero matrix as $\boldsymbol{\alpha}$ becomes one-hot
-(Exercise :exref:`ex_attention-scoring-softmax-jacobian`). In a saturated
-row, backpropagated gradients with respect to the scores vanish, making it
-difficult for unselected keys to gain weight during training.
+会在 $\boldsymbol{\alpha}$ 变成独热时收敛到零矩阵（练习 :exref:`ex_attention-scoring-softmax-jacobian`）。在饱和的一行里，关于得分的反向传播（backpropagation）梯度消失，未被选中的键便很难在训练（training）过程中获得权重。
 
-We can measure this effect on random standard normal queries ($2{,}048$
-queries, each attending over $64$ random keys) across dimensions $d \in
-\{4, \ldots, 512\}$, comparing unscaled scores against scores scaled by
-$1/\sqrt{d}$. Uniform weights over $64$ keys have entropy $\log 64 \approx
-4.16$ nats, whereas a one-hot distribution has entropy $0$.
+我们可以在随机的标准正态查询上测量这一效应（$2{,}048$ 个查询，每个查询对 $64$ 个随机键做注意力），维度取 $d \in \{4, \ldots, 512\}$，并比较未缩放的得分与按 $1/\sqrt{d}$ 缩放的得分。均匀分给 $64$ 个键的权重，其熵（entropy）为 $\log 64 \approx 4.16$ 奈特（nat），而独热分布的熵为 $0$。
 
 ```{.python .input #attention-scoring-softmax-saturation-and-the-1-sqrt-d-factor-1}
 %%tab pytorch
@@ -201,7 +136,7 @@ def jacobian_norm(log_alpha):
     return float(jnp.linalg.norm(J, axis=(-2, -1)).mean())
 ```
 
-Sweeping head width $d$ from $4$ to $512$ on a logarithmic axis shows that unscaled dot-product attention suffers rapid entropy collapse as $d$ grows, whereas scaling by $1/\sqrt{d}$ holds the attention entropy flat across all widths:
+在对数轴上把注意力头宽度 $d$ 从 $4$ 扫到 $512$，可以看到未缩放的点积注意力随着 $d$ 增大而迅速发生熵塌缩，而按 $1/\sqrt{d}$ 缩放则使注意力的熵在所有宽度上保持平坦：
 
 ```{.python .input #attention-scoring-score-variance-and-the-1-sqrt-d-factor-1}
 %%tab pytorch, jax
@@ -212,8 +147,7 @@ d2l.plot(ds, entropies, 'width d', 'entropy (nats)',
          legend=['unscaled', 'scaled by 1/sqrt(d)'], xscale='log')
 ```
 
-The table below reports the entropy, mean maximum weight, and mean Frobenius
-norm of the softmax Jacobian at five widths.
+下表给出五个宽度上的熵、平均最大权重，以及 softmax 雅可比矩阵的平均弗罗贝尼乌斯范数（Frobenius norm）。
 
 ```{.python .input #attention-scoring-softmax-saturation-and-the-1-sqrt-d-factor-2}
 %%tab pytorch, jax
@@ -227,61 +161,26 @@ for d in (4, 16, 64, 128, 512):
                               for u, s in zip(*stats)))
 ```
 
-With $1/\sqrt{d}$ scaling, the entropy stays near $\log 64 - \tfrac{1}{2}
-\approx 3.66$ nats across all widths (Exercise
-:exref:`ex_attention-scoring-entropy-of-random-scores`), with maximum weight
-$\approx 0.11$ and Jacobian norm $\approx 0.18$. Without scaling, score
-standard deviation grows as $\sqrt{d}$: by $d = 512$, entropy collapses to
-$\approx 0.2$ nats, the top key takes over $90\%$ of the weight at random
-initialization, and the Jacobian norm falls by half. Scaling by $1/\sqrt{d}$
-decouples initial softmax sharpness from head width while leaving learned
-projections free to sharpen weights during training (once queries and keys
-align, dot products grow as $O(d)$, motivating the $1/d$ scaling in maximal
-update parametrization, :numref:`sec_scaling`). Many recent models do not
-leave the temperature to the projections at all: they normalize queries and
-keys to unit length and learn the score scale as a separate parameter, a
-design called *QK-norm* that we meet in :numref:`sec_transformer-block`.
+在 $1/\sqrt{d}$ 缩放之下，熵在所有宽度上都停留在 $\log 64 - \tfrac{1}{2} \approx 3.66$ 奈特附近（练习 :exref:`ex_attention-scoring-entropy-of-random-scores`），最大权重 $\approx 0.11$，雅可比范数 $\approx 0.18$。若不缩放，得分的标准差按 $\sqrt{d}$ 增长：到 $d = 512$ 时，熵塌缩到 $\approx 0.2$ 奈特，在随机初始化下得分最高的键拿走超过 $90\%$ 的权重，雅可比范数则下降一半。除以 $1/\sqrt{d}$ 把初始时 softmax 的尖锐程度与注意力头宽度解耦，同时仍让学习得到的投影能够在训练中自由地把权重变尖锐（一旦查询与键对齐，点积就按 $O(d)$ 增长，这正是最大更新参数化（maximal update parametrization）里采用 $1/d$ 缩放的动机，见 :numref:`sec_scaling`）。近来许多模型根本不把温度（temperature）留给投影去决定：它们把查询和键归一化到单位长度，并把得分的尺度作为单独的参数（parameter）来学习，这种设计称为*查询–键归一化*（query–key normalization, QK-Norm），我们将在 :numref:`sec_transformer-block` 中遇到它。
 
-The scaling fixes the sharpness against the width $d$ but not against the
-number of keys $m$. With unit-variance scores the entropy is about $\log m -
-\tfrac{1}{2}$, so the weights spread over roughly $0.6\,m$ keys: a fixed
-fraction of the context, however long it is. A lookup is diluted in the same
-way. If the matching key leads each of the other $m - 1$ keys by a score gap
-$g$, it receives weight $1/(1 + (m-1)e^{-g})$. A gap of $g = 9$ gives about
-$0.9$ among $1{,}000$ keys and less than $0.1$ among $100{,}000$. To stay
-sharp, the gap must grow like $\log m$. A model trained at one context length
-therefore attends more diffusely at a longer one, which is why some models
-raise the score scale with the length of the context
-(:numref:`sec_attention-further-reading`).
+这一缩放相对于宽度 $d$ 固定了尖锐程度，却没有相对于键的个数 $m$ 把它固定下来。单位方差的得分所对应的熵大约是 $\log m - \tfrac{1}{2}$，因此权重铺展在大约 $0.6\,m$ 个键上：无论上下文（context）有多长，都只占其中固定的一个比例。查找也会以同样的方式被稀释。若匹配上的那个键比其余每一个 $m - 1$ 键都高出得分差距 $g$，它得到的权重就是 $1/(1 + (m-1)e^{-g})$。差距 $g = 9$ 在 $1{,}000$ 个键里大约给出 $0.9$，在 $100{,}000$ 个键里则不到 $0.1$。要想保持尖锐，这个差距必须像 $\log m$ 那样增长。因此，在某一个上下文长度上训练出来的模型，换到更长的上下文时会注意得更弥散，这也是有些模型会随着上下文长度提高得分尺度的原因（:numref:`sec_attention-further-reading`）。
 
-## Masking
+## 掩码（Masking）
 
-Two standard conditions exclude specific query--key pairs from attention:
+有两种标准条件会把特定的查询–键对排除在注意力之外：
 
-1. **Padding:** When sequences of unequal lengths are padded with `<blank>`
-   tokens to form a minibatch, no query should attend to padding positions.
-2. **Causality:** In autoregressive language modeling, the query at position
-   $t$ may attend only to keys at positions $j \le t$.
+1. **填充：** 当不等长的序列用 `<blank>` 词元填充成一个小批量时，任何查询都不应当关注填充位置。
+2. **因果性（causality）：** 在自回归语言建模中，位置 $t$ 上的查询只能关注位置 $j \le t$ 的键。
 
-Both constraints are represented by a boolean *mask* tensor that is `True`
-where query $i$ is permitted to attend to key $j$.
+这两种约束都表示为一个布尔*掩码*张量：查询 $i$ 被允许关注键 $j$ 的地方取 `True`。
 
-### The Masked Softmax Operation
+### 掩码 Softmax 运算（The Masked Softmax Operation）
 
-To preserve dense tensor shapes, *masked softmax* replaces excluded scores
-(`~mask`) with a large negative number before calling `softmax`. The choice of
-fill value requires care across floating-point formats:
+为了保持稠密（dense）张量的形状，*掩码 softmax* 在调用 `softmax` 之前，把被排除的得分（`~mask`）替换成一个很大的负数。填充值的选择在各种浮点格式下都需要小心：
 
-* A hardcoded constant such as $-10^6$ overflows float16 (whose maximum finite
-  magnitude is $65{,}504$).
-* Literal $-\infty$ produces `NaN` whenever an entire query row is masked out,
-  because the numerically stable softmax subtracts the row maximum $-\infty$
-  to form $-\infty - (-\infty) = \mathrm{NaN}$.
-* Using the most negative *finite* value of the tensor's data type
-  (`finfo(dtype).min`) underflows excluded exponentials to exact zero in
-  float16, bfloat16, and float32 without producing `NaN`. For any query row
-  where all keys are masked out (`~mask.any(-1)`), `masked_softmax` explicitly
-  zeroes the resulting weights.
+* 写死的常数，例如 $-10^6$，会在 float16 上溢出（overflow）（其最大有限值是 $65{,}504$）。
+* 字面量 $-\infty$ 会在一整行查询都被掩掉时产生 `NaN`，因为数值稳定的 softmax 要减去该行的最大值 $-\infty$，从而得到 $-\infty - (-\infty) = \mathrm{NaN}$。
+* 使用该张量数据类型中最负的*有限*值（`finfo(dtype).min`），可以让被排除项的指数在 float16、bfloat16 和 float32 中下溢（underflow）到精确的零，并且不产生 `NaN`。对所有键都被掩掉的任意查询行（`~mask.any(-1)`），`masked_softmax` 会把得到的权重显式置零。
 
 ```{.python .input #attention-scoring-the-masked-softmax-operation-1}
 %%tab pytorch
@@ -309,8 +208,7 @@ def masked_softmax(X, mask=None):  #@save
     return jnp.where(mask.any(-1, keepdims=True), weights, 0.0)
 ```
 
-Because `mask` only needs to broadcast against `X`, a padding mask shared
-across all queries in a sequence can be stored with shape `(batch, 1, keys)`.
+因为 `mask` 只需要能够对 `X` 做广播（broadcasting），一条序列中所有查询共用的填充掩码可以按形状 `(batch, 1, keys)` 存放。
 
 ```{.python .input #attention-scoring-the-masked-softmax-operation-4}
 %%tab pytorch
@@ -335,9 +233,7 @@ def padding_mask(valid_lens, num_keys):  #@save
     return jnp.arange(num_keys) < valid_lens[..., None]
 ```
 
-On a batch of two zero-score sequences of length $4$ with valid lengths $2$
-and $3$, `masked_softmax` distributes weight uniformly over the valid prefix
-of each row:
+在一个批量（batch）中有两条得分全为零、长度为 $4$ 的序列，有效长度分别为 $2$ 和 $3$，`masked_softmax` 把权重均匀分配到每一行的有效前缀上：
 
 ```{.python .input #attention-scoring-the-masked-softmax-operation-2}
 %%tab pytorch
@@ -349,13 +245,9 @@ masked_softmax(torch.zeros(2, 2, 4), padding_mask(torch.tensor([2, 3]), 4))
 masked_softmax(jnp.zeros((2, 2, 4)), padding_mask(jnp.array([2, 3]), 4))
 ```
 
-### Causal Masking
+### 因果掩码（Causal Masking）
 
-A causal mask allows query $i$ to attend to key $j$ only if $j \le i$,
-forming a lower-triangular matrix that excludes $n(n-1)/2$ of the $n^2$ pairs
-($523{,}776$ pairs at $n = 1{,}024$). When `num_queries < num_keys` (as during
-cached generation), `causal_mask` aligns the queries with the final positions
-of the sequence.
+因果掩码（causal mask）仅当 $j \le i$ 时允许查询 $i$ 关注键 $j$，从而形成一个下三角矩阵，排除掉 $n^2$ 对之中的 $n(n-1)/2$ 对（$n = 1{,}024$ 时为 $523{,}776$ 对）。当 `num_queries < num_keys` 时（例如在带缓存的生成过程中），`causal_mask` 把这些查询对齐到序列末尾的位置。
 
 ```{.python .input #attention-scoring-causal-masking}
 %%tab pytorch
@@ -381,19 +273,15 @@ def causal_mask(num_queries, num_keys=None):  #@save
     return j <= i + (num_keys - num_queries)
 ```
 
-### Composing Masks
+### 复合掩码（Composing Masks）
 :label:`subsec_composing-masks`
 
-When multiple constraints apply simultaneously, a pair is valid only if every
-constraint permits it, so boolean masks compose via logical AND (`&`) under
-broadcasting (:numref:`fig_mask-algebra`).
+当多个约束同时起作用时，一个查询–键对只有在每一个约束都允许时才有效，因此布尔掩码在广播之下通过逻辑与（`&`）来复合（:numref:`fig_mask-algebra`）。
 
-![Masks compose by logical AND. For a sequence of length 6 with valid length 3, the padding mask stores one row of keys, which broadcasting repeats for every query (faint); the causal mask is a lower triangle; their AND allows a pair only if both do. Rows are queries, columns are keys, and filled entries are allowed.](../img/mdl-attention-mask-algebra.svg)
+![掩码通过逻辑与来复合。对于长度为 6、有效长度为 3 的序列，填充掩码只存放一行键，广播时为每个查询重复这一行（图中较淡）；因果掩码是一个下三角；二者做与之后，仅当双方都允许时才允许这一对。行是查询，列是键，填色的条目表示允许。](../img/mdl-attention-mask-algebra.svg)
 :label:`fig_mask-algebra`
 
-Combining a padding mask (valid lengths $6$ and $3$) with a causal mask on
-equal scores produces a full causal triangle for the first sequence and
-truncates all rows of the second sequence at key $3$:
+在彼此相等的得分上，把填充掩码（有效长度为 $6$ 和 $3$）与因果掩码合在一起，会为第一条序列给出完整的因果三角形，并把第二条序列的所有行都截断在键 $3$：
 
 ```{.python .input #attention-scoring-composing-masks}
 %%tab pytorch
@@ -419,18 +307,9 @@ d2l.show_heatmaps(weights[None], xlabel='keys', ylabel='queries',
                   figsize=(5, 2.5))
 ```
 
-In the shorter sequence, queries $4$ to $6$ are padding themselves, yet each
-still has valid keys, because a causal triangle always reaches back to key
-$1$. This is a property of the shape, not of AND. Had we combined the padding
-mask with a *sliding window*, which lets each query see only its few most
-recent keys, a query whose window lies entirely inside the padding would keep
-no valid key at all. Masks that are harmless alone can leave a row empty
-together, and this is the case that `masked_softmax` zeroes.
+在较短的那条序列里，查询 $4$ 到 $6$ 本身就是填充，但每一个仍然有有效的键，因为因果三角形总会回到键 $1$。这是形状的性质，而不是与运算的性质。假如把填充掩码与一个*滑动窗口*（sliding window）合在一起——滑动窗口让每个查询只能看到自己最近的少数几个键——那么窗口完全落在填充之内的查询就会一个有效键都不剩。单独看来无害的掩码合在一起却可能留下空行，而这正是 `masked_softmax` 要置零的情形。
 
-The same boolean algebra handles *packed sequences*, where multiple short
-documents are concatenated into a single row to avoid padding overhead.
-ANDing a same-document indicator `doc[:, None] == doc[None, :]` with
-`causal_mask` produces a block-diagonal causal mask:
+同一套布尔代数也处理*打包序列*（packed sequences），也就是把多篇短文档拼成单独的一行，以避免填充带来的开销。把表示同一文档的指示 `doc[:, None] == doc[None, :]` 与 `causal_mask` 做逻辑与，就得到一个块对角的因果掩码：
 
 ```{.python .input #attention-scoring-composing-masks-1}
 %%tab pytorch
@@ -450,32 +329,22 @@ d2l.show_heatmaps(packed.astype(jnp.float32)[None, None], xlabel='keys',
                   ylabel='queries', cbar=False)
 ```
 
-## Attention for a Minibatch
+## 小批量上的注意力（Attention for a Minibatch）
 
-Stacking $n$ queries into $\mathbf{Q} \in \mathbb{R}^{n \times d}$, $m$ keys
-into $\mathbf{K} \in \mathbb{R}^{m \times d}$, and $m$ values into
-$\mathbf{V} \in \mathbb{R}^{m \times d_v}$ expresses scaled dot-product
-attention as two matrix multiplications and a row-wise softmax
-(:numref:`fig_attention-shapes`):
+把 $n$ 个查询排成 $\mathbf{Q} \in \mathbb{R}^{n \times d}$，把 $m$ 个键排成 $\mathbf{K} \in \mathbb{R}^{m \times d}$，把 $m$ 个值（value）排成 $\mathbf{V} \in \mathbb{R}^{m \times d_v}$，缩放点积注意力就可以写成两次矩阵乘法加上一次按行的 softmax（:numref:`fig_attention-shapes`）：
 
 $$\mathrm{softmax}\left(\frac{\mathbf{Q} \mathbf{K}^\top}{\sqrt{d}}\right) \mathbf{V} \in \mathbb{R}^{n \times d_v}.$$
 :eqlabel:`eq_softmax_QK_V`
 
-![Shapes in scaled dot-product attention. $\mathbf{Q}\mathbf{K}^\top/\sqrt{d}$ holds the scores of all $n \times m$ query--key pairs; masking and a softmax over each row turn them into the weights $\mathbf{A}$ (here with a causal mask, which leaves the upper triangle empty); multiplying by $\mathbf{V}$ gives one weighted sum of values per query.](../img/mdl-attention-shapes.svg)
+![缩放点积注意力中的形状。$\mathbf{Q}\mathbf{K}^\top/\sqrt{d}$ 存放全部 $n \times m$ 个查询–键对的得分；掩码与对每一行做的 softmax 把它们变成权重 $\mathbf{A}$（这里用了因果掩码，上三角留空）；乘以 $\mathbf{V}$ 之后，每个查询得到各值的一个加权和。](../img/mdl-attention-shapes.svg)
 :label:`fig_attention-shapes`
 
-For batched inputs with leading batch (and head) axes, the batched matrix
-product `@` operates over the last two dimensions and broadcasts leading axes
-automatically. For one head of GPT-2 small ($n = m = 1{,}024$, $d = d_v =
-64$), the score matrix holds $1{,}048{,}576$ floats (4 MiB in fp32) and the
-two products require $4n^2 d \approx 0.27$ GFLOPs—both quadratic in $n$.
+对于带有前导批量轴（以及注意力头轴）的成批输入，成批矩阵乘积 `@` 作用在最后两个维度上，并自动广播前导轴。对 GPT-2 small 的一个注意力头（$n = m = 1{,}024$，$d = d_v = 64$），得分矩阵含有 $1{,}048{,}576$ 个浮点数（fp32 下为 4 MiB），两次乘积需要 $4n^2 d \approx 0.27$ 十亿次浮点运算（GFLOPs）——二者关于 $n$ 都是二次的。
 
-### The DotProductAttention Class
+### DotProductAttention 类（The DotProductAttention Class）
 :label:`subsec_dot-product-attention-class`
 
-`DotProductAttention` implements :eqref:`eq_softmax_QK_V` with optional
-masking and attention-weight dropout (default $0.0$), storing the most recent
-attention weights in `attention_weights` for inspection.
+`DotProductAttention` 实现 :eqref:`eq_softmax_QK_V`，可以选用掩码，也可以对注意力权重使用暂退法（dropout）（默认 $0.0$），并把最近一次的注意力权重存在 `attention_weights` 里供查看。
 
 ```{.python .input #attention-scoring-the-dotproductattention-class-1}
 %%tab pytorch
@@ -532,8 +401,7 @@ class DotProductAttention(nnx.Module):  #@save
         return self.last_weights.get_value()
 ```
 
-Evaluating `DotProductAttention` on the vectors from
-:numref:`subsec_attention-worked-example` reproduces our hand calculation:
+在 :numref:`subsec_attention-worked-example` 的向量上计算 `DotProductAttention`，会复现我们的手算：
 
 ```{.python .input #attention-scoring-the-dotproductattention-class-2}
 %%tab pytorch, jax
@@ -546,16 +414,10 @@ print('weights:', np.asarray(attention.attention_weights[0]).round(3))
 print('output: ', np.asarray(output[0]).round(3))
 ```
 
-### Matching the Letters of Two Words
+### 匹配两个单词的字母（Matching the Letters of Two Words）
 :label:`subsec_cross-attention-alignment`
 
-To see what unprojected content matching can and cannot distinguish, assign
-each distinct letter in `"attention"` and `"translation"` a random standard
-normal embedding $\mathbf{e} \in \mathbb{R}^{32}$ and let the letters of
-`"attention"` query the letters of `"translation"`. Identical letters have
-expected scaled score $\mathbb{E}[\|\mathbf{e}\|^2]/\sqrt{32} = \sqrt{32}
-\approx 5.7$, whereas distinct letters have expected score $0$ and unit
-variance.
+为了看清未经投影的内容匹配能够区分什么、不能区分什么，给 `"attention"` 和 `"translation"` 里每一个不同的字母一个随机的标准正态嵌入 $\mathbf{e} \in \mathbb{R}^{32}$，并让 `"attention"` 的字母去查询 `"translation"` 的字母。相同字母的期望缩放得分为 $\mathbb{E}[\|\mathbf{e}\|^2]/\sqrt{32} = \sqrt{32} \approx 5.7$，而不同字母的期望得分为 $0$，且具有单位方差。
 
 ```{.python .input #multihead-attention-an-alignment-you-can-read}
 %%tab pytorch
@@ -584,34 +446,18 @@ d2l.show_heatmaps(attention.attention_weights[None], xlabel='keys',
                   xticklabels=words[1], yticklabels=words[0])
 ```
 
-Three behaviors stand out:
+有三种行为很突出：
 
-1. Unique matches (`i`, `o`) concentrate nearly all weight on their partner.
-2. Repeated matches (`a`, `t`, `n`) split their weight equally across every
-   occurrence of the letter in `"translation"`, because content-only keys
-   carry no positional identity.
-3. Unmatched queries (`e`) spread their probability mass across random keys,
-   because softmax weights must sum to one even when no relevant key exists
-   (in trained language models, the initial token often absorbs such unused
-   mass as an *attention sink*, :cite:`Xiao.Tian.Chen.ea.2024`).
+1. 唯一的匹配（`i`、`o`）把几乎全部权重集中到它们的配对字母上。
+2. 重复的匹配（`a`、`t`、`n`）把权重均分到 `"translation"` 里该字母的每一次出现上，因为只含内容的键并不携带位置身份。
+3. 没有匹配上的查询（`e`）把概率质量铺到随机的键上，因为即便不存在相关的键，softmax 权重也必须求和为 1（在训练好的语言模型里，起始词元常常作为*注意力汇*（attention sink）吸收这些用不上的质量，:cite:`Xiao.Tian.Chen.ea.2024`）。
 
-## Attention as Learned Alignment
+## 作为学习对齐的注意力（Attention as Learned Alignment）
 :label:`subsec_learned-alignment`
 
-Learned attention originated in neural machine translation
-:cite:`Bahdanau.Cho.Bengio.2014` to relieve the fixed-vector bottleneck of
-sequence-to-sequence RNNs (:numref:`sec_seq2seq`). At each decoding step, the
-decoder queried all encoder states, and the learned attention weights
-spontaneously recovered word alignments between source and target languages—a
-monotonic diagonal with off-diagonal crossings where word order differed
-(e.g., English *"black cat"* versus French *"chat noir"*).
+学习得到的注意力起源于神经机器翻译 :cite:`Bahdanau.Cho.Bengio.2014`，用来缓解序列到序列（sequence-to-sequence）循环神经网络（recurrent neural network, RNN）的固定向量瓶颈（:numref:`sec_seq2seq`）。在每一个解码步，解码器（decoder）都去查询全部编码器（encoder）状态，学到的注意力权重会自发地恢复源语言与目标语言之间的词对齐——一条单调的对角线，并在词序不同的地方出现对角线之外的交叉（例如英语 *"black cat"* 相对于法语 *"chat noir"*）。
 
-We can observe alignment emergence in a minimal model `ToyAligner`. Source
-sequences consist of $8$ tokens drawn from a vocabulary of size $16$, and the
-target sequence applies a fixed permutation $\pi$ that swaps positions $3$
-and $4$. Each output position $j$ has a learned query vector; each source
-key is a linear projection of the concatenated one-hot token and one-hot
-source position; and values are the one-hot source tokens.
+我们可以在一个极小的模型 `ToyAligner` 里观察对齐是如何出现的。源序列由 $8$ 个词元组成，抽自大小为 $16$ 的词表（vocabulary），目标序列则施加一个固定置换（permutation）$\pi$，用来交换位置 $3$ 和 $4$。每个输出位置 $j$ 有一个学习得到的查询向量；每个源键是把独热词元与独热的源位置拼接起来之后再做的线性投影；值就是独热的源词元。
 
 ```{.python .input #attention-scoring-attention-as-learned-alignment-1}
 %%tab pytorch
@@ -656,8 +502,7 @@ class ToyAligner(nnx.Module):
         return self.attention(self.queries, keys, tokens)
 ```
 
-We train `ToyAligner` with Adam for 100 steps by minimizing the negative
-log-likelihood of the permuted target tokens.
+我们用 Adam 把 `ToyAligner` 训练 100 步，最小化经过置换的目标词元的负对数似然（negative log-likelihood）。
 
 ```{.python .input #attention-scoring-attention-as-learned-alignment-2}
 %%tab pytorch
@@ -702,10 +547,7 @@ def train_aligner(num_steps=100):
     return model
 ```
 
-Comparing an untrained model against three independent training runs on
-$1{,}000$ test sequences shows that gradient descent reliably converges to
-$100\%$ accuracy, placing more than $99\%$ of the weight on $\pi(j)$, on
-average over output positions:
+在 $1{,}000$ 条测试序列上，把未训练的模型与三次独立的训练运行相比较，可以看到梯度下降（gradient descent）可靠地收敛到 $100\%$ 的准确率（accuracy），并且对各个输出位置取平均后，有超过 $99\%$ 的权重落在 $\pi(j)$ 上：
 
 ```{.python .input #attention-scoring-attention-as-learned-alignment-3}
 %%tab pytorch
@@ -746,7 +588,7 @@ for run in range(1, 4):
     evaluate_aligner(model, X, Y, f'run {run}')
 ```
 
-Visualizing the attention weight matrix on the first test sequence before and after training confirms that `ToyAligner` turns an unstructured initial distribution into the exact permutation matrix of $\pi$ (with the off-diagonal swap at positions $3$ and $4$):
+把第一条测试序列在训练之前和之后的注意力权重矩阵可视化，可以确认 `ToyAligner` 把没有结构的初始分布变成了 $\pi$ 的精确置换矩阵（位置 $3$ 和 $4$ 处有对角线之外的交换）：
 
 ```{.python .input #attention-scoring-attention-as-learned-alignment-4}
 %%tab pytorch, jax
@@ -759,163 +601,55 @@ d2l.show_heatmaps(maps[None], xlabel='source', ylabel='target',
                   yticklabels=[letters[int(i)] for i in Y[0]])
 ```
 
-The trained attention heatmap recovers the exact permutation matrix of $\pi$,
-even when tokens repeat in the source sequence, because the keys encode
-position alongside token identity. In general sequence modeling, however,
-queries must be derived from the sequence itself, a single position may need
-to retrieve multiple distinct values simultaneously
-(:numref:`sec_multihead-attention`), and positional encodings must generalize
-across sequence lengths (:numref:`sec_positional-information`).
+训练得到的注意力热图（heatmap）恢复出 $\pi$ 的精确置换矩阵，即便源序列里的词元有重复也是如此，因为键在词元身份之外还编码了位置。然而在一般的序列建模中，查询必须从序列本身导出，单个位置可能需要同时取出多个不同的值（:numref:`sec_multihead-attention`），而且位置编码（positional encoding）必须能够跨序列长度泛化（generalization）（:numref:`sec_positional-information`）。
 
-## Summary
+## 小结
 
-Scaled dot-product scoring $a(\mathbf{q}, \mathbf{k}) = \mathbf{q}^\top \mathbf{k} / \sqrt{d}$ drops the quadratic norm penalties of the Gaussian kernel and evaluates all pairwise scores in a single matrix multiplication $\mathbf{Q}\mathbf{K}^\top$. Dividing by $\sqrt{d}$ preserves unit score variance for unit-variance inputs, preventing softmax saturation and vanishing score gradients as head width $d$ grows. Structural constraints such as sequence padding and causal decoding are enforced via boolean masks that compose under logical AND, using `finfo(dtype).min` alongside explicit empty-row zeroing to avoid `float16` overflow and `NaN` propagation. Finally, content-only keys split attention equally across duplicate tokens, whereas position-aware keys allow sequence alignments to be learned end to end.
+缩放点积得分 $a(\mathbf{q}, \mathbf{k}) = \mathbf{q}^\top \mathbf{k} / \sqrt{d}$ 丢掉了高斯核的二次范数惩罚，并在一次矩阵乘法 $\mathbf{Q}\mathbf{K}^\top$ 中算出全部成对得分。除以 $\sqrt{d}$ 使单位方差的输入保持单位得分方差，从而在注意力头宽度 $d$ 增长时防止 softmax 饱和以及得分梯度的消失。序列填充和因果解码这类结构约束，通过在逻辑与之下复合的布尔掩码来实施，并配合 `finfo(dtype).min` 与对空行的显式置零，以避免 `float16` 溢出和 `NaN` 传播。最后，只含内容的键会把注意力在重复词元上均分，而带有位置信息的键则让序列对齐可以端到端（end-to-end）地学习。
 
-## Exercises
+## 练习
 
-1. **Invariances of the score.** The Gaussian score
-   :eqref:`eq_gaussian-expansion` and the scaled dot product
-   :eqref:`eq_dot_product_attention` both define attention weights through
-   the softmax :eqref:`eq_attn-scoring-alpha`.
-    1. For each of the two scores, determine which of the following
-       transformations leaves the weights unchanged: adding one vector
-       $\mathbf{c}$ to every key; adding $\mathbf{c}$ to the query and to
-       every key; multiplying the query and every key by one orthogonal
-       matrix.
-    1. Queries and keys are usually computed from inputs by affine maps,
-       $\mathbf{q} = \mathbf{W}_q \mathbf{x} + \mathbf{b}_q$ and
-       $\mathbf{k}_i = \mathbf{W}_k \mathbf{y}_i + \mathbf{b}_k$. Expand
-       $\mathbf{q}^\top \mathbf{k}_i$ into four terms and show that the
-       weights do not depend on $\mathbf{b}_k$. What is the gradient of the
-       loss with respect to $\mathbf{b}_k$?
-    1. Through which of the four terms does $\mathbf{b}_q$ affect the
-       weights, and what preference over the keys can it express that the
-       bias-free score cannot?
+1. **得分的不变性（invariance）。** 高斯得分 :eqref:`eq_gaussian-expansion` 与缩放点积 :eqref:`eq_dot_product_attention` 都通过 softmax :eqref:`eq_attn-scoring-alpha` 定义注意力权重。
+    1. 对这两种得分，分别判断下列变换中哪些不改变权重：给每一个键加上同一个向量 $\mathbf{c}$；给查询以及每一个键都加上 $\mathbf{c}$；把查询和每一个键同乘一个正交矩阵。
+    1. 查询和键通常由输入经仿射（affine）映射得到，$\mathbf{q} = \mathbf{W}_q \mathbf{x} + \mathbf{b}_q$，以及 $\mathbf{k}_i = \mathbf{W}_k \mathbf{y}_i + \mathbf{b}_k$。把 $\mathbf{q}^\top \mathbf{k}_i$ 展开成四项，并证明权重不依赖于 $\mathbf{b}_k$。损失（loss）关于 $\mathbf{b}_k$ 的梯度是什么？
+    1. $\mathbf{b}_q$ 通过这四项中的哪一项影响权重？它又能对键表达出哪种无偏置（bias）得分所不能表达的偏好？
 
-1. [code] **The softmax Jacobian.** `jacobian_norm` measures the
-   Frobenius norm of the Jacobian :eqref:`eq_softmax-jacobian`.
-    1. Derive :eqref:`eq_softmax-jacobian` from
-       :eqref:`eq_attn-scoring-alpha`, show that for finite scores its null
-       space is spanned by the all-ones vector, and check the formula
-       against automatic differentiation on a random score vector.
-    1. Compute the norm for weights spread uniformly over $k$ of the $m$
-       keys, find the $k$ that maximizes it, and confirm by sampling random
-       weight vectors that none exceeds this maximum. Use the result to
-       explain why the unscaled norm in the table rises from $d = 4$ to
-       $d = 16$ and then falls.
+1. [code] **Softmax 的雅可比矩阵。** `jacobian_norm` 度量雅可比矩阵 :eqref:`eq_softmax-jacobian` 的弗罗贝尼乌斯范数。
+    1. 由 :eqref:`eq_attn-scoring-alpha` 推导 :eqref:`eq_softmax-jacobian`，证明对有限的得分而言，其零空间（null space）由全 1 向量张成，并在一个随机得分向量上用自动微分核对这个公式。
+    1. 对均匀摊在 $m$ 个键中 $k$ 个键上的权重计算该范数，找出使它最大的 $k$，并通过对随机权重向量抽样来确认没有任何一个超过这一最大值。用这个结果解释，为什么表中未缩放的范数从 $d = 4$ 升到 $d = 16$ 之后又下降。
    :exlabel:`ex_attention-scoring-softmax-jacobian`
 
-1. **Fully masked rows.** `masked_softmax` overwrites excluded scores with
-   the most negative finite value of the dtype and then zeroes the rows of
-   queries that have no valid key.
-    1. Build a row of four scores in which every key is excluded. Fill it
-       with $-10^6$ in float16, with $-\infty$ in float32, and with
-       `finfo(dtype).min` in float32, and apply the framework's softmax to
-       each, without the final zeroing of `masked_softmax`. Report what you
-       get and trace each result through the subtraction of the row
-       maximum.
-    1. In a self-attention layer, whose queries, keys, and values all come
-       from the same sequence, let a query at a padding position have no
-       valid key, as the composite masks of :numref:`subsec_composing-masks`
-       can arrange, and let the excluded scores be overwritten with
-       $-\infty$, so that the output at that position is NaN. That output
-       is discarded, and in the next attention layer every valid query
-       excludes the padding position as a key. Explain why the NaN
-       nevertheless corrupts the outputs of all valid positions of that
-       sequence in the next layer.
+1. **整行都被掩掉。** `masked_softmax` 用该数据类型最负的有限值覆盖被排除的得分，再把没有任何有效键的查询行置零。
+    1. 构造一行四个得分，其中每一个键都被排除。分别用 float16 中的 $-10^6$、float32 中的 $-\infty$，以及 float32 中的 `finfo(dtype).min` 来填充，并对每一种施加框架的 softmax，且不要做 `masked_softmax` 最后的置零。报告你得到的结果，并顺着减去行最大值的过程把每一个结果追溯一遍。
+    1. 在自注意力（self-attention）层中，查询、键和值都来自同一条序列。让填充位置上的一个查询没有任何有效键，正如 :numref:`subsec_composing-masks` 的复合掩码所能安排的那样，并让被排除的得分被改写成 $-\infty$，从而使该位置的输出为 NaN。这个输出会被丢掉，而且在下一层注意力中，每一个有效查询都会把该填充位置排除在键之外。解释为什么这个 NaN 仍然会在下一层污染该序列所有有效位置的输出。
 
-1. **Composite masks.** :numref:`subsec_composing-masks` combines masks by
-   logical AND and warns that masks that are harmless alone can leave a
-   query with no valid key. A causal sliding window of width $w$ lets the
-   query at position $t$ attend to the keys at positions $t - w + 1, \ldots,
-   t$.
-    1. For a sequence of length $6$ with valid length $3$, write the padding
-       mask and the causal sliding window of width $2$ as $6 \times 6$
-       boolean matrices. Check that each leaves every query at least one
-       key, and find the queries whose row of the AND is empty.
-    1. Show that an AND of masks has no empty row if every mask allows each
-       query to attend to its own position. Which of the padding, causal,
-       sliding-window, and packed-sequence masks satisfy this condition, and
-       what does the answer say about the empty rows you found?
-    1. Some implementations add a bias matrix with entries $0$ for allowed
-       pairs and $c < 0$ for excluded pairs, and compose masks by adding
-       their biases. Take for $c$ the most negative finite single-precision
-       value, about $-3.4 \times 10^{38}$. Compute the sum of two such
-       biases in single precision, and determine what the softmax returns
-       for a row in which every key is excluded by both masks and for a row
-       in which every key is excluded but some keys by only one mask.
+1. **复合掩码。** :numref:`subsec_composing-masks` 用逻辑与组合掩码，并警告单独无害的掩码可能让某个查询没有任何有效键。宽度为 $w$ 的因果滑动窗口允许位置 $t$ 的查询关注位置 $t - w + 1, \ldots, t$ 上的键。
+    1. 对长度为 $6$、有效长度为 $3$ 的序列，把填充掩码和宽度为 $2$ 的因果滑动窗口写成 $6 \times 6$ 的布尔矩阵。验证每一个都给每个查询留下至少一个键，并找出做与之后那一行为空的查询。
+    1. 证明：若每一个掩码都允许各查询关注自己的位置，则这些掩码的与没有空行。填充、因果、滑动窗口和打包序列这几种掩码中，哪些满足这个条件？这个答案对你找到的空行说明了什么？
+    1. 有些实现加上一个偏置矩阵，允许的对记 $0$，排除的对记 $c < 0$，并通过把偏置相加来复合掩码。把 $c$ 取为最负的有限单精度（single precision）值，大约 $-3.4 \times 10^{38}$。在单精度下计算两个这样的偏置之和，并确定 softmax 对下面两种行分别返回什么：每一个键都被两个掩码同时排除的行，以及每一个键都被排除、但有些键只被其中一个掩码排除的行。
    :exlabel:`ex_attention-scoring-composite-masks`
 
-1. **Entropy of random scores.** ● The scaled entropy curve above
-   stays near $3.7$ nats, below the uniform value $\log 64 \approx 4.16$.
-   Fix one query $\mathbf{q} \in \mathbb{R}^d$ and draw $m$ keys with
-   independent standard normal coordinates, as `softmax_weights` does.
-    1. Show that the scaled scores $a_i = \mathbf{q}^\top \mathbf{k}_i /
-       \sqrt{d}$ are independent normal variables with mean $0$ and variance
-       $s^2 = \|\mathbf{q}\|^2 / d$, and compute the expected value of $s^2$
-       when $\mathbf{q}$ is drawn as in `softmax_weights`.
-    1. The entropy of the weights is $H = \log Z - \sum_i \alpha_i a_i$ with
-       $Z = \sum_j \exp(a_j)$. For large $m$, replace $Z/m$ and
-       $\sum_i \exp(a_i)\, a_i / m$ by their expected values and derive
+1. **随机得分的熵。** ● 上面那条经过缩放的熵曲线停留在 $3.7$ 奈特附近，低于均匀值 $\log 64 \approx 4.16$。固定一个查询 $\mathbf{q} \in \mathbb{R}^d$，并像 `softmax_weights` 那样抽取 $m$ 个坐标相互独立、服从标准正态的键。
+    1. 证明缩放得分 $a_i = \mathbf{q}^\top \mathbf{k}_i / \sqrt{d}$ 是相互独立的正态变量，均值为 $0$、方差为 $s^2 = \|\mathbf{q}\|^2 / d$，并在 $\mathbf{q}$ 按 `softmax_weights` 的方式抽取时计算 $s^2$ 的期望。
+    1. 权重的熵为 $H = \log Z - \sum_i \alpha_i a_i$，其中 $Z = \sum_j \exp(a_j)$。当 $m$ 较大时，把 $Z/m$ 与 $\sum_i \exp(a_i)\, a_i / m$ 换成它们的期望值，并推导
        $$H \approx \log m - \frac{s^2}{2}.$$
-       Evaluate the approximation for $m = 64$ and $s = 1$.
-    1. The approximation needs $Z$ to concentrate around its mean. Compute
-       the relative standard deviation of $Z$ as a function of $s$ and $m$,
-       and derive from it a condition on $s^2$ under which the approximation
-       holds. Unscaled scores have $s^2 = \|\mathbf{q}\|^2$, whose expected
-       value is $d$. Evaluate the relative standard deviation for $m = 64$
-       at $s^2 = 4$ and $s^2 = 8$, and compare the approximation with the
-       unscaled entropies plotted above for $d = 4$ and
-       $d = 8$.
+       对 $m = 64$ 和 $s = 1$ 计算该近似。
+    1. 这一近似需要 $Z$ 集中在其均值附近。把 $Z$ 的相对标准差写成 $s$ 与 $m$ 的函数，并由此导出近似成立时 $s^2$ 应满足的条件。未缩放得分满足 $s^2 = \|\mathbf{q}\|^2$，其期望为 $d$。对 $m = 64$，在 $s^2 = 4$ 和 $s^2 = 8$ 处计算相对标准差，并把该近似与上面所绘 $d = 4$ 和 $d = 8$ 的未缩放熵作比较。
    :exlabel:`ex_attention-scoring-entropy-of-random-scores`
 
-1. [code] **Additive scores near zero.** ● The additive score
-   :eqref:`eq_additive-attn` adds the projected query and the projected key
-   inside a $\tanh$.
-    1. Replace $\tanh$ by the identity and show that the attention weights
-       then do not depend on the query.
-    1. Expand $\tanh$ to third order around zero, identify the lowest-order
-       terms through which the weights depend on the query, and state how
-       this dependence scales when $\mathbf{W}_q$ and $\mathbf{W}_k$ are
-       both multiplied by a small factor $\epsilon$.
-    1. Implement the additive score for $3$ queries and $6$ keys in
-       $\mathbb{R}^8$ with standard normal entries and a hidden width
-       $r = 16$, drawing $\mathbf{W}_q$, $\mathbf{W}_k$, and $\mathbf{w}_v$
-       with standard normal entries divided by the square root of their
-       input width. Multiply $\mathbf{W}_q$ and $\mathbf{W}_k$ by
-       $\epsilon \in \{1, 0.3, 0.1, 0.03\}$, measure the largest difference
-       between the weight rows of the three queries, averaged over many
-       draws, and check the scaling you derived. For which of these scales
-       do the weights depend appreciably on the query?
+1. [code] **零点附近的加性得分。** ● 加性得分 :eqref:`eq_additive-attn` 在 $\tanh$ 内部把投影后的查询与投影后的键相加。
+    1. 把 $\tanh$ 换成恒等映射，并证明此时注意力权重不依赖于查询。
+    1. 把 $\tanh$ 在零点附近展开到三阶，指出权重赖以依赖于查询的最低阶项，并说明当 $\mathbf{W}_q$ 与 $\mathbf{W}_k$ 同时乘以一个小因子 $\epsilon$ 时，这一依赖如何缩放。
+    1. 对 $\mathbb{R}^8$ 中带有标准正态条目的 $3$ 个查询和 $6$ 个键实现加性得分，隐藏宽度取 $r = 16$；抽取 $\mathbf{W}_q$、$\mathbf{W}_k$ 和 $\mathbf{w}_v$ 时，使用标准正态条目并除以它们输入宽度的平方根。把 $\mathbf{W}_q$ 和 $\mathbf{W}_k$ 乘以 $\epsilon \in \{1, 0.3, 0.1, 0.03\}$，测量三个查询的权重行之间的最大差异，对许多次抽取取平均，并核对你推导出的缩放。在这些尺度中，哪些使权重明显依赖于查询？
    :exlabel:`ex_attention-scoring-additive-near-zero`
 
-1. [code] **Alignment variants.** ● `ToyAligner` in
-   :numref:`subsec_learned-alignment` learns the permutation $\pi$ from one
-   learned query per output position and keys that carry the token and the
-   position.
-    1. Remove the one-hot position from the keys, so that they depend on
-       the token alone. Predict, before training, whether output position
-       $j$ can still put its weight on $\pi(j)$ and roughly what accuracy
-       the model can reach; then train it and compare. Relate the result to
-       the letters of :numref:`subsec_cross-attention-alignment`.
-    1. Replace the score by the additive rule :eqref:`eq_additive-attn` and
-       compare the number of steps that each model needs to reach $99\%$
-       accuracy. Before training, use Exercise
-       :exref:`ex_attention-scoring-additive-near-zero` to predict how the
-       additive model starts when its projections are initialized small,
-       and test the prediction.
-    1. Give queries and keys the width $d \in \{16, 256, 1024\}$ with
-       standard normal initialization, and train with and without the
-       factor $1/\sqrt{d}$. Relate the training curves to the entropy of the
-       weights at initialization.
-    1. Show that `ToyAligner` cannot learn a reordering that depends on
-       the tokens, such as swapping two neighbors only when the first
-       belongs to a designated subset of the vocabulary. (Hint: its score
-       is a token term shared by all positions plus a position term;
-       compare the scores of the two neighbors.) State what the query, or
-       the keys, would have to depend on.
+1. [code] **对齐的变体。** ● :numref:`subsec_learned-alignment` 中的 `ToyAligner` 靠每个输出位置一个学习得到的查询，以及携带词元和位置的键，来学习置换 $\pi$。
+    1. 从键中去掉独热位置，使它们只依赖于词元。在训练之前预测：输出位置 $j$ 是否仍能把权重放在 $\pi(j)$ 上，以及模型大致能达到怎样的准确率；然后训练并比较。把结果与 :numref:`subsec_cross-attention-alignment` 中的字母联系起来。
+    1. 把得分替换为加性规则 :eqref:`eq_additive-attn`，并比较每个模型达到 $99\%$ 准确率所需的步数。在训练之前，借助练习 :exref:`ex_attention-scoring-additive-near-zero` 预测：当投影初始化得很小时，加性模型会如何起步，并检验这一预测。
+    1. 给查询和键以宽度 $d \in \{16, 256, 1024\}$，采用标准正态初始化，并在有因子 $1/\sqrt{d}$ 与没有该因子的两种情况下训练。把训练曲线与初始化时权重的熵联系起来。
+    1. 证明 `ToyAligner` 学不会一种依赖于词元的重排，例如仅当两个相邻词元中的前一个属于词表的某个指定子集时才交换它们。（提示：它的得分是所有位置共享的一个词元项，再加上一个位置项；比较这两个相邻位置的得分。）说明查询或者键必须依赖于什么。
 
-[Discussions](https://d2l.discourse.group/t/36769)
+[讨论](https://d2l.discourse.group/t/36769)
 
 <!-- slides -->
 
@@ -923,17 +657,17 @@ Scaled dot-product scoring $a(\mathbf{q}, \mathbf{k}) = \mathbf{q}^\top \mathbf{
 ::: {.cover}
 [Dive into Deep Learning · §10.2]{.kicker}
 
-Attention Scoring Functions, Scaled Dot-Product, and Masking<br>**dot-product vs. additive scoring · 1/√d variance scaling · softmax Jacobian · boolean mask algebra · learned alignment**
+注意力得分函数、缩放点积与掩码<br>**点积得分对比加性得分 · 1/√d 方差缩放 · softmax 雅可比矩阵 · 布尔掩码代数 · 学习得到的对齐**
 :::
 :::
 
-::: {.slide title="Two Requirements for a Trainable Attention Layer"}
-[Motivation]{.kicker}
+::: {.slide title="可训练注意力层的两项要求"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **1. Fast, Learnable Scoring ($n^2$ Pairs):** A single attention head reading $n = 1{,}024$ tokens evaluates $1{,}024^2 = 1{,}048{,}576$ query–key pairs per layer; the scoring rule $a(\mathbf{q}, \mathbf{k})$ must map directly onto dense GPU matrix-multiplication hardware.
-- **2. Excluding Invalid Pairs (Masking):** Padded minibatches contain `<blank>` tokens, and causal language models must block $n(n-1)/2 = 523{,}776$ future pairs so position $t$ cannot peek at tokens $> t$.
+- **1. 快速、可学习的得分（$n^2$ 对）：** 单个注意力头在读取 $n = 1{,}024$ 个词元时，每一层要评估 $1{,}024^2 = 1{,}048{,}576$ 个查询–键对；得分规则 $a(\mathbf{q}, \mathbf{k})$ 必须直接映射到稠密的 GPU 矩阵乘法硬件上。
+- **2. 排除无效的对（掩码）：** 经过填充的小批量含有 `<blank>` 词元，因果语言模型必须挡住 $n(n-1)/2 = 523{,}776$ 个未来的对，使位置 $t$ 不能窥见 $> t$ 的词元。
 :::
 
 ::: {.col .fig .big}
@@ -942,15 +676,15 @@ Attention Scoring Functions, Scaled Dot-Product, and Masking<br>**dot-product vs
 :::
 :::
 
-::: {.slide title="From Gaussian Distance to the Dot-Product Score"}
-[Deriving the Score]{.kicker}
+::: {.slide title="从高斯距离到点积得分"}
+[推导得分]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Gaussian Distance Expansion:**
+- **高斯距离的展开：**
   $$-\frac{1}{2}\|\mathbf{q} - \mathbf{k}_i\|^2 = \mathbf{q}^\top \mathbf{k}_i - \frac{1}{2}\|\mathbf{k}_i\|^2 - \frac{1}{2}\|\mathbf{q}\|^2$$
-- **Query Norm Cancels:** Because $-\frac{1}{2}\|\mathbf{q}\|^2$ is constant across all keys $i$, softmax shift invariance cancels it out.
-- **Key Length as a Prior:** Dropping $-\frac{1}{2}\|\mathbf{k}_i\|^2$ yields $a(\mathbf{q}, \mathbf{k}_i) = \mathbf{q}^\top \mathbf{k}_i$, allowing $\|\mathbf{k}_i\|$ to act as a multiplicative salience prior.
+- **查询的范数被消掉：** 因为 $-\frac{1}{2}\|\mathbf{q}\|^2$ 对所有键 $i$ 都是常数，softmax 的平移不变性会把它消掉。
+- **键的长度作为一种先验：** 丢掉 $-\frac{1}{2}\|\mathbf{k}_i\|^2$ 就得到 $a(\mathbf{q}, \mathbf{k}_i) = \mathbf{q}^\top \mathbf{k}_i$，从而让 $\|\mathbf{k}_i\|$ 充当乘性的显著性先验。
 :::
 
 ::: {.col .fig}
@@ -959,14 +693,14 @@ Attention Scoring Functions, Scaled Dot-Product, and Masking<br>**dot-product vs
 :::
 :::
 
-::: {.slide title="Additive (MLP) vs. Dot-Product Scoring"}
-[Hardware Efficiency]{.kicker}
+::: {.slide title="加性（MLP）得分与点积得分"}
+[硬件效率]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Additive Attention (Bahdanau et al., 2014):** $a_{\textrm{add}}(\mathbf{q}, \mathbf{k}) = \mathbf{w}_v^\top \tanh(\mathbf{W}_q \mathbf{q} + \mathbf{W}_k \mathbf{k})$ materializes a 3D $(n, m, r)$ intermediate activation tensor.
-- **Small-Weight Hazard:** Near $0$, $\tanh(u) \approx u$ is linear, so query terms $\mathbf{W}_q\mathbf{q}$ cancel across keys in the softmax.
-- **Scaled Dot-Product ($\mathbf{Q}\mathbf{K}^\top / \sqrt{d}$):** Computes all $n \times m$ scores in a single Tensor Core GEMM and couples $\mathbf{q}$ and $\mathbf{k}$ bilinearly at all scales.
+- **加性注意力（Bahdanau 等人，2014）：** $a_{\textrm{add}}(\mathbf{q}, \mathbf{k}) = \mathbf{w}_v^\top \tanh(\mathbf{W}_q \mathbf{q} + \mathbf{W}_k \mathbf{k})$ 会物化一个三维的 $(n, m, r)$ 中间激活张量。
+- **小权重的隐患：** 在 $0$ 附近，$\tanh(u) \approx u$ 是线性的，因此查询项 $\mathbf{W}_q\mathbf{q}$ 会在 softmax 里跨键抵消。
+- **缩放点积（$\mathbf{Q}\mathbf{K}^\top / \sqrt{d}$）：** 在一次 Tensor Core 通用矩阵乘（GEMM）中算出全部 $n \times m$ 个得分，并在所有尺度上把 $\mathbf{q}$ 与 $\mathbf{k}$ 双线性地耦合起来。
 :::
 
 ::: {.col .fig .big}
@@ -975,15 +709,15 @@ Attention Scoring Functions, Scaled Dot-Product, and Masking<br>**dot-product vs
 :::
 :::
 
-::: {.slide title="Why Unscaled Dot Products Grow as √d"}
-[Variance Calibration]{.kicker}
+::: {.slide title="未缩放的点积为何随 √d 增长"}
+[方差标定]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Linear Variance Growth:** For independent unit-variance coordinates $q_j, k_j$:
+- **方差的线性增长：** 对于相互独立、方差为 1 的坐标 $q_j, k_j$：
   $$\mathbb{E}[\mathbf{q}^\top \mathbf{k}] = 0, \qquad \textrm{Var}(\mathbf{q}^\top \mathbf{k}) = d$$
-- **Growing Spread:** Unscaled dot products have standard deviation $\sqrt{d}$ ($8$ at $d = 64$; $22.6$ at $d = 512$), pushing softmax into saturation.
-- **Automatic Temperature ($1/\sqrt{d}$):** Dividing by $\sqrt{d}$ restores unit score variance across all head widths $d$.
+- **散布越来越大：** 未缩放点积的标准差为 $\sqrt{d}$（$d = 64$ 时为 $8$；$d = 512$ 时为 $22.6$），把 softmax 推进饱和。
+- **自动温度（$1/\sqrt{d}$）：** 除以 $\sqrt{d}$ 使所有注意力头宽度 $d$ 上的得分方差都恢复为单位方差。
 :::
 
 ::: {.col .fig}
@@ -992,14 +726,14 @@ Attention Scoring Functions, Scaled Dot-Product, and Masking<br>**dot-product vs
 :::
 :::
 
-::: {.slide title="Worked Example: Scaled Dot-Product by Hand"}
-[Step-by-Step Trace]{.kicker}
+::: {.slide title="手算示例：逐步算出缩放点积"}
+[逐步推演]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Setup ($d = 4$, scale $1/\sqrt{4} = 1/2$):** Queries $\mathbf{q}_1 = (2,2,0,0)$, $\mathbf{q}_2 = (0,0,2,0)$ attend to keys $\mathbf{k}_1 = (1,1,0,0)$, $\mathbf{k}_2 = (0,0,1,1)$, $\mathbf{k}_3 = (0,0,1,-1)$.
-- **Orthogonal Keys Still Receive Weight:** Keys $\mathbf{k}_2, \mathbf{k}_3$ have dot product $0$ with $\mathbf{q}_1$, yet $e^0 = 1$ gives each $10.7\%$ weight.
-- **Effect of Scaling:** Omitting the $1/2$ scale factor sharpens $\mathbf{q}_1$'s weight on $\mathbf{k}_1$ from $0.787$ to $0.965$.
+- **设定（$d = 4$，缩放 $1/\sqrt{4} = 1/2$）：** 查询 $\mathbf{q}_1 = (2,2,0,0)$、$\mathbf{q}_2 = (0,0,2,0)$ 关注键 $\mathbf{k}_1 = (1,1,0,0)$、$\mathbf{k}_2 = (0,0,1,1)$、$\mathbf{k}_3 = (0,0,1,-1)$。
+- **正交的键仍然得到权重：** 键 $\mathbf{k}_2, \mathbf{k}_3$ 与 $\mathbf{q}_1$ 的点积为 $0$，但 $e^0 = 1$ 仍给每个键 $10.7\%$ 的权重。
+- **缩放的作用：** 省去 $1/2$ 这个缩放因子，会把 $\mathbf{q}_1$ 在 $\mathbf{k}_1$ 上的权重从 $0.787$ 锐化到 $0.965$。
 :::
 
 ::: {.col .fig .big}
@@ -1008,15 +742,15 @@ Attention Scoring Functions, Scaled Dot-Product, and Masking<br>**dot-product vs
 :::
 :::
 
-::: {.slide title="Softmax Saturation and the Softmax Jacobian"}
-[Gradient Dynamics]{.kicker}
+::: {.slide title="Softmax 饱和与 Softmax 雅可比矩阵"}
+[梯度动态]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Symmetric Softmax Jacobian:**
+- **对称的 Softmax 雅可比矩阵：**
   $$\frac{\partial \boldsymbol{\alpha}}{\partial \mathbf{a}} = \mathrm{diag}(\boldsymbol{\alpha}) - \boldsymbol{\alpha}\boldsymbol{\alpha}^\top$$
-- **Vanishing at One-Hot Corners:** As $\boldsymbol{\alpha} \to \mathbf{e}_{i^*}$, every diagonal entry $\alpha_i(1 - \alpha_i) \to 0$ and off-diagonal $-\alpha_i \alpha_j \to 0$.
-- **Training Consequence:** In a saturated row, backpropagated score gradients $\partial \mathcal{L} / \partial \mathbf{a}$ vanish, freezing unselected keys.
+- **在独热的角点处消失：** 当 $\boldsymbol{\alpha} \to \mathbf{e}_{i^*}$ 时，每一个对角元 $\alpha_i(1 - \alpha_i) \to 0$，非对角元 $-\alpha_i \alpha_j \to 0$。
+- **对训练的后果：** 在饱和的一行里，经反向传播得到的得分梯度 $\partial \mathcal{L} / \partial \mathbf{a}$ 消失，未被选中的键就此冻住。
 :::
 
 ::: {.col .fig}
@@ -1025,14 +759,14 @@ Attention Scoring Functions, Scaled Dot-Product, and Masking<br>**dot-product vs
 :::
 :::
 
-::: {.slide title="Measuring Entropy Collapse Across Head Widths"}
-[Empirical Verification]{.kicker}
+::: {.slide title="测量各注意力头宽度上的熵塌缩"}
+[实验验证]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Experimental Setup:** $2{,}048$ standard normal queries attend over $m = 64$ standard normal keys across widths $d \in \{4, \ldots, 512\}$.
-- **Scaled Invariance:** With $1/\sqrt{d}$, weight entropy stays flat near $\log 64 - \frac{1}{2} \approx 3.66$ nats (an effective pool of $\approx 39$ keys) across all widths.
-- **Unscaled Collapse:** Without $1/\sqrt{d}$, entropy plunges to $\approx 0.2$ nats by $d = 512$, becoming nearly one-hot before a single gradient update.
+- **实验设定：** $2{,}048$ 个标准正态查询对 $m = 64$ 个标准正态键做注意力，宽度取 $d \in \{4, \ldots, 512\}$。
+- **缩放后保持不变：** 有 $1/\sqrt{d}$ 时，权重的熵在所有宽度上都保持平坦，接近 $\log 64 - \frac{1}{2} \approx 3.66$ 奈特（有效汇聚规模为 $\approx 39$ 个键）。
+- **不缩放时的塌缩：** 没有 $1/\sqrt{d}$ 时，熵到 $d = 512$ 会跌到 $\approx 0.2$ 奈特，在任何一次梯度更新之前就已经接近独热。
 :::
 
 ::: {.col .fig}
@@ -1041,44 +775,44 @@ Attention Scoring Functions, Scaled Dot-Product, and Masking<br>**dot-product vs
 :::
 :::
 
-::: {.slide title="Largest Weight and Jacobian Norm vs. Dimension d"}
-[Quantitative Diagnostics]{.kicker}
+::: {.slide title="最大权重与雅可比范数随维度 d 的变化"}
+[定量诊断]{.kicker}
 
-Comparing the mean maximum weight $\max_i \alpha_i$ and the mean Frobenius norm $\|\mathrm{diag}(\boldsymbol{\alpha}) - \boldsymbol{\alpha}\boldsymbol{\alpha}^\top\|_F$ confirms how $1/\sqrt{d}$ stabilizes gradients:
+比较平均最大权重 $\max_i \alpha_i$ 与平均弗罗贝尼乌斯范数 $\|\mathrm{diag}(\boldsymbol{\alpha}) - \boldsymbol{\alpha}\boldsymbol{\alpha}^\top\|_F$，可以确认 $1/\sqrt{d}$ 如何稳住梯度：
 
 @!attention-scoring-softmax-saturation-and-the-1-sqrt-d-factor-2
 
 ::: {.d2l-note}
-Why does the unscaled Jacobian norm rise from $d = 4$ ($\approx 0.26$) to $d = 16$ ($\approx 0.29$) before falling? $\|\mathbf{J}\|_F$ is maximized when weight splits evenly between $k = 2$ competing keys ($\|\mathbf{J}\|_F = 1/2$), which occurs transiently as weights transition from uniform ($m = 64$) toward one-hot ($k = 1$).
+未缩放的雅可比范数为什么会从 $d = 4$（$\approx 0.26$）升到 $d = 16$（$\approx 0.29$）之后才下降？$\|\mathbf{J}\|_F$ 在权重被 $k = 2$ 个相互竞争的键均分时达到最大（$\|\mathbf{J}\|_F = 1/2$），而这会在权重从均匀（$m = 64$）走向独热（$k = 1$）的过渡中短暂出现。
 :::
 :::
 
-::: {.slide title="Why Sequence Models Need Boolean Attention Masks"}
-[Attention Masking]{.kicker}
+::: {.slide title="序列模型为何需要布尔注意力掩码"}
+[注意力掩码]{.kicker}
 
-Dense GPU matrix multiplication evaluates all $n \times m$ query–key pairs at once, so structural constraints are enforced by masking out forbidden pairs prior to softmax normalization:
+稠密的 GPU 矩阵乘法会一次算出全部 $n \times m$ 个查询–键对，因此结构约束要在 softmax 归一化之前，把被禁止的对掩掉：
 
 ::: {.cols}
 ::: {.col}
-- **1. Padding Masks (Variable-Length Batches):** When sequences of length $2, 3, 4$ are padded with `<blank>` tokens to share a `(batch, 4)` tensor, no query should ever read a `<blank>` key.
-- Broadcast shape `(batch, 1, keys)` applies the same valid key prefix to every query in a sequence.
+- **1. 填充掩码（变长的批量）：** 当长度为 $2, 3, 4$ 的序列用 `<blank>` 词元填充、以便共享一个 `(batch, 4)` 张量时，任何查询都不应当去读一个 `<blank>` 键。
+- 广播形状 `(batch, 1, keys)` 把同一段有效键的前缀用到一条序列里的每一个查询上。
 :::
 
 ::: {.col}
-- **2. Causal Masks (Autoregressive Decoding):** When predicting token $t + 1$ from positions $\le t$, query $i$ may attend to key $j$ only if $j \le i$.
-- A lower-triangular boolean matrix of shape `(queries, keys)` excludes all $n(n-1)/2$ upper-triangular future pairs.
+- **2. 因果掩码（自回归解码）：** 当根据位置 $\le t$ 来预测词元 $t + 1$ 时，查询 $i$ 只有在 $j \le i$ 时才能关注键 $j$。
+- 形状为 `(queries, keys)` 的下三角布尔矩阵排除全部 $n(n-1)/2$ 个位于上三角的未来对。
 :::
 :::
 :::
 
-::: {.slide title="Pitfall: Choosing the Fill Value for Masked Softmax"}
-[Floating-Point Hazards]{.kicker}
+::: {.slide title="陷阱：为掩码 Softmax 选择填充值"}
+[浮点隐患]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Hardcoded `-1e6`:** Overflows `float16` (whose maximum finite magnitude is $65{,}504$).
-- **Literal `-inf`:** On any fully masked row (`all False`), the row maximum is $-\infty$, so max-subtraction evaluates $-\infty - (-\infty) = \mathrm{NaN}$ and infects every token in the next layer's GEMM.
-- **`finfo(dtype).min` + Zeroing:** Underflows excluded exponentials to `0.0` in `float16`, `bfloat16`, and `float32`, while `where(mask.any(-1))` zeroes empty rows cleanly.
+- **写死的 `-1e6`：** 会在 `float16` 上溢出（其最大有限值是 $65{,}504$）。
+- **字面量 `-inf`：** 在任意被完全掩掉的行（`all False`）上，该行的最大值是 $-\infty$，于是减去最大值得到 $-\infty - (-\infty) = \mathrm{NaN}$，并感染下一层 GEMM 中的每一个词元。
+- **`finfo(dtype).min` 再加置零：** 在 `float16`、`bfloat16` 和 `float32` 中把被排除项的指数下溢到 `0.0`，同时 `where(mask.any(-1))` 把空行干净地置零。
 :::
 
 ::: {.col .fig .big}
@@ -1087,38 +821,38 @@ Dense GPU matrix multiplication evaluates all $n \times m$ query–key pairs at 
 :::
 :::
 
-::: {.slide title="Implementing Safe Masked Softmax and Padding Masks"}
-[Implementation]{.kicker}
+::: {.slide title="实现安全的掩码 Softmax 与填充掩码"}
+[实现]{.kicker}
 
-`masked_softmax` fills excluded entries with `finfo(X.dtype).min` and explicitly zeroes any query row that has no valid keys:
+`masked_softmax` 用 `finfo(X.dtype).min` 填充被排除的条目，并把没有任何有效键的查询行显式置零：
 
 @attention-scoring-the-masked-softmax-operation-1
 
 @attention-scoring-the-masked-softmax-operation-2
 :::
 
-::: {.slide title="Composing Masks via Boolean Algebra (Logical AND)"}
-[Mask Composition]{.kicker}
+::: {.slide title="用布尔代数复合掩码（逻辑与）"}
+[掩码复合]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Conjunction Rule:** When multiple constraints apply simultaneously, query $i$ may attend to key $j$ if and only if *every* constraint permits $(i, j)$:
+- **合取规则：** 当多个约束同时起作用时，查询 $i$ 可以关注键 $j$，当且仅当*每一个*约束都允许 $(i, j)$：
   $$\texttt{mask} = \texttt{padding\_mask} \;\mathbin{\&}\; \texttt{causal\_mask}$$
-- **Broadcasted Intersection:** A `(batch, 1, n)` padding mask and an `(n, n)` causal mask broadcast under `&` to `(batch, n, n)` cleanly.
+- **广播下的交集：** 一个 `(batch, 1, n)` 的填充掩码与一个 `(n, n)` 的因果掩码在 `&` 下干净地广播成 `(batch, n, n)`。
 :::
 
 ::: {.col .fig}
-![Padding and causal masks compose via logical AND under broadcasting.](../img/mdl-attention-mask-algebra.svg){.nostretch width=100%}
+![填充掩码与因果掩码在广播下通过逻辑与复合。](../img/mdl-attention-mask-algebra.svg){.nostretch width=100%}
 :::
 :::
 :::
 
-::: {.slide title="Visualizing a Composite Padding-and-Causal Mask"}
-[Mask Heatmaps]{.kicker}
+::: {.slide title="可视化填充与因果复合而成的掩码"}
+[掩码热图]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Padding `&` Causal:** On uniform zero scores, row $i$ averages over $\min(i+1, \ell_{\textrm{valid}})$ keys, truncating the second sequence at key $3$.
+- **填充 `&` 因果：** 在均匀的零得分上，第 $i$ 行对 $\min(i+1, \ell_{\textrm{valid}})$ 个键取平均，并把第二条序列截断在键 $3$。
 :::
 
 ::: {.col .fig}
@@ -1127,12 +861,12 @@ Dense GPU matrix multiplication evaluates all $n \times m$ query–key pairs at 
 :::
 :::
 
-::: {.slide title="Visualizing a Packed-Document Mask"}
-[Mask Heatmaps]{.kicker}
+::: {.slide title="可视化打包文档的掩码"}
+[掩码热图]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Document Packing:** Concatenating short documents `doc = [0,0,0, 1,1, 2]` into one row and computing `(doc[:, None] == doc[None, :]) & causal_mask(6)` forms a block-diagonal causal mask with zero cross-document leakage.
+- **文档打包：** 把短文档 `doc = [0,0,0, 1,1, 2]` 拼成一行，并计算 `(doc[:, None] == doc[None, :]) & causal_mask(6)`，就得到块对角的因果掩码，跨文档的泄漏为零。
 :::
 
 ::: {.col .fig}
@@ -1141,51 +875,51 @@ Dense GPU matrix multiplication evaluates all $n \times m$ query–key pairs at 
 :::
 :::
 
-::: {.slide title="Batched Attention as Two Matrix Multiplications"}
-[Matrix Formulation]{.kicker}
+::: {.slide title="成批注意力是两次矩阵乘法"}
+[矩阵形式]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Stacking $n$ queries into $\mathbf{Q} \in \mathbb{R}^{n \times d}$, $m$ keys into $\mathbf{K} \in \mathbb{R}^{m \times d}$, and $m$ values into $\mathbf{V} \in \mathbb{R}^{m \times d_v}$ computes all $n$ lookups in two GEMMs:
+- 把 $n$ 个查询排成 $\mathbf{Q} \in \mathbb{R}^{n \times d}$，把 $m$ 个键排成 $\mathbf{K} \in \mathbb{R}^{m \times d}$，把 $m$ 个值排成 $\mathbf{V} \in \mathbb{R}^{m \times d_v}$，用两次 GEMM 完成全部 $n$ 次查找：
   $$\textrm{Attention}(\mathbf{Q}, \mathbf{K}, \mathbf{V}) = \mathrm{softmax}\!\left(\frac{\mathbf{Q}\mathbf{K}^\top}{\sqrt{d}}\right)\mathbf{V} \in \mathbb{R}^{n \times d_v}$$
-- **GPT-2 Small Head ($n=m=1{,}024, d=d_v=64$):** Score matrix holds $1{,}024^2 = 1{,}048{,}576$ floats ($4\text{ MiB}$ in `float32`); the two products cost $4n^2 d \approx 0.27\text{ GFLOPs}$.
+- **GPT-2 Small 的一个注意力头（$n=m=1{,}024, d=d_v=64$）：** 得分矩阵含有 $1{,}024^2 = 1{,}048{,}576$ 个浮点数（`float32` 下为 $4\text{ MiB}$）；两次乘积的代价是 $4n^2 d \approx 0.27\text{ GFLOPs}$。
 :::
 
 ::: {.col .fig}
-![Tensor shapes in batched scaled dot-product attention.](../img/mdl-attention-shapes.svg){.nostretch width=100%}
+![成批缩放点积注意力中的张量形状。](../img/mdl-attention-shapes.svg){.nostretch width=100%}
 :::
 :::
 :::
 
-::: {.slide title="The DotProductAttention Module"}
-[Module Implementation]{.kicker}
+::: {.slide title="DotProductAttention 模块"}
+[模块实现]{.kicker}
 
-Working on the last two axes, `DotProductAttention` carries any leading batch and head axes along:
+作用在最后两轴上，`DotProductAttention` 会把任何前导的批量轴和注意力头轴一并带上：
 
 @attention-scoring-the-dotproductattention-class-1
 :::
 
-::: {.slide title="Verifying the Hand Calculation in Code"}
-[Sanity Check]{.kicker}
+::: {.slide title="在代码里核对手算"}
+[健全性检查]{.kicker}
 
-Passing the two $4\text{D}$ queries and three $4\text{D}$ keys from our worked example into `DotProductAttention` reproduces our exact hand-computed weights and outputs:
+把我们手算示例中的两个 $4\text{D}$ 查询和三个 $4\text{D}$ 键送进 `DotProductAttention`，会复现我们精确手算得到的权重和输出：
 
 @attention-scoring-the-dotproductattention-class-2
 
 ::: {.d2l-note}
-Always verify custom attention and masking modules on small inputs with known closed-form softmax outputs before training at scale.
+在按大规模进行训练之前，始终先用已知闭式 softmax 输出的小输入，核对手写的注意力模块和掩码模块。
 :::
 :::
 
-::: {.slide title="What Content-Only Matching Can and Cannot Do"}
-[Content-Only Lookup]{.kicker}
+::: {.slide title="只按内容匹配能做什么、不能做什么"}
+[只按内容查找]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Assign each distinct letter in `"attention"` and `"translation"` a random embedding $\mathbf{e} \in \mathbb{R}^{32}$ (identical letters score $\approx \sqrt{32} \approx 5.7$; distinct letters score $\approx 0 \pm 1$):
-- **Unique matches (`i`, `o`):** Concentrate nearly $100\%$ of their weight on their partner.
-- **Repeated matches (`a`, `t`, `n`):** Split weight *equally* across all copies—content alone cannot distinguish positions.
-- **Unmatched query (`e`):** Forced to sum to $1$, spreading mass across random keys (motivating **attention sinks** in LLMs).
+- 给 `"attention"` 和 `"translation"` 里每一个不同的字母一个随机嵌入 $\mathbf{e} \in \mathbb{R}^{32}$（相同字母的得分 $\approx \sqrt{32} \approx 5.7$；不同字母的得分 $\approx 0 \pm 1$）：
+- **唯一匹配（`i`、`o`）：** 把将近 $100\%$ 的权重集中到自己的配对字母上。
+- **重复匹配（`a`、`t`、`n`）：** 把权重*均分*到所有副本上——仅凭内容无法区分位置。
+- **没有匹配的查询（`e`）：** 被迫求和为 $1$，把质量铺到随机的键上（这促使人们在大语言模型（LLM）里使用**注意力汇**）。
 :::
 
 ::: {.col .fig}
@@ -1194,31 +928,31 @@ Always verify custom attention and masking modules on small inputs with known cl
 :::
 :::
 
-::: {.slide title="Learning Sequence Alignments End to End"}
-[Learned Alignment]{.kicker}
+::: {.slide title="端到端学习序列对齐"}
+[学习得到的对齐]{.kicker}
 
-Can gradient descent discover a word reordering from output supervision alone? In `ToyAligner`, output position $j$ must copy source token $\pi(j)$ where $\pi = (0, 1, 2, 4, 3, 5, 6, 7)$ swaps positions $3$ and $4$:
+梯度下降能不能仅凭输出监督就发现一种词的重排？在 `ToyAligner` 里，输出位置 $j$ 必须复制源词元 $\pi(j)$，其中 $\pi = (0, 1, 2, 4, 3, 5, 6, 7)$ 交换位置 $3$ 和 $4$：
 
-- **Model Architecture:** Each output position $j$ holds a trainable query $\mathbf{q}_j \in \mathbb{R}^{16}$.
-- **Position-Aware Keys:** Source position $i$ concatenates its one-hot token ($16\text{D}$) and one-hot position ($8\text{D}$) before multiplying by $\mathbf{W}_k \in \mathbb{R}^{24 \times 16}$.
-- **Values:** One-hot source tokens, so the attention output directly gives the predicted token distribution.
+- **模型结构：** 每个输出位置 $j$ 持有一个可训练的查询 $\mathbf{q}_j \in \mathbb{R}^{16}$。
+- **带位置的键：** 源位置 $i$ 先把自己的独热词元（$16\text{D}$）和独热位置（$8\text{D}$）拼接起来，再乘以 $\mathbf{W}_k \in \mathbb{R}^{24 \times 16}$。
+- **值：** 独热的源词元，因此注意力的输出直接就是预测的词元分布。
 :::
 
-::: {.slide title="Learning Sequence Alignments End to End (cont.)"}
-[Learned Alignment]{.kicker}
+::: {.slide title="端到端学习序列对齐（续）"}
+[学习得到的对齐]{.kicker}
 
-`ToyAligner` builds the position-aware keys and lets `DotProductAttention` read out the one-hot values:
+`ToyAligner` 构造带位置的键，并让 `DotProductAttention` 读出独热的值：
 
 @attention-scoring-attention-as-learned-alignment-1
 :::
 
-::: {.slide title="Emergence of the Permutation Matrix in ToyAligner"}
-[Training Results]{.kicker}
+::: {.slide title="ToyAligner 中置换矩阵的出现"}
+[训练结果]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- After $100$ Adam steps minimizing negative log-likelihood on random sequences, all three runs reach $100\%$ test accuracy and place more than $99\%$ of their weight on $\pi(j)$ on average:
-- Even when source tokens repeat, the learned key projection routes each query cleanly to $\pi(j)$, visible as the off-diagonal swap at positions $3$ and $4$ (counting from $0$).
+- 在随机序列上用 Adam 最小化负对数似然、做完 $100$ 步之后，三次运行都达到 $100\%$ 的测试准确率，并且平均把超过 $99\%$ 的权重放在 $\pi(j)$ 上：
+- 即便源词元有重复，学到的键投影也能把每个查询干净地送到 $\pi(j)$，表现为位置 $3$ 和 $4$ 处对角线外的交换（从 $0$ 数起）。
 :::
 
 ::: {.col .fig}
@@ -1227,32 +961,32 @@ Can gradient descent discover a word reordering from output supervision alone? I
 :::
 :::
 
-::: {.slide title="Concept Check: Scaling, Masking, and Invariances"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：缩放、掩码与不变性"}
+[检查你的理解]{.kicker}
 
-Test your understanding of scaled dot-product scoring and boolean masking:
+检验你对缩放点积得分和布尔掩码的理解：
 
-1. **Score Ratio Without Scaling:** In a head of width $d = 64$, two keys lie one standard deviation apart in raw dot-product score ($\Delta = \sqrt{64} = 8$). What is the ratio of their softmax weights without $1/\sqrt{d}$ versus with $1/\sqrt{d}$?
-2. **Affine Key Bias Invariance:** Suppose keys are produced by an affine layer $\mathbf{k}_i = \mathbf{W}_k \mathbf{y}_i + \mathbf{b}_k$. Why does the bias vector $\mathbf{b}_k$ have zero gradient ($\nabla_{\mathbf{b}_k} \mathcal{L} = \mathbf{0}$) in dot-product attention?
-3. **Composite Window + Padding Hazard:** Suppose sequence 2 has valid length $3$ in a padded length-$6$ tensor, and we apply `padding_mask & sliding_window(w=2)`. What happens to the mask row for query position $i = 5$?
+1. **不缩放时的得分之比：** 在宽度为 $d = 64$ 的注意力头里，两个键的原始点积得分相距一个标准差（$\Delta = \sqrt{64} = 8$）。没有 $1/\sqrt{d}$ 时与有 $1/\sqrt{d}$ 时，它们的 softmax 权重之比分别是多少？
+2. **仿射键偏置的不变性：** 设键由仿射层 $\mathbf{k}_i = \mathbf{W}_k \mathbf{y}_i + \mathbf{b}_k$ 产生。为什么在点积注意力中，偏置向量 $\mathbf{b}_k$ 的梯度为零（$\nabla_{\mathbf{b}_k} \mathcal{L} = \mathbf{0}$）？
+3. **窗口与填充复合的隐患：** 设序列 2 在填充后长度为 $6$ 的张量中有效长度为 $3$，并使用 `padding_mask & sliding_window(w=2)`。查询位置 $i = 5$ 的那一行掩码会怎样？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. **Unscaled:** $e^8 \approx 2{,}981 : 1$. **Scaled by $1/\sqrt{64} = 1/8$:** $\Delta' = 1$, giving $e^1 \approx 2.72 : 1$.
-2. Expanding $\mathbf{q}^\top(\mathbf{W}_k\mathbf{y}_i + \mathbf{b}_k) = \mathbf{q}^\top\mathbf{W}_k\mathbf{y}_i + \mathbf{q}^\top\mathbf{b}_k$ shows that $\mathbf{q}^\top\mathbf{b}_k$ is independent of key index $i$, so softmax shift invariance cancels it out identically.
-3. **Row $i = 5$ is completely empty (`all False`).** The window allows keys $\{4, 5\}$ while padding allows $\{0, 1, 2\}$, whose intersection is $\emptyset$—why `masked_softmax` must safely zero out empty rows.
+1. **未缩放：** $e^8 \approx 2{,}981 : 1$。**按 $1/\sqrt{64} = 1/8$ 缩放：** $\Delta' = 1$，得到 $e^1 \approx 2.72 : 1$。
+2. 把 $\mathbf{q}^\top(\mathbf{W}_k\mathbf{y}_i + \mathbf{b}_k) = \mathbf{q}^\top\mathbf{W}_k\mathbf{y}_i + \mathbf{q}^\top\mathbf{b}_k$ 展开后可以看到，$\mathbf{q}^\top\mathbf{b}_k$ 与键的下标 $i$ 无关，因此 softmax 的平移不变性把它原样消掉。
+3. **第 $i = 5$ 行完全为空（`all False`）。** 窗口允许的键是 $\{4, 5\}$，填充允许的是 $\{0, 1, 2\}$，交集为 $\emptyset$——这正是 `masked_softmax` 必须安全地把空行置零的原因。
 :::
 :::
 
-::: {.slide title="Summary: Attention Scoring and Masking"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：注意力得分与掩码"}
+[要点]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Scaled Dot-Product ($\mathbf{q}^\top\mathbf{k} / \sqrt{d}$):** Evaluates all $n \times m$ pairs in a single GEMM ($2nmd$ FLOPs) while keeping $\textrm{Var}(a) = 1$ so the softmax Jacobian $\mathrm{diag}(\boldsymbol{\alpha}) - \boldsymbol{\alpha}\boldsymbol{\alpha}^\top$ never vanishes.
-- **Additive Scoring:** Handles $d_q \neq d_k$ via $\mathbf{w}_v^\top \tanh(\mathbf{W}_q\mathbf{q} + \mathbf{W}_k\mathbf{k})$ at $O(nmr)$ memory cost.
-- **Safe Mask Algebra:** Combines padding and causal masks via boolean `&` and fills forbidden scores before softmax.
+- **缩放点积（$\mathbf{q}^\top\mathbf{k} / \sqrt{d}$）：** 在一次 GEMM（$2nmd$ 浮点运算次数（FLOPs））中评估全部 $n \times m$ 对，同时保持 $\textrm{Var}(a) = 1$，使 softmax 雅可比矩阵 $\mathrm{diag}(\boldsymbol{\alpha}) - \boldsymbol{\alpha}\boldsymbol{\alpha}^\top$ 不会消失。
+- **加性得分：** 借助 $\mathbf{w}_v^\top \tanh(\mathbf{W}_q\mathbf{q} + \mathbf{W}_k\mathbf{k})$ 处理 $d_q \neq d_k$，内存代价为 $O(nmr)$。
+- **安全的掩码代数：** 用布尔 `&` 把填充掩码和因果掩码组合起来，并在 softmax 之前填上被禁止的得分。
 :::
 
 ::: {.col .fig .big}

@@ -377,7 +377,8 @@ def build_pdf(qmd: Path, pdf: Path, bundle: Path = None, keep: Path = None,
             + i18n.latex_locale_preamble())
         tex_name = f'{stem}.tex'
         r = subprocess.run(
-            [str(QUARTO), 'pandoc', 'deck.md', '-f', 'markdown', '-t', 'beamer',
+            [str(QUARTO), 'pandoc', 'deck.md', '-f', 'markdown+east_asian_line_breaks',
+             '-t', 'beamer',
              '-s', '-V', 'aspectratio=169', '-V', 'classoption=t',
              f'--pdf-engine={engine}', '--lua-filter', str(LUA),
              '-H', 'header.tex', '-o', tex_name],

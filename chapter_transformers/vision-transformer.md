@@ -507,7 +507,7 @@ d2l.plot(list(range(1, 11)), [vit_history['val_acc'], cnn_history['val_acc']],
    2. 每层注意力得分（score）矩阵的大小 $(m + 1)^2$，从 $p = 16$ 到 $p = 8$、再到 $p = 4$，增大了多少倍？把 $p = 8$ 的 `ViT` 训练 10 轮，并将其墙钟时间、验证准确率与 $p = 16$ 比较。
    :exlabel:`ex_vision-transformer-parameters-compute`
 
-2. **`<cls>` 读出与全局平均汇聚。** 把 `ViT` 中的 `<cls>` 词元读出替换为对 $m = 36$ 个图块词元做全局平均汇聚（pooling）（`self.head(X[:, 1:].mean(1))`，或者干脆去掉 `cls_token`，对全部 36 个词元取平均）。在 Fashion-MNIST 上训练 10 轮，并把验证准确率与 `<cls>` 读出比较。
+2. **`<cls>` 读出与全局平均池化。** 把 `ViT` 中的 `<cls>` 词元读出替换为对 $m = 36$ 个图块词元做全局平均池化（pooling）（`self.head(X[:, 1:].mean(1))`，或者干脆去掉 `cls_token`，对全部 36 个词元取平均）。在 Fashion-MNIST 上训练 10 轮，并把验证准确率与 `<cls>` 读出比较。
 
 3. **没有位置嵌入时的精确置换不变性。** 把 `model.pos_embedding` 全部置零，并把 `model` 切换到评估模式（从而关闭暂退法（dropout））。请从代数上证明，并在一个验证批量（batch）上数值验证到 $10^{-6}$ 以内：对 $\{0, \dots, 35\}$ 的任意置换 `perm`，施加 `shuffle_patches(X, perm)` 之后，输出 logit `model(X)` 完全不变。
    :exlabel:`ex_vision-transformer-position-information`
@@ -515,7 +515,7 @@ d2l.plot(list(range(1, 11)), [vit_history['val_acc'], cnn_history['val_acc']],
 4. **二维网格发现的统计置换检验。** 令 $\Delta$ 为训练好的 `model.pos_embedding` 上，相邻图块（网格距离 1）与网格距离 $\ge 4$ 的图块之间 `grid_similarity` 的差。在 `pos_embedding` 的 36 行的 1,000 次随机置换上计算 $\Delta$ 的零分布（null distribution），并报告经验 $p$ 值。学到的位置嵌入中那一点微弱的网格结构，能否与偶然区分开？
    :exlabel:`ex_vision-transformer-grid-test`
 
-5. **亚图块与整图块的平移敏感性。** 在卷积神经网络中，把输入图像平移 $s$ 个像素，内部特征（feature）图也平移 $s$ 个像素（平移量还要按汇聚步幅折算）。在 `ViT`（$p = 16$）中，把图像平移 $s = 16$ 个像素（整整一个图块的宽度）只是把每个图块移到相邻的图块槽，而平移 $s = 8$ 个像素（半个图块）会切过每一个 $16 \times 16$ 图块的边界。请在向右平移 $s \in \{0, 2, 4, 8, 12, 16\}$ 个像素（左侧边界做零填充（padding））的验证图像上，评估我们训练好的 `ViT` 和 `CompactResNet` 的验证准确率。为什么相对于 $s = 16$，`ViT` 在 $s = 8$ 处出现非单调的下凹？
+5. **亚图块与整图块的平移敏感性。** 在卷积神经网络中，把输入图像平移 $s$ 个像素，内部特征（feature）图也平移 $s$ 个像素（平移量还要按池化步幅折算）。在 `ViT`（$p = 16$）中，把图像平移 $s = 16$ 个像素（整整一个图块的宽度）只是把每个图块移到相邻的图块槽，而平移 $s = 8$ 个像素（半个图块）会切过每一个 $16 \times 16$ 图块的边界。请在向右平移 $s \in \{0, 2, 4, 8, 12, 16\}$ 个像素（左侧边界做零填充（padding））的验证图像上，评估我们训练好的 `ViT` 和 `CompactResNet` 的验证准确率。为什么相对于 $s = 16$，`ViT` 在 $s = 8$ 处出现非单调的下凹？
 
 6. **随深度变化的平均注意力距离。** :citet:`Dosovitskiy.Beyer.Kolesnikov.ea.2021` 把一个头的**平均注意力距离（mean attention distance）**定义为按注意力加权的平均二维欧氏像素距离 $\sum_{i,j=1}^{36} \alpha_{ij} \, d_{\textrm{pixel}}(i, j) / 36$，即查询（query）图块 $i$ 与键（key）图块 $j$ 之间的距离。请计算我们训练好的 `ViT` 中第 1 块与第 2 块里 8 个头各自的平均注意力距离。较浅层的头是否比较深层的头更局部，类似于卷积神经网络逐渐增大的感受野（receptive field）？
 
@@ -623,7 +623,7 @@ $$\mathbf{H} = \mathbf{X} + \mathrm{MHA}\bigl(\mathrm{LN}_1(\mathbf{X})\bigr), \
 ::: {.slide title="`<cls>` 读出词元与视觉 Transformer 的前向计算" only="pytorch"}
 [读出与前向计算]{.kicker}
 
-为了把 $m = 36$ 个图块词元汇聚成单一的图像表示，且不偏向任何一个具体的图块位置，`ViT` 在索引 $0$ 处前置 `self.cls_token`，并在 $L$ 个块之后读取 `X[:, 0]`：
+为了把 $m = 36$ 个图块词元池化成单一的图像表示，且不偏向任何一个具体的图块位置，`ViT` 在索引 $0$ 处前置 `self.cls_token`，并在 $L$ 个块之后读取 `X[:, 0]`：
 
 ```{.python #vision-transformer-exercises-1}
 def forward(self, X):                  # X: (batch, 1, 96, 96) images
@@ -636,14 +636,14 @@ def forward(self, X):                  # X: (batch, 1, 96, 96) images
 ```
 
 ::: {.d2l-note}
-对 $m$ 个图块输出做全局平均汇聚（`X[:, 1:].mean(dim=1)`）在实践中效果相当；`<cls>` 是从 BERT 继承来的一个干净约定。
+对 $m$ 个图块输出做全局平均池化（`X[:, 1:].mean(dim=1)`）在实践中效果相当；`<cls>` 是从 BERT 继承来的一个干净约定。
 :::
 :::
 
 ::: {.slide title="`<cls>` 读出词元与视觉 Transformer 的前向计算" only="jax"}
 [读出与前向计算]{.kicker}
 
-为了把 $m = 36$ 个图块词元汇聚成单一的图像表示，且不偏向任何一个具体的图块位置，`ViT` 在索引 $0$ 处前置 `self.cls_token`，并在 $L$ 个块之后读取 `X[:, 0]`：
+为了把 $m = 36$ 个图块词元池化成单一的图像表示，且不偏向任何一个具体的图块位置，`ViT` 在索引 $0$ 处前置 `self.cls_token`，并在 $L$ 个块之后读取 `X[:, 0]`：
 
 ```{.python #vision-transformer-exercises-2}
 def forward(self, X):                  # X: (batch, 96, 96, 1) images
@@ -656,7 +656,7 @@ def forward(self, X):                  # X: (batch, 96, 96, 1) images
 ```
 
 ::: {.d2l-note}
-对 $m$ 个图块输出做全局平均汇聚（`X[:, 1:].mean(axis=1)`）在实践中效果相当；`<cls>` 是从 BERT 继承来的一个干净约定。
+对 $m$ 个图块输出做全局平均池化（`X[:, 1:].mean(axis=1)`）在实践中效果相当；`<cls>` 是从 BERT 继承来的一个干净约定。
 :::
 :::
 

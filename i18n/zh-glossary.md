@@ -12,7 +12,7 @@
 |---|---|
 | attention | 注意力（attention） |
 | attention mechanism | 注意力机制（attention mechanism） |
-| attention pooling | 注意力汇聚（attention pooling） |
+| attention pooling | 注意力池化（attention pooling） |
 | attention weight | 注意力权重（attention weight） |
 | query | 查询（query） |
 | key | 键（key） |
@@ -119,7 +119,7 @@
 | dropout | 暂退法（dropout） |
 | activation function | 激活函数（activation function） |
 | fully connected layer | 全连接层（fully connected layer） |
-| pooling | 汇聚（pooling） |
+| pooling | 池化（pooling） |
 | stride / padding | 步幅（stride）/ 填充（padding） |
 | channel | 通道（channel） |
 | softmax regression | softmax 回归（softmax regression） |

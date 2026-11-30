@@ -483,9 +483,9 @@ d2l.plot(batches, measured + bounds, 'batch size', 'tokens per second',
 ### 轴 1：分组查询注意力与检查点上训练（Grouped-Query Attention and Checkpoint Uptraining）
 :label:`subsec_kv-cache-gqa-quality`
 
-我们的 `CausalAttention` 类（:numref:`sec_gpt`）已经接受 `num_kv_heads`：令 $H_{\textrm{kv}} = H / G$，就会缩小 $\mathbf{W}_{qkv}$，并使 $M_{\textrm{KV}}$ 缩小的倍数为 $G = H / H_{\textrm{kv}}$。此外，:citet:`Ainslie.Lee-Thorp.Jong.ea.2023` 表明，已有的多头注意力（multi-head attention, MHA）检查点（checkpoint）（$H_{\textrm{kv}} = H$）可以转换成分组查询注意力或多查询注意力模型，办法是对每组 $G$ 个键投影头和值投影头做**均值汇聚（mean-pooling）**（`pool_heads`），再用原训练（training）预算的一小部分（$\sim 5\text{--}10\%$）做**上训练（uptraining）**。
+我们的 `CausalAttention` 类（:numref:`sec_gpt`）已经接受 `num_kv_heads`：令 $H_{\textrm{kv}} = H / G$，就会缩小 $\mathbf{W}_{qkv}$，并使 $M_{\textrm{KV}}$ 缩小的倍数为 $G = H / H_{\textrm{kv}}$。此外，:citet:`Ainslie.Lee-Thorp.Jong.ea.2023` 表明，已有的多头注意力（multi-head attention, MHA）检查点（checkpoint）（$H_{\textrm{kv}} = H$）可以转换成分组查询注意力或多查询注意力模型，办法是对每组 $G$ 个键投影头和值投影头做**均值池化（mean-pooling）**（`pool_heads`），再用原训练（training）预算的一小部分（$\sim 5\text{--}10\%$）做**上训练（uptraining）**。
 
-我们分两次运行，把两件事放在一起比较：一是把 6 个块、字节级（byte-level）的 `GPT`（$H = 8$）在 $H_{\textrm{kv}} \in \{8, 2\}$ 下从头训练 1,000 步（并且 $H_{\textrm{kv}} = 2$ 只训练 50 步）；二是把训练好的 $H_{\textrm{kv}} = 8$ 检查点降到 $H_{\textrm{kv}} = 2$，降的办法有均值汇聚，也有保留每组的第一个头，并且既看零样本（zero-shot，0 步），也看上训练 50 步和 100 步（$10\%$）之后：
+我们分两次运行，把两件事放在一起比较：一是把 6 个块、字节级（byte-level）的 `GPT`（$H = 8$）在 $H_{\textrm{kv}} \in \{8, 2\}$ 下从头训练 1,000 步（并且 $H_{\textrm{kv}} = 2$ 只训练 50 步）；二是把训练好的 $H_{\textrm{kv}} = 8$ 检查点降到 $H_{\textrm{kv}} = 2$，降的办法有均值池化，也有保留每组的第一个头，并且既看零样本（zero-shot，0 步），也看上训练 50 步和 100 步（$10\%$）之后：
 
 ```{.python .input #kv-cache-reduction-cache-size-and-validation-loss-1}
 %%tab pytorch
@@ -532,7 +532,7 @@ def pool_heads(target, source, pool):
     return target
 ```
 
-现在我们在 `WikiText103` 上、于 $H_{\textrm{kv}} \in \{8, 2\}$ 训练这个 6 个块、字节级的 `GPT`，并在 $0$、$50$ 和 $100$ 步上训练上，用 `'mean'` 和 `'first'` 两种头汇聚来评估 `pool_heads`：
+现在我们在 `WikiText103` 上、于 $H_{\textrm{kv}} \in \{8, 2\}$ 训练这个 6 个块、字节级的 `GPT`，并在 $0$、$50$ 和 $100$ 步上训练上，用 `'mean'` 和 `'first'` 两种头池化来评估 `pool_heads`：
 
 ```{.python .input #kv-cache-cache-against-quality}
 %%tab pytorch, jax
@@ -565,7 +565,7 @@ for run in (1, 2):
               f'steps {losses[1]:.2f}, after 100 steps {losses[2]:.2f}')
 ```
 
-让 4 个查询头共享键和值（$H_{\textrm{kv}} = 2$，键值缓存缩小 $4\times$），从头训练时没有可测量的质量损失（1.34–1.35，对照 1.34 奈特/字节（nat/byte））。头汇聚从接近 2.8 奈特/字节起步，100 步上训练把均值汇聚的模型带到大约 1.47，大约收回了 90% 的差距；而从头只训练 50 步只能到大约 2.7，并且上训练之后，保留每组第一个头的做法仍然落后于均值汇聚。
+让 4 个查询头共享键和值（$H_{\textrm{kv}} = 2$，键值缓存缩小 $4\times$），从头训练时没有可测量的质量损失（1.34–1.35，对照 1.34 奈特/字节（nat/byte））。头池化从接近 2.8 奈特/字节起步，100 步上训练把均值池化的模型带到大约 1.47，大约收回了 90% 的差距；而从头只训练 50 步只能到大约 2.7，并且上训练之后，保留每组第一个头的做法仍然落后于均值池化。
 
 ### 轴 2：低秩键值投影（Low-Rank Key–Value Projections）
 :label:`subsec_kv-cache-low-rank`
@@ -1117,7 +1117,7 @@ $$\mathbf{W}_k^{(\mathcal{G})} = \frac{1}{G}\sum_{h \in \mathcal{G}} \mathbf{W}_
 @!kv-cache-cache-against-quality
 
 - **从头训练：** 分组查询注意力（$H_{\text{kv}} = 2$，缓存缩小 $4\times$）与多头注意力（$H_{\text{kv}} = 8$）同为 **$1.34\text{ nats/byte}$**。
-- **均值汇聚加上 $5\text{--}10\%$ 的上训练：** 零样本转换从接近 $2.8\text{ nats}$ 起步，但只需 $100$ 步（$10\%$）上训练就恢复到 **$1.47\text{--}1.48\text{ nats}$**——远好于只保留第一个头（`first`），也远好于从头训练 50 步（$2.7\text{ nats}$）。
+- **均值池化加上 $5\text{--}10\%$ 的上训练：** 零样本转换从接近 $2.8\text{ nats}$ 起步，但只需 $100$ 步（$10\%$）上训练就恢复到 **$1.47\text{--}1.48\text{ nats}$**——远好于只保留第一个头（`first`），也远好于从头训练 50 步（$2.7\text{ nats}$）。
 :::
 
 ::: {.slide title="轴 2：低秩键值子空间与潜变量注意力"}
@@ -1197,6 +1197,6 @@ $$\mathbf{W}_k^{(\mathcal{G})} = \frac{1}{G}\sum_{h \in \mathcal{G}} \mathbf{W}_
 | **键值缓存占用** | $M_{\text{KV}}(n, B) = 2 b B L n H_{\text{kv}} d_h$ | 随批量 $B$ 和上下文 $n$ 线性增长（GPT-2 上 $n = 4096$ 时为 $288\text{ MiB}$） |
 | **预填充与解码** | $I_{\text{prefill}} \approx \frac{2Bn}{b_w} \gg I^*$；$I_{\text{decode}} \le \frac{2}{b_w} \ll I^*$ | 预填充是**计算受限**（$>10^5\text{ tok/s}$）；解码是**带宽受限**（$\sim 10^3\text{ tok/s}$） |
 | **批量解码** | $\text{Throughput}(B,n) \le \frac{B \mathcal{B}_{\text{HBM}}}{M_{\text{weights}} + B M_{\text{KV}}(n,1)}$ | 当 $B \ll B_{1/2}$ 时线性加速；在 $\mathcal{B}_{\text{HBM}} / M_{\text{KV}}(n,1)$ 处饱和 |
-| **分组查询注意力 / 多查询注意力** | $G = H / H_{\text{kv}}$ 个查询头共享 1 个键值头 | 缓存缩小 $G\times$；多头注意力检查点经均值汇聚加上 $5\text{--}10\%$ 的上训练即可转换 |
+| **分组查询注意力 / 多查询注意力** | $G = H / H_{\text{kv}}$ 个查询头共享 1 个键值头 | 缓存缩小 $G\times$；多头注意力检查点经均值池化加上 $5\text{--}10\%$ 的上训练即可转换 |
 | **低秩 / 多头潜变量注意力与注意力汇** | 秩为 $r$ 的潜变量 $\mathbf{c}_t \in \mathbb{R}^r$；窗口 $w + s$ 个注意力汇 | 宽度压缩 $6\text{--}16\times$；$s \ge 1$ 个注意力汇词元可防止滑动窗口的 softmax 崩溃 |
 :::

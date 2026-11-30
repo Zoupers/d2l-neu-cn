@@ -2,7 +2,9 @@
 
 译文给会读论文的读者。每个源文件里，一个技术术语**第一次**出现写成「中文（English）」；同一文件后文只用中文。缩写保留英文，首次给出中文全称。不要把每一次出现都写成双语，也不要只写中文、把英文省掉。
 
-标题用「中文（English 短语）」，例如 `# 查询、键和值（Queries, Keys, and Values）`。
+代码围栏和正文是一起读的。翻译或改稿时，先读该文件里的代码（变量名、函数名、张量形状、调用和数值），再写周围的句子，使讲解和代码一致。围栏本身——包括注释、`#@save`、`#@tab`、输出和空行——与英文源逐字节相同，不要翻译，也不要改格式。
+
+标题用「中文（English 短语）」，例如 `# 查询、键和值（Queries, Keys, and Values）`。页面上的标题保留这层英文；书籍侧栏和页内目录在打开时去掉末尾的英文括注。
 
 ## 注意力（第 10 章）
 
@@ -205,3 +207,29 @@
 | VC dimension | VC 维（VC dimension） |
 | Hoeffding's inequality | Hoeffding 不等式（Hoeffding's inequality） |
 | automatic differentiation / autograd | 自动微分（automatic differentiation）；引擎名写「自动微分（autograd）」，不要写成「自动求导」 |
+
+## 多层感知机
+
+| 英文 | 中文 |
+|---|---|
+| hidden layer | 隐藏层（hidden layer） |
+| hidden unit | 隐藏单元（hidden unit） |
+| rectified linear unit, ReLU | 修正线性单元（rectified linear unit, ReLU）；后文写 ReLU |
+| sigmoid / tanh | sigmoid / tanh（不译） |
+| XOR | 异或（XOR） |
+| universal approximation | 万能逼近（universal approximation） |
+| computational graph | 计算图（computational graph） |
+| forward pass / backward pass | 前向传播（forward pass）/ 反向传播（backward pass） |
+| vanishing gradient / exploding gradient | 梯度消失（vanishing gradient）/ 梯度爆炸（exploding gradient） |
+| numerical stability | 数值稳定性（numerical stability） |
+| Xavier initialization | Xavier 初始化（Xavier initialization） |
+| He initialization | He 初始化（He initialization） |
+| symmetry | 对称性（symmetry） |
+| inverted dropout | 倒置暂退（inverted dropout） |
+| double descent | 双下降（double descent） |
+| interpolation threshold | 插值阈值（interpolation threshold） |
+| implicit bias | 隐式偏置（implicit bias） |
+| early stopping | 早停（early stopping） |
+| inductive bias | 归纳偏置（inductive bias） |
+| data leakage | 数据泄漏（data leakage） |
+| log-RMSE | 对数均方根误差（log-RMSE） |

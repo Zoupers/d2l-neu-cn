@@ -3,12 +3,12 @@
 tab.interact_select('mxnet', 'pytorch', 'tensorflow', 'jax')
 ```
 
-# Dropout
+# 暂退法（Dropout）
 :label:`sec_dropout`
 
-When an overparameterized network trains for many epochs on scarce or noisy data, it eventually memorizes training quirks and corrupted labels (:numref:`sec_generalization_deep`). Where weight decay (:numref:`sec_weight_decay`) penalizes large weights and early stopping (:numref:`subsec_early_stopping`) halts training before late-stage memorization, *dropout* :cite:`Hinton.Srivastava.Krizhevsky.ea.2012,Srivastava.Hinton.Krizhevsky.ea.2014` regularizes a network by injecting multiplicative noise directly into its hidden layers during training: on every forward pass, each hidden unit is independently zeroed out with probability $p$, forcing every unit to learn features that work reliably without counting on specific partner units (*co-adaptation*). At test time, dropout is disabled and the full network runs deterministically.
+当一个过参数化（overparameterized）的网络在稀缺或含噪的数据上训练（training）许多轮（epoch）之后，它终将记住训练中的偶然癖性和被污染的标签（label）（:numref:`sec_generalization_deep`）。权重衰减（weight decay）（:numref:`sec_weight_decay`）惩罚过大的权重（weight），早停（early stopping）（:numref:`subsec_early_stopping`）则在后期记忆（memorization）之前停止训练；与之相对，*暂退法（dropout）* :cite:`Hinton.Srivastava.Krizhevsky.ea.2012,Srivastava.Hinton.Krizhevsky.ea.2014` 在训练期间把乘性噪声（multiplicative noise）直接注入隐藏层（hidden layer），从而对网络加以正则化（regularization）：每一次前向传播（forward pass），每个隐藏单元（hidden unit）都以概率（probability）$p$ 被独立地置零，迫使每个单元学习不依赖特定搭档单元也能可靠工作的特征（feature），以免共适应（co-adaptation）。到了测试时，暂退法被关闭，完整网络确定性地运行。
 
-In this section, we formulate inverted dropout masking and rescaling, implement it from scratch and concisely in a two-hidden-layer MLP on Fashion-MNIST, and demonstrate on a heavily corrupted label-noise experiment how dropout slows memorization and how much validation accuracy that saves.
+本节先给出倒置暂退（inverted dropout）的掩码（mask）与重缩放，再在 Fashion-MNIST 上，对一个有两个隐藏层的多层感知机（multilayer perceptron, MLP）分别做从零开始（from scratch）的实现和简洁实现，并在标签被严重污染的实验里展示：暂退法如何减慢记忆，以及它挽回了多少验证（validation）准确率（accuracy）。
 
 ```{.python .input #dropout}
 %%tab mxnet
@@ -50,13 +50,13 @@ from d2l import jax as d2l
 ```
 
 
-## Noise in Hidden Layers
+## 隐藏层中的噪声（Noise in Hidden Layers）
 
-### Masking and Rescaling (Inverted Dropout)
+### 掩码与重缩放（Masking and Rescaling (Inverted Dropout)）
 
-Injecting random noise into inputs during training encourages smooth, perturbation-resilient functions :cite:`Bishop.1995`; in fact, for a linear model $\mathbf{w}^\top\mathbf{x} + b$ under squared error, adding zero-mean independent noise of variance $s^2$ to the inputs adds $s^2\|\mathbf{w}\|_2^2$ to the expected loss, which is $\ell_2$ weight decay. Dropout extends noise injection to hidden layers via random binary masking.
+在训练时向输入注入随机噪声，会鼓励函数变得光滑、经得起扰动 :cite:`Bishop.1995`。事实上，对平方误差（squared error）下的线性模型（linear model）$\mathbf{w}^\top\mathbf{x} + b$ 而言，给输入加上零均值、方差（variance）为 $s^2$ 的独立噪声，会使期望（expectation）损失（loss）增加 $s^2\|\mathbf{w}\|_2^2$，这正是 $\ell_2$ 权重衰减。暂退法借助随机的二元掩码，把噪声注入推广到隐藏层。
 
-For a hidden activation $h_j$ and *dropout probability* $p \in [0, 1)$, on each training step we draw an independent Bernoulli mask $\xi_j \in \{0, 1\}$ with $P(\xi_j = 0) = p$ and $P(\xi_j = 1) = 1 - p$, and replace $h_j$ with
+对于隐藏激活（activation）$h_j$ 以及*暂退概率* $p \in [0, 1)$，每个训练步我们抽取一个独立的伯努利（Bernoulli）掩码 $\xi_j \in \{0, 1\}$，使 $P(\xi_j = 0) = p$、$P(\xi_j = 1) = 1 - p$，并用下面的量替换 $h_j$：
 
 $$
 h_j' = \frac{\xi_j h_j}{1 - p} =
@@ -67,17 +67,17 @@ h_j' = \frac{\xi_j h_j}{1 - p} =
 $$
 :eqlabel:`eq_dropout`
 
-Dividing the surviving activations by $1 - p$ during training (*inverted dropout*) keeps the expectation unbiased:
+训练期间把存活的激活除以 $1 - p$（*倒置暂退*），期望便保持无偏（unbiased）：
 
 $$\mathbb{E}[h_j'] = p \cdot 0 + (1 - p)\,\frac{h_j}{1 - p} = h_j, \qquad \mathrm{Var}[h_j'] = \frac{p}{1 - p}\,h_j^2.$$
 
-Because $\mathbb{E}[h_j'] = h_j$ is preserved during training, **at inference time we simply turn dropout off ($h_j' = h_j$) without any weight rescaling**. (Note that for a linear regression model with input dropout, the variance formula $\mathrm{Var}[x_j'] = \frac{p}{1-p}x_j^2$ adds an adaptive ridge penalty $\mathbb{E}[(\mathbf{w}^\top\mathbf{x}' + b - y)^2] = (\mathbf{w}^\top\mathbf{x} + b - y)^2 + \frac{p}{1-p}\sum_j x_j^2 w_j^2$ to the squared loss; in a deep nonlinear network, because $\mathbb{E}[\mathrm{ReLU}(z)] \neq \mathrm{ReLU}(\mathbb{E}[z])$, the deterministic test-time network is an effective approximation to the ensemble of $2^h$ thinned subnetworks—see Exercises :exref:`ex_dropout-monte-carlo-dropout` and :exref:`ex_dropout-geometric-mean`.)
+因为训练中保持了 $\mathbb{E}[h_j'] = h_j$，**推理（inference）时只需关闭暂退法（$h_j' = h_j$），不必对权重做任何重缩放**。（对带输入暂退的线性回归（linear regression）模型，方差公式 $\mathrm{Var}[x_j'] = \frac{p}{1-p}x_j^2$ 会给平方损失加上自适应的岭惩罚（ridge penalty）$\mathbb{E}[(\mathbf{w}^\top\mathbf{x}' + b - y)^2] = (\mathbf{w}^\top\mathbf{x} + b - y)^2 + \frac{p}{1-p}\sum_j x_j^2 w_j^2$；在深度非线性（nonlinear）网络里，由于 $\mathbb{E}[\mathrm{ReLU}(z)] \neq \mathrm{ReLU}(\mathbb{E}[z])$，确定性的测试时网络是 $2^h$ 个抽稀子网络（thinned subnetwork）所组成的集成（ensemble）的有效近似——见练习 :exref:`ex_dropout-monte-carlo-dropout` 与 :exref:`ex_dropout-geometric-mean`。）
 
-## Implementation
+## 实现（Implementation）
 
-### The Dropout Layer
+### 暂退层（The Dropout Layer）
 
-Our from-scratch `dropout_layer(X, dropout)` draws a uniform tensor in $[0, 1)$, keeps entries $\geq$ `dropout`, and divides by `1.0 - dropout` (returning zeros when `dropout == 1`):
+从零开始的 `dropout_layer(X, dropout)` 在 $[0, 1)$ 中抽取一个均匀分布的张量（tensor），保留那些 $\geq$ `dropout` 的元素，再除以 `1.0 - dropout`（当 `dropout == 1` 时返回全零）：
 
 ```{.python .input #dropout-implementation-from-scratch-1}
 %%tab mxnet
@@ -115,10 +115,7 @@ def dropout_layer(X, dropout, key):
     return mask.astype(X.dtype) * X / (1.0 - dropout)
 ```
 
-Let us test `dropout_layer` on a $2 \times 8$ tensor with dropout probabilities
-$0$, $0.5$, and $1$. We also apply $p = 0.2$ to a vector of one million ones and
-verify that its empirical mean and variance match the theoretical values $1$ and
-$p/(1 - p) = 0.25$.
+我们在一个 $2 \times 8$ 的张量上，以暂退概率 $0$、$0.5$ 和 $1$ 测试 `dropout_layer`。再把 $p = 0.2$ 作用到由一百万个 1 组成的向量（vector）上，核验其经验均值与方差是否分别等于理论值 $1$ 和 $p/(1 - p) = 0.25$。
 
 ```{.python .input #dropout-implementation-from-scratch-2}
 %%tab pytorch, tensorflow, mxnet
@@ -141,27 +138,27 @@ print(f'mean {float(Y.mean()):.3f}, '
 ```
 
 
-### Defining and Training the Model from Scratch
+### 从零开始定义并训练模型（Defining and Training the Model from Scratch）
 
-We apply dropout to the outputs of each hidden layer right after its ReLU activation (:numref:`fig_dropout2`)—active *only* during training. Below we define our He-initialized two-hidden-layer classifier `DropoutMLPScratch` ($784 \to 256 \to 256 \to 10$) with separate dropout probabilities `dropout_1` and `dropout_2`:
+我们把暂退法用在每个隐藏层紧接修正线性单元（rectified linear unit, ReLU）激活之后的输出上（:numref:`fig_dropout2`）——*只*在训练期间生效。下面定义采用 He 初始化（He initialization）的两隐藏层分类器（classifier）`DropoutMLPScratch`（$784 \to 256 \to 256 \to 10$），两层的暂退概率分别是 `dropout_1` 与 `dropout_2`：
 
-![Dropout silences a random subset of hidden units ($h_2$ and $h_5$ shown) and their incident connections on each training step.](../img/dropout2.svg)
+![暂退法在每个训练步上随机静默一部分隐藏单元（图中为 $h_2$ 与 $h_5$）以及与它们相连的连接。](../img/dropout2.svg)
 :label:`fig_dropout2`
 
 :begin_tab:`mxnet`
-The layers test `autograd.is_training()`, which is true only inside `autograd.record()`.
+这些层检查 `autograd.is_training()`，它只在 `autograd.record()` 内部为真。
 :end_tab:
 
 :begin_tab:`pytorch`
-The layers test `self.training`, which the trainer's `model.eval()` sets to `False`.
+这些层检查 `self.training`，训练器的 `model.eval()` 会把它设为 `False`。
 :end_tab:
 
 :begin_tab:`tensorflow`
-The layers test `self.training`, which our `Module.call` sets from the `training` argument Keras passes.
+这些层检查 `self.training`，我们的 `Module.call` 根据 Keras 传入的 `training` 参数来设置它。
 :end_tab:
 
 :begin_tab:`jax`
-The layers test `self.deterministic`, which the trainer's evaluation view sets to `True`.
+这些层检查 `self.deterministic`，训练器的评估视图会把它设为 `True`。
 :end_tab:
 
 ```{.python .input #dropout-defining-the-model}
@@ -284,7 +281,7 @@ class DropoutMLPScratch(d2l.Classifier):
         return H2 @ self.W3 + self.b3
 ```
 
-We now instantiate `DropoutMLPScratch` with `dropout_1 = 0.2` after the first hidden layer, `dropout_2 = 0.5` after the second, and learning rate `lr = 0.1` (packing the hyperparameters into `hparams` for reuse below), and train it for $20$ epochs on Fashion-MNIST:
+现在实例化 `DropoutMLPScratch`：第一个隐藏层之后取 `dropout_1 = 0.2`，第二个隐藏层之后取 `dropout_2 = 0.5`，学习率（learning rate）为 `lr = 0.1`（把这些超参数（hyperparameter）收进 `hparams`，供下文复用），并在 Fashion-MNIST 上训练 $20$ 轮：
 
 ```{.python .input #dropout-training}
 hparams = {'num_outputs': 10, 'num_hiddens_1': 256, 'num_hiddens_2': 256,
@@ -296,11 +293,11 @@ trainer.fit(model, data)
 ```
 
 
-Notice that during the opening epochs, training loss sits *above* validation loss because training loss is evaluated with noisy dropout masks active while validation loss runs the full deterministic network.
+请注意，在最初的几轮里，训练损失*高于*验证损失，因为训练损失是在带噪的暂退掩码开启时评估的，而验证损失运行的是完整的确定性网络。
 
-### Concise Implementation
+### 简洁实现（Concise Implementation）
 
-Using framework `Dropout` layers inside `Sequential`, we can express the exact same two-hidden-layer architecture in a few lines:
+把框架（framework）的 `Dropout` 层放进 `Sequential`，同样的两隐藏层架构用几行就能写出来：
 
 ```{.python .input #dropout-concise-implementation-1}
 %%tab mxnet
@@ -380,9 +377,9 @@ class DropoutMLP(d2l.Classifier):
 ```
 
 
-## Effects of Dropout under Label Noise
+## 标签噪声下的暂退效果（Effects of Dropout under Label Noise）
 
-On the full $60{,}000$-image Fashion-MNIST dataset over 20 epochs, an unregularized MLP barely overfits, leaving little room for dropout to shine. To watch dropout combat severe memorization, we return to the $1{,}000$-image noisy-label benchmark from :numref:`subsec_early_stopping`, corrupting $40\%$ of the training labels at random via `d2l.corrupt` ($\sim 36\%$ wrong labels, indexed by the Boolean mask `wrong = labels != y`):
+在全部 $60{,}000$ 张图像的 Fashion-MNIST 数据集（dataset）上训练 20 轮，未经正则化的多层感知机几乎不过拟合（overfitting），暂退法很少有用武之地。为了观察暂退法如何对抗严重的记忆，我们回到 :numref:`subsec_early_stopping` 中 $1{,}000$ 张图像的噪声标签基准（benchmark），用 `d2l.corrupt` 随机污染 $40\%$ 的训练标签（$\sim 36\%$ 的标签是错的，由布尔掩码 `wrong = labels != y` 索引）：
 
 ```{.python .input #dropout-noisy-labels-1}
 images = d2l.FashionMNIST(batch_size=2000)
@@ -393,7 +390,7 @@ labels = d2l.corrupt(y, 0.4, np.random.default_rng())
 wrong = labels != y  # The training labels that are now wrong
 ```
 
-We now train `DropoutMLP` for $200$ epochs on `(X, labels)` with dropout probability `p = 0` (no dropout) versus `p = 0.5` in both hidden layers, using `d2l.Tracker` to record accuracy on the corrupted training subset `X[wrong]` alongside held-out validation accuracy on `X_val`:
+现在在 `(X, labels)` 上把 `DropoutMLP` 训练 $200$ 轮：两个隐藏层的暂退概率同取 `p = 0`（无暂退法），与同取 `p = 0.5`，各训练一次，并用 `d2l.Tracker` 同时记录被污染训练子集 `X[wrong]` 上的准确率，以及留出的 `X_val` 上的验证准确率：
 
 ```{.python .input #dropout-noisy-labels-2}
 acc = {}
@@ -416,93 +413,52 @@ d2l.plot(list(range(1, 201)), [acc[0]['wrong labels'], acc[0.5]['wrong labels'],
 ```
 
 
-Look at the two trajectories:
+看这两条轨迹：
 
-- **Without dropout ($p = 0$):** By epoch 100, the MLP memorizes $100\%$ of the corrupted training labels, and validation accuracy degrades by $\sim 10$ percentage points from its early peak.
-- **With dropout ($p = 0.5$):** Memorization of wrong labels slows down. At epoch 200 the MLP reproduces roughly $70$–$85\%$ of them instead of all, and validation accuracy over the final 10 epochs is **3 to 6 percentage points higher** than for the unregularized network. The wrong-label curve is still rising, though: dropout delays the damage rather than removing it, which is why it is combined with early stopping.
+- **无暂退法（$p = 0$）：** 到第 100 轮，多层感知机记住了被污染训练标签的 $100\%$，验证准确率相对其早期峰值下降了 $\sim 10$ 个百分点。
+- **有暂退法（$p = 0.5$）：** 对错误标签的记忆变慢。到第 200 轮，多层感知机复现其中大约 $70$–$85\%$，而不是全部；最后 10 轮的验证准确率比未经正则化的网络**高出 3 到 6 个百分点**。不过错误标签的曲线仍在上升：暂退法推迟损害，而不是消除它，因此要与早停一起使用。
 
-In practice, dropout is most valuable precisely when parameter count dwarfs dataset size and training runs for many epochs (as in early-2010s vision classifiers like AlexNet in :numref:`sec_alexnet`); in single-pass foundation-model pretraining or directly before batch normalization layers (:numref:`sec_batch_norm`, where dropout's $1/(1-p)$ training variance inflation creates a train--test variance shift :cite:`Li.Chen.Hu.ea.2019`), dropout is typically reduced or omitted.
+实践中，暂退法恰恰在参数（parameter）个数远超数据集规模、且训练要持续许多轮时最有价值（例如 2010 年代初的视觉分类器，如 :numref:`sec_alexnet` 中的 AlexNet）；在基础模型（foundation model）的单遍预训练（pretraining）中，或者直接放在批量归一化（batch normalization）层之前（:numref:`sec_batch_norm`，那里暂退法的 $1/(1-p)$ 训练方差膨胀会造成训练与测试之间的方差偏移 :cite:`Li.Chen.Hu.ea.2019`），暂退法通常被减小或省去。
 
-## Summary
+## 小结
 
-Inverted dropout zeroes out each hidden activation independently with probability $p$ and rescales surviving activations by $1/(1 - p)$ during training. Because this rescaling preserves $\mathbb{E}[h_j'] = h_j$ while injecting variance $\frac{p}{1 - p}h_j^2$, the full unmasked network runs deterministically at test time without any weight rescaling. On small or noisy datasets where parameter count far exceeds sample size, dropout discourages fragile co-adaptation across hidden units, slows the memorization of corrupted labels, and lifts held-out accuracy by several percentage points. Because it delays rather than prevents eventual memorization, dropout works best alongside early stopping and weight decay.
+倒置暂退在训练时以概率 $p$ 把每个隐藏激活独立置零，并把存活激活按 $1/(1 - p)$ 重缩放。因为这一重缩放在注入方差 $\frac{p}{1 - p}h_j^2$ 的同时保持了 $\mathbb{E}[h_j'] = h_j$，测试时未加掩码的完整网络确定性地运行，无需任何权重重缩放。在参数个数远超样本（sample）量的小型或含噪数据集上，暂退法抑制隐藏单元之间脆弱的共适应，减慢对被污染标签的记忆，并把留出准确率提高几个百分点。因为它推迟而不是阻止最终的记忆，暂退法与早停、权重衰减配合时效果最好。
 
-## Exercises
+## 练习
 
-1. [code] **Dropout probabilities.** The model of this section drops units
-   with probability 0.2 after the first hidden layer and 0.5 after the
-   second.
-    1. Train it with the two probabilities swapped, with both set to 0.5,
-       and with both set to 0.8. For each run, report the best validation
-       accuracy. Which layer tolerates the higher probability?
-    1. The `Trainer` computes the training loss that it plots with the masks
-       switched on. After training, evaluate the loss on the training images
-       with the masks switched off, and compare the gap between training and
-       validation loss for the networks trained with and without dropout.
-1. **Dropout and He initialization.** The He initialization of
-   :numref:`subsec_he_init` chooses the variance of the weights so that the
-   mean square of the pre-activations stays the same from layer to layer.
-    1. During training, by what factor does dropout with probability $p$
-       change the mean square of the pre-activations of the next layer?
-       Give the factor for each of the two dropout layers of this section's
-       model.
-    1. In a network with $K - 1$ hidden layers, each followed by dropout
-       with probability $p$, how does the factor grow with $K$? Should the
-       initialization correct for it, given that the network runs without
-       dropout at test time? Relate your answer to the mismatch between
-       training and test that dropout causes before a batch normalization
-       layer.
+1. [code] **暂退概率。** 本节的模型在第一个隐藏层之后以概率 0.2 丢弃单元，在第二个隐藏层之后以概率 0.5 丢弃。
+    1. 把两个概率对调、都设为 0.5，以及都设为 0.8，各训练一次。对每次运行报告最佳验证准确率。哪一层能容忍更高的概率？
+    1. `Trainer` 绘图所用的训练损失是在掩码开启时计算的。训练结束后，在掩码关闭的情况下评估训练图像上的损失，并比较有暂退法与无暂退法的网络在训练损失和验证损失之间的差距。
+1. **暂退法与 He 初始化。** :numref:`subsec_he_init` 的 He 初始化选择权重的方差，使预激活（pre-activation）的均方（mean square）从一层到下一层保持不变。
+    1. 训练期间，概率为 $p$ 的暂退法把下一层预激活的均方改变多少倍？给出本节模型两个暂退层各自的倍数。
+    1. 若网络有 $K - 1$ 个隐藏层，每个后面都以概率 $p$ 做暂退，这个倍数如何随 $K$ 增长？考虑到测试时网络并不使用暂退法，初始化是否应当对此做出修正？把你的答案与暂退法放在批量归一化层之前所造成的训练与测试失配联系起来。
 
-1. [code] **Monte Carlo dropout.** Instead of switching dropout off at test
-   time, keep it on in the trained `DropoutMLPScratch` and run $T = 20$
-   forward passes per validation image, then average the softmax outputs
-   :cite:`Gal.Ghahramani.2016`. Compare the accuracy and the calibration
-   (the mean of the largest softmax probability against the accuracy) with
-   those of the single pass of the full network. How does the accuracy
-   change as $T$ grows from 1 to 20?
+1. [code] **蒙特卡洛暂退（Monte Carlo dropout）。** 测试时不要关闭暂退法，而是在训练好的 `DropoutMLPScratch` 中保持它开启，对每张验证图像做 $T = 20$ 次前向传播，再对 softmax 输出取平均 :cite:`Gal.Ghahramani.2016`。把准确率与校准（calibration）（最大 softmax 概率的均值相对于准确率）同完整网络的单次前向传播相比较。当 $T$ 从 1 增长到 20 时，准确率如何变化？
    :exlabel:`ex_dropout-monte-carlo-dropout`
-1. [code] **Dropout and weight decay.** Weight decay and dropout both
-   regularize the model of this section, by different mechanisms. Measure
-   each run by its best validation accuracy and by the gap between training
-   and validation loss, with both losses evaluated with the masks switched
-   off.
-    1. With both dropout probabilities set to zero, add weight decay as in
-       :numref:`sec_weight_decay` at strengths
-       $\lambda \in \{10^{-4}, 10^{-3}, 10^{-2}\}$. Compare these runs
-       with the runs with and without dropout of this section.
-    1. Keep the dropout probabilities at 0.2 and 0.5, and add weight decay
-       at the same strengths. Are the effects of the two regularizers
-       additive, do they show diminishing returns, or do they cancel each
-       other out?
-1. **Dropout at test time.** ● Set `dropout_1` to zero, so that only the
-   second hidden layer is masked, and let $\boldsymbol{\xi}$ range over its
-   masks. Let $\mathbf{o}(\boldsymbol{\xi})$ and $\hat{\mathbf{y}}(\boldsymbol{\xi})$
-   be the logits and the softmax output under mask $\boldsymbol{\xi}$, which
-   occurs with probability $P(\boldsymbol{\xi})$. Show that the logits of the
-   full network equal $\sum_{\boldsymbol{\xi}} P(\boldsymbol{\xi})\, \mathbf{o}(\boldsymbol{\xi})$.
-   Show further that its softmax output equals the normalized weighted
-   geometric mean
+1. [code] **暂退法与权重衰减。** 权重衰减与暂退法都以不同的机制正则化本节的模型。每次运行以其最佳验证准确率，以及训练损失与验证损失之差来衡量；两种损失都在掩码关闭时计算。
+    1. 把两个暂退概率都设为零，并按 :numref:`sec_weight_decay` 加入强度为 $\lambda \in \{10^{-4}, 10^{-3}, 10^{-2}\}$ 的权重衰减。将这些运行与本节有暂退法和无暂退法的运行相比较。
+    1. 保持暂退概率为 0.2 与 0.5，并加入同样强度的权重衰减。两种正则化方法的效果是相加、呈现收益递减，还是相互抵消？
+1. **测试时的暂退法。** ● 把 `dropout_1` 设为零，从而只对第二个隐藏层做掩码，并让 $\boldsymbol{\xi}$ 遍历这些掩码。令 $\mathbf{o}(\boldsymbol{\xi})$ 与 $\hat{\mathbf{y}}(\boldsymbol{\xi})$ 分别为掩码 $\boldsymbol{\xi}$ 下的 logit 与 softmax 输出，该掩码以概率 $P(\boldsymbol{\xi})$ 出现。证明完整网络的 logit 等于 $\sum_{\boldsymbol{\xi}} P(\boldsymbol{\xi})\, \mathbf{o}(\boldsymbol{\xi})$。进一步证明，其 softmax 输出等于归一化的加权几何平均（geometric mean）
 
     $$\tilde{y}_j = \frac{\prod_{\boldsymbol{\xi}} \hat{y}_j(\boldsymbol{\xi})^{P(\boldsymbol{\xi})}}{\sum_k \prod_{\boldsymbol{\xi}} \hat{y}_k(\boldsymbol{\xi})^{P(\boldsymbol{\xi})}}.$$
 
-    Explain why neither equality holds in general once `dropout_1` is
-    nonzero.
+    解释一旦 `dropout_1` 不为零，这两个等式为何一般不再成立。
    :exlabel:`ex_dropout-geometric-mean`
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/100)
+[讨论](https://d2l.discourse.group/t/100)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/101)
+[讨论](https://d2l.discourse.group/t/101)
 :end_tab:
 
 :begin_tab:`tensorflow`
-[Discussions](https://d2l.discourse.group/t/261)
+[讨论](https://d2l.discourse.group/t/261)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/17987)
+[讨论](https://d2l.discourse.group/t/17987)
 :end_tab:
 
 <!-- slides -->
@@ -511,17 +467,17 @@ Inverted dropout zeroes out each hidden activation independently with probabilit
 ::: {.cover}
 [Dive into Deep Learning · §4.6]{.kicker}
 
-Dropout: Regularization via Multiplicative Hidden Noise<br>**co-adaptation · inverted dropout $1/(1-p)$ · train vs. test semantics · slowing noisy-label memorization**
+暂退法：借隐藏层中的乘性噪声做正则化<br>**共适应 · 倒置暂退 $1/(1-p)$ · 训练与测试的语义 · 减慢噪声标签的记忆**
 :::
 :::
 
-::: {.slide title="Why Inject Random Noise Into Hidden Units?"}
-[Motivation & Co-Adaptation]{.kicker}
+::: {.slide title="为何向隐藏单元注入随机噪声？"}
+[动机与共适应]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Three complementary regularizers:** Weight decay penalizes large weight norms $\|\mathbf{W}\|_{\textrm{F}}^2$; early stopping halts before late-stage noise memorization; **dropout** (Srivastava et al., 2014) randomly zeroes out each hidden unit with probability $p$ on every training step.
-- **Preventing hidden-unit co-adaptation:** When units are always present together, groups of neurons can conspire to fix isolated training errors. Random masking forces every unit to extract features useful alongside random subsets of partners.
+- **三种互补的正则化方法：** 权重衰减惩罚大的权重范数（norm）$\|\mathbf{W}\|_{\textrm{F}}^2$；早停在后期的噪声记忆之前停下；**暂退法**（Srivastava 等人，2014）在每个训练步上以概率 $p$ 随机把每个隐藏单元置零。
+- **防止隐藏单元共适应：** 当这些单元总是同时在场时，成组的神经元（neuron）会合力修补孤立的训练误差。随机掩码迫使每个单元提取出与随机一部分搭档放在一起仍然有用的特征。
 :::
 
 ::: {.col .fig .big}
@@ -530,15 +486,15 @@ Dropout: Regularization via Multiplicative Hidden Noise<br>**co-adaptation · in
 :::
 :::
 
-::: {.slide title="Warm-Up: Input Noise Equals L2 Weight Decay"}
-[Noise as Regularization]{.kicker}
+::: {.slide title="热身：输入噪声等价于 ℓ₂ 权重衰减"}
+[噪声即正则化]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\mathbb{E}_{\boldsymbol{\epsilon}}\!\left[\bigl(\mathbf{w}^\top(\mathbf{x} + \boldsymbol{\epsilon}) + b - y\bigr)^2\right] = (\mathbf{w}^\top\mathbf{x} + b - y)^2 + s^2\|\mathbf{w}\|_2^2$$
 
-- **Bishop's equivalence (1995):** Perturbing inputs by zero-mean noise $\boldsymbol{\epsilon}$ with variance $s^2$ has zero cross-term ($\mathbb{E}[\boldsymbol{\epsilon}] = \mathbf{0}$) and adds an exact $\ell_2$ ridge penalty $s^2\|\mathbf{w}\|_2^2$.
-- **From additive to multiplicative noise:** Dropout extends noise injection to binary multiplicative masking across every hidden layer.
+- **Bishop 的等价（1995）：** 用方差为 $s^2$ 的零均值噪声 $\boldsymbol{\epsilon}$ 扰动输入，交叉项为零（$\mathbb{E}[\boldsymbol{\epsilon}] = \mathbf{0}$），并精确地加上 $\ell_2$ 岭惩罚 $s^2\|\mathbf{w}\|_2^2$。
+- **从加性（additive）噪声到乘性噪声：** 暂退法把噪声注入推广为每一个隐藏层上的二元乘性掩码。
 :::
 
 ::: {.col .fig}
@@ -547,15 +503,15 @@ $$\mathbb{E}_{\boldsymbol{\epsilon}}\!\left[\bigl(\mathbf{w}^\top(\mathbf{x} + \
 :::
 :::
 
-::: {.slide title="Inverted Dropout: Masking and 1/(1 − p) Rescaling"}
-[Mathematical Formulation]{.kicker}
+::: {.slide title="倒置暂退：掩码与 1/(1 − p) 重缩放"}
+[数学表述]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$h_j' = \frac{\xi_j\, h_j}{1 - p}, \qquad \xi_j \sim \mathrm{Bernoulli}(1 - p)$$
 
-- **Unbiased training expectation ($\mathbb{E}[h_j'] = h_j$):** Dividing surviving units by $1 - p$ during training ensures $\mathbb{E}[h_j'] = p \cdot 0 + (1 - p)\frac{h_j}{1 - p} = h_j$.
-- **Zero test-time overhead:** At inference time we simply disable dropout ($h_j' = h_j$) with no weight rescaling needed.
+- **无偏的训练期望（$\mathbb{E}[h_j'] = h_j$）：** 训练期间把存活单元除以 $1 - p$，即可保证 $\mathbb{E}[h_j'] = p \cdot 0 + (1 - p)\frac{h_j}{1 - p} = h_j$。
+- **测试时没有额外开销：** 推理时只需关闭暂退法（$h_j' = h_j$），无需重缩放权重。
 :::
 
 ::: {.col .fig}
@@ -564,15 +520,15 @@ $$h_j' = \frac{\xi_j\, h_j}{1 - p}, \qquad \xi_j \sim \mathrm{Bernoulli}(1 - p)$
 :::
 :::
 
-::: {.slide title="Variance Inflation Under Inverted Dropout"}
-[Second-Moment Scaling]{.kicker}
+::: {.slide title="倒置暂退下的方差膨胀"}
+[二阶矩（second moment）缩放]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\mathbb{E}\bigl[(h_j')^2\bigr] = \frac{h_j^2}{1 - p}, \qquad \mathrm{Var}[h_j'] = \frac{p}{1 - p}\,h_j^2$$
 
-- **Multiplicative noise scale:** At $p = 0.5$, survivors double ($2\times$) and the injected standard deviation equals $100\%$ of $|h_j|$; at $p = 0.8$, survivors scale by $5\times$ ($\textrm{std} = 2|h_j|$).
-- **Second-moment shift:** Because training inflates $\mathbb{E}[(h_j')^2]$ by $\frac{1}{1-p}$, placing dropout directly before BatchNorm shifts its running variance between training and inference.
+- **乘性噪声的尺度：** 当 $p = 0.5$ 时，存活激活变为原来的两倍（$2\times$），注入的标准差（standard deviation）等于 $|h_j|$ 的 $100\%$；当 $p = 0.8$ 时，存活激活放大为 $5\times$（$\textrm{std} = 2|h_j|$）。
+- **二阶矩偏移：** 因为训练把 $\mathbb{E}[(h_j')^2]$ 放大了 $\frac{1}{1-p}$ 倍，把暂退法直接放在批量归一化之前，会使其运行方差在训练与推理之间发生偏移。
 :::
 
 ::: {.col .fig}
@@ -581,53 +537,53 @@ $$\mathbb{E}\bigl[(h_j')^2\bigr] = \frac{h_j^2}{1 - p}, \qquad \mathrm{Var}[h_j'
 :::
 :::
 
-::: {.slide title="Adaptive Ridge Penalty vs. Nonlinear Test-Time Mismatch"}
-[Linear Exactness vs. ReLU Approximation]{.kicker}
+::: {.slide title="自适应岭惩罚与非线性的测试时失配"}
+[线性情形的精确性与 ReLU 近似]{.kicker}
 
-How does the deterministic test-time network ($h_j' = h_j$) relate to the $2^h$ random subnetworks sampled during training?
+确定性的测试时网络（$h_j' = h_j$）与训练期间抽到的 $2^h$ 个随机子网络之间是什么关系？
 
 ::: {.cols}
 ::: {.col}
-**1. Exact adaptive ridge on a linear layer:**
+**1. 线性层上精确的自适应岭惩罚：**
 
 $$\mathbb{E}_{\boldsymbol{\xi}}\!\left[(\mathbf{w}^\top\mathbf{x}' + b - y)^2\right] = (\mathbf{w}^\top\mathbf{x} + b - y)^2 + \frac{p}{1 - p}\sum_{j=1}^d x_j^2 w_j^2$$
 
-- Penalizes each weight $w_j^2$ in proportion to its feature energy $x_j^2$ (frequent features are regularized more strongly).
+- 每个权重 $w_j^2$ 按其特征能量（feature energy）$x_j^2$ 的比例受罚（出现频繁的特征受到更强的正则化）。
 :::
 
 ::: {.col}
-**2. Nonlinear expectation mismatch ($\mathbb{E}[\mathrm{ReLU}(z)] \neq \mathrm{ReLU}(\mathbb{E}[z])$):**
+**2. 非线性的期望失配（$\mathbb{E}[\mathrm{ReLU}(z)] \neq \mathrm{ReLU}(\mathbb{E}[z])$）：**
 
-| $(h_1', h_2')$ at $p = 0.5$ | $(0, 0)$ | $(2, 0)$ | $(0, 2)$ | $(2, 2)$ |
+| $p = 0.5$ 时的 $(h_1', h_2')$ | $(0, 0)$ | $(2, 0)$ | $(0, 2)$ | $(2, 2)$ |
 |:--|--:|--:|--:|--:|
-| Pre-activation $z = h_1' - h_2'$ | $0$ | $+2$ | $-2$ | $0$ |
+| 预激活 $z = h_1' - h_2'$ | $0$ | $+2$ | $-2$ | $0$ |
 | $\mathrm{ReLU}(z) = \max(z, 0)$ | $0$ | $2$ | $0$ | $0$ |
 
-- Average of thinned ReLUs is $\mathbb{E}[\mathrm{ReLU}(z)] = 0.5$, whereas deterministic test network gives $\mathrm{ReLU}(\mathbb{E}[z]) = \mathrm{ReLU}(0) = 0$.
+- 各抽稀 ReLU 的平均为 $\mathbb{E}[\mathrm{ReLU}(z)] = 0.5$，而确定性的测试网络给出 $\mathrm{ReLU}(\mathbb{E}[z]) = \mathrm{ReLU}(0) = 0$。
 :::
 :::
 :::
 
-::: {.slide title="Implementing Inverted Dropout in Three Lines of Code"}
-[From-Scratch Layer]{.kicker}
+::: {.slide title="用三行代码实现倒置暂退"}
+[从零开始的层]{.kicker}
 
-Our `dropout_layer(X, dropout)` draws uniform random numbers in $[0, 1)$, keeps entries $\ge p$, and rescales by $1 / (1 - p)$:
+我们的 `dropout_layer(X, dropout)` 在 $[0, 1)$ 上抽取均匀随机数，保留 $\ge p$ 的元素，并按 $1 / (1 - p)$ 重缩放：
 
 @dropout-implementation-from-scratch-1
 
 @!dropout-implementation-from-scratch-2
 :::
 
-::: {.slide title="Where Dropout Sits in a Multi-Layer MLP"}
-[Architecture & Mode Switching]{.kicker}
+::: {.slide title="暂退法在多层感知机中的位置"}
+[架构与模式切换]{.kicker}
 
-We insert dropout immediately after each hidden layer's ReLU activation—active **only during training** and bypassed during validation/inference:
+我们把暂退法紧接在每个隐藏层的 ReLU 激活之后——**仅在训练期间**生效，验证与推理时则被旁路：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Two-hidden-layer Fashion-MNIST MLP:** $784 \to 256 \to 256 \to 10$ ($269{,}322$ parameters, He-initialized).
-- **Layerwise dropout schedule:** Lower dropout near the input (`dropout_1 = 0.2`) to preserve raw feature signal; stronger dropout deeper (`dropout_2 = 0.5`) where co-adaptation risk is highest.
-- **Backward pass automatically masked:** Because $h_j' = \frac{\xi_j}{1 - p}h_j$, autograd multiplies gradients through dropped units by $0$ and surviving units by $\frac{1}{1 - p}$.
+- **两隐藏层的 Fashion-MNIST 多层感知机：** $784 \to 256 \to 256 \to 10$（$269{,}322$ 个参数，He 初始化）。
+- **逐层的暂退安排：** 靠近输入处暂退更弱（`dropout_1 = 0.2`），以保留原始特征信号；更深处更强（`dropout_2 = 0.5`），共适应的风险在那里最高。
+- **反向传播（backward pass）自动带上掩码：** 由于 $h_j' = \frac{\xi_j}{1 - p}h_j$，自动微分（autograd）把流经被丢弃单元的梯度（gradient）乘以 $0$，把流经存活单元的梯度乘以 $\frac{1}{1 - p}$。
 :::
 
 ::: {.col .fig .big}
@@ -636,23 +592,23 @@ We insert dropout immediately after each hidden layer's ReLU activation—active
 :::
 :::
 
-::: {.slide title="Defining and Training DropoutMLPScratch"}
-[From-Scratch Model]{.kicker}
+::: {.slide title="定义并训练 DropoutMLPScratch"}
+[从零开始的模型]{.kicker}
 
-In `DropoutMLPScratch`, we guard each `dropout_layer` call with the framework's training-mode flag:
+在 `DropoutMLPScratch` 中，每一次 `dropout_layer` 调用都由框架的训练模式标志来控制：
 
 @dropout-defining-the-model
 :::
 
-::: {.slide title="20-Epoch Training Curve on Full Fashion-MNIST"}
-[Full-Dataset Benchmark]{.kicker}
+::: {.slide title="完整 Fashion-MNIST 上的 20 轮训练曲线"}
+[全数据集基准]{.kicker}
 
-Training `DropoutMLPScratch` for $20$ epochs on all $60{,}000$ images reaches $\sim 87\%$ validation accuracy:
+在全部 $60{,}000$ 张图像上把 `DropoutMLPScratch` 训练 $20$ 轮，验证准确率达到 $\sim 87\%$：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Why training loss sits *above* validation loss early on:** `train_loss` is evaluated on noisy, thinned networks ($p_1 = 0.2, p_2 = 0.5$), whereas `val_loss` uses the clean unmasked ensemble approximation.
-- **Little overfitting on $60{,}000$ clean images:** Over $20$ epochs, even an unregularized MLP barely overfits the full dataset—to see dropout's true power, we test under label noise next.
+- **为何训练损失一开始*高于*验证损失：** `train_loss` 是在带噪的抽稀网络上评估的（$p_1 = 0.2, p_2 = 0.5$），而 `val_loss` 使用的是干净、未加掩码的集成近似。
+- **在 $60{,}000$ 张干净图像上几乎不过拟合：** 经过 $20$ 轮，即便未经正则化的多层感知机也几乎不过拟合整个数据集——要看到暂退法真正的效力，下一步就在标签噪声下检验。
 :::
 
 ::: {.col .fig .big}
@@ -661,23 +617,23 @@ Training `DropoutMLPScratch` for $20$ epochs on all $60{,}000$ images reaches $\
 :::
 :::
 
-::: {.slide title="Concise Implementation with Framework Dropout Layers"}
-[High-Level API]{.kicker}
+::: {.slide title="用框架的 Dropout 层做简洁实现"}
+[高层 API]{.kicker}
 
-Framework `Sequential` containers interleave `Dropout(p)` modules after each `ReLU`, automatically toggling masks between `train` and `eval` modes inside `Trainer`:
+框架的 `Sequential` 容器在每个 `ReLU` 之后放入 `Dropout(p)` 模块，并在 `Trainer` 内于 `train` 与 `eval` 模式之间自动切换掩码：
 
 @dropout-concise-implementation-1
 :::
 
-::: {.slide title="Combatting Memorization Under 40% Label Corruption"}
-[Label-Noise Stress Test]{.kicker}
+::: {.slide title="在 40% 标签污染下对抗记忆"}
+[标签噪声压力测试]{.kicker}
 
-On the $1{,}000$-image benchmark with $40\%$ of labels redrawn ($\sim 36\%$ wrong), we train `DropoutMLP` for $200$ epochs with $p = 0$ vs. $p = 0.5$:
+在 $1{,}000$ 张图像的基准上，有 $40\%$ 的标签被重新抽取（$\sim 36\%$ 是错的）。我们以 $p = 0$ 与 $p = 0.5$ 把 `DropoutMLP` 训练 $200$ 轮：
 
 ::: {.cols .vc}
 ::: {.col}
-- **No dropout ($p = 0$, blue):** Memorizes $100\%$ of the wrong labels by epoch 100 (`C0--`), dragging validation accuracy (`C0-`) down by $\sim 10$ points from its early peak.
-- **With dropout ($p = 0.5$, orange):** Slows wrong-label memorization (`C1--`, $70$–$85\%$ reproduced at epoch 200 and still rising) and finishes **3 to 6 percentage points higher** in validation accuracy (`C1-`).
+- **无暂退法（$p = 0$，蓝色）：** 到第 100 轮记住错误标签的 $100\%$（`C0--`），并把验证准确率（`C0-`）从早期峰值拉低 $\sim 10$ 个点。
+- **有暂退法（$p = 0.5$，橙色）：** 减慢对错误标签的记忆（`C1--`，到第 200 轮复现 $70$–$85\%$，且仍在上升），验证准确率（`C1-`）最终**高出 3 到 6 个百分点**。
 :::
 
 ::: {.col .fig .big}
@@ -686,14 +642,14 @@ On the $1{,}000$-image benchmark with $40\%$ of labels redrawn ($\sim 36\%$ wron
 :::
 :::
 
-::: {.slide title="Three Complementary Interpretations of Dropout"}
-[Theoretical Perspectives]{.kicker}
+::: {.slide title="暂退法的三种互补解释"}
+[理论视角]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Adaptive noise regularization:** Injects multiplicative variance $\mathrm{Var}[h_j'] = \frac{p}{1-p}h_j^2$, penalizing high-energy feature weights $\propto \frac{p}{1-p}x_j^2 w_j^2$.
-- **Anti-co-adaptation (Hinton et al.):** Any pair of units co-occurs with probability $(1 - p)^2$ ($25\%$ at $p = 0.5$), breaking fragile multi-unit conspiracies on noisy labels.
-- **Implicit subnetwork ensemble:** Shares weights across $2^h$ thinned subnetworks ($2^{512} \approx 10^{154}$ masks in our 2-layer MLP).
+- **自适应的噪声正则化：** 注入乘性方差 $\mathrm{Var}[h_j'] = \frac{p}{1-p}h_j^2$，并按 $\propto \frac{p}{1-p}x_j^2 w_j^2$ 惩罚高能量的特征权重。
+- **对抗共适应（Hinton 等人）：** 任意一对单元同时出现的概率为 $(1 - p)^2$（$p = 0.5$ 时为 $25\%$），从而拆散噪声标签上脆弱的多单元合谋。
+- **隐式的子网络集成：** 在 $2^h$ 个抽稀子网络之间共享权重（我们这个两层多层感知机中有 $2^{512} \approx 10^{154}$ 个掩码）。
 :::
 
 ::: {.col .fig .big}
@@ -702,14 +658,14 @@ On the $1{,}000$-image benchmark with $40\%$ of labels redrawn ($\sim 36\%$ wron
 :::
 :::
 
-::: {.slide title="When to Use Dropout—and When to Avoid It"}
-[Modern Engineering Guidelines]{.kicker}
+::: {.slide title="何时使用暂退法，何时避开它"}
+[现代工程准则]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Dense layers on small/noisy data ($p \in [0.2, 0.5]$):** High $p/n$ ratio across many epochs creates strong co-adaptation risk.
-- **Multi-epoch Transformers ($p \approx 0.1$) vs. single-epoch LLMs ($p = 0.0$):** Single-pass pretraining over trillions of tokens sees fresh data every step, so epoch memorization cannot build up.
-- **Avoid directly before BatchNorm ($p = 0.0$):** Training second-moment inflation $\frac{1}{1-p}$ causes a train/test variance shift in BatchNorm's running statistics (Li et al., 2019).
+- **小规模或含噪数据上的稠密层（dense layer）（$p \in [0.2, 0.5]$）：** 许多轮上很高的 $p/n$ 比值会带来强烈的共适应风险。
+- **多轮的 Transformer（$p \approx 0.1$）对照单轮的大语言模型（large language model, LLM）（$p = 0.0$）：** 在数万亿词元（token）上做单遍预训练时，每一步看到的都是新数据，按轮积累的记忆无从建立。
+- **避免直接放在批量归一化之前（$p = 0.0$）：** 训练时的二阶矩膨胀 $\frac{1}{1-p}$ 会使批量归一化的运行统计在训练与测试之间产生方差偏移（Li 等人，2019）。
 :::
 
 ::: {.col .fig .big}
@@ -718,32 +674,32 @@ On the $1{,}000$-image benchmark with $40\%$ of labels redrawn ($\sim 36\%$ wron
 :::
 :::
 
-::: {.slide title="Concept Check: Inverted Dropout, Partners & Variance"}
-[Check]{.kicker}
+::: {.slide title="概念检查：倒置暂退、搭档与方差"}
+[检查]{.kicker}
 
-Test your command of dropout mathematics and systems behavior:
+检验你对暂退法的数学与系统行为掌握得如何：
 
-1. **Extreme dropout ($p = 0.8$):** If a hidden unit has activation $h_j = 1.0$ and we apply inverted dropout with $p = 0.8$, what value does a surviving unit take, and what are $\mathbb{E}[h_j']$ and $\mathrm{Var}[h_j']$?
-2. **Pairwise co-adaptation probability:** In a 256-unit hidden layer with $p = 0.5$, how many units survive on average per example, and on what fraction of training steps are three specific partner units $(j_1, j_2, j_3)$ *all* active together?
-3. **Forgetting to turn off dropout at test time:** What symptoms appear if you accidentally leave the model in training mode during validation?
+1. **极端暂退（$p = 0.8$）：** 若某个隐藏单元的激活为 $h_j = 1.0$，并使用 $p = 0.8$ 的倒置暂退，存活单元取值多少，$\mathbb{E}[h_j']$ 与 $\mathrm{Var}[h_j']$ 又是多少？
+2. **成对共适应的概率：** 在有 256 个单元、$p = 0.5$ 的隐藏层里，每个样例平均存活多少个单元？三个特定搭档单元 $(j_1, j_2, j_3)$ 在训练步的多大比例上*全部*同时活跃？
+3. **忘记在测试时关闭暂退法：** 若验证时不小心把模型留在训练模式，会出现哪些症状？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. **At $p = 0.8$:** Survivors are scaled to $1 / (1 - 0.8) = 5.0$ (occurring $20\%$ of the time). The mean is $\mathbb{E}[h_j'] = 0.2 \times 5.0 = 1.0$, and the variance is $\mathrm{Var}[h_j'] = \frac{0.8}{0.2}(1.0)^2 = 4.0$ (standard deviation $2.0 = 2|h_j|$).
-2. **Partner survival:** On average $256 \times 0.5 = 128$ units survive, and any triple $(j_1, j_2, j_3)$ co-occurs on only $(1 - 0.5)^3 = 1/8 = 12.5\%$ of steps.
-3. **Test-time bug:** Validation predictions become non-deterministic across calls and suffer lower single-pass accuracy (unless averaged across $T \ge 20$ Monte Carlo passes).
+1. **当 $p = 0.8$ 时：** 存活激活被缩放到 $1 / (1 - 0.8) = 5.0$（出现的时间占 $20\%$）。均值为 $\mathbb{E}[h_j'] = 0.2 \times 5.0 = 1.0$，方差为 $\mathrm{Var}[h_j'] = \frac{0.8}{0.2}(1.0)^2 = 4.0$（标准差为 $2.0 = 2|h_j|$）。
+2. **搭档的存活：** 平均存活 $256 \times 0.5 = 128$ 个单元，任意三元组 $(j_1, j_2, j_3)$ 只在 $(1 - 0.5)^3 = 1/8 = 12.5\%$ 的步上同时出现。
+3. **测试时的缺陷：** 验证预测在不同次调用之间不再确定，单次前向的准确率也会更低（除非对 $T \ge 20$ 次蒙特卡洛前向取平均）。
 :::
 :::
 
-::: {.slide title="Summary: Dropout Regularization"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：暂退法正则化"}
+[要点]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Unbiased inverted mask:** $h_j' = \frac{\xi_j h_j}{1 - p}$ keeps $\mathbb{E}[h_j'] = h_j$ during training so the test-time network runs completely unscaled ($h_j' = h_j$).
-- **Adaptive regularization:** Injects multiplicative variance $\mathrm{Var}[h_j'] = \frac{p}{1-p}h_j^2$, acting as an energy-weighted $\ell_2$ penalty on linear layers.
-- **Empirical impact:** On $40\%$-corrupted Fashion-MNIST ($n = 1{,}000$), $p = 0.5$ slows wrong-label memorization and lifts validation accuracy by $3$–$6$ percentage points.
+- **无偏的倒置掩码：** $h_j' = \frac{\xi_j h_j}{1 - p}$ 使训练期间保持 $\mathbb{E}[h_j'] = h_j$，因此测试时网络完全不做缩放地运行（$h_j' = h_j$）。
+- **自适应正则化：** 注入乘性方差 $\mathrm{Var}[h_j'] = \frac{p}{1-p}h_j^2$，在线性层上相当于按能量加权的 $\ell_2$ 惩罚。
+- **经验上的影响：** 在 $40\%$ 的标签被污染的 Fashion-MNIST（$n = 1{,}000$）上，$p = 0.5$ 减慢对错误标签的记忆，并把验证准确率提高 $3$–$6$ 个百分点。
 :::
 
 ::: {.col .fig .big}
@@ -751,4 +707,3 @@ Test your command of dropout mathematics and systems behavior:
 :::
 :::
 :::
-

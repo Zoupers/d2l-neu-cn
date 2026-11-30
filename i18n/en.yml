@@ -50,6 +50,10 @@ fonts.emphasis: italic
 # null: not set. Set it only for languages whose babel module works with
 # XeLaTeX (de, fr, es, pt, ...).
 pdf.lang: null
+# true: the book sidebar and the on-this-page TOC drop a trailing fullwidth
+# gloss （English）. Page headings keep it. The parenthesis must contain no
+# CJK and at least one Latin letter, so a Chinese note in parentheses stays.
+toc.drop_gloss: false
 # Overrides of Quarto's own language strings (keys of Quarto's
 # share/language/_language.yml), e.g. quarto.crossref-ch-prefix: 第
 # English needs none.

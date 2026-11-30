@@ -3,37 +3,14 @@
 tab.interact_select('mxnet', 'pytorch', 'tensorflow', 'jax')
 ```
 
-# Parameters, State, and Memory
+# 参数、状态与内存（Parameters, State, and Memory）
 :label:`sec_parameters`
 
-In the previous section, we organized models as trees of modules so frameworks
-can find every parameter automatically. Until now we could let the framework
-manage those tensors behind the scenes without asking what else a model holds or
-how much memory training requires. At small scale, those details rarely bite. At
-large scale, they dominate every engineering decision. Consider an
-8-billion-parameter model such as the Llama 3 model from
-:numref:`sec_model_construction`. Storing its weights in 32-bit floating point
-takes 32 GB, yet *training* it requires four times as much (128 GB) before
-processing a single example: every parameter needs a matching gradient, and the
-Adam optimizer (:numref:`sec_adam`) maintains two additional tensors of the same
-size for running averages of the gradients and squared gradients. That already
-exceeds the memory of an 80 GB GPU.
+在上一节里，我们把模型（model）组织成模块（module）树，使框架（framework）能自动找到每一个参数（parameter）。到目前为止，我们可以让框架在幕后管理这些张量（tensor），而不必追问模型还持有别的什么、训练（training）又需要多少内存（memory）。规模小时，这些细节很少成为问题。规模一大，它们就主导每一项工程决策。考虑一个 80 亿参数的模型，例如 :numref:`sec_model_construction` 中的 Llama 3。把它的权重（weight）存成 32 位浮点数要占 32 GB，然而*训练*它、哪怕还没处理单个样本，就要四倍于此（128 GB）：每个参数都需要一份对应的梯度（gradient），而 Adam 优化器（optimizer，:numref:`sec_adam`）还要再维护两个同样大小的张量，分别存放梯度及其平方的运行平均。这已经超过一块 80 GB 图形处理器（graphics processing unit, GPU）的内存。
 
-Computing such budgets accurately requires knowing every tensor a model owns and
-the role each one plays. Everyday workflows depend on the exact same inventory:
-checkpoints must capture every persistent tensor the forward pass depends on,
-GPU transfers must move them all together, and fine-tuning must specify cleanly
-which tensors the optimizer may update.
+要准确算出这样的预算，必须知道模型拥有的每一个张量，以及各自扮演的角色。日常工作流依赖的正是同一份清单：检查点（checkpoint）必须捕获前向传播（forward pass）所依赖的每一个持久张量，向 GPU 的传输必须把它们一起搬走，微调（fine-tuning）则必须干净地指明优化器可以更新哪些张量。
 
-Frameworks unify all of these operations through *registration*
-(:numref:`sec_model_construction`): each layer registers its tensors into the
-module tree under structured names, allowing optimizers, checkpoint savers, and
-device-transfer routines to walk that single tree. This section surveys that
-state tree in three parts. First, we distinguish trainable *parameters* from
-non-trainable *buffers*. Second, we account for training memory in bytes per
-parameter and show how to count parameters without allocating their storage.
-Third, we cover two recurring parameter patterns, weight tying and parameter
-freezing, used throughout language modeling and transfer learning.
+框架通过*注册*（registration）（:numref:`sec_model_construction`）把这些操作统一起来：每一层（layer）都把张量以结构化的名字注册进模块树，于是优化器、保存检查点的程序和设备（device）转移例程都可以遍历这一棵树。本节分三部分审视这棵状态（state）树。首先，区分可训练（trainable）的*参数*与不可训练的*缓冲*（buffer）。其次，按每个参数的字节数核算训练内存，并说明如何在不分配存储的情况下清点参数。第三，介绍两种反复出现的参数模式，权重绑定（weight tying）与冻结（freeze），它们贯穿语言建模（language modeling）与迁移学习（transfer learning）。
 
 ```{.python .input #parameters-state-memory-parameters-state-and-memory}
 %%tab mxnet
@@ -66,16 +43,12 @@ import optax
 from d2l import jax as d2l
 ```
 
-## The State Tree
+## 状态树（The State Tree）
 
-### Access by Path
+### 按路径访问（Access by Path）
 :label:`subsec_param-access`
 
-Our running example is a compact residual MLP: an input layer projecting 20
-features to 64 hidden units, two 64-wide residual blocks, and a 10-unit output
-layer. We redefine `ResidualBlock` from :numref:`sec_model_construction` here so
-the notebook stands on its own: each block adds the output of a two-layer *body*
-directly to its input.
+贯穿本节的例子是一个紧凑的残差（residual）多层感知机（multilayer perceptron, MLP）：输入层把 20 个特征（feature）投影到 64 个隐藏单元（hidden unit），接着是两个宽度为 64 的残差块，以及一个 10 单元的输出层。这里重新定义 :numref:`sec_model_construction` 中的 `ResidualBlock`，好让这份笔记本（notebook）可以独立成立：每个块都把两层 *body* 的输出直接加到自己的输入上。
 
 ```{.python .input #parameters-state-memory-accessing-parameters-1}
 %%tab mxnet
@@ -153,38 +126,25 @@ X = jax.random.normal(rngs(), (2, 20))
 net(X).shape
 ```
 
-Parameters sit at the leaves of the module tree. The dotted path to any leaf
-(:numref:`fig_blocks`) mirrors how we index into it in Python, which is handy
-for inspecting a single layer during debugging. Optimizers and checkpoint
-writers, however, need *every* leaf at once, so each framework provides a
-full-tree traversal yielding all parameters alongside their paths.
+参数位于模块树的叶子上。通向任一叶子的点分路径（:numref:`fig_blocks`）与我们在 Python 里索引它的方式一致，调试单个层时很方便。然而优化器和检查点写入程序需要*同时*拿到*每一片*叶子，因此每个框架都提供一次整树遍历，连同路径一起给出全部参数。
 
 :begin_tab:`mxnet`
-In Gluon it is `collect_params()`, a dictionary keyed by path. Each value
-is a `Parameter`, an object that bundles the array, `.data()`, with its
-gradient, `.grad()`, which holds zeros until backpropagation writes to it.
+在 Gluon 里，它是 `collect_params()`，一个以路径为键的字典。每个值都是一个 `Parameter`，把数组 `.data()` 和它的梯度 `.grad()` 捆在一起；在反向传播（backpropagation）写入之前，梯度一直是零。
 :end_tab:
 
 :begin_tab:`pytorch`
-In PyTorch it is `named_parameters()`. Each parameter is an `nn.Parameter`,
-a tensor that registers itself with the module system as trainable, and
-its gradient `.grad` stays `None` until backpropagation fills it.
+在 PyTorch 里，它是 `named_parameters()`。每个参数都是一个 `nn.Parameter`，也就是向模块系统把自己注册为可训练的张量，其梯度 `.grad` 在反向传播填入之前保持为 `None`。
 :end_tab:
 
 :begin_tab:`tensorflow`
-In Keras it is `net.weights`, a list of variables that each carry their
-path. Variables do not store their gradients: a `tf.GradientTape` returns
-them as a second list, parallel to the variables.
+在 Keras 里，它是 `net.weights`，一份各自携带路径的变量列表。变量本身不存放梯度：`tf.GradientTape` 把梯度作为与变量平行的第二份列表返回。
 :end_tab:
 
 :begin_tab:`jax`
-In NNX it is `nnx.state(net, nnx.Param)`, whose flat view yields each array
-with its path. Parameters do not store their gradients: `nnx.grad` returns
-them as a second state tree with the same paths.
+在 NNX 里，它是 `nnx.state(net, nnx.Param)`，其展平视图给出每个数组及其路径。参数本身不存放梯度：`nnx.grad` 把梯度作为另一棵路径相同的状态树返回。
 :end_tab:
 
-This residual MLP contains 12 parameter tensors in total. Below we inspect the
-total count along with the four tensors belonging to the first residual block:
+这个残差多层感知机一共含有 12 个参数张量。下面我们查看总数，以及属于第一个残差块的四个张量：
 
 ```{.python .input #parameters-state-memory-accessing-parameters-5}
 %%tab mxnet
@@ -211,15 +171,15 @@ len(flat), [(path, leaf.shape) for path, leaf in flat[2:6]]
 ```
 
 :begin_tab:`mxnet, pytorch`
-A name like `1.body.0.weight` traces the path from child `1` of `net` (the first residual block) through `body` and its first layer `0` to `weight` (`net[1].body[0].weight`). In Gluon, `grad_req == 'write'` marks trainable parameters; in PyTorch, `state_dict()` keys match `named_parameters()` whenever the model has no buffers:
+像 `1.body.0.weight` 这样的名字，从 `net` 的子模块 `1`（第一个残差块）出发，经过 `body` 及其第一层 `0`，直到 `weight`（`net[1].body[0].weight`）。在 Gluon 中，`grad_req == 'write'` 标出可训练参数；在 PyTorch 中，只要模型没有缓冲，`state_dict()` 的键就与 `named_parameters()` 一致：
 :end_tab:
 
 :begin_tab:`tensorflow`
-A path like `sequential_2/residual_block/sequential/dense_1/kernel` traces layer names down to `kernel` (`net.layers[1].body.layers[0].kernel`). Because default layer names include a creation counter, pass explicit `name=` arguments when paths must match across scripts. With no buffers present, `net.weights` equals `net.trainable_weights`:
+像 `sequential_2/residual_block/sequential/dense_1/kernel` 这样的路径，沿层名一直追到 `kernel`（`net.layers[1].body.layers[0].kernel`）。默认层名带有创建计数器，因此当路径必须在不同脚本之间对上时，要显式传入 `name=`。没有缓冲时，`net.weights` 等于 `net.trainable_weights`：
 :end_tab:
 
 :begin_tab:`jax`
-A path tuple like `('layers', 1, 'body', 'layers', 0, 'kernel')` mirrors `net.layers[1].body.layers[0].kernel`. With only trainable parameters present, `nnx.state(net)` matches `nnx.state(net, nnx.Param)`:
+像 `('layers', 1, 'body', 'layers', 0, 'kernel')` 这样的路径元组，对应 `net.layers[1].body.layers[0].kernel`。当只有可训练参数时，`nnx.state(net)` 与 `nnx.state(net, nnx.Param)` 一致：
 :end_tab:
 ```{.python .input #parameters-state-memory-accessing-parameters-6}
 %%tab mxnet
@@ -243,63 +203,41 @@ list(net.state_dict()) == [name for name, _ in net.named_parameters()]
  == [path for path, _ in params.flat_state()])
 ```
 
-Every framework utility traverses this same state tree under these paths. The
-equality above holds only because every tensor in our residual MLP happens to be
-trainable, which is not true of all layers.
+每个框架工具都沿着这些路径遍历同一棵状态树。上面的等式之所以成立，只是因为这个残差多层感知机里的每个张量恰好都可训练，并非所有层都如此。
 
-### Parameters and Buffers
+### 参数与缓冲（Parameters and Buffers）
 :label:`subsec_params_buffers`
 
-Suppose a model standardizes its inputs using a feature-wise mean and standard
-deviation computed once from the training set. Those statistics must be saved
-inside checkpoints (without them, predictions at inference time would be wrong)
-and moved onto the GPU alongside the weights, yet the optimizer must *never*
-update them via gradient descent, because they are data statistics rather than
-learned weights. Storing them as plain Python attributes fails, since module
-traversals ignore plain attributes (:numref:`sec_model_construction`). Batch
-normalization (:numref:`sec_batch_norm`, :cite:`Ioffe.Szegedy.2015`) relies on
-the exact same category of state: running means and variances updated during
-training forward passes and applied during inference.
+假设一个模型用训练集（training set）上一次性算出的、按特征的均值和标准差（standard deviation）来标准化输入。这些统计量必须存进检查点（没有它们，推理（inference）时的预测就会出错），并与权重一起搬到 GPU 上，然而优化器*绝不能*用梯度下降（gradient descent）去更新它们，因为它们是数据的统计量，而不是学出来的权重。把它们存成普通的 Python 属性是不行的，因为模块遍历会忽略普通属性（:numref:`sec_model_construction`）。批量归一化（batch normalization）（:numref:`sec_batch_norm`，:cite:`Ioffe.Szegedy.2015`）依赖的正是同一类状态：运行均值与方差在训练的前向传播中更新，并在推理时使用。
 
-Such persistent, non-trainable tensors are commonly called *buffers*, and every
-framework lets us register them so checkpoints and device moves include them
-while optimizers skip them. This yields a simple three-way rule for every tensor
-inside a layer: register it as a *parameter* if the optimizer should update it,
-register it as a *buffer* if checkpoints and device transfers need it without
-gradients, and keep it as an ordinary local variable if it lives only for one
-forward/backward pass (such as intermediate activations cached by
-backpropagation in :numref:`sec_backprop`). Architectural constants like layer
-widths remain plain Python attributes. :numref:`tab_bg_tensor_kinds` collects
-these rules for later reference.
+这类持久的、不可训练的张量通常称为*缓冲*，每个框架都允许我们注册它们，使检查点和设备转移把它们包括进去，而优化器则跳过它们。于是层内的每个张量都有一条简单的三路规则：若优化器应当更新它，就注册为*参数*；若检查点和设备转移需要它、但不需要梯度，就注册为*缓冲*；若它只在一次前向或反向传播中存在（例如 :numref:`sec_backprop` 里反向传播缓存的中间激活（activation）），就保持为普通的局部变量。层宽之类的结构常量仍然是普通的 Python 属性。:numref:`tab_bg_tensor_kinds` 把这些规则收在一处，供以后查阅。
 
-:The four kinds of value in a layer, and what the optimizer, a checkpoint and a device move do with each.
+:层中的四类值，以及优化器、检查点和设备转移分别如何对待它们。
 :label:`tab_bg_tensor_kinds`
 
-| Kind | Example | Updated by the optimizer | Saved in checkpoints | Moved with the model |
+| 种类 | 例子 | 优化器是否更新 | 是否写入检查点 | 是否随模型移动 |
 |---|---|---|---|---|
-| parameter | weights, biases | yes | yes | yes |
-| buffer | input statistics, BatchNorm running means | no | yes | yes |
-| plain attribute | layer widths | no | no | no |
-| local variable | intermediate activations | no | no | no |
+| 参数 | 权重、偏置（bias） | 是 | 是 | 是 |
+| 缓冲 | 输入统计量、批量归一化的运行均值 | 否 | 是 | 是 |
+| 普通属性 | 层宽 | 否 | 否 | 否 |
+| 局部变量 | 中间激活 | 否 | 否 | 否 |
 
-To illustrate, we build a `Standardizer` module that normalizes its inputs with
-a precomputed per-feature mean and standard deviation before applying a linear
-layer.
+为了说明，我们构造一个 `Standardizer` 模块：它先用预先算好的、逐特征的均值和标准差把输入标准化，再施加一个线性层。
 
 :begin_tab:`mxnet`
-`gluon.Constant` registers a `Parameter` with `grad_req='null'`.
+`gluon.Constant` 注册一个 `grad_req='null'` 的 `Parameter`。
 :end_tab:
 
 :begin_tab:`pytorch`
-`self.register_buffer(name, tensor)` registers a non-trainable buffer.
+`self.register_buffer(name, tensor)` 注册一个不可训练的缓冲。
 :end_tab:
 
 :begin_tab:`tensorflow`
-`self.add_weight(..., trainable=False)` registers a non-trainable variable.
+`self.add_weight(..., trainable=False)` 注册一个不可训练的变量。
 :end_tab:
 
 :begin_tab:`jax`
-Subclassing `nnx.Variable` (here `class Buffer(nnx.Variable)`) distinguishes buffers from `nnx.Param`.
+子类化 `nnx.Variable`（这里是 `class Buffer(nnx.Variable)`）把缓冲与 `nnx.Param` 区分开。
 :end_tab:
 ```{.python .input #parameters-state-memory-parameters-and-buffers-1}
 %%tab mxnet
@@ -379,8 +317,7 @@ standardizer = Standardizer(sample.mean(0), sample.std(0), rngs=rngs)
 [(path, value.shape) for path, value in nnx.state(standardizer).flat_state()]
 ```
 
-Inspecting the trainable vs. non-trainable state confirms that checkpoints see
-all four tensors while optimizers see only the linear layer's weight and bias:
+检视可训练与不可训练的状态可以确认：检查点看得到全部四个张量，而优化器只看得到线性层的权重和偏置：
 ```{.python .input #parameters-state-memory-parameters-and-buffers-2}
 %%tab mxnet
 {name: p.grad_req for name, p in standardizer.collect_params().items()}
@@ -404,34 +341,23 @@ all four tensors while optimizers see only the linear layer's weight and bias:
 ```
 
 
-Registration governs more than checkpointing and optimization: whole-model operations such as dtype casting (:numref:`sec_numerics`) and GPU transfers (:numref:`sec_use_gpu`) traverse the exact same state tree, moving parameters and buffers alike while leaving unregistered plain attributes behind.
+注册所管的远不止保存检查点与优化：像数据类型（dtype）转换（:numref:`sec_numerics`）和向 GPU 的传输（:numref:`sec_use_gpu`）这样的整模型操作，遍历的正是同一棵状态树，参数和缓冲一并搬走，未注册的普通属性则留在原地。
 
-## Training Memory
+## 训练内存（Training Memory）
 
-### Bytes per Parameter
+### 每个参数的字节数（Bytes per Parameter）
 
-How much memory does it take to train our residual MLP? Focusing on model and
-optimizer state alone, memory scales with three per-parameter components: the
-parameter itself, its gradient, and any per-parameter optimizer state. Plain
-minibatch SGD keeps no state, so in 32-bit floating point (fp32, 4 bytes per
-number) it consumes 8 bytes per parameter. Adam adds two fp32 tensors per
-parameter: exponential moving averages of the gradient and of the squared
-gradient. Because nearly all large-scale training runs use Adam or a close
-variant, that 16-byte figure is the practical baseline:
+训练我们这个残差多层感知机要多少内存？只看模型和优化器状态，内存随三项逐参数的成分增长：参数本身、它的梯度，以及任何逐参数的优化器状态。普通的小批量（minibatch）随机梯度下降（stochastic gradient descent, SGD）不保存状态，因此在 32 位浮点（fp32，每个数 4 字节）下，每个参数消耗 8 字节。Adam 为每个参数再增加两个 fp32 张量：梯度的指数移动平均，以及梯度平方的指数移动平均。由于几乎所有大规模训练都使用 Adam 或其相近变体，这 16 字节就是实际的基线（baseline）：
 
-| Training state                       | Precision | Bytes per parameter |
-|--------------------------------------|-----------|---------------------|
-| Weights                              | fp32      | 4                   |
-| Gradients                            | fp32      | 4                   |
-| Adam's average of the gradients      | fp32      | 4                   |
-| Adam's average of their squares      | fp32      | 4                   |
-| Total                                |           | 16                  |
+| 训练状态 | 精度 | 每个参数的字节数 |
+|---|---|---|
+| 权重 | fp32 | 4 |
+| 梯度 | fp32 | 4 |
+| Adam 对梯度的平均 | fp32 | 4 |
+| Adam 对其平方的平均 | fp32 | 4 |
+| 合计 | | 16 |
 
-These 16 bytes per parameter represent a strict lower bound. They exclude
-intermediate *activations* saved during the forward pass for backpropagation
-(which grow with batch size and sequence length), temporary kernel workspaces,
-and allocator fragmentation, all of which we measure directly on a GPU in
-:numref:`sec_use_gpu`. For our residual MLP, that baseline comes out to:
+这每个参数 16 字节是一个严格下界。它不含前向传播中为反向传播保存的中间*激活*（它们随批量（batch）大小和序列（sequence）长度增长）、临时的计算核（kernel）工作区，以及分配器碎片；这些我们都在 :numref:`sec_use_gpu` 里直接在 GPU 上测量。对我们这个残差多层感知机，这条基线算出来是：
 
 ```{.python .input #parameters-state-memory-counting-parameters-counting-bytes-1}
 %%tab mxnet
@@ -472,12 +398,7 @@ print(f'{n} parameters: {(weights + grads + adam_state) / 2**20:.2f} MiB '
       'for weights + gradients + Adam state')
 ```
 
-We can double-check that count by hand: the input layer contributes
-$20 \times 64 + 64 = 1344$ parameters, each residual block contributes
-$2 \times (64 \times 64 + 64) = 8320$, and the output layer adds
-$64 \times 10 + 10 = 650$, totaling 18,634 parameters. Adam's optimizer state is
-not just a theoretical entry in a table: it is real memory allocated tensor by
-tensor, adding two full copies of the model:
+我们可以用手算复核这个数目：输入层贡献 $20 \times 64 + 64 = 1344$ 个参数，每个残差块贡献 $2 \times (64 \times 64 + 64) = 8320$ 个，输出层再加 $64 \times 10 + 10 = 650$ 个，合计 18,634 个参数。Adam 的优化器状态不只是表里的一行理论数字：它是逐张量分配的真实内存，等于再添上整整两份模型：
 
 ```{.python .input #parameters-state-memory-counting-parameters-counting-bytes-2}
 %%tab mxnet
@@ -526,64 +447,42 @@ moments == 2 * n
 ```
 
 :begin_tab:`mxnet`
-Gluon's `Trainer` owns this state and offers no public traversal of it: at
-each parameter's first update, its updater creates two zero arrays shaped
-like the weight. It does offer `save_states`, which serializes that state,
-so apart from a little packaging the file holds Adam's two running
-averages: 8 bytes per parameter, two more copies of the model.
+Gluon 的 `Trainer` 持有这份状态，却不提供公开的遍历：每个参数第一次更新时，它的更新器会创建两个与权重同形状的零数组。它确实提供 `save_states`，把这份状态序列化出去，因此除去少量包装，文件里装的就是 Adam 的两份运行平均：每个参数 8 字节，也就是再多两份模型。
 :end_tab:
 
 :begin_tab:`pytorch`
-`Adam` allocates the two moments of each parameter on its first `step()`.
+`Adam` 在第一次 `step()` 时为每个参数分配两个矩（moment）。
 :end_tab:
 
 :begin_tab:`tensorflow`
-Keras's `Adam` allocates the two moments of each weight on its first
-`apply_gradients` call.
+Keras 的 `Adam` 在第一次调用 `apply_gradients` 时为每个权重分配两个矩。
 :end_tab:
 
 :begin_tab:`jax`
-`nnx.Optimizer` allocates both moments when it is constructed, before any
-update.
+`nnx.Optimizer` 在构造时、任何更新之前，就把两个矩都分配好。
 :end_tab:
 
-For our tiny MLP, that baseline is a negligible 0.28 MiB, which is why memory
-barely crossed our minds in earlier chapters. Scale the exact same arithmetic to
-an 8-billion-parameter model, however, and you immediately hit 128 GB regardless
-of batch size. You might hope that 16-bit *mixed-precision* training
-(:numref:`sec_numerics`) cuts this static floor in half. Surprisingly, it does
-not: mixed precision keeps fp32 master copies of the weights and fp32 Adam
-moments so tiny updates do not vanish under rounding
-:cite:`Micikevicius.Narang.Alben.ea.2018`, and the 16-bit values that the
-forward pass uses are cast from them.
+对我们这个很小的多层感知机，这条基线不过是可以忽略的 0.28 MiB，所以前面几章几乎没想起内存。可是把同一套算术放大到 80 亿参数的模型，不论批量多大，都会立刻撞上 128 GB。你也许希望 16 位的*混合精度*（mixed precision）训练（:numref:`sec_numerics`）能把这个静态下限砍掉一半。出人意料的是，并不会：混合精度保留权重的 fp32 主副本和 Adam 的 fp32 矩，免得微小的更新在舍入之下消失 :cite:`Micikevicius.Narang.Alben.ea.2018`，而前向传播使用的 16 位数值是从它们转换来的。
 
-### Counting Without Allocating
+### 不分配存储地计数（Counting Without Allocating）
 :label:`subsec_count_without_alloc`
 
-Every parameter count above inspected tensors that had already been allocated.
-For an 8B model, that gets the order backwards: checking whether 32 GB of
-weights fit in RAM should not require allocating 32 GB first. Fortunately,
-counting parameters requires only shapes and dtypes, both of which are
-determined purely by constructor arguments. Consider the output projection of
-Llama 3 8B, mapping a 4,096-dimensional hidden state to logits over 128,256
-vocabulary *tokens*. Its weight matrix has
-$4096 \times 128{,}256 = 525{,}336{,}576$ entries (2.1 GB in fp32). Below, we
-instantiate and count this layer without allocating its storage.
+上面每一次参数计数，检查的都是已经分配好的张量。对一个 8B 模型，这个顺序反了：检查 32 GB 的权重能否放进内存，不应当先分配出 32 GB。好在清点参数只需要形状（shape）和数据类型，而这两者完全由构造函数收到的量决定。考虑 Llama 3 8B 的输出投影：它把 4,096 维的隐藏状态（hidden state）映射到 128,256 个词表（vocabulary）*词元*（token）上的 logit。它的权重矩阵有 $4096 \times 128{,}256 = 525{,}336{,}576$ 个条目（fp32 下为 2.1 GB）。下面我们实例化并清点这一层，而不分配它的存储。
 
 :begin_tab:`mxnet`
-A `Dense` layer constructed with `in_units` records its parameter shapes immediately but allocates no memory until `initialize()` runs:
+用 `in_units` 构造的 `Dense` 层会立刻记下参数的形状，但在 `initialize()` 运行之前不分配内存：
 :end_tab:
 
 :begin_tab:`pytorch`
-Constructing a module inside `with torch.device('meta'):` creates *meta* tensors that carry shapes and dtypes without allocating storage:
+在 `with torch.device('meta'):` 里构造模块，会创建携带形状和数据类型、却不分配存储的*元*（meta）张量：
 :end_tab:
 
 :begin_tab:`tensorflow`
-An unbuilt `Dense` layer allocates no variables; its kernel shape `(inputs, units)` follows directly from the input width and `head.units`:
+尚未构建的 `Dense` 层不分配变量；其 `kernel` 的形状 `(inputs, units)` 直接由输入宽度和 `head.units` 得出：
 :end_tab:
 
 :begin_tab:`jax`
-`nnx.eval_shape` traces the constructor abstractly, returning `jax.ShapeDtypeStruct` leaves with shapes and dtypes but zero allocated arrays:
+`nnx.eval_shape` 抽象地追踪构造函数，返回带有形状和数据类型、但一个数组都没有分配的 `jax.ShapeDtypeStruct` 叶子：
 :end_tab:
 ```{.python .input #parameters-state-memory-counting-without-allocating-1}
 %%tab mxnet
@@ -621,7 +520,7 @@ print(leaves, f'{n_head:,} params, {4 * n_head / 1e9:.1f} GB in fp32')
 ```
 
 :begin_tab:`pytorch`
-To materialize a meta-device model without wasting time on random initialization before loading a checkpoint, call `to_empty(device=...)` and then `load_state_dict`:
+要在加载检查点之前把元设备上的模型物化出来，又不把时间浪费在随机初始化上，先调用 `to_empty(device=...)`，再调用 `load_state_dict`：
 :end_tab:
 ```{.python .input #parameters-state-memory-counting-without-allocating-2}
 %%tab pytorch
@@ -633,50 +532,33 @@ clone.load_state_dict(net.state_dict())
 torch.equal(clone(X), net(X))
 ```
 
-Running the same abstract inspection across every layer of an 8B model yields
-its exact 8-billion parameter count, along with the 128 GB training floor, without
-allocating a single byte of tensor memory.
+对一个 8B 模型的每一层做同样的抽象检查，就能得到精确的 80 亿参数个数，以及 128 GB 的训练下限，而不分配哪怕一个字节的张量内存。
 
-## Shared and Frozen Parameters
+## 共享参数与冻结参数（Shared and Frozen Parameters）
 
-### Tied Parameters
+### 共享参数（Tied Parameters）
 
-A single parameter tensor can play multiple roles inside a network. The classic
-example comes from language modeling (:numref:`sec_language-model`), where a
-model reads tokens from a vocabulary $V$ and predicts the next token. Its input
-*embedding* is a $|V| \times d$ lookup table whose $v^\textrm{th}$ row is the
-$d$-dimensional representation of token $v$, while its output head projects a
-$d$-dimensional hidden state back to $|V|$ token logits: another $|V| \times d$
-table with the exact same geometry and semantic meaning. *Tying* both layers to
-one shared weight matrix eliminates $|V| \times d$ parameters and often improves
-generalization :cite:`Press.Wolf.2017,Inan.Khosravi.Socher.2017`: tokens that
-behave interchangeably as inputs naturally deserve similar scores as outputs,
-and weight tying enforces a single unified token geometry. The memory savings
-can be dramatic: in GPT-2 small :cite:`Radford.Wu.Child.ea.2019`, the tied
-$50257 \times 768$ table accounts for roughly 38.6 million of the model's 124
-million parameters, nearly a third of the entire network.
+单个参数张量可以在网络里扮演多个角色。经典的例子来自语言建模（:numref:`sec_language-model`）：模型从词表 $V$ 中读入词元，并预测下一个词元。它的输入*嵌入*（embedding）是一张 $|V| \times d$ 的查找表，第 $v^\textrm{th}$ 行是词元 $v$ 的 $d$ 维表示；输出头则把 $d$ 维隐藏状态投影回 $|V|$ 个词元 logit，那是另一张几何与语义都完全相同的 $|V| \times d$ 表。把两层*绑定*到同一份共享权重（tied weights）上，就省去 $|V| \times d$ 个参数，并且常常改善泛化（generalization） :cite:`Press.Wolf.2017,Inan.Khosravi.Socher.2017`：作为输入时可以互换的词元，作为输出时自然也该得到相近的得分（score），而权重绑定强制使用单一、统一的词元几何。省下的内存可以非常可观：在 GPT-2 small 中 :cite:`Radford.Wu.Child.ea.2019`，这张共享的 $50257 \times 768$ 表大约占模型 1.24 亿个参数里的 3860 万，将近整个网络的三分之一。
 
-![One weight matrix W, two call sites: the embedding looks up a row by token id, the output head multiplies by its transpose to produce logits. Tying means both point at the same tensor, so gradients from both uses sum into one place.](../img/bg-weight-tying.svg)
+![同一个权重矩阵 W，两处调用：嵌入按词元编号查出一行，输出头乘以它的转置以产生 logit。共享意味着两者指向同一个张量，于是两处使用产生的梯度累加到同一处。](../img/bg-weight-tying.svg)
 :label:`fig_bg_weight-tying`
 
-:numref:`fig_bg_weight-tying` illustrates the two call sites. We verify the
-mechanics on a miniature language model, `ToyLM`, with a 100-token vocabulary
-and hidden width $d = 16$.
+:numref:`fig_bg_weight-tying` 画出了这两处调用。我们在一个微型语言模型（language model）`ToyLM` 上验证这个机制，词表有 100 个词元，隐藏宽度为 $d = 16$。
 
 :begin_tab:`mxnet`
-Because Gluon stores `Dense` weights as `(outputs, inputs)`, `head` and `emb` share the exact shape $(|V|, d)$, and `share_parameters` aliases them to one `Parameter`:
+因为 Gluon 把 `Dense` 的权重存成 `(outputs, inputs)`，`head` 与 `emb` 的形状都恰好是 $(|V|, d)$，而 `share_parameters` 把它们做成同一个 `Parameter` 的别名：
 :end_tab:
 
 :begin_tab:`pytorch`
-Assigning `self.head.weight = self.emb.weight` aliases both layers to the same `nn.Parameter` tensor:
+赋值 `self.head.weight = self.emb.weight` 把两层做成同一个 `nn.Parameter` 张量的别名：
 :end_tab:
 
 :begin_tab:`tensorflow`
-A lightweight `TiedHead` layer multiplies hidden states by `tf.transpose(self.emb.embeddings)` without creating a second variable:
+一个轻量的 `TiedHead` 层用 `tf.transpose(self.emb.embeddings)` 去乘隐藏状态，而不创建第二个变量：
 :end_tab:
 
 :begin_tab:`jax`
-`nnx.Embed.attend(h)` projects hidden states using the transpose of `self.emb`'s embedding table directly:
+`nnx.Embed.attend(h)` 直接用 `self.emb` 嵌入表的转置来投影隐藏状态：
 :end_tab:
 ```{.python .input #parameters-state-memory-tied-parameters-1}
 %%tab mxnet
@@ -765,11 +647,10 @@ tokens = jax.random.randint(rngs(), (2, 8), 0, 100)
  for path, value in nnx.state(lm, nnx.Param).flat_state()]
 ```
 
-Does the shared matrix get counted once or twice? We compare the tied model
-against an untied counterpart.
+共享矩阵会被计数一次还是两次？我们把共享的模型与一份未共享的对照相比较。
 
 :begin_tab:`mxnet`
-`collect_params()` lists both names pointing to the same `Parameter` object, so deduplicating by `id(p)` (as `Trainer` does internally) counts the table once:
+`collect_params()` 会列出指向同一个 `Parameter` 对象的两个名字，因此按 `id(p)` 去重（`Trainer` 内部就是这么做的）只会把这张表计数一次：
 :end_tab:
 ```{.python .input #parameters-state-memory-tied-parameters-2}
 %%tab mxnet
@@ -805,12 +686,10 @@ untied = ToyLM(vocab_size=100, d=16, tied=False, rngs=rngs)
  sum(x.size for x in jax.tree.leaves(nnx.state(untied, nnx.Param))))
 ```
 
-The tied model contains $1600 + 272 = 1872$ parameters (one embedding table plus
-the body layer), whereas the untied version adds a second $100 \times 16$ table
-for 3472 parameters in all.
+共享模型含有 $1600 + 272 = 1872$ 个参数（一张嵌入表加上 `body` 层），而未共享的版本再加第二张 $100 \times 16$ 的表，合计 3472 个参数。
 
 :begin_tab:`mxnet, pytorch`
-Both `collect_params()` and `state_dict()` retain both keys (`emb.weight` and `head.weight`) pointing to the shared storage (PyTorch's `named_parameters()`, printed below, lists the shared tensor only once):
+`collect_params()` 和 `state_dict()` 都保留指向同一份存储的两个键（`emb.weight` 与 `head.weight`）（下面印出的 PyTorch `named_parameters()` 只把共享张量列出一次）：
 :end_tab:
 ```{.python .input #parameters-state-memory-tied-parameters-3}
 %%tab mxnet
@@ -825,19 +704,13 @@ sd = lm.state_dict()
  [name for name, _ in lm.named_parameters()])
 ```
 
-What happens during backpropagation when a tensor is used twice? By the
-multivariable chain rule, each call site contributes its own gradient term, and
-both contributions sum into the gradient of the shared tensor. Writing
-$\mathbf{W}_\textrm{emb}$ and $\mathbf{W}_\textrm{head}$ for the two tables of
-the untied model initialized to the same values as the tied matrix $\mathbf{W}$,
-the two models compute the exact same function and satisfy
+一个张量被使用两次时，反向传播会发生什么？按照多元链式法则（chain rule），每一处调用都贡献自己的梯度项，两份贡献相加，成为共享张量的梯度。把未共享模型的两张表写成 $\mathbf{W}_\textrm{emb}$ 和 $\mathbf{W}_\textrm{head}$，并将它们初始化成与共享矩阵 $\mathbf{W}$ 相同的值，于是两个模型计算的函数完全相同，并且满足
 
 $$\frac{\partial L}{\partial \mathbf{W}} =
 \frac{\partial L}{\partial \mathbf{W}_\textrm{emb}} +
 \frac{\partial L}{\partial \mathbf{W}_\textrm{head}}.$$
 
-We verify this identity numerically by copying the tied weights into the
-untied model and comparing gradients on the same batch:
+我们把共享权重复制进未共享模型，并在同一批量上比较梯度，从数值上验证这个恒等式：
 
 ```{.python .input #parameters-state-memory-tied-parameters-4}
 %%tab mxnet
@@ -890,30 +763,25 @@ jnp.allclose(g_tied['emb']['embedding'],
              g_untied['emb']['embedding'] + g_untied['head']['kernel'].T)
 ```
 
-### Frozen Parameters
+### 冻结的参数（Frozen Parameters）
 :label:`subsec_freezing`
 
-When fine-tuning a pretrained network on a new task (:numref:`sec_fine_tuning`),
-a common strategy is to keep the pretrained backbone fixed and train only a
-fresh output head, dramatically cutting both data requirements and optimizer
-memory. Locking parameters against gradient updates is called *freezing*. Below we
-freeze every layer except the output head of a fresh residual MLP, leaving just
-650 of its 18,634 parameters trainable.
+在新任务上微调预训练（pretrained）网络时（:numref:`sec_fine_tuning`），常见的做法是保持预训练骨干（backbone）不动，只训练一个全新的输出头，从而大幅削减对数据的需求和优化器占用的内存。把参数锁住、不让梯度更新，称为*冻结*。下面我们冻结一个全新残差多层感知机中除输出头以外的每一层，于是 18,634 个参数里只留下 650 个可训练。
 
 :begin_tab:`mxnet`
-`finetune[:-1].setattr('grad_req', 'null')` disables gradient computation across the backbone subtree:
+`finetune[:-1].setattr('grad_req', 'null')` 关掉骨干子树上的梯度计算：
 :end_tab:
 
 :begin_tab:`pytorch`
-Setting `p.requires_grad = False` on backbone parameters excludes them from gradient accumulation:
+对骨干的参数设置 `p.requires_grad = False`，就把它们排除在梯度累积之外：
 :end_tab:
 
 :begin_tab:`tensorflow`
-Setting `layer.trainable = False` moves the layer's variables from `trainable_weights` to `non_trainable_weights`:
+设置 `layer.trainable = False`，会把该层的变量从 `trainable_weights` 移到 `non_trainable_weights`：
 :end_tab:
 
 :begin_tab:`jax`
-In NNX, a `trainable` filter selects the output head (`layers[3]`) and is passed to both `nnx.grad` and `nnx.Optimizer(..., wrt=trainable)`:
+在 NNX 中，一个 `trainable` 过滤器选出输出头（`layers[3]`），并同时传给 `nnx.grad` 和 `nnx.Optimizer(..., wrt=trainable)`：
 :end_tab:
 ```{.python .input #parameters-state-memory-freezing-parameters-1}
 %%tab mxnet
@@ -968,8 +836,7 @@ n_train = count(nnx.state(finetune, trainable))
 (n_train, count(nnx.state(finetune, nnx.Param)))
 ```
 
-Taking one Adam step should now update only the output head while leaving all
-earlier layers untouched. We check every parameter before and after the step.
+现在走一步 Adam，应当只更新输出头，更早的各层全部不动。我们在这一步之前和之后检查每一个参数。
 
 ```{.python .input #parameters-state-memory-freezing-parameters-2}
 %%tab mxnet
@@ -1017,23 +884,11 @@ stepped = nnx.to_pure_dict(nnx.state(finetune, nnx.Param))
 jax.tree_util.tree_map(lambda a, b: bool((a != b).any()), before, stepped)
 ```
 
-Only the output head's weight and bias changed, and the optimizer allocated
-Adam moments for just those 650 trainable parameters.
-Freezing comes with two subtle pitfalls, neither of which raises an error.
-First, freezing a parameter does *not* reclaim optimizer state that has already
-been allocated. If an Adam optimizer was constructed over all parameters and has
-already stepped, it continues holding 8 bytes per parameter of running moments
-even for layers frozen later: harmless for 18,634 parameters, but costly at
-8-billion-parameter scale (as explored in the exercises).
+只有输出头的权重和偏置变了，优化器也只为这 650 个可训练参数分配了 Adam 的矩。
+冻结有两个不易察觉的陷阱，哪一个都不会报错。
+第一，冻结一个参数*并不会*收回已经分配的优化器状态。如果 Adam 优化器是在全部参数上构造的，并且已经走过一步，那么即便是后来才冻结的层，它仍然为每个参数持有 8 字节的运行矩：对 18,634 个参数无伤大雅，但在 80 亿参数的规模上代价高昂（练习里会探讨）。
 
-The second pitfall is even easier to overlook: freezing blocks gradients, yet
-some layer state mutates *without* gradients. In particular, batch normalization
-(:numref:`sec_batch_norm`) updates its running mean and variance during the
-*forward pass* whenever the layer runs in training mode, completely bypassing
-the optimizer. Whether freezing a BatchNorm layer's trainable weights also locks its running
-statistics therefore depends on the framework. Below we pass a shifted batch
-through a frozen BatchNorm layer in training mode, with no optimizer step at
-all, and check whether its running mean drifts.
+第二个陷阱更容易漏掉：冻结挡住的是梯度，然而有些层的状态*不经*梯度也会改变。具体而言，只要层处于训练模式，批量归一化（:numref:`sec_batch_norm`）就在*前向传播*中更新运行均值和方差，完全绕过优化器。因此，冻结一个批量归一化层的可训练权重，是否也锁住它的运行统计量，取决于框架。下面我们让一个平移过的批量，在训练模式下穿过一个已冻结的批量归一化层，完全不走优化器步骤，再检查它的运行均值是否漂移。
 
 ```{.python .input #parameters-state-memory-freezing-parameters-4}
 %%tab mxnet
@@ -1080,141 +935,70 @@ bool(jnp.allclose(bn.mean, before))
 ```
 
 :begin_tab:`mxnet`
-The running mean moved. Freezing parameter gradients (`grad_req='null'`) is separate from switching the layer to evaluation mode (`use_global_stats=True`). Locking a BatchNorm layer during fine-tuning requires setting both.
+运行均值移动了。冻结参数梯度（`grad_req='null'`）与把层切换到评估模式（evaluation mode）（`use_global_stats=True`）是两回事。微调时要锁住批量归一化层，两者都得设置。
 :end_tab:
 
 :begin_tab:`pytorch`
-The running mean moved. Freezing parameter gradients (`requires_grad=False`) is separate from switching the layer to evaluation mode (`bn.eval()`). Locking a BatchNorm layer during fine-tuning requires setting both.
+运行均值移动了。冻结参数梯度（`requires_grad=False`）与把层切换到评估模式（`bn.eval()`）是两回事。微调时要锁住批量归一化层，两者都得设置。
 :end_tab:
 
 :begin_tab:`jax`
-The running mean moved. Freezing parameter gradients (an `nnx.Param` filter) is separate from switching the layer to evaluation mode (`use_running_average=True`). Locking a BatchNorm layer during fine-tuning requires setting both.
+运行均值移动了。冻结参数梯度（用一个 `nnx.Param` 过滤器）与把层切换到评估模式（`use_running_average=True`）是两回事。微调时要锁住批量归一化层，两者都得设置。
 :end_tab:
 
 :begin_tab:`tensorflow`
-Keras treats `BatchNormalization` as a special case where `bn.trainable = False` also forces inference mode on its running statistics, though for other stateful layers (such as dropout) `trainable` and `training=False` remain independent switches.
+Keras 把 `BatchNormalization` 当成特例：`bn.trainable = False` 也会迫使它的运行统计量进入推理模式；不过对其他带状态的层（例如暂退法（dropout）），`trainable` 与 `training=False` 仍然是彼此独立的开关。
 :end_tab:
-Every parameter we inspected in this section (tied, frozen, or averaged) began
-from initial values supplied by the framework. In the next section, we examine
-how those initial values are chosen and how to control initialization across the
-entire module tree.
+本节检视过的每一个参数，无论共享、冻结还是取过平均，一开始都来自框架给出的初始值。下一节我们考察这些初始值如何选取，以及如何在整棵模块树上控制初始化（initialization）。
 
-## Summary
+## 小结
 
-A model's persistent state forms a tree of named tensors, and registration
-determines which framework operations see each tensor: optimizers update
-*parameters*, whereas checkpoints and device transfers also include *buffers*
-(persistent tensors without gradients, such as running statistics), and
-unregistered attributes are silently skipped. Training in fp32 with Adam
-requires a baseline of 16 bytes per parameter before accounting for activations
-(weights, gradients, and two Adam moments, or 128 GB for an 8B model), and abstract
-shape inspection lets us compute such budgets without allocating memory. Weight
-tying aliases one tensor across multiple roles so it is counted once and
-receives the sum of gradients from all call sites; freezing halts gradient
-updates but does not release existing optimizer state, and need not stop
-forward-pass updates to BatchNorm running statistics.
+模型的持久状态是一棵由具名张量组成的树，而注册决定框架的哪些操作看得到每个张量：优化器更新*参数*，检查点和设备转移还会纳入*缓冲*（没有梯度的持久张量，例如运行统计量），未注册的属性则被静默跳过。用 fp32 和 Adam 训练时，在计入激活之前，基线是每个参数 16 字节（权重、梯度，以及 Adam 的两个矩；对 8B 模型就是 128 GB），而抽象的形状检查让我们不必分配内存就能算出这样的预算。权重绑定让一个张量在多个角色上成为别名，因此只计数一次，并收到所有调用处的梯度之和；冻结会停住梯度更新，但不会释放已有的优化器状态，也不一定会阻止前向传播去更新批量归一化的运行统计量。
 
-## Exercises
+## 练习
 
-1. [code] **Running statistics.** This problem needs only one fact about
-   the batch normalization layer of :numref:`sec_batch_norm`, the update
-   below. In training mode the layer normalizes with the minibatch mean
-   $\hat{\boldsymbol{\mu}}_\mathcal{B}$ and variance, and each training
-   step updates the running mean $\bar{\boldsymbol{\mu}}$ by
+1. [code] **运行统计量（Running Statistics）。** 本题只需要 :numref:`sec_batch_norm` 里批量归一化层的一个事实，也就是下面这条更新。在训练模式下，该层用小批量均值 $\hat{\boldsymbol{\mu}}_\mathcal{B}$ 和方差做归一化，而每一步训练都按下式更新运行均值 $\bar{\boldsymbol{\mu}}$：
 
    $$\bar{\boldsymbol{\mu}} \leftarrow \rho\, \bar{\boldsymbol{\mu}} + (1 - \rho)\, \hat{\boldsymbol{\mu}}_\mathcal{B}.$$
 
-    1. A fresh layer starts from $\bar{\boldsymbol{\mu}} = \mathbf{0}$.
-       Predict $\bar{\boldsymbol{\mu}}$ after the layer has processed $k$
-       batches in training mode, each with minibatch mean 3 in every
-       feature. Check the prediction for $k = 1, 5, 20$ on a fresh layer
-       over 4 features, without any optimizer step, and read off the value
-       of $\rho$ the layer uses by default.
-    1. Suppose you registered $\bar{\boldsymbol{\mu}}$ as a trainable
-       parameter and removed the update above. What gradient does the
-       training loss send to $\bar{\boldsymbol{\mu}}$? How do the training
-       loss and the evaluation accuracy then compare with those of an
-       unmodified model?
-    1. Find a loss in $\bar{\boldsymbol{\mu}}$ alone whose gradient step
-       with learning rate $\eta$ on each minibatch reproduces the removed
-       update, and state the $\eta$ that matches $\rho$.
+    1. 全新的层从 $\bar{\boldsymbol{\mu}} = \mathbf{0}$ 出发。预测该层在训练模式下处理 $k$ 个批量之后的 $\bar{\boldsymbol{\mu}}$，其中每个批量在每个特征上的小批量均值都是 3。在一个全新的、含 4 个特征的层上，对 $k = 1, 5, 20$ 检验这个预测，不要做任何优化器步骤，并读出该层默认使用的 $\rho$。
+    1. 假设你把 $\bar{\boldsymbol{\mu}}$ 注册为可训练参数，并去掉上面的更新。训练损失（loss）会把什么梯度传给 $\bar{\boldsymbol{\mu}}$？这时的训练损失和评估准确率（accuracy），与未改动的模型相比如何？
+    1. 找出一个只含 $\bar{\boldsymbol{\mu}}$ 的损失，使得每个小批量上、学习率（learning rate）为 $\eta$ 的梯度步能复现被去掉的那次更新，并给出与 $\rho$ 相符的 $\eta$。
 
-2. [code] **Memory footprint.** Write a helper that reports, for each
-   top-level block of `net`, its number of state entries and its bytes
-   under fp32 Adam training with every parameter trained.
-    1. Which block dominates? At what output width would the output layer
-       overtake one residual block?
-    1. Insert a batch normalization layer over the 64 hidden features
-       between the two residual blocks. Extend the helper so that it costs
-       the layer's running statistics correctly, and report each block's
-       bytes per entry. For which blocks is the share of the total bytes
-       larger than the share of the total entries, and for which is it
-       smaller? Explain both directions.
+2. [code] **内存占用（Memory Footprint）。** 写一个辅助函数，对 `net` 的每个顶层块报告其状态条目的个数，以及在每个参数都参与训练的 fp32 Adam 下所占的字节。
+    1. 哪一个块占主导？输出宽度到多少时，输出层会超过一个残差块？
+    1. 在两个残差块之间，对 64 个隐藏特征插入一个批量归一化层。扩展这个辅助函数，使它正确计入该层运行统计量的开销，并报告每个块的每条目字节数。哪些块占总字节的份额大于占总条目的份额，哪些块则更小？两个方向都加以解释。
 
 :begin_tab:`mxnet`
-3. [code] **Tying and freezing.** Consider the tied `ToyLM` of this
-   section.
-    1. Set `lm.emb.weight.grad_req = 'null'`. What happened to the head, and
-       how many trainable parameters remain? What does this show about the
-       interaction between tying and freezing?
-    1. Starting from the values of `lm`, build a model whose embedding stays
-       fixed while its head adapts, and verify both properties after one
-       optimizer step. How many parameters does it store and how many does
-       it train, compared with a fully trainable `lm`?
+3. [code] **绑定与冻结（Tying and Freezing）。** 考虑本节里已经共享的 `ToyLM`。
+    1. 设置 `lm.emb.weight.grad_req = 'null'`。头发生了什么，还剩多少可训练参数？这说明绑定与冻结如何相互作用？
+    1. 从 `lm` 的取值出发，构造一个嵌入保持固定、而头会适应的模型，并在一步优化器更新之后核验这两点。它存储多少参数、训练多少参数，与一个完全可训练的 `lm` 相比如何？
 :end_tab:
 
 :begin_tab:`pytorch`
-3. [code] **Tying and freezing.** Consider the tied `ToyLM` of this
-   section.
-    1. Freeze `lm.emb.weight` but leave `lm.head` alone. How many trainable
-       parameters remain, and what does this show about the interaction
-       between tying and freezing?
-    1. Starting from the values of `lm`, build a model whose embedding stays
-       fixed while its head adapts, and verify both properties after one
-       optimizer step. How many parameters does it store and how many does
-       it train, compared with a fully trainable `lm`?
+3. [code] **绑定与冻结（Tying and Freezing）。** 考虑本节里已经共享的 `ToyLM`。
+    1. 冻结 `lm.emb.weight`，但不要动 `lm.head`。还剩多少可训练参数，这说明绑定与冻结如何相互作用？
+    1. 从 `lm` 的取值出发，构造一个嵌入保持固定、而头会适应的模型，并在一步优化器更新之后核验这两点。它存储多少参数、训练多少参数，与一个完全可训练的 `lm` 相比如何？
 :end_tab:
 
 :begin_tab:`tensorflow`
-3. [code] **Tying and freezing.** Consider the tied `ToyLM` of this
-   section.
-    1. Set `lm.emb.trainable = False` but leave `lm.head` alone. How many
-       trainable parameters remain, and can the head still adapt? What does
-       this show about the interaction between tying and freezing?
-    1. Starting from the values of `lm`, build a model whose embedding stays
-       fixed while its head adapts, and verify both properties after one
-       optimizer step. How many parameters does it store and how many does
-       it train, compared with a fully trainable `lm`?
+3. [code] **绑定与冻结（Tying and Freezing）。** 考虑本节里已经共享的 `ToyLM`。
+    1. 设置 `lm.emb.trainable = False`，但不要动 `lm.head`。还剩多少可训练参数，头还能适应吗？这说明绑定与冻结如何相互作用？
+    1. 从 `lm` 的取值出发，构造一个嵌入保持固定、而头会适应的模型，并在一步优化器更新之后核验这两点。它存储多少参数、训练多少参数，与一个完全可训练的 `lm` 相比如何？
 :end_tab:
 
 :begin_tab:`jax`
-3. [code] **Tying and freezing.** Consider the tied `ToyLM` of this
-   section.
-    1. Leave the embedding table out of the trainable filter, for example
-       with `nnx.All(nnx.Param, nnx.Not(nnx.PathContains('emb')))`, and
-       pass the filter to `nnx.grad` and `nnx.Optimizer`. How many
-       parameters are trained, and can the head still adapt? What does
-       this show about the interaction between tying and freezing?
-    1. Starting from the values of `lm`, build a model whose embedding stays
-       fixed while its head adapts, and verify both properties after one
-       update. How many parameters does it store and how many does it
-       train, compared with a fully trainable `lm`?
+3. [code] **绑定与冻结（Tying and Freezing）。** 考虑本节里已经共享的 `ToyLM`。
+    1. 把嵌入表排除在可训练过滤器之外，例如用 `nnx.All(nnx.Param, nnx.Not(nnx.PathContains('emb')))`，并把这个过滤器传给 `nnx.grad` 和 `nnx.Optimizer`。有多少参数得到训练，头还能适应吗？这说明绑定与冻结如何相互作用？
+    1. 从 `lm` 的取值出发，构造一个嵌入保持固定、而头会适应的模型，并在一次更新之后核验这两点。它存储多少参数、训练多少参数，与一个完全可训练的 `lm` 相比如何？
 :end_tab:
 
-4. **Fine-tuning memory.** A language model has 8 billion parameters. Its
-   output layer is a $4096 \times 128{,}256$ matrix, not tied to the
-   embedding. All state is fp32, and the optimizer is Adam.
-    1. How many bytes do weights, gradients, and Adam's running averages take when
-       every parameter is trained? How many 80 GB GPUs does that state
-       alone fill?
-    1. Freeze everything except the output layer, and build the optimizer
-       over the output layer only. How many bytes does the persistent state
-       take now, and does it fit on one 80 GB GPU?
-    1. Suppose instead that an optimizer built over all parameters took
-       one step before the freeze and is kept afterwards. How many bytes
-       remain allocated, and does the state still fit?
+4. **微调的内存（Fine-Tuning Memory）。** 一个语言模型有 80 亿个参数。它的输出层是一个 $4096 \times 128{,}256$ 的矩阵，并不与嵌入共享。全部状态都是 fp32，优化器是 Adam。
+    1. 当每个参数都参与训练时，权重、梯度以及 Adam 的运行平均占多少字节？仅这份状态就要填满多少块 80 GB 的 GPU？
+    1. 除输出层以外全部冻结，并且只在输出层上构造优化器。现在的持久状态占多少字节，一块 80 GB 的 GPU 放得下吗？
+    1. 反过来假设：在全部参数上构造的优化器，在冻结之前已经走过一步，并且之后仍然保留。还分配着多少字节，这份状态还放得下吗？
 
-[Discussions](https://d2l.discourse.group/t/36753)
+[讨论](https://d2l.discourse.group/t/36753)
 
 <!-- slides -->
 
@@ -1222,18 +1006,18 @@ forward-pass updates to BatchNorm running statistics.
 ::: {.cover}
 [Dive into Deep Learning · §5.2]{.kicker}
 
-Parameters, State, and Memory<br>**the state tree · trainable parameters vs. buffers · 16 B/param Adam floor · weight tying · freezing**
+参数、状态与内存<br>**状态树 · 可训练参数与缓冲 · 每参数 16 字节的 Adam 下限 · 权重绑定 · 冻结**
 :::
 :::
 
-::: {.slide title="Why an 8B Model Needs 128 GB Before Batch Size 1"}
-[The Systems Memory Budget]{.kicker}
+::: {.slide title="为何 8B 模型在批量大小为 1 之前就要 128 GB（Why an 8B Model Needs 128 GB Before Batch Size 1）"}
+[系统内存预算]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Four full-precision copies ($16\text{ B/param}$):** `fp32` Adam stores weights $\mathbf{w}$ ($4\text{ B}$), gradients $\mathbf{g}$ ($4\text{ B}$), first moment $\mathbf{m}$ ($4\text{ B}$), and second moment $\mathbf{v}$ ($4\text{ B}$).
-- **8B parameter static floor:** $8 \times 10^9 \times 16\text{ B} = 128\text{ GB}$, exceeding an `80 GB` GPU before loading a single input batch.
-- **Why state tree literacy matters:** Budgeting memory, saving checkpoints, and freezing layers require tracking every tensor in the state tree.
+- **四份全精度副本（$16\text{ B/param}$）：** `fp32` 的 Adam 存储权重 $\mathbf{w}$（$4\text{ B}$）、梯度 $\mathbf{g}$（$4\text{ B}$）、一阶矩 $\mathbf{m}$（$4\text{ B}$）和二阶矩 $\mathbf{v}$（$4\text{ B}$）。
+- **80 亿参数的静态下限：** $8 \times 10^9 \times 16\text{ B} = 128\text{ GB}$，在载入任何一个输入批量之前，就已经超过一块 `80 GB` 的 GPU。
+- **为何要读懂状态树：** 预算内存、保存检查点、冻结层，都要求跟踪状态树里的每一个张量。
 :::
 
 ::: {.col .fig .big}
@@ -1242,12 +1026,12 @@ Parameters, State, and Memory<br>**the state tree · trainable parameters vs. bu
 :::
 :::
 
-::: {.slide title="Running Example: A Two-Block Residual MLP"}
-[Constructing the State Tree]{.kicker}
+::: {.slide title="贯穿本节的例子：两块残差的多层感知机（Running Example: A Two-Block Residual MLP）"}
+[构造状态树]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- We inspect state traversal on a compact residual MLP ($20 \to 64 \to \text{ two } 64\text{-wide residual blocks } \to 10$) containing 6 linear layers and 12 parameter tensors:
+- 我们在一个紧凑的残差多层感知机上检视状态遍历（$20 \to 64 \to \text{ two } 64\text{-wide residual blocks } \to 10$），它含有 6 个线性层和 12 个参数张量：
 
 @-parameters-state-memory-accessing-parameters-1
 :::
@@ -1258,12 +1042,12 @@ Parameters, State, and Memory<br>**the state tree · trainable parameters vs. bu
 :::
 :::
 
-::: {.slide title="Accessing Parameters by Their Path in the State Tree" except="tensorflow"}
-[Tree Traversal]{.kicker}
+::: {.slide title="按状态树中的路径访问参数（Accessing Parameters by Their Path in the State Tree）" except="tensorflow"}
+[遍历这棵树]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- A full-tree iterator yields every leaf alongside its path in the tree:
+- 一次整树迭代会给出每一片叶子，以及它在树中的路径：
 
 @parameters-state-memory-accessing-parameters-5
 
@@ -1276,10 +1060,10 @@ Parameters, State, and Memory<br>**the state tree · trainable parameters vs. bu
 :::
 :::
 
-::: {.slide title="Accessing Parameters by Their Path in the State Tree" only="tensorflow"}
-[Tree Traversal]{.kicker}
+::: {.slide title="按状态树中的路径访问参数（Accessing Parameters by Their Path in the State Tree）" only="tensorflow"}
+[遍历这棵树]{.kicker}
 
-- A full-tree iterator yields every leaf alongside its path in the tree:
+- 一次整树迭代会给出每一片叶子，以及它在树中的路径：
 
 @parameters-state-memory-accessing-parameters-5
 
@@ -1294,14 +1078,14 @@ Parameters, State, and Memory<br>**the state tree · trainable parameters vs. bu
 :::
 :::
 
-::: {.slide title="The Three-Way Classification of Tensors in a Layer"}
-[Parameters vs. Buffers]{.kicker}
+::: {.slide title="层内张量的三路划分（The Three-Way Classification of Tensors in a Layer）"}
+[参数与缓冲]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Parameters:** Updated by optimizer, saved in checkpoints, and moved to GPUs ($\mathbf{W}, \mathbf{b}, \mathbf{g}$).
-- **Registered buffers:** Skipped by optimizer, but saved in checkpoints and moved/cast with the model (feature $\boldsymbol{\mu}, \boldsymbol{\sigma}$, BatchNorm running stats).
-- **Plain attributes:** Invisible to checkpoints and device moves; never store persistent tensors as plain Python attributes.
+- **参数：** 由优化器更新，写入检查点，并移到 GPU（$\mathbf{W}, \mathbf{b}, \mathbf{g}$）。
+- **已注册的缓冲：** 优化器跳过，但写入检查点，并随模型移动或做类型转换（特征 $\boldsymbol{\mu}, \boldsymbol{\sigma}$，以及批量归一化的运行统计量）。
+- **普通属性：** 检查点和设备转移都看不见它们；绝不要把持久张量存成普通的 Python 属性。
 :::
 
 ::: {.col .fig .big}
@@ -1310,12 +1094,12 @@ Parameters, State, and Memory<br>**the state tree · trainable parameters vs. bu
 :::
 :::
 
-::: {.slide title="Registering Non-Trainable Buffers in a Standardizer"}
-[Buffers in Code]{.kicker}
+::: {.slide title="在标准化模块中注册不可训练的缓冲（Registering Non-Trainable Buffers in a Standardizer）"}
+[代码里的缓冲]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- A `Standardizer` layer registers training-set statistics $\boldsymbol{\mu}$ and $\boldsymbol{\sigma}$ as non-trainable buffers.
+- `Standardizer` 层把训练集的统计量 $\boldsymbol{\mu}$ 和 $\boldsymbol{\sigma}$ 注册为不可训练的缓冲。
 :::
 
 ::: {.col .fig}
@@ -1324,8 +1108,8 @@ Parameters, State, and Memory<br>**the state tree · trainable parameters vs. bu
 :::
 :::
 
-::: {.slide title="A Standardizer Layer with Two Buffers"}
-[Buffers in Code]{.kicker}
+::: {.slide title="带两个缓冲的标准化层（A Standardizer Layer with Two Buffers）"}
+[代码里的缓冲]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
@@ -1338,12 +1122,12 @@ Parameters, State, and Memory<br>**the state tree · trainable parameters vs. bu
 :::
 :::
 
-::: {.slide title="Checkpoints Include Buffers; Optimizers Skip Them"}
-[Filtering the State Tree]{.kicker}
+::: {.slide title="检查点纳入缓冲，优化器则跳过它们（Checkpoints Include Buffers; Optimizers Skip Them）"}
+[过滤状态树]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Comparing the full state tree against trainable parameters confirms that `mean` and `std` travel to disk and GPU while the optimizer updates only `weight` and `bias`:
+- 把完整状态树与可训练参数相比较，可以确认 `mean` 和 `std` 会去到磁盘和 GPU，而优化器只更新 `weight` 和 `bias`：
 
 @parameters-state-memory-parameters-and-buffers-2
 :::
@@ -1354,27 +1138,27 @@ Parameters, State, and Memory<br>**the state tree · trainable parameters vs. bu
 :::
 :::
 
-::: {.slide title="Accounting for Parameters and Bytes in the Residual MLP"}
-[Memory Arithmetic]{.kicker}
+::: {.slide title="核算残差多层感知机的参数与字节（Accounting for Parameters and Bytes in the Residual MLP）"}
+[内存算术]{.kicker}
 
-We can verify the parameter count of our residual MLP analytically and convert it to bytes under the 16-byte-per-parameter `fp32` Adam rule:
+我们可以解析地核对残差多层感知机的参数个数，并按每个参数 16 字节的 `fp32` Adam 规则换算成字节：
 
-| Layer Group | Parameter Formula ($W + b$) | Parameter Count | `fp32` Adam State ($16\text{ B/param}$) |
+| 层组 | 参数公式（$W + b$） | 参数个数 | `fp32` 的 Adam 状态（$16\text{ B/param}$） |
 |:---|:---|---:|---:|
-| **Input layer (`0`)** | $20 \times 64 + 64$ | $1{,}344$ | $21{,}504\text{ B}$ |
-| **Residual blocks (`1`, `2`)** | $2 \times [2 \times (64 \times 64 + 64)]$ | $16{,}640$ | $266{,}240\text{ B}$ |
-| **Output head (`3`)** | $64 \times 10 + 10$ | $650$ | $10{,}400\text{ B}$ |
-| **Total network** | **12 parameter tensors** | **$18{,}634$** | **$298{,}144\text{ B}$ ($0.28\text{ MiB}$)** |
+| **输入层（`0`）** | $20 \times 64 + 64$ | $1{,}344$ | $21{,}504\text{ B}$ |
+| **残差块（`1`、`2`）** | $2 \times [2 \times (64 \times 64 + 64)]$ | $16{,}640$ | $266{,}240\text{ B}$ |
+| **输出头（`3`）** | $64 \times 10 + 10$ | $650$ | $10{,}400\text{ B}$ |
+| **整个网络** | **12 个参数张量** | **$18{,}634$** | **$298{,}144\text{ B}$（$0.28\text{ MiB}$）** |
 
 @!parameters-state-memory-counting-parameters-counting-bytes-1
 :::
 
-::: {.slide title="Verifying That Adam Allocates Two Full Model Copies" except="jax"}
-[Optimizer State Allocation]{.kicker}
+::: {.slide title="验证 Adam 会分配整整两份模型（Verifying That Adam Allocates Two Full Model Copies）" except="jax"}
+[优化器状态的分配]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Adam keeps running first and second moments ($\mathbf{m}$ and $\mathbf{v}$) for every parameter, adding $2 \times 18{,}634 = 37{,}268$ floats ($8\text{ B/param}$):
+- Adam 为每个参数保存运行中的一阶矩和二阶矩（$\mathbf{m}$ 与 $\mathbf{v}$），再增加 $2 \times 18{,}634 = 37{,}268$ 个浮点数（$8\text{ B/param}$）：
 
 @parameters-state-memory-counting-parameters-counting-bytes-2
 :::
@@ -1385,12 +1169,12 @@ We can verify the parameter count of our residual MLP analytically and convert i
 :::
 :::
 
-::: {.slide title="Verifying That Adam Allocates Two Full Model Copies" only="jax"}
-[Optimizer State Allocation]{.kicker}
+::: {.slide title="验证 Adam 会分配整整两份模型（Verifying That Adam Allocates Two Full Model Copies）" only="jax"}
+[优化器状态的分配]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Adam keeps running first and second moments ($\mathbf{m}$ and $\mathbf{v}$) for every parameter, adding $2 \times 18{,}634 = 37{,}268$ floats ($8\text{ B/param}$):
+- Adam 为每个参数保存运行中的一阶矩和二阶矩（$\mathbf{m}$ 与 $\mathbf{v}$），再增加 $2 \times 18{,}634 = 37{,}268$ 个浮点数（$8\text{ B/param}$）：
 
 @parameters-state-memory-counting-parameters-counting-bytes-2
 :::
@@ -1401,12 +1185,12 @@ We can verify the parameter count of our residual MLP analytically and convert i
 :::
 :::
 
-::: {.slide title="Counting Parameters Abstractly Without Allocating RAM"}
-[Meta Devices & Shape Tracing]{.kicker}
+::: {.slide title="抽象地清点参数，而不分配内存（Counting Parameters Abstractly Without Allocating RAM）"}
+[元设备与形状追踪]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Frameworks trace constructors abstractly using shapes and dtypes alone—auditing Llama 3 8B's $525.3\text{M}$-parameter (`2.1 GB`) output head with **zero bytes** allocated:
+- 框架只用形状和数据类型抽象地追踪构造函数。审计 Llama 3 8B 那个 $525.3\text{M}$ 参数（`2.1 GB`）的输出头时，分配的字节数为**零**：
 
 @parameters-state-memory-counting-without-allocating-1
 :::
@@ -1417,12 +1201,12 @@ We can verify the parameter count of our residual MLP analytically and convert i
 :::
 :::
 
-::: {.slide title="Materializing a Meta-Device Model on Target Hardware" only="pytorch"}
-[Zero-Waste Checkpoint Loading]{.kicker}
+::: {.slide title="在目标硬件上物化元设备模型（Materializing a Meta-Device Model on Target Hardware）" only="pytorch"}
+[不浪费的检查点加载]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Constructing on `torch.device('meta')` and calling `to_empty(device=...)` before `load_state_dict` skips wasted CPU random initialization:
+- 在 `torch.device('meta')` 上构造，并在 `load_state_dict` 之前调用 `to_empty(device=...)`，就能跳过白白浪费的 CPU 随机初始化：
 
 @parameters-state-memory-counting-without-allocating-2
 :::
@@ -1433,15 +1217,15 @@ We can verify the parameter count of our residual MLP analytically and convert i
 :::
 :::
 
-::: {.slide title="Weight Tying: One Parameter Tensor in Multiple Roles"}
-[Shared Parameters]{.kicker}
+::: {.slide title="权重绑定：一个参数张量，多个角色（Weight Tying: One Parameter Tensor in Multiple Roles）"}
+[共享参数]{.kicker}
 
-Language models map input token IDs to $d$-vectors via a $|V| \times d$ embedding table and project final $d$-vectors back to $|V|$ token logits via a $|V| \times d$ output head:
+语言模型用一张 $|V| \times d$ 的嵌入表把输入词元编号映射成 $d$ 维向量，再用一张 $|V| \times d$ 的输出头把最终的 $d$ 维向量投影回 $|V|$ 个词元 logit：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Shared semantic geometry:** Tying both layers to the **exact same** $|V| \times d$ tensor enforces a unified token representation and eliminates $|V| \times d$ parameters.
-- **Massive memory savings:** In GPT-2 small ($|V|=50{,}257, d=768$), the tied table is $38.6\text{M}$ of $124\text{M}$ parameters ($31\%$ of the entire network).
+- **共享的语义几何：** 把两层绑定到**完全相同**的 $|V| \times d$ 张量上，就强制使用统一的词元表示，并省去 $|V| \times d$ 个参数。
+- **巨大的内存节省：** 在 GPT-2 small（$|V|=50{,}257, d=768$）中，这张共享表占 $124\text{M}$ 个参数中的 $38.6\text{M}$（整个网络的 $31\%$）。
 :::
 
 ::: {.col .fig}
@@ -1450,8 +1234,8 @@ Language models map input token IDs to $d$-vectors via a $|V| \times d$ embeddin
 :::
 :::
 
-::: {.slide title="Implementing Weight Tying in a Miniature Language Model"}
-[Tying in Code]{.kicker}
+::: {.slide title="在微型语言模型里实现权重绑定（Implementing Weight Tying in a Miniature Language Model）"}
+[代码里的绑定]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
@@ -1459,19 +1243,19 @@ Language models map input token IDs to $d$-vectors via a $|V| \times d$ embeddin
 :::
 
 ::: {.col .narrow}
-- In `ToyLM` ($|V| = 100, d = 16$), the output projection is an alias of the input embedding table, so the table is stored once:
+- 在 `ToyLM`（$|V| = 100, d = 16$）中，输出投影是输入嵌入表的别名，因此这张表只存一次：
 
 @!parameters-state-memory-tied-parameters-1
 :::
 :::
 :::
 
-::: {.slide title="Tied Tensors Are Deduplicated and Counted Once"}
-[Parameter Deduplication]{.kicker}
+::: {.slide title="共享张量会去重，并且只计数一次（Tied Tensors Are Deduplicated and Counted Once）"}
+[参数去重]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Tree walkers deduplicate shared storage so the $100 \times 16 = 1{,}600$ embedding table is counted only once ($1{,}872$ tied vs. $3{,}472$ untied):
+- 遍历树时会对共享存储去重，因此 $100 \times 16 = 1{,}600$ 的嵌入表只计数一次（共享为 $1{,}872$，未共享为 $3{,}472$）：
 
 @parameters-state-memory-tied-parameters-2
 :::
@@ -1482,8 +1266,8 @@ Language models map input token IDs to $d$-vectors via a $|V| \times d$ embeddin
 :::
 :::
 
-::: {.slide title="Gradients from All Call Sites Sum Into a Tied Tensor"}
-[Multivariable Chain Rule]{.kicker}
+::: {.slide title="各调用处的梯度累加进共享张量（Gradients from All Call Sites Sum Into a Tied Tensor）"}
+[多元链式法则]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
@@ -1498,16 +1282,16 @@ $$\frac{\partial L}{\partial \mathbf{W}} = \frac{\partial L}{\partial \mathbf{W}
 :::
 :::
 
-::: {.slide title="Freezing Parameters for Transfer Learning"}
-[Selective Optimization]{.kicker}
+::: {.slide title="为迁移学习冻结参数（Freezing Parameters for Transfer Learning）"}
+[选择性优化]{.kicker}
 
-When fine-tuning a pretrained backbone on a small dataset, we **freeze** the backbone weights and train only the output head ($650$ of $18{,}634$ parameters in our residual MLP):
+在小数据集（dataset）上微调预训练骨干时，我们**冻结**骨干的权重，只训练输出头（在我们的残差多层感知机里，是 $18{,}634$ 个参数中的 $650$ 个）：
 
 @parameters-state-memory-freezing-parameters-1
 :::
 
-::: {.slide title="After Freezing, Only the Head Trains" layout="tall-output"}
-[Selective Optimization]{.kicker}
+::: {.slide title="冻结之后，只有头在训练（After Freezing, Only the Head Trains）" layout="tall-output"}
+[选择性优化]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
@@ -1520,15 +1304,15 @@ When fine-tuning a pretrained backbone on a small dataset, we **freeze** the bac
 :::
 :::
 
-::: {.slide title="Two Silent Pitfalls of Freezing Parameters"}
-[Systems Hazards of Freezing]{.kicker}
+::: {.slide title="冻结参数的两个无声陷阱（Two Silent Pitfalls of Freezing Parameters）"}
+[冻结带来的系统隐患]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 @parameters-state-memory-freezing-parameters-4
 
-- **Pitfall 1:** Adam moments ($8\text{ B/param}$) stay in memory unless the optimizer covers only unfrozen parameters.
-- **Pitfall 2:** In training mode, BatchNorm layers can still update running mean/variance buffers during the forward pass unless switched to evaluation mode.
+- **陷阱 1：** 除非优化器只覆盖未冻结的参数，否则 Adam 的矩（$8\text{ B/param}$）会留在内存里。
+- **陷阱 2：** 在训练模式下，除非切换到评估模式，否则批量归一化层仍可能在前向传播中更新运行均值和方差这些缓冲。
 :::
 
 ::: {.col .fig}
@@ -1537,32 +1321,32 @@ When fine-tuning a pretrained backbone on a small dataset, we **freeze** the bac
 :::
 :::
 
-::: {.slide title="Concept Check: Memory Budgets & Parameter Sharing"}
-[Concept Check]{.kicker}
+::: {.slide title="概念检查：内存预算与参数共享（Concept Check: Memory Budgets & Parameter Sharing）"}
+[概念检查]{.kicker}
 
-Test your understanding on the 8-billion-parameter language model (`fp32`, Adam, output head $4096 \times 128{,}256 \approx 525\text{M}$ parameters):
+在这个 80 亿参数的语言模型上检验你的理解（`fp32`、Adam，输出头有 $4096 \times 128{,}256 \approx 525\text{M}$ 个参数）：
 
-1. Suppose you freeze the entire 8B backbone except the $525\text{M}$-parameter output head and construct Adam over the head alone. How much persistent state memory is required in `fp32`, and does it fit on a single `80 GB` GPU?
-2. What if you instead constructed Adam over all 8B parameters, ran 1 warmup step, and *then* froze the backbone without recreating the optimizer?
-3. If two layers share a weight matrix $\mathbf{W}$ and you freeze $\mathbf{W}$ through the embedding layer, can `self.head` still adapt?
+1. 假设你冻结整个 80 亿参数的骨干，只留下 $525\text{M}$ 参数的输出头，并且只在头上构造 Adam。`fp32` 下需要多少持久状态内存，一块 `80 GB` 的 GPU 放得下吗？
+2. 如果反过来，你在全部 80 亿参数上构造 Adam，跑了 1 步热身，*然后*才冻结骨干，并且不重建优化器，又会怎样？
+3. 如果两层共享权重矩阵 $\mathbf{W}$，而你经由嵌入层冻结了 $\mathbf{W}$，`self.head` 还能适应吗？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. **$\approx 38.3\text{ GB}$ (fits on one 80 GB GPU):** All 8B weights require $32\text{ GB}$, while gradients and Adam moments for the $525\text{M}$ head require only $12 \times 0.525\text{B} = 6.3\text{ GB}$.
-2. **$\approx 98.1\text{ GB}$ (OOM on 80 GB):** Adam keeps the $64\text{ GB}$ of moments allocated on step 1 ($32\text{ GB weights} + 64\text{ GB moments} + 2.1\text{ GB head grad}$).
-3. **No:** Because `self.emb.weight` and `self.head.weight` alias the exact same parameter tensor, freezing one freezes both roles.
+1. **$\approx 38.3\text{ GB}$（放得进一块 80 GB 的 GPU）：** 全部 80 亿个权重需要 $32\text{ GB}$，而 $525\text{M}$ 个头的梯度与 Adam 矩只需要 $12 \times 0.525\text{B} = 6.3\text{ GB}$。
+2. **$\approx 98.1\text{ GB}$（在 80 GB 上会耗尽内存）：** Adam 在第 1 步就保留已分配的 $64\text{ GB}$ 矩（$32\text{ GB weights} + 64\text{ GB moments} + 2.1\text{ GB head grad}$）。
+3. **不能：** 因为 `self.emb.weight` 与 `self.head.weight` 是同一个参数张量的别名，冻结其中一个就冻结了两个角色。
 :::
 :::
 
-::: {.slide title="Summary: Parameters, State, and Memory"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：参数、状态与内存（Summary: Parameters, State, and Memory）"}
+[要点]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Parameters vs. buffers:** Both travel to checkpoints and GPUs, while optimizers update only trainable parameters.
-- **Static memory & meta counting:** `fp32` Adam costs $16\text{ B/param}$ (`128 GB` for 8B); meta devices audit exact byte budgets with zero physical allocation.
-- **Weight tying & freezing:** Shared tensors are counted once and sum gradients across call sites; freezing requires filtering the optimizer and switching BatchNorm to evaluation mode.
+- **参数与缓冲：** 两者都会进入检查点和 GPU，而优化器只更新可训练参数。
+- **静态内存与元设备计数：** `fp32` 的 Adam 花费 $16\text{ B/param}$（8B 为 `128 GB`）；元设备能在零物理分配下审计精确的字节预算。
+- **权重绑定与冻结：** 共享张量只计数一次，并把各调用处的梯度相加；冻结时要过滤优化器，并把批量归一化切换到评估模式。
 :::
 
 ::: {.col .fig .big}

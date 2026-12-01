@@ -3,33 +3,14 @@
 tab.interact_select('mxnet', 'pytorch', 'tensorflow', 'jax')
 ```
 
-# Reproducibility and Inspection
+# 可复现性与检查（Reproducibility and Inspection）
 :label:`sec_repro`
 
-Suppose you tweak a single line in a training script and validation accuracy on
-Fashion-MNIST edges up by 0.3 percentage points. Before celebrating, you need to
-know how much two runs of the *unchanged* script vary on their own. In
-:numref:`subsec_seed_spread`, we run softmax regression five times differing only
-in their random seed and watch final accuracies span one to four percentage
-points simply from different initial weights and batch shuffling, swamping a 0.3
-point gain completely.
+假设你在一段训练（training）脚本里改了一行，Fashion-MNIST 上的验证准确率（accuracy）就上升了 0.3 个百分点。在庆祝之前，你需要知道*没有改动*的脚本自己跑两次，会有多大起伏。在 :numref:`subsec_seed_spread` 里，我们把 softmax 回归（softmax regression）跑五次，彼此只差随机种子（seed），就看到最终准确率仅仅因为不同的初始权重（weight）和批量（batch）打乱，就跨过一到四个百分点，把 0.3 个点的收益完全淹没。
 
-Debugging a crashing training run presents the mirror-image problem: if the loss
-explodes to NaN after hours of training, we want to reproduce the exact sequence
-of steps leading up to the crash and then peer inside the running network to
-pinpoint which layer emitted the first non-finite value.
+调试一次崩溃的训练，是镜像的另一面：如果损失（loss）在训练数小时之后爆成 NaN，我们希望复现通向崩溃的那一串确切步骤，再探进正在运行的网络，定位是哪一层（layer）发出了第一个非有限值。
 
-This section addresses both halves together. First, we make runs repeatable by
-controlling pseudorandom number generators—global seeds, private generator
-objects, and multi-worker data loaders—and then tackle the trickier GPU wrinkle:
-floating-point non-associativity under parallel atomic reductions. Second, we
-inspect live models without modifying their code using *hooks* (and their
-framework equivalents) to log activation scales, catch the first NaN layer, and
-monitor gradient norms. Both halves reinforce each other: internal diagnostics
-are only comparable across two code versions when nothing else changes between
-runs. On a first pass, feel free to skim the subsections on generator objects
-and data-loader workers, revisiting them once your data pipelines perform random
-augmentations.
+本节把两半合在一起处理。首先，我们通过控制伪随机数生成器（pseudorandom number generator, PRNG）来让运行可重复：全局随机种子、私有的生成器对象（generator object），以及多工作进程（worker）的数据加载器（data loader）。然后处理更棘手的图形处理器（graphics processing unit, GPU）上的皱褶：并行原子归约（atomic reduction）之下，浮点（floating point）加法的非结合性（non-associativity）。其次，我们用*钩子*（hook）（以及各框架的等价物）检查活着的模型（model），而不改它们的代码，用来记录激活（activation）的尺度、抓住第一个 NaN 层，并监视梯度（gradient）的范数（norm）。两半互相加强：只有当两次运行之间没有别的东西改变时，内部诊断才能在两个代码版本之间比较。第一遍可以略读生成器对象和数据加载器工作进程那两小节，等你的数据流水线开始做随机的数据增广（data augmentation）时再回来。
 
 ```{.python .input #reproducibility-inspection-reproducibility-and-inspection}
 %%tab mxnet
@@ -80,39 +61,29 @@ import random
 from torch.utils.data import DataLoader, Dataset
 ```
 
-## Seeds and Random Number Generators
+## 随机种子与随机数生成器（Seeds and Random Number Generators）
 :label:`subsec_seeds_randomness`
 
-Randomness sneaks into a training pipeline from far more places than most
-practitioners realize: weight initialization (:numref:`sec_init_param`), dropout
-masks at every step, epoch-by-epoch minibatch shuffling, random data
-augmentations (crops, flips, color jitter), and parallel data-loader worker
-processes. Every random number comes from a *pseudorandom number generator*
-(PRNG), a deterministic algorithm whose entire sequence is determined by its
-initial *seed*. Seeding every generator the pipeline touches therefore locks
-down every random draw.
+随机性渗进训练流水线的地方，比大多数实践者意识到的要多得多：权重初始化（initialization）（:numref:`sec_init_param`）、每一步的暂退法（dropout）掩码（mask）、一轮（epoch）又一轮的小批量（minibatch）打乱、随机的数据增广（裁剪、翻转、颜色抖动），以及并行的数据加载器工作进程。每一个随机数都来自一个*伪随机数生成器*，这是一种确定性（deterministic）算法，它的整条序列由初始*随机种子*决定。因此，把流水线碰到的每一个生成器都种上种子，就锁死了每一次随机抽取。
 
-### Global Seeds
+### 全局随机种子（Global Seeds）
 
-Deep learning frameworks either pull random numbers from a shared global
-generator or require passing generator state explicitly as an argument. Below we
-demonstrate seeding on a small five-step training loop where weights and
-synthetic inputs all come from one seeded source.
+深度学习（deep learning）框架要么从一个共享的全局生成器里取随机数，要么要求把生成器状态作为参数显式传入。下面我们在一个五步的小训练循环上演示播种：权重和合成输入都来自同一个播过种的源。
 
 :begin_tab:`mxnet`
-`mnp.random.seed(k)` seeds the framework's global CPU and GPU generators (note that Python's `random` and NumPy's `np.random` must be seeded separately if used).
+`mnp.random.seed(k)` 为框架的全局 CPU 与图形处理器生成器播种（注意：若用到 Python 的 `random` 和 NumPy 的 `np.random`，必须另行播种）。
 :end_tab:
 
 :begin_tab:`pytorch`
-`torch.manual_seed(k)` seeds the framework's global CPU and GPU generators (note that Python's `random` and NumPy's `np.random` must be seeded separately if used).
+`torch.manual_seed(k)` 为框架的全局 CPU 与图形处理器生成器播种（注意：若用到 Python 的 `random` 和 NumPy 的 `np.random`，必须另行播种）。
 :end_tab:
 
 :begin_tab:`tensorflow`
-`tf.keras.utils.set_random_seed(k)` seeds Python's `random`, NumPy's global RNG, and TensorFlow's global RNG in one call.
+`tf.keras.utils.set_random_seed(k)` 一次调用就为 Python 的 `random`、NumPy 的全局随机数生成器，以及 TensorFlow 的全局随机数生成器播种。
 :end_tab:
 
 :begin_tab:`jax`
-JAX has no global RNG: every random function takes an explicit *key* (`jax.random.key(seed)`), deriving independent streams via `jax.random.split`.
+JAX 没有全局随机数生成器：每个随机函数都接受一个显式的*键*（key）（`jax.random.key(seed)`），再经由 `jax.random.split` 派生出相互独立的流。
 :end_tab:
 ```{.python .input #reproducibility-inspection-seeds-and-randomness}
 %%tab mxnet
@@ -212,41 +183,30 @@ print('same seed, identical loss and weights:',
 print('different seed:', loss_a, 'vs', loss_c)
 ```
 
-Both runs with `seed=0` match *bit for bit* (every weight and the final loss are
-identical) because identical initial weights, data, and deterministic arithmetic
-produce identical gradients (we examine operation order in
-:numref:`subsec_deterministic_arithmetic`). Changing the seed to `1` yields a
-distinct trajectory and loss.
+两次 `seed=0` 的运行*逐位*一致（每一个权重和最终损失都相同），因为相同的初始权重、相同的数据和确定性的算术会产生相同的梯度（运算顺序我们在 :numref:`subsec_deterministic_arithmetic` 里考察）。把随机种子改成 `1`，轨迹和损失就不同了。
 
 :begin_tab:`tensorflow`
-We placed the TensorFlow run on the CPU. On a GPU, the same seeded code
-gives equal losses but, in some runs, weights that differ in their last
-bits.
+我们把 TensorFlow 的这次运行放在 CPU 上。在图形处理器上，同样播过种的代码会给出相等的损失，但在某些运行里，权重的最低几位并不相同。
 :end_tab:
 
-### Generator Objects
+### 生成器对象（Generator Objects）
 
-Relying on a single global PRNG couples every piece of code that draws from it:
-adding a single extra layer or a temporary random print during debugging shifts
-the entire downstream stream, silently altering train/validation splits, weight
-initializations, and dropout masks all at once. A private *generator object*
-isolates a stream behind its own seed so unrelated draws elsewhere can never
-perturb it.
+依赖单一的全局伪随机数生成器，会把每一个从它抽取的代码片段耦在一起：调试时多加一层，或者临时打印一个随机数，都会挪动下游的整条流，一下子悄悄改掉训练与验证的划分、权重初始化，以及暂退法掩码。一个私有的*生成器对象*把一条流隔离在它自己的随机种子后面，于是别处无关的抽取永远扰动不了它。
 
 :begin_tab:`mxnet`
-Because MXNet has no private generator objects, we re-seed right before draws that must stay fixed:
+因为 MXNet 没有私有的生成器对象，我们在必须保持固定的抽取之前重新播种：
 :end_tab:
 
 :begin_tab:`pytorch`
-`torch.Generator().manual_seed(42)` creates an isolated PRNG stream unaffected by global draws:
+`torch.Generator().manual_seed(42)` 创建一条孤立的伪随机数流，不受全局抽取的影响：
 :end_tab:
 
 :begin_tab:`tensorflow`
-`tf.random.Generator.from_seed(42)` creates an isolated PRNG stream unaffected by global draws:
+`tf.random.Generator.from_seed(42)` 创建一条孤立的伪随机数流，不受全局抽取的影响：
 :end_tab:
 
 :begin_tab:`jax`
-Every JAX key is already a stateless, isolated value—draws with `key_other` never affect `key_split`:
+每一个 JAX 键本来就是一个无状态、相互孤立的值——用 `key_other` 做的抽取永远不影响 `key_split`：
 :end_tab:
 ```{.python .input #reproducibility-inspection-generator-objects}
 %%tab mxnet
@@ -287,29 +247,24 @@ split_again = jax.random.permutation(key_split, 10)
 print(bool(jnp.array_equal(split, split_again)), split)
 ```
 
-### Data Loader Workers
+### 数据加载器的工作进程（Data Loader Workers）
 
-When data loaders prepare minibatches in parallel *worker* processes, random
-data augmentation introduces two silent failure modes. If workers are spawned via
-OS `fork` as clones of the main process without re-seeding, every worker
-inherits the exact same generator state and generates identical "random"
-augmentations. Conversely, if each worker initializes from OS entropy, no two
-runs will ever match.
+当数据加载器在并行的*工作进程*里准备小批量时，随机的数据增广会引入两种静默的失败。如果工作进程经由操作系统的 `fork` 生成，是主进程的克隆，又没有重新播种，那么每个工作进程都继承完全相同的生成器状态，并生成一模一样的“随机”增广。反过来，如果每个工作进程都从操作系统的熵（entropy）初始化，那么任何两次运行都永远对不上。
 
 :begin_tab:`mxnet`
-Gluon's `DataLoader` forks worker processes with identical copies of NumPy's global RNG state and accepts no `worker_init_fn`. To avoid identical draws across workers, seed a per-example `np.random.default_rng([seed, i])` inside `__getitem__` (and seed `np.random.seed` for the loader's shuffle order):
+Gluon 的 `DataLoader` 用 NumPy 全局随机数生成器状态的相同副本去派生工作进程，并且不接受 `worker_init_fn`。为了避免各工作进程抽出相同的数，在 `__getitem__` 里用 `np.random.default_rng([seed, i])` 为每个样例（example）播种（并用 `np.random.seed` 为加载器的打乱顺序播种）：
 :end_tab:
 
 :begin_tab:`pytorch`
-`DataLoader` seeds each worker's PyTorch, `random`, and global NumPy RNGs from `base_seed + worker_id`, but a private `np.random.default_rng()` attribute on the `Dataset` is cloned identically across forked workers unless re-seeded via `worker_init_fn` using `torch.utils.data.get_worker_info().seed`:
+`DataLoader` 用 `base_seed + worker_id` 为每个工作进程的 PyTorch、`random` 和全局 NumPy 随机数生成器播种，但是 `Dataset` 上一个私有的 `np.random.default_rng()` 属性会在派生出的工作进程之间被原样克隆，除非经由 `worker_init_fn`、用 `torch.utils.data.get_worker_info().seed` 重新播种：
 :end_tab:
 
 :begin_tab:`tensorflow`
-`tf.data` runs parallel threads inside one process and takes explicit seeds (`Dataset.shuffle(buffer_size, seed=0)`), avoiding forked-RNG duplication by design:
+`tf.data` 在一个进程里跑并行线程，并接受显式的随机种子（`Dataset.shuffle(buffer_size, seed=0)`），从设计上就避免了派生随机数生成器的重复：
 :end_tab:
 
 :begin_tab:`jax`
-In JAX, workers receive explicit keys derived via `jax.random.split(key, num_workers)` and `jax.random.fold_in(key, epoch)`, making accidental state sharing impossible unless two workers are handed the same key.
+在 JAX 里，工作进程收到经由 `jax.random.split(key, num_workers)` 和 `jax.random.fold_in(key, epoch)` 派生的显式键，除非把同一个键交给两个工作进程，否则不可能意外共享状态。
 :end_tab:
 ```{.python .input #reproducibility-inspection-dataloader-workers-2}
 %%tab mxnet
@@ -368,32 +323,20 @@ print([b.numpy().tolist() for b in ds])  # rebuilt pipeline: epoch 1 again
 ```
 
 :begin_tab:`mxnet, pytorch`
-Without per-worker or per-example re-seeding, both workers output identical "random" numbers in the first line; proper seeding gives distinct, reproducible draws in the second line.
+如果没有按工作进程或按样例重新播种，两个工作进程在第一行输出相同的“随机”数；正确播种之后，第二行给出各不相同、又可重复的抽取。
 :end_tab:
-### Randomness as a Value
+### 作为值的随机性（Randomness as a Value）
 
-Every worker bug above stems from hidden mutable generator state being copied or
-shared implicitly behind the scenes. Functional random APIs eliminate hidden
-state by treating randomness as an explicit value: every random call takes a key, calling it twice
-with the same key returns identical numbers, and independent streams come from
-explicitly splitting keys. While you can still reuse a key accidentally, the
-reuse is right there in the code. The price is plumbing keys through every
-stochastic function. A global seed is simply the implicit shorthand for that
-same contract, and private generator objects recover explicit isolation wherever
-needed.
+上面每一个工作进程的缺陷，都源于隐藏的、可变的生成器状态在幕后被复制或共享。函数式的随机 API 把随机性当成一个显式的值，从而消掉隐藏状态：每一次随机调用都接受一个键，用同一个键调用两次就返回相同的数，而独立的流来自显式地拆分键。你仍然可能不小心复用一个键，但那次复用就写在代码里。代价是要把键穿过每一个随机函数。全局随机种子不过是这份契约的隐式简写，而私有的生成器对象则在需要的地方恢复显式的隔离。
 
 :begin_tab:`jax`
-JAX's `jax.random` works this way.
+JAX 的 `jax.random` 就是这样工作的。
 :end_tab:
 
-### The Spread across Seeds
+### 随机种子之间的散布（The Spread across Seeds）
 :label:`subsec_seed_spread`
 
-Now we measure the seed-to-seed variance mentioned at the start of the
-section. Below we train softmax regression (:numref:`sec_softmax_concise`) on
-Fashion-MNIST for three epochs on a GPU across five seeds (0 through 4), seeding
-every generator involved and returning each run's final validation accuracy and
-weights.
+现在我们测量本节开头提到的、随机种子与随机种子之间的方差（variance）。下面我们在图形处理器上，用五个随机种子（0 到 4）把 softmax 回归（:numref:`sec_softmax_concise`）在 Fashion-MNIST 上训练三轮，为涉及到的每一个生成器播种，并返回每次运行最终的验证准确率和权重。
 
 ```{.python .input #reproducibility-inspection-seed-spread-1}
 %%tab mxnet
@@ -477,13 +420,9 @@ print('validation accuracy (%):', ' '.join(f'{a:.1f}' for a in accs))
 print(f'mean {accs.mean():.1f}, max - min {np.ptp(accs):.1f} points')
 ```
 
-Even though all five runs execute identical code and hyperparameters, their
-final accuracies spread by one to four percentage points around 81%, confirming
-that a 0.3-point jump from a single run is pure noise. Sound empirical
-comparisons always report the mean and spread across multiple seeds.
+尽管五次运行执行的是相同的代码和超参数（hyperparameter），它们的最终准确率却在 81% 附近散开一到四个百分点，这确认了单次运行里 0.3 个点的跳动纯属噪声。扎实的经验比较，总是报告多个随机种子上的均值和散布。
 
-To verify that seed choice alone drove those differences, we rerun `seed=0`
-and compare both accuracy and every weight against the first run:
+为了验证造成这些差异的只是随机种子的选择，我们重跑 `seed=0`，并把准确率和每一个权重都与第一次运行比较：
 
 ```{.python .input #reproducibility-inspection-seed-spread-2}
 %%tab mxnet
@@ -518,25 +457,17 @@ print('same accuracy:', acc == runs[0][0],
       f'| largest difference {float(jnp.abs(w - runs[0][1]).max()):.2g}')
 ```
 
-The rerun matches the first run's validation accuracy identically. Whether every
-single weight matches down to the last bit depends on whether the GPU sums
-floating-point numbers in a fixed order, something seeds alone do not control
-(:numref:`subsec_deterministic_arithmetic`).
+重跑与第一次运行的验证准确率完全相同。每一个权重是否直到最后一位都相同，取决于图形处理器是否按固定顺序对浮点数求和，而这是随机种子单独控制不了的（:numref:`subsec_deterministic_arithmetic`）。
 
 :begin_tab:`tensorflow`
-On a GPU, TensorFlow's bias-gradient reduction sums terms in non-deterministic thread order, so two identically seeded GPU runs can differ by $\sim 10^{-6}$ in their lowest bits.
+在图形处理器上，TensorFlow 对偏置（bias）梯度的归约（reduction）按不确定的线程顺序求和，因此两次同样播种的图形处理器运行，最低几位可以相差 $\sim 10^{-6}$。
 :end_tab:
-## Deterministic Arithmetic
+## 确定性算术（Deterministic Arithmetic）
 :label:`subsec_deterministic_arithmetic`
 
-Seeding fixes *which* random numbers a run draws, not *how* floating-point
-arithmetic combines them. Because every floating-point addition rounds to the
-nearest representable value, floating-point addition is *not* associative:
-changing summation order can change the result.
+播种固定的是一次运行抽到*哪些*随机数，而不是浮点算术*如何*把它们合起来。因为每一次浮点加法都舍入到最近的可表示值，浮点加法*不是*结合的：改变求和顺序就可以改变结果。
 
-Three float32 numbers make the effect unmistakable. Near $10^8$, adjacent
-float32 numbers lie 8 apart (:numref:`sec_numerics`), so $-10^8 + 1$ rounds
-right back to $-10^8$:
+三个 float32 的数就把这个效应变得一目了然。在 $10^8$ 附近，相邻的 float32 数相距 8（:numref:`sec_numerics`），因此 $-10^8 + 1$ 直接舍入回 $-10^8$：
 
 ```{.python .input #reproducibility-inspection-determinism-and-its-price-1}
 %%tab mxnet
@@ -562,36 +493,24 @@ a, b, c = [jnp.array(v, dtype=jnp.float32) for v in (1e8, -1e8, 1.0)]
 print(float((a + b) + c), float(a + (b + c)))  # same numbers, regrouped
 ```
 
-Simply shifting parentheses changes the answer from `1.0` to `0.0`. In long
-reductions the discrepancy is subtler but pervasive: summing a million floats
-forward versus backward routinely differs in the lowest bits.
+仅仅挪动括号，答案就从 `1.0` 变成 `0.0`。在很长的归约里，差异更细，却无处不在：把一百万个浮点数从前向后加，对照从后向前加，最低几位照例不同。
 
-On a CPU with a fixed thread count, reduction order usually stays constant, so
-seeded runs repeat cleanly. On a GPU, thousands of threads race in parallel, and
-several fast kernels (including embedding gradients, scatter-adds, certain
-convolution backward passes, and reductions) accumulate partial results via
-*atomic additions* that land in whatever order threads finish. Two identically
-seeded runs on the same GPU can therefore diverge in their lowest bits, which
-chaotic gradient steps eventually amplify into visibly distinct loss curves.
-Every framework provides a determinism mode (or alternative kernel) that forces
-a fixed summation order, typically at some speed cost. Below we observe this directly
-on a GPU *scatter-add* summing one million random numbers into ten bins twice in
-a row.
+在线程数固定的 CPU 上，归约顺序通常保持不变，因此播过种的运行会干净地重复。在图形处理器上，成千上万个线程并行竞速，若干快速的计算核（kernel）（包括嵌入（embedding）的梯度、散点加法（scatter-add）、某些卷积（convolution）的反向传播（backward pass），以及归约）经由*原子加法*（atomic addition）累积部分结果，这些加法按线程结束的任意顺序落地。因此，同一块图形处理器上两次同样播种的运行，最低几位可能分叉，而混沌的梯度步最终会把这放大成明显不同的损失曲线。每个框架都提供一个确定性模式（或另一套计算核），强迫固定的求和顺序，通常要付出一些速度。下面我们在图形处理器上直接观察这一点：一次*散点加法*把一百万个随机数两次加进十个箱子。
 
 :begin_tab:`mxnet`
-`MXNET_ENFORCE_DETERMINISM=1` restricts cuDNN convolution algorithms but leaves `npx.index_add` non-deterministic on GPU; rewriting the scatter-add as a one-hot matrix multiplication uses a fixed-order cuBLAS reduction:
+`MXNET_ENFORCE_DETERMINISM=1` 限制 cuDNN 的卷积算法，但把 `npx.index_add` 留成图形处理器上非确定性的；把散点加法改写成独热（one-hot）矩阵乘法，用的是顺序固定的 cuBLAS 归约：
 :end_tab:
 
 :begin_tab:`pytorch`
-`torch.use_deterministic_algorithms(True)` switches operations like `index_add_` to deterministic kernels (or raises a `RuntimeError` if none exists):
+`torch.use_deterministic_algorithms(True)` 把 `index_add_` 这类运算切换到确定性计算核（如果没有这样的核，就抛出 `RuntimeError`）：
 :end_tab:
 
 :begin_tab:`tensorflow`
-`tf.config.experimental.enable_op_determinism()` forces deterministic GPU kernels (such as `tf.math.unsorted_segment_sum`) for the rest of the process:
+`tf.config.experimental.enable_op_determinism()` 在进程的剩余时间里强迫确定性的图形处理器计算核（例如 `tf.math.unsorted_segment_sum`）：
 :end_tab:
 
 :begin_tab:`jax`
-Passing `compiler_options={'xla_gpu_deterministic_ops': True}` to `jax.jit` (or setting `XLA_FLAGS=--xla_gpu_deterministic_ops=true`) forces deterministic XLA GPU reductions:
+向 `jax.jit` 传入 `compiler_options={'xla_gpu_deterministic_ops': True}`（或设置 `XLA_FLAGS=--xla_gpu_deterministic_ops=true`），会强迫确定性的 XLA 图形处理器归约：
 :end_tab:
 ```{.python .input #reproducibility-inspection-determinism-and-its-price-2}
 %%tab mxnet
@@ -661,14 +580,10 @@ else:
     print('no GPU: on a CPU this sum adds in a fixed order')
 ```
 
-Without determinism enabled, two consecutive scatter-adds on the exact same GPU
-data differ by a few thousandths on sums of a few hundred; with a deterministic
-kernel, both calls match bit for bit.
+没有打开确定性时，对完全相同的图形处理器数据连续做两次散点加法，在几百的和上会相差千分之几；换上确定性计算核，两次调用就逐位一致。
 
 :begin_tab:`tensorflow`
-With the switch on, random operations must have a seed, since an operation
-that seeds itself from the operating system is nondeterministic too. We can
-demonstrate the rule by clearing the global seed:
+开关打开之后，随机运算必须带有随机种子，因为一个从操作系统给自己播种的运算同样是非确定性的。我们可以清掉全局随机种子来演示这条规则：
 :end_tab:
 
 ```{.python .input #reproducibility-inspection-determinism-and-its-price-3}
@@ -683,61 +598,38 @@ except RuntimeError as e:
 tf.keras.utils.set_random_seed(random.SystemRandom().getrandbits(31))
 ```
 
-Remember the proper scope of bitwise reproducibility: it holds only on a single
-machine, software stack, and hardware configuration; no framework promises
-identical bits across library upgrades, different GPU architectures, or CPU vs.
-GPU. Bitwise determinism is an invaluable *debugging* tool for bisecting the
-exact step where two runs diverge. Scientific reproducibility is both looser and
-stronger: any genuine improvement ("this architectural change improves
-accuracy") must hold robustly across multiple seeds, reported as mean and spread
-just as in :numref:`subsec_seed_spread` (~81%, spanning 1–4 points). As with
-16-bit formats (:numref:`sec_numerics`), any claim that flips under a new seed
-or last-bit rounding needs stronger evidence.
+记住逐位可复现性的正当范围：它只在单台机器、一套软件栈和一种硬件配置上成立；没有哪个框架承诺库升级之后、不同的图形处理器架构之间，或 CPU 与图形处理器之间，位是相同的。逐位的确定性是无价的*调试*工具，用来二分出两次运行分叉的确切那一步。科学上的可复现性既更松、也更强：任何真正的改进（“这个架构改动提高了准确率”）都必须在多个随机种子上稳健地成立，并像 :numref:`subsec_seed_spread` 那样报告均值和散布（约 81%，跨度 1 到 4 个点）。和 16 位格式一样（:numref:`sec_numerics`），任何在换一个随机种子或最低位舍入时就会翻转的说法，都需要更强的证据。
 
-## Model Inspection with Hooks
+## 用钩子检查模型（Model Inspection with Hooks）
 
-Repeating a bug reliably proves it is real, not *where* inside the network it
-originates. Inserting print statements into every layer's `forward` method is
-clumsy, and impractical for third-party library models whose source code you do
-not want to fork. A *hook* solves this cleanly: it is a callback registered from
-outside the model that the framework invokes automatically before or after a
-layer executes.
+把一个缺陷可靠地重复出来，证明它是真的，却并不说明它起源于网络*内部的哪里*。在每一层的 `forward` 方法里插入打印语句既笨拙，对第三方库的模型也不现实，因为你并不想派生它们的源码。*钩子*干净地解决这件事：它是从模型外部注册的回调（callback），框架在某一层执行之前或之后自动调用它。
 
 :begin_tab:`mxnet`
-`block.register_forward_hook(f)` runs `f(block, inputs, output)` inside `__call__` after `forward` (and `register_forward_pre_hook` runs before it).
+`block.register_forward_hook(f)` 在 `__call__` 里、`forward` 之后运行 `f(block, inputs, output)`（`register_forward_pre_hook` 则在它之前运行）。
 :end_tab:
 
 :begin_tab:`pytorch`
-`module.register_forward_hook(f)` runs `f(module, inputs, output)` inside `__call__` after `forward` (and returning a new tensor replaces the output).
+`module.register_forward_hook(f)` 在 `__call__` 里、`forward` 之后运行 `f(module, inputs, output)`（返回一个新张量就会替换输出）。
 :end_tab:
 
 :begin_tab:`tensorflow`
-Keras has no external hook API; instead, we either build a secondary `tf.keras.Model` exposing intermediate symbolic tensors of a functional graph, or log tensors inside a custom `call`.
+Keras 没有外部的钩子 API；我们要么建立一个次级的 `tf.keras.Model`，暴露函数式图的中间符号张量（tensor），要么在自定义的 `call` 里记录张量。
 :end_tab:
 
 :begin_tab:`jax`
-`nnx.capture(net, nnx.Intermediate, method_outputs=nnx.Intermediate)(X)` captures the return value of every submodule in a single functional call without modifying model code.
+`nnx.capture(net, nnx.Intermediate, method_outputs=nnx.Intermediate)(X)` 在一次函数式调用里捕获每个子模块的返回值，而不修改模型代码。
 :end_tab:
-![The `__call__` wrapper as a pipeline: input flows through pre-hooks, then forward, then hooks, to the output, with the two hook stages dashed and orange against forward's solid blue, and a side arrow from the hooks stage to an observer that can capture, check, or modify.](../img/bg-hooks.svg)
+![`__call__` 包装器是一条流水线（pipeline）：输入流过前置钩子，然后是前向传播（forward pass），然后是钩子，再到输出；两个钩子阶段用虚线和橙色画出，对照前向传播的实线蓝色，并从钩子阶段伸出一支侧向箭头，指向一个可以捕获、检查或修改的观察者。](../img/bg-hooks.svg)
 :label:`fig_bg_hooks`
 
-For our inspection examples, we build an eight-block residual stack of width 64
-between a 20-input layer and a 10-output head (:numref:`sec_model_construction`),
-each block computing $\mathbf{h} = \mathbf{x} + \textrm{body}(\mathbf{x})$ with
-Xavier-initialized weights (:numref:`subsec_xavier`) and zero biases. We
-deliberately leave this network unseeded so each run draws fresh random weights,
-which is why the diagnostic measurements below are cited as typical ranges.
+为了这些检查的例子，我们搭一个宽度 64 的八块残差（residual）栈，夹在一个 20 输入的层和一个 10 输出的头之间（:numref:`sec_model_construction`），每个块计算 $\mathbf{h} = \mathbf{x} + \textrm{body}(\mathbf{x})$，权重用 Xavier 初始化（Xavier initialization）（:numref:`subsec_xavier`），偏置为零。我们故意不给这个网络播种，于是每次运行都抽到新的随机权重，下面引用的诊断测量因此是典型的范围。
 
 :begin_tab:`mxnet`
-The seeded runs above left MXNet's global generator at a fixed state, which
-would fix this model's weights too, so the cell first reseeds the generator
-from the operating system's entropy.
+上面那些播过种的运行把 MXNet 的全局生成器留在一个固定状态，这也会把这个模型的权重固定住，因此这个单元先用操作系统的熵给生成器重新播种。
 :end_tab:
 
 :begin_tab:`pytorch`
-The seeded runs above left PyTorch's global generator at a fixed state,
-which would fix this model's weights too, so the cell first reseeds the
-generator from the operating system's entropy with `torch.seed()`.
+上面那些播过种的运行把 PyTorch 的全局生成器留在一个固定状态，这也会把这个模型的权重固定住，因此这个单元先用 `torch.seed()`、从操作系统的熵给生成器重新播种。
 :end_tab:
 
 ```{.python .input #reproducibility-inspection-hooks-looking-inside}
@@ -828,13 +720,10 @@ net = nnx.Sequential(nnx.Linear(20, 64, kernel_init=xavier, rngs=rngs),
 X = jax.random.normal(d2l.get_key(), (256, 20))
 ```
 
-### Activation Statistics
+### 激活的统计量（Activation Statistics）
 :label:`subsec_activation_stats`
 
-In :numref:`sec_init_param`, we manually looped through blocks to measure
-activation standard deviations across depth. With hooks, we can collect the
-exact same profile from an unmodified model in just a few lines on a minibatch
-of 256 standard normal inputs:
+在 :numref:`sec_init_param` 里，我们手工遍历各个块，测量激活标准差（standard deviation）随深度的变化。有了钩子，只要几行，就能从一个未经修改的模型上、在 256 个标准正态（standard normal）输入的小批量上，收集到完全相同的剖面：
 
 ```{.python .input #reproducibility-inspection-capturing-activation-statistics}
 %%tab mxnet
@@ -886,43 +775,27 @@ for k, layer in enumerate(net.layers):
     print(f'{type(layer).__name__:15s} std {out.std():.2f}')
 ```
 
-Activation standard deviations climb steadily with depth, from roughly 0.7 right
-after the input layer to around 3–4.5 after the eighth block, matching theory
-closely. Xavier initialization gives the $20 \to 64$ input layer weight variance
-$2/84$, yielding output variance $20 \cdot 2/84 \approx 0.48$ (standard
-deviation 0.69). Each residual block then adds an approximately uncorrelated
-body output whose variance is half its input variance (the first linear layer
-preserves variance, ReLU halves the mean square, and the second linear layer
-preserves it), multiplying total variance by $1.5$ (and standard deviation by
-$\sqrt{1.5} \approx 1.22$) at every block. Across eight blocks,
-$0.69 \times 1.5^4 \approx 3.5$, right in the middle of our measurements. This
-is the exact variance-growth analysis of :numref:`sec_init_param` (with factor
-$1.5$ here instead of $2$ under He initialization), underscoring why deep
-residual branches benefit from scaled-down output projections.
+激活的标准差随深度稳步爬升，从输入层之后大约 0.7，到第八块之后大约 3–4.5，与理论吻合得很紧。Xavier 初始化给 $20 \to 64$ 输入层的权重方差 $2/84$，于是输出方差为 $20 \cdot 2/84 \approx 0.48$（标准差 0.69）。然后每个残差块加上一个近似不相关的主体输出，其方差是输入方差的一半（第一个线性层保持方差，ReLU 把均方（mean square）减半，第二个线性层再把它保持住），于是每一块都把总方差乘以 $1.5$（标准差乘以 $\sqrt{1.5} \approx 1.22$）。八块下来，$0.69 \times 1.5^4 \approx 3.5$，正好落在我们测量的中部。这正是 :numref:`sec_init_param` 的方差增长分析（这里的因子是 $1.5$，而 He 初始化（He initialization）下是 $2$），也说明了为什么深层的残差分支受益于缩小的输出投影。
 
 :begin_tab:`mxnet`
-Two rules keep hooks leak-free: always `.detach()` any tensor stored inside a hook (otherwise the entire autograd graph stays alive in memory across steps), and always remove the hook handle (`h.detach()`) once inspection is done.
+两条规则让钩子不泄漏：钩子里存下的任何张量都要 `.detach()`（否则整张自动微分（autograd）图会跨步活在内存里），并且检查一结束就要卸掉钩子句柄（`h.detach()`）。
 :end_tab:
 
 :begin_tab:`pytorch`
-Two rules keep hooks leak-free: always `.detach()` any tensor stored inside a hook (otherwise the entire autograd graph stays alive in memory across steps), and always remove the hook handle (`h.remove()`) once inspection is done.
+两条规则让钩子不泄漏：钩子里存下的任何张量都要 `.detach()`（否则整张自动微分图会跨步活在内存里），并且检查一结束就要卸掉钩子句柄（`h.remove()`）。
 :end_tab:
 
 :begin_tab:`tensorflow`
-`probe(X)` attaches no persistent state to the model, so nothing needs to be detached or removed afterwards.
+`probe(X)` 不给模型附加持久状态，因此事后不必断开，也不必移除。
 :end_tab:
 
 :begin_tab:`jax`
-`nnx.capture` attaches no persistent state to the model, so nothing needs to be detached or removed afterwards.
+`nnx.capture` 不给模型附加持久状态，因此事后不必断开，也不必移除。
 :end_tab:
-### A NaN Finder
+### NaN 查找器（A NaN Finder）
 :label:`subsec_nan_finder`
 
-When a training loss suddenly turns NaN at step 40,000, your first diagnostic
-question is *which layer emitted the first non-finite value?* Attaching a
-finiteness hook to every leaf layer pinpoints the culprit in a single forward
-pass, because hooks execute in forward execution order. To test our detector, we
-deliberately inject a NaN into one weight of the third residual block (index 3):
+当训练损失在第 40,000 步突然变成 NaN 时，你的第一个诊断问题是：*哪一层发出了第一个非有限值？* 给每一个叶层挂上一个有限性钩子，一次前向传播就能定位罪魁，因为钩子按前向执行的顺序运行。为了测试我们的检测器，我们故意把一个 NaN 注入第三个残差块（下标 3）的一个权重：
 
 ```{.python .input #reproducibility-inspection-a-nan-finder}
 %%tab mxnet
@@ -1019,31 +892,23 @@ for path, module in nnx.iter_modules(net):
 net.layers[3].body.layers[0].kernel[0, 0] = saved  # restore the weight
 ```
 
-The hook immediately identifies the corrupted layer in block 3 without adding a
-single print statement inside the layer classes.
-Of course, catching a planted NaN is the clean demo case; in a real training
-crash, the finder points you to the first *symptom*, while the underlying cause
-(such as runaway activation growth culminating in overflow) may begin several
-layers earlier.
+钩子立刻指出第 3 块里被破坏的那一层，而不必在层的类里面加任何一句打印。
+当然，抓住一个种进去的 NaN 是干净的演示；在真实的训练崩溃里，查找器指向的是第一个*症状*，而底层原因（例如激活失控增长、最终溢出（overflow））可能早好几层就开始了。
 
-### Gradient Inspection
+### 梯度检查（Gradient Inspection）
 
-We can monitor the backward pass with the same precision. Since forward
-activations grew across our eight residual blocks, do gradients grow in reverse?
-Using the mean squared output on 256 standard normal inputs as our loss, we log
-the gradient norm at each residual block's output alongside the weight and bias
-gradient norms of the first linear layer in block 3.
+反向这一趟也可以用同样的精度来监视。既然前向激活在我们这八个残差块上增长了，梯度会不会反向增长？我们用 256 个标准正态输入上的输出均方作为损失，记录每个残差块输出处的梯度范数，以及第 3 块里第一个线性层的权重梯度范数和偏置梯度范数。
 
 :begin_tab:`mxnet, jax`
-To inspect intermediate output gradients without backward hooks, we add a zero tensor `Z` to each block's output and differentiate with respect to `Z`:
+为了在没有反向钩子的情况下检查中间输出的梯度，我们给每个块的输出加上一个零张量 `Z`，再对 `Z` 求导：
 :end_tab:
 
 :begin_tab:`pytorch`
-`module.register_full_backward_hook(f)` invokes `f(module, grad_input, grad_output)` during `backward()` (firing in reverse topological order, from last block to first):
+`module.register_full_backward_hook(f)` 在 `backward()` 期间调用 `f(module, grad_input, grad_output)`（按相反的拓扑顺序触发，从最后一块到第一块）：
 :end_tab:
 
 :begin_tab:`tensorflow`
-`tape.gradient(loss, [acts[1:], net.trainable_variables])` computes gradients with respect to both intermediate functional outputs and trainable variables in one call:
+`tape.gradient(loss, [acts[1:], net.trainable_variables])` 一次调用就同时算出关于中间函数式输出和可训练变量的梯度：
 :end_tab:
 ```{.python .input #reproducibility-inspection-backward-hooks-and-beyond}
 %%tab mxnet
@@ -1114,252 +979,86 @@ print(f"kernel {float(jnp.linalg.norm(layer['kernel'][...])):.3g}, "
       f"bias {float(jnp.linalg.norm(layer['bias'][...])):.3g}")
 ```
 
-Reading backward from the eighth block to the first, the output gradient norm
-grows by roughly $1.2\times$ to $1.4\times$ per block (five- to sixfold across
-the stack), mirroring the forward $1.22\times$ growth for the exact same reason:
-on the backward pass, each residual block adds the branch gradient back onto the
-skip-connection gradient. Isolated parameter gradient norms mean little on their
-own, but comparing them across depth or tracking them across training steps
-reveals vanishing or exploding dynamics immediately (see the exercises).
+从第八块往回读到第一块，输出梯度的范数每块大约增长 $1.2\times$ 到 $1.4\times$（整叠下来是五到六倍），与前向的 $1.22\times$ 增长出于完全相同的原因：在反向这一趟里，每个残差块把分支的梯度加回到跳跃连接（skip connection）的梯度上。孤立地看，参数梯度的范数说明不了什么，但把它们沿深度比较，或沿训练步跟踪，梯度消失（vanishing gradient）或梯度爆炸（exploding gradient）会立刻显出来（见练习）。
 
-Remember what these debugging tools do and do not solve: they cannot force two
-different machines to match bit for bit, nor can a single run settle whether an
-experimental gain is real (for that, compare distributions across multiple seeds).
-Yet combined with resumable checkpoints (:numref:`sec_read_write`), you now have
-every piece needed to replay a failing job right up to the crash and attach a
-diagnostic hook to isolate the exact layer at fault.
+记住这些调试工具做得到什么、做不到什么：它们不能强迫两台不同的机器逐位一致，单次运行也不能裁定一次实验收益是不是真的（为此，要在多个随机种子上比较分布）。可是再加上可以续跑的检查点（checkpoint）（:numref:`sec_read_write`），你就有了重放一个失败任务、一直放到崩溃为止、再挂上诊断钩子、隔离出有过错的那一层所需的每一件东西。
 
-The 8-billion-parameter language model that opened this chapter has not shrunk
-(it still weighs 32 GB in fp32), but nothing about how frameworks handle it is a black
-box anymore. Constructing architectures from configs, auditing parameters and
-buffers, initializing deep stacks, building custom layers and gradients, training
-in mixed precision, saving crash-safe checkpoints, managing GPU memory, and
-inspecting live runs all operate over the exact same tree of modules. Equipped
-with this engineering toolkit, we are ready to move on to architectures built
-around the structure of real-world data, starting with convolutional neural
-networks in :numref:`chap_cnn`.
+打开本章的那个 80 亿参数的语言模型（language model）并没有缩小（fp32 下它仍然重 32 GB），但框架如何对待它，不再是黑箱。从配置构造架构、审计参数和缓冲（buffer）、初始化深层栈、构造自定义的层和梯度、用混合精度（mixed precision）训练、保存能扛住崩溃的检查点、管理图形处理器内存，以及检查活着的运行，全都作用在同一棵模块树上。有了这套工程工具，我们就准备好转向围绕真实世界数据的结构来建造的架构，从 :numref:`chap_cnn` 里的卷积神经网络（convolutional neural network）开始。
 
-## Summary
+## 小结
 
-Every random choice in training (initialization, shuffling, dropout, and data
-augmentation) traces back to pseudorandom number generators controlled by seeds,
-with private generator objects or explicit keys preventing unrelated code from
-perturbing a stream. Because floating-point addition is non-associative and
-parallel GPU atomic operations sum in arbitrary thread order, bit-for-bit
-repeatability also requires deterministic kernels and holds only on one machine
-and software stack, making bitwise determinism a debugging tool while scientific
-conclusions must hold across multiple seeds. Finally, forward and backward
-hooks (and their framework equivalents) let us inspect activation scales,
-gradient norms, and first-occurrence NaNs inside unmodified models.
+训练里的每一次随机选择（初始化、打乱、暂退法，以及数据增广）都追溯到由随机种子控制的伪随机数生成器；私有的生成器对象或显式的键，防止无关的代码扰动一条流。因为浮点加法不可结合，而并行的图形处理器原子运算按任意的线程顺序求和，逐位的可重复性还要求确定性的计算核，并且只在一台机器和一套软件栈上成立。于是逐位的确定性是调试工具，而科学结论必须在多个随机种子上成立。最后，前向与反向的钩子（以及各框架的等价物）让我们在未经修改的模型内部检查激活的尺度、梯度的范数，以及第一次出现的 NaN。
 
-## Exercises
+## 练习
 
 :begin_tab:`mxnet`
-1. [code] **Residual variance budget.** Let $\mathbf{x}_k$,
-   $\mathbf{b}_k$ and $\mathbf{h}_k$ denote the input, body output and
-   output of block $k$ of `net`, with each variance taken over all
-   entries. On one batch, record for every `ResidualBlock` the variance of
-   $\mathbf{x}_k$ with `register_forward_pre_hook` (the pre-hook receives
-   the argument tuple, so unpack it), of $\mathbf{h}_k$ with
-   `register_forward_hook`, and of $\mathbf{b}_k$ with a forward hook on
-   its `body`. The standard deviations in the table of
-   :numref:`subsec_activation_stats` grow because each block adds its
-   body's output to the stream. Measure how closely
+1. [code] **残差方差的预算。** 令 $\mathbf{x}_k$、$\mathbf{b}_k$ 与 $\mathbf{h}_k$ 表示 `net` 第 $k$ 块的输入、主体输出和输出，每个方差都在全部元素上取。在一个批量上，对每一个 `ResidualBlock`，用 `register_forward_pre_hook` 记录 $\mathbf{x}_k$ 的方差（前置钩子收到的是参数元组，所以要把它拆开），用 `register_forward_hook` 记录 $\mathbf{h}_k$ 的方差，并用它的 `body` 上的一个前向钩子记录 $\mathbf{b}_k$ 的方差。:numref:`subsec_activation_stats` 表里的标准差之所以增长，是因为每一块都把自己主体的输出加进这条流。测量
 
    $$\textrm{Var}[\mathbf{h}_k] = \textrm{Var}[\mathbf{x}_k] + \textrm{Var}[\mathbf{b}_k]$$
 
-   holds for every block, and name the term this equation omits.
-2. [code] **Seeds and data loading.** ● Extend `train_once` to load its
-   data through Gluon's `DataLoader` with `shuffle=True` and
-   `num_workers=4`, keeping the single `mnp.random.seed(seed)` call at its
-   top. MXNet has no generator objects, so the dataset uses NumPy: it adds
-   noise to each example inside `__getitem__`, drawn from an
-   `np.random.default_rng()` object created in the dataset's constructor.
-    1. Predict whether two runs with the same seed agree on the shuffle
-       order and on the noise, and whether the four workers draw the same
-       noise. Justify each prediction from where that randomness is drawn,
-       then verify all three.
-    1. Seed the noise from the example's index, as in this section, fix
-       the shuffle order, and verify that two runs now agree. An example
-       then receives the same noise in every epoch, which defeats the
-       purpose of augmentation. Change the seeding so that the noise
-       differs from epoch to epoch and still repeats from run to run.
-3. [code] **Divergence monitor.** ● Turn the finiteness check of
-   :numref:`subsec_nan_finder` into a per-step training monitor. Rebuild
-   `net` and train it with SGD at learning rate 1 on the mean squared
-   error between its output and standard normal targets, using one fixed
-   batch of 256 standard normal inputs. Report the first step at which a
-   layer's output is non-finite, and the first such layer by depth. Check
-   the loss at every step as well, and report whether it becomes
-   non-finite before any layer output does.
-4. [code] **Gradient norms.** ● Rebuild `net`, multiply the weight of
-   every `Dense` layer inside its residual blocks by 3, and use the mean
-   squared output on a fixed batch as the loss.
-    1. Compute the norm of each block's output gradient as in this
-       section, and each block's parameter-gradient norm from
-       `net.collect_params()`. Plot both families of norms against depth.
-    1. Express the gradient of a linear layer's weight through the layer's
-       input and its output gradient. Use this expression to explain why
-       the two depth profiles differ, and state which family to monitor for
-       an exploding backward signal.
+   对每一块吻合得有多紧，并说出这个方程漏掉的那一项。
+2. [code] **随机种子与数据加载。** ● 扩展 `train_once`，让它经由 Gluon 的 `DataLoader` 加载数据，`shuffle=True` 且 `num_workers=4`，并在顶部保留唯一一次 `mnp.random.seed(seed)`。MXNet 没有生成器对象，因此数据集使用 NumPy：它在 `__getitem__` 里给每个样例加噪声，噪声抽自在数据集构造函数里创建的 `np.random.default_rng()` 对象。
+    1. 预测两次相同随机种子的运行是否在打乱顺序上一致、在噪声上一致，以及四个工作进程是否抽出相同的噪声。从那份随机性是在哪里抽取的，为每一项预测给出理由，然后把三项都验证一遍。
+    1. 像本节这样，用样例的下标给噪声播种，固定打乱顺序，并验证两次运行现在一致。于是一个样例在每一轮都收到相同的噪声，这就违背了增广的目的。改播种方式，使噪声一轮与一轮不同，却仍然一次运行与一次运行重复。
+3. [code] **发散监视器。** ● 把 :numref:`subsec_nan_finder` 的有限性检查变成按步的训练监视。重建 `net`，用学习率（learning rate）为 1 的 SGD，在它的输出与标准正态目标之间的均方误差（mean squared error）上训练，使用一批固定的 256 个标准正态输入。报告某一层的输出第一次非有限的那一步，以及按深度算的第一个这样的层。每一步也检查损失，并报告它是否在任何层的输出之前就变成非有限。
+4. [code] **梯度范数。** ● 重建 `net`，把它残差块内部每一个 `Dense` 层的权重乘以 3，并用一个固定批量上的输出均方作为损失。
+    1. 像本节这样计算每一块输出梯度的范数，并从 `net.collect_params()` 计算每一块的参数梯度范数。把两族范数对深度作图。
+    1. 用线性层的输入和它的输出梯度，写出该层权重的梯度。用这个式子解释为什么两条深度剖面不同，并说明要监视爆炸的反向信号，该看哪一族。
    :exlabel:`ex_reproducibility-inspection-gradient-norms`
 :end_tab:
 
 :begin_tab:`pytorch`
-1. [code] **Residual variance budget.** Let $\mathbf{x}_k$,
-   $\mathbf{b}_k$ and $\mathbf{h}_k$ denote the input, body output and
-   output of block $k$, with each variance taken over all entries. On one
-   batch, record for every `ResidualBlock` the variance of $\mathbf{x}_k$
-   with `register_forward_pre_hook` (the pre-hook receives the argument
-   tuple, so unpack it), of $\mathbf{h}_k$ with a forward hook on the
-   block, and of $\mathbf{b}_k$ with a forward hook on its `body`. The
-   standard deviations in the table of :numref:`subsec_activation_stats`
-   grow because each block adds its body's output to the stream. Measure
-   how closely
+1. [code] **残差方差的预算。** 令 $\mathbf{x}_k$、$\mathbf{b}_k$ 与 $\mathbf{h}_k$ 表示第 $k$ 块的输入、主体输出和输出，每个方差都在全部元素上取。在一个批量上，对每一个 `ResidualBlock`，用 `register_forward_pre_hook` 记录 $\mathbf{x}_k$ 的方差（前置钩子收到的是参数元组，所以要把它拆开），用块上的一个前向钩子记录 $\mathbf{h}_k$ 的方差，并用它的 `body` 上的一个前向钩子记录 $\mathbf{b}_k$ 的方差。:numref:`subsec_activation_stats` 表里的标准差之所以增长，是因为每一块都把自己主体的输出加进这条流。测量
 
    $$\textrm{Var}[\mathbf{h}_k] = \textrm{Var}[\mathbf{x}_k] + \textrm{Var}[\mathbf{b}_k]$$
 
-   holds for every block, and name the term this equation omits.
-2. [code] **Seeds and data loading.** ● Extend `train_once` to load its
-   data through a `DataLoader` with `shuffle=True` and `num_workers=4`,
-   keeping the single `torch.manual_seed(seed)` call at its top. The
-   dataset adds noise to each example inside `__getitem__`, drawn from an
-   `np.random.default_rng()` object created in the dataset's constructor.
-   Run the code as a standalone script, because worker processes started
-   with `spawn`, the default on macOS and Windows, cannot import a dataset
-   class defined in a notebook.
-    1. Predict whether two runs with the same seed agree on the shuffle
-       order and on the noise, and whether the four workers draw the same
-       noise. Justify each prediction from where that randomness is drawn,
-       then verify all three.
-    1. Add the `seed_worker` of this section and a seeded `generator` to
-       the loader, and verify that two runs now agree and that the workers
-       draw different noise. Does an example receive the same noise in
-       the second epoch as in the first? Explain the answer from when the
-       loader draws its base seed and calls the initializer.
+   对每一块吻合得有多紧，并说出这个方程漏掉的那一项。
+2. [code] **随机种子与数据加载。** ● 扩展 `train_once`，让它经由 `DataLoader` 加载数据，`shuffle=True` 且 `num_workers=4`，并在顶部保留唯一一次 `torch.manual_seed(seed)`。数据集在 `__getitem__` 里给每个样例加噪声，噪声抽自在数据集构造函数里创建的 `np.random.default_rng()` 对象。请把代码作为独立脚本运行，因为用 `spawn` 启动的工作进程（macOS 和 Windows 上的默认方式）不能导入在笔记本里定义的数据集类。
+    1. 预测两次相同随机种子的运行是否在打乱顺序上一致、在噪声上一致，以及四个工作进程是否抽出相同的噪声。从那份随机性是在哪里抽取的，为每一项预测给出理由，然后把三项都验证一遍。
+    1. 给加载器加上本节的 `seed_worker` 和一个播过种的 `generator`，并验证两次运行现在一致，而且各工作进程抽出不同的噪声。一个样例在第二轮收到的噪声，和第一轮相同吗？从加载器何时抽取它的基随机种子、何时调用初始化器，来解释这个答案。
 
-    *Adapted from the PyTorch documentation
-    [Multi-process data loading](https://docs.pytorch.org/docs/stable/data.html#randomness-in-multi-process-data-loading).*
-3. [code] **Divergence monitor.** ● Turn the finiteness check of
-   :numref:`subsec_nan_finder` into a per-step training monitor. Rebuild
-   `net` and train it with SGD at learning rate 1 on the mean squared
-   error between its output and standard normal targets, using one fixed
-   batch of 256 standard normal inputs. Report the first step at which a
-   layer's output is non-finite, and the first such layer by depth. Check
-   the loss at every step as well, and report whether it becomes
-   non-finite before any layer output does.
-4. [code] **Gradient norms.** ● Rebuild `net`, multiply the weight of
-   every linear layer inside its residual blocks by 3, and use the mean
-   squared output on a fixed batch as the loss.
-    1. Record the norm of each block's output gradient as in this
-       section. After the backward pass, compute each block's
-       parameter-gradient norm, and plot both families against depth.
-    1. Express the gradient of a linear layer's weight through the layer's
-       input and its output gradient. Use this expression to explain why
-       the two depth profiles differ, and state which family to monitor for
-       an exploding backward signal.
+    *改编自 PyTorch 文档
+    [多进程数据加载](https://docs.pytorch.org/docs/stable/data.html#randomness-in-multi-process-data-loading)。*
+3. [code] **发散监视器。** ● 把 :numref:`subsec_nan_finder` 的有限性检查变成按步的训练监视。重建 `net`，用学习率为 1 的 SGD，在它的输出与标准正态目标之间的均方误差上训练，使用一批固定的 256 个标准正态输入。报告某一层的输出第一次非有限的那一步，以及按深度算的第一个这样的层。每一步也检查损失，并报告它是否在任何层的输出之前就变成非有限。
+4. [code] **梯度范数。** ● 重建 `net`，把它残差块内部每一个线性层的权重乘以 3，并用一个固定批量上的输出均方作为损失。
+    1. 像本节这样记录每一块输出梯度的范数。反向传播之后，计算每一块的参数梯度范数，并把两族对深度作图。
+    1. 用线性层的输入和它的输出梯度，写出该层权重的梯度。用这个式子解释为什么两条深度剖面不同，并说明要监视爆炸的反向信号，该看哪一族。
    :exlabel:`ex_reproducibility-inspection-gradient-norms`
 :end_tab:
 
 :begin_tab:`tensorflow`
-1. [code] **Residual variance budget.** Override `call` in
-   `ResidualBlock` so that it stashes the
-   variance of its input, of its body's output, and of its own output, and
-   run a freshly built `Checked` model on one batch. Let $\mathbf{x}_k$,
-   $\mathbf{b}_k$ and $\mathbf{h}_k$ denote these three tensors for block
-   $k$, with each variance taken over all entries. The standard deviations
-   in the table of :numref:`subsec_activation_stats` grow because each
-   block adds its body's output to the stream. Measure how closely
+1. [code] **残差方差的预算。** 在 `ResidualBlock` 里覆盖 `call`，让它藏起自己输入的方差、主体输出的方差，以及自己输出的方差，并在一个批量上运行一个新建的 `Checked` 模型。令 $\mathbf{x}_k$、$\mathbf{b}_k$ 与 $\mathbf{h}_k$ 表示第 $k$ 块的这三个张量，每个方差都在全部元素上取。:numref:`subsec_activation_stats` 表里的标准差之所以增长，是因为每一块都把自己主体的输出加进这条流。测量
 
    $$\textrm{Var}[\mathbf{h}_k] = \textrm{Var}[\mathbf{x}_k] + \textrm{Var}[\mathbf{b}_k]$$
 
-   holds for every block, and name the term this equation omits.
-2. [code] **Seeds and data loading.** ● Work in a fresh process, since the
-   section has already called `enable_op_determinism`, which cannot be
-   undone. Build a `tf.data` pipeline over `Dataset.range(64)` that
-   shuffles with `shuffle(64, seed=0)` and adds noise to each element in a
-   `map` with `num_parallel_calls=4`, and start every run with
-   `tf.keras.utils.set_random_seed(0)`.
-    1. Draw the noise from NumPy's global generator through
-       `tf.numpy_function`. Predict whether two runs attach the same noise
-       to the same element under the default `deterministic=True`, and
-       justify the prediction from where the randomness is drawn. Verify
-       over five runs.
-    1. Repeat the five runs twice more: once with
-       `tf.config.experimental.enable_op_determinism()` called at program
-       start, and once without it but with the noise drawn by
-       `tf.random.stateless_normal`, seeded from the element's value.
-       Explain each outcome.
-3. [code] **Divergence monitor.** ● Turn the finiteness check of
-   :numref:`subsec_nan_finder` into a per-step training monitor. Rebuild
-   the `Checked` model and train it with SGD at learning rate 1 on the
-   mean squared error between its output and standard normal targets,
-   using one fixed batch of 256 standard normal inputs. Report the first
-   step at which a layer's output is non-finite, and the first such layer
-   by depth. Check the loss at every step as well, and report whether it
-   becomes non-finite before any layer output does.
-4. [code] **Gradient norms.** ● Rebuild `net`, multiply the kernel of
-   every `Dense` layer inside its residual blocks by 3, and use the mean
-   squared output on a fixed batch as the loss.
-    1. Compute the norm of each block's output gradient as in this
-       section, and each block's parameter-gradient norm from the
-       gradients of the trainable variables. Plot both families of norms
-       against depth.
-    1. Express the gradient of a linear layer's kernel through the layer's
-       input and its output gradient. Use this expression to explain why
-       the two depth profiles differ, and state which family to monitor for
-       an exploding backward signal.
+   对每一块吻合得有多紧，并说出这个方程漏掉的那一项。
+2. [code] **随机种子与数据加载。** ● 在一个全新的进程里做，因为本节已经调用了 `enable_op_determinism`，而它不能撤销。在 `Dataset.range(64)` 上建一条 `tf.data` 流水线，用 `shuffle(64, seed=0)` 打乱，并在 `map` 里用 `num_parallel_calls=4` 给每个元素加噪声，每次运行都以 `tf.keras.utils.set_random_seed(0)` 开始。
+    1. 经由 `tf.numpy_function` 从 NumPy 的全局生成器抽取噪声。预测在默认的 `deterministic=True` 下，两次运行是否给同一个元素附上相同的噪声，并从随机性是在哪里抽取的来给出理由。在五次运行上验证。
+    1. 把这五次运行再重复两回：一回在程序开始时调用 `tf.config.experimental.enable_op_determinism()`，一回不调用它，但噪声改由 `tf.random.stateless_normal` 抽取，并由元素的值播种。解释每一种结果。
+3. [code] **发散监视器。** ● 把 :numref:`subsec_nan_finder` 的有限性检查变成按步的训练监视。重建 `Checked` 模型，用学习率为 1 的 SGD，在它的输出与标准正态目标之间的均方误差上训练，使用一批固定的 256 个标准正态输入。报告某一层的输出第一次非有限的那一步，以及按深度算的第一个这样的层。每一步也检查损失，并报告它是否在任何层的输出之前就变成非有限。
+4. [code] **梯度范数。** ● 重建 `net`，把它残差块内部每一个 `Dense` 层的核乘以 3，并用一个固定批量上的输出均方作为损失。
+    1. 像本节这样计算每一块输出梯度的范数，并从可训练变量的梯度计算每一块的参数梯度范数。把两族范数对深度作图。
+    1. 用线性层的输入和它的输出梯度，写出该层核的梯度。用这个式子解释为什么两条深度剖面不同，并说明要监视爆炸的反向信号，该看哪一族。
    :exlabel:`ex_reproducibility-inspection-gradient-norms`
 :end_tab:
 
 :begin_tab:`jax`
-1. [code] **Residual variance budget.** Let $\mathbf{x}_k$,
-   $\mathbf{b}_k$ and $\mathbf{h}_k$ denote the input, body output and
-   output of block $k$, with each variance taken over all entries. Collect
-   every layer's output and every body's output from one call of
-   `nnx.capture` with `method_outputs=nnx.Intermediate`. The input of
-   block $k$ is the output of the layer before it. The standard deviations
-   in the table of :numref:`subsec_activation_stats` grow because each
-   block adds its body's output to the stream. Measure how closely
+1. [code] **残差方差的预算。** 令 $\mathbf{x}_k$、$\mathbf{b}_k$ 与 $\mathbf{h}_k$ 表示第 $k$ 块的输入、主体输出和输出，每个方差都在全部元素上取。用一次 `nnx.capture`、`method_outputs=nnx.Intermediate`，收集每一层的输出和每一个主体的输出。第 $k$ 块的输入就是它前一层的输出。:numref:`subsec_activation_stats` 表里的标准差之所以增长，是因为每一块都把自己主体的输出加进这条流。测量
 
    $$\textrm{Var}[\mathbf{h}_k] = \textrm{Var}[\mathbf{x}_k] + \textrm{Var}[\mathbf{b}_k]$$
 
-   holds for every block, and name the term this equation omits.
-2. [code] **Seeds and data loading.** ● Simulate a four-worker input
-   pipeline in plain Python: split a dataset of 64 examples with 20
-   features into four shards, one per worker, and let each worker add
-   Gaussian noise to its examples with `jax.random.normal`.
-    1. Derive the noise keys by splitting one base key into per-worker keys
-       with `jax.random.split(key, 4)` and folding the epoch number into
-       each with `jax.random.fold_in`. Verify that two runs from the same
-       base key produce identical noise. Then reduce the number of workers
-       to two and check whether each example still receives the same noise.
-    1. Derive each example's key instead by folding the epoch number into
-       the base key and then folding in the example's index. Repeat both
-       checks, and explain which derivation makes an example's noise
-       independent of how examples are assigned to workers.
-3. [code] **Divergence monitor.** ● Turn the finiteness check of
-   :numref:`subsec_nan_finder` into a per-step training monitor. Rebuild
-   `net` and train it with SGD at learning rate 1 on the mean squared
-   error between its output and standard normal targets, using one fixed
-   batch of 256 standard normal inputs. Report the first step at which a
-   layer's output is non-finite, and the first such layer by depth. Check
-   the loss at every step as well, and report whether it becomes
-   non-finite before any layer output does.
-4. [code] **Gradient norms.** ● Rebuild `net`, multiply the kernel of
-   every linear layer inside its residual blocks by 3, and use the mean
-   squared output on a fixed batch as the loss.
-    1. Compute the norm of each block's output gradient as in this
-       section, and each block's parameter-gradient norm from the tree
-       that `nnx.grad` returns. Plot both families of norms against depth.
-    1. Express the gradient of a linear layer's kernel through the layer's
-       input and its output gradient. Use this expression to explain why
-       the two depth profiles differ, and state which family to monitor for
-       an exploding backward signal.
+   对每一块吻合得有多紧，并说出这个方程漏掉的那一项。
+2. [code] **随机种子与数据加载。** ● 用普通 Python 模拟一条四工作进程的输入流水线：把一个有 64 个样例、20 个特征的数据集分成四片，每个工作进程一片，并让每个工作进程用 `jax.random.normal` 给自己的样例加上高斯（Gaussian）噪声。
+    1. 用 `jax.random.split(key, 4)` 把一个基键拆成按工作进程的键，再用 `jax.random.fold_in` 把轮号折进去，由此得到噪声的键。验证从同一个基键出发的两次运行产生相同的噪声。然后把工作进程数减到两个，检查每个样例是否仍然收到相同的噪声。
+    1. 改为把轮号折进基键，再折进样例的下标，来得到每个样例的键。把两项检查都重做一遍，并解释哪一种派生使一个样例的噪声与样例如何分配给工作进程无关。
+3. [code] **发散监视器。** ● 把 :numref:`subsec_nan_finder` 的有限性检查变成按步的训练监视。重建 `net`，用学习率为 1 的 SGD，在它的输出与标准正态目标之间的均方误差上训练，使用一批固定的 256 个标准正态输入。报告某一层的输出第一次非有限的那一步，以及按深度算的第一个这样的层。每一步也检查损失，并报告它是否在任何层的输出之前就变成非有限。
+4. [code] **梯度范数。** ● 重建 `net`，把它残差块内部每一个线性层的核乘以 3，并用一个固定批量上的输出均方作为损失。
+    1. 像本节这样计算每一块输出梯度的范数，并从 `nnx.grad` 返回的那棵树计算每一块的参数梯度范数。把两族范数对深度作图。
+    1. 用线性层的输入和它的输出梯度，写出该层核的梯度。用这个式子解释为什么两条深度剖面不同，并说明要监视爆炸的反向信号，该看哪一族。
    :exlabel:`ex_reproducibility-inspection-gradient-norms`
 :end_tab:
 
-[Discussions](https://d2l.discourse.group/t/36759)
+[讨论](https://d2l.discourse.group/t/36759)
 
 <!-- slides -->
 
@@ -1367,17 +1066,17 @@ gradient norms, and first-occurrence NaNs inside unmodified models.
 ::: {.cover}
 [Dive into Deep Learning · §5.8]{.kicker}
 
-Reproducibility, Debugging, and Model Inspection<br>**PRNG seeds & keys · data-loader workers · non-associative GPU atomics · forward & backward hooks**
+可复现性、调试与模型检查<br>**伪随机数生成器的随机种子与键 · 数据加载器的工作进程 · 不可结合的图形处理器原子运算 · 前向与反向钩子**
 :::
 :::
 
-::: {.slide title="Why Reproducibility and Model Inspection Belong Together"}
-[Scientific Validity vs. Bug Hunting]{.kicker}
+::: {.slide title="为何可复现性与模型检查属于一起（Why Reproducibility and Model Inspection Belong Together）"}
+[科学有效性对照捉缺陷]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Is a 0.3-point accuracy gain real or random noise?** Five runs of the *exact same* Fashion-MNIST training script differing only in their random seed span $1\text{--}4$ percentage points.
-- **Why did the loss turn `NaN` at step 40,000?** Debugging late-stage crashes requires reproducing the exact trajectory and inspecting layer activations/gradients via non-invasive hooks.
+- **0.3 个点的准确率收益是真的，还是随机噪声？** 把*完全相同*的 Fashion-MNIST 训练脚本跑五次，彼此只差随机种子，准确率就跨过 $1\text{--}4$ 个百分点。
+- **为什么损失在第 40,000 步变成 `NaN`？** 调试后期的崩溃，需要复现那条确切的轨迹，并用非侵入的钩子检查各层的激活和梯度。
 :::
 
 ::: {.col .fig .big}
@@ -1386,13 +1085,13 @@ Reproducibility, Debugging, and Model Inspection<br>**PRNG seeds & keys · data-
 :::
 :::
 
-::: {.slide title="Where Randomness Enters a Deep Learning Pipeline"}
-[Five Stochastic Entry Points]{.kicker}
+::: {.slide title="随机性从哪里进入深度学习流水线（Where Randomness Enters a Deep Learning Pipeline）"}
+[五个随机的入口]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Model & layer randomness:** Weight initialization ($\mathbf{W}_0$) and stochastic forward masks (Dropout $\boldsymbol{\xi}_j$).
-- **Data & worker randomness:** Epoch minibatch shuffling, random data augmentations, and forked multi-process data-loader workers (which clone identical NumPy RNG state unless re-seeded per worker).
+- **模型与层的随机性：** 权重初始化（$\mathbf{W}_0$）和随机的前向掩码（暂退法的 $\boldsymbol{\xi}_j$）。
+- **数据与工作进程的随机性：** 每一轮的小批量打乱、随机的数据增广，以及派生出的多进程数据加载器工作进程（除非按工作进程重新播种，它们会克隆相同的 NumPy 随机数生成器状态）。
 :::
 
 ::: {.col .fig .big}
@@ -1401,32 +1100,32 @@ Reproducibility, Debugging, and Model Inspection<br>**PRNG seeds & keys · data-
 :::
 :::
 
-::: {.slide title="Seeding Repeats a Training Trajectory Bit for Bit" except="tensorflow"}
-[Global Seeds vs. Explicit Keys]{.kicker}
+::: {.slide title="播种让训练轨迹逐位重复（Seeding Repeats a Training Trajectory Bit for Bit）" except="tensorflow"}
+[全局随机种子对照显式的键]{.kicker}
 
-When we seed every PRNG the loop touches, two runs with `seed=0` produce identical losses and weights down to the last bit:
-
-@!reproducibility-inspection-seeds-and-randomness
-
-- **Coverage caveat:** A framework seed does **not** seed Python's `random` or NumPy's `np.random`—if your dataset uses NumPy, seed it explicitly too.
-:::
-
-::: {.slide title="Seeding Repeats a Training Trajectory Bit for Bit" only="tensorflow"}
-[Global Seeds vs. Explicit Keys]{.kicker}
-
-When we seed every PRNG the loop touches, two runs with `seed=0` produce identical losses and weights down to the last bit:
+当我们给循环碰到的每一个伪随机数生成器都播种时，两次 `seed=0` 的运行会给出直到最后一位都相同的损失和权重：
 
 @!reproducibility-inspection-seeds-and-randomness
 
-- **Coverage caveat:** `tf.keras.utils.set_random_seed` seeds Python's `random`, NumPy's `np.random` and TensorFlow together; a bare `tf.random.set_seed` covers only TensorFlow.
+- **覆盖范围的提醒：** 框架的随机种子**并不会**给 Python 的 `random` 或 NumPy 的 `np.random` 播种——如果数据集用了 NumPy，也要显式给它播种。
 :::
 
-::: {.slide title="Private Generator Objects Prevent Stream Coupling"}
-[Isolating Stochastic Streams]{.kicker}
+::: {.slide title="播种让训练轨迹逐位重复（Seeding Repeats a Training Trajectory Bit for Bit）" only="tensorflow"}
+[全局随机种子对照显式的键]{.kicker}
+
+当我们给循环碰到的每一个伪随机数生成器都播种时，两次 `seed=0` 的运行会给出直到最后一位都相同的损失和权重：
+
+@!reproducibility-inspection-seeds-and-randomness
+
+- **覆盖范围的提醒：** `tf.keras.utils.set_random_seed` 一起给 Python 的 `random`、NumPy 的 `np.random` 和 TensorFlow 播种；单独的 `tf.random.set_seed` 只覆盖 TensorFlow。
+:::
+
+::: {.slide title="私有的生成器对象防止流被耦在一起（Private Generator Objects Prevent Stream Coupling）"}
+[隔离随机流]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- A private **generator object** (or a split key) isolates a random stream so adding a debug call never shifts downstream weights or batches:
+- 一个私有的**生成器对象**（或一个拆出来的键）把一条随机流隔离开，于是多加一次调试调用，永远不会挪动下游的权重或批量：
 
 @reproducibility-inspection-generator-objects
 :::
@@ -1437,23 +1136,23 @@ When we seed every PRNG the loop touches, two runs with `seed=0` produce identic
 :::
 :::
 
-::: {.slide title="The Multi-Worker DataLoader Fork Bug" only="pytorch,mxnet"}
-[Why Forked Workers Duplicate Random Draws]{.kicker}
+::: {.slide title="多工作进程 DataLoader 的派生缺陷（The Multi-Worker DataLoader Fork Bug）" only="pytorch,mxnet"}
+[为何派生出的工作进程会重复随机抽取]{.kicker}
 
-When a `DataLoader` spawns `num_workers=2` processes via OS `fork`, each worker inherits an identical clone of any `np.random.default_rng()` attribute on the dataset:
+当 `DataLoader` 经由操作系统的 `fork` 派生出 `num_workers=2` 个进程时，每个工作进程都继承数据集上任何 `np.random.default_rng()` 属性的一个相同克隆：
 
 @!reproducibility-inspection-dataloader-workers-2
 
-- **Identical batches across workers (Row 1):** Without per-worker re-seeding, Worker 0 and Worker 1 generate the exact same "random" numbers, so the two batches in the first line are identical.
-- **The fix (Row 2):** Re-seed each worker's generator inside `worker_init_fn` using `get_worker_info().seed` (or seed per example index `[base_seed, i]`).
+- **各工作进程的批量相同（第 1 行）：** 如果没有按工作进程重新播种，工作进程 0 和工作进程 1 会生成完全相同的“随机”数，因此第一行里的两个批量是相同的。
+- **补救（第 2 行）：** 在 `worker_init_fn` 里用 `get_worker_info().seed` 给每个工作进程的生成器重新播种（或按样例下标 `[base_seed, i]` 播种）。
 :::
 
-::: {.slide title="Deterministic Shuffling in Multi-Threaded Data Pipelines" only="tensorflow"}
-[Seeding tf.data Pipelines]{.kicker}
+::: {.slide title="多线程数据流水线里的确定性打乱（Deterministic Shuffling in Multi-Threaded Data Pipelines）" only="tensorflow"}
+[给 tf.data 流水线播种]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- In TensorFlow, `tf.data` runs parallel worker threads inside a single process and takes an explicit `seed=` on `.shuffle(buffer_size, seed=0)`:
+- 在 TensorFlow 里，`tf.data` 在单个进程内跑并行的工作线程，并在 `.shuffle(buffer_size, seed=0)` 上接受显式的 `seed=`：
 
 @reproducibility-inspection-dataloader-workers-3
 :::
@@ -1464,13 +1163,13 @@ When a `DataLoader` spawns `num_workers=2` processes via OS `fork`, each worker 
 :::
 :::
 
-::: {.slide title="Explicit PRNG Keys Eliminate Hidden Worker State" only="jax"}
-[Randomness as a Pure Value]{.kicker}
+::: {.slide title="显式的伪随机数键消掉隐藏的工作进程状态（Explicit PRNG Keys Eliminate Hidden Worker State）" only="jax"}
+[作为纯值的随机性]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Stateless functional keys:** In JAX, `jax.random.normal(key, shape)` is a pure deterministic function of `key`.
-- **Independent worker streams:** Splitting a base key via `jax.random.split(base_key, num_workers)` or `jax.random.fold_in(base_key, idx)` makes accidental stream duplication impossible.
+- **无状态的函数式键：** 在 JAX 里，`jax.random.normal(key, shape)` 是 `key` 的一个纯的确定性函数。
+- **相互独立的工作进程流：** 经由 `jax.random.split(base_key, num_workers)` 或 `jax.random.fold_in(base_key, idx)` 拆分一个基键，使意外的流重复成为不可能。
 :::
 
 ::: {.col .fig .big}
@@ -1479,28 +1178,28 @@ When a `DataLoader` spawns `num_workers=2` processes via OS `fork`, each worker 
 :::
 :::
 
-::: {.slide title="Measuring Seed-to-Seed Variance Across Five Runs"}
-[Statistical Reproducibility]{.kicker}
+::: {.slide title="在五次运行上测量随机种子之间的方差（Measuring Seed-to-Seed Variance Across Five Runs）"}
+[统计上的可复现性]{.kicker}
 
-Training softmax regression on Fashion-MNIST for 3 epochs across five seeds (`0..4`) with identical code and hyperparameters reveals the natural variance of stochastic optimization:
+用五个随机种子（`0..4`）、相同的代码和超参数，把 softmax 回归在 Fashion-MNIST 上训练 3 轮，就会露出随机优化天生的方差：
 
 @!reproducibility-inspection-seed-spread-1
 
 @!reproducibility-inspection-seed-spread-2
 
-- **Never trust a single-seed delta:** Final validation accuracies span $1\text{--}4$ percentage points across seeds; always report **mean $\pm$ standard deviation** across multiple seeds.
+- **绝不要相信单个随机种子上的差值：** 最终验证准确率在各随机种子上跨过 $1\text{--}4$ 个百分点；始终报告多个随机种子上的**均值 $\pm$ 标准差**。
 :::
 
-::: {.slide title="Why Floating-Point Addition Is Not Associative"}
-[The Arithmetic Wrinkle]{.kicker}
+::: {.slide title="为何浮点加法不可结合（Why Floating-Point Addition Is Not Associative）"}
+[算术上的皱褶]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Because every float addition rounds to the nearest representable value, $(a + b) + c \neq a + (b + c)$:
+- 因为每一次浮点加法都舍入到最近的可表示值，$(a + b) + c \neq a + (b + c)$：
 
 @reproducibility-inspection-determinism-and-its-price-1
 
-- **Swamping at $10^8$:** Near $10^8$, adjacent `float32` numbers sit $8.0$ apart, so $10^8 + (-10^8 + 1.0) = 0.0$ while $(10^8 - 10^8) + 1.0 = 1.0$.
+- **在 $10^8$ 处被淹没：** 在 $10^8$ 附近，相邻的 `float32` 数相距 $8.0$，因此 $10^8 + (-10^8 + 1.0) = 0.0$，而 $(10^8 - 10^8) + 1.0 = 1.0$。
 :::
 
 ::: {.col .fig}
@@ -1509,23 +1208,23 @@ Training softmax regression on Fashion-MNIST for 3 epochs across five seeds (`0.
 :::
 :::
 
-::: {.slide title="GPU Atomic Reductions and Deterministic Kernel Switches"}
-[Why Seeded GPU Runs Diverge]{.kicker}
+::: {.slide title="图形处理器的原子归约与确定性计算核开关（GPU Atomic Reductions and Deterministic Kernel Switches）"}
+[为何播过种的图形处理器运行会分叉]{.kicker}
 
-On a GPU, thousands of threads accumulate partial sums into shared bins (in `scatter_add`, `index_add_`, embedding backward passes, and convolutions) via **atomic additions** that land in whatever order threads finish:
+在图形处理器上，成千上万个线程把部分和累进共享的箱子（在 `scatter_add`、`index_add_`、嵌入的反向传播和卷积里），经由**原子加法**，这些加法按线程结束的任意顺序落地：
 
 @!reproducibility-inspection-determinism-and-its-price-2
 
-- **Enabling bitwise GPU determinism:** Turning on deterministic kernels enforces a fixed reduction tree so consecutive GPU runs match bit for bit.
+- **打开逐位的图形处理器确定性：** 打开确定性计算核，会强制一棵固定的归约树，于是连续的图形处理器运行逐位一致。
 :::
 
-::: {.slide title="Bitwise Determinism vs. Scientific Reproducibility"}
-[Scope of Bitwise Repeatability]{.kicker}
+::: {.slide title="逐位确定性对照科学上的可复现性（Bitwise Determinism vs. Scientific Reproducibility）"}
+[逐位可重复性的范围]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Bitwise determinism is a local debugging tool:** Guarantees identical bits on **one machine, one GPU architecture, and one library version** to bisect the exact step where a bug or `NaN` appears.
-- **Scientific reproducibility is statistical:** Real modeling improvements must hold across multiple random seeds ($N \ge 5$) and survive minor floating-point reassociation across hardware.
+- **逐位确定性是本地的调试工具：** 它保证在**一台机器、一种图形处理器架构、一个库版本**上各位相同，以便二分出缺陷或 `NaN` 出现的确切那一步。
+- **科学上的可复现性是统计的：** 真正的建模改进必须在多个随机种子上成立（$N \ge 5$），并经得起硬件之间轻微的浮点重新结合。
 :::
 
 ::: {.col .fig .big}
@@ -1534,22 +1233,22 @@ On a GPU, thousands of threads accumulate partial sums into shared bins (in `sca
 :::
 :::
 
-::: {.slide title="Non-Invasive Model Inspection with Execution Hooks"}
-[Observing Layers From Outside]{.kicker}
+::: {.slide title="用执行钩子做非侵入的模型检查（Non-Invasive Model Inspection with Execution Hooks）"}
+[从外部观察各层]{.kicker}
 
-When debugging a deep network or a locked third-party library model, editing every layer's `forward` method to insert `print` statements is clumsy. **Hooks** wrap `__call__` around each submodule's execution from the outside:
+调试一个深层网络或一个上了锁的第三方库模型时，去改每一层的 `forward` 方法来插入 `print` 语句是笨拙的。**钩子**从外部把 `__call__` 包在每个子模块的执行周围：
 
 ![](../img/bg-hooks.svg){.nostretch width=85%}
 
-- **Pipeline around `forward`:** Invoking `net(X)` runs registered pre-hooks, executes `forward(X)`, and passes `(module, inputs, output)` to registered forward hooks.
+- **`forward` 周围的流水线：** 调用 `net(X)` 会运行已注册的前置钩子，执行 `forward(X)`，并把 `(module, inputs, output)` 传给已注册的前向钩子。
 :::
 
-::: {.slide title="Building an 8-Block Residual Stack for Inspection"}
-[Unscaled Xavier Residual Stack]{.kicker}
+::: {.slide title="为检查搭建一个 8 块的残差栈（Building an 8-Block Residual Stack for Inspection）"}
+[未缩放的 Xavier 残差栈]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- We construct an 8-block residual MLP ($20 \to 64 \to 8\text{ blocks of width } 64 \to 10$) initialized with Xavier uniform weights and zero biases.
+- 我们构造一个 8 块的残差多层感知机（$20 \to 64 \to 8\text{ blocks of width } 64 \to 10$），用 Xavier 均匀权重和零偏置初始化。
 :::
 
 ::: {.col .fig}
@@ -1558,16 +1257,16 @@ When debugging a deep network or a locked third-party library model, editing eve
 :::
 :::
 
-::: {.slide title="The 8-Block Residual Stack in Code"}
-[Unscaled Xavier Residual Stack]{.kicker}
+::: {.slide title="代码中的 8 块残差栈（The 8-Block Residual Stack in Code）"}
+[未缩放的 Xavier 残差栈]{.kicker}
 
 @-reproducibility-inspection-hooks-looking-inside
 :::
 
-::: {.slide title="Profiling Activation Standard Deviations Across Depth"}
-[Forward-Hook Diagnostic]{.kicker}
+::: {.slide title="沿深度刻画激活的标准差（Profiling Activation Standard Deviations Across Depth）"}
+[前向钩子诊断]{.kicker}
 
-Attaching a forward hook to every top-level module captures the activation growth profile across all 10 layers in a single forward pass on 256 standard normal inputs:
+给每一个顶层模块挂上一个前向钩子，就能在 256 个标准正态输入的一次前向传播里，捕获全部 10 层上激活增长的剖面：
 
 ::: {.cols .vc}
 ::: {.col}
@@ -1575,21 +1274,21 @@ Attaching a forward hook to every top-level module captures the activation growt
 :::
 
 ::: {.col}
-- **Steady growth across blocks:** The output standard deviation starts at $\approx 0.7$ after the $20 \to 64$ input layer and climbs steadily to $\approx 3.2\text{--}4.5$ after the eighth residual block.
-- **Zero model edits:** Capturing intermediate outputs from outside records each block's output scale cleanly without modifying layer definitions.
+- **各块稳步增长：** 输出标准差在 $20 \to 64$ 输入层之后从 $\approx 0.7$ 开始，并稳步爬到第八个残差块之后的 $\approx 3.2\text{--}4.5$。
+- **模型零修改：** 从外部捕获中间输出，干净地记下每一块的输出尺度，而不修改层的定义。
 :::
 :::
 :::
 
-::: {.slide title="Why Xavier Residual Blocks Grow by √1.5 ≈ 1.22 per Block"}
-[Analytical Verification of Hook Measurements]{.kicker}
+::: {.slide title="为何 Xavier 残差块每块增长 √1.5 ≈ 1.22（Why Xavier Residual Blocks Grow by √1.5 ≈ 1.22 per Block）"}
+[对钩子测量的解析核对]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\text{Var}[\mathbf{h}_k] \approx \text{Var}[\mathbf{x}_k] + \frac{1}{2}\text{Var}[\mathbf{x}_k] = 1.5\,\text{Var}[\mathbf{x}_k]$$
 
-- **Why the body contributes $\frac{1}{2}\text{Var}[\mathbf{x}_k]$:** The first $64 \to 64$ Xavier layer preserves variance ($1\times$), ReLU halves the mean square ($\frac{1}{2}\times$), and the second Xavier layer preserves that half ($\frac{1}{2}\times$).
-- **Exact match with hooks:** Starting from $\approx 0.69$, multiplying by $\sqrt{1.5} \approx 1.225$ across 8 blocks predicts $0.69 \times 1.5^4 \approx 3.5$.
+- **为何主体贡献 $\frac{1}{2}\text{Var}[\mathbf{x}_k]$：** 第一个 $64 \to 64$ 的 Xavier 层保持方差（$1\times$），ReLU 把均方减半（$\frac{1}{2}\times$），第二个 Xavier 层再把这一半保持住（$\frac{1}{2}\times$）。
+- **与钩子精确吻合：** 从 $\approx 0.69$ 出发，八块上每次乘以 $\sqrt{1.5} \approx 1.225$，预言 $0.69 \times 1.5^4 \approx 3.5$。
 :::
 
 ::: {.col .fig}
@@ -1598,13 +1297,13 @@ $$\text{Var}[\mathbf{h}_k] \approx \text{Var}[\mathbf{x}_k] + \frac{1}{2}\text{V
 :::
 :::
 
-::: {.slide title="Two Golden Rules for Leak-Free Hooks" only="pytorch,mxnet"}
-[Preventing Autograd Memory Leaks]{.kicker}
+::: {.slide title="不泄漏钩子的两条金科（Two Golden Rules for Leak-Free Hooks）" only="pytorch,mxnet"}
+[防止自动微分的内存泄漏]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-1. **Always `.detach()` stored tensors (or extract scalars via `.item()`):** Appending a live activation tensor `output` directly to a Python list retains the entire backward computation graph in GPU memory across steps.
-2. **Always remove hook handles when finished (`h.remove()` / `h.detach()`):** Unregister callbacks inside a `finally` block so they do not persist across future forward passes.
+1. **存下的张量始终 `.detach()`（或经由 `.item()` 取出标量）：** 把活的激活张量 `output` 直接追加进一个 Python 列表，会把整张反向计算图跨步留在图形处理器内存里。
+2. **结束时始终卸掉钩子句柄（`h.remove()` / `h.detach()`）：** 在 `finally` 块里注销回调，使它们不会在以后的前向传播里继续存在。
 :::
 
 ::: {.col .fig .big}
@@ -1613,50 +1312,50 @@ $$\text{Var}[\mathbf{h}_k] \approx \text{Var}[\mathbf{x}_k] + \frac{1}{2}\text{V
 :::
 :::
 
-::: {.slide title="Pinpointing the First NaN Layer in One Forward Pass"}
-[Automated NaN Traps]{.kicker}
+::: {.slide title="一次前向传播定位第一个 NaN 层（Pinpointing the First NaN Layer in One Forward Pass）"}
+[自动的 NaN 陷阱]{.kicker}
 
-Because forward hooks fire in exact execution order, attaching a finiteness check (`isfinite(output).all()`) to every leaf layer immediately halts and names the first layer that emits `inf` or `NaN`:
+因为前向钩子严格按执行顺序触发，给每一个叶层挂上有限性检查（`isfinite(output).all()`），就会立刻停下，并说出第一个发出 `inf` 或 `NaN` 的层：
 
 @!reproducibility-inspection-a-nan-finder
 :::
 
-::: {.slide title="Monitoring Backward Gradient Norms Across Depth"}
-[Backward Hooks & Gradient Flow]{.kicker}
+::: {.slide title="沿深度监视反向梯度的范数（Monitoring Backward Gradient Norms Across Depth）"}
+[反向钩子与梯度流]{.kicker}
 
-Inspecting gradient norms at each residual block's output during backpropagation reveals the exact mirror image of forward activation growth:
+在反向传播期间检查每个残差块输出处的梯度范数，露出的正是前向激活增长的镜像：
 
 @!reproducibility-inspection-backward-hooks-and-beyond
 
-- **Backward amplification ($\times 1.2\text{--}1.4$ per block):** Because each residual block's backward pass adds the branch Jacobian back onto the skip connection, output gradient norms grow $5\text{--}6\times$ as they travel backward from block 8 to block 1.
+- **反向放大（每块 $\times 1.2\text{--}1.4$）：** 因为每个残差块的反向这一趟把分支的雅可比（Jacobian）加回跳跃连接，输出梯度的范数从第 8 块向第 1 块走时增长 $5\text{--}6\times$。
 :::
 
-::: {.slide title="Concept Check: Determinism, Variance Growth & Hooks"}
-[Concept Check]{.kicker}
+::: {.slide title="概念检查：确定性、方差增长与钩子（Concept Check: Determinism, Variance Growth & Hooks）"}
+[概念检查]{.kicker}
 
-Test your diagnostic skills on these three questions:
+用下面三个问题检验你的诊断功夫：
 
-1. A training script seeds the framework PRNG with `0` at the top. Inside the dataset's `__getitem__`, it adds Gaussian noise using `self.rng = np.random.default_rng()` created in its `__init__`. Will two single-process runs match? What happens with 4 data-loader workers under `fork`?
-2. In our Xavier-initialized residual stack, activation standard deviation grows by $\sqrt{1.5} \approx 1.225$ per block. After how many blocks $k$ does the activation standard deviation exceed $100\times$ its post-input value?
-3. What happens to GPU memory during training if a forward hook executes `history.append(output)` on every step without calling `.detach()`?
+1. 一段训练脚本在顶部用 `0` 给框架的伪随机数生成器播种。在数据集的 `__getitem__` 里，它用 `__init__` 里创建的 `self.rng = np.random.default_rng()` 加上高斯噪声。两次单进程运行会对上吗？`fork` 之下 4 个数据加载器工作进程又会怎样？
+2. 在我们这个 Xavier 初始化的残差栈里，激活标准差每块增长 $\sqrt{1.5} \approx 1.225$。经过多少块 $k$ 之后，激活标准差会超过输入之后那个值的 $100\times$？
+3. 如果一个前向钩子每一步都执行 `history.append(output)` 而不调用 `.detach()`，训练期间图形处理器内存会怎样？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. **Single-process runs differ** because `np.random.default_rng()` draws fresh OS entropy ignoring the framework seed. **With 4 forked workers, all 4 inherit identical clones** of `self.rng` and apply identical noise.
-2. **$1.5^{k/2} \ge 100 \implies k \ge \frac{2 \ln 100}{\ln 1.5} \approx 22.7$ (23 blocks).**
-3. **Out-of-memory (OOM) crash:** Each `output` keeps its entire autograd graph and intermediate activations alive in `history` forever.
+1. **单进程运行会对不上**，因为 `np.random.default_rng()` 抽取新的操作系统熵，无视框架的随机种子。**4 个派生出的工作进程都会继承 `self.rng` 的相同克隆**，并施加相同的噪声。
+2. **$1.5^{k/2} \ge 100 \implies k \ge \frac{2 \ln 100}{\ln 1.5} \approx 22.7$（23 块）。**
+3. **内存不足（out-of-memory, OOM）崩溃：** 每一个 `output` 都把自己的整张自动微分图和中间激活永远留在 `history` 里。
 :::
 :::
 
-::: {.slide title="Summary: Reproducibility, Debugging, and Inspection"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：可复现性、调试与检查（Summary: Reproducibility, Debugging, and Inspection）"}
+[要点]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **PRNG seeding & statistics:** Seed framework, NumPy, Python `random`, and data-loader workers; report mean $\pm$ std across $N \ge 5$ seeds.
-- **Bitwise determinism:** Enable deterministic GPU kernels to replace non-associative parallel atomic adds with fixed-order reductions during bug bisection.
-- **Execution hooks:** Capture forward activations and backward gradients from outside (detaching stored tensors and removing handles when done) to profile scales and trap the first `NaN` layer.
+- **伪随机数生成器的播种与统计：** 给框架、NumPy、Python 的 `random` 和数据加载器的工作进程播种；在 $N \ge 5$ 个随机种子上报告均值 $\pm$ 标准差。
+- **逐位确定性：** 打开确定性的图形处理器计算核，在二分缺陷时，用顺序固定的归约替换不可结合的并行原子加法。
+- **执行钩子：** 从外部捕获前向激活和反向梯度（存下的张量要断开，结束时卸掉句柄），以刻画尺度，并套住第一个发出 `NaN` 的层。
 :::
 
 ::: {.col .fig .big}

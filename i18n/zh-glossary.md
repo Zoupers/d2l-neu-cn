@@ -236,3 +236,24 @@
 | inductive bias | 归纳偏置（inductive bias） |
 | data leakage | 数据泄漏（data leakage） |
 | log-RMSE | 对数均方根误差（log-RMSE） |
+
+## 计算
+
+| 英文 | 中文 |
+|---|---|
+| module | 模块（module） |
+| state | 状态（state） |
+| buffer | 缓冲区（buffer） |
+| initialization | 初始化（initialization） |
+| lazy initialization | 延迟初始化（lazy initialization） |
+| checkpoint | 检查点（checkpoint） |
+| activation checkpointing | 激活检查点（activation checkpointing） |
+| mixed precision | 混合精度（mixed precision） |
+| master weight | 主权重（master weight） |
+| loss scaling | 损失缩放（loss scaling） |
+| dtype | 数据类型（dtype） |
+| device | 设备（device） |
+| hook | 钩子（hook） |
+| seed | 随机种子（seed） |
+| straight-through estimator | 直通估计器（straight-through estimator） |
+| safetensors / pickle | 不译 |

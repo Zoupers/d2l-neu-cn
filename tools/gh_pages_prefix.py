@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""Point missing book downloads at d2l.ai for a GitHub Pages project site.
+"""Point a GitHub Pages project site at this fork, and missing downloads at d2l.ai.
 
 With ``QUARTO_PROFILE=gh-pages``, Quarto already emits chapter links, icons
 and the language home relative to ``site-path``. PDF, notebook-zip and slide
 links are the same kind of relative URL, but this publish does not build
 those files. Rewrite each of them to the same path on https://d2l.ai when
 the file is not in the rendered book, and leave it alone when it is.
+
+The navbar GitHub button is a hardcoded link to the upstream repository.
+Rewrite that repository-home link (and any other link whose target is exactly
+that home) to ``repo-url`` in ``_quarto-gh-pages.yml``. Deeper upstream URLs
+stay where they are.
 
 The project path comes from ``site-url`` in ``_quarto-gh-pages.yml``.
 """
@@ -31,6 +36,22 @@ def project_repo(profile: Path = PROFILE) -> str:
         r'^\s*repo-url:\s*https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/?\s*$',
         text, re.M)
     return match.group(1) if match else ''
+
+
+def retarget_repo_home(text: str, repo: str) -> str:
+    """Point repository-home links at this fork.
+
+    The navbar GitHub button, and any other link whose target is exactly the
+    upstream repository, is rewritten. Deeper upstream URLs (license files,
+    commits, notebook blobs, ``.git`` clone commands) stay on the upstream.
+    """
+    if not repo or repo == UPSTREAM_REPO:
+        return text
+    return re.sub(
+        r'https://github\.com/' + re.escape(UPSTREAM_REPO) + r'/?(?=["\'])',
+        f'https://github.com/{repo}',
+        text,
+    )
 
 
 def retarget_hosted_notebooks(text: str, repo: str) -> str:
@@ -126,7 +147,8 @@ def _rewrite(text: str, book: Path, prefix: str, repo: str = '') -> str:
     # English home in the language menu, only when it is still domain-root.
     # Quarto usually rewrites this to "./" or "../" under site-path.
     text = re.sub(r'href="/"', f'href="{prefix}"', text)
-    return retarget_hosted_notebooks(text, repo)
+    text = retarget_hosted_notebooks(text, repo)
+    return retarget_repo_home(text, repo)
 
 
 def rewrite_tree(book: Path, prefix: str, repo: str = '') -> int:
@@ -155,6 +177,10 @@ def _self_test() -> None:
         '<a href="../pdf/Dive-into-Deep-Learning-pytorch.pdf">rel</a>'
         '<a href="./notebooks/d2l-pytorch.zip">relzip</a>'
         '<a href="pdf/parts/Dive-into-Deep-Learning-basics-pytorch.pdf">bare</a>'
+        '<a class="nav-link" href="https://github.com/smolix/d2l-neu">GitHub</a>'
+        '<a href="https://github.com/smolix/d2l-neu/">home</a>'
+        '<a href="https://github.com/smolix/d2l-neu/blob/main/LICENSE">LICENSE</a>'
+        '<code>git clone https://github.com/smolix/d2l-neu.git</code>'
         '<a href="https://colab.research.google.com/github/smolix/d2l-neu/blob/notebooks/pytorch/chapter_linear-classification/softmax-regression-scratch.ipynb">colab</a>'
         '<a href="https://colab.research.google.com/github/smolix/d2l-neu/blob/notebooks/mxnet/chapter_linear-classification/softmax-regression-scratch.ipynb">mxnet</a>'
         '<a href="https://cs231n.github.io/assignments2026/assignment1/">ext</a>'
@@ -170,8 +196,14 @@ def _self_test() -> None:
     assert 'href="https://d2l.ai/notebooks/d2l-pytorch.zip"' in out
     assert 'href="https://d2l.ai/pdf/parts/Dive-into-Deep-Learning-basics-pytorch.pdf"' in out
     assert out.count('href="https://d2l.ai/slides/index.html"') == 2
+    assert 'class="nav-link" href="https://github.com/Zoupers/d2l-neu-cn"' in out
+    assert 'href="https://github.com/Zoupers/d2l-neu-cn">home</a>' in out
+    assert 'href="https://github.com/smolix/d2l-neu/blob/main/LICENSE"' in out
+    assert 'git clone https://github.com/smolix/d2l-neu.git' in out
     assert 'href="https://colab.research.google.com/github/Zoupers/d2l-neu-cn/blob/notebooks/pytorch/chapter_linear-classification/softmax-regression-scratch.ipynb"' in out
     assert 'href="https://colab.research.google.com/github/smolix/d2l-neu/blob/notebooks/mxnet/' in out
+    kept = _rewrite(src, book, prefix, UPSTREAM_REPO)
+    assert 'class="nav-link" href="https://github.com/smolix/d2l-neu"' in kept
     assert 'href="https://cs231n.github.io/assignments2026/assignment1/"' in out
     assert 'href="https://d2l.ai/">' in out
     again = _rewrite(out, book, prefix)

@@ -626,9 +626,10 @@ script inserts.
 the Actions tab, which also builds `main`). It runs `make html-gh-pages`:
 render with `QUARTO_PROFILE=gh-pages` (`_quarto-gh-pages.yml` sets
 `site-url` / `site-path`, so chapter links and the sitemap use that path)
-and `tools/gh_pages_prefix.py`. A run publishes only when its commit is
-still the tip of `main`, checked again after the render, so an older build
-cannot overwrite a newer one. The `gh-pages` commit message is that commit,
+and `tools/gh_pages_prefix.py`, which also rewrites the navbar GitHub
+button from the upstream repository to `repo-url` in that profile. A run
+publishes only when its commit is still the tip of `main`, checked again
+after the render, so an older build cannot overwrite a newer one. The `gh-pages` commit message is that commit,
 and `_book/.source-sha` records it
 (`https://zoupers.github.io/d2l-neu-cn/.source-sha`). The same run builds
 the Colab notebooks (`make hosted-notebooks`, with `D2L_HOSTED_REPOSITORY`

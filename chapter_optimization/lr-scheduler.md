@@ -1,9 +1,9 @@
-# Schedules
+# 学习率调度（Schedules）
 :label:`sec_scheduler`
 
-Throughout the preceding sections, we held the learning rate $\eta$ constant across training—and twice observed why a fixed step size is suboptimal. Under minibatch SGD (:numref:`sec_sgd`), a constant learning rate traps the iterate in a stationary noise ball of variance $O(\eta\sigma^2 / \lambda)$: halving $\eta$ halves the noise floor but doubles the transient steps required to reach it. Under normalized optimizers such as AdamW (:numref:`sec_adam`) and Muon (:numref:`sec_muon`), the update magnitude remains $O(\eta)$ even as the gradient approaches zero, preventing the iterate from settling at a minimum until $\eta$ is reduced.
+在前面各节里，我们让学习率（learning rate） $\eta$ 在整个训练（training）过程中保持不变——并且两次观察到，固定的步长（step size）为什么并不最优。在小批量（minibatch）随机梯度下降（stochastic gradient descent, SGD）（:numref:`sec_sgd`）下，常数学习率把迭代点（iterate）困在方差（variance）为 $O(\eta\sigma^2 / \lambda)$ 的平稳噪声球（stationary noise ball）里：把 $\eta$ 减半，噪声底（noise floor）也减半，但到达它所需要的瞬态（transient）步数加倍。在 AdamW（:numref:`sec_adam`）和 Muon（:numref:`sec_muon`）这类归一化优化器（normalized optimizer）下，即便梯度（gradient）趋近于零，更新幅度仍然是 $O(\eta)$，迭代点要等到 $\eta$ 降下来，才会在极小值（minimum）处安定下来。
 
-Modern training recipes resolve this trade-off with a **learning-rate schedule** $\eta_t$ that varies across steps $t = 0, \ldots, T-1$. Almost every contemporary schedule combines two phases: an initial **warmup** ramp from zero to a peak learning rate $\eta_0$, followed by a **decay** phase toward zero. In this section, we first analyze learning-rate decay on the noisy quadratic valley in terms of two quantities—the **cumulative learning-rate budget** $B_T = \sum_{t=0}^{T-1}\eta_t$ and the **terminal learning rate** $\eta_T$. We then compare constant, cosine, and warmup–stable–decay (WSD) schedules on `TinyLM`, demonstrate why linear warmup prevents early step instability at high peak learning rates, and show how branching short decay phases off a constant-rate plateau produces competitive checkpoints across multiple training horizons.
+现代训练配方（training recipe）用随步数 $t = 0, \ldots, T-1$ 变化的**学习率调度（learning-rate schedule）** $\eta_t$，来解决这一权衡（trade-off）。几乎每一种当代调度都由两个阶段组成：先从零**预热（warmup）**，爬升到峰值学习率 $\eta_0$，再进入朝向零的**学习率衰减（learning-rate decay）**。本节先在带噪声的二次山谷（noisy quadratic valley）上，用两个量来分析学习率衰减：**累积学习率预算（cumulative learning-rate budget）** $B_T = \sum_{t=0}^{T-1}\eta_t$，以及**终端学习率（terminal learning rate）** $\eta_T$。然后在 `TinyLM` 上比较常数调度、余弦调度（cosine schedule）和预热–平稳–衰减（warmup–stable–decay, WSD），说明线性预热为什么能在很高的峰值学习率下防止早期各步失稳，并展示如何从一段常数速率平台（plateau）上把短的衰减阶段分支（branch）出去，从而在多个训练地平线（training horizon）上得到有竞争力的检查点（checkpoint）。
 
 ```{.python .input #lr-scheduler-a-testbed-1}
 %%tab pytorch
@@ -32,28 +32,28 @@ import copy
 import random
 ```
 
-## Learning-Rate Decay on the Noisy Valley
+## 带噪声山谷上的学习率衰减（Learning-Rate Decay on the Noisy Valley）
 :label:`subsec_scheduler-valley`
 
-Consider a single coordinate of the quadratic valley with curvature $\lambda > 0$ and zero-mean gradient noise $\xi_t$ of variance $\sigma^2$ under time-varying step sizes $\eta_t$:
+考虑二次山谷的一个坐标（coordinate），曲率（curvature） $\lambda > 0$，梯度噪声 $\xi_t$ 为零均值（zero-mean）、方差 $\sigma^2$，步长 $\eta_t$ 随时间变化：
 
 $$x_{t+1} = (1 - \eta_t \lambda)\, x_t - \eta_t\, \xi_t.$$
 
-Over $t$ steps, the deterministic mean contracts by $\prod_{s < t}(1 - \eta_s\lambda) \approx e^{-\lambda B_t}$, where
+经过 $t$ 步，确定性的均值按 $\prod_{s < t}(1 - \eta_s\lambda) \approx e^{-\lambda B_t}$ 收缩，其中
 
 $$B_t = \sum_{s=0}^{t-1} \eta_s$$
 
-is the **cumulative learning-rate budget** (the area under the learning-rate curve up to step $t$). Provided that $\eta_t$ changes slowly over the local relaxation window $1/(\eta_t\lambda)$, the variance tracks the instantaneous noise ball $\eta_t\sigma^2 / (2\lambda)$, yielding the mean-squared error decomposition
+是**累积学习率预算**（直到第 $t$ 步为止，学习率曲线下方的面积）。只要 $\eta_t$ 在局部松弛窗口（relaxation window） $1/(\eta_t\lambda)$ 上变化得足够慢，方差就跟着瞬时噪声球 $\eta_t\sigma^2 / (2\lambda)$ 走，于是得到均方误差（mean-squared error）分解
 
 $$\mathbb{E}\big[x_t^2\big] \approx e^{-2\lambda B_t}\, x_0^2 + \frac{\eta_t\, \sigma^2}{2\lambda}.$$
 :eqlabel:`eq_scheduler-bias-noise`
 
-Equation :eqref:`eq_scheduler-bias-noise` highlights the two requirements on any finite-horizon schedule over $T$ steps:
+方程 :eqref:`eq_scheduler-bias-noise` 点明了，任何有限地平线（finite horizon）调度在 $T$ 步上的两项要求：
 
-1. **Sufficient cumulative budget $B_T$:** The total budget $B_T = \sum_{t=0}^{T-1}\eta_t$ must be large enough that the initial bias $e^{-2\lambda_{\min} B_T} x_0^2$ vanishes along the flattest direction.
-2. **Small terminal learning rate $\eta_T$ with sufficient remaining budget:** The terminal rate $\eta_T$ must decay toward zero slowly enough that noise injected at intermediate steps $s$ is contracted by the remaining budget $R_s = \sum_{u=s}^{T-1}\eta_u \gtrsim 1/\lambda_{\min}$.
+1. **累积预算 $B_T$ 要足够：** 总预算 $B_T = \sum_{t=0}^{T-1}\eta_t$ 必须大到使初始偏差（bias） $e^{-2\lambda_{\min} B_T} x_0^2$ 沿着最平坦的方向消失。
+2. **终端学习率 $\eta_T$ 要小，并且剩余预算仍然够用：** 终端学习率 $\eta_T$ 必须足够慢地朝零衰减，使中间步 $s$ 注入的噪声被剩余预算（remaining budget） $R_s = \sum_{u=s}^{T-1}\eta_u \gtrsim 1/\lambda_{\min}$ 收缩掉。
 
-Three classical parametric schedule families are piecewise-constant (step) decay, exponential decay, and polynomial decay:
+三种经典的参数化调度族（parametric schedule）是分段常数（阶梯）衰减（piecewise-constant (step) decay）、指数衰减（exponential decay）和多项式衰减（polynomial decay）：
 
 $$
 \begin{aligned}
@@ -64,7 +64,7 @@ $$
 $$
 :eqlabel:`eq_scheduler-classical`
 
-with decay factor $\gamma \in (0, 1)$, timescale $\tau > 0$, and exponent $\alpha > 0$. Simulating $1{,}000$ independent SGD runs on the valley $f(\mathbf{x}) = 0.1 x_1^2 + 2 x_2^2$ over $T = 3{,}000$ steps illustrates how the cumulative budget $B_T$ and terminal rate $\eta_T$ govern convergence—and why overly rapid exponential decay freezes noise:
+其中衰减因子（decay factor） $\gamma \in (0, 1)$，时间尺度（timescale） $\tau > 0$，指数 $\alpha > 0$。在山谷 $f(\mathbf{x}) = 0.1 x_1^2 + 2 x_2^2$ 上，用 $T = 3{,}000$ 步模拟 $1{,}000$ 次独立的 SGD，可以看出累积预算 $B_T$ 和终端学习率 $\eta_T$ 如何支配收敛（convergence）——以及为什么过快的指数衰减会把噪声冻住：
 
 ```{.python .input #lr-scheduler-four-schedules-on-the-valley}
 %%tab pytorch, jax
@@ -95,22 +95,22 @@ d2l.plot(np.arange(1, 3001), list(dists.values()), 'step',
          yscale='log')
 ```
 
-The constant rate ($\eta = 0.1$) plateaus at its stationary noise ball ($0.25 + 0.016 \approx 0.27$). Polynomial decay with $\alpha = 1/2$ ($\eta_T \approx 0.036$) and $\alpha = 1$ ($\eta_T \approx 0.0033$) track :eqref:`eq_scheduler-bias-noise` down to $0.09\text{--}0.10$ and $0.011\text{--}0.012$, respectively. By contrast, exponential decay ($\gamma = 0.98$) has a terminal rate of $10^{-27}$ yet freezes at a mean-squared error of $0.12\text{--}0.13$: because its remaining budget after step $s$ is only $R_s \approx \eta_s / (1-\gamma) = 50\eta_s$, noise injected once $\eta_s \lesssim 0.1$ ($R_s \lambda_1 \lesssim 1$) is never contracted away, leaving a frozen variance of $(1-\gamma)\sigma^2 / (4\lambda_1^2) = 0.125$ (Exercise :exref:`ex_scheduler-frozen-noise`).
+常数速率（$\eta = 0.1$）在它的平稳噪声球上走平（$0.25 + 0.016 \approx 0.27$）。$\alpha = 1/2$（$\eta_T \approx 0.036$）和 $\alpha = 1$（$\eta_T \approx 0.0033$）的多项式衰减，分别沿着 :eqref:`eq_scheduler-bias-noise` 降到 $0.09\text{--}0.10$ 和 $0.011\text{--}0.012$。指数衰减（$\gamma = 0.98$）的终端学习率虽是 $10^{-27}$，均方误差却冻在 $0.12\text{--}0.13$：第 $s$ 步之后的剩余预算只有 $R_s \approx \eta_s / (1-\gamma) = 50\eta_s$，一旦 $\eta_s \lesssim 0.1$（$R_s \lambda_1 \lesssim 1$），注入的噪声就再也不会被收缩掉，留下的冻结方差（frozen variance）为 $(1-\gamma)\sigma^2 / (4\lambda_1^2) = 0.125$（练习 :exref:`ex_scheduler-frozen-noise`）。
 
-## Decay Shapes on a Language Model
+## 语言模型上的衰减形状（Decay Shapes on a Language Model）
 :label:`subsec_scheduler-decay-shapes`
 
-On a fixed step budget $T$, two decay profiles dominate modern deep learning:
+在固定的步数预算 $T$ 上，现代深度学习（deep learning）里占主导的衰减轮廓（decay profile）有两种：
 
-* **Cosine decay** :cite:`Loshchilov.Hutter.2016`, which follows a half-cosine wave from peak rate $\eta_0$ at $t = 0$ to terminal rate $\eta_T$ at $t = T$:
+* **余弦衰减（cosine decay）** :cite:`Loshchilov.Hutter.2016`，它从 $t = 0$ 处的峰值速率 $\eta_0$ 沿半余弦（half-cosine）走到 $t = T$ 处的终端学习率 $\eta_T$：
   $$
   \eta_t = \eta_T + \frac{\eta_0 - \eta_T}{2}\left(1 + \cos\frac{\pi t}{T}\right).
   $$
   :eqlabel:`eq_scheduler-cosine`
-  When $\eta_T = 0$, cosine decay has cumulative budget $B_T = \frac{1}{2}\eta_0 T$ (half the budget of a constant rate $\eta_0$).
-* **Stable–then–decay (late linear decay)**, which holds the peak rate $\eta_0$ constant until step $t_{\text{decay}}$ (here $0.8\,T = 1{,}600$) and then decays linearly to $0$ over the final $20\%$ of training, preserving $90\%$ of the constant-rate budget ($B_T = 0.9\,\eta_0 T$) while still finishing at $\eta_T = 0$.
+  当 $\eta_T = 0$ 时，余弦衰减的累积预算为 $B_T = \frac{1}{2}\eta_0 T$（常数速率 $\eta_0$ 的预算的一半）。
+* **先平稳再衰减（stable–then–decay）**，也就是晚期线性衰减（late linear decay）。它把峰值速率 $\eta_0$ 一直保持到第 $t_{\text{decay}}$ 步（这里 $0.8\,T = 1{,}600$），再在训练的最后 $20\%$ 上线性衰减到 $0$，从而保留常数速率预算的 $90\%$（$B_T = 0.9\,\eta_0 T$），同时仍然以 $\eta_T = 0$ 结束。
 
-To compare constant, cosine, and stable–then–decay schedules ($\eta_0 = 3 \times 10^{-3}, T = 2{,}000$) with AdamW ($\lambda = 0$) on `TinyLM`, we first load `WikiText103` and define the model constructor `tiny_lm(seed)` and scheduled optimizer wrapper `adamw(model, schedule)`:
+要在 `TinyLM` 上用 AdamW（$\lambda = 0$）比较常数、余弦和先平稳再衰减三种调度（$\eta_0 = 3 \times 10^{-3}, T = 2{,}000$），我们先加载 `WikiText103`，并定义模型（model）构造函数 `tiny_lm(seed)` 和带调度的优化器包装 `adamw(model, schedule)`：
 
 ```{.python .input #lr-scheduler-language-model-1}
 %%tab pytorch
@@ -155,7 +155,7 @@ def adamw(model, schedule):
                          wrt=nnx.Param)
 ```
 
-Next we define the schedule functions `constant`, `cosine`, and `stable_decay` (which holds $\eta_0$ until `decay_start=1600` before decaying linearly to zero at $T = 2{,}000$), along with the linear ramp wrapper `warmup`:
+接下来定义调度函数 `constant`、`cosine` 和 `stable_decay`（它把 $\eta_0$ 保持到 `decay_start=1600`，再线性衰减，到 $T = 2{,}000$ 时为零），以及线性爬升包装 `warmup`：
 
 ```{.python .input #lr-scheduler-language-model-2}
 %%tab pytorch
@@ -191,7 +191,7 @@ def warmup(schedule, num_steps):
     return lambda t: jnp.minimum(1, (t + 1) / num_steps) * schedule(t)
 ```
 
-We now train `TinyLM` under each of the three decay profiles across two seeds, recording the cumulative budget $B_T$ and the validation loss at step $1{,}500$ (before late decay starts) and step $2{,}000$:
+现在对三种衰减轮廓各用两个随机种子（seed）训练 `TinyLM`，记录累积预算 $B_T$，以及第 $1{,}500$ 步（晚期衰减开始之前）和第 $2{,}000$ 步的验证损失（validation loss）：
 
 ```{.python .input #lr-scheduler-decay-on-a-language-model-1}
 %%tab pytorch, jax
@@ -219,16 +219,16 @@ d2l.plot(list(range(25, 2001, 25)), list(curves.values()), 'step',
          ylim=[1.45, 1.95])
 ```
 
-At step $1{,}500$, cosine decay leads because its learning rate has already fallen to $15\%$ of the peak, damping high-frequency oscillation. However, between steps $1{,}600$ and $2{,}000$, when `stable_decay` linearly reduces $\eta_t \to 0$, its loss drops sharply by $\sim 0.10$ nats—finishing $0.05\text{--}0.06$ nats below the constant schedule and $\sim 0.05$ nats ahead of cosine decay, which had only half the cumulative travel budget ($B_T = 3.0$ vs. $5.4$). Notice that comparing checkpoints before learning-rate decay completes can reverse the true end-of-training ranking :cite:`Wen.Hall.Ma.ea.2025`.
+在第 $1{,}500$ 步，余弦衰减领先，因为它的学习率已经降到峰值的 $15\%$，高频振荡（high-frequency oscillation）受到了阻尼（damping）。不过在第 $1{,}600$ 步与第 $2{,}000$ 步之间，当 `stable_decay` 线性地把 $\eta_t \to 0$ 时，它的损失陡降 $\sim 0.10$ 奈特（nats）——比常数调度低 $0.05\text{--}0.06$ 奈特，并比余弦衰减领先 $\sim 0.05$ 奈特；余弦衰减的累积行进预算（travel budget）只有一半（$B_T = 3.0$ 对 $5.4$）。还要注意，在学习率衰减完成之前比较检查点，可能把训练结束时的真实排名颠倒过来 :cite:`Wen.Hall.Ma.ea.2025`。
 
-## Learning-Rate Warmup
+## 学习率预热（Learning-Rate Warmup）
 :label:`subsec_scheduler-warmup`
 
-While decay settles the iterate at the end of training, **learning-rate warmup** stabilizes the opening steps by ramping $\eta_t$ linearly from $0$ to $\eta_0$ over $W$ steps (typically $1\%\text{--}5\%$ of $T$).
+衰减在训练结束时把迭代点安顿下来，**学习率预热**则稳住开头的那些步：在 $W$ 步（通常是 $T$ 的 $1\%\text{--}5\%$）上，把 $\eta_t$ 从 $0$ 线性爬升到 $\eta_0$。
 
-Why is warmup needed? First, under Adam (:numref:`sec_adam`), step $1$ moves every coordinate by $\pm\eta_0$ based on a single minibatch before the momentum average $\mathbf{m}_t$ and second-moment average $\mathbf{v}_t$ have accumulated multi-batch statistics. On `TinyLM`, where initial linear weight matrices have $\text{RMS}(\mathbf{W}_0) \approx 0.045$, a cold start at $\eta_0 = 0.03$ alters every weight by $\sim 67\%$ of its initial magnitude on step $1$, corrupting the initialization and causing the run to stall near $2.8$ nats. Second, as shown in :numref:`subsec_gd-edge-of-stability`, gradually raising $\eta_t$ lowers the sharpness ceiling progressively ($2/\eta_t$ for gradient descent, about $38/\eta_t$ on the preconditioned sharpness for Adam), guiding the network into a flat region that can tolerate the peak learning rate :cite:`Goyal.Dollar.Girshick.ea.2017,Kalra.Barkeshli.2024`.
+为什么需要预热？第一，在 Adam（:numref:`sec_adam`）下，第 $1$ 步只凭一个小批量，就把每个坐标移动 $\pm\eta_0$，而动量（momentum）平均 $\mathbf{m}_t$ 和二阶矩（second moment）平均 $\mathbf{v}_t$ 还没有积累起多个批量（batch）上的统计。在 `TinyLM` 上，初始线性权重（weight）矩阵的均方根（root mean square, RMS）为 $\text{RMS}(\mathbf{W}_0) \approx 0.045$。以 $\eta_0 = 0.03$ 冷启动（cold start），第 $1$ 步就会把每个权重改动其初始幅度的 $\sim 67\%$，初始化（initialization）因此被破坏，这次运行停滞在 $2.8$ 奈特附近。第二，如 :numref:`subsec_gd-edge-of-stability` 所示，逐步抬高 $\eta_t$ 会把锐度上限（sharpness ceiling）一点点压低——梯度下降（gradient descent）是 $2/\eta_t$，Adam 的预条件锐度（preconditioned sharpness）大约是 $38/\eta_t$——把网络引进一块平坦区域，使它承受得住峰值学习率 :cite:`Goyal.Dollar.Girshick.ea.2017,Kalra.Barkeshli.2024`。
 
-Adding a $20$-step linear ramp (`warmup(peak, 20)`, just $1\%$ of the $2{,}000$-step run) caps the initial relative weight change at about $10\%$ and rescues training at $\eta_0 = 0.03$, lowering the final validation loss by about a full nat. To measure the step-by-step weight change, `linear_weights` extracts the 2D non-embedding weight matrices of `TinyLM`:
+再加上一段 $20$ 步的线性爬升（`warmup(peak, 20)`，只占这 $2{,}000$ 步运行的 $1\%$），把开头的相对权重变化限制在大约 $10\%$，并在 $\eta_0 = 0.03$ 下把训练救回来，最终验证损失大约降低整整一奈特。为了一步一步量出权重的变化，`linear_weights` 取出 `TinyLM` 中二维的、非嵌入（embedding）权重矩阵：
 
 ```{.python .input #lr-scheduler-cold-and-ramped-1}
 %%tab pytorch
@@ -245,7 +245,7 @@ def linear_weights(model):
             if p.ndim == 2 and 'emb' not in str(path)]
 ```
 
-Using `relative_change` to compute $\|\Delta\mathbf{W}\|_{\text{RMS}} / \|\mathbf{W}\|_{\text{RMS}}$ at steps $1, 5, 20,$ and $100$, we compare a cold start at $\eta_0 = 0.03$ against a $20$-step linear warmup over $2{,}000$ steps:
+用 `relative_change` 计算第 $1, 5, 20,$ 步和第 $100$ 步的 $\|\Delta\mathbf{W}\|_{\text{RMS}} / \|\mathbf{W}\|_{\text{RMS}}$，在 $2{,}000$ 步上比较 $\eta_0 = 0.03$ 的冷启动和一段 $20$ 步线性预热：
 
 ```{.python .input #lr-scheduler-cold-and-ramped-2}
 %%tab pytorch, jax
@@ -273,19 +273,19 @@ for name, schedule in [('cold start', peak),
           f'validation {val_loss(model):.3f}')
 ```
 
-## Warmup–Stable–Decay (WSD) and Checkpoint Branching
+## 预热–平稳–衰减（WSD）与检查点分支（Warmup–Stable–Decay (WSD) and Checkpoint Branching）
 
-Cosine decay :eqref:`eq_scheduler-cosine` requires fixing the total step horizon $T$ before step $1$: intermediate checkpoints are still at elevated learning rates, and extending training beyond $T$ requires restarting or splicing schedules. Combining a short warmup with a constant peak-rate plateau and a short final decay yields the **warmup–stable–decay (WSD)** schedule :cite:`Hu.Tu.Han.ea.2024,Hagele.Bakouch.Kosson.ea.2024`.
+余弦衰减 :eqref:`eq_scheduler-cosine` 要求在第 $1$ 步之前就定下总步数地平线 $T$：中间检查点的学习率仍然偏高，要把训练延长到 $T$ 之后，就得重新开始，或者把调度拼接起来。把一段短预热、一段峰值速率保持不变的平台，以及一段短的收尾衰减接在一起，就得到**预热–平稳–衰减**调度 :cite:`Hu.Tu.Han.ea.2024,Hagele.Bakouch.Kosson.ea.2024`。
 
-Geometrically, :citet:`Wen.Li.Wang.ea.2024` model the WSD trajectory via a **river valley** landscape (:numref:`fig_opt_river_valley`): during the high-rate plateau, the iterate oscillates across the steep transverse walls while making rapid progress down the flat longitudinal river bed; the short final decay damps the transverse oscillations (which have large curvature $\lambda_{\text{steep}}$ and therefore require only a small remaining budget $R \gtrsim 1/\lambda_{\text{steep}}$) and drops the iterate directly onto the valley floor.
+从几何上看，:citet:`Wen.Li.Wang.ea.2024` 用一幅**河谷（river valley）**地貌来刻画 WSD 的轨迹（trajectory）（:numref:`fig_opt_river_valley`）：在高速率平台期间，迭代点在陡峭的横向（transverse）谷壁之间振荡，同时沿着平坦的纵向（longitudinal）河床快速前进；短的收尾衰减把这些横向振荡阻尼掉（它们的曲率 $\lambda_{\text{steep}}$ 很大，因此剩余预算只要 $R \gtrsim 1/\lambda_{\text{steep}}$ 这样一点就够），并把迭代点直接落到谷底。
 
-![The river-valley geometry of warmup–stable–decay (WSD): the high constant plateau makes rapid progress downstream while oscillating across steep transverse walls, and a short decay branch quickly settles onto the valley floor.](../img/mdl-opt-river-valley.svg)
+![预热–平稳–衰减的河谷几何：恒定的高平台一边向下游快速前进，一边横跨陡峭的横向谷壁来回振荡；一段短的衰减分支则很快落到谷底上安定下来。](../img/mdl-opt-river-valley.svg)
 :label:`fig_opt_river_valley`
 
-### Branching Off the Plateau
+### 从平台上分支出去（Branching Off the Plateau）
 :label:`subsec_scheduler-branching`
 
-Because the plateau phase does not depend on the target horizon $T$, we can maintain a single continuous plateau run and **branch** a short linear cooldown ($250$ steps) from any checkpoint. First, `branch(model, optimizer, schedule)` clones both the model weights and AdamW's moment buffers $(\mathbf{m}_t, \mathbf{v}_t)$ to continue under a cooldown `schedule`:
+因为平台阶段并不依赖于目标地平线 $T$，我们可以维持单独一次连续的平台运行，并从任意检查点**分支**出一段短的线性冷却（cooldown）（$250$ 步）。首先，`branch(model, optimizer, schedule)` 同时克隆模型权重和 AdamW 的矩缓冲区（moment buffer） $(\mathbf{m}_t, \mathbf{v}_t)$，以便在一条冷却 `schedule` 下继续：
 
 ```{.python .input #lr-scheduler-branching-1}
 %%tab pytorch
@@ -305,7 +305,7 @@ def branch(model, optimizer, schedule):
     return model, twin
 ```
 
-We now run a $2{,}000$-step constant-rate plateau on `TinyLM`, fork $250$-step linear decay branches at steps $500, 1{,}000,$ and $1{,}500$, and compare the step-$1{,}000 \to 1{,}250$ branch against a dedicated $1{,}250$-step run planned from scratch:
+现在在 `TinyLM` 上跑一段 $2{,}000$ 步的常数速率平台，在第 $500, 1{,}000,$ 和 $1{,}500$ 步分叉出 $250$ 步的线性衰减分支，并把第 $1{,}000 \to 1{,}250$ 步的分支与一次从头规划的、$1{,}250$ 步的专门运行作比较：
 
 ```{.python .input #lr-scheduler-branching-2}
 %%tab pytorch, jax
@@ -336,32 +336,32 @@ d2l.plot([list(plateau), [1250]] + [[s - 250, s] for s in branched],
          fmts=('-', 'ko', 'r--', 'r--', 'r--'))
 ```
 
-Every branched cooldown drops the validation loss sharply below the continuing plateau ($0.05\text{--}0.06$ nats at steps $1{,}250$ and $1{,}750$), and the branch at step $1{,}000 \to 1{,}250$ matches a dedicated $1{,}250$-step run planned from scratch—delivering finished models across three training horizons in $2{,}250$ total steps instead of $3{,}750$.
+每一段分支出去的冷却都使验证损失陡降到仍在继续的平台之下（在第 $1{,}250$ 步和第 $1{,}750$ 步处为 $0.05\text{--}0.06$ 奈特），而且第 $1{,}000 \to 1{,}250$ 步的分支与一次从头规划的、$1{,}250$ 步的专门运行相符——于是在总共 $2{,}250$ 步里，而不是 $3{,}750$ 步里，得到横跨三个训练地平线、已经训练完成的模型。
 
-## Summary
+## 小结
 
-A learning-rate schedule $\eta_t$ is governed by its **cumulative learning-rate budget** $B_T = \sum_{t=0}^{T-1}\eta_t$, which sets how far the iterate travels along flat directions, and its **terminal learning rate** $\eta_T$, which determines the final noise floor provided the remaining budget $R_s \gtrsim 1/\lambda$ decays slowly enough to damp earlier noise. On `TinyLM`, decaying the learning rate to zero at the end of training eliminates the $O(\eta)$ step jitter of constant-rate AdamW and reduces validation loss by $0.05\text{--}0.06$ nats. **Linear warmup** over the first $1\%\text{--}5\%$ of steps prevents oversized initial Adam jumps before $(\mathbf{m}_t, \mathbf{v}_t)$ stabilize and steers the trajectory below the sharpness ceiling. Finally, **warmup–stable–decay (WSD)** holds $\eta_0$ constant after warmup and decays only over the final $10\%\text{--}20\%$ of steps, preserving roughly $90\%$ of the travel budget and allowing short cooldown branches to be forked from any intermediate checkpoint.
+学习率调度 $\eta_t$ 由它的**累积学习率预算** $B_T = \sum_{t=0}^{T-1}\eta_t$ 支配，这份预算决定迭代点沿平坦方向能走多远；也由它的**终端学习率** $\eta_T$ 支配。只要剩余预算 $R_s \gtrsim 1/\lambda$ 衰减得足够慢，从而把更早的噪声阻尼掉，终端学习率就决定最终的噪声底。在 `TinyLM` 上，训练结束时把学习率衰减到零，消除了常数速率 AdamW 那种 $O(\eta)$ 的步间抖动（jitter），并把验证损失降低 $0.05\text{--}0.06$ 奈特。最初 $1\%\text{--}5\%$ 步上的**线性预热**，在 $(\mathbf{m}_t, \mathbf{v}_t)$ 稳定之前防止 Adam 走出过大的初始跳跃，并把轨迹领到锐度上限之下。最后，**预热–平稳–衰减**在预热之后保持 $\eta_0$ 不变，只在最后 $10\%\text{--}20\%$ 的步上衰减，大约保留 $90\%$ 的行进预算，并允许从任意中间检查点分叉出短的冷却分支。
 
-## Exercises
+## 练习
 
-1. [code] **Frozen noise under exponential decay.** Under $\eta_s = \eta_0\gamma^s$ with remaining budget $R_s \approx \eta_s/(1-\gamma)$, integrate $\sum_{s} \eta_s^2 \sigma^2 e^{-2\lambda R_s}$ to show that the asymptotic frozen variance along curvature $\lambda$ is $(1-\gamma)\sigma^2 / (4\lambda^2)$ when $2\lambda\eta_0 \gg 1-\gamma$. Verify this prediction with `sgd_valley` for $\gamma \in \{0.98, 0.99, 0.995\}$.
+1. [code] **指数衰减下的冻结噪声。** 在 $\eta_s = \eta_0\gamma^s$、剩余预算 $R_s \approx \eta_s/(1-\gamma)$ 下，对 $\sum_{s} \eta_s^2 \sigma^2 e^{-2\lambda R_s}$ 积分，证明当 $2\lambda\eta_0 \gg 1-\gamma$ 时，沿曲率 $\lambda$ 的渐近（asymptotic）冻结方差为 $(1-\gamma)\sigma^2 / (4\lambda^2)$。用 `sgd_valley` 对 $\gamma \in \{0.98, 0.99, 0.995\}$ 验证这一预测。
    :exlabel:`ex_scheduler-frozen-noise`
 
-1. [code] **Piecewise-constant step decay.** Use :eqref:`eq_scheduler-bias-noise` to design a $3$-stage piecewise-constant schedule over $3{,}000$ steps on `sgd_valley` and compare its final mean-squared distance against $\alpha = 1$ polynomial decay (about $0.01$).
+1. [code] **分段常数的阶梯衰减。** 用 :eqref:`eq_scheduler-bias-noise` 在 `sgd_valley` 上设计一个 $3{,}000$ 步、$3$ 阶段的分段常数调度，并把它最终的均方距离（mean-squared distance）与 $\alpha = 1$ 的多项式衰减（大约 $0.01$）比较。
    :exlabel:`ex_scheduler-step-decay`
 
-1. [code] **Schedules with identical cumulative budget $B_T$ and terminal rate $\eta_T$.** ● Compare full-horizon linear decay $\eta_t = \eta_0(1 - t/T)$ and cosine decay :eqref:`eq_scheduler-cosine` with $\eta_T = 0$ (both of which have $B_T = \eta_0 T / 2$ and $\eta_T = 0$) on `sgd_valley` ($\eta_0 = 0.4, T = 3{,}000$), and explain why cosine decay finishes at a lower terminal distance by comparing their remaining budgets $R_t$ near $t \approx T$.
+1. [code] **累积预算 $B_T$ 与终端学习率 $\eta_T$ 相同的调度。** ● 在 `sgd_valley` 上（$\eta_0 = 0.4, T = 3{,}000$）比较全地平线线性衰减（full-horizon linear decay） $\eta_t = \eta_0(1 - t/T)$ 与 $\eta_T = 0$ 的余弦衰减 :eqref:`eq_scheduler-cosine`（二者都有 $B_T = \eta_0 T / 2$ 且 $\eta_T = 0$），并通过比较它们在 $t \approx T$ 附近的剩余预算 $R_t$，解释为什么余弦衰减结束时的终端距离更低。
    :exlabel:`ex_scheduler-same-two-numbers`
 
-1. [code] **Warmup duration and maximum tolerable peak rate.** ● On `TinyLM`, vary the linear warmup length across $W \in \{2, 5, 10, 20, 50\}$ steps at $\eta_0 = 0.03$, compare the minimum stable warmup against Adam's first-moment window $1/(1-\beta_1) = 10$, and find how much a $20$-step warmup increases the maximum trainable peak learning rate $\eta_0$.
+1. [code] **预热时长与可承受的最高峰值速率。** ● 在 `TinyLM` 上，取 $\eta_0 = 0.03$，让线性预热的长度在 $W \in \{2, 5, 10, 20, 50\}$ 步之间变化，把最短的稳定预热与 Adam 的一阶矩（first moment）窗口 $1/(1-\beta_1) = 10$ 比较，并找出 $20$ 步预热把可训练的最高峰值学习率 $\eta_0$ 提高了多少。
    :exlabel:`ex_scheduler-warmup-length`
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/1080)
+[讨论](https://d2l.discourse.group/t/1080)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/1081)
+[讨论](https://d2l.discourse.group/t/1081)
 :end_tab:
 
 <!-- slides -->
@@ -370,18 +370,18 @@ A learning-rate schedule $\eta_t$ is governed by its **cumulative learning-rate 
 ::: {.cover}
 [Dive into Deep Learning · §9.7]{.kicker}
 
-Learning-Rate Schedules: Warmup, Cosine Decay, and WSD<br>**cumulative budget B_T & terminal rate η_T · frozen noise · linear warmup · cosine decay · warmup–stable–decay & branching**
+学习率调度：预热、余弦衰减与 WSD<br>**累积预算 B_T 与终端学习率 η_T · 冻结噪声 · 线性预热 · 余弦衰减 · 预热–平稳–衰减与分支**
 :::
 :::
 
-::: {.slide title="Why the Learning Rate Must Rise Early and Fall Late"}
-[Motivation]{.kicker}
+::: {.slide title="为什么学习率必须早升晚降（Why the Learning Rate Must Rise Early and Fall Late）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Opening hazard ($t = 1..W$):** Under cold-start AdamW, step 1 moves every coordinate by $\pm\eta_0$ from a single noisy minibatch before $(\mathbf{m}_t, \mathbf{v}_t)$ fill and before entering a flat basin ($\lambda_{\max} \le 2/\eta_0$).
-- **Terminal hazard ($t \to T$):** Constant $\eta_0$ traps SGD in a noise ball $\frac{\eta\sigma^2}{2\lambda b}$ and forces AdamW/Muon to keep taking $O(\eta_0)$ steps.
-- **Schedule remedy:** Ramp linearly $0 \to \eta_0$, hold a high travel plateau $B_T$, and decay $\eta_T \to 0$.
+- **开头的危险（$t = 1..W$）：** 冷启动的 AdamW 在第 1 步根据单独一个带噪声的小批量，把每个坐标移动 $\pm\eta_0$，此时 $(\mathbf{m}_t, \mathbf{v}_t)$ 尚未填满，也尚未进入平坦盆地（basin）（$\lambda_{\max} \le 2/\eta_0$）。
+- **末尾的危险（$t \to T$）：** 常数 $\eta_0$ 把 SGD 困在噪声球 $\frac{\eta\sigma^2}{2\lambda b}$ 里，并迫使 AdamW 与 Muon 继续走出 $O(\eta_0)$ 的步。
+- **调度上的补救：** 线性爬升 $0 \to \eta_0$，保持一块高的行进平台 $B_T$，再衰减 $\eta_T \to 0$。
 :::
 
 ::: {.col .fig .big}
@@ -390,15 +390,15 @@ Learning-Rate Schedules: Warmup, Cosine Decay, and WSD<br>**cumulative budget B_
 :::
 :::
 
-::: {.slide title="Bias–Variance Decomposition Under a Schedule η_t"}
-[Analytical Model on the Noisy Valley]{.kicker}
+::: {.slide title="调度 η_t 下的偏差–方差分解（Bias–Variance Decomposition Under a Schedule η_t）"}
+[带噪声山谷上的分析模型]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Time-varying noisy quadratic recursion:**
+- **随时间变化的带噪声二次递推（recursion）：**
   $$\mathbb{E}\big[x_t^2\big] \approx \underbrace{e^{-2\lambda B_t}\,x_0^2}_{\text{Travel term}} + \underbrace{\frac{\eta_t\,\sigma^2}{2\lambda}}_{\text{Noise ball}}, \quad B_t = \sum_{s=0}^{t-1} \eta_s$$
-- **Cumulative budget $B_T = \sum_{t<T} \eta_t$:** Area under the LR curve erases initial bias exponentially as $e^{-2\lambda B_T}$.
-- **Terminal rate $\eta_T$:** Sets the final noise floor $\frac{\eta_T\sigma^2}{2\lambda}$ provided $\eta_t$ decays slowly enough ($R_s \gtrsim 1/\lambda_{\min}$).
+- **累积预算 $B_T = \sum_{t<T} \eta_t$：** 学习率曲线下方的面积以 $e^{-2\lambda B_T}$ 把初始偏差指数地擦掉。
+- **终端学习率 $\eta_T$：** 只要 $\eta_t$ 衰减得足够慢（$R_s \gtrsim 1/\lambda_{\min}$），它就设定最终噪声底 $\frac{\eta_T\sigma^2}{2\lambda}$。
 :::
 
 ::: {.col .fig}
@@ -407,15 +407,15 @@ Learning-Rate Schedules: Warmup, Cosine Decay, and WSD<br>**cumulative budget B_
 :::
 :::
 
-::: {.slide title="Classical Parametric Decay Families and Their Budgets"}
-[Four Schedules on the Valley]{.kicker}
+::: {.slide title="经典参数化衰减族及其预算（Classical Parametric Decay Families and Their Budgets）"}
+[山谷上的四种调度]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Comparing four schedules over $T = 3{,}000$ noisy valley steps ($\lambda_1 = 0.2, \lambda_2 = 4.0, \sigma^2 = 1$):
-  - **Constant ($\eta_t = 0.1$):** Huge budget ($B = 300$), stalls at stationary noise ball ($\approx 0.27\text{--}0.29$).
-  - **Polynomial $\alpha = 1/2$ and $\alpha = 1$:** Budgets $200.2$ and $48.2$; cleanly track the instantaneous noise ball down to $\approx 0.09\text{--}0.10$ and $\approx 0.011\text{--}0.012$.
-  - **Exponential ($0.4 \times 0.98^t$):** Finite budget $B_\infty = 20$ erases $x_0$, yet **freezes at variance $0.125$** despite $\eta_T \approx 10^{-27}$.
+- 在 $T = 3{,}000$ 步的带噪声山谷上比较四种调度（$\lambda_1 = 0.2, \lambda_2 = 4.0, \sigma^2 = 1$）：
+  - **常数（$\eta_t = 0.1$）：** 预算很大（$B = 300$），停在平稳噪声球（$\approx 0.27\text{--}0.29$）。
+  - **多项式 $\alpha = 1/2$ 与 $\alpha = 1$：** 预算为 $200.2$ 和 $48.2$；干净地跟着瞬时噪声球降到 $\approx 0.09\text{--}0.10$ 和 $\approx 0.011\text{--}0.012$。
+  - **指数（$0.4 \times 0.98^t$）：** 有限预算 $B_\infty = 20$ 擦掉了 $x_0$，却**冻结在方差 $0.125$**，尽管 $\eta_T \approx 10^{-27}$。
 :::
 
 ::: {.col .fig .big}
@@ -424,15 +424,15 @@ Learning-Rate Schedules: Warmup, Cosine Decay, and WSD<br>**cumulative budget B_
 :::
 :::
 
-::: {.slide title="1,000 Valley Runs: Why Exponential Decay Freezes"}
-[Empirical Verification]{.kicker}
+::: {.slide title="1,000 次山谷运行：为什么指数衰减会冻结（1,000 Valley Runs: Why Exponential Decay Freezes）"}
+[实证验证]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Averaging $1{,}000$ independent noisy valley trajectories over $T = 3{,}000$ steps:
-  - **Constant ($\eta = 0.1$):** Plateaus at its stationary noise ball ($\approx 0.27\text{--}0.29$).
-  - **Polynomial $\alpha = 1/2$ and $\alpha = 1$:** Track the instantaneous noise ball cleanly down to $0.09\text{--}0.10$ and $0.011\text{--}0.012$, respectively.
-  - **Exponential ($\gamma = 0.98$):** Despite reaching $\eta_T \approx 10^{-27}$, the iterate **freezes at a mean-squared distance of $0.12\text{--}0.13$** from step $250$ onward.
+- 对 $T = 3{,}000$ 步上的 $1{,}000$ 条独立带噪声山谷轨迹取平均：
+  - **常数（$\eta = 0.1$）：** 在它的平稳噪声球上走平（$\approx 0.27\text{--}0.29$）。
+  - **多项式 $\alpha = 1/2$ 与 $\alpha = 1$：** 干净地跟着瞬时噪声球，分别降到 $0.09\text{--}0.10$ 和 $0.011\text{--}0.012$。
+  - **指数（$\gamma = 0.98$）：** 尽管达到 $\eta_T \approx 10^{-27}$，迭代点从第 $250$ 步起**冻结在均方距离 $0.12\text{--}0.13$**。
 :::
 
 ::: {.col .fig .narrow}
@@ -443,15 +443,15 @@ Learning-Rate Schedules: Warmup, Cosine Decay, and WSD<br>**cumulative budget B_
 @!lr-scheduler-four-schedules-on-the-valley[out=1]
 :::
 
-::: {.slide title="Noise Is Removed Only by Budget Still to Come (R_s)"}
-[The Frozen-Noise Mechanism]{.kicker}
+::: {.slide title="噪声只能靠尚未到来的预算消掉（R_s）（Noise Is Removed Only by Budget Still to Come (R_s)）"}
+[冻结噪声的机制]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Remaining budget after step $s$ ($R_s = \sum_{u > s} \eta_u$):**
+- **第 $s$ 步之后的剩余预算（$R_s = \sum_{u > s} \eta_u$）：**
   $$\mathbb{E}\big[x_T^2\big] \approx e^{-2\lambda B_T}x_0^2 + \sigma^2 \sum_{s=0}^{T-1} \eta_s^2\,e^{-2\lambda R_s}$$
-- **Geometric tail starvation:** Under $\eta_s = \eta_0\gamma^s$, $R_s \approx \frac{\eta_s}{1-\gamma}$. Once $\eta_s < \frac{1-\gamma}{2\lambda_1} = 0.05$, $2\lambda_1 R_s < 1$ and all subsequent contraction stops.
-- **Exact frozen variance:** $\mathbb{E}[x_\infty^2]_{\text{exp}} \approx \frac{(1-\gamma)\sigma^2}{4\lambda^2} = 0.125$.
+- **几何尾部枯竭（geometric tail starvation）：** 在 $\eta_s = \eta_0\gamma^s$ 下，$R_s \approx \frac{\eta_s}{1-\gamma}$。一旦 $\eta_s < \frac{1-\gamma}{2\lambda_1} = 0.05$，就有 $2\lambda_1 R_s < 1$，此后的收缩全部停止。
+- **精确的冻结方差：** $\mathbb{E}[x_\infty^2]_{\text{exp}} \approx \frac{(1-\gamma)\sigma^2}{4\lambda^2} = 0.125$。
 :::
 
 ::: {.col .fig}
@@ -460,18 +460,18 @@ Learning-Rate Schedules: Warmup, Cosine Decay, and WSD<br>**cumulative budget B_
 :::
 :::
 
-::: {.slide title="Modern Finite-Horizon Schedule Shapes"}
-[Constant, Cosine, and Late Decay]{.kicker}
+::: {.slide title="现代有限地平线调度的形状（Modern Finite-Horizon Schedule Shapes）"}
+[常数、余弦与晚期衰减]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-On a fixed budget of $T = 2{,}000$ steps with peak learning rate $\eta_0 = 3 \times 10^{-3}$, we compare three finite-horizon profiles:
+在峰值学习率 $\eta_0 = 3 \times 10^{-3}$、固定预算 $T = 2{,}000$ 步上，我们比较三种有限地平线轮廓：
 
-- **1. Constant ($\eta_t = \eta_0$):** Rectangular area $B_T = \eta_0 T = 6.0$, terminal rate $\eta_T = 3 \times 10^{-3}$.
-- **2. Cosine decay (Loshchilov & Hutter, 2016):**
+- **1. 常数（$\eta_t = \eta_0$）：** 矩形面积 $B_T = \eta_0 T = 6.0$，终端学习率 $\eta_T = 3 \times 10^{-3}$。
+- **2. 余弦衰减（Loshchilov 与 Hutter，2016）：**
   $$\eta_t = \frac{\eta_0}{2}\left(1 + \cos\frac{\pi t}{T}\right)$$
-  Symmetric half-wave with **half the budget** ($B_T = 0.5\,\eta_0 T = 3.0$) and $\eta_T = 0$.
-- **3. Stable–then–decay (late linear decay):** Holds $\eta_0$ until $t_{\text{decay}} = 0.8\,T = 1{,}600$, then decays linearly to $0$ (**$90\%$ budget $B_T = 5.4$**, $\eta_T = 0$).
+  对称的半波，**预算只有一半**（$B_T = 0.5\,\eta_0 T = 3.0$），且 $\eta_T = 0$。
+- **3. 先平稳再衰减（晚期线性衰减）：** 把 $\eta_0$ 保持到 $t_{\text{decay}} = 0.8\,T = 1{,}600$，再线性衰减到 $0$（**$90\%$ 的预算 $B_T = 5.4$**，$\eta_T = 0$）。
 :::
 
 ::: {.col .fig}
@@ -480,14 +480,14 @@ On a fixed budget of $T = 2{,}000$ steps with peak learning rate $\eta_0 = 3 \ti
 :::
 :::
 
-::: {.slide title="Evaluating Decay Shapes on TinyLM"}
-[Step 1,500 vs. Step 2,000]{.kicker}
+::: {.slide title="在 TinyLM 上评估衰减形状（Evaluating Decay Shapes on TinyLM）"}
+[第 1,500 步与第 2,000 步]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Training `TinyLM` with AdamW ($\lambda = 0$) across two seeds and evaluating validation loss at step $1{,}500$ and step $2{,}000$:
-  - **At step $1{,}500$ (before late decay starts):** Cosine decay leads ($1.58\text{--}1.59$ vs. $1.61$) because $\eta_{1500}$ has already fallen to $15\%$ of $\eta_0$, damping step noise.
-  - **At step $2{,}000$ (after late decay completes):** Between steps $1{,}600$ and $2{,}000$, `stable_decay` drops sharply by **$\sim 0.10$ nats** to **$1.51$ nats**, beating the constant run by $0.05\text{--}0.06$ nats and cosine decay by $\sim 0.05$ nats.
+- 用 AdamW（$\lambda = 0$）在两个随机种子上训练 `TinyLM`，并在第 $1{,}500$ 步和第 $2{,}000$ 步评估验证损失：
+  - **在第 $1{,}500$ 步（晚期衰减开始之前）：** 余弦衰减领先（$1.58\text{--}1.59$ 对 $1.61$），因为 $\eta_{1500}$ 已经降到 $\eta_0$ 的 $15\%$，阻尼了步噪声。
+  - **在第 $2{,}000$ 步（晚期衰减完成之后）：** 在第 $1{,}600$ 步与第 $2{,}000$ 步之间，`stable_decay` 陡降 **$\sim 0.10$ 奈特**，降到 **$1.51$ 奈特**，比常数运行低 $0.05\text{--}0.06$ 奈特，比余弦衰减低 $\sim 0.05$ 奈特。
 :::
 
 ::: {.col .fig .narrow}
@@ -496,13 +496,13 @@ On a fixed budget of $T = 2{,}000$ steps with peak learning rate $\eta_0 = 3 \ti
 :::
 :::
 
-::: {.slide title="Why Late Decay Wins and Mid-Run Comparisons Mislead"}
-[Budget vs. Noise Floor]{.kicker}
+::: {.slide title="为什么晚期衰减胜出，而中途比较会误导（Why Late Decay Wins and Mid-Run Comparisons Mislead）"}
+[预算与噪声底]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Why late decay beats cosine on compute-bound runs:** Holding $\eta_0$ for $80\%$ of steps preserves **$90\%$ of the travel budget** ($B_T = 5.4$ vs. cosine's $3.0$) while still finishing at $\eta_T = 0$ ($1.51$ vs. $1.56$ nats).
-- **Never rank schedules mid-run before cooldown:** At step $1{,}500$, uncooled plateau weights carry $O(\eta_0)$ step jitter that vanishes as soon as the $400$-step linear cooldown drops $\eta_t \to 0$ (Wen et al., 2025).
+- **为什么晚期衰减在计算受限（compute-bound）的运行上胜过余弦：** 在 $80\%$ 的步上保持 $\eta_0$，就保留了**行进预算的 $90\%$**（$B_T = 5.4$，余弦为 $3.0$），同时仍然以 $\eta_T = 0$ 结束（$1.51$ 对 $1.56$ 奈特）。
+- **切勿在冷却之前的中途给调度排名：** 在第 $1{,}500$ 步，尚未冷却的平台权重带着 $O(\eta_0)$ 的步间抖动，$400$ 步线性冷却一旦把 $\eta_t \to 0$，这份抖动随即消失（Wen 等人，2025）。
 :::
 
 ::: {.col .fig .big}
@@ -511,13 +511,13 @@ On a fixed budget of $T = 2{,}000$ steps with peak learning rate $\eta_0 = 3 \ti
 :::
 :::
 
-::: {.slide title="Why High Peak Rates Fail Cold: Adam's First Step"}
-[The Mechanics of Learning-Rate Warmup]{.kicker}
+::: {.slide title="为什么很高的峰值速率一冷启动就失败：Adam 的第一步（Why High Peak Rates Fail Cold: Adam's First Step）"}
+[学习率预热的机制]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Unaveraged step-1 sign jump:** At $t = 1$, Adam moves every weight by $\pm\eta_0$ from a single batch. On `TinyLM` ($\text{RMS}(\mathbf{W}_0) \approx 0.045$), cold $\eta_0 = 0.03$ jumps by **$67\%$ of initial weight magnitude** on step 1.
-- **20-step linear ramp ($\eta_t = \eta_0\min(1, \frac{t+1}{W})$):** Starts at $\eta_0/20 = 0.0015$ ($3.3\%$ step), letting $\mathbf{m}_t, \mathbf{v}_t$ fill over $\tau_1 = 10$ steps while steering below $2/\eta_t$.
+- **未经平均的第 1 步符号跳跃（sign jump）：** 在 $t = 1$ 时，Adam 根据单独一个批量把每个权重移动 $\pm\eta_0$。在 `TinyLM` 上（$\text{RMS}(\mathbf{W}_0) \approx 0.045$），冷启动的 $\eta_0 = 0.03$ 在第 1 步跳了**初始权重大小的 $67\%$**。
+- **20 步线性爬升（$\eta_t = \eta_0\min(1, \frac{t+1}{W})$）：** 从 $\eta_0/20 = 0.0015$ 起步（$3.3\%$ 的一步），让 $\mathbf{m}_t, \mathbf{v}_t$ 在 $\tau_1 = 10$ 步上填满，同时把轨迹保持在 $2/\eta_t$ 之下。
 :::
 
 ::: {.col .fig .big}
@@ -526,14 +526,14 @@ On a fixed budget of $T = 2{,}000$ steps with peak learning rate $\eta_0 = 3 \ti
 :::
 :::
 
-::: {.slide title="A 20-Step Warmup Rescues Training at η₀ = 0.03"}
-[Cold Start vs. Linear Ramp]{.kicker}
+::: {.slide title="20 步预热在 η₀ = 0.03 下挽救训练（A 20-Step Warmup Rescues Training at η₀ = 0.03）"}
+[冷启动与线性爬升]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Comparing a cold start against a $20$-step linear warmup ($1\%$ of $2{,}000$ steps) at $\eta_0 = 0.03$ from identical initial weights:
-  - **Cold start:** Relative weight change $\|\Delta\mathbf{W}\|_{\text{RMS}}/\|\mathbf{W}\|_{\text{RMS}}$ is **$0.67$ ($67\%$)** on step 1; the network stalls near $2.8\text{--}2.9$ nats.
-  - **20-step linear ramp:** Caps relative weight change at **$0.03$** on step 1 and $\le 0.10$ at steps 5–20, lowering final validation loss by **more than a full nat** ($\approx 1.77$ nats).
+- 从相同的初始权重出发，在 $\eta_0 = 0.03$ 下比较冷启动与 $20$ 步线性预热（$2{,}000$ 步的 $1\%$）：
+  - **冷启动：** 相对权重变化 $\|\Delta\mathbf{W}\|_{\text{RMS}}/\|\mathbf{W}\|_{\text{RMS}}$ 在第 1 步是 **$0.67$（$67\%$）**；网络停滞在 $2.8\text{--}2.9$ 奈特附近。
+  - **20 步线性爬升：** 把相对权重变化在第 1 步限制在 **$0.03$**，第 5–20 步 $\le 0.10$，使最终验证损失下降**不止整整一奈特**（$\approx 1.77$ 奈特）。
 :::
 
 ::: {.col .fig}
@@ -542,27 +542,27 @@ On a fixed budget of $T = 2{,}000$ steps with peak learning rate $\eta_0 = 3 \ti
 :::
 :::
 
-::: {.slide title="Practical Rules for Warmup Length and Peak-Rate Tuning"}
-[Configuring the Opening Ramp]{.kicker}
+::: {.slide title="预热长度与峰值速率的实用规则（Practical Rules for Warmup Length and Peak-Rate Tuning）"}
+[配置开头的爬升]{.kicker}
 
-Warmup rescues an aggressive peak learning rate $\eta_0 = 0.03$ from cold-start failure, but notice that $\eta_0 = 0.03$ with warmup ($\approx 1.77$ nats) still finishes higher than $\eta_0 = 0.003$ ($1.56$ nats):
+预热把激进的峰值学习率 $\eta_0 = 0.03$ 从冷启动的失败里救出来，但要注意，带预热的 $\eta_0 = 0.03$（$\approx 1.77$ 奈特）结束时仍然高于 $\eta_0 = 0.003$（$1.56$ 奈特）：
 
-| Design Parameter | Engineering Rule of Thumb | Quantitative Justification |
+| 设计参数 | 工程经验法则 | 定量依据 |
 | :--- | :--- | :--- |
-| **Warmup duration $W$** | **$1\%\text{--}5\%$ of total steps $T$** (and always $W \ge \frac{2}{1-\beta_1} = 20$ steps) | Gives Adam's first-moment buffer $\mathbf{m}_t$ ($\tau_1 = 10$) and early second-moment scale $\mathbf{v}_t$ time to accumulate multi-batch statistics |
-| **Budget given up by warmup** | $\Delta B = \frac{W}{2}\,\eta_0$ (**$<0.5\%\text{--}2.5\%$ of $B_T$**) | For $W = 20, T = 2{,}000, \eta_0 = 0.03$, the triangle deficit is $9.5\eta_0 = 0.285$ out of $B_T = 60$ ($0.48\%$) |
-| **Peak learning rate $\eta_0$** | Sweep $\eta_0$ in factors of $2\text{--}3\times$ **with warmup active** | Expect the optimal $\eta_0^\star$ to sit $3\text{--}10\times$ below the highest rate that warmup can stabilize |
+| **预热时长 $W$** | **总步数 $T$ 的 $1\%\text{--}5\%$**（并且始终 $W \ge \frac{2}{1-\beta_1} = 20$ 步） | 给 Adam 的一阶矩缓冲 $\mathbf{m}_t$（$\tau_1 = 10$）和早期的二阶矩尺度 $\mathbf{v}_t$ 留出时间，去积累多个批量上的统计 |
+| **预热让出的预算** | $\Delta B = \frac{W}{2}\,\eta_0$（**$<0.5\%\text{--}2.5\%$ 的 $B_T$**） | 对 $W = 20, T = 2{,}000, \eta_0 = 0.03$，三角形缺口是 $9.5\eta_0 = 0.285$，而 $B_T = 60$（$0.48\%$） |
+| **峰值学习率 $\eta_0$** | 以 $2\text{--}3\times$ 的倍数扫描 $\eta_0$，**并且预热开着** | 预期最优的 $\eta_0^\star$ 落在预热能够稳住的最高速率之下 $3\text{--}10\times$ |
 :::
 
-::: {.slide title="Cosine Decay vs. Warmup–Stable–Decay (WSD)"}
-[Fixed Horizon vs. Anytime Stopping]{.kicker}
+::: {.slide title="余弦衰减与预热–平稳–衰减（WSD）（Cosine Decay vs. Warmup–Stable–Decay (WSD)）"}
+[固定地平线与随时停止]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Cosine decay requires fixing $T$ at step 0:** Spends $50\%$ of peak travel budget ($B_T = 0.5\eta_0 T$) and cannot be extended without LR re-warming.
-- **Warmup–Stable–Decay (WSD, Hu et al., 2024):**
-  - Holds constant plateau $\eta_0$ (**horizon-free**, $85\text{--}90\%$ travel budget).
-  - Forks a short $10\text{--}20\%$ cooldown branch from **any** plateau checkpoint to produce finished models across multiple token budgets from one run.
+- **余弦衰减要求在第 0 步就定死 $T$：** 花掉峰值行进预算的 $50\%$（$B_T = 0.5\eta_0 T$），而且若不把学习率重新预热，就不能延长。
+- **预热–平稳–衰减（WSD，Hu 等人，2024）：**
+  - 保持常数平台 $\eta_0$，**与地平线无关（horizon-free）**，行进预算为 $85\text{--}90\%$。
+  - 从**任意**平台检查点分叉出一段短的 $10\text{--}20\%$ 冷却分支，从而从一次运行里，在多个词元（token）预算上得到已经训练完成的模型。
 :::
 
 ::: {.col .fig .big}
@@ -571,14 +571,14 @@ Warmup rescues an aggressive peak learning rate $\eta_0 = 0.03$ from cold-start 
 :::
 :::
 
-::: {.slide title="The River-Valley Geometry of Warmup–Stable–Decay"}
-[Landscape Interpretation]{.kicker}
+::: {.slide title="预热–平稳–衰减的河谷几何（The River-Valley Geometry of Warmup–Stable–Decay）"}
+[地貌解释]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Wen et al. (2024) explain WSD's efficiency via a **river-valley loss surface**:
-  - **High-rate plateau ($\eta_t = \eta_0$):** The iterate oscillates rapidly across the steep transverse valley walls ($\lambda_{\text{steep}}$) while making fast downstream progress along the flat longitudinal river bed ($\lambda_{\text{flat}} \ll \lambda_{\text{steep}}$).
-  - **Short cooldown branch ($\eta_t \to 0$):** Because the transverse oscillations sit along high-curvature directions ($\lambda_{\text{steep}} \gg 1$), they need only a small remaining budget $R \gtrsim 1/\lambda_{\text{steep}}$ ($10\text{--}20\%$ of $T$) to damp out and drop onto the valley floor.
+- Wen 等人（2024）用一张**河谷损失曲面（river-valley loss surface）**来解释 WSD 的效率：
+  - **高速率平台（$\eta_t = \eta_0$）：** 迭代点在陡峭的横向谷壁（$\lambda_{\text{steep}}$）之间迅速振荡，同时沿着平坦的纵向河床（$\lambda_{\text{flat}} \ll \lambda_{\text{steep}}$）快速向下游前进。
+  - **短冷却分支（$\eta_t \to 0$）：** 因为横向振荡处在高曲率方向上（$\lambda_{\text{steep}} \gg 1$），它们只需要很小的剩余预算 $R \gtrsim 1/\lambda_{\text{steep}}$（$T$ 的 $10\text{--}20\%$）就能阻尼掉，并落到谷底。
 :::
 
 ::: {.col .fig}
@@ -587,26 +587,26 @@ Warmup rescues an aggressive peak learning rate $\eta_0 = 0.03$ from cold-start 
 :::
 :::
 
-::: {.slide title="Implementing Checkpoint Branching: Cloning Adam's State"}
-[Preserving Optimizer Moments]{.kicker}
+::: {.slide title="实现检查点分支：克隆 Adam 的状态（Implementing Checkpoint Branching: Cloning Adam's State）"}
+[保留优化器的矩]{.kicker}
 
-When branching a short cooldown off a plateau checkpoint at step $s$, we must clone **both the model parameters and the optimizer state $(\mathbf{m}_s, \mathbf{v}_s, s)$**:
+在第 $s$ 步从平台检查点分支出一段短冷却时，我们必须克隆**模型参数（parameter）和优化器状态（state）这二者** $(\mathbf{m}_s, \mathbf{v}_s, s)$：
 
 @-lr-scheduler-branching-1
 
 ::: {.d2l-note .warn}
-**Common checkpoint bug:** Starting a cooldown branch with a freshly initialized `AdamW` ($\mathbf{m}_0 = \mathbf{v}_0 = \mathbf{0}$) triggers unaveraged step-1 sign jumps $\pm\eta_s$ that corrupt the plateau weights.
+**常见的检查点错误：** 用一个全新初始化的 `AdamW`（$\mathbf{m}_0 = \mathbf{v}_0 = \mathbf{0}$）来开始冷却分支，会触发未经平均的第 1 步符号跳跃 $\pm\eta_s$，从而破坏平台上的权重。
 :::
 :::
 
-::: {.slide title="Multi-Horizon Models from a Single Plateau Run"}
-[Anytime Cooldown Verification]{.kicker}
+::: {.slide title="从一次平台运行得到多个地平线的模型（Multi-Horizon Models from a Single Plateau Run）"}
+[随时冷却的验证]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- We run a single $2{,}000$-step constant-rate plateau ($\eta_0 = 3 \times 10^{-3}$) on `TinyLM` and branch $250$-step linear cooldowns at steps $500, 1{,}000,$ and $1{,}500$:
-  - Every $250$-step cooldown drops validation loss sharply below the continuing plateau ($0.05\text{--}0.06$ nats at steps $1{,}250$ and $1{,}750$).
-  - The branch at $1{,}000 \to 1{,}250$ ($1.58\text{--}1.60$ nats) matches a dedicated $1{,}250$-step run planned from step 0 to within $<0.01$ nats, delivering $3$ finished models in $2{,}250$ steps instead of $3{,}750$.
+- 我们在 `TinyLM` 上跑单独一次 $2{,}000$ 步的常数速率平台（$\eta_0 = 3 \times 10^{-3}$），并在第 $500, 1{,}000,$ 和 $1{,}500$ 步分支出 $250$ 步的线性冷却：
+  - 每一段 $250$ 步的冷却都使验证损失陡降到仍在继续的平台之下（在第 $1{,}250$ 步和第 $1{,}750$ 步为 $0.05\text{--}0.06$ 奈特）。
+  - $1{,}000 \to 1{,}250$ 的分支（$1.58\text{--}1.60$ 奈特）与一次从第 0 步规划的、$1{,}250$ 步的专门运行相符，差距在 $<0.01$ 奈特以内，从而在 $2{,}250$ 步而不是 $3{,}750$ 步里得到 $3$ 个已经训练完成的模型。
 :::
 
 ::: {.col .fig}
@@ -615,37 +615,36 @@ When branching a short cooldown off a plateau checkpoint at step $s$, we must cl
 :::
 :::
 
-::: {.slide title="Concept Check: Frozen Noise, Warmup, and WSD Branching"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：冻结噪声、预热与 WSD 分支（Concept Check: Frozen Noise, Warmup, and WSD Branching）"}
+[检查你的理解]{.kicker}
 
-Solve each scheduling design question quantitatively:
+请定量地解答每一道调度设计问题：
 
-1. **Frozen noise under exponential decay:** On a 1D quadratic of curvature $\lambda = 0.2$ and noise variance $\sigma^2 = 1$, exponential decay $\eta_t = 0.4 \times \gamma^t$ with $\gamma = 0.98$ froze at variance $\frac{(1-\gamma)\sigma^2}{4\lambda^2} = 0.125$. What happens to the frozen variance if we slow the decay to $\gamma = 0.995$?
-2. **Cosine vs. late decay on a fast quadratic:** On `TinyLM` ($2{,}000$ steps), late linear decay beat cosine decay because `TinyLM` needed the extra travel budget ($B_T = 5.4$ vs. $3.0$). Which schedule finishes lower on a 1D noisy quadratic that already reaches its noise ball in $20$ steps?
-3. **Compute savings of WSD branching:** You want evaluated, cooled checkpoints at horizons $T_1 = 1{,}000$, $T_2 = 2{,}000$, and $T_3 = 3{,}000$ steps, each ending with a $300$-step linear cooldown. How many total training steps do three separate cosine runs require versus one WSD plateau with three branches?
+1. **指数衰减下的冻结噪声：** 在曲率 $\lambda = 0.2$、噪声方差 $\sigma^2 = 1$ 的一维二次上，指数衰减 $\eta_t = 0.4 \times \gamma^t$、$\gamma = 0.98$ 冻结在方差 $\frac{(1-\gamma)\sigma^2}{4\lambda^2} = 0.125$。如果把衰减放慢到 $\gamma = 0.995$，冻结方差会怎样？
+2. **收敛很快的二次上，余弦与晚期衰减：** 在 `TinyLM`（$2{,}000$ 步）上，晚期线性衰减胜过余弦衰减，因为 `TinyLM` 需要那份额外的行进预算（$B_T = 5.4$ 对 $3.0$）。在一条 $20$ 步之内就已经到达噪声球的一维带噪声二次上，哪一种调度结束时更低？
+3. **WSD 分支省下的计算：** 你希望在地平线 $T_1 = 1{,}000$、$T_2 = 2{,}000$ 和 $T_3 = 3{,}000$ 步上得到经过评估、已经冷却的检查点，每一段都以 $300$ 步线性冷却结束。三次分开的余弦运行一共需要多少训练步，一次带三个分支的 WSD 平台又需要多少？
 :::
 
-::: {.slide title="Concept Check: Frozen Noise, Warmup, and WSD Branching (answers)"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：冻结噪声、预热与 WSD 分支（答案）（Concept Check: Frozen Noise, Warmup, and WSD Branching (answers)）"}
+[检查你的理解]{.kicker}
 
 ::: {.d2l-note}
-**Answers:**
+**答案：**
 
-1. At $\gamma = 0.995$, $1 - \gamma = 0.005$ ($4\times$ smaller than $0.02$), so the asymptotic frozen variance drops **$4\times$ to $\frac{0.005}{4 \times 0.04} = 0.03125$**.
-2. **Cosine decay.** Once initial bias $e^{-2\lambda B_t}x_0^2$ has vanished (after $20$ steps), only late-stage noise damping matters, and cosine decay spends far more steps at small learning rates near the end of the run.
-3. Three separate cosine runs cost $1{,}000 + 2{,}000 + 3{,}000 =$ **$6{,}000$ steps**; one WSD plateau to step $2{,}700$ plus three $300$-step cooldown branches at steps $700, 1{,}700, 2{,}700$ costs $2{,}700 + 3 \times 300 =$ **$3{,}600$ steps ($40\%$ compute saved)**.
+1. 在 $\gamma = 0.995$ 时，$1 - \gamma = 0.005$（比 $0.02$ 小 $4\times$），因此渐近冻结方差**下降 $4\times$，降到 $\frac{0.005}{4 \times 0.04} = 0.03125$**。
+2. **余弦衰减。** 一旦初始偏差 $e^{-2\lambda B_t}x_0^2$ 已经消失（$20$ 步之后），要紧的就只剩晚期的噪声阻尼，而余弦衰减在运行将近结束时，有多得多的步处在很小的学习率上。
+3. 三次分开的余弦运行花费 $1{,}000 + 2{,}000 + 3{,}000 =$ **$6{,}000$ 步**；一次 WSD 平台走到第 $2{,}700$ 步，再加上第 $700, 1{,}700, 2{,}700$ 步处的三段 $300$ 步冷却分支，花费 $2{,}700 + 3 \times 300 =$ **$3{,}600$ 步（省下 $40\%$ 的计算）**。
 :::
 :::
 
-::: {.slide title="Summary: Learning-Rate Schedules, Warmup, and WSD"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：学习率调度、预热与 WSD（Summary: Learning-Rate Schedules, Warmup, and WSD）"}
+[要点]{.kicker}
 
-| Schedule Concept | Mathematical Form / Invariant | Budget & Terminal Behavior | Practical Guideline |
+| 调度概念 | 数学形式 / 不变量（invariant） | 预算与终端行为 | 实用准则 |
 | :--- | :--- | :--- | :--- |
-| **Bias–Noise Decomposition** | $\mathbb{E}[x_t^2] \approx e^{-2\lambda B_t}x_0^2 + \frac{\eta_t\sigma^2}{2\lambda}$ | Budget $B_t = \sum_{s<t}\eta_s$ erases start; $\eta_T$ sets floor | Requires both large $B_T$ and slow decay ($R_s \gtrsim 1/\lambda$) |
-| **Exponential Decay Hazard** | $\eta_t = \eta_0\gamma^t,\quad R_s \approx \frac{\eta_s}{1-\gamma}$ | Freezes noise at $\frac{(1-\gamma)\sigma^2}{4\lambda^2}$ once $\eta_s \lesssim \frac{1-\gamma}{2\lambda}$ | Avoid fast geometric decay without a floor or polynomial tail |
-| **Linear Warmup** | $\eta_t = \eta_0\min\!\left(1, \frac{t+1}{W}\right)$ | Prevents $67\%$ step-1 weight jump under AdamW | Ramp over $W \sim 1\%\text{--}5\%$ of steps (always $\ge \frac{2}{1-\beta_1} = 20$) |
-| **Cosine Decay** | $\eta_t = \eta_T + \frac{\eta_0-\eta_T}{2}\left(1 + \cos\frac{\pi t}{T}\right)$ | Budget $B_T = 0.5\,\eta_0 T$ (for $\eta_T = 0$) | Standard for fixed-horizon runs where $T$ is known in advance |
-| **Warmup–Stable–Decay (WSD)** | Constant plateau $\eta_0$, then linear/cosine cooldown | Budget $B_T \approx 0.9\,\eta_0 T$; supports anytime branching | Fork $10\text{--}20\%$ cooldown branches (copying weights + $\mathbf{m}, \mathbf{v}$) |
+| **偏差–噪声分解** | $\mathbb{E}[x_t^2] \approx e^{-2\lambda B_t}x_0^2 + \frac{\eta_t\sigma^2}{2\lambda}$ | 预算 $B_t = \sum_{s<t}\eta_s$ 擦掉起点；$\eta_T$ 设定噪声底 | 既需要大的 $B_T$，也需要慢的衰减（$R_s \gtrsim 1/\lambda$） |
+| **指数衰减的危险** | $\eta_t = \eta_0\gamma^t,\quad R_s \approx \frac{\eta_s}{1-\gamma}$ | 一旦 $\eta_s \lesssim \frac{1-\gamma}{2\lambda}$，就把噪声冻结在 $\frac{(1-\gamma)\sigma^2}{4\lambda^2}$ | 避免没有下限、也没有多项式尾部（polynomial tail）的快速几何衰减（geometric decay） |
+| **线性预热** | $\eta_t = \eta_0\min\!\left(1, \frac{t+1}{W}\right)$ | 防止 AdamW 下 $67\%$ 的第 1 步权重跳跃 | 在步数的 $W \sim 1\%\text{--}5\%$ 上爬升（始终 $\ge \frac{2}{1-\beta_1} = 20$） |
+| **余弦衰减** | $\eta_t = \eta_T + \frac{\eta_0-\eta_T}{2}\left(1 + \cos\frac{\pi t}{T}\right)$ | 预算 $B_T = 0.5\,\eta_0 T$（当 $\eta_T = 0$） | 事先已知 $T$ 的固定地平线运行的标准做法 |
+| **预热–平稳–衰减（WSD）** | 常数平台 $\eta_0$，然后线性或余弦冷却 | 预算 $B_T \approx 0.9\,\eta_0 T$；支持随时分支 | 分叉出 $10\text{--}20\%$ 的冷却分支（复制权重以及 $\mathbf{m}, \mathbf{v}$） |
 :::
-

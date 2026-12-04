@@ -1,9 +1,9 @@
-# Two Test Models
+# 两个测试模型（Two Test Models）
 :label:`sec_test_models`
 
-Analytical models such as the two-dimensional quadratic valley explain how curvature and gradient noise govern simple update rules, but evaluating modern optimizers requires empirical measurement on real neural networks. Why does AdamW outperform SGD by a wide margin on Transformers while offering a much smaller advantage on convolutional networks? Answering such questions requires training actual models under a controlled experimental protocol.
+解析模型（analytical model），例如二维二次谷（quadratic valley），说明曲率（curvature）与梯度噪声（gradient noise）如何支配简单的更新规则（update rule），但要评估现代优化器（optimizer），就必须在真实的神经网络（neural network）上做实验测量。为什么 AdamW 在 Transformer 上大幅优于随机梯度下降（stochastic gradient descent, SGD），在卷积网络（convolutional network）上的优势却小得多？要回答这类问题，就得在受控的实验协议（experimental protocol）下训练真实的模型（model）。
 
-Because stochastic training runs vary across random initializations and minibatch draws, a difference between two optimizer configurations is meaningful only if it exceeds the run-to-run variation of a single configuration. This section defines the two benchmark architectures used throughout the rest of this chapter: the byte-level Transformer language model `TinyLM` ($470{,}784$ parameters) and the convolutional classifier `FashionCNN` ($421{,}642$ parameters), along with our shared training loop, learning-rate sweep harness, baseline SGD measurements, and significance thresholds.
+由于随机训练（stochastic training）的各次运行会随随机初始化（random initialization）和小批量（minibatch）的抽取而变化，两种优化器配置之间的差别，只有超过同一配置逐次运行的波动，才有意义。本节定义本章其余部分使用的两种基准（benchmark）架构（architecture）：字节级（byte-level）Transformer 语言模型（language model）`TinyLM`（$470{,}784$ 个参数（parameter）），以及卷积分类器（convolutional classifier）`FashionCNN`（$421{,}642$ 个参数），连同共用的训练循环（training loop）、用来做学习率（learning rate）扫描的训练套件（training harness）、基线（baseline）随机梯度下降的测量，以及显著性（significance）阈值。
 
 ```{.python .input #test-models-two-test-models-1}
 %%tab pytorch
@@ -41,10 +41,10 @@ import pandas as pd
 import textwrap
 ```
 
-## The Language Model TinyLM
+## 语言模型 TinyLM（The Language Model TinyLM）
 :label:`subsec_tinylm`
 
-`TinyLM` is an autoregressive byte-level language model that predicts the next UTF-8 byte ($V = 256$) given a context window of $64$ consecutive bytes (:numref:`sec_text-sequence`). A standard $2{,}000$-step run with minibatches of $64$ windows processes $2{,}000 \times 64 \times 64 \approx 8.2 \times 10^6$ target bytes. To avoid repeating training examples (which would conflate optimization speed with memorization), we train on the first shard of WikiText-103 :cite:`Merity.Xiong.Bradbury.ea.2016` ($\sim 2.7 \times 10^8$ UTF-8 bytes of Wikipedia articles). Each training minibatch samples $64$ windows at random byte offsets, so a $2{,}000$-step run sees only $\sim 3\%$ of the corpus and every training step evaluates fresh text. Validation perplexity is measured on consecutive non-overlapping windows of the $1.1 \times 10^6$-byte validation split.
+`TinyLM` 是一个自回归（autoregressive）的字节级语言模型：给定连续 $64$ 个字节的上下文窗口（context window），它预测下一个 UTF-8 字节（$V = 256$，:numref:`sec_text-sequence`）。一次标准的 $2{,}000$ 步运行使用含 $64$ 个窗口的小批量，处理 $2{,}000 \times 64 \times 64 \approx 8.2 \times 10^6$ 个目标字节。为避免重复使用训练样本（否则会把优化速度和记忆（memorization）混在一起），我们在 WikiText-103 :cite:`Merity.Xiong.Bradbury.ea.2016` 的第一个分片（shard）上训练（维基百科文章的 $\sim 2.7 \times 10^8$ 个 UTF-8 字节）。每个训练小批量都在随机的字节偏移（offset）处抽取 $64$ 个窗口，因此一次 $2{,}000$ 步的运行只看到语料库（corpus）的 $\sim 3\%$，而且训练的每一步评估的都是新文本。验证困惑度（perplexity）在 $1.1 \times 10^6$ 字节的验证划分（validation split）上测量，用的是连续、互不重叠的窗口。
 
 ```{.python .input #adam-the-language-model-1}
 %%tab pytorch
@@ -127,7 +127,7 @@ class WikiText103(d2l.DataModule):  #@save
             yield self.windows(self.val, starts[i:i + self.batch_size])
 ```
 
-Instantiating `WikiText103(batch_size=64, num_steps=64)` downloads the training and validation shards and decodes the opening $300$ bytes of the corpus:
+实例化 `WikiText103(batch_size=64, num_steps=64)` 会下载训练分片和验证分片，并解码语料库开头的 $300$ 个字节：
 
 ```{.python .input #adam-a-tiny-language-model-1}
 %%tab pytorch, jax
@@ -138,9 +138,9 @@ text = data.vocab.decode(data.train[:300])
 print('\n'.join(textwrap.fill(line, 72) for line in text.splitlines()))
 ```
 
-### Architecture and Parameter Groups
+### 架构与参数组（Architecture and Parameter Groups）
 
-`TinyLM` is a two-block decoder-only Transformer (:numref:`chap_transformers`) with embedding width $d_{\text{model}} = 128$, $2$ causal attention heads, and a two-layer GELU MLP of hidden width $4 d_{\text{model}} = 512$ per block. Each sublayer is preceded by LayerNorm (:numref:`subsec_layer-normalization-in-bn`) and wrapped in a residual connection, followed by a final LayerNorm and linear output head projecting to $256$ byte logits. Embedding rows are initialized from $\mathcal{N}(0, 1)$, and all linear weights and biases are drawn uniformly from $[-1/\sqrt{\text{fan-in}}, 1/\sqrt{\text{fan-in}}]$.
+`TinyLM` 是由两个块（block）组成的仅解码器（decoder-only）Transformer（:numref:`chap_transformers`），嵌入（embedding）宽度 $d_{\text{model}} = 128$，有 $2$ 个因果注意力头（causal attention head）。每个块里是两层 GELU 多层感知机（multilayer perceptron, MLP），隐藏宽度（hidden width）为 $4 d_{\text{model}} = 512$。每个子层（sublayer）都先做层归一化（layer normalization, LayerNorm）（:numref:`subsec_layer-normalization-in-bn`），再经残差连接（residual connection）加回去；全部块之后再做一次层归一化，并接一个线性输出头（linear output head），投影到 $256$ 个字节 logit。嵌入的各行从 $\mathcal{N}(0, 1)$ 初始化，所有线性层的权重（weight）和偏置（bias）都从 $[-1/\sqrt{\text{fan-in}}, 1/\sqrt{\text{fan-in}}]$ 均匀抽取。
 
 ```{.python .input #adam-a-tiny-language-model-2}
 %%tab pytorch
@@ -224,11 +224,11 @@ class TinyLM(nnx.Module):  #@save
         return self.head(self.norm(H))
 ```
 
-For an optimizer, the $470{,}784$ parameters of `TinyLM` divide into three distinct structural groups that later sections treat differently (e.g., for decoupled weight decay in :numref:`sec_adamw` and matrix orthogonalization in :numref:`sec_muon`):
+对优化器而言，`TinyLM` 的 $470{,}784$ 个参数分成三个结构不同的参数组（parameter group），后面几节会区别对待（例如 :numref:`sec_adamw` 里的解耦权重衰减（decoupled weight decay），以及 :numref:`sec_muon` 里的矩阵正交化（matrix orthogonalization））：
 
-* **Embeddings ($9\%$):** lookup tables (`token_emb`, `pos_emb`) whose rows receive sparse gradients proportional to token frequency.
-* **Weight matrices ($90\%$):** dense 2D projection matrices (`qkv`, `proj`, the two MLP layers per block, and `head`).
-* **1D vectors ($<1\%$):** linear biases and LayerNorm scale/shift vectors.
+* **嵌入（$9\%$）：** 查找表（lookup table）`token_emb` 与 `pos_emb`，每一行收到的稀疏（sparse）梯度与词元（token）频率成正比。
+* **权重矩阵（$90\%$）：** 稠密（dense）的二维矩阵（matrix）（`qkv`、`proj`、每个块里多层感知机的两层，以及 `head`）。
+* **一维向量（vector）（$<1\%$）：** 线性偏置，以及层归一化的缩放向量与移位向量。
 
 ```{.python .input #adam-a-tiny-language-model-3}
 %%tab pytorch
@@ -267,10 +267,10 @@ for kind, count in kinds.items():
 print(f'{"total":>37} {sum(kinds.values()):>7}')
 ```
 
-## The Image Classifier FashionCNN
+## 图像分类器 FashionCNN（The Image Classifier FashionCNN）
 :label:`subsec_fashioncnn`
 
-Because optimizer rankings on Transformers differ markedly from those on convolutional networks, our second benchmark is `FashionCNN`, a classifier for $28 \times 28$ Fashion-MNIST images (:numref:`sec_fashion_mnist`). Two $3 \times 3$ convolution + ReLU + $2 \times 2$ max-pooling stages ($32$ and $64$ channels) reduce the spatial resolution to $64 \times 7 \times 7$, followed by two linear layers ($3{,}136 \to 128 \to 10$). All layers use uniform $\pm 1/\sqrt{\text{fan-in}}$ initialization, totaling $421{,}642$ parameters.
+优化器在 Transformer 上的排名与在卷积网络上明显不同，因此第二个基准是 `FashionCNN`，一个面向 $28 \times 28$ Fashion-MNIST 图像的图像分类器（image classifier）（:numref:`sec_fashion_mnist`）。它有两个阶段（stage）：每个阶段做 $3 \times 3$ 卷积、修正线性单元（rectified linear unit, ReLU）和 $2 \times 2$ 最大池化（max-pooling），通道（channel）数分别是 $32$ 和 $64$。空间分辨率（spatial resolution）由此降到 $64 \times 7 \times 7$，后面再接两个线性层（linear layer）（$3{,}136 \to 128 \to 10$）。所有层都用均匀的 $\pm 1/\sqrt{\text{fan-in}}$ 初始化，参数合计 $421{,}642$ 个。
 
 ```{.python .input #adam-the-same-race-on-a-cnn-1}
 %%tab pytorch
@@ -312,7 +312,7 @@ class FashionCNN(nnx.Module):  #@save
         return self.fc2(nnx.relu(self.fc1(X.reshape(X.shape[0], -1))))
 ```
 
-We verify with `d2l.num_params` that `FashionCNN` has $421{,}642$ trainable parameters:
+我们用 `d2l.num_params` 确认 `FashionCNN` 有 $421{,}642$ 个可训练参数：
 
 ```{.python .input #test-models-the-image-classifier-1}
 %%tab pytorch
@@ -329,7 +329,7 @@ print(f'{d2l.num_params(FashionCNN(rngs=nnx.Rngs(d2l.get_key()))):,} '
       'parameters')
 ```
 
-With batch size $256$, a $2{,}000$-step run makes $\sim 8.5$ passes over the $60{,}000$ Fashion-MNIST training images, so we report held-out test accuracy alongside training loss via `evaluate_accuracy`:
+批量（batch）大小为 $256$ 时，一次 $2{,}000$ 步的运行会把 $60{,}000$ 张 Fashion-MNIST 训练图像过 $\sim 8.5$ 遍，因此除了训练损失（loss），我们还用 `evaluate_accuracy` 报告留出（held-out）测试准确率（accuracy）：
 
 ```{.python .input #adam-the-image-classifier-1}
 %%tab pytorch
@@ -370,24 +370,24 @@ def evaluate_accuracy(model, batches):  #@save
     return float(correct) / total
 ```
 
-## Training Harness and Evaluation Helpers
+## 训练套件与评估辅助函数（Training Harness and Evaluation Helpers）
 
-Both models map a minibatch to logits and minimize mean cross-entropy loss over a fixed step budget. :numref:`tab_test-models-helpers` summarizes the training loop and evaluation utilities saved in `d2l`.
+两个模型都把小批量映射成 logit，并在固定的步数预算上最小化平均交叉熵损失（cross-entropy loss）。:numref:`tab_test-models-helpers` 汇总了保存在 `d2l` 里的训练循环和评估工具。
 
-:Shared training and evaluation functions saved in `d2l`.
+:保存在 `d2l` 里的共用训练与评估函数。
 :label:`tab_test-models-helpers`
 
-| Function | Purpose |
+| 函数 | 用途 |
 |:--|:--|
-| `train_steps` | Train for `num_steps` steps (or until `stop(step)` holds) and return the per-step cross-entropy losses |
-| `lm_perplexity` | Compute token perplexity $\exp(\text{mean cross-entropy})$ over an iterator of batches (:numref:`sec_language-model`) |
-| `evaluate_accuracy` | Compute classification accuracy over an iterator of batches |
-| `final_loss` | Mean of the last $k=100$ step losses (`inf` if diverged) |
-| `smooth` | Block average over consecutive windows of $k=25$ losses for plotting |
-| `steps_to_reach` | First step at which the $25$-step smoothed loss drops to `target` (or `None`) |
-| `lr_sweep` | Train from identical initial weights across a list of learning rates and return loss curves and evaluation scores |
+| `train_steps` | 训练 `num_steps` 步（或直到 `stop(step)` 成立），并返回每一步的交叉熵损失 |
+| `lm_perplexity` | 在各批数据构成的迭代器（iterator）上计算词元困惑度 $\exp(\text{mean cross-entropy})$（:numref:`sec_language-model`） |
+| `evaluate_accuracy` | 在各批数据构成的迭代器上计算分类（classification）准确率 |
+| `final_loss` | 最后 $k=100$ 步损失的均值（若发散（diverge）则为 `inf`） |
+| `smooth` | 对连续的、每段 $k=25$ 个损失做分块平均，供绘图 |
+| `steps_to_reach` | $25$ 步平滑损失首次降到 `target` 的那一步（否则为 `None`） |
+| `lr_sweep` | 从相同的初始权重出发，对一组学习率分别训练，返回损失曲线和评估分数 |
 
-We first implement `train_steps`, which minimizes mean cross-entropy over `num_steps` minibatches (ignoring padding label `-100`) or until an optional predicate `stop(step)` holds:
+我们先实现 `train_steps`。它在 `num_steps` 个小批量上最小化平均交叉熵（忽略填充（padding）标签 `-100`），或直到可选的 `stop(step)` 成立：
 
 ```{.python .input #adam-a-tiny-language-model-4}
 %%tab pytorch
@@ -448,7 +448,7 @@ def train_steps(model, data, optimizer, num_steps, *, stop=None):  #@save
                 return losses
 ```
 
-Next, `lm_perplexity` evaluates a language model in inference mode over an iterator of minibatches and returns $\exp(\text{mean cross-entropy})$ per token:
+接下来，`lm_perplexity` 在推理（inference）模式下，于小批量的迭代器上评估语言模型，并返回每个词元的 $\exp(\text{mean cross-entropy})$：
 
 ```{.python .input #adam-training-for-a-fixed-number-of-steps-1}
 %%tab pytorch
@@ -491,7 +491,7 @@ def lm_perplexity(model, batches):  #@save
     return math.exp(float(total) / count)
 ```
 
-To summarize and plot noisy step-loss histories, `final_loss` averages the last $k = 100$ step losses, `smooth` computes $25$-step block averages, and `steps_to_reach` finds the first step where the smoothed loss reaches `target`:
+为了汇总并绘制带噪声的逐步损失，`final_loss` 对最后 $k = 100$ 步的损失取平均，`smooth` 计算 $25$ 步的分块平均，`steps_to_reach` 则找出平滑损失达到 `target` 的第一步：
 
 ```{.python .input #adam-a-tiny-language-model-5}
 %%tab pytorch, jax
@@ -514,7 +514,7 @@ def steps_to_reach(losses, target, k=25):  #@save
     return None
 ```
 
-Finally, `lr_sweep` trains a fresh model from the same random `seed` for every learning rate in `lrs`, optionally running `evaluate(model)` every `every` steps:
+最后，`lr_sweep` 对 `lrs` 里的每一个学习率，都从同一个随机种子（seed）训练一个新模型，并可每隔 `every` 步运行一次 `evaluate(model)`：
 
 ```{.python .input #adam-the-race-on-the-language-model-1}
 %%tab pytorch
@@ -568,14 +568,14 @@ def lr_sweep(make_model, make_tx, data, lrs, seed,  #@save
     return curves, scores
 ```
 
-## Baseline Minibatch SGD Runs and Experimental Protocol
+## 基线小批量随机梯度下降与实验协议（Baseline Minibatch SGD Runs and Experimental Protocol）
 
-We now establish our baseline with constant-rate minibatch SGD ($2{,}000$ steps, no momentum or weight decay). On `TinyLM`, an untrained model starts slightly above the uniform-distribution cross-entropy $\ln 256 \approx 5.55$ nats/byte (at $\sim 5.71$ nats/byte due to initial logit variance; Exercise :exref:`ex_test-models-initial-loss`). As reference landmarks on WikiText-103, a unigram byte-frequency table achieves $\sim 3.2$ nats/byte and a bigram byte-pair table achieves $\sim 2.5$ nats/byte (Exercise :exref:`ex_test-models-landmarks`). :numref:`fig_opt_loss_landmarks` places these landmarks on one scale; every loss in this chapter can be read against it.
+现在用恒定学习率的小批量随机梯度下降建立基线（$2{,}000$ 步，不用动量（momentum），也不用权重衰减）。在 `TinyLM` 上，未训练的模型起步时略高于均匀分布的交叉熵 $\ln 256 \approx 5.55$ 奈特/字节（nats/byte）（初始 logit 的方差（variance）使它约为 $\sim 5.71$ 奈特/字节；练习 :exref:`ex_test-models-initial-loss`）。作为 WikiText-103 上的参照地标（landmark），一元（unigram）字节频率表约为 $\sim 3.2$ 奈特/字节，二元（bigram）字节对表约为 $\sim 2.5$ 奈特/字节（练习 :exref:`ex_test-models-landmarks`）。:numref:`fig_opt_loss_landmarks` 把这些地标放在同一把标尺上；本章的每一个损失都可以对照它来读。
 
-![Loss landmarks for byte-level language modeling on WikiText-103. Gray: the untrained `TinyLM` and the uniform guess. Blue: unigram and bigram byte tables. Orange: `TinyLM` after $2{,}000$ steps of SGD, measured below, and after the best tuned runs later in this chapter.](../img/mdl-opt-loss-landmarks.svg)
+![WikiText-103 上字节级语言建模的损失地标。灰色：未训练的 `TinyLM`，以及均匀猜测。蓝色：一元与二元字节表。橙色：下面测得的、随机梯度下降 $2{,}000$ 步之后的 `TinyLM`，以及本章后面调到最好的那些运行。](../img/mdl-opt-loss-landmarks.svg)
 :label:`fig_opt_loss_landmarks`
 
-We first define the model and plain-SGD factory closures `make_lm`, `sgd`, and `new_seed`:
+我们先定义模型和普通随机梯度下降的工厂闭包（factory closure）`make_lm`、`sgd` 与 `new_seed`：
 
 ```{.python .input #test-models-a-first-run-with-minibatch-sgd-1}
 %%tab pytorch
@@ -591,7 +591,7 @@ sgd = optax.sgd
 new_seed = d2l.get_seed
 ```
 
-Running `lr_sweep` on `TinyLM` across $\eta \in \{0.1, 0.5, 2.5\}$ and plotting the step losses against the uniform-guess baseline $\ln 256$ exhibits the three canonical learning-rate regimes:
+在 `TinyLM` 上对 $\eta \in \{0.1, 0.5, 2.5\}$ 运行 `lr_sweep`，并把逐步损失相对均匀猜测的基线 $\ln 256$ 画出来，就会看到三种典型的学习率情形（regime）：
 
 ```{.python .input #test-models-a-first-run-with-minibatch-sgd-2}
 %%tab pytorch, jax
@@ -603,11 +603,11 @@ d2l.plot(list(range(1, 2001)),
          legend_loc='outside', figsize=(5, 2.5))
 ```
 
-* **Too high ($\eta = 2.5$):** Exceeds the local stability threshold $2/L$ after the first step and diverges to `inf` within ten steps.
-* **Too low ($\eta = 0.1$):** Descends smoothly but slowly, reaching only $\sim 2.5$ nats/byte (bigram level) at step $2{,}000$.
-* **Well-tuned ($\eta = 0.5$):** Experiences brief early transient spikes as the network navigates initial high-curvature regions, then recovers and reaches about $2.1$ nats/byte.
+* **过高（$\eta = 2.5$）：** 第一步之后就越过局部稳定性（stability）阈值 $2/L$，并在十步之内发散到 `inf`。
+* **过低（$\eta = 0.1$）：** 下降平滑但缓慢，到第 $2{,}000$ 步只达到 $\sim 2.5$ 奈特/字节（二元表的水平）。
+* **调得合适（$\eta = 0.5$）：** 网络穿过最初的高曲率区域时，早期会出现短暂的瞬态（transient）尖峰，随后恢复，达到大约 $2.1$ 奈特/字节。
 
-On `FashionCNN`, plain SGD at $\eta = 0.3$ reaches a training loss of $\sim 0.22$ and a held-out test accuracy of $\sim 90\%$:
+在 `FashionCNN` 上，普通随机梯度下降取 $\eta = 0.3$ 时，训练损失约为 $\sim 0.22$，留出测试准确率约为 $\sim 90\%$：
 
 ```{.python .input #test-models-a-first-run-with-minibatch-sgd-3}
 %%tab pytorch, jax
@@ -616,41 +616,41 @@ cnn_sgd, _ = lr_sweep(FashionCNN, sgd, fashion, lrs=[0.3], seed=new_seed(),
                       evaluate=test_acc, metric='test accuracy')
 ```
 
-### Comparison Protocol and Significance Thresholds
+### 比较协议与显著性阈值（Comparison Protocol and Significance Thresholds）
 
-Following the Deep Learning Tuning Playbook :cite:`Godbole.Dahl.Gilmer.ea.2023`, comparing two optimizers fairly requires treating the learning rate $\eta$ as a **nuisance hyperparameter** that must be swept independently for each method (`lr_sweep` over a log-spaced grid from shared initial weights) rather than comparing two optimizers at an arbitrary shared learning rate :cite:`Schmidt.Schneider.Hennig.2021`. Alongside the minimum loss achieved at each optimizer's best learning rate, we track its **usable learning-rate range** (grid points finishing within $0.15$ nats of the optimum).
+按照《深度学习调参手册》（Deep Learning Tuning Playbook） :cite:`Godbole.Dahl.Gilmer.ea.2023`，公平地比较两种优化器，就要把学习率 $\eta$ 当作**讨厌超参数（nuisance hyperparameter）**：每种方法都必须单独扫描。扫描从共用的初始权重出发，用 `lr_sweep` 扫过一个对数间隔（log-spaced）的网格，而不是在任意取定的同一个学习率上比较两种优化器 :cite:`Schmidt.Schneider.Hennig.2021`。除了每个优化器在其最佳学习率上达到的最低损失，我们还跟踪它的**可用学习率范围**，也就是网格上最终与最优值相差不超过 $0.15$ 奈特的那些点。
 
-Across $5$ independent random seeds at a well-tuned learning rate, the final $100$-step training loss (`final_loss`) and validation loss of `TinyLM` vary over a range of $\sim 0.01\text{--}0.015$ nats, while `FashionCNN` varies by $\sim 0.02$ in training loss and $\sim 1\%$ in test accuracy. Adopting a conservative $3\times$ range margin, we treat a single-run difference as statistically meaningful only if it exceeds **$0.05$ nats** on `TinyLM` or **$0.06$ training loss ($3\%$ test accuracy)** on `FashionCNN`; smaller differences are treated as ties unless confirmed across multiple seeds.
+在调好的学习率下，$5$ 个独立随机种子之间，`TinyLM` 最后 $100$ 步的训练损失（`final_loss`）和验证损失的波动范围约为 $\sim 0.01\text{--}0.015$ 奈特；`FashionCNN` 的训练损失大约波动 $\sim 0.02$，测试准确率大约波动 $\sim 1\%$。采用保守的 $3\times$ 范围裕量，单次运行的差别只有超过 `TinyLM` 上的 **$0.05$ 奈特**，或 `FashionCNN` 上的 **$0.06$ 的训练损失（$3\%$ 的测试准确率）**，才算统计上有意义；更小的差别算作平局，除非在多个种子上得到确认。
 
-## Summary
+## 小结
 
-Our empirical comparisons pair two complementary neural network benchmarks: `TinyLM` ($470{,}784$ parameters: $90\%$ 2D projection matrices, $9\%$ embeddings, and $<1\%$ 1D vectors), which trains in a single-pass streaming regime on random $64$-byte windows of WikiText-103 so that a $2{,}000$-step run evaluates fresh text on every step, and `FashionCNN` ($421{,}642$ parameters), which trains for $\sim 8.5$ epochs on $256$-image minibatches of Fashion-MNIST and is evaluated by both training loss and held-out test accuracy. Closed-form uniform, unigram, and bigram byte entropies anchor the `TinyLM` loss scale before any training takes place. To separate genuine algorithmic improvements from hyperparameter and seed sensitivity, every comparison sweeps the learning rate $\eta$ independently for each optimizer from identical initial weights, reporting both the optimal loss and the usable learning-rate range against a multi-seed significance threshold of $0.05$ nats on `TinyLM` ($0.06$ loss or $3\%$ accuracy on `FashionCNN`).
+经验比较把两个互补的神经网络基准配在一起。`TinyLM`（$470{,}784$ 个参数：其中 $90\%$ 是二维投影矩阵，$9\%$ 是嵌入，$<1\%$ 是一维向量）在 WikiText-103 随机 $64$ 字节窗口的单遍流式情形下训练，因此一次 $2{,}000$ 步的运行，每一步评估的都是新文本。`FashionCNN`（$421{,}642$ 个参数）在 Fashion-MNIST 上以每批 $256$ 张图像的小批量训练 $\sim 8.5$ 轮（epoch），同时用训练损失和留出测试准确率来评估。闭式（closed form）的均匀、一元和二元字节熵（entropy），在任何训练开始之前就为 `TinyLM` 的损失标尺定了锚。要把真正的算法改进与超参数、种子的敏感性分开，每一次比较都从相同的初始权重出发，为每个优化器单独扫描学习率 $\eta$，同时报告最优损失和可用学习率范围，并对照多种子的显著性阈值：`TinyLM` 上是 $0.05$ 奈特（`FashionCNN` 上是 $0.06$ 的损失或 $3\%$ 的准确率）。
 
-## Exercises
+## 练习
 
-1. **Initial loss before training.**
+1. **训练前的初始损失。**
    :exlabel:`ex_test-models-initial-loss`
-    1. If logits $z_1, \ldots, z_V$ are drawn i.i.d. from $\mathcal{N}(0, s^2)$ independently of the target, use $\sum_{i=1}^V e^{z_i} \approx V \mathbb{E}[e^{z_i}] = V e^{s^2/2}$ to show that the expected initial cross-entropy is approximately $\ln V + s^2 / 2$.
-    1. Given LayerNorm outputs of mean $0$ and variance $1$ and head weights/biases drawn from $\mathcal{U}(-1/\sqrt{128}, 1/\sqrt{128})$, show that $s^2 = 129/384 \approx 1/3$ and $\ln 256 + 1/6 \approx 5.71$ nats, matching the step-$1$ loss of `TinyLM`. What is the initial loss if the head weights and bias are initialized to zero?
+    1. 若 logit $z_1, \ldots, z_V$ 独立同分布（independent and identically distributed, i.i.d.）地抽自 $\mathcal{N}(0, s^2)$，并且与目标独立，利用 $\sum_{i=1}^V e^{z_i} \approx V \mathbb{E}[e^{z_i}] = V e^{s^2/2}$ 说明，期望（expectation）的初始交叉熵大约是 $\ln V + s^2 / 2$。
+    1. 层归一化的输出均值为 $0$、方差为 $1$，头的权重与偏置抽自 $\mathcal{U}(-1/\sqrt{128}, 1/\sqrt{128})$。说明 $s^2 = 129/384 \approx 1/3$，并且 $\ln 256 + 1/6 \approx 5.71$ 奈特，与 `TinyLM` 第 $1$ 步的损失一致。若把头的权重和偏置初始化为零，初始损失是多少？
 
-1. [code] **Diagnosing loss curves on `FashionCNN`.** Train `FashionCNN` with plain SGD across $\eta \in \{0.003, 0.03, 0.3, 1.0\}$ and plot the step losses on a logarithmic step axis against the uniform baseline $\ln 10 \approx 2.3026$. For the run that stalls near $\ln 10$, inspect the fraction of dead ReLU activations across a minibatch to explain why gradients vanish.
+1. [code] **诊断 `FashionCNN` 上的损失曲线。** 用普通随机梯度下降，在 $\eta \in \{0.003, 0.03, 0.3, 1.0\}$ 上训练 `FashionCNN`，并在对数的步数轴上，把逐步损失相对均匀基线 $\ln 10 \approx 2.3026$ 画出来。对停在 $\ln 10$ 附近的那一次运行，查看一个小批量里死亡 ReLU 激活（activation）所占的比例，解释为什么梯度会消失（vanishing gradient）。
    :exlabel:`ex_test-models-diagnosis`
 
-1. [code] **The edge of divergence on `TinyLM`.** Sweep plain SGD on `TinyLM` across $\eta \in \{0.7, 1.0, 1.4, 2.0\}$ across $5$ seeds (`lr_sweep(..., verbose=False)`). Record the survival rate, the step at which divergent runs fail, and the lowest surviving loss.
+1. [code] **`TinyLM` 上发散的边缘。** 用 $5$ 个种子，在 $\eta \in \{0.7, 1.0, 1.4, 2.0\}$ 上扫描 `TinyLM` 的普通随机梯度下降（`lr_sweep(..., verbose=False)`）。记录存活率、发散的运行在哪一步失败，以及存活运行里最低的损失。
    :exlabel:`ex_test-models-edge`
 
-1. [code] **Multi-seed spread and standard error.** ● Run $20$ seeds of `TinyLM` with AdamW (:numref:`sec_adam`) at $\eta = 3 \times 10^{-3}$ (`weight_decay=0`), compare the sample standard deviation $\sigma$ of `final_loss` against the normal range estimator $\text{range}/3.7$, and compute how many seeds $k$ are required to detect a $0.005$-nat difference at two standard errors ($\sigma\sqrt{2/k}$).
+1. [code] **多种子散布与标准误差（standard error）。** ● 用 $20$ 个种子，以 AdamW（:numref:`sec_adam`）在 $\eta = 3 \times 10^{-3}$（`weight_decay=0`）下训练 `TinyLM`，把 `final_loss` 的样本标准差（standard deviation）$\sigma$ 与正态极差估计 $\text{range}/3.7$ 比较，并计算要在两个标准误差（$\sigma\sqrt{2/k}$）的水平上检出 $0.005$ 奈特的差别，需要多少个种子 $k$。
    :exlabel:`ex_test-models-range`
 
-1. [code] **Training loss vs. validation loss and overfitting small corpora.**
+1. [code] **训练损失与验证损失，以及小语料上的过拟合（overfitting）。**
    :exlabel:`ex_test-models-held-out`
-    1. Explain why `final_loss` (averaged over the last $100$ training steps) is slightly higher ($0.02\text{--}0.03$ nats) than the post-step-$2000$ validation loss on `TinyLM`, and verify by evaluating the final checkpoint on held-out training windows.
-    1. Restrict the corpus to $100{,}000$ bytes via `WikiText103(batch_size=64, num_steps=64, num_train=100000)` ($\sim 80$ epochs in $2{,}000$ steps) and plot training vs. validation loss every $250$ steps (`every=250`).
+    1. 解释为什么 `final_loss`（对最后 $100$ 个训练步取平均）会比 `TinyLM` 上第 $2000$ 步之后的验证损失略高（$0.02\text{--}0.03$ 奈特），并在留出的训练窗口上评估最终的检查点（checkpoint）来核对。
+    1. 用 `WikiText103(batch_size=64, num_steps=64, num_train=100000)` 把语料限制到 $100{,}000$ 字节（$2{,}000$ 步里 $\sim 80$ 轮），并每 $250$ 步画出训练损失与验证损失（`every=250`）。
 
-1. [code] **Count-based $n$-gram landmarks.** Compute the empirical byte unigram entropy ($\sim 3.2$ nats) and add-one smoothed bigram ($\sim 2.5$ nats) and trigram cross-entropies from the first $10^7$ training bytes of `WikiText103` evaluated on the validation split, and compare them against the $2{,}000$-step SGD (about $2.1$ nats) and AdamW ($1.59$ nats, :numref:`sec_adam`) losses of `TinyLM`.
+1. [code] **基于计数的 $n$ 元语法（n-gram）地标。** 用 `WikiText103` 的前 $10^7$ 个训练字节，在验证划分上计算经验的字节一元熵（$\sim 3.2$ 奈特），以及加一平滑（add-one smoothing）的二元交叉熵（$\sim 2.5$ 奈特）和三元（trigram）交叉熵，并与 `TinyLM` 的 $2{,}000$ 步随机梯度下降损失（大约 $2.1$ 奈特）和 AdamW 损失（$1.59$ 奈特，:numref:`sec_adam`）比较。
    :exlabel:`ex_test-models-landmarks`
 
-[Discussions](https://d2l.discourse.group/t/36884)
+[讨论](https://d2l.discourse.group/t/36884)
 
 <!-- slides -->
 
@@ -658,20 +658,20 @@ Our empirical comparisons pair two complementary neural network benchmarks: `Tin
 ::: {.cover}
 [Dive into Deep Learning · §9.3]{.kicker}
 
-Two Test Models: TinyLM and FashionCNN<br>**byte-level Transformer · convolutional classifier · count-based landmarks · LR sweep protocol · multi-seed significance**
+两个测试模型：TinyLM 与 FashionCNN<br>**字节级 Transformer · 卷积分类器 · 基于计数的地标 · 学习率扫描协议 · 多种子显著性**
 :::
 :::
 
-::: {.slide title="From Solvable Quadratics to Neural Network Benchmarks"}
-[Motivation]{.kicker}
+::: {.slide title="从可解的二次型到神经网络基准（From Solvable Quadratics to Neural Network Benchmarks）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Why quadratics aren't enough:** Neural networks have evolving sharpness $\lambda_{\max}(\mathbf{x}_t)$, $40\times$ cross-layer gradient disparities, and stochastic seed variance.
-- **Three experimental pillars:**
-  1. **Two complementary models:** `TinyLM` (single-pass byte Transformer) and `FashionCNN` (multi-epoch image CNN).
-  2. **Untrained loss landmarks:** Closed-form uniform, unigram, and bigram byte entropies.
-  3. **Fair tuning protocol:** Independent LR sweep per arm from shared seed with $3\times$ multi-seed significance thresholds.
+- **二次型为什么不够：** 神经网络的锐度（sharpness）$\lambda_{\max}(\mathbf{x}_t)$ 会随训练变化，层与层之间的梯度可以相差 $40\times$，随机种子也会带来方差。
+- **三条实验支柱：**
+  1. **两个互补的模型：** `TinyLM` 是单遍的字节 Transformer，`FashionCNN` 是多轮的图像卷积神经网络（convolutional neural network, CNN）。
+  2. **未训练时的损失地标：** 均匀、一元、二元字节熵的闭式。
+  3. **公平的调参协议：** 从共用的种子出发，为每一支单独扫描学习率，显著性阈值取多种子波动的 $3\times$。
 :::
 
 ::: {.col .fig .big}
@@ -680,16 +680,16 @@ Two Test Models: TinyLM and FashionCNN<br>**byte-level Transformer · convolutio
 :::
 :::
 
-::: {.slide title="Benchmark 1: TinyLM on Single-Pass WikiText-103 Bytes"}
-[Language Modeling Benchmark]{.kicker}
+::: {.slide title="基准一：单遍 WikiText-103 字节上的 TinyLM（Benchmark 1: TinyLM on Single-Pass WikiText-103 Bytes）"}
+[语言建模基准]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Autoregressive byte prediction ($V = 256$):** Predicts the next UTF-8 byte given a context window of $64$ consecutive bytes.
-- **Single-pass streaming regime:**
-  - Corpus: First shard of WikiText-103 ($\sim 2.7 \times 10^8$ UTF-8 bytes of Wikipedia articles).
-  - Minibatch: $b = 64$ windows of $64$ bytes ($4{,}096$ target bytes/step) sampled at random byte offsets.
-  - A $2{,}000$-step run processes $8.2 \times 10^6$ bytes ($\sim 3\%$ of the corpus), so every training step evaluates fresh, unseen text without memorization.
+- **自回归的字节预测（$V = 256$）：** 给定连续 $64$ 个字节的上下文窗口，预测下一个 UTF-8 字节。
+- **单遍的流式情形：**
+  - 语料：WikiText-103 的第一个分片（维基百科文章的 $\sim 2.7 \times 10^8$ 个 UTF-8 字节）。
+  - 小批量：$b = 64$ 个长度为 $64$ 字节的窗口（每步 $4{,}096$ 个目标字节），在随机的字节偏移处抽取。
+  - 一次 $2{,}000$ 步的运行处理 $8.2 \times 10^6$ 个字节（语料的 $\sim 3\%$），因此每一步训练评估的都是没见过的新文本，不会靠记忆。
 :::
 
 ::: {.col .fig}
@@ -698,16 +698,16 @@ Two Test Models: TinyLM and FashionCNN<br>**byte-level Transformer · convolutio
 :::
 :::
 
-::: {.slide title="Inside TinyLM: Decoder-Only Transformer Architecture"}
-[Transformer Structure]{.kicker}
+::: {.slide title="TinyLM 的内部：仅解码器 Transformer 的架构（Inside TinyLM: Decoder-Only Transformer Architecture）"}
+[模型结构]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Embeddings:** $\mathbf{H}_0 = \mathbf{E}_{\text{tok}}(\mathbf{X}) + \mathbf{E}_{\text{pos}}(0..63) \in \mathbb{R}^{B \times 64 \times 128}$, initialized from $\mathcal{N}(\mathbf{0}, \mathbf{I})$.
-- **Two pre-norm residual blocks ($d_{\text{model}} = 128, 2\text{ heads}$):**
+- **嵌入：** $\mathbf{H}_0 = \mathbf{E}_{\text{tok}}(\mathbf{X}) + \mathbf{E}_{\text{pos}}(0..63) \in \mathbb{R}^{B \times 64 \times 128}$，从 $\mathcal{N}(\mathbf{0}, \mathbf{I})$ 初始化。
+- **两个前置归一化（pre-norm）残差块（$d_{\text{model}} = 128, 2\text{ heads}$）：**
   $$\mathbf{H} \leftarrow \mathbf{H} + \text{CausalMHA}(\text{LN}_1(\mathbf{H}))$$
   $$\mathbf{H} \leftarrow \mathbf{H} + \text{MLP}_{\text{GELU}}(\text{LN}_2(\mathbf{H}))$$
-- **Readout head:** $\text{Linear}_{128 \to 256}(\text{LN}(\mathbf{H}))$ initialized from $\mathcal{U}(-1/\sqrt{\text{fan-in}}, 1/\sqrt{\text{fan-in}})$.
+- **读出头：** $\text{Linear}_{128 \to 256}(\text{LN}(\mathbf{H}))$，从 $\mathcal{U}(-1/\sqrt{\text{fan-in}}, 1/\sqrt{\text{fan-in}})$ 初始化。
 :::
 
 ::: {.col .fig}
@@ -716,35 +716,35 @@ Two Test Models: TinyLM and FashionCNN<br>**byte-level Transformer · convolutio
 :::
 :::
 
-::: {.slide title="Parameter Census of TinyLM: Three Structural Groups"}
-[Where the Parameters Live]{.kicker}
+::: {.slide title="TinyLM 的参数普查：三个结构组（Parameter Census of TinyLM: Three Structural Groups）"}
+[参数在哪里]{.kicker}
 
-To an optimizer, `TinyLM`'s $470{,}784$ parameters partition into three distinct structural groups:
+对优化器来说，`TinyLM` 的 $470{,}784$ 个参数分成三个不同的结构组：
 
-- **1. Dense 2D weight matrices ($425{,}984$ params, $90.5\%$):** Four block matrices per layer (`qkv` $128 \to 384$, `proj` $128 \to 128$, `mlp` $128 \to 512 \to 128$) plus output `head` ($128 \to 256$). Decayed in AdamW (§{sec_adam}); internal matrices orthogonalized in Muon (§{sec_muon}).
-- **2. Embedding lookup tables ($40{,}960$ params, $8.7\%$):** `token_emb` ($256 \times 128$) and `pos_emb` ($64 \times 128$); receive sparse row gradients proportional to byte frequency.
-- **3. 1D vectors ($3{,}840$ params, $0.8\%$):** Linear biases and LayerNorm scales/shifts.
+- **1. 稠密的二维权重矩阵（$425{,}984$ 个参数，$90.5\%$）：** 每一层四个矩阵（`qkv` 为 $128 \to 384$，`proj` 为 $128 \to 128$，`mlp` 为 $128 \to 512 \to 128$），再加上输出 `head`（$128 \to 256$）。这些矩阵在 AdamW 里做权重衰减（§{sec_adam}）；内部矩阵在 Muon 里正交化（§{sec_muon}）。
+- **2. 嵌入查找表（$40{,}960$ 个参数，$8.7\%$）：** `token_emb`（$256 \times 128$）和 `pos_emb`（$64 \times 128$）；收到与字节频率成正比的稀疏行梯度。
+- **3. 一维向量（$3{,}840$ 个参数，$0.8\%$）：** 线性偏置，以及层归一化的缩放与移位。
 :::
 
-::: {.slide title="Parameter Census of TinyLM: Three Structural Groups (cont.)" layout="tall-output"}
-[Where the Parameters Live]{.kicker}
+::: {.slide title="TinyLM 的参数普查：三个结构组（续）（Parameter Census of TinyLM: Three Structural Groups (cont.)）" layout="tall-output"}
+[参数在哪里]{.kicker}
 
-The census lists every parameter tensor with its shape and size, then the three group totals:
+普查列出每一个参数张量（tensor）的形状（shape）和大小，然后是三个组的合计：
 
 @!adam-a-tiny-language-model-3
 :::
 
-::: {.slide title="Benchmark 2: FashionCNN on Fashion-MNIST Images"}
-[Convolutional Classifier]{.kicker}
+::: {.slide title="基准二：Fashion-MNIST 图像上的 FashionCNN（Benchmark 2: FashionCNN on Fashion-MNIST Images）"}
+[卷积分类器]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Why a second architecture?** Optimizer gaps that are large on Transformers often shrink on convolutional networks.
-- **Architecture ($421{,}642$ parameters):**
-  - `conv1` ($1 \to 32$, $3 \times 3$, ReLU, $2 \times 2$ max-pool $\to 32 \times 14 \times 14$): $320$ params.
-  - `conv2` ($32 \to 64$, $3 \times 3$, ReLU, $2 \times 2$ max-pool $\to 64 \times 7 \times 7$): $18{,}496$ params.
-  - `fc1` ($3{,}136 \to 128$, ReLU): $401{,}536$ params (**$95\%$ of total**).
-  - `fc2` ($128 \to 10$ logits): $1{,}290$ params.
+- **为什么要第二种架构？** 在 Transformer 上很大的优化器差距，到了卷积网络上往往会缩小。
+- **架构（$421{,}642$ 个参数）：**
+  - `conv1`（$1 \to 32$，$3 \times 3$，ReLU，$2 \times 2$ 最大池化 $\to 32 \times 14 \times 14$）：$320$ 个参数。
+  - `conv2`（$32 \to 64$，$3 \times 3$，ReLU，$2 \times 2$ 最大池化 $\to 64 \times 7 \times 7$）：$18{,}496$ 个参数。
+  - `fc1`（$3{,}136 \to 128$，ReLU）：$401{,}536$ 个参数（**占总量的 $95\%$**）。
+  - `fc2`（$128 \to 10$ 个 logit）：$1{,}290$ 个参数。
 :::
 
 ::: {.col .fig}
@@ -753,16 +753,16 @@ The census lists every parameter tensor with its shape and size, then the three 
 :::
 :::
 
-::: {.slide title="Comparing Our Two Neural Benchmarks Side by Side"}
-[Complementary Regimes]{.kicker}
+::: {.slide title="并排比较两个神经基准（Comparing Our Two Neural Benchmarks Side by Side）"}
+[互补的情形]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Single-pass vs. multi-epoch exposure ($2{,}000$ steps):**
-  - `TinyLM` sees $0.03$ epochs ($3\%$ of $270\text{M}$ bytes)—fresh unseen text on every step without memorization.
-  - `FashionCNN` sees $8.5$ epochs ($512\text{K}$ evaluations over $60\text{K}$ images) and requires held-out test accuracy to track overfitting.
-- **Complementary parameter geometry:**
-  - `TinyLM` spreads $90.5\%$ of weights across $9$ Transformer matrices plus sparse embeddings; `FashionCNN` concentrates $95\%$ of weights in `fc1`.
+- **单遍与多轮所见的数据（$2{,}000$ 步）：**
+  - `TinyLM` 见到 $0.03$ 轮（$270\text{M}$ 字节的 $3\%$）——每一步都是没见过的新文本，不会去记忆。
+  - `FashionCNN` 见到 $8.5$ 轮（在 $60\text{K}$ 张图像上做 $512\text{K}$ 次评估），需要留出测试准确率来跟踪过拟合。
+- **互补的参数几何：**
+  - `TinyLM` 把 $90.5\%$ 的权重分布在 $9$ 个 Transformer 矩阵上，外加稀疏嵌入；`FashionCNN` 把 $95\%$ 的权重集中在 `fc1`。
 :::
 
 ::: {.col .fig .big}
@@ -771,14 +771,14 @@ The census lists every parameter tensor with its shape and size, then the three 
 :::
 :::
 
-::: {.slide title="Shared Training Harness and Evaluation Utilities"}
-[Experimental Infrastructure]{.kicker}
+::: {.slide title="共用的训练套件与评估工具（Shared Training Harness and Evaluation Utilities）"}
+[实验的基础设施]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Controlled sweep & loop (`lr_sweep`, `train_steps`):** Clones one shared random initialization across a log-spaced $\eta$ grid and runs $T = 2{,}000$ minibatches.
-- **Smoothed trajectory metrics (`final_loss`, `steps_to_reach`):** Averages the last $k = 100$ step losses and finds the first $25$-step block reaching a target threshold.
-- **Held-out evaluation (`lm_perplexity`, `evaluate_accuracy`):** Scores $1.1\text{M}$ validation bytes or $10{,}000$ test images in eval mode.
+- **受控的扫描与循环（`lr_sweep`、`train_steps`）：** 把同一份随机初始化复制到对数间隔的 $\eta$ 网格上，并跑 $T = 2{,}000$ 个小批量。
+- **平滑后的轨迹指标（`final_loss`、`steps_to_reach`）：** 对最后 $k = 100$ 步的损失取平均，并找出第一个达到目标阈值的 $25$ 步块。
+- **留出评估（`lm_perplexity`、`evaluate_accuracy`）：** 在评估模式下，为 $1.1\text{M}$ 个验证字节或 $10{,}000$ 张测试图像打分。
 :::
 
 ::: {.col .fig .big}
@@ -787,15 +787,15 @@ The census lists every parameter tensor with its shape and size, then the three 
 :::
 :::
 
-::: {.slide title="Information-Theoretic Landmarks Before Any Training"}
-[Calibrating the Loss Scale]{.kicker}
+::: {.slide title="任何训练之前的信息论地标（Information-Theoretic Landmarks Before Any Training）"}
+[给损失标尺做校准]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Untrained step 1 ($\approx 5.71$ nats):** Random head logits $z_i \sim \mathcal{N}(0, s^2)$ with $s^2 \approx 1/3$ add variance penalty $s^2/2 \approx 0.17$ above uniform.
-- **Uniform random guess ($5.55$ nats):** $\ln 256$ ($\ln 10 \approx 2.30$ on `FashionCNN`).
-- **Unigram byte frequency ($\approx 3.18$ nats):** Marginal UTF-8 counts without context.
-- **Bigram table ($\approx 2.50$ nats):** Conditional $p(b_t \mid b_{t-1})$; beating $2.50$ nats demonstrates multi-byte context learning.
+- **未训练的第 1 步（$\approx 5.71$ 奈特）：** 随机的头 logit 满足 $z_i \sim \mathcal{N}(0, s^2)$，$s^2 \approx 1/3$，在均匀值之上加上方差惩罚 $s^2/2 \approx 0.17$。
+- **均匀随机猜测（$5.55$ 奈特）：** $\ln 256$（在 `FashionCNN` 上是 $\ln 10 \approx 2.30$）。
+- **一元字节频率（$\approx 3.18$ 奈特）：** 不看上下文的 UTF-8 边际计数。
+- **二元表（$\approx 2.50$ 奈特）：** 条件分布 $p(b_t \mid b_{t-1})$；把损失做到 $2.50$ 奈特以下，就说明学到了跨多个字节的上下文。
 :::
 
 ::: {.col .fig .big}
@@ -804,15 +804,15 @@ The census lists every parameter tensor with its shape and size, then the three 
 :::
 :::
 
-::: {.slide title="Baseline Minibatch SGD on TinyLM Across Three Rates"}
-[Three Canonical Regimes]{.kicker}
+::: {.slide title="TinyLM 上三种学习率的基线小批量随机梯度下降（Baseline Minibatch SGD on TinyLM Across Three Rates）"}
+[三种典型情形]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Sweeping plain minibatch SGD (no momentum, no weight decay, $2{,}000$ steps) across $\eta \in \{0.1, 0.5, 2.5\}$ from identical initial weights reveals three distinct trajectories:
-  - **$\eta = 0.1$ (blue):** Smooth, monotonic descent that finishes at **about $2.5$ nats**—barely reaching the bigram table landmark ($2.5$).
-  - **$\eta = 0.5$ (orange):** Spikes upward by $>1$ nat in the first $30$ steps, then recovers and reaches **about $2.1$ nats**.
-  - **$\eta = 2.5$ (green):** Drops on step 1, explodes above $6$ nats on step 2, and diverges to **`inf`** within $10$ steps.
+- 从相同的初始权重出发，把普通的小批量随机梯度下降（无动量、无权重衰减，$2{,}000$ 步）在 $\eta \in \{0.1, 0.5, 2.5\}$ 上扫一遍，会看到三条不同的轨迹：
+  - **$\eta = 0.1$（蓝）：** 平滑、单调地下降，结束时**大约 $2.5$ 奈特**——刚够到二元表这个地标（$2.5$）。
+  - **$\eta = 0.5$（橙）：** 前 $30$ 步向上冲高 $>1$ 奈特，随后恢复，达到**大约 $2.1$ 奈特**。
+  - **$\eta = 2.5$（绿）：** 第 1 步下降，第 2 步冲过 $6$ 奈特，并在 $10$ 步之内发散到 **`inf`**。
 :::
 
 ::: {.col .fig}
@@ -821,14 +821,14 @@ The census lists every parameter tensor with its shape and size, then the three 
 :::
 :::
 
-::: {.slide title="Diagnosing Learning-Rate Failure Modes from Loss Curves"}
-[Reading Training Logs]{.kicker}
+::: {.slide title="从损失曲线诊断学习率的失效模式（Diagnosing Learning-Rate Failure Modes from Loss Curves）"}
+[读训练日志]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **$\eta = 0.1$ (Under-budgeted travel):** Smooth descent still dropping at step $2{,}000$; cumulative travel $B_T = \eta T = 200$ is too small $\to$ **raise $\eta$**.
-- **$\eta = 0.5$ (Near initial sharpness edge $2/L$):** Early $>1$-nat spike in steps $1\text{--}30$, then fast descent to about $2.1$ nats $\to$ **add warmup (§{sec_scheduler}) or clipping (§{sec_practice})**.
-- **$\eta = 2.5$ (Exceeds $2/\lambda_{\max}$):** Step 1 overshoots into a steeper basin and diverges to `inf` $\to$ **lower $\eta$**.
+- **$\eta = 0.1$（行程预算不足）：** 到第 $2{,}000$ 步仍在平滑下降；累计行程 $B_T = \eta T = 200$ 太小 $\to$ **提高 $\eta$**。
+- **$\eta = 0.5$（靠近初始锐度的边缘 $2/L$）：** 第 $1\text{--}30$ 步出现 $>1$ 奈特的早期尖峰，随后快速下降到大约 $2.1$ 奈特 $\to$ **加上预热（warmup，§{sec_scheduler}）或裁剪（clipping，§{sec_practice}）**。
+- **$\eta = 2.5$（超过 $2/\lambda_{\max}$）：** 第 1 步冲过了头，掉进更陡的盆地，并发散到 `inf` $\to$ **降低 $\eta$**。
 :::
 
 ::: {.col .fig .big}
@@ -837,15 +837,15 @@ The census lists every parameter tensor with its shape and size, then the three 
 :::
 :::
 
-::: {.slide title="Baseline Minibatch SGD on FashionCNN"}
-[Classification Baseline]{.kicker}
+::: {.slide title="FashionCNN 上的基线小批量随机梯度下降（Baseline Minibatch SGD on FashionCNN）"}
+[分类基线]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Running the exact same $2{,}000$-step `train_steps` loop on `FashionCNN` ($b = 256$ images) with plain SGD at $\eta = 0.3$ establishes our image classification baseline:
-  - **Final training loss:** $\approx 0.22\text{--}0.23$ nats (down from uniform $\ln 10 \approx 2.30$).
-  - **Held-out test accuracy:** $\approx 89.5\%\text{--}90.5\%$.
-- Together, **`TinyLM` (about $2.1$ nats under plain SGD)** and **`FashionCNN` ($0.22$ loss / $90\%$ test accuracy)** serve as the reference baselines for §{sec_momentum}–§{sec_practice}.
+- 在 `FashionCNN`（$b = 256$ 张图像）上，用 $\eta = 0.3$ 的普通随机梯度下降，跑完全相同的 $2{,}000$ 步 `train_steps` 循环，就得到我们的图像分类基线：
+  - **最终训练损失：** $\approx 0.22\text{--}0.23$ 奈特（从均匀分布的 $\ln 10 \approx 2.30$ 降下来）。
+  - **留出测试准确率：** $\approx 89.5\%\text{--}90.5\%$。
+- 合在一起，**普通随机梯度下降下的 `TinyLM`（大约 $2.1$ 奈特）**和 **`FashionCNN`（损失 $0.22$ / 测试准确率 $90\%$）**，就是 §{sec_momentum}–§{sec_practice} 的参照基线。
 :::
 
 ::: {.col .fig}
@@ -854,14 +854,14 @@ The census lists every parameter tensor with its shape and size, then the three 
 :::
 :::
 
-::: {.slide title="Fair Comparisons: The Nuisance Parameter Protocol"}
-[Experimental Design]{.kicker}
+::: {.slide title="公平比较：讨厌参数协议（Fair Comparisons: The Nuisance Parameter Protocol）"}
+[实验设计]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Why fixed-$\eta$ comparisons fail:** Plain SGD multiplies raw gradients ($\eta^\star \approx 0.5$), whereas AdamW normalizes step lengths ($\eta^\star \approx 3 \times 10^{-3}$).
-- **Nuisance hyperparameter tuning (Godbole et al., 2023):** Sweep $\eta$ independently on a log-spaced grid for every optimizer arm from shared initial weights.
-- **Report both peak and width:** Extract the tuned score at $\eta^\star$ *and* the usable LR range finishing within $+0.15$ nats of $\eta^\star$.
+- **固定 $\eta$ 的比较为什么会失败：** 普通随机梯度下降乘的是原始梯度（$\eta^\star \approx 0.5$），AdamW 则把步长归一化（$\eta^\star \approx 3 \times 10^{-3}$）。
+- **讨厌超参数的调参（Godbole 等人，2023）：** 从共用的初始权重出发，在对数间隔的网格上为每一种优化器单独扫描 $\eta$。
+- **峰值和宽度都要报告：** 取出 $\eta^\star$ 处调好的分数，*以及*最终落在 $\eta^\star$ 的 $+0.15$ 奈特以内的可用学习率范围。
 :::
 
 ::: {.col .fig .big}
@@ -870,27 +870,27 @@ The census lists every parameter tensor with its shape and size, then the three 
 :::
 :::
 
-::: {.slide title="Reporting Both Peak Performance and Usable LR Range"}
-[Robustness vs. Peak Score]{.kicker}
+::: {.slide title="峰值表现和可用学习率范围都要报告（Reporting Both Peak Performance and Usable LR Range）"}
+[稳健性与峰值分数]{.kicker}
 
-When evaluating a learning-rate sweep `lr_sweep` on a log-spaced grid (e.g., factors of $\sim 3\times$), we extract two distinct metrics for each optimizer:
+在对数间隔的网格上读一次学习率扫描 `lr_sweep`（例如相邻学习率相差 $\sim 3\times$）时，每种优化器取出两个不同的指标：
 
-- **1. Tuned score at the grid optimum $\eta^\star$:** The lowest `final_loss` (or validation loss) achieved across the grid points tested, starting from identical initial weights.
-- **2. Usable learning-rate range:** The span of grid learning rates that finish within **$+0.15$ nats** of the optimum ($>10\times$ the multi-seed spread).
-  - *Example on `TinyLM`:* Under plain SGD across $\{0.1, 0.5, 2.5\}$, only a single grid point ($\eta = 0.5$ at about $2.1$ nats) is usable ($\eta = 0.1$ is about $0.35$ nats worse; $\eta = 2.5$ diverges to `inf`).
-  - As we will see in §{sec_adam}–§{sec_muon}, adaptive and orthogonalized optimizers widen this usable window across an order of magnitude ($10^{-3}$ to $10^{-2}$ or $3 \times 10^{-2}$).
+- **1. 网格最优 $\eta^\star$ 处调好的分数：** 在测过的网格点里达到的最低 `final_loss`（或验证损失），各点从相同的初始权重出发。
+- **2. 可用学习率范围：** 最终落在最优值 **$+0.15$ 奈特** 以内的那些网格学习率所覆盖的区间（$>10\times$ 多种子的散布）。
+  - *`TinyLM` 上的例子：* 普通随机梯度下降在 $\{0.1, 0.5, 2.5\}$ 上，只有一个网格点可用（$\eta = 0.5$，大约 $2.1$ 奈特）（$\eta = 0.1$ 大约差 $0.35$ 奈特；$\eta = 2.5$ 发散到 `inf`）。
+  - 到 §{sec_adam}–§{sec_muon} 会看到，自适应（adaptive）优化器和正交化之后的优化器，把这个可用窗口拉宽一个数量级（$10^{-3}$ 到 $10^{-2}$，或 $3 \times 10^{-2}$）。
 :::
 
-::: {.slide title="Multi-Seed Spread and the 3× Significance Threshold"}
-[Statistical Rigor]{.kicker}
+::: {.slide title="多种子散布与 3× 显著性阈值（Multi-Seed Spread and the 3× Significance Threshold）"}
+[统计上的严格]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Run-to-run seed variation:** Different initial weights and minibatch draws shift 5-seed ranges by $0.010\text{--}0.015$ nats on `TinyLM` and $0.8\%\text{--}1.0\%$ accuracy on `FashionCNN`.
-- **Single-run $3\times$ decision threshold:**
-  - **`TinyLM`:** Require **$\ge 0.05$ nats/byte** improvement.
-  - **`FashionCNN`:** Require **$\ge 0.06$ loss** or **$\ge 3.0\%$ accuracy** improvement.
-- Smaller single-run gaps are treated as **statistical ties** unless averaged across multiple seeds.
+- **逐次运行的种子波动：** 不同的初始权重和小批量抽取，使 5 个种子的范围在 `TinyLM` 上相差 $0.010\text{--}0.015$ 奈特，在 `FashionCNN` 上相差 $0.8\%\text{--}1.0\%$ 的准确率。
+- **单次运行的 $3\times$ 判定阈值：**
+  - **`TinyLM`：** 改进至少要有 **$\ge 0.05$ 奈特/字节**。
+  - **`FashionCNN`：** 改进至少要有 **$\ge 0.06$ 的损失**，或 **$\ge 3.0\%$ 的准确率**。
+- 更小的单次运行差距视为**统计上的平局**，除非在多个种子上取过平均。
 :::
 
 ::: {.col .fig .big}
@@ -899,37 +899,37 @@ When evaluating a learning-rate sweep `lr_sweep` on a log-spaced grid (e.g., fac
 :::
 :::
 
-::: {.slide title="Concept Check: Landmarks, Curve Diagnosis, and Seeds"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：地标、曲线诊断与种子（Concept Check: Landmarks, Curve Diagnosis, and Seeds）"}
+[检查你的理解]{.kicker}
 
-Apply the experimental protocol of this section to three concrete questions:
+把本节的实验协议用到三个具体问题上：
 
-1. **Zero-initialized head:** In Exercise 1, an untrained `TinyLM` with default random head weights ($s^2 \approx 1/3$) starts at $\ln 256 + s^2/2 \approx 5.71$ nats. What is its step-1 loss if the output head weights and biases are initialized to exact zeros?
-2. **Result or statistical tie?** In a single $2{,}000$-step run from shared initial weights, Optimizer A finishes at $1.57$ nats on `TinyLM` and $90.4\%$ accuracy on `FashionCNN`, while Optimizer B finishes at $1.59$ nats and $89.6\%$ accuracy. Which optimizer wins?
-3. **Training vs. validation loss on `TinyLM`:** Why is `TinyLM`'s post-step-$2{,}000$ validation loss typically $0.02\text{--}0.03$ nats *lower* than `final_loss`?
+1. **零初始化的头：** 练习 1 里，未训练的 `TinyLM` 使用默认的随机头权重（$s^2 \approx 1/3$），从 $\ln 256 + s^2/2 \approx 5.71$ 奈特起步。若输出头的权重和偏置都初始化成精确的零，它第 1 步的损失是多少？
+2. **结果，还是统计平局？** 从共用的初始权重出发，做一次 $2{,}000$ 步的运行。优化器 A 在 `TinyLM` 上得到 $1.57$ 奈特，在 `FashionCNN` 上准确率为 $90.4\%$；优化器 B 得到 $1.59$ 奈特，准确率为 $89.6\%$。哪一个获胜？
+3. **`TinyLM` 上的训练损失与验证损失：** 为什么 `TinyLM` 在第 $2{,}000$ 步之后的验证损失，通常比 `final_loss` *低* $0.02\text{--}0.03$ 奈特？
 :::
 
-::: {.slide title="Concept Check: Landmarks, Curve Diagnosis, and Seeds (answers)"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：地标、曲线诊断与种子（答案）（Concept Check: Landmarks, Curve Diagnosis, and Seeds (answers)）"}
+[检查你的理解]{.kicker}
 
 ::: {.d2l-note}
-**Answers:**
+**答案：**
 
-1. Zero head weights and biases produce zero logits ($\mathbf{z} = \mathbf{0}$), giving an exact uniform distribution $p_i = 1/256$ and initial loss **$\ln 256 \approx 5.545$ nats** ($0.17$ nats lower from step 1).
-2. **Both are ties.** On `TinyLM`, $|1.57 - 1.59| = 0.02 < 0.05$ nats; on `FashionCNN`, $|90.4\% - 89.6\%| = 0.8\% < 3.0\%$. Resolving a $0.02$-nat gap requires averaging across multiple seeds.
-3. Because `TinyLM` sees fresh text on every step (no overfitting) and is still improving between steps $1{,}900$ and $2{,}000$, `final_loss` averages steps $1{,}901\text{--}2{,}000$ whereas validation evaluates the final step-$2{,}000$ weights.
+1. 头的权重和偏置为零时，logit 为零（$\mathbf{z} = \mathbf{0}$），得到精确的均匀分布 $p_i = 1/256$，初始损失是 **$\ln 256 \approx 5.545$ 奈特**（从第 1 步起就低 $0.17$ 奈特）。
+2. **两者都是平局。** 在 `TinyLM` 上，$|1.57 - 1.59| = 0.02 < 0.05$ 奈特；在 `FashionCNN` 上，$|90.4\% - 89.6\%| = 0.8\% < 3.0\%$。要分辨 $0.02$ 奈特的差距，需要在多个种子上取平均。
+3. 因为 `TinyLM` 每一步看到的都是新文本（没有过拟合），而且在第 $1{,}900$ 步和第 $2{,}000$ 步之间仍在变好，`final_loss` 平均的是第 $1{,}901\text{--}2{,}000$ 步，验证评估的则是第 $2{,}000$ 步结束时的权重。
 :::
 :::
 
-::: {.slide title="Summary: Test Models, Landmarks, and Tuning Protocol"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：测试模型、地标与调参协议（Summary: Test Models, Landmarks, and Tuning Protocol）"}
+[要点]{.kicker}
 
-| Component | Specification | Key Numbers to Remember | Pedagogical Role |
+| 组件 | 规格 | 要记住的关键数字 | 教学作用 |
 | :--- | :--- | :--- | :--- |
-| **`TinyLM` on WikiText-103** | 2-block Transformer, $d=128$, $2$ heads, $64 \times 64$ byte batches | $470{,}784$ params ($90\%$ matrices, $9\%$ emb, $1\%$ vectors); $3\%$ corpus in $2{,}000$ steps | Single-pass pretraining benchmark without memorization |
-| **`FashionCNN` on Fashion-MNIST** | 2 Conv-ReLU-Pool stages + 2 FC layers, $b = 256$ images | $421{,}642$ params ($95\%$ in `fc1`); $8.5$ epochs in $2{,}000$ steps | Multi-epoch classification benchmark with held-out accuracy |
-| **Untrained Loss Landmarks** | Closed-form / count-based byte predictors | Untrained $5.71 \to$ Uniform $5.55 \to$ Unigram $3.2 \to$ Bigram $2.5$ nats | Anchors what a given nats/byte value means semantically |
-| **Plain SGD Baselines** | $2{,}000$ steps, constant $\eta$, tuned on grid | `TinyLM` at $\eta=0.5$: **$\approx 2.1$ nats**; `FashionCNN` at $\eta=0.3$: **$0.22$ loss / $90\%$ acc** | Reference bar that Momentum, AdamW, and Muon must beat |
-| **Comparison & Significance** | Independent LR sweep per arm from shared seed | Single-run threshold: **$0.05$ nats** (`TinyLM`), **$0.06$ loss / $3\%$ acc** (`FashionCNN`) | Separates algorithmic gains from nuisance tuning & seed noise |
+| **WikiText-103 上的 `TinyLM`** | 两块 Transformer，$d=128$，$2$ 个头，$64 \times 64$ 的字节批量 | $470{,}784$ 个参数（$90\%$ 矩阵，$9\%$ 嵌入，$1\%$ 向量）；$2{,}000$ 步覆盖语料的 $3\%$ | 不靠记忆的单遍预训练（pretraining）基准 |
+| **Fashion-MNIST 上的 `FashionCNN`** | 2 个卷积–ReLU–池化阶段 + 2 个全连接层（fully connected layer），$b = 256$ 张图像 | $421{,}642$ 个参数（$95\%$ 在 `fc1`）；$2{,}000$ 步里 $8.5$ 轮 | 带留出准确率的多轮分类基准 |
+| **未训练时的损失地标** | 闭式的，或基于计数的字节预测 | 未训练 $5.71 \to$ 均匀 $5.55 \to$ 一元 $3.2 \to$ 二元 $2.5$ 奈特 | 说明给定的奈特/字节在语义上是什么意思 |
+| **普通随机梯度下降的基线** | $2{,}000$ 步，恒定的 $\eta$，在网格上调过 | `TinyLM` 在 $\eta=0.5$：**$\approx 2.1$ 奈特**；`FashionCNN` 在 $\eta=0.3$：**损失 $0.22$ / 准确率 $90\%$** | 动量、AdamW 和 Muon 必须越过的参照线 |
+| **比较与显著性** | 从共用种子出发，每一支单独扫描学习率 | 单次运行的阈值：**$0.05$ 奈特**（`TinyLM`），**$0.06$ 损失 / $3\%$ 准确率**（`FashionCNN`） | 把算法上的收益，与讨厌参数的调参和种子噪声分开 |
 :::
 

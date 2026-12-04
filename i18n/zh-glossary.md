@@ -344,3 +344,26 @@
 | subword | 子词（subword） |
 | special token | 特殊词元（special token） |
 | The Time Machine | 《时间机器》（*The Time Machine*） |
+
+## 优化算法
+
+| 英文 | 中文 |
+|---|---|
+| momentum | 动量（momentum） |
+| Nesterov momentum | Nesterov 动量（Nesterov momentum）；人名不译成「涅斯捷罗夫」 |
+| Adam, AdamW, AdaGrad, RMSProp, Muon, Shampoo | 不译；Adam 首次可注自适应矩估计 |
+| weight decay | 权重衰减（weight decay） |
+| decoupled weight decay | 解耦权重衰减（decoupled weight decay） |
+| preconditioning / preconditioner | 预条件（preconditioning）/ 预条件子（preconditioner） |
+| condition number | 条件数（condition number） |
+| Hessian | 海森矩阵（Hessian）；不要写成「黑塞」 |
+| saddle point | 鞍点（saddle point） |
+| Newton's method | 牛顿法（Newton's method） |
+| edge of stability | 稳定性边界（edge of stability）；不要写成「稳定性边缘」 |
+| warmup–stable–decay, WSD | 预热–平稳–衰减（warmup–stable–decay, WSD）；不要写成「预热–稳定–衰减」 |
+| maximal update parametrization, μP | 极大更新参数化（maximal update parametrization, μP）；不要写成「最大更新参数化」 |
+| gradient-noise scale | 梯度噪声尺度（gradient-noise scale） |
+| critical batch size | 临界批量大小（critical batch size） |
+| exponential moving average, EMA | 指数移动平均（exponential moving average, EMA） |
+| nat | 奈特（nat）；不要写成「纳特」 |
+| TinyLM, FashionCNN | 不译 |

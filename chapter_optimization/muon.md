@@ -1,13 +1,13 @@
-# Muon
+# Muon（Muon）
 :label:`sec_muon`
 
-Every optimizer examined so far (SGD, Momentum, and AdamW) treats the parameters of a neural network as an unstructured flat vector. Even AdamW maintains two scalar averages $(m_{t,ij}, v_{t,ij})$ independently for each entry $W_{ij}$ of a weight matrix $\mathbf{W}$: if the entries of $\mathbf{W}$ were arbitrarily permuted, AdamW would take the exact same steps.
+到目前为止考察过的每一种优化器（optimizer）——随机梯度下降（stochastic gradient descent, SGD）、动量（momentum）和 AdamW——都把神经网络（neural network）的参数（parameter）看成一个无结构的扁平向量（vector）。即便 AdamW，也只是为权重（weight）矩阵（matrix）$\mathbf{W}$ 的每一个元素（entry）$W_{ij}$ 各自维护两个标量（scalar）平均 $(m_{t,ij}, v_{t,ij})$：把 $\mathbf{W}$ 的元素任意置换（permutation），AdamW 走出的步也完全一样。
 
-Yet more than $80\%$ of the parameters in a Transformer reside in two-dimensional hidden projection matrices $\mathbf{W} \in \mathbb{R}^{m \times n}$ that act as linear operators mapping layer activations $\mathbf{x} \in \mathbb{R}^n$ to $\mathbf{y} = \mathbf{W}\mathbf{x} \in \mathbb{R}^m$. What is the direction of steepest descent for a weight matrix *viewed as a linear operator*?
+然而，Transformer 里超过 $80\%$ 的参数位于二维的隐藏投影矩阵（hidden projection matrix）$\mathbf{W} \in \mathbb{R}^{m \times n}$ 之中。这些矩阵作为线性算子（linear operator），把层（layer）激活（activation）$\mathbf{x} \in \mathbb{R}^n$ 映到 $\mathbf{y} = \mathbf{W}\mathbf{x} \in \mathbb{R}^m$。把一张权重矩阵*看成线性算子*时，最速下降（steepest descent）的方向是什么？
 
-As :citet:`Bernstein.Newhouse.2024` emphasize, steepest descent is defined relative to the norm chosen to bound the update step. Measuring the step in the Euclidean ($\ell_2$) norm yields the raw gradient direction of SGD; measuring it in the coordinate-wise $\ell_\infty$ box norm yields sign descent, the memoryless limit of Adam. If instead we bound the maximum change that an update $\Delta\mathbf{W}$ can induce in the layer output $\|\Delta\mathbf{W}\mathbf{x}\|_2 / \|\mathbf{x}\|_2$, namely the **spectral norm** $\|\Delta\mathbf{W}\|_2$, the direction of steepest descent replaces every nonzero singular value of the gradient matrix with $1$, yielding the **orthogonalized gradient** $\mathbf{U}\mathbf{V}^\top$.
+正如 :citet:`Bernstein.Newhouse.2024` 所强调的，最速下降是相对于用来约束更新步的那个范数（norm）定义的。用欧几里得（Euclidean）$\ell_2$ 范数度量这一步，得到的是 SGD 的原始梯度（gradient）方向；用逐坐标（coordinate-wise）的 $\ell_\infty$ 盒范数（box norm）度量，得到的是符号下降（sign descent），也就是 Adam 的无记忆（memoryless）极限。如果改为约束更新 $\Delta\mathbf{W}$ 在层输出上所能引起的最大变化 $\|\Delta\mathbf{W}\mathbf{x}\|_2 / \|\mathbf{x}\|_2$，也就是**谱范数（spectral norm）** $\|\Delta\mathbf{W}\|_2$，最速下降方向就会把梯度矩阵的每一个非零奇异值（singular value）换成 $1$，得到正交化（orthogonalization）之后的梯度 $\mathbf{U}\mathbf{V}^\top$。
 
-Computing an exact Singular Value Decomposition (SVD) at every step is too slow for GPUs, but a five-step odd matrix polynomial (**Newton–Schulz iteration**) approximates $\mathbf{U}\mathbf{V}^\top$ using only matrix multiplications. Applied to Nesterov momentum buffers on hidden 2D weight matrices (while leaving embeddings, 1D parameters, and the output head to AdamW), this yields **Muon** (*Momentum Orthogonalized by Newton–Schulz*, :citet:`Jordan.Jin.Boza.ea.2024`). In this section, we derive steepest descent across the Euclidean, $\ell_\infty$, and spectral norm balls, analyze the tuned quintic Newton–Schulz iteration, implement the hybrid Muon+AdamW optimizer from scratch, and benchmark it against AdamW on `TinyLM`.
+每一步都计算精确的奇异值分解（singular value decomposition, SVD），对 GPU 来说太慢。但一个五步的奇矩阵多项式（odd matrix polynomial），也就是 **牛顿–舒尔茨（Newton–Schulz）** 迭代，只用矩阵乘法就能逼近 $\mathbf{U}\mathbf{V}^\top$。把它用到隐藏二维权重矩阵的Nesterov动量缓冲区（buffer）上，而嵌入（embedding）、一维参数和输出头（output head）仍交给 AdamW，就得到 **Muon**（*由牛顿–舒尔茨正交化的动量*，*Momentum Orthogonalized by Newton–Schulz*，:citet:`Jordan.Jin.Boza.ea.2024`）。本节在欧几里得范数球（norm ball）、$\ell_\infty$ 范数球和谱范数球上推导最速下降，分析调好的五次（quintic）牛顿–舒尔茨迭代，从零实现 Muon+AdamW 混合优化器（hybrid optimizer），并在 `TinyLM` 上把它与 AdamW 对照。
 
 ```{.python .input #muon}
 %%tab pytorch
@@ -35,99 +35,99 @@ from d2l import jax as d2l
 import random
 ```
 
-## Norms and Steepest Descent
+## 范数与最速下降（Norms and Steepest Descent）
 
-### Steepest Descent in a Norm Ball
+### 范数球中的最速下降（Steepest Descent in a Norm Ball）
 
-Given the first-order Taylor expansion $f(\mathbf{x} + \mathbf{d}) \approx f(\mathbf{x}) + \langle \mathbf{g}, \mathbf{d} \rangle$ with gradient $\mathbf{g} = \nabla f(\mathbf{x})$, the steepest descent step of radius $\eta > 0$ under a norm $\|\cdot\|$ solves
+给定一阶泰勒展开（first-order Taylor expansion）$f(\mathbf{x} + \mathbf{d}) \approx f(\mathbf{x}) + \langle \mathbf{g}, \mathbf{d} \rangle$，梯度为 $\mathbf{g} = \nabla f(\mathbf{x})$。在范数 $\|\cdot\|$ 下，半径 $\eta > 0$ 的最速下降步求解
 
 $$
 \mathbf{d}^\star = \operatorname*{argmin}_{\|\mathbf{d}\| \leq \eta} \; \langle \mathbf{g}, \mathbf{d} \rangle.
 $$
 :eqlabel:`eq_muon-ball`
 
-Different norm geometries yield fundamentally different update directions :cite:`Bernstein.Newhouse.2024` (:numref:`fig_opt_norm_balls` and :numref:`tab_muon_norms`):
+不同的范数几何给出根本不同的更新方向 :cite:`Bernstein.Newhouse.2024`（:numref:`fig_opt_norm_balls` 与 :numref:`tab_muon_norms`）：
 
-1. **Euclidean ball ($\|\mathbf{d}\|_2 \le \eta$):** By Cauchy–Schwarz, the minimizer aligns with the negative gradient, $\mathbf{d}^\star = -\eta\,\mathbf{g}/\|\mathbf{g}\|_2$, decreasing the linearized objective by $\eta\|\mathbf{g}\|_2$ (the direction of SGD).
-2. **Coordinate box ($\|\mathbf{d}\|_\infty = \max_i |d_i| \le \eta$):** Minimizing $\sum_i g_i d_i$ subject to $|d_i| \le \eta$ pushes every coordinate to its boundary, $\mathbf{d}^\star = -\eta\,\operatorname{sign}(\mathbf{g})$, decreasing the linearized objective by the dual $\ell_1$ norm $\eta\|\mathbf{g}\|_1$. This is sign descent, the zero-memory ($\beta_1 = \beta_2 = 0$) limit of Adam (:numref:`sec_adam`).
+1. **欧几里得球（$\|\mathbf{d}\|_2 \le \eta$）：** 由柯西–施瓦茨不等式（Cauchy–Schwarz），极小点与负梯度同向，$\mathbf{d}^\star = -\eta\,\mathbf{g}/\|\mathbf{g}\|_2$，线性化目标下降 $\eta\|\mathbf{g}\|_2$（这就是 SGD 的方向）。
+2. **坐标盒（$\|\mathbf{d}\|_\infty = \max_i |d_i| \le \eta$）：** 在 $|d_i| \le \eta$ 的约束下最小化 $\sum_i g_i d_i$，会把每一个坐标推到它的边界上，$\mathbf{d}^\star = -\eta\,\operatorname{sign}(\mathbf{g})$，线性化目标的下降量是对偶 $\ell_1$ 范数（dual norm）$\eta\|\mathbf{g}\|_1$。这就是符号下降，即 Adam 的无记忆（$\beta_1 = \beta_2 = 0$）极限（:numref:`sec_adam`）。
 
-### Matrices and the Spectral Norm
+### 矩阵与谱范数（Matrices and the Spectral Norm）
 
-For a hidden weight matrix $\mathbf{W} \in \mathbb{R}^{m \times n}$ mapping $\mathbf{x} \mapsto \mathbf{W}\mathbf{x}$, a perturbation $\Delta\mathbf{W}$ shifts the output by $\|\Delta\mathbf{W}\mathbf{x}\|_2 \le \|\Delta\mathbf{W}\|_2 \|\mathbf{x}\|_2$, where $\|\Delta\mathbf{W}\|_2 = \sigma_1(\Delta\mathbf{W})$ is the **spectral norm** (operator norm, :numref:`subsec_lin-alg-eigenvalues`). Let the gradient matrix $\mathbf{G} \in \mathbb{R}^{m \times n}$ have reduced Singular Value Decomposition (:numref:`sec_mdl-svd-low-rank`)
+隐藏权重矩阵 $\mathbf{W} \in \mathbb{R}^{m \times n}$ 给出映射 $\mathbf{x} \mapsto \mathbf{W}\mathbf{x}$。扰动（perturbation）$\Delta\mathbf{W}$ 使输出的变化满足 $\|\Delta\mathbf{W}\mathbf{x}\|_2 \le \|\Delta\mathbf{W}\|_2 \|\mathbf{x}\|_2$，其中 $\|\Delta\mathbf{W}\|_2 = \sigma_1(\Delta\mathbf{W})$ 就是**谱范数**，也就是算子范数（operator norm）（:numref:`subsec_lin-alg-eigenvalues`）。设梯度矩阵 $\mathbf{G} \in \mathbb{R}^{m \times n}$ 的约化奇异值分解（reduced singular value decomposition）为（:numref:`sec_mdl-svd-low-rank`）
 
 $$
 \mathbf{G} = \mathbf{U} \boldsymbol{\Sigma} \mathbf{V}^\top = \sum_{i=1}^r \sigma_i\, \mathbf{u}_i \mathbf{v}_i^\top,
 $$
 
-where $\mathbf{U} \in \mathbb{R}^{m \times r}$ and $\mathbf{V} \in \mathbb{R}^{n \times r}$ have orthonormal columns and $\sigma_1 \ge \cdots \ge \sigma_r > 0$. Notice that the Frobenius norm $\|\mathbf{G}\|_F = \sqrt{\sum_i \sigma_i^2}$ (the Euclidean norm of the flattened matrix) can exceed the spectral norm $\sigma_1$ by up to $\sqrt{\min(m, n)}$ when singular values are comparable.
+其中 $\mathbf{U} \in \mathbb{R}^{m \times r}$ 与 $\mathbf{V} \in \mathbb{R}^{n \times r}$ 的列标准正交（orthonormal），且 $\sigma_1 \ge \cdots \ge \sigma_r > 0$。注意，弗罗贝尼乌斯范数（Frobenius norm）$\|\mathbf{G}\|_F = \sqrt{\sum_i \sigma_i^2}$，也就是矩阵展平（flatten）之后的欧几里得范数，在各个奇异值大小相近时，最多可以达到谱范数 $\sigma_1$ 的 $\sqrt{\min(m, n)}$ 倍。
 
-Solving :eqref:`eq_muon-ball` under the spectral norm constraint $\|\Delta\mathbf{W}\|_2 \le \eta$ yields the **orthogonalized gradient**:
+在谱范数约束 $\|\Delta\mathbf{W}\|_2 \le \eta$ 下求解 :eqref:`eq_muon-ball`，得到**正交化梯度**：
 
 $$
 \Delta \mathbf{W}^\star = \operatorname*{argmin}_{\|\Delta \mathbf{W}\|_2 \leq \eta} \; \langle \mathbf{G}, \Delta \mathbf{W} \rangle = -\eta\, \mathbf{U} \mathbf{V}^\top,
 $$
 :eqlabel:`eq_muon-spectral-step`
 
-which sets every nonzero singular value of $\mathbf{G}$ to $1$. The proof is immediate: for any $\mathbf{A}$ with $\|\mathbf{A}\|_2 \le 1$, cyclic trace invariance gives
+它把 $\mathbf{G}$ 的每一个非零奇异值都设为 $1$。证明很直接：对任意满足 $\|\mathbf{A}\|_2 \le 1$ 的 $\mathbf{A}$，由迹的循环不变性（cyclic invariance of the trace）得到
 
 $$
 \langle \mathbf{G}, \mathbf{A} \rangle = \operatorname{tr}(\mathbf{G}^\top \mathbf{A}) = \operatorname{tr}(\boldsymbol{\Sigma}\, \mathbf{U}^\top \mathbf{A} \mathbf{V}) = \sum_{i=1}^r \sigma_i\, (\mathbf{U}^\top \mathbf{A} \mathbf{V})_{ii} \leq \sum_{i=1}^r \sigma_i,
 $$
 
-since $\|(\mathbf{U}^\top \mathbf{A} \mathbf{V})\|_2 \le \|\mathbf{A}\|_2 \le 1$ implies $|(\mathbf{U}^\top \mathbf{A} \mathbf{V})_{ii}| \le 1$ (Exercise :exref:`ex_muon-diagonal-entry`). Setting $\mathbf{A} = -\mathbf{U}\mathbf{V}^\top$ makes $\mathbf{U}^\top\mathbf{A}\mathbf{V} = -\mathbf{I}_r$, achieving the minimum $-\eta\sum_i \sigma_i = -\eta\|\mathbf{G}\|_*$ (the dual **nuclear norm**).
+因为 $\|(\mathbf{U}^\top \mathbf{A} \mathbf{V})\|_2 \le \|\mathbf{A}\|_2 \le 1$ 蕴涵 $|(\mathbf{U}^\top \mathbf{A} \mathbf{V})_{ii}| \le 1$（练习 :exref:`ex_muon-diagonal-entry`）。取 $\mathbf{A} = -\mathbf{U}\mathbf{V}^\top$，则 $\mathbf{U}^\top\mathbf{A}\mathbf{V} = -\mathbf{I}_r$，达到最小值 $-\eta\sum_i \sigma_i = -\eta\|\mathbf{G}\|_*$，也就是对偶的**核范数（nuclear norm）**。
 
-![Steepest descent directions under three norm balls: Euclidean $\ell_2$ (gradient direction), coordinate $\ell_\infty$ box (sign descent), and spectral norm $\|\cdot\|_2$ (orthogonalized gradient $\mathbf{U}\mathbf{V}^{\top}$, where every active singular value equals $1$).](../img/mdl-opt-norm-balls.svg)
+![三种范数球下的最速下降方向：欧几里得 $\ell_2$（梯度方向）、坐标 $\ell_\infty$ 盒（符号下降），以及谱范数 $\|\cdot\|_2$（正交化梯度 $\mathbf{U}\mathbf{V}^{\top}$，每一个活跃奇异值都等于 $1$）。](../img/mdl-opt-norm-balls.svg)
 :label:`fig_opt_norm_balls`
 
-Whereas Adam equalizes update magnitudes across *individual matrix entries* (which can still collapse onto a rank-$1$ direction, as $\operatorname{sign}\!\begin{bmatrix}3 & 1\\ 1 & 1\end{bmatrix} = \begin{bmatrix}1 & 1\\ 1 & 1\end{bmatrix}$ has singular values $2$ and $0$), spectral steepest descent $-\eta\mathbf{U}\mathbf{V}^\top$ moves with equal step size $\eta$ along every active singular direction $(\mathbf{u}_i, \mathbf{v}_i)$ of the gradient. :numref:`fig_opt_muon_spectrum` shows what this does to the spectrum: a gradient dominated by a few directions becomes an update that weights all of them equally.
+Adam 拉平的是*单个矩阵元素*上的更新幅度。这仍然可能坍缩到秩（rank）为 $1$ 的方向上，例如 $\operatorname{sign}\!\begin{bmatrix}3 & 1\\ 1 & 1\end{bmatrix} = \begin{bmatrix}1 & 1\\ 1 & 1\end{bmatrix}$ 的奇异值是 $2$ 和 $0$。谱范数下的最速下降 $-\eta\mathbf{U}\mathbf{V}^\top$ 则沿着梯度的每一个活跃奇异方向 $(\mathbf{u}_i, \mathbf{v}_i)$，以相同的步长 $\eta$ 前进。:numref:`fig_opt_muon_spectrum` 画出这件事对谱（spectrum）的作用：一份由少数方向主导的梯度，变成一份对这些方向一视同仁的更新。
 
-![Singular values of a gradient matrix $\mathbf{G} = \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^\top$ relative to the largest, $\sigma_i/\sigma_1$ (left), and of its orthogonalization $\mathbf{U}\mathbf{V}^\top$ (right). Orthogonalization keeps the singular vectors and sets every nonzero singular value to $1$, so the update moves by $\eta$ along each of them.](../img/mdl-opt-muon-spectrum.svg)
+![梯度矩阵 $\mathbf{G} = \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^\top$ 的奇异值相对最大者的比值 $\sigma_i/\sigma_1$（左），以及正交化 $\mathbf{U}\mathbf{V}^\top$ 的奇异值（右）。正交化保留奇异向量（singular vector），并把每一个非零奇异值设为 $1$，于是更新沿着其中每一个方向移动 $\eta$。](../img/mdl-opt-muon-spectrum.svg)
 :label:`fig_opt_muon_spectrum`
 
-:Steepest descent under three norm geometries.
+:三种范数几何下的最速下降。
 :label:`tab_muon_norms`
 
-| Norm ball on update | Steepest direction | Linearized decrease (dual norm) | Suited parameter group |
+| 更新的范数球 | 最速方向 | 线性化下降量（对偶范数） | 适用的参数组（parameter group） |
 |:--|:--|:--|:--|
-| Euclidean ($\|\mathbf{d}\|_2 \leq \eta$) | $-\eta\, \mathbf{g} / \|\mathbf{g}\|_2$ | $\eta\, \|\mathbf{g}\|_2$ | Unstructured vector (SGD) |
-| Coordinate box ($\|\mathbf{d}\|_\infty \leq \eta$) | $-\eta\, \mathrm{sign}(\mathbf{g})$ | $\eta\, \|\mathbf{g}\|_1$ | Heterogeneous coordinates / embeddings (AdamW) |
-| Spectral ($\|\Delta \mathbf{W}\|_2 \leq \eta$) | $-\eta\, \mathbf{U}\mathbf{V}^\top$ | $\eta \|\mathbf{G}\|_* = \eta \sum_i \sigma_i$ | Dense 2D hidden weight matrices (Muon) |
+| 欧几里得（$\|\mathbf{d}\|_2 \leq \eta$） | $-\eta\, \mathbf{g} / \|\mathbf{g}\|_2$ | $\eta\, \|\mathbf{g}\|_2$ | 无结构向量（SGD） |
+| 坐标盒（$\|\mathbf{d}\|_\infty \leq \eta$） | $-\eta\, \mathrm{sign}(\mathbf{g})$ | $\eta\, \|\mathbf{g}\|_1$ | 尺度各异的坐标 / 嵌入（AdamW） |
+| 谱范数（$\|\Delta \mathbf{W}\|_2 \leq \eta$） | $-\eta\, \mathbf{U}\mathbf{V}^\top$ | $\eta \|\mathbf{G}\|_* = \eta \sum_i \sigma_i$ | 稠密（dense）二维隐藏权重矩阵（Muon） |
 
-### Connection to Matrix Preconditioners (Shampoo) and Parameter Partitioning
+### 与矩阵预条件子（Shampoo）及参数划分的联系（Connection to Matrix Preconditioners (Shampoo) and Parameter Partitioning）
 
-The orthogonalized gradient $\mathbf{U}\mathbf{V}^\top$ also arises as the zero-memory limit of Kronecker-factored matrix preconditioning. **Shampoo** :cite:`Gupta.Koren.Singer.2018` accumulates left and right Gram matrices $\mathbf{L}_t = \sum_{s \le t} \mathbf{G}_s \mathbf{G}_s^\top$ and $\mathbf{R}_t = \sum_{s \le t} \mathbf{G}_s^\top \mathbf{G}_s$ and preconditions the gradient via $\mathbf{L}_t^{-1/4}\mathbf{G}_t\mathbf{R}_t^{-1/4}$. Evaluated on a single gradient $\mathbf{G} = \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^\top$ without historical accumulation, the singular values cancel identically:
+正交化梯度 $\mathbf{U}\mathbf{V}^\top$ 也是克罗内克分解（Kronecker-factored）矩阵预条件（preconditioning）的无记忆极限。**Shampoo** :cite:`Gupta.Koren.Singer.2018` 累积左、右两份格拉姆矩阵（Gram matrix）$\mathbf{L}_t = \sum_{s \le t} \mathbf{G}_s \mathbf{G}_s^\top$ 与 $\mathbf{R}_t = \sum_{s \le t} \mathbf{G}_s^\top \mathbf{G}_s$，再用预条件子（preconditioner）$\mathbf{L}_t^{-1/4}\mathbf{G}_t\mathbf{R}_t^{-1/4}$ 作用到梯度上。只在单个梯度 $\mathbf{G} = \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^\top$ 上求值、不做历史累积时，奇异值恰好相消：
 
 $$
 (\mathbf{G}\mathbf{G}^\top)^{-1/4}\, \mathbf{G}\, (\mathbf{G}^\top\mathbf{G})^{-1/4} = \mathbf{U}\boldsymbol{\Sigma}^{-1/2}\mathbf{U}^\top \cdot \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^\top \cdot \mathbf{V}\boldsymbol{\Sigma}^{-1/2}\mathbf{V}^\top = \mathbf{U}\mathbf{V}^\top.
 $$
 :eqlabel:`eq_muon-shampoo`
 
-By applying orthogonalization to a standard first-moment momentum buffer rather than storing and inverting $\mathbf{L}_t$ and $\mathbf{R}_t$, Muon captures full-matrix preconditioning with only a single momentum buffer per matrix (:numref:`subsec_mdl-preconditioning-ladder`).
+不去存储并求逆 $\mathbf{L}_t$ 和 $\mathbf{R}_t$，而是对一份标准的一阶矩（first moment）动量缓冲区做正交化，Muon 就用每个矩阵单独一份动量缓冲区，得到全矩阵预条件（:numref:`subsec_mdl-preconditioning-ladder`）。
 
-Because the spectral-norm geometry applies specifically to dense linear maps between activation spaces, Muon is applied **only to hidden 2D weight matrices** (attention `qkv`/`proj` and MLP weights). Embedding tables (which perform one-hot row lookups), 1D biases and LayerNorm scales, and the final vocabulary readout head are optimized with AdamW :cite:`Jordan.Jin.Boza.ea.2024`.
+谱范数的几何专门对应激活空间之间的稠密线性映射，因此 Muon **只用于隐藏的二维权重矩阵**，也就是注意力（attention）里的 `qkv` / `proj`，以及多层感知机（multilayer perceptron, MLP）的权重。嵌入表做的是独热（one-hot）行查找；一维偏置（bias）、层归一化（layer normalization, LayerNorm）的缩放系数，以及最后的词表（vocabulary）读出头，都用 AdamW 优化 :cite:`Jordan.Jin.Boza.ea.2024`。
 
-## Orthogonalization by Newton–Schulz
+## 用牛顿–舒尔茨正交化（Orthogonalization by Newton–Schulz）
 :label:`subsec_muon-newton-schulz`
 
-Computing $\mathbf{U}\mathbf{V}^\top$ via an explicit SVD is prohibitively slow during training. Instead, observe that any **odd matrix polynomial** acts independently on the singular values of $\mathbf{X} = \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^\top$ while preserving its singular vectors:
+训练中用显式的奇异值分解计算 $\mathbf{U}\mathbf{V}^\top$，慢到无法承受。换一个观察：任何一个奇矩阵多项式，都在保持奇异向量的同时，对 $\mathbf{X} = \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^\top$ 的各个奇异值分别作用：
 
 $$
 p(\mathbf{X}) = a\mathbf{X} + b\,(\mathbf{X}\mathbf{X}^\top)\mathbf{X} + c\,(\mathbf{X}\mathbf{X}^\top)^2\mathbf{X} = \mathbf{U}\, p(\boldsymbol{\Sigma})\, \mathbf{V}^\top,
 $$
 :eqlabel:`eq_muon-odd-poly`
 
-since $\mathbf{X}\mathbf{X}^\top = \mathbf{U}\boldsymbol{\Sigma}^2\mathbf{U}^\top$. Normalizing $\mathbf{X} \leftarrow \mathbf{X} / \|\mathbf{X}\|_F$ first ensures that all singular values lie in $[0, 1]$. Iterating an odd scalar polynomial $p(x)$ that maps $(0, 1]$ toward $1$ (**Newton–Schulz iteration**, :numref:`subsec_mdl-orthogonalized-updates`) therefore orthogonalizes $\mathbf{X}$ using only fast matrix multiplications.
+这是因为 $\mathbf{X}\mathbf{X}^\top = \mathbf{U}\boldsymbol{\Sigma}^2\mathbf{U}^\top$。先把 $\mathbf{X} \leftarrow \mathbf{X} / \|\mathbf{X}\|_F$ 归一化，全部奇异值就落在 $[0, 1]$ 里。因此，迭代一个把 $(0, 1]$ 推向 $1$ 的奇标量多项式 $p(x)$（牛顿–舒尔茨迭代，:numref:`subsec_mdl-orthogonalized-updates`），就可以只用快速的矩阵乘法把 $\mathbf{X}$ 正交化。
 
-Rather than the classical cubic $p(x) = \frac{3}{2}x - \frac{1}{2}x^3$ (whose small slope $p'(0) = 1.5$ lifts small singular values too slowly over $5$ steps), :citet:`Jordan.Jin.Boza.ea.2024` use a tuned quintic polynomial with a steep initial slope $p'(0) = 3.4445$:
+这里不用经典三次式 $p(x) = \frac{3}{2}x - \frac{1}{2}x^3$（它在原点的斜率 $p'(0) = 1.5$ 较小，$5$ 步之内把小奇异值抬得太慢）。:citet:`Jordan.Jin.Boza.ea.2024` 使用一条调好的五次多项式，初始斜率很陡，$p'(0) = 3.4445$：
 
 $$
 p(x) = 3.4445\,x - 4.7750\,x^3 + 2.0315\,x^5.
 $$
 :eqlabel:`eq_muon-quintic`
 
-As shown in :numref:`fig_opt_ns_maps`, five compositions of :eqref:`eq_muon-quintic` lift every singular value in $[0.01, 1]$ into the narrow band $[0.68, 1.13]$ (and every singular value above $0.0015$ to at least $0.68$), trading exact asymptotic convergence to $1$ for rapid $5$-step inflation of small singular directions.
+如 :numref:`fig_opt_ns_maps` 所示，把 :eqref:`eq_muon-quintic` 复合五次，可以把 $[0.01, 1]$ 中的每一个奇异值抬进窄带 $[0.68, 1.13]$（并且每一个大于 $0.0015$ 的奇异值至少达到 $0.68$）。这是用向 $1$ 的精确渐近收敛（asymptotic convergence），换来较小奇异方向上迅速的 $5$ 步抬升。
 
-![Newton–Schulz polynomials acting on singular values. Left: single application of the classical cubic vs. the tuned quintic :eqref:`eq_muon-quintic`. Right: five composed iterations on $[10^{-3}, 1]$ (alongside the multi-polynomial Polar Express variant :cite:`Amsel.Persson.Musco.ea.2026`).](../img/mdl-opt-ns-maps.svg)
+![作用在奇异值上的牛顿–舒尔茨多项式。左：经典三次式与调好的五次式 :eqref:`eq_muon-quintic` 各作用一次。右：在 $[10^{-3}, 1]$ 上复合五次（旁边是多多项式的 Polar Express 变体 :cite:`Amsel.Persson.Musco.ea.2026`）。](../img/mdl-opt-ns-maps.svg)
 :label:`fig_opt_ns_maps`
 
 ```{.python .input #muon-orthogonalization-by-newton-schulz-1}
@@ -158,7 +158,7 @@ def newton_schulz(M, num_iters=5, a=3.4445, b=-4.7750, c=2.0315, eps=1e-7):
     return X.T if tall else X
 ```
 
-For an $m \times n$ matrix ($m \le n$) and token batch size $B$, five Newton–Schulz iterations cost $5(4m^2n + 2m^3)$ FLOPs compared to $6mnB$ FLOPs for the forward and backward passes—an overhead of $\sim 5m/B$ ($<1\%$ at production batch sizes $B \sim 5 \times 10^5$, and $\sim 12\%$ on `TinyLM` at $B = 4{,}096$). Applying `newton_schulz` to a $96 \times 64$ Gaussian matrix illustrates how the iterations collapse the singular value spectrum: into $[0.68, 1.20]$ after $k = 3$ and $[0.68, 1.13]$ after $k = 5$:
+对 $m \times n$ 的矩阵（$m \le n$）以及词元（token）批量（batch）大小 $B$，五步牛顿–舒尔茨花费的浮点运算次数（FLOPs）是 $5(4m^2n + 2m^3)$，前向传播（forward pass）与反向传播（backward pass）则是 $6mnB$。开销（overhead）为 $\sim 5m/B$（生产规模的批量 $B \sim 5 \times 10^5$ 时 $<1\%$，在 `TinyLM` 上 $B = 4{,}096$ 时为 $\sim 12\%$）。把 `newton_schulz` 用到一个 $96 \times 64$ 的高斯（Gaussian）矩阵上，可以看到这些迭代如何把奇异值谱压扁：$k = 3$ 之后落入 $[0.68, 1.20]$，$k = 5$ 之后落入 $[0.68, 1.13]$：
 
 ```{.python .input #muon-orthogonalization-by-newton-schulz-2}
 %%tab pytorch
@@ -182,13 +182,13 @@ for k, sigma in zip((3, 5), sigmas[2:]):
     print(f'after {k} iterations: [{sigma.min():.2f}, {sigma.max():.2f}]')
 ```
 
-On real network gradients, two details work in Muon's favor: first, Muon orthogonalizes the Nesterov momentum buffer $\mathbf{G}_t + \beta\mathbf{M}_t$ (averaged over $\sim 1/(1-\beta) = 20$ steps at $\beta = 0.95$) rather than a noisy single-batch gradient; second, any singular value below $0.15\%$ of the Frobenius norm (where $3.4445^5 \approx 485$ is insufficient to reach $0.68$) is amplified linearly rather than pushed all the way to $1$, naturally damping pure noise directions in the trailing spectrum.
+在真实网络的梯度上，有两处细节对 Muon 有利。第一，Muon 正交化的是Nesterov动量缓冲区 $\mathbf{G}_t + \beta\mathbf{M}_t$（$\beta = 0.95$ 时，大约覆盖 $\sim 1/(1-\beta) = 20$ 步的平均），而不是一份带噪声（noise）的单批量梯度。第二，任何低于弗罗贝尼乌斯范数 $0.15\%$ 的奇异值（这里 $3.4445^5 \approx 485$，不足以达到 $0.68$）只被线性放大，而不会被一路推到 $1$，于是自然地压住谱尾部那些纯噪声方向。
 
-## Muon from Scratch
+## 从零实现 Muon（Muon from Scratch）
 
-### The Update and RMS Alignment
+### 更新与均方根对齐（The Update and RMS Alignment）
 
-For an $m \times n$ hidden weight matrix $\mathbf{W}$ with gradient $\mathbf{G}_t$, Muon updates the momentum buffer $\mathbf{M}_t$ ($\beta = 0.95$) and applies five Newton–Schulz iterations $\mathrm{NS}_5$ to the Nesterov look-ahead gradient $\mathbf{G}_t + \beta\mathbf{M}_t$, combined with decoupled weight decay :cite:`Liu.Su.Yao.ea.2025`:
+设 $m \times n$ 的隐藏权重矩阵 $\mathbf{W}$ 在第 $t$ 步的梯度为 $\mathbf{G}_t$。Muon 更新动量缓冲区 $\mathbf{M}_t$（$\beta = 0.95$），对Nesterov前瞻（look-ahead）梯度 $\mathbf{G}_t + \beta\mathbf{M}_t$ 做五步牛顿–舒尔茨 $\mathrm{NS}_5$，并配上解耦的权重衰减（decoupled weight decay）:cite:`Liu.Su.Yao.ea.2025`：
 
 $$
 \begin{aligned}
@@ -198,7 +198,7 @@ $$
 $$
 :eqlabel:`eq_muon-update`
 
-Why multiply by $0.2\sqrt{\max(m, n)}$? An orthogonal $m \times n$ matrix $\mathbf{U}\mathbf{V}^\top$ has $\min(m, n)$ unit singular values, Frobenius norm $\sqrt{\min(m, n)}$, and entrywise RMS $\sqrt{\min(m, n)/(mn)} = 1/\sqrt{\max(m, n)}$. Multiplying by $0.2\sqrt{\max(m, n)}$ gives the update an entrywise RMS of $0.2\,\eta$ regardless of matrix dimensions—matching the empirical $\sim 0.2\,\eta$ entrywise RMS step of AdamW measured in :numref:`sec_adam` so that both optimizers can share the same learning rate $\eta$ and weight decay $\lambda$ :cite:`Liu.Su.Yao.ea.2025`.
+为什么要乘上 $0.2\sqrt{\max(m, n)}$？一张正交的 $m \times n$ 矩阵 $\mathbf{U}\mathbf{V}^\top$ 有 $\min(m, n)$ 个等于 $1$ 的奇异值，弗罗贝尼乌斯范数为 $\sqrt{\min(m, n)}$，逐元素（entrywise）均方根（root mean square, RMS）为 $\sqrt{\min(m, n)/(mn)} = 1/\sqrt{\max(m, n)}$。乘上 $0.2\sqrt{\max(m, n)}$ 之后，不论矩阵的尺寸如何，更新的逐元素均方根都是 $0.2\,\eta$。这就对齐了 :numref:`sec_adam` 里测得的、AdamW 经验上 $\sim 0.2\,\eta$ 的逐元素均方根步长，于是两种优化器可以共用同一个学习率（learning rate）$\eta$ 和同一个权重衰减 $\lambda$ :cite:`Liu.Su.Yao.ea.2025`。
 
 ```{.python .input #muon-the-update}
 %%tab pytorch
@@ -248,7 +248,7 @@ def scratch_muon(learning_rate, momentum=0.95, weight_decay=0.0):
                        optax.scale_by_learning_rate(learning_rate))
 ```
 
-We wrote Muon ourselves to see every step of it, but the framework also ships one. How do its settings relate to the factor $0.2\sqrt{\max(m, n)}$ of :eqref:`eq_muon-update`? To find out, we take a single step from zero weights on a $96 \times 64$ Gaussian gradient, once with our implementation and once with the library's, and compare the two updates:
+我们自己把 Muon 写出来，是为了看清它的每一步；框架（framework）里也自带了一份。它的设置与 :eqref:`eq_muon-update` 中的因子 $0.2\sqrt{\max(m, n)}$ 是什么关系？为了弄清楚，我们从零权重出发，对一份 $96 \times 64$ 的高斯梯度各走一步，一次用我们的实现，一次用库里的实现，再比较这两份更新：
 
 ```{.python .input #muon-the-update-and-rms-alignment-1}
 %%tab pytorch
@@ -283,20 +283,20 @@ gap = jnp.linalg.norm(steps[0] - steps[1]) / jnp.linalg.norm(steps[0])
 print(f'relative difference: {gap:.1e}')
 ```
 
-The two updates agree to within about a percent, and both have an entrywise RMS of about $0.18\,\eta$. This is a little below the nominal $0.2\,\eta$ because five Newton–Schulz iterations leave the singular values spread between $0.68$ and $1.13$, not at $1$. The experiments below keep our own implementation.
+两份更新的相对差距大约在百分之一以内，而且两者的逐元素均方根都大约是 $0.18\,\eta$。这比名义上的 $0.2\,\eta$ 略低，因为五步牛顿–舒尔茨之后，奇异值散布在 $0.68$ 和 $1.13$ 之间，并不是都等于 $1$。下面的实验继续使用我们自己的实现。
 
 :begin_tab:`pytorch`
-`torch.optim.Muon` accepts only 2D parameters, so biases, normalization parameters, and embeddings still need a second optimizer. Its setting `adjust_lr_fn='match_rms_adamw'` is the factor $0.2\sqrt{\max(m, n)}$; the default, `'original'`, multiplies by $\sqrt{\max(1, m/n)}$ instead, and the default weight decay is $0.1$. The library runs Newton–Schulz in bfloat16, which accounts for the difference of about a percent between the two updates.
+`torch.optim.Muon` 只接受二维参数，因此偏置、归一化参数和嵌入仍然需要第二个优化器。它的设置 `adjust_lr_fn='match_rms_adamw'` 就是因子 $0.2\sqrt{\max(m, n)}$；默认的 `'original'` 改为乘以 $\sqrt{\max(1, m/n)}$，默认权重衰减是 $0.1$。库里的牛顿–舒尔茨在 bfloat16 中运行，这造成了两份更新之间大约百分之一的差别。
 :end_tab:
 
 :begin_tab:`jax`
-`optax.contrib.muon` takes the constant of the factor as `consistent_rms`: the value $0.2$ gives $0.2\sqrt{\max(m, n)}$, and without it the update is multiplied by $\sqrt{\max(1, \text{fan-out}/\text{fan-in})}$ instead. It applies Muon to the 2D parameters and Adam to all others, so the whole model can be handed to it.
+`optax.contrib.muon` 把该因子里的常数放在 `consistent_rms` 中：取值 $0.2$ 就给出 $0.2\sqrt{\max(m, n)}$；不提供时，更新改为乘以 $\sqrt{\max(1, \text{fan-out}/\text{fan-in})}$，也就是扇出（fan-out）与扇入（fan-in）之比。它对二维参数使用 Muon，对其余全部参数使用 Adam，因此可以把整个模型交给它。
 :end_tab:
 
-### Parameter Groups and Hybrid Optimizer
+### 参数组与混合优化器（Parameter Groups and Hybrid Optimizer）
 :label:`subsec_muon-parameter-groups`
 
-On `TinyLM`, routing the $8$ internal block matrices (`qkv`, `proj`, `mlp1`, `mlp2` across $2$ blocks) to Muon and the remaining $22$ tensors (embeddings, LayerNorm vectors, biases, and output head) to AdamW assigns $393{,}216$ of the $470{,}784$ parameters ($84\%$) to Muon. Because Muon stores only one momentum buffer per parameter instead of AdamW's two moments, the hybrid optimizer reduces total optimizer-state memory by $42\%$.
+在 `TinyLM` 上，把 $8$ 个内部块矩阵（$2$ 个块中的 `qkv`、`proj`、`mlp1`、`mlp2`）分给 Muon，其余 $22$ 个张量（tensor）（嵌入、层归一化向量、偏置和输出头）分给 AdamW，于是 $470{,}784$ 个参数里有 $393{,}216$ 个（$84\%$）属于 Muon。Muon 每个参数只存一份动量缓冲区，AdamW 则要存两个矩，因此这个混合优化器把优化器状态（optimizer state）的总内存减少了 $42\%$。
 
 ```{.python .input #muon-dividing-the-census-1}
 %%tab pytorch
@@ -338,7 +338,7 @@ for group, name in (('muon', 'Muon'), ('adamw', 'AdamW')):
           'parameters')
 ```
 
-We then combine `Muon` (with decoupled weight decay on the hidden 2D matrices) and `AdamW` (without weight decay on the remaining parameters) into a single hybrid optimizer via `muon_adamw`:
+然后用 `muon_adamw` 把二者合成一个混合优化器：`Muon` 在隐藏二维矩阵上使用解耦的权重衰减，`AdamW` 在其余参数上不做权重衰减：
 
 ```{.python .input #muon-dividing-the-census-2}
 %%tab pytorch
@@ -371,10 +371,10 @@ def muon_adamw(lr, weight_decay):
          'adamw': optax.adamw(lr, weight_decay=0.0)}, muon_labels)
 ```
 
-### Comparison with AdamW
+### 与 AdamW 的比较（Comparison with AdamW）
 :label:`subsec_muon-comparison`
 
-We benchmark the Muon+AdamW hybrid against standard AdamW across $\eta \in \{10^{-3}, 3 \times 10^{-3}, 10^{-2}, 3 \times 10^{-2}, 10^{-1}\}$ with $\lambda = 0.1$ on the hidden matrices for $2{,}000$ steps from shared initial weights, evaluating validation loss every $250$ steps. First we run the `adamw` baseline sweep via `run_lm`:
+我们在 $\eta \in \{10^{-3}, 3 \times 10^{-3}, 10^{-2}, 3 \times 10^{-2}, 10^{-1}\}$ 上，把 Muon+AdamW 混合优化器与标准 AdamW 对照。隐藏矩阵上取 $\lambda = 0.1$，从同一份初始权重出发训练 $2{,}000$ 步，每 $250$ 步评估一次验证损失（validation loss）。先经由 `run_lm` 做 `adamw` 的基线（baseline）扫描：
 
 ```{.python .input #muon-the-race-on-the-language-model-1}
 %%tab pytorch
@@ -420,7 +420,7 @@ adamw_lm, adamw_val = run_lm(
     lambda lr: optax.adamw(lr, weight_decay=wd, mask=hidden_only), lrs, seed)
 ```
 
-Next we sweep the `muon_adamw` hybrid across the exact same learning-rate grid `lrs` and initial `seed`:
+接下来，在完全相同的学习率网格 `lrs` 和初始随机种子（seed）上扫描 `muon_adamw` 混合优化器：
 
 ```{.python .input #muon-the-race-on-the-language-model-2}
 %%tab pytorch
@@ -433,7 +433,7 @@ muon_lm, muon_val = run_lm(
 muon_lm, muon_val = run_lm(lambda lr: muon_adamw(lr, wd), lrs, seed)
 ```
 
-Comparing each optimizer at its best validation learning rate (`best_adamw` and `best_muon`), we plot the smoothed training and validation curves and tabulate the step at which validation loss drops below $1.6$ nats alongside the usable learning-rate window:
+再在各自验证表现最好的学习率（`best_adamw` 与 `best_muon`）上比较：画出平滑后的训练曲线和验证曲线，并列出验证损失降到 $1.6$ 奈特（nat）以下的步，以及可用的学习率窗口：
 
 ```{.python .input #muon-the-race-on-the-language-model-3}
 %%tab pytorch, jax
@@ -456,31 +456,31 @@ for name, lr, vals in [('AdamW', best_adamw, adamw_val),
           f'{near[0]:g} to {near[-1]:g}')
 ```
 
-On `TinyLM`, Muon+AdamW establishes a $>0.1$-nat validation lead at step $500$, crosses the $1.6$-nat threshold at least one checkpoint ($250$ steps) earlier than AdamW, and expands the usable learning-rate window up to $\eta = 3 \times 10^{-2}$ (where AdamW finishes well above $2$ nats because rank-$1$ early gradients under entrywise normalization can have spectral norm $\sqrt{\min(m, n)}$ times larger than an orthogonalized update).
+在 `TinyLM` 上，Muon+AdamW 在第 $500$ 步建立起 $>0.1$ 奈特的验证领先，越过 $1.6$ 奈特阈值的时间比 AdamW 至少早一个检查点（checkpoint）（$250$ 步），并把可用学习率窗口向上扩到 $\eta = 3 \times 10^{-2}$（在这个学习率上，AdamW 结束时仍远高于 $2$ 奈特，因为在逐元素归一化之下，早期的秩 $1$ 梯度，其谱范数可以是一份正交化更新的 $\sqrt{\min(m, n)}$ 倍）。
 
-At larger scale the advantage is smaller and less well documented. With full learning-rate decay, :citet:`Wen.Hall.Ma.ea.2025` measure step reductions over heavily tuned AdamW that shrink as the model grows, from about $1.4\times$ at $0.1\text{B}$ parameters to about $1.1\times$ at $1.2\text{B}$. :citet:`Liu.Su.Yao.ea.2025` report roughly twice the compute efficiency of AdamW in their own scaling experiments. The trillion-parameter Kimi K2 was trained with Muon and attention-logit clipping :cite:`Kimi.Team.2025`, but no AdamW run exists at that size to compare it with. The saving in optimizer state, nearly half, does not depend on scale.
+到了更大的规模，这份优势更小，记载也没有那么充分。在带有完整学习率衰减的设置下，:citet:`Wen.Hall.Ma.ea.2025` 测得，相对于仔细调过的 AdamW，步数上的缩减会随模型变大而变小：从 $0.1\text{B}$ 参数时的大约 $1.4\times$，到 $1.2\text{B}$ 时的大约 $1.1\times$。:citet:`Liu.Su.Yao.ea.2025` 在他们自己的缩放（scaling）实验里报告，计算效率大约是 AdamW 的两倍。万亿参数的 Kimi K2 用 Muon 和注意力 logit 裁剪（attention-logit clipping）训练 :cite:`Kimi.Team.2025`，但那个规模上并没有一次 AdamW 运行可以拿来比较。优化器状态上的节省将近一半，这一点与规模无关。
 
-## Summary
+## 小结
 
-Steepest descent is defined relative to the norm ball bounding the update: the Euclidean $\ell_2$ ball yields SGD, the coordinate $\ell_\infty$ box yields sign descent (smoothed by Adam), and the spectral norm ball $\|\Delta\mathbf{W}\|_2 \le \eta$ yields the orthogonalized gradient $-\eta\mathbf{U}\mathbf{V}^\top$, which steps equally along every active singular direction of a matrix operator. **Muon** approximates $\mathbf{U}\mathbf{V}^\top$ on the Nesterov momentum buffer of each hidden 2D weight matrix via five iterations of a tuned quintic Newton–Schulz polynomial :eqref:`eq_muon-quintic`, scales the update by $0.2\sqrt{\max(m, n)}$ to match AdamW's entrywise RMS step size, and applies decoupled weight decay while leaving embeddings, 1D vectors, and the readout head to AdamW. On `TinyLM`, this Muon+AdamW hybrid accelerates early convergence, remains stable at $3\times$ higher learning rates than AdamW, and reduces optimizer-state memory by $42\%$.
+最速下降是相对于约束更新的范数球来定义的：欧几里得 $\ell_2$ 球给出随机梯度下降，坐标 $\ell_\infty$ 盒给出符号下降（再由 Adam 加以平滑），谱范数球 $\|\Delta\mathbf{W}\|_2 \le \eta$ 给出正交化梯度 $-\eta\mathbf{U}\mathbf{V}^\top$，它沿着矩阵算子每一个活跃的奇异方向走出同样的一步。**Muon** 在每个隐藏二维权重矩阵的Nesterov动量缓冲区上，用调好的五次牛顿–舒尔茨多项式 :eqref:`eq_muon-quintic` 迭代五次来逼近 $\mathbf{U}\mathbf{V}^\top$，再把更新乘上 $0.2\sqrt{\max(m, n)}$，以对齐 AdamW 的逐元素均方根步长，并施加解耦的权重衰减，同时把嵌入、一维向量和读出头留给 AdamW。在 `TinyLM` 上，这个 Muon+AdamW 混合优化器加快了早期收敛，在比 AdamW 高 $3\times$ 的学习率下仍然稳定，并把优化器状态的内存减少了 $42\%$。
 
-## Exercises
+## 练习
 
-1. **Diagonal-entry bound and uniqueness of the spectral step.** Let $\mathbf{U} \in \mathbb{R}^{m \times r}$ and $\mathbf{V} \in \mathbb{R}^{n \times r}$ have orthonormal columns. Show that $\|\mathbf{U}^\top\mathbf{A}\mathbf{V}\|_2 \le \|\mathbf{A}\|_2$ and $|(\mathbf{U}^\top\mathbf{A}\mathbf{V})_{ii}| \le \|\mathbf{A}\|_2$, and determine when the minimizer $\Delta\mathbf{W}^\star = -\eta\mathbf{U}\mathbf{V}^\top$ in :eqref:`eq_muon-spectral-step` is unique.
+1. **对角元的界，以及谱步长的唯一性。** 设 $\mathbf{U} \in \mathbb{R}^{m \times r}$ 与 $\mathbf{V} \in \mathbb{R}^{n \times r}$ 的列标准正交。证明 $\|\mathbf{U}^\top\mathbf{A}\mathbf{V}\|_2 \le \|\mathbf{A}\|_2$ 以及 $|(\mathbf{U}^\top\mathbf{A}\mathbf{V})_{ii}| \le \|\mathbf{A}\|_2$，并确定 :eqref:`eq_muon-spectral-step` 中的极小元 $\Delta\mathbf{W}^\star = -\eta\mathbf{U}\mathbf{V}^\top$ 在什么时候是唯一的。
    :exlabel:`ex_muon-diagonal-entry`
 
-1. [code] **Empirical update RMS and singular value spectrum.** Instrument `Muon` on `TinyLM` to track the entrywise RMS of $\Delta\mathbf{W} / \eta$ across $2{,}000$ steps and compare the singular value spectrum of a single minibatch gradient $\mathbf{G}_t$ against the momentum buffer $\mathbf{M}_t$ at step $0$ and step $500$.
+1. [code] **经验上的更新均方根与奇异值谱。** 在 `TinyLM` 上为 `Muon` 加上记录，跟踪 $2{,}000$ 步中 $\Delta\mathbf{W} / \eta$ 的逐元素均方根，并在第 $0$ 步和第 $500$ 步比较单个小批量（minibatch）梯度 $\mathbf{G}_t$ 与动量缓冲区 $\mathbf{M}_t$ 的奇异值谱。
    :exlabel:`ex_muon-step-size`
 
-1. [code] **Newton–Schulz iteration count and polynomial degree.** Compare `num_iters` $\in \{1, 3, 5, 10\}$ with the tuned quintic :eqref:`eq_muon-quintic` against $5$ iterations of the classical cubic $p(x) = 1.5x - 0.5x^3$ on `TinyLM`, reporting validation loss and wall-clock step time.
+1. [code] **牛顿–舒尔茨的迭代次数与多项式次数。** 在 `TinyLM` 上，将调好的五次式 :eqref:`eq_muon-quintic` 在 `num_iters` $\in \{1, 3, 5, 10\}$ 下的结果，与经典三次式 $p(x) = 1.5x - 0.5x^3$ 迭代 $5$ 次的结果相比较，报告验证损失和每步的墙钟时间（wall-clock time）。
    :exlabel:`ex_muon-iterations`
 
-1. [code] **Why embeddings remain with AdamW.**
+1. [code] **为什么嵌入仍然交给 AdamW。**
    :exlabel:`ex_muon-embeddings`
-    1. If an $m \times n$ gradient matrix $\mathbf{M}$ has only $r \le n$ nonzero linearly independent rows (corresponding to $r$ distinct tokens in a minibatch), show that every active row of $\mathbf{U}\mathbf{V}^\top$ has unit $\ell_2$ norm regardless of whether its token occurred once or $500$ times.
-    1. Move `token_emb` into the Muon parameter group on `TinyLM` and verify empirically that validation perplexity degrades compared to keeping `token_emb` in the AdamW group.
+    1. 若 $m \times n$ 的梯度矩阵 $\mathbf{M}$ 只有 $r \le n$ 个非零且线性无关（linearly independent）的行（对应一个小批量中 $r$ 个不同的词元），证明 $\mathbf{U}\mathbf{V}^\top$ 的每一个活跃行都具有单位 $\ell_2$ 范数，无论对应的词元出现一次还是出现 $500$ 次。
+    1. 在 `TinyLM` 上把 `token_emb` 移入 Muon 的参数组，并实证确认：与把 `token_emb` 留在 AdamW 那一组相比，验证困惑度（perplexity）会变差。
 
-[Discussions](https://d2l.discourse.group/t/36764)
+[讨论](https://d2l.discourse.group/t/36764)
 
 <!-- slides -->
 
@@ -488,18 +488,18 @@ Steepest descent is defined relative to the norm ball bounding the update: the E
 ::: {.cover}
 [Dive into Deep Learning · §9.6]{.kicker}
 
-Matrix Preconditioning and Muon<br>**steepest descent under norm balls · spectral norm & UVᵀ · Newton–Schulz quintic · RMS alignment · Muon+AdamW hybrid**
+矩阵预条件与 Muon<br>**范数球下的最速下降 · 谱范数与 UVᵀ · 牛顿–舒尔茨五次式 · 均方根对齐 · Muon+AdamW 混合**
 :::
 :::
 
-::: {.slide title="Weight Matrices Are Linear Operators, Not Flat Vectors"}
-[Motivation]{.kicker}
+::: {.slide title="权重矩阵是线性算子，不是扁平向量（Weight Matrices Are Linear Operators, Not Flat Vectors）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Permutation blindness of entrywise methods:** SGD, Momentum, and AdamW treat $\mathbf{W} \in \mathbb{R}^{m \times n}$ as $mn$ independent coordinates—shuffling entries of $\mathbf{W}$ leaves AdamW's steps unchanged.
-- **Operator geometry ($83.5\%$ of `TinyLM`):** Internal 2D weight matrices map layer activations $\mathbf{x} \in \mathbb{R}^n \mapsto \mathbf{y} = \mathbf{W}\mathbf{x} \in \mathbb{R}^m$.
-- **Central question:** What is the steepest descent direction when we bound the activation shift $\Delta\mathbf{y} = \Delta\mathbf{W}\,\mathbf{x}$?
+- **逐元素方法的置换盲：** SGD、动量和 AdamW 把 $\mathbf{W} \in \mathbb{R}^{m \times n}$ 当成 $mn$ 个独立坐标——打乱 $\mathbf{W}$ 的元素，AdamW 的步并不改变。
+- **算子几何（`TinyLM` 的 $83.5\%$）：** 内部的二维权重矩阵把层激活 $\mathbf{x} \in \mathbb{R}^n \mapsto \mathbf{y} = \mathbf{W}\mathbf{x} \in \mathbb{R}^m$。
+- **核心问题：** 当我们给激活的变化 $\Delta\mathbf{y} = \Delta\mathbf{W}\,\mathbf{x}$ 加上界时，最速下降的方向是什么？
 :::
 
 ::: {.col .fig .big}
@@ -508,17 +508,17 @@ Matrix Preconditioning and Muon<br>**steepest descent under norm balls · spectr
 :::
 :::
 
-::: {.slide title="Steepest Descent Depends on the Norm Ball"}
-[Geometry of Steepest Descent]{.kicker}
+::: {.slide title="最速下降取决于范数球（Steepest Descent Depends on the Norm Ball）"}
+[最速下降的几何]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-Given the first-order Taylor expansion $f(\mathbf{x} + \mathbf{d}) \approx f(\mathbf{x}) + \langle\mathbf{g}, \mathbf{d}\rangle$, the steepest descent step of radius $\eta > 0$ under a norm $\|\cdot\|$ solves (Bernstein & Newhouse, 2024):
+给定一阶泰勒展开 $f(\mathbf{x} + \mathbf{d}) \approx f(\mathbf{x}) + \langle\mathbf{g}, \mathbf{d}\rangle$，范数 $\|\cdot\|$ 下半径 $\eta > 0$ 的最速下降步求解的是（Bernstein 与 Newhouse，2024）：
 
 $$\mathbf{d}^\star = \operatorname*{argmin}_{\|\mathbf{d}\| \le \eta}\; \langle\mathbf{g}, \mathbf{d}\rangle$$
 
-- **1. Euclidean ball ($\|\mathbf{d}\|_2 \le \eta$):** Minimized along the negative gradient $\mathbf{d}^\star = -\eta\,\frac{\mathbf{g}}{\|\mathbf{g}\|_2}$ (the direction of **SGD**).
-- **2. Coordinate box ($\|\mathbf{d}\|_\infty = \max_i |d_i| \le \eta$):** Pushes every coordinate to its corner $\mathbf{d}^\star = -\eta\,\operatorname{sign}(\mathbf{g})$ (**sign descent**, smoothed by **Adam**).
+- **1. 欧几里得球（$\|\mathbf{d}\|_2 \le \eta$）：** 沿负梯度取到最小，$\mathbf{d}^\star = -\eta\,\frac{\mathbf{g}}{\|\mathbf{g}\|_2}$（**SGD** 的方向）。
+- **2. 坐标盒（$\|\mathbf{d}\|_\infty = \max_i |d_i| \le \eta$）：** 把每个坐标推到它所在的角落，$\mathbf{d}^\star = -\eta\,\operatorname{sign}(\mathbf{g})$（**符号下降**，再由 **Adam** 平滑）。
 :::
 
 ::: {.col .fig}
@@ -527,14 +527,14 @@ $$\mathbf{d}^\star = \operatorname*{argmin}_{\|\mathbf{d}\| \le \eta}\; \langle\
 :::
 :::
 
-::: {.slide title="Measuring Matrix Steps by the Spectral Operator Norm"}
-[Matrix Operator Geometry]{.kicker}
+::: {.slide title="用谱算子范数度量矩阵的一步（Measuring Matrix Steps by the Spectral Operator Norm）"}
+[矩阵算子的几何]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Spectral norm bounds activation shift:**
+- **谱范数给激活的变化加上界：**
   $$\|\Delta\mathbf{W}\,\mathbf{x}\|_2 \le \|\Delta\mathbf{W}\|_2\,\|\mathbf{x}\|_2, \quad \|\Delta\mathbf{W}\|_2 = \sigma_1(\Delta\mathbf{W})$$
-- **SVD vs. Frobenius norm:** For $\mathbf{G} = \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^\top = \sum_{i=1}^r \sigma_i\mathbf{u}_i\mathbf{v}_i^\top$, $\|\mathbf{G}\|_2 = \sigma_1$ measures the max directional stretch, whereas $\|\mathbf{G}\|_F = \sqrt{\sum_i \sigma_i^2}$ overstates an orthogonal $r=128$ update by $\sqrt{128} \approx 11.3\times$.
+- **奇异值分解与弗罗贝尼乌斯范数：** 对 $\mathbf{G} = \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^\top = \sum_{i=1}^r \sigma_i\mathbf{u}_i\mathbf{v}_i^\top$，$\|\mathbf{G}\|_2 = \sigma_1$ 度量最大的方向拉伸，而 $\|\mathbf{G}\|_F = \sqrt{\sum_i \sigma_i^2}$ 会把一次正交的 $r=128$ 更新夸大到 $\sqrt{128} \approx 11.3\times$。
 :::
 
 ::: {.col .fig}
@@ -543,14 +543,14 @@ $$\mathbf{d}^\star = \operatorname*{argmin}_{\|\mathbf{d}\| \le \eta}\; \langle\
 :::
 :::
 
-::: {.slide title="Under the Spectral Norm, Steepest Descent Is UVᵀ"}
-[The Orthogonalized Gradient]{.kicker}
+::: {.slide title="在谱范数下，最速下降就是 UVᵀ（Under the Spectral Norm, Steepest Descent Is UVᵀ）"}
+[正交化梯度]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Spectral steepest descent replaces every active singular value with $1$:**
+- **谱范数下的最速下降把每一个活跃奇异值换成 $1$：**
   $$\Delta\mathbf{W}^\star = \operatorname*{argmin}_{\|\Delta\mathbf{W}\|_2 \le \eta}\; \langle\mathbf{G}, \Delta\mathbf{W}\rangle = -\eta\,\mathbf{U}\mathbf{V}^\top$$
-- **Proof via trace duality:** For $\|\mathbf{A}\|_2 \le 1$, $\langle\mathbf{G}, \mathbf{A}\rangle = \sum_{i=1}^r \sigma_i (\mathbf{U}^\top\mathbf{A}\mathbf{V})_{ii} \ge -\sum_{i=1}^r \sigma_i = -\|\mathbf{G}\|_*$, achieved at $\mathbf{A} = -\mathbf{U}\mathbf{V}^\top$.
+- **借助迹对偶的证明：** 当 $\|\mathbf{A}\|_2 \le 1$ 时，$\langle\mathbf{G}, \mathbf{A}\rangle = \sum_{i=1}^r \sigma_i (\mathbf{U}^\top\mathbf{A}\mathbf{V})_{ii} \ge -\sum_{i=1}^r \sigma_i = -\|\mathbf{G}\|_*$，在 $\mathbf{A} = -\mathbf{U}\mathbf{V}^\top$ 处达到。
 :::
 
 ::: {.col .fig}
@@ -559,15 +559,15 @@ $$\mathbf{d}^\star = \operatorname*{argmin}_{\|\mathbf{d}\| \le \eta}\; \langle\
 :::
 :::
 
-::: {.slide title="Why Entrywise Sign Descent Can Collapse to Rank 1"}
-[Entrywise vs. Spectral Equalization]{.kicker}
+::: {.slide title="为什么逐元素的符号下降会坍缩到秩 1（Why Entrywise Sign Descent Can Collapse to Rank 1）"}
+[逐元素均衡与谱均衡]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Consider $\mathbf{G} = \begin{bmatrix}3 & 1\\ 1 & 1\end{bmatrix}$ ($\sigma_1 \approx 3.41, \sigma_2 \approx 0.59$):
-  - **Euclidean ($-\mathbf{G}/\|\mathbf{G}\|_F$):** Singular values $(0.99, 0.17)$ starve the second direction.
-  - **Coordinate box ($-\operatorname{sign}(\mathbf{G}) = -\mathbf{1}\mathbf{1}^\top$):** Singular values $(2.00, 0.00)$ **collapse to rank 1**.
-  - **Spectral ($-\mathbf{U}\mathbf{V}^\top = -\mathbf{I}_2$):** Singular values **$(1.00, 1.00)$** take a full step along every orthogonal feature mode.
+- 考虑 $\mathbf{G} = \begin{bmatrix}3 & 1\\ 1 & 1\end{bmatrix}$（$\sigma_1 \approx 3.41, \sigma_2 \approx 0.59$）：
+  - **欧几里得（$-\mathbf{G}/\|\mathbf{G}\|_F$）：** 奇异值 $(0.99, 0.17)$ 让第二个方向几乎分不到步长。
+  - **坐标盒（$-\operatorname{sign}(\mathbf{G}) = -\mathbf{1}\mathbf{1}^\top$）：** 奇异值 $(2.00, 0.00)$ **坍缩到秩 1**。
+  - **谱范数（$-\mathbf{U}\mathbf{V}^\top = -\mathbf{I}_2$）：** 奇异值 **$(1.00, 1.00)$** 沿着每一个正交的特征模式走满一步。
 :::
 
 ::: {.col .fig}
@@ -576,29 +576,29 @@ $$\mathbf{d}^\star = \operatorname*{argmin}_{\|\mathbf{d}\| \le \eta}\; \langle\
 :::
 :::
 
-::: {.slide title="Three Norm Geometries and Connection to Shampoo"}
-[Unifying Preconditioners]{.kicker}
+::: {.slide title="三种范数几何，以及与 Shampoo 的联系（Three Norm Geometries and Connection to Shampoo）"}
+[把预条件子统一起来]{.kicker}
 
-| Norm Constraint on Update | Steepest Direction | Linearized Decrease | Suited Parameter Group |
+| 更新上的范数约束 | 最速方向 | 线性化下降 | 适用的参数组 |
 | :--- | :--- | :--- | :--- |
-| **Euclidean ($\|\mathbf{d}\|_2 \le \eta$)** | $-\eta\,\mathbf{g}/\|\mathbf{g}\|_2$ | $\eta\,\|\mathbf{g}\|_2$ | Unstructured vector (SGD) |
-| **Coordinate Box ($\|\mathbf{d}\|_\infty \le \eta$)** | $-\eta\,\operatorname{sign}(\mathbf{g})$ | $\eta\,\|\mathbf{g}\|_1$ | Embeddings, 1D norms/biases, readout head (AdamW) |
-| **Spectral ($\|\Delta\mathbf{W}\|_2 \le \eta$)** | $-\eta\,\mathbf{U}\mathbf{V}^\top$ | $\eta\,\|\mathbf{G}\|_* = \eta\sum_i \sigma_i$ | Dense 2D hidden projection matrices (Muon) |
+| **欧几里得（$\|\mathbf{d}\|_2 \le \eta$）** | $-\eta\,\mathbf{g}/\|\mathbf{g}\|_2$ | $\eta\,\|\mathbf{g}\|_2$ | 无结构向量（SGD） |
+| **坐标盒（$\|\mathbf{d}\|_\infty \le \eta$）** | $-\eta\,\operatorname{sign}(\mathbf{g})$ | $\eta\,\|\mathbf{g}\|_1$ | 嵌入、一维归一化参数与偏置、读出头（AdamW） |
+| **谱范数（$\|\Delta\mathbf{W}\|_2 \le \eta$）** | $-\eta\,\mathbf{U}\mathbf{V}^\top$ | $\eta\,\|\mathbf{G}\|_* = \eta\sum_i \sigma_i$ | 稠密二维隐藏投影矩阵（Muon） |
 
-- **Muon is memoryless Shampoo:** **Shampoo** (Gupta et al., 2018) accumulates left and right Gram matrices $\mathbf{L}_t = \sum_{s \le t}\mathbf{G}_s\mathbf{G}_s^\top$ and $\mathbf{R}_t = \sum_{s \le t}\mathbf{G}_s^\top\mathbf{G}_s$ to precondition via $\mathbf{L}_t^{-1/4}\mathbf{G}_t\mathbf{R}_t^{-1/4}$. Evaluated on a single matrix $\mathbf{G} = \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^\top$:
+- **Muon 就是无记忆的 Shampoo：** **Shampoo**（Gupta 等人，2018）累积左、右两份格拉姆矩阵 $\mathbf{L}_t = \sum_{s \le t}\mathbf{G}_s\mathbf{G}_s^\top$ 与 $\mathbf{R}_t = \sum_{s \le t}\mathbf{G}_s^\top\mathbf{G}_s$，再用 $\mathbf{L}_t^{-1/4}\mathbf{G}_t\mathbf{R}_t^{-1/4}$ 做预条件。只在单个矩阵 $\mathbf{G} = \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^\top$ 上求值：
   $$(\mathbf{G}\mathbf{G}^\top)^{-1/4}\,\mathbf{G}\,(\mathbf{G}^\top\mathbf{G})^{-1/4} = \mathbf{U}\boldsymbol{\Sigma}^{-1/2}\mathbf{U}^\top \cdot \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^\top \cdot \mathbf{V}\boldsymbol{\Sigma}^{-1/2}\mathbf{V}^\top = \mathbf{U}\mathbf{V}^\top$$
 :::
 
-::: {.slide title="Orthogonalization Without SVD: Odd Matrix Polynomials"}
-[Newton–Schulz Iteration]{.kicker}
+::: {.slide title="不用奇异值分解的正交化：奇矩阵多项式（Orthogonalization Without SVD: Odd Matrix Polynomials）"}
+[牛顿–舒尔茨迭代]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Odd matrix polynomials preserve singular vectors:** For $\mathbf{X} = \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^\top$ and $\mathbf{A} = \mathbf{X}\mathbf{X}^\top = \mathbf{U}\boldsymbol{\Sigma}^2\mathbf{U}^\top$:
+- **奇矩阵多项式保持奇异向量：** 对 $\mathbf{X} = \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^\top$ 与 $\mathbf{A} = \mathbf{X}\mathbf{X}^\top = \mathbf{U}\boldsymbol{\Sigma}^2\mathbf{U}^\top$：
   $$p(\mathbf{X}) = (a\mathbf{I} + b\mathbf{A} + c\mathbf{A}^2)\mathbf{X} = \mathbf{U}\,p(\boldsymbol{\Sigma})\,\mathbf{V}^\top$$
-- **Two-step GPU recipe:**
-  1. Normalize $\mathbf{X}_0 = \mathbf{G} / (\|\mathbf{G}\|_F + \epsilon)$ so $\sigma_i \in [0, 1]$.
-  2. Apply $\mathbf{X}_{k+1} = p(\mathbf{X}_k)$ for $5$ fast matmul steps so $p^{(5)}(\sigma_i) \approx 1$.
+- **GPU 上的两步做法：**
+  1. 归一化 $\mathbf{X}_0 = \mathbf{G} / (\|\mathbf{G}\|_F + \epsilon)$，使 $\sigma_i \in [0, 1]$。
+  2. 做 $5$ 步快速矩阵乘法 $\mathbf{X}_{k+1} = p(\mathbf{X}_k)$，使 $p^{(5)}(\sigma_i) \approx 1$。
 :::
 
 ::: {.col .fig}
@@ -607,15 +607,15 @@ $$\mathbf{d}^\star = \operatorname*{argmin}_{\|\mathbf{d}\| \le \eta}\; \langle\
 :::
 :::
 
-::: {.slide title="Jordan et al.'s Tuned Quintic Newton–Schulz Polynomial"}
-[Trading Exact Asymptotics for 5-Step Speed]{.kicker}
+::: {.slide title="Jordan 等人调好的五次牛顿–舒尔茨多项式（Jordan et al.'s Tuned Quintic Newton–Schulz Polynomial）"}
+[用五步的速度换掉精确渐近]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- The classical cubic $p(x) = 1.5x - 0.5x^3$ converges to $1$ asymptotically, but its small slope at the origin ($p'(0) = 1.5$, so $1.5^5 \approx 7.6$) lifts small singular values far too slowly over $5$ iterations.
-- **Muon's tuned quintic** (Jordan et al., 2024) maximizes initial slope $p'(0) = 3.4445$ ($3.4445^5 \approx 485\times$ amplification):
+- 经典三次式 $p(x) = 1.5x - 0.5x^3$ 渐近地收敛到 $1$，但它在原点的斜率很小（$p'(0) = 1.5$，于是 $1.5^5 \approx 7.6$），$5$ 次迭代之内把小奇异值抬得远远太慢。
+- **Muon 调好的五次式**（Jordan 等人，2024）把初始斜率提到最大，$p'(0) = 3.4445$（放大倍数 $3.4445^5 \approx 485\times$）：
   $$p(x) = 3.4445\,x - 4.7750\,x^3 + 2.0315\,x^5$$
-- After $5$ iterations, every singular value in $[0.0015, 1]$ lands inside the band **$[0.68, 1.13]$**.
+- $5$ 次迭代之后，$[0.0015, 1]$ 中的每一个奇异值都落进窄带 **$[0.68, 1.13]$**。
 :::
 
 ::: {.col .fig}
@@ -624,15 +624,15 @@ $$\mathbf{d}^\star = \operatorname*{argmin}_{\|\mathbf{d}\| \le \eta}\; \langle\
 :::
 :::
 
-::: {.slide title="Implementing Newton–Schulz and Its FLOP Cost"}
-[Fast GPU Orthogonalization]{.kicker}
+::: {.slide title="实现牛顿–舒尔茨及其浮点运算开销（Implementing Newton–Schulz and Its FLOP Cost）"}
+[GPU 上的快速正交化]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Transposing tall matrices ($m > n$):** When $m > n$, we transpose $\mathbf{X} \leftarrow \mathbf{M}^\top$ so the Gram matrix $\mathbf{A} = \mathbf{X}\mathbf{X}^\top$ has the smaller dimension $\min(m,n) \times \min(m,n)$.
-- **Negligible FLOP overhead at scale:**
-  - For an $m \times n$ matrix ($m \le n$) and token batch size $B$, $5$ Newton–Schulz steps cost $5(4m^2 n + 2m^3)$ FLOPs vs. $6mnB$ FLOPs for forward + backward.
-  - Overhead is $\sim \frac{5m}{B}$: **$<1\%$** at production batch sizes ($B \sim 5 \times 10^5$ tokens) and $\sim 12\%$ on `TinyLM` ($m = 128, B = 4{,}096$).
+- **高矩阵要转置（$m > n$）：** 当 $m > n$ 时，取 $\mathbf{X} \leftarrow \mathbf{M}^\top$，使格拉姆矩阵 $\mathbf{A} = \mathbf{X}\mathbf{X}^\top$ 落在较小的尺寸 $\min(m,n) \times \min(m,n)$ 上。
+- **大规模下浮点运算的开销可以忽略：**
+  - 对 $m \times n$ 的矩阵（$m \le n$）和词元批量大小 $B$，$5$ 步牛顿–舒尔茨花费 $5(4m^2 n + 2m^3)$ 次浮点运算，前向加反向则是 $6mnB$ 次。
+  - 开销为 $\sim \frac{5m}{B}$：生产规模的批量（$B \sim 5 \times 10^5$ 个词元）下 **$<1\%$**，在 `TinyLM` 上（$m = 128, B = 4{,}096$）为 $\sim 12\%$。
 :::
 
 ::: {.col .fig}
@@ -641,16 +641,16 @@ $$\mathbf{d}^\star = \operatorname*{argmin}_{\|\mathbf{d}\| \le \eta}\; \langle\
 :::
 :::
 
-::: {.slide title="Singular Value Spectrum Collapse Under Newton–Schulz"}
-[Spectrum Flattening]{.kicker}
+::: {.slide title="牛顿–舒尔茨下奇异值谱的压扁（Singular Value Spectrum Collapse Under Newton–Schulz）"}
+[谱被拉平]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Applying `newton_schulz` to a $96 \times 64$ Gaussian matrix $\mathbf{G}$ (whose normalized singular values span $[0.02, 0.22]$) shows rapid spectrum collapse:
-  - **$k = 1$:** Lifted by up to $3.44\times$.
-  - **$k = 3$:** Entire spectrum compressed into $[0.68, 1.20]$.
-  - **$k = 5$:** Flattened into $[0.68, 1.13]$.
-- **Built-in noise damping:** Any trailing singular value below $0.15\%$ of $\|\mathbf{G}\|_F$ ($0.68 / 3.4445^5 \approx 0.0014$) stays small rather than being amplified to $1$.
+- 把 `newton_schulz` 用到一个 $96 \times 64$ 的高斯矩阵 $\mathbf{G}$ 上（它归一化之后的奇异值横跨 $[0.02, 0.22]$），谱会迅速压扁：
+  - **$k = 1$：** 最多抬高到 $3.44\times$。
+  - **$k = 3$：** 整条谱被压进 $[0.68, 1.20]$。
+  - **$k = 5$：** 拉平到 $[0.68, 1.13]$。
+- **内建的噪声抑制：** 任何低于 $\|\mathbf{G}\|_F$ 的 $0.15\%$ 的尾部奇异值（$0.68 / 3.4445^5 \approx 0.0014$）会保持很小，而不会被放大到 $1$。
 :::
 
 ::: {.col .fig}
@@ -659,15 +659,15 @@ $$\mathbf{d}^\star = \operatorname*{argmin}_{\|\mathbf{d}\| \le \eta}\; \langle\
 :::
 :::
 
-::: {.slide title="The Complete Muon Update and Entrywise RMS Alignment"}
-[Matching AdamW's Learning Rate]{.kicker}
+::: {.slide title="完整的 Muon 更新与逐元素均方根对齐（The Complete Muon Update and Entrywise RMS Alignment）"}
+[对齐 AdamW 的学习率]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Muon update ($\beta = 0.95$, Liu et al., 2025):**
+- **Muon 的更新（$\beta = 0.95$，Liu 等人，2025）：**
   $$\mathbf{W}_{t+1} = (1-\eta\lambda)\mathbf{W}_t - 0.2\eta\sqrt{\max(m,n)}\;\mathrm{NS}_5(\mathbf{G}_t + \beta\mathbf{M}_t)$$
-- **Why average before $\mathrm{NS}_5$?** Extracts persistent singular directions over $20$ steps before applying nonlinear orthogonalization.
-- **Why $0.2\sqrt{\max(m, n)}$?** Since $\text{RMS}(\mathbf{U}\mathbf{V}^\top) = 1/\sqrt{\max(m,n)}$, this multiplier sets the entrywise step RMS to **$0.2\,\eta$**, matching AdamW so both share a single $\eta$ and $\lambda$.
+- **为什么先平均再做 $\mathrm{NS}_5$？** 先在 $20$ 步上抽出持续存在的奇异方向，再做非线性的正交化。
+- **为什么是 $0.2\sqrt{\max(m, n)}$？** 因为 $\text{RMS}(\mathbf{U}\mathbf{V}^\top) = 1/\sqrt{\max(m,n)}$，这个乘数把逐元素步长的均方根设成 **$0.2\,\eta$**，与 AdamW 对齐，于是两者共用同一个 $\eta$ 和 $\lambda$。
 :::
 
 ::: {.col .fig}
@@ -676,23 +676,23 @@ $$\mathbf{d}^\star = \operatorname*{argmin}_{\|\mathbf{d}\| \le \eta}\; \langle\
 :::
 :::
 
-::: {.slide title="Implementing Muon from Scratch"}
-[Code Implementation]{.kicker}
+::: {.slide title="从零实现 Muon（Implementing Muon from Scratch）"}
+[代码实现]{.kicker}
 
-`Muon` keeps **one momentum buffer (`buf`) per parameter**, half of AdamW's optimizer state:
+`Muon` 为**每个参数保留一份动量缓冲区（`buf`）**，是 AdamW 优化器状态的一半：
 
 @-muon-the-update
 :::
 
-::: {.slide title="Partitioning Parameters: The Muon + AdamW Hybrid"}
-[Hybrid Architecture]{.kicker}
+::: {.slide title="划分参数：Muon + AdamW 混合优化器（Partitioning Parameters: The Muon + AdamW Hybrid）"}
+[混合架构]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Spectral-norm geometry applies specifically to dense linear transformations between continuous activation vectors:
-  - **Routed to Muon ($8$ tensors, $393{,}216$ params, $83.5\%$):** All internal 2D block matrices (`qkv`, `proj`, `mlp1`, `mlp2` across both Transformer blocks), with decoupled weight decay $\lambda = 0.1$.
-  - **Routed to AdamW ($22$ tensors, $77{,}568$ params, $16.5\%$):** Token/position embedding lookup tables, 1D biases and LayerNorm scales, and the vocabulary readout `head` ($\lambda = 0$).
-- **42% optimizer-state memory reduction:** Storing 1 buffer on $83.5\%$ of parameters and 2 buffers on $16.5\%$ uses $0.835(1) + 0.165(2) = 1.165$ buffers/param instead of $2.0$ ($58\%$ of AdamW's state memory).
+- 谱范数的几何专门适用于连续激活向量之间的稠密线性变换：
+  - **分给 Muon（$8$ 个张量，$393{,}216$ 个参数，$83.5\%$）：** 两个 Transformer 块里全部的内部二维矩阵（`qkv`、`proj`、`mlp1`、`mlp2`），解耦的权重衰减 $\lambda = 0.1$。
+  - **分给 AdamW（$22$ 个张量，$77{,}568$ 个参数，$16.5\%$）：** 词元与位置的嵌入查找表、一维偏置和层归一化的缩放系数，以及词表读出 `head`（$\lambda = 0$）。
+- **优化器状态的内存减少 $42\%$：** 在 $83.5\%$ 的参数上存 $1$ 份缓冲区，在 $16.5\%$ 上存 $2$ 份，用的是每个参数 $0.835(1) + 0.165(2) = 1.165$ 份缓冲区，而不是 $2.0$ 份（AdamW 状态内存的 $58\%$）。
 :::
 
 ::: {.col .fig}
@@ -701,14 +701,14 @@ $$\mathbf{d}^\star = \operatorname*{argmin}_{\|\mathbf{d}\| \le \eta}\; \langle\
 :::
 :::
 
-::: {.slide title="Benchmarking Muon + AdamW vs. AdamW on TinyLM"}
-[Training & Validation Trajectories]{.kicker}
+::: {.slide title="在 TinyLM 上对照 Muon + AdamW 与 AdamW（Benchmarking Muon + AdamW vs. AdamW on TinyLM）"}
+[训练与验证的轨迹]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Sweeping both `AdamW` and the `Muon + AdamW` hybrid across $\eta \in \{10^{-3}, 3{\times}10^{-3}, 10^{-2}, 3{\times}10^{-2}, 10^{-1}\}$ ($\lambda = 0.1$ on hidden matrices, $2{,}000$ steps from identical initial weights):
-  - **Fast early progress:** At step $500$, Muon+AdamW leads validation loss by **$>0.10$ nats** (about $1.7$–$1.75$ vs. $1.88$ nats).
-  - **Earlier threshold crossing:** Crosses $1.60$ validation nats at least **$250$ steps earlier** than AdamW.
+- 让 `AdamW` 和 `Muon + AdamW` 混合优化器扫过 $\eta \in \{10^{-3}, 3{\times}10^{-3}, 10^{-2}, 3{\times}10^{-2}, 10^{-1}\}$（隐藏矩阵上 $\lambda = 0.1$，从相同的初始权重出发走 $2{,}000$ 步）：
+  - **早期进展快：** 第 $500$ 步，Muon+AdamW 的验证损失领先 **$>0.10$ 奈特**（大约 $1.7$–$1.75$，AdamW 约为 $1.88$ 奈特）。
+  - **更早越过阈值：** 到达 $1.60$ 验证奈特的时间比 AdamW 至少**早 $250$ 步**。
 :::
 
 ::: {.col .fig}
@@ -719,34 +719,34 @@ $$\mathbf{d}^\star = \operatorname*{argmin}_{\|\mathbf{d}\| \le \eta}\; \langle\
 @!muon-the-race-on-the-language-model-3[out=1]
 :::
 
-::: {.slide title="High-Rate Stability: Muon+AdamW Trains at 3× Higher LR"}
-[Usable Learning-Rate Window]{.kicker}
+::: {.slide title="高学习率下的稳定性：Muon+AdamW 能以 3 倍的学习率训练（High-Rate Stability: Muon+AdamW Trains at 3× Higher LR）"}
+[可用的学习率窗口]{.kicker}
 
 ::: {.cols}
 ::: {.col}
-- **AdamW learning-rate sweep:**
-  - At $\eta = 0.03$ ($3\times$ above the top of its usable window, $\eta = 0.01$), AdamW stalls above $2.4$ nats because early rank-1 sign updates have spectral norm $\sqrt{\min(m,n)} \approx 11\times$ larger than an orthogonalized update of equal entry RMS.
+- **AdamW 的学习率扫描：**
+  - 在 $\eta = 0.03$（比它可用窗口的上沿 $\eta = 0.01$ 高 $3\times$）时，AdamW 停在 $2.4$ 奈特以上，因为早期秩 $1$ 的符号更新，其谱范数比逐元素均方根相同的正交化更新大约大 $\sqrt{\min(m,n)} \approx 11\times$。
 
 @!muon-the-race-on-the-language-model-1
 :::
 
 ::: {.col}
-- **Muon + AdamW hybrid sweep:**
-  - By bounding the spectral norm of every hidden matrix update, the hybrid remains trainable at $\eta = 0.03$ (validation loss about $1.67$), expanding the usable LR window upward by $3\times$.
+- **Muon + AdamW 混合优化器的扫描：**
+  - 由于每一个隐藏矩阵更新的谱范数都被加上了界，混合优化器在 $\eta = 0.03$ 时仍然可以训练（验证损失大约 $1.67$），把可用学习率窗口的上沿扩大了 $3\times$。
 
 @!muon-the-race-on-the-language-model-2
 :::
 :::
 :::
 
-::: {.slide title="Scaling Muon to Long Pretraining Runs and QK-Clip"}
-[Long-Horizon Pretraining Caveats]{.kicker}
+::: {.slide title="把 Muon 用到长时间预训练，以及查询–键裁剪（Scaling Muon to Long Pretraining Runs and QK-Clip）"}
+[长程预训练要注意的地方]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Step reductions shrink with size: ≈1.4× at 0.1B to ≈1.1× at 1.2B parameters (Wen et al., 2025).** Kimi K2 (1T, 2025) trains with Muon, with no AdamW run to compare. Long runs need two safeguards:
-- **1. Decoupled weight decay ($\lambda > 0$) is mandatory:** Because $\mathrm{NS}_5$ normalizes singular values to $\sim 1$ at every step, weight norms $\|\mathbf{W}\|_F$ grow unboundedly without $(1-\eta\lambda)$ shrinkage.
-- **2. Bilinear QK-Clip:** Attention logits $\mathbf{q}^\top\mathbf{k} = \mathbf{x}^\top\mathbf{W}_Q^\top\mathbf{W}_K\mathbf{x}$ are a product of two matrices; rescaling $\mathbf{W}_Q, \mathbf{W}_K$ when max logits exceed $100$ prevents softmax saturation.
+- **步数上的缩减随规模变小：$0.1\text{B}$ 参数时 $\approx 1.4\times$，到 $1.2\text{B}$ 时 $\approx 1.1\times$（Wen 等人，2025）。** Kimi K2（$1\text{T}$，2025）用 Muon 训练，没有 AdamW 的运行可以对照。长时间的训练需要两道保障：
+- **1. 解耦的权重衰减（$\lambda > 0$）是必须的：** 因为 $\mathrm{NS}_5$ 每一步都把奇异值归一化到 $\sim 1$，若没有 $(1-\eta\lambda)$ 的收缩，权重范数 $\|\mathbf{W}\|_F$ 会无界地增长。
+- **2. 双线性查询–键裁剪（bilinear QK-Clip）：** 注意力 logit $\mathbf{q}^\top\mathbf{k} = \mathbf{x}^\top\mathbf{W}_Q^\top\mathbf{W}_K\mathbf{x}$ 是两个矩阵的乘积；当最大 logit 超过 $100$ 时重新缩放 $\mathbf{W}_Q, \mathbf{W}_K$，以免 softmax 饱和（saturation）。
 :::
 
 ::: {.col .fig .big}
@@ -755,36 +755,35 @@ $$\mathbf{d}^\star = \operatorname*{argmin}_{\|\mathbf{d}\| \le \eta}\; \langle\
 :::
 :::
 
-::: {.slide title="Concept Check: Spectral Norm, Quintic, and RMS Scale"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：谱范数、五次式与均方根缩放（Concept Check: Spectral Norm, Quintic, and RMS Scale）"}
+[检查你的理解]{.kicker}
 
-Work out the exact numerical answer for each Muon design question:
+为下面每一个关于 Muon 设计的问题算出精确的数值：
 
-1. **Entrywise RMS matching:** For `TinyLM`'s first MLP matrix $\mathbf{W} \in \mathbb{R}^{512 \times 128}$, what is the Frobenius norm and entrywise RMS of an exact orthogonal matrix $\mathbf{U}\mathbf{V}^\top \in \mathbb{R}^{512 \times 128}$, and what does the multiplier $0.2\sqrt{\max(512, 128)}$ turn that entrywise RMS into?
-2. **Why embeddings stay with AdamW:** Suppose a minibatch contains token $A$ $500$ times and token $B$ once, so the embedding gradient matrix $\mathbf{G}$ has two nonzero rows $\mathbf{g}_A \perp \mathbf{g}_B$ with $\|\mathbf{g}_A\|_2 = 500\,\|\mathbf{g}_B\|_2$. What does exact orthogonalization $\mathbf{U}\mathbf{V}^\top$ do to those two rows, and what does AdamW do instead?
-3. **3-step vs. 5-step Newton–Schulz reach:** Given initial quintic slope $p'(0) = 3.4445$, how large must a normalized singular value $\sigma / \|\mathbf{G}\|_F$ be to reach $0.68$ in $3$ iterations versus $5$ iterations?
+1. **逐元素均方根的对齐：** 对 `TinyLM` 的第一层 MLP 矩阵 $\mathbf{W} \in \mathbb{R}^{512 \times 128}$，精确正交矩阵 $\mathbf{U}\mathbf{V}^\top \in \mathbb{R}^{512 \times 128}$ 的弗罗贝尼乌斯范数和逐元素均方根各是多少？乘数 $0.2\sqrt{\max(512, 128)}$ 把这个逐元素均方根变成多少？
+2. **为什么嵌入留在 AdamW：** 设一个小批量里词元 $A$ 出现 $500$ 次、词元 $B$ 出现一次，于是嵌入的梯度矩阵 $\mathbf{G}$ 有两个非零行 $\mathbf{g}_A \perp \mathbf{g}_B$，且 $\|\mathbf{g}_A\|_2 = 500\,\|\mathbf{g}_B\|_2$。精确正交化 $\mathbf{U}\mathbf{V}^\top$ 对这两行做什么？AdamW 又做什么？
+3. **三步与五步牛顿–舒尔茨能到达哪里：** 给定五次式的初始斜率 $p'(0) = 3.4445$，一个归一化奇异值 $\sigma / \|\mathbf{G}\|_F$ 要在 $3$ 次迭代里达到 $0.68$，和在 $5$ 次迭代里达到 $0.68$，分别至少要多大？
 :::
 
-::: {.slide title="Concept Check: Spectral Norm, Quintic, and RMS Scale (answers)"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：谱范数、五次式与均方根缩放（答案）（Concept Check: Spectral Norm, Quintic, and RMS Scale (answers)）"}
+[检查你的理解]{.kicker}
 
 ::: {.d2l-note}
-**Answers:**
+**答案：**
 
-1. $\mathbf{U}\mathbf{V}^\top$ has $\min(512, 128) = 128$ unit singular values, so $\|\mathbf{U}\mathbf{V}^\top\|_F = \sqrt{128}$ across $512 \times 128 = 65{,}536$ entries, giving entry RMS $\sqrt{\frac{128}{512 \times 128}} = \frac{1}{\sqrt{512}} \approx 0.0442$. Multiplying by $0.2\sqrt{512} \approx 4.525$ yields an exact entrywise RMS of **$0.2$**.
-2. Both active rows of $\mathbf{U}\mathbf{V}^\top$ get unit $\ell_2$ norm (coupling rare and frequent token directions across the vocabulary), whereas AdamW normalizes each row entry by its own historical EMA $\sqrt{\hat{v}_{t,ij}}$ independently.
-3. Three steps amplify small values by at most $3.4445^3 \approx 40.9$, requiring $\sigma/\|\mathbf{G}\|_F \ge 0.68/40.9 \approx$ **$1.66\%$**; five steps amplify by $3.4445^5 \approx 485$, reaching down to **$0.14\%$**.
+1. $\mathbf{U}\mathbf{V}^\top$ 有 $\min(512, 128) = 128$ 个等于 $1$ 的奇异值，因此在 $512 \times 128 = 65{,}536$ 个元素上 $\|\mathbf{U}\mathbf{V}^\top\|_F = \sqrt{128}$，逐元素均方根为 $\sqrt{\frac{128}{512 \times 128}} = \frac{1}{\sqrt{512}} \approx 0.0442$。乘上 $0.2\sqrt{512} \approx 4.525$，得到的逐元素均方根恰好是 **$0.2$**。
+2. $\mathbf{U}\mathbf{V}^\top$ 的两个活跃行都会得到单位 $\ell_2$ 范数（把词表里罕见词元和常见词元的方向耦合在一起），而 AdamW 则用每个元素自己的历史指数移动平均（exponential moving average, EMA）$\sqrt{\hat{v}_{t,ij}}$ 独立地做归一化。
+3. 三步最多把小的值放大 $3.4445^3 \approx 40.9$ 倍，因此需要 $\sigma/\|\mathbf{G}\|_F \ge 0.68/40.9 \approx$ **$1.66\%$**；五步放大 $3.4445^5 \approx 485$ 倍，可以低至 **$0.14\%$**。
 :::
 :::
 
-::: {.slide title="Summary: Norm Balls, Newton–Schulz, and Muon"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：范数球、牛顿–舒尔茨与 Muon（Summary: Norm Balls, Newton–Schulz, and Muon）"}
+[要点]{.kicker}
 
-| Concept / Component | Mathematical Formula | Computational / Memory Property | Deep Learning Role |
+| 概念 / 组件 | 数学公式 | 计算与内存上的性质 | 在深度学习（deep learning）中的作用 |
 | :--- | :--- | :--- | :--- |
-| **Spectral Steepest Descent** | $\operatorname*{argmin}_{\|\Delta\mathbf{W}\|_2 \le \eta}\langle\mathbf{G}, \Delta\mathbf{W}\rangle = -\eta\,\mathbf{U}\mathbf{V}^\top$ | Sets all active singular values of $\mathbf{G}$ to $1$; decrease $\eta\|\mathbf{G}\|_*$ | Bounds worst-case activation shift $\|\Delta\mathbf{W}\mathbf{x}\|_2 / \|\mathbf{x}\|_2 \le \eta$ |
-| **Newton–Schulz Quintic** | $p(\mathbf{X}) = 3.4445\mathbf{X} - 4.7750\mathbf{A}\mathbf{X} + 2.0315\mathbf{A}^2\mathbf{X}$ | $5$ matmul iterations lift $\sigma/\|\mathbf{G}\|_F \ge 0.15\%$ into $[0.68, 1.13]$ | Approximates $\mathbf{U}\mathbf{V}^\top$ on GPUs with $\sim 5m/B < 1\%$ FLOP overhead |
-| **Muon Update & Scale** | $\mathbf{W}_{t+1} = (1-\eta\lambda)\mathbf{W}_t - 0.2\eta\sqrt{\max(m,n)}\,\mathrm{NS}_5(\mathbf{G}_t+\beta\mathbf{M}_t)$ | $1$ momentum buffer per matrix ($\beta = 0.95$); entry RMS $\approx 0.2\eta$ | Shares $\eta$ and $\lambda$ directly with AdamW; cuts state memory by $42\%$ |
-| **Muon + AdamW Hybrid** | Muon on hidden 2D matrices ($84\%$); AdamW on emb/head/1D ($16\%$) | $3\times$ higher upper stable LR on `TinyLM`; $\approx 1.4\times$ fewer steps at 0.1B, $\approx 1.1\times$ at 1.2B | Pair with decoupled weight decay $\lambda > 0$ (and QK-Clip at extreme scale) |
+| **谱范数下的最速下降** | $\operatorname*{argmin}_{\|\Delta\mathbf{W}\|_2 \le \eta}\langle\mathbf{G}, \Delta\mathbf{W}\rangle = -\eta\,\mathbf{U}\mathbf{V}^\top$ | 把 $\mathbf{G}$ 的全部活跃奇异值设为 $1$；下降量为 $\eta\|\mathbf{G}\|_*$ | 约束最坏情况下的激活变化 $\|\Delta\mathbf{W}\mathbf{x}\|_2 / \|\mathbf{x}\|_2 \le \eta$ |
+| **牛顿–舒尔茨五次式** | $p(\mathbf{X}) = 3.4445\mathbf{X} - 4.7750\mathbf{A}\mathbf{X} + 2.0315\mathbf{A}^2\mathbf{X}$ | $5$ 次矩阵乘法把 $\sigma/\|\mathbf{G}\|_F \ge 0.15\%$ 抬进 $[0.68, 1.13]$ | 在 GPU 上以 $\sim 5m/B < 1\%$ 的浮点运算开销逼近 $\mathbf{U}\mathbf{V}^\top$ |
+| **Muon 的更新与缩放** | $\mathbf{W}_{t+1} = (1-\eta\lambda)\mathbf{W}_t - 0.2\eta\sqrt{\max(m,n)}\,\mathrm{NS}_5(\mathbf{G}_t+\beta\mathbf{M}_t)$ | 每个矩阵 $1$ 份动量缓冲区（$\beta = 0.95$）；逐元素均方根 $\approx 0.2\eta$ | 与 AdamW 直接共用 $\eta$ 和 $\lambda$；状态内存减少 $42\%$ |
+| **Muon + AdamW 混合** | 隐藏二维矩阵用 Muon（$84\%$）；嵌入、头和一维参数用 AdamW（$16\%$） | 在 `TinyLM` 上稳定学习率的上限高 $3\times$；$0.1\text{B}$ 时步数少 $\approx 1.4\times$，$1.2\text{B}$ 时少 $\approx 1.1\times$ | 配上解耦的权重衰减 $\lambda > 0$（极大规模时再加上查询–键裁剪） |
 :::
-

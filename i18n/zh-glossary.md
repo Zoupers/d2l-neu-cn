@@ -318,3 +318,29 @@
 | design space | 设计空间（design space） |
 | wall-clock time | 墙钟时间（wall-clock time） |
 | AlexNet, VGG, NiN, GoogLeNet, Inception, ResNeXt, DenseNet, MobileNet, ConvNeXt, RegNet, RepVGG, Mixup, CutMix, ImageNet | 不译 |
+
+## 序列模型
+
+| 英文 | 中文 |
+|---|---|
+| sequence model | 序列模型（sequence model） |
+| language model | 语言模型（language model） |
+| n-gram | n 元语法（n-gram） |
+| Markov model | 马尔可夫模型（Markov model） |
+| perplexity | 困惑度（perplexity） |
+| bits per byte | 每字节比特（bits per byte） |
+| Laplace smoothing | 拉普拉斯平滑（Laplace smoothing） |
+| Kneser–Ney | 不译；称作 Kneser–Ney 平滑 |
+| autoregressive | 自回归（autoregressive） |
+| teacher forcing | 教师强制（teacher forcing） |
+| gradient clipping | 梯度裁剪（gradient clipping） |
+| backpropagation through time, BPTT | 通过时间的反向传播（backpropagation through time, BPTT） |
+| truncated BPTT | 截断的通过时间的反向传播（truncated backpropagation through time） |
+| vanishing / exploding gradient | 梯度消失（vanishing gradient）/ 梯度爆炸（exploding gradient） |
+| decoding / greedy decoding | 解码（decoding）/ 贪心解码（greedy decoding） |
+| beam search | 束搜索（beam search） |
+| byte pair encoding, BPE | 字节对编码（byte pair encoding, BPE） |
+| tokenizer / tokenization | 分词器（tokenizer）/ 分词（tokenization）；不要写成「词元分析器」或「词元化器」 |
+| subword | 子词（subword） |
+| special token | 特殊词元（special token） |
+| The Time Machine | 《时间机器》（*The Time Machine*） |

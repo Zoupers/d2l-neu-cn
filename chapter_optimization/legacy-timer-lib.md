@@ -1,44 +1,22 @@
-# Legacy Timer Library (build-only, unlisted)
+# 旧版计时库（仅构建，不列入目录）（Legacy Timer Library (build-only, unlisted)）
 
 <!--
-This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
-rendered or executed as a notebook. `make lib` (`tools/build_lib.py`) only
-scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
-`LIB_ONLY_FILES`. It carries all four framework variants of `Timer` (the
-file name predates the arrival of the current PyTorch/JAX one):
-  * `%%tab pytorch, jax` (`time.perf_counter`, cell id
-    `minibatch-sgd-vectorization-and-caches-2`): moved here byte for byte, id
-    included, from `chapter_optimization/sgd.md` in the 2026-11 pass, which
-    cut the timing helpers from that section.
-  * `%%tab tensorflow, mxnet` (`time.time`, no cell id): the class is byte
-    for byte the one that `sgd.md` held in an untagged cell until 2026-11;
-    only the tab line is new.
-The hidden label below keeps the "Defined in :numref:`sec_minibatch_sgd`"
-docstring, so the extracted d2l/_blocks shards, and with them the freshness
-fingerprints of every consumer, are unchanged. No section of the
-Optimization chapter mentions `d2l.Timer` (it times with `d2l.Benchmark`);
-the code that calls it lives in the Image Models part, the Attic and the
-Tools appendix:
+本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行。`make lib`（`tools/build_lib.py`）只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外。它收录 `Timer` 的全部四种框架（framework）变体（variant）——文件名早于现在这个 PyTorch/JAX 实现的到来：
+  * `%%tab pytorch, jax`（`time.perf_counter`，单元格标识（cell id） `minibatch-sgd-vectorization-and-caches-2`）：在删去该节计时辅助函数的 2026-11 那一轮里，这段代码连同其标识从 `chapter_optimization/sgd.md` 逐字节移到了这里。
+  * `%%tab tensorflow, mxnet`（`time.time`，没有单元格标识）：这个类（class）与 `sgd.md` 在 2026-11 之前放在未标注（untagged）单元格里的那个类逐字节相同；只有标签页（tab）那一行是新的。
+下面的隐藏节标签（label）保留文档字符串（docstring）中的 "Defined in :numref:`sec_minibatch_sgd`"，使抽取出的 d2l/_blocks 分片（shard）保持不变，每一个使用方（consumer）的新鲜度指纹（freshness fingerprint）也随之保持不变。优化（Optimization）一章没有任何一节提到 `d2l.Timer`（这一章用 `d2l.Benchmark` 计时）；调用它的代码位于图像模型（Image Models）部分、阁楼（Attic）和工具附录（Tools appendix）：
   * `chapter_computer-vision/{image-augmentation,kaggle-cifar10,kaggle-dog,ssd}.md`
   * `chapter_recommender-systems/{mf,autorec,neumf}.md`
-  * `chapter_appendix-tools-for-deep-learning/utils.md` (training helpers)
+  * `chapter_appendix-tools-for-deep-learning/utils.md`（训练（training）辅助函数）
 
-Two things remain to be done, neither in a chapter-9 pass:
-  * The docstring now points a reader to a section that does not show the
-    class: `help(d2l.Timer)` names `sec_minibatch_sgd`, and no rendered page
-    defines `Timer`. Correcting the pointer changes the shard and marks every
-    consumer above stale, so it waits for the next full re-execution of the
-    book. At that point move the pytorch,jax cell, with its id, to a rendered
-    home (`utils.md`, `sec_utils`, where the training helpers first call it),
-    tagged `pytorch, jax` and never untagged.
-  * The tensorflow/mxnet cell can be removed when the consumers above drop
-    their TensorFlow and MXNet tabs.
+还有两件事要做，都不属于第 9 章这一轮：
+  * 文档字符串现在把读者指向一个并不展示这个类的节：`help(d2l.Timer)` 点名 `sec_minibatch_sgd`，却没有任何渲染出来的页面定义 `Timer`。改正这个指向会改变分片，并把上面每一个使用方标成过期（stale），因此要等到全书下一次完整重新执行。到那时，把 pytorch、jax 单元格连同它的标识，搬到一个会渲染出来的位置（`utils.md`，`sec_utils`，训练辅助函数第一次调用它的地方），标成 `pytorch, jax`，且永远不要改成未标注。
+  * 上面的使用方去掉各自的 TensorFlow 与 MXNet 标签页之后，就可以删掉 tensorflow/mxnet 单元格。
 -->
 
-<!-- This label is NOT rendered (this file is build-only). It exists only so
-`build_lib.py`'s `find_section_label` writes the same "Defined in
-:numref:`…`" docstring suffix that the classes carried at their original
-home. -->
+<!-- 这个节标签不会被渲染（本文件仅构建）。它存在的唯一目的，是让
+`build_lib.py` 的 `find_section_label` 写出这些类在原处所带的同一个 "Defined in
+:numref:`…`" 文档字符串后缀。 -->
 :label:`sec_minibatch_sgd`
 
 ```{.python .input}

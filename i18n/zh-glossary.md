@@ -257,3 +257,34 @@
 | seed | 随机种子（seed） |
 | straight-through estimator | 直通估计器（straight-through estimator） |
 | safetensors / pickle | 不译 |
+
+## 卷积神经网络
+
+| 英文 | 中文 |
+|---|---|
+| convolutional neural network, CNN | 卷积神经网络（convolutional neural network, CNN） |
+| convolution | 卷积（convolution） |
+| convolutional layer | 卷积层（convolutional layer） |
+| cross-correlation | 互相关（cross-correlation） |
+| kernel（卷积的权重窗） | 卷积核（kernel） |
+| filter | 滤波器（filter） |
+| feature map | 特征图（feature map） |
+| receptive field | 感受野（receptive field） |
+| translation equivariance | 平移等变性（translation equivariance） |
+| translation invariance | 平移不变性（translation invariance） |
+| locality | 局部性（locality） |
+| weight sharing | 权重共享（weight sharing） |
+| padding / zero padding | 填充（padding）/ 零填充（zero padding） |
+| stride | 步幅（stride） |
+| dilation / dilated convolution | 空洞（dilation）/ 空洞卷积（dilated convolution） |
+| pooling | 池化（pooling）；不要写成「汇聚」 |
+| maximum / average / global pooling | 最大池化 / 平均池化 / 全局池化 |
+| channel | 通道（channel） |
+| downsampling | 下采样（downsampling） |
+| edge detection | 边缘检测（edge detection） |
+| 1×1 convolution | 一乘一卷积（1×1 convolution） |
+| grouped convolution | 分组卷积（grouped convolution） |
+| depthwise convolution | 逐通道卷积（depthwise convolution） |
+| stem（网络前几层） | 茎（stem）；不要写成「词干」 |
+| im2col | 图像展开成矩阵（im2col） |
+| LeNet | 不译 |

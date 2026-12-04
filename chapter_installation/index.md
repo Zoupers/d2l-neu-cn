@@ -7,7 +7,7 @@
 
 ## 选择框架（Choosing a Framework）
 
-如果你还没有明确的偏好，我们建议从 **PyTorch** 开始：它是唯一覆盖本书每一章的框架。基础（Basics）（:numref:`chap_preliminaries` 至 :numref:`chap_rnn`）、图像模型（Image Models）（:numref:`chap_cv`）、深度学习数学（Mathematics for Deep Learning）（:numref:`chap_mdl-linear-algebra` 至 :numref:`chap_mdl-dynamics`）以及深度学习工具（Tools for Deep Learning）（:numref:`chap_appendix_tools`）这几个部分，在全部四个框架（PyTorch、JAX、TensorFlow 与 MXNet）中都有实现。进阶（Advanced）部分（:numref:`chap_optimization` 至 :numref:`chap_diffusion`）在 PyTorch 与 JAX 中实现，语言模型（language model）部分（自 :numref:`chap_lm_pretrained` 起）则在 PyTorch 中实现。
+如果你还没有明确的偏好，我们建议从 **PyTorch** 开始：它是唯一覆盖本书每一章的框架。基础（Basics）（:numref:`chap_preliminaries` 至 :numref:`chap_rnn`）、图像模型（Image Models）（:numref:`chap_cv`）、深度学习数学（Mathematics for Deep Learning）（:numref:`chap_mdl-linear-algebra` 至 :numref:`chap_mdl-dynamics`）以及深度学习工具（Tools for Deep Learning）（:numref:`chap_appendix_tools`）这几个部分，在全部四个框架（PyTorch、JAX、TensorFlow 与 MXNet）中都有实现。进阶（Advanced）部分（:numref:`chap_optimization` 至 :numref:`chap_diffusion`）在 PyTorch 与 JAX 中实现[，语言模型（language model）部分（自 :numref:`chap_lm_pretrained` 起）则在 PyTorch 中实现]{.content-visible when-profile="staging"}。
 
 起步并不需要专用硬件：前几章在任何现代笔记本电脑的 CPU 上都能顺畅运行。等到后面训练（training）更大的卷积神经网络（convolutional neural network）、Transformer 和生成模型（generative model）时，GPU 才会变得重要。
 
@@ -78,6 +78,7 @@ uv run --no-sync jupyter lab
 
 JupyterLab 通常会在默认的网页浏览器里自动打开一个标签页；如果没有，请把终端里打印出来的本地 `http://localhost:...` 网址复制到浏览器中打开。传入 `--no-sync` 会让 `uv` 直接在你刚刚用 `uv pip sync` 同步好的那个 CPU 或 GPU 环境里运行。
 
+::: {.content-visible when-profile="staging"}
 对于语言模型部分（:numref:`chap_lm_pretrained` 及之后），PyTorch 压缩包（`d2l-pytorch.zip`）还包含 `pylock.lm-cpu.toml` 和 `pylock.lm-gpu.toml`。它们在 PyTorch 之上加入 Hugging Face 的 `transformers`、`accelerate`、OpenAI 客户端，以及用于检索和数据策管（data curation）的库。请把这些额外依赖放在单独的 `.venv-lm` 虚拟环境里，这样主 `.venv` 可以保持轻量：
 
 ```bash
@@ -85,6 +86,7 @@ uv venv --python 3.12 .venv-lm
 VIRTUAL_ENV=.venv-lm uv pip sync pylock.lm-cpu.toml
 VIRTUAL_ENV=.venv-lm uv run --no-sync jupyter lab
 ```
+:::
 
 ## 搭建 GPU 环境（Setting Up a GPU Environment）
 

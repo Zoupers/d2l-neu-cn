@@ -114,7 +114,7 @@
 #### 搜索、排序与推荐（Search, Ranking, and Recommendation）
 :label:`subsec_recommender_systems`
 
-在搜索和检索中，目标是对照一条查询（query）为候选打分，并把最相关的项目排在最前面，无论是给网页排序，还是从文档集合中检索参考段落，好让语言模型能为自己的回答提供依据（:numref:`chap_lm_encoders`）。*推荐系统*（recommender system）再加上*个性化*（personalization）：既用显式反馈（星级评分），也用隐式信号（点击、观看时长、被跳过的曲目），把数百万的电影、歌曲或商品匹配到个人的口味。
+在搜索和检索中，目标是对照一条查询（query）为候选打分，并把最相关的项目排在最前面，无论是给网页排序，还是从文档集合中检索参考段落，好让语言模型能为自己的回答提供依据[（:numref:`chap_lm_encoders`）]{.content-visible when-profile="staging"}。*推荐系统*（recommender system）再加上*个性化*（personalization）：既用显式反馈（星级评分），也用隐式信号（点击、观看时长、被跳过的曲目），把数百万的电影、歌曲或商品匹配到个人的口味。
 
 朴素的预测式推荐器暗藏着微妙的陷阱。反馈是*删失*（censored）的，因为人们给自己喜爱或厌恶的电影打分的次数，远多于给平庸的电影打分。更糟的是，已经部署的推荐会改变用户接下来看到什么，从而形成*反馈回路*（feedback loop）：热门项目仅仅因为被展示过就积累点击，这又使重新训练的模型更加起劲地推送它们。
 
@@ -169,7 +169,7 @@ Word-for-word:    Have you yourself already this excellent textbook looked at?
 ![强化学习与环境之间的交互。](../img/rl-environment.svg)
 :label:`fig_rl-environment`
 
-深度强化学习最先抓住公众的想象力，是靠从像素掌握 Atari 游戏 :cite:`mnih2015human`，以及在围棋中击败人类世界冠军 :cite:`Silver.Huang.Maddison.ea.2016`。今天，它也处于语言模型后训练（post-training）的核心：候选的回答要么由学到的人类偏好模型来打分 :cite:`Christiano.Leike.Brown.ea.2017,ouyang2022training`，要么由自动验证器来打分，这些验证器执行单元测试，或检验数学证明 :cite:`DeepSeekAI.2025`。在一个多轮的观测–动作循环中配备外部的*工具*（运行 shell 命令、读取文件、查询搜索引擎），语言模型就成为一个自主的*智能体*（:numref:`chap_lm_agents`）。
+深度强化学习最先抓住公众的想象力，是靠从像素掌握 Atari 游戏 :cite:`mnih2015human`，以及在围棋中击败人类世界冠军 :cite:`Silver.Huang.Maddison.ea.2016`。今天，它也处于语言模型后训练（post-training）的核心：候选的回答要么由学到的人类偏好模型来打分 :cite:`Christiano.Leike.Brown.ea.2017,ouyang2022training`，要么由自动验证器来打分，这些验证器执行单元测试，或检验数学证明 :cite:`DeepSeekAI.2025`。在一个多轮的观测–动作循环中配备外部的*工具*（运行 shell 命令、读取文件、查询搜索引擎），语言模型就成为一个自主的*智能体*[（:numref:`chap_lm_agents`）]{.content-visible when-profile="staging"}。
 
 强化学习面对着标准的监督学习所没有的三个挑战：*信用分配*（credit assignment）（当一盘国际象棋在 60 步之后以胜或负结束时，更早的哪一步该记功，哪一步该受过？）、*部分可观测性*（partial observability）（观测可能藏起真实世界状态的一部分），以及*利用*（exploitation）（从已知最好的策略中收取奖励）与*探索*（exploration）（尝试那些可能被证明更好的、不熟悉的动作）之间的张力。一些有用的特例是：观测到完整状态时（*马尔可夫决策过程*（Markov decision process）），动作并不改变未来状态时（*上下文赌博机*（contextual bandit）），或者根本没有状态时（*多臂赌博机*（multi-armed bandit））。
 

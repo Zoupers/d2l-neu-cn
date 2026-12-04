@@ -1,26 +1,9 @@
-# Decoding and Generation
+# 解码与生成（Decoding and Generation）
 :label:`sec_decoding`
 
-So far in this chapter, we have judged language models strictly by how well
-they assign probabilities to the next token. To *generate* text, however, a
-model must also select a concrete token at each step from its predicted
-distribution—and this decision matters far more than one might expect, because
-different selection rules cause the very same model to produce dramatically
-different prose. In :numref:`sec_rnn-scratch`, we saw the simplest rule fall
-short: greedily picking the single most probable token at every step rapidly
-traps the generator in repetitive loops. How, then, should we turn next-token
-distributions into fluent text?
+到本章目前为止，我们评判语言模型（language model）的标准很严格：只看它给下一词元（token）赋予概率（probability）的好坏。然而，要*生成（generation）*文本，模型还必须在每一步从自己预测的分布（distribution）中选出一个具体的词元——而这一决定的影响远比人们预想的更大，因为不同的选择规则会让完全相同的模型写出截然不同的文字。在 :numref:`sec_rnn-scratch` 中，我们看到最简单的规则并不够用：每一步都贪心地挑出概率最高的那一个词元，很快就会把生成器困进重复循环。那么，应当怎样把下一词元分布变成流畅的文本？
 
-The algorithm that converts a sequence of next-token distributions into output
-tokens is called *decoding* :cite:`Graves.2013,Holtzman.Buys.Du.ea.2020`, and
-decoding strategies fall into two broad families. *Maximization* algorithms
-search for an output sequence with high joint probability under the model,
-whereas *sampling* algorithms draw each token stochastically after reshaping
-or pruning the unreliable tail of the distribution. Below, we develop and
-compare both families in turn. Crucially, every decoding rule interacts with
-the language model solely through its next-token distribution, so the
-algorithms we build here apply unchanged to any autoregressive language
-model—whether an RNN, a state space model, or a Transformer.
+把一列下一词元分布转换成输出词元的算法称为*解码（decoding）* :cite:`Graves.2013,Holtzman.Buys.Du.ea.2020`，解码策略分成两大类。*最大化（maximization）*算法在模型下搜索联合概率（joint probability）较高的输出序列（sequence）；*采样（sampling）*算法则先重塑分布，或剪枝（pruning）掉其中不可靠的尾部（tail），再随机（stochastic）地抽取每一个词元。下面我们依次建立并比较这两类方法。关键在于，每一种解码规则都只通过下一词元分布与语言模型交互，因此这里建立的算法可以原样用于任何自回归（autoregressive）语言模型——无论它是循环神经网络（recurrent neural network, RNN）、状态空间模型（state space model），还是 Transformer。
 
 ```{.python .input}
 %load_ext d2lbook.tab
@@ -66,57 +49,28 @@ import optax
 from d2l import jax as d2l
 ```
 
-## The Decoding Problem
+## 解码问题（The Decoding Problem）
 
-A trained language model supplies next-token conditional distributions: given
-any prefix $x_{<t} = x_1, \ldots, x_{t-1}$, it outputs $P(x_t \mid x_{<t})$,
-and by the chain rule of probability (:numref:`sec_sequence`), these
-conditionals define the joint probability of any complete sequence via
-$P(x_1, \ldots, x_T) = \prod_{t=1}^{T} P(x_t \mid x_{<t})$.
+训练好的语言模型给出下一词元的条件分布（conditional distribution）：给定任意前缀（prefix）$x_{<t} = x_1, \ldots, x_{t-1}$，它输出 $P(x_t \mid x_{<t})$；依照概率的链式法则（chain rule）（:numref:`sec_sequence`），这些条件分布经由 $P(x_1, \ldots, x_T) = \prod_{t=1}^{T} P(x_t \mid x_{<t})$ 定义任意一条完整序列的联合概率。
 
-Decoding poses the inverse problem: given those conditionals, which sequence
-should we emit? At first glance, finding the *most probable* sequence seems
-like the obvious goal, yet exact maximization is completely intractable. Over
-a vocabulary $\mathcal{V}$ and horizon $T$, there are $|\mathcal{V}|^T$
-possible continuations—for our 1,027-token vocabulary and a 50-token
-continuation, $1027^{50} > 10^{150}$ candidates, far beyond anything we could
-ever enumerate. Every practical decoder must therefore explore only a tiny
-slice of the search tree, deciding at each step which prefixes to retain.
+解码提出的是逆问题：给定这些条件分布，我们应当输出哪一条序列？乍看之下，找出*概率最高*的序列似乎是理所当然的目标，然而精确的最大化完全不可解。在词表（vocabulary）$\mathcal{V}$ 与时间跨度（horizon）$T$ 上，可能的续写（continuation）有 $|\mathcal{V}|^T$ 条——对我们这个含 1,027 个词元的词表、以及长度为 50 个词元的续写而言，$1027^{50} > 10^{150}$ 个候选，远远超出我们所能枚举的任何范围。因此，每一种实用的解码器（decoder）都只能探索搜索树（search tree）的极小一片，并在每一步决定保留哪些前缀。
 
-Even if exact search were feasible, the single highest-probability sequence is
-frequently *not* what we want. When a task admits only a narrow band of
-correct outputs, such as transcribing speech or translating a technical
-sentence, seeking a high-probability sequence works well. By contrast, when
-many continuations are equally valid—as in dialogue or creative writing—each
-individual continuation necessarily carries tiny probability mass, because a
-well-calibrated model spreads probability across many plausible trajectories.
-Forcing the model to pick the single most probable path destroys that natural
-variety, whereas sampling preserves it by drawing directly from the learned
-distribution.
+即便精确搜索可行，概率最高的那一条序列也常常*并不是*我们想要的。当一项任务只容许范围很窄的正确输出时，例如转写语音，或翻译一个技术性的句子，寻求高概率序列效果很好。相反，当许多续写同样成立时——如对话（dialogue）或创意写作（creative writing）——每一条单独的续写必然只携带很小的概率质量（probability mass），因为一个校准良好（well-calibrated）的模型会把概率铺到许多合理的轨迹（trajectory）上。强迫模型去挑唯一最可能的路径，会毁掉这种天然的多样性（diversity）；采样则通过直接从学到的分布中抽取，把它保留下来。
 
-:numref:`fig_decoding-taskmap` organizes decoding strategies along this
-divide. Maximization methods (greedy decoding and beam search) remain the
-standard choice for constrained tasks with few valid outputs, while
-sampling methods augmented with temperature scaling or truncation are the
-default for open-ended generation.
+:numref:`fig_decoding-taskmap` 沿着这条分界整理了解码策略。最大化方法，也就是贪心解码（greedy decoding）与束搜索（beam search），仍是有效输出很少的受约束任务的标准选择，而辅以温度缩放（temperature scaling）或截断（truncation）的采样方法，则是开放式生成（open-ended generation）的默认做法。
 
-![Two families of decoding rules. Searching for high-probability sequences suits tasks with few acceptable outputs; sampling preserves diversity in open-ended generation.](../img/mdl-rnn-decoding-taskmap.svg)
+![两类解码规则。搜索高概率序列，适合可接受输出很少的任务；采样在开放式生成中保留多样性。](../img/mdl-rnn-decoding-taskmap.svg)
 :label:`fig_decoding-taskmap`
 
-### A Model to Decode From
+### 用来解码的模型（A Model to Decode From）
 
-For our experiments, we use the concise RNN language model from
-:numref:`sec_rnn-concise`: 512-dimensional embeddings, 128 hidden units,
-dropout on both embeddings and hidden states, and an output layer over the
-1,027 BPE tokens of *The Time Machine*. We begin by loading the 32-token
-training and validation windows from `d2l.TimeMachine`.
+实验里我们使用 :numref:`sec_rnn-concise` 中那个简洁的循环神经网络语言模型：512 维的嵌入（embedding）、128 个隐藏单元（hidden unit）、在嵌入和隐藏状态（hidden state）上都使用暂退法（dropout），输出层（output layer）则定义在《时间机器》（*The Time Machine*）的 1,027 个字节对编码（byte pair encoding, BPE）词元上。我们先从 `d2l.TimeMachine` 载入长度为 32 个词元的训练（training）窗口与验证（validation）窗口。
 
 ```{.python .input #decoding-a-model-to-decode-from-1}
 data = d2l.TimeMachine(batch_size=1024, num_steps=32)
 ```
 
-Next, we construct the concise recurrent cell `d2l.RNN` and language model
-`d2l.RNNLM` with $d = 512$, $h = 128$, dropout, and learning rate `lr=4`.
+接下来，我们构造简洁的循环单元（recurrent cell）`d2l.RNN` 和语言模型 `d2l.RNNLM`，取 $d = 512$、$h = 128$，使用暂退法，学习率（learning rate）为 `lr=4`。
 
 ```{.python .input #decoding-a-model-to-decode-from-2}
 %%tab pytorch, mxnet, jax
@@ -133,8 +87,7 @@ with d2l.try_gpu():
                       emb_dropout=0.1)
 ```
 
-Training `model` for 10 epochs with gradient clipping at `gradient_clip_val=1`
-reproduces a validation perplexity near 60 on *The Time Machine*.
+以 `gradient_clip_val=1` 做梯度裁剪（gradient clipping），把 `model` 训练 10 轮（epoch），会在《时间机器》上复现接近 60 的验证困惑度（perplexity）。
 
 ```{.python .input #decoding-a-model-to-decode-from-3}
 trainer = d2l.Trainer(max_epochs=10, gradient_clip_val=1, num_gpus=1)
@@ -142,12 +95,7 @@ trainer.fit(model, data)
 print(f'validation perplexity {math.exp(trainer.history["val_loss"][-1]):.1f}')
 ```
 
-Every decoding algorithm in this section accesses the language model through a
-single model-agnostic interface `step_fn(ids)` that takes the prefix token ids
-so far and returns a 1-D NumPy vector of next-token logits. Returning plain
-NumPy arrays lets us write every decoder once across all four frameworks, and
-omitting any explicit hidden state is deliberate: any autoregressive model,
-recurrent or Transformer, fits this exact signature.
+本节的每一种解码算法都通过同一个与模型无关（model-agnostic）的接口（interface）`step_fn(ids)` 访问语言模型：它接收迄今为止的前缀词元 id，并返回下一词元 logit 的一维 NumPy 向量。返回普通的 NumPy 数组，使我们能把每一个解码器只写一次，并通用于全部四个框架（framework）；不显式传出隐藏状态也是有意的：任何自回归模型，无论是循环的还是 Transformer，都符合这同一个签名。
 
 ```{.python .input #decoding-a-model-to-decode-from-4}
 %%tab mxnet
@@ -202,37 +150,22 @@ def step_fn(ids):  # Token ids in, NumPy logits for the next token out
 ```
 
 :begin_tab:`tensorflow`
-`tf.function` with `jit_compile=True` compiles the forward pass with XLA
-once per input shape, so we pad each prefix with zeros to a multiple of 32
-tokens and compile only a few shapes. The network reads the sequence from
-left to right, so the padding does not change the logits at the last real
-position, which is the one we read.
+`tf.function` 在 `jit_compile=True` 时，按每种输入形状用 XLA 把前向传播（forward pass）编译一次，因此我们把每个前缀用零填充（padding）到 32 个词元的整数倍，只编译少数几种形状。网络从左到右读取序列，所以填充不会改变最后一个真实位置上的 logit，而那正是我们所读取的位置。
 :end_tab:
 
 :begin_tab:`jax`
-`nnx.jit` compiles the forward pass once per input shape, so we pad each
-prefix with zeros to a multiple of 32 tokens and compile only a few shapes.
-The network reads the sequence from left to right, so the padding does not
-change the logits at the last real position, which is the one we read.
+`nnx.jit` 按每种输入形状把前向传播编译一次，因此我们把每个前缀用零填充到 32 个词元的整数倍，只编译少数几种形状。网络从左到右读取序列，所以填充不会改变最后一个真实位置上的 logit，而那正是我们所读取的位置。
 :end_tab:
 
-The trade-off is efficiency: each call re-evaluates the network across the
-*entire* prefix just to extract one vector of logits. For an RNN, that extra
-work is avoidable, and we return to its computational cost at the end of the
-section.
+代价在于效率：每一次调用都在*整个*前缀上重新计算网络，只为取出一个 logit 向量。对循环神经网络而言，这份额外的工作是可以避免的；我们在本节末尾再回到它的计算代价。
 
-## Greedy Decoding
+## 贪心解码（Greedy Decoding）
 
-The simplest possible decoder commits at every step to the single token with
-highest conditional probability:
+最简单的解码器在每一步都认定条件概率（conditional probability）最高的那一个词元：
 
 $$x_t = \operatorname*{argmax}_{x \in \mathcal{V}} P(x \mid x_{<t}).$$
 
-Score the prefix, pick the argmax, append it, and repeat. Greedy decoding
-requires just one model evaluation per generated token and is completely
-deterministic—the same prefix always yields the exact same continuation. The
-helper `show` below decodes token ids into a quoted string, displaying line
-breaks as `\n` and replacing any unprintable bytes with `U+FFFD`.
+给前缀打分，取出 argmax，把它接上，再重复。贪心解码每生成一个词元只需要一次模型求值，并且完全是确定性的（deterministic）——同一个前缀永远给出完全相同的续写。下面的辅助函数 `show` 把词元 id 解码成带引号的字符串，把换行显示为 `\n`，并把任何不可打印的字节替换为 `U+FFFD`。
 
 ```{.python .input #decoding-greedy-decoding}
 def show(ids):  # Decoded text as a literal; control characters -> U+FFFD
@@ -250,52 +183,22 @@ for text in ('The Time Traveller', 'It seemed to me that'):
     d2l.print_wrapped(show(decode_greedy(text)))
 ```
 
-Just as in :numref:`sec_rnn-scratch`, both continuations quickly collapse into
-repetitive loops. Two structural weaknesses are built into greedy decoding.
-The first is *myopia*: stringing together locally optimal choices does not
-necessarily yield the globally optimal sequence. Suppose the model assigns
-first-token probabilities $P(A) = 0.5$ and $P(B) = 0.4$, followed by an
-uncertain second step after $A$ (top continuation probability $0.3$) but a
-highly confident step after $B$ (top probability $0.9$). Greedy decoding
-immediately commits to $A$ and finishes with joint probability
-$0.5 \times 0.3 = 0.15$, missing the far more probable sequence beginning with
-$B$ at $0.4 \times 0.9 = 0.36$ (:numref:`fig_greedy-myopia`).
+正如 :numref:`sec_rnn-scratch` 中那样，两条续写都很快塌缩成重复循环。贪心解码内在地带有两个结构性弱点。第一个是*短视（myopia）*：把局部最优（locally optimal）的选择串起来，并不必然得到全局最优（globally optimal）的序列。假设模型赋给第一个词元的概率是 $P(A) = 0.5$ 与 $P(B) = 0.4$，随后在 $A$ 之后的第二步并不确定（最高续写概率 $0.3$），而在 $B$ 之后的那一步则非常有把握（最高概率 $0.9$）。贪心解码立刻认定 $A$，以联合概率 $0.5 \times 0.3 = 0.15$ 结束，却错过了以 $B$ 开头、概率高得多的序列 $0.4 \times 0.9 = 0.36$（:numref:`fig_greedy-myopia`）。
 
-![The myopia of greedy decoding on a two-step example. Greedy decoding takes the more probable first token $A$ and ends with the sequence $AC$ at joint probability $0.5 \times 0.3 = 0.15$. The path through $B$, which it never explores, reaches $0.4 \times 0.9 = 0.36$.](../img/mdl-rnn-greedy-myopia.svg)
+![贪心解码在一个两步例子上的短视。贪心解码取概率更高的第一个词元 $A$，停在序列 $AC$，联合概率为 $0.5 \times 0.3 = 0.15$。它从未探索的、经由 $B$ 的路径，达到 $0.4 \times 0.9 = 0.36$。](../img/mdl-rnn-greedy-myopia.svg)
 :label:`fig_greedy-myopia`
 
-The second weakness is repetition itself. Because greedy decoding feeds its
-own deterministic argmax back into the recurrence at every step, the next
-hidden state is a deterministic function of the current state; once the
-trajectory falls into an attracting cycle, there is no randomness to knock it
-out. Nor is this merely a quirk of our small RNN:
-:citet:`Holtzman.Buys.Du.ea.2020` demonstrated the exact same *neural text
-degeneration* in language models a thousand times larger, showing that
-likelihood maximization on open-ended text consistently yields repetitive,
-bland prose noticeably unlike human writing.
+第二个弱点就是重复本身。因为贪心解码在每一步都把自己确定性的 argmax 送回循环，下一隐藏状态是当前状态的确定性函数；一旦轨迹落入吸引环（attracting cycle），就没有任何随机性可以把它撞出去。这也并非仅仅是我们这个小型循环神经网络的怪癖：:citet:`Holtzman.Buys.Du.ea.2020` 在大一千倍的语言模型里展示了完全相同的*神经文本退化（neural text degeneration）*，表明在开放式文本上做似然最大化（likelihood maximization），一贯得到重复、平淡、并且明显不像人写的文字。
 
-## Beam Search
+## 束搜索（Beam Search）
 :label:`sec_beam-search`
 
-Whereas greedy decoding commits immediately to a single path and exhaustive
-search retains every possible path, *beam search* strikes a controlled middle
-ground parameterized by a single hyperparameter—the *beam width* $w$. At every
-step, beam search keeps the $w$ highest-scoring prefixes alive. Starting from
-the $w$ most probable first tokens, each subsequent step expands every
-surviving prefix across the vocabulary, scores all $w \cdot |\mathcal{V}|$
-candidate extensions by their cumulative log-probability, and prunes back down
-to the top $w$ sequences. Setting $w = 1$ recovers greedy decoding, while
-letting $w$ grow large enough that no candidate is ever pruned recovers
-exhaustive search.
+贪心解码立刻认定单一路径，穷举搜索（exhaustive search）则保留每一条可能的路径，*束搜索*在二者之间取得由单个超参数（hyperparameter）控制的中间地带——这个超参数就是*束宽（beam width）* $w$。在每一步，束搜索都让得分最高的 $w$ 个前缀继续存活。从概率最高的 $w$ 个首词元出发，其后每一步都把每个尚存前缀在整个词表上展开，按累积对数概率（cumulative log-probability）为全部 $w \cdot |\mathcal{V}|$ 个候选扩展打分，再剪回到最高的 $w$ 条序列。取 $w = 1$ 就恢复贪心解码；让 $w$ 大到从未有候选被剪掉，就恢复穷举搜索。
 
-![Beam search with beam width 2 over a five-token vocabulary. At every step each surviving prefix is expanded over the whole vocabulary and only the two highest-scoring prefixes are kept; the survivors here are $A$ and $C$, then $AB$ and $CE$, then $ABD$ and $CED$.](../img/mdl-rnn-beam-tree.svg)
+![束宽为 2、五词元词表上的束搜索。每一步都把每个尚存前缀在整个词表上展开，只保留得分最高的两个前缀；这里存活下来的依次是 $A$ 与 $C$，然后是 $AB$ 与 $CE$，然后是 $ABD$ 与 $CED$。](../img/mdl-rnn-beam-tree.svg)
 :label:`fig_beam-search`
 
-:numref:`fig_beam-search` illustrates beam search with $w = 2$ over a
-five-token vocabulary $\mathcal{V} = \{A, B, C, D, E\}$ across three steps
-(suppressing the shared prompt from the notation). Suppose $A$ and $C$ are the
-two most probable first tokens. At step 2, we score all ten extensions
-$x' \in \mathcal{V}$,
+:numref:`fig_beam-search` 展示了在五词元词表 $\mathcal{V} = \{A, B, C, D, E\}$ 上、束宽 $w = 2$、共三步的束搜索，记号中略去了共享的提示（prompt）。假设 $A$ 与 $C$ 是概率最高的两个首词元。在第 2 步，我们为全部十个扩展 $x' \in \mathcal{V}$ 打分，
 
 $$
 \begin{aligned}
@@ -304,34 +207,16 @@ P(C, x') &= P(C)\, P(x' \mid C),
 \end{aligned}
 $$
 
-and retain the top two, say $AB$ and $CE$, repeating the same expansion at step
-3 to keep $ABD$ and $CED$. Rather than scoring all $5^3 = 125$ sequences, beam
-search evaluates only $5 + 10 + 10 = 25$. In general, generating $T$ tokens
-costs $O(w |\mathcal{V}| T)$—just $w$ times the cost of greedy decoding and
-exponentially less than exhaustive search.
+并保留最高的两个，例如 $AB$ 与 $CE$；在第 3 步重复同样的展开，保留 $ABD$ 与 $CED$。束搜索并不为全部 $5^3 = 125$ 条序列打分，而只求值 $5 + 10 + 10 = 25$ 次。一般而言，生成 $T$ 个词元的代价是 $O(w |\mathcal{V}| T)$——仅为贪心解码的 $w$ 倍，并且比穷举搜索按指数地更少。
 
-When sequences are allowed to terminate early by emitting an end-of-sequence
-token, comparing candidates of different lengths requires a length correction.
-Because every token log-probability is non-positive, raw cumulative
-log-probability monotonically decreases as a sequence grows, unfairly favoring
-short hypotheses. The standard remedy is *length normalization*
-:cite:`Wu.Schuster.Chen.ea.2016`, scoring a candidate that adds $T$ tokens to
-a prefix of length $t_0$ by
+若允许序列通过发出序列结束词元（end-of-sequence token）而提前终止，比较不同长度的候选就需要做长度校正。因为每个词元的对数概率都是非正的，原始的累积对数概率会随序列变长而单调下降，不公平地偏向较短的假设（hypothesis）。标准的补救是*长度归一化（length normalization）* :cite:`Wu.Schuster.Chen.ea.2016`：对在长度为 $t_0$ 的前缀之上再添加 $T$ 个词元的候选，按下式打分
 
 $$\frac{1}{T^\beta} \sum_{t=t_0+1}^{t_0+T} \log P(x_t \mid x_{<t}),$$
 :eqlabel:`eq_beam-search-score`
 
-where the exponent $\beta$ (typically around $0.75$) interpolates between
-unnormalized log-probability ($\beta = 0$) and per-token average
-log-probability ($\beta = 1$); in the code below, we name this argument
-`alpha` following :citet:`Wu.Schuster.Chen.ea.2016`.
+其中指数 $\beta$（通常在 $0.75$ 附近）在未归一化的对数概率（$\beta = 0$）与逐词元平均对数概率（$\beta = 1$）之间插值；在下面的代码里，我们依照 :citet:`Wu.Schuster.Chen.ea.2016` 把这个参数命名为 `alpha`。
 
-The `beam_search` implementation below carries completed hypotheses (those
-ending in `eos_id`) forward untouched while expanding only active beams. Note
-one clean optimization: because the overall top $w$ candidates can include at
-most $w$ extensions of any single prefix, we only need to take the top $w$
-next tokens from each active beam rather than sorting all $|\mathcal{V}|$
-extensions.
+下面的 `beam_search` 实现把已经完成的假设（那些以 `eos_id` 结尾的）原样带下去，只展开仍然活跃的束。有一处干净的优化值得注意：因为总体最高的 $w$ 个候选之中，任意单个前缀的扩展至多占 $w$ 个，所以每个活跃束只需要取其最高的 $w$ 个下一词元，而不必把全部 $|\mathcal{V}|$ 个扩展都排序。
 
 ```{.python .input #decoding-beam-search-1}
 def beam_search(step_fn, prefix, num_tokens, beam_size=4,  #@save
@@ -361,11 +246,7 @@ def beam_search(step_fn, prefix, num_tokens, beam_size=4,  #@save
                   reverse=True)
 ```
 
-Let us decode the same two prompts with $w = 1$ (reproducing greedy decoding)
-and $w = 4$, printing the length-normalized score :eqref:`eq_beam-search-score`
-of the top hypothesis. Since our corpus has no end-of-sequence token, all
-candidates reach length 30 and the constant denominator
-$30^{0.75} \approx 12.8$ leaves their relative ranking unchanged.
+让我们用 $w = 1$（复现贪心解码）和 $w = 4$ 来解码同样的两个提示，并打印最佳假设的长度归一化得分 :eqref:`eq_beam-search-score`。由于我们的语料（corpus）没有序列结束词元，所有候选都达到长度 30，常数分母 $30^{0.75} \approx 12.8$ 并不改变它们的相对名次。
 
 ```{.python .input #decoding-beam-search-2}
 for text in ('The Time Traveller', 'It seemed to me that'):
@@ -375,81 +256,26 @@ for text in ('The Time Traveller', 'It seemed to me that'):
         d2l.print_wrapped(f'w={w}, score {score:.2f}: {show(ids)}')
 ```
 
-Expanding the beam generally discovers higher-probability continuations than
-greedy decoding—though not with certainty, since approximate pruning can still
-discard a prefix that would have paid off later. Yet higher probability does
-not automatically equate to *better* prose: on open-ended generation, beam
-search in large language models produces text markedly more repetitive than
-human writing :cite:`Holtzman.Buys.Du.ea.2020`, a contrast we quantify shortly.
-By contrast, on tightly constrained tasks such as speech recognition and
-machine translation, beam search with a modest width (typically 4 to 10)
-remains the standard decoder
-:cite:`Sutskever.Vinyals.Le.2014,Wu.Schuster.Chen.ea.2016`.
+加宽束通常能发现比贪心解码概率更高的续写——不过并没有把握，因为近似剪枝仍可能丢掉一个要到后来才见好处的前缀。然而更高的概率并不自动等于*更好*的文字：在开放式生成上，大语言模型（large language model, LLM）里的束搜索写出的文本比人写的明显更重复 :cite:`Holtzman.Buys.Du.ea.2020`，这一对照我们稍后加以量化。相反，在语音识别（speech recognition）和机器翻译（machine translation）这类约束很紧的任务上，束宽不大（通常为 4 到 10）的束搜索仍然是标准解码器 :cite:`Sutskever.Vinyals.Le.2014,Wu.Schuster.Chen.ea.2016`。
 
-## Sampling
+## 采样（Sampling）
 
-If our model has learned a reasonable distribution over continuations, the
-most natural alternative to maximization is direct *ancestral sampling*: draw
-$x_t \sim P(x_t \mid x_{<t})$, append it, and repeat. Sampling restores the
-rich variety that maximization suppresses, but raw sampling runs straight into
-a tail problem. Because the softmax assigns nonzero probability to every entry
-in the vocabulary (a thousand tokens here, and over a hundred thousand in
-modern LLMs), the tiny probabilities across thousands of implausible tokens add
-up to a substantial collective mass at every step. Consequently, pure sampling
-regularly draws a wildly implausible token, and feeding that token back in as
-context can derail the rest of the passage—the exact rollout error compounding
-discussed in :numref:`sec_sequence`. :citet:`Holtzman.Buys.Du.ea.2020` termed
-this the *unreliable tail*: a language model's probabilities are well
-calibrated near the head of the distribution, yet noisy far down the tail. The
-practical remedy is to reshape or truncate the distribution before sampling,
-and four widely used controls accomplish this in distinct ways.
+如果模型已经学到一个还算合理的续写分布，那么最大化之外最自然的替代就是直接的*祖先采样（ancestral sampling）*：抽取 $x_t \sim P(x_t \mid x_{<t})$，把它接上，再重复。采样恢复了最大化所压制的丰富多样性，但未经处理的采样会直接撞上一个尾部问题。因为 softmax 给词表中的每一项都赋予非零概率（这里是一千个词元，现代大语言模型里则超过十万个），成千上万个不合理词元上的微小概率，在每一步都会累加成相当可观的总质量。因此，纯采样经常抽到一个极不合理的词元，而把这个词元作为上下文（context）送回去，可能让后文脱轨——这正是 :numref:`sec_sequence` 里讨论的、会复合起来的展开误差（rollout error）。:citet:`Holtzman.Buys.Du.ea.2020` 称之为*不可靠尾部（unreliable tail）*：语言模型的概率在分布头部附近校准良好，但沿尾部向下很远处则噪声很大。实用的补救是在采样之前重塑或截断分布，有四种广泛使用的控制以各自不同的方式完成这件事。
 
-**Temperature scaling** divides every logit $o_x$ by a positive scalar
-$\tau > 0$ prior to the softmax:
+**温度缩放**在 softmax 之前，把每个 logit $o_x$ 除以一个正的标量 $\tau > 0$：
 
 $$P_\tau(x \mid x_{<t}) = \frac{\exp(o_x / \tau)}{\sum_{x' \in \mathcal{V}} \exp(o_{x'} / \tau)} \propto P(x \mid x_{<t})^{1/\tau}.$$
 :eqlabel:`eq_temperature`
 
-Lowering $\tau$ below 1 sharpens the distribution (converging to greedy
-decoding as $\tau \to 0$), whereas raising $\tau$ above 1 flattens it toward
-uniform. Because temperature rescales the entire distribution uniformly,
-however, it is a blunt instrument: cooling the softmax enough to suppress the
-unreliable tail simultaneously collapses legitimate diversity among plausible
-head tokens.
+把 $\tau$ 降到 1 以下会让分布变尖（当 $\tau \to 0$ 时收敛到贪心解码），而把 $\tau$ 升到 1 以上会把它朝均匀分布展平。然而，由于温度（temperature）把整个分布均匀地重缩放，它是一件钝的工具：把 softmax 冷却到足以压住不可靠尾部，同时也会压垮合理头部词元之间本应有的多样性。
 
-**Top-$k$ sampling** truncates by rank, keeping only the $k$ most probable
-tokens, renormalizing, and sampling
-:cite:`Fan.Lewis.Dauphin.2018,Radford.Wu.Child.ea.2019`. **Top-$p$** (or
-*nucleus*) sampling truncates by cumulative probability mass instead,
-retaining the smallest head of tokens whose probabilities sum to at least $p$
-(commonly $p = 0.9$) :cite:`Holtzman.Buys.Du.ea.2020`. This distinction
-matters because the model's entropy fluctuates dramatically from token to
-token: when the next word is nearly certain, a fixed $k = 20$ lets in nineteen
-poor candidates, whereas when dozens of words are equally natural, $k = 20$
-may clip genuine variety. Top-$p$ adapts dynamically, shrinking its candidate
-set on peaked distributions and widening it on flat ones, though it can still
-behave overly greedily when a single top token exceeds $p$ (e.g., probability
-$0.95$ under $p = 0.9$, excluding a solid runner-up).
+**Top-$k$ 采样**按名次截断，只保留概率最高的 $k$ 个词元（取概率最高的 k 个），重新归一化（renormalize）后再采样 :cite:`Fan.Lewis.Dauphin.2018,Radford.Wu.Child.ea.2019`。**Top-$p$**，即*核采样（nucleus sampling）*，改为按累积概率质量截断，保留概率之和至少达到 $p$ 的、尽可能小的那一组头部词元（常用 $p = 0.9$） :cite:`Holtzman.Buys.Du.ea.2020`。这一区别之所以要紧，是因为模型的熵（entropy）在词元与词元之间剧烈波动：当下一个词几乎确定时，固定的 $k = 20$ 会放进十九个很差的候选；而当几十个词同样自然时，$k = 20$ 又可能裁掉真正的多样性。Top-$p$ 会动态适应，在尖峰分布上缩小候选集，在平坦分布上把它放宽，不过当单个最高词元超过 $p$ 时，它仍可能表现得过于贪心（例如在 $p = 0.9$ 下概率为 $0.95$，从而排除一个相当扎实的第二名）。
 
-**Min-$p$ sampling** sets the threshold relative to the model's top
-probability :cite:`Nguyen.Baker.Neo.ea.2025`, retaining every token whose
-probability is at least $p_{\min}$ times that of the single most likely token
-(for instance, $p_{\min} = 0.05$). When the model is confident, the cutoff
-rises automatically and admits only strong contenders; when the model is
-uncertain, the cutoff lowers to allow broader exploration.
-:citet:`Nguyen.Baker.Neo.ea.2025` show that this relative threshold degrades
-far more gracefully than top-$p$ at elevated temperatures, where an absolute
-mass threshold sweeps in much of the flattened tail.
+**Min-$p$ 采样**把阈值设为相对于模型的最高概率 :cite:`Nguyen.Baker.Neo.ea.2025`，保留每一个概率至少为那个唯一最可能词元的 $p_{\min}$ 倍的词元（例如 $p_{\min} = 0.05$）。当模型有把握时，截止自动升高，只放行有力的竞争者；当模型不确定时，截止降低，以便做更广的探索。:citet:`Nguyen.Baker.Neo.ea.2025` 表明，在偏高的温度下，这一相对阈值比 top-$p$ 退化得平缓得多；在那种温度下，绝对的质量阈值会把变平之后的尾部大量卷进来。
 
-### A Unified Sampler
+### 统一的采样器（A Unified Sampler）
 
-Because temperature, top-$k$, top-$p$, and min-$p$ all operate on the exact
-same next-token distribution, a single compact function handles every
-combination. Below, `sample_next` returns the greedy argmax when
-`temperature == 0`, and otherwise forms $P_\tau$ via :eqref:`eq_temperature`,
-sorts tokens in descending probability order, computes how many leading tokens
-each active cutoff permits, keeps the tightest bound, renormalizes, and draws
-one token using a NumPy random generator `rng`.
+因为温度、top-$k$、top-$p$ 与 min-$p$ 都作用在完全相同的下一词元分布上，一个紧凑的函数就能处理每一种组合。下面的 `sample_next` 在 `temperature == 0` 时返回贪心的 argmax；否则经由 :eqref:`eq_temperature` 形成 $P_\tau$，把词元按概率降序排列，计算每个生效的截止各自允许多少个排在前面的词元，保留最紧的那个界限，重新归一化，再用 NumPy 随机数生成器 `rng` 抽取一个词元。
 
 ```{.python .input #decoding-a-unified-sampler-1}
 def sample_next(logits, temperature=1.0, k=None, p=None, min_p=None,
@@ -473,11 +299,7 @@ def sample_next(logits, temperature=1.0, k=None, p=None, min_p=None,
     return int(order[rng.choice(keep, p=probs[:keep] / probs[:keep].sum())])
 ```
 
-The wrapper `generate` packages the autoregressive decoding loop: call
-`step_fn`, draw the next token with `sample_next` (forwarding any strategy
-keyword arguments), append it, and terminate early if `eos_id` is emitted.
-Because open-ended prose from *The Time Machine* has no end-of-sequence token,
-our examples generate a fixed number of tokens.
+包装函数 `generate` 把自回归解码循环包起来：调用 `step_fn`，用 `sample_next` 抽取下一词元（转发任何策略关键字参数），把它接上，若发出 `eos_id` 则提前终止。因为《时间机器》里的开放式文字没有序列结束词元，我们的例子生成固定个数的词元。
 
 ```{.python .input #decoding-a-unified-sampler-2}
 def generate(step_fn, prefix, num_tokens, eos_id=None, **strategy):
@@ -491,12 +313,7 @@ def generate(step_fn, prefix, num_tokens, eos_id=None, **strategy):
     return ids
 ```
 
-A five-token toy distribution with probabilities $0.45, 0.25, 0.15, 0.10$, and
-$0.05$ lets us verify each cutoff directly: top-$k$ with $k = 2$ retains only
-tokens 0 and 1; top-$p$ with $p = 0.8$ retains tokens 0, 1, and 2 (whose
-cumulative mass reaches $0.85$); and min-$p$ with $p_{\min} = 0.5$ retains
-tokens with probability at least $0.5 \times 0.45 = 0.225$, again tokens 0
-and 1. Drawing 1,000 samples under each rule confirms the exact support.
+一个五词元的玩具分布，概率为 $0.45, 0.25, 0.15, 0.10$ 与 $0.05$，让我们可以直接核验每一种截止：top-$k$ 在 $k = 2$ 时只保留词元 0 和 1；top-$p$ 在 $p = 0.8$ 时保留词元 0、1 和 2（其累积质量达到 $0.85$）；min-$p$ 在 $p_{\min} = 0.5$ 时保留概率至少为 $0.5 \times 0.45 = 0.225$ 的词元，同样是词元 0 和 1。在每条规则下抽取 1,000 个样本，即可确认确切的支撑集（support）。
 
 ```{.python .input #decoding-a-unified-sampler-3}
 logits = np.log([0.45, 0.25, 0.15, 0.10, 0.05])
@@ -506,20 +323,11 @@ for cutoff in (dict(k=2), dict(p=0.8), dict(min_p=0.5)):
     print(cutoff, 'tokens drawn:', sorted(drawn))
 ```
 
-As expected, each rule samples strictly from its surviving support: tokens 0
-and 1 for top-$k$ and min-$p$, and tokens 0 through 2 for top-$p$.
+正如所料，每条规则都严格地从其存活下来的支撑集中采样：top-$k$ 与 min-$p$ 是词元 0 和 1，top-$p$ 是词元 0 到 2。
 
-### Cutoffs on a Trained Model
+### 训练好的模型上的截止（Cutoffs on a Trained Model）
 
-To see how these three rules behave on a real language model, let us plot our
-RNN's sorted next-token distribution following `"The Time Traveller"` on
-log–log axes. Viewed this way, each truncation rule has a clean geometric
-interpretation: top-$k$ draws a fixed vertical line at rank $k$ regardless of
-the curve's shape; top-$p$ draws a vertical line at whichever rank accumulates
-probability mass $p$; and min-$p$ draws a *horizontal* line at $p_{\min}$
-times the top probability, rising and falling with the model's confidence.
-Everything to the right of a vertical cutoff, or beneath the horizontal cutoff,
-is pruned away.
+为了看出这三条规则在真实语言模型上如何表现，我们把循环神经网络在 `"The Time Traveller"` 之后、按降序排列的下一词元分布画在双对数坐标上。这样看来，每条截断规则都有清楚的几何含义：top-$k$ 不论曲线形状如何，都在名次 $k$ 处画一条固定的竖线；top-$p$ 在累积概率质量达到 $p$ 的那个名次处画一条竖线；min-$p$ 则在最高概率的 $p_{\min}$ 倍处画一条*水平*线，这条线随模型的置信度（confidence）升降。竖向截止右侧的一切，或水平截止下方的一切，都被剪掉。
 
 ```{.python .input #decoding-one-distribution-three-cutoffs-1}
 def next_probs(text):  # Next-token probabilities after text, sorted
@@ -542,13 +350,7 @@ d2l.plot([np.arange(1, len(probs) + 1), [20, 20], [n_p, n_p],
                  f'min-p=0.05: keep {n_m}'])
 ```
 
-On log–log axes, the sorted probabilities fall steadily from between $0.1$ and
-$0.25$ at rank 1 down to about $10^{-3}$ near rank 100 before plunging more steeply
-across the remaining hundreds of tokens—the vast low-probability tail that
-truncation removes. To observe how adaptively each rule responds to model
-confidence, we compare `"The Time Traveller"` against the shorter prefix
-`"The Time"`, which is followed by `" Traveller"` in 11 of its 13 occurrences
-in the novella and therefore yields a sharply peaked distribution.
+在双对数坐标上，排好序的概率从名次 1 处介于 $0.1$ 与 $0.25$ 之间，平稳下降到名次 100 附近大约 $10^{-3}$，然后在余下的几百个词元上更陡地坠落——那就是截断所去掉的、广大的低概率尾部。为了观察每条规则如何自适应地响应模型置信度，我们把 `"The Time Traveller"` 与更短的前缀 `"The Time"` 相比较：在这本中篇小说里，后者的 13 次出现中有 11 次后面跟着 `" Traveller"`，因此给出一个尖锐的尖峰分布。
 
 ```{.python .input #decoding-one-distribution-three-cutoffs-2}
 for text in ('The Time Traveller', 'The Time'):
@@ -558,20 +360,11 @@ for text in ('The Time Traveller', 'The Time'):
           f'top-p {n_p}, min-p {n_m}')
 ```
 
-While top-$k$ rigidly retains 20 tokens regardless of context, both adaptive
-rules contract sharply once the model is confident: after `"The Time"`, where
-the top token dominates, both prune aggressively, with min-$p$ retaining only
-a handful of candidates. When the model is uncertain after `"The Time
-Traveller"`, however, the two diverge: top-$p$ must reach deep into the tail
-to accumulate 90% of the mass—admitting well over a hundred tokens, most
-individually below 1%—whereas min-$p$ anchors solely on the leading candidate,
-retaining at most a few dozen tokens within a factor of twenty of the top
-probability.
+top-$k$ 不论上下文，死板地保留 20 个词元；两条自适应规则则在模型有把握时急剧收缩：在 `"The Time"` 之后，最高词元占主导，两者都大力剪枝，其中 min-$p$ 只保留寥寥几个候选。然而，当模型在 `"The Time Traveller"` 之后并不确定时，两者就分道扬镳：top-$p$ 必须深入尾部才能积累质量的 90%——放进远超过一百个词元，其中大多数单个都低于 1%——而 min-$p$ 只锚定在领先的候选上，至多保留几十个词元，其概率与最高概率相差不超过二十倍。
 
-### Strategies Compared on One Prefix
+### 同一前缀上的策略比较（Strategies Compared on One Prefix）
 
-Let us inspect the actual continuations produced by each strategy, starting
-with pure temperature scaling at $\tau = 0.5$, $1.0$, and $2.0$.
+让我们查看每种策略实际产生的续写，先从 $\tau = 0.5$、$1.0$ 与 $2.0$ 的纯温度缩放开始。
 
 ```{.python .input #decoding-the-same-prefix-under-every-strategy-1}
 prefix = data.tokenizer.encode('The Time Traveller')
@@ -580,13 +373,7 @@ for tau in (0.5, 1.0, 2.0):
     d2l.print_wrapped(f'tau={tau}: {show(out)}')
 ```
 
-At $\tau = 0.5$, the sampler stays conservatively close to high-probability
-tokens; at $\tau = 1.0$, outputs become noticeably more varied and occasionally
-slip into garbled words; and at $\tau = 2.0$, flattening the distribution lets
-tail tokens overwhelm the stream, breaking out of English and even emitting
-byte sequences that fail to form valid UTF-8 characters. Next, we compare our
-main decoding strategies head to head on the same prompt at their standard
-settings.
+在 $\tau = 0.5$ 时，采样器保守地贴近高概率词元；在 $\tau = 1.0$ 时，输出明显更加多样，偶尔滑进错乱的词语；在 $\tau = 2.0$ 时，把分布展平会让尾部词元淹没整段文字，脱离英语，甚至发出无法构成合法 UTF-8 字符的字节序列。接下来，我们在同一个提示上、以各自的标准设置，把主要的解码策略放在一起正面比较。
 
 ```{.python .input #decoding-the-same-prefix-under-every-strategy-2}
 strategies = {'greedy': dict(temperature=0), 'tau=1': dict(),
@@ -597,33 +384,16 @@ for name, strategy in strategies.items():
     d2l.print_wrapped(f'{name:>10}: {show(out)}')
 ```
 
-Naturally, a small single-layer RNN trained on one novella cannot produce
-flawless prose under any decoder, and a single sample per rule is noisy
-evidence. Even so, the qualitative contrast is unmistakable: greedy decoding
-is deterministic and falls into a repeating cycle, whereas every sampler
-produces fresh, non-looping text on every call. In practice, combining a
-moderate temperature with top-$p$ or min-$p$ truncation balances fluency and
-diversity well and serves as the default for open-ended generation.
+自然，一个只在单本中篇小说上训练的小型单层循环神经网络，在任何解码器下都写不出无瑕的文字，而每条规则只有一个样本，拿来作证据是有噪声的。即便如此，定性上的对照是明白无误的：贪心解码是确定性的，并且落入重复循环，而每一种采样器在每次调用时都产生新鲜的、不打转的文本。实践中，把适中的温度与 top-$p$ 或 min-$p$ 截断结合起来，能很好地平衡流畅性（fluency）与多样性，并作为开放式生成的默认做法。
 
-## Evaluation and Cost
+## 评估与代价（Evaluation and Cost）
 
-### The Quality of Generated Text
+### 生成文本的质量（The Quality of Generated Text）
 :label:`subsec_evaluating-generated-text`
 
-Beyond eyeballing individual passages, how can we compare decoding strategies
-systematically? Perplexity cannot answer this question: perplexity evaluates
-the *model* on held-out human text, not a particular decoding rule, and
-scoring generated samples by their own model likelihood would tautologically
-crown maximization the winner even though sampling deliberately trades peak
-likelihood for diversity.
+除了凭肉眼查看个别段落之外，怎样才能系统地比较解码策略？困惑度回答不了这个问题：困惑度在留出（held-out）的人类文本上评估的是*模型*，而不是某一种特定的解码规则；用模型自身的似然给生成样本打分，会同义反复地把最大化封为优胜者，尽管采样是有意拿峰值似然去交换多样性。
 
-Automated diagnostics can nonetheless pinpoint specific failure modes. To
-quantify repetition, we use *distinct-3*—the ratio of unique 3-grams to total
-3-grams in a generated continuation, equal to 1 when no three-token span ever
-repeats and approaching 0 when text locks into a cycle. Below, we generate
-100-token continuations from 20 random six-token validation prefixes under
-greedy decoding, beam search ($w = 4$), and each sampler, reporting both mean
-per-token log-probability under the model and mean distinct-3.
+尽管如此，自动诊断仍然可以指出具体的失败模式。为了量化重复，我们使用 *distinct-3*——生成续写中互不相同的 3-gram（三元词组）与全部三元词组之比；当任何连续三个词元都不重复时它等于 1，当文本锁进循环时它趋近 0。下面，我们从 20 个随机的、六个词元长的验证前缀出发，在贪心解码、束搜索（$w = 4$）以及每一种采样器下生成 100 个词元的续写，并同时报告模型下的平均逐词元对数概率与平均 distinct-3。
 
 ```{.python .input #decoding-evaluating-generated-text}
 def log_prob(ids, start):  # Mean log-probability of ids[start:] in one pass
@@ -652,150 +422,44 @@ for name, decode in decoders.items():
           f'{np.mean([distinct(o[6:]) for o in outs]):.2f}')
 ```
 
-The two metrics pull cleanly in opposite directions. Both maximization
-strategies achieve markedly higher per-token log-probability than any sampler
-(with beam search typically edging out greedy decoding), yet their distinct-3
-scores plunge because they repeat most of their 3-grams. All four samplers
-achieve distinct-3 near 1, reproducing on a miniature scale the exact
-likelihood-versus-diversity trade-off documented by
-:citet:`Holtzman.Buys.Du.ea.2020`.
+这两个指标干净地拉向相反的方向。两种最大化策略的逐词元对数概率都明显高于任何一种采样器（束搜索通常略胜贪心解码），然而它们的 distinct-3 得分骤降，因为它们重复了自己的大部分三元词组。四种采样器的 distinct-3 都接近 1，在缩小的尺度上复现了 :citet:`Holtzman.Buys.Du.ea.2020` 所记载的、恰好是似然与多样性之间的那一权衡。
 
-Within the sampling family, diversity is nearly saturated across all four
-rules, while per-token log-probability cleanly separates them. Pure ancestral
-sampling ($\tau = 1$) incurs the lowest average log-probability (around $-4$
-nats per token), whereas all three truncated samplers raise likelihood
-substantially without sacrificing distinct-3. Consistent with our earlier
-cutoff counts, top-$p$ ($0.9$) sits closest to pure sampling because it
-retains the broadest support, while top-$k$ ($20$) and min-$p$ ($0.05$) prune
-more aggressively and boost per-token log-probability by roughly a full
-nat—demonstrating directly that tail truncation works as intended.
+在采样这一族内部，四条规则的多样性都接近饱和，而逐词元对数概率把它们清楚地分开。纯祖先采样（$\tau = 1$）的平均对数概率最低，大约每词元 $-4$ 纳特（nats），三种截断采样器则在不牺牲 distinct-3 的情况下实质性地提高了似然。与前面的截止计数一致，top-$p$（$0.9$）因为保留了最宽的支撑集，最接近纯采样；而 top-$k$（$20$）与 min-$p$（$0.05$）剪得更狠，并把逐词元对数概率提高大约整整一纳特——这直接表明尾部截断起到了预期的作用。
 
-Automatic metrics like distinct-3 are valuable for catching concrete failure
-modes, yet they cannot measure coherence, factuality, or style. Ultimately,
-open-ended text generation is judged by human readers (or calibrated proxy
-evaluators), while constrained tasks with ground-truth references such as
-translation can be measured against reference outputs. In short, perplexity
-guides *model* selection, whereas human preference—or task-specific
-benchmarks—guides *decoder* selection.
+distinct-3 这类自动指标对抓住具体的失败模式很有价值，但它们衡量不了连贯性（coherence）、事实性（factuality）或风格（style）。归根结底，开放式文本生成由人类读者评判，也可由校准过的代理评估器（proxy evaluator）评判，而翻译这类带有标准参照（ground-truth reference）的受约束任务，则可以对照参考输出加以衡量。简言之，困惑度指导的是*模型*选择，而人类偏好（human preference）—或特定于任务的基准（benchmark）—指导的是*解码器*选择。
 
-### The Cost of Generation
+### 生成的代价（The Cost of Generation）
 :label:`subsec_cost-of-generation`
 
-Because we kept `step_fn` stateless so that it could wrap any autoregressive
-model, every newly generated token re-runs the RNN over the *entire* prefix,
-making a $T$-token continuation cost $O(T^2)$ cell updates. Autoregressive
-generation is also inherently *sequential*: unlike teacher-forced training,
-where all positions are known up front, token $t + 1$ cannot be scored until
-token $t$ has been chosen. While that sequential dependency is fundamental,
-the quadratic recomputation is completely unnecessary for an RNN: because the
-hidden state already summarizes the prefix, carrying that state forward from
-step to step (as `predict` did in :numref:`sec_rnn-scratch`) brings the cost
-down to exactly one cell update per token, independent of sequence length.
-Models without a recurrent state avoid the same recomputation by caching what
-they computed for each past token, at a memory cost that grows with the
-length of the prefix (:numref:`chap_attention`).
+因为我们让 `step_fn` 保持无状态（stateless），以便它能包住任何自回归模型，每一个新生成的词元都会在*整个*前缀上把循环神经网络重跑一遍，于是 $T$ 个词元的续写要花费 $O(T^2)$ 次单元更新。自回归生成本质上也是*串行（sequential）*的：与教师强制（teacher forcing）训练不同——那里所有位置事先都已知——词元 $t + 1$ 在词元 $t$ 被选定之前无法打分。这种串行依赖是根本的，但对循环神经网络而言，这种二次的重复计算完全没有必要：因为隐藏状态已经概括了前缀，把该状态从一步带到下一步（正如 :numref:`sec_rnn-scratch` 中的 `predict` 所做的）就把代价降到每个词元恰好一次单元更新，与序列长度无关。没有循环状态的模型，靠缓存每个过去词元已经算出的内容来避免同样的重复计算，其内存代价随前缀长度增长（:numref:`chap_attention`）。
 
-Constant compute and constant memory per generated token are the defining
-efficiency advantages of recurrent language models. Yet that same fixed-size
-state is also our model's bottleneck, forcing everything remembered from the
-prefix through just 128 floating-point numbers
-(:numref:`subsec_rnn-constant-memory`). No decoding trick can coax nuance out
-of a model whose next-token distributions fail to capture long-range
-structure—though because our decoders treat the model purely as a black box,
-every algorithm developed here transfers unchanged to far stronger models.
+每个生成词元的计算量恒定、内存也恒定，是循环语言模型在效率上的标志性优势。然而这同一个固定大小的状态也是我们这个模型的瓶颈（bottleneck），迫使从前缀中记住的一切都挤进仅仅 128 个浮点数（:numref:`subsec_rnn-constant-memory`）。若下一词元分布捕捉不到长程结构，任何解码技巧都无法从这样的模型里引出细微之处——不过，由于我们的解码器把模型纯粹当作黑盒（black box），这里发展出的每一种算法都可以原样迁移到强得多的模型上。
 
-With this, Part *Basics* draws to a close—and it closes right on a sharp
-architectural boundary. Our RNN predicts text one token at a time at constant
-cost, yet it effectively uses only the last two or three tokens of history
-(:numref:`sec_rnn-scratch`), and with gradients that vanish within a handful
-of steps (:numref:`sec_bptt`) it has little chance of learning to use many
-more. Two paths lead forward from here.
-The first retains a fixed-size state while redesigning the recurrence so that
-gradients survive across long horizons (:numref:`chap_modern_rnn`). The second
-abandons fixed-size compression altogether, retaining representations of every
-past token and attending directly across them at a cost that grows with
-sequence length—the *attention* mechanism (:numref:`chap_attention`) at the
-heart of modern large language models. Whichever architecture lies underneath,
-the subword tokenizers, bits-per-byte evaluation, and decoding algorithms of
-this chapter carry directly over.
+至此，*基础*（Basics）篇告一段落——而且恰好收在一条尖锐的架构（architecture）分界上。我们的循环神经网络以恒定代价一次预测一个词元，然而它实际上只用到历史中最后的两个或三个词元（:numref:`sec_rnn-scratch`），并且不出寥寥几步就会出现梯度消失（vanishing gradient）（:numref:`sec_bptt`），因此它几乎没有机会学会使用多得多的历史。从这里向前有两条路。第一条保留固定大小的状态，同时重新设计循环，使梯度能够在很长的时间跨度上留存下来（:numref:`chap_modern_rnn`）。第二条彻底放弃固定大小的压缩，保留每一个过去词元的表示，并直接跨它们施加注意，代价随序列长度增长——这就是位于现代大语言模型核心的*注意力机制（attention mechanism）*（:numref:`chap_attention`）。无论底下是哪一种架构，本章的子词分词器（subword tokenizer）、每字节比特（bits-per-byte）评估，以及解码算法，都可以直接沿用。
 
-## Summary
+## 小结
 
-Decoding converts a language model's next-token distributions into concrete
-token sequences. Maximization methods seek high-probability outputs: greedy
-decoding commits locally at each step and suffers from both myopia and
-repetitive loops, while beam search tracks the top $w$ hypotheses at $w$ times
-the cost (using length normalization when candidates can terminate early) and
-excels on constrained tasks with narrow output spaces. For open-ended
-generation, sampling preserves natural diversity, while temperature scaling
-(:eqref:`eq_temperature`) and tail truncation via top-$k$, top-$p$, or min-$p$
-prevent low-probability tail tokens from derailing the rollout—producing text
-that matches pure sampling in distinct-3 diversity while remaining
-substantially more probable. Finally, perplexity evaluates models rather than
-decoders, and carrying a recurrent hidden state avoids the $O(T^2)$
-recomputation of naive stateless decoding.
+解码把语言模型的下一词元分布转换成具体的词元序列。最大化方法寻求高概率输出：贪心解码在每一步做局部认定，既受短视之苦，也受重复循环之苦；束搜索以 $w$ 倍的代价跟踪最高的 $w$ 个假设（候选可以提前终止时使用长度归一化），并在输出空间狭窄的受约束任务上表现出色。对开放式生成而言，采样保留天然的多样性，而温度缩放（:eqref:`eq_temperature`）以及经由 top-$k$、top-$p$ 或 min-$p$ 做的尾部截断，防止低概率的尾部词元让展开脱轨——产出的文本在 distinct-3 多样性上与纯采样相当，同时概率仍然实质性地更高。最后，困惑度评估的是模型而不是解码器；携带循环隐藏状态，可以避免朴素的无状态解码所做的 $O(T^2)$ 重复计算。
 
-## Exercises
+## 练习
 
-1. **Beam search properties.**
-    1. Take beam width 2, the five-token vocabulary of
-       :numref:`fig_beam-search`, and three steps. Assign conditional
-       probabilities for which beam search does not return the most
-       probable three-token sequence, and compute the probabilities of
-       both sequences. What does your construction imply about how beam
-       search can miss the most probable sequence?
-    1. What is the smallest beam width that guarantees that beam search
-       over $T$ steps returns the most probable of all
-       $|\mathcal{V}|^T$ sequences, whatever the model?
-    1. Let $w \leq |\mathcal{V}|$, and assume that no end-of-sequence
-       token occurs. Count the calls to `step_fn` that `beam_search`
-       makes over $T$ steps. Count also the calls that exhaustive search
-       makes when it evaluates every prefix once. Evaluate both counts
-       for $|\mathcal{V}| = 1{,}027$, $T = 50$, and $w = 4$.
+1. **束搜索的性质。**
+    1. 取束宽 2、:numref:`fig_beam-search` 的五词元词表，以及三步。请指定一组条件概率，使得束搜索返回的不是概率最高的三词元序列，并计算这两条序列的概率。你的构造说明束搜索可能以什么方式错过概率最高的序列？
+    1. 无论模型如何，在 $T$ 步上都能保证束搜索返回全部 $|\mathcal{V}|^T$ 条序列中概率最高者的最小束宽是多少？
+    1. 设 $w \leq |\mathcal{V}|$，并假设不出现序列结束词元。数一数 `beam_search` 在 $T$ 步中对 `step_fn` 的调用次数。再数一数穷举搜索在每个前缀只求值一次时的调用次数。对 $|\mathcal{V}| = 1{,}027$、$T = 50$、$w = 4$ 计算这两个次数。
 
-1. [code] **Length normalization.** Run `beam_search` with $w = 4$ for up
-   to 40 tokens after `'The Time Traveller'` and `'It seemed to me that'`.
-   Pass the id of the newline character, `data.tokenizer.encode('\n')[0]`,
-   as `eos_id`, and vary $\beta$ (the argument `alpha`) over
-   $\{0, 0.75, 1.5\}$. Compare the lengths and the total log-probabilities
-   of the winning candidates, and explain the trend using :eqref:`eq_beam-search-score`.
+1. [code] **长度归一化。** 在 `'The Time Traveller'` 与 `'It seemed to me that'` 之后，以 $w = 4$ 运行 `beam_search`，最多 40 个词元。把换行字符的 id，即 `data.tokenizer.encode('\n')[0]`，作为 `eos_id` 传入，并让 $\beta$（参数 `alpha`）在 $\{0, 0.75, 1.5\}$ 上变化。比较获胜候选的长度与总对数概率，并用 :eqref:`eq_beam-search-score` 解释这一趋势。
 
-1. **Truncation under temperature.** `sample_next` applies every
-   cutoff to the temperature-scaled distribution $P_\tau$
-   of :eqref:`eq_temperature`. Write the min-$p$ condition
-   $P_\tau(x \mid x_{<t}) \geq p_{\min} \max_{x'} P_\tau(x' \mid x_{<t})$ as
-   a condition on the untempered probabilities. For the five-token
-   distribution 0.45, 0.25, 0.15, 0.10, 0.05, compute the sets that
-   top-$k$ with $k = 2$, top-$p$ with $p = 0.85$, and min-$p$ with
-   $p_{\min} = 0.5$ keep at $\tau = 2$. Which of the three rules keeps the
-   same set at every temperature?
+1. **温度下的截断。** `sample_next` 把每一种截止都施加于 :eqref:`eq_temperature` 的温度缩放分布 $P_\tau$。把 min-$p$ 条件 $P_\tau(x \mid x_{<t}) \geq p_{\min} \max_{x'} P_\tau(x' \mid x_{<t})$ 写成关于未经温度缩放的概率的条件。对五词元分布 0.45、0.25、0.15、0.10、0.05，计算 top-$k$（$k = 2$）、top-$p$（$p = 0.85$）与 min-$p$（$p_{\min} = 0.5$）在 $\tau = 2$ 时各自保留的集合。这三条规则中，哪一条在每一个温度下都保留同一个集合？
 
-1. [code] **Top-$p$ versus min-$p$.** ● At $\tau = 1.5$, sweep $p$ for
-   top-$p$ and $p_{\min}$ for min-$p$ over a grid of values. For each
-   setting, generate 50-token continuations of five prefixes of your
-   choice and record two averages over the generated tokens: the number
-   of tokens the rule keeps, and the log-probability of the drawn token
-   under the untempered model. Plot the second average against the
-   first, one curve per rule. Which rule draws more probable tokens at
-   the same average number of kept tokens? Compare your finding with
-   those of :citet:`Nguyen.Baker.Neo.ea.2025`.
+1. [code] **Top-$p$ 与 min-$p$。** ● 在 $\tau = 1.5$ 时，在一组取值上分别扫描 top-$p$ 的 $p$ 与 min-$p$ 的 $p_{\min}$。对每种设置，为你自己选定的五个前缀生成 50 个词元的续写，并在生成的词元上记录两个平均：规则所保留的词元个数，以及被抽中的词元在未经温度缩放的模型下的对数概率。把第二个平均对第一个平均作图，每条规则一条曲线。在平均保留个数相同的情况下，哪一条规则抽到的词元概率更高？把你的发现与 :citet:`Nguyen.Baker.Neo.ea.2025` 的结果相比较。
 
-1. [code] **Constant cost per token.** ● `step_fn` re-runs the network over
-   the entire prefix for every generated token, so a $T$-token
-   continuation costs $O(T^2)$ cell
-   updates (:numref:`subsec_cost-of-generation`).
-    1. Write a stateful replacement for `step_fn` that keeps the hidden
-       state of `model.rnn` and consumes only the newest token, so that
-       each call performs one cell update. Verify that `generate` produces
-       the same greedy continuation with both versions.
-    1. Time `generate` for 50, 200, and 800 tokens with both versions.
-       Estimate from the ratios how each time grows with the number of
-       tokens, and explain any departure from the quadratic and linear
-       growth that the count of cell updates predicts.
-    1. Why does the same replacement not carry over directly to
-       `beam_search`, and what bookkeeping would make it work?
+1. [code] **每个词元的常数代价。** ● `step_fn` 对每一个生成的词元都在整个前缀上重新跑一遍网络，因此 $T$ 个词元的续写花费 $O(T^2)$ 次单元更新（:numref:`subsec_cost-of-generation`）。
+    1. 为 `step_fn` 写一个有状态的替代：保留 `model.rnn` 的隐藏状态，并且只消费最新的词元，使每次调用只做一次单元更新。验证 `generate` 用两个版本产生相同的贪心续写。
+    1. 用两个版本为 50、200 与 800 个词元的 `generate` 计时。根据这些比值估计每种耗时如何随词元数增长，并解释任何偏离单元更新次数所预言的二次增长与线性增长之处。
+    1. 为什么同样的替代不能直接搬到 `beam_search` 上？怎样的簿记才能让它成立？
 
-[Discussions](https://d2l.discourse.group/t/338)
+[讨论](https://d2l.discourse.group/t/338)
 
 <!-- slides -->
 
@@ -803,19 +467,19 @@ recomputation of naive stateless decoding.
 ::: {.cover}
 [Dive into Deep Learning · §8.6]{.kicker}
 
-Decoding and Generation<br>**greedy search · beam search & length normalization · temperature scaling · top-k, nucleus (top-p) & min-p sampling · distinct-n & complexity**
+解码与生成<br>**贪心搜索 · 束搜索与长度归一化 · 温度缩放 · top-k、核采样（top-p）与 min-p 采样 · distinct-n 与复杂度**
 :::
 :::
 
-::: {.slide title="The Decoding Problem: 10¹⁵⁰ Candidate Continuations"}
-[Motivation & Combinatorial Search Space]{.kicker}
+::: {.slide title="解码问题：10¹⁵⁰ 条候选续写（The Decoding Problem: 10¹⁵⁰ Candidate Continuations）"}
+[动机与组合搜索空间]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$P(x_1, \ldots, x_T) = \prod_{t=1}^T P(x_t \mid x_{<t})$$
 
-- **Exact global maximization is intractable:** Over our 1,027-token BPE vocabulary and a 50-token horizon, $1027^{50} > 10^{150}$ continuations exist—no decoder can enumerate the search tree.
-- **The maximization vs. sampling dilemma:** Greedy argmax rapidly traps the generator in deterministic repetition loops, whereas unpruned sampling draws low-probability tail tokens that derail the rollout.
+- **精确的全局最大化不可解：** 在我们含 1,027 个词元的 BPE 词表与 50 个词元的时间跨度上，存在 $1027^{50} > 10^{150}$ 条续写——没有解码器能够枚举这棵搜索树。
+- **最大化与采样的两难：** 贪心 argmax 很快把生成器困进确定性的重复循环，而未加剪枝的采样会抽到低概率的尾部词元，让展开脱轨。
 :::
 
 ::: {.col .fig}
@@ -824,15 +488,15 @@ $$P(x_1, \ldots, x_T) = \prod_{t=1}^T P(x_t \mid x_{<t})$$
 :::
 :::
 
-::: {.slide title="Two Families of Decoders: Maximization vs. Sampling"}
-[Task-Driven Decoder Selection]{.kicker}
+::: {.slide title="两类解码器：最大化与采样（Two Families of Decoders: Maximization vs. Sampling）"}
+[由任务驱动的解码器选择]{.kicker}
 
-Whether we should search for a high-probability sequence or sample stochastically depends fundamentally on the **entropy of the target task**:
+究竟应当搜索一条高概率序列，还是随机地采样，根本上取决于**目标任务的熵**：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Maximization Decoders (Greedy & Beam Search):** Approximate $\operatorname*{argmax}_{x_{1:T}} P(x_{1:T})$. Best for **constrained, low-entropy tasks** (speech recognition, machine translation, OCR) where the input admits only a narrow band of correct outputs.
-- **Truncated Sampling Decoders (Temperature, Top-$k$, Top-$p$, Min-$p$):** Reshape or prune the unreliable low-probability tail of $P(x_t \mid x_{<t})$ and draw stochastically. Standard for **open-ended generation** (dialogue, creative writing) where a well-calibrated model spreads mass across many valid continuations.
+- **最大化解码器（贪心与束搜索）：** 近似 $\operatorname*{argmax}_{x_{1:T}} P(x_{1:T})$。最适合**受约束的、低熵任务**，例如语音识别、机器翻译与光学字符识别（optical character recognition, OCR），其输入只容许范围很窄的正确输出。
+- **截断采样解码器（温度、Top-$k$、Top-$p$、Min-$p$）：** 重塑或剪去 $P(x_t \mid x_{<t})$ 里不可靠的低概率尾部，再随机抽取。这是**开放式生成**（对话、创意写作）的标准做法；在那里，校准良好的模型把质量铺到许多有效的续写上。
 :::
 
 ::: {.col .fig .big}
@@ -841,25 +505,25 @@ Whether we should search for a high-probability sequence or sample stochasticall
 :::
 :::
 
-::: {.slide title="A Model-Agnostic Next-Token Logit Interface"}
-[Unified Decoder Boundary]{.kicker}
+::: {.slide title="与模型无关的下一词元 logit 接口（A Model-Agnostic Next-Token Logit Interface）"}
+[统一的解码器边界]{.kicker}
 
-Every decoding algorithm in this section interacts with our trained RNN language model (`RNNLM`, $d = 512, h = 128$, validation perplexity $\approx 60$) solely through a black-box function `step_fn(ids) -> logits` returning a 1D NumPy vector of length $|\mathcal{V}| = 1{,}027$:
+本节每一种解码算法与我们训练好的循环神经网络语言模型（`RNNLM`，$d = 512, h = 128$，验证困惑度 $\approx 60$）交互时，都只经过黑盒函数 `step_fn(ids) -> logits`，它返回长度为 $|\mathcal{V}| = 1{,}027$ 的一维 NumPy 向量：
 
 @-decoding-a-model-to-decode-from-4
 
-- **Architecture and framework invariance:** Because `step_fn` takes a list of integer token IDs and returns next-token logits as a NumPy array, the exact same decoder code drives an RNN, a state space model, or a Transformer in any framework.
+- **对架构和框架都不变：** 因为 `step_fn` 接收一个整数词元 ID 的列表，并以 NumPy 数组返回下一词元 logit，同一份解码器代码可以在任何框架里驱动循环神经网络、状态空间模型或 Transformer。
 :::
 
-::: {.slide title="Greedy Decoding and the Myopia Trap"}
-[Maximization Family I: Greedy Search]{.kicker}
+::: {.slide title="贪心解码与短视陷阱（Greedy Decoding and the Myopia Trap）"}
+[最大化族一：贪心搜索]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$x_t = \operatorname*{argmax}_{x \in \mathcal{V}} P(x \mid x_{<t})$$
 
-- **One model call per token:** Deterministic and fast, committing irreversibly to the top token at each step.
-- **Why local argmax is myopic:** Committing to $A$ at step 1 ($0.50 > 0.40$) leads to a diffuse step 2 ($0.50 \times 0.30 = 0.15$), pruning branch $B$ whose confident continuation yields $0.40 \times 0.90 = 0.36$ ($2.4\times$ higher).
+- **每个词元一次模型调用：** 确定而且快，在每一步不可逆地认定最高的那个词元。
+- **局部 argmax 为何短视：** 在第 1 步认定 $A$（$0.50 > 0.40$）会通向弥散的第 2 步（$0.50 \times 0.30 = 0.15$），从而剪掉分支 $B$，其有把握的续写给出 $0.40 \times 0.90 = 0.36$（高出 $2.4\times$）。
 :::
 
 ::: {.col .fig}
@@ -868,28 +532,28 @@ $$x_t = \operatorname*{argmax}_{x \in \mathcal{V}} P(x \mid x_{<t})$$
 :::
 :::
 
-::: {.slide title="Neural Text Degeneration: Deterministic Limit Cycles"}
-[Why Greedy Rollouts Loop]{.kicker}
+::: {.slide title="神经文本退化：确定性极限环（Neural Text Degeneration: Deterministic Limit Cycles）"}
+[贪心展开为何打转]{.kicker}
 
-Running greedy decoding for 50 tokens after `'The Time Traveller'` and `'It seemed to me that'` exposes its second, even more severe failure mode—**repetitive looping**:
+在 `'The Time Traveller'` 与 `'It seemed to me that'` 之后做 50 个词元的贪心解码，暴露出它第二个、甚至更严重的失败模式——**重复打转**：
 
 @!decoding-greedy-decoding
 
-- **Deterministic state-space attractors:** In an autoregressive RNN under greedy decoding, both $\mathbf{H}_t = g(\mathbf{H}_{t-1}, x_t)$ and $x_t = \operatorname*{argmax} \mathbf{O}_{t-1}$ are deterministic mappings. Once the trajectory lands near a hidden state it visited a few tokens earlier, it is mathematically locked into a periodic limit cycle forever.
-- **Not just a small-RNN artifact:** Holtzman et al. (2020) showed the same **neural text degeneration** in GPT-2 Large (774M parameters) whenever open-ended text is decoded by likelihood maximization.
+- **确定性的状态空间吸引子：** 在贪心解码下的自回归循环神经网络里，$\mathbf{H}_t = g(\mathbf{H}_{t-1}, x_t)$ 与 $x_t = \operatorname*{argmax} \mathbf{O}_{t-1}$ 都是确定性映射。一旦轨迹落在它几个词元之前访问过的某个隐藏状态附近，它在数学上就被永远锁进一个周期极限环（limit cycle）。
+- **并非只是小型循环神经网络的产物：** Holtzman et al. (2020) 表明，只要开放式文本用似然最大化来解码，参数（parameter）量为 774M 的 GPT-2 Large 里就会出现同样的**神经文本退化**。
 :::
 
-::: {.slide title="Beam Search: Retaining the Top-w Partial Hypotheses"}
-[Maximization Family II: Beam Search]{.kicker}
+::: {.slide title="束搜索：保留得分最高的 w 条部分假设（Beam Search: Retaining the Top-w Partial Hypotheses）"}
+[最大化族二：束搜索]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-**Beam search** mitigates greedy myopia by maintaining a beam of the $w$ highest-scoring partial prefixes at every step (where **beam width** $w = 1$ recovers greedy search and $w \to \infty$ approaches exhaustive search):
+**束搜索**缓解贪心的短视：在每一步维持一束由 $w$ 个得分最高的部分前缀组成的假设（其中**束宽** $w = 1$ 恢复贪心搜索，而 $w \to \infty$ 则趋近穷举搜索）：
 
-- **Expand-and-prune loop (width $w = 2$, $|\mathcal{V}| = 5$):**
-  1. **Step 1:** Keep the $w = 2$ most probable first tokens ($A$ and $C$).
-  2. **Step 2:** Expand each active beam across all $|\mathcal{V}|$ tokens ($w|\mathcal{V}| = 10$ candidates), score by cumulative log-probability $\log P(x_1) + \log P(x_2 \mid x_1)$, and prune back to the top $w = 2$ ($AB$ and $CE$).
-  3. **Step $T$:** Total evaluations scale linearly as $O(w|\mathcal{V}|T)$ ($5 + 10 + 10 = 25$ instead of $|\mathcal{V}|^3 = 125$).
+- **展开再剪枝的循环（束宽 $w = 2$，$|\mathcal{V}| = 5$）：**
+  1. **第 1 步：** 保留 $w = 2$ 个概率最高的首词元（$A$ 与 $C$）。
+  2. **第 2 步：** 把每个活跃束在全部 $|\mathcal{V}|$ 个词元上展开（$w|\mathcal{V}| = 10$ 个候选），按累积对数概率 $\log P(x_1) + \log P(x_2 \mid x_1)$ 打分，再剪回到最高的 $w = 2$ 个（$AB$ 与 $CE$）。
+  3. **第 $T$ 步：** 总求值次数按 $O(w|\mathcal{V}|T)$ 线性增长（是 $5 + 10 + 10 = 25$，而不是 $|\mathcal{V}|^3 = 125$）。
 :::
 
 ::: {.col .fig .narrow}
@@ -898,15 +562,15 @@ Running greedy decoding for 50 tokens after `'The Time Traveller'` and `'It seem
 :::
 :::
 
-::: {.slide title="Length Normalization for Early-Stopping Beams"}
-[Comparing Variable-Length Hypotheses]{.kicker}
+::: {.slide title="为提前停止的束做长度归一化（Length Normalization for Early-Stopping Beams）"}
+[比较变长假设]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\textrm{score}\bigl(x_{t_0+1:t_0+T}\bigr) = \frac{1}{T^\beta}\sum_{t=t_0+1}^{t_0+T} \log P(x_t \mid x_{<t})$$
 
-- **Why raw log-likelihood ($\beta = 0$) biases short:** Every term $\log P \le 0$ is non-positive, so adding tokens monotonically lowers cumulative log-probability and favors premature `<eos>`.
-- **Interpolating exponent $\beta \in [0, 1]$ (Wu et al., 2016):** $\beta \approx 0.75$ balances cumulative likelihood against per-token average ($\beta = 1$).
+- **原始对数似然（$\beta = 0$）为何偏向短序列：** 每一项 $\log P \le 0$ 都是非正的，因此增加词元会单调地降低累积对数概率，并偏向过早的 `<eos>`。
+- **用来插值的指数 $\beta \in [0, 1]$（Wu et al., 2016）：** $\beta \approx 0.75$ 在累积似然与逐词元平均（$\beta = 1$）之间取得平衡。
 :::
 
 ::: {.col .fig}
@@ -915,31 +579,31 @@ $$\textrm{score}\bigl(x_{t_0+1:t_0+T}\bigr) = \frac{1}{T^\beta}\sum_{t=t_0+1}^{t
 :::
 :::
 
-::: {.slide title="Implementing Length-Normalized Beam Search"}
-[From-Scratch Implementation & Evaluation]{.kicker}
+::: {.slide title="实现带长度归一化的束搜索（Implementing Length-Normalized Beam Search）"}
+[从零实现与评估]{.kicker}
 
-At most $w$ extensions per beam can survive, so each beam keeps only its top $w$ tokens:
+每个束至多有 $w$ 个扩展能够存活，因此每个束只保留自己最高的 $w$ 个词元：
 
 @-decoding-beam-search-1
 :::
 
-::: {.slide title="Implementing Length-Normalized Beam Search (cont.)"}
-[From-Scratch Implementation & Evaluation]{.kicker}
+::: {.slide title="实现带长度归一化的束搜索（续）（Implementing Length-Normalized Beam Search (cont.)）"}
+[从零实现与评估]{.kicker}
 
 @!decoding-beam-search-2
 
-- **Higher model likelihood, persistent repetition:** Widening the beam from $w = 1 \to 4$ finds continuations with higher log-probability scores (less negative length-normalized scores), yet open-ended prose still collapses into repetitive clauses.
+- **模型似然更高，重复却仍在：** 把束从 $w = 1 \to 4$ 加宽，会找到对数概率得分更高的续写（长度归一化得分不那么负），然而开放式文字仍会塌缩成重复的分句。
 :::
 
-::: {.slide title="Ancestral Sampling and the Unreliable Tail Problem"}
-[Sampling Family: Motivation]{.kicker}
+::: {.slide title="祖先采样与不可靠尾部问题（Ancestral Sampling and the Unreliable Tail Problem）"}
+[采样族：动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$x_t \sim P(x_t \mid x_{<t})$$
 
-- **Why pure sampling derails (Holtzman et al., 2020):** Softmax assigns positive probability to all $|\mathcal{V}| = 1{,}027$ tokens. After `'The Time Traveller'`, the 140–174 most probable tokens hold $90\%$ of the mass; the other $\sim 850$–890 implausible tail tokens share **up to $10\%$ at every step**.
-- **50-step compounding failure:** At a tail-draw rate of $10\%$ per step, only $(1 - 0.1)^{50} \approx 0.005$ of 50-token rollouts avoid drawing a tail token that derails subsequent context.
+- **纯采样为何脱轨（Holtzman et al., 2020）：** softmax 给全部 $|\mathcal{V}| = 1{,}027$ 个词元都赋予正概率。在 `'The Time Traveller'` 之后，概率最高的 140–174 个词元持有 $90\%$ 的质量；其余 $\sim 850$–890 个不合理的尾部词元在**每一步共享至多 $10\%$**。
+- **50 步上的复合失败：** 若每步抽到尾部的比率为 $10\%$，则在 50 个词元的展开里，只有 $(1 - 0.1)^{50} \approx 0.005$ 能够避免抽到一个使后续上下文脱轨的尾部词元。
 :::
 
 ::: {.col .fig}
@@ -948,59 +612,59 @@ $$x_t \sim P(x_t \mid x_{<t})$$
 :::
 :::
 
-::: {.slide title="Temperature Scaling: Reshaping Softmax Entropy"}
-[Sampling Control I: Temperature]{.kicker}
+::: {.slide title="温度缩放：重塑 softmax 的熵（Temperature Scaling: Reshaping Softmax Entropy）"}
+[采样控制一：温度]{.kicker}
 
-**Temperature scaling** divides the logit vector $\mathbf{o} \in \mathbb{R}^{|\mathcal{V}|}$ by $\tau > 0$ before applying the softmax:
+**温度缩放**在施加 softmax 之前，把 logit 向量 $\mathbf{o} \in \mathbb{R}^{|\mathcal{V}|}$ 除以 $\tau > 0$：
 
 $$P_\tau(x \mid x_{<t}) = \frac{\exp(o_x / \tau)}{\sum_{x' \in \mathcal{V}} \exp(o_{x'} / \tau)} \propto P(x \mid x_{<t})^{1/\tau}$$
 
 @!decoding-the-same-prefix-under-every-strategy-1
 
-- **Three regimes:** $\tau \to 0^+$ converges to deterministic greedy argmax; $\tau = 1$ recovers unaltered ancestral sampling; $\tau > 1$ flattens the distribution toward uniform (at $\tau = 2.0$, tail bytes break English and even valid UTF-8).
-- **Why temperature alone is a blunt instrument:** Lowering $\tau$ (e.g., $\tau = 0.5$) suppresses the unreliable tail only by simultaneously crushing diversity among the top 3–5 plausible head tokens.
+- **三种区间：** $\tau \to 0^+$ 收敛到确定性的贪心 argmax；$\tau = 1$ 恢复未经改动的祖先采样；$\tau > 1$ 把分布朝均匀展平（在 $\tau = 2.0$ 时，尾部字节破坏英语，甚至破坏合法的 UTF-8）。
+- **为什么单靠温度是一件钝的工具：** 降低 $\tau$（例如 $\tau = 0.5$）要压住不可靠尾部，唯有同时压垮概率最高的 3–5 个合理头部词元之间的多样性。
 :::
 
-::: {.slide title="Three Tail-Truncation Rules: Top-k, Top-p, and Min-p"}
-[Sampling Control II: Tail Truncation]{.kicker}
+::: {.slide title="三条尾部截断规则：Top-k、Top-p 与 Min-p（Three Tail-Truncation Rules: Top-k, Top-p, and Min-p）"}
+[采样控制二：尾部截断]{.kicker}
 
-Rather than distorting the head of the distribution, **truncated samplers** sort tokens in descending order $P(x_{(1)}) \ge P(x_{(2)}) \ge \cdots \ge P(x_{(|\mathcal{V}|)})$, zero out everything beyond a cutoff rank $K$, renormalize the surviving head, and sample:
+截断采样器并不扭曲分布的头部，而是把词元按降序 $P(x_{(1)}) \ge P(x_{(2)}) \ge \cdots \ge P(x_{(|\mathcal{V}|)})$ 排列，把截止名次 $K$ 之外的一切置零，对存活下来的头部重新归一化，再采样：
 
-| Truncation Rule | Surviving Support Set $\mathcal{S}$ | Toy Distribution $(0.45, 0.25, 0.15, 0.10, 0.05)$ | Adaptation to Model Entropy |
+| 截断规则 | 存活支撑集 $\mathcal{S}$ | 玩具分布 $(0.45, 0.25, 0.15, 0.10, 0.05)$ | 对模型熵的适应 |
 |---|---|---|---|
-| **Top-$k$** (Fan et al., 2018) | Fixed rank count: $\{x_{(1)}, \ldots, x_{(k)}\}$ | $k = 2 \implies \{0, 1\}$ (mass $0.70$) | **None (rigid):** Keeps $k$ tokens whether entropy is near $0$ or high |
-| **Top-$p$ / Nucleus** (Holtzman et al., 2020) | Smallest head with $\sum_{i=1}^K P(x_{(i)}) \ge p$ | $p = 0.80 \implies \{0, 1, 2\}$ (cum. mass $0.85 \ge 0.80$) | **Cumulative mass:** Shrinks when peaked, widens when flat |
-| **Min-$p$** (Nguyen et al., 2025) | Relative floor: $\{x : P(x) \ge p_{\min}\,P(x_{(1)})\}$ | $p_{\min} = 0.50 \implies P(x) \ge 0.225 \implies \{0, 1\}$ | **Leader-relative:** Scales threshold directly with top confidence $P(x_{(1)})$ |
+| **Top-$k$**（Fan et al., 2018） | 固定的名次个数：$\{x_{(1)}, \ldots, x_{(k)}\}$ | $k = 2 \implies \{0, 1\}$（质量 $0.70$） | **没有（死板）：** 无论熵接近 $0$ 还是很高，都保留 $k$ 个词元 |
+| **Top-$p$ / 核采样**（Holtzman et al., 2020） | 满足 $\sum_{i=1}^K P(x_{(i)}) \ge p$ 的最小头部 | $p = 0.80 \implies \{0, 1, 2\}$（累积质量 $0.85 \ge 0.80$） | **累积质量：** 尖峰时缩小，平坦时放宽 |
+| **Min-$p$**（Nguyen et al., 2025） | 相对下限：$\{x : P(x) \ge p_{\min}\,P(x_{(1)})\}$ | $p_{\min} = 0.50 \implies P(x) \ge 0.225 \implies \{0, 1\}$ | **相对于领先者：** 阈值直接随最高置信度 $P(x_{(1)})$ 缩放 |
 
 @!decoding-a-unified-sampler-3
 :::
 
-::: {.slide title="A Unified Composable Sampler in Fifteen Lines"}
-[From-Scratch Implementation]{.kicker}
+::: {.slide title="十五行里的统一可组合采样器（A Unified Composable Sampler in Fifteen Lines）"}
+[从零实现]{.kicker}
 
-Each rule reduces to choosing how many sorted head tokens `keep` survive renormalization:
+每条规则都归结为：排好序的头部词元里，有多少个 `keep` 在重新归一化之后仍然存活：
 
 @-decoding-a-unified-sampler-1
 :::
 
-::: {.slide title="A Unified Composable Sampler in Fifteen Lines (cont.)"}
-[From-Scratch Implementation]{.kicker}
+::: {.slide title="十五行里的统一可组合采样器（续）（A Unified Composable Sampler in Fifteen Lines (cont.)）"}
+[从零实现]{.kicker}
 
 @-decoding-a-unified-sampler-2
 :::
 
-::: {.slide title="Geometric View of Cutoffs on a Trained Model"}
-[Visualizing Truncation on Log–Log Axes]{.kicker}
+::: {.slide title="训练好的模型上截止的几何视图（Geometric View of Cutoffs on a Trained Model）"}
+[在双对数坐标上观察截断]{.kicker}
 
-Plotting our trained RNN's sorted next-token probabilities after `'The Time Traveller'` on log–log axes gives each truncation rule a clear geometric meaning:
+把训练好的循环神经网络在 `'The Time Traveller'` 之后、排好序的下一词元概率画到双对数坐标上，每条截断规则都有清楚的几何含义：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Head vs. tail structure:** Probabilities decay gently across ranks $1\text{--}100$ ($\approx 0.1 \to 10^{-3}$) before plunging into a 900-token noise tail.
-- **Vertical vs. horizontal cutoffs:**
-  - **Top-$k$ ($k = 20$, magenta dashed):** Fixed vertical wall at rank 20.
-  - **Top-$p$ ($p = 0.9$, green):** Vertical wall placed dynamically where cumulative area reaches $90\%$.
-  - **Min-$p$ ($p_{\min} = 0.05$, red):** Horizontal floor at $5\%$ of the rank-1 peak ($0.05\,P(x_{(1)})$); everything below the bar is pruned.
+- **头部与尾部的结构：** 概率在名次 $1\text{--}100$ 上平缓衰减（$\approx 0.1 \to 10^{-3}$），然后坠入一个 900 个词元的噪声尾部。
+- **竖向截止与水平截止：**
+  - **Top-$k$（$k = 20$，品红虚线）：** 名次 20 处的一道固定竖墙。
+  - **Top-$p$（$p = 0.9$，绿色）：** 竖墙动态放在累积面积达到 $90\%$ 的地方。
+  - **Min-$p$（$p_{\min} = 0.05$，红色）：** 名次 1 峰值的 $5\%$ 处的水平地板（$0.05\,P(x_{(1)})$）；横条以下的一切都被剪掉。
 :::
 
 ::: {.col .fig}
@@ -1009,56 +673,56 @@ Plotting our trained RNN's sorted next-token probabilities after `'The Time Trav
 :::
 :::
 
-::: {.slide title="How Adaptive Cutoffs Respond to Model Confidence"}
-[Peaked vs. Uncertain Contexts]{.kicker}
+::: {.slide title="自适应截止如何响应模型置信度（How Adaptive Cutoffs Respond to Model Confidence）"}
+[尖峰上下文与不确定上下文]{.kicker}
 
-Comparing the uncertain prefix `'The Time Traveller'` against the highly predictable prefix `'The Time'` (which is followed by `' Traveller'` in 11 of 13 occurrences in the novella) highlights how the three cutoffs behave across entropy regimes:
+把不确定的前缀 `'The Time Traveller'` 与高度可预测的前缀 `'The Time'`（在这本中篇小说的 13 次出现里有 11 次后面跟着 `' Traveller'`）相比较，可以看出三种截止在不同的熵区间里如何表现：
 
 @!decoding-one-distribution-three-cutoffs-2
 
-- **When the model is confident (`'The Time'`, high $P_{\max}$):** Top-$k = 20$ foolishly admits 19 unlikely tokens, whereas both top-$p$ and min-$p$ contract sharply to just a few candidates.
-- **When the model is uncertain (`'The Time Traveller'`, flat head):** To accumulate $90\%$ of the probability mass, **top-$p = 0.9$ must keep roughly 140–175 tokens, reaching deep into the tail**, whereas **min-$p = 0.05$ keeps only tokens within $20\times$ of the leader** (between about 10 and 30 plausible choices).
+- **当模型有把握时（`'The Time'`，高 $P_{\max}$）：** Top-$k = 20$ 会愚蠢地放进 19 个不太可能的词元，而 top-$p$ 与 min-$p$ 都急剧收缩到仅仅几个候选。
+- **当模型不确定时（`'The Time Traveller'`，平坦的头部）：** 要积累概率质量的 $90\%$，**top-$p = 0.9$ 必须保留大约 140–175 个词元，并深入尾部**，而 **min-$p = 0.05$ 只保留落在领先者 $20\times$ 之内的词元**（大约 10 到 30 个合理选择）。
 :::
 
-::: {.slide title="Head-to-Head Generation Across Decoding Strategies" layout="tall-output"}
-[Qualitative Rollout Comparison]{.kicker}
+::: {.slide title="各解码策略的正面生成比较（Head-to-Head Generation Across Decoding Strategies）" layout="tall-output"}
+[定性的展开比较]{.kicker}
 
-Generating 50-token continuations from `'The Time Traveller'` under greedy decoding, pure sampling ($\tau = 1$), and our three truncated samplers demonstrates the qualitative improvement immediately:
+从 `'The Time Traveller'` 出发，在贪心解码、纯采样（$\tau = 1$）以及我们的三种截断采样器下生成 50 个词元的续写，定性上的改进立刻就看得出来：
 
 @!decoding-the-same-prefix-under-every-strategy-2
 
-- **Breaking the cycle without tail gibberish:** Greedy decoding locks into a deterministic loop, pure $\tau = 1$ sampling occasionally stumbles into implausible subword splices, and `top-k=20`, `top-p=0.9`, and `min-p=0.05` all generate diverse, non-looping continuations.
+- **打破循环，又不落入尾部的胡话：** 贪心解码锁进确定性循环，纯 $\tau = 1$ 采样偶尔跌进不合理的子词拼接，而 `top-k=20`、`top-p=0.9` 与 `min-p=0.05` 都生成多样的、不打转的续写。
 :::
 
-::: {.slide title="Quantifying Likelihood vs. Diversity (Distinct-3)"}
-[Systematic Benchmark Across 20 Prompts]{.kicker}
+::: {.slide title="量化似然与多样性（Distinct-3）（Quantifying Likelihood vs. Diversity (Distinct-3)）"}
+[20 个提示上的系统基准]{.kicker}
 
-To quantify the trade-off between **model likelihood** (mean log-probability per generated token) and **lexical diversity**, we measure **$\textrm{distinct-}3$** (the ratio of unique 3-grams to total 3-grams, where $1.00$ means zero repetition) across 20 random 100-token rollouts:
+为了量化**模型似然**（每个生成词元的平均对数概率）与**词汇多样性**之间的权衡，我们在 20 次随机的、100 个词元长的展开上测量 **$\textrm{distinct-}3$**（互不相同的三元词组与全部三元词组之比，其中 $1.00$ 表示零重复）：
 
 @!decoding-evaluating-generated-text
 
-- **The maximization collapse:** Greedy and beam search ($w = 4$) achieve the highest per-token log-probability ($\approx -1.5$ to $-2.2$ nats, beam above greedy), yet their `distinct-3` scores collapse ($\approx 0.15\text{--}0.30$) because over $70\%$ of their output consists of repeated 3-grams.
-- **The truncated sampling sweet spot:** Pure sampling ($\tau = 1$) reaches `distinct-3` $\approx 0.99$ but suffers low likelihood ($\approx -4.0$ nats); `top-k=20` and `min-p=0.05` preserve nearly identical diversity (`distinct-3` $\approx 0.97\text{--}0.99$) while boosting per-token log-probability by a full nat ($\approx -2.9$ nats).
+- **最大化的塌缩：** 贪心与束搜索（$w = 4$）达到最高的逐词元对数概率（$\approx -1.5$ 到 $-2.2$ 纳特，束搜索高于贪心），然而它们的 `distinct-3` 得分塌缩（$\approx 0.15\text{--}0.30$），因为其输出中超过 $70\%$ 由重复的三元词组组成。
+- **截断采样的合适折中：** 纯采样（$\tau = 1$）达到 `distinct-3` $\approx 0.99$，但似然很低（$\approx -4.0$ 纳特）；`top-k=20` 与 `min-p=0.05` 保留几乎相同的多样性（`distinct-3` $\approx 0.97\text{--}0.99$），同时把逐词元对数概率提高整整一纳特（$\approx -2.9$ 纳特）。
 :::
 
-::: {.slide title="Why Perplexity Evaluates Models, Not Decoders"}
-[Separating Model Quality from Decoder Choice]{.kicker}
+::: {.slide title="为什么困惑度评估的是模型，而不是解码器（Why Perplexity Evaluates Models, Not Decoders）"}
+[把模型质量与解码器选择分开]{.kicker}
 
-A common pitfall in language modeling is attempting to use perplexity (or model log-likelihood of generated text) to rank decoding algorithms:
+语言建模里一个常见的陷阱，是试图用困惑度（或生成文本的模型对数似然）来给解码算法排名：
 
-- **Perplexity scores the model on human text:** $\textrm{PPL} = \exp(-\frac{1}{T}\sum_t \log P(x_t \mid x_{<t}))$ evaluates how much probability mass the model's distributions assign to **held-out ground-truth passages**—before any decoder is invoked.
-- **Why model likelihood of generated text is tautological:** Scoring generated outputs by $\frac{1}{T}\sum_t \log P(\hat{x}_t \mid \hat{x}_{<t})$ will always crown greedy or beam search the "winner," even when the resulting text is a degenerate loop (`"and the time traveller and the time traveller..."`).
-- **Proper decoder evaluation:** Use surface diagnostics (`distinct-n`, repetition rate) to catch degeneration, reference metrics (BLEU, COMET, WER) on constrained tasks, and blind human preference (or calibrated judge evaluations) on open-ended generation.
+- **困惑度在人类文本上为模型打分：** $\textrm{PPL} = \exp(-\frac{1}{T}\sum_t \log P(x_t \mid x_{<t}))$ 评估的是模型的分布把多少概率质量赋给**留出的、有标准答案的段落**——在调用任何解码器之前。
+- **生成文本的模型似然为何是同义反复：** 用 $\frac{1}{T}\sum_t \log P(\hat{x}_t \mid \hat{x}_{<t})$ 给生成输出打分，总会把贪心或束搜索封为“优胜者”，即便得到的文本是一段退化的循环（`"and the time traveller and the time traveller..."`）。
+- **恰当的解码器评估：** 用表面诊断（`distinct-n`、重复率）抓住退化，在受约束任务上用参照指标 BLEU、COMET 与词错误率（word error rate, WER），在开放式生成上用盲测的人类偏好（或校准过的评判评估）。
 :::
 
-::: {.slide title="Inference Complexity: Stateless O(T²) vs. Cached O(T)"}
-[Systems Cost of Autoregressive Generation]{.kicker}
+::: {.slide title="推理复杂度：无状态的 O(T²) 与缓存的 O(T)（Inference Complexity: Stateless O(T²) vs. Cached O(T)）"}
+[自回归生成的系统代价]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Stateless prefix re-evaluation (`step_fn(ids)`):** Re-running the network over $x_{1:t}$ at step $t$ performs $\sum_{t=1}^T t = O(T^2)$ cell updates.
-- **Stateful recurrent carry (`predict`):** Passing $\mathbf{H}_{t-1} \in \mathbb{R}^h$ forward costs **1 cell update per token** ($O(T)$ total) and a fixed $512$-byte state at any sequence length.
-- **Next horizon (Chapters §{num:chap_attention}–§{num:chap_modern_rnn}):** Upgrade $\mathbf{H}_t$ with gates/SSMs so gradients survive in $O(1)$ space (§{chap_modern_rnn}), or retain all past token K/V vectors via self-attention at $O(T)$ memory cost (§{chap_attention}–§{num:chap_transformers}).
+- **无状态的前缀重算（`step_fn(ids)`）：** 在第 $t$ 步把网络在 $x_{1:t}$ 上重跑，一共做 $\sum_{t=1}^T t = O(T^2)$ 次单元更新。
+- **有状态的循环携带（`predict`）：** 把 $\mathbf{H}_{t-1} \in \mathbb{R}^h$ 向前传递，代价是**每个词元 1 次单元更新**（合计 $O(T)$），并且在任何序列长度上状态都固定为 $512$ 字节。
+- **下一视野（第 §{num:chap_attention}–§{num:chap_modern_rnn} 章）：** 用门控（gate）或状态空间模型（SSM）升级 $\mathbf{H}_t$，使梯度在 $O(1)$ 的空间里存活（§{chap_modern_rnn}），或者经由自注意力（self-attention）保留全部过去词元的键/值（key/value, K/V）向量，内存代价为 $O(T)$（§{chap_attention}–§{num:chap_transformers}）。
 :::
 
 ::: {.col .fig .big}
@@ -1067,46 +731,46 @@ A common pitfall in language modeling is attempting to use perplexity (or model 
 :::
 :::
 
-::: {.slide title="Concept Check: Beam Search, Cutoffs & Complexity"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：束搜索、截止与复杂度（Concept Check: Beam Search, Cutoffs & Complexity）"}
+[检验你的理解]{.kicker}
 
-Test your mastery of decoding algorithms and their computational properties:
+用下面几问检验你对解码算法及其计算性质的掌握：
 
-1. **Beam Search Function Evaluations:** With vocabulary size $|\mathcal{V}| = 1{,}027$, generation length $T = 50$, and beam width $w = 4$ (assuming no early `<eos>`), how many times does `beam_search` call `step_fn` across the 50 steps, compared to exhaustive search over all $|\mathcal{V}|^T$ sequences?
-2. **Top-$p$ vs. Min-$p$ on a Peaked Distribution:** Suppose at step $t$, the top token has probability $P(x_{(1)}) = 0.95$, the runner-up has $P(x_{(2)}) = 0.04$, and the remaining 1,025 tokens share $0.01$. Which exact token(s) survive under (a) top-$p$ with $p = 0.90$ versus (b) min-$p$ with $p_{\min} = 0.05$?
-3. **Temperature Invariance of Cutoffs:** `sample_next` applies top-$k$, top-$p$, and min-$p$ *after* temperature scaling $P_\tau(x) \propto P(x)^{1/\tau}$. Which of the three rules keeps the **exact same support set of tokens** at every temperature $\tau > 0$?
+1. **束搜索的函数求值：** 词表大小 $|\mathcal{V}| = 1{,}027$，生成长度 $T = 50$，束宽 $w = 4$（假设没有提前的 `<eos>`），`beam_search` 在这 50 步里调用 `step_fn` 多少次？与在全部 $|\mathcal{V}|^T$ 条序列上的穷举搜索相比又如何？
+2. **尖峰分布上的 Top-$p$ 与 Min-$p$：** 假设在第 $t$ 步，最高词元的概率为 $P(x_{(1)}) = 0.95$，第二名的概率为 $P(x_{(2)}) = 0.04$，其余 1,025 个词元共享 $0.01$。在（a）$p = 0.90$ 的 top-$p$ 与（b）$p_{\min} = 0.05$ 的 min-$p$ 之下，究竟哪些词元存活？
+3. **截止对温度是否不变：** `sample_next` 在温度缩放 $P_\tau(x) \propto P(x)^{1/\tau}$ *之后*施加 top-$k$、top-$p$ 与 min-$p$。这三条规则中，哪一条在每一个温度 $\tau > 0$ 下都保留**完全相同的词元支撑集**？
 
 :::
 
-::: {.slide title="Concept Check: Beam Search, Cutoffs & Complexity (Answers)"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：束搜索、截止与复杂度（答案）（Concept Check: Beam Search, Cutoffs & Complexity (Answers)）"}
+[检验你的理解]{.kicker}
 
 ::: {.d2l-note}
-**Answers:**
+**答案：**
 
-1. **`beam_search` makes $1 + 49 \times 4 = 197$ calls to `step_fn`** (1 call on the initial prompt at step 1, then $w = 4$ calls per step for steps $2, \ldots, 50$, scoring $1027 + 49 \times 4 \times 1027 = 202{,}319$ candidate extensions), versus $> 10^{150}$ sequences in exhaustive search.
-2. **(a) Top-$p$ ($p = 0.90$) keeps only $1$ token ($x_{(1)}$)** because $0.95 \ge 0.90$ already exceeds the threshold, acting purely greedily and excluding the $4\%$ runner-up. **(b) Min-$p$ ($p_{\min} = 0.05$) keeps $1$ token ($x_{(1)}$)** since the cutoff is $0.05 \times 0.95 = 0.0475 > 0.04$ (or keeps $x_{(2)}$ as well whenever $P(x_{(2)}) \ge 0.0475$).
-3. **Top-$k$ is invariant to $\tau > 0$:** Because $p \mapsto p^{1/\tau}$ is strictly increasing for all $\tau > 0$, it preserves the rank ordering of all tokens, so the top $k$ tokens never change (whereas top-$p$ and min-$p$ change their support size as $\tau$ flattens or sharpens the distribution).
+1. **`beam_search` 对 `step_fn` 做 $1 + 49 \times 4 = 197$ 次调用**（第 1 步在初始提示上调用 1 次，然后在第 $2, \ldots, 50$ 步每步调用 $w = 4$ 次，并为 $1027 + 49 \times 4 \times 1027 = 202{,}319$ 个候选扩展打分），而穷举搜索中的序列数 $> 10^{150}$。
+2. **（a）Top-$p$（$p = 0.90$）只保留 $1$ 个词元（$x_{(1)}$）**，因为 $0.95 \ge 0.90$ 已经超过阈值，表现得纯粹贪心，并排除那个占 $4\%$ 的第二名。**（b）Min-$p$（$p_{\min} = 0.05$）保留 $1$ 个词元（$x_{(1)}$）**，因为截止是 $0.05 \times 0.95 = 0.0475 > 0.04$（或者，只要 $P(x_{(2)}) \ge 0.0475$，就把 $x_{(2)}$ 也一并保留）。
+3. **Top-$k$ 对 $\tau > 0$ 不变：** 因为对所有 $\tau > 0$，$p \mapsto p^{1/\tau}$ 都严格递增，它保持全部词元的名次顺序，所以最高的 $k$ 个词元从不改变（而 top-$p$ 与 min-$p$ 的支撑集大小会随着 $\tau$ 把分布展平或变尖而改变）。
 :::
 :::
 
-::: {.slide title="Summary: Decoding Strategies Compared"}
-[Section Takeaways]{.kicker}
+::: {.slide title="小结：解码策略比较（Summary: Decoding Strategies Compared）"}
+[本节要点]{.kicker}
 
-| Strategy | Selection / Truncation Rule | Key Hyperparameter | Adaptivity to Distribution Shape | Per-Step Model Calls | Primary Use Case & Failure Mode |
+| 策略 | 选择 / 截断规则 | 关键超参数 | 对分布形状的适应性 | 每步的模型调用 | 主要用途与失败模式 |
 |---|---|---|---|---|---|
-| **Greedy Decoding** | $x_t = \operatorname*{argmax}_{x} P(x \mid x_{<t})$ | None ($\tau = 0$) | Deterministic single peak | $1$ | Fast baseline; myopic and locks into deterministic repetition loops |
-| **Beam Search** | Keep top-$w$ prefixes by $\frac{1}{T^\beta}\sum \log P$ | Width $w$, length exp. $\beta \approx 0.75$ | Tracks $w$ paths in parallel | $w$ | Standard for constrained tasks (MT, ASR); still loops on open-ended text |
-| **Temperature Sampling** | Sample $P_\tau(x) \propto \exp(o_x / \tau)$ | Temperature $\tau > 0$ | Uniformly sharpens ($\tau < 1$) or flattens ($\tau > 1$) | $1$ | Reshapes entropy globally; cooling tail also kills head diversity |
+| **贪心解码** | $x_t = \operatorname*{argmax}_{x} P(x \mid x_{<t})$ | 无（$\tau = 0$） | 确定性的单一峰值 | $1$ | 快速的基线（baseline）；短视，并锁进确定性的重复循环 |
+| **束搜索** | 按 $\frac{1}{T^\beta}\sum \log P$ 保留 top-$w$ 个前缀 | 束宽 $w$，长度指数 $\beta \approx 0.75$ | 并行跟踪 $w$ 条路径 | $w$ | 受约束任务的标准做法，例如机器翻译（MT）与自动语音识别（automatic speech recognition, ASR）；在开放式文本上仍然打转 |
+| **温度采样** | 从 $P_\tau(x) \propto \exp(o_x / \tau)$ 中采样 | 温度 $\tau > 0$ | 均匀地变尖（$\tau < 1$）或展平（$\tau > 1$） | $1$ | 全局地重塑熵；冷却尾部的同时也会杀掉头部的多样性 |
 :::
 
-::: {.slide title="Summary: Decoding Strategies Compared (cont.)"}
-[Section Takeaways]{.kicker}
+::: {.slide title="小结：解码策略比较（续）（Summary: Decoding Strategies Compared (cont.)）"}
+[本节要点]{.kicker}
 
-| Strategy | Selection / Truncation Rule | Key Hyperparameter | Adaptivity to Distribution Shape | Per-Step Model Calls | Primary Use Case & Failure Mode |
+| 策略 | 选择 / 截断规则 | 关键超参数 | 对分布形状的适应性 | 每步的模型调用 | 主要用途与失败模式 |
 |---|---|---|---|---|---|
-| **Top-$k$ Sampling** | Sample from top $k$ ranks of $P_\tau$ | Count $k \in \{1, \ldots, \lvert\mathcal{V}\rvert\}$ | **Fixed size $k$** regardless of model confidence | $1$ | Cuts tail beyond rank $k$; admits $k-1$ bad tokens when distribution is peaked |
-| **Top-$p$ (Nucleus)** | Smallest head with $\sum_{i=1}^K P_\tau(x_{(i)}) \ge p$ | Cumulative mass $p \in (0, 1)$ (e.g. $0.9$) | **Mass-adaptive** (shrinks when peaked, widens when flat) | $1$ | Adapts to entropy; can reach hundreds of tokens into a flat tail at high $\tau$ |
-| **Min-$p$ Sampling** | Keep $\{x : P_\tau(x) \ge p_{\min} P_\tau(x_{(1)})\}$ | Relative floor $p_{\min}$ (e.g. $0.05$) | **Confidence-adaptive** (scales directly with leader $P_{\max}$) | $1$ | Robust across temperatures; prevents flat distributions from sweeping in noise tail |
+| **Top-$k$ 采样** | 从 $P_\tau$ 名次最高的 $k$ 个里采样 | 个数 $k \in \{1, \ldots, \lvert\mathcal{V}\rvert\}$ | **大小固定为 $k$**，与模型置信度无关 | $1$ | 切掉名次 $k$ 以外的尾部；分布呈尖峰时会放进 $k-1$ 个差的词元 |
+| **Top-$p$（核采样）** | 满足 $\sum_{i=1}^K P_\tau(x_{(i)}) \ge p$ 的最小头部 | 累积质量 $p \in (0, 1)$（例如 $0.9$） | **随质量适应**（尖峰时缩小，平坦时放宽） | $1$ | 适应熵；在高 $\tau$ 时可能深入平坦尾部，达到数百个词元 |
+| **Min-$p$ 采样** | 保留 $\{x : P_\tau(x) \ge p_{\min} P_\tau(x_{(1)})\}$ | 相对下限 $p_{\min}$（例如 $0.05$） | **随置信度适应**（直接随领先者 $P_{\max}$ 缩放） | $1$ | 在各种温度下都稳健；防止平坦分布把噪声尾部卷进来 |
 :::
 

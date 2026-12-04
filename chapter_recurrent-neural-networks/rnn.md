@@ -1,33 +1,14 @@
-# Recurrent Neural Networks
+# 循环神经网络（Recurrent Neural Networks）
 :label:`sec_rnn`
 
-The count-based language models of :numref:`sec_language-model` predict each
-token from a short window of immediate predecessors. A trigram model conditions
-only on the two preceding tokens; anything earlier in the document has zero
-influence on its prediction. Simply widening the window quickly hits a wall: a
-count table spanning 20 BPE tokens would have to track $1024^{20} \approx
-10^{60}$ contexts, and even a neural network reading a fixed window of $m$
-concatenated token embeddings :cite:`Bengio.Ducharme.Vincent.ea.2003` remains
-blind to any token $m + 1$ steps back while growing linearly in parameter count
-with $m$.
+:numref:`sec_language-model` 里基于计数的语言模型（language model）用紧邻的一小段前驱窗口（window）预测每一个词元（token）。三元语法（trigram）模型只以前面两个词元为条件；文档中更早的内容对预测没有影响。单纯把窗口加宽，很快就会碰到一堵墙：一张覆盖 20 个字节对编码（byte pair encoding, BPE）词元的计数表，必须跟踪 $1024^{20} \approx 10^{60}$ 个上下文（context）；即便神经网络（neural network）读入的是固定窗口里 $m$ 个拼接起来的词元嵌入（embedding）:cite:`Bengio.Ducharme.Vincent.ea.2003`，再往前 $m + 1$ 步的任何词元它仍然看不见，参数（parameter）个数却随 $m$ 线性增长。
 
-In :numref:`sec_sequence`, we introduced a fundamentally different approach: a
-*latent* autoregressive model that compresses the entire history into a
-fixed-size *hidden state* vector $\mathbf{h}_{t-1}$ and predicts the next token
-from that summary,
+在 :numref:`sec_sequence` 中，我们介绍过一种根本不同的做法：*潜变量*（latent）自回归（autoregressive）模型把全部历史压缩进一个固定大小的*隐藏状态*（hidden state）向量（vector）$\mathbf{h}_{t-1}$，再根据这份摘要预测下一个词元，
 
 $$P(x_t \mid x_{<t}) \approx P(x_t \mid \mathbf{h}_{t-1}), \qquad \mathbf{h}_t = g(\mathbf{h}_{t-1}, x_t).$$
 :eqlabel:`eq_ht_xt`
 
-Under this recurrence, the computational cost per step stays constant no matter
-how long the prefix becomes. A *recurrent neural network* (RNN) parameterizes
-the transition function $g$ with a neural network layer whose weights are
-shared across all time steps :cite:`elman1990finding`. (Note that a *hidden
-state* carried across time steps differs from a feedforward *hidden layer*
-sitting between input and output within a single step.) In this section, we
-formulate the RNN language model, tally its parameters and compute, and
-implement it both from scratch and with high-level framework layers on *The
-Time Machine*.
+在这种递推（recurrence）之下，无论前缀（prefix）变得多长，每一步的计算代价都保持不变。*循环神经网络*（recurrent neural network, RNN）用一个神经网络层（layer）来参数化转移函数 $g$，其权重（weight）在所有时间步（time step）之间共享 :cite:`elman1990finding`。（注意：跨时间步携带的*隐藏状态*，不同于单步之内、夹在输入和输出之间的前馈（feedforward）*隐藏层*（hidden layer）。）本节写出循环神经网络语言模型，清点它的参数与计算量，并在《时间机器》（*The Time Machine*）上既从零实现，也用高层框架（framework）的层来实现。
 
 ```{.python .input}
 %load_ext d2lbook.tab
@@ -78,29 +59,17 @@ from d2l import jax as d2l
 import random
 ```
 
-## Recurrent Neural Networks with Hidden States
+## 带隐藏状态的循环神经网络（Recurrent Neural Networks with Hidden States）
 :label:`subsec_rnn_w_hidden_states`
 
-An RNN is easiest to understand by starting from a single-hidden-layer MLP
-(:numref:`sec_mlp`) and adding one recurrent connection. Given a minibatch of
-$b$ examples with $d$ features each, $\mathbf{X} \in \mathbb{R}^{b \times d}$
-(we use $b$ for batch size throughout this chapter because $n$ denotes $n$-gram
-order), an ordinary hidden layer with activation function $\phi$ computes
+理解循环神经网络，最容易的办法是从单隐藏层的多层感知机（multilayer perceptron, MLP）出发（:numref:`sec_mlp`），再添上一条循环连接。给定一个小批量（minibatch），其中有 $b$ 个样本（example），每个样本 $d$ 个特征（feature），$\mathbf{X} \in \mathbb{R}^{b \times d}$（本章始终用 $b$ 表示批量（batch）大小，因为 $n$ 表示 $n$ 元语法（$n$-gram）的阶），带激活函数（activation function）$\phi$ 的普通隐藏层计算
 
 $$\mathbf{H} = \phi(\mathbf{X} \mathbf{W}_{\textrm{xh}} + \mathbf{b}_\textrm{h}),$$
 :eqlabel:`rnn_h_without_state`
 
-with $\mathbf{W}_{\textrm{xh}} \in \mathbb{R}^{d \times h}$ and
-$\mathbf{b}_\textrm{h} \in \mathbb{R}^{1 \times h}$, followed by an output
-projection $\mathbf{O} = \mathbf{H} \mathbf{W}_{\textrm{hq}} +
-\mathbf{b}_\textrm{q}$ into $q$ logits.
+其中 $\mathbf{W}_{\textrm{xh}} \in \mathbb{R}^{d \times h}$，$\mathbf{b}_\textrm{h} \in \mathbb{R}^{1 \times h}$，随后用输出投影（output projection）$\mathbf{O} = \mathbf{H} \mathbf{W}_{\textrm{hq}} + \mathbf{b}_\textrm{q}$ 投到 $q$ 个 logit。
 
-Now suppose we receive a sequence of minibatch inputs
-$\mathbf{X}_t \in \mathbb{R}^{b \times d}$ indexed by time step $t$. To let the
-hidden representation remember earlier steps, we feed the previous hidden state
-$\mathbf{H}_{t-1} \in \mathbb{R}^{b \times h}$ back into the layer via a
-recurrent weight matrix
-$\mathbf{W}_{\textrm{hh}} \in \mathbb{R}^{h \times h}$:
+现在假设我们收到一串按时间步 $t$ 索引的小批量输入 $\mathbf{X}_t \in \mathbb{R}^{b \times d}$。为了让隐藏表示记住更早的步，我们经由循环权重矩阵 $\mathbf{W}_{\textrm{hh}} \in \mathbb{R}^{h \times h}$，把前一个隐藏状态 $\mathbf{H}_{t-1} \in \mathbb{R}^{b \times h}$ 送回这一层：
 
 $$
 \begin{aligned}
@@ -110,115 +79,59 @@ $$
 $$
 :eqlabel:`rnn_h_with_state`
 
-Because the same five parameter tensors ($\mathbf{W}_{\textrm{xh}}$,
-$\mathbf{W}_{\textrm{hh}}$, $\mathbf{b}_\textrm{h}$ in the recurrent layer and
-$\mathbf{W}_{\textrm{hq}}$, $\mathbf{b}_\textrm{q}$ in the output layer) are
-reused at every step (starting from $\mathbf{H}_0 = \mathbf{0}$), the parameter
-count is completely independent of sequence length (:numref:`fig_rnn`). Viewed
-in unrolled form, an RNN running over $T$ steps is a $T$-layer feedforward
-network whose layers all share the same weights.
+同样的五个参数张量（tensor）（循环层中的 $\mathbf{W}_{\textrm{xh}}$、$\mathbf{W}_{\textrm{hh}}$、$\mathbf{b}_\textrm{h}$，以及输出层（output layer）中的 $\mathbf{W}_{\textrm{hq}}$、$\mathbf{b}_\textrm{q}$）在每一步都被重复使用（从 $\mathbf{H}_0 = \mathbf{0}$ 开始），因此参数量与序列（sequence）长度完全无关（:numref:`fig_rnn`）。从展开（unrolled）的形式看，在 $T$ 步上运行的循环神经网络，就是一个 $T$ 层的前馈网络，每一层都共享同一套权重。
 
-![An RNN with a hidden state, unrolled across three adjacent time steps. The same weights are reused at every step.](../img/mdl-rnn-unfolded.svg)
+![带隐藏状态的循环神经网络，沿相邻的三个时间步展开。同一些权重在每一步被重复使用。](../img/mdl-rnn-unfolded.svg)
 :label:`fig_rnn`
 
-Notice that the two matrix products in :eqref:`rnn_h_with_state` equal a single
-product of the horizontally concatenated inputs with the vertically stacked
-weights:
+注意，:eqref:`rnn_h_with_state` 中的两个矩阵（matrix）乘积，等于把水平拼接的输入与竖直堆叠的权重做一次乘积：
 
 $$[\mathbf{X}_t, \mathbf{H}_{t-1}] \begin{bmatrix} \mathbf{W}_{\textrm{xh}} \\ \mathbf{W}_{\textrm{hh}} \end{bmatrix} = \mathbf{X}_t \mathbf{W}_{\textrm{xh}} + \mathbf{H}_{t-1} \mathbf{W}_{\textrm{hh}}.$$
 
-Libraries nevertheless keep the two products separate because during training
-all inputs $\mathbf{X}_1, \ldots, \mathbf{X}_T$ are known up front, allowing
-$\mathbf{X}_t \mathbf{W}_{\textrm{xh}}$ across all $T$ steps to be batched
-outside the sequential time loop (exercise :exref:`ex_rnn-input-product`).
+库仍然把这两个乘积分开，因为训练（training）时全部输入 $\mathbf{X}_1, \ldots, \mathbf{X}_T$ 事先已知，于是所有 $T$ 步的 $\mathbf{X}_t \mathbf{W}_{\textrm{xh}}$ 都可以在按时间推进的循环之外成批算出（练习 :exref:`ex_rnn-input-product`）。
 
-Furthermore, a recurrent state can solve tasks that are impossible for *any*
-fixed-window model, such as reporting at every step whether the running count
-of ones in a bit stream is even or odd (parity): flipping a bit older than any
-fixed window $m$ reverses the true parity while leaving the last $m$ bits
-unchanged, whereas a two-unit recurrent state tracks parity over arbitrary
-lengths.
+此外，循环状态能够解决*任何*固定窗口模型都不可能完成的任务，例如在每一步报告一条比特流中 1 的累计个数是偶数还是奇数（奇偶性（parity））：翻转任何一个比固定窗口 $m$ 更老的比特，会反转真正的奇偶性，最后 $m$ 个比特却保持不变；而两个单元的循环状态可以在任意长度上跟踪奇偶性。
 
-### Constant Memory per Step
+### 每一步的常数内存（Constant Memory per Step）
 :label:`subsec_rnn-constant-memory`
 
-Because computing $\mathbf{H}_t$ requires only $\mathbf{H}_{t-1}$ and
-$\mathbf{X}_t$, both memory and computation per step remain constant regardless
-of sequence length: with $h = 128$ `float32` hidden units, the state of a
-sequence occupies just 512 bytes whether the model has read ten tokens or a
-million. That constant footprint is also an inherent *lossy* bottleneck—every
-detail remembered from the prefix must pass through those 512 bytes, unlike
-*attention* (:numref:`chap_attention`), which retains representations of every
-past token at a cost that grows with sequence length.
+因为计算 $\mathbf{H}_t$ 只需要 $\mathbf{H}_{t-1}$ 和 $\mathbf{X}_t$，每一步的内存和计算都不随序列长度改变：若有 $h = 128$ 个 `float32` 隐藏单元（hidden unit），一条序列的状态无论模型读过十个词元还是一百万个，都只占 512 字节。这份常数占用同时也是一道固有的*有损*（lossy）瓶颈（bottleneck）——从前缀里记住的每一处细节，都必须穿过这 512 字节；这与*注意力*（attention）不同（:numref:`chap_attention`），注意力保留每一个过去词元的表示，代价随序列长度增长。
 
-### RNN Language Models and Teacher Forcing
+### 循环神经网络语言模型与教师强制（RNN Language Models and Teacher Forcing）
 :label:`subsec_teacher-forcing`
 
-An RNN language model consumes one token id per step and predicts a
-distribution over the next token across all $q = |\mathcal{V}|$ vocabulary
-entries (:numref:`fig_rnn_train`). At step $t$, the $b$ token ids in the
-minibatch look up their corresponding rows in a learned embedding table
-$\mathbf{E} \in \mathbb{R}^{|\mathcal{V}| \times d}$ to form
-$\mathbf{X}_t \in \mathbb{R}^{b \times d}$ (mathematically identical to
-multiplying a $b \times |\mathcal{V}|$ one-hot matrix by $\mathbf{E}$, without
-materializing or multiplying by zeros). The recurrent layer updates
-$\mathbf{H}_t$, and $\textrm{softmax}(\mathbf{O}_t)$ defines
-$P(x_{t+1} \mid x_{\leq t})$ in the chain-rule factorization
-$P(x_1, \ldots, x_T) = \prod_{t=1}^T P(x_t \mid x_{<t})$
-(:numref:`sec_language-model`).
+循环神经网络语言模型每一步吃进一个词元编号，并在全部 $q = |\mathcal{V}|$ 个词表（vocabulary）条目上给出下一个词元的分布（:numref:`fig_rnn_train`）。在第 $t$ 步，小批量中的 $b$ 个词元编号到学到的嵌入表 $\mathbf{E} \in \mathbb{R}^{|\mathcal{V}| \times d}$ 里查出对应的行，形成 $\mathbf{X}_t \in \mathbb{R}^{b \times d}$（在数学上等同于把一个 $b \times |\mathcal{V}|$ 的独热（one-hot）矩阵乘以 $\mathbf{E}$，却不必把那些零具体写出来，也不必拿它们去做乘法）。循环层更新 $\mathbf{H}_t$，而 $\textrm{softmax}(\mathbf{O}_t)$ 在链式法则（chain rule）分解 $P(x_1, \ldots, x_T) = \prod_{t=1}^T P(x_t \mid x_{<t})$ 中定义 $P(x_{t+1} \mid x_{\leq t})$（:numref:`sec_language-model`）。
 
-![An RNN language model trained by teacher forcing over BPE tokens of *The Time Machine*. The target sequence is the input shifted forward by one token, so each step is trained to predict the next token.](../img/mdl-rnn-lm-shift.svg)
+![在《时间机器》的 BPE 词元上，用教师强制（teacher forcing）训练的循环神经网络语言模型。目标序列是输入向前移一个词元，因此每一步都被训练去预测下一个词元。](../img/mdl-rnn-lm-shift.svg)
 :label:`fig_rnn_train`
 
-Where do the parameters and FLOPs sit? For our BPE vocabulary of
-$|\mathcal{V}| = 1{,}027$ ids (1,024 BPE tokens plus three special tokens),
-embedding width $d = 64$, and hidden size $h = 128$:
+参数和浮点运算次数（FLOPs）落在哪里？对我们这个 $|\mathcal{V}| = 1{,}027$ 的 BPE 词表（1,024 个 BPE 词元加上三个特殊词元（special token））、嵌入宽度 $d = 64$、隐藏大小 $h = 128$：
 
-| part | shape | parameters |
+| 部分 | 形状（shape） | 参数 |
 |---|---|--:|
-| embedding table $\mathbf{E}$ | $1{,}027 \times 64$ | 65,728 |
-| input weight $\mathbf{W}_\textrm{xh}$ | $64 \times 128$ | 8,192 |
-| recurrent weight $\mathbf{W}_\textrm{hh}$ | $128 \times 128$ | 16,384 |
-| hidden bias $\mathbf{b}_\textrm{h}$ | $128$ | 128 |
-| output weight $\mathbf{W}_\textrm{hq}$ | $128 \times 1{,}027$ | 131,456 |
-| output bias $\mathbf{b}_\textrm{q}$ | $1{,}027$ | 1,027 |
-| total | | 222,915 |
+| 嵌入表 $\mathbf{E}$ | $1{,}027 \times 64$ | 65,728 |
+| 输入权重 $\mathbf{W}_\textrm{xh}$ | $64 \times 128$ | 8,192 |
+| 循环权重 $\mathbf{W}_\textrm{hh}$ | $128 \times 128$ | 16,384 |
+| 隐藏偏置（bias）$\mathbf{b}_\textrm{h}$ | $128$ | 128 |
+| 输出权重 $\mathbf{W}_\textrm{hq}$ | $128 \times 1{,}027$ | 131,456 |
+| 输出偏置 $\mathbf{b}_\textrm{q}$ | $1{,}027$ | 1,027 |
+| 合计 | | 222,915 |
 
-The recurrent layer accounts for just 24,704 parameters (11% of the model) and
-$24{,}576$ multiply-adds per token, whereas the vocabulary-sized embedding and
-output layers hold 89% of the parameters and the output projection alone costs
-$128 \cdot 1{,}027 = 131{,}456$ multiply-adds.
+循环层只占 24,704 个参数（模型的 11%），每个词元 $24{,}576$ 次乘加（multiply-add）；词表规模的嵌入层和输出层则持有 89% 的参数，仅输出投影一项就要 $128 \cdot 1{,}027 = 131{,}456$ 次乘加。
 
-During training, the input at every step is the *ground-truth* token from the
-corpus regardless of what the model predicted at the previous step—a regime
-known as *teacher forcing*. Because all ground-truth inputs in a window are
-known up front, the entire window's cross-entropy loss (the logarithm of
-perplexity) is evaluated in one forward pass. During generation, however, each
-sampled or greedy token is fed back in as the next input, exposing the rollout
-to its own errors just like our multistep sine-wave forecast in
-:numref:`sec_sequence`.
+训练时，每一步的输入都是语料（corpus）中的*真实*（ground-truth）词元，与模型上一步预测了什么无关——这种做法称为*教师强制*。因为窗口里的全部真实输入事先已知，整个窗口的交叉熵（cross-entropy）损失（loss）（也就是困惑度（perplexity）的对数）可以在一次前向传播（forward pass）里算完。生成（generation）时则不同：每一个采样（sampling）得到的、或贪心（greedy）选出的词元，都会被送回去当作下一步的输入，于是这次推演（rollout）会暴露在它自己的错误之下，正如 :numref:`sec_sequence` 里我们那个多步正弦波预测。
 
-## An RNN Language Model from Scratch
+## 从零开始的循环神经网络语言模型（An RNN Language Model from Scratch）
 :label:`sec_rnn-scratch`
 
-We now implement the three components of this language model (the recurrent
-cell, the embedding lookup, and the output layer) from scratch.
+现在我们从零实现这个语言模型的三个部件：循环单元（recurrent cell）、嵌入查找，以及输出层。
 
-### The Recurrent Cell
+### 循环单元（The Recurrent Cell）
 
-The `RNNScratch` class stores the parameters of :eqref:`rnn_h_with_state` with
-$\phi = \tanh$. We draw $\mathbf{W}_{\textrm{xh}}$ and
-$\mathbf{W}_{\textrm{hh}}$ from $\mathcal{N}(0, \sigma^2)$ with $\sigma = 0.01$
-and initialize $\mathbf{b}_\textrm{h}$ to zero. At this scale, the spectral
-radius of $\mathbf{W}_{\textrm{hh}}$ is roughly $\sigma\sqrt{h} \approx 0.11$,
-so an untrained cell decays its past state rapidly and leaves training to grow
-recurrent weights where needed.
+`RNNScratch` 类存放 :eqref:`rnn_h_with_state` 的参数，其中 $\phi = \tanh$。我们从 $\mathcal{N}(0, \sigma^2)$ 抽取 $\mathbf{W}_{\textrm{xh}}$ 和 $\mathbf{W}_{\textrm{hh}}$，$\sigma = 0.01$，并把 $\mathbf{b}_\textrm{h}$ 初始化为零。在这个尺度上，$\mathbf{W}_{\textrm{hh}}$ 的谱半径（spectral radius）大约是 $\sigma\sqrt{h} \approx 0.11$，因此未训练的单元会迅速衰减过去的状态，把循环权重留到训练中、只在需要的地方长大。
 
 :begin_tab:`tensorflow`
-Each weight gets its own initializer object. An unseeded Keras initializer
-returns the same values every time it is called, so one shared initializer
-would make the first rows of $\mathbf{W}_{\textrm{hh}}$ a copy of
-$\mathbf{W}_{\textrm{xh}}$.
+每个权重各有自己的初始化器对象。未设随机种子的 Keras 初始化器每次被调用都返回同样的值，因此若共用一个初始化器，$\mathbf{W}_{\textrm{hh}}$ 的前几行就会成为 $\mathbf{W}_{\textrm{xh}}$ 的一份拷贝。
 :end_tab:
 
 ```{.python .input #rnn-implementation-the-recurrent-cell-1}
@@ -283,22 +196,14 @@ class RNNScratch(nnx.Module):  #@save
         self.b_h = nnx.Param(jnp.zeros(num_hiddens))
 ```
 
-The forward pass loops over the leading time axis of `inputs` of shape
-(`num_steps`, `batch_size`, `num_inputs`), initializing the hidden state to
-zeros when none is supplied and returning the list of all per-step hidden
-states alongside the final state.
+前向传播沿着 `inputs` 最前面的时间轴做循环，其形状为（`num_steps`, `batch_size`, `num_inputs`）；没有提供隐藏状态时把它初始化为零，并返回每一步隐藏状态组成的列表，以及最终状态。
 
 :begin_tab:`mxnet`
-The MXNet version reads the values of the parameters with `data()`, here and
-in the language model below.
+MXNet 版用 `data()` 读取参数的值，这里以及下面的语言模型都是如此。
 :end_tab:
 
 :begin_tab:`jax`
-When the training step is compiled, the Python loop is unrolled into one
-copy of the cell per time step, so the compilation time grows with the
-number of steps. The concise implementation at the end of this section
-uses `nnx.RNN`, which runs the cell under `jax.lax.scan` and compiles it
-only once.
+训练步被编译时，Python 循环会展开成每个时间步一份单元，因此编译时间随步数增长。本节末尾的简洁实现使用 `nnx.RNN`，它在 `jax.lax.scan` 之下运行这个单元，因而只编译一次。
 :end_tab:
 
 ```{.python .input #rnn-implementation-the-recurrent-cell-2}
@@ -364,8 +269,7 @@ def __call__(self, inputs, state=None):
     return outputs, state
 ```
 
-To verify the recurrent cell's dimensions, we first run `RNNScratch` forward on
-a dummy minibatch `X` of shape `(num_steps, batch_size, num_inputs)`.
+为了核验循环单元的各个维度，我们先让 `RNNScratch` 在一个形状为 `(num_steps, batch_size, num_inputs)` 的虚拟小批量 `X` 上做一次前向计算。
 
 ```{.python .input #rnn-implementation-the-recurrent-cell-3}
 batch_size, num_inputs, num_hiddens, num_steps = 2, 16, 32, 100
@@ -374,9 +278,7 @@ X = d2l.ones((num_steps, batch_size, num_inputs))
 outputs, state = rnn(X)
 ```
 
-We now define a `check_shape` helper (reused throughout later chapters) to
-confirm that stacking `outputs` produces `(num_steps, batch_size, num_hiddens)`
-and `state` has shape `(batch_size, num_hiddens)`.
+现在定义辅助函数 `check_shape`（后面各章还会再用），用来确认把 `outputs` 堆叠起来得到 `(num_steps, batch_size, num_hiddens)`，并且 `state` 的形状是 `(batch_size, num_hiddens)`。
 
 ```{.python .input #rnn-implementation-the-recurrent-cell-4}
 def check_shape(a, shape):  #@save
@@ -388,17 +290,9 @@ check_shape(d2l.stack(outputs, 0), (num_steps, batch_size, num_hiddens))
 check_shape(state, (batch_size, num_hiddens))
 ```
 
-### The Embedding and Output Layers
+### 嵌入层与输出层（The Embedding and Output Layers）
 
-`RNNLMScratch` wraps a recurrent cell `rnn` with an embedding table `E` and an
-output projection (`W_hq`, `b_q`), plus optional dropout rates on the
-embeddings and hidden states. Embedding rows are initialized from
-$\mathcal{N}(0, 1)$ (matching unit-scale one-hot inputs) while output weights
-use scale $\sigma = 0.01$ with zero bias, so an untrained model produces
-near-zero logits and an initial perplexity close to $|\mathcal{V}|$. Subclassing
-`d2l.Classifier` provides mean cross-entropy loss, and overriding
-`validation_step` records that loss directly so its exponential gives
-validation perplexity.
+`RNNLMScratch` 用嵌入表 `E` 和输出投影（`W_hq`、`b_q`）包住循环单元 `rnn`，并可以在嵌入和隐藏状态上选用暂退法（dropout）。嵌入行从 $\mathcal{N}(0, 1)$ 初始化（与单位尺度的独热输入相配），输出权重的尺度是 $\sigma = 0.01$、偏置为零，因此未训练的模型给出接近零的 logit，初始困惑度接近 $|\mathcal{V}|$。子类化 `d2l.Classifier` 会提供平均交叉熵损失；重写 `validation_step` 则直接记录这份损失，于是它的指数就是验证（validation）困惑度。
 
 ```{.python .input #rnn-implementation-from-token-ids-to-embeddings-1}
 %%tab mxnet
@@ -493,10 +387,7 @@ class RNNLMScratch(d2l.Classifier):  #@save
         return self.loss(self(*batch[:-1]), batch[-1])
 ```
 
-Because the data loader yields minibatches of shape (`batch_size`,
-`num_steps`), `embedding` transposes the token ids before indexing `E`,
-returning a (`num_steps`, `batch_size`, `num_inputs`) tensor whose leading axis
-is time.
+数据加载器（data loader）给出的小批量形状是（`batch_size`, `num_steps`），因此 `embedding` 在用下标取 `E` 之前先转置词元编号，返回的张量形状为（`num_steps`, `batch_size`, `num_inputs`），最前面的轴是时间。
 
 ```{.python .input #rnn-implementation-from-token-ids-to-embeddings-2}
 %%tab mxnet
@@ -530,10 +421,7 @@ def embedding(self, X):
     return self.E[X.T]
 ```
 
-`output_layer` stacks the per-step states into shape (`batch_size`,
-`num_steps`, `num_hiddens`) and applies the shared output projection in a
-single batched matrix product, while `forward` chains embedding lookup,
-dropout, the recurrent cell, and the output projection.
+`output_layer` 把每一步的状态堆叠成形状（`batch_size`, `num_steps`, `num_hiddens`），再用一次成批的矩阵乘积施加共享的输出投影；`forward` 则依次接上嵌入查找、暂退法、循环单元和输出投影。
 
 ```{.python .input #rnn-implementation-the-output-layer-1}
 %%tab mxnet
@@ -604,9 +492,7 @@ def forward(self, X, state=None):
     return self.output_layer(self.drop(H))
 ```
 
-Passing a dummy minibatch of token indices of shape `(batch_size, num_steps)`
-through `RNNLMScratch` confirms that the returned logits tensor `outputs` has
-shape `(batch_size, num_steps, vocab_size)`.
+把一个形状为 `(batch_size, num_steps)` 的词元下标虚拟小批量送过 `RNNLMScratch`，可以确认返回的 logit 张量 `outputs` 形状为 `(batch_size, num_steps, vocab_size)`。
 
 ```{.python .input #rnn-implementation-the-output-layer-2}
 %%tab pytorch, mxnet, tensorflow
@@ -622,45 +508,30 @@ outputs = model(d2l.ones((batch_size, num_steps), dtype=d2l.int32))
 check_shape(outputs, (batch_size, num_steps, 1024))
 ```
 
-## Gradient Clipping
+## 梯度裁剪（Gradient Clipping）
 
-Because an unrolled RNN applies the same transition Jacobian across $T$ steps,
-gradients can shrink or grow exponentially with $T$ (:numref:`sec_bptt`). A
-sudden gradient spike moves the parameters by Euclidean distance
-$\eta\|\mathbf{g}\|$, overshooting the local region where the first-order
-Taylor approximation holds and undoing dozens of updates in a single step.
-Rather than shrinking $\eta$ across the board, *gradient clipping* caps the
-global gradient norm (computed jointly over all model parameters) at a
-threshold $\theta$ by projecting $\mathbf{g}$ onto the ball of radius $\theta$:
+展开后的循环神经网络在 $T$ 步上施加同一个转移雅可比矩阵（Jacobian），梯度（gradient）因此会随 $T$ 指数级地缩小或增大（:numref:`sec_bptt`）。突然的梯度尖峰使参数移动欧氏（Euclidean）距离 $\eta\|\mathbf{g}\|$，冲出一阶泰勒近似（Taylor approximation）仍然成立的局部区域，一步就抵消掉几十次更新。与其把 $\eta$ 一律缩小，*梯度裁剪*（gradient clipping）把全局梯度范数（norm）（在模型的全部参数上联合算出）封顶在阈值（threshold）$\theta$：把 $\mathbf{g}$ 投影到半径为 $\theta$ 的球上，
 
 $$\mathbf{g} \leftarrow \min\left(1, \frac{\theta}{\|\mathbf{g}\|}\right) \mathbf{g}.$$
 :eqlabel:`eq_grad_clipping`
 
-A gradient longer than $\theta$ is scaled back to length $\theta$ without
-changing its direction, and a shorter one is left alone
-(:numref:`fig_grad-clipping`).
+长于 $\theta$ 的梯度被缩回长度 $\theta$，方向不变；更短的则原样留下（:numref:`fig_grad-clipping`）。
 
-![Gradient clipping as a projection onto the ball of radius $\theta$. The long gradient $\mathbf{g}$ is rescaled to length $\theta$ along its own direction, whereas the gradient $\mathbf{g}'$ inside the ball is left unchanged.](../img/mdl-rnn-grad-clipping.svg)
+![梯度裁剪是向半径为 $\theta$ 的球做投影。较长的梯度 $\mathbf{g}$ 沿它自己的方向被重新缩放到长度 $\theta$，球内的梯度 $\mathbf{g}'$ 则保持不变。](../img/mdl-rnn-grad-clipping.svg)
 :label:`fig_grad-clipping`
 
-Whenever `gradient_clip_val` is positive, `d2l.Trainer` (:numref:`sec_oo-design`)
-applies :eqref:`eq_grad_clipping` right after backpropagation and before the
-optimizer step.
+只要 `gradient_clip_val` 为正，`d2l.Trainer`（:numref:`sec_oo-design`）就在反向传播（backpropagation）之后、优化器（optimizer）迈步之前施加 :eqref:`eq_grad_clipping`。
 
 :begin_tab:`mxnet, pytorch`
-The method below rescales each parameter's gradient in place.
+下面的方法把每个参数的梯度原地重新缩放。
 :end_tab:
 
 :begin_tab:`tensorflow`
-The method below returns the (possibly rescaled) gradients, and the compiled
-training step hands them to the optimizer.
+下面的方法返回（可能已经重新缩放的）梯度，由编译后的训练步交给优化器。
 :end_tab:
 
 :begin_tab:`jax`
-The JAX trainer updates the parameters with an optax transformation inside
-its compiled training step, so the clipping goes there too:
-`prepare_optimizer` turns `clip_gradients` into an optax transformation and
-chains it in front of the model's optimizer.
+JAX 的训练器在编译后的训练步内部，用一个 optax 变换更新参数，因此裁剪也放在那里：`prepare_optimizer` 把 `clip_gradients` 变成一个 optax 变换，并把它接在模型优化器前面。
 :end_tab:
 
 ```{.python .input #rnn-implementation-gradient-clipping}
@@ -723,23 +594,17 @@ def prepare_optimizer(self, model):
                                wrt=nnx.Param)
 ```
 
-## Training and Evaluation
+## 训练与评估（Training and Evaluation）
 
-`d2l.TimeMachine` (:numref:`sec_language-model`) encodes the 65,741 BPE tokens
-of the novella and yields minibatches of $T = 32$ overlapping windows—50,000
-for training and 5,000 for validation, separated by a 32-window gap so no
-validation token appears as a training target. Because each window starts from
-$\mathbf{H}_0 = \mathbf{0}$, backpropagation is *truncated* to 32 steps
-(:numref:`sec_bptt`).
+`d2l.TimeMachine`（:numref:`sec_language-model`）把这部中篇小说的 65,741 个 BPE 词元编码起来，并给出 $T = 32$ 的重叠窗口小批量——训练 50,000 个，验证 5,000 个，中间隔着 32 个窗口的空隙，因此没有验证词元会成为训练目标。因为每个窗口都从 $\mathbf{H}_0 = \mathbf{0}$ 开始，反向传播被*截断*（truncated）到 32 步（:numref:`sec_bptt`）。
 
 ```{.python .input #rnn-implementation-training-1}
 data = d2l.TimeMachine(batch_size=1024, num_steps=32)
 ```
 
-### A Plain Model and the Role of Clipping
+### 普通模型与裁剪的作用（A Plain Model and the Role of Clipping）
 
-We first instantiate our 222,915-parameter baseline model ($d = 64$, $h = 128$,
-no dropout) with SGD learning rate $\eta = 4$.
+我们先实例化这个 222,915 个参数的基线（baseline）模型（$d = 64$，$h = 128$，不用暂退法），随机梯度下降（stochastic gradient descent, SGD）的学习率（learning rate）取 $\eta = 4$。
 
 ```{.python .input #rnn-implementation-training-2}
 %%tab pytorch, mxnet, jax
@@ -754,8 +619,7 @@ with d2l.try_gpu():
     model = RNNLMScratch(rnn, vocab_size=len(data.vocab), lr=4)
 ```
 
-Before training begins, we snapshot a NumPy copy of the random initial
-embedding matrix `model.E` in `E_init` so we can measure how far SGD moves it.
+训练开始之前，我们把随机初始的嵌入矩阵 `model.E` 拍成一份 NumPy 拷贝，存在 `E_init` 里，以便度量 SGD 把它移动了多远。
 
 ```{.python .input #rnn-implementation-a-plain-model-1}
 %%tab mxnet
@@ -772,9 +636,7 @@ E_init = d2l.numpy(model.E).copy()
 E_init = d2l.numpy(model.E[...]).copy()
 ```
 
-We next evaluate the untrained model's initial validation perplexity `ppl_init`
-and then train `model` for 10 epochs with gradient clipping at
-`gradient_clip_val=1`.
+接下来先评估未训练模型的初始验证困惑度 `ppl_init`，再以 `gradient_clip_val=1` 的梯度裁剪把 `model` 训练 10 轮（epoch）。
 
 ```{.python .input #rnn-implementation-training-3}
 trainer = d2l.Trainer(max_epochs=10, gradient_clip_val=1, num_gpus=1)
@@ -783,24 +645,16 @@ print(f'initial validation perplexity {ppl_init:.0f}')
 trainer.fit(model, data)
 ```
 
-Exponentiating the final validation cross-entropy loss
-`trainer.history['val_loss'][-1]` gives the trained baseline's validation
-perplexity `ppl_plain`.
+把最终的验证交叉熵损失 `trainer.history['val_loss'][-1]` 取指数，就得到训练后基线的验证困惑度 `ppl_plain`。
 
 ```{.python .input #rnn-implementation-training-4}
 ppl_plain = math.exp(trainer.history['val_loss'][-1])
 print(f'validation perplexity {ppl_plain:.1f}')
 ```
 
-Initial validation perplexity sits near $|\mathcal{V}| = 1{,}027$, and after
-ten epochs the clipped model reaches a validation perplexity of about 85 to
-100, even though its loss often jumps well above the starting value during the
-first epoch (while training perplexity drops below half that value as the
-222,915 parameters begin overfitting the 50,000 training tokens).
+初始验证困惑度靠近 $|\mathcal{V}| = 1{,}027$。十轮之后，裁剪过的模型达到大约 85 到 100 的验证困惑度，尽管第一轮里损失常常跳到远远高于起始值的地方（与此同时，训练困惑度降到该值的一半以下，因为这 222,915 个参数开始过拟合（overfitting）那 50,000 个训练词元）。
 
-To see why gradient clipping is essential at $\eta = 4$, we define a helper
-`unclipped_model()` that constructs a fresh baseline instance with the exact
-same architecture and learning rate.
+为了看清为什么在 $\eta = 4$ 时梯度裁剪必不可少，我们定义辅助函数 `unclipped_model()`，它构造一个全新的基线实例，架构和学习率都完全相同。
 
 ```{.python .input #rnn-implementation-a-plain-model-2}
 %%tab pytorch, mxnet, jax
@@ -817,9 +671,7 @@ def unclipped_model():
                             vocab_size=len(data.vocab), lr=4)
 ```
 
-We now train three independent unseeded instances without gradient clipping,
-recording each run's epoch-by-epoch validation perplexities in `ppl_runs` and
-reporting its peak and final values.
+现在训练三个彼此独立、未设随机种子（unseeded）的实例，并且不做梯度裁剪。每次运行逐轮的验证困惑度记在 `ppl_runs` 里，并报告它的峰值和最终值。
 
 ```{.python .input #rnn-implementation-a-plain-model-3}
 ppl_runs = []
@@ -836,9 +688,7 @@ print(f'{sum(f > 2 * ppl_plain for f in finals)} of 3 runs end above twice '
       f'{max(finals):.3g}')
 ```
 
-Plotting the three unclipped trajectories in `ppl_runs` against the clipped
-baseline `ppl_clipped` on a logarithmic axis makes the instability
-unmistakable.
+把 `ppl_runs` 里三条未裁剪的轨迹，与裁剪过的基线 `ppl_clipped` 画在对数轴上，不稳定性就一目了然。
 
 ```{.python .input #rnn-implementation-a-plain-model-4}
 ppl_clipped = [math.exp(loss) for loss in trainer.history['val_loss']]
@@ -848,11 +698,7 @@ d2l.plot(list(range(1, 11)), [ppl_clipped] + ppl_runs, 'epoch',
          legend_loc='outside', figsize=(5, 2.5))
 ```
 
-Without clipping, gradient spikes send validation perplexity
-jumping violently, sometimes far above the untrained baseline of 1,027, and most
-runs finish at more than twice the clipped model's perplexity. Converting our
-clipped validation perplexity to bits per byte (:numref:`subsec_bits-per-byte`) divides
-$\log_2 \textrm{ppl}$ by the average UTF-8 bytes per BPE token ($\approx 2.8$):
+不加裁剪时，梯度尖峰让验证困惑度剧烈跳动，有时远远高于未训练基线 1,027，而且大多数运行结束时超过裁剪模型困惑度的两倍。把裁剪后的验证困惑度换算成每字节比特（bits per byte, bpb）（:numref:`subsec_bits-per-byte`），就是用 $\log_2 \textrm{ppl}$ 除以每个 BPE 词元的平均 UTF-8 字节数（$\approx 2.8$）：
 
 ```{.python .input #rnn-implementation-training-5}
 ids = d2l.numpy(data.X[data.num_train:data.num_train+data.num_val, 0]).tolist()
@@ -861,11 +707,9 @@ print(f'{bytes_per_token:.2f} bytes/token, '
       f'{math.log2(ppl_plain) / bytes_per_token:.2f} bits per byte')
 ```
 
-### Embeddings under SGD and a Wider Model with Dropout
+### SGD 下的嵌入，以及更宽、带暂退法的模型（Embeddings under SGD and a Wider Model with Dropout）
 
-Inspecting how far each row of $\mathbf{E}$ moved over the ten epochs of SGD
-exposes a second bottleneck. We first extract the trained embedding table into
-a NumPy array `E_final`.
+看一看十轮 SGD 之后 $\mathbf{E}$ 的每一行移动了多远，就会暴露出第二个瓶颈。我们先把训练好的嵌入表取成 NumPy 数组 `E_final`。
 
 ```{.python .input #rnn-implementation-embeddings-under-sgd-1}
 %%tab mxnet
@@ -882,24 +726,14 @@ E_final = d2l.numpy(model.E)
 E_final = d2l.numpy(model.E[...])
 ```
 
-Computing the relative Euclidean displacement `change` between `E_final` and
-`E_init` across all vocabulary rows reveals how little each token vector moved.
+在全部词表行上计算 `E_final` 与 `E_init` 之间的相对欧氏位移 `change`，就可以看出每个词元向量移动得有多少。
 
 ```{.python .input #rnn-implementation-embeddings-under-sgd-2}
 change = (((E_final - E_init) ** 2).sum(1) / (E_init ** 2).sum(1)) ** 0.5
 print(f'mean change of an embedding row: {change.mean():.1%} of its length')
 ```
 
-Because row $i$ receives a gradient only from positions where token $i$ occurs,
-and the loss averages over all $1{,}024 \times 32 = 32{,}768$ tokens in a
-minibatch, rare or moderate-frequency tokens receive tiny gradients under a
-uniform SGD learning rate, leaving $\mathbf{E}$ almost frozen. While adaptive
-optimizers like Adam (:numref:`sec_adam`) rescale per-coordinate step sizes to
-move embeddings much further (explored in the exercises), we can also address
-this directly within SGD: widening the embedding from $d = 64$ to $d = 512$
-gives the densely updated input matrix $\mathbf{W}_{\textrm{xh}}$ a far richer
-random feature basis, while adding dropout (0.1 on embeddings, 0.5 on hidden
-states) curbs overfitting.
+第 $i$ 行只在词元 $i$ 出现的位置上收到梯度，而损失是对一个小批量里全部 $1{,}024 \times 32 = 32{,}768$ 个词元取平均的，因此在统一的 SGD 学习率下，罕见或中等频率的词元只得到很小的梯度，$\mathbf{E}$ 几乎冻住。像 Adam 这样的自适应优化器（adaptive optimizer）（:numref:`sec_adam`）会重新缩放逐坐标的步长，把嵌入移动得远得多（练习里再探讨）；在 SGD 之内也可以直接处理这件事：把嵌入从 $d = 64$ 加宽到 $d = 512$，密集更新的输入矩阵 $\mathbf{W}_{\textrm{xh}}$ 就有丰富得多的随机特征基可用，再加上暂退法（嵌入上 0.1，隐藏状态上 0.5），过拟合就被压住。
 
 ```{.python .input #rnn-implementation-a-wider-embedding-with-dropout-1}
 %%tab pytorch, mxnet, jax
@@ -916,16 +750,14 @@ with d2l.try_gpu():
                          emb_dropout=0.1)
 ```
 
-We train this wider regularized model for 10 epochs using the same learning
-rate `lr=4` and clipping threshold `gradient_clip_val=1`.
+我们用同样的学习率 `lr=4` 和裁剪阈值 `gradient_clip_val=1`，把这个更宽的正则化（regularized）模型训练 10 轮。
 
 ```{.python .input #rnn-implementation-a-wider-embedding-with-dropout-2}
 trainer = d2l.Trainer(max_epochs=10, gradient_clip_val=1, num_gpus=1)
 trainer.fit(model, data)
 ```
 
-From the final validation loss we compute both the validation perplexity
-`ppl_scratch` and the corresponding compression rate in bits per byte.
+由最终的验证损失，我们同时算出验证困惑度 `ppl_scratch`，以及对应的每字节比特压缩率。
 
 ```{.python .input #rnn-implementation-a-wider-embedding-with-dropout-3}
 ppl_scratch = math.exp(trainer.history['val_loss'][-1])
@@ -933,20 +765,11 @@ print(f'validation perplexity {ppl_scratch:.1f}, '
       f'{math.log2(ppl_scratch) / bytes_per_token:.2f} bits per byte')
 ```
 
-Validation perplexity drops from 85–100 down to around 60, cutting bits
-per byte from 2.3–2.4 to roughly 2.1.
+验证困惑度从 85–100 降到大约 60，每字节比特从 2.3–2.4 降到大约 2.1。
 
-### Comparison with Kneser–Ney and Effective Context Horizon
+### 与 Kneser–Ney 的比较，以及有效上下文视界（Comparison with Kneser–Ney and Effective Context Horizon）
 
-How does 2.1 bits per byte compare against interpolated Kneser--Ney smoothing
-(:numref:`subsec_kneser-ney`)? The $1.9$ bits per byte that the Kneser--Ney
-trigram reached in :numref:`sec_language-model` cannot serve as the yardstick:
-that number was measured on lowercased text stripped to letters and spaces,
-whereas this section models the raw novella with its capitals, punctuation,
-and line breaks. We therefore fit Kneser--Ney $n$-grams
-($n = 2, 3, 4$) on the exact same 50,000 BPE training tokens and evaluate them
-on `val[32:]`, where each token is scored as the final target of its 32-token
-validation window.
+2.1 每字节比特，和插值 Kneser--Ney 平滑（:numref:`subsec_kneser-ney`）比起来怎么样？:numref:`sec_language-model` 里 Kneser--Ney 三元语法达到的 $1.9$ 每字节比特不能当作标尺：那个数是在全部小写、只留下字母和空格的文本上测的，而本节建模的是原始中篇小说，保留大写、标点和换行。因此我们在完全相同的 50,000 个 BPE 训练词元上拟合 Kneser--Ney $n$ 元语法（$n = 2, 3, 4$），并在 `val[32:]` 上评估：每个词元都作为它那个 32 词元验证窗口的最终目标来打分。
 
 ```{.python .input #rnn-implementation-training-6}
 first_tokens = d2l.numpy(data.X[:, 0]).tolist()  # First token of each window
@@ -960,17 +783,13 @@ for n, lp in lp_kns.items():
 lp_kn = lp_kns[3]
 ```
 
-To score our trained RNN on the exact same held-out tokens `val[32:]`, we
-select the slice `[start:stop]` of validation windows whose final target covers
-`val[32:]`.
+要在完全相同的留出（held-out）词元 `val[32:]` 上给我们训练好的循环神经网络打分，我们选取验证窗口中的切片 `[start:stop]`，这些窗口的最终目标盖住 `val[32:]`。
 
 ```{.python .input #rnn-implementation-comparison-with-kneser-ney-1}
 start, stop = data.num_train, data.num_train + data.num_val - 32  # val[32:]
 ```
 
-Running `model` in evaluation mode over `data.X[start:stop]` in batches of
-1,024 windows collects the matrix `logp` of per-position target
-log-probabilities across all 32 window steps.
+让 `model` 在评估模式（evaluation mode）下跑过 `data.X[start:stop]`，每批 1,024 个窗口，就收集到矩阵 `logp`：它是全部 32 个窗口步上、每个位置的目标对数概率（log-probability）。
 
 ```{.python .input #rnn-implementation-comparison-with-kneser-ney-2}
 %%tab mxnet
@@ -1011,12 +830,7 @@ logp = d2l.numpy(jnp.concatenate([  # Log-probability of every target
     for i in range(0, len(X_val), 1024)]))
 ```
 
-The RNN and the trigram arrive at nearly the same average. Do they also make
-the same predictions? The last column of `logp` scores the same tokens
-`val[32:]` as `lp_kn`, so we can compare the two models token by token. We
-also score their equal mixture $0.5\, P_\textrm{RNN} + 0.5\, P_\textrm{KN}$,
-the usual way of combining a neural language model with a count-based one
-:cite:`Mikolov.Kombrink.Burget.ea.2011`.
+循环神经网络和三元语法得到的平均值几乎相同。它们作出的预测也相同吗？`logp` 的最后一列和 `lp_kn` 给同样的词元 `val[32:]` 打分，因此可以把两个模型逐词元比较。我们也给他们的等权混合（mixture）$0.5\, P_\textrm{RNN} + 0.5\, P_\textrm{KN}$ 打分，这是把神经语言模型和基于计数的语言模型合在一起的通常做法 :cite:`Mikolov.Kombrink.Burget.ea.2011`。
 
 ```{.python .input #rnn-comparison-with-kneser-ney-and-effective-context-horizon-1}
 lp_rnn, lp_tri = logp[:, -1], np.array(lp_kn)
@@ -1027,19 +841,9 @@ for name, lp in [('RNN', lp_rnn), ('KN trigram', lp_tri), ('mixture', lp_mix)]:
 print(f'RNN more confident on {np.mean(lp_rnn > lp_tri):.0%} of the tokens')
 ```
 
-The two models tie on average, but not token by token. The RNN assigns the
-higher probability on about half the tokens and the trigram on the other
-half, and the mixture lands about 0.06 bits per byte below the trigram, ahead
-of both of its members.
+两个模型平均打成平手，但不是逐词元打成平手。循环神经网络在大约一半的词元上给出更高的概率，三元语法则在另一半上更高；混合比三元语法大约少 0.06 每字节比特，并且好过它的两个成员。
 
-A mixture can gain only where its members disagree, so the two models have
-learned partly different things about the text. That makes the tie more
-puzzling, not less. Why does a recurrent network reading 32 tokens of history
-land near the same $\approx 2.1$ bits per byte as a Kneser--Ney trigram that
-looks back only two tokens? To see
-how much context the trained RNN actually uses, we plot its average validation
-bits per byte at each window position $1, \ldots, 32$ against the Kneser--Ney
-trigram baseline.
+混合只有在成员意见不一致的地方才能有收获，因此两个模型关于这段文本学到的东西并不完全相同。这让这场平手更费解，而不是更理所当然。为什么一个读入 32 个词元历史的循环网络，会和只回看两个词元的 Kneser--Ney 三元语法一样，落在几乎相同的 $\approx 2.1$ 每字节比特上？为了看出训练好的循环神经网络实际上用了多少上下文，我们把它在每个窗口位置 $1, \ldots, 32$ 上的平均验证每字节比特，对着 Kneser--Ney 三元语法基线画出来。
 
 ```{.python .input #rnn-implementation-comparison-with-kneser-ney-4}
 bits = -logp.mean(0) / math.log(2) / bytes_per_token  # One per position
@@ -1052,32 +856,13 @@ print('bits per byte with 1, 2, 3, 4, 8, 32 tokens of context:',
       [round(float(bits[k - 1]), 2) for k in (1, 2, 3, 4, 8, 32)])
 ```
 
-The diagnostic curve explains the tie. Almost all of the gain arrives with the
-second token of context, which lowers the loss by about 0.15, from about 2.3
-to about 2.14 bits per byte. The third token adds a hundredth or two, and from position 4
-through 32 the curve is flat. Although the hidden state *can* depend on all 32
-tokens in the forward pass, the trained model exploits only the last two or
-three.
+这条诊断曲线解释了那场平手。增益几乎全部来自第二个上下文词元，它把损失降低大约 0.15，从大约 2.3 每字节比特降到大约 2.14。第三个词元再降大约 0.01 或 0.02，从位置 4 一直到 32，曲线是平的。尽管在前向传播里隐藏状态*可以*依赖于全部 32 个词元，训练好的模型只用到最后两个或三个。
 
-Why so few? One explanation is optimization: the gradient that would teach the
-cell to use a distant token shrinks at every step on its way back, as we
-measure in :numref:`sec_bptt`. The other is data: 50,000 training tokens may
-hold little that can be learned about a token from those more than two or
-three positions before it. The Kneser--Ney models printed above speak for the
-second explanation. They are fit by counting, with no gradient that could
-vanish, and they saturate at the same place: the trigram improves on the
-bigram by 0.15 bits per byte, and the 4-gram improves on the trigram by only
-0.01. Our experiment cannot tell the two explanations apart. A clean test
-needs a model whose gradients survive over long lags, trained on the same
-tokens, and :numref:`chap_modern_rnn` builds such models.
+为什么这么少？一种解释是优化（optimization）：本可以教会单元去使用远处词元的梯度，在往回传的每一步上都在缩小，这一点我们在 :numref:`sec_bptt` 里测量。另一种解释是数据：50,000 个训练词元里，关于一个词元、能从它前面超过两个或三个位置上学到的东西，可能很少。上面打印出来的 Kneser--Ney 模型支持第二种解释。它们靠计数来拟合，没有任何会消失的梯度，却在同一个地方饱和（saturate）：三元语法比二元语法（bigram）好 0.15 每字节比特，四元语法比三元语法只改进 0.01。我们的实验无法把这两种解释区分开。干净的检验需要一个梯度能在很长的滞后（lag）上存活的模型，并且在同样的词元上训练；:numref:`chap_modern_rnn` 构造的就是这样的模型。
 
-## Text Generation
+## 文本生成（Text Generation）
 
-Once trained, our language model generates text autoregressively via `predict`:
-it first warms up the hidden state on the user's prefix tokens, then generates
-`num_tokens` continuation tokens by feeding each chosen token back in as the
-next input (using greedy argmax when `temperature=0.0`, or sampling from the
-temperature-scaled softmax otherwise; see :numref:`sec_decoding`).
+训练完成之后，我们的语言模型经由 `predict` 自回归地生成文本：它先在用户的前缀词元上预热（warm up）隐藏状态，再生成 `num_tokens` 个续写词元，把每一个选中的词元送回去作为下一步的输入（`temperature=0.0` 时取贪心 argmax，否则从按温度（temperature）缩放的 softmax 中采样；见 :numref:`sec_decoding`）。
 
 ```{.python .input #rnn-implementation-generating-text-1}
 %%tab mxnet
@@ -1163,8 +948,7 @@ def predict(self, prefix, num_tokens, tok, device=None, temperature=0.0):
     return tok.decode(outputs)
 ```
 
-Let us test `model.predict` with greedy decoding (`temperature=0.0`) by
-generating a 50-token continuation from the prompt `'The Time Traveller'`.
+用贪心解码（greedy decoding）（`temperature=0.0`）来测试 `model.predict`：从提示 `'The Time Traveller'` 生成 50 个词元的续写。
 
 ```{.python .input #rnn-implementation-generating-text-2}
 %%tab mxnet, pytorch
@@ -1178,42 +962,27 @@ d2l.print_wrapped(repr(model.predict('The Time Traveller', 50,
                                      data.tokenizer)))
 ```
 
-Because greedy decoding is deterministic, once the hidden state revisits a
-recent phrase it cycles through that loop indefinitely—a failure mode we study
-and fix in :numref:`sec_decoding`.
+因为贪心解码是确定性（deterministic）的，隐藏状态一旦重访最近出现过的某个短语，就会沿着那个环一直循环下去——这种失败模式我们在 :numref:`sec_decoding` 里研究并加以修正。
 
-## Concise Implementation
+## 简洁实现（Concise Implementation）
 :label:`sec_rnn-concise`
 
-Framework-supplied recurrent layers fuse the recurrent step and time loop into
-optimized low-level kernels. The `RNN` module below matches the interface and
-initialization of `RNNScratch`, and `RNNLM` subclasses `RNNLMScratch` by
-swapping in built-in embedding and linear layers.
+框架提供的循环层把循环步和时间上的循环融合成优化过的底层计算核（kernel）。下面的 `RNN` 模块与 `RNNScratch` 的接口（interface）和初始化（initialization）一致，`RNNLM` 则子类化 `RNNLMScratch`，换上内置的嵌入层和线性层。
 
 :begin_tab:`mxnet`
-Gluon's recurrent layer keeps two bias vectors, one for the input term and
-one for the recurrent term. Their sum plays the role of
-$\mathbf{b}_\textrm{h}$, and both start at zero. Gluon's default
-activation is ReLU, so we ask for tanh.
+Gluon 的循环层保留两个偏置向量，一个给输入项，一个给循环项。二者之和扮演 $\mathbf{b}_\textrm{h}$ 的角色，并且都从零开始。Gluon 默认的激活是修正线性单元（rectified linear unit, ReLU），因此我们改要 tanh。
 :end_tab:
 
 :begin_tab:`pytorch`
-`nn.RNN` keeps two bias vectors, one for the input term and one for the
-recurrent term. Their sum plays the role of $\mathbf{b}_\textrm{h}$, and
-both start at zero.
+`nn.RNN` 保留两个偏置向量，一个给输入项，一个给循环项。二者之和扮演 $\mathbf{b}_\textrm{h}$ 的角色，并且都从零开始。
 :end_tab:
 
 :begin_tab:`tensorflow`
-`SimpleRNN` takes batch-major inputs, so `forward` transposes on the way in
-and out. As in `RNNScratch`, each weight gets its own initializer object.
+`SimpleRNN` 接受批量维在前（batch-major）的输入，因此 `forward` 在进去和出来时各做一次转置。和 `RNNScratch` 一样，每个权重各有自己的初始化器对象。
 :end_tab:
 
 :begin_tab:`jax`
-Flax NNX provides `SimpleCell` for a plain recurrent cell. It consumes one
-time step and an explicit hidden state, and `nnx.RNN` scans it over the
-input sequence. The cell's input projection carries the bias, and its
-recurrent projection has none, so the cell has one bias vector, as
-`RNNScratch` does.
+Flax NNX 用 `SimpleCell` 表示一个普通的循环单元。它吃进一个时间步和显式的隐藏状态，`nnx.RNN` 再把它沿输入序列扫描。单元的输入投影带偏置，循环投影不带，因此这个单元只有一个偏置向量，和 `RNNScratch` 一样。
 :end_tab:
 
 ```{.python .input #rnn-implementation-concise-implementation-1}
@@ -1296,8 +1065,7 @@ class RNN(nnx.Module):  #@save
 ```
 
 :begin_tab:`pytorch`
-`nn.Embedding` draws its rows from $\mathcal{N}(0, 1)$ by default; the
-weights of `nn.Linear` are set explicitly.
+`nn.Embedding` 默认从 $\mathcal{N}(0, 1)$ 抽取各行；`nn.Linear` 的权重则被显式设置。
 :end_tab:
 
 ```{.python .input #rnn-implementation-concise-implementation-2}
@@ -1384,8 +1152,7 @@ class RNNLM(d2l.RNNLMScratch):  #@save
         return d2l.swapaxes(self.linear(hiddens), 0, 1)
 ```
 
-To verify our high-level implementation, we instantiate `RNN` and `RNNLM` with
-the same hyperparameters ($d = 512$, $h = 128$, and dropout).
+为了核验这个高层实现，我们用同一组超参数（hyperparameter）实例化 `RNN` 和 `RNNLM`（$d = 512$，$h = 128$，以及暂退法）。
 
 ```{.python .input #rnn-implementation-concise-implementation-3}
 %%tab pytorch, mxnet, jax
@@ -1402,16 +1169,14 @@ with d2l.try_gpu():
                   emb_dropout=0.1)
 ```
 
-We now train `RNNLM` for 10 epochs with `gradient_clip_val=1`, running the
-fused recurrent kernel at a fraction of the from-scratch wall-clock time.
+现在以 `gradient_clip_val=1` 把 `RNNLM` 训练 10 轮。融合后的循环计算核所用的墙钟时间（wall-clock time），只是从零实现的一个零头。
 
 ```{.python .input #rnn-implementation-concise-implementation-5}
 trainer = d2l.Trainer(max_epochs=10, gradient_clip_val=1, num_gpus=1)
 trainer.fit(model, data)
 ```
 
-Finally, we report the concise model's validation perplexity `ppl_concise`
-alongside a 30-token greedy continuation from `'The Time Traveller'`.
+最后，我们报告简洁模型的验证困惑度 `ppl_concise`，以及从 `'The Time Traveller'` 出发的 30 个词元贪心续写。
 
 ```{.python .input #rnn-implementation-concise-implementation-6}
 %%tab pytorch, mxnet
@@ -1427,194 +1192,71 @@ pred = model.predict('The Time Traveller', 30, data.tokenizer)
 d2l.print_wrapped(f'perplexity {ppl_concise:.1f}, {pred!r}')
 ```
 
-## Summary
+## 小结
 
-A recurrent neural network updates a fixed-size hidden state from the current
-input and previous state using weights shared across all time steps, achieving
-constant memory and compute per step at the cost of compressing history into a
-lossy state vector. An RNN language model pairs an embedding table, a
-$\tanh$ recurrent cell, and a vocabulary-sized output projection (where 89% of
-our baseline's parameters reside), trained by teacher forcing to minimize
-per-token cross-entropy. Global gradient clipping (:eqref:`eq_grad_clipping`)
-prevents exploding gradient spikes from derailing training at high learning
-rates. On *The Time Machine*, a wider embedding with dropout brings the
-SGD-trained RNN to $\approx 2.1$ bits per byte, tying an interpolated
-Kneser--Ney trigram: the trained vanilla RNN effectively exploits only
-the last two or three tokens of context. :numref:`sec_bptt` measures how far
-its gradients reach.
+循环神经网络用在所有时间步上共享的权重，由当前输入和前一个状态更新一个固定大小的隐藏状态。每一步的内存和计算因此保持常数，代价是把历史压缩进一个有损的状态向量。循环神经网络语言模型把一张嵌入表、一个 $\tanh$ 循环单元，以及词表规模的输出投影配在一起（我们这个基线 89% 的参数在这里），并用教师强制来训练，以最小化逐词元的交叉熵。全局梯度裁剪（:eqref:`eq_grad_clipping`）防止梯度爆炸（exploding gradient）的尖峰在很大学习率下把训练带离轨道。在《时间机器》上，更宽的嵌入加上暂退法，把 SGD 训练的循环神经网络带到 $\approx 2.1$ 每字节比特，与插值 Kneser--Ney 三元语法打成平手：训练好的普通（vanilla）循环神经网络实际上只用到上下文的最后两个或三个词元。:numref:`sec_bptt` 测量它的梯度能传到多远。
 
-## Exercises
+## 练习
 
-1. **Separating the input product.** Let
-   $\mathbf{X}_t \in \mathbb{R}^{b \times d}$ and
-   $\mathbf{H}_{t-1} \in \mathbb{R}^{b \times h}$ be the input and
-   the state in :eqref:`rnn_h_with_state`.
-    1. During training, the inputs $\mathbf{X}_1, \ldots, \mathbf{X}_T$
-       of a window are all known before the first time step is computed.
-       Which of the two products $\mathbf{X}_t \mathbf{W}_{\textrm{xh}}$
-       and $\mathbf{H}_{t-1} \mathbf{W}_{\textrm{hh}}$ can be computed for
-       all $T$ steps in a single matrix multiplication, and what are the
-       shapes of its factors? Which product must stay inside the
-       sequential loop over time steps, and why?
-    1. Compare the work per step left inside the loop with the work per
-       step of the concatenated form $[\mathbf{X}_t, \mathbf{H}_{t-1}]$.
-       During generation, the input at step $t$ is the token generated at
-       step $t-1$. Does the advantage of the separate form survive there?
+1. **把输入乘积拆开。** 令 $\mathbf{X}_t \in \mathbb{R}^{b \times d}$ 与 $\mathbf{H}_{t-1} \in \mathbb{R}^{b \times h}$ 为 :eqref:`rnn_h_with_state` 中的输入和状态。
+    1. 训练时，一个窗口的输入 $\mathbf{X}_1, \ldots, \mathbf{X}_T$ 在算出第一个时间步之前就全部已知。两个乘积 $\mathbf{X}_t \mathbf{W}_{\textrm{xh}}$ 与 $\mathbf{H}_{t-1} \mathbf{W}_{\textrm{hh}}$ 之中，哪一个可以对全部 $T$ 步用一次矩阵乘法算完？它的两个因子各是什么形状？哪一个必须留在按时间步推进的顺序循环里，为什么？
+    1. 把留在循环里的每步运算量，与拼接形式 $[\mathbf{X}_t, \mathbf{H}_{t-1}]$ 的每步运算量比较。生成时，第 $t$ 步的输入是第 $t-1$ 步生成的词元。分开来写的这种优势，在生成时还在吗？
    :exlabel:`ex_rnn-input-product`
 
-1. **Exposure bias.** Teacher forcing (:numref:`subsec_teacher-forcing`)
-   conditions every training step on the true prefix, whereas generation
-   conditions each step on the model's own earlier outputs. The resulting
-   mismatch is called *exposure bias* :cite:`Ranzato.Chopra.Auli.ea.2016`.
-    1. Suppose generation samples each token from the model's next-token
-       distribution, and the model assigns probability $1 - \epsilon$ to
-       the correct next token whenever its prefix is correct. What is the
-       probability that $T$ generated tokens contain no error? Evaluate
-       it for $\epsilon = 0.01$ and $T = 100$.
-    1. *Scheduled sampling* :cite:`Bengio.Vinyals.Jaitly.ea.2015` exposes
-       the model to its own outputs during training: at each step, with
-       some probability, the input is a token sampled from the model's
-       prediction at the previous step instead of the true token. Which
-       property of teacher forcing that
-       :numref:`subsec_teacher-forcing` relies on does this give up, and
-       how does that change the computation of a training window?
+1. **曝光偏差（exposure bias）。** 教师强制（:numref:`subsec_teacher-forcing`）让训练的每一步都以真实前缀为条件，而生成时每一步以模型自己更早的输出为条件。由此产生的错位称为*曝光偏差* :cite:`Ranzato.Chopra.Auli.ea.2016`。
+    1. 假设生成时每个词元都从模型的下一个词元分布中采样，并且只要前缀是对的，模型就给正确的下一个词元赋予概率 $1 - \epsilon$。$T$ 个生成词元里一个错误都没有的概率是多少？对 $\epsilon = 0.01$ 和 $T = 100$ 算出它。
+    1. *计划采样*（scheduled sampling）:cite:`Bengio.Vinyals.Jaitly.ea.2015` 在训练期间就把模型暴露给它自己的输出：每一步都以某个概率，用从上一步的模型预测中采样得到的词元代替真实词元作为输入。这样做放弃了 :numref:`subsec_teacher-forcing` 所依赖的教师强制的哪一条性质？一个训练窗口的计算因此怎样改变？
 
-1. **A window inside a recurrence.** The neural $n$-gram reads a fixed
-   window of the last $m$ input embeddings. Take $\phi$ to be the identity
-   and $\mathbf{b}_\textrm{h} = \mathbf{0}$ in :eqref:`rnn_h_with_state`,
-   and give the state $h = md$ units.
-    1. Choose $\mathbf{W}_{\textrm{xh}}$ and $\mathbf{W}_{\textrm{hh}}$ so
-       that, starting from $\mathbf{H}_0 = \mathbf{0}$, the state is the
-       concatenation
-       $\mathbf{H}_t = [\mathbf{X}_t, \mathbf{X}_{t-1}, \ldots, \mathbf{X}_{t-m+1}]$
-       for every $t \geq m$.
-    1. Show that $\mathbf{W}_{\textrm{hh}}^m = \mathbf{0}$, and explain why
-       this means that no input older than $m$ steps affects
-       $\mathbf{H}_t$.
-    1. For $d = 256$ and $m = 20$, how many state units does this
-       construction need? Explain what an RNN whose state has only 256
-       units must do instead of storing the window.
+1. **递推里面的一个窗口。** 神经 $n$ 元语法读入最后 $m$ 个输入嵌入构成的固定窗口。在 :eqref:`rnn_h_with_state` 中取 $\phi$ 为恒等（identity），$\mathbf{b}_\textrm{h} = \mathbf{0}$，并给状态 $h = md$ 个单元。
+    1. 选取 $\mathbf{W}_{\textrm{xh}}$ 与 $\mathbf{W}_{\textrm{hh}}$，使得从 $\mathbf{H}_0 = \mathbf{0}$ 出发，对每一个 $t \geq m$，状态都是拼接 $\mathbf{H}_t = [\mathbf{X}_t, \mathbf{X}_{t-1}, \ldots, \mathbf{X}_{t-m+1}]$。
+    1. 证明 $\mathbf{W}_{\textrm{hh}}^m = \mathbf{0}$，并解释为什么这意味着早于 $m$ 步的任何输入都不影响 $\mathbf{H}_t$。
+    1. 当 $d = 256$、$m = 20$ 时，这个构造需要多少个状态单元？解释一个状态只有 256 个单元的循环神经网络，必须改做什么，而不是把这个窗口存下来。
 
-1. [code] **Embedding lookup as a product.** Let
-   $\mathbf{E} \in \mathbb{R}^{|\mathcal{V}| \times d}$ be an embedding
-   table, and let $\mathbf{x}$ hold the token ids of a minibatch of $b$
-   tokens.
-    1. Compute the inputs once by selecting the rows of $\mathbf{E}$ that
-       $\mathbf{x}$ indexes and once as the product of the
-       $b \times |\mathcal{V}|$ one-hot matrix of $\mathbf{x}$ with
-       $\mathbf{E}$, and check that the two agree. Time both for
-       $|\mathcal{V}| \in \{10^3, 10^4, 10^5\}$ with $d = b = 256$, and
-       state how the running time of each grows with $|\mathcal{V}|$.
-    1. Differentiate the sum of all entries of the selected rows with
-       respect to $\mathbf{E}$ by automatic differentiation. Which rows of
-       the gradient are nonzero, and what does a row contain when its
-       token occurs several times in the minibatch? For
-       $|\mathcal{V}| = 10^4$ and $b = 256$ ids drawn uniformly at random,
-       estimate the fraction of rows that receive a nonzero gradient.
+1. [code] **把嵌入查找写成乘积。** 令 $\mathbf{E} \in \mathbb{R}^{|\mathcal{V}| \times d}$ 为一张嵌入表，$\mathbf{x}$ 保存一个 $b$ 个词元的小批量的词元编号。
+    1. 把输入算两遍：一遍按 $\mathbf{x}$ 的下标选取 $\mathbf{E}$ 的行，一遍把 $\mathbf{x}$ 的 $b \times |\mathcal{V}|$ 独热矩阵与 $\mathbf{E}$ 相乘，并检查二者一致。对 $|\mathcal{V}| \in \{10^3, 10^4, 10^5\}$、$d = b = 256$ 给两种算法计时，并说明每一种的运行时间怎样随 $|\mathcal{V}|$ 增长。
+    1. 用自动微分（automatic differentiation）对 $\mathbf{E}$ 求被选中各行全部元素之和的导数。梯度的哪些行非零？某个词元在小批量里出现多次时，对应的那一行里是什么？对 $|\mathcal{V}| = 10^4$、均匀随机抽取的 $b = 256$ 个编号，估计收到非零梯度的行占多大比例。
 
-1. **Parity beyond any window.** ● Let $x_1, x_2, \ldots$ be a sequence of
-   bits, and let the desired output at step $t$ be the parity of
-   $x_1 + \cdots + x_t$.
-    1. Show that no model that reads only the last $m$ inputs can produce
-       the correct output at every step of a sequence longer than $m$,
-       whatever the finite $m$.
-    1. Let $\phi$ be a threshold activation. Construct an RNN of the form
-       :eqref:`rnn_h_with_state` with two hidden units whose output
-       equals the parity at every step, for any sequence length. Give
-       the weights, and show that one hidden unit does not suffice.
-    1. How many bits of information about $x_1, \ldots, x_t$ must the
-       hidden state retain for the outputs at all later steps to be
-       correct? Relate this to the description of the state as a lossy
-       fixed-size summary in :numref:`subsec_rnn-constant-memory`.
+1. **超出任何窗口的奇偶性。** ● 令 $x_1, x_2, \ldots$ 为一条比特序列，第 $t$ 步希望得到的输出是 $x_1 + \cdots + x_t$ 的奇偶性。
+    1. 证明：无论有限的 $m$ 取多少，任何只读取最后 $m$ 个输入的模型，都无法在一条长于 $m$ 的序列的每一步上都给出正确输出。
+    1. 令 $\phi$ 为阈值激活（threshold activation）。构造一个形如 :eqref:`rnn_h_with_state`、有两个隐藏单元的循环神经网络，使它的输出在任意序列长度的每一步都等于奇偶性。给出权重，并说明一个隐藏单元不够。
+    1. 为了使此后所有步的输出都正确，隐藏状态必须保留关于 $x_1, \ldots, x_t$ 的多少比特信息？把这一点与 :numref:`subsec_rnn-constant-memory` 里把状态描述成一份有损的、固定大小的摘要联系起来。
 
-1. [code] **Gradient clipping ablation.** `d2l.Trainer` applies the
-   projection :eqref:`eq_grad_clipping` whenever `gradient_clip_val` is
-   positive.
-    1. Record the norm of the gradient before clipping at every update
-       of the first epoch, and plot it. How often does clipping act, and
-       when?
-    1. Most unclipped runs of this section jumped at `lr=4`. Halve the
-       learning rate until three unclipped runs in a row train without a
-       jump in the validation perplexity. How does their validation
-       perplexity after ten epochs compare with that of the clipped run at
-       `lr=4`? What, then, does clipping make possible?
-    1. Replace $\tanh$ by ReLU in `RNNScratch` and train again, with and
-       without clipping. Is clipping still needed? Explain the difference
-       from the $\tanh$ cell in terms of the range of the hidden state.
+1. [code] **梯度裁剪消融（ablation）。** 只要 `gradient_clip_val` 为正，`d2l.Trainer` 就施加投影 :eqref:`eq_grad_clipping`。
+    1. 记录第一轮每一次更新在裁剪之前的梯度范数，并把它画出来。裁剪多久起一次作用，在什么时候起作用？
+    1. 本节大多数未裁剪的运行在 `lr=4` 时发生了跳跃。把学习率减半，直到连续三次未裁剪的运行在训练中验证困惑度都不再跳跃。十轮之后，它们的验证困惑度与 `lr=4` 的那次裁剪运行相比如何？那么，裁剪使什么成为可能？
+    1. 在 `RNNScratch` 里用 ReLU 替换 $\tanh$ 再训练，有裁剪和无裁剪各做一次。还需要裁剪吗？用隐藏状态的取值范围，解释它和 $\tanh$ 单元的差别。
 
-1. [code] **Usable history.** Every training window starts from a zero
-   state, so the model is never trained to use more than `num_steps`
-   tokens of context, and the loss by position showed that it uses far
-   fewer. `predict`, by contrast, carries the state across the whole
-   prefix and every generated token. Evaluate the trained model
-   on 512 consecutive validation tokens in two ways: resetting the state
-   to zero every 32 tokens as in training, and carrying the state across
-   all 512 tokens. Compare the average cross-entropy of the two. Does the
-   carried state help, hurt, or make no difference, and what does the
-   answer say about the states the model reaches beyond its training
-   horizon?
+1. [code] **用得上的历史。** 每个训练窗口都从零状态出发，因此模型从未被训练去使用超过 `num_steps` 个词元的上下文，而按位置画出的损失表明它用到的还要少得多。`predict` 则相反，它把状态带着穿过整个前缀和每一个生成的词元。用两种方式，在 512 个连续的验证词元上评估训练好的模型：像训练时那样每 32 个词元把状态重置为零，以及让状态穿过全部 512 个词元。比较二者的平均交叉熵。一直携带的状态是有帮助、有损害，还是没有差别？这个答案说明，模型在它的训练视界之外到达的是什么样的状态？
 
-1. [code] **Adam.** Train the model with the wider embedding with the Adam
-   optimizer of :numref:`sec_adam` instead of SGD: subclass
-   `RNNLMScratch`, override `configure_optimizers` to return Adam with
-   learning rate 0.003, and keep clipping at 1.
-    1. With `emb_dropout=0.2`, score the tokens `val[32:]` as in the
-       comparison above, and compare its bits per byte with the SGD
-       model, the Kneser–Ney trigram and 4-gram, and the mixture of the
-       RNN and the trigram at $\lambda = 0.5$.
-    1. Record the validation loss after every epoch, with
-       `emb_dropout=0.1` and with 0.2. At which epoch is it lowest, and what
-       happens after that?
-    1. Measure again how far the embedding rows move during training. Why
-       does Adam move them further than SGD does?
+1. [code] **Adam。** 用 :numref:`sec_adam` 的 Adam 优化器代替 SGD，来训练带更宽嵌入的那个模型：子类化 `RNNLMScratch`，重写 `configure_optimizers`，使它返回学习率为 0.003 的 Adam，并把裁剪保持为 1。
+    1. 取 `emb_dropout=0.2`，像上面的比较那样为词元 `val[32:]` 打分，并把它的每字节比特与 SGD 模型、Kneser–Ney 三元语法和四元语法，以及 $\lambda = 0.5$ 时循环神经网络与三元语法的混合相比较。
+    1. 在 `emb_dropout=0.1` 和 0.2 两种设置下，记录每一轮之后的验证损失。它在哪一轮最低？那之后又发生什么？
+    1. 再次测量训练期间嵌入行移动了多远。为什么 Adam 把它们移动得比 SGD 更远？
 
-1. [code] **Vocabulary size and bits per byte.** ● Retrain the model with
-   the wider embedding for `vocab_size` 512, 1,024, 2,048, and 4,096 in
-   `d2l.TimeMachine`. The number of windows depends on the vocabulary size,
-   so split by fraction: build each dataset once to read off
-   `n = len(data.X)`, then build it again with `num_train=int(0.8 * n)` and
-   `num_val=n - int(0.8 * n)`. (Setting `data.num_train` afterwards would
-   skip the step that keeps validation tokens out of the training targets.)
-   Every model then trains and validates on about the same stretch of text.
-   Their per-token perplexities are not comparable, so compare them by bits
-   per byte.
-    1. Which vocabulary size gives the lowest bits per byte?
-    1. How do the parameter counts of the embedding table and the output
-       layer, and the length of the corpus in tokens, change with the
-       vocabulary size? Which of these effects best explains the trend
-       you measured?
+1. [code] **词表大小与每字节比特。** ● 用更宽的嵌入，在 `d2l.TimeMachine` 里对 `vocab_size` 为 512、1,024、2,048 和 4,096 重新训练模型。窗口的个数取决于词表大小，因此按比例来划分：每个数据集先构建一次，读出 `n = len(data.X)`，再用 `num_train=int(0.8 * n)` 和 `num_val=n - int(0.8 * n)` 重新构建。（若在事后设置 `data.num_train`，就会跳过那个使验证词元不进入训练目标的步骤。）于是每个模型都在大约同一段文本上训练和验证。它们的逐词元困惑度不可比，所以用每字节比特来比较。
+    1. 哪个词表大小给出最低的每字节比特？
+    1. 嵌入表和输出层的参数量，以及语料按词元计的长度，怎样随词表大小变化？这些效应里，哪一个最能解释你测到的趋势？
 
-1. [code] **Cross-book generalization.** ● Subclass `d2l.TimeMachine` and
-   override `_download` to return the text of a different H. G. Wells
-   novel, such as *The War of the Worlds* (Project Gutenberg ebook 36).
-   Train the tokenizer and the model on it.
-    1. Evaluate the model on held-out text of its own novel and on *The
-       Time Machine*, encoding both with the new novel's tokenizer.
-       Report perplexity and bits per byte for both.
-    1. Write $s = \log_2(\textrm{ppl})$ for the per-token surprisal and
-       $b$ for the bytes per token of an evaluated text, so that bits per
-       byte is $s / b$. The ratio of bits per byte on *The Time Machine*
-       (TM) to bits per byte on the held-out text of the new novel (own)
-       factors as
+1. [code] **跨书泛化（cross-book generalization）。** ● 子类化 `d2l.TimeMachine` 并重写 `_download`，使它返回 H. G. Wells 另一部小说的文本，例如《世界大战》（*The War of the Worlds*）（古腾堡计划（Project Gutenberg）电子书 36）。在这部小说上训练分词器（tokenizer）和模型。
+    1. 在这部小说自己的留出文本上，以及在《时间机器》上评估该模型，两处都用这部新小说的词元化器来编码。报告两者的困惑度和每字节比特。
+    1. 记 $s = \log_2(\textrm{ppl})$ 为逐词元的惊异度（surprisal），$b$ 为被评估文本的每个词元字节数，于是每字节比特是 $s / b$。《时间机器》（TM）上的每字节比特，与这部新小说的留出文本（own）上的每字节比特之比，分解为
        $$\frac{s_\textrm{TM}}{s_\textrm{own}} \cdot \frac{b_\textrm{own}}{b_\textrm{TM}}.$$
-       The first factor reflects the model's predictions and the second
-       the tokenizer's compression. Measure both factors. Which lies
-       further from one?
+       第一个因子反映模型的预测，第二个反映词元化器的压缩。把两个因子都测出来。哪一个离 1 更远？
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/336)
+[讨论](https://d2l.discourse.group/t/336)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/486)
+[讨论](https://d2l.discourse.group/t/486)
 :end_tab:
 
 :begin_tab:`tensorflow`
-[Discussions](https://d2l.discourse.group/t/1052)
+[讨论](https://d2l.discourse.group/t/1052)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/18014)
+[讨论](https://d2l.discourse.group/t/18014)
 :end_tab:
 
 <!-- slides -->
@@ -1623,19 +1265,19 @@ its gradients reach.
 ::: {.cover}
 [Dive into Deep Learning · §8.4]{.kicker}
 
-Recurrent Neural Networks<br>**hidden state recurrence · weight sharing · constant memory · teacher forcing · gradient clipping · Kneser–Ney comparison · framework APIs**
+循环神经网络<br>**隐藏状态递推 · 权重共享 · 常数内存 · 教师强制 · 梯度裁剪 · 与 Kneser–Ney 的比较 · 框架接口**
 :::
 :::
 
-::: {.slide title="Why Fixed-Window Neural Models Hit a Horizon Wall"}
-[Motivation & Latent Autoregressive State]{.kicker}
+::: {.slide title="为什么固定窗口的神经模型会撞上视界之墙（Why Fixed-Window Neural Models Hit a Horizon Wall）"}
+[动机与潜变量自回归状态]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$P(x_t \mid x_{<t}) \approx P(x_t \mid \mathbf{h}_{t-1}), \qquad \mathbf{h}_t = g(\mathbf{h}_{t-1}, x_t)$$
 
-- **Linear parameter growth & hard cutoff:** Concatenating $m$ embeddings of width $d$ adds $d \times h$ weights per lag ($+8{,}192$ at $d=64, h=128$) while remaining blind to token $t - m - 1$.
-- **Shared-weight recurrent state:** An **RNN** compresses the prefix into a fixed-size vector $\mathbf{h}_t \in \mathbb{R}^h$ updated with shared weights at every step—keeping parameter count and per-step compute $O(1)$ at any length $T$.
+- **参数量线性增长，并且有硬截断：** 把 $m$ 个宽度为 $d$ 的嵌入拼接起来，每多一个滞后就增加 $d \times h$ 个权重（在 $d=64, h=128$ 时为 $+8{,}192$），对词元 $t - m - 1$ 却仍然看不见。
+- **共享权重的循环状态：** **循环神经网络**把前缀压缩成固定大小的向量 $\mathbf{h}_t \in \mathbb{R}^h$，每一步用共享权重更新——在任何长度 $T$ 上，参数量和每步计算都保持 $O(1)$。
 :::
 
 ::: {.col .fig}
@@ -1644,8 +1286,8 @@ $$P(x_t \mid x_{<t}) \approx P(x_t \mid \mathbf{h}_{t-1}), \qquad \mathbf{h}_t =
 :::
 :::
 
-::: {.slide title="From an MLP Hidden Layer to a Recurrent State"}
-[The Recurrent Layer Formulation]{.kicker}
+::: {.slide title="从多层感知机的隐藏层到循环状态（From an MLP Hidden Layer to a Recurrent State）"}
+[循环层的公式]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
@@ -1654,8 +1296,8 @@ $$\begin{aligned}
 \mathbf{O}_t &= \mathbf{H}_t\mathbf{W}_{\textrm{hq}} + \mathbf{b}_{\textrm{q}}
 \end{aligned}$$
 
-- **Minibatch conventions:** Batch size $b$, embedding width $d$, hidden state size $h$, vocabulary size $q = |\mathcal{V}|$, and nonlinearity $\phi = \tanh$.
-- **Five shared parameter tensors:** $(\mathbf{W}_{\textrm{xh}}, \mathbf{W}_{\textrm{hh}}, \mathbf{b}_{\textrm{h}}, \mathbf{W}_{\textrm{hq}}, \mathbf{b}_{\textrm{q}})$ are reused at every time step starting from $\mathbf{H}_0 = \mathbf{0}$.
+- **小批量的约定：** 批量大小 $b$，嵌入宽度 $d$，隐藏状态大小 $h$，词表大小 $q = |\mathcal{V}|$，非线性 $\phi = \tanh$。
+- **五个共享的参数张量：** $(\mathbf{W}_{\textrm{xh}}, \mathbf{W}_{\textrm{hh}}, \mathbf{b}_{\textrm{h}}, \mathbf{W}_{\textrm{hq}}, \mathbf{b}_{\textrm{q}})$ 从 $\mathbf{H}_0 = \mathbf{0}$ 起，在每一个时间步上重复使用。
 :::
 
 ::: {.col .fig}
@@ -1664,18 +1306,18 @@ $$\begin{aligned}
 :::
 :::
 
-::: {.slide title="Unrolling an RNN Across Time with Shared Weights"}
-[Temporal Unrolling & State Persistence]{.kicker}
+::: {.slide title="用共享权重把循环神经网络沿时间展开（Unrolling an RNN Across Time with Shared Weights）"}
+[沿时间展开，以及状态的持续]{.kicker}
 
-Unrolled across $T$ time steps, an RNN is a $T$-layer deep feedforward network where every layer shares identical weights $(\mathbf{W}_{\textrm{xh}}, \mathbf{W}_{\textrm{hh}}, \mathbf{b}_{\textrm{h}})$:
+沿 $T$ 个时间步展开之后，循环神经网络就是一个 $T$ 层深的前馈网络，每一层都共享同一套权重 $(\mathbf{W}_{\textrm{xh}}, \mathbf{W}_{\textrm{hh}}, \mathbf{b}_{\textrm{h}})$：
 
 ::: {.cols .vc}
 ::: {.col}
-- **1D scalar impulse trace:** Consider $h_t = \tanh(x_t + 0.5\,h_{t-1})$ with $h_0 = 0$ and impulse $(x_1, x_2, x_3) = (1, 0, 0)$:
-  - $t = 1$: $h_1 = \tanh(1 + 0) = 0.76$
-  - $t = 2$: $h_2 = \tanh(0 + 0.5 \times 0.76) = 0.36$
-  - $t = 3$: $h_3 = \tanh(0 + 0.5 \times 0.36) = 0.18$
-- **Recurrent memory persistence:** Even after input returns to $0$, the initial impulse persists across time, decaying at a rate governed by $\mathbf{W}_{\textrm{hh}}$.
+- **一维标量脉冲的踪迹：** 考虑 $h_t = \tanh(x_t + 0.5\,h_{t-1})$，$h_0 = 0$，脉冲 $(x_1, x_2, x_3) = (1, 0, 0)$：
+  - $t = 1$：$h_1 = \tanh(1 + 0) = 0.76$
+  - $t = 2$：$h_2 = \tanh(0 + 0.5 \times 0.76) = 0.36$
+  - $t = 3$：$h_3 = \tanh(0 + 0.5 \times 0.36) = 0.18$
+- **循环记忆的持续：** 即便输入回到 $0$，最初的脉冲仍随时间留存，衰减速率由 $\mathbf{W}_{\textrm{hh}}$ 决定。
 :::
 
 ::: {.col .fig}
@@ -1684,15 +1326,15 @@ Unrolled across $T$ time steps, an RNN is a $T$-layer deep feedforward network w
 :::
 :::
 
-::: {.slide title="Concatenated Inputs vs. Batched Input Projections"}
-[Linear Algebra & Systems Optimization]{.kicker}
+::: {.slide title="拼接输入与成批的输入投影（Concatenated Inputs vs. Batched Input Projections）"}
+[线性代数与系统上的优化]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$[\mathbf{X}_t, \mathbf{H}_{t-1}] \begin{bmatrix} \mathbf{W}_{\textrm{xh}} \\ \mathbf{W}_{\textrm{hh}} \end{bmatrix} = \mathbf{X}_t \mathbf{W}_{\textrm{xh}} + \mathbf{H}_{t-1} \mathbf{W}_{\textrm{hh}}$$
 
-- **Why keep the two products separate:** During teacher-forced training, all $T$ window inputs $\mathbf{X}_1, \ldots, \mathbf{X}_T$ are known up front.
-- **Hoisting $\mathbf{X}_{1:T}\mathbf{W}_{\textrm{xh}}$ out of the loop:** Frameworks batch all $T$ input projections into one $(Tb \times d) \times (d \times h)$ GPU GEMM, leaving only $\mathbf{H}_{t-1}\mathbf{W}_{\textrm{hh}}$ inside the sequential loop over $t$.
+- **为什么把两个乘积分开：** 教师强制的训练里，窗口的全部 $T$ 个输入 $\mathbf{X}_1, \ldots, \mathbf{X}_T$ 事先已知。
+- **把 $\mathbf{X}_{1:T}\mathbf{W}_{\textrm{xh}}$ 提到循环之外：** 框架把全部 $T$ 步的输入投影合成一次 $(Tb \times d) \times (d \times h)$ 的 GPU 通用矩阵乘（GEMM），按 $t$ 推进的顺序循环里只留下 $\mathbf{H}_{t-1}\mathbf{W}_{\textrm{hh}}$。
 :::
 
 ::: {.col .fig}
@@ -1701,28 +1343,28 @@ $$[\mathbf{X}_t, \mathbf{H}_{t-1}] \begin{bmatrix} \mathbf{W}_{\textrm{xh}} \\ \
 :::
 :::
 
-::: {.slide title="Expressive Power and the 512-Byte State Bottleneck"}
-[Theoretical Power vs. Systems Bottleneck]{.kicker}
+::: {.slide title="表达能力与 512 字节的状态瓶颈（Expressive Power and the 512-Byte State Bottleneck）"}
+[理论上的能力，对上系统上的瓶颈]{.kicker}
 
-Replacing a finite window with a recursive hidden state creates a fundamental trade-off between **unbounded horizon reach** and **finite state bandwidth**:
+用递归的隐藏状态替换有限窗口，就在**无界的视界**和**有限的状态带宽**之间形成一种根本的权衡：
 
-- **Tasks impossible for any finite window $m$ (Parity):** Suppose a model must output at every step $t$ whether the running sum of bits $x_1 + \cdots + x_t$ is even or odd. Flipping bit $x_{t-m}$ flips the true parity at step $t$ without altering the last $m$ bits $(x_{t-m+1}, \ldots, x_t)$, so *every* $m$-window model fails on sequences of length $T > m$. A 2-unit threshold RNN solves parity for arbitrary $T$.
-- **Constant 512-byte memory footprint:** Because $\mathbf{H}_t$ depends only on $(\mathbf{H}_{t-1}, \mathbf{X}_t)$, older activations can be discarded during inference. With $h = 128$ `float32` units, the entire state of a sequence occupies **$128 \times 4 = 512$ bytes** whether the prefix has 10 tokens or $10^6$ tokens.
-- **The lossy compression bottleneck:** Every detail remembered from the entire past must squeeze through those 512 bytes—recording new information inevitably overwrites older state dimensions (unlike attention, whose KV cache grows as $O(T)$).
+- **任何有限窗口 $m$ 都不可能完成的任务（奇偶性）：** 假设模型必须在每一步 $t$ 输出比特的累计和 $x_1 + \cdots + x_t$ 是偶数还是奇数。翻转比特 $x_{t-m}$ 会翻转第 $t$ 步的真实奇偶性，却不改变最后 $m$ 个比特 $(x_{t-m+1}, \ldots, x_t)$，因此*每一个* $m$ 窗口模型都会在长度 $T > m$ 的序列上失败。一个 2 单元的阈值循环神经网络则能对任意 $T$ 解决奇偶性。
+- **512 字节的常数内存占用：** 因为 $\mathbf{H}_t$ 只依赖于 $(\mathbf{H}_{t-1}, \mathbf{X}_t)$，推理时更老的激活可以丢掉。$h = 128$ 个 `float32` 单元时，一条序列的全部状态占 **$128 \times 4 = 512$ 字节**，无论前缀是 10 个词元还是 $10^6$ 个词元。
+- **有损压缩的瓶颈：** 从整个过去记住的每一处细节，都必须挤过这 512 字节——记下新信息，就不可避免地覆盖更老的状态维度（与注意力不同，后者的键值缓存（key–value cache, KV cache）按 $O(T)$ 增长）。
 :::
 
-::: {.slide title="RNN Language Model Architecture & Teacher Forcing"}
-[End-to-End Language Model Pipeline]{.kicker}
+::: {.slide title="循环神经网络语言模型的架构与教师强制（RNN Language Model Architecture & Teacher Forcing）"}
+[端到端的语言模型流水线]{.kicker}
 
-An RNN language model wraps the recurrent cell between an input embedding table $\mathbf{E} \in \mathbb{R}^{|\mathcal{V}| \times d}$ and a vocabulary-sized output layer $(\mathbf{W}_{\textrm{hq}}, \mathbf{b}_{\textrm{q}})$:
+循环神经网络语言模型把循环单元夹在输入嵌入表 $\mathbf{E} \in \mathbb{R}^{|\mathcal{V}| \times d}$ 和词表规模的输出层 $(\mathbf{W}_{\textrm{hq}}, \mathbf{b}_{\textrm{q}})$ 之间：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Step-by-step forward pipeline:**
-  1. **Embedding lookup:** Token IDs $\mathbf{x}_t \in \{0, \ldots, |\mathcal{V}|-1\}^b$ select rows $\mathbf{X}_t = \mathbf{E}[\mathbf{x}_t] \in \mathbb{R}^{b \times d}$ (equivalent to one-hot multiplication $\textrm{one\_hot}(\mathbf{x}_t)\mathbf{E}$ in $O(1)$ without multiplying zeros).
-  2. **Recurrent state update:** $\mathbf{H}_t = \tanh(\mathbf{X}_t\mathbf{W}_{\textrm{xh}} + \mathbf{H}_{t-1}\mathbf{W}_{\textrm{hh}} + \mathbf{b}_{\textrm{h}}) \in \mathbb{R}^{b \times h}$.
-  3. **Next-token distribution:** $\hat{\mathbf{P}}_{t+1} = \textrm{softmax}(\mathbf{H}_t\mathbf{W}_{\textrm{hq}} + \mathbf{b}_{\textrm{q}}) \in \mathbb{R}^{b \times |\mathcal{V}|}$.
-- **Teacher forcing:** During training, step $t$ always receives the **ground-truth token** $x_t$ from the corpus, allowing all $T$ cross-entropy losses in a window to be evaluated in one pass.
+- **逐步的前向流水线：**
+  1. **嵌入查找：** 词元编号 $\mathbf{x}_t \in \{0, \ldots, |\mathcal{V}|-1\}^b$ 选出行 $\mathbf{X}_t = \mathbf{E}[\mathbf{x}_t] \in \mathbb{R}^{b \times d}$（等价于独热乘法 $\textrm{one\_hot}(\mathbf{x}_t)\mathbf{E}$，在 $O(1)$ 时间内完成，不必去乘那些零）。
+  2. **循环状态更新：** $\mathbf{H}_t = \tanh(\mathbf{X}_t\mathbf{W}_{\textrm{xh}} + \mathbf{H}_{t-1}\mathbf{W}_{\textrm{hh}} + \mathbf{b}_{\textrm{h}}) \in \mathbb{R}^{b \times h}$。
+  3. **下一个词元的分布：** $\hat{\mathbf{P}}_{t+1} = \textrm{softmax}(\mathbf{H}_t\mathbf{W}_{\textrm{hq}} + \mathbf{b}_{\textrm{q}}) \in \mathbb{R}^{b \times |\mathcal{V}|}$。
+- **教师强制：** 训练时，第 $t$ 步收到的始终是语料里的**真实词元** $x_t$，因此一个窗口里全部 $T$ 个交叉熵损失可以一次算完。
 :::
 
 ::: {.col .fig}
@@ -1731,14 +1373,14 @@ An RNN language model wraps the recurrent cell between an input embedding table 
 :::
 :::
 
-::: {.slide title="Where Do the Parameters and FLOPs Actually Live?"}
-[Parameter & Compute Accounting]{.kicker}
+::: {.slide title="参数和浮点运算究竟落在哪里（Where Do the Parameters and FLOPs Actually Live?）"}
+[参数与计算量的账目]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Baseline model ($|\mathcal{V}| = 1{,}027, d = 64, h = 128$):** Total $222{,}915$ parameters and $156{,}032$ multiply-adds (MACs) per token.
-- **The recurrent cell is tiny ($11.1\%$ params):** $\mathbf{W}_{\textrm{xh}}$ ($8{,}192$) and $\mathbf{W}_{\textrm{hh}} + \mathbf{b}_{\textrm{h}}$ ($16{,}512$) account for just $24{,}704$ parameters and $15.8\%$ of the compute.
-- **Vocabulary layers dominate ($88.9\%$ params):** Embedding $\mathbf{E}$ ($65{,}728$ params, $O(1)$ gather) and output projection $\mathbf{W}_{\textrm{hq}} + \mathbf{b}_{\textrm{q}}$ ($132{,}483$ params, $84.2\%$ of FLOPs) dominate the budget.
+- **基线模型（$|\mathcal{V}| = 1{,}027, d = 64, h = 128$）：** 共 $222{,}915$ 个参数，每个词元 $156{,}032$ 次乘加（MAC）。
+- **循环单元很小（参数的 $11.1\%$）：** $\mathbf{W}_{\textrm{xh}}$（$8{,}192$）与 $\mathbf{W}_{\textrm{hh}} + \mathbf{b}_{\textrm{h}}$（$16{,}512$）一共只有 $24{,}704$ 个参数，占计算量的 $15.8\%$。
+- **词表层占主导（参数的 $88.9\%$）：** 嵌入 $\mathbf{E}$（$65{,}728$ 个参数，$O(1)$ 的收集）和输出投影 $\mathbf{W}_{\textrm{hq}} + \mathbf{b}_{\textrm{q}}$（$132{,}483$ 个参数，占浮点运算次数的 $84.2\%$）主导了这笔账。
 :::
 
 ::: {.col .fig .big}
@@ -1747,40 +1389,40 @@ An RNN language model wraps the recurrent cell between an input embedding table 
 :::
 :::
 
-::: {.slide title="Implementing the Recurrent Cell from Scratch"}
-[From-Scratch Implementation]{.kicker}
+::: {.slide title="从零实现循环单元（Implementing the Recurrent Cell from Scratch）"}
+[从零实现]{.kicker}
 
-`RNNScratch` initializes $\mathbf{W}_{\textrm{xh}}, \mathbf{W}_{\textrm{hh}} \sim \mathcal{N}(0, \sigma^2)$ with $\sigma = 0.01$ (so initial spectral radius $\rho(\mathbf{W}_{\textrm{hh}}) \approx \sigma\sqrt{h} \approx 0.11$, ensuring stable initial decay) and loops over the leading time axis of `inputs` of shape `(num_steps, batch_size, num_inputs)`:
+`RNNScratch` 把 $\mathbf{W}_{\textrm{xh}}, \mathbf{W}_{\textrm{hh}} \sim \mathcal{N}(0, \sigma^2)$ 按 $\sigma = 0.01$ 初始化（于是初始谱半径 $\rho(\mathbf{W}_{\textrm{hh}}) \approx \sigma\sqrt{h} \approx 0.11$，保证一开始就稳定地衰减），并沿着形状为 `(num_steps, batch_size, num_inputs)` 的 `inputs` 最前面的时间轴做循环：
 
 @-rnn-implementation-the-recurrent-cell-1
 :::
 
-::: {.slide title="Implementing the Recurrent Cell from Scratch (cont.)"}
-[From-Scratch Implementation]{.kicker}
+::: {.slide title="从零实现循环单元（续）（Implementing the Recurrent Cell from Scratch (cont.)）"}
+[从零实现]{.kicker}
 
 @-rnn-implementation-the-recurrent-cell-2
 :::
 
-::: {.slide title="Embedding Lookup and Batched Output Projection"}
-[From-Scratch Language Model Wrapper]{.kicker}
+::: {.slide title="嵌入查找与成批的输出投影（Embedding Lookup and Batched Output Projection）"}
+[从零开始的语言模型封装]{.kicker}
 
-`RNNLMScratch` transposes batch-major token IDs `X` of shape `(b, T)` to time-major `(T, b)` before indexing `self.E` ($\mathcal{N}(0, 1)$), runs `self.rnn`, and projects all stacked hidden states `(b, T, h)` to logits `(b, T, |V|)` in one batched matrix product:
+`RNNLMScratch` 把批量维在前、形状为 `(b, T)` 的词元编号 `X` 转置成时间维在前（time-major）的 `(T, b)`，再去取 `self.E`（$\mathcal{N}(0, 1)$），然后运行 `self.rnn`，并把堆叠起来的全部隐藏状态 `(b, T, h)` 用一次成批的矩阵乘积投影成 logit `(b, T, |V|)`：
 
 @-rnn-implementation-from-token-ids-to-embeddings-2
 :::
 
-::: {.slide title="Embedding Lookup and Batched Output Projection (cont.)"}
-[From-Scratch Language Model Wrapper]{.kicker}
+::: {.slide title="嵌入查找与成批的输出投影（续）（Embedding Lookup and Batched Output Projection (cont.)）"}
+[从零开始的语言模型封装]{.kicker}
 
 @-rnn-implementation-the-output-layer-1
 
 ::: {.d2l-note}
-**Sanity-Checking Initial Perplexity:** Because $\mathbf{W}_{\textrm{hq}} \sim \mathcal{N}(0, 0.01^2)$ and $\mathbf{b}_{\textrm{q}} = \mathbf{0}$, an untrained model outputs near-zero logits, yielding uniform probabilities $1/|\mathcal{V}|$, cross-entropy $\approx \log(1{,}027) = 6.93$ nats, and initial perplexity $\approx 1{,}027$.
+**核验初始困惑度：** 因为 $\mathbf{W}_{\textrm{hq}} \sim \mathcal{N}(0, 0.01^2)$ 且 $\mathbf{b}_{\textrm{q}} = \mathbf{0}$，未训练的模型输出接近零的 logit，从而得到均匀概率 $1/|\mathcal{V}|$、交叉熵 $\approx \log(1{,}027) = 6.93$ 奈特（nat），初始困惑度 $\approx 1{,}027$。
 :::
 :::
 
-::: {.slide title="Global Gradient Norm Clipping Stabilizes Updates"}
-[Optimization Safeguard]{.kicker}
+::: {.slide title="全局梯度范数裁剪稳住更新（Global Gradient Norm Clipping Stabilizes Updates）"}
+[优化上的保险]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
@@ -1792,24 +1434,24 @@ $$\mathbf{g} \leftarrow \min\left(1, \frac{\theta}{\|\mathbf{g}\|}\right)\mathbf
 
 @fig:ch08-rnn-grad-clipping-ball
 
-- **Radial ball projection:** Caps the global Euclidean gradient norm $\|\mathbf{g}\|$ at $\theta$ without distorting the update direction, preventing rare Jacobian spikes from catapulting weights out of the basin.
+- **径向的球投影：** 把全局欧氏梯度范数 $\|\mathbf{g}\|$ 封顶在 $\theta$，而不扭曲更新方向，避免罕见的雅可比尖峰把权重抛出吸引盆（basin）。
 :::
 :::
 :::
 
-::: {.slide title="Training the Plain RNN Baseline with Clipping"}
-[Baseline Training & Bits-per-Byte Evaluation]{.kicker}
+::: {.slide title="带裁剪地训练普通循环神经网络基线（Training the Plain RNN Baseline with Clipping）"}
+[基线训练与每字节比特评估]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-We train the 222,915-parameter baseline ($d = 64, h = 128$, no dropout) on $50{,}000$ overlapping 32-token windows (`batch_size = 1024`) for 10 epochs of SGD at $\eta = 4$ with global gradient clipping at $\theta = 1$:
+我们在 $50{,}000$ 个重叠的 32 词元窗口上训练这个 222,915 个参数的基线（$d = 64, h = 128$，不用暂退法，`batch_size = 1024`），SGD 共 10 轮，学习率 $\eta = 4$，全局梯度裁剪 $\theta = 1$：
 
 @!rnn-implementation-training-4
 
 @!rnn-implementation-training-5
 
-- **Truncated window states:** Each 32-token window initializes $\mathbf{H}_0 = \mathbf{0}$, capping backpropagation at 32 steps.
-- **Convergence:** Validation perplexity drops from $1{,}027$ to about $85$–$100$ after a bumpy first epoch; a perplexity of $95$ corresponds to $\log_2(95) / 2.78 \approx 2.36$ bits per byte (while training loss drops faster as the 223k parameters overfit the 50k tokens).
+- **截断的窗口状态：** 每个 32 词元的窗口都把 $\mathbf{H}_0 = \mathbf{0}$ 初始化，从而把反向传播封顶在 32 步。
+- **收敛：** 颠簸的第一轮之后，验证困惑度从 $1{,}027$ 降到大约 $85$–$100$；困惑度 $95$ 对应 $\log_2(95) / 2.78 \approx 2.36$ 每字节比特（与此同时训练损失降得更快，因为这 223k 个参数在过拟合 50k 个词元）。
 :::
 
 ::: {.col .fig}
@@ -1818,17 +1460,17 @@ We train the 222,915-parameter baseline ($d = 64, h = 128$, no dropout) on $50{,
 :::
 :::
 
-::: {.slide title="Ablation: Catastrophic Instability Without Clipping"}
-[Why Gradient Clipping Is Essential]{.kicker}
+::: {.slide title="消融：不裁剪时的灾难性不稳定（Ablation: Catastrophic Instability Without Clipping）"}
+[为什么梯度裁剪必不可少]{.kicker}
 
-To isolate the effect of gradient clipping, we train three fresh unclipped instances of the exact same model at $\eta = 4$ and plot their validation perplexity trajectories against the clipped baseline:
+为了单独看梯度裁剪的作用，我们在 $\eta = 4$ 下训练三个全新的、未裁剪的同一模型实例，并把它们的验证困惑度轨迹对着裁剪过的基线画出来：
 
 ::: {.cols .vc}
 ::: {.col}
 @!rnn-implementation-a-plain-model-3
 
-- **Violent spikes:** Without $\theta = 1$ clipping, exploding gradient steps hurl the parameters out of the basin, in some runs spiking validation perplexity far past the untrained level of $1{,}027$.
-- **Unreliable final convergence:** Most unclipped runs at $\eta = 4$ finish above twice the clipped model's perplexity.
+- **剧烈的尖峰：** 没有 $\theta = 1$ 的裁剪时，爆炸的梯度步把参数抛出吸引盆，有些运行里验证困惑度会冲到远远超过未训练水平 $1{,}027$ 的地方。
+- **最终收敛不可靠：** $\eta = 4$ 下大多数未裁剪的运行，结束时高于裁剪模型困惑度的两倍。
 :::
 
 ::: {.col .fig}
@@ -1837,29 +1479,29 @@ To isolate the effect of gradient clipping, we train three fresh unclipped insta
 :::
 :::
 
-::: {.slide title="Why Sparse Embedding Rows Barely Move Under SGD"}
-[Diagnosing the SGD Embedding Bottleneck]{.kicker}
+::: {.slide title="为什么稀疏的嵌入行在 SGD 下几乎不动（Why Sparse Embedding Rows Barely Move Under SGD）"}
+[诊断 SGD 的嵌入瓶颈]{.kicker}
 
-Measuring the relative Euclidean distance $\|\mathbf{E}_{i,\textrm{final}} - \mathbf{E}_{i,\textrm{init}}\| / \|\mathbf{E}_{i,\textrm{init}}\|$ across all 1,027 rows of $\mathbf{E}$ after 10 epochs of SGD exposes a striking optimization bottleneck:
+SGD 十轮之后，在 $\mathbf{E}$ 全部 1,027 行上测量相对欧氏距离 $\|\mathbf{E}_{i,\textrm{final}} - \mathbf{E}_{i,\textrm{init}}\| / \|\mathbf{E}_{i,\textrm{init}}\|$，就会暴露出一个醒目的优化瓶颈：
 
 @!rnn-implementation-embeddings-under-sgd-2
 
-- **Sparse vs. dense gradient accumulation:** Dense weights $(\mathbf{W}_{\textrm{xh}}, \mathbf{W}_{\textrm{hh}}, \mathbf{W}_{\textrm{hq}})$ accumulate gradient contributions from all $b \times T = 1{,}024 \times 32 = 32{,}768$ token positions in a minibatch, whereas embedding row $\mathbf{E}_i$ receives gradient *only* from the few positions where token $i$ appears.
-- **Why uniform-step SGD stalls on $\mathbf{E}$:** Dividing by $32{,}768$ leaves rare and medium-frequency token rows with tiny updates (the average row moves about $4\%$ of its length over 10 epochs), so $\mathbf{E}$ acts largely as a frozen random projection (adaptive optimizers like Adam rescale per-coordinate variance to move $\mathbf{E}$ rapidly).
-- **SGD remedy:** Widen the random embedding basis from $d = 64 \to 512$ so $\mathbf{W}_{\textrm{xh}}$ has $8\times$ richer features to read, and add dropout (`emb_dropout = 0.1`, `dropout = 0.5`) to curb overfitting.
+- **稀疏与稠密的梯度累积：** 稠密权重 $(\mathbf{W}_{\textrm{xh}}, \mathbf{W}_{\textrm{hh}}, \mathbf{W}_{\textrm{hq}})$ 累积一个小批量里全部 $b \times T = 1{,}024 \times 32 = 32{,}768$ 个词元位置的梯度贡献，而嵌入行 $\mathbf{E}_i$ *只*从词元 $i$ 出现的那少数几个位置收到梯度。
+- **为什么等步长的 SGD 在 $\mathbf{E}$ 上停住：** 除以 $32{,}768$ 之后，罕见和中等频率的词元行只得到很小的更新（十轮里平均一行大约移动其长度的 $4\%$），因此 $\mathbf{E}$ 大体上像一份冻住的随机投影（Adam 这类自适应优化器会重新缩放逐坐标的方差，从而迅速移动 $\mathbf{E}$）。
+- **SGD 里的补救：** 把随机嵌入基从 $d = 64 \to 512$ 加宽，使 $\mathbf{W}_{\textrm{xh}}$ 读到的特征丰富 $8\times$，并加上暂退法（`emb_dropout = 0.1`，`dropout = 0.5`）来抑制过拟合。
 :::
 
-::: {.slide title="Wider Embeddings + Dropout Reach ~2.1 Bits/Byte"}
-[Regularized Wider Model]{.kicker}
+::: {.slide title="更宽的嵌入加上暂退法达到约 2.1 每字节比特（Wider Embeddings + Dropout Reach ~2.1 Bits/Byte）"}
+[正则化后的更宽模型]{.kicker}
 
-Training `RNNLMScratch` with $d = 512$, $h = 128$, `emb_dropout = 0.1`, and `dropout = 0.5` ($740{,}355$ parameters) under the exact same SGD schedule ($\eta = 4, \theta = 1$, 10 epochs) cuts validation perplexity by a third:
+用 $d = 512$、$h = 128$、`emb_dropout = 0.1` 和 `dropout = 0.5`（$740{,}355$ 个参数），在完全相同的 SGD 日程（$\eta = 4, \theta = 1$，10 轮）下训练 `RNNLMScratch`，把验证困惑度削掉三分之一：
 
 ::: {.cols .vc}
 ::: {.col}
 @!rnn-implementation-a-wider-embedding-with-dropout-3
 
-- **Overfitting suppressed:** Unlike the unregularized $d = 64$ baseline, dropout keeps the training and validation curves close: after 10 epochs the losses differ by about $0.3$ nats instead of about $1$.
-- **Validation improvement:** Validation perplexity falls from $85\text{--}100$ to $\sim 60$, reducing bits per byte from $2.3\text{--}2.4$ to $\mathbf{\approx 2.1\text{ bpb}}$.
+- **过拟合被压住：** 与未正则化的 $d = 64$ 基线不同，暂退法让训练曲线和验证曲线靠在一起：10 轮之后两种损失大约相差 $0.3$ 奈特，而不是大约 $1$。
+- **验证上的改进：** 验证困惑度从 $85\text{--}100$ 降到 $\sim 60$，每字节比特从 $2.3\text{--}2.4$ 降到 $\mathbf{\approx 2.1\text{ bpb}}$。
 :::
 
 ::: {.col .fig}
@@ -1868,26 +1510,26 @@ Training `RNNLMScratch` with $d = 512$, $h = 128$, `emb_dropout = 0.1`, and `dro
 :::
 :::
 
-::: {.slide title="Benchmarking the RNN Against Kneser–Ney n-Grams"}
-[Neural vs. Classical Count Baselines]{.kicker}
+::: {.slide title="用 Kneser–Ney 的 n 元语法给循环神经网络做基准（Benchmarking the RNN Against Kneser–Ney n-Grams）"}
+[神经模型对上经典的计数基线]{.kicker}
 
-How does our trained RNN ($\approx 2.1$ bpb) compare against interpolated Kneser–Ney $n$-grams ($n = 2, 3, 4$) trained on the exact same 50,000 BPE tokens and evaluated on `val[32:]`?
+我们训练好的循环神经网络（$\approx 2.1$ 每字节比特）与插值 Kneser–Ney $n$ 元语法（$n = 2, 3, 4$）相比如何？这些 $n$ 元语法在完全相同的 50,000 个 BPE 词元上训练，并在 `val[32:]` 上评估。
 
 @!rnn-implementation-training-6
 
-- **A virtual tie at $\approx 2.1$ bpb:** The 32-token-window RNN lands right alongside the Kneser–Ney trigram ($2.09$ bpb) and 4-gram ($2.08$ bpb) that look back only 2 or 3 tokens.
-- **Complementary errors (Mikolov et al., 2011):** Even at nearly equal overall bpb, the RNN (continuous semantic representations) and Kneser–Ney (exact lexical specificity) each beat the other on $\approx 50\%$ of validation tokens; a $50/50$ mixture $0.5\,P_{\textrm{RNN}} + 0.5\,P_{\textrm{KN}}$ improves over the standalone trigram by $\approx 0.06$ bpb.
+- **在 $\approx 2.1$ 每字节比特上实质上打成平手：** 32 词元窗口的循环神经网络，与只回看 2 或 3 个词元的 Kneser–Ney 三元语法（$2.09$ 每字节比特）和四元语法（$2.08$ 每字节比特）并排站在一起。
+- **互补的错误（Mikolov 等人，2011）：** 即便总体的每字节比特几乎相等，循环神经网络（连续的语义表示）和 Kneser–Ney（精确的词汇特异性）各自在 $\approx 50\%$ 的验证词元上胜过对方；$50/50$ 的混合 $0.5\,P_{\textrm{RNN}} + 0.5\,P_{\textrm{KN}}$ 比单独的三元语法好 $\approx 0.06$ 每字节比特。
 :::
 
-::: {.slide title="Diagnosing the RNN's Effective Context Horizon"}
-[Why the RNN Tied the Trigram]{.kicker}
+::: {.slide title="诊断循环神经网络的有效上下文视界（Diagnosing the RNN's Effective Context Horizon）"}
+[为什么循环神经网络与三元语法打成平手]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-To uncover why a recurrent network fed 32 tokens of history failed to pull ahead of a 3-gram, we plot validation bits per byte separately at each window position $k \in \{1, \ldots, 32\}$ (where position $k$ conditions on $k$ tokens of context):
+为了弄清为什么喂进 32 个词元历史的循环网络没能甩开三元语法，我们把验证每字节比特按窗口位置 $k \in \{1, \ldots, 32\}$ 分开来画（位置 $k$ 以 $k$ 个词元的上下文为条件）：
 
-- **Sharp drop from $k = 1 \to 2$, then flat:** Validation loss drops from $\approx 2.3$ bpb at 1 token of context to $\approx 2.14$ bpb at 2 tokens, gains another $0.01$–$0.02$ at 3, and then **stays flat at $\approx 2.12$ bpb from position 4 through position 32**.
-- **Two candidate causes, not separated here:** *Optimization*: gradients fade with every step back (§{sec_bptt}); *data*: Kneser–Ney counts, which use no gradients, saturate at the same place ($2.24 \to 2.09 \to 2.08$ bpb for $n = 2, 3, 4$), so 50,000 tokens may hold little longer-range signal.
+- **从 $k = 1 \to 2$ 陡降，然后走平：** 验证损失从 1 个词元上下文时的 $\approx 2.3$ 每字节比特降到 2 个词元时的 $\approx 2.14$ 每字节比特，在 3 个词元时再降 $0.01$–$0.02$，然后**从位置 4 到位置 32 一直停在 $\approx 2.12$ 每字节比特**。
+- **两种候选原因，这里没有分开：** *优化*：梯度每往回一步就变弱（§{sec_bptt}）；*数据*：不用梯度的 Kneser–Ney 计数在同一个地方饱和（$n = 2, 3, 4$ 时为 $2.24 \to 2.09 \to 2.08$ 每字节比特），因此 50,000 个词元里可能没有多少更长程的信号。
 :::
 
 ::: {.col .fig}
@@ -1896,44 +1538,44 @@ To uncover why a recurrent network fed 32 tokens of history failed to pull ahead
 :::
 :::
 
-::: {.slide title="Autoregressive Text Generation and Greedy Loops"}
-[Inference & Rollout Behavior]{.kicker}
+::: {.slide title="自回归文本生成与贪心循环（Autoregressive Text Generation and Greedy Loops）"}
+[推理与推演时的行为]{.kicker}
 
-The `predict` method first runs a **prefix warm-up loop** feeding the user's prompt tokens one by one to build $\mathbf{H}_t$, and then runs an **autoregressive generation loop** feeding each newly chosen token back in as the next step's input:
+`predict` 先跑一个**前缀预热循环**，把用户提示里的词元一个一个送进去以建立 $\mathbf{H}_t$，再跑一个**自回归生成循环**，把每一个新选出的词元送回去，作为下一步的输入：
 
 @-rnn-implementation-generating-text-1
 :::
 
-::: {.slide title="Autoregressive Text Generation and Greedy Loops (cont.)"}
-[Inference & Rollout Behavior]{.kicker}
+::: {.slide title="自回归文本生成与贪心循环（续）（Autoregressive Text Generation and Greedy Loops (cont.)）"}
+[推理与推演时的行为]{.kicker}
 
 @!rnn-implementation-generating-text-2
 
 ::: {.d2l-note .warn}
-**Why Greedy Decoding (`temperature=0.0`) Loops:** Because both the recurrent update and $\operatorname*{argmax}_i o_i$ are deterministic functions, once the hidden state $\mathbf{H}_t$ revisits a state near an earlier phrase, the trajectory locks into an infinite periodic cycle (§{sec_decoding}).
+**为什么贪心解码（`temperature=0.0`）会打转：** 循环更新和 $\operatorname*{argmax}_i o_i$ 都是确定性函数，因此隐藏状态 $\mathbf{H}_t$ 一旦重访靠近早先某个短语的状态，轨迹就会锁进一个无限的周期环（§{sec_decoding}）。
 :::
 :::
 
-::: {.slide title="Concise Implementation with Framework RNN Kernels"}
-[High-Level Framework APIs]{.kicker}
+::: {.slide title="用框架的循环神经网络计算核做简洁实现（Concise Implementation with Framework RNN Kernels）"}
+[高层框架 API]{.kicker}
 
-The framework's built-in RNN layer replaces our Python `for X in inputs:` loop with a fused kernel:
+框架内置的循环神经网络层，用一个融合的计算核替换我们那个 Python 的 `for X in inputs:` 循环：
 
 @-rnn-implementation-concise-implementation-1
 :::
 
-::: {.slide title="Concise Implementation with Framework RNN Kernels (cont.)"}
-[High-Level Framework APIs]{.kicker}
+::: {.slide title="用框架的循环神经网络计算核做简洁实现（续）（Concise Implementation with Framework RNN Kernels (cont.)）"}
+[高层框架 API]{.kicker}
 
-`RNNLM` swaps in the built-in embedding and dense layers:
+`RNNLM` 换上内置的嵌入层和稠密层：
 
 @-rnn-implementation-concise-implementation-2
 :::
 
-::: {.slide title="Verifying Concise RNNLM Training & Perplexity"}
-[Equivalence & Speedup]{.kicker}
+::: {.slide title="核验简洁版 RNNLM 的训练与困惑度（Verifying Concise RNNLM Training & Perplexity）"}
+[等价性与加速]{.kicker}
 
-Matching the weight initializations ($\mathcal{N}(0, 0.01^2)$ for cell and output weights, $\mathcal{N}(0, 1)$ for embeddings) reproduces the validation perplexity ($\sim 60$) and the looping greedy rollout at a fraction of the Python loop runtime:
+把权重初始化配齐（单元和输出权重为 $\mathcal{N}(0, 0.01^2)$，嵌入为 $\mathcal{N}(0, 1)$），就复现出验证困惑度（$\sim 60$）和打转的贪心推演，而运行时间只是 Python 循环的一个零头：
 
 ::: {.cols .vc}
 ::: {.col}
@@ -1948,38 +1590,38 @@ Matching the weight initializations ($\mathcal{N}(0, 0.01^2)$ for cell and outpu
 :::
 :::
 
-::: {.slide title="Concept Check: Shapes, Scaling & Context Horizon"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：形状、缩放与上下文视界（Concept Check: Shapes, Scaling & Context Horizon）"}
+[检验你的理解]{.kicker}
 
-Test your grasp of RNN parameter scaling, batched projections, and model ensembling:
+检验你对循环神经网络的参数缩放、成批投影和模型集成掌握得如何：
 
-1. **Doubling Hidden State Dimension ($h: 128 \to 256$):** If we double $h$ from $128$ to $256$ while keeping $d = 64$ and $|\mathcal{V}| = 1{,}027$, by what exact factor ($1\times, 2\times, 4\times$) do the parameter counts of (a) $\mathbf{E}$, (b) $\mathbf{W}_{\textrm{xh}}$ and $\mathbf{W}_{\textrm{hq}}$, and (c) $\mathbf{W}_{\textrm{hh}}$ scale?
-2. **Batched Input Projection at Training vs. Inference:** During teacher-forced training on a window of $T = 32$ steps, we can compute $\mathbf{X}_{1:T}\mathbf{W}_{\textrm{xh}}$ for all 32 steps in a single matrix product before the time loop. Why does this optimization *not* apply during 32 steps of autoregressive text generation?
-3. **Why a 50/50 Probability Mixture Bounds Surprisal:** Suppose on token $A$, $P_{\textrm{RNN}}(A) = 0.50$ and $P_{\textrm{KN}}(A) = 0.02$, while on token $B$, $P_{\textrm{RNN}}(B) = 0.02$ and $P_{\textrm{KN}}(B) = 0.50$. Compare the total bits of surprisal $-\log_2 P(A) - \log_2 P(B)$ of each standalone model against their linear mixture $P_{\textrm{mix}} = \frac{1}{2}P_{\textrm{RNN}} + \frac{1}{2}P_{\textrm{KN}}$.
+1. **把隐藏状态维数加倍（$h: 128 \to 256$）：** 若把 $h$ 从 $128$ 加倍到 $256$，同时保持 $d = 64$、$|\mathcal{V}| = 1{,}027$，那么 (a) $\mathbf{E}$、(b) $\mathbf{W}_{\textrm{xh}}$ 与 $\mathbf{W}_{\textrm{hq}}$、(c) $\mathbf{W}_{\textrm{hh}}$ 的参数量，各自按哪个确切的因子（$1\times, 2\times, 4\times$）缩放？
+2. **训练与推理时的成批输入投影：** 在 $T = 32$ 步的窗口上做教师强制训练时，我们可以在时间循环之前，用一次矩阵乘积算出全部 32 步的 $\mathbf{X}_{1:T}\mathbf{W}_{\textrm{xh}}$。为什么这个优化在 32 步的自回归文本生成期间*不适用*？
+3. **为什么 50/50 的概率混合能压住惊异度：** 假设在词元 $A$ 上，$P_{\textrm{RNN}}(A) = 0.50$、$P_{\textrm{KN}}(A) = 0.02$，而在词元 $B$ 上，$P_{\textrm{RNN}}(B) = 0.02$、$P_{\textrm{KN}}(B) = 0.50$。比较每个单独模型的总惊异度比特 $-\log_2 P(A) - \log_2 P(B)$，以及它们的线性混合 $P_{\textrm{mix}} = \frac{1}{2}P_{\textrm{RNN}} + \frac{1}{2}P_{\textrm{KN}}$。
 
 :::
 
-::: {.slide title="Concept Check: Shapes, Scaling & Context Horizon (Answers)"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：形状、缩放与上下文视界（答案）（Concept Check: Shapes, Scaling & Context Horizon (Answers)）"}
+[检验你的理解]{.kicker}
 
 ::: {.d2l-note}
-**Answers:**
+**答案：**
 
-1. **(a) $1\times$** ($\mathbf{E} \in \mathbb{R}^{|\mathcal{V}| \times d}$ is independent of $h$); **(b) $2\times$** ($\mathbf{W}_{\textrm{xh}} \in \mathbb{R}^{d \times h}$ and $\mathbf{W}_{\textrm{hq}} \in \mathbb{R}^{h \times |\mathcal{V}|}$ scale linearly with $h$); **(c) $4\times$** ($\mathbf{W}_{\textrm{hh}} \in \mathbb{R}^{h \times h}$ scales quadratically as $h^2$: $16{,}384 \to 65{,}536$).
-2. **Sequential causal dependency:** During generation, input token $x_{t+1}$ is not known until step $t$ finishes computing $\mathbf{H}_t$, projecting $\mathbf{O}_t$, and sampling $x_{t+1}$.
-3. **Standalone:** $-\log_2(0.50) - \log_2(0.02) \approx 1.00 + 5.64 = 6.64\text{ bits}$ for each model. **Mixture:** $P_{\textrm{mix}}(A) = P_{\textrm{mix}}(B) = 0.26$, costing $2 \times (-\log_2 0.26) \approx 3.89\text{ bits}$ ($2.75$ bits saved, because $\frac{1}{2}(p+q) \ge \frac{1}{2}\max(p,q)$ never pays more than $1$ bit over the better expert).
+1. **(a) $1\times$**（$\mathbf{E} \in \mathbb{R}^{|\mathcal{V}| \times d}$ 与 $h$ 无关）；**(b) $2\times$**（$\mathbf{W}_{\textrm{xh}} \in \mathbb{R}^{d \times h}$ 与 $\mathbf{W}_{\textrm{hq}} \in \mathbb{R}^{h \times |\mathcal{V}|}$ 随 $h$ 线性缩放）；**(c) $4\times$**（$\mathbf{W}_{\textrm{hh}} \in \mathbb{R}^{h \times h}$ 按 $h^2$ 二次缩放：$16{,}384 \to 65{,}536$）。
+2. **顺序上的因果依赖：** 生成时，输入词元 $x_{t+1}$ 要等第 $t$ 步算完 $\mathbf{H}_t$、投影出 $\mathbf{O}_t$ 并采样出 $x_{t+1}$ 之后才知道。
+3. **单独的模型：** 每个模型都是 $-\log_2(0.50) - \log_2(0.02) \approx 1.00 + 5.64 = 6.64\text{ bits}$。**混合：** $P_{\textrm{mix}}(A) = P_{\textrm{mix}}(B) = 0.26$，代价为 $2 \times (-\log_2 0.26) \approx 3.89\text{ bits}$（省下 $2.75$ 比特，因为 $\frac{1}{2}(p+q) \ge \frac{1}{2}\max(p,q)$，相对更好的那个专家，付出的代价从不超过 $1$ 比特）。
 :::
 :::
 
-::: {.slide title="Summary: RNN Language Models at a Glance"}
-[Section Takeaways]{.kicker}
+::: {.slide title="小结：循环神经网络语言模型一览（Summary: RNN Language Models at a Glance）"}
+[本节要点]{.kicker}
 
-| Component / Mechanism | Mathematical Form | Shapes ($b, T, d, h, \lvert\mathcal{V}\rvert$) | Key Systems & Statistical Insight |
+| 组件 / 机制 | 数学形式 | 形状（$b, T, d, h, \lvert\mathcal{V}\rvert$） | 系统与统计上的要点 |
 |---|---|---|---|
-| **Embedding Lookup** | $\mathbf{X}_t = \mathbf{E}[\mathbf{x}_t] = \textrm{one\_hot}(\mathbf{x}_t)\mathbf{E}$ | $\mathbf{E}: (\lvert\mathcal{V}\rvert, d)$, $\mathbf{X}: (T, b, d)$ | $O(1)$ row gather; sparse gradients under SGD move rare rows slowly |
-| **Recurrent State Update** | $\mathbf{H}_t = \tanh(\mathbf{X}_t\mathbf{W}_{\textrm{xh}} + \mathbf{H}_{t-1}\mathbf{W}_{\textrm{hh}} + \mathbf{b}_{\textrm{h}})$ | $\mathbf{W}_{\textrm{xh}}: (d, h)$, $\mathbf{W}_{\textrm{hh}}: (h, h)$, $\mathbf{H}_t: (b, h)$ | $11\%$ of baseline params; $512$-byte state per sequence at any length $T$ |
-| **Output Projection** | $\mathbf{O}_t = \mathbf{H}_t\mathbf{W}_{\textrm{hq}} + \mathbf{b}_{\textrm{q}}$, $\hat{\mathbf{P}}_{t+1} = \textrm{softmax}(\mathbf{O}_t)$ | $\mathbf{W}_{\textrm{hq}}: (h, \lvert\mathcal{V}\rvert)$, $\mathbf{O}: (b, T, \lvert\mathcal{V}\rvert)$ | $59\%$ of baseline params and $84\%$ of per-token MACs scale with $\lvert\mathcal{V}\rvert$ |
-| **Global Gradient Clipping** | $\mathbf{g} \leftarrow \min(1, \theta / \|\mathbf{g}\|)\mathbf{g}$ | Global norm $\|\mathbf{g}\|$ across all $\Theta$ | Prevents exploding Jacobian spikes from wrecking weights at $\eta = 4$ |
-| **Effective Context Horizon** | Loss at window position $k \in \{1, \ldots, 32\}$ | Flat at $\approx 2.12$ bpb for $k \ge 4$ | Vanilla $\tanh$ RNN ties Kneser–Ney 3-gram: it uses only the last 2–3 tokens (fading gradients, limited data, or both) |
+| **嵌入查找** | $\mathbf{X}_t = \mathbf{E}[\mathbf{x}_t] = \textrm{one\_hot}(\mathbf{x}_t)\mathbf{E}$ | $\mathbf{E}: (\lvert\mathcal{V}\rvert, d)$, $\mathbf{X}: (T, b, d)$ | $O(1)$ 的行收集；SGD 下梯度稀疏，罕见的行移动得很慢 |
+| **循环状态更新** | $\mathbf{H}_t = \tanh(\mathbf{X}_t\mathbf{W}_{\textrm{xh}} + \mathbf{H}_{t-1}\mathbf{W}_{\textrm{hh}} + \mathbf{b}_{\textrm{h}})$ | $\mathbf{W}_{\textrm{xh}}: (d, h)$, $\mathbf{W}_{\textrm{hh}}: (h, h)$, $\mathbf{H}_t: (b, h)$ | 基线参数的 $11\%$；任意长度 $T$ 下每条序列的状态都是 $512$ 字节 |
+| **输出投影** | $\mathbf{O}_t = \mathbf{H}_t\mathbf{W}_{\textrm{hq}} + \mathbf{b}_{\textrm{q}}$, $\hat{\mathbf{P}}_{t+1} = \textrm{softmax}(\mathbf{O}_t)$ | $\mathbf{W}_{\textrm{hq}}: (h, \lvert\mathcal{V}\rvert)$, $\mathbf{O}: (b, T, \lvert\mathcal{V}\rvert)$ | 基线参数的 $59\%$，每个词元乘加的 $84\%$ 随 $\lvert\mathcal{V}\rvert$ 增长 |
+| **全局梯度裁剪** | $\mathbf{g} \leftarrow \min(1, \theta / \|\mathbf{g}\|)\mathbf{g}$ | 全部 $\Theta$ 上的全局范数 $\|\mathbf{g}\|$ | 防止爆炸的雅可比尖峰在 $\eta = 4$ 时毁掉权重 |
+| **有效上下文视界** | 窗口位置 $k \in \{1, \ldots, 32\}$ 上的损失 | $k \ge 4$ 时停在 $\approx 2.12$ 每字节比特 | 普通 $\tanh$ 循环神经网络与 Kneser–Ney 三元语法打成平手：它只用最后 2–3 个词元（渐弱的梯度、有限的数据，或两者皆有） |
 :::
 

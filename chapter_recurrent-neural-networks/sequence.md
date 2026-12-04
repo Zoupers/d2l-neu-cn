@@ -1,30 +1,9 @@
-# Working with Sequences
+# 处理序列（Working with Sequences）
 :label:`sec_sequence`
 
-When an email client sees the prefix "Thank you for your", it naturally
-proposes continuations such as "help" or "time". Likewise, a weather service
-that records the temperature every hour relies on recent readings to forecast
-the next one. In both situations, a good prediction depends not only on what
-appeared earlier, but also on the order in which it appeared: scrambling the
-words to "your thank for you" changes the continuation entirely, and a falling
-temperature curve calls for a very different forecast from a rising one. None
-of the models from earlier chapters can capture this structure directly,
-because they map a single input of fixed shape—a vector
-$\mathbf{x} \in \mathbb{R}^d$—to an output and treat each example as
-independent of the rest. A sentence, an audio recording, or a stream of sensor
-measurements violates both assumptions: its length varies from one instance to
-the next, and its entries depend strongly on one another.
+电子邮件客户端一看到前缀（prefix） "Thank you for your"，就会自然地提议 "help" 或 "time" 这样的续写。同样，一个每小时记录一次气温的气象服务，要靠最近的读数来预测（forecasting）下一次的气温。在这两种情形里，好的预测不仅取决于先前出现了什么，还取决于它们出现的顺序：把词序打乱成 "your thank for you"，续写就完全变了；一段下降的气温曲线所要求的预测，也和一段上升的曲线大不一样。前面各章的模型（model）都不能直接刻画这种结构，因为它们把形状（shape）固定的单个输入——向量（vector） $\mathbf{x} \in \mathbb{R}^d$——映射成一个输出，并把每个样本（example）都看成与其余样本相互独立（independent）。一个句子、一段录音，或一串传感器测量，两条假设都不成立：长度从一个实例到下一个实例都会变，而且各项之间强烈地彼此依赖。
 
-In this section, we recast sequence modeling as a problem we already know how
-to solve: regression. We predict each entry from the entries that precede it,
-reducing the growing history to a fixed-size input either by keeping a window
-of the most recent observations or by maintaining a running summary of
-everything seen so far. To test these ideas in a setting where we know the
-exact ground truth, we fit a linear autoregressive model on a fixed window to
-a noisy sine wave. As we will discover, predicting a single step ahead is
-straightforward, whereas predicting many steps ahead by feeding the model
-its own predictions is considerably harder. The remainder of the chapter
-carries these same principles over to text.
+在本节里，我们把序列（sequence）建模改写成一个已经会做的问题：回归（regression）。我们用前面的各项来预测每一项，把越来越长的历史压成大小固定的输入：要么留下最近观测的一个窗口（window），要么维护一份持续更新的摘要，概括到目前为止看到的一切。为了在确切知道真值（ground truth）的设定里检验这些想法，我们在带噪声（noise）的正弦波（sine wave）上，用固定窗口去拟合一个线性的自回归（autoregressive）模型。我们将会看到，做单步预测（one-step-ahead）很直接，而要提前许多步、还得把模型自己的预测再送回去，就难得多。本章的其余部分把同样的原则用到文本上。
 
 ```{.python .input  n=6}
 %load_ext d2lbook.tab
@@ -70,199 +49,79 @@ import optax
 from d2l import jax as d2l
 ```
 
-## Sequential Data
+## 序列数据（Sequential Data）
 
-A *sequence* is an ordered list of feature vectors
-$\mathbf{x}_1, \ldots, \mathbf{x}_T$, or in the scalar case, values
-$x_1, \ldots, x_T$, where the index $t \in \mathbb{Z}^+$ denotes the *time
-step* and the length $T$ may vary from one sequence to the next. Familiar
-examples abound: text is a sequence of characters, subwords, or words; audio
-(whether speech or music) is a sequence of waveform samples or spectrogram
-frames; and time series such as stock prices, sensor readings, and patient
-vital signs arrive one measurement at a time.
+*序列*是一组有序的特征（feature）向量 $\mathbf{x}_1, \ldots, \mathbf{x}_T$；标量（scalar）情形下则是一串数值 $x_1, \ldots, x_T$。下标 $t \in \mathbb{Z}^+$ 表示*时间步*（time step），长度 $T$ 可以随序列而变。熟悉的例子很多：文本是字符、子词（subword）或词的序列；音频，无论语音还是音乐，是波形采样或频谱图帧的序列；股价、传感器读数、患者生命体征这类时间序列（time series），则一次送来一个测量。
 
-While we continue to assume that *entire* sequences, such as complete documents
-or full hospital stays, are drawn independently from a single underlying
-distribution over sequences, we certainly cannot assume that entries *within*
-a sequence are independent. The medication a patient receives on the tenth
-day of a hospital stay depends heavily on what transpired over the preceding
-nine days. Far from being a nuisance, this internal dependence is precisely
-what makes the past informative: if consecutive entries were independent,
-conditioning on earlier observations would tell us nothing about the next one.
-Nor do we need to assume that every position in a sequence shares the same
-marginal distribution; a document typically looks quite different at its
-closing paragraph than at its opening sentence, and a patient's condition
-evolves over the course of treatment toward recovery or decline.
+我们仍然假设*整条*序列，例如完整的文档或一次完整的住院，是从序列上的同一个底层分布（distribution）里独立抽取的；但我们绝不能假设序列*内部*的各项相互独立。病人在住院第十天用的药，强烈依赖于前九天发生过什么。这种内部依赖并不是麻烦，它恰恰让过去带上了信息：倘若相邻各项彼此独立，那么以更早的观测为条件，对下一项就什么也说不出来。我们也无需假设序列的每个位置都有相同的边缘分布（marginal distribution）。一篇文档的收尾段落通常和开头的句子相去甚远，病人的状况也会在治疗过程中走向康复，或走向恶化。
 
-Sequence prediction tasks arise in several distinct forms. We may want to
-assign a single label to an entire sequence (such as classifying the sentiment
-of a movie review), generate a sequence from a fixed input (such as captioning
-an image), or map an input sequence to an output sequence (such as translating
-a sentence or transcribing speech). Before tackling supervised targets of any
-kind, however, it is instructive to model the sequence itself by estimating
-its joint probability $P(x_1, \ldots, x_T)$. Estimating this distribution
-requires no external labels, because every entry naturally serves as the
-target for the entries preceding it. Moreover, a model that assigns
-probabilities to sequences can both generate new sequences and rank competing
-candidates—for instance, choosing the more plausible of two transcriptions
-for the same audio clip.
+序列上的预测任务有几种不同的形态。我们可能想给整条序列指定一个标签（label）（比如判断一篇影评的情感），从一个固定输入生成一条序列（比如给一张图像配上说明），或者把一条输入序列映射成一条输出序列（比如翻译一个句子，或把语音转写下来）。不过，在着手任何一种监督（supervised）目标之前，先对序列本身建模是有益的：去估计它的联合概率（joint probability） $P(x_1, \ldots, x_T)$。估计这个分布不需要外部标签，因为每一项都自然地充当它前面各项的目标。而且，一个能给序列赋予概率的模型，既可以生成新的序列，也可以给相互竞争的候选排序——例如，为同一段音频的两种转写，选出更合理的那一种。
 
-## Autoregressive Models
+## 自回归模型（Autoregressive Models）
 
-Consider a numerical series such as a stock index or an hourly temperature
-record. A forecaster deciding how to act on the next measurement is primarily
-interested in the conditional distribution of the upcoming value given all
-observations seen so far:
+考虑股价指数或逐小时气温记录这样的数值序列。预测者在决定如何应对下一次测量时，主要关心的是：在迄今见过的全部观测条件下，下一个值的条件分布（conditional distribution）
 
 $$P(x_t \mid x_1, \ldots, x_{t-1}).$$
 
-Because the prefix $x_1, \ldots, x_{t-1}$ appears throughout this chapter, we
-abbreviate it as $x_{<t}$. Even when estimating the full conditional
-distribution is difficult, its conditional expectation
-$\mathbb{E}[x_t \mid x_{<t}]$ is already a useful summary—one we might attempt
-to fit with linear regression (:numref:`sec_linear_regression`). Any model
-that regresses a signal on its own past values is called an *autoregressive
-model*, since both the features and the target come from the same series.
+前缀 $x_1, \ldots, x_{t-1}$ 在本章里反复出现，我们把它简写成 $x_{<t}$。即便估计完整的条件分布很困难，它的条件期望（conditional expectation） $\mathbb{E}[x_t \mid x_{<t}]$ 已经是一份有用的摘要——我们可以试着用线性回归（linear regression）去拟合它（:numref:`sec_linear_regression`）。任何把一个信号对它自己的过去值做回归的模型，都称为*自回归模型*，因为特征和目标来自同一条序列。
 
-There is, however, an immediate snag: the number of conditioning inputs in
-$x_{<t}$ grows with $t$, meaning that each time step presents a different
-number of features and cannot be fed directly into a fixed-input model. Two
-general strategies resolve this mismatch by compressing the history into a
-fixed-size representation (:numref:`fig_ar-vs-latent`). Both remain
-autoregressive, differing only in how much of the past they retain.
+不过这里立刻有一个障碍：$x_{<t}$ 里作为条件的输入个数随 $t$ 增长，也就是说每个时间步的特征个数都不同，不能直接送进一个输入大小固定的模型。两种一般的策略把历史压缩成大小固定的表示，从而消掉这个不匹配（:numref:`fig_ar-vs-latent`）。二者仍然都是自回归的，差别只在于它们保留了多少过去。
 
-### Fixed Windows
+### 固定窗口（Fixed Windows）
 
-The first strategy conditions only on the $m$ most recent observations,
-$x_{t-m}, \ldots, x_{t-1}$, and discards all earlier history. For every
-$t > m$, each training example has exactly $m$ features, so any fixed-input
-architecture—linear or deep—applies directly. This is the classical form of
-autoregression, with $m$ called the *window length*. Fixed windows are simple
-to implement and easy to parallelize across time steps, because every
-prediction depends only on its own local slice of the series. Their drawback
-is a hard horizon: anything more than $m$ steps in the past is completely
-invisible to the model.
+第一种策略只以最近的 $m$ 个观测 $x_{t-m}, \ldots, x_{t-1}$ 为条件，更早的历史全部丢掉。对每个 $t > m$，每个训练（training）样本都恰好有 $m$ 个特征，因此任何输入大小固定的架构（architecture）——线性的或深层的——都可以直接用。这就是自回归的经典形式，$m$ 称为*窗口长度*（window length）。固定窗口容易实现，也容易在各个时间步上并行，因为每一次预测只依赖序列自己的那一段局部切片。它的缺点是一条硬的视界（horizon）：早于 $m$ 步的任何东西，对模型都完全不可见。
 
-### Latent Summaries
+### 潜变量摘要（Latent Summaries）
 
-The second strategy maintains a fixed-size running summary $\mathbf{h}_t$ of
-all observations $x_1, \ldots, x_t$, updating it recursively as each new value
-arrives via $\mathbf{h}_t = g(\mathbf{h}_{t-1}, x_t)$ and predicting the next
-entry from that summary via $\hat{x}_{t+1} = f(\mathbf{h}_t)$. Because
-$\mathbf{h}_t$ is never observed directly, such a model is called a *latent
-autoregressive model*. The state vector $\mathbf{h}_t$ occupies the same
-fixed amount of memory regardless of how long the sequence becomes, allowing
-the model to summarize an arbitrarily long history in bounded space. Recurrent
-neural networks (:numref:`sec_rnn`) are latent autoregressive models with a
-learned transition function $g$, as are the state space models of
-:numref:`chap_modern_rnn`. Deciding what the hidden state should remember and
-how to update it reliably are the central design questions of those chapters.
+第二种策略维护一个大小固定、持续更新的摘要 $\mathbf{h}_t$，用来概括全部观测 $x_1, \ldots, x_t$。每来一个新的值，就按 $\mathbf{h}_t = g(\mathbf{h}_{t-1}, x_t)$ 递归地更新它，再由这份摘要预测下一项，$\hat{x}_{t+1} = f(\mathbf{h}_t)$。因为 $\mathbf{h}_t$ 从未被直接观测到，这样的模型称为*潜变量*（latent）自回归模型。状态（state）向量 $\mathbf{h}_t$ 所占的内存是固定的，不随序列变长而增加，于是模型可以在有界的空间里概括任意长的历史。循环神经网络（recurrent neural network, RNN）（:numref:`sec_rnn`）就是转移函数 $g$ 由学习得到的潜变量自回归模型；:numref:`chap_modern_rnn` 里的状态空间模型（state space model）也是。隐藏状态（hidden state）该记住什么、又该如何可靠地更新，是这些章节的核心设计问题。
 
-![Two ways to give a sequence model a fixed-size input. (left) A fixed window conditions on the last $m$ observations and discards the rest. (right) A latent summary carries a state $\mathbf{h}_t$ that summarizes the whole past in fixed size.](../img/mdl-rnn-ar-vs-latent.svg)
+![给序列模型一个大小固定的输入，有两种办法。（左）固定窗口只以最近的 $m$ 个观测为条件，其余的丢掉。（右）潜变量摘要携带状态 $\mathbf{h}_t$，用固定的大小概括全部过去。](../img/mdl-rnn-ar-vs-latent.svg)
 :label:`fig_ar-vs-latent`
 
-### From Conditionals to Sequences
+### 从条件分布到序列（From Conditionals to Sequences）
 
-Whichever representation we choose, the one-step conditional distributions
-completely specify a probability model over the entire sequence. By the
-*chain rule of probability*, any joint distribution factors into a product of
-conditionals, one per time step, each conditioned on all preceding entries:
+无论选哪一种表示，单步的条件分布都完整地确定了整条序列上的概率模型。按概率的*链式法则*（chain rule），任何一个联合分布都分解成条件分布的乘积：每个时间步一个因子，每个因子都以前面的全部项为条件，
 
 $$P(x_1, \ldots, x_T) = \prod_{t=1}^T P(x_t \mid x_{<t}).$$
 :eqlabel:`eq_chain_rule`
 
-For $t = 1$, the prefix $x_{<1}$ is empty and the first factor is simply
-$P(x_1)$. Because this identity is exact for every joint distribution over
-sequences, modeling the next entry is mathematically equivalent to modeling
-the entire sequence. For a three-word phrase, for example,
+当 $t = 1$ 时，前缀 $x_{<1}$ 是空的，第一个因子就是 $P(x_1)$。这个恒等式对序列上的每一个联合分布都精确成立，因此给下一项建模，在数学上就等价于给整条序列建模。例如一个三词短语，
 
 $$P(\textrm{the}, \textrm{cat}, \textrm{sat}) =
 P(\textrm{the})\, P(\textrm{cat} \mid \textrm{the})\,
 P(\textrm{sat} \mid \textrm{the}, \textrm{cat}),$$
 
-so if a model assigns probabilities $0.05$, $0.01$, and $0.2$ to those three
-factors, the sentence receives joint probability $10^{-4}$. In practice, we
-score a sequence by summing the logarithms of its conditionals rather than
-multiplying them directly, avoiding numerical underflow on long sequences. To
-generate a new sequence, we reverse the process: sample $x_1$, then sample
-$x_2$ given $x_1$, and continue feeding each newly drawn value into the next
-conditional distribution.
+于是，如果模型给这三个因子的概率分别是 $0.05$、$0.01$ 和 $0.2$，这个句子的联合概率就是 $10^{-4}$。实践中，我们把各个条件概率的对数加起来给序列打分，而不是直接相乘，以免长序列出现数值下溢（underflow）。要生成一条新序列，就把这个过程反过来：先采样（sample） $x_1$，再采样 $x_2$（给定 $x_1$），然后不断把新抽到的值送进下一个条件分布。
 
-Notice that :eqref:`eq_chain_rule` makes an implicit choice of ordering: we
-factored the sequence from left to right. In principle, any permutation of the
-indices yields a mathematically valid factorization. In causal domains,
-however, the forward direction is usually much easier to model, because
-predicting an effect from its causes tends to be simpler than inverting the
-process :cite:`Peters.Janzing.Scholkopf.2017`. Since forecasting the future
-from the past is also what we want in practice, we factor sequences left to
-right throughout this chapter.
+注意，:eqref:`eq_chain_rule` 隐含地选了一种顺序：我们把序列从左到右分解。原则上，下标的任意置换（permutation）都给出一个数学上有效的分解。不过在因果（causal）领域里，正向通常容易建模得多，因为由因推果往往比把过程倒过来更简单 :cite:`Peters.Janzing.Scholkopf.2017`。既然由过去预测未来也正是实践中要做的事，本章始终从左到右分解序列。
 
-When the sequence entries are discrete tokens, each conditional distribution
-is a classifier over the vocabulary, and estimating $P(x_1, \ldots, x_T)$ is
-known as *language modeling* (:numref:`sec_language-model`). For the remainder
-of this section, we stay with continuous values so that we can focus directly
-on the mechanics of autoregressive prediction.
+当序列的各项是离散的词元（token）时，每个条件分布都是词表（vocabulary）上的一个分类器（classifier），而估计 $P(x_1, \ldots, x_T)$ 就称为*语言建模*（language modeling）（:numref:`sec_language-model`）。本节剩下的部分停留在连续值上，以便直接看清自回归预测是怎样运作的。
 
-## Markov Models and Stationarity
+## 马尔可夫模型与平稳性（Markov Models and Stationarity）
 
-Using a fixed window implicitly assumes that older observations can be safely
-ignored, while fitting a single model across all time steps assumes that the
-underlying predictive rule does not drift over time. Both assumptions are
-classical concepts in probability and time-series analysis.
+使用固定窗口，是在隐含地假设更老的观测可以安全地忽略；在所有时间步上拟合同一个模型，则是在假设底层的预测规则不随时间漂移。这两个假设都是概率论和时间序列分析里的经典概念。
 
-### The Markov Condition
+### 马尔可夫条件（The Markov Condition）
 :label:`subsec_markov-models`
 
-When conditioning on the $m$ most recent steps provides just as much
-predictive power as conditioning on the entire history, we say that the
-sequence satisfies a *Markov condition*: the future is conditionally
-independent of the distant past given the recent past. When $m = 1$, the
-process is a *first-order* Markov model; in general, it is an
-$m^{\textrm{th}}$-order Markov model. Under the first-order condition, each
-factor in :eqref:`eq_chain_rule` depends solely on its immediate predecessor,
-and the joint probability simplifies to a product over adjacent pairs:
+如果只以最近的 $m$ 步为条件，预测能力与以全部历史为条件时完全一样，我们就说序列满足*马尔可夫条件*（Markov condition）：给定最近的过去，未来与久远的过去条件独立（conditionally independent）。当 $m = 1$ 时，这个过程是*一阶*（first-order）马尔可夫模型（Markov model）；一般情形下，它是 $m^{\textrm{th}}$ 阶马尔可夫模型。在一阶条件下，:eqref:`eq_chain_rule` 里的每个因子都只依赖紧挨着的前一项，联合概率就简化成相邻配对上的乘积：
 
 $$P(x_1, \ldots, x_T) = P(x_1) \prod_{t=2}^T P(x_t \mid x_{t-1}).$$
 
-Real-world sequences rarely obey a Markov condition exactly. In natural text,
-extending the context continues to yield useful information, albeit with
-diminishing returns for each additional token. Even so, assuming an
-$m^{\textrm{th}}$-order Markov condition is often a practical necessity,
-because it keeps the model tractable to compute and estimate from finite data;
-even modern large language models operate over a bounded context window rather
-than an infinite history. For discrete sequences, the simplest Markov model
-estimates $P(x_t \mid x_{t-1})$ directly by counting how often each successor
-follows each context—the exact principle behind the $n$-gram language models
-we build in :numref:`sec_language-model`.
+真实世界的序列很少严格满足马尔可夫条件。在自然语言里，把上下文（context）再延长，仍然会带来有用的信息，只不过每多一个词元，收益都在递减。即便如此，假定 $m^{\textrm{th}}$ 阶马尔可夫条件往往是实践上的必要：它让模型在计算上可处理，也能从有限的数据里估计出来；即便现代的大语言模型（large language model），也是在有界的上下文窗口上运算，而不是在无限的历史上。对离散序列，最简单的马尔可夫模型直接用计数来估计 $P(x_t \mid x_{t-1})$，也就是每一种后继紧跟每一种上下文的次数——这正是我们在 :numref:`sec_language-model` 里建立的 $n$ 元语法（n-gram）语言模型所依据的原则。
 
-### Stationarity
+### 平稳性（Stationarity）
 :label:`subsec_stationarity`
 
-Fitting a single predictor across all time steps relies on a second
-assumption: that the *dynamics* generating each entry from its predecessors do
-not change over time. Processes with time-invariant dynamics are called
-*time-homogeneous*—or, more loosely and far more commonly in machine learning,
-*stationary*. The observed values themselves may still fluctuate widely; what
-remains constant is the conditional distribution
-$P(x_t \mid x_{t-m}, \ldots, x_{t-1})$. Crucially, a fixed transition rule
-does not force the entries to be identically distributed: the end of a
-document still behaves differently from its beginning because the same rule is
-evaluated on a different context. Stationarity is what justifies pooling
-examples from different parts of a single sequence, or across many sequences, by
-sliding a window along the series to assemble one shared training set.
+在所有时间步上拟合单独一个预测器，依赖第二条假设：由前面各项生成每一项的*动态*（dynamics）不随时间改变。动态不随时间变化的过程称为*时间齐次*（time-homogeneous）——或者，更宽松、也在机器学习（machine learning）里远为常用的说法，称为*平稳*（stationary）。观测值本身仍可以大幅起伏；保持不变的是条件分布 $P(x_t \mid x_{t-m}, \ldots, x_{t-1})$。要紧的是，固定的转移规则并不迫使各项同分布：文档的结尾和开头表现仍然不同，因为同一条规则是在不同的上下文上计算的。平稳性使得下面这件事站得住：沿着序列滑动窗口，把一条序列不同部位的样本，或许多条序列上的样本，汇成同一份训练集（training set）。
 
-## Forecasting a Noisy Sine Wave
+## 预测带噪声的正弦波（Forecasting a Noisy Sine Wave）
 
-To see these concepts in action in a setting where we know the exact ground
-truth, let us fit a simple autoregressive model to synthetic data and compare
-one-step-ahead forecasting against multistep rollouts.
+为了在确切知道真值的设定里看这些概念如何起作用，我们把一个简单的自回归模型拟合到合成数据上，并比较单步预测和多步滚动推演（rollout）。
 
-### Data and Model
+### 数据与模型（Data and Model）
 
-We generate a series of $T = 1000$ time steps from a noisy sine wave,
-$x_t = \sin(0.01\, t) + \epsilon_t$, where the additive noise
-$\epsilon_t \sim \mathcal{N}(0, 0.2^2)$ is drawn independently at every step.
-At this frequency, one full period spans $2\pi / 0.01 \approx 628$ steps.
+我们生成一条 $T = 1000$ 个时间步的序列，它来自带噪声的正弦波 $x_t = \sin(0.01\, t) + \epsilon_t$，其中加性噪声 $\epsilon_t \sim \mathcal{N}(0, 0.2^2)$ 在每一步独立抽取。按这个频率，一个完整周期跨越 $2\pi / 0.01 \approx 628$ 步。
 
 ```{.python .input #sequence-training-1  n=10}
 %%tab mxnet, pytorch
@@ -292,25 +151,16 @@ class Data(d2l.DataModule):
         self.x = d2l.sin(0.01 * self.time) + noise * 0.2
 ```
 
-Instantiating `Data` and plotting `data.x` against `data.time` shows roughly
-one and a half periods of the noisy oscillation.
+实例化 `Data` 并把 `data.x` 对 `data.time` 作图，可以看到大约一个半周期的带噪声振荡。
 
 ```{.python .input #sequence-training-2}
 data = Data()
 d2l.plot(data.time, data.x, 'time', 'x', xlim=[1, 1000], figsize=(6, 3))
 ```
 
-To turn this series into supervised training examples, we apply the
-fixed-window strategy with window length $m$: each example pairs the feature
-vector $(x_{t-m}, \ldots, x_{t-1})$ with the target label $y = x_t$. This
-yields $T - m$ examples in total, since the first $m$ entries lack sufficient
-history and are simply dropped (zero-padding is a common alternative). The
-`lag_features` method builds the entire feature matrix at once, with one
-column per lag, and the data loader uses the first 600 examples—just under
-one full period of the sine wave—for training. :numref:`fig_lag-matrix` shows
-the resulting table for our setting of $m = 4$ and $T = 1000$.
+要把这条序列变成有监督的训练样本，我们采用窗口长度为 $m$ 的固定窗口：每个样本把特征向量 $(x_{t-m}, \ldots, x_{t-1})$ 和目标标签 $y = x_t$ 配成一对。一共得到 $T - m$ 个样本，因为最前面的 $m$ 项没有足够的历史，就被直接丢掉。零填充（zero padding）是一种常见的替代。`lag_features` 一次建好整个特征矩阵，每个滞后（lag）占一列；数据加载器使用前 600 个样本做训练——刚好不到正弦波的一个完整周期。:numref:`fig_lag-matrix` 给出我们在 $m = 4$、$T = 1000$ 这一设定下得到的表。
 
-![Lag features and labels for $m = 4$ and $T = 1000$. Row $i$ pairs the four values $(x_i, \ldots, x_{i+3})$ with the label $x_{i+4}$, so the 996 rows end at $x_{1000}$. The first 600 rows are used for training and the remaining 396 for validation.](../img/mdl-rnn-lag-matrix.svg)
+![当 $m = 4$、$T = 1000$ 时的滞后特征与标签。第 $i$ 行把四个值 $(x_i, \ldots, x_{i+3})$ 与标签 $x_{i+4}$ 配成一对，因此这 996 行结束于 $x_{1000}$。前 600 行用于训练，其余 396 行用于验证（validation）。](../img/mdl-rnn-lag-matrix.svg)
 :label:`fig_lag-matrix`
 
 ```{.python .input #sequence-training-3}
@@ -326,8 +176,7 @@ def get_dataloader(self, train):
     return self.get_tensorloader(self.lag_features(), train, i)
 ```
 
-For our predictor, we use ordinary linear regression over the $m = 4$ lag
-features—about the simplest autoregressive model imaginable.
+作为预测器，我们用 $m = 4$ 个滞后特征上的普通线性回归——大概是能想到的最简单的自回归模型。
 
 ```{.python .input #sequence-training-4}
 %%tab mxnet, pytorch, tensorflow
@@ -343,10 +192,9 @@ trainer = d2l.Trainer(max_epochs=5)
 trainer.fit(model, data)
 ```
 
-### One-Step-Ahead Prediction
+### 单步预测（One-Step-Ahead Prediction）
 
-We begin with the easy case: predicting $\hat{x}_t$ from the *observed*
-preceding $m$ values at every time step $t > m$.
+我们从容易的情形开始：在每个时间步 $t > m$，用*观测到的*前 $m$ 个值来预测 $\hat{x}_t$。
 
 ```{.python .input #sequence-prediction-1}
 %%tab mxnet, tensorflow, jax
@@ -361,25 +209,18 @@ with torch.inference_mode():  # prediction only: record no gradients
     onestep_preds = d2l.numpy(model(features))
 ```
 
-We overlay the one-step predictions `onestep_preds` on the ground-truth
-`labels` across all $T - m = 996$ time steps.
+我们把单步预测 `onestep_preds` 叠在真值 `labels` 上，覆盖全部 $T - m = 996$ 个时间步。
 
 ```{.python .input #sequence-one-step-ahead-prediction-1}
 d2l.plot(data.time[data.m:], [labels, onestep_preds], 'time', 'x',
          legend=['labels', '1-step preds'], figsize=(6, 3))
 ```
 
-The one-step predictions track the underlying wave closely, even beyond step
-600 where the model is evaluated on data outside its training split.
+单步预测紧紧贴着底层的波，即便过了第 600 步也是如此；在那里，模型是在训练划分以外的数据上评估的。
 
-### Multistep Rollout
+### 多步滚动推演（Multistep Rollout）
 
-Forecasting multiple steps into the future is considerably more challenging.
-Suppose observations stop at time step $t$ and we wish to forecast
-$\hat{x}_{t+5}$. We cannot evaluate the one-step predictor directly, because
-$x_{t+1}, \ldots, x_{t+4}$ have not been observed. Instead, we feed the
-model's own predictions back in as if they were true observations, stepping
-forward one time step at a time:
+向未来预测多个时间步，要难得多。假设观测停在时间步 $t$，而我们想预测 $\hat{x}_{t+5}$。不能直接使用单步预测器，因为 $x_{t+1}, \ldots, x_{t+4}$ 还没有被观测到。我们改为把模型自己的预测送回去，当作它们就是真实的观测，一次向前走一个时间步：
 
 $$
 \begin{aligned}
@@ -391,11 +232,7 @@ $$
 \end{aligned}
 $$
 
-From the fifth step onward, the model relies exclusively on its own prior
-predictions. We refer to $\hat{x}_{t+k}$ as a *$k$-step-ahead prediction*,
-and to the process of chaining one-step predictions forward as a *rollout*.
-The code below rolls the linear model forward from $t = 604$—the last value
-used by the training split—through the end of the series.
+从第五步起，模型就完全依靠它自己此前的预测。我们把 $\hat{x}_{t+k}$ 称为 *$k$ 步预测*（k-step-ahead prediction），把单步预测向前串联起来的过程称为*滚动推演*。下面的代码让这个线性模型从 $t = 604$——训练划分用到的最后一个值——向前滚动推演，直到序列结束。
 
 ```{.python .input #sequence-prediction-2}
 %%tab mxnet
@@ -437,8 +274,7 @@ multistep_preds = d2l.numpy(data.x.at[start:].set(preds))
 ```
 
 :begin_tab:`jax`
-In JAX, a loop over time steps is a `jax.lax.scan`: it carries the window
-from one step to the next and stacks the predictions.
+在 JAX 里，沿时间步的循环写成一次 `jax.lax.scan`：它把窗口从一步带到下一步，并把各步的预测堆叠起来。
 :end_tab:
 
 ```{.python .input #sequence-prediction-3}
@@ -450,11 +286,7 @@ ax.lines[0].set(color='0.6', linewidth=0.8)  # The series: thin and grey
 ax.legend(['observed', 'rollout']);
 ```
 
-The rollout fails completely to follow the oscillation: starting near the
-level of the last observed window, it drifts gradually toward a constant while
-the true wave continues to rise and fall. How can a model with such a low
-one-step error break down so thoroughly? Inspecting the learned weights
-immediately explains why.
+滚动推演完全跟不上这段振荡：它从最后一个观测窗口的水平附近出发，逐渐漂向一个常数，而真实的波仍在起起落落。单步误差这么低的模型，怎么会失败得这么彻底？看一看学到的权重（weight），原因马上就清楚了。
 
 ```{.python .input #sequence-multistep-rollout-1}
 w, b = model.get_w_b()
@@ -462,37 +294,12 @@ print(f'weights on x[t-{data.m}], ..., x[t-1]:',
       d2l.numpy(d2l.reshape(w, -1)).round(3))
 ```
 
-All four weights sit close to $1/4$, meaning the model has simply learned to
-predict the next observation as the average of the previous four. For
-one-step prediction, this is a sensible strategy: the sine wave moves by at
-most $0.01$ per step, whereas the additive noise has standard deviation $0.2$.
-Averaging four noisy measurements cuts the noise variance by a factor of four
-(from $0.04$ down to $0.01$), while lagging the slowly varying curve by a step
-or two introduces negligible bias. Yet when fed its own outputs, a moving
-average can only perpetuate its current level—and because the weights sum to
-slightly less than one, that level slowly decays toward the rollout's fixed
-point $b / (1 - \sum_i w_i)$, where $b$ is the bias (a ratio of two small
-numbers, so the exact asymptote varies from run to run). The model never
-learned the curvature of the sine wave because the one-step objective barely
-rewarded doing so, and over long horizons that omission dominates the error.
-Importantly, linearity itself is not the culprit. Without noise, a sine wave
-satisfies the exact second-order recurrence
-$x_t = 2\cos(0.01)\, x_{t-1} - x_{t-2}$, so just two lags with weights near
-$2$ and $-1$ would reproduce the oscillation indefinitely. In the presence of
-noise, however, those weights would amplify the noise variance fivefold, so
-minimizing one-step squared error pushes the fit toward averaging instead
-(exercise :exref:`ex_sequence-window-length`).
+四个权重都接近 $1/4$，也就是说，模型只不过学会了用前四个观测的平均来预测下一个观测。就单步预测而言，这是个合理的办法：正弦波每一步至多移动 $0.01$，而加性噪声的标准差（standard deviation）是 $0.2$。把四个带噪声的测量加以平均，噪声方差（variance）降为四分之一（从 $0.04$ 降到 $0.01$），而让缓慢变化的曲线滞后一两步，带来的偏差小到可以忽略。可是一旦吃进自己的输出，移动平均（moving average）就只能把当前的水平维持下去——又因为权重之和略小于 1，这个水平会慢慢衰减到滚动推演的不动点（fixed point） $b / (1 - \sum_i w_i)$，其中 $b$ 是偏置（bias）（这是两个很小的数之比，所以确切的渐近值每次运行都会不一样）。模型从来没有学到正弦波的曲率，因为单步目标几乎不为此给奖励；放到长视界上，这一处遗漏就主导了误差。这里要强调的是，线性本身并不是问题所在。没有噪声时，正弦波满足精确的二阶递推（recurrence） $x_t = 2\cos(0.01)\, x_{t-1} - x_{t-2}$，因此只要两个滞后、权重接近 $2$ 和 $-1$，就能把振荡一直再现下去。然而一旦有噪声，这些权重会把噪声方差放大到五倍，于是最小化单步平方误差会把拟合推向平均，而不是推向这条递推（习题 :exref:`ex_sequence-window-length`）。
 
-### Error Growth with the Horizon
+### 误差随视界的增长（Error Growth with the Horizon）
 :label:`subsec_error-accumulation`
 
-To measure how rapidly the forecast degrades as the horizon $k$ grows, we
-compute $k$-step-ahead predictions starting from every valid position in the
-series simultaneously. The helper `k_step_pred` maintains a list of columns,
-one entry per starting index: it begins with the $m$ observed lags and then
-appends each round of predictions computed from the most recent $m$ columns,
-returning a list whose $(j-1)^{\textrm{th}}$ element contains the
-$j$-step-ahead forecasts.
+为了度量预测随视界 $k$ 变长而变差有多快，我们同时从序列的每一个有效位置出发，计算 $k$ 步预测。辅助函数 `k_step_pred` 维护一个由列组成的列表，每一列里每个起始下标占一个条目：它先放入 $m$ 个观测到的滞后，再把由最近的 $m$ 列算出来的每一轮预测追加进去；返回的列表中，第 $(j-1)^{\textrm{th}}$ 个元素装的是提前 $j$ 步的预测。
 
 ```{.python .input #sequence-prediction-4}
 def k_step_pred(model, x, m, k):
@@ -505,8 +312,7 @@ def k_step_pred(model, x, m, k):
     return columns[m:]                           # entry j-1: j steps ahead
 ```
 
-Using `k_step_pred`, we roll the trained model forward up to $k = 64$ steps
-ahead from every valid starting window in `data.x`.
+用 `k_step_pred`，我们从 `data.x` 的每一个有效起始窗口出发，把训练好的模型向前滚动推演，最远到 $k = 64$ 步。
 
 ```{.python .input #sequence-prediction-5}
 %%tab mxnet, tensorflow, jax
@@ -521,8 +327,7 @@ with torch.inference_mode():
     preds = k_step_pred(model, data.x, data.m, steps[-1])
 ```
 
-We now plot the resulting forecast curves at horizons $k \in \{1, 4, 16, 64\}$
-from `preds` to see how errors accumulate with horizon length.
+现在我们从 `preds` 画出视界 $k \in \{1, 4, 16, 64\}$ 上的预测曲线，看误差如何随视界变长而累积。
 
 ```{.python .input #sequence-error-accumulation-1}
 d2l.plot([data.time[data.m+k-1 : data.T-steps[-1]+k] for k in steps],
@@ -530,13 +335,7 @@ d2l.plot([data.time[data.m+k-1 : data.T-steps[-1]+k] for k in steps],
          legend=[f'{k}-step preds' for k in steps], figsize=(6, 3))
 ```
 
-The 1-step and 4-step forecasts track the series closely, whereas the 16-step
-forecast lags noticeably behind and the 64-step forecast looks like a copy of
-the wave shifted by roughly 64 steps and visibly damped in amplitude (with the
-degree of shrinkage governed by how far the sum of weights falls below one).
-We can quantify this degradation via the mean squared error against the
-observed values, using the variance of the series—the error of a trivial
-constant forecast predicting the mean—as a baseline.
+1 步和 4 步的预测紧紧跟随着序列，16 步的预测则明显落后，64 步的预测看上去像是把波形大约平移了 64 步、并且振幅明显变小之后的一份拷贝（变小多少，取决于权重之和比 1 低多少）。我们可以用相对于观测值的均方误差（mean squared error）来量化这种变差，并以序列的方差作为基线（baseline）——那正是一个只预测均值的平凡常数预测所具有的误差。
 
 ```{.python .input #sequence-error-accumulation-2}
 x = d2l.numpy(data.x)
@@ -546,126 +345,52 @@ for k in steps:
 print(f'variance of the series: {x.var():.3f}')
 ```
 
-One step ahead, the mean squared error sits near $0.05$: the irreducible
-noise variance $0.2^2 = 0.04$ plus the $0.01$ noise variance remaining in an
-average of four observations. The subsequent growth with $k$ is explained
-almost entirely by the phase lag. Because a $k$-step forecast roughly
-reproduces the level of the series $k$ steps earlier, its additional error
-equals how much the sine wave moves over $k$ steps. Averaged over the phase
-$a$ of the wave, that squared change is
+提前一步时，均方误差在 $0.05$ 附近：不可约的噪声方差 $0.2^2 = 0.04$，再加上四个观测之平均里剩下的 $0.01$ 噪声方差。其后随 $k$ 的增长，几乎完全可以由相位滞后（phase lag）来解释。因为 $k$ 步预测大致再现的是序列在 $k$ 步之前的水平，多出来的误差就等于正弦波在 $k$ 步之内移动了多少。对波的相位 $a$ 取平均，这个平方变化量是
 
 $$\frac{1}{2\pi}\int_0^{2\pi} \bigl(\sin(a + 0.01\,k) - \sin a\bigr)^2 \, da
 = 1 - \cos(0.01\,k),$$
 
-which evaluates to $0.001$ for $k = 4$, $0.013$ for $k = 16$, and $0.20$ for
-$k = 64$. Adding the baseline floor of $0.05$ yields predicted errors of about
-$0.05$, $0.05$, $0.065$, and $0.25$—closely matching our measurements. By 64
-steps ahead, the error is four to six times the one-step error and already
-roughly half the variance of the entire series.
+$k = 4$ 时它等于 $0.001$，$k = 16$ 时等于 $0.013$，$k = 64$ 时等于 $0.20$。加上 $0.05$ 这一基线底部，得到的预测误差大约是 $0.05$、$0.05$、$0.065$ 和 $0.25$——与我们的测量密切相符。到了提前 64 步，误差是单步误差的四到六倍，并且已经大约是整条序列方差的一半。
 
-Notice an important subtlety: none of this error arose from runaway
-accumulation. Because the averaging model damps whatever is fed back into it,
-its rollout decays smoothly toward a constant rather than diverging; the
-$k$-step forecast misses the target because the true wave has moved on, not
-because small errors compounded exponentially. More broadly, a
-model trained strictly on a one-step objective learns only what helps one step
-ahead. When rolled out over many steps, performance depends on capturing the
-true underlying dynamics, and a low one-step loss offers no guarantee that
-those dynamics have been learned.
+请注意一个重要的微妙之处：这些误差并不是失控累积出来的。因为平均模型会阻尼（damping）任何反馈进去的东西，它的滚动推演平滑地衰减向一个常数，而不是发散；$k$ 步预测没有打中目标，是因为真实的波已经继续往前走了，而不是因为小误差在按指数复合。更广地说，严格按单步目标训练的模型，只学到对提前一步有帮助的东西。当它在许多步上做滚动推演时，表现取决于是否抓住了真实的底层动态，而很低的单步损失（loss）并不能保证这些动态已经被学到。
 
-Multistep rollouts also face a second, more famous failure mode that this
-damped linear model does not exhibit: because every prediction error becomes
-part of the input for all subsequent steps, a model that amplifies rather than
-damps perturbations can drift progressively further away from the data
-distribution. In language modeling, a few unfortunate sampled tokens can steer
-a generator into unnatural phrasing unlike anything seen during training,
-leading it off topic or into repetitive loops; learned physical simulators
-lose stability over long trajectories for much the same reason. Two broad
-strategies help mitigate this mismatch. During training, a model can be
-exposed to its own predictions alongside ground-truth histories so that
-imperfect prefixes are no longer out of distribution. At inference time, the decoding rule
-that converts each predicted distribution into a concrete output can be
-designed to suppress low-probability choices that derail a rollout—a topic we
-return to for text in :numref:`sec_decoding`. First, however, we need to
-convert raw text into a representation that sequence models can process.
+多步滚动推演还有第二种、也更出名的失败方式，而这个受到阻尼的线性模型并不表现出来：每一次预测误差都会成为其后所有步的输入的一部分，于是一个放大扰动、而不是阻尼扰动的模型，会逐步漂得离数据分布越来越远。在语言建模里，少数几个不走运的采样词元，就能把生成器带进训练中从未见过的不自然说法，让它离题，或掉进重复的循环；学到的物理模拟器在长轨迹上失去稳定，原因也大体相同。有两大类办法可以帮助缓解这种错配。训练时，可以让模型在真值历史之外也见到自己的预测，这样不完美的前缀就不再落在分布之外。推理（inference）时，把每个预测分布变成具体输出的解码（decoding）规则，可以设计成去抑制那些会让滚动推演脱轨的低概率选择——文本上的这个题目，我们在 :numref:`sec_decoding` 再回来。不过在那之前，先得把原始文本变成序列模型能够处理的表示。
 
-## Summary
+## 小结
 
-Autoregressive models cast sequence modeling as supervised prediction by
-estimating each entry from its predecessors, using either a fixed window of
-the $m$ most recent observations (the principle behind $n$-grams) or a
-bounded-size latent state that summarizes the entire past (the principle
-behind recurrent networks). By the chain rule of probability, multiplying the
-one-step conditional distributions yields a complete probabilistic model of
-the sequence capable of both scoring and generating sequences. Fitting a
-single model across all time steps relies on stationarity—the assumption that
-the conditional rule generating each entry from its history does not change
-over time. Finally, strong one-step accuracy does not ensure strong multistep
-forecasting, because one-step training rewards only short-range features: on
-our noisy sine wave, an averaging linear model approaches the one-step noise
-floor yet incurs four to six times greater error 64 steps ahead, even before
-accounting for the compounding drift that afflicts models whose errors amplify
-during rollouts.
+自回归模型把序列建模写成监督预测：由前面的各项来估计每一项。要么用最近 $m$ 个观测构成的固定窗口（$n$ 元语法背后的原则），要么用大小有界、概括全部过去的潜变量状态（循环网络背后的原则）。按概率的链式法则，把单步条件分布乘起来，就得到序列的一个完整概率模型，既能打分，也能生成。在所有时间步上拟合单独一个模型，依赖的是平稳性——即假设由历史生成每一项的条件规则不随时间改变。最后，很强的单步准确率（accuracy）并不能保证很强的多步预测，因为单步训练只奖励短程的特征：在我们这条带噪声的正弦波上，一个做平均的线性模型可以接近单步的噪声下限，但提前 64 步的误差仍然要大到四到六倍；这还没有把另一类模型算进去，那些模型的误差会在滚动推演中被放大，从而带上复合漂移。
 
-## Exercises
+## 练习
 
-1. [code] **Window length.** `Data` supplies `m=4` lag features and
-   `d2l.LinearRegression` fits them.
-    1. Increase `m` and retrain. How many past observations are needed
-       before the validation error stops improving?
-    1. Remove the noise term in `Data` and fit `m=2`. Compare the two
-       weights with $2\cos(0.01)$ and $-1$, and roll the model out. Then
-       restore the noise at standard deviations between $0.001$ and $0.2$.
-       At what noise level do the weights give up the curvature and turn
-       to averaging?
+1. [code] **窗口长度。** `Data` 提供 `m=4` 个滞后特征，`d2l.LinearRegression` 去拟合它们。
+    1. 增大 `m` 并重新训练。需要多少个过去的观测，验证误差才不再改善？
+    1. 去掉 `Data` 里的噪声项，拟合 `m=2`。把两个权重与 $2\cos(0.01)$ 和 $-1$ 比较，再把模型滚动推演下去。然后把噪声加回来，标准差取在 $0.001$ 和 $0.2$ 之间。权重在什么噪声水平上放弃曲率、转而去做平均？
    :exlabel:`ex_sequence-window-length`
 
-1. [code] **Nonlinear autoregressor.** Replace `d2l.LinearRegression` by a
-   small MLP on the same four lag features and retrain, possibly for more
-   epochs. How do the one-step and the multistep predictions change?
+1. [code] **非线性自回归。** 用同样四个滞后特征上的一个小型多层感知机（multilayer perceptron, MLP）替换 `d2l.LinearRegression` 并重新训练，可以多训练几轮（epoch）。单步预测和多步预测会怎样变化？
 
-1. [code] **Error growth with the horizon.** For each $k$, the last entry
-   of the list that `k_step_pred(model, data.x, data.m, k)` returns holds
-   the $k$-step-ahead predictions of `data.x[data.m+k-1:]`.
-    1. For $k \in \{1, 2, 4, \ldots, 256\}$, plot the mean squared
-       $k$-step error against $k$ on a logarithmic axis. Where does the
-       curve bend upward, and how does the bend relate to the damping of
-       the 16-step and 64-step forecasts?
-    1. Find the smallest $k$ at which the mean squared $k$-step error
-       exceeds the variance of the series. What does a forecast beyond
-       this horizon offer over the constant forecast?
+1. [code] **误差随视界的增长。** 对每个 $k$，`k_step_pred(model, data.x, data.m, k)` 返回的列表中，最后一项装着对 `data.x[data.m+k-1:]` 的 $k$ 步预测。
+    1. 对 $k \in \{1, 2, 4, \ldots, 256\}$，在对数轴上画出均方的 $k$ 步误差对 $k$ 的曲线。曲线在哪里开始向上弯，这个弯折与 16 步和 64 步预测的阻尼有什么关系？
+    1. 找出使均方 $k$ 步误差超过序列方差的最小 $k$。超过这个视界的预测，相对于常数预测还能提供什么？
 
-1. [code] **Dilated and averaged lags.** ● Keep four features for
-   `d2l.LinearRegression` but let them reach further back: once as the
-   lags $x_{t-1}, x_{t-2}, x_{t-4}, x_{t-8}$, and once as the four block
-   means $\frac{1}{4}\sum_{i=0}^{3} x_{t-4j+i}$ for $j = 1, \ldots, 4$.
-   Compare their validation errors with those for $m = 4$ and
-   $m = 16$. Which construction helps, and why?
+1. [code] **空洞滞后（dilated lag）与平均滞后。** ● 仍然给 `d2l.LinearRegression` 四个特征，但让它们伸到更远的过去：一次用滞后 $x_{t-1}, x_{t-2}, x_{t-4}, x_{t-8}$，一次用四段块平均 $\frac{1}{4}\sum_{i=0}^{3} x_{t-4j+i}$，$j = 1, \ldots, 4$。把它们的验证误差与 $m = 4$ 和 $m = 16$ 的情形比较。哪一种构造有帮助，为什么？
 
-1. [code] **Regime switching.** ● Replace the single sine in `Data` by a
-   series that alternates between $\sin(0.01\,t)$ and $\sin(0.05\,t)$
-   every 200 time steps, and keep the additive noise. Both regimes then
-   occur among the training examples and among the validation examples.
-   The switching series violates the stationarity assumption
-   of :numref:`subsec_stationarity`. Does one linear model with $m = 4$
-   nevertheless fit both regimes, and why? Report training and validation
-   error for each regime separately and locate the positions along the
-   series where the fit is worst.
+1. [code] **区制切换。** ● 把 `Data` 里的单条正弦换成一条序列，让它在 $\sin(0.01\,t)$ 和 $\sin(0.05\,t)$ 之间每 200 个时间步交替一次，并保留加性噪声。于是两种区制（regime）既出现在训练样本里，也出现在验证样本里。这条会切换的序列违反了 :numref:`subsec_stationarity` 的平稳性假设。尽管如此，$m = 4$ 的一个线性模型能否同时拟合两种区制，为什么？请分别报告每种区制的训练误差和验证误差，并标出沿序列拟合最差的位置。
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/113)
+[讨论](https://d2l.discourse.group/t/113)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/114)
+[讨论](https://d2l.discourse.group/t/114)
 :end_tab:
 
 :begin_tab:`tensorflow`
-[Discussions](https://d2l.discourse.group/t/1048)
+[讨论](https://d2l.discourse.group/t/1048)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/18010)
+[讨论](https://d2l.discourse.group/t/18010)
 :end_tab:
 
 <!-- slides -->
@@ -674,18 +399,18 @@ during rollouts.
 ::: {.cover}
 [Dive into Deep Learning · §8.1]{.kicker}
 
-Working with Sequences<br>**autoregression · fixed windows vs. latent state · chain rule · Markov models · stationarity · multistep rollout error**
+处理序列<br>**自回归 · 固定窗口与潜变量状态 · 链式法则 · 马尔可夫模型 · 平稳性 · 多步滚动推演误差**
 :::
 :::
 
-::: {.slide title="Why Sequence Data Breaks the i.i.d. Assumption"}
-[Motivation & Core Mental Model]{.kicker}
+::: {.slide title="为什么序列数据打破了独立同分布假设（Why Sequence Data Breaks the i.i.d. Assumption）"}
+[动机与核心心智模型]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Variable length and strict temporal ordering:** A document, speech waveform, or vital-sign stream has length $T$ that varies across examples, and permuting the order (*"Thank you for your"* $\to$ *"your thank for you"*) destroys its meaning.
-- **Internal statistical dependence:** While separate trajectories may be drawn independently, consecutive entries $x_t$ *within* a sequence depend strongly on their prefix $x_{<t} = (x_1, \ldots, x_{t-1})$.
-- **The multistep forecasting gap:** On $x_t = \sin(0.01t) + \epsilon_t$, a linear model on 4 past values achieves near-optimal 1-step MSE ($\approx 0.05$) yet fails when rolled out 64 steps ahead (MSE $\approx 0.25$).
+- **长度可变，而且时间顺序严格：** 一篇文档、一段语音波形，或一条生命体征流，长度 $T$ 随样本而变；把顺序置换一下（*"Thank you for your"* $\to$ *"your thank for you"*）就会毁掉它的含义。
+- **序列内部的统计依赖：** 分开的各条轨迹可以独立抽取，但一条序列*内部*连续的项 $x_t$ 强烈依赖于前缀 $x_{<t} = (x_1, \ldots, x_{t-1})$，因而不满足独立同分布（independent and identically distributed, i.i.d.）。
+- **多步预测的缺口：** 在 $x_t = \sin(0.01t) + \epsilon_t$ 上，用过去 4 个值做的线性模型，1 步均方误差接近最优（$\approx 0.05$），但向前滚动推演 64 步就会失败（均方误差 $\approx 0.25$）。
 :::
 
 ::: {.col .fig}
@@ -694,14 +419,14 @@ Working with Sequences<br>**autoregression · fixed windows vs. latent state · 
 :::
 :::
 
-::: {.slide title="Taxonomy of Sequence Learning Problems"}
-[Problem Formulation]{.kicker}
+::: {.slide title="序列学习问题的分类（Taxonomy of Sequence Learning Problems）"}
+[问题表述]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Supervised sequence mappings:** Tasks may map a variable-length sequence to a single category (**Sequence-to-Label**), expand a fixed input into a sequence (**Fixed-to-Sequence**), or transduce an input sequence $\mathbf{x}_{1:T}$ into an unaligned target sequence $\mathbf{y}_{1:T'}$ (**Sequence-to-Sequence**).
-- **Unsupervised density estimation:** Modeling the joint probability $P(x_1, \ldots, x_T)$ requires **zero external labels** because every entry $x_t$ serves as the supervised target for its own prefix $x_{<t}$.
-- **Dual utility:** A joint sequence distribution supports both candidate likelihood ranking (e.g., ASR rescoring) and ancestral generation.
+- **有监督的序列映射：** 任务可以把一条可变长序列映射到单个类别（class），也就是**序列到标签**（Sequence-to-Label）；把一个固定输入展开成一条序列，也就是**固定到序列**（Fixed-to-Sequence）；或把输入序列 $\mathbf{x}_{1:T}$ 转换成一条未对齐的目标序列 $\mathbf{y}_{1:T'}$，也就是**序列到序列**（Sequence-to-Sequence）。
+- **无监督（unsupervised）的密度估计（density estimation）：** 对联合概率 $P(x_1, \ldots, x_T)$ 建模**不需要任何外部标签**，因为每一项 $x_t$ 都充当它自己的前缀 $x_{<t}$ 的监督目标。
+- **双重用途：** 序列的联合分布既可以给候选的似然排序（例如自动语音识别（automatic speech recognition, ASR）的重打分），也可以做祖先生成（ancestral generation）。
 :::
 
 ::: {.col .fig .big}
@@ -710,16 +435,16 @@ Working with Sequences<br>**autoregression · fixed windows vs. latent state · 
 :::
 :::
 
-::: {.slide title="Autoregressive Forecasting and Growing Prefixes"}
-[Autoregressive Models]{.kicker}
+::: {.slide title="自回归预测与不断变长的前缀（Autoregressive Forecasting and Growing Prefixes）"}
+[自回归模型]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$P(x_t \mid x_1, \ldots, x_{t-1}) = P(x_t \mid x_{<t}), \qquad \hat{x}_t = \mathbb{E}[x_t \mid x_{<t}]$$
 
-- **Why "autoregressive":** Both the conditioning features $x_{<t}$ and the regression target $x_t$ come from the *exact same* underlying series.
-- **The variable-dimension obstacle:** At $t = 2$, $x_{<2}$ has 1 feature; at $t = 500$, $x_{<500}$ has 499 features. Fixed-input predictors require a constant feature dimension.
-- **Two compression strategies:** Either **truncate** $x_{<t}$ to a fixed window of $m$ recent steps or update a **recursive latent state** $\mathbf{h}_{t-1}$.
+- **为什么叫“自回归”：** 作为条件的特征 $x_{<t}$ 和回归目标 $x_t$ 来自*完全同一条*底层序列。
+- **维数会变这一障碍：** 在 $t = 2$ 时，$x_{<2}$ 有 1 个特征；在 $t = 500$ 时，$x_{<500}$ 有 499 个特征。输入大小固定的预测器要求特征维数（dimension）恒定。
+- **两种压缩策略：** 要么把 $x_{<t}$ **截断**成最近 $m$ 步的固定窗口，要么更新一个**递归的潜变量状态** $\mathbf{h}_{t-1}$。
 :::
 
 ::: {.col .fig}
@@ -728,19 +453,19 @@ $$P(x_t \mid x_1, \ldots, x_{t-1}) = P(x_t \mid x_{<t}), \qquad \hat{x}_t = \mat
 :::
 :::
 
-::: {.slide title="Fixed Windows vs. Latent Autoregressive State"}
-[Two Compression Strategies]{.kicker}
+::: {.slide title="固定窗口与潜变量自回归状态（Fixed Windows vs. Latent Autoregressive State）"}
+[两种压缩策略]{.kicker}
 
-Both strategies cast sequence forecasting as fixed-input prediction, differing in how they bound memory:
+两种策略都把序列预测写成输入大小固定的预测，差别在于它们如何给记忆加上界：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Strategy 1 — Fixed $m$-Step Window:** Condition strictly on the $m$ most recent observations $(x_{t-m}, \ldots, x_{t-1})$ and discard $x_{\le t-m-1}$:
+- **策略 1——固定的 $m$ 步窗口：** 严格只以最近的 $m$ 个观测 $(x_{t-m}, \ldots, x_{t-1})$ 为条件，丢掉 $x_{\le t-m-1}$：
   $$\hat{x}_t = f(x_{t-m}, \ldots, x_{t-1})$$
-  Simple and parallelizable across all $t$, but enforces a **hard memory horizon** of $m$ steps (the foundation of $n$-gram models).
-- **Strategy 2 — Latent Autoregressive Summary:** Maintain a fixed-dimension vector $\mathbf{h}_t \in \mathbb{R}^h$ updated recursively at every step:
+  对所有的 $t$ 都简单，也可以并行，但强制了一条 $m$ 步的**硬记忆视界**（$n$ 元语法模型的基础）。
+- **策略 2——潜变量自回归摘要：** 维护一个维数固定的向量 $\mathbf{h}_t \in \mathbb{R}^h$，每一步递归更新：
   $$\mathbf{h}_t = g(\mathbf{h}_{t-1}, x_t)$$
-  Predictions read out $\hat{x}_{t+1} = f(\mathbf{h}_t)$, summarizing arbitrarily long histories in $O(1)$ space (the foundation of RNNs and state space models).
+  预测由 $\hat{x}_{t+1} = f(\mathbf{h}_t)$ 读出，用 $O(1)$ 的空间概括任意长的历史（循环神经网络与状态空间模型的基础）。
 :::
 
 ::: {.col .fig}
@@ -749,16 +474,16 @@ Both strategies cast sequence forecasting as fixed-input prediction, differing i
 :::
 :::
 
-::: {.slide title="The Chain Rule Factors Joint Sequence Probabilities"}
-[Probabilistic Foundation]{.kicker}
+::: {.slide title="链式法则把序列的联合概率分解开来（The Chain Rule Factors Joint Sequence Probabilities）"}
+[概率基础]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$P(x_1, \ldots, x_T) = \prod_{t=1}^T P(x_t \mid x_{<t})$$
 
-- **Exact equivalence:** Modeling one-step conditionals $P(x_t \mid x_{<t})$ completely specifies the joint probability over the entire sequence.
-- **Log-domain scoring:** Multiplying hundreds of probabilities in $(0, 1)$ underflows `float32` to $0.0$; we instead sum log-probabilities $\sum_{t=1}^T \log P(x_t \mid x_{<t})$.
-- **Causal left-to-right ordering:** Factoring forward in time aligns with physical causality and enables step-by-step ancestral sampling.
+- **精确的等价：** 对单步条件 $P(x_t \mid x_{<t})$ 建模，就完整地确定了整条序列上的联合概率。
+- **在对数域里打分：** 把几百个落在 $(0, 1)$ 里的概率乘起来，会让 `float32` 下溢成 $0.0$；我们改为把对数概率加起来，$\sum_{t=1}^T \log P(x_t \mid x_{<t})$。
+- **因果的从左到右：** 沿时间正向分解，与物理上的因果一致，也使逐步的祖先采样（ancestral sampling）成为可能。
 :::
 
 ::: {.col .fig}
@@ -767,16 +492,16 @@ $$P(x_1, \ldots, x_T) = \prod_{t=1}^T P(x_t \mid x_{<t})$$
 :::
 :::
 
-::: {.slide title="The Markov Condition: Bounded Memory Horizons"}
-[Statistical Assumptions]{.kicker}
+::: {.slide title="马尔可夫条件：有界的记忆视界（The Markov Condition: Bounded Memory Horizons）"}
+[统计假设]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$P(x_t \mid x_1, \ldots, x_{t-1}) = P(x_t \mid x_{t-m}, \ldots, x_{t-1})$$
 
-- **$m^\textrm{th}$-order Markov condition:** The future $x_t$ is conditionally independent of the distant past $x_{\le t-m-1}$ given the $m$ most recent observations.
-- **First-order case ($m = 1$):** Each entry depends solely on its immediate predecessor, $P(x_{1:T}) = P(x_1)\prod_{t=2}^T P(x_t \mid x_{t-1})$.
-- **Approximation vs. tractability:** Natural language is never truly Markov, yet bounded windows make count tables and finite-context models tractable.
+- **$m^\textrm{th}$ 阶马尔可夫条件：** 给定最近的 $m$ 个观测，未来的 $x_t$ 与久远的过去 $x_{\le t-m-1}$ 条件独立。
+- **一阶情形（$m = 1$）：** 每一项只依赖紧挨着的前一项，$P(x_{1:T}) = P(x_1)\prod_{t=2}^T P(x_t \mid x_{t-1})$。
+- **近似与可处理性：** 自然语言从不是真正的马尔可夫过程，但有界窗口让计数表和有限上下文的模型变得可处理。
 :::
 
 ::: {.col .fig}
@@ -785,14 +510,14 @@ $$P(x_t \mid x_1, \ldots, x_{t-1}) = P(x_t \mid x_{t-m}, \ldots, x_{t-1})$$
 :::
 :::
 
-::: {.slide title="Stationarity: Time-Homogeneous Transition Dynamics"}
-[Statistical Assumptions]{.kicker}
+::: {.slide title="平稳性：时间齐次的转移动态（Stationarity: Time-Homogeneous Transition Dynamics）"}
+[统计假设]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Time-invariant conditional law:** Fitting a *single* shared predictor $f$ across all steps $t \in \{m+1, \ldots, T\}$ assumes the transition distribution $P(x_t \mid x_{t-m:t-1})$ does not drift with $t$.
-- **Stationary dynamics vs. evolving values:** A fixed transition rule does *not* force the marginal $P(x_t)$ to stay constant—a novel's closing paragraph differs from its opening line because the same rule evaluates on a different context.
-- **Pooling sliding windows:** Stationarity justifies extracting $T - m$ training pairs from a single length-$T$ trajectory.
+- **不随时间变化的条件规律：** 在所有步 $t \in \{m+1, \ldots, T\}$ 上拟合*同一个*共享的预测器 $f$，是在假设转移分布 $P(x_t \mid x_{t-m:t-1})$ 不随 $t$ 漂移。
+- **平稳的动态与仍在变化的取值：** 固定的转移规则*并不*迫使边缘分布 $P(x_t)$ 保持不变——一部小说的结尾段落和开头一句不同，是因为同一条规则作用在不同的上下文上。
+- **把滑动窗口汇集起来：** 平稳性使得从一条长度为 $T$ 的轨迹中抽出 $T - m$ 个训练配对是合理的。
 :::
 
 ::: {.col .fig .big}
@@ -801,17 +526,17 @@ $$P(x_t \mid x_1, \ldots, x_{t-1}) = P(x_t \mid x_{t-m}, \ldots, x_{t-1})$$
 :::
 :::
 
-::: {.slide title="Synthetic Benchmark: A Noisy Sine Wave"}
-[Controlled Ground-Truth Experiment]{.kicker}
+::: {.slide title="合成基准：带噪声的正弦波（Synthetic Benchmark: A Noisy Sine Wave）"}
+[真值已知的受控实验]{.kicker}
 
-To test fixed-window autoregression where the true dynamics are known analytically, we generate $T = 1000$ steps of a noisy sine wave with period $2\pi / 0.01 \approx 628$ steps:
+为了在真实动态可以解析知道的地方检验固定窗口自回归，我们生成 $T = 1000$ 步带噪声的正弦波，周期为 $2\pi / 0.01 \approx 628$ 步：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Data-generating process:**
+- **数据生成过程：**
   $$x_t = \sin(0.01\,t) + \epsilon_t, \qquad \epsilon_t \stackrel{\textrm{i.i.d.}}{\sim} \mathcal{N}(0, 0.2^2)$$
-- **Signal-to-noise scale:** The noiseless wave changes by at most $0.01$ per step ($|\cos(0.01t)| \cdot 0.01 \le 0.01$), whereas the additive white noise has standard deviation $\sigma = 0.2$ ($20\times$ larger than a single step's signal increment) and irreducible variance $\sigma^2 = 0.04$.
-- **Train/validation split:** The first `num_train = 600` windows (~1 full period) form the training set; the remaining windows test out-of-sample forecasting.
+- **信号相对噪声的尺度：** 无噪声的波每一步至多变化 $0.01$（$|\cos(0.01t)| \cdot 0.01 \le 0.01$），而加性白噪声（white noise）的标准差 $\sigma = 0.2$（比单步的信号增量大 $20\times$），不可约方差 $\sigma^2 = 0.04$。
+- **训练 / 验证划分：** 前 `num_train = 600` 个窗口（大约 1 个完整周期）构成训练集；其余窗口用来检验样本外（out-of-sample）的预测。
 :::
 
 ::: {.col .fig}
@@ -820,15 +545,15 @@ To test fixed-window autoregression where the true dynamics are known analytical
 :::
 :::
 
-::: {.slide title="Turning a Time Series into Sliding Lag Windows"}
-[Supervised Feature Construction]{.kicker}
+::: {.slide title="把时间序列变成滑动的滞后窗口（Turning a Time Series into Sliding Lag Windows）"}
+[有监督的特征构造]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 @-sequence-training-3
 
-- **Vectorized lag stacking:** Slicing four shifted views of `self.x` builds the $(T - m) \times m = 996 \times 4$ feature matrix paired with target column $\mathbf{y} \in \mathbb{R}^{996 \times 1}$.
-- **Chronological split:** Rows $1\text{--}600$ ($t = 5\text{--}604$) train the model; rows $601\text{--}996$ ($t = 605\text{--}1000$) evaluate out-of-sample forecasting.
+- **向量化的滞后堆叠：** 把 `self.x` 切成四段错开的视图，就得到 $(T - m) \times m = 996 \times 4$ 的特征矩阵，与目标列 $\mathbf{y} \in \mathbb{R}^{996 \times 1}$ 配对。
+- **按时间先后划分：** 第 $1\text{--}600$ 行（$t = 5\text{--}604$）用来训练模型；第 $601\text{--}996$ 行（$t = 605\text{--}1000$）用来评估样本外的预测。
 :::
 
 ::: {.col .fig}
@@ -837,29 +562,29 @@ To test fixed-window autoregression where the true dynamics are known analytical
 :::
 :::
 
-::: {.slide title="Training a Linear Autoregressor on Four Lags"}
-[Model & One-Step Evaluation Setup]{.kicker}
+::: {.slide title="在四个滞后上训练线性自回归（Training a Linear Autoregressor on Four Lags）"}
+[模型与单步评估的设置]{.kicker}
 
-We fit an ordinary linear regression model $\hat{x}_t = w_1 x_{t-4} + w_2 x_{t-3} + w_3 x_{t-2} + w_4 x_{t-1} + b$ by minimizing 1-step mean squared error over 5 epochs of minibatch SGD ($\eta = 0.01$, batch size $16$):
+我们拟合普通的线性回归 $\hat{x}_t = w_1 x_{t-4} + w_2 x_{t-3} + w_3 x_{t-2} + w_4 x_{t-1} + b$，用小批量（minibatch）随机梯度下降（stochastic gradient descent, SGD）最小化 1 步均方误差，共 5 轮（$\eta = 0.01$，批量（batch）大小 $16$）：
 
 @-sequence-training-4
 
 @-sequence-prediction-1
 
 ::: {.d2l-note}
-**One-Step Evaluation Protocol:** In `onestep_preds = model(features)`, every prediction $\hat{x}_t$, even in the validation region $t > 604$, is conditioned on the four **true observed** values $(x_{t-4}, x_{t-3}, x_{t-2}, x_{t-1})$ from the dataset.
+**单步评估协议：** 在 `onestep_preds = model(features)` 里，每一次预测 $\hat{x}_t$，哪怕落在验证区域 $t > 604$，都以数据集（dataset）里四个**真实观测到的**值 $(x_{t-4}, x_{t-3}, x_{t-2}, x_{t-1})$ 为条件。
 :::
 :::
 
-::: {.slide title="One-Step-Ahead Forecasts Track the Ground Truth"}
-[One-Step-Ahead Results]{.kicker}
+::: {.slide title="单步预测紧跟真值（One-Step-Ahead Forecasts Track the Ground Truth）"}
+[单步预测的结果]{.kicker}
 
-Conditioned on the four true preceding measurements at every step, the linear model tracks the underlying sine wave cleanly across both training and validation splits:
+在每一步都以四个真实的前序测量为条件时，这个线性模型在训练划分和验证划分上都干净地跟上了底层的正弦波：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Near-optimal 1-step denoising:** Across the entire trajectory $t \in [5, 1000]$, the 1-step predictions (magenta dashed curve) smooth out the $\sigma = 0.2$ Gaussian fluctuations and follow the true wave phase.
-- **Generalization beyond $t = 604$:** Because the sine wave's transition dynamics are stationary, the linear rule fitted on the first 600 steps transfers seamlessly to steps $605\text{--}1000$ whenever ground-truth lag windows are supplied.
+- **接近最优的 1 步去噪：** 在整条轨迹 $t \in [5, 1000]$ 上，1 步预测（品红虚线）抹平了 $\sigma = 0.2$ 的高斯（Gaussian）波动，并跟上真实波的相位。
+- **$t = 604$ 之后的泛化（generalization）：** 因为正弦波的转移动态是平稳的，在前 600 步上拟合的线性规则，只要给出的是真值滞后窗口，就能顺当地用到第 $605\text{--}1000$ 步。
 :::
 
 ::: {.col .fig .big}
@@ -868,10 +593,10 @@ Conditioned on the four true preceding measurements at every step, the linear mo
 :::
 :::
 
-::: {.slide title="Multistep Rollout: Feeding Predictions Back In"}
-[Autoregressive Rollout Mechanics]{.kicker}
+::: {.slide title="多步滚动推演：把预测送回去（Multistep Rollout: Feeding Predictions Back In）"}
+[自回归滚动推演的机制]{.kicker}
 
-When true observations stop at $t = 604$, forecasting $\hat{x}_{605}, \ldots, \hat{x}_{1000}$ requires an autoregressive **rollout** that substitutes each predicted value $\hat{x}_{t+k}$ into the input window for all subsequent steps:
+当真实观测在 $t = 604$ 停止时，要预测 $\hat{x}_{605}, \ldots, \hat{x}_{1000}$，就需要一次自回归的**滚动推演**：把每个预测值 $\hat{x}_{t+k}$ 代进其后所有步的输入窗口：
 
 ::: {.cols .vc}
 ::: {.col}
@@ -883,7 +608,7 @@ $$\begin{aligned}
 \hat{x}_{t+5} &= f(\hat{x}_{t+1}, \hat{x}_{t+2}, \hat{x}_{t+3}, \hat{x}_{t+4})
 \end{aligned}$$
 
-- **Self-conditioned horizon:** By step $t + m + 1$ ($k = 5$ for $m = 4$), zero true observations remain in the window; the model runs purely on its own outputs.
+- **自条件的视界：** 到第 $t + m + 1$ 步（$m = 4$ 时 $k = 5$），窗口里已经没有真实观测；模型完全在自己的输出上运行。
 :::
 
 ::: {.col .fig}
@@ -892,15 +617,15 @@ $$\begin{aligned}
 :::
 :::
 
-::: {.slide title="Catastrophic Rollout Failure Beyond Step 604"}
-[Multistep Rollout Results]{.kicker}
+::: {.slide title="第 604 步之后滚动推演灾难性地失败（Catastrophic Rollout Failure Beyond Step 604）"}
+[多步滚动推演的结果]{.kicker}
 
-Despite its low 1-step validation error, rolling the exact same linear model forward from $t = 604$ without fresh observations fails completely to reproduce the sine wave:
+尽管 1 步验证误差很低，把同一个线性模型从 $t = 604$ 起、在没有新观测的情况下向前滚动，却完全无法重现正弦波：
 
 ::: {.cols .vc}
 ::: {.col}
-- **No oscillation:** Starting from the level of the final observed window $(x_{601}, x_{602}, x_{603}, x_{604})$, the rollout curve (magenta) never turns upward or downward with the wave.
-- **Slow exponential decay to a fixed point:** Instead of oscillating with period $628$, the trajectory flattens immediately and drifts monotonically toward a constant asymptote while the true series completes another half-cycle.
+- **没有振荡：** 从最后那个观测窗口 $(x_{601}, x_{602}, x_{603}, x_{604})$ 的水平出发，滚动推演曲线（品红）从不随着波向上或向下转折。
+- **缓慢地指数衰减到一个不动点：** 它并不以周期 $628$ 振荡，而是立刻变平，并单调地漂向一条常数渐近线，与此同时真实序列又走完了半个周期。
 :::
 
 ::: {.col .fig .big}
@@ -909,16 +634,16 @@ Despite its low 1-step validation error, rolling the exact same linear model for
 :::
 :::
 
-::: {.slide title="Why One-Step MSE Learns a Moving Average"}
-[Statistical Diagnosis of the Failure]{.kicker}
+::: {.slide title="为什么一步均方误差学到的是移动平均（Why One-Step MSE Learns a Moving Average）"}
+[这次失败的统计诊断]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 @sequence-multistep-rollout-1
 
-- **1-step MSE rewards noise averaging:** Weights $w_i \approx 0.25$ cut white-noise variance fourfold ($\sigma^2/4 = 0.01$) with negligible 1-step phase bias ($\sim 10^{-4}$).
-- **Why 1-step MSE rejects the true oscillator:** The exact noiseless recurrence $x_t = 2\cos(0.01)x_{t-1} - x_{t-2}$ amplifies noise variance $5\times$ ($5\sigma^2 = 0.20$).
-- **Fixed-point rollout collapse:** Fed its own outputs, a moving average cannot oscillate and decays toward $x^* = b / (1 - \sum w_i)$.
+- **1 步均方误差奖励对噪声做平均：** 权重 $w_i \approx 0.25$ 把白噪声方差切成四分之一（$\sigma^2/4 = 0.01$），而 1 步的相位偏差可以忽略（$\sim 10^{-4}$）。
+- **为什么 1 步均方误差拒绝真实的振荡关系：** 无噪声时的精确递推 $x_t = 2\cos(0.01)x_{t-1} - x_{t-2}$ 会把噪声方差放大 $5\times$（$5\sigma^2 = 0.20$）。
+- **滚动推演塌向不动点：** 吃进自己的输出之后，移动平均无法振荡，并衰减向 $x^* = b / (1 - \sum w_i)$。
 :::
 
 ::: {.col .fig}
@@ -927,16 +652,16 @@ Despite its low 1-step validation error, rolling the exact same linear model for
 :::
 :::
 
-::: {.slide title="Vectorized k-Step-Ahead Rollout Across All Starts"}
-[Measuring Degradation Across Horizons]{.kicker}
+::: {.slide title="在所有起点上向量化的 k 步滚动推演（Vectorized k-Step-Ahead Rollout Across All Starts）"}
+[度量各个视界上的变差]{.kicker}
 
-To measure forecast quality as a function of lookahead horizon $k \in \{1, 4, 16, 64\}$, `k_step_pred` rolls the model forward $k$ steps simultaneously from every valid starting index in the series:
+为了把预测质量写成前瞻视界 $k \in \{1, 4, 16, 64\}$ 的函数，`k_step_pred` 从序列中每一个有效起始下标同时向前滚动 $k$ 步：
 
 ::: {.cols .vc}
 ::: {.col}
 @-sequence-prediction-4
 
-- **Phase delay and amplitude damping:** At $k = 1$ and $k = 4$, forecasts hug the wave; by $k = 16$ and $k = 64$, the forecast is a visibly damped copy of the series delayed by $\approx k$ time steps.
+- **相位延迟与振幅阻尼：** 在 $k = 1$ 和 $k = 4$ 时，预测贴着波走；到了 $k = 16$ 和 $k = 64$，预测是序列的一份明显衰减的拷贝，延迟 $\approx k$ 个时间步。
 :::
 
 ::: {.col .fig}
@@ -945,10 +670,10 @@ To measure forecast quality as a function of lookahead horizon $k \in \{1, 4, 16
 :::
 :::
 
-::: {.slide title="Analytical Phase-Lag Error Growth with Horizon k"}
-[Quantitative Horizon Analysis]{.kicker}
+::: {.slide title="视界 k 上相位滞后误差的解析增长（Analytical Phase-Lag Error Growth with Horizon k）"}
+[视界的定量分析]{.kicker}
 
-Because the 4-lag moving average predicts roughly the level of the series $k$ steps earlier ($\hat{x}_{t+k} \approx \sin(0.01\,t)$), its $k$-step MSE equals the baseline 1-step noise floor ($0.05$) plus the mean squared distance the sine wave travels over $k$ steps:
+因为 4 个滞后的移动平均大致预测的是序列在 $k$ 步之前的水平（$\hat{x}_{t+k} \approx \sin(0.01\,t)$），它的 $k$ 步均方误差等于 1 步的噪声底（$0.05$）加上正弦波在 $k$ 步内走过的均方距离：
 
 $$\textrm{MSE}(k) \approx 0.05 + \frac{1}{2\pi}\int_0^{2\pi} \bigl(\sin(a + 0.01\,k) - \sin a\bigr)^2\,da = 0.05 + 1 - \cos(0.01\,k)$$
 
@@ -959,42 +684,41 @@ $$\textrm{MSE}(k) \approx 0.05 + \frac{1}{2\pi}\int_0^{2\pi} \bigl(\sin(a + 0.01
 
 ::: {.col}
 ::: {.d2l-note .warn}
-**Two Distinct Rollout Failure Modes:**
+**两种不同的滚动推演失败模式：**
 
-1. **Short-horizon objective mismatch (seen here):** The averaging model *damps* perturbations ($\sum w_i < 1$), so errors do not explode; rather, 1-step training never rewarded learning the curvature needed at $k = 64$.
-2. **Compounding rollout drift (exposure bias):** In models that *amplify* perturbations (such as autoregressive text generators or physics simulators), each step's prediction error shifts the input distribution at step $t+1$, causing errors to compound rapidly over long rollouts.
+1. **短视界上的目标不匹配（这里看到的）：** 平均模型*阻尼*扰动（$\sum w_i < 1$），所以误差不会爆炸；1 步训练从未奖励去学习 $k = 64$ 所需要的曲率。
+2. **滚动推演的复合漂移，即暴露偏差（exposure bias）：** 在*放大*扰动的模型里（例如自回归的文本生成器或物理模拟器），每一步的预测误差都会挪动第 $t+1$ 步的输入分布，使误差在长滚动推演上迅速复合。
 :::
 :::
 :::
 :::
 
-::: {.slide title="Concept Check: Autoregression & Rollout Dynamics"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：自回归与滚动推演的动态（Concept Check: Autoregression & Rollout Dynamics）"}
+[检验你的理解]{.kicker}
 
-Work through these three calculations to verify your grasp of autoregressive factorization and rollout behavior:
+做完下面三道计算，用来确认你掌握了自回归分解和滚动推演的行为：
 
-1. **Chain Rule vs. Markov Factorization:** Write out the exact 4-step factorization of $P(x_1, x_2, x_3, x_4)$ under (a) the general chain rule and (b) a $2^\textrm{nd}$-order Markov model ($m = 2$). Which factor changes?
-2. **Exact Moving-Average Rollout Limit:** Suppose a 4-lag linear model has exact weights $w_1 = w_2 = w_3 = w_4 = 1/4$ and bias $b = 0$, and the last 4 observed values are $(0.2, 0.4, 0.6, 0.8)$. What is the 1-step prediction $\hat{x}_{t+1}$, and to what exact constant does the infinite rollout converge?
-3. **Noise vs. Curvature Trade-Off:** If we reduce the noise standard deviation from $\sigma = 0.2$ down to $\sigma = 0$ and fit $m = 2$ lags, what weights $(w_1, w_2)$ on $(x_{t-2}, x_{t-1})$ will linear regression learn, and how will its 400-step rollout behave?
+1. **链式法则与马尔可夫分解：** 写出 $P(x_1, x_2, x_3, x_4)$ 在 (a) 一般链式法则和 (b) $2^\textrm{nd}$ 阶马尔可夫模型（$m = 2$）下的精确 4 步分解。哪一个因子变了？
+2. **移动平均滚动推演的精确极限：** 设一个 4 滞后线性模型的权重精确为 $w_1 = w_2 = w_3 = w_4 = 1/4$，偏置 $b = 0$，最后 4 个观测值是 $(0.2, 0.4, 0.6, 0.8)$。1 步预测 $\hat{x}_{t+1}$ 是多少，无限长的滚动推演收敛到哪个确切的常数？
+3. **噪声与曲率的权衡：** 如果把噪声标准差从 $\sigma = 0.2$ 降到 $\sigma = 0$，并拟合 $m = 2$ 个滞后，线性回归会在 $(x_{t-2}, x_{t-1})$ 上学到什么权重 $(w_1, w_2)$，它的 400 步滚动推演会怎样？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. **(a)** $P(x_1)\,P(x_2 \mid x_1)\,P(x_3 \mid x_1, x_2)\,P(x_4 \mid x_1, x_2, x_3)$. **(b)** Only the fourth factor changes, dropping $x_1$ to become $P(x_4 \mid x_2, x_3)$.
-2. **$\hat{x}_{t+1} = 0.5$** (immediately reversing the upward trend). Because $x_{t-3} + 2x_{t-2} + 3x_{t-1} + 4\hat{x}_t$ is a conserved invariant under $\hat{x}_t = \frac{1}{4}\sum_{i=1}^4 x_{t-i}$, the rollout converges to $(1(0.2) + 2(0.4) + 3(0.6) + 4(0.8)) / 10 = 6.0 / 10 = 0.60$.
-3. **Exact oscillator weights:** With $\sigma = 0$, $w_1 = -1$ (on $x_{t-2}$) and $w_2 = 2\cos(0.01) \approx 1.9999$ (on $x_{t-1}$), achieving zero 1-step error and oscillating perfectly forever during rollout.
+1. **(a)** $P(x_1)\,P(x_2 \mid x_1)\,P(x_3 \mid x_1, x_2)\,P(x_4 \mid x_1, x_2, x_3)$。**(b)** 只有第四个因子变了，丢掉 $x_1$，成为 $P(x_4 \mid x_2, x_3)$。
+2. **$\hat{x}_{t+1} = 0.5$**（立刻把上升趋势反转过来）。因为在 $\hat{x}_t = \frac{1}{4}\sum_{i=1}^4 x_{t-i}$ 之下，$x_{t-3} + 2x_{t-2} + 3x_{t-1} + 4\hat{x}_t$ 是一个守恒量，滚动推演收敛到 $(1(0.2) + 2(0.4) + 3(0.6) + 4(0.8)) / 10 = 6.0 / 10 = 0.60$。
+3. **精确的振荡器权重：** 当 $\sigma = 0$ 时，$w_1 = -1$（在 $x_{t-2}$ 上），$w_2 = 2\cos(0.01) \approx 1.9999$（在 $x_{t-1}$ 上），1 步误差为零，并且在滚动推演中永远完美地振荡。
 :::
 :::
 
-::: {.slide title="Summary: Key Concepts in Sequence Modeling"}
-[Section Takeaways]{.kicker}
+::: {.slide title="小结：序列建模的关键概念（Summary: Key Concepts in Sequence Modeling）"}
+[本节要点]{.kicker}
 
-| Concept | Mathematical Form | Key Property / Complexity | Practical Pitfall |
+| 概念 | 数学形式 | 关键性质 / 复杂度 | 实践中的陷阱 |
 |---|---|---|---|
-| **Chain-Rule Factorization** | $P(x_{1:T}) = \prod_{t=1}^T P(x_t \mid x_{<t})$ | Exact for any joint distribution; score via $\sum_t \log P(x_t \mid x_{<t})$ | Direct product $\prod_t P(x_t \mid x_{<t})$ underflows `float32` on long sequences |
-| **Fixed-Window Markov AR** | $P(x_t \mid x_{<t}) = P(x_t \mid x_{t-m:t-1})$ | Fixed input width $m$; parallelizable across all $T - m$ windows | Hard blindness to any dependency more than $m$ steps in the past |
-| **Latent Autoregressive State** | $\mathbf{h}_t = g(\mathbf{h}_{t-1}, x_t)$, $\hat{x}_{t+1} = f(\mathbf{h}_t)$ | $O(1)$ state dimension $h$ summarizes unbounded prefix $x_{\le t}$ | Sequential update dependency across $t$; lossy state bottleneck |
-| **Stationarity (Time-Homogeneity)** | $P(x_t \mid x_{t-m:t-1})$ independent of $t$ | Justifies pooling sliding windows from all $t$ into one dataset | Fails under regime shifts if transition dynamics drift over time |
-| **1-Step vs. $k$-Step Rollout** | $\hat{x}_{t+k} = f(\hat{x}_{t+k-m}, \ldots, \hat{x}_{t+k-1})$ | After $k > m$ steps, predictor runs purely on self-generated inputs | Low 1-step loss rewards local noise smoothing over long-range dynamics |
+| **链式法则分解** | $P(x_{1:T}) = \prod_{t=1}^T P(x_t \mid x_{<t})$ | 对任何联合分布都精确成立；用 $\sum_t \log P(x_t \mid x_{<t})$ 打分 | 直接的乘积 $\prod_t P(x_t \mid x_{<t})$ 在长序列上会让 `float32` 下溢 |
+| **固定窗口的马尔可夫自回归** | $P(x_t \mid x_{<t}) = P(x_t \mid x_{t-m:t-1})$ | 输入宽度固定为 $m$；在全部 $T - m$ 个窗口上可并行 | 对任何超过 $m$ 步的过去依赖完全看不见 |
+| **潜变量自回归状态** | $\mathbf{h}_t = g(\mathbf{h}_{t-1}, x_t)$, $\hat{x}_{t+1} = f(\mathbf{h}_t)$ | $O(1)$ 的状态维数 $h$ 概括无界前缀 $x_{\le t}$ | 跨 $t$ 的更新必须按顺序进行；状态瓶颈（bottleneck）是有损的 |
+| **平稳性（时间齐次）** | $P(x_t \mid x_{t-m:t-1})$ 与 $t$ 无关 | 使得把所有 $t$ 上的滑动窗口汇集成一个数据集是合理的 | 若转移动态随时间漂移，在区制变化下会失效 |
+| **1 步与 $k$ 步滚动推演** | $\hat{x}_{t+k} = f(\hat{x}_{t+k-m}, \ldots, \hat{x}_{t+k-1})$ | 在 $k > m$ 步之后，预测器完全跑在自己生成的输入上 | 很低的 1 步损失奖励的是局部的噪声平滑，而不是长程动态 |
 :::
-

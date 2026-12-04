@@ -54,14 +54,22 @@
 
 本书以三章简短的导论开篇：:numref:`chap_installation` 逐步讲解如何搭建一个用来运行代码的环境，:numref:`chap_notation` 总结我们的数学约定，:numref:`chap_introduction` 纵览深度学习的整体面貌。本书的其余部分组织成七个部分，其中两个核心部分——基础与进阶——的布局见 :numref:`fig_book_org`。
 
+::: {.content-hidden when-profile="staging"}
 ![本书的结构。从一章指向另一章的箭头表示后者建立在前者之上；从基础指向进阶部分的箭头表示，进阶部分的每一章都建立在基础之上。语言模型、图像模型和阁楼（Attic）这几个部分没有画出。](../img/front-book-org.svg)
 :label:`fig_book_org`
+:::
+
+::: {.content-visible when-profile="staging"}
+![本书的结构。从一章指向另一章的箭头表示后者建立在前者之上；从基础指向进阶部分的箭头表示，进阶部分的每一章都建立在基础之上。语言模型、图像模型和阁楼（Attic）这几个部分没有画出。](../img/front-book-org-staging.svg)
+:label:`fig_book_org`
+:::
 
 * **基础**。在 :numref:`chap_preliminaries` 中，我们让你迅速掌握动手做深度学习所需的实用前提：把数据作为张量来存储和操作，自动地计算导数（derivative），以及对概率和不确定性进行推理。接下来，:numref:`chap_regression` 和 :numref:`chap_classification` 把线性模型拟合到数据上，并引入本书几乎每一种方法的三种基本成分：一个带参数（parameter）的模型、一个度量其误差的损失函数，以及一个降低该损失的优化算法。:numref:`chap_perceptrons` 加入隐藏层（hidden layer）来构建深度网络，并追问为什么参数如此之多的模型仍然能够泛化到新的数据上。:numref:`chap_computation` 随后转向深度学习软件的机制：模型如何由可复用的模块组装起来、如何初始化、如何保存，以及如何在 GPU 上加速。这一部分的最后三章把领域本身的结构直接建进架构之中：:numref:`chap_cnn` 和 :numref:`chap_modern_cnn` 的卷积神经网络（convolutional neural network, CNN）利用图像的空间对称性，而 :numref:`chap_rnn` 的循环序列模型（recurrent sequence model）捕捉文本与时间序列的先后顺序。前五章最好按顺序阅读；在那之后，关于图像和序列的各章可以彼此独立地阅读。
 
 * **进阶**。这些章建立在基础部分的根基之上，发展当今前沿所使用的架构与训练方法。它们可以按若干种顺序来阅读，:numref:`fig_book_org` 中的箭头标明各章之间的依赖关系。基础部分在很大程度上把优化器、学习率（learning rate）调度和批量（batch）大小当作现成可用的配方，而 :numref:`chap_optimization` 则考察它们为什么有效，以及当模型扩大规模时它们必须如何适应。:numref:`chap_attention` 引入*注意力*机制（attention mechanism），使序列中的每一个位置都能直接从任何其他位置检索信息，而 :numref:`chap_transformers` 把这些层堆叠成支撑现代大语言模型的 Transformer 架构。:numref:`chap_modern_rnn` 经由状态空间模型重新审视循环：状态空间模型维持一个固定大小的状态，同时仍然对一个序列的所有位置并行地进行训练。:numref:`chap_performance` 以一个 Transformer 作为贯穿始终的例子，研究是什么在限制单个 GPU 上以及跨多个 GPU 时一个训练步的速度。:numref:`chap_reinforcement_learning` 和 :numref:`chap_deep_rl` 从监督学习（supervised learning）转向那些通过与环境交互、从奖励中学习的智能体，先从那些小到可以精确求解的表格式问题入手，再用神经网络扩大规模。最后，:numref:`chap_gans` 和 :numref:`chap_diffusion` 处理生成式建模（generative modeling）：要么通过生成器（generator）与判别器（discriminator）之间的一场极小极大博弈来合成新的数据，要么通过学习去迭代地逆转一个腐化过程（corruption process）。
 
-* **语言模型与图像模型**。语言模型部分目前仍在筹备之中，它把进阶部分的方法延伸到现代的大语言模型：编码器（encoder）、嵌入（embedding）与检索（:numref:`chap_lm_encoders`），预训练（pretraining）（:numref:`chap_lm_pretraining`），微调（fine-tuning）（:numref:`chap_lm_finetuning`），经由偏好与可验证奖励的对齐（alignment）（:numref:`chap_lm_rl`），智能体（:numref:`chap_lm_agents`），以及高效服务（serving）（:numref:`chap_lm_serving`）。图像模型部分（:numref:`chap_cv`）涵盖目标检测（object detection）、语义分割（semantic segmentation）和神经风格迁移（neural style transfer）；它从第一版沿用而来，并已列入即将进行的改写计划。
+* **语言模型与图像模型**。
+[语言模型部分目前仍在筹备之中，它将把进阶部分的方法延伸到现代的大语言模型。在这些章节写好之前，这一部分收录第一版的两章自然语言处理（natural language processing）：词嵌入（word embedding）与 BERT 的预训练（pretraining）（:numref:`chap_nlp_pretrain`），以及把它们用于情感分析（sentiment analysis）与自然语言推断（natural language inference）（:numref:`chap_nlp_app`）。]{.content-hidden when-profile="staging"}[语言模型部分目前仍在筹备之中，它把进阶部分的方法延伸到现代的大语言模型：编码器（encoder）、嵌入（embedding）与检索（:numref:`chap_lm_encoders`），预训练（pretraining）（:numref:`chap_lm_pretraining`），微调（fine-tuning）（:numref:`chap_lm_finetuning`），经由偏好与可验证奖励的对齐（alignment）（:numref:`chap_lm_rl`），智能体（:numref:`chap_lm_agents`），以及高效服务（serving）（:numref:`chap_lm_serving`）。]{.content-visible when-profile="staging"}图像模型部分（:numref:`chap_cv`）涵盖目标检测（object detection）、语义分割（semantic segmentation）和神经风格迁移（neural style transfer）；它从第一版沿用而来，并已列入即将进行的改写计划。
 
 * **深度学习数学**。这篇附录展开正文背后的数学基础。正文各章在陈述每一个数学结果的同时给出它的直觉，而把完整的证明、推导和更深入的背景指向这里。:numref:`chap_mdl-linear-algebra` 涵盖几何投影、特征分解（eigendecomposition）和奇异值分解（singular value decomposition）；:numref:`chap_mdl-calculus` 展开多元导数、梯度（gradient），以及自动微分的机制。:numref:`chap_mdl-optimization` 为 :numref:`chap_optimization` 中所观察到的那些经验行为提供理论保证，例如曲率为什么会给学习率设置一个上界。:numref:`chap_mdl-probability-statistics` 涵盖统计估计、贝叶斯推断（Bayesian inference）和泛化界；:numref:`chap_mdl-information-theory` 解释交叉熵（cross-entropy）所度量的是什么，以及概率分布（probability distribution）如何可以经由散度（divergence）和最优传输（optimal transport）来加以比较；:numref:`chap_mdl-dynamics` 则展开扩散以及基于流（flow）的生成模型背后的微分方程（differential equation）和随机过程（stochastic process）。对某个主题已经熟悉的读者可以跳过相应的那一章，或把它当作参考；对于其他所有人，这篇附录旨在充当一本自足的入门教科书。
 

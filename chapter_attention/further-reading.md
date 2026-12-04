@@ -46,7 +46,7 @@
 
 ### 长度泛化（generalization）与长上下文的利用（Length Generalization and Long-Context Utilization）
 
-:citet:`Chi.Fan.Rudnicky.ea.2023` 分析了 ALiBi 的有效感受野（receptive field），印证了我们在 :numref:`subsec_pos-experiment` 中的发现：平坦的困惑度（perplexity）外推反映的是局部开窗，而不是长程检索。对于没有位置编码的因果模型（NoPE，:cite:`Haviv.Ram.Press.ea.2022`），:citet:`Wang.Ji.Wu.ea.2024` 表明注意力熵随序列（sequence）长度增长，并且可以用逐头的温度缩放来抵消，这一机制在 Llama 4 的 NoPE 全局层中于推理（inference）时被使用 :cite:`Meta.2025`。最后，长文档上较低的总体困惑度并不能保证在整个窗口上都能有效检索：:citet:`Liu.Lin.Hewitt.ea.2024` 展示了*“迷失在中间”*现象，即当相关事实出现在长上下文的中部、而不是靠近开头或结尾时，准确率（accuracy）会显著下降（见 :numref:`sec_lm_long_context`）。
+:citet:`Chi.Fan.Rudnicky.ea.2023` 分析了 ALiBi 的有效感受野（receptive field），印证了我们在 :numref:`subsec_pos-experiment` 中的发现：平坦的困惑度（perplexity）外推反映的是局部开窗，而不是长程检索。对于没有位置编码的因果模型（NoPE，:cite:`Haviv.Ram.Press.ea.2022`），:citet:`Wang.Ji.Wu.ea.2024` 表明注意力熵随序列（sequence）长度增长，并且可以用逐头的温度缩放来抵消，这一机制在 Llama 4 的 NoPE 全局层中于推理（inference）时被使用 :cite:`Meta.2025`。最后，长文档上较低的总体困惑度并不能保证在整个窗口上都能有效检索：:citet:`Liu.Lin.Hewitt.ea.2024` 展示了*“迷失在中间”*现象，即当相关事实出现在长上下文的中部、而不是靠近开头或结尾时，准确率（accuracy）会显著下降[（见 :numref:`sec_lm_long_context`）]{.content-visible when-profile="staging"}。
 
 ## 代价（Cost）
 
@@ -58,11 +58,11 @@
 
 尽管 Mistral 7B :cite:`Jiang.Sablayrolles.Mensch.ea.2023` 在每一层都使用了滑动窗口（后来在 :cite:`Mistral.AI.2023` 中被去掉），后续架构把局部窗口与周期性的全局层交错：Gemma 2 中为 1:1 :cite:`Gemma.Team.2024`，Gemma 3 中为 5:1（$w = 1{,}024$，:cite:`Gemma.Team.2025`），`gpt-oss` 中为 1:1 且 $w = 128$ :cite:`OpenAI.2025`，Llama 4 中则是分块局部层与 NoPE 全局层配对 :cite:`Meta.2025`。
 
-在固定的位置窗口之外，与硬件对齐的*基于内容的稀疏（sparse）注意力*已经出现，用于长上下文的训练与解码（decode）（:numref:`sec_lm_sparse_attention`），包括*原生稀疏注意力*（Native Sparse Attention，NSA，:cite:`Yuan.Gao.Dai.ea.2025`）、*块注意力混合*（Mixture of Block Attention，MoBA，:cite:`Lu.Jiang.Liu.ea.2025`），以及 *DeepSeek 稀疏注意力* :cite:`Liu.Mei.Lin.ea.2025`。
+在固定的位置窗口之外，与硬件对齐的*基于内容的稀疏（sparse）注意力*已经出现，用于长上下文的训练与解码（decode）[（:numref:`sec_lm_sparse_attention`）]{.content-visible when-profile="staging"}，包括*原生稀疏注意力*（Native Sparse Attention，NSA，:cite:`Yuan.Gao.Dai.ea.2025`）、*块注意力混合*（Mixture of Block Attention，MoBA，:cite:`Lu.Jiang.Liu.ea.2025`），以及 *DeepSeek 稀疏注意力* :cite:`Liu.Mei.Lin.ea.2025`。
 
 ### FlashAttention-2、FlashAttention-3 与 FlexAttention（FlashAttention-2, FlashAttention-3, and FlexAttention）
 
-继 FlashAttention :cite:`Dao.Fu.Ermon.ea.2022` 之后，*FlashAttention-2* :cite:`Dao.2024` 沿查询序列维度并行，并把归一化（normalization）推迟到键循环的末尾。在 Hopper GPU 上，*FlashAttention-3* :cite:`Shah.Bikshandi.Zhang.ea.2024` 把异步 Tensor Core 矩阵乘法与按 warp 专门化的 softmax 指数运算重叠，并通过非相干的正交预旋转支持 FP8。*FlexAttention* :cite:`Dong.Feng.Guessous.ea.2025` 把任意的得分修改闭包和块掩码编译成融合的 Triton 计算核（kernel），而并行的键值缓存（key–value cache, KV cache）解码计算核（:numref:`sec_lm_decode_kernels`）拆分键轴，并通过在线 softmax 归约部分状态 $(m_B, s_B, \mathbf{o}_B)$。
+继 FlashAttention :cite:`Dao.Fu.Ermon.ea.2022` 之后，*FlashAttention-2* :cite:`Dao.2024` 沿查询序列维度并行，并把归一化（normalization）推迟到键循环的末尾。在 Hopper GPU 上，*FlashAttention-3* :cite:`Shah.Bikshandi.Zhang.ea.2024` 把异步 Tensor Core 矩阵乘法与按 warp 专门化的 softmax 指数运算重叠，并通过非相干的正交预旋转支持 FP8。*FlexAttention* :cite:`Dong.Feng.Guessous.ea.2025` 把任意的得分修改闭包和块掩码编译成融合的 Triton 计算核（kernel），而并行的键值缓存（key–value cache, KV cache）解码计算核[（:numref:`sec_lm_decode_kernels`）]{.content-visible when-profile="staging"}拆分键轴，并通过在线 softmax 归约部分状态 $(m_B, s_B, \mathbf{o}_B)$。
 
 ### 门控递推与混合架构（Gated Recurrences and Hybrids）
 :label:`subsec_attention-fr-gated`
@@ -73,7 +73,7 @@
 
 ### 激活修补、叠加与解释（Activation Patching, Superposition, and Explanation）
 
-为了超越零值消融与均值消融（ablation）（:numref:`subsec_head-ablation`），*激活修补*把一次干净运行中的激活代入一次被破坏的运行，以分离因果通路 :cite:`Meng.Bau.Andonian.ea.2022,Wang.Variengien.Conmy.ea.2023`，并可通过 ACDC :cite:`Conmy.MavorParker.Lynch.ea.2023` 或一阶*归因修补*来自动化 :cite:`Nanda.2023,Kramar.Lieberum.Shah.ea.2024,Zhang.Nanda.2024,Heimersheim.Nanda.2024`。当特征数目超过残差流的维度时（*叠加*，:cite:`Elhage.Hume.Olsson.ea.2022`），*稀疏自编码器*和归因图把多义方向拆成单义特征 :cite:`Bricken.Templeton.Batson.ea.2023,Cunningham.Ewart.Riggs.ea.2024,Ameisen.Lindsey.Pearce.ea.2025`（:numref:`sec_lm_interpretability`）。这些干预工具也化解了 :citet:`Jain.Wallace.2019` 与 :citet:`Wiegreffe.Pinter.2019` 之间、关于注意力权重（attention weight）是否构成忠实解释的经典争论。
+为了超越零值消融与均值消融（ablation）（:numref:`subsec_head-ablation`），*激活修补*把一次干净运行中的激活代入一次被破坏的运行，以分离因果通路 :cite:`Meng.Bau.Andonian.ea.2022,Wang.Variengien.Conmy.ea.2023`，并可通过 ACDC :cite:`Conmy.MavorParker.Lynch.ea.2023` 或一阶*归因修补*来自动化 :cite:`Nanda.2023,Kramar.Lieberum.Shah.ea.2024,Zhang.Nanda.2024,Heimersheim.Nanda.2024`。当特征数目超过残差流的维度时（*叠加*，:cite:`Elhage.Hume.Olsson.ea.2022`），*稀疏自编码器*和归因图把多义方向拆成单义特征[（:numref:`sec_lm_interpretability`）]{.content-visible when-profile="staging"} :cite:`Bricken.Templeton.Batson.ea.2023,Cunningham.Ewart.Riggs.ea.2024,Ameisen.Lindsey.Pearce.ea.2025`。这些干预工具也化解了 :citet:`Jain.Wallace.2019` 与 :citet:`Wiegreffe.Pinter.2019` 之间、关于注意力权重（attention weight）是否构成忠实解释的经典争论。
 
 ### 作为算法的上下文学习（In-Context Learning as an Algorithm）
 

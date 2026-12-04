@@ -109,7 +109,8 @@ deploy:
 # _quarto-gh-pages.yml (site-url under <user>.github.io/<repo>/). The html
 # recipe does not depend on that profile, so drop _book/index.html first: a
 # leftover root-site render must not be published as the project site.
-# tools/gh_pages_prefix.py then rewrites the root-absolute navbar links.
+# tools/gh_pages_prefix.py then rewrites the root-absolute navbar links
+# and points the GitHub button at this fork (repo-url in the profile).
 # Pushing is the workflow's job (.github/workflows/pages.yml).
 .PHONY: html-gh-pages
 html-gh-pages:

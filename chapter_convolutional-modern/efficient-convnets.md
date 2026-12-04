@@ -3,33 +3,12 @@
 tab.interact_select('mxnet', 'pytorch', 'tensorflow', 'jax')
 ```
 
-# Efficient Convnets
+# 高效卷积网络（Efficient Convnets）
 :label:`sec_efficient_cnns`
 
-The architectures we studied so far were engineered to top academic accuracy
-leaderboards using datacenter GPUs. In real-world deployment, however, vast
-numbers of convolutional networks run on smartphones, smart cameras,
-autonomous vehicles, and embedded boards where latency, memory footprint, and
-battery draw are hard budgets: a model that busts its budget simply cannot
-ship, regardless of its benchmark accuracy. Consider a phone classifying
-frames from its camera in real time. VGG-16 requires 15.3 billion
-multiply-adds for a single $224 \times 224$ frame, which at 30 frames per
-second translates to 460 billion multiply-adds every second, while its 138
-million single-precision parameters consume 550 MB of RAM alongside every
-other app on the device. How can we shrink a convolutional network's cost by
-an order of magnitude, and what accuracy tradeoff does that entail?
+我们此前研究的架构（architecture），都是为了用数据中心 GPU 去登上学术准确率（accuracy）排行榜而设计的。可是到了真实的部署（deployment），大量卷积网络（convolutional network）跑在智能手机、智能相机、自动驾驶车辆和嵌入式板上，延迟（latency）、内存占用（memory footprint）和耗电都是硬预算：模型（model）一旦撑破预算，就根本无法交付，基准（benchmark）准确率再高也没有用。设想一部手机要实时（real time）地对相机里的每一帧（frame）做分类（classification）。VGG-16 处理单张 $224 \times 224$ 的帧就要 153 亿次乘加（multiply-accumulate, MAC），按每秒 30 帧算，就是每秒 4600 亿次乘加；与此同时，它的 1.38 亿个单精度（single-precision）参数（parameter）要占 550 MB 内存，和设备上的其他应用挤在一起。怎样才能把一个卷积网络的代价缩小一个数量级（order of magnitude），这又要在准确率上做怎样的权衡（tradeoff）？
 
-In this section, we explore three major ideas behind efficient convnet design.
-*Factorization* decomposes each dense convolution into a lightweight
-per-channel spatial filter paired with a $1 \times 1$ channel mixer. *Scaling
-and search* fix a strong building block and optimize stage depths, widths, and
-input resolution systematically. *Structural re-parameterization* trains a
-multi-branch architecture for easy optimization and then algebraically merges
-those branches into a single fast convolution for deployment. Along the way,
-we benchmark factorization directly in both accuracy and wall-clock time—and
-uncover a sobering lesson: theoretical multiply-add counts rarely tell the
-whole speed story, and whether factorization beats simply narrowing a dense
-model depends strongly on the scale of the task.
+本节探讨高效卷积网络（efficient convnet）设计背后的三个主要想法。*分解*（factorization）把每一次稠密卷积（dense convolution）拆成一个轻量的、逐通道的空间滤波器（filter），再配上一个 $1 \times 1$ 的通道（channel）混合器。*缩放与搜索*（scaling and search）先固定一个强的构建块（building block），再系统地优化各阶段（stage）的深度（depth）、宽度（width）和输入分辨率（resolution）。*结构重参数化*（structural re-parameterization）训练一个多分支（multi-branch）架构，让优化变得容易，再把这些分支在代数上合并成单独一个快速卷积，供部署使用。沿途我们直接从准确率和墙钟时间（wall-clock time）两方面衡量分解，并得出一个清醒的教训：理论上的乘加次数很少能讲完速度的全部故事；分解是否胜过单纯把稠密模型收窄（narrow），强烈取决于任务的规模。
 
 ```{.python .input #efficient-convnets-imports}
 %%tab mxnet
@@ -81,47 +60,24 @@ import time
 import time
 ```
 
-## Depthwise-Separable Networks
+## 深度可分离网络（Depthwise-Separable Networks）
 
-Because dense spatial convolutions consume the lion's share of a convnet's
-arithmetic, the most direct path to efficiency is factorizing the convolution
-layer itself.
+稠密的空间卷积占去一个卷积网络绝大部分的算术量，因此走向高效最直接的路，就是分解卷积层（convolutional layer）本身。
 
-### Depthwise-Separable Convolutions
+### 深度可分离卷积（Depthwise-Separable Convolutions）
 :label:`sec_depthwise_separable`
 
-A standard dense convolution scales with $c_\textrm{i} c_\textrm{o}$ because
-every output channel reads every input channel through its own spatial filter.
-In :numref:`subsec_resnext`, ResNeXt's grouped convolution broke that
-all-to-all coupling by partitioning channels into $g$ disjoint groups,
-restricting each output group to its matching input group and dividing both
-weights and multiply-adds by $g$. As :numref:`fig_conv_groups` illustrates,
-grouping turns the dense channel-connectivity matrix into a block-diagonal
-pattern.
+标准的稠密卷积按 $c_\textrm{i} c_\textrm{o}$ 缩放，因为每一个输出通道都通过自己的空间滤波器读取每一个输入通道。在 :numref:`subsec_resnext` 里，ResNeXt 的分组卷积（grouped convolution）打破了这种全对全（all-to-all）的耦合：把通道划分成 $g$ 个互不相交的组（group），每个输出组只能读取与它对应的输入组，权重（weight）和乘加因此都除以 $g$。如 :numref:`fig_conv_groups` 所示，分组把稠密的通道连接矩阵变成块对角（block-diagonal）的图案。
 
-![Input channels read by each output channel, for 8 input and 8 output channels. Each shaded cell is one $k_\textrm{h}\times k_\textrm{w}$ kernel; $g$ groups keep $1/g$ of them.](../img/conv-groups.svg)
+![每个输出通道所读取的输入通道，输入、输出各 8 个通道。每个带阴影的格子是一个 $k_\textrm{h}\times k_\textrm{w}$ 的卷积核（kernel）；$g$ 个组只保留其中的 $1/g$。](../img/conv-groups.svg)
 :label:`fig_conv_groups`
 
-Now push grouping all the way to its limit: $g = c_\textrm{i} = c_\textrm{o}$,
-so every group contains a single channel. This *depthwise convolution* applies
-one $k\times k$ spatial filter independently to each input channel with zero
-cross-channel mixing—the exact complement of a $1\times 1$ convolution
-(:numref:`subsec_1x1`), which mixes all channels at each pixel with zero
-spatial interaction. Chaining a depthwise $k\times k$ convolution and a
-*pointwise* $1\times 1$ convolution recovers both spatial filtering and
-channel mixing in two cheap steps, yielding a *depthwise-separable
-convolution* :cite:`chollet2017xception,howard2017mobilenet`.
-:numref:`fig_conv_depthwise` contrasts this two-stage factorization against
-the dense convolution it replaces.
+现在把分组推到尽头：$g = c_\textrm{i} = c_\textrm{o}$，于是每一组只含一个通道。这种*逐通道卷积*（depthwise convolution）对每个输入通道独立地施加一个 $k\times k$ 的空间滤波器，跨通道混合为零，因此恰好与一乘一卷积（1×1 convolution）互补。后者便是 :numref:`subsec_1x1` 里的 $1\times 1$ 卷积：它在每个像素（pixel）上混合全部通道，空间相互作用为零。把逐通道的 $k\times k$ 卷积和*逐点卷积*（pointwise convolution），也就是 $1\times 1$ 卷积，串在一起，就用两个便宜的步骤同时恢复空间滤波和通道混合，得到*深度可分离卷积*（depthwise-separable convolution）:cite:`chollet2017xception,howard2017mobilenet`。:numref:`fig_conv_depthwise` 把这种两阶段分解和它所替换的稠密卷积放在一起对照。
 
-![Three input and three output channels with $3\times 3$ kernels. Top: a dense convolution, in which every output channel reads every input channel through a kernel stack of its own. Bottom: a depthwise convolution filters each channel separately, once for all output channels, and a pointwise convolution mixes the channels with one $1\times 1$ kernel stack per output channel.](../img/arch-conv-depthwise.svg)
+![三个输入通道、三个输出通道，$3\times 3$ 卷积核。上：稠密卷积，每个输出通道都通过属于自己的一叠卷积核读取每一个输入通道。下：逐通道卷积对每个通道分开滤波，而且对全部输出通道只做这一次；逐点卷积再用每个输出通道各自的一叠 $1\times 1$ 卷积核来混合通道。](../img/arch-conv-depthwise.svg)
 :label:`fig_conv_depthwise`
 
-Let us quantify the savings. For an $h\times w$ output and a $k\times k$
-kernel, a dense convolution requires $hw\cdot c_\textrm{i} c_\textrm{o} k^2$
-multiply-adds, whereas the depthwise-separable pair requires
-$hw\cdot c_\textrm{i} k^2$ for spatial filtering plus
-$hw\cdot c_\textrm{i} c_\textrm{o}$ for pointwise mixing. Their ratio is
+我们来把这份节省量化。对 $h\times w$ 的输出和 $k\times k$ 的卷积核，稠密卷积需要 $hw\cdot c_\textrm{i} c_\textrm{o} k^2$ 次乘加，深度可分离的这一对则需要 $hw\cdot c_\textrm{i} k^2$ 次做空间滤波，外加 $hw\cdot c_\textrm{i} c_\textrm{o}$ 次做逐点混合。二者之比是
 
 $$
 \frac{h w \cdot c_\textrm{i} k^2 + h w \cdot c_\textrm{i} c_\textrm{o}}{h w \cdot c_\textrm{i} c_\textrm{o} k^2}
@@ -129,37 +85,18 @@ $$
 $$
 :eqlabel:`eq_depthwise_sep_ratio`
 
-and the exact same ratio holds for parameter counts. In
-:numref:`fig_conv_depthwise` ($c_\textrm{i} = c_\textrm{o} = k = 3$), the
-dense layer uses $3 \cdot 27 = 81$ weights versus $27 + 9 = 36$ for the
-separable pair (ratio $1/3 + 1/9 = 4/9$). Adding one more output channel costs
-27 new weights in the dense layer versus only 3 in the separable layer. Once
-$c_\textrm{o}$ is large and $k = 3$, the ratio approaches $1/9$: nearly a
-ninefold reduction in both weights and arithmetic.
+参数个数的比值也完全相同。在 :numref:`fig_conv_depthwise` 里（$c_\textrm{i} = c_\textrm{o} = k = 3$），稠密层用 $3 \cdot 27 = 81$ 个权重，可分离的这一对只用 $27 + 9 = 36$ 个（比值 $1/3 + 1/9 = 4/9$）。再增加一个输出通道，稠密层要新加 27 个权重，可分离层只加 3 个。一旦 $c_\textrm{o}$ 很大且 $k = 3$，比值就趋近 $1/9$：权重和算术量都将近降为原来的九分之一。
 
-Naturally, these savings are not free—they come from a structural constraint
-on the effective filter tensor. Because the separable pair applies a single
-spatial filter $\mathbf{D}_c$ to input channel $c$ and then linearly combines
-those filtered maps with scalar pointwise weights $P_{o,c}$, it is equivalent
-to a dense convolution whose kernels are forced into the factored form
-$\mathbf{K}_{o,c} = P_{o,c}\,\mathbf{D}_c$. Every output channel must share
-the same spatial filter on input channel $c$ (up to a scalar multiple),
-whereas a dense convolution can learn an arbitrary independent $k\times k$
-filter for every $(o, c)$ pair. Efficient networks accept this rank-1
-restriction and reinvest the freed budget into deeper or wider stages.
+当然，这些节省不是白来的——它们来自有效滤波器张量（tensor）上的一个结构约束。可分离的这一对先对输入通道 $c$ 施加单独一个空间滤波器 $\mathbf{D}_c$，再用标量（scalar）的逐点权重 $P_{o,c}$ 把这些滤波后的图线性组合起来，因此它等价于一次稠密卷积，只是其卷积核被强制写成因式形式 $\mathbf{K}_{o,c} = P_{o,c}\,\mathbf{D}_c$。每个输出通道在输入通道 $c$ 上必须共享同一个空间滤波器（最多差一个标量倍数），而稠密卷积可以为每一个 $(o, c)$ 对学到任意的、彼此独立的 $k\times k$ 滤波器。高效网络接受这种秩 1（rank-1）限制，把省下来的预算再投进更深或更宽的阶段。
 
-Let us verify the parameter ratio in code for a bias-free $3\times 3$ layer
-mapping 128 channels to 128 channels, where :eqref:`eq_depthwise_sep_ratio`
-predicts a reduction factor of $(1/128 + 1/9)^{-1} \approx 8.4$.
+我们在代码里核验这个参数比。取一个不带偏置（bias）的 $3\times 3$ 层，把 128 个通道映射到 128 个通道。:eqref:`eq_depthwise_sep_ratio` 预言的缩减倍数是 $(1/128 + 1/9)^{-1} \approx 8.4$。
 
 :begin_tab:`tensorflow`
-Keras layers take channels-last inputs, so `X` below has shape
-$(1, 32, 32, c_\textrm{i})$.
+Keras 的层接受通道在后（channels-last）的输入，因此下面的 `X` 形状（shape）为 $(1, 32, 32, c_\textrm{i})$。
 :end_tab:
 
 :begin_tab:`jax`
-Flax layers take channels-last inputs, so `X` below has shape
-$(1, 32, 32, c_\textrm{i})$.
+Flax 的层接受通道在后的输入，因此下面的 `X` 形状为 $(1, 32, 32, c_\textrm{i})$。
 :end_tab:
 
 ```{.python .input #channels-grouped-depthwise-and-depthwise-separable-convolutions}
@@ -224,84 +161,45 @@ p_sep = depthwise.kernel[...].size + pointwise.kernel[...].size
 p_dense, p_sep, p_dense / p_sep
 ```
 
-The dense layer uses 147,456 weights versus 17,536 for the separable pair—an
-exact $8.4\times$ reduction.
+稠密层用 147,456 个权重，可分离的这一对只用 17,536 个——恰好是 $8.4\times$ 的削减。
 
 :begin_tab:`mxnet`
-In Gluon, `groups=c_i` turns `nn.Conv2D` into a depthwise convolution.
+在 Gluon 里，`groups=c_i` 把 `nn.Conv2D` 变成逐通道卷积。
 :end_tab:
 
 :begin_tab:`pytorch`
-In PyTorch, `groups=c_i` turns `nn.Conv2d` into a depthwise convolution;
-any `groups` that divides both channel counts gives a grouped convolution.
+在 PyTorch 里，`groups=c_i` 把 `nn.Conv2d` 变成逐通道卷积；任何一个能同时整除两个通道数的 `groups`，给出的都是分组卷积。
 :end_tab:
 
 :begin_tab:`tensorflow`
-Keras has a separate `DepthwiseConv2D` layer; grouped convolutions use the
-`groups` argument of `Conv2D`.
+Keras 另有一个 `DepthwiseConv2D` 层；分组卷积使用 `Conv2D` 的 `groups` 参数。
 :end_tab:
 
 :begin_tab:`jax`
-In Flax, `feature_group_count=c_i` turns `nnx.Conv` into a depthwise
-convolution; it is the number of groups $g$.
+在 Flax 里，`feature_group_count=c_i` 把 `nnx.Conv` 变成逐通道卷积；它就是组数 $g$。
 :end_tab:
 
 ### MobileNet
 
-*MobileNet* :cite:`howard2017mobilenet` scaled depthwise-separable
-convolutions into a complete mobile-grade backbone. After a single dense stem
-convolution, every layer uses the block in :numref:`fig_dws_block`: a
-depthwise $3 \times 3$ convolution followed by a pointwise $1 \times 1$
-convolution, each paired with batch normalization and ReLU. Spatial
-downsampling is handled directly by stride-2 depthwise convolutions (avoiding
-separate pooling layers), and the model ends with NiN's global average pooling
-and a single linear layer (:numref:`sec_nin`). The ImageNet payoff was
-striking: MobileNet came within one percentage point of VGG-16 (70.6% vs.
-71.5% top-1 accuracy) using only 0.57 billion multiply-adds and 4.2 million
-parameters—$27\times$ less arithmetic and $33\times$ fewer parameters.
+*MobileNet* :cite:`howard2017mobilenet` 把深度可分离卷积扩展成一条完整的、移动级的骨干（backbone）。单独一次稠密的茎（stem）卷积之后，每一层都用 :numref:`fig_dws_block` 里的块：逐通道 $3 \times 3$ 卷积后面接逐点 $1 \times 1$ 卷积，每一次卷积都配上批量归一化（batch normalization, BatchNorm）和修正线性单元（rectified linear unit, ReLU）。空间下采样（downsampling）直接交给步幅（stride）为 2 的逐通道卷积（这样就不必另设池化（pooling）层），模型末尾则是 NiN 的全局平均池化（global average pooling）和单独一个线性层（linear layer）（:numref:`sec_nin`）。在 ImageNet 上的回报很醒目：MobileNet 的 top-1 准确率（top-1 accuracy）为 70.6%，与 VGG-16 的 71.5% 相差不到一个百分点，却只用 5.7 亿次乘加和 420 万个参数——算术量少 $27\times$，参数少 $33\times$。
 
-![A depthwise-separable block from $c_\textrm{i}$ to $c_\textrm{o}$ channels. The depthwise $3 \times 3$ convolution filters each input channel separately; the pointwise $1 \times 1$ convolution mixes the channels at each position; batch normalization and a ReLU follow each convolution.](../img/arch-dws-block.svg)
+![从 $c_\textrm{i}$ 个通道到 $c_\textrm{o}$ 个通道的深度可分离块。逐通道 $3 \times 3$ 卷积对每个输入通道分开滤波；逐点 $1 \times 1$ 卷积在每个位置上混合通道；每一次卷积之后都接批量归一化和 ReLU。](../img/arch-dws-block.svg)
 :label:`fig_dws_block`
 
-### The Inverted Bottleneck
+### 倒置瓶颈（The Inverted Bottleneck）
 
-Recall that a classic ResNet or ResNeXt bottleneck (:numref:`subsec_resnext`)
-*compresses* channels before its spatial filter: a $1 \times 1$ layer squeezes
-a wide representation into a narrow subspace so that the expensive dense
-$3 \times 3$ convolution stays affordable, and a second $1 \times 1$ layer
-expands back out. When the $3 \times 3$ layer is *depthwise*, however, that
-logic flips completely. A depthwise convolution is inexpensive even on wide
-feature maps, and because it learns only one spatial filter per channel, it
-actually benefits from running at high width.
+回想经典的 ResNet 或 ResNeXt 瓶颈（bottleneck）（:numref:`subsec_resnext`）：它在空间滤波器*之前*先*压缩*通道。一个 $1 \times 1$ 层把很宽的表示挤进一个窄的子空间（subspace），好让昂贵的稠密 $3 \times 3$ 卷积仍然负担得起，第二个 $1 \times 1$ 层再扩回去。可是当这个 $3 \times 3$ 层是*逐通道*的，这套逻辑就完全反过来。逐通道卷积即使作用在很宽的特征图（feature map）上也不贵；而且它每个通道只学一个空间滤波器，跑在高宽度上反而更有好处。
 
-*MobileNetV2* :cite:`sandler2018mobilenetv2` therefore *inverts* the
-bottleneck. The residual highway stays narrow (say, 24 channels); inside the
-block, a $1 \times 1$ expansion lifts it sixfold to 144 channels, a depthwise
-$3 \times 3$ convolution filters that expanded space, and a linear
-$1 \times 1$ projection compresses back down to 24 channels. Crucially, the
-final projection omits ReLU: applying a ReLU to a very thin bottleneck zeroes
-out negative coordinates and permanently discards information that later
-layers cannot recover. :numref:`fig_inverted_bottleneck` places the standard
-and inverted bottlenecks side by side.
+*MobileNetV2* :cite:`sandler2018mobilenetv2` 因此把瓶颈*倒置*过来，得到*倒置瓶颈*（inverted bottleneck）。残差通路（residual highway）保持很窄（比如说 24 个通道）；块的内部，一次 $1 \times 1$ 扩张（expansion）把它提升六倍，达到 144 个通道，逐通道 $3 \times 3$ 卷积在这个扩开的空间里滤波，再由一个线性的 $1 \times 1$ 投影（projection）压回 24 个通道。关键在于，最后这次投影省掉 ReLU：在非常细的瓶颈上施加 ReLU，会把负坐标清零，永久丢掉后面的层无法恢复的信息。:numref:`fig_inverted_bottleneck` 把标准瓶颈和倒置瓶颈并排放在一起。
 
-![A ResNet bottleneck block (left) and a MobileNetV2 inverted bottleneck (right); the input is at the bottom. The bottleneck narrows 256 channels to 64 for a dense $3 \times 3$ convolution and widens them again. The inverted bottleneck widens 24 channels to 144 for a depthwise $3 \times 3$ convolution, which learns one filter per channel, and projects back to 24 without a ReLU; the residual connection joins the thin ends.](../img/arch-inverted-bottleneck.svg)
+![ResNet 瓶颈块（左）与 MobileNetV2 倒置瓶颈（右）；输入在下方。瓶颈把 256 个通道收窄到 64，以便做稠密的 $3 \times 3$ 卷积，然后再把它们加宽。倒置瓶颈把 24 个通道加宽到 144，以便做逐通道 $3 \times 3$ 卷积，后者每个通道学一个滤波器，再投影回 24，而且不经过 ReLU；残差连接（residual connection）接在细的两端。](../img/arch-inverted-bottleneck.svg)
 :label:`fig_inverted_bottleneck`
 
-Because the residual shortcut connects the thin ends rather than the wide
-interiors, only compact tensors persist in memory between blocks—a major win
-on mobile processors where activation RAM is often tighter than flash storage
-for weights. We will encounter this exact inverted-bottleneck geometry again
-(with a larger $7 \times 7$ depthwise kernel moved to the front) in ConvNeXt
-(:numref:`sec_convnext`).
+因为残差捷径（residual shortcut）连接的是细的两端，而不是宽的内部，块与块之间留在内存里的只有紧凑的张量——这在移动处理器上是一大收获：那里激活（activation）所占的内存，往往比存放权重的闪存（flash storage）更紧。我们在 ConvNeXt（:numref:`sec_convnext`）里会再次遇到完全相同的倒置瓶颈几何，只是把一个更大的 $7 \times 7$ 逐通道卷积核挪到了最前面。
 
-### A Mini-MobileNet
+### 一个迷你 MobileNet（A Mini-MobileNet）
 
-To test depthwise-separable factorization firsthand on Fashion-MNIST, we build
-a compact MobileNetV1-style network using the clean block of
-:numref:`fig_dws_block` so the factorization itself stays front and center.
-Because every convolution is followed by batch normalization, all convolutions
-omit biases, and all convolutional and linear weights use He initialization
-(:numref:`sec_numerical_stability`).
+为了在 Fashion-MNIST 上亲手检验深度可分离分解，我们用 :numref:`fig_dws_block` 那个干净的块搭一个紧凑的、MobileNetV1 风格的网络，好让分解本身留在最显眼的位置。因为每一次卷积后面都跟着批量归一化，所有卷积都不带偏置，所有卷积权重和线性权重都用 He 初始化（He initialization）（:numref:`sec_numerical_stability`）。
 
 ```{.python .input #efficient-convnets-a-mini-mobilenet-1}
 %%tab mxnet
@@ -387,22 +285,9 @@ class DWSBlock(nnx.Module):
         return nnx.relu(self.bn2(self.pointwise(X)))
 ```
 
-As in VGG (:numref:`sec_vgg`), the architecture is specified cleanly as a list
-of `(out_channels, stride)` pairs. A stride-2 $3 \times 3$ stem lifts the
-single-channel input to 32 channels at half resolution; seven
-depthwise-separable blocks then double the channels and halve spatial
-resolution three times; and global average pooling plus a linear head emit the
-ten class logits.
+和 VGG（:numref:`sec_vgg`）一样，这个架构被干净地指定为一列 `(out_channels, stride)` 对。步幅为 2 的 $3 \times 3$ 茎把单通道输入提升到 32 个通道，分辨率减半；随后七个深度可分离块把通道数加倍，并把空间分辨率减半三次；全局平均池化再加上一个线性头（head），给出十个类别（class）的 logit。
 
-Here we also upgrade the optimizer to SGD with momentum 0.9, which accumulates
-an exponentially weighted moving average of past gradients so effective step
-sizes can reach up to ten times a plain SGD step at the same learning rate
-(:numref:`sec_momentum`). Because of this change in optimizer, do not compare
-the raw accuracies here directly with the plain-SGD ResNet-18 runs of
-:numref:`sec_resnet`. As before, the learning rate anneals smoothly to zero
-along a half-cosine (:numref:`sec_alexnet`) over the `num_steps` training
-steps (4,690 minibatches for 10 epochs), here using each framework's built-in
-cosine scheduler without warmup.
+这里我们还把优化器（optimizer）升级为动量（momentum）0.9 的随机梯度下降（stochastic gradient descent, SGD）。它累加过去梯度（gradient）的指数加权移动平均（exponentially weighted moving average），因此在同一个学习率（learning rate）下，有效步长最多可以达到普通 SGD 一步的十倍（:numref:`sec_momentum`）。因为优化器变了，不要把这里的原始准确率直接拿去和 :numref:`sec_resnet` 里普通 SGD 的 ResNet-18 运行比较。和先前一样，学习率沿着半余弦（half-cosine），在 `num_steps` 个训练步上平滑地退火（anneal）到零（:numref:`sec_alexnet`）（10 轮（epoch）共 4,690 个小批量（minibatch）），这里用的是各框架（framework）自带的余弦调度器（cosine scheduler），并且没有预热（warmup）。
 
 ```{.python .input #efficient-convnets-a-mini-mobilenet-2}
 %%tab mxnet
@@ -511,8 +396,7 @@ class MiniMobileNet(d2l.Classifier):
         return optax.sgd(schedule, momentum=0.9)
 ```
 
-Let us count `MiniMobileNet`'s trainable parameters and compare against a
-dense counterpart; we save `num_params` in `d2l` for reuse in later sections.
+我们来数一数 `MiniMobileNet` 的可训练参数，并与一个稠密的对照物比较；把 `num_params` 存进 `d2l`，供后面几节复用。
 
 ```{.python .input #efficient-convnets-a-mini-mobilenet-3}
 %%tab mxnet
@@ -559,24 +443,12 @@ assert model(jnp.zeros((1, 96, 96, 1))).shape == (1, 10)
 num_params(model)
 ```
 
-`MiniMobileNet` contains 542,474 trainable parameters. Replacing each
-separable block with an ordinary dense $3 \times 3$ convolution between the
-same widths would require
-$9 \sum_l c_{\textrm{i},l}\, c_{\textrm{o},l} = 4{,}663{,}296$ weights in the
-seven blocks alone—$8.8\times$ the 530,528 weights of our separable layers,
-approaching the asymptotic $9\times$ ceiling as channel width reaches 512.
+`MiniMobileNet` 含有 542,474 个可训练参数。若把每个可分离块换成同样宽度之间的普通稠密 $3 \times 3$ 卷积，仅仅这七个块就要
+$9 \sum_l c_{\textrm{i},l}\, c_{\textrm{o},l} = 4{,}663{,}296$ 个权重——是我们这些可分离层 530,528 个权重的 $8.8\times$，并随着通道宽度达到 512 而趋近渐近的 $9\times$ 上限。
 
-### Arithmetic, Accuracy, and Time
+### 算术量、准确率与时间（Arithmetic, Accuracy, and Time）
 
-How much accuracy does factorization trade away, and how much wall-clock speed
-does it actually buy? To find out, we first build `VGGSmall`, a dense
-VGG-style network (:numref:`sec_vgg`) matched to `MiniMobileNet`'s *parameter
-count*. Because each dense $3 \times 3$ layer uses roughly nine times as many
-weights as a separable block, matching the parameter budget caps `VGGSmall` at
-128 channels where `MiniMobileNet` reaches 512. Both models share batch
-normalization, He initialization, a global-average-pooling head, and the exact
-same training schedule. Keep in mind that matching parameters lets both the
-layer type and channel width vary together.
+分解在准确率上让出多少，又在墙钟时间上真正换回多少速度？为了弄清这一点，我们先搭建 `VGGSmall`，一个稠密的 VGG 式网络（:numref:`sec_vgg`），并把它的*参数量*对齐到 `MiniMobileNet`。因为每个稠密 $3 \times 3$ 层所用的权重，大约是一个可分离块的九倍，要对齐参数预算，`VGGSmall` 的通道最多只能到 128，而 `MiniMobileNet` 能到 512。两个模型共用批量归一化、He 初始化、全局平均池化头，以及完全相同的训练方案（training schedule）。要记住：把参数对齐，会让层的类型和通道宽度一起变化。
 
 ```{.python .input #efficient-convnets-training-and-comparison-1}
 %%tab mxnet
@@ -692,10 +564,7 @@ def max_pool(X):  # 2x2 windows, stride 2
     return nnx.max_pool(X, (2, 2), (2, 2))
 ```
 
-Before launching training, let us tally the exact multiply-add counts on
-$96 \times 96$ inputs. With "same" padding and stride $s$, an $h \times h$
-input maps to side $\lceil h/s \rceil$, and a grouped $k \times k$ convolution
-with $g$ groups costs $k^2 c_\textrm{i} / g$ multiply-adds per output element.
+开始训练之前，我们先精确盘点 $96 \times 96$ 输入上的乘加次数。在「same」填充（padding）和步幅 $s$ 下，$h \times h$ 的输入映射到边长 $\lceil h/s \rceil$；组数为 $g$ 的 $k \times k$ 分组卷积，每个输出元素花费 $k^2 c_\textrm{i} / g$ 次乘加。
 
 ```{.python .input #efficient-convnets-arithmetic-accuracy-and-time-1}
 def conv_macs(h, c_in, c_out, k=3, stride=1, groups=1):
@@ -728,20 +597,9 @@ macs = {'Mini-MobileNet': mobilenet_macs(MiniMobileNet().arch),
 macs, macs['VGG-style'] / macs['Mini-MobileNet']
 ```
 
-Despite matching in parameter count, `VGGSmall` executes 385 million
-multiply-adds per image while `MiniMobileNet` needs only 50 million—$7.7\times$
-less arithmetic. That gap reflects *where* each model places its weights:
-`VGGSmall` applies dense filters across high-resolution $96 \times 96$ to
-$24 \times 24$ feature maps, whereas nearly three-quarters of `MiniMobileNet`'s
-weights sit in its final two pointwise layers acting on tiny $6 \times 6$
-grids.
+尽管参数量已经对齐，`VGGSmall` 每张图像仍要做 3.85 亿次乘加，`MiniMobileNet` 只需要 5000 万次——算术量少 $7.7\times$。这个差距反映的是每个模型把权重*放在哪里*：`VGGSmall` 把稠密滤波器用在从 $96 \times 96$ 一直到 $24 \times 24$ 的高分辨率特征图上，而 `MiniMobileNet` 将近四分之三的权重，坐落在最后两个逐点层里，作用在小小的 $6 \times 6$ 网格上。
 
-On edge hardware, however, the decisive comparison is at *equal arithmetic*.
-To bring `VGGSmall` down to `MiniMobileNet`'s 50 million multiply-adds, we
-shrink every channel count by a factor of ~2.8 to `(11, 23, 46, 46)` (`narrow`
-above), leaving just 76,000 parameters—one-seventh of `MiniMobileNet`'s
-weight count. Let us train all three models for 10 epochs on $96 \times 96$
-Fashion-MNIST.
+在边缘硬件（edge hardware）上，决定性的比较却是*算术量相等*。要把 `VGGSmall` 降到 `MiniMobileNet` 的 5000 万次乘加，我们把每一个通道数缩小约 2.8 倍，变成 `(11, 23, 46, 46)`（上面的 `narrow`），只留下 76,000 个参数——是 `MiniMobileNet` 权重数的七分之一。我们在 $96 \times 96$ 的 Fashion-MNIST 上把三个模型都训练 10 轮。
 
 ```{.python .input #efficient-convnets-training-and-comparison-2}
 data = d2l.FashionMNIST(batch_size=128, resize=(96, 96))
@@ -756,10 +614,7 @@ for name, model in models.items():
     accuracy[name] = trainer.history['val_acc'][-1]
 ```
 
-Operation counts measure arithmetic, not elapsed time. To see how multiply-adds
-translate to real latency, we benchmark inference forward passes on batches of
-128 images on the GPU—warming up once and synchronizing the device before
-reading the wall clock (:numref:`subsec_async_dispatch`).
+运算次数量的是算术，不是流逝的时间。为了看乘加怎样变成真实的延迟，我们在 GPU 上，对 128 张图像组成的批量（batch）测量推理（inference）前向传播（forward pass）——先预热一次，并在读取墙钟之前把设备同步（:numref:`subsec_async_dispatch`）。
 
 ```{.python .input #efficient-convnets-training-and-comparison-4}
 %%tab mxnet
@@ -847,88 +702,41 @@ for name, model in models.items():
           f'{forward_ms(model):.1f} ms/batch')
 ```
 
-:numref:`tab_dws_vs_dense` summarizes all three models across repeated runs,
-reporting validation accuracy alongside each model's forward-pass latency
-normalized to `MiniMobileNet`.
+:numref:`tab_dws_vs_dense` 把三个模型在多次运行中的结果汇总到一起，报告验证准确率（validation accuracy），以及每个模型的前向传播延迟相对于 `MiniMobileNet` 的比值。
 
-:Mini-MobileNet against a dense VGG-style network with about the same number
-of parameters and a narrow one with about the same number of multiply-adds
-(Fashion-MNIST at $96 \times 96$, 10 epochs; validation accuracy and
-forward-pass time ratio over repeated runs).
+:Mini-MobileNet 对照一个参数量大致相同的稠密 VGG 式网络，以及一个乘加次数大致相同的窄网络（$96 \times 96$ 的 Fashion-MNIST，10 轮；多次运行上的验证准确率与前向传播时间比）。
 :label:`tab_dws_vs_dense`
 
-| Model | Parameters | Multiply-adds | Validation accuracy | Forward time |
+| 模型 | 参数 | 乘加 | 验证准确率 | 前向时间 |
 |---|---:|---:|---:|---:|
-| Mini-MobileNet | 542,474 | 50.3 million | 91–92% | 1 |
-| VGG-style | 583,594 | 384.9 million | 93.5–94% | 2–3.5 |
-| VGG-style, narrow | 75,854 | 49.1 million | 93% | 0.5–0.8 |
+| Mini-MobileNet | 542,474 | 50.3 百万 | 91–92% | 1 |
+| VGG-style | 583,594 | 384.9 百万 | 93.5–94% | 2–3.5 |
+| VGG-style, narrow | 75,854 | 49.1 百万 | 93% | 0.5–0.8 |
 
-Three lessons jump out of :numref:`tab_dws_vs_dense`:
+从 :numref:`tab_dws_vs_dense` 里可以读出三条教训：
 
-1. **Matching parameters is not matching compute:** At ~550K parameters, `VGGSmall` beats `MiniMobileNet` by ~2 percentage points while performing $7.7\times$ more multiply-adds (keeping full $96 \times 96$ resolution in its opening stage and learning unrestricted dense kernels).
-2. **At matched arithmetic on a small dataset, narrowing beats factorizing:** Shrinking `VGGSmall` to 50M multiply-adds (`VGG-style, narrow`, 76K parameters) beats `MiniMobileNet` by ~1 point *and* runs faster. By :eqref:`eq_depthwise_sep_ratio`, depthwise factorization pays off most at wide channel counts (saving $5\times$ at $c = 11$ vs. nearly $9\times$ at $c = 512$); 10-class Fashion-MNIST fits comfortably inside narrow dense layers, whereas 1,000-class ImageNet requires wide stages where narrowing a dense convnet starves capacity.
-3. **Multiply-adds are a weak proxy for GPU wall-clock latency:** A $7.7\times$ arithmetic reduction yields only a $2\text{--}3.5\times$ speedup because a dense $3 \times 3$ layer performs $9c_\textrm{o}$ multiply-adds per input read (high arithmetic intensity), whereas a depthwise $3 \times 3$ layer performs only 9 multiply-adds per input read, leaving the GPU memory-bandwidth bound.
+1. **对齐参数并不是对齐计算量：** 参数大约为 55 万时，`VGGSmall` 比 `MiniMobileNet` 大约高出 2 个百分点，同时乘加多出 $7.7\times$（它在开头的阶段保持完整的 $96 \times 96$ 分辨率，并且学习不受限制的稠密卷积核）。
+2. **在小数据集上把算术量对齐时，收窄胜过分解：** 把 `VGGSmall` 收到 5000 万次乘加（`VGG-style, narrow`，7.6 万个参数），比 `MiniMobileNet` 大约高出 1 个百分点，*而且*跑得更快。由 :eqref:`eq_depthwise_sep_ratio`，逐通道分解在通道数很宽时回报最大（$c = 11$ 时节省 $5\times$，$c = 512$ 时将近 $9\times$）；10 个类别的 Fashion-MNIST 放进窄的稠密层里绰绰有余，而 1000 个类别的 ImageNet 需要宽的阶段，这时把稠密卷积网络收窄，容量（capacity）就会不足。
+3. **乘加是 GPU 墙钟延迟的一个弱代理（proxy）：** 算术量削减 $7.7\times$，加速却只有 $2\text{--}3.5\times$，因为稠密的 $3 \times 3$ 层每读入一个输入就做 $9c_\textrm{o}$ 次乘加（算术强度（arithmetic intensity）高），而逐通道的 $3 \times 3$ 层每读入一个输入只做 9 次乘加，于是 GPU 落在内存带宽受限（memory-bandwidth bound）的一侧。
 
-## Scaling and Searching
+## 缩放与搜索（Scaling and Searching）
 
-MobileNet fixes an efficient building block and selects stage widths by hand.
-Two natural questions follow: how should we scale a base architecture up when
-more compute becomes available, and can automated optimization choose the
-stage widths, depths, and resolutions better than human trial and error?
+MobileNet 固定一个高效的构建块，再用手选定各阶段的宽度。随之而来有两个自然的问题：当可用的计算变多时，应当怎样把一个基础架构放大；自动的优化能不能比人工试错（trial and error）更好地选定阶段的宽度、深度和分辨率？
 
-### Compound Scaling
+### 复合缩放（Compound Scaling）
 
-Counting compute clarifies the scaling question immediately: a convnet's
-arithmetic grows linearly with depth, quadratically with channel width (via
-$c_\textrm{i} c_\textrm{o}$), and quadratically with input resolution (via
-$hw$). Pushing any single dimension alone quickly hits diminishing returns—a
-very deep model on tiny thumbnails lacks fine detail to analyze, while
-high-resolution images require more layers so receptive fields can span large
-objects. *Compound scaling* :cite:`tan2019efficientnet` scales all three
-dimensions in lockstep: each scaling step multiplies depth by 1.2, width by
-1.1, and resolution by 1.15, roughly doubling total compute
-($1.2 \cdot 1.1^2 \cdot 1.15^2 \approx 1.92$). A single integer knob now
-generates an entire family: three steps produce a network $1.7\times$ deeper
-and $1.3\times$ wider on $1.5\times$ larger images at roughly $7\times$ the
-compute.
+把计算量数清楚，缩放这个问题立刻就清楚了：卷积网络的算术量随深度线性增长，随通道宽度二次增长（经由 $c_\textrm{i} c_\textrm{o}$），随输入分辨率二次增长（经由 $hw$）。单独推高任何一个维度，很快就会碰到收益递减（diminishing returns）——缩略图上的一个很深的模型没有细部可供分析，而高分辨率图像又需要更多的层，感受野（receptive field）才盖得住大的物体。*复合缩放*（compound scaling）:cite:`tan2019efficientnet` 让三个维度同步变化：每一次缩放把深度乘以 1.2，宽度乘以 1.1，分辨率乘以 1.15，总计算量大约翻倍（$1.2 \cdot 1.1^2 \cdot 1.15^2 \approx 1.92$）。于是单独一个整数旋钮就能生成整整一族：走三步，得到的网络深 $1.7\times$、宽 $1.3\times$，图像大 $1.5\times$，计算量大约是 $7\times$。
 
-### Architecture Search
+### 架构搜索（Architecture Search）
 
-To design the base network itself, EfficientNet used *neural architecture
-search* (NAS) over stacks of inverted-bottleneck blocks, optimizing an
-objective balancing accuracy against multiply-add counts. As our GPU timing
-benchmark just demonstrated, optimizing theoretical multiply-adds can mislead
-real hardware. *EfficientNetV2* :cite:`tan2021efficientnetv2` replaced
-multiply-adds with measured training speed and parameter count in its search
-objective; notably, the search automatically swapped out depthwise blocks in
-early high-resolution stages for standard dense $3 \times 3$ convolutions,
-which run faster on accelerators despite performing more arithmetic. In both
-generations, human engineering designed the core primitives while automated
-search allocated widths, depths, and resolutions across stages.
+为了设计基础网络本身，EfficientNet 在一叠倒置瓶颈块上做*神经架构搜索*（neural architecture search, NAS），优化的目标在准确率与乘加次数之间取得平衡。正如刚才的 GPU 计时所表明的，去优化理论上的乘加，会误导真实硬件。*EfficientNetV2* :cite:`tan2021efficientnetv2` 在搜索目标里，用测得的训练速度和参数量替换了乘加；值得注意的是，搜索自动把早期高分辨率阶段里的逐通道块换成了标准的稠密 $3 \times 3$ 卷积。它们在加速器（accelerator）上跑得更快，尽管做的算术更多。在两代模型里，都是人设计核心的基本构件（primitive），再由自动搜索把宽度、深度和分辨率分配到各个阶段。
 
-### Squeeze-and-Excitation Gates
+### 挤压–激励门控（Squeeze-and-Excitation Gates）
 :label:`subsec_se`
 
-The inverted-bottleneck blocks searched by EfficientNet include one extra
-lightweight module right after the depthwise convolution: a
-*squeeze-and-excitation* (SE) gate :cite:`Hu.Shen.Sun.2018`. Whereas a
-convolution aggregates information only over a local spatial window, an SE
-gate lets the network dynamically reweight entire feature channels using
-global image context. It *squeezes* each of the $c$ channels to a single
-scalar via global average pooling, passes that $c$-dimensional summary through
-a tiny two-layer bottleneck MLP (hidden width $c/r$ with ReLU, output width
-$c$ with sigmoid, the *excitation*), and scales every channel of the feature
-map by its predicted gate in $(0, 1)$. With reduction ratio $r$, the MLP adds
-only ~$2c^2/r$ parameters and operates on a single vector per image rather
-than every pixel, making its arithmetic cost negligible. Conceptually, SE
-acts as a simple channel-wise attention mechanism—foreshadowing the general
-attention layers of :numref:`chap_attention`.
+EfficientNet 搜到的倒置瓶颈块，在逐通道卷积紧后面多了一个轻量模块：*挤压–激励*（squeeze-and-excitation, SE）门控（gate）:cite:`Hu.Shen.Sun.2018`。卷积只在一个局部的空间窗口上聚合信息，挤压–激励门控则让网络利用整幅图像的上下文（context），动态地重新加权整个特征通道。它经由全局平均池化，把 $c$ 个通道*挤压*成各自一个标量，再把这个 $c$ 维的摘要送进一个很小的两层瓶颈多层感知机（multilayer perceptron, MLP）（隐藏宽度为 $c/r$，用 ReLU；输出宽度为 $c$，用 sigmoid，这就是*激励*），然后用预测出的、落在 $(0, 1)$ 里的门控去缩放特征图的每一个通道。缩减比（reduction ratio）为 $r$ 时，这个多层感知机只增加大约 $2c^2/r$ 个参数，而且对每张图像只作用在单独一个向量（vector）上，而不是每一个像素，因此算术代价可以忽略。从概念上说，挤压–激励是一种简单的逐通道注意力机制（attention mechanism）——它预示了 :numref:`chap_attention` 里更一般的注意力层。
 
-Because SE gates deliver consistent accuracy gains at almost zero compute
-cost, they appear throughout MobileNetV3 and RegNetY (:numref:`sec_cnn-design`,
-where problem :exref:`ex_cnn-design-regnety` adds SE to RegNet). Implementing
-an SE block takes only a handful of lines: global pool, two linear layers, and
-channel-wise rescaling.
+因为挤压–激励门控以几乎为零的计算代价，稳定地带来准确率上的增益，它们贯穿 MobileNetV3 和 RegNetY（:numref:`sec_cnn-design`，其中习题 :exref:`ex_cnn-design-regnety` 把挤压–激励加到 RegNet 上）。实现一个挤压–激励块只需要很少几行：全局池化、两个线性层，以及逐通道的重新缩放。
 
 ```{.python .input #cnn-design-squeeze-and-excitation-gates}
 %%tab mxnet
@@ -1002,31 +810,15 @@ X = jax.random.normal(d2l.get_key(), (2, 16, 16, 32))
 SE(32)(X).shape
 ```
 
-With $c = 32$ and $r = 4$, the SE module adds just $2 \cdot 32^2 / 4 = 512$
-weights and 40 biases while preserving the exact tensor shape, allowing it to
-drop into any block seamlessly.
+在 $c = 32$、$r = 4$ 时，挤压–激励模块只增加 $2 \cdot 32^2 / 4 = 512$ 个权重和 40 个偏置，同时把张量形状保持得完全不变，因此可以无缝放进任何一个块里。
 
-## Structural Re-parameterization
+## 结构重参数化（Structural Re-parameterization）
 
-### The RepVGG Block
+### RepVGG 块（The RepVGG Block）
 
-ResNet (:numref:`sec_resnet`) established that multi-branch blocks with
-shortcut paths are dramatically easier to optimize than plain sequential
-stacks. At inference time, however, parallel branches carry real systems
-overhead: every branch must be launched separately and kept alive in memory
-until the summation point, lowering hardware utilization. A plain sequential
-stack of $3 \times 3$ convolutions, by contrast, is ideal for accelerators—one
-dense, highly optimized kernel per layer and a single live activation buffer.
-*RepVGG* :cite:`ding2021repvgg` achieves the best of both worlds by decoupling
-training topology from inference topology. During training, every layer sums
-three parallel branches before the ReLU: a $3 \times 3$ convolution, a
-$1 \times 1$ convolution, and an identity path, each with its own batch
-normalization (:numref:`fig_repvgg_reparam`). Once training finishes, every
-branch is purely linear in its input, so all three are algebraically *fused
-into a single $3 \times 3$ convolution* that computes the exact same function.
-We train a multi-branch residual network and deploy a fast plain VGG stack.
+ResNet（:numref:`sec_resnet`）已经表明，带捷径的多分支块比单纯的顺序堆叠容易优化得多。可是到了推理的时候，并行分支有实实在在的系统开销：每一条分支都要单独启动，并且一直留在内存里，直到求和的那一点，硬件利用率（hardware utilization）因此下降。反过来，一串单纯的 $3 \times 3$ 卷积对加速器是理想的——每一层一个稠密的、高度优化的计算核（kernel），外加单独一块仍被占用的激活缓冲区（buffer）。*RepVGG* :cite:`ding2021repvgg` 把训练时的拓扑（topology）和推理时的拓扑拆开，从而两边的好处都拿到。训练期间，每一层在 ReLU 之前把三条并行分支加起来：一个 $3 \times 3$ 卷积、一个 $1 \times 1$ 卷积，以及一条恒等路径（identity path），每一条都带自己的批量归一化（:numref:`fig_repvgg_reparam`）。训练一旦结束，每一条分支对于它的输入都是纯线性的，于是三条分支在代数上*融合*成单独一个 $3 \times 3$ 卷积，算出来的函数完全相同。我们训练的是一个多分支残差网络，部署的却是一条快速的、无分支的 VGG 堆叠。
 
-![Structural re-parameterization. At training time each RepVGG layer sums three branches, a $3 \times 3$ convolution, a $1 \times 1$ convolution, and an identity, each with batch normalization. For inference the branches are folded into one $3 \times 3$ convolution with a bias; the two networks compute the same function.](../img/arch-repvgg-reparam.svg)
+![结构重参数化。训练时，每个 RepVGG 层把三条分支加起来：一个 $3 \times 3$ 卷积、一个 $1 \times 1$ 卷积和一条恒等分支，每一条都带批量归一化。推理时，这些分支被折叠（fold）进一个带偏置的 $3 \times 3$ 卷积；两个网络计算的是同一个函数。](../img/arch-repvgg-reparam.svg)
 :label:`fig_repvgg_reparam`
 
 ```{.python .input #efficient-convnets-the-repvgg-block}
@@ -1102,15 +894,9 @@ class RepVGGBlock(nnx.Module):
                         + self.bn0(X))
 ```
 
-### Fusing the Branches
+### 融合各分支（Fusing the Branches）
 
-Collapsing all three branches into one convolution requires three simple steps
-of linear algebra. First, in inference mode batch normalization is a fixed
-per-channel affine map—subtracting the running mean $\mu_o$, dividing by
-$\sqrt{\sigma_o^2 + \epsilon}$, multiplying by $\gamma_o$, and adding
-$\beta_o$. Absorbing this affine map directly into a preceding convolution
-with kernel $\mathbf{W}$ and bias $b_o$ (indexed by output channel $o$) gives
-an equivalent fused kernel and bias:
+把三条分支坍缩成一个卷积，只需要线性代数里简单的三步。首先，推理模式下的批量归一化是一个固定的、逐通道仿射映射（affine map）——减去运行均值（running mean）$\mu_o$，除以 $\sqrt{\sigma_o^2 + \epsilon}$，乘上 $\gamma_o$，再加上 $\beta_o$。把这个仿射映射直接吸进它前面的那个卷积。该卷积的卷积核是 $\mathbf{W}$、偏置是 $b_o$（以下标为 $o$ 的输出通道来索引），就得到等价的融合卷积核与偏置：
 
 $$
 \begin{aligned}
@@ -1120,25 +906,11 @@ $$
 $$
 :eqlabel:`eq_bn_fold`
 
-Each output channel's kernel simply scales by its normalization factor while
-the fused bias absorbs all input-independent offsets (for instance,
-$\gamma_o = 2$, $\sigma_o^2 + \epsilon = 16$, $\mu_o = 1$, $\beta_o = 1$, and
-$b_o = 0$ give $\hat{\mathbf{W}}_o = \mathbf{W}_o / 2$ and
-$\hat{b}_o = 1 - 0.5 = 0.5$). Since `RepVGGBlock`'s convolutions carry no
-biases, `fuse_bn` below implements the $b_o = 0$ case. Note that BN folding is
-completely general and is routinely applied by inference compilers to any
-`Conv + BN` pair.
+每个输出通道的卷积核只是按自己的归一化因子缩放，融合后的偏置则吸收全部与输入无关的偏移（例如 $\gamma_o = 2$、$\sigma_o^2 + \epsilon = 16$、$\mu_o = 1$、$\beta_o = 1$、$b_o = 0$，得到 $\hat{\mathbf{W}}_o = \mathbf{W}_o / 2$，以及 $\hat{b}_o = 1 - 0.5 = 0.5$）。由于 `RepVGGBlock` 的卷积不带偏置，下面的 `fuse_bn` 实现的是 $b_o = 0$ 这一情形。要注意，批量归一化的折叠是完全一般的，推理编译器（inference compiler）常规都会把它用到任何一个 `Conv + BN` 对上。
 
-Second, we express the remaining two branches as $3 \times 3$ convolutions: a
-$1 \times 1$ kernel is simply a $3 \times 3$ kernel zero-padded by one pixel
-around its center, and the identity mapping is a $3 \times 3$ convolution
-whose kernel $\mathbf{W}^{\textrm{id}}_{o,i}$ equals 1 at the center tap when
-$i = o$ and 0 everywhere else. Third, by linearity of convolution, summing the
-outputs of three parallel convolutions on the same input is identical to a
-single convolution whose kernel is the sum of the three folded kernels and
-whose bias is the sum of the three folded biases (:numref:`fig_repvgg_kernels`).
+其次，我们把剩下的两条分支写成 $3 \times 3$ 卷积：$1 \times 1$ 卷积核不过是在中心四周用一个像素做了零填充（zero padding）的 $3 \times 3$ 卷积核；恒等映射（identity mapping）则是一个 $3 \times 3$ 卷积，当 $i = o$ 时，它的卷积核 $\mathbf{W}^{\textrm{id}}_{o,i}$ 在中心抽头（center tap）上等于 1，其余地方都是 0。再次，由卷积的线性性（linearity），把同一个输入上三条并行卷积的输出相加，就等同于单独一个卷积，它的卷积核是三个折叠后的卷积核之和，它的偏置是三个折叠后的偏置之和（:numref:`fig_repvgg_kernels`）。
 
-![The kernels of one output channel $o$ applied to the input channel $i = o$, after batch normalization has been folded into each branch (illustrative values; after folding, the identity's center entry is $\gamma_o/\sqrt{\sigma_o^2+\epsilon}$ rather than 1). The padded $1 \times 1$ kernel and the identity kernel are nonzero only at the center, so the fused kernel differs from the $3 \times 3$ branch only there. For $i \neq o$ the identity kernel is zero.](../img/arch-repvgg-kernels.svg)
+![输出通道 $o$ 作用到输入通道 $i = o$ 上的卷积核。此时批量归一化已经折叠进每一条分支（图中是示意用的数值；折叠之后，恒等分支的中心项是 $\gamma_o/\sqrt{\sigma_o^2+\epsilon}$，而不再是 1）。补过零的 $1 \times 1$ 卷积核和恒等卷积核只在中心处不为零，因此融合后的卷积核只在那里不同于 $3 \times 3$ 分支。当 $i \neq o$ 时，恒等卷积核为零。](../img/arch-repvgg-kernels.svg)
 :label:`fig_repvgg_kernels`
 
 ```{.python .input #efficient-convnets-fusing-the-branches-1}
@@ -1227,19 +999,10 @@ def fuse_block(blk):
     return fused
 ```
 
-Because fusion relies on inference-mode running statistics, we test `fuse_block`
-rigorously: we first pass several training batches (mean 1, standard deviation
-2) through `RepVGGBlock` so its running statistics depart from 0 and 1,
-randomize $\gamma_o$ and $\beta_o$ so every term in :eqref:`eq_bn_fold` is
-exercised, and then compare the maximum absolute discrepancy between the
-multi-branch block in inference mode and the single fused convolution on fresh
-data.
+因为融合依赖的是推理模式下的运行统计量（running statistics），我们严格地检验 `fuse_block`：先把若干个训练批量（均值 1，标准差（standard deviation）2）送过 `RepVGGBlock`，让它的运行统计量离开 0 和 1，再把 $\gamma_o$ 和 $\beta_o$ 随机化，使 :eqref:`eq_bn_fold` 里的每一项都被用到，然后在一批新数据上，比较推理模式下的多分支块与单个融合卷积之间的最大绝对偏差。
 
 :begin_tab:`tensorflow`
-TensorFlow runs float32 convolutions on recent NVIDIA GPUs in the
-reduced-precision TF32 format by default (:numref:`sec_numerics`). We turn
-TF32 off so that the check measures the fusion, not the rounding of the
-convolution.
+TensorFlow 在较新的 NVIDIA GPU 上，默认用降低了精度的 TF32 格式来跑 float32 卷积（:numref:`sec_numerics`）。我们把 TF32 关掉，好让这次检查量的是融合本身，而不是卷积的舍入（rounding）。
 :end_tab:
 
 ```{.python .input #efficient-convnets-fusing-the-branches-2}
@@ -1304,74 +1067,39 @@ Y = nnx.view(blk, use_running_average=True)(X)
 float(jnp.abs(Y - nnx.relu(fused(X))).max())
 ```
 
-The maximum discrepancy is on the order of $10^{-6}$ (pure single-precision
-floating-point roundoff), confirming exact functional equivalence. While weight
-count drops by only a tenth (from $10c^2$ to $9c^2$), the runtime execution
-simplifies dramatically: one dense convolution and one live activation tensor
-replace two convolutions, three normalizations, two additions, and three
-concurrent feature buffers.
+最大偏差在 $10^{-6}$ 这个量级（纯粹是单精度浮点的舍入），从而确认二者在函数上精确等价。权重个数只下降十分之一（从 $10c^2$ 降到 $9c^2$），运行时的执行却大幅简化：一个稠密卷积和一块仍被占用的激活张量，替换掉两个卷积、三次归一化、两次相加，以及三块同时存在的特征缓冲区。
 
-### Quantization after Fusion
+### 融合之后的量化（Quantization after Fusion）
 
-Real-world deployment introduces one subtle caveat that exact floating-point
-algebra misses. To save energy and memory bandwidth, edge accelerators widely
-quantize weights and activations down to 8-bit integers, mapping each tensor's
-dynamic range onto just 256 uniformly spaced levels. Because RepVGG's fused
-kernel sums three independently batch-normalized branches whose post-folding
-scales can differ by orders of magnitude, the fused weights and activations
-often develop heavy-tailed dynamic ranges that 256 discrete bins represent
-poorly. The impact can be catastrophic: naive post-training 8-bit quantization
-drops a fused RepVGG-B0 from 75.1% down to 40.2% ImageNet top-1 accuracy,
-whereas a standard ResNet loses only a fraction of a point
-:cite:`chu2024qarepvgg`. Regularizing branch scales during training resolves
-the issue, leaving an important engineering lesson: exact algebraic
-equivalence in FP32 does not guarantee equivalence under low-precision
-quantization.
+真实的部署还带来一个精确浮点代数覆盖不到的微妙限制。为了省下能耗和内存带宽（memory bandwidth），边缘加速器普遍把权重和激活量化（quantization）到 8 位整数，把每个张量的动态范围（dynamic range）映射到仅仅 256 个均匀间隔的级别上。RepVGG 的融合卷积核把三条各自做过批量归一化的分支加在一起，而这些分支在折叠之后的尺度可以相差几个数量级，因此融合后的权重和激活往往会走出重尾（heavy-tailed）的动态范围，256 个离散的箱（bin）表示不好。影响可以是灾难性的：朴素的训练后量化（post-training quantization）取 8 位，会把融合后的 RepVGG-B0 在 ImageNet 上的 top-1 准确率从 75.1% 降到 40.2%，而一个标准的 ResNet 只损失一个百分点里的一小部分 :cite:`chu2024qarepvgg`。训练期间对各分支的尺度做正则化（regularization），就能解决这个问题，并留下一条重要的工程教训：FP32 里精确的代数等价，并不能保证低精度（low-precision）量化之下的等价。
 
-## Summary
+## 小结
 
-Efficient convnets elevate latency, memory, and energy to first-class design
-objectives alongside accuracy. Depthwise-separable convolutions factor spatial
-filtering from channel mixing, trimming layer cost to $1/c_\textrm{o} + 1/k^2$
-of a dense convolution, while MobileNetV2's inverted bottleneck keeps the
-residual highway narrow to minimize peak activation memory. On Fashion-MNIST,
-`MiniMobileNet` trails a parameter-matched dense network by roughly two points
-while performing $7.7\times$ fewer multiply-adds, yet runs only $2\text{--}3.5\times$
-faster because low-intensity depthwise layers are bottlenecked by memory
-bandwidth; moreover, narrowing the dense network to the same arithmetic budget
-beats `MiniMobileNet` in both accuracy and speed on this small task. Beyond
-layer factorization, compound scaling and latency-aware architecture search
-allocate depth, width, and resolution across stages, squeeze-and-excitation
-gates add global channel reweighting at negligible arithmetic cost, and
-structural re-parameterization trains multi-branch blocks that fold into fast
-plain convolutions at inference time (with care required for post-fusion
-quantization). Having examined efficiency by hand and by single-model search,
-we turn next to training recipes, systematic ResNet modernization, and
-population-level architecture design spaces.
+高效卷积网络把延迟、内存和能耗提到与准确率并列的一等设计目标。深度可分离卷积把空间滤波和通道混合拆开，把一层的代价削到稠密卷积的 $1/c_\textrm{o} + 1/k^2$；MobileNetV2 的倒置瓶颈则让残差通路保持很窄，从而压低激活内存的峰值。在 Fashion-MNIST 上，`MiniMobileNet` 比参数量对齐的稠密网络大约低两个百分点，乘加却少 $7.7\times$，但只快 $2\text{--}3.5\times$，因为强度很低的逐通道层被内存带宽卡住；而且，把稠密网络收到同样的算术预算，在这个小任务上，准确率和速度都胜过 `MiniMobileNet`。层的分解之外，复合缩放和延迟感知（latency-aware）的架构搜索把深度、宽度和分辨率分配到各个阶段，挤压–激励门控以可以忽略的算术代价加上全局的通道重加权，结构重参数化则训练多分支块，并在推理时把它们折叠成快速的普通卷积（融合之后的量化需要小心）。我们分别用手工和单模型搜索考察了效率，下一步转向训练配方（training recipe）、ResNet 的系统现代化，以及群体层面的架构设计空间（design space）。
 
-## Exercises
+## 练习
 
-1. **Channel permutation between groups (ShuffleNet).** ● Grouped convolutions can be mixed without dense $1 \times 1$ weights :cite:`Zhang.Zhou.Lin.ea.2018`. Follow a grouped $k \times k$ convolution ($c_\textrm{i} \to c_\textrm{o}$ channels, $g$ groups) with a fixed permutation of the $c_\textrm{o}$ intermediate channels and a second grouped convolution ($c_\textrm{o} \to c_\textrm{o}$, $g$ groups). Find the condition on $g$ and $c_\textrm{o}$ under which a permutation allows every output channel of the second layer to depend on all $c_\textrm{i}$ input channels, and construct that permutation explicitly.
+1. **组间的通道置换（ShuffleNet）。** ● 分组卷积可以不靠稠密的 $1 \times 1$ 权重就完成通道混合 :cite:`Zhang.Zhou.Lin.ea.2018`。在分组的 $k \times k$ 卷积（$c_\textrm{i} \to c_\textrm{o}$ 个通道，$g$ 个组）之后，接一个对 $c_\textrm{o}$ 个中间通道的固定置换（permutation），再接第二个分组卷积（$c_\textrm{o} \to c_\textrm{o}$，$g$ 个组）。找出 $g$ 与 $c_\textrm{o}$ 需要满足的条件，使得存在一个置换，让第二层的每一个输出通道都依赖于全部 $c_\textrm{i}$ 个输入通道，并把这个置换显式地构造出来。
 
-1. [code] **Width multiplier.** Add a width multiplier $m$ to `MiniMobileNet` that scales every stage's channel count by $m$ :cite:`howard2017mobilenet`. Predict how the parameter count and multiply-adds scale with $m$, and verify your prediction at $m = 0.5$ using `num_params` and `mobilenet_macs`.
+1. [code] **宽度乘数（Width Multiplier）。** 给 `MiniMobileNet` 加上宽度乘数 $m$，把每个阶段的通道数都乘上 $m$ :cite:`howard2017mobilenet`。预测参数量和乘加怎样随 $m$ 缩放，并用 `num_params` 与 `mobilenet_macs` 在 $m = 0.5$ 处核验你的预测。
    :exlabel:`ex_efficient-convnets-width-multiplier`
 
-1. [code] **Folding batch normalization with bias.** Extend `fuse_bn` to a preceding convolution that carries a nonzero bias $b_o$ using :eqref:`eq_bn_fold`, and verify numerically that the `Conv + BN` pair in inference mode agrees with the single folded convolution to within $10^{-6}$. Why can no fixed kernel and bias reproduce the output of `Conv + BN` when batch normalization runs in *training* mode?
+1. [code] **折叠带偏置的批量归一化。** 利用 :eqref:`eq_bn_fold`，把 `fuse_bn` 扩展到它前面的卷积带有非零偏置 $b_o$ 的情形，并在数值上验证：推理模式下的 `Conv + BN` 与单个折叠后的卷积，差别在 $10^{-6}$ 以内。为什么当批量归一化运行在*训练*模式时，没有任何固定的卷积核和偏置能够复现 `Conv + BN` 的输出？
 
-1. [code] **The MobileNetV2 inverted bottleneck.** ● MobileNetV2 :cite:`sandler2018mobilenetv2` replaces the block of :numref:`fig_dws_block` with an inverted bottleneck: a $1 \times 1$ expansion by factor $t = 6$, a depthwise $3 \times 3$ convolution, a *linear* $1 \times 1$ projection (no ReLU), and a residual shortcut whenever input and output shapes match.
-    1. Implement the inverted-bottleneck block with $t = 6$ and replace the blocks of `MiniMobileNet` with it, choosing stage widths so the total parameter count stays near 542,474. Train it under the setup of :numref:`tab_dws_vs_dense` and compare validation accuracy and forward latency against `MiniMobileNet`.
-    1. Add a ReLU after the final $1 \times 1$ projection, train both the linear and ReLU variants three times each, and check whether the linear projection outperforms the ReLU projection at this scale.
-    1. For a $96 \times 96$ input, tabulate the number of elements in each block's input, output, and expanded interior tensor. Explain why an inference engine that fuses or tiles the expansion and depthwise filtering channel-by-channel never needs to materialize the full expanded tensor in RAM.
+1. [code] **MobileNetV2 的倒置瓶颈。** ● MobileNetV2 :cite:`sandler2018mobilenetv2` 用倒置瓶颈替换 :numref:`fig_dws_block` 的块：按因子 $t = 6$ 做 $1 \times 1$ 扩张，逐通道 $3 \times 3$ 卷积，*线性*的 $1 \times 1$ 投影（没有 ReLU），并且当输入与输出的形状一致时加上残差捷径。
+    1. 实现 $t = 6$ 的倒置瓶颈块，用它替换 `MiniMobileNet` 的各个块，并选择各阶段的宽度，使参数总量保持在 542,474 附近。在 :numref:`tab_dws_vs_dense` 的设置下训练它，把验证准确率和前向延迟与 `MiniMobileNet` 比较。
+    1. 在最后的 $1 \times 1$ 投影之后加上 ReLU。把线性版和 ReLU 版各训练三次，检查在这个规模上，线性投影是否优于 ReLU 投影。
+    1. 对 $96 \times 96$ 的输入，把每个块的输入张量、输出张量，以及扩张后的内部张量各有多少个元素列成表。解释：一个推理引擎若按通道把扩张和逐通道滤波融合起来，或者按通道分块（tile）计算，为什么永远不需要在内存里把完整的扩张张量物化（materialize）出来。
 
-1. [code] **Arithmetic intensity and batch size.** ● `MiniMobileNet` performs $7.7\times$ fewer multiply-adds than `VGGSmall`, yet its GPU forward pass in :numref:`tab_dws_vs_dense` is only $2\text{--}3.5\times$ faster.
-    1. Define the arithmetic intensity of a layer as its multiply-adds divided by the total number of tensor elements it reads and writes (weights + input activations + output activations). Compute the arithmetic intensity of the depthwise convolution, the pointwise convolution, and an equivalent dense $3 \times 3$ convolution for every stage of `MiniMobileNet`. In which stages is the depthwise arithmetic intensity lowest, and how does this explain why EfficientNetV2 :cite:`tan2021efficientnetv2` replaces early depthwise stages with dense convolutions?
-    1. Measure `forward_ms` for `MiniMobileNet` and `VGGSmall` across batch sizes $B \in \{1, 16, 128, 512\}$ and plot latency per image versus $B$. How does their speed ratio change with $B$, and why?
+1. [code] **算术强度与批量大小。** ● `MiniMobileNet` 的乘加比 `VGGSmall` 少 $7.7\times$，可是它在 :numref:`tab_dws_vs_dense` 里的 GPU 前向传播只快 $2\text{--}3.5\times$。
+    1. 把一层的算术强度定义成它的乘加次数，除以它所读入和写出的张量元素总数（权重 + 输入激活 + 输出激活）。对 `MiniMobileNet` 的每一个阶段，计算逐通道卷积、逐点卷积，以及等价的稠密 $3 \times 3$ 卷积的算术强度。逐通道卷积的算术强度在哪些阶段最低？这又怎样解释 EfficientNetV2 :cite:`tan2021efficientnetv2` 用稠密卷积替换早期的逐通道阶段？
+    1. 在批量大小 $B \in \{1, 16, 128, 512\}$ 上测量 `MiniMobileNet` 和 `VGGSmall` 的 `forward_ms`，并画出每张图像的延迟对 $B$ 的曲线。它们的速度比怎样随 $B$ 变化，为什么？
 
-1. [code] **Training and quantizing RepVGG blocks.** ● Why train a three-branch `RepVGGBlock` if it fuses into a single $3 \times 3$ convolution at inference time?
-    1. Extend `RepVGGBlock` and `fuse_block` to support stride-2 downsampling blocks that change channel width (keeping only the $3 \times 3$ and $1 \times 1$ branches when input and output shapes differ :cite:`ding2021repvgg`). Build a small convnet from `RepVGGBlock`s and a matched plain convnet that keeps only the single $3 \times 3$ branch during training. Train both on Fashion-MNIST, compare their convergence, and verify that fusing the trained RepVGG network leaves its validation accuracy unchanged.
-    1. Fold the batch normalizations of the plain network with `fuse_bn`, then quantize the weights of both deployed networks to 8-bit integers using symmetric per-tensor scaling ($\hat{w} = s \cdot \mathrm{round}(w / s)$ with $s = \max |w| / 127$). Compare the accuracy drop of the fused RepVGG network against the plain network and relate it to the weight-distribution analysis of :citet:`chu2024qarepvgg`.
+1. [code] **训练并量化 RepVGG 块。** ● 既然 `RepVGGBlock` 在推理时会融合成单独一个 $3 \times 3$ 卷积，为什么还要训练一个三分支的块？
+    1. 扩展 `RepVGGBlock` 和 `fuse_block`，使它们支持步幅为 2、并且会改变通道宽度的下采样块（当输入与输出的形状不同时，只保留 $3 \times 3$ 和 $1 \times 1$ 两条分支 :cite:`ding2021repvgg`）。用若干 `RepVGGBlock` 搭一个小的卷积网络，再搭一个与之对齐的普通卷积网络，后者在训练期间只保留单独一条 $3 \times 3$ 分支。在 Fashion-MNIST 上训练二者，比较它们的收敛（convergence），并验证：把训练好的 RepVGG 网络融合之后，验证准确率不变。
+    1. 用 `fuse_bn` 折叠普通网络的批量归一化，再用对称的按张量缩放，把两个部署网络的权重量化到 8 位整数（$\hat{w} = s \cdot \mathrm{round}(w / s)$，$s = \max |w| / 127$）。比较融合后的 RepVGG 网络与普通网络的准确率下降，并把它与 :citet:`chu2024qarepvgg` 对权重分布的分析联系起来。
 
-[Discussions](https://d2l.discourse.group/t/36760)
+[讨论](https://d2l.discourse.group/t/36760)
 
 <!-- slides -->
 
@@ -1379,17 +1107,17 @@ population-level architecture design spaces.
 ::: {.cover}
 [Dive into Deep Learning · §7.5]{.kicker}
 
-Efficient Convnets<br>**depthwise-separable factorization · inverted bottlenecks · FLOPs vs. latency · compound scaling · RepVGG fusion**
+高效卷积网络<br>**深度可分离分解 · 倒置瓶颈 · 浮点运算次数（FLOPs）与延迟 · 复合缩放 · RepVGG 融合**
 :::
 :::
 
-::: {.slide title="Hard Edge Budgets: Why 15B Multiply-Adds Cannot Ship"}
-[Motivation & Deployment Constraints]{.kicker}
+::: {.slide title="边缘上的硬预算：为何 150 亿次乘加无法交付（Hard Edge Budgets: Why 15B Multiply-Adds Cannot Ship）"}
+[动机与部署约束]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Datacenter vs. edge:** VGG-16 demands $15.3\textrm{B}$ MACs/frame and $550\textrm{ MB}$ of fp32 weights; MobileNetV1 hits $70.6\%$ ImageNet top-1 ($-0.9\%$) with **$27\times$ fewer MACs** ($0.57\textrm{B}$) and **$33\times$ fewer weights** ($4.2\textrm{M}$).
-- **Three pillars:** Depthwise-separable factorization, compound scaling + SE gates, and RepVGG train-to-eval branch fusion.
+- **数据中心对边缘：** VGG-16 每帧需要 $15.3\textrm{B}$ 次乘加，以及 $550\textrm{ MB}$ 的 fp32 权重；MobileNetV1 的 ImageNet top-1 达到 $70.6\%$（$-0.9\%$），乘加少 **$27\times$**（$0.57\textrm{B}$），权重少 **$33\times$**（$4.2\textrm{M}$）。
+- **三大支柱：** 深度可分离分解，复合缩放加上挤压–激励门控，以及 RepVGG 从训练到评估的分支融合。
 :::
 
 ::: {.col .fig .big}
@@ -1398,15 +1126,15 @@ Efficient Convnets<br>**depthwise-separable factorization · inverted bottleneck
 :::
 :::
 
-::: {.slide title="From Grouped Convolutions to the Depthwise Limit"}
-[Channel Connectivity Matrix]{.kicker}
+::: {.slide title="从分组卷积到逐通道的极限（From Grouped Convolutions to the Depthwise Limit）"}
+[通道连接矩阵]{.kicker}
 
-A standard $k \times k$ convolution scales quadratically with width ($c_{\textrm{i}} c_{\textrm{o}} k^2$) because every output channel convolves every input channel with an independent spatial filter:
+标准的 $k \times k$ 卷积随宽度二次增长（$c_{\textrm{i}} c_{\textrm{o}} k^2$），因为每个输出通道都用一个独立的空间滤波器，与每个输入通道做卷积：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Grouped convolution ($g$ groups):** Partitions channels into $g$ disjoint blocks of $c_{\textrm{i}}/g \to c_{\textrm{o}}/g$, turning the connectivity matrix block-diagonal and cutting weights and MACs to $c_{\textrm{i}} c_{\textrm{o}} k^2 / g$.
-- **The depthwise limit ($g = c_{\textrm{i}} = c_{\textrm{o}}$):** Every group holds a **single channel**. Each of the $c_{\textrm{i}}$ channels is filtered by its own dedicated $k \times k$ kernel ($c_{\textrm{i}} k^2$ weights) with zero cross-channel mixing.
+- **分组卷积（$g$ 个组）：** 把通道划分成 $g$ 个互不相交的块，每一块是 $c_{\textrm{i}}/g \to c_{\textrm{o}}/g$，连接矩阵因此变成块对角，权重和乘加都削到 $c_{\textrm{i}} c_{\textrm{o}} k^2 / g$。
+- **逐通道的极限（$g = c_{\textrm{i}} = c_{\textrm{o}}$）：** 每一组只含**一个通道**。$c_{\textrm{i}}$ 个通道各自被专用的 $k \times k$ 卷积核滤波（$c_{\textrm{i}} k^2$ 个权重），跨通道混合为零。
 :::
 
 ::: {.col .fig}
@@ -1415,16 +1143,16 @@ A standard $k \times k$ convolution scales quadratically with width ($c_{\textrm
 :::
 :::
 
-::: {.slide title="Depthwise-Separable Convs: Factoring Space and Channels"}
-[Two-Step Factorization]{.kicker}
+::: {.slide title="深度可分离卷积：把空间与通道分解开（Depthwise-Separable Convs: Factoring Space and Channels）"}
+[两步分解]{.kicker}
 
-Chaining a depthwise $k \times k$ spatial filter with a pointwise $1 \times 1$ channel mixer factors one dense convolution into two lightweight steps:
+把逐通道的 $k \times k$ 空间滤波器和逐点的 $1 \times 1$ 通道混合器串起来，就把一次稠密卷积分解成两个轻量的步骤：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Step 1 — Depthwise ($k \times k$, $g = c_{\textrm{i}}$):** Filters spatial neighborhoods independently within each input channel: $h w c_{\textrm{i}} k^2$ multiply-adds.
-- **Step 2 — Pointwise ($1 \times 1$, $c_{\textrm{i}} \to c_{\textrm{o}}$):** Linearly combines the $c_{\textrm{i}}$ filtered channels at each pixel: $h w c_{\textrm{i}} c_{\textrm{o}}$ multiply-adds.
-- **Expressive restriction (rank-1 kernel factorization):** Equivalent to restricting each $(o, c)$ dense $k\times k$ filter to the factored form $\mathbf{K}_{o,c} = P_{o,c}\,\mathbf{D}_c$.
+- **第 1 步，逐通道（$k \times k$，$g = c_{\textrm{i}}$）：** 在每个输入通道内部，独立地滤过空间邻域（neighborhood）：$h w c_{\textrm{i}} k^2$ 次乘加。
+- **第 2 步，逐点（$1 \times 1$，$c_{\textrm{i}} \to c_{\textrm{o}}$）：** 在每个像素上，把 $c_{\textrm{i}}$ 个滤过的通道做线性组合：$h w c_{\textrm{i}} c_{\textrm{o}}$ 次乘加。
+- **表达力上的限制（秩 1 的卷积核分解）：** 等价于把每一个 $(o, c)$ 上的稠密 $k\times k$ 滤波器限制成因式 $\mathbf{K}_{o,c} = P_{o,c}\,\mathbf{D}_c$。
 :::
 
 ::: {.col .fig}
@@ -1433,28 +1161,28 @@ Chaining a depthwise $k \times k$ spatial filter with a pointwise $1 \times 1$ c
 :::
 :::
 
-::: {.slide title="The Depthwise-Separable FLOP and Parameter Ratio"}
-[Quantitative Savings]{.kicker}
+::: {.slide title="深度可分离的浮点运算与参数之比（The Depthwise-Separable FLOP and Parameter Ratio）"}
+[定量的节省]{.kicker}
 
-Dividing the two-step separable cost by the standard dense cost yields the exact reduction ratio for both parameters and multiply-adds:
+把两步可分离的代价除以标准稠密卷积的代价，就得到参数与乘加共同的精确削减比：
 
 $$\frac{\text{Depthwise} + \text{Pointwise}}{\text{Dense}} = \frac{h w \cdot c_{\textrm{i}} k^2 + h w \cdot c_{\textrm{i}} c_{\textrm{o}}}{h w \cdot c_{\textrm{i}} c_{\textrm{o}} k^2} = \frac{1}{c_{\textrm{o}}} + \frac{1}{k^2}$$
 
-- **Asymptotic $k^2$ speedup:** When $c_{\textrm{o}} \gg k^2$, the $1/c_{\textrm{o}}$ term becomes negligible and a $3\times 3$ separable layer costs **$\approx 1/9$** ($8\text{--}9\times$ cheaper) of a dense $3\times 3$ layer; a $7\times 7$ separable layer (ConvNeXt) costs $\approx 1/49$.
-- **Verifying at $c_{\textrm{i}} = c_{\textrm{o}} = 128, k = 3$:** $(1/128 + 1/9)^{-1} = 147{,}456 / 17{,}536 \approx \mathbf{8.41\times}$ fewer weights:
+- **渐近的 $k^2$ 倍加速：** 当 $c_{\textrm{o}} \gg k^2$ 时，$1/c_{\textrm{o}}$ 这一项变得可以忽略，$3\times 3$ 可分离层的代价大约是稠密 $3\times 3$ 层的 **$\approx 1/9$**（便宜 $8\text{--}9\times$）；$7\times 7$ 的可分离层（ConvNeXt）代价为 $\approx 1/49$。
+- **在 $c_{\textrm{i}} = c_{\textrm{o}} = 128, k = 3$ 处核验：** $(1/128 + 1/9)^{-1} = 147{,}456 / 17{,}536 \approx \mathbf{8.41\times}$，权重更少：
 
 @!channels-grouped-depthwise-and-depthwise-separable-convolutions
 :::
 
-::: {.slide title="MobileNetV1 and the Depthwise-Separable Block"}
-[MobileNet Architecture]{.kicker}
+::: {.slide title="MobileNetV1 与深度可分离块（MobileNetV1 and the Depthwise-Separable Block）"}
+[MobileNet 的架构]{.kicker}
 
-MobileNetV1 replaces every standard convolutional layer after the stem with a `Depthwise 3×3 -> BN -> ReLU -> Pointwise 1×1 -> BN -> ReLU` block:
+MobileNetV1 把茎之后的每一个标准卷积层，换成一块 `逐通道 3×3 -> BN -> ReLU -> 逐点 1×1 -> BN -> ReLU`：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Strided depthwise downsampling:** Setting `stride=2` on the depthwise $3\times 3$ convolution halves resolution without separate pooling layers.
-- **Mini-MobileNet on $96\times 96$ Fashion-MNIST:** A stride-2 32-channel $3\times 3$ stem followed by 7 separable blocks climbing to 512 channels uses **$542{,}474$ parameters** (vs. $4.66\text{M}$ weights if those 7 blocks were dense $3\times 3$ convolutions—an $8.8\times$ reduction).
+- **带步幅的逐通道下采样：** 在逐通道的 $3\times 3$ 卷积上设置 `stride=2`，分辨率减半，而不必另设池化层。
+- **$96\times 96$ 的 Fashion-MNIST 上的 Mini-MobileNet：** 步幅为 2、32 个通道的 $3\times 3$ 茎，后面接 7 个可分离块，通道升到 512，一共 **$542{,}474$ 个参数**（若这 7 个块是稠密的 $3\times 3$ 卷积，则有 $4.66\text{M}$ 个权重，削减 $8.8\times$）。
 :::
 
 ::: {.col .fig}
@@ -1463,16 +1191,16 @@ MobileNetV1 replaces every standard convolutional layer after the stem with a `D
 :::
 :::
 
-::: {.slide title="Implementing a Depthwise-Separable Block in Code"}
-[Mini-MobileNet Block]{.kicker}
+::: {.slide title="用代码实现一个深度可分离块（Implementing a Depthwise-Separable Block in Code）"}
+[Mini-MobileNet 的块]{.kicker}
 
-A depthwise $3\times 3$ conv (one filter per channel), then a $1\times 1$ pointwise channel mixer:
+先做逐通道的 $3\times 3$ 卷积（每个通道一个滤波器），再做 $1\times 1$ 的逐点通道混合：
 
 @efficient-convnets-a-mini-mobilenet-1
 :::
 
-::: {.slide title="Assembling Mini-MobileNet and Counting Parameters"}
-[Mini-MobileNet Backbone]{.kicker}
+::: {.slide title="组装 Mini-MobileNet 并清点参数（Assembling Mini-MobileNet and Counting Parameters）"}
+[Mini-MobileNet 的骨干]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
@@ -1485,16 +1213,16 @@ A depthwise $3\times 3$ conv (one filter per channel), then a $1\times 1$ pointw
 :::
 :::
 
-::: {.slide title="MobileNetV2: The Inverted Bottleneck & Linear Projection"}
-[Inverted Bottlenecks]{.kicker}
+::: {.slide title="MobileNetV2：倒置瓶颈与线性投影（MobileNetV2: The Inverted Bottleneck & Linear Projection）"}
+[倒置瓶颈]{.kicker}
 
-When the $3\times 3$ filter is depthwise rather than dense, it is already cheap—and because it learns only one filter per channel, it needs a *wide* channel space to be expressive:
+当 $3\times 3$ 滤波器是逐通道的而不是稠密的，它本来就已经便宜——而且每个通道只学一个滤波器，因此需要*宽*的通道空间才有表达力：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Classic ResNet bottleneck (left):** Compresses $256 \xrightarrow{1\times 1} 64$ $\to$ $\text{dense } 3\times 3$ $\to$ $64 \xrightarrow{1\times 1} 256$ so the expensive dense $3\times 3$ runs at narrow width.
-- **Inverted bottleneck (right, MobileNetV2):** Keeps the residual stream thin ($24$ ch), *expands* $6\times$ via $1\times 1$ ($24 \to 144$), runs depthwise $3\times 3$ at $144$ ch, and projects $144 \to 24$.
-- **Why the final $1\times 1$ projection omits ReLU:** Applying ReLU to a low-dimensional 24-channel bottleneck destroys negative coordinates; keeping the narrow projection *linear* preserves information while thin shortcuts minimize inter-block SRAM traffic.
+- **经典的 ResNet 瓶颈（左）：** 把 $256 \xrightarrow{1\times 1} 64$ $\to$ $\text{dense } 3\times 3$ $\to$ $64 \xrightarrow{1\times 1} 256$，好让昂贵的稠密 $3\times 3$ 跑在较窄的宽度上。
+- **倒置瓶颈（右，MobileNetV2）：** 残差流（residual stream）保持很细（$24$ 个通道），用 $1\times 1$ *扩张* $6\times$（$24 \to 144$），在 $144$ 个通道上做逐通道 $3\times 3$，再投影 $144 \to 24$。
+- **为什么最后的 $1\times 1$ 投影省掉 ReLU：** 对低维的 24 通道瓶颈施加 ReLU，会毁掉负的坐标；让这条窄的投影保持*线性*，信息才留得住，而细的捷径把块与块之间的静态内存（SRAM）流量压到最低。
 :::
 
 ::: {.col .fig}
@@ -1503,24 +1231,24 @@ When the $3\times 3$ filter is depthwise rather than dense, it is already cheap�
 :::
 :::
 
-::: {.slide title="Controlled Benchmark: Parameter-Matched vs. FLOP-Matched"}
-[Three-Way Comparison]{.kicker}
+::: {.slide title="对照实验：参数对齐与浮点运算对齐（Controlled Benchmark: Parameter-Matched vs. FLOP-Matched）"}
+[三方对比]{.kicker}
 
-We compare `MiniMobileNet` ($542\text{K}$ params, $50.3\text{M}$ MACs) against two dense VGG-style baselines on $96\times 96$ Fashion-MNIST: `VGGSmall` matched in *parameters* ($584\text{K}$ params, width up to 128) and `VGG-style, narrow` matched in *multiply-adds* ($49.1\text{M}$ MACs, width $\div 2.8$, $76\text{K}$ params):
+我们在 $96\times 96$ 的 Fashion-MNIST 上，把 `MiniMobileNet`（$542\text{K}$ 个参数，$50.3\text{M}$ 次乘加）和两个稠密的 VGG 式基线（baseline）做比较：`VGGSmall` 在*参数*上对齐（$584\text{K}$ 个参数，宽度最高到 128），`VGG-style, narrow` 在*乘加*上对齐（$49.1\text{M}$ 次乘加，宽度 $\div 2.8$，$76\text{K}$ 个参数）：
 
 @!efficient-convnets-arithmetic-accuracy-and-time-1
 
 @!efficient-convnets-training-and-comparison-4
 :::
 
-::: {.slide title="Why 7.7× Fewer FLOPs Yield Only 2–3.5× Faster GPUs"}
-[Systems Analysis: Arithmetic Intensity]{.kicker}
+::: {.slide title="为何浮点运算少 7.7×，GPU 却只快 2–3.5×（Why 7.7× Fewer FLOPs Yield Only 2–3.5× Faster GPUs）"}
+[系统分析：算术强度]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Parameter-matched (`VGGSmall`, 385M MACs):** $7.7\times$ more MACs than `MiniMobileNet` ($50.3\textrm{M}$), yet only $2\text{--}3.5\times$ slower on GPU ($93.8\%$ vs. $91.5\%$ acc).
-- **FLOP-matched (`VGG-style, narrow`, 49.1M MACs):** Beats `MiniMobileNet` in accuracy ($93\%$) *and* runs faster ($0.5\text{--}0.8\times$ time).
-- **Roofline bottleneck:** Depthwise $3 \times 3$ does only $9$ MACs/read vs. $9c_\textrm{o}$ for dense $3 \times 3$.
+- **参数对齐（`VGGSmall`，385M 次乘加）：** 乘加比 `MiniMobileNet`（$50.3\textrm{M}$）多 $7.7\times$，在 GPU 上却只慢 $2\text{--}3.5\times$（准确率 $93.8\%$ 对 $91.5\%$）。
+- **浮点运算对齐（`VGG-style, narrow`，49.1M 次乘加）：** 准确率胜过 `MiniMobileNet`（$93\%$），*而且*跑得更快（时间是 $0.5\text{--}0.8\times$）。
+- **屋顶线（roofline）上的瓶颈：** 逐通道 $3 \times 3$ 每次读取只做 $9$ 次乘加，稠密 $3 \times 3$ 则是 $9c_\textrm{o}$。
 :::
 
 ::: {.col .fig .big}
@@ -1529,15 +1257,15 @@ We compare `MiniMobileNet` ($542\text{K}$ params, $50.3\text{M}$ MACs) against t
 :::
 :::
 
-::: {.slide title="Compound Scaling and Latency-Aware Architecture Search"}
-[EfficientNet & EfficientNetV2]{.kicker}
+::: {.slide title="复合缩放与延迟感知的架构搜索（Compound Scaling and Latency-Aware Architecture Search）"}
+[EfficientNet 与 EfficientNetV2]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\text{MACs} \propto d \cdot w^2 \cdot r^2$$
 
-- **Compound scaling (Tan & Le, 2019):** Each step $\phi$ scales $(d, w, r)$ by $(1.2^\phi, 1.1^\phi, 1.15^\phi)$, multiplying compute by $\approx 1.92^\phi$.
-- **Latency-aware NAS (EfficientNetV2):** Replaces early high-resolution depthwise stages with fused dense $3 \times 3$ convolutions for higher GPU arithmetic intensity.
+- **复合缩放（Tan 与 Le，2019）：** 每一步 $\phi$ 把 $(d, w, r)$ 按 $(1.2^\phi, 1.1^\phi, 1.15^\phi)$ 缩放，计算量乘以 $\approx 1.92^\phi$。
+- **延迟感知的架构搜索（EfficientNetV2）：** 把早期高分辨率的逐通道阶段换成融合的稠密 $3 \times 3$ 卷积，以提高 GPU 上的算术强度。
 :::
 
 ::: {.col .fig}
@@ -1546,8 +1274,8 @@ $$\text{MACs} \propto d \cdot w^2 \cdot r^2$$
 :::
 :::
 
-::: {.slide title="Squeeze-and-Excitation (SE): Global Channel Attention"}
-[Squeeze-and-Excitation Gates]{.kicker}
+::: {.slide title="挤压–激励：全局的通道注意力（Squeeze-and-Excitation (SE): Global Channel Attention）"}
+[挤压–激励门控]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
@@ -1557,21 +1285,21 @@ $$\text{MACs} \propto d \cdot w^2 \cdot r^2$$
 ::: {.col .fig}
 @fig:ch07-mcnn-se-channel-gating
 
-- **Squeeze $\to$ Excite $\to$ Rescale:** Pools $(C, H, W) \to (C, 1, 1)$ and runs a $C \to C/r \to C$ gating MLP ($\sigma$) for $<0.03\%$ extra MACs.
+- **挤压 $\to$ 激励 $\to$ 重新缩放：** 池化 $(C, H, W) \to (C, 1, 1)$，再跑一个 $C \to C/r \to C$ 的门控多层感知机（$\sigma$），额外乘加 $<0.03\%$。
 :::
 :::
 :::
 
-::: {.slide title="RepVGG: Multi-Branch Training, Single-Path Inference"}
-[Structural Re-parameterization]{.kicker}
+::: {.slide title="RepVGG：多分支训练，单路径推理（RepVGG: Multi-Branch Training, Single-Path Inference）"}
+[结构重参数化]{.kicker}
 
-Multi-branch residual topologies are easy to optimize during training, whereas plain single-path $3\times 3$ stacks achieve peak memory and compute efficiency at inference. *RepVGG* (Ding et al., 2021) bridges both worlds via algebraic fusion:
+多分支的残差拓扑在训练时容易优化，而普通的单路径 $3\times 3$ 堆叠在推理时把内存效率和计算效率推到最高。*RepVGG*（Ding 等人，2021）用代数上的融合把两边接起来：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Train-time block:** Sums three parallel batch-normalized branches before ReLU:
+- **训练时的块：** 在 ReLU 之前，把三条并行的、各自做过批量归一化的分支加起来：
   $$\mathbf{Y} = \textrm{ReLU}\bigl(\textrm{BN}_3(\textrm{Conv}_{3\times 3}(\mathbf{X})) + \textrm{BN}_1(\textrm{Conv}_{1\times 1}(\mathbf{X})) + \textrm{BN}_0(\mathbf{X})\bigr)$$
-- **Deploy-time fusion:** Because all three branches inside $\textrm{ReLU}(\cdot)$ are linear operators at inference time, they fold algebraically into a **single $3\times 3$ convolution with bias**, eliminating two branches and two live activation buffers.
+- **部署时的融合：** $\textrm{ReLU}(\cdot)$ 内部的三条分支在推理时都是线性算子，因此在代数上折叠成**一个带偏置的 $3\times 3$ 卷积**，从而去掉两条分支，以及两块仍被占用的激活缓冲区。
 :::
 
 ::: {.col .fig}
@@ -1580,17 +1308,17 @@ Multi-branch residual topologies are easy to optimize during training, whereas p
 :::
 :::
 
-::: {.slide title="The Three Linear-Algebra Steps of Branch Fusion"}
-[Algebraic BN Folding & Kernel Addition]{.kicker}
+::: {.slide title="分支融合的三个线性代数步骤（The Three Linear-Algebra Steps of Branch Fusion）"}
+[批量归一化的代数折叠，以及卷积核相加]{.kicker}
 
-Collapsing a trained `RepVGGBlock` into one $3\times 3$ layer $(\hat{\mathbf{W}}, \hat{\mathbf{b}})$ requires three exact transformations per output channel $o$:
+把训练好的 `RepVGGBlock` 坍缩成一个 $3\times 3$ 层 $(\hat{\mathbf{W}}, \hat{\mathbf{b}})$，对每个输出通道 $o$ 需要三次精确的变换：
 
 ::: {.cols .vc}
 ::: {.col}
-- **1. Fold inference-mode BatchNorm into each branch:** With frozen running stats $(\mu_o, \sigma_o^2)$ and parameters $(\gamma_o, \beta_o)$:
+- **1. 把推理模式的批量归一化折叠进每一条分支：** 运行统计量 $(\mu_o, \sigma_o^2)$ 与参数 $(\gamma_o, \beta_o)$ 都已冻结：
   $$\hat{\mathbf{W}}_o = \frac{\gamma_o}{\sqrt{\sigma_o^2 + \epsilon}}\,\mathbf{W}_o, \qquad \hat{b}_o = \beta_o + \frac{\gamma_o(b_o - \mu_o)}{\sqrt{\sigma_o^2 + \epsilon}}$$
-- **2. Embed $1\times 1$ and identity as $3\times 3$ kernels:** Zero-pad the $1\times 1$ kernel by 1 pixel on all sides; write the identity on channel $o$ as a $3\times 3$ kernel with $1$ at center tap $(i=o, 1, 1)$ and $0$ elsewhere.
-- **3. Sum by linearity:** $\hat{\mathbf{W}}_{\text{fused}} = \hat{\mathbf{W}}^{(3)} + \hat{\mathbf{W}}^{(1)} + \hat{\mathbf{W}}^{(0)}$ and $\hat{\mathbf{b}}_{\text{fused}} = \hat{\mathbf{b}}^{(3)} + \hat{\mathbf{b}}^{(1)} + \hat{\mathbf{b}}^{(0)}$.
+- **2. 把 $1\times 1$ 和恒等写成 $3\times 3$ 卷积核：** 把 $1\times 1$ 卷积核的每一侧零填充 1 个像素；把通道 $o$ 上的恒等写成一个 $3\times 3$ 卷积核，中心抽头 $(i=o, 1, 1)$ 处为 $1$，其余为 $0$。
+- **3. 按线性相加：** $\hat{\mathbf{W}}_{\text{fused}} = \hat{\mathbf{W}}^{(3)} + \hat{\mathbf{W}}^{(1)} + \hat{\mathbf{W}}^{(0)}$，并且 $\hat{\mathbf{b}}_{\text{fused}} = \hat{\mathbf{b}}^{(3)} + \hat{\mathbf{b}}^{(1)} + \hat{\mathbf{b}}^{(0)}$。
 :::
 
 ::: {.col .fig}
@@ -1599,23 +1327,23 @@ Collapsing a trained `RepVGGBlock` into one $3\times 3$ layer $(\hat{\mathbf{W}}
 :::
 :::
 
-::: {.slide title="Implementing Branch Fusion (`fuse_bn` and `fuse_block`)"}
-[RepVGG Fusion Code]{.kicker}
+::: {.slide title="实现分支融合（`fuse_bn` 与 `fuse_block`）（Implementing Branch Fusion (`fuse_bn` and `fuse_block`)）"}
+[RepVGG 的融合代码]{.kicker}
 
-Fold each branch's BatchNorm into a $3\times 3$ kernel, then sum all three into one conv:
+把每一条分支的批量归一化折叠进一个 $3\times 3$ 卷积核，再把三个卷积核加进同一个卷积：
 
 @efficient-convnets-fusing-the-branches-1
 :::
 
-::: {.slide title="Exact FP32 Equivalence vs. The INT8 Quantization Pitfall"}
-[Code Verification & Deployment Pitfall]{.kicker}
+::: {.slide title="FP32 下的精确等价，以及 INT8 量化的陷阱（Exact FP32 Equivalence vs. The INT8 Quantization Pitfall）"}
+[代码核验与部署上的陷阱]{.kicker}
 
-We implement `fuse_bn` and `fuse_block`, verify exact equivalence in `float32`, and highlight a critical post-training quantization hazard:
+我们实现 `fuse_bn` 和 `fuse_block`，在 `float32` 里核验精确等价，并指出训练后量化的一个关键隐患：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Exact to FP32 roundoff ($\sim 10^{-6}$):** After updating running stats and randomizing $(\gamma, \beta)$, the fused $3\times 3$ layer matches the 3-branch block to within $10^{-6}$.
-- **Pitfall — FP32 equivalence $\neq$ INT8 equivalence (Chu et al., 2024):** Because the center tap of $\hat{\mathbf{W}}_{\text{fused}}$ sums three independently normalized branches of wildly different scales ($\gamma_o / \sqrt{\sigma_o^2 + \epsilon}$), fused weights develop heavy-tailed outliers. Naive 8-bit uniform quantization (256 bins) crashes fused RepVGG-B0 on ImageNet from **$75.1\%$ to $40.2\%$** (recoverable via QAT or branch-scale regularization).
+- **精确到 FP32 的舍入（$\sim 10^{-6}$）：** 更新运行统计量并把 $(\gamma, \beta)$ 随机化之后，融合的 $3\times 3$ 层与三分支块的差别在 $10^{-6}$ 以内。
+- **陷阱：FP32 等价 $\neq$ 8 位整数（INT8）等价（Chu 等人，2024）：** $\hat{\mathbf{W}}_{\text{fused}}$ 的中心抽头把三条各自归一化、尺度相差极大的分支加在一起（$\gamma_o / \sqrt{\sigma_o^2 + \epsilon}$），融合后的权重就会出现重尾的离群值（outlier）。朴素的 8 位均匀量化（uniform quantization）（256 个箱）让融合后的 RepVGG-B0 在 ImageNet 上从 **$75.1\%$ 跌到 $40.2\%$**（可以靠量化感知训练（quantization-aware training, QAT），或对分支尺度做正则化，再挽回）。
 :::
 
 ::: {.col .fig}
@@ -1624,33 +1352,33 @@ We implement `fuse_bn` and `fuse_block`, verify exact equivalence in `float32`, 
 :::
 :::
 
-::: {.slide title="Concept Check: Separable Savings, SE Cost & BN Folding"}
-[Concept Check]{.kicker}
+::: {.slide title="概念检查：可分离的节省、挤压–激励的代价，以及批量归一化折叠（Concept Check: Separable Savings, SE Cost & BN Folding）"}
+[概念检查]{.kicker}
 
-Work out these three quantitative efficiency checks:
+请完成下面三项定量的效率检查：
 
-1. **Separable $7\times 7$ savings:** In ConvNeXt (§{sec_convnext}), a block uses a $7\times 7$ depthwise convolution followed by a $1\times 1$ convolution at width $c_{\textrm{i}} = c_{\textrm{o}} = 96$. By what factor is this depthwise-separable pair cheaper than a dense $7\times 7$ convolution at $c = 96$?
-2. **Squeeze-and-Excitation overhead:** On a stage with $c = 256$ channels at $14\times 14$ resolution, compare the multiply-adds of an SE gate ($r = 4$) against one dense $3\times 3$ convolution ($256 \to 256$).
-3. **BN folding by hand:** A bias-free conv channel ($b_o = 0$) has kernel $\mathbf{W}_o$ followed by BatchNorm with running mean $\mu_o = 0.5$, running variance $\sigma_o^2 + \epsilon = 0.25$, scale $\gamma_o = 1$, and shift $\beta_o = 0$. What are the folded kernel $\hat{\mathbf{W}}_o$ and bias $\hat{b}_o$?
+1. **可分离的 $7\times 7$ 能省多少：** 在 ConvNeXt（§{sec_convnext}）里，一个块在宽度 $c_{\textrm{i}} = c_{\textrm{o}} = 96$ 上先做 $7\times 7$ 逐通道卷积，再做 $1\times 1$ 卷积。这一对深度可分离卷积，比 $c = 96$ 处的稠密 $7\times 7$ 卷积便宜多少倍？
+2. **挤压–激励的开销：** 在一个有 $c = 256$ 个通道、分辨率为 $14\times 14$ 的阶段上，比较挤压–激励门控（$r = 4$）与一次稠密 $3\times 3$ 卷积（$256 \to 256$）的乘加。
+3. **手工折叠批量归一化：** 一个不带偏置的卷积通道（$b_o = 0$），卷积核为 $\mathbf{W}_o$，后面的批量归一化有运行均值 $\mu_o = 0.5$、运行方差 $\sigma_o^2 + \epsilon = 0.25$、缩放 $\gamma_o = 1$、偏移 $\beta_o = 0$。折叠后的卷积核 $\hat{\mathbf{W}}_o$ 和偏置 $\hat{b}_o$ 是什么？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. Reduction ratio: $1/c_{\textrm{o}} + 1/k^2 = 1/96 + 1/49 \approx 0.0308$, so it is **$32.4\times$ cheaper** (approaching $49\times$ as $c_{\textrm{o}}$ grows).
-2. **SE gate:** $2 c^2 / r = 2(256^2)/4 = 32{,}768$ MACs (acting on a $1\times 1$ pooled vector). **Dense $3\times 3$ conv:** $14^2 \cdot 9 \cdot 256^2 \approx 115.6\text{M}$ MACs. The SE gate adds just **$0.028\%$** arithmetic overhead.
-3. Scale factor $\gamma_o / \sqrt{\sigma_o^2 + \epsilon} = 1 / \sqrt{0.25} = 2$. Thus $\hat{\mathbf{W}}_o = 2\mathbf{W}_o$ and $\hat{b}_o = 0 + 2(0 - 0.5) = -1$.
+1. 削减比是 $1/c_{\textrm{o}} + 1/k^2 = 1/96 + 1/49 \approx 0.0308$，因此**便宜 $32.4\times$**（随着 $c_{\textrm{o}}$ 增大，趋近 $49\times$）。
+2. **挤压–激励门控：** $2 c^2 / r = 2(256^2)/4 = 32{,}768$ 次乘加（作用在一个 $1\times 1$ 的池化向量上）。**稠密的 $3\times 3$ 卷积：** $14^2 \cdot 9 \cdot 256^2 \approx 115.6\text{M}$ 次乘加。挤压–激励门控只增加 **$0.028\%$** 的算术开销。
+3. 缩放因子 $\gamma_o / \sqrt{\sigma_o^2 + \epsilon} = 1 / \sqrt{0.25} = 2$。因此 $\hat{\mathbf{W}}_o = 2\mathbf{W}_o$，并且 $\hat{b}_o = 0 + 2(0 - 0.5) = -1$。
 :::
 :::
 
-::: {.slide title="Summary: Key Takeaways on Efficient Convnets"}
-[Summary]{.kicker}
+::: {.slide title="小结：高效卷积网络的要点（Summary: Key Takeaways on Efficient Convnets）"}
+[小结]{.kicker}
 
-| Technique | Mathematical / Structural Form | Efficiency Gain & Practical Caveat |
+| 技术 | 数学形式或结构形式 | 效率上的收益，以及实际中要留心的地方 |
 |:--|:--|:--|
-| **Depthwise-Separable Conv** | Depthwise $k\times k$ ($g=c_{\textrm{i}}$) + Pointwise $1\times 1$ ($c_{\textrm{i}}\to c_{\textrm{o}}$) | Cuts weights & MACs to $1/c_{\textrm{o}} + 1/k^2$ ($\approx 1/9$ for $3\times 3$), but depthwise step has low arithmetic intensity ($9$ MACs/read) |
-| **Inverted Bottleneck (MBConv)** | Thin residual ($c$) $\to$ $1\times 1$ ($tc$) $\to$ $\text{DW } 3\times 3$ ($tc$) $\to$ linear $1\times 1$ ($c$) | Keeps inter-block tensors thin in SRAM; omits final ReLU to prevent rank collapse in narrow bottleneck |
-| **Compound Scaling** | Scale $(d, w, r) \leftarrow (\alpha^\phi d, \beta^\phi w, \gamma^\phi r)$ with $\alpha\beta^2\gamma^2 \approx 2$ | Balances receptive field, feature capacity, and image detail simultaneously (EfficientNet) |
-| **Squeeze-and-Excitation (SE)** | $\mathbf{X} \odot \sigma(\mathbf{W}_2\,\textrm{ReLU}(\mathbf{W}_1\,\textrm{GAP}(\mathbf{X})))$ | Global channel attention for $2c^2/r$ weights and $<0.1\%$ FLOPs |
-| **RepVGG Re-parameterization** | Fold $\textrm{BN}$ into $3\times 3, 1\times 1, \mathbf{I}$ branches and sum into one $3\times 3$ conv | Multi-branch trainability + single-path FP32 inference speed; requires branch-scale control for INT8 quantization |
+| **深度可分离卷积** | 逐通道 $k\times k$（$g=c_{\textrm{i}}$）+ 逐点 $1\times 1$（$c_{\textrm{i}}\to c_{\textrm{o}}$） | 把权重和乘加削到 $1/c_{\textrm{o}} + 1/k^2$（$\approx 1/9$，对应 $3\times 3$），但逐通道这一步的算术强度低（每次读取 $9$ 次乘加） |
+| **倒置瓶颈（MBConv）** | 细的残差（$c$）$\to$ $1\times 1$（$tc$）$\to$ $\text{DW } 3\times 3$（$tc$）$\to$ 线性的 $1\times 1$（$c$） | 让块与块之间的张量在静态内存里保持很细；省掉最后的 ReLU，以免窄瓶颈里出现秩坍缩（rank collapse） |
+| **复合缩放** | $(d, w, r) \leftarrow (\alpha^\phi d, \beta^\phi w, \gamma^\phi r)$，且 $\alpha\beta^2\gamma^2 \approx 2$ | 同时平衡感受野、特征容量和图像细节（EfficientNet） |
+| **挤压–激励** | $\mathbf{X} \odot \sigma(\mathbf{W}_2\,\textrm{ReLU}(\mathbf{W}_1\,\textrm{GAP}(\mathbf{X})))$ | 用 $2c^2/r$ 个权重和 $<0.1\%$ 的浮点运算次数，做全局的通道注意力 |
+| **RepVGG 的重参数化** | 把 $\textrm{BN}$ 折叠进 $3\times 3, 1\times 1, \mathbf{I}$ 各分支，再加总成一个 $3\times 3$ 卷积 | 训练时有多分支的可训练性（trainability），推理时有单路径的 FP32 速度；做 INT8 量化时要控制各分支的尺度 |
 :::
 

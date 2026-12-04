@@ -3,42 +3,14 @@
 tab.interact_select('mxnet', 'pytorch', 'tensorflow', 'jax')
 ```
 
-# Residual Networks
+# 残差网络（Residual Networks）
 :label:`sec_resnet`
 
-Up to this point on ImageNet, deeper networks consistently meant higher
-accuracy, from AlexNet's 8 layers to GoogLeNet's 22, and batch normalization
-(:numref:`sec_batch_norm`) seemed to clear the remaining barrier to scaling
-depth even further. Naturally, one would expect stacking still more layers to
-keep lowering training error, at worst until overfitting sets in. Yet when
-:citet:`He.Zhang.Ren.ea.2016` tested this intuition by training *plain*
-VGG-style stacks of convolutions with batch normalization and ReLU at
-increasing depths, they discovered the exact opposite. On CIFAR-10, a
-56-layer plain network finished with a substantially higher *training* error
-than a 20-layer network. Because it fits even the training set worse, this
-*degradation problem* is not overfitting; it is an optimization failure. The
-puzzle is acute: in principle, the 56-layer network could simply copy the
-20-layer solution and act as the identity mapping across its remaining 36
-layers, guaranteeing a training loss at least as low. Why does SGD fail to
-find such a solution, and how can we redesign the building block so it does?
+到目前为止，在 ImageNet 上，更深的网络始终意味着更高的准确率（accuracy）：从 AlexNet 的 8 层（layer）到 GoogLeNet 的 22 层。批量归一化（batch normalization, BatchNorm）（:numref:`sec_batch_norm`）似乎也扫清了把深度（depth）再往上加的最后一道障碍。人们自然会预期，继续堆叠更多的层，训练误差（training error）会继续下降，最坏也不过是到过拟合（overfitting）出现为止。然而，当 :citet:`He.Zhang.Ren.ea.2016` 加大深度、去训练*普通网络*（plain network）——也就是带批量归一化和修正线性单元（rectified linear unit, ReLU）的 VGG 风格卷积（convolution）堆叠——以检验这一直觉时，他们看到的恰恰相反。在 CIFAR-10 上，56 层普通网络收尾时的*训练*误差，明显高于 20 层网络。它连训练集（training set）都拟合得更差，因此这种*退化*（degradation）并不是过拟合，而是一次优化失败（optimization failure）。谜题很尖锐：原则上，56 层网络完全可以照抄 20 层的解，并在余下的 36 层上做恒等映射（identity mapping），从而保证训练损失（training loss）至少一样低。为什么随机梯度下降（stochastic gradient descent, SGD）找不到这样的解？又该怎样重新设计这个构件（building block），才能让它找得到？
 
-*Residual networks* (ResNets) resolve the paradox with a deceptively simple
-reparameterization. Instead of asking each block to learn a full output
-transformation from scratch, a residual block adds a learned correction to its
-input—so driving the correction to zero immediately recovers the identity
-mapping. That single shortcut unlocked unprecedented depth: on ImageNet, where
-a 34-layer plain network trailed an 18-layer one, a 34-layer ResNet beat its
-18-layer counterpart by nearly three percentage points, and 152-layer ResNets
-won the 2015 ImageNet competition.
+*残差网络*（residual network, ResNet）用一种看似简单的重参数化（reparameterization）解开这个悖论（paradox）。它不再要求每一块从零学出完整的输出变换。残差块（residual block）在输入上加一个学到的修正——把这一修正驱向零，就立刻恢复恒等映射。这一条捷径（shortcut）打开了前所未有的深度。在 ImageNet 上，34 层普通网络落后于 18 层普通网络；34 层 ResNet 却比它对应的 18 层网络高出将近三个百分点，152 层 ResNet 赢得了 2015 年的 ImageNet 竞赛。
 
-In this section, we first frame depth through nested function classes and
-design the residual block. Next, we reproduce the degradation phenomenon
-directly on Fashion-MNIST by training 20- and 56-layer plain and residual
-networks side by side, watching degradation appear and vanish before our eyes.
-We then assemble and train ResNet-18, and conclude with two influential
-descendants: *ResNeXt*, which uses grouped convolutions to widen blocks at
-matched cost, and *DenseNet*, which concatenates feature maps rather than
-adding them.
+本节先用嵌套（nested）的函数类（function class）来框定深度，并设计残差块。接着在 Fashion-MNIST 上并排训练 20 层和 56 层的普通网络与残差网络，直接复现退化：看着它出现，也看着它消失。然后组装并训练 ResNet-18，最后以两个影响很大的后继收尾：*ResNeXt* 用分组卷积（grouped convolution），在开销相当时把块加宽；*DenseNet* 则把特征图（feature map）拼接（concatenation）起来，而不是相加。
 
 ```{.python .input #resnet-residual-networks-resnet-and-resnext}
 %%tab mxnet
@@ -79,28 +51,28 @@ import optax
 from d2l import jax as d2l
 ```
 
-## Function Classes and Depth
+## 函数类与深度（Function Classes and Depth）
 
-Consider the *function class* $\mathcal{F}$ of an architecture—the set of input--output mappings achievable as its parameters vary. When is a larger architecture $\mathcal{F}'$ guaranteed to contain a solution with training loss at least as low as the best in $\mathcal{F}$? Whenever the classes are *nested*, $\mathcal{F} \subseteq \mathcal{F}'$ (:numref:`fig_functionclasses`). If $\mathcal{F} \not\subseteq \mathcal{F}'$, a larger class can drift away from the target $f^*$.
+考虑某个架构（architecture）的*函数类* $\mathcal{F}$，也就是参数（parameter）变动时它所能实现的全部输入–输出映射。更大的架构 $\mathcal{F}'$ 在什么时候保证含有一个训练损失至少和 $\mathcal{F}$ 中最好者一样低的解？只要这些类是*嵌套*的，$\mathcal{F} \subseteq \mathcal{F}'$（:numref:`fig_functionclasses`）。若 $\mathcal{F} \not\subseteq \mathcal{F}'$，更大的类也可能漂离目标 $f^*$。
 
-![Function classes of increasing size. On the left the classes are not nested: a larger class need not contain the functions of a smaller one, and need not come closer to the target $f^*$. On the right each class contains the previous ones, so the best function available can only improve as the class grows.](../img/functionclasses.svg)
+![逐步变大的函数类。左侧各类并不嵌套：更大的类不必含有更小的类里的函数，也不必更靠近目标 $f^*$。右侧每一类都含有前面的类，因此随着类变大，能取到的最好函数只会更好。](../img/functionclasses.svg)
 :label:`fig_functionclasses`
 
-Adding a layer nests the function classes whenever the added layer can represent the identity mapping $f(\mathbf{x}) = \mathbf{x}$. A plain block $\mathbf{x} \mapsto \textrm{ReLU}(\textrm{BN}(\mathbf{W}\mathbf{x} + \mathbf{b}))$ *can* represent the identity on nonnegative inputs, so plain networks already lie in the nested right-hand panel of :numref:`fig_functionclasses`—their degradation is not a capacity failure, but an optimization failure: SGD struggles to approximate the identity across dozens of nonlinear layers. A residual block reparameterizes the layer so the identity sits at the origin $g(\mathbf{x}) = 0$ where the residual branch weights vanish.
+只要新加的那一层能够表示恒等映射 $f(\mathbf{x}) = \mathbf{x}$，加一层就会让函数类嵌套起来。普通块（plain block）$\mathbf{x} \mapsto \textrm{ReLU}(\textrm{BN}(\mathbf{W}\mathbf{x} + \mathbf{b}))$ 在非负输入上*能够*表示恒等映射，所以普通网络本来就落在 :numref:`fig_functionclasses` 右侧那幅嵌套的图里——它们的退化不是容量（capacity）不够，而是优化失败：随机梯度下降很难穿过几十个非线性（nonlinear）层去逼近恒等映射。残差块把这一层重新参数化，使恒等映射落在原点 $g(\mathbf{x}) = 0$，也就是残差支路（branch）的权重（weight）全部为零的地方。
 
-## Residual Blocks
+## 残差块（Residual Blocks）
 :label:`subsec_residual-blks`
 
-Instead of learning a target mapping $f(\mathbf{x})$ directly, a residual block (:numref:`fig_residual_block`) learns the *residual* $g(\mathbf{x}) = f(\mathbf{x}) - \mathbf{x}$ and adds the input back through a *shortcut* (or *skip*) connection, outputting $\mathbf{x} + g(\mathbf{x})$. Driving the block to the identity requires only zeroing out the final layer of $g$.
+残差块（:numref:`fig_residual_block`）不直接学习目标映射 $f(\mathbf{x})$，而是学习*残差* $g(\mathbf{x}) = f(\mathbf{x}) - \mathbf{x}$，再经一条捷径（或者说*跳跃连接*（skip connection））把输入加回去，输出 $\mathbf{x} + g(\mathbf{x})$。要把这一块驱成恒等映射，只需把 $g$ 的最后一层清成零。
 
-![A regular block (left) must learn the mapping $f(\mathbf{x})$ directly. A residual block (right) learns the residual mapping $g(\mathbf{x}) = f(\mathbf{x}) - \mathbf{x}$ and adds the input back, so the identity mapping $f(\mathbf{x}) = \mathbf{x}$ corresponds to $g(\mathbf{x}) = 0$.](../img/arch-residual-concept.svg)
+![普通块（左）必须直接学习映射 $f(\mathbf{x})$。残差块（右）学习残差映射 $g(\mathbf{x}) = f(\mathbf{x}) - \mathbf{x}$，再把输入加回去，因此恒等映射 $f(\mathbf{x}) = \mathbf{x}$ 对应 $g(\mathbf{x}) = 0$。](../img/arch-residual-concept.svg)
 :label:`fig_residual_block`
 
-Shortcuts also change how gradients travel. For two stacked blocks $\mathbf{x}_1 = \mathbf{x}_0 + g_1(\mathbf{x}_0)$ and $\mathbf{x}_2 = \mathbf{x}_1 + g_2(\mathbf{x}_1)$, the Jacobian $\partial \mathbf{x}_2 / \partial \mathbf{x}_0 = (\mathbf{I} + \partial g_2 / \partial \mathbf{x}_1)(\mathbf{I} + \partial g_1 / \partial \mathbf{x}_0)$ expands into the identity matrix $\mathbf{I}$ plus branch terms, so loss gradients reach early blocks without multiplying through every intermediate weight matrix. (From a continuous-time viewpoint, $\mathbf{x}_{l+1} = \mathbf{x}_l + g_l(\mathbf{x}_l)$ is a unit-step Euler discretization of an ODE $\dot{\mathbf{x}} = g(\mathbf{x}, t)$, :numref:`sec_mdl-neural-odes-cnf`.)
+捷径也改变梯度（gradient）的走向。两个叠放的块 $\mathbf{x}_1 = \mathbf{x}_0 + g_1(\mathbf{x}_0)$ 与 $\mathbf{x}_2 = \mathbf{x}_1 + g_2(\mathbf{x}_1)$，其雅可比矩阵（Jacobian）$\partial \mathbf{x}_2 / \partial \mathbf{x}_0 = (\mathbf{I} + \partial g_2 / \partial \mathbf{x}_1)(\mathbf{I} + \partial g_1 / \partial \mathbf{x}_0)$ 展开成单位矩阵（identity matrix）$\mathbf{I}$ 加上各支路项，于是损失梯度到达前面的块时，不必乘遍每一个中间权重矩阵。（从连续时间看，$\mathbf{x}_{l+1} = \mathbf{x}_l + g_l(\mathbf{x}_l)$ 是常微分方程（ordinary differential equation, ODE）$\dot{\mathbf{x}} = g(\mathbf{x}, t)$ 的单位步长 Euler 离散化（Euler discretization），见 :numref:`sec_mdl-neural-odes-cnf`。）
 
-It is tempting to conclude that plain networks degrade because their gradients vanish. They do not: :citet:`He.Zhang.Ren.ea.2016` verified that batch-normalized plain networks maintain healthy gradient norms at every depth. What fails is subtler, and later studies give two complementary accounts. In a deep plain network the gradients at nearby inputs decorrelate as depth grows until they resemble white noise, which leaves SGD without a consistent direction to follow, whereas with shortcuts the correlation decays far more slowly :cite:`Balduzzi.Frean.Leary.ea.2017`. Seen from the weights, the loss surface of a deep plain network is rough and chaotic, while shortcuts keep it smooth around the minimizer :cite:`Li.Xu.Taylor.ea.2018`. The Jacobian above suggests why. Expanded over $L$ blocks, the product of factors $\mathbf{I} + \partial g_l / \partial \mathbf{x}_{l-1}$ is a sum over $2^L$ paths, and most of the gradient flows along the short ones, so a ResNet trains like an ensemble of fairly shallow networks :cite:`Veit.Wilber.Belongie.2016`. Removing a single block from such an ensemble does little harm, a fact that the stochastic depth of :numref:`sec_training_recipes` turns into a regularizer.
+人们很容易以为，普通网络退化是因为梯度消失（vanishing gradient）。其实没有：:citet:`He.Zhang.Ren.ea.2016` 验证过，带批量归一化的普通网络在每一个深度上梯度范数（gradient norm）都是健康的。真正失败的地方更细，后来的研究给出两个互补的说明。在很深的普通网络里，邻近输入上的梯度会随深度去相关（decorrelate），直到像白噪声（white noise），随机梯度下降于是没有一个一致的方向可走；有了捷径，这种相关衰减得慢得多 :cite:`Balduzzi.Frean.Leary.ea.2017`。从权重一侧看，深层普通网络的损失曲面（loss surface）粗糙而混乱，捷径则让它在极小点（minimizer）附近保持光滑 :cite:`Li.Xu.Taylor.ea.2018`。上面的雅可比矩阵说明了原因。把因子 $\mathbf{I} + \partial g_l / \partial \mathbf{x}_{l-1}$ 在 $L$ 个块上展开，乘积是对 $2^L$ 条路径求和，梯度大部分沿着短路径流动，因此 ResNet 训练起来像是一批相当浅的网络组成的集成（ensemble） :cite:`Veit.Wilber.Belongie.2016`。从这样的集成里拿掉单独一块，损害很小；:numref:`sec_training_recipes` 的随机深度（stochastic depth）正是把这件事做成了正则化项（regularizer）。
 
-Concretely, ResNet's basic `Residual` block stacks two bias-free $3 \times 3$ convolutions with batch normalization and an intermediate ReLU, adds the shortcut input $\mathbf{x}$ to the second batch norm's output, and applies a final ReLU. Setting the second batch norm's $\gamma = \beta = 0$ zeroes out the branch and recovers $\textrm{ReLU}(\mathbf{x}) = \mathbf{x}$ on nonnegative inputs. Large-scale recipes use this as an initialization: they start the last $\gamma$ of every residual branch at 0, so that each block is the identity at the first step and a deep network begins training as a shallow one whose branches grow in gradually :cite:`Goyal.Dollar.Girshick.ea.2017,He.Zhang.Zhang.ea.2019`. Our networks are shallow enough to train with the default $\gamma = 1$, which we keep. Whenever `use_1x1conv=True` or `strides != 1` changes channel width or spatial resolution, the shortcut applies a stride-matched $1 \times 1$ convolution and batch normalization so the addition is well defined.
+具体地说，ResNet 的基本 `Residual` 块叠放两个不带偏置（bias）的 $3 \times 3$ 卷积，配上批量归一化和中间一个 ReLU，把捷径输入 $\mathbf{x}$ 加到第二个批量归一化的输出上，再施以最后的 ReLU。令第二个批量归一化的 $\gamma = \beta = 0$，这条支路就被清成零，并在非负输入上恢复 $\textrm{ReLU}(\mathbf{x}) = \mathbf{x}$。大规模配方（recipe）把这一点用作初始化（initialization）：每条残差支路最后的 $\gamma$ 都从 0 开始，于是第一步每一块都是恒等映射，深层网络一开始像一个浅层网络那样训练，各支路再逐渐长出来 :cite:`Goyal.Dollar.Girshick.ea.2017,He.Zhang.Zhang.ea.2019`。我们的网络足够浅，用默认的 $\gamma = 1$ 就能训练，因此保留这个默认值。每当 `use_1x1conv=True` 或 `strides != 1` 改变通道（channel）宽度或空间分辨率（resolution），捷径就施加步幅（stride）与之相配的一乘一卷积（1×1 convolution）和批量归一化，使加法有定义。
 
 ```{.python .input #resnet-residual-blocks-1}
 %%tab mxnet
@@ -245,19 +217,15 @@ class Residual(nnx.Module):  #@save
 ```
 
 :begin_tab:`jax`
-NNX layers need the number of input channels when they are constructed, so
-the JAX `Residual` takes `in_channels`, which defaults to `num_channels`.
+NNX 的层在构造时就要知道输入通道数，因此 JAX 的 `Residual` 接受 `in_channels`，默认值是 `num_channels`。
 :end_tab:
 
-:numref:`fig_resnet_block` diagrams both configurations; passing
-`use_1x1conv=True` or setting a stride greater than 1 activates the projection
-shortcut on the right.
+:numref:`fig_resnet_block` 画出两种配置。传入 `use_1x1conv=True`，或把步幅设成大于 1，就会打开右侧的投影捷径（projection shortcut）。
 
-![The two variants of the ResNet block: with an identity shortcut when input and output shapes match (left), and with a $1 \times 1$ convolution and batch normalization on the shortcut that adjust channels and resolution so that the addition is defined (right).](../img/arch-resnet-block.svg)
+![ResNet 块的两种变体：输入与输出形状（shape）一致时走恒等捷径（identity shortcut）（左）；捷径上则放一个 $1 \times 1$ 卷积和批量归一化，用来调整通道与分辨率，使加法有定义（右）。](../img/arch-resnet-block.svg)
 :label:`fig_resnet_block`
 
-Let us verify the output shapes. With matching input and output channel counts
-and stride 1, the block preserves the `(4, 3, 6, 6)` tensor shape.
+下面核验输出形状。输入与输出通道数一致、步幅为 1 时，这一块保持张量（tensor）形状 `(4, 3, 6, 6)`。
 
 ```{.python .input #resnet-residual-blocks-2}
 %%tab mxnet
@@ -288,9 +256,7 @@ X = jax.random.normal(d2l.get_key(), (4, 6, 6, 3))
 blk(X).shape
 ```
 
-Setting `num_channels=6`, `use_1x1conv=True`, and `strides=2` doubles the
-channels while halving both height and width—the exact downsampling block that
-opens stages 2, 3, and 4 of ResNet below.
+令 `num_channels=6`、`use_1x1conv=True`、`strides=2`，通道数加倍，高度和宽度同时减半——这正是下面 ResNet 第 2、第 3、第 4 阶段（stage）开头的那个下采样（downsampling）块。
 
 ```{.python .input #resnet-residual-blocks-3}
 %%tab mxnet
@@ -317,17 +283,10 @@ blk = Residual(6, use_1x1conv=True, strides=(2, 2), in_channels=3)
 blk(X).shape
 ```
 
-## Plain and Residual Networks Compared
+## 普通网络与残差网络的对照（Plain and Residual Networks Compared）
 :label:`subsec_plain_residual`
 
-Can we reproduce the degradation problem directly on Fashion-MNIST and watch
-residual shortcuts eliminate it? To run a clean controlled test, we construct
-two network families that differ *solely* in the presence or absence of
-shortcut connections. Adapting the CIFAR-10 design of
-:citet:`He.Zhang.Ren.ea.2016` to Fashion-MNIST's native $28 \times 28$ images
-keeps deep training fast. A *plain block* mirrors `Residual` layer for layer
-without the bypass addition: two $3 \times 3$ convolutions, each followed by
-batch normalization and ReLU.
+能不能在 Fashion-MNIST 上直接复现退化，并看着残差捷径把它消掉？为了做一次干净的对照实验（controlled experiment），我们搭两个网络族，它们*唯一*的差别是有没有捷径连接。把 :citet:`He.Zhang.Ren.ea.2016` 的 CIFAR-10 设计改到 Fashion-MNIST 原生的 $28 \times 28$ 图像上，深层训练仍然很快。*普通块*逐层照搬 `Residual`，只是没有那一次旁路（bypass）相加：两个 $3 \times 3$ 卷积，每一个后面都接批量归一化和 ReLU。
 
 ```{.python .input #resnet-plain-and-residual-networks-compared-1}
 %%tab mxnet
@@ -389,18 +348,7 @@ def plain_block(num_channels, strides, in_channels, rngs):
         bn(), nnx.relu)
 ```
 
-Each network begins with a 16-channel $3 \times 3$ convolution, batch
-normalization, and ReLU, followed by three stages of $n$ blocks with 16, 32,
-and 64 channels (where the first block of stages 2 and 3 downsamples with
-stride 2), and terminates in global average pooling and a linear classifier.
-Counting the stem, two convolutions per block, and the linear head yields
-$6n + 2$ layers in total: 20 layers for $n = 3$ and 56 layers for $n = 9$.
-Passing either `plain_block` or `Residual` as `block` builds the matched pair.
-As before, we initialize all weights with He initialization
-(:numref:`subsec_he_init`) and train using `d2l.cosine_warmup`
-(:numref:`sec_alexnet`) with peak learning rate 0.1—a rate that destabilized
-unnormalized networks in :numref:`sec_blocks` but trains smoothly here thanks
-to batch normalization after every convolution (:numref:`sec_batch_norm`).
+每个网络都以一个 16 通道的 $3 \times 3$ 卷积、批量归一化和 ReLU 开头，接着是三个阶段，各有 $n$ 个块，通道数为 16、32 和 64（第 2、第 3 阶段的第一个块以步幅 2 下采样），最后是全局平均池化（global average pooling）和一个线性分类器（linear classifier）。把茎（stem）、每个块里的两个卷积和线性头（head）算进去，总共 $6n + 2$ 层：$n = 3$ 时 20 层，$n = 9$ 时 56 层。把 `plain_block` 或 `Residual` 作为 `block` 传入，就得到这一对互相对应的网络。和前面一样，全部权重用 He 初始化（He initialization）（:numref:`subsec_he_init`），并用峰值学习率（learning rate）为 0.1 的 `d2l.cosine_warmup`（:numref:`sec_alexnet`）来训练。这个学习率在 :numref:`sec_blocks` 里会让未经归一化（normalization）的网络失稳，这里则因为每个卷积之后都有批量归一化（:numref:`sec_batch_norm`）而训练平稳。
 
 ```{.python .input #resnet-plain-and-residual-networks-compared-2}
 %%tab mxnet
@@ -521,34 +469,22 @@ def global_avg_pool(X):  # Average over height and width (NHWC)
 ```
 
 :begin_tab:`mxnet`
-`init.MSRAPrelu('in', 0)` is MXNet's name for He initialization. The network
-is built from `HybridBlock`s, and `hybridize()` compiles it into a single
-graph, which MXNet executes several times faster than one operator at a time.
+`init.MSRAPrelu('in', 0)` 是 MXNet 里 He 初始化的名字。网络由 `HybridBlock` 搭成，`hybridize()` 把它编译成单独一张计算图（computational graph），MXNet 跑起来比一次执行一个算子（operator）快上好几倍。
 :end_tab:
 
 :begin_tab:`pytorch`
-As for LeNet in :numref:`sec_lenet`, the Trainer calls the model's
-`weight_init` once the first minibatch has fixed the shapes of the lazy
-layers. It applies He initialization (`kaiming_normal_`) to every
-convolutional and fully connected layer, including those inside the
-`Residual` blocks.
+和 :numref:`sec_lenet` 里的 LeNet 一样，`Trainer` 会在第一个小批量（minibatch）把延迟层（lazy layer）的形状固定下来之后，调用模型（model）的 `weight_init` 一次。它对每一个卷积层（convolutional layer）和全连接层（fully connected layer）做 He 初始化（`kaiming_normal_`），包括 `Residual` 块里面的那些层。
 :end_tab:
 
 :begin_tab:`tensorflow`
-`VarianceScaling(2.0, 'fan_in', 'untruncated_normal')` is He
-initialization. Keras initializers without a seed repeat their values when
-one instance is shared, so every layer gets its own; `Residual` does the
-same internally.
+`VarianceScaling(2.0, 'fan_in', 'untruncated_normal')` 就是 He 初始化。没有随机种子（seed）的 Keras 初始化器，一旦同一个实例被共用，就会重复自己的取值，所以每一层都要拿到自己的一份；`Residual` 在内部也是这样做的。
 :end_tab:
 
 :begin_tab:`jax`
-NNX layers draw their weights when they are constructed, so every layer,
-including those inside `Residual`, receives He initialization
-(`variance_scaling(2.0, 'fan_in', 'normal')`) as its `kernel_init`.
+NNX 的层在构造时就把权重抽出来，因此每一层，包括 `Residual` 内部的层，都把 He 初始化（`variance_scaling(2.0, 'fan_in', 'normal')`）当作自己的 `kernel_init`。
 :end_tab:
 
-We train all four configurations (plain vs. residual at 20 and 56 layers) for
-five epochs with batch size 128 and record their full training histories.
+四种配置全部训练（20 层与 56 层，普通网络对残差网络），各五轮（epoch），批量（batch）大小 128，并记下完整的训练历史。
 
 ```{.python .input #resnet-plain-and-residual-networks-compared-3}
 data = d2l.FashionMNIST(batch_size=128)
@@ -563,9 +499,7 @@ for name, block in (('plain', plain_block), ('residual', Residual)):
         history[f'{name}, {6 * n + 2} layers'] = trainer.history
 ```
 
-Let us overlay all four training loss curves on a logarithmic y-axis (blue for
-20 layers, red for 56 layers; dashed for plain networks, solid for residual
-networks).
+把四条训练损失曲线叠到同一张图上，纵轴取对数（logarithmic）（20 层为蓝，56 层为红；普通网络为虚线，残差网络为实线）。
 
 ```{.python .input #resnet-plain-and-residual-networks-compared-4}
 d2l.plot(list(range(1, 6)), [h['train_loss'] for h in history.values()],
@@ -573,37 +507,20 @@ d2l.plot(list(range(1, 6)), [h['train_loss'] for h in history.values()],
          fmts=('b--', 'r--', 'b-', 'r-'))
 ```
 
-We also inspect the final epoch's `train_loss` and `val_acc` recorded in
-`history` for all four 20- and 56-layer configurations.
+也查看 `history` 里最后一轮记下的 `train_loss` 和 `val_acc`，四种 20 层与 56 层的配置都看。
 
 ```{.python .input #resnet-plain-and-residual-networks-compared-5}
 {name: (round(h['train_loss'][-1], 3), round(h['val_acc'][-1], 3))
  for name, h in history.items()}  # Training loss, validation accuracy
 ```
 
-The degradation phenomenon appears unmistakably in the plain networks. The
-56-layer plain network finishes with a training loss around 0.25--0.30, higher
-than the 20-layer plain network's ~0.20, and sits strictly *above* the
-shallower curve at every single epoch. Because its training loss is worse,
-overfitting is ruled out. Turning on residual shortcuts flips the ordering
-completely: the 56-layer residual network drops to roughly 0.15--0.17,
-outperforming both 20-layer networks (which end near 0.19 with or without
-shortcuts). At 20 layers, shortcuts barely register; at 56 layers, they
-determine whether 36 additional layers hinder optimization or improve it.
-Since these four runs vary only depth and shortcut connections, the shortcut
-is unambiguously responsible. Validation accuracy mirrors the pattern more
-gently: the 56-layer plain network trails at 88--90%, while the other three
-cluster tightly around 90.5--91.5% after five epochs.
+退化在普通网络里十分清楚。56 层普通网络的训练损失收在大约 0.25--0.30，高于 20 层普通网络的约 0.20，而且每一轮都严格*高于*较浅的那条曲线。它的训练损失更差，过拟合因此被排除。打开残差捷径之后，次序完全倒过来：56 层残差网络降到大约 0.15--0.17，胜过两个 20 层网络（有没有捷径，它们都结束在 0.19 附近）。20 层时捷径几乎看不出来；到了 56 层，多出来的这 36 层是妨碍优化还是改进优化，就由捷径决定。这四次运行只改了深度和捷径连接，捷径无疑就是原因。验证准确率（validation accuracy）更温和地映出同一模式：56 层普通网络落在 88--90%，另外三个在五轮之后紧紧聚在 90.5--91.5% 附近。
 
 ## ResNet-18
 
-### Stem, Stages, and Head
+### 茎、阶段与头（Stem, Stages, and Head）
 
-At full ImageNet scale, ResNet adopts the stem--body--head architecture
-established by GoogLeNet (:numref:`sec_googlenet`). Its *stem* opens with a
-64-channel $7 \times 7$ convolution of stride 2, batch normalization, ReLU,
-and $3 \times 3$ max-pooling of stride 2, cutting spatial dimensions fourfold
-right away. Below, `ResNet.stem` builds this entry module.
+在完整的 ImageNet 尺度上，ResNet 采用 GoogLeNet 确立的茎–主体（body）–头架构（:numref:`sec_googlenet`）。它的*茎*以一个 64 通道、步幅为 2 的 $7 \times 7$ 卷积开头，接着是批量归一化、ReLU，以及步幅为 2 的 $3 \times 3$ 最大池化（max-pooling），空间尺寸立刻降到原来的四分之一。下面的 `ResNet.stem` 构建的就是这个入口模块。
 
 ```{.python .input #resnet-resnet-model-1}
 %%tab mxnet
@@ -667,12 +584,7 @@ def max_pool(X):  # 3x3 windows, stride 2, padding 1 on every side
                         padding=((1, 1), (1, 1)))
 ```
 
-The *body* consists of four *stages*, each stacking `num_residuals` residual
-blocks at a fixed channel width. Because the stem has already downsampled the
-input fourfold, stage 1 keeps its resolution and 64 channels intact; every
-subsequent stage opens with a stride-2 projection block that halves height and
-width while doubling channel count. The `stage` method constructs one such
-stage.
+*主体*由四个*阶段*组成，每个阶段在固定的通道宽度上堆 `num_residuals` 个残差块。茎已经把输入的空间分辨率降到四分之一，因此第 1 阶段保持原分辨率和 64 个通道；其后每个阶段都以一个步幅为 2 的投影块开头，高度和宽度减半，通道数加倍。`stage` 方法构造的就是这样一个阶段。
 
 ```{.python .input #resnet-resnet-model-2}
 %%tab mxnet
@@ -731,11 +643,7 @@ def stage(self, num_residuals, num_channels, in_channels,
     return nnx.Sequential(*blk)
 ```
 
-Rounding out the model, the *head* follows NiN and GoogLeNet: global average
-pooling followed by a single linear classifier layer. Just like `VGG`, the
-`arch` argument specifies `(num_residuals, num_channels)` for each stage, all
-convolutional and linear weights use He initialization, and the lone bias in
-the output layer starts at zero.
+模型的收尾是*头*，做法与 NiN 和 GoogLeNet 相同：全局平均池化，再接单独一个线性层（linear layer）。和 `VGG` 一样，参数 `arch` 为每个阶段给出 `(num_residuals, num_channels)`；全部卷积权重和线性权重都用 He 初始化，输出层里那唯一的偏置从零开始。
 
 ```{.python .input #resnet-resnet-model-3}
 %%tab mxnet
@@ -798,16 +706,9 @@ def create_net(self, in_channels, rngs):
     return nnx.Sequential(*layers)
 ```
 
-Placing two residual blocks in each of the four stages yields *ResNet-18*:
-four stages $\times$ four $3 \times 3$ convolutions (excluding the $1 \times 1$
-shortcut projections) plus the $7 \times 7$ stem convolution and the final
-linear layer add up to 18 parameterized layers. ResNet-34 uses `(3, 4, 6, 3)`
-blocks per stage, while deeper members (ResNet-50, -101, and -152) swap in
-three-layer *bottleneck* blocks ($1 \times 1 \to 3 \times 3 \to 1 \times 1$),
-which coincide with the single-group case of the ResNeXt block introduced
-below. :numref:`fig_resnet18` diagrams ResNet-18 end to end.
+四个阶段各放两个残差块，就得到 *ResNet-18*：四个阶段 $\times$ 四个 $3 \times 3$ 卷积（$1 \times 1$ 的捷径投影不计在内），加上 $7 \times 7$ 的茎卷积和最后的线性层，一共 18 个带参数的层。ResNet-34 每个阶段的块数是 `(3, 4, 6, 3)`；更深的几个（ResNet-50、-101 和 -152）改用三层*瓶颈*（bottleneck）块（$1 \times 1 \to 3 \times 3 \to 1 \times 1$），这正好是下面 ResNeXt 块在只有一组时的情形。:numref:`fig_resnet18` 从头到尾画出 ResNet-18。
 
-![ResNet-18: a $7\times 7$ convolutional stem, four stages of two residual blocks each, where the first block of stages 2, 3, and 4 halves the resolution and doubles the channels, and a head of global average pooling and one fully connected layer. Shapes are those of a $96 \times 96$ input.](../img/arch-resnet18.svg)
+![ResNet-18：一个 $7\times 7$ 卷积茎，四个阶段、每阶段两个残差块；第 2、第 3、第 4 阶段的第一个块把分辨率减半、通道加倍；头是全局平均池化再加一个全连接层。形状对应 $96 \times 96$ 的输入。](../img/arch-resnet18.svg)
 :label:`fig_resnet18`
 
 ```{.python .input #resnet-resnet-model-4}
@@ -827,9 +728,7 @@ class ResNet18(ResNet):
                          lr, num_steps, num_classes, in_channels, rngs)
 ```
 
-Let us trace the tensor shapes of a single-channel $96 \times 96$ image
-through ResNet-18 as resolution steps down and channel width expands toward
-global average pooling.
+下面追踪一张单通道 $96 \times 96$ 图像穿过 ResNet-18 时的张量形状：分辨率逐级下降，通道宽度则朝着全局平均池化展开。
 
 ```{.python .input #resnet-resnet-model-5}
 %%tab mxnet, pytorch
@@ -846,17 +745,15 @@ ResNet18().layer_summary((1, 96, 96, 1))
 ResNet18().layer_summary((1, 96, 96, 1))
 ```
 
-### Training
+### 训练（Training）
 
-To train `ResNet18`, we first attach `DeepNet`'s cosine warmup SGD schedule via
-`configure_optimizers`.
+训练 `ResNet18` 时，先用 `configure_optimizers` 接上 `DeepNet` 那一套余弦预热（cosine warmup）的随机梯度下降日程（schedule）。
 
 ```{.python .input #resnet-training-schedule}
 ResNet.configure_optimizers = DeepNet.configure_optimizers  # Same schedule
 ```
 
-We now fit `ResNet18` on Fashion-MNIST resized to $96 \times 96$ for 10 epochs
-with batch size 128 and peak learning rate `lr=0.1`.
+现在把 `ResNet18` 拟合到缩放到 $96 \times 96$ 的 Fashion-MNIST 上，共 10 轮，批量大小 128，峰值学习率 `lr=0.1`。
 
 ```{.python .input #resnet-training}
 data = d2l.FashionMNIST(batch_size=128, resize=(96, 96))
@@ -865,89 +762,35 @@ trainer = d2l.Trainer(max_epochs=10, num_gpus=1)
 trainer.fit(model, data)
 ```
 
-Reading the final entry of `trainer.history['val_acc']` gives the validation
-accuracy at the end of the 10-epoch cosine schedule.
+读出 `trainer.history['val_acc']` 的最后一项，就是这条 10 轮余弦日程结束时的验证准确率。
 
 ```{.python .input #resnet-training-readout}
 round(trainer.history['val_acc'][-1], 3)  # Validation accuracy after 10 epochs
 ```
 
-After 10 epochs, ResNet-18 reaches roughly 93% validation accuracy (varying by
-less than a point across the final three epochs)—matching the quarter-width
-VGG from :numref:`sec_blocks` with only a quarter as many parameters and at
-$96 \times 96$ instead of $224 \times 224$ pixels. As always, we should be
-careful not to over-interpret a single cross-family comparison where
-architecture, normalization, and input resolution all changed together; the
-clean proof of the residual connection's value lives in the paired 20- vs.
-56-layer experiment of :numref:`subsec_plain_residual`.
+10 轮之后，ResNet-18 的验证准确率大约达到 93%（最后三轮的起伏不到一个百分点）。它和 :numref:`sec_blocks` 里四分之一宽度的 VGG 相当，参数只有四分之一，输入则是 $96 \times 96$ 而不是 $224 \times 224$ 像素（pixel）。和往常一样，不该把一次跨家族比较读得过重：架构、归一化和输入分辨率是一起变的。残差连接（residual connection）到底有什么用，干净的证据在 :numref:`subsec_plain_residual` 那一组 20 层对 56 层的实验里。
 
-Notice also a classic sign of overfitting: ResNet-18 drives training loss
-below 0.01 while validation loss plateaus around 0.27 after the first few
-epochs. With 11.2 million parameters trained on 60,000 grayscale garments,
-memorizing the training set is easy; closing that generalization gap requires
-stronger data augmentation and regularization, which we tackle systematically
-in :numref:`sec_training_recipes`.
+也要注意一个典型的过拟合迹象：ResNet-18 把训练损失压到 0.01 以下，验证损失却在开头几轮之后停在 0.27 附近。1120 万个参数、60,000 件灰度（grayscale）服装，记住训练集很容易。要把这个泛化（generalization）缺口收拢，需要更强的数据增广（data augmentation）和正则化（regularization），:numref:`sec_training_recipes` 会系统地处理。
 
-## ResNeXt and DenseNet
+## ResNeXt 与 DenseNet（ResNeXt and DenseNet）
 
-Residual connections specify *how* a block forwards its input—by adding it to
-the block's learned transformation. Two prominent successors preserve the
-spirit of shortcut wiring while modifying the block itself: *ResNeXt*
-redesigns the block's internal convolutions to increase channel width without
-raising compute, while *DenseNet* replaces additive shortcuts with channel
-concatenation. We will revisit the ResNeXt block when exploring systematic
-network design spaces in :numref:`sec_cnn-design`.
+残差连接规定的是一块*如何*把输入送出去：加到这一块学到的变换上。两个突出的后继保留捷径这种接法，同时改块的内部。*ResNeXt* 重做块里的卷积，好在不增加计算的前提下把通道加宽；*DenseNet* 则用通道上的拼接换掉相加的捷径。到 :numref:`sec_cnn-design` 讨论系统的网络设计空间时，还会再看 ResNeXt 块。
 
 ### ResNeXt
 :label:`subsec_resnext`
 
-Wider layers learn richer representations, yet the cost of a standard
-convolution mapping $c_\textrm{i}$ channels to $c_\textrm{o}$ channels grows
-with $c_\textrm{i} c_\textrm{o}$ (:numref:`sec_channels`), so doubling width
-quadruples both weights and arithmetic. *ResNeXt*
-:cite:`Xie.Girshick.Dollar.ea.2017` adapts GoogLeNet's multi-branch Inception
-idea (:numref:`sec_googlenet`) into a completely uniform structure where every
-branch has the exact same topology.
+更宽的层能学到更丰富的表示（representation），可是把 $c_\textrm{i}$ 个通道映到 $c_\textrm{o}$ 个通道的标准卷积，开销随 $c_\textrm{i} c_\textrm{o}$ 增长（:numref:`sec_channels`），宽度一加倍，权重和运算量都变成四倍。*ResNeXt* :cite:`Xie.Girshick.Dollar.ea.2017` 把 GoogLeNet 的多分支 Inception 想法（:numref:`sec_googlenet`）收成一种完全整齐的结构，每条分支的拓扑（topology）都相同。
 
-Specifically, a *grouped convolution* divides the $c_\textrm{i}$ input
-channels into $g$ disjoint groups of $c_\textrm{i}/g$ channels and convolves
-each group independently into $c_\textrm{o}/g$ output channels (assuming $g$
-divides both $c_\textrm{i}$ and $c_\textrm{o}$). Each group requires a kernel
-of size $(c_\textrm{i}/g) \times (c_\textrm{o}/g) \times k \times k$, reducing
-total parameters and multiply-adds across all $g$ groups by a factor of $g$,
-from $c_\textrm{i} c_\textrm{o} k^2$ down to $c_\textrm{i} c_\textrm{o} k^2 / g$.
-(In practice, wall-clock speedup is typically less than $g$ because memory
-traffic does not shrink at the same rate as arithmetic, a distinction we
-examine in :numref:`sec_efficient_cnns`.) Historically, grouped convolutions
-made their debut in AlexNet :cite:`Krizhevsky.Sutskever.Hinton.2012`, which
-partitioned three of its five convolutional layers into two groups to fit
-across two GPUs.
+具体而言，*分组卷积*把 $c_\textrm{i}$ 个输入通道分成 $g$ 个互不相交的组，每组 $c_\textrm{i}/g$ 个通道，再把每一组单独卷积成 $c_\textrm{o}/g$ 个输出通道（假定 $g$ 同时整除 $c_\textrm{i}$ 和 $c_\textrm{o}$）。每一组的卷积核（kernel）大小为 $(c_\textrm{i}/g) \times (c_\textrm{o}/g) \times k \times k$，全部 $g$ 组的参数和乘加（multiply-add）都缩小 $g$ 倍，从 $c_\textrm{i} c_\textrm{o} k^2$ 降到 $c_\textrm{i} c_\textrm{o} k^2 / g$。（实践里，墙钟时间（wall-clock time）上的加速通常不到 $g$ 倍，因为访存量（memory traffic）并不和运算量按同一比例下降；这个区别留到 :numref:`sec_efficient_cnns`。）历史上，分组卷积最早出现在 AlexNet :cite:`Krizhevsky.Sutskever.Hinton.2012`：它五个卷积层里有三个被拆成两组，以便分到两块 GPU 上。
 
-Because independent groups cannot exchange information on their own, the
-ResNeXt block (:numref:`fig_resnext_block`) sandwiches a grouped $3 \times 3$
-convolution between two dense $1 \times 1$ convolutions: the first projects
-$c$ input channels to $b$ *bottleneck* channels, and the second projects back
-to $c$ channels, mixing across all groups. The two $1 \times 1$ layers use
-$2cb$ weights and the grouped $3 \times 3$ layer uses $9b^2/g$. When
-downsampling, the stride-2 step sits on the $3 \times 3$ convolution rather
-than the first $1 \times 1$ projection, and the shortcut matches `Residual`.
+独立的组自己交换不了信息，所以 ResNeXt 块（:numref:`fig_resnext_block`）用两个稠密（dense）的 $1 \times 1$ 卷积夹住一个分组的 $3 \times 3$ 卷积。第一个把 $c$ 个输入通道投影到 $b$ 个*瓶颈*通道，第二个再投影回 $c$ 个通道，从而在所有组之间混合。两个 $1 \times 1$ 层用 $2cb$ 个权重，分组的 $3 \times 3$ 层用 $9b^2/g$ 个。下采样时，步幅 2 落在 $3 \times 3$ 卷积上，不落在第一个 $1 \times 1$ 投影上；捷径则与 `Residual` 相同。
 
-To see what "wider at matched cost" looks like numerically, compare a standard
-ResNet-50 bottleneck block ($c = 256$, $b = 64$, $g = 1$), which uses
-$2 \cdot 256 \cdot 64 + 9 \cdot 64^2 = 69{,}632$ weights, against the ResNeXt
-block in :numref:`fig_resnext_block` ($b = 128$, $g = 32$), which uses
-$2 \cdot 256 \cdot 128 + 9 \cdot 128^2/32 = 70{,}144$ weights—doubling the
-internal bottleneck width for less than 1% extra weights. On ImageNet, this
-simple trade drops ResNet-50's top-1 error from 23.9% to 22.2%
-:cite:`Xie.Girshick.Dollar.ea.2017`.
+「开销相当、内部更宽」落到数字上是这样：标准 ResNet-50 瓶颈块（$c = 256$，$b = 64$，$g = 1$）有 $2 \cdot 256 \cdot 64 + 9 \cdot 64^2 = 69{,}632$ 个权重；:numref:`fig_resnext_block` 里的 ResNeXt 块（$b = 128$，$g = 32$）有 $2 \cdot 256 \cdot 128 + 9 \cdot 128^2/32 = 70{,}144$ 个权重——瓶颈宽度加倍，多出来的权重却不到 1%。在 ImageNet 上，这一换法把 ResNet-50 的 top-1 错误率（top-1 error）从 23.9% 降到 22.2% :cite:`Xie.Girshick.Dollar.ea.2017`。
 
-![The ResNeXt block: a grouped $3 \times 3$ convolution with $\mathit{g}$ groups between two $1 \times 1$ convolutions that mix information across the groups. The block shown has $\mathit{c} = 256$ channels, $\mathit{b} = 128$ bottleneck channels, and $\mathit{g} = 32$ groups of four channels.](../img/arch-resnext-block.svg)
+![ResNeXt 块：两个 $1 \times 1$ 卷积之间夹着分成 $\mathit{g}$ 组的 $3 \times 3$ 卷积，这两个 $1 \times 1$ 卷积负责跨组混合信息。图中这一块有 $\mathit{c} = 256$ 个通道、$\mathit{b} = 128$ 个瓶颈通道，以及 $\mathit{g} = 32$ 组、每组四个通道。](../img/arch-resnext-block.svg)
 :label:`fig_resnext_block`
 
-Below, `ResNeXtBlock` accepts the output width `num_channels` ($c$), the group
-count `groups` ($g$), and the bottleneck ratio `bot_mul` ($b/c$). Just as in
-`Residual`, passing `strides=2` halves height and width and automatically
-enables the $1 \times 1$ shortcut projection.
+下面的 `ResNeXtBlock` 接受输出宽度 `num_channels`（$c$）、组数 `groups`（$g$）和瓶颈倍率 `bot_mul`（$b/c$）。与 `Residual` 一样，传入 `strides=2` 会把高度和宽度减半，并自动打开 $1 \times 1$ 捷径投影。
 
 ```{.python .input #resnet-resnext-1}
 %%tab mxnet
@@ -1110,8 +953,7 @@ class ResNeXtBlock(nnx.Module):  #@save
         return nnx.relu(Y + X)
 ```
 
-Let us check that a 32-channel block with 16 groups and `bot_mul=1` preserves
-its input tensor shape.
+检查一个 32 通道、16 组、`bot_mul=1` 的块：它应保持输入张量的形状。
 
 ```{.python .input #resnet-resnext-2}
 %%tab mxnet
@@ -1145,117 +987,69 @@ blk(X).shape
 ### DenseNet
 :label:`sec_densenet`
 
-Whereas a residual block sums its output into its input
-($\mathbf{x}_k = \mathbf{x}_{k-1} + g_k(\mathbf{x}_{k-1})$), keeping channel
-width fixed and blending old and new features together, *DenseNet* (dense
-convolutional network) :cite:`Huang.Liu.Van-Der-Maaten.ea.2017` instead
-*concatenates* each layer's output onto its input along the channel dimension:
+残差块把输出加进输入（$\mathbf{x}_k = \mathbf{x}_{k-1} + g_k(\mathbf{x}_{k-1})$），通道宽度不变，新旧特征混在一起。*DenseNet*（稠密卷积网络） :cite:`Huang.Liu.Van-Der-Maaten.ea.2017` 则把每一层的输出沿通道维*拼接*到输入上：
 
 $$
 \mathbf{x}_k = \left[\mathbf{x}_{k-1}, f_k(\mathbf{x}_{k-1})\right],
 $$
 
-where $[\cdot, \cdot]$ denotes channel-wise concatenation. Nothing is ever
-overwritten: $\mathbf{x}_k$ preserves the original block input together with
-the outputs of all $k$ preceding layers, directly connecting every layer to
-every earlier layer in the block. :numref:`fig_densenet_block` illustrates a
-two-layer dense block.
+其中 $[\cdot, \cdot]$ 表示沿通道拼接。没有什么会被覆盖掉：$\mathbf{x}_k$ 保留着块的原始输入，以及前面全部 $k$ 层的输出，块里每一层都直接连到更早的每一层。:numref:`fig_densenet_block` 画的是一个两层的稠密块（dense block）。
 
-![A dense block with two layers and growth rate 32. Each layer appends its 32 output channels to its input, so a 64-channel input grows to 96 and then 128 channels, and every layer sees the outputs of all layers before it.](../img/arch-densenet-block.svg)
+![生长率（growth rate）为 32 的两层稠密块。每一层把自己的 32 个输出通道接到输入后面，于是 64 通道的输入先变成 96，再变成 128，而且每一层都能看到它之前所有层的输出。](../img/arch-densenet-block.svg)
 :label:`fig_densenet_block`
 
-Inside a dense block, each convolution adopts the pre-activation ordering
-(batch normalization $\to$ ReLU $\to$ bias-free convolution), explored for
-ResNet in the exercises below. The number of new channels appended by each
-layer (32 in :numref:`fig_densenet_block`) is called the *growth rate*.
-Because channel width grows linearly inside every dense block, DenseNet
-inserts a *transition layer* between consecutive blocks—applying a
-$1 \times 1$ convolution to compress channel count and stride-2 average
-pooling to halve height and width. A complete DenseNet stacks four dense
-blocks separated by transition layers, mirroring ResNet-18's four stages
-(problem :exref:`ex_resnet-densenet` walks through building and training one).
+稠密块里每个卷积用预激活（pre-activation）次序（批量归一化 $\to$ ReLU $\to$ 无偏置卷积），下面的练习会在 ResNet 上再看这种次序。每一层新接上的通道数（:numref:`fig_densenet_block` 里是 32）称为*生长率*。稠密块内部的通道宽度线性增长，因此 DenseNet 在相邻块之间插入*过渡层*（transition layer）：用 $1 \times 1$ 卷积压缩通道数，再用步幅为 2 的平均池化（average pooling）把高度和宽度减半。完整的 DenseNet 用过渡层隔开四个稠密块，对应 ResNet-18 的四个阶段（习题 :exref:`ex_resnet-densenet` 会带你把它搭起来并训练）。
 
-DenseNet matched ResNet's ImageNet accuracy using fewer parameters, a win its
-authors credited to extensive feature reuse. Its practical drawback, however,
-is activation memory. Even though the number of *distinct* feature maps grows
-linearly with block depth, a straightforward implementation allocates a fresh,
-wider concatenated tensor (and its normalized copy) at every layer and caches
-them for backpropagation, causing memory usage to scale *quadratically* with
-depth unless specialized implementations recompute intermediate tensors during
-the backward pass :cite:`pleiss2017memory`. Additive residual shortcuts avoid
-this memory overhead entirely—one key reason why additive skip connections
-became the universal default across deep learning.
+DenseNet 用更少的参数达到了与 ResNet 相当的 ImageNet 准确率，作者把这归功于充分的特征复用（feature reuse）。实践上的短处是激活内存（activation memory）。*互不相同*的特征图数目只随块的深度线性增长，可是一种直截了当的实现仍会在每一层分配一份新的、更宽的拼接张量（以及它归一化之后的副本），并为反向传播（backpropagation）把它们存下来。除非用专门的实现在反向时重算中间张量，内存占用会随深度按*平方*增长 :cite:`pleiss2017memory`。加法形式的残差捷径完全没有这份内存开销，这也是加法跳跃连接后来成为整个深度学习（deep learning）里默认选择的一个关键原因。
 
-Concatenative skip connections nonetheless remain central in one major
-architectural family: the *U-Net* :cite:`Ronneberger.Fischer.Brox.2015` for
-image segmentation, which downsamples an image stage by stage and then
-upsamples back to full resolution, concatenating each upsampled feature map
-with the matching high-resolution map from the encoder path. Because
-concatenation happens only once per spatial scale rather than at every layer,
-memory stays modest; the same U-Net backbone later powered modern image
-diffusion models (:numref:`sec_diffusion-images`).
+拼接式的跳跃连接在一个主要的架构族里仍然处于中心：做图像分割（image segmentation）的 *U-Net* :cite:`Ronneberger.Fischer.Brox.2015`。它把图像一个阶段一个阶段地下采样，再上采样（upsampling）回全分辨率，并把每一张上采样后的特征图与编码器（encoder）路径上那张对应的高分辨率图拼在一起。拼接在每个空间尺度上只发生一次，而不是每一层都发生，内存因此仍然不大；同一副 U-Net 骨干（backbone）后来支撑了现代的图像扩散模型（diffusion model）（:numref:`sec_diffusion-images`）。
 
-## Summary
+## 小结
 
-Surprisingly, stacking more layers in a plain batch-normalized network can
-*increase* training loss relative to a shallower model, even though the deeper
-architecture's function class strictly contains the shallower one. Residual
-blocks resolve this degradation problem by learning an additive correction
-$\mathbf{x} + g(\mathbf{x})$: the identity mapping now sits at $g = 0$, and
-the shortcut keeps gradients coherent and the loss surface smooth as depth
-grows. On Fashion-MNIST,
-a 56-layer plain network trains worse than a 20-layer one, whereas with
-residual shortcuts the 56-layer model trains better. Arranged into four stages
-with batch normalization, residual blocks yield ResNet-18 (~93% validation
-accuracy on Fashion-MNIST in 10 epochs) and scale cleanly past 150 layers.
-ResNeXt widens bottleneck blocks at matched cost via grouped convolutions,
-while DenseNet trades additive shortcuts for feature concatenation at higher
-memory cost. Residual connections have since become an indispensable backbone
-of nearly every modern architecture, including the Transformers of
-:numref:`chap_transformers`.
+出人意料的是，在带批量归一化的普通网络里再堆层，相对更浅的模型，*训练*损失反而可能*升高*，尽管更深架构的函数类严格包含更浅的那一个。残差块学习一个加法修正 $\mathbf{x} + g(\mathbf{x})$，从而解开这一退化：恒等映射现在落在 $g = 0$，捷径则让梯度在变深时保持相干，损失曲面保持光滑。在 Fashion-MNIST 上，56 层普通网络训练得比 20 层差；加上残差捷径，56 层模型训练得更好。配上批量归一化、排成四个阶段，残差块给出 ResNet-18（Fashion-MNIST 上 10 轮验证准确率约 93%），并且可以干净地扩到 150 层以上。ResNeXt 用分组卷积，在开销相当时把瓶颈块加宽；DenseNet 则用特征拼接换掉加法捷径，内存代价更高。残差连接此后成了几乎每一个现代架构都缺不了的骨干，包括 :numref:`chap_transformers` 里的 Transformer。
 
-## Exercises
+## 练习
 
-1. **Inception versus residual blocks.** In GoogLeNet's `arch` (:numref:`sec_googlenet`), the second block of the middle stage has branch widths $c_1 = 160$, $c_2 = (112, 224)$, $c_3 = (24, 64)$, and $c_4 = 64$, mapping 512 input channels to 512 output channels. Compare it with a 512-channel `Residual` block with an identity shortcut:
-    1. Count the convolutional weights and multiply-adds per output pixel of both blocks (ignoring biases and batch-norm parameters).
-    1. A `Residual` block whose branch outputs zero computes the identity on nonnegative inputs (which hold whenever the block follows a ReLU); check what `bn2` outputs in training and prediction modes when `conv2` is zeroed, and state which `bn2` parameters make the block the exact identity in both modes. Can any choice of parameters make the four-branch Inception block compute the identity on nonnegative inputs?
+1. **Inception 与残差块。** 在 GoogLeNet 的 `arch`（:numref:`sec_googlenet`）里，中间那个阶段的第二个块，各分支宽度为 $c_1 = 160$、$c_2 = (112, 224)$、$c_3 = (24, 64)$、$c_4 = 64$，把 512 个输入通道映到 512 个输出通道。拿它和一个带恒等捷径的 512 通道 `Residual` 块比较：
+    1. 数出两个块的卷积权重，以及每个输出像素上的乘加（偏置和批量归一化的参数不计）。
+    1. 支路输出为零的 `Residual` 块，在非负输入上算的就是恒等映射（这一块只要接在 ReLU 后面，输入就是非负的）。把 `conv2` 清成零，看 `bn2` 在训练模式和预测（prediction）模式下各输出什么，并说明 `bn2` 的哪些参数能让这一块在两种模式下都成为严格的恒等映射。有没有一组参数，能让这个四分支的 Inception 块在非负输入上算出恒等映射？
 
-1. **Pre-activation ordering.** :citet:`He.Zhang.Ren.ea.2016*1` moved batch normalization and ReLU *in front* of each convolution ($\textrm{BN} \to \textrm{ReLU} \to \textrm{Conv}$) and removed the post-addition ReLU, so each block computes $\mathbf{x}_k = \mathbf{x}_{k-1} + g_k(\mathbf{x}_{k-1})$ with an untouched identity highway (the same ordering used inside DenseNet blocks in :numref:`sec_densenet`).
-    1. For $K$ stacked pre-activation blocks, express $\mathbf{x}_K$ in terms of $\mathbf{x}_0$ and the branch outputs, and show that the Jacobian $\partial \mathbf{x}_K / \partial \mathbf{x}_0$ contains the exact identity matrix $\mathbf{I}$ as an additive term.
-    1. For $K$ standard post-activation `Residual` blocks (each applying a ReLU after the addition), what factor replaces $\mathbf{I}$ in $\partial \mathbf{x}_K / \partial \mathbf{x}_0$?
+1. **预激活次序。** :citet:`He.Zhang.Ren.ea.2016*1` 把批量归一化和 ReLU 挪到每个卷积的*前面*（$\textrm{BN} \to \textrm{ReLU} \to \textrm{Conv}$），并去掉相加之后的 ReLU，于是每一块计算 $\mathbf{x}_k = \mathbf{x}_{k-1} + g_k(\mathbf{x}_{k-1})$，恒等通路原样保留（:numref:`sec_densenet` 里 DenseNet 块内部用的是同一种次序）。
+    1. 对 $K$ 个叠起来的预激活块，用 $\mathbf{x}_0$ 和各支路的输出写出 $\mathbf{x}_K$，并证明雅可比矩阵 $\partial \mathbf{x}_K / \partial \mathbf{x}_0$ 里含有严格的单位矩阵 $\mathbf{I}$，作为其中的一个加项。
+    1. 对 $K$ 个标准的后激活（post-activation）`Residual` 块（每块在相加之后再过一个 ReLU），$\partial \mathbf{x}_K / \partial \mathbf{x}_0$ 里代替 $\mathbf{I}$ 的是什么因子？
 
-1. [code] **Gradients of plain networks.** ● :citet:`He.Zhang.Ren.ea.2016` noted that batch-normalized plain networks do not suffer from vanishing gradients despite degrading with depth. Verify this on the four 20- and 56-layer networks of :numref:`subsec_plain_residual`:
-    1. At initialization and after 1 epoch of training, compute the loss gradient on one minibatch and plot the Frobenius norm of each convolutional layer's weight gradient against its layer index for all four networks. Do the 56-layer plain network's gradients vanish toward the input?
-    1. Train the 56-layer plain network for 20 epochs instead of 5. Does its training loss catch up with the 20-layer plain network?
+1. [code] **普通网络的梯度。** ● :citet:`He.Zhang.Ren.ea.2016` 指出，带批量归一化的普通网络虽然随深度退化，却没有梯度消失。在 :numref:`subsec_plain_residual` 的四个 20 层与 56 层网络上验证这一点：
+    1. 在初始化时，以及训练 1 轮之后，在一个小批量上计算损失梯度，并对全部四个网络，把每个卷积层权重梯度的 Frobenius 范数（Frobenius norm）对其层号作图。56 层普通网络的梯度会不会朝着输入一侧消失？
+    1. 把 56 层普通网络训练 20 轮，而不是 5 轮。它的训练损失追得上 20 层普通网络吗？
 
-1. [code] **ResNet-34 and ResNet-50 bottlenecks.** ● Table 1 of :citet:`He.Zhang.Ren.ea.2016` defines ResNet-18 through ResNet-152 by stage depths and block type.
-    1. Build ResNet-34 (`arch=((3, 64), (4, 128), (6, 256), (3, 512))`) using `ResNet` and compare its parameter count with `ResNet18`.
-    1. ResNet-50 replaces the two-layer `Residual` block with a three-layer bottleneck block ($1 \times 1$ reducing width $4\times$, $3 \times 3$, and $1 \times 1$ restoring width—implemented by `ResNeXtBlock` with `groups=1, bot_mul=0.25`) at $4\times$ wider stage outputs `(256, 512, 1024, 2048)`. Compare the parameter count and multiply-adds of one ResNet-50 bottleneck block of width $4c$ against one ResNet-34 `Residual` block of width $c$, then override `stage` in a subclass of `ResNet` to build ResNet-50 and verify its total parameter count.
+1. [code] **ResNet-34 与 ResNet-50 的瓶颈。** ● :citet:`He.Zhang.Ren.ea.2016` 的表 1 用各阶段的深度和块的类型定义了从 ResNet-18 到 ResNet-152 的网络。
+    1. 用 `ResNet` 搭建 ResNet-34（`arch=((3, 64), (4, 128), (6, 256), (3, 512))`），把它的参数量和 `ResNet18` 比较。
+    1. ResNet-50 用三层瓶颈块替换两层的 `Residual` 块（$1 \times 1$ 把宽度缩小 $4\times$，$3 \times 3$，再 $1 \times 1$ 把宽度恢复——用 `ResNeXtBlock` 取 `groups=1, bot_mul=0.25` 来实现），阶段的输出则宽 $4\times$，为 `(256, 512, 1024, 2048)`。比较一个宽度为 $4c$ 的 ResNet-50 瓶颈块和一个宽度为 $c$ 的 ResNet-34 `Residual` 块，看参数量与乘加，然后在 `ResNet` 的子类里覆盖 `stage`，搭出 ResNet-50，并核验总参数量。
 
-1. [code] **ResNet-D downsampling shortcut.** In a stride-2 `Residual` block, the $1 \times 1$ stride-2 shortcut convolution samples only one of every four spatial positions, discarding the other three. :citet:`He.Zhang.Zhang.ea.2019` replace it with $2 \times 2$ stride-2 average pooling followed by a stride-1 $1 \times 1$ convolution and batch normalization. Implement this ResNet-D shortcut in a subclass of `Residual`, confirm that it leaves output shapes and parameter counts unchanged, and compare its 10-epoch Fashion-MNIST validation accuracy against `ResNet18` across several runs.
+1. [code] **ResNet-D 的下采样捷径。** 在步幅为 2 的 `Residual` 块里，捷径上那个 $1 \times 1$、步幅为 2 的卷积只采样每四个空间位置中的一个，另外三个丢掉。 :citet:`He.Zhang.Zhang.ea.2019` 改成先做步幅为 2 的 $2 \times 2$ 平均池化，再接步幅为 1 的 $1 \times 1$ 卷积和批量归一化。在 `Residual` 的子类里实现这条 ResNet-D 捷径，确认输出形状和参数量都不变，并在若干次运行里，把它 10 轮的 Fashion-MNIST 验证准确率与 `ResNet18` 比较。
 
-1. [code] **Pre-activation ResNet-18.** ● Implement the pre-activation block of :citet:`He.Zhang.Ren.ea.2016*1` as a variant of `Residual`, override `stage` in a subclass of `ResNet` to stack it, and compare its training curve against `ResNet18`.
+1. [code] **预激活的 ResNet-18。** ● 把 :citet:`He.Zhang.Ren.ea.2016*1` 的预激活块做成 `Residual` 的一个变体，在 `ResNet` 的子类里覆盖 `stage` 来堆叠它，并把它的训练曲线和 `ResNet18` 比较。
 
-1. [code] **DenseNet.** ● Build and train the DenseNet of :numref:`sec_densenet`, then account for its parameters and activation memory.
-    1. Implement a `DenseBlock` that applies `num_convs` units of $(\textrm{BN} \to \textrm{ReLU} \to \textrm{Conv}_{3\times 3}\text{ without bias})$ and concatenates each output of `growth_rate` channels to its input along the channel axis, together with a transition layer $(\textrm{BN} \to \textrm{ReLU} \to \textrm{Conv}_{1\times 1}\text{ without bias} \to \textrm{AvgPool}_{2\times 2, s=2})$. Check on a 3-channel input that a dense block with 2 convolutions and growth rate 10 returns $3 + 10 + 10 = 23$ channels, and a transition layer with 10 channels reduces them to 10 while halving height and width.
-    1. Assemble a DenseNet from `ResNet`'s stem, four dense blocks of 4 convolutions each with growth rate 32, transition layers that halve channels between consecutive dense blocks, and $\textrm{BN} \to \textrm{ReLU}$ before `ResNet`'s head. Train it on $96 \times 96$ Fashion-MNIST and compare its parameter count, validation accuracy, and time per epoch with `ResNet18`.
-    1. Consider a dense block whose $n$ convolutions each emit $r$ channels on a $c$-channel input, versus $n$ `Residual` blocks of constant width $c$. In a naive implementation that keeps every concatenated input tensor for the backward pass, how many channels does the $i$-th convolution consume, and what is their sum over $i = 1, \ldots, n$? Compare this sum with the $2nc$ channels kept by $n$ residual blocks and the $c + nr$ distinct channels stored by :citet:`pleiss2017memory` for $c = 64, r = 32, n = 6$.
+1. [code] **DenseNet。** ● 搭建并训练 :numref:`sec_densenet` 的 DenseNet，再交代它的参数和激活内存。
+    1. 实现一个 `DenseBlock`：它做 `num_convs` 个 $(\textrm{BN} \to \textrm{ReLU} \to \textrm{Conv}_{3\times 3}\text{ without bias})$ 单元，并把每个宽度为 `growth_rate` 的输出沿通道轴拼到输入上；再配一个过渡层 $(\textrm{BN} \to \textrm{ReLU} \to \textrm{Conv}_{1\times 1}\text{ without bias} \to \textrm{AvgPool}_{2\times 2, s=2})$。用 3 通道输入检查：2 个卷积、生长率 10 的稠密块给出 $3 + 10 + 10 = 23$ 个通道；10 通道的过渡层把通道数减到 10，同时把高度和宽度减半。
+    1. 用 `ResNet` 的茎、四个各含 4 个卷积且生长率为 32 的稠密块、在相邻稠密块之间把通道减半的过渡层，以及头之前的 $\textrm{BN} \to \textrm{ReLU}$，组装一个 DenseNet。在 $96 \times 96$ 的 Fashion-MNIST 上训练，并与 `ResNet18` 比较参数量、验证准确率和每一轮的时间。
+    1. 考虑一个稠密块，它的 $n$ 个卷积各自在 $c$ 通道的输入上发出 $r$ 个通道；对照是 $n$ 个宽度保持为 $c$ 的 `Residual` 块。若朴素实现为了反向传播留住每一个拼接后的输入张量，第 $i$ 个卷积吃进多少通道，对 $i = 1, \ldots, n$ 求和又是多少？把这个和，与 $n$ 个残差块所保留的 $2nc$ 个通道，以及 :citet:`pleiss2017memory` 所存储的 $c + nr$ 个互不相同的通道相比较，取 $c = 64, r = 32, n = 6$。
    :exlabel:`ex_resnet-densenet`
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/85)
+[讨论](https://d2l.discourse.group/t/85)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/86)
+[讨论](https://d2l.discourse.group/t/86)
 :end_tab:
 
 :begin_tab:`tensorflow`
-[Discussions](https://d2l.discourse.group/t/8737)
+[讨论](https://d2l.discourse.group/t/8737)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/18006)
+[讨论](https://d2l.discourse.group/t/18006)
 :end_tab:
 
 <!-- slides -->
@@ -1264,17 +1058,17 @@ of nearly every modern architecture, including the Transformers of
 ::: {.cover}
 [Dive into Deep Learning · §7.4]{.kicker}
 
-Residual Networks: ResNet, ResNeXt, and DenseNet<br>**the degradation paradox · nested function classes · additive shortcuts · ResNet-18 · grouped convs & concatenation**
+残差网络：ResNet、ResNeXt 与 DenseNet<br>**退化悖论 · 嵌套函数类 · 加法捷径 · ResNet-18 · 分组卷积与拼接**
 :::
 :::
 
-::: {.slide title="The Degradation Paradox in Deep Plain Networks"}
-[Motivation & Optimization Puzzle]{.kicker}
+::: {.slide title="深层普通网络中的退化悖论（The Degradation Paradox in Deep Plain Networks）"}
+[动机与优化谜题]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Deeper plain nets fit training data worse:** A 56-layer plain convnet ends with higher *training* loss ($\approx 0.28$) than a 20-layer plain convnet ($0.20$), ruling out overfitting.
-- **Constructive existence proof:** Copying the 20-layer net and setting the remaining 36 layers to the identity $f(\mathbf{x}) = \mathbf{x}$ proves a deeper solution $\le 0.20$ exists—SGD simply fails to approximate $f(\mathbf{x}) = \mathbf{x}$ across plain nonlinear layers.
+- **更深的普通网络把训练数据拟合得更差：** 56 层普通卷积网络收尾时的*训练*损失（$\approx 0.28$）高于 20 层普通卷积网络（$0.20$），过拟合因此被排除。
+- **构造性的存在证明：** 照抄 20 层网络，并把余下 36 层设成恒等映射 $f(\mathbf{x}) = \mathbf{x}$，就证明存在一个更深的解，其损失 $\le 0.20$。随机梯度下降只是没能在普通的非线性层上逼近 $f(\mathbf{x}) = \mathbf{x}$。
 :::
 
 ::: {.col .fig .big}
@@ -1283,17 +1077,17 @@ Residual Networks: ResNet, ResNeXt, and DenseNet<br>**the degradation paradox ·
 :::
 :::
 
-::: {.slide title="Nested Function Classes Guarantee Monotonic Improvement"}
-[Theoretical Framing]{.kicker}
+::: {.slide title="嵌套的函数类保证单调变好（Nested Function Classes Guarantee Monotonic Improvement）"}
+[理论框架]{.kicker}
 
-Consider a sequence of model families $\mathcal{F}_1, \mathcal{F}_2, \ldots, \mathcal{F}_K$ trying to approximate a target mapping $f^*$:
+考虑一列模型族 $\mathcal{F}_1, \mathcal{F}_2, \ldots, \mathcal{F}_K$，它们都在逼近目标映射 $f^*$：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Non-nested classes ($\mathcal{F} \not\subseteq \mathcal{F}'$):** Expanding a layer without preserving existing mappings can shift the whole class away from $f^*$.
-- **Nested classes ($\mathcal{F} \subseteq \mathcal{F}'$):** Guarantees that the best achievable loss never worsens with depth:
+- **不嵌套的类（$\mathcal{F} \not\subseteq \mathcal{F}'$）：** 加一层时若不保住已有的映射，整个类都可能漂离 $f^*$。
+- **嵌套的类（$\mathcal{F} \subseteq \mathcal{F}'$）：** 保证随着深度增加，能达到的最好损失不会变差：
   $$\mathcal{F} \subseteq \mathcal{F}' \implies \min_{f \in \mathcal{F}'} L(f) \le \min_{f \in \mathcal{F}} L(f)$$
-- **The optimization gap:** A plain layer $\textrm{ReLU}(\textrm{BN}(\mathbf{W}\mathbf{x}))$ *can* represent $\mathbf{x}$ on $\mathbf{x} \ge 0$, so plain classes are nested in theory—but the identity sits at an awkward interior weight configuration that SGD fails to reach.
+- **优化上的缺口：** 普通层 $\textrm{ReLU}(\textrm{BN}(\mathbf{W}\mathbf{x}))$ 在 $\mathbf{x} \ge 0$ 上*能够*表示 $\mathbf{x}$，所以普通网络的函数类在理论上是嵌套的——可是恒等映射坐在一处别扭的、位于内部的权重配置上，随机梯度下降到不了那里。
 :::
 
 ::: {.col .fig}
@@ -1302,17 +1096,17 @@ Consider a sequence of model families $\mathcal{F}_1, \mathcal{F}_2, \ldots, \ma
 :::
 :::
 
-::: {.slide title="Residual Blocks: Learning Corrections to the Identity"}
-[The Residual Block]{.kicker}
+::: {.slide title="残差块：学习对恒等映射的修正（Residual Blocks: Learning Corrections to the Identity）"}
+[残差块]{.kicker}
 
-Instead of forcing a stacked block to parameterize the desired mapping $f(\mathbf{x})$ directly, a residual block learns the *residual* correction $g(\mathbf{x}) = f(\mathbf{x}) - \mathbf{x}$ and adds the input back via a shortcut connection:
+残差块不强迫叠起来的块直接参数化所需映射 $f(\mathbf{x})$，而是学习*残差*修正 $g(\mathbf{x}) = f(\mathbf{x}) - \mathbf{x}$，再经捷径把输入加回去：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Identity sits at the origin ($g(\mathbf{x}) = \mathbf{0}$):**
+- **恒等映射落在原点（$g(\mathbf{x}) = \mathbf{0}$）：**
   $$f(\mathbf{x}) = \mathbf{x} + g(\mathbf{x})$$
-- **Trivial to drive a block to identity:** Driving the block's transformation to $\mathbf{x}$ requires only pushing the weights (or final BatchNorm scale $\gamma_2, \beta_2$) of the residual branch $g$ toward zero.
-- **Preconditioning around the identity:** Even when $g(\mathbf{x}) \neq \mathbf{0}$, learning small perturbative refinements around $\mathbf{x}$ is much better conditioned than learning a full near-identity coordinate transformation from scratch.
+- **把一块驱成恒等映射很直接：** 要把这一块的变换驱向 $\mathbf{x}$，只需把残差支路 $g$ 的权重（或最后那个批量归一化的尺度 $\gamma_2, \beta_2$）推向零。
+- **围绕恒等映射做预条件（preconditioning）：** 即便 $g(\mathbf{x}) \neq \mathbf{0}$，在 $\mathbf{x}$ 附近学习小小的扰动修正，条件也比从零去学一个接近恒等的完整坐标变换好得多。
 :::
 
 ::: {.col .fig}
@@ -1321,14 +1115,14 @@ Instead of forcing a stacked block to parameterize the desired mapping $f(\mathb
 :::
 :::
 
-::: {.slide title="The Identity Gradient Highway Across Depth"}
-[Backward Jacobian Analysis]{.kicker}
+::: {.slide title="贯穿深度的恒等梯度通路（The Identity Gradient Highway Across Depth）"}
+[反向雅可比分析]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\frac{\partial L}{\partial \mathbf{x}_\ell} = \frac{\partial L}{\partial \mathbf{x}_L} \left(\mathbf{I} + \frac{\partial}{\partial \mathbf{x}_\ell} \sum_{k=\ell+1}^L g_k(\mathbf{x}_{k-1})\right)$$
 
-- **Additive identity $\mathbf{I}$:** Unrolls $\mathbf{x}_L = \mathbf{x}_\ell + \sum g_k$, routing upstream gradients $\partial L / \partial \mathbf{x}_L$ straight to early layers $\mathbf{x}_\ell$ without multiplying through intermediate weight matrices.
+- **加法单位矩阵 $\mathbf{I}$：** 把 $\mathbf{x}_L = \mathbf{x}_\ell + \sum g_k$ 展开，上游梯度 $\partial L / \partial \mathbf{x}_L$ 直达前面的层 $\mathbf{x}_\ell$，不必乘过中间的权重矩阵。
 :::
 
 ::: {.col .fig}
@@ -1337,16 +1131,16 @@ $$\frac{\partial L}{\partial \mathbf{x}_\ell} = \frac{\partial L}{\partial \math
 :::
 :::
 
-::: {.slide title="Identity vs. 1×1 Projection Shortcuts"}
-[Block Topology]{.kicker}
+::: {.slide title="恒等捷径与 1×1 投影捷径（Identity vs. 1×1 Projection Shortcuts）"}
+[块的拓扑]{.kicker}
 
-ResNet's basic `Residual` block stacks two bias-free $3\times 3$ convolutions with batch normalization, adds the shortcut before the second ReLU, and uses a $1\times 1$ projection whenever dimensions change:
+ResNet 的基本 `Residual` 块把两个无偏置的 $3\times 3$ 卷积和批量归一化叠在一起，在第二个 ReLU 之前加上捷径；维度一变，就用 $1\times 1$ 投影：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Identity shortcut (left, same shape):** When $c_{\textrm{o}} = c_{\textrm{i}}$ and stride $s = 1$, $\mathbf{x}$ is added directly with **zero extra parameters**.
-- **Projection shortcut (right, downsampling):** When $c_{\textrm{o}} \neq c_{\textrm{i}}$ or stride $s = 2$, a stride-$s$ $1\times 1$ convolution + BatchNorm projects $\mathbf{x}$ to match spatial size and channel width.
-- **Zero-branch condition:** Setting the second BatchNorm's $\gamma_2 = \beta_2 = 0$ zeroes out the residual branch in both training and eval modes, recovering $\textrm{ReLU}(\mathbf{x}) = \mathbf{x}$ for $\mathbf{x} \ge 0$.
+- **恒等捷径（左，形状相同）：** 当 $c_{\textrm{o}} = c_{\textrm{i}}$ 且步幅 $s = 1$ 时，$\mathbf{x}$ 直接相加，**额外参数为零**。
+- **投影捷径（右，下采样）：** 当 $c_{\textrm{o}} \neq c_{\textrm{i}}$ 或步幅 $s = 2$ 时，步幅为 $s$ 的 $1\times 1$ 卷积加上批量归一化，把 $\mathbf{x}$ 投影到相符的空间尺寸和通道宽度。
+- **支路为零的条件：** 令第二个批量归一化的 $\gamma_2 = \beta_2 = 0$，残差支路在训练和求值（eval）两种模式下都被清成零，并在 $\mathbf{x} \ge 0$ 上恢复 $\textrm{ReLU}(\mathbf{x}) = \mathbf{x}$。
 :::
 
 ::: {.col .fig}
@@ -1355,28 +1149,28 @@ ResNet's basic `Residual` block stacks two bias-free $3\times 3$ convolutions wi
 :::
 :::
 
-::: {.slide title="Implementing the Residual Block" except="jax"}
-[Code Implementation]{.kicker}
+::: {.slide title="实现残差块（Implementing the Residual Block）" except="jax"}
+[代码实现]{.kicker}
 
-Setting `use_1x1conv` or `strides != 1` enables the $1\times 1$ projection shortcut `conv3` + `bn3`:
+令 `use_1x1conv` 或 `strides != 1`，就会打开 $1\times 1$ 投影捷径 `conv3` + `bn3`：
 
 @resnet-residual-blocks-1
 :::
 
-::: {.slide title="Implementing the Residual Block: Convolutions" only="jax"}
-[Code Implementation]{.kicker}
+::: {.slide title="实现残差块：卷积（Implementing the Residual Block: Convolutions）" only="jax"}
+[代码实现]{.kicker}
 
-Setting `use_1x1conv` or `strides != 1` enables the $1\times 1$ projection shortcut `conv3` + `bn3`:
+令 `use_1x1conv` 或 `strides != 1`，就会打开 $1\times 1$ 投影捷径 `conv3` + `bn3`：
 
 @-resnet-residual-blocks-1[1-18]
 :::
 
-::: {.slide title="Implementing the Residual Block: Shortcut and Forward Pass" only="jax"}
+::: {.slide title="实现残差块：捷径与前向传播（Implementing the Residual Block: Shortcut and Forward Pass）" only="jax"}
 @resnet-residual-blocks-1[19-]
 :::
 
-::: {.slide title="Verifying Shape Preservation and Stride-2 Downsampling"}
-[Block Shape Checks]{.kicker}
+::: {.slide title="核验形状是否保持，以及步幅为 2 的下采样（Verifying Shape Preservation and Stride-2 Downsampling）"}
+[块的形状检查]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
@@ -1391,15 +1185,15 @@ Setting `use_1x1conv` or `strides != 1` enables the $1\times 1$ projection short
 :::
 :::
 
-::: {.slide title="Controlled Test: 20- vs. 56-Layer Plain and ResNets"}
-[Reproducing Degradation]{.kicker}
+::: {.slide title="对照实验：20 层与 56 层的普通网络和 ResNet（Controlled Test: 20- vs. 56-Layer Plain and ResNets）"}
+[复现退化]{.kicker}
 
-To test degradation cleanly on $28\times 28$ Fashion-MNIST, we build `DeepNet` ($6n+2$ layers: a 16-ch $3\times 3$ stem, three stages of $n$ blocks at widths 16, 32, 64, and a pooled linear head) and compare `plain_block` vs. `Residual` at $n=3$ (20 layers) and $n=9$ (56 layers):
+要在 $28\times 28$ 的 Fashion-MNIST 上干净地检验退化，我们搭建 `DeepNet`（$6n+2$ 层：16 通道的 $3\times 3$ 茎，三个阶段、每阶段 $n$ 个块，宽度 16、32、64，再加一个池化后的线性头），并在 $n=3$（20 层）和 $n=9$（56 层）比较 `plain_block` 与 `Residual`：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Plain networks degrade ($56 > 20$ loss):** The 56-layer plain network (red dashed) sits strictly *above* the 20-layer plain network (blue dashed) at every epoch, ending at **$0.25\text{--}0.30$ vs. $0.20$** training loss.
-- **Residual shortcuts reverse the ordering ($56 < 20$ loss):** Adding shortcuts without a single extra trunk parameter drops the 56-layer ResNet (red solid) to **$0.15\text{--}0.17$**, beating both 20-layer models ($\approx 0.19$).
+- **普通网络会退化（损失 $56 > 20$）：** 56 层普通网络（红色虚线）在每一轮都严格*高于* 20 层普通网络（蓝色虚线），训练损失停在 **$0.25\text{--}0.30$ 对 $0.20$**。
+- **残差捷径把次序倒过来（损失 $56 < 20$）：** 加上捷径，主干（trunk）上一个参数都不多，56 层 ResNet（红色实线）降到 **$0.15\text{--}0.17$**，胜过两个 20 层模型（$\approx 0.19$）。
 :::
 
 ::: {.col .fig}
@@ -1408,16 +1202,16 @@ To test degradation cleanly on $28\times 28$ Fashion-MNIST, we build `DeepNet` (
 :::
 :::
 
-::: {.slide title="ResNet-18 Architecture: Stem, Four Stages, Pooled Head"}
-[ResNet-18 Architecture]{.kicker}
+::: {.slide title="ResNet-18 的架构：茎、四个阶段、池化头（ResNet-18 Architecture: Stem, Four Stages, Pooled Head）"}
+[ResNet-18 的架构]{.kicker}
 
-At full scale, ResNet wraps four residual stages inside GoogLeNet's stem–body–head template:
+在完整尺度上，ResNet 把四个残差阶段放进 GoogLeNet 的茎–主体–头模板：
 
 ::: {.cols .vc}
 ::: {.col}
-- **4× downsampling stem (1 weight layer):** A 64-channel $7\times 7$ stride-2 conv ($p=3$) + BatchNorm + ReLU + $3\times 3$ stride-2 max-pool ($p=1$) maps $96\times 96 \to 24\times 24$.
-- **Four residual stages (16 weight layers):** Each stage stacks 2 `Residual` blocks at widths $(64, 128, 256, 512)$. Stage 1 keeps $24\times 24$; stages 2–4 open with a stride-2 projection block ($24$ $\to$ $12$ $\to$ $6$ $\to$ $3$).
-- **Pooled head (1 weight layer):** Global average pooling + $512 \to 10$ linear layer ($1 + 16 + 1 = 18$ layers, **11.18M parameters**).
+- **空间尺寸降到四分之一的茎（1 个带权重的层）：** 64 通道、$7\times 7$、步幅 2 的卷积（填充（padding）$p=3$）+ 批量归一化 + ReLU + $3\times 3$、步幅 2 的最大池化（$p=1$），映成 $96\times 96 \to 24\times 24$。
+- **四个残差阶段（16 个带权重的层）：** 每阶段在宽度 $(64, 128, 256, 512)$ 上叠 2 个 `Residual` 块。第 1 阶段保持 $24\times 24$；第 2–4 阶段以步幅为 2 的投影块开头（$24$ $\to$ $12$ $\to$ $6$ $\to$ $3$）。
+- **池化头（1 个带权重的层）：** 全局平均池化，再加 $512 \to 10$ 的线性层（$1 + 16 + 1 = 18$ 层，**11.18M 个参数**）。
 :::
 
 ::: {.col .fig}
@@ -1426,10 +1220,10 @@ At full scale, ResNet wraps four residual stages inside GoogLeNet's stem–body�
 :::
 :::
 
-::: {.slide title="Stage Construction and Shape Trace in ResNet-18" layout="tall-output"}
-[Stage Template & Shapes]{.kicker}
+::: {.slide title="ResNet-18 的阶段构造与形状追踪（Stage Construction and Shape Trace in ResNet-18）" layout="tall-output"}
+[阶段模板与形状]{.kicker}
 
-In `ResNet.stage`, the first block of stages 2, 3, and 4 (`not first_block`) halves height and width while doubling channels:
+在 `ResNet.stage` 里，第 2、第 3、第 4 阶段的第一个块（`not first_block`）把高度和宽度减半，同时把通道加倍：
 
 ::: {.cols}
 ::: {.col}
@@ -1442,15 +1236,15 @@ In `ResNet.stage`, the first block of stages 2, 3, and 4 (`not first_block`) hal
 :::
 :::
 
-::: {.slide title="Training ResNet-18 on Fashion-MNIST"}
-[Experimental Evidence]{.kicker}
+::: {.slide title="在 Fashion-MNIST 上训练 ResNet-18（Training ResNet-18 on Fashion-MNIST）"}
+[实验证据]{.kicker}
 
-Because batch normalization follows every convolution, ResNet-18 trains reliably at peak learning rate $\eta_0 = 0.1$ over 10 epochs on $96\times 96$ Fashion-MNIST:
+每个卷积后面都有批量归一化，因此 ResNet-18 在 $96\times 96$ 的 Fashion-MNIST 上、以峰值学习率 $\eta_0 = 0.1$ 训练 10 轮，是稳的：
 
 ::: {.cols .vc}
 ::: {.col}
-- **High accuracy at $4\times$ fewer weights than VGG:** Reaches **$\approx 93\%$** validation accuracy with $11.2\text{M}$ parameters ($319\text{M}$ multiply-adds at $96\times 96$), matching quarter-width VGG ($43.1\text{M}$ parameters at $224\times 224$).
-- **Memorization gap without modern regularization:** ResNet-18 drives training loss below $0.01$ while validation loss plateaus near $0.27$—motivating the data augmentation and regularization recipes of §{sec_training_recipes}.
+- **权重比 VGG 少 $4\times$，准确率仍然高：** 用 $11.2\text{M}$ 个参数（在 $96\times 96$ 上 $319\text{M}$ 次乘加）达到 **$\approx 93\%$** 的验证准确率，与四分之一宽度的 VGG 相当（后者在 $224\times 224$ 上有 $43.1\text{M}$ 个参数）。
+- **没有现代正则化时的记忆缺口：** ResNet-18 把训练损失压到 $0.01$ 以下，验证损失则停在 $0.27$ 附近——这正引出 §{sec_training_recipes} 里的数据增广与正则化配方。
 :::
 
 ::: {.col .fig}
@@ -1459,16 +1253,16 @@ Because batch normalization follows every convolution, ResNet-18 trains reliably
 :::
 :::
 
-::: {.slide title="ResNeXt: Wider Bottlenecks via Grouped Convolutions"}
-[ResNeXt & Cardinality]{.kicker}
+::: {.slide title="ResNeXt：用分组卷积加宽瓶颈（ResNeXt: Wider Bottlenecks via Grouped Convolutions）"}
+[ResNeXt 与基数]{.kicker}
 
-Doubling channel width quadruples dense convolution cost ($c_{\textrm{i}} c_{\textrm{o}} k^2$). *ResNeXt* (Xie et al., 2017) widens the internal bottleneck at matched cost by partitioning the $3\times 3$ convolution into $g$ independent groups (*cardinality*):
+通道宽度一加倍，稠密卷积的开销就变成四倍（$c_{\textrm{i}} c_{\textrm{o}} k^2$）。*ResNeXt*（Xie 等人，2017）在开销相当时把内部瓶颈加宽：把 $3\times 3$ 卷积拆成 $g$ 个独立的组（*基数*（cardinality））：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Grouped $3\times 3$ savings:** Splitting $b$ bottleneck channels into $g$ groups of $b/g$ channels cuts $3\times 3$ weights by a factor of $g$, from $9b^2$ to $9(b/g)^2 \cdot g = 9b^2/g$.
-- **All-to-all $1\times 1$ mixing:** Sandwiches the grouped $3\times 3$ layer between two dense $1\times 1$ convolutions ($c \to b$ and $b \to c$, costing $2cb$ weights) so groups exchange information every block.
-- **Wider at matched cost:** ResNet-50 ($c=256, b=64, g=1$) uses $2(256)(64) + 9(64^2) = 69{,}632$ weights; ResNeXt-50 ($b=128, g=32$) doubles bottleneck width to $128$ using $2(256)(128) + 9(128^2)/32 = 70{,}144$ weights (+0.7%), cutting ImageNet top-1 error from **23.9% to 22.2%**.
+- **分组 $3\times 3$ 省下的量：** 把 $b$ 个瓶颈通道拆成 $g$ 组、每组 $b/g$ 个通道，$3\times 3$ 的权重就缩小 $g$ 倍，从 $9b^2$ 降到 $9(b/g)^2 \cdot g = 9b^2/g$。
+- **全对全（all-to-all）的 $1\times 1$ 混合：** 用两个稠密 $1\times 1$ 卷积夹住分组的 $3\times 3$ 层（$c \to b$ 与 $b \to c$，开销 $2cb$ 个权重），于是每一块里各组都会交换信息。
+- **开销相当、内部更宽：** ResNet-50（$c=256, b=64, g=1$）用 $2(256)(64) + 9(64^2) = 69{,}632$ 个权重；ResNeXt-50（$b=128, g=32$）把瓶颈宽度加倍到 $128$，用 $2(256)(128) + 9(128^2)/32 = 70{,}144$ 个权重（+0.7%），ImageNet 的 top-1 错误率从 **23.9% 降到 22.2%**。
 :::
 
 ::: {.col .fig .narrow}
@@ -1477,49 +1271,49 @@ Doubling channel width quadruples dense convolution cost ($c_{\textrm{i}} c_{\te
 :::
 :::
 
-::: {.slide title="Implementing the ResNeXt Block" except="jax,tensorflow"}
-[ResNeXt Code]{.kicker}
+::: {.slide title="实现 ResNeXt 块（Implementing the ResNeXt Block）" except="jax,tensorflow"}
+[ResNeXt 的代码]{.kicker}
 
-`ResNeXtBlock` generalizes `Residual` and ResNet-50's bottleneck into one reusable module:
+`ResNeXtBlock` 把 `Residual` 和 ResNet-50 的瓶颈收成同一个可复用模块：
 
 @resnet-resnext-1
 :::
 
-::: {.slide title="Implementing the ResNeXt Block: Convolutions" only="jax"}
-[ResNeXt Code]{.kicker}
+::: {.slide title="实现 ResNeXt 块：卷积（Implementing the ResNeXt Block: Convolutions）" only="jax"}
+[ResNeXt 的代码]{.kicker}
 
-`ResNeXtBlock` generalizes `Residual` and ResNet-50's bottleneck into one reusable module:
+`ResNeXtBlock` 把 `Residual` 和 ResNet-50 的瓶颈收成同一个可复用模块：
 
 @-resnet-resnext-1[1-21]
 :::
 
-::: {.slide title="Implementing the ResNeXt Block: Shortcut and Forward Pass" only="jax"}
+::: {.slide title="实现 ResNeXt 块：捷径与前向传播（Implementing the ResNeXt Block: Shortcut and Forward Pass）" only="jax"}
 @resnet-resnext-1[22-]
 :::
 
-::: {.slide title="Implementing the ResNeXt Block: Convolutions" only="tensorflow"}
-[ResNeXt Code]{.kicker}
+::: {.slide title="实现 ResNeXt 块：卷积（Implementing the ResNeXt Block: Convolutions）" only="tensorflow"}
+[ResNeXt 的代码]{.kicker}
 
-`ResNeXtBlock` generalizes `Residual` and ResNet-50's bottleneck into one reusable module:
+`ResNeXtBlock` 把 `Residual` 和 ResNet-50 的瓶颈收成同一个可复用模块：
 
 @-resnet-resnext-1[1-19]
 :::
 
-::: {.slide title="Implementing the ResNeXt Block: Shortcut and Forward Pass" only="tensorflow"}
+::: {.slide title="实现 ResNeXt 块：捷径与前向传播（Implementing the ResNeXt Block: Shortcut and Forward Pass）" only="tensorflow"}
 @resnet-resnext-1[20-]
 :::
 
-::: {.slide title="DenseNet: Concatenation vs. Quadratic Activation Memory"}
-[DenseNet & Skip Topologies]{.kicker}
+::: {.slide title="DenseNet：拼接，以及按平方增长的激活内存（DenseNet: Concatenation vs. Quadratic Activation Memory）"}
+[DenseNet 与跳跃连接的拓扑]{.kicker}
 
-Instead of summing $\mathbf{x}_k = \mathbf{x}_{k-1} + g_k(\mathbf{x}_{k-1})$, *DenseNet* (Huang et al., 2017) concatenates every layer's output of *growth rate* $r$ channels onto all preceding feature maps:
+*DenseNet*（Huang 等人，2017）并不做求和 $\mathbf{x}_k = \mathbf{x}_{k-1} + g_k(\mathbf{x}_{k-1})$，而是把每一层按*生长率* $r$ 输出的通道，拼到前面全部特征图上：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Explicit feature reuse:**
+- **显式的特征复用：**
   $$\mathbf{x}_k = [\mathbf{x}_{k-1},\; f_k(\mathbf{x}_{k-1})]$$
-  After $n$ layers on a $c$-channel input, the tensor has $c + n r$ channels, and transition layers ($1\times 1$ conv + $2\times 2$ avg-pool) compress width between dense blocks.
-- **Why additive shortcuts won in practice (Memory Pitfall):** A naive DenseNet allocates a fresh concatenated buffer of width $c + (i-1)r$ at every layer $i=1,\ldots,n$ for backprop, costing $\sum_{i=1}^n (c + (i-1)r) = nc + \frac{n(n-1)}{2}r = \Theta(n^2 r)$ activation memory (e.g., $10{,}368$ channels vs. ResNet's $3{,}072$ at $n=24, c=64, r=32$).
+  在 $c$ 通道的输入上走过 $n$ 层之后，张量有 $c + n r$ 个通道；过渡层（$1\times 1$ 卷积加 $2\times 2$ 平均池化）在稠密块之间把宽度压下去。
+- **加法捷径为什么在实践中胜出（内存陷阱）：** 朴素的 DenseNet 在每一层 $i=1,\ldots,n$ 都为反向传播新开一块宽度为 $c + (i-1)r$ 的拼接缓冲区（buffer），代价是 $\sum_{i=1}^n (c + (i-1)r) = nc + \frac{n(n-1)}{2}r = \Theta(n^2 r)$ 的激活内存（例如 $n=24, c=64, r=32$ 时为 $10{,}368$ 个通道，ResNet 则是 $3{,}072$）。
 :::
 
 ::: {.col .fig}
@@ -1528,13 +1322,13 @@ Instead of summing $\mathbf{x}_k = \mathbf{x}_{k-1} + g_k(\mathbf{x}_{k-1})$, *D
 :::
 :::
 
-::: {.slide title="Pre-Activation ResNets and U-Net Skip Connections"}
-[Variants & Extensions]{.kicker}
+::: {.slide title="预激活 ResNet 与 U-Net 的跳跃连接（Pre-Activation ResNets and U-Net Skip Connections）"}
+[变体与延伸]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Pre-activation ResNet (He et al., 2016b):** Moves $\textrm{BN} \to \textrm{ReLU} \to \textrm{Conv}$ inside $g(\mathbf{x})$ and drops the post-add ReLU for an exact $\mathbf{I}$ Jacobian across arbitrary depth.
-- **ResNet-D shortcut (He et al., 2019):** Prepends $2 \times 2$ stride-2 AvgPool before a stride-1 $1 \times 1$ conv so 100% of pixels are sampled instead of 25%.
+- **预激活 ResNet（He 等人，2016b）：** 把 $\textrm{BN} \to \textrm{ReLU} \to \textrm{Conv}$ 放进 $g(\mathbf{x})$，并去掉相加之后的 ReLU，于是任意深度上都有一个严格的 $\mathbf{I}$ 雅可比矩阵。
+- **ResNet-D 捷径（He 等人，2019）：** 在步幅为 1 的 $1 \times 1$ 卷积之前加上 $2 \times 2$、步幅为 2 的平均池化，采样到的像素是 100%，而不是 25%。
 :::
 
 ::: {.col .fig .big}
@@ -1543,32 +1337,32 @@ Instead of summing $\mathbf{x}_k = \mathbf{x}_{k-1} + g_k(\mathbf{x}_{k-1})$, *D
 :::
 :::
 
-::: {.slide title="Concept Check: Shortcuts, ResNeXt Cost & DenseNet Memory"}
-[Concept Check]{.kicker}
+::: {.slide title="概念检查：捷径、ResNeXt 的开销与 DenseNet 的内存（Concept Check: Shortcuts, ResNeXt Cost & DenseNet Memory）"}
+[概念检查]{.kicker}
 
-Work out these three design calculations:
+把下面三道设计题算出来：
 
-1. **Stride-2 shortcut pitfall (ResNet-D):** In a stride-2 `Residual` block on a $24\times 24$ feature map, `conv3` is a $1\times 1$ convolution with stride 2. What fraction of the $24\times 24$ input spatial positions does `conv3` actually read, and how does ResNet-D fix this?
-2. **ResNet-50 vs. ResNeXt-50 block FLOPs:** For $c = 512$, verify that a ResNet-50 bottleneck ($b = 128, g = 1$) and a ResNeXt-50 block ($b = 256, g = 32$) have nearly identical parameter counts.
-3. **DenseNet channel growth:** A dense block receives $c = 64$ channels and runs $n = 4$ layers with growth rate $r = 32$. How many output channels emerge, and how many total input channels are read across all 4 convolutions?
+1. **步幅为 2 的捷径有个坑（ResNet-D）：** 在 $24\times 24$ 的特征图上，步幅为 2 的 `Residual` 块里，`conv3` 是步幅为 2 的 $1\times 1$ 卷积。$24\times 24$ 的输入空间位置里，`conv3` 实际读到的占多少，ResNet-D 又怎样补上？
+2. **ResNet-50 与 ResNeXt-50 的块浮点运算次数（FLOPs）：** 取 $c = 512$，验证 ResNet-50 瓶颈（$b = 128, g = 1$）和 ResNeXt-50 块（$b = 256, g = 32$）的参数量几乎一样。
+3. **DenseNet 的通道增长：** 稠密块收到 $c = 64$ 个通道，以生长率 $r = 32$ 跑 $n = 4$ 层。输出有多少通道？4 个卷积读进的输入通道一共又是多少？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. A stride-2 $1\times 1$ kernel samples only every even row and column—**$1/4$ (25%) of the spatial pixels**, discarding the other $75\%$. ResNet-D prepends a parameter-free $2\times 2$ stride-2 average-pooling layer before a stride-1 $1\times 1$ conv so all pixels contribute.
-2. **ResNet-50:** $2(512)(128) + 9(128^2) = 131{,}072 + 147{,}456 = 278{,}528$ weights. **ResNeXt-50:** $2(512)(256) + 9(256^2)/32 = 262{,}144 + 18{,}432 = 280{,}576$ weights ($<0.8\%$ difference for $2\times$ bottleneck width).
-3. Output width is $64 + 4(32) = 192$ channels. The 4 layers read $64 + 96 + 128 + 160 = 448$ concatenated input channels.
+1. 步幅为 2 的 $1\times 1$ 卷积核只采样偶数行和偶数列，也就是空间像素的 **$1/4$（25%）**，其余 $75\%$ 丢掉。ResNet-D 在步幅为 1 的 $1\times 1$ 卷积之前加上无参数的、$2\times 2$、步幅为 2 的平均池化，于是每个像素都有贡献。
+2. **ResNet-50：** $2(512)(128) + 9(128^2) = 131{,}072 + 147{,}456 = 278{,}528$ 个权重。**ResNeXt-50：** $2(512)(256) + 9(256^2)/32 = 262{,}144 + 18{,}432 = 280{,}576$ 个权重（瓶颈宽度为 $2\times$，差别 $<0.8\%$）。
+3. 输出宽度是 $64 + 4(32) = 192$ 个通道。4 层读进的拼接输入通道为 $64 + 96 + 128 + 160 = 448$。
 :::
 :::
 
-::: {.slide title="Summary: Key Takeaways on Residual Networks"}
-[Summary]{.kicker}
+::: {.slide title="小结：残差网络的要点（Summary: Key Takeaways on Residual Networks）"}
+[小结]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **ResNet ($\mathbf{x} + g(\mathbf{x})$):** Places the identity at $g=0$ ($\mathcal{F} \subseteq \mathcal{F}'$), curing deep plain-net degradation at $O(n \cdot c)$ activation memory.
-- **ResNeXt ($g$ groups):** Cuts $3 \times 3$ weights to $9b^2/g$, doubling bottleneck width $b$ at matched FLOPs.
-- **DenseNet ($[\mathbf{x}, f(\mathbf{x})]$):** Concatenates features with growth rate $r$ at $O(n^2 r)$ naive activation memory.
+- **ResNet（$\mathbf{x} + g(\mathbf{x})$）：** 把恒等映射放在 $g=0$（$\mathcal{F} \subseteq \mathcal{F}'$），以 $O(n \cdot c)$ 的激活内存治好深层普通网络的退化。
+- **ResNeXt（$g$ 组）：** 把 $3 \times 3$ 的权重降到 $9b^2/g$，在浮点运算次数相当的前提下把瓶颈宽度 $b$ 加倍。
+- **DenseNet（$[\mathbf{x}, f(\mathbf{x})]$）：** 以生长率 $r$ 拼接特征，朴素实现的激活内存是 $O(n^2 r)$。
 :::
 
 ::: {.col .fig .big}

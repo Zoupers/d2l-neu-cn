@@ -288,3 +288,33 @@
 | stem（网络前几层） | 茎（stem）；不要写成「词干」 |
 | im2col | 图像展开成矩阵（im2col） |
 | LeNet | 不译 |
+
+## 现代卷积神经网络
+
+| 英文 | 中文 |
+|---|---|
+| batch normalization, BatchNorm | 批量归一化（batch normalization, BatchNorm） |
+| layer normalization, LayerNorm | 层归一化（layer normalization, LayerNorm） |
+| group normalization, GroupNorm | 组归一化（group normalization, GroupNorm） |
+| instance normalization | 实例归一化（instance normalization） |
+| residual network, ResNet | 残差网络（residual network, ResNet）；模型名 ResNet 不译 |
+| residual block | 残差块（residual block） |
+| shortcut | 捷径（shortcut） |
+| identity mapping | 恒等映射（identity mapping） |
+| bottleneck / inverted bottleneck | 瓶颈（bottleneck）/ 倒置瓶颈（inverted bottleneck） |
+| global average pooling | 全局平均池化（global average pooling） |
+| depthwise-separable convolution | 深度可分离卷积（depthwise-separable convolution） |
+| depthwise / pointwise convolution | 逐通道卷积（depthwise convolution）/ 逐点卷积（pointwise convolution） |
+| stem / body / head | 茎（stem）/ 主体（body）/ 头（head）；stem 不要写成「词干」 |
+| stage | 阶段（stage） |
+| learning-rate schedule | 学习率调度（learning-rate schedule） |
+| warmup / cosine schedule | 预热（warmup）/ 余弦调度（cosine schedule） |
+| label smoothing | 标签平滑（label smoothing） |
+| stochastic depth | 随机深度（stochastic depth） |
+| weight averaging | 权重平均（weight averaging） |
+| squeeze-and-excitation | 挤压–激励（squeeze-and-excitation） |
+| structural re-parameterization | 结构重参数化（structural re-parameterization） |
+| compound scaling | 复合缩放（compound scaling） |
+| design space | 设计空间（design space） |
+| wall-clock time | 墙钟时间（wall-clock time） |
+| AlexNet, VGG, NiN, GoogLeNet, Inception, ResNeXt, DenseNet, MobileNet, ConvNeXt, RegNet, RepVGG, Mixup, CutMix, ImageNet | 不译 |

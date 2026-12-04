@@ -1,13 +1,13 @@
-# Modern Convolutional Neural Networks
+# 现代卷积神经网络（Modern Convolutional Neural Networks）
 :label:`chap_modern_cnn`
 
-With the mechanics of convolutional layers and LeNet in hand (:numref:`chap_cnn`), we now trace a decade of convolutional architecture design, from AlexNet's 2012 ImageNet breakthrough to the early-2020s dialogue between convolutional networks and Vision Transformers. Rather than treating each landmark model as an isolated artifact, we ask what bottleneck prompted each design step and carry a cumulative toolkit forward across the chapter.
+掌握了卷积层（convolutional layer）与 LeNet 的机制之后（:numref:`chap_cnn`），我们现在追溯十年的卷积架构（architecture）设计：从 AlexNet 在 2012 年 ImageNet 上的突破，到 2020 年代初卷积神经网络与视觉 Transformer（Vision Transformer）之间的对话。我们并不把每一个里程碑模型当作孤立的作品，而是追问是什么瓶颈（bottleneck）推动了每一步设计，并把一套不断累积的工具箱贯穿全章。
 
-The opening sections move from hand-wired layers to modular building blocks. AlexNet (:numref:`sec_alexnet`) demonstrates how end-to-end feature learning overtook hand-engineered vision pipelines once large labeled datasets and GPUs converged, introducing ReLU activations, dropout, data augmentation, and a warmup-and-cosine learning-rate schedule reused throughout the chapter, while exposing a stark imbalance between convolutional compute and dense-head parameter count. VGG, Network in Network (NiN), and GoogLeNet (:numref:`sec_blocks`) address that imbalance by organizing networks into repeatable $3 \times 3$ blocks, mixing channels per pixel with $1 \times 1$ convolutions, replacing massive dense heads with global average pooling, and combining parallel multi-scale branches inside a stem--body--head layout.
+开篇各节从手工接线（hand-wired）的层过渡到模块化构建块（building block）。AlexNet（:numref:`sec_alexnet`）表明，一旦大规模带标签（label）的数据集（dataset）与图形处理器（GPU）汇合，端到端（end-to-end）的特征学习（feature learning）便超越了手工设计的视觉流水线（vision pipeline）。它引入了修正线性单元（rectified linear unit, ReLU）激活（activation）、暂退法（dropout）、数据增广（data augmentation），以及一套贯穿全章、反复使用的学习率调度（learning-rate schedule）——先预热（warmup），再接余弦调度（cosine schedule）——同时也暴露出卷积（convolution）计算量（compute）与稠密（dense）头（head）的参数（parameter）量之间的鲜明失衡。VGG、Network in Network（NiN）与 GoogLeNet（:numref:`sec_blocks`）针对这一失衡，把网络组织成可重复的 $3 \times 3$ 块，用 $1 \times 1$ 卷积逐像素混合通道（channel），用全局平均池化（global average pooling）替换庞大的稠密头，并在茎（stem）--主体（body）--头的布局里组合并行的多尺度（multi-scale）分支（branch）。
 
-The middle sections scale depth and hardware efficiency. Normalization layers (:numref:`sec_batch_norm`) standardize intermediate activations across the minibatch or within individual examples, rendering hidden layers insensitive to weight scale and widening usable learning rates by orders of magnitude. Residual networks (:numref:`sec_resnet`) resolve the optimization degradation of deep plain stacks through additive shortcuts $\mathbf{x} + g(\mathbf{x})$ that keep the identity mapping at $g = 0$, before extending the block via grouped convolutions (ResNeXt) and feature concatenation (DenseNet). Efficient convnets (:numref:`sec_efficient_cnns`) elevate latency, memory, and energy alongside accuracy through depthwise-separable factorization, inverted bottlenecks, compound scaling, squeeze-and-excitation gates, and structural re-parameterization, while showing why operation counts often diverge from GPU wall-clock time.
+中间各节扩展深度，并提高硬件效率。归一化（normalization）层（:numref:`sec_batch_norm`）对中间激活做标准化（standardize），统计既可以跨小批量（minibatch），也可以在单个样本内部计算，从而使隐藏层（hidden layer）对权重（weight）的尺度（scale）不再敏感，并把可用的学习率（learning rate）拓宽几个数量级（order of magnitude）。残差网络（residual network）（:numref:`sec_resnet`）用加法捷径（shortcut）$\mathbf{x} + g(\mathbf{x})$ 解决深层普通网络（plain network）堆叠的优化（optimization）退化（degradation），在 $g = 0$ 处保留恒等映射（identity mapping），再用分组卷积（grouped convolution）（ResNeXt）与特征拼接（feature concatenation）（DenseNet）扩展这一残差块（residual block）。高效卷积网络（efficient convnet）（:numref:`sec_efficient_cnns`）借助深度可分离卷积（depthwise-separable convolution）分解、倒置瓶颈（inverted bottleneck）、复合缩放（compound scaling）、挤压–激励（squeeze-and-excitation）门控（gate）与结构重参数化（structural re-parameterization），把延迟（latency）、内存（memory）和能耗（energy）放到与准确率（accuracy）并列的位置，并说明运算次数（operation count）为何常常偏离 GPU 的墙钟时间（wall-clock time）。
 
-The closing sections disentangle training methodology from architecture. Modern training recipes (:numref:`sec_training_recipes`) show that contemporary optimization and regularization—AdamW, cosine warmup, label smoothing, Mixup, CutMix, stochastic depth, and weight averaging—account for several percentage points of ImageNet accuracy on an unchanged ResNet. Holding such a recipe fixed, ConvNeXt (:numref:`sec_convnext`) modernizes a ResNet step by step to match hierarchical Vision Transformers without attention, and convolutional design spaces (:numref:`sec_cnn-design`) compare empirical error distributions across sampled populations to distill the simple structural rules of the RegNet family.
+收尾各节把训练方法（training methodology）与架构拆开。现代训练配方（training recipe）（:numref:`sec_training_recipes`）表明，当代的优化与正则化（regularization）——AdamW、余弦预热、标签平滑（label smoothing）、Mixup、CutMix、随机深度（stochastic depth）和权重平均（weight averaging）——在未经改动的 ResNet 上，贡献了 ImageNet 准确率的若干个百分点。把这样一套配方固定之后，ConvNeXt（:numref:`sec_convnext`）逐步改造 ResNet，使它在不使用注意力（attention）的情况下比肩层次化（hierarchical）的视觉 Transformer；卷积设计空间（design space）（:numref:`sec_cnn-design`）则比较抽样总体（sampled population）的经验误差分布（empirical error distribution），从中提炼出 RegNet 家族的简单结构规则。
 
 ```toc
 :maxdepth: 2
@@ -28,18 +28,18 @@ cnn-design
 ::: {.cover}
 [Dive into Deep Learning · §7]{.kicker}
 
-Modern Convolutional Neural Networks<br>**AlexNet · blocks · normalization · residual shortcuts · efficient convnets · training recipes · ConvNeXt · RegNet**
+现代卷积神经网络（Modern Convolutional Neural Networks）<br>**AlexNet · 块 · 归一化 · 残差捷径 · 高效卷积网络 · 训练配方 · ConvNeXt · RegNet**
 :::
 :::
 
-::: {.slide title="Why Stacking More LeNet Layers Fails in Practice"}
-[The Central Problem]{.kicker}
+::: {.slide title="为何在实践中堆叠更多 LeNet 层会失败（Why Stacking More LeNet Layers Fails in Practice）"}
+[核心问题]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Signal & degradation drift:** Sigmoids shrink gradients by $\le 1/4^L$; even with ReLU + BN, a 56-layer plain network trains worse than a 20-layer one ($\approx 0.28$ vs. $0.20$ loss).
-- **92% dense-head bloat & FLOPs vs. latency:** AlexNet/VGG put $>92\%$ of weights in the head; depthwise convs cut MACs $8\times$ yet hit GPU memory bandwidth limits.
-- **Confounded recipes:** A modern recipe alone (LAMB, BCE loss, RandAugment/Mixup/CutMix, 600 epochs) adds $4.3$ points to an unchanged ResNet-50 ($76.1\% \to 80.4\%$).
+- **信号与退化的漂移：** sigmoid 把梯度（gradient）缩小到 $\le 1/4^L$ 倍；即便加上 ReLU 与批量归一化（batch normalization, BatchNorm），56 层普通网络仍然比 20 层训练得更差，损失（loss）为 $\approx 0.28$ 对 $0.20$。
+- **92% 的稠密头臃肿，以及浮点运算次数（FLOPs）对延迟：** AlexNet/VGG 把 $>92\%$ 的权重放在头里；逐通道卷积（depthwise convolution）把乘加运算（multiply–accumulate, MAC）削减 $8\times$，却撞上 GPU 的显存带宽（memory bandwidth）上限。
+- **混杂（confounding）的配方：** 仅一套现代配方——LAMB、二元交叉熵（binary cross-entropy, BCE）损失、RandAugment/Mixup/CutMix、600 轮（epoch）——就给未经改动的 ResNet-50 增加 $4.3$ 个百分点（$76.1\% \to 80.4\%$）。
 :::
 
 ::: {.col .fig .big}
@@ -48,14 +48,14 @@ Modern Convolutional Neural Networks<br>**AlexNet · blocks · normalization · 
 :::
 :::
 
-::: {.slide title="Architectural Toolkit Across the Chapter"}
-[Chapter Roadmap]{.kicker}
+::: {.slide title="贯穿本章的架构工具箱（Architectural Toolkit Across the Chapter）"}
+[本章路线图]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **§§{sec_alexnet}–§{num:sec_blocks} (AlexNet, VGG, NiN, GoogLeNet):** ReLU, dropout, $3 \times 3$ blocks, $1 \times 1$ bottlenecks, and global average pooling inside a stem–body–head template.
-- **§§{sec_batch_norm}–§{num:sec_resnet} (Norms & Residuals):** BatchNorm, LayerNorm, GroupNorm, additive shortcuts $\mathbf{x} + g(\mathbf{x})$, grouped ResNeXt blocks, and DenseNet concatenation.
-- **§§{sec_efficient_cnns}–§{num:sec_cnn-design} (Efficiency, Recipes, ConvNeXt, RegNet):** Depthwise factorization, RepVGG fusion, AdamW/Mixup/EMA, $7 \times 7$ ConvNeXt blocks, and population error CDFs.
+- **§§{sec_alexnet}–§{num:sec_blocks}（AlexNet、VGG、NiN、GoogLeNet）：** 在茎–主体–头模板中使用 ReLU、暂退法、$3 \times 3$ 块、$1 \times 1$ 瓶颈与全局平均池化。
+- **§§{sec_batch_norm}–§{num:sec_resnet}（归一化与残差）：** 批量归一化、层归一化（layer normalization, LayerNorm）、组归一化（group normalization, GroupNorm）、加法捷径 $\mathbf{x} + g(\mathbf{x})$、分组的 ResNeXt 块，以及 DenseNet 的拼接。
+- **§§{sec_efficient_cnns}–§{num:sec_cnn-design}（效率、配方、ConvNeXt、RegNet）：** 深度可分离分解、RepVGG 融合（fusion）、AdamW/Mixup/指数移动平均（exponential moving average, EMA）、$7 \times 7$ 的 ConvNeXt 块，以及总体误差的累积分布函数（cumulative distribution function, CDF）。
 :::
 
 ::: {.col .fig .big}
@@ -64,14 +64,14 @@ Modern Convolutional Neural Networks<br>**AlexNet · blocks · normalization · 
 :::
 :::
 
-::: {.slide title="Three Unifying Design Invariants"}
-[Core Mental Models]{.kicker}
+::: {.slide title="三条统一的设计不变量（Three Unifying Design Invariants）"}
+[核心心智模型]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **1. RF per FLOP & GAP:** Stacked $3 \times 3$ convs span $5 \times 5$ ($18c^2$ vs. $25c^2$) or $7 \times 7$ ($27c^2$ vs. $49c^2$) with more nonlinearities; GAP removes 43M-param heads.
-- **2. Scale invariance & nested classes:** $\textrm{BN}(a\mathbf{w}^\top\mathbf{h}) = \textrm{BN}(\mathbf{w}^\top\mathbf{h})$, and $\mathbf{x} + g(\mathbf{x})$ keeps the identity at $g=0$ ($\mathcal{F} \subseteq \mathcal{F}'$).
-- **3. Factorization vs. intensity:** Depthwise-separable convs cut MACs to $1/c_\textrm{o} + 1/k^2 \approx 1/9$, but read memory at $9$ vs. $9c_\textrm{o}$ MACs/read.
+- **1. 单位浮点运算（FLOP）的感受野（receptive field）与全局平均池化：** 堆叠的 $3 \times 3$ 卷积覆盖 $5 \times 5$（$18c^2$ 对 $25c^2$）或 $7 \times 7$（$27c^2$ 对 $49c^2$），非线性（nonlinearity）也更多；全局平均池化去掉含 43M 个参数的头。
+- **2. 尺度不变性（scale invariance）与嵌套类（nested class）：** $\textrm{BN}(a\mathbf{w}^\top\mathbf{h}) = \textrm{BN}(\mathbf{w}^\top\mathbf{h})$，并且 $\mathbf{x} + g(\mathbf{x})$ 在 $g=0$ 时保持恒等映射（$\mathcal{F} \subseteq \mathcal{F}'$）。
+- **3. 分解与算术强度（arithmetic intensity）：** 深度可分离卷积把乘加运算降到 $1/c_\textrm{o} + 1/k^2 \approx 1/9$，但每次内存读取对应的乘加次数是 $9$ 对 $9c_\textrm{o}$。
 :::
 
 ::: {.col .fig .big}
@@ -80,14 +80,14 @@ Modern Convolutional Neural Networks<br>**AlexNet · blocks · normalization · 
 :::
 :::
 
-::: {.slide title="Controlled Fashion-MNIST Running Benchmark"}
-[Empirical Comparison]{.kicker}
+::: {.slide title="贯穿全章的受控 Fashion-MNIST 基准（Controlled Fashion-MNIST Running Benchmark）"}
+[经验比较]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **AlexNet $\to$ Quarter-VGG / ResNet-18:** Accuracy climbs from $91\%$ to $93\text{--}94\%$ while parameters shrink from $46.8\textrm{M}$ to $11.2\textrm{M}$ (or $0.6\textrm{M}$ with GAP).
-- **BNLeNet & ResNet-56:** BatchNorm widens the usable LR band $300\times$ ($\eta_0 \in [0.03, 10]$); residual skips reverse 56-layer degradation.
-- **ConvNeXt & RegNetX32:** Tie ResNet-18 ($\approx 94\%$) with $3.38\textrm{M}$ and $0.52\textrm{M}$ parameters ($21\times$ smaller).
+- **AlexNet $\to$ Quarter-VGG / ResNet-18：** 准确率从 $91\%$ 升到 $93\text{--}94\%$，同时参数从 $46.8\textrm{M}$ 降到 $11.2\textrm{M}$（用全局平均池化时为 $0.6\textrm{M}$）。
+- **BNLeNet 与 ResNet-56：** 批量归一化把可用的学习率区间拓宽 $300\times$（$\eta_0 \in [0.03, 10]$）；残差跳跃连接（skip connection）逆转了 56 层的退化。
+- **ConvNeXt 与 RegNetX32：** 以 $3.38\textrm{M}$ 与 $0.52\textrm{M}$ 个参数打平 ResNet-18（$\approx 94\%$），小 $21\times$。
 :::
 
 ::: {.col .fig .big}
@@ -95,4 +95,3 @@ Modern Convolutional Neural Networks<br>**AlexNet · blocks · normalization · 
 :::
 :::
 :::
-

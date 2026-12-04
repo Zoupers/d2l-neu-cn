@@ -3,37 +3,14 @@
 tab.interact_select('mxnet', 'pytorch', 'tensorflow', 'jax')
 ```
 
-# Modern Training Recipes for Convnets
+# 卷积网络的现代训练配方（Modern Training Recipes for Convnets）
 :label:`sec_training_recipes`
 
-Throughout this chapter we have worked hard to hold the training procedure
-constant within each section so that accuracy differences could be attributed
-to architecture. Even under those controlled conditions, simply changing the
-peak learning rate shifted VGG's accuracy by 1.5 percentage points
-(:numref:`sec_blocks`). Published benchmarks are often far less controlled: a
-newly proposed network is trained with the latest optimization and
-regularization tricks, then compared against a classic baseline whose accuracy
-is copied from a paper written years earlier. How much of a reported
-breakthrough actually comes from the *training recipe* (the optimizer,
-learning-rate schedule, data augmentation, regularization, and training
-duration) rather than from the architecture itself?
+本章里，我们一直刻意把每一节内部的训练过程（training procedure）保持不变，好让准确率（accuracy）的差别能够归因于架构（architecture）。即便在这样的受控条件下，仅仅改变峰值学习率（learning rate），就使 VGG 的准确率变动了 1.5 个百分点（:numref:`sec_blocks`）。已发表的基准（benchmark）往往远没有这么受控：新提出的网络用最新的优化（optimization）与正则化（regularization）技巧来训练，再去和一份经典基线（baseline）比较，而那份基线的准确率抄自多年前的论文。所报告的突破里，究竟有多少真正来自*训练配方（training recipe）*（优化器（optimizer）、学习率调度（learning-rate schedule）、数据增广（data augmentation）、正则化，以及训练时长），而不是来自架构本身？
 
-ResNet-50, the deeper sibling of the ResNet-18 we built in
-:numref:`sec_resnet`, supplies a striking answer. Without altering a single
-layer of the 2015 architecture, :citet:`wightman2021resnet` retrained
-ResNet-50 using early-2020s training practices and lifted its ImageNet top-1
-accuracy from 76.1% to 80.4%—a 4.3-point jump driven purely by the training
-recipe. That gain rivals or exceeds the improvements claimed by many novel
-architectures published over the intervening years. Consequently, whenever a
-paper claims a two-point win over a baseline trained with an outdated recipe,
-we cannot tell whether the architecture or the recipe deserves the credit.
+ResNet-50 是我们在 :numref:`sec_resnet` 里搭建的 ResNet-18 更深的姊妹网络，它给出一个鲜明的回答。:citet:`wightman2021resnet` 没有改动 2015 年这一架构的任何一层（layer），只用 2020 年代初的训练做法重新训练了 ResNet-50，把它在 ImageNet 上的 top-1 准确率从 76.1% 提高到 80.4%——整整 4.3 个百分点的跃升，完全由训练配方推动。这一增益与其间多年发表的许多新架构所声称的改进相当，甚至更大。因此，每当一篇论文声称相对一份用过时配方训练的基线赢了两个百分点，我们就分不清功劳该归架构，还是该归配方。
 
-In this section, we examine what changed between 2015 and 2022, implement
-each core ingredient in a few lines of code, and train an identical ResNet-18
-under both a classic and a modern recipe to observe the difference directly.
-None of these techniques is tied to convolutions: the exact same toolkit powers
-modern Transformer training, making this a general foundation for modern deep
-learning practice.
+本节考察 2015 年到 2022 年之间改变了什么，用几行代码实现每一项核心成分，并让同一套 ResNet-18 分别在经典配方和现代配方下训练，直接观察差别。这些技术没有一项绑在卷积（convolution）上：完全同一套工具也支撑着现代的 Transformer 训练，因此本节是现代深度学习（deep learning）实践的一块通用基础。
 
 ```{.python .input #training-recipes-training-recipes-matter}
 %%tab mxnet
@@ -85,87 +62,40 @@ import random
 import random
 ```
 
-## Training Recipes from 2015 to 2022
+## 从 2015 年到 2022 年的训练配方（Training Recipes from 2015 to 2022）
 
-The original 2015 ResNet recipe was already thoughtfully tuned: SGD with
-momentum (:numref:`sec_efficient_cnns`), weight decay, step-wise learning-rate
-decay (dividing by 10 twice), and random cropping with horizontal flips
-:cite:`He.Zhang.Ren.ea.2016`. Over the next several years, researchers
-revisited every single piece of that pipeline—first individually and then in
-large-scale systematic combinations
-:cite:`He.Zhang.Zhang.ea.2019,wightman2021resnet`.
-:numref:`tab_recipe_2015_2022` contrasts the 2015 baseline with a
-representative early-2020s recipe; we unpack and implement each new component
-immediately below.
+2015 年最初的 ResNet 配方已经经过仔细调节：带动量（momentum）的随机梯度下降（stochastic gradient descent, SGD）（:numref:`sec_efficient_cnns`）、权重衰减（weight decay）、阶梯衰减（step decay）（除以 10，一共两次），以及随机裁剪（random cropping）与水平翻转（horizontal flip） :cite:`He.Zhang.Ren.ea.2016`。随后的几年里，研究者把这条流水线（pipeline）的每一处都重新考察了一遍——先逐项单独考察，再做大规模的系统性组合 :cite:`He.Zhang.Zhang.ea.2019,wightman2021resnet`。:numref:`tab_recipe_2015_2022` 把 2015 年的基线与一套有代表性的 2020 年代初配方对照列出；每一种新成分，我们紧接着就拆开并实现。
 
-:A 2015 ImageNet recipe and a representative high-accuracy recipe from the
-early 2020s. The later column is not a universal standard; strong recipes still
-vary by model and compute budget.
+:2015 年的一套 ImageNet 配方，以及 2020 年代初一套有代表性的高准确率配方。后一列并不是通用标准；强的配方仍随模型（model）与计算预算而不同。
 :label:`tab_recipe_2015_2022`
 
-| Ingredient | 2015 recipe | 2022 recipe |
+| 成分 | 2015 年的配方 | 2022 年的配方 |
 |:--|:--|:--|
-| Optimizer | SGD with momentum | AdamW or LAMB; tuned SGD remains competitive |
-| Schedule | step decay (divide by 10 twice) | cosine decay with linear warmup |
-| Augmentation | random crops, horizontal flips | RandAugment, Mixup, CutMix, random erasing |
-| Regularization | weight decay | + label smoothing, stochastic depth |
-| Duration | 90 epochs | 300 to 600 epochs |
-| Evaluated weights | final weights | exponential moving average of the weights |
+| 优化器 | 带动量的 SGD | AdamW 或 LAMB；调好的 SGD 仍然有竞争力 |
+| 调度 | 阶梯衰减（除以 10，一共两次） | 带线性预热（warmup）的余弦衰减（cosine decay） |
+| 增广 | 随机裁剪、水平翻转 | RandAugment、Mixup、CutMix、随机擦除（random erasing） |
+| 正则化 | 权重衰减 | 另加标签平滑（label smoothing）、随机深度（stochastic depth） |
+| 时长 | 90 轮（epoch） | 300 到 600 轮 |
+| 用于评估的权重 | 最终权重 | 权重的指数移动平均（exponential moving average, EMA） |
 
-Two observations are essential when reading :numref:`tab_recipe_2015_2022`.
-First, its rows interact tightly rather than acting in isolation. Stronger
-data augmentation and regularization make the training objective harder to
-fit, which in turn demands far more training epochs—explaining why training
-schedules grew from 90 epochs to 300--600. Regularization strength and
-training duration must scale together: piling heavy augmentation onto a short
-run frequently *hurts* accuracy compared with a lighter recipe.
+读 :numref:`tab_recipe_2015_2022` 时，有两点必须抓住。第一，表中各行彼此紧密作用，而不是各自孤立地起作用。更强的数据增广和正则化使训练目标（training objective）更难拟合，于是需要多得多的训练轮数——这解释了训练调度为何从 90 轮增长到 300--600 轮。正则化的强度必须与训练时长一起放大：把很重的增广堆到一次短训练上，准确率常常会受到*损害*，不如一套更轻的配方。
 
-Second, the optimizer row reflects an expanded set of options rather than a
-one-size-fits-all mandate. Adaptive optimizers such as Adam (covered in full
-in :numref:`chap_optimization`) normalize each parameter's gradient by a
-running estimate of its magnitude so every coordinate updates at roughly the
-learning rate's scale. Classic implementations folded weight decay into the
-gradient before this rescaling, inadvertently distorting the penalty. *AdamW*
-:cite:`Loshchilov.Hutter.2019` decouples weight decay from the adaptive
-gradient step, shrinking every weight directly by a fraction equal to
-learning rate times decay—a clean fix that made adaptive optimizers
-competitive with well-tuned SGD across vision benchmarks. (LAMB is a
-large-batch cousin of AdamW. The 80.4% ResNet-50 above was trained with it,
-for 600 epochs, with a binary cross-entropy loss and without weight
-averaging. We will not need it here.)
+第二，优化器那一行表示可选项变多了，而不是一条放之四海而皆准的规定。像 Adam 这样的自适应优化器（adaptive optimizer）（完整的讨论见 :numref:`chap_optimization`）用梯度幅度（magnitude）的一份运行估计来归一化每个参数（parameter）的梯度（gradient），使每个坐标（coordinate）的更新大致都处在学习率的尺度上。经典实现把权重衰减先折进梯度，再做这一重缩放，无意间扭曲了惩罚（penalty）。*AdamW* :cite:`Loshchilov.Hutter.2019` 把权重衰减从自适应梯度步中解耦，直接把每个权重缩小一个比例，该比例等于学习率乘以衰减系数——这一处干净的修正，使自适应优化器在各项视觉基准上都能与仔细调好的 SGD 相竞争。（LAMB 是 AdamW 面向大批量（large-batch）的近亲。上面那个达到 80.4% 的 ResNet-50 就是用它训练的，共 600 轮，损失是二元交叉熵损失（binary cross-entropy loss），而且没有做权重平均（weight averaging）。这里我们用不到它。）
 
-## Implementing the Ingredients
+## 实现这些成分（Implementing the Ingredients）
 
-Each modern ingredient takes only a few lines of code. Below we implement
-label smoothing, cosine warmup schedules, Mixup, stochastic depth, and
-exponential weight averaging. (We omit RandAugment :cite:`cubuk2020randaugment`,
-which applies random sequences of standard image transforms at a tuned
-intensity, since in practice it is invoked as a preprocessing library call
-whose value lies in tuning rather than implementation.)
+每一种现代成分都只需要几行代码。下面我们实现标签平滑、带预热的余弦调度（cosine schedule）、Mixup、随机深度，以及指数权重平均。（RandAugment :cite:`cubuk2020randaugment` 略去不写：它以调好的强度，把标准图像变换排成随机序列来用；实践中它就是一次预处理（preprocessing）库的调用，价值在于调节，而不在于实现。）
 
-### Label Smoothing
+### 标签平滑（Label Smoothing）
 
-Under standard cross-entropy with one-hot targets, the loss on a correctly
-classified example keeps falling without bound as the true class's logit
-grows toward $+\infty$. Because no finite logits minimize the objective, the
-network is continually pushed toward extreme, poorly calibrated confidence.
-*Label smoothing* :cite:`Szegedy.Vanhoucke.Ioffe.ea.2016` curbs this by
-replacing the hard one-hot target with a softened distribution that places
-weight $1-\epsilon$ on the true class $y$ and spreads $\epsilon$ uniformly
-across all $K$ classes. Writing $p_k$ for the predicted softmax probabilities,
-the per-example loss becomes
+在以独热（one-hot）为目标的标准交叉熵下，一个已经分对的样本（example），其损失会随着真实类别（class）的 logit 趋向 $+\infty$ 而无下界地下降。因为没有任何有限的 logit 能使目标达到最小，网络被持续推向极端而校准（calibration）很差的置信度（confidence）。*标签平滑* :cite:`Szegedy.Vanhoucke.Ioffe.ea.2016` 抑制这一点的办法，是用一个软化了的分布替换硬的独热目标：在真实类别 $y$ 上放权重 $1-\epsilon$，并把 $\epsilon$ 均匀摊到全部 $K$ 个类别上。把 $p_k$ 记为预测的 softmax 概率（probability），逐样本的损失就是
 
 $$
 l_\epsilon = -(1-\epsilon) \log p_y - \frac{\epsilon}{K} \sum_{k=1}^K \log p_k.
 $$
 :eqlabel:`eq_label_smoothing`
 
-The first term is ordinary cross-entropy scaled by $1-\epsilon$, while the
-second penalizes pushing any class probability toward zero. The loss achieves
-its minimum at $p_y = 1-\epsilon+\epsilon/K$ and $p_k = \epsilon/K$ for
-$k \neq y$, which corresponds to a clean, finite margin between logits. Look
-at what happens to an already confident, correct prediction under unsmoothed
-versus smoothed cross-entropy:
+第一项是乘上 $1-\epsilon$ 的普通交叉熵，第二项则惩罚把任何一个类别概率推向零。损失在 $p_y = 1-\epsilon+\epsilon/K$、并且当 $k \neq y$ 时 $p_k = \epsilon/K$ 处达到最小，这对应着 logit 之间一个干净、有限的间隔（margin）。看一个已经很有把握、而且预测正确的结果，在未平滑与做了平滑的交叉熵下分别如何：
 
 ```{.python .input #training-recipes-label-smoothing}
 %%tab mxnet
@@ -206,27 +136,11 @@ for epsilon in (0.0, 0.1):
     print(f'epsilon={epsilon}: loss={float(loss[0]):.4f}')
 ```
 
-With $\epsilon = 0.1$, the loss jumps from 0.0001 to 0.67. For three classes,
-the minimum possible smoothed loss is roughly 0.29, attained when the winning
-logit leads the others by about 3.3. A margin of 10 is therefore penalized as
-overconfident, reversing the gradient so it pulls extreme logits back toward
-a moderate gap rather than pushing them further apart.
+当 $\epsilon = 0.1$ 时，损失从 0.0001 跳到 0.67。对三个类别而言，平滑后损失可能达到的最小值大约是 0.29，出现在胜出的 logit 领先其余大约 3.3 的时候。因此间隔为 10 会被当成过度自信而受到惩罚，梯度方向反过来，把极端的 logit 拉回到一个适中的间隔，而不是把它们推得更开。
 
-### Cosine Schedules with Warmup
+### 带预热的余弦调度（Cosine Schedules with Warmup）
 
-Traditional step schedules hold the learning rate constant for dozens of
-epochs and then drop it abruptly by a factor of 10—introducing the drop epochs
-as extra hyperparameters to tune. The modern default
-:cite:`Loshchilov.Hutter.2016` is already familiar from AlexNet onward
-(:numref:`sec_alexnet`): a linear *warmup* from 0 to the peak rate $\eta_0$
-over $t_\textrm{w}$ steps, followed by a smooth half-cosine *decay*
-down to 0 at step $T$. Beyond preventing early
-divergence, warmup gives running batch-normalization statistics and adaptive
-optimizer moments time to settle before full-size steps begin, while cosine
-decay removes abrupt drop thresholds altogether. Below we plot `step_decay`
-(30 epochs, with a two-epoch warmup) alongside `d2l.cosine_warmup` (45 epochs,
-three-epoch warmup) at 79 minibatches per epoch, matching the exact horizons used in
-our experiment later in this section.
+传统的阶梯调度把学习率恒定保持几十轮，然后突然降为原来的十分之一——下降发生在哪一轮，就成了额外要调的超参数（hyperparameter）。现代的默认做法 :cite:`Loshchilov.Hutter.2016` 从 AlexNet 起就已经熟悉（:numref:`sec_alexnet`）：在 $t_\textrm{w}$ 步上从 0 线性*预热*到峰值学习率 $\eta_0$，再接一段光滑的半余弦*衰减*，到第 $T$ 步降到 0。预热除了防止早期发散（divergence），还让批量归一化（batch normalization）的运行统计量以及自适应优化器的矩（moment），在全尺寸的步开始之前有时间稳定下来；余弦衰减则把突然下降的阈值（threshold）一并去掉。下面我们把 `step_decay`（30 轮，其中两轮预热）与 `d2l.cosine_warmup`（45 轮，三轮预热）画在一起，每轮 79 个小批量（minibatch），与本节后面实验所用的时长完全一致。
 
 ```{.python .input #training-recipes-cosine-schedules-with-warmup}
 def step_decay(t, num_steps, warmup_steps):
@@ -246,12 +160,9 @@ d2l.plot([[t / steps_per_epoch for t in steps_a],
          legend=['step decay (30 epochs)', 'cosine decay (45 epochs)'])
 ```
 
-### Mixup
+### 混合（Mixup）
 
-*Mixup* :cite:`zhang2018mixup` regularizes a classifier by training on convex
-combinations of pairs of training examples. For each minibatch, it samples a
-mixing coefficient $\lambda \sim \mathrm{Beta}(\alpha, \alpha)$ and pairs
-each example $i$ with a randomly shuffled partner $j$, constructing
+*Mixup* :cite:`zhang2018mixup` 通过在成对训练样本的凸组合（convex combination）上训练，来正则化分类器（classifier）。对每个小批量，它抽取混合系数 $\lambda \sim \mathrm{Beta}(\alpha, \alpha)$，再把每个样本 $i$ 与一个随机打乱后的配对样本 $j$ 配在一起，构造
 
 $$
 \begin{aligned}
@@ -261,17 +172,7 @@ $$
 $$
 :eqlabel:`eq_mixup`
 
-where $\mathbf{y}_i$ and $\mathbf{y}_j$ are one-hot class vectors so
-$\tilde{\mathbf{y}}$ is a soft target distribution. Because cross-entropy is
-linear in its target distribution, the loss on $\tilde{\mathbf{y}}$ equals
-the $\lambda$-weighted sum of the cross-entropies against $y_i$ and $y_j$,
-which is simpler and faster to compute. Encouraging predictions to interpolate
-linearly between training pairs discourages sharp memorization around
-individual points. With typical small values ($\alpha \in [0.1, 0.2]$), the
-Beta distribution concentrates near 0 and 1, leaving most minibatches lightly
-perturbed while strongly blending a few. Below we implement `mixup` using one
-shared $\lambda$ per minibatch and save it to `d2l` for reuse in
-:numref:`sec_convnext`.
+其中 $\mathbf{y}_i$ 与 $\mathbf{y}_j$ 是独热类别向量（vector），因此 $\tilde{\mathbf{y}}$ 是一个软目标分布。因为交叉熵对其目标分布是线性的，在 $\tilde{\mathbf{y}}$ 上的损失等于针对 $y_i$ 与 $y_j$ 的两份交叉熵以 $\lambda$ 与 $1-\lambda$ 为权重的和，算起来更简单，也更快。鼓励预测在训练样本对之间线性插值（interpolate），可以抑制围绕单个点的尖锐记忆（memorization）。在通常较小的取值（$\alpha \in [0.1, 0.2]$）下，Beta 分布集中在 0 和 1 附近，于是大多数小批量只受到轻微扰动，少数则被强烈地混合。下面我们实现 `mixup`：每个小批量共用一个 $\lambda$，并把它保存到 `d2l`，供 :numref:`sec_convnext` 复用。
 
 ```{.python .input #training-recipes-mixup-1}
 %%tab mxnet
@@ -313,10 +214,7 @@ def mixup(key, X, y, alpha):  #@save
     return lam * X + (1 - lam) * X[perm], y, y[perm], lam
 ```
 
-To visualize the effect clearly, we mix a minibatch of Fashion-MNIST garments
-with $\alpha = 2$, which concentrates $\lambda$ near 0.5 (training uses a much
-smaller $\alpha$). The top row shows the original images and the bottom row
-shows their superposed mixtures.
+为了把效果看得清楚，我们用 $\alpha = 2$ 去混合一个 Fashion-MNIST 服装的小批量。这个取值把 $\lambda$ 集中在 0.5 附近（训练时用的 $\alpha$ 小得多）。上面一行是原始图像，下面一行是它们叠加后的混合。
 
 ```{.python .input #training-recipes-mixup-2}
 %%tab mxnet
@@ -354,43 +252,21 @@ d2l.show_images(jnp.concatenate([X, X_mix]).squeeze(-1), 2, 8)
 print(f'lambda = {float(lam):.2f}')
 ```
 
-Because Mixup creates ghostly double exposures that never occur in real
-photographs, *CutMix* :cite:`yun2019cutmix` blends spatially instead: it cuts
-a rectangular patch from one image, pastes it onto another, and mixes the
-labels in proportion to the patch's area, keeping every pixel locally
-realistic. Many modern vision recipes randomly alternate between Mixup and
-CutMix from minibatch to minibatch (see the exercises below).
+因为 Mixup 会造出真实照片里从不出现的、幽灵般的双重曝光，*CutMix* :cite:`yun2019cutmix` 改为在空间上混合：从一张图像里切下一块矩形图像块（patch），贴到另一张上，并按这块图像块的面积比例混合标签（label），使每个像素在局部上都仍然真实。许多现代视觉配方会在小批量与小批量之间，随机地在 Mixup 和 CutMix 之间交替（见下面的练习）。
 
-### Stochastic Depth
+### 随机深度（Stochastic Depth）
 
-While dropout (:numref:`sec_dropout`) randomly zeroes out individual
-activations during training, *stochastic depth*
-:cite:`huang2016stochasticdepth` drops entire residual branches at random:
-with probability $p$, a block's residual branch is bypassed so the block
-passes its input straight through, effectively training an ensemble of
-shallower subnetworks. Residual connections make this safe because the
-identity shortcut always keeps the signal flowing. For a block computing
-$\mathbf{x} + f(\mathbf{x})$, stochastic depth replaces the branch with
+暂退法（dropout）（:numref:`sec_dropout`）在训练时把单个激活（activation）随机置零，*随机深度* :cite:`huang2016stochasticdepth` 则随机丢掉整条残差分支（residual branch）：以概率 $p$，一个块的残差分支被旁路，该块把输入原样送出，实际上是在训练一组更浅子网络的集成（ensemble）。残差连接（residual connection）使这样做是安全的，因为恒等捷径（identity shortcut）始终让信号继续流动。对于计算 $\mathbf{x} + f(\mathbf{x})$ 的块，随机深度把这条分支替换为
 
 $$
 \mathbf{x} + \frac{b}{1 - p} f(\mathbf{x}), \qquad b \sim \mathrm{Bernoulli}(1-p).
 $$
 :eqlabel:`eq_stochastic_depth`
 
-Just as in inverted dropout, scaling by $1/(1-p)$ keeps the expected branch
-output unchanged during training so no rescaling is needed at evaluation time.
-Modern implementations sample $b$ independently for every example in the
-minibatch (`drop_path` below, saved to `d2l` for ConvNeXt). Subclassing
-`d2l.Residual` (:numref:`sec_resnet`), we drop the residual branch right
-before adding the shortcut; passing 1,000 random inputs through the block in
-training mode with $p = 0.5$, roughly half of all outputs should match
-$\mathrm{ReLU}(\mathbf{x})$ identically.
+和倒置暂退（inverted dropout）一样，乘上 $1/(1-p)$ 使训练时期望（expectation）的分支输出保持不变，因此评估时不必再重缩放。现代实现为小批量里的每个样本独立抽取 $b$（下面的 `drop_path`，保存到 `d2l` 供 ConvNeXt 使用）。我们子类化 `d2l.Residual`（:numref:`sec_resnet`），在加上捷径之前丢掉残差分支；在训练模式下以 $p = 0.5$ 把 1,000 个随机输入送过这个块，全部输出里大约一半应当与 $\mathrm{ReLU}(\mathbf{x})$ 完全相同。
 
 :begin_tab:`mxnet`
-MXNet keeps the training mode in a global flag, and `npx.dropout` reads it
-when the network runs, also inside a hybridized network. The MXNet
-`drop_path` is dropout with one draw per example and therefore takes no
-`training` argument.
+MXNet 把训练模式放在一个全局标志里，网络运行时 `npx.dropout` 会读取它，在混合化（hybridize）之后的网络内部也是如此。MXNet 的 `drop_path` 就是每个样本抽取一次的暂退，因此不接收 `training` 参数。
 :end_tab:
 
 ```{.python .input #training-recipes-stochastic-depth}
@@ -511,40 +387,18 @@ dropped = jnp.all(Y == nnx.relu(X), axis=(1, 2, 3)).mean()
 print(f'fraction of examples with a dropped branch: {float(dropped):.3f}')
 ```
 
-In deep architectures, the drop probability $p$ typically ramps linearly from
-0 in the earliest block to a peak of 0.1--0.5 in the deepest block. Notice
-that per-example masking still evaluates every branch before zeroing out
-dropped examples, so it regularizes without speeding up training; the original
-per-minibatch formulation draws a single $b$ per block and can skip dropped
-branches completely to save compute.
+在深的架构里，丢弃概率 $p$ 通常从最前面那个块的 0，线性升到最深那个块的峰值 0.1--0.5。注意，逐样本的掩码（mask）仍会先把每一条分支都算完，再把被丢掉的样本置零，因此它带来正则化，却不会加快训练；最初的逐小批量做法每个块只抽一个 $b$，被丢掉的分支可以整个跳过，从而省下计算。
 
-### Averaging Weights
+### 对权重取平均（Averaging Weights）
 
-The final row of :numref:`tab_recipe_2015_2022` delivers cleaner generalization
-at virtually zero extra cost. Near the end of training, minibatch noise causes
-parameters to bounce around the floor of a low-loss basin, so averaging recent
-iterates lands closer to the basin's center than any single checkpoint.
-Whereas *stochastic weight averaging* (SWA)
-:cite:`Izmailov.Podoprikhin.Garipov.ea.2018` averages snapshots uniformly late
-in training, modern vision recipes commonly maintain an *exponential moving
-average* (EMA), the exact same recursion batch normalization uses for its
-running statistics (:numref:`sec_batch_norm`). After every optimizer step, a
-*shadow copy* $\bar{\theta}$ of the trainable parameters blends in the latest
-weights $\theta$ with decay $\rho$:
+:numref:`tab_recipe_2015_2022` 的最后一行，以几乎为零的额外代价换来更干净的泛化（generalization）。训练接近结束时，小批量噪声使参数在一个低损失盆地（basin）的底部来回弹跳，因此把近期的迭代（iterate）平均起来，会比任何一个单独的检查点（checkpoint）更靠近盆地中央。*随机权重平均（stochastic weight averaging, SWA）* :cite:`Izmailov.Podoprikhin.Garipov.ea.2018` 在训练后期对快照（snapshot）做均匀平均，而现代视觉配方通常维护一份*指数移动平均*，也就是批量归一化对其运行统计量所用的同一条递推（:numref:`sec_batch_norm`）。每一步优化器更新之后，可训练参数的一份*影子副本（shadow copy）* $\bar{\theta}$ 以衰减 $\rho$ 把最新权重 $\theta$ 掺进来：
 
 $$
 \bar{\theta} \leftarrow \rho \bar{\theta} + (1-\rho) \theta.
 $$
 :eqlabel:`eq_ema`
 
-Parameters from $k$ steps ago carry weight $(1-\rho)\rho^k$, giving an
-effective averaging horizon of roughly $1/(1-\rho)$ steps (100 steps for
-$\rho = 0.99$). Optimization continues updating $\theta$ as usual, while
-evaluation swaps in $\bar{\theta}$. (Because batch-normalization running
-statistics are buffers rather than trainable weights, an exercise below
-examines how best to pair them with EMA weights.) To see the tradeoff in
-$\rho$, let us track a single synthetic weight that climbs from 0 to 1 over
-50 steps and then oscillates noisily around 1.
+$k$ 步之前的参数带着权重 $(1-\rho)\rho^k$，有效平均范围大约是 $1/(1-\rho)$ 步（$\rho = 0.99$ 时为 100 步）。优化照常继续更新 $\theta$，评估时则换上 $\bar{\theta}$。（因为批量归一化的运行统计量是缓冲区（buffer），而不是可训练权重，下面有一道练习讨论怎样把它们与指数移动平均的权重配在一起最好。）为了看出 $\rho$ 上的折中，我们跟踪一个合成的权重：它在 50 步内从 0 爬升到 1，然后带着噪声在 1 附近振荡。
 
 ```{.python .input #training-recipes-averaging-weights}
 %%tab mxnet
@@ -659,25 +513,11 @@ d2l.plot(list(range(200)), [raw, *avg.values()], xlabel='step',
          ylabel='weight', legend=['raw iterates', 'EMA, 0.9', 'EMA, 0.99'])
 ```
 
-At $\rho = 0.9$ (horizon ~10 steps), the shadow weight trails the ramp by
-about 10 steps and then dramatically damps out the noise. At $\rho = 0.99$
-(horizon ~100 steps), it is smoother still, yet lags so far behind that it
-still sits roughly 20% below 1 after 200 steps. That illustrates the main
-pitfall of EMA: whenever $1/(1-\rho)$ is large compared with the run length,
-the shadow copy lags behind improving weights and underperforms the final
-checkpoint. Very large decays like 0.999 or 0.9999 therefore belong only in
-long training runs.
+当 $\rho = 0.9$（范围约 10 步）时，影子权重比这段爬升滞后大约 10 步，随后把噪声大幅度地压下去。当 $\rho = 0.99$（范围约 100 步）时，它更平滑，但滞后得如此之远，以至于 200 步之后仍然大约比 1 低 20%。这说明指数移动平均的主要陷阱：只要 $1/(1-\rho)$ 相对训练长度很大，影子副本就会落在还在变好的权重后面，表现不如最终的检查点。因此 0.999 或 0.9999 这样很大的衰减，只属于很长的训练。
 
-## Two Recipes on One Network
+## 同一网络上的两套配方（Two Recipes on One Network）
 
-Now let us assemble these pieces and run a head-to-head test on a single
-fixed architecture: the ResNet-18 of :numref:`sec_resnet`, rebuilt from
-`d2l.Residual` with He initialization (:numref:`sec_numerical_stability`). We
-train on a random subset of 10,000 Fashion-MNIST images resized to
-$96 \times 96$ (shared by both recipes within each run): using fewer training
-examples amplifies the role of regularization while keeping repeated
-experiments fast. Both recipes compute their step schedules directly from
-`lr` and `num_steps`.
+现在把这些零件组装起来，在一个固定的架构上做一次正面比较：:numref:`sec_resnet` 的 ResNet-18，用 `d2l.Residual` 重建，并采用 He 初始化（He initialization）（:numref:`sec_numerical_stability`）。我们在随机抽出的 10,000 张 Fashion-MNIST 图像上训练，图像被缩放到 $96 \times 96$（同一次运行里两套配方共用这一子集）：训练样本更少，会放大正则化的作用，同时让反复实验仍然很快。两套配方都直接由 `lr` 和 `num_steps` 计算自己的步数调度。
 
 ```{.python .input #training-recipes-one-network-two-recipes-1}
 %%tab mxnet
@@ -821,31 +661,9 @@ def global_avg_pool(X):  # Average over height and width (NHWC)
     return X.mean(axis=(1, 2))
 ```
 
-Both models share the exact same architecture and training split while
-changing the optimization and regularization recipe completely. *Recipe A*
-mirrors 2015 practice: SGD with momentum 0.9, coupled weight decay
-$5 \times 10^{-4}$, a peak learning rate of 0.05 with two epochs of linear
-warmup followed by 10-fold drops at 60% and 85% of training, plain
-cross-entropy loss, and 30 epochs. (The short two-epoch warmup is a minor
-modern stabilization, introduced for large-minibatch SGD by
-:citet:`Goyal.Dollar.Girshick.ea.2017`: without it, batch-normalized SGD at
-0.05 diverged in epoch 1 in roughly a third of our runs.)
-Our *compact modern recipe* uses AdamW with weight decay 0.05, peak learning
-rate 0.002 with three epochs of warmup and cosine decay, label smoothing
-($\epsilon = 0.1$), Mixup ($\alpha = 0.2$), and 45 epochs (reflecting the
-longer horizon modern regularization requires). To keep runtime manageable, it
-omits RandAugment, CutMix, stochastic depth, and EMA, testing a lean subset of
-the full menu.
+两个模型共用完全相同的架构和训练划分，优化与正则化的配方则整个换掉。*配方 A* 沿用 2015 年的做法：动量为 0.9 的 SGD、耦合的权重衰减（coupled weight decay）$5 \times 10^{-4}$、峰值学习率 0.05，先做两轮线性预热，再在训练进程的 60% 与 85% 处各除以 10，损失用普通交叉熵，共 30 轮。（这两轮很短的预热是一处轻微的现代稳定化，由 :citet:`Goyal.Dollar.Girshick.ea.2017` 针对大批量 SGD 提出：若没有它，学习率为 0.05、带批量归一化的 SGD，在我们大约三分之一的运行里，第 1 轮就发散了。）我们的*紧凑现代配方*使用权重衰减为 0.05 的 AdamW、峰值学习率 0.002，三轮预热加余弦衰减，标签平滑（$\epsilon = 0.1$），Mixup（$\alpha = 0.2$），以及 45 轮（这对应着现代正则化所需要的更长训练）。为了让运行时间仍然可控，它省去了 RandAugment、CutMix、随机深度和指数移动平均，只检验完整菜单里精简的一个子集。
 
-Do not be misled by the 100-fold gap between the two weight-decay numbers
-(0.05 vs. $5 \times 10^{-4}$). The actual fractional shrinkage per step is
-learning rate times weight decay: at peak rate, that equals
-$0.002 \times 0.05 = 10^{-4}$ for AdamW versus
-$0.05 \times 5 \times 10^{-4} = 2.5 \times 10^{-5}$ for SGD—which momentum
-amplifies up to tenfold, making SGD's effective decay actually stronger.
-Finally, both recipes evaluate validation loss using plain cross-entropy on
-unmixed validation images; label smoothing and Mixup modify only the training
-objective.
+不要被两个权重衰减数字之间 100 倍的差距误导（0.05 对 $5 \times 10^{-4}$）。每一步实际的比例收缩是学习率乘以权重衰减：在峰值学习率处，AdamW 为 $0.002 \times 0.05 = 10^{-4}$，SGD 为 $0.05 \times 5 \times 10^{-4} = 2.5 \times 10^{-5}$——动量最多再把 SGD 的这一项放大到原来的十倍，于是 SGD 的有效衰减实际上更强。最后，两套配方在评估验证（validation）损失时，都对未混合的验证图像使用普通交叉熵；标签平滑和 Mixup 只修改训练目标。
 
 ```{.python .input #training-recipes-one-network-two-recipes-2}
 %%tab mxnet
@@ -996,8 +814,7 @@ class ModernRecipe(ResNet18):
         return lam * smooth(y_a) + (1 - lam) * smooth(y_b)
 ```
 
-First we train Recipe A for 30 epochs and evaluate on the full 10,000-image
-validation split.
+我们先把配方 A 训练 30 轮，并在全部 10,000 张图像的验证集上评估。
 
 ```{.python .input #training-recipes-one-network-two-recipes-4}
 data = FashionMNIST10k()
@@ -1008,8 +825,7 @@ trainer.fit(model, data)
 trainer.history['val_acc'][-1]
 ```
 
-Next we train the exact same architecture on the exact same training subset
-for 45 epochs using the compact modern recipe.
+接下来，我们在完全相同的架构、完全相同的训练子集上，用紧凑现代配方训练 45 轮。
 
 ```{.python .input #training-recipes-one-network-two-recipes-5}
 model = ModernRecipe(lr=2e-3, num_steps=45 * steps_per_epoch)
@@ -1018,49 +834,46 @@ trainer.fit(model, data)
 trainer.history['val_acc'][-1]
 ```
 
-:numref:`tab_recipe_results` reports the validation accuracy range across
-repeated runs (each drawing a fresh 10,000-image subset, initialization, and
-minibatch order).
+:numref:`tab_recipe_results` 给出重复运行中验证准确率的范围（每一次都重新抽取 10,000 张图像的子集、重新初始化，并重新排列小批量的顺序）。
 
-:The same ResNet-18 under both recipes (10,000 Fashion-MNIST training images at
-$96 \times 96$; validation accuracy, range over repeated runs).
+:同一套 ResNet-18 在两套配方下的结果（10,000 张 $96 \times 96$ 的 Fashion-MNIST 训练图像；验证准确率，重复运行的范围）。
 :label:`tab_recipe_results`
 
-| Recipe | Epochs | Validation accuracy |
+| 配方 | 轮数 | 验证准确率 |
 |:--|--:|--:|
-| A (2015): SGD, warmup, step decay | 30 | 89–90.5% |
-| Compact modern: AdamW, cosine, smoothing, Mixup | 45 | 90.5–91% |
+| A（2015）：SGD、预热、阶梯衰减 | 30 | 89–90.5% |
+| 紧凑现代：AdamW、余弦、平滑、Mixup | 45 | 90.5–91% |
 
-In every paired run on the same 10,000-image subset, `ModernRecipe` beats `ClassicRecipe` by 0.5--1.5 percentage points (even while omitting RandAugment, CutMix, stochastic depth, and EMA). Three practical lessons accompany this comparison:
+在同一个 10,000 张图像子集上的每一次配对运行里，`ModernRecipe` 都比 `ClassicRecipe` 高出 0.5--1.5 个百分点（即便省去了 RandAugment、CutMix、随机深度和指数移动平均）。伴随这次比较，有三条实用的教训：
 
-1. **Bundled comparisons vs. ablations:** Because optimizer, schedule, loss, augmentation, and epoch budget changed together, only a one-at-a-time ablation (Exercise :exref:`ex_training-recipes-ablation`) can isolate which ingredient contributed most—and because optimal learning rates differ $25\times$ between AdamW ($0.002$) and SGD ($0.05$), any optimizer swap must retune the learning rate.
-2. **Never compare raw training losses across recipes:** Under `ClassicRecipe`, training loss plunges toward zero while validation loss rebounds to 0.4--0.5 as logits grow overconfident; under `ModernRecipe`, validation loss drops below 0.4 while training loss stays *higher* than validation loss because Mixup and label smoothing evaluate a soft, blended training objective.
-3. **Reading published leaderboards:** Because training recipes alone move a fixed ResNet-50 by $>4$ ImageNet points :cite:`wightman2021resnet`, a 1-point claim over a baseline copied from an older paper confounds recipe with architecture. Even under matched recipes, test-set noise and multi-object ambiguity on ImageNet :cite:`Recht.Roelofs.Schmidt.ea.2019,beyer2020imagenetreal` mean that transfer to detection or segmentation is often a sharper test of backbone quality than sub-point ImageNet top-1 deltas.
+1. **捆在一起的比较与消融（ablation）：** 因为优化器、调度、损失、增广和轮数预算是一起改变的，只有一次改一项的消融（练习 :exref:`ex_training-recipes-ablation`）才能分离出哪一种成分贡献最大——而且因为 AdamW（$0.002$）与 SGD（$0.05$）的最优学习率相差 $25\times$，任何一次优化器替换都必须重新调节学习率。
+1. **切勿跨配方比较原始的训练损失：** 在 `ClassicRecipe` 下，训练损失向零骤降，而验证损失反弹到 0.4--0.5，因为 logit 变得过度自信；在 `ModernRecipe` 下，验证损失降到 0.4 以下，训练损失却*高于*验证损失，因为 Mixup 和标签平滑评估的是一个软的、混合过的训练目标。
+1. **怎样读已发表的排行榜（leaderboard）：** 仅仅训练配方，就能让一个固定的 ResNet-50 在 ImageNet 上移动 $>4$ 个百分点 :cite:`wightman2021resnet`，因此相对一份从更早论文里抄来的基线声称 1 个百分点的优势，是把配方和架构混在了一起。即便配方已经对齐，ImageNet 上的测试集（test set）噪声与多物体歧义 :cite:`Recht.Roelofs.Schmidt.ea.2019,beyer2020imagenetreal` 也意味着，迁移到检测（detection）或分割（segmentation），往往比不到一个百分点的 ImageNet top-1 差距更能检验骨干网络（backbone）的质量。
 
-## Summary
+## 小结
 
-Between 2015 and the early 2020s, convnet training recipes evolved across every axis: adaptive optimizers with decoupled weight decay (AdamW, LAMB), cosine warmup schedules, RandAugment/Mixup/CutMix, label smoothing, stochastic depth, longer training horizons, and EMA weight averaging. One such recipe (LAMB, a cosine schedule, RandAugment with Mixup and CutMix, stochastic depth, 600 epochs, and no weight averaging) lifted an unchanged ResNet-50 from 76.1% to 80.4% on ImageNet. Each ingredient takes only a few lines of code, and a compact subset reliably improves ResNet-18 on `FashionMNIST10k`. Next, :numref:`sec_convnext` holds the modern recipe fixed and modernizes the ResNet architecture itself one step at a time.
+从 2015 年到 2020 年代初，卷积网络的训练配方在每一个方面都变了：带解耦权重衰减的自适应优化器（AdamW、LAMB）、带预热的余弦调度、RandAugment/Mixup/CutMix、标签平滑、随机深度、更长的训练，以及指数移动平均形式的权重平均。其中一套配方（LAMB、余弦调度、带 Mixup 和 CutMix 的 RandAugment、随机深度、600 轮，并且不做权重平均）把一个未曾改动的 ResNet-50 在 ImageNet 上从 76.1% 提升到 80.4%。每一种成分都只要几行代码，而一个紧凑子集能稳定地提升 `FashionMNIST10k` 上的 ResNet-18。接下来，:numref:`sec_convnext` 把现代配方固定住，再一步一步地改造 ResNet 架构本身。
 
-## Exercises
+## 练习
 
-1. **Binary cross-entropy and Mixup.** :citet:`wightman2021resnet` train ImageNet classifiers with binary cross-entropy (treating each of the $K$ classes as an independent sigmoid binary classification task) rather than $K$-way softmax cross-entropy. Explain why independent sigmoid outputs pair naturally with Mixup and CutMix when a blended image contains objects from two distinct classes at once.
+1. **二元交叉熵与 Mixup。** :citet:`wightman2021resnet` 用二元交叉熵训练 ImageNet 分类器（把 $K$ 个类别各自当作一个独立的 sigmoid 二分类任务），而不是 $K$ 路的 softmax 交叉熵。请解释：当一张混合图像同时含有两个不同类别的物体时，为什么相互独立的 sigmoid 输出会与 Mixup 和 CutMix 自然地配合。
 
-1. [code] **CutMix.** CutMix :cite:`yun2019cutmix` samples $\lambda \sim \mathrm{Beta}(1, 1) = \mathrm{Uniform}(0, 1)$ and pastes a random rectangular patch from a shuffled partner image covering a target area fraction $1 - \lambda$. Implement `cutmix` as a drop-in variant of `mixup`, mixing the one-hot labels using the *exact* fraction of pixels kept after clipping the rectangle to the image borders. Train `ModernRecipe` on `FashionMNIST10k` once with CutMix in place of Mixup and once alternating randomly between Mixup and CutMix each minibatch, and compare validation accuracy against :numref:`tab_recipe_results`.
+1. [code] **CutMix。** CutMix :cite:`yun2019cutmix` 抽取 $\lambda \sim \mathrm{Beta}(1, 1) = \mathrm{Uniform}(0, 1)$，并从打乱后的配对图像上粘贴一块随机矩形，使其覆盖的目标面积比例为 $1 - \lambda$。把 `cutmix` 实现成 `mixup` 的一个可直接替换的变体，混合独热标签时使用矩形被裁到图像边界之内以后*实际*保留的像素比例。在 `FashionMNIST10k` 上把 `ModernRecipe` 训练两次：一次用 CutMix 替换 Mixup，一次在每个小批量上随机地在 Mixup 与 CutMix 之间交替，再把验证准确率与 :numref:`tab_recipe_results` 比较。
 
-1. [code] **Weight averaging horizon (EMA).** Integrate the `EMA` class into `ModernRecipe` by updating the shadow weights after every optimizer step and evaluating validation accuracy with the shadow parameters. Sweep the decay $\rho \in \{0.9, 0.99, 0.999\}$ in :eqref:`eq_ema`. Relate the best-performing $\rho$ to the effective horizon $1/(1-\rho)$ and the total number of steps ($45 \times 79 = 3{,}555$), and explain how batch-normalization running statistics should be handled when evaluating EMA weights.
+1. [code] **权重平均的范围（指数移动平均）。** 把 `EMA` 类接进 `ModernRecipe`：每一步优化器更新之后更新影子权重，并用影子参数评估验证准确率。在 :eqref:`eq_ema` 中扫描衰减 $\rho \in \{0.9, 0.99, 0.999\}$。把表现最好的 $\rho$ 与有效范围 $1/(1-\rho)$ 以及总步数（$45 \times 79 = 3{,}555$）联系起来，并解释在用指数移动平均的权重做评估时，应当如何处理批量归一化的运行统计量。
 
-1. [code] **One-at-a-time recipe ablation.** ● In :numref:`tab_recipe_results`, `ModernRecipe` beats `ClassicRecipe` by 0.5--1.5 percentage points when all five ingredients change at once.
-    1. Run both `ClassicRecipe` and `ModernRecipe` five times on `FashionMNIST10k` to estimate the run-to-run standard deviation of validation accuracy.
-    1. Starting from `ModernRecipe`, revert one ingredient at a time to its `ClassicRecipe` counterpart: (i) remove Mixup, (ii) remove label smoothing, (iii) replace cosine warmup with `step_decay`, (iv) replace AdamW with momentum SGD (retuning the peak learning rate to $0.05$), and (v) shorten training from 45 to 30 epochs. Which individual changes exceed the run-to-run noise floor?
-    1. Complete the $2 \times 2$ table of optimizer (SGD vs. AdamW) $\times$ schedule (`step_decay` vs. `cosine_warmup`) with Mixup and label smoothing enabled. Do the optimizer and schedule interact?
+1. [code] **一次改一项的配方消融。** ● 在 :numref:`tab_recipe_results` 里，当全部五项成分同时改变时，`ModernRecipe` 比 `ClassicRecipe` 高出 0.5--1.5 个百分点。
+    1. 在 `FashionMNIST10k` 上把 `ClassicRecipe` 和 `ModernRecipe` 各运行五次，估计验证准确率在不同运行之间的标准差（standard deviation）。
+    1. 从 `ModernRecipe` 出发，一次把一项成分改回 `ClassicRecipe` 的对应做法：（i）去掉 Mixup，（ii）去掉标签平滑，（iii）用 `step_decay` 替换余弦预热，（iv）用带动量的 SGD 替换 AdamW（把峰值学习率重新调到 $0.05$），（v）把训练从 45 轮缩短到 30 轮。哪些单独的改动超过了运行之间的噪声底（noise floor）？
+    1. 在开启 Mixup 和标签平滑的前提下，补全优化器（SGD 对 AdamW）$\times$ 调度（`step_decay` 对 `cosine_warmup`）的 $2 \times 2$ 表。优化器和调度之间有交互吗？
    :exlabel:`ex_training-recipes-ablation`
 
-1. [code] **Stochastic depth in the recipe.** ● Our compact modern recipe omitted stochastic depth. Add it back to `ResNet18`:
-    1. Extend `StochasticResidual` to support stride-2 downsampling blocks with $1 \times 1$ shortcuts, and build `ResNet18` with drop probabilities growing linearly from $0$ in block 1 to $p_{\max}$ in block 8. What is the expected number of active residual branches per forward pass as a function of $p_{\max}$?
-    1. Sweep $p_{\max} \in \{0.1, 0.2, 0.5\}$ under `ModernRecipe` on `FashionMNIST10k` (compared against $p_{\max} = 0$). Why does a shallow 8-block network benefit less from large $p_{\max}$ than a 50- or 100-block network?
-    1. Implement the per-minibatch variant of :citet:`huang2016stochasticdepth`, which draws a single Bernoulli variable $b$ per block and skips evaluating the residual branch altogether when $b = 0$. At $p_{\max} = 0.5$, compare the theoretical fraction of skipped branches against the measured reduction in wall-clock training time.
+1. [code] **配方中的随机深度。** ● 我们的紧凑现代配方省去了随机深度。把它加回 `ResNet18`：
+    1. 扩展 `StochasticResidual`，使它支持带 $1 \times 1$ 捷径、步幅（stride）为 2 的下采样（downsampling）块，并用从第 1 块的 $0$ 线性增长到第 8 块的 $p_{\max}$ 的丢弃概率来搭建 `ResNet18`。作为 $p_{\max}$ 的函数，每次前向传播（forward pass）时期望有多少条残差分支处于开启状态？
+    1. 在 `FashionMNIST10k` 上、`ModernRecipe` 之下扫描 $p_{\max} \in \{0.1, 0.2, 0.5\}$（与 $p_{\max} = 0$ 比较）。为什么一个只有 8 个块的浅网络，从很大的 $p_{\max}$ 里得到的好处，要少于 50 个块或 100 个块的网络？
+    1. 实现 :citet:`huang2016stochasticdepth` 的逐小批量变体：每个块只抽一个伯努利（Bernoulli）变量 $b$，并且当 $b = 0$ 时完全跳过残差分支的计算。在 $p_{\max} = 0.5$ 时，把理论上被跳过的分支比例，与测得的墙钟（wall-clock）训练时间降幅相比较。
 
-[Discussions](https://d2l.discourse.group/t/36761)
+[讨论](https://d2l.discourse.group/t/36761)
 
 <!-- slides -->
 
@@ -1068,17 +881,17 @@ Between 2015 and the early 2020s, convnet training recipes evolved across every 
 ::: {.cover}
 [Dive into Deep Learning · §7.6]{.kicker}
 
-Modern Training Recipes for Convnets<br>**AdamW · cosine warmup · label smoothing · Mixup & CutMix · stochastic depth · EMA weight averaging**
+卷积网络的现代训练配方<br>**AdamW · 余弦预热 · 标签平滑 · Mixup 与 CutMix · 随机深度 · EMA 权重平均**
 :::
 :::
 
-::: {.slide title="Why Reported Architecture Gains Are Often Recipe Gains"}
-[Motivation & Benchmark Confounding]{.kicker}
+::: {.slide title="为何报告中的架构增益常常是配方增益（Why Reported Architecture Gains Are Often Recipe Gains）"}
+[动机与基准混淆]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **ResNet-50 Strikes Back (Wightman et al., 2021):** Upgrading the training recipe lifts an *unchanged* 2015 ResNet-50 from **$76.1\%$ to $80.4\%$** (+4.3 points) on ImageNet, using LAMB, a BCE loss, RandAugment/Mixup/CutMix, and 600 epochs.
-- **Scientific rule:** Always compare architectures under matched training recipes; a 1–2 point gain over an un-retrained baseline confounds recipe with architecture.
+- **ResNet-50 的反击（Wightman 等人，2021）：** 升级训练配方，把一个*未曾改动*的 2015 年 ResNet-50 在 ImageNet 上从 **$76.1\%$ 提升到 $80.4\%$**（+4.3 个百分点），用的是 LAMB、二元交叉熵（BCE）损失、RandAugment/Mixup/CutMix，以及 600 轮。
+- **科学上的规则：** 比较架构时必须使用对齐的训练配方；相对一个没有用新配方重训过的基线取得 1–2 个百分点，是把配方和架构混在了一起。
 :::
 
 ::: {.col .fig .big}
@@ -1087,14 +900,14 @@ Modern Training Recipes for Convnets<br>**AdamW · cosine warmup · label smooth
 :::
 :::
 
-::: {.slide title="Evolution of Vision Training Recipes (2015 vs. 2022)"}
-[The Modern Recipe Menu]{.kicker}
+::: {.slide title="视觉训练配方的演变（2015 与 2022）（Evolution of Vision Training Recipes (2015 vs. 2022)）"}
+[现代配方菜单]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Data & forward pass:** RandAugment + Mixup + CutMix + Stochastic Depth (`drop_path`).
-- **Objective & optimizer:** Label smoothing ($\epsilon = 0.1$) + AdamW or LAMB (decoupled weight decay) + linear warmup & half-cosine decay over 300–600 epochs.
-- **Checkpoint:** Often a shadow exponential moving average (EMA) $\bar{\boldsymbol{\theta}}_T$; the $80.4\%$ ResNet-50 run used none.
+- **数据与前向传播：** RandAugment + Mixup + CutMix + 随机深度（`drop_path`）。
+- **目标与优化器：** 标签平滑（$\epsilon = 0.1$）+ AdamW 或 LAMB（解耦的权重衰减）+ 线性预热与半余弦衰减，历时 300–600 轮。
+- **检查点：** 常常是一份影子指数移动平均 $\bar{\boldsymbol{\theta}}_T$；达到 $80.4\%$ 的那次 ResNet-50 运行并没有用它。
 :::
 
 ::: {.col .fig .big}
@@ -1103,15 +916,15 @@ Modern Training Recipes for Convnets<br>**AdamW · cosine warmup · label smooth
 :::
 :::
 
-::: {.slide title="Decoupled Weight Decay in AdamW vs. Coupled SGD"}
-[Optimizer Mechanics]{.kicker}
+::: {.slide title="AdamW 中解耦的权重衰减与耦合的 SGD（Decoupled Weight Decay in AdamW vs. Coupled SGD）"}
+[优化器机理]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\boldsymbol{\theta}_{t+1} = (1 - \eta_t \lambda)\,\boldsymbol{\theta}_t - \eta_t \frac{\hat{\mathbf{m}}_t}{\sqrt{\hat{\mathbf{v}}_t} + \epsilon}$$
 
-- **Why L2 fails in Adam:** Dividing $\lambda \boldsymbol{\theta}_t$ by $\sqrt{\hat{\mathbf{v}}_t}$ shrinks high-gradient weights *less*.
-- **Comparing across optimizers:** Compare per-step fractional decay $\eta_0 \lambda$ ($0.002 \times 0.05 = 10^{-4}$ for AdamW).
+- **为何 L2 在 Adam 里失效：** 把 $\lambda \boldsymbol{\theta}_t$ 除以 $\sqrt{\hat{\mathbf{v}}_t}$，高梯度的权重收缩得*更少*。
+- **跨优化器的比较：** 比较每一步的比例衰减 $\eta_0 \lambda$（AdamW 为 $0.002 \times 0.05 = 10^{-4}$）。
 :::
 
 ::: {.col .fig}
@@ -1120,30 +933,30 @@ $$\boldsymbol{\theta}_{t+1} = (1 - \eta_t \lambda)\,\boldsymbol{\theta}_t - \eta
 :::
 :::
 
-::: {.slide title="Label Smoothing: Bounding Optimal Logit Margins"}
-[Loss Regularization]{.kicker}
+::: {.slide title="标签平滑：为最优 logit 间隔加上界（Label Smoothing: Bounding Optimal Logit Margins）"}
+[损失正则化]{.kicker}
 
-Under standard one-hot cross-entropy ($-\log p_y$), driving the loss toward zero forces the true class logit $z_y \to +\infty$, producing overconfident, poorly calibrated predictions:
+在标准的独热交叉熵（$-\log p_y$）下，把损失推向零会迫使真实类别的 logit $z_y \to +\infty$，从而产生过度自信、校准很差的预测：
 
-- **Softened target distribution:** *Label smoothing* (Szegedy et al., 2016) places probability $1 - \epsilon$ on the true class $y$ and distributes $\epsilon$ uniformly across all $K$ classes ($\epsilon / K$ each):
+- **软化后的目标分布：** *标签平滑*（Szegedy 等人，2016）在真实类别 $y$ 上放置概率 $1 - \epsilon$，并把 $\epsilon$ 均匀分到全部 $K$ 个类别上（每个 $\epsilon / K$）：
   $$l_\epsilon(\mathbf{p}, y) = -(1 - \epsilon)\log p_y - \frac{\epsilon}{K} \sum_{k=1}^K \log p_k$$
-- **Finite optimal logit gap:** Minimized when $p_y^* = 1 - \epsilon + \epsilon/K$ and $p_k^* = \epsilon/K$ ($k \neq y$), which occurs at the exact finite logit margin $z_y^* - z_k^* = \log\bigl(1 + \frac{K(1-\epsilon)}{\epsilon}\bigr)$ (e.g., $\approx 3.33$ for $K=3, \epsilon=0.1$).
-- **Penalizing overconfidence:** On logits $(10, 0, 0)$, $\epsilon=0.1$ raises loss from $0.0001$ to $0.67$, pulling extreme logits back:
+- **有限的最优 logit 间隔：** 在 $p_y^* = 1 - \epsilon + \epsilon/K$ 且 $p_k^* = \epsilon/K$（$k \neq y$）时达到最小，这恰好落在有限的 logit 间隔 $z_y^* - z_k^* = \log\bigl(1 + \frac{K(1-\epsilon)}{\epsilon}\bigr)$ 上（例如 $\approx 3.33$，当 $K=3, \epsilon=0.1$）。
+- **惩罚过度自信：** 在 logit $(10, 0, 0)$ 上，$\epsilon=0.1$ 把损失从 $0.0001$ 提高到 $0.67$，并把极端的 logit 拉回来：
 
 @!training-recipes-label-smoothing
 :::
 
-::: {.slide title="Step Decay vs. Cosine Decay with Linear Warmup"}
-[Learning-Rate Schedules]{.kicker}
+::: {.slide title="阶梯衰减与带线性预热的余弦衰减（Step Decay vs. Cosine Decay with Linear Warmup）"}
+[学习率调度]{.kicker}
 
-Plotting our 30-epoch step schedule against our 45-epoch cosine warmup schedule illustrates why modern recipes abandoned discrete step drops:
+把我们 30 轮的阶梯调度与 45 轮的余弦预热调度画在一起，可以看出现代配方为什么放弃了离散的阶梯下降：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Warmup ($0 \le t < t_{\textrm{w}}$):** Linearly ramps $\eta_t = \eta_0 \cdot (t / t_{\textrm{w}})$, letting BatchNorm running stats and AdamW second moments $\hat{\mathbf{v}}_t$ equilibrate before full steps occur.
-- **Half-cosine decay ($t_{\textrm{w}} \le t \le T$):**
+- **预热（$0 \le t < t_{\textrm{w}}$）：** 按 $\eta_t = \eta_0 \cdot (t / t_{\textrm{w}})$ 线性爬升，让批量归一化的运行统计量和 AdamW 的二阶矩 $\hat{\mathbf{v}}_t$ 在全尺寸的步发生之前达到平衡。
+- **半余弦衰减（$t_{\textrm{w}} \le t \le T$）：**
   $$\eta_t = \frac{\eta_0}{2}\left(1 + \cos\frac{\pi(t - t_{\textrm{w}})}{T - t_{\textrm{w}}}\right)$$
-  Eliminates drop-epoch tuning and anneals smoothly to $0$ at step $T$.
+  免去了对下降轮次的调节，并平滑地退火（annealing）到第 $T$ 步的 $0$。
 :::
 
 ::: {.col .fig}
@@ -1152,14 +965,14 @@ Plotting our 30-epoch step schedule against our 45-epoch cosine warmup schedule 
 :::
 :::
 
-::: {.slide title="Mixup and CutMix: Blending Examples and Labels"}
-[Data Augmentation]{.kicker}
+::: {.slide title="Mixup 与 CutMix：混合样本与标签（Mixup and CutMix: Blending Examples and Labels）"}
+[数据增广]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 @training-recipes-mixup-1
 
-- **Convex combinations ($\lambda \sim \mathrm{Beta}(\alpha, \alpha)$):** Mixup blends whole images; CutMix pastes a rectangular patch of area $1-\lambda$ and mixes labels by area.
+- **凸组合（$\lambda \sim \mathrm{Beta}(\alpha, \alpha)$）：** Mixup 混合整张图像；CutMix 粘贴一块面积为 $1-\lambda$ 的矩形图像块，并按面积混合标签。
 :::
 
 ::: {.col .fig}
@@ -1168,15 +981,15 @@ Plotting our 30-epoch step schedule against our 45-epoch cosine warmup schedule 
 :::
 :::
 
-::: {.slide title="Visualizing Mixup and Contrasting with CutMix"}
-[Augmentation Geometry]{.kicker}
+::: {.slide title="看见 Mixup，并与 CutMix 对照（Visualizing Mixup and Contrasting with CutMix）"}
+[增广的几何]{.kicker}
 
-During training, $\alpha = 0.2$ concentrates $\lambda$ near $0$ and $1$; below we plot $\alpha = 2.0$ ($\lambda \approx 0.5$) so the superposed garment mixtures are clearly visible:
+训练时 $\alpha = 0.2$ 把 $\lambda$ 集中在 $0$ 和 $1$ 附近；下面画的是 $\alpha = 2.0$（$\lambda \approx 0.5$），好让叠加后的服装混合清楚可见：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Linear decision boundaries:** Forces network predictions to transition linearly between classes rather than oscillating sharply outside the training manifold.
-- **CutMix (Yun et al., 2019):** Because global alpha-blending creates ghostly double exposures, CutMix pastes a rectangular patch of area fraction $1 - \lambda$ from $\mathbf{x}_j$ onto $\mathbf{x}_i$ and mixes labels by the exact patch area, preserving local pixel statistics.
+- **线性的决策边界（decision boundary）：** 迫使网络的预测在类别之间线性过渡，而不是在训练流形（manifold）之外剧烈振荡。
+- **CutMix（Yun 等人，2019）：** 因为全局的 alpha 混合（alpha-blending）会造出幽灵般的双重曝光，CutMix 从 $\mathbf{x}_j$ 上切下面积比例为 $1 - \lambda$ 的矩形块贴到 $\mathbf{x}_i$ 上，并按图像块的精确面积混合标签，从而保持局部的像素统计。
 :::
 
 ::: {.col .fig}
@@ -1185,15 +998,15 @@ During training, $\alpha = 0.2$ concentrates $\lambda$ near $0$ and $1$; below w
 :::
 :::
 
-::: {.slide title="Stochastic Depth: Dropping Whole Residual Branches"}
-[Structural Regularization]{.kicker}
+::: {.slide title="随机深度：丢掉整条残差分支（Stochastic Depth: Dropping Whole Residual Branches）"}
+[结构正则化]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\mathbf{x}_{\ell+1} = \mathbf{x}_\ell + \frac{b}{1 - p_\ell}\,f(\mathbf{x}_\ell), \qquad b \sim \mathrm{Bernoulli}(1 - p_\ell)$$
 
-- **Implicit ensemble of depths:** Drops entire residual branches per example with linear schedule $p_\ell = (\ell/L)p_{\max}$.
-- **Expectation preservation:** Scaling by $1/(1-p_\ell)$ keeps $\mathbb{E}[\mathbf{x}_{\ell+1}] = \mathbf{x}_\ell + f(\mathbf{x}_\ell)$ so $b \equiv 1$ at eval.
+- **不同深度的隐式集成：** 按线性调度 $p_\ell = (\ell/L)p_{\max}$，逐样本丢掉整条残差分支。
+- **保持期望：** 乘上 $1/(1-p_\ell)$ 使 $\mathbb{E}[\mathbf{x}_{\ell+1}] = \mathbf{x}_\ell + f(\mathbf{x}_\ell)$，因此评估时 $b \equiv 1$。
 :::
 
 ::: {.col .fig}
@@ -1202,31 +1015,31 @@ $$\mathbf{x}_{\ell+1} = \mathbf{x}_\ell + \frac{b}{1 - p_\ell}\,f(\mathbf{x}_\el
 :::
 :::
 
-::: {.slide title="Implementing and Verifying `drop_path`"}
-[Stochastic Depth Code]{.kicker}
+::: {.slide title="实现并核验 `drop_path`（Implementing and Verifying `drop_path`）"}
+[随机深度的代码]{.kicker}
 
 @-training-recipes-stochastic-depth
 :::
 
-::: {.slide title="Implementing and Verifying `drop_path` (cont.)"}
-[Stochastic Depth Code]{.kicker}
+::: {.slide title="实现并核验 `drop_path`（续）（Implementing and Verifying `drop_path` (cont.)）"}
+[随机深度的代码]{.kicker}
 
-Sampling one Bernoulli mask per example (`shape = (B, 1, 1, 1)`) and passing 1,000 inputs through `StochasticResidual(p=0.5)` confirms that half of the examples bypass the branch and equal $\textrm{ReLU}(\mathbf{X})$ identically:
+每个样本抽一个伯努利掩码（`shape = (B, 1, 1, 1)`），并把 1,000 个输入送过 `StochasticResidual(p=0.5)`，可以确认一半样本绕过了分支，并且与 $\textrm{ReLU}(\mathbf{X})$ 完全相同：
 
 @!training-recipes-stochastic-depth
 :::
 
-::: {.slide title="Exponential Moving Average (EMA) of Model Weights"}
-[Iterate Averaging]{.kicker}
+::: {.slide title="模型权重的指数移动平均（EMA）（Exponential Moving Average (EMA) of Model Weights）"}
+[迭代平均]{.kicker}
 
-Near convergence, minibatch noise causes SGD/AdamW iterates $\boldsymbol{\theta}_t$ to bounce around the walls of a flat loss valley. Maintaining a non-trainable shadow copy $\bar{\boldsymbol{\theta}}_t$ averages out this oscillation:
+接近收敛时，小批量噪声使 SGD/AdamW 的迭代 $\boldsymbol{\theta}_t$ 在一个平坦损失谷的谷壁上来回弹。维护一份不可训练的影子副本 $\bar{\boldsymbol{\theta}}_t$，可以把这种振荡平均掉：
 
 ::: {.cols .vc}
 ::: {.col}
-- **EMA update after each optimizer step:**
+- **每一步优化器更新之后的指数移动平均：**
   $$\bar{\boldsymbol{\theta}}_t \leftarrow \rho\,\bar{\boldsymbol{\theta}}_{t-1} + (1 - \rho)\,\boldsymbol{\theta}_t$$
-- **Effective memory horizon $1/(1-\rho)$:** Iterate $\boldsymbol{\theta}_{t-k}$ carries weight $(1-\rho)\rho^k$.
-- **Pitfall (Horizon vs. Run Length):** At $\rho = 0.99$ (horizon $100$ steps), the shadow trajectory lags $20\%$ below a 50-step ramp even at step 200. Always choose $1/(1-\rho) \ll T$ (e.g., $\rho = 0.9999$ only for $>50{,}000$-step runs).
+- **有效记忆范围 $1/(1-\rho)$：** 迭代 $\boldsymbol{\theta}_{t-k}$ 带着权重 $(1-\rho)\rho^k$。
+- **陷阱（范围相对训练长度）：** 当 $\rho = 0.99$（范围 $100$ 步）时，即便到了第 200 步，影子轨迹仍比一段 50 步的爬升低 $20\%$。始终选择 $1/(1-\rho) \ll T$（例如 $\rho = 0.9999$ 只用于 $>50{,}000$ 步的训练）。
 :::
 
 ::: {.col .fig}
@@ -1235,13 +1048,13 @@ Near convergence, minibatch noise causes SGD/AdamW iterates $\boldsymbol{\theta}
 :::
 :::
 
-::: {.slide title="Controlled Experiment: One ResNet-18 Under Two Recipes"}
-[Head-to-Head Comparison]{.kicker}
+::: {.slide title="受控实验：同一 ResNet-18 上的两套配方（Controlled Experiment: One ResNet-18 Under Two Recipes）"}
+[正面比较]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Same 11.2M ResNet-18 on `FashionMNIST10k`:** Compares `ClassicRecipe` (30 ep, SGD $\eta_0=0.05$, step drops, 1-hot CE) against `ModernRecipe` (45 ep, AdamW $\eta_0=0.002$, cosine warmup, Mixup $0.2$, label smoothing $0.1$).
-- **Result:** `ModernRecipe` wins every paired run by **+0.5 to +1.5 percentage points** ($90.5\text{--}91.0\%$ vs. $89.0\text{--}90.5\%$).
+- **`FashionMNIST10k` 上同一个参数量为 11.2M 的 ResNet-18：** 比较 `ClassicRecipe`（30 轮，SGD $\eta_0=0.05$，阶梯下降，独热交叉熵）与 `ModernRecipe`（45 轮，AdamW $\eta_0=0.002$，余弦预热，Mixup $0.2$，标签平滑 $0.1$）。
+- **结果：** `ModernRecipe` 在每一次配对运行中都胜出 **+0.5 到 +1.5 个百分点**（$90.5\text{--}91.0\%$ 对 $89.0\text{--}90.5\%$）。
 :::
 
 ::: {.col .fig .big}
@@ -1250,43 +1063,43 @@ Near convergence, minibatch noise causes SGD/AdamW iterates $\boldsymbol{\theta}
 :::
 :::
 
-::: {.slide title="Implementing Classic vs. Modern Training Steps" except="tensorflow"}
-[Recipe Implementation]{.kicker}
+::: {.slide title="实现经典与现代的训练步（Implementing Classic vs. Modern Training Steps）" except="tensorflow"}
+[配方实现]{.kicker}
 
-`ClassicRecipe` and `ModernRecipe` share `ResNet18`, differing only in two methods:
+`ClassicRecipe` 与 `ModernRecipe` 共用 `ResNet18`，差别只在两个方法：
 
 @training-recipes-one-network-two-recipes-2
 :::
 
-::: {.slide title="Implementing the Recipes: Schedule and Coupled Weight Decay" only="tensorflow"}
-[Recipe Implementation]{.kicker}
+::: {.slide title="实现这些配方：调度与耦合的权重衰减（Implementing the Recipes: Schedule and Coupled Weight Decay）" only="tensorflow"}
+[配方实现]{.kicker}
 
-`ClassicRecipe` and `ModernRecipe` share `ResNet18`, differing only in two methods:
+`ClassicRecipe` 与 `ModernRecipe` 共用 `ResNet18`，差别只在两个方法：
 
 @-training-recipes-one-network-two-recipes-2[1-18]
 :::
 
-::: {.slide title="Implementing Classic vs. Modern Training Steps" only="tensorflow"}
+::: {.slide title="实现经典与现代的训练步（Implementing Classic vs. Modern Training Steps）" only="tensorflow"}
 @training-recipes-one-network-two-recipes-2[20-]
 :::
 
-::: {.slide title="Baseline Trajectory: 30 Epochs of Classic Recipe A"}
-[Classic Recipe Training Curve]{.kicker}
+::: {.slide title="基线轨迹：经典配方 A 的 30 轮（Baseline Trajectory: 30 Epochs of Classic Recipe A）"}
+[经典配方的训练曲线]{.kicker}
 
-Under `ClassicRecipe` (30 epochs, unsmoothed cross-entropy without Mixup), training loss plunges toward zero while validation loss rebounds to $0.4\text{--}0.5$ as logits grow overconfident:
+在 `ClassicRecipe` 下（30 轮，没有 Mixup 的未平滑交叉熵），训练损失向零骤降，而验证损失反弹到 $0.4\text{--}0.5$，因为 logit 变得过度自信：
 
 @!training-recipes-one-network-two-recipes-4
 :::
 
-::: {.slide title="Diagnostic Pitfall: Never Compare Raw Training Losses"}
-[Reading Recipe Curves]{.kicker}
+::: {.slide title="诊断陷阱：切勿比较原始的训练损失（Diagnostic Pitfall: Never Compare Raw Training Losses）"}
+[读配方曲线]{.kicker}
 
-Inspecting the training and validation curves of `ModernRecipe` reveals a diagnostic trap that catches many practitioners:
+查看 `ModernRecipe` 的训练曲线与验证曲线，会露出一个绊倒许多人的诊断陷阱：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Why `train_loss > val_loss` under `ModernRecipe`:** `train_loss` is evaluated on Mixup-blended images with label-smoothed targets (whose theoretical minimum is bounded well above $0$), whereas `val_loss` is plain cross-entropy on clean unmixed validation images.
-- **Better calibration:** Under `ClassicRecipe`, training loss hits $\approx 0$ while overconfident validation loss rebounds to $0.4\text{--}0.5$; `ModernRecipe` keeps validation loss below $0.4$.
+- **为何 `ModernRecipe` 下 `train_loss > val_loss`：** `train_loss` 是在 Mixup 混合后的图像上、以标签平滑后的目标来评估的（其理论上的最小值被限制在远高于 $0$ 的地方），而 `val_loss` 是干净、未混合的验证图像上的普通交叉熵。
+- **更好的校准：** 在 `ClassicRecipe` 下，训练损失达到 $\approx 0$，过度自信的验证损失则反弹到 $0.4\text{--}0.5$；`ModernRecipe` 把验证损失保持在 $0.4$ 以下。
 :::
 
 ::: {.col .fig}
@@ -1295,14 +1108,14 @@ Inspecting the training and validation curves of `ModernRecipe` reveals a diagno
 :::
 :::
 
-::: {.slide title="Reading Leaderboards: Ablations & Distribution Shift"}
-[Benchmark Methodology]{.kicker}
+::: {.slide title="读排行榜：消融与分布偏移（Reading Leaderboards: Ablations & Distribution Shift）"}
+[基准方法]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **1. Always retune LR on optimizer swap:** AdamW ($\eta_0 = 0.002$) vs. SGD ($\eta_0 = 0.05$) differ by $25\times$.
-- **2. ImageNet-V2 distribution shift (Recht et al., 2019):** Drops all models by $11\text{--}14\%$ while preserving relative model rankings linearly.
-- **3. Downstream transfer:** Once ImageNet top-1 nears its multi-label floor, test backbones on COCO detection and segmentation.
+- **1. 更换优化器时一定要重调学习率：** AdamW（$\eta_0 = 0.002$）与 SGD（$\eta_0 = 0.05$）相差 $25\times$。
+- **2. ImageNet-V2 的分布偏移（Recht 等人，2019）：** 所有模型都下降 $11\text{--}14\%$，同时模型之间的相对排序按线性关系保持。
+- **3. 下游迁移：** 一旦 ImageNet 的 top-1 接近它的多标签下限，就把骨干网络放到 COCO 的检测和分割上去检验。
 :::
 
 ::: {.col .fig .big}
@@ -1311,34 +1124,34 @@ Inspecting the training and validation curves of `ModernRecipe` reveals a diagno
 :::
 :::
 
-::: {.slide title="Concept Check: Smoothed Logits, EMA & Weight Decay"}
-[Concept Check]{.kicker}
+::: {.slide title="概念检查：平滑后的 logit、指数移动平均与权重衰减（Concept Check: Smoothed Logits, EMA & Weight Decay）"}
+[概念检查]{.kicker}
 
-Test your grasp of modern recipe mechanics with these three calculations:
+用下面三道计算，检验你对现代配方机理的掌握：
 
-1. **Optimal logit gap under label smoothing:** For $K = 10$ classes and $\epsilon = 0.1$, what probability $p_y^*$ does label smoothing assign to the true class, what probability $p_k^*$ to each of the 9 incorrect classes, and what is the optimal logit difference $z_y^* - z_k^* = \log(p_y^* / p_k^*)$?
-2. **EMA horizon vs. epoch count:** In our 45-epoch `FashionMNIST10k` run ($79$ steps/epoch, $T = 3{,}555$ total steps), how many epochs does an EMA with $\rho = 0.999$ average over, and why can that hurt final validation accuracy?
-3. **EMA + BatchNorm pitfall:** When you swap in EMA shadow weights $\bar{\boldsymbol{\theta}}$ at evaluation time, why can BatchNorm's running statistics $(\hat{\mu}, \hat{\sigma}^2)$ be slightly mismatched, and how is this fixed?
+1. **标签平滑下的最优 logit 间隔：** 对于 $K = 10$ 个类别、$\epsilon = 0.1$，标签平滑赋给真实类别的概率 $p_y^*$ 是多少，赋给 9 个错误类别中每一个的概率 $p_k^*$ 是多少，最优 logit 差 $z_y^* - z_k^* = \log(p_y^* / p_k^*)$ 又是多少？
+2. **指数移动平均的范围与轮数：** 在我们 45 轮的 `FashionMNIST10k` 运行中（每轮 $79$ 步，总步数 $T = 3{,}555$），$\rho = 0.999$ 的指数移动平均是在多少轮上取平均，为什么这可能损害最终的验证准确率？
+3. **指数移动平均与批量归一化的陷阱：** 评估时换上指数移动平均的影子权重 $\bar{\boldsymbol{\theta}}$，为什么批量归一化的运行统计量 $(\hat{\mu}, \hat{\sigma}^2)$ 可能略有失配，这又如何修正？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. $p_y^* = 1 - 0.1 + 0.1/10 = 0.91$, and $p_k^* = 0.1/10 = 0.01$ for each of the 9 other classes. The optimal logit gap is $\log(0.91 / 0.01) = \log(91) \approx \mathbf{4.51}$ (vs. $\infty$ without smoothing).
-2. The effective window is $1/(1 - 0.999) = 1{,}000$ steps $\approx \mathbf{12.7\text{ epochs}}$ (over a third of the entire 45-epoch run), pulling the average back toward undertrained early weights.
-3. BatchNorm's `moving_mean` and `moving_var` were accumulated using the live weights $\boldsymbol{\theta}_t$ with $\rho_{\text{BN}} = 0.9$ (10-step window), not the smoothed weights $\bar{\boldsymbol{\theta}}_t$. Either maintain EMA shadow copies of BN buffers or run one forward pass over training batches with $\bar{\boldsymbol{\theta}}$ frozen to recompute fresh BN stats.
+1. $p_y^* = 1 - 0.1 + 0.1/10 = 0.91$，9 个其余类别各自 $p_k^* = 0.1/10 = 0.01$。最优 logit 间隔为 $\log(0.91 / 0.01) = \log(91) \approx \mathbf{4.51}$（不做平滑时则为 $\infty$）。
+2. 有效窗口是 $1/(1 - 0.999) = 1{,}000$ 步 $\approx \mathbf{12.7\text{ epochs}}$（超过整个 45 轮训练的三分之一），会把平均拉回那些训练不足的早期权重。
+3. 批量归一化的 `moving_mean` 和 `moving_var` 是用当时的权重 $\boldsymbol{\theta}_t$、以 $\rho_{\text{BN}} = 0.9$（10 步的窗口）累积的，而不是用平滑后的权重 $\bar{\boldsymbol{\theta}}_t$。要么为批量归一化的缓冲区也维护指数移动平均的影子副本，要么在 $\bar{\boldsymbol{\theta}}$ 冻结的情况下，对训练批量再做一次前向传播，重新计算新的批量归一化统计量。
 :::
 :::
 
-::: {.slide title="Summary: Key Takeaways on Modern Training Recipes"}
-[Summary]{.kicker}
+::: {.slide title="小结：现代训练配方的要点（Summary: Key Takeaways on Modern Training Recipes）"}
+[小结]{.kicker}
 
-| Ingredient | Mathematical Formulation | Practical Role & Tuning Rule |
+| 成分 | 数学形式 | 实际作用与调节规则 |
 |:--|:--|:--|
-| **AdamW** | $\boldsymbol{\theta}_{t+1} = (1 - \eta_t \lambda)\boldsymbol{\theta}_t - \eta_t \hat{\mathbf{m}}_t / (\sqrt{\hat{\mathbf{v}}_t} + \epsilon)$ | Decouples weight shrinkage $\eta_t \lambda$ from adaptive gradient normalization; base LR $\sim 25\times$ smaller than SGD |
-| **Cosine Warmup** | Linear ramp $0 \to \eta_0$ over $t_{\textrm{w}}$, then $\frac{\eta_0}{2}(1 + \cos\frac{\pi(t-t_{\textrm{w}})}{T-t_{\textrm{w}}})$ | Prevents early BN/Adam divergence and eliminates step-drop threshold tuning |
-| **Label Smoothing** | $l_\epsilon = -(1-\epsilon)\log p_y - \frac{\epsilon}{K}\sum_k \log p_k$ | Bounds optimal logit gap to $\log(1 + K(1-\epsilon)/\epsilon)$, improving calibration |
-| **Mixup / CutMix** | $\tilde{\mathbf{x}} = \lambda \mathbf{x}_i + (1-\lambda)\mathbf{x}_j$, $\tilde{\mathbf{y}} = \lambda \mathbf{y}_i + (1-\lambda)\mathbf{y}_j$ | Regularizes inter-class paths; requires longer training horizons (300–600 epochs on ImageNet) |
-| **Stochastic Depth** | $\mathbf{x} + \frac{b}{1-p}f(\mathbf{x})$ with $b \sim \mathrm{Bernoulli}(1-p)$ per example | Drops whole residual branches during training; $p_\ell$ ramps linearly from $0$ to $p_{\max}$ with depth |
-| **Weight EMA** | $\bar{\boldsymbol{\theta}}_t \leftarrow \rho \bar{\boldsymbol{\theta}}_{t-1} + (1-\rho)\boldsymbol{\theta}_t$ | Damps late-training oscillation at zero inference cost; keep horizon $1/(1-\rho) \ll T$ |
+| **AdamW** | $\boldsymbol{\theta}_{t+1} = (1 - \eta_t \lambda)\boldsymbol{\theta}_t - \eta_t \hat{\mathbf{m}}_t / (\sqrt{\hat{\mathbf{v}}_t} + \epsilon)$ | 把权重收缩 $\eta_t \lambda$ 从自适应的梯度归一化中解耦；基础学习率比 SGD 小 $\sim 25\times$ |
+| **余弦预热** | 在 $t_{\textrm{w}}$ 上从 $0 \to \eta_0$ 线性爬升，然后 $\frac{\eta_0}{2}(1 + \cos\frac{\pi(t-t_{\textrm{w}})}{T-t_{\textrm{w}}})$ | 防止早期的批量归一化与 Adam 发散，并免去对阶梯下降阈值的调节 |
+| **标签平滑** | $l_\epsilon = -(1-\epsilon)\log p_y - \frac{\epsilon}{K}\sum_k \log p_k$ | 把最优 logit 间隔限制在 $\log(1 + K(1-\epsilon)/\epsilon)$，从而改善校准 |
+| **Mixup / CutMix** | $\tilde{\mathbf{x}} = \lambda \mathbf{x}_i + (1-\lambda)\mathbf{x}_j$, $\tilde{\mathbf{y}} = \lambda \mathbf{y}_i + (1-\lambda)\mathbf{y}_j$ | 正则化类别之间的路径；需要更长的训练（ImageNet 上 300–600 轮） |
+| **随机深度** | 每个样本 $\mathbf{x} + \frac{b}{1-p}f(\mathbf{x})$，$b \sim \mathrm{Bernoulli}(1-p)$ | 训练时丢掉整条残差分支；$p_\ell$ 随深度从 $0$ 线性升到 $p_{\max}$ |
+| **权重的指数移动平均** | $\bar{\boldsymbol{\theta}}_t \leftarrow \rho \bar{\boldsymbol{\theta}}_{t-1} + (1-\rho)\boldsymbol{\theta}_t$ | 以零推理（inference）代价抑制训练后期的振荡；保持范围 $1/(1-\rho) \ll T$ |
 :::
 

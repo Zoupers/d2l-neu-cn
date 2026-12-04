@@ -3,44 +3,14 @@
 tab.interact_select('mxnet', 'pytorch', 'tensorflow', 'jax')
 ```
 
-# Normalization Layers
+# 归一化层（Normalization Layers）
 :label:`sec_batch_norm`
 
-When we trained LeNet in :numref:`sec_lenet`, the learning rate that worked
-smoothly for an MLP broke down: at 0.1, validation accuracy lingered at chance
-for several epochs and reached only about 73% after ten, forcing us to boost
-the learning rate twentyfold to 2.0 and train for 30 epochs to reach ~89%. We
-encountered the same fragility in :numref:`sec_blocks`, where a peak learning
-rate of 0.1 trained VGG cleanly yet caused NiN and GoogLeNet to stall or
-diverge. A five-layer network ought not to be this sensitive to its step size.
-Why does the usable learning rate depend so delicately on architecture, and
-can we insert a layer inside the network to eliminate that fragility?
+在 :numref:`sec_lenet` 里训练 LeNet 时，那个对多层感知机（multilayer perceptron, MLP）很合适的学习率（learning rate）却失效了：取 0.1 的时候，验证准确率（validation accuracy）会在随机水平（chance）附近徘徊好几轮（epoch），十轮之后也只有大约 73%。我们只好把学习率提高二十倍，到 2.0，并训练 30 轮，才达到约 89%。:numref:`sec_blocks` 里是同一种脆弱：峰值学习率 0.1 能让 VGG 顺利地训练，却让 NiN 和 GoogLeNet 停滞，或者发散（diverge）。一个五层（layer）的网络，本来不该对步长（step size）敏感成这样。能用的学习率为什么会这么精细地取决于架构（architecture）？能不能在网络里面加一个层，把这种脆弱去掉？
 
-The root cause is how signal and gradient scales drift as they propagate
-through depth. Each of LeNet's four sigmoid layers shrinks backpropagated
-gradients by at least a factor of $1/4$, leaving early layers with tiny
-updates compared with later ones so that no single learning rate fits the
-whole network. Adding depth compounds the issue because every layer rescales
-the activations entering the next. Although ReLU activations and careful
-initialization (:numref:`subsec_he_init`) balance activation variance at step
-zero, nothing keeps those scales aligned once gradient updates begin moving
-the weights.
+根本原因是，信号（signal）和梯度（gradient）的尺度（scale）会在沿着深度（depth）传开的时候漂移（drift）。LeNet 的四个 sigmoid 层，每一层都把反向传播（backpropagation）送回去的梯度至少按 $1/4$ 的因子缩小，靠前的层得到的更新（update）比靠后的层小得多，于是没有哪一个学习率能配上整个网络。深度再往上加，问题就叠得更重，因为每一层都在重新缩放进入下一层的激活（activation）。修正线性单元（rectified linear unit, ReLU）配上谨慎的初始化（initialization）（:numref:`subsec_he_init`），可以在第 0 步把激活的方差（variance）配平；可是梯度更新一旦开始移动权重（weight），就再也没有东西把这些尺度维持在彼此对齐的状态。
 
-*Batch normalization* :cite:`Ioffe.Szegedy.2015` solves this dynamically
-throughout training. Placed right before a layer's nonlinearity, it
-standardizes each feature using the mean and variance of the current
-minibatch, then applies a learned scale and shift. That simple transformation
-stabilizes both forward activations and backward gradients while rendering
-each normalized layer invariant to weight rescaling. As we will observe below,
-adding batch normalization lets LeNet train cleanly not just at the MLP's
-learning rate, but across a 300-fold range of step sizes. Alongside the
-residual connections of the next section, batch normalization unlocked
-networks over a hundred layers deep—even though researchers still debate the
-exact mechanisms behind its full empirical power. Because batch normalization
-couples examples within a minibatch, however, it degrades when minibatches are
-very small; in the second half of this section we introduce *layer
-normalization* and *group normalization*, which normalize each example on its
-own.
+*批量归一化（batch normalization, BatchNorm）* :cite:`Ioffe.Szegedy.2015` 在整个训练（training）过程中动态地解决这个问题。把它放在一层的非线性（nonlinearity）之前，它用当前小批量（minibatch）的均值（mean）和方差把每个特征（feature）标准化（standardize），再乘上可学习的尺度、加上可学习的偏移（shift）。这个简单的变换既稳住前向的激活，也稳住反向的梯度，并且让每一个被归一化的层对权重的重新缩放保持不变（invariant）。下面会看到，加上批量归一化之后，LeNet 不只是能在多层感知机的那个学习率上顺利训练，而是在跨了 300 倍的步长范围里都能顺利训练。再配上下一节的残差连接（residual connection），批量归一化让超过一百层的网络变得可以训练——尽管它在经验上的全部效力究竟来自哪些机制（mechanism），研究者仍在争论。不过批量归一化会把同一个小批量里的样本（example）耦合（couple）在一起，所以小批量非常小的时候它会变差。本节的后半部分介绍*层归一化（layer normalization, LayerNorm）*和*组归一化（group normalization, GroupNorm）*，它们各自在单个样本内部做归一化。
 
 ```{.python .input #batch-norm-batch-normalization}
 %%tab mxnet
@@ -81,14 +51,11 @@ import optax
 from d2l import jax as d2l
 ```
 
-## Batch Normalization
+## 批量归一化（Batch Normalization）
 
-### Standardizing over a Minibatch
+### 在小批量上做标准化（Standardizing over a Minibatch）
 
-Consider a single pre-activation feature computed by a fully connected layer
-across a minibatch $\mathcal{B}$ of $m$ examples, producing scalar values
-$x_1, \ldots, x_m$. Batch normalization computes their sample mean and sample
-variance across the minibatch,
+考虑全连接层（fully connected layer）在一个有 $m$ 个样本的小批量 $\mathcal{B}$ 上算出的某一个预激活（pre-activation）特征，得到标量（scalar）$x_1, \ldots, x_m$。批量归一化先算它们在这个小批量上的样本均值和样本方差，
 
 $$
 \begin{aligned}
@@ -97,7 +64,7 @@ $$
 \end{aligned}
 $$
 
-and transforms each value via
+再把每个值变成
 
 $$
 \textrm{BN}(x_i) = \gamma \, \frac{x_i - \hat{\mu}_\mathcal{B}}
@@ -105,106 +72,42 @@ $$
 $$
 :eqlabel:`eq_batchnorm`
 
-The fraction standardizes the feature across the minibatch to zero mean and
-variance $\hat{\sigma}^2_\mathcal{B} / (\hat{\sigma}^2_\mathcal{B} +
-\epsilon)$, just shy of 1. The tiny constant $\epsilon > 0$ (typically
-$10^{-5}$) guards against division by zero whenever all entries in the
-minibatch coincide. In a layer with multiple features, each feature is
-normalized independently using its own minibatch mean and variance.
+这个分式把该特征在小批量上标准化成均值 0、方差 $\hat{\sigma}^2_\mathcal{B} / (\hat{\sigma}^2_\mathcal{B} + \epsilon)$，只比 1 略小一点。极小的常数 $\epsilon > 0$（通常取 $10^{-5}$）用来避免小批量里所有取值都相同、因而除以零。一层里若有多个特征，每个特征用它自己的小批量均值和方差独立归一化。
 
-As a concrete check, the four values $(2, 4, 6, 8)$ have mean 5 and variance
-$(9 + 1 + 1 + 9)/4 = 5$, standardizing (up to $\epsilon$) to
-$(x_i - 5)/\sqrt{5} \approx (-1.34, -0.45, 0.45, 1.34)$. Notice that
-$(20, 40, 60, 80)$ and $(102, 104, 106, 108)$ map to the exact same four
-numbers: standardization strips away both the arbitrary scale and the offset
-of the incoming feature.
+拿四个数具体核一下。$(2, 4, 6, 8)$ 的均值是 5，方差是 $(9 + 1 + 1 + 9)/4 = 5$，标准化之后（不计 $\epsilon$）是 $(x_i - 5)/\sqrt{5} \approx (-1.34, -0.45, 0.45, 1.34)$。注意 $(20, 40, 60, 80)$ 和 $(102, 104, 106, 108)$ 会映到完全相同的四个数：标准化把输入特征任意的尺度和偏移都剥掉了。
 
-Zero mean and unit variance, however, are not necessarily ideal for every
-downstream activation function—a sigmoid, for example, behaves nearly linearly
-over unit-variance inputs. To restore full representational freedom,
-:eqref:`eq_batchnorm` introduces a learnable *scale* $\gamma$ and *shift*
-$\beta$ for each feature, initialized to $\gamma = 1$ and $\beta = 0$ and
-trained alongside the network weights. Because setting $\gamma$ and $\beta$
-to the dataset's true standard deviation and mean recovers the original
-unnormalized feature (up to minibatch sampling fluctuations), batch
-normalization does not reduce the expressive power of the network.
+不过，零均值和单位方差对后面的每一种激活函数（activation function）都不一定理想——例如 sigmoid，在单位方差的输入上几乎是线性的。为了把表示上的自由全部还回来，:eqref:`eq_batchnorm` 给每个特征引入可学习的*尺度* $\gamma$ 和*偏移* $\beta$，初始化为 $\gamma = 1$、$\beta = 0$，并与网络的权重一起训练。因为只要把 $\gamma$ 和 $\beta$ 设成数据集真实的标准差（standard deviation）和均值，就能把原来未经归一化的特征恢复出来（只差小批量抽样的波动），批量归一化并不会降低网络的表达能力（expressive power）。
 
-### Scale Invariance
+### 尺度不变性（Scale Invariance）
 
-Stripping away feature scale produces two powerful effects on optimization.
-The first is immediate and directly explains how batch normalization rescues
-LeNet: whenever a feature varies very little across a minibatch (for instance,
-after passing through saturating sigmoids clustered near $1/2$), dividing by
-its tiny standard deviation $\hat{\sigma}_\mathcal{B}$ restores unit variance
-on the forward pass, and by the chain rule amplifies its backpropagated
-gradient by the same factor $1/\hat{\sigma}_\mathcal{B}$. Vanishing signals
-and vanishing gradients are both automatically rescaled.
+把特征的尺度剥掉，会给优化带来两个很强的效应。第一个马上就能看见，也正好说明批量归一化如何把 LeNet 救回来：只要一个特征在小批量上几乎不怎么变化（例如穿过那些挤在 $1/2$ 附近、已经饱和的 sigmoid 之后），除以它极小的标准差 $\hat{\sigma}_\mathcal{B}$，就会在前向传播里把单位方差恢复回来，并按链式法则（chain rule）把反向传播的梯度放大同一个因子 $1/\hat{\sigma}_\mathcal{B}$。正在消失的信号和梯度消失（vanishing gradient）都会被自动重新缩放。
 
-The second effect is subtler and acts on the layer weights themselves. Write
-$x_i = \mathbf{w}^\top \mathbf{h}_i + b$ for the pre-activation of example
-$i$. Scaling $\mathbf{w}$ and $b$ by any positive constant $a > 0$ scales
-every $x_i$, their mean, and their standard deviation by $a$, leaving the
-normalized output unchanged (ignoring $\epsilon$):
+第二个效应更细，它作用在这一层的权重本身上。把样本 $i$ 的预激活写成 $x_i = \mathbf{w}^\top \mathbf{h}_i + b$。把 $\mathbf{w}$ 和 $b$ 乘上任意正常数 $a > 0$，每个 $x_i$、它们的均值和它们的标准差都会乘上 $a$，归一化之后的输出却不变（$\epsilon$ 忽略不计）：
 
 $$\textrm{BN}(a \mathbf{w}^\top \mathbf{h}_i + a b) =
 \textrm{BN}(\mathbf{w}^\top \mathbf{h}_i + b).$$
 
-Consequently, the loss depends only on the *direction* of $\mathbf{w}$, not
-its Euclidean norm. Differentiating both sides with respect to $\mathbf{w}$
-reveals that the gradient at $a \mathbf{w}$ equals $1/a$ times the gradient
-at $\mathbf{w}$ :cite:`Ioffe.Szegedy.2015`: small weights receive larger
-gradients while large weights receive smaller ones.
+因此损失（loss）只依赖于 $\mathbf{w}$ 的*方向*，欧氏范数（Euclidean norm）不进入损失。两边对 $\mathbf{w}$ 求导便得到：$a \mathbf{w}$ 处的梯度等于 $\mathbf{w}$ 处梯度的 $1/a$ :cite:`Ioffe.Szegedy.2015`：权重小，得到的梯度就大；权重大，得到的梯度就小。
 
-Consider what happens if we choose an overly aggressive learning rate $\eta$.
-Because the loss is constant along the radial ray of $\mathbf{w}$, the
-gradient $\mathbf{g}$ is orthogonal to $\mathbf{w}$, so every SGD step
-strictly increases the weight norm:
+再看学习率 $\eta$ 选得过于激进时会怎样。损失沿 $\mathbf{w}$ 的径向射线是常数，梯度 $\mathbf{g}$ 就与 $\mathbf{w}$ 正交（orthogonal），于是每一次随机梯度下降（stochastic gradient descent, SGD）都严格增大权重的范数：
 $\|\mathbf{w} - \eta \mathbf{g}\|^2 = \|\mathbf{w}\|^2 + \eta^2 \|\mathbf{g}\|^2$.
-An excessively large step inflates $\|\mathbf{w}\|$ rapidly, which in turn
-shrinks all subsequent gradients by the same factor—creating a built-in
-self-stabilizing feedback loop for large learning rates
-:cite:`Arora.Li.Lyu.2019`.
+步子过大时，$\|\mathbf{w}\|$ 会迅速胀大，这又把随后所有的梯度按同一个因子缩小——于是对很大的学习率，形成一条内建的、自我稳定的反馈回路（feedback loop） :cite:`Arora.Li.Lyu.2019`。
 
-Keep the caveats of this analysis in mind. Strictly speaking, it assumes
-plain SGD without weight decay (under weight decay, weight norms reach an
-equilibrium where outward gradient growth balances inward decay); it applies
-only to layers immediately followed by normalization (not the final output
-layer of a classifier); and it cannot stop divergence during the very first
-few steps before weight norms grow. Even with those caveats, scale invariance
-provides our clearest explanation for why normalized networks tolerate vastly
-wider learning-rate ranges.
+这个分析的前提要记在心里。严格地说，它假设的是不带权重衰减（weight decay）的普通 SGD（有权重衰减时，权重范数会到达一个均衡（equilibrium），向外的梯度增长与向内的衰减相平衡）；它只适用于后面紧挨着归一化的那些层（分类器（classifier）的最终输出层不算）；而且在权重范数长大之前的最初几步，它也不能阻止发散。即便带着这些前提，尺度不变性（scale invariance）仍然是最清楚的解释：为什么做了归一化的网络能容忍宽得多的学习率范围。
 
-### Fully Connected and Convolutional Layers
+### 全连接层与卷积层（Fully Connected and Convolutional Layers）
 
-For a fully connected layer with weights $\mathbf{W}$, bias $\mathbf{b}$, and
-nonlinearity $\phi$, batch normalization is placed between the affine
-transformation and the activation function, as proposed in
-:citet:`Ioffe.Szegedy.2015`:
+对于权重为 $\mathbf{W}$、偏置（bias）为 $\mathbf{b}$、非线性为 $\phi$ 的全连接层，批量归一化放在仿射变换（affine transformation）和激活函数之间，正如 :citet:`Ioffe.Szegedy.2015` 所提出的：
 
 $$\mathbf{h} = \phi(\textrm{BN}(\mathbf{W}\mathbf{x} + \mathbf{b})).$$
 
-Here each output unit is treated as a separate feature with its own minibatch
-mean, variance, $\gamma_j$, and $\beta_j$.
+这里每一个输出单元（unit）都是一个单独的特征，有自己的小批量均值、方差、$\gamma_j$ 和 $\beta_j$。
 
-For a convolutional layer, batch normalization respects translation
-equivariance by treating each output *channel* as one feature, computing a
-single mean and variance across both the $m$ minibatch examples *and* all
-$p \times q$ spatial locations ($m \cdot p \cdot q$ values per channel). In
-LeNet's first convolutional layer (6 channels of $28 \times 28$ with batch
-size 128), each channel's statistics pool $128 \cdot 28 \cdot 28 = 100{,}352$
-entries—far more stable than the 128 entries per unit in a dense layer. Each
-channel likewise shares a single scalar $\gamma$ and $\beta$ across all
-spatial coordinates so that the normalized layer remains shift-equivariant.
+对于卷积层（convolutional layer），批量归一化要保住平移等变性（translation equivariance），做法是把每一个输出通道（channel）当作一个特征，在 $m$ 个小批量样本*以及*全部 $p \times q$ 个空间位置上计算同一个均值和同一个方差（每个通道 $m \cdot p \cdot q$ 个数）。在 LeNet 的第一个卷积层里（6 个通道，每个 $28 \times 28$，批量（batch）大小 128），每个通道的统计量是在 $128 \cdot 28 \cdot 28 = 100{,}352$ 个数上做池化（pooling）得到的——比稠密层（dense layer）里每个单元只有 128 个数稳得多。每个通道也在全部空间坐标上共用单独一个标量 $\gamma$ 和 $\beta$，于是归一化之后的这一层仍然平移等变。
 
-### Training and Prediction
+### 训练与预测（Training and Prediction）
 
-At inference time, a deployed model often scores one image at a time, and its
-prediction for a given input must be deterministic rather than dependent on
-whatever other images happen to share its minibatch. Batch normalization
-therefore operates in two distinct modes. In *training mode*, it normalizes
-using the current minibatch's statistics as in :eqref:`eq_batchnorm`, while
-updating exponential moving averages $\hat{\mu}$ and $\hat{\sigma}^2$
-(initialized to 0 and 1) after every step:
+到了推理（inference）时，部署出去的模型往往一次只给一张图像打分，而且它对给定输入的预测（prediction）必须是确定性的（deterministic），不能取决于刚好和它分在同一个小批量里的其他图像。因此批量归一化以两种不同的模式运行。在*训练模式*下，它按 :eqref:`eq_batchnorm` 用当前小批量的统计量做归一化，并在每一步之后更新指数移动平均（exponential moving average）$\hat{\mu}$ 和 $\hat{\sigma}^2$（分别初始化为 0 和 1）：
 
 $$
 \begin{aligned}
@@ -214,36 +117,20 @@ $$
 $$
 :eqlabel:`eq_bn_running`
 
-The *decay* $\rho$ governs the effective window of these running statistics: a
-minibatch from $k$ steps ago carries weight $(1 - \rho)\rho^k$. At
-$\rho = 0.9$, weights halve roughly every seven steps, averaging over roughly
-the most recent $1/(1 - \rho) = 10$ minibatches (out of 469 minibatches of
-size 128 per Fashion-MNIST epoch). In *prediction mode*, the layer freezes
-these running estimates and normalizes every input with them, reducing batch
-normalization to a fixed, deterministic affine transformation. Like dropout
-(:numref:`sec_dropout`), batch normalization thus behaves differently during
-training and evaluation.
+*衰减*（decay）$\rho$ 决定这些运行统计量（running statistics）的有效窗口：来自 $k$ 步之前的那个小批量，权重是 $(1 - \rho)\rho^k$。$\rho = 0.9$ 时，权重大约每七步减半，大致就是对最近的 $1/(1 - \rho) = 10$ 个小批量取平均（Fashion-MNIST 每一轮有 469 个大小为 128 的小批量）。在*预测模式*下，这一层冻结这些运行估计（running estimate），并用它们归一化每一个输入，批量归一化就退化成一个固定的、确定的仿射变换。和暂退法（dropout）（:numref:`sec_dropout`）一样，批量归一化在训练和评估（evaluation）时的行为并不相同。
 
-Watch out for a notorious API inconsistency across libraries: some frameworks
-name the parameter $\rho$ `momentum`, whereas others name $1 - \rho$
-`momentum`—and neither has anything to do with optimization momentum.
-Throughout this chapter we standardize on $\rho = 0.9$ and $\epsilon = 10^{-5}$,
-passing them explicitly wherever a framework's defaults differ.
+各家库有一个出了名的 API 不一致，需要留神：有的框架（framework）把参数（parameter）$\rho$ 叫做 `momentum`，有的却把 $1 - \rho$ 叫做 `momentum`——两者都和优化里的动量（momentum）无关。这一章我们统一取 $\rho = 0.9$ 和 $\epsilon = 10^{-5}$，只要某个框架的默认值与此不同，就把它们显式传进去。
 
-## Implementation from Scratch
+## 从零实现（Implementation from Scratch）
 
-Below, `batch_norm` implements both :eqref:`eq_batchnorm` and
-:eqref:`eq_bn_running` across training and prediction modes for both fully
-connected (2D) and convolutional (4D) inputs.
+下面的 `batch_norm` 同时实现了 :eqref:`eq_batchnorm` 和 :eqref:`eq_bn_running`，训练与预测两种模式、全连接输入（二维）和卷积输入（四维）都包括在内。
 
 :begin_tab:`mxnet, pytorch`
-Images are stored as (examples, channels, height, width), so the channel
-axis is 1.
+图像按（样本，通道，高，宽）存放，所以通道所在的轴（axis）是 1。
 :end_tab:
 
 :begin_tab:`tensorflow, jax`
-Images are stored as (examples, height, width, channels), so the channel
-axis is the last.
+图像按（样本，高，宽，通道）存放，所以通道轴是最后一维。
 :end_tab:
 
 ```{.python .input #batch-norm-implementation-from-scratch-1}
@@ -329,11 +216,7 @@ def batch_norm(X, gamma, beta, moving_mean, moving_var, eps, momentum,
     return gamma * X_hat + beta  # Scale and shift
 ```
 
-Wrapping `batch_norm` in a `BatchNorm` layer requires tracking two distinct
-kinds of state: learnable parameters (`gamma` and `beta`) updated by the
-optimizer, and non-trainable buffers (`moving_mean` and `moving_var`) that
-the optimizer ignores yet the module still saves to disk and transfers to GPUs
-alongside its weights.
+把 `batch_norm` 包进 `BatchNorm` 层，需要跟踪两种不同的状态（state）：由优化器（optimizer）更新的可学习参数（`gamma` 和 `beta`），以及优化器忽略的、不可训练的缓冲区（buffer）（`moving_mean` 和 `moving_var`）。模块（module）仍会把这些缓冲区和权重一起存到磁盘上，并一起送到 GPU 上。
 
 ```{.python .input #batch-norm-implementation-from-scratch-2}
 %%tab mxnet
@@ -432,38 +315,22 @@ class BatchNorm(nnx.Module):
 ```
 
 :begin_tab:`mxnet`
-`autograd.is_training()` is true inside `autograd.record()` (the Trainer
-records every training step), so the mode needs no flag of its own. The
-running estimates are parameters with `grad_req='null'`, which receive no
-gradient.
+`autograd.is_training()` 在 `autograd.record()` 内部为真（Trainer 会记录每一个训练步），所以这个模式不需要自己的标志。运行估计是带 `grad_req='null'` 的参数，它们不接收梯度。
 :end_tab:
 
 :begin_tab:`pytorch`
-`register_buffer` registers a tensor that `model.to(device)` moves and
-`state_dict()` saves, but that `parameters()` does not return. The
-attribute `self.training` is set by `model.train()` and `model.eval()`,
-which the Trainer calls before training and validation.
+`register_buffer` 登记一个张量（tensor）：`model.to(device)` 会移动它，`state_dict()` 会保存它，但 `parameters()` 不会返回它。属性 `self.training` 由 `model.train()` 和 `model.eval()` 设置，Trainer 在训练之前和验证之前调用这两个方法。
 :end_tab:
 
 :begin_tab:`tensorflow`
-`add_weight(..., trainable=False)` creates variables that the layer saves
-but the optimizer ignores. Keras passes `training=True` to `call` during
-training steps.
+`add_weight(..., trainable=False)` 创建的变量由该层保存，但优化器会忽略。Keras 在训练步里把 `training=True` 传给 `call`。
 :end_tab:
 
 :begin_tab:`jax`
-NNX keeps the running estimates in `BatchStat` variables, which the
-optimizer ignores since it updates only `Param`s. The Trainer creates a
-training view of the model with `deterministic=False` and a prediction view
-with `deterministic=True`; `set_view` receives this flag.
+NNX 把运行估计放在 `BatchStat` 变量里，优化器会忽略它们，因为它只更新 `Param`。Trainer 创建模型的一个训练视图，`deterministic=False`，以及一个预测视图，`deterministic=True`；`set_view` 接收的就是这个标志。
 :end_tab:
 
-To verify our from-scratch implementation, we run both `BatchNorm` and the
-framework's built-in layer (each with $\rho = 0.9$ and $\epsilon = 10^{-5}$)
-on an identical minibatch of 128 six-channel $28 \times 28$ feature maps
-drawn with mean 2 and standard deviation 3. Below we check that every output
-channel has mean 0 and variance 1, that our output matches the framework's
-built-in layer, and that the running means update properly after one step.
+为了核验从零写的实现，我们在同一个小批量上同时运行 `BatchNorm` 和框架自带的层（两者都取 $\rho = 0.9$ 和 $\epsilon = 10^{-5}$）。这个小批量有 128 张六个通道的 $28 \times 28$ 特征图（feature map），按均值 2、标准差 3 抽取。下面检查：每个输出通道的均值是否为 0、方差是否为 1，我们的输出是否与框架自带的层一致，以及一步之后运行均值是否按规定更新。
 
 ```{.python .input #batch-norm-implementation-from-scratch-3}
 %%tab mxnet
@@ -520,28 +387,15 @@ Y, Y_ref = bn(X), bn_ref(X)
  'running means': bn.moving_mean[...].reshape(-1)}
 ```
 
-Every channel now has zero mean and unit variance up to single-precision
-roundoff, and our implementation matches the built-in layer to within
-$10^{-6}$. After a single minibatch, the running means have moved a fraction
-$1 - \rho = 0.1$ of the way from 0 toward the minibatch mean of 2.
+现在每个通道的均值都是 0、方差都是 1，差别只在单精度（single precision）舍入这个量级；我们的实现与内置层的差别不超过 $10^{-6}$。经过单独一个小批量之后，运行均值已经从 0 朝着小批量均值 2 走过了 $1 - \rho = 0.1$ 这一段。
 
 :begin_tab:`pytorch`
-`nn.BatchNorm2d(6)` uses PyTorch's default `momentum=0.1`, which is our
-$\rho = 0.9$.
+`nn.BatchNorm2d(6)` 使用 PyTorch 的默认 `momentum=0.1`，也就是我们的 $\rho = 0.9$。
 :end_tab:
 
-## LeNet with Batch Normalization
+## 带批量归一化的 LeNet（LeNet with Batch Normalization）
 
-Let us now return to LeNet (:numref:`sec_lenet`) and put batch normalization
-to the test. Keeping the exact same Xavier initialization, `BNLeNet` inserts
-a built-in batch normalization layer after each of LeNet's four hidden layers
-(the 6- and 16-channel convolutions and the 120- and 84-unit dense layers)
-right before each sigmoid activation. Notice that we disable biases on those
-four layers: subtracting the minibatch mean completely cancels any additive
-bias immediately preceding batch normalization, while $\beta$ takes over its
-role. Across all $6 + 16 + 120 + 84 = 226$ normalized features, trading 226
-biases for 226 $(\gamma, \beta)$ pairs adds just 226 trainable parameters to
-LeNet's 61,706.
+现在回到 LeNet（:numref:`sec_lenet`），把批量归一化拿来检验。`BNLeNet` 保持完全相同的 Xavier 初始化（Xavier initialization），在 LeNet 四个隐藏层（hidden layer）的每一个后面、每个 sigmoid 激活的紧前面，插入一个内置的批量归一化层（6 个通道和 16 个通道的卷积（convolution），以及 120 个单元和 84 个单元的稠密层）。注意我们关掉这四层的偏置：减去小批量均值，会把紧挨在批量归一化之前的任何加性偏置完全抵消，而 $\beta$ 接过它的角色。在全部 $6 + 16 + 120 + 84 = 226$ 个被归一化的特征上，用 226 对 $(\gamma, \beta)$ 换下 226 个偏置，给 LeNet 的 61,706 个参数只增加了 226 个可训练参数。
 
 ```{.python .input #batch-norm-concise-implementation-1}
 %%tab mxnet
@@ -642,52 +496,22 @@ class BNLeNet(d2l.Classifier):
 ```
 
 :begin_tab:`mxnet`
-Gluon's `BatchNorm` defaults to `momentum=0.9`, which is $\rho$, and
-`epsilon=1e-5`. `init.Xavier()` draws the weights of the convolutional and
-dense layers from Xavier's uniform distribution and leaves the scale and
-shift of each batch normalization layer at 1 and 0.
+Gluon 的 `BatchNorm` 默认 `momentum=0.9`，这个值就是 $\rho$，并且 `epsilon=1e-5`。`init.Xavier()` 从 Xavier 的均匀分布（uniform distribution）中抽取卷积层和稠密层的权重，并把每个批量归一化层的尺度和偏移留在 1 和 0。
 :end_tab:
 
 :begin_tab:`pytorch`
-`LazyBatchNorm2d` normalizes each channel of a four-axis input and
-`LazyBatchNorm1d` each feature of a two-axis one. Their defaults,
-`momentum=0.1` and `eps=1e-5`, are our $\rho = 0.9$ and $\epsilon$.
-`BNLeNet` reuses LeNet's `weight_init`; only the output layer has a bias
-for it to set to zero.
+`LazyBatchNorm2d` 归一化四轴输入的每一个通道，`LazyBatchNorm1d` 归一化两轴输入的每一个特征。它们的默认值 `momentum=0.1` 和 `eps=1e-5`，就是我们的 $\rho = 0.9$ 和 $\epsilon$。`BNLeNet` 复用 LeNet 的 `weight_init`；只有输出层带有偏置，会被它设为 0。
 :end_tab:
 
 :begin_tab:`tensorflow`
-Keras' `BatchNormalization` defaults to `momentum=0.99` and
-`epsilon=1e-3`, so we pass $\rho = 0.9$ and $\epsilon = 10^{-5}$. Its
-`momentum` is $\rho$, as in our implementation. Xavier initialization
-(`glorot_uniform`) and a zero bias for the output layer are the Keras
-defaults.
+Keras 的 `BatchNormalization` 默认 `momentum=0.99` 和 `epsilon=1e-3`，所以我们传入 $\rho = 0.9$ 和 $\epsilon = 10^{-5}$。它的 `momentum` 就是 $\rho$，与我们的实现相同。Xavier 初始化（`glorot_uniform`）以及输出层的零偏置，是 Keras 的默认设置。
 :end_tab:
 
 :begin_tab:`jax`
-Flax's `nnx.BatchNorm` defaults to `momentum=0.99`, so we pass
-$\rho = 0.9$; its `epsilon` defaults to $10^{-5}$. By default it also
-computes the variance as the mean of the squares minus the square of the
-mean, which loses precision when the mean is large compared with the standard
-deviation; `use_fast_variance=False` subtracts the mean before squaring, as
-our implementation does. Flax pads to `'SAME'` by default, so the second
-convolution asks for `'VALID'`, and the flattened output has
-$16 \cdot 5 \cdot 5 = 400$ entries.
+Flax 的 `nnx.BatchNorm` 默认 `momentum=0.99`，所以我们传入 $\rho = 0.9$；它的 `epsilon` 默认是 $10^{-5}$。默认情况下，它还把方差算成平方的均值减去均值的平方；当均值相对标准差较大时，这样做会丢掉数值精度（numerical precision）。`use_fast_variance=False` 改成先减去均值再平方，与我们的实现一致。Flax 默认填充（padding）到 `'SAME'`，所以第二个卷积要求 `'VALID'`，展平（flatten）之后的输出有 $16 \cdot 5 \cdot 5 = 400$ 项。
 :end_tab:
 
-Before training, notice a subtle interaction between prediction mode and the
-learning rate. Because the running averages lag behind by roughly ten
-minibatches, whenever the network weights are still changing rapidly those
-averages describe a slightly stale snapshot of the network. This is not merely
-theoretical: under a constant learning rate of 0.1, `BNLeNet`'s
-prediction-mode validation accuracy can suddenly dip by 10 percentage points
-or more on individual epochs, including the final one. Decaying the learning
-rate smoothly to zero fixes this cleanly: as the step size shrinks, the
-weights settle and the running averages lock onto the final network. We
-therefore reuse the warmup-and-cosine schedule from
-:numref:`sec_alexnet` (studied further in :numref:`chap_optimization`), warming
-up over the first tenth of `num_steps`, and wrap `d2l.LeNet` in a subclass
-`CosineLeNet` so both models share the exact same schedule.
+开始训练之前，先注意预测模式和学习率之间一个细微的相互作用。运行平均大约滞后十个小批量，因此只要网络权重还在迅速变化，这些平均描述的就是网络一个稍微过时的快照（snapshot）。这并不只是理论上的：在恒定学习率 0.1 下，`BNLeNet` 预测模式的验证准确率可能在个别轮上突然下降 10 个百分点或更多，最后一轮也包括在内。把学习率平滑地衰减到 0，就能把这个问题干净地解决：步长缩小之后，权重安定下来，运行平均也就锁定到最终的网络上。因此我们复用 :numref:`sec_alexnet` 里那种预热（warmup）加余弦（cosine）的调度（schedule）（:numref:`chap_optimization` 还会进一步讨论），在 `num_steps` 的前十分之一上预热，并把 `d2l.LeNet` 包进子类（subclass）`CosineLeNet`，让两个模型共用完全相同的调度。
 
 ```{.python .input #batch-norm-cosine-sgd}
 %%tab mxnet
@@ -755,9 +579,7 @@ class CosineLeNet(d2l.LeNet):
     configure_optimizers = BNLeNet.configure_optimizers
 ```
 
-Let us train both `CosineLeNet` and `BNLeNet` under identical settings (peak
-learning rate 0.1, batch size 128, and 10 epochs) and track
-validation accuracy epoch by epoch.
+下面在完全相同的设置下训练 `CosineLeNet` 和 `BNLeNet`（峰值学习率 0.1，批量大小 128，10 轮），并逐轮记录验证准确率。
 
 ```{.python .input #batch-norm-concise-implementation-2}
 data = d2l.FashionMNIST(batch_size=128)
@@ -770,37 +592,22 @@ for model in (CosineLeNet(0.1, num_steps), BNLeNet(0.1, num_steps)):
     curves[type(model).__name__] = trainer.history['val_acc']
 ```
 
-Plotting the epoch-by-epoch validation accuracy trajectories stored in `curves`
-contrasts the convergence speed of `CosineLeNet` and `BNLeNet` directly.
+把存在 `curves` 里的逐轮验证准确率轨迹画出来，就可以直接比较 `CosineLeNet` 和 `BNLeNet` 的收敛（convergence）速度。
 
 ```{.python .input #batch-norm-lenet-with-batch-normalization-5}
 d2l.plot(list(range(1, 11)), list(curves.values()), 'epoch',
          'validation accuracy', legend=list(curves))
 ```
 
-We also print the final 10-epoch validation accuracy `acc[-1]` from `curves`
-for both models to compare their endpoint performance.
+我们也打印 `curves` 里两个模型 10 轮结束时的验证准确率 `acc[-1]`，用来比较它们的终点表现。
 
 ```{.python .input #batch-norm-lenet-with-batch-normalization-6}
 {name: round(acc[-1], 3) for name, acc in curves.items()}  # After 10 epochs
 ```
 
-Without batch normalization, LeNet stalls at chance (10%) for the first two to
-five epochs and reaches only around 60% after ten (lower than the 73% in
-:numref:`sec_lenet`, plausibly because the cosine decay halves the average
-step size). With batch normalization, the exact same architecture clears 70%
-in its very first epoch and climbs to ~88% after ten—nearly matching the
-88--90% that unnormalized LeNet required twenty times the learning rate and
-three times as many epochs to attain. Notice also how smoothly the curve
-flattens over the final epochs as the learning rate anneals to zero. Adding
-just 226 parameters did not expand the network's representational capacity; it
-simply brought every layer's activations and gradients onto a healthy scale.
+不加批量归一化时，LeNet 会在开头的两到五轮里停在随机水平（10%），十轮之后也只有大约 60%（低于 :numref:`sec_lenet` 里的 73%，多半是因为余弦衰减把平均步长减半了）。加上批量归一化之后，完全相同的架构在第一轮就超过 70%，十轮之后爬到约 88%——已经接近未归一化的 LeNet 要用二十倍的学习率、三倍的轮数才能达到的 88%--90%。还可以注意到，随着学习率退火（anneal）到 0，曲线在最后几轮里多么平滑地趋于平坦。只增加 226 个参数，并没有扩大网络的表示容量（capacity）；它只是把每一层的激活和梯度带到了健康的尺度上。
 
-Comparing at a single learning rate, however, leaves open an important
-question: did batch normalization merely shift the sweet spot to a different
-step size, or does it truly widen the range of workable learning rates? To
-find out, we sweep peak learning rates across a 300-fold span from 0.03 to 10
-and plot final 10-epoch validation accuracy for both models.
+不过，只在一个学习率上比较，还留着一个重要的问题：批量归一化只是把好用的步长挪到了另一个值，还是真的拓宽了能用的学习率范围？为了弄清楚，我们在从 0.03 到 10、跨度为 300 倍的范围上扫描峰值学习率，并画出两个模型 10 轮结束时的验证准确率。
 
 ```{.python .input #batch-norm-lenet-with-batch-normalization-7}
 lrs = (0.03, 0.1, 0.3, 1, 3, 10)
@@ -815,49 +622,24 @@ d2l.plot(list(lrs), list(final.values()), 'peak learning rate',
          'validation accuracy', legend=list(final), xscale='log')
 ```
 
-The sweep gives a decisive answer. Plain LeNet succeeds only in a narrow band
-around 1 to 3 (reaching 84--87%): below that window it learns too slowly in
-10 epochs, and at 10 it becomes erratic, sometimes stalling at chance. By
-contrast, `BNLeNet` clears ~85% at *every* learning rate from 0.03 to 10, and
-reaches ~91% at rates of 1 and above (three full points higher than at 0.1).
-Where the unnormalized network must be tuned within a factor of three, the
-normalized network works smoothly across a factor of 300—just as our
-scale-invariance analysis predicted (though the ceiling cannot extend forever,
-since the final output layer remains unnormalized).
+这次扫描给出了明确的答案。普通的 LeNet 只在 1 到 3 附近的一条窄带里成功（达到 84%--87%）：低于这个窗口，它在 10 轮里学得太慢；到了 10，它变得不稳定，有时会停在随机水平。相比之下，`BNLeNet` 在从 0.03 到 10 的*每一个*学习率上都超过约 85%，并且在 1 及以上的学习率上达到约 91%（比学习率为 0.1 时整整高出 3 个百分点）。未归一化的网络必须在 3 倍的范围里把学习率调准，归一化之后的网络则在 300 倍的范围里都运行得很顺——正如尺度不变性的分析所料（不过这个上限不可能一直延伸下去，因为最后的输出层仍然没有归一化）。
 
-Why batch normalization helps deep networks so dramatically goes beyond internal covariate shift :cite:`Ioffe.Szegedy.2015`: subsequent studies showed that it smooths the loss landscape and gradients :cite:`Santurkar.Tsipras.Ilyas.ea.2018`, keeps activation and gradient scales balanced across depth, renders hidden weights scale-invariant so large learning rates self-stabilize, and injects mild minibatch noise that regularizes like dropout :cite:`Luo.Wang.Shao.ea.2018,brock2021nfnet`.
+为什么批量归一化对深层网络的帮助如此之大，并不是内部协变量偏移（internal covariate shift）就能解释完的 :cite:`Ioffe.Szegedy.2015`：随后的研究表明，它平滑了损失曲面（loss landscape）和梯度 :cite:`Santurkar.Tsipras.Ilyas.ea.2018`，让激活和梯度的尺度沿深度保持平衡，使隐藏权重具有尺度不变性，于是很大的学习率能够自己稳住，并且注入轻度的小批量噪声，像暂退法一样起到正则化（regularize）的作用 :cite:`Luo.Wang.Shao.ea.2018,brock2021nfnet`。
 
-## Normalization without Batch Statistics
+## 不用批量统计量的归一化（Normalization without Batch Statistics）
 :label:`subsec_beyond_bn`
 
-Coupling an example's output to the other examples in its minibatch is an
-unusual property for a neural network layer, and it introduces two practical
-weaknesses. First, minibatch statistics deteriorate as batch size shrinks. In
-the extreme case of a fully connected layer with a minibatch of one example,
-every entry equals its own mean, forcing every standardized activation to 0 so
-the layer outputs a constant $\beta$ regardless of the input. Memory-heavy
-tasks such as object detection and semantic segmentation often fit only one or
-two high-resolution images per GPU, precisely where batch statistics are
-noisiest. Second, batch normalization computes two different functions in
-training and prediction modes; whenever running estimates drift out of sync
-with test-time inputs (for instance, after fine-tuning across domains),
-accuracy can degrade silently in ways that are notoriously hard to debug.
+把一个样本的输出和它所在小批量里的其他样本耦合在一起，对神经网络（neural network）的一层来说是少见的性质，也会带来两个实际的弱点。第一，批量变小时，小批量统计量会变差。极端情形是全连接层的小批量里只有一个样本：每一个分量都等于它自己的均值，于是每一个标准化之后的激活都变成 0，这一层就不管输入是什么都输出常数 $\beta$。目标检测（object detection）和语义分割（semantic segmentation）这类很占内存的任务，一张 GPU 上往往只放得下一张或两张高分辨率（high-resolution）图像，而那里恰恰是批量统计量噪声最大的地方。第二，批量归一化在训练模式和预测模式下计算的是两个不同的函数；一旦运行估计与测试时的输入脱了节（例如跨域（domain）微调（fine-tuning）之后），准确率可能悄无声息地变差，而且这种问题出了名地难调试（debug）。
 
-Both limitations vanish if we compute normalization statistics *within each
-example independently*. :numref:`fig_norm_axes` compares the resulting family
-of normalization layers on a convolutional activation tensor with batch axis
-$N$, channel axis $C$, and spatial axes $H \cdot W$: every variant uses the
-exact same standardization formula and differs solely in which entries are
-grouped together to share a mean and variance.
+只要归一化统计量是*在每个样本内部独立*算出来的，这两个限制就都消失了。:numref:`fig_norm_axes` 在一个带批量轴 $N$、通道轴 $C$ 和空间轴 $H \cdot W$ 的卷积激活张量上，比较由此得到的这一族归一化层：每一种用的都是完全相同的标准化公式，差别只在于哪些元素被分到一组、从而共用一个均值和一个方差。
 
-![Normalization methods for activations with examples $N$, channels $C$, and spatial positions $H\cdot W$. The shaded numbers share one mean and one variance. Batch normalization averages each channel over the minibatch and all positions; layer normalization averages each example over all channels and positions; group normalization over a group of channels and all positions; instance normalization over a single channel. The layer normalization of transformers and ConvNeXt averages over the channels at one position.](../img/arch-norm-axes.svg)
+![激活的归一化方法，样本为 $N$，通道为 $C$，空间位置为 $H\cdot W$。涂了阴影的数字共用一个均值和一个方差。批量归一化对每个通道在小批量和全部位置上取平均；层归一化对每个样本在全部通道和全部位置上取平均；组归一化在一组通道和全部位置上取平均；实例归一化（instance normalization）在单个通道上取平均。Transformer 和 ConvNeXt 的层归一化，是在一个位置上对通道取平均。](../img/arch-norm-axes.svg)
 :label:`fig_norm_axes`
 
-### Layer Normalization
+### 层归一化（Layer Normalization）
 :label:`subsec_layer-normalization-in-bn`
 
-*Layer normalization* :cite:`Ba.Kiros.Hinton.2016` standardizes all $n$
-features $\mathbf{x} = (x_1, \ldots, x_n)$ of a single example independently:
+*层归一化* :cite:`Ba.Kiros.Hinton.2016` 对单个样本的全部 $n$ 个特征 $\mathbf{x} = (x_1, \ldots, x_n)$ 独立做标准化：
 
 $$
 \begin{aligned}
@@ -866,35 +648,11 @@ $$
 \end{aligned}
 $$
 
-This is :eqref:`eq_batchnorm` transposed: instead of averaging one feature
-across examples, we average one example across its features while keeping the
-learnable scale $\gamma_j$ and shift $\beta_j$ per feature. Because no other
-example enters the computation, layer normalization behaves identically at
-every batch size and in both training and prediction modes, requiring no
-running statistics at all. Note that in practice the exact axes pooled by
-"layer normalization" depend on the architecture: in convolutional tensors it
-may pool across all channels and spatial positions of an example (second panel
-of :numref:`fig_norm_axes`), whereas Transformers normalize each token's
-feature vector independently and ConvNeXt (:numref:`sec_convnext`) similarly
-normalizes the channel vector at each individual pixel without pooling across
-space (rightmost panel).
+这是把 :eqref:`eq_batchnorm` 的平均方向对调：不再对一个特征跨样本取平均，而是对一个样本跨它的各个特征取平均，同时每个特征仍保留可学习的尺度 $\gamma_j$ 和偏移 $\beta_j$。因为计算里不进入任何其他样本，层归一化在任何批量大小下、在训练和预测两种模式下都完全一样，也完全不需要运行统计量。要注意，实践中「层归一化」究竟沿哪些轴做池化，取决于架构：在卷积张量上，它可能把一个样本的全部通道和全部空间位置池化在一起（:numref:`fig_norm_axes` 的第二幅）；而 Transformer 对每个词元（token）的特征向量独立做归一化，ConvNeXt（:numref:`sec_convnext`）也类似，在每一个像素（pixel）上归一化通道向量，并不跨空间做池化（最右边的一幅）。
 
-### Group and Instance Normalization
+### 组归一化与实例归一化（Group and Instance Normalization）
 
-Tailored specifically to convolutional layers, *group normalization*
-:cite:`wu2018groupnorm` partitions the $c$ channels into $G$ groups of $c/G$
-channels and standardizes each example over each group's
-$(c/G) \cdot p \cdot q$ entries, followed by a per-channel learned scale and
-shift. It smoothly interpolates between two extremes: $G = 1$ pools across
-every channel and position (spatial layer normalization in
-:numref:`fig_norm_axes`), whereas $G = c$ normalizes each channel of each
-example on its own, known as *instance normalization*. Intermediate choices
-(typically $G = 32$) provide enough elements per group for reliable statistics
-without forcing unrelated feature channels to share a single mean and
-variance. Below we verify on a batch of 32 tensors (16 channels, 4 groups)
-that every `(example, group)` slice is standardized to zero mean and unit
-variance and that normalizing the first example alone produces the exact same
-output as normalizing it inside the full batch.
+专门为卷积层设计的*组归一化* :cite:`wu2018groupnorm` 把 $c$ 个通道分成 $G$ 组，每组 $c/G$ 个通道，再对每个样本、每一组的 $(c/G) \cdot p \cdot q$ 个元素做标准化，然后接上每个通道自己的可学习尺度和偏移。它在两个极端之间平滑地过渡：$G = 1$ 时在全部通道和全部位置上做池化（:numref:`fig_norm_axes` 里的空间层归一化），而 $G = c$ 时每个样本的每个通道各自归一化，这就是*实例归一化*。中间的选择（通常 $G = 32$）让每一组有足够多的元素，统计量才可靠，又不必强迫互不相关的特征通道共用一个均值和一个方差。下面在一批 32 个张量（16 个通道、4 组）上核验：每一个 `(example, group)` 切片都被标准化到均值 0、方差 1，并且只归一化第一个样本，得到的输出与它留在整个批量里被归一化时完全相同。
 
 ```{.python .input #batch-norm-group-normalization}
 %%tab mxnet
@@ -941,84 +699,51 @@ G = jnp.transpose(Y, (0, 3, 1, 2)).reshape(32, 4, -1)
  jnp.abs(gn(X[:1]) - Y[:1]).max())
 ```
 
-As expected, every group achieves zero mean and unit variance up to roundoff,
-and the first example's output is strictly independent of the rest of the
-batch. Does this independence carry an accuracy tradeoff? At large batch sizes,
-only a tiny one: on ImageNet with ResNet-50 and 32 images per GPU,
-:citet:`wu2018groupnorm` report 23.6% top-1 error for batch normalization
-versus 24.1% for group normalization. Drop to 2 images per GPU, however, and
-batch normalization's error spikes to 34.7% while group normalization holds
-steady at 24.1%—making group normalization the standard choice for detection
-and segmentation models trained with small per-GPU batches.
+正如所料，每一组都达到均值 0、方差 1，只差舍入；第一个样本的输出严格独立于批量里的其余样本。这种独立性要在准确率上付出代价吗？批量很大的时候，只有很小的一点：在 ImageNet 上，ResNet-50、每张 GPU 32 张图像，:citet:`wu2018groupnorm` 报告批量归一化的 top-1 错误率（top-1 error）为 23.6%，组归一化为 24.1%。然而一旦降到每张 GPU 2 张图像，批量归一化的错误率就飙到 34.7%，组归一化则稳在 24.1%——因此，对以很小的每 GPU 批量训练的检测和分割模型来说，组归一化成了标准选择。
 
-### Normalizer-Free Networks
+### 无归一化器网络（Normalizer-Free Networks）
 
-Activation normalization is not the only way to keep signal scales well
-behaved in deep convnets. *Normalizer-free networks* (NFNets)
-:cite:`brock2021nfnet` trained deep ResNet-style architectures without a single
-normalization layer to state-of-the-art ImageNet accuracy (among models
-trained solely on ImageNet). Rather than normalizing activations, NFNets
-standardize each convolutional kernel's weights directly, preserving throughout
-training the variance balance that initialization (:numref:`subsec_he_init`)
-establishes only at step zero, and pair this with adaptive gradient clipping
-relative to each weight tensor's norm. Although we will not implement NFNets
-here, their success offers illuminating evidence: the fact that deep convnets
-train just as well when signal scale is controlled through weights instead of
-activations strongly supports the view that scale control is the core job of a
-normalization layer.
+在激活上做归一化，并不是让深层卷积神经网络（convolutional neural network, CNN）里的信号尺度保持良好的唯一办法。*无归一化器（normalizer-free）*网络（NFNets） :cite:`brock2021nfnet` 一个归一化层都不用，就把深层的 ResNet 式架构训练到了 ImageNet 上的领先准确率（只比较那些仅用 ImageNet 训练的模型）。NFNets 并不归一化激活，而是直接标准化每个卷积核（kernel）的权重，使初始化（:numref:`subsec_he_init`）只在第 0 步建立的方差平衡在整个训练过程中一直保持，并配上相对于每个权重张量范数的自适应梯度裁剪（adaptive gradient clipping）。这里并不实现 NFNets，但它们的成功给出了很有启发的证据：信号尺度改由权重而不是激活来控制时，深层卷积网络照样能训练得一样好。这有力地支持了这样一个看法——尺度控制才是归一化层的核心职责。
 
-## Summary
+## 小结
 
-Batch normalization standardizes each feature of a dense layer, or each channel
-of a convolutional layer, using the mean and variance of the current minibatch,
-followed by a learned scale and shift. By keeping forward signals and backward
-gradients properly scaled and making normalized layers invariant to weight
-norms, it lets LeNet train smoothly across peak learning rates spanning 0.03
-to 10 (a 300-fold band compared with a 3-fold band without it), even though
-the full theoretical explanation for its deep-network benefits remains open.
-At inference time, batch normalization switches to frozen exponential moving
-averages of the training statistics. Because coupling across examples breaks
-down at tiny batch sizes, layer normalization and group normalization compute
-their statistics strictly within each example, eliminating both batch-size
-sensitivity and the train--test mode split. In the next section, we combine
-batch normalization with residual connections to push network depth past a
-hundred layers.
+批量归一化用当前小批量的均值和方差，对稠密层的每个特征、或卷积层的每个通道做标准化，再接上可学习的尺度和偏移。它让前向信号和反向梯度保持恰当的尺度，并使被归一化的层不随权重范数改变，因此 LeNet 能在从 0.03 到 10 的峰值学习率上顺利训练（区间有 300 倍宽，而不用它时只有 3 倍），尽管它给深层网络带来的好处，完整的理论解释仍然没有定论。推理时，批量归一化改用已经冻结的、训练统计量的指数移动平均。因为跨样本的耦合在极小的批量上会失效，层归一化和组归一化严格在每个样本内部计算统计量，既去掉了对批量大小的敏感，也去掉了训练与测试两种模式的分裂。下一节里，我们把批量归一化与残差连接合在一起，把网络深度推进到一百层以上。
 
-## Exercises
+## 练习
 
-1. **Bias before batch norm.** `BNLeNet` builds its four normalized layers without a bias. Show from :eqref:`eq_batchnorm` that adding a bias $\mathbf{b}$ before batch normalization changes neither the training-mode output nor the weight gradients, and that $\partial L / \partial \mathbf{b} = \mathbf{0}$. What happens to such a bias in prediction mode?
+1. **批量归一化之前的偏置。** `BNLeNet` 的四个被归一化的层在构造时没有偏置。由 :eqref:`eq_batchnorm` 说明：在批量归一化之前加上偏置 $\mathbf{b}$，既不改变训练模式的输出，也不改变权重的梯度，并且 $\partial L / \partial \mathbf{b} = \mathbf{0}$。这样的偏置在预测模式下会怎样？
 
-1. [code] **Learning-rate ceiling.** In the sweep of this section, `BNLeNet` trained cleanly at every peak rate up to 10.
-    1. Extend the sweep for `BNLeNet` to peak rates of 30, 100, and 300. Where does training break down?
-    1. The output linear layer is the only weight layer not followed by batch normalization. Test whether it sets the ceiling by fixing the output layer's learning rate at 0.1 while sweeping the normalized layers' peak rate across 30, 100, and 300.
-    1. Replace the sigmoids in both `CosineLeNet` and `BNLeNet` with ReLUs (using He initialization) and repeat the learning-rate sweep. How does the workable band of the unnormalized network change, and why?
+1. [code] **学习率上限。** 在本节的扫描里，`BNLeNet` 在直到 10 的每一个峰值学习率上都能顺利训练。
+    1. 把 `BNLeNet` 的扫描扩展到峰值学习率 30、100 和 300。训练在哪里崩溃？
+    1. 输出线性层是唯一后面不接批量归一化的权重层。把输出层的学习率固定在 0.1，同时把被归一化各层的峰值学习率在 30、100 和 300 上扫描，检验是不是它决定了这个上限。
+    1. 把 `CosineLeNet` 和 `BNLeNet` 里的 sigmoid 都换成 ReLU（使用 He 初始化（He initialization）），并重复学习率扫描。未归一化网络的可用区间如何改变，为什么？
 
-1. [code] **Running averages and recomputed statistics.** The decay $\rho$ in :eqref:`eq_bn_running` determines how many recent minibatches the running statistics average over.
-    1. After how many steps does a minibatch's weight in the running mean fall below 1% of the newest minibatch's weight for $\rho = 0.9$ and $\rho = 0.99$? Compare both horizons against the 469 steps of one Fashion-MNIST epoch.
-    1. Train `BNLeNet` for 10 epochs at a constant learning rate of 0.1 (`d2l.Classifier.configure_optimizers`). After every epoch, evaluate the model twice: once in prediction mode using its running averages, and once after recomputing fresh statistics over 100 training minibatches with weights frozen. Plot both validation curves alongside the cosine-schedule curve and explain the gap.
+1. [code] **运行平均与重新计算的统计量。** :eqref:`eq_bn_running` 里的衰减 $\rho$ 决定运行统计量是对最近多少个小批量取的平均。
+    1. 对于 $\rho = 0.9$ 和 $\rho = 0.99$，一个小批量在运行均值里的权重，要经过多少步才会降到最新一个小批量的权重的 1% 以下？把两个时间跨度与 Fashion-MNIST 一轮的 469 步比较。
+    1. 用恒定学习率 0.1 把 `BNLeNet` 训练 10 轮（`d2l.Classifier.configure_optimizers`）。每一轮之后把模型评估两次：一次在预测模式下使用它的运行平均，一次在权重冻结之后，用 100 个训练小批量重新计算一套新的统计量。把这两条验证曲线和余弦调度的曲线画在一起，并解释其间的差距。
 
-1. [code] **Minibatch coupling.** Because batch normalization couples examples within a minibatch, evaluate a trained `BNLeNet` on the validation set in three ways (measuring prediction mode first so training-mode passes do not overwrite the running statistics): (i) prediction mode, (ii) training mode with validation batch size 128, and (iii) training mode with validation batch size 2 (or 1). Explain the three resulting accuracies.
+1. [code] **小批量耦合。** 因为批量归一化会把一个小批量里的样本耦合在一起，请用三种方式在验证集（validation set）上评估训练好的 `BNLeNet`（先测预测模式，这样训练模式的那些遍才不会把运行统计量覆盖掉）：(i) 预测模式，(ii) 训练模式且验证批量大小为 128，(iii) 训练模式且验证批量大小为 2（或 1）。解释得到的三个准确率。
 
-1. [code] **Small-batch training: BatchNorm vs. GroupNorm/LayerNorm.** ● Build a variant of `BNLeNet` that replaces `BatchNorm` with group normalization (2 groups) after the two convolutional layers and layer normalization (:numref:`subsec_layer-normalization-in-bn`) after the two hidden dense layers. Train both `BNLeNet` and this variant for 2 epochs at batch size 4 and at batch size 128. How does each model's validation accuracy change when the batch size drops from 128 to 4, and why?
+1. [code] **小批量训练：BatchNorm 对组归一化与层归一化。** ● 做一个 `BNLeNet` 的变体，在两个卷积层之后用组归一化（2 组）替换 `BatchNorm`，在两个隐藏稠密层之后用层归一化（:numref:`subsec_layer-normalization-in-bn`）。把 `BNLeNet` 和这个变体都在批量大小 4 和批量大小 128 下训练 2 轮。批量大小从 128 降到 4 时，每个模型的验证准确率如何变化，为什么？
 
-1. [code] **Backward pass of batch norm.** ● Because $\hat{\mu}_\mathcal{B}$ and $\hat{\sigma}^2_\mathcal{B}$ in :eqref:`eq_batchnorm` depend on every element of the minibatch, the backward pass of batch normalization couples all $m$ examples.
-    1. Derive by hand the gradient $\partial L / \partial x_i$ of a scalar loss $L$ with respect to each input $x_i$ of a 1D batch-norm layer, and show from your formula that $\sum_{i=1}^m \partial L / \partial x_i = 0$ identically.
-    1. Implement your backward formula and verify that it matches automatic differentiation to machine precision.
+1. [code] **批量归一化的反向传播。** ● 因为 :eqref:`eq_batchnorm` 里的 $\hat{\mu}_\mathcal{B}$ 和 $\hat{\sigma}^2_\mathcal{B}$ 依赖于小批量的每一个元素，批量归一化的反向传播把全部 $m$ 个样本耦合在一起。
+    1. 手工推导标量损失 $L$ 关于一维批量归一化层每个输入 $x_i$ 的梯度 $\partial L / \partial x_i$，并由你的公式说明 $\sum_{i=1}^m \partial L / \partial x_i = 0$ 恒成立。
+    1. 实现你的反向公式，并验证它与自动微分（automatic differentiation）在机器精度（machine precision）内一致。
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/83)
+[讨论](https://d2l.discourse.group/t/83)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/84)
+[讨论](https://d2l.discourse.group/t/84)
 :end_tab:
 
 :begin_tab:`tensorflow`
-[Discussions](https://d2l.discourse.group/t/330)
+[讨论](https://d2l.discourse.group/t/330)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/18005)
+[讨论](https://d2l.discourse.group/t/18005)
 :end_tab:
 
 <!-- slides -->
@@ -1027,17 +752,17 @@ hundred layers.
 ::: {.cover}
 [Dive into Deep Learning · §7.3]{.kicker}
 
-Normalization Layers<br>**minibatch standardization · scale invariance & self-stabilizing LR · training vs. eval modes · LayerNorm & GroupNorm**
+归一化层（Normalization Layers）<br>**小批量上的标准化 · 尺度不变性与自稳定的学习率 · 训练模式与评估模式 · LayerNorm 与 GroupNorm**
 :::
 :::
 
-::: {.slide title="Why Unnormalized Networks Have Fragile Learning Rates"}
-[Motivation & Scale Drift]{.kicker}
+::: {.slide title="未归一化的网络为什么学习率很脆弱（Why Unnormalized Networks Have Fragile Learning Rates）"}
+[动机与尺度漂移]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Sigmoid & ReLU scale drift:** LeNet stalls at $\eta = 0.1$ ($\approx 60\%$) and only trains inside a narrow $3\times$ band ($\eta_0 \in [1, 3]$); NiN and GoogLeNet diverge at $\eta_0 = 0.1$.
-- **Initialization only holds at step 0:** Once gradient steps update weights, layer activation and gradient scales drift apart unless actively normalized.
+- **Sigmoid 与 ReLU 的尺度漂移：** LeNet 在 $\eta = 0.1$ 时停滞（$\approx 60\%$），并且只在一条狭窄的 $3\times$ 区间里才能训练成功（$\eta_0 \in [1, 3]$）；NiN 和 GoogLeNet 在 $\eta_0 = 0.1$ 时发散。
+- **初始化只在第 0 步成立：** 梯度步一开始更新权重，各层激活的尺度和梯度的尺度就会彼此漂开，除非主动做归一化。
 :::
 
 ::: {.col .fig .big}
@@ -1046,15 +771,15 @@ Normalization Layers<br>**minibatch standardization · scale invariance & self-s
 :::
 :::
 
-::: {.slide title="Batch Normalization: Standardizing Over a Minibatch"}
-[Mathematical Formulation]{.kicker}
+::: {.slide title="批量归一化：在小批量上做标准化（Batch Normalization: Standardizing Over a Minibatch）"}
+[数学表述]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\textrm{BN}(x_i) = \gamma \, \frac{x_i - \hat{\mu}_\mathcal{B}}{\sqrt{\hat{\sigma}^2_\mathcal{B} + \epsilon}} + \beta$$
 
-- **Minibatch moments:** $\hat{\mu}_\mathcal{B} = \frac{1}{m}\sum_{i=1}^m x_i$ and $\hat{\sigma}^2_\mathcal{B} = \frac{1}{m}\sum_{i=1}^m (x_i - \hat{\mu}_\mathcal{B})^2$ ($\epsilon = 10^{-5}$).
-- **Affine restore ($\gamma, \beta$):** Learnable scale (init $1$) and shift (init $0$) per feature preserve expressive power.
+- **小批量的矩（moment）：** $\hat{\mu}_\mathcal{B} = \frac{1}{m}\sum_{i=1}^m x_i$，$\hat{\sigma}^2_\mathcal{B} = \frac{1}{m}\sum_{i=1}^m (x_i - \hat{\mu}_\mathcal{B})^2$（$\epsilon = 10^{-5}$）。
+- **用仿射把表示能力还回来（$\gamma, \beta$）：** 每个特征有可学习的尺度（初值 $1$）和偏移（初值 $0$），表达能力因此还在。
 :::
 
 ::: {.col .fig}
@@ -1063,13 +788,13 @@ $$\textrm{BN}(x_i) = \gamma \, \frac{x_i - \hat{\mu}_\mathcal{B}}{\sqrt{\hat{\si
 :::
 :::
 
-::: {.slide title="Concrete Standardization & Why Pre-BN Biases Vanish"}
-[Invariance to Affine Shifts]{.kicker}
+::: {.slide title="具体的标准化，以及批量归一化之前的偏置为什么会消失（Concrete Standardization & Why Pre-BN Biases Vanish）"}
+[对仿射偏移的不变性]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Shift & scale invariance:** $(2, 4, 6, 8)$, $(20, 40, 60, 80)$, and $(102, 104, 106, 108)$ all standardize to $(-1.34, -0.45, 0.45, 1.34)$.
-- **Why set `bias=False` before BN:** In $x_i = \mathbf{w}^\top \mathbf{h}_i + b$, the bias $b$ shifts $\hat{\mu}_\mathcal{B}$ by $+b$ and cancels identically in $x_i - \hat{\mu}_\mathcal{B}$ ($\partial L / \partial b = 0$).
+- **偏移与尺度上的不变：** $(2, 4, 6, 8)$、$(20, 40, 60, 80)$ 和 $(102, 104, 106, 108)$ 都会标准化成 $(-1.34, -0.45, 0.45, 1.34)$。
+- **为什么在批量归一化之前设 `bias=False`：** 在 $x_i = \mathbf{w}^\top \mathbf{h}_i + b$ 里，偏置 $b$ 把 $\hat{\mu}_\mathcal{B}$ 平移了 $+b$，并在 $x_i - \hat{\mu}_\mathcal{B}$ 里恰好抵消（$\partial L / \partial b = 0$）。
 :::
 
 ::: {.col .fig .big}
@@ -1078,15 +803,15 @@ $$\textrm{BN}(x_i) = \gamma \, \frac{x_i - \hat{\mu}_\mathcal{B}}{\sqrt{\hat{\si
 :::
 :::
 
-::: {.slide title="Scale Invariance and Self-Stabilizing Learning Rates"}
-[Optimization Theory]{.kicker}
+::: {.slide title="尺度不变性与自稳定的学习率（Scale Invariance and Self-Stabilizing Learning Rates）"}
+[优化理论]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\textrm{BN}(a\mathbf{w}^\top \mathbf{h}_i) = \textrm{BN}(\mathbf{w}^\top \mathbf{h}_i) \implies \nabla_{\mathbf{w}} L(a\mathbf{w}) = \frac{1}{a} \nabla_{\mathbf{w}} L(\mathbf{w})$$
 
-- **Orthogonal gradients ($\mathbf{w}^\top \mathbf{g} = 0$):** By Pythagoras, $\|\mathbf{w} - \eta \mathbf{g}\|^2 = \|\mathbf{w}\|^2 + \eta^2 \|\mathbf{g}\|^2$.
-- **Self-stabilizing LR:** Large $\eta$ grows $\|\mathbf{w}\|$, which automatically damps subsequent gradients by $1/\|\mathbf{w}\|$.
+- **正交的梯度（$\mathbf{w}^\top \mathbf{g} = 0$）：** 由勾股定理（Pythagorean theorem），$\|\mathbf{w} - \eta \mathbf{g}\|^2 = \|\mathbf{w}\|^2 + \eta^2 \|\mathbf{g}\|^2$。
+- **自稳定的学习率：** 很大的 $\eta$ 会让 $\|\mathbf{w}\|$ 变大，随后的梯度就自动按 $1/\|\mathbf{w}\|$ 被压小。
 :::
 
 ::: {.col .fig}
@@ -1095,13 +820,13 @@ $$\textrm{BN}(a\mathbf{w}^\top \mathbf{h}_i) = \textrm{BN}(\mathbf{w}^\top \math
 :::
 :::
 
-::: {.slide title="Batch Normalization in Dense vs. Convolutional Layers"}
-[Spatial Equivariance]{.kicker}
+::: {.slide title="全连接层与卷积层里的批量归一化（Batch Normalization in Dense vs. Convolutional Layers）"}
+[空间等变性]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Dense layers ($m \times d$):** Pools over axis `0` ($m$ examples per feature, shape $1 \times d$).
-- **Conv layers ($m$ examples, $c$ channels, $p \times q$ pixels):** Pools over the batch and both spatial axes ($m \cdot p \cdot q$ values per channel, one statistic per channel) to preserve spatial translation equivariance ($100{,}352$ values/channel in LeNet Conv1).
+- **全连接层（$m \times d$）：** 沿轴 `0` 做池化（每个特征 $m$ 个样本，形状 $1 \times d$）。
+- **卷积层（$m$ 个样本，$c$ 个通道，$p \times q$ 个像素）：** 在批量维和两个空间轴上做池化（每个通道 $m \cdot p \cdot q$ 个数，每个通道一个统计量），以保持空间上的平移等变性（LeNet 的 Conv1 里每个通道 $100{,}352$ 个数）。
 :::
 
 ::: {.col .fig .big}
@@ -1110,15 +835,15 @@ $$\textrm{BN}(a\mathbf{w}^\top \mathbf{h}_i) = \textrm{BN}(\mathbf{w}^\top \math
 :::
 :::
 
-::: {.slide title="Training Mode vs. Prediction Mode & Running Averages"}
-[Two Execution Modes]{.kicker}
+::: {.slide title="训练模式与预测模式，以及运行平均（Training Mode vs. Prediction Mode & Running Averages）"}
+[两种执行模式]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\hat{\mu} \leftarrow \rho\,\hat{\mu} + (1 - \rho)\,\hat{\mu}_\mathcal{B}, \qquad \hat{\sigma}^2 \leftarrow \rho\,\hat{\sigma}^2 + (1 - \rho)\,\hat{\sigma}^2_\mathcal{B}$$
 
-- **Train vs. eval split:** Training uses live batch stats $(\hat{\mu}_\mathcal{B}, \hat{\sigma}^2_\mathcal{B})$ and updates running buffers; eval freezes $(\hat{\mu}, \hat{\sigma}^2)$ for deterministic $N=1$ scoring.
-- **Pitfall:** Framework BatchNorm layers call the mixing weight `momentum`, but some define it as $1-\rho$ (e.g., $0.1$) and others as $\rho$ (e.g., $0.9$), so we pass explicit values whenever defaults differ.
+- **训练与评估分开：** 训练使用当场的小批量统计量 $(\hat{\mu}_\mathcal{B}, \hat{\sigma}^2_\mathcal{B})$，并更新运行中的缓冲区；评估则冻结 $(\hat{\mu}, \hat{\sigma}^2)$，以便在 $N=1$ 时给出确定的分数。
+- **陷阱：** 框架里的 BatchNorm 层把混合权重叫做 `momentum`，但有的把它定义成 $1-\rho$（例如 $0.1$），有的定义成 $\rho$（例如 $0.9$）。因此只要默认值不同，我们就显式传入数值。
 :::
 
 ::: {.col .fig}
@@ -1127,24 +852,24 @@ $$\hat{\mu} \leftarrow \rho\,\hat{\mu} + (1 - \rho)\,\hat{\mu}_\mathcal{B}, \qqu
 :::
 :::
 
-::: {.slide title="Implementing Batch Normalization from Scratch"}
-[From-Scratch Implementation]{.kicker}
+::: {.slide title="从零实现批量归一化（Implementing Batch Normalization from Scratch）"}
+[从零实现]{.kicker}
 
-Our `batch_norm` function branches on `training`, pooling over axis `0` for dense layers and axes `(0, 2, 3)` (or `(0, 1, 2)` in channels-last) for convolutional layers:
+我们的 `batch_norm` 函数按 `training` 分支：全连接层沿轴 `0` 做池化，卷积层沿轴 `(0, 2, 3)` 做池化（通道在后（channels-last）时则为 `(0, 1, 2)`）：
 
 @batch-norm-implementation-from-scratch-1
 :::
 
-::: {.slide title="Implementing the Stateful BatchNorm Layer"}
-[Trainable Params vs. Running Buffers]{.kicker}
+::: {.slide title="实现有状态的 BatchNorm 层（Implementing the Stateful BatchNorm Layer）"}
+[可训练参数与运行缓冲区]{.kicker}
 
-`BatchNorm` separates learnable `gamma`, `beta` from running buffers `moving_mean`, `moving_var`:
+`BatchNorm` 把可学习的 `gamma`、`beta` 和运行缓冲区 `moving_mean`、`moving_var` 分开：
 
 @batch-norm-implementation-from-scratch-2
 :::
 
-::: {.slide title="Verifying Against the Framework's Built-In Layer"}
-[Numerical Verification]{.kicker}
+::: {.slide title="对照框架自带的层做核验（Verifying Against the Framework's Built-In Layer）"}
+[数值核验]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
@@ -1157,23 +882,23 @@ Our `batch_norm` function branches on `training`, pooling over axis `0` for dens
 :::
 :::
 
-::: {.slide title="Adding Batch Normalization to LeNet (BNLeNet)"}
-[Concise Implementation]{.kicker}
+::: {.slide title="给 LeNet 加上批量归一化（Adding Batch Normalization to LeNet (BNLeNet)）"}
+[简洁实现]{.kicker}
 
-BatchNorm before LeNet's four hidden sigmoids adds only $226$ parameters to $61{,}706$:
+在 LeNet 的四个隐藏 sigmoid 之前加上 BatchNorm，只在 $61{,}706$ 个参数之上增加 $226$ 个：
 
 @batch-norm-concise-implementation-1
 :::
 
-::: {.slide title="Why Cosine Decay Stabilizes Running Statistics"}
-[Schedule & Running-Stat Interaction]{.kicker}
+::: {.slide title="为什么余弦衰减能稳住运行统计量（Why Cosine Decay Stabilizes Running Statistics）"}
+[调度与运行统计量的相互作用]{.kicker}
 
-Comparing `CosineLeNet` and `BNLeNet` over 10 epochs at peak learning rate $\eta_0 = 0.1$ demonstrates both faster convergence and why learning-rate decay is essential for batch normalization:
+在峰值学习率 $\eta_0 = 0.1$ 下把 `CosineLeNet` 和 `BNLeNet` 比 10 轮，既能看到收敛更快，也能看到为什么学习率衰减对批量归一化是必要的：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Immediate convergence at $\eta_0 = 0.1$:** Plain LeNet stalls at chance (10%) for several epochs and finishes near $\approx 60\%$, whereas `BNLeNet` clears $70\%$ in epoch 1 and reaches **$\approx 88\%$**.
-- **Eliminating running-stat lag:** Under a constant $\eta = 0.1$, weights keep jumping while running averages lag by $\sim 10$ steps, causing 10-point validation dips. Annealing $\eta_t \to 0$ lets weights settle so $(\hat{\mu}, \hat{\sigma}^2)$ lock onto the final network.
+- **在 $\eta_0 = 0.1$ 下马上就开始收敛：** 普通 LeNet 会在随机水平（10%）上停滞好几轮，结束时接近 $\approx 60\%$，而 `BNLeNet` 在第 1 轮就超过 $70\%$，并达到 **$\approx 88\%$**。
+- **去掉运行统计量的滞后：** 在恒定的 $\eta = 0.1$ 下，权重一直在跳，运行平均却滞后约 $\sim 10$ 步，验证准确率会出现 10 个百分点的下跌。把 $\eta_t$ 退火到 0，权重才能安定，$(\hat{\mu}, \hat{\sigma}^2)$ 于是锁定到最终的网络。
 :::
 
 ::: {.col .fig}
@@ -1182,15 +907,15 @@ Comparing `CosineLeNet` and `BNLeNet` over 10 epochs at peak learning rate $\eta
 :::
 :::
 
-::: {.slide title="A 300-Fold Usable Learning-Rate Band"}
-[Empirical Scale Invariance]{.kicker}
+::: {.slide title="300 倍宽的可用学习率区间（A 300-Fold Usable Learning-Rate Band）"}
+[尺度不变性的实证]{.kicker}
 
-Sweeping the peak learning rate $\eta_0 \in \{0.03, 0.1, 0.3, 1, 3, 10\}$ over 10 epochs confirms the self-stabilizing scale-invariance prediction:
+把峰值学习率 $\eta_0 \in \{0.03, 0.1, 0.3, 1, 3, 10\}$ 做 10 轮的扫描，证实了自稳定的尺度不变性这一预测：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Unnormalized LeNet ($3\times$ band):** Succeeds only inside a narrow window around $\eta_0 \in [1, 3]$ ($84\text{--}87\%$); below $1$ gradients are too weak, and at $10$ runs become erratic or stall at chance.
-- **Normalized `BNLeNet` ($300\times$ band):** Clears $\approx 85\%$ at **every** peak rate from $0.03$ to $10$, reaching $\approx 91\%$ for $\eta_0 \ge 1$ (limited at still higher rates only because the final linear output layer is unnormalized).
+- **未归一化的 LeNet（$3\times$ 区间）：** 只在 $\eta_0 \in [1, 3]$ 附近的窄窗口里成功（$84\text{--}87\%$）；低于 $1$ 时梯度太弱，到 $10$ 时运行变得不稳定，或者停滞在随机水平。
+- **归一化后的 `BNLeNet`（$300\times$ 区间）：** 从 $0.03$ 到 $10$ 的**每一个**峰值学习率都超过 $\approx 85\%$，在 $\eta_0 \ge 1$ 时达到 $\approx 91\%$（再往上会碰到上限，只是因为最后的线性输出层没有归一化）。
 :::
 
 ::: {.col .fig}
@@ -1199,13 +924,13 @@ Sweeping the peak learning rate $\eta_0 \in \{0.03, 0.1, 0.3, 1, 3, 10\}$ over 1
 :::
 :::
 
-::: {.slide title="When Batch Stats Fail: Small Batches & Sequences"}
-[Limits of Minibatch Coupling]{.kicker}
+::: {.slide title="批量统计量何时失效：小批量与序列（When Batch Stats Fail: Small Batches & Sequences）"}
+[小批量耦合的限度]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Micro-batch collapse ($m \le 2$):** In a dense layer at $m=1$, $x_1 = \hat{\mu}_\mathcal{B} \implies \textrm{BN}(x_1) \equiv \beta$ (zero gradient). On ImageNet at 2 images/GPU, BN ResNet-50 error spikes from $23.6\%$ to **$34.7\%$**.
-- **Train–test drift & sequences:** Running stats drift during domain fine-tuning, and causal autoregressive sequences cannot pool across tokens or examples.
+- **微批量（micro-batch）崩溃（$m \le 2$）：** 全连接层在 $m=1$ 时，$x_1 = \hat{\mu}_\mathcal{B} \implies \textrm{BN}(x_1) \equiv \beta$（梯度为零）。ImageNet 上每张 GPU 2 张图像时，带 BatchNorm 的 ResNet-50 错误率从 $23.6\%$ 升到 **$34.7\%$**。
+- **训练–测试漂移与序列：** 跨域微调时运行统计量会漂移，而因果（causal）的自回归（autoregressive）序列（sequence）不能跨词元或跨样本做池化。
 :::
 
 ::: {.col .fig .big}
@@ -1214,16 +939,16 @@ Sweeping the peak learning rate $\eta_0 \in \{0.03, 0.1, 0.3, 1, 3, 10\}$ over 1
 :::
 :::
 
-::: {.slide title="Layer, Group, and Instance Normalization"}
-[Single-Example Normalizers]{.kicker}
+::: {.slide title="层归一化、组归一化与实例归一化（Layer, Group, and Instance Normalization）"}
+[单样本的归一化器]{.kicker}
 
-Every alternative normalizer applies the exact same formula $\gamma (x - \hat{\mu})/\sqrt{\hat{\sigma}^2 + \epsilon} + \beta$ but computes $(\hat{\mu}, \hat{\sigma}^2)$ *strictly within each individual example* ($N$ axis unpooled):
+每一种替代的归一化器都使用完全相同的公式 $\gamma (x - \hat{\mu})/\sqrt{\hat{\sigma}^2 + \epsilon} + \beta$，但 $(\hat{\mu}, \hat{\sigma}^2)$ *严格在每一个单独的样本内部*计算（$N$ 轴不做池化）：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Layer Normalization (LN):** Normalizes within one example across all channels/features (in Transformers and ConvNeXt, across the $C$ channels at each individual token or pixel position).
-- **Group Normalization (GN):** Splits $C$ channels into $G$ groups (typically $G=32$) and pools over $(C/G) \times H \times W$ per example.
-- **Instance Normalization (IN):** The $G = C$ limit, normalizing each individual $(N, C)$ spatial map over $H \times W$.
+- **层归一化（LN）：** 在一个样本内部、跨全部通道或特征做归一化（在 Transformer 和 ConvNeXt 里，是在每个词元或像素位置上跨 $C$ 个通道）。
+- **组归一化（GN）：** 把 $C$ 个通道分成 $G$ 组（通常 $G=32$），对每个样本在 $(C/G) \times H \times W$ 上做池化。
+- **实例归一化（IN）：** $G = C$ 这一端，对每一张单独的 $(N, C)$ 空间图在 $H \times W$ 上做归一化。
 :::
 
 ::: {.col .fig}
@@ -1232,17 +957,17 @@ Every alternative normalizer applies the exact same formula $\gamma (x - \hat{\m
 :::
 :::
 
-::: {.slide title="Group Normalization Holds Steady at 2 Images per GPU"}
-[Batch-Size Independence]{.kicker}
+::: {.slide title="每张 GPU 两张图像时，组归一化依然稳住（Group Normalization Holds Steady at 2 Images per GPU）"}
+[与批量大小无关]{.kicker}
 
-Verifying `GroupNorm` in code and on ImageNet shows why single-example normalizers require no running averages and never degrade at small batch sizes:
+在代码里和在 ImageNet 上核验 `GroupNorm`，可以看出为什么单样本的归一化器不需要运行平均，也从不因为批量变小而变差：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Exact single-example invariance:** Evaluating `gn(X[:1])` produces the exact same tensor as `gn(X)[:1]` (zero train/eval split).
-- **ResNet-50 ImageNet top-1 error (Wu & He, 2018):**
-  - At **32 images/GPU:** BatchNorm $23.6\%$ vs. GroupNorm $24.1\%$ ($0.5\%$ edge for BN's minibatch noise).
-  - At **2 images/GPU:** BatchNorm spikes to **$34.7\%$**, while GroupNorm stays unchanged at **$24.1\%$**.
+- **严格的单样本不变性：** 计算 `gn(X[:1])` 得到的张量与 `gn(X)[:1]` 完全相同（训练和评估没有分裂）。
+- **ResNet-50 在 ImageNet 上的 top-1 错误率（Wu 与 He，2018）：**
+  - **每张 GPU 32 张图像：** BatchNorm $23.6\%$，组归一化 $24.1\%$（BatchNorm 的小批量噪声占了 $0.5\%$ 的优势）。
+  - **每张 GPU 2 张图像：** BatchNorm 升到 **$34.7\%$**，组归一化则保持 **$24.1\%$** 不变。
 :::
 
 ::: {.col .fig}
@@ -1251,15 +976,15 @@ Verifying `GroupNorm` in code and on ImageNet shows why single-example normalize
 :::
 :::
 
-::: {.slide title="Normalizer-Free Networks & Direct Weight Scaling"}
-[Alternative Scale Control]{.kicker}
+::: {.slide title="无归一化器网络与直接的权重缩放（Normalizer-Free Networks & Direct Weight Scaling）"}
+[另一种尺度控制]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\hat{W}_{o,i,k} = \gamma \cdot \frac{W_{o,i,k} - \mu_{W_o}}{\sqrt{N_{\text{in}}}\,\sigma_{W_o} + \epsilon}$$
 
-- **NFNets (Brock et al., 2021):** Standardize filter weights directly and apply Adaptive Gradient Clipping ($\|\mathbf{G}_l\|_F / \|\mathbf{W}_l\|_F \le \lambda$).
-- **Takeaway:** Confirms that preserving signal scale across depth is the core role of normalization.
+- **NFNets（Brock 等人，2021）：** 直接标准化滤波器（filter）的权重，并施加自适应梯度裁剪（$\|\mathbf{G}_l\|_F / \|\mathbf{W}_l\|_F \le \lambda$）。
+- **要点：** 这证实，让信号尺度在深度上保持住，才是归一化的核心作用。
 :::
 
 ::: {.col .fig}
@@ -1268,32 +993,32 @@ $$\hat{W}_{o,i,k} = \gamma \cdot \frac{W_{o,i,k} - \mu_{W_o}}{\sqrt{N_{\text{in}
 :::
 :::
 
-::: {.slide title="Concept Check: Normalization Axes, Buffers & Eval Bugs"}
-[Concept Check]{.kicker}
+::: {.slide title="概念检查：归一化的轴、缓冲区与评估中的错误（Concept Check: Normalization Axes, Buffers & Eval Bugs）"}
+[概念检查]{.kicker}
 
-Work out these three concrete normalization problems:
+请解答下面三个具体的归一化问题：
 
-1. **Element counts per mean:** A convolutional layer has $N = 16$ examples, $C = 64$ channels, and $H \times W = 32 \times 32$ spatial positions. How many scalar activations are averaged to compute a single mean $\hat{\mu}$ in (a) 2D batch normalization, (b) group normalization ($G = 16$), and (c) per-pixel channel layer normalization (as in ConvNeXt)?
-2. **Trainable parameters vs. buffers:** How many trainable parameters and how many non-trainable running buffers does a 64-channel 2D batch-normalization layer add?
-3. **Training mode at $N=1$:** What happens if you accidentally evaluate a dense 1D batch-normalized network in training mode with batch size $N=1$?
+1. **每个均值平均了多少元素：** 一个卷积层有 $N = 16$ 个样本，$C = 64$ 个通道，空间位置 $H \times W = 32 \times 32$。计算单个均值 $\hat{\mu}$ 时，(a) 二维批量归一化、(b) 组归一化（$G = 16$）、(c) 逐像素的通道层归一化（如 ConvNeXt）各自平均多少个标量激活？
+2. **可训练参数与缓冲区：** 一个 64 通道的二维批量归一化层，会增加多少可训练参数，多少不可训练的运行缓冲区？
+3. **$N=1$ 时的训练模式：** 如果不小心在训练模式下、用批量大小 $N=1$ 去评估一个做了一维稠密批量归一化的网络，会发生什么？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. **(a) BatchNorm:** pools over $(N, H, W) \implies 16 \cdot 32 \cdot 32 = 16{,}384$ elements. **(b) GroupNorm($G=16$):** pools over $(C/G, H, W) = (4, 32, 32) \implies 4{,}096$ elements. **(c) Per-pixel LayerNorm:** pools over $C \implies 64$ elements.
-2. **128 trainable parameters** ($\gamma, \beta \in \mathbb{R}^{64}$) and **128 non-trainable buffers** (`moving_mean`, `moving_var` $\in \mathbb{R}^{64}$).
-3. Every feature equals its own mean ($x_1 - \hat{\mu}_\mathcal{B} = 0$), so every normalized layer outputs constant $\beta$ regardless of the input image (or raises a framework `ValueError`).
+1. **(a) 批量归一化：** 在 $(N, H, W)$ 上做池化 $\implies 16 \cdot 32 \cdot 32 = 16{,}384$ 个元素。**(b) 组归一化（$G=16$）：** 在 $(C/G, H, W) = (4, 32, 32)$ 上做池化 $\implies 4{,}096$ 个元素。**(c) 逐像素的层归一化：** 在 $C$ 上做池化 $\implies 64$ 个元素。
+2. **128 个可训练参数**（$\gamma, \beta \in \mathbb{R}^{64}$）和 **128 个不可训练的缓冲区**（`moving_mean`、`moving_var` $\in \mathbb{R}^{64}$）。
+3. 每个特征都等于它自己的均值（$x_1 - \hat{\mu}_\mathcal{B} = 0$），因此每一个被归一化的层都不管输入图像是什么，都输出常数 $\beta$（或者抛出框架的 `ValueError`）。
 :::
 :::
 
-::: {.slide title="Summary: Key Takeaways on Normalization Layers"}
-[Summary]{.kicker}
+::: {.slide title="小结：归一化层的要点（Summary: Key Takeaways on Normalization Layers）"}
+[小结]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **BatchNorm (BN):** Pools $(N, H, W)$ per channel $C$; uses running stats $(\hat{\mu}, \hat{\sigma}^2)$ at eval and folds into conv weights ($N \ge 16$).
-- **GroupNorm (GN, $G=32$):** Pools $(C/G, H, W)$ per example $N$; batch-size independent for detection/segmentation ($N=1\text{--}2$).
-- **Per-Pixel LN & InstanceNorm:** LN pools $(C,)$ per token/pixel (ViT, ConvNeXt); IN pools $(H, W)$ per channel (style transfer).
+- **BatchNorm（BN）：** 对每个通道 $C$ 在 $(N, H, W)$ 上做池化；评估时使用运行统计量 $(\hat{\mu}, \hat{\sigma}^2)$，并可折进卷积权重（$N \ge 16$）。
+- **GroupNorm（GN，$G=32$）：** 对每个样本 $N$ 在 $(C/G, H, W)$ 上做池化；与批量大小无关，用于检测和分割（$N=1\text{--}2$）。
+- **逐像素的层归一化与实例归一化：** 层归一化对每个词元或像素在 $(C,)$ 上做池化（视觉 Transformer（Vision Transformer, ViT）、ConvNeXt）；实例归一化对每个通道在 $(H, W)$ 上做池化（风格迁移（style transfer））。
 :::
 
 ::: {.col .fig .big}
@@ -1301,4 +1026,3 @@ Work out these three concrete normalization problems:
 :::
 :::
 :::
-

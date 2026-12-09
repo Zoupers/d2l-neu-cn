@@ -68,6 +68,115 @@ def pseudo_file(tmp):
     return p
 
 
+# Enough of a DOM to run the TOC gloss script: element trees, TreeWalker,
+# querySelectorAll for the prune step, and a document that makes the script's
+# startup (querySelectorAll + DOMContentLoaded) a no-op.
+_TOC_DOM_SHIM = r'''
+function text(value) {
+  var node = { nodeType: 3, nodeValue: value, parentNode: null, childNodes: [] };
+  Object.defineProperty(node, "textContent", {
+    get: function () { return this.nodeValue; }
+  });
+  return node;
+}
+function matchesPrune(el) {
+  var name = el.nodeName.toLowerCase();
+  if (name === "code" || name === "em" || name === "strong" ||
+      name === "mjx-container") return true;
+  return /(?:^|\s)(?:math|katex)(?:\s|$)/.test(el.className || "");
+}
+function queryAll(root, out) {
+  for (var i = 0; i < root.childNodes.length; i++) {
+    var c = root.childNodes[i];
+    if (c.nodeType !== 1) continue;
+    if (matchesPrune(c)) out.push(c);
+    queryAll(c, out);
+  }
+}
+function el(name, opts, kids) {
+  var node = {
+    nodeType: 1,
+    nodeName: name.toUpperCase(),
+    className: (opts && opts.className) || "",
+    childNodes: [],
+    parentNode: null
+  };
+  Object.defineProperty(node, "textContent", {
+    get: function () {
+      var s = "";
+      for (var i = 0; i < this.childNodes.length; i++)
+        s += this.childNodes[i].textContent;
+      return s;
+    }
+  });
+  node.querySelectorAll = function () {
+    var out = [];
+    queryAll(this, out);
+    return out;
+  };
+  node.remove = function () {
+    var p = this.parentNode;
+    if (!p) return;
+    var i = p.childNodes.indexOf(this);
+    if (i >= 0) p.childNodes.splice(i, 1);
+    this.parentNode = null;
+  };
+  (kids || []).forEach(function (k) {
+    if (typeof k === "string") k = text(k);
+    k.parentNode = node;
+    node.childNodes.push(k);
+  });
+  return node;
+}
+function walkText(root, out) {
+  for (var i = 0; i < root.childNodes.length; i++) {
+    var c = root.childNodes[i];
+    if (c.nodeType === 3) out.push(c);
+    else if (c.nodeType === 1) walkText(c, out);
+  }
+}
+function codeTexts(root) {
+  var out = [];
+  function walk(n) {
+    for (var i = 0; i < n.childNodes.length; i++) {
+      var c = n.childNodes[i];
+      if (c.nodeType !== 1) continue;
+      if (c.nodeName === "CODE") out.push(c.textContent);
+      walk(c);
+    }
+  }
+  walk(root);
+  return out;
+}
+function countTag(root, name) {
+  var n = 0;
+  function walk(el) {
+    for (var i = 0; i < el.childNodes.length; i++) {
+      var c = el.childNodes[i];
+      if (c.nodeType !== 1) continue;
+      if (c.nodeName === name) n++;
+      walk(c);
+    }
+  }
+  walk(root);
+  return n;
+}
+var NodeFilter = { SHOW_TEXT: 4 };
+var document = {
+  readyState: "complete",
+  addEventListener: function () {},
+  querySelectorAll: function () { return []; },
+  createTreeWalker: function (root) {
+    var list = [];
+    walkText(root, list);
+    var i = 0;
+    return { nextNode: function () { return i < list.length ? list[i++] : null; } };
+  }
+};
+global.setTimeout = function () {};
+'''
+
+
 class EnglishIsIdentity(unittest.TestCase):
     def test_templates_render_without_placeholders(self):
         with Env():
@@ -147,6 +256,180 @@ class PseudoLocale(unittest.TestCase):
             self.assertIn('#TOC a', head)
             self.assertEqual(head.count('<style>'), 1)
             self.assertIn('line-height: 1.5', head)
+
+    def test_toc_gloss_splits_across_code_and_math(self):
+        # The margin TOC is ~200px. A gloss split by <code> or math used to
+        # survive (the regex only rewrote the last text node, often just
+        # "）") and wrap to four lines. Names and formulas after the gloss stay.
+        with Env(D2L_LANG='zh'):
+            script = i18n._TOC_GLOSS_JS
+        self.assertTrue(script.startswith('<script>\n'))
+        self.assertTrue(script.rstrip().endswith('</script>'))
+        js = script.strip()[len('<script>'):]
+        js = js[:js.rindex('</script>')]
+        js = js.replace(
+            '})();',
+            '  globalThis.d2lStripTocGloss = strip;\n})();',
+            1)
+        cases = r'''
+[
+  ["code inside the gloss",
+   el("a", {}, [
+     el("span", {className: "header-section-number"}, ["11.1.4"]),
+     " 可配置的 ",
+     el("code", {}, ["TransformerBlock"]),
+     "（A Configurable ",
+     el("code", {}, ["TransformerBlock"]),
+     "）\n"
+   ]),
+   "11.1.4 可配置的 TransformerBlock",
+   ["TransformerBlock"]],
+  ["install uv",
+   el("span", {className: "menu-text"}, [
+     "安装 ", el("code", {}, ["uv"]),
+     "（Installing ", el("code", {}, ["uv"]), "）"
+   ]),
+   "安装 uv",
+   ["uv"]],
+  ["plain gloss",
+   el("a", {}, ["归一化（Normalization）"]),
+   "归一化",
+   []],
+  ["ascii parens inside the gloss",
+   el("a", {}, ["查询–键归一化（Query–Key Normalization (QK-Norm)）"]),
+   "查询–键归一化",
+   []],
+  ["single word",
+   el("a", {}, ["损失（loss）"]),
+   "损失",
+   []],
+  ["space before the gloss",
+   el("a", {}, ["标题 （English Gloss）"]),
+   "标题",
+   []],
+  ["two glosses",
+   el("a", {}, ["标题（First Gloss）（Second Gloss）"]),
+   "标题",
+   []],
+  ["chinese note stays",
+   el("a", {}, ["模型选择（K 折交叉验证）"]),
+   "模型选择（K 折交叉验证）",
+   []],
+  ["chinese note then gloss",
+   el("a", {}, ["权重平均（指数移动平均）（Weight Averaging (EMA)）"]),
+   "权重平均（指数移动平均）",
+   []],
+  ["gloss is not trailing",
+   el("a", {}, ["掩码语言建模（masked language modeling, MLM）目标"]),
+   "掩码语言建模（masked language modeling, MLM）目标",
+   []],
+  ["gloss then a code name",
+   el("a", {}, [
+     "图像块即词元（Patches as Tokens）（",
+     el("code", {}, ["PatchEmbedding"]),
+     "）"
+   ]),
+   "图像块即词元（PatchEmbedding）",
+   ["PatchEmbedding"]],
+  ["cls token gloss",
+   el("a", {}, [
+     el("code", {}, ["<cls>"]),
+     " 词元、位置嵌入与 ",
+     el("code", {}, ["ViT"]),
+     "（The ",
+     el("code", {}, ["<cls>"]),
+     " Token, Position Embeddings, and ViT）"
+   ]),
+   "<cls> 词元、位置嵌入与 ViT",
+   ["<cls>", "ViT"]],
+  ["emphasis inside the gloss",
+   el("a", {}, [
+     "前向传播（The ", el("em", {}, ["Forward"]), " Pass）"
+   ]),
+   "前向传播",
+   []],
+  ["gloss then a formula",
+   el("a", {}, [
+     "六次浮点运算（Six FLOPs per Parameter and Token）（",
+     el("span", {className: "math inline"}, ["\\(C \\approx 6 N D\\)"]),
+     "）"
+   ]),
+   "六次浮点运算（\\(C \\approx 6 N D\\)）",
+   []],
+  ["gloss then two formulas",
+   el("a", {}, [
+     "参数计数（Counting Parameters and FLOPs）（",
+     el("span", {className: "math inline"}, ["\\(N \\approx 12 L d^2\\)"]),
+     "，",
+     el("span", {className: "math inline"}, ["\\(C \\approx 6 N D\\)"]),
+     "）"
+   ]),
+   "参数计数（\\(N \\approx 12 L d^2\\)，\\(C \\approx 6 N D\\)）",
+   []],
+  ["gloss then a formula with CJK",
+   el("a", {}, [
+     "计算最优划分（The Compute-Optimal Split）（",
+     el("span", {className: "math inline"}, ["\\(N^*(C)\\)"]),
+     " 与 ",
+     el("span", {className: "math inline"}, ["\\(D^*(C)\\)"]),
+     "）"
+   ]),
+   "计算最优划分（\\(N^*(C)\\) 与 \\(D^*(C)\\)）",
+   []],
+  ["formula alone stays",
+   el("a", {}, [
+     "近似（",
+     el("span", {className: "math inline"}, ["\\(C \\approx 6ND\\)"]),
+     "）"
+   ]),
+   "近似（\\(C \\approx 6ND\\)）",
+   []],
+  ["math before a gloss that also contains math",
+   el("a", {}, [
+     "堆叠的 ",
+     el("span", {className: "math inline"}, ["\\(3 \\times 3\\)"]),
+     " 卷积（Stacks of ",
+     el("span", {className: "math inline"}, ["\\(3 \\times 3\\)"]),
+     " Convolutions）"
+   ]),
+   "堆叠的 \\(3 \\times 3\\) 卷积",
+   []]
+]
+'''
+        program = _TOC_DOM_SHIM + js + r'''
+var cases = ''' + cases + r''';
+var failed = 0;
+cases.forEach(function (c) {
+  var name = c[0], node = c[1], want = c[2], wantCodes = c[3];
+  d2lStripTocGloss(node);
+  d2lStripTocGloss(node);
+  var got = node.textContent;
+  var codes = codeTexts(node);
+  var ems = countTag(node, "EM");
+  var ok = got === want && codes.join("\n") === wantCodes.join("\n") && ems === 0;
+  if (!ok) {
+    failed++;
+    console.log("FAIL " + name);
+    console.log("  got:  " + JSON.stringify(got));
+    console.log("  want: " + JSON.stringify(want));
+    console.log("  codes: " + JSON.stringify(codes) + " want " + JSON.stringify(wantCodes));
+    console.log("  ems: " + ems);
+  }
+});
+if (!globalThis.d2lStripTocGloss) {
+  console.log("FAIL strip was not exported");
+  failed++;
+}
+if (failed) process.exit(1);
+console.log("ok " + cases.length);
+'''
+        proc = subprocess.run(['node', '--check', '-'], input=program,
+                              capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        proc = subprocess.run(['node', '-'], input=program,
+                              capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn('ok ', proc.stdout)
 
     def test_emphasis_setting(self):
         with Env():

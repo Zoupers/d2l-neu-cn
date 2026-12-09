@@ -341,34 +341,137 @@ RTL_DECK_CSS = ('[dir=rtl] .reveal .progress span { transform-origin: 100% 0; } 
                 '[dir=rtl] .reveal code { direction: ltr; unicode-bidi: isolate; }')
 
 
-# Drop a trailing fullwidth gloss, （English）, from navigation titles. The
-# page heading keeps it. Only a parenthesis with no CJK and at least one
-# Latin letter is a gloss, so （K 折交叉验证） stays.
-_TOC_GLOSS_JS = (
-    '<script>\n'
-    '(function () {\n'
-    '  var re = /（[^（）\\u4e00-\\u9fff]*[A-Za-z][^（）\\u4e00-\\u9fff]*）\\s*$/;\n'
-    '  function strip(el) {\n'
-    '    var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);\n'
-    '    var last = null, node;\n'
-    '    while ((node = walker.nextNode())) last = node;\n'
-    '    if (!last) return;\n'
-    '    var next = last.nodeValue.replace(re, "");\n'
-    '    if (next !== last.nodeValue) last.nodeValue = next;\n'
-    '  }\n'
-    '  function run() {\n'
-    '    document.querySelectorAll('
-    '"#quarto-sidebar .menu-text, #d2l-drawer .menu-text, '
-    '#TOC a, nav[role=\\"doc-toc\\"] a").forEach(strip);\n'
-    '  }\n'
-    '  if (document.readyState === "loading")\n'
-    '    document.addEventListener("DOMContentLoaded", run);\n'
-    '  else run();\n'
-    '  document.addEventListener("DOMContentLoaded", function () {'
-    ' setTimeout(run, 0); });\n'
-    '})();\n'
-    '</script>'
-)
+# Drop a trailing fullwidth English gloss from navigation titles. The page
+# heading keeps it. The gloss is often not one text node: inline code and
+# math split it, as in 可配置的 `TransformerBlock`（A Configurable
+# `TransformerBlock`）, and the old last-text-node replace left that English
+# in the 200px margin TOC. A parenthesis whose only Latin letters sit inside
+# code or math is a name or a formula and stays; （K 折交叉验证） stays because
+# it contains CJK. An English gloss immediately before one of those is still
+# dropped, so 图像块即词元（Patches as Tokens）（`PatchEmbedding`） keeps the name.
+_TOC_GLOSS_JS = r'''<script>
+(function () {
+  function textNodes(el) {
+    var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    var nodes = [], node;
+    while ((node = walker.nextNode())) nodes.push(node);
+    return nodes;
+  }
+  function joined(nodes) {
+    var text = '';
+    for (var i = 0; i < nodes.length; i++) text += nodes[i].nodeValue;
+    return text;
+  }
+  // Latin letters that live only inside inline code or math are a name or a
+  // formula, not the prose of a translation.
+  function inAtom(node, root) {
+    for (var p = node.parentNode; p && p !== root; p = p.parentNode) {
+      if (p.nodeName === 'CODE' || p.nodeName === 'MJX-CONTAINER') return true;
+      var cls = p.className;
+      if (typeof cls === 'string' &&
+          /(^|\s)(?:math|katex)(?:\s|$)/.test(cls)) return true;
+    }
+    return false;
+  }
+  function matchingOpen(text, close) {
+    var depth = 0;
+    for (var i = close; i >= 0; i--) {
+      var c = text.charAt(i);
+      if (c === '）') depth++;
+      else if (c === '（') {
+        depth--;
+        if (depth === 0) return i;
+      }
+    }
+    return -1;
+  }
+  // [open, close] of the fullwidth parenthesis that ends the title.
+  function trailingParen(text) {
+    var end = text.length;
+    while (end > 0 && /\s/.test(text.charAt(end - 1))) end--;
+    if (!end || text.charAt(end - 1) !== '）') return null;
+    var open = matchingOpen(text, end - 1);
+    if (open < 0) return null;
+    return [open, end - 1];
+  }
+  function outsideText(nodes, root, open, close) {
+    var offset = 0, out = '';
+    for (var i = 0; i < nodes.length; i++) {
+      var v = nodes[i].nodeValue;
+      var a = Math.max(0, open + 1 - offset);
+      var b = Math.min(v.length, close - offset);
+      if (a < b && !inAtom(nodes[i], root)) out += v.slice(a, b);
+      offset += v.length;
+    }
+    return out;
+  }
+  function isGloss(nodes, root, open, close) {
+    var prose = outsideText(nodes, root, open, close);
+    return /[A-Za-z]/.test(prose) && !/[\u4e00-\u9fff]/.test(prose);
+  }
+  function deleteRange(nodes, start, end) {
+    var offset = 0;
+    for (var i = 0; i < nodes.length; i++) {
+      var v = nodes[i].nodeValue;
+      var a = Math.max(0, start - offset);
+      var b = Math.min(v.length, end - offset);
+      if (a < b) nodes[i].nodeValue = v.slice(0, a) + v.slice(b);
+      offset += v.length;
+    }
+  }
+  function prune(el) {
+    var dead = el.querySelectorAll(
+        'code, em, strong, .math, .katex, mjx-container');
+    for (var i = dead.length - 1; i >= 0; i--) {
+      if (!dead[i].textContent.replace(/\s/g, '')) dead[i].remove();
+    }
+  }
+  function stripOnce(el) {
+    var nodes = textNodes(el);
+    if (!nodes.length) return false;
+    var text = joined(nodes);
+    var trail = trailingParen(text);
+    if (!trail) return false;
+    var dropOpen = -1, dropEnd = -1;
+    if (isGloss(nodes, el, trail[0], trail[1])) {
+      dropOpen = trail[0];
+      dropEnd = text.length;
+    } else {
+      var before = trail[0];
+      while (before > 0 && /\s/.test(text.charAt(before - 1))) before--;
+      var prev = trailingParen(text.slice(0, before));
+      if (prev && isGloss(nodes, el, prev[0], prev[1])) {
+        dropOpen = prev[0];
+        dropEnd = trail[0];
+      }
+    }
+    if (dropOpen < 0) return false;
+    while (dropOpen > 0 && text.charAt(dropOpen - 1) === ' ') dropOpen--;
+    deleteRange(nodes, dropOpen, dropEnd);
+    prune(el);
+    return true;
+  }
+  // Two passes: a gloss, then another gloss revealed behind it. A kept
+  // name or formula stops the second pass.
+  function strip(el) {
+    for (var n = 0; n < 2; n++) {
+      if (!stripOnce(el)) return;
+    }
+  }
+  function run() {
+    document.querySelectorAll(
+      '#quarto-sidebar .menu-text, #d2l-drawer .menu-text, ' +
+      '#TOC a, nav[role="doc-toc"] a').forEach(strip);
+  }
+  if (document.readyState === 'loading')
+    document.addEventListener('DOMContentLoaded', run);
+  else run();
+  document.addEventListener('DOMContentLoaded', function () {
+    setTimeout(run, 0);
+  });
+})();
+</script>
+'''
 
 
 def _head_extras() -> str:

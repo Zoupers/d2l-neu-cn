@@ -51,8 +51,12 @@ fonts.emphasis: italic
 # XeLaTeX (de, fr, es, pt, ...).
 pdf.lang: null
 # true: the book sidebar and the on-this-page TOC drop a trailing fullwidth
-# gloss （English）. Page headings keep it. The parenthesis must contain no
-# CJK and at least one Latin letter, so a Chinese note in parentheses stays.
+# gloss （English）. Page headings keep it. Inline code or math inside the
+# gloss still counts, so the parenthesis does not have to be a single text
+# node. A parenthesis whose only Latin letters sit inside code or math stays
+# (a name or a formula), and so does one with CJK, such as （K 折交叉验证）.
+# An English gloss placed immediately before that kept parenthesis is dropped
+# too.
 toc.drop_gloss: false
 # Overrides of Quarto's own language strings (keys of Quarto's
 # share/language/_language.yml), e.g. quarto.crossref-ch-prefix: 第

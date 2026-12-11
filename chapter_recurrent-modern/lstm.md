@@ -1,11 +1,11 @@
-# Gated Recurrent Networks
+# 门控循环网络（Gated Recurrent Networks）
 :label:`sec_lstm`
 
-The plain recurrent network of :numref:`sec_rnn-scratch` generates recognizable words and punctuation, yet its grammar unravels over more than a few words. Consider predicting the verb after *"the keys to the cabinet in the hall"*: choosing *"are"* rather than *"is"* requires remembering that *"keys"*, 30 characters back, is plural. Because a plain RNN overwrites its entire state at every step through the same recurrent matrix and $\tanh$ nonlinearity, both the forward signal and the backward gradient decay rapidly over tens of steps. How can a recurrent network hold what it has read across hundreds of steps?
+:numref:`sec_rnn-scratch` 里的普通循环网络能生成认得出来的词和标点，可是一超过几个词，语法就散了。考虑在「the keys to the cabinet in the hall」之后预测动词：要选「are」而不是「is」，就得记得往回 30 个字符的「keys」是复数。普通循环神经网络（recurrent neural network, RNN）每一步都用同一个循环矩阵和 $\tanh$ 非线性（nonlinear），把整个状态覆写掉，于是前向信号和反向梯度（gradient）都会在几十步里迅速衰减（decay）。循环网络怎样才能把读过的东西保持过几百步？
 
-The solution introduced in the late 1990s is to let the network decide, unit by unit and step by step, what fraction of its state to keep via a *gate*: a vector of values in $(0, 1)$ computed from the current input and previous state. A unit whose gate stays near $1$ passes both its stored content and the backward gradient across the step essentially unchanged. Below we build the two classic gated architectures, the long short-term memory (LSTM) and the gated recurrent unit (GRU), and evaluate them on synthetic delayed recall and on the byte-level WikiText-103 benchmark of :numref:`chap_transformers`. While gates solve long-range retention, their dependence on the previous state still forces sequential step-by-step training; :numref:`sec_linear-recurrence` removes that bottleneck.
+1990 年代末的办法，是让网络按单元、按步自己决定状态留下多大一份，用的是一个*门*（gate）：由当前输入和前一个状态算出的、取值在 $(0, 1)$ 里的向量（vector）。门停在 $1$ 附近的单元，把存着的内容和反向梯度几乎原样地送过这一步。下面我们搭两种经典的门控架构，长短期记忆（long short-term memory, LSTM）和门控循环单元（gated recurrent unit, GRU），并在合成的延迟回忆（delayed recall）上，以及 :numref:`chap_transformers` 的字节级（byte-level）WikiText-103 基准（benchmark）上评估它们。门解决了长程保持，可它们仍依赖前一个状态，训练（training）还是只能一步一步地顺序进行；:numref:`sec_linear-recurrence` 去掉这个瓶颈（bottleneck）。
 
-Throughout this chapter we write equations for a single sequence using column vectors, while the code processes minibatches of sequences with row vectors.
+本章的方程都按单条序列（sequence）、用列向量来写；代码则用行向量处理序列的小批量（minibatch）。
 
 ```{.python .input #lstm-gated-recurrent-networks}
 %%tab pytorch
@@ -28,16 +28,16 @@ import optax
 from d2l import jax as d2l
 ```
 
-## Gates
+## 门（Gates）
 
-### Vanishing Gradients
+### 梯度消失（Vanishing Gradients）
 
-Recall from :numref:`subsec_bptt_analysis` how gradients propagate through a plain RNN with hidden state $\mathbf{h}_t \in \mathbb{R}^d$:
+从 :numref:`subsec_bptt_analysis` 回忆一下，梯度怎样穿过隐藏状态（hidden state）为 $\mathbf{h}_t \in \mathbb{R}^d$ 的普通循环神经网络：
 
 $$\mathbf{h}_t = \tanh(\mathbf{W}_\textrm{hh} \mathbf{h}_{t-1} +
 \mathbf{W}_\textrm{xh} \mathbf{x}_t + \mathbf{b}_\textrm{h}).$$
 
-A perturbation to $\mathbf{h}_{t-k}$ reaches $\mathbf{h}_t$ multiplied by a chain of $k$ step Jacobians $\mathbf{J}_s = \textrm{diag}(1 - \mathbf{h}_s^2)\,\mathbf{W}_\textrm{hh}$:
+对 $\mathbf{h}_{t-k}$ 的一处扰动传到 $\mathbf{h}_t$ 时，要乘上 $k$ 个单步雅可比矩阵（Jacobian）$\mathbf{J}_s = \textrm{diag}(1 - \mathbf{h}_s^2)\,\mathbf{W}_\textrm{hh}$ 连成的链：
 
 $$
 \frac{\partial \mathbf{h}_t}{\partial \mathbf{h}_{t-k}} = \mathbf{J}_t
@@ -45,24 +45,24 @@ $$
 $$
 :eqlabel:`eq_lstm-jacobian-product`
 
-For a single scalar unit, each factor is $w(1 - h_s^2)$ of magnitude at most $|w|$. When $|w| < 1$, the product shrinks at least as fast as $|w|^k$ (at $w = 0.9$, to about $4\%$ over 30 steps and $\le 0.003\%$ over 100 steps).
+对单个标量单元，每个因子是 $w(1 - h_s^2)$，大小至多为 $|w|$。$|w| < 1$ 时，乘积至少按 $|w|^k$ 那样收缩（$w = 0.9$ 时，30 步后大约还剩 $4\%$，100 步后 $\le 0.003\%$）。
 
-For a matrix $\mathbf{W}_\textrm{hh}$, if its largest singular value is below $1$, every factor contracts every vector and the product must vanish. Over many steps, matrix powers scale as $\rho^k$, where the *spectral radius* $\rho$ (the largest eigenvalue magnitude) satisfies $\rho \le \|\mathbf{W}_\textrm{hh}\|_2$. If $\rho \approx 1$ and the state remains small so $\tanh$ is nearly linear, components along the leading eigenvectors can survive for many steps—a borderline regime we will observe in our experiments below. Away from $\rho \approx 1$, gradients either explode (which gradient clipping can cap) or vanish (which no post-hoc rescaling can recover).
+对矩阵 $\mathbf{W}_\textrm{hh}$，若它的最大奇异值（singular value）小于 $1$，每个因子都把每个向量收缩，乘积必定趋于零。步数一多，矩阵的幂按 $\rho^k$ 缩放，其中*谱半径*（spectral radius）$\rho$（最大特征值（eigenvalue）的模）满足 $\rho \le \|\mathbf{W}_\textrm{hh}\|_2$。若 $\rho \approx 1$，而且状态保持很小、使 $\tanh$ 近乎线性，沿主特征向量（eigenvector）的分量可以存活很多步——这是临界情形，下面的实验里会看到。一旦离开 $\rho \approx 1$，梯度要么爆炸（梯度裁剪（gradient clipping）可以封顶），要么消失（事后任何重新缩放都救不回来）。
 
-### An Additive Memory
+### 加性记忆（An Additive Memory）
 
-The simplest recurrence with unit Jacobian is a pure running sum, $c_t = c_{t-1} + x_t$, for which $\partial c_t / \partial c_{t-k} = 1$ at every lag $k$. However, an unweighted sum never forgets: every past input remains superposed with equal weight, and the state's variance grows with sequence length.
+雅可比矩阵为 $1$ 的最简单递推（recurrence），是纯粹的累计和 $c_t = c_{t-1} + x_t$，对每一个滞后 $k$ 都有 $\partial c_t / \partial c_{t-k} = 1$。可是不加权的和永远不忘：过去每一个输入都以相等的权重叠在一起，状态的方差（variance）随序列长度增长。
 
-### Gates as Learned Decay
+### 作为学到的衰减的门（Gates as Learned Decay）
 
-To retain relevant inputs while discarding irrelevant ones, we let the network choose at each step a retention fraction $f_t \in (0, 1)$ and an input fraction $i_t \in (0, 1)$ multiplying new candidate content $\tilde{c}_t$:
+要留下有关的输入、丢掉无关的，我们让网络在每一步自选一个保留比例 $f_t \in (0, 1)$ 和一个输入比例 $i_t \in (0, 1)$，去乘新的候选（candidate）内容 $\tilde{c}_t$：
 
 $$c_t = f_t\, c_{t-1} + i_t\, \tilde{c}_t.$$
 :eqlabel:`eq_lstm-gated-sum`
 
-Along the direct memory path, the $k$-step derivative is the product of the kept fractions, $\partial c_t / \partial c_{t-k} = \prod_{s=t-k+1}^t f_s$. At a constant keep fraction $f$, a stored value decays as $f^k$ with a *half-life* of $\ln 2 / \ln(1/f)$ steps: roughly 7 steps at $f = 0.9$, 69 at $f = 0.99$, and 693 at $f = 0.999$. Setting $f_t \to 1$ preserves a value and its gradient indefinitely; setting $f_t \to 0$ flushes the cell in a single step.
+沿直接的记忆路径，$k$ 步导数就是这些保留比例的乘积，$\partial c_t / \partial c_{t-k} = \prod_{s=t-k+1}^t f_s$。保留比例 $f$ 恒定时，存下的值按 $f^k$ 衰减，*半衰期*（half-life）是 $\ln 2 / \ln(1/f)$ 步：$f = 0.9$ 时大约 7 步，$f = 0.99$ 时 69 步，$f = 0.999$ 时 693 步。令 $f_t \to 1$，一个值和它的梯度就被无限期地保住；令 $f_t \to 0$，这一步就把该单元清空。
 
-In a layer of width $d$, the memory becomes a vector $\mathbf{c}_t \in \mathbb{R}^d$ accompanied by an exposed hidden state $\mathbf{h}_t \in \mathbb{R}^d$. Each *gate* computes a vector in $(0, 1)^d$ via a sigmoid layer reading the current input $\mathbf{x}_t$ and previous output $\mathbf{h}_{t-1}$:
+在宽度为 $d$ 的一层（layer）里，记忆是向量 $\mathbf{c}_t \in \mathbb{R}^d$，旁边还有一个露在外面的隐藏状态 $\mathbf{h}_t \in \mathbb{R}^d$。每个*门*经由一个 sigmoid 层读入当前输入 $\mathbf{x}_t$ 和前一个输出 $\mathbf{h}_{t-1}$，算出 $(0, 1)^d$ 中的一个向量：
 
 $$
 \mathbf{f}_t = \sigma(\mathbf{W}_\textrm{xf} \mathbf{x}_t +
@@ -70,17 +70,17 @@ $$
 $$
 :eqlabel:`eq_gate`
 
-Unlike a plain RNN, which multiplies the entire state by a dense matrix $\mathbf{W}_\textrm{hh}$ and applies $\tanh$ at every step, the gated memory updates each coordinate by elementwise multiplication with its own learned factor $f_{t,j} \in (0, 1)$. Because $f_{t,j} \le 1$, gradients along the direct memory path cannot explode, and holding $f_{t,j}$ near $1$ prevents them from vanishing.
+普通循环神经网络每一步都把整个状态乘上稠密（dense）矩阵 $\mathbf{W}_\textrm{hh}$，再套上 $\tanh$。门控记忆则不同：每个坐标用自己学到的因子 $f_{t,j} \in (0, 1)$，做逐元素（elementwise）乘法来更新。因为 $f_{t,j} \le 1$，沿直接记忆路径的梯度不会爆炸；把 $f_{t,j}$ 保持在 $1$ 附近，它们也就不会消失。
 
-Two practical details remain. First, while $f_t \approx 1$, repeated writes can still cause the stored value $c_t$ to grow, so the LSTM applies a $\tanh$ when reading $\mathbf{c}_t$ out to $\mathbf{h}_t$. Second, under zero bias initialization, sigmoid gates start near $\sigma(0) = 1/2$ (a half-life of a single step), so a gated network can represent long memories but does not start with them by default.
+还剩两个实际问题。第一，即便 $f_t \approx 1$，反复写入（write）仍可能让存着的值 $c_t$ 变大，所以 LSTM 在把 $\mathbf{c}_t$ 读出成 $\mathbf{h}_t$ 时套上 $\tanh$。第二，偏置（bias）初始化为零时，sigmoid 门从 $\sigma(0) = 1/2$ 附近起步（半衰期只有一步），因此门控网络能够表示长记忆，默认却并不从长记忆开始。
 
-## Long Short-Term Memory
+## 长短期记忆（Long Short-Term Memory）
 
-### The Memory Cell
+### 记忆元（The Memory Cell）
 
-The *long short-term memory* (LSTM) of :citet:`Hochreiter.Schmidhuber.1997`, augmented with the forget gate of :citet:`Gers.Schmidhuber.Cummins.2000`, builds a recurrent layer around :eqref:`eq_lstm-gated-sum`. It maintains two vectors of width $d$: an internal *memory cell* $\mathbf{c}_t$ evolved purely by elementwise gating and addition, and an exposed *hidden state* $\mathbf{h}_t$ that provides a gated, squashed view of $\mathbf{c}_t$ to subsequent layers and to the next step's gates.
+:citet:`Hochreiter.Schmidhuber.1997` 的*长短期记忆*，加上 :citet:`Gers.Schmidhuber.Cummins.2000` 的遗忘门（forget gate），围绕 :eqref:`eq_lstm-gated-sum` 搭起一个循环层。它维持两个宽度为 $d$ 的向量：内部*记忆元*（memory cell）$\mathbf{c}_t$，只靠逐元素的门控和加法来演化；露在外面的*隐藏状态* $\mathbf{h}_t$，把 $\mathbf{c}_t$ 经过门控、再用 $\tanh$ 压缩之后的样子，交给后面的层，也交给下一步的门。
 
-Three sigmoid gates, the *input gate* $\mathbf{i}_t$, *forget gate* $\mathbf{f}_t$, and *output gate* $\mathbf{o}_t$, control access to the cell:
+三个 sigmoid 门——*输入门*（input gate）$\mathbf{i}_t$、*遗忘门* $\mathbf{f}_t$ 和*输出门*（output gate）$\mathbf{o}_t$——控制对记忆元的访问：
 
 $$
 \begin{aligned}
@@ -91,7 +91,7 @@ $$
 $$
 :eqlabel:`lstm_gates`
 
-A fourth projection with $\tanh$ activation proposes the candidate *input node* $\tilde{\mathbf{c}}_t = \tanh(\mathbf{W}_\textrm{xc} \mathbf{x}_t + \mathbf{W}_\textrm{hc} \mathbf{h}_{t-1} + \mathbf{b}_\textrm{c})$. The cell and hidden state then update via elementwise multiplication ($\odot$):
+第四个带 $\tanh$ 激活（activation）的投影（projection），提出候选*输入节点*（input node）$\tilde{\mathbf{c}}_t = \tanh(\mathbf{W}_\textrm{xc} \mathbf{x}_t + \mathbf{W}_\textrm{hc} \mathbf{h}_{t-1} + \mathbf{b}_\textrm{c})$。记忆元和隐藏状态接着用逐元素乘法（$\odot$）更新：
 
 $$
 \mathbf{c}_t = \mathbf{f}_t \odot \mathbf{c}_{t-1} + \mathbf{i}_t \odot
@@ -100,16 +100,16 @@ $$
 $$
 :eqlabel:`lstm_update`
 
-Separating $\mathbf{c}_t$ from $\mathbf{h}_t$ lets a unit hold information silently until it is needed: for instance, if $c_{t-1} = 0.8$ with $f_t = 0.95$, $i_t = 0.1$, $\tilde{c}_t = -0.5$, and $o_t = 0.2$, the cell stays at $c_t = 0.71$ while exposing only $h_t = 0.2\tanh(0.71) = 0.12$ (:numref:`fig_lstm_cell`).
+把 $\mathbf{c}_t$ 和 $\mathbf{h}_t$ 分开，一个单元就可以把信息静静留着，直到用得上：例如 $c_{t-1} = 0.8$，且 $f_t = 0.95$、$i_t = 0.1$、$\tilde{c}_t = -0.5$、$o_t = 0.2$ 时，记忆元停在 $c_t = 0.71$，露出来的只有 $h_t = 0.2\tanh(0.71) = 0.12$（:numref:`fig_lstm_cell`）。
 
-![The LSTM memory cell. The previous output $\mathbf{h}_{t-1}$ and the input $\mathbf{x}_t$ feed four layers: three sigmoid gates and a $\tanh$ input node. The cell $\mathbf{c}_t$ is updated additively, scaled by the forget gate, and the output gate controls what the rest of the network sees.](../img/mdl-modernrnn-lstm-cell.svg)
+![LSTM 的记忆元。前一个输出 $\mathbf{h}_{t-1}$ 和输入 $\mathbf{x}_t$ 送进四个层：三个 sigmoid 门，以及一个 $\tanh$ 输入节点。记忆元 $\mathbf{c}_t$ 按加法更新，并由遗忘门缩放；输出门控制网络的其余部分看见什么。](../img/mdl-modernrnn-lstm-cell.svg)
 :label:`fig_lstm_cell`
 
-With the gates treated as fixed, the direct cell-to-cell Jacobian $\partial \mathbf{c}_t / \partial \mathbf{c}_{t-1}$ is simply $\textrm{diag}(\mathbf{f}_t)$ (the top rail in :numref:`fig_lstm_cell`). The full derivative also includes indirect terms through $\mathbf{h}_{t-1}$ and the gates, but the cell rail provides an unattenuated highway whenever $\mathbf{f}_t$ stays near $1$.
+把各门看成固定的，记忆元到记忆元的直接雅可比矩阵就是 $\textrm{diag}(\mathbf{f}_t)$（:numref:`fig_lstm_cell` 顶上的那条轨道）。完整导数还包括经由 $\mathbf{h}_{t-1}$ 和各门的间接项；可只要 $\mathbf{f}_t$ 停在 $1$ 附近，记忆元这条轨道就是一条不被衰减的高速通道。
 
-### Implementation
+### 实现（Implementation）
 
-Because $\mathbf{i}_t$, $\mathbf{f}_t$, $\tilde{\mathbf{c}}_t$, and $\mathbf{o}_t$ all read $(\mathbf{x}_t, \mathbf{h}_{t-1})$, we stack their weights into two matrices $\mathbf{W}_\textrm{x} \in \mathbb{R}^{d_\textrm{in} \times 4d}$ and $\mathbf{W}_\textrm{h} \in \mathbb{R}^{d \times 4d}$, compute a single matrix multiplication per input, and split the result into four chunks.
+因为 $\mathbf{i}_t$、$\mathbf{f}_t$、$\tilde{\mathbf{c}}_t$ 和 $\mathbf{o}_t$ 都读 $(\mathbf{x}_t, \mathbf{h}_{t-1})$，我们把它们的权重（weight）沿最后一轴叠成两个矩阵 $\mathbf{W}_\textrm{x} \in \mathbb{R}^{d_\textrm{in} \times 4d}$ 与 $\mathbf{W}_\textrm{h} \in \mathbb{R}^{d \times 4d}$，每个输入只做一次矩阵乘法，再把结果拆成四块（chunk）。
 
 ```{.python .input #lstm-implementation-1}
 %%tab pytorch
@@ -165,14 +165,14 @@ class LSTMScratch(nnx.Module):
         return jnp.swapaxes(outputs, 0, 1)  # (batch_size, num_steps, ...)
 ```
 
-To verify that `LSTMScratch` computes the exact same recurrence as the framework's LSTM layer, we copy the library weights into our class and compare outputs on a random batch.
+为了验证 `LSTMScratch` 算的递推与框架（framework）的 LSTM 层完全一致，我们把库里的权重复制进自己的类，并在一个随机批量（batch）上比较输出。
 
 :begin_tab:`pytorch`
-The library layer is the fused `nn.LSTM`.
+库里的层是融合（fused）的 `nn.LSTM`。
 :end_tab:
 
 :begin_tab:`jax`
-The library layer is `nnx.LSTMCell`.
+库里的层是 `nnx.LSTMCell`。
 :end_tab:
 
 ```{.python .input #lstm-implementation-2}
@@ -201,12 +201,12 @@ X = jax.random.normal(jax.random.key(0), (4, 9, 16))
 print(f'max difference: {jnp.abs(cell(X) - lstm(X)).max():.1e}')
 ```
 
-The outputs agree to float32 rounding error ($\sim 10^{-7}$), so we use the faster fused library layers from here on.
+输出一致到 float32 的舍入误差（$\sim 10^{-7}$），因此从这里起，我们改用更快的融合库层。
 
-## Gated Recurrent Units
+## 门控循环单元（Gated Recurrent Units）
 :label:`sec_gru`
 
-Does a gated layer really need two state vectors and three gates? The *gated recurrent unit* (GRU) of :citet:`Cho.Van-Merrienboer.Gulcehre.ea.2014` merges the cell and hidden state into a single vector $\mathbf{h}_t$ controlled by just two gates (a *reset gate* $\mathbf{r}_t$ and an *update gate* $\mathbf{z}_t$) while matching the LSTM on many sequence tasks :cite:`Chung.Gulcehre.Cho.ea.2014`:
+门控层真的需要两个状态向量、三个门吗？:citet:`Cho.Van-Merrienboer.Gulcehre.ea.2014` 的*门控循环单元*把记忆元和隐藏状态并成单个向量 $\mathbf{h}_t$，只由两个门来管（*重置门*（reset gate）$\mathbf{r}_t$ 和*更新门*（update gate）$\mathbf{z}_t$），在许多序列任务上仍与 LSTM 相当 :cite:`Chung.Gulcehre.Cho.ea.2014`：
 
 $$
 \mathbf{r}_t = \sigma(\mathbf{W}_\textrm{xr} \mathbf{x}_t +
@@ -216,7 +216,7 @@ $$
 $$
 :eqlabel:`gru_gates`
 
-The reset gate filters how much of $\mathbf{h}_{t-1}$ enters the proposed *candidate state*:
+重置门决定有多少 $\mathbf{h}_{t-1}$ 进入所提出的*候选状态*：
 
 $$
 \tilde{\mathbf{h}}_t = \tanh\big(\mathbf{W}_\textrm{xh} \mathbf{x}_t +
@@ -225,7 +225,7 @@ $$
 $$
 :eqlabel:`gru_tilde_H`
 
-The update gate $\mathbf{z}_t$ then interpolates convexly between the old state and the candidate:
+更新门 $\mathbf{z}_t$ 再在旧状态和候选之间做凸组合（convex combination）：
 
 $$
 \mathbf{h}_t = \mathbf{z}_t \odot \mathbf{h}_{t-1} + (1 - \mathbf{z}_t)
@@ -233,18 +233,18 @@ $$
 $$
 :eqlabel:`gru_H`
 
-Equation :eqref:`gru_H` is the gated sum :eqref:`eq_lstm-gated-sum` with coupled forget and input gates ($f_t = z_t, i_t = 1 - z_t$). Because each coordinate convexly blends two values in $[-1, 1]$, $\mathbf{h}_t$ stays bounded in $[-1, 1]$ without an extra output $\tanh$ (:numref:`fig_gru_cell`), and a GRU layer requires $6d^2$ recurrent/input weights compared to an LSTM's $8d^2$. (Fused library GRUs apply $\mathbf{r}_t$ *after* multiplying by $\mathbf{W}_\textrm{hh}$ so all recurrent matrix products can be batched into one call; see the exercises.)
+:eqref:`gru_H` 就是门控求和 :eqref:`eq_lstm-gated-sum`，只是遗忘门和输入门耦合（coupled）在一起（$f_t = z_t$，$i_t = 1 - z_t$）。每个坐标都是 $[-1, 1]$ 里两个值的凸组合，所以 $\mathbf{h}_t$ 不用额外的输出 $\tanh$ 就落在 $[-1, 1]$ 里（:numref:`fig_gru_cell`）；一层 GRU 要 $6d^2$ 个循环/输入权重，一层 LSTM 要 $8d^2$。（融合的库 GRU 把 $\mathbf{r}_t$ 用在乘以 $\mathbf{W}_\textrm{hh}$ *之后*，于是所有循环矩阵乘积都能并成一次调用；见练习。）
 
-![The GRU cell. The reset gate filters the previous state inside the candidate $\tilde{\mathbf{h}}_t$; the update gate blends the old state and the candidate.](../img/mdl-modernrnn-gru-cell.svg)
+![GRU 单元。重置门在候选 $\tilde{\mathbf{h}}_t$ 内部过滤前一个状态；更新门把旧状态和候选混合起来。](../img/mdl-modernrnn-gru-cell.svg)
 :label:`fig_gru_cell`
 
-## Training Gated Networks
+## 训练门控网络（Training Gated Networks）
 :label:`sec_gated-training`
 
-### Delayed Recall
+### 延迟回忆（Delayed Recall）
 :label:`subsec_delayed-recall`
 
-The gated equations *allow* memories lasting hundreds of steps, but does gradient descent actually find them? We test retention directly on a synthetic *delayed recall* task: a sequence begins with one of 8 target symbols (0–7), followed by $T - 1$ random filler tokens drawn from 8 other symbols (8–15), and at step $T$ the model must classify the initial symbol (chance accuracy $1/8 = 0.125$).
+门控方程*允许*长达几百步的记忆，可梯度下降（gradient descent）真的找得到它们吗？我们在合成的*延迟回忆*任务上直接测保持：序列以 8 个目标符号（0–7）之一开头，后面是从另外 8 个符号（8–15）里抽取的 $T - 1$ 个随机填充词元（filler token），模型必须在第 $T$ 步把开头那个符号分类出来（随机准确率（accuracy）$1/8 = 0.125$）。
 
 ```{.python .input #lstm-delayed-recall-1}
 %%tab pytorch, jax
@@ -262,14 +262,14 @@ X, Y = delayed_recall(np.random.default_rng(0), 2, 6)
 print(X, Y)
 ```
 
-Our evaluation model (`RecallModel`) embeds tokens into 32 dimensions, runs a single recurrent layer of width 64, and applies a linear classifier at the final step. Throughout this chapter, we initialize all linear, convolutional, and recurrent weight matrices with LeCun normal initialization (variance $1 / n_\textrm{in}$) and zero biases (:numref:`sec_numerical_stability`).
+评估模型（`RecallModel`）把词元嵌入（embedding）到 32 维，过一个宽度为 64 的单循环层，并在最后一步接一个线性分类器（classifier）。本章里，所有线性层、卷积（convolution）层和循环层的权重矩阵，都用 LeCun 正态初始化（方差 $1 / n_\textrm{in}$），偏置为零（:numref:`sec_numerical_stability`）。
 
 :begin_tab:`pytorch`
-`init_lecun` applies LeCun normal weights and zero biases across linear, convolutional, and recurrent modules, and `Recurrent` wraps PyTorch recurrent modules to return only the output sequence tensor.
+`init_lecun` 给线性、卷积和循环模块都放上 LeCun 正态权重和零偏置，`Recurrent` 则把 PyTorch 的循环模块包起来，使它只返回输出序列张量（tensor）。
 :end_tab:
 
 :begin_tab:`jax`
-Flax linear layers and recurrent input projections already default to LeCun normal, while recurrent kernels default to orthogonal matrices; we pass `recurrent_kernel_init` to use LeCun normal there as well.
+Flax 的线性层和循环输入投影默认已经是 LeCun 正态，循环权重（recurrent kernel）则默认是正交（orthogonal）矩阵；我们传入 `recurrent_kernel_init`，让那里也用 LeCun 正态。
 :end_tab:
 
 ```{.python .input #lstm-delayed-recall-6}
@@ -301,14 +301,14 @@ class Recurrent(nn.Module):  #@save
         return self.rnn(X)[0]
 ```
 
-We compare six recurrent configurations in three pairs:
+我们比较六种循环配置，分成三对：
 
-1. **Plain RNNs:** one with LeCun normal recurrent weights ($\sigma = 1/\sqrt{64} = 1/8$) and a control with uniform weights on $[-1/8, 1/8]$ (variance $1/3$ of LeCun normal).
-2. **Default LSTM and GRU:** zero gate biases, so all gates start near $\sigma(0) = 1/2$ (half-life 1 step).
-3. **Keep-gate LSTM and GRU (`init_keep_gate`):** the LSTM forget-gate bias and GRU update-gate bias are initialized to $+5$ ($\sigma(5) = 0.993$, half-life $\approx 100$ steps), and the LSTM input-gate bias is set to $-5$ ($\sigma(-5) = 1 - \sigma(5) = 0.007$). Pairing $b_\textrm{i} = -b_\textrm{f}$ bounds the LSTM cell magnitude by $\sigma(-5)/(1 - \sigma(5)) = 1$ across long filler runs so the output $\tanh$ never saturates, matching the GRU's built-in $1 - \mathbf{z}_t$ coupling (see :citet:`Jozefowicz.Zaremba.Sutskever.2015` and the *chrono initialization* of :citet:`Tallec.Ollivier.2018`).
+1. **普通循环神经网络：** 一个用 LeCun 正态循环权重（$\sigma = 1/\sqrt{64} = 1/8$），对照则把权重均匀取在 $[-1/8, 1/8]$ 上（方差是 LeCun 正态的 $1/3$）。
+2. **默认的 LSTM 与 GRU：** 门偏置为零，因此所有门都从 $\sigma(0) = 1/2$ 附近起步（半衰期 1 步）。
+3. **保持门（keep-gate）的 LSTM 与 GRU（`init_keep_gate`）：** LSTM 的遗忘门偏置和 GRU 的更新门偏置初始化为 $+5$（$\sigma(5) = 0.993$，半衰期 $\approx 100$ 步），LSTM 的输入门偏置设为 $-5$（$\sigma(-5) = 1 - \sigma(5) = 0.007$）。取 $b_\textrm{i} = -b_\textrm{f}$，就把 LSTM 记忆元的幅度限制在 $\sigma(-5)/(1 - \sigma(5)) = 1$，于是在长长的填充段上，输出的 $\tanh$ 不会饱和（saturation），与 GRU 内建的 $1 - \mathbf{z}_t$ 耦合一致（见 :citet:`Jozefowicz.Zaremba.Sutskever.2015`，以及 :citet:`Tallec.Ollivier.2018` 的*时序初始化*（chrono initialization））。
 
 :begin_tab:`pytorch`
-The uniform control matches PyTorch's default `nn.RNN` initialization.
+均匀对照与 PyTorch 默认的 `nn.RNN` 初始化一致。
 :end_tab:
 
 ```{.python .input #lstm-delayed-recall-2}
@@ -365,9 +365,9 @@ def init_keep_gate(cell, bias=5.0):
     return cell
 ```
 
-Notice what simple arithmetic predicts for the default zero-bias gated networks: when every gate starts at $1/2$, the direct path between step $1$ and step $T$ is attenuated by $2^{-(T-1)}$ in both directions—roughly $10^{-6}$ at $T = 20$ (still resolvable in float32) but $10^{-15}$ at $T = 50$. The state at step $T$ adds the symbol's contribution to the $O(1)$ contributions of recent steps, so anything below float32's $\sim 10^{-7}$ relative precision is rounded away before the readout sees it, and the gradient that returns to the symbol's embedding is just as small. We therefore expect default LSTM/GRU to succeed at $T = 20$ and fail by $T = 50$, while the keep-gate variants should succeed across all delays up to $T = 200$.
+注意，简单的算术对默认的零偏置门控网络预言了什么：每个门都从 $1/2$ 起步时，第 $1$ 步与第 $T$ 步之间的直接路径，在两个方向上都衰减 $2^{-(T-1)}$——$T = 20$ 时大约 $10^{-6}$（float32 里仍分得清），$T = 50$ 时则是 $10^{-15}$。第 $T$ 步的状态把该符号的贡献加到最近几步的 $O(1)$ 贡献上，因此任何低于 float32 约 $10^{-7}$ 相对精度的量，在读出（readout）看见它之前就被舍入掉了；回到该符号嵌入的梯度也同样小。所以我们预期，默认的 LSTM/GRU 在 $T = 20$ 成功、到 $T = 50$ 失败，而保持门的变体应当在直到 $T = 200$ 的所有延迟上都成功。
 
-We save the training helpers `train_queries`, `query_accuracy`, and `train_delayed_recall` for reuse across all synthetic recall tasks in this chapter.
+我们把训练用的辅助函数 `train_queries`、`query_accuracy` 和 `train_delayed_recall` 存下来，本章后面所有合成回忆任务都复用它们。
 
 ```{.python .input #lstm-delayed-recall-4}
 %%tab pytorch
@@ -441,7 +441,7 @@ def train_delayed_recall(model, num_steps, blank_fillers=False):  #@save
     return float(query_accuracy(model, *task(np.random.default_rng(1), 2048)))
 ```
 
-Before training, let us also check the spectral radius and largest singular value of the two $64 \times 64$ plain RNN initializations:
+训练之前，再看一看两个 $64 \times 64$ 普通循环神经网络初始化的谱半径和最大奇异值：
 
 ```{.python .input #lstm-delayed-recall-8}
 %%tab pytorch, jax
@@ -452,7 +452,7 @@ for name, W in (('LeCun normal', rng.normal(0, n ** -0.5, (n, n))),
           f' largest singular value {np.linalg.norm(W, 2):.2f}')
 ```
 
-The LeCun normal matrix has spectral radius $1.02$ (sitting right at the $\rho \approx 1$ borderline where leading eigenmodes neither vanish nor explode when states are small), whereas the uniform default-scale matrix has spectral radius $0.62$ (shrinking states by $\sim 0.6$ per step). Now we train two seeds of all six models across delays $T \in \{20, 50, 100, 200\}$.
+LeCun 正态矩阵的谱半径是 $1.02$（正好落在 $\rho \approx 1$ 的临界上：状态很小时，沿主特征模态（eigenmode）既不消失也不爆炸），均匀的默认尺度矩阵谱半径是 $0.62$（每步把状态缩到 $\sim 0.6$ 倍）。现在我们对全部六个模型，在延迟 $T \in \{20, 50, 100, 200\}$ 上各训练两个随机种子（seed）。
 
 ```{.python .input #lstm-delayed-recall-5}
 %%tab pytorch
@@ -506,17 +506,17 @@ for name, cell in cells.items():
     print(f'{name:18s}', ' '.join(f'{a:.2f}/{b:.2f}' for a, b in runs))
 ```
 
-The results confirm the analysis for the GRU and for every delay $T \ge 50$, and they correct it for the LSTM:
+结果在 GRU 上、以及在每一个 $T \ge 50$ 的延迟上证实了上述分析，并在 LSTM 上把它修正了：
 
-- **Default vs. keep-gate LSTM and GRU:** With zero gate biases, the GRU succeeds at $T = 20$ and both cells collapse to chance ($0.12$) at $T \ge 50$. The default LSTM, however, is already unreliable at $T = 20$, where the arithmetic predicted success. That estimate counted only the forget gates. We did not isolate the cause, but the likely one is that the LSTM's symbol must also enter the cell through a half-open input gate and leave it through a half-open output gate and a $\tanh$, which puts $T = 20$ at the edge of what training can recover. With `init_keep_gate`, both achieve $1.00$ accuracy across every run at every delay up to $T = 200$.
-- **Borderline vs. contracting plain RNN:** Because the LeCun normal RNN starts with spectral radius $\rho \approx 1$, some seeds carry the symbol surprisingly far (even to $T = 100$), though unreliably across seeds, whereas the $\rho \approx 0.62$ default-scale RNN is hit-or-miss up to $T = 50$ and fails on every seed from $T = 100$ onward. Gates with well-initialized biases turn hit-or-miss spectral retention into dependable, per-unit memory control.
+- **默认对上保持门的 LSTM 与 GRU：** 门偏置为零时，GRU 在 $T = 20$ 成功，两种单元在 $T \ge 50$ 都掉到随机水平（$0.12$）。默认的 LSTM 在 $T = 20$ 就已经不可靠，而算术预言的是成功。那个估计只数了遗忘门。我们没有把原因分离出来，但较可能的是：LSTM 里的符号还必须经过半开的输入门进入记忆元，再经过半开的输出门和一层 $\tanh$ 离开，这把 $T = 20$ 放在训练还能挽回的边缘。加上 `init_keep_gate` 之后，两者在直到 $T = 200$ 的每一个延迟、每一次运行上都达到 $1.00$ 的准确率。
+- **临界对上收缩的普通循环神经网络：** LeCun 正态循环神经网络以谱半径 $\rho \approx 1$ 起步，有些种子能把符号带得惊人地远（甚至到 $T = 100$），可是跨种子并不稳；$\rho \approx 0.62$ 的默认尺度循环神经网络直到 $T = 50$ 都时好时坏，从 $T = 100$ 起每个种子都失败。偏置初始化得当的门，把时好时坏的谱保持，变成可靠的、逐单元的记忆控制。
 
-### Gated Networks on Text
+### 文本上的门控网络（Gated Networks on Text）
 :label:`subsec_deep-rnn`
 
-In :numref:`subsec_gpt-rnn-baseline`, a single wide plain RNN fell behind a multi-block GPT after the first few bytes of context and never caught up. To compare sequence mixers on equal footing, without confounding recurrence against residual depth and positionwise MLPs, we place every mixer in this chapter inside the same pre-norm residual backbone (`SeqLM`), matching :numref:`sec_transformer-block`: token embedding, a stack of blocks each applying `H = H + mixer(norm(H))` followed by a two-layer GELU MLP `H = H + mlp(H)`, and a final layer norm and linear output head (:numref:`fig_seqlm_backbone`).
+在 :numref:`subsec_gpt-rnn-baseline` 里，一个又宽、又只有一层的普通循环神经网络，在上下文（context）的前几个字节之后就落后于多块的 GPT，而且再也没有追上来。为了在同等条件下比较序列混合器（sequence mixer），而不把循环和残差（residual）深度、逐位置的多层感知机（multilayer perceptron, MLP）搅在一起，我们把本章的每一种混合器放进同一个前置归一化（pre-norm）残差骨干（backbone）`SeqLM`，与 :numref:`sec_transformer-block` 一致：词元嵌入，一叠块，每块先做 `H = H + mixer(norm(H))`，再做一个两层 GELU 多层感知机 `H = H + mlp(H)`，最后是层归一化（layer normalization）和线性输出头（:numref:`fig_seqlm_backbone`）。
 
-![The shared backbone `SeqLM`. A block adds the output of a mixer, and then of an MLP, to the residual stream, each after its own layer normalization. Only the mixer changes from one model of this chapter to the next; the language models stack $L = 4$ blocks.](../img/mdl-modernrnn-seqlm-backbone.svg)
+![共用的骨干 `SeqLM`。一个块先把混合器的输出、再把多层感知机的输出加进残差流（residual stream），各自都在自己的层归一化之后。从本章的一个模型到下一个，变的只有混合器；这些语言模型（language model）叠 $L = 4$ 个块。](../img/mdl-modernrnn-seqlm-backbone.svg)
 :label:`fig_seqlm_backbone`
 
 ```{.python .input #lstm-deep-recurrent-networks-1}
@@ -572,7 +572,7 @@ class SeqLM(nnx.Module):  #@save
         return self.head(self.norm(H))  # (batch_size, num_steps, vocab_size)
 ```
 
-Our attention baseline within `SeqLM` is `AttentionMixer`, which wraps causal multi-head attention with RoPE (:numref:`sec_gpt`, :numref:`sec_positional-information`), LeCun normal initialization, and an optional depthwise causal convolution over $(\mathbf{Q}, \mathbf{K}, \mathbf{V})$ (used later in :numref:`sec_hybrids`).
+`SeqLM` 里的注意力（attention）基线（baseline）是 `AttentionMixer`。它把带旋转位置编码（rotary position embedding, RoPE）的因果（causal）多头注意力（multi-head attention）包成序列混合器（:numref:`sec_gpt`，:numref:`sec_positional-information`），用 LeCun 正态初始化，并可以在 $(\mathbf{Q}, \mathbf{K}, \mathbf{V})$ 上先做逐通道（depthwise）的因果卷积（后文 :numref:`sec_hybrids` 会用到）。
 
 ```{.python .input #lstm-gated-networks-on-text-1}
 %%tab pytorch
@@ -630,7 +630,7 @@ class AttentionMixer(d2l.CausalAttention):  #@save
         return q, k, v  # Each (batch_size, num_heads, num_steps, head width)
 ```
 
-We also save three evaluation helpers used across the chapter. First, `loss_by_position` computes the mean validation cross-entropy in nats at each position of the context window:
+我们还存下三个本章共用的评估辅助函数。首先，`loss_by_position` 计算上下文窗口每个位置上、以奈特（nat）计的平均验证（validation）交叉熵（cross-entropy）：
 
 ```{.python .input #lstm-gated-networks-on-text-2}
 %%tab pytorch
@@ -663,7 +663,7 @@ def loss_by_position(model, data):  #@save
     return (total / count).tolist()
 ```
 
-Next, `train_text` trains a model for 1,000 steps of AdamW (100-step warmup to $2 \times 10^{-3}$ followed by cosine decay), and `text_table` runs two seeds per configuration to report parameter count, overall and position-band (`0-15`, `16-63`, `64-127`) validation losses, and milliseconds per step:
+其次，`train_text` 用 AdamW 训练 1,000 步（100 步预热（warmup）到 $2 \times 10^{-3}$，接着余弦衰减（cosine decay）），`text_table` 则对每种配置跑两个随机种子，报告参数（parameter）个数、总体验证损失（loss），以及窗口位置区间（`0-15`、`16-63`、`64-127`）上的验证损失，还有每步的毫秒数：
 
 ```{.python .input #lstm-gated-networks-on-text-3}
 %%tab pytorch, jax
@@ -700,14 +700,14 @@ def text_table(make_model, arms, data, num_runs=2, num_steps=1000):  #@save
     return trained
 ```
 
-We now benchmark our recurrent and attention mixers on byte-level WikiText-103 (`d2l.WikiText103`, windows of 128 bytes, batch size 64):
+现在我们在字节级 WikiText-103（`d2l.WikiText103`，窗口 128 字节，批量大小 64）上，给循环混合器和注意力混合器做基准：
 
 ```{.python .input #lstm-gated-networks-on-text-4}
 %%tab pytorch, jax
 data = d2l.WikiText103(batch_size=64, num_steps=128)
 ```
 
-Each `text_model` stacks 4 residual blocks at width $d = 256$, comparing a plain `RNN`, an `LSTM`, a `GRU`, and 8-head causal `attention`, plus a parameter-matched plain RNN widened to $d = 302$ ($3.81\textrm{M}$ parameters, matching the GRU stack):
+每个 `text_model` 在宽度 $d = 256$ 上叠 4 个残差块，比较普通 `RNN`、`LSTM`、`GRU` 和 8 头因果 `attention`，外加一个参数量对齐的普通循环神经网络，加宽到 $d = 302$（$3.81\textrm{M}$ 个参数，与那一叠 GRU 相当）：
 
 ```{.python .input #lstm-gated-networks-on-text-5}
 %%tab pytorch
@@ -743,161 +743,67 @@ arms = {'RNN': (rnn, 256), 'LSTM': (lstm, 256), 'GRU': (gru, 256),
         'RNN, d=302': (rnn, 302)}  # As many parameters as the GRU
 ```
 
-Calling `text_table` trains two runs of each arm and prints the side-by-side comparison:
+调用 `text_table`，每种配置训练两次，并排印出比较：
 
 ```{.python .input #lstm-gated-networks-on-text-6}
 %%tab pytorch, jax
 trained = text_table(text_model, arms, data)
 ```
 
-Three findings stand out from the table:
+表里有三点特别醒目：
 
-1. **Residual stacking + gating:** Simply placing 4 narrow $\tanh$ RNN layers inside a pre-norm residual + MLP backbone reaches $\sim 1.35$ nats/byte—already matching the 6-block SwiGLU GPT of :numref:`sec_gpt`. Replacing the plain RNN mixer with an LSTM or GRU lowers validation loss by a further $0.05$ nats/byte (to $\sim 1.30$), whereas widening the plain RNN to match the GRU's parameter count (`RNN, d=302`) closes less than a third of that gap (about $1.33$).
-2. **Short-context utilization:** Across all models in this 1,000-step, 128-byte regime, loss drops sharply from band `0-15` to `16-63` and changes by less than $0.005$ beyond byte 16. Here the gates earn their lead by managing short-range byte context more effectively rather than by carrying 100-step memories; the attention stack (about $1.38$) trails the recurrent mixers already in the first 16 bytes at this small training budget.
-3. **Step cost:** Despite fused library loops, the LSTM and GRU take $1.4\times$–$3\times$ longer per training step than the plain RNN. The cause is the work inside each step: three or four gate products where the plain RNN computes one. It is not the sequential evaluation, because the plain RNN waits for the previous step's hidden state $\mathbf{h}_{t-1}$ in the same way. At 128 steps that dependence is not yet the dominant cost, so this table cannot show it. The length sweep of :numref:`subsec_linear-recurrence-cost` isolates it: there the GRU's step time grows more than fifteenfold between 512 and 16,384 tokens.
+1. **残差堆叠加门控：** 只是把 4 个较窄的 $\tanh$ 循环神经网络层放进前置归一化残差加多层感知机的骨干，就达到约 $1.35$ 奈特/字节——已经与 :numref:`sec_gpt` 那个 6 块的 SwiGLU GPT 相当。把普通循环神经网络混合器换成 LSTM 或 GRU，验证损失再降 $0.05$ 奈特/字节（到约 $1.30$）；把普通循环神经网络加宽到与 GRU 的参数量相当（`RNN, d=302`），这个差距只能补上不到三分之一（约 $1.33$）。
+2. **短上下文用得怎样：** 在这 1,000 步、128 字节的设定里，所有模型的损失都从区间 `0-15` 到 `16-63` 急剧下降，过了第 16 个字节，变化不到 $0.005$。这里门之所以领先，是因为它们把短程的字节上下文管得更有效，而不是因为带上了 100 步的记忆；注意力那一叠（约 $1.38$）在这个不大的训练预算下，前 16 个字节里就已经落后于循环混合器。
+3. **每步的代价：** 尽管库里的循环是融合的，LSTM 和 GRU 每个训练步仍比普通循环神经网络慢 $1.4\times$–$3\times$。原因是每一步里面的工作：普通循环神经网络算一次乘积，它们要算三到四个门的乘积。并不是顺序求值本身——普通循环神经网络同样要等上一步的隐藏状态 $\mathbf{h}_{t-1}$。到 128 步，这种依赖还不是主导的代价，所以这张表看不出来。:numref:`subsec_linear-recurrence-cost` 的长度扫描把它单独隔开：那里 GRU 的每步时间，在 512 个词元和 16,384 个词元之间增长超过十五倍。
 
-## Summary
+## 小结
 
-In a plain recurrent network, signals and gradients pass through a product of step Jacobians governed by a single shared matrix $\mathbf{W}_\textrm{hh}$, surviving over long horizons only when its spectral radius sits near $1$. Gated recurrent networks introduce an elementwise additive memory path $c_t = f_t c_{t-1} + i_t \tilde{c}_t$ controlled by learned sigmoid gates. The LSTM separates an internal memory cell $\mathbf{c}_t$ (guarded by input, forget, and output gates) from the exposed state $\mathbf{h}_t$, while the GRU couples the forget and input gates ($1 - \mathbf{z}_t$) and filters the recurrent state via a reset gate $\mathbf{r}_t$ on a single state vector. On synthetic delayed recall, initializing forget/update gates near $1$ (`init_keep_gate`) is decisive, turning chance accuracy at $T \ge 50$ into $100\%$ recall at $T = 200$. On byte-level WikiText-103 inside a residual backbone (`SeqLM`), LSTM and GRU mixers outperform both equal-width and parameter-matched plain RNNs by $0.03$–$0.05$ nats/byte, but their dependence on $\mathbf{h}_{t-1}$ inside the gates still forces $T$ sequential steps during training.
+在普通循环网络里，信号和梯度要穿过一串单步雅可比矩阵的乘积，这串乘积由一个共享的矩阵 $\mathbf{W}_\textrm{hh}$ 支配；只有它的谱半径靠近 $1$，信号才能在长视界上留下来。门控循环网络添上一条逐元素的加性记忆路径 $c_t = f_t c_{t-1} + i_t \tilde{c}_t$，由学到的 sigmoid 门来控制。LSTM 把内部记忆元 $\mathbf{c}_t$（由输入门、遗忘门和输出门把守）和露在外面的状态 $\mathbf{h}_t$ 分开；GRU 则把遗忘门和输入门耦在一起（$1 - \mathbf{z}_t$），并用重置门 $\mathbf{r}_t$ 在单个状态向量上过滤循环状态。在合成的延迟回忆上，把遗忘门或更新门初始化到 $1$ 附近（`init_keep_gate`）是决定性的：它把 $T \ge 50$ 时的随机准确率，变成 $T = 200$ 时的 $100\%$ 回忆。在残差骨干 `SeqLM` 里的字节级 WikiText-103 上，LSTM 和 GRU 混合器比等宽的、以及参数量对齐的普通循环神经网络都低 $0.03$–$0.05$ 奈特/字节；可门的内部仍依赖 $\mathbf{h}_{t-1}$，训练时还是得走 $T$ 个顺序的步。
 
-## Exercises
+## 练习
 
-1. **Holding a value.** Suppose that the character at step $s$ determines
-   the prediction at a much later step $t$, and that one LSTM unit is to
-   carry it from $s$ to $t$.
-    1. State the value that each gate of that unit in :eqref:`lstm_gates`
-       should take at step $s$, at the steps strictly between $s$ and $t$,
-       and at step $t$. Then do the same for the update gate of a GRU unit
-       in :eqref:`gru_H`.
-    1. A sigmoid gate never reaches 1. Suppose that the forget gate's
-       pre-activation stays at a constant $b$, so that its value is
-       $\sigma(b)$ at every step. What fraction of the stored value survives
-       $k$ steps along the direct path? How large must $b$ be for 90% of
-       the value to survive 1,000 steps?
-    1. Show that a forget-gate bias of $\log(T - 1)$ gives an initial
-       forget gate of $1 - 1/T$ when the weights are zero, so that for large
-       $T$ a stored value decays by a factor of about $e$ over $T$ steps.
-       The *chrono initialization* of :citet:`Tallec.Ollivier.2018` draws
-       the forget-gate bias of each unit as $\log u$, with $u$ uniform on
-       $[1, T_\textrm{max} - 1]$, and sets $\mathbf{b}_\textrm{i} =
-       -\mathbf{b}_\textrm{f}$. Show that with zero weights this makes
-       $\mathbf{f}_t + \mathbf{i}_t = 1$, and compare the resulting cell
-       update with :eqref:`gru_H`.
+1. **保住一个值。** 设第 $s$ 步的字符决定很后面第 $t$ 步的预测，并且要由一个 LSTM 单元把它从 $s$ 带到 $t$。
+    1. 写出该单元在 :eqref:`lstm_gates` 里的每个门，在第 $s$ 步、在严格介于 $s$ 和 $t$ 之间的那些步、以及在第 $t$ 步，各应取什么值。再对一个 GRU 单元在 :eqref:`gru_H` 里的更新门做同样的事。
+    1. sigmoid 门永远到不了 1。设遗忘门的预激活（pre-activation）停在常数 $b$，于是它每一步的值都是 $\sigma(b)$。沿直接路径，存着的值走过 $k$ 步还剩多大比例？要让 $90\%$ 的值走过 1,000 步，$b$ 得有多大？
+    1. 证明：遗忘门偏置取 $\log(T - 1)$，且权重为零时，初始遗忘门是 $1 - 1/T$，因此 $T$ 很大时，存着的值在 $T$ 步里大约衰减一个因子 $e$。:citet:`Tallec.Ollivier.2018` 的*时序初始化*把每个单元的遗忘门偏置取成 $\log u$，$u$ 在 $[1, T_\textrm{max} - 1]$ 上均匀，并令 $\mathbf{b}_\textrm{i} = -\mathbf{b}_\textrm{f}$。证明权重为零时这就给出 $\mathbf{f}_t + \mathbf{i}_t = 1$，并把得到的记忆元更新与 :eqref:`gru_H` 比较。
 
-1. **Output squashing.** The input node $\tilde{\mathbf{c}}_t$ is already
-   squashed by a $\tanh$, yet :eqref:`lstm_update` applies $\tanh$ to
-   $\mathbf{c}_t$ again before the output gate.
-    1. Starting from $\mathbf{c}_0 = \mathbf{0}$, show that every entry of
-       $\mathbf{c}_t$ is smaller than $t$ in magnitude. Show further that if
-       every forget-gate value is at most $f_\textrm{max} < 1$ and every
-       input-gate value at most $i_\textrm{max}$, every entry stays below
-       $i_\textrm{max} / (1 - f_\textrm{max})$ in magnitude, whatever $t$
-       is.
-    1. Suppose that the output were $\mathbf{h}_t = \mathbf{o}_t \odot
-       \mathbf{c}_t$ instead. After many steps of accumulation, what happens
-       to the gate pre-activations at the next step, and what does that do
-       to the gradients that flow through the gates?
+1. **输出上的压缩。** 输入节点 $\tilde{\mathbf{c}}_t$ 已经被一个 $\tanh$ 压扁，可 :eqref:`lstm_update` 在输出门之前，又对 $\mathbf{c}_t$ 套了一次 $\tanh$。
+    1. 从 $\mathbf{c}_0 = \mathbf{0}$ 出发，证明 $\mathbf{c}_t$ 每一个分量的绝对值都小于 $t$。再证明：若每个遗忘门的值至多是 $f_\textrm{max} < 1$，每个输入门的值至多是 $i_\textrm{max}$，则不论 $t$ 多大，每个分量的绝对值都低于 $i_\textrm{max} / (1 - f_\textrm{max})$。
+    1. 设输出改成 $\mathbf{h}_t = \mathbf{o}_t \odot \mathbf{c}_t$。积累了很多步之后，下一步各门的预激活会怎样？穿过这些门的梯度又会怎样？
 
-1. **Reset before or after.** The fused GRU layers of deep learning
-   frameworks apply the reset gate after the recurrent matrix product. Apart
-   from the placement of the bias terms, they compute the candidate
-   $$\tilde{\mathbf{h}}_t = \tanh(\mathbf{W}_\textrm{xh} \mathbf{x}_t + \mathbf{r}_t \odot (\mathbf{W}_\textrm{hh} \mathbf{h}_{t-1}) + \mathbf{b}_\textrm{h})$$
-   in place of :eqref:`gru_tilde_H`.
-    1. Show that the two candidates agree for every $\mathbf{r}_t$ and
-       $\mathbf{h}_{t-1}$ if and only if $\mathbf{W}_\textrm{hh}$ is
-       diagonal. For a general $\mathbf{W}_\textrm{hh}$, which reset-gate
-       values still make them agree?
-    1. The input products $\mathbf{W}_{\textrm{x}\cdot} \mathbf{x}_t$ of all
-       steps can be computed as one large product before the recurrence
-       starts. Under each form of the candidate, how many matrix products
-       involving the previous state must each step perform one after the
-       other? Why do fused GRU kernels use the form above?
+1. **重置放在乘积前面，还是后面。** 深度学习（deep learning）框架里那些融合的 GRU 层，把重置门用在循环矩阵乘积之后。除了偏置项放在哪里，它们算出的候选是
+    $$\tilde{\mathbf{h}}_t = \tanh(\mathbf{W}_\textrm{xh} \mathbf{x}_t + \mathbf{r}_t \odot (\mathbf{W}_\textrm{hh} \mathbf{h}_{t-1}) + \mathbf{b}_\textrm{h})$$
+    用来代替 :eqref:`gru_tilde_H`。
+    1. 证明：两个候选对每一个 $\mathbf{r}_t$ 和每一个 $\mathbf{h}_{t-1}$ 都一致，当且仅当 $\mathbf{W}_\textrm{hh}$ 是对角的（diagonal）。对一般的 $\mathbf{W}_\textrm{hh}$，重置门取哪些值时它们仍然一致？
+    1. 所有步的输入乘积 $\mathbf{W}_{\textrm{x}\cdot} \mathbf{x}_t$，都可以在递推开始之前作为一次大的乘积算完。候选的两种写法下，每一步必须挨个做完的、涉及前一状态的矩阵乘积有几次？融合的 GRU 计算核（kernel）为什么采用上面这种写法？
 
 :begin_tab:`pytorch`
-4. [code] **GRU from scratch.** Write a class `GRUScratch` by editing
-   `LSTMScratch`: three heads following :eqref:`gru_gates` and
-   :eqref:`gru_tilde_H`, the update :eqref:`gru_H`, and a state that
-   consists of $\mathbf{h}_t$ alone.
-    1. Copy the weights of the library GRU layer into your layer, as we did
-       for the LSTM, and compare the outputs. They will not agree. Use the
-       previous exercise to change one line of your layer so that they do.
-       (Also keep the last third of `bias_hh_l0`, the recurrent
-       bias of the candidate, as a separate vector inside the reset gate,
-       or zero it before copying.)
-    1. Remove the reset gate by fixing $\mathbf{r}_t = \mathbf{1}$, and in
-       a second layer remove the update gate by fixing $\mathbf{z}_t =
-       \mathbf{0}$. Before training, predict from :eqref:`gru_H` which
-       removal hurts delayed recall more. Then run the experiment of
-       :numref:`subsec_delayed-recall` and check your prediction.
+4. [code] **从零实现 GRU。** 改 `LSTMScratch`，写成类 `GRUScratch`：三个头，遵循 :eqref:`gru_gates` 与 :eqref:`gru_tilde_H`，更新用 :eqref:`gru_H`，状态里只有 $\mathbf{h}_t$。
+    1. 像我们对 LSTM 所做的那样，把库里 GRU 层的权重复制进你的层，并比较输出。二者不会一致。用上一题，改你这一层的一行，使它们一致。（还要把 `bias_hh_l0` 的最后三分之一——候选的那份循环偏置——当作重置门内部单独的一个向量留着，或者在复制之前把它置零。）
+    1. 令 $\mathbf{r}_t = \mathbf{1}$，从而去掉重置门；在另一层里令 $\mathbf{z}_t = \mathbf{0}$，从而去掉更新门。训练之前，根据 :eqref:`gru_H` 预言哪一种去掉对延迟回忆伤害更大。然后跑 :numref:`subsec_delayed-recall` 的实验，核对你的预言。
 :end_tab:
 
 :begin_tab:`jax`
-4. [code] **GRU from scratch.** Write a class `GRUScratch` by editing
-   `LSTMScratch`: three heads following :eqref:`gru_gates` and
-   :eqref:`gru_tilde_H`, the update :eqref:`gru_H`, and a state that
-   consists of $\mathbf{h}_t$ alone.
-    1. Copy the weights of the library GRU layer into your layer, as we did
-       for the LSTM, and compare the outputs. They will not agree. Use the
-       previous exercise to change one line of your layer so that they do.
-    1. Remove the reset gate by fixing $\mathbf{r}_t = \mathbf{1}$, and in
-       a second layer remove the update gate by fixing $\mathbf{z}_t =
-       \mathbf{0}$. Before training, predict from :eqref:`gru_H` which
-       removal hurts delayed recall more. Then run the experiment of
-       :numref:`subsec_delayed-recall` and check your prediction.
+4. [code] **从零实现 GRU。** 改 `LSTMScratch`，写成类 `GRUScratch`：三个头，遵循 :eqref:`gru_gates` 与 :eqref:`gru_tilde_H`，更新用 :eqref:`gru_H`，状态里只有 $\mathbf{h}_t$。
+    1. 像我们对 LSTM 所做的那样，把库里 GRU 层的权重复制进你的层，并比较输出。二者不会一致。用上一题，改你这一层的一行，使它们一致。
+    1. 令 $\mathbf{r}_t = \mathbf{1}$，从而去掉重置门；在另一层里令 $\mathbf{z}_t = \mathbf{0}$，从而去掉更新门。训练之前，根据 :eqref:`gru_H` 预言哪一种去掉对延迟回忆伤害更大。然后跑 :numref:`subsec_delayed-recall` 的实验，核对你的预言。
 :end_tab:
 
-5. [code] **The cell's other paths.** ● Consider an LSTM with one input and
-   one hidden unit, so that every quantity in :eqref:`lstm_gates` and
-   :eqref:`lstm_update` is a scalar, and write $w_\textrm{hf}$,
-   $w_\textrm{hi}$, and $w_\textrm{hc}$ for the recurrent weights of the
-   forget gate, the input gate, and the input node.
-    1. The output gate $o_{t-1}$ depends on $h_{t-2}$ but not on $c_{t-1}$.
-       Using $h_{t-1} = o_{t-1} \tanh(c_{t-1})$, derive the total derivative
-       $\textrm{d}c_t / \textrm{d}c_{t-1}$. Write it as the direct-path value
-       $f_t$ plus a correction, and factor the correction into a term from
-       step $t$ and the derivative $\textrm{d}h_{t-1} / \textrm{d}c_{t-1}$.
-    1. For which values of the gates, of $\tilde{c}_t$, and of $c_{t-1}$
-       does the correction vanish? Which of these conditions can the network
-       set through its gates while the cell is storing a value?
-    1. Train an LSTM on delayed recall at a delay where it succeeds. For one
-       test sequence, compute the norm of the gradient of the loss with
-       respect to the cell $\mathbf{c}_{T-k}$ for every $k$, by automatic
-       differentiation, and compare it with the gradient carried by the
-       direct path alone, which multiplies the gradient at $\mathbf{c}_T$
-       elementwise by the product of the forget-gate values over the last
-       $k$ steps. Where do the two curves part, and which is larger?
+5. [code] **记忆元的其他路径。** ● 考虑只有一个输入、一个隐藏单元（hidden unit）的 LSTM，于是 :eqref:`lstm_gates` 和 :eqref:`lstm_update` 里的每个量都是标量。把遗忘门、输入门和输入节点的循环权重记作 $w_\textrm{hf}$、$w_\textrm{hi}$ 和 $w_\textrm{hc}$。
+    1. 输出门 $o_{t-1}$ 依赖 $h_{t-2}$，而不依赖 $c_{t-1}$。利用 $h_{t-1} = o_{t-1} \tanh(c_{t-1})$，推导全导数 $\textrm{d}c_t / \textrm{d}c_{t-1}$。把它写成直接路径上的值 $f_t$ 加上一项修正，并把这项修正分成来自第 $t$ 步的一部分，以及导数 $\textrm{d}h_{t-1} / \textrm{d}c_{t-1}$。
+    1. 门、$\tilde{c}_t$ 和 $c_{t-1}$ 取哪些值时，这项修正为零？记忆元正存着一个值的时候，这些条件里有哪些是网络可以通过自己的门来设定的？
+    1. 在一个它能够成功的延迟上，用延迟回忆训练 LSTM。对一条测试序列，用自动微分（automatic differentiation），对每一个 $k$ 计算损失关于记忆元 $\mathbf{c}_{T-k}$ 的梯度范数。再把它和只沿直接路径传来的梯度比较：后者把 $\mathbf{c}_T$ 处的梯度，逐元素乘上最近 $k$ 步遗忘门取值的乘积。两条曲线在哪里分开？哪一条更大？
 
-1. [code] **Bidirectional leak.** ● A recurrent layer can also read the
-   sequence backward. A *bidirectional* network
-   :cite:`Schuster.Paliwal.1997` runs a second layer from the last step to
-   the first and concatenates the outputs of the two, so that the
-   representation of each position depends on the whole sequence. This
-   helps whenever the whole input is given, as in tagging the words of a
-   sentence or encoding a sentence for translation. A language model is
-   another matter.
-    1. Build a bidirectional mixer by running a second LSTM over the
-       reversed sequence, reversing its outputs, concatenating them with
-       those of a forward LSTM, and projecting the result back to width
-       $d$. Train `SeqLM` with such mixers in place of the LSTMs of
-       :numref:`subsec_deep-rnn`, with `train_text`, and compare its
-       validation loss with that of the forward model. Explain the number:
-       which input does the backward layer read at position $t$? What
-       could the model do at generation time, when the following bytes do
-       not exist yet?
-    1. A leak-free bidirectional predictor of the byte $x_t$ combines the
-       forward state after step $t-1$ with the backward state after step
-       $t+1$, so it models the probability of $x_t$ given all other bytes
-       of the window. Show with a sequence of two binary tokens that the
-       product of these conditionals over $t$ need not sum to one over all
-       sequences. What does this imply for using the product to score
-       whole sequences, or to report a perplexity?
+1. [code] **双向泄漏。** ● 循环层也可以倒着读序列。*双向*（bidirectional）网络 :cite:`Schuster.Paliwal.1997` 让第二层从最后一步跑到第一步，再把两层的输出拼接起来，于是每个位置的表示都依赖整条序列。只要整个输入都已经给齐，这就有用，比如给一句里的词做标注，或为了翻译去编码一个句子。语言模型则是另一回事。
+    1. 做一个双向混合器：让第二个 LSTM 在反转后的序列上跑，把它的输出再反转回来，与前向 LSTM 的输出拼接，并把结果投影回宽度 $d$。用这样的混合器替换 :numref:`subsec_deep-rnn` 里的 LSTM，用 `train_text` 训练 `SeqLM`，把它的验证损失和只向前的模型比较。解释你得到的数：反向层在位置 $t$ 读到的是哪个输入？生成的时候，后面的字节还不存在，这个模型又能做什么？
+    1. 一个不泄漏的双向预测器在预测字节 $x_t$ 时，把第 $t-1$ 步之后的前向状态，和第 $t+1$ 步之后的反向状态合在一起，于是它建模的是：给定窗口里其余所有字节时，$x_t$ 的概率。用一条只有两个二元词元的序列说明，这些条件概率对 $t$ 的乘积，在全部序列上加起来不必等于 1。若用这个乘积给整条序列打分，或者报告困惑度（perplexity），这意味着什么？
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/1057)
+[讨论](https://d2l.discourse.group/t/1057)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/18016)
+[讨论](https://d2l.discourse.group/t/18016)
 :end_tab:
 
 <!-- slides -->
@@ -906,19 +812,19 @@ In a plain recurrent network, signals and gradients pass through a product of st
 ::: {.cover}
 [Dive into Deep Learning · §12.1]{.kicker}
 
-Gated Recurrent Networks: LSTM and GRU<br>**vanishing gradients · sigmoid decay gates · memory cells · gate bias initialization · residual sequence mixers**
+门控循环网络：LSTM 与 GRU（Gated Recurrent Networks: LSTM and GRU）<br>**梯度消失 · sigmoid 衰减门 · 记忆元 · 门偏置的初始化 · 残差序列混合器**
 :::
 :::
 
-::: {.slide title="Why Plain RNNs Lose Long-Range Grammatical Context"}
-[Motivation]{.kicker}
+::: {.slide title="为什么普通循环神经网络留不住长程的语法上下文（Why Plain RNNs Lose Long-Range Grammatical Context）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\mathbf{h}_t = \tanh(\mathbf{W}_\textrm{hh}\mathbf{h}_{t-1} + \mathbf{W}_\textrm{xh}\mathbf{x}_t + \mathbf{b}_\textrm{h})$$
 
-- **Full-State Overwriting:** Every step multiplies $\mathbf{h}_{t-1}$ by $\mathbf{W}_\textrm{hh}$ and squashes it through $\tanh$.
-- **Geometric Signal Decay:** At $w = 0.9$, perturbations shrink to $0.9^{30} \approx 4\%$ across $30$ steps and $0.9^{100} \approx 0.003\%$ across $100$ steps.
+- **整份状态都被覆写：** 每一步都把 $\mathbf{h}_{t-1}$ 乘上 $\mathbf{W}_\textrm{hh}$，再通过 $\tanh$ 压扁。
+- **信号按几何级数衰减：** $w = 0.9$ 时，扰动在 $30$ 步上缩到 $0.9^{30} \approx 4\%$，在 $100$ 步上缩到 $0.9^{100} \approx 0.003\%$。
 :::
 
 ::: {.col .fig}
@@ -927,15 +833,15 @@ $$\mathbf{h}_t = \tanh(\mathbf{W}_\textrm{hh}\mathbf{h}_{t-1} + \mathbf{W}_\text
 :::
 :::
 
-::: {.slide title="Jacobian Products and the Spectral Radius Borderline"}
-[Vanishing & Exploding Gradients]{.kicker}
+::: {.slide title="雅可比乘积，以及谱半径的临界（Jacobian Products and the Spectral Radius Borderline）"}
+[梯度消失与梯度爆炸]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\frac{\partial \mathbf{h}_t}{\partial \mathbf{h}_{t-k}} = \prod_{s=t-k+1}^{t} \textrm{diag}(1 - \mathbf{h}_s^2)\,\mathbf{W}_\textrm{hh}$$
 
-- **Contractive vs. Expansive Regimes:** Since $|1 - h_s^2| \le 1$, powers scale as $\rho^k$ ($\rho = \max_i |\lambda_i(\mathbf{W}_\textrm{hh})|$)—vanishing when $\rho < 1$ and exploding when $\rho > 1$.
-- **Asymmetry of Failure:** Clipping caps explosions, but cannot recover underflowed long-lag gradients.
+- **收缩与扩张：** 由于 $|1 - h_s^2| \le 1$，幂按 $\rho^k$ 缩放（$\rho = \max_i |\lambda_i(\mathbf{W}_\textrm{hh})|$）——$\rho < 1$ 时消失，$\rho > 1$ 时爆炸。
+- **失败并不对称：** 裁剪能封住爆炸，却救不回已经下溢（underflow）的长滞后梯度。
 :::
 
 ::: {.col .fig}
@@ -944,15 +850,15 @@ $$\frac{\partial \mathbf{h}_t}{\partial \mathbf{h}_{t-k}} = \prod_{s=t-k+1}^{t} 
 :::
 :::
 
-::: {.slide title="From Unbounded Running Sums to Learned Decay Gates"}
-[The Gating Principle]{.kicker}
+::: {.slide title="从无界的累计和，到学到的衰减门（From Unbounded Running Sums to Learned Decay Gates）"}
+[门控原理]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$c_t = f_t\, c_{t-1} + i_t\, \tilde{c}_t, \qquad \tau_{1/2} = \frac{\ln 2}{\ln(1/f)}$$
 
-- **Elementwise Gradient Highway:** Along the direct memory rail, $\partial c_t / \partial c_{t-k} = \prod_{s=t-k+1}^t f_s \le 1$ with no $\mathbf{W}_\textrm{hh}$ matrix product.
-- **Tunable Horizon:** Holding $f_t \approx 0.99$–$0.999$ stretches the memory half-life from $1$ step to $69$–$693$ steps.
+- **逐元素的梯度高速通道：** 沿直接的记忆轨道，$\partial c_t / \partial c_{t-k} = \prod_{s=t-k+1}^t f_s \le 1$，中间没有 $\mathbf{W}_\textrm{hh}$ 的矩阵乘积。
+- **视界可以调：** 把 $f_t$ 保持在约 $0.99$–$0.999$，记忆的半衰期就从 $1$ 步拉到 $69$–$693$ 步。
 :::
 
 ::: {.col .fig}
@@ -961,18 +867,18 @@ $$c_t = f_t\, c_{t-1} + i_t\, \tilde{c}_t, \qquad \tau_{1/2} = \frac{\ln 2}{\ln(
 :::
 :::
 
-::: {.slide title="The Long Short-Term Memory (LSTM) Architecture"}
-[LSTM Mechanics]{.kicker}
+::: {.slide title="长短期记忆（LSTM）的架构（The Long Short-Term Memory (LSTM) Architecture）"}
+[LSTM 的机制]{.kicker}
 
-The LSTM (Hochreiter & Schmidhuber, 1997; Gers et al., 2000) maintains an internal **memory cell** $\mathbf{c}_t \in \mathbb{R}^d$ and an exposed **hidden state** $\mathbf{h}_t \in \mathbb{R}^d$:
+LSTM（Hochreiter 与 Schmidhuber，1997；Gers 等人，2000）维持一个内部**记忆元** $\mathbf{c}_t \in \mathbb{R}^d$，以及一个露在外面的**隐藏状态** $\mathbf{h}_t \in \mathbb{R}^d$：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Three sigmoid gates in $(0, 1)^d$:** Input gate $\mathbf{i}_t$, forget gate $\mathbf{f}_t$, and output gate $\mathbf{o}_t$ each apply $\sigma(\mathbf{W}_{\textrm{x}\cdot}\mathbf{x}_t + \mathbf{W}_{\textrm{h}\cdot}\mathbf{h}_{t-1} + \mathbf{b}_\cdot)$.
-- **Candidate input node:** $\tilde{\mathbf{c}}_t = \tanh(\mathbf{W}_\textrm{xc}\mathbf{x}_t + \mathbf{W}_\textrm{hc}\mathbf{h}_{t-1} + \mathbf{b}_\textrm{c}) \in (-1, 1)^d$.
-- **Additive cell update & gated readout:**
+- **三个落在 $(0, 1)^d$ 里的 sigmoid 门：** 输入门 $\mathbf{i}_t$、遗忘门 $\mathbf{f}_t$ 和输出门 $\mathbf{o}_t$，各自计算 $\sigma(\mathbf{W}_{\textrm{x}\cdot}\mathbf{x}_t + \mathbf{W}_{\textrm{h}\cdot}\mathbf{h}_{t-1} + \mathbf{b}_\cdot)$。
+- **候选输入节点：** $\tilde{\mathbf{c}}_t = \tanh(\mathbf{W}_\textrm{xc}\mathbf{x}_t + \mathbf{W}_\textrm{hc}\mathbf{h}_{t-1} + \mathbf{b}_\textrm{c}) \in (-1, 1)^d$。
+- **加性的记忆元更新，以及带门的读出：**
   $$\mathbf{c}_t = \mathbf{f}_t \odot \mathbf{c}_{t-1} + \mathbf{i}_t \odot \tilde{\mathbf{c}}_t$$
-  with exposed state $\mathbf{h}_t = \mathbf{o}_t \odot \tanh(\mathbf{c}_t)$.
+  露在外面的状态是 $\mathbf{h}_t = \mathbf{o}_t \odot \tanh(\mathbf{c}_t)$。
 :::
 
 ::: {.col .fig}
@@ -981,14 +887,14 @@ The LSTM (Hochreiter & Schmidhuber, 1997; Gers et al., 2000) maintains an intern
 :::
 :::
 
-::: {.slide title="Decoupling Internal Storage from Exposed Output"}
-[Silent Retention & Gradient Highway]{.kicker}
+::: {.slide title="把内部存储和露在外面的输出拆开（Decoupling Internal Storage from Exposed Output）"}
+[静默保持与梯度高速通道]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Silent Storage Until Needed:** Holding $f_t = 0.95, i_t = 0.1$ preserves $c_t = 0.71$ while a closed output gate ($o_t = 0.2$) shields downstream layers ($h_t = 0.12$).
-- **Bounding Cell Magnitude:** Squashing $\tanh(\mathbf{c}_t)$ at readout keeps $\mathbf{h}_t \in (-1, 1)^d$ even when repeated writes push $|c_t| > 1$.
-- **Direct Cell Jacobian:** Along the top cell rail, $\partial \mathbf{c}_t / \partial \mathbf{c}_{t-1} = \textrm{diag}(\mathbf{f}_t)$.
+- **需要之前先静静存着：** 取 $f_t = 0.95$、$i_t = 0.1$，就把 $c_t = 0.71$ 留住，而关小的输出门（$o_t = 0.2$）把下游各层挡住（$h_t = 0.12$）。
+- **给记忆元的幅度封顶：** 读出时的 $\tanh(\mathbf{c}_t)$ 使 $\mathbf{h}_t \in (-1, 1)^d$，即便反复写入把 $|c_t|$ 推过 $1$。
+- **记忆元的直接雅可比矩阵：** 沿顶上的记忆元轨道，$\partial \mathbf{c}_t / \partial \mathbf{c}_{t-1} = \textrm{diag}(\mathbf{f}_t)$。
 :::
 
 ::: {.col .fig .big}
@@ -997,10 +903,10 @@ The LSTM (Hochreiter & Schmidhuber, 1997; Gers et al., 2000) maintains an intern
 :::
 :::
 
-::: {.slide title="Fused 4-Gate Matrix Projection and Verification" only="pytorch"}
-[LSTM Implementation]{.kicker}
+::: {.slide title="融合的四门矩阵投影与核对（Fused 4-Gate Matrix Projection and Verification）" only="pytorch"}
+[LSTM 的实现]{.kicker}
 
-Because $\mathbf{i}_t$, $\mathbf{f}_t$, $\tilde{\mathbf{c}}_t$, and $\mathbf{o}_t$ all read $(\mathbf{x}_t, \mathbf{h}_{t-1})$, stacking their weights into $\mathbf{W}_\textrm{x} \in \mathbb{R}^{d_\textrm{in} \times 4d}$ and $\mathbf{W}_\textrm{h} \in \mathbb{R}^{d \times 4d}$ computes all four pre-activations in one batched matrix product per step:
+因为 $\mathbf{i}_t$、$\mathbf{f}_t$、$\tilde{\mathbf{c}}_t$ 和 $\mathbf{o}_t$ 都读 $(\mathbf{x}_t, \mathbf{h}_{t-1})$，把它们的权重叠进 $\mathbf{W}_\textrm{x} \in \mathbb{R}^{d_\textrm{in} \times 4d}$ 和 $\mathbf{W}_\textrm{h} \in \mathbb{R}^{d \times 4d}$，四个预激活就在每一步的一次成批矩阵乘积里算完：
 
 ```{.python #lstm-exercises-1}
 i, f, c_tilde, o = (x @ self.W_x + h @ self.W_h + self.b).chunk(4, -1)
@@ -1011,14 +917,14 @@ h = torch.sigmoid(o) * torch.tanh(c)
 @!lstm-implementation-2
 
 ::: {.d2l-note}
-Our from-scratch loop matches fused `nn.LSTM` to `float32` rounding error ($\sim 10^{-7}$), so we use fused library kernels for training.
+我们从零写的循环与融合的 `nn.LSTM` 一致到 `float32` 的舍入误差（$\sim 10^{-7}$），因此训练时用融合的库计算核。
 :::
 :::
 
-::: {.slide title="Fused 4-Gate Matrix Projection and Verification" only="jax"}
-[LSTM Implementation]{.kicker}
+::: {.slide title="融合的四门矩阵投影与核对（Fused 4-Gate Matrix Projection and Verification）" only="jax"}
+[LSTM 的实现]{.kicker}
 
-Because $\mathbf{i}_t$, $\mathbf{f}_t$, $\tilde{\mathbf{c}}_t$, and $\mathbf{o}_t$ all read $(\mathbf{x}_t, \mathbf{h}_{t-1})$, stacking their weights into $\mathbf{W}_\textrm{x} \in \mathbb{R}^{d_\textrm{in} \times 4d}$ and $\mathbf{W}_\textrm{h} \in \mathbb{R}^{d \times 4d}$ computes all four pre-activations in one batched matrix product per step:
+因为 $\mathbf{i}_t$、$\mathbf{f}_t$、$\tilde{\mathbf{c}}_t$ 和 $\mathbf{o}_t$ 都读 $(\mathbf{x}_t, \mathbf{h}_{t-1})$，把它们的权重叠进 $\mathbf{W}_\textrm{x} \in \mathbb{R}^{d_\textrm{in} \times 4d}$ 和 $\mathbf{W}_\textrm{h} \in \mathbb{R}^{d \times 4d}$，四个预激活就在每一步的一次成批矩阵乘积里算完：
 
 ```{.python #lstm-exercises-2}
 i, f, c_tilde, o = jnp.split(
@@ -1030,21 +936,21 @@ h = jax.nn.sigmoid(o) * jnp.tanh(c)
 @!lstm-implementation-2
 
 ::: {.d2l-note}
-Our from-scratch loop matches `nnx.LSTMCell` to `float32` rounding error ($\sim 10^{-7}$), so we use fused library kernels for training.
+我们从零写的循环与 `nnx.LSTMCell` 一致到 `float32` 的舍入误差（$\sim 10^{-7}$），因此训练时用融合的库计算核。
 :::
 :::
 
-::: {.slide title="Gated Recurrent Units (GRU): Coupled Reset and Update"}
-[GRU Architecture]{.kicker}
+::: {.slide title="门控循环单元（GRU）：耦合的重置与更新（Gated Recurrent Units (GRU): Coupled Reset and Update）"}
+[GRU 的架构]{.kicker}
 
-The GRU (Cho et al., 2014) merges the cell and hidden state into a single vector $\mathbf{h}_t \in \mathbb{R}^d$ governed by two gates:
+GRU（Cho 等人，2014）把记忆元和隐藏状态并成单个向量 $\mathbf{h}_t \in \mathbb{R}^d$，由两个门来管：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Reset gate $\mathbf{r}_t$ & update gate $\mathbf{z}_t$:** Both computed via $\sigma(\mathbf{W}_{\textrm{x}\cdot}\mathbf{x}_t + \mathbf{W}_{\textrm{h}\cdot}\mathbf{h}_{t-1} + \mathbf{b}_\cdot)$.
-- **Reset-filtered candidate:** $\mathbf{r}_t$ gates how much past state enters the nonlinear proposal:
+- **重置门 $\mathbf{r}_t$ 与更新门 $\mathbf{z}_t$：** 都由 $\sigma(\mathbf{W}_{\textrm{x}\cdot}\mathbf{x}_t + \mathbf{W}_{\textrm{h}\cdot}\mathbf{h}_{t-1} + \mathbf{b}_\cdot)$ 算出。
+- **经重置门过滤的候选：** $\mathbf{r}_t$ 决定有多少过去的状态进入这个非线性提议：
   $$\tilde{\mathbf{h}}_t = \tanh\big(\mathbf{W}_\textrm{xh}\mathbf{x}_t + \mathbf{W}_\textrm{hh}(\mathbf{r}_t \odot \mathbf{h}_{t-1}) + \mathbf{b}_\textrm{h}\big)$$
-- **Convex interpolation ($i_t = 1 - f_t$):**
+- **凸组合插值（$i_t = 1 - f_t$）：**
   $$\mathbf{h}_t = \mathbf{z}_t \odot \mathbf{h}_{t-1} + (1 - \mathbf{z}_t) \odot \tilde{\mathbf{h}}_t$$
 :::
 
@@ -1054,13 +960,13 @@ The GRU (Cho et al., 2014) merges the cell and hidden state into a single vector
 :::
 :::
 
-::: {.slide title="LSTM vs. GRU: Structural and Systems Trade-Offs"}
-[Architectural Comparison]{.kicker}
+::: {.slide title="LSTM 与 GRU：结构上和系统上的取舍（LSTM vs. GRU: Structural and Systems Trade-Offs）"}
+[架构比较]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **State & Gate Count:** LSTM carries two vectors $(\mathbf{c}_t, \mathbf{h}_t)$ controlled by 3 independent gates ($8d^2$ params); GRU carries one vector $\mathbf{h}_t$ with 2 gates ($6d^2$ params, $25\%$ smaller).
-- **Bounding Mechanism:** LSTM bounds $\mathbf{h}_t$ via readout $\tanh(\mathbf{c}_t)$, whereas GRU's convex blend $\mathbf{z}_t \odot \mathbf{h}_{t-1} + (1 - \mathbf{z}_t) \odot \tilde{\mathbf{h}}_t$ keeps $\mathbf{h}_t \in [-1, 1]^d$ automatically.
+- **状态与门的个数：** LSTM 带两个向量 $(\mathbf{c}_t, \mathbf{h}_t)$，由 3 个彼此独立的门控制（$8d^2$ 个参数）；GRU 只带一个向量 $\mathbf{h}_t$，2 个门（$6d^2$ 个参数，小 $25\%$）。
+- **怎样把值关在界内：** LSTM 靠读出时的 $\tanh(\mathbf{c}_t)$ 给 $\mathbf{h}_t$ 封顶；GRU 的凸组合 $\mathbf{z}_t \odot \mathbf{h}_{t-1} + (1 - \mathbf{z}_t) \odot \tilde{\mathbf{h}}_t$ 则自动把 $\mathbf{h}_t$ 留在 $[-1, 1]^d$ 里。
 :::
 
 ::: {.col .fig .big}
@@ -1069,24 +975,24 @@ The GRU (Cho et al., 2014) merges the cell and hidden state into a single vector
 :::
 :::
 
-::: {.slide title="Synthetic Stress Test: The Delayed Recall Benchmark"}
-[Experimental Setup]{.kicker}
+::: {.slide title="合成压力测试：延迟回忆基准（Synthetic Stress Test: The Delayed Recall Benchmark）"}
+[实验设置]{.kicker}
 
-Gated equations *represent* long memories, but does gradient descent actually discover them? We test retention on synthetic **delayed recall**:
+门控方程*表示*得了长记忆，可梯度下降真的发现得了它们吗？我们在合成的**延迟回忆**上测保持：
 
-- **Task structure:** Step $1$ presents a target symbol drawn from $\{0, \ldots, 7\}$, followed by $T - 1$ random filler tokens drawn from $\{8, \ldots, 15\}$. At step $T$, the network must classify the initial symbol (chance accuracy $= 1/8 = 0.125$).
-- **Architecture (`RecallModel`):** Token embedding ($d_\textrm{in} = 32$) $\to$ single recurrent layer ($d = 64$, LeCun normal weights) $\to$ linear classifier at step $T$, trained for $1{,}500$ steps of Adam ($\text{lr} = 3 \times 10^{-3}$, batch size $128$).
+- **任务的样子：** 第 $1$ 步给出一个从 $\{0, \ldots, 7\}$ 里抽的目标符号，后面是 $T - 1$ 个从 $\{8, \ldots, 15\}$ 里抽的随机填充词元。第 $T$ 步，网络必须把开头那个符号分类出来（随机准确率 $= 1/8 = 0.125$）。
+- **架构（`RecallModel`）：** 词元嵌入（$d_\textrm{in} = 32$）$\to$ 单个循环层（$d = 64$，LeCun 正态权重）$\to$ 第 $T$ 步的线性分类器，用 Adam（自适应矩估计）训练 $1{,}500$ 步（$\text{lr} = 3 \times 10^{-3}$，批量大小 $128$）。
 
 @!lstm-delayed-recall-1
 :::
 
-::: {.slide title="Pitfall: Zero-Bias Gates Start with a 1-Step Memory"}
-[Initialization Hazard]{.kicker}
+::: {.slide title="隐患：零偏置的门，一开始只有 1 步的记忆（Pitfall: Zero-Bias Gates Start with a 1-Step Memory）"}
+[初始化的隐患]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **One-Step Initial Half-Life:** With $\mathbf{b}_\textrm{f} = \mathbf{0}$, gates start at $\sigma(0) = 1/2$, attenuating the direct gradient from step $T$ to step $1$ by $2^{-(T-1)}$.
-- **Underflow Wall at $T \ge 50$:** While $2^{-19} \approx 1.9 \times 10^{-6}$ at $T=20$ survives in `float32`, $2^{-49} \approx 1.8 \times 10^{-15}$ at $T=50$ is rounded away when the state adds it to the $O(1)$ contributions of recent steps.
+- **初始半衰期只有一步：** $\mathbf{b}_\textrm{f} = \mathbf{0}$ 时，门从 $\sigma(0) = 1/2$ 起步，从第 $T$ 步回到第 $1$ 步的直接梯度被衰减 $2^{-(T-1)}$。
+- **$T \ge 50$ 处的下溢墙：** $T=20$ 时 $2^{-19} \approx 1.9 \times 10^{-6}$ 在 `float32` 里还在，可 $T=50$ 时 $2^{-49} \approx 1.8 \times 10^{-15}$，一旦状态把它加到最近几步的 $O(1)$ 贡献上，就被舍入掉了。
 :::
 
 ::: {.col .fig .big}
@@ -1095,13 +1001,13 @@ Gated equations *represent* long memories, but does gradient descent actually di
 :::
 :::
 
-::: {.slide title="Keep-Gate Initialization and Cell Magnitude Bounding"}
-[Chrono & Keep-Gate Bias]{.kicker}
+::: {.slide title="保持门初始化，以及记忆元幅度的上界（Keep-Gate Initialization and Cell Magnitude Bounding）"}
+[时序初始化与保持门偏置]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **100-Step Initial Horizon:** Setting $b_\textrm{f} = +5$ starts gates at $\sigma(5) \approx 0.9933$ ($\tau_{1/2} \approx 103$ steps), preserving $0.9933^{50} \approx 71\%$ of the gradient across $50$ steps.
-- **Paired Input Bias ($b_\textrm{i} = -5$):** Leaving $b_\textrm{i} = 0$ lets LSTM cells grow to $|c_t| \le 0.5 / 0.0067 \approx 75$; setting $b_\textrm{i} = -b_\textrm{f} = -5$ couples $i_t = 1 - f_t$ so $|c_t| \le 1$.
+- **一开始就有 100 步的视界：** 取 $b_\textrm{f} = +5$，门从 $\sigma(5) \approx 0.9933$ 起步（$\tau_{1/2} \approx 103$ 步），$50$ 步上仍保留梯度的 $0.9933^{50} \approx 71\%$。
+- **配对的输入偏置（$b_\textrm{i} = -5$）：** 若留着 $b_\textrm{i} = 0$，LSTM 的记忆元可以长到 $|c_t| \le 0.5 / 0.0067 \approx 75$；取 $b_\textrm{i} = -b_\textrm{f} = -5$，就把 $i_t = 1 - f_t$ 耦上，于是 $|c_t| \le 1$。
 :::
 
 ::: {.col .fig .big}
@@ -1110,52 +1016,52 @@ Gated equations *represent* long memories, but does gradient descent actually di
 :::
 :::
 
-::: {.slide title="Plain RNN Initialization: Borderline vs. Contracting"}
-[Spectral Radius Analysis]{.kicker}
+::: {.slide title="普通循环神经网络的初始化：临界，对上收缩（Plain RNN Initialization: Borderline vs. Contracting）"}
+[谱半径分析]{.kicker}
 
-Before training, we also compare two initializations of a $64 \times 64$ plain RNN recurrent matrix $\mathbf{W}_\textrm{hh}$:
+训练之前，我们也比较 $64 \times 64$ 普通循环神经网络的循环矩阵 $\mathbf{W}_\textrm{hh}$ 的两种初始化：
 
 @!lstm-delayed-recall-8
 
-- **LeCun normal ($\mathcal{N}(0, 1/64)$):** By the circular law of random matrix theory, eigenvalues fill the unit disk ($\rho \approx 1.02$) even though the largest singular value is $\approx 2.0$. Small states along leading eigenmodes neither vanish nor explode.
-- **Default uniform ($\mathcal{U}[-1/8, 1/8]$):** Has $1/3$ the variance of LeCun normal, giving spectral radius $\rho \approx 0.62$ and contracting every signal by $\sim 0.6^k$.
+- **LeCun 正态（$\mathcal{N}(0, 1/64)$）：** 按随机矩阵理论（random matrix theory）的圆律（circular law），特征值填满单位圆盘（$\rho \approx 1.02$），尽管最大奇异值约是 $2.0$。沿主特征模态的小状态，既不消失，也不爆炸。
+- **默认的均匀分布（$\mathcal{U}[-1/8, 1/8]$）：** 方差是 LeCun 正态的 $1/3$，谱半径 $\rho \approx 0.62$，每个信号都按 $\sim 0.6^k$ 收缩。
 :::
 
-::: {.slide title="Delayed Recall Results Across 20 to 200 Time Steps"}
-[Empirical Results]{.kicker}
+::: {.slide title="20 步到 200 步的延迟回忆结果（Delayed Recall Results Across 20 to 200 Time Steps）"}
+[实证结果]{.kicker}
 
-Accuracy across two random seeds at delays $T \in \{20, 50, 100, 200\}$ (chance $= 0.125$):
+两个随机种子、延迟 $T \in \{20, 50, 100, 200\}$ 上的准确率（随机水平 $= 0.125$）：
 
 @!lstm-delayed-recall-5
 
 ::: {.d2l-note}
-Initializing forget/update biases to $+5$ (`keep gate`) turns complete failure ($0.12$) at $T \ge 50$ into $1.00$ accuracy across every seed and delay up to $T = 200$.
+把遗忘门或更新门的偏置初始化为 $+5$（`keep gate`），就把 $T \ge 50$ 时的彻底失败（$0.12$），变成直到 $T = 200$ 的每一个种子、每一个延迟上的 $1.00$ 准确率。
 :::
 :::
 
-::: {.slide title="Why Gate Initialization Decides Long-Range Recall"}
-[Interpreting the Recall Sweep]{.kicker}
+::: {.slide title="为什么门的初始化决定长程回忆（Why Gate Initialization Decides Long-Range Recall）"}
+[解读这场回忆扫描]{.kicker}
 
-Comparing the three model pairs in the delayed recall table isolates architecture from initialization:
+拿延迟回忆表里的三对模型来比，就把架构和初始化分开了：
 
-- **Zero-bias LSTM & GRU:** The GRU solves $T = 20$ ($1.00$) and the LSTM is unreliable there ($0.2$–$1.00$); both collapse to chance ($0.12$–$0.14$) at $T \in \{50, 100, 200\}$ because a contribution of $2^{-49}$ is rounded away in `float32`.
-- **Keep-gate LSTM & GRU:** Identical architecture and parameter count, yet starting at $\sigma(5) = 0.993$ yields **$1.00$ accuracy on every run** from $T = 20$ to $T = 200$.
-- **Borderline vs. contracting plain RNN:** The $\rho \approx 1.02$ LeCun RNN sporadically carries the symbol to $T = 100$ (with large variance between seeds), whereas the $\rho \approx 0.62$ uniform RNN is hit-or-miss up to $T = 50$ and fails from $T = 100$ onward.
+- **零偏置的 LSTM 与 GRU：** GRU 解得出 $T = 20$（$1.00$），LSTM 在那里不可靠（$0.2$–$1.00$）；两者在 $T \in \{50, 100, 200\}$ 都掉到随机水平（$0.12$–$0.14$），因为 $2^{-49}$ 这么小的贡献在 `float32` 里被舍入掉了。
+- **保持门的 LSTM 与 GRU：** 架构和参数个数都一样，可是从 $\sigma(5) = 0.993$ 起步，就在从 $T = 20$ 到 $T = 200$ 的**每一次运行上都得到 $1.00$ 的准确率**。
+- **临界对上收缩的普通循环神经网络：** $\rho \approx 1.02$ 的 LeCun 循环神经网络偶尔能把符号带到 $T = 100$（种子之间方差很大），而 $\rho \approx 0.62$ 的均匀初始化直到 $T = 50$ 都时好时坏，从 $T = 100$ 起失败。
 
 ::: {.d2l-note .rule}
-Gates replace fragile whole-matrix eigenvalue tuning with **per-unit learned decay**, provided initial biases keep the gradient horizon open.
+门用**逐单元学到的衰减**，换掉了脆弱的、整块矩阵的特征值调节——前提是初始偏置把梯度的视界留开。
 :::
 :::
 
-::: {.slide title="Fair Language Benchmarks via a Shared Residual Stack"}
-[The SeqLM Backbone]{.kicker}
+::: {.slide title="用共用的残差栈做公平的语言基准（Fair Language Benchmarks via a Shared Residual Stack）"}
+[`SeqLM` 骨干]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\mathbf{H} \leftarrow \mathbf{H} + \textrm{mixer}(\textrm{LN}(\mathbf{H})), \quad \mathbf{H} \leftarrow \mathbf{H} + \textrm{MLP}(\textrm{LN}(\mathbf{H}))$$
 
-- **Controlled Architecture:** Byte embedding $\to$ $4$ pre-norm residual blocks ($d = 256$, $4d$ GELU MLP) $\to$ LayerNorm + output head on 128-byte WikiText-103 windows.
-- **Isolating the Mixer:** Only `mixer(·)` changes across §§{sec_lstm}–§{num:sec_hybrids}.
+- **受控的架构：** 字节嵌入 $\to$ $4$ 个前置归一化残差块（$d = 256$，宽度 $4d$ 的 GELU 多层感知机）$\to$ 层归一化加输出头，窗口是 WikiText-103 上的 128 字节。
+- **把混合器单独隔开：** 从 §§{sec_lstm} 到 §{num:sec_hybrids}，变的只有 `mixer(·)`。
 :::
 
 ::: {.col .fig}
@@ -1164,51 +1070,51 @@ $$\mathbf{H} \leftarrow \mathbf{H} + \textrm{mixer}(\textrm{LN}(\mathbf{H})), \q
 :::
 :::
 
-::: {.slide title="Byte-Level WikiText-103: Mixers Compared Head-to-Head"}
-[Language Modeling Benchmark]{.kicker}
+::: {.slide title="字节级 WikiText-103：混合器正面比较（Byte-Level WikiText-103: Mixers Compared Head-to-Head）"}
+[语言建模基准]{.kicker}
 
-Two runs per configuration reporting parameters, overall validation loss (nats/byte), loss by window position band (`0-15`, `16-63`, `64-127`), and training step time:
+每种配置两次运行，报告参数个数、总体验证损失（奈特/字节）、按窗口位置区间（`0-15`、`16-63`、`64-127`）分的损失，以及训练步的时间：
 
 @!lstm-gated-networks-on-text-6
 :::
 
-::: {.slide title="Dissecting the WikiText-103 Results and Step Latency"}
-[Quality vs. Step Cost]{.kicker}
+::: {.slide title="拆开 WikiText-103 的结果，以及每步延迟（Dissecting the WikiText-103 Results and Step Latency）"}
+[质量与每步代价]{.kicker}
 
-Three systems and modeling lessons emerge from the WikiText-103 benchmark:
+WikiText-103 这项基准里，有三条系统和建模上的结论：
 
-1. **The residual stack closes the plain-RNN gap:** Simply placing $4$ narrow $\tanh$ RNN layers inside `SeqLM` reaches $\sim 1.35$ nats/byte—matching Chapter §{num:chap_transformers}'s 6-block SwiGLU GPT and outperforming the 4-block GELU `attention` stack ($1.38$) at this $1{,}000$-step budget.
-2. **Gating beats raw parameter scaling:** Replacing the plain RNN with an `LSTM` or `GRU` lowers loss by $0.05$ nats/byte to $\sim 1.30$, whereas widening the plain RNN to match the GRU's $3.81\text{M}$ parameters (`RNN, d=302`) closes less than a third of that gap ($\sim 1.33$).
-3. **Step cost:** `LSTM` and `GRU` take **$1.4\times$–$3\times$ longer per step** than the plain RNN because each step computes three or four gate products instead of one. All three wait for $\mathbf{h}_{t-1}$; the length sweep of §{sec_linear-recurrence} isolates that cost.
+1. **残差栈补上了普通循环神经网络的差距：** 只是把 $4$ 个较窄的 $\tanh$ 循环神经网络层放进 `SeqLM`，就达到约 $1.35$ 奈特/字节——与第 §{num:chap_transformers} 章那个 6 块的 SwiGLU GPT 相当，并在这 $1{,}000$ 步的预算下超过 4 块 GELU 的 `attention` 栈（$1.38$）。
+2. **门控胜过单纯把参数加大：** 把普通循环神经网络换成 `LSTM` 或 `GRU`，损失降低 $0.05$ 奈特/字节，到约 $1.30$；把普通循环神经网络加宽到与 GRU 的 $3.81\text{M}$ 个参数相当（`RNN, d=302`），这个差距补上不到三分之一（约 $1.33$）。
+3. **每步代价：** `LSTM` 和 `GRU` 每步比普通循环神经网络**长 $1.4\times$–$3\times$**，因为每一步要算三到四个门的乘积，而不是一个。三者都要等 $\mathbf{h}_{t-1}$；§{sec_linear-recurrence} 的长度扫描把那份代价单独隔开。
 :::
 
-::: {.slide title="Concept Check: Gate Half-Lives and Saturation Bounds"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：门的半衰期与饱和上界（Concept Check: Gate Half-Lives and Saturation Bounds）"}
+[检查你的理解]{.kicker}
 
-Work out the following three design questions:
+把下面三个设计问题算出来：
 
-1. If an LSTM forget gate is held at $f_t = 0.99$, what is its memory half-life in steps, and what fraction of a direct cell gradient survives $k = 100$ steps?
-2. Why does `init_keep_gate` set the LSTM input-gate bias to $b_\textrm{i} = -5$ alongside $b_\textrm{f} = +5$, whereas the GRU only needs $b_\textrm{z} = +5$?
-3. Why can gradient clipping stabilize an RNN with spectral radius $\rho = 1.3$, but cannot fix a zero-bias LSTM on $100$-step delayed recall?
+1. 若一个 LSTM 的遗忘门保持在 $f_t = 0.99$，它的记忆半衰期是多少步？直接的记忆元梯度走过 $k = 100$ 步还剩多大比例？
+2. 为什么 `init_keep_gate` 在 $b_\textrm{f} = +5$ 之外，还把 LSTM 的输入门偏置设成 $b_\textrm{i} = -5$，而 GRU 只需要 $b_\textrm{z} = +5$？
+3. 为什么梯度裁剪能稳住谱半径 $\rho = 1.3$ 的循环神经网络，却修不好一个零偏置 LSTM 在 $100$ 步延迟回忆上的失败？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. Half-life $\tau_{1/2} = \ln 2 / \ln(1/0.99) \approx \mathbf{69\text{ steps}}$; after $100$ steps, $0.99^{100} \approx \mathbf{36.6\%}$ of the direct gradient survives.
-2. The GRU couples its input weight to $1 - z_t = 1 - \sigma(5) = \sigma(-5)$ automatically; in an LSTM, leaving $b_\textrm{i} = 0$ ($i_t = 0.5$) lets cell states grow up to $0.5 / (1 - 0.9933) \approx 75$, saturating $\tanh(c_t)$.
-3. Clipping rescales overly large gradients downward, whereas $2^{-99} \approx 1.6 \times 10^{-30}$ underflows to zero in `float32` when summed with recent gradients—destroying directional information.
+1. 半衰期 $\tau_{1/2} = \ln 2 / \ln(1/0.99) \approx \mathbf{69\text{ steps}}$；$100$ 步之后，直接梯度还剩下 $0.99^{100} \approx \mathbf{36.6\%}$。
+2. GRU 把自己的输入权重自动耦到 $1 - z_t = 1 - \sigma(5) = \sigma(-5)$；LSTM 里若留着 $b_\textrm{i} = 0$（$i_t = 0.5$），记忆元可以长到 $0.5 / (1 - 0.9933) \approx 75$，把 $\tanh(c_t)$ 推进饱和。
+3. 裁剪是把过大的梯度按比例缩小；而 $2^{-99} \approx 1.6 \times 10^{-30}$ 在和最近的梯度相加时，会在 `float32` 里下溢成零——方向上的信息也就没了。
 :::
 :::
 
-::: {.slide title="Summary: Plain vs. Gated Recurrent Architectures"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：普通循环架构与门控循环架构（Summary: Plain vs. Gated Recurrent Architectures）"}
+[要点]{.kicker}
 
-| Architecture / Setup | Direct Memory Path | Recurrent Params ($d_\textrm{in}=d$) | $T=200$ Recall Accuracy | WikiText-103 (nats/byte) | Training Depth |
+| 架构 / 设定 | 直接记忆路径 | 循环参数（$d_\textrm{in}=d$） | $T=200$ 的回忆准确率 | WikiText-103（奈特/字节） | 训练深度 |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| **Plain RNN (uniform scale)** | $\tanh(\mathbf{W}_\textrm{hh}\mathbf{h}_{t-1} + \cdots)$, $\rho \approx 0.62$ | $2d^2$ | $0.12$ (chance) | — | $T$ sequential steps |
-| **Plain RNN (LeCun normal)** | $\tanh(\mathbf{W}_\textrm{hh}\mathbf{h}_{t-1} + \cdots)$, $\rho \approx 1.02$ | $2d^2$ | $0.12$–$0.24$ (up to $1.00$ at $T=100$) | $1.346$–$1.349$ ($1.332$–$1.337$ at $d=302$) | $T$ sequential steps |
-| **LSTM (zero gate bias)** | $\mathbf{c}_t = \mathbf{f}_t \odot \mathbf{c}_{t-1} + \mathbf{i}_t \odot \tilde{\mathbf{c}}_t$, $f_0 = 0.5$ | $8d^2$ | $0.12$ (chance at $T \ge 50$) | **$1.292$–$1.296$** | $T$ sequential steps |
-| **GRU (zero gate bias)** | $\mathbf{h}_t = \mathbf{z}_t \odot \mathbf{h}_{t-1} + (1-\mathbf{z}_t)\odot \tilde{\mathbf{h}}_t$ | $6d^2$ | $0.12$–$0.13$ (chance at $T \ge 50$) | **$1.297$–$1.300$** | $T$ sequential steps |
-| **LSTM / GRU (keep gate $+5$)** | Initial gate $\sigma(5) = 0.993$ ($\tau_{1/2} \approx 103$) | $8d^2$ / $6d^2$ | **$1.00$** (all seeds) | — | $T$ sequential steps |
+| **普通循环神经网络（均匀尺度）** | $\tanh(\mathbf{W}_\textrm{hh}\mathbf{h}_{t-1} + \cdots)$，$\rho \approx 0.62$ | $2d^2$ | $0.12$（随机水平） | — | $T$ 个顺序步 |
+| **普通循环神经网络（LeCun 正态）** | $\tanh(\mathbf{W}_\textrm{hh}\mathbf{h}_{t-1} + \cdots)$，$\rho \approx 1.02$ | $2d^2$ | $0.12$–$0.24$（$T=100$ 时可达 $1.00$） | $1.346$–$1.349$（$d=302$ 时为 $1.332$–$1.337$） | $T$ 个顺序步 |
+| **LSTM（门偏置为零）** | $\mathbf{c}_t = \mathbf{f}_t \odot \mathbf{c}_{t-1} + \mathbf{i}_t \odot \tilde{\mathbf{c}}_t$，$f_0 = 0.5$ | $8d^2$ | $0.12$（$T \ge 50$ 时为随机水平） | **$1.292$–$1.296$** | $T$ 个顺序步 |
+| **GRU（门偏置为零）** | $\mathbf{h}_t = \mathbf{z}_t \odot \mathbf{h}_{t-1} + (1-\mathbf{z}_t)\odot \tilde{\mathbf{h}}_t$ | $6d^2$ | $0.12$–$0.13$（$T \ge 50$ 时为随机水平） | **$1.297$–$1.300$** | $T$ 个顺序步 |
+| **LSTM / GRU（保持门 $+5$）** | 初始门 $\sigma(5) = 0.993$（$\tau_{1/2} \approx 103$） | $8d^2$ / $6d^2$ | **$1.00$**（全部种子） | — | $T$ 个顺序步 |
 :::
 

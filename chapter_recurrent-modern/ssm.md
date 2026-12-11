@@ -1,9 +1,9 @@
-# State Space Models
+# 状态空间模型（State Space Models）
 :label:`sec_ssm`
 
-How long should a memory last? The subject of a sentence matters for a few words, the topic of a paragraph for a few hundred, and the identity of a character in a novel for an entire book. In principle, the minGRU of :numref:`sec_linear-recurrence` can learn any of these timescales, yet its gates start near $\sigma(0) = 1/2$ (a half-life of one step). Retaining a symbol over 1,000 steps requires a decay near $0.999$ (half-life 693 steps), and a gradient carried back 1,000 steps through initial decays of $1/2$ shrinks by $2^{-1000}$, which underflows to zero in single precision. Nor does uniform gate initialization give each channel a diverse bank of timescales from the start.
+记忆该持续多久？一个句子的主语只在几个词里要紧，一段话的话题在几百个词里要紧，而小说里一个人物的身份则在整本书里都要紧。原则上，:numref:`sec_linear-recurrence` 的最小 GRU（minGRU）可以学会其中任何一种时间尺度（timescale），但它的门（gate）从 $\sigma(0) = 1/2$ 附近起步（半衰期（half-life）只有一步）。要把一个符号（symbol）保留过 1,000 步，衰减（decay）得接近 $0.999$（半衰期 693 步）；而梯度（gradient）穿过初始为 $1/2$ 的衰减反向传回 1,000 步，会缩小 $2^{-1000}$，在单精度（single precision）里下溢成零。均匀的门初始化，也不会从一开始就给每个通道（channel）备好一组多样的时间尺度。
 
-Continuous-time dynamical systems provide a natural parameterization of multi-timescale decay. A *state space model* (SSM) treats each channel's memory as a bank of continuous-time linear differential equations with distinct decay rates, sampled at discrete step size $\Delta$. Discretizing the system yields a linear recurrence whose per-step decay is set by the product of a state rate and a channel step size—letting us initialize a wide spectrum of half-lives before training begins, give each channel $N$ timescales at once, and evaluate time-invariant dynamics in parallel as a causal convolution via the FFT. Below we derive exact zero-order-hold discretization, implement the diagonal S4D layer of :citet:`Gu.Gupta.Goel.Re.2022`, and test on 1,000-step delayed recall whether multi-timescale initialization is the key ingredient for long-range memory.
+连续时间（continuous time）的动力系统（dynamical system）为多时间尺度的衰减提供了一种自然的参数化（parameterization）。*状态空间模型*（state space model, SSM）把每个通道的记忆看成一组成衰减率各不相同的连续时间线性微分方程（linear differential equation），再按离散的步长（step size）$\Delta$ 采样。把这个系统离散化（discretization），就得到一个线性循环（linear recurrence），其每一步的衰减由状态速率与通道步长的乘积决定——于是我们可以在训练开始之前就初始化很宽的半衰期谱，让每个通道一次拥有 $N$ 个时间尺度，并把时不变（time-invariant）的动力学作为因果卷积（causal convolution），经由快速傅里叶变换（fast Fourier transform, FFT）并行求值。下面我们推导精确的零阶保持（zero-order hold）离散化，实现 :citet:`Gu.Gupta.Goel.Re.2022` 的对角（diagonal）S4D 层（layer），并在 1,000 步的延迟回忆（delayed recall）上检验：多时间尺度的初始化，是不是长程记忆的关键成分。
 
 ```{.python .input #ssm-linear-recurrence-and-state-space-models}
 %%tab pytorch
@@ -26,19 +26,19 @@ import optax
 from d2l import jax as d2l
 ```
 
-## From Continuous Time to a Recurrence
+## 从连续时间到循环（From Continuous Time to a Recurrence）
 
-### Continuous-Time Dynamics
+### 连续时间动力学（Continuous-Time Dynamics）
 :label:`subsec_state-space`
 
-Start with a scalar state $h(t)$ that decays at rate $\lambda$ while driven by an input signal $x(t)$:
+从一个以速率 $\lambda$ 衰减、同时被输入信号 $x(t)$ 驱动的标量（scalar）状态（state）$h(t)$ 出发：
 
 $$h'(t) = \lambda\, h(t) + x(t).$$
 :eqlabel:`eq_ssm_scalar`
 
-With $x(t) = 0$, the solution is $h(t) = e^{\lambda t} h(0)$. Stability requires $\lambda < 0$, so that $h(t)$ decays exponentially (at $\lambda = -1$, a fraction $e^{-1} \approx 0.37$ remains after one unit of continuous time), whereas $\lambda > 0$ grows without bound. Crucially, $\lambda$ is a decay rate *per unit of time*, not per token step.
+$x(t) = 0$ 时，解是 $h(t) = e^{\lambda t} h(0)$。稳定性（stability）要求 $\lambda < 0$，这样 $h(t)$ 就指数衰减（$\lambda = -1$ 时，经过一个单位的连续时间，还剩下比例 $e^{-1} \approx 0.37$）；而 $\lambda > 0$ 则会无界地增长。要紧的是，$\lambda$ 是*每单位时间*的衰减率，不是每个词元（token）步的。
 
-A *state space model* (SSM) generalizes :eqref:`eq_ssm_scalar` to an $N$-dimensional state vector $\mathbf{h}(t) \in \mathbb{R}^N$ driven by a scalar input $x(t)$ and projected to a scalar output $y(t)$:
+*状态空间模型*把 :eqref:`eq_ssm_scalar` 推广到一个 $N$ 维的状态向量（vector）$\mathbf{h}(t) \in \mathbb{R}^N$，由标量输入 $x(t)$ 驱动，并投影（projection）成标量输出 $y(t)$：
 
 $$
 \begin{aligned}
@@ -48,16 +48,16 @@ y(t) &= \mathbf{C}\, \mathbf{h}(t) + D\, x(t),
 $$
 :eqlabel:`eq_ssm_cont`
 
-where $\mathbf{B} \in \mathbb{R}^N$ projects the input into the state, the *state matrix* $\mathbf{A} \in \mathbb{R}^{N \times N}$ evolves the state, $\mathbf{C} \in \mathbb{R}^{1 \times N}$ reads it out, and $D \in \mathbb{R}$ is a direct skip connection.
+其中 $\mathbf{B} \in \mathbb{R}^N$ 把输入投影进状态，*状态矩阵*（state matrix）$\mathbf{A} \in \mathbb{R}^{N \times N}$ 演化这个状态，$\mathbf{C} \in \mathbb{R}^{1 \times N}$ 把它读出（readout），$D \in \mathbb{R}$ 是一条直接的跳跃连接（skip connection）。
 
-We restrict $\mathbf{A} = \textrm{diag}(\lambda_1, \ldots, \lambda_N)$ to be diagonal, reducing :eqref:`eq_ssm_cont` to $N$ independent copies of :eqref:`eq_ssm_scalar` evolving at rates $\lambda_1, \ldots, \lambda_N$ and linearly combined by $\mathbf{C}$. While a dense $\mathbf{A}$ costs $O(N^2)$ per step and $O(N^3)$ per associative scan combine, a diagonal $\mathbf{A}$ costs $O(N)$ scalar operations. Over the complex numbers, almost every matrix is diagonalizable and $\mathbf{B}, \mathbf{C}$ absorb the eigenvector change of basis, so diagonal structure sacrifices almost no expressive power :cite:`Gu.Gupta.Goel.Re.2022`. Using *real* rates $\lambda_n < 0$ drops oscillatory modes ($\lambda = -\alpha + i\omega$, explored in the exercises) in exchange for purely real arithmetic.
+我们把 $\mathbf{A} = \textrm{diag}(\lambda_1, \ldots, \lambda_N)$ 限制成对角的，于是 :eqref:`eq_ssm_cont` 化成 :eqref:`eq_ssm_scalar` 的 $N$ 份独立副本，各自以速率 $\lambda_1, \ldots, \lambda_N$ 演化，再由 $\mathbf{C}$ 线性组合。稠密（dense）的 $\mathbf{A}$ 每步要 $O(N^2)$，每次结合扫描（associative scan）的合并要 $O(N^3)$，而对角的 $\mathbf{A}$ 只要 $O(N)$ 次标量运算。在复数上，几乎每一个矩阵都可以对角化，$\mathbf{B}$ 和 $\mathbf{C}$ 又吸收了特征向量（eigenvector）的换基，因此对角结构几乎不牺牲表达能力（expressivity）:cite:`Gu.Gupta.Goel.Re.2022`。改用*实*速率 $\lambda_n < 0$，会丢掉振荡模态（$\lambda = -\alpha + i\omega$，留到练习里再看），换来的是纯实数运算。
 
-An SSM layer processes a $d$-dimensional input sequence by running one such $N$-state system independently per coordinate (*channel*), giving a total layer state of $d \times N$ numbers—$N$ times larger than a minGRU of width $d$.
+一个状态空间模型层处理 $d$ 维输入序列（sequence）时，在每个坐标（*通道*）上独立运行这样一个 $N$ 状态的系统，于是整层的状态一共是 $d \times N$ 个数——比宽度为 $d$ 的 minGRU 大 $N$ 倍。
 
-### Discretization
+### 离散化（Discretization）
 :label:`subsec_zoh`
 
-To apply :eqref:`eq_ssm_cont` to a discrete token sequence, we sample the system at intervals of step size $\Delta$, so step $t$ corresponds to continuous time $t\Delta$. Holding the input constant at $x_t$ over the interval $((t-1)\Delta, t\Delta]$ (the *zero-order hold*, or ZOH, assumption) allows us to integrate :eqref:`eq_ssm_scalar` exactly. Since $\frac{\textrm{d}}{\textrm{d}t}(h + x_t/\lambda) = \lambda(h + x_t/\lambda)$, the shifted state $h + x_t/\lambda$ decays by $e^{\Delta\lambda}$ over one step: $h_t + x_t/\lambda = e^{\Delta\lambda}(h_{t-1} + x_t/\lambda)$. Rearranging yields the exact discrete linear recurrence:
+要把 :eqref:`eq_ssm_cont` 用到离散的词元序列上，我们按步长 $\Delta$ 的间隔对系统采样，于是第 $t$ 步对应连续时间 $t\Delta$。在区间 $((t-1)\Delta, t\Delta]$ 上把输入保持为常数 $x_t$（*零阶保持*，简称 ZOH），就可以把 :eqref:`eq_ssm_scalar` 精确地积出来。由于 $\frac{\textrm{d}}{\textrm{d}t}(h + x_t/\lambda) = \lambda(h + x_t/\lambda)$，平移后的状态 $h + x_t/\lambda$ 在一步之内按 $e^{\Delta\lambda}$ 衰减：$h_t + x_t/\lambda = e^{\Delta\lambda}(h_{t-1} + x_t/\lambda)$。整理之后，就得到精确的离散线性循环：
 
 $$
 \begin{aligned}
@@ -68,21 +68,21 @@ h_t &= \bar{a}\, h_{t-1} + \bar{b}\, x_t, \\
 $$
 :eqlabel:`eq_zoh`
 
-When $\lambda = -1$, we have $\bar{b} = 1 - \bar{a}$, so :eqref:`eq_zoh` becomes the convex combination $h_t = \bar{a}\, h_{t-1} + (1 - \bar{a})\, x_t$, identical to the minimal GRU update (:numref:`subsec_mingru`) with $\bar{a} = e^{-\Delta}$ acting as the update gate. The step size $\Delta$ directly controls memory length: at $\lambda = -1$, $\Delta = 0.01$ gives $\bar{a} = 0.990$ (half-life 69 steps), $\Delta = 0.1$ gives $\bar{a} = 0.905$ (half-life 7 steps), and $\Delta = 1$ gives $\bar{a} = 0.37$.
+$\lambda = -1$ 时，$\bar{b} = 1 - \bar{a}$，于是 :eqref:`eq_zoh` 变成凸组合（convex combination）$h_t = \bar{a}\, h_{t-1} + (1 - \bar{a})\, x_t$，与 minGRU 的更新完全相同（:numref:`subsec_mingru`），其中 $\bar{a} = e^{-\Delta}$ 起着更新门（update gate）的作用。步长 $\Delta$ 直接控制记忆有多长：$\lambda = -1$ 时，$\Delta = 0.01$ 给出 $\bar{a} = 0.990$（半衰期 69 步），$\Delta = 0.1$ 给出 $\bar{a} = 0.905$（半衰期 7 步），$\Delta = 1$ 给出 $\bar{a} = 0.37$。
 
-Parameterizing $\lambda = -e^\theta < 0$ and $\Delta > 0$ guarantees $\bar{a} = e^{\Delta\lambda} \in (0, 1)$, just like a sigmoid gate. What is new is the factored structure of the half-life $\ln 2 / (\Delta|\lambda|)$ (:numref:`fig_ssm_discretization`): the $N$ rates $\lambda_1, \ldots, \lambda_N$ spread the states of a channel across distinct relative timescales, while the single channel step size $\Delta$ dilates or compresses all $N$ timescales together.
+把参数取成 $\lambda = -e^\theta < 0$ 且 $\Delta > 0$，就保证 $\bar{a} = e^{\Delta\lambda} \in (0, 1)$，和 sigmoid 门一样。新的地方在于半衰期 $\ln 2 / (\Delta|\lambda|)$ 是分解开的（:numref:`fig_ssm_discretization`）：$N$ 个速率 $\lambda_1, \ldots, \lambda_N$ 把一个通道里的各个状态铺到不同的相对时间尺度上，而那一个通道步长 $\Delta$ 则把全部 $N$ 个时间尺度一起拉长或压短。
 
-![Zero-order hold turns a real rate $\lambda < 0$ into a decay per step $\bar{a} = e^{-\Delta|\lambda|}$, which depends only on the product $\Delta|\lambda|$. The labels give the half-life in steps, $\ln 2 / (\Delta|\lambda|)$. The shaded band is the range that the S4D initialization covers, with $\Delta$ between 0.001 and 0.1 and $|\lambda|$ between 1 and 16.](../img/mdl-modernrnn-discretization.svg)
+![零阶保持把实速率 $\lambda < 0$ 变成每步衰减 $\bar{a} = e^{-\Delta|\lambda|}$，它只依赖于乘积 $\Delta|\lambda|$。标注给出以步计的半衰期 $\ln 2 / (\Delta|\lambda|)$。阴影带是 S4D 初始化所覆盖的范围，$\Delta$ 在 0.001 与 0.1 之间，$|\lambda|$ 在 1 与 16 之间。](../img/mdl-modernrnn-discretization.svg)
 :label:`fig_ssm_discretization`
 
-For a diagonal $\mathbf{A}$, ZOH applies elementwise: $\bar{a}_n = e^{\Delta \lambda_n}$ and $\bar{b}_n = (e^{\Delta \lambda_n} - 1) b_n / \lambda_n$ (computed via `expm1` to avoid catastrophic cancellation when $\Delta\lambda_n$ is small; for the dense matrix exponential $\bar{\mathbf{A}} = e^{\Delta\mathbf{A}}$, see :numref:`subsec_mdl-ode-driven-linear`).
+对对角的 $\mathbf{A}$，ZOH 逐元素（elementwise）作用：$\bar{a}_n = e^{\Delta \lambda_n}$，$\bar{b}_n = (e^{\Delta \lambda_n} - 1) b_n / \lambda_n$（经由 `expm1` 计算，以免 $\Delta\lambda_n$ 很小时发生灾难性抵消（catastrophic cancellation）；稠密矩阵指数 $\bar{\mathbf{A}} = e^{\Delta\mathbf{A}}$ 见 :numref:`subsec_mdl-ode-driven-linear`）。
 
-Real-valued S4D initializes $\lambda_n = -n$ for $n = 1, \ldots, N$ (the diagonal of the HiPPO legendre projection matrix :cite:`Gu.Dao.Ermon.ea.2020`) and draws each channel's step size $\Delta$ log-uniformly from $[0.001, 0.1]$. With $N = 16$, initial half-lives span from under half a step ($\Delta = 0.1, \lambda = -16$) to 693 steps ($\Delta = 0.001, \lambda = -1$), covering the shaded band of :numref:`fig_ssm_discretization` before a single gradient step is taken.
+实值 S4D 取 $\lambda_n = -n$（$n = 1, \ldots, N$），也就是 HiPPO 的 Legendre 投影矩阵的对角元 :cite:`Gu.Dao.Ermon.ea.2020`，并把每个通道的步长 $\Delta$ 在 $[0.001, 0.1]$ 上按对数均匀（log-uniform）抽取。$N = 16$ 时，初始半衰期从不到半步（$\Delta = 0.1$，$\lambda = -16$）一直覆盖到 693 步（$\Delta = 0.001$，$\lambda = -1$），在走出任何一次梯度步（gradient step）之前，就已经盖住 :numref:`fig_ssm_discretization` 的阴影带。
 
-### The Convolutional Form
+### 卷积形式（The Convolutional Form）
 :label:`subsec_ssm-conv`
 
-When $\bar{a}_n$, $\bar{b}_n$, and $\mathbf{C}$ do not vary with token position $t$, the system is *linear time-invariant* (LTI). Unrolling :eqref:`eq_zoh` from $\mathbf{h}_0 = \mathbf{0}$ shows that state $n$ accumulates $\sum_{k \ge 0} \bar{a}_n^k \bar{b}_n x_{t-k}$, and the readout $\mathbf{C}$ sums the $N$ states into a single *causal convolution*:
+当 $\bar{a}_n$、$\bar{b}_n$ 和 $\mathbf{C}$ 都不随词元位置 $t$ 变化时，系统是*线性时不变*的（linear time-invariant, LTI）。从 $\mathbf{h}_0 = \mathbf{0}$ 把 :eqref:`eq_zoh` 展开，可以看到状态 $n$ 累积 $\sum_{k \ge 0} \bar{a}_n^k \bar{b}_n x_{t-k}$，而读出 $\mathbf{C}$ 把 $N$ 个状态加总，成为一次*因果卷积*：
 
 $$
 \begin{aligned}
@@ -92,20 +92,20 @@ K_k &= \sum_{n=1}^{N} c_n \bar{a}_n^k \bar{b}_n.
 $$
 :eqlabel:`eq_ssm_kernel`
 
-Each channel's impulse response $\mathbf{K} = (K_0, K_1, \ldots)$ is a linear combination of $N$ decaying exponentials. A time-invariant SSM therefore admits three equivalent views (:numref:`fig_ssm_views`):
+每个通道的冲激响应（impulse response）$\mathbf{K} = (K_0, K_1, \ldots)$ 是 $N$ 条衰减指数的线性组合。因此，一个时不变的状态空间模型有三种等价的看法（:numref:`fig_ssm_views`）：
 
-1. **Continuous-time ODE**, where parameters specify rates and step sizes;
-2. **Discrete recurrence**, used during autoregressive generation in $O(1)$ time and state per token;
-3. **Causal convolution**, evaluated across all $T$ training positions in $O(T \log T)$ work via the Fast Fourier Transform (FFT). S4 :cite:`Gu.Goel.Re.2022` used this convolutional view to solve the 16,384-step Path-X benchmark. Note that the convolutional view requires time-invariant dynamics, whereas the parallel scan of :numref:`sec_linear-recurrence` works even when decays vary per token.
+1. **连续时间的常微分方程**（ordinary differential equation, ODE），其中参数指定速率和步长；
+2. **离散循环**，自回归（autoregressive）生成（generation）时，每个词元只用 $O(1)$ 的时间和状态；
+3. **因果卷积**，经由快速傅里叶变换，在全部 $T$ 个训练（training）位置上以 $O(T \log T)$ 的工作量求值。S4 :cite:`Gu.Goel.Re.2022` 用的就是这种卷积看法，解了 16,384 步的 Path-X 基准（benchmark）。要注意，卷积看法要求动力学是时不变的，而 :numref:`sec_linear-recurrence` 的并行扫描（parallel scan）即使衰减逐词元变化也仍然可用。
 
-![Three forms of one state space model. Left: the continuous-time state responds to an input pulse. Middle: the discretized system is a linear recurrence, one step per token. Right: unrolled, the same system is a causal convolution whose kernel is the response to a single pulse.](../img/mdl-modernrnn-ssm-views.svg)
+![一个状态空间模型的三种形式。左：连续时间的状态对一次输入脉冲作出响应。中：离散化之后的系统是线性循环，每个词元一步。右：展开之后，同一个系统是因果卷积，它的核（kernel）就是对单次脉冲的响应。](../img/mdl-modernrnn-ssm-views.svg)
 :label:`fig_ssm_views`
 
-### Timescales and Learned Kernels
+### 时间尺度与学到的核（Timescales and Learned Kernels）
 
-What does a multi-state diagonal SSM add beyond setting a minGRU's initial gate biases to match S4D's decays? First, the single step size $\Delta$ per channel scales all $N$ timescales together, which :numref:`sec_mamba` will make input-dependent. Second, combining $N$ states via the readout $\mathbf{C}$ lets each channel shape a convolutional kernel $K_k = \sum_{n=1}^N c_n \bar{a}_n^k \bar{b}_n$ that is a sum of $N$ exponentials rather than a single monotone decay.
+多状态的对角状态空间模型，比起把 minGRU 的初始门偏置（bias）设得与 S4D 的衰减一致，还多带来什么？第一，每个通道只有一个步长 $\Delta$，它把全部 $N$ 个时间尺度一起缩放（scaling），而 :numref:`sec_mamba` 将使这个步长依赖于输入。第二，经由读出 $\mathbf{C}$ 把 $N$ 个状态组合起来，每个通道就能塑造一个核 $K_k = \sum_{n=1}^N c_n \bar{a}_n^k \bar{b}_n$，它是 $N$ 条指数之和，而不再是单条单调衰减。
 
-How closely can $N$ real exponentials approximate a non-monotone delay kernel? Suppose a channel needs to read the input from 20 steps back: either a sharp spike ($K_{20} = 1$, zero elsewhere) or a smooth Gaussian bump around lag 20. A single state ($N = 1$) always peaks at lag $0$. Below we fit the readout weights $\mathbf{c}$ of $N \in \{1, 4, 16\}$ states (at S4D rates $\lambda_n = -n$ and fixed $\Delta = 0.05$) by least squares and inspect both the relative residual error $\|\mathbf{K} - \textrm{target}\| / \|\textrm{target}\|$ and the magnitude of the required readout weights $|\mathbf{c}|_\infty$.
+$N$ 条实指数，能把一个非单调的延迟核逼近到多近？假设某个通道需要去读 20 步之前的输入：要么是一根尖峰（$K_{20} = 1$，其余为零），要么是滞后（lag）20 附近的一个光滑高斯（Gaussian）隆起。单个状态（$N = 1$）的峰总是落在滞后 0。下面我们用最小二乘（least squares），去拟合 $N \in \{1, 4, 16\}$ 个状态的读出权重 $\mathbf{c}$（速率取 S4D 的 $\lambda_n = -n$，步长固定为 $\Delta = 0.05$），并查看相对残差 $\|\mathbf{K} - \textrm{target}\| / \|\textrm{target}\|$，以及所需读出权重的幅度 $|\mathbf{c}|_\infty$。
 
 ```{.python .input #ssm-what-the-continuous-time-view-adds}
 %%tab pytorch, jax
@@ -130,14 +130,14 @@ for N in [1, 4, 16]:
           f'{bump_error:13.2f}')
 ```
 
-With $N = 1$, the kernel peaks at lag 0 and misses both targets. With $N = 16$, the peak shifts to lag 20 and fits the smooth bump to 0.03 relative error, while the sharp spike remains poorly approximated (0.89 error). Look at `|c|`, however: achieving that fit with real exponentials requires readout weights around $10^{11}$ of alternating sign that nearly cancel, because real exponentials $e^{-n\Delta k}$ are severely ill-conditioned as a basis. Gradient descent from order-one weights cannot reach such cancellation, so real-valued SSM kernels remain broad averages over time windows (whereas complex oscillatory rates $\lambda = -\alpha + i\omega$ provide an orthogonal Fourier-like basis; see Exercise 3).
+$N = 1$ 时，核的峰在滞后 0，两个目标都没对上。$N = 16$ 时，峰移到滞后 20，光滑隆起被拟合到 0.03 的相对误差，而那根尖峰仍然很差（误差 0.89）。可是看 `|c|`：要用实指数做到这一拟合，读出权重得在 $10^{11}$ 上下，并且正负交替、几乎互相抵消，因为实指数 $e^{-n\Delta k}$ 作为一组基（basis）病态（ill-conditioned）得厉害。从一阶量级（order-one）的权重出发，梯度下降（gradient descent）到不了这种抵消，因此实值状态空间模型的核始终是时间窗上的宽平均（复振荡速率 $\lambda = -\alpha + i\omega$ 则给出一组类似傅里叶（Fourier）的正交基；见练习 3）。
 
-## A Diagonal State Space Layer
+## 对角的状态空间层（A Diagonal State Space Layer）
 :label:`subsec_s4d`
 
-### The S4D Layer
+### S4D 层（The S4D Layer）
 
-The `S4D` layer maintains $N$ real states for each of its $d$ channels. It parameterizes rates as $\lambda_n = -e^{\theta_n} < 0$ (`log_neg_rate`) and step sizes via `log_dt`, fixes $\mathbf{B} = \mathbf{1}$ (since only the product $b_n c_n$ enters :eqref:`eq_ssm_kernel` and $\mathbf{C}$ is learned), and computes $(\bar{\mathbf{a}}, \bar{\mathbf{b}})$ in `discretize` via :eqref:`eq_zoh`.
+`S4D` 层为它的 $d$ 个通道各保存 $N$ 个实状态。它把速率参数化成 $\lambda_n = -e^{\theta_n} < 0$（`log_neg_rate`），步长则经过 `log_dt`，把 $\mathbf{B} = \mathbf{1}$ 固定下来（因为进入 :eqref:`eq_ssm_kernel` 的只有乘积 $b_n c_n$，而 $\mathbf{C}$ 是学出来的），并在 `discretize` 里按 :eqref:`eq_zoh` 算出 $(\bar{\mathbf{a}}, \bar{\mathbf{b}})$。
 
 ```{.python .input #ssm-the-s4d-layer-1}
 %%tab pytorch
@@ -184,7 +184,7 @@ class S4D(nnx.Module):  #@save
         return jnp.exp(dt_rate), jnp.expm1(dt_rate) / rate
 ```
 
-During training, the forward pass forms the length-$T$ kernel :eqref:`eq_ssm_kernel` for every channel and performs causal convolution via a zero-padded length-$2T$ FFT (preventing circular wrap-around).
+训练时，前向传播（forward pass）为每个通道形成长度 $T$ 的核 :eqref:`eq_ssm_kernel`，再经由补零到长度 $2T$ 的 FFT 做因果卷积，以免发生循环卷绕（circular wrap-around）。
 
 ```{.python .input #ssm-the-s4d-layer-2}
 %%tab pytorch
@@ -214,7 +214,7 @@ def __call__(self, X):  # X: (batch_size, num_steps, d)
     return Y[:, :T] + self.D[...] * X
 ```
 
-During autoregressive generation, `step` advances the $d \times N$ recurrent state by one token in $O(dN)$ time and constant memory.
+自回归生成时，`step` 以 $O(dN)$ 的时间和常数内存，把 $d \times N$ 的循环状态向前推进一个词元。
 
 ```{.python .input #ssm-the-s4d-layer-3}
 %%tab pytorch
@@ -236,7 +236,7 @@ def step(self, x, h):
     return (h * self.C[...]).sum(-1) + self.D[...] * x, h
 ```
 
-Let us verify that the FFT convolution, the parallel `linear_scan`, and sequential `step` evaluation agree to single-precision floating-point tolerance.
+让我们核对：FFT 卷积、并行的 `linear_scan`，以及顺序的 `step` 求值，三者在单精度浮点的容差内一致。
 
 ```{.python .input #ssm-the-s4d-layer-4}
 %%tab pytorch
@@ -273,20 +273,20 @@ print(f'convolution vs scan: {jnp.abs(Y_conv - Y_scan).max():.1e}, '
       f'convolution vs steps: {jnp.abs(Y_conv - Y_step).max():.1e}')
 ```
 
-All three views match to $\sim 10^{-7}$. Notice that for LTI layers, the FFT convolution avoids materializing the four-dimensional $(B, T, d, N)$ intermediate state tensor across the batch, requiring only the $(d, N, T)$ kernel powers.
+三种看法相符到 $\sim 10^{-7}$。注意，对 LTI 层来说，FFT 卷积不必在整个批量（batch）上把四维的中间状态张量（tensor）$(B, T, d, N)$ 具体摆出来，只需要核的那些 $(d, N, T)$ 次幂。
 
-### Long-Range Recall
+### 长程回忆（Long-Range Recall）
 
-To test whether initial timescales govern long-range memory, we return to the delayed recall benchmark of :numref:`sec_lstm` at delays of $T = 100$ and $T = 1{,}000$ steps, using identical blank fillers (`blank_fillers=True`) so the task tests pure retention duration rather than content-based filtering (:numref:`sec_mamba`).
+为了检验是不是初始的时间尺度在支配长程记忆，我们回到 :numref:`sec_lstm` 的延迟回忆基准，延迟取 $T = 100$ 和 $T = 1{,}000$ 步，并使用相同的空白填充（`blank_fillers=True`），让这个任务检验的是纯粹能保留多久，而不是基于内容的过滤（:numref:`sec_mamba`）。
 
-We compare four configurations, which cross the layer with its initial timescales (:numref:`fig_ssm-recall-design`):
+我们比较四种配置，把层和它的初始时间尺度交叉起来（:numref:`fig_ssm-recall-design`）：
 
-1. **Default `minGRU`**, whose gates start near $1/2$;
-2. **Default `S4D`** ($d = 64, N = 16$, $\Delta \in [0.001, 0.1]$, half-lives up to 693 steps);
-3. **`S4D, short timescales`**, initialized with $\Delta \in [0.1, 1.0]$ so no initial half-life exceeds 7 steps;
-4. **`minGRU, S4D timescales`**, whose update-gate biases are initialized via `init_timescales` so $\sigma(b) = e^{-\Delta}$ with $\Delta \in [0.001, 0.1]$ ($b = -\log(e^\Delta - 1)$), matching the slowest state of each S4D channel.
+1. **默认的 minGRU**，它的门从 $1/2$ 附近起步；
+2. **默认的 `S4D`**（$d = 64$，$N = 16$，$\Delta \in [0.001, 0.1]$，半衰期最长到 693 步）；
+3. **`S4D, short timescales`**，用 $\Delta \in [0.1, 1.0]$ 初始化，于是没有任何一条初始半衰期超过 7 步；
+4. **`minGRU, S4D timescales`**，它的更新门偏置由 `init_timescales` 来初始化，使得 $\sigma(b) = e^{-\Delta}$，其中 $\Delta \in [0.001, 0.1]$（$b = -\log(e^\Delta - 1)$），与每个 S4D 通道里最慢的那个状态对齐。
 
-![The four configurations of the long-range recall experiment: two layers (minGRU and S4D), each with short and with long initial timescales. Every cell gives the slowest half-life at initialization and the fraction of a stored value that this slowest state still holds after the delay of 1,000 steps. If the timescales decide the outcome, the columns will differ; if the layer does, the rows will.](../img/mdl-modernrnn-recall-grid.svg)
+![长程回忆实验的四种配置：两种层（minGRU 与 S4D），各自配上短的和长的初始时间尺度。每一格给出初始化时最慢的半衰期，以及这个最慢的状态在 1,000 步延迟之后仍然持有的存储值所占的比例。若是时间尺度决定结果，各列就会不同；若是层决定结果，各行就会不同。](../img/mdl-modernrnn-recall-grid.svg)
 :label:`fig_ssm-recall-design`
 
 ```{.python .input #ssm-long-range-recall-1}
@@ -309,7 +309,7 @@ def init_timescales(layer, dt_min=1e-3, dt_max=1e-1, *, rngs):  #@save
     return layer
 ```
 
-We train two seeds of each model via `d2l.train_delayed_recall` (1,500 steps of Adam at learning rate $3 \times 10^{-3}$) and also print the slowest half-life $\ln 2 / \min_{d,n}(\Delta|\lambda_n|)$ after training for the two S4D variants.
+我们用 `d2l.train_delayed_recall` 把每个模型训练两个随机种子（seed）（Adam，学习率（learning rate）$3 \times 10^{-3}$，共 1,500 步），并打印两种 S4D 变体在训练之后最慢的半衰期 $\ln 2 / \min_{d,n}(\Delta|\lambda_n|)$。
 
 ```{.python .input #ssm-long-range-recall-2}
 %%tab pytorch
@@ -379,74 +379,65 @@ for name in ['S4D', 'S4D, short timescales']:
         for r in runs[name].values()))
 ```
 
-The outcome tracks initial timescales rather than layer class: at $T = 1{,}000$, both `S4D` and `minGRU, S4D timescales` achieve 100% accuracy across all runs, whereas default `minGRU` and `S4D, short timescales` remain stuck at chance ($0.12$). Notice why `S4D, short timescales` still succeeds at $T = 100$: even though its slowest initial half-life is 7 steps, the attenuation over 99 steps is $e^{-0.1 \times 99} \approx 5 \times 10^{-5}$, which remains above float32 precision and supplies enough gradient signal for Adam to stretch the slowest half-life to 100–200 steps. Over 999 steps, however, $e^{-100} \approx 10^{-44}$ vanishes below machine precision, leaving the slowest half-life frozen near 7 steps.
+结果跟着初始时间尺度走，而不是跟着层的类别：在 $T = 1{,}000$ 时，`S4D` 和 `minGRU, S4D timescales` 在每一次运行里都达到 100% 的准确率（accuracy），而默认的 minGRU 和 `S4D, short timescales` 则停在随机水平（chance）（$0.12$）。要注意 `S4D, short timescales` 为什么在 $T = 100$ 时仍然成功：尽管它最慢的初始半衰期只有 7 步，99 步上的衰减是 $e^{-0.1 \times 99} \approx 5 \times 10^{-5}$，仍高于 float32 的精度，并给 Adam 留下足够的梯度信号，把最慢的半衰期拉到 100–200 步。可是到了 999 步，$e^{-100} \approx 10^{-44}$ 已经掉到机器精度以下，最慢的半衰期就冻在 7 步附近。
 
-Yet time-invariant dynamics have a fundamental blind spot: every token at lag $k$ receives the exact same weight $K_k$, regardless of whether that token was a crucial symbol or an uninformative filler. In :numref:`sec_mamba`, we combine S4D's multi-timescale state bank with input-dependent selection by letting each token choose its own step size $\Delta_t$.
+可是时不变的动力学有一个根本的盲区：滞后为 $k$ 的每一个词元都得到完全相同的权重 $K_k$，不论那个词元是关键符号，还是没有信息的填充（filler）。在 :numref:`sec_mamba` 里，我们把 S4D 的多时间尺度状态组与依赖于输入的选择（selection）合在一起，让每个词元自己挑选步长 $\Delta_t$。
 
-## Summary
+## 小结
 
-Discretizing a continuous-time diagonal state space model $\mathbf{h}'(t) = \mathbf{A}\mathbf{h}(t) + \mathbf{B}x(t)$ with rates $\lambda_n < 0$ under zero-order hold at step size $\Delta$ yields a linear recurrence with decays $\bar{a}_n = e^{\Delta\lambda_n}$ and half-lives $\ln 2 / (\Delta|\lambda_n|)$. Initializing $\lambda_n = -n$ and drawing $\Delta$ log-uniformly across $[0.001, 0.1]$ equips each channel of `S4D` with $N$ exponentially decaying states spanning half-lives from under 1 step to nearly 700 steps. Because its parameters are time-invariant, `S4D` can be evaluated equivalently as an $O(1)$-state recurrence at inference time or as a causal convolution via the FFT during training. On 1,000-step delayed recall, starting with long-timescale decays (whether in `S4D` or transferred to `minGRU` gate biases) is the decisive factor that enables learning, though fixed dynamics still cannot selectively ignore irrelevant inputs.
+把速率 $\lambda_n < 0$ 的连续时间对角状态空间模型 $\mathbf{h}'(t) = \mathbf{A}\mathbf{h}(t) + \mathbf{B}x(t)$，在步长 $\Delta$ 下按零阶保持离散化，就得到衰减为 $\bar{a}_n = e^{\Delta\lambda_n}$、半衰期为 $\ln 2 / (\Delta|\lambda_n|)$ 的线性循环。取 $\lambda_n = -n$，并把 $\Delta$ 在 $[0.001, 0.1]$ 上对数均匀地抽取，`S4D` 的每个通道就备有 $N$ 个指数衰减的状态，半衰期从不到 1 步一直覆盖到将近 700 步。因为它的参数（parameter）是时不变的，`S4D` 在推理（inference）时可以等价地当成 $O(1)$ 状态的循环来求值，训练时则可以当成经由 FFT 的因果卷积来求值。在 1,000 步的延迟回忆上，从长时尺度的衰减起步（无论放在 `S4D` 里，还是挪到 minGRU 的门偏置上）才是让学习成为可能的决定因素；不过，固定下来的动力学仍然不能有选择地忽略无关的输入。
 
-## Exercises
+## 练习
 
-1. [code] **Discretization rules.** The zero-order hold is one of several
-   ways to turn :eqref:`eq_ssm_scalar` into a recurrence. The forward Euler
-   rule uses $\bar{a} = 1 + \Delta\lambda$, the backward Euler rule
-   $\bar{a} = 1/(1 - \Delta\lambda)$, and the bilinear rule $\bar{a} = (1 +
+1. [code] **离散化规则。** 零阶保持只是把 :eqref:`eq_ssm_scalar`
+   变成循环的若干办法之一。前向欧拉（forward Euler）规则取
+   $\bar{a} = 1 + \Delta\lambda$，后向欧拉规则取
+   $\bar{a} = 1/(1 - \Delta\lambda)$，双线性（bilinear）规则取 $\bar{a} = (1 +
    \Delta\lambda/2)/(1 - \Delta\lambda/2)$
-   (:numref:`sec_mdl-stiffness-implicit` studies the two Euler rules as
-   solvers of a differential equation).
-    1. For each rule, find the step sizes $\Delta$ for which every
-       $\lambda < 0$ gives $|\bar{a}| < 1$. Which rule can make a stable
-       continuous system unstable?
-    1. Show that backward Euler with $\lambda = -1$ gives the update $h_t =
-       z h_{t-1} + (1 - z) x_t$ with $z = \sigma(-\log\Delta)$, the blend of
-       a GRU whose update gate has the negative logarithm of the step size as
-       its pre-activation.
-    1. Simulate the response of each rule to a unit step input for
-       $\lambda = -1$ and $\Delta \in \{0.1, 1, 3\}$, and compare with the
-       exact solution $1 - e^{-t}$.
+   （:numref:`sec_mdl-stiffness-implicit` 把两种欧拉规则当作
+   微分方程的求解器来研究）。
+    1. 对每一种规则，找出那些步长 $\Delta$，使得每一个
+       $\lambda < 0$ 都给出 $|\bar{a}| < 1$。哪一种规则会把一个稳定的
+       连续系统变成不稳定的？
+    1. 证明 $\lambda = -1$ 时，后向欧拉给出更新 $h_t =
+       z h_{t-1} + (1 - z) x_t$，其中 $z = \sigma(-\log\Delta)$，
+       也就是 GRU 的那种混合：它的更新门把步长的负对数当作
+       自己的预激活（pre-activation）。
+    1. 对 $\lambda = -1$ 和 $\Delta \in \{0.1, 1, 3\}$，模拟每种规则对
+       单位阶跃输入的响应，并与精确解 $1 - e^{-t}$ 比较。
 
-1. [code] **Delays and kernels.** Use `fit_kernel` to study which memories
-   $N$ real exponentials can represent.
-    1. Fit a unit spike at delays 5, 20, and 50 with $N = 16$ states and
-       $\Delta = 0.05$. How does the error change with the delay? Relate
-       your answer to the half-lives of the slowest and the fastest state.
-    1. Fit the spike at delay 20 for step sizes $\Delta$ between 0.01 and
-       0.2. Which $\Delta$ fits best? What does this suggest about how a
-       trained S4D should set the step size of a channel that needs a
-       memory of a particular length?
-    1. Fit $\mathbf{c}$ by gradient descent from zero (Adam, a few thousand
-       steps) instead of least squares. How close do you come to the
-       least-squares error for the bump, and for the spike? What do the
-       weights of the least-squares fits predict?
+1. [code] **延迟与核。** 用 `fit_kernel` 研究 $N$ 条实指数能够表示哪些记忆。
+    1. 用 $N = 16$ 个状态和 $\Delta = 0.05$，拟合延迟为 5、20 和 50 的
+       单位尖峰。误差怎样随延迟变化？把你的答案与最慢、最快那个状态的
+       半衰期联系起来。
+    1. 对介于 0.01 和 0.2 之间的步长 $\Delta$，拟合延迟 20 处的尖峰。
+       哪个 $\Delta$ 拟合得最好？若一个训练好的 S4D 需要某个通道记住
+       一段特定的长度，这对它应当如何设置步长说明了什么？
+    1. 改从零出发、用梯度下降拟合 $\mathbf{c}$（Adam，几千步），
+       而不是最小二乘。对隆起、对尖峰，你能离最小二乘的误差多近？
+       最小二乘拟合里的权重预示了什么？
 
-1. [code] **Complex rates.** A state with the complex rate $\lambda =
-   -\alpha + i\omega$, $\alpha > 0$, decays while it rotates.
-    1. Show that the zero-order hold gives $\bar{a} = e^{-\alpha\Delta}
-       e^{i\omega\Delta}$, and that two states with conjugate rates, input
-       weights, and readout weights contribute a real kernel $K_k = r\,
-       e^{-\alpha\Delta k} \cos(\omega\Delta k + \varphi)$ for some $r \ge 0$
-       and $\varphi$. How many real parameters does such a pair have, and
-       how many does a pair of real states have?
-    1. Which kernels can such pairs represent that real rates cannot? Think
-       of an input that repeats with a fixed period.
-    1. Change `fit_kernel` to use the complex rates $\lambda_m = -1/2 + i\pi
-       m$ for $m = 0, \ldots, N-1$ (the S4D-Lin initialization of
-       :citet:`Gu.Gupta.Goel.Re.2022`) and to fit the real part of the
-       kernel. For the spike at delay 20, compare the error and the size of
-       the weights with the fit of real rates, and explain the difference.
+1. [code] **复速率。** 速率为复数 $\lambda =
+   -\alpha + i\omega$、且 $\alpha > 0$ 的状态，一边衰减一边旋转。
+    1. 证明零阶保持给出 $\bar{a} = e^{-\alpha\Delta}
+       e^{i\omega\Delta}$，并且速率、输入权重和读出权重都互为共轭的
+       两个状态，贡献一个实的核 $K_k = r\,
+       e^{-\alpha\Delta k} \cos(\omega\Delta k + \varphi)$，其中某个 $r \ge 0$、
+       某个 $\varphi$。这样一对有多少个实参数，一对实状态又有多少个？
+    1. 这样的对能够表示哪些实速率表示不了的核？想一想以固定周期重复的输入。
+    1. 把 `fit_kernel` 改成使用复速率 $\lambda_m = -1/2 + i\pi
+       m$（$m = 0, \ldots, N-1$，即 :citet:`Gu.Gupta.Goel.Re.2022` 的
+       S4D-Lin 初始化），并拟合核的实部。对延迟 20 的尖峰，把误差和权重的
+       大小与实速率的拟合相比较，并解释其中的差别。
 
-1. [code] **Convolution by the FFT.** The forward pass of `S4D` pads the
-   sequence and the kernel to length $2T$ before the FFT.
-    1. Remove the padding, so that the FFT has length $T$, and compare the
-       outputs with those of `step`. Which outputs are wrong, and what has
-       been added to them?
-    1. What is the shortest padded length that gives the exact causal
-       convolution? Why do implementations often round it up to a power of
-       two?
+1. [code] **用 FFT 做卷积。** `S4D` 的前向传播在做 FFT 之前，
+   把序列和核都补到长度 $2T$。
+    1. 去掉这段补零，让 FFT 的长度就是 $T$，再与 `step` 的输出比较。
+       哪些输出是错的，它们上面被加上了什么？
+    1. 要得到精确的因果卷积，最短的补零长度是多少？为什么实现里常常
+       把它向上取整到二的幂？
 
-[Discussions](https://d2l.discourse.group/t/36781)
+[讨论](https://d2l.discourse.group/t/36781)
 
 <!-- slides -->
 
@@ -454,18 +445,18 @@ Discretizing a continuous-time diagonal state space model $\mathbf{h}'(t) = \mat
 ::: {.cover}
 [Dive into Deep Learning · §12.4]{.kicker}
 
-Structured State Space Models (S4D)<br>**continuous-time dynamics · zero-order-hold discretization · ODE–recurrence–convolution trinity · multi-timescale initialization**
+结构化状态空间模型（S4D）（Structured State Space Models (S4D)）<br>**连续时间动力学 · 零阶保持离散化 · 常微分方程–循环–卷积三位一体 · 多时间尺度初始化**
 :::
 :::
 
-::: {.slide title="Why Multi-Timescale Memory Needs Structured Decays"}
-[Motivation]{.kicker}
+::: {.slide title="为什么多时间尺度的记忆需要有结构的衰减（Why Multi-Timescale Memory Needs Structured Decays）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Three Orders of Magnitude:** Language spans 10-token syntax, 200-token paragraph topics, and 1,000+ token entity persistence.
-- **Zero-Bias Underflow:** Gates at $\sigma(0) = 0.5$ attenuate a 1,000-step signal by $2^{-1000} = 0$ in `float32`.
-- **Structured State Bank:** Continuous-time SSMs give each channel $N$ decay rates $\lambda_n = -n$, scaled by a log-uniform step size $\Delta$.
+- **三个数量级：** 语言跨越 10 个词元的句法（syntax）、200 个词元的段落话题，以及 1,000 个词元以上才消散的实体。
+- **零偏置的下溢：** 门取 $\sigma(0) = 0.5$ 时，会把一路 1,000 步的信号衰减成 `float32` 里的 $2^{-1000} = 0$。
+- **有结构的状态组：** 连续时间的状态空间模型给每个通道 $N$ 个衰减率 $\lambda_n = -n$，再用一个对数均匀的步长 $\Delta$ 去缩放。
 :::
 
 ::: {.col .fig .big}
@@ -474,15 +465,15 @@ Structured State Space Models (S4D)<br>**continuous-time dynamics · zero-order-
 :::
 :::
 
-::: {.slide title="Continuous-Time Linear State Space Models (ODE View)"}
-[Continuous-Time Dynamics]{.kicker}
+::: {.slide title="连续时间的线性状态空间模型（常微分方程看法）（Continuous-Time Linear State Space Models (ODE View)）"}
+[连续时间动力学]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\mathbf{h}'(t) = \mathbf{A}\,\mathbf{h}(t) + \mathbf{B}\,x(t), \qquad y(t) = \mathbf{C}\,\mathbf{h}(t) + D\,x(t)$$
 
-- **Exponential Stability:** Negative real parts $\textrm{Re}(\lambda_n) < 0$ ensure homogeneous solutions $e^{\lambda_n t}$ decay smoothly without explosion.
-- **Four Operators:** Write vector $\mathbf{B}$, state evolution matrix $\mathbf{A} \in \mathbb{C}^{N \times N}$, readout $\mathbf{C}$, and skip $D$.
+- **指数稳定性：** 负实部 $\textrm{Re}(\lambda_n) < 0$ 保证齐次解（homogeneous solution）$e^{\lambda_n t}$ 平滑地衰减，不会爆炸。
+- **四个算子：** 写入向量 $\mathbf{B}$、状态演化矩阵 $\mathbf{A} \in \mathbb{C}^{N \times N}$、读出 $\mathbf{C}$，以及跳跃项 $D$。
 :::
 
 ::: {.col .fig}
@@ -491,15 +482,15 @@ $$\mathbf{h}'(t) = \mathbf{A}\,\mathbf{h}(t) + \mathbf{B}\,x(t), \qquad y(t) = \
 :::
 :::
 
-::: {.slide title="Diagonal State Matrices: N Leaky Integrators/Channel"}
-[Diagonal Structure]{.kicker}
+::: {.slide title="对角的状态矩阵：每个通道 N 个泄漏积分器（Diagonal State Matrices: N Leaky Integrators/Channel）"}
+[对角结构]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$h_n'(t) = \lambda_n\, h_n(t) + b_n\, x(t), \quad y(t) = \sum_{n=1}^{N} c_n\, h_n(t) + D\, x(t)$$
 
-- **Decoupled $O(N)$ Bank:** Diagonal $\mathbf{A} = \textrm{diag}(\lambda_1, \ldots, \lambda_N)$ turns an $O(N^2)$ matrix ODE into $N$ parallel scalar leaky integrators per channel ($d \times N$ total state).
-- **Real vs. Complex Diagonal:** Real rates $\lambda_n = -e^{\theta_n}$ give smooth decay windows; complex rates add oscillation.
+- **解耦的 $O(N)$ 状态组：** 对角的 $\mathbf{A} = \textrm{diag}(\lambda_1, \ldots, \lambda_N)$ 把一个 $O(N^2)$ 的矩阵常微分方程，变成每个通道上 $N$ 个并行的标量泄漏积分器（leaky integrator），总状态为 $d \times N$。
+- **实对角与复对角：** 实速率 $\lambda_n = -e^{\theta_n}$ 给出光滑的衰减窗口；复速率再添上振荡。
 :::
 
 ::: {.col .fig}
@@ -508,15 +499,15 @@ $$h_n'(t) = \lambda_n\, h_n(t) + b_n\, x(t), \quad y(t) = \sum_{n=1}^{N} c_n\, h
 :::
 :::
 
-::: {.slide title="Exact Discretization via Zero-Order Hold (ZOH)"}
-[From Continuous to Discrete]{.kicker}
+::: {.slide title="经由零阶保持的精确离散化（Exact Discretization via Zero-Order Hold (ZOH)）"}
+[从连续到离散]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$h_t = \bar{a}\, h_{t-1} + \bar{b}\, x_t, \quad \bar{a} = e^{\Delta\lambda}, \quad \bar{b} = \frac{e^{\Delta\lambda} - 1}{\lambda}$$
 
-- **Zero-Order Hold:** Holding $x(\tau) \equiv x_t$ constant on $((t-1)\Delta, t\Delta]$ integrates the linear ODE in closed form.
-- **Numerical Stability:** Evaluate $\bar{b}$ via `expm1(dt * rate) / rate` to avoid cancellation when $\Delta|\lambda| \ll 1$.
+- **零阶保持：** 在 $((t-1)\Delta, t\Delta]$ 上把 $x(\tau) \equiv x_t$ 保持为常数，线性常微分方程就有闭式（closed form）的积分。
+- **数值稳定性（numerical stability）：** 用 `expm1(dt * rate) / rate` 来计算 $\bar{b}$，以免 $\Delta|\lambda| \ll 1$ 时发生抵消。
 :::
 
 ::: {.col .fig}
@@ -525,15 +516,15 @@ $$h_t = \bar{a}\, h_{t-1} + \bar{b}\, x_t, \quad \bar{a} = e^{\Delta\lambda}, \q
 :::
 :::
 
-::: {.slide title="The Step Size Δ Acts as a Timescale Dilation Gate"}
-[Step Size vs. Update Gate]{.kicker}
+::: {.slide title="步长 Δ 充当时间尺度的伸缩门（The Step Size Δ Acts as a Timescale Dilation Gate）"}
+[步长与更新门]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$h_t = e^{-\Delta}\, h_{t-1} + (1 - e^{-\Delta})\, x_t, \qquad \tau_{1/2} = \frac{\ln 2}{\Delta|\lambda|}$$
 
-- **Exact Convex Blend ($\lambda = -1$):** Discretized ZOH matches the GRU/`minGRU` update with keep gate $\bar{a} = e^{-\Delta}$.
-- **Inverse Timescale Law:** Shrinking $\Delta$ from $1.0$ to $0.001$ dilates discrete memory half-life from $0.7$ to $693$ steps.
+- **精确的凸组合（$\lambda = -1$）：** 离散后的 ZOH 与 GRU、minGRU 的更新一致，保留门为 $\bar{a} = e^{-\Delta}$。
+- **时间尺度的反比：** 把 $\Delta$ 从 $1.0$ 缩小到 $0.001$，离散记忆的半衰期就从 $0.7$ 步拉长到 $693$ 步。
 :::
 
 ::: {.col .fig}
@@ -542,15 +533,15 @@ $$h_t = e^{-\Delta}\, h_{t-1} + (1 - e^{-\Delta})\, x_t, \qquad \tau_{1/2} = \fr
 :::
 :::
 
-::: {.slide title="Factored Half-Lives and the S4D Initialization Band"}
-[Multi-Timescale Initialization]{.kicker}
+::: {.slide title="分解开的半衰期与 S4D 的初始化带（Factored Half-Lives and the S4D Initialization Band）"}
+[多时间尺度初始化]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Factored half-life:** With $\lambda_n < 0$ and channel step size $\Delta_c > 0$, state $(c, n)$ has half-life:
+- **分解开的半衰期：** $\lambda_n < 0$ 且通道步长 $\Delta_c > 0$ 时，状态 $(c, n)$ 的半衰期为
   $$\tau_{1/2}(c, n) = \frac{\ln 2}{\Delta_c\, |\lambda_n|}$$
-- **Real S4D initialization:** Sets $\lambda_n = -n$ for $n = 1, \ldots, 16$ (the diagonal of the HiPPO Legendre matrix, Gu et al., 2020) and draws $\Delta_c$ log-uniformly on $[0.001, 0.1]$.
-- **Spectrum at step 0:** Initial half-lives span from $\ln 2 / (0.1 \times 16) = \mathbf{0.43\text{ steps}}$ to $\ln 2 / (0.001 \times 1) = \mathbf{693\text{ steps}}$.
+- **实 S4D 的初始化：** 对 $n = 1, \ldots, 16$ 取 $\lambda_n = -n$（HiPPO 的 Legendre 矩阵的对角线，Gu 等人，2020），并把 $\Delta_c$ 在 $[0.001, 0.1]$ 上对数均匀地抽取。
+- **第 0 步的谱：** 初始半衰期从 $\ln 2 / (0.1 \times 16) = \mathbf{0.43\text{ 步}}$ 覆盖到 $\ln 2 / (0.001 \times 1) = \mathbf{693\text{ 步}}$。
 :::
 
 ::: {.col .fig}
@@ -559,15 +550,15 @@ $$h_t = e^{-\Delta}\, h_{t-1} + (1 - e^{-\Delta})\, x_t, \qquad \tau_{1/2} = \fr
 :::
 :::
 
-::: {.slide title="The Convolutional View of Time-Invariant SSMs"}
-[LTI Duality]{.kicker}
+::: {.slide title="时不变状态空间模型的卷积看法（The Convolutional View of Time-Invariant SSMs）"}
+[线性时不变的对偶]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$y_t = \sum_{k=0}^{t-1} K_k\, x_{t-k} + D\, x_t, \qquad K_k = \sum_{n=1}^{N} c_n\, \bar{a}_n^k\, \bar{b}_n$$
 
-- **Impulse Filter:** When $(\bar{a}_n, \bar{b}_n, c_n)$ are time-invariant, unrolling the recurrence yields a length-$T$ causal filter $\mathbf{K}$.
-- **$O(T \log T)$ FFT Training:** Zero-padding $\mathbf{X}$ and $\mathbf{K}$ to length $2T$ evaluates all $T$ outputs in parallel via `rfft` / `irfft`.
+- **冲激滤波器：** $(\bar{a}_n, \bar{b}_n, c_n)$ 时不变时，把循环展开就得到一个长度为 $T$ 的因果滤波器（filter）$\mathbf{K}$。
+- **$O(T \log T)$ 的 FFT 训练：** 把 $\mathbf{X}$ 和 $\mathbf{K}$ 补零到长度 $2T$，就经由 `rfft` / `irfft` 并行求出全部 $T$ 个输出。
 :::
 
 ::: {.col .fig}
@@ -576,37 +567,37 @@ $$y_t = \sum_{k=0}^{t-1} K_k\, x_{t-k} + D\, x_t, \qquad K_k = \sum_{n=1}^{N} c_
 :::
 :::
 
-::: {.slide title="One System, Three Views: ODE, Recurrence, Convolution"}
-[The SSM Trinity]{.kicker}
+::: {.slide title="一个系统，三种看法：常微分方程、循环、卷积（One System, Three Views: ODE, Recurrence, Convolution）"}
+[状态空间模型的三位一体]{.kicker}
 
 ![](../img/mdl-modernrnn-ssm-views.svg){.nostretch width=82%}
 
-| Representation | Mathematical Form | Primary Deep Learning Role |
+| 表示 | 数学形式 | 在深度学习中的主要角色 |
 | :--- | :--- | :--- |
-| **1. Continuous-Time ODE** | $\mathbf{h}'(t) = \mathbf{A}\mathbf{h}(t) + \mathbf{B}x(t)$ | Principled multi-timescale initialization ($\lambda_n, \Delta$) & resolution invariance |
-| **2. Discrete Recurrence** | $\mathbf{h}_t = \bar{\mathbf{a}} \odot \mathbf{h}_{t-1} + \bar{\mathbf{b}} x_t$ | Fast $O(1)$-state, $O(dN)$-work autoregressive token generation (`step`) |
-| **3. Causal Convolution** | $y = \mathbf{K} * x + D x$ | Fast $O(Td\log T)$ parallel LTI training via zero-padded length-$2T$ FFT |
+| **1. 连续时间常微分方程** | $\mathbf{h}'(t) = \mathbf{A}\mathbf{h}(t) + \mathbf{B}x(t)$ | 有依据的多时间尺度初始化（$\lambda_n, \Delta$），以及分辨率不变性（resolution invariance） |
+| **2. 离散循环** | $\mathbf{h}_t = \bar{\mathbf{a}} \odot \mathbf{h}_{t-1} + \bar{\mathbf{b}} x_t$ | 自回归生成词元又快、状态又是 $O(1)$、工作量又是 $O(dN)$（`step`） |
+| **3. 因果卷积** | $y = \mathbf{K} * x + D x$ | 补零到长度 $2T$ 的 FFT，以 $O(Td\log T)$ 完成线性时不变层的并行训练 |
 :::
 
-::: {.slide title="What N Real Exponentials Can and Cannot Approximate"}
-[Kernel Expressivity & Conditioning]{.kicker}
+::: {.slide title="N 条实指数能够逼近什么、不能逼近什么（What N Real Exponentials Can and Cannot Approximate）"}
+[核的表达能力与条件]{.kicker}
 
-Can a sum of $N$ monotone real exponentials $K_k = \sum_{n=1}^N c_n \bar{a}_n^k \bar{b}_n$ ($\lambda_n = -n, \Delta = 0.05$) peak at lag $k = 20$ to read a past token? We fit $\mathbf{c} \in \mathbb{R}^N$ by least squares to a sharp lag-20 **spike** and a smooth lag-20 **Gaussian bump**:
+$N$ 条单调的实指数之和 $K_k = \sum_{n=1}^N c_n \bar{a}_n^k \bar{b}_n$（$\lambda_n = -n$，$\Delta = 0.05$），能否在滞后 $k = 20$ 处形成峰值，从而读到过去的一个词元？我们用最小二乘把 $\mathbf{c} \in \mathbb{R}^N$ 拟合到一根尖锐的滞后 20 **尖峰**，以及一个光滑的滞后 20 **高斯隆起**：
 
 @!ssm-what-the-continuous-time-view-adds
 
 ::: {.d2l-note .warn}
-**Look at `bump |c|` ($\mathbf{8 \times 10^{10}}$):** While $N = 16$ real exponentials fit the lag-20 bump in least squares ($0.03$ error), doing so requires readout weights of magnitude $\sim 10^{11}$ with alternating signs that cancel to $10$ decimal places.
+**看 `bump |c|`（$\mathbf{8 \times 10^{10}}$）：** $N = 16$ 条实指数虽然能在最小二乘意义下拟合滞后 20 的隆起（误差 $0.03$），但为此需要量级约 $10^{11}$、正负交替、要抵消到小数点后 10 位的读出权重。
 :::
 :::
 
-::: {.slide title="Pitfall: Ill-Conditioning of Real Exponential Bases"}
-[Why Real SSMs Average Windows]{.kicker}
+::: {.slide title="陷阱：实指数基的病态（Pitfall: Ill-Conditioning of Real Exponential Bases）"}
+[为什么实值状态空间模型只做窗口平均]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Vandermonde Ill-Conditioning:** Real modes $e^{-n\Delta k}$ decay monotonically; forming a delayed bump at $k^*=20$ requires subtracting nearly colinear curves with $\|\mathbf{c}\|_\infty \sim 10^{11}$.
-- **Complex Conjugate Rates (`S4D-Lin`):** Adding imaginary parts $\lambda_m = -1/2 \pm i\pi m$ creates orthogonal damped cosines $e^{-\Delta k/2}\cos(\omega_m \Delta k)$ that fit delayed spikes with $O(1)$ weights.
+- **范德蒙德（Vandermonde）病态：** 实模态 $e^{-n\Delta k}$ 单调衰减；要在 $k^*=20$ 处形成一个延迟的隆起，就得把几乎共线（colinear）的曲线相减，而且 $\|\mathbf{c}\|_\infty \sim 10^{11}$。
+- **共轭复速率（`S4D-Lin`）：** 加上虚部 $\lambda_m = -1/2 \pm i\pi m$，就得到正交的阻尼余弦（damped cosine）$e^{-\Delta k/2}\cos(\omega_m \Delta k)$，用 $O(1)$ 的权重便能拟合延迟的尖峰。
 :::
 
 ::: {.col .fig .big}
@@ -615,35 +606,35 @@ Can a sum of $N$ monotone real exponentials $K_k = \sum_{n=1}^N c_n \bar{a}_n^k 
 :::
 :::
 
-::: {.slide title="Implementing S4D: Discretization, FFT, and Step"}
-[The S4D Code Architecture]{.kicker}
+::: {.slide title="实现 S4D：离散化、FFT 与 step（Implementing S4D: Discretization, FFT, and Step）"}
+[S4D 的代码架构]{.kicker}
 
-`S4D` parameterizes `log_neg_rate` ($\lambda_n = -e^{\theta_n} < 0$) and `log_dt` ($\Delta = e^\phi > 0$), fixes $\mathbf{B} = \mathbf{1}$ (since only $b_n c_n$ enters $K_k$), and supports both FFT training and $O(1)$-state generation:
+`S4D` 把 `log_neg_rate`（$\lambda_n = -e^{\theta_n} < 0$）和 `log_dt`（$\Delta = e^\phi > 0$）参数化，把 $\mathbf{B} = \mathbf{1}$ 固定（因为进入 $K_k$ 的只有 $b_n c_n$），并同时支持 FFT 训练和 $O(1)$ 状态的生成：
 
 @-ssm-the-s4d-layer-2
 
-- **Memory advantage during LTI training:** The FFT path forms only the $(d, N, T)$ power tensor once per batch rather than materializing the 4D $(B, T, d, N)$ state across sequences.
+- **线性时不变训练时的内存优势：** FFT 这条路每个批量只形成一次 $(d, N, T)$ 的幂张量，而不必沿序列把四维的 $(B, T, d, N)$ 状态具体摆出来。
 :::
 
-::: {.slide title="Numerical Equivalence of Convolution, Scan, and Step"}
-[The S4D Layer Verified]{.kicker}
+::: {.slide title="卷积、扫描与 step 在数值上等价（Numerical Equivalence of Convolution, Scan, and Step）"}
+[S4D 层已核对]{.kicker}
 
-Our `S4D` module stores `log_neg_rate` ($\lambda_n = -e^{\theta_n} < 0$), `log_dt` ($\Delta = e^{\phi} > 0$), readout `C`, and skip `D` (fixing $\mathbf{B} = \mathbf{1}$ since only $b_n c_n$ enters $K_k$). Comparing FFT `forward`, `linear_scan`, and token-by-token `step` on $T = 50$:
+我们的 `S4D` 模块保存 `log_neg_rate`（$\lambda_n = -e^{\theta_n} < 0$）、`log_dt`（$\Delta = e^{\phi} > 0$）、读出 `C` 和跳跃 `D`（$\mathbf{B}$ 固定为 $\mathbf{1}$，因为进入 $K_k$ 的只有 $b_n c_n$）。在 $T = 50$ 上比较 FFT 的 `forward`、`linear_scan` 和逐词元的 `step`：
 
 @!ssm-the-s4d-layer-4
 
 ::: {.d2l-note .rule}
-All three evaluation algorithms compute the exact same mathematical function up to `float32` rounding ($\sim 10^{-7}$).
+三种求值算法算出的是同一个数学函数，差别只在 `float32` 的舍入（$\sim 10^{-7}$）。
 :::
 :::
 
-::: {.slide title="Disentangling Timescales from Architecture on Recall"}
-[Controlled Ablation Design]{.kicker}
+::: {.slide title="在回忆任务上把时间尺度和架构拆开（Disentangling Timescales from Architecture on Recall）"}
+[有对照的消融设计]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **2×2 Experimental Matrix:** Crosses architecture (`minGRU` with $N=1$ vs. `S4D` with $N=16$) against initial half-life spectrum ($\le 7$ steps vs. $693$ steps) on delayed recall ($T \in \{100, 1{,}000\}$).
-- **Transferring S4D Timescales to Gates:** Setting $b_c = -\log(e^{\Delta_c} - 1)$ aligns `minGRU`'s initial gate $\sigma(b_c) = e^{-\Delta_c}$ with S4D's log-uniform horizon.
+- **$2\times 2$ 的实验矩阵：** 把架构（$N=1$ 的 minGRU 对 $N=16$ 的 `S4D`）与初始半衰期的谱（$\le 7$ 步对 $693$ 步）交叉，做在延迟回忆上（$T \in \{100, 1{,}000\}$）。
+- **把 S4D 的时间尺度挪到门上：** 取 $b_c = -\log(e^{\Delta_c} - 1)$，就让 minGRU 的初始门 $\sigma(b_c) = e^{-\Delta_c}$ 与 S4D 的对数均匀视界（horizon）对齐。
 :::
 
 ::: {.col .fig .big}
@@ -652,68 +643,67 @@ All three evaluation algorithms compute the exact same mathematical function up 
 :::
 :::
 
-::: {.slide title="1,000-Step Delayed Recall: Initial Timescales Decide"}
-[Long-Range Recall Results]{.kicker}
+::: {.slide title="1,000 步的延迟回忆：起决定作用的是初始时间尺度（1,000-Step Delayed Recall: Initial Timescales Decide）"}
+[长程回忆的结果]{.kicker}
 
-Test accuracy (chance $= 0.125$) and post-training slowest half-life ($\ln 2 / \min(\Delta|\lambda_n|)$) across two seeds at $T = 100$ and $T = 1{,}000$:
+测试准确率（随机水平 $= 0.125$）以及训练之后最慢的半衰期（$\ln 2 / \min(\Delta|\lambda_n|)$），两个随机种子，$T = 100$ 与 $T = 1{,}000$：
 
 @!ssm-long-range-recall-2
 
 ::: {.d2l-note .rule}
-**The controls swap places:** At $T = 1{,}000$, `minGRU` initialized with S4D's timescales achieves **$1.00$ accuracy**, whereas `S4D` initialized with short timescales ($\le 7$ steps) collapses to **$0.12$ (chance)**.
+**对照互换了位置：** 在 $T = 1{,}000$ 时，用 S4D 的时间尺度初始化的 minGRU 达到 **$1.00$ 的准确率**，而用短时间尺度（$\le 7$ 步）初始化的 `S4D` 掉到 **$0.12$（随机水平）**。
 :::
 :::
 
-::: {.slide title="Why 7-Step Initial Half-Lives Succeed at 100, Not 1000"}
-[Floating-Point Gradient Horizon]{.kicker}
+::: {.slide title="为什么 7 步的初始半衰期在 100 步成功、在 1000 步不行（Why 7-Step Initial Half-Lives Succeed at 100, Not 1000）"}
+[浮点梯度的视界]{.kicker}
 
-Look closely at the bottom rows of the output table (`slowest half-life after training`):
+仔细看输出表最下面几行（`slowest half-life after training`）：
 
-- **At $T = 100$ (`S4D, short timescales` succeeds):** With slowest initial rate $\Delta|\lambda_1| = 0.1$, the initial signal attenuation over $99$ filler steps is $e^{-0.1 \times 99} = e^{-9.9} \approx \mathbf{5 \times 10^{-5}}$. Because $5 \times 10^{-5}$ is well above `float32` precision ($\sim 10^{-7}$), Adam receives a nonzero gradient and stretches the slowest half-life from **$7$ steps to about $100$–$200$ steps**.
-- **At $T = 1{,}000$ (`S4D, short timescales` freezes):** Over $999$ steps, initial attenuation is $e^{-0.1 \times 999} \approx \mathbf{4 \times 10^{-44}}$—underflowing `float32` gradient accumulation completely, so the slowest half-life stays frozen at **$7$ steps**.
+- **在 $T = 100$（`S4D, short timescales` 成功）：** 最慢的初始速率为 $\Delta|\lambda_1| = 0.1$ 时，初始信号在 $99$ 个填充步上的衰减是 $e^{-0.1 \times 99} = e^{-9.9} \approx \mathbf{5 \times 10^{-5}}$。因为 $5 \times 10^{-5}$ 远高于 `float32` 的精度（$\sim 10^{-7}$），Adam 收到的梯度不是零，并把最慢的半衰期从 **$7$ 步**拉到大约 **$100$–$200$ 步**。
+- **在 $T = 1{,}000$（`S4D, short timescales` 冻住）：** 越过 $999$ 步，初始衰减是 $e^{-0.1 \times 999} \approx \mathbf{4 \times 10^{-44}}$——`float32` 的梯度累加完全下溢，于是最慢的半衰期冻在 **$7$ 步**。
 :::
 
-::: {.slide title="The Blind Spot of LTI Models: Content Blindness"}
-[From LTI to Selectivity]{.kicker}
+::: {.slide title="线性时不变模型的盲区：对内容视而不见（The Blind Spot of LTI Models: Content Blindness）"}
+[从线性时不变到选择性]{.kicker}
 
-Why did we use *identical blank fillers* (`blank_fillers=True`) in the $1{,}000$-step S4D recall test?
+为什么在 $1{,}000$ 步的 S4D 回忆测试里，我们用的是*完全相同的空白填充*（`blank_fillers=True`）？
 
-- **Fixed lag weights:** In a time-invariant convolution $y_t = \sum_{k=0}^{t-1} K_k x_{t-k} + D x_t$, the weight $K_k$ depends **only on the distance $k$**, never on the token $x_{t-k}$ itself.
-- **Cannot ignore noisy fillers or variable lags:** If salient tokens appear at unpredictable positions among varying filler tokens, any fixed filter $K_k$ blends target tokens and filler noise with fixed weights.
+- **固定的滞后权重：** 在时不变卷积 $y_t = \sum_{k=0}^{t-1} K_k x_{t-k} + D x_t$ 里，权重 $K_k$ **只依赖于距离 $k$**，从不依赖于词元 $x_{t-k}$ 本身。
+- **既不能忽略嘈杂的填充，也不能应付变化的滞后：** 如果显著词元出现在不可预测的位置上，周围又是各种各样的填充词元，任何一个固定的滤波器 $K_k$ 都会用固定的权重把目标词元和填充噪声混在一起。
 
 ::: {.d2l-note}
-**Up next (§{sec_mamba} Selective State Space Models):** Make the step size $\boldsymbol{\Delta}_t$, write vector $\mathbf{B}_t$, and read vector $\mathbf{C}_t$ functions of the input token $\mathbf{x}_t$—combining S4D's multi-timescale state bank with `minGRU`'s content-based gating.
+**接下来（§{sec_mamba} 选择性状态空间模型）：** 让步长 $\boldsymbol{\Delta}_t$、写入向量 $\mathbf{B}_t$ 和读向量（read vector）$\mathbf{C}_t$ 都成为输入词元 $\mathbf{x}_t$ 的函数——把 S4D 的多时间尺度状态组，与 minGRU 基于内容的门控合在一起。
 :::
 :::
 
-::: {.slide title="Concept Check: ZOH Discretization and FFT Padding"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：零阶保持离散化与 FFT 补零（Concept Check: ZOH Discretization and FFT Padding）"}
+[检验理解]{.kicker}
 
-Test your grasp of continuous-time state space models with these three questions:
+用这三个问题检验你对连续时间状态空间模型的掌握：
 
-1. For a continuous-time state with rate $\lambda = -2$, what step size $\Delta$ yields a discrete half-life of $500$ token steps under zero-order hold?
-2. Why does `S4D.forward` pad both the input sequence $\mathbf{X}$ and the kernel $\mathbf{K}$ from length $T$ to length $2T$ before calling `rfft` and `irfft`?
-3. How can you transfer S4D's initial decay spectrum $\bar{a} = e^{-\Delta}$ ($\Delta \in [0.001, 0.1]$) to the update-gate bias $b$ of a standard sigmoid gate $\sigma(b)$?
+1. 一个连续时间状态的速率为 $\lambda = -2$，怎样的步长 $\Delta$ 能在零阶保持下给出 $500$ 个词元步的离散半衰期？
+2. 为什么 `S4D.forward` 在调用 `rfft` 和 `irfft` 之前，要把输入序列 $\mathbf{X}$ 和核 $\mathbf{K}$ 都从长度 $T$ 补到长度 $2T$？
+3. 怎样把 S4D 的初始衰减谱 $\bar{a} = e^{-\Delta}$（$\Delta \in [0.001, 0.1]$）搬到一个标准 sigmoid 门 $\sigma(b)$ 的更新门偏置 $b$ 上？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. $\tau_{1/2} = \ln 2 / (\Delta|\lambda|) = 500 \implies \Delta = \ln 2 / (2 \times 500) \approx \mathbf{0.000693}$.
-2. Multiplication in the DFT frequency domain computes **circular convolution** of period $N_{\text{FFT}}$; without zero-padding to at least $2T - 1$ (rounded to $2T$), late tokens at $t \approx T$ wrap around and corrupt early outputs at $t \approx 0$ (violating causality).
-3. Solve $\sigma(b) = 1/(1 + e^{-b}) = e^{-\Delta} \implies e^{-b} = e^\Delta - 1 \implies \mathbf{b = -\log(e^\Delta - 1)}$ (computed via `-log(expm1(dt))`).
+1. $\tau_{1/2} = \ln 2 / (\Delta|\lambda|) = 500 \implies \Delta = \ln 2 / (2 \times 500) \approx \mathbf{0.000693}$。
+2. 离散傅里叶变换频域里的乘法计算的是周期为 $N_{\text{FFT}}$ 的**循环卷积（circular convolution）**；若不至少补零到 $2T - 1$（向上取整为 $2T$），$t \approx T$ 附近的靠后词元就会卷回来，污染 $t \approx 0$ 附近的早期输出（因果性就被破坏了）。
+3. 解 $\sigma(b) = 1/(1 + e^{-b}) = e^{-\Delta} \implies e^{-b} = e^\Delta - 1 \implies \mathbf{b = -\log(e^\Delta - 1)}$（用 `-log(expm1(dt))` 来算）。
 :::
 :::
 
-::: {.slide title="Summary: Structured State Space Models (S4D)"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：结构化状态空间模型（S4D）（Summary: Structured State Space Models (S4D)）"}
+[要点]{.kicker}
 
-| Concept / Component | Mathematical Form | Practical & Systems Role |
+| 概念 / 部件 | 数学形式 | 实践与系统中的角色 |
 | :--- | :--- | :--- |
-| **Diagonal ODE Bank** | $h_n'(t) = \lambda_n h_n(t) + x(t)$, $\lambda_n = -e^{\theta_n} < 0$ | $N$ independent rates per channel; $O(dN)$ state and per-step work |
-| **Zero-Order Hold (ZOH)** | $\bar{a}_n = e^{\Delta \lambda_n}$, $\bar{b}_n = (e^{\Delta \lambda_n} - 1)/\lambda_n$ | Exact discrete recurrence for piecewise-constant inputs over step $\Delta$ |
-| **Factored Half-Life** | $\tau_{1/2} = \ln 2 / (\Delta|\lambda_n|)$ | Rates $\lambda_n = -n$ separate states; $\Delta \in [10^{-3}, 10^{-1}]$ scales half-lives to $693$ steps |
-| **Convolutional Duality** | $K_k = \sum_{n=1}^N c_n \bar{a}_n^k \bar{b}_n$, $y = \mathbf{K} * x + D x$ | Zero-padded length-$2T$ FFT evaluates LTI training pass in $O(Td\log T)$ |
-| **Real vs. Complex Rates** | $\lambda_n \in \mathbb{R}_-$ vs. $\lambda_n = -\alpha + i\omega$ | Real rates form smooth window averages; complex rates fit sharp delay spikes |
-| **LTI Limitation** | Fixed lag weights $K_k$ independent of $x_{t-k}$ | Solves $1{,}000$-step fixed-lag recall, but fails when target positions vary (§{sec_mamba}) |
+| **对角的常微分方程组** | $h_n'(t) = \lambda_n h_n(t) + x(t)$，$\lambda_n = -e^{\theta_n} < 0$ | 每个通道 $N$ 个独立速率；状态与每步工作量都是 $O(dN)$ |
+| **零阶保持（ZOH）** | $\bar{a}_n = e^{\Delta \lambda_n}$，$\bar{b}_n = (e^{\Delta \lambda_n} - 1)/\lambda_n$ | 对步长 $\Delta$ 上分段为常数的输入，给出精确的离散循环 |
+| **分解开的半衰期** | $\tau_{1/2} = \ln 2 / (\Delta|\lambda_n|)$ | 速率 $\lambda_n = -n$ 把各个状态分开；$\Delta \in [10^{-3}, 10^{-1}]$ 把半衰期缩放到 $693$ 步 |
+| **卷积对偶** | $K_k = \sum_{n=1}^N c_n \bar{a}_n^k \bar{b}_n$，$y = \mathbf{K} * x + D x$ | 补零到长度 $2T$ 的 FFT，以 $O(Td\log T)$ 完成线性时不变的训练 |
+| **实速率与复速率** | $\lambda_n \in \mathbb{R}_-$ 对 $\lambda_n = -\alpha + i\omega$ | 实速率形成光滑的窗口平均；复速率能拟合尖锐的延迟尖峰 |
+| **线性时不变的局限** | 固定的滞后权重 $K_k$ 与 $x_{t-k}$ 无关 | 解得了 $1{,}000$ 步的固定滞后回忆，但目标位置一变就失败（§{sec_mamba}） |
 :::
-

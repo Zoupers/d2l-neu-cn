@@ -1,9 +1,9 @@
-# Linear Recurrences and Parallel Scans
+# 线性循环与并行扫描（Linear Recurrences and Parallel Scans）
 :label:`sec_linear-recurrence`
 
-The gated networks of :numref:`sec_lstm` can retain information over hundreds of steps, yet they still process a sequence one token after another because each step's gates and candidate depend on the previous state $\mathbf{h}_{t-1}$. On a sequence of $4{,}096$ tokens, a GRU executes $4{,}096$ sequential updates, leaving most of a GPU idle during training while a Transformer processes all positions in parallel via large matrix multiplications. Can a recurrent network retain $O(1)$-state autoregressive generation while training across all positions in parallel?
+:numref:`sec_lstm` 的门控网络（gated network）能把信息保留数百步，但它们仍然一个词元（token）接一个词元地处理序列（sequence），因为每一步的门（gate）和候选（candidate）都依赖于前一个状态（state）$\mathbf{h}_{t-1}$。在一条 $4{,}096$ 个词元的序列上，门控循环单元（gated recurrent unit, GRU）要执行 $4{,}096$ 次顺序（sequential）更新，训练（training）时 GPU 的大部分时间都闲着，而 Transformer 则通过大规模矩阵乘法（matrix multiplication）并行（parallel）处理所有位置。循环网络（recurrent network）能否在保留 $O(1)$ 状态的自回归（autoregressive）生成（generation）的同时，于训练中并行地跨越所有位置？
 
-Yes—as soon as the gates and candidate depend only on the current input $\mathbf{x}_t$, making the recurrence *linear* (or more precisely, *affine*) in $\mathbf{h}_{t-1}$. Affine updates can be composed associatively just like prefix sums :cite:`Hillis.Steele.1986`, evaluating all $T$ states in $\lceil \log_2 T \rceil$ parallel rounds. Below we progress from a scalar decay to the minimal GRU (`MinGRU`) of :citet:`Feng.Tung.Ahmed.ea.2024`, implement the parallel associative scan, evaluate `MinGRU` on byte-level WikiText-103, and benchmark wall-clock scaling against both sequential GRUs and causal attention up to $16{,}384$ tokens.
+可以——只要门和候选只依赖于当前输入 $\mathbf{x}_t$，使循环（recurrence）对 $\mathbf{h}_{t-1}$ 成为*线性*（linear）的（更准确地说，是*仿射*（affine）的）。仿射更新可以像前缀和（prefix sum）一样结合地（associatively）复合 :cite:`Hillis.Steele.1986`，在 $\lceil \log_2 T \rceil$ 轮并行里求出全部 $T$ 个状态。下面我们从标量（scalar）衰减（decay）走到 :citet:`Feng.Tung.Ahmed.ea.2024` 的最小 GRU（minGRU）（`MinGRU`），实现并行结合扫描（parallel associative scan），在字节级（byte-level）WikiText-103 上评估 minGRU，并把墙钟（wall-clock）缩放（scaling）与顺序 GRU 以及直到 $16{,}384$ 个词元的因果注意力（causal attention）作对照。
 
 ```{.python .input #linear-recurrence-linear-recurrences-and-parallel-scans}
 %%tab pytorch
@@ -26,26 +26,26 @@ import optax
 from d2l import jax as d2l
 ```
 
-## Linear Recurrences
+## 线性循环（Linear Recurrences）
 :label:`subsec_linear-recurrences`
 
-### A Single Decaying Number
+### 单个衰减的数（A Single Decaying Number）
 
-Start with a scalar state $h_t$ that retains a fixed fraction $a \in (0, 1)$ of its previous value and adds the input $x_t$:
+从一个标量状态 $h_t$ 出发：它保留前一个值的固定比例 $a \in (0, 1)$，并加上输入 $x_t$：
 
 $$h_t = a\, h_{t-1} + x_t, \qquad h_0 = 0.$$
 :eqlabel:`eq_lr-scalar`
 
-Unrolling :eqref:`eq_lr-scalar` expresses $h_t$ directly in terms of past inputs:
+把 :eqref:`eq_lr-scalar` 展开（unrolling），就把 $h_t$ 直接写成过去输入的表达式：
 
 $$h_t = \sum_{s=1}^{t} a^{t-s} x_s.$$
 :eqlabel:`eq_lr-unrolled`
 
-Every $h_t$ is an exponentially weighted moving average of past inputs with half-life $\ln 2 / \ln(1/a)$ steps ($\approx 7$ steps at $a = 0.9$; $\approx 693$ steps at $a = 0.999$), and the gradient $\partial h_t / \partial x_s = a^{t-s}$ decays at the exact same rate.
+每一个 $h_t$ 都是过去输入的指数加权移动平均（exponentially weighted moving average），半衰期（half-life）为 $\ln 2 / \ln(1/a)$ 步（$a = 0.9$ 时约 $7$ 步；$a = 0.999$ 时约 $693$ 步），而梯度（gradient）$\partial h_t / \partial x_s = a^{t-s}$ 以完全相同的速率衰减。
 
-### Input-Dependent Decay
+### 依赖于输入的衰减（Input-Dependent Decay）
 
-Generalizing to a vector state $\mathbf{h}_t \in \mathbb{R}^d$ with input-dependent elementwise decay $\mathbf{a}_t \in (0, 1)^d$ and *write* vector $\mathbf{b}_t \in \mathbb{R}^d$ yields the affine recurrence:
+推广到向量（vector）状态 $\mathbf{h}_t \in \mathbb{R}^d$，带有依赖于输入的逐元素（elementwise）衰减 $\mathbf{a}_t \in (0, 1)^d$ 和*写入*（write）向量 $\mathbf{b}_t \in \mathbb{R}^d$，就得到仿射循环：
 
 $$
 \mathbf{h}_t = \mathbf{a}_t \odot \mathbf{h}_{t-1} + \mathbf{b}_t,
@@ -54,7 +54,7 @@ $$
 $$
 :eqlabel:`eq_affine_recurrence`
 
-Unrolling :eqref:`eq_affine_recurrence` replaces the power $a^{t-s}$ by the cumulative product of intermediate decays:
+把 :eqref:`eq_affine_recurrence` 展开，幂 $a^{t-s}$ 就被中间各步衰减的累积乘积取代：
 
 $$
 \mathbf{h}_t = \sum_{s=1}^{t} \Big( \prod_{r=s+1}^{t} \mathbf{a}_r \Big)
@@ -62,12 +62,12 @@ $$
 $$
 :eqlabel:`eq_lr-unrolled-gated`
 
-Because $\mathbf{a}_t$ and $\mathbf{b}_t$ depend only on $\mathbf{x}_t$, all $T$ decay and write vectors can be computed in parallel across the entire sequence before the recurrence runs. And because each $\mathbf{a}_r \in (0, 1)^d$, past writes can be selectively preserved ($\mathbf{a}_r \approx \mathbf{1}$) or flushed ($\mathbf{a}_r \approx \mathbf{0}$) without ever exploding.
+因为 $\mathbf{a}_t$ 和 $\mathbf{b}_t$ 只依赖于 $\mathbf{x}_t$，全部 $T$ 个衰减向量和写入向量都可以在循环开始之前，于整条序列上并行算出。又因为每个 $\mathbf{a}_r \in (0, 1)^d$，过去的写入可以被选择性地（selectively）保留（$\mathbf{a}_r \approx \mathbf{1}$）或清空（$\mathbf{a}_r \approx \mathbf{0}$），而永远不会爆炸。
 
-### The Minimal GRU
+### 最小 GRU（The Minimal GRU）
 :label:`subsec_mingru`
 
-Look at the three places where the previous state $\mathbf{h}_{t-1}$ enters the standard GRU of :numref:`sec_gru`:
+看 :numref:`sec_gru` 的标准 GRU 里，前一个状态 $\mathbf{h}_{t-1}$ 进入的三处：
 
 $$
 \begin{aligned}
@@ -77,7 +77,7 @@ $$
 \end{aligned}
 $$
 
-followed by $\mathbf{h}_t = \mathbf{z}_t \odot \mathbf{h}_{t-1} + (1 - \mathbf{z}_t) \odot \tilde{\mathbf{h}}_t$. Dropping the three marked recurrent dependencies (which eliminates the reset gate $\mathbf{r}_t$ altogether) yields the *minimal GRU* (*minGRU*) of :citet:`Feng.Tung.Ahmed.ea.2024`:
+随后是 $\mathbf{h}_t = \mathbf{z}_t \odot \mathbf{h}_{t-1} + (1 - \mathbf{z}_t) \odot \tilde{\mathbf{h}}_t$。丢掉这三处标出的循环依赖（这同时把重置门（reset gate）$\mathbf{r}_t$ 整个去掉），就得到 :citet:`Feng.Tung.Ahmed.ea.2024` 的 *minGRU*：
 
 $$
 \begin{aligned}
@@ -88,14 +88,14 @@ $$
 $$
 :eqlabel:`eq_mingru`
 
-This is an affine recurrence :eqref:`eq_affine_recurrence` with decay $\mathbf{a}_t = \mathbf{z}_t$ and write $\mathbf{b}_t = (1 - \mathbf{z}_t) \odot \tilde{\mathbf{h}}_t$, cutting the layer's parameter count from $6d^2$ to $2d^2$. While a single minGRU layer cannot condition its gate on what is already in $\mathbf{h}_{t-1}$, stacking multiple minGRU blocks with positionwise MLPs recovers part of that ability without sacrificing parallel evaluation across time: the gates of each layer see the states of the layer below. This gives one round of state-dependent gating per layer, where a GRU has one at every step. :numref:`subsec_dn-state-tracking` measures what a fixed number of rounds cannot do.
+这就是衰减为 $\mathbf{a}_t = \mathbf{z}_t$、写入为 $\mathbf{b}_t = (1 - \mathbf{z}_t) \odot \tilde{\mathbf{h}}_t$ 的仿射循环 :eqref:`eq_affine_recurrence`，把该层（layer）的参数（parameter）个数从 $6d^2$ 砍到 $2d^2$。单层 minGRU 不能让自己的门以 $\mathbf{h}_{t-1}$ 里已经有的内容为条件，但把多个 minGRU 块（block）与逐位置（positionwise）多层感知机（multilayer perceptron, MLP）堆叠起来，可以在不牺牲沿时间并行求值的前提下收回一部分这种能力：每一层的门都看得到下面一层的状态。这样一来，每一层有一轮依赖于状态的门控（gating），而 GRU 在每一步都有一轮。:numref:`subsec_dn-state-tracking` 测量固定的轮数做不到什么。
 
-## Parallel Scans
+## 并行扫描（Parallel Scans）
 :label:`subsec_parallel-scans`
 
-### Composing Affine Steps
+### 复合仿射步（Composing Affine Steps）
 
-Evaluating the unrolled sum :eqref:`eq_lr-unrolled-gated` naively for all $t = 1, \ldots, T$ would take $O(T^2)$ operations. Instead, we exploit the associativity of function composition. Represent step $t$'s affine map $\mathbf{h} \mapsto \mathbf{a}_t \odot \mathbf{h} + \mathbf{b}_t$ by the pair $(\mathbf{a}_t, \mathbf{b}_t)$. Applying step 1 followed by step 2 yields $\mathbf{a}_2 \odot (\mathbf{a}_1 \odot \mathbf{h} + \mathbf{b}_1) + \mathbf{b}_2$, which is another affine map with coefficients:
+若对所有 $t = 1, \ldots, T$ 朴素地求展开后的和 :eqref:`eq_lr-unrolled-gated`，运算量是 $O(T^2)$。我们改为利用函数复合的结合性。把第 $t$ 步的仿射映射 $\mathbf{h} \mapsto \mathbf{a}_t \odot \mathbf{h} + \mathbf{b}_t$ 表示成对 $(\mathbf{a}_t, \mathbf{b}_t)$。先做第 1 步再做第 2 步，得到 $\mathbf{a}_2 \odot (\mathbf{a}_1 \odot \mathbf{h} + \mathbf{b}_1) + \mathbf{b}_2$，这仍是一个仿射映射，系数为：
 
 $$
 (\mathbf{a}_1, \mathbf{b}_1) \bullet (\mathbf{a}_2, \mathbf{b}_2) =
@@ -104,33 +104,28 @@ $$
 $$
 :eqlabel:`eq_scan_combine`
 
-Because function composition is associative and the composite of any block of steps is still a single $(\mathbf{a}, \mathbf{b})$ pair of the same size, computing $\mathbf{h}_1, \ldots, \mathbf{h}_T$ from $\mathbf{h}_0 = \mathbf{0}$ reduces to an associative prefix *scan* under $\bullet$ (with $\mathbf{h}_t$ read from the second component of the $t$-th prefix).
+因为函数复合是结合的，而且任意一段步骤的复合仍然是同样大小的单个 $(\mathbf{a}, \mathbf{b})$ 对，所以从 $\mathbf{h}_0 = \mathbf{0}$ 计算 $\mathbf{h}_1, \ldots, \mathbf{h}_T$，就化为 $\bullet$ 下的结合前缀*扫描*（$\mathbf{h}_t$ 从第 $t$ 个前缀的第二个分量读出）。
 
-### The Doubling Schedule
+### 倍增日程（The Doubling Schedule）
 
-:numref:`fig_scan_tree` illustrates the parallel doubling schedule of :citet:`Hillis.Steele.1986` on $T = 8$ steps. In round $r = 0, 1, \ldots, \lceil \log_2 T \rceil - 1$, every position combines with the position at stride $2^r$ behind it. After $\lceil \log_2 T \rceil$ rounds, every position holds its complete prefix.
+:numref:`fig_scan_tree` 画出 :citet:`Hillis.Steele.1986` 在 $T = 8$ 步上的并行倍增日程。在第 $r = 0, 1, \ldots, \lceil \log_2 T \rceil - 1$ 轮，每个位置都与它身后跨度（stride）为 $2^r$ 的位置合并（combine）。经过 $\lceil \log_2 T \rceil$ 轮之后，每个位置都持有自己的完整前缀。
 
-![A parallel scan on eight steps. Each box shows which steps its value
-combines, $(1{:}4)$ meaning steps 1 to 4. In every round each position
-combines with the position a fixed stride back (blue arrows), and the stride
-doubles from round to round; dashed arrows copy a value unchanged. Teal
-boxes hold complete prefixes. After $\log_2 8 = 3$ rounds every position
-does.](../img/mdl-modernrnn-scan-tree.svg)
+![八步上的并行扫描。每个方框标出它的值合并了哪些步，$(1{:}4)$ 表示第 1 步到第 4 步。每一轮里，每个位置都与身后固定跨度处的位置合并（蓝色箭头），跨度逐轮加倍；虚线箭头把一个值原样复制过去。青色方框持有完整前缀。经过 $\log_2 8 = 3$ 轮，每个位置都持有了。](../img/mdl-modernrnn-scan-tree.svg)
 :label:`fig_scan_tree`
 
-The Hillis–Steele doubling schedule performs $O(T \log_2 T)$ combines across $\lceil \log_2 T \rceil$ parallel rounds, whereas the *work-efficient* up-sweep/down-sweep tree schedule of :citet:`Blelloch.1990` performs $\sim 2T$ combines across $2\lceil \log_2 T \rceil$ shrinking rounds.
+Hillis–Steele 倍增日程在 $\lceil \log_2 T \rceil$ 轮并行中做 $O(T \log_2 T)$ 次合并，而 :citet:`Blelloch.1990` 的*工作高效*（work-efficient）上扫/下扫（up-sweep/down-sweep）树日程则在 $2\lceil \log_2 T \rceil$ 轮逐渐缩短的轮次中做约 $2T$ 次合并。
 
 :begin_tab:`pytorch`
-We write the concise doubling schedule as `associative_scan`.
+我们把简洁的倍增日程写成 `associative_scan`。
 :end_tab:
 
 :begin_tab:`jax`
-We call XLA's built-in work-efficient `jax.lax.associative_scan`.
+我们调用 XLA 内置的工作高效 `jax.lax.associative_scan`。
 :end_tab:
 
-### Implementation
+### 实现（Implementation）
 
-`linear_scan` computes all states $\mathbf{h}_1, \ldots, \mathbf{h}_T$ of :eqref:`eq_affine_recurrence` along the time axis (axis 1), folding an optional initial state $\mathbf{h}_0$ into the first write $\mathbf{b}_1 \leftarrow \mathbf{a}_1 \odot \mathbf{h}_0 + \mathbf{b}_1$.
+`linear_scan` 沿时间轴（第 1 轴）计算 :eqref:`eq_affine_recurrence` 的全部状态 $\mathbf{h}_1, \ldots, \mathbf{h}_T$，把可选的初始状态 $\mathbf{h}_0$ 折进第一次写入：$\mathbf{b}_1 \leftarrow \mathbf{a}_1 \odot \mathbf{h}_0 + \mathbf{b}_1$。
 
 ```{.python .input #ssm-implementation-1}
 %%tab pytorch
@@ -171,7 +166,7 @@ def linear_scan(a, b, h0=None):  #@save
     return jax.lax.associative_scan(combine, (a, b), axis=1)[1]
 ```
 
-Let us verify `linear_scan` against a sequential step-by-step loop on length $T = 100$ (a non-power of two).
+让我们在长度 $T = 100$（不是二的幂）上，用逐步的顺序循环核对 `linear_scan`。
 
 ```{.python .input #ssm-implementation-2}
 %%tab pytorch
@@ -204,13 +199,13 @@ print(f'max deviation: '
       f'{jnp.abs(linear_scan(a, b) - sequential_scan(a, b)).max():.1e}')
 ```
 
-The parallel scan and sequential loop agree to float32 rounding tolerance ($< 10^{-6}$).
+并行扫描与顺序循环在 float32 的舍入容差内一致（$< 10^{-6}$）。
 
-## A Linear Recurrent Language Model
+## 线性循环语言模型（A Linear Recurrent Language Model）
 
-### The minGRU on Text
+### 文本上的 minGRU（The minGRU on Text）
 
-Wrapping `linear_scan` around two linear projections ($\mathbf{W}_\textrm{z}$ and $\mathbf{W}_\textrm{h}$) implements `MinGRU` :eqref:`eq_mingru` as a drop-in sequence mixer for `d2l.SeqLM`.
+把 `linear_scan` 包在两个线性投影（projection）（$\mathbf{W}_\textrm{z}$ 与 $\mathbf{W}_\textrm{h}$）外面，就把 `MinGRU` :eqref:`eq_mingru` 实现成 `d2l.SeqLM` 里可直接替换的序列混合器（sequence mixer）。
 
 ```{.python .input #ssm-a-linear-recurrent-language-model-1}
 %%tab pytorch
@@ -248,7 +243,7 @@ class MinGRU(nnx.Module):  #@save
         return linear_scan(*self.coefficients(X))
 ```
 
-How much modeling quality does dropping $\mathbf{h}_{t-1}$ from the gates cost on byte-level WikiText-103? Using the exact setup of :numref:`subsec_deep-rnn` (4 blocks of `d2l.SeqLM`, 128-byte windows, 1,000 steps), we first define `text_model` and the three comparison `arms`: `GRU` ($d = 256$, $3.81\textrm{M}$ parameters), `minGRU` at equal width ($d = 256$, $2.76\textrm{M}$ parameters), and `minGRU` widened to equal parameter count (`minGRU, d=302`, $3.81\textrm{M}$ parameters):
+从门里丢掉 $\mathbf{h}_{t-1}$，在字节级 WikiText-103 上要付出多少建模质量？沿用 :numref:`subsec_deep-rnn` 的原样设置（4 个 `d2l.SeqLM` 块、128 字节的窗口、1,000 步），我们先定义 `text_model` 和三个用于比较的对照臂（arm）：`GRU`（$d = 256$，$3.81\textrm{M}$ 个参数）、等宽的 minGRU（$d = 256$，$2.76\textrm{M}$ 个参数），以及加宽到参数量相等的 minGRU（`minGRU, d=302`，$3.81\textrm{M}$ 个参数）：
 
 ```{.python .input #linear-recurrence-a-linear-recurrent-language-model-1}
 %%tab pytorch
@@ -277,7 +272,7 @@ arms = {'GRU': (gru, 256), 'minGRU': (min_gru, 256),
         'minGRU, d=302': (min_gru, 302)}  # As many parameters as the GRU
 ```
 
-We load the 128-byte `WikiText103` dataset, run `d2l.text_table` across all three arms, and retain the first trained `minGRU` model for inspection:
+我们载入 128 字节的 `WikiText103` 数据集（dataset），在全部三个对照臂上运行 `d2l.text_table`，并留下第一个训练好的 minGRU 模型供后面查看：
 
 ```{.python .input #linear-recurrence-a-linear-recurrent-language-model-2}
 %%tab pytorch, jax
@@ -286,11 +281,11 @@ trained = d2l.text_table(text_model, arms, data)
 model = trained['minGRU'][0]  # The model we look inside below
 ```
 
-At equal width ($d = 256$), `minGRU` finishes $\sim 0.05$ nats/byte behind `GRU` ($1.35$ vs. $1.30$), and at equal parameter count (`minGRU, d=302`) it closes about two fifths of the gap ($\sim 1.33$), landing right alongside the plain $\tanh$ RNN of :numref:`subsec_deep-rnn` while beating the attention baseline ($1.38$) and training via a parallel scan rather than a sequential loop.
+等宽（$d = 256$）时，minGRU 比 `GRU` 落后约 $0.05$ 每字节奈特（nat）（$1.35$ 对 $1.30$）；参数量相等时（`minGRU, d=302`）它补上大约五分之二的差距（约 $1.33$），正好落在 :numref:`subsec_deep-rnn` 里普通 $\tanh$ 循环神经网络（recurrent neural network, RNN）旁边，同时胜过注意力（attention）基线（baseline）（$1.38$），并且经由并行扫描而不是顺序循环来训练。
 
-### Inside the Trained Model
+### 训练好的模型内部（Inside the Trained Model）
 
-To check how much `minGRU` relies on its recurrent state, we evaluate the trained $d = 256$ model with its state zeroed before every step (`StateReset`, so $\mathbf{h}_t = \mathbf{b}_t$ depends only on the current byte).
+为了检查 minGRU 在多大程度上依赖它的循环状态，我们在每一步之前把状态清零，来评估训练好的 $d = 256$ 模型（`StateReset`，于是 $\mathbf{h}_t = \mathbf{b}_t$ 只依赖于当前字节）。
 
 ```{.python .input #ssm-a-linear-recurrent-language-model-4}
 %%tab pytorch
@@ -331,9 +326,9 @@ print(f'validation loss: {loss:.3f} nats per byte, '
       f'with the state reset at every step: {reset:.3f}')
 ```
 
-Zeroing the state raises validation loss from $1.35$ to $2.48$ nats/byte (essentially the $2.45$ nats/byte empirical byte-bigram baseline of :numref:`sec_gpt`), confirming that over $1.1$ nats/byte comes from context carried in the state.
+把状态清零，验证损失（validation loss）从 $1.35$ 升到 $2.48$ 每字节奈特（基本上就是 :numref:`sec_gpt` 里 $2.45$ 每字节奈特的经验字节二元语法（byte-bigram）基线），说明超过 $1.1$ 每字节奈特来自状态里携带的上下文（context）。
 
-We can also inspect the distribution of update-gate decays $\mathbf{z}_t$ in the first block before and after training. Adding `first_mixer_input` to `d2l.SeqLM` lets us extract the normalized token embeddings fed to the first mixer.
+我们还可以查看第一块里更新门（update gate）衰减 $\mathbf{z}_t$ 在训练前后的分布。给 `d2l.SeqLM` 加上 `first_mixer_input`，就能取出送进第一个混合器的、归一化（normalization）之后的词元嵌入（embedding）。
 
 ```{.python .input #ssm-a-linear-recurrent-language-model-5}
 %%tab pytorch, jax
@@ -343,7 +338,7 @@ def first_mixer_input(self, X):
     return self.norms[0](self.embedding(X))
 ```
 
-Passing a validation minibatch through `first_gates` on both an untrained `minGRU` and our trained `model` tabulates the fraction of update gates exceeding $0.5$, $0.9$, and $0.99$:
+把一个验证小批量（minibatch）同时送过未训练的 minGRU 和我们训练好的 `model` 上的 `first_gates`，就列出超过 $0.5$、$0.9$ 和 $0.99$ 的更新门所占的比例：
 
 ```{.python .input #ssm-a-linear-recurrent-language-model-6}
 %%tab pytorch
@@ -376,30 +371,30 @@ for g in (0.5, 0.9, 0.99):
           f'{(Z_init > g).mean():23.1%}  {(Z > g).mean():7.1%}')
 ```
 
-Training increases the share of gates with half-life $\ge 7$ bytes ($g > 0.9$) more than tenfold (from $\sim 1\%$ to about $18\%$), matching the word-level timescales needed over 128-byte windows, while almost no gates reach $g > 0.99$ (half-life 69 bytes) from zero-bias initialization.
+训练把半衰期 $\ge 7$ 字节（$g > 0.9$）的门所占比例提高了十倍以上（从约 $1\%$ 到约 $18\%$），与 128 字节窗口上所需要的词级时间尺度（timescale）相符；而从零偏置（bias）初始化出发，几乎没有门达到 $g > 0.99$（半衰期 69 字节）。
 
-## Cost against Attention
+## 相对注意力的代价（Cost against Attention）
 :label:`subsec_linear-recurrence-cost`
 
-### Work, Depth, and Memory
+### 工作量、深度与内存（Work, Depth, and Memory）
 
-:numref:`tab_linear-recurrence-cost` compares the asymptotic training work, sequential depth, and autoregressive generation state of one layer of width $d$ across $T$ tokens.
+:numref:`tab_linear-recurrence-cost` 比较宽度为 $d$ 的一层在 $T$ 个词元上的渐近代价：训练工作量、顺序深度，以及自回归生成时的状态。
 
-:Cost of one layer of width $d$ on $T$ tokens, up to constant factors.
+:宽度为 $d$ 的一层在 $T$ 个词元上的代价，至多差常数因子。
 :label:`tab_linear-recurrence-cost`
 
-| Layer | Training work | Steps in a row | Memory at generation |
+| 层 | 训练工作量 | 连续步数 | 生成时的内存 |
 | :-- | :-- | :-- | :-- |
-| GRU, one step at a time | $T d^2$ | $T$ | $d$ |
-| minGRU, doubling scan | $T d^2 + T d \log_2 T$ | $\log_2 T$ | $d$ |
-| minGRU, work-efficient scan | $T d^2 + T d$ | $2 \log_2 T$ | $d$ |
-| Causal attention | $T d^2 + T^2 d$ | a few matrix products | $2 T d$ |
+| GRU，一次一步 | $T d^2$ | $T$ | $d$ |
+| minGRU，倍增扫描 | $T d^2 + T d \log_2 T$ | $\log_2 T$ | $d$ |
+| minGRU，工作高效扫描 | $T d^2 + T d$ | $2 \log_2 T$ | $d$ |
+| 因果注意力 | $T d^2 + T^2 d$ | 几次矩阵乘积 | $2 T d$ |
 
-Both `GRU` and `minGRU` perform $O(Td^2)$ projection work and carry an $O(d)$ state vector during decoding, but `minGRU` reduces sequential training depth from $T$ matrix-vector steps to $O(\log_2 T)$ elementwise scan rounds. Causal attention has $O(1)$ sequential depth during training, but its attention score and mixing work grows quadratically as $O(T^2 d)$ (crossing its $8Td^2$ projection FLOPs around $T \approx 4d$) and its inference KV cache grows linearly as $2Td$.
+`GRU` 与 minGRU 的投影工作量都是 $O(Td^2)$，解码（decoding）时都携带一个 $O(d)$ 的状态向量，但 minGRU 把顺序的训练深度从 $T$ 次矩阵–向量步降到 $O(\log_2 T)$ 轮逐元素扫描。因果注意力在训练时的顺序深度是 $O(1)$，但它的注意力得分（score）与混合工作量按 $O(T^2 d)$ 二次增长（大约在 $T \approx 4d$ 处越过它 $8Td^2$ 的投影浮点运算（FLOP）），而推理（inference）时的键值缓存（key–value cache, KV cache）按 $2Td$ 线性增长。
 
-### Measured Cost
+### 测得的代价（Measured Cost）
 
-To see where these scaling laws cross on real hardware, we time a forward-plus-backward pass in float16 at width $d = 256$ keeping the total token count per batch fixed at $B \times T = 65{,}536$ as sequence length $T$ sweeps from $512$ to $16{,}384$. With total tokens fixed, any layer whose cost is strictly linear in $T$ will have a flat curve, while a layer dominated by $O(T)$ sequential steps or $O(T^2)$ pairwise work will double its runtime each time $T$ doubles.
+为了看这些缩放律在真实硬件上在哪里相交，我们在 float16 下、宽度 $d = 256$ 给一次前向加反向传播（forward-plus-backward pass）计时，每个批量（batch）的总词元数固定为 $B \times T = 65{,}536$，序列长度 $T$ 从 $512$ 扫到 $16{,}384$。总词元数固定时，代价严格对 $T$ 线性的层，曲线是平的；而由 $O(T)$ 个顺序步或 $O(T^2)$ 的成对工作量主导的层，会在 $T$ 每次加倍时把运行时间加倍。
 
 ```{.python .input #linear-recurrence-cost-against-attention-1}
 %%tab pytorch
@@ -452,7 +447,7 @@ def time_call(layer, T):
                                 warmup=1, repeats=3).time
 ```
 
-Sweeping `time_call` across sequence lengths $T \in \{512, 1024, 2048, 4096, 8192, 16384\}$ compares the wall-clock runtime of `GRU`, `minGRU`, and `attention` on log–log axes:
+在序列长度 $T \in \{512, 1024, 2048, 4096, 8192, 16384\}$ 上扫描 `time_call`，就在双对数坐标上比较 `GRU`、minGRU 和 `attention` 的墙钟运行时间：
 
 ```{.python .input #linear-recurrence-cost-against-attention-2}
 %%tab pytorch, jax
@@ -467,96 +462,81 @@ d2l.plot(lengths, list(times.values()), 'sequence length',
          yscale='log', figsize=(4.5, 3))
 ```
 
-The empirical scaling curves match :numref:`tab_linear-recurrence-cost`:
+经验缩放曲线与 :numref:`tab_linear-recurrence-cost` 相符：
 
-- **`GRU`:** slowest at every length, growing more than $15\times$ from $T = 512$ to $16{,}384$ because its $T$ sequential steps cannot be parallelized across time.
-- **`minGRU`:** nearly flat across the entire 32-fold increase in sequence length.
-- **`attention`:** nearly flat up to $T \approx 2{,}048$ where $O(Td^2)$ projections and memory traffic dominate, then bending upward toward $2\times$ per doubling once the $O(T^2 d)$ attention term takes over.
+- **`GRU`：** 在每个长度上都最慢，从 $T = 512$ 到 $16{,}384$ 增长超过 $15\times$，因为它的 $T$ 个顺序步无法沿时间并行。
+- **minGRU：** 在序列长度整整 32 倍的增长上几乎是平的。
+- **`attention`：** 直到 $T \approx 2{,}048$ 几乎是平的，这一段由 $O(Td^2)$ 的投影和访存量（memory traffic）主导；一旦 $O(T^2 d)$ 的注意力项接手，曲线就朝每次加倍约 $2\times$ 向上弯。
 
 :begin_tab:`pytorch`
-The doubling scan of `minGRU` grows by under $50\%$; `attention`, faster at short lengths, crosses it near $T = 4{,}096$ and trails it by about $2.5\times$ at $T = 16{,}384$.
+minGRU 的倍增扫描增长不到 $50\%$；`attention` 在短长度上更快，在 $T = 4{,}096$ 附近越过它，到 $T = 16{,}384$ 时落后约 $2.5\times$。
 :end_tab:
 
 :begin_tab:`jax`
-The work-efficient scan of `minGRU` stays flat and is faster than `attention` at every length, about $14\times$ at $T = 16{,}384$.
+minGRU 的工作高效扫描保持平坦，并且在每个长度上都比 `attention` 更快，在 $T = 16{,}384$ 时约快 $14\times$。
 :end_tab:
 
-What `minGRU` still lacks is a structured way to initialize and control multi-timescale memories—the question :numref:`sec_ssm` addresses via continuous-time state space models.
+minGRU 仍然缺少的，是一种有结构地初始化并控制多时间尺度记忆的办法——这正是 :numref:`sec_ssm` 经由连续时间（continuous time）状态空间模型（state space model）要处理的问题。
 
-## Summary
+## 小结
 
-Removing the previous state $\mathbf{h}_{t-1}$ from a recurrent layer's gates yields an affine recurrence $\mathbf{h}_t = \mathbf{a}_t \odot \mathbf{h}_{t-1} + \mathbf{b}_t$ whose steps compose associatively via $(\mathbf{a}_1, \mathbf{b}_1) \bullet (\mathbf{a}_2, \mathbf{b}_2) = (\mathbf{a}_1 \odot \mathbf{a}_2, \mathbf{a}_2 \odot \mathbf{b}_1 + \mathbf{b}_2)$. An associative scan evaluates all $T$ states in $O(\log_2 T)$ parallel rounds during training while preserving $O(1)$-state sequential updates during decoding. Applied to the GRU, this simplification produces `MinGRU`, which matches a parameter-matched plain RNN on byte-level WikiText-103 (about $0.03$ nats/byte behind a full GRU) while training at nearly constant per-token time up to $16{,}384$ tokens—over an order of magnitude faster than a sequential GRU and several times faster than quadratic attention at long contexts.
+从循环层的门里去掉前一个状态 $\mathbf{h}_{t-1}$，就得到仿射循环 $\mathbf{h}_t = \mathbf{a}_t \odot \mathbf{h}_{t-1} + \mathbf{b}_t$，其各步经由 $(\mathbf{a}_1, \mathbf{b}_1) \bullet (\mathbf{a}_2, \mathbf{b}_2) = (\mathbf{a}_1 \odot \mathbf{a}_2, \mathbf{a}_2 \odot \mathbf{b}_1 + \mathbf{b}_2)$ 结合地复合。结合扫描在训练时用 $O(\log_2 T)$ 轮并行求出全部 $T$ 个状态，同时在解码时保留 $O(1)$ 状态的顺序更新。用到 GRU 上，这一简化给出 `MinGRU`：它在字节级 WikiText-103 上与参数量相当的普通循环神经网络不相上下（比完整的 GRU 落后约 $0.03$ 每字节奈特），而训练时直到 $16{,}384$ 个词元，每个词元的时间几乎保持常数——比顺序 GRU 快一个数量级以上，在长上下文上比二次的注意力快数倍。
 
-## Exercises
+## 练习
 
-1. **Closure under composition.** A parallel scan needs more than
-   associativity: the composite of any run of steps must be described by as
-   many numbers as a single step, so that every combine costs the same.
-    1. Generalize :eqref:`eq_scan_combine` to the recurrence
-       $\mathbf{h}_t = \mathbf{A}_t \mathbf{h}_{t-1} + \mathbf{b}_t$ with
-       dense matrices $\mathbf{A}_t \in \mathbb{R}^{d \times d}$, keeping
-       the factors of each product in the right order. Count the
-       multiply-adds of one combine and of one sequential step. Compare the
-       total work of the doubling scan, about $T \log_2 T$ combines, with
-       that of the loop at $T = 4096$ and $d = 64$. What does the
-       comparison suggest about dense transition matrices?
-    1. For the scalar step $h \mapsto \tanh(w_t h + c_t)$, show that the
-       composite of two steps with $w_1, w_2 \neq 0$ is not of the form
-       $h \mapsto \tanh(w h + c)$ for any $w$ and $c$. What would a scan
-       have to store to represent the composite of $k$ steps?
+1. **复合下的封闭（closure）。** 并行扫描需要的不止是结合性：任意一段连续步骤的复合，必须用与单步一样多的数来描述，这样每一次合并的代价都相同。
+    1. 把 :eqref:`eq_scan_combine` 推广到循环
+       $\mathbf{h}_t = \mathbf{A}_t \mathbf{h}_{t-1} + \mathbf{b}_t$，其中
+       $\mathbf{A}_t \in \mathbb{R}^{d \times d}$ 是稠密（dense）矩阵，并保持
+       每个乘积中因子的先后顺序。数一次合并和一次顺序步的
+       乘加（multiply-add）次数。把倍增扫描的总工作量（约
+       $T \log_2 T$ 次合并）与 $T = 4096$、$d = 64$ 时那个循环的
+       工作量比较。这一比较对稠密的转移矩阵说明了什么？
+    1. 对标量步 $h \mapsto \tanh(w_t h + c_t)$，证明当
+       $w_1, w_2 \neq 0$ 时，两步的复合对任何 $w$ 和 $c$ 都不是
+       $h \mapsto \tanh(w h + c)$ 的形式。要表示 $k$ 步的复合，
+       扫描必须存储什么？
 
-1. [code] **The direct route.** For scalar decays, the unrolled sum
-   :eqref:`eq_lr-unrolled-gated` can be evaluated without a scan, from
-   cumulative products $P_t = a_1 a_2 \cdots a_t$ and one cumulative sum.
-    1. Show that $h_t = P_t \sum_{s=1}^{t} b_s / P_s$. Implement it with a
-       library `cumprod` and `cumsum` and compare it with `linear_scan` in
-       32-bit floats on decays drawn near 0.9. At what length does it fail,
-       and why does the scan not fail there?
-    1. :citet:`Feng.Tung.Ahmed.ea.2024` repair the formula by working with
-       logarithms of the decays and of the writes, replacing the sum by a
-       cumulative log-sum-exp. Implement the repair. What does it require
-       of the signs of the writes, and how do the authors arrange it?
+1. [code] **直接的路线。** 对标量衰减，展开后的和
+   :eqref:`eq_lr-unrolled-gated` 可以不用扫描来求，而由累积乘积
+   $P_t = a_1 a_2 \cdots a_t$ 和一次累积和得到。
+    1. 证明 $h_t = P_t \sum_{s=1}^{t} b_s / P_s$。用库里的
+       `cumprod` 和 `cumsum` 实现它，并在抽自 0.9 附近的衰减上、
+       用 32 位浮点数与 `linear_scan` 比较。它在多长时失败，
+       为什么扫描在那里并不失败？
+    1. :citet:`Feng.Tung.Ahmed.ea.2024` 改用衰减的对数和写入的对数来修补
+       这个公式，把求和换成累积的对数求和指数（log-sum-exp）。
+       实现这一修补。它对写入的符号有什么要求，作者又是怎样安排的？
 
-1. [code] **Candidate nonlinearity.** `MinGRU` keeps a $\tanh$ on the
-   candidate $\tilde{\mathbf{h}}_t$, whereas
-   :citet:`Feng.Tung.Ahmed.ea.2024` use a linear candidate.
-    1. Starting from $\mathbf{h}_0 = \mathbf{0}$, write each coordinate of
-       $\mathbf{h}_t$ as a weighted sum of the candidates
-       $\tilde{\mathbf{h}}_1, \ldots, \tilde{\mathbf{h}}_t$. Show that the
-       weights are nonnegative and sum to at most one, and derive a bound on
-       $|\mathbf{h}_t|$ that holds at every length, with and without the
-       $\tanh$.
-    1. Remove the $\tanh$, train the language model of this section twice
-       with `d2l.train_text`, and compare its validation loss with the two
-       runs of `MinGRU`. Is the difference larger than the spread between
-       runs? Relate what you observe to your bound.
+1. [code] **候选的非线性（nonlinearity）。** `MinGRU` 在候选
+   $\tilde{\mathbf{h}}_t$ 上保留 $\tanh$，而
+   :citet:`Feng.Tung.Ahmed.ea.2024` 用的是线性候选。
+    1. 从 $\mathbf{h}_0 = \mathbf{0}$ 出发，把 $\mathbf{h}_t$ 的每个坐标写成
+       候选 $\tilde{\mathbf{h}}_1, \ldots, \tilde{\mathbf{h}}_t$ 的加权和。
+       证明这些权重非负，且和至多为 1，并推导一个在每个长度上都成立的
+       $|\mathbf{h}_t|$ 的界，有 $\tanh$ 和没有 $\tanh$ 各给出一个。
+    1. 去掉 $\tanh$，用 `d2l.train_text` 把本节的语言模型训练两遍，
+       并把它的验证损失与 `MinGRU` 的两次运行比较。差别是否大于
+       各次运行之间的散布？把你观察到的和你的界联系起来。
 
-1. [code] **State passing.** `linear_scan` accepts an initial state, so a
-   long sequence can be processed in pieces.
-    1. Split a sequence of length $T$ into chunks of length $\tau$, run the
-       scan on each chunk starting from the final state of the previous
-       one, and check that the concatenated states match a single call on
-       the whole sequence.
-    1. Now stop gradients through the carried state at every chunk
-       boundary. The states do not change. Which contributions to the
-       gradient of the loss at step $t$ disappear, and which dependencies
-       can the trained model still use when it generates text? Compare with
-       truncated backpropagation through time (:numref:`sec_bptt`).
+1. [code] **状态传递。** `linear_scan` 接受一个初始状态，因此一条长序列可以分段处理。
+    1. 把长度为 $T$ 的序列分成长度为 $\tau$ 的块（chunk），每一块从上一块的
+       最终状态出发做扫描，并检查拼起来的状态与在整条序列上的一次调用一致。
+    1. 现在在每个块的边界处截断穿过所携带状态的梯度。状态本身并不改变。
+       第 $t$ 步损失（loss）的梯度里，哪些贡献消失了？训练好的模型在生成文本时
+       还能使用哪些依赖？与截断的通过时间的反向传播（truncated backpropagation through time）
+       （:numref:`sec_bptt`）比较。
 
-1. [code] **Work-efficient scans.** ● A recursive schedule does less work
-   than the doubling schedule: combine adjacent pairs, which halves the
-   sequence; scan the half-length sequence recursively, which yields every
-   second prefix; then obtain each remaining prefix with one more combine.
-    1. For $T = 2^k$, count the combines and the rounds of combines of each
-       schedule, and compare both with the $T - 1$ steps of the loop at
-       $T = 16384$.
-    1. Implement both schedules with slicing, check both against
-       `sequential_scan`, and time them at the lengths of the measurement
-       in :numref:`subsec_linear-recurrence-cost`. Does the ratio of times
-       follow the ratio of combines? Explain why it might not at short
-       lengths.
+1. [code] **工作高效的扫描。** ● 递归日程做的工作比倍增日程少：先合并相邻的对，
+   这把序列减半；再递归地扫描这条半长的序列，这给出每隔一个的前缀；
+   然后用再一次合并得到其余的每个前缀。
+    1. 对 $T = 2^k$，数每种日程的合并次数以及合并的轮数，并在
+       $T = 16384$ 时与循环的 $T - 1$ 步比较。
+    1. 用切片实现两种日程，都对照 `sequential_scan` 检查，并在
+       :numref:`subsec_linear-recurrence-cost` 的那些测量长度上给它们计时。
+       时间之比是否跟着合并次数之比走？解释为什么在短长度上可能不是这样。
 
-[Discussions](https://d2l.discourse.group/t/36885)
+[讨论](https://d2l.discourse.group/t/36885)
 
 <!-- slides -->
 
@@ -564,18 +544,18 @@ Removing the previous state $\mathbf{h}_{t-1}$ from a recurrent layer's gates yi
 ::: {.cover}
 [Dive into Deep Learning · §12.3]{.kicker}
 
-Linear Recurrences and Parallel Associative Scans<br>**affine state transitions · minimal GRU (minGRU) · associative prefix scans · complexity vs. attention**
+线性循环与并行结合扫描（Linear Recurrences and Parallel Associative Scans）<br>**仿射状态转移 · 最小 GRU（minGRU） · 结合前缀扫描 · 相对注意力的复杂度**
 :::
 :::
 
-::: {.slide title="The GPU Parallelism Bottleneck of Nonlinear Recurrence"}
-[Motivation]{.kicker}
+::: {.slide title="非线性循环的 GPU 并行瓶颈（The GPU Parallelism Bottleneck of Nonlinear Recurrence）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Sequential Bottleneck:** On $T = 4{,}096$ tokens, a nonlinear GRU launches $4{,}096$ serial steps because step $t$ waits for $\mathbf{h}_{t-1}$ inside $\tanh(\cdot)$.
-- **The Linearization Breakthrough:** Removing $\mathbf{h}_{t-1}$ from the gates makes the transition affine ($\mathbf{h}_t = \mathbf{a}_t \odot \mathbf{h}_{t-1} + \mathbf{b}_t$).
-- **Logarithmic Depth:** Affine transitions compose associatively in $\log_2 4{,}096 = 12$ parallel rounds.
+- **顺序瓶颈：** 在 $T = 4{,}096$ 个词元上，非线性 GRU 要发起 $4{,}096$ 个串行（serial）步，因为第 $t$ 步在 $\tanh(\cdot)$ 里面等待 $\mathbf{h}_{t-1}$。
+- **线性化的突破：** 从门里去掉 $\mathbf{h}_{t-1}$，转移就成为仿射的（$\mathbf{h}_t = \mathbf{a}_t \odot \mathbf{h}_{t-1} + \mathbf{b}_t$）。
+- **对数深度：** 仿射转移结合地复合，用 $\log_2 4{,}096 = 12$ 轮并行完成。
 :::
 
 ::: {.col .fig .big}
@@ -584,15 +564,15 @@ Linear Recurrences and Parallel Associative Scans<br>**affine state transitions 
 :::
 :::
 
-::: {.slide title="Scalar Linear Recurrence as an Exponential Moving Sum"}
-[Linear Recurrence Basics]{.kicker}
+::: {.slide title="标量线性循环作为指数移动求和（Scalar Linear Recurrence as an Exponential Moving Sum）"}
+[线性循环基础]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$h_t = a\, h_{t-1} + x_t = \sum_{s=1}^{t} a^{t-s} x_s$$
 
-- **Impulse Response:** A unit pulse at $s=1$ decays geometrically as $a^{t-1}$ with half-life $\tau_{1/2} = \ln 2 / \ln(1/a)$.
-- **Forward-Backward Symmetry:** The backward sensitivity $\partial h_t / \partial x_s = a^{t-s}$ matches the forward retention weight identically.
+- **冲激响应（impulse response）：** $s=1$ 处的单位脉冲按 $a^{t-1}$ 几何衰减，半衰期 $\tau_{1/2} = \ln 2 / \ln(1/a)$。
+- **前向–反向对称：** 反向灵敏度（sensitivity）$\partial h_t / \partial x_s = a^{t-s}$ 与前向的保留权重完全一致。
 :::
 
 ::: {.col .fig}
@@ -601,15 +581,15 @@ $$h_t = a\, h_{t-1} + x_t = \sum_{s=1}^{t} a^{t-s} x_s$$
 :::
 :::
 
-::: {.slide title="Input-Dependent Affine Vector Recurrences"}
-[Time-Varying Decays]{.kicker}
+::: {.slide title="依赖于输入的仿射向量循环（Input-Dependent Affine Vector Recurrences）"}
+[时变衰减]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\mathbf{h}_t = \mathbf{a}(\mathbf{x}_t) \odot \mathbf{h}_{t-1} + \mathbf{b}(\mathbf{x}_t)$$
 
-- **Parallel Pre-Computation:** Because $\mathbf{a}_t, \mathbf{b}_t$ depend only on $\mathbf{x}_t$, all $T$ gates and writes are computed in one batched GEMM.
-- **Selective Clock Gating:** Salient tokens set $a_{t,i} \approx 0$ to write new facts; filler tokens set $a_{t,i} \approx 1$ to freeze memory without decay.
+- **并行预计算：** 因为 $\mathbf{a}_t, \mathbf{b}_t$ 只依赖于 $\mathbf{x}_t$，全部 $T$ 个门和写入都在一次成批的通用矩阵乘（GEMM）里算出。
+- **选择性的时钟门控（clock gating）：** 显著（salient）词元把 $a_{t,i} \approx 0$，从而写入新的事实；填充词元（filler token）把 $a_{t,i} \approx 1$，从而冻结记忆、不再衰减。
 :::
 
 ::: {.col .fig}
@@ -618,15 +598,15 @@ $$\mathbf{h}_t = \mathbf{a}(\mathbf{x}_t) \odot \mathbf{h}_{t-1} + \mathbf{b}(\m
 :::
 :::
 
-::: {.slide title="Deriving the Minimal GRU (minGRU) from the Standard GRU"}
-[The minGRU Architecture]{.kicker}
+::: {.slide title="从标准 GRU 导出最小 GRU（minGRU）（Deriving the Minimal GRU (minGRU) from the Standard GRU）"}
+[minGRU 的架构]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\mathbf{z}_t = \sigma(\mathbf{W}_\textrm{z}\mathbf{x}_t + \mathbf{b}_\textrm{z}), \quad \mathbf{h}_t = \mathbf{z}_t \odot \mathbf{h}_{t-1} + (1 - \mathbf{z}_t) \odot \tilde{\mathbf{h}}_t$$
 
-- **Drop Recurrent Gate Inputs:** Removes $\mathbf{W}_{\textrm{hz}}\mathbf{h}_{t-1}$, $\mathbf{W}_{\textrm{hr}}\mathbf{h}_{t-1}$, and $\mathbf{W}_{\textrm{hh}}(\mathbf{r}_t \odot \mathbf{h}_{t-1})$ from the standard GRU (Feng et al., 2024).
-- **Compact & Scan-Ready:** Cuts parameters by $3\times$ ($6d^2 \to 2d^2$) and fits $\mathbf{h}_t = \mathbf{a}_t \odot \mathbf{h}_{t-1} + \mathbf{b}_t$ directly.
+- **丢掉门的循环输入：** 从标准 GRU 去掉 $\mathbf{W}_{\textrm{hz}}\mathbf{h}_{t-1}$、$\mathbf{W}_{\textrm{hr}}\mathbf{h}_{t-1}$ 和 $\mathbf{W}_{\textrm{hh}}(\mathbf{r}_t \odot \mathbf{h}_{t-1})$（Feng 等人，2024）。
+- **紧凑，且可以直接扫描：** 参数变为原来的 $1/3$（$6d^2 \to 2d^2$），并直接套进 $\mathbf{h}_t = \mathbf{a}_t \odot \mathbf{h}_{t-1} + \mathbf{b}_t$。
 :::
 
 ::: {.col .fig}
@@ -635,13 +615,13 @@ $$\mathbf{z}_t = \sigma(\mathbf{W}_\textrm{z}\mathbf{x}_t + \mathbf{b}_\textrm{z
 :::
 :::
 
-::: {.slide title="What One Linear Layer Loses—and What Depth Recovers"}
-[Expressivity Trade-Off]{.kicker}
+::: {.slide title="一个线性层失去什么——深度又收回什么（What One Linear Layer Loses—and What Depth Recovers）"}
+[表达能力的权衡]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Single-Layer Blindness:** Because $\mathbf{z}_t = \sigma(\mathbf{W}_\textrm{z}\mathbf{x}_t + \mathbf{b}_\textrm{z})$ cannot inspect $\mathbf{h}_{t-1}$, a 1-layer `minGRU` cannot tell whether a memory slot is already full and overwrites on later digits.
-- **Depth Adds One Round of State Conditioning per Layer:** In a 2-block stack, Layer 1's state $\mathbf{h}_t^{(1)}$ summarizes history so Layer 2's gate $\mathbf{z}_t^{(2)}$ can lock the slot while keeping parallel scan training.
+- **单层的盲目：** 因为 $\mathbf{z}_t = \sigma(\mathbf{W}_\textrm{z}\mathbf{x}_t + \mathbf{b}_\textrm{z})$ 看不到 $\mathbf{h}_{t-1}$，一层 `minGRU` 无法判断一个记忆槽（memory slot）是否已经满了，于是在后面的数字上覆写。
+- **深度为每一层增加一轮以状态为条件的门控：** 在两块堆叠里，第 1 层的状态 $\mathbf{h}_t^{(1)}$ 概括了历史，于是第 2 层的门 $\mathbf{z}_t^{(2)}$ 可以在保持并行扫描训练的同时把这个槽锁住。
 :::
 
 ::: {.col .fig .big}
@@ -650,15 +630,15 @@ $$\mathbf{z}_t = \sigma(\mathbf{W}_\textrm{z}\mathbf{x}_t + \mathbf{b}_\textrm{z
 :::
 :::
 
-::: {.slide title="Associative Composition of Affine State Transitions"}
-[Algebra of Parallel Scans]{.kicker}
+::: {.slide title="仿射状态转移的结合复合（Associative Composition of Affine State Transitions）"}
+[并行扫描的代数]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$(\mathbf{a}_1, \mathbf{b}_1) \bullet (\mathbf{a}_2, \mathbf{b}_2) = (\mathbf{a}_1 \odot \mathbf{a}_2,\; \mathbf{a}_2 \odot \mathbf{b}_1 + \mathbf{b}_2)$$
 
-- **Closure Under Composition:** Composing two affine steps $f_2(f_1(\mathbf{h}))$ produces a single affine pair $(\mathbf{A}, \mathbf{B})$ of width $d$ in $O(d)$ elementwise work.
-- **Associative (Not Commutative):** Grouping order does not matter, unlocking parallel tree reductions across time.
+- **复合下封闭：** 把两个仿射步复合成 $f_2(f_1(\mathbf{h}))$，得到宽度为 $d$ 的单个仿射对 $(\mathbf{A}, \mathbf{B})$，逐元素工作量为 $O(d)$。
+- **结合，但不可交换（commutative）：** 怎样分组并不要紧，于是可以沿时间做并行的树归约（tree reduction）。
 :::
 
 ::: {.col .fig}
@@ -667,14 +647,14 @@ $$(\mathbf{a}_1, \mathbf{b}_1) \bullet (\mathbf{a}_2, \mathbf{b}_2) = (\mathbf{a
 :::
 :::
 
-::: {.slide title="The Hillis–Steele Parallel Doubling Scan Schedule"}
-[Parallel Prefix Scan]{.kicker}
+::: {.slide title="Hillis–Steele 并行倍增扫描日程（The Hillis–Steele Parallel Doubling Scan Schedule）"}
+[并行前缀扫描]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Doubling stride schedule (Hillis & Steele, 1986):** In round $r = 0, 1, \ldots, \lceil \log_2 T \rceil - 1$, every position $t > 2^r$ combines with position $t - 2^r$ in parallel:
+- **倍增跨度日程（Hillis 与 Steele，1986）：** 在第 $r = 0, 1, \ldots, \lceil \log_2 T \rceil - 1$ 轮，每个满足 $t > 2^r$ 的位置都与位置 $t - 2^r$ 并行合并：
   $$\text{stride } s = 1 \to 2 \to 4 \to \cdots \to 2^{\lceil\log_2 T\rceil - 1}$$
-- **Doubling vs. work-efficient trees:** Hillis–Steele performs $O(T \log_2 T)$ combines across $\lceil \log_2 T \rceil$ rounds, whereas Blelloch's up-sweep/down-sweep tree (Blelloch, 1990) performs $\sim 2T$ combines across $2\lceil \log_2 T \rceil$ rounds.
+- **倍增日程与工作高效的树：** Hillis–Steele 在 $\lceil \log_2 T \rceil$ 轮里做 $O(T \log_2 T)$ 次合并，而 Blelloch 的上扫/下扫树（Blelloch，1990）在 $2\lceil \log_2 T \rceil$ 轮里做约 $2T$ 次合并。
 :::
 
 ::: {.col .fig}
@@ -683,10 +663,10 @@ $$(\mathbf{a}_1, \mathbf{b}_1) \bullet (\mathbf{a}_2, \mathbf{b}_2) = (\mathbf{a
 :::
 :::
 
-::: {.slide title="Implementing associative_scan and linear_scan" only="pytorch"}
-[Scan Code Architecture]{.kicker}
+::: {.slide title="实现 associative_scan 与 linear_scan（Implementing associative_scan and linear_scan）" only="pytorch"}
+[扫描的代码架构]{.kicker}
 
-`associative_scan` slices `earlier = x[:, :-s]` and `later = x[:, s:]` at doubling strides $s = 1, 2, 4, \ldots$:
+`associative_scan` 在倍增的跨度 $s = 1, 2, 4, \ldots$ 上切片 `earlier = x[:, :-s]` 与 `later = x[:, s:]`：
 
 ```{.python #linear-recurrence-exercises-1}
 s = 1
@@ -696,23 +676,23 @@ while s < elems[0].shape[1]:  # Combine every position with the one s steps back
     s *= 2
 ```
 
-- **Handling initial states (`h0`):** `linear_scan(a, b, h0)` folds a nonzero initial state $\mathbf{h}_0$ into the first step's write ($\mathbf{b}_1 \leftarrow \mathbf{a}_1 \odot \mathbf{h}_0 + \mathbf{b}_1$) before launching the prefix scan, enabling chunk-by-chunk state passing.
+- **处理初始状态（`h0`）：** `linear_scan(a, b, h0)` 在启动前缀扫描之前，把非零的初始状态 $\mathbf{h}_0$ 折进第一步的写入（$\mathbf{b}_1 \leftarrow \mathbf{a}_1 \odot \mathbf{h}_0 + \mathbf{b}_1$），从而可以逐块传递状态。
 :::
 
-::: {.slide title="Implementing linear_scan with jax.lax.associative_scan" only="jax"}
-[Scan Code Architecture]{.kicker}
+::: {.slide title="用 jax.lax.associative_scan 实现 linear_scan（Implementing linear_scan with jax.lax.associative_scan）" only="jax"}
+[扫描的代码架构]{.kicker}
 
-`linear_scan` hands the affine `combine` to XLA's work-efficient `jax.lax.associative_scan`:
+`linear_scan` 把仿射的 `combine` 交给 XLA 里工作高效的 `jax.lax.associative_scan`：
 
 @-ssm-implementation-1
 
-- **Handling initial states (`h0`):** `linear_scan(a, b, h0)` folds a nonzero initial state $\mathbf{h}_0$ into the first step's write ($\mathbf{b}_1 \leftarrow \mathbf{a}_1 \odot \mathbf{h}_0 + \mathbf{b}_1$) before launching the prefix scan, enabling chunk-by-chunk state passing.
+- **处理初始状态（`h0`）：** `linear_scan(a, b, h0)` 在启动前缀扫描之前，把非零的初始状态 $\mathbf{h}_0$ 折进第一步的写入（$\mathbf{b}_1 \leftarrow \mathbf{a}_1 \odot \mathbf{h}_0 + \mathbf{b}_1$），从而可以逐块传递状态。
 :::
 
-::: {.slide title="Verifying the Parallel Scan Against Sequential Stepping"}
-[Scan Implementation]{.kicker}
+::: {.slide title="对照顺序步进来验证并行扫描（Verifying the Parallel Scan Against Sequential Stepping）"}
+[扫描的实现]{.kicker}
 
-`linear_scan(a, b, h0)` folds an optional initial state $\mathbf{h}_0$ into the first write ($\mathbf{b}_1 \leftarrow \mathbf{a}_1 \odot \mathbf{h}_0 + \mathbf{b}_1$) and runs the associative prefix scan along the time axis:
+`linear_scan(a, b, h0)` 把可选的初始状态 $\mathbf{h}_0$ 折进第一次写入（$\mathbf{b}_1 \leftarrow \mathbf{a}_1 \odot \mathbf{h}_0 + \mathbf{b}_1$），并沿时间轴做结合前缀扫描：
 
 ```{.python #linear-recurrence-exercises-2}
 def combine(earlier, later):
@@ -723,51 +703,51 @@ def combine(earlier, later):
 @!ssm-implementation-2
 
 ::: {.d2l-note}
-Even on a non-power-of-two length ($T = 100$), the parallel scan and sequential loop agree to `float32` rounding error ($\sim 10^{-7}$).
+即便长度不是二的幂（$T = 100$），并行扫描与顺序循环也在 `float32` 的舍入误差内一致（$\sim 10^{-7}$）。
 :::
 :::
 
-::: {.slide title="Evaluating minGRU on Byte-Level WikiText-103"}
-[Language Modeling Benchmark]{.kicker}
+::: {.slide title="在字节级 WikiText-103 上评估 minGRU（Evaluating minGRU on Byte-Level WikiText-103）"}
+[语言建模基准]{.kicker}
 
-Using our 4-block `SeqLM` benchmark ($128$-byte windows, $1{,}000$ AdamW steps), we compare `GRU` ($d = 256$), `minGRU` ($d = 256$), and a parameter-matched `minGRU, d=302` ($3.81\text{M}$ parameters):
+用我们这个 4 块的 `SeqLM` 基准（$128$ 字节窗口、$1{,}000$ 步 AdamW），比较 `GRU`（$d = 256$）、minGRU（$d = 256$），以及参数量匹配的 `minGRU, d=302`（$3.81\text{M}$ 个参数）：
 
 @!linear-recurrence-a-linear-recurrent-language-model-2
 
 ::: {.d2l-note}
-At equal width ($2.76\text{M}$ vs. $3.81\text{M}$ params), `minGRU` trails `GRU` by $\sim 0.05$ nats/byte ($1.35$ vs. $1.30$); matching parameter count (`minGRU, d=302`) closes the gap to $\sim 0.03$ nats/byte while beating the attention baseline ($1.38$).
+等宽时（$2.76\text{M}$ 对 $3.81\text{M}$ 个参数），minGRU 比 `GRU` 落后约 $0.05$ 每字节奈特（$1.35$ 对 $1.30$）；配平参数量（`minGRU, d=302`）把差距缩到约 $0.03$ 每字节奈特，同时胜过注意力基线（$1.38$）。
 :::
 :::
 
-::: {.slide title="Probing State Utility: The State-Reset Ablation"}
-[Inside the Trained Model]{.kicker}
+::: {.slide title="探测状态有多大用处：状态重置消融（Probing State Utility: The State-Reset Ablation）"}
+[训练好的模型内部]{.kicker}
 
-How much of `minGRU`'s prediction quality comes from context carried in $\mathbf{h}_{t-1}$ versus current-token features in the residual stream? We evaluate the trained model with $\mathbf{h}_{t-1} = \mathbf{0}$ forced at every step (`StateReset`, so $\mathbf{h}_t = \mathbf{b}_t$):
+minGRU 的预测质量里，有多少来自 $\mathbf{h}_{t-1}$ 所携带的上下文，有多少来自残差流（residual stream）里当前词元的特征（feature）？我们在每一步都强制 $\mathbf{h}_{t-1} = \mathbf{0}$ 来评估训练好的模型（`StateReset`，于是 $\mathbf{h}_t = \mathbf{b}_t$）：
 
 @!ssm-a-linear-recurrent-language-model-4
 
-- **Over 1.1 nats/byte from recurrent memory:** Zeroing the state degrades validation loss from **$1.35$** to **$2.48$ nats/byte**—collapsing all the way back to the empirical byte-bigram baseline ($2.45$ nats/byte).
+- **超过 1.1 每字节奈特来自循环记忆：** 把状态清零，验证损失从 **$1.35$** 变差到 **$2.48$ 每字节奈特**——一路退回到经验的字节二元语法基线（$2.45$ 每字节奈特）。
 :::
 
-::: {.slide title="How Training Shifts the Distribution of Gate Half-Lives"}
-[Gate Timescale Analysis]{.kicker}
+::: {.slide title="训练如何挪动门半衰期的分布（How Training Shifts the Distribution of Gate Half-Lives）"}
+[门的时间尺度分析]{.kicker}
 
-Inspecting the update gates $\mathbf{z}_t \in (0, 1)^d$ of the first `minGRU` block on a validation batch before and after $1{,}000$ training steps:
+在一个验证批量上，查看第一块 minGRU 于 $1{,}000$ 步训练之前和之后的更新门 $\mathbf{z}_t \in (0, 1)^d$：
 
 @!ssm-a-linear-recurrent-language-model-6
 
-- **Emergence of word-scale memories:** At initialization ($\mathbf{b}_\textrm{z} = \mathbf{0}$), only $1\%$–$2\%$ of gates exceed $0.9$ (half-life $\ge 7$ bytes); training expands this share more than tenfold to $\sim 18\%$.
-- **Why almost no gates exceed $0.99$ (half-life $69$ bytes):** Over 128-byte windows, local word and phrase context dominates the loss, and zero-bias initialization starts far from the $0.99$–$0.999$ regime—a limitation §{sec_ssm} addresses directly.
+- **词尺度记忆的出现：** 初始化时（$\mathbf{b}_\textrm{z} = \mathbf{0}$），只有 $1\%$–$2\%$ 的门超过 $0.9$（半衰期 $\ge 7$ 字节）；训练把这一比例提高十倍以上，到达约 $18\%$。
+- **为什么几乎没有门超过 $0.99$（半衰期 $69$ 字节）：** 在 128 字节的窗口上，损失由局部的词和短语上下文主导，而零偏置初始化离 $0.99$–$0.999$ 这一档很远——这正是 §{sec_ssm} 直接处理的局限。
 :::
 
-::: {.slide title="Asymptotic Complexity: GRU vs. Scan vs. Attention"}
-[Work, Depth, and Memory]{.kicker}
+::: {.slide title="渐近复杂度：GRU、扫描与注意力（Asymptotic Complexity: GRU vs. Scan vs. Attention）"}
+[工作量、深度与内存]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Sequential `GRU`:** $\Theta(T d^2)$ FLOPs across $\Theta(T)$ serial steps with $\Theta(d)$ generation state.
-- **Parallel `minGRU` Scan:** $\Theta(T d^2)$ projection FLOPs in $\Theta(\log_2 T)$ depth while keeping $\Theta(d)$ inference state.
-- **Causal Attention Crossover:** Pairwise attention scores ($2T^2 d$) overtake projections ($8Td^2$) once $\mathbf{T > 4d}$.
+- **顺序的 `GRU`：** 在 $\Theta(T)$ 个串行步上做 $\Theta(T d^2)$ 次浮点运算，生成时的状态为 $\Theta(d)$。
+- **并行的 minGRU 扫描：** 投影的浮点运算是 $\Theta(T d^2)$，深度是 $\Theta(\log_2 T)$，推理时的状态仍是 $\Theta(d)$。
+- **因果注意力的交叉：** 成对的注意力得分（$2T^2 d$）在 $\mathbf{T > 4d}$ 之后超过投影（$8Td^2$）。
 :::
 
 ::: {.col .fig .big}
@@ -776,61 +756,60 @@ Inspecting the update gates $\mathbf{z}_t \in (0, 1)^d$ of the first `minGRU` bl
 :::
 :::
 
-::: {.slide title="Wall-Clock Scaling Across Sequence Lengths to 16,384"}
-[Hardware Benchmark]{.kicker}
+::: {.slide title="序列长度直到 16,384 的墙钟缩放（Wall-Clock Scaling Across Sequence Lengths to 16,384）"}
+[硬件基准]{.kicker}
 
-Forward + backward runtime (ms) in `float16` at width $d = 256$ with total tokens per batch held constant at $B \times T = 65{,}536$ as $T$ sweeps from $512$ to $16{,}384$:
+宽度 $d = 256$、`float16` 下的前向加反向运行时间（毫秒）；每个批量的总词元数保持 $B \times T = 65{,}536$，$T$ 从 $512$ 扫到 $16{,}384$：
 
 @!linear-recurrence-cost-against-attention-2
 :::
 
-::: {.slide title="Doubling Scan Memory Traffic vs. Quadratic Attention" only="pytorch"}
-[PyTorch Scaling Analysis]{.kicker}
+::: {.slide title="倍增扫描的访存量与二次注意力（Doubling Scan Memory Traffic vs. Quadratic Attention）" only="pytorch"}
+[PyTorch 的缩放分析]{.kicker}
 
-With total batch tokens fixed at $B \times T = 65{,}536$, an ideal linear-time layer has a completely horizontal curve:
+总批量词元固定在 $B \times T = 65{,}536$ 时，理想的线性时间层有一条完全水平的曲线：
 
-- **Sequential `GRU` ($O(T)$ depth):** Slowest at every length, growing $>15\times$ from $T = 512$ to $16{,}384$ because doubling $T$ doubles the number of dependent kernel steps while halving batch parallelism $B$.
-- **Compiled `minGRU` (doubling scan):** Performs $\lceil \log_2 T \rceil$ memory passes ($9$ rounds at $T = 512$ to $14$ rounds at $T = 16{,}384$), rising by less than $50\%$ across a $32\times$ increase in sequence length.
-- **Causal `attention` ($O(T^2 d)$ work):** Stays flat up to $T = 2{,}048$ while projections and fixed overheads dominate, crosses the doubling scan near $T = 4{,}096$, and climbs toward $2\times$ per doubling—trailing `minGRU` by **$2.5\times$ at $T = 16{,}384$**.
+- **顺序的 `GRU`（深度 $O(T)$）：** 每个长度上都最慢，从 $T = 512$ 到 $16{,}384$ 增长超过 $15\times$，因为把 $T$ 加倍就加倍了相互依赖的计算核（kernel）步数，同时把批量上的并行度 $B$ 减半。
+- **编译（compile）过的 minGRU（倍增扫描）：** 做 $\lceil \log_2 T \rceil$ 遍访存（$T = 512$ 时 $9$ 轮，到 $T = 16{,}384$ 时 $14$ 轮），在序列长度 $32\times$ 的增长上上升不到 $50\%$。
+- **因果的 `attention`（工作量 $O(T^2 d)$）：** 在投影和固定开销占主导时，直到 $T = 2{,}048$ 保持平坦，在 $T = 4{,}096$ 附近越过倍增扫描，并朝每次加倍 $2\times$ 爬升——在 **$T = 16{,}384$ 时落后 minGRU $2.5\times$**。
 :::
 
-::: {.slide title="Work-Efficient XLA Scan vs. Fused cuDNN Attention" only="jax"}
-[JAX Scaling Analysis]{.kicker}
+::: {.slide title="工作高效的 XLA 扫描与融合的 cuDNN 注意力（Work-Efficient XLA Scan vs. Fused cuDNN Attention）" only="jax"}
+[JAX 的缩放分析]{.kicker}
 
-With total batch tokens fixed at $B \times T = 65{,}536$, an ideal linear-time layer has a completely horizontal curve:
+总批量词元固定在 $B \times T = 65{,}536$ 时，理想的线性时间层有一条完全水平的曲线：
 
-- **Sequential `GRU` ($O(T)$ depth):** Slowest at every length, growing $>15\times$ from $T = 512$ to $16{,}384$ because doubling $T$ doubles the number of sequential scan steps while halving batch size $B$.
-- **Work-efficient `minGRU` (`jax.lax.associative_scan`):** Performs $\sim 2T$ elementwise combines regardless of $T$, staying **completely flat ($\sim 1.2\text{ ms}$) across a $32\times$ increase in sequence length** and beating attention at every length.
-- **cuDNN `FusedAttention` ($O(T^2 d)$ work):** Flat up to $T = 2{,}048$, then bends upward toward $2\times$ per doubling once quadratic pairwise mixing dominates—trailing `minGRU` by **about $14\times$ at $T = 16{,}384$**.
+- **顺序的 `GRU`（深度 $O(T)$）：** 每个长度上都最慢，从 $T = 512$ 到 $16{,}384$ 增长超过 $15\times$，因为把 $T$ 加倍就加倍了顺序扫描的步数，同时把批量大小 $B$ 减半。
+- **工作高效的 minGRU（`jax.lax.associative_scan`）：** 不论 $T$ 如何，都做约 $2T$ 次逐元素合并，在序列长度 $32\times$ 的增长上保持**完全平坦（约 $1.2\text{ ms}$）**，并且在每个长度上都胜过注意力。
+- **cuDNN 的 `FusedAttention`（工作量 $O(T^2 d)$）：** 直到 $T = 2{,}048$ 是平的，随后一旦二次的成对混合占主导，就朝每次加倍 $2\times$ 向上弯——在 **$T = 16{,}384$ 时落后 minGRU 约 $14\times$**。
 :::
 
-::: {.slide title="Concept Check: Scan Depth, Closure, and Crossover"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：扫描深度、封闭与交叉点（Concept Check: Scan Depth, Closure, and Crossover）"}
+[检验理解]{.kicker}
 
-Answer these three questions on linear recurrences and parallel scans:
+回答关于线性循环和并行扫描的这三个问题：
 
-1. For a sequence of length $T = 16{,}384$, how many parallel rounds does the Hillis–Steele doubling scan take compared to a sequential loop, and what is the binary combine result of $(0.5, 1) \bullet (0.5, 2)$?
-2. Why does a dense matrix transition $\mathbf{h}_t = \mathbf{A}_t \mathbf{h}_{t-1} + \mathbf{b}_t$ ($\mathbf{A}_t \in \mathbb{R}^{d \times d}$) become prohibitively expensive to scan at $d = 256$, even though matrix composition is associative?
-3. In our constant-token benchmark ($B \times T = 65{,}536$, $d = 256$), why does `GRU` runtime double each time $T$ doubles even though its total FLOP count $B T d^2$ is constant?
+1. 对长度 $T = 16{,}384$ 的序列，Hillis–Steele 倍增扫描要做多少轮并行，与顺序循环相比如何？$(0.5, 1) \bullet (0.5, 2)$ 的二元合并结果是什么？
+2. 为什么稠密矩阵转移 $\mathbf{h}_t = \mathbf{A}_t \mathbf{h}_{t-1} + \mathbf{b}_t$（$\mathbf{A}_t \in \mathbb{R}^{d \times d}$）在 $d = 256$ 时扫描起来贵得难以承受，即便矩阵复合是结合的？
+3. 在我们这个词元总数恒定的基准里（$B \times T = 65{,}536$，$d = 256$），为什么 `GRU` 的运行时间在 $T$ 每次加倍时都加倍，尽管它的总浮点运算次数 $B T d^2$ 是常数？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. $\log_2 16{,}384 = \mathbf{14\text{ rounds}}$ (vs. $16{,}383$ sequential steps); $(0.5, 1) \bullet (0.5, 2) = (0.5 \times 0.5,\; 0.5 \times 1 + 2) = \mathbf{(0.25, 2.5)}$.
-2. Composing two dense transitions requires a matrix-matrix product $\mathbf{A}_2 \mathbf{A}_1$ costing $O(d^3)$ FLOPs instead of $O(d)$ elementwise multiplies ($d^2 = 65{,}536\times$ more work per combine).
-3. Every step of the `GRU` waits for $\mathbf{h}_{t-1}$ and pays a fixed kernel/synchronization latency, so doubling $T$ doubles the sequential critical-path latency.
+1. $\log_2 16{,}384 = \mathbf{14\text{ 轮}}$（对比 $16{,}383$ 个顺序步）；$(0.5, 1) \bullet (0.5, 2) = (0.5 \times 0.5,\; 0.5 \times 1 + 2) = \mathbf{(0.25, 2.5)}$。
+2. 复合两个稠密转移需要矩阵–矩阵乘积 $\mathbf{A}_2 \mathbf{A}_1$，代价是 $O(d^3)$ 次浮点运算，而不是 $O(d)$ 次逐元素乘法（每次合并的工作量多出 $d^2 = 65{,}536\times$）。
+3. `GRU` 的每一步都要等待 $\mathbf{h}_{t-1}$，并付出固定的计算核与同步（synchronization）延迟，因此把 $T$ 加倍就把顺序关键路径（critical path）上的延迟加倍。
 :::
 :::
 
-::: {.slide title="Summary: Linear Recurrences and Associative Scans"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：线性循环与结合扫描（Summary: Linear Recurrences and Associative Scans）"}
+[要点]{.kicker}
 
-| Mechanism / Model | Mathematical Definition | Key Scaling & Modeling Property |
+| 机制 / 模型 | 数学定义 | 关键的缩放与建模性质 |
 | :--- | :--- | :--- |
-| **Affine Vector Recurrence** | $\mathbf{h}_t = \mathbf{a}_t \odot \mathbf{h}_{t-1} + \mathbf{b}_t$ | Unrolls to $\sum_{s \le t} (\prod_{r=s+1}^t \mathbf{a}_r) \odot \mathbf{b}_s$; forward & gradient decay at same rate |
-| **Minimal GRU (`MinGRU`)** | $\mathbf{z}_t = \sigma(\mathbf{W}_\textrm{z}\mathbf{x}_t + \mathbf{b}_\textrm{z})$, $\mathbf{b}_t = (1-\mathbf{z}_t)\odot\tilde{\mathbf{h}}_t$ | Drops $\mathbf{h}_{t-1}$ from gates ($2d^2$ params); trails GRU by $0.03$ nats/byte at equal size |
-| **Associative Combine ($\bullet$)** | $(\mathbf{a}_1, \mathbf{b}_1) \bullet (\mathbf{a}_2, \mathbf{b}_2) = (\mathbf{a}_1 \odot \mathbf{a}_2, \mathbf{a}_2 \odot \mathbf{b}_1 + \mathbf{b}_2)$ | Compresses any block of steps into one pair of width $d$ in $O(d)$ work |
-| **Doubling vs. Tree Scan** | $\lceil \log_2 T \rceil$ vs. $2\lceil \log_2 T \rceil$ parallel rounds | $O(T \log T)$ vs. $O(T)$ combines; flat wall-clock time up to $T = 16{,}384$ |
-| **Attention Crossover** | $8Td^2$ projections vs. $2T^2 d$ attention scores | Quadratic attention cost dominates once $T \gtrsim 4d$ and grows linearly with $T$ per token |
+| **仿射向量循环** | $\mathbf{h}_t = \mathbf{a}_t \odot \mathbf{h}_{t-1} + \mathbf{b}_t$ | 展开为 $\sum_{s \le t} (\prod_{r=s+1}^t \mathbf{a}_r) \odot \mathbf{b}_s$；前向与梯度以同一速率衰减 |
+| **最小 GRU（`MinGRU`）** | $\mathbf{z}_t = \sigma(\mathbf{W}_\textrm{z}\mathbf{x}_t + \mathbf{b}_\textrm{z})$，$\mathbf{b}_t = (1-\mathbf{z}_t)\odot\tilde{\mathbf{h}}_t$ | 从门里丢掉 $\mathbf{h}_{t-1}$（$2d^2$ 个参数）；等规模下比 GRU 落后 $0.03$ 每字节奈特 |
+| **结合合并（$\bullet$）** | $(\mathbf{a}_1, \mathbf{b}_1) \bullet (\mathbf{a}_2, \mathbf{b}_2) = (\mathbf{a}_1 \odot \mathbf{a}_2, \mathbf{a}_2 \odot \mathbf{b}_1 + \mathbf{b}_2)$ | 把任意一段步骤压成宽度为 $d$ 的一对，工作量 $O(d)$ |
+| **倍增扫描与树扫描** | $\lceil \log_2 T \rceil$ 轮对 $2\lceil \log_2 T \rceil$ 轮并行 | $O(T \log T)$ 次对 $O(T)$ 次合并；直到 $T = 16{,}384$，墙钟时间保持平坦 |
+| **注意力的交叉点** | 投影 $8Td^2$ 对注意力得分 $2T^2 d$ | 一旦 $T \gtrsim 4d$，二次的注意力代价就占主导，并且每个词元的代价随 $T$ 线性增长 |
 :::
-

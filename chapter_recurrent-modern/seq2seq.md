@@ -1,9 +1,9 @@
-# Sequence-to-Sequence Learning
+# 序列到序列学习（Sequence-to-Sequence Learning）
 :label:`sec_seq2seq`
 
-The language models of the previous chapters continue a single sequence: they read text and predict the next token. Many tasks map one sequence to another of a different length, where positions do not align one-to-one: a translator reads an English sentence and writes a French one, or a speech recognizer transcribes an audio clip into words. Translation was the benchmark on which neural networks first rivaled statistical phrase-based systems in 2014 :cite:`Sutskever.Vinyals.Le.2014,Cho.Van-Merrienboer.Gulcehre.ea.2014`. Their architecture was simple: one recurrent network reads the source, a second writes the target, and a single fixed-width state vector passes between them.
+前几章的语言模型（language model）延续的是单条序列（sequence）：读入文本，预测下一个词元（token）。许多任务要把一条序列映射到另一条长度不同的序列，位置之间并不一一对齐（alignment）：译者读入一句英语、写出一句法语，或者语音识别器把一段音频转写成词。翻译是 2014 年神经网络（neural network）第一次与基于短语的统计系统比肩的那项基准（benchmark） :cite:`Sutskever.Vinyals.Le.2014,Cho.Van-Merrienboer.Gulcehre.ea.2014`。它们的架构很简单：一个循环网络（recurrent network）读入源序列，另一个写出目标序列，中间传递的是单个固定宽度的状态（state）向量（vector）。
 
-You have already met the successors of this design, cross-attention (:numref:`chap_attention`) and the Transformer encoder--decoder (:numref:`sec_transformer`), which were invented to bypass its single-vector bottleneck. Why revisit the 2014 design here? Because that bottleneck is the central subject of this chapter: every recurrent model in the sections that follow compresses its past into a state of fixed size. Here we set up the encoder--decoder abstraction and the standard lexical translation metrics (`chrF` and `BLEU`), and then measure directly on a string-reversal benchmark how much information a single fixed state vector can carry as the input grows.
+这个设计的后继你已经见过，即交叉注意力（cross-attention）（:numref:`chap_attention`）和 Transformer 编码器–解码器（encoder–decoder）（:numref:`sec_transformer`），发明它们就是为了绕开那个单向量瓶颈（bottleneck）。为什么在这里重访 2014 年的设计？因为那个瓶颈正是本章的中心问题：后面各节的每一个循环模型，都把过去压缩进一个固定大小的状态。这里我们建立编码器–解码器这一抽象，以及标准的词面翻译指标（`chrF` 与 `BLEU`），再在字符串反转（string reversal）基准上直接测量：输入变长时，单个固定状态向量能携带多少信息。
 
 ```{.python .input #seq2seq-imports}
 %%tab pytorch
@@ -31,35 +31,35 @@ from d2l import jax as d2l
 import collections
 ```
 
-## The Encoder--Decoder Abstraction
+## 编码器–解码器抽象（The Encoder--Decoder Abstraction）
 :label:`sec_encoder-decoder`
 
-Mapping one sequence to another of variable length (*sequence-to-sequence learning* or *sequence transduction*) splits naturally into two modules (:numref:`fig_encoder_decoder`): an *encoder* that consumes the source sequence and summarizes it into a state, and a *decoder* that consumes that state and generates the target one token at a time. Everything the decoder learns about the source must pass through that state.
+把一条序列映射到另一条长度可变的序列（*序列到序列学习*，或称*序列转导*（sequence transduction）），自然分成两个模块（module）（:numref:`fig_encoder_decoder`）：*编码器*吃进源序列，把它摘要成一个状态；*解码器*吃进那个状态，一次一个词元地生成目标序列。解码器关于源序列所学到的一切，都必须穿过那个状态。
 
-![The encoder--decoder architecture: the encoder reads the source sequence into a state, and the decoder generates the target sequence from that state.](../img/mdl-modernrnn-encoder-decoder.svg)
+![编码器–解码器架构：编码器把源序列读成一个状态，解码器从该状态生成目标序列。](../img/mdl-modernrnn-encoder-decoder.svg)
 :label:`fig_encoder_decoder`
 
-Given a source $x_1, \ldots, x_T$ and a target $y_1, \ldots, y_{T'}$ (where $T'$ need not equal $T$), the decoder factorizes the conditional probability autoregressively just like a language model (:numref:`sec_language-model`), except that every factor is conditioned on the encoder state $\mathbf{c}$:
+给定源序列 $x_1, \ldots, x_T$ 与目标序列 $y_1, \ldots, y_{T'}$（$T'$ 不必等于 $T$），解码器像语言模型一样，把条件概率自回归（autoregressive）地分解开（:numref:`sec_language-model`），只是每一个因子还以编码器状态 $\mathbf{c}$ 为条件：
 
 $$P(y_1, \ldots, y_{T'} \mid x_1, \ldots, x_T) = \prod_{t'=1}^{T'} P(y_{t'} \mid y_1, \ldots, y_{t'-1}, \mathbf{c}).$$
 :eqlabel:`eq_seq2seq_conditional`
 
-Notice that the source sequence disappears on the right-hand side, leaving only $\mathbf{c}$: the equation holds only if $\mathbf{c}$ retains everything about the source that the decoder will need. During training we minimize next-token cross-entropy under teacher forcing (:numref:`subsec_teacher-forcing`), feeding ground-truth previous target tokens; at inference time the decoder feeds back its own emitted tokens until it produces an end-of-sequence token.
+注意源序列在右边消失了，只留下 $\mathbf{c}$：这个等式成立，仅当 $\mathbf{c}$ 保留了解码器将会需要的、关于源序列的一切。训练（training）时，我们在教师强制（teacher forcing）下最小化下一个词元的交叉熵（cross-entropy）（:numref:`subsec_teacher-forcing`），喂进去的是真实的前一个目标词元；推理（inference）时，解码器把自己发出的词元送回去，直到产生序列结束词元。
 
-Two groups introduced this recurrent design in 2014. :citet:`Cho.Van-Merrienboer.Gulcehre.ea.2014` used a GRU encoder--decoder (:numref:`sec_gru`) to score phrase pairs inside a statistical translation system, while :citet:`Sutskever.Vinyals.Le.2014` translated English to French end-to-end with deep LSTMs connected through a single vector. Notably, Sutskever et al. fed the source sentence to the encoder *backward* so that the first words of the translation sat only a few recurrent steps from the corresponding source words—shortening the gradient path without changing how much total information the state had to hold.
+2014 年有两组人提出了这个循环设计。:citet:`Cho.Van-Merrienboer.Gulcehre.ea.2014` 用门控循环单元（gated recurrent unit, GRU）编码器–解码器（:numref:`sec_gru`），在统计翻译系统内部给短语对打分；:citet:`Sutskever.Vinyals.Le.2014` 则用经由单个向量相连的深层长短期记忆（long short-term memory, LSTM），把英语端到端（end-to-end）地译成法语。值得注意的是，Sutskever 等人把源句子*反向*喂给编码器，使译文开头的词与对应的源词只隔几个循环步——梯度（gradient）路径因此变短，状态必须容纳的信息总量却并不改变。
 
-While recurrent encoders and decoders were later superseded by Transformers (such as Whisper for speech :cite:`radford2023whisper` or vision-language captioners), the encoder--decoder abstraction endured. What changed in :numref:`sec_transformer` is that the state passed to the decoder became a sequence of one vector per source token rather than a single vector for the entire source. Here we keep the 2014 single-vector state because its capacity limit is the exact quantity we want to measure.
+循环的编码器和解码器后来被 Transformer 取代（例如用于语音的 Whisper :cite:`radford2023whisper`，以及视觉–语言描述模型），但编码器–解码器这一抽象留了下来。:numref:`sec_transformer` 里变掉的是：传给解码器的状态，成了源序列每个词元一个向量的一条序列，而不再是整个源序列共用的单个向量。这里我们保留 2014 年的单向量状态，因为它的容量（capacity）上限正是我们要测的量。
 
-## Scoring Translations
+## 给翻译打分（Scoring Translations）
 :label:`sec_translation-scoring`
 
-Because human evaluation is too slow to run inside a training loop, machine translation models are scored by lexical $n$-gram overlap against a reference translation. The 2014 papers reported BLEU; modern evaluation benchmarks recommend character-level chrF in its place :cite:`Popovic.2015,Kocmi.Federmann.Grundkiewicz.ea.2021`. We implement both here[\ and reuse them in :numref:`sec_lm_scoring`]{.content-visible when-profile="staging"}.
+人工评估太慢，放不进训练循环，因此机器翻译（machine translation）模型靠与参考译文（reference translation）的词面 $n$ 元语法（$n$-gram）重叠来打分。2014 年的论文报告的是 BLEU；现代评估基准则建议改用字符级的 chrF :cite:`Popovic.2015,Kocmi.Federmann.Grundkiewicz.ea.2021`。这里两种都实现[，并在 :numref:`sec_lm_scoring` 中复用]{.content-visible when-profile="staging"}。
 
-**chrF** compares character $n$-grams (with spaces stripped) for orders $n = 1, \ldots, 6$, avoiding tokenization sensitivity and granting partial credit for shared stems or near-miss inflections. For each order $n$, precision is the fraction of candidate $n$-grams present in the reference, and recall is the fraction of reference $n$-grams present in the candidate (using multiset intersection `p & r` so repeated $n$-grams are clipped at their reference count). Averaging precision and recall across the six orders to obtain $P$ and $R$, chrF computes the $F_\beta$-score:
+**chrF** 比较字符 $n$ 元语法（空格去掉），阶取 $n = 1, \ldots, 6$，从而避开对分词（tokenization）的敏感，并给共享的词干，或差一点对上的屈折变化，记上部分分数。对每个阶 $n$，精确率（precision）是候选 $n$ 元语法出现在参考译文里的比例，召回率（recall）是参考译文的 $n$ 元语法出现在候选里的比例（用多重集交集 `p & r`，使重复的 $n$ 元语法被截断（clip）在参考译文的计数上）。把六个阶的精确率和召回率各自平均，得到 $P$ 与 $R$，chrF 计算 $F_\beta$ 分数：
 
 $$F_\beta = \frac{(1 + \beta^2)\, P R}{\beta^2 P + R}.$$
 
-With $\beta = 2$, recall weighs more heavily than precision.
+$\beta = 2$ 时，召回率比精确率更重。
 
 ```{.python .input #seq2seq-chrf}
 %%tab pytorch, jax
@@ -81,12 +81,12 @@ def chrf(pred, label, n=6, beta=2):  #@save
     return (1 + beta**2) * prec * rec / (beta**2 * prec + rec)
 ```
 
-**BLEU** :cite:`Papineni.Roukos.Ward.ea.2002` measures clipped word $n$-gram precisions $p_n$ ($n = 1, \ldots, k$) and multiplies their weighted geometric mean by a *brevity penalty* so short, high-precision fragments cannot game the score:
+**BLEU** :cite:`Papineni.Roukos.Ward.ea.2002` 测量截断后的词 $n$ 元语法精确率 $p_n$（$n = 1, \ldots, k$），再把它们的加权几何平均乘上一个*简短惩罚*（brevity penalty），使又短、精确率又高的片段无法借此抬高分数：
 
 $$\text{BLEU} = \exp\!\left(\min\!\left(0, 1 - \frac{\text{len}_{\text{label}}}{\text{len}_{\text{pred}}}\right)\right) \prod_{n=1}^{k} p_n^{1/2^n}.$$
 :eqlabel:`eq_bleu`
 
-Because it is a product, a single zero precision $p_n = 0$ at any order $n \le k$ drives sentence-level BLEU to $0$. (Standard corpus-level BLEU weights orders $n \le 4$ equally by $1/4$ and pools counts across an entire test set, where zero counts are rare.)
+因为它是乘积，任意一阶 $n \le k$ 上只要有一个精确率 $p_n = 0$，句子级 BLEU 就被打成 $0$。（标准的语料级 BLEU 把 $n \le 4$ 的各阶按 $1/4$ 等权，并在整个测试集上汇总计数；零计数在那里很少见。）
 
 ```{.python .input #seq2seq-bleu}
 %%tab pytorch, jax
@@ -107,7 +107,7 @@ def bleu(pred_seq, label_seq, k):  #@save
     return score
 ```
 
-To see how the two metrics diverge on a single sentence, we score an exact copy, a near miss with one wrong inflection on the third of six words, and a valid paraphrase. Because every 4-gram in a six-word sentence touches the third word, $p_4 = 0$ on the near miss, driving BLEU with $k = 4$ to zero while chrF loses only the character $n$-grams overlapping the stray *s*.
+为了看这两个指标在单句上如何分道扬镳，我们给三份候选打分：一份逐字拷贝，一处近似错误（near miss）——六个词里的第三个词屈折写错——以及一句成立的同义改写（paraphrase）。六个词的句子里，每一个 4 元语法都碰到第三个词，因此近似错误上 $p_4 = 0$，$k = 4$ 的 BLEU 变成零，而 chrF 只损失与那个多出来的 *s* 重叠的字符 $n$ 元语法。
 
 ```{.python .input #seq2seq-scoring-translations-1}
 %%tab pytorch, jax
@@ -120,13 +120,13 @@ for name, candidate in candidates.items():
           f'BLEU {bleu(candidate, reference, k=4):.2f}')
 ```
 
-The near miss scores 0.91 on chrF and 0.00 on BLEU, while the meaning-preserving paraphrase scores 0.67 on chrF and 0.00 on BLEU. Because both metrics count surface overlap rather than semantics, modern evaluation pairs chrF (or corpus-level sacreBLEU :cite:`Post.2018` for historical comparisons) with learned neural evaluators such as COMET :cite:`Rei.Stewart.Farinha.ea.2020` or LLM judges.
+近似错误的 chrF 为 0.91、BLEU 为 0.00；保住了意思的同义改写，chrF 为 0.67、BLEU 为 0.00。两个指标数的都是表面重叠，不是语义，因此现代评估把 chrF（或用于历史比较的语料级 sacreBLEU :cite:`Post.2018`）与学到的神经评估器配在一起，例如 COMET :cite:`Rei.Stewart.Farinha.ea.2020`，或大语言模型（large language model, LLM）评判。
 
-## The Fixed-State Bottleneck
+## 固定状态的瓶颈（The Fixed-State Bottleneck）
 
-How much of an input sequence fits through a single state vector? Natural language confounds length with syntactic rarity, so we isolate state capacity using the synthetic string-reversal benchmark of :numref:`subsec_reversal-task`: reversing a random string of $T$ independent letters drawn uniformly from an alphabet of 16 symbols. Because the letters are independent, previously decoded letters give zero information about the next letter—every letter must travel through the encoder's final state $\mathbf{c}$. Reversal also naturally gives the last encoder token first to the decoder, matching Sutskever et al.'s reversed-input ordering.
+一条输入序列，有多少能穿过单个状态向量？自然语言把长度和句法上的罕见缠在一起，所以我们用 :numref:`subsec_reversal-task` 的合成字符串反转基准，把状态容量单独隔出来：反转一条随机字符串，它由 $T$ 个从 16 个符号的字母表里均匀抽取的独立字母组成。字母相互独立，已经解出的字母对下一个字母提供的信息就是零——每一个字母都必须穿过编码器的最终状态 $\mathbf{c}$。反转也自然地把编码器的最后一个词元最先交给解码器，与 Sutskever 等人把输入反转之后的顺序一致。
 
-Each minibatch draws fresh random strings. `Reversal` packs the source string and the right-shifted reversed target (prefixed by a start token `V`) into a single tensor `X` for `d2l.train_steps`.
+每个小批量（minibatch）都抽取新的随机字符串。`Reversal` 把源字符串，以及右移后的反转目标（前面冠一个起始词元 `V`），装进同一个张量（tensor）`X`，交给 `d2l.train_steps`。
 
 ```{.python .input #seq2seq-the-fixed-state-bottleneck-1}
 %%tab pytorch
@@ -172,14 +172,14 @@ class Reversal:
             yield self.batch(self.batch_size, subkey)
 ```
 
-In raw bit count, each of the 16 equiprobable letters carries $\log_2 16 = 4$ bits, so a length-$T$ string carries $4T$ bits (32 bits at $T = 8$; 256 bits at $T = 64$). In principle, 64 single-precision floats occupy 2,048 bits—room for 512 letters. How many letters can a trained GRU actually pack and unpack through 64 or 256 floats?
+按原始比特数，16 个等概率字母里的每一个携带 $\log_2 16 = 4$ 比特，因此长度为 $T$ 的字符串携带 $4T$ 比特（$T = 8$ 时 32 比特；$T = 64$ 时 256 比特）。原则上，64 个单精度浮点数占 2,048 比特，容得下 512 个字母。一个训练好的 GRU，实际上能经由 64 个或 256 个浮点数，装进并取出多少个字母？
 
-Following :numref:`fig_seq2seq_details` and :citet:`Cho.Van-Merrienboer.Gulcehre.ea.2014`, the GRU encoder's final state $\mathbf{c}$ both initializes the GRU decoder ($\mathbf{s}_0 = \mathbf{c}$) and is concatenated to the input embedding at every decoding step:
+按照 :numref:`fig_seq2seq_details` 与 :citet:`Cho.Van-Merrienboer.Gulcehre.ea.2014`，GRU 编码器的最终状态 $\mathbf{c}$ 既用来初始化 GRU 解码器（$\mathbf{s}_0 = \mathbf{c}$），又在每一个解码步拼到输入嵌入（embedding）上：
 
 $$\mathbf{s}_{t'} = g(y_{t'-1}, \mathbf{c}, \mathbf{s}_{t'-1}).$$
 :eqlabel:`eq_seq2seq_s_t`
 
-![A GRU encoder--decoder on reversal, unrolled. The encoder reads the source; its final state $\mathbf{c}$ starts the decoder and enters every decoder step. The decoder reads the reversed string shifted right behind a start token and predicts the reversed string.](../img/mdl-modernrnn-seq2seq.svg)
+![反转任务上展开（unrolled）的 GRU 编码器–解码器。编码器读入源序列；最终状态 $\mathbf{c}$ 启动解码器，并进入解码的每一步。解码器读的是反转字符串，跟在起始词元后面、向右移了一位，并预测这条反转字符串。](../img/mdl-modernrnn-seq2seq.svg)
 :label:`fig_seq2seq_details`
 
 ```{.python .input #seq2seq-the-fixed-state-bottleneck-2}
@@ -226,7 +226,7 @@ class Reverser(nnx.Module):
         return self.head(self.decoder(dec_X, initial_carry=c))
 ```
 
-We train each model for 1,000 steps on minibatches of 128 fresh strings using AdamW with a cosine decay from $3 \times 10^{-3}$ to zero (`d2l.LMOptimizer` and `d2l.train_steps`), matching :numref:`sec_transformer`. We evaluate per-letter accuracy on 1,000 fresh strings under teacher forcing: because the letters are independent, feeding ground-truth previous tokens leaks nothing about the next target letter while preventing early decoding errors from confounding the state-capacity measurement.
+每个模型用 AdamW 训练 1,000 步，小批量是 128 条新字符串，学习率从 $3 \times 10^{-3}$ 余弦衰减（cosine decay）到零（`d2l.LMOptimizer` 与 `d2l.train_steps`），与 :numref:`sec_transformer` 一致。我们在教师强制下，用 1,000 条新字符串评估逐字母准确率（accuracy）：字母相互独立，喂入真实的前一个词元并不会泄漏下一个目标字母，同时也避免早期的解码错误干扰对状态容量的测量。
 
 ```{.python .input #seq2seq-the-fixed-state-bottleneck-3}
 %%tab pytorch
@@ -256,7 +256,7 @@ def reversal_accuracy(num_hiddens, length):
     return float((model(X).argmax(-1) == Y).mean())
 ```
 
-We run two seeds for state widths 64 and 256 across lengths $T \in \{8, 16, 32, 64\}$ (chance accuracy is $1/16 \approx 0.06$).
+状态宽度取 64 和 256，长度取 $T \in \{8, 16, 32, 64\}$，各跑两个随机种子（seed）（随机猜中的准确率是 $1/16 \approx 0.06$）。
 
 ```{.python .input #seq2seq-the-fixed-state-bottleneck-4}
 %%tab pytorch, jax
@@ -268,64 +268,35 @@ for num_hiddens in widths:
     print(f'{num_hiddens:5d}' + ''.join(f'   {a:.2f}/{b:.2f}' for a, b in row))
 ```
 
-At width 64, accuracy drops from 0.99 at $T = 8$ to about 0.73 at $T = 16$ and 0.26–0.27 at $T = 64$. Quadrupling the state width to 256 holds accuracy at 0.99 through $T = 16$ and recovers roughly half the letters at $T = 64$. Even so, effective capacity is a small fraction of raw floating-point bits: at $T = 16$, the string carries just 64 bits (1 bit per state float at width 64), yet a quarter of the letters are lost. Moreover, scaling state width proportionally with sequence length still loses ground ($T = 8$ at width 64 reaches 0.99, whereas $T = 32$ at width 256 reaches ~0.80), because the network must also propagate early letters across a longer chain of nonlinear recurrent updates.
+宽度为 64 时，准确率从 $T = 8$ 的 0.99 降到 $T = 16$ 的大约 0.73，再降到 $T = 64$ 的 0.26–0.27。把状态宽度翻两番、加到 256，能把准确率一直到 $T = 16$ 都保持在 0.99，并在 $T = 64$ 找回大约一半的字母。即便如此，有效容量也只是原始浮点比特的一小部分：在 $T = 16$，字符串只携带 64 比特（宽度 64 时，每个状态浮点数 1 比特），却仍有四分之一的字母丢掉。再者，让状态宽度与序列长度成比例地放大，仍然在退步（宽度 64 上 $T = 8$ 达到 0.99，宽度 256 上 $T = 32$ 只到约 0.80），因为网络还得把靠前的字母送过一条更长的非线性（nonlinear）循环更新链。
 
-Neural machine translation hit the exact same bottleneck in 2014 :cite:`Cho.Van-Merrienboer.Bahdanau.ea.2014`, prompting :citet:`Bahdanau.Cho.Bengio.2014` to introduce cross-attention so the decoder could look back at every encoder state (:numref:`sec_attention-scoring-functions`, :numref:`sec_transformer`)—solving length-12 reversal perfectly within 300 steps at the cost of a cache that grows linearly with input length. The remainder of this chapter explores the complementary path: keeping a fixed-size state, making it parallelizable to train, expanding it from a vector into a key--value matrix memory, and finally combining it with a small fraction of attention layers.
+神经机器翻译在 2014 年撞上了同一个瓶颈 :cite:`Cho.Van-Merrienboer.Bahdanau.ea.2014`，于是 :citet:`Bahdanau.Cho.Bengio.2014` 引入交叉注意力，让解码器能回头看每一个编码器状态（:numref:`sec_attention-scoring-functions`，:numref:`sec_transformer`）——300 步之内就把长度为 12 的反转做对，代价是一份随输入长度线性增长的缓存（cache）。本章剩下的部分走的是互补的那条路：保持固定大小的状态，使它能够并行（parallel）地训练，把它从向量扩展成键值（key–value）矩阵记忆，最后再与一小部分注意力（attention）层合在一起。
 
-## Summary
+## 小结
 
-The encoder--decoder architecture maps a variable-length source sequence to a variable-length target sequence by summarizing the source into an encoder state $\mathbf{c}$ and conditioning an autoregressive decoder on $\mathbf{c}$. Translation quality is commonly measured by character $n$-gram overlap (chrF) or word $n$-gram precision with a brevity penalty (BLEU), supplemented by learned semantic metrics. On synthetic string reversal, a single fixed-width GRU state vector degrades rapidly as sequence length grows, storing well under one effective bit per state coordinate and motivating both attention mechanisms and the structured higher-capacity recurrent states developed in the rest of this chapter.
+编码器–解码器架构把可变长度的源序列映射到可变长度的目标序列：把源序列摘要成编码器状态 $\mathbf{c}$，再让自回归解码器以 $\mathbf{c}$ 为条件。翻译质量通常用字符 $n$ 元语法的重叠（chrF）来衡量，或用带简短惩罚的词 $n$ 元语法精确率（BLEU），再辅以学到的语义指标。在合成的字符串反转上，单个固定宽度的 GRU 状态向量随序列变长迅速变差，每个状态坐标存下的有效比特远少于 1。这同时推动了注意力机制（attention mechanism），以及本章其余部分要建立的、结构化的、容量更高的循环状态。
 
-## Exercises
+## 练习
 
-1. **BLEU against chrF.** Score the near miss and the paraphrase with
-   `bleu` for $k = 1, 2, 3, 4$, and explain each value from the $n$-gram
-   counts. Then
-   construct a candidate on which chrF and BLEU disagree as much as
-   possible, in either direction, and explain which property of each
-   metric the candidate exploits.
-1. **Bits through the state.** The counting argument of this section says
-   that a state of $N$ numbers of $b$ bits each can take at most $2^{Nb}$
-   values.
-    1. Show that reversing every string of $T$ letters over 16 letters
-       without error requires $Nb \ge 4T$.
-    1. Let $p$ be the per-letter accuracy of the decoder, measured as in
-       this section with the correct previous letters as input. Use Fano's
-       inequality (:numref:`subsec_mdl-fano`) and the chain rule of mutual
-       information to show that at least
-       $T\,(4 - H_\textrm{b}(1 - p) - (1 - p)\log_2 15)$ bits about the
-       string came through $\mathbf{c}$, where $H_\textrm{b}$ is the binary
-       entropy in bits.
-    1. Evaluate this bound for each entry of the table and compare it with
-       $32N$. How many bits per number does the trained encoder use, and
-       does that number depend on $T$?
-    1. Train the width-64 model four times longer at each length. Which
-       lengths gain most, and does the fall with length disappear? What
-       does your answer say about whether the state or the training sets
-       the limit?
-1. **Sutskever's trick, undone.** Our reversal task already has the
-   layout that reversing the source gave Sutskever et al.: the first letter
-   to write is the last one read. Undo it by feeding the encoder the source
-   backward, so that the decoder has to copy the string in the order in
-   which the encoder read it.
-    1. For each letter, count the steps between reading it and writing it,
-       in reversal and in copying. Which task has the shorter dependencies
-       on average, and which has the shortest single dependency?
-    1. Train both tasks at width 64 and $T = 16$, and measure the accuracy
-       overall and at each output position. Which task is easier to learn?
-       Does the answer agree with the argument of
-       :citet:`Sutskever.Vinyals.Le.2014` for reversing the source?
-1. **Context at every step.** Pass the context $\mathbf{c}$ to the
-   decoder only as its initial state, as Sutskever et al. did, and not as
-   an input at every step. How does that change the accuracies at each
-   length, and why might repeating the context help a small model?
+1. **BLEU 对上 chrF。** 用 `bleu` 给近似错误和同义改写在 $k = 1, 2, 3, 4$ 上打分，并从 $n$ 元语法的计数解释每一个值。然后构造一个候选，使 chrF 与 BLEU 在任一方向上分歧尽可能大，并说明这个候选利用了每个指标的哪一条性质。
+1. **穿过状态的比特。** 本节的计数论证说：$N$ 个各有 $b$ 比特的数，至多取 $2^{Nb}$ 个值。
+    1. 证明：要无差错地反转 16 个字母上、每一个长度为 $T$ 的字符串，需要 $Nb \ge 4T$。
+    1. 令 $p$ 为解码器的逐字母准确率，测量方式与本节相同，输入用的是正确的前一个字母。用 Fano 不等式（Fano's inequality）（:numref:`subsec_mdl-fano`）和互信息（mutual information）的链式法则（chain rule）证明：关于这条字符串，至少有
+       $T\,(4 - H_\textrm{b}(1 - p) - (1 - p)\log_2 15)$
+       比特穿过了 $\mathbf{c}$，其中 $H_\textrm{b}$ 是以比特计的二元熵（binary entropy）。
+    1. 对表里的每一格算出这个下界，并与 $32N$ 比较。训练好的编码器在每个数上用了多少比特？这个数依赖 $T$ 吗？
+    1. 在每个长度上，把宽度为 64 的模型再训练到四倍时长。哪些长度增益最大？随长度的下跌消失了吗？你的答案说明，设下限制的是状态，还是训练？
+1. **把 Sutskever 的技巧撤掉。** 我们的反转任务，已经是 Sutskever 等人把源序列反转之后的那种布局：最先要写的字母，是最后读到的那个。把这个技巧撤掉：把源序列反向喂给编码器，使解码器必须按编码器读入的顺序把字符串抄出来。
+    1. 对每个字母，在反转和抄写里各数一遍：读到它和写出它之间隔了多少步。哪个任务的平均依赖更短？哪个任务的最短那一条依赖更短？
+    1. 在宽度 64、$T = 16$ 上训练两个任务，测量总体准确率，以及每个输出位置上的准确率。哪个任务更好学？这与 :citet:`Sutskever.Vinyals.Le.2014` 主张把源序列反转的论证一致吗？
+1. **每一步都给上下文。** 像 Sutskever 等人那样，只把上下文（context）$\mathbf{c}$ 当作解码器的初始状态传入，而不在每一步都当作输入。各个长度上的准确率会怎样变？对一个小模型，把上下文重复送进去为什么可能有帮助？
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/1062)
+[讨论](https://d2l.discourse.group/t/1062)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/18022)
+[讨论](https://d2l.discourse.group/t/18022)
 :end_tab:
 
 <!-- slides -->
@@ -334,18 +305,18 @@ The encoder--decoder architecture maps a variable-length source sequence to a va
 ::: {.cover}
 [Dive into Deep Learning · §12.2]{.kicker}
 
-Sequence-to-Sequence Learning and the Fixed-State Bottleneck<br>**encoder–decoder abstraction · chrF & BLEU scoring · string reversal · effective bit capacity**
+序列到序列学习与固定状态的瓶颈（Sequence-to-Sequence Learning and the Fixed-State Bottleneck）<br>**编码器–解码器抽象 · chrF 与 BLEU 打分 · 字符串反转 · 有效比特容量**
 :::
 :::
 
-::: {.slide title="From Single-Stream Prediction to Sequence Transduction"}
-[Motivation]{.kicker}
+::: {.slide title="从单流预测到序列转导（From Single-Stream Prediction to Sequence Transduction）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Unaligned Transduction:** Translation, speech recognition, and summarization map source $x_{1:T}$ to target $y_{1:T'}$ with $T' \neq T$ and non-monotonic reordering.
-- **The 2014 Bottleneck Design:** An encoder RNN compresses $x_{1:T}$ into one fixed vector $\mathbf{c} \in \mathbb{R}^d$, from which a decoder RNN generates $y_{1:T'}$.
-- **Why Measure It:** Quantifies the exact bit capacity of a single recurrent vector.
+- **未对齐的转导：** 翻译、语音识别和摘要（summarization）把源序列 $x_{1:T}$ 映到目标序列 $y_{1:T'}$，$T' \neq T$，重排也不是单调的。
+- **2014 年的瓶颈设计：** 编码器循环神经网络（recurrent neural network, RNN）把 $x_{1:T}$ 压成一个固定向量 $\mathbf{c} \in \mathbb{R}^d$，解码器循环神经网络由此生成 $y_{1:T'}$。
+- **为什么要测量它：** 它给出单个循环向量确切的比特容量。
 :::
 
 ::: {.col .fig .big}
@@ -354,28 +325,28 @@ Sequence-to-Sequence Learning and the Fixed-State Bottleneck<br>**encoder–deco
 :::
 :::
 
-::: {.slide title="The Encoder–Decoder Architecture"}
-[Architectural Abstraction]{.kicker}
+::: {.slide title="编码器–解码器架构（The Encoder–Decoder Architecture）"}
+[架构抽象]{.kicker}
 
 ![](../img/mdl-modernrnn-encoder-decoder.svg){.nostretch width=86%}
 
-- **Encoder module:** Consumes source tokens $x_1, \ldots, x_T$ of arbitrary length $T$ and produces a fixed-dimensional summary state $\mathbf{c}$.
-- **Decoder module:** Consumes $\mathbf{c}$ and generates target tokens $y_1, \ldots, y_{T'}$ one step at a time until emitting an end-of-sequence token.
+- **编码器模块：** 吃进任意长度 $T$ 的源词元 $x_1, \ldots, x_T$，产生一个固定维的摘要状态 $\mathbf{c}$。
+- **解码器模块：** 吃进 $\mathbf{c}$，一步一个词元地生成目标 $y_1, \ldots, y_{T'}$，直到发出序列结束词元。
 
 ::: {.d2l-note .rule}
-**Information bottleneck invariant:** Everything the decoder knows about the source sequence must pass through the state $\mathbf{c}$.
+**信息瓶颈不变量：** 解码器关于源序列所知的一切，都必须穿过状态 $\mathbf{c}$。
 :::
 :::
 
-::: {.slide title="The Decoder as a Conditioned Autoregressive Model"}
-[Probabilistic Formulation]{.kicker}
+::: {.slide title="作为带条件自回归模型的解码器（The Decoder as a Conditioned Autoregressive Model）"}
+[概率表述]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$P(y_{1:T'} \mid x_{1:T}) = \prod_{t'=1}^{T'} P(y_{t'} \mid y_{<t'}, \mathbf{c})$$
 
-- **Sufficient-Statistic Assumption:** Holds only if $\mathbf{c}$ retains every source detail needed by $y_{1:T'}$.
-- **Training vs. Inference:** Trained in parallel via **teacher forcing** on ground-truth prefixes; decoded autoregressively until `<eos>`.
+- **充分统计量（sufficient statistic）假设：** 仅当 $\mathbf{c}$ 留住了 $y_{1:T'}$ 需要的每一处源序列细节时，这个分解才成立。
+- **训练与推理：** 在真实前缀上用**教师强制**并行训练；自回归解码，直到 `<eos>`。
 :::
 
 ::: {.col .fig}
@@ -384,14 +355,14 @@ $$P(y_{1:T'} \mid x_{1:T}) = \prod_{t'=1}^{T'} P(y_{t'} \mid y_{<t'}, \mathbf{c}
 :::
 :::
 
-::: {.slide title="The 2014 Neural Machine Translation Breakthrough"}
-[Historical Context]{.kicker}
+::: {.slide title="2014 年神经机器翻译的突破（The 2014 Neural Machine Translation Breakthrough）"}
+[历史背景]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Cho et al. & Sutskever et al. (2014):** Introduced GRU phrase scoring and 4-layer LSTM English$\to$French translation through a single vector $\mathbf{c}$.
-- **Source-Reversal Trick:** Feeding $x_T, \ldots, x_1$ placed $x_1$ adjacent to $y_1$, cutting early lag from $T+1$ to $2$ steps.
-- **The 20-Word Wall:** Quality still collapsed once sentences exceeded $20$–$30$ words.
+- **Cho 等人与 Sutskever 等人（2014）：** 提出用 GRU 给短语打分，以及经由单个向量 $\mathbf{c}$ 的 4 层 LSTM 英$\to$法翻译。
+- **源序列反转的技巧：** 喂入 $x_T, \ldots, x_1$，使 $x_1$ 紧挨 $y_1$，把开头的滞后从 $T+1$ 步砍到 2 步。
+- **20 词之墙：** 句子一超过 $20$–$30$ 个词，质量仍然崩溃。
 :::
 
 ::: {.col .fig .big}
@@ -400,15 +371,15 @@ $$P(y_{1:T'} \mid x_{1:T}) = \prod_{t'=1}^{T'} P(y_{t'} \mid y_{<t'}, \mathbf{c}
 :::
 :::
 
-::: {.slide title="Lexical Evaluation: Character N-Gram F-Score (chrF)"}
-[Translation Metrics]{.kicker}
+::: {.slide title="词面评估：字符 n 元语法 F 分数（chrF）（Lexical Evaluation: Character N-Gram F-Score (chrF)）"}
+[翻译指标]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$F_\beta = \frac{(1 + \beta^2)\, P R}{\beta^2 P + R}, \qquad \beta = 2$$
 
-- **Character $1\ldots 6$-Grams:** Strips spaces and counts character substrings, rewarding shared stems without tokenizer sensitivity.
-- **Recall-Weighted ($\beta = 2$):** Clips candidate counts at reference counts (`p & r`) and weights recall $4\times$ over precision.
+- **字符 $1\ldots 6$ 元语法：** 去掉空格，计数字符子串，奖励共享的词干，而且不依赖分词器（tokenizer）。
+- **偏重召回（$\beta = 2$）：** 把候选计数截断在参考计数上（`p & r`），召回率的权重是精确率的 $4\times$。
 :::
 
 ::: {.col .fig}
@@ -417,15 +388,15 @@ $$F_\beta = \frac{(1 + \beta^2)\, P R}{\beta^2 P + R}, \qquad \beta = 2$$
 :::
 :::
 
-::: {.slide title="Word N-Gram Precision and Brevity Penalty (BLEU)"}
-[Translation Metrics]{.kicker}
+::: {.slide title="词 n 元语法精确率与简短惩罚（BLEU）（Word N-Gram Precision and Brevity Penalty (BLEU)）"}
+[翻译指标]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\text{BLEU} = \exp\!\left(\min\!\left(0, 1 - \frac{\text{len}_{\text{label}}}{\text{len}_{\text{pred}}}\right)\right) \prod_{n=1}^{k} p_n^{w_n}$$
 
-- **Brevity Penalty (BP):** Exponentially penalizes overly short candidates that game 1-gram precision.
-- **Zero-Match Fragility:** Any single $p_n = 0$ collapses the entire sentence-level BLEU product to $0$.
+- **简短惩罚（BP）：** 对那些过短、想靠 1 元语法精确率抬高分数的候选，施以指数惩罚。
+- **零匹配很脆：** 任意一个 $p_n = 0$，都会让整个句子级 BLEU 的乘积塌成 $0$。
 :::
 
 ::: {.col .fig}
@@ -434,29 +405,29 @@ $$\text{BLEU} = \exp\!\left(\min\!\left(0, 1 - \frac{\text{len}_{\text{label}}}{
 :::
 :::
 
-::: {.slide title="Pitfall: Sentence-Level BLEU Zeroes vs. Paraphrases"}
-[Metric Failure Modes]{.kicker}
+::: {.slide title="陷阱：句子级 BLEU 归零，以及同义改写（Pitfall: Sentence-Level BLEU Zeroes vs. Paraphrases）"}
+[指标的失效模式]{.kicker}
 
-Comparing `chrF` and sentence-level `BLEU` ($k = 4$) on a 6-word reference `'we will visit our grandparents tomorrow'`:
+在 6 个词的参考译文 `'we will visit our grandparents tomorrow'` 上，比较 `chrF` 和句子级 `BLEU`（$k = 4$）：
 
 @!seq2seq-scoring-translations-1
 
-- **Near miss (`'visits'` at word 3):** In a 6-word sentence, there are only three word 4-grams (`1..4`, `2..5`, `3..6`) and *every single one* contains word 3—so $p_4 = 0$ collapses BLEU to **$0.00$**, while `chrF` gracefully scores **$0.91$**.
-- **Semantic paraphrase (`'are going to see'`):** Scores **$0.00$** on BLEU and **$0.67$** on `chrF`—lower than the ungrammatical near miss.
+- **近似错误（第 3 个词是 `'visits'`）：** 6 个词的句子里只有三个词 4 元语法（`1..4`、`2..5`、`3..6`），而且*每一个*都含第 3 个词——于是 $p_4 = 0$ 把 BLEU 打成 **$0.00$**，`chrF` 仍给出 **$0.91$**。
+- **语义上的同义改写（`'are going to see'`）：** BLEU 为 **$0.00$**，`chrF` 为 **$0.67$**——比那个不合语法的近似错误还低。
 
 ::: {.d2l-note}
-Pair character-level `chrF` (or corpus `sacreBLEU`) with learned semantic evaluators such as COMET or LLM judges.
+把字符级 `chrF`（或语料级 `sacreBLEU`）与学到的语义评估器配在一起，例如 COMET，或大语言模型评判。
 :::
 :::
 
-::: {.slide title="Isolating State Capacity with Random String Reversal"}
-[The Bottleneck Experiment]{.kicker}
+::: {.slide title="用随机字符串反转隔离状态容量（Isolating State Capacity with Random String Reversal）"}
+[瓶颈实验]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Uniform i.i.d. Strings ($V = 16$):** Reversing $T$ random letters ($4\text{ bits/letter}$) forces all $4T$ bits through $\mathbf{c} \in \mathbb{R}^d$.
-- **Zero Language-Model Shortcut:** Previously decoded letters $y_{<t'}$ give zero mutual information about $y_{t'}$.
-- **Optimal Initial Ordering:** Last input $x_T$ is emitted first ($y_1 = x_T$), while $x_1$ must survive $2T$ steps.
+- **均匀的独立同分布（independent and identically distributed, i.i.d.）字符串（$V = 16$）：** 反转 $T$ 个随机字母（每个字母 $4$ 比特），迫使全部 $4T$ 比特穿过 $\mathbf{c} \in \mathbb{R}^d$。
+- **没有语言模型可走的捷径：** 已经解出的字母 $y_{<t'}$ 关于 $y_{t'}$ 的互信息为零。
+- **一开始就排好的顺序：** 最后的输入 $x_T$ 最先发出（$y_1 = x_T$），而 $x_1$ 必须存活 $2T$ 步。
 :::
 
 ::: {.col .fig .big}
@@ -465,23 +436,23 @@ Pair character-level `chrF` (or corpus `sacreBLEU`) with learned semantic evalua
 :::
 :::
 
-::: {.slide title="Unrolled GRU Encoder–Decoder on String Reversal"}
-[Model Architecture]{.kicker}
+::: {.slide title="字符串反转上展开的 GRU 编码器–解码器（Unrolled GRU Encoder–Decoder on String Reversal）"}
+[模型架构]{.kicker}
 
 ![](../img/mdl-modernrnn-seq2seq.svg){.nostretch width=85%}
 
 $$\mathbf{s}_{t'} = g(y_{t'-1}, \mathbf{c}, \mathbf{s}_{t'-1}), \qquad \mathbf{s}_0 = \mathbf{c}$$
 
-- Following Cho et al. (2014), the encoder's final state $\mathbf{c} \in \mathbb{R}^d$ both initializes the GRU decoder ($\mathbf{s}_0 = \mathbf{c}$) and is concatenated to the token embedding at every decoding step $t'$ so the decoder never has to spend state capacity merely remembering $\mathbf{c}$.
+- 按照 Cho 等人（2014），编码器的最终状态 $\mathbf{c} \in \mathbb{R}^d$ 既初始化 GRU 解码器（$\mathbf{s}_0 = \mathbf{c}$），又在每一个解码步 $t'$ 拼到词元嵌入上，使解码器不必为了记住 $\mathbf{c}$ 去花状态容量。
 :::
 
-::: {.slide title="Information-Theoretic Capacity vs. Learned Packing"}
-[Bit-Counting Analysis]{.kicker}
+::: {.slide title="信息论上的容量，对上学到的装填（Information-Theoretic Capacity vs. Learned Packing）"}
+[比特计数]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Raw Hardware Bits vs. String Entropy:** A $d = 64$ `float32` vector holds $2{,}048$ raw bits, whereas $T \in \{8, 16, 64\}$ letters require only $32, 64, 256$ bits ($0.5$ to $4.0$ bits/float).
-- **Teacher-Forced Probe:** Measures how many bits gradient descent actually packs into $\mathbf{c}$ without compounding rollout errors.
+- **硬件上的原始比特，对上字符串的熵（entropy）：** $d = 64$ 的 `float32` 向量持有 $2{,}048$ 个原始比特，而 $T \in \{8, 16, 64\}$ 个字母只需要 $32, 64, 256$ 比特（每个浮点数 $0.5$ 到 $4.0$ 比特）。
+- **教师强制下的探测：** 测量梯度下降（gradient descent）实际往 $\mathbf{c}$ 里装填了多少比特，而不把推演（rollout）的误差一层层叠上去。
 :::
 
 ::: {.col .fig .big}
@@ -490,31 +461,31 @@ $$\mathbf{s}_{t'} = g(y_{t'-1}, \mathbf{c}, \mathbf{s}_{t'-1}), \qquad \mathbf{s
 :::
 :::
 
-::: {.slide title="Empirical State Capacity Across Lengths and Widths"}
-[Reversal Benchmark Results]{.kicker}
+::: {.slide title="不同长度与宽度上的经验容量（Empirical State Capacity Across Lengths and Widths）"}
+[反转基准的结果]{.kicker}
 
-Per-letter teacher-forced accuracy on $1{,}000$ fresh strings after $1{,}000$ AdamW steps (batch size $128$, two seeds per entry; random guessing $= 1/16 \approx 0.06$):
+$1{,}000$ 步 AdamW 之后，在 $1{,}000$ 条新字符串上的逐字母、教师强制准确率（批量大小 $128$，每格两个种子；随机猜中 $= 1/16 \approx 0.06$）：
 
 @!seq2seq-the-fixed-state-bottleneck-4
 :::
 
-::: {.slide title="Why Trained Recurrent States Pack Under 1 Bit/Float"}
-[Interpreting the Bottleneck]{.kicker}
+::: {.slide title="为什么训练好的循环状态每个浮点数装不满 1 比特（Why Trained Recurrent States Pack Under 1 Bit/Float）"}
+[解读这个瓶颈]{.kicker}
 
-Three quantitative findings stand out from the reversal capacity table:
+反转容量表里，有三点定量的发现特别醒目：
 
-- **Sharp decay past 0.5 bits/float:** At width $d = 64$, accuracy drops from **$0.99$** at $T = 8$ ($0.5\text{ bits/float}$) to **$0.72\text{--}0.74$** at $T = 16$ ($1\text{ bit/float}$) and **$0.26\text{--}0.27$** at $T = 64$ ($4\text{ bits/float}$).
-- **Wider state shifts the curve right:** Quadrupling state width to $d = 256$ sustains **$0.99$** accuracy at $T = 16$ and recovers roughly half the letters ($0.50$–$0.51$) at $T = 64$.
-- **Proportional width scaling still loses ground:** Holding letters per state float constant ($T/d = 1/8$), $T = 8$ at $d = 64$ achieves $0.99$, whereas $T = 32$ at $d = 256$ drops to $\sim 0.80$ because early characters must survive $4\times$ as many nonlinear GRU transitions.
+- **过了每个浮点数 0.5 比特就掉得很陡：** 宽度 $d = 64$ 时，准确率从 $T = 8$（每个浮点数 $0.5$ 比特）的 **$0.99$**，降到 $T = 16$（每个浮点数 $1$ 比特）的 **$0.72\text{--}0.74$**，再降到 $T = 64$（每个浮点数 $4$ 比特）的 **$0.26\text{--}0.27$**。
+- **更宽的状态把曲线往右推：** 把状态宽度翻两番到 $d = 256$，在 $T = 16$ 仍保持 **$0.99$**，并在 $T = 64$ 找回大约一半的字母（$0.50$–$0.51$）。
+- **宽度按比例放大，仍然在退步：** 每个状态浮点数对应的字母数保持不变（$T/d = 1/8$）时，$d = 64$ 的 $T = 8$ 达到 $0.99$，而 $d = 256$ 的 $T = 32$ 掉到约 $0.80$，因为靠前的字符必须穿过 $4\times$ 那么多次非线性的 GRU 转移。
 :::
 
-::: {.slide title="Two Escape Routes from the Single-Vector Bottleneck"}
-[Architectural Crossroads]{.kicker}
+::: {.slide title="离开单向量瓶颈的两条路（Two Escape Routes from the Single-Vector Bottleneck）"}
+[架构上的岔路]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Route 1 — Cross-Attention (Ch. §{num:chap_transformers}):** Retains all $T$ encoder states $[\mathbf{h}_1, \ldots, \mathbf{h}_T]$ for exact dynamic lookup at $O(T)$ memory cost.
-- **Route 2 — Structured & Matrix States (§§{sec_linear-recurrence}–§{num:sec_hybrids}):** Keeps $O(1)$ inference state by upgrading to parallel linear scans, $d_v \times d_k$ outer-product key–value matrices, delta-rule erasure, and sparse 3:1 attention hybrids.
+- **路线 1 — 交叉注意力（第 §{num:chap_transformers} 章）：** 保留全部 $T$ 个编码器状态 $[\mathbf{h}_1, \ldots, \mathbf{h}_T]$，以便精确地动态查找，内存（memory）代价是 $O(T)$。
+- **路线 2 — 结构化（structured）状态与矩阵状态（§§{sec_linear-recurrence}–§{num:sec_hybrids}）：** 升级到并行的线性扫描（linear scan）、$d_v \times d_k$ 的外积（outer product）键值矩阵、delta 规则（delta rule）的擦除，以及稀疏的 3:1 注意力混合（hybrid），从而把推理时的状态保持在 $O(1)$。
 :::
 
 ::: {.col .fig .big}
@@ -523,34 +494,34 @@ Three quantitative findings stand out from the reversal capacity table:
 :::
 :::
 
-::: {.slide title="Concept Check: N-Gram Metrics and State Bit Budgets"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：n 元语法指标与状态的比特预算（Concept Check: N-Gram Metrics and State Bit Budgets）"}
+[检查你的理解]{.kicker}
 
-Test your understanding with these three questions:
+用下面三个问题检验你的理解：
 
-1. Why does sentence-level BLEU with $k = 4$ give exactly $0.0$ to the six-word near miss *we will visits our grandparents tomorrow*, although five of its six words are right?
-2. Why do we evaluate string reversal accuracy under teacher forcing when measuring the capacity of the encoder state $\mathbf{c}$?
-3. If a width-$64$ encoder achieves $100\%$ reversal accuracy on random strings of length $T = 8$ over a $16$-letter alphabet, how many effective bits per state coordinate is it transmitting?
+1. 为什么 $k = 4$ 的句子级 BLEU 给六个词的近似错误 *we will visits our grandparents tomorrow* 打出恰好 $0.0$，尽管六个词里有五个是对的？
+2. 测量编码器状态 $\mathbf{c}$ 的容量时，为什么要在教师强制下评估字符串反转的准确率？
+3. 若宽度为 $64$ 的编码器，在 $16$ 个字母的字母表上、对长度 $T = 8$ 的随机字符串达到 $100\%$ 的反转准确率，它在每个状态坐标上传输了多少有效比特？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. Every word 4-gram of a six-word sentence contains word 3, so the wrong *visits* leaves no 4-gram matching and $p_4 = 0$, which zeroes the product.
-2. Under free-running decoding, a single wrong token at step $t'=1$ shifts the decoder's recurrent trajectory and corrupts later steps; because the random letters are independent, teacher forcing leaks zero information about $y_{t'}$ while isolating what $\mathbf{c}$ contains.
-3. Each letter carries $\log_2 16 = 4$ bits, so $8$ letters carry $32$ bits across $64$ floats: **$0.5\text{ effective bits per float}$** (out of $32$ raw bits).
+1. 六个词的句子里，每一个词 4 元语法都包含第 3 个词，因此写错的 *visits* 使没有一个 4 元语法对得上，$p_4 = 0$，乘积就被打成零。
+2. 自由运行着解码时，$t'=1$ 步一个错误词元就会把解码器的循环轨迹带偏，并污染后面的步；随机字母相互独立，教师强制关于 $y_{t'}$ 泄漏的信息为零，同时把 $\mathbf{c}$ 里装了什么单独隔出来。
+3. 每个字母携带 $\log_2 16 = 4$ 比特，于是 $8$ 个字母把 $32$ 比特放在 $64$ 个浮点数上：**$0.5\text{ effective bits per float}$**（原始比特有 $32$ 个）。
 :::
 :::
 
-::: {.slide title="Summary: Sequence-to-Sequence Learning and Capacity"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：序列到序列学习与容量（Summary: Sequence-to-Sequence Learning and Capacity）"}
+[要点]{.kicker}
 
-| Component / Concept | Mathematical Form | Key Property / Limitation |
+| 组成部分 / 概念 | 数学形式 | 关键性质 / 限制 |
 | :--- | :--- | :--- |
-| **Encoder** | $\mathbf{c} = f_{\text{enc}}(x_1, \ldots, x_T) \in \mathbb{R}^d$ | Compresses variable-length source into fixed-size vector $\mathbf{c}$ |
-| **Autoregressive Decoder** | $\prod_{t'=1}^{T'} P(y_{t'} \mid y_{<t'}, \mathbf{c})$ | Assumes $\mathbf{c}$ retains all source information needed by target |
-| **chrF Metric** | $F_2 = \frac{5PR}{4P + R}$ on character $1\ldots 6$-grams | Robust to inflections & tokenization; rewards partial stem overlap |
-| **BLEU Metric** | $\exp(\min(0, 1 - \ell_{\text{ref}}/\ell_{\text{cand}})) \prod_{n=1}^k p_n^{w_n}$ | Geometric product collapses to $0$ on sentence level if any $p_n = 0$ |
-| **Fixed-Vector Bottleneck** | $4T$ bits of random string in $d$ floats | Trained GRU packs $< 1\text{ bit/float}$ ($0.99 \to 0.26$ from $T=8 \to 64$ at $d=64$) |
-| **Architectural Remedies** | Cross-attention ($O(T)$ cache) vs. Matrix state ($O(1)$) | Attention stores all tokens; §{sec_linear-recurrence}–§{num:sec_hybrids} build fast, high-capacity states |
+| **编码器** | $\mathbf{c} = f_{\text{enc}}(x_1, \ldots, x_T) \in \mathbb{R}^d$ | 把可变长度的源序列压成固定大小的向量 $\mathbf{c}$ |
+| **自回归解码器** | $\prod_{t'=1}^{T'} P(y_{t'} \mid y_{<t'}, \mathbf{c})$ | 假定 $\mathbf{c}$ 留住了目标所需的全部源信息 |
+| **chrF 指标** | $F_2 = \frac{5PR}{4P + R}$，作用在字符 $1\ldots 6$ 元语法上 | 对屈折和分词都稳；奖励词干的部分重叠 |
+| **BLEU 指标** | $\exp(\min(0, 1 - \ell_{\text{ref}}/\ell_{\text{cand}})) \prod_{n=1}^k p_n^{w_n}$ | 几何乘积在句子级上，只要任一 $p_n = 0$ 就塌成 $0$ |
+| **固定向量瓶颈** | $d$ 个浮点数里、随机字符串的 $4T$ 比特 | 训练好的 GRU 装填 $< 1\text{ bit/float}$（$d=64$ 时，从 $T=8 \to 64$，$0.99 \to 0.26$） |
+| **架构上的补救** | 交叉注意力（$O(T)$ 缓存）对上矩阵状态（$O(1)$） | 注意力存下全部词元；§{sec_linear-recurrence}–§{num:sec_hybrids} 构建又快、容量又高的状态 |
 :::
 

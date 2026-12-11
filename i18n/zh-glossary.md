@@ -400,3 +400,9 @@
 | half-life | 半衰期（half-life） |
 | spectral radius | 谱半径（spectral radius） |
 | dual form | 对偶形式（dual form） |
+| additive write | 加法写入（additive write）；LSTM 记忆元上的逐元素加法仍写「加法」 |
+| arm（实验里的一支配置） | 实验臂（arm）；专门用来对照的一支写对照臂 |
+| cross-talk | 串扰（cross-talk）；与键之间的干扰（interference）分开 |
+| dyadic | 二进（dyadic） |
+| fast weight / slow weight | 快速权重（fast weight）/ 慢速权重（slow weight） |
+| shim（仅构建的垫片文件） | 垫片（shim） |

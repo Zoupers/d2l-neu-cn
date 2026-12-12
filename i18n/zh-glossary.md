@@ -367,3 +367,42 @@
 | exponential moving average, EMA | 指数移动平均（exponential moving average, EMA） |
 | nat | 奈特（nat）；不要写成「纳特」 |
 | TinyLM, FashionCNN | 不译 |
+
+## 状态空间模型
+
+| 英文 | 中文 |
+|---|---|
+| state space model, SSM | 状态空间模型（state space model, SSM） |
+| gated recurrent network | 门控循环网络（gated recurrent network） |
+| forget / input / output / update / reset gate | 遗忘门 / 输入门 / 输出门 / 更新门 / 重置门 |
+| memory cell | 记忆元（memory cell）；不要写成「细胞」或「记忆单元」 |
+| long short-term memory, LSTM | 长短期记忆（long short-term memory, LSTM） |
+| gated recurrent unit, GRU | 门控循环单元（gated recurrent unit, GRU） |
+| minimal GRU, minGRU | 最小 GRU（minimal GRU, minGRU）；后文写 minGRU |
+| linear recurrence | 线性循环（linear recurrence） |
+| sequence-to-sequence | 序列到序列（sequence-to-sequence） |
+| scan / parallel scan / associative scan | 扫描（scan）/ 并行扫描（parallel scan）/ 结合扫描（associative scan） |
+| selective state space model | 选择性状态空间模型（selective state space model） |
+| selective copying | 选择性复制（selective copying） |
+| discretization | 离散化（discretization） |
+| associative memory | 联想记忆（associative memory） |
+| gated linear attention, GLA | 门控线性注意力（gated linear attention, GLA） |
+| delta rule | delta 规则（delta rule） |
+| chunked computation | 分块计算（chunked computation） |
+| hybrid architecture | 混合架构（hybrid architecture） |
+| delayed recall | 延迟回忆（delayed recall） |
+| associative recall | 联想回忆（associative recall） |
+| rebinding | 重新绑定（rebinding） |
+| state tracking | 状态跟踪（state tracking） |
+| short convolution | 短卷积（short convolution） |
+| chrF / BLEU | 不译 |
+| S4, S4D, HiPPO, Mamba, DeltaNet, GatedDeltaNet | 不译；Gated DeltaNet 首次可写门控 DeltaNet |
+| half-life | 半衰期（half-life） |
+| spectral radius | 谱半径（spectral radius） |
+| dual form | 对偶形式（dual form） |
+| additive write | 加法写入（additive write）；LSTM 记忆元上的逐元素加法仍写「加法」 |
+| arm（实验里的一支配置） | 实验臂（arm）；专门用来对照的一支写对照臂 |
+| cross-talk | 串扰（cross-talk）；与键之间的干扰（interference）分开 |
+| dyadic | 二进（dyadic） |
+| fast weight / slow weight | 快速权重（fast weight）/ 慢速权重（slow weight） |
+| shim（仅构建的垫片文件） | 垫片（shim） |

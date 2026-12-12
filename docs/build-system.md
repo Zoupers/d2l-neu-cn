@@ -1727,6 +1727,32 @@ runs reproduced the registered lens and SAE files bit for bit. The CPU path
 Regenerate, upload, then run the notebook once
 more without `D2L_RERUN` and capture that run.
 
+**Chapter 22's regenerations (`tools/hw_regen.py`).** Chapter 22 (Hardware)
+never regenerates through a notebook. Its committed box measurements have
+short names in `d2l.HW_ARTIFACTS` (`box-microbench`, `box-workloads`,
+`box-moe`, `box-storage`, `box-p2p`, `box-net`, `box-coll`, `box-power`;
+keyed registries, like `HW_CAMPAIGNS` and `HW_STATIC`, so a page literal
+reaches one entry and its `DATA_HUB` key; the static tables are named
+`hw-chip-specs`, `hw-prices`, ..., so a bare word such as `'prices'` on
+another chapter's page matches no shard). `python tools/hw_regen.py <name>`
+sets `D2L_RERUN=<name>`, runs the driver of `d2l.HW_JOBS[<name>]` in three
+processes one after the other, combines them (median of the per-process
+medians), refuses to pack if a foreign process was on a measured card, and
+writes `../data/lm/rerun/ch22/<next key>.tar` (or `.jsonl.gz`) with its sha1;
+it never edits a tracked file and refuses to overwrite an earlier folder
+(`--replace`). Run it under a GPU-lock helper with the cards the name needs.
+`D2L_RERUN=1` is refused for the chapter (`d2l._hw_regenerating`). The
+library's one load-or-measure function is `d2l._hw_result` (its stored
+configuration must equal the page's call, then one live agreement line).
+`tools/hw_regen.py --prefetch` fetches every registered chapter-22 key and
+the pinned model configurations before a capture run. The benchmark tools
+(fio, nvbandwidth, nccl-tests against the torch wheel's NCCL,
+`p2pBandwidthLatencyTest`) are built without root by
+`bash tools/build_hw_tools.sh [PREFIX]` (default `data/hw-tools`; pinned
+tags and commits, `versions.json`); `d2l.hw_bin` reads `D2L_HW_BIN`, else
+`../data/hw-tools/bin`, and every notebook falls back to `torch.distributed`
+or the committed logs without them.
+
 **18.7's capture (`api.md`, locked).** Measured 2026-11-13 on one RTX 4090
 (whole card, `GPU_SLOTS_PER="0,0,0,3"`): the record run
 (`D2L_API_MODE=record make rerun-locked FILES=chapter_lm-pretrained/api.md
@@ -2393,7 +2419,7 @@ consumes.
 | `make/venvs.mk` | UV framework venvs and `.venv-lm` (§6.4.2), mxnet preflight, Quarto build venv, `kernels` |
 | `make/lib.mk` | `d2l/.built` (rebuilt from `#@save` blocks) |
 | `make/figures.mk` | committed illustrative SVGs (incremental; see below) |
-| `make/store.mk` | committed outputs store — `capture-outputs`, `audit-outputs`, `verify-outputs-fresh`, `refresh-stale`, `render-fresh`, `test-trap`, `test-lm`, `locks`, `rerun-locked` |
+| `make/store.mk` | committed outputs store — `capture-outputs`, `audit-outputs`, `verify-outputs-fresh`, `refresh-stale`, `render-fresh`, `test-trap`, `test-lm`, `prune-data`, `locks`, `rerun-locked` |
 | `make/notebooks.mk` | Notebook generation and execution: `MANIFEST.mk`, `.d` files, `EXEC_RULE`, `run-notebooks-<fw>`, `run-all-notebooks` (which call `notebook_scheduler.py`) |
 | `make/hosted.mk` | hosted/Colab notebook staging + downloadable zips |
 | `make/render.mk` | `html`, `pdf-<fw>`, `pdfs`, `pdf-parts`, `pdf-preflight`, `slides-<fw>`, `slides` |
@@ -2472,6 +2498,13 @@ log goes to `logs/upload-data-<TS>.log`. Rules:
   credentials file is present.
 - `tools/upload_data_r2.py --delete KEY...` removes keys; outside a `_test/`
   folder it also needs `--force`. Use `lm/_test/` for trial uploads.
+- **Pruning.** `make prune-data` (`tools/prune_lm_data.py`) lists the `lm/`
+  objects whose stem no tracked file names (in a quoted string, or as a whole
+  token in a config file) on any live branch of `origin` or any tag, read in a
+  temporary bare repository so the checkout's refs stay untouched; `DELETE=1`
+  deletes them after a typed confirmation and refuses over 25% of the bytes
+  without `ALLOW_LARGE=1`. Recipe and the
+  reference rule: [build-guide §4.13a](build-guide.md#413a-pruning-unreferenced-lm-data).
 - **Do not fetch a public URL before its key exists.** The custom domain's
   Cloudflare edge caches a 404 for 8 h (`cache-control: max-age=28800`), so a
   `curl` of `https://d2l-data.smola.org/lm/<key>` made before the upload
@@ -2672,6 +2705,7 @@ yubikey-free path recorded in CLAUDE.md memory); LFS rides the same HTTPS remote
 | `tools/test_freshness_deps.py` | `make test-trap`: shard naming, the transitive `.d` closure, the preamble/alias/module shards, per-key `DATA_HUB` shards and literal-key following, the no-manifest rule (§3.4). |
 | `tools/test_build_lib_async.py` | `make test-lm`: `async def` in `#@save` blocks (standalone and inline markers, `add_to_class`, shards, docstring labels, dedup) (§3.4). |
 | `tools/upload_data_r2.py` | `make upload-data`: versioned `DATA_HUB` artifacts → R2 bucket `d2l-data`; never overwrites a key with other bytes without `--force`; prints URL and sha1, never the credentials (§6.9). |
+| `tools/prune_lm_data.py`, `tools/test_prune_lm_data.py` | `make prune-data`: dry-run list (or `--delete`) of `d2l-data` `lm/` objects that no quoted string (or whole token in a config file) on a live branch or tag names; grace period 14 days; refs fetched into a temporary bare repository; fixture test in `make test-lm` (§6.9). |
 | `tools/scan_d2l_usage.py` (keys) | Also follows string literals that name a registered `DATA_HUB` key to its `DATA_HUB.<key>.py` shard (§3.4). |
 | `tools/locks.py`, `tools/test_notebook_locks.py` | Notebook locks (§3.7): the directive parser, materialization from the store and `make locks`; the GPU-free fixture test (run by `make test-trap`). |
 | `tools/test_notebook_venvs.py` | `make test-trap`: the separate `.venv-lm` (§6.4.2): pyproject pins, routing in `runtime_env.py` and `make/notebooks.mk`, provenance (`venv`, `packages`, warn-only drift), the `d2l-lm` kernelspec. |

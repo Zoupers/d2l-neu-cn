@@ -1,22 +1,9 @@
-# Sharding the Training State
+# 切分训练状态（Sharding the Training State）
 :label:`sec_sharding`
 
-In :numref:`sec_memory_precision`, we saw that training with Adam in fp32
-stores 16 bytes per parameter—four bytes each for the weight, its gradient,
-and Adam's two moment estimates. For our 18-block, 1B-parameter GPT, that
-fixed state fills 15.1 GiB of a 24 GiB card before reading a single token, and
-data parallelism (:numref:`sec_multi_gpu`, :numref:`sec_multi_gpu_concise`)
-replicates all 16 bytes on every GPU. If we double the depth of our GPT to 36
-blocks (1.92B parameters, 28.6 GiB of state), data parallelism on four 24 GiB
-GPUs cannot train it any more than one GPU can.
+在 :numref:`sec_memory_precision` 里我们看到，用 Adam 以 fp32 训练时，每个参数（parameter）存 16 字节——权重（weight）、它的梯度（gradient），以及 Adam 的两份矩估计（moment estimate），各占 4 字节。对我们这个 18 个块（block）、10 亿参数的 GPT 来说，这份固定的状态在读入任何一个词元（token）之前，就占满了 24 GiB 卡上的 15.1 GiB，而数据并行（data parallelism）（:numref:`sec_multi_gpu`，:numref:`sec_multi_gpu_concise`）又把这 16 字节复制到每一块 GPU 上。若把 GPT 的深度加倍到 36 个块（19.2 亿参数，28.6 GiB 的状态），四块 24 GiB 的 GPU 上的数据并行，并不比一块 GPU 更能训练它。
 
-Can $k$ GPUs train a model that no single card can hold? They can, because a
-GPU needs the full weights of a block only while computing that block's
-forward or backward pass, and it never needs the full gradient or full
-optimizer state at all. Each of the $k$ GPUs can therefore store $1/k$ of the
-weights, gradients, and optimizer moments, gather each block's weights on the
-fly just before the block runs, and reduce-scatter each block's gradients as
-soon as they are produced.
+$k$ 块 GPU 能否训练一个任何单卡都放不下的模型？可以，因为一块 GPU 只在计算某个块的前向传播（forward pass）或反向传播（backward pass）时才需要该块的全部权重，而它从来都不需要完整的梯度或完整的优化器（optimizer）状态。因此 $k$ 块 GPU 中的每一块都可以只存权重、梯度和优化器矩的 $1/k$，在该块运行之前临时收集它的权重，并在梯度一产生就对它做归约散射（reduce-scatter）。
 
 ```{.python .input #sharding-setup}
 %%tab jax
@@ -65,8 +52,7 @@ import re
 from jax.sharding import NamedSharding, PartitionSpec as P
 ```
 
-We first verify on a meta/shape-only device that the 36-block GPT's $16N$
-bytes of training state exceed the 24 GiB capacity of a single RTX 4090:
+我们先在一台只保留形状的 meta 设备（device）上验证：36 个块的 GPT，其 $16N$ 字节的训练状态超过了单块 RTX 4090 的 24 GiB 容量：
 
 ```{.python .input #sharding-sharding-the-training-state-2}
 %%tab pytorch
@@ -95,100 +81,58 @@ if jax.default_backend() == 'gpu':
     print(f'JAX may allocate {limit / 2**30:.1f} GiB of one GPU')
 ```
 
-## Partitioning the Optimizer State, Gradients, and Weights
+## 划分优化器状态、梯度与权重（Partitioning the Optimizer State, Gradients, and Weights）
 :label:`subsec_mgp-fsdp`
 
-In standard data parallelism, all $k$ GPUs hold identical copies of Adam's
-moment estimates and perform identical optimizer updates. The *ZeRO*
-(*Zero Redundancy Optimizer*) family :cite:`Rajbhandari.Rasley.Ruwase.ea.2020`
-eliminates this redundancy in three cumulative stages (:numref:`tab_mgp-zero`):
+在标准的数据并行里，全部 $k$ 块 GPU 持有 Adam 矩估计的相同副本，并做相同的优化器更新。*ZeRO*（零冗余优化器，Zero Redundancy Optimizer）这一族 :cite:`Rajbhandari.Rasley.Ruwase.ea.2020` 用三个逐级累加的阶段消除这份冗余（:numref:`tab_mgp-zero`）：
 
-* **ZeRO Stage 1** partitions only the optimizer state: each GPU holds Adam's
-  two moments for $1/k$ of the parameters ($8 + 8/k$ bytes/parameter). Instead
-  of an allreduce ($=\text{reduce-scatter} + \text{all-gather}$,
-  :numref:`subsec_mg-ring`), the GPUs reduce-scatter the gradients so each GPU
-  receives the summed gradient for its $1/k$ shard, updates its own parameters,
-  and all-gathers the updated weights—moving the exact same bytes as data
-  parallelism.
-* **ZeRO Stage 2** also partitions the gradients ($4 + 12/k$ bytes/parameter):
-  as each gradient bucket fills during the backward pass, it is immediately
-  reduce-scattered and the non-owned $1 - 1/k$ gradient shards are freed,
-  again at zero extra byte cost over data parallelism.
-* **ZeRO Stage 3**, or *Fully Sharded Data Parallelism* (FSDP)
-  :cite:`Zhao.Gu.Varma.ea.2023`, shards the weights as well ($16/k$
-  bytes/parameter). Before a block runs in the forward or backward pass, an
-  all-gather assembles its full weights; immediately after the block finishes,
-  the non-owned weight shards are freed, and the block's gradients are
-  reduce-scattered (:numref:`fig_fsdp_lifecycle`).
+* **ZeRO 第 1 阶段**只划分优化器状态：每块 GPU 持有 $1/k$ 参数的 Adam 两个矩（$8 + 8/k$ 字节/参数）。各 GPU 不再做一次全归约（allreduce）（$=\text{reduce-scatter} + \text{all-gather}$，:numref:`subsec_mg-ring`），而是对梯度做归约散射，使每块 GPU 收到它那份 $1/k$ 分片上求和后的梯度，更新它自己的参数，再把更新后的权重全收集（all-gather）回来——搬动的字节与数据并行完全相同。
+* **ZeRO 第 2 阶段**把梯度也划分开（$4 + 12/k$ 字节/参数）：反向传播期间，每个梯度桶一装满就立刻做归约散射，不属于自己的 $1 - 1/k$ 梯度分片随即释放，相对数据并行仍然不增加任何字节。
+* **ZeRO 第 3 阶段**，即*完全分片的数据并行*（Fully Sharded Data Parallelism, FSDP）:cite:`Zhao.Gu.Varma.ea.2023`，把权重也分片（$16/k$ 字节/参数）。一个块在前向或反向传播中运行之前，一次全收集拼出它的全部权重；该块一结束，不属于自己的权重分片就释放，该块的梯度则做归约散射（:numref:`fig_fsdp_lifecycle`）。
 
-:Training state per GPU at the end of the backward pass, with Adam in fp32 on $k$ GPUs, and for the GPT with 36 blocks and 1.92 billion parameters on $k = 2$.
+:反向传播结束时每块 GPU 持有的训练状态；Adam 为 fp32，共 $k$ 块 GPU；36 个块、19.2 亿参数的 GPT 取 $k = 2$。
 :label:`tab_mgp-zero`
 
-| each GPU holds | weights | gradients | Adam state | bytes per parameter | GPT, $k = 2$ |
+| 每块 GPU 持有 | 权重 | 梯度 | Adam 状态 | 每参数字节数 | GPT，$k = 2$ |
 |---|---|---|---|---|---|
-| data parallelism | all | all | all | 16 | 28.6 GiB |
-| ZeRO stage 1 | all | all | $1/k$ | $8 + 8/k$ | 21.4 GiB |
-| ZeRO stage 2 | all | $1/k$ | $1/k$ | $4 + 12/k$ | 17.9 GiB |
-| ZeRO stage 3 (FSDP) | $1/k$ | $1/k$ | $1/k$ | $16/k$ | 14.3 GiB |
+| 数据并行 | 全部 | 全部 | 全部 | 16 | 28.6 GiB |
+| ZeRO 第 1 阶段 | 全部 | 全部 | $1/k$ | $8 + 8/k$ | 21.4 GiB |
+| ZeRO 第 2 阶段 | 全部 | $1/k$ | $1/k$ | $4 + 12/k$ | 17.9 GiB |
+| ZeRO 第 3 阶段（FSDP） | $1/k$ | $1/k$ | $1/k$ | $16/k$ | 14.3 GiB |
 
-![The life of one block's weights under FSDP on one GPU. Between uses the
-block is sharded, and each GPU holds $1/k$ of it; the other blocks stay
-sharded throughout. An all-gather assembles the whole block for its forward
-pass, after which it is released. A second all-gather assembles it for the
-backward pass, after which it is released again, and a reduce-scatter
-leaves each GPU with its share of the
-gradients.](../img/mdl-perf-fsdp-lifecycle.svg)
+![FSDP 下，一块 GPU 上某个块的权重的一生。两次使用之间，这个块是分片的，每块 GPU 持有它的 $1/k$；其余的块始终保持分片。一次全收集为前向传播拼出整个块，用完即释放。第二次全收集为反向传播再拼一次，用完再次释放，一次归约散射则让每块 GPU 留下它那一份梯度。](../img/mdl-perf-fsdp-lifecycle.svg)
 :label:`fig_fsdp_lifecycle`
 
-Because FSDP performs two all-gathers (forward and backward) and one
-reduce-scatter of $S = 4N$ bytes per step—three collective phases where a ring
-allreduce performs two—it moves **$1.5\times$ the communication volume of data
-parallelism**. :numref:`tab_collectives` summarizes the four primary
-collectives used across parallel training, and :numref:`fig_collectives`
-shows what each one moves between two GPUs.
+因为 FSDP 每步对 $S = 4N$ 字节做两次全收集（前向与反向）和一次归约散射——三次集合通信（collective）阶段，而一次环全归约（ring allreduce）只有两次——它搬动的通信量是数据并行的 **$1.5\times$**。:numref:`tab_collectives` 汇总了并行训练里用到的四种主要集合通信，:numref:`fig_collectives` 画出每一种在两块 GPU 之间搬动什么。
 
-![The four collectives as data movement between two GPUs, before and after.
-GPU 0 starts with the chunks $a_0, a_1$ and GPU 1 with $b_0, b_1$; for
-all-gather, GPU $g$ starts with only its own shard, chunk $g$. Raw chunks are
-blue and sums are green.](../img/mdl-perf-collectives.svg)
+![四种集合通信在两块 GPU 之间的数据移动，前后对照。GPU 0 起步时持有块 $a_0, a_1$，GPU 1 持有 $b_0, b_1$；对全收集而言，GPU $g$ 起步时只有它自己的分片，即块 $g$。原始的块为蓝色，和为绿色。](../img/mdl-perf-collectives.svg)
 :label:`fig_collectives`
 
-:The collective operations behind data-parallel and sharded training.
+:数据并行与分片训练背后的集合通信。
 :label:`tab_collectives`
 
-| collective | what every GPU ends with | where it appears |
+| 集合通信 | 每块 GPU 最终得到什么 | 出现在哪里 |
 |---|---|---|
-| allreduce | the full sum | gradients in data parallelism |
-| reduce-scatter | one $1/k$ shard of the sum | gradients in ZeRO and FSDP |
-| all-gather | every shard, concatenated | weights in ZeRO and FSDP |
-| all-to-all | a distinct slice from each GPU | token routing in mixtures of experts (:numref:`sec_moe`) |
+| 全归约 | 完整的和 | 数据并行中的梯度 |
+| 归约散射 | 和的一份 $1/k$ 分片 | ZeRO 与 FSDP 中的梯度 |
+| 全收集 | 每一个分片，拼接起来 | ZeRO 与 FSDP 中的权重 |
+| 全交换（all-to-all） | 来自每块 GPU 的各不相同的一段 | 专家混合（mixture of experts）中的词元路由（token routing）（:numref:`sec_moe`） |
 
-## Memory and Communication
+## 显存与通信（Memory and Communication）
 
-Let us predict the peak memory and step time of our 36-block GPT under FSDP on
-$k = 2$ GPUs, with 2 sequences of 1,024 tokens per GPU and per-block activation
-checkpointing (:numref:`subsec_mp-checkpointing`).
+我们来预测 36 个块的 GPT 在 FSDP 下、$k = 2$ 块 GPU 上的峰值显存和步时间：每块 GPU 两条长度为 1,024 个词元的序列，并按块做激活检查点（activation checkpointing）（:numref:`subsec_mp-checkpointing`）。
 
-* **Memory:** The sharded training state takes $16N/2 = 14.3$ GiB per GPU.
-  Checkpointed activations take ~1 MiB/token (~2 GiB for 2,048 tokens), and one
-  or two currently gathered blocks (~0.2 GB each) bring peak memory to at most
-  **~17 GiB** per GPU—comfortably below 24 GiB.
-* **Communication:** Each of the three collective phases sends $(k-1)S/k$
-  bytes per GPU, giving a total communication time of
+* **显存：** 分片后的训练状态是每块 GPU $16N/2 = 14.3$ GiB。检查点保存的激活大约每词元 1 MiB（2,048 个词元约 2 GiB），再加上当前收集着的一两个块（每个约 0.2 GB），峰值显存最多约 **17 GiB**/GPU——舒适地低于 24 GiB。
+* **通信：** 三个集合通信阶段里，每一个都让每块 GPU 发送 $(k-1)S/k$ 字节，于是总的通信时间为
 
   $$
   t_\textrm{comm} = \frac{3(k-1)}{k}\,S\,\beta_\textrm{link}.
   $$
   :eqlabel:`eq_fsdp_comm`
 
-  Notice the key scaling property of FSDP: **adding more GPUs divides the
-  state memory per GPU by $k$, but the bytes each GPU sends per step grow from
-  $1.5S$ (at $k = 2$) toward $3S$ (at large $k$)**. Only processing more tokens
-  per GPU or using a faster interconnect reduces the communication share of a
-  step.
+  注意 FSDP 的关键缩放性质：**再增加 GPU，会把每块 GPU 的状态显存除以 $k$，但每块 GPU 每步发送的字节从 $1.5S$（在 $k = 2$ 时）增长到 $3S$（在很大的 $k$ 时）**。只有每块 GPU 处理更多词元，或者换用更快的互连，才能降低通信在一步里所占的份额。
 
-We first measure $\beta_\textrm{link}$ for an all-gather of 256 MiB across
-$k = 2$ GPUs:
+我们先测量 $\beta_\textrm{link}$，对象是 $k = 2$ 块 GPU 上一次 256 MiB 的全收集：
 
 ```{.python .input #sharding-memory-and-communication-1}
 %%tab pytorch
@@ -225,10 +169,7 @@ print(f'bus bandwidth = {1e-9 / beta_link:.1f} GB/s in an all-gather on {k} '
       f'GPUs (beta_link = {1e9 * beta_link:.2f} ns/byte)')
 ```
 
-Using the measured $\beta_\textrm{link}$ and the RTX 4090's 82.6 TFLOP/s tf32
-peak (`peak_flops`), we can evaluate our paper predictions for per-GPU state
-memory ($16N/k$), communication time ($3(k-1)S\beta_\textrm{link}/k$), and
-checkpointed compute time ($8NbT/P$):
+用测得的 $\beta_\textrm{link}$ 以及 RTX 4090 的 82.6 TFLOP/s tf32 峰值（`peak_flops`），可以算出纸面上的预测：每块 GPU 的状态显存（$16N/k$）、通信时间（$3(k-1)S\beta_\textrm{link}/k$），以及带检查点的计算时间（$8NbT/P$）：
 
 ```{.python .input #sharding-memory-and-communication-2}
 %%tab pytorch, jax
@@ -242,20 +183,14 @@ print(f'arithmetic at the peak, 8N bT/P: '
       f'{8 * N * b * T / peak_flops:.2f} s per step')
 ```
 
-At ~2.2 GB/s bus bandwidth over host memory, moving $1.5S = 11.5$ GB per step
-takes ~5 s, whereas the 2,048 tokens of arithmetic take only ~0.4 s. Because
-0.4 s of compute cannot hide 5 s of communication, the step should take ~5 s.
+在经由主机内存（host memory）、总线带宽（bus bandwidth）约 2.2 GB/s 的链路上，每步搬动 $1.5S = 11.5$ GB 大约要 5 s，而 2,048 个词元的算术只花约 0.4 s。因为 0.4 s 的计算藏不住 5 s 的通信，这一步应当大约是 5 s。
 
-## Sharded Training on Two GPUs
+## 在两块 GPU 上做分片训练（Sharded Training on Two GPUs）
 
-Now we run the sharded 36-block GPT step on two GPUs, constructing the model
-so that no single GPU ever materializes the full 28.6 GiB state at once.
+现在我们在两块 GPU 上跑这个分片后的、36 个块的 GPT 的一步，构造模型时让任何一块 GPU 都不会一次物化全部 28.6 GiB 的状态。
 
 :begin_tab:`pytorch`
-In PyTorch, we construct the model on the `'meta'` device, wrap each
-checkpointed block and the top-level model with `fully_shard` from
-`torch.distributed.fsdp`, materialize only this rank's shards via
-`model.to_empty(device=device)`, and initialize them in place.
+在 PyTorch 里，我们在 `'meta'` 设备上构造模型，用 `fully_shard`（来自 `torch.distributed.fsdp`）包住每一个做了检查点的块以及顶层模型，再经 `model.to_empty(device=device)` 只物化这一秩的分片，并就地初始化它们。
 :end_tab:
 
 ```{.python .input #sharding-memory-and-communication-3}
@@ -317,9 +252,7 @@ dist.destroy_process_group()
 ```
 
 :begin_tab:`pytorch`
-We now launch `TRAIN_FSDP` across $k$ processes with `d2l.torchrun` and collect
-the peak allocated memory (`peak_bytes`), step durations (`times`), and NCCL
-communication time (`comm`) from rank 0:
+现在启动 `TRAIN_FSDP`，用 `d2l.torchrun` 跑在 $k$ 个进程上，并从秩 0 收集峰值已分配显存（`peak_bytes`）、步时长（`times`）和 NCCL 通信时间（`comm`）：
 :end_tab:
 
 ```{.python .input #sharding-memory-and-communication-4}
@@ -330,9 +263,7 @@ times, comm = ranks[0]['times'], ranks[0]['comm']  # GPU 0
 ```
 
 :begin_tab:`jax`
-In JAX, `fsdp_sharding` shards each parameter tensor along its first axis
-divisible by $k$ (`P('data')`), and `create` applies this sharding constraint
-so each GPU initializes only its own shards of `model` and `opt`:
+在 JAX 里，`fsdp_sharding` 沿每个参数张量第一条能被 $k$ 整除的轴把它分片（`P('data')`），`create` 施加这条分片约束，于是每块 GPU 只初始化 `model` 和 `opt` 中属于自己的分片：
 :end_tab:
 
 ```{.python .input #sharding-memory-and-communication-5}
@@ -360,11 +291,7 @@ model, opt = create(d2l.get_key())  # Each GPU computes only its shards
 ```
 
 :begin_tab:`jax`
-Next, we wrap each block in `nnx.remat` for activation checkpointing, constrain
-every block's activation output in `loss_fn` to stay batch-sharded (`data`) so
-XLA emits FSDP's all-gathers and reduce-scatters automatically, and donate
-`model` and `opt` in `train_step` so updated state overwrites the old shards in
-place:
+接下来，我们用 `nnx.remat` 把每个块包起来以做激活检查点，并在 `loss_fn` 里把每个块的激活输出约束为保持按批量分片（`data`），使 XLA 自动发出 FSDP 的全收集和归约散射，再把 `model` 和 `opt` 在 `train_step` 里捐献出去，让更新后的状态就地覆盖旧的分片：
 :end_tab:
 
 ```{.python .input #sharding-memory-and-communication-6}
@@ -388,9 +315,7 @@ def train_step(model, opt, X):
 ```
 
 :begin_tab:`jax`
-Before running the step, we compile `train_step` on a batch-sharded token batch
-`X` of shape $(kb, T)$ and query `compiled.memory_analysis()` to check the
-per-GPU footprint of donated state and temporary buffers:
+在跑这一步之前，我们编译 `train_step`，用的是按批量分片的词元批量 `X`（形状为 $(kb, T)$），并查询 `compiled.memory_analysis()`，以检查捐献状态和临时缓冲区在每块 GPU 上的占用：
 :end_tab:
 
 ```{.python .input #sharding-memory-and-communication-7}
@@ -406,9 +331,7 @@ print(f'per GPU: weights and moments '
 ```
 
 :begin_tab:`jax`
-To verify that XLA emitted the expected FSDP collectives, `collective_megabytes`
-parses the compiled HLO text and totals the result bytes of each collective
-operation per GPU:
+为了验证 XLA 发出了预期的 FSDP 集合通信，`collective_megabytes` 解析编译后的 HLO 文本，并按每块 GPU 汇总每种集合通信的结果字节数：
 :end_tab:
 
 ```{.python .input #sharding-memory-and-communication-8}
@@ -430,8 +353,7 @@ def collective_megabytes(compiled):
 ```
 
 :begin_tab:`jax`
-Tallying the collectives in `compiled` confirms that `all-gather` (twice per
-step) and `reduce-scatter` (once per step) move the predicted byte volumes:
+清点 `compiled` 里的集合通信可以确认，`all-gather`（每步两次）和 `reduce-scatter`（每步一次）搬动的字节体积与预测相符：
 :end_tab:
 
 ```{.python .input #sharding-memory-and-communication-9}
@@ -442,8 +364,7 @@ for kind, mb in sorted(collective_megabytes(compiled).items(),
 ```
 
 :begin_tab:`jax`
-Now we warm up `train_step`, time three repetitions, and profile the step to
-record NCCL communication time (`comm`) and peak device memory (`peak_bytes`):
+现在我们预热 `train_step`，对三次重复计时，并对这一步做性能分析，记录 NCCL 通信时间（`comm`）和设备峰值显存（`peak_bytes`）：
 :end_tab:
 
 ```{.python .input #sharding-memory-and-communication-10}
@@ -456,8 +377,7 @@ comm = sum(ms for name, ms in kernels.items() if 'nccl' in name.lower()) / 1e3
 peak_bytes = jax.devices()[0].memory_stats()['peak_bytes_in_use']
 ```
 
-Finally, we report the measured per-GPU peak memory, median step duration, and
-time spent in NCCL communication kernels on GPU 0:
+最后，我们报告测得的每块 GPU 峰值显存、步时长的中位数，以及 GPU 0 花在 NCCL 通信计算核上的时间：
 
 ```{.python .input #sharding-memory-and-communication-11}
 %%tab pytorch, jax
@@ -467,126 +387,50 @@ print(f'per GPU: peak memory {peak_bytes / 2**30:.1f} GiB; '
       f'communication kernels')
 ```
 
-Both GPUs hold the 36-block model at a peak of ~16 GiB per card (under our 17
-GiB bound), and each step takes ~5.5 s, with GPU 0 spending over 90% of the
-step in NCCL communication kernels—within a sixth of our 5 s paper prediction.
-Over NVLink 5 (900 GB/s per direction), the same 11.5 GB of collectives takes
-only ~13 ms, less than a thirtieth of the 0.4 s compute time.
+两块 GPU 都以每卡约 16 GiB 的峰值持有这个 36 个块的模型（低于我们 17 GiB 的上界），每步约 5.5 s，GPU 0 把这一步的 90% 以上花在 NCCL 通信计算核上——落在我们 5 s 纸面预测的六分之一以内。在 NVLink 5 上（每个方向 900 GB/s），同样 11.5 GB 的集合通信只花约 13 ms，不到 0.4 s 计算时间的三十分之一。
 
-This comparison also shows *when* to shard: a model whose training state fits
-on a single GPU alongside a reasonable micro-batch (such as our 18-block GPT)
-trains much faster with data parallelism and gradient accumulation (which
-communicates once per global step) than with FSDP over PCIe (which re-gathers
-the weights twice on every micro-batch).
+这个对照也说明*何时*该分片：若一份训练状态连同一个合理的微批量（micro-batch）放得进单块 GPU（例如我们那个 18 个块的 GPT），用数据并行加梯度累积（gradient accumulation）（每个全局步只通信一次）会比在 PCIe 上用 FSDP 快得多，因为后者在每一个微批量上都要把权重重新收集两次。
 
-## Summary
+## 小结
 
-Data parallelism replicates all $16N$ bytes of fp32 Adam state on every GPU.
-ZeRO partitions this state across $k$ GPUs: Stage 1 shards the optimizer
-moments ($8 + 8/k$ bytes/parameter) and Stage 2 also shards the gradients
-($4 + 12/k$ bytes/parameter), both moving the exact same $2(k-1)S/k$ bytes per
-step as a ring allreduce. Stage 3 (FSDP) shards the weights as well ($16/k$
-bytes/parameter), gathering each block's weights for the forward and backward
-pass and reduce-scattering gradients at $1.5\times$ the communication volume
-of data parallelism ($3(k-1)S/k$ bytes per GPU). Sharding enables two 24 GiB
-GPUs to train a 36-block GPT whose 28.6 GiB state fits on neither card alone.
+数据并行在每块 GPU 上复制全部 $16N$ 字节的 fp32 Adam 状态。ZeRO 把这份状态划分到 $k$ 块 GPU 上：第 1 阶段分片优化器的矩（$8 + 8/k$ 字节/参数），第 2 阶段再把梯度分片（$4 + 12/k$ 字节/参数），两者每步搬动的字节都与一次环全归约完全相同，为 $2(k-1)S/k$。第 3 阶段（FSDP）把权重也分片（$16/k$ 字节/参数），为前向传播和反向传播收集每个块的权重，并以数据并行通信量的 $1.5\times$ 对梯度做归约散射（每块 GPU $3(k-1)S/k$ 字节）。分片使两块 24 GiB 的 GPU 能够训练一个 36 个块的 GPT，而它那 28.6 GiB 的状态在任何一块卡上都放不下。
 
-## Exercises
+## 练习
 
-1. **Cost of sharding.** ● Count communication per GPU and step in units
-   of $S = 4N$, the bytes of one full set of fp32 weights or gradients.
-    1. A variant of ZeRO Stage 3 keeps every gathered block in memory from its
-       forward pass until its backward pass finishes. Which collective does
-       this eliminate, and how much memory saving from :numref:`tab_mgp-zero`
-       does it give up?
-    1. Mixed-precision FSDP all-gathers weights in bf16 and reduce-scatters gradients in bf16 while keeping each GPU's master weight and Adam shards in fp32. Compare its bytes transferred per step with fp32 data parallelism, and its memory per parameter with the last row of :numref:`tab_mgp-zero`.
-    1. For the 36-block GPT on $k = 2$ GPUs at the measured
-       $\beta_\textrm{link}$, how many tokens per GPU would a step need for
-       checkpointed compute ($8N$ FLOPs/token at 83 TFLOP/s) to match the
-       communication time :eqref:`eq_fsdp_comm`? Do those activations fit on
-       the card, and why does gradient accumulation not help when FSDP
-       re-gathers weights on every micro-batch?
+1. **分片的代价。** ● 以 $S = 4N$ 为单位，数一数每块 GPU、每一步的通信；它是一整份 fp32 权重或梯度的字节数。
+    1. ZeRO 第 3 阶段的一种变体，把每个收集到的块从它的前向传播一直留在显存里，直到它的反向传播结束。这省掉了哪一种集合通信，又放弃了 :numref:`tab_mgp-zero` 里的多少显存节省？
+    1. 混合精度（mixed precision）的 FSDP 以 bf16 全收集权重、以 bf16 归约散射梯度，同时每块 GPU 的主权重（master weight）和 Adam 分片仍保持 fp32。把它每步传输的字节与 fp32 的数据并行比较，并把它的每参数显存与 :numref:`tab_mgp-zero` 的最后一行比较。
+    1. 对 $k = 2$ 块 GPU 上的 36 个块 GPT，在测得的 $\beta_\textrm{link}$ 下，一步需要每块 GPU 多少个词元，才能让带检查点的计算（83 TFLOP/s 下每词元 $8N$ 次浮点运算）与通信时间 :eqref:`eq_fsdp_comm` 持平？这些激活放得进这张卡吗？为什么当 FSDP 在每个微批量上都重新收集权重时，梯度累积帮不上忙？
 
 :begin_tab:`pytorch`
-2. [extended] **Sharded optimizer state.** ● Implement ZeRO Stage 1
-    :cite:`Rajbhandari.Rasley.Ruwase.ea.2020` by hand starting from
-    `TRAIN_DDP` (:numref:`sec_multi_gpu_concise`) with `torch.optim.Adam`.
-    1. Partition the parameter tensors across ranks so each rank owns roughly
-       $1/k$ of the parameters and runs Adam only on its owned tensors, then
-       broadcast each updated tensor from its owner with `dist.broadcast`.
-       Verify that the parameters match full DDP Adam after several steps, and
-       compare with `torch.distributed.optim.ZeroRedundancyOptimizer`.
-    1. Measure allocated and peak GPU memory at $k = 2$ and $k = 4$ with and
-       without sharding, and compare the total bytes sent by DDP allreduce plus
-       owner broadcasts against Stage 1's reduce-scatter plus all-gather.
+2. [extended] **分片的优化器状态。** ● 手工实现 ZeRO 第 1 阶段 :cite:`Rajbhandari.Rasley.Ruwase.ea.2020`，从 `TRAIN_DDP`（:numref:`sec_multi_gpu_concise`）和 `torch.optim.Adam` 出发。
+    1. 把参数张量划分到各秩，使每个秩大约拥有 $1/k$ 的参数，并且只在它拥有的张量上跑 Adam，再用 `dist.broadcast` 从拥有者广播每个更新后的张量。验证若干步之后参数与完整的 DDP Adam 相符，并与 `torch.distributed.optim.ZeroRedundancyOptimizer` 比较。
+    1. 在 $k = 2$ 与 $k = 4$ 下，测量分片与不分片时的已分配显存和峰值显存，并把 DDP 全归约加上拥有者广播所发送的总字节，与第 1 阶段的归约散射加全收集比较。
 
-3. [code] **Tensor versus data parallelism.** ● Consider the MLP block
-    $\mathbf{Y} = \phi(\mathbf{X}\mathbf{W}_1)\mathbf{W}_2$ with
-    $\mathbf{X} \in \mathbb{R}^{n \times d}$,
-    $\mathbf{W}_1 \in \mathbb{R}^{d \times 4d}$, and
-    $\mathbf{W}_2 \in \mathbb{R}^{4d \times d}$ across $k$ devices. Tensor
-    parallelism (:numref:`fig_splitting`, :cite:`shoeybi2019megatron`) splits
-    $\mathbf{W}_1$ column-wise and $\mathbf{W}_2$ row-wise.
-    1. Show that each device can compute a partial $n \times d$ output without
-       communication and that summing the $k$ partial outputs gives
-       $\mathbf{Y}$. Which collective does the forward pass need, and which
-       does the backward pass need for $\nabla_{\mathbf{X}}$?
-    1. Compare the values sent per device and step under tensor parallelism
-       versus data parallelism, and find the token count $n$ below which
-       tensor parallelism sends less data. Why is tensor parallelism
-       nevertheless restricted to fast intra-node NVLink domains?
-    1. Using `parallelize_module` with `ColwiseParallel()` and
-       `RowwiseParallel()` on a 1D `DeviceMesh`, count the forward and
-       backward collectives with `CommDebugMode`.
+3. [code] **张量并行对数据并行。** ● 考虑 MLP 块 $\mathbf{Y} = \phi(\mathbf{X}\mathbf{W}_1)\mathbf{W}_2$，其中 $\mathbf{X} \in \mathbb{R}^{n \times d}$，$\mathbf{W}_1 \in \mathbb{R}^{d \times 4d}$，$\mathbf{W}_2 \in \mathbb{R}^{4d \times d}$，跨 $k$ 台设备。张量并行（tensor parallelism）（:numref:`fig_splitting`，:cite:`shoeybi2019megatron`）把 $\mathbf{W}_1$ 按列切开、把 $\mathbf{W}_2$ 按行切开。
+    1. 证明每台设备都能在不通信的情况下算出一份部分的 $n \times d$ 输出，并且把 $k$ 份部分输出加起来就得到 $\mathbf{Y}$。前向传播需要哪一种集合通信，反向传播为了 $\nabla_{\mathbf{X}}$ 又需要哪一种？
+    1. 比较张量并行与数据并行下每台设备、每一步发送的值，并求出词元数 $n$ 的下界：低于它时张量并行发送的数据更少。为什么张量并行仍然被限制在节点内很快的 NVLink 域里？
+    1. 用 `parallelize_module` 配上 `ColwiseParallel()` 和 `RowwiseParallel()`，放在一维的 `DeviceMesh` 上，并用 `CommDebugMode` 数一数前向与反向的集合通信。
    :exlabel:`ex_mgp-tensor`
 :end_tab:
 
 :begin_tab:`jax`
-2. [extended] **Sharded optimizer state.** ● Implement ZeRO Stage 1
-    :cite:`Rajbhandari.Rasley.Ruwase.ea.2020` declaratively starting from
-    `train_step` (:numref:`sec_multi_gpu_concise`) with `optax.adam`. Keep the
-    model parameters replicated (`P()`), and place the leaves of
-    `nnx.state(opt)` with `fsdp_sharding`.
-    1. Ensure parameters remain replicated at the end of `train_step` via
-       `jax.sharding.reshard` if needed, and verify that multi-step parameter
-       updates match replicated Adam.
-    1. Inspect the compiled step with `collective_megabytes` and compare its collectives and live/peak memory at $k = 2$ and $k = 4$ against :numref:`tab_mgp-zero`.
+2. [extended] **分片的优化器状态。** ● 用声明的方式实现 ZeRO 第 1 阶段 :cite:`Rajbhandari.Rasley.Ruwase.ea.2020`，从 `train_step`（:numref:`sec_multi_gpu_concise`）和 `optax.adam` 出发。模型参数保持复制（`P()`），放置 `nnx.state(opt)` 的叶子时用 `fsdp_sharding`。
+    1. 保证参数在 `train_step` 结束时仍然复制，如有需要经 `jax.sharding.reshard`，并验证多步的参数更新与复制的 Adam 相符。
+    1. 用 `collective_megabytes` 检查编译后的这一步，并在 $k = 2$ 与 $k = 4$ 下把它的集合通信以及存活/峰值显存与 :numref:`tab_mgp-zero` 比较。
 
-3. [code] **Tensor versus data parallelism.** ● Consider the MLP block
-    $\mathbf{Y} = \phi(\mathbf{X}\mathbf{W}_1)\mathbf{W}_2$ with
-    $\mathbf{X} \in \mathbb{R}^{n \times d}$,
-    $\mathbf{W}_1 \in \mathbb{R}^{d \times 4d}$, and
-    $\mathbf{W}_2 \in \mathbb{R}^{4d \times d}$ across $k$ devices. Tensor
-    parallelism (:numref:`fig_splitting`, :cite:`shoeybi2019megatron`) splits
-    $\mathbf{W}_1$ column-wise (`P(None, 'data')`) and $\mathbf{W}_2$ row-wise
-    (`P('data', None)`).
-    1. Show that each device can compute a partial $n \times d$ output without
-       communication and that summing the $k$ partial outputs gives
-       $\mathbf{Y}$. Which collective does the forward pass need, and which
-       does the backward pass need for $\nabla_{\mathbf{X}}$?
-    1. Compare the values sent per device and step under tensor parallelism
-       versus data parallelism, and find the token count $n$ below which
-       tensor parallelism sends less data. Why is tensor parallelism
-       nevertheless restricted to fast intra-node NVLink domains?
-    1. Place $\mathbf{W}_1$ with `P(None, 'data')`, $\mathbf{W}_2$ with
-       `P('data', None)`, and $\mathbf{X}$ replicated on an `Auto` mesh, jit
-       the forward and backward pass, and inspect the emitted collectives.
+3. [code] **张量并行对数据并行。** ● 考虑 MLP 块 $\mathbf{Y} = \phi(\mathbf{X}\mathbf{W}_1)\mathbf{W}_2$，其中 $\mathbf{X} \in \mathbb{R}^{n \times d}$，$\mathbf{W}_1 \in \mathbb{R}^{d \times 4d}$，$\mathbf{W}_2 \in \mathbb{R}^{4d \times d}$，跨 $k$ 台设备。张量并行（:numref:`fig_splitting`，:cite:`shoeybi2019megatron`）把 $\mathbf{W}_1$ 按列切开（`P(None, 'data')`）、把 $\mathbf{W}_2$ 按行切开（`P('data', None)`）。
+    1. 证明每台设备都能在不通信的情况下算出一份部分的 $n \times d$ 输出，并且把 $k$ 份部分输出加起来就得到 $\mathbf{Y}$。前向传播需要哪一种集合通信，反向传播为了 $\nabla_{\mathbf{X}}$ 又需要哪一种？
+    1. 比较张量并行与数据并行下每台设备、每一步发送的值，并求出词元数 $n$ 的下界：低于它时张量并行发送的数据更少。为什么张量并行仍然被限制在节点内很快的 NVLink 域里？
+    1. 用 `P(None, 'data')` 放置 $\mathbf{W}_1$，用 `P('data', None)` 放置 $\mathbf{W}_2$，把 $\mathbf{X}$ 复制到一张 `Auto` 网格上，对前向传播和反向传播做 jit，并检查发出的集合通信。
    :exlabel:`ex_mgp-tensor`
 :end_tab:
 
-4. **Prefetching the next block.** In the forward pass under FSDP, let $g$ be
-   the all-gather time of one block and $c$ its compute time. Without overlap,
-   $L$ blocks take $L(g + c)$; prefetching issues the all-gather of block
-   $l + 1$ while block $l$ computes.
-    1. Show that prefetching reduces the forward pass time to
-       $g + (L-1)\max(g, c) + c$, and explain why no schedule can do better
-       than $L\max(g, c)$.
-    1. Evaluate $g$ and $c$ for one block of the 36-block GPT ($50$M
-       parameters, 2,048 tokens/GPU, 83 TFLOP/s) on our PCIe link versus
-       NVLink 5 (900 GB/s), and state how much prefetching saves on each
-       interconnect.
+4. **预取下一个块。** 在 FSDP 下的前向传播里，设 $g$ 为一个块的全收集时间，$c$ 为它的计算时间。没有重叠时，$L$ 个块耗时 $L(g + c)$；预取会发出块 $l + 1$ 的全收集，与此同时块 $l$ 在计算。
+    1. 证明预取把前向传播的时间降到 $g + (L-1)\max(g, c) + c$，并解释为什么没有任何调度能好过 $L\max(g, c)$。
+    1. 算出 $g$ 和 $c$：对象是 36 个块的 GPT 里的一个块（$50$ M 个参数，每块 GPU 2,048 个词元，83 TFLOP/s），链路是我们的 PCIe 对 NVLink 5（900 GB/s），并说明预取在每一种互连上省下多少。
 
-[Discussions](https://d2l.discourse.group/t/36886)
+[讨论](https://d2l.discourse.group/t/36886)
 
 <!-- slides -->
 
@@ -594,28 +438,28 @@ GPUs to train a 36-block GPT whose 28.6 GiB state fits on neither card alone.
 ::: {.cover}
 [Dive into Deep Learning · §13.7]{.kicker}
 
-ZeRO and Fully Sharded Data Parallelism (FSDP)<br>**16N state bottleneck · ZeRO stages 1–3 · all-gather & reduce-scatter · FSDP lifecycle · communication vs. memory**
+ZeRO 与完全分片的数据并行（FSDP）（ZeRO and Fully Sharded Data Parallelism (FSDP)）<br>**16N 的状态瓶颈 · ZeRO 第 1–3 阶段 · 全收集与归约散射 · FSDP 的生命周期 · 通信对显存**
 :::
 :::
 
-::: {.slide title="When the 16N Parameter State Alone Exceeds GPU Memory"}
-[Motivation]{.kicker}
+::: {.slide title="何时仅 16N 的参数状态就超过 GPU 显存（When the 16N Parameter State Alone Exceeds GPU Memory）"}
+[动机]{.kicker}
 
-Doubling our 1B-parameter GPT from $18$ to $36$ blocks (width $d = 2048$) produces a $1.92\text{B}$-parameter model whose `float32` Adam state ($16N$ bytes) no longer fits on a $24\text{ GiB}$ RTX 4090:
+把我们 10 亿参数的 GPT 从 $18$ 个块加倍到 $36$ 个块（宽度 $d = 2048$），得到一个 $1.92\text{B}$ 参数的模型，它的 `float32` Adam 状态（$16N$ 字节）不再放得进一块 $24\text{ GiB}$ 的 RTX 4090：
 
 @!sharding-sharding-the-training-state-2
 
-- **Why data parallelism cannot help:** Standard DDP replicates all $16\text{ B/param}$ ($28.6\text{ GiB}$) on every GPU, so four $24\text{ GiB}$ cards run out of memory before processing a single token just like one card does.
+- **为什么数据并行帮不上忙：** 标准的 DDP 在每块 GPU 上复制全部 $16\text{ B/param}$（$28.6\text{ GiB}$），于是四块 $24\text{ GiB}$ 的卡在处理任何一个词元之前就耗尽显存，和一块卡一样。
 :::
 
-::: {.slide title="Why Replicating State Across k GPUs Is Redundant"}
-[Core Insight]{.kicker}
+::: {.slide title="为什么把状态复制到 k 块 GPU 上是冗余的（Why Replicating State Across k GPUs Is Redundant）"}
+[核心观察]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Weights ($\mathbf{W}_\ell$, $4\text{ B/param}$):** Needed only while block $\ell$ executes its forward or backward pass.
-- **Gradients ($\nabla\mathbf{W}_\ell$, $4\text{ B/param}$):** Needed only from block $\ell$'s backward pass until the optimizer step.
-- **Adam Moments ($\mathbf{m}, \mathbf{v}$, $8\text{ B/param}$):** Touched **only inside the elementwise Adam update** at the end of the step—each of the $k$ GPUs needs to own and update only $1/k$ of the parameters.
+- **权重（$\mathbf{W}_\ell$，$4\text{ B/param}$）：** 只在块 $\ell$ 执行它的前向传播或反向传播时才需要。
+- **梯度（$\nabla\mathbf{W}_\ell$，$4\text{ B/param}$）：** 只从块 $\ell$ 的反向传播起、直到优化器那一步才需要。
+- **Adam 的矩（$\mathbf{m}, \mathbf{v}$，$8\text{ B/param}$）：** **只在这一步末尾的逐元素 Adam 更新里**被碰到——$k$ 块 GPU 中的每一块只需拥有并更新参数的 $1/k$。
 :::
 
 ::: {.col .fig .big}
@@ -624,14 +468,14 @@ Doubling our 1B-parameter GPT from $18$ to $36$ blocks (width $d = 2048$) produc
 :::
 :::
 
-::: {.slide title="The Three ZeRO Stages: Memory per GPU vs. Stage"}
-[ZeRO Taxonomy]{.kicker}
+::: {.slide title="ZeRO 的三个阶段：每块 GPU 的显存对阶段（The Three ZeRO Stages: Memory per GPU vs. Stage）"}
+[ZeRO 的分类]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **ZeRO-1 ($8 + 8/k\text{ B/param}$):** Shards Adam moments $\mathbf{m}, \mathbf{v}$ across $k$ GPUs ($21.4\text{ GiB}$ at $k=2$ for our $1.92\text{B}$ GPT).
-- **ZeRO-2 ($4 + 12/k\text{ B/param}$):** Shards moments + gradients ($17.9\text{ GiB}$ at $k=2$) at the same $2\,\frac{k-1}{k}S$ comm volume as DDP.
-- **ZeRO-3 / FSDP ($16/k\text{ B/param}$):** Shards weights, gradients, and moments ($14.3\text{ GiB}$ at $k=2$, leaving $\sim 10\text{ GiB}$ for activations).
+- **ZeRO-1（$8 + 8/k\text{ B/param}$）：** 把 Adam 的矩 $\mathbf{m}, \mathbf{v}$ 分到 $k$ 块 GPU 上（$21.4\text{ GiB}$，在 $k=2$ 时，针对我们这个 $1.92\text{B}$ 的 GPT）。
+- **ZeRO-2（$4 + 12/k\text{ B/param}$）：** 把矩和梯度一起分片（$17.9\text{ GiB}$，在 $k=2$ 时），通信量与 DDP 相同，为 $2\,\frac{k-1}{k}S$。
+- **ZeRO-3 / FSDP（$16/k\text{ B/param}$）：** 把权重、梯度和矩都分片（$14.3\text{ GiB}$，在 $k=2$ 时，留下 $\sim 10\text{ GiB}$ 给激活）。
 :::
 
 ::: {.col .fig .big}
@@ -640,14 +484,14 @@ Doubling our 1B-parameter GPT from $18$ to $36$ blocks (width $d = 2048$) produc
 :::
 :::
 
-::: {.slide title="Collective Primitives Behind Sharded Training"}
-[Collective Operations]{.kicker}
+::: {.slide title="分片训练背后的集合通信原语（Collective Primitives Behind Sharded Training）"}
+[集合通信]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Ring Allreduce = Reduce-Scatter + All-Gather:** Decomposes a $\frac{2(k-1)}{k}S$ sum into two half-collectives of $\frac{k-1}{k}S$ bytes each.
-- **Reduce-Scatter ($\text{Full } S \to \text{Summed } S/k$):** Sums gradients across GPUs and delivers shard $j$ to owner GPU $j$.
-- **All-Gather ($\text{Shard } S/k \to \text{Full } S$):** Reconstructs full weights across GPUs just in time for a layer or after a sharded optimizer update.
+- **环全归约 = 归约散射 + 全收集：** 把一次 $\frac{2(k-1)}{k}S$ 的求和拆成两次半程集合通信，每一次 $\frac{k-1}{k}S$ 字节。
+- **归约散射（$\text{Full } S \to \text{Summed } S/k$）：** 跨 GPU 把梯度加总，并把分片 $j$ 交给拥有它的 GPU $j$。
+- **全收集（$\text{Shard } S/k \to \text{Full } S$）：** 恰好在某一层之前，或在一次分片的优化器更新之后，在各 GPU 上重建全部权重。
 :::
 
 ::: {.col .fig .big}
@@ -656,13 +500,13 @@ Doubling our 1B-parameter GPT from $18$ to $36$ blocks (width $d = 2048$) produc
 :::
 :::
 
-::: {.slide title="ZeRO Stage 1: Sharding Optimizer Moments at Free Comm"}
-[ZeRO Stage 1]{.kicker}
+::: {.slide title="ZeRO 第 1 阶段：分片优化器的矩，通信不额外增加（ZeRO Stage 1: Sharding Optimizer Moments at Free Comm）"}
+[ZeRO 第 1 阶段]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Insert Adam between the two halves of allreduce:** (1) Reduce-scatter gradients ($\frac{k-1}{k}S$), (2) update owned $1/k$ weights with owned $1/k$ Adam moments, (3) all-gather updated weights ($\frac{k-1}{k}S$).
-- **Zero extra communication bytes:** Total traffic per GPU is $\frac{2(k-1)}{k}S$, identical to standard DDP while cutting Adam state memory by $k\times$.
+- **把 Adam 插进全归约的两半之间：**（1）对梯度做归约散射（$\frac{k-1}{k}S$），（2）更新拥有的 $1/k$ 权重，所用的是拥有的 $1/k$ Adam 矩，（3）全收集更新后的权重（$\frac{k-1}{k}S$）。
+- **不增加任何通信字节：** 每块 GPU 的总流量是 $\frac{2(k-1)}{k}S$，与标准 DDP 相同，同时把 Adam 状态的显存削减 $k\times$。
 :::
 
 ::: {.col .fig .big}
@@ -671,34 +515,34 @@ Doubling our 1B-parameter GPT from $18$ to $36$ blocks (width $d = 2048$) produc
 :::
 :::
 
-::: {.slide title="ZeRO Stage 2: Streaming Reduce-Scatter of Gradients"}
-[ZeRO Stage 2]{.kicker}
+::: {.slide title="ZeRO 第 2 阶段：把梯度的归约散射流式做完（ZeRO Stage 2: Streaming Reduce-Scatter of Gradients）"}
+[ZeRO 第 2 阶段]{.kicker}
 
-Why hold all $4N$ bytes of gradients until the end of the backward pass if each GPU only updates $1/k$ of the parameters? **ZeRO Stage 2** fuses gradient release into the backward pass:
+为什么要把全部 $4N$ 字节的梯度留到反向传播结束，如果每块 GPU 只更新参数的 $1/k$？**ZeRO 第 2 阶段**把梯度的释放融合进反向传播：
 
-- **Bucketed reduce-scatter during `backward()`:** As soon as backpropagation finishes computing the gradients for a block or bucket, the GPUs immediately launch a **reduce-scatter** on that bucket.
-- **Immediate deallocation of non-owned shards:** Each GPU retains only the summed $1/k$ gradient slice that it owns and immediately frees the other $(k-1)/k$ gradient slices before the next backward block runs.
-- **Same communication volume as DDP:** Across the entire backward pass and post-step weight all-gather, each GPU still transmits $\frac{2(k-1)}{k}S$ bytes total, while never materializing the full $4N$ gradient tensor at once.
+- **在 `backward()` 期间装桶的归约散射：** 反向传播一对某个块或某个桶算完梯度，各 GPU 就立刻对该桶发起一次**归约散射**。
+- **立刻释放不属于自己的分片：** 每块 GPU 只保留它拥有的、求和后的 $1/k$ 梯度切片，并在下一个反向块运行之前立刻释放其余的 $(k-1)/k$ 梯度切片。
+- **通信量与 DDP 相同：** 跨整个反向传播以及步后的权重全收集，每块 GPU 仍然一共发送 $\frac{2(k-1)}{k}S$ 字节，同时从不一上来就物化完整的 $4N$ 梯度张量。
 :::
 
-::: {.slide title="ZeRO Stage 3 (FSDP): Block Weight Gather and Release"}
-[Fully Sharded Data Parallel]{.kicker}
+::: {.slide title="ZeRO 第 3 阶段（FSDP）：按块收集权重再释放（ZeRO Stage 3 (FSDP): Block Weight Gather and Release）"}
+[完全分片的数据并行]{.kicker}
 
 ![](../img/mdl-perf-fsdp-lifecycle.svg){width=72%}
 
-- **Sharding the weights ($16N/k$ total state):** Between uses, each GPU stores only $1/k$ of every block's weights.
-- **Per-block lifecycle:** Before block $\ell$ runs in the **forward pass**, an **all-gather** assembles its full weights in a temporary buffer, which is freed as soon as block $\ell$ finishes. In the **backward pass**, a second **all-gather** re-assembles block $\ell$'s weights, followed by a **reduce-scatter** of block $\ell$'s gradients and immediate weight release.
+- **把权重分片（总状态 $16N/k$）：** 两次使用之间，每块 GPU 只存每个块权重的 $1/k$。
+- **每个块的生命周期：** 在**前向传播**里、块 $\ell$ 运行之前，一次**全收集**在临时缓冲区里拼出它的全部权重，块 $\ell$ 一结束就释放。在**反向传播**里，第二次**全收集**重新拼出块 $\ell$ 的权重，接着对块 $\ell$ 的梯度做**归约散射**，并立刻释放权重。
 :::
 
-::: {.slide title="FSDP Communication Cost: 1.5× Data-Parallel Volume"}
-[Communication Model]{.kicker}
+::: {.slide title="FSDP 的通信代价：数据并行体积的 1.5 倍（FSDP Communication Cost: 1.5× Data-Parallel Volume）"}
+[通信模型]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$t_{\textrm{comm (FSDP)}} \;=\; \frac{3(k-1)}{k}\,S\,\beta_{\textrm{link}}$$
 
-- **$1.5\times$ DDP traffic:** Because FSDP frees gathered weights after the forward pass, it pays one extra all-gather in the backward pass ($3$ collective phases vs. $2$).
-- **Scaling law as $k$ grows:** Adding GPUs divides steady-state memory ($16N/k \downarrow$), while per-GPU communication rises from $1.5\,S$ ($k=2$) toward $3S$ ($k \to \infty$).
+- **$1.5\times$ 的 DDP 流量：** 因为 FSDP 在前向传播之后释放收集到的权重，它在反向传播里多付一次全收集（$3$ 个集合通信阶段，对 $2$ 个）。
+- **$k$ 增长时的缩放律：** 增加 GPU 会把稳态显存除下去（$16N/k \downarrow$），而每块 GPU 的通信从 $1.5\,S$（$k=2$）增长到 $3S$（$k \to \infty$）。
 :::
 
 ::: {.col .fig}
@@ -707,31 +551,31 @@ $$t_{\textrm{comm (FSDP)}} \;=\; \frac{3(k-1)}{k}\,S\,\beta_{\textrm{link}}$$
 :::
 :::
 
-::: {.slide title="Measuring All-Gather Bandwidth on Two RTX 4090s"}
-[Link Calibration]{.kicker}
+::: {.slide title="在两块 RTX 4090 上测量全收集带宽（Measuring All-Gather Bandwidth on Two RTX 4090s）"}
+[链路标定]{.kicker}
 
-Before running our 36-block GPT on $k = 2$ GPUs, we calibrate $\beta_{\textrm{link}}$ for a $256\text{ MiB}$ all-gather across two RTX 4090s:
+在 $k = 2$ 块 GPU 上跑我们这个 36 个块的 GPT 之前，我们标定 $\beta_{\textrm{link}}$，对象是两块 RTX 4090 上一次 $256\text{ MiB}$ 的全收集：
 
 @!sharding-memory-and-communication-1
 
-- **Consistent host-staged link rate:** Each GPU sends $(k-1)/k = 1/2$ of the $256\text{ MiB}$ output ($128\text{ MiB}$) at a bus bandwidth of $\sim 2.2\text{--}2.3\text{ GB/s}$ ($\beta_{\textrm{link}} \approx 0.43\text{--}0.45\text{ ns/B}$), matching the bare allreduce link rate from §{sec_multi_gpu_concise}.
+- **经主机中转的链路速率前后一致：** 每块 GPU 发送 $(k-1)/k = 1/2$，占这份 $256\text{ MiB}$ 的输出（$128\text{ MiB}$），总线带宽为 $\sim 2.2\text{--}2.3\text{ GB/s}$（$\beta_{\textrm{link}} \approx 0.43\text{--}0.45\text{ ns/B}$），与 §{sec_multi_gpu_concise} 里裸全归约的链路速率相符。
 :::
 
-::: {.slide title="Predicting Memory, Comm, and Compute for the 1.9B GPT"}
-[Step Prediction]{.kicker}
+::: {.slide title="预测 19 亿参数 GPT 的显存、通信与计算（Predicting Memory, Comm, and Compute for the 1.9B GPT）"}
+[步的预测]{.kicker}
 
-Now we predict the peak memory, communication time, and compute time of one FSDP step of our 36-block, $1.92\text{B}$-parameter GPT ($S = 4N = 7.7\text{ GB}$) on $k = 2$ GPUs with $b = 2$ sequences of $T = 1{,}024$ tokens per GPU and per-block activation checkpointing:
+现在我们预测一步 FSDP 的峰值显存、通信时间和计算时间：我们这个 36 个块、$1.92\text{B}$ 参数的 GPT（$S = 4N = 7.7\text{ GB}$），在 $k = 2$ 块 GPU 上，每块 GPU $b = 2$ 条长度为 $T = 1{,}024$ 个词元的序列，并按块做激活检查点：
 
 @!sharding-memory-and-communication-2
 
-- **Memory prediction ($\le 17\text{ GiB} < 24\text{ GiB}$):** Sharded state $16N/2 = 14.3\text{ GiB}$ + checkpointed activations ($\sim 1\text{ MiB/token} \times 2{,}048 \approx 2\text{ GiB}$) + 1–2 live gathered blocks ($\sim 0.4\text{ GiB}$) $\approx 16.7\text{ GiB}$.
-- **Time prediction ($\sim 5\text{ s}$ communication vs. $0.4\text{ s}$ compute):** At $k = 2$, each GPU transmits $1.5\,S = 11.5\text{ GB}$ over the $2.2\text{ GB/s}$ PCIe link ($\sim 5.0\text{ s}$), dwarfing the $0.4\text{ s}$ of `tf32` arithmetic ($8N$ FLOPs/token with checkpointing).
+- **显存预测（$\le 17\text{ GiB} < 24\text{ GiB}$）：** 分片状态 $16N/2 = 14.3\text{ GiB}$ + 检查点保存的激活（$\sim 1\text{ MiB/token} \times 2{,}048 \approx 2\text{ GiB}$）+ 1–2 个正活着的已收集块（$\sim 0.4\text{ GiB}$）$\approx 16.7\text{ GiB}$。
+- **时间预测（通信 $\sim 5\text{ s}$ 对计算 $0.4\text{ s}$）：** 在 $k = 2$ 时，每块 GPU 发送 $1.5\,S = 11.5\text{ GB}$，走的是 $2.2\text{ GB/s}$ 的 PCIe 链路（$\sim 5.0\text{ s}$），盖过了 $0.4\text{ s}$ 的 `tf32` 算术（带检查点时每词元 $8N$ 次浮点运算）。
 :::
 
-::: {.slide title="Meta-Device Initialization and fully_shard in PyTorch" only="pytorch"}
-[FSDP in PyTorch]{.kicker}
+::: {.slide title="PyTorch 里的 meta 设备初始化与 fully_shard（Meta-Device Initialization and fully_shard in PyTorch）" only="pytorch"}
+[PyTorch 中的 FSDP]{.kicker}
 
-To avoid ever allocating the full $28.6\text{ GiB}$ state on any single GPU during startup, we construct the model on the zero-memory `'meta'` device, shard each block with `fully_shard`, and materialize only local shards via `to_empty`:
+为了避免在启动时于任何一块 GPU 上分配全部 $28.6\text{ GiB}$ 的状态，我们在零显存的 `'meta'` 设备上构造模型，用 `fully_shard` 把每个块分片，再经 `to_empty` 只物化本地分片：
 
 ```{.python #sharding-exercises-1}
 with torch.device('meta'):      # zero-memory shape/dtype construction
@@ -744,23 +588,23 @@ model.to_empty(device=device)   # allocate only this rank's 1/k parameter shards
 opt = torch.optim.Adam(model.parameters(), lr=1e-4, fused=True)
 ```
 
-- **Why `fully_shard` wraps each block individually:** Wrapping at the block boundary ensures that only one $50\text{M}$-parameter block ($\sim 200\text{ MB}$) is all-gathered at a time rather than the entire $1.92\text{B}$-parameter model.
+- **为什么 `fully_shard` 要逐个包住每个块：** 在块的边界上包，保证一次只全收集一个 $50\text{M}$ 参数的块（$\sim 200\text{ MB}$），而不是整个 $1.92\text{B}$ 参数的模型。
 :::
 
-::: {.slide title="Avoiding Host OOM During Multi-Process FSDP Startup" only="pytorch"}
-[Initialization Discipline]{.kicker}
+::: {.slide title="避免多进程 FSDP 启动时主机内存耗尽（Avoiding Host OOM During Multi-Process FSDP Startup）" only="pytorch"}
+[初始化的纪律]{.kicker}
 
-When `torchrun` launches $k$ worker processes on a single host machine, naive model initialization can crash host RAM or GPU VRAM before FSDP even starts:
+当 `torchrun` 在一台主机上拉起 $k$ 个工作进程时，朴素的模型初始化会在 FSDP 甚至还没开始之前，就让主机内存或 GPU 显存崩溃：
 
-- **Pitfall 1 — Materializing on GPU before `fully_shard`:** Calling `d2l.GPT(**config).to(device)` before `fully_shard` allocates $4N = 7.7\text{ GB}$ on the card; for larger models ($7\text{B+}$), this immediately triggers a CUDA OOM.
-- **Pitfall 2 — $k$ copies in host RAM:** If all $k = 8$ processes construct and initialize a $30\text{ GB}$ model in CPU RAM simultaneously, they consume $8 \times 30 = 240\text{ GB}$ of host DRAM.
-- **Production pattern:** Construct on `torch.device('meta')` $\to$ apply `fully_shard` per block $\to$ allocate local $1/k$ GPU storage with `model.to_empty(device=device)` $\to$ initialize or stream checkpoints directly into the sharded `DTensor`s.
+- **陷阱 1——在 GPU 上物化，时机是 `fully_shard` 之前：** 调用 `d2l.GPT(**config).to(device)`，并且是在 `fully_shard` 之前，会在卡上分配 $4N = 7.7\text{ GB}$；对更大的模型（$7\text{B+}$），这会立刻触发 CUDA 的显存不足。
+- **陷阱 2——主机内存里的 $k$ 份拷贝：** 若全部 $k = 8$ 个进程同时在 CPU 内存里构造并初始化一个 $30\text{ GB}$ 的模型，它们会吃掉 $8 \times 30 = 240\text{ GB}$ 的主机内存。
+- **生产环境的做法：** 在 `torch.device('meta')` 上构造 $\to$ 按块施加 `fully_shard` $\to$ 用 `model.to_empty(device=device)` 分配本地 $1/k$ 的 GPU 存储 $\to$ 直接把检查点初始化或流入分片后的 `DTensor`。
 :::
 
-::: {.slide title="Declarative Parameter and Activation Sharding in JAX" only="jax"}
-[FSDP in JAX]{.kicker}
+::: {.slide title="JAX 里声明式的参数与激活分片（Declarative Parameter and Activation Sharding in JAX）" only="jax"}
+[JAX 中的 FSDP]{.kicker}
 
-In JAX, FSDP requires zero manual all-gather or reduce-scatter code: we shard each parameter tensor along its first axis divisible by $k$ (`fsdp_sharding`) and constrain each block's activation output to stay batch-sharded (`P('data')`):
+在 JAX 里，FSDP 不需要手写任何全收集或归约散射的代码：我们沿每个参数张量第一条能被 $k$ 整除的轴把它分片（`fsdp_sharding`），并把每个块的激活输出约束为保持按批量分片（`P('data')`）：
 
 ::: {.cols .vc}
 ::: {.col}
@@ -773,46 +617,46 @@ def fsdp_sharding(x):  # shard first axis divisible by k
     return NamedSharding(mesh, P())
 ```
 
-- Because block weights are sharded on `'data'` and block activations are *also* sharded on `'data'`, XLA automatically emits an all-gather of each block's weights before the matmul and a reduce-scatter of its weight gradients in the backward pass.
+- 因为块的权重沿 `'data'` 分片，块的激活*也*沿 `'data'` 分片，XLA 会在矩阵乘之前自动发出该块权重的全收集，并在反向传播里对其权重梯度做归约散射。
 :::
 
 ::: {.col .fig}
 @!sharding-memory-and-communication-9
 
-- **Exact traffic match:** In HLO result sizes ($2 \times$ sent bytes at $k=2$), all-gather produces $2S \approx 15.0\text{ GB}$ (sent $S = 7.5\text{ GB}$) and reduce-scatter produces $S/2 \approx 3.8\text{ GB}$ (sent $3.8\text{ GB}$), totaling $11.3\text{ GB} \approx 1.5\,S$.
+- **流量分毫不差：** 在 HLO 的结果大小里（发送字节数的 $2 \times$，在 $k=2$ 时），全收集产生 $2S \approx 15.0\text{ GB}$（发送 $S = 7.5\text{ GB}$），归约散射产生 $S/2 \approx 3.8\text{ GB}$（发送 $3.8\text{ GB}$），合计 $11.3\text{ GB} \approx 1.5\,S$。
 :::
 :::
 :::
 
-::: {.slide title="Inspecting XLA's Planned Per-GPU Memory and Donation" only="jax"}
-[Compiler Memory Plan]{.kicker}
+::: {.slide title="检查 XLA 计划的每块 GPU 显存与捐献（Inspecting XLA's Planned Per-GPU Memory and Donation）" only="jax"}
+[编译器的显存计划]{.kicker}
 
-Querying `compiled.memory_analysis()` before running a single step confirms that XLA's static memory plan fits comfortably inside $24\text{ GiB}$ per GPU:
+在跑任何一步之前查询 `compiled.memory_analysis()`，可以确认 XLA 的静态显存计划舒适地放进每块 GPU $24\text{ GiB}$ 以内：
 
 @!sharding-memory-and-communication-7
 
-- **Buffer donation (`donate_argnums=(0, 1)`):** Marks the old sharded weight and Adam moment buffers ($10.7\text{ GiB} = 12N/2$) as reusable in place for the updated state; without buffer donation, holding both old and new states simultaneously during the optimizer update would require $2 \times 10.7 = 21.4\text{ GiB}$ and trigger an OOM.
+- **缓冲区捐献（`donate_argnums=(0, 1)`）：** 把旧的分片权重和 Adam 矩缓冲区（$10.7\text{ GiB} = 12N/2$）标成可以就地复用，以容纳更新后的状态；没有缓冲区捐献时，优化器更新期间同时持有新旧两份状态需要 $2 \times 10.7 = 21.4\text{ GiB}$，并会触发显存不足。
 :::
 
-::: {.slide title="Measured FSDP Step: 16 GiB Peak, 90% Communication"}
-[Experimental Verification]{.kicker}
+::: {.slide title="测得的 FSDP 步：峰值 16 GiB，90% 是通信（Measured FSDP Step: 16 GiB Peak, 90% Communication）"}
+[实验核对]{.kicker}
 
-Running our 36-block, $1.92\text{B}$-parameter GPT step on two $24\text{ GiB}$ RTX 4090s confirms both our memory and timing predictions:
+跑我们这个 36 个块、$1.92\text{B}$ 参数 GPT 的一步，用的是两块 $24\text{ GiB}$ 的 RTX 4090，同时确认了显存和计时这两项预测：
 
 @!sharding-memory-and-communication-11
 
-- **Memory fits cleanly:** Each GPU peaks at **$\sim 16\text{ GiB}$** (below our $17\text{ GiB}$ bound), training a $28.6\text{ GiB}$-state model that neither card could hold alone.
-- **Communication dominates over PCIe:** Each step takes **$\sim 5.5\text{ s}$**, with GPU 0 spending over **$90\%$ of the step ($\sim 5.0\text{ s}$) inside NCCL communication kernels** and only $\sim 0.4\text{ s}$ in arithmetic.
+- **显存放得下：** 每块 GPU 的峰值是 **$\sim 16\text{ GiB}$**（低于我们 $17\text{ GiB}$ 的上界），训练的是一个状态为 $28.6\text{ GiB}$ 的模型，任何一块卡都单独放不下。
+- **在 PCIe 上通信占主导：** 每步 **$\sim 5.5\text{ s}$**，GPU 0 把这一步的 **$90\%$ 以上（$\sim 5.0\text{ s}$）花在 NCCL 通信计算核里**，算术只占 $\sim 0.4\text{ s}$。
 :::
 
-::: {.slide title="FSDP Over Host-Staged PCIe vs. NVLink 5 Fabrics"}
-[Interconnect Sensitivity]{.kicker}
+::: {.slide title="经主机中转的 PCIe 上的 FSDP 对 NVLink 5 互连（FSDP Over Host-Staged PCIe vs. NVLink 5 Fabrics）"}
+[对互连的敏感]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Host-staged PCIe 4.0 ($\sim 2.2\text{ GB/s}$):** Moving $1.5\,S = 11.5\text{ GB}$ takes $\sim 5.0\text{ s}$ vs. $0.40\text{ s}$ compute, leaving the step deeply link-bound ($\sim 7\%$ compute share).
-- **NVLink 4/5 ($450\text{--}900\text{ GB/s}$):** The same $11.5\text{ GB}$ finishes in $13\text{--}26\text{ ms}$, below the whole step's compute time on those GPUs ($14\text{--}32\text{ ms}$ at B200/H100 `bf16` peak).
-- **Block prefetching:** Overlapping block $\ell+1$'s all-gather with block $\ell$'s compute hides communication completely when $g \le c$.
+- **经主机中转的 PCIe 4.0（$\sim 2.2\text{ GB/s}$）：** 搬动 $1.5\,S = 11.5\text{ GB}$ 要 $\sim 5.0\text{ s}$，而计算是 $0.40\text{ s}$，于是这一步深陷链路受限（计算份额 $\sim 7\%$）。
+- **NVLink 4/5（$450\text{--}900\text{ GB/s}$）：** 同样的 $11.5\text{ GB}$ 在 $13\text{--}26\text{ ms}$ 内做完，低于那些 GPU 上整步的计算时间（在 B200/H100 的 `bf16` 峰值下为 $14\text{--}32\text{ ms}$）。
+- **块的预取：** 把块 $\ell+1$ 的全收集与块 $\ell$ 的计算重叠，当 $g \le c$ 时，通信被完全藏住。
 :::
 
 ::: {.col .fig .big}
@@ -821,14 +665,14 @@ Running our 36-block, $1.92\text{B}$-parameter GPT step on two $24\text{ GiB}$ R
 :::
 :::
 
-::: {.slide title="When to Shard vs. Replicate with Gradient Accumulation"}
-[Decision Guide]{.kicker}
+::: {.slide title="何时分片，何时用梯度累积来复制（When to Shard vs. Replicate with Gradient Accumulation）"}
+[决策指南]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **When $16N$ fits (e.g., 1B GPT on $24\text{ GiB}$):** Use **DDP + gradient accumulation**—GPUs communicate only **once per global step** after all $m$ micro-batches finish.
-- **Why FSDP loses over PCIe on accumulated steps:** FSDP frees weights after every block, forcing it to re-gather all weights **twice on every single micro-batch** ($2m\times$ extra PCIe traffic).
-- **Escalation ladder:** DDP $\to$ ZeRO-1/2 $\to$ ZeRO-3 (FSDP) only as memory demands require.
+- **当 $16N$ 放得下时（例如 10 亿参数的 GPT 放在 $24\text{ GiB}$ 上）：** 用 **DDP + 梯度累积**——全部 $m$ 个微批量做完之后，GPU **每个全局步只通信一次**。
+- **为什么 FSDP 在累积的步上、在 PCIe 上吃亏：** FSDP 在每个块之后释放权重，迫使它在**每一个微批量上都把全部权重重新收集两次**（多出 $2m\times$ 的 PCIe 流量）。
+- **升级的阶梯：** DDP $\to$ ZeRO-1/2 $\to$ 只有在显存要求迫使时才用 ZeRO-3（FSDP）。
 :::
 
 ::: {.col .fig .big}
@@ -837,32 +681,31 @@ Running our 36-block, $1.92\text{B}$-parameter GPT step on two $24\text{ GiB}$ R
 :::
 :::
 
-::: {.slide title="Concept Check: ZeRO Memory, FSDP Traffic, and Links"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：ZeRO 的显存、FSDP 的流量与链路（Concept Check: ZeRO Memory, FSDP Traffic, and Links）"}
+[自测]{.kicker}
 
-Work out three sharding scenarios ($S = 4N$: bytes of one full `float32` copy of the weights or gradients):
+算出三种分片情形（$S = 4N$：一整份 `float32` 权重或梯度拷贝的字节数）：
 
-1. $N = 4 \times 10^9$ parameters ($16N = 64\text{ GB}$ of `float32` Adam state) on $k = 4$ GPUs: how many GB of state does each GPU hold after the backward pass under **DDP**, **ZeRO-1**, **ZeRO-2**, and **ZeRO-3 (FSDP)**?
-2. Mixed-precision FSDP keeps its `float32` shards but all-gathers weights and reduce-scatters gradients in `bfloat16` ($2\text{ B}$). How many bytes per GPU does it transmit per step compared to `float32` DDP?
-3. As you scale FSDP from $k = 2$ GPUs to $k = 64$ GPUs, by what factor does per-GPU state memory change, and by what factor does per-GPU communication volume per step change?
+1. $N = 4 \times 10^9$ 个参数（$16N = 64\text{ GB}$ 的 `float32` Adam 状态），在 $k = 4$ 块 GPU 上：反向传播之后，在 **DDP**、**ZeRO-1**、**ZeRO-2** 和 **ZeRO-3（FSDP）** 下，每块 GPU 持有多少 GB 的状态？
+2. 混合精度的 FSDP 保留它的 `float32` 分片，但以 `bfloat16`（$2\text{ B}$）全收集权重、归约散射梯度。与 `float32` 的 DDP 相比，它每步、每块 GPU 传输多少字节？
+3. 把 FSDP 从 $k = 2$ 块 GPU 扩到 $k = 64$ 块 GPU 时，每块 GPU 的状态显存按什么倍数变化，每步、每块 GPU 的通信量又按什么倍数变化？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**解答：**
 
-1. **DDP ($16N$):** $\mathbf{64\text{ GB}}$; **ZeRO-1 ($(8 + 8/k)N = 10N$):** $\mathbf{40\text{ GB}}$; **ZeRO-2 ($(4 + 12/k)N = 7N$):** $\mathbf{28\text{ GB}}$; **ZeRO-3 / FSDP ($16N/k = 4N$):** $\mathbf{16\text{ GB}}$ per GPU.
-2. **Less traffic than `float32` DDP:** Halving the collective dtype to `bfloat16` halves $S_{\textrm{comm}}$ from $4N \to 2N = S/2$, so 3 FSDP phases move $\frac{3(k-1)}{k} \frac{S}{2} = \mathbf{1.5\,\frac{k-1}{k}S}$ bytes ($25\%$ *fewer* bytes than `float32` DDP's $\frac{2(k-1)}{k}S$).
-3. **Memory drops by $32\times$** ($16N/2 \to 16N/64$), while **communication per GPU grows by nearly $2\times$** (from $3(1/2)S = 1.5\,S$ at $k=2$ to $3(63/64)S \approx 2.95\,S$ at $k=64$).
+1. **DDP（$16N$）：** $\mathbf{64\text{ GB}}$；**ZeRO-1（$(8 + 8/k)N = 10N$）：** $\mathbf{40\text{ GB}}$；**ZeRO-2（$(4 + 12/k)N = 7N$）：** $\mathbf{28\text{ GB}}$；**ZeRO-3 / FSDP（$16N/k = 4N$）：** 每块 GPU $\mathbf{16\text{ GB}}$。
+2. **比 `float32` 的 DDP 流量更少：** 把集合通信的数据类型减半为 `bfloat16`，会把 $S_{\textrm{comm}}$ 从 $4N \to 2N = S/2$ 减半，于是 3 个 FSDP 阶段搬动 $\frac{3(k-1)}{k} \frac{S}{2} = \mathbf{1.5\,\frac{k-1}{k}S}$ 字节（少 $25\%$ 的字节，相对 `float32` DDP 的 $\frac{2(k-1)}{k}S$）。
+3. **显存下降 $32\times$**（$16N/2 \to 16N/64$），而**每块 GPU 的通信增长近 $2\times$**（从 $3(1/2)S = 1.5\,S$ 在 $k=2$ 时，到 $3(63/64)S \approx 2.95\,S$ 在 $k=64$ 时）。
 :::
 :::
 
-::: {.slide title="Summary: ZeRO Stages 1–3 and FSDP Trade-Offs"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：ZeRO 第 1–3 阶段与 FSDP 的权衡（Summary: ZeRO Stages 1–3 and FSDP Trade-Offs）"}
+[要点]{.kicker}
 
-| Strategy | Sharded Across $k$ GPUs | Memory / Param (`fp32` Adam) | Collectives per Step | Bytes Sent / GPU ($S = 4N$) |
+| 策略 | 在 $k$ 块 GPU 上分片的内容 | 每参数显存（`fp32` Adam） | 每步的集合通信 | 每块 GPU 发送的字节（$S = 4N$） |
 | :--- | :--- | :---: | :--- | :---: |
-| **Standard DDP** | Minibatch only | $16\text{ B}$ | 1 Allreduce | $\frac{2(k-1)}{k}S < 2S$ |
-| **ZeRO Stage 1** | Optimizer moments ($\mathbf{m}, \mathbf{v}$) | $8 + \frac{8}{k}\text{ B}$ | 1 Reduce-Scatter + 1 All-Gather | $\frac{2(k-1)}{k}S < 2S$ |
-| **ZeRO Stage 2** | Moments + Gradients ($\nabla \mathbf{W}$) | $4 + \frac{12}{k}\text{ B}$ | Bucketed Reduce-Scatter + 1 All-Gather | $\frac{2(k-1)}{k}S < 2S$ |
-| **ZeRO Stage 3 (FSDP)** | Moments + Grads + Weights ($\mathbf{W}$) | **$\frac{16}{k}\text{ B}$** | 2 All-Gathers + 1 Reduce-Scatter | **$\frac{3(k-1)}{k}S < 3S$** |
-| **`bf16`-Comm FSDP** | All state (master shards in `fp32`) | $\frac{16}{k}\text{ B}$ (+ live block) | 2 `bf16` All-Gathers + 1 `bf16` RS | $\frac{1.5(k-1)}{k}S < 1.5S$ |
-:::
+| **标准 DDP** | 只有小批量 | $16\text{ B}$ | 1 次全归约 | $\frac{2(k-1)}{k}S < 2S$ |
+| **ZeRO 第 1 阶段** | 优化器的矩（$\mathbf{m}, \mathbf{v}$） | $8 + \frac{8}{k}\text{ B}$ | 1 次归约散射 + 1 次全收集 | $\frac{2(k-1)}{k}S < 2S$ |
+| **ZeRO 第 2 阶段** | 矩 + 梯度（$\nabla \mathbf{W}$） | $4 + \frac{12}{k}\text{ B}$ | 装桶的归约散射 + 1 次全收集 | $\frac{2(k-1)}{k}S < 2S$ |
+| **ZeRO 第 3 阶段（FSDP）** | 矩 + 梯度 + 权重（$\mathbf{W}$） | **$\frac{16}{k}\text{ B}$** | 2 次全收集 + 1 次归约散射 | **$\frac{3(k-1)}{k}S < 3S$** |
+| **`bf16` 通信的 FSDP** | 全部状态（主分片为 `fp32`） | $\frac{16}{k}\text{ B}$（外加正活着的块） | 2 次 `bf16` 全收集 + 1 次 `bf16` 归约散射 | $\frac{1.5(k-1)}{k}S < 1.5S$ |

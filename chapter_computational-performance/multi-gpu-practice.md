@@ -1,21 +1,9 @@
-# Data Parallelism in Practice
+# 实践中的数据并行（Data Parallelism in Practice）
 :label:`sec_multi_gpu_concise`
 
-In :numref:`sec_multi_gpu`, our hand-written data-parallel loop slowed LeNet
-down on two GPUs for two reasons: a single Python thread dispatched kernels to
-both GPUs sequentially, and the allreduce waited until the entire backward pass
-had finished even though the last layers' gradients were ready much earlier.
+在 :numref:`sec_multi_gpu` 里，我们手写的数据并行循环在两块 GPU 上把 LeNet 拖慢了，原因有两个：一条 Python 线程按顺序向两块 GPU 派发计算核（kernel），以及全归约（allreduce）一直等到整个反向传播（backward pass）结束，尽管最后几层的梯度（gradient）早就齐了。
 
-Production data-parallel tools eliminate both bottlenecks: they either run one
-host process per GPU or
-compile a single sharded program across all GPUs, and they group gradients into *buckets* whose allreduces start as
-soon as each bucket fills during the backward pass. To test how much of the
-gradient exchange can be hidden behind backward compute, we move from LeNet to
-ResNet-18 on $64 \times 64$ Fashion-MNIST images (2.2G multiply-adds per
-image, ~300 training FLOPs per byte of its 45 MB gradient, keeping one RTX 4090 busy for
-~100 ms per 256-image step). We verify what the parallel step computes via a
-one-step check and measure weak and strong scaling across one, two, and four
-GPUs against our cost model.
+生产环境里的数据并行工具同时去掉这两个瓶颈（bottleneck）：它们或者让每块 GPU 跑一个主机进程（host process），或者把一份分片（shard）后的程序编译到全部 GPU 上；并且把梯度分组装进桶（bucket），每个桶在反向传播期间一装满就开始全归约。为了检验梯度交换有多少能藏到反向计算后面，我们从 LeNet 换到 $64 \times 64$ Fashion-MNIST 图像上的 ResNet-18（每张图像 2.2G 次乘加，其 45 MB 梯度的每字节约 300 次训练浮点运算（FLOP），256 张图像的一步能让一块 RTX 4090 忙大约 100 ms）。我们用一次单步核对检验并行的一步算了什么，并在一块、两块和四块 GPU 上对照代价模型（cost model）测量弱缩放（weak scaling）与强缩放（strong scaling）。
 
 ```{.python .input #multi-gpu-practice-setup}
 %%tab jax
@@ -74,36 +62,22 @@ import random
 import sys
 ```
 
-## Production Data Parallelism
+## 生产环境中的数据并行（Production Data Parallelism）
 :label:`subsec_mgp-production`
 
-### The Execution Model
+### 执行模型（The Execution Model）
 
-Every modern framework drives $k$ GPUs using one of two *single program,
-multiple data* (SPMD) designs:
+每个现代框架都用两种单程序多数据（single program, multiple data, SPMD）设计之一来驱动 $k$ 块 GPU：
 
-1. **Multi-process ($k$ copies + collective library):** A launcher starts $k$
-   independent Python processes—one per GPU, each with its own *rank* in
-   $\{0, \ldots, k-1\}$ and its own CPU thread—that synchronize gradients
-   through NCCL. Any Python code can run inside each process.
-2. **Compiler-partitioned single program:** The user writes a single-device
-   step and annotates the sharding of its inputs on a device mesh; the
-   compiler partitions the computation and inserts and schedules the collective
-   operations automatically :cite:`Xu.Lee.Chen.ea.2021`.
+1. **多进程（$k$ 份副本 + 集合通信库）：** 启动器（launcher）拉起 $k$ 个彼此独立的 Python 进程——每块 GPU 一个，各有自己的秩（rank），取自 $\{0, \ldots, k-1\}$，也各有自己的 CPU 线程——经 NCCL 同步梯度。每个进程里可以跑任意 Python 代码。
+2. **编译器切分的单一程序：** 用户写下单设备的一步，并在设备网格（mesh）上标注其输入如何分片；编译器（compiler）切分计算，并自动插入、调度集合通信（collective） :cite:`Xu.Lee.Chen.ea.2021`。
 
 :begin_tab:`pytorch`
-PyTorch uses the multi-process design: `torchrun` launches $k$ processes and
-`DistributedDataParallel` (DDP) wraps the model. Because a notebook is a
-single process, our helper `torchrun` writes a self-contained script to a
-temporary file, runs `torchrun --standalone --nproc-per-node=k`, and parses
-the JSON output of each rank.
+PyTorch 用的是多进程设计：`torchrun` 启动 $k$ 个进程，`DistributedDataParallel`（分布式数据并行，DDP）包住模型（model）。笔记本是单个进程，因此辅助函数 `torchrun` 把一份自包含的脚本写到临时文件，运行 `torchrun --standalone --nproc-per-node=k`，再解析每个秩的 JSON 输出。
 :end_tab:
 
 :begin_tab:`jax`
-JAX uses the compiler-partitioned design: `nnx.jit` compiles a single-device
-training step, and placing replicated parameters (`P()`) alongside a
-batch-sharded input (`P('data')`) causes the Shardy/GSPMD partitioner to
-insert the gradient allreduce automatically.
+JAX 用的是编译器切分的设计：`nnx.jit` 编译单设备的训练步，把复制的参数（parameter）（`P()`）和沿批量分片的输入（`P('data')`）放在一起，就会让 Shardy/GSPMD 划分器自动插入梯度全归约。
 :end_tab:
 
 ```{.python .input #multi-gpu-practice-one-program-per-gpu}
@@ -143,46 +117,26 @@ def init_distributed():  #@save
             device)
 ```
 
-### Overlapping Communication with the Backward Pass
+### 把通信与反向传播重叠（Overlapping Communication with the Backward Pass）
 
-Production frameworks pack gradients into *buckets* of a few tens of megabytes
-in reverse layer order (the order in which backpropagation produces them) and
-launch each bucket's asynchronous allreduce as soon as its last gradient is
-ready :cite:`Li.Zhao.Varma.ea.2020` (:numref:`fig_ddp_overlap`).
+生产框架按层（layer）的相反顺序（也就是反向传播产生梯度的顺序）把梯度打成几十兆字节的桶，并在一个桶的最后一个梯度就绪时立刻启动该桶的异步（asynchronous）全归约 :cite:`Li.Zhao.Varma.ea.2020`（:numref:`fig_ddp_overlap`）。
 
-![Top: the allreduce waits for the whole backward pass. Bottom: the
-gradients are grouped into buckets, and each bucket's allreduce starts as
-soon as the backward pass has produced it. Only the last bucket runs after
-the backward pass has ended, and the earlier ones are hidden only if each
-allreduce finishes while the backward pass is still
-running.](../img/mdl-perf-ddp-overlap.svg)
+![上：全归约等待整个反向传播。下：梯度被分组装进桶，反向传播一产生某个桶，该桶的全归约就开始。只有最后一个桶在反向传播结束后才跑；更早的桶只有在全归约于反向传播仍在进行时做完，才会被藏起来。](../img/mdl-perf-ddp-overlap.svg)
 :label:`fig_ddp_overlap`
 
-Bucket size trades off per-call latency $\alpha$ against overlap: tiny buckets
-pay $\alpha$ many times, while a single giant bucket cannot start until the
-backward pass finishes. Under the ideal *bucket model* of overlap—assuming
-inter-GPU links are fast enough to finish each bucket before the next fills
-and that communication does not slow down concurrent backward kernels—every
-bucket except the last is hidden behind the backward pass.
+桶的大小在每次调用的延迟（latency）$\alpha$ 与重叠之间权衡（trade-off）：极小的桶会多次支付 $\alpha$，而单独一个巨大的桶要等反向传播结束才能开始。在理想的桶模型下——假定 GPU 之间的链路快到能在下一个桶装满之前做完每个桶，并且通信不会拖慢同时进行的反向计算核——除最后一个桶之外，其余桶都藏在反向传播后面。
 
 :begin_tab:`pytorch`
-DDP closes the first bucket at 1 MiB and subsequent buckets at 25 MiB
-(`bucket_cap_mb`). For ResNet-18's 45 MB of gradients, DDP forms three buckets
-of ~9, 26, and 9 MB (the final 9 MB bucket holds the early layers, computed
-last).
+DDP 在 1 MiB 处关闭第一个桶，其后的桶在 25 MiB 处关闭（`bucket_cap_mb`）。对 ResNet-18 的 45 MB 梯度，DDP 形成三个桶，大约 9、26 和 9 MB（最后那个 9 MB 的桶装着靠前的层，它们最后才被算出）。
 :end_tab:
 
 :begin_tab:`jax`
-XLA combines gradient allreduces up to a 30 MiB threshold
-(`--xla_gpu_all_reduce_combine_threshold_bytes`), packing ResNet-18's 45 MB of
-gradients into two asynchronous `all-reduce-start` / `all-reduce-done` pairs
-scheduled concurrently with backward compute.
+XLA 把梯度全归约合并到 30 MiB 的阈值（`--xla_gpu_all_reduce_combine_threshold_bytes`），把 ResNet-18 的 45 MB 梯度打成两对异步的 `all-reduce-start` / `all-reduce-done`，与反向计算并发调度。
 :end_tab:
 
-### The Training Step
+### 训练步（The Training Step）
 
-We define the small-image ResNet-18 of :numref:`sec_resnet` (`#@save`d for
-:numref:`chap_cv`) and count its gradient bytes $S$ (45 MB in fp32):
+我们定义 :numref:`sec_resnet` 里用于小图像的 ResNet-18（加了 `#@save`，供 :numref:`chap_cv` 使用），并清点它的梯度字节数 $S$（fp32 下为 45 MB）：
 
 ```{.python .input #multi-gpu-practice-ddp-really-run-1}
 %%tab pytorch
@@ -234,12 +188,10 @@ def resnet18(num_classes, in_channels=1, *, rngs):  #@save
         nnx.Linear(512, num_classes, kernel_init=he, rngs=rngs))
 ```
 
-Next, we load Fashion-MNIST and compute ResNet-18's parameter count
-`num_params` and fp32 gradient volume `S`:
+接下来载入 Fashion-MNIST，并计算 ResNet-18 的参数个数 `num_params` 与 fp32 梯度体积 `S`：
 
 :begin_tab:`pytorch`
-We also compute the reverse-order 1 MiB and 25 MiB gradient `buckets` that DDP
-packs before launching allreduces.
+我们还算出 DDP 在启动全归约之前所装的、逆序的 1 MiB 与 25 MiB 梯度桶 `buckets`。
 :end_tab:
 
 ```{.python .input #multi-gpu-practice-the-training-step-1}
@@ -273,17 +225,14 @@ S = 4 * num_params                   # Gradient bytes in fp32
 print(f'{num_params / 1e6:.1f}M parameters, S = {S / 1e6:.0f} MB')
 ```
 
-We now define the data-parallel training step on $64 \times 64$ Fashion-MNIST
-images:
+现在我们定义在 $64 \times 64$ Fashion-MNIST 图像上的数据并行训练步：
 
 :begin_tab:`pytorch`
-`TRAIN_DDP` wraps `resnet18` in `DDP` and times `train_step` across processes
-(with optional `model.no_sync()` and kernel profiling).
+`TRAIN_DDP` 把 `resnet18` 包进 `DDP`，并跨进程给 `train_step` 计时（可选 `model.no_sync()`，也可做计算核的性能分析（profile））。
 :end_tab:
 
 :begin_tab:`jax`
-`setup` replicates the model and dataset across the `'data'` mesh, and
-`train_step` runs a jitted SGD update on sharded minibatch indices `idx`.
+`setup` 把模型和数据集（dataset）复制到 `'data'` 网格上，`train_step` 则在分片后的小批量（minibatch）下标 `idx` 上跑一步经过 jit 的随机梯度下降（stochastic gradient descent, SGD）更新。
 :end_tab:
 
 ```{.python .input #multi-gpu-practice-ddp-really-run-2}
@@ -369,15 +318,9 @@ def train_step(model, opt, X, y, idx):
     return loss
 ```
 
-### A One-Step Check
+### 单步核对（A One-Step Check）
 
-Unlike LeNet, ResNet-18 contains batch normalization (:numref:`sec_batch_norm`),
-which normalizes each channel by its minibatch mean and variance. When a
-minibatch of 256 examples is split across two GPUs, does each GPU normalize by
-its own 128-example shard statistics (matching gradient accumulation over two
-128-example micro-batches on one GPU), or do the GPUs synchronize global
-256-example statistics across cards? Let us test the two-GPU update against
-both single-GPU references.
+与 LeNet 不同，ResNet-18 含有批量归一化（batch normalization）（:numref:`sec_batch_norm`），它用小批量的均值（mean）和方差（variance）归一化每个通道（channel）。当 256 个样本的小批量被分到两块 GPU 上时，每块 GPU 是用自己那 128 个样本的分片统计量（statistics）来归一化（相当于在一块 GPU 上对两个各 128 个样本的微批量（micro-batch）做梯度累积（gradient accumulation）），还是各 GPU 跨卡同步全局 256 个样本的统计量？让我们把双 GPU 的更新拿去和两种单 GPU 参照比较。
 
 ```{.python .input #multi-gpu-practice-jax-annotate-the-layout-the-compiler-writes-the-collectives-5}
 %%tab pytorch
@@ -453,19 +396,11 @@ print(f'largest update {max(np.abs(u).max() for u in two):.1e}\n'
 ```
 
 :begin_tab:`pytorch`
-By default, PyTorch DDP normalizes each GPU's shard with local per-shard
-statistics—matching the two accumulated halves to ~$10^{-7}$ while differing
-from full-batch statistics by several percent (converting to
-`nn.SyncBatchNorm` synchronizes global statistics at the cost of extra
-collectives; Exercise :exref:`ex_mgp-syncbn`).
+默认情况下，PyTorch 的 DDP 用每个分片自己的统计量归一化该 GPU 的分片——与两段累积起来的半批量相符到约 $10^{-7}$，而与全批量统计量相差几个百分点（换成 `nn.SyncBatchNorm` 会同步全局统计量，代价是额外的集合通信；练习 :exref:`ex_mgp-syncbn`）。
 :end_tab:
 
 :begin_tab:`jax`
-Because the batch axis is sharded across the `'data'` mesh axis in `Auto`
-mode, XLA's partitioner computes batch-norm means and variances globally
-across the entire minibatch—matching the single-GPU 256-example step and
-inserting small allreduces for the per-channel batch-norm statistics alongside
-the two large gradient buffers:
+因为批量轴沿 `'data'` 网格轴分片，且处于 `Auto` 模式，XLA 的划分器在整个小批量上全局计算批量归一化的均值和方差——与单 GPU 上 256 个样本的一步相符，并在两个大的梯度缓冲区（buffer）旁边，为逐通道的批量归一化统计量插入若干小的全归约：
 :end_tab:
 
 ```{.python .input #multi-gpu-practice-a-one-step-check-1}
@@ -486,9 +421,7 @@ def allreduce_megabytes(compiled):  #@save
 ```
 
 :begin_tab:`jax`
-Compiling `train_step` on the multi-GPU mesh and applying `allreduce_megabytes`
-reveals two large gradient allreduces (`big`, with the final buffer recorded as
-`last_bucket`) alongside the small per-channel batch-norm allreduces:
+在多 GPU 网格上编译 `train_step` 并套用 `allreduce_megabytes`，会看到两次大的梯度全归约（`big`，最后那个缓冲区记为 `last_bucket`），旁边是逐通道批量归一化的小全归约：
 :end_tab:
 
 ```{.python .input #multi-gpu-practice-jax-annotate-the-layout-the-compiler-writes-the-collectives-3}
@@ -504,11 +437,10 @@ print(f'{len(sizes)} allreduces: {len(big)} of '
       f'{len(sizes) - len(big)} of {sum(sizes) - sum(big):.2f} MB together')
 ```
 
-## Scaling on Four GPUs
+## 四块 GPU 上的缩放（Scaling on Four GPUs）
 :label:`subsec_mgp-scaling`
 
-We now measure weak scaling (256 examples per GPU) and strong scaling (512
-examples globally) across $k \in \{1, 2, 4\}$ GPUs.
+现在我们在 $k \in \{1, 2, 4\}$ 块 GPU 上测量弱缩放（每块 GPU 256 个样本）和强缩放（全局 512 个样本）。
 
 ```{.python .input #multi-gpu-practice-jax-annotate-the-layout-the-compiler-writes-the-collectives-4}
 %%tab pytorch
@@ -533,14 +465,10 @@ def step_time(k, b, num_steps=50):
     return d2l.Benchmark(stepper(k, b), warmup=10, repeats=num_steps).time
 ```
 
-First we measure $\beta_\textrm{link}$ on a bare 256 MB allreduce through NCCL
-and compare two predictions for the exposed communication time
-$t_{\textrm{step}}(k) - t_{\textrm{step}}(1)$ under weak scaling:
+我们先在一次裸的、经由 NCCL 的 256 MB 全归约上测量 $\beta_\textrm{link}$，并比较弱缩放下暴露（exposed）通信时间 $t_{\textrm{step}}(k) - t_{\textrm{step}}(1)$ 的两个预测：
 
-1. **No overlap:** the entire ring allreduce of $S = 45$ MB is exposed
-   ($\frac{2(k-1)}{k} S \beta_\textrm{link}$).
-2. **Full bucket overlap:** only the final bucket/buffer ($last\_bucket$) is
-   exposed after the backward pass ends.
+1. **不重叠：** 大小为 $S = 45$ MB 的整次环全归约（ring allreduce）都暴露在外（$\frac{2(k-1)}{k} S \beta_\textrm{link}$）。
+2. **桶完全重叠：** 反向传播结束后，只有最后的桶或缓冲区（$last\_bucket$）暴露在外。
 
 ```{.python .input #multi-gpu-practice-communication-predicted-and-measured-1}
 %%tab pytorch
@@ -585,10 +513,7 @@ def allreduce_beta(env=None):
     return json.loads(run.stdout.splitlines()[-1])['beta_link']
 ```
 
-Calling `allreduce_beta()` yields the measured link cost `beta_link`, from
-which we compute `exposed[k]` for $k \in \{2, 4\}$ GPUs under both the
-un-overlapped ($2(k-1)S\beta_\textrm{link}/k$) and full-overlap (`last_bucket`)
-models:
+调用 `allreduce_beta()` 得到测得的链路代价 `beta_link`，由此计算 `exposed[k]`，对象是 $k \in \{2, 4\}$ 块 GPU，模型分别是不重叠（$2(k-1)S\beta_\textrm{link}/k$）与完全重叠（`last_bucket`）：
 
 ```{.python .input #multi-gpu-practice-ddp-really-run-5}
 %%tab pytorch, jax
@@ -605,9 +530,7 @@ if d2l.num_gpus() >= 2:
               f'full overlap (last bucket)')
 ```
 
-We now benchmark weak scaling at 256 examples per GPU (`step_time(k, 256)`)
-across $k \in \{1, 2, 4\}$ GPUs and compare the measured throughput, scaling
-efficiency, and exposed overhead `weak[k] - weak[1]` against both predictions:
+现在我们在 $k \in \{1, 2, 4\}$ 块 GPU 上、以每块 GPU 256 个样本（`step_time(k, 256)`）测量弱缩放，并把测得的吞吐量（throughput）、缩放效率（efficiency），以及暴露的开销 `weak[k] - weak[1]`，与两个预测相比较：
 
 ```{.python .input #multi-gpu-practice-ddp-really-run-3}
 %%tab pytorch, jax
@@ -622,15 +545,9 @@ for k in ks:
               f'with full overlap; exposed {1e3 * (weak[k] - weak[1]):.0f} ms')
 ```
 
-At ~2.4 GB/s bus bandwidth, an un-overlapped allreduce of 45 MB takes ~18 ms
-on two GPUs and ~28 ms on four. In our weak-scaling measurements, four GPUs
-achieve $3.1\text{--}3.3\times$ the throughput of one GPU (77–83% scaling
-efficiency)—matching the *no-overlap* prediction closely and falling well
-short of the full-overlap bucket prediction.
+总线带宽（bus bandwidth）约 2.4 GB/s 时，45 MB 的不重叠全归约在两块 GPU 上约 18 ms，在四块上约 28 ms。在我们的弱缩放测量里，四块 GPU 的吞吐量是一块 GPU 的 $3.1\text{--}3.3\times$（缩放效率 77–83%）——与不重叠的预测相当接近，并且远达不到桶完全重叠的预测。
 
-Under strong scaling (fixed global batch of 512 examples, so each of the $k$
-GPUs processes $512/k$ examples while communication volume stays fixed),
-efficiency drops further at $k = 4$:
+在强缩放下（全局批量固定为 512 个样本，因此 $k$ 块 GPU 中的每一块处理 $512/k$ 个样本，而通信量保持不变），效率在 $k = 4$ 时进一步下降：
 
 ```{.python .input #multi-gpu-practice-ddp-really-run-4}
 %%tab pytorch, jax
@@ -645,14 +562,9 @@ d2l.plot(ks, [ks, [k * weak[1] / weak[k] for k in ks],
          fmts=('k:', '-o', '--s'))
 ```
 
-### Assumptions of the Bucket Model
+### 桶模型的假设（Assumptions of the Bucket Model）
 
-Why did overlap hide so little of the communication? The bucket model assumes
-that (1) each bucket's allreduce starts during the backward pass, (2) NCCL
-runs at its bare benchmark rate, and (3) backward compute kernels do not slow
-down when NCCL runs alongside them. Profiling GPU 0 across three configurations—1
-GPU, 2 GPUs without communication, and 2 GPUs with communication—tests all
-three assumptions:
+为什么重叠藏住的通信这么少？桶模型假定：（1）每个桶的全归约在反向传播期间启动；（2）NCCL 跑在它裸基准（benchmark）的速率上；（3）反向计算核在 NCCL 同时运行时不会变慢。在三种配置下对 GPU 0 做性能分析——1 块 GPU、2 块 GPU 且不通信、2 块 GPU 且通信——可以检验这三条假定：
 
 ```{.python .input #multi-gpu-practice-predicted-and-measured-communication-2}
 %%tab pytorch
@@ -702,10 +614,7 @@ def profile_step(k, b, communicate=True):
     return t, sum(kernels.values()) - comm, comm
 ```
 
-Running `profile_step` at $b = 256$ examples per GPU across the three
-configurations—one GPU, two GPUs without gradient synchronization, and two GPUs
-with allreduce—separates wall-clock step time into device compute and NCCL
-kernel time:
+在每块 GPU $b = 256$ 个样本上跑 `profile_step`，跨三种配置——一块 GPU、两块 GPU 且不同步梯度、两块 GPU 且做全归约——把墙钟（wall-clock）步时间拆成设备计算与 NCCL 计算核的时间：
 
 ```{.python .input #multi-gpu-practice-predicted-and-measured-communication-1}
 %%tab pytorch, jax
@@ -718,20 +627,12 @@ if d2l.num_gpus() >= 2:
               f'{compute:6.1f} ms, communicates {comm:5.1f} ms')
 ```
 
-Two GPUs without communication step at the exact same speed as one GPU, and
-NCCL's kernels run for 20–22 ms (matching the 18 ms bare benchmark). What
-fails is the third assumption: **when NCCL runs concurrently with the backward
-pass, the compute kernels themselves slow down by 8–13 ms**. On GPUs without
-peer-to-peer access, NCCL copies data through host memory using its own GPU
-SM kernels, which occupy streaming multiprocessors and memory bandwidth that
-the backward pass would otherwise use.
+两块 GPU 在不通信时与一块 GPU 速度完全相同，NCCL 的计算核跑 20–22 ms（与 18 ms 的裸基准相符）。失败的是第三条假定：**当 NCCL 与反向传播同时运行时，计算核本身变慢 8–13 ms**。在没有对等访问（peer-to-peer）的 GPU 上，NCCL 用自己的 GPU 流式多处理器（streaming multiprocessor, SM）计算核，经主机内存拷贝数据；这些计算核占用了反向传播本来要用的流式多处理器和内存带宽。
 
-An undocumented NCCL flag (`NCCL_SHM_USE_CUDA_MEMCPY=1`, present in
-NCCL 2.28–2.30) can offload those host-memory copies to the GPU's DMA copy
-engines in bare microbenchmarks:
+一个未写入文档的 NCCL 标志（`NCCL_SHM_USE_CUDA_MEMCPY=1`，存在于 NCCL 2.28–2.30）可以在裸的微基准（microbenchmark）里，把那些主机内存拷贝卸载到 GPU 的 DMA 复制引擎（copy engine）上：
 
 :begin_tab:`pytorch`
-The same flag deadlocks DDP when its allreduces overlap with backward compute.
+同一个标志在全归约与反向计算重叠时会使 DDP 死锁。
 :end_tab:
 
 ```{.python .input #multi-gpu-practice-ddp-really-run-6}
@@ -746,109 +647,62 @@ if d2l.num_gpus() >= 2:
           f'({beta_link / beta_ce:.1f}x)')
 ```
 
-On data-center GPUs connected by NVLink (450–900 GB/s per direction,
-:numref:`subsec_hw-interconnects`), ResNet-18's 45 MB allreduce takes well
-under a millisecond and achieves near-linear scaling. Even with ideal scaling,
-however, data parallelism still replicates all $16N$ bytes of parameter and
-optimizer state on every card; :numref:`sec_sharding` partitions that state
-across GPUs.
+在由 NVLink 连接的数据中心 GPU 上（每个方向 450–900 GB/s，:numref:`subsec_hw-interconnects`），ResNet-18 的 45 MB 全归约远不到一毫秒，并达到接近线性的缩放。即便缩放理想，数据并行仍然在每张卡上复制全部 $16N$ 字节的参数与优化器（optimizer）状态；:numref:`sec_sharding` 把这份状态划分到各 GPU 上。
 
-## Summary
+## 小结
 
-Production data parallelism drives $k$ GPUs either via $k$ independent
-processes synchronized through NCCL or via a single
-compiler-partitioned program, grouping gradients
-into buckets of 25–30 MiB to overlap allreduces with the backward pass. A
-one-step check against single-GPU references reveals whether batch
-normalization uses per-shard statistics or global
-statistics via extra collectives. On our four RTX 4090s (communicating through host memory at
-2.4 GB/s bus bandwidth), four GPUs deliver $3.1\text{--}3.3\times$ single-GPU
-throughput under weak scaling, and kernel profiling shows that SM contention
-from host-staged NCCL kernels claws back most of the time saved by overlapping
-communication with backward computation.
+生产环境中的数据并行驱动 $k$ 块 GPU，或者经由经 NCCL 同步的 $k$ 个独立进程，或者经由编译器切分的单一程序，把梯度装进 25–30 MiB 的桶，以便全归约与反向传播重叠。对照单 GPU 参照的单步核对会揭示，批量归一化用的是分片统计量，还是经由额外集合通信得到的全局统计量。在我们的四块 RTX 4090 上（经主机内存通信，总线带宽 2.4 GB/s），弱缩放下四块 GPU 给出一块 GPU 吞吐量的 $3.1\text{--}3.3\times$，而计算核分析表明，经主机中转的 NCCL 计算核所造成的 SM 争用（contention），把通信与反向计算重叠所省下的时间又收回了大部分。
 
-## Exercises
+## 练习
 
 :begin_tab:`pytorch`
-1. [code] **Splitting the data.** In `TRAIN_DDP`, rank $r$ takes the slice
-   starting at $(sk + r)b$ in step $s$ from a shared random permutation.
-    1. Remove `rank` from this offset so every process takes the same $b$
-       examples. Predict how `step_time` at $k = 2$ and the averaged gradient
-       behave, and verify by printing a minibatch checksum on each rank.
-    1. Restore the offset but give each rank a different random seed. Which
-       property of the minibatch split is lost?
-    1. Propose a lightweight runtime assertion that catches identical data
-       shards across ranks on the first step.
+1. [code] **切分数据。** 在 `TRAIN_DDP` 里，秩 $r$ 取起始于 $(sk + r)b$ 的那一段，这一段来自第 $s$ 步的一份共享随机置换（permutation）。
+    1. 从这个偏移里去掉 `rank`，使每个进程取同样的 $b$ 个样本。预测 $k = 2$ 时的 `step_time` 以及平均后的梯度会怎样，并在每个秩上打印小批量的校验和来验证。
+    1. 恢复这个偏移，但给每个秩不同的随机种子（seed）。小批量切分的哪一条性质丢了？
+    1. 提出一条轻量的运行时断言，能在第一步抓住各秩上完全相同的数据分片。
 :end_tab:
 
 :begin_tab:`jax`
-1. [code] **Splitting the data.** In `minibatches`, indices are placed with
-   `P('data')`.
-    1. Place them with `P()` instead so every GPU receives all indices.
-       Predict which collectives the compiled `train_step` contains and how
-       `step_time(2, 256)` compares with `step_time(1, 256)`, then check both.
-    1. Restore `P('data')` and inside `train_step` constrain `X[idx]` to
-       `NamedSharding(mesh, P(None, 'data'))`, splitting image height across
-       GPUs. Which boundary values must neighboring GPUs exchange for a
-       $3 \times 3$ convolution, and which collective appears in the compiled
-       HLO?
+1. [code] **切分数据。** 在 `minibatches` 里，下标用 `P('data')` 放置。
+    1. 改用 `P()` 放置，使每块 GPU 收到全部下标。预测编译后的 `train_step` 含有哪些集合通信，以及 `step_time(2, 256)` 与 `step_time(1, 256)` 相比如何，然后两者都检查。
+    1. 恢复 `P('data')`，并在 `train_step` 里把 `X[idx]` 约束为 `NamedSharding(mesh, P(None, 'data'))`，从而把图像高度分到各 GPU。对一次 $3 \times 3$ 卷积（convolution），相邻 GPU 必须交换哪些边界值，编译后的 HLO 里出现的是哪种集合通信？
 :end_tab:
 
-2. **Weak-scaling extrapolation.** Suppose a step on $k$ GPUs takes single-GPU time $t_1$ plus exposed communication proportional to the ring traffic $2(k-1)S/k$.
-    1. Express the weak-scaling efficiency $E(k) = t_1 / t_{\textrm{step}}(k)$ in terms of a single constant, calibrate it on the measured $E(2)$, and compare its prediction for $E(4)$ with the measured value in :numref:`subsec_mgp-scaling`.
-    1. With gradient accumulation over $a$ micro-batches of 256 examples per GPU (communicating only on the last micro-batch), find the smallest $a$ that raises $E(4)$ to 95%, and state how the global batch size changes.
+2. **弱缩放外推。** 设 $k$ 块 GPU 上的一步等于单 GPU 时间 $t_1$，再加上与环流量 $2(k-1)S/k$ 成比例的暴露通信。
+    1. 用单独一个常数表示弱缩放效率 $E(k) = t_1 / t_{\textrm{step}}(k)$，在测得的 $E(2)$ 上标定它，并把它对 $E(4)$ 的预测与 :numref:`subsec_mgp-scaling` 中的测量值比较。
+    1. 若在每块 GPU 上对 256 个样本的 $a$ 个微批量做梯度累积（只在最后一个微批量上通信），求最小的 $a$，使 $E(4)$ 达到 95%，并说明全局批量大小（global batch size）如何变化。
 
 :begin_tab:`pytorch`
-3. [code] **Bucket size.** ● Model bucket overlap (:numref:`fig_ddp_overlap`)
-   by assuming a backward pass of duration $t_b$ releases $n$ equal buckets at
-   times $i\,t_b/n$ ($i = 1, \ldots, n$), and each bucket's allreduce takes
-   $\alpha + \tau/n$ sequentially, where $\tau = S\,\beta_\textrm{link}$.
-    1. Show that the exposed communication after the backward pass finishes is
+3. [code] **桶的大小。** ● 这样建模桶的重叠（:numref:`fig_ddp_overlap`）：假定时长为 $t_b$ 的反向传播释放 $n$ 个相等的桶，释放时刻为 $i\,t_b/n$（$i = 1, \ldots, n$），每个桶的全归约按顺序耗时 $\alpha + \tau/n$，其中 $\tau = S\,\beta_\textrm{link}$。
+    1. 证明反向传播结束后暴露的通信是
        $$t_{\textrm{exposed}}(n) = \max\Bigl(\alpha + \frac{\tau}{n},\;
        n\alpha + \tau - \frac{n-1}{n}\,t_b\Bigr),$$
-       and find the optimal $n$ when $\tau < t_b$ versus $\tau > t_b$.
-    1. Sweep `bucket_cap_mb` in `DDP` from 1 MB to 100 MB at $k = 2$ and
-       compare the measured exposed communication against the model.
+       并求最优的 $n$，分别在 $\tau < t_b$ 与 $\tau > t_b$ 时。
+    1. 把 `bucket_cap_mb` 从 1 MB 扫到 100 MB（在 `DDP` 里，$k = 2$），并把测得的暴露通信与该模型比较。
    :exlabel:`ex_mgp-buckets`
 
-4. [code] **Synchronized batch normalization.** ● The one-step check of
-   :numref:`subsec_mgp-production` showed that DDP normalizes each shard with
-   local statistics by default.
-    1. Convert `model` in `CHECK_DDP` with
-       `nn.SyncBatchNorm.convert_sync_batchnorm` before wrapping in `DDP` and
-       repeat the check. Which single-GPU reference does it match now?
-    1. Count the extra collectives per step added by `SyncBatchNorm`, measure
-       `step_time` at $k = 2$ and $k = 4$, and explain why their time exceeds
-       their byte volume times $\beta_\textrm{link}$.
+4. [code] **同步的批量归一化。** ● :numref:`subsec_mgp-production` 的单步核对表明，DDP 默认用本地统计量归一化每个分片。
+    1. 转换 `model`，它在 `CHECK_DDP` 里，用 `nn.SyncBatchNorm.convert_sync_batchnorm`，并且要在包进 `DDP` 之前，然后重做这次核对。它现在与哪一种单 GPU 参照相符？
+    1. 数一数 `SyncBatchNorm` 每步多出来的集合通信，测量 $k = 2$ 与 $k = 4$ 时的 `step_time`，并解释为什么它们的时间超过字节体积乘以 $\beta_\textrm{link}$。
    :exlabel:`ex_mgp-syncbn`
 :end_tab:
 
 :begin_tab:`jax`
-3. [code] **Bucket size.** ● Model bucket overlap (:numref:`fig_ddp_overlap`)
-   by assuming a backward pass of duration $t_b$ releases $n$ equal buckets at
-   times $i\,t_b/n$ ($i = 1, \ldots, n$), and each bucket's allreduce takes
-   $\alpha + \tau/n$ sequentially, where $\tau = S\,\beta_\textrm{link}$.
-    1. Show that the exposed communication after the backward pass finishes is
+3. [code] **桶的大小。** ● 这样建模桶的重叠（:numref:`fig_ddp_overlap`）：假定时长为 $t_b$ 的反向传播释放 $n$ 个相等的桶，释放时刻为 $i\,t_b/n$（$i = 1, \ldots, n$），每个桶的全归约按顺序耗时 $\alpha + \tau/n$，其中 $\tau = S\,\beta_\textrm{link}$。
+    1. 证明反向传播结束后暴露的通信是
        $$t_{\textrm{exposed}}(n) = \max\Bigl(\alpha + \frac{\tau}{n},\;
        n\alpha + \tau - \frac{n-1}{n}\,t_b\Bigr),$$
-       and find the optimal $n$ when $\tau < t_b$ versus $\tau > t_b$.
-    1. Sweep `--xla_gpu_all_reduce_combine_threshold_bytes` from 1 MB to
-       100 MB in fresh processes, count the resulting gradient allreduces, and
-       compare the measured exposed communication against the model.
+       并求最优的 $n$，分别在 $\tau < t_b$ 与 $\tau > t_b$ 时。
+    1. 在新的进程里把 `--xla_gpu_all_reduce_combine_threshold_bytes` 从 1 MB 扫到 100 MB，数一数由此得到的梯度全归约，并把测得的暴露通信与该模型比较。
    :exlabel:`ex_mgp-buckets`
 
-4. [code] **Batch-norm statistics.** ● Under `nnx.jit` with `Auto` mesh axes,
-   batch normalization computes global statistics across all GPUs.
-    1. Account for the 74 small allreduces in `allreduce_megabytes(compiled)`
-       from the number of `BatchNorm` layers in `resnet18` and the forward and
-       backward passes.
-    1. Call `model.eval()` before compiling so `BatchNorm` uses running
-       averages instead of batch statistics, verify that the small allreduces
-       disappear, and measure how much step time they cost at $k = 1, 2, 4$.
+4. [code] **批量归一化的统计量。** ● 在 `nnx.jit` 下、带 `Auto` 网格轴时，批量归一化跨全部 GPU 计算全局统计量。
+    1. 解释 `allreduce_megabytes(compiled)` 中的 74 次小全归约：它们对应 `BatchNorm` 层在 `resnet18` 里的数目，以及前向传播（forward pass）和反向传播。
+    1. 在编译前调用 `model.eval()`，使 `BatchNorm` 使用滑动平均而不是批量统计量，验证那些小全归约消失，并测量它们在 $k = 1, 2, 4$ 时花掉多少步时间。
    :exlabel:`ex_mgp-syncbn`
 :end_tab:
 
-[Discussions](https://d2l.discourse.group/t/36792)
+[讨论](https://d2l.discourse.group/t/36792)
 
 <!-- slides -->
 
@@ -856,18 +710,18 @@ communication with backward computation.
 ::: {.cover}
 [Dive into Deep Learning · §13.6]{.kicker}
 
-Distributed Data Parallel (DDP) in Practice: Bucketing and Overlap<br>**multi-process vs. compiler SPMD · gradient bucketing · backward overlap · BatchNorm semantics · scaling & SM contention**
+实践中的分布式数据并行（DDP）：装桶与重叠（Distributed Data Parallel (DDP) in Practice: Bucketing and Overlap）<br>**多进程与编译器的单程序多数据 · 梯度装桶 · 反向重叠 · 批量归一化的语义 · 缩放与 SM 争用**
 :::
 :::
 
-::: {.slide title="From Toy LeNet to Compute-Heavy ResNet-18" only="pytorch"}
-[Motivation]{.kicker}
+::: {.slide title="从玩具 LeNet 到计算密集的 ResNet-18（From Toy LeNet to Compute-Heavy ResNet-18）" only="pytorch"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Why LeNet stalled in §{sec_multi_gpu}:** One Python thread dispatched sequentially to both GPUs ($k \cdot h_{\textrm{step}}$), and the allreduce waited until `backward()` finished.
-- **Production DDP remedies:** Spawns **1 process per GPU** (`torchrun`), launching bucketed allreduces *during* `backward()`.
-- **ResNet-18 benchmark ($64 \times 64$, $b=256$):** Keeps each RTX 4090 busy for $\sim 100\text{ ms/step}$ across $11.2\text{M}$ params ($S = 45\text{ MB}$), exposing true communication overlap.
+- **为什么 LeNet 在 §{sec_multi_gpu} 停住了：** 一条 Python 线程按顺序向两块 GPU 派发（$k \cdot h_{\textrm{step}}$），而且全归约一直等到 `backward()` 结束。
+- **生产环境 DDP 的补救：** 每块 GPU **拉起 1 个进程**（`torchrun`），在 `backward()` *期间*启动装进桶的全归约。
+- **ResNet-18 基准（$64 \times 64$，$b=256$）：** 让每块 RTX 4090 每步忙上 $\sim 100\text{ ms/step}$，参数共 $11.2\text{M}$ 个（$S = 45\text{ MB}$），从而把真正的通信重叠暴露出来。
 :::
 
 ::: {.col .fig .big}
@@ -876,14 +730,14 @@ Distributed Data Parallel (DDP) in Practice: Bucketing and Overlap<br>**multi-pr
 :::
 :::
 
-::: {.slide title="From Toy LeNet to Compute-Heavy ResNet-18" only="jax"}
-[Motivation]{.kicker}
+::: {.slide title="从玩具 LeNet 到计算密集的 ResNet-18（From Toy LeNet to Compute-Heavy ResNet-18）" only="jax"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Why LeNet stalled in §{sec_multi_gpu}:** One Python thread dispatched sequentially to both GPUs ($k \cdot h_{\textrm{step}}$), and the allreduce waited until `backward()` finished.
-- **Compiled data-parallel remedy:** Compiles **1 multi-GPU program** (`jax.jit`) whose XLA-inserted allreduces run *during* the backward pass.
-- **ResNet-18 benchmark ($64 \times 64$, $b=256$):** Keeps each RTX 4090 busy for $\sim 100\text{ ms/step}$ across $11.2\text{M}$ params ($S = 45\text{ MB}$), exposing true communication overlap.
+- **为什么 LeNet 在 §{sec_multi_gpu} 停住了：** 一条 Python 线程按顺序向两块 GPU 派发（$k \cdot h_{\textrm{step}}$），而且全归约一直等到 `backward()` 结束。
+- **编译得到的数据并行补救：** 编译出 **1 个多 GPU 程序**（`jax.jit`），由 XLA 插入的全归约在反向传播*期间*运行。
+- **ResNet-18 基准（$64 \times 64$，$b=256$）：** 让每块 RTX 4090 每步忙上 $\sim 100\text{ ms/step}$，参数共 $11.2\text{M}$ 个（$S = 45\text{ MB}$），从而把真正的通信重叠暴露出来。
 :::
 
 ::: {.col .fig .big}
@@ -892,12 +746,12 @@ Distributed Data Parallel (DDP) in Practice: Bucketing and Overlap<br>**multi-pr
 :::
 :::
 
-::: {.slide title="Multi-Process SPMD: One Python Process per GPU" only="pytorch"}
-[Execution Models]{.kicker}
+::: {.slide title="多进程 SPMD：每块 GPU 一个 Python 进程（Multi-Process SPMD: One Python Process per GPU）" only="pytorch"}
+[执行模型]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Multi-Process SPMD (`torchrun` + `DDP`):** Spawns $k$ independent Python processes (1 per GPU); autograd hooks fire asynchronous NCCL bucket allreduces during `backward()`.
+- **多进程 SPMD（`torchrun` + `DDP`）：** 拉起 $k$ 个独立的 Python 进程（每块 GPU 一个）；自动微分（autograd）钩子（hook）在 `backward()` 期间发起异步的 NCCL 桶全归约。
 :::
 
 ::: {.col .fig .big}
@@ -906,12 +760,12 @@ Distributed Data Parallel (DDP) in Practice: Bucketing and Overlap<br>**multi-pr
 :::
 :::
 
-::: {.slide title="Compiler-Partitioned SPMD: One Program for k GPUs" only="jax"}
-[Execution Models]{.kicker}
+::: {.slide title="编译器切分的 SPMD：k 块 GPU 共用一个程序（Compiler-Partitioned SPMD: One Program for k GPUs）" only="jax"}
+[执行模型]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Compiler-Partitioned SPMD (`jax.jit` + `Mesh`):** One process traces a single-device function annotated with `NamedSharding`; XLA (GSPMD/Shardy) inserts and overlaps NCCL collectives in HLO.
+- **编译器切分的 SPMD（`jax.jit` + `Mesh`）：** 一个进程跟踪带 `NamedSharding` 标注的单设备函数；XLA（GSPMD/Shardy）在 HLO 里插入并重叠 NCCL 集合通信。
 :::
 
 ::: {.col .fig .big}
@@ -920,14 +774,14 @@ Distributed Data Parallel (DDP) in Practice: Bucketing and Overlap<br>**multi-pr
 :::
 :::
 
-::: {.slide title="How Production DDP Fixes the Hand-Written Loop" only="pytorch"}
-[PyTorch DDP]{.kicker}
+::: {.slide title="生产环境的 DDP 如何修好手写的循环（How Production DDP Fixes the Hand-Written Loop）" only="pytorch"}
+[PyTorch 的 DDP]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Parallel host dispatch ($1 \cdot h_{\textrm{step}}$):** Each of the $k$ `torchrun` ranks drives its own GPU concurrently, eliminating the $k \cdot h_{\textrm{step}}$ single-thread bottleneck.
-- **Ring/Tree NCCL collectives:** Replaces the $O(kS)$ hub-bottlenecked star gather/scatter with bandwidth-optimal $\frac{2(k-1)}{k}S$ NCCL collectives.
-- **Pipelined backward hooks:** Fires asynchronous allreduces on $25\text{ MiB}$ reverse-order buckets while earlier layers are still backpropagating.
+- **并行的主机派发（$1 \cdot h_{\textrm{step}}$）：** $k$ 个 `torchrun` 秩各自并发驱动自己的 GPU，去掉单线程的 $k \cdot h_{\textrm{step}}$ 瓶颈。
+- **环或树的 NCCL 集合通信：** 替换枢纽成为瓶颈的 $O(kS)$ 星型收集与散射，改用带宽最优的 $\frac{2(k-1)}{k}S$ NCCL 集合通信。
+- **流水化的反向钩子：** 在更早的层仍在反向传播时，对 $25\text{ MiB}$ 的逆序桶发起异步全归约。
 :::
 
 ::: {.col .fig .big}
@@ -936,14 +790,14 @@ Distributed Data Parallel (DDP) in Practice: Bucketing and Overlap<br>**multi-pr
 :::
 :::
 
-::: {.slide title="How Compiler Partitioning Automates Data Parallelism" only="jax"}
-[JAX Sharded JIT]{.kicker}
+::: {.slide title="编译器切分如何自动完成数据并行（How Compiler Partitioning Automates Data Parallelism）" only="jax"}
+[JAX 的分片 JIT]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Single-device user code:** You write a standard `train_step(model, opt, X, y, idx)` without manual `shard_map`, `ravel_pytree`, or `lax.psum`.
-- **Automatic collective synthesis:** Marking weights replicated (`P()`) and batch indices sharded (`P('data')`) tells XLA to insert gradient allreduces automatically.
-- **30 MiB asynchronous combining:** XLA merges allreduces up to $30\text{ MiB}$ and schedules backward compute between `all-reduce-start` and `all-reduce-done`.
+- **单设备的用户代码：** 你写一个普通的 `train_step(model, opt, X, y, idx)`，不用手写 `shard_map`、`ravel_pytree` 或 `lax.psum`。
+- **自动合成集合通信：** 把权重标成复制（`P()`）、把批量下标标成分片（`P('data')`），就告诉 XLA 自动插入梯度全归约。
+- **30 MiB 的异步合并：** XLA 把全归约合并到最多 $30\text{ MiB}$，并在 `all-reduce-start` 与 `all-reduce-done` 之间调度反向计算。
 :::
 
 ::: {.col .fig .big}
@@ -952,10 +806,10 @@ Distributed Data Parallel (DDP) in Practice: Bucketing and Overlap<br>**multi-pr
 :::
 :::
 
-::: {.slide title="One Process per GPU with torchrun and DDP" only="pytorch"}
-[Multi-Process Workflow]{.kicker}
+::: {.slide title="用 torchrun 与 DDP 做到每块 GPU 一个进程（One Process per GPU with torchrun and DDP）" only="pytorch"}
+[多进程工作流]{.kicker}
 
-`torchrun --standalone --nproc-per-node=k` spawns $k$ processes; each binds to its assigned GPU via `LOCAL_RANK` and wraps the model in `DDP`:
+`torchrun --standalone --nproc-per-node=k` 拉起 $k$ 个进程；每个进程经 `LOCAL_RANK` 绑定到分给它的 GPU，并把模型包进 `DDP`：
 
 ```{.python #multi-gpu-practice-exercises-1}
 rank, k, device = d2l.init_distributed()   # join the NCCL process group
@@ -968,14 +822,14 @@ for s in range(len(y) // (k * b)):         # rank r takes slice (s*k + r)*b
 ```
 
 ::: {.d2l-note .rule}
-DDP broadcasts initial parameters and buffers from rank $0$ at construction time and registers autograd hooks on every parameter to fire bucketed NCCL allreduces during `backward()`.
+DDP 在构造时从秩 $0$ 广播初始参数和缓冲区，并在每个参数上注册自动微分钩子，以便在 `backward()` 期间发起装进桶的 NCCL 全归约。
 :::
 :::
 
-::: {.slide title="Declarative Mesh Placement with NamedSharding" only="jax"}
-[Mesh Sharding Workflow]{.kicker}
+::: {.slide title="用 NamedSharding 做声明式的网格放置（Declarative Mesh Placement with NamedSharding）" only="jax"}
+[网格分片工作流]{.kicker}
 
-In JAX, we write `train_step` as if for a single GPU, replicate the model (`P()`), and shard the minibatch indices (`P('data')`) across an `Auto` mesh:
+在 JAX 里，我们把 `train_step` 写成仿佛只有一块 GPU，把模型复制（`P()`），再把小批量下标（`P('data')`）分到一张 `Auto` 网格上：
 
 ```{.python #multi-gpu-practice-exercises-2}
 replicated = NamedSharding(mesh, P())      # parameters & dataset: replicated
@@ -991,28 +845,28 @@ def train_step(model, opt, X, y, idx):     # written for a single logical device
 ```
 
 ::: {.d2l-note .rule}
-Because `model` is replicated (`P()`) while `idx` is sharded (`P('data')`), differentiating the mean loss over `'data'` automatically requires an allreduce across `'data'` to keep the updated parameters replicated.
+因为 `model` 是复制的（`P()`），而 `idx` 是分片的（`P('data')`），对 `'data'` 上的平均损失求导，就自动需要一次跨 `'data'` 的全归约，才能让更新后的参数保持复制。
 :::
 :::
 
-::: {.slide title="Overlapping Bucketed Allreduces with Backpropagation"}
-[Communication Overlap]{.kicker}
+::: {.slide title="把装进桶的全归约与反向传播重叠（Overlapping Bucketed Allreduces with Backpropagation）"}
+[通信重叠]{.kicker}
 
 ![](../img/mdl-perf-ddp-overlap.svg){width=84%}
 
-- **Reverse-order gradient production:** Backpropagation computes gradients from the final output layer back toward the first input layer.
-- **Pipelining communication and compute:** Packing gradients into **buckets** of $25\text{--}30\text{ MiB}$ in reverse parameter order lets each bucket's allreduce run on a separate communication stream while earlier layers are still backpropagating.
+- **逆序产生梯度：** 反向传播从最后的输出层算回最前的输入层。
+- **把通信与计算流水化：** 按参数的相反顺序把梯度打成 $25\text{--}30\text{ MiB}$ 的**桶**，让每个桶的全归约在单独的通信流上跑，而更早的层仍在反向传播。
 :::
 
-::: {.slide title="The Bucket Size Trade-Off and the Ideal Bucket Model"}
-[Bucket Model]{.kicker}
+::: {.slide title="桶大小的权衡与理想桶模型（The Bucket Size Trade-Off and the Ideal Bucket Model）"}
+[桶模型]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$t_{\textrm{exposed (ideal)}} \;=\; \frac{2(k-1)}{k}\, S_{\textrm{last\_bucket}}\, \beta_{\textrm{link}}$$
 
-- **Tiny buckets ($c \gg 1$) vs. 1 giant bucket ($c = 1$):** Tiny buckets pay latency $c\alpha$ dozens of times; one giant bucket waits until the entire backward pass finishes.
-- **25–30 MiB sweet spot:** Under ideal overlap (fast links, zero SM contention), every bucket except the final bucket $S_{\textrm{last}}$ is hidden behind backpropagation.
+- **极小的桶（$c \gg 1$）对 1 个巨大的桶（$c = 1$）：** 极小的桶把延迟 $c\alpha$ 支付几十次；一个巨大的桶要等整个反向传播结束。
+- **25–30 MiB 的甜点：** 在理想重叠下（链路快、没有 SM 争用），除最后的桶 $S_{\textrm{last}}$ 之外，每个桶都藏在反向传播后面。
 :::
 
 ::: {.col .fig}
@@ -1021,71 +875,71 @@ $$t_{\textrm{exposed (ideal)}} \;=\; \frac{2(k-1)}{k}\, S_{\textrm{last\_bucket}
 :::
 :::
 
-::: {.slide title="Reverse-Order Bucketing in PyTorch DDP (1 & 25 MiB)" only="pytorch"}
-[DDP Buckets]{.kicker}
+::: {.slide title="PyTorch DDP 中的逆序装桶（1 与 25 MiB）（Reverse-Order Bucketing in PyTorch DDP (1 & 25 MiB)）" only="pytorch"}
+[DDP 的桶]{.kicker}
 
-PyTorch DDP closes the first bucket at $1\text{ MiB}$ (so communication starts almost immediately) and subsequent buckets at `bucket_cap_mb = 25` ($25\text{ MiB} = 26.2\text{ MB}$):
+PyTorch 的 DDP 在 $1\text{ MiB}$ 处关闭第一个桶（于是通信几乎立刻开始），其后的桶在 `bucket_cap_mb = 25` 处关闭（$25\text{ MiB} = 26.2\text{ MB}$）：
 
-- **ResNet-18 bucket layout ($S = 44.7\text{ MB}$ total):** Walking `reversed(list(net.parameters()))` forms three buckets of **$9.5\text{ MB}$, $26.5\text{ MB}$, and $8.7\text{ MB}$** (a single $9.4\text{ MB}$ late-stage `Conv2d` weight tensor overshoots the $1\text{ MiB}$ first cap on its own).
-- **Ideal overlap prediction:** If the first two buckets ($9.5$ and $26.5\text{ MB}$) finish behind backpropagation, only the final **$S_{\textrm{last}} = 8.7\text{ MB}$** bucket (holding the earliest layers, computed last) remains exposed, cutting exposed communication by **$5\times$**.
+- **ResNet-18 的桶布局（合计 $S = 44.7\text{ MB}$）：** 沿 `reversed(list(net.parameters()))` 走，形成三个桶，为 **$9.5\text{ MB}$、$26.5\text{ MB}$ 和 $8.7\text{ MB}$**（单独一个 $9.4\text{ MB}$ 的后期 `Conv2d` 权重张量自己就超过了第一个上限 $1\text{ MiB}$）。
+- **理想重叠的预测：** 若前两个桶（$9.5$ 与 $26.5\text{ MB}$）在反向传播后面做完，就只剩下最后的桶 **$S_{\textrm{last}} = 8.7\text{ MB}$**（装着最早的层，它们最后才被算出）暴露在外，把暴露的通信砍到 **$5\times$**。
 :::
 
-::: {.slide title="Asynchronous Allreduce Combining in XLA (30 MiB)" only="jax"}
-[XLA Collective Combining]{.kicker}
+::: {.slide title="XLA 中的异步全归约合并（30 MiB）（Asynchronous Allreduce Combining in XLA (30 MiB)）" only="jax"}
+[XLA 的集合通信合并]{.kicker}
 
-In JAX, XLA's `all-reduce-combiner` pass merges gradient allreduces up to a $30\text{ MiB}$ threshold (`--xla_gpu_all_reduce_combine_threshold_bytes`):
+在 JAX 里，XLA 的 `all-reduce-combiner` 遍把梯度全归约合并到 $30\text{ MiB}$ 的阈值（`--xla_gpu_all_reduce_combine_threshold_bytes`）：
 
-- **ResNet-18 buffer layout ($S = 44.7\text{ MB}$ total):** XLA packs the parameter gradients into two asynchronous `all-reduce-start` / `all-reduce-done` pairs of **$25.8\text{ MB}$** and **$18.9\text{ MB}$**, scheduling backward convolutions between `start` and `done`.
-- **Ideal overlap prediction:** If the first $25.8\text{ MB}$ buffer finishes while earlier layers backpropagate, only the final **$S_{\textrm{last}} = 18.9\text{ MB}$** buffer remains exposed after backward compute ends.
+- **ResNet-18 的缓冲区布局（合计 $S = 44.7\text{ MB}$）：** XLA 把参数梯度打成两对异步的 `all-reduce-start` / `all-reduce-done`，大小为 **$25.8\text{ MB}$** 和 **$18.9\text{ MB}$**，并在 `start` 与 `done` 之间调度反向卷积。
+- **理想重叠的预测：** 若第一个 $25.8\text{ MB}$ 的缓冲区在更早的层反向传播时做完，反向计算结束后就只剩下最后的缓冲区 **$S_{\textrm{last}} = 18.9\text{ MB}$** 暴露在外。
 :::
 
-::: {.slide title="One-Step Check: Per-Shard BatchNorm in PyTorch DDP" only="pytorch"}
-[BatchNorm Semantics]{.kicker}
+::: {.slide title="单步核对：PyTorch DDP 中按分片的批量归一化（One-Step Check: Per-Shard BatchNorm in PyTorch DDP）" only="pytorch"}
+[批量归一化的语义]{.kicker}
 
-Unlike LeNet, ResNet-18 contains `BatchNorm2d` layers. Comparing one 2-GPU DDP step on $256$ images against (a) one GPU on all $256$ images and (b) one GPU accumulating two $128$-image halves reveals what `BatchNorm2d` computes:
+与 LeNet 不同，ResNet-18 含有 `BatchNorm2d` 层。把一次 2 块 GPU 的 DDP 步（$256$ 张图像）同（a）一块 GPU 上的全部 $256$ 张图像，以及（b）一块 GPU 累加两个 $128$ 张图像的半批相比较，就能看出 `BatchNorm2d` 算的是什么：
 
 @!multi-gpu-practice-jax-annotate-the-layout-the-compiler-writes-the-collectives-5
 
-- **Local per-shard statistics by default:** PyTorch DDP normalizes each GPU's $128$-image shard using its **own local mean and variance**, matching the two accumulated halves to $10^{-7}$ while differing from global 256-image BatchNorm by $\sim 6\%$ of the update.
+- **默认使用各分片自己的统计量：** PyTorch 的 DDP 用**它自己的局部均值和方差**归一化每块 GPU 上 $128$ 张图像的分片，与两个累加半批相符到 $10^{-7}$，而与全局 256 张图像的批量归一化相差更新量的 $\sim 6\%$。
 :::
 
-::: {.slide title="One-Step Check: Global BatchNorm Under JAX Auto Mesh" only="jax"}
-[BatchNorm Semantics]{.kicker}
+::: {.slide title="单步核对：JAX 的 Auto 网格下的全局批量归一化（One-Step Check: Global BatchNorm Under JAX Auto Mesh）" only="jax"}
+[批量归一化的语义]{.kicker}
 
-Comparing one 2-GPU `nnx.jit` step on $256$ images against (a) one GPU on all $256$ images and (b) one GPU accumulating two $128$-image halves reveals which statistics BatchNorm uses:
+把一次 2 块 GPU 的 `nnx.jit` 步（$256$ 张图像）同（a）一块 GPU 上的全部 $256$ 张图像，以及（b）一块 GPU 累加两个 $128$ 张图像的半批相比较，就能看出批量归一化用的是哪一种统计量：
 
 @!multi-gpu-practice-jax-annotate-the-layout-the-compiler-writes-the-collectives-5
 
-- **Global batch statistics under `Auto` sharding:** Because the batch dimension is sharded across `'data'` in `AxisType.Auto` mode, XLA partitions the BatchNorm mean and variance reductions across **all GPUs globally**, matching the single-GPU 256-image update closely ($\sim 10^{-5}$, versus $1.7 \times 10^{-2}$ against two independent halves).
+- **`Auto` 分片下的全局批量统计量：** 因为批量那一维沿 `'data'` 分片（`AxisType.Auto` 模式），XLA 把批量归一化的均值与方差归约划分到**全部 GPU**上，与单 GPU、256 张图像的更新吻合得很紧（$\sim 10^{-5}$，而对照两个独立半批则是 $1.7 \times 10^{-2}$）。
 :::
 
-::: {.slide title="Local BatchNorm vs. SyncBatchNorm Trade-Offs" only="pytorch"}
-[Synchronizing Statistics]{.kicker}
+::: {.slide title="局部批量归一化与 SyncBatchNorm 的权衡（Local BatchNorm vs. SyncBatchNorm Trade-Offs）" only="pytorch"}
+[同步统计量]{.kicker}
 
-When does per-shard BatchNorm matter, and what does synchronizing it cost?
+按分片的批量归一化何时要紧，同步它又要付出什么？
 
-- **When local BatchNorm works well:** When the per-GPU shard size $b = B/k$ is large ($b \ge 32\text{--}64$ images/GPU), per-shard means and variances are low-variance estimates and avoid any forward-pass communication barrier.
-- **When `nn.SyncBatchNorm` is needed:** In object detection or segmentation with tiny per-GPU batches ($b = 1\text{--}4$ high-resolution images/GPU), local statistics are too noisy; `nn.SyncBatchNorm.convert_sync_batchnorm(model)` inserts an allreduce at **every BatchNorm layer** during the forward and backward passes (adding dozens of latency-bound $\alpha$ synchronization points).
+- **局部批量归一化何时合适：** 当每块 GPU 的分片大小 $b = B/k$ 很大（$b \ge 32\text{--}64$ 张图像/GPU）时，按分片的均值和方差是低方差的估计，并且避免了前向传播中的任何通信屏障。
+- **何时需要 `nn.SyncBatchNorm`：** 在目标检测（object detection）或分割（segmentation）里，每块 GPU 的批量很小（$b = 1\text{--}4$ 张高分辨率图像/GPU），局部统计量噪声太大；`nn.SyncBatchNorm.convert_sync_batchnorm(model)` 在前向传播和反向传播期间，于**每一个批量归一化层**插入一次全归约（多出几十个受延迟限制的 $\alpha$ 同步点）。
 :::
 
-::: {.slide title="Inspecting Emitted Collectives in the Compiled HLO" only="jax"}
-[Compiler Collectives]{.kicker}
+::: {.slide title="检查编译后 HLO 里发出的集合通信（Inspecting Emitted Collectives in the Compiled HLO）" only="jax"}
+[编译器的集合通信]{.kicker}
 
-Parsing the compiled HLO text (`compiled.as_text()`) with `allreduce_megabytes` confirms both the two combined gradient buffers and the global BatchNorm reductions:
+解析编译后的 HLO 文本（`compiled.as_text()`），并用 `allreduce_megabytes`，可以同时确认那两个合并后的梯度缓冲区，以及全局的批量归一化归约：
 
 @!multi-gpu-practice-jax-annotate-the-layout-the-compiler-writes-the-collectives-3
 
-- **Two large buffers + 74 tiny calls:** The two large allreduces ($25.8\text{ MB}$ and $18.9\text{ MB}$) carry the $44.7\text{ MB}$ of parameter gradients; the $74$ small allreduces ($0.10\text{ MB}$ total) synchronize per-channel BatchNorm means, variances, and activation gradients across all 20 BatchNorm layers in the forward and backward passes.
+- **两个大缓冲区加 74 次小调用：** 两次大全归约（$25.8\text{ MB}$ 与 $18.9\text{ MB}$）携带 $44.7\text{ MB}$ 的参数梯度；$74$ 次小全归约（合计 $0.10\text{ MB}$）在前向传播和反向传播中，同步全部 20 个批量归一化层的逐通道均值、方差和激活梯度。
 :::
 
-::: {.slide title="Silent Data-Sharding Bugs in Distributed Training"}
-[Practical Pitfalls]{.kicker}
+::: {.slide title="分布式训练中无声的数据分片错误（Silent Data-Sharding Bugs in Distributed Training）"}
+[实践中的陷阱]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Bug 1 (identical shards across ranks):** Omitting `rank` in the slice offset (or sharding indices with `P()`) makes all $k$ GPUs compute on the exact same $b$ examples, wasting $k-1$ GPUs.
-- **Bug 2 (unseeded per-rank shuffles):** Independent random permutations sample examples *with replacement* across ranks instead of partitioning the epoch.
-- **Step-1 defense:** Assert that minibatch checksums differ across ranks while sharing the epoch seed.
+- **错误 1（各秩上相同的分片）：** 在切片偏移里漏掉 `rank`（或用 `P()` 给下标分片）会让全部 $k$ 块 GPU 在完全相同的 $b$ 个样本上计算，浪费 $k-1$ 块 GPU。
+- **错误 2（各秩未设种子的洗牌）：** 各自独立的随机置换是*有放回*地跨秩抽样，而不是把一轮划分开。
+- **第一步的防御：** 断言各秩的小批量校验和不同，同时共享这一轮的种子。
 :::
 
 ::: {.col .fig .big}
@@ -1094,88 +948,88 @@ Parsing the compiled HLO text (`compiled.as_text()`) with `allreduce_megabytes` 
 :::
 :::
 
-::: {.slide title="Bounding Exposed Communication: No Overlap vs. Bucket"}
-[Paper Predictions]{.kicker}
+::: {.slide title="给暴露的通信划界：不重叠对装桶（Bounding Exposed Communication: No Overlap vs. Bucket）"}
+[纸面预测]{.kicker}
 
-First, we measure $\beta_{\textrm{link}}$ on a bare $256\text{ MB}$ NCCL allreduce ($\sim 2.4\text{ GB/s}$ bus bandwidth, or $\beta_{\textrm{link}} \approx 0.42\text{ ns/B}$) and compute our two theoretical bounds on exposed communication $t_{\textrm{step}}(k) - t_{\textrm{step}}(1)$ under weak scaling:
+我们先测量 $\beta_{\textrm{link}}$，用一次裸的 $256\text{ MB}$ NCCL 全归约（总线带宽 $\sim 2.4\text{ GB/s}$，即 $\beta_{\textrm{link}} \approx 0.42\text{ ns/B}$），再算出弱缩放下暴露通信 $t_{\textrm{step}}(k) - t_{\textrm{step}}(1)$ 的两条理论上界：
 
 @!multi-gpu-practice-ddp-really-run-5
 
-- **Two clear predictions:** Without overlap, exposed communication should be **$\sim 18\text{ ms}$** ($k=2$) and **$\sim 28\text{ ms}$** ($k=4$); with ideal bucket overlap, only the last bucket/buffer should be exposed (**$4\text{--}8\text{ ms}$** at $k=2$, **$5\text{--}12\text{ ms}$** at $k=4$).
+- **两条清楚的预测：** 没有重叠时，暴露的通信应当是 **$\sim 18\text{ ms}$**（$k=2$）和 **$\sim 28\text{ ms}$**（$k=4$）；在理想的桶重叠下，只有最后的桶或缓冲区暴露在外（**$4\text{--}8\text{ ms}$** 在 $k=2$，**$5\text{--}12\text{ ms}$** 在 $k=4$）。
 :::
 
-::: {.slide title="Weak Scaling on Four GPUs: 3.1–3.3× Throughput"}
-[Weak Scaling Measured]{.kicker}
+::: {.slide title="四块 GPU 上的弱缩放：3.1–3.3× 的吞吐量（Weak Scaling on Four GPUs: 3.1–3.3× Throughput）"}
+[测得的弱缩放]{.kicker}
 
-Fixing the per-GPU batch size at $b = 256$ images/GPU across $k \in \{1, 2, 4\}$ GPUs measures weak-scaling throughput and exposed communication $t_{\textrm{step}}(k) - t_{\textrm{step}}(1)$:
+把每块 GPU 的批量固定在 $b = 256$ 张图像/GPU，在 $k \in \{1, 2, 4\}$ 块 GPU 上测量弱缩放的吞吐量，以及暴露的通信 $t_{\textrm{step}}(k) - t_{\textrm{step}}(1)$：
 
 @!multi-gpu-practice-ddp-really-run-3
 
 ::: {.d2l-note .warn}
-Four GPUs achieve **$3.1\text{--}3.3\times$ single-GPU throughput** ($77\text{--}83\%$ scaling efficiency), and the measured exposed communication matches the **no-overlap prediction** ($\sim 18\text{ ms}$ at $k=2$, $\sim 28\text{ ms}$ at $k=4$) rather than the ideal bucket model.
+四块 GPU 达到**一块 GPU 吞吐量的 $3.1\text{--}3.3\times$**（缩放效率 $77\text{--}83\%$），测得的暴露通信 **$\sim 18\text{ ms}$**（$k=2$）和 **$\sim 28\text{ ms}$**（$k=4$）符合不重叠的公式，而不是理想的桶模型。
 :::
 :::
 
-::: {.slide title="Strong Scaling on Four GPUs: Shrinking Compute Share"}
-[Strong Scaling Measured]{.kicker}
+::: {.slide title="四块 GPU 上的强缩放：计算所占的份额在缩小（Strong Scaling on Four GPUs: Shrinking Compute Share）"}
+[测得的强缩放]{.kicker}
 
-Strong scaling at a fixed global batch $B = 512$ ($b = 512/k$ per GPU), $k \in \{1, 2, 4\}$:
+强缩放把全局批量固定为 $B = 512$（每块 GPU $b = 512/k$），$k \in \{1, 2, 4\}$：
 
 @!multi-gpu-practice-ddp-really-run-4
 
-- **Why strong scaling drops off faster at $k = 4$:** At $k = 4$, each GPU processes only $128$ images (halving local backward compute time relative to $b = 256$), while the $45\text{ MB}$ gradient allreduce volume $\frac{2(k-1)}{k}S = 1.5\,S$ stays full-sized.
+- **为什么强缩放在 $k = 4$ 时掉得更快：** 在 $k = 4$ 时，每块 GPU 只处理 $128$ 张图像（相对 $b = 256$，局部反向计算时间减半），而 $45\text{ MB}$ 梯度全归约的体积 $\frac{2(k-1)}{k}S = 1.5\,S$ 仍是满的。
 :::
 
-::: {.slide title="Why Did Overlap Hide So Little? Profiling GPU 0"}
-[Testing Bucket Assumptions]{.kicker}
+::: {.slide title="为什么重叠藏住的这么少？对 GPU 0 做性能分析（Why Did Overlap Hide So Little? Profiling GPU 0）"}
+[检验桶的假定]{.kicker}
 
-To discover why exposed communication matched the no-overlap formula even though buckets launched during `backward()`, we profile GPU 0 across three runs: (1) 1 GPU, (2) 2 GPUs without communication (`no_sync` / `shard_map`), and (3) 2 GPUs with full communication:
+要弄清为什么暴露的通信符合不重叠的公式，尽管桶是在 `backward()` 期间启动的，我们对 GPU 0 做三次运行的性能分析：（1）1 块 GPU，（2）2 块 GPU 且不通信（`no_sync` / `shard_map`），（3）2 块 GPU 且完整通信：
 
 @!multi-gpu-practice-predicted-and-measured-communication-1
 
 ::: {.d2l-note .rule}
-**Assumption 3 of the bucket model failed:** While NCCL's communication kernels overlap in time with backpropagation, **the backward compute kernels running alongside NCCL slow down by $8\text{--}13\text{ ms}$**, clawing back most of the time saved by overlap.
+**桶模型的第三条假定失败了：** NCCL 的通信计算核在时间上与反向传播重叠，但它们抢走 GPU 资源，使反向计算核变慢 **$8\text{--}13\text{ ms}$**，把重叠省下的大部分时间又收回了。
 :::
 :::
 
-::: {.slide title="SM Contention From Host-Staged NCCL Copy Kernels" only="pytorch"}
-[Transport Bottleneck]{.kicker}
+::: {.slide title="经主机中转的 NCCL 拷贝计算核造成的 SM 争用（SM Contention From Host-Staged NCCL Copy Kernels）" only="pytorch"}
+[传输瓶颈]{.kicker}
 
-Why does running an NCCL allreduce slow down concurrent convolution kernels on our workstation?
+为什么在我们的工作站上，跑一次 NCCL 全归约会拖慢同时进行的卷积计算核？
 
-- **How NCCL moves data without peer-to-peer (P2P):** Because our consumer RTX 4090s lack NVLink and PCIe P2P, NCCL stages every chunk through shared host DRAM (`SHM`) by running **dedicated GPU SM kernels** that read/write over PCIe and sum chunks on the SMs.
-- **Resource contention:** Those NCCL SM kernels compete directly with backward convolution and GEMM kernels for **Streaming Multiprocessors** and **DRAM memory bandwidth**.
+- **没有对等访问（P2P）时 NCCL 如何搬数据：** 因为我们的消费级 RTX 4090 没有 NVLink，也没有 PCIe 对等访问，NCCL 用**专用的 GPU SM 计算核**把每一块经共享的主机内存（`SHM`）中转，这些计算核经 PCIe 读写，并在 SM 上把各块加起来。
+- **资源争用：** 那些 NCCL 的 SM 计算核与反向的卷积和通用矩阵乘（general matrix multiply, GEMM）计算核直接争夺**流式多处理器**和 **DRAM 内存带宽**。
 
 @!multi-gpu-practice-ddp-really-run-6
 
 ::: {.d2l-note .warn}
-Offloading host-staged copies to DMA copy engines (`NCCL_SHM_USE_CUDA_MEMCPY=1`) boosts bare allreduce bandwidth $4\text{--}5\times$, but deadlocks PyTorch DDP when overlapped with backward compute; always verify transport flags on the actual training loop.
+把经主机中转的拷贝卸载到 DMA 复制引擎（`NCCL_SHM_USE_CUDA_MEMCPY=1`）可以把裸全归约的带宽提高 $4\text{--}5\times$，但在与反向计算重叠时会使 PyTorch 的 DDP 死锁；传输标志永远要在真正的训练循环上验证。
 :::
 :::
 
-::: {.slide title="SM Contention From Host-Staged NCCL Copy Kernels" only="jax"}
-[Transport Bottleneck]{.kicker}
+::: {.slide title="经主机中转的 NCCL 拷贝计算核造成的 SM 争用（SM Contention From Host-Staged NCCL Copy Kernels）" only="jax"}
+[传输瓶颈]{.kicker}
 
-Why does running an NCCL allreduce slow down concurrent convolution kernels on our workstation?
+为什么在我们的工作站上，跑一次 NCCL 全归约会拖慢同时进行的卷积计算核？
 
-- **How NCCL moves data without peer-to-peer (P2P):** Because our consumer RTX 4090s lack NVLink and PCIe P2P, NCCL stages every chunk through shared host DRAM (`SHM`) by running **dedicated GPU SM kernels** that read/write over PCIe and sum chunks on the SMs.
-- **Resource contention:** Those NCCL SM kernels compete directly with backward convolution and GEMM kernels for **Streaming Multiprocessors** and **DRAM memory bandwidth**.
+- **没有对等访问（P2P）时 NCCL 如何搬数据：** 因为我们的消费级 RTX 4090 没有 NVLink，也没有 PCIe 对等访问，NCCL 用**专用的 GPU SM 计算核**把每一块经共享的主机内存（`SHM`）中转，这些计算核经 PCIe 读写，并在 SM 上把各块加起来。
+- **资源争用：** 那些 NCCL 的 SM 计算核与反向的卷积和 GEMM 计算核直接争夺**流式多处理器**和 **DRAM 内存带宽**。
 
 @!multi-gpu-practice-ddp-really-run-6
 
 ::: {.d2l-note .warn}
-Offloading host-staged copies to DMA copy engines (`NCCL_SHM_USE_CUDA_MEMCPY=1`) boosts bare allreduce bandwidth $4\text{--}5\times$, whereas a bare microbenchmark says nothing about the overlapped training loop; always verify transport flags on the actual training loop.
+把经主机中转的拷贝卸载到 DMA 复制引擎（`NCCL_SHM_USE_CUDA_MEMCPY=1`）可以把裸全归约的带宽提高 $4\text{--}5\times$，而一次裸的微基准对重叠着的训练循环什么也说明不了；传输标志永远要在真正的训练循环上验证。
 :::
 :::
 
-::: {.slide title="PCIe Host Staging vs. NVLink Fabrics"}
-[Interconnect Impact]{.kicker}
+::: {.slide title="PCIe 主机中转对 NVLink 互连（PCIe Host Staging vs. NVLink Fabrics）"}
+[互连的影响]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Consumer PCIe 4.0 via Host DRAM ($\sim 2.4\text{ GB/s}$ bus):** A $45\text{ MB}$ allreduce at $k=4$ takes $\sim 28\text{ ms}$ and competes for SMs, yielding $77\text{--}83\%$ weak-scaling efficiency ($3.1\text{--}3.3\times$).
-- **Data-Center NVLink 4/5 ($450\text{--}900\text{ GB/s}$):** The same $45\text{ MB}$ allreduce finishes in $< 0.2\text{ ms}$ via dedicated fabric engines, achieving $>99\%$ scaling efficiency ($\approx 4.0\times$).
-- **Next wall:** Even on NVLink, DDP replicates all $16N$ bytes of state on every GPU (§{sec_sharding}).
+- **经主机内存的消费级 PCIe 4.0（总线 $\sim 2.4\text{ GB/s}$）：** 一次 $45\text{ MB}$ 的全归约在 $k=4$ 时耗时 $\sim 28\text{ ms}$，并与计算核争夺 SM，弱缩放效率为 $77\text{--}83\%$（$3.1\text{--}3.3\times$）。
+- **数据中心的 NVLink 4/5（$450\text{--}900\text{ GB/s}$）：** 同样一次 $45\text{ MB}$ 的全归约经专用的互连引擎在 $< 0.2\text{ ms}$ 内做完，缩放效率达到 $>99\%$（$\approx 4.0\times$）。
+- **下一道墙：** 即便在 NVLink 上，DDP 仍在每块 GPU 上复制全部 $16N$ 字节的状态（§{sec_sharding}）。
 :::
 
 ::: {.col .fig .big}
@@ -1184,50 +1038,50 @@ Offloading host-staged copies to DMA copy engines (`NCCL_SHM_USE_CUDA_MEMCPY=1`)
 :::
 :::
 
-::: {.slide title="Concept Check: Bucketing, BatchNorm, and Scaling" only="pytorch"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：装桶、批量归一化与缩放（Concept Check: Bucketing, BatchNorm, and Scaling）" only="pytorch"}
+[自测]{.kicker}
 
-Test your grasp of production data parallelism with three diagnostic questions:
+用三道诊断题检验你对生产环境中数据并行的掌握：
 
-1. In what parameter order does DDP pack gradients into buckets, and why would packing them in forward layer order ($1, 2, \ldots, L$) defeat communication overlap?
-2. On our four RTX 4090s, weak scaling at $b = 256$ images/GPU gave $E(4) = t_1 / t_{\textrm{step}}(4) \approx 80\%$ efficiency ($t_1 \approx 100\text{ ms}$ compute + $28\text{ ms}$ exposed allreduce). If we accumulate gradients over $a = 5$ micro-batches of $256$ images per GPU before running the allreduce (`model.no_sync()` on the first $4$ micro-batches), what does the weak-scaling efficiency $E(4)$ become?
-3. When you run a one-step check comparing 2-GPU training against 1-GPU training on a network with `BatchNorm`, which single-GPU reference does default `DDP` match?
-
-::: {.d2l-note .fragment .fade-up}
-**Answers:**
-
-1. **Reverse parameter order ($L, L-1, \ldots, 1$):** Because `backward()` produces gradients from layer $L$ back to layer $1$. A forward-ordered bucket containing layer $1$ could not launch until the very end of `backward()`.
-2. **$\mathbf{E(4) \approx 95\%}$:** Local compute grows $5\times$ to $5 \times 100 = 500\text{ ms}$ while the single allreduce stays at $28\text{ ms}$, giving $E(4) = \frac{500}{500 + 28} \approx 94.7\%$ (at the cost of a $5\times$ larger global batch $B = 5 \times 4 \times 256 = 5{,}120$).
-3. **`DDP`** uses per-shard statistics by default (matching **1 GPU accumulating two $B/2$ halves**).
-:::
-:::
-
-::: {.slide title="Concept Check: Bucketing, BatchNorm, and Scaling" only="jax"}
-[Check Your Understanding]{.kicker}
-
-Test your grasp of production data parallelism with three diagnostic questions:
-
-1. In what parameter order should gradients be packed into buckets, and why would packing them in forward layer order ($1, 2, \ldots, L$) defeat communication overlap?
-2. On our four RTX 4090s, weak scaling at $b = 256$ images/GPU gave $E(4) = t_1 / t_{\textrm{step}}(4) \approx 80\%$ efficiency ($t_1 \approx 100\text{ ms}$ compute + $28\text{ ms}$ exposed allreduce). If we accumulate gradients over $a = 5$ micro-batches of $256$ images per GPU before running the allreduce, what does the weak-scaling efficiency $E(4)$ become?
-3. When you run a one-step check comparing 2-GPU training against 1-GPU training on a network with `BatchNorm`, which single-GPU reference does `Auto` sharding match?
+1. DDP 按什么参数顺序把梯度打进桶，为什么按前向的层顺序（$1, 2, \ldots, L$）装桶会让通信重叠失效？
+2. 在我们的四块 RTX 4090 上，$b = 256$ 张图像/GPU 的弱缩放给出效率 $E(4) = t_1 / t_{\textrm{step}}(4) \approx 80\%$（计算 $t_1 \approx 100\text{ ms}$ + 暴露的全归约 $28\text{ ms}$）。若在跑全归约之前，对 $a = 5$ 个微批量、每块 GPU $256$ 张图像做梯度累积（前 $4$ 个微批量上用 `model.no_sync()`），弱缩放效率 $E(4)$ 变成多少？
+3. 在含 `BatchNorm` 的网络上做单步核对，比较 2 块 GPU 的训练与 1 块 GPU 的训练时，默认的 `DDP` 与哪一种单 GPU 参照相符？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**解答：**
 
-1. **Reverse parameter order ($L, L-1, \ldots, 1$):** Because `backward()` produces gradients from layer $L$ back to layer $1$. A forward-ordered bucket containing layer $1$ could not launch until the very end of `backward()`.
-2. **$\mathbf{E(4) \approx 95\%}$:** Local compute grows $5\times$ to $5 \times 100 = 500\text{ ms}$ while the single allreduce stays at $28\text{ ms}$, giving $E(4) = \frac{500}{500 + 28} \approx 94.7\%$ (at the cost of a $5\times$ larger global batch $B = 5 \times 4 \times 256 = 5{,}120$).
-3. **`Auto` sharding** inserts cross-GPU reductions for BatchNorm statistics (matching **1 GPU on the full batch $B$**).
+1. **逆序的参数顺序（$L, L-1, \ldots, 1$）：** 因为 `backward()` 从层 $L$ 往回产生梯度，直到层 $1$。装着层 $1$ 的正序桶要到 `backward()` 的最末尾才能启动。
+2. **$\mathbf{E(4) \approx 95\%}$：** 局部计算增长 $5\times$，达到 $5 \times 100 = 500\text{ ms}$，而那一次全归约仍是 $28\text{ ms}$，于是 $E(4) = \frac{500}{500 + 28} \approx 94.7\%$（代价是全局批量增大 $5\times$，为 $B = 5 \times 4 \times 256 = 5{,}120$）。
+3. **`DDP`** 默认使用按分片的统计量（与**1 块 GPU 累加两个 $B/2$ 半批**相符）。
 :::
 :::
 
-::: {.slide title="Summary: Production Data Parallelism and Overlap" only="pytorch"}
-[Key Takeaways]{.kicker}
+::: {.slide title="概念检查：装桶、批量归一化与缩放（Concept Check: Bucketing, BatchNorm, and Scaling）" only="jax"}
+[自测]{.kicker}
+
+用三道诊断题检验你对生产环境中数据并行的掌握：
+
+1. 梯度应当按什么参数顺序打进桶，为什么按前向的层顺序（$1, 2, \ldots, L$）装桶会让通信重叠失效？
+2. 在我们的四块 RTX 4090 上，$b = 256$ 张图像/GPU 的弱缩放给出效率 $E(4) = t_1 / t_{\textrm{step}}(4) \approx 80\%$（计算 $t_1 \approx 100\text{ ms}$ + 暴露的全归约 $28\text{ ms}$）。若在跑全归约之前，对 $a = 5$ 个微批量、每块 GPU $256$ 张图像做梯度累积，弱缩放效率 $E(4)$ 变成多少？
+3. 在含 `BatchNorm` 的网络上做单步核对，比较 2 块 GPU 的训练与 1 块 GPU 的训练时，`Auto` 分片与哪一种单 GPU 参照相符？
+
+::: {.d2l-note .fragment .fade-up}
+**解答：**
+
+1. **逆序的参数顺序（$L, L-1, \ldots, 1$）：** 因为 `backward()` 从层 $L$ 往回产生梯度，直到层 $1$。装着层 $1$ 的正序桶要到 `backward()` 的最末尾才能启动。
+2. **$\mathbf{E(4) \approx 95\%}$：** 局部计算增长 $5\times$，达到 $5 \times 100 = 500\text{ ms}$，而那一次全归约仍是 $28\text{ ms}$，于是 $E(4) = \frac{500}{500 + 28} \approx 94.7\%$（代价是全局批量增大 $5\times$，为 $B = 5 \times 4 \times 256 = 5{,}120$）。
+3. **`Auto` 分片**会为批量归一化的统计量插入跨 GPU 的归约（与**1 块 GPU 跑在完整批量 $B$ 上**相符）。
+:::
+:::
+
+::: {.slide title="小结：生产环境中的数据并行与重叠（Summary: Production Data Parallelism and Overlap）" only="pytorch"}
+[要点]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **SPMD Execution:** `torchrun` + `DDP` ($k$ processes) eliminates the single-thread $k \cdot h_{\textrm{step}}$ bottleneck.
-- **Reverse-Order Bucketing:** Packing gradients into $25\text{--}30\text{ MiB}$ reverse-order buckets pipelines NCCL allreduces with backpropagation.
-- **Verification & Contention:** Always run a 1-step check (catching BatchNorm and sharding bugs) and profile SM contention on host-staged PCIe links.
+- **SPMD 执行：** `torchrun` + `DDP`（$k$ 个进程）去掉单线程的 $k \cdot h_{\textrm{step}}$ 瓶颈。
+- **逆序装桶：** 把梯度打进 $25\text{--}30\text{ MiB}$ 的逆序桶，使 NCCL 全归约与反向传播流水化。
+- **核对与争用：** 始终做一次单步核对（抓住批量归一化与分片的错误），并在经主机中转的 PCIe 链路上分析 SM 争用。
 :::
 
 ::: {.col .fig .big}
@@ -1236,14 +1090,14 @@ Test your grasp of production data parallelism with three diagnostic questions:
 :::
 :::
 
-::: {.slide title="Summary: Production Data Parallelism and Overlap" only="jax"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：生产环境中的数据并行与重叠（Summary: Production Data Parallelism and Overlap）" only="jax"}
+[要点]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **SPMD Execution:** `jax.jit` + `NamedSharding` (1 compiled program) eliminates the single-thread $k \cdot h_{\textrm{step}}$ bottleneck.
-- **Reverse-Order Bucketing:** Packing gradients into $25\text{--}30\text{ MiB}$ reverse-order buckets pipelines NCCL allreduces with backpropagation.
-- **Verification & Contention:** Always run a 1-step check (catching BatchNorm and sharding bugs) and profile SM contention on host-staged PCIe links.
+- **SPMD 执行：** `jax.jit` + `NamedSharding`（1 个编译好的程序）去掉单线程的 $k \cdot h_{\textrm{step}}$ 瓶颈。
+- **逆序装桶：** 把梯度打进 $25\text{--}30\text{ MiB}$ 的逆序桶，使 NCCL 全归约与反向传播流水化。
+- **核对与争用：** 始终做一次单步核对（抓住批量归一化与分片的错误），并在经主机中转的 PCIe 链路上分析 SM 争用。
 :::
 
 ::: {.col .fig .big}

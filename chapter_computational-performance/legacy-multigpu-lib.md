@@ -1,38 +1,20 @@
-# Legacy Multi-GPU Library (build-only, unlisted)
+# 旧版多 GPU 库（仅构建，不列入目录）（Legacy Multi-GPU Library (build-only, unlisted)）
 
 <!--
-This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
-rendered or executed as a notebook — `make lib` (`tools/build_lib.py`) only
-scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
-`LIB_ONLY_FILES`. It carries the tensorflow and mxnet variants of
-`split_batch` and `resnet18`. The PyTorch/JAX `resnet18` lives in the rebuilt
-`multi-gpu-practice.md`; PyTorch and JAX have no `split_batch` any more
-(since 2026-11 `multiple-gpus.md` keeps the training set on every device and
-splits each minibatch's indices instead), and no PyTorch/JAX notebook used
-it. The rebuilt
-Advanced-part chapter carries PyTorch and JAX tabs only, but the still-four-
-framework notebooks in the Image Models part import these symbols:
-  * `d2l.split_batch` (mxnet): `chapter_computer-vision/{image-augmentation,kaggle-cifar10,kaggle-dog}.md`
-  * `d2l.resnet18` (tensorflow, mxnet): `chapter_computer-vision/image-augmentation.md`, `chapter_computer-vision/kaggle-cifar10.md`
-  * `d2l.evaluate_accuracy_gpus` (mxnet): `chapter_computer-vision/{image-augmentation,kaggle-cifar10}.md`
-`split_batch` and `evaluate_accuracy_gpus` remain byte-for-byte identical to
-their pre-rebuild form in `multiple-gpus.md` / `multiple-gpus-concise.md`.
-`resnet18` has since changed (2026-10, issue #101: bias-free stem conv,
-BatchNorm decay 0.9 and epsilon 1e-5, He initialization in the tensorflow
-stem and head), so its consumers need a re-capture. This file and its
-symbols can be removed when the Image Models part drops its TensorFlow and
-MXNet tabs.
+本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行。`make lib`（`tools/build_lib.py`）只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外。它收录 `split_batch` 和 `resnet18` 的 tensorflow 与 mxnet 变体（variant）。重建之后的 PyTorch/JAX `resnet18` 放在 `multi-gpu-practice.md` 里；PyTorch 和 JAX 已经不再有 `split_batch`（自 2026-11 起，`multiple-gpus.md` 把训练集（training set）留在每一台设备（device）上，改为切分每个小批量（minibatch）的下标），也没有任何 PyTorch/JAX 笔记本用过它。重建后的进阶（Advanced）部分这一章只带 PyTorch 和 JAX 标签页（tab），可图像模型（Image Models）部分里仍然覆盖四种框架（framework）的那些笔记本还在导入这些符号（symbol）：
+  * `d2l.split_batch`（mxnet）：`chapter_computer-vision/{image-augmentation,kaggle-cifar10,kaggle-dog}.md`
+  * `d2l.resnet18`（tensorflow、mxnet）：`chapter_computer-vision/image-augmentation.md`、`chapter_computer-vision/kaggle-cifar10.md`
+  * `d2l.evaluate_accuracy_gpus`（mxnet）：`chapter_computer-vision/{image-augmentation,kaggle-cifar10}.md`
+`split_batch` 和 `evaluate_accuracy_gpus` 与它们在 `multiple-gpus.md` / `multiple-gpus-concise.md` 里重建之前的形式逐字节相同。
+`resnet18` 后来改过（2026-10，issue #101：茎（stem）上的卷积没有偏置（bias），BatchNorm 的衰减（decay）为 0.9、epsilon 为 1e-5，tensorflow 的茎和头（head）用 He 初始化（He initialization）），因此它的使用方（consumer）需要重新捕获。等到图像模型部分去掉 TensorFlow 和 MXNet 标签页，就可以删掉本文件和这些符号。
 -->
 
-<!-- These labels are NOT rendered (this file is build-only, absent from
-_quarto.yml/CHAPTER_NUMBERING). They exist only so `build_lib.py`'s
-`find_section_label` regenerates the same "Defined in :numref:`…`" docstring
-suffix the tf/mxnet blocks carried at their original home, keeping the
-extracted d2l/_blocks shards — and hence the freshness fingerprints of the
-Image Models tf/mxnet consumers — byte-identical after the move. -->
+<!-- 这些节标签（label）不会被渲染（本文件仅构建，不在
+`_quarto.yml`/`CHAPTER_NUMBERING` 里）。它们存在的唯一目的，是让 `build_lib.py` 的
+`find_section_label` 重新生成这些 tf/mxnet 代码块在原处所带的同一个 "Defined in :numref:`…`" 文档字符串（docstring）后缀，使抽取出的 d2l/_blocks 分片（shard）——从而还有图像模型部分 tf/mxnet 使用方的新鲜度指纹（freshness fingerprint）——在搬走之后保持逐字节相同。 -->
 :label:`sec_multi_gpu`
 
-**`split_batch` (tensorflow, mxnet only; PyTorch and JAX have none).**
+**`split_batch`（仅 tensorflow、mxnet；PyTorch 和 JAX 没有）。**
 
 ```{.python .input}
 %%tab mxnet
@@ -53,8 +35,8 @@ def split_batch(X, y, devices):  #@save
 
 :label:`sec_multi_gpu_concise`
 
-**`resnet18` (tensorflow, mxnet only — PyTorch/JAX version is
-`chapter_computational-performance/multi-gpu-practice.md`'s `#@save`).**
+**`resnet18`（仅 tensorflow、mxnet；PyTorch/JAX 版本是
+`chapter_computational-performance/multi-gpu-practice.md` 里的 `#@save`）。**
 
 ```{.python .input}
 %%tab mxnet
@@ -120,9 +102,7 @@ def resnet18(num_classes, in_channels=1):  #@save
     return net
 ```
 
-**`evaluate_accuracy_gpus` (mxnet only — the multi-GPU accuracy helper the
-ch. 19 mxnet notebooks `image-augmentation.md` and `kaggle-cifar10.md` call
-via `d2l.evaluate_accuracy_gpus`; PyTorch/TF/JAX evaluate inline).**
+**`evaluate_accuracy_gpus`（仅 mxnet；第 19 章的 mxnet 笔记本 `image-augmentation.md` 与 `kaggle-cifar10.md` 经由 `d2l.evaluate_accuracy_gpus` 调用的多 GPU 准确率（accuracy）辅助函数；PyTorch、TF、JAX 在行内计算）。**
 
 ```{.python .input}
 %%tab mxnet

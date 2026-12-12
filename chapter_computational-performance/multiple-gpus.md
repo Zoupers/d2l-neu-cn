@@ -1,22 +1,9 @@
-# Multi-GPU from First Principles
+# 从原理出发的多 GPU（Multi-GPU from First Principles）
 :label:`sec_multi_gpu`
 
-Every training run so far has used one GPU, even though our build workstation
-holds four. The simplest way to use all $k$ GPUs is *data parallelism*: give
-every GPU a full replica of the model and $1/k$ of each minibatch, sum the
-resulting gradients across GPUs with an *allreduce*, and apply the same
-parameter update on every card.
+到目前为止，每一次训练都只用一块 GPU，尽管我们的构建工作站上有四块。用满全部 $k$ 块 GPU 的最简单办法是数据并行（data parallelism）：给每块 GPU 一份完整的模型（model）副本（replica），以及每个小批量（minibatch）的 $1/k$，用一次全归约（allreduce）把由此得到的梯度（gradient）跨 GPU 加总，再在每张卡上施加同一个参数（parameter）更新。
 
-On our workstation, inter-GPU communication travels over PCIe 4.0 staged
-through host DRAM (:numref:`subsec_hw-interconnects`), capping each link at a
-nominal 32 GB/s—roughly $30\times$ slower than a card's 1 TB/s on-board
-memory. A second GPU can shorten a step only if the computation it takes over
-lasts longer than the gradient exchange (and host dispatch overhead) it adds.
-In this section we build data parallelism by hand, derive the *ring allreduce*
-algorithm used by collective communication libraries, and construct a cost
-model that predicts multi-GPU step times from individually measured constants.
-We test our model on LeNet on Fashion-MNIST, whose tiny steps expose fixed
-host and communication overheads starkly.
+在我们的工作站上，GPU 之间的通信经 PCIe 4.0 走，并经由主机内存（host DRAM）中转（:numref:`subsec_hw-interconnects`），每条链路（link）的标称上限是 32 GB/s——大约比一块卡 1 TB/s 的板载显存慢 $30\times$。第二块 GPU 能缩短一步（step），仅当它接手的计算比它额外带来的梯度交换以及主机派发开销（host dispatch overhead）更长。本节我们手工搭起数据并行，推导集合通信（collective communication）库所用的环全归约（ring allreduce）算法，并构造一个代价模型（cost model），用分别测得的常数预测多 GPU 的步时间。我们在 Fashion-MNIST 上的 LeNet 上检验这个模型：它的步极短，把固定的主机开销和通信开销暴露得很清楚。
 
 ```{.python .input #multiple-gpus-multi-gpu-from-first-principles}
 %%tab pytorch
@@ -57,8 +44,7 @@ from jax.sharding import NamedSharding, PartitionSpec as P
 ```
 
 :begin_tab:`pytorch`
-In PyTorch, we also enable tf32 matrix multiplications and cuDNN convolution
-autotuning so that fixed-shape kernels run at their steady-state speed:
+在 PyTorch 中，我们还打开 tf32 矩阵乘法，并对 cuDNN 卷积（convolution）做自动调优（autotuning），使形状固定的计算核（kernel）跑在稳态速度上：
 :end_tab:
 
 ```{.python .input #multiple-gpus-multi-gpu-from-first-principles-2}
@@ -67,55 +53,29 @@ torch.set_float32_matmul_precision('high')
 torch.backends.cudnn.benchmark = True  # Time convolution algorithms per shape
 ```
 
-## Three Ways to Split
+## 三种切分方式（Three Ways to Split）
 :label:`subsec_mg-splitting`
 
-A model and its minibatch can be partitioned across devices in three basic ways
-(:numref:`fig_splitting`):
+模型及其小批量可以用三种基本方式划分到各设备（device）上（:numref:`fig_splitting`）：
 
-* **Data parallelism** replicates the model on every device, splits the
-  minibatch across devices, and sums gradients once per step. It works for any
-  model that fits on a single GPU, though every device still holds all $16N$
-  bytes of fp32 Adam training state (:numref:`sec_memory_precision`).
-* **Pipeline parallelism** splits the layer stack across devices, passing
-  activations forward and gradients backward at stage boundaries
-  (Exercise :exref:`ex_mg-pipeline`).
-* **Tensor parallelism** splits individual weight matrices across devices
-  (like AlexNet across two 3 GB GPUs in 2012
-  :cite:`Krizhevsky.Sutskever.Hinton.2012`), communicating several times per
-  layer (Exercise :exref:`ex_mgp-tensor` in :numref:`sec_sharding`).
+* **数据并行**在每台设备上复制模型，把小批量分到各设备，每步把梯度加总一次。凡是放得进单块 GPU 的模型都可以这样做，不过每台设备仍持有全部 $16N$ 字节的 fp32 Adam 训练状态（training state）（:numref:`sec_memory_precision`）。
+* **流水线并行（pipeline parallelism）**把层（layer）的堆叠分到各设备，在阶段（stage）边界把激活（activation）向前传、把梯度向后传（练习 :exref:`ex_mg-pipeline`）。
+* **张量并行（tensor parallelism）**把各个权重（weight）矩阵分到各设备（如同 2012 年把 AlexNet 分到两块 3 GB 的 GPU 上 :cite:`Krizhevsky.Sutskever.Hinton.2012`），每层通信若干次（:numref:`sec_sharding` 中的练习 :exref:`ex_mgp-tensor`）。
 
-![Three ways to split a model across two devices, with the cells of each
-device in its own color: replicate the model and split the batch (data
-parallel); split the layer stack (pipeline parallel); split every layer's
-width (tensor parallel).](../img/mdl-perf-splitting.svg)
+![把模型切到两台设备上的三种方式，每台设备的格子用各自的颜色：复制模型并切分批量（batch）（数据并行）；切分层的堆叠（流水线并行）；切分每一层的宽度（张量并行）。](../img/mdl-perf-splitting.svg)
 :label:`fig_splitting`
 
-## Data Parallelism by Hand
+## 手工实现的数据并行（Data Parallelism by Hand）
 :label:`subsec_mg-byhand`
 
-One data-parallel step on $k$ devices has four stages
-(:numref:`fig_data_parallel`): split the minibatch into $k$ equal shards;
-compute each shard's gradient on its own device; sum the $k$ gradients via an
-allreduce so every device holds the sum; and apply the identical parameter
-update on every device. Because all replicas start from identical parameters
-and apply identical updates, they remain synchronized without ever re-copying
-weights.
+$k$ 台设备上的一步数据并行有四个阶段（:numref:`fig_data_parallel`）：把小批量切成 $k$ 个等大的分片（shard）；在每台设备上计算该分片的梯度；用一次全归约把 $k$ 份梯度加总，使每台设备都持有这个和；再在每台设备上施加同一个参数更新。因为所有副本从相同的参数出发，并施加相同的更新，它们保持同步，而无需再拷贝权重。
 
-![One data-parallel step on two GPUs. Split the minibatch, run identical
-forward and backward passes on each replica, sum the gradients with an
-allreduce, then apply the identical update
-everywhere.](../img/mdl-perf-data-parallel.svg)
+![两块 GPU 上的一步数据并行。切分小批量，在每个副本上运行相同的前向传播（forward pass）和反向传播（backward pass），用一次全归约把梯度加总，再在各处施加同一个更新。](../img/mdl-perf-data-parallel.svg)
 :label:`fig_data_parallel`
 
-### The Model and the Data
+### 模型与数据（The Model and the Data）
 
-We write LeNet (:numref:`sec_lenet`, with ReLU activations and He
-initialization) as a function of an explicit list of parameter tensors so
-every cross-device copy is visible. Its 61,706 fp32 parameters occupy 247 KB,
-and the 60,000 Fashion-MNIST training images occupy 188 MB—small enough to
-keep a copy of the dataset on each GPU so host data loading never enters our
-timings.
+我们把 LeNet（:numref:`sec_lenet`，使用修正线性单元（rectified linear unit, ReLU）激活与 He 初始化（He initialization））写成显式参数张量（tensor）列表的函数，使每一次跨设备拷贝都看得见。它的 61,706 个 fp32 参数占 247 KB，60,000 张 Fashion-MNIST 训练图像占 188 MB——小到足以在每块 GPU 上留一份数据集（dataset）拷贝，于是主机的数据加载不会进入我们的计时。
 
 ```{.python .input #multiple-gpus-data-parallelism-by-hand-1}
 %%tab pytorch
@@ -173,9 +133,7 @@ def to_device(split, sharding):
                            y.astype(np.int32)), sharding)
 ```
 
-We verify that at least two GPUs are available, replicate the Fashion-MNIST
-training split onto both devices (`train_data`), and draw a single shared
-parameter initialization `base` for all experiments below:
+我们先确认至少有两块 GPU，把 Fashion-MNIST 的训练划分复制到两台设备上（`train_data`），并为下面的全部实验抽取一份共用的参数初始化（initialization）`base`：
 
 ```{.python .input #multiple-gpus-the-model-and-the-data-1}
 %%tab pytorch
@@ -205,24 +163,19 @@ print(f'{sum(p.size for p in base)} parameters in {len(base)} tensors; '
 ```
 
 :begin_tab:`jax`
-In JAX, multi-device arrays are placed on a named device *mesh* via
-`NamedSharding` and `PartitionSpec` (`P('data')` shards the leading axis
-across the `'data'` mesh axis; `P()` replicates the full array on every
-device).
+在 JAX 中，多设备数组经由 `NamedSharding` 与 `PartitionSpec` 放到一个具名的设备网格（mesh）上（`P('data')` 沿 `'data'` 网格轴分片最前面的轴；`P()` 则在每台设备上复制整个数组）。
 :end_tab:
 
-### Broadcast and Allreduce
+### 广播与全归约（Broadcast and Allreduce）
 
-*Broadcast* copies initial parameters to every device once; *allreduce* sums
-one tensor per device and leaves the total on every device.
+广播（broadcast）把初始参数向每台设备复制一次；全归约把每台设备上的一个张量加总，并把总和留在每台设备上。
 
 :begin_tab:`pytorch`
-We write a simple *star* allreduce (device 0 gathers and sums all tensors,
-then copies the sum back).
+我们写一个简单的星型全归约（star allreduce）：设备 0 收集并加总全部张量，再把这个和拷回去。
 :end_tab:
 
 :begin_tab:`jax`
-We use `jax.shard_map` with `jax.lax.psum` (which delegates to NCCL).
+我们使用 `jax.shard_map` 与 `jax.lax.psum`（它委托给 NCCL）。
 :end_tab:
 
 ```{.python .input #multiple-gpus-data-parallelism-by-hand-2}
@@ -252,9 +205,7 @@ def allreduce(x, mesh):
                          in_specs=P('data'), out_specs=P('data'))(x)
 ```
 
-We can test `allreduce` by placing `[1.0, 1.0]` on device 0 and `[2.0, 2.0]` on
-device 1 and checking that both devices receive the elementwise sum
-`[3.0, 3.0]`:
+可以这样测试 `allreduce`：把 `[1.0, 1.0]` 放在设备 0 上、把 `[2.0, 2.0]` 放在设备 1 上，并检查两台设备收到的都是逐元素（elementwise）的和 `[3.0, 3.0]`：
 
 ```{.python .input #multiple-gpus-data-parallelism-by-hand-3}
 %%tab pytorch
@@ -272,14 +223,9 @@ print('before:', x.tolist())
 print('after: ', allreduce(x, meshes[1]).tolist())
 ```
 
-### The Data-Parallel Step
+### 数据并行的一步（The Data-Parallel Step）
 
-With $k$ equal-sized shards, the average of the $k$ per-shard mean-loss
-gradients equals the full-minibatch gradient (Exercise
-:exref:`ex_mg-normalization`). Because every allreduce call incurs a fixed
-latency regardless of message size, we concatenate LeNet's 10 gradient tensors
-into a single flat vector and perform one allreduce per step. Passing
-`communicate=False` skips the allreduce so we can time pure device computation.
+在 $k$ 个等大的分片上，$k$ 份按分片平均的损失（loss）梯度再取平均，就等于整个小批量的梯度（练习 :exref:`ex_mg-normalization`）。因为每一次全归约调用都有与消息大小无关的固定延迟（latency），我们把 LeNet 的 10 个梯度张量拼成一个扁平向量，每步只做一次全归约。传入 `communicate=False` 会跳过全归约，以便给纯设备计算计时。
 
 ```{.python .input #multiple-gpus-data-parallelism-by-hand-4}
 %%tab pytorch
@@ -335,12 +281,9 @@ def train_step(params, data, idx, lr, mesh, communicate=True):
                          out_specs=out)(params, *data, idx)
 ```
 
-### A One-Step Check
+### 单步核对（A One-Step Check）
 
-Before timing anything, we verify that one data-parallel step on two GPUs
-produces the same parameter update as one step on a single GPU over the same
-256 examples (using strict fp32 arithmetic so convolution algorithm differences
-under tf32 do not mask bugs such as forgetting to divide by $k$).
+在计时之前，我们先验证：两块 GPU 上的一步数据并行，与单块 GPU 在同样 256 个样本（example）上的一步，产生相同的参数更新（使用严格的 fp32 算术，以免 tf32 下卷积算法的差异掩盖忘了除以 $k$ 这类错误）。
 
 ```{.python .input #multiple-gpus-data-parallelism-by-hand-7}
 %%tab pytorch
@@ -374,57 +317,34 @@ diff = max(np.abs(u1 - u2).max() for u1, u2 in zip(*updates))
 print(f'largest update {largest:.1e}, largest difference {diff:.1e}')
 ```
 
-The single-GPU and two-GPU updates agree to fp32 rounding error (~$10^{-7}$).
+单 GPU 与双 GPU 的更新一致到 fp32 的舍入误差（rounding error）（约 $10^{-7}$）。
 
-## Ring Allreduce
+## 环全归约（Ring Allreduce）
 :label:`subsec_mg-ring`
 
-A star allreduce routes all traffic through device 0, forcing the hub to send
-and receive $(k-1)S$ bytes for a gradient of size $S$. The hub's load grows
-with every device we add, while each of the other devices handles only $S$
-bytes in each direction (:numref:`fig_star_vs_ring`, left).
+星型全归约把全部流量都经过设备 0，迫使这个枢纽（hub）对大小为 $S$ 的梯度发送并接收 $(k-1)S$ 字节。每增加一台设备，枢纽的负载就增长，而其余每台设备在每个方向上只处理 $S$ 字节（:numref:`fig_star_vs_ring`，左）。
 
-![Traffic of a star and of a ring allreduce for $k = 4$. The star's hub
-sends and receives $(k-1)S$ bytes; in a ring every device sends and receives
-$2(k-1)S/k$ bytes, less than $2S$ for any
-$k$.](../img/mdl-perf-star-vs-ring.svg)
+![$k = 4$ 时星型全归约与环全归约的流量。星型的枢纽发送并接收 $(k-1)S$ 字节；环上每台设备发送并接收 $2(k-1)S/k$ 字节，对任意 $k$ 都小于 $2S$。](../img/mdl-perf-star-vs-ring.svg)
 :label:`fig_star_vs_ring`
 
-*Ring allreduce* :cite:`Patarasuk.Yuan.2009,Sergeev.Del-Balso.2018` removes
-the hub. It arranges the $k$ devices in a logical ring and distributes the
-traffic evenly among them, splitting each device's $S$-byte gradient into $k$
-chunks of $S/k$ bytes and running two phases of $k - 1$ steps each
-(:numref:`fig_ring_allreduce`):
+环全归约 :cite:`Patarasuk.Yuan.2009,Sergeev.Del-Balso.2018` 去掉了枢纽。它把 $k$ 台设备排成一个逻辑环，把流量均匀分给它们：把每台设备上 $S$ 字节的梯度切成 $k$ 个 $S/k$ 字节的块（chunk），并运行两个各含 $k - 1$ 步的阶段（:numref:`fig_ring_allreduce`）：
 
-1. **Reduce-scatter:** In each of $k - 1$ steps, every device sends one chunk
-   to its successor and adds the chunk received from its predecessor into its
-   local copy. After $k - 1$ steps, each device holds the complete sum for one
-   distinct chunk.
-2. **All-gather:** Over another $k - 1$ steps, the finished chunks circulate
-   around the ring until every device holds all $k$ summed chunks.
+1. **归约散射（reduce-scatter）：** 在 $k - 1$ 步的每一步，每台设备向后继发送一块，并把从前驱收到的块加进自己的本地副本。$k - 1$ 步之后，每台设备持有某一个互不相同的块的完整和。
+2. **全收集（all-gather）：** 再经 $k - 1$ 步，完成的块沿环传递，直到每台设备持有全部 $k$ 个已求和的块。
 
-Each device sends $(k-1)S/k$ bytes per phase, or in total
+每个阶段每台设备发送 $(k-1)S/k$ 字节，总计为
 
 $$
 \frac{2(k-1)}{k}\, S \quad\textrm{bytes per device.}
 $$
 :eqlabel:`eq_ring_traffic`
 
-Per-device traffic is $S$ at $k = 2$ and stays strictly below $2S$ no matter
-how many devices join the ring. Moreover, the two phases are useful
-independently: sharded training (:numref:`sec_sharding`) uses reduce-scatter
-to partition summed gradients and all-gather to assemble sharded weights.
+每台设备的流量在 $k = 2$ 时为 $S$，并且无论有多少设备加入环，都严格小于 $2S$。此外，这两个阶段可以各自单独使用：分片训练（:numref:`sec_sharding`）用归约散射划分求和后的梯度，用全收集拼起分片的权重。
 
-![Ring allreduce on four GPUs, computed step by step. Reduce-scatter
-accumulates one chunk per device around the ring; all-gather then
-distributes the finished chunks. Each cell counts how many of the four
-contributions a chunk holds, so a chunk holding 4 is complete. An
-outlined cell is the chunk that a GPU received in that step, and the ring
-in the last panel shows which GPU sends to which.](../img/mdl-perf-ring-allreduce.svg)
+![四块 GPU 上逐步计算的环全归约。归约散射让每台设备沿环累积一块；全收集再分发已经完成的块。每个格子记下一块持有四份贡献中的几份，因此持有 4 的块是完整的。带框的格子是该 GPU 在这一步收到的块，最后一栏的环标明哪块 GPU 发给哪块。](../img/mdl-perf-ring-allreduce.svg)
 :label:`fig_ring_allreduce`
 
-We implement the two-phase ring in NumPy, tracking both the accumulated chunks
-on each device and the total bytes `sent` per device:
+我们用 NumPy 实现这个两阶段的环，同时记录每台设备上累积的块，以及每台设备发送的总字节数 `sent`：
 
 ```{.python .input #multiple-gpus-ring-allreduce-1}
 %%tab pytorch, jax
@@ -447,9 +367,7 @@ def ring_allreduce(xs):
     return [np.concatenate(c) for c in chunks], sent
 ```
 
-Testing `ring_allreduce` on random 1,024-float vectors across
-$k \in \{2, 4, 8, 16\}$ devices confirms that every device receives the exact
-sum while sending $2(k-1)S/k$ bytes:
+在 $k \in \{2, 4, 8, 16\}$ 台设备上，用随机的、各含 1,024 个 float 的向量测试 `ring_allreduce`，可以确认每台设备都收到精确的和，同时发送 $2(k-1)S/k$ 字节：
 
 ```{.python .input #multiple-gpus-ring-allreduce-2}
 %%tab pytorch, jax
@@ -462,21 +380,14 @@ for k in (2, 4, 8, 16):
           f'sent per device: {sent / xs[0].nbytes:.2f} S')
 ```
 
-While per-device bytes stay bounded by $2S$, a ring executes $2(k-1)$
-sequential hops, each paying per-hop start-up latency. For small messages on
-many GPUs, collective libraries switch to $\log_2 k$-depth tree algorithms
-(Exercise :exref:`ex_mg-latency`).
+虽然每台设备的字节数以 $2S$ 为上界，环却要执行 $2(k-1)$ 次顺序的跳（hop），每一跳都支付启动延迟。消息小而 GPU 多时，集合通信库会改用深度为 $\log_2 k$ 的树算法（练习 :exref:`ex_mg-latency`）。
 
-## Communication Cost and Scaling
+## 通信代价与缩放（Communication Cost and Scaling）
 :label:`subsec_mg-accounting`
 
-### A Cost Model for One Step
+### 一步的代价模型（A Cost Model for One Step）
 
-Using the latency–bandwidth model :cite:`Hockney.1994,Thakur.Rabenseifner.Gropp.2005`,
-each allreduce call pays a fixed start-up latency $\alpha$ plus a time
-$\beta_{\textrm{link}}$ per byte sent by each device (the inverse of the
-allreduce *bus bandwidth*). Without overlap, a step on $k$ devices with global
-batch $B$ and $c$ allreduce calls takes
+按延迟–带宽模型（latency–bandwidth model） :cite:`Hockney.1994,Thakur.Rabenseifner.Gropp.2005`，每一次全归约调用支付固定的启动延迟 $\alpha$，再加上每台设备每发送一字节的时间 $\beta_{\textrm{link}}$（全归约总线带宽（bus bandwidth）的倒数）。若不做重叠（overlap），全局批量（global batch）为 $B$、有 $c$ 次全归约调用时，$k$ 台设备上的一步耗时
 
 $$
 t_{\textrm{step}}(k) \approx t_{\textrm{compute}}(B/k) + c\,\alpha +
@@ -484,13 +395,11 @@ t_{\textrm{step}}(k) \approx t_{\textrm{compute}}(B/k) + c\,\alpha +
 $$
 :eqlabel:`eq_dp_cost`
 
-where $c = 0$ at $k = 1$. A second device shortens the step only if
-$t_{\textrm{compute}}(B) - t_{\textrm{compute}}(B/2) > c\alpha + S\,\beta_{\textrm{link}}$.
+其中 $k = 1$ 时 $c = 0$。第二台设备能缩短这一步，仅当 $t_{\textrm{compute}}(B) - t_{\textrm{compute}}(B/2) > c\alpha + S\,\beta_{\textrm{link}}$。
 
-### Latency and Bandwidth of the Allreduce
+### 全归约的延迟与带宽（Latency and Bandwidth of the Allreduce）
 
-We measure $\alpha$ with a 1-float allreduce and $\beta_{\textrm{link}}$ with
-a $2^{26}$-float (268 MB) allreduce on two GPUs:
+我们用一次 1 个 float 的全归约测量 $\alpha$，用两块 GPU 上一次 $2^{26}$ 个 float（268 MB）的全归约测量 $\beta_{\textrm{link}}$：
 
 ```{.python .input #multiple-gpus-the-accounting}
 %%tab pytorch
@@ -539,10 +448,7 @@ print(f'alpha = {1e6 * alpha:.0f} us, beta_link = {1e9 * beta_link:.2f} '
       f'ns/byte (bus bandwidth {1e-9 / beta_link:.1f} GB/s)')
 ```
 
-To test whether :eqref:`eq_dp_cost` predicts the benefit of gradient fusion, we
-allreduce LeNet's 10 gradient tensors ($S = 247$ KB total) separately
-($c = 10$) versus concatenated into a single flat vector ($c = 1$), which
-should differ by $9\alpha$:
+为检验 :eqref:`eq_dp_cost` 能否预测梯度融合（gradient fusion）的收益，我们把 LeNet 的 10 个梯度张量（合计 $S = 247$ KB）分别做全归约（$c = 10$），与拼成一个扁平向量后做一次（$c = 1$）相比较，二者应相差 $9\alpha$：
 
 ```{.python .input #multiple-gpus-latency-and-bandwidth-of-the-allreduce-1}
 %%tab pytorch
@@ -588,15 +494,11 @@ print(f'difference: {1e6 * (t["separately"] - t["at once"]):4.0f} us '
       f'measured, {1e6 * (c - 1) * alpha:4.0f} us predicted by {c - 1} alpha')
 ```
 
-For a 247 KB gradient, nine extra message envelopes ($9\alpha$) cost more than
-all the bytes inside them—which is why production data-parallel libraries pack
-small gradients into large buckets before communicating
-(:numref:`sec_multi_gpu_concise`).
+对 247 KB 的梯度而言，九份额外的消息封装（envelope）（$9\alpha$）比里面的全部字节更贵——这就是生产环境中的数据并行库在通信前把小梯度装进大桶（bucket）的原因（:numref:`sec_multi_gpu_concise`）。
 
-### LeNet on One and Two GPUs
+### 一块与两块 GPU 上的 LeNet（LeNet on One and Two GPUs）
 
-Before running LeNet on two GPUs, let us profile its local work on one GPU for
-a minibatch of 256 examples:
+在两块 GPU 上跑 LeNet 之前，先对它在一块 GPU 上、256 个样本的小批量里的本地工作做性能分析（profile）：
 
 ```{.python .input #multiple-gpus-lenet-on-one-and-two-gpus-2}
 %%tab pytorch
@@ -616,11 +518,7 @@ t = d2l.Benchmark(step, repeats=500).time
 d2l.show_profile(d2l.kernel_times(step, steps=100), 1e3 * t, rows=4)
 ```
 
-The GPU is idle for most of the step: LeNet at batch size 256 is
-overhead-bound, so its step time equals the host dispatch time
-$h_{\textrm{step}}$. Consequently, halving the batch from 256 to 128 on one
-GPU barely changes the step time, whereas driving two GPUs from one host thread
-takes roughly $2 h_{\textrm{step}}$ (:numref:`fig_one_launcher`):
+这一步的大部分时间里 GPU 是空闲的：批量大小（batch size）为 256 的 LeNet 是开销受限（overhead-bound）的，因此它的步时间等于主机派发时间 $h_{\textrm{step}}$。于是在一块 GPU 上把批量从 256 减半到 128，步时间几乎不变，而用一条主机线程驱动两块 GPU，大约要 $2 h_{\textrm{step}}$（:numref:`fig_one_launcher`）：
 
 ```{.python .input #multiple-gpus-lenet-on-one-and-two-gpus-1}
 %%tab pytorch
@@ -645,8 +543,7 @@ for k, b in ((1, 256), (1, 128), (2, 128)):
     print(f'{k} GPU(s), {b} examples each: {1e3 * t_local[k, b]:.2f} ms')
 ```
 
-Incorporating the single-host dispatch floor $k\,h_{\textrm{step}}$ alongside
-the device compute time $t_{\textrm{dev}}(B/k)$ refines :eqref:`eq_dp_cost` to
+把单主机派发的下限 $k\,h_{\textrm{step}}$ 与设备计算时间 $t_{\textrm{dev}}(B/k)$ 一并计入，就把 :eqref:`eq_dp_cost` 改进为
 
 $$
 t_{\textrm{step}}(k) \approx \max\bigl(k\,h_{\textrm{step}},\;
@@ -655,15 +552,10 @@ t_{\textrm{dev}}(B/k)\bigr) + c\,\alpha +
 $$
 :eqlabel:`eq_dp_one-launcher`
 
-![A host-bound step on two GPUs, drawn as one host that issues the work of
-GPU 0 and then that of GPU 1. Each GPU idles while the host serves the
-other, so a step whose kernels are short takes about $2h_{\textrm{step}}$
-of host time plus the exchange.](../img/mdl-perf-one-launcher.svg)
+![两块 GPU 上受主机限制（host-bound）的一步，画成一台主机先下发 GPU 0 的工作、再下发 GPU 1 的工作。每块 GPU 在主机服务另一块时闲着，因此计算核很短的一步大约占用 $2h_{\textrm{step}}$ 的主机时间，再加上这次交换。](../img/mdl-perf-one-launcher.svg)
 :label:`fig_one_launcher`
 
-To test both predictions end to end, we write a training loop `train` that runs
-one epoch per pre-generated example permutation in `orders` and returns the
-average step time (excluding the first epoch) and validation accuracy:
+为了端到端（end-to-end）地检验两个预测，我们写一个训练循环 `train`：`orders` 里每一份预先生成的样本置换（permutation）跑一轮（epoch），并返回平均步时间（不含第一轮）和验证（validation）准确率（accuracy）：
 
 ```{.python .input #multiple-gpus-data-parallelism-by-hand-5}
 %%tab pytorch
@@ -708,10 +600,7 @@ def train(params, train_data, test_data, mesh, orders, batch_size=256,
     return sum(times[1:]) / (len(times) - 1), acc
 ```
 
-We now run `train` for five epochs at global batch size 256 on $k \in \{1, 2\}$
-GPUs and compare the measured two-GPU step time `t_step[2]` against both the
-naive prediction :eqref:`eq_dp_cost` and the single-launcher model
-:eqref:`eq_dp_one-launcher`:
+现在我们在 $k \in \{1, 2\}$ 块 GPU 上、以全局批量大小 256 把 `train` 跑五轮，并把测得的双 GPU 步时间 `t_step[2]` 与朴素预测 :eqref:`eq_dp_cost` 以及单启动器（launcher）模型 :eqref:`eq_dp_one-launcher` 相比较：
 
 ```{.python .input #multiple-gpus-data-parallelism-by-hand-6}
 %%tab pytorch
@@ -742,27 +631,13 @@ print(f'2 GPUs predicted: {1e3 * (t_local[1, 128] + exchange):.2f} ms per '
       f'one launcher')
 ```
 
-Both runs reach the same test accuracy, and :eqref:`eq_dp_one-launcher`
-accurately predicts the two-GPU slowdown: at batch 256, LeNet's gradient
-exchange is tiny (~0.1 ms), and the bottleneck is feeding two GPUs from a
-single host launcher.
+两次运行达到相同的测试准确率，而且 :eqref:`eq_dp_one-launcher` 准确地预测了双 GPU 的变慢：在批量 256 下，LeNet 的梯度交换极小（约 0.1 ms），瓶颈（bottleneck）是用一个主机启动器去喂两块 GPU。
 
-### Strong and Weak Scaling, and Larger Minibatches
+### 强缩放、弱缩放与更大的小批量（Strong and Weak Scaling, and Larger Minibatches）
 
-Multi-GPU benchmarks follow one of two conventions: *strong scaling* holds the
-global batch $B$ fixed as $k$ grows (aiming to finish the same step faster),
-whereas *weak scaling* holds the per-GPU batch $b$ fixed so the global batch
-grows as $kb$ (aiming for $k\times$ throughput in examples/s, though larger
-global batches alter optimization dynamics, :numref:`sec_batch_size`).
-Strong scaling is the regime of *Amdahl's law* :cite:`Amdahl.1967`: the part
-of the step that does not parallelize, here the host launcher and the
-gradient exchange, caps the speedup however many GPUs we add. Weak scaling is
-the regime of *Gustafson's law* :cite:`Gustafson.1988`: when the work grows
-with the number of processors, the serial part shrinks relative to it, and
-throughput can keep growing.
+多 GPU 基准（benchmark）遵循两种惯例之一：强缩放（strong scaling）在 $k$ 增长时保持全局批量 $B$ 不变（目的是把同一步做得更快），弱缩放（weak scaling）则保持每块 GPU 的批量 $b$ 不变，于是全局批量按 $kb$ 增长（目的是在样本/秒的吞吐量（throughput）上达到 $k\times$，不过更大的全局批量会改变优化动态，:numref:`sec_batch_size`）。强缩放属于 Amdahl 定律（Amdahl's law） :cite:`Amdahl.1967` 的情形：这一步中不能并行的部分，在这里是主机启动器和梯度交换，限制了加速比（speedup），无论再加多少 GPU。弱缩放属于 Gustafson 定律（Gustafson's law） :cite:`Gustafson.1988` 的情形：当工作量随处理器数目增长时，串行部分相对变小，吞吐量可以继续增长。
 
-By :eqref:`eq_dp_one-launcher`, a second GPU improves weak-scaling throughput
-($2\,t(1)/t(2) > 1$) when
+按 :eqref:`eq_dp_one-launcher`，第二块 GPU 能提高弱缩放的吞吐量（$2\,t(1)/t(2) > 1$），当
 
 $$
 \max\bigl(2h_{\textrm{step}},\; t_{\textrm{dev}}(b)\bigr) + \alpha +
@@ -770,10 +645,7 @@ S\,\beta_{\textrm{link}} \;<\;
 2\max\bigl(h_{\textrm{step}},\; t_{\textrm{dev}}(b)\bigr).
 $$
 
-A second GPU never helps when $t_{\textrm{dev}}(b) \le h_{\textrm{step}}$; once
-$t_{\textrm{dev}}(b)$ outgrows $2h_{\textrm{step}}$ and the exchange time, the
-speedup approaches 2. We test this across $b \in \{256, 4096, 32768\}$
-examples per GPU:
+当 $t_{\textrm{dev}}(b) \le h_{\textrm{step}}$ 时，第二块 GPU 永远没有帮助；一旦 $t_{\textrm{dev}}(b)$ 超过 $2h_{\textrm{step}}$ 和交换时间，加速比就趋近 2。我们在每块 GPU $b \in \{256, 4096, 32768\}$ 个样本上检验这一点：
 
 ```{.python .input #multiple-gpus-larger-minibatches}
 %%tab pytorch
@@ -830,111 +702,52 @@ for b in (256, 4096, 32768):                # Examples per GPU
           f'(windows {speedups.min():.2f} to {speedups.max():.2f})')
 ```
 
-At $b = 256$ the second GPU gives no speedup; at $b = 32{,}768$ device work
-far exceeds $2h_{\textrm{step}}$ and the 247 KB gradient exchange, nearly
-doubling throughput as predicted.
+$b = 256$ 时第二块 GPU 没有加速；$b = 32{,}768$ 时设备上的工作远超过 $2h_{\textrm{step}}$ 和 247 KB 的梯度交换，吞吐量几乎如预测那样翻倍。
 
-## Summary
+## 小结
 
-Data parallelism replicates the model on $k$ devices, computes gradients on
-$1/k$ of the minibatch per device, and sums gradients via an allreduce before
-updating. Ring allreduce decomposes the sum into a reduce-scatter followed by
-an all-gather, sending $2(k-1)S/k < 2S$ bytes per device across $2(k-1)$ hops.
-Our step cost model :eqref:`eq_dp_one-launcher` combines device compute time,
-single-host dispatch overhead $k\,h_{\textrm{step}}$, per-call latency
-$c\alpha$, and bandwidth cost $2(k-1)S\beta_{\textrm{link}}/k$, explaining why
-concatenating small gradient tensors saves $9\alpha$ and why a second GPU only
-speeds up training once per-GPU device compute outlasts both host dispatch and
-communication.
+数据并行在 $k$ 台设备上复制模型，每台设备在小批量的 $1/k$ 上计算梯度，并在更新前用一次全归约把梯度加总。环全归约把这个和分解为一次归约散射接一次全收集，经 $2(k-1)$ 跳，每台设备发送 $2(k-1)S/k < 2S$ 字节。我们的步代价模型 :eqref:`eq_dp_one-launcher` 把设备计算时间、单主机派发开销 $k\,h_{\textrm{step}}$、每次调用的延迟 $c\alpha$，以及带宽代价 $2(k-1)S\beta_{\textrm{link}}/k$ 合在一起，说明了为什么把小的梯度张量拼起来能省下 $9\alpha$，以及为什么只有当每块 GPU 上的设备计算同时超过主机派发和通信时，第二块 GPU 才会加快训练。
 
-## Exercises
+## 练习
 
-1. **Data versus pipeline parallelism.** Consider a stack of $L$ bias-free
-   linear layers of width $d$ in fp32 trained on two GPUs with batch size $B$.
-   Data parallelism allreduces all weight gradients; two-stage pipeline
-   parallelism (:numref:`fig_splitting`) places $L/2$ layers on each GPU and
-   sends $B \times d$ activations forward and gradients backward across the
-   cut.
-    1. Count the bytes transferred per step in each scheme, evaluate both for
-       $L = 32, d = 4096, B = 256$, and find the condition on $(B, L, d)$ for
-       data parallelism to move fewer bytes.
-    1. When the batch is split into $m$ pipeline micro-batches
-       :cite:`Huang.Cheng.Bapna.ea.2019`, derive the bubble (idle) fraction of
-       each GPU in a two-stage pipeline and evaluate it for $m = 1$ and
-       $m = 8$.
+1. **数据并行与流水线并行。** 考虑一叠 $L$ 个无偏置（bias）、宽度为 $d$ 的 fp32 线性层，在两块 GPU 上以批量大小 $B$ 训练。数据并行对全部权重梯度做全归约；两阶段的流水线并行（:numref:`fig_splitting`）在每块 GPU 上放置 $L/2$ 层，并跨切口向前发送 $B \times d$ 的激活、向后发送梯度。
+    1. 计算每种方案每步传输的字节数，在 $L = 32, d = 4096, B = 256$ 下求值，并找出 $(B, L, d)$ 上使数据并行搬得更少字节的条件。
+    1. 当批量被切成 $m$ 个流水线微批量（micro-batch） :cite:`Huang.Cheng.Bapna.ea.2019` 时，推导两阶段流水线中每块 GPU 的气泡（bubble）（空闲）比例，并在 $m = 1$ 与 $m = 8$ 下求值。
    :exlabel:`ex_mg-pipeline`
 
-2. **Gradient normalization.** Compare two data-parallel gradient recipes over
-   $k$ shards of a batch of $B$ examples: Recipe A sums per-example losses on
-   each device, sums gradients across devices, and divides by $B$; Recipe B
-   averages per-example losses on each device and averages the $k$ device
-   gradients.
-    1. Show that both yield the exact full-batch mean gradient when all shards
-       hold $B/k$ examples.
-    1. For a language model averaging loss over tokens, suppose two shards hold
-       3,000 and 1,000 tokens. Find the relative weight Recipe B assigns to a
-       token in each shard, and modify Recipe B so it is exact for unequal
-       token counts.
+2. **梯度归一化。** 比较一个有 $B$ 个样本的批量分成 $k$ 个分片时的两套数据并行梯度方案：方案 A 在每台设备上把逐样本损失求和，跨设备把梯度求和，再除以 $B$；方案 B 在每台设备上对逐样本损失取平均，再对 $k$ 台设备的梯度取平均。
+    1. 证明当每个分片都持有 $B/k$ 个样本时，两者都给出精确的全批量平均梯度。
+    1. 对一个按词元（token）平均损失的语言模型（language model），设两个分片分别持有 3,000 与 1,000 个词元。求方案 B 赋给每个分片中一个词元的相对权重，并修改方案 B，使它对不相等的词元数也精确。
    :exlabel:`ex_mg-normalization`
 
-3. **Strong-scaling speedup.** Model shard compute time as
-   $t_{\textrm{compute}}(s) = t_0 + s\,t_1$ and neglect $\alpha$, so by
-   :eqref:`eq_dp_cost` at fixed global batch $B$:
+3. **强缩放加速比。** 把分片计算时间建模为 $t_{\textrm{compute}}(s) = t_0 + s\,t_1$，并忽略 $\alpha$，于是按 :eqref:`eq_dp_cost`，在固定的全局批量 $B$ 下：
    $$t_{\textrm{step}}(k) = t_0 + \frac{B\,t_1}{k} + \frac{2(k-1)}{k}\,S\,\beta_{\textrm{link}}.$$
-    1. Show that the strong-scaling speedup $R(k) = t_{\textrm{step}}(1) /
-       t_{\textrm{step}}(k) > 1$ holds for one $k > 1$ if and only if it holds
-       for all $k > 1$, and find $\lim_{k \to \infty} R(k)$.
-    1. For $N = 11.2$M fp32 parameters, $t_0 = 2$ ms, $t_1 = 0.2$ ms/example,
-       and $B = 256$, evaluate $R(2)$, $R(4)$, and $\lim_{k \to \infty} R(k)$
-       at bus bandwidths of 20 GB/s and 5 GB/s, and find the minimum bus
-       bandwidth for any speedup.
-    1. Recompute $R(4)$ and $\lim_{k \to \infty} R(k)$ at 5 GB/s when gradients
-       are communicated in bf16 ($S$ halved).
+    1. 证明强缩放加速比 $R(k) = t_{\textrm{step}}(1) /
+       t_{\textrm{step}}(k) > 1$ 对某一个 $k > 1$ 成立，当且仅当它对所有 $k > 1$ 成立，并求 $\lim_{k \to \infty} R(k)$。
+    1. 对 $N = 11.2$M 个 fp32 参数，$t_0 = 2$ ms，$t_1 = 0.2$ ms/样本，$B = 256$，在总线带宽 20 GB/s 与 5 GB/s 下计算 $R(2)$、$R(4)$ 与 $\lim_{k \to \infty} R(k)$，并求任何加速所需的最小总线带宽。
+    1. 当梯度以 bf16 通信（$S$ 减半）时，在 5 GB/s 下重算 $R(4)$ 与 $\lim_{k \to \infty} R(k)$。
 
 :begin_tab:`pytorch`
-4. [code] **Ring allreduce by hand.** ●
-    1. For $k$ devices holding $S$ bytes each, compare the total bytes moved
-       and the bytes sent/received by the busiest device for star versus ring
-       allreduce. Predict the ratio of their times when all $k$ bidirectional
-       links operate concurrently versus when all transfers share one single
-       bus sequentially.
-    1. Implement `ring_allreduce(data)` in PyTorch using `chunk` and explicit
-       `.to()` copies, verify it against `allreduce` for $k \in \{2, 3, 4\}$,
-       and benchmark both on 64M floats per device at $k = 2$ and $k = 4$.
+4. [code] **手工实现环全归约。** ●
+    1. 对各持有 $S$ 字节的 $k$ 台设备，比较星型与环全归约所搬动的总字节数，以及最忙的那台设备发送与接收的字节数。预测当全部 $k$ 条双向链路并发工作时，与当所有传输顺序共享一条总线时，二者时间之比。
+    1. 用 `chunk` 与显式的 `.to()` 拷贝在 PyTorch 中实现 `ring_allreduce(data)`，对 $k \in \{2, 3, 4\}$ 对照 `allreduce` 验证，并在每台设备 64M 个 float、$k = 2$ 与 $k = 4$ 上对两者做基准测试。
 :end_tab:
 
 :begin_tab:`jax`
-4. [code] **Ring allreduce by hand.** ●
-    1. For $k$ devices holding $S$ bytes each, compare the total bytes moved
-       and the bytes sent/received by the busiest device for star versus ring
-       allreduce. Predict the ratio of their times when all $k$ bidirectional
-       links operate concurrently versus when all transfers share one single
-       bus sequentially.
-    1. Implement `ring_allreduce` inside `jax.shard_map` using
-       `jax.lax.ppermute` and `jax.lax.axis_index`, verify it against
-       `jax.lax.psum` for $k \in \{2, 4\}$, and benchmark it on 64M floats per
-       device.
+4. [code] **手工实现环全归约。** ●
+    1. 对各持有 $S$ 字节的 $k$ 台设备，比较星型与环全归约所搬动的总字节数，以及最忙的那台设备发送与接收的字节数。预测当全部 $k$ 条双向链路并发工作时，与当所有传输顺序共享一条总线时，二者时间之比。
+    1. 在 `jax.shard_map` 内部用 `jax.lax.ppermute` 与 `jax.lax.axis_index` 实现 `ring_allreduce`，对 $k \in \{2, 4\}$ 对照 `jax.lax.psum` 验证，并在每台设备 64M 个 float 上做基准测试。
 :end_tab:
 
-5. **Latency in the allreduce.** ● If one hop of $n$ bytes takes
-   $\alpha_{\textrm{hop}} + n\,\beta_{\textrm{link}}$, a $2(k-1)$-step ring
-   allreduce takes
+5. **全归约中的延迟。** ● 若 $n$ 字节的一跳耗时 $\alpha_{\textrm{hop}} + n\,\beta_{\textrm{link}}$，则 $2(k-1)$ 步的环全归约耗时
    $$t_{\textrm{ring}} = 2(k-1)\left(\alpha_{\textrm{hop}} + \frac{S}{k}\,\beta_{\textrm{link}}\right),$$
-   whereas a binary-tree allreduce (sum up, broadcast down in $2\log_2 k$
-   steps of $S$ bytes) takes
+   而二叉树全归约（以 $S$ 字节为一步，向上求和、向下广播，共 $2\log_2 k$ 步）耗时
    $$t_{\textrm{tree}} = 2\log_2 k \left(\alpha_{\textrm{hop}} + S\,\beta_{\textrm{link}}\right).$$
-    1. Compare how the latency and bandwidth terms of each algorithm scale with
-       $k$. For $k = 8$, $\alpha_{\textrm{hop}} = 10$ µs, and bus bandwidth
-       20 GB/s, find the crossover message size $S$ below which the tree is
-       faster.
-    1. At $k = 2$, express the half-performance message size $S_{1/2}$ (where
-       fixed latency equals transfer time) in terms of $\alpha$ and
-       $\beta_{\textrm{link}}$, evaluate it from your measurements in
-       :numref:`subsec_mg-accounting`, and compare it with the gradient-bucket
-       sizes of :numref:`sec_multi_gpu_concise`.
+    1. 比较两种算法的延迟项与带宽项如何随 $k$ 缩放。对 $k = 8$、$\alpha_{\textrm{hop}} = 10$ µs、总线带宽 20 GB/s，求树更快时的交叉消息大小 $S$（低于该值则树更快）。
+    1. 在 $k = 2$ 时，用 $\alpha$ 与 $\beta_{\textrm{link}}$ 表示半性能消息大小 $S_{1/2}$（固定延迟等于传输时间之处），用 :numref:`subsec_mg-accounting` 中的测量求值，并与 :numref:`sec_multi_gpu_concise` 的梯度桶大小比较。
    :exlabel:`ex_mg-latency`
 
-[Discussions](https://d2l.discourse.group/t/36791)
+[讨论](https://d2l.discourse.group/t/36791)
 
 <!-- slides -->
 
@@ -942,18 +755,18 @@ communication.
 ::: {.cover}
 [Dive into Deep Learning · §13.5]{.kicker}
 
-Distributed Collectives and Data Parallelism from Scratch<br>**parallelism taxonomy · broadcast & allreduce · ring allreduce · step cost model · strong & weak scaling**
+从零开始的分布式集合通信与数据并行（Distributed Collectives and Data Parallelism from Scratch）<br>**并行分类 · 广播与全归约 · 环全归约 · 步代价模型 · 强缩放与弱缩放**
 :::
 :::
 
-::: {.slide title="When Does a Second GPU Actually Shorten a Step?"}
-[Motivation]{.kicker}
+::: {.slide title="第二块 GPU 何时真正缩短一步（When Does a Second GPU Actually Shorten a Step?）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **The compute dividend:** Splitting a minibatch of $B$ examples across $k$ GPUs cuts each GPU's local forward and backward work to $B/k$ examples.
-- **The communication & launch tax:** All $k$ GPUs must sum their $S$-byte gradients over PCIe ($\le 32\text{ GB/s}$ vs. $1\text{ TB/s}$ on-card DRAM), and a single-thread host loop pays $k \cdot h_{\textrm{step}}$.
-- **Break-even rule:** A second GPU speeds up a step **if and only if** compute time saved exceeds inter-GPU transfer plus added dispatch overhead.
+- **计算上的收益：** 把 $B$ 个样本的小批量分到 $k$ 块 GPU 上，每块 GPU 的本地前向与反向工作减为 $B/k$ 个样本。
+- **通信与启动的代价：** 全部 $k$ 块 GPU 必须经 PCIe 把各自 $S$ 字节的梯度加总（$\le 32\text{ GB/s}$，而卡上 DRAM 是 $1\text{ TB/s}$），单线程的主机循环还要支付 $k \cdot h_{\textrm{step}}$。
+- **盈亏平衡：** 第二块 GPU 加快一步，当且仅当省下的计算时间超过 GPU 之间的传输加上多出来的派发开销。
 :::
 
 ::: {.col .fig .big}
@@ -962,44 +775,44 @@ Distributed Collectives and Data Parallelism from Scratch<br>**parallelism taxon
 :::
 :::
 
-::: {.slide title="Three Ways to Partition Training Across Devices"}
-[Parallelism Taxonomy]{.kicker}
+::: {.slide title="把训练划分到设备上的三种方式（Three Ways to Partition Training Across Devices）"}
+[并行分类]{.kicker}
 
 ![](../img/mdl-perf-splitting.svg){width=88%}
 
-- **Data Parallelism (DP):** Replicates the full model ($16N$ bytes for `fp32` Adam) on every GPU, shards the minibatch along the batch axis, and exchanges gradients once per step via an **allreduce**.
-- **Pipeline & Tensor Parallelism (PP / TP):** Partition the model's depth (layer stages) or width (individual weight matrices) across GPUs when a model is too large for one card, communicating activations at layer boundaries.
+- **数据并行（DP）：** 在每块 GPU 上复制整个模型（`fp32` Adam 为 $16N$ 字节），沿批量轴把小批量分片，每步用一次**全归约**交换梯度。
+- **流水线并行与张量并行（PP / TP）：** 当模型大到一块卡放不下时，把模型的深度（层的阶段）或宽度（单个权重矩阵）分到各 GPU 上，在层的边界传递激活。
 :::
 
-::: {.slide title="Anatomy of a Data-Parallel Training Step"}
-[Data Parallelism]{.kicker}
+::: {.slide title="一步数据并行训练的解剖（Anatomy of a Data-Parallel Training Step）"}
+[数据并行]{.kicker}
 
 ![](../img/mdl-perf-data-parallel.svg){width=58%}
 
-- **Four stages per step:** (1) Split the minibatch of $B$ examples into $k$ disjoint shards of $B/k$ examples; (2) run forward and backward passes independently on each GPU; (3) sum the $k$ local gradients via an **allreduce**; (4) apply the identical optimizer step on every GPU.
-- **Lockstep weight invariant:** Because all replicas start from the same broadcast parameters and apply identical gradient updates, their weights stay identical forever without re-broadcasting.
+- **每步四个阶段：**（1）把 $B$ 个样本的小批量切成 $k$ 个互不相交的、各含 $B/k$ 个样本的分片；（2）在每块 GPU 上独立运行前向与反向传播；（3）用一次**全归约**把 $k$ 份本地梯度加总；（4）在每块 GPU 上施加同一个优化器（optimizer）步。
+- **锁步的权重不变量：** 因为所有副本都从同一次广播得到的参数出发，并施加相同的梯度更新，它们的权重从此保持一致，无需再次广播。
 :::
 
-::: {.slide title="Broadcast and Allreduce Primitives"}
-[Collective Primitives]{.kicker}
+::: {.slide title="广播与全归约原语（Broadcast and Allreduce Primitives）"}
+[集合通信原语]{.kicker}
 
-Data parallelism relies on two collective communication operations across $k$ devices:
+数据并行依赖跨 $k$ 台设备的两种集合通信操作：
 
-- **`broadcast(params, devices)`:** Copies initial model parameters from device $0$ to all $k$ devices once at the start of training.
-- **`allreduce(grads)`:** Sums one tensor $x_j$ from each device $j \in \{0, \ldots, k-1\}$ and leaves the full sum $\sum_{j=0}^{k-1} x_j$ on **every** device.
+- **`broadcast(params, devices)`：** 训练开始时，把初始模型参数从设备 $0$ 向全部 $k$ 台设备复制一次。
+- **`allreduce(grads)`：** 把每台设备 $j \in \{0, \ldots, k-1\}$ 上的一个张量 $x_j$ 加总，并把完整的和 $\sum_{j=0}^{k-1} x_j$ 留在**每一台**设备上。
 
 @!multiple-gpus-data-parallelism-by-hand-3
 :::
 
-::: {.slide title="Exact Gradient Averaging Across k Equal Shards"}
-[Mathematical Invariant]{.kicker}
+::: {.slide title="k 个等大分片上的精确梯度平均（Exact Gradient Averaging Across k Equal Shards）"}
+[数学不变量]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\frac{1}{k} \sum_{j=1}^{k} \mathbf{g}_j \;=\; \nabla_{\boldsymbol{\theta}} \left(\frac{1}{B} \sum_{i \in \mathcal{B}} \ell_i(\boldsymbol{\theta})\right)$$
 
-- **Dividing by $k$ is mandatory:** Because each device computes a local mean-loss gradient $\mathbf{g}_j$ over $B/k$ examples and `allreduce` computes their **sum**, dividing by $k$ recovers the exact global gradient.
-- **Silent bug if omitted:** Forgetting $1/k$ silently multiplies the learning rate by $k$ ($k\eta$), degrading convergence without crashing.
+- **必须除以 $k$：** 每台设备在 $B/k$ 个样本上计算本地的平均损失梯度 $\mathbf{g}_j$，而 `allreduce` 计算的是它们的**和**，除以 $k$ 才恢复精确的全局梯度。
+- **漏掉就是无声的错误：** 忘掉 $1/k$，会把学习率（learning rate）悄悄乘上 $k$（$k\eta$），收敛（convergence）变差，却不会崩溃。
 :::
 
 ::: {.col .fig}
@@ -1008,26 +821,26 @@ $$\frac{1}{k} \sum_{j=1}^{k} \mathbf{g}_j \;=\; \nabla_{\boldsymbol{\theta}} \le
 :::
 :::
 
-::: {.slide title="The One-Step Gradient Check: 1 GPU vs. 2 GPUs"}
-[Verification Discipline]{.kicker}
+::: {.slide title="单步梯度核对：1 块 GPU 对 2 块 GPU（The One-Step Gradient Check: 1 GPU vs. 2 GPUs）"}
+[验证规范]{.kicker}
 
-Before timing any multi-GPU loop, we run one SGD step on $B = 256$ Fashion-MNIST images on $1$ GPU and on $2$ GPUs (in strict `float32` without `tf32` rounding) from the exact same initial weights:
+在给任何多 GPU 循环计时之前，我们从完全相同的初始权重出发，在 $B = 256$ 张 Fashion-MNIST 图像上各跑一步随机梯度下降（stochastic gradient descent, SGD）：一次在 $1$ 块 GPU 上，一次在 $2$ 块 GPU 上（严格的 `float32`，没有 `tf32` 舍入）：
 
 @!multiple-gpus-data-parallelism-by-hand-7
 
 ::: {.d2l-note .rule}
-The single-GPU and two-GPU parameter updates agree to `float32` floating-point rounding ($\sim 10^{-7}$ vs. update magnitude $\sim 10^{-2}$), proving that our shard slicing, loss scaling, allreduce, and $1/k$ division are exact.
+单 GPU 与双 GPU 的参数更新一致到 `float32` 浮点舍入（$\sim 10^{-7}$，而更新幅度 $\sim 10^{-2}$），说明我们的分片切分、对损失的缩放、全归约以及 $1/k$ 的除法都是精确的。
 :::
 :::
 
-::: {.slide title="Why Star Allreduce Bottlenecks at the Hub Device"}
-[Star vs. Ring Topology]{.kicker}
+::: {.slide title="为什么星型全归约卡在枢纽设备上（Why Star Allreduce Bottlenecks at the Hub Device）"}
+[星型与环型拓扑]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Star Allreduce ($O(kS)$ at hub):** Device $0$ gathers $(k-1)$ gradient tensors of size $S$, sums them, and scatters $(k-1)$ copies back ($12\text{ GB}$ sent/received at $k=4$ for $S=4\text{ GB}$).
-- **Ring Allreduce ($< 2S$ per GPU):** All $k$ GPUs circulate $S/k$ chunks around a logical ring in $2(k-1)$ steps, sending $\frac{2(k-1)}{k}S$ bytes each ($6\text{ GB}$ at $k=4$).
-- **Bandwidth optimality:** Ring traffic per GPU stays bounded below $2S$ even as $k \to \infty$.
+- **星型全归约（枢纽上 $O(kS)$）：** 设备 $0$ 收集 $(k-1)$ 个大小为 $S$ 的梯度张量，把它们加总，再把 $(k-1)$ 份拷贝散射回去（$S=4\text{ GB}$、$k=4$ 时发送/接收 $12\text{ GB}$）。
+- **环全归约（每块 GPU 上 $< 2S$）：** 全部 $k$ 块 GPU 在 $2(k-1)$ 步里让 $S/k$ 的块沿逻辑环传递，每块发送 $\frac{2(k-1)}{k}S$ 字节（$k=4$ 时为 $6\text{ GB}$）。
+- **带宽最优：** 即使 $k \to \infty$，每块 GPU 上的环流量仍以 $2S$ 为上界。
 :::
 
 ::: {.col .fig .big}
@@ -1036,73 +849,73 @@ The single-GPU and two-GPU parameter updates agree to `float32` floating-point r
 :::
 :::
 
-::: {.slide title="Ring Allreduce: Reduce-Scatter Followed by All-Gather"}
-[Ring Allreduce]{.kicker}
+::: {.slide title="环全归约：先归约散射，再全收集（Ring Allreduce: Reduce-Scatter Followed by All-Gather）"}
+[环全归约]{.kicker}
 
 ![](../img/mdl-perf-ring-allreduce.svg){width=86%}
 
-- **Two phases of $k - 1$ steps on chunks of size $S/k$:**
-  1. **Reduce-scatter ($k-1$ hops):** Each GPU sends one $S/k$ chunk to its ring neighbor and adds the incoming chunk into its local buffer; after $k-1$ hops, each GPU holds the **complete sum for one unique $1/k$ shard**.
-  2. **All-gather ($k-1$ hops):** The completed $S/k$ shards circulate around the ring without addition until every GPU holds all $k$ summed shards.
+- **两个阶段，各 $k - 1$ 步，块的大小为 $S/k$：**
+  1. **归约散射（$k-1$ 跳）：** 每块 GPU 向环上的邻居发送一个 $S/k$ 的块，并把进来的块加进本地缓冲区（buffer）；$k-1$ 跳之后，每块 GPU 持有**某一个互不相同的 $1/k$ 分片的完整和**。
+  2. **全收集（$k-1$ 跳）：** 完成的 $S/k$ 分片沿环传递、不再相加，直到每块 GPU 持有全部 $k$ 个已求和的分片。
 :::
 
-::: {.slide title="Verifying Ring Traffic (< 2S) and Sequential Hop Count"}
-[Ring Simulation]{.kicker}
+::: {.slide title="核对环流量（< 2S）与顺序跳数（Verifying Ring Traffic (< 2S) and Sequential Hop Count）"}
+[环模拟]{.kicker}
 
-Each of the $2(k-1)$ ring steps transmits one chunk of $S/k$ bytes per GPU, so total bytes sent per GPU is $\frac{2(k-1)}{k} S < 2S$:
+$2(k-1)$ 步环中的每一步都让每块 GPU 发送一个 $S/k$ 字节的块，因此每块 GPU 发送的总字节数是 $\frac{2(k-1)}{k} S < 2S$：
 
 @!multiple-gpus-ring-allreduce-2
 
-- **Bandwidth vs. latency trade-off:** Ring allreduce is bandwidth-optimal for large tensors ($S$ independent of $k$ as $k$ grows), but executes $2(k-1)$ sequential hops (each paying start-up latency $\alpha_{\textrm{hop}}$). For small messages on many GPUs, NCCL switches to $2\log_2 k$-hop trees.
+- **带宽与延迟的权衡（trade-off）：** 对大张量，环全归约是带宽最优的（$k$ 增长时 $S$ 不依赖于 $k$），但要执行 $2(k-1)$ 次顺序的跳（每一跳支付启动延迟 $\alpha_{\textrm{hop}}$）。消息小而 GPU 多时，NCCL 改用 $2\log_2 k$ 跳的树。
 :::
 
-::: {.slide title="The Latency-Bandwidth Cost Model for a Parallel Step"}
-[Step Cost Model]{.kicker}
+::: {.slide title="并行一步的延迟–带宽代价模型（The Latency-Bandwidth Cost Model for a Parallel Step）"}
+[步代价模型]{.kicker}
 
-Using Hockney's latency–bandwidth model, each allreduce call pays a fixed start-up latency $\alpha$ plus a transfer time $\beta_{\textrm{link}}$ per byte sent per device (the inverse of the allreduce *bus bandwidth*):
+按 Hockney 的延迟–带宽模型，每一次全归约调用支付固定的启动延迟 $\alpha$，再加上每台设备每发送一字节的传输时间 $\beta_{\textrm{link}}$（全归约总线带宽的倒数）：
 
 $$t_{\textrm{step}}(k) \;\approx\; t_{\textrm{compute}}(B/k) \;+\; c\,\alpha \;+\; \frac{2(k-1)}{k}\,S\,\beta_{\textrm{link}}$$
 
-- **$t_{\textrm{compute}}(B/k)$:** Local forward, backward, and optimizer time on a shard of $B/k$ examples.
-- **$c\,\alpha$:** Fixed start-up overhead across $c$ separate allreduce calls per step ($c = 0$ when $k = 1$).
-- **$\frac{2(k-1)}{k} S \beta_{\textrm{link}}$:** Byte transfer time for $S$ total gradient bytes per GPU.
-- **When $k = 2$ beats $k = 1$:** A second GPU shortens the step only if $t_{\textrm{compute}}(B) - t_{\textrm{compute}}(B/2) > c\alpha + S\beta_{\textrm{link}}$.
+- **$t_{\textrm{compute}}(B/k)$：** 在 $B/k$ 个样本的分片上，本地前向、反向与优化器的时间。
+- **$c\,\alpha$：** 每步 $c$ 次分开的全归约调用的固定启动开销（$k = 1$ 时 $c = 0$）。
+- **$\frac{2(k-1)}{k} S \beta_{\textrm{link}}$：** 每块 GPU 上共计 $S$ 字节梯度的字节传输时间。
+- **何时 $k = 2$ 胜过 $k = 1$：** 第二块 GPU 缩短这一步，仅当 $t_{\textrm{compute}}(B) - t_{\textrm{compute}}(B/2) > c\alpha + S\beta_{\textrm{link}}$。
 :::
 
-::: {.slide title="Measuring Collective Latency α and Bandwidth β_link"}
-[Link Calibration]{.kicker}
+::: {.slide title="测量集合通信延迟 α 与带宽 β_link（Measuring Collective Latency α and Bandwidth β_link）"}
+[链路标定]{.kicker}
 
-We calibrate $\alpha$ with a 1-float ($4\text{ B}$) allreduce and $\beta_{\textrm{link}}$ with a $2^{26}$-float ($268\text{ MB}$) allreduce across two RTX 4090s:
+我们用一次 1 个 float（$4\text{ B}$）的全归约标定 $\alpha$，用跨两块 RTX 4090 的一次 $2^{26}$ 个 float（$268\text{ MB}$）的全归约标定 $\beta_{\textrm{link}}$：
 
 @!multiple-gpus-the-accounting
 
-- **Why bus bandwidth is well below $32\text{ GB/s}$:** Because consumer RTX 4090s lack NVLink and PCIe peer-to-peer access, every inter-GPU byte traverses PCIe into host DRAM and back out over PCIe to the destination GPU.
+- **为什么总线带宽远低于 $32\text{ GB/s}$：** 消费级 RTX 4090 没有 NVLink，也没有 PCIe 对等访问（peer-to-peer），GPU 之间的每一个字节都要经 PCIe 进入主机内存，再经 PCIe 出去，到达目标 GPU。
 :::
 
-::: {.slide title="Why Small Gradient Tensors Must Be Concatenated"}
-[Envelopes vs. Bytes]{.kicker}
+::: {.slide title="为什么小的梯度张量必须拼起来（Why Small Gradient Tensors Must Be Concatenated）"}
+[封装与字节]{.kicker}
 
-LeNet has $10$ parameter tensors (5 weights, 5 biases) totaling $61{,}706$ `float32` parameters ($S = 247\text{ KB}$). Allreducing them one by one ($c = 10$) versus concatenated into a single flat vector ($c = 1$) moves the exact same $247\text{ KB}$:
+LeNet 有 $10$ 个参数张量（5 个权重、5 个偏置），共 $61{,}706$ 个 `float32` 参数（$S = 247\text{ KB}$）。逐个做全归约（$c = 10$）与拼成一个扁平向量后做一次（$c = 1$），搬动的都是这同样的 $247\text{ KB}$：
 
 @!multiple-gpus-latency-and-bandwidth-of-the-allreduce-1
 
 ::: {.d2l-note .rule}
-**The price is in the envelopes ($9\alpha$):** For a $247\text{ KB}$ gradient, $S\beta_{\textrm{link}} \lesssim 100\,\mu\text{s}$, so launching $9$ extra allreduces costs more time in start-up latency than transferring all the gradient bytes. Always fuse or bucket small gradients before communicating.
+**代价在封装上（$9\alpha$）：** 对 $247\text{ KB}$ 的梯度，$S\beta_{\textrm{link}} \lesssim 100\,\mu\text{s}$，因此多启动 $9$ 次全归约，花在启动延迟上的时间比传完全部梯度字节还多。通信之前，总是把小梯度融合或装进桶里。
 :::
 :::
 
-::: {.slide title="Profiling LeNet: An Overhead-Bound Single-GPU Step"}
-[Local Step Profile]{.kicker}
+::: {.slide title="分析 LeNet：开销受限的单 GPU 一步（Profiling LeNet: An Overhead-Bound Single-GPU Step）"}
+[本地步分析]{.kicker}
 
-Before timing LeNet on two GPUs at global batch size $B = 256$, we profile its local computation (`communicate=False`) on one GPU:
+在全局批量大小 $B = 256$ 下给两块 GPU 上的 LeNet 计时之前，我们先在一块 GPU 上分析它的本地计算（`communicate=False`）：
 
 @!multiple-gpus-lenet-on-one-and-two-gpus-2
 
-- **Host dispatch dominates:** The GPU is busy for only a small fraction of the step; LeNet at $B = 256$ is **overhead-bound**, so its single-GPU step time is governed by host launch time $h_{\textrm{step}}$ rather than GPU arithmetic.
+- **主机派发占主导：** 这一步里 GPU 忙的时间只占一小部分；$B = 256$ 的 LeNet 是**开销受限**的，因此它的单 GPU 步时间由主机启动时间 $h_{\textrm{step}}$ 决定，而不是由 GPU 算术决定。
 :::
 
-::: {.slide title="The Single-Launcher Bottleneck: Host Work Doubles"}
-[Host Dispatch Ceiling]{.kicker}
+::: {.slide title="单启动器瓶颈：主机工作翻倍（The Single-Launcher Bottleneck: Host Work Doubles）"}
+[主机派发上限]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col .fig}
@@ -1110,35 +923,35 @@ Before timing LeNet on two GPUs at global batch size $B = 256$, we profile its l
 :::
 
 ::: {.col}
-- **Halving an overhead-bound batch saves nothing:** On $1$ GPU, $b = 128$ takes nearly the exact same time $h_{\textrm{step}}$ as $b = 256$.
-- **One host thread driving $k$ GPUs:** When a single Python loop dispatches kernels to GPU 0 and then to GPU 1, host launch time scales as $k \cdot h_{\textrm{step}}$.
+- **把开销受限的批量减半省不下时间：** 在 $1$ 块 GPU 上，$b = 128$ 与 $b = 256$ 几乎都是同一个时间 $h_{\textrm{step}}$。
+- **一条主机线程驱动 $k$ 块 GPU：** 当单个 Python 循环先向 GPU 0 派发计算核、再向 GPU 1 派发时，主机启动时间按 $k \cdot h_{\textrm{step}}$ 增长。
 
 @!multiple-gpus-lenet-on-one-and-two-gpus-1
 :::
 :::
 :::
 
-::: {.slide title="Predicting and Measuring the Two-GPU LeNet Slowdown"}
-[Accounting for Slowdown]{.kicker}
+::: {.slide title="预测并测量双 GPU 上 LeNet 的变慢（Predicting and Measuring the Two-GPU LeNet Slowdown）"}
+[减速的核算]{.kicker}
 
-Replacing $t_{\textrm{compute}}(B/k)$ by $\max(k\,h_{\textrm{step}},\, t_{\textrm{dev}}(B/k))$ accounts for both single-thread host dispatch and device execution:
+用 $\max(k\,h_{\textrm{step}},\, t_{\textrm{dev}}(B/k))$ 替换 $t_{\textrm{compute}}(B/k)$，就把单线程主机派发和设备执行都算进去了：
 
 $$t_{\textrm{step}}(k) \;\approx\; \max\!\bigl(k\,h_{\textrm{step}},\; t_{\textrm{dev}}(B/k)\bigr) \;+\; c\,\alpha \;+\; \frac{2(k-1)}{k}\,S\,\beta_{\textrm{link}}$$
 
 @!multiple-gpus-data-parallelism-by-hand-6
 
 ::: {.d2l-note .warn}
-At global batch $B = 256$, two GPUs run **nearly $2\times$ slower** than one GPU—not because of the $247\text{ KB}$ gradient exchange ($\sim 0.1\text{ ms}$), but because the single host launcher takes $2h_{\textrm{step}}$ to issue work to two cards.
+在全局批量 $B = 256$ 下，两块 GPU 比一块 GPU **慢将近 $2\times$**——不是因为 $247\text{ KB}$ 的梯度交换（$\sim 0.1\text{ ms}$），而是因为单个主机启动器要花 $2h_{\textrm{step}}$ 才能把工作下发到两张卡上。
 :::
 :::
 
-::: {.slide title="Strong Scaling vs. Weak Scaling Conventions"}
-[Scaling Laws]{.kicker}
+::: {.slide title="强缩放与弱缩放的惯例（Strong Scaling vs. Weak Scaling Conventions）"}
+[缩放规律]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Strong scaling (fixed global batch $B$, $b = B/k$):** Preserves exact gradient statistics and aims to cut single-step wall time by $k\times$, but shrinks per-GPU compute relative to communication as $k$ grows.
-- **Weak scaling (fixed per-GPU batch $b$, $B = kb$):** Keeps per-GPU compute constant to achieve $k\times$ throughput ($\text{examples/s}$), subject to the critical batch size $b_{\textrm{noise}}$.
+- **强缩放（固定全局批量 $B$，$b = B/k$）：** 保持梯度统计量精确，目标是把单步墙钟时间（wall time）缩短 $k\times$，但随着 $k$ 增长，每块 GPU 的计算相对通信会缩小。
+- **弱缩放（固定每块 GPU 的批量 $b$，$B = kb$）：** 保持每块 GPU 的计算不变，以得到 $k\times$ 的吞吐量（$\text{examples/s}$），并受临界批量大小（critical batch size）$b_{\textrm{noise}}$ 约束。
 :::
 
 ::: {.col .fig .big}
@@ -1147,43 +960,43 @@ At global batch $B = 256$, two GPUs run **nearly $2\times$ slower** than one GPU
 :::
 :::
 
-::: {.slide title="Crossing the Scaling Threshold with Larger Minibatches"}
-[Amortizing Overheads]{.kicker}
+::: {.slide title="用更大的小批量跨过缩放门槛（Crossing the Scaling Threshold with Larger Minibatches）"}
+[摊销开销]{.kicker}
 
-Increasing the per-GPU batch size $b$ from $256 \to 4{,}096 \to 32{,}768$ pushes device execution time $t_{\textrm{dev}}(b)$ past both $2h_{\textrm{step}}$ and the gradient exchange $\alpha + S\beta_{\textrm{link}}$:
+把每块 GPU 的批量大小 $b$ 从 $256 \to 4{,}096 \to 32{,}768$ 增大，会把设备执行时间 $t_{\textrm{dev}}(b)$ 推过 $2h_{\textrm{step}}$ 和梯度交换 $\alpha + S\beta_{\textrm{link}}$：
 
 @!multiple-gpus-larger-minibatches
 
-- **Three distinct regimes:** At $b = 256$, $t_{\textrm{dev}} \ll h_{\textrm{step}}$ (no gain); at $b = 4{,}096$, $t_{\textrm{dev}}$ begins to overtake $h_{\textrm{step}}$; at $b = 32{,}768$, device compute dominates both host dispatch and the $247\text{ KB}$ allreduce, achieving a **$\sim 2\times$ ($1.97\text{--}1.98\times$) weak-scaling speedup** on two GPUs.
+- **三个不同的区间：** $b = 256$ 时 $t_{\textrm{dev}} \ll h_{\textrm{step}}$（没有收益）；$b = 4{,}096$ 时 $t_{\textrm{dev}}$ 开始超过 $h_{\textrm{step}}$；$b = 32{,}768$ 时设备计算同时压过主机派发和 $247\text{ KB}$ 的全归约，在两块 GPU 上得到 **$\sim 2\times$（$1.97\text{--}1.98\times$）的弱缩放加速比**。
 :::
 
-::: {.slide title="Concept Check: Allreduce Traffic and Multi-GPU Speedup"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念核对：全归约流量与多 GPU 加速比（Concept Check: Allreduce Traffic and Multi-GPU Speedup）"}
+[自测]{.kicker}
 
-Use our multi-GPU cost model to answer two concrete scaling questions:
+用我们的多 GPU 代价模型回答两个具体的缩放问题：
 
-1. A 1B-parameter GPT ($N = 10^9$, `float32` gradients $S = 4\text{ GB}$) trains on $k = 8$ GPUs. How many bytes does the busiest GPU send per step in a **star allreduce** versus a **ring allreduce**?
-2. Suppose one step of the 1B GPT processes $32{,}768$ tokens globally ($6N\text{ FLOPs/token}$) at an achieved rate of $35\text{ TFLOP/s}$ per GPU in `bfloat16`. Without communication overlap, what is the strong-scaling speedup of $k = 2$ GPUs over $1$ GPU when the inter-GPU bus bandwidth is (a) $10\text{ GB/s}$ vs. (b) $2.5\text{ GB/s}$?
+1. 一个 10 亿参数的 GPT（$N = 10^9$，`float32` 梯度 $S = 4\text{ GB}$）在 $k = 8$ 块 GPU 上训练。最忙的那块 GPU 在**星型全归约**与**环全归约**中每步各发送多少字节？
+2. 设这个 10 亿参数 GPT 的一步在全局上处理 $32{,}768$ 个词元（$6N\text{ FLOPs/token}$），每块 GPU 在 `bfloat16` 下达到 $35\text{ TFLOP/s}$。若不重叠通信，$k = 2$ 块 GPU 相对 $1$ 块 GPU 的强缩放加速比是多少？GPU 之间的总线带宽为（a）$10\text{ GB/s}$ 与（b）$2.5\text{ GB/s}$。
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**解答：**
 
-1. **Star hub sends $(k-1)S = 7 \times 4 = \mathbf{28\text{ GB}}$** (and receives $28\text{ GB}$). **Ring sends $\frac{2(k-1)}{k}S = \frac{14}{8} \times 4 = \mathbf{7\text{ GB}}$ per GPU** ($4\times$ less peak per-device traffic, strictly $< 2S = 8\text{ GB}$).
-2. **1 GPU compute time:** $\frac{6 \times 10^9 \times 32{,}768}{3.5 \times 10^{13}} \approx \mathbf{5.6\text{ s}}$. **2 GPUs compute time:** $2.8\text{ s}$, plus $S\beta_{\textrm{link}}$ ($k=2$ sends $\frac{2(1)}{2}S = 4\text{ GB}$):
-   - **(a) At $10\text{ GB/s}$:** $t_{\textrm{comm}} = 0.4\text{ s} \implies t_{\textrm{step}}(2) = 3.2\text{ s} \implies \textrm{Speedup} = 5.6 / 3.2 = \mathbf{1.75\times}$.
-   - **(b) At $2.5\text{ GB/s}$:** $t_{\textrm{comm}} = 1.6\text{ s} \implies t_{\textrm{step}}(2) = 4.4\text{ s} \implies \textrm{Speedup} = 5.6 / 4.4 = \mathbf{1.27\times}$.
+1. **星型枢纽发送 $(k-1)S = 7 \times 4 = \mathbf{28\text{ GB}}$**（并接收 $28\text{ GB}$）。**环上每块 GPU 发送 $\frac{2(k-1)}{k}S = \frac{14}{8} \times 4 = \mathbf{7\text{ GB}}$**（峰值的每设备流量少 $4\times$，并且严格 $< 2S = 8\text{ GB}$）。
+2. **1 块 GPU 的计算时间：** $\frac{6 \times 10^9 \times 32{,}768}{3.5 \times 10^{13}} \approx \mathbf{5.6\text{ s}}$。**2 块 GPU 的计算时间：** $2.8\text{ s}$，再加上 $S\beta_{\textrm{link}}$（$k=2$ 时发送 $\frac{2(1)}{2}S = 4\text{ GB}$）：
+   - **（a）$10\text{ GB/s}$：** $t_{\textrm{comm}} = 0.4\text{ s} \implies t_{\textrm{step}}(2) = 3.2\text{ s} \implies \textrm{Speedup} = 5.6 / 3.2 = \mathbf{1.75\times}$。
+   - **（b）$2.5\text{ GB/s}$：** $t_{\textrm{comm}} = 1.6\text{ s} \implies t_{\textrm{step}}(2) = 4.4\text{ s} \implies \textrm{Speedup} = 5.6 / 4.4 = \mathbf{1.27\times}$。
 :::
 :::
 
-::: {.slide title="Summary: Collectives, Ring Allreduce, and Cost Models"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：集合通信、环全归约与代价模型（Summary: Collectives, Ring Allreduce, and Cost Models）"}
+[要点]{.kicker}
 
-| Concept / Mechanism | Mathematical Form / Rule | Value / Behavior | Role in Multi-GPU Training |
+| 概念 / 机制 | 数学形式 / 规则 | 数值 / 行为 | 在多 GPU 训练中的作用 |
 | :--- | :--- | :--- | :--- |
-| **Data Parallelism** | $\mathbf{g} = \frac{1}{k}\sum_{j=1}^k \mathbf{g}_j$ | Replicates $16N$ state on $k$ GPUs | Splits batch $B$ into $k$ shards of $B/k$; sums grads once/step |
-| **One-Step Check** | $\|\Delta \boldsymbol{\theta}_{k=2} - \Delta \boldsymbol{\theta}_{k=1}\|_\infty$ | $\le 10^{-7}$ in true `fp32` | Catches missing $1/k$ division or shard-slicing bugs |
-| **Ring Allreduce** | Reduce-scatter + All-gather | $\frac{2(k-1)}{k}S < 2S$ bytes/GPU | Distributes traffic evenly across $k$ GPUs in $2(k-1)$ hops |
-| **Step Cost Model** | $\max(kh_{\textrm{step}}, t_{\textrm{dev}}) + c\alpha + \frac{2(k-1)}{k}S\beta_{\textrm{link}}$ | $\beta_{\textrm{link}} = 1 / \textrm{bus BW}$ | Predicts when adding GPUs speeds up or slows down a step |
-| **Gradient Fusion** | Concatenate $c$ tensors $\to 1$ buffer | Saves $(c - 1)\alpha$ latency | Eliminates per-tensor start-up overhead for small gradients |
-| **Strong vs. Weak** | Fixed $B$ vs. fixed $b = B/k$ | Speedup $t(1)/t(k)$ vs. $k t(1)/t(k)$ | Distinguishes faster single steps from higher total throughput |
+| **数据并行** | $\mathbf{g} = \frac{1}{k}\sum_{j=1}^k \mathbf{g}_j$ | 在 $k$ 块 GPU 上复制 $16N$ 的状态 | 把批量 $B$ 切成 $k$ 个 $B/k$ 的分片；每步把梯度加总一次 |
+| **单步核对** | $\|\Delta \boldsymbol{\theta}_{k=2} - \Delta \boldsymbol{\theta}_{k=1}\|_\infty$ | 真正的 `fp32` 下 $\le 10^{-7}$ | 抓住漏掉的 $1/k$ 除法或分片切分错误 |
+| **环全归约** | 归约散射 + 全收集 | 每块 GPU $\frac{2(k-1)}{k}S < 2S$ 字节 | 以 $2(k-1)$ 跳把流量均匀分到 $k$ 块 GPU |
+| **步代价模型** | $\max(kh_{\textrm{step}}, t_{\textrm{dev}}) + c\alpha + \frac{2(k-1)}{k}S\beta_{\textrm{link}}$ | $\beta_{\textrm{link}} = 1 / \textrm{bus BW}$ | 预测增加 GPU 何时加快、何时拖慢一步 |
+| **梯度融合** | 把 $c$ 个张量 $\to 1$ 个缓冲区 | 省下 $(c - 1)\alpha$ 的延迟 | 消除小梯度逐张量的启动开销 |
+| **强缩放与弱缩放** | 固定 $B$ 与固定 $b = B/k$ | 加速比 $t(1)/t(k)$ 与 $k t(1)/t(k)$ | 区分更快的单步与更高的总吞吐量 |
 :::

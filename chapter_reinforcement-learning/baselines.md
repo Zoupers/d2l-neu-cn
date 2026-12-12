@@ -1,13 +1,13 @@
-# Baselines and Variance Reduction
+# 基线与方差缩减（Baselines and Variance Reduction）
 :label:`sec_baselines`
 
-In the previous section we trained a policy by raising the log-probability of every sampled action in proportion to the return of its trajectory,
+上一节里，我们训练策略（policy）的办法，是按该轨迹（trajectory）的回报（return）成比例地抬高每一个抽到的动作（action）的对数概率（log-probability），
 
 $$\hat{u} = \frac{1}{n} \sum_{i=1}^n R(\tau_i) \sum_{t=0}^{T-1} \nabla_\theta \log \pi_\theta(a_t^i \mid s_t^i).$$
 
-On average this estimate is the gradient of the expected return $J(\theta)$. In a single draw it is not: with four episodes per update, a single estimate at a partly trained policy was typically off by more than three times the gradient's length, and a batch without a success gave no update at all. The weights explain much of this. On the calm lake every return is either zero or $\gamma^{T-1}$, so an action is either ignored or rewarded. A detour on a successful episode is pushed up, and the step into a hole on a failed one is never pushed down.
+平均而言，这个估计就是期望回报 $J(\theta)$ 的梯度（gradient）。单次抽取则不是：每次更新用四个回合（episode），在一个训练到一半的策略上，单次估计偏离梯度长度的三倍以上是常事，而一个没有成功的批量（batch）则完全不产生更新。权重（weight）解释了其中很大一部分。在平静湖面（calm lake）上，每一个回报要么是零，要么是 $\gamma^{T-1}$，因此一个动作要么被忽略，要么得到奖励（reward）。成功回合上的绕路被往上推，失败回合上走进坑里的那一步却从不被往下推。
 
-Williams saw the problem in the 1992 paper that introduced REINFORCE and proposed a remedy there: subtract a reference level, a *baseline*, from the return before weighting :cite:`Williams.1992`. Statisticians call this a control variate. Subtract something whose mean you know, and the estimate keeps its mean while its variance can fall. Starting from one fact, that the score of the policy's own action averages to zero, this section works out which quantities may be subtracted and how much variance each removes, measured against exact gradients. The actor-critic methods of the next chapter and the group-based updates used to post-train language models are this estimator with other baselines.
+Williams 在 1992 年引入 REINFORCE 的论文里就看到了这个问题，并在那里提出了补救：在加权之前，从回报里减去一个参照水平，即基线（baseline）:cite:`Williams.1992`。统计学家称之为控制变量（control variate）。减去一个均值已知的量，估计保持原来的均值，方差（variance）却可以下降。本节从一个事实出发：策略自己的动作的得分（score）平均为零。由此算出哪些量可以减去，以及每一个能去掉多少方差，对照精确梯度来衡量。下一章的演员–评论家（actor-critic）方法，以及用来后训练（post-training）语言模型（language model）的基于组的更新，都是这个估计器配上别的基线。
 
 ```{.python .input #baselines-setup}
 %%tab jax
@@ -47,7 +47,7 @@ from d2l import jax as d2l
 import gymnasium as gym
 ```
 
-We keep the calm lake, $\gamma = 0.95$ and the softmax table of :numref:`sec_policygradient`. On the calm lake every action visibly affects the return; on slippery ice success is mostly luck, the return says little about any one action (at the uniform start, :numref:`sec_policygradient` found, a batch must be about nine times larger there for the same precision). Each update uses four episodes, few enough for differences in variance to show, and each training comparison runs twenty seeds, a hundred at the largest step size. Episodes are cut after 200 steps. Only a policy stuck in a loop walks that long, and its value is near zero, so the cut changes no weight measurably; without it, the large step sizes used below produce episodes thousands of steps long.
+我们仍用平静湖面、$\gamma = 0.95$，以及 :numref:`sec_policygradient` 的 softmax 表。在平静湖面上，每一个动作都明显地影响回报；在湿滑冰面（slippery ice）上，成功多半靠运气，回报对任何一个动作都说明不了什么（在均匀策略（uniform policy）的起点，:numref:`sec_policygradient` 发现，要达到同样的精度，那里的批量大约要大九倍）。每次更新用四个回合，少到足以让方差的差别显出来；每一次训练比较跑二十个随机种子（seed），在最大的步长（step size）上则跑一百个。回合在 200 步处截断。只有卡在循环里的策略才会走那么久，而它的价值接近零，因此截断不会可测地改变任何权重；若没有截断，下面用到的大步长会产生长达数千步的回合。
 
 ```{.python .input #baselines-baselines-advantages-and-variance-reduction-2}
 %%tab pytorch, jax
@@ -58,27 +58,27 @@ num_seeds_large = 100                  # at the large step size, eta = 16
 env = gym.make('FrozenLake-v1', is_slippery=False, max_episode_steps=200)
 ```
 
-## The Zero-Mean Identity
+## 零均值恒等式（The Zero-Mean Identity）
 
-Every method in this section changes the weight of a score and must leave the mean in place. One identity, already used in the proof of the policy gradient theorem (:numref:`sec_policygradient`), guarantees this; we state it here for every differentiable policy.
+本节的每一种方法都改变得分的权重，却必须把均值留在原地。一条恒等式（identity）保证这一点，策略梯度（policy gradient）定理的证明里已经用过它（:numref:`sec_policygradient`）；这里我们对每一个可微策略陈述它。
 
-### The Zero-Mean Lemma
+### 零均值引理（The Zero-Mean Lemma）
 
-For the softmax table, the score of action $a$ at state $s$ has one nonzero block, at the preferences of state $s$:
+对 softmax 表而言，状态（state）$s$ 上动作 $a$ 的得分只有一块非零，位于状态 $s$ 的偏好（preference）处：
 
 $$\frac{\partial \log \pi_\theta(a \mid s)}{\partial \theta_{s,a'}} = \mathbf{1}(a' = a) - \pi_\theta(a' \mid s).$$
 
-Averaged over the policy's own action at $s$, the indicator averages to $\pi_\theta(a' \mid s)$ and cancels the second term. The cancellation holds for every differentiable policy.
+对策略在 $s$ 上自己的动作取平均，指示量平均成 $\pi_\theta(a' \mid s)$，并抵消第二项。这一抵消对每一个可微策略都成立。
 
-**Lemma.** For every state $s$, $\ \sum_{a \in \mathcal{A}} \pi_\theta(a \mid s)\ \nabla_\theta \log \pi_\theta(a \mid s) = 0$.
+**引理。** 对每一个状态 $s$，$\ \sum_{a \in \mathcal{A}} \pi_\theta(a \mid s)\ \nabla_\theta \log \pi_\theta(a \mid s) = 0$。
 
-**Proof.** $\sum_a \pi_\theta(a \mid s) \nabla_\theta \log \pi_\theta(a \mid s) = \sum_a \nabla_\theta\, \pi_\theta(a \mid s) = \nabla_\theta \sum_a \pi_\theta(a \mid s) = \nabla_\theta 1 = 0.$ $\blacksquare$
+**证明。** $\sum_a \pi_\theta(a \mid s) \nabla_\theta \log \pi_\theta(a \mid s) = \sum_a \nabla_\theta\, \pi_\theta(a \mid s) = \nabla_\theta \sum_a \pi_\theta(a \mid s) = \nabla_\theta 1 = 0.$ $\blacksquare$
 
-In words: at any state, the score of the sampled action has mean zero. Probability mass that one action gains, the others lose.
+用文字来说：在任何一个状态上，抽到的动作的得分均值为零。一个动作得到的概率质量，其余动作就失去。
 
-### The Conditional Identity
+### 条件恒等式（The Conditional Identity）
 
-The useful consequence is slightly stronger. Suppose $c$ is any quantity that is already determined by the time the agent stands at state $s_t$: a reward collected earlier in the trajectory, a constant, or a function of $s_t$ itself. Conditioned on the trajectory prefix $(s_0, a_0, r_0, \ldots, s_t)$, the value $c$ is fixed while the action $a_t$ is still random, and since the policy consults only $s_t$, the inner expectation is the one the lemma covers:
+有用的推论还要稍强一点。设 $c$ 是智能体站在状态 $s_t$ 时已经确定的任何一个量：轨迹中更早收集到的奖励、一个常数，或者 $s_t$ 本身的函数。在轨迹前缀 $(s_0, a_0, r_0, \ldots, s_t)$ 的条件下，$c$ 是固定的，而动作 $a_t$ 仍然随机；又因为策略只查看 $s_t$，内层期望就是引理所覆盖的那个：
 
 $$
 \begin{aligned}
@@ -87,32 +87,32 @@ $$
 \end{aligned}
 $$
 
-We can therefore multiply any score in the REINFORCE estimator by such a quantity, or subtract such a quantity from its weight, without moving the average. The condition is about the prefix: a quantity that depends on $a_t$ or on anything that happens after it is not covered.
+因此，我们可以把 REINFORCE 估计器里的任何一个得分乘上这样一个量，或者从它的权重里减去这样一个量，而不移动平均值。条件说的是前缀：依赖于 $a_t$、或依赖于 $a_t$ 之后任何事情的量，不在覆盖之内。
 
-## Reward-to-Go, Baselines, and Control Variates
+## 待走回报、基线与控制变量（Reward-to-Go, Baselines, and Control Variates）
 
-The identity licenses two operations on the weight at step $t$: dropping terms fixed before $a_t$, and subtracting a quantity fixed before $a_t$. Neither moves the mean. Whether either reduces the variance is a separate question.
+这条恒等式许可对步 $t$ 的权重做两种运算：丢掉在 $a_t$ 之前已经固定的项，以及减去一个在 $a_t$ 之前已经固定的量。两者都不移动均值。其中任何一种是否降低方差，是另一个问题。
 
-### Reward-to-Go and Causality
+### 待走回报与因果性（Reward-to-Go and Causality）
 
-In the REINFORCE estimator, the score at step $t$ is multiplied by the return $R(\tau_i)$ of the whole trajectory, including rewards collected before action $a_t^i$ was drawn. Those rewards are fixed by the prefix, so by the conditional identity their product with the score at step $t$ has mean zero. Removing them leaves
+在 REINFORCE 估计器里，步 $t$ 的得分乘的是整条轨迹的回报 $R(\tau_i)$，其中包括动作 $a_t^i$ 抽出之前已经收集到的奖励。那些奖励由前缀固定，因此按条件恒等式，它们与步 $t$ 的得分之积均值为零。去掉它们，留下
 
 $$\nabla_\theta J(\theta) = \mathbb{E}_{\tau \sim P(\cdot;\, \theta)} \Big[ \sum_{t=0}^{T-1} \nabla_\theta \log \pi_\theta(a_t \mid s_t)\ \sum_{t'=t}^{T-1} \gamma^{t'} r_{t'} \Big].$$
 
-This is *causality*: an action can affect the future, not the past. The inner sum equals $\gamma^t \hat{G}_t$, where
+这就是因果性（causality）：动作能影响未来，不能影响过去。内层求和等于 $\gamma^t \hat{G}_t$，其中
 
 $$\hat{G}_t = \sum_{t'=t}^{T-1} \gamma^{t'-t}\, r_{t'}$$
 
-is the *reward-to-go* from step $t$, the discounted return of the rest of the episode. The plain estimator multiplies a sum of $T$ scores by a return that is itself a sum over $T$ steps, so its variance grows quickly with the length of the episode when rewards arrive at every step; removing the earlier rewards shortens the sum that multiplies each score. Removing a term of mean zero does not by itself lower the variance, though, because the removed term may be correlated with what remains; the measurements below show both outcomes.
+是从步 $t$ 起的待走回报（reward-to-go），即该回合余下部分的折扣回报。普通估计器把 $T$ 个得分之和乘以一个本身是 $T$ 步之和的回报，因此当每一步都有奖励时，它的方差随回合长度迅速增长；去掉更早的奖励，缩短了乘在每个得分上的那个和。去掉一个均值为零的项，本身并不降低方差，因为被去掉的项可能与留下的部分相关；下面的测量两种结果都会出现。
 
-Implementations, ours included, also drop the factor $\gamma^t$ and weight the score at step $t$ by $\hat{G}_t$ alone:
+实现里，包括我们的，还丢掉因子 $\gamma^t$，只用 $\hat{G}_t$ 给步 $t$ 的得分加权：
 
 $$\hat{u} = \frac{1}{n} \sum_{i=1}^n \sum_{t=0}^{T-1} \hat{G}_t^i\ \nabla_\theta \log \pi_\theta(a_t^i \mid s_t^i).$$
 :eqlabel:`eq_rtg`
 
-Dropping $\gamma^t$ is not licensed by the identity. It counts a late visit to a state as heavily as an early one, so for $\gamma < 1$ the mean of :eqref:`eq_rtg` tilts away from $\nabla_\theta J$. :citet:`Thomas.2014` identified this bias in actor-critic algorithms, and :citet:`Nota.Thomas.2020` showed that the update is the gradient of no objective at all. At the policy studied below the tilt is about eight degrees (a cosine of $0.991$) and the mean is about $1.4$ times longer (exercise :exref:`ex_baselines-reward-to-go-taken-apart`). We keep the convention, which the methods built on this estimator share, and measure both versions.
+丢掉 $\gamma^t$ 并不为恒等式所许可。它把对一个状态的晚到访问和早到访问算得一样重，因此当 $\gamma < 1$ 时，:eqref:`eq_rtg` 的均值偏离 $\nabla_\theta J$。:citet:`Thomas.2014` 在演员–评论家算法里指出了这一偏差（bias），:citet:`Nota.Thomas.2020` 则证明这个更新根本不是任何一个目标的梯度。在下面研究的策略上，这一偏斜大约是八度（余弦为 $0.991$），均值大约长 $1.4$ 倍（练习 :exref:`ex_baselines-reward-to-go-taken-apart`）。我们保留这一惯例，建立在这个估计器上的方法都共用它，并同时测量两个版本。
 
-The reward-to-go of every step follows from one backward pass per episode, $\hat{G}_t = r_t + \gamma \hat{G}_{t+1}$, starting from zero after the last step. `backward_scan` runs this recursion for any vector and factor (later sections scan other quantities with other factors) over each episode that `Batch.episodes` of :numref:`sec_policygradient` reports, and `reward_to_go` applies it to the rewards with factor $\gamma$:
+每一步的待走回报来自每个回合的一次反向扫描，$\hat{G}_t = r_t + \gamma \hat{G}_{t+1}$，从最后一步之后的零开始。`backward_scan` 对任意向量和因子做这个递推（后面几节用别的因子扫描别的量），扫描对象是 :numref:`sec_policygradient` 的 `Batch.episodes` 所报告的每一个回合；`reward_to_go` 把它用到奖励上，因子为 $\gamma$：
 
 ```{.python .input #baselines-reward-to-go-and-causality}
 %%tab pytorch, jax
@@ -133,64 +133,64 @@ def reward_to_go(self, gamma):
     return self.backward_scan(self.rew, gamma)
 ```
 
-### Baselines
+### 基线（Baselines）
 
-The second operation is subtraction. Any quantity $b$ that is determined by the trajectory prefix up to $s_t$, whether a constant or a function $b(s_t)$ of the current state, can be subtracted from the reward-to-go:
+第二种运算是减法。任何一个由直到 $s_t$ 的轨迹前缀所确定的量 $b$，无论是常数还是当前状态的函数 $b(s_t)$，都可以从待走回报里减去：
 
 $$\hat{u} = \frac{1}{n} \sum_{i=1}^n \sum_{t=0}^{T-1} \big( \hat{G}_t^i - b(s_t^i) \big)\ \nabla_\theta \log \pi_\theta(a_t^i \mid s_t^i).$$
 :eqlabel:`eq_pg_baseline`
 
-Such a $b$ is called a *baseline*. The extra term is $b(s_t)$ times the score, which has mean zero by the conditional identity, so :eqref:`eq_pg_baseline` and :eqref:`eq_rtg` have the same mean.
+这样的 $b$ 称为基线。多出来的项是 $b(s_t)$ 乘以得分，按条件恒等式其均值为零，因此 :eqref:`eq_pg_baseline` 与 :eqref:`eq_rtg` 有相同的均值。
 
-On the lake no reward-to-go is negative, so without a baseline no sampled action is ever pushed down. Subtracting a value near the typical reward-to-go gives positive weights to continuations that did better than typical and negative weights to those that did worse. If the mean is unchanged, how can learning change? Through the variance, which the next subsection computes. And why not subtract an estimate of $Q(s_t, a_t)$, the best predictor of the weight? It depends on $a_t$, so the identity no longer applies and the mean moves (exercise :exref:`ex_baselines-admissible`).
+在湖面上，没有一个待走回报是负的，因此没有基线时，抽到的动作从不被往下推。减去一个接近典型待走回报的值，给好于典型的后续以正权重，给差于典型的以后续以负权重。若均值不变，学习怎么会变？通过方差，下一小节计算它。为什么不减去 $Q(s_t, a_t)$ 的一个估计，也就是权重的最佳预测？它依赖于 $a_t$，于是恒等式不再适用，均值会移动（练习 :exref:`ex_baselines-admissible`）。
 
-### Control Variates
+### 控制变量（Control Variates）
 
-Baseline subtraction is an instance of a general method for Monte Carlo estimation. Suppose we want $\mathbb{E}[X]$, and each sample also contains a correlated quantity $Y$ whose expectation is known. For any scalar $c$, define
+基线减法是蒙特卡洛（Monte Carlo）估计的一种一般方法的实例。设我们想要 $\mathbb{E}[X]$，而每个样本还含有一个相关的量 $Y$，其期望已知。对任意标量 $c$，定义
 
 $$X_c = X - c\, \big( Y - \mathbb{E}[Y] \big).$$
 :eqlabel:`eq_control_variate`
 
-Since $\mathbb{E}[Y-\mathbb{E}[Y]]=0$, the estimator $X_c$ has the same expectation as $X$ for every $c$. Its variance is
+由于 $\mathbb{E}[Y-\mathbb{E}[Y]]=0$，对每一个 $c$，估计器 $X_c$ 都与 $X$ 有相同的期望。它的方差是
 
 $$\textrm{Var}(X_c) = \textrm{Var}(X) - 2c\, \textrm{Cov}(X, Y) + c^2\, \textrm{Var}(Y),$$
 
-a quadratic in $c$, minimized at
+这是 $c$ 的一个二次式，最小值在
 
 $$c^* = \frac{\textrm{Cov}(X, Y)}{\textrm{Var}(Y)}.$$
 
-Substituting $c^*$ back in leaves the variance at $(1 - \mathrm{corr}^2)\, \textrm{Var}(X)$, where $\mathrm{corr}$ is the correlation between $X$ and $Y$. Strong correlation permits a large reduction: at $\mathrm{corr}=0.9$ the variance falls by a factor of about five, whereas at $\mathrm{corr}=0$ it is unchanged. The quantity $Y$ is called a *control variate* for $X$.
+把 $c^*$ 代回去，方差留在 $(1 - \mathrm{corr}^2)\, \textrm{Var}(X)$，其中 $\mathrm{corr}$ 是 $X$ 与 $Y$ 的相关（correlation）。强相关允许大幅缩减：在 $\mathrm{corr}=0.9$ 时方差大约降到五分之一，而在 $\mathrm{corr}=0$ 时不变。量 $Y$ 称为 $X$ 的控制变量。
 
-For a policy gradient, take $X = \hat{G}_t\, \nabla_\theta \log \pi_\theta(a_t \mid s_t)$ and $Y = \nabla_\theta \log \pi_\theta(a_t \mid s_t)$. By the lemma $\mathbb{E}[Y\mid s_t]=0$, and $c=b(s_t)$ recovers :eqref:`eq_pg_baseline`: a baseline is a control variate built from the score. The best coefficient is $c^*$, computed separately for each state; for a vector-valued score, inner products replace the products and give the optimal baseline $b^*$ of exercise :exref:`ex_baselines-optimal-constant-baseline`. :citet:`Greensmith.Bartlett.Baxter.2004` develop this analysis for policy gradients.
+对策略梯度，取 $X = \hat{G}_t\, \nabla_\theta \log \pi_\theta(a_t \mid s_t)$，$Y = \nabla_\theta \log \pi_\theta(a_t \mid s_t)$。由引理，$\mathbb{E}[Y\mid s_t]=0$，而 $c=b(s_t)$ 就恢复 :eqref:`eq_pg_baseline`：基线是由得分建成的控制变量。最佳系数是 $c^*$，对每个状态分开计算；对向量值的得分，内积代替乘积，给出练习 :exref:`ex_baselines-optimal-constant-baseline` 的最优基线 $b^*$。:citet:`Greensmith.Bartlett.Baxter.2004` 为策略梯度发展了这一分析。
 
-The smallest case shows the size of the effect. Take the one-step problem of :numref:`fig_rl_score_ascent`: one action $a$ drawn from the normal distribution $\mathcal{N}(a; \mu, 1)$ at $\mu = 0$, and the reward $R(a)=0.4+2e^{-(a-2)^2/2}$. The expected reward is $J = \mathbb{E}[R] = 0.92$, the score with respect to $\mu$ is $a - \mu = a$, and the exact gradient is $\mathrm{d}J/\mathrm{d}\mu = 0.52$. A single-sample estimate $R(a)\,a$ has this mean and a standard deviation of $1.34$, more than two and a half times the quantity it estimates. Subtracting the mean reward, $(R(a) - 0.92)\,a$, cuts the standard deviation to $0.69$. The best constant is $b^* = \mathbb{E}[R(a)\,a^2] / \mathbb{E}[a^2] = 1.18$, above the mean reward because actions far from zero have large scores and, here, large rewards; it leaves $1-\mathrm{corr}^2 = 0.23$ of the variance without a baseline (:numref:`fig_rl_variance_reduction`).
+最小的情形显示效应有多大。取 :numref:`fig_rl_score_ascent` 的一步问题：在 $\mu = 0$ 处从正态分布 $\mathcal{N}(a; \mu, 1)$ 抽一个动作 $a$，奖励 $R(a)=0.4+2e^{-(a-2)^2/2}$。期望奖励是 $J = \mathbb{E}[R] = 0.92$，关于 $\mu$ 的得分是 $a - \mu = a$，精确梯度是 $\mathrm{d}J/\mathrm{d}\mu = 0.52$。单样本估计 $R(a)\,a$ 有这个均值，标准差（standard deviation）为 $1.34$，是它所估计的量的两倍半以上。减去平均奖励，$(R(a) - 0.92)\,a$，把标准差降到 $0.69$。最佳常数是 $b^* = \mathbb{E}[R(a)\,a^2] / \mathbb{E}[a^2] = 1.18$，高于平均奖励，因为远离零的动作得分大，而在这里奖励也大；它留下无基线方差的 $1-\mathrm{corr}^2 = 0.23$（:numref:`fig_rl_variance_reduction`）。
 
-![Two ways to quiet the score-function estimator. (a) In a multi-step episode, rewards collected before an action have zero expected product with its score, so only the reward-to-go $\hat G_3$ remains. (b) On the one-step problem of :numref:`fig_rl_score_ascent`, subtracting the mean reward cuts the standard deviation of a single-sample estimate from $1.34$ to $0.69$; both histograms are clipped at their 1st and 95th percentiles. (c) The variance as a function of a constant baseline $b$ is a parabola, smallest at $b^* = 1.18$, where $0.23$ of the variance at $b = 0$ remains.](../img/mdl-rl-variance-reduction.svg)
+![平息得分函数估计器的两种办法。(a) 在多步回合里，动作之前收集到的奖励与它的得分的期望乘积为零，因此只留下待走回报 $\hat G_3$。(b) 在 :numref:`fig_rl_score_ascent` 的一步问题上，减去平均奖励把单样本估计的标准差从 $1.34$ 降到 $0.69$；两幅直方图都在第 1 与第 95 百分位处截断。(c) 方差作为常数基线 $b$ 的函数是一条抛物线，最小处在 $b^* = 1.18$，那里留下 $b = 0$ 处方差的 $0.23$。](../img/mdl-rl-variance-reduction.svg)
 :label:`fig_rl_variance_reduction`
 
-### The Advantage and the Learned Baseline
+### 优势与学到的基线（The Advantage and the Learned Baseline）
 
-On the lake one constant cannot fit every state: a cell next to the goal has a much higher expected reward-to-go than the start. The natural state-dependent baseline is the value of the state. By :numref:`sec_valueiter`, $V^\pi(s) = \sum_a \pi(a \mid s)\, Q^\pi(s, a)$, the policy's average over the values of its actions. The *advantage* of an action measures how much better it is than that average,
+在湖面上，一个常数拟合不了每一个状态：紧挨目标的格子，其期望待走回报比起点高得多。自然的、依赖于状态的基线是该状态的价值（value）。由 :numref:`sec_valueiter`，$V^\pi(s) = \sum_a \pi(a \mid s)\, Q^\pi(s, a)$，即策略对其各动作价值（action value）的平均。一个动作的优势（advantage）度量它比这个平均好多少，
 
 $$
 A^\pi(s, a) = Q^\pi(s, a) - V^\pi(s), \qquad \mathbb{E}_{a \sim \pi(\cdot \mid s)} \big[ A^\pi(s, a) \big] = 0.
 $$
 :eqlabel:`eq_advantage`
 
-The mean is zero by the relation just stated. A positive advantage marks an action that beats the policy's average at $s$. Since $\mathbb{E}[\hat{G}_t \mid s_t, a_t] = Q^{\pi_\theta}(s_t, a_t)$, the weight $\hat G_t - V^{\pi_\theta}(s_t)$ is a sample of the advantage of the action taken, so the update raises the actions that beat the state's average and lowers the rest.
+均值按刚刚陈述的关系为零。正的优势标记一个在 $s$ 上胜过策略平均的动作。由于 $\mathbb{E}[\hat{G}_t \mid s_t, a_t] = Q^{\pi_\theta}(s_t, a_t)$，权重 $\hat G_t - V^{\pi_\theta}(s_t)$ 是所采取动作的优势的一个样本，因此更新抬高那些胜过该状态平均的动作，压低其余的。
 
-We do not know $V^{\pi_\theta}$, but we can estimate it from the same batches. Keep a table $\hat{V}(s)$, and after each batch move the entry of every visited state toward the reward-to-go observed there,
+我们不知道 $V^{\pi_\theta}$，但可以从同一批批量里估计它。保留一张表 $\hat{V}(s)$，每个批量之后，把每一个访问过的状态的条目移向在那里观察到的待走回报，
 
 $$\hat{V}(s_t) \leftarrow \hat{V}(s_t) + \eta_V \big( \hat{G}_t - \hat{V}(s_t) \big),$$
 :eqlabel:`eq_value_baseline`
 
-with a step size $\eta_V$. This is REINFORCE with a baseline :cite:`Williams.1992`. The table is fitted by regression on Monte Carlo returns, the reward-to-go values of complete episodes. Targets built from $\hat{V}$'s own predictions one step later give the actor-critic methods of :numref:`chap_deep_rl`, whose advantage estimate reduces to $\hat{G}_t - \hat{V}(s_t)$ when it does not bootstrap at all.
+步长为 $\eta_V$。这就是带基线的 REINFORCE :cite:`Williams.1992`。这张表用蒙特卡洛回报做回归（regression）来拟合，也就是完整回合的待走回报。由 $\hat{V}$ 自己一步之后的预测构成的目标，给出 :numref:`chap_deep_rl` 的演员–评论家方法；当它完全不自举（bootstrap）时，其优势估计退化为 $\hat{G}_t - \hat{V}(s_t)$。
 
-## Centering, Scaling, and Normalization
+## 中心化、缩放与归一化（Centering, Scaling, and Normalization）
 
-Practitioners often standardize the weights of each batch or compare the samples of a group with one another, and every implementation must decide what to divide a summed loss by. Each choice changes either the estimator or only its scale, and the two are easy to confuse. Telling them apart needs a fixed policy whose exact gradient we know.
+实践者常常把每个批量的权重标准化，或者把一组样本互相比较，而每一次实现都必须决定一个求和损失除以什么。每一种选择要么改变估计器，要么只改变它的尺度，两者很容易混淆。把它们分开，需要一个固定的策略，并且我们知道它的精确梯度。
 
-We rebuild `probe` exactly as in :numref:`sec_policygradient`, with `d2l.train_reinforce_tabular` and the same sixteen updates of sixteen episodes. Its value $J(\theta)=V^{\pi_\theta}(s_0)$ is the first entry of the solution of the linear system $V = r_\pi + \gamma P_\pi V$ of :numref:`sec_valueiter`, with $P_\pi(s' \mid s) = \sum_a \pi_\theta(a \mid s)\, P(s' \mid s, a)$ and $r_\pi(s) = \sum_a \pi_\theta(a \mid s)\, r(s, a)$. `probe.probs` reads $\pi_\theta$ off the probe, and `mdp.policy_value(pi_np)` solves this system in NumPy and returns $V^{\pi_\theta}$ at every state, the exact state baseline:
+我们完全按 :numref:`sec_policygradient` 重建 `probe`，用 `d2l.train_reinforce_tabular`，同样是十六次更新、每次十六个回合。它的价值 $J(\theta)=V^{\pi_\theta}(s_0)$ 是 :numref:`sec_valueiter` 中线性系统 $V = r_\pi + \gamma P_\pi V$ 的解的第一项，其中 $P_\pi(s' \mid s) = \sum_a \pi_\theta(a \mid s)\, P(s' \mid s, a)$，$r_\pi(s) = \sum_a \pi_\theta(a \mid s)\, r(s, a)$。`probe.probs` 从探针（probe）读出 $\pi_\theta$，`mdp.policy_value(pi_np)` 在 NumPy 里解这个系统，并返回每一个状态上的 $V^{\pi_\theta}$，也就是精确的状态基线：
 
 ```{.python .input #baselines-centering-scaling-and-normalization-1}
 %%tab pytorch, jax
@@ -201,7 +201,7 @@ pi_np = probe.probs(16, 4)
 V_pi = mdp.policy_value(pi_np)           # the exact state baseline
 ```
 
-`exact_gradient` differentiates `d2l.policy_objective` of :numref:`sec_policygradient`, the same system written with the framework's arrays, at the probe's preference table. It takes the reward table `r` as an argument, so it also serves a modified reward later:
+`exact_gradient` 在探针的偏好表上对 :numref:`sec_policygradient` 的 `d2l.policy_objective` 求导，那是用框架数组写出的同一个系统。它把奖励表 `r` 当作参数，因此稍后也服务于一个改过的奖励：
 
 ```{.python .input #baselines-estimator-hygiene}
 %%tab pytorch
@@ -229,18 +229,18 @@ g_exact = exact_gradient(mdp.r)
 print(f'J(theta) = {V_pi[0]:.3f}, |grad J| = {np.linalg.norm(g_exact):.3f}')
 ```
 
-The printed $J(\theta) = 0.313$, against a best possible $\gamma^5 \approx 0.77$, is the probe's value in :numref:`sec_policygradient`. Its exact gradient is the reference for every measurement below.
+打印出的 $J(\theta) = 0.313$，对照最好可能的 $\gamma^5 \approx 0.77$，就是探针在 :numref:`sec_policygradient` 里的价值。它的精确梯度是下面每一次测量的参照。
 
-### Batch Centering versus Variance Scaling
+### 批量中心化与方差缩放（Batch Centering versus Variance Scaling）
 
-A common variant standardizes the reward-to-go values within each batch. Collect every $\hat{G}_t^i$ in the current batch, compute their mean $\bar{R}$ and standard deviation $\sigma$, and use
+一种常见变体在每个批量内部把待走回报标准化。收集当前批量里的每一个 $\hat{G}_t^i$，计算它们的均值 $\bar{R}$ 和标准差 $\sigma$，并用
 
 $$\tilde{G}_t^i = \frac{\hat{G}_t^i - \bar{R}}{\sigma + 10^{-8}}$$
 :eqlabel:`eq_pg_normalized`
 
-in place of $\hat{G}_t^i$, where the constant $10^{-8}$ avoids dividing by zero. Subtracting $\bar{R}$ is a baseline: it changes the relative weights of the samples and can change the direction of the estimate. Because $\bar{R}$ comes from the same batch, it depends weakly on the sampled actions; the next subsection computes the resulting bias for per-trajectory weights, and exercise :exref:`ex_baselines-batch-centering` for the step-level weights used here.
+用来代替 $\hat{G}_t^i$，其中常数 $10^{-8}$ 避免除以零。减去 $\bar{R}$ 是一个基线：它改变样本的相对权重，也可以改变估计的方向。因为 $\bar{R}$ 来自同一个批量，它弱依赖于抽到的动作；下一小节对按轨迹的权重计算由此产生的偏差，练习 :exref:`ex_baselines-batch-centering` 则针对这里使用的按步权重。
 
-Dividing by $\sigma + 10^{-8}$ multiplies the whole batch estimate by one positive number, so within a batch it acts as a step size that adapts to the spread of the rewards, not as a baseline. Across batches the factor is random and correlated with the batch, so the expected update tilts as well; exercise :exref:`ex_baselines-sigma-objective` works out the related effect of a $\sigma$ that differs across prompts. On the lake $0\leq\hat{G}_t\leq1$ implies $\sigma\leq1/2$, so at a fixed step size normalization takes steps at least twice as long as centering; below we measure about three times. `standardize` implements :eqref:`eq_pg_normalized`:
+除以 $\sigma + 10^{-8}$ 把整个批量的估计乘上一个正数，因此在一个批量内部，它起的是随奖励散布而自适应的步长的作用，而不是基线。跨批量时这个因子是随机的，并且与批量相关，因此期望更新也会偏斜；练习 :exref:`ex_baselines-sigma-objective` 算出一个在各提示之间不同的 $\sigma$ 的相关效应。在湖面上 $0\leq\hat{G}_t\leq1$ 意味着 $\sigma\leq1/2$，因此在固定步长下，归一化走出的步至少是中心化的两倍长；下面我们测到大约三倍。`standardize` 实现 :eqref:`eq_pg_normalized`：
 
 ```{.python .input #baselines-centering-is-a-baseline-dividing-by-sigma-is-a-step-size-rescaling}
 %%tab pytorch, jax
@@ -250,18 +250,18 @@ def standardize(x, eps=1e-8):  #@save
     return (x - x.mean()) / (x.std() + eps)
 ```
 
-### The Leave-One-Out Baseline
+### 留一基线（The Leave-One-Out Baseline）
 :label:`subsec_leave_one_out`
 
-The batch mean includes the sample it is subtracted from. Leave-one-out centering removes this self-dependence by giving each trajectory the mean of the *other* trajectories as its baseline,
+批量均值包含了被减去的那个样本。留一（leave-one-out）中心化去掉这种自依赖，把其他轨迹的均值给每一条轨迹当作基线，
 
 $$b_i = \frac{1}{n-1} \sum_{j \neq i} R(\tau_j).$$
 
-Trajectories are drawn independently, so $b_i$ is independent of trajectory $i$, and the conditional zero-mean identity applies with no correction: the estimator is unbiased at every batch size. Its weights are those of centering by $\bar{R}$, scaled,
+各轨迹独立抽取，因此 $b_i$ 与轨迹 $i$ 独立，条件零均值恒等式无需修正即适用：估计器在每一个批量大小上都无偏（unbiased）。它的权重就是用 $\bar{R}$ 做中心化的那些权重，再乘上一个尺度，
 
 $$R_i-b_i=\frac{n}{n-1}(R_i-\bar{R}),$$
 
-so plain centering with per-trajectory weights multiplies the mean of the estimator by $(n-1)/n$, one half at $n = 2$. We verify both statements on a problem small enough to enumerate: two states visited in order, two actions at each, rewards from a table. `leave_one_out` computes the weights $R_i - b_i$ of one batch:
+因此按轨迹权重的普通中心化把估计器的均值乘以 $(n-1)/n$，在 $n = 2$ 时是一半。我们在一个小到可以枚举的问题上验证这两条陈述：两个状态按顺序访问，每个状态两个动作，奖励来自一张表。`leave_one_out` 计算一个批量的权重 $R_i - b_i$：
 
 ```{.python .input #baselines-leave-one-out}
 %%tab pytorch, jax
@@ -271,7 +271,7 @@ def leave_one_out(R):
     return (R - R.mean()) * len(R) / (len(R) - 1)
 ```
 
-The next cell computes the exact gradient `g` from the four possible trajectories and the exact mean of both estimators over all sixteen ordered batches of two:
+下一个单元格从四条可能的轨迹算出精确梯度 `g`，并在全部十六个有序的、大小为二的批量上算出两个估计器的精确均值：
 
 ```{.python .input #baselines-the-leave-one-out-baseline-2}
 %%tab pytorch, jax
@@ -298,24 +298,24 @@ print(f'E[leave-one-out] equals the exact gradient: {np.allclose(u_loo, g)}')
 print(f'E[centered] equals (n-1)/n of it:           {np.allclose(u_cen, g / 2)}')
 ```
 
-Both identities hold to machine precision. :citet:`Kool.Hoof.Welling.2019` proposed the leave-one-out baseline for REINFORCE with several samples per input, and under the name RLOO it is used to post-train language models :cite:`Ahmadian.Cremer.Galle.ea.2024`: sample $n$ responses to a prompt and weight each by its reward minus the mean reward of the other $n-1$.
+两条恒等式都精确到机器精度。:citet:`Kool.Hoof.Welling.2019` 为每个输入有多个样本的 REINFORCE 提出了留一基线；以 RLOO 之名，它被用来后训练语言模型 :cite:`Ahmadian.Cremer.Galle.ea.2024`：对一个提示采样 $n$ 个回答（response），每个回答的权重是它的奖励减去其余 $n-1$ 个的平均奖励。
 
-### The Group as the Batch
+### 组即批量（The Group as the Batch）
 :label:`subsec_baselines_group`
 
-On the lake every episode starts in the same cell, so one batch mean serves all of them. The verifier task of :numref:`sec_mdp` is different: four arithmetic prompts, nine shared candidate responses, and a verifier that pays one for the correct answer; the reference policy succeeds with probability $0.062$, and no policy can exceed $0.5$ because two prompts have no correct candidate. Each prompt is its own start state with its own success rate, so the baseline must be per prompt. `verifier_step` of :numref:`sec_policygradient` samples $K$ responses to each prompt and weights the score $\mathbf{e}_y - \pi(\cdot \mid x)$ of each response $y$ by a function of the $K$ rewards. The $K$ responses to one prompt, the *group*, supply the baseline.
+在湖面上每个回合都从同一格出发，因此一个批量均值适用于全部。:numref:`sec_mdp` 的验证器（verifier）任务不同：四个算术提示（prompt），九个共用的候选回答，验证器对正确答案付 1；参照策略成功的概率是 $0.062$，而任何策略都不能超过 $0.5$，因为有两个提示没有正确候选。每个提示是自己的起始状态，有自己的成功率，因此基线必须按提示计算。:numref:`sec_policygradient` 的 `verifier_step` 对每个提示采样 $K$ 个回答，并用这 $K$ 个奖励的一个函数给每个回答 $y$ 的得分 $\mathbf{e}_y - \pi(\cdot \mid x)$ 加权。对一个提示的 $K$ 个回答，即这一组（group），提供基线。
 
-With rewards of zero and one, centering by the group mean has a simple form. If $k$ of the $K$ responses are correct, the group mean is $k/K$, so a correct response receives the weight $1 - k/K$ and an incorrect one $-k/K$. Without the baseline an incorrect response had weight zero; now it is pushed down, and harder the more often the policy already succeeds on that prompt. Dividing by the group's standard deviation $\sqrt{\hat p(1 - \hat p)}$, with $\hat p = k/K$, turns the two weights into
+奖励为 0 和 1 时，用组均值做中心化有简单的形式。若 $K$ 个回答里有 $k$ 个正确，组均值是 $k/K$，于是正确回答得到权重 $1 - k/K$，错误回答得到 $-k/K$。没有基线时，错误回答的权重是零；现在它被往下推，而且策略在该提示上已经成功得越频繁，推得越狠。再除以组的标准差 $\sqrt{\hat p(1 - \hat p)}$，其中 $\hat p = k/K$，两个权重变成
 
 $$+\sqrt{\frac{1-\hat p}{\hat p}} \quad \textrm{and} \quad -\sqrt{\frac{\hat p}{1-\hat p}}.$$
 
-With $K = 16$ and two correct answers, each correct response gets about $+2.65$ and each incorrect one about $-0.38$: a rare success on a hard prompt receives a large push. A group in which every response scores the same, all wrong or all right, has nothing to compare and gives every response the weight zero; :numref:`sec_exploration` counted how often that happens.
+当 $K = 16$ 且有两个正确答案时，每个正确回答大约得到 $+2.65$，每个错误回答大约得到 $-0.38$：困难提示上一次罕见的成功得到很大的推动。一组里每个回答得分相同，全错或全对，就没有什么可比较的，每个回答的权重都是零；:numref:`sec_exploration` 数过这种情况有多常出现。
 
-The standardized weight of response $j$ in its group is
+回答 $j$ 在其组内的标准化权重是
 
 $$\hat{A}_j = \frac{r_j - \bar{R}}{\sigma + 10^{-8}},$$
 
-where $\bar{R}$ and $\sigma$ are the mean and standard deviation of the $K$ rewards of the group. It is the per-trajectory form of :eqref:`eq_pg_normalized`, with the prompt as the start state and the group as the batch: one reward per response is standardized, not one reward-to-go per step. It is the weight of Group Relative Policy Optimization (GRPO) :cite:`Shao.Wang.Zhu.ea.2024`, and `group_step` is `verifier_step` with `standardize` as the weighting:
+其中 $\bar{R}$ 与 $\sigma$ 是该组 $K$ 个奖励的均值和标准差。它是 :eqref:`eq_pg_normalized` 的按轨迹形式，提示当作起始状态，组当作批量：标准化的是每个回答的一个奖励，而不是每一步的一个待走回报。它就是组相对策略优化（Group Relative Policy Optimization, GRPO）的权重 :cite:`Shao.Wang.Zhu.ea.2024`，而 `group_step` 就是以 `standardize` 为加权函数的 `verifier_step`：
 
 ```{.python .input #baselines-the-leave-one-out-baseline-1}
 %%tab pytorch, jax
@@ -325,7 +325,7 @@ def group_step(task, theta, K, reward, rng, lr=2.0):  #@save
     return d2l.verifier_step(task, theta, K, reward, rng, standardize, lr)
 ```
 
-The group mean includes the response's own reward, so by the leave-one-out calculation the expected group-centered update is $(K-1)/K$ times the gradient. We check this exactly for groups of two, without the division by $\sigma$. The cell computes the score of every response (`Sv`), the exact gradient of each prompt's success as the nine-term sum $\sum_y \pi(y \mid x)\, r(x, y)\, (\mathbf{e}_y - \pi(\cdot \mid x))$ (`gv`), and the exact mean of the centered update over all ordered pairs of responses (`u`):
+组均值包含该回答自己的奖励，因此按留一的计算，期望的组中心化更新是梯度的 $(K-1)/K$ 倍。我们对大小为二的组精确检验这一点，不除以 $\sigma$。这个单元格计算每个回答的得分（`Sv`），每个提示成功概率的精确梯度，即九项和 $\sum_y \pi(y \mid x)\, r(x, y)\, (\mathbf{e}_y - \pi(\cdot \mid x))$（`gv`），以及在所有有序回答对上中心化更新的精确均值（`u`）：
 
 ```{.python .input #rl-sequences-the-group-is-the-baseline-3}
 %%tab pytorch, jax
@@ -343,7 +343,7 @@ print(f'rescaled by K/(K-1), leave-one-out, it is exact: '
       f'{np.allclose(u * K / (K - 1), gv)}')
 ```
 
-How much does the bias matter? At $K=1$ the factor is zero: the group mean equals the response's own reward, every weight is zero, and the policy never moves, although its gradient is not zero. For $K \geq 2$ the factor only shrinks the step. The sweep fixes the budget at $6{,}400$ scored responses per prompt, so smaller groups take more steps ($3{,}200$ at $K = 2$, $200$ at $K = 32$):
+偏差有多大？在 $K=1$ 时因子为零：组均值等于该回答自己的奖励，每个权重都是零，策略从不移动，尽管它的梯度不是零。对 $K \geq 2$，这个因子只是把步缩小。扫描把预算固定在每个提示 $6{,}400$ 个被打分的回答，因此更小的组走更多步（$K = 2$ 时 $3{,}200$ 步，$K = 32$ 时 $200$ 步）：
 
 ```{.python .input #rl-sequences-the-group-is-the-baseline-2}
 %%tab pytorch, jax
@@ -356,12 +356,12 @@ for K in (1, 2, 4, 8, 32):
           f'{task.success(task.policy(theta)):.3f}')
 ```
 
-At $K=1$ the policy keeps the reference score $0.062$, as predicted, and every $K\geq2$ reaches the ceiling of $0.5$ within the same budget, for each of the ten seeds we tried. The group supplies the per-prompt comparison that a learned value table would otherwise supply. Dividing by $\sigma$ per prompt has a further effect that this instance does not show: it changes which prompts the update favors (exercise :exref:`ex_baselines-sigma-objective`).
+在 $K=1$ 时策略保持参照得分 $0.062$，正如所料；每一个 $K\geq2$ 都在同一预算内到达 $0.5$ 的上限，我们试过的十个随机种子各自如此。组提供了按提示的比较，否则就得由一张学到的价值表来提供。按提示除以 $\sigma$ 还有一个这个实例显示不出来的进一步效应：它改变更新偏向哪些提示（练习 :exref:`ex_baselines-sigma-objective`）。
 
-### The Loss Divisor
+### 损失的除数（The Loss Divisor）
 :label:`subsec_pg_loss_divisor`
 
-The double sum in :eqref:`eq_rtg` runs over episodes and steps, and an implementation must divide it by something. Dividing by the number of episodes $n$ gives that equation. Dividing by the total number of steps rescales each batch by the reciprocal of its mean episode length, which changes as the policy improves. Dividing each episode by its own length reweights the episodes and can change the direction. A fixed constant changes only the scale. We compute all four on one batch of four episodes of different lengths; `agg` sums the scores of batch `b` under the policy `pi` with `d2l.tabular_score` of :numref:`sec_policygradient`, each weighted by its reward-to-go times a per-step factor `scale`:
+:eqref:`eq_rtg` 里的双重求和跑过回合和步，实现必须把它除以某个东西。除以回合数 $n$ 就得到那个式子。除以总步数，把每个批量按它的平均回合长度的倒数重缩放，而这个长度随策略改进而变。把每个回合除以它自己的长度，会重新加权各回合，并可能改变方向。一个固定常数只改变尺度。我们在一个由四个长度不同的回合组成的批量上计算这四种；`agg` 用 :numref:`sec_policygradient` 的 `d2l.tabular_score` 对策略 `pi` 下批量 `b` 的得分求和，每一项乘以它的待走回报再乘以一个按步的因子 `scale`：
 
 ```{.python .input #baselines-summing-over-episodes-of-different-lengths}
 %%tab pytorch, jax
@@ -383,26 +383,26 @@ for k, u in grads.items():
           f'cos to episodes = {cos:.3f}')
 ```
 
-Three of the four gradients are parallel, at sizes an order of magnitude apart; the per-length version tilts away from the rest. The `policy_step` of :numref:`sec_imitation` divides by the total number of steps, the third choice, so the training loop below rescales its weights to recover the first. Language-model training faces the same choice with responses as episodes and tokens as steps: GRPO divides each response by its own length, DAPO divides by the total number of tokens :cite:`Yu.Zhang.Zhu.ea.2025`, and Dr. GRPO divides by a constant, the one choice that rescales every batch by the same factor :cite:`Liu.Chen.Li.ea.2025`.
+四个梯度里有三个互相平行，大小相差一个数量级；按长度的那个版本偏离其余的。:numref:`sec_imitation` 的 `policy_step` 除以总步数，即第三种选择，因此下面的训练循环把它的权重重新缩放，以恢复第一种。语言模型训练面对同样的选择，回答当作回合，词元（token）当作步：GRPO 把每个回答除以它自己的长度，DAPO 除以词元总数 :cite:`Yu.Zhang.Zhu.ea.2025`，Dr. GRPO 除以一个常数，这是唯一一种把每个批量按同一因子重缩放的选择 :cite:`Liu.Chen.Li.ea.2025`。
 
-## Five Estimators Compared
+## 五个估计器的比较（Five Estimators Compared）
 
-We now have five weightings for the score at step $t$. Which of them reduce the variance, and by how much? We answer first at a fixed policy, where the exact gradient is known, and then in training.
+现在步 $t$ 的得分有五种加权。哪几种降低方差，降低多少？我们先在一个固定策略上回答，那里精确梯度已知，然后再到训练里。
 
-### Estimators at a Frozen Policy
+### 冻结策略上的估计器（Estimators at a Frozen Policy）
 :label:`subsec_five_estimators`
 
-The five weightings are:
+五种加权是：
 
-1. **Trajectory return** $R(\tau)$, the unbiased REINFORCE estimator displayed at the start of this section.
-2. **Reward-to-go** $\hat{G}_t$ as in :eqref:`eq_rtg`, with the factor $\gamma^t$ dropped.
-3. **Centered** reward-to-go $\hat{G}_t - \bar{R}$, with $\bar{R}$ the mean over the steps of the batch.
-4. **Normalized** reward-to-go :eqref:`eq_pg_normalized`.
-5. **Value baseline** $\hat{G}_t - V(s_t)$: at the fixed policy the exact $V^{\pi_\theta}$ from the linear solve, which we can afford here; in training the learned table $\hat{V}$ of :eqref:`eq_value_baseline`.
+1. **轨迹回报** $R(\tau)$，本节开头给出的无偏 REINFORCE 估计器。
+2. **待走回报** $\hat{G}_t$，如 :eqref:`eq_rtg`，丢掉因子 $\gamma^t$。
+3. **中心化的**待走回报 $\hat{G}_t - \bar{R}$，$\bar{R}$ 是批量各步上的均值。
+4. **归一化的**待走回报 :eqref:`eq_pg_normalized`。
+5. **价值基线** $\hat{G}_t - V(s_t)$：在固定策略上用线性求解得到的精确 $V^{\pi_\theta}$，这里我们负担得起；训练中则用 :eqref:`eq_value_baseline` 的学到的表 $\hat{V}$。
 
-A sixth row, **causal**, weights the score at step $t$ by $\gamma^t \hat{G}_t$, the unbiased estimator of the causality argument; it separates dropping past rewards from dropping $\gamma^t$.
+第六行是**因果的**，用 $\gamma^t \hat{G}_t$ 给步 $t$ 的得分加权，即因果性论证的无偏估计器；它把丢掉过去的奖励和丢掉 $\gamma^t$ 分开。
 
-Holding the probe fixed, we draw $2{,}000$ batches of four episodes and compute every estimator on each. `estimate` sums the weighted scores of a batch with `d2l.tabular_score` and divides by the number of episodes, as in :eqref:`eq_rtg`; `discounted` multiplies each reward-to-go by $\gamma^t$, counting $t$ from the start of its episode; `weightings` maps each name to a function of the batch, its reward-to-go and a value table (`per_step` repeats each episode's return over its steps). `stats` computes the three printed columns. `|mean|/|grad J|` and `cos` give the scale and direction of the estimator's mean: the length of the mean of the draws relative to $\nabla_\theta J$, and the cosine between them. The column `noise` is the relative variance, the trace of the covariance of the draws divided by the squared length of their own mean. It is measured against each estimator's own mean because normalized weights are centered weights divided by $\sigma$, and a rescaled estimator should not be charged for its scale.
+保持探针固定，我们抽取 $2{,}000$ 个、每个四个回合的批量，并在每一个上计算每个估计器。`estimate` 用 `d2l.tabular_score` 对一个批量的加权得分求和，再除以回合数，如 :eqref:`eq_rtg`；`discounted` 把每个待走回报乘以 $\gamma^t$，$t$ 从该回合的起点算起；`weightings` 把每个名字映到批量、它的待走回报和一张价值表的函数（`per_step` 把每个回合的回报重复到它的各步上）。`stats` 计算打印出的三列。`|mean|/|grad J|` 和 `cos` 给出估计器均值的尺度和方向：各次抽取的均值的长度相对于 $\nabla_\theta J$，以及二者之间的余弦。列 `noise` 是相对方差，各次抽取的协方差的迹除以它们自己的均值长度的平方。它相对于每个估计器自己的均值来测量，因为归一化权重是中心化权重除以 $\sigma$，一个被重缩放的估计器不该为它的尺度受罚。
 
 ```{.python .input #baselines-estimators-at-a-frozen-policy-1}
 %%tab pytorch, jax
@@ -432,7 +432,7 @@ def stats(u, g):
             ((u - m) ** 2).sum(axis=1).mean() / (m @ m))
 ```
 
-The lake has a single reward, at the goal, so there are no past rewards to drop. To see causality at work, the cell repeats the measurement with a charge of $0.1$ for every move from a live cell. Every recorded step is such a move, so subtracting $0.1$ from every reward of a batch gives the same episodes under the new reward; `costly` is the MDP with the same kernel and the charged reward, which supplies the exact gradient and $V^\pi$:
+湖面上只有一处奖励，在目标处，因此没有过去的奖励可丢。为了看见因果性起作用，这个单元格用从活格子每走一步收费 $0.1$ 重复测量。每一个被记录的步都是这样的一步，因此从一个批量的每个奖励里减去 $0.1$，就得到新奖励下的同样回合；`costly` 是核相同、奖励被收费的马尔可夫决策过程（Markov decision process, MDP），它提供精确梯度和 $V^\pi$：
 
 ```{.python .input #baselines-five-estimators-1}
 %%tab pytorch, jax
@@ -455,13 +455,13 @@ for case, (c, g, V) in cases.items():
               f'cos = {cos:.3f}, noise = {noise:5.1f}')
 ```
 
-On the lake the return and causal rows agree draw for draw: with one reward at the end of a successful episode, $\gamma^t \hat{G}_t = \gamma^{T-1}$ is the return itself at every step. Reward-to-go differs from them only by the dropped $\gamma^t$, with a mean about $1.4$ times longer and a slightly lower cosine. An unbiased estimator averaged over $2{,}000$ draws has a cosine near $0.997$, so that column shows this tilt and little else. The noise column gives the ordering that holds when the draws are repeated with other seeds: the value baseline is quietest, centered and normalized come next and agree with each other, and return and reward-to-go are noisiest. Centering removes about 40 percent of the noise of reward-to-go, and the value baseline about half. Centering also shortens the mean to about 0.8 of that of reward-to-go, near the factor $(n-1)/n = 3/4$ of per-trajectory centering. Dividing by $\sigma$ lengthens the mean about threefold and leaves the noise where centering put it, as a step size should.
+在湖面上，回报行和因果行每一次抽取都一致：成功回合的末尾只有一个奖励时，$\gamma^t \hat{G}_t = \gamma^{T-1}$ 在每一步都就是回报本身。待走回报与它们的差别只在丢掉的 $\gamma^t$，均值大约长 $1.4$ 倍，余弦略低。一个无偏估计器在 $2{,}000$ 次抽取上平均后，余弦接近 $0.997$，因此那一列显示的是这一偏斜，此外很少。噪声列给出用其他随机种子重复抽取时仍然成立的次序：价值基线最安静，中心化和归一化其次并且彼此一致，回报和待走回报最吵。中心化去掉待走回报噪声的大约 40%，价值基线大约一半。中心化还把均值缩短到待走回报的大约 0.8，接近按轨迹中心化的因子 $(n-1)/n = 3/4$。除以 $\sigma$ 把均值拉长大约三倍，并把噪声留在中心化放它的地方，步长就该如此。
 
-With the charge per move, dropping past rewards cuts the noise of the return about threefold here. It need not. The dropped terms have mean zero but are correlated with the rest, and $\textrm{Var}(X+Y) = \textrm{Var}(X) + \textrm{Var}(Y) + 2\,\textrm{Cov}(X, Y)$ can be smaller than $\textrm{Var}(X)$: at a charge of $0.01$ per move, dropping them raises the noise by about a sixth (exercise :exref:`ex_baselines-reward-to-go-taken-apart`). The ordering of the other rows also belongs to this policy; at the uniform policy centering does not help (exercise :exref:`ex_baselines-variance-ordering`).
+加上每步的收费之后，丢掉过去的奖励在这里把回报的噪声大约砍到三分之一。这并不是必然的。丢掉的项均值为零，但与其余部分相关，而 $\textrm{Var}(X+Y) = \textrm{Var}(X) + \textrm{Var}(Y) + 2\,\textrm{Cov}(X, Y)$ 可以小于 $\textrm{Var}(X)$：每步收费 $0.01$ 时，丢掉它们会使噪声上升大约六分之一（练习 :exref:`ex_baselines-reward-to-go-taken-apart`）。其余各行的次序也属于这个策略；在均匀策略上中心化没有帮助（练习 :exref:`ex_baselines-variance-ordering`）。
 
-### Step Size and Variance in Training
+### 训练中的步长与方差（Step Size and Variance in Training）
 
-Training compounds many steps, and the step size enters. The arms below use the same seeds and differ only in the weight passed to `policy_step`. They update by plain SGD with step size $\eta$, because Adam rescales each coordinate and would partly undo the differences in scale under study. Every run updates $\hat{V}$ by :eqref:`eq_value_baseline`, though only the value-baseline arm uses it. `entropy` averages the entropy $-\sum_a \pi(a \mid s) \log \pi(a \mid s)$, in nats, over the states of a batch, so each state counts as often as the agent visits it:
+训练把许多步叠在一起，步长就进来了。下面的实验臂（arm）用相同的随机种子，差别只在传给 `policy_step` 的权重。它们用步长 $\eta$ 的普通随机梯度下降（stochastic gradient descent, SGD）更新，因为 Adam 会重缩放每个坐标，从而部分抵消我们正在研究的尺度差别。每一次运行都按 :eqref:`eq_value_baseline` 更新 $\hat{V}$，尽管只有价值基线那一臂使用它。`entropy` 把熵（entropy）$-\sum_a \pi(a \mid s) \log \pi(a \mid s)$ 对一个批量的各状态取平均，单位是奈特（nat），因此每个状态被计数的次数等于智能体访问它的次数：
 
 ```{.python .input #baselines-step-size-and-variance-in-training-1}
 %%tab pytorch, jax
@@ -471,14 +471,14 @@ def entropy(theta, obs):
     return float(-(np.exp(logp) * logp).sum(axis=1)[obs].mean())
 ```
 
-`train` is REINFORCE by plain SGD with one of the `weightings` and a step size `eta`. Its other arguments are the environment and the settings fixed at the start of the section. `policy_step` averages over the $N$ steps of a batch, while the frozen table averaged over its $n$ episodes; multiplying every weight by $N/n$ turns the first average into the second, so each arm runs the estimator the table measured. Without the factor the effective step would be $\eta\, n/N$, which grows as episodes shorten. Given the MDP as `exact`, `train` replaces the learned table by the exact $V^{\pi_\theta}$ of the policy about to be updated, solved afresh before every update as at the frozen policy; we call this arm the *exact baseline*. Each update records the batch's success rate, the length of the parameter step and the entropy along the batch.
+`train` 是带 `weightings` 之一和步长 `eta` 的普通 SGD 的 REINFORCE。它的其他参数是环境和本节开头固定的设定。`policy_step` 对一个批量的 $N$ 步取平均，而冻结的那张表对它的 $n$ 个回合取平均；把每个权重乘以 $N/n$ 就把前一种平均变成后一种，因此每一臂运行的是那张表所测量的估计器。没有这个因子，有效步长会是 $\eta\, n/N$，它随回合变短而增长。若把 MDP 当作 `exact` 给出，`train` 就用即将被更新的策略的精确 $V^{\pi_\theta}$ 替换学到的表，在每一次更新之前重新求解，如同冻结策略处那样；我们把这一臂称为精确基线（exact baseline）。每次更新记录该批量的成功率、参数步的长度，以及沿该批量的熵。
 
 :begin_tab:`pytorch`
-`table` copies the preference table out of the policy, `d2l.plain_sgd` (:numref:`sec_utils`) replaces the policy's Adam optimizer by plain SGD, and `d2l.run_seeds` (:numref:`sec_utils`) calls `train` once per seed and stacks the results:
+`table` 把偏好表从策略里复制出来，`d2l.plain_sgd`（:numref:`sec_utils`）用普通 SGD 替换策略的 Adam 优化器，`d2l.run_seeds`（:numref:`sec_utils`）对每个随机种子调用一次 `train` 并叠起结果：
 :end_tab:
 
 :begin_tab:`jax`
-`train` runs all seeds at once. Each seed keeps its own random generator, environment and value table, and the rollouts loop over the seeds, because the environment steps one state at a time in Python. The update is a single JAX computation: `sgd_step` is `policy_step` by plain SGD on one preference table, and `jax.vmap` maps it over a leading axis of seeds, so one compiled call updates every table. Each seed draws the same random numbers as it would alone:
+`train` 一次跑完全部随机种子。每个种子保留自己的随机数生成器、环境和价值表，展开则在种子上循环，因为环境在 Python 里一次只推进一步。更新是一次 JAX 计算：`sgd_step` 是在一张偏好表上用普通 SGD 做的 `policy_step`，`jax.vmap` 把它映到种子的一个前导轴上，因此一次编译后的调用更新每一张表。每个种子抽到的随机数与它单独运行时相同：
 :end_tab:
 
 ```{.python .input #baselines-five-estimators-2}
@@ -502,12 +502,7 @@ def sgd_step(theta, obs, act, w, mask, eta):
 sgd_steps = jax.jit(jax.vmap(sgd_step, in_axes=(0, 0, 0, 0, 0, None)))
 ```
 
-With those helpers in place, `train` runs the plain-SGD REINFORCE loop for
-`num_updates` batches, scaling each per-step weight from
-`weighting(batch, G, V)` by `len(batch) / batch_episodes`, updating the value
-table `V` via :eqref:`eq_value_baseline` (or solving $V^\pi$ exactly when
-`exact` is provided), and recording the mean return, parameter step norm, and
-policy entropy:
+这些辅助函数就位之后，`train` 跑普通 SGD 的 REINFORCE 循环，共 `num_updates` 个批量，把 `weighting(batch, G, V)` 给出的每个按步权重乘以 `len(batch) / batch_episodes`，经由 :eqref:`eq_value_baseline` 更新价值表 `V`（或者在给出 `exact` 时精确求解 $V^\pi$），并记录平均回报、参数步的范数和策略熵：
 
 ```{.python .input #baselines-five-estimators-3}
 %%tab pytorch
@@ -576,7 +571,7 @@ def train(seeds, weighting, eta, env, gamma, num_updates, batch_episodes,
     return curves
 ```
 
-The weightings have different scales, so a shared $\eta$ gives them steps of different lengths, and step length alone changes how fast a run learns. Matching the average step length does not remove this. A step's length includes its noise, and the steps of an arm with a baseline shrink once its policy succeeds, while an arm without one keeps pushing up the actions it already takes; arms matched on average therefore still take steps of different lengths while they learn. The clean test holds the expected update fixed instead. The exact $V^{\pi_\theta}$ is fixed before the batch is drawn, and so is the learned $\hat{V}$, which was fitted on earlier batches only. By the conditional identity, reward-to-go, the value baseline and the exact baseline therefore have the same expected update at every $\theta$, and at one $\eta$ they differ only in their noise. We run all six arms at $\eta = 2$ (`shared`) and these three again at $\eta = 16$ on `num_seeds_large` seeds (`large`). `setup` collects the settings every run shares, and each arm's runs are stacked into an array of shape (seeds, updates, 3):
+各种加权的尺度不同，因此共用的 $\eta$ 让它们走出长度不同的步，而仅仅步长就会改变一次运行学得有多快。把平均步长配齐并不能去掉这一点。一步的长度包含它的噪声，带基线的一臂一旦策略成功，步就会缩短，而不带基线的一臂继续往上推它已经在采取的动作；因此按平均配齐的各臂，在学习过程中仍然走出长度不同的步。干净的检验改为保持期望更新不变。精确的 $V^{\pi_\theta}$ 在批量抽出之前就固定了，学到的 $\hat{V}$ 也是，它只在更早的批量上拟合过。按条件恒等式，待走回报、价值基线和精确基线因此在每一个 $\theta$ 上都有相同的期望更新，在同一个 $\eta$ 上它们的差别只在噪声。我们在 $\eta = 2$ 上跑全部六臂（`shared`），并在 `num_seeds_large` 个种子上以 $\eta = 16$ 再跑这三臂（`large`）。`setup` 收集每一次运行共用的设定，每一臂的运行被叠成形状为（种子，更新，3）的数组：
 
 ```{.python .input #baselines-five-estimators-4}
 %%tab pytorch
@@ -609,7 +604,7 @@ large = {v: train(range(num_seeds_large), eta=16.0, **arms[v], **setup)
          for v in ('reward-to-go', 'value baseline', 'exact baseline')}
 ```
 
-The success rate of the three arms with a common mean at $\eta = 16$, smoothed over a ten-update window, with each band spanning the interquartile range of the seeds around their median:
+在 $\eta = 16$ 上三支均值相同的臂的成功率，在十次更新的窗口上平滑，每条带子覆盖各随机种子围绕中位数的四分位距（interquartile range）：
 
 ```{.python .input #baselines-five-estimators-5}
 %%tab pytorch, jax
@@ -617,7 +612,7 @@ d2l.plot_curves({v: r[:, :, 0] for v, r in large.items()}, xlabel='update',
                 ylabel='batch success rate', smooth=10, band='iqr')
 ```
 
-`to90` finds the first update at which the success rate over the last ten updates reaches 90 percent; the tolerance absorbs the rounding of nine in ten. The cell prints, for both step sizes, the median over seeds with the fastest and slowest seed, the number of runs that never reach 90 percent within the 150 updates, and the mean step length over the updates before a run reaches 90 percent:
+`to90` 找出最近十次更新的成功率第一次达到 90% 的那次更新；容差吸收十分之九的舍入。这个单元格对两种步长打印：各随机种子上的中位数，以及最快和最慢的种子，在 150 次更新内从未达到 90% 的运行数，以及一次运行达到 90% 之前各次更新上的平均步长：
 
 ```{.python .input #baselines-five-estimators-6}
 %%tab pytorch, jax
@@ -636,13 +631,13 @@ for name, runs in (('eta = 2', shared), ('eta = 16', large)):
               f'{(reach == num_updates).sum():2d}, |step| {climb:.2f}')
 ```
 
-At the shared step size the ordering is a step-size effect. Normalization needs the fewest updates, about 30 against 50 to 70, but before reaching 90 percent its steps are about three times as long as those of centering and more than one and a half times those of reward-to-go. Centering is about as fast as the plain return and slower than reward-to-go, the weight it centers, because it shrinks the step. The three arms with a common mean cannot be told apart at this step size: each needs about 50 updates.
+在共用步长上，次序是步长效应。归一化需要的更新最少，大约 30 次，对照 50 到 70 次，但在达到 90% 之前，它的步大约是中心化的三倍长，是待走回报的一倍半以上。中心化大约和普通回报一样快，比它所中心化的那个权重、即待走回报更慢，因为它把步缩小了。三支均值相同的臂在这个步长上分不出来：每一支都需要大约 50 次更新。
 
-At $\eta = 16$ they separate. All three learn faster than at $\eta = 2$, but the exact baseline gains most: its median falls from 50 to about 20 updates, and that of reward-to-go from 51 to about 35. The larger difference is in the failures. About one reward-to-go run in seven never reaches 90 percent, against none of the exact-baseline runs. Nearly every such run has stalled: long steps along noisy directions made the policy nearly deterministic on a path that loops until the time limit or ends in a hole, every later episode returns zero, every weight is zero, and the policy never moves again. The learned table falls between the two (a median of 26 updates, and one run in twenty never reaches 90 percent), because at this step size the policy changes faster than $\hat{V}$ can follow. The step column shows that the gain is not a longer step: before reaching 90 percent the exact baseline moves at most about a sixth farther per update than reward-to-go. Lower variance does not make a small step better, since many small steps average the noise away; it makes a longer step usable (exercise :exref:`ex_baselines-step-size-confound-quantified`).
+在 $\eta = 16$ 上它们分开了。三支都比 $\eta = 2$ 时学得更快，但精确基线得益最多：它的中位数从 50 降到大约 20 次更新，待走回报则从 51 降到大约 35。更大的差别在失败上。大约七次待走回报运行里有一次从未达到 90%，精确基线的运行则一次也没有。几乎每一次这样的运行都停滞了：沿噪声方向的长步使策略在一条循环到时限或掉进坑里的路径上近乎确定，此后每一个回合的回报都是零，每一个权重都是零，策略再也不动。学到的表落在二者之间（中位数 26 次更新，二十次运行里有一次从未达到 90%），因为在这个步长上策略变得比 $\hat{V}$ 跟得上的更快。步长那一列表明，收益并不是更长的步：在达到 90% 之前，精确基线每次更新至多比待走回报多走大约六分之一。更低的方差并不能让小步变得更好，因为许多小步会把噪声平均掉；它使更长的步变得可用（练习 :exref:`ex_baselines-step-size-confound-quantified`）。
 
-At $\eta = 2$ the slowest seed of every arm needs two to six times the updates of the fastest, and at $\eta = 16$ the runs without the exact baseline spread wider still. Twenty seeds can therefore reorder medians that lie close together. In a separate experiment with 200 seeds per arm, drawing twenty of them at random, the medians of reward-to-go and the exact baseline at $\eta = 2$ differ by more than six updates about one time in seven, while at $\eta = 16$ the exact baseline has the lower median in about 49 draws of 50, but a single reward-to-go seed that changes course can move the median of twenty by more than fifteen updates. The arms at $\eta = 16$ therefore run 100 seeds. We report medians and ranges, and check a claim on more seeds before relying on it :cite:`Henderson.Islam.Bachman.ea.2018,Agarwal.Schwarzer.Castro.ea.2021`.
+在 $\eta = 2$ 上，每一臂最慢的种子需要最快种子的二到六倍更新；在 $\eta = 16$ 上，没有精确基线的运行散得还要更开。因此二十个种子可以重排靠得很近的中位数。在另一项每个臂 200 个种子的实验里，随机抽取其中二十个，待走回报与精确基线在 $\eta = 2$ 上的中位数相差超过六次更新的情况大约七次里有一次；而在 $\eta = 16$ 上，精确基线在 50 次抽取里大约有 49 次中位数更低，但单独一个改道的待走回报种子就可以把二十个种子的中位数移动超过十五次更新。因此 $\eta = 16$ 的各臂跑 100 个种子。我们报告中位数和范围，并在依赖一个结论之前用更多种子检验它 :cite:`Henderson.Islam.Bachman.ea.2018,Agarwal.Schwarzer.Castro.ea.2021`。
 
-How deterministic does the policy become along the states the agent visits?
+沿智能体访问的状态，策略变得有多确定？
 
 ```{.python .input #baselines-five-estimators-7}
 %%tab pytorch, jax
@@ -652,211 +647,78 @@ d2l.plot_curves({v: large[v][:, :, 2] for v in ('reward-to-go',
                 reference=np.log(4), smooth=10, band='iqr')
 ```
 
-At $\eta = 16$ the median of both arms falls from the uniform policy's $\ln 4 \approx 1.39$ nats to below $0.1$ nats along the batch within the first 20 to 40 updates, that of reward-to-go usually sooner. A stalled run is as deterministic as a successful one, near zero nats on the path it repeats. An average over all sixteen states would stay above $0.4$ nats, because the four holes and the goal are never acted in and keep $\ln 4$.
+在 $\eta = 16$ 上，两臂的中位数都在前 20 到 40 次更新内，从均匀策略的 $\ln 4 \approx 1.39$ 奈特降到沿批量低于 $0.1$ 奈特，待走回报的通常更早。一次停滞的运行和一次成功的运行一样确定，在它重复的路径上接近零奈特。对全部十六个状态取平均会留在 $0.4$ 奈特以上，因为四个坑和目标从不在其中行动，并保持 $\ln 4$。
 
-We can now say which weights may be used, how much variance each removes, and how to tell a better estimator from a longer step. Every estimator here indexed a table, sixteen rows of preferences and sixteen entries of $\hat{V}$. A cart on a track is described by four real numbers and never visits the same state twice; :numref:`sec_deeprl` replaces both tables by networks.
+现在我们可以说哪些权重可以用，每一个去掉多少方差，以及怎样把更好的估计器和更长的步区分开。这里的每一个估计器都索引一张表，十六行偏好和 $\hat{V}$ 的十六个条目。轨道上的一辆小车由四个实数描述，并且从不两次访问同一个状态；:numref:`sec_deeprl` 用网络替换这两张表。
 
-## Summary
+## 小结
 
-The score of a policy's own action has zero mean, and so does its product with anything fixed before the action. This lets us drop earlier rewards and subtract a baseline without changing the expected gradient. A baseline is a control variate; the state value $V^\pi$, which turns the weight into a sampled advantage, removed about half the noise at the policy we measured. Centering each trajectory's return by the batch or group mean multiplies the expected gradient by $(n-1)/n$, which leave-one-out removes; centering step by step shrinks it by a different factor. Dividing by the spread changes the step size, and with binary rewards the group-normalized weight of GRPO pushes failures down; a group of one cannot learn. A shared step size favors whichever weighting takes the longest steps. Compared at one step size and with the same mean, the exact value baseline and reward-to-go learn equally fast at a small step, while at a large step the baseline learns faster and does not stall.
+策略自己的动作的得分均值为零，它与动作之前已经固定的任何量的乘积也是。这让我们可以丢掉更早的奖励、减去一个基线，而不改变期望梯度。基线是控制变量；状态价值 $V^\pi$ 把权重变成一个采样的优势，在我们测量的策略上去掉了大约一半的噪声。用批量或组的均值把每条轨迹的回报中心化，把期望梯度乘以 $(n-1)/n$，留一把它去掉；逐步中心化则按另一个因子把它缩小。除以散布改变的是步长，而在二元奖励下，GRPO 的组归一化权重把失败往下推；大小为一的组无法学习。共用的步长偏向走出最长步的那种加权。在同一个步长、同一个均值上比较，精确价值基线和待走回报在小步长上学得一样快，而在大步长上基线学得更快，并且不会停滞。
 
-## Exercises
+## 练习
 
-1. **Admissible baselines.** The conditional zero-mean identity allows any
-   quantity that is already determined when the agent stands at $s_t$ to be
-   subtracted from $\hat{G}_t$. For each candidate below, decide whether
-   subtracting it in :eqref:`eq_pg_baseline` leaves the expected gradient
-   unchanged, and justify the answer with that condition:
-    1. the time index $t$;
-    1. the sum $r_0 + \cdots + r_{t-1}$ of the rewards collected before
-       step $t$;
-    1. the number $T - t$ of steps that remain in the episode;
-    1. a function of the next state $s_{t+1}$;
-    1. an action-value estimate $\hat{Q}(s_t, a_t)$.
+1. **可容许的基线。** 条件零均值恒等式允许把智能体站在 $s_t$ 时已经确定的任何量从 $\hat{G}_t$ 里减去。对下面每一个候选，判断在 :eqref:`eq_pg_baseline` 里减去它是否让期望梯度保持不变，并用那个条件说明理由：
+    1. 时间指标 $t$；
+    1. 步 $t$ 之前收集到的奖励之和 $r_0 + \cdots + r_{t-1}$；
+    1. 回合中还剩下的步数 $T - t$；
+    1. 下一状态 $s_{t+1}$ 的一个函数；
+    1. 一个动作价值估计 $\hat{Q}(s_t, a_t)$。
 
-   For the last candidate with $\hat{Q} = Q^{\pi_\theta}$, compute the
-   expected contribution of step $t$ after the subtraction. What does the
-   result say about baselines that depend on the action?
+对最后一个候选，取 $\hat{Q} = Q^{\pi_\theta}$，计算减法之后步 $t$ 的期望贡献。这个结果对依赖于动作的基线说明了什么？
    :exlabel:`ex_baselines-admissible`
-1. **Optimal constant baseline.** Fix a state $s$, write
-   $\boldsymbol{\psi} = \nabla_\theta \log \pi_\theta(a \mid s)$ for the
-   score of the sampled action, and consider the single-step estimator
-   $(\hat{G} - b)\, \boldsymbol{\psi}$ with a constant $b$. Its mean does not
-   depend on $b$, so we measure its noise by the trace of its covariance,
+1. **最优常数基线。** 固定一个状态 $s$，把抽到的动作的得分写成 $\boldsymbol{\psi} = \nabla_\theta \log \pi_\theta(a \mid s)$，并考虑带常数 $b$ 的单步估计器 $(\hat{G} - b)\, \boldsymbol{\psi}$。它的均值不依赖于 $b$，因此我们用它的协方差的迹来测量噪声，
 
    $$\mathbb{E}\big[\|(\hat{G} - b)\, \boldsymbol{\psi}\|^2\big] - \big\|\mathbb{E}[\hat{G}\, \boldsymbol{\psi}]\big\|^2.$$
 
-    1. Minimize the trace over $b$ and show that the minimizer is
+    1. 对 $b$ 最小化这个迹，并证明最小值点是
 
        $$b^* = \frac{\mathbb{E}\big[\|\boldsymbol{\psi}\|^2\, \hat{G}\big]}{\mathbb{E}\big[\|\boldsymbol{\psi}\|^2\big]}.$$
 
-       Show that any other $b$ adds exactly
-       $\mathbb{E}\big[\|\boldsymbol{\psi}\|^2\big]\, (b - b^*)^2$ to the trace, and
-       that $b^*$ is the coefficient $c^*$ of :eqref:`eq_control_variate`
-       for $X = \hat{G}\, \boldsymbol{\psi}$ and $Y = \boldsymbol{\psi}$,
-       with inner products in place of products.
-    1. In the one-step problem of :numref:`fig_rl_variance_reduction`, the
-       action is $a \sim \mathcal{N}(\mu, 1)$ at $\mu = 0$, so the
-       score with respect to $\mu$ is $a$. Compute $b^*$ for
-       $R(a) = 0.4 + 2e^{-(a-2)^2/2}$ and confirm the value $b^* = 1.18$. The product of the standard normal density with
-       $e^{-(a-2)^2/2}$ is proportional to another normal density. Why does
-       $b^*$ exceed $\mathbb{E}[R] = 0.92$?
+       证明任何其他的 $b$ 都恰好把 $\mathbb{E}\big[\|\boldsymbol{\psi}\|^2\big]\, (b - b^*)^2$ 加到迹上，并且 $b^*$ 就是 :eqref:`eq_control_variate` 对 $X = \hat{G}\, \boldsymbol{\psi}$、$Y = \boldsymbol{\psi}$ 的系数 $c^*$，只是用内积代替乘积。
+    1. 在 :numref:`fig_rl_variance_reduction` 的一步问题里，动作是 $\mu = 0$ 处的 $a \sim \mathcal{N}(\mu, 1)$，因此关于 $\mu$ 的得分是 $a$。对 $R(a) = 0.4 + 2e^{-(a-2)^2/2}$ 计算 $b^*$，并确认 $b^* = 1.18$。标准正态密度与 $e^{-(a-2)^2/2}$ 的乘积正比于另一个正态密度。为什么 $b^*$ 超过 $\mathbb{E}[R] = 0.92$？
    :exlabel:`ex_baselines-optimal-constant-baseline`
-1. [code] **Bias of batch centering.** ● :numref:`subsec_leave_one_out`
-   obtains the factor $(n-1)/n$ by which per-trajectory batch centering
-   shrinks the expected gradient from the leave-one-out identity
-   $R_i - b_i = \frac{n}{n-1}(R_i - \bar{R})$. That argument applies only to
-   per-trajectory weights.
-    1. Derive the factor directly, without the leave-one-out baseline. Write
-       the centered estimate as
-       $\frac{1}{n}\sum_{i=1}^n \big(R(\tau_i) - \bar{R}\big)\, \mathbf{S}_i$,
-       where $\mathbf{S}_i$ is the summed score of trajectory $i$ and $\bar{R}$
-       the mean return of the batch, expand $\mathbb{E}[\bar{R}\, \mathbf{S}_i]$ into its
-       $n$ terms, and use the independence of the trajectories. Which of the
-       terms have a nonzero expectation?
-    1. The centered arm of `train` instead subtracts the mean of all
-       reward-to-go values in the batch, step by step. Extend the
-       enumeration to this weighting. Each trajectory of the two-state
-       problem has $\hat{G}_0 = r_0 + r_1$ and $\hat{G}_1 = r_1$, since the
-       enumeration uses no discount, and row $s$ of `S[i]` is the score of
-       the step taken at state $s$. Compute the expected estimate for
-       $n \in \{2, 4, 8\}$ and compare it with `g` through the ratio of the
-       norms and the cosine.
-    1. Explain the comparison. For each of the two steps, which
-       reward-to-go values inside the batch mean have a nonzero expected
-       product with the score of that step?
+1. [code] **批量中心化的偏差。** ● :numref:`subsec_leave_one_out` 从留一恒等式 $R_i - b_i = \frac{n}{n-1}(R_i - \bar{R})$ 得到按轨迹的批量中心化把期望梯度缩小的因子 $(n-1)/n$。那个论证只适用于按轨迹的权重。
+    1. 不借助留一基线，直接推导这个因子。把中心化估计写成 $\frac{1}{n}\sum_{i=1}^n \big(R(\tau_i) - \bar{R}\big)\, \mathbf{S}_i$，其中 $\mathbf{S}_i$ 是轨迹 $i$ 的得分之和，$\bar{R}$ 是批量的平均回报，把 $\mathbb{E}[\bar{R}\, \mathbf{S}_i]$ 展开成 $n$ 项，并利用各轨迹的独立性。哪些项的期望非零？
+    1. `train` 的中心化臂改为逐步减去批量里全部待走回报的均值。把枚举推广到这种加权。两状态问题的每条轨迹有 $\hat{G}_0 = r_0 + r_1$ 和 $\hat{G}_1 = r_1$，因为枚举不用折扣，而 `S[i]` 的第 $s$ 行是在状态 $s$ 采取的那一步的得分。对 $n \in \{2, 4, 8\}$ 计算期望估计，并用范数之比和余弦把它与 `g` 比较。
+    1. 解释这一比较。对两步中的每一步，批量均值内部哪些待走回报与该步得分的期望乘积非零？
    :exlabel:`ex_baselines-batch-centering`
-1. **The $\sigma$-normalized objective.** ● GRPO divides the centered
-   rewards of each group by their standard deviation $\sigma$, a choice
-   that :citet:`Liu.Chen.Li.ea.2025` analyze. Consider a
-   prompt $x$ with binary reward, $r = 1$ for a correct response and $r = 0$
-   otherwise, on which the current policy succeeds with probability $p_x$.
-   Take the group so large that $\bar{R}$ and $\sigma$ equal their
-   population values $p_x$ and $\sqrt{p_x (1 - p_x)}$.
-    1. Compute $\sigma$ for $p_x = 0.5$ and for $p_x = 0.9$. By what factor
-       does the division amplify the update of the second prompt relative to
-       the first?
-    1. Let $y$ denote the sampled response. Show that
+1. **$\sigma$ 归一化的目标。** ● GRPO 把每一组的中心化奖励除以它们的标准差 $\sigma$，:citet:`Liu.Chen.Li.ea.2025` 分析了这一选择。考虑一个二元奖励的提示 $x$，正确回答 $r = 1$，否则 $r = 0$，当前策略在其上以概率 $p_x$ 成功。把组取得足够大，使 $\bar{R}$ 和 $\sigma$ 等于它们的总体值 $p_x$ 和 $\sqrt{p_x (1 - p_x)}$。
+    1. 对 $p_x = 0.5$ 和 $p_x = 0.9$ 计算 $\sigma$。除法把第二个提示的更新相对于第一个放大多少倍？
+    1. 令 $y$ 表示抽到的回答。证明
 
        $$\mathbb{E}\big[(r - p_x)\, \nabla_\theta \log \pi_\theta(y \mid x)\big] = \nabla_\theta\, p_x.$$
 
-       Conclude that the $\sigma$-normalized update ascends
-       $\sum_x h(p_x)$ for a function $h$ with $h'(p) = 1/\sqrt{p(1-p)}$,
-       and find $h$.
-    1. Compare $h$ with the objective $\sum_x p_x$ of the unnormalized
-       update. Which prompts gain weight relative to it? Is that the
-       weighting a practitioner wants when most prompts of a training set
-       are either nearly always or nearly never solved?
-    1. With a finite group of $K$ responses, a prompt contributes no
-       gradient when all $K$ rewards agree. Compute the probability of this
-       event for $p_x = 0.9$ and $K = 8$, and explain how it limits the
-       amplification of prompts with small $\sigma$.
+       由此得出，$\sigma$ 归一化的更新是在上升 $\sum_x h(p_x)$，其中函数 $h$ 满足 $h'(p) = 1/\sqrt{p(1-p)}$，并求出 $h$。
+    1. 把 $h$ 与未归一化更新的目标 $\sum_x p_x$ 比较。哪些提示相对于它增加了权重？当训练集里大多数提示要么几乎总是被解出、要么几乎从不被解出时，这是实践者想要的加权吗？
+    1. 对有限的 $K$ 个回答的组，当全部 $K$ 个奖励一致时，一个提示不贡献梯度。对 $p_x = 0.9$ 和 $K = 8$ 计算这一事件的概率，并解释它如何限制对 $\sigma$ 很小的提示的放大。
    :exlabel:`ex_baselines-sigma-objective`
-1. [code] **Variance ordering across policies.** ● The frozen-policy
-   comparison of :numref:`subsec_five_estimators` probes one policy,
-   `probe` after sixteen updates, at which $J(\theta) = 0.313$. Repeat it
-   at the policies reached after $k \in \{0, 8, 32, 64\}$ probe updates:
-   change the number of iterations of the loop that trains `probe`, and
-   recompute `theta_probe`, `pi_np`, `g_exact` and `V_pi` before drawing the
-   $2{,}000$ batches.
-    1. Tabulate the noise of the five estimators against $k$. Does the
-       ordering found at sixteen updates hold at every policy? At which
-       policy does centering stop helping, and why?
-    1. How do the two estimators without a baseline behave as $J(\theta)$
-       approaches its maximum $\gamma^5 \approx 0.77$, and why?
-    1. At $k = 0$, count how many of the batches contain no success, and
-       explain what such a batch contributes to each of the five estimators.
+1. [code] **跨策略的方差次序。** ● :numref:`subsec_five_estimators` 的冻结策略比较探测一个策略，即十六次更新之后的 `probe`，此时 $J(\theta) = 0.313$。在探针更新 $k \in \{0, 8, 32, 64\}$ 次之后到达的策略上重复它：改变训练 `probe` 的循环的迭代次数，并在抽取 $2{,}000$ 个批量之前重新计算 `theta_probe`、`pi_np`、`g_exact` 和 `V_pi`。
+    1. 把五个估计器的噪声对 $k$ 列成表。十六次更新处找到的次序在每一个策略上都成立吗？在哪个策略上中心化不再有帮助，为什么？
+    1. 当 $J(\theta)$ 接近它的最大值 $\gamma^5 \approx 0.77$ 时，两个没有基线的估计器表现如何，为什么？
+    1. 在 $k = 0$ 处，数一数有多少批量不含成功，并解释这样一个批量对五个估计器各自贡献什么。
    :exlabel:`ex_baselines-variance-ordering`
-1. [code] **The step-size confound.** ● At the shared step size the
-   normalized arm of `train` reached 90% success in the fewest updates, but
-   it also took the longest steps. On a batch with $\sigma > 0$, the
-   normalized weights :eqref:`eq_pg_normalized` produce the SGD update of
-   the centered weights at the step size $\eta / (\sigma + 10^{-8})$.
-    1. Log $\sigma$ per batch in the normalized arm and plot the median over
-       seeds of $1/(\sigma + 10^{-8})$ against the update index, skipping
-       batches without a success. How does this multiplier of the step size
-       change as the policy improves? What does that imply for an attempt to
-       equalize the two arms by running the normalized arm at $\eta$ divided
-       by the run average of $1/(\sigma + 10^{-8})$?
-    1. Repeat the comparison of reward-to-go, the value baseline and the
-       exact baseline at $\eta \in \{4, 8, 32\}$, and plot for each arm,
-       against $\eta$, the median number of updates to 90% and the fraction
-       of runs that never get there. Which step size is best for each arm?
-       Explain why the best step size grows as the noise of the estimator
-       falls.
-    1. Matching step lengths instead gives a noisier arm a smaller $\eta$.
-       Choose for each of the five arms of `shared` a step size at which its
-       mean step length over the first 40 updates is about $0.6$, and log
-       the mean step length separately before and after each run reaches
-       90%. Which arms take longer steps while they learn, and why does a
-       comparison at matched average step lengths still mix variance with
-       step size?
+1. [code] **步长的混杂。** ● 在共用步长上，`train` 的归一化臂用最少的更新达到 90% 的成功，但它走出的步也最长。在 $\sigma > 0$ 的批量上，归一化权重 :eqref:`eq_pg_normalized` 产生的是中心化权重在步长 $\eta / (\sigma + 10^{-8})$ 下的 SGD 更新。
+    1. 在归一化臂里按批量记录 $\sigma$，并把各随机种子上 $1/(\sigma + 10^{-8})$ 的中位数对更新指标作图，跳过没有成功的批量。随着策略改进，步长的这个乘数如何变化？若试图把归一化臂的 $\eta$ 除以 $1/(\sigma + 10^{-8})$ 在整次运行上的平均，从而把两臂配齐，这意味着什么？
+    1. 在 $\eta \in \{4, 8, 32\}$ 上重复待走回报、价值基线和精确基线的比较，并对每一臂，把达到 90% 的更新数的中位数、以及从未到达的运行所占比例对 $\eta$ 作图。对每一臂，哪个步长最好？解释为什么估计器的噪声下降时，最佳步长会增大。
+    1. 改为配齐步长，会给更吵的一臂更小的 $\eta$。为 `shared` 的五臂各选一个步长，使其前 40 次更新上的平均步长大约是 $0.6$，并分别记录每次运行达到 90% 之前和之后的平均步长。哪些臂在学习过程中走出更长的步，为什么在配齐的平均步长上比较仍然把方差和步长混在一起？
    :exlabel:`ex_baselines-step-size-confound-quantified`
-1. [code] **Optimal state baseline.** ●● Exercise
-   :exref:`ex_baselines-optimal-constant-baseline` derived the
-   variance-optimal constant baseline at one state. Applied state by state,
-   it gives the optimal baseline function of
-   :citet:`Greensmith.Bartlett.Baxter.2004`, which minimizes the variance of
-   a single step's term. This problem works it out for the tabular softmax
-   policy and asks when it is also optimal for the episodic estimate
-   `estimate`.
-    1. Show from the softmax score that
+1. [code] **最优状态基线。** ●● 练习 :exref:`ex_baselines-optimal-constant-baseline` 推导了一个状态上方差最优的常数基线。逐状态应用，它给出 :citet:`Greensmith.Bartlett.Baxter.2004` 的最优基线函数，该函数最小化单步那一项的方差。本题把它对表格 softmax 策略算出来，并问它何时对回合估计 `estimate` 也是最优的。
+    1. 由 softmax 得分证明
 
        $$\|\nabla_\theta \log \pi_\theta(a \mid s)\|^2 = 1 - 2\pi_\theta(a \mid s) + \sum_{a'} \pi_\theta(a' \mid s)^2.$$
 
-       Use $\mathbb{E}[\hat{G}_t \mid s_t = s, a_t = a] = Q^{\pi_\theta}(s, a)$ to
-       write the optimal baseline $b^*(s)$ in terms of
-       $\pi_\theta(\cdot \mid s)$ and $Q^{\pi_\theta}(s, \cdot)$.
-    1. The estimate of one episode sums the weighted scores of all its
-       steps. Show that in the tabular parameterization the scores of two
-       steps at different states are orthogonal, so that the squared norm of
-       the estimate splits into one term per step plus cross terms between
-       visits to the same state. Under which condition on the episodes does
-       $b^*(s)$ minimize the trace of the covariance of `estimate` exactly?
-       Does FrozenLake meet it?
-    1. Compute $b^*(s)$ at `probe`, with $Q^{\pi_\theta}$ given by
-       `mdp.backup(V_pi)`, and add the weighting `G - b_star[b.obs]` to
-       `weightings` in :numref:`subsec_five_estimators` as
-       `lambda b, G, V: G - b_star[b.obs]`. Compare its noise with that of
-       the exact baseline, at `probe` and at
-       the policy after 64 probe updates.
-    1. At which states does $b^*(s)$ differ most from $V^{\pi_\theta}(s)$?
-       Explain with the weights
-       $\|\nabla_\theta \log \pi_\theta(a \mid s)\|^2$ why a nearly
-       deterministic state pulls $b^*(s)$ toward the action values of its
-       rarely chosen actions, and relate the gap between the two baselines
-       to the excess variance found in
-       problem :exref:`ex_baselines-optimal-constant-baseline`a.
+       用 $\mathbb{E}[\hat{G}_t \mid s_t = s, a_t = a] = Q^{\pi_\theta}(s, a)$ 把最优基线 $b^*(s)$ 写成 $\pi_\theta(\cdot \mid s)$ 和 $Q^{\pi_\theta}(s, \cdot)$ 的式子。
+    1. 一个回合的估计是它所有步的加权得分之和。证明在表格参数化里，不同状态上两步的得分正交，因此估计的平方范数拆成每步一项，再加上对同一状态多次访问之间的交叉项。在回合的什么条件下，$b^*(s)$ 恰好最小化 `estimate` 的协方差的迹？FrozenLake 满足它吗？
+    1. 在 `probe` 处计算 $b^*(s)$，$Q^{\pi_\theta}$ 由 `mdp.backup(V_pi)` 给出，并把加权 `G - b_star[b.obs]` 以 `lambda b, G, V: G - b_star[b.obs]` 加进 :numref:`subsec_five_estimators` 的 `weightings`。把它的噪声与精确基线的噪声比较，分别在 `probe` 处和探针更新 64 次之后的策略处。
+    1. 在哪些状态上 $b^*(s)$ 与 $V^{\pi_\theta}(s)$ 差得最多？用权重 $\|\nabla_\theta \log \pi_\theta(a \mid s)\|^2$ 解释，为什么一个近乎确定的状态会把 $b^*(s)$ 拉向它很少被选中的动作的动作价值，并把两条基线之间的差距与问题 :exref:`ex_baselines-optimal-constant-baseline`a 里找到的多余方差联系起来。
    :exlabel:`ex_baselines-optimal-state-baseline`
-1. [code] **Reward-to-go, taken apart.** ● The reward-to-go weight of
-   :eqref:`eq_rtg` makes two changes to the trajectory return: it drops the
-   rewards collected before each action, which the conditional identity
-   allows, and it drops the factor $\gamma^t$, which it does not.
-    1. Let $\rho(s) = \mathbb{E}\big[\sum_t \mathbf{1}(s_t = s)\big]$ be the
-       expected number of visits to $s$ in one episode. As in problem
-       :exref:`ex_policy-gradient-discount-that-implementations-drop`a, the
-       mean of :eqref:`eq_rtg` is
-       $\sum_s \rho(s) \sum_a \nabla_\theta \pi_\theta(a \mid s)\,
-       Q^{\pi_\theta}(s, a)$, while the policy gradient weights the states by
-       $\sum_t \gamma^t \Pr(s_t = s)$ instead. For which $\gamma$ do the two
-       agree?
-    1. At `probe`, compute $\rho$ by solving
-       $\rho = \mathbf{e}_{s_0} + P_\pi^\top \rho$ over the eleven cells that
-       are neither holes nor the goal, take $Q^{\pi_\theta}$ from
-       `mdp.backup(V_pi)`, and evaluate the mean of :eqref:`eq_rtg` exactly.
-       Compare its cosine with `g_exact` and its length relative to
-       `g_exact` with the reward-to-go row of the frozen-policy table.
-    1. Dropping the earlier rewards removes a term $Y$ of mean zero from an
-       estimate $X + Y$. Show that $\textrm{Var}(X) < \textrm{Var}(X + Y)$
-       exactly when $\textrm{Var}(Y) + 2\,\textrm{Cov}(X, Y) > 0$. Repeat the
-       comparison of the return and causal rows with a charge of $0.01$ per
-       move instead of $0.1$, and at the policy reached after 64 probe
-       updates. Does causality always reduce the noise? Explain each case by
-       the sign of the covariance between the past rewards and the
-       reward-to-go.
+1. [code] **把待走回报拆开。** ● :eqref:`eq_rtg` 的待走回报权重对轨迹回报做了两处改动：它丢掉每个动作之前收集到的奖励，这是条件恒等式允许的；它丢掉因子 $\gamma^t$，这是不允许的。
+    1. 令 $\rho(s) = \mathbb{E}\big[\sum_t \mathbf{1}(s_t = s)\big]$ 为一个回合里对 $s$ 的期望访问次数。如同问题 :exref:`ex_policy-gradient-discount-that-implementations-drop`a，:eqref:`eq_rtg` 的均值是 $\sum_s \rho(s) \sum_a \nabla_\theta \pi_\theta(a \mid s)\, Q^{\pi_\theta}(s, a)$，而策略梯度改为用 $\sum_t \gamma^t \Pr(s_t = s)$ 给状态加权。对哪些 $\gamma$，二者一致？
+    1. 在 `probe` 处，在既不是坑也不是目标的十一个格子上求解 $\rho = \mathbf{e}_{s_0} + P_\pi^\top \rho$ 来计算 $\rho$，从 `mdp.backup(V_pi)` 取出 $Q^{\pi_\theta}$，并精确计算 :eqref:`eq_rtg` 的均值。把它与 `g_exact` 的余弦、以及它相对于 `g_exact` 的长度，与冻结策略表里待走回报那一行比较。
+    1. 丢掉更早的奖励，是从一个估计 $X + Y$ 里去掉一个均值为零的项 $Y$。证明 $\textrm{Var}(X) < \textrm{Var}(X + Y)$ 恰好当 $\textrm{Var}(Y) + 2\,\textrm{Cov}(X, Y) > 0$。把回报行与因果行的比较改为每步收费 $0.01$ 而不是 $0.1$，并在探针更新 64 次之后到达的策略上再做一次。因果性总是降低噪声吗？用过去奖励与待走回报之间协方差的符号解释每一种情形。
    :exlabel:`ex_baselines-reward-to-go-taken-apart`
 
-[Discussions](https://d2l.discourse.group/t/36799)
+[讨论](https://d2l.discourse.group/t/36799)
 
 <!-- slides -->
 
@@ -864,19 +726,19 @@ The score of a policy's own action has zero mean, and so does its product with a
 ::: {.cover}
 [Dive into Deep Learning · §14.8]{.kicker}
 
-Baselines and Variance Reduction<br>**zero-mean score identity · reward-to-go · control-variate baselines · advantage & learned V · RLOO & GRPO group normalization**
+基线与方差缩减（Baselines and Variance Reduction）<br>**零均值得分恒等式 · 待走回报 · 控制变量基线 · 优势与学到的 $V$ · RLOO 与 GRPO 组归一化**
 :::
 :::
 
-::: {.slide title="Why Raw Return Weighting Is Too Noisy"}
-[Motivation & Mental Model]{.kicker}
+::: {.slide title="原始回报加权为何噪声太大（Why Raw Return Weighting Is Too Noisy）"}
+[动机与心智模型]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\hat{u} = \frac{1}{n}\sum_{i=1}^n R(\tau_i) \sum_{t=0}^{T_i-1} \nabla_\theta \log \pi_\theta(a_t^i \mid s_t^i)$$
 
-- **All-or-nothing weights:** Nonnegative returns $R(\tau) \in \{0, \gamma^{T-1}\}$ push wasteful loops inside winning episodes *up*, while fatal steps into holes get weight $0$ and are never pushed *down*.
-- **Control-variate solution:** Subtracting $b(s_t)$ pushes above-average actions up and below-average actions down without altering $\mathbb{E}[\hat{u}]$.
+- **全有或全无的权重：** 非负回报 $R(\tau) \in \{0, \gamma^{T-1}\}$ 把获胜回合里的无谓绕圈往上推，而走进坑里的致命步得到权重 $0$，从不被往下推。
+- **控制变量的办法：** 减去 $b(s_t)$，把高于平均的动作往上推、低于平均的动作往下推，而不改变 $\mathbb{E}[\hat{u}]$。
 :::
 
 ::: {.col .fig}
@@ -885,15 +747,15 @@ $$\hat{u} = \frac{1}{n}\sum_{i=1}^n R(\tau_i) \sum_{t=0}^{T_i-1} \nabla_\theta \
 :::
 :::
 
-::: {.slide title="The Zero-Mean Score Lemma and Prefix Identity"}
-[Why Subtracting a Baseline Is Unbiased]{.kicker}
+::: {.slide title="零均值得分引理与前缀恒等式（The Zero-Mean Score Lemma and Prefix Identity）"}
+[减去基线为何无偏]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\mathbb{E}_{a \sim \pi_\theta(\cdot \mid s)}\big[\nabla_\theta \log \pi_\theta(a \mid s)\big] = \nabla_\theta \sum_{a \in \mathcal{A}} \pi_\theta(a \mid s) = \mathbf{0}$$
 
-- **Conditional prefix identity:** For any quantity $c(s_{0:t}, a_{0:t-1})$ determined before $a_t$ is sampled, $\mathbb{E}[c\,\nabla_\theta \log \pi_\theta(a_t \mid s_t)] = \mathbf{0}$.
-- **Admissibility rule:** Any prefix quantity may be subtracted without bias; anything depending on $a_t$ or $s_{t+1}$ biases the expectation.
+- **条件前缀恒等式：** 对 $a_t$ 被抽出之前已经确定的任何量 $c(s_{0:t}, a_{0:t-1})$，$\mathbb{E}[c\,\nabla_\theta \log \pi_\theta(a_t \mid s_t)] = \mathbf{0}$。
+- **可容许规则：** 任何前缀量都可以减去而不带来偏差；任何依赖于 $a_t$ 或 $s_{t+1}$ 的量都会使期望产生偏差。
 :::
 
 ::: {.col .fig}
@@ -902,49 +764,49 @@ $$\mathbb{E}_{a \sim \pi_\theta(\cdot \mid s)}\big[\nabla_\theta \log \pi_\theta
 :::
 :::
 
-::: {.slide title="Causality and Reward-to-Go"}
-[Dropping Past Rewards via Backward Scan]{.kicker}
+::: {.slide title="因果性与待走回报（Causality and Reward-to-Go）"}
+[用反向扫描丢掉过去的奖励]{.kicker}
 
-Dropping the prefix $\sum_{t'<t} \gamma^{t'} r_{t'}$ of $R(\tau)$ (zero expected product with step-$t$'s score) leaves the **reward-to-go**:
+丢掉 $R(\tau)$ 的前缀 $\sum_{t'<t} \gamma^{t'} r_{t'}$（它与步 $t$ 的得分的期望乘积为零），留下**待走回报**：
 
 $$\hat{G}_t = \sum_{t'=t}^{T-1} \gamma^{t'-t}\,r_{t'} = r_t + \gamma\,\hat{G}_{t+1}$$
 
 @baselines-reward-to-go-and-causality
 
-- **Practical convention vs. exact $\gamma^t\hat{G}_t$:** Most implementations weight step $t$ by $\hat{G}_t$ rather than $\gamma^t\hat{G}_t$ (counting late visits as heavily as early visits, tilting the mean by $\approx 8^\circ$ at our frozen probe).
+- **实践惯例对照精确的 $\gamma^t\hat{G}_t$：** 大多数实现用 $\hat{G}_t$ 而不是 $\gamma^t\hat{G}_t$ 给步 $t$ 加权（把晚到的访问和早到的访问算得一样重，在我们冻结的探针上把均值偏斜约 $8^\circ$）。
 :::
 
-::: {.slide title="Baselines as Statistical Control Variates"}
-[Minimizing Estimator Variance]{.kicker}
+::: {.slide title="作为统计控制变量的基线（Baselines as Statistical Control Variates）"}
+[最小化估计器方差]{.kicker}
 
-In Monte Carlo estimation of $\mathbb{E}[X]$, subtracting a zero-mean correlated variable $c\,(Y - \mathbb{E}[Y])$ leaves the mean unchanged while reducing variance to a parabola in $c$:
+在 $\mathbb{E}[X]$ 的蒙特卡洛估计里，减去一个零均值的相关变量 $c\,(Y - \mathbb{E}[Y])$，均值不变，而方差降成 $c$ 的一条抛物线：
 
 $$\textrm{Var}\big(X - c(Y - \mathbb{E}[Y])\big) = \textrm{Var}(X) - 2c\,\textrm{Cov}(X, Y) + c^2\,\textrm{Var}(Y)$$
 
-- **Optimal coefficient $c^* = \textrm{Cov}(X, Y)/\textrm{Var}(Y)$:** Cuts the variance to $(1 - \textrm{corr}^2)\,\textrm{Var}(X)$ (a $5\times$ reduction when $\textrm{corr} = 0.9$).
-- **Policy-gradient specialization:** Setting $X = \hat{G}_t\nabla_\theta \log \pi_\theta(a_t \mid s_t)$ and $Y = \nabla_\theta \log \pi_\theta(a_t \mid s_t)$ (where $\mathbb{E}[Y \mid s_t] = \mathbf{0}$) yields the state-dependent baseline estimator:
+- **最优系数 $c^* = \textrm{Cov}(X, Y)/\textrm{Var}(Y)$：** 把方差砍到 $(1 - \textrm{corr}^2)\,\textrm{Var}(X)$（当 $\textrm{corr} = 0.9$ 时缩小到五分之一）。
+- **策略梯度的特例：** 令 $X = \hat{G}_t\nabla_\theta \log \pi_\theta(a_t \mid s_t)$、$Y = \nabla_\theta \log \pi_\theta(a_t \mid s_t)$（其中 $\mathbb{E}[Y \mid s_t] = \mathbf{0}$），就得到依赖于状态的基线估计器：
   $$\hat{u} = \frac{1}{n}\sum_{i=1}^n \sum_{t=0}^{T_i-1} \big(\hat{G}_t^i - b(s_t^i)\big)\,\nabla_\theta \log \pi_\theta(a_t^i \mid s_t^i)$$
 :::
 
-::: {.slide title="Visualizing Variance Reduction on a 1-Step Task"}
-[Causality and the Variance Parabola]{.kicker}
+::: {.slide title="在一步任务上看出方差缩减（Visualizing Variance Reduction on a 1-Step Task）"}
+[因果性与方差抛物线]{.kicker}
 
-On the 1-step Gaussian problem $a \sim \mathcal{N}(\mu, 1)$ at $\mu = 0$ with reward $R(a) = 0.4 + 2e^{-(a-2)^2/2}$ ($\mathbb{E}[R] = 0.92$, exact gradient $0.52$), subtracting a constant baseline $b$ shrinks the estimator spread dramatically:
+在一步高斯问题 $a \sim \mathcal{N}(\mu, 1)$、$\mu = 0$、奖励 $R(a) = 0.4 + 2e^{-(a-2)^2/2}$（$\mathbb{E}[R] = 0.92$，精确梯度 $0.52$）上，减去常数基线 $b$ 会大幅收窄估计器的散布：
 
 ![](../img/mdl-rl-variance-reduction.svg){.nostretch width=77%}
 
-- **Over $4\times$ variance reduction:** Raw $R(a)\,a$ has standard deviation $1.34$; subtracting the mean reward $b = 0.92$ halves the spread to $0.69$, and the score-weighted optimum $b^* = \mathbb{E}[R(a)a^2]/\mathbb{E}[a^2] = 1.18$ leaves only $23\%$ of the original variance.
+- **方差缩小到四分之一以下：** 原始的 $R(a)\,a$ 标准差是 $1.34$；减去平均奖励 $b = 0.92$ 把散布减半到 $0.69$，而按得分加权的最优 $b^* = \mathbb{E}[R(a)a^2]/\mathbb{E}[a^2] = 1.18$ 只留下原来方差的 $23\%$。
 :::
 
-::: {.slide title="State Values and the Advantage Function"}
-[Learning a State-Dependent Baseline]{.kicker}
+::: {.slide title="状态价值与优势函数（State Values and the Advantage Function）"}
+[学习一个依赖于状态的基线]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$A^\pi(s, a) = Q^\pi(s, a) - V^\pi(s), \qquad \mathbb{E}_{a \sim \pi}\big[A^\pi(s, a)\big] = 0$$
 
-- **Sampled advantage $\hat{G}_t - V^{\pi_\theta}(s_t)$:** Subtracting $V^{\pi_\theta}(s_t)$ centers every state around zero—pushing actions with $Q^\pi(s_t, a_t) > V^\pi(s_t)$ up and worse actions down.
-- **Online value-table baseline:** Maintain $\hat{V}(s)$ updated after each batch via $\hat{V}(s_t) \leftarrow \hat{V}(s_t) + \eta_V(\hat{G}_t - \hat{V}(s_t))$.
+- **采样的优势 $\hat{G}_t - V^{\pi_\theta}(s_t)$：** 减去 $V^{\pi_\theta}(s_t)$ 把每个状态中心化到零附近——把 $Q^\pi(s_t, a_t) > V^\pi(s_t)$ 的动作往上推，把更差的动作往下推。
+- **在线价值表基线：** 维持 $\hat{V}(s)$，每个批量之后按 $\hat{V}(s_t) \leftarrow \hat{V}(s_t) + \eta_V(\hat{G}_t - \hat{V}(s_t))$ 更新。
 :::
 
 ::: {.col .fig}
@@ -953,67 +815,67 @@ $$A^\pi(s, a) = Q^\pi(s, a) - V^\pi(s), \qquad \mathbb{E}_{a \sim \pi}\big[A^\pi
 :::
 :::
 
-::: {.slide title="Batch Centering vs. Standard-Deviation Scaling"}
-[Separating Baseline Subtraction from Step-Size Rescaling]{.kicker}
+::: {.slide title="批量中心化与标准差缩放（Batch Centering vs. Standard-Deviation Scaling）"}
+[把基线减法与步长重缩放分开]{.kicker}
 
-Practitioners frequently standardize all reward-to-go weights within each batch via $\tilde{G}_t^i = (\hat{G}_t^i - \bar{R})/(\sigma + 10^{-8})$:
+实践者经常把每个批量里的全部待走回报权重标准化为 $\tilde{G}_t^i = (\hat{G}_t^i - \bar{R})/(\sigma + 10^{-8})$：
 
 @baselines-centering-is-a-baseline-dividing-by-sigma-is-a-step-size-rescaling
 
-- **Subtracting $\bar{R}$ is a baseline:** Shifts relative weights so below-average trajectories receive negative weights (with a small $(n-1)/n$ self-inclusion shrink factor).
-- **Dividing by $\sigma$ is an adaptive step-size multiplier:** Multiplies the entire batch gradient by $1/\sigma$; on FrozenLake where $\hat{G}_t \in [0, 1]$, $\sigma \leq 0.5$, so dividing by $\sigma$ enlarges SGD steps by $\approx 3\times$.
+- **减去 $\bar{R}$ 是基线：** 移动相对权重，使低于平均的轨迹得到负权重（带一个很小的 $(n-1)/n$ 自包含缩小因子）。
+- **除以 $\sigma$ 是自适应的步长乘数：** 把整个批量梯度乘以 $1/\sigma$；在 FrozenLake 上 $\hat{G}_t \in [0, 1]$，$\sigma \leq 0.5$，因此除以 $\sigma$ 把 SGD 的步放大约 $3\times$。
 :::
 
-::: {.slide title="Leave-One-Out (RLOO) Eliminates Centering Bias"}
-[Exact Unbiased Batch Centering]{.kicker}
+::: {.slide title="留一（RLOO）消除中心化偏差（Leave-One-Out (RLOO) Eliminates Centering Bias）"}
+[精确无偏的批量中心化]{.kicker}
 
-Because the batch mean $\bar{R} = \frac{1}{n}\sum_{j=1}^n R_j$ includes trajectory $i$'s own return $R_i$, plain centering shrinks the expected gradient by $(n-1)/n$; **Leave-One-Out (RLOO)** (Kool et al., 2019; Ahmadian et al., 2024) uses the mean of the *other* $n-1$ trajectories:
+因为批量均值 $\bar{R} = \frac{1}{n}\sum_{j=1}^n R_j$ 包含轨迹 $i$ 自己的回报 $R_i$，普通中心化把期望梯度缩小 $(n-1)/n$；**留一（RLOO）**（Kool 等人，2019；Ahmadian 等人，2024）用其余 $n-1$ 条轨迹的均值：
 
 $$b_i = \frac{1}{n - 1}\sum_{j \neq i} R(\tau_j), \qquad R_i - b_i = \frac{n}{n - 1}\big(R_i - \bar{R}\big)$$
 
 @!baselines-the-leave-one-out-baseline-2
 
-- **Exact unbiasedness for any $n \geq 2$:** Since independent trajectories $j \neq i$ do not depend on $\tau_i$'s actions, $\mathbb{E}[b_i \nabla_\theta \log P(\tau_i; \theta)] = \mathbf{0}$ holds exactly.
+- **对任何 $n \geq 2$ 都精确无偏：** 独立轨迹 $j \neq i$ 不依赖于 $\tau_i$ 的动作，因此 $\mathbb{E}[b_i \nabla_\theta \log P(\tau_i; \theta)] = \mathbf{0}$ 精确成立。
 :::
 
-::: {.slide title="Group Relative Policy Optimization (GRPO)"}
-[Critic-Free Baselines for Language Models]{.kicker}
+::: {.slide title="组相对策略优化（Group Relative Policy Optimization (GRPO)）"}
+[语言模型的无评论家基线]{.kicker}
 
-In LLM post-training, each prompt $x$ has its own difficulty $p_x$, so **GRPO** (Shao et al., 2024) samples a group of $K$ responses to prompt $x$ and uses the group's own mean and spread as the baseline:
+在大语言模型（large language model, LLM）的后训练里，每个提示 $x$ 有自己的难度 $p_x$，因此 **GRPO**（Shao 等人，2024）对提示 $x$ 采样一组 $K$ 个回答，并用该组自己的均值和散布作为基线：
 
 $$\hat{A}_j = \frac{r(x, y_j) - \bar{R}_x}{\sigma_x + 10^{-8}}, \qquad \text{binary rewards } (k \text{ of } K \text{ right}): \quad +\sqrt{\frac{1-\hat{p}}{\hat{p}}} \;\;\text{vs.}\;\; -\sqrt{\frac{\hat{p}}{1-\hat{p}}}$$
 
 @!rl-sequences-the-group-is-the-baseline-2
 
-- **Why $K = 1$ never learns and $K \geq 2$ hits the ceiling:** At $K = 1$, $r_1 - \bar{R}_x = 0$ identically; for any $K \geq 2$, group centering pushes wrong answers down ($-k/K$) and right answers up ($1 - k/K$), reaching the $0.500$ ceiling without a value network.
+- **为什么 $K = 1$ 永远学不会、而 $K \geq 2$ 能碰到上限：** 在 $K = 1$ 时，$r_1 - \bar{R}_x = 0$ 恒成立；对任何 $K \geq 2$，组中心化把错误回答往下推（$-k/K$）、把正确回答往上推（$1 - k/K$），无需价值网络就能到达 $0.500$ 的上限。
 :::
 
-::: {.slide title="How the Loss Divisor Affects Direction and Scale"}
-[Episodes vs. Total Steps vs. Per-Episode Length]{.kicker}
+::: {.slide title="损失的除数如何影响方向和尺度（How the Loss Divisor Affects Direction and Scale）"}
+[回合、总步数与按回合长度]{.kicker}
 
-When summing weighted scores across episodes of varying lengths $T_i$ ($N = \sum_{i=1}^n T_i$ total steps), four common divisors behave differently:
+当把加权得分在长度 $T_i$ 各不相同的回合上求和时（总步数 $N = \sum_{i=1}^n T_i$），四种常见除数表现不同：
 
 @!baselines-summing-over-episodes-of-different-lengths
 
-- **Three parallel, one tilted:** Dividing by episodes $n$, total steps $N$ (DAPO), or a fixed constant (Dr. GRPO) produces parallel gradients (`cos = 1.000`) differing only in scale, whereas dividing each episode by its own length $T_i$ (GRPO) reweights short vs. long episodes and tilts the direction (`cos = 0.937`).
+- **三个平行，一个偏斜：** 除以回合数 $n$、总步数 $N$（DAPO），或一个固定常数（Dr. GRPO），得到的梯度互相平行（`cos = 1.000`），差别只在尺度；而把每个回合除以它自己的长度 $T_i$（GRPO）会重新加权短回合与长回合，并使方向偏斜（`cos = 0.937`）。
 :::
 
-::: {.slide title="Benchmarking Six Estimators at a Frozen Policy" layout="tall-output"}
-[Scale, Direction, and Relative Variance]{.kicker}
+::: {.slide title="在冻结策略上给六个估计器做基准（Benchmarking Six Estimators at a Frozen Policy）" layout="tall-output"}
+[尺度、方向与相对方差]{.kicker}
 
-Evaluating $2{,}000$ 4-episode batches at our frozen probe ($J = 0.313$, where exact $\nabla_\theta J$ and $V^{\pi_\theta}$ are known via linear solve) compares bias and relative noise $\textrm{tr}(\textrm{Cov})/\|\textrm{mean}\|^2$:
+在我们冻结的探针上评估 $2{,}000$ 个四回合批量（$J = 0.313$，精确的 $\nabla_\theta J$ 和 $V^{\pi_\theta}$ 由线性求解已知），比较偏差和相对噪声 $\textrm{tr}(\textrm{Cov})/\|\textrm{mean}\|^2$：
 
 @!baselines-five-estimators-1
 :::
 
-::: {.slide title="Interpreting the Frozen-Policy Variance Table"}
-[What Drops Noise and When Causality Helps]{.kicker}
+::: {.slide title="解读冻结策略的方差表（Interpreting the Frozen-Policy Variance Table）"}
+[什么去掉噪声，以及因果性何时有帮助]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **State value baseline is quietest:** Subtracting $V^{\pi_\theta}(s_t)$ more than halves relative noise (from about $12$ to under $6$) while preserving mean scale ($1.38$) and direction (`cos = 0.990`).
-- **Centering vs. normalization:** Batch centering cuts noise by $\approx 40\%$ with $(n-1)/n$ shrink; dividing by $\sigma$ leaves relative noise unchanged ($7.5$) while tripling step length ($3.28$).
-- **Dropping past rewards:** With a $-0.1$ per-step charge, causality cuts noise more than **$3\times$** ($19.5 \to 5.8$).
+- **状态价值基线最安静：** 减去 $V^{\pi_\theta}(s_t)$ 把相对噪声砍到一半以下（从大约 $12$ 到 $6$ 以下），同时保持均值尺度（$1.38$）和方向（`cos = 0.990`）。
+- **中心化对照归一化：** 批量中心化以 $(n-1)/n$ 的缩小把噪声砍掉约 $40\%$；除以 $\sigma$ 让相对噪声不变（$7.5$），同时把步长变成三倍（$3.28$）。
+- **丢掉过去的奖励：** 每步收费 $-0.1$ 时，因果性把噪声砍到三分之一以下（$19.5 \to 5.8$）。
 :::
 
 ::: {.col .fig .big}
@@ -1022,25 +884,25 @@ Evaluating $2{,}000$ 4-episode batches at our frozen probe ($J = 0.313$, where e
 :::
 :::
 
-::: {.slide title="Disentangling Step Size from Variance in Training" layout="tall-output"}
-[Shared Small Step Size vs. Large Step Size]{.kicker}
+::: {.slide title="在训练中把步长和方差拆开（Disentangling Step Size from Variance in Training）" layout="tall-output"}
+[共用的小步长对照大步长]{.kicker}
 
-Comparing all six estimators under plain SGD at $\eta = 2$ (20 seeds) vs. the three equal-mean estimators at $\eta = 16$ (100 seeds) exposes the step-size confound:
+在普通 SGD 下比较全部六个估计器，$\eta = 2$（20 个种子），对照三个均值相同的估计器在 $\eta = 16$（100 个种子），暴露步长的混杂：
 
 @!baselines-five-estimators-6
 
-- **At $\eta = 2$, normalization wins purely by taking $3\times$ larger steps:** Normalization reaches $90\%$ success in a median of $32.0$ updates because its step norm is $0.93$ vs. $0.32$ for centered and $0.53$ for reward-to-go.
+- **在 $\eta = 2$ 上，归一化纯粹靠走出 $3\times$ 更长的步取胜：** 归一化以中位数 $32.0$ 次更新达到 $90\%$ 的成功，因为它的步范数是 $0.93$，对照中心化的 $0.32$ 和待走回报的 $0.53$。
 :::
 
-::: {.slide title="Lower Variance Unlocks Larger, Stable Step Sizes"}
-[Why the Value Baseline Wins at eta = 16]{.kicker}
+::: {.slide title="更低的方差打开更大、更稳的步长（Lower Variance Unlocks Larger, Stable Step Sizes）"}
+[为什么价值基线在 eta = 16 时胜出]{.kicker}
 
-Holding the expected update vector identical across `reward-to-go`, `value baseline` (learned $\hat{V}$), and `exact baseline` ($V^{\pi_\theta}$) at $\eta = 16$ shows what variance reduction actually buys:
+在 $\eta = 16$ 上让 `reward-to-go`、`value baseline`（学到的 $\hat{V}$）和 `exact baseline`（$V^{\pi_\theta}$）的期望更新向量保持相同，可以看出方差缩减实际买到了什么：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Faster convergence without stalling:** At $\eta = 16$, `exact baseline` reaches $90\%$ success in a median of **about $20$ updates with $0/100$ stalled runs**.
-- **Catastrophic stalling without a baseline:** `reward-to-go` fails to reach $90\%$ in **about one run in seven** because a noisy large step locks the policy onto a zero-return loop where all future weights are $0$.
+- **更快收敛且不停滞：** 在 $\eta = 16$ 上，`exact baseline` 以中位数**大约 $20$ 次更新、$0/100$ 次停滞运行**达到 $90\%$ 的成功。
+- **没有基线时的灾难性停滞：** `reward-to-go` **大约七次运行里有一次**达不到 $90\%$，因为一个有噪声的大步把策略锁进一个零回报的循环，此后所有权重都是 $0$。
 :::
 
 ::: {.col .fig}
@@ -1049,15 +911,15 @@ Holding the expected update vector identical across `reward-to-go`, `value basel
 :::
 :::
 
-::: {.slide title="Policy Entropy Collapse Under Large Step Sizes"}
-[Diagnosing Stalled Runs via On-Batch Entropy]{.kicker}
+::: {.slide title="大步长下的策略熵坍缩（Policy Entropy Collapse Under Large Step Sizes）"}
+[用批量上的熵诊断停滞的运行]{.kicker}
 
-Tracking the Shannon entropy $\mathcal{H}(\pi_\theta(\cdot \mid s)) = -\sum_a \pi_\theta(a \mid s)\log\pi_\theta(a \mid s)$ averaged along visited states shows how quickly large steps make the policy deterministic:
+跟踪沿访问状态平均的香农熵 $\mathcal{H}(\pi_\theta(\cdot \mid s)) = -\sum_a \pi_\theta(a \mid s)\log\pi_\theta(a \mid s)$，可以看出大步多快使策略变得确定：
 
 ::: {.cols .vc}
 ::: {.col}
-- **From uniform ($\ln 4 \approx 1.39$ nats) to deterministic ($< 0.1$ nats):** Within 20 to 40 updates at $\eta = 16$, both arms collapse onto a nearly deterministic trajectory.
-- **Why stalled runs never recover:** A stalled `reward-to-go` run is just as deterministic ($\approx 0$ nats) as a winning run—repeating a loop into a hole with zero entropy and zero gradient.
+- **从均匀（$\ln 4 \approx 1.39$ 奈特）到确定（$< 0.1$ 奈特）：** 在 $\eta = 16$ 的 20 到 40 次更新内，两臂都坍缩到一条近乎确定的轨迹上。
+- **为什么停滞的运行永不恢复：** 一次停滞的 `reward-to-go` 运行和一次获胜的运行一样确定（$\approx 0$ 奈特）——以零熵和零梯度重复一条走进坑里的循环。
 :::
 
 ::: {.col .fig}
@@ -1066,33 +928,33 @@ Tracking the Shannon entropy $\mathcal{H}(\pi_\theta(\cdot \mid s)) = -\sum_a \p
 :::
 :::
 
-::: {.slide title="Concept Check: Baselines and Variance Reduction"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：基线与方差缩减（Concept Check: Baselines and Variance Reduction）"}
+[检查你的理解]{.kicker}
 
-Test your understanding of admissible baselines, RLOO, and step-size confounds:
+检验你对可容许基线、RLOO 和步长混杂的理解：
 
-1. **Admissible baselines:** Which of the following may be subtracted from $\hat{G}_t$ at step $t$ without biasing the expected gradient: (a) the step index $t$, (b) the remaining episode length $T - t$, or (c) an action-value estimate $\hat{Q}(s_t, a_t)$?
-2. **Centering vs. RLOO:** In a batch of $n = 4$ episodes where one reaches the goal ($R_1 = 0.77$) and three hit holes ($R_2 = R_3 = R_4 = 0$), what weights do batch centering ($R_i - \bar{R}$) and RLOO ($R_i - b_i$) assign to the winning and losing episodes?
-3. **Evaluating normalization:** At $\eta = 2$, why is it a mistake to conclude that `normalized` is a lower-variance gradient estimator than `value baseline` just because it reaches $90\%$ success in fewer updates?
+1. **可容许的基线：** 下面哪些可以从步 $t$ 的 $\hat{G}_t$ 里减去而不使期望梯度产生偏差：(a) 步指标 $t$，(b) 剩余回合长度 $T - t$，还是 (c) 动作价值估计 $\hat{Q}(s_t, a_t)$？
+2. **中心化对照 RLOO：** 在 $n = 4$ 个回合的批量里，一个到达目标（$R_1 = 0.77$），三个掉进坑里（$R_2 = R_3 = R_4 = 0$），批量中心化（$R_i - \bar{R}$）和 RLOO（$R_i - b_i$）分别给获胜和失败的回合什么权重？
+3. **评价归一化：** 在 $\eta = 2$ 上，为什么不能仅仅因为 `normalized` 用更少的更新达到 $90\%$ 的成功，就断定它是比 `value baseline` 方差更低的梯度估计器？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. Only **(a) the step index $t$** is admissible because it is determined before $a_t$ is sampled; both $T - t$ and $\hat{Q}(s_t, a_t)$ depend on the sampled action $a_t$ and bias the expectation.
-2. With $\bar{R} = 0.77/4 = 0.1925$, batch centering assigns $+0.5775$ to the win and $-0.1925$ to each loss; RLOO scales these by $\frac{n}{n-1} = \frac{4}{3}$, assigning $0.77 - 0 = +0.77$ to the win and $0 - 0.77/3 = -0.2567$ to each loss.
-3. Dividing by $\sigma \leq 0.5$ multiplies the effective SGD learning rate by $\approx 3\times$; at the frozen probe, `normalized` actually has higher relative noise ($7.5$) than `value baseline` ($5.7$).
+1. 只有 **(a) 步指标 $t$** 可容许，因为它在 $a_t$ 被抽出之前已经确定；$T - t$ 和 $\hat{Q}(s_t, a_t)$ 都依赖于抽到的动作 $a_t$，并使期望产生偏差。
+2. 由于 $\bar{R} = 0.77/4 = 0.1925$，批量中心化给获胜 $+0.5775$，给每个失败 $-0.1925$；RLOO 把这些乘以 $\frac{n}{n-1} = \frac{4}{3}$，给获胜 $0.77 - 0 = +0.77$，给每个失败 $0 - 0.77/3 = -0.2567$。
+3. 除以 $\sigma \leq 0.5$ 把有效的 SGD 学习率（learning rate）乘以约 $3\times$；在冻结的探针上，`normalized` 的相对噪声（$7.5$）实际上高于 `value baseline`（$5.7$）。
 :::
 :::
 
-::: {.slide title="Summary: Policy-Gradient Variance Reduction"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：策略梯度的方差缩减（Summary: Policy-Gradient Variance Reduction）"}
+[要点]{.kicker}
 
-| Estimator / Technique | Weighting Formula $w_t^i$ | Expectation & Variance Properties |
+| 估计器 / 技术 | 加权公式 $w_t^i$ | 期望与方差的性质 |
 |:--|:--|:--|
-| **Trajectory Return** | $R(\tau_i) = \sum_{t'=0}^{T_i-1} \gamma^{t'} r_{t'}^i$ | Unbiased ($\nabla_\theta J$); highest variance over full trajectory |
-| **Causal Reward-to-Go** | $\gamma^t \hat{G}_t^i$ with $\hat{G}_t^i = \sum_{t' \geq t} \gamma^{t'-t} r_{t'}^i$ | Unbiased ($\nabla_\theta J$); drops past rewards $r_{<t}$ via zero-mean lemma |
-| **State Value Baseline** | $\hat{G}_t^i - V(s_t^i)$ (sampled advantage $A_t^i$) | Preserves expectation; cuts relative variance by $\approx 50\%$ on Lake |
-| **Leave-One-Out (RLOO)** | $R(\tau_i) - \frac{1}{n-1}\sum_{j \neq i} R(\tau_j) = \frac{n}{n-1}(R_i - \bar{R})$ | Unbiased batch/group centering without the $(n-1)/n$ shrink factor |
-| **GRPO Group Weight** | $(r(x, y_j) - \bar{R}_x)/(\sigma_x + \varepsilon)$ over $K \geq 2$ draws | Critic-free per-prompt baseline + adaptive $\sigma_x^{-1}$ step scaling |
+| **轨迹回报** | $R(\tau_i) = \sum_{t'=0}^{T_i-1} \gamma^{t'} r_{t'}^i$ | 无偏（$\nabla_\theta J$）；整条轨迹上方差最高 |
+| **因果待走回报** | $\gamma^t \hat{G}_t^i$，其中 $\hat{G}_t^i = \sum_{t' \geq t} \gamma^{t'-t} r_{t'}^i$ | 无偏（$\nabla_\theta J$）；经由零均值引理丢掉过去的奖励 $r_{<t}$ |
+| **状态价值基线** | $\hat{G}_t^i - V(s_t^i)$（采样的优势 $A_t^i$） | 保持期望；在湖面上把相对方差砍掉约 $50\%$ |
+| **留一（RLOO）** | $R(\tau_i) - \frac{1}{n-1}\sum_{j \neq i} R(\tau_j) = \frac{n}{n-1}(R_i - \bar{R})$ | 无偏的批量/组中心化，没有 $(n-1)/n$ 缩小因子 |
+| **GRPO 组权重** | 在 $K \geq 2$ 次抽取上 $(r(x, y_j) - \bar{R}_x)/(\sigma_x + \varepsilon)$ | 无评论家的按提示基线，加上自适应的 $\sigma_x^{-1}$ 步长缩放 |
 :::
 

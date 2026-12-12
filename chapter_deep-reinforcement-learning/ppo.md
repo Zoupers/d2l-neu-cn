@@ -1,11 +1,11 @@
-# Trust Regions and Proximal Policy Optimization
+# 信任域与近端策略优化（Trust Regions and Proximal Policy Optimization）
 :label:`sec_ppo`
 
-The agents of :numref:`sec_deeprl` and :numref:`sec_actorcritic` collect eight episodes, take one gradient step, and throw the batch away. Once the agent balances the pole well, those eight episodes are four thousand steps of experience, and all of it informs a single update. The step is also unguarded. Nothing stops a large update from moving the policy a long way, and the next batch is then collected by whatever policy that update produced. Can we take several steps on one batch, and how far may they go?
+:numref:`sec_deeprl` 与 :numref:`sec_actorcritic` 的智能体（agent）收集八个回合（episode），走一步梯度（gradient），然后把这一批（batch）丢掉。一旦智能体把杆平衡得好，这八个回合就是四千步经验（experience），而全部经验只为一次更新（update）提供信息。这一步也没有防护。没有什么能阻止一次很大的更新把策略（policy）移动很长一段，而下一批就由那次更新所产生的策略来收集。我们能不能在同一批上走好几步，这些步又可以走多远？
 
-The answer starts with a fact about parameters. The same change of the parameters can leave a policy's behavior almost unchanged or change it completely, depending on where it starts, so a step size in parameter space does not control the quantity that matters, the change in behavior. In 2015 John Schulman and colleagues made that change the thing to control. Trust Region Policy Optimization (TRPO) bounds the divergence between the old and the new action distributions at the visited states, guided by a theorem on how much improvement such a step guarantees :cite:`Schulman.Levine.Abbeel.ea.2015`. Two years later Proximal Policy Optimization (PPO) replaced the constraint by a clipped objective that any gradient optimizer can run :cite:`Schulman.Wolski.Dhariwal.ea.2017`. PPO became the default policy-gradient method, from simulated robots to the fine-tuning of language models on human feedback :cite:`ouyang2022training`.
+答案从关于参数（parameter）的一个事实开始。参数同样的改变，可以让策略的行为几乎不变，也可以让它彻底改变，这取决于它从哪里出发，所以参数空间（parameter space）里的步长（step size）并不控制真正要紧的量，即行为的改变。2015 年，John Schulman 及其同事把这个改变本身变成要控制的对象。信任域策略优化（Trust Region Policy Optimization, TRPO）在访问过的状态（state）上，给旧的与新的动作（action）分布（distribution）之间的散度（divergence）加上界，所依据的定理说明这样一步能保证多少改进 :cite:`Schulman.Levine.Abbeel.ea.2015`。两年后，近端策略优化（Proximal Policy Optimization, PPO）用一个任何梯度优化器（optimizer）都能运行的裁剪目标（clipped objective）取代了这个约束（constraint） :cite:`Schulman.Wolski.Dhariwal.ea.2017`。PPO 成了默认的策略梯度（policy gradient）方法，从仿真机器人一直到依据人类反馈对语言模型（language model）做微调（fine-tuning），都是如此 :cite:`ouyang2022training`。
 
-This section builds both. A two-action policy shows why parameter distance is the wrong quantity. A change of measure then lets a batch collected by the old policy evaluate a new one, exactly but with a variance that grows with the episode length, and keeping one ratio per step makes the reuse affordable. A short lemma says what that approximation leaves out; TRPO bounds the error and PPO clips it. On CartPole we then measure how many environment steps reuse saves, what goes wrong without the clip, and which numbers to watch while a policy trains.
+本节把两者都建立起来。一个两动作的策略说明，为什么参数距离是错误的量。随后，测度更换（change of measure）让旧策略收集的一批数据去评估新策略：评估是精确的，但方差（variance）随回合长度增长；每步只保留一个比率（ratio），复用才负担得起。一条短引理（lemma）说明这个近似漏掉了什么；TRPO 给误差加上界，PPO 则把它裁剪掉。然后我们在 CartPole 上测量：复用省下多少环境步，没有裁剪会出什么错，以及策略在训练（training）时该看哪些数。
 
 ```{.python .input #ppo-setup}
 %%tab jax
@@ -51,16 +51,16 @@ torch.set_num_threads(1)
 ```
 
 :begin_tab:`pytorch`
-`torch.set_num_threads(1)` keeps PyTorch from spreading the small matrix products of these networks over many cores, which only slows them down.
+`torch.set_num_threads(1)` 让 PyTorch 不要把这些网络（network）里的小矩阵乘积摊到很多核上，那样只会把它们拖慢。
 :end_tab:
 
-## Parameter Space versus Policy Space
+## 参数空间与策略空间（Parameter Space versus Policy Space）
 
-Since we update the parameters of the policy, we should ask what a parameter update does to the policy itself. A family of policies with a single parameter $\theta$ and two actions answers it; the example comes from Joshua Achiam's lectures on policy optimization :cite:`Achiam.2017`. Let
+既然更新的是策略的参数，就该问一次参数更新对策略本身做了什么。一族只有单个参数 $\theta$、两个动作的策略可以回答；这个例子来自 Joshua Achiam 关于策略优化的讲义 :cite:`Achiam.2017`。令
 
 $$\pi_\theta(a) = \begin{cases} \sigma(\theta) & a = 1 \\ 1 - \sigma(\theta) & a = 2, \end{cases} \qquad \textrm{where } \sigma(\theta) = \frac{1}{1 + e^{-\theta}}.$$
 
-Take two parameter updates of the same size, $\Delta\theta = 2$, from two different starting points:
+取两次同样大小的参数更新，$\Delta\theta = 2$，从两个不同的起点出发：
 
 $$
 \begin{aligned}
@@ -69,22 +69,22 @@ $$
 \end{aligned}
 $$
 
-The first update takes the agent from indifference between the two actions to a strong preference for one of them. The second changes nothing that an observer of the agent could detect. The slope of the map from parameter to policy says why: $\sigma'(\theta)=\sigma(\theta)(1-\sigma(\theta))$ is $0.25$ at $\theta=0$ and about $0.0025$ at $\theta=6$. :numref:`fig_rl-policy-vs-parameter` draws both updates.
+第一次更新把智能体从对两个动作无所谓，推进到对其中一个的强烈偏好。第二次所改变的，观察这个智能体的人察觉不到。从参数到策略这一映射的斜率说明了原因：$\sigma'(\theta)=\sigma(\theta)(1-\sigma(\theta))$ 在 $\theta=0$ 处是 $0.25$，在 $\theta=6$ 处大约是 $0.0025$。:numref:`fig_rl-policy-vs-parameter` 把两次更新都画了出来。
 
-![Two parameter updates of the same size, $\Delta\theta = 2$. Left: the map $\pi_\theta(a{=}1) = \sigma(\theta)$ with both updates and the slopes at their starting points. Right: the two action distributions before and after each update.](../img/mdl-rl-policy-vs-parameter.svg)
+![同样大小的两次参数更新，$\Delta\theta = 2$。左：映射 $\pi_\theta(a{=}1) = \sigma(\theta)$，以及两次更新和它们起点处的斜率。右：每次更新前后的两个动作分布。](../img/mdl-rl-policy-vs-parameter.svg)
 :label:`fig_rl-policy-vs-parameter`
 
-This difference makes on-policy training fragile. A large noisy update near $\theta=0$ can push the policy into saturation. There the frequently chosen action has an almost-zero score, $\nabla_\theta \log \pi_\theta(a{=}1) = 1 - \sigma(\theta) \approx 0.0025$ at $\theta = 6$, while the other action has a score near $-1$ but is sampled once in four hundred steps. Later on-policy batches then carry too little evidence to reverse the update. A limit on the Euclidean length of the parameter step does not prevent this, because the same length is harmless at $\theta = 6$ and drastic at $\theta = 0$.
+这个差别让同策略（on-policy）训练变得脆弱。$\theta=0$ 附近一次很大的噪声更新，可以把策略推进饱和（saturation）。在那里，经常被选中的动作的得分（score）几乎为零，$\nabla_\theta \log \pi_\theta(a{=}1) = 1 - \sigma(\theta) \approx 0.0025$（$\theta = 6$），而另一个动作的得分接近 $-1$，但每四百步才被采样一次。此后的同策略批量所携带的证据就太少，不足以把这次更新扳回来。限制参数步的欧几里得（Euclidean）长度并不能防止这一点，因为同样的长度在 $\theta = 6$ 处无害，在 $\theta = 0$ 处却很剧烈。
 
-An update should therefore limit a distance between policies rather than between parameters. Within such a limit the optimizer may take a long parameter step where it changes the policy little, and, as we will see, it may take several steps on the same batch.
+因此，一次更新应当限制的是策略之间的距离，而不是参数之间的距离。在这样的限制之内，优化器可以在策略改变很小的地方走很长的参数步，而且，我们将会看到，它可以在同一批上走好几步。
 
-## Importance Sampling
+## 重要性采样（Importance Sampling）
 
-### The Change of Measure
+### 测度更换（The Change of Measure）
 
-Every estimator since :numref:`sec_policygradient` has used trajectories sampled from the current policy, so a batch became useless after one gradient step. Suppose instead that the batch was collected by an earlier policy $\pi_{\theta_{\textrm{old}}}$. Can it still tell us how well an updated policy $\pi_\theta$ does?
+自 :numref:`sec_policygradient` 以来，每一个估计器（estimator）用的都是从当前策略采样的轨迹（trajectory），所以一批数据在一步梯度之后就没用了。反过来假设这批数据是由更早的策略 $\pi_{\theta_{\textrm{old}}}$ 收集的。它还能告诉我们更新后的策略 $\pi_\theta$ 做得怎样吗？
 
-Importance sampling gives an exact answer. For any function $f$ of trajectories,
+重要性采样给出一个精确的答案。对轨迹的任意函数 $f$，
 
 $$
 \begin{aligned}
@@ -94,68 +94,68 @@ $$
 $$
 :eqlabel:`eq_change_of_measure`
 
-valid whenever every trajectory the new policy can produce has positive probability under the old one. Softmax policies satisfy this condition, because they never assign zero probability to an action. Applied with $f = R$, the return, the identity rewrites the objective as an expectation under the *old* policy:
+只要新策略所能产生的每一条轨迹在旧策略下都有正概率，上式就成立。softmax 策略满足这个条件，因为它们从不把某个动作的概率赋成零。取 $f = R$，即回报（return），这个恒等式把目标改写成*旧*策略下的期望（expectation）：
 
 $$J(\theta) = \mathbb{E}_{\tau \sim P(\cdot;\, \theta)} \big[ R(\tau) \big] = \mathbb{E}_{\tau \sim P(\cdot;\, \theta_{\textrm{old}})} \Big[ \frac{P(\tau; \theta)}{P(\tau; \theta_{\textrm{old}})}\, R(\tau) \Big].$$
 :eqlabel:`eq_offpolicy_objective`
 
-Thus data from the old policy, each trajectory weighted by its likelihood ratio, estimate the new policy's return without bias. The probability of a trajectory is a product of the start-state probability, the policy's action probabilities and the environment's transition probabilities, as in :numref:`sec_policygradient`. In the ratio everything but the policy cancels, so the weight needs no model of the environment:
+因此，来自旧策略的数据，每条轨迹按其似然比（likelihood ratio）加权，可以无偏（unbiased）地估计新策略的回报。一条轨迹的概率（probability）是起始状态的概率、策略的动作概率以及环境转移（transition）概率的乘积，如 :numref:`sec_policygradient`。在这个比里，除了策略之外一切都消去，所以这个权重不需要环境的模型（model）：
 
 $$\frac{P(\tau; \theta)}{P(\tau; \theta_{\textrm{old}})} = \prod_{t=0}^{T-1} \frac{\pi_\theta(a_t \mid s_t)}{\pi_{\theta_{\textrm{old}}}(a_t \mid s_t)}.$$
 :eqlabel:`eq_traj_ratio`
 
-### The Exploding Product
+### 爆炸的乘积（The Exploding Product）
 
-The estimator is unbiased, but its variance grows with the length of the episode. Consider a policy that ignores the state, collects data with $\pi_{\theta_{\textrm{old}}} = (0.5, 0.5)$, and is evaluated at $\pi_\theta = (0.6, 0.4)$. Each factor of :eqref:`eq_traj_ratio` is $1.2$ or $0.8$ with equal probability, so its mean is $1$ and its mean square is $(1.44 + 0.64)/2 = 1.04$. The factors of different steps are independent, so the trajectory weight $W_T$ of an episode of $T$ steps has mean $1$ and variance
+这个估计器是无偏的，但它的方差随回合的长度增长。考虑一个忽略状态的策略，用 $\pi_{\theta_{\textrm{old}}} = (0.5, 0.5)$ 收集数据，并在 $\pi_\theta = (0.6, 0.4)$ 处评估。:eqref:`eq_traj_ratio` 的每个因子以相等概率取 $1.2$ 或 $0.8$，所以它的均值是 $1$，均方是 $(1.44 + 0.64)/2 = 1.04$。不同步的因子相互独立，所以 $T$ 步回合的轨迹权重 $W_T$ 均值为 $1$，方差为
 
 $$\textrm{Var}[W_T] = 1.04^T - 1,$$
 
-which is about $0.5$ for $T = 10$, about $50$ for $T = 100$ and about $3 \times 10^8$ for CartPole's $500$ steps. A policy that differs from the data's policy by ten percentage points per decision thus cannot be evaluated from whole CartPole episodes: a handful of trajectories with large weights decide the estimate.
+$T = 10$ 时大约是 $0.5$，$T = 100$ 时大约是 $50$，CartPole 的 $500$ 步则大约是 $3 \times 10^8$。一个在每个决策上与数据的策略相差十个百分点的策略，因此无法用完整的 CartPole 回合来评估：少数几条权重很大的轨迹就决定了估计。
 
-### The Per-Step Surrogate
+### 逐步替代（The Per-Step Surrogate）
 
-The reward at step $t$ depends only on the actions taken up to step $t$, so the exact correction needs only the ratios $\rho_0 \cdots \rho_t$ for that reward, where
+第 $t$ 步的奖励（reward）只依赖于直到第 $t$ 步所采取的动作，所以对这份奖励的精确修正只需要比率 $\rho_0 \cdots \rho_t$，其中
 
 $$\rho_t(\theta) = \frac{\pi_\theta(a_t \mid s_t)}{\pi_{\theta_{\textrm{old}}}(a_t \mid s_t)}.$$
 
-The product $\rho_0 \cdots \rho_{t-1}$ of the earlier ratios corrects for the states: it turns the old policy's distribution of $s_t$ into the new policy's. Dropping it, and keeping only $\rho_t$ for the action at $s_t$, gives a weight whose variance no longer grows with $t$. This one approximation evaluates the new policy's actions at the old policy's states. With an advantage estimate $\hat{A}_t^i$ for step $t$ of trajectory $i$, the resulting *surrogate objective* averages over all $N = \sum_i T_i$ steps of a batch of $n$ trajectories:
+较早比率的乘积 $\rho_0 \cdots \rho_{t-1}$ 修正的是状态：它把旧策略下 $s_t$ 的分布变成新策略的。丢掉它，只为 $s_t$ 处的动作保留 $\rho_t$，得到的权重其方差不再随 $t$ 增长。这一个近似，是在旧策略的状态上评估新策略的动作。以轨迹 $i$ 第 $t$ 步的优势（advantage）估计 $\hat{A}_t^i$，得到的*替代目标*（surrogate objective）对 $n$ 条轨迹的一批里全部 $N = \sum_i T_i$ 步取平均：
 
 $$\hat{L}(\theta) = \frac{1}{N} \sum_{i=1}^n \sum_{t=0}^{T_i-1} \rho_t^i(\theta)\ \hat{A}_t^i.$$
 :eqlabel:`eq_surrogate`
 
-The average over steps rather than over trajectories is what the code computes, and it makes the divergence constraint below a mean over states. At $\theta = \theta_{\textrm{old}}$ every ratio equals one and $\nabla_\theta \rho_t = \nabla_\theta \log \pi_\theta(a_t \mid s_t)$, so the gradient of $\hat{L}$ there points in the same direction as the estimator of :numref:`sec_baselines`: each score weighted by its advantage, with the factor $\gamma^t$ dropped, as every implementation since then has done. With advantages standardized to mean zero, $\hat{L}(\theta_{\textrm{old}}) = 0$ exactly. Away from $\theta_{\textrm{old}}$ the surrogate becomes less accurate, and the next question is how far it can be trusted.
+按步而不是按轨迹取平均，这是代码所计算的，它也使下面的散度约束成为状态上的均值。在 $\theta = \theta_{\textrm{old}}$ 处，每个比率都等于一，且 $\nabla_\theta \rho_t = \nabla_\theta \log \pi_\theta(a_t \mid s_t)$，所以 $\hat{L}$ 在那里的梯度与 :numref:`sec_baselines` 的估计器指向同一方向：每个得分按其优势加权，因子 $\gamma^t$ 被丢掉，此后的每一个实现都是这样做的。优势被标准化（standardize）到均值为零时，$\hat{L}(\theta_{\textrm{old}}) = 0$ 严格成立。一离开 $\theta_{\textrm{old}}$，替代目标就没那么准确，下一个问题是它能被信任多远。
 
-## Trust Regions
+## 信任域（Trust Regions）
 
-### The Performance Difference Lemma
+### 性能差引理（The Performance Difference Lemma）
 
-The surrogate evaluates the new policy's actions at the old policy's states. To see what this substitution changes, we compare the two returns exactly. Write $A^{\textrm{old}}(s,a)=Q^{\pi_{\theta_{\textrm{old}}}}(s,a)-V^{\pi_{\theta_{\textrm{old}}}}(s)$ for the old policy's advantage: how much better action $a$ is than the old policy's average at $s$, when the old policy acts afterward. The following lemma holds for episodes that end at a terminal state, and for continuing tasks with $\gamma < 1$. Our CartPole runs bootstrap at the 500-step time limit, as in :numref:`sec_deeprl`, so the objective they optimize is the continuing one.
+替代目标在旧策略的状态上评估新策略的动作。为了看出这个替换改变了什么，我们把两个回报精确地比较。把旧策略的优势写成 $A^{\textrm{old}}(s,a)=Q^{\pi_{\theta_{\textrm{old}}}}(s,a)-V^{\pi_{\theta_{\textrm{old}}}}(s)$：在 $s$ 处，动作 $a$ 比旧策略的平均好多少，而此后仍由旧策略来行动。下面的引理对结束于终止（terminal）状态的回合成立，也对 $\gamma < 1$ 的持续任务（continuing task）成立。我们的 CartPole 运行在 500 步的时限处自举（bootstrap），如 :numref:`sec_deeprl`，所以它们所优化的目标是持续的那一个。
 
-**Proposition** (performance difference lemma, :citet:`Kakade.Langford.2002`).
+**命题**（性能差引理，:citet:`Kakade.Langford.2002`）。
 
 $$
 J(\theta) - J(\theta_{\textrm{old}}) = \mathbb{E}_{\tau \sim P(\cdot;\, \theta)} \Big[ \sum_{t \geq 0} \gamma^t\, A^{\textrm{old}}(s_t, a_t) \Big].
 $$
 :eqlabel:`eq_perf_diff`
 
-**Proof.** Write $V$ for $V^{\pi_{\theta_{\textrm{old}}}}$. Along any trajectory the sum $\sum_t \gamma^t \big( r_t + \gamma V(s_{t+1}) - V(s_t) \big)$ telescopes: the interior $V$ terms cancel in pairs, and the last one is zero at a terminal state or vanishes as $t \to \infty$ when $\gamma < 1$. What remains is $R(\tau) - V(s_0)$. Now take expectations under $\tau \sim P(\cdot;\, \theta)$. Given $(s_t, a_t)$, the expectation of $r_t + \gamma V(s_{t+1})$ over the next state is $Q^{\pi_{\theta_{\textrm{old}}}}(s_t, a_t)$, by the Bellman equation of the old policy, so the term at step $t$ becomes $\gamma^t\, \mathbb{E}\big[ A^{\textrm{old}}(s_t, a_t) \big]$. On the other side, $\mathbb{E}[R(\tau)] = J(\theta)$, and $\mathbb{E}[V(s_0)] = J(\theta_{\textrm{old}})$ because both policies draw $s_0$ from the same start distribution. $\blacksquare$
+**证明.** 把 $V^{\pi_{\theta_{\textrm{old}}}}$ 写成 $V$。沿任意轨迹，和 $\sum_t \gamma^t \big( r_t + \gamma V(s_{t+1}) - V(s_t) \big)$ 呈望远镜式：内部的 $V$ 项成对消去，最后一项在终止状态为零，或者当 $\gamma < 1$ 时随 $t \to \infty$ 消失。剩下的是 $R(\tau) - V(s_0)$。现在在 $\tau \sim P(\cdot;\, \theta)$ 下取期望。给定 $(s_t, a_t)$，对下一状态取 $r_t + \gamma V(s_{t+1})$ 的期望，由旧策略的 Bellman 方程，等于 $Q^{\pi_{\theta_{\textrm{old}}}}(s_t, a_t)$，所以第 $t$ 步的项变成 $\gamma^t\, \mathbb{E}\big[ A^{\textrm{old}}(s_t, a_t) \big]$。另一边，$\mathbb{E}[R(\tau)] = J(\theta)$，而 $\mathbb{E}[V(s_0)] = J(\theta_{\textrm{old}})$，因为两个策略都从同一个起始分布抽取 $s_0$。$\blacksquare$
 
-The lemma says that the new policy improves by the old policy's advantages, summed along the new policy's own trajectories. Grouping its terms by state makes the comparison with the surrogate exact. Let $d^{\pi}_\gamma(s) = (1 - \gamma) \sum_{t \geq 0} \gamma^t \Pr(s_t = s)$ be the discounted state-occupancy distribution of :numref:`sec_policygradient`, the distribution of states a policy visits with step $t$ weighted by $\gamma^t$. Then
+引理说，新策略的改进，等于沿新策略自己的轨迹把旧策略的优势加起来。按状态把各项归组，与替代目标的比较就精确了。令 $d^{\pi}_\gamma(s) = (1 - \gamma) \sum_{t \geq 0} \gamma^t \Pr(s_t = s)$ 为 :numref:`sec_policygradient` 的折扣（discount）状态占据（state occupancy）分布，即一个策略所访问的状态的分布，第 $t$ 步以 $\gamma^t$ 加权。于是
 
 $$J(\theta) - J(\theta_{\textrm{old}}) = \frac{1}{1-\gamma} \sum_s d^{\pi_\theta}_\gamma(s) \sum_a \pi_\theta(a \mid s)\, A^{\textrm{old}}(s, a).$$
 
-The surrogate computes this sum with the old policy's occupancy $d^{\pi_{\theta_{\textrm{old}}}}_\gamma$ in place of the new one's; that substitution is its only error. The error depends on how much the state distribution moves, and that depends on how much the policy changes, not on how far the parameters move.
+替代目标计算这个和时，用旧策略的占据 $d^{\pi_{\theta_{\textrm{old}}}}_\gamma$ 替换新策略的占据；这个替换是它唯一的误差。误差取决于状态分布移动了多少，而这取决于策略改变了多少，不取决于参数移动了多远。
 
-### The Monotonic-Improvement Bound
+### 单调改进界（The Monotonic-Improvement Bound）
 
-Replacing the occupancy in the last display defines the population version of the surrogate,
+把上一式里的占据换掉，就定义了替代目标的总体（population）版本，
 
 $$\bar{L}(\theta) = \frac{1}{1-\gamma} \sum_s d^{\pi_{\theta_{\textrm{old}}}}_\gamma(s) \sum_a \pi_\theta(a \mid s)\, A^{\textrm{old}}(s, a),$$
 :eqlabel:`eq_pop_surrogate`
 
-of which $\hat{L}$ is the sampled estimate, without the factor $\gamma^t$. Since the old policy's advantage averages to zero at every state, $\bar{L}(\theta_{\textrm{old}}) = 0$. How far may $\theta$ move before $\bar{L}$ stops predicting the improvement? The answer is a bound in terms of the largest change of the action distribution at any state.
+$\hat{L}$ 是它的采样估计，没有因子 $\gamma^t$。因为旧策略的优势在每个状态上都平均为零，$\bar{L}(\theta_{\textrm{old}}) = 0$。$\theta$ 可以移动多远，$\bar{L}$ 才不再预测改进？答案是一个界，用任意状态上动作分布的最大改变来表示。
 
-**Proposition** (:citet:`Kakade.Langford.2002,Schulman.Levine.Abbeel.ea.2015`). *For $\gamma < 1$ and $A_{\max} = \max_{s, a} \lvert A^{\textrm{old}}(s, a) \rvert$,*
+**命题**（:citet:`Kakade.Langford.2002,Schulman.Levine.Abbeel.ea.2015`）。*对 $\gamma < 1$ 以及 $A_{\max} = \max_{s, a} \lvert A^{\textrm{old}}(s, a) \rvert$，*
 
 $$
 \begin{aligned}
@@ -165,9 +165,9 @@ J(\theta)\ &\geq\ J(\theta_{\textrm{old}}) + \bar{L}(\theta) \\
 $$
 :eqlabel:`eq_trpo_bound`
 
-The surrogate is right up to a penalty proportional to the largest Kullback--Leibler divergence between the old and new action distributions at any state. Exercise :exref:`ex_ppo-monotonic-bound` derives it by running the two policies side by side with coupled actions. Both sides of the bound equal $J(\theta_{\textrm{old}})$ at $\theta = \theta_{\textrm{old}}$, so any step that raises the right-hand side raises the true return: maximizing the bound gives monotonic improvement. The constant is too large to use as it stands. At $\gamma = 0.99$ it is $4 \cdot 0.99 / 0.01^2 \approx 40{,}000$ times $A_{\max}$, so the steps it certifies are tiny.
+替代目标是对的，误差不超过一项惩罚，该项与任意状态上旧、新动作分布之间的最大 Kullback--Leibler 散度成比例。练习 :exref:`ex_ppo-monotonic-bound` 让两个策略并排运行、动作相耦合（coupled），由此推导它。界的两边在 $\theta = \theta_{\textrm{old}}$ 处都等于 $J(\theta_{\textrm{old}})$，所以任何提高右端的步都提高真实回报：最大化这个界给出单调改进（monotonic improvement）。这个常数太大，不能照原样使用。在 $\gamma = 0.99$ 处，它是 $A_{\max}$ 的 $4 \cdot 0.99 / 0.01^2 \approx 40{,}000$ 倍，所以它能认证的步非常小。
 
-TRPO keeps the shape of the bound and replaces its pieces by quantities a batch can estimate. It maximizes the sampled surrogate subject to a budget $\Delta_{\textrm{KL}}$ on the mean divergence over the batch's states,
+TRPO 保留这个界的形状，并用一批数据能够估计的量替换其中各块。它最大化采样的替代目标，同时给这批数据的状态上的平均散度一个预算 $\Delta_{\textrm{KL}}$，
 
 $$
 \begin{aligned}
@@ -177,14 +177,14 @@ $$
 $$
 :eqlabel:`eq_trpo_constraint`
 
-with a mean in place of the maximum over all states and a chosen budget, typically $\Delta_{\textrm{KL}} = 0.01$, in place of the conservative coefficient. It solves this problem with a second-order method, which exercise :exref:`ex_ppo-trpo` builds from the pieces of this section. :numref:`fig_rl_trust_region` shows why the constraint lives in policy space.
+用均值代替全体状态上的最大值，并用一个选定的预算，通常是 $\Delta_{\textrm{KL}} = 0.01$，代替那个保守的系数。它用二阶方法（second-order method）解这个问题，练习 :exref:`ex_ppo-trpo` 用本节的零件把它搭出来。:numref:`fig_rl_trust_region` 说明为什么这个约束位于策略空间。
 
-![Bounding a policy update. Left: the surrogate $L$ is tangent to the true objective $J$ at $\theta_{\textrm{old}}$ but becomes inaccurate after a large policy change. The unconstrained maximizer of $L$ lowers $J$ from $0.82$ to $-0.38$, whereas the best point inside the shaded trust region, $D_{\textrm{KL}} \leq \Delta_{\textrm{KL}}$ (for one parameter an interval $\theta_{\textrm{old}} \pm \delta$), raises it to $1.52$. Right: for a three-action softmax policy, the second-order approximation $\frac{1}{2}\Delta\theta^\top F \Delta\theta \leq 0.02$ of the divergence constraint, with $F$ the Hessian of the divergence at $\theta_{\textrm{old}}$, is an ellipse in parameter space. Two parameter steps of equal Euclidean length change the policy by divergences of $0.009$ and $0.062$: the same parameter distance moves the policy about seven times as far in one direction as in the other.](../img/mdl-rl-trust-region.svg)
+![给一次策略更新加界。左：替代目标 $L$ 在 $\theta_{\textrm{old}}$ 处与真实目标 $J$ 相切，但在策略大幅改变之后变得不准确。$L$ 的无约束最大化者把 $J$ 从 $0.82$ 降到 $-0.38$，而阴影信任域内的最优点，$D_{\textrm{KL}} \leq \Delta_{\textrm{KL}}$（对一个参数而言是区间 $\theta_{\textrm{old}} \pm \delta$），把它提高到 $1.52$。右：对一个三动作的 softmax 策略，散度约束的二阶近似 $\frac{1}{2}\Delta\theta^\top F \Delta\theta \leq 0.02$（$F$ 是散度在 $\theta_{\textrm{old}}$ 处的海森矩阵（Hessian））在参数空间里是一个椭圆。两步欧几里得长度相等的参数步，使策略改变的散度分别为 $0.009$ 和 $0.062$：同样的参数距离，沿一个方向把策略移动的距离大约是另一个方向的七倍。](../img/mdl-rl-trust-region.svg)
 :label:`fig_rl_trust_region`
 
-### The Clipped Objective
+### 裁剪目标（The Clipped Objective）
 
-PPO replaces the constrained second-order problem by a first-order objective with a built-in limit. It does not clip the ratios themselves; it stops rewarding a sample once its ratio has moved beyond a band of half-width $\epsilon_{\textrm{clip}}$ around one:
+PPO 用一个自带限度的一阶目标，替换这个带约束的二阶问题。它并不裁剪比率本身；一旦某个样本（sample）的比率移出以一为中心、半宽为 $\epsilon_{\textrm{clip}}$ 的带（band），它就停止奖励这个样本：
 
 $$
 \begin{aligned}
@@ -194,26 +194,26 @@ L^{\textrm{CLIP}}(\theta) &= \frac{1}{N} \sum_{i,t} \min\Big( \rho_t^i(\theta)\,
 $$
 :eqlabel:`eq_ppo_clip`
 
-Consider one sample. If $\hat{A}_t > 0$, its contribution grows with $\rho_t$ only until $\rho_t = 1+\epsilon_{\textrm{clip}}$; beyond that the clipped term is the smaller one and its gradient is zero. If $\hat{A}_t < 0$, the threshold is $1-\epsilon_{\textrm{clip}}$. With the usual $\epsilon_{\textrm{clip}} = 0.2$ and an action the old policy chose with probability $0.5$, a sample with positive advantage stops rewarding the update once the new policy gives that action probability $0.6$; with negative advantage, once the probability falls to $0.4$. The minimum makes the limit one-sided: a change that lowers the objective is always counted, while further movement in the favorable direction adds nothing. :numref:`fig_rl_ppo_clip` plots one sample's contribution for both signs of the advantage.
+考虑一个样本。若 $\hat{A}_t > 0$，它的贡献只随 $\rho_t$ 增长到 $\rho_t = 1+\epsilon_{\textrm{clip}}$；超出之后，裁剪项是较小的那一个，它的梯度为零。若 $\hat{A}_t < 0$，阈值是 $1-\epsilon_{\textrm{clip}}$。取通常的 $\epsilon_{\textrm{clip}} = 0.2$，以及旧策略以概率 $0.5$ 选择的一个动作：优势为正的样本，一旦新策略把该动作的概率给到 $0.6$，就停止奖励这次更新；优势为负时，一旦概率降到 $0.4$。取最小值使这个限度成为单侧的：降低目标的改变总被计入，而沿有利方向的进一步移动什么也不增加。:numref:`fig_rl_ppo_clip` 对优势的两种符号，画出一个样本的贡献。
 
-![One sample's contribution to the clipped objective :eqref:`eq_ppo_clip` against the ratio $\rho_t$. For positive advantage it stops increasing above $1+\epsilon_{\textrm{clip}}$; for negative advantage it stops increasing below $1-\epsilon_{\textrm{clip}}$. On the other side of one the minimum keeps the unclipped term, so a change that lowers the objective is never hidden.](../img/mdl-rl-ppo-clip.svg)
+![一个样本对裁剪目标 :eqref:`eq_ppo_clip` 的贡献，以比率 $\rho_t$ 为横轴。优势为正时，它在 $1+\epsilon_{\textrm{clip}}$ 以上停止增加；优势为负时，它在 $1-\epsilon_{\textrm{clip}}$ 以下停止增加。在一的另一侧，最小值保留未裁剪项，所以降低目标的改变从不会被藏起来。](../img/mdl-rl-ppo-clip.svg)
 :label:`fig_rl_ppo_clip`
 
-Because the ratio itself is not clipped, it can still leave the band, for two reasons. All samples share the network's parameters, so a step taken for one sample moves the ratios of the others; and Adam's momentum keeps moving the parameters for a few steps after a sample's gradient has become zero. :citet:`Engstrom.Ilyas.Santurkar.ea.2020` measured that PPO's ratios do leave the band and that its divergence per update is not held below any fixed budget. The clip is therefore an incentive rather than a constraint, and unlike :eqref:`eq_trpo_bound` it guarantees no improvement. What it does permit is several passes of optimization over one batch without rewarding ever larger changes of individual action probabilities.
+因为比率本身没有被裁剪，它仍然可以离开这个带，原因有两个。所有样本共享网络的参数，所以为了一个样本而走的一步会移动其他样本的比率；而且自适应矩估计（Adam）的动量（momentum）在某个样本的梯度已经变为零之后，还会让参数再移动几步。:citet:`Engstrom.Ilyas.Santurkar.ea.2020` 测得，PPO 的比率确实会离开这个带，而且它每次更新的散度并不被压在任何固定预算之下。因此裁剪是一种激励，而不是约束，而且与 :eqref:`eq_trpo_bound` 不同，它不保证有改进。它所允许的，是在一批数据上做几遍优化，同时不去奖励单个动作概率越来越大的改变。
 
-### The Entropy Bonus
+### 熵奖励（The Entropy Bonus）
 
-Implementations often add a small *entropy bonus*, a weight `entropy_coef` times the mean entropy of the action distributions at the batch's states. The bonus pushes probabilities away from zero and one, where, as in the two-action example, the frequently chosen action has a small score and recovery is slow. The entropy of a distribution over $K$ actions is $\log K$ minus its divergence from the uniform distribution, so the bonus is a penalty on the distance from the uniform policy.
+实现常常加上一个小的*熵奖励*（entropy bonus），即权重 `entropy_coef` 乘以这批数据的状态上动作分布的平均熵（entropy）。这个奖励把概率从零和一推开；在那里，如两动作的例子，经常被选中的动作得分很小，恢复很慢。$K$ 个动作上一个分布的熵，是 $\log K$ 减去它与均匀分布（uniform distribution）的散度，所以这个奖励是对离开均匀策略的距离的惩罚。
 
-## PPO in Practice
+## 实践中的 PPO（PPO in Practice）
 
-### The Advantage Estimate
+### 优势估计（The Advantage Estimate）
 
-Any advantage estimate can fill the place of $\hat{A}$ in :eqref:`eq_ppo_clip`. We use generalized advantage estimation (GAE) from :numref:`sec_actorcritic`: `Batch.gae` sums the TD errors $\delta_t = r_t + \gamma \hat{V}(s_{t+1}) - \hat{V}(s_t)$ of the critic backward through each episode with weights $(\gamma\lambda)^k$, and $\lambda$ sets how far ahead each advantage looks. That section found the error of this estimate smallest near $\lambda = 0.9$ to $0.95$; $0.95$ is also the setting of the PPO paper. The advantages are computed with the critic as it stands before it is fit to the batch, the order of the GAE paper :cite:`Schulman.Moritz.Levine.ea.2016`. `td_weight` of :numref:`sec_actorcritic` used the opposite order, because its actor's weight was the one-step TD error, which rests entirely on the critic. At $\lambda = 0.95$ the advantage is mostly the batch's own sampled rewards and leans little on the critic, so the order changes no result of this section, and we follow the paper.
+任何优势估计都可以填进 :eqref:`eq_ppo_clip` 里 $\hat{A}$ 的位置。我们用 :numref:`sec_actorcritic` 的广义优势估计（generalized advantage estimation, GAE）：`Batch.gae` 把评论家（critic）的时序差分（temporal difference, TD）误差 $\delta_t = r_t + \gamma \hat{V}(s_{t+1}) - \hat{V}(s_t)$ 以权重 $(\gamma\lambda)^k$ 沿每个回合反向求和，$\lambda$ 设定每个优势向前看多远。那一节发现，这个估计的误差在 $\lambda = 0.9$ 到 $0.95$ 附近最小；$0.95$ 也是 PPO 论文的设定。优势用拟合到这批数据之前、评论家当时的样子来计算，这是 GAE 论文的顺序 :cite:`Schulman.Moritz.Levine.ea.2016`。:numref:`sec_actorcritic` 的 `td_weight` 用的是相反的顺序，因为它的演员（actor）的权重是一步 TD 误差，完全依赖于评论家。在 $\lambda = 0.95$ 处，优势主要是这批数据自己采样到的奖励，对评论家依赖很少，所以顺序不改变本节的任何结果，我们遵循论文。
 
-### The Implementation
+### 实现（The Implementation）
 
-We keep the CartPole setup of :numref:`sec_actorcritic`. The agent is `ActorCritic.mlp(4, 2)` of :numref:`sec_deeprl`: a policy network and a value network, each with one hidden layer of 64 tanh units and its own Adam optimizer with learning rate $10^{-2}$. Each update collects a batch of eight episodes, and the critic takes `critic_steps = 20` regression passes on it. Three hyperparameters are new: `num_epochs = 20` passes of the actor over each batch, the half-width `epsilon_clip = 0.2` of the band, and the entropy weight `entropy_coef = 0.01`. Twenty passes is also the CartPole setting of the RL Baselines3 Zoo :cite:`Raffin.Hill.Gleave.ea.2021`, but the zoo's learning rate is $10^{-3}$, ten times smaller than ours. At our rate each pass moves the policy far, which makes training fast and is the setting in which the clip matters; the ablation below shows what happens without it.
+我们保留 :numref:`sec_actorcritic` 的 CartPole 设定。智能体是 :numref:`sec_deeprl` 的 `ActorCritic.mlp(4, 2)`：一个策略网络和一个价值网络（value network），各有一个 64 个 tanh 单元的隐藏层（hidden layer），以及各自学习率（learning rate）为 $10^{-2}$ 的 Adam 优化器。每次更新收集八个回合的一批，评论家在上面做 `critic_steps = 20` 遍回归（regression）。三个超参数（hyperparameter）是新的：演员对每批数据的 `num_epochs = 20` 遍，带的半宽 `epsilon_clip = 0.2`，以及熵权重 `entropy_coef = 0.01`。二十遍也是 RL Baselines3 Zoo 在 CartPole 上的设定 :cite:`Raffin.Hill.Gleave.ea.2021`，但那个 zoo 的学习率是 $10^{-3}$，比我们的小十倍。按我们的学习率，每一遍都把策略移动得很远，这让训练变快，也正是裁剪起作用的设定；下面的消融（ablation）显示没有它会怎样。
 
 ```{.python .input #ppo-the-implementation-1}
 %%tab pytorch, jax
@@ -224,7 +224,7 @@ def cartpole_agent(seed):
     return d2l.ActorCritic.mlp(4, 2, seed=seed)
 ```
 
-The per-sample objective is passed to the update as a function. `clipped_surrogate` is :eqref:`eq_ppo_clip`, and `plain_surrogate`, the term $\rho_t \hat{A}_t$ alone, serves the ablation below; both take the half-width $\epsilon_{\textrm{clip}}$ of the band, which only the first one uses.
+逐样本的目标作为函数传给更新。`clipped_surrogate` 就是 :eqref:`eq_ppo_clip`，而 `plain_surrogate`，即单独一项 $\rho_t \hat{A}_t$，供下面的消融使用；两者都接收带的半宽 $\epsilon_{\textrm{clip}}$，只有前者用到它。
 
 ```{.python .input #ppo-the-implementation-3}
 %%tab pytorch
@@ -250,7 +250,7 @@ def plain_surrogate(rho, adv, epsilon):  #@save
     return rho * adv
 ```
 
-`ppo_epochs` receives a batch's states and actions together with the two quantities frozen before reuse: the advantages and the collecting policy's log-probabilities `logp_old`. It takes `num_epochs` steps of the actor's optimizer `opt_pi` on the negated mean surrogate minus the entropy bonus. The entropy needs the whole distribution at each state, so the update computes the log-softmax over all actions once and reads $\log\pi_\theta(a_t \mid s_t)$ from it. Before each pass it records one row of diagnostics: the fraction of ratios outside the band, the sample mean of $\log\pi_{\theta_{\textrm{old}}}-\log\pi_\theta$, and the mean entropy. The second number is called the *approximate KL*: its expectation under the old policy is the divergence $D_{\textrm{KL}}(\pi_{\theta_{\textrm{old}}} \Vert \pi_\theta)$ at the visited states, although on a finite batch it can come out negative. Since the row is recorded before the pass, the first row is always zero, zero and the old policy's entropy.
+`ppo_epochs` 接收一批数据的状态和动作，以及复用之前冻结的两个量：优势，以及收集策略的对数概率 `logp_old`。它在负的平均替代目标减去熵奖励上，走演员优化器 `opt_pi` 的 `num_epochs` 步。熵需要每个状态上的整个分布，所以更新对全部动作计算一次 log-softmax，并从中读取 $\log\pi_\theta(a_t \mid s_t)$。每一遍之前，它记录一行诊断（diagnostics）：落在带外的比率所占的比例，$\log\pi_{\theta_{\textrm{old}}}-\log\pi_\theta$ 的样本均值，以及平均熵。第二个数称为*近似 KL*（approximate KL）：它在旧策略下的期望，是所访问状态上的散度 $D_{\textrm{KL}}(\pi_{\theta_{\textrm{old}}} \Vert \pi_\theta)$，尽管在有限的一批上它可能算出来是负的。因为这一行记在这一遍之前，第一行永远是零、零，以及旧策略的熵。
 
 ```{.python .input #ppo-the-implementation-4}
 %%tab pytorch
@@ -313,10 +313,10 @@ def ppo_epochs(ac, obs, act, adv, logp_old, epsilon, num_epochs,  #@save
 ```
 
 :begin_tab:`jax`
-`ppo_epochs` pads the batch to a bucket length with `d2l.padded` (:numref:`sec_utils`), which also returns a mask of the real rows; `_ppo_step` leaves the padded rows out of every mean, so the compiled step is reused across batches of different lengths. The surrogate is a static argument of the compiled step, so each of the two surrogates compiles once. The diagnostics stay on the device until all passes are done.
+`ppo_epochs` 用 `d2l.padded`（:numref:`sec_utils`）把这批数据填充到一个桶（bucket）长度，后者还返回真实行的掩码（mask）；`_ppo_step` 把填充行排除在每一个均值之外，所以编译好的这一步可以在不同长度的批次之间复用。替代目标是编译步的静态参数，所以两种替代目标各编译一次。诊断留在设备（device）上，直到所有遍都做完。
 :end_tab:
 
-The training loop is the actor-critic loop of :numref:`sec_actorcritic` with its single actor step replaced by `ppo_epochs` and the advantages computed before the critic's passes. `rollout` plays eight episodes into a `Batch`. The loop then computes the advantages with `Batch.gae` and the current critic, and standardizes them over the batch with `standardize`. It also reads `logp_old` with `log_prob_np`, which returns $\log \pi(a \mid s)$ for given states and actions as a NumPy array. Next the critic takes its regression passes toward the $\lambda$-return target with `Batch.lambda_return` of :numref:`sec_actorcritic` and `fit_value` of :numref:`sec_deeprl`, and finally the actor takes its passes. Each update yields the environment steps spent so far and the batch's mean return. The diagnostics of each batch go to a list `diag` that the caller passes in; `CLIPPED`, `KL` and `ENTROPY` name their three columns.
+训练循环是 :numref:`sec_actorcritic` 的演员–评论家（actor-critic）循环，只是把其中单次的演员步换成 `ppo_epochs`，并且在评论家的各遍之前计算优势。`rollout` 把八个回合放进一个 `Batch`。循环随后用 `Batch.gae` 和当前评论家计算优势，并用 `standardize` 在这批上把它们标准化。它还用 `log_prob_np` 读取 `logp_old`，后者对给定的状态和动作返回 $\log \pi(a \mid s)$，结果是一个 NumPy 数组。接下来，评论家朝着 $\lambda$-回报目标做它的回归遍，用的是 :numref:`sec_actorcritic` 的 `Batch.lambda_return` 和 :numref:`sec_deeprl` 的 `fit_value`，最后演员做它的各遍。每次更新给出到目前为止花费的环境步，以及这批的平均回报。每批的诊断进入调用者传入的列表 `diag`；`CLIPPED`、`KL` 和 `ENTROPY` 命名它们的三列。
 
 ```{.python .input #ppo-the-implementation-5}
 %%tab pytorch, jax
@@ -342,10 +342,10 @@ def train_ppo(seed, ac, diag, surrogate=clipped_surrogate,
         yield steps, float(b.episode_returns().mean())
 ```
 
-### Reuse against Environment Steps
+### 复用与环境步（Reuse against Environment Steps）
 :label:`subsec_ppo_reuse`
 
-How many environment steps does reuse save? We train clipped PPO with one, four and twenty passes per batch, on eight seeds each, stop each run once it has spent 50,000 environment steps, and plot the batch's mean return against the steps spent so far. With one pass every ratio equals one and the clip never acts, so that arm is close to the $\lambda$ sweep of :numref:`sec_actorcritic`, with an entropy bonus, no cap on the gradient, and the advantages computed before the critic's passes. As there, `d2l.on_grid` places each run on a common grid of steps. These runs need no diagnostics, so each gets an empty list.
+复用省下多少环境步？我们用每批一、四、二十遍训练裁剪的 PPO，每种八个随机种子（seed），一旦某次运行花掉 50,000 个环境步就停下来，并把这批的平均回报对着到目前为止花费的步数作图。只有一遍时，每个比率都等于一，裁剪从不动作，所以这一实验臂（arm）接近 :numref:`sec_actorcritic` 的 $\lambda$ 扫描，带有熵奖励，梯度没有上限，优势在评论家的各遍之前计算。和那里一样，`d2l.on_grid` 把每次运行放到一个共同的步数网格上。这些运行不需要诊断，所以每次得到一个空列表。
 
 ```{.python .input #ppo-reuse-against-environment-steps-1}
 %%tab pytorch, jax
@@ -364,8 +364,7 @@ for e in (1, 4, 20):
     reuse[f'{e} epoch' + 's' * (e > 1)] = d2l.on_grid(runs_e, grid, 1)
 ```
 
-Plotting the interpolated return curves in `reuse` against `grid` shows how
-batch reuse trades extra gradient passes for fewer environment interactions:
+把 `reuse` 里插值后的回报曲线对着 `grid` 作图，显示批量复用怎样用额外的梯度遍换取更少的环境交互：
 
 ```{.python .input #ppo-reuse-against-environment-steps-2}
 %%tab pytorch, jax
@@ -373,12 +372,12 @@ d2l.plot_curves(reuse, xlabel='environment steps',
                 ylabel='mean return of the batch', x=grid, reference=500)
 ```
 
-Reusing each batch for four epochs reaches the ceiling in about half the environment steps that one epoch needs, roughly 25,000 against 50,000 or more, and in about half the updates; within the 50,000-step budget the one-epoch median stays just short of the ceiling. Going on to twenty epochs changes little by comparison, and no clipped run collapses. The gain comes from the batch: a batch of a few thousand steps holds more information than one gradient step can extract, and the clip lets the optimizer take several steps without moving any action probability too far.
+把每批数据复用四轮（epoch），大约用一轮所需环境步的一半就到达天花板，大约是 25,000 对 50,000 或更多，更新次数也大约是一半；在 50,000 步的预算内，一轮的中位数（median）刚好够不到天花板。再增加到二十轮，相比之下改变不大，而且没有一次裁剪的运行崩溃。收益来自这批数据：几千步的一批所含的信息，多于一步梯度所能提取的，而裁剪让优化器走好几步，同时不把任何动作概率移动得太远。
 
-### The Clipping Ablation
+### 裁剪消融（The Clipping Ablation）
 :label:`subsec_ppo_ablation`
 
-Four passes are enough to collect most of the gain; at our learning rate, twenty passes move the policy a long way within one batch. Does the clip matter there? We train twenty-epoch PPO on the same eight seeds with the clip on, keeping the trained agents for later checks and the full diagnostics for the next subsection:
+四遍就足以收集大部分收益；按我们的学习率，二十遍会在一批之内把策略移动很长一段。裁剪在那里要紧吗？我们在同样的八个随机种子上训练二十轮的 PPO，裁剪打开，把训练好的智能体留作后面的检查，并把完整的诊断留给下一小节：
 
 ```{.python .input #ppo-the-ablation-1}
 %%tab pytorch, jax
@@ -390,7 +389,7 @@ runs['clipped (PPO)'] = np.array(
      for s in range(num_seeds)])
 ```
 
-Then the control, identical in every line except that the surrogate is unclipped. Each arm's diagnostics are then reshaped to (seed, update, epoch, column):
+然后是对照，除了替代目标未经裁剪之外，每一行都相同。随后每个实验臂的诊断被重塑为 (seed, update, epoch, column)：
 
 ```{.python .input #ppo-the-ablation-2}
 %%tab pytorch, jax
@@ -402,7 +401,7 @@ diag = {arm: np.reshape(d, (num_seeds, num_updates, num_epochs, 3))
         for arm, d in diag.items()}
 ```
 
-Two criteria summarize each run. A run *holds* the task if its batch return, once it first reaches 475, never again falls below 250, half the maximum. A run ends *dead* if its last ten updates average below a return of 100:
+两个判据概括每次运行。一次运行*守住*任务，是指它的批量回报一旦首次达到 475，就再也不掉到 250 以下，即最大值的一半。一次运行以*死掉*结束，是指它最后十次更新的平均回报低于 100：
 
 ```{.python .input #ppo-the-ablation-3}
 %%tab pytorch, jax
@@ -417,9 +416,7 @@ for name, r in runs.items():
           f'{int(dead.sum())} end dead')
 ```
 
-Plotting the batch return trajectories `r[:, :, 1]` across all updates
-contrasts the steady plateau of `'clipped (PPO)'` with the collapse of
-`'no clip'`:
+把全部更新上的批量回报轨迹 `r[:, :, 1]` 作图，对照 `'clipped (PPO)'` 平稳的平台与 `'no clip'` 的崩溃：
 
 ```{.python .input #ppo-the-ablation-4}
 %%tab pytorch, jax
@@ -428,9 +425,9 @@ d2l.plot_curves({name: r[:, :, 1] for name, r in runs.items()},
                 reference=500)
 ```
 
-At twenty epochs and a learning rate of $10^{-2}$, every clipped seed reaches the ceiling and holds it. Without the clip, hardly any seed holds it, and some end dead. Over 64 seeds outside the notebook, about one run in twenty holds the task and about half end dead, most of them at a return of about 9, the length of an episode in which the cart is pushed the same way at every step. Eight seeds are too few to show these rates reliably, and the count of dead runs printed above can fall well short of half. Repeated unclipped passes drive the policy into saturation, where, as in the two-action example, the gradient of the chosen action's log-probability is small; the next batches are then collected by the saturated policy, and they rarely contain the actions that would reverse it. The PPO paper's own ablation found the same: its variant with neither a clip nor a penalty was the worst of all those it tested :cite:`Schulman.Wolski.Dhariwal.ea.2017`. The large learning rate is what makes the clip necessary. At an actor learning rate of $10^{-3}$, ten times smaller, unclipped PPO no longer collapses on any of ten seeds and reaches the ceiling as fast as clipped PPO, and at $3 \times 10^{-4}$ the clip almost never acts. Both rates are slower than ours, however: they need about 35,000 to 40,000 and about 85,000 to 90,000 steps to the ceiling, against about 24,000 here. The large rate makes training fast, and the clip makes the large rate safe.
+在二十轮、学习率 $10^{-2}$ 时，每一个裁剪的随机种子都到达天花板并守住它。没有裁剪，几乎没有随机种子守住，有些以死掉结束。在笔记本（notebook）之外的 64 个随机种子上，大约二十次运行里有一次守住任务，大约一半以死掉结束，其中大多数的回报大约是 9，即小车每一步都被推向同一方向的那个回合的长度。八个随机种子太少，不能可靠地显示这些比率，上面打印的死掉运行数可能远少于一半。反复的未裁剪遍把策略推进饱和；在那里，如两动作的例子，被选动作的对数概率的梯度很小；随后的批次就由饱和的策略收集，它们很少包含能把策略扳回来的动作。PPO 论文自己的消融发现了同样的事：既无裁剪也无惩罚的变体，是它测试过的所有变体里最差的 :cite:`Schulman.Wolski.Dhariwal.ea.2017`。大的学习率正是使裁剪成为必要的原因。演员学习率为 $10^{-3}$、小十倍时，未裁剪的 PPO 在十个随机种子上不再崩溃，并且和裁剪的 PPO 一样快地到达天花板；在 $3 \times 10^{-4}$ 处，裁剪几乎从不动作。然而两种学习率都比我们的慢：它们到达天花板大约需要 35,000 到 40,000 步，以及大约 85,000 到 90,000 步，而这里大约是 24,000 步。大的学习率让训练很快，裁剪则让大的学习率安全。
 
-How often does the clip act? Each update checks every sample once per epoch, and the first epoch begins with $\rho_t=1$ for every sample. We report the fraction of all per-epoch checks outside the band and the same fraction at the last epoch of each batch:
+裁剪多久动作一次？每次更新在每一轮对每个样本检查一次，而第一轮开始时每个样本都有 $\rho_t=1$。我们报告全部逐轮检查中落在带外的比例，以及每批最后一轮的同一比例：
 
 ```{.python .input #ppo-the-ablation-5}
 %%tab pytorch, jax
@@ -441,12 +438,12 @@ for name, d in diag.items():
           f'of each batch')
 ```
 
-For the clipped runs both counts are near one check in twenty. In the unclipped control ratios leave the band several times as often, and more often at the last epoch of a batch than on average, because nothing stops them from moving further at every pass.
+对裁剪的运行，两个计数都接近二十次检查里有一次。在未裁剪的对照里，比率离开这个带的次数是好几倍，而且在一批的最后一轮比平均更频繁，因为没有什么阻止它们在每一遍进一步移动。
 
-### Training Diagnostics
+### 训练诊断（Training Diagnostics）
 :label:`subsec_ppo_diagnostics`
 
-:numref:`sec_deeprl` showed that the value of a policy-gradient loss says nothing about progress: it stays near zero while the return climbs from 20 to 500. What deserves watching are measurements of the update itself, and `diag` already holds them for every run, seed, update and epoch. We first average over the updates and look at one batch's twenty epochs:
+:numref:`sec_deeprl` 表明，策略梯度损失（loss）的值说明不了进展：回报从 20 爬到 500 时，它仍停在零附近。值得看的是对更新本身的测量，而 `diag` 已经为每一次运行、每一个随机种子、每一次更新和每一轮保存了它们。我们先对更新取平均，看一批的二十轮：
 
 ```{.python .input #ppo-how-to-know-your-rl-is-broken-1}
 %%tab pytorch, jax
@@ -463,9 +460,9 @@ for name, d in diag.items():
           f'{np.median(d[:, :, -1, KL]):.3f}')
 ```
 
-Within a batch the fraction outside the band is exactly zero at the first epoch, where every ratio equals one. It rises to a peak around the fifth or sixth epoch and then falls to about half the peak by the twentieth. The fall comes from the one-sided minimum. A sample whose ratio has left the band on the losing side keeps the gradient of its unclipped term, which pulls the ratio back, while a sample past the band on the winning side gets no gradient and stays where it is. The approximate KL has the same shape and is about ten times smaller; the cell prints its peak. Without the clip the divergence keeps growing at every pass, and at the last epoch of a batch it is typically tens of times the clipped run's.
+在一批之内，带外比例在第一轮精确为零，那时每个比率都等于一。它在第五或第六轮附近升到峰值，然后到第二十轮降到大约峰值的一半。下降来自单侧的最小值。比率已经在不利一侧离开这个带的样本，保留其未裁剪项的梯度，这个梯度把比率拉回来；而在有利一侧越过这个带的样本得不到梯度，就停在原地。近似 KL 有同样的形状，并且大约小十倍；这个单元打印它的峰值。没有裁剪，散度在每一遍持续增长，在一批的最后一轮，它通常是裁剪运行的几十倍。
 
-Across updates, the entropy of the clipped policies tells how decisive they have become:
+跨更新来看，裁剪策略的熵说明它们变得多么果断：
 
 ```{.python .input #ppo-training-diagnostics-1}
 %%tab pytorch, jax
@@ -476,9 +473,9 @@ print(f'clipped: entropy {clipped[:, :5, :, ENTROPY].mean():.2f} over the '
       f'last five')
 ```
 
-The entropy of the clipped runs falls from about $0.65$ nats to about $0.25$: the policy becomes more decisive as it learns, and the entropy bonus slows this without stopping it. The unclipped runs lose their entropy much faster, which is the saturation that ends the runs that die.
+裁剪运行的熵从大约 $0.65$ 奈特（nat）降到大约 $0.25$：策略在学习中变得更果断，熵奖励减慢了这一点，但没有阻止它。未裁剪的运行失去熵要快得多，这就是让那些死掉的运行结束的饱和。
 
-The summary fractions hide how the ratios are distributed. We take two identical fresh agents at the start of training, where the drift within a batch is largest, give both the same batch with the same frozen advantages and log-probabilities, and take twenty passes with the clip on in one and off in the other, reading every ratio after each pass. A third twin, `collector`, collects the batch and stays as it is, the old policy of every ratio:
+这些概括性的比例藏起了比率是怎样分布的。我们在训练开始时取两个相同的全新智能体，那时一批之内的漂移最大，给两者同一批数据、同样冻结的优势和对数概率，一个打开裁剪、一个关掉，各走二十遍，每一遍之后读取每一个比率。第三个孪生 `collector` 收集这批数据并保持原样，它是每一个比率的旧策略：
 
 ```{.python .input #ppo-how-to-know-your-rl-is-broken-2}
 %%tab pytorch, jax
@@ -501,7 +498,7 @@ for arm, surrogate in arms.items():
     rhos[arm] = np.array(R)
 ```
 
-`d2l.plot_hist` (:numref:`sec_utils`) overlays the histograms of the two sets of ratios after the last pass and marks the band edges with dashed lines:
+`d2l.plot_hist`（:numref:`sec_utils`）把最后一遍之后两组比率的直方图（histogram）叠在一起，并用虚线标出带的边缘：
 
 ```{.python .input #ppo-how-to-know-your-rl-is-broken-3}
 %%tab pytorch, jax
@@ -511,7 +508,7 @@ d2l.plot_hist({arm: r[-1] for arm, r in rhos.items()},
               vlines=(1 - epsilon_clip, 1 + epsilon_clip))
 ```
 
-After twenty passes the clipped agent's ratios stay near one, with a minority beyond the dashed band edges. The unclipped ratios pile up near zero, and most of the others lie far above the band, up to about two or three. A ratio of two or three is $1/\pi_{\theta_{\textrm{old}}}(a)$ for an action that the fresh policy chose with probability a half or a third and the new policy chooses almost always; a ratio near zero belongs to the other action. How much is such a reweighted batch still worth? The *effective sample size* of $n$ importance weights answers this, $N_{\textrm{eff}} = 1 / \sum_j \bar{w}_j^2$, where $\bar{w}_j$ is the ratio of step $j$ divided by the sum of all the batch's ratios. It equals $n$ when all weights are equal and one when a single weight dominates.
+二十遍之后，裁剪智能体的比率停在一附近，少数越过虚线标出的带边缘。未裁剪的比率堆积在零附近，其余大多数远在带之上，大约到二或三。二或三的比率是 $1/\pi_{\theta_{\textrm{old}}}(a)$，对应一个全新策略以二分之一或三分之一的概率选择、而新策略几乎总是选择的动作；接近零的比率属于另一个动作。这样重新加权的一批还值多少？$n$ 个重要性权重（importance weight）的*有效样本量*（effective sample size）回答这个问题，$N_{\textrm{eff}} = 1 / \sum_j \bar{w}_j^2$，其中 $\bar{w}_j$ 是第 $j$ 步的比率除以这批全部比率之和。所有权重相等时它等于 $n$，单个权重占主导时它等于一。
 
 ```{.python .input #ppo-how-to-know-your-rl-is-broken-4}
 %%tab pytorch, jax
@@ -527,7 +524,7 @@ print(f'after {num_epochs} epochs the batch is worth '
       + f' of its {len(batch)} steps')
 ```
 
-With the clip the weights stay nearly equal through the twentieth epoch. Without it the effective sample size falls well below the clipped arm's, to about half the batch. Saturation explains the value. Suppose the new policy picks an action $a^*(s)$ with certainty. A sample at $s$ then has weight $1/\pi_{\theta_{\textrm{old}}}(a^* \mid s)$ if its action was $a^*$, which happens with probability $\pi_{\theta_{\textrm{old}}}(a^* \mid s)$, and weight zero otherwise. The mean weight is one and the mean squared weight is $1/\pi_{\theta_{\textrm{old}}}(a^* \mid s)$, so as the batch grows $N_{\textrm{eff}}/n$ approaches the harmonic mean of $\pi_{\theta_{\textrm{old}}}(a^* \mid s)$ over the visited states. For a fresh policy that is nearly uniform over two actions, that is about one half. To check this we need the probabilities of all actions, not only of the sampled one; `action_probs` returns them as a NumPy array, and the untrained twin `collector` is the collecting policy.
+有裁剪时，权重直到第二十轮都几乎相等。没有它，有效样本量掉到远低于裁剪实验臂，大约是这批的一半。饱和解释了这个值。假设新策略确定地挑选动作 $a^*(s)$。那么 $s$ 处的一个样本，若其动作是 $a^*$，权重为 $1/\pi_{\theta_{\textrm{old}}}(a^* \mid s)$，而这以概率 $\pi_{\theta_{\textrm{old}}}(a^* \mid s)$ 发生，否则权重为零。平均权重是一，均方权重是 $1/\pi_{\theta_{\textrm{old}}}(a^* \mid s)$，所以随着批量增长，$N_{\textrm{eff}}/n$ 趋近于所访问状态上 $\pi_{\theta_{\textrm{old}}}(a^* \mid s)$ 的调和平均（harmonic mean）。对一个在两个动作上近乎均匀的全新策略，这大约是二分之一。要核对这一点，我们需要全部动作的概率，而不只是被采样的那一个；`action_probs` 把它们作为 NumPy 数组返回，未经训练的孪生 `collector` 就是收集策略。
 
 ```{.python .input #ppo-the-implementation-2}
 %%tab pytorch
@@ -545,7 +542,7 @@ def action_probs(ac, obs):
 ```
 
 :begin_tab:`jax`
-`action_probs` runs the policy through `d2l.forward_np` (:numref:`sec_utils`), the compiled forward pass that `act` uses.
+`action_probs` 通过 `d2l.forward_np`（:numref:`sec_utils`）运行策略，这是 `act` 所用的、编译好的前向传播（forward pass）。
 :end_tab:
 
 ```{.python .input #ppo-training-diagnostics-2}
@@ -560,9 +557,9 @@ print(f'harmonic mean of the old probability of that choice: '
       f'{1 / (1 / p_star).mean():.2f}')
 ```
 
-The unclipped policy is close to deterministic, and the harmonic mean lies within about a tenth of the unclipped arm's effective sample size, slightly below it because the policy is not quite deterministic. The effective sample size counts how evenly the weights are spread; it ignores the advantages and the states the new policy would visit, so it complements the divergence and the clip fraction rather than replacing them.
+未裁剪的策略接近确定性（deterministic），调和平均与未裁剪实验臂的有效样本量相差大约十分之一以内，略低一些，因为策略并不完全确定。有效样本量计数的是权重摊得有多均匀；它忽略优势以及新策略会访问的状态，所以它补充散度和裁剪比例（clip fraction），而不是取代它们。
 
-Finally, a trained clipped agent, acting greedily on the most probable action to remove the noise of sampling, should balance the pole to the time limit:
+最后，一个训练好的裁剪智能体，贪心（greedy）地按照最可能的动作来行动，以去掉采样的噪声，应当把杆平衡到时限：
 
 ```{.python .input #ppo-how-to-know-your-rl-is-broken-5}
 %%tab pytorch, jax
@@ -572,10 +569,10 @@ score = d2l.evaluate(env, ac.act_greedy, num_episodes=100)
 print(f'greedy mean return over 100 episodes: {score:.0f}')
 ```
 
-### Vectorized Collection and Minibatches
+### 向量化收集与小批量（Vectorized Collection and Minibatches）
 :label:`subsec_ppo_vectorized`
 
-Our loop plays whole episodes in one environment and takes full-batch passes. Production implementations such as `cleanrl/ppo.py` :cite:`Huang.Dossa.Ye.ea.2022` step $N$ copies of the environment in parallel for a fixed horizon $T$, producing an $N\times T$ rectangle of transitions, and cut every episode that is still running at the rectangle's edge. At the cut the critic supplies the value of the unrecorded future, the same bootstrap that :numref:`sec_deeprl` used at CartPole's time limit. We collect one such rectangle with the trained agent, eight environments for 32 steps:
+我们的循环在一个环境里玩完整的回合，并做全批量的遍。`cleanrl/ppo.py` 这样的生产实现 :cite:`Huang.Dossa.Ye.ea.2022` 把环境的 $N$ 个副本并行地步进一个固定视界（horizon）$T$，产生一个 $N\times T$ 的转移矩形，并在矩形的边缘切断仍在进行的每一个回合。在切断处，评论家提供未记录的未来的价值，这与 :numref:`sec_deeprl` 在 CartPole 时限处所用的自举相同。我们用训练好的智能体收集这样一个矩形，八个环境、各 32 步：
 
 ```{.python .input #ppo-from-a-teaching-loop-to-a-real-one-1}
 %%tab pytorch, jax
@@ -594,228 +591,82 @@ print(f'V at the cut, the value of the unrecorded future: '
       f'{ac.value_np(obs).round(0)}')
 ```
 
-The trained agent does not fall within 32 steps, so all eight trajectories end at the cut, and their values are close to $1/(1-\gamma)=100$, the discounted value of balancing forever. Without the bootstrap, GAE would treat each cut as a fall and give the last actions before it large negative advantages. Gymnasium's vector environments also restart a finished episode by themselves: the step after an episode ends returns the first observation of a new episode with reward zero and ignores the action, so implementations mask that step out of the advantages and the loss. Finally, production code shuffles the rectangle into minibatches and takes a few epochs over them, typically four, so each ratio is checked four times rather than twenty; the smaller steps need less memory and add gradient noise. Exercise :exref:`ex_ppo-standard-recipe` builds this loop.
+训练好的智能体在 32 步之内不会倒下，所以八条轨迹都在切断处结束，它们的价值接近 $1/(1-\gamma)=100$，即永远平衡下去的折扣价值。没有这个自举，GAE 会把每次切断当成一次倒下，并给它之前的最后几个动作很大的负优势。Gymnasium 的向量环境也会自己重新开始一个已经结束的回合：回合结束后的那一步返回新回合的第一个观测（observation），奖励为零，并忽略动作，所以实现把那一步从优势和损失里掩掉。最后，生产代码把矩形打乱成小批量，并在上面走少数几轮，通常是四轮，所以每个比率被检查四次而不是二十次；更小的步需要更少的内存（memory），并加入梯度噪声（gradient noise）。练习 :exref:`ex_ppo-standard-recipe` 搭建这个循环。
 
-Vectorized collection also changes what a sample costs. This chapter counts environment steps, because on a robot arm every step is real. A physics simulator that runs on the GPU steps thousands of copies of a robot at once :cite:`Makoviychuk.Wawrzyniak.Guo.ea.2021`, so a rectangle thousands of environments wide arrives in a fraction of a second, and the cost that matters is wall-clock time. PPO suits this regime, since a very large batch makes each of its few updates accurate. With the simulator's parameters randomized so that the policy transfers to the real machine, a practice called *domain randomization* :cite:`Tobin.Fong.Ray.ea.2017`, legged robots learn to walk in minutes of training :cite:`Rudin.Hoeller.Reist.ea.2022`. This is why PPO remains the default there, although the methods of the following sections need far fewer steps. They win when the steps are real.
+向量化收集也改变一个样本的代价。本章计数环境步，因为在机械臂上每一步都是真实的。一个在图形处理器（graphics processing unit, GPU）上运行的物理仿真器一次步进一个机器人的几千个副本 :cite:`Makoviychuk.Wawrzyniak.Guo.ea.2021`，所以几千个环境宽的矩形不到一秒就到达，要紧的代价是墙钟时间（wall-clock time）。PPO 适合这个情形，因为非常大的批量使它少数几次更新中的每一次都准确。把仿真器的参数随机化，使策略迁移（transfer）到真实机器上，这种做法称为*域随机化*（domain randomization） :cite:`Tobin.Fong.Ray.ea.2017`，足式机器人在几分钟的训练里学会行走 :cite:`Rudin.Hoeller.Reist.ea.2022`。这就是 PPO 在那里仍是默认方法的原因，尽管后面几节的方法需要的步少得多。步是真实的时候，它们赢。
 
-PPO lets an agent take several steps on each batch, and on CartPole four epochs reach the ceiling in half the environment steps of one. Its clip limits how far each step moves the action probabilities, but it bounds the path, not the destination. The entropy of the clipped runs still falls from $0.65$ to $0.25$ nats, because the objective is still the return with a small entropy bonus, whose optimum is nearly deterministic. :numref:`sec_regularized` changes the objective instead: it keeps the policy near a fixed reference, which moves the optimum and not only the path.
+PPO 让智能体在每批上走好几步，在 CartPole 上四轮用一轮的一半环境步到达天花板。它的裁剪限制每一步把动作概率移动多远，但它约束的是路径，不是终点。裁剪运行的熵仍然从 $0.65$ 奈特降到 $0.25$ 奈特，因为目标仍然是带一个小熵奖励的回报，其最优几乎是确定性的。:numref:`sec_regularized` 改的是目标本身：它让策略保持在一个固定参考（reference）附近，这移动的是最优，而不只是路径。
 
-## Summary
+## 小结
 
-An on-policy batch of thousands of environment steps should inform more than one gradient step, but equal steps in parameter space can change a policy by very different amounts. Importance sampling evaluates a new policy on old data exactly, with a variance that grows exponentially with the episode length; keeping one ratio per step removes that growth and evaluates the new policy's actions at the old policy's states instead. The performance difference lemma shows that this substitution is the surrogate's only error, and TRPO bounds it by constraining the divergence between old and new action distributions. PPO instead clips each sample's contribution to the objective once its ratio leaves a band around one, which lets a few epochs reuse each batch: on CartPole four epochs reach the ceiling in about half the environment steps of one, and the clip keeps a large learning rate from collapsing the policy. The clip fraction, the approximate KL, the entropy and the effective sample size of the ratios show how far each update moved the policy.
+一批同策略的、有几千个环境步的数据，应当为不止一步梯度提供信息，但参数空间里相等的步可以让策略改变非常不同的量。重要性采样在旧数据上精确地评估新策略，方差随回合长度指数增长；每步只保留一个比率就去掉了这种增长，改为在旧策略的状态上评估新策略的动作。性能差引理表明，这个替换是替代目标唯一的误差，TRPO 通过约束旧、新动作分布之间的散度来给它加界。PPO 则在每个样本的比率离开以一为中心的带之后，裁剪该样本对目标的贡献，这让少数几轮复用每批数据：在 CartPole 上，四轮用大约一轮的一半环境步到达天花板，裁剪则防止大的学习率让策略崩溃。裁剪比例、近似 KL、熵，以及比率的有效样本量，显示每次更新把策略移动了多远。
 
-## Exercises
+## 练习
 
-1. **Step limits for one logit.** ● Take the two-action policy
-   $\pi_\theta(a{=}1) = \sigma(\theta)$ of
-   :numref:`fig_rl-policy-vs-parameter` and three ways of limiting an update
-   $\theta \to \theta + \Delta$: a trust region on the divergence, PPO's clip,
-   and a cap on $|\Delta|$.
-    1. Expand $D_{\textrm{KL}}\big(\pi_\theta \Vert \pi_{\theta+\Delta}\big)$
-       to second order in $\Delta$ and show that it equals
-       $\frac{1}{2}\sigma'(\theta)\,\Delta^2$. Compute the exact divergence of
-       the two updates with $\Delta = 2$ drawn in the figure, from
-       $\theta = 0$ and from $\theta = 6$. Which of them stays inside a trust
-       region with $\Delta_{\textrm{KL}} = 0.02$?
-    1. Use the second-order form to find the largest $|\Delta|$ that this
-       trust region permits at $\theta = 0$ and at $\theta = 6$. At
-       $\theta = 6$, compute the exact divergence of the two steps of that
-       size, one in each direction. Why is the second-order form much less
-       accurate there than at $\theta = 0$?
-    1. Now let the clip of :eqref:`eq_ppo_clip` with
-       $\epsilon_{\textrm{clip}} = 0.2$ limit the step, for one sample with
-       positive advantage. The update raises the probability of the sampled
-       action, so $\Delta > 0$ when the sample is $a = 1$ and $\Delta < 0$
-       when it is $a = 2$. Find the largest $|\Delta|$ over which the clipped
-       objective still increases, for both actions at $\theta = 0$ and at
-       $\theta = 6$.
-    1. Which of the three limits permits large parameter steps where the
-       policy is insensitive to $\theta$ and only small ones where it is
-       sensitive? At $\theta = 6$, for which sampled action is the clip
-       looser than the trust region, and for which is it tighter?
+1. **单个 logit 的步长限制.** ● 取 :numref:`fig_rl-policy-vs-parameter` 的两动作策略 $\pi_\theta(a{=}1) = \sigma(\theta)$，以及限制一次更新 $\theta \to \theta + \Delta$ 的三种办法：散度上的信任域、PPO 的裁剪，以及对 $|\Delta|$ 的上限。
+    1. 把 $D_{\textrm{KL}}\big(\pi_\theta \Vert \pi_{\theta+\Delta}\big)$ 对 $\Delta$ 展开到二阶，并证明它等于 $\frac{1}{2}\sigma'(\theta)\,\Delta^2$。计算图中画出的两次 $\Delta = 2$ 的更新的精确散度，一次从 $\theta = 0$ 出发，一次从 $\theta = 6$ 出发。哪一次留在 $\Delta_{\textrm{KL}} = 0.02$ 的信任域里？
+    1. 用二阶形式求出这个信任域在 $\theta = 0$ 和 $\theta = 6$ 处所允许的最大 $|\Delta|$。在 $\theta = 6$ 处，计算这个大小的两步的精确散度，每个方向一步。为什么二阶形式在那里比在 $\theta = 0$ 处不准确得多？
+    1. 现在让 :eqref:`eq_ppo_clip` 的裁剪以 $\epsilon_{\textrm{clip}} = 0.2$ 限制这一步，样本有一个，优势为正。更新提高被采样动作的概率，所以样本为 $a = 1$ 时 $\Delta > 0$，样本为 $a = 2$ 时 $\Delta < 0$。对两个动作，在 $\theta = 0$ 和 $\theta = 6$ 处，求裁剪目标仍然增加的最大 $|\Delta|$。
+    1. 三种限制里，哪一种在策略对 $\theta$ 不敏感的地方允许大的参数步，而只在敏感的地方允许小步？在 $\theta = 6$ 处，对哪个被采样的动作，裁剪比信任域更松，对哪个更紧？
    :exlabel:`ex_ppo-step-limits`
 
-1. **Exploding product of ratios.** A policy that ignores the state collects
-   episodes with $\pi_{\theta_{\textrm{old}}}$ and the data are used to
-   evaluate $\pi_\theta$. Write $W_T$ for the trajectory ratio
-   :eqref:`eq_traj_ratio` of an episode of $T$ steps.
-    1. Show that $\mathbb{E}[W_T] = 1$ and
-       $\textrm{Var}[W_T] = (1 + \chi^2)^T - 1$ under the old policy, where
-       $\chi^2 = \sum_a \big(\pi_\theta(a) - \pi_{\theta_{\textrm{old}}}(a)\big)^2 / \pi_{\theta_{\textrm{old}}}(a)$.
-       Check the value $1.04^T - 1$ of the text for
-       $\pi_{\theta_{\textrm{old}}} = (0.5, 0.5)$ and $\pi_\theta = (0.6, 0.4)$.
-    1. As the number $n$ of episodes grows, the effective sample size
-       of the weights $W_T$ approaches $n / \mathbb{E}[W_T^2]$. For the two
-       policies of (a), for which $n$ does this limit equal one at
-       $T = 200$? Simulate one batch of that many episodes (the number of
-       steps with $a = 1$ in an episode is binomial) and compute its
-       effective sample size. Why does the batch report a much larger
-       effective sample size than the limit? Which of the two describes the
-       variance of the importance-weighted estimate?
-    1. The per-step surrogate :eqref:`eq_surrogate` weights each step by a
-       single ratio $\rho_t$. What is the variance of that weight here, and
-       which approximation in :eqref:`eq_surrogate` makes it independent of
-       $T$?
+1. **比率的爆炸乘积.** 一个忽略状态的策略用 $\pi_{\theta_{\textrm{old}}}$ 收集回合，数据被用来评估 $\pi_\theta$。把 $T$ 步回合的轨迹比 :eqref:`eq_traj_ratio` 写成 $W_T$。
+    1. 证明在旧策略下 $\mathbb{E}[W_T] = 1$，且 $\textrm{Var}[W_T] = (1 + \chi^2)^T - 1$，其中 $\chi^2 = \sum_a \big(\pi_\theta(a) - \pi_{\theta_{\textrm{old}}}(a)\big)^2 / \pi_{\theta_{\textrm{old}}}(a)$。对 $\pi_{\theta_{\textrm{old}}} = (0.5, 0.5)$ 与 $\pi_\theta = (0.6, 0.4)$，核对正文中的值 $1.04^T - 1$。
+    1. 随着回合数 $n$ 增长，权重 $W_T$ 的有效样本量趋近 $n / \mathbb{E}[W_T^2]$。对 (a) 的两个策略，$T = 200$ 时这个极限等于一的 $n$ 是多少？模拟一批这么多个回合（一个回合里 $a = 1$ 的步数服从二项分布（binomial）），并计算它的有效样本量。为什么这批报告的有效样本量比极限大得多？二者之中，哪一个描述的是重要性加权估计的方差？
+    1. 逐步替代 :eqref:`eq_surrogate` 用单个比率 $\rho_t$ 给每一步加权。这里这个权重的方差是多少，:eqref:`eq_surrogate` 里的哪个近似使它与 $T$ 无关？
    :exlabel:`ex_ppo-exploding-product`
 
-1. **What the diagnostics estimate.** ● Fix a state $s$, draw
-   $a \sim \pi_{\theta_{\textrm{old}}}(\cdot \mid s)$, and let
-   $\rho = \pi_\theta(a \mid s) / \pi_{\theta_{\textrm{old}}}(a \mid s)$.
-    1. The approximate KL of `ppo_epochs` averages $k_1 = -\log \rho$ over the
-       batch. Show that
-       $\mathbb{E}[k_1] = D_{\textrm{KL}}\big(\pi_{\theta_{\textrm{old}}}(\cdot \mid s) \Vert \pi_\theta(\cdot \mid s)\big)$.
-       Then show that $k_3 = (\rho - 1) - \log \rho$ has the same expectation
-       and is nonnegative for every sample. Expand both estimators to second
-       order in $\rho - 1$. Why does $k_3$ have a much smaller variance than
-       $k_1$ when the policy changes little? `cleanrl/ppo.py` logs both.
-    1. Problem :exref:`ex_ppo-exploding-product`b uses the limit
-       $n / \mathbb{E}[w^2]$ of the effective sample size of $n$ independent
-       weights $w$ with $\mathbb{E}[w] = 1$. Derive this limit with the law of
-       large numbers. Then show that $\mathbb{E}[\rho^2] = 1 + \chi^2$, so
-       that the effective sample size of the weights $\rho$ divided by $n$
-       approaches $1 / (1 + \chi^2)$, where
+1. **诊断估计的是什么.** ● 固定一个状态 $s$，抽取 $a \sim \pi_{\theta_{\textrm{old}}}(\cdot \mid s)$，并令 $\rho = \pi_\theta(a \mid s) / \pi_{\theta_{\textrm{old}}}(a \mid s)$。
+    1. `ppo_epochs` 的近似 KL 是 $k_1 = -\log \rho$ 在这批上的平均。证明 $\mathbb{E}[k_1] = D_{\textrm{KL}}\big(\pi_{\theta_{\textrm{old}}}(\cdot \mid s) \Vert \pi_\theta(\cdot \mid s)\big)$。再证明 $k_3 = (\rho - 1) - \log \rho$ 有同样的期望，并且对每一个样本都非负。把两个估计器对 $\rho - 1$ 展开到二阶。为什么策略改变很小时，$k_3$ 的方差比 $k_1$ 小得多？`cleanrl/ppo.py` 把两者都记下来。
+    1. 习题 :exref:`ex_ppo-exploding-product`b 用的是 $n$ 个独立权重 $w$（$\mathbb{E}[w] = 1$）的有效样本量的极限 $n / \mathbb{E}[w^2]$。用大数定律（law of large numbers）推导这个极限。然后证明 $\mathbb{E}[\rho^2] = 1 + \chi^2$，因而权重 $\rho$ 的有效样本量除以 $n$ 趋近 $1 / (1 + \chi^2)$，其中
 
        $$\chi^2 = \sum_a \frac{\big(\pi_\theta(a \mid s) - \pi_{\theta_{\textrm{old}}}(a \mid s)\big)^2}{\pi_{\theta_{\textrm{old}}}(a \mid s)}.$$
 
-       Show that $\chi^2 \approx 2 D_{\textrm{KL}}$ to second order in the
-       policy change.
-    1. With states drawn from a batch, $\chi^2$ becomes its average over the
-       visited states. Which values of $\chi^2$ do the two fractions
-       `ess[name][-1]` of :numref:`subsec_ppo_diagnostics` imply? Which
-       approximate KL does the second-order relation of (b) predict for each?
-       Compare each prediction with the $k_1$ estimate of the same ratios,
-       `(-np.log(rhos[arm][-1])).mean()` for each `arm`. For
-       which agent does the second-order relation fail? Besides the size of
-       the policy change, which assumption of (b) do ratios violate that are
-       measured on the very batch the policy was trained on?
+       证明对策略改变展开到二阶时 $\chi^2 \approx 2 D_{\textrm{KL}}$。
+    1. 状态从一批里抽取时，$\chi^2$ 变成它在所访问状态上的平均。:numref:`subsec_ppo_diagnostics` 的两个分数 `ess[name][-1]` 蕴含哪些 $\chi^2$ 的值？(b) 的二阶关系为每一个预测的近似 KL 是多少？把每个预测与同一批比率的 $k_1$ 估计比较，即对每个 `arm` 计算 `(-np.log(rhos[arm][-1])).mean()`。二阶关系对哪个智能体失效？除了策略改变的大小，在策略刚刚拿来训练的那一批上测得的比率，违反了 (b) 的哪一条假设？
 
-   *Adapted from John Schulman,
+   *改编自 John Schulman,
    [Approximating KL Divergence](http://joschu.net/blog/kl-approx.html),
-   estimators $k_1$ and $k_3$.*
+   估计器 $k_1$ 与 $k_3$。*
    :exlabel:`ex_ppo-diagnostics-estimate`
 
-1. [code] **KL early stopping.** ● Besides clipping, an implementation can
-   stop reusing a batch once the policy has moved far enough. Spinning Up's
-   PPO computes the approximate KL before every pass and ends the passes on a
-   batch once it exceeds $1.5$ times `target_kl`, which defaults to $0.01$.
-    1. Replace the `ppo_epochs` call in `train_ppo` by a loop of single
-       passes, `ppo_epochs(..., 1, ...)`, as the loop that collects `rhos` in
-       :numref:`subsec_ppo_diagnostics` does. Before each pass, compute the
-       approximate KL from `log_prob_np` and apply the stopping rule. Record
-       the number of passes spent on each batch.
-    1. Run the unclipped variant with early stopping on the eight seeds of
-       the ablation. Does the stopping rule alone prevent the collapse? How
-       does the number of passes per batch change over training?
-    1. Run the clipped variant with early stopping as well. Which of the two
-       mechanisms limits the policy change of a batch in this run? What does
-       the answer say about describing the clip as a trust region?
+1. [code] **KL 早停.** ● 除了裁剪，实现还可以在策略已经移动得够远时停止复用一批数据。Spinning Up 的 PPO 在每一遍之前计算近似 KL，一旦它超过 `target_kl` 的 $1.5$ 倍就结束这一批上的各遍，`target_kl` 默认是 $0.01$。
+    1. 把 `train_ppo` 里对 `ppo_epochs` 的调用换成单遍的循环，`ppo_epochs(..., 1, ...)`，就像 :numref:`subsec_ppo_diagnostics` 里收集 `rhos` 的那个循环。每一遍之前，用 `log_prob_np` 计算近似 KL，并施加这条停止规则。记下每批花掉的遍数。
+    1. 在消融的八个随机种子上，带早停（early stopping）运行未裁剪的变体。单靠这条停止规则能否防止崩溃？每批的遍数在训练过程中怎样变化？
+    1. 也带早停运行裁剪的变体。在这次运行里，两种机制中哪一种限制了一批数据上的策略改变？这个答案对于把裁剪描述成信任域说了什么？
 
-   *Adapted from Joshua Achiam,
+   *改编自 Joshua Achiam,
    [Spinning Up in Deep RL](https://github.com/openai/spinningup/blob/master/spinup/algos/pytorch/ppo/ppo.py),
-   PPO implementation, early stopping on `target_kl`.*
+   PPO 实现，在 `target_kl` 上早停。*
 
-1. [code] **The standard recipe.** ●● Build the loop that
-   :numref:`subsec_ppo_vectorized` describes: eight environments in a
-   `gym.vector.SyncVectorEnv` stepped for 32 steps per update, GAE over the
-   $32 \times 8$ rectangle with the critic's value at each cut and the
-   autoreset step masked out, then four epochs over the rectangle in
-   shuffled minibatches of 64, each minibatch taking one `ppo_epochs` pass
-   with its own standardized advantages and one `fit_value` step toward the
-   $\lambda$-return target computed before the epochs. Use a learning rate of
-   $10^{-3}$ for both networks.
-    1. Train three seeds and record the environment steps until the last
-       eight completed episodes average at least 475. A correct
-       implementation needs about 45,000 steps, between 35,000 and 55,000 on
-       most seeds: more than the four-epoch arm of the reuse experiment in
-       :numref:`subsec_ppo_reuse`, which needs about 25,000.
-    1. Raise the critic's learning rate to $10^{-2}$, the rate of our loop,
-       and keep the actor's at $10^{-3}$. A correct implementation now
-       reaches 475 in about 15,000 to 20,000 steps, fewer than any arm of
-       the reuse experiment.
-       Which network limited the run of (a)? Our loop at the same two rates,
-       without vectorization or minibatches, needs about 35,000 to 40,000
-       steps. What do the short rectangles change about how often the
-       policy is updated per environment step?
-    1. Remove the mask on the autoreset step. Does the run still learn?
-       Which transitions does the unmasked version add to the critic's
-       targets, and why does CartPole barely notice them?
+1. [code] **标准配方.** ●● 搭建 :numref:`subsec_ppo_vectorized` 所描述的循环：八个环境放在一个 `gym.vector.SyncVectorEnv` 里，每次更新步进 32 步，在 $32 \times 8$ 的矩形上做 GAE，切断处用评论家的价值，自动重置（autoreset）的那一步被掩掉，然后在矩形上走四轮，打乱成大小为 64 的小批量，每个小批量走一遍 `ppo_epochs`，用它自己标准化过的优势，并朝着各轮之前算好的 $\lambda$-回报目标走一步 `fit_value`。两个网络的学习率都用 $10^{-3}$。
+    1. 训练三个随机种子，记录环境步，直到最近八个完成的回合平均至少达到 475。正确的实现大约需要 45,000 步，大多数随机种子在 35,000 到 55,000 之间：多于 :numref:`subsec_ppo_reuse` 里复用实验的四轮实验臂，那一支大约需要 25,000。
+    1. 把评论家的学习率提高到 $10^{-2}$，即我们那个循环的学习率，演员保持 $10^{-3}$。正确的实现现在大约在 15,000 到 20,000 步达到 475，少于复用实验的任何一支。是哪个网络限制了 (a) 的运行？我们的循环用同样的两个学习率，不做向量化、也不用小批量，大约需要 35,000 到 40,000 步。短矩形改变了什么，使得每个环境步上策略被更新的频繁程度不同？
+    1. 去掉自动重置那一步上的掩码。运行还学习吗？未掩码的版本把哪些转移加进了评论家的目标，为什么 CartPole 几乎注意不到它们？
    :exlabel:`ex_ppo-standard-recipe`
 
-1. **The monotonic-improvement bound.** ●● This problem derives
-   :eqref:`eq_trpo_bound` by the coupling argument of
-   :citet:`Schulman.Levine.Abbeel.ea.2015`. Take an infinite-horizon task
-   with $\gamma < 1$ and write $\pi = \pi_{\theta_{\textrm{old}}}$,
-   $\tilde{\pi} = \pi_\theta$, $A = A^{\textrm{old}}$, and
-   $\bar{A}(s) = \sum_a \tilde{\pi}(a \mid s)\, A(s, a)$. Let
-   $\Delta_{\textrm{TV}} = \max_s D_{\textrm{TV}}\big(\pi(\cdot \mid s), \tilde{\pi}(\cdot \mid s)\big)$
-   with the total variation distance
-   $D_{\textrm{TV}}(p, q) = \frac{1}{2} \sum_a |p(a) - q(a)|$.
-    1. Show from :eqref:`eq_perf_diff` that
-       $J(\theta) - J(\theta_{\textrm{old}}) = \sum_t \gamma^t \mathbb{E}_{s_t \sim \tilde{\pi}}\big[\bar{A}(s_t)\big]$,
-       and that the population surrogate :eqref:`eq_pop_surrogate` is
-       $\bar{L}(\theta) = \sum_t \gamma^t \mathbb{E}_{s_t \sim \pi}\big[\bar{A}(s_t)\big]$,
-       where $s_t \sim \pi$ denotes the state distribution at time $t$ under
-       $\pi$.
-    1. Two distributions at total variation distance $\Delta_{\textrm{TV}}$
-       can be coupled: there is a joint distribution of $(a, \tilde{a})$ with
-       marginals $\pi(\cdot \mid s)$ and $\tilde{\pi}(\cdot \mid s)$ under
-       which $P(a \neq \tilde{a}) \leq \Delta_{\textrm{TV}}$ at every state.
-       Use $\mathbb{E}_{a \sim \pi}[A(s, a)] = 0$ to show that
-       $|\bar{A}(s)| \leq 2\Delta_{\textrm{TV}} A_{\max}$.
-    1. Run both policies from the same start state with coupled actions at
-       every step, and let $m_t$ count the steps before $t$ at which the two
-       actions differ. On the event $m_t = 0$, the two trajectories coincide
-       up to time $t$. Show that
+1. **单调改进界.** ●● 本题用 :citet:`Schulman.Levine.Abbeel.ea.2015` 的耦合论证推导 :eqref:`eq_trpo_bound`。取一个 $\gamma < 1$ 的无穷视界任务，并写下 $\pi = \pi_{\theta_{\textrm{old}}}$、$\tilde{\pi} = \pi_\theta$、$A = A^{\textrm{old}}$，以及 $\bar{A}(s) = \sum_a \tilde{\pi}(a \mid s)\, A(s, a)$。令 $\Delta_{\textrm{TV}} = \max_s D_{\textrm{TV}}\big(\pi(\cdot \mid s), \tilde{\pi}(\cdot \mid s)\big)$，其中全变差距离（total variation distance）为 $D_{\textrm{TV}}(p, q) = \frac{1}{2} \sum_a |p(a) - q(a)|$。
+    1. 由 :eqref:`eq_perf_diff` 证明 $J(\theta) - J(\theta_{\textrm{old}}) = \sum_t \gamma^t \mathbb{E}_{s_t \sim \tilde{\pi}}\big[\bar{A}(s_t)\big]$，并且总体替代 :eqref:`eq_pop_surrogate` 是 $\bar{L}(\theta) = \sum_t \gamma^t \mathbb{E}_{s_t \sim \pi}\big[\bar{A}(s_t)\big]$，其中 $s_t \sim \pi$ 表示时刻 $t$ 在 $\pi$ 下的状态分布。
+    1. 全变差距离为 $\Delta_{\textrm{TV}}$ 的两个分布可以耦合：存在 $(a, \tilde{a})$ 的一个联合分布（joint distribution），边缘分布（marginal）为 $\pi(\cdot \mid s)$ 与 $\tilde{\pi}(\cdot \mid s)$，并且在每个状态下 $P(a \neq \tilde{a}) \leq \Delta_{\textrm{TV}}$。用 $\mathbb{E}_{a \sim \pi}[A(s, a)] = 0$ 证明 $|\bar{A}(s)| \leq 2\Delta_{\textrm{TV}} A_{\max}$。
+    1. 让两个策略从同一个起始状态出发，每一步用耦合的动作，并令 $m_t$ 计数 $t$ 之前两个动作不同的步数。在事件 $m_t = 0$ 上，两条轨迹直到时刻 $t$ 都重合。证明
 
        $$\big|\mathbb{E}_{s_t \sim \tilde{\pi}}[\bar{A}(s_t)] - \mathbb{E}_{s_t \sim \pi}[\bar{A}(s_t)]\big| \leq 4\Delta_{\textrm{TV}} \big(1 - (1 - \Delta_{\textrm{TV}})^t\big) A_{\max}.$$
-    1. Sum over $t$ to obtain
+    1. 对 $t$ 求和，得到
 
        $$\big|J(\theta) - J(\theta_{\textrm{old}}) - \bar{L}(\theta)\big| \leq \frac{4 \Delta_{\textrm{TV}}^2 \gamma A_{\max}}{(1-\gamma)^2},$$
 
-       and finish the proof with $D_{\textrm{TV}}^2 \leq D_{\textrm{KL}}$.
-    1. Evaluate the coefficient $4\gamma / (1-\gamma)^2$ at $\gamma = 0.99$.
-       Use (b) to show that
-       $\bar{L}(\theta) \leq 2\Delta_{\textrm{TV}} A_{\max} / (1-\gamma)$.
-       With Pinsker's inequality $D_{\textrm{KL}} \geq 2 D_{\textrm{TV}}^2$,
-       show that the bound certifies an improvement only if
-       $\Delta_{\textrm{TV}} < (1-\gamma) / (4\gamma)$. How large can
-       $\bar{L}(\theta)$ of a certified step then be, in units of $A_{\max}$?
-       Compare this limit on $\Delta_{\textrm{TV}}$ with the total variation
-       $\sqrt{\Delta_{\textrm{KL}} / 2}$ that Pinsker's inequality permits at
-       a state whose divergence equals the budget
-       $\Delta_{\textrm{KL}} = 0.01$ that
-       :citet:`Schulman.Levine.Abbeel.ea.2015` use in all their experiments.
+       并用 $D_{\textrm{TV}}^2 \leq D_{\textrm{KL}}$ 完成证明。
+    1. 在 $\gamma = 0.99$ 处计算系数 $4\gamma / (1-\gamma)^2$。用 (b) 证明 $\bar{L}(\theta) \leq 2\Delta_{\textrm{TV}} A_{\max} / (1-\gamma)$。借助 Pinsker 不等式（Pinsker's inequality）$D_{\textrm{KL}} \geq 2 D_{\textrm{TV}}^2$，证明这个界只有在 $\Delta_{\textrm{TV}} < (1-\gamma) / (4\gamma)$ 时才认证一次改进。一个被认证的步的 $\bar{L}(\theta)$ 以 $A_{\max}$ 为单位最大能有多大？把这个对 $\Delta_{\textrm{TV}}$ 的限制，与 Pinsker 不等式在某个状态上所允许的全变差 $\sqrt{\Delta_{\textrm{KL}} / 2}$ 比较，该状态的散度等于预算 $\Delta_{\textrm{KL}} = 0.01$，即 :citet:`Schulman.Levine.Abbeel.ea.2015` 在全部实验里所用的预算。
    :exlabel:`ex_ppo-monotonic-bound`
 
-1. [extended] **TRPO from the pieces.** ●● Replace the `ppo_epochs` call in
-   `train_ppo` by one TRPO update :cite:`Schulman.Levine.Abbeel.ea.2015` on
-   the constrained problem :eqref:`eq_trpo_constraint` with
-   $\Delta_{\textrm{KL}} = 0.01$, and leave the critic and the advantages
-   unchanged. Treat the parameters of `ac.policy` as one flat vector, and
-   freeze the collecting policy's action probabilities,
-   `action_probs(ac, b.obs)`, together with `logp_old`.
-    1. Compute the gradient $\mathbf{g}$ of the surrogate :eqref:`eq_surrogate`
-       at $\theta_{\textrm{old}}$. Write a function that returns the
-       Fisher-vector product $F\mathbf{v}$, the Hessian of the mean
-       divergence over the batch's states at $\theta_{\textrm{old}}$ applied
-       to $\mathbf{v}$, by differentiating the gradient of that divergence a
-       second time. Check it against a finite difference of the gradient.
-    1. Solve $F\mathbf{x} = \mathbf{g}$ approximately by ten iterations of
-       conjugate gradient, and scale the step to $\xi\mathbf{x}$ with
-       $\xi = \sqrt{2\Delta_{\textrm{KL}} / \mathbf{x}^\top F \mathbf{x}}$.
-       Halve $\xi$ until the measured mean divergence is at most
-       $\Delta_{\textrm{KL}}$ and the surrogate has increased.
-    1. Train three seeds and compare them with the clipped runs of
-       :numref:`subsec_ppo_ablation`: learning curves, the measured divergence
-       of each update, and the number of halvings. How many gradient and
-       Fisher-vector computations does each method spend per batch?
-    1. :citet:`Engstrom.Ilyas.Santurkar.ea.2020` found that PPO and TRPO
-       perform similarly when their code-level choices are matched. Here the
-       two share every choice except the policy update. Does your comparison
-       agree?
+1. [extended] **用这些零件搭 TRPO.** ●● 把 `train_ppo` 里对 `ppo_epochs` 的调用换成一次 TRPO 更新 :cite:`Schulman.Levine.Abbeel.ea.2015`，解带约束的问题 :eqref:`eq_trpo_constraint`，$\Delta_{\textrm{KL}} = 0.01$，评论家和优势保持不变。把 `ac.policy` 的参数当成一个展平的向量，并冻结收集策略的动作概率 `action_probs(ac, b.obs)`，连同 `logp_old`。
+    1. 计算替代目标 :eqref:`eq_surrogate` 在 $\theta_{\textrm{old}}$ 处的梯度 $\mathbf{g}$。写一个函数，返回 Fisher 向量积（Fisher-vector product）$F\mathbf{v}$，即这批状态上平均散度在 $\theta_{\textrm{old}}$ 处的海森矩阵作用在 $\mathbf{v}$ 上，做法是把该散度的梯度再求导一次。用梯度的有限差分（finite difference）核对它。
+    1. 用十次共轭梯度（conjugate gradient）迭代近似求解 $F\mathbf{x} = \mathbf{g}$，并把这一步缩放到 $\xi\mathbf{x}$，其中 $\xi = \sqrt{2\Delta_{\textrm{KL}} / \mathbf{x}^\top F \mathbf{x}}$。把 $\xi$ 反复减半，直到测得的平均散度至多为 $\Delta_{\textrm{KL}}$，并且替代目标已经增加。
+    1. 训练三个随机种子，并与 :numref:`subsec_ppo_ablation` 的裁剪运行比较：学习曲线、每次更新测得的散度，以及减半的次数。每种方法在每批上花费多少次梯度和 Fisher 向量计算？
+    1. :citet:`Engstrom.Ilyas.Santurkar.ea.2020` 发现，当代码层面的选择对齐时，PPO 与 TRPO 表现相近。这里二者除了策略更新之外共享每一个选择。你的比较是否同意？
    :exlabel:`ex_ppo-trpo`
 
-[Discussions](https://d2l.discourse.group/t/36802)
+[讨论](https://d2l.discourse.group/t/36802)
 
 <!-- slides -->
 
@@ -823,17 +674,17 @@ An on-policy batch of thousands of environment steps should inform more than one
 ::: {.cover}
 [Dive into Deep Learning · §15.2]{.kicker}
 
-Trust Regions and Proximal Policy Optimization<br>**parameter vs. policy distance · importance sampling · performance difference lemma · TRPO · PPO clipping · batch diagnostics**
+信任域与近端策略优化（Trust Regions and Proximal Policy Optimization）<br>**参数距离与策略距离 · 重要性采样 · 性能差引理 · TRPO · PPO 裁剪 · 批量诊断**
 :::
 :::
 
-::: {.slide title="Why One Gradient Step Wastes a 4,000-Step Batch"}
-[Motivation]{.kicker}
+::: {.slide title="为什么一步梯度浪费了一批四千步的数据（Why One Gradient Step Wastes a 4,000-Step Batch）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Under-Extracted Information:** Thousands of transitions contain far more signal than a single first-order step can absorb.
-- **Why Naive Multi-Epoch Reuse Fails:** Once $\theta$ updates even once, the batch comes from an older policy $\pi_{\theta_{\textrm{old}}}$, and repeated unguarded passes drive action probabilities into irreversible collapse.
+- **信息提取不足：** 几千个转移所含的信号，远多于单个一阶步所能吸收的。
+- **为什么朴素的多轮复用会失败：** $\theta$ 哪怕只更新一次，这批数据就来自一个更旧的策略 $\pi_{\theta_{\textrm{old}}}$，反复的无防护遍会把动作概率推进不可逆的崩溃。
 :::
 
 ::: {.col .fig .big}
@@ -842,15 +693,15 @@ Trust Regions and Proximal Policy Optimization<br>**parameter vs. policy distanc
 :::
 :::
 
-::: {.slide title="Parameter Distance Does Not Control Policy Distance"}
-[Geometry of Policy Space]{.kicker}
+::: {.slide title="参数距离并不控制策略距离（Parameter Distance Does Not Control Policy Distance）"}
+[策略空间的几何]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Consider a 1-parameter Bernoulli policy $\pi_\theta(a{=}1) = \sigma(\theta) = (1 + e^{-\theta})^{-1}$ under two equal parameter steps $\Delta \theta = 2$ (Achiam, 2017):
-  - At $\theta = 0$ (slope $\sigma'(0) = 0.25$): $\pi(a{=}1)$ jumps from **$0.50 \to 0.88$**.
-  - At $\theta = 6$ (slope $\sigma'(6) \approx 0.0025$): $\pi(a{=}1)$ barely shifts from **$0.9975 \to 0.9997$**.
-- **Saturation Trap:** At $\theta = 6$, the score $\nabla_\theta \log \pi_\theta(a{=}1) = 1 - \sigma(6) \approx 0.0025$ vanishes while $a{=}2$ is sampled only once in $400$ trials, trapping on-policy learners.
+- 考虑一个单参数的伯努利（Bernoulli）策略 $\pi_\theta(a{=}1) = \sigma(\theta) = (1 + e^{-\theta})^{-1}$，两次相等的参数步 $\Delta \theta = 2$（Achiam，2017）：
+  - 在 $\theta = 0$（斜率 $\sigma'(0) = 0.25$）：$\pi(a{=}1)$ 从 **$0.50 \to 0.88$** 跳起。
+  - 在 $\theta = 6$（斜率 $\sigma'(6) \approx 0.0025$）：$\pi(a{=}1)$ 几乎不动，从 **$0.9975 \to 0.9997$**。
+- **饱和陷阱：** 在 $\theta = 6$，得分 $\nabla_\theta \log \pi_\theta(a{=}1) = 1 - \sigma(6) \approx 0.0025$ 消失，而 $a{=}2$ 在 $400$ 次试验里只被采样一次，同策略的学习者就被困住。
 :::
 
 ::: {.col .fig}
@@ -859,14 +710,14 @@ Trust Regions and Proximal Policy Optimization<br>**parameter vs. policy distanc
 :::
 :::
 
-::: {.slide title="Change of Measure: Evaluating New Policies on Old Data"}
-[Importance Sampling]{.kicker}
+::: {.slide title="测度更换：在旧数据上评估新策略（Change of Measure: Evaluating New Policies on Old Data）"}
+[重要性采样]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$J(\theta) = \mathbb{E}_{\tau \sim P(\cdot;\, \theta_{\textrm{old}})}\Big[\frac{P(\tau; \theta)}{P(\tau; \theta_{\textrm{old}})}\, R(\tau)\Big]$$
 
-- **Physics cancellation:** Initial distribution $\mu_0(s_0)$ and transition dynamics $P(s_{t+1} \mid s_t, a_t)$ cancel completely in $P(\tau; \theta) / P(\tau; \theta_{\textrm{old}})$, leaving $\prod_{t=0}^{T-1} \frac{\pi_\theta(a_t \mid s_t)}{\pi_{\theta_{\textrm{old}}}(a_t \mid s_t)}$.
+- **物理量消去：** 初始分布 $\mu_0(s_0)$ 与转移动力学 $P(s_{t+1} \mid s_t, a_t)$ 在 $P(\tau; \theta) / P(\tau; \theta_{\textrm{old}})$ 里完全消去，留下 $\prod_{t=0}^{T-1} \frac{\pi_\theta(a_t \mid s_t)}{\pi_{\theta_{\textrm{old}}}(a_t \mid s_t)}$。
 :::
 
 ::: {.col .fig}
@@ -875,13 +726,13 @@ $$J(\theta) = \mathbb{E}_{\tau \sim P(\cdot;\, \theta_{\textrm{old}})}\Big[\frac
 :::
 :::
 
-::: {.slide title="Why Whole-Trajectory Importance Weights Explode"}
-[The Curse of Horizon]{.kicker}
+::: {.slide title="为什么整条轨迹的重要性权重会爆炸（Why Whole-Trajectory Importance Weights Explode）"}
+[视界的诅咒]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Exponential variance growth:** Even when each step ratio $\rho_t \in \{0.8, 1.2\}$ has tiny variance $0.04$, the product $W_T = \prod_{t=0}^{T-1} \rho_t$ has variance $\textrm{Var}(W_T) = 1.04^T - 1$.
-- **500-step CartPole collapse:** At $T = 500$, $\textrm{Var}(W_T) = 3.3 \times 10^8$, so a single trajectory dominates the batch; PPO instead keeps only the single-step ratio $\rho_t(\theta)$.
+- **方差指数增长：** 即便每步比率 $\rho_t \in \{0.8, 1.2\}$ 的方差只有 $0.04$，乘积 $W_T = \prod_{t=0}^{T-1} \rho_t$ 的方差仍是 $\textrm{Var}(W_T) = 1.04^T - 1$。
+- **500 步 CartPole 的崩溃：** 在 $T = 500$，$\textrm{Var}(W_T) = 3.3 \times 10^8$，于是单条轨迹主导这一批；PPO 改为只保留单步比率 $\rho_t(\theta)$。
 :::
 
 ::: {.col .fig .big}
@@ -890,26 +741,26 @@ $$J(\theta) = \mathbb{E}_{\tau \sim P(\cdot;\, \theta_{\textrm{old}})}\Big[\frac
 :::
 :::
 
-::: {.slide title="The Per-Step Surrogate Objective"}
-[Local Approximation]{.kicker}
+::: {.slide title="逐步替代目标（The Per-Step Surrogate Objective）"}
+[局部近似]{.kicker}
 
-To eliminate the exponential horizon growth, we drop the historical product $\rho_0 \cdots \rho_{t-1}$ (which corrects the state distribution at time $t$) and keep only the **single-step probability ratio** $\rho_t(\theta)$:
+为了去掉随视界指数增长的那一项，我们丢掉历史乘积 $\rho_0 \cdots \rho_{t-1}$（它修正时刻 $t$ 的状态分布），只保留**单步概率比** $\rho_t(\theta)$：
 
 $$\rho_t(\theta) = \frac{\pi_\theta(a_t \mid s_t)}{\pi_{\theta_{\textrm{old}}}(a_t \mid s_t)}, \qquad \hat{L}(\theta) = \frac{1}{N} \sum_{i=1}^n \sum_{t=0}^{T_i-1} \rho_t^i(\theta)\, \hat{A}_t^i$$
 
-- **First-Order Consistency:** At $\theta = \theta_{\textrm{old}}$, every ratio is $\rho_t(\theta_{\textrm{old}}) = 1$ and $\nabla_\theta \rho_t(\theta_{\textrm{old}}) = \nabla_\theta \log \pi_\theta(a_t \mid s_t)$, so $\nabla_\theta \hat{L}(\theta_{\textrm{old}})$ equals the standard policy gradient.
-- **What Was Dropped:** The surrogate $\hat{L}(\theta)$ evaluates the *new* policy's action probabilities at the *old* policy's state visitation distribution.
+- **一阶一致性：** 在 $\theta = \theta_{\textrm{old}}$，每个比率都是 $\rho_t(\theta_{\textrm{old}}) = 1$，且 $\nabla_\theta \rho_t(\theta_{\textrm{old}}) = \nabla_\theta \log \pi_\theta(a_t \mid s_t)$，所以 $\nabla_\theta \hat{L}(\theta_{\textrm{old}})$ 等于标准的策略梯度。
+- **丢掉了什么：** 替代目标 $\hat{L}(\theta)$ 在*旧*策略的状态访问分布上，评估*新*策略的动作概率。
 :::
 
-::: {.slide title="The Performance Difference Lemma"}
-[Exact Return Decomposition]{.kicker}
+::: {.slide title="性能差引理（The Performance Difference Lemma）"}
+[回报的精确分解]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$J(\theta) - J(\theta_{\textrm{old}}) = \frac{1}{1-\gamma} \sum_s d^{\pi_\theta}_\gamma(s) \sum_a \pi_\theta(a \mid s)\, A^{\textrm{old}}(s, a)$$
 
-- **Telescoping proof (Kakade & Langford, 2002):** Summing $\gamma^t(r_t + \gamma V^{\textrm{old}}(s_{t+1}) - V^{\textrm{old}}(s_t))$ telescopes to $R(\tau) - V^{\textrm{old}}(s_0)$.
-- **Surrogate error:** Population surrogate $\bar{L}(\theta)$ simply replaces new state occupancy $d^{\pi_\theta}_\gamma(s)$ with old $d^{\pi_{\theta_{\textrm{old}}}}_\gamma(s)$.
+- **望远镜式证明（Kakade 与 Langford，2002）：** 把 $\gamma^t(r_t + \gamma V^{\textrm{old}}(s_{t+1}) - V^{\textrm{old}}(s_t))$ 加起来，呈望远镜式，得到 $R(\tau) - V^{\textrm{old}}(s_0)$。
+- **替代目标的误差：** 总体替代 $\bar{L}(\theta)$ 只是用旧的状态占据 $d^{\pi_{\theta_{\textrm{old}}}}_\gamma(s)$ 替换新的 $d^{\pi_\theta}_\gamma(s)$。
 :::
 
 ::: {.col .fig}
@@ -918,14 +769,14 @@ $$J(\theta) - J(\theta_{\textrm{old}}) = \frac{1}{1-\gamma} \sum_s d^{\pi_\theta
 :::
 :::
 
-::: {.slide title="Monotonic Improvement and Trust Region Bounds (TRPO)"}
-[From Theory to TRPO]{.kicker}
+::: {.slide title="单调改进与信任域界（TRPO）（Monotonic Improvement and Trust Region Bounds (TRPO)）"}
+[从理论到 TRPO]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Kakade–Langford / Schulman Bound:** The gap between true improvement $J(\theta) - J(\theta_{\textrm{old}})$ and $\bar{L}(\theta)$ is bounded by the worst-case KL divergence across states:
+- **Kakade–Langford / Schulman 界：** 真实改进 $J(\theta) - J(\theta_{\textrm{old}})$ 与 $\bar{L}(\theta)$ 之间的差距，被各状态上最坏情形的 KL 散度界住：
   $$J(\theta) \ge J(\theta_{\textrm{old}}) + \bar{L}(\theta) - \frac{4\gamma A_{\max}}{(1-\gamma)^2} \max_s D_{\textrm{KL}}(\pi_{\theta_{\textrm{old}}} \Vert \pi_\theta)$$
-- **TRPO (Schulman et al., 2015):** Because $4\gamma/(1-\gamma)^2 \approx 40{,}000$ at $\gamma=0.99$ is too conservative, TRPO maximizes $\hat{L}(\theta)$ subject to a mean KL constraint $\bar{D}_{\textrm{KL}} \le \Delta_{\textrm{KL}} = 0.01$ via conjugate gradients.
+- **TRPO（Schulman 等人，2015）：** 因为 $\gamma=0.99$ 时 $4\gamma/(1-\gamma)^2 \approx 40{,}000$ 过于保守，TRPO 在平均 KL 约束 $\bar{D}_{\textrm{KL}} \le \Delta_{\textrm{KL}} = 0.01$ 下最大化 $\hat{L}(\theta)$，用的是共轭梯度。
 :::
 
 ::: {.col .fig}
@@ -934,14 +785,14 @@ $$J(\theta) - J(\theta_{\textrm{old}}) = \frac{1}{1-\gamma} \sum_s d^{\pi_\theta
 :::
 :::
 
-::: {.slide title="PPO: First-Order Clipping in Policy Ratio Space"}
-[Proximal Policy Optimization]{.kicker}
+::: {.slide title="PPO：策略比空间里的一阶裁剪（PPO: First-Order Clipping in Policy Ratio Space）"}
+[近端策略优化]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **PPO (Schulman et al., 2017)** replaces TRPO's second-order Fisher-vector constraint with a first-order clipped surrogate ($\epsilon_{\textrm{clip}} = 0.2$):
+- **PPO（Schulman 等人，2017）** 用一阶的裁剪替代（$\epsilon_{\textrm{clip}} = 0.2$）替换 TRPO 的二阶 Fisher 向量约束：
   $$L^{\textrm{CLIP}}(\theta) = \frac{1}{N} \sum_{i,t} \min\Big(\rho_t^i \hat{A}_t^i,\ \textrm{clip}(\rho_t^i, 1-\epsilon_{\textrm{clip}}, 1+\epsilon_{\textrm{clip}})\hat{A}_t^i\Big)$$
-- **Pessimistic Lower Bound:** When $\hat{A}_t > 0$, the objective flattens above $\rho_t = 1 + \epsilon_{\textrm{clip}}$ (zero gradient); when $\hat{A}_t < 0$, it flattens below $1 - \epsilon_{\textrm{clip}}$, removing the incentive to push ratios outside $[0.8, 1.2]$.
+- **悲观下界：** $\hat{A}_t > 0$ 时，目标在 $\rho_t = 1 + \epsilon_{\textrm{clip}}$ 以上变平（梯度为零）；$\hat{A}_t < 0$ 时，它在 $1 - \epsilon_{\textrm{clip}}$ 以下变平，从而去掉把比率推出 $[0.8, 1.2]$ 的激励。
 :::
 
 ::: {.col .fig}
@@ -950,13 +801,13 @@ $$J(\theta) - J(\theta_{\textrm{old}}) = \frac{1}{1-\gamma} \sum_s d^{\pi_\theta
 :::
 :::
 
-::: {.slide title="Why Ratios Still Leave the Band—and the Entropy Bonus"}
-[Optimization Nuances]{.kicker}
+::: {.slide title="为什么比率仍然会离开这个带，以及熵奖励（Why Ratios Still Leave the Band—and the Entropy Bonus）"}
+[优化上的细处]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Shared Network Coupling & Momentum:** Unclipped transitions in a batch move shared weights $\theta$ for already-clipped transitions, and Adam's first-moment accumulator $m_t$ continues coasting.
-- **Losing-Side Slope & Entropy Bonus (`0.01`):** Samples crossing the losing side ($\rho < 0.8$ for $\hat{A} > 0$) retain their restoring slope, while $+\beta_H H(\pi_\theta)$ keeps probabilities away from $0$ and $1$.
+- **共享网络的耦合与动量：** 一批里尚未裁剪的转移，会为已经裁剪的转移移动共享权重 $\theta$，而 Adam 的一阶矩累加器 $m_t$ 还会继续滑行。
+- **不利一侧的斜率与熵奖励（`0.01`）：** 在不利一侧越过这个带的样本（$\hat{A} > 0$ 时 $\rho < 0.8$）保留把比率拉回来的斜率，而 $+\beta_H H(\pi_\theta)$ 让概率离开 $0$ 和 $1$。
 :::
 
 ::: {.col .fig .big}
@@ -965,74 +816,74 @@ $$J(\theta) - J(\theta_{\textrm{old}}) = \frac{1}{1-\gamma} \sum_s d^{\pi_\theta
 :::
 :::
 
-::: {.slide title="Implementing Clipped and Unclipped Surrogates"}
-[Code Primitives]{.kicker}
+::: {.slide title="实现裁剪与未裁剪的替代目标（Implementing Clipped and Unclipped Surrogates）"}
+[代码基本件]{.kicker}
 
-We implement both the clipped PPO objective and the unclipped importance-weighted objective ($\rho_t \hat{A}_t$) so our ablation can compare them under identical conditions:
+我们同时实现裁剪的 PPO 目标，以及未裁剪的、按重要性加权的目标（$\rho_t \hat{A}_t$），好让消融在相同条件下比较它们：
 
 @ppo-the-implementation-3
 
 ::: {.d2l-note}
-In our CartPole setup (`ActorCritic.mlp(4, 2)` with 64-unit `tanh` layers and Adam learning rate $10^{-2}$), we use GAE with $\gamma = 0.99$, $\lambda = 0.95$, `critic_steps = 20`, and `num_epochs = 20` actor passes per 8-episode batch.
+在我们的 CartPole 设定里（`ActorCritic.mlp(4, 2)`，64 单元的 `tanh` 层，Adam 学习率 $10^{-2}$），GAE 取 $\gamma = 0.99$、$\lambda = 0.95$，`critic_steps = 20`，每八个回合的一批上演员走 `num_epochs = 20` 遍。
 :::
 :::
 
-::: {.slide title="Multi-Epoch Actor Updates and Live Diagnostics" layout="tight" only="pytorch"}
-[The Inner Epoch Loop]{.kicker}
+::: {.slide title="多轮的演员更新与实时诊断（Multi-Epoch Actor Updates and Live Diagnostics）" layout="tight" only="pytorch"}
+[内层的轮循环]{.kicker}
 
-Before each of the `num_epochs` passes over the frozen batch `(obs, act, adv, logp_old)`, `ppo_epochs` logs three diagnostic scalars—the **clip fraction**, the **approximate KL** $\frac{1}{N}\sum (\log \pi_{\theta_{\textrm{old}}} - \log \pi_\theta)$, and the **policy entropy**:
+在冻结的一批 `(obs, act, adv, logp_old)` 上，`num_epochs` 遍的每一遍之前，`ppo_epochs` 记下三个诊断标量——**裁剪比例**、**近似 KL** $\frac{1}{N}\sum (\log \pi_{\theta_{\textrm{old}}} - \log \pi_\theta)$，以及**策略熵**：
 
 @-ppo-the-implementation-4[1-9]
 :::
 
-::: {.slide title="Multi-Epoch Actor Updates and Live Diagnostics (cont.)" layout="tight" only="pytorch"}
-[The Inner Epoch Loop]{.kicker}
+::: {.slide title="多轮的演员更新与实时诊断（续）（Multi-Epoch Actor Updates and Live Diagnostics (cont.)）" layout="tight" only="pytorch"}
+[内层的轮循环]{.kicker}
 
-Each pass steps the actor on the mean clipped surrogate plus an entropy bonus and records the three diagnostics:
+每一遍在平均的裁剪替代加上熵奖励上更新演员，并记下这三个诊断：
 
 @ppo-the-implementation-4[10-]
 :::
 
-::: {.slide title="Multi-Epoch Actor Updates and Live Diagnostics" layout="tight" only="jax"}
-[The Inner Epoch Loop]{.kicker}
+::: {.slide title="多轮的演员更新与实时诊断（Multi-Epoch Actor Updates and Live Diagnostics）" layout="tight" only="jax"}
+[内层的轮循环]{.kicker}
 
-Before each of the `num_epochs` passes over the frozen batch `(obs, act, adv, logp_old)`, `ppo_epochs` logs three diagnostic scalars—the **clip fraction**, the **approximate KL** $\frac{1}{N}\sum (\log \pi_{\theta_{\textrm{old}}} - \log \pi_\theta)$, and the **policy entropy**:
+在冻结的一批 `(obs, act, adv, logp_old)` 上，`num_epochs` 遍的每一遍之前，`ppo_epochs` 记下三个诊断标量——**裁剪比例**、**近似 KL** $\frac{1}{N}\sum (\log \pi_{\theta_{\textrm{old}}} - \log \pi_\theta)$，以及**策略熵**：
 
 @-ppo-the-implementation-4[1-14]
 :::
 
-::: {.slide title="Multi-Epoch Actor Updates and Live Diagnostics (cont.)" layout="tight" only="jax"}
-[The Inner Epoch Loop]{.kicker}
+::: {.slide title="多轮的演员更新与实时诊断（续）（Multi-Epoch Actor Updates and Live Diagnostics (cont.)）" layout="tight" only="jax"}
+[内层的轮循环]{.kicker}
 
-One compiled step returns the diagnostics measured before it updates; `ppo_epochs` runs `num_epochs` of them on the padded batch:
+编译好的一步在更新之前返回测得的诊断；`ppo_epochs` 在填充后的一批上跑 `num_epochs` 个这样的步：
 
 @ppo-the-implementation-4[15-]
 :::
 
-::: {.slide title="The Complete PPO Training Loop"}
-[Outer Loop]{.kicker}
+::: {.slide title="完整的 PPO 训练循环（The Complete PPO Training Loop）"}
+[外层循环]{.kicker}
 
-Each outer iteration collects 8 episodes, freezes the standardized GAE advantages (evaluated with the pre-fit critic) and old log-probabilities, refits the critic for 20 steps toward the $\lambda$-return, and runs `ppo_epochs`:
+每一次外层迭代收集 8 个回合，冻结标准化的 GAE 优势（用拟合之前的评论家来评估）和旧的对数概率，把评论家朝着 $\lambda$-回报重新拟合 20 步，并运行 `ppo_epochs`：
 
 @-ppo-the-implementation-5[1-10]
 :::
 
-::: {.slide title="The Complete PPO Training Loop (cont.)"}
-[Outer Loop]{.kicker}
+::: {.slide title="完整的 PPO 训练循环（续）（The Complete PPO Training Loop (cont.)）"}
+[外层循环]{.kicker}
 
-Each iteration: roll out, freeze advantages and old log-probabilities, refit the critic, then run the actor epochs:
+每次迭代：展开、冻结优势和旧的对数概率、重新拟合评论家，然后跑演员的各轮：
 
 @ppo-the-implementation-5[11-]
 :::
 
-::: {.slide title="Batch Reuse Halves the Environment Steps Required"}
-[Sample Efficiency]{.kicker}
+::: {.slide title="批量复用把所需的环境步减半（Batch Reuse Halves the Environment Steps Required）"}
+[样本效率]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Across 8 seeds capped at $50{,}000$ environment steps, taking **4 epochs** per batch reaches the return ceiling ($475+$) in **$\sim 25{,}000$ steps**—half the steps and half the rollouts needed by 1 epoch ($\ge 50{,}000$ steps).
-- At 1 epoch per batch, every ratio is $\rho_t = 1$ and the clip never activates, reducing PPO to GAE actor-critic.
-- Increasing reuse from 4 to 20 epochs yields only minor additional speedups while remaining completely stable under clipping.
+- 在 8 个随机种子上、以 $50{,}000$ 个环境步封顶，每批走 **4 轮**大约在 **$\sim 25{,}000$ 步**到达回报天花板（$475+$）——步数是 1 轮的一半，收集次数也是一半（1 轮需要 $\ge 50{,}000$ 步）。
+- 每批 1 轮时，每个比率都是 $\rho_t = 1$，裁剪从不启动，PPO 就退化为带 GAE 的演员–评论家。
+- 把复用从 4 轮增加到 20 轮，额外的加速很小，而在裁剪之下完全保持稳定。
 :::
 
 ::: {.col .fig}
@@ -1041,14 +892,14 @@ Each iteration: roll out, freeze advantages and old log-probabilities, refit the
 :::
 :::
 
-::: {.slide title="Ablation: What Happens Without the Clip at 20 Epochs?"}
-[The Clipping Ablation]{.kicker}
+::: {.slide title="消融：20 轮且没有裁剪时会怎样（Ablation: What Happens Without the Clip at 20 Epochs?）"}
+[裁剪消融]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- At learning rate $10^{-2}$ and 20 epochs per batch, **every single clipped PPO seed (8/8)** reaches 500 and holds the task above 250.
-- **Without the clip**, repeated unguarded passes drive the policy into saturation: over 64 seeds, only $\sim 1$ in $20$ holds the task and **half end dead** at return $\sim 9$ (pushing the cart one way until the pole falls).
-- Lowering the actor learning rate $10\times$ to $10^{-3}$ prevents unclipped collapse but slows convergence from $24\text{k}$ to $\sim 40\text{k}$ steps.
+- 学习率 $10^{-2}$、每批 20 轮时，**每一个裁剪的 PPO 随机种子（8/8）**都到达 500，并把任务守在 250 以上。
+- **没有裁剪**，反复的无防护遍把策略推进饱和：在 64 个随机种子上，大约 $20$ 次里只有 $\sim 1$ 次守住任务，**一半以死掉结束**，回报 $\sim 9$（把小车一直推向同一边，直到杆倒下）。
+- 把演员学习率降低 $10\times$ 到 $10^{-3}$，可以防止未裁剪的崩溃，但把到达天花板的步数从 $24\text{k}$ 放慢到 $\sim 40\text{k}$。
 :::
 
 ::: {.col .fig}
@@ -1059,14 +910,14 @@ Each iteration: roll out, freeze advantages and old log-probabilities, refit the
 :::
 :::
 
-::: {.slide title="Monitoring PPO: Clip Fraction and Approximate KL"}
-[Training Diagnostics]{.kicker}
+::: {.slide title="监视 PPO：裁剪比例与近似 KL（Monitoring PPO: Clip Fraction and Approximate KL）"}
+[训练诊断]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Because policy-gradient loss stays near zero regardless of performance, we monitor the **clip fraction** and **approximate KL** across the 20 epochs inside a batch.
-- At epoch 1, $\rho_t = 1$ so both are $0$. In clipped PPO, the out-of-band fraction peaks around epoch 5–6 ($\sim 8$–$10\%$) and **falls back by half** by epoch 20.
-- **Why does it fall?** Samples that cross the band on the *losing* side ($\rho < 0.8$ for $\hat{A} > 0$) retain their unclipped gradient and are pulled back inside.
+- 因为不论表现如何，策略梯度损失都停在零附近，我们监视一批内部 20 轮上的**裁剪比例**和**近似 KL**。
+- 第 1 轮 $\rho_t = 1$，所以两者都是 $0$。在裁剪的 PPO 里，带外比例在第 5–6 轮附近达到峰值（$\sim 8$–$10\%$），到第 20 轮**回落到大约一半**。
+- **为什么会下降？** 在*不利*一侧越过这个带的样本（$\hat{A} > 0$ 时 $\rho < 0.8$）保留未裁剪的梯度，被拉回带内。
 :::
 
 ::: {.col .fig}
@@ -1075,13 +926,13 @@ Each iteration: roll out, freeze advantages and old log-probabilities, refit the
 :::
 :::
 
-::: {.slide title="Policy Entropy Decay: Clipped vs. Unclipped Runs"}
-[Saturation Diagnostics]{.kicker}
+::: {.slide title="策略熵的下降：裁剪与未裁剪的运行（Policy Entropy Decay: Clipped vs. Unclipped Runs）"}
+[饱和诊断]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Controlled Decisiveness:** Clipped PPO gradually reduces policy entropy from $0.65$ to $0.25\text{ nats}$ over 60 updates as it masters CartPole, slowed by the `entropy_coef = 0.01` bonus.
-- **Unclipped Saturation:** Without clipping, policy entropy plummets rapidly toward $0\text{ nats}$ as repeated passes push action probabilities to $0$ and $1$.
+- **受控的果断：** 裁剪的 PPO 在 60 次更新里把策略熵从 $0.65$ 逐渐降到 $0.25\text{ nats}$，学会 CartPole，`entropy_coef = 0.01` 的奖励把这个下降放慢。
+- **未裁剪的饱和：** 没有裁剪，策略熵迅速跌向 $0\text{ nats}$，反复的遍把动作概率推到 $0$ 和 $1$。
 :::
 
 ::: {.col .fig}
@@ -1090,12 +941,12 @@ Each iteration: roll out, freeze advantages and old log-probabilities, refit the
 :::
 :::
 
-::: {.slide title="Ratio Collapse and Effective Sample Size" layout="tight"}
-[Importance Weight Diagnostics]{.kicker}
+::: {.slide title="比率崩溃与有效样本量（Ratio Collapse and Effective Sample Size）" layout="tight"}
+[重要性权重诊断]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- After 20 passes on the same initial batch, clipped ratios stay clustered near $1.0$, whereas unclipped ratios pile up near $0$ and $2 \approx 1/\pi_{\theta_{\textrm{old}}}(a^*)$.
+- 在同一批初始数据上走 20 遍之后，裁剪的比率聚在 $1.0$ 附近，而未裁剪的比率堆积在 $0$ 和 $2 \approx 1/\pi_{\theta_{\textrm{old}}}(a^*)$ 附近。
 :::
 
 ::: {.col .fig}
@@ -1104,12 +955,12 @@ Each iteration: roll out, freeze advantages and old log-probabilities, refit the
 :::
 :::
 
-::: {.slide title="Ratio Collapse and Effective Sample Size (cont.)" layout="tight"}
-[Importance Weight Diagnostics]{.kicker}
+::: {.slide title="比率崩溃与有效样本量（续）（Ratio Collapse and Effective Sample Size (cont.)）" layout="tight"}
+[重要性权重诊断]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Effective Sample Size ($N_{\textrm{eff}} = 1 / \sum_j \bar{w}_j^2$):** Clipped PPO retains **$N_{\textrm{eff}}/N \approx 96\%$–$97\%$** of the batch at epoch 20, while unclipped saturation cuts $N_{\textrm{eff}}/N$ to roughly half ($\approx 47\%$–$55\%$, near the harmonic mean of $\pi_{\theta_{\textrm{old}}}(a^* \mid s)$).
+- **有效样本量（$N_{\textrm{eff}} = 1 / \sum_j \bar{w}_j^2$）：** 裁剪的 PPO 在第 20 轮仍保留这批的 **$N_{\textrm{eff}}/N \approx 96\%$–$97\%$**，而未裁剪的饱和把 $N_{\textrm{eff}}/N$ 砍到大约一半（$\approx 47\%$–$55\%$，接近 $\pi_{\theta_{\textrm{old}}}(a^* \mid s)$ 的调和平均）。
 :::
 
 ::: {.col .fig}
@@ -1118,43 +969,43 @@ Each iteration: roll out, freeze advantages and old log-probabilities, refit the
 :::
 :::
 
-::: {.slide title="Production PPO: Vectorized Rollouts and Cut Bootstraps"}
-[Systems Architecture]{.kicker}
+::: {.slide title="生产中的 PPO：向量化展开与切断处的自举（Production PPO: Vectorized Rollouts and Cut Bootstraps）"}
+[系统架构]{.kicker}
 
-Production implementations (`cleanrl/ppo.py`) step $N = 8$ parallel environments for a fixed horizon $T = 32$ to form a $32 \times 8$ rollout rectangle, bootstrap at the edge, and train on shuffled minibatches:
+生产实现（`cleanrl/ppo.py`）把 $N = 8$ 个并行环境步进一个固定视界 $T = 32$，形成 $32 \times 8$ 的展开矩形，在边缘自举，并在打乱的小批量上训练：
 
 @!ppo-from-a-teaching-loop-to-a-real-one-1
 
 ::: {.d2l-note .warn}
-**Two production pitfalls:** (1) Unfinished episodes at step $T$ must bootstrap $\hat{V}(s_T) \approx 100$ rather than zero; (2) Gymnasium's `SyncVectorEnv` auto-resets on the step *after* termination, so that transition must be masked out of GAE.
+**生产中的两个陷阱：** （1）在第 $T$ 步尚未结束的回合必须自举 $\hat{V}(s_T) \approx 100$，而不是零；（2）Gymnasium 的 `SyncVectorEnv` 在终止*之后*的那一步自动重置，所以那个转移必须从 GAE 里掩掉。
 :::
 :::
 
-::: {.slide title="Concept Check: Clipping Thresholds and Truncation Cuts"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：裁剪阈值与切断（Concept Check: Clipping Thresholds and Truncation Cuts）"}
+[检验你的理解]{.kicker}
 
-Test your intuition on three concrete calculations:
+用三个具体计算检验你的直觉：
 
-1. **First Pass Identity:** On epoch 1 of a fresh batch where advantages $\hat{A}_t$ are standardized to mean $0$ and unit variance, what are $\rho_t(\theta_{\textrm{old}})$, $L^{\textrm{CLIP}}(\theta_{\textrm{old}})$, and $\nabla_\theta L^{\textrm{CLIP}}(\theta_{\textrm{old}})$?
-2. **Relative Band Width:** With $\epsilon_{\textrm{clip}} = 0.2$ and $\hat{A}_t > 0$, up to what new probability $\pi_\theta(a_t \mid s_t)$ does the objective reward increasing an action that had $\pi_{\theta_{\textrm{old}}} = 0.01$ versus $\pi_{\theta_{\textrm{old}}} = 0.60$?
-3. **Forgotten Cut Bootstrap:** At a 32-step rollout cut where $\hat{V}(s_T) = 100$, $\gamma = 0.99$, and $\lambda = 0.95$, how much does the GAE advantage drop if the cut is mistakenly masked as terminal ($\hat{V}(s_T) = 0$) at step $T-1$ and at step $T-11$?
+1. **第一遍的恒等：** 在一批新数据的第 1 轮，优势 $\hat{A}_t$ 被标准化到均值 $0$、单位方差，$\rho_t(\theta_{\textrm{old}})$、$L^{\textrm{CLIP}}(\theta_{\textrm{old}})$ 和 $\nabla_\theta L^{\textrm{CLIP}}(\theta_{\textrm{old}})$ 各是什么？
+2. **相对的带宽：** $\epsilon_{\textrm{clip}} = 0.2$ 且 $\hat{A}_t > 0$ 时，目标奖励把一个动作的概率提高，最多提高到哪个新概率 $\pi_\theta(a_t \mid s_t)$？比较 $\pi_{\theta_{\textrm{old}}} = 0.01$ 与 $\pi_{\theta_{\textrm{old}}} = 0.60$。
+3. **忘记的切断自举：** 在 32 步展开的切断处，$\hat{V}(s_T) = 100$，$\gamma = 0.99$，$\lambda = 0.95$。若错误地把切断掩成终止（$\hat{V}(s_T) = 0$），GAE 优势在第 $T-1$ 步和第 $T-11$ 步各下降多少？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. Every $\rho_t = 1$, so $L^{\textrm{CLIP}}(\theta_{\textrm{old}}) = \frac{1}{N}\sum \hat{A}_t = 0$, and $\nabla_\theta L^{\textrm{CLIP}}(\theta_{\textrm{old}}) = \frac{1}{N}\sum \hat{A}_t \nabla_\theta \log \pi_\theta(a_t \mid s_t)$ (the exact single-step policy gradient).
-2. Up to $1.2 \times 0.01 = \mathbf{0.012}$ ($+0.002$ absolute gain) for the rare action, versus $1.2 \times 0.60 = \mathbf{0.72}$ ($+0.12$ gain) for the common action.
-3. At step $T-1$ it drops by $\gamma \hat{V}(s_T) = \mathbf{99}$; ten steps earlier ($T-11$) it drops by $(\gamma\lambda)^{10} \cdot 99 \approx \mathbf{54}$, falsely punishing good actions before the cut.
+1. 每个 $\rho_t = 1$，所以 $L^{\textrm{CLIP}}(\theta_{\textrm{old}}) = \frac{1}{N}\sum \hat{A}_t = 0$，且 $\nabla_\theta L^{\textrm{CLIP}}(\theta_{\textrm{old}}) = \frac{1}{N}\sum \hat{A}_t \nabla_\theta \log \pi_\theta(a_t \mid s_t)$（精确的单步策略梯度）。
+2. 罕见动作最多到 $1.2 \times 0.01 = \mathbf{0.012}$（绝对增益 $+0.002$），常见动作则到 $1.2 \times 0.60 = \mathbf{0.72}$（增益 $+0.12$）。
+3. 在第 $T-1$ 步下降 $\gamma \hat{V}(s_T) = \mathbf{99}$；再早十步（$T-11$）下降 $(\gamma\lambda)^{10} \cdot 99 \approx \mathbf{54}$，错误地惩罚了切断之前的好动作。
 :::
 :::
 
-::: {.slide title="Summary: Policy Optimization From REINFORCE to PPO"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：从 REINFORCE 到 PPO 的策略优化（Summary: Policy Optimization From REINFORCE to PPO）"}
+[要点]{.kicker}
 
-| Method | Data Reuse per Batch | Step Constraint Mechanism | Optimization Cost | Behavior on CartPole ($50\text{k}$ Budget) |
+| 方法 | 每批的数据复用 | 步约束机制 | 优化代价 | 在 CartPole 上的表现（$50\text{k}$ 预算） |
 | :--- | :--- | :--- | :--- | :--- |
-| **Actor-Critic + GAE** | $1$ pass ($\rho_t = 1$) | Optional gradient norm clip | $1$ first-order step | Reaches $\sim 450$ near $50{,}000$ steps |
-| **Unclipped Importance Ratio** | $K$ passes on $\rho_t \hat{A}_t$ | None (unguarded ratio) | $K$ first-order steps | Collapses to return $\sim 9$ at $K=20, \eta=10^{-2}$ |
-| **TRPO** | $1$ line-searched step | Hard mean KL $\bar{D}_{\textrm{KL}} \le \Delta_{\textrm{KL}}$ | Conjugate gradient ($F\mathbf{x}=\mathbf{g}$) | Monotonic progress, higher per-update compute |
-| **Clipped PPO** | $4$–$20$ epochs on $L^{\textrm{CLIP}}$ | One-sided ratio clip $1 \pm \epsilon_{\textrm{clip}}$ | $K$ first-order Adam steps | Solves CartPole ($475+$) in $\sim 25{,}000$ steps |
+| **演员–评论家 + GAE** | $1$ 遍（$\rho_t = 1$） | 可选的梯度范数裁剪 | $1$ 次一阶步 | 在 $50{,}000$ 步附近到达 $\sim 450$ |
+| **未裁剪的重要性比** | 在 $\rho_t \hat{A}_t$ 上走 $K$ 遍 | 无（无防护的比率） | $K$ 次一阶步 | 在 $K=20$、$\eta=10^{-2}$ 时崩溃到回报 $\sim 9$ |
+| **TRPO** | $1$ 次线搜索（line search）步 | 硬的平均 KL，$\bar{D}_{\textrm{KL}} \le \Delta_{\textrm{KL}}$ | 共轭梯度（$F\mathbf{x}=\mathbf{g}$） | 单调进展，每次更新的计算更高 |
+| **裁剪的 PPO** | 在 $L^{\textrm{CLIP}}$ 上 $4$–$20$ 轮 | 单侧比率裁剪 $1 \pm \epsilon_{\textrm{clip}}$ | $K$ 次一阶 Adam 步 | 约 $25{,}000$ 步解出 CartPole（$475+$） |
 :::

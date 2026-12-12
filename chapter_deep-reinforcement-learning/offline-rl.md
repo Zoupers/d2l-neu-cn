@@ -1,11 +1,11 @@
-# Offline Reinforcement Learning
+# 离线强化学习（Offline Reinforcement Learning）
 :label:`sec_offline`
 
-Every method in this chapter so far could try things out. When Q-learning overestimated an action, the agent eventually took it, saw what happened, and corrected its table; the planner of :numref:`sec_model_based` trusted its learned model only near the states its own episodes had visited, and gathered more episodes when it needed them. Now suppose there are no more episodes. A hospital has years of treatment records but will not experiment on its patients. A company has the logs of the recommender it deployed last year. A robotics lab has hours of teleoperated demonstrations. Can a policy be learned from such a fixed record alone, and how good can it be?
+本章到目前为止的每一种方法都可以去试。当 Q 学习（Q-learning）高估了某个动作（action）时，智能体（agent）最终会采取它，看到发生了什么，并修正自己的表；:numref:`sec_model_based` 的规划器（planner）只在自己的回合（episode）到过的状态（state）附近信任学到的模型（model），需要时再收集更多回合。现在假设不再有回合。一家医院有多年的治疗记录，但不会在病人身上做实验。一家公司有去年部署的推荐系统的日志。一个机器人实验室有数小时的遥操作演示。能否仅从这样一份固定记录中学到策略（policy），它又能有多好？
 
-The record was collected by some *behavior policy* $\pi_e$, and Q-learning's target does not depend on who chose the action, so we can run Q-learning over the logged transitions. The difficulty comes next. To do better than the behavior policy, the learned policy must prefer actions that the behavior policy took rarely, and those are the actions whose values rest on the fewest samples. The maximum in the target picks the largest estimates, the largest estimates are often the luckiest ones, and no new trial will ever test them. The remedy, called *pessimism*, distrusts an estimate in proportion to how little data it rests on. It is the mirror image of the optimism that drove exploration in :numref:`sec_exploration`.
+记录由某个*行为策略*（behavior policy）$\pi_e$ 收集，而 Q 学习的目标（target）并不依赖于是谁选择了动作，因此我们可以在记录下来的转移（transition）上运行 Q 学习。困难随之而来。要想做得比行为策略更好，学到的策略必须偏好行为策略很少采取的那些动作，而这些动作的价值（value）所依靠的样本最少。目标里的最大值挑出最大的估计，最大的估计往往是最走运的那些，而且再也没有新的试验会去检验它们。称为*悲观*（pessimism）的补救办法，按一份估计所依靠的数据有多么少来不信任它。它是 :numref:`sec_exploration` 里驱动探索（exploration）的那种乐观的镜像。
 
-We work on the slippery lake of :numref:`sec_valueiter`, where the exact optimum is known, so that every value a learned table predicts can be checked against the truth. We first ask which update rules can use another policy's data at all. We then learn from two fixed logs, measure how far the predictions exceed what any policy can earn, and see what pessimism repairs and when it is unnecessary.
+我们在 :numref:`sec_valueiter` 的滑湖上工作，那里精确最优是已知的，因此学到的表所预测的每一个价值都可以对照真相来检查。我们先问哪些更新规则根本能使用另一策略的数据。然后从两份固定日志中学习，度量预测超出任何策略所能获得的程度，并看悲观修补了什么、在什么时候并不必要。
 
 ```{.python .input #offline-rl-which-data-may-drive-which-update}
 %%tab pytorch
@@ -33,27 +33,27 @@ from d2l import jax as d2l
 import gymnasium as gym
 ```
 
-## Learning from a Fixed Record
+## 从固定记录中学习（Learning from a Fixed Record）
 
-### Targets That Can Use Another Policy's Data
+### 能使用另一策略之数据的目标（Targets That Can Use Another Policy's Data）
 
-The update rules of the last two chapters fall into two families. A policy gradient is an expectation over the current policy's own trajectories, so samples from another policy estimate a different quantity. REINFORCE and actor-critic are therefore *on-policy*, and PPO stretches one batch over a few epochs only by correcting each action's probability with a ratio. The Q-learning target $r + \gamma \max_{a'} \hat{Q}(s', a')$ depends on how the environment responded to $(s, a)$, but not on the policy that chose $a$. A transition collected by an earlier policy, by another agent, or by a fixed log is therefore a valid sample of the same backup, and Q-learning is *off-policy*. :numref:`fig_rl_data_rules` shows the three ways of using data side by side.
+前两章的更新规则分成两族。策略梯度（policy gradient）是对当前策略自身轨迹（trajectory）的期望，因此来自另一策略的样本估计的是另一个量。REINFORCE 和演员–评论家（actor-critic）因此是*同策略*（on-policy）的，而近端策略优化（proximal policy optimization, PPO）只是用比率校正每个动作的概率，才把一个批量（batch）拉长到几个轮（epoch）。Q 学习的目标 $r + \gamma \max_{a'} \hat{Q}(s', a')$ 依赖于环境对 $(s, a)$ 的响应，而不依赖于选择 $a$ 的策略。由更早的策略、另一个智能体或一份固定日志收集的转移，因此是同一次备份（backup）的有效样本，Q 学习是*异策略*（off-policy）的。:numref:`fig_rl_data_rules` 把使用数据的三种方式并排放在一起。
 
-![Three data regimes. (a) On-policy: each batch comes from the current policy and is stale after the update; PPO's ratios allow a few epochs of reuse. (b) Off-policy: a buffer keeps older transitions, because the Bellman target does not depend on the policy that collected them. (c) Offline: a fixed dataset is swept repeatedly, and no new transition tests the actions the deployed policy chooses.](../img/mdl-rl-data-rules.svg)
+![三种数据体制。（a）同策略：每一批量都来自当前策略，更新之后就过时了；PPO 的比率允许再用几个轮。（b）异策略：缓冲区（buffer）保留更早的转移，因为 Bellman 目标并不依赖于收集它们的策略。（c）离线：一份固定的数据集（dataset）被反复扫描，没有任何新的转移去检验部署的策略所选择的动作。](../img/mdl-rl-data-rules.svg)
 :label:`fig_rl_data_rules`
 
-SARSA, the on-policy relative of Q-learning from :numref:`sec_qlearning`, bootstraps on the action $a'$ that the behavior policy actually took at $s'$ instead of the best one. We restate its temporal-difference error from :numref:`sec_qlearning`:
+SARSA 是 :numref:`sec_qlearning` 里 Q 学习的同策略近亲，它在 $s'$ 处自举（bootstrap）的是行为策略实际采取的动作 $a'$，而不是最好的那个。我们重述 :numref:`sec_qlearning` 里它的时序差分（temporal-difference）误差：
 
 $$\delta_{\textrm{SARSA}} = r + \gamma\, Q(s', a') - Q(s, a).$$
 :eqlabel:`eq_sarsa`
 
-Averaged over $a' \sim \pi_e(\cdot \mid s')$, this target is the Bellman expectation backup of $\pi_e$, so SARSA learns $Q^{\pi_e}$, the values of the policy that collected the data. A log from someone else teaches SARSA only about that someone else. Q-learning learns $Q^*$ from any log, and exercise :exref:`ex_qlearning-cliff-walking` of :numref:`sec_qlearning` shows the two side by side on the cliff.
+对 $a' \sim \pi_e(\cdot \mid s')$ 取平均后，这个目标是 $\pi_e$ 的 Bellman 期望备份，因此 SARSA 学到的是 $Q^{\pi_e}$，也就是收集数据的那条策略的价值。别人的日志只能教给 SARSA 关于那个人自己的事。Q 学习从任何日志学到 $Q^*$，:numref:`sec_qlearning` 的习题 :exref:`ex_qlearning-cliff-walking` 在悬崖上把二者并排展示。
 
-Off-policy does not mean that any data will do. An entry of Q-learning's table is only as good as the transitions behind it, so the pairs that the greedy policy chooses, at every state it reaches, must have been tried, and tried often enough to be estimated. This requirement is called the *coverage condition*. Online, an agent repairs poor coverage by going where its estimates are uncertain. In *offline reinforcement learning* the agent receives a fixed dataset and nothing else :cite:`Levine.Kumar.Tucker.ea.2020`, so the coverage of the log is all there is.
+异策略并不意味着任何数据都可以。Q 学习的表里一项有多好，只取决于它背后的转移，因此贪心（greedy）策略在它到达的每一个状态上所选择的那些对，必须被试过，而且试得足够多次才能估出来。这个要求称为*覆盖条件*（coverage condition）。在线时，智能体靠走向估计不确定的地方来修补糟糕的覆盖。在*离线强化学习*中，智能体收到一份固定的数据集，此外什么也没有 :cite:`Levine.Kumar.Tucker.ea.2020`，因此日志的覆盖就是全部。
 
-### Two Logs of the Slippery Lake
+### 滑湖的两份日志（Two Logs of the Slippery Lake）
 
-The slippery lake has 16 cells and 4 actions. Eleven cells are neither a hole nor the goal, so the agent can act in 44 state-action pairs, and every move slides sideways two times in three. The experimenter knows the lake's transition table and reads it into a `d2l.TabularMDP`, the arrays $P(s' \mid s, a)$ and $r(s, a)$ of :numref:`sec_mdp`; the learners below never see it. We draw 40 logs of each kind:
+滑湖有 16 个格子和 4 个动作。11 个格子既不是洞也不是目标，因此智能体可以在 44 个状态–动作对（state-action pair）上行动，而且每一步有三分之二的时候会向侧面滑。实验者知道湖的转移表，并把它读进一个 `d2l.TabularMDP`，也就是 :numref:`sec_mdp` 的数组 $P(s' \mid s, a)$ 与 $r(s, a)$；下面的学习器永远看不到它。每种日志我们抽取 40 份：
 
 ```{.python .input #offline-rl-sarsa-one-symbol-the-opposite-rule-1}
 %%tab pytorch, jax
@@ -62,7 +62,7 @@ env = gym.make('FrozenLake-v1', is_slippery=True)
 mdp = d2l.TabularMDP.from_gym(env, gamma)
 ```
 
-Value iteration from :numref:`sec_valueiter` on the true model gives the yardstick: no policy can earn more than $V^*(s_0)$ from the start cell. `greedy` turns a table of action values into its greedy policy, written as a table of action probabilities, and splits ties evenly, as `d2l.epsilon_greedy` does; a rule that sent every tie to the first action would walk left from every row of zeros. `mdp.policy_value` evaluates such a table exactly, by solving the linear Bellman equations $V^\pi = (I - \gamma P_\pi)^{-1} r_\pi$ of :numref:`sec_valueiter`. Every value below that a policy *earns* is computed this way, without rollouts.
+:numref:`sec_valueiter` 在真实模型上的价值迭代（value iteration）给出标尺：没有任何策略能从起始格获得比 $V^*(s_0)$ 更多。`greedy` 把一张动作价值的表变成它的贪心策略，写成一张动作概率的表，并把平局均分，正如 `d2l.epsilon_greedy` 所做的那样；一条把每个平局都送给第一个动作的规则，会从每一行零出发向左走。`mdp.policy_value` 精确地评估这样一张表，办法是求解 :numref:`sec_valueiter` 的线性 Bellman 方程 $V^\pi = (I - \gamma P_\pi)^{-1} r_\pi$。下面一个策略所*获得*的每一个价值都这样计算，不用展开。
 
 ```{.python .input #offline-rl-the-experiment-with-a-behavior-cloning-bar-3}
 %%tab pytorch, jax
@@ -78,7 +78,7 @@ def greedy(Q):
 print(f'V*(s0) = {V_star[0]:.3f}')
 ```
 
-The first kind of log comes from an agent with no competence at all: 500 episodes of uniformly random actions. It tries every action everywhere but rarely reaches the goal. The second comes from a competent but imperfect operator: 100 episodes of $\epsilon$-greedy actions on $Q^*$ with $\epsilon = 0.2$, so the operator takes the best action with probability $0.8 + 0.2/4 = 0.85$ and a random one otherwise. We call it the *narrow* log, because it concentrates its samples on the operator's choices. `make_log` collects a log with `d2l.rollout`, which runs a policy for complete episodes and returns the transitions as a `d2l.Batch` with fields `obs`, `act`, `rew`, `next_obs` and `term`; the seed fixes the log. `count` tallies $n(s, a)$, how often the log tried each pair. Each entry of `logs` also carries the behavior's table of action probabilities, so that we can evaluate the behavior itself:
+第一种日志来自一个完全没有能力的智能体：500 个回合的均匀随机动作。它到处都试每个动作，但很少到达目标。第二种来自一个能干但不完美的操作者（operator）：在 $Q^*$ 上以 $\epsilon = 0.2$ 做 100 个回合的 $\epsilon$-贪心动作，因此操作者以概率 $0.8 + 0.2/4 = 0.85$ 采取最好的动作，否则随机取一个。我们称它为*窄*日志（narrow log），因为它把样本集中在操作者的选择上。`make_log` 用 `d2l.rollout` 收集一份日志，后者把一条策略跑完完整的回合，并把转移作为带有字段 `obs`、`act`、`rew`、`next_obs` 和 `term` 的 `d2l.Batch` 返回；随机种子（seed）固定这份日志。`count` 统计 $n(s, a)$，即日志试过每一对的次数。`logs` 的每一项还带着行为的动作概率表，以便我们评估行为本身：
 
 ```{.python .input #offline-rl-distribution-shift-measured}
 %%tab pytorch, jax
@@ -111,11 +111,11 @@ for name, (behavior, pi_e, num_episodes) in logs.items():
           f'behavior earns {mdp.policy_value(pi_e)[0]:.3f}')
 ```
 
-The random agent earns $0.008$ from the start cell, about a twentieth of the optimum $0.180$, but its 500 episodes try every live pair, a typical pair about forty times. The operator earns $0.087$, about half the optimum, from a log half as long. It piles its samples onto its own choices, leaves two pairs untried, and gives a typical pair only eight samples. Coverage and competence pull in opposite directions, and the two logs sit at the two ends.
+随机智能体从起始格获得 $0.008$，大约是最优 $0.180$ 的二十分之一，但它的 500 个回合试过每一个可行动的（live）对，典型的一对大约四十次。操作者获得 $0.087$，大约是最优的一半，日志却只有一半那么长。它把样本堆到自己的选择上，留下两对没试，并且典型的一对只有八个样本。覆盖与能力朝相反的方向拉，两份日志坐在两端。
 
-### Distribution Shift against the Exact Optimum
+### 相对于精确最优的分布偏移（Distribution Shift against the Exact Optimum）
 
-Q-learning runs over a log as it runs over an environment. `offline_q_sweeps` shuffles the logged transitions, applies the update of :numref:`sec_qlearning` with the decaying step $1/(1 + 0.1\, n)$ of `d2l.q_learning`, where $n$ counts the updates of the pair so far, and repeats this for 200 sweeps:
+Q 学习在日志上运行，正如它在环境上运行。`offline_q_sweeps` 打乱记录下来的转移，用 :numref:`sec_qlearning` 的更新以及 `d2l.q_learning` 里衰减的步长 $1/(1 + 0.1\, n)$，其中 $n$ 计的是这一对到目前为止的更新次数，并把这件事重复 200 次扫描（sweep）：
 
 ```{.python .input #offline-rl-the-experiment-with-a-behavior-cloning-bar-1}
 %%tab pytorch, jax
@@ -133,7 +133,7 @@ def offline_q_sweeps(batch, gamma, num_sweeps=200, shape=(16, 4), seed=0):
     return Q
 ```
 
-Every sweep revisits the same transitions, so the table settles at a fixed point that depends on the log alone. Count the log into an estimated model: $\hat{P}(s' \mid s, a)$ is the fraction of the tries of $(s, a)$ that landed in $s'$, and $\hat{r}(s, a)$ their mean reward. The fixed point is the table of optimal action values of this *empirical MDP*, the certainty-equivalent table of :numref:`sec_qlearning`. `offline_q` computes it directly, by value iteration on the counted model. Its argument `kappa` is a per-pair penalty subtracted inside every backup, which stays zero until we turn to pessimism below. An untried pair has a row of zeros, so it leads nowhere and is worth nothing. The clip at zero, the smallest value any policy can have on this lake because rewards are never negative, keeps the penalty from driving values below it. With a positive `kappa` the function also charges an untried pair an infinite penalty, but the clip returns it to the same floor of zero, so pessimism leaves untried pairs where the naive table already put them:
+每一次扫描都重访同样的转移，因此表停在一个只依赖于日志的不动点（fixed point）上。把日志计成一个估计的模型：$\hat{P}(s' \mid s, a)$ 是 $(s, a)$ 的那些尝试中落到 $s'$ 的比例，$\hat{r}(s, a)$ 是它们的平均奖励（reward）。这个不动点是这个*经验马尔可夫决策过程*（empirical MDP）的最优动作价值表，也就是 :numref:`sec_qlearning` 的确定性等价（certainty-equivalent）表。`offline_q` 直接算出它，办法是在计出来的模型上做价值迭代。它的参数 `kappa` 是每一次备份内部减去的、按对计算的惩罚，在我们下面转到悲观之前保持为零。未试过的一对有一行零，因此它通向无处，也不值什么。在零处裁剪（clip）——因为奖励从不为负，这个湖上任何策略所能有的最小值——使惩罚不能把价值压到它下面。`kappa` 为正时，函数还对未试过的一对收取无穷惩罚，但裁剪把它送回同样的零这个下限（floor），因此悲观把未试过的对留在朴素表已经放它们的地方：
 
 ```{.python .input #offline-rl-distribution-shift-against-the-exact-optimum-1}
 %%tab pytorch, jax
@@ -156,7 +156,7 @@ def offline_q(batch, gamma, kappa=0.0, num_iters=500, shape=(16, 4)):
     return Q
 ```
 
-Do the loop and the direct solution agree? We run both on the first uniform log:
+循环与直接解一致吗？我们在第一份均匀日志上把二者都跑一遍：
 
 ```{.python .input #offline-rl-distribution-shift-against-the-exact-optimum-2}
 %%tab pytorch, jax
@@ -168,9 +168,9 @@ print(f'their greedy policies earn {mdp.policy_value(greedy(Q_loop))[0]:.3f}'
       f' and {mdp.policy_value(greedy(Q_solve))[0]:.3f}')
 ```
 
-The two tables differ by less than a hundredth in every entry, and their greedy policies earn the same. The loop takes seconds per log and the direct solution milliseconds, so the experiments below call `offline_q`. Exercise :exref:`ex_offline-rl-dataset-size` asks how the remaining error of the table shrinks with the size of the log.
+两张表的每一项相差都不到百分之一，它们的贪心策略获得的也一样。循环每份日志要几秒，直接解只要几毫秒，因此下面的实验调用 `offline_q`。习题 :exref:`ex_offline-rl-dataset-size` 问表的剩余误差如何随日志的大小缩小。
 
-The second learner is behavior cloning from :numref:`sec_imitation`, which fits the policy that collected the log. On a table, cross-entropy training recovers the log's action frequencies at each state, so `clone_policy` counts them and acts uniformly at a state the log never visited. A clone predicts what the log achieved, the mean discounted return of its episodes:
+第二个学习器是 :numref:`sec_imitation` 的行为克隆（behavior cloning），它拟合收集日志的那条策略。在一张表上，交叉熵（cross-entropy）训练恢复日志在每个状态上的动作频率，因此 `clone_policy` 把它们数出来，并在日志从未访问的状态上均匀地行动。克隆预测的是日志所达到的，即它那些回合的平均折扣回报（discounted return）：
 
 ```{.python .input #offline-rl-the-experiment-with-a-behavior-cloning-bar-2}
 %%tab pytorch, jax
@@ -182,7 +182,7 @@ def clone_policy(batch, shape=(16, 4)):
     return np.where(total > 0, n / np.maximum(total, 1), 1 / shape[1])
 ```
 
-On each of the 40 logs of each kind we fit the naive table, the one with no penalty, and the clone, and record what each one predicts at the start cell and what its policy earns there. `fit_and_score` does this for the table, with any penalty `kappa`, and the `Batch` method `episode_returns` gives the discounted return of every logged episode, the clone's prediction:
+在每种的 40 份日志上，我们拟合没有惩罚的朴素（naive）表和克隆，并记录每一个在起始格预测什么、它的策略在那里获得什么。`fit_and_score` 对表做这件事，惩罚 `kappa` 任意，`Batch` 的方法 `episode_returns` 给出每一个记录回合的折扣回报，也就是克隆的预测：
 
 ```{.python .input #offline-rl-the-experiment-with-a-behavior-cloning-bar-4}
 %%tab pytorch, jax
@@ -205,7 +205,7 @@ for name, (behavior, _, num_episodes) in logs.items():
          for batch in datasets[name]])
 ```
 
-`summary` prints the medians over the 40 logs, and on how many logs the prediction exceeds the optimum and the policy's own exact value; `tally` counts on how many logs one learner's policy earns more than another's, less, or the same:
+`summary` 打印 40 份日志上的中位数，以及有多少份日志上预测超过最优、超过该策略自己的精确价值；`tally` 计有多少份日志上一个学习器的策略比另一个获得更多、更少或相同：
 
 ```{.python .input #offline-rl-the-experiment-with-a-behavior-cloning-bar-5}
 %%tab pytorch, jax
@@ -230,9 +230,9 @@ for name in logs:
           f'{num_datasets} logs')
 ```
 
-On the uniform logs the naive table predicts more than its own policy earns on 36 of 40 logs, and more than any policy can earn on 28; the median prediction is about $0.20$, above the optimum $0.18$. On the narrow logs the gap is wider: the prediction exceeds $V^*$ on 39 of 40 logs, with a median of $0.25$, while the policies earn only about $0.1$. Comparing what a learner predicts with what its policy earns is the standard diagnostic of offline reinforcement learning, and with deep networks the gap can be far larger :cite:`Fujimoto.Meger.Precup.2019`.
+在均匀日志上，朴素表在 40 份中的 36 份上预测得比它自己的策略所获得的更多，并在 28 份上超过任何策略所能获得的；中位预测大约是 $0.20$，高于最优 $0.18$。在窄日志上缺口更宽：预测在 40 份中的 39 份上超过 $V^*$，中位数为 $0.25$，而策略只获得大约 $0.1$。把学习器的预测与它的策略所获得的相比较，是离线强化学习的标准诊断，而用深度网络（deep network）时这个缺口可以大得多 :cite:`Fujimoto.Meger.Precup.2019`。
 
-Where do the inflated predictions come from? We take the first narrow log and plot each tried live pair at its support $n(s, a)$ against the error $\hat{Q}(s, a) - Q^*(s, a)$ of the naive table, and mark the pair the greedy policy picks at each cell (where two actions tie, `argmax` marks the first one, while `greedy` splits the tie; ties among the picks are rare on these logs):
+虚高的预测从何而来？我们取第一份窄日志，把每一个试过的可行动对画在它的支持量（support）$n(s, a)$ 上，对照朴素表的误差 $\hat{Q}(s, a) - Q^*(s, a)$，并标出贪心策略在每一格选取的那一对（两个动作平局时，`argmax` 标第一个，而 `greedy` 把平局拆开；这些日志上选取之间的平局很少）：
 
 ```{.python .input #offline-rl-the-experiment-with-a-behavior-cloning-bar-6}
 %%tab pytorch, jax
@@ -250,7 +250,7 @@ d2l.plot([n[tried], n[cells, picks]], [err[tried], err[cells, picks]],
          xscale='log', fmts=('C0o', 'C1^'), figsize=(5, 3.5))
 ```
 
-Every pair with more than twenty samples errs upward, by about $0.05$ to $0.15$. Their own transitions are well estimated, but their targets bootstrap from the values of later cells, and those carry the errors of the cells after them, which the maximum in each later backup tilts upward. Below about ten samples the errors spread in both directions, from $-0.15$ to $+0.26$, and the greedy policy's thinly supported picks include the two largest errors in the plot: two picks rest on two samples and one on five, and two of them are overestimated by $0.26$ and $0.20$, more than the optimum itself. One log could be a coincidence, so we pool the picks over all 40 narrow logs and compare the picks that rest on one to five samples with all pairs that have so little support:
+样本多于二十的每一对都向上偏，大约 $0.05$ 到 $0.15$。它们自己的转移估得很好，但它们的目标从后面格子的价值自举，而那些价值带着它们之后的格子的误差，每一次后面的备份里的最大值都把误差向上倾斜。大约十个样本以下，误差向两个方向散开，从 $-0.15$ 到 $+0.26$，而贪心策略那些支持很薄的选取包含图中最大的两个误差：两个选取依靠两个样本，一个依靠五个，其中两个被高估了 $0.26$ 和 $0.20$，比最优本身还多。一份日志可能是巧合，因此我们把全部 40 份窄日志上的选取合在一起，并把依靠一到五个样本的选取与所有支持这么少的对相比较：
 
 ```{.python .input #offline-rl-distribution-shift-against-the-exact-optimum-3}
 %%tab pytorch, jax
@@ -270,45 +270,45 @@ print(f'their median error {np.median(pick_err[thin]):+.2f}; all pairs '
       f'with 1 to 5 samples {np.median(all_err[thin_all]):+.2f}')
 ```
 
-About a quarter of the greedy policy's picks rest on five or fewer samples, and these picks are overestimated by about $0.2$, two to three times the typical error of pairs with so little support. The maximum does not pick thin pairs at random. It picks the thin pairs whose errors happen to be positive, the maximization bias of :numref:`subsec_dqn-max-bias`, and the next backup passes their inflated values on to the cells before them. The resulting mismatch between the actions the log contains and the actions the learned policy takes is called *distribution shift*. Online it would correct itself: the agent would take the overestimated action, collect the transitions that pull its value down, and move on. Offline the log never changes, so the error stays.
+贪心策略的选取大约有四分之一依靠五个或更少的样本，而这些选取被高估大约 $0.2$，是支持这么少的对的典型误差的两到三倍。最大值并不是随机地挑选薄的对。它挑选误差碰巧为正的那些薄的对，也就是 :numref:`subsec_dqn-max-bias` 的最大化偏差（maximization bias），而下一次备份把它们虚高的价值传给它们前面的格子。日志所含的动作与学到的策略所采取的动作之间由此产生的不匹配，称为*分布偏移*（distribution shift）。在线时它会自己纠正：智能体会采取被高估的动作，收集把价值拉下来的转移，然后继续。离线时日志永不改变，因此误差留下来。
 
-### The Clone and Stitching
+### 克隆与拼接（The Clone and Stitching）
 
-The clone is nearly calibrated. Its prediction is the log's own average return, an unbiased estimate of the behavior's value, which the clone's value approximates closely; the prediction lies above the clone's value on about half the logs and below it on the rest. On the uniform logs the same property is its weakness: it reproduces a random walk and earns $0.01$.
+克隆近乎校准（calibrated）。它的预测是日志自己的平均回报，是行为价值的无偏（unbiased）估计，克隆的价值与之靠得很近；预测在大约一半的日志上高于克隆的价值，在其余的上低于它。在均匀日志上，同一个性质正是它的弱点：它复现一次随机游走（random walk），获得 $0.01$。
 
-The naive table beats the clone on all 40 uniform logs, and earns about $0.14$, three-quarters of the optimum, from data whose collector earned $0.008$. The reason is the per-transition backup. Suppose one random episode reaches cell 10 and then falls into a hole, while another reaches cell 10 by a different route and slides on to the goal (:numref:`fig_rl_stitching`). The backup values cell 10 by the second episode's continuation and passes that value back along the first episode's route, composing a path that no single episode followed. This composition is called *stitching*, and it is what lets offline Q-learning improve on the policy that collected its data. On the narrow logs the clone becomes a strong baseline: it copies an operator who earns $0.087$ and earns about $0.09$ itself, while the naive table, misled by its thinly supported picks, beats it on only 27 of 40 logs.
+朴素表在全部 40 份均匀日志上打败克隆，并获得大约 $0.14$，是最优的四分之三，而数据的收集者只获得 $0.008$。原因是按转移的备份。假设一个随机回合到达格子 10 然后掉进洞里，而另一个经由不同路线到达格子 10 并滑向目标（:numref:`fig_rl_stitching`）。备份用第二个回合的后继来给格子 10 计价，并把那个价值沿第一个回合的路线传回去，组成一条没有任何单个回合走过的路径。这种组合称为*拼接*（stitching），它让离线 Q 学习能够改进收集其数据的那条策略。在窄日志上，克隆变成一条强的基线（baseline）：它复制一个获得 $0.087$ 的操作者，自己获得大约 $0.09$，而朴素表被它那些支持很薄的选取误导，只在 40 份中的 27 份上打败它。
 
-![Stitching on the lake. (a) Two logged episodes pass through cell 10 (outlined). The first (blue) comes down the left edge and ends in hole 11; the second (orange) comes along the top row and goes on to the goal. (b) The per-transition backup joins the first episode's route to the second episode's continuation, a path that no logged episode followed.](../img/mdl-rl-stitching.svg)
+![湖上的拼接。（a）两个记录下来的回合经过格子 10（描了边）。第一个（蓝色）沿左边缘下来，结束于洞 11；第二个（橙色）沿顶行过来，并继续走向目标。（b）按转移的备份把第一个回合的路线接到第二个回合的后继上，这是一条没有任何记录回合走过的路径。](../img/mdl-rl-stitching.svg)
 :label:`fig_rl_stitching`
 
-## Pessimism
+## 悲观（Pessimism）
 
-### A Two-Armed Bandit by Hand
+### 手算的两臂赌博机（A Two-Armed Bandit by Hand）
 
-Before changing the lake learner we take the smallest case. An offline log for a two-armed bandit holds 100 pulls of arm 1, which always pays $1/2$, and a single pull of arm 2, which pays $1$ with probability $1/4$ and $0$ otherwise. Suppose that single pull paid $1$, which happens one time in four. The arm with the best empirical mean is then arm 2, with $1$ against $0.5$, and choosing it earns $0.25$ on average.
+在改动湖上的学习器之前，我们取最小的情形。一份两臂赌博机（two-armed bandit）的离线日志含有臂（arm）1 的 100 次拉动，它总是付出 $1/2$，以及臂 2 的一次拉动，它以概率 $1/4$ 付出 $1$，否则付出 $0$。假设那一次拉动付出了 $1$，这在四次里发生一次。经验均值最好的臂于是是臂 2，$1$ 对 $0.5$，而选择它平均获得 $0.25$。
 
-A *lower confidence bound* subtracts from each empirical mean $\hat{r}(a)$ a radius that shrinks with the arm's count $n(a)$. Hoeffding's inequality, with rewards in $[0, 1]$, gives the radius
+*下置信界*（lower confidence bound）从每个经验均值 $\hat{r}(a)$ 中减去一个随该臂的计数 $n(a)$ 缩小的半径。奖励在 $[0, 1]$ 中时，Hoeffding 不等式（Hoeffding's inequality）给出半径
 
 $$b(a) = \sqrt{\frac{\log(2K/q)}{2\, n(a)}}$$
 
-for $K$ arms and a failure probability $q$: with probability at least $1 - q$, every arm's true mean lies within $b(a)$ of its empirical mean. With $K = 2$ and $q = 0.1$, $b(1) = \sqrt{\log 40 / 200} \approx 0.136$ and $b(2) = \sqrt{\log 40 / 2} \approx 1.358$. The lower bounds are $0.5 - 0.136 = 0.364$ for arm 1 and $1 - 1.358 = -0.358$ for arm 2, so the rule picks arm 1 :cite:`Rashidinejad.Zhu.Ma.ea.2021`. Averaged over what the single pull might have paid, the empirical best arm earns $\frac34 \cdot 0.5 + \frac14 \cdot 0.25 \approx 0.44$, and the lower-bound rule earns $0.5$ every time.
+其中 $K$ 是臂数，$q$ 是失败概率：以至少 $1 - q$ 的概率，每一臂的真实均值都落在其经验均值的 $b(a)$ 之内。取 $K = 2$、$q = 0.1$，则 $b(1) = \sqrt{\log 40 / 200} \approx 0.136$，$b(2) = \sqrt{\log 40 / 2} \approx 1.358$。下界对臂 1 是 $0.5 - 0.136 = 0.364$，对臂 2 是 $1 - 1.358 = -0.358$，因此这条规则选取臂 1 :cite:`Rashidinejad.Zhu.Ma.ea.2021`。对那一次拉动可能付出的结果取平均，经验最好的臂获得 $\frac34 \cdot 0.5 + \frac14 \cdot 0.25 \approx 0.44$，而下界规则每次都获得 $0.5$。
 
-Pessimism has a cost. If arm 2 paid $0.7$ on average and its empirical mean were $0.7$, the rule would keep refusing it until $0.7 - \sqrt{\log 40 / (2 n_2)}$ exceeds $0.364$, which first happens at $n_2 = 17$ pulls. A pessimistic learner gives up good actions until the data vouch for them.
+悲观有代价。若臂 2 平均付出 $0.7$，且它的经验均值是 $0.7$，这条规则会一直拒绝它，直到 $0.7 - \sqrt{\log 40 / (2 n_2)}$ 超过 $0.364$，这第一次发生在 $n_2 = 17$ 次拉动。悲观的学习器放弃好的动作，直到数据为它们作保。
 
-### The Penalty as One Line
+### 写成一行的惩罚（The Penalty as One Line）
 
-The lake learner gets the same treatment. Each entry of the naive table averages $n(s, a)$ noisy targets, so its sampling error shrinks like $1/\sqrt{n(s, a)}$. With $\kappa > 0$, `offline_q` subtracts $\kappa/\sqrt{n(s, a)}$ inside every backup and clips the result at zero,
+湖上的学习器得到同样的处理。朴素表的每一项对 $n(s, a)$ 个有噪声的目标取平均，因此它的采样误差像 $1/\sqrt{n(s, a)}$ 那样缩小。当 $\kappa > 0$ 时，`offline_q` 在每一次备份内部减去 $\kappa/\sqrt{n(s, a)}$，并把结果在零处裁剪，
 
 $$Q(s, a) \leftarrow \max\Big( \hat{r}(s, a) + \gamma \sum_{s'} \hat{P}(s' \mid s, a) \max_{a'} Q(s', a') - \frac{\kappa}{\sqrt{n(s, a)}},\ 0 \Big).$$
 :eqlabel:`eq_offline_pessimistic`
 
-The update is the naive one; the only difference is the penalty, which is largest where the log is thinnest. A pair that was never tried stays at the floor of zero, with or without the penalty. This form is the tabular version of pessimistic value iteration :cite:`Jin.Yang.Wang.2021`. Here $\kappa$ is a free scale rather than the constant of Hoeffding's inequality, because the targets of one pair bootstrap from the same estimated successors and are not independent.
+更新就是朴素的那个；唯一的差别是惩罚，它在日志最薄的地方最大。从未试过的一对停在零这个下限上，有没有惩罚都一样。这个形式是悲观价值迭代（pessimistic value iteration）的表格式版本 :cite:`Jin.Yang.Wang.2021`。这里 $\kappa$ 是一个自由的尺度，而不是 Hoeffding 不等式里的那个常数，因为一对的目标从同样的估计后继自举，并不独立。
 
-The penalty mirrors the bonus of the upper-confidence-bound rule of :numref:`sec_exploration`, which picks the arm with the largest $\hat{\mu}(a) + \kappa\sqrt{\log t / n(a)}$. Both terms shrink like $1/\sqrt{n}$; they differ in sign because they differ in feedback. Online, an optimistic estimate sends the agent to try the action, and the trial corrects the estimate. Offline no trial is possible, so the same uncertainty is subtracted, and an action is chosen only when the data support it.
+这个惩罚映照 :numref:`sec_exploration` 的上置信界（upper confidence bound）规则的奖金，那条规则选取 $\hat{\mu}(a) + \kappa\sqrt{\log t / n(a)}$ 最大的臂。两项都像 $1/\sqrt{n}$ 那样缩小；它们的符号不同，是因为反馈不同。在线时，一份乐观的估计把智能体送去试那个动作，试验纠正估计。离线时不可能有试验，因此同样的不确定性被减去，一个动作只有在数据支持它时才被选中。
 
-### Narrow Data and Uniform Data
+### 窄数据与均匀数据（Narrow Data and Uniform Data）
 
-We now rerun `offline_q`, the backup :eqref:`eq_offline_pessimistic` with $\kappa = 0.1$, on the same 80 logs:
+现在我们在同样的 80 份日志上重跑 `offline_q`，即 $\kappa = 0.1$ 的备份 :eqref:`eq_offline_pessimistic`：
 
 ```{.python .input #offline-rl-kappa-over-root-n}
 %%tab pytorch, jax
@@ -324,13 +324,13 @@ for name in logs:
           f'{tally(value[name, kappa], value[name, "clone"])[0]}')
 ```
 
-On the narrow logs pessimism does what the bandit promised. The prediction falls from $0.25$ to about $0.13$ and exceeds the optimum on only 4 logs. The policy earns more than the naive table on 29 of 40 logs and less on 1, with a median of about $0.14$, and it beats the clone on 39 of 40.
+在窄日志上，悲观做到了赌博机所许诺的。预测从 $0.25$ 降到大约 $0.13$，只在 4 份日志上超过最优。策略在 40 份中的 29 份上比朴素表获得更多，只在 1 份上更少，中位数大约 $0.14$，并且在 40 份中的 39 份上打败克隆。
 
-On the uniform logs the same penalty removes the overestimation, with no prediction above the optimum, but it lowers the return on 28 of 40 logs and raises it on 4. With every action tried tens of times, there are few lucky estimates to protect against, and a penalty that differs from pair to pair only changes which well-supported action looks best. The theory of pessimistic offline learning says when to expect which outcome: the guarantee of the lower-confidence learner needs the log to cover the pairs of the *optimal* policy, not every pair :cite:`Rashidinejad.Zhu.Ma.ea.2021`. The narrow log covers the optimal policy's choices thickly and everything else thinly, which is where pessimism helps; a uniform log covers everything, and the naive table needs no protection.
+在均匀日志上，同样的惩罚去掉了高估，没有任何预测高于最优，但它在 40 份中的 28 份上降低回报，在 4 份上提高。每个动作都被试了几十次，没什么走运的估计需要防备，而一个随对而变的惩罚只会改变哪个支持充分的动作看起来最好。悲观离线学习的理论说明何时该期待哪一种结果：下置信学习器的保证需要日志覆盖*最优*策略的那些对，而不是每一对 :cite:`Rashidinejad.Zhu.Ma.ea.2021`。窄日志把最优策略的选择盖得很厚，其余的盖得很薄，这正是悲观有帮助的地方；均匀日志覆盖一切，朴素表不需要保护。
 
-### Choosing the Penalty
+### 选择惩罚（Choosing the Penalty）
 
-How large should $\kappa$ be? A larger value makes the table more cautious, and we try $\kappa = 0.3$ on the same logs:
+$\kappa$ 该有多大？更大的值让表更谨慎，我们在同样的日志上试 $\kappa = 0.3$：
 
 ```{.python .input #offline-rl-choosing-the-penalty}
 %%tab pytorch, jax
@@ -343,189 +343,95 @@ for name in logs:
           f'worse on {worse}')
 ```
 
-At $\kappa = 0.3$ the start value is driven to zero on nearly every log, and the policy loses to the naive table on 36 of the 40 narrow logs and on all 40 uniform ones. The reason is that the penalty is charged at every backup, and a value is a discounted sum over a path. Along a path whose pairs have about $n$ samples each, the charges add up to at most about $\kappa / (\sqrt{n}\,(1 - \gamma))$, twenty times the per-step charge at $\gamma = 0.95$; episodes end at the goal or in a hole, so the charges actually collected along a path are fewer. Even the bound stays below $V^*(s_0) = 0.18$ at $\kappa = 0.3$ once every pair along the path has over a thousand samples, while the 100-episode logs hold several hundred samples at the start cell and far fewer further on. With five times as much data from the same operator the per-step charge shrinks by $\sqrt{5}$. Most pairs along the optimal path then hold a few hundred samples, short of the thousand the bound asks for, and still, as exercise :exref:`ex_offline-rl-how-much-pessimism` shows, $\kappa = 0.3$ does little harm there: the charge actually collected is already small enough. The penalty has to match the amount of data, so choosing $\kappa$ is a model-selection problem.
+在 $\kappa = 0.3$ 时，起始价值在几乎每一份日志上都被压到零，策略在 40 份窄日志中的 36 份上、以及全部 40 份均匀日志上输给朴素表。原因是惩罚在每一次备份上都收取，而价值是一条路径上的折扣和。沿一条各对大约有 $n$ 个样本的路径，罚项（charge）加起来至多大约是 $\kappa / (\sqrt{n}\,(1 - \gamma))$，在 $\gamma = 0.95$ 时是每步罚项的二十倍；回合在目标或洞里结束，因此沿一条路径实际收到的罚项更少。即便这个界，一旦路径上每一对都有超过一千个样本，在 $\kappa = 0.3$ 时也仍低于 $V^*(s_0) = 0.18$，而 100 个回合的日志在起始格有几百个样本，再往前就少得多。来自同一操作者的五倍数据使每步罚项按 $\sqrt{5}$ 缩小。最优路径上的大多数对于是有几百个样本，还不到界所要求的一千，而如习题 :exref:`ex_offline-rl-how-much-pessimism` 所示，$\kappa = 0.3$ 在那里几乎无害：实际收到的罚项已经足够小。惩罚必须与数据的多少相配，因此选择 $\kappa$ 是一个模型选择（model selection）问题。
 
-### Calibration and Model Selection
+### 校准与模型选择（Calibration and Model Selection）
 
-Every comparison above used the experimenter's exact model of the lake, which no offline deployment has. A deployment has the log, and it must estimate how well a candidate policy would do, for each value of $\kappa$ or each learned table, from that log alone. One estimator reweights the logged episodes by the probability ratio of each action under the candidate and the behavior policy. Its weight is the product of these ratios over an episode, the product whose variance grows with the horizon in :numref:`sec_ppo`, and for a greedy candidate most episodes get weight zero. Another evaluates the candidate in the empirical MDP of a held-out part of the log, which is reliable only where that part covers the candidate's choices. Calibration can be checked in part: a table that predicts more than the best discounted return in its own log is suspect. On the lake this check never fires: the best episode of every log returns about $0.5$ or more, above every prediction in this section. Exercise :exref:`ex_offline-rl-what-you-cannot-measure` tries both estimators on the uniform logs.
+上面每一次比较都用了实验者对湖的精确模型，而任何离线部署（deployment）都没有它。一次部署有的是日志，并且必须仅从那份日志估计一条候选策略会做得如何，对 $\kappa$ 的每一个值或每一张学到的表都如此。一个估计器用候选策略与行为策略下每个动作的概率比，给记录的回合重新加权。它的权重是这些比率在一个回合上的乘积，也就是 :numref:`sec_ppo` 里方差随视界（horizon）增长的那个乘积，而对一条贪心候选，大多数回合的权重为零。另一个在日志留出（held-out）部分的经验 MDP 里评估候选，这只在那一部分覆盖候选的选择时才可靠。校准可以部分地检查：一张表若预测得比它自己日志里最好的折扣回报还多，就可疑。在这个湖上这项检查从不触发：每一份日志的最好回合回报大约 $0.5$ 或更多，高于本节的每一个预测。习题 :exref:`ex_offline-rl-what-you-cannot-measure` 在均匀日志上把两个估计器都试一遍。
 
-## Beyond the Table
+## 表之外（Beyond the Table）
 
-### Constraining the Policy or the Values
+### 约束策略或价值（Constraining the Policy or the Values）
 
-With continuous states and actions there are no counts, but the two responses of this section remain: keep the policy close to the actions the log supports, or push down the values of the actions it does not. The first is the KL-regularized objective of :numref:`sec_regularized` with the behavior policy as the reference. At each state the policy maximizes
+有了连续的状态和动作就没有计数，但本节的两种回应仍在：让策略靠近日志所支持的动作，或者把日志所不支持的动作的价值往下推。第一种是 :numref:`sec_regularized` 的 KL 正则化的目标，以行为策略为参考（reference）。在每个状态，策略最大化
 
 $$\mathbb{E}_{a \sim \pi(\cdot \mid s)}\big[\hat{Q}(s, a)\big] - \beta\, D_{\textrm{KL}}\big(\pi(\cdot \mid s) \,\Vert\, \pi_e(\cdot \mid s)\big),$$
 
-and an action the log never took carries an infinite penalty. In practice $\pi_e$ is unknown and is replaced by the log. TD3+BC, for instance, adds to the actor's objective the squared distance between the policy's action and the logged one :cite:`Fujimoto.Gu.2021`. Up to a constant, the squared distance is the negative log-likelihood of the logged action under a Gaussian centered at the policy's action, so the term is a sample estimate of the divergence in the other direction, $D_{\textrm{KL}}(\pi_e \Vert \pi)$. Direct preference optimization, which closes the next section, learns from a fixed dataset of preferences between pairs of responses under the same constraint, with a reference policy in the role of $\pi_e$.
+而日志从未采取的动作带有无穷惩罚。实践中 $\pi_e$ 未知，由日志代替。例如 TD3+BC 在演员（actor）的目标上加上策略的动作与记录动作之间的平方距离 :cite:`Fujimoto.Gu.2021`。除去一个常数，平方距离是以策略动作为中心的高斯（Gaussian）下记录动作的负对数似然（negative log-likelihood），因此这一项是另一个方向上的散度（divergence）的样本估计，$D_{\textrm{KL}}(\pi_e \Vert \pi)$。直接偏好优化（direct preference optimization, DPO）收束下一节，它在同样的约束下，从一份固定的、成对回复之间的偏好（preference）数据集学习，参考策略扮演 $\pi_e$ 的角色。
 
-The second response replaces $\kappa/\sqrt{n}$, which needs counts, with a penalty that needs only the network's outputs. Conservative Q-learning (CQL) adds to the temporal-difference loss a term that lowers the values of all actions at a logged state and raises the value of the logged action; with discrete actions the term is $\alpha_{\textrm{c}}\big(\log\sum_{a'} e^{Q(s, a')} - Q(s, a)\big)$ :cite:`Kumar.Zhou.Tucker.ea.2020`. The first part of the term is a soft maximum over the actions, so its gradient lowers every value in proportion to its softmax weight: the actions that look best are lowered most, whether the log supports them or not, and only the logged action is raised (:numref:`fig_rl_cql_push_pull`). :numref:`tab_rl_offline_families` sets the two families against what this section did with counts.
+第二种回应把需要计数的 $\kappa/\sqrt{n}$ 换成只需要网络输出的惩罚。保守 Q 学习（conservative Q-learning, CQL）在时序差分损失上加一项，降低一个记录状态上所有动作的价值，并提高记录动作的价值；动作为离散时，这一项是 $\alpha_{\textrm{c}}\big(\log\sum_{a'} e^{Q(s, a')} - Q(s, a)\big)$ :cite:`Kumar.Zhou.Tucker.ea.2020`。这一项的前半是动作上的软最大值（soft maximum），因此它的梯度按 softmax 权重成比例地降低每一个价值：看起来最好的动作降得最多，无论日志是否支持它们，只有记录的动作被提高（:numref:`fig_rl_cql_push_pull`）。:numref:`tab_rl_offline_families` 把两族与本节用计数所做的事对照。
 
-![The conservative penalty at one logged state, with six actions of which the log holds $a_3$. (a) The penalty is the gap between the soft maximum $\log\sum_{a'} e^{Q(s, a')}$ of the values (dashed) and the value of the logged action. (b) One gradient step of size one on the penalty lowers every value by its softmax weight, the largest values most, and adds one to the logged value, the only one that rises. The changes sum to zero.](../img/mdl-rl-cql-push-pull.svg)
+![一个记录状态上的保守惩罚，六个动作中日志持有 $a_3$。（a）惩罚是价值的软最大值 $\log\sum_{a'} e^{Q(s, a')}$（虚线）与记录动作的价值之间的缺口。（b）在惩罚上做一步大小为一的梯度步，按 softmax 权重降低每一个价值，最大的价值降得最多，并给记录的价值加一，那是唯一上升的。这些改变加起来为零。](../img/mdl-rl-cql-push-pull.svg)
 :label:`fig_rl_cql_push_pull`
 
-:Two families of offline methods, and their counterparts on the lake.
+:离线方法的两族，以及它们在湖上的对应。
 :label:`tab_rl_offline_families`
 
-| family | what it constrains | in this section | representative |
+| 族 | 它约束什么 | 在本节中 | 代表 |
 |:--|:--|:--|:--|
-| policy constraint | the policy stays near the logged actions | the clone, at the extreme | TD3+BC |
-| value penalty | values of unsupported actions are pushed down | $\kappa/\sqrt{n}$ in `offline_q` | CQL |
+| 策略约束 | 策略停留在记录动作附近 | 克隆，在极端处 | TD3+BC |
+| 价值惩罚 | 无支持动作的价值被往下推 | `offline_q` 中的 $\kappa/\sqrt{n}$ | CQL |
 
-A hard rule that allows only logged actions inside the maximum would change nothing on the lake: an untried pair already has value zero, the floor, so it never wins a maximum. The difficulty there was thin support, not absent support. The Further Reading of this chapter (:numref:`sec_deep_rl-further-reading`) compares the deep methods built on these two ideas.
+一条只允许最大值内部出现记录动作的硬规则，在这个湖上什么也不会改变：未试过的一对已经有价值零，即下限，因此它永远赢不了最大值。那里的困难是支持薄，而不是支持缺失。本章的延伸阅读（:numref:`sec_deep_rl-further-reading`）比较建立在这两个想法上的深度方法。
 
-### Return Conditioning
+### 以回报为条件（Return Conditioning）
 
-A third approach avoids the maximum altogether. Decision Transformer treats each logged trajectory as a sequence of returns-to-go, states, and actions, trains an autoregressive model to predict each action, and at test time conditions it on a high desired return :cite:`Chen.Lu.Rajeswaran.ea.2021`. A small network that conditions on the return by ordinary supervised learning recovers much of its performance, so much of the gain comes from conditioning on the return rather than from the sequence architecture :cite:`Emmons.Eysenbach.Kostrikov.ea.2022`. Return-conditioned methods do about as well as value-based ones on benchmarks where good trajectories exist in the log. They fall behind where a good policy must be stitched together from pieces of different episodes, and they can fail in stochastic environments, where a high return in the log may be luck :cite:`Paster.McIlraith.Ba.2022,Brandfonbrener.Bietti.Buckman.ea.2022`.
+第三种做法完全避开最大值。Decision Transformer 把每一条记录轨迹当作待实现回报（return-to-go）、状态和动作的序列，训练一个自回归（autoregressive）模型去预测每一个动作，并在测试时以一个高的期望回报为条件 :cite:`Chen.Lu.Rajeswaran.ea.2021`。一个用普通监督学习（supervised learning）对回报做条件的小网络就能恢复它的大部分性能，因此增益的很大一部分来自对回报做条件，而不是来自序列架构 :cite:`Emmons.Eysenbach.Kostrikov.ea.2022`。在日志里存在好轨迹的基准上，以回报为条件的方法大致和基于价值的方法一样好。在好的策略必须由不同回合的片段拼接而成的地方，它们落在后面，并且它们在随机环境里可能失败，那里日志中的高回报可能是运气 :cite:`Paster.McIlraith.Ba.2022,Brandfonbrener.Bietti.Buckman.ea.2022`。
 
-The smallest case shows the failure. In a one-step task, action A pays $1$ with probability $1/2$ and $0$ otherwise, and action B always pays $0.6$; a uniformly random behavior has logged both many times. Every logged episode with return $1$ took action A, so a policy conditioned on the highest return in the log always takes A and earns $0.5$, less than the $0.6$ of B. The return-conditioned policy imitates the lucky episodes, while a Q-learner averages the outcomes of each action and picks B.
+最小的情形展示了这种失败。在一个一步任务里，动作 A 以概率 $1/2$ 付出 $1$，否则付出 $0$，动作 B 总是付出 $0.6$；一个均匀随机的行为把二者都记录了很多次。每一个回报为 $1$ 的记录回合都采取了动作 A，因此以日志中最高回报为条件的策略总是采取 A，获得 $0.5$，少于 B 的 $0.6$。以回报为条件的策略模仿走运的回合，而一个 Q 学习器对每个动作的结果取平均并挑选 B。
 
-We can now learn a policy from a fixed log, compare what it predicts with what it earns, and tell a supported estimate from a lucky one. Pessimism improves on the naive table when the log is narrow and should be left out when the log covers everything. The counts show how evenly a log covers the pairs, but not whether it covers the optimal policy's pairs, and nothing in the log fixes $\kappa$. The common practical answer is to stop being purely offline: learn from the log, then collect a little new data and fine-tune. One idea of this section reaches :numref:`sec_rl_sequences`: there, DPO learns a language model from a fixed dataset of preferences under the KL constraint above.
+我们现在可以从一份固定日志学到一条策略，把预测与获得相比较，并把有支持的估计和走运的估计区分开。日志窄时，悲观改进朴素表；日志覆盖一切时，应当把它拿掉。计数表明一份日志把这些对盖得多么均匀，但不表明它是否盖住最优策略的那些对，日志里也没有什么能定下 $\kappa$。常见的实际答案是不再纯粹离线：从日志学习，然后收集一点新数据并微调（fine-tune）。本节的一个想法通到 :numref:`sec_rl_sequences`：在那里，DPO 在上面的 KL 约束下从一份固定的偏好数据集学习一个语言模型。
 
-## Summary
+## 小结
 
-Offline reinforcement learning learns a policy from a fixed log, which only off-policy targets such as Q-learning's can use, and only where the log covers the pairs the learned policy chooses. Without interaction, the maximum in the backup selects the thinly supported actions whose estimates happen to be too high, and no new trial corrects them: on the slippery lake the naive table predicts more than the optimum on most logs and earns far less than it predicts. Pessimism subtracts an uncertainty penalty $\kappa/\sqrt{n}$ inside the backup, the mirror of the exploration bonus. It improves the policy when the log is narrow and costs return when the log already covers every action, and its scale must be chosen without the evaluation the experiments here relied on. Deep offline methods constrain the policy toward the logged actions or penalize unsupported values, and return-conditioned methods avoid the maximum at the price of stitching and of trusting lucky episodes.
+离线强化学习从一份固定日志学习策略，只有 Q 学习的目标这样的异策略目标才能使用它，而且只在日志覆盖学到的策略所选择的那些对的地方。没有交互时，备份里的最大值选出估计碰巧过高、支持又薄的动作，没有任何新的试验纠正它们：在滑湖上，朴素表在大多数日志上预测得比最优更多，获得的却远少于它的预测。悲观在备份内部减去一个不确定性惩罚 $\kappa/\sqrt{n}$，是探索奖金的镜像。日志窄时它改进策略，日志已经覆盖每个动作时它付出回报的代价，而它的尺度必须在没有这里的实验所依靠的那种评估的情况下选定。深度离线方法把策略约束向记录的动作，或者惩罚无支持的价值，而以回报为条件的方法避开最大值，代价是拼接，以及信任走运的回合。
 
-## Exercises
+## 练习
 
-1. [code] **How much pessimism.** Rerun `offline_q` with
-   $\kappa \in \{0, 0.02, 0.05, 0.1, 0.2, 0.3, 1\}$ on the uniform and
-   narrow logs, and on two more kinds of 40 logs each: 500 episodes of the
-   $\epsilon = 0.2$ operator, and 100 episodes of an $\epsilon = 0.1$
-   operator.
-    1. For each kind of log, plot the median exact value of the greedy
-       policy against $\kappa$, with the clone's value as a horizontal line.
-       Where does the penalty help, where is it harmless, and where does it
-       hurt?
-    1. What does the greedy policy do at $\kappa = 1$, and how well
-       calibrated is its prediction? What does this case say about
-       calibration as a criterion for choosing $\kappa$?
-    1. How does the best $\kappa$ move as the log grows from 100 to 500
-       episodes of the same operator? Relate your answer to the bound
-       $\kappa / (\sqrt{n}\,(1 - \gamma))$ on the accumulated charge, and
-       explain why the charge actually collected is smaller.
-    1. Which information did you use to find the best $\kappa$ that an
-       offline deployment does not have?
+1. [code] **要多悲观。** 在均匀日志和窄日志上，以及另外两种各 40 份的日志上，用 $\kappa \in \{0, 0.02, 0.05, 0.1, 0.2, 0.3, 1\}$ 重跑 `offline_q`：$\epsilon = 0.2$ 的操作者的 500 个回合，以及 $\epsilon = 0.1$ 的操作者的 100 个回合。
+    1. 对每一种日志，把贪心策略的精确价值的中位数对 $\kappa$ 作图，并以克隆的价值为一条水平线。惩罚在哪里有帮助，在哪里无害，在哪里有害？
+    1. 贪心策略在 $\kappa = 1$ 时做什么，它的预测校准得如何？这个情形对把校准当作选择 $\kappa$ 的准则说明了什么？
+    1. 当日志从同一操作者的 100 个回合增长到 500 个回合时，最好的 $\kappa$ 怎样移动？把你的答案与累计罚项的界 $\kappa / (\sqrt{n}\,(1 - \gamma))$ 联系起来，并解释实际收到的罚项为什么更小。
+    1. 你用了哪些信息才找到最好的 $\kappa$，而一次离线部署并没有这些信息？
    :exlabel:`ex_offline-rl-how-much-pessimism`
 
-1. **Conditioning on luck.** Return-conditioned supervised learning, the
-   simplest tabular form of Decision Transformer, acts in state $s$ for a
-   target return $g$ with the log's action distribution among the episodes
-   that achieved $g$, $\pi(a \mid s, g) = P_{\mathcal{D}}(a \mid s, G = g)$
-   :cite:`Brandfonbrener.Bietti.Buckman.ea.2022`. Take the one-step task of
-   the text, but let action A pay $1$ with probability $p$.
-    1. For which $p$ does conditioning on the highest return in the log
-       select the optimal action?
-    1. What does offline Q-learning learn from the same data, and why do
-       the lucky episodes not mislead it?
-    1. [code] On the slippery lake, keep only the episodes of each uniform
-       log that reached the goal, clone them with `clone_policy`, and
-       evaluate the result exactly. How does it compare with the clone of
-       the whole log and with the naive table? Which of the two
-       limitations of return conditioning named in the text does the
-       comparison show?
+1. **以运气为条件。** 以回报为条件的监督学习是 Decision Transformer 最简单的表格式形式，它在状态 $s$、目标回报 $g$ 上，按达到了 $g$ 的那些回合里日志的动作分布来行动，$\pi(a \mid s, g) = P_{\mathcal{D}}(a \mid s, G = g)$ :cite:`Brandfonbrener.Bietti.Buckman.ea.2022`。取正文里的一步任务，但令动作 A 以概率 $p$ 付出 $1$。
+    1. 对哪些 $p$，以日志中最高回报为条件会选出最优动作？
+    1. 离线 Q 学习从同样的数据学到什么，走运的回合为什么误导不了它？
+    1. [code] 在滑湖上，只保留每份均匀日志里到达了目标的回合，用 `clone_policy` 克隆它们，并精确地评估结果。它与整份日志的克隆、与朴素表相比如何？比较展示了正文所说的、以回报为条件的两个局限中的哪一个？
 
-1. [code] **Dataset size and the error floor.** Each entry of the naive
-   table averages $n(s, a)$ targets, which suggests errors that fall like
-   $1/\sqrt{n}$. Draw five uniform logs each of $100$, $500$ and $2{,}000$
-   episodes. Pool the live pairs' supports $n$ and absolute errors
-   $e = |\hat{Q} - Q^*|$, and compute the median of $e\sqrt{n}$ for $n$ in
-   $[1, 10)$, $[10, 30)$, $[30, 100)$ and $[100, \infty)$. Does
-   $e\sqrt{n}$ stay constant? If it rises with $n$, the errors fall more
-   slowly than $1/\sqrt{n}$. Explain the residual with the target of a
-   well-sampled pair: what does that target contain besides the pair's own
-   samples, and how does its error shrink as the log grows?
+1. [code] **数据集大小与误差下限。** 朴素表的每一项对 $n(s, a)$ 个目标取平均，这提示误差像 $1/\sqrt{n}$ 那样下降。各抽五份 $100$、$500$ 和 $2{,}000$ 个回合的均匀日志。把可行动对的支持量 $n$ 与绝对误差 $e = |\hat{Q} - Q^*|$ 合在一起，并对 $n$ 落在 $[1, 10)$、$[10, 30)$、$[30, 100)$ 和 $[100, \infty)$ 里的情形计算 $e\sqrt{n}$ 的中位数。$e\sqrt{n}$ 保持常数吗？若它随 $n$ 上升，误差就比 $1/\sqrt{n}$ 下降得更慢。用一对采样充分的目标来解释剩余：那个目标除了这一对自己的样本之外还含有什么，它的误差如何随日志增长而缩小？
    :exlabel:`ex_offline-rl-dataset-size`
 
-1. **Pessimism in a two-armed bandit.** ● An offline log for a
-   two-armed bandit holds $n_1$ pulls of arm 1, which always pays $1/2$, and
-   $n_2$ pulls of arm 2, which pays $1$ with probability $1/4$ and $0$
-   otherwise. Write $r(a)$ for the mean reward of arm $a$, $\hat{r}(a)$ for
-   its empirical mean, and $a^*$ for the best arm. Ties go to arm 1.
-    1. The empirical best arm maximizes $\hat{r}(a)$. Compute the
-       probability that it is arm 2, and the expected shortfall
-       $r(a^*) - r(\hat{a})$, for $n_2 \in \{1, 5, 20\}$. How does the
-       answer depend on $n_1$?
-    1. The lower-confidence-bound rule of the text selects
-       $\hat{a} = \operatorname{argmax}_a \hat{r}(a) - b(a)$ with
-       $b(a) = \sqrt{\log(2K/q) / (2 n(a))}$. Assume that every arm
-       has at least one pull. Use Hoeffding's inequality, as stated in
-       exercise :exref:`ex_qlearning-ucb-logarithmic-regret` of
-       :numref:`sec_exploration`, and a union bound to show that
-       $r(a^*) - r(\hat{a}) \leq 2 b(a^*)$ with probability at least
-       $1 - q$.
-    1. The optimistic rule $\operatorname{argmax}_a \hat{r}(a) + b(a)$ has
-       the form of the upper-confidence-bound rule. Derive the analogous
-       bound for it. On whose count does the bound depend now, and why is
-       this dependence harmless online but harmful offline?
-    1. Let arm 2 pay $1$ with probability $0.7$ instead, and take
-       $n_1 = 100$ and $q = 0.1$. For $n_2 \in \{5, 10, 17, 30\}$,
-       compute the exact probability that each rule, the empirical best
-       arm and the lower bound, selects arm 2, and the expected reward
-       of each rule. Compare with part (a), where arm 2 was the worse arm:
-       what does pessimism protect against, and what does it cost?
+1. **两臂赌博机里的悲观。** ● 一份两臂赌博机的离线日志含有臂 1 的 $n_1$ 次拉动，它总是付出 $1/2$，以及臂 2 的 $n_2$ 次拉动，它以概率 $1/4$ 付出 $1$，否则付出 $0$。记 $r(a)$ 为臂 $a$ 的平均奖励，$\hat{r}(a)$ 为其经验均值，$a^*$ 为最好的臂。平局归臂 1。
+    1. 经验最好的臂最大化 $\hat{r}(a)$。对 $n_2 \in \{1, 5, 20\}$，计算它是臂 2 的概率，以及期望缺口 $r(a^*) - r(\hat{a})$。答案如何依赖于 $n_1$？
+    1. 正文的下置信界规则选取 $\hat{a} = \operatorname{argmax}_a \hat{r}(a) - b(a)$，其中 $b(a) = \sqrt{\log(2K/q) / (2 n(a))}$。假设每一臂至少被拉动一次。用 :numref:`sec_exploration` 的习题 :exref:`ex_qlearning-ucb-logarithmic-regret` 所陈述的 Hoeffding 不等式，以及一个联合界，证明 $r(a^*) - r(\hat{a}) \leq 2 b(a^*)$ 以至少 $1 - q$ 的概率成立。
+    1. 乐观规则 $\operatorname{argmax}_a \hat{r}(a) + b(a)$ 具有上置信界规则的形式。为它推导类似的界。这个界现在依赖于谁的计数，为什么这种依赖在线时无害、离线时有害？
+    1. 改为令臂 2 以概率 $0.7$ 付出 $1$，并取 $n_1 = 100$、$q = 0.1$。对 $n_2 \in \{5, 10, 17, 30\}$，计算每条规则——经验最好的臂和下界——选出臂 2 的精确概率，以及每条规则的期望奖励。与（a）比较，那里臂 2 是更差的臂：悲观防的是什么，它的代价是什么？
 
-1. [code] **Evaluation without a simulator.** ● Every comparison in this
-   section evaluated the learned policies exactly in the true model, which
-   a genuine offline deployment cannot do. Ordinary importance sampling
-   estimates the value of a target policy $\pi$ from $m$ episodes of a
-   behavior policy $\pi_e$ by $\frac{1}{m} \sum_i w_i G_i$, and weighted
-   importance sampling by $\sum_i w_i G_i / \sum_i w_i$, where $G_i$ is the
-   discounted return of episode $i$ and
-   $w_i = \prod_t \pi(a_t \mid s_t) / \pi_e(a_t \mid s_t)$ is the product
-   over its steps.
-    1. For the greedy policy of the naive table of the first uniform log,
-       how many of the log's 500 episodes receive a nonzero weight? Explain
-       the number with the length of the episodes.
-    1. Evaluate instead the $\epsilon$-greedy version of the naive table of
-       each uniform log, with $\epsilon = 0.3$, on the log that trained it.
-       Compute both estimates and the effective sample size
-       $(\sum_i w_i)^2 / \sum_i w_i^2$ of the weights, and compare the
-       estimates with the exact value `mdp.policy_value(pi)[0]`, which only
-       the experimenter can compute. For a fixed target policy, ordinary
-       importance sampling is unbiased. How does the spread of the weights
-       explain the errors of the two estimates?
-    1. Could either estimator have selected $\kappa$ in exercise
-       :exref:`ex_offline-rl-how-much-pessimism` reliably?
+1. [code] **没有模拟器的评估。** ● 本节的每一次比较都在真实模型里精确地评估学到的策略，真正的离线部署做不到这一点。普通的重要性采样（importance sampling）用行为策略 $\pi_e$ 的 $m$ 个回合，以 $\frac{1}{m} \sum_i w_i G_i$ 估计目标策略 $\pi$ 的价值，加权重要性采样（weighted importance sampling）则以 $\sum_i w_i G_i / \sum_i w_i$ 估计，其中 $G_i$ 是回合 $i$ 的折扣回报，$w_i = \prod_t \pi(a_t \mid s_t) / \pi_e(a_t \mid s_t)$ 是它各步上的乘积。
+    1. 对第一份均匀日志的朴素表的贪心策略，日志的 500 个回合中有多少个得到非零权重？用回合的长度解释这个数目。
+    1. 改为评估每份均匀日志的朴素表的 $\epsilon$-贪心版本，$\epsilon = 0.3$，就在训练它的那份日志上评估。计算两个估计以及权重的有效样本量（effective sample size）$(\sum_i w_i)^2 / \sum_i w_i^2$，并把估计与精确价值 `mdp.policy_value(pi)[0]` 比较，后者只有实验者能算。对一条固定的目标策略，普通重要性采样是无偏的。权重的散布如何解释两个估计的误差？
+    1. 两个估计器中的任何一个，能否可靠地选出习题 :exref:`ex_offline-rl-how-much-pessimism` 里的 $\kappa$？
 
-    *Adapted from Richard S. Sutton and Andrew G. Barto,
-    [Reinforcement Learning: An Introduction](http://incompleteideas.net/book/RLbook2020.pdf),
-    Section 5.5.*
+    *改编自 Richard S. Sutton 与 Andrew G. Barto 的[《强化学习导论》（Reinforcement Learning: An Introduction）](http://incompleteideas.net/book/RLbook2020.pdf)，第 5.5 节。*
    :exlabel:`ex_offline-rl-what-you-cannot-measure`
 
-1. **Conservative Q-learning in a table.** ●● Conservative Q-learning
-   :cite:`Kumar.Zhou.Tucker.ea.2020` adds to the squared Bellman error a
-   term that lowers values under a chosen action distribution
-   $\mu(a \mid s)$ and raises them under the log's empirical action
-   distribution $\hat{\pi}_e(a \mid s) = n(s, a) / n(s)$, where
-   $n(s) = \sum_a n(s, a)$. In a table, one iteration chooses
+1. **表里的保守 Q 学习。** ●● 保守 Q 学习 :cite:`Kumar.Zhou.Tucker.ea.2020` 在平方 Bellman 误差上加一项，在选定的动作分布 $\mu(a \mid s)$ 下降低价值，并在日志的经验动作分布 $\hat{\pi}_e(a \mid s) = n(s, a) / n(s)$ 下提高它们，其中 $n(s) = \sum_a n(s, a)$。在一张表上，一次迭代选择
    $$
    \begin{aligned}
    \hat{Q}_{k+1} &= \operatorname*{argmin}_Q\; \alpha_{\textrm{c}} \Big( \mathbb{E}_{s \sim \mathcal{D},\, a \sim \mu(\cdot \mid s)}\big[Q(s, a)\big] - \mathbb{E}_{(s, a) \sim \mathcal{D}}\big[Q(s, a)\big] \Big) \\
    &\quad + \frac{1}{2} \mathbb{E}_{(s, a) \sim \mathcal{D}} \Big[ \big( Q(s, a) - \hat{\mathcal{T}} \hat{Q}_k(s, a) \big)^2 \Big],
    \end{aligned}
    $$
-   where $\mathbb{E}_{\mathcal{D}}$ averages over the transitions of the log,
-   $\alpha_{\textrm{c}} > 0$ sets the strength of the penalty, and
-   $\hat{\mathcal{T}} \hat{Q}_k(s, a)$ averages the Q-learning target
-   $r + \gamma \max_{a'} \hat{Q}_k(s', a')$ over the transitions from
-   $(s, a)$ in the log. Assume that $\mu(a \mid s) > 0$ only where
-   $n(s, a) > 0$; otherwise the objective is unbounded below.
-    1. Show that every pair with $n(s, a) > 0$ satisfies
+   其中 $\mathbb{E}_{\mathcal{D}}$ 对日志的转移取平均，$\alpha_{\textrm{c}} > 0$ 设定惩罚的强度，$\hat{\mathcal{T}} \hat{Q}_k(s, a)$ 把 Q 学习目标 $r + \gamma \max_{a'} \hat{Q}_k(s', a')$ 对日志里从 $(s, a)$ 出发的转移取平均。假设 $\mu(a \mid s) > 0$ 只在 $n(s, a) > 0$ 的地方成立；否则目标下方无界。
+    1. 证明每一个 $n(s, a) > 0$ 的对满足
        $$\hat{Q}_{k+1}(s, a) = \hat{\mathcal{T}} \hat{Q}_k(s, a) - \alpha_{\textrm{c}} \Big( \frac{\mu(a \mid s)}{\hat{\pi}_e(a \mid s)} - 1 \Big).$$
-       Which pairs does the penalty lower, and which does it raise?
-    1. Let $\mu = \pi$ for some policy $\pi$. Show that one iteration lowers
-       $\sum_a \pi(a \mid s) \hat{Q}_{k+1}(s, a)$ by
-       $\alpha_{\textrm{c}} \big( \sum_a \pi(a \mid s)^2 / \hat{\pi}_e(a \mid s) - 1 \big)$
-       relative to the same average of the backup, and that this amount is
-       nonnegative.
-    1. Take for $\mu$ the greedy policy of the naive table of the first
-       narrow log. For its live pairs, plot the CQL penalty of part (a) and
-       the penalty $\kappa / \sqrt{n(s, a)}$ of `offline_q` against
-       $n(s, a)$. Which property of the data does each penalty respond to,
-       and which pairs do the two treat differently?
+       惩罚降低哪些对，提高哪些对？
+    1. 令 $\mu = \pi$，其中 $\pi$ 是某条策略。证明一次迭代把 $\sum_a \pi(a \mid s) \hat{Q}_{k+1}(s, a)$ 相对于备份的同一平均降低了 $\alpha_{\textrm{c}} \big( \sum_a \pi(a \mid s)^2 / \hat{\pi}_e(a \mid s) - 1 \big)$，并且这个量非负。
+    1. 取 $\mu$ 为第一份窄日志的朴素表的贪心策略。对其可行动的对，把（a）的 CQL 惩罚和 `offline_q` 的惩罚 $\kappa / \sqrt{n(s, a)}$ 对 $n(s, a)$ 作图。每种惩罚响应数据的哪一种性质，二者把哪些对区别对待？
 
-[Discussions](https://d2l.discourse.group/t/36806)
+[讨论](https://d2l.discourse.group/t/36806)
 
 <!-- slides -->
 
@@ -533,17 +439,17 @@ Offline reinforcement learning learns a policy from a fixed log, which only off-
 ::: {.cover}
 [Dive into Deep Learning · §15.7]{.kicker}
 
-Offline Reinforcement Learning: Distribution Shift and Pessimism<br>**fixed datasets · trajectory stitching · out-of-distribution extrapolation · lower confidence bounds · CQL & policy constraints**
+离线强化学习：分布偏移与悲观<br>**固定数据集 · 轨迹拼接 · 分布外外推 · 下置信界 · CQL 与策略约束**
 :::
 :::
 
-::: {.slide title="Learning When No New Action May Be Tried"}
-[Motivation]{.kicker}
+::: {.slide title="不能再试新动作时的学习（Learning When No New Action May Be Tried）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Purely Offline Settings:** Clinical logs, recommenders, and robot teleoperation logs provide a fixed dataset $\mathcal{D}$ with **zero further environment interaction**.
-- **Unchecked Maximization Bias:** On 100 narrow FrozenLake episodes ($V^*(s_0) = 0.180$), naive offline Q-learning predicts **$0.25$** while earning only **$0.11$** because no rollout ever refutes lucky thin-support actions.
+- **纯粹离线的设定：** 临床日志、推荐系统和机器人遥操作日志提供一份固定数据集 $\mathcal{D}$，**此后与环境没有任何交互**。
+- **不受制约的最大化偏差：** 在 100 个窄的 FrozenLake 回合上（$V^*(s_0) = 0.180$），朴素离线 Q 学习预测 **$0.25$**，获得的却只有 **$0.11$**，因为没有任何展开去反驳那些走运的、支持很薄的动作。
 :::
 
 ::: {.col .fig .big}
@@ -552,14 +458,14 @@ Offline Reinforcement Learning: Distribution Shift and Pessimism<br>**fixed data
 :::
 :::
 
-::: {.slide title="Three Data Regimes: On-Policy, Off-Policy, and Offline"}
-[Data & Target Compatibility]{.kicker}
+::: {.slide title="三种数据体制：同策略、异策略与离线（Three Data Regimes: On-Policy, Off-Policy, and Offline）"}
+[数据与目标的相容]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **On-Policy (REINFORCE, A2C, PPO):** Requires trajectories from the current policy $\pi_\theta$; ratios $\rho_t$ stretch a batch for only a few epochs.
-- **On-Policy TD ($\delta_{\textrm{SARSA}} = r + \gamma Q(s', a') - Q(s, a)$):** Because $a' \sim \pi_e(\cdot \mid s')$, SARSA on a fixed log converges to $Q^{\pi_e}$ (evaluating the collector, not improving on it).
-- **Off-Policy Optimality ($r + \gamma \max_{a'} Q(s', a')$):** Does not depend on $\pi_e$, targeting $Q^*$—provided $\mathcal{D}$ satisfies the **coverage condition** over all pairs visited by the greedy policy.
+- **同策略（REINFORCE、优势演员–评论家（advantage actor-critic, A2C）、PPO）：** 需要来自当前策略 $\pi_\theta$ 的轨迹；比率 $\rho_t$ 只把一个批量拉长几个轮。
+- **同策略时序差分（$\delta_{\textrm{SARSA}} = r + \gamma Q(s', a') - Q(s, a)$）：** 因为 $a' \sim \pi_e(\cdot \mid s')$，固定日志上的 SARSA 收敛到 $Q^{\pi_e}$（评估收集者，而不是改进它）。
+- **异策略最优（$r + \gamma \max_{a'} Q(s', a')$）：** 不依赖于 $\pi_e$，目标是 $Q^*$——只要 $\mathcal{D}$ 对贪心策略访问的所有对满足**覆盖条件**。
 :::
 
 ::: {.col .fig}
@@ -568,49 +474,49 @@ Offline Reinforcement Learning: Distribution Shift and Pessimism<br>**fixed data
 :::
 :::
 
-::: {.slide title="Two Fixed Logs on the Slippery FrozenLake"}
-[Experimental Benchmark]{.kicker}
+::: {.slide title="滑的 FrozenLake 上的两份固定日志（Two Fixed Logs on the Slippery FrozenLake）"}
+[实验基准]{.kicker}
 
-On the $4 \times 4$ slippery FrozenLake ($11$ nonterminal cells $\times 4$ actions $= 44$ live pairs, exact optimal start value $V^*(s_0) = 0.180$), we generate 40 datasets each of two contrasting behavior policies:
+在 $4 \times 4$ 的滑 FrozenLake 上（$11$ 个非终结格 $\times 4$ 个动作 $= 44$ 个可行动对，精确的最优起始价值 $V^*(s_0) = 0.180$），我们对两种对照的行为策略各生成 40 个数据集：
 
 @!offline-rl-distribution-shift-measured
 
-- **Coverage vs. Competence Trade-off:**
-  - **Uniform Log (500 random episodes):** Terrible behavior return ($0.008$), but tries all $44/44$ live pairs with median support $n(s, a) = 42$.
-  - **Narrow Log (100 $\epsilon$-greedy expert episodes, $\epsilon = 0.2$):** Strong behavior return ($0.087$), but concentrates $85\%$ of its actions on $\pi^*$, leaving median support at just $8$ samples per pair.
+- **覆盖与能力的权衡：**
+  - **均匀日志（500 个随机回合）：** 行为回报很差（$0.008$），但试过全部 $44/44$ 个可行动对，中位支持量 $n(s, a) = 42$。
+  - **窄日志（100 个 $\epsilon$-贪心专家回合，$\epsilon = 0.2$）：** 行为回报强（$0.087$），但把 $85\%$ 的动作集中在 $\pi^*$ 上，每对的中位支持量只剩 $8$ 个样本。
 :::
 
-::: {.slide title="Sweeping Tabular Q-Learning Over a Fixed Log"}
-[Incremental Offline Q]{.kicker}
+::: {.slide title="在固定日志上扫描表格式 Q 学习（Sweeping Tabular Q-Learning Over a Fixed Log）"}
+[增量式离线 Q]{.kicker}
 
-We can run standard tabular Q-learning (`offline_q_sweeps`) over a fixed log $\mathcal{D}$ by shuffling the recorded transitions for 200 epochs with decaying step size $\alpha_n = 1/(1 + 0.1 n(s, a))$:
+我们可以在固定日志 $\mathcal{D}$ 上跑标准的表格式 Q 学习（`offline_q_sweeps`），把记录的转移打乱，做 200 轮，步长衰减为 $\alpha_n = 1/(1 + 0.1 n(s, a))$：
 
 @offline-rl-the-experiment-with-a-behavior-cloning-bar-1
 :::
 
-::: {.slide title="Certainty Equivalence: Solving the Empirical MDP"}
-[The Empirical Fixed Point]{.kicker}
+::: {.slide title="确定性等价：求解经验 MDP（Certainty Equivalence: Solving the Empirical MDP）"}
+[经验不动点]{.kicker}
 
-Because every sweep revisits the exact same logged transitions, incremental Q-learning converges to the optimal value table of the log's **empirical MDP** ($\hat{P}(s' \mid s, a) = n(s, a, s')/n(s, a)$, $\hat{r}(s, a) = \sum r / n(s, a)$):
+因为每一次扫描都重访完全相同的记录转移，增量式 Q 学习收敛到日志的**经验 MDP** 的最优价值表（$\hat{P}(s' \mid s, a) = n(s, a, s')/n(s, a)$，$\hat{r}(s, a) = \sum r / n(s, a)$）：
 
 @offline-rl-distribution-shift-against-the-exact-optimum-1
 :::
 
-::: {.slide title="Certainty Equivalence: Solving the Empirical MDP (check)"}
-[The Empirical Fixed Point]{.kicker}
+::: {.slide title="确定性等价：求解经验 MDP（核对）（Certainty Equivalence: Solving the Empirical MDP (check)）"}
+[经验不动点]{.kicker}
 
-On a 500-episode log (about 4,000 transitions) from the uniform policy, the incremental sweeps and the direct solve agree:
+在来自均匀策略的一份 500 回合日志（大约 4,000 次转移）上，增量扫描与直接求解一致：
 
 @offline-rl-distribution-shift-against-the-exact-optimum-2
 :::
 
-::: {.slide title="Behavior Cloning and Trajectory Stitching"}
-[Stitching Sub-Trajectories]{.kicker}
+::: {.slide title="行为克隆与轨迹拼接（Behavior Cloning and Trajectory Stitching）"}
+[拼接子轨迹]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Behavior Cloning (`clone_policy`):** Copies empirical frequencies $\hat{\pi}_e(a \mid s) = n(s, a)/n(s)$ without improvement.
-- **Trajectory Stitching:** Bellman backups propagate Episode 2's goal continuation at cell 10 backward along Episode 1's fast prefix.
+- **行为克隆（`clone_policy`）：** 复制经验频率 $\hat{\pi}_e(a \mid s) = n(s, a)/n(s)$，不做改进。
+- **轨迹拼接：** Bellman 备份把回合 2 在格子 10 走向目标的后继，沿回合 1 的快速前缀往回传播。
 
 @offline-rl-the-experiment-with-a-behavior-cloning-bar-2
 :::
@@ -621,25 +527,25 @@ On a 500-episode log (about 4,000 transitions) from the uniform policy, the incr
 :::
 :::
 
-::: {.slide title="Naive Offline Q-Learning vs. Behavior Cloning"}
-[Empirical Comparison]{.kicker}
+::: {.slide title="朴素离线 Q 学习与行为克隆（Naive Offline Q-Learning vs. Behavior Cloning）"}
+[实证比较]{.kicker}
 
-Comparing what each learner **predicts** at the start cell ($\max_a \hat{Q}(s_0, a)$) against what its policy **actually earns** ($V^\pi(s_0)$ solved exactly in the true MDP) across 40 uniform and 40 narrow logs:
+比较每个学习器在起始格**预测**的（$\max_a \hat{Q}(s_0, a)$）与它的策略**实际获得**的（在真实 MDP 里精确解出的 $V^\pi(s_0)$），跨 40 份均匀日志和 40 份窄日志：
 
 @!offline-rl-the-experiment-with-a-behavior-cloning-bar-5
 
-- **Trajectory Stitching on Uniform Logs:** Behavior cloning copies a random walk and earns **$0.01$**, whereas naive Q-learning stitches good segments from different random episodes to earn **$0.14$** (beating the clone on $40/40$ logs).
-- **Overestimation on Narrow Logs:** Naive Q-learning predicts **$0.25 > V^* = 0.18$** on $39/40$ narrow logs while earning only **$0.11$** (barely edging out the clone's $0.09$ on $27/40$ logs).
+- **均匀日志上的轨迹拼接：** 行为克隆复制一次随机游走，获得 **$0.01$**，而朴素 Q 学习把不同随机回合里的好片段拼接起来，获得 **$0.14$**（在 $40/40$ 份日志上打败克隆）。
+- **窄日志上的高估：** 朴素 Q 学习在 $39/40$ 份窄日志上预测 **$0.25 > V^* = 0.18$**，获得的却只有 **$0.11$**（只在 $27/40$ 份上勉强超过克隆的 $0.09$）。
 :::
 
-::: {.slide title="Where the Inflated Predictions Come From"}
-[Out-of-Distribution Picks]{.kicker}
+::: {.slide title="虚高的预测从何而来（Where the Inflated Predictions Come From）"}
+[分布外的选取]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Plotting the estimation error $\hat{Q}(s, a) - Q^*(s, a)$ against the pair's sample count $n(s, a)$ on the first narrow log reveals why naive Q-learning fails:
-- For thinly sampled pairs ($n \le 10$), empirical transitions have huge variance, spreading errors from $-0.15$ to **$+0.26$**.
-- The greedy operator $\operatorname{argmax}_a \hat{Q}(s, a)$ systematically picks the thinly supported pairs ($n = 2$ or $n = 5$) that suffered lucky positive errors.
+- 在第一份窄日志上，把估计误差 $\hat{Q}(s, a) - Q^*(s, a)$ 对这一对的样本数 $n(s, a)$ 作图，就看出朴素 Q 学习为什么失败：
+- 对采样很薄的对（$n \le 10$），经验转移的方差很大，误差从 $-0.15$ 散到 **$+0.26$**。
+- 贪心算子 $\operatorname{argmax}_a \hat{Q}(s, a)$ 系统地挑选那些遭受了走运的正误差、支持又薄的对（$n = 2$ 或 $n = 5$）。
 :::
 
 ::: {.col .fig}
@@ -648,27 +554,27 @@ Comparing what each learner **predicts** at the start cell ($\max_a \hat{Q}(s_0,
 :::
 :::
 
-::: {.slide title="Pooling Greedy Picks Across All 40 Narrow Logs"}
-[Distribution Shift Measured]{.kicker}
+::: {.slide title="把全部 40 份窄日志上的贪心选取合在一起（Pooling Greedy Picks Across All 40 Narrow Logs）"}
+[测得的分布偏移]{.kicker}
 
-Pooling the greedy policy's chosen state-action pairs across all 40 narrow datasets confirms that the $\max_a$ operator acts as a selection filter for thin, overestimated actions:
+把贪心策略所选的状态–动作对在全部 40 个窄数据集上合在一起，证实 $\max_a$ 算子充当一个选择过滤器，挑出薄的、被高估的动作：
 
 @!offline-rl-distribution-shift-against-the-exact-optimum-3
 
 ::: {.d2l-note .warn}
-**Offline Distribution Shift:** Fully **$23\%$ of the greedy policy's picks** rest on $1$ to $5$ logged transitions, carrying a median upward error of **$+0.22$** (larger than the true optimal value $V^*(s_0) = 0.180$ itself). Because the log is fixed, no online rollout ever refutes these phantom values.
+**离线分布偏移：** 贪心策略的选取中整整有 **$23\%$** 只依靠 $1$ 到 $5$ 次记录转移，中位向上误差为 **$+0.22$**（大于真实最优价值 $V^*(s_0) = 0.180$ 本身）。因为日志是固定的，没有任何在线展开去反驳这些幻影价值。
 :::
 :::
 
-::: {.slide title="Pessimism Under Uncertainty: A Two-Armed Bandit"}
-[Lower Confidence Bounds]{.kicker}
+::: {.slide title="不确定下的悲观：两臂赌博机（Pessimism Under Uncertainty: A Two-Armed Bandit）"}
+[下置信界]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\hat{r}_{\textrm{LCB}}(a) = \hat{r}(a) - \sqrt{\frac{\log(2K/q)}{2\,n(a)}}$$
 
-- **Naive empirical argmax:** Tricked by 1 lucky draw of Arm 2 ($\hat{r}(2) = 1.0$, true mean $0.25$), earning expected return $0.4375$.
-- **Lower Confidence Bound (LCB):** Subtracts uncertainty radius $b(1) = 0.136$ vs. $b(2) = 1.358$, safely selecting well-supported Arm 1 ($+0.364 > -0.358$).
+- **朴素的经验 argmax：** 被臂 2 的 1 次走运抽取骗到（$\hat{r}(2) = 1.0$，真实均值 $0.25$），期望回报为 $0.4375$。
+- **下置信界（LCB）：** 减去不确定性半径 $b(1) = 0.136$ 对 $b(2) = 1.358$，安全地选出支持充分的臂 1（$+0.364 > -0.358$）。
 :::
 
 ::: {.col .fig}
@@ -677,45 +583,45 @@ $$\hat{r}_{\textrm{LCB}}(a) = \hat{r}(a) - \sqrt{\frac{\log(2K/q)}{2\,n(a)}}$$
 :::
 :::
 
-::: {.slide title="Pessimistic Value Iteration on the Lake"}
-[Tabular Pessimism]{.kicker}
+::: {.slide title="湖上的悲观价值迭代（Pessimistic Value Iteration on the Lake）"}
+[表格式悲观]{.kicker}
 
-In an MDP, **Pessimistic Value Iteration** (Jin, Yang, & Wang, 2021) subtracts an inverse-square-root count penalty $\kappa / \sqrt{n(s, a)}$ inside every Bellman backup (clipping at the environment's known floor $0$):
+在一个 MDP 里，**悲观价值迭代**（Jin、Yang 与 Wang，2021）在每一次 Bellman 备份内部减去一个平方根倒数的计数惩罚 $\kappa / \sqrt{n(s, a)}$（在环境已知的下限 $0$ 处裁剪）：
 
 $$Q(s, a) \leftarrow \max\Big(\hat{r}(s, a) + \gamma \sum_{s'} \hat{P}(s' \mid s, a) \max_{a'} Q(s', a') - \frac{\kappa}{\sqrt{n(s, a)}},\ 0\Big)$$
 
-- **Mirror Image of UCB Exploration (§{sec_exploration}):** Online UCB *adds* $+\kappa \sqrt{\log t / n(s, a)}$ to entice the agent to visit uncertain pairs and gather corrective data; offline LCB *subtracts* $-\kappa / \sqrt{n(s, a)}$ to repel the policy from unsupported pairs where no new data will ever arrive.
+- **上置信界（UCB）探索的镜像（§{sec_exploration}）：** 在线 UCB *加上* $+\kappa \sqrt{\log t / n(s, a)}$，引诱智能体去访问不确定的对并收集纠正性的数据；离线 LCB *减去* $-\kappa / \sqrt{n(s, a)}$，把策略从不会再有新数据到来的无支持对上推开。
 :::
 
-::: {.slide title="When Pessimism Helps—and When It Hurts"}
-[Narrow vs. Uniform Logs]{.kicker}
+::: {.slide title="悲观何时有帮助——又何时有害（When Pessimism Helps—and When It Hurts）"}
+[窄日志与均匀日志]{.kicker}
 
-Running pessimistic value iteration at $\kappa = 0.1$ across all 40 narrow and 40 uniform logs demonstrates the exact theoretical boundary of offline pessimism (Rashidinejad et al., 2021):
+在全部 40 份窄日志和 40 份均匀日志上以 $\kappa = 0.1$ 运行悲观价值迭代，展示离线悲观的精确理论边界（Rashidinejad 等，2021）：
 
 @!offline-rl-kappa-over-root-n
 
-- **On Narrow Expert Logs ($\kappa = 0.1$ Wins):** Eliminates overestimation ($0.25 \to 0.13$), beats naive Q-learning on **$29/40$ logs** (losing on only $1$), and beats behavior cloning on **$39/40$ logs**.
-- **On Uniform Random Logs ($\kappa = 0.1$ Hurts):** When every pair is already well-covered ($n \approx 42$), there are no thin lucky outliers to prune, and uneven count penalties distort valid value differences (losing to naive Q on $28/40$ logs).
+- **在窄的专家日志上（$\kappa = 0.1$ 赢）：** 消除高估（$0.25 \to 0.13$），在 **$29/40$ 份日志**上打败朴素 Q 学习（只在 $1$ 份上输），并在 **$39/40$ 份日志**上打败行为克隆。
+- **在均匀随机日志上（$\kappa = 0.1$ 有害）：** 当每一对都已被充分覆盖（$n \approx 42$）时，没有薄的走运离群点可剪，不均匀的计数惩罚扭曲了有效的价值差（在 $28/40$ 份日志上输给朴素 Q）。
 :::
 
-::: {.slide title="Over-Pessimism and the Offline Model-Selection Dilemma"}
-[Choosing Kappa]{.kicker}
+::: {.slide title="过度悲观与离线的模型选择困境（Over-Pessimism and the Offline Model-Selection Dilemma）"}
+[选择 $\kappa$]{.kicker}
 
-What happens if we crank the penalty up to $\kappa = 0.3$ on the 100-episode narrow logs?
+若把惩罚拧到 $\kappa = 0.3$，在 100 个回合的窄日志上会发生什么？
 
 @!offline-rl-choosing-the-penalty
 
-- **Cumulative Horizon Charge:** Because $-\kappa/\sqrt{n(s,a)}$ is subtracted at *every* backup step, penalties accumulate along a trajectory up to $\sim \frac{\kappa}{\sqrt{n}(1 - \gamma)} = 20 \frac{\kappa}{\sqrt{n}}$, driving start values to $0.00$ at $\kappa = 0.3$.
-- **Why Tuning $\kappa$ Offline Is Hard:** Without a simulator, off-policy evaluation via trajectory importance weights $\prod_t \frac{\pi(a_t \mid s_t)}{\pi_e(a_t \mid s_t)}$ assigns weight $0$ to most episodes under a deterministic policy and explodes in variance on the rest.
+- **视界上的累计罚项：** 因为 $-\kappa/\sqrt{n(s,a)}$ 在*每一次*备份步上都被减去，惩罚沿一条轨迹累加，至多大约 $\sim \frac{\kappa}{\sqrt{n}(1 - \gamma)} = 20 \frac{\kappa}{\sqrt{n}}$，在 $\kappa = 0.3$ 时把起始价值压到 $0.00$。
+- **为什么离线调节 $\kappa$ 很难：** 没有模拟器时，经由轨迹重要性权重 $\prod_t \frac{\pi(a_t \mid s_t)}{\pi_e(a_t \mid s_t)}$ 做的异策略评估，对确定性策略下的大多数回合赋予权重 $0$，并在其余回合上使方差爆炸。
 :::
 
-::: {.slide title="Deep Offline RL: Policy Constraints and Value Penalties"}
-[Beyond Tabular Counts]{.kicker}
+::: {.slide title="深度离线强化学习：策略约束与价值惩罚（Deep Offline RL: Policy Constraints and Value Penalties）"}
+[表格式计数之外]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **1. Policy Constraints (TD3+BC, IQL, DPO):** Keep $\pi(\cdot \mid s)$ close to the behavior policy $\pi_e(\cdot \mid s)$ via KL or $L_2$ action penalties.
-- **2. Conservative Q-Learning (CQL; Kumar et al., 2020):** Adds $\alpha_{\textrm{c}}\mathbb{E}_s[\log\sum_{a'} e^{Q_w(s,a')} - Q_w(s, a_{\textrm{log}})]$ to push down all action values (suppressing OOD peaks) while pulling up logged actions in proportion to $\hat{\pi}_e(a \mid s)$.
+- **1. 策略约束（TD3+BC、隐式 Q 学习（implicit Q-learning, IQL）、DPO）：** 用 KL 或 $L_2$ 动作惩罚，让 $\pi(\cdot \mid s)$ 靠近行为策略 $\pi_e(\cdot \mid s)$。
+- **2. 保守 Q 学习（CQL；Kumar 等，2020）：** 加上 $\alpha_{\textrm{c}}\mathbb{E}_s[\log\sum_{a'} e^{Q_w(s,a')} - Q_w(s, a_{\textrm{log}})]$，把所有动作价值往下推（压住分布外（out-of-distribution, OOD）的峰），同时按 $\hat{\pi}_e(a \mid s)$ 成比例地把记录动作往上拉。
 :::
 
 ::: {.col .fig .big}
@@ -724,51 +630,51 @@ What happens if we crank the penalty up to $\kappa = 0.3$ on the 100-episode nar
 :::
 :::
 
-::: {.slide title="Return-Conditioned Sequence Modeling and Its Traps"}
-[Return Conditioning]{.kicker}
+::: {.slide title="以回报为条件的序列建模及其陷阱（Return-Conditioned Sequence Modeling and Its Traps）"}
+[以回报为条件]{.kicker}
 
-**Decision Transformer** (Chen et al., 2021) bypasses Bellman backups and $\max_{a'}$ entirely by training an autoregressive sequence model on $(g_0, s_0, a_0, g_1, s_1, a_1, \dots)$ to predict $a_t$ given a desired return-to-go $g_t$:
+**Decision Transformer**（Chen 等，2021）完全绕开 Bellman 备份和 $\max_{a'}$，在 $(g_0, s_0, a_0, g_1, s_1, a_1, \dots)$ 上训练一个自回归序列模型，在给定期望的待实现回报 $g_t$ 时预测 $a_t$：
 
 ::: {.cols}
 ::: {.col}
-- **Advantage (No Deadly Triad):** Pure supervised cross-entropy/MSE loss on logged sequences—no bootstrapping and no out-of-distribution value divergence.
-- **Limitation 1 (Weak Stitching):** Conditioned on a high return $g$, the model imitates whole trajectories that achieved $g$ rather than stitching sub-trajectories across failed episodes.
+- **优点（没有致命三元组（deadly triad））：** 在记录序列上的纯监督交叉熵 / 均方误差（mean squared error）损失——没有自举，也没有分布外的价值发散。
+- **局限 1（拼接弱）：** 以高回报 $g$ 为条件时，模型模仿达到了 $g$ 的整条轨迹，而不是跨失败回合拼接子轨迹。
 :::
 
 ::: {.col}
-- **Limitation 2 (The Stochastic Luck Trap):** In a 1-step bandit where **Action A** pays $1$ with probability $0.5$ ($0$ otherwise, mean $0.5$) and **Action B** deterministically pays $0.6$:
-  - Every logged episode with return $g = 1.0$ took Action A.
-  - Conditioning on the maximum return $g = 1.0$ therefore selects Action A ($0.50$) instead of optimal Action B ($0.60$).
+- **局限 2（随机运气的陷阱）：** 在一个一步赌博机里，**动作 A** 以概率 $0.5$ 付出 $1$（否则为 $0$，均值 $0.5$），**动作 B** 确定地付出 $0.6$：
+  - 每一个回报 $g = 1.0$ 的记录回合都采取了动作 A。
+  - 因此以最大回报 $g = 1.0$ 为条件会选出动作 A（$0.50$），而不是最优的动作 B（$0.60$）。
 :::
 :::
 :::
 
-::: {.slide title="Concept Check: Stitching, LCB Thresholds, and CQL"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：拼接、下置信界阈值与 CQL（Concept Check: Stitching, LCB Thresholds, and CQL）"}
+[检查你的理解]{.kicker}
 
-Test your grasp of offline RL fundamentals:
+检验你对离线强化学习基本要点的掌握：
 
-1. **Calibration vs. Return:** On the uniform random FrozenLake logs, why is Behavior Cloning perfectly calibrated ($\text{pred } 0.01 \approx \text{earned } 0.01$) yet more than ten times worse than naive offline Q-learning ($\text{earned } 0.14$)?
-2. **Minimum Support for LCB:** In our 2-armed bandit ($b(a) = \sqrt{\log 40 / (2n(a))}$, Arm 1 LCB $= 0.364$), if Arm 2 has empirical mean $\hat{r}(2) = 0.70$, why does LCB reject Arm 2 at $n(2) = 10$ pulls and accept it at $n(2) = 17$ pulls?
-3. **Tabular CQL Fixed Point:** In tabular CQL, one step sets $\hat{Q}(s, a) = \hat{\mathcal{T}}\hat{Q}(s, a) - \alpha_{\textrm{c}}\big(\frac{\mu(a \mid s)}{\hat{\pi}_e(a \mid s)} - 1\big)$. Which state-action pairs have their values lowered, and which have their values raised?
+1. **校准与回报：** 在均匀随机的 FrozenLake 日志上，为什么行为克隆完美校准（$\text{pred } 0.01 \approx \text{earned } 0.01$），却比朴素离线 Q 学习（$\text{earned } 0.14$）差十倍以上？
+2. **下置信界的最小支持：** 在我们的两臂赌博机里（$b(a) = \sqrt{\log 40 / (2n(a))}$，臂 1 的下置信界 $= 0.364$），若臂 2 的经验均值 $\hat{r}(2) = 0.70$，为什么下置信界在 $n(2) = 10$ 次拉动时拒绝臂 2，在 $n(2) = 17$ 次拉动时接受它？
+3. **表格式 CQL 的不动点：** 在表格式 CQL 里，一步令 $\hat{Q}(s, a) = \hat{\mathcal{T}}\hat{Q}(s, a) - \alpha_{\textrm{c}}\big(\frac{\mu(a \mid s)}{\hat{\pi}_e(a \mid s)} - 1\big)$。哪些状态–动作对的价值被降低，哪些被提高？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. Behavior cloning estimates the average return of the random collector without any $\max_a$ bias; offline Q-learning **stitches** a random episode that reached an intermediate cell with a *different* episode that reached the goal from that cell.
-2. At $n(2) = 10$, $0.70 - \sqrt{\log 40 / 20} = 0.70 - 0.430 = \mathbf{0.270 < 0.364}$; at $n(2) = 17$, $0.70 - \sqrt{\log 40 / 34} = 0.70 - 0.329 = \mathbf{0.371 > 0.364}$.
-3. Actions chosen by $\mu$ *more often* than by the behavior log ($\mu(a \mid s) > \hat{\pi}_e(a \mid s)$) are **pushed down**, while actions common in the log ($\mu(a \mid s) < \hat{\pi}_e(a \mid s)$) are **pushed up**.
+1. 行为克隆估计随机收集者的平均回报，没有任何 $\max_a$ 偏差；离线 Q 学习把一个到达了中间格子的随机回合，与*另一个*从该格子到达目标的回合**拼接**起来。
+2. 在 $n(2) = 10$ 时，$0.70 - \sqrt{\log 40 / 20} = 0.70 - 0.430 = \mathbf{0.270 < 0.364}$；在 $n(2) = 17$ 时，$0.70 - \sqrt{\log 40 / 34} = 0.70 - 0.329 = \mathbf{0.371 > 0.364}$。
+3. 被 $\mu$ 选得*比*行为日志*更频繁*的动作（$\mu(a \mid s) > \hat{\pi}_e(a \mid s)$）被**往下推**，而日志里常见的动作（$\mu(a \mid s) < \hat{\pi}_e(a \mid s)$）被**往上推**。
 :::
 :::
 
-::: {.slide title="Summary: Offline Reinforcement Learning Methods"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：离线强化学习方法（Summary: Offline Reinforcement Learning Methods）"}
+[要点]{.kicker}
 
-| Method | What It Optimizes | Stitching Capability | Protection Against OOD Actions | Behavior on Narrow vs. Uniform Logs |
+| 方法 | 它优化什么 | 拼接能力 | 对分布外动作的保护 | 在窄日志与均匀日志上的行为 |
 | :--- | :--- | :---: | :--- | :--- |
-| **Behavior Cloning (BC)** | Supervised $\max_\pi \mathbb{E}_{\mathcal{D}}[\log \pi(a \mid s)]$ | **None** | Complete (stays on $\hat{\pi}_e$) | Strong on narrow expert logs ($0.09$), fails on uniform ($0.01$) |
-| **Offline SARSA** | On-policy TD $r + \gamma Q(s', a'_{\textrm{log}})$ | **None** | Evaluates $Q^{\pi_e}$ only | Converges to collector's value without improvement |
-| **Naive Offline Q** | Empirical Bellman $\max_{a'} \hat{Q}(s', a')$ | **High** | **None** (picks thin lucky pairs) | Excels on uniform ($0.14$), overestimates on narrow ($0.25$ vs. $0.11$) |
-| **Pessimistic Q / CQL** | Penalizes backup by $-\kappa/\sqrt{n}$ or log-sum-exp | **High** | **Strong** (suppresses thin pairs) | Wins on narrow logs ($0.14$, beats BC on $39/40$); hurts if over-applied |
-| **Return Conditioning (DT)** | Autoregressive $\pi(a_t \mid s_{\le t}, g_{\le t})$ | **Limited** | Avoids $\max_{a'}$ operator | Vulnerable to stochastic "lucky trajectory" bias |
+| **行为克隆（BC）** | 监督的 $\max_\pi \mathbb{E}_{\mathcal{D}}[\log \pi(a \mid s)]$ | **无** | 完全（停在 $\hat{\pi}_e$ 上） | 在窄的专家日志上强（$0.09$），在均匀日志上失败（$0.01$） |
+| **离线 SARSA** | 同策略时序差分 $r + \gamma Q(s', a'_{\textrm{log}})$ | **无** | 只评估 $Q^{\pi_e}$ | 收敛到收集者的价值，不做改进 |
+| **朴素离线 Q** | 经验 Bellman $\max_{a'} \hat{Q}(s', a')$ | **高** | **无**（挑选薄的走运对） | 在均匀日志上出色（$0.14$），在窄日志上高估（$0.25$ 对 $0.11$） |
+| **悲观 Q / CQL** | 用 $-\kappa/\sqrt{n}$ 或对数求和指数（log-sum-exp）惩罚备份 | **高** | **强**（压住薄的对） | 在窄日志上赢（$0.14$，在 $39/40$ 上打败 BC）；用过了就有害 |
+| **以回报为条件（DT）** | 自回归 $\pi(a_t \mid s_{\le t}, g_{\le t})$ | **有限** | 避开 $\max_{a'}$ 算子 | 易受随机的「走运轨迹」偏差影响 |
 :::

@@ -1,14 +1,14 @@
-# Generative Adversarial Networks
+# 生成对抗网络（Generative Adversarial Networks）
 :label:`sec_basic_gan`
 
-:citet:`Goodfellow.Pouget-Abadie.Mirza.ea.2014` introduced *generative adversarial networks* (GANs) by pairing a generator network with a binary classifier, called the *discriminator* or *critic*, that learns to distinguish real data from generated samples, much like the domain classifier used for covariate-shift correction in :numref:`subsec_covariate-shift-correction`.
+:citet:`Goodfellow.Pouget-Abadie.Mirza.ea.2014` 提出*生成对抗网络*（generative adversarial network, GAN），把生成器（generator）网络与一个二元分类器（binary classifier）配在一起。这个分类器称为*判别器*（discriminator）或*评论家*（critic），它学习把真实数据与生成样本（sample）区分开，很像 :numref:`subsec_covariate-shift-correction` 里用于校正协变量偏移（covariate shift）的域分类器（domain classifier）。
 
-Two fundamental questions arise immediately:
+立刻出现两个根本问题：
 
-1. If a generator fools the discriminator, has it actually learned to match the data distribution $p$?
-2. When the discriminator can easily separate generated samples from real data, does its gradient still guide the generator toward $p$?
+1. 若生成器骗过了判别器，它是否真的学会了去匹配数据分布（distribution）$p$？
+2. 当判别器能够轻易把生成样本与真实数据分开时，它的梯度（gradient）是否仍然把生成器引向 $p$？
 
-Because the optimal discriminator for a fixed generator can be derived in closed form, we can answer both questions analytically. We then verify our analysis on a 2D Gaussian problem where exact densities and KL divergences are available in closed form, and finally train a multilayer perceptron generator on Fashion-MNIST images.
+因为固定生成器时的最优判别器可以写成闭式（closed form），这两个问题都能解析地回答。随后我们在一个二维高斯问题上核验这一分析，那里精确的密度（density）和 KL 散度（divergence）都有闭式；最后在 Fashion-MNIST 图像上训练一个多层感知机（multilayer perceptron）生成器。
 
 ```{.python .input #gan-generative-adversarial-networks}
 %%tab pytorch
@@ -31,46 +31,46 @@ import optax
 from d2l import jax as d2l
 ```
 
-## From Likelihood to Two-Sample Comparison
+## 从似然到两样本比较（From Likelihood to Two-Sample Comparison）
 
-### Implicit Generators
+### 隐式生成器（Implicit Generators）
 
-Maximum likelihood estimation requires evaluating the model's log-density $\log p_\theta(x)$ at each observation. By contrast, the generators in this chapter are *implicit*: they sample a latent vector $z \sim \mathcal{N}(0, I_{d_z})$ and pass it through a deterministic network $x' = G(z)$. When the latent dimension $d_z$ is smaller than the data dimension $d_x$, generated samples lie on a low-dimensional manifold and do not admit a density with respect to Lebesgue measure on $\mathbb{R}^{d_x}$. Even when $d_z = d_x$, computing the induced density via the change-of-variables formula requires $G$ to be invertible with a tractable Jacobian determinant.
+最大似然（maximum likelihood）估计要求在每一个观测上计算模型的对数密度（log-density）$\log p_\theta(x)$。相比之下，本章的生成器是*隐式*（implicit）的：它们抽取一个潜在向量（latent vector）$z \sim \mathcal{N}(0, I_{d_z})$，再送进一个确定性网络 $x' = G(z)$。当潜在维数 $d_z$ 小于数据维数 $d_x$ 时，生成样本落在一张低维流形（manifold）上，相对于 $\mathbb{R}^{d_x}$ 上的 Lebesgue 测度并不具有密度。即便 $d_z = d_x$，用变量替换（change of variables）公式计算诱导密度，也要求 $G$ 可逆，并且雅可比（Jacobian）行列式易于处理。
 
-Moreover, high test log-likelihood does not guarantee realistic samples :cite:`Theis.Oord.Bethge.2016`. Consider a mixture of the true data distribution with uniform or Gaussian noise:
+此外，很高的测试对数似然（log-likelihood）并不保证样本看起来真实 :cite:`Theis.Oord.Bethge.2016`。考虑真实数据分布与均匀噪声或高斯噪声的一个混合：
 
 $$
 \tilde p \;=\; 0.01\, p_{\textrm{data}} + 0.99\, p_{\textrm{noise}}.
 $$
 :eqlabel:`eq_gan_noise_mixture`
 
-Because $\tilde p(x) \geq 0.01\, p_{\textrm{data}}(x)$ everywhere, its expected log-likelihood falls short of the true data distribution by at most $\log 100 \approx 4.6$ nats—a negligible difference for images, whose log-likelihoods span thousands of nats. Yet 99% of samples drawn from $\tilde p$ are pure noise. Evaluating a sample generator therefore requires inspecting its samples directly.
+因为处处有 $\tilde p(x) \geq 0.01\, p_{\textrm{data}}(x)$，它的期望对数似然比真实数据分布至多低 $\log 100 \approx 4.6$ 奈特（nat）——对对数似然高达数千奈特的图像来说，这点差别可以忽略。然而从 $\tilde p$ 抽出的样本有 $99\%$ 是纯噪声。因此，评估一个样本生成器必须直接查看它的样本。
 
-### Discriminating Real from Generated Samples
+### 把真实样本与生成样本区分开（Discriminating Real from Generated Samples）
 
-A *two-sample test* checks whether two sets of samples come from the same distribution, and a natural way to implement one is to train a binary classifier to separate them. A GAN uses this classifier to provide gradients to the generator. Let $y \sim \textrm{Bernoulli}(\tfrac12)$ be a balanced source label: if $y = 1$, we draw $x \sim p$ from the data distribution; if $y = 0$, we draw $x \sim q$ from the generator distribution. The marginal distribution of $x$ is the balanced mixture $m = (p + q)/2$.
+*两样本检验*（two-sample test）检查两组样本是否来自同一分布，一种自然的实现是训练二元分类器把它们分开。GAN 用这个分类器给生成器提供梯度。设 $y \sim \textrm{Bernoulli}(\tfrac12)$ 是等权的来源标签（source label）：若 $y = 1$，从数据分布抽取 $x \sim p$；若 $y = 0$，从生成器分布抽取 $x \sim q$。$x$ 的边际分布（marginal distribution）是等权混合（balanced mixture）$m = (p + q)/2$。
 
-The *critic* (or *discriminator*) is a function $D: \mathcal{X} \to \mathbb{R}$ that outputs a *realness logit*, so that $\sigma(D(x)) = 1/(1 + e^{-D(x)})$ estimates the posterior probability $P(y = 1 \mid x)$. Following :citet:`Goodfellow.Pouget-Abadie.Mirza.ea.2014`, our code uses `net_D` and `update_D` for the discriminator network, while the text also uses the term *critic* to encompass non-probabilistic scoring networks later in the chapter. (Note that a GAN critic is distinct from the value-function critic in actor–critic reinforcement learning, :numref:`sec_actorcritic`.)
+*评论家*（或*判别器*）是函数 $D: \mathcal{X} \to \mathbb{R}$，它输出*真实度*（realness）logit，于是 $\sigma(D(x)) = 1/(1 + e^{-D(x)})$ 估计后验概率（posterior probability）$P(y = 1 \mid x)$。沿用 :citet:`Goodfellow.Pouget-Abadie.Mirza.ea.2014`，代码里用 `net_D` 和 `update_D` 表示判别器网络，正文也用*评论家*一词，以涵盖本章后面那些不输出概率的打分网络。（请注意，GAN 的评论家不同于演员–评论家（actor--critic）强化学习里那个价值函数（value function）评论家，:numref:`sec_actorcritic`。）
 
-As shown in :numref:`fig_gan`, training alternates between the two networks: the discriminator is updated to separate real minibatches from generated minibatches, and the generator is updated via gradients backpropagated through the discriminator to make its samples harder to classify as fake.
+如 :numref:`fig_gan` 所示，训练在两个网络之间交替：更新判别器，以分开真实小批量（minibatch）与生成小批量；再经由穿过判别器反向传播（backpropagation）的梯度更新生成器，使它的样本更难被判成假的。
 
-![Adversarial training. The generator $G$ maps latent draws $z$ to generated samples, and the critic $D$ scores both generated and real samples. The critic maximizes its score on real data and minimizes it on generated samples, while the generator uses gradients through $D$ to make the two distributions indistinguishable.](../img/mdl-gan-architecture.svg)
+![对抗训练。生成器 $G$ 把潜在抽样 $z$ 映成生成样本，评论家 $D$ 同时给生成样本和真实样本打分。评论家在真实数据上最大化自己的分数，在生成样本上最小化它；生成器则利用穿过 $D$ 的梯度，使两个分布无法区分。](../img/mdl-gan-architecture.svg)
 :label:`fig_gan`
 
-## The Log-Loss Objective
+## 对数损失目标（The Log-Loss Objective）
 
-Training the discriminator by binary cross-entropy (log loss) on balanced real and generated samples yields the minimax value function of :citet:`Goodfellow.Pouget-Abadie.Mirza.ea.2014`:
+用二元交叉熵（cross-entropy）（对数损失（log loss））在等权的真实样本与生成样本上训练判别器，得到 :citet:`Goodfellow.Pouget-Abadie.Mirza.ea.2014` 的极小极大（minimax）价值函数：
 
 $$
 V(D) \;=\; \mathbb{E}_{x \sim p}\big[\log \sigma(D(x))\big] + \mathbb{E}_{x' \sim q}\big[\log \sigma(-D(x'))\big].
 $$
 :eqlabel:`eq_gan_V`
 
-The discriminator maximizes $V(D)$, while the generator affects only the second term and seeks to minimize $V(D)$, resulting in the minimax problem $\min_G \max_D V(D)$.
+判别器最大化 $V(D)$，生成器只影响第二项，并寻求最小化 $V(D)$，于是得到极小极大问题 $\min_G \max_D V(D)$。
 
-### The Optimal Critic
+### 最优评论家（The Optimal Critic）
 
-For a fixed generator distribution $q$, maximizing :eqref:`eq_gan_V` decouples pointwise across $x$. At each point $x$, the integrand is $p(x) \log \sigma(D(x)) + q(x) \log \sigma(-D(x))$. Writing $u = \sigma(D(x)) \in (0, 1)$, maximizing the strictly concave function $p \log u + q \log(1-u)$ via the first-order condition $p/u = q/(1-u)$ gives the unique optimum:
+对固定的生成器分布 $q$，最大化 :eqref:`eq_gan_V` 在各个 $x$ 上逐点解开。在每一点 $x$，被积函数是 $p(x) \log \sigma(D(x)) + q(x) \log \sigma(-D(x))$。记 $u = \sigma(D(x)) \in (0, 1)$，由一阶条件 $p/u = q/(1-u)$ 最大化严格凹函数 $p \log u + q \log(1-u)$，得到唯一最优：
 
 $$
 \begin{aligned}
@@ -80,19 +80,19 @@ D^\star(x) &= \log \frac{p(x)}{q(x)} = \lambda(x).
 $$
 :eqlabel:`eq_gan_dstar`
 
-Thus, the optimal discriminator outputs the Bayes posterior $P(y = 1 \mid x)$, and its logit $D^\star(x)$ equals the *log density ratio* $\lambda(x) = \log \rho(x)$, where $\rho(x) = p(x)/q(x)$. Even though $q(x)$ has no closed-form density, binary classification estimates $\log(p/q)$ directly from samples. Furthermore, the log-loss objective uniquely pins down the additive constant of $D^\star$: shifting $D^\star$ by any nonzero constant $b$ strictly decreases $V$ (Exercise :exref:`ex_gan-log-loss-game-identifies`), so $D^\star(x) > 0$ precisely where $p(x) > q(x)$.
+因此，最优判别器输出贝叶斯后验（Bayes posterior）$P(y = 1 \mid x)$，它的 logit $D^\star(x)$ 等于*对数密度比*（log density ratio）$\lambda(x) = \log \rho(x)$，其中 $\rho(x) = p(x)/q(x)$。即便 $q(x)$ 没有闭式密度，二元分类也直接从样本估计 $\log(p/q)$。此外，对数损失目标唯一地钉住 $D^\star$ 的加性常数：把 $D^\star$ 平移任何非零常数 $b$ 都会严格减小 $V$（练习 :exref:`ex_gan-log-loss-game-identifies`），所以 $D^\star(x) > 0$ 恰好出现在 $p(x) > q(x)$ 的地方。
 
-For example, for two unit-variance Gaussians $p = \mathcal{N}(0, 1)$ and $q = \mathcal{N}(\mu, 1)$, the optimal logit is affine in $x$:
+例如，对两个单位方差的高斯 $p = \mathcal{N}(0, 1)$ 与 $q = \mathcal{N}(\mu, 1)$，最优 logit 对 $x$ 是仿射的：
 
 $$
 \lambda(x) = -\frac{x^2}{2} + \frac{(x - \mu)^2}{2} = \mu \Big(\frac{\mu}{2} - x\Big),
 $$
 
-which changes sign at the midpoint $\mu/2$. When $p$ and $q$ have different covariance matrices, $\lambda(x)$ is quadratic in $x$ and requires a nonlinear discriminator.
+它在中点 $\mu/2$ 变号。当 $p$ 与 $q$ 的协方差（covariance）矩阵不同时，$\lambda(x)$ 对 $x$ 是二次的，需要一个非线性判别器。
 
-### Connection to Jensen–Shannon Divergence
+### 与 Jensen--Shannon 散度的联系（Connection to Jensen–Shannon Divergence）
 
-Substituting the optimal discriminator $\sigma(D^\star) = p/(2m)$ and $\sigma(-D^\star) = q/(2m)$ back into :eqref:`eq_gan_V` reveals what the generator minimizes against an optimal discriminator:
+把最优判别器 $\sigma(D^\star) = p/(2m)$ 与 $\sigma(-D^\star) = q/(2m)$ 代回 :eqref:`eq_gan_V`，就看出生成器在最优判别器面前最小化的是什么：
 
 $$
 \begin{aligned}
@@ -101,43 +101,43 @@ V(D^\star) &= \int p \log \frac{p}{2m} + \int q \log \frac{q}{2m} \\
 \end{aligned}
 $$
 
-Using the definition of the Jensen–Shannon divergence, $\mathrm{JS}(p, q) = \tfrac12 D_{\textrm{KL}}(p \,\|\, m) + \tfrac12 D_{\textrm{KL}}(q \,\|\, m)$, we obtain:
+用 Jensen--Shannon 散度的定义，$\mathrm{JS}(p, q) = \tfrac12 D_{\textrm{KL}}(p \,\|\, m) + \tfrac12 D_{\textrm{KL}}(q \,\|\, m)$，得到：
 
 $$
 \max_D V(D) = 2\,\mathrm{JS}(p, q) - 2 \log 2 .
 $$
 :eqlabel:`eq_gan_js_value`
 
-Because $\mathrm{JS}(p, q) \geq 0$ with equality if and only if $q = p$, minimizing $\max_D V(D)$ uniquely recovers the data distribution $q = p$ at the global minimum $-2\log 2$ (where $D^\star(x) = 0$ everywhere and the discriminator is reduced to random guessing).
+因为 $\mathrm{JS}(p, q) \geq 0$，且等号当且仅当 $q = p$ 时成立，最小化 $\max_D V(D)$ 在全局最小值 $-2\log 2$ 处唯一地恢复数据分布 $q = p$（此时处处 $D^\star(x) = 0$，判别器退化为随机猜测）。
 
-Expanding $D_{\textrm{KL}}(p \,\|\, m)$ and $D_{\textrm{KL}}(q \,\|\, m)$ in terms of differential entropies provides an information-theoretic interpretation:
+把 $D_{\textrm{KL}}(p \,\|\, m)$ 与 $D_{\textrm{KL}}(q \,\|\, m)$ 展开成微分熵（differential entropy），就得到一个信息论的解释：
 
 $$
 \mathrm{JS}(p, q) \;=\; H(m) - \frac{H(p) + H(q)}{2} \;=\; I(x; y).
 $$
 :eqlabel:`eq_gan_entropy_gap`
 
-That is, $\mathrm{JS}(p, q)$ equals the mutual information $I(x; y)$ between a sample $x \sim m$ and its binary source label $y$. Because a binary label carries at most $\log 2$ nats of information, $0 \leq \mathrm{JS}(p, q) \leq \log 2$, reaching $\log 2$ whenever $p$ and $q$ have disjoint supports.
+也就是说，$\mathrm{JS}(p, q)$ 等于样本 $x \sim m$ 与它的二元来源标签 $y$ 之间的互信息（mutual information）$I(x; y)$。因为一个二元标签至多携带 $\log 2$ 奈特的信息，$0 \leq \mathrm{JS}(p, q) \leq \log 2$，并且只要 $p$ 与 $q$ 的支撑（support）不相交就达到 $\log 2$。
 
-### Disjoint Supports and Vanishing Gradients
+### 支撑集不相交与梯度消失（Disjoint Supports and Vanishing Gradients）
 :label:`subsec_gan_disjoint_supports`
 
-Because $\mathrm{JS}(p, q)$ saturates at $\log 2$, the minimax objective becomes constant whenever the supports of $p$ and $q$ do not overlap. For instance, if $p = \delta_0$ and $q_\theta = \delta_\theta$ are point masses on $\mathbb{R}$, then $\mathrm{JS}(p, q_\theta) = \log 2$ for every $\theta \neq 0$, yielding zero gradient with respect to $\theta$ no matter how close $\theta$ is to $0$. Even when supports overlap in their tails, as for $p = \mathcal{N}(0, 1)$ and $q = \mathcal{N}(\mu, 1)$, $\mathrm{JS}(p, q)$ equals $0.11$, $0.34$, and $0.63$ nats at $\mu = 1, 2, 4$, and at $\mu = 8$ it lies within $10^{-4}$ of $\log 2 \approx 0.6931$. :numref:`fig_gan_js_saturation` shows the whole curve: it is flat long before the two Gaussians stop overlapping in any formal sense.
+因为 $\mathrm{JS}(p, q)$ 在 $\log 2$ 处饱和，只要 $p$ 与 $q$ 的支撑不重叠，极小极大目标就变成常数。例如，若 $p = \delta_0$ 与 $q_\theta = \delta_\theta$ 是 $\mathbb{R}$ 上的点质量（point mass），则对每一个 $\theta \neq 0$ 都有 $\mathrm{JS}(p, q_\theta) = \log 2$，关于 $\theta$ 的梯度为零，不论 $\theta$ 离 $0$ 有多近。即便支撑在尾部重叠，如 $p = \mathcal{N}(0, 1)$ 与 $q = \mathcal{N}(\mu, 1)$，$\mathrm{JS}(p, q)$ 在 $\mu = 1, 2, 4$ 处等于 $0.11$、$0.34$ 和 $0.63$ 奈特，而在 $\mu = 8$ 处与 $\log 2 \approx 0.6931$ 的差距不到 $10^{-4}$。:numref:`fig_gan_js_saturation` 画出整条曲线：在两个高斯于任何形式意义下停止重叠之前很久，它就已经平了。
 
-![The Jensen–Shannon divergence between $p = \mathcal{N}(0, 1)$ and $q = \mathcal{N}(\mu, 1)$ as a function of the shift $\mu$. The divergence reaches its ceiling $\log 2$ within a few standard deviations. Beyond that the curve is flat, and a flat curve gives the generator no gradient.](../img/mdl-gan-js-saturation.svg)
+![$p = \mathcal{N}(0, 1)$ 与 $q = \mathcal{N}(\mu, 1)$ 之间的 Jensen--Shannon 散度，作为平移 $\mu$ 的函数。散度在几个标准差之内就到达上界 $\log 2$。过了那里曲线是平的，平的曲线不给生成器任何梯度。](../img/mdl-gan-js-saturation.svg)
 :label:`fig_gan_js_saturation`
 
-In high dimensions, disjoint supports are the norm rather than the exception: both natural images and the outputs of a generator $G: \mathbb{R}^{d_z} \to \mathbb{R}^{d_x}$ with $d_z \ll d_x$ concentrate on low-dimensional manifolds whose intersection typically has measure zero :cite:`Arjovsky.Bottou.2017`. When the discriminator separates them perfectly, the minimax value saturates.
+在高维里，支撑不相交是常态而不是例外：自然图像，以及 $d_z \ll d_x$ 的生成器 $G: \mathbb{R}^{d_z} \to \mathbb{R}^{d_x}$ 的输出，都集中在低维流形上，其交的测度通常为零 :cite:`Arjovsky.Bottou.2017`。当判别器把它们完美分开时，极小极大值就饱和。
 
-The most direct remedy is to make the supports overlap. Suppose we add independent Gaussian noise of scale $s$ to every real and every generated sample before the discriminator sees it. The discriminator then compares two smoothed densities, which are positive everywhere. For the point masses above they are $\mathcal{N}(0, s^2)$ and $\mathcal{N}(\theta, s^2)$, and their divergence is the curve of :numref:`fig_gan_js_saturation` read at $\mu = \theta/s$: the generator receives a gradient as long as $\theta$ lies within a few multiples of $s$. This is *instance noise* :cite:`Sonderby.Caballero.Theis.ea.2017,Arjovsky.Bottou.2017`. Unfortunately the generator now matches the blurred data rather than the data, so $s$ has to be annealed toward zero during training. The idea returns in :numref:`sec_gan_beyond`, where the samples are noised by a diffusion model.
+最直接的补救是让支撑重叠。设在判别器看到之前，给每一个真实样本和每一个生成样本加上尺度为 $s$ 的独立高斯噪声。判别器比较的就是两个处处为正的平滑密度。对上面的点质量，它们是 $\mathcal{N}(0, s^2)$ 与 $\mathcal{N}(\theta, s^2)$，散度就是 :numref:`fig_gan_js_saturation` 的曲线在 $\mu = \theta/s$ 处的读数：只要 $\theta$ 落在 $s$ 的几倍之内，生成器就有梯度。这就是*实例噪声*（instance noise）:cite:`Sonderby.Caballero.Theis.ea.2017,Arjovsky.Bottou.2017`。可惜生成器现在匹配的是模糊后的数据而不是数据本身，因此训练中必须把 $s$ 退火（anneal）到零。这个想法在 :numref:`sec_gan_beyond` 里回来，那里的样本由扩散（diffusion）模型加噪。
 
-## The Generator's Gradient
+## 生成器的梯度（The Generator's Gradient）
 
-In practice, the generator takes gradient steps against a fixed discriminator $D$ rather than minimizing $\max_D V(D)$ directly. Let us examine the gradient of the generator objective.
+实践中，生成器对着一个固定的判别器 $D$ 做梯度步，而不是直接最小化 $\max_D V(D)$。我们来看生成器目标的梯度。
 
-### Saturating versus Non-Saturating Weights
+### 饱和权重与非饱和权重（Saturating versus Non-Saturating Weights）
 
-In the literal minimax formulation, the generator minimizes $\mathbb{E}_z[\log \sigma(-D(G(z)))]$ with respect to its parameters $\theta$. Using $\tfrac{d}{du} \log \sigma(-u) = -\sigma(u)$ and $x' = G(z)$, the gradient is:
+在字面的极小极大表述里，生成器关于自己的参数（parameter）$\theta$ 最小化 $\mathbb{E}_z[\log \sigma(-D(G(z)))]$。用 $\tfrac{d}{du} \log \sigma(-u) = -\sigma(u)$ 以及 $x' = G(z)$，梯度是：
 
 $$
 \begin{aligned}
@@ -146,9 +146,9 @@ $$
 \end{aligned}
 $$
 
-Each generated sample $x'$ is pushed uphill along $\nabla_\theta D(G(z))$, weighted by $\sigma(D(x'))$—the discriminator's estimated probability that $x'$ is real. When the discriminator confidently rejects a sample ($D(x') \ll 0$), this weight $\sigma(D(x')) \approx e^{D(x')}$ becomes exponentially small, causing the generator gradient to *saturate* precisely when the generator most needs to improve.
+每一个生成样本 $x'$ 都沿 $\nabla_\theta D(G(z))$ 被往上推，权重是 $\sigma(D(x'))$——判别器估计 $x'$ 为真实的概率。当判别器自信地拒绝一个样本（$D(x') \ll 0$）时，这个权重 $\sigma(D(x')) \approx e^{D(x')}$ 变得指数地小，使生成器梯度恰好在生成器最需要改进时*饱和*（saturate）。
 
-To avoid this saturation, :citet:`Goodfellow.Pouget-Abadie.Mirza.ea.2014` trained the generator to maximize the log-probability of its samples being classified as real, minimizing $-\mathbb{E}_z[\log \sigma(D(G(z)))]$. Since $\tfrac{d}{du} \log \sigma(u) = \sigma(-u)$, its gradient is:
+为了避开这种饱和，:citet:`Goodfellow.Pouget-Abadie.Mirza.ea.2014` 训练生成器去最大化自己的样本被判为真实的对数概率，即最小化 $-\mathbb{E}_z[\log \sigma(D(G(z)))]$。由于 $\tfrac{d}{du} \log \sigma(u) = \sigma(-u)$，它的梯度是：
 
 $$
 \begin{aligned}
@@ -157,7 +157,7 @@ $$
 \end{aligned}
 $$
 
-Both objectives push each sample in the same direction $\nabla_\theta D(G(z))$, differing only in the per-sample scalar weight:
+两个目标都把每个样本推向同一个方向 $\nabla_\theta D(G(z))$，差别只在逐样本的标量权重：
 
 $$
 \begin{aligned}
@@ -167,14 +167,14 @@ w_{\textrm{ns}}(x') &= \sigma(-D(x')) = 1 - \sigma(D(x')).
 $$
 :eqlabel:`eq_gan_weights`
 
-As shown in :numref:`fig_gan_weights`, the *non-saturating* weight $w_{\textrm{ns}}(x')$ approaches $1$ for confidently rejected samples ($D(x') \ll 0$), whereas $w_{\textrm{sat}}(x')$ decays as $e^{D(x')}$ (a ratio of $w_{\textrm{ns}}/w_{\textrm{sat}} = e^{-D(x')}$, or $20\times$ at $D = -3$ and $148\times$ at $D = -5$).
+如 :numref:`fig_gan_weights` 所示，*非饱和*（non-saturating）权重 $w_{\textrm{ns}}(x')$ 对自信拒绝的样本（$D(x') \ll 0$）趋近 $1$，而 $w_{\textrm{sat}}(x')$ 按 $e^{D(x')}$ 衰减（比值 $w_{\textrm{ns}}/w_{\textrm{sat}} = e^{-D(x')}$，在 $D = -3$ 处为 $20$ 倍，在 $D = -5$ 处为 $148$ 倍）。
 
-![Per-sample generator gradient weights as a function of the discriminator logit $D(x')$ on a log scale. For confidently rejected samples ($D(x') \ll 0$), the saturating weight $\sigma(D)$ decays exponentially, whereas the non-saturating weight $\sigma(-D)$ remains near 1.](../img/mdl-gan-weights.svg)
+![逐样本的生成器梯度权重，作为判别器 logit $D(x')$ 的函数，纵轴为对数尺度。对自信拒绝的样本（$D(x') \ll 0$），饱和权重 $\sigma(D)$ 指数衰减，而非饱和权重 $\sigma(-D)$ 保持在 $1$ 附近。](../img/mdl-gan-weights.svg)
 :label:`fig_gan_weights`
 
-### Effective Divergence of the Non-Saturating Loss
+### 非饱和损失的有效散度（Effective Divergence of the Non-Saturating Loss）
 
-What divergence does the non-saturating generator loss descend when the discriminator is held at its optimal response $D = \lambda = \log(p/q)$? Using $\log \sigma(-D) - \log \sigma(D) = -D$, we can decompose the non-saturating objective as:
+当判别器停在最优响应 $D = \lambda = \log(p/q)$ 时，非饱和生成器损失下降的是哪一种散度？利用 $\log \sigma(-D) - \log \sigma(D) = -D$，可以把非饱和目标分解为：
 
 $$
 \begin{aligned}
@@ -183,7 +183,7 @@ $$
 \end{aligned}
 $$
 
-With $D$ fixed at $\lambda$, the first term on the right has the same gradient with respect to $q$ as the reverse KL divergence $D_{\textrm{KL}}(q \,\|\, p) = \mathbb{E}_q[\log(q/p)]$, while the second term is minus the minimax loss, whose gradient is by the envelope theorem that of $2\,\mathrm{JS}(p, q) = D_{\textrm{KL}}(p \,\|\, m) + D_{\textrm{KL}}(q \,\|\, m)$ :cite:`Arjovsky.Bottou.2017` (Exercise :exref:`ex_gan-generator-weight-divergences`). Combining the integrals using $\log(q/p) - \log(q/m) = \log(m/p)$ and $p + q = 2m$ yields:
+把 $D$ 固定在 $\lambda$，右端第一项关于 $q$ 的梯度与反向 KL 散度 $D_{\textrm{KL}}(q \,\|\, p) = \mathbb{E}_q[\log(q/p)]$ 相同，第二项则是极小极大损失的相反数，由包络定理（envelope theorem），它的梯度就是 $2\,\mathrm{JS}(p, q) = D_{\textrm{KL}}(p \,\|\, m) + D_{\textrm{KL}}(q \,\|\, m)$ 的梯度 :cite:`Arjovsky.Bottou.2017`（练习 :exref:`ex_gan-generator-weight-divergences`）。用 $\log(q/p) - \log(q/m) = \log(m/p)$ 以及 $p + q = 2m$ 合并这些积分，得到：
 
 $$
 \begin{aligned}
@@ -194,27 +194,27 @@ $$
 $$
 :eqlabel:`eq_gan_ns_divergence`
 
-Thus, against an optimal critic, the non-saturating generator descends $2\,D_{\textrm{KL}}(m \,\|\, p)$, the *softened reverse KL divergence* :cite:`Shannon.Poole.Mariooryad.ea.2020`, which shares the unique global minimum $q = p$.
+因此，对着最优评论家，非饱和生成器下降的是 $2\,D_{\textrm{KL}}(m \,\|\, p)$，即*软化的反向 KL 散度*（softened reverse KL divergence）:cite:`Shannon.Poole.Mariooryad.ea.2020`，它与数据有同一个唯一的全局最小值 $q = p$。
 
-Inspecting $2\,D_{\textrm{KL}}(m \,\|\, p)$ reveals an asymmetry in how errors are penalized:
+查看 $2\,D_{\textrm{KL}}(m \,\|\, p)$，可以看出误差被惩罚的方式并不对称：
 
-- Where $q(x) > 0$ but $p(x) = 0$ (spurious samples outside the data support), $m(x) > 0 = p(x)$ and $D_{\textrm{KL}}(m \,\|\, p) = \infty$, heavily penalizing unrealistic samples.
-- Where $p(x) > 0$ but $q(x) = 0$ (dropped modes of the data), $m(x) = p(x)/2$ and the integrand contributes only $p(x) \log \tfrac12$, a small finite penalty.
+- 在 $q(x) > 0$ 但 $p(x) = 0$ 处（数据支撑之外的虚假样本），$m(x) > 0 = p(x)$，于是 $D_{\textrm{KL}}(m \,\|\, p) = \infty$，对不真实的样本惩罚很重。
+- 在 $p(x) > 0$ 但 $q(x) = 0$ 处（数据中被丢掉的模式（mode）），$m(x) = p(x)/2$，被积函数只贡献 $p(x) \log \tfrac12$，是一个很小的有限惩罚。
 
-### Mode Dropping
+### 模式丢弃（Mode Dropping）
 :label:`subsec_gan_mode_dropping`
 
-When a generator covers only a subset of the modes of a multimodal distribution $p$, it exhibits *mode dropping* (or *mode collapse*). Suppose $p$ is an equal mixture of two disjoint modes and $q$ matches one mode perfectly while omitting the other. On the covered mode, $p = q/2$, so $D_{\textrm{KL}}(q \,\|\, p) = \log 2 \approx 0.69$ nats, $\mathrm{JS}(p, q) \approx 0.22$ nats, and $2\,D_{\textrm{KL}}(m \,\|\, p) \approx 0.26$ nats. Dropping half of the data distribution costs only a quarter of a nat. By contrast, maximum likelihood minimizes the forward KL divergence $D_{\textrm{KL}}(p \,\|\, q)$, which is infinite whenever any part of $p$ is assigned zero density.
+当生成器只覆盖多峰分布 $p$ 的一部分模式时，它表现出*模式丢弃*（mode dropping）（或*模式坍塌*（mode collapse））。设 $p$ 是两个不相交模式的等权混合，$q$ 完美匹配其中一个、完全丢掉另一个。在被覆盖的模式上 $p = q/2$，因此 $D_{\textrm{KL}}(q \,\|\, p) = \log 2 \approx 0.69$ 奈特，$\mathrm{JS}(p, q) \approx 0.22$ 奈特，$2\,D_{\textrm{KL}}(m \,\|\, p) \approx 0.26$ 奈特。丢掉一半数据分布只花费四分之一奈特。相比之下，最大似然最小化的是正向 KL 散度 $D_{\textrm{KL}}(p \,\|\, q)$，只要 $p$ 的任何一部分被赋以零密度，它就是无穷。
 
-Worse still, at the optimal discriminator response $D^\star(x) = \log(p(x)/q(x)) = -\log 2$ on the covered mode, $D^\star$ is constant across the support of $q$, so $\nabla_\theta D^\star(G(z)) = 0$: the local gradient on the covered mode vanishes and provides no signal pointing toward the missing mode. Even with an imperfect discriminator that assigns, say, $D = 3$ to generated samples on the covered mode and $D = 5$ to real samples on the uncovered mode, each generated sample is weighted only against the fixed zero threshold via $\sigma(-3) \approx 0.05$, and the higher scores on the uncovered real mode never enter the generator update. :numref:`sec_gan_relativistic` examines whether comparing generated scores directly against real scores helps address this.
+更糟的是，在被覆盖的模式上，最优判别器响应 $D^\star(x) = \log(p(x)/q(x)) = -\log 2$，$D^\star$ 在 $q$ 的支撑上是常数，所以 $\nabla_\theta D^\star(G(z)) = 0$：被覆盖模式上的局部梯度消失，没有指向缺失模式的信号。即便判别器不完美，例如给被覆盖模式上的生成样本赋 $D = 3$、给未覆盖模式上的真实样本赋 $D = 5$，每个生成样本也只经由 $\sigma(-3) \approx 0.05$ 对着固定的零阈值被加权，未覆盖真实模式上更高的分数永远进不了生成器的更新。:numref:`sec_gan_relativistic` 考察直接把生成分数与真实分数比较，是否有助于处理这个问题。
 
-## Verifying the Theory on a 2D Gaussian
+## 在二维高斯上核验理论（Verifying the Theory on a 2D Gaussian）
 
-To test the theoretical predictions quantitatively, we first train a linear generator on 2D Gaussian data, where $p$, $q$, $\lambda(x) = \log(p(x)/q(x))$, and $D_{\textrm{KL}}(q \,\|\, p)$ can all be computed in closed form.
+为了定量检验理论预言，我们先在二维高斯数据上训练一个线性生成器。那里 $p$、$q$、$\lambda(x) = \log(p(x)/q(x))$ 以及 $D_{\textrm{KL}}(q \,\|\, p)$ 都能写成闭式。
 
-### Alternating Update Rules
+### 交替的更新规则（Alternating Update Rules）
 
-We define `update_D`, `update_G`, and the alternating training loop `train_gan` once and save them to `d2l` for reuse across the chapter. First, `update_D` performs one discriminator step maximizing :eqref:`eq_gan_V` (minimizing binary cross-entropy with label $1$ for real samples and $0$ for detached generated samples). Dividing the summed loss by the batch size estimates $-V(D)$, which equals $2\log 2 \approx 1.386$ when $D = 0$.
+我们定义 `update_D`、`update_G` 以及交替的训练循环 `train_gan`，一次写好并保存进 `d2l`，供本章复用。首先，`update_D` 做一步判别器更新，最大化 :eqref:`eq_gan_V`（最小化二元交叉熵：真实样本的标签为 $1$，被 detach 的生成样本的标签为 $0$）。把求和损失除以批量大小，估计的是 $-V(D)$；当 $D = 0$ 时它等于 $2\log 2 \approx 1.386$。
 
 ```{.python .input #gan-the-update-rules-1}
 %%tab pytorch
@@ -256,7 +256,7 @@ def update_D(X, Z, net_D, net_G, optimizer_D):
     return loss_D
 ```
 
-Next, `update_G` performs one generator step minimizing the non-saturating loss $-\mathbb{E}[\log \sigma(D(G(z)))]$, implemented as binary cross-entropy on the recomputed discriminator scores `net_D(net_G(Z))` with target label $1$, which equals $\log 2 \approx 0.693$ per sample when $D = 0$:
+接下来，`update_G` 做一步生成器更新，最小化非饱和损失 $-\mathbb{E}[\log \sigma(D(G(z)))]$。实现上，是对重新计算的判别器分数 `net_D(net_G(Z))` 做二元交叉熵，目标标签为 $1$；当 $D = 0$ 时，每个样本等于 $\log 2 \approx 0.693$：
 
 ```{.python .input #gan-the-update-rules-2}
 %%tab pytorch
@@ -290,7 +290,7 @@ def update_G(Z, net_D, net_G, optimizer_G):
     return loss_G
 ```
 
-`train_gan` alternates `update_D` and `step_G` across minibatches using Adam with $\beta_1 = 0.5$ :cite:`Radford.Metz.Chintala.2015` so that momentum adapts quickly to the changing objective. It also supports an optional per-epoch callback `on_epoch` and exponential moving average `ema`.
+`train_gan` 用 $\beta_1 = 0.5$ 的 Adam 在各个小批量上交替 `update_D` 与 `step_G` :cite:`Radford.Metz.Chintala.2015`，使动量（momentum）能很快适应不断变化的目标。它也支持可选的逐轮回调 `on_epoch`，以及指数移动平均（exponential moving average）`ema`。
 
 ```{.python .input #gan-training-1}
 %%tab pytorch
@@ -356,10 +356,10 @@ def train_gan(net_D, net_G, data_iter, num_epochs, latent_dim, lr_D, lr_G,
     return np.array(history)
 ```
 
-### A Linear Generator with Known Densities
+### 密度已知的线性生成器（A Linear Generator with Known Densities）
 :label:`subsec_gan_training`
 
-We generate 1,000 training points from $x = z A + b$ with $z \sim \mathcal{N}(0, I_2)$, so that the true data distribution is the tilted elliptical Gaussian $p = \mathcal{N}(b, A^\top A)$.
+我们从 $x = z A + b$、$z \sim \mathcal{N}(0, I_2)$ 生成 $1{,}000$ 个训练点，于是真实数据分布是倾斜的椭圆高斯 $p = \mathcal{N}(b, A^\top A)$。
 
 ```{.python .input #gan-data-and-models-1}
 %%tab pytorch
@@ -380,7 +380,7 @@ data = Z @ A + b
 print(f'covariance of the data distribution:\n{A.T @ A}')
 ```
 
-The generator is a single linear layer $G(z) = z A_q + \mu_q$, which induces the Gaussian distribution $q = \mathcal{N}(\mu_q, A_q^\top A_q)$. Because the log density ratio between two Gaussians with different covariances is quadratic, the discriminator uses a 3-layer MLP with two hidden layers of 16 leaky ReLU units (negative slope $0.2$; Exercise :exref:`ex_gan-dead-critic` examines what happens when saturating $\tanh$ activations are used instead).
+生成器是单个线性层 $G(z) = z A_q + \mu_q$，它诱导高斯分布 $q = \mathcal{N}(\mu_q, A_q^\top A_q)$。因为协方差不同的两个高斯之间的对数密度比对 $x$ 是二次的，判别器用一个 3 层 MLP，两个隐藏层各有 16 个泄漏 ReLU（leaky ReLU）单元（负斜率 $0.2$；练习 :exref:`ex_gan-dead-critic` 考察改用会饱和的 $\tanh$ 激活时会发生什么）。
 
 ```{.python .input #gan-data-and-models-2}
 %%tab pytorch
@@ -414,7 +414,7 @@ def make_nets(seed=7):
     return net_G, net_D
 ```
 
-We train for 20 epochs with batch size 8, setting `lr_D=0.05` and `lr_G=0.005` so the discriminator tracks its optimal response as the generator moves.
+我们训练 20 轮（epoch），批量大小为 8，取 `lr_D=0.05`、`lr_G=0.005`，使判别器在生成器移动时跟上自己的最优响应。
 
 ```{.python .input #gan-training-2}
 %%tab pytorch
@@ -436,9 +436,7 @@ history = train_gan(net_D, net_G, data_iter, num_epochs=20, latent_dim=2,
 fake = net_G(jax.random.normal(jax.random.key(4), (200, 2)))
 ```
 
-We now plot the per-epoch critic and generator losses in `history` against
-their theoretical equilibrium values ($2\log 2$ and $\log 2$) alongside a
-scatter plot of real (`data`) and generated (`fake`) samples:
+现在把 `history` 里逐轮的评论家损失和生成器损失，对着它们的理论均衡值（$2\log 2$ 与 $\log 2$）画出来，并在旁边画出真实样本（`data`）与生成样本（`fake`）的散点图：
 
 ```{.python .input #gan-training-3}
 %%tab pytorch, jax
@@ -454,12 +452,12 @@ d2l.plot([data[:100, 0], fake[:100, 0]], [data[:100, 1], fake[:100, 1]],
 fig.tight_layout()
 ```
 
-Within 10 epochs, the discriminator loss rises to the equilibrium value $2\log 2$, the generator loss settles to $\log 2$, and the generated point cloud matches the target ellipse.
+在 10 轮之内，判别器损失升到均衡值 $2\log 2$，生成器损失落到 $\log 2$，生成的点云与目标椭圆重合。
 
-### Quantifying the Fit in Nats
+### 用奈特量化拟合（Quantifying the Fit in Nats）
 :label:`subsec_gan_fit`
 
-Because $G(z) = z A_q + \mu_q$ defines a Gaussian $q = \mathcal{N}(\mu_q, \Sigma_q)$ with $\Sigma_q = A_q^\top A_q$, we can evaluate the exact KL divergence $D_{\textrm{KL}}(q \,\|\, p)$ in $d_x$ dimensions :cite:`Kullback.1959`:
+因为 $G(z) = z A_q + \mu_q$ 定义高斯 $q = \mathcal{N}(\mu_q, \Sigma_q)$，$\Sigma_q = A_q^\top A_q$，我们可以在 $d_x$ 维上计算精确的 KL 散度 $D_{\textrm{KL}}(q \,\|\, p)$ :cite:`Kullback.1959`：
 
 $$
 \begin{aligned}
@@ -511,12 +509,12 @@ for name, net in [('at initialization', make_nets()[0]),
           f'{kl_gaussians(mu_q, Sigma_q, mu_p, Sigma_p):.3f} nats')
 ```
 
-Without ever evaluating the density of $q$, adversarial training reduces $D_{\textrm{KL}}(q \,\|\, p)$ from $\sim 8$ nats at initialization (dominated by the low entropy of the initial $\mathcal{N}(0, 0.02^2)$ weights) to a few hundredths of a nat.
+对抗训练从不计算 $q$ 的密度，就把 $D_{\textrm{KL}}(q \,\|\, p)$ 从初始化时的约 $8$ 奈特（主要由初始 $\mathcal{N}(0, 0.02^2)$ 权重的低熵主导）降到百分之几奈特。
 
-### Verifying the Learned Log Density Ratio
+### 核验学到的对数密度比（Verifying the Learned Log Density Ratio）
 :label:`subsec_gan_verify_critic`
 
-To test whether a trained discriminator accurately recovers $\lambda(x) = \log(p(x)/q(x))$ (:eqref:`eq_gan_dstar`), we fix a generator $q$ with $A_q = [[1, 2], [-0.5, 0.5]]$ and $\mu_q = (1.5, 1.5)$ ($D_{\textrm{KL}}(q \,\|\, p) \approx 3.4$ nats) and train a fresh discriminator against this frozen $q$ for 2,000 steps.
+为了检验训练好的判别器是否准确恢复 $\lambda(x) = \log(p(x)/q(x))$（:eqref:`eq_gan_dstar`），我们固定一个生成器 $q$，取 $A_q = [[1, 2], [-0.5, 0.5]]$、$\mu_q = (1.5, 1.5)$（$D_{\textrm{KL}}(q \,\|\, p) \approx 3.4$ 奈特），并对着这个冻住的 $q$ 把一个新的判别器训练 $2{,}000$ 步。
 
 ```{.python .input #gan-verifying-the-optimal-critic-1}
 %%tab pytorch
@@ -546,7 +544,7 @@ for _ in range(2000):  # critic-only steps against the frozen generator
     update_D(X, Zb, net_D_q, net_G_q, optimizer_D)
 ```
 
-We evaluate both the discriminator logit $D(x)$ and the exact log density ratio $\lambda(x)$ across 200 real and 200 generated points, reporting their correlation and explained variance $R^2$.
+我们在 200 个真实点和 200 个生成点上同时计算判别器 logit $D(x)$ 与精确的对数密度比 $\lambda(x)$，并报告它们的相关（correlation）与解释方差（explained variance）$R^2$。
 
 ```{.python .input #gan-verifying-the-optimal-critic-2}
 %%tab pytorch
@@ -587,9 +585,7 @@ print(f'correlation {jnp.corrcoef(jnp.stack([lam, D_out]))[0, 1]:.3f}, '
       f'R^2 {r2:.3f}')
 ```
 
-Plotting the critic logits `D_out` against the exact log density ratio `lam`
-across the 200 real and 200 generated samples visualizes how closely $D(x)$
-tracks the identity line $D = \lambda$:
+把评论家 logit `D_out` 对精确的对数密度比 `lam` 作图，横跨 200 个真实样本和 200 个生成样本，可以看出 $D(x)$ 多么紧地贴着恒等线 $D = \lambda$：
 
 ```{.python .input #gan-the-learned-density-ratio-1}
 %%tab pytorch, jax
@@ -600,12 +596,12 @@ d2l.plot([lam[:200], lam[200:], lims], [D_out[:200], D_out[200:], lims],
          fmts=('C0.', 'C1.', 'k--'), figsize=(4.2, 3.4))
 ```
 
-The learned logits closely track the true log density ratio ($\text{correlation} \approx 0.98$, $R^2 > 0.90$). Deviations appear only at extreme negative values of $\lambda$ (generated samples where $p(x) \approx 0$): the piecewise-linear leaky-ReLU network extrapolates linearly rather than quadratically into the tails, and because $\tfrac{d}{dD}[-\log \sigma(-D)] = \sigma(D) \ll 1$ when $D \ll 0$, the log loss exerts almost no gradient to steepen the discriminator further once it is already confident.
+学到的 logit 紧贴真实的对数密度比（$\text{correlation} \approx 0.98$，$R^2 > 0.90$）。偏差只出现在 $\lambda$ 极负的地方（$p(x) \approx 0$ 的生成样本）：分段线性的泄漏 ReLU 网络在尾部作线性而不是二次外推；又因为 $D \ll 0$ 时 $\tfrac{d}{dD}[-\log \sigma(-D)] = \sigma(D) \ll 1$，一旦判别器已经自信，对数损失几乎不再给出梯度去把它变得更陡。
 
-### Saturating versus Non-Saturating Generator Loss
+### 饱和与非饱和的生成器损失（Saturating versus Non-Saturating Generator Loss）
 :label:`subsec_gan_saturation`
 
-To compare the saturating and non-saturating weights (:eqref:`eq_gan_weights`) when the generator starts far from the data, we shift the initial generator bias by $(-6, 6)$ ($\sim 8$ units from the data mean, $D_{\textrm{KL}}(q \,\|\, p) \approx 345$ nats) and compare `update_G` against `update_G_saturating`, which minimizes $\mathbb{E}_z[\log \sigma(-D(G(z)))]$ directly.
+为了在生成器起步远离数据时比较饱和权重与非饱和权重（:eqref:`eq_gan_weights`），我们把生成器的初始偏置平移 $(-6, 6)$（离数据均值约 $8$ 个单位，$D_{\textrm{KL}}(q \,\|\, p) \approx 345$ 奈特），并比较 `update_G` 与 `update_G_saturating`。后者直接最小化 $\mathbb{E}_z[\log \sigma(-D(G(z)))]$。
 
 ```{.python .input #gan-saturating-and-non-saturating-losses-compared-2}
 %%tab pytorch
@@ -634,7 +630,7 @@ def update_G_saturating(Z, net_D, net_G, optimizer_G):
     return loss_G
 ```
 
-We run three seeds for each generator objective from identical initializations and minibatches (`lr_G=0.01`, `lr_D=0.05`).
+每一种生成器目标都从相同的初始化和相同的小批量出发，跑三个随机种子（`lr_G=0.01`，`lr_D=0.05`）。
 
 ```{.python .input #gan-saturating-versus-non-saturating-training-1}
 %%tab pytorch
@@ -698,9 +694,7 @@ for name, step in [('non-saturating', update_G),
     print(f'{name}: final KL(q || p) = {", ".join(kls)} nats')
 ```
 
-To see why the final KL divergences differ so starkly, we plot the generated
-point clouds `snaps` at epochs 5 and 20 for each objective alongside their
-critic loss trajectories:
+为了看出最终的 KL 散度为什么差得这么远，我们对每个目标画出第 5 轮和第 20 轮的生成点云 `snaps`，并在旁边画出它们的评论家损失轨迹：
 
 ```{.python .input #gan-saturating-and-non-saturating-losses-compared-1}
 %%tab pytorch, jax
@@ -720,12 +714,12 @@ d2l.plot(epochs, [runs['non-saturating'][0][:, 0],
 fig.tight_layout()
 ```
 
-In the first two epochs, both discriminators easily separate the distant generated points from the data, driving the discriminator loss near zero and $D(x') \ll 0$. Because $w_{\textrm{sat}}(x') = \sigma(D(x')) \approx 0$, the saturating generator stalls completely (still $335\text{--}340$ nats from the data after 20 epochs). By contrast, the non-saturating weight $w_{\textrm{ns}}(x') = \sigma(-D(x')) \approx 1$ preserves the discriminator's spatial gradient $\nabla_\theta D(G(z))$, pulling the generator onto the data distribution within 20 epochs ($D_{\textrm{KL}}(q \,\|\, p)$ of a few hundredths of a nat). Note that $w_{\textrm{ns}}$ only rescales $\nabla_\theta D$; it relies on the leaky-ReLU discriminator having a nonzero spatial slope at $x'$.
+头两轮里，两个判别器都轻易把远处的生成点与数据分开，把判别器损失压到接近零，并且 $D(x') \ll 0$。因为 $w_{\textrm{sat}}(x') = \sigma(D(x')) \approx 0$，饱和生成器完全停住（20 轮之后离数据仍有 $335\text{--}340$ 奈特）。相比之下，非饱和权重 $w_{\textrm{ns}}(x') = \sigma(-D(x')) \approx 1$ 保住了判别器的空间梯度 $\nabla_\theta D(G(z))$，在 20 轮内把生成器拉到数据分布上（$D_{\textrm{KL}}(q \,\|\, p)$ 只有百分之几奈特）。请注意，$w_{\textrm{ns}}$ 只是重缩放 $\nabla_\theta D$；它依赖泄漏 ReLU 判别器在 $x'$ 处有非零的空间斜率。
 
-## Training an MLP GAN on Fashion-MNIST
+## 在 Fashion-MNIST 上训练 MLP GAN（Training an MLP GAN on Fashion-MNIST）
 :label:`subsec_gan_fashion_mnist`
 
-On images, neither $p(x)$ nor $q(x)$ is known in closed form, so we must monitor sample quality and the training losses. As a first image experiment, we train two leaky-ReLU MLPs on the 60,000 $28 \times 28$ grayscale images of Fashion-MNIST (:numref:`sec_fashion_mnist`), scaled to $[-1, 1]$. The generator maps a 100-dimensional latent vector through hidden layers of 256 and 512 units to 784 pixels with a $\tanh$ output activation; the discriminator maps 784 pixels through 512 and 256 units to a single logit. We save the helper `make_mlp` for building simple MLPs in later sections.
+在图像上，$p(x)$ 与 $q(x)$ 都没有闭式，因此必须同时看样本质量和训练损失。作为第一个图像实验，我们在 Fashion-MNIST 的 $60{,}000$ 张 $28 \times 28$ 灰度图像上训练两个泄漏 ReLU 的 MLP（:numref:`sec_fashion_mnist`），像素缩放到 $[-1, 1]$。生成器把 $100$ 维潜在向量经过 256 与 512 单元的隐藏层映到 784 个像素，输出激活为 $\tanh$；判别器把 784 个像素经过 512 与 256 单元映到一个 logit。我们把构造简单 MLP 的辅助函数 `make_mlp` 保存下来，供后面几节使用。
 
 ```{.python .input #gan-garments-from-noise-5}
 %%tab pytorch
@@ -754,10 +748,7 @@ def make_mlp(sizes, act, *, rngs):
     return nnx.Sequential(*layers[:-1])
 ```
 
-Using `make_mlp`, we rescale the 60,000 Fashion-MNIST training images to
-$784$-dimensional vectors in $[-1, 1]$, build the minibatch loader
-`image_iter`, and instantiate the generator `net_G_img` (ending with `tanh`)
-and discriminator `net_D_img`:
+用 `make_mlp`，我们把 $60{,}000$ 张 Fashion-MNIST 训练图像缩放到 $[-1, 1]$ 里的 $784$ 维向量，建好小批量加载器 `image_iter`，并实例化生成器 `net_G_img`（以 `tanh` 结尾）和判别器 `net_D_img`：
 
 ```{.python .input #gan-garments-from-noise-1}
 %%tab pytorch
@@ -785,7 +776,7 @@ net_G_img = nnx.Sequential(make_mlp([100, 256, 512, 784], leaky, rngs=rngs),
 net_D_img = make_mlp([784, 512, 256, 1], leaky, rngs=rngs)
 ```
 
-We train both networks with learning rate $2 \times 10^{-4}$ and batch size 64 for 20 epochs ($\sim 18{,}750$ steps).
+两个网络都以学习率（learning rate）$2 \times 10^{-4}$、批量大小 64 训练 20 轮（约 $18{,}750$ 步）。
 
 ```{.python .input #gan-garments-from-noise-2}
 %%tab pytorch, jax
@@ -795,9 +786,7 @@ print(f'last epoch: critic loss {history_img[-1, 0]:.2f}, '
       f'generator loss {history_img[-1, 1]:.2f}')
 ```
 
-After training, we draw 30 latent vectors from $\mathcal{N}(0, I_{100})$, pass
-them through `net_G_img`, and reshape the outputs to $28 \times 28$ images to
-inspect the generated garments:
+训练之后，我们从 $\mathcal{N}(0, I_{100})$ 抽取 30 个潜在向量，送进 `net_G_img`，再把输出重排成 $28 \times 28$ 的图像，查看生成的衣物：
 
 ```{.python .input #gan-garments-from-noise-3}
 %%tab pytorch
@@ -812,8 +801,7 @@ fake_img = net_G_img(jax.random.normal(jax.random.key(2), (30, 100)))
 d2l.show_images(fake_img.reshape(30, 28, 28), 2, 15, scale=0.9, cmap='gray');
 ```
 
-We also plot the per-epoch critic and generator losses in `history_img` against
-the reference levels $2\log 2$ and $\log 2$:
+我们也把 `history_img` 里逐轮的评论家损失和生成器损失对着参考水平 $2\log 2$ 与 $\log 2$ 画出来：
 
 ```{.python .input #gan-garments-from-noise-4}
 %%tab pytorch, jax
@@ -827,57 +815,57 @@ for ax, loss, ref, name, ref_name, fmt in zip(
 fig.tight_layout()
 ```
 
-The generated images capture recognizable garment silhouettes (shirts, trousers, shoes, bags), though with grainy pixel noise because an MLP lacks the spatial inductive bias of convolutions. Notice that even after 20 epochs, the discriminator loss ($\sim 1.05$) remains below its equilibrium value $2\log 2 \approx 1.39$ and the generator loss ($\sim 1.4$) above $\log 2 \approx 0.69$. Unlike the 2D Gaussian setting, loss curves alone on images cannot distinguish imperfect generation from discriminator overfitting (Exercise :exref:`ex_gan-finite-sample-critic`) or reveal whether all garment categories are covered equally (Exercise :exref:`ex_gan-class-coverage`).
+生成的图像能看出认得出来的衣物轮廓（衬衫、裤子、鞋、包），不过因为 MLP 缺少卷积（convolution）的空间归纳偏置（inductive bias），像素噪声呈颗粒状。请注意，即便经过 20 轮，判别器损失（约 $1.05$）仍低于均衡值 $2\log 2 \approx 1.39$，生成器损失（约 $1.4$）仍高于 $\log 2 \approx 0.69$。与二维高斯设定不同，图像上单看损失曲线，既分不清生成不完善与判别器过拟合（overfitting）（练习 :exref:`ex_gan-finite-sample-critic`），也看不出各类衣物是否被同等覆盖（练习 :exref:`ex_gan-class-coverage`）。
 
-## Summary
+## 小结
 
-A generative adversarial network trains an implicit generator $x' = G(z)$ without an explicit likelihood by pairing it with a discriminator (or critic) $D$ that separates real data $x \sim p$ from generated samples $x' \sim q$. Under binary log loss, the optimal discriminator logit recovers the log density ratio $D^\star(x) = \lambda(x) = \log(p(x)/q(x))$, and the optimal value function reduces to $\max_D V(D) = 2\,\mathrm{JS}(p, q) - 2\log 2$, where $\mathrm{JS}(p, q) = I(x; y) \in [0, \log 2]$ is the mutual information between a sample from $m = (p + q)/2$ and its source label. When generated samples are confidently rejected ($D(x') \ll 0$), the literal minimax generator weight $w_{\textrm{sat}}(x') = \sigma(D(x'))$ vanishes exponentially, whereas the non-saturating generator loss $-\mathbb{E}[\log \sigma(D(G(z)))]$ maintains near-unit weight $w_{\textrm{ns}}(x') = \sigma(-D(x')) \approx 1$. Against an optimal discriminator, the non-saturating loss descends $2\,D_{\textrm{KL}}(m \,\|\, p)$, which heavily penalizes out-of-support samples while assigning only a bounded penalty to dropped modes.
+生成对抗网络把一个没有显式似然的隐式生成器 $x' = G(z)$ 与一个判别器（或评论家）$D$ 配在一起训练，$D$ 把真实数据 $x \sim p$ 与生成样本 $x' \sim q$ 分开。在二元对数损失下，最优判别器的 logit 恢复对数密度比 $D^\star(x) = \lambda(x) = \log(p(x)/q(x))$，最优价值函数化为 $\max_D V(D) = 2\,\mathrm{JS}(p, q) - 2\log 2$，其中 $\mathrm{JS}(p, q) = I(x; y) \in [0, \log 2]$ 是来自 $m = (p + q)/2$ 的样本与其来源标签之间的互信息。当生成样本被自信拒绝（$D(x') \ll 0$）时，字面极小极大的生成器权重 $w_{\textrm{sat}}(x') = \sigma(D(x'))$ 指数地消失，而非饱和生成器损失 $-\mathbb{E}[\log \sigma(D(G(z)))]$ 保持接近单位的权重 $w_{\textrm{ns}}(x') = \sigma(-D(x')) \approx 1$。对着最优判别器，非饱和损失下降 $2\,D_{\textrm{KL}}(m \,\|\, p)$：它对支撑之外的样本惩罚很重，对丢掉的模式只给有界的惩罚。
 
-## Exercises
+## 练习
 
-1. **Excess loss and the additive constant.** Let $\eta = p / (p + q)$ and let $D_{\textrm{b}}(a \,\|\, u)$ be the KL divergence between Bernoulli distributions with parameters $a$ and $u$.
-    1. Show that every critic satisfies $V(D^\star) - V(D) = 2\, \mathbb{E}_{m}\big[D_{\textrm{b}}(\eta \,\|\, \sigma(D))\big]$, so that $D^\star$ is the unique maximizer of :eqref:`eq_gan_V` up to $m$-null sets.
-    1. Conclude that $V(D^\star + b) < V(D^\star)$ for every constant $b \neq 0$.
-    1. Expand to second order in $b$ to show
+1. **超额损失与加性常数。** 设 $\eta = p / (p + q)$，并设 $D_{\textrm{b}}(a \,\|\, u)$ 是参数为 $a$ 与 $u$ 的 Bernoulli 分布之间的 KL 散度。
+    1. 证明每一个评论家都满足 $V(D^\star) - V(D) = 2\, \mathbb{E}_{m}\big[D_{\textrm{b}}(\eta \,\|\, \sigma(D))\big]$，因此在 $m$-零测集之外，$D^\star$ 是 :eqref:`eq_gan_V` 的唯一最大化元。
+    1. 由此得出，对每一个常数 $b \neq 0$，都有 $V(D^\star + b) < V(D^\star)$。
+    1. 对 $b$ 展开到二阶，证明
 
        $$V(D^\star + b) - V(D^\star) = -\frac{b^2}{2} \int \frac{p q}{p + q}\, dx + O(b^3),$$
 
-       with coefficient in $[0, \tfrac12]$. When $p$ and $q$ are nearly disjoint, how tightly do finite samples pin down the additive constant of $D$?
+       系数落在 $[0, \tfrac12]$ 里。当 $p$ 与 $q$ 近乎不相交时，有限样本把 $D$ 的加性常数钉得多紧？
    :exlabel:`ex_gan-log-loss-game-identifies`
 
-1. **Supports of measure zero.**
-    1. A generator $G(z) = z v + \mu_q$ with a 1D latent $z \in \mathbb{R}$ places its samples on a line in $\mathbb{R}^2$. Show that $\mathrm{JS}(p, q) = \log 2$ against the 2D Gaussian data distribution $p = \mathcal{N}(\mu_p, A^\top A)$ for every $v$ and $\mu_q$.
-    1. Show that $\mathrm{JS}(\hat p, q) = \log 2$ for the empirical distribution $\hat p$ of the 1,000 training points and every continuous density $q$ (including $q = p$).
-    1. For a $\kappa$-Lipschitz critic $D$, use Kantorovich–Rubinstein duality (:numref:`sec_mdl-optimal-transport`) to show that replacing $p$ by $\hat p$ in :eqref:`eq_gan_V` changes $V(D)$ by at most $\kappa\, W_1(\hat p, p)$. Why does restricting the Lipschitz constant make training on empirical samples informative?
+1. **测度为零的支撑。**
+    1. 生成器 $G(z) = z v + \mu_q$ 的潜变量 $z \in \mathbb{R}$ 是一维的，它的样本落在 $\mathbb{R}^2$ 的一条直线上。证明：对每一个 $v$ 与 $\mu_q$，相对二维高斯数据分布 $p = \mathcal{N}(\mu_p, A^\top A)$ 都有 $\mathrm{JS}(p, q) = \log 2$。
+    1. 证明：对 $1{,}000$ 个训练点的经验分布 $\hat p$，以及每一个连续密度 $q$（包括 $q = p$），都有 $\mathrm{JS}(\hat p, q) = \log 2$。
+    1. 对一个 $\kappa$-Lipschitz 的评论家 $D$，用 Kantorovich--Rubinstein 对偶（:numref:`sec_mdl-optimal-transport`）证明：在 :eqref:`eq_gan_V` 里用 $\hat p$ 替换 $p$，至多把 $V(D)$ 改变 $\kappa\, W_1(\hat p, p)$。为什么限制 Lipschitz 常数，能使在经验样本上的训练变得有信息？
    :exlabel:`ex_gan-measure-zero-supports`
 
-1. [code] **Saturating critic activations.** ● Replace the leaky-ReLU activations in `make_nets` with $\tanh$ units and hidden widths of 5 and 3.
-    1. Rerun the non-saturating arm of :numref:`subsec_gan_saturation` for five seeds and record the final $D_{\textrm{KL}}(q \,\|\, p)$ and critic loss.
-    1. For a stalled run, inspect the hidden activations and $\|\nabla_x D(x)\|$ at real and generated samples. Why does saturating the critic's hidden units prevent the non-saturating generator loss from recovering?
-    1. Both a converged generator ($q = p$) and a constant critic ($D(x) = 0$) yield a critic loss of $2\log 2$. Which diagnostic in this section distinguishes the two?
+1. [code] **会饱和的评论家激活。** ● 把 `make_nets` 里的泄漏 ReLU 换成 $\tanh$ 单元，隐藏宽度取 5 和 3。
+    1. 把 :numref:`subsec_gan_saturation` 的非饱和那一支重跑五个随机种子，记录最终的 $D_{\textrm{KL}}(q \,\|\, p)$ 和评论家损失。
+    1. 对一次停住的运行，检查隐藏激活，以及在真实样本和生成样本处的 $\|\nabla_x D(x)\|$。为什么让评论家的隐藏单元饱和，会阻止非饱和生成器损失恢复？
+    1. 收敛的生成器（$q = p$）和常数评论家（$D(x) = 0$）都给出评论家损失 $2\log 2$。本节的哪一项诊断能把二者分开？
    :exlabel:`ex_gan-dead-critic`
 
-1. [code] **Class coverage of the Fashion-MNIST generator.** ●
-    1. Train LeNet (:numref:`sec_lenet`) on Fashion-MNIST, classify 1,000 samples from `net_G_img`, and compare the predicted class histogram against the uniform data distribution.
-    1. Repeat for generators trained for 5 and 40 epochs. Does longer training make the class distribution more uniform?
-    1. How does forced classification into 10 classes bias the histogram when some generated images are blurry or ambiguous? Relate your findings to mode dropping (:numref:`subsec_gan_mode_dropping`).
+1. [code] **Fashion-MNIST 生成器的类别覆盖。** ●
+    1. 在 Fashion-MNIST 上训练 LeNet（:numref:`sec_lenet`），对 `net_G_img` 的 $1{,}000$ 个样本分类，并把预测的类别直方图与均匀的数据分布比较。
+    1. 对训练了 5 轮和 40 轮的生成器重复。更长的训练是否让类别分布更均匀？
+    1. 当有些生成图像模糊或含糊时，强制分进 10 个类会怎样偏置直方图？把你的发现与模式丢弃联系起来（:numref:`subsec_gan_mode_dropping`）。
    :exlabel:`ex_gan-class-coverage`
 
-1. **Generator weights and their divergences.** ●● A generator loss $\mathbb{E}_z[g(D(G(z)))]$ with fixed critic $D$ has gradient $-\mathbb{E}_z[w(D)\, \nabla_\theta D(G(z))]$ where $w = -g'$. Assume $D$ is held at the optimal log density ratio $\lambda = \log(p / q_{\theta_0})$ for the current generator $q_{\theta_0}$, and write $\rho = e^D = p / q_{\theta_0}$.
-    1. Using $\int \nabla_\theta q_\theta = 0$, show that the unweighted loss $\mathbb{E}_z[-D(G(z))]$ ($w = 1$) has gradient $\nabla_\theta D_{\textrm{KL}}(q_\theta \,\|\, p)$ at $\theta = \theta_0$.
-    1. For the $f$-divergence $D_f(p \,\|\, q_\theta) = \mathbb{E}_{q_\theta}[f(p/q_\theta)]$ (:numref:`sec_mdl-f-divergences`), show that $\nabla_\theta D_f\big|_{\theta_0} = -\mathbb{E}_z\big[\rho^2 f''(\rho)\, \nabla_\theta D(G(z))\big]$, so a weight function $w$ corresponds to the $f$-divergence satisfying $\rho^2 f''(\rho) = w(\log \rho)$.
-    1. Identify the divergences corresponding to $w_{\textrm{sat}}$, $w = 1$, $w(t) = e^t$ :cite:`Goodfellow.2016`, and $w_{\textrm{ns}}$ (Theorem 2.5 of :citet:`Arjovsky.Bottou.2017`).
-    1. Use :eqref:`eq_gan_ns_divergence` to evaluate $2\,D_{\textrm{KL}}(m \,\|\, p)$ when $p$ has $K$ equal disjoint modes and $q$ covers only one of them, and compare its growth in $K$ with $D_{\textrm{KL}}(q \,\|\, p) = \log K$.
+1. **生成器权重与它们的散度。** ●● 固定评论家 $D$ 时，生成器损失 $\mathbb{E}_z[g(D(G(z)))]$ 的梯度是 $-\mathbb{E}_z[w(D)\, \nabla_\theta D(G(z))]$，其中 $w = -g'$。假设 $D$ 停在当前生成器 $q_{\theta_0}$ 的最优对数密度比 $\lambda = \log(p / q_{\theta_0})$，并记 $\rho = e^D = p / q_{\theta_0}$。
+    1. 用 $\int \nabla_\theta q_\theta = 0$，证明无权损失 $\mathbb{E}_z[-D(G(z))]$（$w = 1$）在 $\theta = \theta_0$ 处的梯度是 $\nabla_\theta D_{\textrm{KL}}(q_\theta \,\|\, p)$。
+    1. 对 $f$-散度 $D_f(p \,\|\, q_\theta) = \mathbb{E}_{q_\theta}[f(p/q_\theta)]$（:numref:`sec_mdl-f-divergences`），证明 $\nabla_\theta D_f\big|_{\theta_0} = -\mathbb{E}_z\big[\rho^2 f''(\rho)\, \nabla_\theta D(G(z))\big]$，因此权重函数 $w$ 对应满足 $\rho^2 f''(\rho) = w(\log \rho)$ 的那个 $f$-散度。
+    1. 认出 $w_{\textrm{sat}}$、$w = 1$、$w(t) = e^t$ :cite:`Goodfellow.2016` 以及 $w_{\textrm{ns}}$ 所对应的散度（:citet:`Arjovsky.Bottou.2017` 的定理 2.5）。
+    1. 用 :eqref:`eq_gan_ns_divergence` 计算 $p$ 有 $K$ 个等权不相交模式、而 $q$ 只覆盖其中一个时的 $2\,D_{\textrm{KL}}(m \,\|\, p)$，并把它随 $K$ 的增长与 $D_{\textrm{KL}}(q \,\|\, p) = \log K$ 比较。
 
-   *Adapted from Stefano Ermon and Aditya Grover's [CS236: Deep Generative Models](https://cs236.stanford.edu).*
+   *改编自 Stefano Ermon 与 Aditya Grover 的 [CS236: Deep Generative Models](https://cs236.stanford.edu)。*
    :exlabel:`ex_gan-generator-weight-divergences`
 
-1. [extended] **Finite samples and critic capacity.** ●● When the sample size exceeds the number of critic parameters by a factor of $\tilde O(1/\epsilon^2)$, the empirical critic value concentrates within $\epsilon$ of its population value :cite:`Arora.Ge.Liang.ea.2017`. Fix the generator to the true data distribution ($G(z) = z A + \mu_p$, so $q = p$).
-    1. Train 2-hidden-layer critics of width 4, 16, 128, and 1,024 on $n \in \{100, 1000, 10000\}$ fixed training points from $p$ (Adam at $10^{-3}$, 4,000 steps of batch size 256). Plot the generalization gap between the training loss and the population loss on fresh draws against parameter count.
-    1. The Fashion-MNIST critic in :numref:`subsec_gan_fashion_mnist` has $\sim 530{,}000$ parameters and trains on 60,000 images. Design and run a test using the Fashion-MNIST test set to check whether its sub-$2\log 2$ loss reflects memorization of the training set or genuine discrepancy between $p$ and $q$.
+1. [extended] **有限样本与评论家容量。** ●● 当样本量以 $\tilde O(1/\epsilon^2)$ 的因子超过评论家参数个数时，经验的评论家值集中在总体值的 $\epsilon$ 之内 :cite:`Arora.Ge.Liang.ea.2017`。把生成器固定为真实数据分布（$G(z) = z A + \mu_p$，于是 $q = p$）。
+    1. 在来自 $p$ 的 $n \in \{100, 1000, 10000\}$ 个固定训练点上，训练宽度为 4、16、128 和 $1{,}024$ 的两隐藏层评论家（Adam，学习率 $10^{-3}$，批量大小 256，共 $4{,}000$ 步）。把训练损失与在新抽样上的总体损失之间的泛化差距，对参数个数作图。
+    1. :numref:`subsec_gan_fashion_mnist` 里的 Fashion-MNIST 评论家约有 $530{,}000$ 个参数，在 $60{,}000$ 张图像上训练。用 Fashion-MNIST 测试集设计并运行一次检验，看它低于 $2\log 2$ 的损失反映的是对训练集的记忆，还是 $p$ 与 $q$ 之间真实的差异。
    :exlabel:`ex_gan-finite-sample-critic`
 
-[Discussions](https://d2l.discourse.group/t/36808)
+[讨论](https://d2l.discourse.group/t/36808)
 
 <!-- slides -->
 
@@ -885,19 +873,19 @@ A generative adversarial network trains an implicit generator $x' = G(z)$ withou
 ::: {.cover}
 [Dive into Deep Learning · §16.1]{.kicker}
 
-Generative Adversarial Networks: Two-Player Minimax Game<br>**implicit generators · binary log-loss critic · optimal log density ratio · Jensen–Shannon saturation · non-saturating loss & mode dropping**
+生成对抗网络：双人极小极大博弈<br>**隐式生成器 · 二元对数损失评论家 · 最优对数密度比 · Jensen--Shannon 饱和 · 非饱和损失与模式丢弃**
 :::
 :::
 
-::: {.slide title="Implicit Generators and Why Likelihood Misleads"}
-[Motivation]{.kicker}
+::: {.slide title="隐式生成器，以及为什么似然会误导（Implicit Generators and Why Likelihood Misleads）"}
+[动机]{.kicker}
 
-Maximum likelihood estimation requires evaluating $\log q_\theta(x)$ at every training observation, whereas an **implicit generator** defines a distribution directly through a sampling program $x' = G_\theta(z)$ with $z \sim \mathcal{N}(0, I_{d_z})$:
+最大似然估计要求在每一个训练观测上计算 $\log q_\theta(x)$，而**隐式生成器**直接用抽样程序 $x' = G_\theta(z)$、$z \sim \mathcal{N}(0, I_{d_z})$ 定义一个分布：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Singular support ($d_z \ll d_x$):** Mapping $d_z = 100$ Gaussian numbers to $d_x = 784$ Fashion-MNIST pixels concentrates $q_\theta$ on a $100$-dimensional manifold with no density on $\mathbb{R}^{784}$ (and no tractable Jacobian determinant).
-- **High likelihood $\neq$ realistic samples (Theis et al., 2016):** The mixture $\tilde{p}(x) = 0.01\,p_{\textrm{data}}(x) + 0.99\,p_{\textrm{noise}}(x)$ satisfies $\log \tilde{p}(x) \ge \log p_{\textrm{data}}(x) - \log 100$, falling short of the true distribution by at most **$4.6$ nats** while producing **$99\%$ noise**.
+- **奇异支撑（$d_z \ll d_x$）：** 把 $d_z = 100$ 个高斯数映到 $d_x = 784$ 个 Fashion-MNIST 像素上，使 $q_\theta$ 集中在 $\mathbb{R}^{784}$ 上没有密度的 $100$ 维流形上（也没有易于处理的雅可比行列式）。
+- **高似然 $\neq$ 真实样本（Theis et al., 2016）：** 混合 $\tilde{p}(x) = 0.01\,p_{\textrm{data}}(x) + 0.99\,p_{\textrm{noise}}(x)$ 满足 $\log \tilde{p}(x) \ge \log p_{\textrm{data}}(x) - \log 100$，比真实分布至多低 **$4.6$ 奈特**，同时产生 **$99\%$ 的噪声**。
 :::
 
 ::: {.col .fig}
@@ -906,16 +894,16 @@ Maximum likelihood estimation requires evaluating $\log q_\theta(x)$ at every tr
 :::
 :::
 
-::: {.slide title="Two-Sample Comparison via a Binary Classifier"}
-[The Minimax Architecture]{.kicker}
+::: {.slide title="经由二元分类器的两样本比较（Two-Sample Comparison via a Binary Classifier）"}
+[极小极大架构]{.kicker}
 
-Just as a domain classifier detects covariate shift between training and test inputs, a GAN trains a binary **discriminator (critic)** $D: \mathcal{X} \to \mathbb{R}$ to separate real data from generated samples:
+正如域分类器检测训练输入与测试输入之间的协变量偏移，GAN 训练一个二元的**判别器（评论家）** $D: \mathcal{X} \to \mathbb{R}$，把真实数据与生成样本分开：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Balanced mixture protocol:** Draw source label $y \sim \textrm{Bernoulli}(\frac{1}{2})$. If $y = 1$, sample $x \sim p$ (real data); if $y = 0$, sample $x' = G(z) \sim q$ (generator). Pooled samples follow $m(x) = \frac{1}{2}(p(x) + q(x))$.
-- **Realness logit $D(x)$:** Applying the logistic sigmoid $\sigma(t) = 1/(1 + e^{-t})$ maps the unconstrained critic score $D(x)$ to an estimate of the posterior $P(y = 1 \mid x)$.
-- **Alternating updates:** $D$ updates its weights to classify real vs. fake minibatches; $G$ updates its weights using gradients backpropagated through $D$.
+- **等权混合的规程：** 抽取来源标签 $y \sim \textrm{Bernoulli}(\frac{1}{2})$。若 $y = 1$，抽样 $x \sim p$（真实数据）；若 $y = 0$，抽样 $x' = G(z) \sim q$（生成器）。合并后的样本服从 $m(x) = \frac{1}{2}(p(x) + q(x))$。
+- **真实度 logit $D(x)$：** 逻辑斯谛 sigmoid $\sigma(t) = 1/(1 + e^{-t})$ 把不受约束的评论家分数 $D(x)$ 映成后验 $P(y = 1 \mid x)$ 的估计。
+- **交替更新：** $D$ 更新权重，以分类真实与假的小批量；$G$ 用穿过 $D$ 反向传播的梯度更新自己的权重。
 :::
 
 ::: {.col .fig}
@@ -924,16 +912,16 @@ Just as a domain classifier detects covariate shift between training and test in
 :::
 :::
 
-::: {.slide title="The Binary Log-Loss Minimax Objective"}
-[Formulation]{.kicker}
+::: {.slide title="二元对数损失的极小极大目标（The Binary Log-Loss Minimax Objective）"}
+[表述]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$V(D) = \mathbb{E}_{x \sim p}\big[\log \sigma(D(x))\big] + \mathbb{E}_{x' \sim q}\big[\log \sigma(-D(x'))\big]$$
 
-- **Discriminator ($\max_D V(D)$):** Pushes $D(x) > 0$ on real data $x \sim p$ and $D(x') < 0$ on generated samples $x' \sim q$.
-- **Generator ($\min_G \max_D V(D)$):** Moves $x' = G(z)$ uphill along $D$ so generated draws become indistinguishable from real data.
-- **Random-guessing baseline ($D = 0$):** Predicts $\sigma(0) = \frac{1}{2}$ everywhere, giving $V(0) = -2\log 2 \approx -1.386$.
+- **判别器（$\max_D V(D)$）：** 在真实数据 $x \sim p$ 上把 $D(x)$ 推向正，在生成样本 $x' \sim q$ 上把 $D(x')$ 推向负。
+- **生成器（$\min_G \max_D V(D)$）：** 让 $x' = G(z)$ 沿 $D$ 上坡移动，使生成抽样与真实数据无法区分。
+- **随机猜测的基线（$D = 0$）：** 处处预测 $\sigma(0) = \frac{1}{2}$，给出 $V(0) = -2\log 2 \approx -1.386$。
 :::
 
 ::: {.col .fig}
@@ -942,16 +930,16 @@ $$V(D) = \mathbb{E}_{x \sim p}\big[\log \sigma(D(x))\big] + \mathbb{E}_{x' \sim 
 :::
 :::
 
-::: {.slide title="Deriving the Optimal Critic: Log Density Ratio"}
-[Pointwise Optimality]{.kicker}
+::: {.slide title="推导最优评论家：对数密度比（Deriving the Optimal Critic: Log Density Ratio）"}
+[逐点最优]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\sigma\big(D^\star(x)\big) = \frac{p(x)}{p(x) + q(x)}, \qquad D^\star(x) = \log \frac{p(x)}{q(x)} = \lambda(x)$$
 
-- **Pointwise decoupling:** Setting $u = \sigma(D(x)) \in (0, 1)$, maximizing $p(x)\log u + q(x)\log(1 - u)$ yields $\frac{p(x)}{u} = \frac{q(x)}{1 - u}$.
-- **Exact log density ratio:** Inverting the logistic sigmoid recovers $D^\star(x) = \log(p(x)/q(x)) = \lambda(x)$.
-- **Pinned zero threshold:** $D^\star(x) > 0 \iff p(x) > q(x)$, and $D^\star(x) = 0$ everywhere iff $q = p$.
+- **逐点解开：** 令 $u = \sigma(D(x)) \in (0, 1)$，最大化 $p(x)\log u + q(x)\log(1 - u)$ 得到 $\frac{p(x)}{u} = \frac{q(x)}{1 - u}$。
+- **精确的对数密度比：** 对逻辑斯谛 sigmoid 取逆，恢复 $D^\star(x) = \log(p(x)/q(x)) = \lambda(x)$。
+- **被钉住的零阈值：** $D^\star(x) > 0 \iff p(x) > q(x)$，并且处处 $D^\star(x) = 0$ 当且仅当 $q = p$。
 :::
 
 ::: {.col .fig}
@@ -960,15 +948,15 @@ $$\sigma\big(D^\star(x)\big) = \frac{p(x)}{p(x) + q(x)}, \qquad D^\star(x) = \lo
 :::
 :::
 
-::: {.slide title="Worked Example: Optimal Critic for Two Gaussians"}
-[Analytical Intuition]{.kicker}
+::: {.slide title="算例：两个高斯的最优评论家（Worked Example: Optimal Critic for Two Gaussians）"}
+[解析直觉]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$D^\star(x) = -\frac{x^2}{2} + \frac{(x - \mu)^2}{2} = \mu\!\left(\frac{\mu}{2} - x\right)$$
 
-- **Equal-variance shift ($p = \mathcal{N}(0, 1)$, $q = \mathcal{N}(\mu, 1)$):** The quadratic $x^2/2$ terms cancel, leaving an **affine** critic that flips sign at the midpoint $x = \mu/2$.
-- **Unequal covariances ($\Sigma_p \neq \Sigma_q$):** The log density ratio retains the quadratic term $-\frac{1}{2}x^\top(\Sigma_p^{-1} - \Sigma_q^{-1})x$, requiring a **nonlinear** neural network (e.g., leaky-ReLU MLP).
+- **等方差平移（$p = \mathcal{N}(0, 1)$，$q = \mathcal{N}(\mu, 1)$）：** 二次项 $x^2/2$ 抵消，留下一个在中点 $x = \mu/2$ 变号的**仿射**评论家。
+- **协方差不等（$\Sigma_p \neq \Sigma_q$）：** 对数密度比保留二次项 $-\frac{1}{2}x^\top(\Sigma_p^{-1} - \Sigma_q^{-1})x$，需要一个**非线性**神经网络（例如泄漏 ReLU 的 MLP）。
 :::
 
 ::: {.col .fig}
@@ -977,15 +965,15 @@ $$D^\star(x) = -\frac{x^2}{2} + \frac{(x - \mu)^2}{2} = \mu\!\left(\frac{\mu}{2}
 :::
 :::
 
-::: {.slide title="Minimax Value and the Jensen–Shannon Divergence"}
-[Population Objective]{.kicker}
+::: {.slide title="极小极大值与 Jensen--Shannon 散度（Minimax Value and the Jensen–Shannon Divergence）"}
+[总体目标]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\max_D V(D) = D_{\textrm{KL}}(p \,\|\, m) + D_{\textrm{KL}}(q \,\|\, m) - 2\log 2 = 2\,\mathrm{JS}(p, q) - 2\log 2$$
 
-- **Substituting $\sigma(D^\star) = \frac{p}{2m}$:** With mixture $m = \frac{1}{2}(p + q)$, the optimal value function reduces to the **Jensen–Shannon divergence** $\mathrm{JS}(p, q)$.
-- **Unique global equilibrium ($q = p$):** Since $\mathrm{JS}(p, q) \ge 0$ with equality iff $q = p$, minimizing $\max_D V(D)$ uniquely recovers $q = p$ at value $-2\log 2$.
+- **代入 $\sigma(D^\star) = \frac{p}{2m}$：** 混合为 $m = \frac{1}{2}(p + q)$ 时，最优价值函数化为 **Jensen--Shannon 散度** $\mathrm{JS}(p, q)$。
+- **唯一的全局均衡（$q = p$）：** 因为 $\mathrm{JS}(p, q) \ge 0$，等号当且仅当 $q = p$，最小化 $\max_D V(D)$ 在值 $-2\log 2$ 处唯一地恢复 $q = p$。
 :::
 
 ::: {.col .fig}
@@ -994,15 +982,15 @@ $$\max_D V(D) = D_{\textrm{KL}}(p \,\|\, m) + D_{\textrm{KL}}(q \,\|\, m) - 2\lo
 :::
 :::
 
-::: {.slide title="Information-Theoretic View and JS Saturation"}
-[Disjoint Supports Hazard]{.kicker}
+::: {.slide title="信息论观点与 JS 饱和（Information-Theoretic View and JS Saturation）"}
+[支撑集不相交的隐患]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\mathrm{JS}(p, q) = H(m) - \frac{H(p) + H(q)}{2} = I(x; y) \in [0, \log 2]$$
 
-- **Mutual information identity:** $\mathrm{JS}(p, q)$ equals the mutual information $I(x; y)$ between a draw $x \sim m$ and its binary source label $y \in \{0, 1\}$.
-- **Why $\mathrm{JS}$ saturates in high dimensions:** When $p$ and $q$ lie on disjoint low-dimensional manifolds, every sample reveals its label $y$ with certainty, freezing $\mathrm{JS}(p, q) = \log 2 \approx 0.6931$ nats with zero slope.
+- **互信息恒等式：** $\mathrm{JS}(p, q)$ 等于抽样 $x \sim m$ 与它的二元来源标签 $y \in \{0, 1\}$ 之间的互信息 $I(x; y)$。
+- **为什么 $\mathrm{JS}$ 在高维饱和：** 当 $p$ 与 $q$ 落在不相交的低维流形上时，每一个样本都确定地暴露自己的标签 $y$，把 $\mathrm{JS}(p, q)$ 冻在 $\log 2 \approx 0.6931$ 奈特，斜率为零。
 :::
 
 ::: {.col .fig}
@@ -1011,19 +999,19 @@ $$\mathrm{JS}(p, q) = H(m) - \frac{H(p) + H(q)}{2} = I(x; y) \in [0, \log 2]$$
 :::
 :::
 
-::: {.slide title="Saturating vs. Non-Saturating Generator Gradients"}
-[Gradient Rescaling]{.kicker}
+::: {.slide title="饱和与非饱和的生成器梯度（Saturating vs. Non-Saturating Generator Gradients）"}
+[梯度重缩放]{.kicker}
 
-In practice, the generator takes a gradient step against a fixed critic $D$. Both generator losses push each sample $x' = G_\theta(z)$ along the same spatial direction $\nabla_\theta D(G_\theta(z))$, differing only in their scalar weight:
+实践中，生成器对着固定的评论家 $D$ 走一步梯度。两种生成器损失都把每个样本 $x' = G_\theta(z)$ 沿同一个空间方向 $\nabla_\theta D(G_\theta(z))$ 推，差别只在标量权重：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Saturating minimax loss** ($\min_\theta \mathbb{E}_z[\log \sigma(-D(x'))]$):
+- **饱和的极小极大损失**（$\min_\theta \mathbb{E}_z[\log \sigma(-D(x'))]$）：
   $$\nabla_\theta \mathcal{L}_{\textrm{sat}} = -\mathbb{E}_z\Big[\underbrace{\sigma(D(x'))}_{w_{\textrm{sat}}(x')}\,\nabla_\theta D(G_\theta(z))\Big]$$
-  When $D$ rejects $x'$ ($D(x') \ll 0$), $w_{\textrm{sat}}(x') \approx e^{D(x')} \to 0$.
-- **Non-saturating loss** ($\min_\theta -\mathbb{E}_z[\log \sigma(D(x'))]$):
+  当 $D$ 拒绝 $x'$（$D(x') \ll 0$）时，$w_{\textrm{sat}}(x') \approx e^{D(x')} \to 0$。
+- **非饱和损失**（$\min_\theta -\mathbb{E}_z[\log \sigma(D(x'))]$）：
   $$\nabla_\theta \mathcal{L}_{\textrm{ns}} = -\mathbb{E}_z\Big[\underbrace{\sigma(-D(x'))}_{w_{\textrm{ns}}(x')}\,\nabla_\theta D(G_\theta(z))\Big]$$
-  For rejected samples, $w_{\textrm{ns}}(x') \to 1$ ($w_{\textrm{ns}}/w_{\textrm{sat}} = e^{-D(x')}$, giving $20\times$ more weight at $D = -3$ and $148\times$ at $D = -5$).
+  对被拒绝的样本，$w_{\textrm{ns}}(x') \to 1$（$w_{\textrm{ns}}/w_{\textrm{sat}} = e^{-D(x')}$，在 $D = -3$ 处多给 $20$ 倍权重，在 $D = -5$ 处多给 $148$ 倍）。
 :::
 
 ::: {.col .fig}
@@ -1032,15 +1020,15 @@ In practice, the generator takes a gradient step against a fixed critic $D$. Bot
 :::
 :::
 
-::: {.slide title="Effective Divergence of the Non-Saturating Loss"}
-[Softened Reverse KL]{.kicker}
+::: {.slide title="非饱和损失的有效散度（Effective Divergence of the Non-Saturating Loss）"}
+[软化的反向 KL]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$D_{\textrm{KL}}(q \,\|\, p) - 2\,\mathrm{JS}(p, q) = 2\,D_{\textrm{KL}}(m \,\|\, p)$$
 
-- **Envelope-theorem identity:** Using $-\log\sigma(D) = -D - \log\sigma(-D)$ at $D = \lambda = \log(p/q)$, the non-saturating generator loss descends the **softened reverse KL** $2\,D_{\textrm{KL}}(m \,\|\, p)$.
-- **Asymmetric penalty:** Spurious samples ($q > 0$ where $p = 0$) incur **infinite** cost ($m\log(m/0) = \infty$), whereas dropped data modes ($q = 0$ where $p > 0$) contribute only a finite integrand $\tfrac{p}{2}\log\tfrac{1}{2}$, so dropping one of two modes costs just $\approx 0.26$ nats.
+- **包络定理恒等式：** 在 $D = \lambda = \log(p/q)$ 处用 $-\log\sigma(D) = -D - \log\sigma(-D)$，非饱和生成器损失下降的是**软化的反向 KL** $2\,D_{\textrm{KL}}(m \,\|\, p)$。
+- **不对称的惩罚：** 虚假样本（$p = 0$ 处 $q > 0$）付出**无穷**代价（$m\log(m/0) = \infty$），而丢掉的数据模式（$p > 0$ 处 $q = 0$）只贡献有限的被积项 $\tfrac{p}{2}\log\tfrac{1}{2}$，因此丢掉两个模式中的一个只花费约 $0.26$ 奈特。
 :::
 
 ::: {.col .fig}
@@ -1049,15 +1037,15 @@ $$D_{\textrm{KL}}(q \,\|\, p) - 2\,\mathrm{JS}(p, q) = 2\,D_{\textrm{KL}}(m \,\|
 :::
 :::
 
-::: {.slide title="Mode Dropping: Why Losing Half the Data Is Cheap"}
-[Failure Mode Analysis]{.kicker}
+::: {.slide title="模式丢弃：为什么丢掉一半数据很便宜（Mode Dropping: Why Losing Half the Data Is Cheap）"}
+[失效模式分析]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Dropping 1 of 2 equal modes ($q = 2p$ on mode 1, $q = 0$ on mode 2):**
-  - Maximum likelihood $D_{\textrm{KL}}(p \,\|\, q) = \infty$ strictly forbids dropping a mode.
-  - Non-saturating GAN charges only $2\,D_{\textrm{KL}}(m \,\|\, p) \approx 0.262$ nats (and $\mathrm{JS} \approx 0.216$ nats) to drop half the dataset.
-- **Zero local restoring gradient:** On the covered mode, $D^\star(x) = \log(p/2p) = -\log 2$ is constant across $\operatorname{supp}(q)$, so $\nabla_x D^\star(G(z)) = \mathbf{0}$ provides no pull toward the missing mode.
+- **丢掉两个等权模式中的一个（模式 1 上 $q = 2p$，模式 2 上 $q = 0$）：**
+  - 最大似然 $D_{\textrm{KL}}(p \,\|\, q) = \infty$ 严格禁止丢掉一个模式。
+  - 非饱和 GAN 丢掉一半数据集只收取 $2\,D_{\textrm{KL}}(m \,\|\, p) \approx 0.262$ 奈特（以及 $\mathrm{JS} \approx 0.216$ 奈特）。
+- **局部恢复梯度为零：** 在被覆盖的模式上，$D^\star(x) = \log(p/2p) = -\log 2$ 在 $\operatorname{supp}(q)$ 上是常数，因此 $\nabla_x D^\star(G(z)) = \mathbf{0}$，对缺失的模式没有任何拉力。
 :::
 
 ::: {.col .fig .big}
@@ -1066,63 +1054,63 @@ $$D_{\textrm{KL}}(q \,\|\, p) - 2\,\mathrm{JS}(p, q) = 2\,D_{\textrm{KL}}(m \,\|
 :::
 :::
 
-::: {.slide title="Implementing Alternating Critic and Generator Steps" layout="tight"}
-[Framework Implementation]{.kicker}
+::: {.slide title="实现交替的评论家步与生成器步（Implementing Alternating Critic and Generator Steps）" layout="tight"}
+[框架实现]{.kicker}
 
-`update_D` detaches generated samples so no gradient flows into `net_G`, while `update_G` recomputes critic scores after `net_D`'s half-step and minimizes the non-saturating cross-entropy with target label $1$:
+`update_D` 把生成样本分离出去，使梯度不流入 `net_G`；`update_G` 则在 `net_D` 的半步之后重新计算评论家分数，并以目标标签 $1$ 最小化非饱和交叉熵：
 
 @gan-the-update-rules-1
 
 :::
 
-::: {.slide title="Implementing Alternating Critic and Generator Steps (cont.)" layout="tight"}
-[Framework Implementation]{.kicker}
+::: {.slide title="实现交替的评论家步与生成器步（续）（Implementing Alternating Critic and Generator Steps (cont.)）" layout="tight"}
+[框架实现]{.kicker}
 
 @gan-the-update-rules-2
 
 :::
 
-::: {.slide title="The Alternating GAN Training Loop" only="pytorch"}
-[Training Infrastructure]{.kicker}
+::: {.slide title="交替的 GAN 训练循环（The Alternating GAN Training Loop）" only="pytorch"}
+[训练基础设施]{.kicker}
 
-`train_gan` alternates `update_D` and `step_G` across minibatches using Adam with reduced momentum $\beta_1 = 0.5$ (Radford et al., 2015) so first-moment estimates adapt quickly to the changing opponent:
+`train_gan` 在各个小批量上交替 `update_D` 与 `step_G`，使用动量降到 $\beta_1 = 0.5$ 的 Adam（Radford et al., 2015），使一阶矩估计能很快适应不断变化的对手：
 
 @-gan-training-1[1-15]
 :::
 
-::: {.slide title="The Alternating GAN Training Loop (cont.)" only="pytorch"}
-[Training Infrastructure]{.kicker}
+::: {.slide title="交替的 GAN 训练循环（续）（The Alternating GAN Training Loop (cont.)）" only="pytorch"}
+[训练基础设施]{.kicker}
 
-Each minibatch draws fresh latents, takes one critic step and one generator step, and sums the losses on the device:
+每一个小批量都抽取新的潜变量，走一步评论家、一步生成器，并在设备上把损失加起来：
 
 @gan-training-1[16-]
 :::
 
-::: {.slide title="The Alternating GAN Training Loop" only="jax"}
-[Training Infrastructure]{.kicker}
+::: {.slide title="交替的 GAN 训练循环（The Alternating GAN Training Loop）" only="jax"}
+[训练基础设施]{.kicker}
 
-`train_gan` alternates `update_D` and `step_G` across minibatches using Adam with reduced momentum $\beta_1 = 0.5$ (Radford et al., 2015) so first-moment estimates adapt quickly to the changing opponent:
+`train_gan` 在各个小批量上交替 `update_D` 与 `step_G`，使用动量降到 $\beta_1 = 0.5$ 的 Adam（Radford et al., 2015），使一阶矩估计能很快适应不断变化的对手：
 
 @-gan-training-1[1-14]
 :::
 
-::: {.slide title="The Alternating GAN Training Loop (cont.)" only="jax"}
-[Training Infrastructure]{.kicker}
+::: {.slide title="交替的 GAN 训练循环（续）（The Alternating GAN Training Loop (cont.)）" only="jax"}
+[训练基础设施]{.kicker}
 
-Each minibatch draws fresh latents, takes one critic step and one generator step, and sums the losses on the device:
+每一个小批量都抽取新的潜变量，走一步评论家、一步生成器，并在设备上把损失加起来：
 
 @gan-training-1[15-]
 :::
 
-::: {.slide title="Benchmark 1: Linear Generator on a 2D Tilted Gaussian"}
-[Closed-Form Verification]{.kicker}
+::: {.slide title="基准 1：二维倾斜高斯上的线性生成器（Benchmark 1: Linear Generator on a 2D Tilted Gaussian）"}
+[闭式核验]{.kicker}
 
-To test our theoretical predictions quantitatively, we generate $1{,}000$ points from $x = zA + b$ ($z \sim \mathcal{N}(0, I_2)$) so $p = \mathcal{N}(b, A^\top A)$ and train a single linear layer $G(z) = zA_q + \mu_q$:
+为了定量检验理论预测，我们从 $x = zA + b$（$z \sim \mathcal{N}(0, I_2)$）生成 $1{,}000$ 个点，使 $p = \mathcal{N}(b, A^\top A)$，并训练单层线性层 $G(z) = zA_q + \mu_q$：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Exact closed-form Gaussian $q$:** Because $G$ is linear, $q = \mathcal{N}(\mu_q, A_q^\top A_q)$ has an exact mean and covariance at every training step—even though training never evaluates $q(x)$.
-- **Nonlinear critic requirement:** Because $\Sigma_p \neq \Sigma_q$, the true log density ratio $\lambda(x) = \log(p(x)/q(x))$ is quadratic in $x$, requiring a 3-layer leaky-ReLU MLP critic ($2 \to 16 \to 16 \to 1$, slope $0.2$).
+- **精确闭式的高斯 $q$：** 因为 $G$ 是线性的，$q = \mathcal{N}(\mu_q, A_q^\top A_q)$ 在每一步训练都有精确的均值和协方差——尽管训练从不计算 $q(x)$。
+- **需要非线性评论家：** 因为 $\Sigma_p \neq \Sigma_q$，真实的对数密度比 $\lambda(x) = \log(p(x)/q(x))$ 对 $x$ 是二次的，需要一个三层泄漏 ReLU 的 MLP 评论家（$2 \to 16 \to 16 \to 1$，斜率 $0.2$）。
 :::
 
 ::: {.col .fig}
@@ -1131,15 +1119,15 @@ To test our theoretical predictions quantitatively, we generate $1{,}000$ points
 :::
 :::
 
-::: {.slide title="Convergence to Equilibrium on the 2D Gaussian"}
-[Empirical Verification]{.kicker}
+::: {.slide title="在二维高斯上收敛到均衡（Convergence to Equilibrium on the 2D Gaussian）"}
+[实验核验]{.kicker}
 
-Training for $20$ epochs with batch size $8$ (`lr_D = 0.05`, `lr_G = 0.005` so the critic tracks its best response) brings both losses to their theoretical equilibrium values within $10$ epochs:
+以批量大小 $8$ 训练 $20$ 轮（`lr_D = 0.05`，`lr_G = 0.005`，使评论家跟上自己的最优响应），两种损失都在 $10$ 轮内到达理论均衡值：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Equilibrium loss levels:** Critic loss $-V(D)$ rises to $2\log 2 \approx 1.386$ (random guessing), and generator loss settles to $\log 2 \approx 0.693$.
-- **Exact fit in nats:** Evaluating the closed-form multivariate Gaussian KL divergence confirms that $D_{\textrm{KL}}(q \,\|\, p)$ drops from $7.5\text{--}7.9$ nats at initialization to $0.02\text{--}0.06$ nats:
+- **均衡损失水平：** 评论家损失 $-V(D)$ 升到 $2\log 2 \approx 1.386$（随机猜测），生成器损失落到 $\log 2 \approx 0.693$。
+- **用奈特度量的精确拟合：** 计算闭式的多元高斯 KL 散度，确认 $D_{\textrm{KL}}(q \,\|\, p)$ 从初始化时的 $7.5\text{--}7.9$ 奈特降到 $0.02\text{--}0.06$ 奈特：
 
 @!gan-quantifying-the-fit
 :::
@@ -1150,18 +1138,18 @@ Training for $20$ epochs with batch size $8$ (`lr_D = 0.05`, `lr_G = 0.005` so t
 :::
 :::
 
-::: {.slide title="Does the Trained Critic Recover log(p/q)?"}
-[Checking the Density Ratio]{.kicker}
+::: {.slide title="训练出的评论家是否恢复了 log(p/q)？（Does the Trained Critic Recover log(p/q)?）"}
+[核对密度比]{.kicker}
 
-Freezing a perturbed generator $q$ ($D_{\textrm{KL}}(q \,\|\, p) \approx 3.4$ nats) and training a fresh leaky-ReLU critic against it for $2{,}000$ steps tests whether $D(x)$ recovers the analytical log density ratio $\lambda(x) = \log(p(x)/q(x))$:
+把一个扰动过的生成器 $q$ 冻住（$D_{\textrm{KL}}(q \,\|\, p) \approx 3.4$ 奈特），再对着它训练一个新的泄漏 ReLU 评论家 $2{,}000$ 步，检验 $D(x)$ 是否恢复解析的对数密度比 $\lambda(x) = \log(p(x)/q(x))$：
 
 ::: {.cols .vc}
 ::: {.col}
-- **High accuracy where samples overlap:** Across $200$ real and $200$ generated points, $D(x)$ tracks $\lambda(x)$ with correlation $\approx 0.98$ and explained variance $R^2 > 0.90$:
+- **样本重叠处精度很高：** 在 $200$ 个真实点和 $200$ 个生成点上，$D(x)$ 跟踪 $\lambda(x)$ 的相关约 $0.98$，解释方差 $R^2 > 0.90$：
 
 @!gan-verifying-the-optimal-critic-2
 
-- **Why extreme negative tails flatten ($\lambda \ll 0$):** The piecewise-linear leaky-ReLU network extrapolates linearly rather than quadratically into the tails, and once $D(x') \ll 0$, the critic's log-loss gradient $\sigma(D(x')) \approx e^{D(x')}$ vanishes.
+- **为什么极负的尾部变平（$\lambda \ll 0$）：** 分段线性的泄漏 ReLU 网络在尾部做的是线性外推而不是二次外推；一旦 $D(x') \ll 0$，评论家的对数损失梯度 $\sigma(D(x')) \approx e^{D(x')}$ 就消失了。
 :::
 
 ::: {.col .fig}
@@ -1170,18 +1158,18 @@ Freezing a perturbed generator $q$ ($D_{\textrm{KL}}(q \,\|\, p) \approx 3.4$ na
 :::
 :::
 
-::: {.slide title="Saturating vs. Non-Saturating Loss from a Far Start"}
-[Controlled Ablation]{.kicker}
+::: {.slide title="从远处出发的饱和与非饱和损失（Saturating vs. Non-Saturating Loss from a Far Start）"}
+[受控消融]{.kicker}
 
-Shifting the initial generator offset by $(-6, 6)$ places $q$ roughly $8$ units from the data ($D_{\textrm{KL}}(q \,\|\, p) \approx 345$ nats). Running three seeds each under identical minibatches isolates the effect of the generator weight:
+把生成器的初始偏移移动 $(-6, 6)$，使 $q$ 离数据大约 $8$ 个单位（$D_{\textrm{KL}}(q \,\|\, p) \approx 345$ 奈特）。每种目标在相同小批量下跑三个种子，把生成器权重的效应孤立出来：
 
 ::: {.cols .vc}
 ::: {.col}
 @!gan-saturating-versus-non-saturating-training-1
 
-- By epoch $2$, both critics easily separate the distant clouds ($D(x') \ll 0$, critic loss $\approx 0$).
-- **Saturating generator ($w_{\textrm{sat}} = \sigma(D(x')) \approx 0$):** Stalls completely near its starting point (still $335\text{--}340$ nats after 20 epochs).
-- **Non-saturating generator ($w_{\textrm{ns}} = \sigma(-D(x')) \approx 1$):** Preserves the leaky-ReLU critic's spatial slope $\nabla_x D(x')$ and converges to within a few hundredths of a nat.
+- 到第 $2$ 轮，两个评论家都轻易把远处的点云分开（$D(x') \ll 0$，评论家损失 $\approx 0$）。
+- **饱和生成器（$w_{\textrm{sat}} = \sigma(D(x')) \approx 0$）：** 在起点附近完全停住（20 轮后仍有 $335\text{--}340$ 奈特）。
+- **非饱和生成器（$w_{\textrm{ns}} = \sigma(-D(x')) \approx 1$）：** 保住泄漏 ReLU 评论家的空间斜率 $\nabla_x D(x')$，收敛到百分之几奈特之内。
 :::
 
 ::: {.col .fig}
@@ -1190,16 +1178,16 @@ Shifting the initial generator offset by $(-6, 6)$ places $q$ roughly $8$ units 
 :::
 :::
 
-::: {.slide title="Scaling Up: MLP GAN on Fashion-MNIST Images"}
-[High-Dimensional Synthesis]{.kicker}
+::: {.slide title="放大尺度：Fashion-MNIST 图像上的 MLP GAN（Scaling Up: MLP GAN on Fashion-MNIST Images）"}
+[高维合成]{.kicker}
 
-On $60{,}000$ Fashion-MNIST images ($28 \times 28 = 784$ pixels scaled to $[-1, 1]$), we train leaky-ReLU MLPs ($G$: $100 \to 256 \to 512 \to 784$ with $\tanh$; $D$: $784 \to 512 \to 256 \to 1$) for $20$ epochs (Adam $\text{lr} = 2 \times 10^{-4}, \beta_1 = 0.5$, batch size $64$):
+在 $60{,}000$ 张 Fashion-MNIST 图像上（$28 \times 28 = 784$ 个像素，缩放到 $[-1, 1]$），我们训练泄漏 ReLU 的 MLP（$G$：$100 \to 256 \to 512 \to 784$，带 $\tanh$；$D$：$784 \to 512 \to 256 \to 1$）共 $20$ 轮（Adam，$\text{lr} = 2 \times 10^{-4}$，$\beta_1 = 0.5$，批量大小 $64$）：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Visual quality:** The MLP generator captures recognizable garment silhouettes (trousers, shirts, shoes, bags), though with grainy pixel textures because dense layers ignore 2D spatial locality.
-- **Persistent gap from equilibrium:** After $20$ epochs, the critic loss ($\sim 1.05$) remains below $2\log 2 \approx 1.39$ and the generator loss ($\sim 1.4$) above $\log 2 \approx 0.69$.
-- **Diagnostic ambiguity:** Without closed-form densities, loss curves alone cannot tell imperfect generation apart from critic memorization or dropped garment classes.
+- **视觉质量：** MLP 生成器抓住了认得出来的衣物轮廓（裤子、衬衫、鞋、包），不过因为全连接层忽略二维空间局部性，像素纹理呈颗粒状。
+- **离均衡的差距持续存在：** $20$ 轮之后，评论家损失（约 $1.05$）仍低于 $2\log 2 \approx 1.39$，生成器损失（约 $1.4$）仍高于 $\log 2 \approx 0.69$。
+- **诊断上的含糊：** 没有闭式密度时，单看损失曲线分不清生成不完善、评论家记忆，还是丢掉了衣物类别。
 :::
 
 ::: {.col .fig}
@@ -1208,33 +1196,33 @@ On $60{,}000$ Fashion-MNIST images ($28 \times 28 = 784$ pixels scaled to $[-1, 
 :::
 :::
 
-::: {.slide title="Concept Check: Optimal Critics and Gradient Weights"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：最优评论家与梯度权重（Concept Check: Optimal Critics and Gradient Weights）"}
+[检查你的理解]{.kicker}
 
-Test your understanding of the classic minimax GAN analysis:
+检验你对经典极小极大 GAN 分析的理解：
 
-1. **Gradient weight ratio:** A generated sample receives discriminator logit $D(x') = -5$. By what factor is its per-sample gradient weight larger under the non-saturating loss than under the saturating minimax loss?
-2. **Reading an equilibrium critic loss:** At the end of a training run, the discriminator loss reads $2\log 2 \approx 1.386$. Does this certify that the generator distribution $q$ matches the data distribution $p$?
-3. **Saturating critic hidden units:** If you replace the critic's leaky-ReLU activations with $\tanh$ units on the far-start Gaussian problem, why does even the non-saturating generator stall?
+1. **梯度权重比：** 一个生成样本得到判别器 logit $D(x') = -5$。它在非饱和损失下的逐样本梯度权重，比饱和极小极大损失大多少倍？
+2. **读一个处于均衡的评论家损失：** 一次训练结束时，判别器损失读数是 $2\log 2 \approx 1.386$。这能否证明生成器分布 $q$ 与数据分布 $p$ 相符？
+3. **会饱和的评论家隐藏单元：** 在远处出发的高斯问题上，若把评论家的泄漏 ReLU 换成 $\tanh$ 单元，为什么连非饱和生成器也会停住？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. The weight ratio is $\frac{w_{\textrm{ns}}(x')}{w_{\textrm{sat}}(x')} = \frac{\sigma(-D(x'))}{\sigma(D(x'))}$ $= e^{-D(x')} = e^5 \approx \mathbf{148.4\times}$ (and $e^3 \approx 20.1\times$ at $D(x') = -3$).
-2. **No.** Any constant zero critic $D(x) = 0$ (e.g., an under-trained, dead, or heavily penalized critic) achieves loss $2\log 2$ regardless of how far $q$ is from $p$. You must evaluate samples or feature distances directly.
-3. The non-saturating weight $w_{\textrm{ns}}(x') = \sigma(-D(x')) \approx 1$ only rescales the spatial gradient $\nabla_\theta D(G_\theta(z))$. If the critic's internal $\tanh$ hidden units saturate at $\pm 1$, then $\nabla_x D(x') \approx \mathbf{0}$ and $1 \times \mathbf{0} = \mathbf{0}$.
+1. 权重比是 $\frac{w_{\textrm{ns}}(x')}{w_{\textrm{sat}}(x')} = \frac{\sigma(-D(x'))}{\sigma(D(x'))}$ $= e^{-D(x')} = e^5 \approx \mathbf{148.4\times}$（在 $D(x') = -3$ 处 $e^3 \approx 20.1\times$）。
+2. **不能。** 任何一个常数零评论家 $D(x) = 0$（例如训练不足、已死、或被重罚的评论家）都得到损失 $2\log 2$，无论 $q$ 离 $p$ 多远。必须直接看样本或特征距离。
+3. 非饱和权重 $w_{\textrm{ns}}(x') = \sigma(-D(x')) \approx 1$ 只重缩放空间梯度 $\nabla_\theta D(G_\theta(z))$。若评论家内部的 $\tanh$ 隐藏单元饱和在 $\pm 1$，则 $\nabla_x D(x') \approx \mathbf{0}$，于是 $1 \times \mathbf{0} = \mathbf{0}$。
 :::
 :::
 
-::: {.slide title="Summary: The Classic Minimax GAN Framework"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：经典的极小极大 GAN 框架（Summary: The Classic Minimax GAN Framework）"}
+[要点]{.kicker}
 
-| Concept / Component | Mathematical Expression | Equilibrium / Range | Practical Role & Pitfalls |
+| 概念 / 组件 | 数学表达式 | 均衡 / 范围 | 实际作用与陷阱 |
 | :--- | :--- | :--- | :--- |
-| **Minimax Value Function** | $V(D) = \mathbb{E}_p[\log\sigma(D(x))] + \mathbb{E}_q[\log\sigma(-D(x'))]$ | $V(D^\star) = -2\log 2 \approx -1.386$ | Binary cross-entropy on balanced real/fake draws |
-| **Optimal Critic Logit** | $D^\star(x) = \log \frac{p(x)}{q(x)} = \lambda(x)$ | $D^\star(x) = 0 \iff q(x) = p(x)$ | Estimates log density ratio from samples alone |
-| **Population Divergence** | $\max_D V(D) = 2\,\mathrm{JS}(p, q) - 2\log 2$ | $\mathrm{JS}(p, q) = I(x; y) \in [0, \log 2]$ | Saturates at $\log 2$ whenever supports are disjoint |
-| **Saturating $G$ Weight** | $w_{\textrm{sat}}(x') = \sigma(D(x'))$ | $w_{\textrm{sat}} = \frac{1}{2}$ at $D = 0$ | Decays as $e^{D(x')} \to 0$ when $D(x') \ll 0$; stalls far from data |
-| **Non-Saturating $G$ Loss** | $-\mathbb{E}_z[\log\sigma(D(G(z)))]$, $\;w_{\textrm{ns}}(x') = \sigma(-D(x'))$ | Descends $2\,D_{\textrm{KL}}(m \,\|\, p)$ at $D^\star$ | Preserves unit weight when $D(x') \ll 0$; standard in practice |
-| **Mode Dropping** | $q$ covers a subset of modes of $p$ | Costs only $\approx 0.26$ nats for half of $p$ | $\nabla_x D^\star = \mathbf{0}$ on covered modes provides no pull to missing modes |
+| **极小极大价值函数** | $V(D) = \mathbb{E}_p[\log\sigma(D(x))] + \mathbb{E}_q[\log\sigma(-D(x'))]$ | $V(D^\star) = -2\log 2 \approx -1.386$ | 等权真实/假抽样上的二元交叉熵 |
+| **最优评论家 logit** | $D^\star(x) = \log \frac{p(x)}{q(x)} = \lambda(x)$ | $D^\star(x) = 0 \iff q(x) = p(x)$ | 只从样本估计对数密度比 |
+| **总体散度** | $\max_D V(D) = 2\,\mathrm{JS}(p, q) - 2\log 2$ | $\mathrm{JS}(p, q) = I(x; y) \in [0, \log 2]$ | 支撑不相交时饱和在 $\log 2$ |
+| **饱和的 $G$ 权重** | $w_{\textrm{sat}}(x') = \sigma(D(x'))$ | $D = 0$ 处 $w_{\textrm{sat}} = \frac{1}{2}$ | $D(x') \ll 0$ 时按 $e^{D(x')} \to 0$ 衰减；远离数据时停住 |
+| **非饱和的 $G$ 损失** | $-\mathbb{E}_z[\log\sigma(D(G(z)))]$, $\;w_{\textrm{ns}}(x') = \sigma(-D(x'))$ | 在 $D^\star$ 处下降 $2\,D_{\textrm{KL}}(m \,\|\, p)$ | $D(x') \ll 0$ 时保持单位权重；实践中的标准做法 |
+| **模式丢弃** | $q$ 只覆盖 $p$ 的一部分模式 | 丢掉一半 $p$ 只花费约 $0.26$ 奈特 | 被覆盖模式上 $\nabla_x D^\star = \mathbf{0}$，对缺失模式没有拉力 |
 :::

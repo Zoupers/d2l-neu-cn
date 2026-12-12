@@ -1,11 +1,11 @@
-# Soft Actor-Critic
+# 软演员–评论家（Soft Actor-Critic）
 :label:`sec_sac`
 
-At the end of :numref:`sec_deeprl` a policy network learned to swing a pendulum up and balance it, but only after a few hundred thousand environment steps. Each batch of 1,600 steps drove one update and was then thrown away. A simulator makes such steps cheap. A robot arm does not: every step takes real time, wears the hardware and risks breaking something. This section asks how an agent can learn the same controller from a few thousand steps.
+在 :numref:`sec_deeprl` 的末尾，一个策略网络（policy network）学会把摆甩上去并保持平衡，但那是在几十万个环境步之后。每一批（batch）1,600 步只驱动一次更新（update），然后就被丢掉。仿真器让这样的步很便宜。机械臂则不然：每一步都花真实的时间，磨损硬件，还可能弄坏东西。本节问的是，智能体（agent）怎样才能从几千步里学会同一个控制器（controller）。
 
-Two ideas we have already met carry most of the gain. Replay, the buffer of past transitions that :numref:`sec_dqn` trained from, lets every transition drive many updates instead of one, provided a critic can learn from actions that an older policy chose. The pathwise gradient of :numref:`sec_deeprl` then moves the actor by differentiating that critic through the action itself. DDPG :cite:`Lillicrap.Hunt.Pritzel.ea.2016` combined the two with a deterministic actor and proved brittle, because an actor that climbs its critic also climbs the critic's errors. TD3 :cite:`Fujimoto.vanHoof.Meger.2018` traced much of this to the maximization bias of :numref:`subsec_dqn-max-bias` and trained two critics, trusting the lower one. Soft Actor-Critic (SAC) :cite:`Haarnoja.Zhou.Abbeel.ea.2018,Haarnoja.Zhou.Hartikainen.ea.2018` keeps both repairs and adds a third idea, the entropy reward of :numref:`sec_regularized`. The policy is paid for staying random, so an actor trained against its own critic keeps exploring instead of collapsing onto whichever action the critic currently prefers.
+我们已经见过的两个想法承担了大部分收益。回放（replay），即 :numref:`sec_dqn` 用来训练的、由过去转移（transition）组成的缓冲区，让每一次转移驱动许多次更新而不是一次，前提是评论家（critic）能从更旧的策略（policy）所选的动作（action）中学习。然后，:numref:`sec_deeprl` 的路径梯度（pathwise gradient）通过动作本身对该评论家求导，从而移动演员（actor）。深度确定性策略梯度（Deep Deterministic Policy Gradient, DDPG） :cite:`Lillicrap.Hunt.Pritzel.ea.2016` 把二者与一个确定性（deterministic）演员合在一起，结果很脆（brittle），因为一个顺着自己的评论家往上爬的演员，也顺着评论家的误差往上爬。双延迟深度确定性策略梯度（Twin Delayed DDPG, TD3） :cite:`Fujimoto.vanHoof.Meger.2018` 把其中很大一部分追溯到 :numref:`subsec_dqn-max-bias` 的最大化偏差（maximization bias），并训练两个评论家，信任较低的那一个。软演员–评论家（Soft Actor-Critic, SAC） :cite:`Haarnoja.Zhou.Abbeel.ea.2018,Haarnoja.Zhou.Hartikainen.ea.2018` 保留这两处修补，并加上第三个想法，即 :numref:`sec_regularized` 的熵奖励（entropy reward）。策略因为保持随机而得到报酬，所以对着自己的评论家训练的演员会继续探索（exploration），而不是坍缩到评论家当前所偏好的那个动作上。
 
-In one sentence, SAC adds the policy's entropy to the reward, learns the resulting value off-policy from replayed transitions, and moves the actor by differentiating the critic through its own sampled action. Two details need care. A torque confined to $[-2, 2]$ needs a bounded policy with a correct density, because the gradient now flows through the action. And the weight on entropy must suit the scale of the reward, so SAC learns it instead of fixing it. We derive the evaluation and improvement steps of the entropy-regularized objective, build and check the bounded policy, assemble the update, and then measure how many steps the pendulum needs and how far the critic's predictions can be trusted.
+用一句话说，SAC 把策略的熵（entropy）加进奖励（reward），从回放的转移里异策略（off-policy）地学习由此得到的价值（value），并通过演员自己采样的动作对评论家求导来移动演员。有两处需要小心。限制在 $[-2, 2]$ 里的力矩（torque）需要一个有界（bounded）的策略，并且密度（density）要正确，因为梯度（gradient）现在穿过动作。熵上的权重还必须配得上奖励的尺度，所以 SAC 把它学出来，而不是固定死。我们推导熵正则化（entropy-regularized）目标的评估步与改进步，建立并检查这个有界策略，把更新装配起来，然后测量摆需要多少步，以及评论家的预测能被信任多远。
 
 ```{.python .input #sac-setup}
 %%tab jax
@@ -56,33 +56,33 @@ import gymnasium as gym
 torch.set_num_threads(1)
 ```
 
-The running example is Pendulum from :numref:`sec_deeprl`. A pendulum hangs from a motorized pivot. The agent observes $(\cos\vartheta, \sin\vartheta, \dot\vartheta)$, with $\vartheta$ the angle from upright, and applies a torque $u \in [-2, 2]$. Each step costs $\vartheta^2 + 0.1\,\dot\vartheta^2 + 0.001\,u^2$, so a pendulum hanging still at the bottom, $\vartheta = \pi$, costs $\pi^2 \approx 9.9$ per step, more than in any other resting position. An episode lasts 200 steps. Uniformly random torques return about $-1{,}200$, and a controller that swings up and balances returns about $-200$ or better. Every run below takes at most 20,000 environment steps, and every configuration is trained with three seeds; $c = 2$ is the action scale. Ranges of steps and statements about how often something happens across runs were checked over twenty runs per configuration.
+贯穿全节的例子是 :numref:`sec_deeprl` 的 Pendulum。一个摆吊在电动转轴上。智能体观测 $(\cos\vartheta, \sin\vartheta, \dot\vartheta)$，其中 $\vartheta$ 是相对竖直向上的角度，并施加力矩 $u \in [-2, 2]$。每一步的代价是 $\vartheta^2 + 0.1\,\dot\vartheta^2 + 0.001\,u^2$，所以静止地吊在底部、$\vartheta = \pi$ 的摆每步代价 $\pi^2 \approx 9.9$，高于任何其他静止位置。一个回合（episode）持续 200 步。均匀随机的力矩回报（return）大约 $-1{,}200$，而一个甩上去并保持平衡的控制器回报大约 $-200$ 或更好。下面每一次运行最多取 20,000 个环境步，每种配置用三个随机种子（seed）训练；$c = 2$ 是动作的尺度。关于步数范围、以及某件事在各次运行里有多频繁的说法，都在每种配置的二十次运行上核对过。
 
 ```{.python .input #sac-soft-actor-critic-2}
 %%tab pytorch, jax
 num_env_steps, num_seeds, c = 20_000, 3, 2.0
 ```
 
-## The Maximum-Entropy Objective
+## 最大熵目标（The Maximum-Entropy Objective）
 
-### Entropy as Reward
+### 作为奖励的熵（Entropy as Reward）
 
-:numref:`sec_regularized` kept a policy near a fixed reference policy $\pi_{\textrm{ref}}$ by subtracting $\beta\, D_{\textrm{KL}}(\pi \Vert \pi_{\textrm{ref}})$ from the expected reward, where $\beta > 0$ weighs divergence against reward. When the reference is uniform over $|\mathcal{A}|$ actions, $D_{\textrm{KL}}(\pi \Vert \textrm{uniform}) = \log|\mathcal{A}| - H(\pi)$, with $H(\pi) = -\mathbb{E}_{a \sim \pi}[\log \pi(a)]$ the entropy of the policy. The penalty is then an entropy bonus plus a constant that no policy can change. The same holds for Pendulum's interval of torques: the uniform density on $[-2, 2]$ has entropy $\log 4 \approx 1.39$ nats, the largest of any density on that interval, and $\log 4$ takes the place of $\log|\mathcal{A}|$. SAC applies the bonus at every step:
+:numref:`sec_regularized` 让策略保持在一个固定的参考策略（reference policy）$\pi_{\textrm{ref}}$ 附近，做法是从期望（expectation）奖励里减去 $\beta\, D_{\textrm{KL}}(\pi \Vert \pi_{\textrm{ref}})$，其中 $\beta > 0$ 权衡散度（divergence）与奖励。当参考在 $|\mathcal{A}|$ 个动作上均匀时，$D_{\textrm{KL}}(\pi \Vert \textrm{uniform}) = \log|\mathcal{A}| - H(\pi)$，其中 $H(\pi) = -\mathbb{E}_{a \sim \pi}[\log \pi(a)]$ 是策略的熵。惩罚于是成为一个熵奖励，再加上一个任何策略都改变不了的常数。Pendulum 的力矩区间也是如此：$[-2, 2]$ 上的均匀密度的熵是 $\log 4 \approx 1.39$ 奈特（nat），这是该区间上任何密度里最大的，$\log 4$ 取代 $\log|\mathcal{A}|$ 的位置。SAC 在每一步都施加这个奖励：
 
 $$
 J(\pi) = \mathbb{E}_{\pi}\Big[ \sum_t \gamma^t \big( r_t + \beta\, H(\pi(\cdot \mid s_t)) \big) \Big].
 $$
 :eqlabel:`eq_maxent_objective`
 
-The agent collects $\beta$ units of reward for every nat of entropy at every state it visits, so the *temperature* $\beta$ has units of reward per nat. We keep the letter $\beta$ of :numref:`sec_regularized`. The SAC papers write $\alpha$, which in this book is the step size of temporal-difference learning.
+智能体在它访问的每一个状态上，为每一奈特的熵收集 $\beta$ 个单位的奖励，所以*温度*（temperature）$\beta$ 的单位是每奈特的奖励。我们保留 :numref:`sec_regularized` 的字母 $\beta$。SAC 的论文写 $\alpha$，而在本书里 $\alpha$ 是时序差分（temporal-difference）学习的步长（step size）。
 
-Unlike the optional entropy bonus in the actor loss of :numref:`sec_ppo`, this term is part of the objective. It changes the optimum, and the best policy stays random wherever several actions are nearly as good. For continuous actions $H$ is a differential entropy, the integral of $-\pi \log \pi$ over a density, and it is negative for a density concentrated on an interval shorter than one. Maximum-entropy reinforcement learning is older than deep learning :cite:`Ziebart.Maas.Bagnell.ea.2008`; SAC is its off-policy actor-critic.
+与 :numref:`sec_ppo` 里演员损失中可选的熵奖励不同，这一项是目标的一部分。它改变最优，最好的策略在好几个动作几乎一样好的地方保持随机。对连续动作，$H$ 是微分熵（differential entropy），即 $-\pi \log \pi$ 在一个密度上的积分，而集中在短于一的区间上的密度，其微分熵为负。最大熵强化学习（maximum-entropy reinforcement learning）比深度学习更早 :cite:`Ziebart.Maas.Bagnell.ea.2008`；SAC 是它的异策略演员–评论家（actor-critic）。
 
-Like the other methods of this chapter, SAC alternates two kinds of steps, as generalized policy iteration does (:numref:`fig_rl_gpi`): evaluation moves the value estimates toward those of the current policy, and improvement moves the policy toward the actions those estimates favor. The entropy changes both steps. A state with two actions shows how before any network appears.
+和本章的其他方法一样，SAC 交替两种步，正如广义策略迭代（generalized policy iteration）所做的那样（:numref:`fig_rl_gpi`）：评估把价值估计移向当前策略的价值，改进把策略移向这些估计所偏好的动作。熵改变了两种步。在任何网络出现之前，一个有两个动作的状态说明这是怎样发生的。
 
-### Two Actions by Hand
+### 手算的两个动作（Two Actions by Hand）
 
-Take one state with two actions whose values are $Q = (1, 0)$, and let $\beta = 0.5$. :numref:`sec_regularized` showed that the KL-regularized optimum multiplies the reference by $e^{Q/\beta}$ and renormalizes, and that its value is $\beta \log Z$. With a uniform reference,
+取一个状态，两个动作的价值是 $Q = (1, 0)$，并令 $\beta = 0.5$。:numref:`sec_regularized` 表明，KL 正则化的（KL-regularized）最优把参考乘上 $e^{Q/\beta}$ 再重新归一化，其价值是 $\beta \log Z$。参考均匀时，
 
 $$
 \begin{aligned}
@@ -91,7 +91,7 @@ $$
 \end{aligned}
 $$
 
-Here $\pi^\star = (e^2, 1)/(e^2 + 1) = (0.88, 0.12)$. Its entropy is $0.37$ nats and $\mathbb{E}_{\pi^\star}[Q] = 0.88$, so the soft value is $0.88 + 0.5 \cdot 0.37 = 1.06$, which equals $0.5 \log(e^2 + 1)$. The soft value exceeds the hard maximum $1$: the tilted policy gives up $0.12$ of expected value and gains $0.18$ in entropy bonus. A second fact matters for what follows. The bracket $Q(a) - \beta \log \pi^\star(a)$ takes the same value for both actions, $1 + 0.5 \cdot 0.13$ and $0 + 0.5 \cdot 2.13$, both $1.06$. At the optimum, one sampled action gives the soft value without error. The following cell compares $\pi^\star$ with the uniform policy and with a nearly greedy one:
+这里 $\pi^\star = (e^2, 1)/(e^2 + 1) = (0.88, 0.12)$。它的熵是 $0.37$ 奈特，$\mathbb{E}_{\pi^\star}[Q] = 0.88$，所以软价值（soft value）是 $0.88 + 0.5 \cdot 0.37 = 1.06$，等于 $0.5 \log(e^2 + 1)$。软价值超过硬最大值 $1$：倾斜策略（tilted policy）放弃 $0.12$ 的期望价值，换来 $0.18$ 的熵奖励。还有第二件对后文要紧的事。括号项 $Q(a) - \beta \log \pi^\star(a)$ 对两个动作取同一个值，$1 + 0.5 \cdot 0.13$ 与 $0 + 0.5 \cdot 2.13$，都是 $1.06$。在最优处，一个采样的动作给出软价值，没有误差。下面这个单元把 $\pi^\star$ 与均匀策略、以及一个近乎贪心（greedy）的策略相比较：
 
 ```{.python .input #sac-soft-evaluation-one-new-term-in-the-target}
 %%tab pytorch, jax
@@ -105,12 +105,12 @@ for name, pi in (('tilted', pi_star), ('uniform', np.array([0.5, 0.5])),
 print(f'beta log Z = {beta * np.log(np.exp(Q / beta).sum()):.3f}')
 ```
 
-The tilted policy attains $\beta \log Z = 1.063$, and both other policies fall short of it, the nearly greedy one at $1.018$ and the uniform one at $0.847$. Under them the bracket differs between the two actions, by one unit for the uniform policy, so a single sampled action gives a noisy estimate of their soft value. Only at the optimum is the estimate exact.
+倾斜策略达到 $\beta \log Z = 1.063$，另外两个策略都达不到它，近乎贪心的是 $1.018$，均匀的是 $0.847$。在它们之下，括号项在两个动作之间不同，均匀策略相差一个单位，所以单个采样的动作给出它们软价值的一个有噪声的估计。只有在最优处，这个估计才是精确的。
 
-### Soft Policy Evaluation
+### 软策略评估（Soft Policy Evaluation）
 :label:`subsec_sac-soft-evaluation`
 
-The soft value of a state counts the entropy collected there along with the future reward, $V^\pi(s) = \mathbb{E}_{a \sim \pi}\big[Q^\pi(s, a) - \beta \log \pi(a \mid s)\big]$, where $Q^\pi(s, a)$ includes the entropy bonuses of all later states but not that of $s$ itself. The critic of :numref:`sec_actorcritic` regressed onto the one-step target $r + \gamma V(s')$, cut to $r$ at a terminal state. SAC's critic learns $Q$, so it needs the value of the next state in terms of $Q$, and it gets it from the identity above with one sampled action. Let $Q_{w^-}$ be a slowly changing copy of the critic $Q_w$, the target network of :numref:`sec_dqn`, which keeps the regression target from moving with every update. The target is
+一个状态的软价值，把在那里收集到的熵和未来的奖励一起计入，$V^\pi(s) = \mathbb{E}_{a \sim \pi}\big[Q^\pi(s, a) - \beta \log \pi(a \mid s)\big]$，其中 $Q^\pi(s, a)$ 包含此后所有状态的熵奖励，但不包含 $s$ 自己的。:numref:`sec_actorcritic` 的评论家回归（regression）到一步目标 $r + \gamma V(s')$，在终止（terminal）状态截成 $r$。SAC 的评论家学习的是 $Q$，所以它需要下一状态的价值，并且要用 $Q$ 来表示，它从上式用一个采样的动作得到这个价值。令 $Q_{w^-}$ 为评论家 $Q_w$ 的一份缓慢变化的副本，即 :numref:`sec_dqn` 的目标网络（target network），它使回归目标不随每一次更新而移动。目标是
 
 $$
 \begin{aligned}
@@ -120,21 +120,21 @@ y &= r + \gamma\, \big(1 - \mathbf{1}(s' \textrm{ terminal})\big) \Big( Q_{w^-}(
 $$
 :eqlabel:`eq_sac_target`
 
-The one new term, $-\beta \log \pi_\theta(\tilde{a}' \mid s')$, is the entropy bonus at $s'$, estimated through the action just drawn. The transition $(s, a, r, s')$ comes from the replay buffer, but $\tilde{a}'$ is drawn fresh from the current policy, because $V^\pi$ is an expectation under the policy being evaluated. The buffer supplies what happened; the policy supplies what it would do next.
+新增的一项，$-\beta \log \pi_\theta(\tilde{a}' \mid s')$，是 $s'$ 处的熵奖励，经由刚刚抽到的动作来估计。转移 $(s, a, r, s')$ 来自回放缓冲区（replay buffer），但 $\tilde{a}'$ 是从当前策略重新抽取的，因为 $V^\pi$ 是在被评估的策略下的期望。缓冲区提供发生过的事；策略提供它下一步会做什么。
 
-A single draw estimates the soft value of the current policy, so this step is soft policy evaluation. It is not the log-sum-exp backup of :numref:`sec_regularized`, which computes the value of the tilted optimum. The two agree only when the current policy is that optimum, where the bracket is the same for every action, as in the two-action case. Soft evaluation is ordinary policy evaluation for a reward augmented by the entropy bonus, so the argument of :numref:`sec_valueiter` applies: each application of the evaluation operator shrinks the largest error by the factor $\gamma$, and repeated application converges to $Q^\pi$. The argument needs bounded augmented rewards, so the entropies must be bounded as well as the rewards. That holds for finitely many actions, and for continuous policies whose density stays bounded, which we assume.
+一次抽取就估计当前策略的软价值，所以这一步是软策略评估。它不是 :numref:`sec_regularized` 的对数求和指数（log-sum-exp）备份（backup），后者计算的是倾斜最优的价值。二者只在当前策略就是那个最优时才一致，那时括号项对每个动作都相同，如两个动作的情形。软评估就是对一份被熵奖励增广了的奖励做普通的策略评估，所以 :numref:`sec_valueiter` 的论证适用：评估算子每用一次，就把最大误差收缩一个因子 $\gamma$，反复使用收敛到 $Q^\pi$。这个论证需要有界的增广奖励，所以熵和奖励一样必须有界。动作有限个时这成立，密度保持有界的连续策略也成立，我们假定如此。
 
-### Soft Policy Improvement
+### 软策略改进（Soft Policy Improvement）
 :label:`subsec_sac-soft-improvement`
 
-The improvement step also comes from :numref:`sec_regularized`, which showed that the regularized objective of any policy falls short of the optimum's value by a KL divergence:
+改进步同样来自 :numref:`sec_regularized`，那里表明，任何策略的正则化目标都比最优的价值短少一个 KL 散度：
 
 $$
 \mathbb{E}_{\pi}[r] - \beta\, D_{\textrm{KL}}(\pi \Vert \pi_{\textrm{ref}}) = \beta \log Z - \beta\, D_{\textrm{KL}}(\pi \Vert \pi^\star),
 $$
 :eqlabel:`eq_sac_kl_identity`
 
-where $\pi^\star \propto \pi_{\textrm{ref}}\, e^{r/\beta}$ is the tilted optimum. With $r$ replaced by $Q(s, \cdot)$ and a uniform reference, maximizing $\mathbb{E}_\pi[Q] + \beta H(\pi)$ at a state is the same as minimizing $D_{\textrm{KL}}\big(\pi \Vert e^{Q/\beta}/Z\big)$, since the two differ by $\beta \log Z$, which does not depend on $\pi$. A network policy usually cannot represent the tilted distribution, so SAC moves it toward the member of its family closest in this divergence, the *reverse-KL projection*. In this direction the divergence penalizes any mass the policy puts where $e^{Q/\beta}$ is small, so when the tilted distribution has two separated peaks a Gaussian settles on one of them instead of spreading over both (:numref:`subsec_kl_direction`). Writing the action as a differentiable function of noise gives the actor loss
+其中 $\pi^\star \propto \pi_{\textrm{ref}}\, e^{r/\beta}$ 是倾斜最优（tilted optimum）。把 $r$ 换成 $Q(s, \cdot)$，参考取均匀，在一个状态上最大化 $\mathbb{E}_\pi[Q] + \beta H(\pi)$，就等于最小化 $D_{\textrm{KL}}\big(\pi \Vert e^{Q/\beta}/Z\big)$，因为二者相差 $\beta \log Z$，而它不依赖于 $\pi$。网络策略通常表示不了这个倾斜分布，所以 SAC 把它移向族中在这个散度下最近的成员，即*反向 KL 投影*（reverse-KL projection）。在这个方向上，散度惩罚策略放在 $e^{Q/\beta}$ 很小之处的任何质量，所以当倾斜分布有两个分开的峰时，一个高斯（Gaussian）会落在其中一峰上，而不是摊在两峰之上（:numref:`subsec_kl_direction`）。把动作写成噪声的可微（differentiable）函数，就给出演员损失（loss）
 
 $$
 \begin{aligned}
@@ -144,13 +144,13 @@ L_{\pi}(\theta) &= \mathbb{E}_{s \sim \mathcal{D},\, z}\Big[ \beta \log \pi_\the
 $$
 :eqlabel:`eq_sac_actor`
 
-with $z \sim \mathcal{N}(0, I)$ and states drawn from the replay buffer $\mathcal{D}$. The loss is the negative soft value of a fresh action, so lowering it raises the critic's value and the entropy together; the squash $c \tanh$, which keeps the action in range, is the subject of the next part. Its gradient is the pathwise gradient of :numref:`sec_deeprl`. For a Gaussian action $a = \mu + \sigma z$, that gradient is $\nabla_\mu \mathbb{E}[Q(a)] = \mathbb{E}[Q'(\mu + \sigma z)]$: it differentiates through the action instead of weighting a score, and on that section's example its single-sample variance was $1.0$, against $21.75$ for the score function. It needs a critic that is differentiable in the action. With discrete actions one sums the expectation over the actions instead.
+其中 $z \sim \mathcal{N}(0, I)$，状态从回放缓冲区 $\mathcal{D}$ 抽取。这个损失是一个新动作的软价值的相反数，所以降低它会同时提高评论家的价值和熵；压缩（squash）$c \tanh$ 把动作留在范围内，是下一部分的主题。它的梯度就是 :numref:`sec_deeprl` 的路径梯度。对高斯动作 $a = \mu + \sigma z$，这个梯度是 $\nabla_\mu \mathbb{E}[Q(a)] = \mathbb{E}[Q'(\mu + \sigma z)]$：它穿过动作求导，而不是给得分加权，在那一节的例子里，它的单样本方差（variance）是 $1.0$，而得分函数（score function）是 $21.75$。它需要一个对动作可微的评论家。动作离散时，改为对各个动作把期望加起来。
 
-If each state's maximization were exact, the improvement step would raise the soft value everywhere.
+若每个状态上的最大化都是精确的，改进步就会处处提高软价值。
 
-**Proposition.** Let rewards and entropies be bounded, and let the family $\Pi$ contain $\pi_{\textrm{old}}$ and allow the policy at each state to be chosen independently, as a table does. If $\pi_{\textrm{new}}(\cdot \mid s)$ maximizes $\mathbb{E}_{a \sim \pi}\big[ Q^{\pi_{\textrm{old}}}(s, a) \big] + \beta H(\pi(\cdot \mid s))$ over $\Pi$ at every $s$, then $V^{\pi_{\textrm{new}}} \geq V^{\pi_{\textrm{old}}}$ everywhere.
+**命题.** 设奖励和熵有界，族 $\Pi$ 包含 $\pi_{\textrm{old}}$，并且允许每个状态上的策略独立选取，就像一张表那样。若 $\pi_{\textrm{new}}(\cdot \mid s)$ 在每个 $s$ 上对 $\Pi$ 最大化 $\mathbb{E}_{a \sim \pi}\big[ Q^{\pi_{\textrm{old}}}(s, a) \big] + \beta H(\pi(\cdot \mid s))$，则处处 $V^{\pi_{\textrm{new}}} \geq V^{\pi_{\textrm{old}}}$。
 
-**Proof.** Write $H_t$ for the entropy of $\pi_{\textrm{new}}$ at $s_t$. Because $\pi_{\textrm{old}} \in \Pi$, optimality at $s_0 = s$, followed by $Q^{\pi_{\textrm{old}}}(s, a) = r(s, a) + \gamma\, \mathbb{E}[V^{\pi_{\textrm{old}}}(s_1)]$, gives
+**证明.** 把 $\pi_{\textrm{new}}$ 在 $s_t$ 的熵写成 $H_t$。因为 $\pi_{\textrm{old}} \in \Pi$，在 $s_0 = s$ 处的最优性，再加上 $Q^{\pi_{\textrm{old}}}(s, a) = r(s, a) + \gamma\, \mathbb{E}[V^{\pi_{\textrm{old}}}(s_1)]$，给出
 
 $$
 \begin{aligned}
@@ -159,38 +159,38 @@ V^{\pi_{\textrm{old}}}(s) &\leq \mathbb{E}_{a \sim \pi_{\textrm{new}}}\big[ Q^{\
 \end{aligned}
 $$
 
-Applying the same inequality to $V^{\pi_{\textrm{old}}}(s_1)$, then to $V^{\pi_{\textrm{old}}}(s_2)$, and so on $n$ times, gives $V^{\pi_{\textrm{old}}}(s) \leq \mathbb{E}_{\pi_{\textrm{new}}}\big[ \sum_{t < n} \gamma^t (r_t + \beta H_t) \big] + \gamma^n\, \mathbb{E}\big[V^{\pi_{\textrm{old}}}(s_n)\big]$. Values are bounded, so the last term vanishes as $n \to \infty$, and the sum tends to $V^{\pi_{\textrm{new}}}(s)$. $\blacksquare$
+把同一个不等式用到 $V^{\pi_{\textrm{old}}}(s_1)$，再到 $V^{\pi_{\textrm{old}}}(s_2)$，如此 $n$ 次，得到 $V^{\pi_{\textrm{old}}}(s) \leq \mathbb{E}_{\pi_{\textrm{new}}}\big[ \sum_{t < n} \gamma^t (r_t + \beta H_t) \big] + \gamma^n\, \mathbb{E}\big[V^{\pi_{\textrm{old}}}(s_n)\big]$。价值有界，所以最后一项随 $n \to \infty$ 消失，而这个和趋于 $V^{\pi_{\textrm{new}}}(s)$。$\blacksquare$
 
-SAC takes one gradient step on each loss while the critic is still learning, so the proposition describes the exact algorithm, not the loop we run; :citet:`Haarnoja.Zhou.Abbeel.ea.2018` give the full argument in their Appendix B.
+SAC 在评论家仍在学习时，对每个损失只走一步梯度，所以这个命题描述的是精确算法，不是我们运行的循环；:citet:`Haarnoja.Zhou.Abbeel.ea.2018` 在他们的附录 B 里给出完整论证。
 
-## The Squashed Gaussian Policy
+## 压缩高斯策略（The Squashed Gaussian Policy）
 
-### Clipping and the Pathwise Gradient
+### 裁剪与路径梯度（Clipping and the Pathwise Gradient）
 
-The Gaussian policy of :numref:`sec_deeprl` drew an unbounded torque and let the environment clip it to $[-2, 2]$. That did no harm to the score-function estimator, which never differentiates through the action. SAC's pathwise estimator does, and clipping causes two problems. Outside the interval the clip's derivative is zero, so a sample beyond a boundary gives the actor no gradient, even at states where the boundary torque is the best action. And clipping moves all the probability beyond each boundary onto the boundary itself, so the clipped distribution has no density there and $\log \pi$ in :eqref:`eq_sac_target` and :eqref:`eq_sac_actor` is undefined. A bounded distribution with a smooth, invertible map from a Gaussian removes both problems. :numref:`fig_rl_clip_vs_tanh` sets the clip beside the map we will use, $2 \tanh u$.
+:numref:`sec_deeprl` 的高斯策略抽取一个无界的力矩，让环境把它裁剪（clipping）到 $[-2, 2]$。这对得分函数估计器没有损害，因为它从不对动作求导。SAC 的路径梯度估计器要求导，裁剪造成两个问题。区间之外，裁剪的导数为零，所以越过边界的样本不给演员梯度，即便在边界力矩就是最好动作的状态上也是如此。而且裁剪把每个边界之外的全部概率都移到边界本身上，所以裁剪后的分布在那里没有密度，:eqref:`eq_sac_target` 和 :eqref:`eq_sac_actor` 里的 $\log \pi$ 没有定义。一个有界分布，带一个从高斯出发的光滑、可逆（invertible）映射，把两个问题都去掉。:numref:`fig_rl_clip_vs_tanh` 把裁剪和我们将用的映射 $2 \tanh u$ 并排放在一起。
 
-![Clipping and squashing a Gaussian sample $u$ to $[-2, 2]$. (a) The clip has slope zero beyond the bounds, so a sample there gives the actor no gradient; $2 \tanh u$ has positive slope everywhere. (b) For $u \sim \mathcal{N}(0.7, 0.8^2)$, clipping moves the probability beyond the upper bound, about $0.05$, onto the single action $a = 2$, where the clipped distribution has no density; squashing gives a density on the whole interval.](../img/mdl-rl-clip-vs-tanh.svg)
+![把高斯样本 $u$ 裁剪或压缩到 $[-2, 2]$。（a）裁剪在界外斜率为零，所以那里的样本不给演员梯度；$2 \tanh u$ 处处斜率为正。（b）对 $u \sim \mathcal{N}(0.7, 0.8^2)$，裁剪把超出上界的概率，大约 $0.05$，移到单个动作 $a = 2$ 上，裁剪后的分布在那里没有密度；压缩则在整个区间上给出密度。](../img/mdl-rl-clip-vs-tanh.svg)
 :label:`fig_rl_clip_vs_tanh`
 
-### The Tanh Change of Variables
+### tanh 变量替换（The Tanh Change of Variables）
 
-Draw $u \sim \mathcal{N}\big(\mu_\theta(s), \sigma_\theta(s)^2\big)$ and squash it, $a = c \tanh u$. The map is smooth and increasing, so a short interval around $u$ and its image around $a$ have the same probability, and the image is shorter by the factor $da/du = c\,(1 - \tanh^2 u)$. The density of $a$ is therefore the Gaussian density divided by this factor, coordinate by coordinate:
+抽取 $u \sim \mathcal{N}\big(\mu_\theta(s), \sigma_\theta(s)^2\big)$ 并压缩它，$a = c \tanh u$。这个映射光滑且递增，所以 $u$ 附近的一个短区间和它在 $a$ 附近的像有相同的概率，而像短一个因子 $da/du = c\,(1 - \tanh^2 u)$。因此 $a$ 的密度是高斯密度除以这个因子，逐个坐标（coordinate）：
 
 $$
 \log \pi(a \mid s) = \sum_i \Big[ \log \mathcal{N}\big(u_i;\, \mu_i, \sigma_i\big) - \log\big(1 - \tanh^2 u_i\big) - \log c \Big].
 $$
 :eqlabel:`eq_tanh_logdet`
 
-Each term of the sum corrects the Gaussian log-density for the compression of one coordinate. :numref:`fig_rl_squashed_density` shows the effect for one mean and spread. Near $a = 2$ the squash packs the whole upper tail of $u$ into a short interval of actions, so the density rises there. Without the correction the expression misses this compression and integrates to $1.13$ instead of $1$.
+和里的每一项，都为了一个坐标的压缩而修正高斯对数密度。:numref:`fig_rl_squashed_density` 对一个均值和展宽显示这个效果。在 $a = 2$ 附近，压缩把 $u$ 的整个上尾塞进动作的一个短区间，所以密度在那里上升。没有这项修正，表达式就漏掉了这个压缩，积分是 $1.13$ 而不是 $1$。
 
-![The squashed Gaussian. (a) The density of $u \sim \mathcal{N}(0.7, 0.8^2)$. (b) The density of the action $a = 2\tanh u$. With the Jacobian term of :eqref:`eq_tanh_logdet` the density integrates to 1 and rises near $a = 2$, where the squash compresses the upper tail of $u$ into a short interval. Without it, the expression is the Gaussian density read at $\operatorname{arctanh}(a/2)$, which integrates to 1.13 and misses that pile-up.](../img/mdl-rl-squashed-density.svg)
+![压缩高斯。（a）$u \sim \mathcal{N}(0.7, 0.8^2)$ 的密度。（b）动作 $a = 2\tanh u$ 的密度。带有 :eqref:`eq_tanh_logdet` 的雅可比（Jacobian）项时，密度积分为 1，并在 $a = 2$ 附近上升，压缩把 $u$ 的上尾压进一个短区间。没有这一项时，表达式是在 $\operatorname{arctanh}(a/2)$ 处读取的高斯密度，积分为 1.13，漏掉了那一堆积。](../img/mdl-rl-squashed-density.svg)
 :label:`fig_rl_squashed_density`
 
-The $\log c$ term does not change the actor's gradient, but it shifts every log-density, and with it the reported entropy and the term $\beta \log \pi$ of the target, by $\log 2 \approx 0.69$ nats. We keep it, so that the reported entropies are those of the actual torque distribution.
+$\log c$ 这一项不改变演员的梯度，但它把每一个对数密度，连同所报告的熵以及目标里的项 $\beta \log \pi$，都移动 $\log 2 \approx 0.69$ 奈特。我们保留它，这样所报告的熵就是实际力矩分布的熵。
 
-The policy network is the `GaussianHead` of :numref:`sec_deeprl`. A *trunk* computes features, a linear layer maps them to the mean $\mu_\theta(s)$, and with `state_std=True` a second linear layer gives $\log \sigma_\theta(s)$, clamped to $[-5, 2]$. SAC needs a spread that depends on the state, because its entropy bonus is paid at every state: a pendulum balancing at the top needs a narrow policy, while one being swung up can use a wide one, and a single shared $\sigma$ cannot provide both. For the trunk we use two ReLU layers of 64 units, the shape of the critics below, in place of the single tanh layer of :numref:`sec_deeprl`; published SAC implementations use the same shape with 256 units. The clamp never binds in our runs, where $\log \sigma$ stays above about $-3.5$, and removing it does not change their outcome. We keep it as a guard: it keeps $\sigma$ away from zero, so that $\log\pi$ in the target cannot blow up through a collapsing spread. It does not bound the entropy of the squashed action, which a mean far past the squash still drives down. Common implementations clamp to $[-20, 2]$.
+策略网络是 :numref:`sec_deeprl` 的 `GaussianHead`。一个*主干*（trunk）计算特征（feature），一个线性层（linear layer）把它们映射到均值 $\mu_\theta(s)$，而 `state_std=True` 时第二个线性层给出 $\log \sigma_\theta(s)$，钳制（clamp）到 $[-5, 2]$。SAC 需要依赖于状态的展宽（spread），因为它的熵奖励在每个状态上支付：在顶部保持平衡的摆需要窄的策略，正在被甩上去的摆可以用宽的，单个共享的 $\sigma$ 无法两者兼备。主干用两层 64 单元的修正线性单元（rectified linear unit, ReLU），即下面评论家的形状，代替 :numref:`sec_deeprl` 的单层 tanh；已发表的 SAC 实现用同样的形状、256 个单元。在我们的运行里钳制从不生效，$\log \sigma$ 保持在大约 $-3.5$ 以上，去掉它不改变结果。我们留着它作为防护：它让 $\sigma$ 离开零，这样目标里的 $\log\pi$ 就不会因为展宽坍缩而爆掉。它并不给压缩后动作的熵加上界，一个远越过压缩的均值仍然会把熵压下去。常见实现钳制到 $[-20, 2]$。
 
-`SquashedGaussianPolicy` wraps the head. `sample` draws $u = \mu + \sigma z$ and returns the squashed action with its log-probability, both differentiable, for the losses. `log_prob_u` evaluates :eqref:`eq_tanh_logdet` from the pre-squash $u$ that the sampler keeps, so no inverse hyperbolic tangent appears on the differentiable path. `act` draws a NumPy action for the environment, `act_logp` returns such an action with its log-probability, for the measurements at the end of this section, and both take their sample $u$ from `_draw`; `act_greedy` returns the squashed mean $c \tanh \mu_\theta(s)$. The class is saved to the library because the next section reuses it.
+`SquashedGaussianPolicy` 包住这个头。`sample` 抽取 $u = \mu + \sigma z$，并返回压缩后的动作及其对数概率，二者都可微，供损失使用。`log_prob_u` 从采样器保留的、压缩之前的 $u$ 计算 :eqref:`eq_tanh_logdet`，所以可微路径上不出现反双曲正切。`act` 为环境抽取一个 NumPy 动作，`act_logp` 返回这样的动作及其对数概率，供本节末尾的测量使用，二者的样本 $u$ 都来自 `_draw`；`act_greedy` 返回压缩后的均值 $c \tanh \mu_\theta(s)$。这个类被存进库，因为下一节要复用它。
 
 ```{.python .input #sac-the-change-of-variables}
 %%tab pytorch
@@ -297,21 +297,21 @@ class SquashedGaussianPolicy(nnx.Module):  #@save
 ```
 
 :begin_tab:`jax`
-`_draw`, which `act` and `act_logp` share, and `act_greedy` run the head through `d2l.forward_np`, which compiles one forward pass per network and reads the current parameters at each call (:numref:`sec_utils`), so acting one state at a time needs no recompilation after an update.
+`act` 与 `act_logp` 共用的 `_draw`，以及 `act_greedy`，都通过 `d2l.forward_np` 运行这个头。它为每个网络编译一次前向传播（forward pass），并在每次调用时读取当前参数（parameter）（:numref:`sec_utils`），所以一次一个状态地行动，更新之后不需要重新编译。
 :end_tab:
 
-Inside `log_prob_u` the Gaussian and Jacobian terms are summed over the action coordinates before any average over the batch. Summing one and averaging the other gives the right answer for Pendulum's single coordinate and a wrong one for every larger action space.
+在 `log_prob_u` 内部，高斯项和雅可比项先在动作坐标上求和，然后才对这批做任何平均。一个求和、一个平均，对 Pendulum 的单个坐标给出正确答案，对每一个更大的动作空间则给出错误答案。
 
-### A Numerically Stable Log-Determinant
+### 数值稳定的对数行列式（A Numerically Stable Log-Determinant）
 
-The direct form `log(1 - tanh(u)**2)` subtracts two nearly equal numbers once $\tanh u$ is close to $1$, and it fails when float32 rounds $\tanh u$ to exactly $1$. Since $1 - \tanh^2 u = 4 e^{-2u} / (1 + e^{-2u})^2$, taking logarithms gives
+直接形式 `log(1 - tanh(u)**2)` 在 $\tanh u$ 接近 $1$ 时是两个几乎相等的数相减，而当 float32 把 $\tanh u$ 舍入成恰好 $1$ 时它就失败。因为 $1 - \tanh^2 u = 4 e^{-2u} / (1 + e^{-2u})^2$，取对数得到
 
 $$
 \log\big(1 - \tanh^2 u\big) = 2\, \big( \log 2 - u - \operatorname{softplus}(-2u) \big),
 $$
 :eqlabel:`eq_tanh_logdet_stable`
 
-an identity that holds for every $u$ and involves no subtraction of nearly equal numbers; `log_prob_u` uses it. The following float32 calculation compares the direct form, a common guarded version that adds $10^{-6}$, and the stable form:
+这是一个对每一个 $u$ 都成立的恒等式，不涉及几乎相等的数相减；`log_prob_u` 用的就是它。下面的 float32 计算比较直接形式、一种常见的加上 $10^{-6}$ 的防护形式，以及稳定形式：
 
 ```{.python .input #sac-the-stable-form-and-what-the-epsilon-hides-1}
 %%tab pytorch, jax
@@ -326,9 +326,9 @@ for row in zip(u, naive, guarded, stable):
     print(f'{row[0]:4.0f} {row[1]:10.4f} {row[2]:10.4f} {row[3]:10.4f}')
 ```
 
-The direct form is already slightly off at $u = 8$, where float32 has few digits left for $1 - \tanh^2 u$, and it is $-\infty$ from $u = 10$ on. The guard avoids the infinity, but it is more than a nat too high at $u = 8$ and stays at $\log 10^{-6} = -13.8155$ from $u = 10$ on, so it no longer registers further saturation. The reported entropy and the entropy term of :eqref:`eq_sac_actor` then go wrong while the return curve looks normal.
+直接形式在 $u = 8$ 处已经略有偏差，那里 float32 为 $1 - \tanh^2 u$ 剩下的位数很少，并且从 $u = 10$ 起它是 $-\infty$。防护避免了无穷，但它在 $u = 8$ 处高出不止一奈特，并且从 $u = 10$ 起停在 $\log 10^{-6} = -13.8155$，所以它不再登记进一步的饱和（saturation）。于是所报告的熵以及 :eqref:`eq_sac_actor` 的熵项会出错，而回报曲线看起来正常。
 
-Normalization gives a second, independent check of the change of variables. We evaluate the density on a fine grid of actions, invert the squash on that grid, and integrate :eqref:`eq_tanh_logdet` by the trapezoid rule, with and without the Jacobian term:
+归一化（normalization）给出变量替换的第二项独立核对。我们在动作的一张细网格上计算密度，在这张网格上反转压缩，并用梯形法则（trapezoid rule）对 :eqref:`eq_tanh_logdet` 积分，带雅可比项和不带都做：
 
 ```{.python .input #sac-the-stable-form-and-what-the-epsilon-hides-2}
 %%tab pytorch, jax
@@ -348,48 +348,48 @@ for m, s in ((0.0, 0.5), (0.7, 0.8)):
           f'log-det, {wo:.3f} without')
 ```
 
-With the correction the density integrates to $1.000000$ at both settings; without it the integrals are $1.65$ and $1.13$. This error would barely change the return on Pendulum while making every reported entropy wrong, and the check finds it without any training. The grid stops $10^{-6}$ short of $\pm c$, where $\operatorname{arctanh}$ is infinite, which is why the check uses moderate $\sigma$.
+有这项修正时，两种设定下密度都积分到 $1.000000$；没有它，积分是 $1.65$ 和 $1.13$。这个误差几乎不改变 Pendulum 上的回报，却让每一个所报告的熵都错了，而这项核对不用任何训练就能发现它。网格在 $\pm c$ 之前 $10^{-6}$ 处停下，那里 $\operatorname{arctanh}$ 为无穷，所以核对用的是适中的 $\sigma$。
 
-## The Algorithm
+## 算法（The Algorithm）
 
-### Twin Critics and Polyak Targets
+### 双评论家与 Polyak 目标（Twin Critics and Polyak Targets）
 
-The maximum of noisy estimates is biased upward (:numref:`subsec_dqn-max-bias`): two independent estimates of the same value, each off by zero-mean noise of standard deviation $\sigma$, have a maximum that exceeds the value by about $0.56\sigma$ on average. An actor that climbs its critic's gradient does the same thing continuously. It moves toward actions whose value the critic happens to overestimate, and the bootstrap carries the error into the next target. Following TD3, SAC trains two critics $Q_{w_1}$ and $Q_{w_2}$ from different initializations and uses their pointwise minimum in the target,
+有噪声的估计的最大值向上偏（:numref:`subsec_dqn-max-bias`）：同一价值的两个独立估计，各自偏离一个均值为零、标准差（standard deviation）为 $\sigma$ 的噪声，它们的最大值平均超出该价值大约 $0.56\sigma$。一个顺着自己评论家的梯度往上爬的演员，连续地做着同一件事。它移向评论家碰巧高估了价值的动作，自举（bootstrap）把这个误差带进下一个目标。遵循 TD3，SAC 从不同的初始化（initialization）训练两个评论家 $Q_{w_1}$ 和 $Q_{w_2}$，并在目标里用它们的逐点最小值，
 
 $$
 y = r + \gamma\, \big(1 - \mathbf{1}(s' \textrm{ terminal})\big) \Big( \min_{j=1,2} Q_{w_j^-}(s', \tilde{a}') - \beta \log \pi_\theta(\tilde{a}' \mid s') \Big),
 $$
 :eqlabel:`eq_sac_target_twin`
 
-and in the actor loss :eqref:`eq_sac_actor`, where $\min_j Q_{w_j}$ replaces $Q_w$. Both critics regress onto the same target $y$. Where they disagree, the minimum believes the lower one, so it is a deliberately pessimistic estimate. At the end of this section we measure what this pessimism costs and what it prevents.
+在演员损失 :eqref:`eq_sac_actor` 里也是如此，那里 $\min_j Q_{w_j}$ 替换 $Q_w$。两个评论家都回归到同一个目标 $y$。它们不一致的地方，最小值相信较低的那一个，所以这是一个刻意悲观（pessimistic）的估计。本节末尾我们测量这种悲观代价是什么、又防止了什么。
 
-Each critic has a target copy $w_j^-$, as in DQN, but the copy is not overwritten every 250 environment steps as in :numref:`sec_dqn`. After every update it moves a small fraction $\nu$ of the way toward the online weights:
+每个评论家有一份目标副本 $w_j^-$，如深度 Q 网络（Deep Q-Network, DQN）那样，但这份副本并不像 :numref:`sec_dqn` 那样每 250 个环境步被覆盖一次。每次更新之后，它向在线（online）权重移动一小段比例 $\nu$：
 
 $$w_j^- \leftarrow \nu\, w_j + (1 - \nu)\, w_j^-, \qquad \nu = 0.005.$$
 
-This *Polyak averaging* is an exponential moving average with a half-life of $\ln 2/\nu \approx 139$ updates, so the regression target drifts slowly instead of standing still and then jumping. Only the critics have copies. The action $\tilde{a}'$ in the target comes from the current policy, and the target needs no extra smoothing of that action, because a stochastic policy averages its own targets over its spread. :numref:`fig_rl_sac_update` shows how the pieces of one update connect.
+这个*Polyak 平均*（Polyak averaging）是一个指数移动平均（exponential moving average），半衰期（half-life）为 $\ln 2/\nu \approx 139$ 次更新，所以回归目标缓慢漂移，而不是停着不动然后跳一下。只有评论家有副本。目标里的动作 $\tilde{a}'$ 来自当前策略，目标不需要对这个动作再做额外平滑，因为随机策略在自己的展宽上把目标平均掉了。:numref:`fig_rl_sac_update` 显示一次更新的各块怎样连起来。
 
-![One SAC update. Top row: the soft target $y$, computed by the target critics at a fresh action $\tilde a'$ drawn from the current actor at $s'$ (the minimum of the two, less $\beta \log \pi_\theta(\tilde a' \mid s')$). Middle row: the critics regress $Q_{w_j}(s, a)$ onto $y$. Bottom row: the actor loss reaches the actor through the critics and the fresh action $\tilde a$ (red, the pathwise gradient), and the temperature has a loss of its own on the same log-probability; the dashed orange arrow is the Polyak update, the only edge that writes into the target critics.](../img/mdl-rl-sac-update.svg)
+![一次 SAC 更新。上排：软目标 $y$，由目标评论家在 $s'$ 处从当前演员新抽取的动作 $\tilde a'$ 上计算（两者的最小值，再减去 $\beta \log \pi_\theta(\tilde a' \mid s')$）。中排：评论家把 $Q_{w_j}(s, a)$ 回归到 $y$。下排：演员损失经由评论家和新抽取的动作 $\tilde a$ 到达演员（红色，路径梯度），温度在同一个对数概率上有自己的损失；橙色虚线箭头是 Polyak 更新，是唯一写入目标评论家的边。](../img/mdl-rl-sac-update.svg)
 :label:`fig_rl_sac_update`
 
-### Automatic Temperature
+### 自动温度（Automatic Temperature）
 :label:`subsec_sac-temperature`
 
-A fixed $\beta$ fixes an exchange rate between reward and entropy, and the right rate depends on the units of the reward. Multiplying every reward by $10$ has the same effect on the optimal policy as dividing $\beta$ by $10$ (exercise :exref:`ex_sac-quadratic-critic`), so a temperature tuned for one task is wrong for the same task measured in other units. The second SAC paper :cite:`Haarnoja.Zhou.Hartikainen.ea.2018` fixes the entropy instead. It asks for the best policy whose entropy at the visited states is at least a target $\bar H$,
+固定的 $\beta$ 固定了奖励与熵之间的兑换率，而正确的兑换率取决于奖励的单位。把每个奖励乘以 $10$，对最优策略的效果与把 $\beta$ 除以 $10$ 相同（练习 :exref:`ex_sac-quadratic-critic`），所以为一个任务调好的温度，用到以其他单位度量的同一任务上就是错的。第二篇 SAC 论文 :cite:`Haarnoja.Zhou.Hartikainen.ea.2018` 改为固定熵。它要求的是最好的策略，并且该策略在所访问状态上的熵至少为目标熵（target entropy）$\bar H$，
 
 $$\max_\pi \; \mathbb{E}_\pi\Big[\sum_t \gamma^t r_t\Big] \quad \textrm{subject to} \quad \mathbb{E}_{s}\big[H(\pi(\cdot \mid s))\big] \geq \bar H,$$
 
-and treats $\beta$ as the Lagrange multiplier of the constraint. The common choice is $\bar H = -\dim \mathcal{A}$, here $-1$ nat. The multiplier is learned by gradient descent on
+并把 $\beta$ 当作这个约束（constraint）的 Lagrange 乘子（Lagrange multiplier）。常见选择是 $\bar H = -\dim \mathcal{A}$，这里是 $-1$ 奈特。这个乘子通过对
 
 $$J(\beta) = -\log\beta \; \mathbb{E}_{s \sim \mathcal{D},\, a \sim \pi_\theta}\big[\log \pi_\theta(a \mid s) + \bar H\big],$$
 
-whose derivative with respect to $\log\beta$ is $\hat H - \bar H$, the excess of the batch's entropy estimate $\hat H = -\mathbb{E}[\log \pi_\theta]$ over the target. A step therefore lowers $\beta$ while the policy is more random than the target, which makes randomness cheaper to give up, and raises $\beta$ while it is less random. We learn $\log\beta$ so that $\beta$ stays positive, start from $\beta = 1$, the default of common implementations, and use Adam at the learning rate of the networks, $3 \times 10^{-4}$. Adam moves a parameter by about its learning rate per step while the gradient keeps its sign, so as long as the entropy stays above the target, $\log \beta$ falls by about $3 \times 10^{-4}$ per update. After 6,000 updates that predicts $\beta \approx e^{-1.8} \approx 0.17$, which we will compare with the measured trace.
+做梯度下降（gradient descent）来学习，它对 $\log\beta$ 的导数是 $\hat H - \bar H$，即这批的熵估计 $\hat H = -\mathbb{E}[\log \pi_\theta]$ 超出目标的部分。因此，策略比目标更随机时，一步就降低 $\beta$，这使放弃随机变得更便宜；比目标更不随机时，就提高 $\beta$。我们学习 $\log\beta$，使 $\beta$ 保持为正，从 $\beta = 1$ 出发，这是常见实现的默认值，并用自适应矩估计（Adam），学习率（learning rate）与网络相同，为 $3 \times 10^{-4}$。梯度保持符号时，Adam 每步大约把一个参数移动一个学习率，所以只要熵停在目标之上，$\log \beta$ 每次更新大约下降 $3 \times 10^{-4}$。6,000 次更新之后，这预测 $\beta \approx e^{-1.8} \approx 0.17$，我们将把它与测得的轨迹比较。
 
-The first SAC paper already trained two critics, together with a separate network for the state value. The algorithm built here has no value network and learns its temperature, as in the second paper; it is the version common implementations use.
+第一篇 SAC 论文已经训练两个评论家，外加一个单独的状态价值网络。这里搭建的算法没有价值网络（value network），并学习自己的温度，如第二篇论文；这是常见实现所用的版本。
 
-### The Update Step and the Loop
+### 更新步与循环（The Update Step and the Loop）
 
-The replay buffer of :numref:`sec_dqn`, `d2l.ReplayBuffer`, keeps transitions $(s, a, r, s', \textrm{term})$ in preallocated arrays. `add` stores one transition and overwrites the oldest once the buffer is full, and `sample` draws a batch uniformly and returns it as a `d2l.Batch`. Its action column holds integers. `ReplayBufferC` widens that column to float vectors and changes nothing else. Like the policy, it is saved because the next section reuses it.
+:numref:`sec_dqn` 的回放缓冲区 `d2l.ReplayBuffer` 把转移 $(s, a, r, s', \textrm{term})$ 存在预分配的数组里。`add` 存入一次转移，缓冲区满了就覆盖最旧的，`sample` 均匀地抽取一批并作为 `d2l.Batch` 返回。它的动作列存的是整数。`ReplayBufferC` 把这一列加宽成浮点向量，其他什么都不改。和策略一样，它被存下来，因为下一节要复用它。
 
 ```{.python .input #sac-nothing-here-needs-a-ratio-1}
 %%tab pytorch, jax
@@ -400,9 +400,9 @@ class ReplayBufferC(d2l.ReplayBuffer):  #@save
         self.act = np.zeros((capacity, act_dim), np.float32)
 ```
 
-SAC learns off-policy without importance ratios. The critic target :eqref:`eq_sac_target_twin` does not depend on the policy that collected the transition, because the next action is drawn fresh, and the actor loss draws its own actions too. Replay still changes the distribution of states over which the losses are averaged, since buffer states were visited by older policies, and no ratio of action probabilities corrects for that.
+SAC 不靠重要性比（importance ratio）做异策略学习。评论家目标 :eqref:`eq_sac_target_twin` 不依赖于收集这次转移的策略，因为下一个动作是重新抽取的，演员损失也抽取自己的动作。回放仍然改变损失在其上取平均的状态分布，因为缓冲区里的状态是更旧的策略访问的，而且没有动作概率的比去修正这一点。
 
-The `ActorCritic` container of :numref:`sec_deeprl`, a policy with one state-value network and its optimizer, does not fit SAC, which has action-value critics, their target copies and a temperature. `SoftActorCritic` holds the actor, a list of critics and a list of target copies, $\log\beta$, and one Adam optimizer each for the actor, the critics and $\log\beta$. With `beta=None` the temperature is learned, starting from $\beta = 1$; a number fixes it. `beta` returns the temperature as a scalar array. `min_q` evaluates the minimum over a list of critics, the online ones by default, and `q_np` does the same on NumPy inputs for the measurements at the end.
+:numref:`sec_deeprl` 的 `ActorCritic` 容器，即一个策略配上一个状态价值网络和它的优化器（optimizer），装不下 SAC，SAC 有的是动作价值（action-value）评论家、它们的目标副本和温度。`SoftActorCritic` 持有演员、一份评论家列表和一份目标副本列表、$\log\beta$，以及各一个 Adam 优化器，分别给演员、评论家和 $\log\beta$。`beta=None` 时温度被学习，从 $\beta = 1$ 出发；一个数则把它固定。`beta` 把温度作为标量数组返回。`min_q` 计算一份评论家列表上的最小值，默认是在线的那些，`q_np` 对 NumPy 输入做同样的事，供末尾的测量使用。
 
 ```{.python .input #sac-nothing-here-needs-a-ratio-2}
 %%tab pytorch
@@ -472,7 +472,7 @@ class SoftActorCritic(nnx.Module):
         return np.min([d2l.forward_np(q, x) for q in self.qs], 0)[..., 0]
 ```
 
-`make_critic` builds one critic, a network from the concatenated state and action to one number, with two ReLU layers of 64 units. `make_sac` builds an agent whose target copies start equal to their critics.
+`make_critic` 搭建一个评论家，一个从拼接后的状态和动作到一个数的网络，两层 64 单元的 ReLU。`make_sac` 搭建一个智能体，其目标副本一开始等于它们的评论家。
 
 ```{.python .input #sac-the-update-step-and-the-loop-1}
 %%tab pytorch
@@ -507,7 +507,7 @@ def make_sac(seed, obs_dim, act_dim, num_critics=2, lr=3e-4, beta=None):
     return SoftActorCritic(actor, qs, [nnx.clone(q) for q in qs], lr, beta)
 ```
 
-One update follows :numref:`fig_rl_sac_update`, and three functions hold its losses. `soft_target` computes the target :eqref:`eq_sac_target_twin` at a fresh action from the live policy; it is data for the regression, so no gradient flows into it. `critic_loss` regresses every critic onto that one target, and `actor_loss` is :eqref:`eq_sac_actor` with the minimum of the critics, at a fresh reparameterized action; it also returns the log-probabilities, which the temperature's loss reuses.
+一次更新遵循 :numref:`fig_rl_sac_update`，三个函数盛着它的损失。`soft_target` 在来自当前策略的一个新动作上计算目标 :eqref:`eq_sac_target_twin`；它是回归的数据，所以没有梯度流入它。`critic_loss` 把每一个评论家回归到那同一个目标，`actor_loss` 是 :eqref:`eq_sac_actor`，用评论家的最小值，作用在一个新的重参数化（reparameterized）动作上；它还返回对数概率，温度的损失再拿去用。
 
 ```{.python .input #sac-the-update-step-and-the-loop-2}
 %%tab pytorch
@@ -550,7 +550,7 @@ def actor_loss(actor, min_q, obs, beta, key):
     return (beta * logp - min_q(obs, a)).mean(), logp
 ```
 
-`sac_step` performs the update. The critics take one step on `critic_loss`, then the actor takes one step on `actor_loss`. If the agent learns $\beta$, the temperature takes one step on $J(\beta)$ with the actor's log-probabilities. Finally the target critics move by $\nu$, called `polyak` in the code. The step returns the batch mean of $\log\pi_\theta$, whose negative estimates the policy's entropy, and leaves it on the device, so that the training loop does not wait for every update.
+`sac_step` 执行这次更新。评论家在 `critic_loss` 上走一步，然后演员在 `actor_loss` 上走一步。若智能体学习 $\beta$，温度就用演员的对数概率在 $J(\beta)$ 上走一步。最后目标评论家移动 $\nu$，代码里叫 `polyak`。这一步返回 $\log\pi_\theta$ 的批均值，它的相反数估计策略的熵，并把它留在设备（device）上，这样训练（training）循环就不必等待每一次更新。
 
 ```{.python .input #sac-one-update-1}
 %%tab pytorch
@@ -606,14 +606,14 @@ def sac_step(agent, obs, act, rew, next_obs, term, key, gamma, polyak,
 ```
 
 :begin_tab:`pytorch`
-`descend` takes one optimizer step on a loss; `lerp_` moves each target weight a fraction `polyak` of the way toward its critic's.
+`descend` 在一个损失上走一步优化器；`lerp_` 把每个目标权重向它的评论家移动 `polyak` 那么大的一段比例。
 :end_tab:
 
 :begin_tab:`jax`
-`sac_step` is compiled with `nnx.jit`, so it takes the batch's arrays and a random key instead of a `d2l.Batch`. `nnx.grad` differentiates each loss with respect to its first argument, the critics or the actor; the target `y` enters the critics' loss as data. The batch shape never changes, so the step compiles once. `optax.incremental_update` computes the Polyak average of each critic's parameters and those of its copy.
+`sac_step` 用 `nnx.jit` 编译，所以它接收的是这批的数组和一个随机键，而不是一个 `d2l.Batch`。`nnx.grad` 对每个损失关于它的第一个参数求导，即评论家或演员；目标 `y` 作为数据进入评论家的损失。批的形状从不改变，所以这一步只编译一次。`optax.incremental_update` 计算每个评论家的参数与其副本的参数的 Polyak 平均。
 :end_tab:
 
-`train_sac` runs one agent on Pendulum. The first `warmup` steps take uniformly random torques; after that the actor acts, and every environment step is followed by `utd` updates. This *update-to-data ratio* is the number of gradient steps taken per environment step. The loop stores `terminated`, not `truncated`. Pendulum never terminates and its episodes end only at the 200-step time limit, so the stored flag is always zero and the critic bootstraps across the cut, as a time limit requires (:numref:`sec_deeprl`). At the end of each episode the loop yields the step count, the episode's return, the mean of $-\log\pi_\theta$ over the episode's updates as an estimate of the entropy, and the current $\beta$. The update ratio and the buffer are arguments so that every experiment below uses this one loop, which is the off-policy loop of `train_dqn` in :numref:`sec_dqn` with continuous actions. `make_update` binds `sac_step` to the agent and turns a sampled `d2l.Batch` into arrays. It also seeds the run's sampling noise, so a run gives the same result whether it runs alone or after others.
+`train_sac` 在 Pendulum 上运行一个智能体。开头 `warmup` 步取均匀随机的力矩；此后由演员来行动，每一个环境步之后跟 `utd` 次更新。这个*更新对数据比*（update-to-data ratio）是每个环境步所走的梯度步数。循环存的是 `terminated`，不是 `truncated`。Pendulum 从不终止，它的回合只在 200 步的时限处结束，所以存下的标志永远是零，评论家跨过切断处自举，正如时限所要求的（:numref:`sec_deeprl`）。每个回合结束时，循环交出步数、该回合的回报、该回合各次更新上 $-\log\pi_\theta$ 的均值作为熵的估计，以及当前的 $\beta$。更新比和缓冲区是参数，这样下面每一个实验都用这同一个循环，它就是 :numref:`sec_dqn` 里 `train_dqn` 的异策略循环，换成连续动作。`make_update` 把 `sac_step` 绑到智能体上，并把采样到的 `d2l.Batch` 变成数组。它还给这次运行的采样噪声设下随机种子，所以一次运行单独跑和排在其他运行之后跑，结果相同。
 
 ```{.python .input #sac-one-update-2}
 %%tab pytorch
@@ -644,7 +644,7 @@ def make_update(agent, seed, **hp):
 ```
 
 :begin_tab:`jax`
-`nnx.cached_partial` binds the agent to the compiled step once, so the loop does not traverse the agent's modules at every call.
+`nnx.cached_partial` 把智能体绑到编译好的这一步上，只绑一次，所以循环不必在每次调用时遍历智能体的模块（module）。
 :end_tab:
 
 ```{.python .input #sac-the-update-step-and-the-loop-3}
@@ -676,7 +676,7 @@ def train_sac(seed, agent, buffer, num_env_steps, utd=1, warmup=1_000,
             logp_sum, n_upd = 0.0, 0
 ```
 
-`run_arm` trains one configuration on several seeds and keeps the agents for later measurements. Its buffer holds every transition of a run. We start with two configurations of twin critics and a learned temperature: one update per environment step for 20,000 steps, and ten updates per step for 4,000 steps.
+`run_arm` 在若干随机种子上训练一种配置，并把智能体留作后面的测量。它的缓冲区保存一次运行的每一次转移。我们从双评论家、学习温度的两种配置开始：20,000 步、每个环境步一次更新，以及 4,000 步、每步十次更新。
 
 ```{.python .input #sac-one-update-3}
 %%tab pytorch, jax
@@ -695,12 +695,12 @@ agents['UTD 1'], runs['UTD 1'] = run_arm(seeds, num_env_steps)
 agents['UTD 10'], runs['UTD 10'] = run_arm(seeds, 4_000, utd=10)
 ```
 
-## Sample Efficiency and Calibration
+## 样本效率与校准（Sample Efficiency and Calibration）
 
-### Return against Environment Steps
+### 回报对环境步（Return against Environment Steps）
 :label:`subsec_sac-sample-efficiency`
 
-The plot shows each episode's return, averaged over the last five episodes, against environment steps, with $-200$ marked as the level of a controller that swings up and balances. `crossings` lists, per seed of an arm, the first step at which a run's five-episode average reaches that level, found by `d2l.steps_to` of :numref:`sec_actorcritic`; `inf` would mark a run that never does.
+图上是每个回合的回报，对最近五个回合取平均，横轴是环境步，$-200$ 标成一个甩上去并保持平衡的控制器的水平。`crossings` 列出一个实验臂（arm）的每个随机种子上，一次运行的五回合平均首次达到这个水平的步，由 :numref:`sec_actorcritic` 的 `d2l.steps_to` 找到；`inf` 会标记一次从未达到的运行。
 
 ```{.python .input #sac-sample-efficiency-on-the-axis-that-bills}
 %%tab pytorch, jax
@@ -719,9 +719,9 @@ for arm in runs:
           f'{crossings(arm)}')
 ```
 
-At one update per environment step every seed crosses $-200$ after about five to eleven thousand environment steps. REINFORCE with a learned baseline crossed the same level on the same task only after a few hundred thousand steps (:numref:`sec_deeprl`), one to two orders of magnitude more. Three changes account for the difference. Replay lets every environment step drive a gradient step, where REINFORCE spent 1,600 steps on one update. The bootstrapped target lets the critic learn from single transitions instead of whole returns. And the pathwise gradient carries the critic's knowledge of how the value changes with the torque straight into the actor.
+每个环境步一次更新时，每个随机种子都在大约五千到一万一千个环境步之后越过 $-200$。带学习基线（baseline）的 REINFORCE 在同一任务上越过同一水平，要到几十万步之后（:numref:`sec_deeprl`），多出一到两个数量级。三个变化解释了这个差别。回放让每一个环境步都推动一次梯度步，而 REINFORCE 把 1,600 步花在一次更新上。自举目标让评论家从单次转移学习，而不是从整段回报学习。路径梯度则把评论家关于价值如何随力矩变化的知识，直接送进演员。
 
-Before the curves rise, they fall. Episodes under the random warm-up torques return about $-1{,}200$; once the actor takes over, the returns drop to about $-1{,}600$ between 1,500 and 3,000 steps, worse than random, before they climb. Two behaviors could cost that much. An actor could spin the pendulum and incur the speed cost, or it could hold the pendulum at the bottom and incur the largest angle cost. To tell them apart we measure what a policy does to the pendulum: `behavior` runs ten episodes and reports the mean return, the mean of $\cos\vartheta$, which is $-1$ at the bottom and $1$ at the top, and the mean speed $|\dot\vartheta|$. Three fixed controllers serve as references: zero torque, a spinning controller that always pushes along the motion with torque $2\,\mathrm{sign}(\dot\vartheta)$, and a damping controller $-2\tanh(2\dot\vartheta)$ that opposes every motion.
+曲线上升之前，它们先下降。随机预热力矩下的回合回报大约 $-1{,}200$；一旦演员接手，回报在 1,500 到 3,000 步之间掉到大约 $-1{,}600$，比随机更差，然后才爬上来。两种行为都可能付出这么多代价。演员可能把摆转起来，承担速度代价，也可能把摆按在底部，承担最大的角度代价。为了把它们分开，我们测量一个策略对摆做了什么：`behavior` 跑十个回合，报告平均回报、$\cos\vartheta$ 的均值（底部为 $-1$，顶部为 $1$），以及平均速率 $|\dot\vartheta|$。三个固定控制器作为参照：零力矩、一个始终沿运动方向以力矩 $2\,\mathrm{sign}(\dot\vartheta)$ 推的旋转控制器，以及一个对抗每一次运动的阻尼（damping）控制器 $-2\tanh(2\dot\vartheta)$。
 
 ```{.python .input #sac-return-against-environment-steps-1}
 %%tab pytorch, jax
@@ -744,7 +744,7 @@ policies = {'zero torque': lambda obs, rng: np.zeros(1, np.float32),
             'damp': lambda obs, rng: -2 * np.tanh(2 * obs[2:])}
 ```
 
-We compare them with each seed's actor after 2,000 steps, in the middle of the dip, and with a trained agent. Because every run sets its own seed, training a seed again for 2,000 steps retraces the start of its run above. We measure the actor's mean action $c \tanh \mu_\theta(s)$:
+我们把它们与每个随机种子的演员在 2,000 步之后、正处于下跌中段时比较，也与一个训练好的智能体比较。因为每次运行都设下自己的随机种子，把一个随机种子再训练 2,000 步，就是重走它上面那次运行的开头。我们测量演员的平均动作 $c \tanh \mu_\theta(s)$：
 
 ```{.python .input #sac-return-against-environment-steps-2}
 %%tab pytorch, jax
@@ -760,14 +760,14 @@ for name, policy in policies.items():
     print(f'{name:>18} {ret:8.0f} {cos:10.2f} {speed:12.2f}')
 ```
 
-After 2,000 steps every actor keeps the pendulum near the bottom, with $\cos\vartheta$ about $-0.9$, and nearly still, with a speed of about one radian per second or less. It behaves like the damping controller, which scores the worst of the three references, while the trained agent keeps the pendulum near the top. The spinning controller earns a similar return with a very different motion, fast and with $\cos\vartheta$ near zero, which none of the actors shows. So the actor first learns to damp the swing, which leaves the pendulum hanging in its costliest position, and only later learns to pump energy into it and swing it up. On all twenty runs the actor's mean action after 2,000 steps held the pendulum at the bottom in the same way. A likely reason, which we have not tested separately: a young critic has propagated the costs only a few steps ahead, and over a few steps the speed and torque costs are what an action changes, so damping looks best.
+2,000 步之后，每个演员都把摆保持在底部附近，$\cos\vartheta$ 大约 $-0.9$，并且几乎静止，速率大约每秒一弧度或更低。它的行为像阻尼控制器，而那是三个参照里得分最差的，训练好的智能体则把摆保持在顶部附近。旋转控制器以非常不同的运动赚到相近的回报，又快，$\cos\vartheta$ 又接近零，没有任何演员表现出这一点。所以演员先学会阻尼摆动，这把摆留在它代价最高的位置上，然后才学会向它注入能量并把它甩上去。全部二十次运行里，演员在 2,000 步之后的平均动作都以同样的方式把摆按在底部。一个可能的原因，我们没有单独检验过：年轻的评论家只把代价向前传播了几步，而在几步之内，一个动作所改变的是速度代价和力矩代价，所以阻尼看起来最好。
 
-The second curve takes ten updates per environment step. It crosses $-200$ after 2,400 to 4,000 environment steps, against 5,400 to 11,200 at one update per step, about 2.5 times fewer. Its dip comes earlier, near 1,200 steps, and is gone by 1,600. The saved environment steps cost computation: up to the crossing the higher ratio takes about three times as many gradient steps, and the whole 4,000-step run takes 30,000 of them, about 1.6 times the 19,000 of the 20,000-step run. A higher update ratio exchanges computation for interaction, the exchange a robot arm wants. Below 2,400 steps there is little left to gain this way, since the first 1,000 steps are random and a five-episode average cannot reach $-200$ before step 2,000. On harder tasks the exchange meets two limits. One is the overestimation examined below. The other is a *primacy bias*: a network updated many times on its first few transitions fits them so closely that it learns poorly from later data, and resetting the networks from time to time while the buffer is kept is a standard remedy :cite:`Nikishin.Schwarzer.DOro.ea.2022`.
+第二条曲线每个环境步做十次更新。它在 2,400 到 4,000 个环境步之后越过 $-200$，而每步一次更新是 5,400 到 11,200，大约少了 2.5 倍。它的下跌来得更早，靠近 1,200 步，到 1,600 步就消失了。省下的环境步花费的是计算：直到越过之前，更高的比大约多走三倍的梯度步，而整个 4,000 步的运行要走 30,000 步，大约是 20,000 步那次运行的 19,000 步的 1.6 倍。更高的更新比用计算换交互，这正是机械臂想要的交换。2,400 步以下，这条路上剩下的收益已经很少，因为开头 1,000 步是随机的，五回合平均在第 2,000 步之前也不可能达到 $-200$。在更难的任务上，这种交换遇到两个限度。一个是下面要考察的高估。另一个是*首因偏差*（primacy bias）：一个网络在它最初的几次转移上更新很多次，把它们拟合得太紧，以至于从后来的数据里学得很差，而时不时重置网络、同时保留缓冲区，是一种标准的补救 :cite:`Nikishin.Schwarzer.DOro.ea.2022`。
 
-### Entropy and Temperature
+### 熵与温度（Entropy and Temperature）
 :label:`subsec_sac-entropy`
 
-To see what the learned temperature does, we compare it with a fixed $\beta = 0.2$, a value many implementations use, in three more runs at one update per environment step:
+为了看学习到的温度做了什么，我们把它与固定的 $\beta = 0.2$ 比较，这是许多实现所用的值，再跑三次，每个环境步一次更新：
 
 ```{.python .input #sac-entropy-and-temperature-1}
 %%tab pytorch, jax
@@ -776,7 +776,7 @@ agents['beta = 0.2'], runs['beta = 0.2'] = run_arm(seeds, num_env_steps,
 print(f'beta = 0.2: steps to -200, per seed {crossings("beta = 0.2")}')
 ```
 
-The fixed temperature crosses $-200$ in the same range of steps as the learned one, and neither crossed consistently earlier. The entropy estimates of both, against the target of $-1$ nat:
+固定温度在与学习温度相同的步数范围内越过 $-200$，二者都没有稳定地更早越过。二者的熵估计，对照 $-1$ 奈特的目标：
 
 ```{.python .input #sac-the-entropy-the-policy-keeps-1}
 %%tab pytorch, jax
@@ -791,7 +791,7 @@ for arm, r in pair.items():
           f'{np.round([np.nanmean(x[-20:, 2]) for x in r], 2)}')
 ```
 
-With the learned temperature the entropy falls steadily from above one nat onto the target and stays near it from about 15,000 steps on. At the fixed $\beta = 0.2$ it dips to a few tenths of a nat below zero while the swing-up is being learned and then rises again. Once the pendulum balances, the critic is nearly flat around the best torque, so spread costs little value: for a critic quadratic in the action with curvature $h$, the best Gaussian has variance $\beta/h$ (exercise :exref:`ex_sac-quadratic-critic`), and a flatter critic allows a wider policy. At 20,000 steps the rise is still under way, so the final entropy at a fixed temperature depends on when the run stops. The temperature of both configurations, on a logarithmic scale:
+学习温度下，熵从一奈特以上稳定下降到目标上，并从大约 15,000 步起停在目标附近。固定 $\beta = 0.2$ 时，它在甩起正在被学习的时候掉到零以下零点几奈特，然后又升回来。摆一旦平衡，评论家在最佳力矩附近几乎是平的，所以展宽只花费很少的价值：对一个关于动作二次、曲率（curvature）为 $h$ 的评论家，最好的高斯方差为 $\beta/h$（练习 :exref:`ex_sac-quadratic-critic`），更平的评论家允许更宽的策略。在 20,000 步时，回升仍在进行，所以固定温度下的最终熵取决于运行何时停下。两种配置的温度，用对数刻度：
 
 ```{.python .input #sac-entropy-and-temperature-2}
 %%tab pytorch, jax
@@ -803,9 +803,9 @@ print('learned beta, median over seeds at 2k, 7k and 20k steps:',
                 axis=0).round(3))
 ```
 
-Until about 10,000 steps the learned $\beta$ falls from $1$ along a straight line on the logarithmic scale: Adam's step of about the learning rate per update, taken while the entropy exceeds its target. It is near $0.2$ when the runs cross $-200$, close to the prediction of $0.17$ after 6,000 updates. Once the entropy reaches the target the fall slows, and $\beta$ ends at a few hundredths. By lowering $\beta$ as the critic flattens, the learned temperature removes the dip and the rebound of the entropy; it does not change how fast the pendulum is learned.
+直到大约 10,000 步，学习到的 $\beta$ 在对数刻度上从 $1$ 沿一条直线下降：熵超出目标时，Adam 每次更新大约走一个学习率。运行越过 $-200$ 时它靠近 $0.2$，接近 6,000 次更新后 $0.17$ 的预测。熵一旦达到目标，下降就变慢，$\beta$ 停在百分之几。通过在评论家变平时降低 $\beta$，学习到的温度去掉了熵的下跌和回升；它并不改变摆被学会的速度。
 
-Training returns come from the stochastic policy, because entropy is part of what that policy maximizes. We also evaluate the mean action $c\tanh\mu_\theta(s)$ of every trained agent, on twenty episodes each:
+训练回报来自随机策略，因为熵是该策略所最大化的一部分。我们也评估每个训练好的智能体的平均动作 $c\tanh\mu_\theta(s)$，各二十个回合：
 
 ```{.python .input #sac-the-entropy-the-policy-keeps-2}
 %%tab pytorch, jax
@@ -824,14 +824,14 @@ for arm in runs:
           f'cost of sampling {np.round(cost, 1)}')
 ```
 
-Every agent's mean action returns between about $-120$ and $-190$, and sampling from the policy instead changes the return by at most about ten points. The learned, state-dependent spread keeps the policy random at little cost in return.
+每个智能体的平均动作回报大约在 $-120$ 到 $-190$ 之间，改为从策略里采样，回报至多改变大约十分。学习到的、依赖状态的展宽，以很小的回报代价保持策略随机。
 
-### Critic Calibration
+### 评论家校准（Critic Calibration）
 :label:`subsec_sac-calibration`
 
-The actor climbs its critic, so the critic's errors become the actor's. To see whether the minimum of two critics does what it was built for, we compare the prediction at the first state of an episode with what the policy then collects. For each agent we run twenty stochastic episodes and record $\min_j Q_{w_j}(s_0, a_0)$ beside the realized discounted soft return, $r_0 + \sum_{t \geq 1} \gamma^t \big(r_t - \beta \log \pi_\theta(a_t \mid s_t)\big)$, which is what a soft critic predicts. The realized return also counts $-\beta \log \pi_\theta(a_0 \mid s_0)$, whose mean is $\beta$ times the entropy at $s_0$, below $0.1$ in size for these agents. It stops at step 200, while the critic bootstraps across the time limit and predicts a return without end; the missing tail is $\gamma^{200} \approx 0.13$ times the value at step 200, which is near zero for a balanced pendulum.
+演员顺着自己的评论家往上爬，所以评论家的误差就变成演员的误差。为了看两个评论家的最小值是否做了它被造出来要做的事，我们把一个回合第一个状态上的预测，与策略随后收集到的东西比较。对每个智能体，我们跑二十个随机回合，把 $\min_j Q_{w_j}(s_0, a_0)$ 记在实现的折扣软回报旁边，$r_0 + \sum_{t \geq 1} \gamma^t \big(r_t - \beta \log \pi_\theta(a_t \mid s_t)\big)$，这正是软评论家所预测的。实现的回报还计入 $-\beta \log \pi_\theta(a_0 \mid s_0)$，其均值是 $s_0$ 处熵的 $\beta$ 倍，对这些智能体大小在 $0.1$ 以下。它在第 200 步停下，而评论家跨过时限自举，预测的是没有尽头的回报；缺掉的尾部是 $\gamma^{200} \approx 0.13$ 乘以第 200 步的价值，对一个平衡的摆这接近零。
 
-For a critic without the minimum we train single-critic agents at ten updates per environment step, the setting in which the twin critics above learned fastest:
+对于没有最小值的评论家，我们以每个环境步十次更新训练单评论家智能体，这正是上面双评论家学得最快的设定：
 
 ```{.python .input #sac-critic-calibration-1}
 %%tab pytorch, jax
@@ -841,7 +841,7 @@ print(f'single critic, UTD 10: steps to -200, per seed '
       f'{crossings("single")}')
 ```
 
-The single critic reaches $-200$ in the same range of steps as the twin critics at this ratio, so the return does not tell the two apart. The calibration does:
+单评论家在与这个比下的双评论家相同的步数范围内达到 $-200$，所以回报分不开二者。校准分得开：
 
 ```{.python .input #sac-honest-promises-predicted-against-delivered}
 %%tab pytorch, jax
@@ -873,175 +873,69 @@ for name, arm in (('twin, UTD 1', 'UTD 1'), ('twin, UTD 10', 'UTD 10'),
               f'realized {soft:7.1f}, gap {pred - soft:+6.1f}')
 ```
 
-The twin minimum sits below the realized return on almost every run, and at most a few points above it on the others. The single critic predicts more than the twin minimum on every run and more than the realized return on most. Over the twenty runs per configuration these signs held as stated, while the sizes of the gaps varied from run to run by tens of points. The minimum therefore prevents the overestimation that a single critic shows here, while the minimum itself predicts too little; on Pendulum neither changes the return. Whether a higher update ratio makes a single critic overestimate more is the subject of exercise :exref:`ex_sac-update-ratio`.
+双评论家的最小值在几乎每一次运行上都停在实现的回报以下，在其余运行上至多高出几点。单评论家在每一次运行上预测得都比双评论家最小值多，在大多数运行上比实现的回报多。每种配置的二十次运行上，这些符号都如所述成立，而差距的大小在各次运行之间相差几十点。因此最小值防止了单评论家在这里表现出的高估，而最小值本身预测得太少；在 Pendulum 上二者都不改变回报。更高的更新比是否让单评论家高估得更多，是练习 :exref:`ex_sac-update-ratio` 的题目。
 
-The pendulum is now learned from a few thousand environment steps, and a higher update ratio exchanges computation for further environment steps. Each transition still teaches the critic one number, the target of one regression, and even at ten updates per step the swing-up took a few thousand transitions. A person who has pushed a swing a few times can predict where it will go next. :numref:`sec_model_based` asks whether an agent that learns the pendulum's physics from its transitions can plan its way up from a few hundred.
+摆现在从几千个环境步里被学会，更高的更新比用计算换进一步的环境步。每一次转移仍然只教给评论家一个数，即一次回归的目标，即便每个环境步十次更新，甩起也花了几千次转移。一个把秋千推过几次的人，能预测它下一步会去哪里。:numref:`sec_model_based` 问的是，一个从自己的转移里学会摆的物理的智能体，能否凭几百次转移规划（planning）出甩上去的路。
 
-## Summary
+## 小结
 
-SAC maximizes reward plus entropy with an off-policy actor-critic. Soft policy evaluation adds $-\beta \log \pi$ to the critic's bootstrap target, and soft policy improvement moves the actor toward the reverse-KL projection of $e^{Q/\beta}$ by a pathwise gradient through the critic. A tanh squash keeps actions bounded, and its log-density needs the change-of-variables term, computed in a stable form. Twin critics with Polyak-averaged copies keep the critic from overestimating, and a learned temperature holds the entropy at a target instead of fixing an exchange rate between reward and entropy. On Pendulum, SAC swings up within about five to eleven thousand environment steps at one update per step and within about three thousand at ten, one to two orders of magnitude fewer than REINFORCE.
+SAC 用一个异策略的演员–评论家最大化奖励加熵。软策略评估把 $-\beta \log \pi$ 加进评论家的自举目标，软策略改进则用穿过评论家的路径梯度，把演员移向 $e^{Q/\beta}$ 的反向 KL 投影。tanh 压缩使动作保持有界，它的对数密度需要变量替换项，并以稳定形式计算。带 Polyak 平均副本的双评论家使评论家不至于高估，学习到的温度把熵保持在一个目标上，而不是固定奖励与熵之间的兑换率。在 Pendulum 上，SAC 在每步一次更新时大约五千到一万一千个环境步内甩起，十次更新时大约三千步内甩起，比 REINFORCE 少一到两个数量级。
 
-## Exercises
+## 练习
 
-1. **Entropy in the target.** The term $-\beta \log \pi_\theta$ in
-   :eqref:`eq_sac_target` makes the critic value entropy collected at later
-   states, whereas the entropy bonus of :numref:`sec_ppo` acts only in the
-   actor loss. Consider a start state $s_0$ with two actions, L and R, both
-   with reward $0$. Action L leads to a state $s_L$ with a single available
-   action, and action R leads to a state $s_R$ with $n$ available actions.
-   Every action at $s_L$ and at $s_R$ has reward $0$ and ends the episode.
-    1. Under :eqref:`eq_maxent_objective`, compute the optimal soft values of
-       $s_L$ and $s_R$ and the optimal probability of R at $s_0$. Evaluate the
-       probability for $n = 10$ and $\gamma = 0.99$. How does it depend on
-       $\beta$?
-    1. Suppose that the critic target omits $-\beta \log \pi_\theta$ while
-       the actor loss keeps $\beta \log \pi_\theta$. Which probability of R
-       does the actor converge to, and which objective does this variant
-       optimize?
-    1. The KL penalty of :numref:`sec_regularized` with a reference that is
-       uniform over the actions available at each state equals the entropy
-       bonus up to a constant. Repeat part a with this penalty. Why does the
-       constant change the optimal policy here, and why does it not change
-       the optimal policy on Pendulum?
+1. **目标里的熵.** :eqref:`eq_sac_target` 里的项 $-\beta \log \pi_\theta$ 让评论家为后来状态上收集到的熵赋值，而 :numref:`sec_ppo` 的熵奖励只作用在演员损失里。考虑一个起始状态 $s_0$，两个动作 L 和 R，奖励都是 $0$。动作 L 通向状态 $s_L$，那里只有一个可用动作，动作 R 通向状态 $s_R$，那里有 $n$ 个可用动作。$s_L$ 和 $s_R$ 上的每一个动作奖励都是 $0$，并结束回合。
+    1. 在 :eqref:`eq_maxent_objective` 下，计算 $s_L$ 和 $s_R$ 的最优软价值，以及 $s_0$ 处 R 的最优概率。对 $n = 10$、$\gamma = 0.99$ 求这个概率。它怎样依赖于 $\beta$？
+    1. 设评论家目标省去 $-\beta \log \pi_\theta$，而演员损失保留 $\beta \log \pi_\theta$。演员收敛到 R 的哪个概率，这个变体优化的是哪个目标？
+    1. :numref:`sec_regularized` 的 KL 惩罚，若参照在每个状态的可用动作上均匀，则在差一个常数（constant）的意义上等于熵奖励。用这个惩罚重做 a。为什么这个常数在这里改变最优策略，又为什么它不改变 Pendulum 上的最优策略？
    :exlabel:`ex_sac-entropy-in-target`
 
-1. [code] **Quadratic critic.** Near its best action $a^\star$, let a critic be
-   quadratic in a one-dimensional action,
-   $Q(s, a) = Q(s, a^\star) - \frac{h}{2} (a - a^\star)^2$ with
-   curvature $h > 0$, and let the policy be the unsquashed Gaussian
-   $\mathcal{N}(\mu, \sigma^2)$.
-    1. Maximize $\mathbb{E}_{a \sim \pi}[Q(s, a)] + \beta H(\pi)$ over $\mu$ and
-       $\sigma$. Show that the maximizer is the tilted distribution
-       $e^{Q(s, \cdot)/\beta}/Z$, so that the reverse-KL projection of
-       :numref:`subsec_sac-soft-improvement` is exact for this family.
-    1. Show that the optimal policy loses
-       $Q(s, a^\star) - \mathbb{E}_{a \sim \pi}[Q(s, a)] = \beta/2$ for every
-       $h$.
-    1. Exercise :exref:`ex_regularized-identifiability`c of
-       :numref:`sec_regularized` showed for a single decision that scaling
-       the reward has the same effect as dividing the KL coefficient by the
-       same factor. Show that, in any MDP, multiplying every reward by
-       $k > 0$ leads to the same optimal policy under
-       :eqref:`eq_maxent_objective` as dividing $\beta$ by $k$. Why must
-       a fixed $\beta$ be retuned when the units of the reward change?
-    1. Let $\beta \to 0$. What happens to $\sigma$? At $\beta = 0$ and
-       $\sigma_\theta = 0$, the loss :eqref:`eq_sac_actor` becomes
-       $-Q_w\big(s, c \tanh \mu_\theta(s)\big)$, the loss of the deterministic
-       actor of DDPG :cite:`Lillicrap.Hunt.Pritzel.ea.2016`. Where must the
-       exploration of such an agent come from? How does this limit relate to
-       problem :exref:`ex_deep-rl-gaussian-score`b of :numref:`sec_deeprl`?
-    1. Multiply every reward by $10$ before it enters the buffer, keep the
-       reported episode return unscaled, and train one seed with the fixed
-       $\beta = 0.2$ and one with the learned temperature. Use part c to
-       predict how the entropy of the first run and the final $\beta$ of the
-       second compare with the runs of :numref:`subsec_sac-entropy`, then
-       check. :citet:`Haarnoja.Zhou.Abbeel.ea.2018` show the sensitivity of
-       SAC with a fixed temperature to the reward scale in their Figure 3(b).
+1. [code] **二次评论家.** 在它的最佳动作 $a^\star$ 附近，设评论家关于一维动作是二次的，$Q(s, a) = Q(s, a^\star) - \frac{h}{2} (a - a^\star)^2$，曲率 $h > 0$，并设策略是未压缩的高斯 $\mathcal{N}(\mu, \sigma^2)$。
+    1. 对 $\mu$ 和 $\sigma$ 最大化 $\mathbb{E}_{a \sim \pi}[Q(s, a)] + \beta H(\pi)$。证明最大化者就是倾斜分布 $e^{Q(s, \cdot)/\beta}/Z$，因此 :numref:`subsec_sac-soft-improvement` 的反向 KL 投影对这个族是精确的。
+    1. 证明最优策略所损失的 $Q(s, a^\star) - \mathbb{E}_{a \sim \pi}[Q(s, a)] = \beta/2$ 对每一个 $h$ 都成立。
+    1. :numref:`sec_regularized` 的练习 :exref:`ex_regularized-identifiability`c 对单次决策表明，缩放奖励与把 KL 系数除以同一个因子效果相同。证明，在任何一个马尔可夫决策过程（Markov decision process, MDP）里，把每个奖励乘以 $k > 0$，在 :eqref:`eq_maxent_objective` 下得到与把 $\beta$ 除以 $k$ 相同的最优策略。为什么奖励的单位改变时，固定的 $\beta$ 必须重调？
+    1. 令 $\beta \to 0$。$\sigma$ 会怎样？在 $\beta = 0$ 且 $\sigma_\theta = 0$ 时，损失 :eqref:`eq_sac_actor` 变成 $-Q_w\big(s, c \tanh \mu_\theta(s)\big)$，即 DDPG 确定性演员的损失 :cite:`Lillicrap.Hunt.Pritzel.ea.2016`。这样的智能体，探索必须从哪里来？这个极限与 :numref:`sec_deeprl` 的问题 :exref:`ex_deep-rl-gaussian-score`b 有什么关系？
+    1. 在每个奖励进入缓冲区之前乘以 $10$，所报告的回合回报保持不缩放，用固定的 $\beta = 0.2$ 训练一个随机种子，再用学习到的温度训练一个。用 c 预测第一次运行的熵、第二次运行的最终 $\beta$ 与 :numref:`subsec_sac-entropy` 的运行相比如何，然后核对。:citet:`Haarnoja.Zhou.Abbeel.ea.2018` 在他们的图 3(b) 里表明，固定温度的 SAC 对奖励尺度（reward scale）敏感。
    :exlabel:`ex_sac-quadratic-critic`
 
-1. [code] **Entropy of the squashed policy.** Let
-   $u \sim \mathcal{N}(\mu, \sigma^2)$ and $a = c \tanh u$ with $c = 2$, as
-   in `SquashedGaussianPolicy`.
-    1. Use :eqref:`eq_tanh_logdet` to show that
+1. [code] **压缩策略的熵.** 设 $u \sim \mathcal{N}(\mu, \sigma^2)$，$a = c \tanh u$，$c = 2$，如 `SquashedGaussianPolicy` 中那样。
+    1. 用 :eqref:`eq_tanh_logdet` 证明
 
        $$H(\pi) = \tfrac{1}{2} \log(2 \pi e \sigma^2) + \mathbb{E}_u\big[\log(1 - \tanh^2 u)\big] + \log c.$$
 
-       At $\mu = 0$, which term grows with $\sigma$, and which one shrinks?
-    1. Evaluate $H$ at $\mu = 0$ for $\sigma \in \{0.1, 0.3, 1, 3\}$ as an
-       expectation over $u$, by Monte Carlo with `log_prob_u` or by quadrature
-       in $u$. Near which $\sigma$ does $H$ peak? Compare the peak with
-       $\log 2c$, the entropy of the uniform distribution on $[-c, c]$, which
-       no density on this interval exceeds.
-    1. Construct a freshly initialized `SquashedGaussianPolicy` for
-       Pendulum. Estimate its entropy by Monte Carlo with `sample`, averaged
-       over $1{,}000$ states visited under uniformly random torques, as in
-       the warm-up of `train_sac`. How close does the estimate come to the
-       value of part b at $\mu = 0$ and $\sigma = 1$? Which outputs of the
-       fresh network on these states explain any difference? If the actor
-       loss kept only its term $\beta \log \pi_\theta$, which value would
-       the entropy trace of :numref:`subsec_sac-entropy` approach?
+       在 $\mu = 0$ 时，哪一项随 $\sigma$ 增长，哪一项缩小？
+    1. 对 $\sigma \in \{0.1, 0.3, 1, 3\}$，在 $\mu = 0$ 处把 $H$ 作为关于 $u$ 的期望来求值，用 `log_prob_u` 做蒙特卡洛（Monte Carlo），或在 $u$ 上求积（quadrature）。$H$ 在哪个 $\sigma$ 附近达到峰值？把这个峰值与 $\log 2c$ 比较，后者是 $[-c, c]$ 上均匀分布的熵，这个区间上没有任何密度超过它。
+    1. 为 Pendulum 构造一个刚刚初始化的 `SquashedGaussianPolicy`。用 `sample` 做蒙特卡洛来估计它的熵，对均匀随机力矩下访问的 $1{,}000$ 个状态取平均，如 `train_sac` 的预热那样。估计值离 b 在 $\mu = 0$、$\sigma = 1$ 处的值有多近？这个新网络在这些状态上的哪些输出解释了任何差别？若演员损失只保留它的项 $\beta \log \pi_\theta$，:numref:`subsec_sac-entropy` 的熵轨迹会趋近哪个值？
 
-    *Adapted from Berkeley CS 285,
-    [Assignment 3](https://rail.eecs.berkeley.edu/deeprlcourse/static/homeworks/hw3.pdf),
+    *改编自 Berkeley CS 285，
+    [Assignment 3](https://rail.eecs.berkeley.edu/deeprlcourse/static/homeworks/hw3.pdf)，
     Section 3.3.*
    :exlabel:`ex_sac-squashed-entropy`
 
-1. **Off-policy without ratios.** The buffer of `train_sac` keeps every
-   transition of a run, including the $1{,}000$ uniformly random warm-up
-   actions, whereas :eqref:`eq_sac_target` and :eqref:`eq_sac_actor` draw
-   fresh actions from the current policy.
-    1. A variant of `sac_step` replaces $\tilde{a}'$ by the action that the
-       collecting policy took next, at $s'$. Which policy's value does the
-       critic then estimate, and what does the term
-       $-\beta \log \pi_\theta(a' \mid s')$ measure at such an action? Which
-       ratio would correct the target, and why can it not be computed from
-       this buffer?
-    1. Both losses average over states drawn from the buffer rather than from
-       the current policy. The Proposition of
-       :numref:`subsec_sac-soft-improvement` improves the policy at every
-       state. Why does the weighting of the states not matter for exact
-       per-state maximization? Why does it matter for an actor network of
-       limited capacity?
+1. **没有比率的异策略.** `train_sac` 的缓冲区保留一次运行的每一次转移，包括 $1{,}000$ 个均匀随机的预热动作，而 :eqref:`eq_sac_target` 和 :eqref:`eq_sac_actor` 从当前策略抽取新的动作。
+    1. `sac_step` 的一个变体用收集策略下一步在 $s'$ 采取的动作替换 $\tilde{a}'$。评论家随后估计的是哪个策略的价值，而项 $-\beta \log \pi_\theta(a' \mid s')$ 在这样的动作上度量的是什么？哪个比率会修正这个目标，为什么它不能由这个缓冲区算出来？
+    1. 两个损失都是在从缓冲区抽取的状态上取平均，而不是从当前策略。:numref:`subsec_sac-soft-improvement` 的命题在每一个状态上改进策略。为什么状态的加权对精确的逐状态最大化无关紧要？为什么它对容量（capacity）有限的演员网络就有关系？
    :exlabel:`ex_sac-off-policy-without-ratios`
 
-1. [code] **Restoring force of the Jacobian.** ● In the actor loss
-   :eqref:`eq_sac_actor`, the term $\beta \log \pi_\theta$ contains
-   $-\beta \log(1 - \tanh^2 u)$ for each action coordinate, with
-   $u = \mu_\theta(s) + \sigma_\theta(s) z$.
-    1. Use :eqref:`eq_tanh_logdet_stable` to show that this term contributes
-       $2 \beta \tanh(u)\, \partial u / \partial \theta$ to the gradient of
-       the loss. In which direction does it move $u$, and how strong can this
-       push become?
-    1. With automatic differentiation in float32, evaluate the derivative
-       with respect to $u$ of the stable form and of the guarded expression
-       `log(1 - tanh(u)**2 + 1e-6)` at $u \in \{3, 5, 7, 10, 20\}$, and
-       compare both with $-2 \tanh u$. Beyond which $|u|$ does an actor
-       trained with the guarded expression lose the push of part a?
-    1. Delete `logdet` from `log_prob_u`. Show that the remaining entropy term
-       changes the loss at the rate $-\beta/\sigma$ per unit of $\sigma$ and
-       does not depend on $\mu$. Why can the critic term of the loss not hold
-       $\sigma$ back once $u$ saturates? Which entropy does the trace report
-       if $\sigma$ reaches the clamp $e^2$, and how does that value compare
-       with the bound of problem :exref:`ex_sac-squashed-entropy`b?
-    1. Retrain one seed with the deleted term. Record the return curve, the
-       entropy trace, and the quadrature check of `squashed_logp` applied to
-       the modified density. Which of the three readings expose the error?
+1. [code] **雅可比的恢复力.** ● 在演员损失 :eqref:`eq_sac_actor` 里，项 $\beta \log \pi_\theta$ 对每个动作坐标含有 $-\beta \log(1 - \tanh^2 u)$，其中 $u = \mu_\theta(s) + \sigma_\theta(s) z$。
+    1. 用 :eqref:`eq_tanh_logdet_stable` 证明，这项对损失的梯度贡献 $2 \beta \tanh(u)\, \partial u / \partial \theta$。它把 $u$ 往哪个方向移动，这股恢复力（restoring force）能变得多强？
+    1. 用 float32 里的自动微分（automatic differentiation），求稳定形式以及防护表达式 `log(1 - tanh(u)**2 + 1e-6)` 关于 $u$ 的导数，取 $u \in \{3, 5, 7, 10, 20\}$，并把二者都与 $-2 \tanh u$ 比较。从哪个 $|u|$ 起，用防护表达式训练的演员失去 a 的那股推力？
+    1. 从 `log_prob_u` 中删去 `logdet`。证明剩下的熵项按每单位 $\sigma$ 以 $-\beta/\sigma$ 的速率改变损失，并且不依赖于 $\mu$。为什么 $u$ 一旦饱和，损失里的评论家项就拉不住 $\sigma$？若 $\sigma$ 达到钳制 $e^2$，轨迹报告的是哪个熵，这个值与问题 :exref:`ex_sac-squashed-entropy`b 的界相比如何？
+    1. 用被删去的那一项重训一个随机种子。记录回报曲线、熵轨迹，以及对修改后的密度做的 `squashed_logp` 求积核对。三个读数中哪几个暴露了这个误差？
    :exlabel:`ex_sac-jacobian-force`
 
-1. [code] **Update ratio.** The runs of
-   :numref:`subsec_sac-sample-efficiency` took one and ten updates per
-   environment step.
-    1. Train three seeds with `utd=20` for 3,000 environment steps, with
-       twin critics and with a single critic. Does the crossing come earlier
-       than at ten updates per step? Repeat with `warmup=200`.
-    1. Measure the agents of part a with `calibration`. Does the single
-       critic's gap grow from ten to twenty updates per step? Does the twin
-       minimum stay at or below the realized return?
-    1. Count the gradient steps that each run takes before it crosses
-       $-200$, at one, ten and twenty updates per step. What does a higher
-       ratio exchange for environment steps, and what limits how far the
-       exchange can go?
+1. [code] **更新比.** :numref:`subsec_sac-sample-efficiency` 的运行每个环境步取一次和十次更新。
+    1. 用 `utd=20` 训练三个随机种子，共 3,000 个环境步，双评论家与单评论家都做。越过是否比每步十次更新来得更早？再用 `warmup=200` 重复。
+    1. 用 `calibration` 测量 a 的智能体。从每步十次更新到二十次，单评论家的差距是否变大？双评论家的最小值是否停在实现的回报处或以下？
+    1. 数每次运行在越过 $-200$ 之前所走的梯度步，每步一次、十次、二十次更新各算。更高的比用什么去换环境步，又是什么限制了这种交换能走多远？
    :exlabel:`ex_sac-update-ratio`
 
-1. [extended] **Discrete soft actor-critic.** ● With a finite action set,
-   the policy network outputs the probabilities $\pi_\theta(\cdot \mid s)$
-   through a softmax, and each critic outputs one value per action, as the
-   Q-network of :numref:`sec_dqn` does :cite:`Christodoulou.2019`.
-    1. Write the critic target and the actor loss with the expectations over
-       $\tilde{a}'$ and $\tilde{a}$ computed exactly by summing over actions.
-       Which parts of `SquashedGaussianPolicy` are no longer needed? Why does
-       the actor gradient no longer require a critic that is differentiable
-       in the action?
-    1. Why is the target $\bar{H} = -\dim \mathcal{A}$ of the automatic
-       temperature in :numref:`subsec_sac-temperature` meaningless for a
-       discrete policy, and in which interval must a target for
-       $|\mathcal{A}|$ actions lie?
-    1. Implement the method on CartPole with twin critics and Polyak targets,
-       and compare its return against environment steps with `train_dqn` of
-       :numref:`sec_dqn` at the same budget and seeds.
+1. [extended] **离散的软演员–评论家.** ● 动作集有限时，策略网络经 softmax 输出概率 $\pi_\theta(\cdot \mid s)$，每个评论家对每个动作输出一个价值，正如 :numref:`sec_dqn` 的 Q 网络所做的那样 :cite:`Christodoulou.2019`。
+    1. 写下评论家目标和演员损失，其中对 $\tilde{a}'$ 和 $\tilde{a}$ 的期望通过对动作求和精确算出。`SquashedGaussianPolicy` 的哪些部分不再需要？为什么演员梯度不再要求一个对动作可微的评论家？
+    1. 为什么 :numref:`subsec_sac-temperature` 中自动温度的目标 $\bar{H} = -\dim \mathcal{A}$ 对一个离散（discrete）策略没有意义，针对 $|\mathcal{A}|$ 个动作的目标必须落在哪个区间里？
+    1. 在 CartPole 上实现这个方法，使用双评论家和 Polyak 目标，并在相同的预算和随机种子下，把它的回报对环境步与 :numref:`sec_dqn` 的 `train_dqn` 比较。
    :exlabel:`ex_sac-discrete`
 
-[Discussions](https://d2l.discourse.group/t/36805)
+[讨论](https://d2l.discourse.group/t/36805)
 
 <!-- slides -->
 
@@ -1049,17 +943,17 @@ SAC maximizes reward plus entropy with an off-policy actor-critic. Soft policy e
 ::: {.cover}
 [Dive into Deep Learning · §15.5]{.kicker}
 
-Continuous Control: DDPG, TD3, and Soft Actor–Critic<br>**maximum-entropy RL · pathwise gradients · squashed Gaussian Jacobian · twin critics · automatic temperature · update-to-data ratio**
+连续控制：DDPG、TD3 与软演员–评论家（Continuous Control: DDPG, TD3, and Soft Actor–Critic）<br>**最大熵强化学习 · 路径梯度 · 压缩高斯的雅可比 · 双评论家 · 自动温度 · 更新对数据比**
 :::
 :::
 
-::: {.slide title="Why Continuous Control Needs Replay and Pathwise Slopes"}
-[Motivation]{.kicker}
+::: {.slide title="为什么连续控制需要回放和路径斜率（Why Continuous Control Needs Replay and Pathwise Slopes）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Why DQN Cannot Apply Directly:** With continuous torques $u \in [-2, 2]$, evaluating $\max_{u'} Q_w(s', u')$ inside every Bellman target requires an inner optimization problem at every step.
-- **Pathwise Actor + Replay:** We keep DQN's replay buffer and target networks, and train an actor $\tilde{a}_\theta(s, z)$ to climb $\partial Q_w(s, a)/\partial a$ directly—cutting Pendulum's sample cost from $\sim 300{,}000$ to $\sim 3{,}000$ steps.
+- **为什么深度 Q 网络不能直接套用：** 连续力矩 $u \in [-2, 2]$ 时，在每一个 Bellman 目标内部求 $\max_{u'} Q_w(s', u')$，每一步都要解一个内层优化（inner optimization）问题。
+- **路径演员 + 回放：** 我们保留深度 Q 网络的回放缓冲区和目标网络，并训练一个演员 $\tilde{a}_\theta(s, z)$ 直接顺着 $\partial Q_w(s, a)/\partial a$ 往上爬——把 Pendulum 的样本代价从 $\sim 300{,}000$ 步砍到 $\sim 3{,}000$ 步。
 :::
 
 ::: {.col .fig .big}
@@ -1068,14 +962,14 @@ Continuous Control: DDPG, TD3, and Soft Actor–Critic<br>**maximum-entropy RL �
 :::
 :::
 
-::: {.slide title="From DDPG and TD3 to Soft Actor–Critic (SAC)"}
-[Algorithmic Evolution]{.kicker}
+::: {.slide title="从 DDPG 和 TD3 到软演员–评论家（SAC）（From DDPG and TD3 to Soft Actor–Critic (SAC)）"}
+[算法的演进]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **DDPG (2016):** Deterministic actor $\mu_\theta(s)$ + single critic $Q_{w^-}$; brittle because the actor exploits narrow peaks of critic error.
-- **TD3 (2018):** Adds **twin critics** $\min_{j=1,2} Q_{w_j^-}(s', \tilde{a}')$ to eliminate upward maximization bias, but still relies on ad-hoc exploration noise.
-- **SAC (2018):** Pairs twin critics with a **stochastic squashed Gaussian actor** and maximum-entropy reward $-\beta \log \pi_\theta$.
+- **DDPG（2016）：** 确定性演员 $\mu_\theta(s)$ 加单个评论家 $Q_{w^-}$；很脆，因为演员利用评论家误差的窄峰。
+- **TD3（2018）：** 加上**双评论家** $\min_{j=1,2} Q_{w_j^-}(s', \tilde{a}')$，以消除向上的最大化偏差，但仍然依赖临时加上的探索噪声。
+- **SAC（2018）：** 把双评论家与一个**随机的压缩高斯演员**以及最大熵奖励 $-\beta \log \pi_\theta$ 配在一起。
 :::
 
 ::: {.col .fig .big}
@@ -1084,15 +978,15 @@ Continuous Control: DDPG, TD3, and Soft Actor–Critic<br>**maximum-entropy RL �
 :::
 :::
 
-::: {.slide title="The Maximum-Entropy Reinforcement Learning Objective"}
-[Maximum-Entropy RL]{.kicker}
+::: {.slide title="最大熵强化学习目标（The Maximum-Entropy Reinforcement Learning Objective）"}
+[最大熵强化学习]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$J(\pi) = \mathbb{E}_{\pi}\Big[\sum_{t \ge 0} \gamma^t \big(r_t + \beta\, H(\pi(\cdot \mid s_t))\big)\Big]$$
 
-- **Temperature $\beta > 0$:** Sets the exchange rate in units of reward per nat of differential entropy $H(\pi) = -\mathbb{E}[\log \pi(a \mid s)]$.
-- **Future entropy credit:** Paying $\beta H(\pi(\cdot \mid s'))$ inside the critic target rewards actions that lead to high-entropy, multi-option future states.
+- **温度 $\beta > 0$：** 以每奈特微分熵多少奖励为单位设定兑换率，$H(\pi) = -\mathbb{E}[\log \pi(a \mid s)]$。
+- **未来熵的功劳：** 在评论家目标里支付 $\beta H(\pi(\cdot \mid s'))$，奖励那些通向高熵、多种选择的未来状态的动作。
 :::
 
 ::: {.col .fig}
@@ -1101,27 +995,27 @@ $$J(\pi) = \mathbb{E}_{\pi}\Big[\sum_{t \ge 0} \gamma^t \big(r_t + \beta\, H(\pi
 :::
 :::
 
-::: {.slide title="Two Actions by Hand: Exact Single-Sample Soft Values"}
-[Concrete Intuition]{.kicker}
+::: {.slide title="手工算两个动作：精确的单样本软价值（Two Actions by Hand: Exact Single-Sample Soft Values）"}
+[具体直觉]{.kicker}
 
-Consider a single state with two actions of value $Q = (1, 0)$ at temperature $\beta = 0.5$. By §{sec_regularized}, the tilted optimum is $\pi^\star \propto e^{Q/\beta} = (e^2, 1)/(e^2 + 1) = (0.88, 0.12)$ with soft value $\beta \log(e^2 + 1) = 1.063$:
+考虑单个状态，两个动作的价值为 $Q = (1, 0)$，温度 $\beta = 0.5$。由 §{sec_regularized}，倾斜最优是 $\pi^\star \propto e^{Q/\beta} = (e^2, 1)/(e^2 + 1) = (0.88, 0.12)$，软价值为 $\beta \log(e^2 + 1) = 1.063$：
 
 @!sac-soft-evaluation-one-new-term-in-the-target
 
 ::: {.d2l-note .rule}
-**Zero-Variance Property at $\pi^\star$:** At the tilted optimum $\pi^\star(a) = e^{Q(a)/\beta}/Z$, the soft bracket $Q(a) - \beta \log \pi^\star(a) = \beta \log Z = 1.063$ takes the **exact same value for every action $a$**.
+**$\pi^\star$ 处的零方差（zero-variance）性质：** 在倾斜最优 $\pi^\star(a) = e^{Q(a)/\beta}/Z$ 处，软括号 $Q(a) - \beta \log \pi^\star(a) = \beta \log Z = 1.063$ 对**每一个动作 $a$ 取完全相同的值**。
 :::
 :::
 
-::: {.slide title="Soft Policy Evaluation: One Fresh Action in the Target"}
-[Soft Policy Evaluation]{.kicker}
+::: {.slide title="软策略评估：目标里的一个新动作（Soft Policy Evaluation: One Fresh Action in the Target）"}
+[软策略评估]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$y = r + \gamma\,(1 - \textrm{term})\Big(Q_{w^-}(s', \tilde{a}') - \beta \log \pi_\theta(\tilde{a}' \mid s')\Big)$$
 
-- **Zero importance ratios needed:** Transition $(s, a, r, s')$ is drawn from replay, while continuation $\tilde{a}' \sim \pi_\theta(\cdot \mid s')$ is sampled *freshly* from the live policy.
-- **Contraction guarantee:** Exact soft policy evaluation is a $\gamma$-contraction for bounded rewards and entropies.
+- **不需要重要性比：** 转移 $(s, a, r, s')$ 从回放中抽取，而延续 $\tilde{a}' \sim \pi_\theta(\cdot \mid s')$ 则从当前策略*重新*采样。
+- **收缩保证：** 对有界的奖励和熵，精确的软策略评估是一个 $\gamma$-收缩（contraction）。
 :::
 
 ::: {.col .fig}
@@ -1130,25 +1024,25 @@ $$y = r + \gamma\,(1 - \textrm{term})\Big(Q_{w^-}(s', \tilde{a}') - \beta \log \
 :::
 :::
 
-::: {.slide title="Soft Policy Improvement via Reverse-KL Projection"}
-[Soft Policy Improvement]{.kicker}
+::: {.slide title="经由反向 KL 投影的软策略改进（Soft Policy Improvement via Reverse-KL Projection）"}
+[软策略改进]{.kicker}
 
-At each state $s$, maximizing $\mathbb{E}_{a \sim \pi}[Q_w(s, a)] + \beta H(\pi(\cdot \mid s))$ is equivalent to minimizing the **reverse KL divergence** to the Boltzmann distribution $e^{Q_w(s, \cdot)/\beta} / Z(s)$:
+在每个状态 $s$，最大化 $\mathbb{E}_{a \sim \pi}[Q_w(s, a)] + \beta H(\pi(\cdot \mid s))$ 等价于把到玻尔兹曼分布（Boltzmann distribution）$e^{Q_w(s, \cdot)/\beta} / Z(s)$ 的**反向 KL 散度**最小化：
 
 $$L_\pi(\theta) = \mathbb{E}_{s \sim \mathcal{D},\, z \sim \mathcal{N}(0, I)}\Big[\beta \log \pi_\theta\big(\tilde{a}_\theta(s, z) \mid s\big) - Q_w\big(s, \tilde{a}_\theta(s, z)\big)\Big]$$
 
-- **Mode-Seeking Behavior:** When $Q_w(s, \cdot)$ has two separated peaks, minimizing reverse KL $D_{\textrm{KL}}(\pi_\theta \Vert e^{Q/\beta}/Z)$ penalizes placing probability mass in the valley between them, so a unimodal policy cleanly locks onto one peak.
-- **Reparameterization (Pathwise Gradient):** Writing $\tilde{a}_\theta(s, z) = c \tanh\big(\mu_\theta(s) + \sigma_\theta(s) z\big)$ allows $\nabla_\theta L_\pi(\theta)$ to flow directly through $\partial Q_w(s, a) / \partial a$ via the chain rule.
-- **Soft Policy Improvement Theorem:** If each state's reverse-KL projection improves on $\pi_{\textrm{old}}$, then $V^{\pi_{\textrm{new}}}(s) \ge V^{\pi_{\textrm{old}}}(s)$ holds across all states $s$.
+- **寻求模式（mode-seeking）的行为：** 当 $Q_w(s, \cdot)$ 有两个分开的峰时，最小化反向 KL $D_{\textrm{KL}}(\pi_\theta \Vert e^{Q/\beta}/Z)$ 会惩罚把概率质量放进它们之间的谷里，于是一个单峰（unimodal）策略干净地锁在其中一个峰上。
+- **重参数化（路径梯度）：** 写成 $\tilde{a}_\theta(s, z) = c \tanh\big(\mu_\theta(s) + \sigma_\theta(s) z\big)$，就让 $\nabla_\theta L_\pi(\theta)$ 能经由链式法则（chain rule）直接穿过 $\partial Q_w(s, a) / \partial a$。
+- **软策略改进定理：** 若每个状态上的反向 KL 投影都改进了 $\pi_{\textrm{old}}$，则对所有状态 $s$ 都有 $V^{\pi_{\textrm{new}}}(s) \ge V^{\pi_{\textrm{old}}}(s)$。
 :::
 
-::: {.slide title="Why Hard Clipping Breaks the Pathwise Gradient"}
-[Bounded Continuous Actions]{.kicker}
+::: {.slide title="为什么硬裁剪会破坏路径梯度（Why Hard Clipping Breaks the Pathwise Gradient）"}
+[有界的连续动作]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Why hard clipping fails:** For $|u| > c$, $\frac{d}{du}\textrm{clip}(u, -c, c) = 0$ kills the pathwise actor gradient, and piling tail mass at $\pm c$ makes the continuous density $\log \pi(a \mid s)$ undefined.
-- **Smooth squashed Gaussian:** Sampling $u \sim \mathcal{N}(\mu_\theta(s), \sigma_\theta(s)^2)$ and setting $a = c\tanh(u) \in (-c, c)$ keeps $da/du = c(1 - \tanh^2 u) > 0$ everywhere.
+- **为什么硬裁剪（hard clipping）会失败：** 对 $|u| > c$，$\frac{d}{du}\textrm{clip}(u, -c, c) = 0$ 杀掉路径演员梯度，把尾部质量堆在 $\pm c$ 则使连续密度 $\log \pi(a \mid s)$ 没有定义。
+- **光滑的压缩高斯：** 采样 $u \sim \mathcal{N}(\mu_\theta(s), \sigma_\theta(s)^2)$ 并令 $a = c\tanh(u) \in (-c, c)$，就使 $da/du = c(1 - \tanh^2 u) > 0$ 处处成立。
 :::
 
 ::: {.col .fig .big}
@@ -1157,14 +1051,14 @@ $$L_\pi(\theta) = \mathbb{E}_{s \sim \mathcal{D},\, z \sim \mathcal{N}(0, I)}\Bi
 :::
 :::
 
-::: {.slide title="The Tanh Change-of-Variables Jacobian"}
-[Density Derivation]{.kicker}
+::: {.slide title="tanh 变量替换的雅可比（The Tanh Change-of-Variables Jacobian）"}
+[密度推导]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Because $a_i = c \tanh(u_i)$ compresses intervals near the boundaries $\pm c$ by the Jacobian factor $da_i / du_i = c(1 - \tanh^2 u_i)$, conservation of probability $\pi(a)\,da = \mathcal{N}(u; \mu, \sigma)\,du$ yields:
+- 因为 $a_i = c \tanh(u_i)$ 以雅可比因子 $da_i / du_i = c(1 - \tanh^2 u_i)$ 压缩 $\pm c$ 边界附近的区间，概率守恒（conservation of probability）$\pi(a)\,da = \mathcal{N}(u; \mu, \sigma)\,du$ 给出：
   $$\log \pi(a \mid s) = \sum_{i=1}^d \Big[\log \mathcal{N}(u_i; \mu_i, \sigma_i) - \log(1 - \tanh^2 u_i) - \log c\Big]$$
-- Near $a = \pm 2$, compressing the upper tail of $u$ produces a boundary density spike; omitting the Jacobian misses this pile-up and integrates to $1.13 \neq 1$.
+- 在 $a = \pm 2$ 附近，压缩 $u$ 的上尾产生一个边界密度尖峰；省掉雅可比就漏掉这处堆积，积分得到 $1.13 \neq 1$。
 :::
 
 ::: {.col .fig}
@@ -1173,42 +1067,42 @@ $$L_\pi(\theta) = \mathbb{E}_{s \sim \mathcal{D},\, z \sim \mathcal{N}(0, I)}\Bi
 :::
 :::
 
-::: {.slide title="Implementing the Squashed Gaussian Policy"}
-[Policy Implementation]{.kicker}
+::: {.slide title="实现压缩高斯策略（Implementing the Squashed Gaussian Policy）"}
+[策略实现]{.kicker}
 
-`SquashedGaussianPolicy` wraps a 2-layer ReLU trunk and state-dependent mean and log-std heads (`state_std=True`), computing $\log \pi(a \mid s)$ directly from the pre-squash draw $u$ without ever calling `arctanh`:
+`SquashedGaussianPolicy` 包住一个两层 ReLU 主干和依赖状态的均值头与对数标准差头（`state_std=True`），直接从压缩之前的抽取 $u$ 计算 $\log \pi(a \mid s)$，从不调用 `arctanh`：
 
 @-sac-the-change-of-variables[1-12]
 :::
 
-::: {.slide title="Implementing the Squashed Gaussian Policy (cont.)"}
-[Policy Implementation]{.kicker}
+::: {.slide title="实现压缩高斯策略（续）（Implementing the Squashed Gaussian Policy (cont.)）"}
+[策略实现]{.kicker}
 
-The change of variables: `log_prob_u` scores the pre-squash draw $u$, and `sample` draws a reparameterized action with its log-probability:
+变量替换：`log_prob_u` 给压缩之前的抽取 $u$ 打分，`sample` 抽取一个带对数概率的重参数化动作：
 
 @-sac-the-change-of-variables[14-25]
 :::
 
-::: {.slide title="Implementing the Squashed Gaussian Policy (acting)"}
-[Policy Implementation]{.kicker}
+::: {.slide title="实现压缩高斯策略（行动）（Implementing the Squashed Gaussian Policy (acting)）"}
+[策略实现]{.kicker}
 
-Acting in the environment takes numpy states: `_draw` samples $u$ from the head with the noise of `rng`, and `act` squashes it:
+在环境中行动接收的是 numpy 状态：`_draw` 用 `rng` 的噪声从头中采样 $u$，`act` 把它压缩：
 
 @-sac-the-change-of-variables[27-37]
 :::
 
-::: {.slide title="Implementing the Squashed Gaussian Policy (acting, cont.)"}
-[Policy Implementation]{.kicker}
+::: {.slide title="实现压缩高斯策略（行动，续）（Implementing the Squashed Gaussian Policy (acting, cont.)）"}
+[策略实现]{.kicker}
 
-`act_logp` also returns $\log \pi(a \mid s)$, and `act_greedy` squashes the mean for evaluation:
+`act_logp` 还返回 $\log \pi(a \mid s)$，`act_greedy` 为评估而压缩均值：
 
 @sac-the-change-of-variables[38-]
 :::
 
-::: {.slide title="Numerically Stable Log-Determinant and Quadrature Check"}
-[Numerical Precision]{.kicker}
+::: {.slide title="数值稳定的对数行列式与求积核对（Numerically Stable Log-Determinant and Quadrature Check）"}
+[数值精度]{.kicker}
 
-In `float32`, $\tanh(u)$ rounds to $1.000000$ for $|u| \ge 10$, making $\log(1 - \tanh^2 u) = -\infty$ (while a naive $+10^{-6}$ guard freezes at $-13.82$ and kills the restoring gradient $-2\tanh u$). Algebraic rewriting eliminates the catastrophic cancellation:
+在 `float32` 中，$|u| \ge 10$ 时 $\tanh(u)$ 舍入为 $1.000000$，使 $\log(1 - \tanh^2 u) = -\infty$（而一个朴素的 $+10^{-6}$ 防护会冻在 $-13.82$，并杀掉恢复梯度 $-2\tanh u$）。代数改写消除了灾难性抵消（catastrophic cancellation）：
 
 $$\log\big(1 - \tanh^2 u\big) = \log \frac{4 e^{-2u}}{(1 + e^{-2u})^2} = 2\big(\log 2 - u - \operatorname{softplus}(-2u)\big)$$
 
@@ -1217,14 +1111,14 @@ $$\log\big(1 - \tanh^2 u\big) = \log \frac{4 e^{-2u}}{(1 + e^{-2u})^2} = 2\big(\
 @!sac-the-stable-form-and-what-the-epsilon-hides-2
 :::
 
-::: {.slide title="Twin Critics and Polyak-Averaged Target Networks"}
-[Critic Architecture]{.kicker}
+::: {.slide title="双评论家与 Polyak 平均的目标网络（Twin Critics and Polyak-Averaged Target Networks）"}
+[评论家结构]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Clipped Double-Q (Twin Critics):** Because an actor climbing $\nabla_a Q_w(s, a)$ systematically seeks out overestimated actions, SAC trains two independent critics $Q_{w_1}, Q_{w_2}$ and takes their **pointwise minimum** in both the target and the actor loss:
+- **裁剪双 Q（clipped double-Q）：** 因为一个顺着 $\nabla_a Q_w(s, a)$ 往上爬的演员会系统地去找被高估的动作，SAC 训练两个独立的评论家 $Q_{w_1}, Q_{w_2}$，并在目标和演员损失里都取它们的**逐点最小值**：
   $$y = r + \gamma(1 - \textrm{term})\Big(\min_{j=1,2} Q_{w_j^-}(s', \tilde{a}') - \beta \log \pi_\theta(\tilde{a}' \mid s')\Big)$$
-- **Polyak Averaging ($\nu = 0.005$):** Instead of hard jumps every $250$ steps, target weights drift after every update: $w_j^- \leftarrow \nu w_j + (1 - \nu) w_j^-$ (half-life $\ln 2 / \nu \approx 139$ updates).
+- **Polyak 平均（$\nu = 0.005$）：** 不再每 $250$ 步硬跳一次，目标权重在每次更新之后漂移：$w_j^- \leftarrow \nu w_j + (1 - \nu) w_j^-$（半衰期 $\ln 2 / \nu \approx 139$ 次更新）。
 :::
 
 ::: {.col .fig}
@@ -1233,15 +1127,15 @@ $$\log\big(1 - \tanh^2 u\big) = \log \frac{4 e^{-2u}}{(1 + e^{-2u})^2} = 2\big(\
 :::
 :::
 
-::: {.slide title="Automatic Temperature Tuning via Dual Gradient Descent"}
-[Entropy Constraint]{.kicker}
+::: {.slide title="经由对偶梯度下降的自动温度调节（Automatic Temperature Tuning via Dual Gradient Descent）"}
+[熵约束]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$J(\beta) = -\log \beta\, \mathbb{E}_{s \sim \mathcal{D},\, a \sim \pi_\theta}\big[\log \pi_\theta(a \mid s) + \bar{H}\big]$$
 
-- **Target entropy $\bar{H} = -\dim(\mathcal{A})$:** Enforces $-1.0\text{ nat}$ on Pendulum independently of reward scaling.
-- **Automatic feedback loop:** With $\partial J / \partial \log\beta = \hat{H}_{\textrm{batch}} - \bar{H}$, excess randomness ($\hat{H} > \bar{H}$) lowers $\log\beta$, while narrow entropy ($\hat{H} < \bar{H}$) raises $\log\beta$.
+- **目标熵 $\bar{H} = -\dim(\mathcal{A})$：** 在 Pendulum 上强制 $-1.0\text{ nat}$，与奖励尺度无关。
+- **自动反馈回路（feedback loop）：** 由 $\partial J / \partial \log\beta = \hat{H}_{\textrm{batch}} - \bar{H}$，过多的随机（$\hat{H} > \bar{H}$）降低 $\log\beta$，偏窄的熵（$\hat{H} < \bar{H}$）则提高 $\log\beta$。
 :::
 
 ::: {.col .fig}
@@ -1250,69 +1144,69 @@ $$J(\beta) = -\log \beta\, \mathbb{E}_{s \sim \mathcal{D},\, a \sim \pi_\theta}\
 :::
 :::
 
-::: {.slide title="The SoftActorCritic Container and Loss Functions"}
-[Modular Components]{.kicker}
+::: {.slide title="SoftActorCritic 容器与损失函数（The SoftActorCritic Container and Loss Functions）"}
+[模块化组件]{.kicker}
 
-`SoftActorCritic` packages the squashed Gaussian actor, the twin action-value critics $Q_{w_1}, Q_{w_2}$ (taking concatenated $[s, a] \in \mathbb{R}^4$), their Polyak target copies, and $\log \beta$:
+`SoftActorCritic` 装入压缩高斯演员、双动作价值评论家 $Q_{w_1}, Q_{w_2}$（接收拼接后的 $[s, a] \in \mathbb{R}^4$）、它们的 Polyak 目标副本，以及 $\log \beta$：
 
 @sac-the-update-step-and-the-loop-2
 :::
 
-::: {.slide title="Executing One Complete SAC Update Step" layout="tight" only="pytorch"}
-[The Update Step]{.kicker}
+::: {.slide title="执行一次完整的 SAC 更新步（Executing One Complete SAC Update Step）" layout="tight" only="pytorch"}
+[更新步]{.kicker}
 
-Each call to `sac_step` regresses both critics onto the shared twin-minimum soft target $y$, updates the actor via the pathwise gradient of $\beta \log \pi_\theta - \min_j Q_{w_j}$, updates $\log \beta$ so that the policy entropy tracks $\bar{H} = -1$, and blends the target networks by $\nu = 0.005$:
+每次调用 `sac_step`，都把两个评论家回归到共享的、双评论家最小值的软目标 $y$，经由 $\beta \log \pi_\theta - \min_j Q_{w_j}$ 的路径梯度更新演员，更新 $\log \beta$ 使策略熵跟上 $\bar{H} = -1$，并以 $\nu = 0.005$ 混合目标网络：
 
 @-sac-one-update-1[1-16]
 :::
 
-::: {.slide title="Executing One Complete SAC Update Step (cont.)" layout="tight" only="pytorch"}
-[The Update Step]{.kicker}
+::: {.slide title="执行一次完整的 SAC 更新步（续）（Executing One Complete SAC Update Step (cont.)）" layout="tight" only="pytorch"}
+[更新步]{.kicker}
 
-The temperature step adjusts $\log \beta$ to push the policy entropy toward its target, and Polyak averaging drifts the target critics:
+温度步调整 $\log \beta$，把策略熵推向它的目标，Polyak 平均则让目标评论家漂移：
 
 @sac-one-update-1[17-]
 :::
 
-::: {.slide title="Executing One Complete SAC Update Step" layout="tight" only="jax"}
-[The Update Step]{.kicker}
+::: {.slide title="执行一次完整的 SAC 更新步（Executing One Complete SAC Update Step）" layout="tight" only="jax"}
+[更新步]{.kicker}
 
-Each call to `sac_step` regresses both critics onto the shared twin-minimum soft target $y$, updates the actor via the pathwise gradient of $\beta \log \pi_\theta - \min_j Q_{w_j}$, updates $\log \beta$ so that the policy entropy tracks $\bar{H} = -1$, and blends the target networks by $\nu = 0.005$:
+每次调用 `sac_step`，都把两个评论家回归到共享的、双评论家最小值的软目标 $y$，经由 $\beta \log \pi_\theta - \min_j Q_{w_j}$ 的路径梯度更新演员，更新 $\log \beta$ 使策略熵跟上 $\bar{H} = -1$，并以 $\nu = 0.005$ 混合目标网络：
 
 @-sac-one-update-1[1-13]
 :::
 
-::: {.slide title="Executing One Complete SAC Update Step (cont.)" layout="tight" only="jax"}
-[The Update Step]{.kicker}
+::: {.slide title="执行一次完整的 SAC 更新步（续）（Executing One Complete SAC Update Step (cont.)）" layout="tight" only="jax"}
+[更新步]{.kicker}
 
-The temperature step adjusts $\log \beta$ to push the policy entropy toward its target, and Polyak averaging drifts the target critics:
+温度步调整 $\log \beta$，把策略熵推向它的目标，Polyak 平均则让目标评论家漂移：
 
 @sac-one-update-1[14-]
 :::
 
-::: {.slide title="The Off-Policy Continuous Training Loop"}
-[Training Loop]{.kicker}
+::: {.slide title="异策略的连续训练循环（The Off-Policy Continuous Training Loop）"}
+[训练循环]{.kicker}
 
-After `warmup = 1000` uniformly random steps, `train_sac` executes `utd` (**update-to-data ratio**) gradient steps per environment step—allowing us to trade compute for real-world interaction:
+在 `warmup = 1000` 步均匀随机之后，`train_sac` 每个环境步执行 `utd`（**更新对数据比**）次梯度步——于是可以用计算去换真实世界里的交互：
 
 @-sac-the-update-step-and-the-loop-3[1-11]
 :::
 
-::: {.slide title="The Off-Policy Continuous Training Loop (cont.)"}
-[Training Loop]{.kicker}
+::: {.slide title="异策略的连续训练循环（续）（The Off-Policy Continuous Training Loop (cont.)）"}
+[训练循环]{.kicker}
 
-Each environment step acts (uniformly during warm-up), stores the transition, and runs `utd` updates; episode ends report return, entropy, and $\beta$:
+每一个环境步都去行动（预热期间是均匀的），存下这次转移，并跑 `utd` 次更新；回合结束时报告回报、熵和 $\beta$：
 
 @sac-the-update-step-and-the-loop-3[12-]
 :::
 
-::: {.slide title="Sample Efficiency on Pendulum: UTD 1 vs. UTD 10"}
-[Sample Efficiency]{.kicker}
+::: {.slide title="Pendulum 上的样本效率：UTD 1 对 UTD 10（Sample Efficiency on Pendulum: UTD 1 vs. UTD 10）"}
+[样本效率]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **1 Update per Step (`UTD 1`):** Crosses $-200$ in **$5{,}400$ to $11{,}200$ steps** over 20 seeds ($5{,}400$–$6{,}600$ on the three shown)—nearly $50\times$ fewer steps than REINFORCE.
-- **10 Updates per Step (`UTD 10`):** Crosses $-200$ in **$2{,}400$ to $4{,}000$ steps** over 20 seeds ($2{,}400$–$2{,}600$ on the three shown, near the $2{,}000$-step warm-up + window floor), paying $\sim 3\times$ more gradient steps up to the crossing.
+- **每步 1 次更新（`UTD 1`）：** 在 20 个随机种子上于 **$5{,}400$ 到 $11{,}200$ 步**越过 $-200$（所示三个为 $5{,}400$–$6{,}600$）——步数几乎比 REINFORCE 少 $50\times$。
+- **每步 10 次更新（`UTD 10`）：** 在 20 个随机种子上于 **$2{,}400$ 到 $4{,}000$ 步**越过 $-200$（所示三个为 $2{,}400$–$2{,}600$，靠近 $2{,}000$ 步的预热加窗口下限），直到越过为止多付出 $\sim 3\times$ 的梯度步。
 :::
 
 ::: {.col .fig}
@@ -1321,25 +1215,25 @@ Each environment step acts (uniformly during warm-up), stores the transition, an
 :::
 :::
 
-::: {.slide title="Diagnosing the Early Return Dip: Damping Before Pumping"}
-[Behavioral Analysis]{.kicker}
+::: {.slide title="诊断早期的回报下跌：先阻尼，再注入能量（Diagnosing the Early Return Dip: Damping Before Pumping）"}
+[行为分析]{.kicker}
 
-Why do returns drop from the random policy's $-1{,}200$ down to $-1{,}700$ around step $2{,}000$ before climbing to $-170$? Comparing the $2{,}000$-step actor against three analytic controllers explains the dip:
+为什么回报会从随机策略的 $-1{,}200$ 掉到第 $2{,}000$ 步附近的 $-1{,}700$，然后才爬向 $-170$？把 $2{,}000$ 步时的演员与三个解析（analytic）控制器比较，就解释了这次下跌：
 
 @!sac-return-against-environment-steps-2
 
 ::: {.d2l-note}
-**Myopic Damping Phase:** At $2{,}000$ steps, the young critic has only propagated rewards a few steps ahead, where reducing angular velocity cost $0.1\dot\vartheta^2$ dominates. The actor therefore **damps motion** ($|\dot\vartheta| < 1\text{ rad/s}$), leaving the pendulum hanging still at the bottom ($\cos\vartheta \approx -0.93$, costing $\pi^2 \approx 9.9$ per step) until multi-step swing-up value propagates.
+**短视（myopic）的阻尼阶段：** 在 $2{,}000$ 步，年轻的评论家只把奖励向前传播了几步，此时降低角速度代价 $0.1\dot\vartheta^2$ 占主导。演员于是**阻尼运动**（$|\dot\vartheta| < 1\text{ rad/s}$），把摆静止地留在底部（$\cos\vartheta \approx -0.93$，每步代价 $\pi^2 \approx 9.9$），直到多步甩起的价值传播过来。
 :::
 :::
 
-::: {.slide title="Policy Entropy Dynamics: Learned vs. Fixed Beta"}
-[Entropy Trajectory]{.kicker}
+::: {.slide title="策略熵的动态：学习到的与固定的 Beta（Policy Entropy Dynamics: Learned vs. Fixed Beta）"}
+[熵轨迹]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Learned $\beta$ (blue):** Smoothly brings policy entropy from about $+1.3\text{ nats}$ down onto the target $\bar{H} = -1.0\text{ nat}$ and holds it flat from $15{,}000$ steps onward.
-- **Fixed $\beta = 0.2$ (orange):** Entropy dips to a few tenths of a nat below zero during swing-up learning, then **rebounds upward** once balancing is mastered—because a balanced critic has flat curvature $h$, and a quadratic critic's optimal Gaussian variance scales as $\sigma^2 = \beta / h$.
+- **学习到的 $\beta$（蓝色）：** 把策略熵从大约 $+1.3\text{ nats}$ 平滑地带到目标 $\bar{H} = -1.0\text{ nat}$ 上，并从 $15{,}000$ 步起保持平坦。
+- **固定的 $\beta = 0.2$（橙色）：** 熵在学习甩起期间掉到零以下零点几奈特，掌握平衡之后又**向上回升**——因为平衡时的评论家曲率 $h$ 是平的，而二次评论家的最优高斯方差按 $\sigma^2 = \beta / h$ 缩放。
 :::
 
 ::: {.col .fig}
@@ -1348,12 +1242,12 @@ Why do returns drop from the random policy's $-1{,}200$ down to $-1{,}700$ aroun
 :::
 :::
 
-::: {.slide title="Dual Temperature Trajectory and Sampling Cost" layout="tight"}
-[Temperature & Evaluation]{.kicker}
+::: {.slide title="对偶温度轨迹与采样代价（Dual Temperature Trajectory and Sampling Cost）" layout="tight"}
+[温度与评估]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Log-Linear Decay:** While $\hat{H} > -1$, Adam steps $\log \beta$ downward by its learning rate $\approx 3 \times 10^{-4}$ per update, matching the predicted $e^{-1.8} \approx 0.17$ at $6{,}000$ updates ($7\text{k}$ env steps) before settling near $0.03$.
+- **对数线性（log-linear）衰减：** 当 $\hat{H} > -1$ 时，Adam 每次更新都以它的学习率把 $\log \beta$ 向下走 $\approx 3 \times 10^{-4}$，在 $6{,}000$ 次更新（$7\text{k}$ 个环境步）处与预测的 $e^{-1.8} \approx 0.17$ 相符，然后停在 $0.03$ 附近。
 :::
 
 ::: {.col}
@@ -1362,12 +1256,12 @@ Why do returns drop from the random policy's $-1{,}200$ down to $-1{,}700$ aroun
 :::
 :::
 
-::: {.slide title="Dual Temperature Trajectory and Sampling Cost (cont.)" layout="tight"}
-[Temperature & Evaluation]{.kicker}
+::: {.slide title="对偶温度轨迹与采样代价（续）（Dual Temperature Trajectory and Sampling Cost (cont.)）" layout="tight"}
+[温度与评估]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Zero-Cost Exploration at Convergence:** Evaluating the deterministic mean action $c\tanh\mu_\theta(s)$ vs. stochastic sampling shows that state-dependent spread costs at most $\sim 10$ return points.
+- **收敛处的零代价探索：** 比较确定性平均动作 $c\tanh\mu_\theta(s)$ 与随机采样可见，依赖状态的展宽至多花费 $\sim 10$ 个回报点。
 :::
 
 ::: {.col}
@@ -1376,44 +1270,44 @@ Why do returns drop from the random policy's $-1{,}200$ down to $-1{,}700$ aroun
 :::
 :::
 
-::: {.slide title="Critic Calibration: Twin Minimum vs. Single Critic"}
-[Value Calibration]{.kicker}
+::: {.slide title="评论家校准：双评论家最小值对单评论家（Critic Calibration: Twin Minimum vs. Single Critic）"}
+[价值校准]{.kicker}
 
-Comparing the start-state prediction $\min_j Q_{w_j}(s_0, a_0)$ against the realized 200-step discounted soft return $\sum_{t=0}^{199} \gamma^t (r_t - \beta \log \pi_\theta(a_t \mid s_t))$ reveals what the twin-critic minimum prevents:
+把起始状态的预测 $\min_j Q_{w_j}(s_0, a_0)$ 与实现的 200 步折扣软回报 $\sum_{t=0}^{199} \gamma^t (r_t - \beta \log \pi_\theta(a_t \mid s_t))$ 比较，就看出双评论家的最小值防止了什么：
 
 @!sac-honest-promises-predicted-against-delivered
 
 ::: {.d2l-note}
-While both reach $-200$ on Pendulum, the **single critic systematically overestimates** the true soft return on nearly every seed, whereas the **twin minimum** sits below the realized return on almost every run (at most a few points above).
+二者在 Pendulum 上都达到 $-200$，但**单评论家系统地高估**几乎每一个随机种子上的真实软回报，而**双评论家最小值**在几乎每一次运行上都停在实现的回报以下（至多高出几点）。
 :::
 :::
 
-::: {.slide title="Concept Check: Limits, Curvature, and Jacobian Forces"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：极限、曲率与雅可比的力（Concept Check: Limits, Curvature, and Jacobian Forces）"}
+[检验你的理解]{.kicker}
 
-Test your understanding of SAC's mathematical mechanics:
+检验你对 SAC 数学机制的理解：
 
-1. **Deterministic Limit:** If you set both the temperature $\beta = 0$ and the policy standard deviation $\sigma_\theta = 0$ in SAC's actor loss and twin-critic target, which algorithm do you recover, and how must it explore?
-2. **Reward Rescaling:** If you multiply all Pendulum rewards by $10$, how must $\beta$ change to leave the exact optimal policy $\pi^\star$ unchanged, and how does automatic temperature tuning respond?
-3. **Jacobian Restoring Force:** Using $\log(1 - \tanh^2 u) = 2(\log 2 - u - \operatorname{softplus}(-2u))$, what is $\frac{\partial}{\partial u}\big[-\beta \log(1 - \tanh^2 u)\big]$ in the actor loss, and what happens if you use the guarded formula $\log(1 - \tanh^2 u + 10^{-6})$ at $u = 12$ in `float32`?
+1. **确定性极限：** 若在 SAC 的演员损失和双评论家目标里同时令温度 $\beta = 0$、策略标准差 $\sigma_\theta = 0$，你恢复的是哪个算法，它又必须如何探索？
+2. **奖励的重缩放：** 若把 Pendulum 的全部奖励乘以 $10$，要让精确的最优策略 $\pi^\star$ 不变，$\beta$ 必须如何改变，自动温度调节又如何响应？
+3. **雅可比恢复力：** 利用 $\log(1 - \tanh^2 u) = 2(\log 2 - u - \operatorname{softplus}(-2u))$，演员损失中的 $\frac{\partial}{\partial u}\big[-\beta \log(1 - \tanh^2 u)\big]$ 是什么？若在 `float32` 中于 $u = 12$ 使用防护公式 $\log(1 - \tanh^2 u + 10^{-6})$，会发生什么？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. The actor loss becomes $-\min_{j=1,2} Q_{w_j}(s, c\tanh\mu_\theta(s))$: **DDPG with TD3's twin critics**. Because the policy is deterministic, external noise must be added to actions during collection.
-2. Scaling $r \to 10r$ requires **$\beta \to 10\beta$** so $r/\beta$ stays invariant; automatic temperature tuning automatically settles at a $10\times$ larger $\beta$ because $\partial J(\beta)/\partial \log\beta = \hat{H} - \bar{H}$ depends only on entropy.
-3. The exact derivative is **$+2\beta \tanh(u)$**, which pulls saturated pre-squash activations $u$ back toward $0$; in `float32` at $u = 12$, $1 - \tanh^2(12)$ underflows to $0$, so the guarded formula's derivative vanishes to **$0$**.
+1. 演员损失变成 $-\min_{j=1,2} Q_{w_j}(s, c\tanh\mu_\theta(s))$：**带有 TD3 双评论家的 DDPG**。因为策略是确定性的，收集时必须给动作加上外部噪声。
+2. 把 $r \to 10r$ 需要 **$\beta \to 10\beta$**，以使 $r/\beta$ 保持不变；自动温度调节会自动停在大了 $10\times$ 的 $\beta$ 处，因为 $\partial J(\beta)/\partial \log\beta = \hat{H} - \bar{H}$ 只依赖于熵。
+3. 精确导数是 **$+2\beta \tanh(u)$**，它把饱和的、压缩之前的激活 $u$ 拉回 $0$；在 `float32` 中 $u = 12$ 时，$1 - \tanh^2(12)$ 下溢（underflow）为 $0$，于是防护公式的导数消失为 **$0$**。
 :::
 :::
 
-::: {.slide title="Summary: Soft Actor–Critic Components and Roles"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：软演员–评论家的组件与角色（Summary: Soft Actor–Critic Components and Roles）"}
+[要点]{.kicker}
 
-| SAC Component | Mathematical Expression | Problem Solved | Measured Effect on Pendulum |
+| SAC 组件 | 数学表达式 | 所解决的问题 | 在 Pendulum 上测得的效果 |
 | :--- | :--- | :--- | :--- |
-| **Soft Critic Target** | $r + \gamma(1-\textrm{term})\big(\min_j Q_{w_j^-}(s', \tilde{a}') - \beta \log \pi_\theta(\tilde{a}' \mid s')\big)$ | Off-policy value estimation without importance ratios | Evaluates reward + future entropy from 1 fresh draw $\tilde{a}'$ |
-| **Pathwise Actor Loss** | $\mathbb{E}_{s, z}\big[\beta \log \pi_\theta(\tilde{a}_\theta \mid s) - \min_j Q_{w_j}(s, \tilde{a}_\theta)\big]$ | High variance of score-function gradients | Direct $\partial Q / \partial a$ slope; $\sim 50\times$ fewer steps than REINFORCE |
-| **Tanh Log-Det Jacobian** | $-2\big(\log 2 - u - \operatorname{softplus}(-2u)\big) - \log c$ | Undefined density & dead gradients of hard clipping | Density integrates to $1.000000$ without `float32` underflow |
-| **Twin Critics + Polyak** | $\min(Q_{w_1^-}, Q_{w_2^-})$, $w_j^- \leftarrow 0.005 w_j + 0.995 w_j^-$ | Continuous maximization bias as actor climbs $Q$ | Keeps predicted soft values at or below realized returns on almost every run |
-| **Dual Temperature ($\beta$)** | $\min_{\log\beta} -\log\beta\, \mathbb{E}[\log \pi_\theta(a \mid s) + \bar{H}]$ | Sensitivity of fixed $\beta$ to reward scale and critic curvature | Locks policy entropy at $\bar{H} = -1\text{ nat}$ as critic flattens |
+| **软评论家目标** | $r + \gamma(1-\textrm{term})\big(\min_j Q_{w_j^-}(s', \tilde{a}') - \beta \log \pi_\theta(\tilde{a}' \mid s')\big)$ | 不用重要性比的异策略价值估计 | 从一次新抽取的 $\tilde{a}'$ 评估奖励加未来的熵 |
+| **路径演员损失** | $\mathbb{E}_{s, z}\big[\beta \log \pi_\theta(\tilde{a}_\theta \mid s) - \min_j Q_{w_j}(s, \tilde{a}_\theta)\big]$ | 得分函数梯度的高方差 | 直接的 $\partial Q / \partial a$ 斜率；步数比 REINFORCE 少 $\sim 50\times$ |
+| **tanh 对数行列式雅可比** | $-2\big(\log 2 - u - \operatorname{softplus}(-2u)\big) - \log c$ | 硬裁剪造成的密度无定义与死亡梯度 | 密度积分到 $1.000000$，且没有 `float32` 下溢 |
+| **双评论家 + Polyak** | $\min(Q_{w_1^-}, Q_{w_2^-})$，$w_j^- \leftarrow 0.005 w_j + 0.995 w_j^-$ | 演员顺着 $Q$ 往上爬时连续的最大化偏差 | 在几乎每一次运行上，把预测的软价值保持在实现回报处或以下 |
+| **对偶温度（$\beta$）** | $\min_{\log\beta} -\log\beta\, \mathbb{E}[\log \pi_\theta(a \mid s) + \bar{H}]$ | 固定 $\beta$ 对奖励尺度和评论家曲率的敏感 | 评论家变平时把策略熵锁在 $\bar{H} = -1\text{ nat}$ |
 :::

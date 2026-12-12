@@ -406,3 +406,96 @@
 | dyadic | 二进（dyadic） |
 | fast weight / slow weight | 快速权重（fast weight）/ 慢速权重（slow weight） |
 | shim（仅构建的垫片文件） | 垫片（shim） |
+
+## 计算性能（第 13 章）
+
+| 英文 | 中文 |
+|---|---|
+| roofline | 屋顶线（roofline） |
+| ridge point | 脊点（ridge point） |
+| arithmetic intensity | 算术强度（arithmetic intensity） |
+| memory traffic | 访存量（memory traffic） |
+| memory-bound / bandwidth-bound / compute-bound / overhead-bound | 内存受限 / 带宽受限 / 计算受限 / 开销受限 |
+| eager execution | 即时执行（eager execution） |
+| kernel | 计算核（kernel） |
+| kernel fusion | 计算核融合（kernel fusion） |
+| operation fusion | 运算融合（operation fusion） |
+| graph break | 图中断（graph break） |
+| mixed precision | 混合精度（mixed precision） |
+| significand / mantissa | 尾数（significand / mantissa）；不要写成「有效数」 |
+| activation checkpointing | 激活检查点（activation checkpointing） |
+| data parallelism | 数据并行（data parallelism） |
+| allreduce | 全归约（allreduce） |
+| reduce-scatter / all-gather | 归约散射（reduce-scatter）/ 全收集（all-gather） |
+| sharding | 分片（sharding） |
+| model FLOPs utilization, MFU | 模型浮点运算利用率（model FLOPs utilization, MFU） |
+| hardware FLOPs utilization, HFU | 硬件浮点运算利用率（hardware FLOPs utilization, HFU） |
+
+## 强化学习（第 14 章）
+
+| 英文 | 中文 |
+|---|---|
+| Markov decision process, MDP | 马尔可夫决策过程（Markov decision process, MDP） |
+| policy | 策略（policy） |
+| value function | 价值函数（value function） |
+| return | 回报（return） |
+| reward-to-go | 待走回报（reward-to-go）；不要写成「剩余回报」 |
+| cost-to-go | 待走代价（cost-to-go） |
+| Bellman backup | 备份（backup）；线搜索里的 backtracking 仍写回溯 |
+| Q-learning | Q 学习（Q-learning） |
+| temporal difference | 时序差分（temporal difference） |
+| exploration and exploitation | 探索与利用（exploration and exploitation） |
+| imitation learning | 模仿学习（imitation learning） |
+| hedge | 骑墙（hedge）；不要写成「兜底」或「对冲」 |
+| reward hacking | 奖励黑客（reward hacking） |
+
+## 深度强化学习（第 15 章）
+
+| 英文 | 中文 |
+|---|---|
+| deep Q-network, DQN | 深度 Q 网络（deep Q-network, DQN） |
+| experience replay | 经验回放（experience replay） |
+| target network | 目标网络（target network） |
+| deadly triad | 致命三元组（deadly triad） |
+| actor-critic | 演员–评论家（actor-critic） |
+| generalized advantage estimation, GAE | 广义优势估计（generalized advantage estimation, GAE） |
+| proximal policy optimization, PPO | 近端策略优化（proximal policy optimization, PPO） |
+| soft actor-critic, SAC | 软演员–评论家（soft actor-critic, SAC） |
+| squashed Gaussian | 压缩高斯（squashed Gaussian）；不要写成「挤压」 |
+| offline reinforcement learning | 离线强化学习（offline reinforcement learning） |
+| model-based reinforcement learning | 基于模型的强化学习（model-based reinforcement learning） |
+| random shooting | 随机打靶（random shooting）；不要写成「随机射击」 |
+| group relative policy optimization, GRPO | 组相对策略优化（group relative policy optimization, GRPO） |
+| twin delayed DDPG, TD3 | 双延迟深度确定性策略梯度（twin delayed DDPG, TD3） |
+
+## 生成对抗网络（第 16 章）
+
+| 英文 | 中文 |
+|---|---|
+| generator | 生成器（generator） |
+| critic | 评论家（critic）；不要写成「评判器」 |
+| discriminator | 判别器（discriminator）；仅当英文写的是 discriminator |
+| mode collapse / mode dropping | 模式坍塌（mode collapse）/ 模式丢弃（mode dropping） |
+| gradient penalty | 梯度惩罚（gradient penalty） |
+| weight clipping | 权重裁剪（weight clipping）；不要写成「权重截断」 |
+| shift invariance（评论家分数的常数移位） | 移位不变性（shift invariance）；与卷积的平移不变性分开 |
+| image tokenizer | 图像分词器（image tokenizer）；不要写成「词元器」 |
+| stem（卷积网络） | 茎（stem）；不要写成「茎干」 |
+
+## 扩散模型（第 17 章）
+
+| 英文 | 中文 |
+|---|---|
+| diffusion | 扩散（diffusion） |
+| score | 得分（score） |
+| flow matching | 流匹配（flow matching） |
+| rectified flow | 整流流（rectified flow）；不要写成「矫正流」 |
+| velocity field | 速度场（velocity field） |
+| probability path | 概率路径（probability path） |
+| probability-flow ODE | 概率流常微分方程（probability-flow ODE） |
+| classifier-free guidance | 无分类器引导（classifier-free guidance） |
+| null label | 空标签（null label） |
+| ancestral sampling | 祖先采样（ancestral sampling）；链写作祖先链 |
+| latent diffusion | 潜在扩散（latent diffusion） |
+| inpainting | 图像补全（inpainting） |
+| consistency distillation | 一致性蒸馏（consistency distillation） |

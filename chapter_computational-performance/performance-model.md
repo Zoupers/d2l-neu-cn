@@ -1,24 +1,9 @@
-# The Performance Model
+# 性能模型（The Performance Model）
 :label:`sec_perf_model`
 
-Every network we have trained so far spends most of its arithmetic in
-matrix products, and we have implicitly assumed that a GPU computes them near
-its peak rate. That assumption is often wrong. On the RTX 4090 that runs this
-book's notebooks, a bf16 product of two $8192 \times 8192$ matrices runs
-within a few percent of the 165 TFLOP/s hardware peak, whereas a
-$256 \times 256$ product reaches less than two percent of it—same operation,
-same chip, timed properly. A training step is a sequence of many operations,
-some of them small. When most of them run at a fraction of peak, a faster GPU
-or a second card changes little because the time goes to waiting rather than
-computing.
+到目前为止我们训练过的每一个网络，大部分运算都花在矩阵乘（matrix product）上，而且我们一直默认图形处理器（graphics processing unit, GPU）是在接近峰值速率的地方计算它们。这个假定常常是错的。在跑本书笔记本（notebook）的 RTX 4090 上，两个 $8192 \times 8192$ 矩阵的 bf16 乘积，离 165 TFLOP/s 的硬件峰值只差几个百分点；而一个 $256 \times 256$ 的乘积还到不了峰值的百分之二——同一种运算、同一块芯片，计时也做对了。一个训练（training）步是一长串运算，其中有些很小。当它们大多数只跑到峰值的一小部分时，更快的 GPU 或第二张卡改变不了多少，因为时间花在等待上，而不是花在计算上。
 
-Every operation on a GPU is limited by one of three resources: the arithmetic
-units, the memory bandwidth that feeds them, or the fixed host cost of issuing
-the operation from Python. Two paper counts—the FLOPs an operation performs
-and the bytes it moves—decide between the first two. Adding one measured
-constant, the host time $h$ to issue a call, lets us predict the third as
-well. Our method throughout the chapter is to count FLOPs and bytes, predict
-the time, measure it, and explain the difference.
+GPU 上的每一次运算都受三种资源之一的限制：运算单元、给它们供数的内存带宽（memory bandwidth），或者从 Python 发出这次运算的固定主机（host）代价。两个在纸面上就能数清的量——这次运算做了多少浮点运算（floating-point operation, FLOP），以及它搬动了多少字节——在前两者之间做判断。再加上一个测得的常数，即发出一次调用的主机时间 $h$，第三项也能预言。本章从头到尾的方法，就是数浮点运算次数（FLOPs）和字节，预言时间，测出来，再解释差别。
 
 ```{.python .input #performance-model-the-performance-model}
 %%tab pytorch
@@ -59,13 +44,11 @@ import time
 ```
 
 :begin_tab:`pytorch`
-In PyTorch, we also set the float32 matrix-multiplication precision to `'high'`
-so that fp32 matrix products use the tf32 tensor cores:
+在 PyTorch 里，我们还把 float32 矩阵乘的精度设成 `'high'`，使 fp32 矩阵乘走 tf32 张量核心（tensor core）：
 :end_tab:
 
 :begin_tab:`jax`
-JAX already runs fp32 matrix products on the tf32 tensor cores by default on
-NVIDIA GPUs.
+JAX 在 NVIDIA GPU 上默认就已经让 fp32 矩阵乘走 tf32 张量核心（tensor core）。
 :end_tab:
 
 ```{.python .input #performance-model-the-performance-model-2}
@@ -75,44 +58,24 @@ NVIDIA GPUs.
 torch.set_float32_matmul_precision('high')
 ```
 
-## Arithmetic Intensity and the Roofline
+## 算术强度与屋顶线（Arithmetic Intensity and the Roofline）
 :label:`subsec_perf-counting`
 
-Before timing anything, we can predict from an operation's shapes which
-resource limits it. We used this idea briefly in
-:numref:`subsec_kv-cache-prefill-decode` to explain why prefill processes
-tokens much faster than autoregressive decoding; here we develop it in full.
+在给任何东西计时之前，我们可以从一次运算的形状预言是哪一种资源在限制它。:numref:`subsec_kv-cache-prefill-decode` 里我们短暂用过这个想法，用来解释为什么预填充（prefill）处理词元（token）比自回归（autoregressive）解码（decoding）快得多；这里把它完整展开。
 
-### Counting FLOPs and Bytes
+### 计数浮点运算与字节（Counting FLOPs and Bytes）
 
-Every tensor operation makes two demands on a GPU: it performs arithmetic,
-counted in *floating-point operations* (FLOPs, one addition or multiplication
-each), and it moves bytes between the GPU's main memory and its on-chip
-processors.
+每一次张量（tensor）运算都向 GPU 提出两样要求：它做算术，按浮点运算次数来计（一次加法或一次乘法各算一次），并且在 GPU 的主存和它的片上处理器之间搬字节。
 
-The GPU has a separate budget for each. The main memory of the RTX 4090
-delivers at most $\beta = 1.008 \times 10^{12}$ bytes/s (~1 TB/s). Its peak
-arithmetic rate $P$ depends on the number format and unit: bf16 matrix
-products on the tensor cores reach $P = 165 \times 10^{12}$ FLOP/s, while tf32
-matrix products and standard fp32 arithmetic run at half that rate (82.6
-TFLOP/s) at the rated 2.52 GHz boost clock. The rated clock is a nominal
-value: a card runs a few percent faster or slower depending on its
-temperature and power draw. We therefore treat a measured rate within about
-5% of $P$, on either side, as being at the roof.
+GPU 给每一项单独一份预算。RTX 4090 的主存至多送出 $\beta = 1.008 \times 10^{12}$ 字节/秒（约 1 TB/s）。它的峰值运算速率 $P$ 取决于数制和运算单元：张量核心上的 bf16 矩阵乘达到 $P = 165 \times 10^{12}$ FLOP/s，而 tf32 矩阵乘和标准的 fp32 运算，在额定 2.52 GHz 加速时钟（boost clock）下，速率是它的一半（82.6 TFLOP/s）。额定时钟是一个名义值：一张卡会随温度和功耗，快上或慢上几个百分点。因此，测得速率落在 $P$ 两侧大约 5% 以内，我们都当作已经顶到屋顶。
 
-Which budget runs out first depends on their ratio, the *arithmetic intensity*
+哪一份预算先用完，取决于它们的比，即*算术强度*（arithmetic intensity）
 
 $$
 I \;=\; \frac{\textrm{FLOPs performed}}{\textrm{bytes moved}}.
 $$
 
-Consider the matrix product $\mathbf{X}\mathbf{W}$ with
-$\mathbf{X} \in \mathbb{R}^{B \times D}$ and
-$\mathbf{W} \in \mathbb{R}^{D \times F}$, a linear layer applied to a batch
-of $B$ rows. It performs $2BDF$ FLOPs (one multiply and one add per inner-product
-term) and at best reads $\mathbf{X}$ and $\mathbf{W}$ once and writes the
-output once ($BD + DF + BF$ numbers). With $b$ bytes per number, its
-intensity is
+考虑矩阵乘 $\mathbf{X}\mathbf{W}$，其中 $\mathbf{X} \in \mathbb{R}^{B \times D}$，$\mathbf{W} \in \mathbb{R}^{D \times F}$，也就是作用在一批 $B$ 行上的线性层（linear layer）。它做 $2BDF$ 次浮点运算（内积每一项一次乘、一次加），最好的情形是把 $\mathbf{X}$ 和 $\mathbf{W}$ 各读一次、把输出写一次（$BD + DF + BF$ 个数）。每个数占 $b$ 个字节时，它的强度是
 
 $$
 \begin{aligned}
@@ -123,78 +86,40 @@ $$
 $$
 :eqlabel:`eq_matmul_intensity`
 
-The middle expression shows that the smallest of $(B, D, F)$ governs the
-intensity. When the batch size $B$ is much smaller than the layer dimensions,
-intensity grows linearly with $B$ because every weight fetched from memory is
-reused across all $B$ rows.
+中间那个式子表明，$(B, D, F)$ 里最小的一个支配着强度。当批量大小（batch size）$B$ 远小于这一层的维度时，强度随 $B$ 线性增长，因为从内存取出的每一个权重（weight）都被全部 $B$ 行复用。
 
-For a 1B-parameter GPT with width $D = F = 2048$ in bf16 ($b = 2$), a training
-minibatch of 8 sequences of 1,024 tokens has $B = 8192$ rows, giving
-$I \approx 910$ FLOP/byte by :eqref:`eq_matmul_intensity` (limited by the
-width $D$). During single-sequence autoregressive generation, $B = 1$ and
-$I \approx 1$ FLOP/byte. The same layer spans nearly three orders of
-magnitude in intensity between training and decoding. At the bottom end lies
-an elementwise operation such as $y_i = x_i + 1$, which performs 1 FLOP per
-$2b$ bytes moved ($I = 0.25$ FLOP/byte in bf16), regardless of tensor size.
+对一个宽度 $D = F = 2048$、用 bf16（$b = 2$）的 10 亿参数 GPT，8 条长度为 1,024 个词元的训练小批量（minibatch）有 $B = 8192$ 行，由 :eqref:`eq_matmul_intensity` 得 $I \approx 910$ FLOP/字节（受宽度 $D$ 限制）。单条序列的自回归生成期间，$B = 1$，$I \approx 1$ FLOP/字节。同一层在训练和解码之间，强度相差将近三个数量级。底端是逐元素（elementwise）运算，例如 $y_i = x_i + 1$，每搬动 $2b$ 个字节做 1 次浮点运算（bf16 下 $I = 0.25$ FLOP/字节），与张量有多大无关。
 
-### The Roofline Model
+### 屋顶线模型（The Roofline Model）
 
-The *roofline model* :cite:`Williams.Waterman.Patterson.2009` turns intensity
-into an upper bound on throughput: an operation runs no faster than the
-compute roof $P$ and no faster than memory supplies data at rate $I\beta$:
+*屋顶线模型*（roofline model） :cite:`Williams.Waterman.Patterson.2009` 把强度变成吞吐（throughput）的上界：运算跑得不会快过计算屋顶 $P$，也快不过内存按速率 $I\beta$ 供数：
 
 $$
 \textrm{performance} \;\leq\; \min(P,\; I \beta).
 $$
 :eqlabel:`eq_roofline`
 
-On log–log axes, the bound is a sloped bandwidth line meeting a flat compute
-roof at the *ridge point* $I^* = P/\beta$ (:numref:`fig_roofline`). Below
-$I^*$ an operation is *bandwidth-bound*: memory cannot keep the arithmetic
-units fed, so extra arithmetic on data already on chip is free. Above $I^*$ it
-is *compute-bound*: the arithmetic units are saturated, and moving fewer bytes
-does not speed it up. Throughout this chapter, $\beta$ denotes main-memory
-(DRAM) bandwidth; operands small enough to reside in the 72 MB on-chip L2
-cache can exceed this roof.
+在双对数坐标上，这条界是一条倾斜的带宽直线，在*脊点*（ridge point）$I^* = P/\beta$ 处接上平坦的计算屋顶（:numref:`fig_roofline`）。低于 $I^*$ 时，运算是*带宽受限*（bandwidth-bound）的：内存喂不饱运算单元，于是对已经在片上的数据再做运算是免费的。高于 $I^*$ 时，它是*计算受限*（compute-bound）的：运算单元已经饱和，少搬一些字节并不会让它变快。本章里 $\beta$ 一律指主存带宽，也就是动态随机存取内存（dynamic random-access memory, DRAM）的带宽；小到能驻留在 72 MB 片上二级缓存（L2 cache）里的操作数，可以超出这道屋顶。
 
-![The roofline of the RTX 4090. Attainable throughput is the smaller of the compute roof $P$ and the arithmetic intensity times the memory bandwidth $\beta$. The points mark the examples of the text: $x + 1$ in bf16, a linear layer of width 2048 applied to one token, and the same layer applied to a minibatch of 8,192 tokens. The ridge point lies near 164 FLOP/byte.](../img/mdl-perf-roofline.svg)
+![RTX 4090 的屋顶线。可达吞吐取二者中较小的一个：计算屋顶 $P$，以及算术强度乘以内存带宽 $\beta$。这些点标出正文中的例子：bf16 下的 $x + 1$、作用在一个词元上的宽度为 2048 的线性层，以及作用在 8,192 个词元的小批量上的同一层。脊点在大约 164 FLOP/字节附近。](../img/mdl-perf-roofline.svg)
 :label:`fig_roofline`
 
-### The Ridge Point
+### 脊点（The Ridge Point）
 
-For bf16 tensor-core products on the RTX 4090, the ridge point is
-$I^* = 165.2 / 1.008 \approx 164$ FLOP/byte; for tf32 products ($P = 82.6$
-TFLOP/s), it is $I^* \approx 82$ FLOP/byte. Modern data-center GPUs have even
-higher ridge points (around 280–300 FLOP/byte) because tensor-core FLOP/s has
-grown faster than HBM bandwidth. Only large matrix products clear these
-thresholds; elementwise ops, normalizations, and single-token decoding all sit
-far below the ridge.
+对 RTX 4090 上的 bf16 张量核心乘积，脊点是 $I^* = 165.2 / 1.008 \approx 164$ FLOP/字节；对 tf32 乘积（$P = 82.6$ TFLOP/s），则是 $I^* \approx 82$ FLOP/字节。现代数据中心 GPU 的脊点还要更高（大约 280–300 FLOP/字节），因为张量核心的 FLOP/s 增长得比高带宽显存（high-bandwidth memory, HBM）带宽更快。只有大的矩阵乘过得了这些门槛；逐元素运算、归一化（normalization），以及单词元解码，都远远落在脊点之下。
 
-For a square bf16 matrix product ($B = D = F = n$), $I = n / 3$, so the
-roofline predicts that every product with $n \gtrsim 500$ is compute-bound.
-Testing that prediction requires accurate GPU timing.
+对正方形的 bf16 矩阵乘（$B = D = F = n$），$I = n / 3$，因此屋顶线预言每一个 $n \gtrsim 500$ 的乘积都是计算受限的。要检验这个预言，就得把 GPU 的时间量准。
 
-## Timing GPU Code
+## 给 GPU 代码计时（Timing GPU Code）
 :label:`subsec_perf-measuring`
 
-Because GPU dispatch is asynchronous (:numref:`subsec_async_dispatch`), Python
-queues kernels and moves on immediately. Reading a wall clock around a kernel
-call without synchronization measures how long Python took to enqueue the
-work, not how long the GPU took to execute it. Accurate timing warms up the
-device, synchronizes before starting and stopping the clock, and averages over
-many repeats, as `d2l.Benchmark` does.
+因为 GPU 的派发（dispatch）是异步（asynchronous）的（:numref:`subsec_async_dispatch`），Python 把计算核（kernel）放进队列就立刻往下走。不同步就在一次计算核调用前后读墙钟（wall clock），量到的是 Python 把工作入队花了多久，而不是 GPU 执行它花了多久。准确的计时要先让设备（device）热身（warm up），在开表和停表之前同步，再对许多次重复取平均，`d2l.Benchmark` 就是这样做的。
 
-### Synchronization Points
+### 同步点（Synchronization Points）
 
-Python blocks on the GPU only when it requests a value residing on the device:
-converting a tensor to a Python scalar or NumPy array, printing it, branching
-on it (`if loss < 0.1:`), or running an operation whose output shape depends
-on tensor values (such as boolean masking `x[x > 0]`).
+Python 只有在向设备索取一个驻留在上面的值时，才会被 GPU 堵住：把张量转成 Python 标量（scalar）或 NumPy 数组、打印它、拿它做分支（`if loss < 0.1:`），或者跑一次输出形状依赖于张量取值的运算（例如布尔掩码（mask）`x[x > 0]`）。
 
-If the host takes time $h$ to issue a step and the GPU takes $t_\textrm{dev}$
-to execute it, an unsynchronized loop overlaps host dispatch with device
-execution, whereas reading a scalar every step serializes them and adds a
-device-to-host round-trip latency $\sigma$:
+若主机发出一步要花时间 $h$，GPU 执行它要花 $t_\textrm{dev}$，那么不同步的循环把主机派发和设备执行重叠（overlap）起来，而每一步都读一个标量则会把二者串行化，并加上一次设备到主机的往返延迟 $\sigma$：
 
 $$
 t_\textrm{once} \;\approx\; \max(h,\, t_\textrm{dev}),
@@ -202,9 +127,7 @@ t_\textrm{once} \;\approx\; \max(h,\, t_\textrm{dev}),
 t_\textrm{every} \;\lesssim\; h + t_\textrm{dev} + \sigma.
 $$
 
-We compare two 1,000-step loops that multiply a $1024 \times 1024$ matrix by
-itself and accumulate the sum on the GPU: one converts the running total to a
-Python `float` every step, and the other reads it once at the end.
+我们比较两个 1,000 步的循环，各自把一个 $1024 \times 1024$ 的矩阵自乘，并在 GPU 上把这个和累加上去：一个每一步都把累计值转成 Python 的 `float`，另一个只在末尾读一次。
 
 ```{.python .input #performance-model-measuring-without-lying-2}
 %%tab pytorch
@@ -251,28 +174,18 @@ print(f'read every step: {read_every:.3f} s   read once: {read_once:.3f} s')
 ```
 
 :begin_tab:`pytorch`
-Without per-step reads, the three calls per step take ~40 µs of host dispatch
-time (longer than the ~26 µs of tf32 device work), so the GPU runs behind the
-host. Reading `float(s)` every step forces host and device to take turns,
-slowing the loop by ~1.6×.
+没有逐步读取时，每一步的三次调用要花大约 40 µs 的主机派发时间（长于大约 26 µs 的 tf32 设备工作），于是 GPU 落在主机后面。每一步都读 `float(s)`，迫使主机和设备轮流来，把循环放慢大约 $1.6\times$。
 :end_tab:
 
 :begin_tab:`jax`
-Without per-step reads, each jitted call takes ~0.1 ms of host dispatch time.
-Reading `float(s)` every step adds the device-to-host round-trip $\sigma$ on
-every iteration, making the loop more than three times slower.
+没有逐步读取时，每一次经过 jit 的调用要花大约 0.1 ms 的主机派发时间。每一步都读 `float(s)`，会在每一次迭代上加上设备到主机的往返 $\sigma$，使循环慢上三倍不止。
 :end_tab:
 
-Training loops should therefore accumulate metrics on the device and read them
-only at logging intervals.
+因此训练循环应当把指标累加在设备上，只在记日志的间隔才读出来。
 
-### A Benchmark Helper
+### 一个基准辅助函数（A Benchmark Helper）
 
-From here on we time operations with `d2l.Benchmark`, which runs warm-up calls
-to absorb compilation and kernel-loading overhead, then times `repeats` calls
-between two device barriers. As a first check, a $4096 \times 4096$ bf16
-product has intensity $I \approx 1365$ FLOP/byte, well above the ridge, so the
-roofline predicts $2 \cdot 4096^3 / P \approx 0.83$ ms.
+此后我们用 `d2l.Benchmark` 给运算计时：它先跑热身调用，把编译（compilation）和计算核加载的开销吸收掉，再在两道设备屏障（barrier）之间给 `repeats` 次调用计时。作为第一项核对，一次 $4096 \times 4096$ 的 bf16 乘积强度 $I \approx 1365$ FLOP/字节，远高于脊点，因此屋顶线预言 $2 \cdot 4096^3 / P \approx 0.83$ ms。
 
 ```{.python .input #performance-model-measuring-without-lying-4}
 %%tab pytorch
@@ -287,25 +200,17 @@ a = jax.random.normal(d2l.get_key(), (4096, 4096), dtype=jnp.bfloat16)
 d2l.Benchmark(lambda: matmul(a, a), desc='4096 x 4096 product')
 ```
 
-The measured time is within about 10% of the 0.83 ms prediction.
+测得的时间离 0.83 ms 的预言大约在 10% 以内。
 
-## Three Regimes
+## 三种情形（Three Regimes）
 :label:`subsec_perf-regimes`
 
-The wall-clock time of a GPU program divides into compute-bound kernels,
-bandwidth-bound kernels, and idle gaps where the device waits for the host
-:cite:`He.2022`. Three experiments isolate each regime.
+一个 GPU 程序的墙钟时间分成计算受限的计算核、带宽受限的计算核，以及设备等候主机的那些空闲间隙 :cite:`He.2022`。三个实验把每种情形（regime）隔离开。
 
-### The Bandwidth Roof and the Compute Roof
+### 带宽屋顶与计算屋顶（The Bandwidth Roof and the Compute Roof）
 :label:`subsec_perf-roofline-test`
 
-First, we multiply an activation matrix of $B$ rows by a $d \times d$ bf16
-weight matrix with $d = 16{,}384$ (512 MiB). By :eqref:`eq_matmul_intensity`,
-its intensity is approximately $B$, crossing the ridge near $B = 164$. Below
-the ridge, every call must stream 512 MiB of weights (~0.53 ms at
-1.008 TB/s) regardless of $B$; above the ridge, the $2Bd^2$ FLOPs govern the
-time, scaling linearly with $B$ (0.83 ms at $B = 256$, 3.32 ms at
-$B = 1024$).
+首先，我们把一个有 $B$ 行的激活（activation）矩阵，乘上一个 $d \times d$ 的 bf16 权重矩阵，$d = 16{,}384$（512 MiB）。由 :eqref:`eq_matmul_intensity`，它的强度大约是 $B$，在 $B = 164$ 附近越过脊点。脊点之下，每一次调用都必须把 512 MiB 的权重流过去（按 1.008 TB/s 大约 0.53 ms），与 $B$ 无关；脊点之上，$2Bd^2$ 次浮点运算决定时间，并随 $B$ 线性增长（$B = 256$ 时 0.83 ms，$B = 1024$ 时 3.32 ms）。
 
 ```{.python .input #hardware-batched-decoding}
 %%tab pytorch
@@ -343,18 +248,11 @@ for B in (1, 4, 16, 64, 128, 256, 1024):
           f'measured {1e3 * t:4.2f} ms, {flops / t / 1e12:5.1f} TFLOP/s')
 ```
 
-One weight matrix reaches both roofs: from $B = 1$ to $B = 128$ the time stays
-flat near 0.6 ms despite $128\times$ more arithmetic, and from $B = 256$
-upward it grows linearly with $B$ near the compute roof. Serving 1,024 tokens
-at once performs $1{,}024\times$ the arithmetic of serving one token in less
-than $6\times$ the time.
+同一份权重矩阵两边的屋顶都够得到：从 $B = 1$ 到 $B = 128$，尽管运算多了 $128\times$，时间仍平在 0.6 ms 附近；从 $B = 256$ 起，它靠近计算屋顶，随 $B$ 线性增长。一次同时服务 1,024 个词元，运算量是服务一个词元的 $1{,}024\times$，时间却不到 $6\times$。
 
-### Elementwise Operations
+### 逐元素运算（Elementwise Operations）
 
-Next, we stay far below the ridge and vary the arithmetic per element on an
-$8192 \times 8192$ fp32 tensor (256 MiB): addition, multiplication, sine, and
-sigmoid. Each reads 256 MiB and writes 256 MiB (512 MiB total, or 0.53 ms at
-1.008 TB/s).
+接下来我们远远留在脊点之下，并改变一个 $8192 \times 8192$ 的 fp32 张量（256 MiB）上每个元素的运算：加法、乘法、正弦和 sigmoid。每一次都读 256 MiB、写 256 MiB（合计 512 MiB，按 1.008 TB/s 是 0.53 ms）。
 
 ```{.python .input #performance-model-three-regimes-1}
 %%tab pytorch
@@ -373,16 +271,9 @@ for desc, f in [('add', lambda x: x + 1), ('mul', lambda x: x * 1.5),
     print(d2l.Benchmark(lambda: f(x), desc=desc))
 ```
 
-All four take ~0.6 ms, achieving ~0.9 TB/s of effective memory bandwidth:
-because memory traffic sets the time, transcendental arithmetic (`sin`,
-`sigmoid`) costs no more time than `x + 1`.
+四者都大约 0.6 ms，有效内存带宽大约 0.9 TB/s：因为时间由访存量（memory traffic）决定，超越函数的运算（`sin`、`sigmoid`）并不比 `x + 1` 更花时间。
 
-In eager execution, chaining elementwise operations compounds this memory
-traffic. The tanh approximation to GELU below (`gelu_ish`) chains 8
-elementwise operations. Six unary operations each read and write one tensor
-(12 tensors), and two binary operations (`x + 0.04 * x**3` and the final
-multiplication by `0.5 * x`) each read two tensors and write one (6 tensors), moving 18
-tensors of 256 MiB in total—$9\times$ the bytes of a single addition.
+在即时执行（eager execution）里，把逐元素运算串起来会把这份访存量叠加上去。下面 GELU 的 tanh 近似（`gelu_ish`）串了 8 个逐元素运算。六个一元运算各自读、写一个张量（12 个张量），两个二元运算（`x + 0.04 * x**3`，以及最后乘上 `0.5 * x`）各自读两个张量、写一个（6 个张量），总共搬动 18 个 256 MiB 的张量，是单次加法字节数的 $9\times$。
 
 ```{.python .input #performance-model-three-regimes-2}
 %%tab pytorch
@@ -406,15 +297,12 @@ print(d2l.Benchmark(lambda: x + 1, desc='1 op'))
 print(d2l.Benchmark(lambda: gelu_ish(x), desc='chain'))  # No jit: 8 kernels
 ```
 
-As predicted, the unfused chain takes $8\times$ to $9\times$ as long as `x + 1`.
-*Kernel fusion* (:numref:`sec_compilation`) merges the chain into a single
-kernel that reads `x` once and writes the output once.
+正如所料，没有融合的这条链要花 `x + 1` 的 $8\times$ 到 $9\times$ 那么久。*计算核融合*（kernel fusion）（:numref:`sec_compilation`）把这条链并成一个计算核，`x` 只读一次，输出只写一次。
 
-### Matrix Products across Sizes
+### 各种尺寸上的矩阵乘（Matrix Products across Sizes）
 :label:`subsec_perf-sweep`
 
-Does a square bf16 product reach the compute roof as soon as $I = n / 3$
-crosses 164 near $n = 500$? Let us sweep $n$ from 256 to 8,192.
+正方形的 bf16 乘积，是不是 $I = n / 3$ 一在 $n = 500$ 附近越过 164，就到达计算屋顶？让我们把 $n$ 从 256 扫到 8,192。
 
 ```{.python .input #performance-model-the-sweep-mapping-our-gpu}
 %%tab pytorch
@@ -434,8 +322,7 @@ for n in sizes:
     times.append(d2l.Benchmark(lambda: matmul(a, a), repeats=100).time)
 ```
 
-We plot the achieved TFLOP/s against the arithmetic intensity $n / 3$
-alongside the roofline bound :eqref:`eq_roofline`.
+我们把达到的 TFLOP/s 对算术强度 $n / 3$ 作图，并画上屋顶线界 :eqref:`eq_roofline`。
 
 ```{.python .input #performance-model-matrix-products-across-sizes-1}
 %%tab pytorch, jax
@@ -450,8 +337,7 @@ d2l.plot([roof_x, intensity], [roof_y, measured],
          xscale='log', yscale='log', fmts=('-', 'o'))
 ```
 
-Printing the exact per-call latency `t` (in microseconds) and throughput `tf`
-for each matrix size `n` makes the flat-time floor at small $n$ explicit:
+把每个矩阵尺寸 `n` 的每次调用延迟 `t`（单位微秒）和吞吐 `tf` 精确印出来，小 $n$ 处那段平坦的时间下限就显出来了：
 
 ```{.python .input #performance-model-matrix-products-across-sizes-2}
 %%tab pytorch, jax
@@ -459,17 +345,9 @@ for n, t, tf in zip(sizes, times, measured):
     print(f'n = {n:4d}: {1e6 * t:7.1f} us per call, {tf:5.1f} TFLOP/s')
 ```
 
-At $n = 4096$ and $8192$ the product runs at the 165 TFLOP/s roof, to within
-the 5% by which the clock varies. At small
-sizes, however, the points lie far below the roofline and climb with a log–log
-slope of 3—the signature of a constant time per call while work scales as
-$n^3$. From $n = 256$ to $1024$ the work grows $64\times$, yet the time per
-call changes by less than $2\times$.
+在 $n = 4096$ 和 $8192$，乘积跑在 165 TFLOP/s 的屋顶上，差距就在时钟上下浮动的那 5% 以内。可是在小尺寸上，这些点远远落在屋顶线之下，并且以双对数斜率 3 往上爬——这是每次调用时间恒定、而工作量按 $n^3$ 缩放的特征。从 $n = 256$ 到 $1024$，工作量增长 $64\times$，每次调用的时间却变了不到 $2\times$。
 
-To see whether that constant time is spent on the host or the device, we time
-a $256 \times 256$ product alongside `x + 1` of the same shape, and use the
-profiler helper `d2l.kernel_times` (which we construct below in :numref:`subsec_perf-profiler`) to measure how
-long the GPU itself is busy per call.
+为了看出这段恒定时间是花在主机上还是设备上，我们把一个 $256 \times 256$ 的乘积和同形状的 `x + 1` 放在一起计时，并用性能分析器（profiler）的辅助函数 `d2l.kernel_times`（我们在下面的 :numref:`subsec_perf-profiler` 里构造它）测量 GPU 自身每次调用有多忙。
 
 ```{.python .input #performance-model-matrix-products-across-sizes-3}
 %%tab pytorch
@@ -494,27 +372,17 @@ for desc, f in [('256 x 256 product', lambda: matmul(a, a)),
           f'device busy {1e6 * busy:4.1f} us')
 ```
 
-In both cases the GPU works for only a few microseconds; the rest is the host
-dispatch time $h$ (Python, framework, and driver). For a $256 \times 256$
-matrix multiplication, the most expensive part of the operation is the line
-of Python that asks for it. When calls are queued back-to-back, host and
-device overlap and each call takes $\max(h, 2n^3/P)$. For small $n$, the
-device finishes before the host issues the next call, placing the program in
-the *overhead-bound* regime. The knee where compute overtakes dispatch lies
-at $n \approx (hP/2)^{1/3}$.
+两种情形里，GPU 都只忙几微秒；其余是主机派发时间 $h$（Python、框架（framework）和驱动）。对一次 $256 \times 256$ 的矩阵乘，这次运算最贵的部分是那一行向它要结果的 Python。调用若背靠背地排进队列，主机和设备就重叠，每次调用花 $\max(h, 2n^3/P)$。$n$ 小的时候，设备在主机发出下一次调用之前就做完了，程序落进*开销受限*（overhead-bound）的情形。计算超过派发的那个拐点（knee）位于 $n \approx (hP/2)^{1/3}$。
 
 :begin_tab:`pytorch`
-With $h \approx 13$ µs, the knee lies near $n = 1{,}000$.
+$h \approx 13$ µs 时，拐点在 $n = 1{,}000$ 附近。
 :end_tab:
 
 :begin_tab:`jax`
-Single-op dispatch takes $h \approx 50\text{--}100$ µs (paid once for an
-entire jitted training step), so the knee lies near
-$n = 1{,}600\text{--}2{,}000$.
+单次运算的派发要 $h \approx 50\text{--}100$ µs（一个经过 jit 的整个训练步只付一次），因此拐点在 $n = 1{,}600\text{--}2{,}000$ 附近。
 :end_tab:
 
-Combining all three floors gives our fundamental time bound for a single
-dispatched operation:
+把这三道下限合在一起，就得到单次被派发的运算的基本时间界：
 
 $$
 t \;\gtrsim\; \max\left(h,\; \frac{\textrm{FLOPs}}{P},\;
@@ -522,52 +390,32 @@ t \;\gtrsim\; \max\left(h,\; \frac{\textrm{FLOPs}}{P},\;
 $$
 :eqlabel:`eq_perf-time`
 
-With $h = 10$ µs, any operation with fewer than $hP \approx 1.6 \times 10^9$
-FLOPs and fewer than $h\beta \approx 10$ MB moved takes the time of its launch
-alone. Moreover, the knee $n \approx (hP/2)^{1/3}$ grows with $P$: faster GPUs
-require larger operations to avoid becoming overhead-bound.
+$h = 10$ µs 时，任何浮点运算次数少于 $hP \approx 1.6 \times 10^9$、搬动字节少于 $h\beta \approx 10$ MB 的运算，花掉的就是它那一次启动（launch）本身的时间。而且拐点 $n \approx (hP/2)^{1/3}$ 随 $P$ 增长：更快的 GPU 需要更大的运算，才不至于落到开销受限。
 
-### Diagnosis and Fixes
+### 诊断与改法（Diagnosis and Fixes）
 
-In a full training step the three regimes mix, and the dominant share names
-the step's regime (:numref:`fig_regimes`). :numref:`tab_perf_regimes`
-summarizes the symptom and standard remedies for each regime.
+在完整的一步训练里，三种情形混在一起，占主导的那一份就给这一步的情形命名（:numref:`fig_regimes`）。:numref:`tab_perf_regimes` 汇总了每种情形的症状和标准改法。
 
-![The three regimes, schematically. Where the time of a step goes, among
-compute-bound kernels, bandwidth-bound kernels, and idle gaps, determines
-which fix applies; each bar names one typical
-fix.](../img/mdl-perf-regimes.svg)
+![三种情形的示意。一步的时间是花在计算受限的计算核、带宽受限的计算核，还是设备等候主机的空闲间隙，决定了该用哪一种改法；每一根柱子标出一种典型的改法。](../img/mdl-perf-regimes.svg)
 :label:`fig_regimes`
 
-:Symptoms and standard fixes of the three regimes.
+:三种情形的症状与标准改法。
 :label:`tab_perf_regimes`
 
-| regime | symptom | standard fix |
+| 情形 | 症状 | 标准改法 |
 |---|---|---|
-| compute-bound | device busy; intensity above the ridge; time grows with the FLOPs | less arithmetic; a format with faster tensor cores; more devices |
-| bandwidth-bound | device busy; intensity below the ridge; time grows with the bytes moved | a larger batch, which raises the intensity of the products; a narrower format; fusion; recomputation instead of storage; algorithms that reuse data on the chip |
-| overhead-bound | device idle between kernels; time per call independent of size | a larger batch, which means fewer calls per example; capturing the whole program and replaying it without Python |
+| 计算受限 | 设备忙碌；强度在脊点之上；时间随浮点运算次数增长 | 更少的运算；张量核心更快的数制；更多的设备 |
+| 带宽受限 | 设备忙碌；强度在脊点之下；时间随搬动的字节增长 | 更大的批量，从而提高乘积的强度；更窄的数制；融合；用重计算（recomputation）代替存储；在片上复用数据的算法 |
+| 开销受限 | 计算核之间设备空闲；每次调用的时间与尺寸无关 | 更大的批量，从而每个样例的调用更少；把整个程序捕获下来，不经过 Python 重放 |
 
-## Profiling a Training Step
+## 剖析一个训练步（Profiling a Training Step）
 :label:`subsec_perf-profiler`
 
-A *profiler* records the duration of every GPU kernel so we can compare busy
-device time against wall-clock time and break down device time by kernel type.
-Before profiling, let us predict the time of one SGD step of an MLP
-($4096 \to 4096 \to 4096 \to 10$) on a minibatch of 1,024 examples in fp32
-with tf32 matrix products ($P = 82.6$ TFLOP/s).
+*性能分析器*记下每一个 GPU 计算核的时长，于是我们可以把设备忙碌的时间与墙钟时间比较，并按计算核的类型拆开设备时间。剖析之前，让我们预言一个多层感知机（multilayer perceptron, MLP）（$4096 \to 4096 \to 4096 \to 10$）在 1,024 个样例的小批量上、用 fp32、矩阵乘走 tf32（$P = 82.6$ TFLOP/s）做一步随机梯度下降（stochastic gradient descent, SGD）要多久。
 
-### Predicting the Step
+### 预言这一步（Predicting the Step）
 
-Each of the two $4096 \times 4096$ layers performs
-$2 \cdot 1024 \cdot 4096^2 \approx 3.44 \times 10^{10}$ FLOPs per forward
-product. A training step runs five such products (two forward, two weight-gradient,
-and one input-gradient for the second hidden layer). At $I \approx 340$
-FLOP/byte (above the tf32 ridge of 82), each product takes
-$3.44 \times 10^{10} / (82.6 \times 10^{12}) \approx 0.42$ ms. The SGD update
-reads each of the 33.6M fp32 weights and its gradient and writes the new
-weight ($12 \times 33.6 \times 10^6 \approx 0.40$ GB), taking ~0.40 ms at
-1 TB/s. Neglecting the small final layer and ReLUs, the step should take
+两个 $4096 \times 4096$ 的层，每一个前向（forward）乘积做 $2 \cdot 1024 \cdot 4096^2 \approx 3.44 \times 10^{10}$ 次浮点运算。一个训练步要跑五个这样的乘积（两个前向、两个权重梯度，以及第二个隐藏层（hidden layer）的一个输入梯度）。在 $I \approx 340$ FLOP/字节（高于 tf32 的脊点 82）时，每个乘积花 $3.44 \times 10^{10} / (82.6 \times 10^{12}) \approx 0.42$ ms。SGD 更新读入 $33.6$M 个 fp32 权重中的每一个及其梯度，并写下新的权重（$12 \times 33.6 \times 10^6 \approx 0.40$ GB），按 1 TB/s 大约 0.40 ms。略去很小的最后一层和修正线性单元（rectified linear unit, ReLU），这一步应当花
 
 $$
 5 \times 0.42 \textrm{ ms} + 0.40 \textrm{ ms} \;\approx\; 2.5 \textrm{ ms}.
@@ -609,8 +457,7 @@ X = jax.random.normal(d2l.get_key(), (1024, 4096))
 wall = d2l.Benchmark(lambda: step(params, X)).time
 ```
 
-`kernel_times` runs a function `steps` times under the framework profiler and
-returns the average device milliseconds per call for every kernel launched.
+`kernel_times` 在框架的性能分析器下把函数跑 `steps` 次，并对每一个启动了的计算核，返回每次调用的平均设备毫秒数。
 
 ```{.python .input #performance-model-the-profiler}
 %%tab pytorch
@@ -651,21 +498,20 @@ def kernel_times(f, steps=10):  #@save
     return kernels
 ```
 
-The framework profiler can also export a timeline trace, viewable at
-<https://ui.perfetto.dev>.
+框架的性能分析器也可以导出一条时间线轨迹，在
+<https://ui.perfetto.dev> 查看。
 
 :begin_tab:`pytorch`
-`prof.export_chrome_trace` writes the trace of the profile in `kernel_times`.
+`prof.export_chrome_trace` 写出 `kernel_times` 里那次剖析的轨迹。
 :end_tab:
 
 :begin_tab:`jax`
-`jax.profiler.trace` writes the trace into its trace directory.
+`jax.profiler.trace` 把轨迹写进它的轨迹目录。
 :end_tab:
 
-### Reading the Profile
+### 读剖析结果（Reading the Profile）
 
-`show_profile` compares busy device time against wall-clock step time, computes
-the share spent in matrix-product kernels, and lists the top kernels.
+`show_profile` 把设备忙碌时间与一步的墙钟时间比较，算出花在矩阵乘计算核上的份额，并列出最花时间的那些计算核。
 
 ```{.python .input #performance-model-reading-the-profile-1}
 %%tab pytorch, jax
@@ -687,9 +533,7 @@ def show_profile(kernels, step_ms, rows=6):  #@save
         print(f'{ms:6.2f} ms {ms / busy:4.0%}  {name[:52]}')
 ```
 
-We now apply `show_profile` to the kernel timings of our three-layer MLP step
-(`kernel_times(step)`) and compare busy device time against the measured
-wall-clock duration `1000 * wall`:
+现在把 `show_profile` 用到这个三层 MLP 步的计算核计时（`kernel_times(step)`）上，并把设备忙碌时间与测得的墙钟时长 `1000 * wall` 比较：
 
 ```{.python .input #performance-model-profiling-a-training-step-2}
 %%tab pytorch
@@ -701,140 +545,62 @@ show_profile(kernel_times(step), 1000 * wall)
 show_profile(kernel_times(lambda: step(params, X)), 1000 * wall)
 ```
 
-The measured step comes within ~10% of the predicted 2.5 ms, with the GPU busy
-for nearly the entire step. Matrix products (*gemm* kernels) account for over
-three quarters of the device time.
+测得的一步离预言的 2.5 ms 大约在 10% 以内，GPU 几乎在整个一步里都忙着。矩阵乘（*gemm* 计算核）占了设备时间的四分之三以上。
 
 :begin_tab:`pytorch`
-The three `gemm` lines aggregate the five large matrix products, and
-`multi_tensor_apply_kernel` is the batched SGD update at the predicted 0.4 ms.
+三行 `gemm` 把五个大矩阵乘合在一起，`multi_tensor_apply_kernel` 则是预言里 0.4 ms 的那次成批 SGD 更新。
 
-Notice that an unfused optimizer update takes a fixed time independent of
-batch size: at batch size 128, the five products shrink to ~0.07 ms
-each (they turn bandwidth-bound), leaving the 0.4 ms update larger than all five products combined.
+注意，没有融合的优化器（optimizer）更新花的时间是固定的，与批量大小无关：批量大小为 128 时，五个乘积各自缩到大约 0.07 ms（它们变成带宽受限），于是 0.4 ms 的更新比五个乘积加起来还大。
 :end_tab:
 
 :begin_tab:`jax`
-XLA fuses the SGD update directly into the weight-gradient products
-(`gemm_fusion_dot`), subtracting the scaled gradient before writing the
-updated weight so the gradient never makes a separate round trip to memory.
+XLA 把 SGD 更新直接融进权重梯度的乘积（`gemm_fusion_dot`），在写下更新后的权重之前先减去缩放后的梯度，于是梯度不再单独往返内存一趟。
 :end_tab:
 
-## Summary
+## 小结
 
-A GPU operation is bounded by
-$t \gtrsim \max(h,\, \textrm{FLOPs}/P,\, \textrm{bytes}/\beta)$, where $h$ is
-host dispatch overhead, $P$ is peak arithmetic throughput, and $\beta$ is
-memory bandwidth. Arithmetic intensity $I = \textrm{FLOPs}/\textrm{bytes}$
-compares the last two: below the ridge point $I^* = P/\beta$ (~164 FLOP/byte
-for bf16 on the RTX 4090), an operation is bandwidth-bound; above it,
-compute-bound. For a linear layer, intensity scales with batch size from ~1
-FLOP/byte during single-token decoding to hundreds of FLOP/byte during
-training. Accurate benchmarking requires device synchronization outside loops
-and warm-up runs (`d2l.Benchmark`), while `d2l.kernel_times` and
-`d2l.show_profile` verify paper predictions kernel by kernel.
+一次 GPU 运算的界是 $t \gtrsim \max(h,\, \textrm{FLOPs}/P,\, \textrm{bytes}/\beta)$，其中 $h$ 是主机派发开销，$P$ 是峰值运算吞吐，$\beta$ 是内存带宽。算术强度 $I = \textrm{FLOPs}/\textrm{bytes}$ 比较后两项：低于脊点 $I^* = P/\beta$（RTX 4090 上 bf16 大约 164 FLOP/字节），运算是带宽受限的；高于脊点，则是计算受限的。对线性层，强度随批量大小缩放，从单词元解码时的大约 1 FLOP/字节，到训练时的数百 FLOP/字节。准确的基准测试要求在循环之外做设备同步，并先跑热身（`d2l.Benchmark`），而 `d2l.kernel_times` 和 `d2l.show_profile` 则逐个计算核去核对纸面预言。
 
-## Exercises
+## 练习
 
-1. **The smallest dimension.** The exact expression for the intensity of
-   the product $\mathbf{X}\mathbf{W}$ in :eqref:`eq_matmul_intensity`, before
-   the $B \ll D, F$ approximation, holds for all shapes. Let
-   $m = \min(B, D, F)$.
-    1. Show that the intensity lies between $2m/(3b)$ and $2m/b$. Conclude
-       that in bf16, on a GPU with ridge point 164 FLOP/byte, every matrix
-       product with a dimension below 164 is bandwidth-bound in the roofline
-       model.
-    1. Apply the bound to three bf16 products: the final layer of the MLP
-       of :numref:`subsec_perf-profiler` ($4096 \to 10$ on a batch of 4,096);
-       the attention scores $\mathbf{Q}\mathbf{K}^\top$ of one head with
-       $\mathbf{Q}, \mathbf{K} \in \mathbb{R}^{T \times 64}$; and a
-       $1 \times 1$ convolution (:numref:`subsec_1x1`) from 64 to 64 channels
-       on a batch of 128 images of $32 \times 32$ pixels. Which dimensions
-       would have to grow for each to reach the ridge point?
-    1. A multi-head attention layer computes the scores of all its heads in
-       one batched kernel. Does batching the heads change the intensity of
-       the scores?
+1. **最小的那一维。** :eqref:`eq_matmul_intensity` 里乘积 $\mathbf{X}\mathbf{W}$ 的强度，在用上 $B \ll D, F$ 这个近似之前的精确表达式，对一切形状都成立。令 $m = \min(B, D, F)$。
+    1. 证明强度落在 $2m/(3b)$ 与 $2m/b$ 之间。由此得出：在 bf16 下，脊点为 164 FLOP/字节的 GPU 上，屋顶线模型里任何一个有维度低于 164 的矩阵乘都是带宽受限的。
+    1. 把这个界用到三个 bf16 乘积上：:numref:`subsec_perf-profiler` 里那个 MLP 的最后一层（批量 4,096 上的 $4096 \to 10$）；一个注意力头（attention head）的注意力（attention）得分 $\mathbf{Q}\mathbf{K}^\top$，其中 $\mathbf{Q}, \mathbf{K} \in \mathbb{R}^{T \times 64}$；以及一批 128 张 $32 \times 32$ 像素的图像上、从 64 个通道（channel）到 64 个通道的一乘一卷积（1×1 convolution）（:numref:`subsec_1x1`）。每一个要达到脊点，哪些维度必须变大？
+    1. 多头注意力（multi-head attention）层用一个成批的计算核算出它全部头的得分。把头做成批量，会不会改变得分的强度？
 
-2. [code] **Batch size and the ridge.** Consider the product
-   $\mathbf{X}\mathbf{W}$ with $\mathbf{X} \in \mathbb{R}^{B \times 8192}$
-   and $\mathbf{W} \in \mathbb{R}^{8192 \times 8192}$ in bf16.
-    1. Using the exact expression in :eqref:`eq_matmul_intensity`, find the
-       batch size at which the product reaches the ridge point of your GPU,
-       and compare it with the small-$B$ approximation.
-    1. Predict from :eqref:`eq_perf-time` the time of the product for $B = 1$
-       and $B = 64$ concurrent decoding sequences, measure both with
-       `d2l.Benchmark`, and determine up to what batch size serving more
-       sequences costs almost no extra time per step.
+2. [code] **批量大小与脊点。** 考虑 bf16 下的乘积 $\mathbf{X}\mathbf{W}$，$\mathbf{X} \in \mathbb{R}^{B \times 8192}$，$\mathbf{W} \in \mathbb{R}^{8192 \times 8192}$。
+    1. 用 :eqref:`eq_matmul_intensity` 里的精确表达式，求出这个乘积达到你这块 GPU 的脊点时的批量大小，并把它和小 $B$ 的近似比较。
+    1. 由 :eqref:`eq_perf-time` 预言 $B = 1$ 和 $B = 64$ 条并发解码序列时这个乘积的时间，用 `d2l.Benchmark` 把两者都测出来，并确定到多大的批量为止，多服务一些序列几乎不增加每一步的时间。
 
 :begin_tab:`pytorch`
-3. [code] **Hidden barriers.** Each of the following lines runs once per
-    step of a training loop, where `x` and `g` are GPU tensors and `c` is a
-    Python float: `x[x > 0].sum()`, `print(x.shape)`, `x.argmax()`,
-    `if g.norm() > c: g *= c / g.norm()`, and
-    `x * torch.tensor(0.5, device=x.device)`.
-    1. Decide which lines make the host wait for the device, and justify each.
-    1. Rewrite every synchronizing line so that it computes the same result
-       without a host barrier.
-    1. Check your answers with `torch.cuda.set_sync_debug_mode('warn')`.
+3. [code] **隐藏的屏障。** 下面每一行在训练循环的每一步跑一次，其中 `x` 和 `g` 是 GPU 张量，`c` 是一个 Python 浮点数：`x[x > 0].sum()`、`print(x.shape)`、`x.argmax()`、`if g.norm() > c: g *= c / g.norm()`，以及 `x * torch.tensor(0.5, device=x.device)`。
+    1. 判断哪些行会让主机等待设备，并逐一说明理由。
+    1. 改写每一行会同步的代码，使它算出同一个结果，却没有主机屏障。
+    1. 用 `torch.cuda.set_sync_debug_mode('warn')` 核对你的答案。
 :end_tab:
 
 :begin_tab:`jax`
-3. [code] **Hidden barriers.** Each of the following lines runs once per
-    step of a training loop, where `x` and `g` are GPU arrays and `c` is a
-    Python float: `x[x > 0].sum()`, `print(x.shape)`, `jnp.argmax(x)`,
-    `if jnp.linalg.norm(g) > c: g = g * c / jnp.linalg.norm(g)`, and
-    `x * jnp.asarray(0.5)`.
-    1. Decide which lines make the host wait for the device, and justify each.
-    1. Rewrite every synchronizing line so that it computes the same result
-       without a host barrier.
-    1. Check your answers inside
-       `with jax.transfer_guard_device_to_host('disallow'):`.
+3. [code] **隐藏的屏障。** 下面每一行在训练循环的每一步跑一次，其中 `x` 和 `g` 是 GPU 数组，`c` 是一个 Python 浮点数：`x[x > 0].sum()`、`print(x.shape)`、`jnp.argmax(x)`、`if jnp.linalg.norm(g) > c: g = g * c / jnp.linalg.norm(g)`，以及 `x * jnp.asarray(0.5)`。
+    1. 判断哪些行会让主机等待设备，并逐一说明理由。
+    1. 改写每一行会同步的代码，使它算出同一个结果，却没有主机屏障。
+    1. 在 `with jax.transfer_guard_device_to_host('disallow'):` 里面核对你的答案。
 :end_tab:
 
-4. **Diagnosis from timings.** Suppose `d2l.Benchmark` reports the following
-   times per call for four bf16 operations on the RTX 4090 ($P = 165$ TFLOP/s,
-   $\beta = 1.008$ TB/s): Operation A multiplies two $8192 \times 8192$
-   matrices in 7.4 ms; Operation B applies row-wise softmax to an
-   $8192 \times 8192$ matrix in 0.30 ms (~5 FLOPs/element, one read and one
-   write); Operation C multiplies two $256 \times 256$ matrices in 10 µs;
-   Operation D multiplies two $1536 \times 1536$ matrices in 0.10 ms.
-    1. For each operation, compute its arithmetic intensity and the fractions
-       of $P$ and $\beta$ it achieves. Classify each operation by its
-       intensity relative to the ridge point and by the roof it approaches.
-       Where do the two classifications disagree?
-    1. For each operation close to neither roof, distinguish between host
-       dispatch latency $h$ and insufficient thread-block tiles to occupy all
-       streaming multiprocessors, and state what a profiler timeline would show
-       for each.
+4. **从计时做诊断。** 设 `d2l.Benchmark` 报告 RTX 4090 上四次 bf16 运算每次调用的时间如下（$P = 165$ TFLOP/s，$\beta = 1.008$ TB/s）：运算 A 把两个 $8192 \times 8192$ 矩阵相乘，用了 7.4 ms；运算 B 对一个 $8192 \times 8192$ 矩阵做按行的 softmax，用了 0.30 ms（每个元素大约 5 次浮点运算，一次读、一次写）；运算 C 把两个 $256 \times 256$ 矩阵相乘，用了 10 µs；运算 D 把两个 $1536 \times 1536$ 矩阵相乘，用了 0.10 ms。
+    1. 对每一次运算，计算它的算术强度，以及它达到的 $P$ 和 $\beta$ 各占多少比例。按强度相对脊点的位置，以及它靠近的那道屋顶，给每一次运算分类。两种分类在哪里不一致？
+    1. 对哪一道屋顶都不算靠近的运算，区分主机派发延迟 $h$，和线程块（thread block）瓦片（tile）不足以占满全部流式多处理器（streaming multiprocessor）这两种情形，并说明性能分析器的时间线对每一种会显示什么。
 
-5. [code] **A pipeline model of dispatch.** ● Model one GPU call by three
-   durations: host enqueue time $h$, device execution time $t_\textrm{dev}$,
-   and final barrier latency $\sigma$.
-    1. Show that $R$ calls enqueued back-to-back followed by one barrier take
-       $R \max(h, t_\textrm{dev}) + \min(h, t_\textrm{dev}) + \sigma$. What
-       does `d2l.Benchmark` report when $t_\textrm{dev} < h$?
-    1. For the loops of :numref:`subsec_perf-measuring`, derive the ratio of
-       the per-step-read loop time to the single-read loop time in terms of
-       $h$, $t_\textrm{dev}$, and $\sigma$.
-    1. Run both loops for matrix sides $256, 512, 1024, 2048, 4096$, estimate
-       $h$, $\sigma$, and $t_\textrm{dev}$, and determine above what device
-       time per step reading a scalar every step costs less than 10%.
+5. [code] **派发的流水线模型。** ● 用三段时长刻画一次 GPU 调用：主机入队时间 $h$、设备执行时间 $t_\textrm{dev}$，以及最后一道屏障的延迟 $\sigma$。
+    1. 证明背靠背入队的 $R$ 次调用、后面再跟一道屏障，花的时间是 $R \max(h, t_\textrm{dev}) + \min(h, t_\textrm{dev}) + \sigma$。当 $t_\textrm{dev} < h$ 时，`d2l.Benchmark` 报告的是什么？
+    1. 对 :numref:`subsec_perf-measuring` 里的循环，用 $h$、$t_\textrm{dev}$ 和 $\sigma$ 导出逐步读取的循环时间与只读一次的循环时间之比。
+    1. 对矩阵边长 $256, 512, 1024, 2048, 4096$ 把两个循环都跑一遍，估计 $h$、$\sigma$ 和 $t_\textrm{dev}$，并确定每一步的设备时间高过多少之后，每一步读一个标量所增加的代价就不到 10%。
 
-6. [code] **Tiles and waves.** ● A GPU consists of $n_\textrm{SM}$ streaming
-   multiprocessors ($n_\textrm{SM} = 128$ on the RTX 4090). Suppose a matrix-product
-   kernel partitions an $n \times n$ output into $128 \times 128$ tiles, each
-   SM computes one tile at a time at rate $P / n_\textrm{SM}$, and tiles run
-   in waves of at most $n_\textrm{SM}$.
-    1. Derive the fraction of peak throughput this model allows as a function
-       of $n$ and $n_\textrm{SM}$, and compare it with your sweep measurements
-       in :numref:`subsec_perf-sweep`.
-    1. Predict and measure the fraction of peak for $n = 2048, 2176, 2304,
-       2432, 2560$ (consecutive multiples of 128), and explain where the
-       measurements depart from the simple wave model.
-    1. Describe two ways a kernel can split an $n = 512$ product into more work
-       items so all SMs participate, and state the overhead each adds.
+6. [code] **瓦片与波次。** ● 一块 GPU 由 $n_\textrm{SM}$ 个流式多处理器组成（RTX 4090 上 $n_\textrm{SM} = 128$）。设一个矩阵乘计算核把 $n \times n$ 的输出划分成 $128 \times 128$ 的瓦片，每个流式多处理器一次算一块瓦片，速率是 $P / n_\textrm{SM}$，瓦片以至多 $n_\textrm{SM}$ 为一波（wave）来跑。
+    1. 导出这个模型所允许的峰值吞吐比例，把它写成 $n$ 和 $n_\textrm{SM}$ 的函数，并与你在 :numref:`subsec_perf-sweep` 里的扫描测量比较。
+    1. 预言并测量 $n = 2048, 2176, 2304, 2432, 2560$（连续的 128 的倍数）时占峰值的比例，并解释测量在哪里偏离这个简单的波次模型。
+    1. 描述一个计算核把 $n = 512$ 的乘积拆成更多工作项、从而使全部流式多处理器都参加的两种办法，并说明每一种添上的开销。
 
-[Discussions](https://d2l.discourse.group/t/36787)
+[讨论](https://d2l.discourse.group/t/36787)
 
 <!-- slides -->
 
@@ -842,18 +608,18 @@ and warm-up runs (`d2l.Benchmark`), while `d2l.kernel_times` and
 ::: {.cover}
 [Dive into Deep Learning · §13.1]{.kicker}
 
-The Roofline Model: Compute, Bandwidth, and Overhead Regimes<br>**arithmetic intensity · roofline bound · ridge point · asynchronous timing · kernel profiling**
+屋顶线模型：计算、带宽与开销三种情形（The Roofline Model: Compute, Bandwidth, and Overhead Regimes）<br>**算术强度 · 屋顶线下界 · 脊点 · 异步计时 · 计算核剖析**
 :::
 :::
 
-::: {.slide title="Why Do Matrix Products Run at 2% or 100% of Peak?"}
-[Motivation]{.kicker}
+::: {.slide title="矩阵乘为什么会跑在峰值的 2% 或 100%（Why Do Matrix Products Run at 2% or 100% of Peak?）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Large square product ($8192 \times 8192$):** Sustains nearly $100\%$ of the RTX 4090's $165.2\text{ TFLOP/s}$ `bfloat16` peak.
-- **Small square product ($256 \times 256$):** Achieves **less than $2\%$ of peak**—over $50\times$ lower utilization on the exact same primitive.
-- **Why it matters:** A faster GPU or second card helps only if we know whether **compute ($P$)**, **memory bandwidth ($\beta$)**, or **host dispatch ($h$)** binds the step.
+- **大的正方形乘积（$8192 \times 8192$）：** 维持在 RTX 4090 的 $165.2\text{ TFLOP/s}$ `bfloat16` 峰值的将近 $100\%$。
+- **小的正方形乘积（$256 \times 256$）：** 还不到峰值的 $2\%$——同一种基本运算，利用率低了 $50\times$ 以上。
+- **为何要紧：** 更快的 GPU 或第二张卡只有在我们知道是**运算（$P$）**、**内存带宽（$\beta$）**还是**主机派发（$h$）**拖住这一步时才有用。
 :::
 
 ::: {.col .fig .big}
@@ -862,15 +628,15 @@ The Roofline Model: Compute, Bandwidth, and Overhead Regimes<br>**arithmetic int
 :::
 :::
 
-::: {.slide title="Counting FLOPs, Bytes, and Arithmetic Intensity"}
-[Arithmetic Intensity]{.kicker}
+::: {.slide title="计数浮点运算、字节与算术强度（Counting FLOPs, Bytes, and Arithmetic Intensity）"}
+[算术强度]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$I \;=\; \frac{\textrm{FLOPs performed}}{\textrm{bytes moved (DRAM $\leftrightarrow$ on-chip)}}$$
 
-- **The hardware gap:** While moving $1\text{ B}$ from DRAM takes $1/\beta \approx 1\text{ ps}$, Tensor Cores can execute $P/\beta \approx 164\text{ FLOPs}$ in that picosecond.
-- **Elementwise benchmark ($y_i = x_i + 1$):** Performs $1\text{ FLOP}$ per element while reading $2\text{ B}$ and writing $2\text{ B}$ in `bf16`, yielding $I = 0.25\text{ FLOP/B}$ at any size.
+- **硬件上的差距：** 从 DRAM 搬动 $1\text{ B}$ 要花 $1/\beta \approx 1\text{ ps}$，而张量核心在那一皮秒里能做 $P/\beta \approx 164\text{ FLOPs}$。
+- **逐元素基准（$y_i = x_i + 1$）：** 每个元素做 $1\text{ FLOP}$，`bf16` 下读 $2\text{ B}$、写 $2\text{ B}$，于是无论尺寸多大，$I = 0.25\text{ FLOP/B}$。
 :::
 
 ::: {.col .fig}
@@ -879,15 +645,15 @@ $$I \;=\; \frac{\textrm{FLOPs performed}}{\textrm{bytes moved (DRAM $\leftrighta
 :::
 :::
 
-::: {.slide title="Arithmetic Intensity of a Linear Layer Matmul"}
-[Matrix Multiplication]{.kicker}
+::: {.slide title="线性层矩阵乘的算术强度（Arithmetic Intensity of a Linear Layer Matmul）"}
+[矩阵乘]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$I \;=\; \frac{2}{b}\left(\frac{1}{F} + \frac{1}{B} + \frac{1}{D}\right)^{-1} \;\approx\; \frac{2B}{b}$$
 
-- **The smallest dimension binds:** Whichever of batch tokens $B$, input width $D$, or output width $F$ is smallest bottlenecks data reuse.
-- **Batch reuse of weights:** When $B \ll D, F$, fetching $\mathbf{W}$ ($bDF$ bytes) dominates DRAM traffic, and each weight is reused across all $B$ batch rows.
+- **最小的那一维说了算：** 批量词元数 $B$、输入宽度 $D$、输出宽度 $F$ 里哪一个最小，就卡住数据复用。
+- **权重在批量上的复用：** 当 $B \ll D, F$ 时，取出 $\mathbf{W}$（$bDF$ 字节）主导 DRAM 的访存量，每一个权重都被全部 $B$ 行复用。
 :::
 
 ::: {.col .fig}
@@ -896,14 +662,14 @@ $$I \;=\; \frac{2}{b}\left(\frac{1}{F} + \frac{1}{B} + \frac{1}{D}\right)^{-1} \
 :::
 :::
 
-::: {.slide title="One GPT Layer Spans a Factor of 1,000 in Intensity"}
-[Training vs. Decoding]{.kicker}
+::: {.slide title="GPT 的一层，强度相差 1,000 倍（One GPT Layer Spans a Factor of 1,000 in Intensity）"}
+[训练与解码]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Single-token decode ($B = 1$):** Streams $8.4\text{ MB}$ of weights for a single use ($I \approx 1.0\text{ FLOP/B}$, deeply bandwidth-bound).
-- **Batched decode ($B = 64$):** Reuses weights across $64$ streams ($I \approx 60\text{ FLOP/B}$), raising throughput $\sim 60\times$ at the same step time.
-- **Training ($B = 8{,}192$):** Layer width $D = 2048$ becomes the smallest dimension ($I \approx 910 \gg I^* = 164$), saturating Tensor Cores.
+- **单词元解码（$B = 1$）：** 为了只用一次，把 $8.4\text{ MB}$ 的权重流过去（$I \approx 1.0\text{ FLOP/B}$，深深地带宽受限）。
+- **成批解码（$B = 64$）：** 权重在 $64$ 条流上复用（$I \approx 60\text{ FLOP/B}$），步时间不变，吞吐提高约 $60\times$。
+- **训练（$B = 8{,}192$）：** 层宽 $D = 2048$ 变成最小的那一维（$I \approx 910 \gg I^* = 164$），张量核心饱和。
 :::
 
 ::: {.col .fig .big}
@@ -912,15 +678,15 @@ $$I \;=\; \frac{2}{b}\left(\frac{1}{F} + \frac{1}{B} + \frac{1}{D}\right)^{-1} \
 :::
 :::
 
-::: {.slide title="The Roofline Bound and the Ridge Point"}
-[The Roofline Model]{.kicker}
+::: {.slide title="屋顶线下界与脊点（The Roofline Bound and the Ridge Point）"}
+[屋顶线模型]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- An operation with arithmetic intensity $I$ runs no faster than memory delivers operands ($I\beta$) and no faster than the compute units execute arithmetic ($P$):
+- 算术强度为 $I$ 的运算，跑得不会快过内存送出操作数的速度（$I\beta$），也快不过运算单元做算术的速度（$P$）：
   $$\textrm{Throughput} \;\leq\; \min(P,\; I \beta)$$
-- **Below the ridge ($I < I^*$):** The kernel is **bandwidth-bound**; arithmetic units wait for DRAM, so fusing extra math onto loaded registers is nearly free.
-- **Above the ridge ($I > I^*$):** The kernel is **compute-bound**; arithmetic units are saturated, and only faster math formats or fewer FLOPs help.
+- **脊点之下（$I < I^*$）：** 计算核是**带宽受限**的；运算单元在等 DRAM，因此把额外的算术融到已经装进寄存器的数据上，几乎是免费的。
+- **脊点之上（$I > I^*$）：** 计算核是**计算受限**的；运算单元已经饱和，只有更快的数制或更少的浮点运算才有用。
 :::
 
 ::: {.col .fig}
@@ -929,52 +695,53 @@ $$I \;=\; \frac{2}{b}\left(\frac{1}{F} + \frac{1}{B} + \frac{1}{D}\right)^{-1} \
 :::
 :::
 
-::: {.slide title="Ridge Point on the RTX 4090: 164 FLOP/Byte in bf16"}
-[Hardware Thresholds]{.kicker}
+::: {.slide title="RTX 4090 上的脊点：bf16 下 164 FLOP/字节（Ridge Point on the RTX 4090: 164 FLOP/Byte in bf16）"}
+[硬件门槛]{.kicker}
 
-The **ridge point** $I^* = P/\beta$ is the minimum arithmetic intensity required to reach peak compute throughput:
+**脊点** $I^* = P/\beta$ 是达到峰值运算吞吐所需要的最低算术强度：
 
 $$I^*_{\textrm{bf16}} \;=\; \frac{165.2\textrm{ TFLOP/s}}{1.008\textrm{ TB/s}} \;\approx\; 164\textrm{ FLOP/byte}, \qquad I^*_{\textrm{tf32}} \;=\; \frac{82.6\textrm{ TFLOP/s}}{1.008\textrm{ TB/s}} \;\approx\; 82\textrm{ FLOP/byte}$$
 
-- **Data-center accelerators have even higher ridge points:** On an H100 ($P = 989\text{ TFLOP/s}$, $\beta = 3.35\text{ TB/s}$), $I^* \approx 295\text{ FLOP/byte}$ because Tensor Core FLOP/s has scaled faster than HBM bandwidth.
-- **Square matrix multiplication ($B = D = F = n$ in `bf16`):** Since $I = \frac{2n^3}{2(3n^2)} = \frac{n}{3}$, the roofline model predicts that square products become compute-bound once $n \gtrsim 3 I^* \approx 500$.
-- **Cache caveat:** Here $\beta$ is off-chip DRAM bandwidth; operands small enough to stay inside the $72\text{ MB}$ on-die L2 cache can exceed the DRAM bandwidth roof.
+- **数据中心加速器的脊点还要更高：** 在 H100 上（$P = 989\text{ TFLOP/s}$，$\beta = 3.35\text{ TB/s}$），$I^* \approx 295\text{ FLOP/byte}$，因为张量核心的 FLOP/s 比高带宽显存带宽涨得更快。
+- **正方形矩阵乘（`bf16` 下 $B = D = F = n$）：** 由于 $I = \frac{2n^3}{2(3n^2)} = \frac{n}{3}$，屋顶线模型预言，正方形乘积一旦 $n \gtrsim 3 I^* \approx 500$ 就变成计算受限。
+- **缓存上的保留：** 这里的 $\beta$ 是片外 DRAM 带宽；小到能留在 $72\text{ MB}$ 片上二级缓存里的操作数，可以超出 DRAM 的带宽屋顶。
 :::
 
-::: {.slide title="Asynchronous Dispatch and the GPU Timing Trap"}
-[Accurate Benchmarking]{.kicker}
+::: {.slide title="异步派发与 GPU 计时的陷阱（Asynchronous Dispatch and the GPU Timing Trap）"}
+[准确的基准测试]{.kicker}
 
 ![](../img/mdl-perf-async-timeline.svg){width=80%}
 
-- **Asynchronous execution:** Python enqueues kernel descriptors into the GPU driver queue and immediately advances to the next Python statement while the GPU works behind it.
-- **Why naive timers lie:** Starting and stopping `time.perf_counter()` around an unsynchronized kernel call measures only the CPU enqueue time $h$ ($\sim 10\,\mu\text{s}$), not the GPU execution time $t_{\textrm{dev}}$.
+- **异步执行：** Python 把计算核的描述符放进 GPU 驱动的队列，就立刻走到下一条 Python 语句，GPU 在后面干活。
+- **朴素的计时器为何会说谎：** 在一次没有同步的计算核调用前后开关 `time.perf_counter()`，量到的只是 CPU 的入队时间 $h$（约 $10\,\mu\text{s}$），不是 GPU 的执行时间 $t_{\textrm{dev}}$。
 :::
 
-::: {.slide title="Hidden Host-Device Barriers Serialize Execution"}
-[Synchronization Hazards]{.kicker}
+::: {.slide title="隐藏的主机–设备屏障把执行串行化（Hidden Host-Device Barriers Serialize Execution）"}
+[同步隐患]{.kicker}
 
-When Python requests a tensor value living on the GPU, the host blocks until all queued kernels finish, adding a device-to-host transfer latency $\sigma$ and destroying host–device overlap:
+当 Python 向 GPU 索取一个驻留在上面的张量值时，主机会堵住，直到队列里的计算核全部做完，并加上一次设备到主机的传输延迟 $\sigma$，主机与设备的重叠也就没了：
 
 $$t_{\textrm{once}} \;\approx\; \max(h,\, t_{\textrm{dev}}), \qquad t_{\textrm{every}} \;\lesssim\; h + t_{\textrm{dev}} + \sigma$$
 
 @!performance-model-measuring-without-lying-2
 
 ::: {.d2l-note .warn}
-**Hidden barriers in training loops:** `float(loss)`, `loss.item()`, `print(x)`, host branches `if loss < 0.1:`, and data-dependent shapes (`x[x > 0]`). Always accumulate metrics on the GPU and synchronize only at logging intervals.
+**训练循环里的隐藏屏障：** `float(loss)`、`loss.item()`、`print(x)`、主机上的分支 `if loss < 0.1:`，以及依赖于数据的形状（`x[x > 0]`）。指标一律累加在 GPU 上，只在记日志的间隔同步。
 :::
 :::
 
-::: {.slide title="Benchmarking Properly with Warm-Up and Barriers"}
-[Benchmarking Discipline]{.kicker}
+::: {.slide title="用热身和屏障把基准测对（Benchmarking Properly with Warm-Up and Barriers）"}
+[基准测试的规矩]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- `d2l.Benchmark` runs **warm-up iterations** first to absorb JIT compilation, cuBLAS handle creation, and kernel loading.
-- It then places explicit **device barriers** before starting and before stopping the clock across `repeats` calls.
-- **Verification ($4096 \times 4096$ `bf16` matmul):** Intensity $I = 4096/3 \approx 1365 \gg 164$, so the roofline predicts $2 \cdot 4096^3 / P \approx 0.83\text{ ms}$, matching measurement within $\sim 10\%$.
+- `d2l.Benchmark` 先跑**热身迭代**，把 JIT 编译、cuBLAS 句柄的创建和计算核加载吸收掉。
+- 然后它在 `repeats` 次调用的开表之前和停表之前，各放一道显式的**设备屏障**。
+- **核对（$4096 \times 4096$ 的 `bf16` 矩阵乘）：** 强度 $I = 4096/3 \approx 1365 \gg 164$，因此屋顶线预言 $2 \cdot 4096^3 / P \approx 0.83\text{ ms}$，与测量相差在约 $10\%$ 以内。
 :::
 
 ::: {.col .fig}
+
 ```{.python #performance-model-benchmark-rules}
 for _ in range(warmup):       # load kernels, compile
     f()
@@ -991,32 +758,32 @@ seconds_per_call = (time.perf_counter() - t0) / repeats
 :::
 :::
 
-::: {.slide title="Crossing the Ridge: One Matrix Reaches Both Roofs"}
-[Bandwidth vs. Compute Roof]{.kicker}
+::: {.slide title="越过脊点：一份矩阵够到两边的屋顶（Crossing the Ridge: One Matrix Reaches Both Roofs）"}
+[带宽屋顶与计算屋顶]{.kicker}
 
-Multiplying $B$ activation rows by a $16384 \times 16384$ `bfloat16` weight matrix ($512\text{ MiB}$) gives intensity $I \approx B$, crossing the ridge $I^* = 164$ between $B = 128$ and $B = 256$:
+把 $B$ 行激活乘上一个 $16384 \times 16384$ 的 `bfloat16` 权重矩阵（$512\text{ MiB}$），强度 $I \approx B$，在 $B = 128$ 与 $B = 256$ 之间越过脊点 $I^* = 164$：
 
 @!hardware-batched-decoding
 
 ::: {.d2l-note}
-From $B = 1$ to $B = 128$, execution time stays flat near $0.6\text{ ms}$ (the time to stream $512\text{ MiB}$ at $\sim 0.9\text{ TB/s}$) despite $128\times$ more arithmetic; above $B = 256$, time grows linearly with $B$ along the compute roof.
+从 $B = 1$ 到 $B = 128$，尽管运算多了 $128\times$，执行时间仍平在 $0.6\text{ ms}$ 附近（按约 $0.9\text{ TB/s}$ 把 $512\text{ MiB}$ 流过去的时间）；过了 $B = 256$，时间沿计算屋顶随 $B$ 线性增长。
 :::
 :::
 
-::: {.slide title="Elementwise Kernels Run at the Bandwidth Roof"}
-[Bandwidth-Bound Regime]{.kicker}
+::: {.slide title="逐元素计算核跑在带宽屋顶上（Elementwise Kernels Run at the Bandwidth Roof）"}
+[带宽受限的情形]{.kicker}
 
-On an $8192 \times 8192$ `float32` matrix ($256\text{ MiB}$), unary operations (`x + 1`, `x * 1.5`, `sin(x)`, `sigmoid(x)`) each read $256\text{ MiB}$ and write $256\text{ MiB}$ ($512\text{ MiB}$ total, or $0.53\text{ ms}$ at $1.008\text{ TB/s}$):
+在一个 $8192 \times 8192$ 的 `float32` 矩阵（$256\text{ MiB}$）上，一元运算（`x + 1`、`x * 1.5`、`sin(x)`、`sigmoid(x)`）各自读 $256\text{ MiB}$、写 $256\text{ MiB}$（合计 $512\text{ MiB}$，按 $1.008\text{ TB/s}$ 是 $0.53\text{ ms}$）：
 
 @!performance-model-three-regimes-1
 
-- **Arithmetic is free under the bandwidth roof:** Because $I \le 1 \ll 82\text{ FLOP/byte}$, transcendental operations (`sin`, `sigmoid`) take the exact same $\sim 0.6\text{ ms}$ ($\sim 0.9\text{ TB/s}$) as simple addition.
+- **带宽屋顶之下，算术是免费的：** 因为 $I \le 1 \ll 82\text{ FLOP/byte}$，超越函数（`sin`、`sigmoid`）和简单的加法花的是同一个约 $0.6\text{ ms}$（约 $0.9\text{ TB/s}$）。
 :::
 
-::: {.slide title="Eager Elementwise Chains Multiply Memory Traffic"}
-[Unfused Chains]{.kicker}
+::: {.slide title="即时执行的逐元素链把访存量成倍放大（Eager Elementwise Chains Multiply Memory Traffic）"}
+[未融合的链]{.kicker}
 
-In eager execution, each operation in the 8-op GELU approximation `gelu_ish` launches a separate kernel that reads its inputs from DRAM and writes its output back to DRAM:
+在即时执行里，GELU 近似 `gelu_ish` 的 8 个运算各自启动一个计算核，从 DRAM 读入输入，再把输出写回 DRAM：
 
 ```{.python #performance-model-gelu-chain}
 0.5 * x * (1 + tanh(0.8 * (x + 0.04 * x**3)))   # 6 unary + 2 binary = 8 ops
@@ -1025,18 +792,18 @@ In eager execution, each operation in the 8-op GELU approximation `gelu_ish` lau
 @!performance-model-three-regimes-2
 
 ::: {.d2l-note}
-Six unary ops move $6 \times 2 = 12$ tensors and two binary ops move $2 \times 3 = 6$ tensors ($18$ array transfers vs. $2$ for `x + 1`), making the eager chain **$8\text{--}9\times$ slower** until a compiler fuses it into one kernel (§{sec_compilation}).
+六个一元运算搬动 $6 \times 2 = 12$ 个张量，两个二元运算搬动 $2 \times 3 = 6$ 个张量（$18$ 次数组搬运，而 `x + 1` 只有 $2$ 次），于是这条即时执行的链**慢 $8\text{--}9\times$**，直到编译器（compiler）把它融成一个计算核（§{sec_compilation}）。
 :::
 :::
 
-::: {.slide title="Small Matrix Products Fall Far Below the Roofline"}
-[Size Sweep]{.kicker}
+::: {.slide title="小的矩阵乘远远落在屋顶线之下（Small Matrix Products Fall Far Below the Roofline）"}
+[尺寸扫描]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Sweeping square `bfloat16` products from $n = 256$ to $8192$ tests whether compute saturation begins at the paper threshold $n \approx 500$ ($I = n/3 = 164$).
-- At $n = 4096$ and $8192$, measured throughput approaches the $165\text{ TFLOP/s}$ roof.
-- At small $n$, however, throughput falls far below the roofline and climbs with a **log–log slope of $3$**—the signature of a constant time per call while FLOPs scale as $2n^3$.
+- 把正方形 `bfloat16` 乘积从 $n = 256$ 扫到 $8192$，是在检验计算饱和是不是从纸面上的门槛 $n \approx 500$（$I = n/3 = 164$）就开始。
+- 在 $n = 4096$ 和 $8192$，测得的吞吐接近 $165\text{ TFLOP/s}$ 的屋顶。
+- 可是 $n$ 小的时候，吞吐远远落在屋顶线之下，并且以**双对数斜率 $3$**往上爬——这是每次调用时间恒定、而浮点运算按 $2n^3$ 缩放的特征。
 :::
 
 ::: {.col .fig}
@@ -1045,28 +812,28 @@ Six unary ops move $6 \times 2 = 12$ tensors and two binary ops move $2 \times 3
 :::
 :::
 
-::: {.slide title="Host Dispatch Latency Dominates Small Operations"}
-[Overhead-Bound Regime]{.kicker}
+::: {.slide title="主机派发延迟主导小运算（Host Dispatch Latency Dominates Small Operations）"}
+[开销受限的情形]{.kicker}
 
-Comparing wall-clock time per call (`d2l.Benchmark`) against actual GPU kernel execution time (`d2l.kernel_times`) on a $256 \times 256$ `bfloat16` tensor exposes where the constant time goes:
+把每次调用的墙钟时间（`d2l.Benchmark`）和 GPU 计算核真正的执行时间（`d2l.kernel_times`）放在一个 $256 \times 256$ 的 `bfloat16` 张量上比较，这段恒定时间花在哪里就露出来了：
 
 @!performance-model-matrix-products-across-sizes-3
 
 ::: {.d2l-note}
-The GPU finishes either operation in $1\text{--}4\,\mu\text{s}$; the remaining $10\text{--}100\,\mu\text{s}$ is **host dispatch latency $h$** (Python interpreter, framework dispatcher, and CUDA driver launch). For a $256 \times 256$ product, the most expensive part is the line of Python that asks for it.
+GPU 做完哪一种运算都只要 $1\text{--}4\,\mu\text{s}$；剩下的 $10\text{--}100\,\mu\text{s}$ 是**主机派发延迟 $h$**（Python 解释器、框架的派发器，以及 CUDA 驱动的启动）。对一次 $256 \times 256$ 的乘积，最贵的部分是那一行向它要结果的 Python。
 :::
 :::
 
-::: {.slide title="The Three-Floor Time Bound and Crossover Knee" only="pytorch"}
-[Unified Time Model]{.kicker}
+::: {.slide title="三层时间下界与交叉拐点（The Three-Floor Time Bound and Crossover Knee）" only="pytorch"}
+[统一的时间模型]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$t \;\gtrsim\; \max\!\left(h,\; \frac{\textrm{FLOPs}}{P},\; \frac{\textrm{bytes}}{\beta}\right)$$
 
-- **The dominant floor names the regime:** Overhead-bound ($h$), compute-bound ($\textrm{FLOPs}/P$), or bandwidth-bound ($\textrm{bytes}/\beta$).
-- **Overhead knee ($n^* \approx (hP/2)^{1/3}$):** Square matmul compute overtakes host launch at $n^* \approx 1{,}000$ ($h \approx 13\,\mu\text{s}$ per op).
-- **Faster GPUs need wider matrices:** A $14\times$ faster GPU raises $n^*$ by $14^{1/3} \approx 2.4\times$.
+- **占主导的那一层下限给情形命名：** 开销受限（$h$）、计算受限（$\textrm{FLOPs}/P$），或带宽受限（$\textrm{bytes}/\beta$）。
+- **开销拐点（$n^* \approx (hP/2)^{1/3}$）：** 正方形矩阵乘的计算在 $n^* \approx 1{,}000$ 处超过主机启动（每次运算 $h \approx 13\,\mu\text{s}$）。
+- **更快的 GPU 需要更宽的矩阵：** 快 $14\times$ 的 GPU 把 $n^*$ 提高 $14^{1/3} \approx 2.4\times$。
 :::
 
 ::: {.col .fig}
@@ -1075,16 +842,16 @@ $$t \;\gtrsim\; \max\!\left(h,\; \frac{\textrm{FLOPs}}{P},\; \frac{\textrm{bytes
 :::
 :::
 
-::: {.slide title="The Three-Floor Time Bound and Crossover Knee" only="jax"}
-[Unified Time Model]{.kicker}
+::: {.slide title="三层时间下界与交叉拐点（The Three-Floor Time Bound and Crossover Knee）" only="jax"}
+[统一的时间模型]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$t \;\gtrsim\; \max\!\left(h,\; \frac{\textrm{FLOPs}}{P},\; \frac{\textrm{bytes}}{\beta}\right)$$
 
-- **The dominant floor names the regime:** Overhead-bound ($h$), compute-bound ($\textrm{FLOPs}/P$), or bandwidth-bound ($\textrm{bytes}/\beta$).
-- **Overhead knee ($n^* \approx (hP/2)^{1/3}$):** Square matmul compute overtakes host launch at $n^* \approx 1{,}800$ for single-op dispatch ($h \approx 70\,\mu\text{s}$).
-- **Faster GPUs need wider matrices:** A $14\times$ faster GPU raises $n^*$ by $14^{1/3} \approx 2.4\times$.
+- **占主导的那一层下限给情形命名：** 开销受限（$h$）、计算受限（$\textrm{FLOPs}/P$），或带宽受限（$\textrm{bytes}/\beta$）。
+- **开销拐点（$n^* \approx (hP/2)^{1/3}$）：** 对单次运算的派发，正方形矩阵乘的计算在 $n^* \approx 1{,}800$ 处超过主机启动（$h \approx 70\,\mu\text{s}$）。
+- **更快的 GPU 需要更宽的矩阵：** 快 $14\times$ 的 GPU 把 $n^*$ 提高 $14^{1/3} \approx 2.4\times$。
 :::
 
 ::: {.col .fig}
@@ -1093,59 +860,59 @@ $$t \;\gtrsim\; \max\!\left(h,\; \frac{\textrm{FLOPs}}{P},\; \frac{\textrm{bytes
 :::
 :::
 
-::: {.slide title="Diagnosing and Fixing the Three Performance Regimes"}
-[Diagnosis & Remedies]{.kicker}
+::: {.slide title="诊断并改掉三种性能情形（Diagnosing and Fixing the Three Performance Regimes）"}
+[诊断与改法]{.kicker}
 
 ![](../img/mdl-perf-regimes.svg){width=68%}
 
-| Regime | Profiler & Timing Symptom | Standard Systems Remedies |
+| 情形 | 性能分析器与计时上的症状 | 标准的系统改法 |
 | :--- | :--- | :--- |
-| **Compute-bound** | GPU busy $\approx 100\%$; $I > I^*$; time $\propto \textrm{FLOPs}$ | Narrower precision (`bf16`/`fp8`), fewer FLOPs, more GPUs |
-| **Bandwidth-bound** | GPU busy $\approx 100\%$; $I < I^*$; time $\propto \textrm{bytes}$ | Operator fusion, larger batch $B$, narrower types, on-chip tiling |
-| **Overhead-bound** | GPU idle between kernels; time $\approx h$ independent of size | Compile the whole step, CUDA graph replay, larger batches |
+| **计算受限** | GPU 忙碌约 $100\%$；$I > I^*$；时间 $\propto \textrm{FLOPs}$ | 更窄的精度（`bf16`/`fp8`）、更少的浮点运算、更多的 GPU |
+| **带宽受限** | GPU 忙碌约 $100\%$；$I < I^*$；时间 $\propto \textrm{bytes}$ | 算子融合、更大的批量 $B$、更窄的类型、片上分块 |
+| **开销受限** | 计算核之间 GPU 空闲；时间约等于 $h$，与尺寸无关 | 把整步编译掉、CUDA 图重放、更大的批量 |
 :::
 
-::: {.slide title="Predicting and Profiling a Complete MLP Training Step"}
-[Step Accounting]{.kicker}
+::: {.slide title="预言并剖析完整的一步 MLP 训练（Predicting and Profiling a Complete MLP Training Step）"}
+[一步的账]{.kicker}
 
-Consider one SGD step of a 3-layer MLP ($4096 \to 4096 \to 4096 \to 10$) on batch $B = 1024$ in `float32` using `tf32` Tensor Cores ($P = 82.6\text{ TFLOP/s}$, $I^* = 82\text{ FLOP/byte}$):
+考虑一个 3 层 MLP（$4096 \to 4096 \to 4096 \to 10$）在批量 $B = 1024$ 上、用 `float32`、走 `tf32` 张量核心（$P = 82.6\text{ TFLOP/s}$，$I^* = 82\text{ FLOP/byte}$）的一步 SGD：
 
-- **Paper prediction ($2.5\text{ ms}$):** Five large $1024 \times 4096 \times 4096$ matmuls (2 forward, 2 weight-grad, 1 input-grad) at $I \approx 340 > 82$ take $5 \times \frac{2 \cdot 1024 \cdot 4096^2}{82.6 \times 10^{12}} = 5 \times 0.42 = 2.1\text{ ms}$, plus $0.40\text{ ms}$ to stream $12\text{ B} \times 33.6\text{M} = 0.40\text{ GB}$ in the SGD update.
+- **纸面预言（$2.5\text{ ms}$）：** 五个大的 $1024 \times 4096 \times 4096$ 矩阵乘（2 个前向、2 个权重梯度、1 个输入梯度）在 $I \approx 340 > 82$ 时花 $5 \times \frac{2 \cdot 1024 \cdot 4096^2}{82.6 \times 10^{12}} = 5 \times 0.42 = 2.1\text{ ms}$，再加上 SGD 更新里把 $12\text{ B} \times 33.6\text{M} = 0.40\text{ GB}$ 流过去的 $0.40\text{ ms}$。
 
 @!performance-model-profiling-a-training-step-2
 
 ::: {.d2l-note}
-The profile matches our $2.5\text{ ms}$ paper prediction within $10\%$: the GPU is busy nearly $100\%$ of the step, and `gemm` kernels account for $> 75\%$ of device time.
+剖析结果和我们 $2.5\text{ ms}$ 的纸面预言相差在 $10\%$ 以内：GPU 在这一步里将近 $100\%$ 的时间都忙着，`gemm` 计算核占了设备时间的 $75\%$ 以上。
 :::
 :::
 
-::: {.slide title="Concept Check: Roofline Bounds and Overhead Knees"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：屋顶线下界与开销拐点（Concept Check: Roofline Bounds and Overhead Knees）"}
+[检查你的理解]{.kicker}
 
-On an RTX 4090 (`bfloat16` peak $P = 165\text{ TFLOP/s}$, bandwidth $\beta = 1.0\text{ TB/s}$, ridge $I^* = 164\text{ FLOP/byte}$, host launch $h = 10\,\mu\text{s}$), predict the binding floor and minimum time for each `bfloat16` operation:
+在 RTX 4090 上（`bfloat16` 峰值 $P = 165\text{ TFLOP/s}$，带宽 $\beta = 1.0\text{ TB/s}$，脊点 $I^* = 164\text{ FLOP/byte}$，主机启动 $h = 10\,\mu\text{s}$），预言每一次 `bfloat16` 运算被哪一层下限卡住，以及最短时间：
 
-1. Elementwise addition `x + 1` on $10^8$ numbers ($200\text{ MB}$ read + $200\text{ MB}$ write).
-2. Applying a $2048 \times 2048$ linear layer ($8.4\text{ MB}$ of weights) to a single token ($B = 1$).
-3. Multiplying two $4096 \times 4096$ matrices ($1.37 \times 10^{11}\text{ FLOPs}$, $100\text{ MB}$ total traffic).
+1. 在 $10^8$ 个数上做逐元素加法 `x + 1`（读 $200\text{ MB}$，写 $200\text{ MB}$）。
+2. 把一个 $2048 \times 2048$ 的线性层（$8.4\text{ MB}$ 权重）作用到单个词元（$B = 1$）。
+3. 把两个 $4096 \times 4096$ 矩阵相乘（$1.37 \times 10^{11}\text{ FLOPs}$，总访存量 $100\text{ MB}$）。
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. **Bandwidth-bound ($I = 0.25 < 164$):** Moves $4 \times 10^8\text{ B}$ at $1.0\text{ TB/s}$ $\to$ **$t \ge 0.40\text{ ms}$** ($\gg h = 10\,\mu\text{s}$).
-2. **Overhead-bound ($h > \textrm{bytes}/\beta > \textrm{FLOPs}/P$):** Streaming $8.4\text{ MB}$ takes $8.4\,\mu\text{s}$ and compute takes $0.05\,\mu\text{s}$, so host dispatch $h$ binds $\to$ **$t \ge 10\,\mu\text{s}$**.
-3. **Compute-bound ($I = 1365 > 164$):** $1.37 \times 10^{11}\text{ FLOPs}$ at $165\text{ TFLOP/s}$ $\to$ **$t \ge 0.83\text{ ms}$** (vs. $0.10\text{ ms}$ memory floor).
+1. **带宽受限（$I = 0.25 < 164$）：** 按 $1.0\text{ TB/s}$ 搬动 $4 \times 10^8\text{ B}$ $\to$ **$t \ge 0.40\text{ ms}$**（远大于 $h = 10\,\mu\text{s}$）。
+2. **开销受限（$h > \textrm{bytes}/\beta > \textrm{FLOPs}/P$）：** 把 $8.4\text{ MB}$ 流过去要 $8.4\,\mu\text{s}$，计算要 $0.05\,\mu\text{s}$，于是主机派发 $h$ 卡住 $\to$ **$t \ge 10\,\mu\text{s}$**。
+3. **计算受限（$I = 1365 > 164$）：** $1.37 \times 10^{11}\text{ FLOPs}$ 按 $165\text{ TFLOP/s}$ $\to$ **$t \ge 0.83\text{ ms}$**（内存那一层下限是 $0.10\text{ ms}$）。
 :::
 :::
 
-::: {.slide title="Summary: The Roofline and Three-Regime Model"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：屋顶线与三种情形的模型（Summary: The Roofline and Three-Regime Model）"}
+[要点]{.kicker}
 
-| Concept / Quantity | Formula / Definition | Value on RTX 4090 | Systems Role in Deep Learning |
+| 概念 / 量 | 公式 / 定义 | RTX 4090 上的值 | 在深度学习里起的作用 |
 | :--- | :--- | :--- | :--- |
-| **Arithmetic Intensity ($I$)** | $\textrm{FLOPs} / \textrm{bytes moved}$ | $0.25$ (add) to $> 10^3$ (GEMM) | Separates memory-starved ops from math-saturated ops |
-| **Matmul Intensity ($\mathbf{X}\mathbf{W}$)** | $\approx 2B/b$ for $B \ll D, F$ | $\sim 1$ ($B=1$) to $910$ ($B=8192$) | Explains why batching speeds up linear layers |
-| **Roofline Bound** | $\textrm{Throughput} \le \min(P, I\beta)$ | $P = 165\text{ TF/s}$, $\beta = 1\text{ TB/s}$ | Upper bound on achievable FLOP/s at intensity $I$ |
-| **Ridge Point ($I^*$)** | $P / \beta$ | $164\text{ FLOP/B}$ (`bf16`), $82$ (`tf32`) | Minimum intensity required to saturate Tensor Cores |
-| **Three-Floor Step Bound** | $t \gtrsim \max(h, \textrm{FLOPs}/P, \textrm{bytes}/\beta)$ | $h \approx 13\text{--}100\,\mu\text{s}$ | Diagnoses overhead-, compute-, and bandwidth-bound ops |
-| **Synchronization Rule** | Warm up + barrier outside loop | `d2l.Benchmark`, `kernel_times` | Prevents host–device serialization and enqueue-only timing |
+| **算术强度（$I$）** | $\textrm{FLOPs} / \textrm{bytes moved}$ | $0.25$（加法）到 $> 10^3$（通用矩阵乘） | 把内存喂不饱的运算和算术饱和的运算分开 |
+| **矩阵乘强度（$\mathbf{X}\mathbf{W}$）** | $B \ll D, F$ 时 $\approx 2B/b$ | 约 $1$（$B=1$）到 $910$（$B=8192$） | 解释为什么把线性层做成批量会变快 |
+| **屋顶线下界** | $\textrm{Throughput} \le \min(P, I\beta)$ | $P = 165\text{ TF/s}$，$\beta = 1\text{ TB/s}$ | 强度为 $I$ 时可达 FLOP/s 的上界 |
+| **脊点（$I^*$）** | $P / \beta$ | $164\text{ FLOP/B}$（`bf16`），$82$（`tf32`） | 让张量核心饱和所需的最低强度 |
+| **三层的步时间下界** | $t \gtrsim \max(h, \textrm{FLOPs}/P, \textrm{bytes}/\beta)$ | $h \approx 13\text{--}100\,\mu\text{s}$ | 诊断开销受限、计算受限和带宽受限的运算 |
+| **同步规则** | 热身，屏障放在循环之外 | `d2l.Benchmark`、`kernel_times` | 避免主机与设备串行化，也避免只量到入队时间 |
 :::

@@ -1,9 +1,9 @@
-# Gradient Penalties and Convergence
+# 梯度惩罚与收敛（Gradient Penalties and Convergence）
 :label:`sec_gan_convergence`
 
-In the Fashion-MNIST experiment of :numref:`sec_basic_gan`, neither the discriminator loss nor the generator loss settled to its theoretical equilibrium value. Does alternating gradient descent converge slowly, or can it orbit an equilibrium indefinitely without reaching it? The population divergence analyses of :numref:`sec_basic_gan`–:numref:`sec_gan_relativistic` characterize the minimax objective when the critic is at its exact optimum $D^\star$, but in practice both networks take small simultaneous or alternating gradient steps, with each update shifting the other network's objective.
+在 :numref:`sec_basic_gan` 的 Fashion-MNIST 实验里，判别器（discriminator）损失和生成器（generator）损失都没有落到各自的理论均衡（equilibrium）值。交替梯度下降（gradient descent）是收敛得慢，还是可以绕着一个均衡转个不停、永远到不了？:numref:`sec_basic_gan`–:numref:`sec_gan_relativistic` 的总体散度（divergence）分析刻画的是评论家（critic）恰好停在最优 $D^\star$ 时的极小极大（minimax）目标；实践里两个网络却都在走很小的同步或交替梯度步，每一次更新都挪动另一个网络的目标。
 
-To analyze the dynamics of gradient training directly, :citet:`Mescheder.Geiger.Nowozin.2018` introduced the *Dirac-GAN*—a minimal two-parameter problem consisting of a point-mass data distribution, a point-mass generator, and a linear critic. Even on this two-parameter system, unregularized gradient descent fails to converge, whereas penalizing the squared norm of the critic's input gradient ($R_1$ and $R_2$) makes the equilibrium locally asymptotically stable. Combining these zero-centered gradient penalties with the relativistic pairing objective of :numref:`sec_gan_relativistic` yields the R3GAN recipe :cite:`Huang.Gokaslan.Kuleshov.ea.2024` used across the remainder of this chapter.
+为了直接分析梯度训练的动力学，:citet:`Mescheder.Geiger.Nowozin.2018` 引入了 *Dirac-GAN*：数据是一个点质量（point mass），生成器也是一个点质量，评论家是线性的，一共只有两个参数。即便在这个两参数系统上，不加正则的梯度下降也不收敛；惩罚评论家输入梯度的平方范数（$R_1$ 与 $R_2$）之后，均衡才局部渐近稳定（locally asymptotically stable）。把这些零中心的梯度惩罚（zero-centered gradient penalty）和 :numref:`sec_gan_relativistic` 的相对配对目标（relativistic pairing objective）合在一起，就得到本章其余部分所用的 R3GAN 配方 :cite:`Huang.Gokaslan.Kuleshov.ea.2024`。
 
 ```{.python .input #convergence-gradient-penalties-and-convergence}
 %%tab pytorch
@@ -26,11 +26,11 @@ import optax
 from d2l import jax as d2l
 ```
 
-## The Dirac-GAN
+## Dirac-GAN（The Dirac-GAN）
 
-### A Two-Parameter Minimax System
+### 两参数极小极大系统（A Two-Parameter Minimax System）
 
-Let the data distribution be a point mass at the origin, $p = \delta_0$, let the generator place a point mass at $\theta \in \mathbb{R}$, $q_\theta = \delta_\theta$ (so $q_\theta = p$ if and only if $\theta = 0$), and let the critic be linear without bias, $D_\psi(x) = \psi x$. Under the symmetric margin objective $V_\ell(D) = \mathbb{E}_{x \sim p}[\ell(D(x))] + \mathbb{E}_{x' \sim q}[\ell(-D(x'))]$ (:numref:`sec_gan_objectives`), both expectations reduce to single evaluations:
+设数据分布是原点处的点质量 $p = \delta_0$，生成器把一个点质量放在 $\theta \in \mathbb{R}$，$q_\theta = \delta_\theta$（因此 $q_\theta = p$ 当且仅当 $\theta = 0$），评论家是无偏置（bias）的线性函数 $D_\psi(x) = \psi x$。在对称间隔目标（margin objective）$V_\ell(D) = \mathbb{E}_{x \sim p}[\ell(D(x))] + \mathbb{E}_{x' \sim q}[\ell(-D(x'))]$（:numref:`sec_gan_objectives`）下，两个期望都退化成单点求值：
 
 $$
 \begin{aligned}
@@ -40,13 +40,13 @@ V(\theta, \psi) &= \ell\big(D_\psi(0)\big) + \ell\big({-D_\psi(\theta)}\big) \\
 $$
 :eqlabel:`eq_gan_dirac_value`
 
-We take the logistic payoff $\ell(t) = \log \sigma(t)$, which satisfies $\ell'(t) = \sigma(-t) > 0$ and $\ell''(t) = -\sigma(t)\sigma(-t) < 0$, with $\ell'(0) = \tfrac12$ and $\ell''(0) = -\tfrac14$.
+我们取 logistic 收益（logistic payoff）$\ell(t) = \log \sigma(t)$，它满足 $\ell'(t) = \sigma(-t) > 0$、$\ell''(t) = -\sigma(t)\sigma(-t) < 0$，且 $\ell'(0) = \tfrac12$、$\ell''(0) = -\tfrac14$。
 
-For any $\theta \neq 0$, the supports of $p$ and $q_\theta$ are disjoint: maximizing $V(\theta, \psi)$ over $\psi$ sends $\psi\theta \to -\infty$, yielding the constant $\sup_\psi V(\theta, \psi) = \ell(0)$ for all $\theta \neq 0$, which provides zero gradient with respect to $\theta$.
+对任意 $\theta \neq 0$，$p$ 与 $q_\theta$ 的支撑（support）不相交：对 $\psi$ 最大化 $V(\theta, \psi)$ 会把 $\psi\theta$ 送到 $-\infty$，于是对所有 $\theta \neq 0$ 都得到常数 $\sup_\psi V(\theta, \psi) = \ell(0)$，对 $\theta$ 的梯度（gradient）为零。
 
-### Undamped Oscillations in Continuous Time
+### 连续时间里无阻尼的振荡（Undamped Oscillations in Continuous Time）
 
-Instead of solving for $\sup_\psi V(\theta, \psi)$, gradient training updates $\theta$ and $\psi$ incrementally from their current values. The unique stationary point of :eqref:`eq_gan_dirac_value` is the equilibrium $(\theta, \psi) = (0, 0)$. Under simultaneous continuous-time gradient flow ($\dot\theta = -\partial_\theta V$, $\dot\psi = +\partial_\psi V$),
+梯度训练并不去解 $\sup_\psi V(\theta, \psi)$，而是从当前值出发，一小步一小步地更新 $\theta$ 和 $\psi$。:eqref:`eq_gan_dirac_value` 唯一的驻点（stationary point）就是均衡 $(\theta, \psi) = (0, 0)$。在同步的连续时间梯度流（gradient flow）下（$\dot\theta = -\partial_\theta V$，$\dot\psi = +\partial_\psi V$），
 
 $$
 \begin{aligned}
@@ -56,7 +56,7 @@ $$
 $$
 :eqlabel:`eq_gan_dirac_flow`
 
-Because the velocity vector $\mathbf{u}(\theta, \psi) = \ell'(-\psi\theta)\,(\psi, -\theta)$ is everywhere orthogonal to the state vector $(\theta, \psi)$, the squared distance to the origin is conserved:
+速度向量 $\mathbf{u}(\theta, \psi) = \ell'(-\psi\theta)\,(\psi, -\theta)$ 处处与状态向量（vector）$(\theta, \psi)$ 正交，因此到原点的平方距离守恒：
 
 $$
 \begin{aligned}
@@ -65,9 +65,9 @@ $$
 \end{aligned}
 $$
 
-Every trajectory is a closed circle of constant radius around $(0, 0)$ for any strictly increasing payoff $\ell$: the generator parameter $\theta$ oscillates back and forth across $0$ without ever converging.
+对任何严格递增的收益 $\ell$，每一条轨迹都是绕 $(0, 0)$、半径恒定的闭圆：生成器参数（parameter）$\theta$ 在 $0$ 两侧来回振荡，永远不收敛。
 
-Linearizing :eqref:`eq_gan_dirac_flow` around $(\theta, \psi) = (0, 0)$ (:numref:`subsec_mdl-ode-linearization`) yields the Jacobian matrix and eigenvalues:
+把 :eqref:`eq_gan_dirac_flow` 在 $(\theta, \psi) = (0, 0)$ 附近线性化（:numref:`subsec_mdl-ode-linearization`），得到雅可比矩阵（Jacobian）与特征值（eigenvalue）：
 
 $$
 J = \begin{pmatrix} 0 & \ell'(0) \\ -\ell'(0) & 0 \end{pmatrix},
@@ -76,11 +76,11 @@ J = \begin{pmatrix} 0 & \ell'(0) \\ -\ell'(0) & 0 \end{pmatrix},
 $$
 :eqlabel:`eq_gan_dirac_eigs`
 
-Purely imaginary eigenvalues correspond to a linear *center* (the bilinear saddle problem $\min_\theta \max_\psi \theta\psi$, :citet:`Daskalakis.Ilyas.Syrgkanis.ea.2018`). Notice that the scalar factor $\ell'(-\psi\theta) = \sigma(D_\psi(\theta)) = w_{\textrm{sat}}$ multiplies both components simultaneously and therefore only rescales angular velocity along the circle.
+纯虚特征值对应一个线性*中心*（center）（双线性鞍点问题 $\min_\theta \max_\psi \theta\psi$，:citet:`Daskalakis.Ilyas.Syrgkanis.ea.2018`）。注意标量因子 $\ell'(-\psi\theta) = \sigma(D_\psi(\theta)) = w_{\textrm{sat}}$ 同时乘在两个分量上，因此只沿圆周重新标度角速度。
 
-### Outward Spirals and Limit Cycles in Discrete Time
+### 离散时间里的外旋与极限环（Outward Spirals and Limit Cycles in Discrete Time）
 
-In discrete time, simultaneous gradient descent with step size $h > 0$ updates $(\theta, \psi) \mapsto (\theta, \psi) + h\,\mathbf{u}(\theta, \psi)$. Because $\mathbf{u}(\theta, \psi) \perp (\theta, \psi)$, the Pythagorean theorem gives:
+离散时间里，步长 $h > 0$ 的同步梯度下降把 $(\theta, \psi)$ 映到 $(\theta, \psi) + h\,\mathbf{u}(\theta, \psi)$。因为 $\mathbf{u}(\theta, \psi) \perp (\theta, \psi)$，勾股定理给出：
 
 $$
 \begin{aligned}
@@ -89,15 +89,15 @@ $$
 \end{aligned}
 $$
 
-Thus, every simultaneous discrete step strictly *increases* the distance from the equilibrium for any $h > 0$, causing the iterates to spiral outward (Exercise :exref:`ex_convergence-discrete-simultaneous-update-dirac`).
+因此，对任意 $h > 0$，每一次同步的离散步都严格*增大*到均衡的距离，迭代向外旋出（练习 :exref:`ex_convergence-discrete-simultaneous-update-dirac`）。
 
-Alternating gradient updates (updating $\psi$ first, then $\theta$ using the updated $\psi$) fare slightly better: near $(0, 0)$, each half-step is an area-preserving linear shear, so the composite Jacobian has determinant $1$. For $h\,\ell'(0) \leq 2$, both eigenvalues lie on the unit circle :cite:`Mescheder.Geiger.Nowozin.2018`, so alternating iterates orbit within a bounded band around the origin without converging (Exercise :exref:`ex_convergence-alternating-updates`). Neither the non-saturating generator loss (which shares the same linearization $J$ at the origin) nor the relativistic pairing loss ($\ell(D_\psi(0) - D_\psi(\theta)) = \ell(-\psi\theta)$, which has the identical gradient field) alters these local eigenvalues.
+交替梯度更新（先更新 $\psi$，再用更新后的 $\psi$ 更新 $\theta$）略好一些：在 $(0, 0)$ 附近，每半步都是保面积的线性剪切（shear），复合雅可比矩阵的行列式为 $1$。当 $h\,\ell'(0) \leq 2$ 时，两个特征值都落在单位圆上 :cite:`Mescheder.Geiger.Nowozin.2018`，于是交替迭代在原点周围的一条有界带里绕圈，并不收敛（练习 :exref:`ex_convergence-alternating-updates`）。非饱和（non-saturating）生成器损失（它在原点与这里有同一个线性化 $J$）和相对配对损失（$\ell(D_\psi(0) - D_\psi(\theta)) = \ell(-\psi\theta)$，梯度场完全相同）都不改变这些局部特征值。
 
-## Zero-Centered Gradient Penalties
+## 零中心的梯度惩罚（Zero-Centered Gradient Penalties）
 
-To make the equilibrium $(\theta, \psi) = (0, 0)$ locally asymptotically stable, we must shift the eigenvalues of the Jacobian from the imaginary axis into the open left half-plane $\operatorname{Re}(\nu) < 0$. Because the equilibrium critic must be flat ($\nabla_x D^\star(x) = 0$ when $q = p$), penalizing the squared norm of the critic's input gradient adds damping to the critic without shifting the equilibrium $q = p$.
+要使均衡 $(\theta, \psi) = (0, 0)$ 局部渐近稳定，必须把雅可比矩阵的特征值从虚轴移进开的左半平面 $\operatorname{Re}(\nu) < 0$。均衡处的评论家必须是平的（$q = p$ 时 $\nabla_x D^\star(x) = 0$），因此惩罚评论家输入梯度的平方范数，给评论家加上阻尼（damping），却不挪动均衡 $q = p$。
 
-:citet:`Mescheder.Geiger.Nowozin.2018` define the two *zero-centered gradient penalties* $R_1$ (evaluated on real data $x \sim p$) and $R_2$ (evaluated on generated samples $x' \sim q$):
+:citet:`Mescheder.Geiger.Nowozin.2018` 定义了两个*零中心的梯度惩罚*：$R_1$（在真实数据 $x \sim p$ 上求值）和 $R_2$（在生成样本 $x' \sim q$ 上求值）：
 
 $$
 \begin{aligned}
@@ -107,7 +107,7 @@ R_2 &= \frac{\gamma}{2}\, \mathbb{E}_{x' \sim q}\Big[ \big\| \nabla_{x'} D(x') \
 $$
 :eqlabel:`eq_gan_r1r2`
 
-with penalty weight $\gamma > 0$. The critic maximizes $V_\ell(D) - R_1 - R_2$, while the generator objective is unchanged. Writing $m = (p + q)/2$, their sum is the expected squared gradient norm under the mixture distribution:
+惩罚权重 $\gamma > 0$。评论家最大化 $V_\ell(D) - R_1 - R_2$，生成器的目标不变。记 $m = (p + q)/2$，二者之和是混合分布下梯度范数平方的期望（expectation）：
 
 $$
 \begin{aligned}
@@ -117,9 +117,9 @@ R_1 + R_2 &= \gamma\, \mathbb{E}_{x \sim m}\Big[ \big\| \nabla_x D(x) \big\|^2 \
 $$
 :eqlabel:`eq_gan_r1r2_sum`
 
-### Damping the Dirac-GAN
+### 给 Dirac-GAN 加阻尼（Damping the Dirac-GAN）
 
-For the linear critic $D_\psi(x) = \psi x$, we have $\nabla_x D_\psi(x) = \psi$ everywhere, so $R_1 = R_2 = \tfrac{\gamma}{2}\psi^2$. Subtracting $\tfrac{\gamma}{2}\psi^2$ from the critic objective adds a linear damping term $-\gamma\psi$ to $\dot\psi$ (or $-2\gamma\psi$ if both $R_1$ and $R_2$ are included):
+对线性评论家 $D_\psi(x) = \psi x$，处处有 $\nabla_x D_\psi(x) = \psi$，因此 $R_1 = R_2 = \tfrac{\gamma}{2}\psi^2$。从评论家目标里减去 $\tfrac{\gamma}{2}\psi^2$，就给 $\dot\psi$ 加上线性阻尼项 $-\gamma\psi$（若 $R_1$ 与 $R_2$ 都计入，则是 $-2\gamma\psi$）：
 
 $$
 \dot\theta = \psi\,\ell'(-\psi\theta),
@@ -127,7 +127,7 @@ $$
 \dot\psi = -\theta\,\ell'(-\psi\theta) - \gamma\psi .
 $$
 
-The Jacobian at $(0, 0)$ and its eigenvalues become:
+$(0, 0)$ 处的雅可比矩阵及其特征值为：
 
 $$
 J_\gamma = \begin{pmatrix} 0 & \ell'(0) \\ -\ell'(0) & -\gamma \end{pmatrix},
@@ -136,15 +136,15 @@ J_\gamma = \begin{pmatrix} 0 & \ell'(0) \\ -\ell'(0) & -\gamma \end{pmatrix},
 $$
 :eqlabel:`eq_gan_dirac_pen`
 
-For every $\gamma > 0$, both eigenvalues have strictly negative real part ($\operatorname{Re}(\nu_{1,2}) < 0$), so the equilibrium $(0, 0)$ is locally exponentially stable. The characteristic polynomial $\nu^2 + \gamma\nu + \ell'(0)^2 = 0$ is identical to that of a damped harmonic oscillator (:numref:`subsec_mdl-ode-linearization`) with three regimes:
+对每一个 $\gamma > 0$，两个特征值的实部都严格为负（$\operatorname{Re}(\nu_{1,2}) < 0$），因此均衡 $(0, 0)$ 局部指数稳定（locally exponentially stable）。特征多项式 $\nu^2 + \gamma\nu + \ell'(0)^2 = 0$ 与阻尼谐振子（damped harmonic oscillator）（:numref:`subsec_mdl-ode-linearization`）相同，分成三种状态：
 
-1. *Underdamped* ($\gamma < 2\ell'(0)$): complex-conjugate eigenvalues with real part $-\gamma/2$; trajectories spiral inward (converging under simultaneous Euler steps when $h < \gamma / \ell'(0)^2$, Exercise :exref:`ex_convergence-discrete-simultaneous-update-dirac`).
-2. *Critically damped* ($\gamma = 2\ell'(0)$, i.e., $\gamma = 1$ for the logistic loss): repeated real eigenvalue $\nu = -\ell'(0)$, yielding the fastest non-oscillatory decay.
-3. *Overdamped* ($\gamma > 2\ell'(0)$): two negative real eigenvalues, where the slow mode $\nu \approx -\ell'(0)^2/\gamma$ decays more slowly as $\gamma$ increases.
+1. *欠阻尼*（underdamped）（$\gamma < 2\ell'(0)$）：共轭复特征值，实部为 $-\gamma/2$；轨迹向内旋入（同步 Euler 步在 $h < \gamma / \ell'(0)^2$ 时收敛，练习 :exref:`ex_convergence-discrete-simultaneous-update-dirac`）。
+2. *临界阻尼*（critically damped）（$\gamma = 2\ell'(0)$，即 logistic 损失下 $\gamma = 1$）：重实特征值 $\nu = -\ell'(0)$，给出最快的非振荡衰减。
+3. *过阻尼*（overdamped）（$\gamma > 2\ell'(0)$）：两个负实特征值，慢模态 $\nu \approx -\ell'(0)^2/\gamma$ 随 $\gamma$ 增大而衰减得更慢。
 
-### Phase Portraits
+### 相图（Phase Portraits）
 
-We verify these four regimes by integrating :eqref:`eq_gan_dirac_flow` from $(\theta_0, \psi_0) = (1, 1)$ (initial radius $\sqrt{2} \approx 1.41$) using fourth-order Runge–Kutta (`rk4_step`), simultaneous forward Euler (`euler_step`), and alternating gradient updates (`alt_step`).
+我们从 $(\theta_0, \psi_0) = (1, 1)$（初始半径 $\sqrt{2} \approx 1.41$）积分 :eqref:`eq_gan_dirac_flow`，用四阶 Runge–Kutta（`rk4_step`）、同步前向 Euler（`euler_step`）和交替梯度更新（`alt_step`），来核验这四种状态。
 
 ```{.python .input #convergence-phase-portraits}
 %%tab pytorch, jax
@@ -175,7 +175,7 @@ def trajectory(step, x0, h, steps, gamma=0.0):
     return np.stack(xs)
 ```
 
-All paths start at the red dot, $(\theta, \psi) = (1, 1)$, at distance $\sqrt 2 \approx 1.41$ from the equilibrium at the black cross. The left panel shows the flow. The middle panel shows 300 simultaneous and 2,000 alternating steps of size $h = 0.2$. The right panel shows 300 simultaneous steps of the same size with the penalty, at $\gamma = 0.3$ in the underdamped regime and at the critical $\gamma = 1$.
+所有路径都从红点 $(\theta, \psi) = (1, 1)$ 出发，到黑色十字处的均衡距离为 $\sqrt 2 \approx 1.41$。左图是流。中图是步长 $h = 0.2$ 的 300 步同步更新和 2,000 步交替更新。右图是同样步长、带惩罚的 300 步同步更新，欠阻尼区取 $\gamma = 0.3$，临界值取 $\gamma = 1$。
 
 ```{.python .input #convergence-phase-portraits-1}
 %%tab pytorch, jax
@@ -205,24 +205,24 @@ for ax, (title, paths) in zip(axes, panels.items()):
 fig.tight_layout()
 ```
 
-The phase portraits confirm all four predictions: the continuous flow (`RK4`) orbits on the circle of radius $1.41$, simultaneous Euler steps spiral outward to radius $2.87$ after 300 steps, alternating steps orbit inside $[1.34, 1.42]$, and adding the zero-centered penalty drives simultaneous Euler steps directly to the origin ($6.5 \times 10^{-4}$ at underdamped $\gamma = 0.3$, and $7 \times 10^{-12}$ at critically damped $\gamma = 1$).
+相图证实了全部四条预言：连续流（`RK4`）在半径 $1.41$ 的圆上绕行；同步 Euler 步经过 300 步向外旋到半径 $2.87$；交替步在 $[1.34, 1.42]$ 内绕行；加上零中心的惩罚后，同步 Euler 步直接走向原点（欠阻尼 $\gamma = 0.3$ 时为 $6.5 \times 10^{-4}$，临界阻尼 $\gamma = 1$ 时为 $7 \times 10^{-12}$）。
 
-### Local Convergence for General Networks and Comparison of Penalties
+### 一般网络的局部收敛，以及惩罚的比较（Local Convergence for General Networks and Comparison of Penalties）
 
-:citet:`Mescheder.Geiger.Nowozin.2018` extended this local stability analysis from the two-parameter Dirac-GAN to general neural networks: near an equilibrium where the generator represents the data distribution $p$ and the critic is flat on $\operatorname{supp}(p)$, simultaneous and alternating gradient updates with $R_1$ or $R_2$ (and a strictly concave loss satisfying $\ell'(0) \neq 0, \ell''(0) < 0$) converge exponentially to the equilibrium manifold, provided the critic has sufficient local capacity to detect first-order generator perturbations (:citet:`Huang.Gokaslan.Kuleshov.ea.2024` establish an analogous local theorem for the relativistic pairing objective).
+:citet:`Mescheder.Geiger.Nowozin.2018` 把这一局部稳定性分析从两参数的 Dirac-GAN 推广到一般神经网络：在生成器表示数据分布 $p$、且评论家在 $\operatorname{supp}(p)$ 上为平的那个均衡附近，带 $R_1$ 或 $R_2$ 的同步与交替梯度更新（损失严格凹，且 $\ell'(0) \neq 0, \ell''(0) < 0$）指数收敛到均衡流形（equilibrium manifold），只要评论家有足够的局部容量，能察觉生成器的一阶扰动（:citet:`Huang.Gokaslan.Kuleshov.ea.2024` 为相对配对目标建立了类似的局部定理）。
 
-This analysis also explains two practical design choices:
+这一分析也解释了两个实践中的设计选择：
 
-- **Zero-centered ($R_1, R_2$) vs. one-centered (WGAN-GP) penalties:** WGAN-GP penalizes $(\|\nabla_x D\| - 1)^2$, forcing the critic to maintain unit slope even when $q = p$. On the Dirac-GAN with linear payoff $\ell(t) = t$, the one-centered penalty prevents convergence to $\theta = 0$. For $\gamma \geq 2$ it parks the generator at $|\theta| = \gamma$, where the Wasserstein gradient balances the penalty; for smaller $\gamma$ the generator overshoots this point and keeps cycling (Exercise :exref:`ex_convergence-one-centered-dynamics`).
-- **Using both $R_1$ and $R_2$ vs. $R_1$ alone:** Near $q = p$, $R_1$ and $R_2$ are equivalent. Far from equilibrium, however, $R_1$ penalizes the critic's slope only at real data points $x \sim p$, leaving its slope at generated points $x' \sim q$ unconstrained (for example, $D_c(x) = -cx^2$ has zero slope at $p = \delta_0$ so $R_1 = 0$, allowing $c \to \infty$ and exploding generator gradients at $x' = 1$; Exercise :exref:`ex_convergence-one-sided-penalty`). Adding $R_2$ bounds the critic's gradient at generated samples as well.
+- **零中心（$R_1, R_2$）对一中心（WGAN-GP）的惩罚：** WGAN-GP 惩罚 $(\|\nabla_x D\| - 1)^2$，迫使评论家即便在 $q = p$ 时也保持单位斜率。在线性收益 $\ell(t) = t$ 的 Dirac-GAN 上，一中心的惩罚（one-centered penalty）使生成器到不了 $\theta = 0$。$\gamma \geq 2$ 时，生成器停在 $|\theta| = \gamma$，Wasserstein 梯度与惩罚平衡；$\gamma$ 更小时，生成器冲过这一点并继续打转（练习 :exref:`ex_convergence-one-centered-dynamics`）。
+- **同时用 $R_1$ 与 $R_2$，还是只用 $R_1$：** 在 $q = p$ 附近，$R_1$ 与 $R_2$ 等价。离均衡远的时候，$R_1$ 只在真实数据点 $x \sim p$ 上惩罚评论家的斜率，生成点 $x' \sim q$ 上的斜率不受约束（例如 $D_c(x) = -cx^2$ 在 $p = \delta_0$ 处斜率为零，故 $R_1 = 0$，于是 $c \to \infty$，在 $x' = 1$ 处生成器梯度爆炸；练习 :exref:`ex_convergence-one-sided-penalty`）。加上 $R_2$，生成样本处的评论家梯度也被界住。
 
-## Effect of Gradient Penalties on the Value Function
+## 梯度惩罚对价值函数的影响（Effect of Gradient Penalties on the Value Function）
 
-How do the zero-centered penalties $R_1 + R_2 = \gamma\,\mathbb{E}_m[\|\nabla_x D\|^2]$ modify the divergence that the generator minimizes near equilibrium?
+零中心的惩罚 $R_1 + R_2 = \gamma\,\mathbb{E}_m[\|\nabla_x D\|^2]$ 怎样改变生成器在均衡附近所最小化的散度？
 
-### Local Quadratic Approximation and Gaussian Shift
+### 局部二次近似与高斯平移（Local Quadratic Approximation and Gaussian Shift）
 
-Near $q = p$, the optimal critic $D$ is small. Expanding $\ell(t) \approx \ell(0) + \ell'(0)t - \tfrac12|\ell''(0)|t^2$ to second order in $D$ inside $V_\ell(D)$ gives:
+在 $q = p$ 附近，最优评论家 $D$ 很小。把 $\ell(t) \approx \ell(0) + \ell'(0)t - \tfrac12|\ell''(0)|t^2$ 在 $V_\ell(D)$ 里对 $D$ 展开到二阶，得到：
 
 $$
 \begin{aligned}
@@ -230,7 +230,7 @@ V_\ell(D) &\approx 2\ell(0) + \ell'(0)\, \langle p - q,\, D \rangle - |\ell''(0)
 \end{aligned}
 $$
 
-where $\langle p - q, D \rangle = \mathbb{E}_p[D] - \mathbb{E}_q[D]$. Consider two unit-variance Gaussians $p = \mathcal{N}(0, 1)$ and $q = \mathcal{N}(\mu, 1)$ separated by a small shift $\mu$, and a linear critic $D(x) = cx$. To leading order in $\mu$, $\langle p - q, D \rangle = -c\mu$, $\int m\,D^2 \approx c^2$, and the penalty is $\gamma\int m\,\|\nabla_x D\|^2 = \gamma c^2$. Maximizing the concave quadratic $-\ell'(0)\mu c - (|\ell''(0)| + \gamma)c^2$ over $c$ yields the optimal slope $c^\star = -\frac{\ell'(0)\mu}{2(|\ell''(0)| + \gamma)}$ and value:
+其中 $\langle p - q, D \rangle = \mathbb{E}_p[D] - \mathbb{E}_q[D]$。考虑两个单位方差（variance）的高斯 $p = \mathcal{N}(0, 1)$ 与 $q = \mathcal{N}(\mu, 1)$，彼此只差一个小平移 $\mu$，以及线性评论家 $D(x) = cx$。对 $\mu$ 的领头阶，$\langle p - q, D \rangle = -c\mu$，$\int m\,D^2 \approx c^2$，惩罚为 $\gamma\int m\,\|\nabla_x D\|^2 = \gamma c^2$。对 $c$ 最大化凹二次式 $-\ell'(0)\mu c - (|\ell''(0)| + \gamma)c^2$，得到最优斜率 $c^\star = -\frac{\ell'(0)\mu}{2(|\ell''(0)| + \gamma)}$ 与价值：
 
 $$
 \begin{aligned}
@@ -239,7 +239,7 @@ $$
 \end{aligned}
 $$
 
-Thus, the penalty shrinks both the critic's slope and the local value by the factor $1 + 4\gamma$. At $\gamma = 0$, we recover $\mu^2/4 \approx 2\,\mathrm{JS}(p, q)$; for large $\gamma$, the value scales as $\mu^2/(16\gamma) = \tfrac{\ell'(0)^2}{4\gamma} W_2(p, q)^2$. Below, we verify this closed-form approximation against the exact penalized optimum computed via Newton's method on a 1D grid.
+因此，惩罚把评论家的斜率和局部价值都按因子 $1 + 4\gamma$ 缩小。$\gamma = 0$ 时，我们回到 $\mu^2/4 \approx 2\,\mathrm{JS}(p, q)$；$\gamma$ 很大时，价值按 $\mu^2/(16\gamma) = \tfrac{\ell'(0)^2}{4\gamma} W_2(p, q)^2$ 缩放。下面我们在一维网格上用牛顿法（Newton's method）算出精确的受罚最优，来核对这个闭式近似。
 
 ```{.python .input #convergence-a-gaussian-shift}
 %%tab pytorch, jax
@@ -269,11 +269,11 @@ for mu in (0.2, 1, 3):
               f'({large / exact:.2f}x)')
 ```
 
-For small shifts ($\mu = 0.2$), the quadratic formula $\mu^2/(4 + 16\gamma)$ matches the exact numerical solution to within 1% across all $\gamma$.
+小平移（$\mu = 0.2$）时，二次公式 $\mu^2/(4 + 16\gamma)$ 在所有 $\gamma$ 上都与精确数值解相差不到 $1\%$。
 
-### Dual Sobolev Norm and Low-Pass Filtering
+### 对偶 Sobolev 范数与低通滤波（Dual Sobolev Norm and Low-Pass Filtering）
 
-For general distributions $p$ and $q$ near equilibrium, integrating by parts writes the gradient penalty as $\int m\,\|\nabla_x D\|^2 = \langle D, \mathcal{L}_m D \rangle$, where $\mathcal{L}_m D = -\nabla \cdot (m \nabla D)$ is the $m$-weighted Laplacian. Maximizing the local quadratic approximation over all functions $D$ yields (Exercise :exref:`ex_convergence-prove-eqref-eq-gan`):
+对均衡附近的一般分布 $p$ 与 $q$，分部积分把梯度惩罚写成 $\int m\,\|\nabla_x D\|^2 = \langle D, \mathcal{L}_m D \rangle$，其中 $\mathcal{L}_m D = -\nabla \cdot (m \nabla D)$ 是 $m$ 加权的拉普拉斯算子（Laplacian）。在所有函数 $D$ 上最大化局部二次近似，得到（练习 :exref:`ex_convergence-prove-eqref-eq-gan`）：
 
 $$
 \begin{aligned}
@@ -283,7 +283,7 @@ $$
 $$
 :eqlabel:`eq_gan_local_value`
 
-As $\gamma \to 0$, this reduces to $\tfrac{\ell'(0)^2}{4|\ell''(0)|} \int (p - q)^2/m \approx 2\,\mathrm{JS}(p, q)$. As $\gamma \to \infty$, it approaches a multiple of the squared *dual Sobolev norm* $\dot H^{-1}(m)$:
+$\gamma \to 0$ 时，它化为 $\tfrac{\ell'(0)^2}{4|\ell''(0)|} \int (p - q)^2/m \approx 2\,\mathrm{JS}(p, q)$。$\gamma \to \infty$ 时，它趋近平方*对偶 Sobolev 范数* $\dot H^{-1}(m)$ 的一个倍数：
 
 $$
 \begin{aligned}
@@ -293,15 +293,15 @@ $$
 $$
 :eqlabel:`eq_gan_sobolev`
 
-In regions where $m$ is approximately uniform, $\mathcal{L}_m$ multiplies a Fourier mode of wavenumber $\omega$ by $m\omega^2$, weighting that mode by $(|\ell''(0)| + \gamma\omega^2)^{-1}$ instead of $|\ell''(0)|^{-1}$. Thus, $R_1 + R_2$ acts as a spatial *low-pass filter* on $p - q$ with cutoff length scale $\sqrt{\gamma / |\ell''(0)|}$ ($2\sqrt{\gamma}$ for the logistic loss). Because $\nabla_x D$ has units of inverse length, $\gamma$ has units of squared length and scales with data resolution and norm. Note also that $R_1 + R_2$ penalizes $\nabla_x D$ only on the support of $m = (p+q)/2$; across empty space between disjoint supports, the gradient still relies on the smoothness of the neural network critic (Exercise :exref:`ex_convergence-penalized-best-response`).
+在 $m$ 近似均匀的区域，$\mathcal{L}_m$ 把波数（wavenumber）$\omega$ 的傅里叶模态乘上 $m\omega^2$，该模态的权重从 $|\ell''(0)|^{-1}$ 变成 $(|\ell''(0)| + \gamma\omega^2)^{-1}$。因此 $R_1 + R_2$ 是作用在 $p - q$ 上的空间*低通滤波器*（low-pass filter），截止长度尺度为 $\sqrt{\gamma / |\ell''(0)|}$（logistic 损失下为 $2\sqrt{\gamma}$）。因为 $\nabla_x D$ 的单位是长度的倒数，$\gamma$ 的单位是长度的平方，并随数据分辨率和范数缩放。还要注意，$R_1 + R_2$ 只在 $m = (p+q)/2$ 的支撑上惩罚 $\nabla_x D$；不相交支撑之间的空白处，梯度仍靠神经网络评论家的光滑性（练习 :exref:`ex_convergence-penalized-best-response`）。
 
-## The R3GAN Recipe
+## R3GAN 配方（The R3GAN Recipe）
 
-R3GAN :cite:`Huang.Gokaslan.Kuleshov.ea.2024` combines the relativistic pairing loss (`d2l.rpgan_loss_D` and `d2l.rpgan_loss_G` from :numref:`sec_gan_relativistic`) with both zero-centered gradient penalties $R_1$ and $R_2$.
+R3GAN :cite:`Huang.Gokaslan.Kuleshov.ea.2024` 把相对配对损失（:numref:`sec_gan_relativistic` 的 `d2l.rpgan_loss_D` 与 `d2l.rpgan_loss_G`）和两个零中心的梯度惩罚 $R_1$、$R_2$ 合在一起。
 
-### Implementation of the Losses and Penalties
+### 损失与惩罚的实现（Implementation of the Losses and Penalties）
 
-For comparison, we also save `gan_loss_D` and `gan_loss_G` implementing the classic logistic discriminator loss and non-saturating generator loss of :numref:`sec_basic_gan` with the same `(critic, real, fake)` signature.
+为了对照，我们也保存 `gan_loss_D` 与 `gan_loss_G`，它们实现 :numref:`sec_basic_gan` 的经典 logistic 判别器损失和非饱和生成器损失，签名同为 `(critic, real, fake)`。
 
 ```{.python .input #convergence-the-loss-in-code}
 %%tab pytorch
@@ -332,14 +332,14 @@ def gan_loss_G(critic, real, fake):
     return jax.nn.softplus(-critic(fake)).mean()
 ```
 
-The penalty function returns the per-sample squared input gradients on both batches, before the factor $\gamma/2$. It differentiates the *sum* of the critic's scores with respect to the input batch: each score depends only on its own row, so one backward pass gives every sample's input gradient (batch normalization, which mixes rows, would break this). The input gradient stays in the autodiff graph, so the optimizer can differentiate the penalty with respect to the critic's parameters. The samples are held constant. The second differentiation makes a penalized critic step cost roughly two backward passes.
+惩罚函数在因子 $\gamma/2$ 之前，返回两个批量（batch）上逐样本的输入梯度平方。它对评论家得分之*和*关于输入批量求导：每个得分只依赖自己那一行，因此一次反向传播（backward pass）就给出每个样本的输入梯度（会混合各行的批量归一化（batch normalization）会破坏这一点）。输入梯度留在自动微分（autograd）图里，优化器（optimizer）才能对评论家的参数求导这个惩罚。样本保持为常数。第二次求导使一次受罚的评论家步大约花费两次反向传播。
 
 :begin_tab:`pytorch`
-`create_graph=True` keeps the graph of the input gradient for the second differentiation, and `detach` makes the samples constants.
+`create_graph=True` 把输入梯度的图留住，供第二次求导；`detach` 把样本变成常数。
 :end_tab:
 
 :begin_tab:`jax`
-`jax.grad` of the summed scores gives the input gradients; differentiating the penalty with respect to the critic nests a second gradient around it, and `jax.lax.stop_gradient` makes the samples constants.
+对得分之和做 `jax.grad` 就得到输入梯度；再对惩罚关于评论家求导，是在它外面再套一层梯度，`jax.lax.stop_gradient` 把样本变成常数。
 :end_tab:
 
 ```{.python .input #convergence-the-loss-in-code-2}
@@ -368,9 +368,9 @@ def r1_r2_penalty(critic, real, fake):
     return sq_grad_norm(real), sq_grad_norm(fake)
 ```
 
-### The Training Steps
+### 训练步（The Training Steps）
 
-A training loop alternates one step of each player. `critic_step` takes one optimizer step on the critic loss plus $\gamma/2$ times both penalties, with the generated batch held fixed, and returns the loss and the batch means of the squared input gradients at real and generated samples ($R_1$ and $R_2$ before the factor $\gamma/2$), so that a loop can log the critic's steepness. `generator_step` then takes one step on the generator loss against the updated critic. The optional labels `y` serve the conditional critic of :numref:`sec_gan_conditional`.
+训练循环让双方各走一步。`critic_step` 在评论家损失加上 $\gamma/2$ 乘两项惩罚上走一步优化器，生成批量保持不动，并返回损失以及真实样本和生成样本上输入梯度平方的批量均值（因子 $\gamma/2$ 之前的 $R_1$ 与 $R_2$），循环才能记下评论家的陡度。`generator_step` 接着对着更新后的评论家，在生成器损失上走一步。可选标签 `y` 留给 :numref:`sec_gan_conditional` 的条件评论家。
 
 ```{.python .input #convergence-the-loss-in-code-1}
 %%tab pytorch
@@ -428,18 +428,18 @@ def generator_step(net_G, opt_G, loss_G, net_D, real, z, y=None):
 ```
 
 :begin_tab:`jax`
-The loss functions are static arguments of the compiled steps, so each pair of losses compiles once, while $\gamma$ is traced and can change without recompiling.
+损失函数是编译后的步的静态参数，因此每一对损失只编译一次，而 $\gamma$ 被跟踪，改变它不必重新编译。
 :end_tab:
 
-### Mode Coverage on a 25-Gaussian Grid
+### 25 个高斯网格上的模式覆盖（Mode Coverage on a 25-Gaussian Grid）
 :label:`subsec_gan_25_gaussians`
 
-To test how $R_1 + R_2$ and pairwise ranking affect mode coverage in neural networks, we train a 3-layer MLP generator (64D latent, two hidden layers of 256 ReLU units) and a 3-layer leaky-ReLU MLP critic on a $5 \times 5$ grid of 2D Gaussians (spacing $2.0$, standard deviation $\sigma = 0.05$). We evaluate 10,000 generated samples by four metrics:
+为了检验 $R_1 + R_2$ 和成对排序怎样影响神经网络里的模式覆盖（mode coverage），我们在 $5 \times 5$ 的二维高斯网格上（间距 $2.0$，标准差 $\sigma = 0.05$）训练一个 3 层多层感知机（multilayer perceptron, MLP）生成器（64 维潜变量，两个隐藏层各 256 个 ReLU 单元）和一个 3 层泄漏 ReLU（leaky ReLU）的 MLP 评论家。我们用四项指标评估 10,000 个生成样本：
 
-1. *Covered modes*: number of modes receiving at least $1/5$ of an equal share ($1/25$) of on-mode samples.
-2. *On-mode fraction*: fraction of samples within $3\sigma = 0.15$ of the nearest mode center ($98.9\%$ for the true distribution).
-3. *Mean distance* to the nearest center ($\approx 0.06$ for the true distribution).
-4. *Critic steepness* $\mathbb{E}_q[\|\nabla_x D(x')\|^2]$ at generated samples.
+1. *覆盖的模式*：落在模式上的样本里，至少拿到均等份额（$1/25$）的 $1/5$ 的模式个数。
+2. *在模式上的比例*：距最近模式中心在 $3\sigma = 0.15$ 以内的样本比例（真实分布为 $98.9\%$）。
+3. *平均距离*：到最近中心的平均距离（真实分布约为 $0.06$）。
+4. *评论家陡度*：生成样本上的 $\mathbb{E}_q[\|\nabla_x D(x')\|^2]$。
 
 ```{.python .input #convergence-mode-coverage-on-25-gaussians-1}
 %%tab pytorch
@@ -466,10 +466,7 @@ def sample_modes(key, centers, n, width=0.05):
     return centers[idx] + width * jax.random.normal(k2, (n, 2))
 ```
 
-To score generated point clouds against the grid `centers`, `mode_stats`
-assigns each sample to its nearest mode center and returns the count of covered
-modes, the fraction of samples within $3\sigma$, and the mean distance to the
-nearest center:
+为了按网格 `centers` 给生成的点云打分，`mode_stats` 把每个样本分到最近的模式中心，并返回覆盖的模式数、$3\sigma$ 以内的样本比例，以及到最近中心的平均距离：
 
 ```{.python .input #convergence-mode-coverage-on-25-gaussians-5}
 %%tab pytorch, jax
@@ -484,7 +481,7 @@ def mode_stats(x, centers, width=0.05):
     return covered, on.mean(), near.mean()
 ```
 
-`train_grid` alternates `critic_step` and `generator_step` for 10,000 steps (batch size 1,024) using Adam with $\beta_1 = 0$ (following R3GAN, since positive first-moment momentum in a rotating vector field can reduce the stability region) and cosine learning-rate decay from $2 \times 10^{-3}$ to $2 \times 10^{-4}$.
+`train_grid` 交替调用 `critic_step` 与 `generator_step`，共 10,000 步（批量大小 1,024），用 Adam，$\beta_1 = 0$（依 R3GAN：旋转向量场里正的一阶矩动量会缩小稳定区域），学习率（learning rate）按余弦从 $2 \times 10^{-3}$ 衰减到 $2 \times 10^{-4}$。
 
 ```{.python .input #convergence-mode-coverage-on-25-gaussians-3}
 %%tab pytorch
@@ -568,7 +565,7 @@ def train_grid(centers, loss_D, loss_G, gamma, steps=10000, lr=2e-3,
     return net_G, trace
 ```
 
-We run a $2 \times 2$ factorial experiment crossing the two objectives (classic non-saturating `NS` vs. `pairing`) with $\gamma = 0$ (unpenalized) and $\gamma = 1$ ($R_1 + R_2$), over three seeds each, plus an overdamped run at $\gamma = 10$.
+我们做一次 $2 \times 2$ 的析因实验，把两个目标（经典非饱和 `NS` 对 `pairing`）与 $\gamma = 0$（无惩罚）和 $\gamma = 1$（$R_1 + R_2$）交叉，每个格子三个随机种子（seed），另加一次 $\gamma = 10$ 的过阻尼运行。
 
 ```{.python .input #convergence-mode-coverage-on-25-gaussians-4}
 %%tab pytorch
@@ -606,9 +603,7 @@ for name, (loss_D, loss_G, gamma, n_runs) in arms.items():
 grid = np.asarray(centers)
 ```
 
-We now tabulate `mode_stats` on the 10,000 generated samples from each run
-alongside the critic's final squared gradient norm
-$\mathbb{E}_q[\|\nabla_x D(x')\|^2]$:
+现在对每次运行的 10,000 个生成样本列出 `mode_stats`，并附上评论家最终的平方梯度范数 $\mathbb{E}_q[\|\nabla_x D(x')\|^2]$：
 
 ```{.python .input #convergence-mode-coverage-on-25-gaussians-2}
 %%tab pytorch, jax
@@ -620,9 +615,7 @@ for name, results in runs.items():
               f'  {trace[-1][2]:13.1e}')
 ```
 
-Plotting 3,000 generated samples from the first run of each of the four main
-arms against the 25 mode centers (`grid`) shows the difference in mode coverage
-directly:
+把四支主要实验臂（arm）第一次运行的 3,000 个生成样本，对着 25 个模式中心（`grid`）画出来，模式覆盖的差别就直接看得见：
 
 ```{.python .input #convergence-mode-coverage-on-25-gaussians-7}
 %%tab pytorch, jax
@@ -636,12 +629,12 @@ for ax, name in zip(axes, list(runs)[:4]):
 fig.tight_layout()
 ```
 
-The results isolate the roles of the gradient penalties and the pairing loss:
+结果把梯度惩罚和配对损失各自的作用分开了：
 
-- **Gradient penalties drive mode coverage:** Without penalties ($\gamma = 0$), critic gradients remain steep ($\mathbb{E}_q\|\nabla_x D\|^2 \in [0.7, 17]$) and mode coverage is unreliable (dropping to 12–25 modes depending on the seed). With $R_1 + R_2$ at $\gamma = 1$, critic gradients are damped by three orders of magnitude ($\sim 10^{-3}$) and every run covers all 25 modes under both `NS` and `pairing`.
-- **Overdamping at large $\gamma$:** Increasing $\gamma$ to $10$ over-flattens the critic ($\sim 10^{-4}$), slowing convergence so that only 20–30% of samples land within $3\sigma$ of a mode after 10,000 steps.
+- **梯度惩罚推动模式覆盖：** 没有惩罚（$\gamma = 0$）时，评论家梯度仍然很陡（$\mathbb{E}_q\|\nabla_x D\|^2 \in [0.7, 17]$），模式覆盖不可靠（视种子落到 12–25 个模式）。$\gamma = 1$ 的 $R_1 + R_2$ 把评论家梯度压低三个数量级（$\sim 10^{-3}$），`NS` 和 `pairing` 的每一次运行都覆盖全部 25 个模式。
+- **$\gamma$ 很大时的过阻尼：** 把 $\gamma$ 加到 $10$，评论家被压得过平（$\sim 10^{-4}$），收敛变慢，10,000 步之后只有 20–30% 的样本落在某个模式的 $3\sigma$ 以内。
 
-Finally, inspecting the checkpoint traces shows why a calm critic loss curve must be interpreted with care:
+最后，查看检查点（checkpoint）轨迹就能看出，为什么一条平静的评论家损失曲线必须小心解读：
 
 ```{.python .input #convergence-mode-coverage-on-25-gaussians-6}
 %%tab pytorch, jax
@@ -652,50 +645,50 @@ for col, stat in enumerate(['on-mode fraction', 'critic loss']):
         print(f'  {name:28}', ' '.join(f'{v:4.2f}' for v in trace[:, col]))
 ```
 
-In the penalized runs, the critic loss sits near its equilibrium value ($2\log 2 \approx 1.39$ for `NS`, $\log 2 \approx 0.69$ for `pairing`) from the very first checkpoint, even when only 1–3% of generated samples lie on a mode, because the gradient penalty keeps $D(x)$ small everywhere. An equilibrium critic loss indicates a flat critic, not necessarily a converged generator.
+在受罚的运行里，评论家损失从第一个检查点起就停在均衡值附近（`NS` 为 $2\log 2 \approx 1.39$，`pairing` 为 $\log 2 \approx 0.69$），即便那时只有 1–3% 的生成样本落在模式上，因为梯度惩罚让 $D(x)$ 处处都很小。均衡的评论家损失说明评论家是平的，并不说明生成器已经收敛。
 
-## Summary
+## 小结
 
-On the two-parameter Dirac-GAN ($p = \delta_0, q_\theta = \delta_\theta, D_\psi(x) = \psi x$), continuous-time gradient flow orbits on circles of constant radius, simultaneous discrete steps spiral outward, and alternating discrete steps remain trapped in a bounded band. Subtracting the zero-centered gradient penalties $R_1 = \frac{\gamma}{2}\mathbb{E}_p[\|\nabla_x D(x)\|^2]$ and $R_2 = \frac{\gamma}{2}\mathbb{E}_q[\|\nabla_{x'} D(x')\|^2]$ shifts the Jacobian eigenvalues into the open left half-plane ($\operatorname{Re}(\nu_{1,2}) < 0$) for every $\gamma > 0$, rendering the equilibrium locally exponentially stable. Near equilibrium, $R_1 + R_2$ acts as a spatial low-pass filter on $p - q$ with cutoff length scale $2\sqrt{\gamma}$ under the logistic loss, interpolating between $2\,\mathrm{JS}(p, q)$ at large scales and the squared dual Sobolev norm $\|p - q\|_{\dot H^{-1}(m)}^2$ at fine scales. Empirically, on the 25-Gaussian grid, $R_1 + R_2$ at $\gamma = 1$ damps critic steepness by three orders of magnitude and yields full mode coverage under both classic logistic and relativistic pairing objectives.
+在两参数的 Dirac-GAN 上（$p = \delta_0, q_\theta = \delta_\theta, D_\psi(x) = \psi x$），连续时间梯度流在半径恒定的圆上绕行，同步离散步向外旋出，交替离散步困在一条有界带里。减去零中心的梯度惩罚 $R_1 = \frac{\gamma}{2}\mathbb{E}_p[\|\nabla_x D(x)\|^2]$ 与 $R_2 = \frac{\gamma}{2}\mathbb{E}_q[\|\nabla_{x'} D(x')\|^2]$，对每一个 $\gamma > 0$ 都把雅可比特征值移进开的左半平面（$\operatorname{Re}(\nu_{1,2}) < 0$），均衡因而局部指数稳定。均衡附近，$R_1 + R_2$ 是作用在 $p - q$ 上的空间低通滤波器，logistic 损失下截止长度尺度为 $2\sqrt{\gamma}$，在大尺度上的 $2\,\mathrm{JS}(p, q)$ 和细尺度上的平方对偶 Sobolev 范数 $\|p - q\|_{\dot H^{-1}(m)}^2$ 之间插值。经验上，在 25 高斯网格上，$\gamma = 1$ 的 $R_1 + R_2$ 把评论家陡度压低三个数量级，并且在经典 logistic 目标和相对配对目标下都得到完全的模式覆盖。
 
-## Exercises
+## 练习
 
-1. [code] **Discrete-time stability of the Dirac-GAN.** Simultaneous gradient descent with step size $h$ maps $(\theta, \psi) \mapsto (\theta, \psi) + h\,\mathbf{u}(\theta, \psi)$.
-    1. Show that at $\gamma = 0$, the Jacobian of the discrete update at $(0, 0)$ has eigenvalues $1 \pm i\,h\,\ell'(0)$, which have modulus $\sqrt{1 + h^2\ell'(0)^2} > 1$ for every $h > 0$.
-    1. For $\gamma > 0$, the eigenvalues are $1 + h\nu_{1,2}$ with $\nu_{1,2}$ from :eqref:`eq_gan_dirac_pen`. Show that in the underdamped regime $\gamma < 2\ell'(0)$, the discrete update is locally stable ($|1 + h\nu_{1,2}| < 1$) if and only if $h < \gamma / \ell'(0)^2$.
-    1. Verify this threshold at $\gamma = 0.3$ ($\ell'(0) = \tfrac12$, threshold $h = 1.2$) by running `trajectory(euler_step, (0.1, 0.1), h, 3000, gamma=0.3)` at $h = 1.1$ and $h = 1.3$.
+1. [code] **Dirac-GAN 的离散时间稳定性。** 步长为 $h$ 的同步梯度下降把 $(\theta, \psi)$ 映到 $(\theta, \psi) + h\,\mathbf{u}(\theta, \psi)$。
+    1. 证明 $\gamma = 0$ 时，离散更新在 $(0, 0)$ 处的雅可比矩阵有特征值 $1 \pm i\,h\,\ell'(0)$，对每一个 $h > 0$ 其模为 $\sqrt{1 + h^2\ell'(0)^2} > 1$。
+    1. $\gamma > 0$ 时，特征值为 $1 + h\nu_{1,2}$，$\nu_{1,2}$ 来自 :eqref:`eq_gan_dirac_pen`。证明在欠阻尼区 $\gamma < 2\ell'(0)$，离散更新局部稳定（$|1 + h\nu_{1,2}| < 1$）当且仅当 $h < \gamma / \ell'(0)^2$。
+    1. 在 $\gamma = 0.3$（$\ell'(0) = \tfrac12$，阈值 $h = 1.2$）处核验这个阈值：以 $h = 1.1$ 和 $h = 1.3$ 运行 `trajectory(euler_step, (0.1, 0.1), h, 3000, gamma=0.3)`。
    :exlabel:`ex_convergence-discrete-simultaneous-update-dirac`
 
-1. **Penalized best response on the Dirac-GAN.** Consider $V_\gamma(\theta) = \sup_\psi \{V(\theta, \psi) - \gamma\psi^2\}$ on the Dirac-GAN with $\ell = \log \sigma$.
-    1. Show that for small $\theta$, the maximizing slope is $\psi^\star \approx -\ell'(0)\theta / (2\gamma)$ and $V_\gamma(\theta) = 2\ell(0) + \frac{\ell'(0)^2}{4\gamma}\theta^2 + O(\theta^4)$, matching :eqref:`eq_gan_sobolev` with $W_2(\delta_0, \delta_\theta) = |\theta|$.
-    1. Now let $D$ range over all differentiable functions penalized by $\gamma\int m\,\|\nabla_x D\|^2$. Show that for point masses $p = \delta_0$ and $q_\theta = \delta_\theta$ ($\theta \neq 0$), $\sup_D \{V_\ell(D) - R_1 - R_2\} = 2\sup_t \ell(t)$ is independent of $\theta$. Why does a finite neural network critic still provide a nonzero gradient across the gap?
+1. **Dirac-GAN 上受罚的最优反应。** 考虑 Dirac-GAN 上 $\ell = \log \sigma$ 时的 $V_\gamma(\theta) = \sup_\psi \{V(\theta, \psi) - \gamma\psi^2\}$。
+    1. 证明 $\theta$ 很小时，最大化的斜率为 $\psi^\star \approx -\ell'(0)\theta / (2\gamma)$，且 $V_\gamma(\theta) = 2\ell(0) + \frac{\ell'(0)^2}{4\gamma}\theta^2 + O(\theta^4)$，与 :eqref:`eq_gan_sobolev` 相符，其中 $W_2(\delta_0, \delta_\theta) = |\theta|$。
+    1. 现在让 $D$ 取遍所有可微函数，惩罚为 $\gamma\int m\,\|\nabla_x D\|^2$。证明对点质量 $p = \delta_0$ 与 $q_\theta = \delta_\theta$（$\theta \neq 0$），$\sup_D \{V_\ell(D) - R_1 - R_2\} = 2\sup_t \ell(t)$ 与 $\theta$ 无关。一个有限的神经网络评论家为什么仍能在空隙上给出非零梯度？
    :exlabel:`ex_convergence-penalized-best-response`
 
-1. **Penalizing $R_1$ alone versus $R_1 + R_2$.** Let $p = \delta_0$, $q = \delta_1$, $\ell = \log \sigma$, and consider the quadratic critics $D_c(x) = -cx^2$ ($c \geq 0$).
-    1. Evaluate $R_1$ and $R_2$ for $D_c$, and show that $V_\ell(D_c) - R_1$ is strictly increasing in $c$, so it has no finite maximizer.
-    1. Show that under the non-saturating generator loss $-\log \sigma(D_c(x'))$, the generator gradient magnitude at $x' = 1$ grows unboundedly with $c$, whereas subtracting $R_1 + R_2$ yields a finite maximizer $c^\star < 1/(8\gamma)$.
+1. **只惩罚 $R_1$，对照 $R_1 + R_2$。** 设 $p = \delta_0$、$q = \delta_1$、$\ell = \log \sigma$，并考虑二次评论家 $D_c(x) = -cx^2$（$c \geq 0$）。
+    1. 对 $D_c$ 算出 $R_1$ 与 $R_2$，并证明 $V_\ell(D_c) - R_1$ 对 $c$ 严格递增，因此没有有限的最大化点。
+    1. 证明在非饱和生成器损失 $-\log \sigma(D_c(x'))$ 下，$x' = 1$ 处生成器梯度的大小随 $c$ 无界增长，而减去 $R_1 + R_2$ 则给出有限的最大化点 $c^\star < 1/(8\gamma)$。
    :exlabel:`ex_convergence-one-sided-penalty`
 
-1. [code] **Alternating updates on the Dirac-GAN.** ● Alternating updates apply $\psi_{k+1} = \psi_k + h\,u_\psi(\theta_k, \psi_k)$ followed by $\theta_{k+1} = \theta_k + h\,u_\theta(\theta_k, \psi_{k+1})$.
-    1. Linearize the combined update at $(0, 0)$ for $\gamma = 0$ and show that its Jacobian has determinant $1$, with eigenvalues on the unit circle if and only if $h\,\ell'(0) \leq 2$.
-    1. Run `trajectory(alt_step, (0.1, 0.1), h, 10**5)` at $\gamma = 0$ for $h \in \{0.2, 1, 3, 5\}$, record the minimum and maximum radius over the final $10^4$ steps, and compare with $\gamma = 0.3$ at $h = 0.2$.
+1. [code] **Dirac-GAN 上的交替更新。** ● 交替更新先做 $\psi_{k+1} = \psi_k + h\,u_\psi(\theta_k, \psi_k)$，再做 $\theta_{k+1} = \theta_k + h\,u_\theta(\theta_k, \psi_{k+1})$。
+    1. 在 $(0, 0)$ 处对 $\gamma = 0$ 把复合更新线性化，证明其雅可比矩阵的行列式为 $1$，且特征值落在单位圆上当且仅当 $h\,\ell'(0) \leq 2$。
+    1. 对 $h \in \{0.2, 1, 3, 5\}$ 在 $\gamma = 0$ 运行 `trajectory(alt_step, (0.1, 0.1), h, 10**5)`，记下最后 $10^4$ 步的最小与最大半径，并与 $\gamma = 0.3$、$h = 0.2$ 比较。
    :exlabel:`ex_convergence-alternating-updates`
 
-1. [code] **Local quadratic value and low-pass filtering.** ● Write $\mathcal{A} = |\ell''(0)|\,m + \gamma\mathcal{L}_m$ with $\mathcal{L}_m D = -\nabla \cdot (m \nabla D)$.
-    1. Using integration by parts, show that
+1. [code] **局部二次价值与低通滤波。** ● 记 $\mathcal{A} = |\ell''(0)|\,m + \gamma\mathcal{L}_m$，其中 $\mathcal{L}_m D = -\nabla \cdot (m \nabla D)$。
+    1. 用分部积分证明
 
        $$|\ell''(0)|\int m\,D^2 + \gamma\int m\,\|\nabla_x D\|^2 = \langle D, \mathcal{A}D \rangle$$
 
-       and derive :eqref:`eq_gan_local_value` by maximizing along rays $t D_0$ and applying Cauchy–Schwarz.
-    1. Let $p = \mathcal{N}(0, 1)$ and $q(x) = p(x)(1 + 0.1\sin(\omega x))$. Using `penalized_value`, compute the ratio of the penalized value at $\gamma \in \{0.01, 0.1, 1\}$ to the unpenalized value at $\gamma = 0$ for $\omega \in \{0.5, 2, 8\}$, and compare against the uniform-$m$ Fourier attenuation factor $(1 + 4\gamma\omega^2)^{-1}$.
+       并用沿射线 $t D_0$ 的最大化以及 Cauchy–Schwarz 不等式推出 :eqref:`eq_gan_local_value`。
+    1. 设 $p = \mathcal{N}(0, 1)$，$q(x) = p(x)(1 + 0.1\sin(\omega x))$。用 `penalized_value`，对 $\omega \in \{0.5, 2, 8\}$ 计算 $\gamma \in \{0.01, 0.1, 1\}$ 处受罚价值与 $\gamma = 0$ 处未受罚价值之比，并与 $m$ 均匀时的傅里叶衰减因子 $(1 + 4\gamma\omega^2)^{-1}$ 比较。
    :exlabel:`ex_convergence-prove-eqref-eq-gan`
 
-1. [code] **One-centered penalty dynamics on the Dirac-GAN.** ● Consider the WGAN linear payoff $\ell(t) = t$ ($\ell'(0) = 1$) with the one-centered penalty $\frac{\gamma}{2}(|\psi| - 1)^2$ subtracted from the critic objective.
-    1. Show that the simultaneous gradient field never vanishes for $\psi \neq 0$, and find the generator positions $\theta$ where its one-sided limits as $\psi \to 0^\pm$ vanish.
-    1. Modify `dirac_field` to use the one-centered penalty and run `trajectory` from $(1, 1)$ with $h = 0.01$ for 40,000 steps at $\gamma = 1$ and $\gamma = 3$, verifying that at $\gamma = 3$ the generator stalls at $\theta = 3$.
+1. [code] **Dirac-GAN 上一中心惩罚的动力学。** ● 考虑 WGAN 的线性收益 $\ell(t) = t$（$\ell'(0) = 1$），并从评论家目标里减去一中心的惩罚 $\frac{\gamma}{2}(|\psi| - 1)^2$。
+    1. 证明 $\psi \neq 0$ 时同步梯度场永不消失，并找出 $\psi \to 0^\pm$ 时其单侧极限消失的生成器位置 $\theta$。
+    1. 把 `dirac_field` 改成一中心的惩罚，从 $(1, 1)$ 出发、以 $h = 0.01$ 跑 `trajectory` 40,000 步，取 $\gamma = 1$ 与 $\gamma = 3$，核验 $\gamma = 3$ 时生成器停在 $\theta = 3$。
    :exlabel:`ex_convergence-one-centered-dynamics`
 
-[Discussions](https://d2l.discourse.group/t/36811)
+[讨论](https://d2l.discourse.group/t/36811)
 
 <!-- slides -->
 
@@ -703,18 +696,18 @@ On the two-parameter Dirac-GAN ($p = \delta_0, q_\theta = \delta_\theta, D_\psi(
 ::: {.cover}
 [Dive into Deep Learning · §16.4]{.kicker}
 
-Minimax Game Dynamics and Gradient Penalties<br>**the Dirac-GAN · rotational vector fields · outward spirals & limit cycles · zero-centered $R_1$ & $R_2$ penalties · dual Sobolev filtering · R3GAN**
+极小极大博弈的动力学与梯度惩罚<br>**Dirac-GAN · 旋转向量场 · 外旋与极限环 · 零中心的 $R_1$ 与 $R_2$ 惩罚 · 对偶 Sobolev 滤波 · R3GAN**
 :::
 :::
 
-::: {.slide title="Equilibrium Existence vs. Gradient Convergence"}
-[Motivation]{.kicker}
+::: {.slide title="均衡的存在对梯度收敛（Equilibrium Existence vs. Gradient Convergence）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Static optimum vs. coupled dynamics:** Sections §{num:sec_basic_gan}–§{num:sec_gan_relativistic} assumed $D$ sits at $D^\star$, but in practice both players take incremental gradient steps that shift each other's objective.
-- **Minimal counterexample (Mescheder et al., 2018):** Even on a two-parameter minimax game with a unique equilibrium at $(0, 0)$, taking $300$ simultaneous gradient steps ($h = 0.2$) from $(1, 1)$ **doubles** the distance to $(0, 0)$ from $1.41$ to $2.87$.
-- **Key question:** How do zero-centered penalties ($R_1, R_2$) make the equilibrium locally exponentially stable?
+- **静态最优对耦合动力学：** §{num:sec_basic_gan}–§{num:sec_gan_relativistic} 假定 $D$ 停在 $D^\star$，实践里双方却都在走增量梯度步，彼此挪动对方的目标。
+- **最小的反例（Mescheder et al., 2018）：** 即便在唯一均衡为 $(0, 0)$ 的两参数极小极大博弈上，从 $(1, 1)$ 走 $300$ 步同步梯度（$h = 0.2$），到 $(0, 0)$ 的距离也从 $1.41$ **加倍**到 $2.87$。
+- **关键问题：** 零中心的惩罚（$R_1, R_2$）怎样让均衡局部指数稳定？
 :::
 
 ::: {.col .fig .big}
@@ -723,15 +716,15 @@ Minimax Game Dynamics and Gradient Penalties<br>**the Dirac-GAN · rotational ve
 :::
 :::
 
-::: {.slide title="The Dirac-GAN: A Two-Parameter Minimax System"}
-[Minimal Analytical Model]{.kicker}
+::: {.slide title="Dirac-GAN：两参数极小极大系统（The Dirac-GAN: A Two-Parameter Minimax System）"}
+[最小解析模型]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$V(\theta, \psi) = \ell\big(D_\psi(0)\big) + \ell\big(-D_\psi(\theta)\big) = \ell(0) + \ell(-\psi\theta)$$
 
-- **Two scalar parameters (Mescheder et al., 2018):** True data $p = \delta_0$, generator $q_\theta = \delta_\theta$ ($q_\theta = p \iff \theta = 0$), and linear critic $D_\psi(x) = \psi x$.
-- **Discontinuous best response:** For any $\theta \neq 0$, maximizing over $\psi$ sends $\psi\theta \to -\infty$, yielding a flat value $\sup_\psi V(\theta, \psi) = \ell(0)$ with zero slope.
+- **两个标量参数（Mescheder et al., 2018）：** 真实数据 $p = \delta_0$，生成器 $q_\theta = \delta_\theta$（$q_\theta = p \iff \theta = 0$），线性评论家 $D_\psi(x) = \psi x$。
+- **不连续的最优反应：** 对任意 $\theta \neq 0$，对 $\psi$ 最大化把 $\psi\theta$ 送到 $-\infty$，得到平坦的价值 $\sup_\psi V(\theta, \psi) = \ell(0)$，斜率为零。
 :::
 
 ::: {.col .fig}
@@ -740,15 +733,15 @@ $$V(\theta, \psi) = \ell\big(D_\psi(0)\big) + \ell\big(-D_\psi(\theta)\big) = \e
 :::
 :::
 
-::: {.slide title="Continuous-Time Gradient Flow Orbits on Circles"}
-[Rotational Vector Field]{.kicker}
+::: {.slide title="连续时间梯度流在圆上绕行（Continuous-Time Gradient Flow Orbits on Circles）"}
+[旋转向量场]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\dot{\theta} = -\partial_\theta V = \psi\,\ell'(-\psi\theta), \qquad \dot{\psi} = +\partial_\psi V = -\theta\,\ell'(-\psi\theta)$$
 
-- **Exact conservation of radius:** Because velocity $\mathbf{u}(\theta, \psi) = \ell'(-\psi\theta)(\psi, -\theta)$ is orthogonal to $(\theta, \psi)$, $\frac{d}{dt}(\theta^2 + \psi^2) = 0$.
-- **Imaginary Jacobian eigenvalues:** Linearizing at $(0, 0)$ gives $J = \left(\begin{smallmatrix} 0 & \ell'(0) \\ -\ell'(0) & 0 \end{smallmatrix}\right)$ with eigenvalues $\nu_{1,2} = \pm i\,\ell'(0)$—a linear **center** whose trajectories orbit on circles forever.
+- **半径严格守恒：** 速度 $\mathbf{u}(\theta, \psi) = \ell'(-\psi\theta)(\psi, -\theta)$ 与 $(\theta, \psi)$ 正交，故 $\frac{d}{dt}(\theta^2 + \psi^2) = 0$。
+- **虚的雅可比特征值：** 在 $(0, 0)$ 线性化得到 $J = \left(\begin{smallmatrix} 0 & \ell'(0) \\ -\ell'(0) & 0 \end{smallmatrix}\right)$，特征值 $\nu_{1,2} = \pm i\,\ell'(0)$——一个线性**中心**，轨迹永远在圆上绕。
 :::
 
 ::: {.col .fig}
@@ -757,15 +750,15 @@ $$\dot{\theta} = -\partial_\theta V = \psi\,\ell'(-\psi\theta), \qquad \dot{\psi
 :::
 :::
 
-::: {.slide title="Discrete Time: Outward Spirals vs. Limit Bands"}
-[Discretization Hazards]{.kicker}
+::: {.slide title="离散时间：外旋对有界带（Discrete Time: Outward Spirals vs. Limit Bands）"}
+[离散化的隐患]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\|(\theta, \psi) + h\,\mathbf{u}\|^2 = \|(\theta, \psi)\|^2 + h^2\|\mathbf{u}\|^2 > \|(\theta, \psi)\|^2$$
 
-- **Simultaneous Euler steps spiral outward for all $h > 0$:** Since $\mathbf{u} \perp (\theta, \psi)$, every step increases the radius (eigenvalues $1 \pm i\,h\,\ell'(0)$ have modulus $> 1$).
-- **Alternating steps preserve area:** Composing the $\psi$ and $\theta$ half-steps yields a $2 \times 2$ matrix with $\det = 1$, trapping iterates in a bounded annulus without converging.
+- **同步 Euler 步对所有 $h > 0$ 都向外旋：** 由于 $\mathbf{u} \perp (\theta, \psi)$，每一步都增大半径（特征值 $1 \pm i\,h\,\ell'(0)$ 的模 $> 1$）。
+- **交替步保面积：** 把 $\psi$ 与 $\theta$ 的两个半步复合，得到行列式为 $1$ 的 $2 \times 2$ 矩阵，迭代困在一条有界环带里，并不收敛。
 :::
 
 ::: {.col .fig}
@@ -774,16 +767,16 @@ $$\|(\theta, \psi) + h\,\mathbf{u}\|^2 = \|(\theta, \psi)\|^2 + h^2\|\mathbf{u}\
 :::
 :::
 
-::: {.slide title="Phase Portraits of Unpenalized and Penalized Flow"}
-[Numerical Integration]{.kicker}
+::: {.slide title="无惩罚与受罚流的相图（Phase Portraits of Unpenalized and Penalized Flow）"}
+[数值积分]{.kicker}
 
-Integrating the Dirac-GAN from $(\theta_0, \psi_0) = (1, 1)$ (initial radius $\sqrt{2} \approx 1.41$) confirms all four dynamical regimes:
+从 $(\theta_0, \psi_0) = (1, 1)$（初始半径 $\sqrt{2} \approx 1.41$）积分 Dirac-GAN，四种动力学状态都得到证实：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Left (`flow`):** Continuous RK4 integration orbits on the circle of radius $1.41$.
-- **Middle (`steps`, $h = 0.2$):** $300$ simultaneous steps spiral out to radius $2.87$, while $2{,}000$ alternating steps orbit in $[1.34, 1.42]$.
-- **Right (`penalized`, $h = 0.2$):** Adding a zero-centered critic penalty drives simultaneous Euler steps directly to $(0, 0)$ (reaching radius $6.5 \times 10^{-4}$ at $\gamma = 0.3$ and $7 \times 10^{-12}$ at $\gamma = 1.0$).
+- **左（`flow`）：** 连续 RK4 积分在半径 $1.41$ 的圆上绕行。
+- **中（`steps`，$h = 0.2$）：** $300$ 步同步更新向外旋到半径 $2.87$，而 $2{,}000$ 步交替更新在 $[1.34, 1.42]$ 内绕行。
+- **右（`penalized`，$h = 0.2$）：** 加上零中心的评论家惩罚，同步 Euler 步直接走向 $(0, 0)$（$\gamma = 0.3$ 时半径到 $6.5 \times 10^{-4}$，$\gamma = 1.0$ 时到 $7 \times 10^{-12}$）。
 :::
 
 ::: {.col .fig .big}
@@ -792,15 +785,15 @@ Integrating the Dirac-GAN from $(\theta_0, \psi_0) = (1, 1)$ (initial radius $\s
 :::
 :::
 
-::: {.slide title="Zero-Centered Gradient Penalties (R₁ and R₂)"}
-[Damping the Critic]{.kicker}
+::: {.slide title="零中心的梯度惩罚（R₁ 与 R₂）（Zero-Centered Gradient Penalties (R₁ and R₂)）"}
+[给评论家加阻尼]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$R_1 = \frac{\gamma}{2}\,\mathbb{E}_{x \sim p}\Big[\big\|\nabla_x D(x)\big\|^2\Big], \qquad R_2 = \frac{\gamma}{2}\,\mathbb{E}_{x' \sim q}\Big[\big\|\nabla_{x'} D(x')\big\|^2\Big]$$
 
-- **Why penalize input gradients?** At $q = p$, the optimal log-ratio critic $D^\star(x) = \log(p/q) = 0$ is **completely flat** ($\nabla_x D^\star = \mathbf{0}$), so penalizing $\|\nabla_x D\|^2$ does not shift the equilibrium $q = p$.
-- **Combined mixture penalty:** Maximizing $V_\ell(D) - R_1 - R_2$ subtracts $R_1 + R_2 = \gamma\,\mathbb{E}_{x \sim m}[\|\nabla_x D(x)\|^2]$.
+- **为什么惩罚输入梯度？** $q = p$ 时，最优对数比评论家 $D^\star(x) = \log(p/q) = 0$ **完全是平的**（$\nabla_x D^\star = \mathbf{0}$），因此惩罚 $\|\nabla_x D\|^2$ 并不挪动均衡 $q = p$。
+- **混合惩罚：** 最大化 $V_\ell(D) - R_1 - R_2$ 减去的是 $R_1 + R_2 = \gamma\,\mathbb{E}_{x \sim m}[\|\nabla_x D(x)\|^2]$。
 :::
 
 ::: {.col .fig}
@@ -809,15 +802,15 @@ $$R_1 = \frac{\gamma}{2}\,\mathbb{E}_{x \sim p}\Big[\big\|\nabla_x D(x)\big\|^2\
 :::
 :::
 
-::: {.slide title="Eigenvalues and Three Oscillator Damping Regimes"}
-[Damped Harmonic Oscillator]{.kicker}
+::: {.slide title="特征值与谐振子的三种阻尼状态（Eigenvalues and Three Oscillator Damping Regimes）"}
+[阻尼谐振子]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$J_\gamma = \begin{pmatrix} 0 & \ell'(0) \\ -\ell'(0) & -\gamma \end{pmatrix}, \qquad \nu_{1,2} = -\frac{\gamma}{2} \pm \sqrt{\frac{\gamma^2}{4} - \ell'(0)^2}$$
 
-- **Exponential local stability for all $\gamma > 0$:** $\operatorname{Re}(\nu_{1,2}) < 0$ across all three oscillator regimes (underdamped $0 < \gamma < 2\ell'(0)$, critically damped $\gamma = 2\ell'(0)$, and overdamped $\gamma > 2\ell'(0)$).
-- **Overdamping pitfall ($\gamma \gg 1$):** The slow eigenvalue $\nu_{\textrm{slow}} \approx -\ell'(0)^2/\gamma \to 0$ slows generator convergence when $\gamma$ is excessively large.
+- **对所有 $\gamma > 0$ 都局部指数稳定：** 三种振子状态里都有 $\operatorname{Re}(\nu_{1,2}) < 0$（欠阻尼 $0 < \gamma < 2\ell'(0)$，临界阻尼 $\gamma = 2\ell'(0)$，过阻尼 $\gamma > 2\ell'(0)$）。
+- **过阻尼的陷阱（$\gamma \gg 1$）：** 慢特征值 $\nu_{\textrm{slow}} \approx -\ell'(0)^2/\gamma \to 0$，在 $\gamma$ 过大时拖慢生成器的收敛。
 :::
 
 ::: {.col .fig}
@@ -826,14 +819,14 @@ $$J_\gamma = \begin{pmatrix} 0 & \ell'(0) \\ -\ell'(0) & -\gamma \end{pmatrix}, 
 :::
 :::
 
-::: {.slide title="Local Network Convergence and Penalty Design"}
-[Generalization & Design Rules]{.kicker}
+::: {.slide title="网络的局部收敛与惩罚设计（Local Network Convergence and Penalty Design）"}
+[推广与设计规则]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Local exponential convergence (Mescheder et al., 2018):** Near $q_{\theta^\star} = p$ where $D_{\psi^\star}$ is flat on $\operatorname{supp}(p)$, simultaneous and alternating updates with $R_1$/$R_2$ converge exponentially.
-- **Zero-centered ($R_1, R_2$) vs. one-centered (WGAN-GP):** WGAN-GP forces unit slope $\|\nabla_x D\| = 1$ even at $q = p$. The Dirac-GAN then never reaches the origin: it parks at $|\theta| = \gamma$ for $\gamma \geq 2$ and cycles for smaller $\gamma$.
-- **Why $R_1 + R_2$ beats $R_1$ alone:** Far from equilibrium ($p = \delta_0, q = \delta_1$), a quadratic critic $D_c(x) = -cx^2$ has $R_1 = 0$ at $x = 0$ and lets $c \to \infty$; adding $R_2$ caps $c^\star < 1/(8\gamma)$.
+- **局部指数收敛（Mescheder et al., 2018）：** 在 $q_{\theta^\star} = p$ 且 $D_{\psi^\star}$ 于 $\operatorname{supp}(p)$ 上为平的附近，带 $R_1$/$R_2$ 的同步与交替更新指数收敛。
+- **零中心（$R_1, R_2$）对一中心（WGAN-GP）：** WGAN-GP 即便在 $q = p$ 也强迫单位斜率 $\|\nabla_x D\| = 1$。Dirac-GAN 于是永远到不了原点：$\gamma \geq 2$ 时停在 $|\theta| = \gamma$，更小的 $\gamma$ 则打转。
+- **为什么 $R_1 + R_2$ 胜过只用 $R_1$：** 离均衡远时（$p = \delta_0, q = \delta_1$），二次评论家 $D_c(x) = -cx^2$ 在 $x = 0$ 处 $R_1 = 0$，于是 $c \to \infty$；加上 $R_2$ 把 $c^\star$ 封在 $1/(8\gamma)$ 以下。
 :::
 
 ::: {.col .fig .big}
@@ -842,34 +835,34 @@ $$J_\gamma = \begin{pmatrix} 0 & \ell'(0) \\ -\ell'(0) & -\gamma \end{pmatrix}, 
 :::
 :::
 
-::: {.slide title="Effect of Penalties on the Local Value Function"}
-[Quadratic Expansion & Gaussian Shift]{.kicker}
+::: {.slide title="惩罚对局部价值函数的影响（Effect of Penalties on the Local Value Function）"}
+[二次展开与高斯平移]{.kicker}
 
-How does subtracting $R_1 + R_2 = \gamma\int m\,\|\nabla_x D\|^2$ modify the divergence near equilibrium? Expanding $\ell(t) \approx \ell(0) + \ell'(0)t - \frac{1}{2}|\ell''(0)|t^2$ to second order in $D$ gives:
+减去 $R_1 + R_2 = \gamma\int m\,\|\nabla_x D\|^2$ 怎样改变均衡附近的散度？把 $\ell(t) \approx \ell(0) + \ell'(0)t - \frac{1}{2}|\ell''(0)|t^2$ 对 $D$ 展开到二阶，得到：
 
 $$V_\ell(D) - R_1 - R_2 \approx 2\ell(0) + \ell'(0)\,\langle p - q,\, D\rangle - |\ell''(0)|\int m\,D^2 - \gamma\int m\,\|\nabla_x D\|^2$$
 
-- **1D Gaussian shift ($p = \mathcal{N}(0, 1)$, $q = \mathcal{N}(\mu, 1)$, linear critic $D(x) = cx$):** For small $\mu$, maximizing $-\ell'(0)\mu c - (|\ell''(0)| + \gamma)c^2$ under the logistic loss ($\ell'(0) = \frac{1}{2}, |\ell''(0)| = \frac{1}{4}$) shrinks both the optimal slope and local value by $1 + 4\gamma$:
+- **一维高斯平移（$p = \mathcal{N}(0, 1)$，$q = \mathcal{N}(\mu, 1)$，线性评论家 $D(x) = cx$）：** $\mu$ 很小时，在 logistic 损失下（$\ell'(0) = \frac{1}{2}, |\ell''(0)| = \frac{1}{4}$）最大化 $-\ell'(0)\mu c - (|\ell''(0)| + \gamma)c^2$，把最优斜率和局部价值都按 $1 + 4\gamma$ 缩小：
   $$c^\star = -\frac{\mu}{1 + 4\gamma}, \qquad V_\gamma(D^\star) - 2\ell(0) \approx \frac{\mu^2}{4 + 16\gamma}$$
 :::
 
-::: {.slide title="Effect of Penalties on the Local Value Function (check)" layout="tall-output"}
-[Quadratic Expansion & Gaussian Shift]{.kicker}
+::: {.slide title="惩罚对局部价值函数的影响（核对）（Effect of Penalties on the Local Value Function (check)）" layout="tall-output"}
+[二次展开与高斯平移]{.kicker}
 
-Solving the penalized game exactly on a grid (Newton ascent on $D$) and comparing with the local value $\mu^2/(4 + 16\gamma)$ and the large-$\gamma$ value $\mu^2/(16\gamma)$:
+在网格上精确求解受罚博弈（对 $D$ 做牛顿上升），并与局部价值 $\mu^2/(4 + 16\gamma)$ 和大 $\gamma$ 价值 $\mu^2/(16\gamma)$ 比较：
 
 @!convergence-a-gaussian-shift
 :::
 
-::: {.slide title="Dual Sobolev Norm and Spatial Low-Pass Filtering"}
-[Multiscale Interpretation]{.kicker}
+::: {.slide title="对偶 Sobolev 范数与空间低通滤波（Dual Sobolev Norm and Spatial Low-Pass Filtering）"}
+[多尺度解释]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\sup_D V_\gamma(D) - 2\ell(0) \approx \frac{\ell'(0)^2}{4}\Big\langle p - q,\; \big(|\ell''(0)|\,m + \gamma\mathcal{L}_m\big)^{-1}(p - q)\Big\rangle$$
 
-- **Interpolating JS and dual Sobolev norm:** With $\mathcal{L}_m D = -\nabla \cdot (m\nabla D)$, the local value transitions from $2\,\mathrm{JS}(p, q)$ as $\gamma \to 0$ to $\frac{\ell'(0)^2}{4\gamma}\|p - q\|_{\dot{H}^{-1}(m)}^2$ as $\gamma \to \infty$.
-- **Spatial low-pass filter:** Attenuates Fourier wavenumber $\omega$ by $(|\ell''(0)| + \gamma\omega^2)^{-1}$ below cutoff length scale $2\sqrt{\gamma}$ ($\gamma$ has units of **squared length**).
+- **在 JS 与对偶 Sobolev 范数之间插值：** 取 $\mathcal{L}_m D = -\nabla \cdot (m\nabla D)$，局部价值在 $\gamma \to 0$ 时从 $2\,\mathrm{JS}(p, q)$ 过渡到 $\gamma \to \infty$ 时的 $\frac{\ell'(0)^2}{4\gamma}\|p - q\|_{\dot{H}^{-1}(m)}^2$。
+- **空间低通滤波器：** 把傅里叶波数 $\omega$ 按 $(|\ell''(0)| + \gamma\omega^2)^{-1}$ 衰减，截止长度尺度为 $2\sqrt{\gamma}$（$\gamma$ 的单位是**长度的平方**）。
 :::
 
 ::: {.col .fig}
@@ -878,42 +871,42 @@ $$\sup_D V_\gamma(D) - 2\ell(0) \approx \frac{\ell'(0)^2}{4}\Big\langle p - q,\;
 :::
 :::
 
-::: {.slide title="Implementing Differentiable R₁ + R₂ Penalties"}
-[Higher-Order Autograd]{.kicker}
+::: {.slide title="实现可微的 R₁ + R₂ 惩罚（Implementing Differentiable R₁ + R₂ Penalties）"}
+[高阶自动微分]{.kicker}
 
-Because each sample's critic score $D(x_i)$ depends only on row $x_i$ (provided batch normalization is omitted), differentiating the sum $\sum_i D(x_i)$ with respect to the input batch $x$ computes every sample's input gradient $\nabla_{x_i} D(x_i)$ in a single backward pass:
+每个样本的评论家得分 $D(x_i)$ 只依赖行 $x_i$（前提是不用批量归一化），因此把和 $\sum_i D(x_i)$ 对输入批量 $x$ 求导，一次反向传播就算出每个样本的输入梯度 $\nabla_{x_i} D(x_i)$：
 
 @convergence-the-loss-in-code-2
 
 ::: {.d2l-note}
-**Computational cost:** Keeping the input gradient in the autodiff graph so the optimizer can differentiate $\|\nabla_x D(x)\|^2$ with respect to the critic's parameters makes each penalized critic update cost roughly **two backward passes**.
+**计算代价：** 把输入梯度留在自动微分图里，优化器才能对评论家参数求导 $\|\nabla_x D(x)\|^2$，于是每一次受罚的评论家更新大约花费**两次反向传播**。
 :::
 :::
 
-::: {.slide title="The R3GAN Critic and Generator Step Functions" layout="tight"}
-[Training Recipe in Code]{.kicker}
+::: {.slide title="R3GAN 的评论家与生成器步函数（The R3GAN Critic and Generator Step Functions）" layout="tight"}
+[代码里的训练配方]{.kicker}
 
-R3GAN (Huang et al., 2024) pairs the relativistic pairing loss (`rpgan_loss_D`, `rpgan_loss_G`) with $R_1 + R_2$. `critic_step` updates `net_D` on `loss_D + gamma / 2 * (r1 + r2).mean()` and returns the unscaled batch means of $R_1$ and $R_2$ for logging:
+R3GAN（Huang et al., 2024）把相对配对损失（`rpgan_loss_D`、`rpgan_loss_G`）与 $R_1 + R_2$ 配在一起。`critic_step` 在 `loss_D + gamma / 2 * (r1 + r2).mean()` 上更新 `net_D`，并返回未缩放的 $R_1$ 与 $R_2$ 批量均值供记录：
 
 @-convergence-the-loss-in-code-1[1-14]
 :::
 
-::: {.slide title="The R3GAN Critic and Generator Step Functions (cont.)" layout="tight"}
-[Training Recipe in Code]{.kicker}
+::: {.slide title="R3GAN 的评论家与生成器步函数（续）（The R3GAN Critic and Generator Step Functions (cont.)）" layout="tight"}
+[代码里的训练配方]{.kicker}
 
-`generator_step` takes one step on the generator's loss against the current critic:
+`generator_step` 对着当前评论家，在生成器损失上走一步：
 
 @convergence-the-loss-in-code-1[15-]
 :::
 
-::: {.slide title="Mode-Coverage Benchmark: 25 Gaussians on a 5×5 Grid"}
-[Experimental Setup]{.kicker}
+::: {.slide title="模式覆盖基准：5×5 网格上的 25 个高斯（Mode-Coverage Benchmark: 25 Gaussians on a 5×5 Grid）"}
+[实验设置]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **$5 \times 5$ Gaussian grid (spacing $2.0, \sigma = 0.05$):** 3-layer ReLU MLP generator ($64 \to 256 \to 256 \to 2$) and leaky-ReLU critic trained for $10{,}000$ steps with Adam **$\beta_1 = 0, \beta_2 = 0.99$**.
-- **$2 \times 2$ factorial design (3 seeds per arm):** Crosses objective (`NS` vs. `pairing`) with penalty ($\gamma = 0$ vs. $\gamma = 1$), plus an overdamped $\gamma = 10$ control.
-- **Four quantitative metrics:** Covered modes (out of $25$), on-mode fraction (within $3\sigma = 0.15$), mean distance to nearest center, and critic steepness $\mathbb{E}_q[\|\nabla_x D(x')\|^2]$.
+- **$5 \times 5$ 高斯网格（间距 $2.0$，$\sigma = 0.05$）：** 3 层 ReLU 的 MLP 生成器（$64 \to 256 \to 256 \to 2$）和泄漏 ReLU 评论家，用 Adam **$\beta_1 = 0, \beta_2 = 0.99$** 训练 $10{,}000$ 步。
+- **$2 \times 2$ 析因设计（每支实验臂 3 个种子）：** 把目标（`NS` 对 `pairing`）与惩罚（$\gamma = 0$ 对 $\gamma = 1$）交叉，另加过阻尼的 $\gamma = 10$ 对照。
+- **四项定量指标：** 覆盖的模式（共 $25$ 个）、在模式上的比例（$3\sigma = 0.15$ 以内）、到最近中心的平均距离，以及评论家陡度 $\mathbb{E}_q[\|\nabla_x D(x')\|^2]$。
 :::
 
 ::: {.col .fig .big}
@@ -922,76 +915,76 @@ R3GAN (Huang et al., 2024) pairs the relativistic pairing loss (`rpgan_loss_D`, 
 :::
 :::
 
-::: {.slide title="25-Gaussian Results: Penalties Drive Coverage" layout="code"}
-[Quantitative Comparison]{.kicker}
+::: {.slide title="25 高斯的结果：惩罚推动覆盖（25-Gaussian Results: Penalties Drive Coverage）" layout="code"}
+[定量比较]{.kicker}
 
-Evaluating $10{,}000$ samples at step $10{,}000$ isolates the role of each ingredient:
+在第 $10{,}000$ 步评估 $10{,}000$ 个样本，就把每种成分的作用分开了：
 
 @!convergence-mode-coverage-on-25-gaussians-2
 
-- **Gradient penalties ($R_1 + R_2$ at $\gamma = 1$) drive mode coverage:** Without penalties ($\gamma = 0$), critic gradients remain steep ($\mathbb{E}_q\|\nabla_x D\|^2 \in [0.7, 17]$) and mode coverage is unreliable ($12\text{--}25$ modes). With $\gamma = 1$, critic steepness drops by three orders of magnitude ($\sim 10^{-3}$) and **every run covers all $25$ modes** under both `NS` and `pairing`.
+- **梯度惩罚（$\gamma = 1$ 的 $R_1 + R_2$）推动模式覆盖：** 没有惩罚（$\gamma = 0$）时，评论家梯度仍然很陡（$\mathbb{E}_q\|\nabla_x D\|^2 \in [0.7, 17]$），模式覆盖不可靠（$12\text{--}25$ 个模式）。$\gamma = 1$ 时，评论家陡度下降三个数量级（$\sim 10^{-3}$），`NS` 和 `pairing` 下**每一次运行都覆盖全部 $25$ 个模式**。
 :::
 
-::: {.slide title="Visualizing Mode Coverage and Overdamping"}
-[Spatial Distributions]{.kicker}
+::: {.slide title="看见模式覆盖与过阻尼（Visualizing Mode Coverage and Overdamping）"}
+[空间分布]{.kicker}
 
 @!convergence-mode-coverage-on-25-gaussians-7
 
-- **Penalized vs. unpenalized:** Both $\gamma = 1$ arms (`NS + R1 + R2` and `pairing + R1 + R2`) populate all $25$ grid centers, whereas unpenalized runs drop modes or leave clusters uneven.
-- **Why filaments connect neighboring modes:** A continuous ReLU generator maps the connected Gaussian latent space $\mathcal{N}(0, I_{64})$ onto a connected surface, leaving thin bridges between modes.
-- **Overdamping ($\gamma = 10$):** Over-flattening the critic ($\mathbb{E}_q\|\nabla_x D\|^2 \sim 10^{-4}$) slows convergence, leaving only $20\text{--}30\%$ of samples within $3\sigma$ of a mode after $10{,}000$ steps.
+- **受罚对无惩罚：** 两支 $\gamma = 1$ 的实验臂（`NS + R1 + R2` 与 `pairing + R1 + R2`）都填满全部 $25$ 个网格中心，无惩罚的运行则丢掉模式，或让团簇疏密不均。
+- **细丝为什么连着相邻模式：** 连续的 ReLU 生成器把连通的高斯潜空间 $\mathcal{N}(0, I_{64})$ 映到一张连通曲面上，模式之间留下细桥。
+- **过阻尼（$\gamma = 10$）：** 把评论家压得过平（$\mathbb{E}_q\|\nabla_x D\|^2 \sim 10^{-4}$）会拖慢收敛，$10{,}000$ 步之后只有 $20\text{--}30\%$ 的样本落在某个模式的 $3\sigma$ 以内。
 :::
 
-::: {.slide title="Diagnostic Pitfall: Calm Losses Certify Nothing" layout="tall-output"}
-[Monitoring Hazard]{.kicker}
+::: {.slide title="诊断陷阱：平静的损失什么也证明不了（Diagnostic Pitfall: Calm Losses Certify Nothing）" layout="tall-output"}
+[监测上的隐患]{.kicker}
 
-Comparing the on-mode sample fraction against the critic loss across all $8$ checkpoints (every $1{,}250$ steps) reveals a critical monitoring hazard:
+把在模式上的样本比例和评论家损失，在全部 $8$ 个检查点上对照（每 $1{,}250$ 步一次），就露出一个要紧的监测隐患：
 
 @!convergence-mode-coverage-on-25-gaussians-6
 
 ::: {.d2l-note .warn}
-**Why an equilibrium critic loss does not certify convergence:** In every penalized run, the critic loss sits at its exact equilibrium value ($2\log 2 \approx 1.39$ for `NS`; $\log 2 \approx 0.69$ for `pairing`) from the very first checkpoint at step $1{,}250$—when only **$1\text{--}3\%$** of generated samples lie on a mode. Because $R_1 + R_2$ forces $D(x)$ to remain nearly flat everywhere, an equilibrium critic loss only confirms that the critic is damped, never that $q$ matches $p$.
+**为什么均衡的评论家损失证明不了收敛：** 每一次受罚的运行里，评论家损失从第 $1{,}250$ 步的第一个检查点起就停在精确的均衡值（`NS` 为 $2\log 2 \approx 1.39$；`pairing` 为 $\log 2 \approx 0.69$）——那时只有 **$1\text{--}3\%$** 的生成样本落在模式上。因为 $R_1 + R_2$ 迫使 $D(x)$ 几乎处处保持平坦，均衡的评论家损失只确认评论家被阻尼住了，绝不说明 $q$ 已经匹配 $p$。
 :::
 :::
 
-::: {.slide title="Concept Check: Minimax Dynamics and Penalties"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：极小极大动力学与惩罚（Concept Check: Minimax Dynamics and Penalties）"}
+[检查你的理解]{.kicker}
 
-Test your understanding of minimax rotational dynamics and zero-centered gradient penalties:
+检验你对极小极大旋转动力学和零中心梯度惩罚的理解：
 
-1. **Discrete Euler stability threshold:** On the penalized Dirac-GAN with logistic loss ($\ell'(0) = \frac{1}{2}$), the continuous Jacobian eigenvalues are $\nu_{1,2} = -\frac{\gamma}{2} \pm i\sqrt{\ell'(0)^2 - \gamma^2/4}$ in the underdamped regime $\gamma < 1$. What is the maximum step size $h$ for which simultaneous discrete Euler steps converge ($|1 + h\nu_{1,2}| < 1$), and what is its numerical value at $\gamma = 0.3$?
-2. **Penalized Gaussian shift:** For $p = \mathcal{N}(0, 1)$ and $q = \mathcal{N}(\mu, 1)$ with small shift $\mu = 0.2$ under the logistic loss, by what factor does $\gamma = 1$ shrink the optimal linear critic slope $c^\star$ compared to $\gamma = 0$?
+1. **离散 Euler 的稳定阈值：** 在 logistic 损失的受罚 Dirac-GAN 上（$\ell'(0) = \frac{1}{2}$），欠阻尼区 $\gamma < 1$ 的连续雅可比特征值为 $\nu_{1,2} = -\frac{\gamma}{2} \pm i\sqrt{\ell'(0)^2 - \gamma^2/4}$。同步离散 Euler 步收敛（$|1 + h\nu_{1,2}| < 1$）的最大步长 $h$ 是多少？$\gamma = 0.3$ 时它的数值是多少？
+2. **受罚的高斯平移：** 对 $p = \mathcal{N}(0, 1)$ 与 $q = \mathcal{N}(\mu, 1)$，小平移 $\mu = 0.2$，logistic 损失下，$\gamma = 1$ 把最优线性评论家斜率 $c^\star$ 相对 $\gamma = 0$ 缩小多少倍？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. Since $\nu_1 \nu_2 = |\nu|^2 = \ell'(0)^2$ and $2\operatorname{Re}(\nu) = -\gamma$, we have $|1 + h\nu|^2 = 1 - h\gamma + h^2\ell'(0)^2 < 1$ $\iff$ $h < \frac{\gamma}{\ell'(0)^2} = \mathbf{4\gamma}$. At $\gamma = 0.3$, simultaneous Euler steps converge for **$h < 1.2$**.
-2. Since $c^\star = -\frac{\mu}{1 + 4\gamma}$, setting $\gamma = 1$ shrinks both the critic slope and the local quadratic value $\frac{\mu^2}{4 + 16\gamma}$ by a factor of $1 + 4(1) = \mathbf{5\times}$.
+1. 因为 $\nu_1 \nu_2 = |\nu|^2 = \ell'(0)^2$ 且 $2\operatorname{Re}(\nu) = -\gamma$，有 $|1 + h\nu|^2 = 1 - h\gamma + h^2\ell'(0)^2 < 1$ $\iff$ $h < \frac{\gamma}{\ell'(0)^2} = \mathbf{4\gamma}$。$\gamma = 0.3$ 时，同步 Euler 步在 **$h < 1.2$** 时收敛。
+2. 因为 $c^\star = -\frac{\mu}{1 + 4\gamma}$，取 $\gamma = 1$ 把评论家斜率和局部二次价值 $\frac{\mu^2}{4 + 16\gamma}$ 都缩小 $1 + 4(1) = \mathbf{5\times}$。
 :::
 :::
 
-::: {.slide title="Concept Check: Minimax Dynamics and Penalties (cont.)"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：极小极大动力学与惩罚（续）（Concept Check: Minimax Dynamics and Penalties (cont.)）"}
+[检查你的理解]{.kicker}
 
-3. **Pairing on the Dirac-GAN:** Does replacing the single-sample logistic loss with the relativistic pairing loss $\ell(D_\psi(0) - D_\psi(\theta))$ change the unpenalized Dirac-GAN vector field?
+3. **Dirac-GAN 上的配对：** 把单样本 logistic 损失换成相对配对损失 $\ell(D_\psi(0) - D_\psi(\theta))$，无惩罚 Dirac-GAN 的向量场会变吗？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answer:**
+**答案：**
 
-3. **No.** Because $D_\psi(0) = 0$, the pairing objective $\ell(D_\psi(0) - D_\psi(\theta)) = \ell(-\psi\theta)$ differs from the single-sample objective $\ell(0) + \ell(-\psi\theta)$ only by the constant $\ell(0)$, producing the exact same rotational vector field.
+3. **不会。** 因为 $D_\psi(0) = 0$，配对目标 $\ell(D_\psi(0) - D_\psi(\theta)) = \ell(-\psi\theta)$ 与单样本目标 $\ell(0) + \ell(-\psi\theta)$ 只差常数 $\ell(0)$，给出完全相同的旋转向量场。
 :::
 :::
 
-::: {.slide title="Summary: Dynamics, Gradient Penalties, and R3GAN"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：动力学、梯度惩罚与 R3GAN（Summary: Dynamics, Gradient Penalties, and R3GAN）"}
+[要点]{.kicker}
 
-| Dynamical Regime / Mechanism | Mathematical Form | Jacobian Eigenvalues / Value | Training Behavior & Practical Role |
+| 动力学状态 / 机制 | 数学形式 | 雅可比特征值 / 价值 | 训练行为与实际作用 |
 | :--- | :--- | :--- | :--- |
-| **Unpenalized Dirac-GAN Flow** | $\dot{\theta} = \psi\ell'(-\psi\theta)$, $\dot{\psi} = -\theta\ell'(-\psi\theta)$ | $\nu_{1,2} = \pm i\,\ell'(0)$ (linear center) | $\frac{d}{dt}(\theta^2 + \psi^2) = 0$; orbits on constant-radius circles |
-| **Discrete Simultaneous Steps** | $(\theta, \psi) \mapsto (\theta, \psi) + h\,\mathbf{u}(\theta, \psi)$ | $1 \pm i\,h\,\ell'(0)$ ($|\lambda| = \sqrt{1 + h^2\ell'(0)^2} > 1$) | Spirals outward for every step size $h > 0$ |
-| **Discrete Alternating Steps** | Critic half-step $\to$ generator half-step | $\det = 1$; on unit circle for $h\ell'(0) \le 2$ | Area-preserving shears; orbits in a bounded band |
-| **Zero-Centered Penalties ($R_1, R_2$)** | $R_1 + R_2 = \gamma\,\mathbb{E}_m[\|\nabla_x D(x)\|^2]$ | $\nu_{1,2} = -\frac{\gamma}{2} \pm \sqrt{\frac{\gamma^2}{4} - \ell'(0)^2}$ ($\operatorname{Re} < 0$) | Exponential local convergence for all $\gamma > 0$ |
-| **Local Penalized Value** | $\frac{\ell'(0)^2}{4}\langle p - q, (|\ell''(0)|m + \gamma\mathcal{L}_m)^{-1}(p - q)\rangle$ | Shrinks Gaussian shift by $1 + 4\gamma$ | Low-pass filters $p - q$ below cutoff scale $2\sqrt{\gamma}$ ($\dot{H}^{-1}(m)$) |
-| **R3GAN Recipe** | $\operatorname{softplus}(D(x') - D(x)) + \frac{\gamma}{2}(R_1 + R_2)$ | Paired with Adam $\beta_1 = 0$ & no BatchNorm | Damps critic steepness $1000\times$; covers all $25$ modes |
+| **无惩罚的 Dirac-GAN 流** | $\dot{\theta} = \psi\ell'(-\psi\theta)$，$\dot{\psi} = -\theta\ell'(-\psi\theta)$ | $\nu_{1,2} = \pm i\,\ell'(0)$（线性中心） | $\frac{d}{dt}(\theta^2 + \psi^2) = 0$；在半径恒定的圆上绕行 |
+| **离散同步步** | $(\theta, \psi) \mapsto (\theta, \psi) + h\,\mathbf{u}(\theta, \psi)$ | $1 \pm i\,h\,\ell'(0)$（$|\lambda| = \sqrt{1 + h^2\ell'(0)^2} > 1$） | 对每一个步长 $h > 0$ 都向外旋出 |
+| **离散交替步** | 评论家半步 $\to$ 生成器半步 | $\det = 1$；$h\ell'(0) \le 2$ 时在单位圆上 | 保面积的剪切；在有界带里绕行 |
+| **零中心的惩罚（$R_1, R_2$）** | $R_1 + R_2 = \gamma\,\mathbb{E}_m[\|\nabla_x D(x)\|^2]$ | $\nu_{1,2} = -\frac{\gamma}{2} \pm \sqrt{\frac{\gamma^2}{4} - \ell'(0)^2}$（$\operatorname{Re} < 0$） | 对所有 $\gamma > 0$ 都局部指数收敛 |
+| **局部受罚价值** | $\frac{\ell'(0)^2}{4}\langle p - q, (|\ell''(0)|m + \gamma\mathcal{L}_m)^{-1}(p - q)\rangle$ | 把高斯平移缩小 $1 + 4\gamma$ | 在截止尺度 $2\sqrt{\gamma}$ 以下对 $p - q$ 做低通滤波（$\dot{H}^{-1}(m)$） |
+| **R3GAN 配方** | $\operatorname{softplus}(D(x') - D(x)) + \frac{\gamma}{2}(R_1 + R_2)$ | 配上 Adam $\beta_1 = 0$，且不用批量归一化 | 把评论家陡度压低 $1000\times$；覆盖全部 $25$ 个模式 |
 :::
 

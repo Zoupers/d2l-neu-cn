@@ -1,9 +1,9 @@
-# Samplers, Inversion and Editing
+# 采样器、反演与编辑（Samplers, Inversion and Editing）
 :label:`sec_diffusion-samplers`
 
-Every step of a diffusion sampler evaluates the score or velocity network once, so the computational cost of generating an image scales linearly with the number of steps. In :numref:`sec_diffusion-images`, 50 Euler steps of the probability-flow ODE approached the Fréchet distance (FD) of the 1,000-step ancestral chain at one-twentieth the cost. Because the training regression of :numref:`sec_diffusion-gaussian-paths` depends only on the marginal distributions of $\mathbf{x}_t$ at single time points $t$ rather than on multi-step joint distributions, a single trained network supports a continuous family of stochastic and deterministic reverse processes :cite:`Song.Meng.Ermon.2020`.
+扩散采样器的每一步都把得分（score）或速度（velocity）网络求值一次，因此生成一幅图像的计算代价随步数线性增长。在 :numref:`sec_diffusion-images` 里，概率流常微分方程的 50 步 Euler 以二十分之一的代价接近了 1,000 步祖先链的 Fréchet 距离（Fréchet distance, FD）。因为 :numref:`sec_diffusion-gaussian-paths` 的训练回归只依赖于 $\mathbf{x}_t$ 在单个时刻 $t$ 的边缘分布，而不依赖于多步联合分布，一个训练好的网络就支撑起一族连续的随机与确定性逆向过程 :cite:`Song.Meng.Ermon.2020`。
 
-In this section we derive the *denoising diffusion implicit model* (DDIM) family, show that its deterministic member ($\eta = 0$) coincides with Euler's method on the probability-flow ODE in $(\bar{\mathbf{x}}, \bar\sigma)$ coordinates, and compare first-order (Euler/DDIM), second-order (Heun), and multistep (Adams--Bashforth / DPM-Solver++) solvers across step budgets and time grids. Finally, we use the invertibility of the deterministic ODE for image-to-noise inversion, latent interpolation, partial-noising edits, and zero-shot inpainting.
+本节我们推导*去噪扩散隐式模型*（denoising diffusion implicit model, DDIM）族，说明它的确定性成员（$\eta = 0$）与概率流常微分方程在 $(\bar{\mathbf{x}}, \bar\sigma)$ 坐标里的 Euler 法重合，并在不同的步数预算与时间网格上比较一阶（Euler/DDIM）、二阶（Heun）与多步（Adams--Bashforth / DPM-Solver++）求解器。最后，我们利用确定性常微分方程的可逆性做图像到噪声的反演（inversion）、潜在插值（latent interpolation）、部分加噪编辑，以及零样本图像补全（zero-shot inpainting）。
 
 ```{.python .input #samplers-samplers-inversion-and-editing}
 %%tab pytorch
@@ -31,67 +31,35 @@ from d2l import jax as d2l
 torch.set_float32_matmul_precision('high')  # tf32 matmuls on tensor cores
 ```
 
-## Deterministic and Stochastic Samplers
+## 确定性采样器与随机采样器（Deterministic and Stochastic Samplers）
 
-The two samplers of :numref:`sec_diffusion-integration`, the ancestral
-chain and Euler's method, read the network in the same way, although one
-adds fresh noise at every step and the other none. At a point
-$\mathbf{x}_t = \alpha_t \mathbf{x}_0 + \sigma_t \boldsymbol\epsilon$ of a
-Gaussian path the network gives an estimate $\hat{\mathbf{x}}_0$ of the
-clean point and an estimate $\hat{\boldsymbol\epsilon}$ of the noise, and
-each determines the other:
+:numref:`sec_diffusion-integration` 的两种采样器，祖先链与 Euler 法，以同样的方式读取网络，尽管一个在每一步加入新鲜噪声，另一个一点也不加。在高斯路径的一点 $\mathbf{x}_t = \alpha_t \mathbf{x}_0 + \sigma_t \boldsymbol\epsilon$ 上，网络给出干净点的估计 $\hat{\mathbf{x}}_0$ 和噪声的估计 $\hat{\boldsymbol\epsilon}$，而二者互相决定：
 
 $$\hat{\mathbf{x}}_0 = \frac{\mathbf{x}_t - \sigma_t \hat{\boldsymbol\epsilon}}{\alpha_t}.$$
 :eqlabel:`eq_diffusion-x0-hat`
 
-Whatever the network was trained to predict, `d2l.make_pred` of
-:numref:`sec_diffusion-integration` turns it into a function `pred(x,
-alpha, sigma)` returning this pair at any noise level, and the samplers of
-this section read nothing else.
+无论网络被训练来预测什么，`d2l.make_pred`（:numref:`sec_diffusion-integration`）都把它变成函数 `pred(x, alpha, sigma)`，在任意噪声水平上返回这一对，而本节的采样器不读取别的东西。
 
-### The DDIM Family and Euler's Method
+### DDIM 族与 Euler 法（The DDIM Family and Euler's Method）
 
-Take a time $t$ and an earlier time $s < t$. A sampler step from $t$ to $s$
-must turn a point distributed like $\mathbf{x}_t$ into one distributed like
-$\mathbf{x}_s$; the regression constrains nothing else. Write $\mathbf{x}_t
-= \alpha_t \mathbf{x}_0 + \sigma_t \boldsymbol\epsilon$, choose a noise
-scale $\tilde\sigma$ between $0$ and $\sigma_s$, and set
+取时刻 $t$ 和更早的时刻 $s < t$。从 $t$ 到 $s$ 的采样器步必须把一个像 $\mathbf{x}_t$ 那样分布的点变成像 $\mathbf{x}_s$ 那样分布的点；回归除此之外不加约束。写下 $\mathbf{x}_t = \alpha_t \mathbf{x}_0 + \sigma_t \boldsymbol\epsilon$，选取噪声尺度 $\tilde\sigma$，介于 $0$ 与 $\sigma_s$ 之间，并令
 
 $$\mathbf{x}_s = \alpha_s \mathbf{x}_0 + \sqrt{\sigma_s^2 - \tilde\sigma^2}\, \boldsymbol\epsilon + \tilde\sigma\, \boldsymbol\xi, \qquad \boldsymbol\xi \sim \mathcal{N}(\mathbf{0}, \mathbf{I}),$$
 :eqlabel:`eq_diffusion-ddim-family`
 
-with $\boldsymbol\xi$ independent of $\boldsymbol\epsilon$. The two noise
-variances add to $\sigma_s^2$, so given $\mathbf{x}_0$ the point
-$\mathbf{x}_s$ has its correct distribution for every $\tilde\sigma$, and
-since $\boldsymbol\epsilon = (\mathbf{x}_t - \alpha_t \mathbf{x}_0) /
-\sigma_t$, each $\tilde\sigma$ defines a step from $\mathbf{x}_t$ to
-$\mathbf{x}_s$. A sampler uses the network's estimates in place of
-$\mathbf{x}_0$ and $\boldsymbol\epsilon$:
+其中 $\boldsymbol\xi$ 与 $\boldsymbol\epsilon$ 独立。两个噪声方差加起来是 $\sigma_s^2$，因此给定 $\mathbf{x}_0$，$\mathbf{x}_s$ 对每一个 $\tilde\sigma$ 都有正确的分布，又因为 $\boldsymbol\epsilon = (\mathbf{x}_t - \alpha_t \mathbf{x}_0) / \sigma_t$，每一个 $\tilde\sigma$ 都定义了从 $\mathbf{x}_t$ 到 $\mathbf{x}_s$ 的一步。采样器用网络的估计代替 $\mathbf{x}_0$ 和 $\boldsymbol\epsilon$：
 
 $$\mathbf{x}_s = \alpha_s \hat{\mathbf{x}}_0 + \sqrt{\sigma_s^2 - \tilde\sigma^2}\, \hat{\boldsymbol\epsilon} + \tilde\sigma\, \boldsymbol\xi.$$
 :eqlabel:`eq_diffusion-ddim-step`
 
-The step moves the predicted clean point to level $s$ together with the
-predicted noise, and replaces part of that noise by fresh noise.
-:citet:`Song.Meng.Ermon.2020` measure the fresh part by a strength
-$\eta \geq 0$,
+这一步把预测的干净点连同预测的噪声一起移到水平 $s$，并用新鲜噪声替换掉该噪声的一部分。:citet:`Song.Meng.Ermon.2020` 用强度 $\eta \geq 0$ 度量新鲜的那一部分，
 
 $$\tilde\sigma = \eta\, \sigma_s \sqrt{1 - \kappa^2}, \qquad \kappa = \frac{\sigma_s \alpha_t}{\alpha_s \sigma_t}.$$
 :eqlabel:`eq_diffusion-ddim-eta`
 
-Here $\kappa^2 = \mathrm{SNR}_t / \mathrm{SNR}_s < 1$, with $\mathrm{SNR} =
-\alpha^2 / \sigma^2$. At $\eta = 1$, $\tilde\sigma^2$ is the variance of
-$\mathbf{x}_s$ given $\mathbf{x}_t$ and $\mathbf{x}_0$ under the noising
-chain of :numref:`sec_diffusion-gaussian-paths` (Exercise
-:exref:`ex_samplers-forward-step`). The step then samples that chain's
-posterior, with the estimates in place of the truth. At $\eta = 0$ no fresh
-noise enters and the step is deterministic. This is the *denoising diffusion
-implicit model* (DDIM), called implicit because it defines its samples by a
-map from noise rather than by a chain of densities.
+这里 $\kappa^2 = \mathrm{SNR}_t / \mathrm{SNR}_s < 1$，其中 $\mathrm{SNR} = \alpha^2 / \sigma^2$。在 $\eta = 1$ 时，$\tilde\sigma^2$ 是 $\mathbf{x}_s$ 在给定 $\mathbf{x}_t$ 与 $\mathbf{x}_0$ 条件下、:numref:`sec_diffusion-gaussian-paths` 的加噪链中的方差（练习 :exref:`ex_samplers-forward-step`）。于是这一步采样该链的后验，用估计代替真值。在 $\eta = 0$ 时没有新鲜噪声进入，这一步是确定性的。这就是 DDIM，称为隐式，因为它用从噪声出发的一个映射来定义样本，而不是用一链密度。
 
-`ddim_sample` runs the DDIM family on the grid of `path.grid` with any
-predictor `pred(x, alpha, sigma) -> (x0, eps)`, stopping at `t_end` (data by
-default) so that a loop can act on the sample between levels.
+`ddim_sample` 在 `path.grid` 的网格上运行 DDIM 族，预测器为任意的 `pred(x, alpha, sigma) -> (x0, eps)`，在 `t_end` 处停止（默认是数据），以便循环能在各水平之间对样本采取动作。
 
 ```{.python .input #samplers-ddim-is-euler-s-method}
 %%tab pytorch
@@ -135,105 +103,38 @@ def ddim_sample(pred, x, path, steps, eta=0.0, key=None, *,  #@save
                                   jnp.sqrt(var), keys))[0]
 ```
 
-How large an error does a long deterministic stride make? Take data that are
-themselves standard Gaussian, on the variance-preserving path. Then
-$\mathbf{x}_t$ is standard Gaussian at every time, so the exact sampler
-should move no point. The exact estimates are $\hat{\mathbf{x}}_0 = \alpha_t
-\mathbf{x}_t$ and $\hat{\boldsymbol\epsilon} = \sigma_t \mathbf{x}_t$, and
-one deterministic stride from $t = 1$ to $t = 0$ returns $\hat{\mathbf{x}}_0
-= \alpha_1 \mathbf{x}_1$: with $\alpha_1 \approx 0.0066$ the whole cloud
-collapses onto its mean. The step holds the noise estimate fixed across the
-stride, while along the exact trajectory it changes.
+长的确定性跨步会造成多大的误差？取本身就是标准高斯的数据，放在方差保持（variance-preserving, VP）路径上。于是 $\mathbf{x}_t$ 在每一时刻都是标准高斯，因此精确的采样器不应当移动任何点。精确的估计是 $\hat{\mathbf{x}}_0 = \alpha_t \mathbf{x}_t$ 与 $\hat{\boldsymbol\epsilon} = \sigma_t \mathbf{x}_t$，而从 $t = 1$ 到 $t = 0$ 的一次确定性跨步返回 $\hat{\mathbf{x}}_0 = \alpha_1 \mathbf{x}_1$：由于 $\alpha_1 \approx 0.0066$，整朵云坍缩到它的均值上。这一步把噪声估计在跨步上保持固定，而沿精确轨迹它是变化的。
 
-At $\eta = 0$ the step is $\mathbf{x}_s = \alpha_s \hat{\mathbf{x}}_0 +
-\sigma_s \hat{\boldsymbol\epsilon}$, the step that `ode_sample` takes in
-:numref:`sec_diffusion-integration`. In the coordinates $\bar{\mathbf{x}} =
-\mathbf{x} / \alpha_t$ and $\bar\sigma_t = \sigma_t / \alpha_t$ derived
-there it reads
+在 $\eta = 0$ 时，这一步是 $\mathbf{x}_s = \alpha_s \hat{\mathbf{x}}_0 + \sigma_s \hat{\boldsymbol\epsilon}$，也就是 `ode_sample` 在 :numref:`sec_diffusion-integration` 里所取的那一步。在那里导出的坐标 $\bar{\mathbf{x}} = \mathbf{x} / \alpha_t$ 与 $\bar\sigma_t = \sigma_t / \alpha_t$ 中，它写成
 
 $$\bar{\mathbf{x}}_s = \bar{\mathbf{x}}_t + (\bar\sigma_s - \bar\sigma_t)\, \hat{\boldsymbol\epsilon},$$
 
-one Euler step of the probability-flow ODE $d\bar{\mathbf{x}} / d\bar\sigma =
-\hat{\boldsymbol\epsilon}$, and the ratio $\kappa$ above is simply
-$\bar\sigma_s / \bar\sigma_t$. On every Gaussian path, then, DDIM is
-Euler's method, and with $\eta = 0$ `ddim_sample` and `ode_sample` on the
-same levels compute one function in two coordinate systems.
-:numref:`sec_mdl-ddim-guidance` proves the equivalence, together with the two extreme cases: a single data point is
-integrated without error by strides of any length, because
-$\hat{\boldsymbol\epsilon}$ is then constant along each trajectory, and
-Gaussian data shrink at every stride (:numref:`fig_mdl-dyn-ddim-strides`).
+这是概率流常微分方程 $d\bar{\mathbf{x}} / d\bar\sigma = \hat{\boldsymbol\epsilon}$ 的一步 Euler，而上面的比 $\kappa$ 就是 $\bar\sigma_s / \bar\sigma_t$。因此在每一条高斯路径上，DDIM 就是 Euler 法，并且在 $\eta = 0$ 时，`ddim_sample` 与 `ode_sample` 在相同的水平上、在两套坐标系里计算同一个函数。:numref:`sec_mdl-ddim-guidance` 证明了这个等价，连同两个极端情形：单个数据点被任意长度的跨步无误差地积分，因为那时 $\hat{\boldsymbol\epsilon}$ 沿每条轨迹为常数，而高斯数据在每一次跨步上都收缩（:numref:`fig_mdl-dyn-ddim-strides`）。
 
-### Fresh Noise and Long Steps
+### 新鲜噪声与长步（Fresh Noise and Long Steps）
 
-If one network serves every $\eta$, which strength should we use? With
-$f = \tilde\sigma^2 / \sigma_s^2$, the step :eqref:`eq_diffusion-ddim-step`
-reads
+如果一个网络服务于每一个 $\eta$，我们该用哪个强度？令 $f = \tilde\sigma^2 / \sigma_s^2$，步 :eqref:`eq_diffusion-ddim-step` 写成
 
 $$\mathbf{x}_s = \alpha_s \hat{\mathbf{x}}_0 + \sigma_s \Big(\sqrt{1 - f}\, \hat{\boldsymbol\epsilon} + \sqrt{f}\, \boldsymbol\xi\Big), \qquad f = \eta^2 \Big(1 - \frac{\mathrm{SNR}_t}{\mathrm{SNR}_s}\Big).$$
 
-Every member places the clean estimate at level $s$ in the same way; a
-fraction $f$ of the accompanying noise variance is fresh. On a fine grid $f$
-is small even at $\eta = 1$; on a grid of ten steps the $\eta = 1$ sampler
-replaces most of the noise at every step.
+每一个成员都以同样的方式把干净估计放到水平 $s$；伴随噪声方差中有比例 $f$ 是新鲜的。在细网格上 $f$ 即使在 $\eta = 1$ 也很小；在十步的网格上，$\eta = 1$ 的采样器在每一步替换掉大部分噪声。
 
-There is a good argument for fresh noise. The ancestral step of
-:numref:`sec_diffusion-integration` splits, to first order, into a Langevin
-step, which leaves the current distribution $p_t$ in place and pulls stray
-points back toward it, and an Euler step of the probability-flow ODE; every
-reverse process that injects noise and keeps the marginals splits the same
-way (:numref:`sec_mdl-time-reversal`). A stochastic sampler therefore keeps
-pulling its state toward the model's distribution, and an error made at one
-step may be partly forgotten at the next. A deterministic sampler carries
-every error to the end.
+新鲜噪声有一个好理由。:numref:`sec_diffusion-integration` 的祖先步在一阶上分裂成一步 Langevin 步，它把当前分布 $p_t$ 留在原地并把游离点拉回来，以及概率流常微分方程的一步 Euler；每一个注入噪声并保持边缘的逆向过程都以同样的方式分裂（:numref:`sec_mdl-time-reversal`）。因此随机采样器持续把它的状态拉向模型的分布，某一步造成的误差可能在下一步被部分忘掉。确定性采样器把每一个误差都带到终点。
 
-There is an equally good argument against it. The Langevin pull is a
-statement about short steps. Over a long step the exact reverse transition
-is far from Gaussian (Exercise :exref:`ex_gaussian-paths-gaussian-reversal`
-of :numref:`sec_diffusion-integration`), and a long stochastic step adds an
-error of its own. The deterministic sampler should win at small budgets;
-whether the stochastic one overtakes it once the steps are short, we measure
-on images in :numref:`subsec_diffusion-samplers-quality`.
-:numref:`fig_diffusion-two-samplers` shows both ends of the family on the
-mixture.
+反对它的理由同样好。Langevin 的拉力是关于短步的陈述。跨过长步，精确的逆向转移远非高斯（练习 :exref:`ex_gaussian-paths-gaussian-reversal`，见 :numref:`sec_diffusion-integration`），而长的随机步会自己加上一份误差。确定性采样器应当在小预算上胜出；步一旦变短，随机的那个是否会追上它，我们在 :numref:`subsec_diffusion-samplers-quality` 的图像上测量。:numref:`fig_diffusion-two-samplers` 展示了这个族在混合上的两端。
 
-![The two ends of the DDIM family on the three-mode mixture with the exact predictor, 200 steps on the variance-preserving path from three starting points at $t = 1$ (circles) to $t = 0$ (crosses); training data in gray. (a) At $\eta = 0$ each start follows a smooth curve into a mode. (b) At $\eta = 1$ the paths are jagged, and here two of the three end in a different mode than in (a); the first half of each path, where noise dominates, is drawn faded. Both produce the same distribution at $t = 0$.](../img/mdl-diffusion-two-samplers.svg)
+![DDIM 族的两端，用精确预测器在三模式混合上、沿方差保持路径从三个 $t = 1$ 处的起点（圆）走到 $t = 0$（叉），共 200 步；训练数据为灰色。(a) 在 $\eta = 0$ 时，每个起点沿光滑曲线进入一个模式。(b) 在 $\eta = 1$ 时，路径呈锯齿状，并且这里三个中的两个终点模式与 (a) 不同；每条路径的前半段噪声占主导，画得较淡。两者在 $t = 0$ 产生相同的分布。](../img/mdl-diffusion-two-samplers.svg)
 :label:`fig_diffusion-two-samplers`
 
-Two stochastic samplers must be kept apart. The ancestral chain adds the
-variance of the forward step, $\sigma_t^2 - (\alpha_t / \alpha_s)^2
-\sigma_s^2$, while $\eta = 1$ adds the posterior variance, smaller by the
-factor $\sigma_s^2 / \sigma_t^2$. Both move to the same mean. The ancestral
-chain is therefore not a member of the family: the noise it keeps and the
-noise it adds have variances that sum to more than $\sigma_s^2$. Which
-variance is right? Neither, in general. The posterior variance is exact when
-the data are a single point, since then $\mathbf{x}_t$ leaves no doubt about
-$\mathbf{x}_0$, and the forward-step variance is exact for standard Gaussian
-data on the variance-preserving path. For data narrower than the noise, with
-a variance per coordinate below one, the best Gaussian variance lies between
-the two; for wider data it can exceed even the forward step's (Exercise
-:exref:`ex_samplers-optimal-variance`). On a thousand-step grid the factor
-is close to one except in the last few steps, where both variances are tiny,
-so the choice hardly matters; on fifty steps it does.
+两种随机采样器必须分开。祖先链加上前向步的方差 $\sigma_t^2 - (\alpha_t / \alpha_s)^2 \sigma_s^2$，而 $\eta = 1$ 加上后验方差，小一个因子 $\sigma_s^2 / \sigma_t^2$。两者移到同一个均值。因此祖先链不是这个族的成员：它保留的噪声与它加上的噪声，方差之和超过 $\sigma_s^2$。哪个方差是对的？一般而言都不是。当数据是单个点时后验方差是精确的，因为那时 $\mathbf{x}_t$ 对 $\mathbf{x}_0$ 不留疑问，而前向步方差对方差保持路径上的标准高斯数据是精确的。对于比噪声更窄的数据，每个坐标的方差低于一，最好的高斯方差落在二者之间；对于更宽的数据，它甚至可以超过前向步的方差（练习 :exref:`ex_samplers-optimal-variance`）。在千步网格上，除了最后几步（那里两个方差都极小）这个因子接近一，因此选择几乎无关紧要；在五十步上则不然。
 
-## Fewer Steps
+## 更少的步（Fewer Steps）
 
-A first-order method makes an error proportional to its step size, so
-skipping steps loses accuracy in a predictable way. We measure that loss
-first where we can compute it exactly, then ask how much of it better
-methods and better placed steps recover. A warning in advance: the numbers
-we find on images belong to one small model and will not transfer to the
-next one. The procedure that finds them will.
+一阶方法的误差与步长成正比，因此跳步以可预计的方式损失精度。我们先在能精确计算的地方测量这份损失，再问更好的方法和放得更好的步能挽回多少。预先警告：我们在图像上得到的数字属于一个小模型，不会转移到下一个模型。找出它们的过程会。
 
-### Skipping Steps on the Running Example
+### 在运行示例上跳步（Skipping Steps on the Running Example）
 
-We return to the three-mode mixture `mix` of
-:numref:`sec_diffusion-denoising`, whose posterior mean, and with it the
-exact pair $(\hat{\mathbf{x}}_0, \hat{\boldsymbol\epsilon})$, we can compute
-at every level; `pred_exact` wraps that pair in the interface of the
-samplers. We draw 20,000 starting points and as many data points, and print
-the data's *spread*, the mean squared distance of a point to the nearest
-mode center (:numref:`sec_diffusion-denoising`). Each mode has variance
-$0.25$ per coordinate, so the spread is just under $0.5$.
+我们回到三模式混合 `mix`（:numref:`sec_diffusion-denoising`），它的后验均值、以及随之而来的精确对 $(\hat{\mathbf{x}}_0, \hat{\boldsymbol\epsilon})$，我们可以在每一个水平上计算；`pred_exact` 把这一对包进采样器的接口。我们抽取 20,000 个起点和同样多的数据点，并打印数据的*散布*（spread），即一个点到最近模式中心的均方距离（:numref:`sec_diffusion-denoising`）。每个模式每个坐标的方差是 $0.25$，因此散布略低于 $0.5$。
 
 ```{.python .input #samplers-skipping-steps-on-the-running-example-1}
 %%tab pytorch
@@ -265,13 +166,7 @@ z, data = jax.random.normal(k_z, (20_000, 2)), mix.sample(k_data, 20_000)
 print(f'data: spread {mix.summary(data)["spread"]:.3f}')
 ```
 
-With the exact predictor, any difference between a ten-step sample and a
-thousand-step sample from the same start is error of the strides, and for a
-first-order method it should halve each time the number of steps doubles.
-We run DDIM on the variance-preserving grid with 5 to 1,000 steps and print
-the mean distance to the thousand-step samples and the spread; beside the
-spread of $\eta = 0$ stand those of $\eta = 1$ and of the ancestral chain
-from the same starts.
+用精确预测器时，同一起点的十步样本与千步样本之间的任何差别都是跨步的误差，而对一阶方法，步数每翻一倍它应当减半。我们在方差保持网格上以 5 到 1,000 步运行 DDIM，并打印到千步样本的平均距离和散布；$\eta = 0$ 的散布旁边，是 $\eta = 1$ 的和从相同起点出发的祖先链的。
 
 ```{.python .input #samplers-skipping-steps-on-the-running-example}
 %%tab pytorch
@@ -304,42 +199,13 @@ d2l.scatter_panels([samples[10][:2000], samples[200][:2000]],
                    ['10 steps', '200 steps'], data=data[:2000]);
 ```
 
-The distance halves each time the number of steps doubles, as predicted:
-about 0.4 at five steps, 0.2 at ten and 0.04 at fifty, on a scale where the
-modes are about five units apart. The error also has a direction. With ten
-steps the spread of the deterministic samples is about 0.38 against the
-data's 0.47 to 0.48, and the clouds in the left panel are visibly tighter
-than the data behind them. A stride holds the noise estimate at its value at
-the start, which for Gaussian data always removes too much noise (Exercise
-:exref:`ex_samplers-gaussian-data`), and once the noise is small enough to
-tell the modes apart, each mode of the mixture behaves like Gaussian data
-with variance $0.25$ per coordinate.
+距离在步数每翻一倍时减半，正如所料：五步大约 0.4，十步 0.2，五十步 0.04，而模式之间大约相隔五个单位。误差还有方向。十步时确定性样本的散布大约是 0.38，数据是 0.47 到 0.48，左图里的云明显比背后的数据更紧。跨步把噪声估计保持在起点处的值，对高斯数据这总是去掉过多的噪声（练习 :exref:`ex_samplers-gaussian-data`），而一旦噪声小到能把模式分开，混合的每个模式就像每个坐标方差为 $0.25$ 的高斯数据。
 
-The stochastic samplers miss in both directions. With ten steps $\eta = 1$
-contracts the modes further, to a spread of about 0.32, and the ancestral
-chain spreads them to about 0.52, beyond the data. It is surprising at first
-that $\eta = 1$, which adds noise, ends tighter than $\eta = 0$, which adds
-none. Every member splits the same budget $\sigma_s^2$ between kept noise
-and fresh noise. For Gaussian data the clean estimate and the noise
-estimate are both positive multiples of $\mathbf{x}_t$, so the kept noise
-lines up with the clean estimate and adds to its spread through a cross
-term. Fresh noise is independent of both and adds its variance and nothing
-more. Moving the budget from kept to fresh noise, as $\eta = 1$ does on a
-coarse grid, therefore narrows the sample (Exercise
-:exref:`ex_samplers-gaussian-data` proves it). The ancestral chain keeps as
-much noise as $\eta = 1$ but adds fresh noise beyond the budget, and the
-excess suits data as wide as the noise, not a mode narrower than the noise.
-On fine grids all three samplers reach the data's spread. A statistic that
-can err in either direction cannot rank samplers by its size, so on images
-we use a score that penalizes error in either direction.
+随机采样器在两个方向上都偏了。十步时 $\eta = 1$ 把模式收得更紧，散布大约 0.32，而祖先链把它们铺到大约 0.52，超出数据。乍一看令人惊讶：$\eta = 1$ 加了噪声，结果却比一点也不加的 $\eta = 0$ 更紧。每一个成员把同一个预算 $\sigma_s^2$ 分给保留的噪声和新鲜噪声。对高斯数据，干净估计和噪声估计都是 $\mathbf{x}_t$ 的正倍数，因此保留的噪声与干净估计排成一线，并通过交叉项增加它的散布。新鲜噪声与二者都独立，只加上自己的方差，别无其他。把预算从保留的噪声移到新鲜噪声，正如 $\eta = 1$ 在粗网格上所做的，因此收窄样本（练习 :exref:`ex_samplers-gaussian-data` 证明了这一点）。祖先链保留的噪声与 $\eta = 1$ 一样多，但在预算之外再加新鲜噪声，多出来的部分适合与噪声一样宽的数据，而不适合比噪声更窄的模式。在细网格上三种采样器都达到数据的散布。一个可以向任一方向出错的统计量不能按它的大小给采样器排序，因此在图像上我们用一个对任一方向的误差都惩罚的分数。
 
-### Second Order and the Step Grid
+### 二阶与步网格（Second Order and the Step Grid）
 
-Euler's method holds the slope fixed across a step, so its error over the
-whole run falls only in proportion to the step size. Heun's method
-(:numref:`sec_mdl-euler-runge-kutta`) takes the Euler step as a trial,
-evaluates the slope again at the trial point, and moves with the average of
-the two slopes:
+Euler 法把斜率在一步上保持固定，因此整次运行的误差只与步长成比例地下降。Heun 法（:numref:`sec_mdl-euler-runge-kutta`）把 Euler 步当作试探，在试探点上再求一次斜率，并以两个斜率的平均移动：
 
 $$
 \begin{aligned}
@@ -348,42 +214,13 @@ $$
 \end{aligned}
 $$
 
-Its error falls with the square of the step size, at two evaluations per
-step. For standard Gaussian data the noise estimate is
-$\hat{\boldsymbol\epsilon} = \bar\sigma \bar{\mathbf{x}} / (1 +
-\bar\sigma^2)$, and the exact flow multiplies $\bar{\mathbf{x}}$ by
-$\sqrt{(1 + \bar\sigma_s^2) / (1 + \bar\sigma_t^2)}$. From $\bar\sigma_t =
-1$ to $\bar\sigma_s = 0.5$ the exact factor is $0.791$, Euler's step gives
-$0.75$ and Heun's $0.80$: errors of $0.041$ and $0.009$, about a quarter of
-the error for twice the evaluations. Two steps cannot take a second slope.
-At $\bar\sigma = 0$ there is no noise left to estimate, and a step from
-$\bar\sigma = \infty$ is infinitely long and can be written only in the
-form $\hat{\mathbf{x}}_0 + \bar\sigma_s \hat{\boldsymbol\epsilon}$. The
-last step, to $\bar\sigma = 0$, and a first step from $\bar\sigma = \infty$
-are therefore Euler steps, and `heun_sample` spends $2n - 1$ evaluations
-on $n$ steps, or $2n - 2$ from pure noise on the linear path.
+它的误差随步长的平方下降，每步两次求值。对标准高斯数据，噪声估计是 $\hat{\boldsymbol\epsilon} = \bar\sigma \bar{\mathbf{x}} / (1 + \bar\sigma^2)$，而精确的流把 $\bar{\mathbf{x}}$ 乘以 $\sqrt{(1 + \bar\sigma_s^2) / (1 + \bar\sigma_t^2)}$。从 $\bar\sigma_t = 1$ 到 $\bar\sigma_s = 0.5$，精确因子是 $0.791$，Euler 步给出 $0.75$，Heun 给出 $0.80$：误差为 $0.041$ 与 $0.009$，大约是两倍求值下误差的四分之一。两步取不出第二条斜率。在 $\bar\sigma = 0$ 没有剩下的噪声可估计，而从 $\bar\sigma = \infty$ 出发的一步无限长，只能写成 $\hat{\mathbf{x}}_0 + \bar\sigma_s \hat{\boldsymbol\epsilon}$ 的形式。因此到 $\bar\sigma = 0$ 的最后一步，以及从 $\bar\sigma = \infty$ 出发的第一步，都是 Euler 步，而 `heun_sample` 花费 $2n - 1$ 次求值，用在 $n$ 步上，或者在线性路径上从纯噪声出发花费 $2n - 2$ 次。
 
-Whether the second evaluation helps depends on where the steps are. On a
-one-dimensional mixture with the exact field, Heun's method on an even grid
-loses to Euler's below about forty evaluations, while on a grid crowded
-toward the data it wins at every budget, and the same crowding more than
-doubles the error of Euler's method
-(:numref:`sec_mdl-sampling-learned-dynamics`).
-:citet:`Karras.Aittala.Aila.ea.2022` separated two choices that earlier
-samplers had made together, the order of the method and the placement of its
-steps, and crowd the steps by spacing $\bar\sigma^{1/\rho}$ evenly,
+第二次求值有没有帮助，取决于步放在哪里。在一维混合上用精确的场，均匀网格上的 Heun 法在大约四十次求值以下输给 Euler 法，而在向数据端挤密的网格上它在每一个预算都赢，并且同样的挤密把 Euler 法的误差提高一倍以上（:numref:`sec_mdl-sampling-learned-dynamics`）。:citet:`Karras.Aittala.Aila.ea.2022` 把早先的采样器合在一起做的两个选择分开了，即方法的阶与步的放置，并通过把 $\bar\sigma^{1/\rho}$ 均匀隔开把步挤密，
 
 $$\bar\sigma_i = \Big(\bar\sigma_{\max}^{1/\rho} + \tfrac{i}{n - 1}\big(\bar\sigma_{\min}^{1/\rho} - \bar\sigma_{\max}^{1/\rho}\big)\Big)^{\rho}, \qquad i = 0, \ldots, n - 1,$$
 
-followed by a last step to $\bar\sigma = 0$, with $\bar\sigma_{\max} = 80$,
-$\bar\sigma_{\min} = 0.002$ and $\rho = 7$ for images in $[-1, 1]$. The grid
-is a choice of the sampler, separate from the training path, since
-`make_pred` translates any level to the network's own time. `edm_grid`
-returns these levels and `heun_sample` takes Heun steps through any list of
-levels. We print the ten-step grid of each of three choices: even in time
-on the variance-preserving path, even in time on the linear path, and the
-grid of Karras et al., which we call the EDM grid after their paper,
-*Elucidating the Design Space of Diffusion-Based Generative Models*.
+再接上到 $\bar\sigma = 0$ 的最后一步，取 $\bar\sigma_{\max} = 80$，$\bar\sigma_{\min} = 0.002$，$\rho = 7$，用于 $[-1, 1]$ 中的图像。网格是采样器的选择，与训练路径分开，因为 `make_pred` 把任意水平翻译成网络自己的时刻。`edm_grid` 返回这些水平，`heun_sample` 沿任意一列水平做 Heun 步。我们打印三种选择的十步网格：方差保持路径上时间均匀、线性路径上时间均匀，以及 Karras 等人的网格，我们按其论文称之为 EDM 网格，*Elucidating the Design Space of Diffusion-Based Generative Models*。
 
 ```{.python .input #samplers-second-order-and-the-step-grid}
 %%tab pytorch
@@ -443,55 +280,17 @@ for name, levels in (('VP', vp.sigma_bars(10)), ('linear', lin.sigma_bars(10)),
     print(f'{name:7s}', ' '.join(f'{float(r):7.3g}' for r in levels))
 ```
 
-Grids that are even in time look nothing alike in $\bar\sigma$. The
-variance-preserving grid spends four of its ten steps between $152$ and
-$6.1$ and reaches the data from $0.34$. The linear grid covers everything
-above $9$ in a single step from infinity and spends seven steps between $4$
-and $0.11$. The EDM grid starts at $80$, also spends four steps above $4$,
-and crowds its last three levels below $0.12$. Which allocation suits a
-model cannot be read off the levels; we measure it on images below.
+时间上均匀的网格在 $\bar\sigma$ 里看起来毫不相似。方差保持网格把十步中的四步花在 $152$ 与 $6.1$ 之间，并从 $0.34$ 到达数据。线性网格用从无穷出发的单步覆盖 $9$ 以上的一切，并把七步花在 $4$ 与 $0.11$ 之间。EDM 网格从 $80$ 出发，同样把四步花在 $4$ 以上，并把最后三个水平挤到 $0.12$ 以下。哪种分配适合一个模型，不能从水平本身读出；我们在下面的图像上测量。
 
-### Exponential Integrators and Multistep Solvers
+### 指数积分器与多步求解器（Exponential Integrators and Multistep Solvers）
 
-Heun's method needs a second evaluation per step for its second order. A
-cheaper route starts from the coordinates we have been using, and it turns
-out that we have been on it all along. In $\mathbf{x}$, the probability-flow
-ODE has a part that is linear in $\mathbf{x}$ and owes nothing to the
-network: on the variance-preserving path, for instance, the drift shrinks
-$\mathbf{x}$ at the rate $\tfrac12\beta(t)$ whatever the score is, where
-$\beta(t)$ is the rate of the noise schedule. The exact solution of this
-linear part is an exponential decay, here the factor $\alpha_t$, and
-dividing by $\alpha_t$ removes it. What remains, $d\bar{\mathbf{x}} /
-d\bar\sigma = \hat{\boldsymbol\epsilon}$, contains only the network.
-Integrating the linear part exactly and approximating only the network's
-term is the idea of an *exponential integrator*
-:cite:`Zhang.Chen.2023,Lu.Zhou.Bao.ea.2022`. DDIM, which holds
-$\hat{\boldsymbol\epsilon}$ constant over the step, is its first-order
-member, so the change of coordinates that made DDIM look like Euler's method
-was the main idea of these solvers. The higher-order members differ only in
-how they let $\hat{\boldsymbol\epsilon}$ vary across the step. DPM-Solver
-:cite:`Lu.Zhou.Bao.ea.2022` evaluates it a second time, at the midpoint of
-the step in $\log \bar\sigma$ (Exercise :exref:`ex_samplers-dpm-solver`).
+Heun 法要达到二阶，每步需要第二次求值。一条更省的路线从我们一直在用的坐标出发，而其实我们一直就在这条路上。在 $\mathbf{x}$ 里，概率流常微分方程有一部分对 $\mathbf{x}$ 线性，并且不欠网络任何东西：例如在方差保持路径上，漂移收缩 $\mathbf{x}$，速率为 $\tfrac12\beta(t)$，无论得分是什么，其中 $\beta(t)$ 是噪声调度（noise schedule）的速率。这个线性部分的精确解是指数衰减，这里的因子是 $\alpha_t$，除以 $\alpha_t$ 就把它去掉。剩下的 $d\bar{\mathbf{x}} / d\bar\sigma = \hat{\boldsymbol\epsilon}$ 只含网络。把线性部分精确积分、只近似网络的项，这就是*指数积分器*（exponential integrator）的想法 :cite:`Zhang.Chen.2023,Lu.Zhou.Bao.ea.2022`。DDIM 在一步上把 $\hat{\boldsymbol\epsilon}$ 保持为常数，是它的一阶成员，因此那个让 DDIM 看起来像 Euler 法的坐标变换，正是这些求解器的主要想法。更高阶的成员只在如何让 $\hat{\boldsymbol\epsilon}$ 跨步变化上有所不同。DPM-Solver :cite:`Lu.Zhou.Bao.ea.2022` 把它再求值一次，在 $\log \bar\sigma$ 中这一步的中点处（练习 :exref:`ex_samplers-dpm-solver`）。
 
-The second evaluation can be avoided. The previous step has already
-evaluated $\hat{\boldsymbol\epsilon}$ at the level we just left, and a
-*multistep* method reuses it: it extrapolates $\hat{\boldsymbol\epsilon}$
-linearly from the last two estimates to the middle of the current step. With
-$\Delta = \bar\sigma_s - \bar\sigma_t$ for the current step, $\Delta'$ for
-the previous one, and $\hat{\boldsymbol\epsilon}_t$,
-$\hat{\boldsymbol\epsilon}'$ the estimates at their starts, the
-second-order Adams--Bashforth step is
+第二次求值可以避免。上一步已经在我们刚离开的水平上求过 $\hat{\boldsymbol\epsilon}$，*多步*（multistep）方法把它复用：它把 $\hat{\boldsymbol\epsilon}$ 从上两次估计线性外推到当前步的中点。令当前步的 $\Delta = \bar\sigma_s - \bar\sigma_t$，上一步为 $\Delta'$，它们起点处的估计为 $\hat{\boldsymbol\epsilon}_t$ 与 $\hat{\boldsymbol\epsilon}'$，二阶 Adams--Bashforth 步是
 
 $$\bar{\mathbf{x}}_s = \bar{\mathbf{x}}_t + \Delta \Big(\hat{\boldsymbol\epsilon}_t + \frac{\Delta}{2\Delta'}\big(\hat{\boldsymbol\epsilon}_t - \hat{\boldsymbol\epsilon}'\big)\Big).$$
 
-When the noise estimate does not change from one step to the next, this is
-DDIM; otherwise the correction follows the change, at one evaluation per
-step. The first step has no previous estimate and is an Euler step, and so
-is the step after a start at $\bar\sigma = \infty$, where $\Delta'$ is
-infinite. DPM-Solver++(2M) :cite:`Lu.Zhou.Bao.ea.2025` applies the same idea
-to the clean-image estimate and extrapolates in $\log \bar\sigma$; it and
-its relatives are the usual choice at ten to twenty-five evaluations.
-`multistep_sample` takes the step above through any list of levels.
+当噪声估计从一步到下一步不变时，这就是 DDIM；否则修正跟随变化，每步一次求值。第一步没有先前的估计，是 Euler 步，从 $\bar\sigma = \infty$ 出发之后的那一步也是，那里 $\Delta'$ 为无穷。DPM-Solver++(2M) :cite:`Lu.Zhou.Bao.ea.2025` 把同样的想法用到干净图像估计上，并在 $\log \bar\sigma$ 里外推；它和它的同类是十到二十五次求值时的通常选择。`multistep_sample` 沿任意一列水平取上面的步。
 
 ```{.python .input #samplers-second-order-and-the-step-grid-1}
 %%tab pytorch
@@ -532,18 +331,10 @@ def multistep_sample(pred, x, sigma_bars):
                          jnp.array(c)))[0][0]
 ```
 
-### Quality against Evaluations on Images
+### 图像上质量对求值次数（Quality against Evaluations on Images）
 :label:`subsec_diffusion-samplers-quality`
 
-On images the field is learned. We train the class-conditional U-Net of
-:numref:`sec_diffusion-images` (about 1.2 million parameters) on the
-velocity of the linear path for ten thousand updates, a few minutes on one
-GPU. A tenth of its labels are replaced by a null label, and we sample from
-the moving average of its weights. This one network serves the rest of the
-section. Samplers without guidance ($\gamma = 1$ below) ask for every class
-equally often (sample $i$ for class $i$ mod 10), guided ones ($\gamma > 1$)
-also evaluate the null label, and inversion and editing give each image its
-own label.
+在图像上场是学来的。我们在线性路径的速度上训练 :numref:`sec_diffusion-images` 的类条件 U-Net（大约 120 万个参数），一万次更新，在一块 GPU 上几分钟。它的标签有十分之一被换成空标签（null label），我们从其权重的滑动平均采样。这一个网络服务于本节的其余部分。无引导的采样器（下面的 $\gamma = 1$）对每一个类问得一样频繁（样本 $i$ 对应类 $i$ mod 10），有引导的（$\gamma > 1$）也求值空标签，反演与编辑则给每幅图像它自己的标签。
 
 ```{.python .input #samplers-quality-against-evaluations-on-images-1}
 %%tab pytorch
@@ -584,17 +375,7 @@ net, ema, _ = d2l.train_regression(net, loss_fn, batch_fn, 10_000,
                                    jax.random.key(0))
 ```
 
-We score 1,000 samples by their Fréchet distance (FD) to 1,000 test images
-in `d2l.FeatureCNN` features (:numref:`sec_diffusion-images`). At this size
-two sets of real images already score a little under 1 against each other,
-and the score moves by 0.15 to 0.2 from one draw of images to the next
-(:numref:`subsec_diffusion-fd-reference`). Every measurement is therefore
-repeated on three draws of 1,000 noise images, shared by all samplers so
-that every comparison is paired, and reported as the mean plus or minus half
-the range; the floor compares the test images with three other real sets. A
-difference within the half-ranges is not a difference. `fd_runs` also takes
-a guidance scale $\gamma$, which we use in the next subsection; $\gamma = 1$
-is the plain conditional field.
+我们用 1,000 个样本到 1,000 张测试图像在 `d2l.FeatureCNN` 特征里的 FD 给它们打分（:numref:`sec_diffusion-images`）。在这个规模上，两套真实图像互相对打已经略低于 1，而分数从一次图像抽取到下一次会移动 0.15 到 0.2（:numref:`subsec_diffusion-fd-reference`）。因此每一次测量都在三份 1,000 张噪声图像的抽取上重复，所有采样器共享这些抽取，使每一次比较都是配对的，并报告为均值加减极差的一半；地板把测试图像与另外三套真实集比较。落在半极差以内的差别不算差别。`fd_runs` 还接受引导尺度 $\gamma$，我们在下一小节使用它；$\gamma = 1$ 是不加修饰的条件场。
 
 ```{.python .input #samplers-quality-against-evaluations-on-images-2}
 %%tab pytorch
@@ -650,12 +431,7 @@ def mean_range(fds):  # the mean, plus or minus half the range of the draws
 print('floor, 1,000 real images against 1,000 others: FD', mean_range(floors))
 ```
 
-The floor is about 0.9. The first table settles the question left open
-above, on the variance-preserving path with even steps in time, so that DDIM
-with $\eta = 0$ is Euler's method on the first grid printed above. If noise
-corrects errors that a deterministic sampler carries to the end, $\eta = 1$
-and the ancestral chain should close on $\eta = 0$ as the steps shorten and
-overtake it before a thousand.
+地板大约是 0.9。第一张表解决上面留下的问题，在方差保持路径上、时间步均匀，因此 $\eta = 0$ 的 DDIM 就是上面打印的第一张网格上的 Euler 法。如果噪声能纠正确定性采样器带到终点的误差，$\eta = 1$ 和祖先链应当在步变短时逼近 $\eta = 0$，并在一千步之前超过它。
 
 ```{.python .input #samplers-quality-against-evaluations-on-images-3}
 %%tab pytorch
@@ -686,39 +462,11 @@ for name, row in fd_vp.items():
     print(f'{name:13s}', ''.join(f'{mean_range(v):>11s}' for v in row))
 ```
 
-They close on it but never overtake it. Up to two hundred steps $\eta = 0$
-scores between a third and nearly a half lower than $\eta = 1$ at every
-budget, far outside the half-ranges; at a thousand the three end within
-about 0.2 of each other, between about 1.3 and 1.5. On this model fresh
-noise never helped: at no budget did a stochastic sampler beat $\eta = 0$
-by more than the half-ranges, and at a thousand steps the ancestral chain
-only ties it. Up to a hundred steps the ancestral chain loses most, with
-about 8 to 11 at fifty steps, worse than DDIM at ten (a little over 5). Its
-forward-step variance suits data as wide as the noise, but a garment is
-nearly determined once the noise is small, and the excess variance should
-show as speckle; the image rows at the end of the next subsection show it.
-DDIM itself changes by about a tenth after a hundred steps, and at fifty it
-is within about a third of the thousand-step chain at a twentieth of the
-evaluations, which is the central result of :citet:`Song.Meng.Ermon.2020`.
+它们逼近它，但从未超过它。到两百步为止，$\eta = 0$ 在每一个预算上的分数都比 $\eta = 1$ 低三分之一到将近一半，远在半极差之外；到一千步时三者落在彼此大约 0.2 以内，大约在 1.3 与 1.5 之间。在这个模型上新鲜噪声从未有帮助：在任何预算上，随机采样器都没有以超过半极差的幅度打败 $\eta = 0$，而在一千步时祖先链只是与它打平。到一百步为止祖先链输得最多，五十步时大约 8 到 11，比十步的 DDIM 更差（略高于 5）。它的前向步方差适合与噪声一样宽的数据，但一件服装一旦噪声变小就几乎被确定，多余的方差应当表现为麻点；下一小节末尾的图像行显示了这一点。DDIM 本身在一百步之后只变化大约十分之一，而在五十步时它离千步链大约三分之一以内，求值次数只有二十分之一，这是 :citet:`Song.Meng.Ermon.2020` 的核心结果。
 
-The verdict on fresh noise belongs to this model, and it should not be
-carried over to large ones. On ImageNet at $64 \times 64$ pixels
-:citet:`Karras.Aittala.Aila.ea.2022` found that a small, tuned amount of
-noise added before each Heun step improved on their deterministic sampler,
-the predictor-corrector samplers of :citet:`song2021score` insert Langevin
-steps between solver steps to the same effect, and Restart sampling
-:cite:`Xu.Deng.Cheng.ea.2023` gains most at large budgets. The mechanism is
-the Langevin pull described above. A large model of hard data makes errors
-that later noise can still correct, and given enough steps the correction
-outweighs the variance that the noise adds.
+关于新鲜噪声的结论属于这个模型，不应当搬到大模型上。在 $64 \times 64$ 像素的 ImageNet 上，:citet:`Karras.Aittala.Aila.ea.2022` 发现，在每一步 Heun 之前加入少量、调好的噪声，改进了他们的确定性采样器，:citet:`song2021score` 的预测–校正采样器在求解器步之间插入 Langevin 步，效果相同，而 Restart 采样 :cite:`Xu.Deng.Cheng.ea.2023` 在大预算上获益最多。机制就是上面描述的 Langevin 拉力。困难数据上的大模型会犯后来的噪声仍能纠正的错误，而在步数足够时，纠正超过噪声所加的方差。
 
-The second table counts network evaluations rather than steps, since that is
-what a sample costs. It runs Euler's method, Heun's method and the multistep
-sampler at about 10 to 100 evaluations on three grids: the linear grid, the
-EDM grid of Karras et al. with $\rho = 7$, and the same with $\rho = 3$,
-which moves levels from the data end toward high noise. Heun's method takes
-about half as many steps, and on the EDM grids, which start at a finite
-level, one evaluation fewer than the budget.
+第二张表数的是网络求值而不是步，因为那才是一个样本的代价。它在大约 10 到 100 次求值上、在三张网格上运行 Euler 法、Heun 法与多步采样器：线性网格、Karras 等人取 $\rho = 7$ 的 EDM 网格，以及取 $\rho = 3$ 的同一网格，后者把水平从数据端移向高噪声。Heun 法的步数大约只有一半，而在从有限水平出发的 EDM 网格上，求值次数比预算少一次。
 
 ```{.python .input #samplers-quality-against-evaluations-on-images-6}
 %%tab pytorch
@@ -768,8 +516,7 @@ for (s, g), row in fd_ode.items():
     print(f'{s + ", " + g:23s}', ''.join(f'{mean_range(v):>11s}' for v in row))
 ```
 
-Where do the two tables meet? The plot puts the first table's samplers and
-the three solvers on the linear grid on one axis of network evaluations.
+两张表在哪里会合？图把第一张表的采样器和线性网格上的三种求解器放在网络求值的同一根轴上。
 
 ```{.python .input #samplers-quality-against-evaluations-on-images-4}
 %%tab pytorch, jax
@@ -782,28 +529,15 @@ d2l.plot([x for x, _ in curves.values()] + [[10, 1000]],
          figsize=(6, 4), fmts=('o-', 's-', '^-', 'v--', 'D--', 'x-.', 'k:'))
 ```
 
-The second-order methods reach the model's asymptotic FD plateau ($\approx 1.1$–$1.3$, about $0.3$ above the finite-sample floor) first: Heun's method on the linear grid reaches $\approx 1.2$–$1.3$ at 20 function evaluations, the second-order multistep solver reaches it by 50, and Euler's method requires 50 to 100.
+二阶方法最先到达模型的渐近 FD 平台（$\approx 1.1$–$1.3$，大约比有限样本地板高出 $0.3$）：线性网格上的 Heun 法在 20 次函数求值时到达 $\approx 1.2$–$1.3$，二阶多步求解器到 50 次到达，Euler 法需要 50 到 100 次。
 
-Step placement matters as much as solver order. At 10 evaluations, Euler's method scores $\approx 3.2$ on the linear grid, $\approx 5$ on the VP grid, and $\approx 6.5$ on the EDM ($\rho = 7$) grid, while Heun's method scores $\approx 1.6$ on the linear grid versus $12$–$15$ on EDM. Lowering $\rho$ to $3$ (which shifts steps from the data end toward high noise) degrades 10- and 20-evaluation performance even further. Above $\bar\sigma \approx 4$ (several times the pixel standard deviation $\approx 0.7$), the noisy image is nearly pure Gaussian noise and trajectories are almost straight; the linear grid crosses $\bar\sigma > 4$ in two steps ($\infty \to 9 \to 4$), whereas the 10-step EDM grid spends four steps there and leaves too few steps for the intermediate regime where garment structure forms.
+步的放置与求解器的阶同样要紧。在 10 次求值时，Euler 法在线性网格上得分 $\approx 3.2$，在 VP 网格上 $\approx 5$，以及 $\approx 6.5$，在 EDM（$\rho = 7$）网格上，而 Heun 法在线性网格上得分 $\approx 1.6$，在 EDM 上则是 $12$–$15$。把 $\rho$ 降到 $3$（这把步从数据端移向高噪声）使 10 次与 20 次求值的表现进一步变差。在 $\bar\sigma \approx 4$ 以上（像素标准差 $\approx 0.7$ 的数倍），带噪图像几乎是纯高斯噪声，轨迹几乎是直的；线性网格用两步穿过 $\bar\sigma > 4$（$\infty \to 9 \to 4$），而 10 步 EDM 网格在那里花四步，给服装结构形成的中间区间留下的步太少。
 
-### Integration Error, Guidance and the Choice of a Sampler
+### 积分误差、引导与采样器的选择（Integration Error, Guidance and the Choice of a Sampler）
 
-So far FD alone has judged the samplers, and FD scores a set of samples. It
-does not say how far each sample lies from the point that an exact
-integration of the field would reach from the same noise image. To see what
-a solver loses beyond what FD notices, we integrate every noise image with
-200 evaluations of Heun's method as a reference and measure each solver's
-root-mean-square distance per pixel to it.
+到目前为止只有 FD 在评判采样器，而 FD 给的是一组样本的分数。它不说明每个样本离精确积分该场、从同一张噪声图像出发会到达的那个点有多远。为了看出求解器在 FD 注意到的之外还损失了什么，我们用 Heun 法的 200 次求值积分每一张噪声图像作为参照，并测量每个求解器到它的每像素均方根（root-mean-square）距离。
 
-We do this for two fields, since guidance changes the field being
-integrated. Classifier-free guidance
-(:numref:`subsec_diffusion-images-guided`) extrapolates from the unlabeled
-to the labeled prediction, $\tilde{\mathbf{u}} = \mathbf{u}_\varnothing +
-\gamma(\mathbf{u}_c - \mathbf{u}_\varnothing)$, so $\gamma = 1$ is the
-conditional field and each guided evaluation costs two network passes. A
-field that extrapolates beyond both of its parts should also change faster
-along a trajectory, and we expect every solver to need more evaluations to
-follow it at $\gamma = 2$.
+我们做这件事，是因为引导改变被积分的场。无分类器引导（classifier-free guidance）（:numref:`subsec_diffusion-images-guided`）从无标签预测外推到有标签预测，$\tilde{\mathbf{u}} = \mathbf{u}_\varnothing + \gamma(\mathbf{u}_c - \mathbf{u}_\varnothing)$，因此 $\gamma = 1$ 是条件场，而每次有引导的求值花费两次网络传播。一个外推到两部分之外的场，沿轨迹也应当变得更快，我们预期每一个求解器在 $\gamma = 2$ 时都需要更多求值才能跟上它。
 
 ```{.python .input #samplers-quality-against-evaluations-on-images-7}
 %%tab pytorch
@@ -854,30 +588,11 @@ for gamma in (1.0, 2.0):
         print(f'  {s:9s}', ''.join(cols))
 ```
 
-The two measures disagree, and the disagreement teaches something about FD.
-At ten evaluations without guidance, Heun's samples lie farther from the
-reference than Euler's (a distance of 0.12 to 0.13 against about 0.1), yet
-their FD is half of Euler's (about 1.6 against about 3.2). FD scores the
-distribution of the samples, not the error of each one: a solver can draw
-the wrong garment for a given noise image and still draw a realistic set.
+两种度量不一致，而这不一致教给我们关于 FD 的一点东西。在十次求值、无引导时，Heun 的样本离参照比 Euler 更远（距离 0.12 到 0.13，对大约 0.1），然而它们的 FD 是 Euler 的一半（大约 1.6 对大约 3.2）。FD 给的是样本分布的分数，不是每一个样本的误差：求解器可以对给定的噪声图像画出错误的服装，却仍然画出一套真实的样本。
 
-Guidance makes the field harder to follow, as expected. At $\gamma = 2$ the
-reference itself scores about 2.1 to 2.3, since guidance trades realism for
-agreement with the class. At twenty evaluations every solver is still 0.4
-to 1 above it; by fifty the multistep sampler has reached the reference's
-range or its edge, while Heun's method is 0.15 to 0.2 above it and Euler's
-about 0.3. The distances confirm the prediction only in part. At twenty
-evaluations Heun's distance to the reference is a third to a half larger
-than without guidance, but Euler's and the multistep sampler's have moved
-by a sixth or less, and at ten and twenty evaluations the multistep sampler
-is the closest of the three. Under guidance, then, only the multistep sampler
-reaches the plateau by fifty evaluations, a hundred network passes; Heun's
-and Euler's methods need more, and the table does not say how many.
+引导使场更难跟随，正如预期。在 $\gamma = 2$ 时参照本身得分大约 2.1 到 2.3，因为引导用真实性换取与类的一致。在二十次求值时每个求解器仍比它高 0.4 到 1；到五十次，多步采样器已到达参照的范围或它的边缘，而 Heun 法比它高 0.15 到 0.2，Euler 大约高 0.3。距离只部分证实了那个预言。在二十次求值时，Heun 到参照的距离比无引导时大三分之一到一半，但 Euler 和多步采样器的移动了六分之一或更少，而在十次和二十次求值时多步采样器是三者中最近的。因此在引导下，只有多步采样器到五十次求值、也就是一百次网络传播时到达平台；Heun 法和 Euler 法需要更多，而表没有说需要多少。
 
-The integration error can also be seen. Below are eight images from each of
-four samplers, from the same eight noise images and labels: the ancestral
-chain with 50 steps, DDIM with 10 and with 50 steps, and Heun's method on
-the linear grid with 20 evaluations.
+积分误差也可以看见。下面是四种采样器各自的八幅图像，来自同样的八张噪声图像和标签：50 步的祖先链、10 步与 50 步的 DDIM，以及线性网格上 20 次求值的 Heun 法。
 
 ```{.python .input #samplers-quality-against-evaluations-on-images-5}
 %%tab pytorch
@@ -899,46 +614,21 @@ rows = [d2l.ancestral_sample(pred8, z8, vp, 50, next(run_keys)),
 d2l.show_gray(jnp.concatenate(rows).clip(-1, 1), 4, 8);
 ```
 
-The three deterministic rows match column by column, since the
-deterministic samplers approximate one map from noise to images; ten steps
-smooth away details, such as prints and edges, that fifty steps and Heun's
-method agree on. The ancestral row is grainy, with speckled backgrounds and
-textures. This is the excess variance of the first table, made visible.
+三行确定性的结果逐列吻合，因为确定性采样器逼近从噪声到图像的同一个映射；十步抹掉细节，例如印花和边缘，而五十步与 Heun 法在这些细节上一致。祖先那一行是颗粒状的，背景和纹理上有麻点。这就是第一张表里多余的方差，被显示出来了。
 
-How, then, should we choose a sampler for a model we have not measured? Fix
-a set of noise images and a score, start with a deterministic solver on the
-grid of the model's own training path, and double the number of evaluations
-until the score stops moving by more than its run-to-run range. What remains
-is the model's error; the best a sampler can do is stop adding its own. On
-this model the procedure stops where the curves of the plot level off,
-about twenty evaluations for Heun's method, and fresh noise never helps.
-Under guidance it stops later, at about fifty evaluations of the multistep
-sampler, which with one evaluation per step and the smallest integration
-error is the better default there. A grid taken from a paper should pass the
-same test before it replaces the training grid. At ten evaluations no solver
-has reached the plateau, and reaching it in one or two steps needs a
-different kind of model (:numref:`sec_diffusion-few-step`).
+那么，对一个我们没有测量过的模型，应当怎样选择采样器？固定一组噪声图像和一个分数，从模型自己的训练路径的网格上的确定性求解器开始，把求值次数翻倍，直到分数的移动不再超过它各次运行之间的极差。剩下的是模型的误差；采样器能做的最好的事，就是不再加上自己的。在这个模型上，这个过程停在图中曲线变平的地方，Heun 法大约二十次求值，而新鲜噪声从未有帮助。在引导下它停得更晚，多步采样器大约五十次求值，它每步一次求值、积分误差最小，在那里是更好的默认。从论文里取来的网格应当通过同样的检验，然后才替换训练网格。在十次求值时没有求解器到达平台，而在一两步内到达它需要另一类模型（:numref:`sec_diffusion-few-step`）。
 
-## Inversion and Editing
+## 反演与编辑（Inversion and Editing）
 
-A deterministic sampler integrates a differential equation, and a
-differential equation can be run in either direction. Running it backwards
-gives each image a noise image, its *code*, from which the sampler
-reproduces the image. Codes allow interpolation between images. The same
-sampler, started from a partly noised image or constrained at every step,
-edits and inpaints, all without retraining.
+确定性采样器积分一个微分方程，而微分方程可以沿任一方向运行。把它反过来跑，给每幅图像一幅噪声图像，即它的*码*（code），采样器从中再现该图像。码允许在图像之间插值。同一个采样器，从部分加噪的图像出发，或在每一步受到约束，就能编辑和做图像补全，全部不必重新训练。
 
-### The Latent Code
+### 潜码（The Latent Code）
 
-`ddim_invert` runs the deterministic sampler upward, from an image at
-$t = 0$ toward noise. Each step goes from a level $t$ to the next level
-$t' > t$ by the Euler step
+`ddim_invert` 把确定性采样器向上跑，从 $t = 0$ 处的一幅图像走向噪声。每一步从水平 $t$ 走到下一个水平 $t' > t$，用的是 Euler 步
 
 $$\bar{\mathbf{x}}_{t'} = \bar{\mathbf{x}}_t + (\bar\sigma_{t'} - \bar\sigma_t)\, \hat{\boldsymbol\epsilon}(\bar{\mathbf{x}}_t, \bar\sigma_t),$$
 
-with the noise estimate read at the lower end, the only point the encoder
-has. The first step, at $\bar\sigma = 0$ where the predictor is undefined,
-reads the image with the noise level of the next level instead.
+噪声估计读在下端，那是编码器仅有的一点。第一步在 $\bar\sigma = 0$，预测器在那里没有定义，于是改用下一水平的噪声水平来读这幅图像。
 
 ```{.python .input #samplers-the-latent-code}
 %%tab pytorch
@@ -966,19 +656,7 @@ def ddim_invert(pred, x, path, steps, t_end=1.0):  #@save
     return jax.lax.scan(step, x, (a[:-1], s[:-1], a[1:], s[1:], a[j], s[j]))[0]
 ```
 
-The decoder steps back down with
-$\hat{\boldsymbol\epsilon}(\bar{\mathbf{x}}_{t'}, \bar\sigma_{t'})$, read at
-the upper end. The two estimates differ by the change of
-$\hat{\boldsymbol\epsilon}$ over a step, so the round trip is inexact even
-with an exact field, and its error should shrink with the step size like any
-first-order error. The round trip runs one field in both directions, so its
-error is the error of the steps on that field, whether or not the field is
-right. What the learned field can still do is change faster along its
-trajectories than an exact field would; its round trip would then converge
-more slowly than one through an exact field. We encode and decode 100 test
-images, each with its own label, with 10 to 200 steps on the linear path,
-and send the 20,000 mixture points through the same round trip with the
-exact field.
+解码器用读在上端的 $\hat{\boldsymbol\epsilon}(\bar{\mathbf{x}}_{t'}, \bar\sigma_{t'})$ 走回来。两个估计相差 $\hat{\boldsymbol\epsilon}$ 在一步上的变化，因此即使场是精确的，往返也不精确，而它的误差应当像任何一阶误差那样随步长缩小。往返在两个方向上跑同一个场，因此它的误差是那个场上各步的误差，不论这个场对不对。学到的场仍可能做到的，是沿它的轨迹比精确的场变得更快；那时它的往返会比穿过精确场的往返收敛得更慢。我们把 100 张测试图像各按其自己的标签编码再解码，在线性路径上用 10 到 200 步，并把 20,000 个混合点用精确的场送过同样的往返。
 
 ```{.python .input #samplers-the-latent-code-1}
 %%tab pytorch
@@ -1010,38 +688,13 @@ for n in codes:  # the mixture's points through its exact field, for contrast
 d2l.show_gray(jnp.concatenate([x0[:8], recon[10][:8], recon[50][:8]]), 3, 8);
 ```
 
-Both round trips are inexact, and both errors fall steadily: from ten to a
-hundred steps the root-mean-square error shrinks about sixfold in both, well
-short of the tenfold of a first-order error, and from fifty steps on the
-images' error falls at least as fast as the mixture's. The learned field is
-therefore no rougher along its trajectories than an exact one, and what
-remains is the error of the steps. At fifty steps it is 0.05 to 0.06 per
-pixel on a scale from $-1$ to $1$, and the third row is close to the
-originals; at ten steps it is about 0.19, and the second row loses detail
-such as the check pattern of the last shirt.
+两次往返都不精确，而且两种误差都稳定下降：从十步到一百步，均方根误差在两边都大约缩小六倍，远不到一阶误差的十倍，而从五十步起图像的误差下降至少和混合一样快。因此学到的场沿它的轨迹并不比精确的场更粗糙，剩下的是各步的误差。在五十步时，在从 $-1$ 到 $1$ 的尺度上，每像素是 0.05 到 0.06，第三行接近原图；在十步时大约是 0.19，第二行失去细节，例如最后一件衬衫的格子图案。
 
-The codes are less satisfactory. Their standard deviation is about 0.7 at
-ten steps and still below 0.9 at two hundred, so a code that reproduces its
-image is narrower than the noise the sampler was built to start from. A
-code is therefore not a typical draw of standard Gaussian noise, and we
-have to take care whenever we interpolate between codes or draw new ones
-near them.
+这些码不那么令人满意。它们的标准差（standard deviation）在十步时大约是 0.7，到两百步仍低于 0.9，因此一个能再现其图像的码，比采样器被设计来从中出发的噪声更窄。因此码不是标准高斯噪声的一次典型抽取，而每当我们在码之间插值或在它们附近抽取新的码时，都必须小心。
 
-Methods that edit real photographs through their codes meet a second,
-separate difficulty. Inversion follows the trajectory of one field, and a
-guided sampler integrates a different one, so guided sampling from the code
-leaves that trajectory and no longer returns the image. Null-text inversion
-:cite:`Mokady.Hertz.Aberman.ea.2023` repairs this by optimizing the
-null-label embedding at every step until the guided sampler reproduces the
-image from its code.
+通过码来编辑真实照片的方法遇到第二个、彼此分开的困难。反演跟随一个场的轨迹，而有引导的采样器积分的是另一个场，因此从码出发的有引导采样离开那条轨迹，不再返回该图像。空文本反演（null-text inversion）:cite:`Mokady.Hertz.Aberman.ea.2023` 通过在每一步优化空标签嵌入来修补这一点，直到有引导的采样器从其码再现该图像。
 
-Because the sampler is a continuous function of its code, we can move
-between two images by interpolating between their codes. A straight line is
-a poor path. Halfway between two codes of equal norm $r$ at an angle
-$\omega$ the norm is $r \cos(\omega/2)$, smaller by a factor of about
-$\sqrt{2}$ when the codes are nearly orthogonal, as independent noise images
-are, and the decoder has never been started from so short a code. Spherical
-interpolation moves along the great circle between the two codes instead,
+因为采样器是其码的连续函数，我们可以在两幅图像之间移动，办法是在它们的码之间插值。直线是一条糟糕的路径。在两个范数同为 $r$、夹角为 $\omega$ 的码的中点，范数是 $r \cos(\omega/2)$，当码几乎正交时小一个大约 $\sqrt{2}$ 的因子，而独立的噪声图像正是如此，解码器从未从这么短的码出发过。球面插值（spherical interpolation）改为沿两个码之间的大圆移动，
 
 $$
 \begin{aligned}
@@ -1050,9 +703,7 @@ $$
 \end{aligned}
 $$
 
-which keeps the norm of the endpoints. We decode eight points between the
-50-step codes of two ankle boots among the test images; one class for the
-whole row lets the decoder use one label.
+这保持端点的范数。我们在测试图像中两只短靴的 50 步码之间解码八个点；整行用一个类，让解码器使用一个标签。
 
 ```{.python .input #samplers-the-latent-code-2}
 %%tab pytorch
@@ -1081,29 +732,13 @@ pred_i = d2l.make_pred(d2l.conditional(ema, jnp.full(8, y_test[i])), lin,
 d2l.show_gray(d2l.ddim_sample(pred_i, zs, lin, 50), 1, 8);
 ```
 
-The shape changes gradually from one boot to the other, but the middle
-frames look more like an overlay of the two boots than like a third one.
-Spherical interpolation keeps the codes at the right norm; nothing makes the
-decoder map the codes between two boots to a third boot.
+形状从一只靴子逐渐变成另一只，但中间的帧看起来更像两只靴子的叠合，而不像第三只。球面插值把码保持在正确的范数上；没有任何东西让解码器把两只靴子之间的码映到第三只靴子。
 
-### Editing by Partial Noising
+### 用部分加噪编辑（Editing by Partial Noising）
 
-Inversion finds the noise that reproduces an image exactly. For editing we
-want the opposite: a starting point that forgets the details of the input
-and keeps its layout. :citet:`Meng.He.Song.ea.2022` therefore noise a rough
-input $\mathbf{y}$, such as a sketch or a crude collage, directly with fresh
-noise, to an intermediate time $t_0$ with $\mathbf{x}_{t_0} = \alpha_{t_0}
-\mathbf{y} + \sigma_{t_0} \boldsymbol\epsilon$, and run the sampler from
-$t_0$ back to the data. The noise hides the details of the input that real
-images do not have, the sampler replaces them by details that real images
-do have, and the coarse layout survives. The time $t_0$ sets the balance
-between fidelity to the input and realism. How good can that balance be?
+反演找出能精确再现一幅图像的噪声。做编辑时我们要的是相反的东西：一个忘掉输入细节、保留其布局的起点。:citet:`Meng.He.Song.ea.2022` 因此直接用新鲜噪声给粗略输入 $\mathbf{y}$（例如草图或粗糙的拼贴）加噪，加到中间时刻 $t_0$，即 $\mathbf{x}_{t_0} = \alpha_{t_0} \mathbf{y} + \sigma_{t_0} \boldsymbol\epsilon$，再把采样器从 $t_0$ 跑回数据。噪声藏起真实图像所没有的输入细节，采样器用真实图像确实有的细节替换它们，而粗布局留了下来。时刻 $t_0$ 设定对输入的保真与真实性之间的平衡。这个平衡能有多好？
 
-Our rough inputs are the ten class-mean images, blurred silhouettes that no
-real garment looks like, each noised a hundred times to $t_0 \in \{0.3,
-0.5, 0.7, 1\}$ and integrated back with 25 DDIM steps under its class label.
-We print the squared distance per pixel to the input (fidelity) and the FD
-of the 1,000 outputs (realism); the row $t_0 = 0$ holds the inputs.
+我们的粗略输入是十张类均值图像，模糊的轮廓，没有一件真实服装看起来像它们，每一张加噪一百次到 $t_0 \in \{0.3, 0.5, 0.7, 1\}$，再在其类标签下用 25 步 DDIM 积回来。我们打印到输入的每像素平方距离（保真）和 1,000 个输出的 FD（真实性）；$t_0 = 0$ 那一行放的是输入。
 
 ```{.python .input #samplers-editing-by-partial-noising}
 %%tab pytorch
@@ -1140,38 +775,15 @@ for t0, x in edits.items():
 d2l.show_gray(jnp.concatenate([x[:10] for x in edits.values()]), 5, 10);
 ```
 
-The inputs score an FD of 85 to 87; as $t_0$ grows, the distance to the
-input grows and the FD falls. At $t_0 = 0.3$ the outputs are sharper than
-the mean images but blotchy, and their FD of about 30 is that of the
-ten-step ancestral chain, far from any deterministic sampler's. At $0.5$
-they look like garments with odd textures (11 to 12). Only at $0.7$ does
-the FD, about 4, come near that of the ten-step deterministic samplers, and
-by then the outline and pose are all that survive of the input. At $t_0 = 1$
-the input is gone: each output is a fresh sample of its class, with an FD
-below 2, and since the two rows start from the same noise images, the rows
-at $0.7$ and $1$ often look alike. For an input as crude as a class mean,
-realism arrives only at a $t_0$ that leaves little of the input.
+输入的 FD 是 85 到 87；随着 $t_0$ 增大，到输入的距离增大，FD 下降。在 $t_0 = 0.3$ 时输出比均值图像更锐利，但斑驳，它们大约 30 的 FD 是十步祖先链的水平，离任何确定性采样器都很远。在 $0.5$ 时它们看起来像带奇怪纹理的服装（11 到 12）。只有在 $0.7$ 时 FD 大约 4，接近十步确定性采样器，而到那时输入留下的只是轮廓和姿态。在 $t_0 = 1$ 时输入消失了：每个输出都是其类的一个新鲜样本，FD 低于 2，并且因为两行从相同的噪声图像出发，$0.7$ 与 $1$ 的行常常看起来相像。对于像类均值这样粗糙的输入，真实性只在一个几乎不留下输入的 $t_0$ 上到来。
 
-### Inpainting
+### 图像补全（Inpainting）
 
-Suppose that we know part of an image, the upper half, say, and want the
-model to fill in the rest. Write $\mathbf{m}$ for the mask that is one on
-the known pixels and $\mathbf{y}$ for their values. At every level we know
-what the known pixels of $\mathbf{x}_s$ should look like: $\alpha_s
-\mathbf{y}$ plus noise of scale $\sigma_s$. Replacement inpainting
-:cite:`song2021score,Lugmayr.Danelljan.Romero.ea.2022` therefore takes each
-sampler step as usual and then overwrites the known pixels with a fresh
-noisy copy of $\mathbf{y}$ at the new level,
+假设我们知道一幅图像的一部分，比如说上半部分，并想让模型补上其余部分。用 $\mathbf{m}$ 表示在已知像素上为 1 的掩码，$\mathbf{y}$ 表示它们的值。在每一个水平上，我们知道 $\mathbf{x}_s$ 的已知像素应当是什么样子：$\alpha_s \mathbf{y}$ 加上尺度为 $\sigma_s$ 的噪声。替换式图像补全（replacement inpainting）:cite:`song2021score,Lugmayr.Danelljan.Romero.ea.2022` 因此照常取每一步采样器步，然后用新水平上 $\mathbf{y}$ 的一份新鲜的带噪副本覆盖已知像素，
 
 $$\mathbf{x}_s \leftarrow \mathbf{m} \odot \big(\alpha_s \mathbf{y} + \sigma_s \boldsymbol\xi\big) + (\mathbf{1} - \mathbf{m}) \odot \mathbf{x}_s.$$
 
-Replacement is an approximation. Each step moves all pixels as if the known
-ones were free, then overwrites the known ones with noise that knows nothing
-of where the step took them. The unknown pixels learn about the known ones
-only through the network's next look at the noisy image, so the sampler
-does not draw them exactly from their distribution given the known pixels.
-`inpaint` runs the sampler one step at a time to make room for the
-overwrite.
+替换是一种近似。每一步先把所有像素当作已知的那些是自由的那样移动，再用对这一步把它们带到哪里一无所知的噪声覆盖已知的那些。未知像素只通过网络下一次看这张带噪图像才了解到已知像素，因此采样器并不是精确地从给定已知像素时它们的分布中抽取它们。`inpaint` 一次一步地运行采样器，以便给覆盖留出位置。
 
 ```{.python .input #samplers-inpainting-and-posterior-sampling-1}
 %%tab pytorch
@@ -1204,9 +816,7 @@ def inpaint(pred, known, mask, path, steps, key):
     return jax.lax.scan(step, x, (a[:-1], s[:-1], a[1:], s[1:], keys[1:]))[0]
 ```
 
-We keep the upper half of eight test images and ask for three completions of
-each, from different noise, under each image's label. The rows show the
-known halves, the three completions and the originals.
+我们保留八张测试图像的上半部分，并在每幅图像的标签下、从不同的噪声为每一张要三份补全。各行显示已知的半幅、三份补全和原图。
 
 ```{.python .input #samplers-inpainting-and-posterior-sampling-2}
 %%tab pytorch
@@ -1229,171 +839,54 @@ fills = inpaint(pred, jnp.tile(X_test[:8], (3, 1, 1, 1)), mask, lin, 50,
 d2l.show_gray(jnp.concatenate([X_test[:8] * mask, fills, X_test[:8]]), 5, 8);
 ```
 
-Most completions continue the known half into a plausible garment of its
-class, and the three completions of one image differ. The approximation
-shows at the seam: in several completions, the shirts most clearly, the
-lower half takes a different texture or shade from the upper half (Exercise
-:exref:`ex_samplers-repaint` measures and repairs this).
+大多数补全把已知的半幅延续成其类的一件可信服装，而一幅图像的三份补全彼此不同。近似在接缝处显现：在若干份补全里，衬衫最明显，下半部分的纹理或色调与上半部分不同（练习 :exref:`ex_samplers-repaint` 测量并修补这一点）。
 
-Every sampler in this section integrated the same trained field and differed
-only in how. The field itself we have taken on trust: it came from an
-unweighted squared error on a target we picked. The next section asks why
-this loss is the right one, and what the choices of target, path and
-weighting change.
+本节的每一个采样器积分的是同一个训练好的场，差别只在于如何积分。这个场本身我们是凭信任接受的：它来自我们选定的目标上的未加权平方误差。下一节问为什么这个损失是对的，以及目标、路径和加权的选择改变了什么。
 
-## Summary
+## 小结
 
-Because training depends only on the marginal distribution of $\mathbf{x}_t$ at each time $t$, a single trained network supports the entire DDIM sampler family parameterized by the stochasticity strength $\eta \ge 0$. At $\eta = 0$, DDIM is deterministic and coincides with Euler's method on the probability-flow ODE $d\bar{\mathbf{x}}/d\bar\sigma = \hat{\boldsymbol\epsilon}$ in the rescaled coordinates $(\bar{\mathbf{x}}, \bar\sigma) = (\mathbf{x}/\alpha_t, \sigma_t/\alpha_t)$. On our Fashion-MNIST model, deterministic ODE solvers consistently outperform stochastic samplers ($\eta = 1$ and the ancestral chain) at small and moderate budgets: Heun's second-order method on the linear grid reaches the model's FD plateau in about 20 evaluations, while the second-order Adams–Bashforth multistep solver reaches the guided plateau by 50 evaluations at one evaluation per step. Running the deterministic ODE backward (`ddim_invert`) maps any image to a latent noise code, supporting spherical latent interpolation, partial-noising image edits, and replacement inpainting without retraining.
+因为训练只依赖于 $\mathbf{x}_t$ 在每个时刻 $t$ 的边缘分布，一个训练好的网络就支撑起由随机性强度 $\eta \ge 0$ 参数化的整个 DDIM 采样器族。在 $\eta = 0$ 时，DDIM 是确定性的，并与概率流常微分方程 $d\bar{\mathbf{x}}/d\bar\sigma = \hat{\boldsymbol\epsilon}$ 上的 Euler 法重合，所用坐标是重缩放后的 $(\bar{\mathbf{x}}, \bar\sigma) = (\mathbf{x}/\alpha_t, \sigma_t/\alpha_t)$。在我们的 Fashion-MNIST 模型上，确定性常微分方程求解器在小预算和中等预算上始终优于随机采样器（$\eta = 1$ 与祖先链）：线性网格上 Heun 的二阶方法大约用 20 次求值到达模型的 FD 平台，而二阶 Adams–Bashforth 多步求解器以每步一次求值、到 50 次求值时到达有引导的平台。把确定性常微分方程反过来跑（`ddim_invert`）把任意图像映到一个潜在噪声码，从而支持球面潜在插值、部分加噪的图像编辑，以及不必重新训练的替换式图像补全。
 
-## Exercises
+## 练习
 
-1. **The forward step and the Markov member.** ● Given $\mathbf{x}_0$, draw
-   $\mathbf{x}_t = \alpha_t \mathbf{x}_0 + \sigma_t \boldsymbol\epsilon$ and
-   $\mathbf{x}_s$ from :eqref:`eq_diffusion-ddim-family` with the same
-   $\boldsymbol\epsilon$.
-    1. Compute the mean and the covariance of $\mathbf{x}_t$ given
-       $\mathbf{x}_s$ and $\mathbf{x}_0$ by conditioning the joint Gaussian.
-    1. Show that the mean depends on $\mathbf{x}_0$ unless $\tilde\sigma$
-       takes its value at $\eta = 1$, and that the conditional is then the
-       forward step $\mathbf{x}_t = (\alpha_t / \alpha_s) \mathbf{x}_s +
-       \sqrt{\sigma_t^2 - (\alpha_t / \alpha_s)^2 \sigma_s^2}\,
-       \boldsymbol\nu$ of the noising chain of
-       :numref:`sec_diffusion-gaussian-paths`, and conclude that this chain
-       is the only member of the family whose forward process is Markov.
-    1. Show that with $\tilde\sigma = 0$ at every step the forward process
-       is $\mathbf{x}_t = \alpha_t \mathbf{x}_0 + \sigma_t
-       \boldsymbol\epsilon$ with one $\boldsymbol\epsilon$ shared by all
-       times. Why can the regression not tell these forward processes apart?
+1. **前向步与马尔可夫成员。** ● 给定 $\mathbf{x}_0$，抽取 $\mathbf{x}_t = \alpha_t \mathbf{x}_0 + \sigma_t \boldsymbol\epsilon$，以及来自 :eqref:`eq_diffusion-ddim-family` 的 $\mathbf{x}_s$，使用同一个 $\boldsymbol\epsilon$。
+    1. 通过对联合高斯做条件化，计算 $\mathbf{x}_t$ 的均值和协方差，条件是 $\mathbf{x}_s$ 与 $\mathbf{x}_0$。
+    1. 证明均值依赖于 $\mathbf{x}_0$，除非 $\tilde\sigma$ 取它在 $\eta = 1$ 处的值，并且那时条件分布就是加噪链的前向步 $\mathbf{x}_t = (\alpha_t / \alpha_s) \mathbf{x}_s + \sqrt{\sigma_t^2 - (\alpha_t / \alpha_s)^2 \sigma_s^2}\, \boldsymbol\nu$，该链见 :numref:`sec_diffusion-gaussian-paths`，并得出这条链是这个族中前向过程为马尔可夫的唯一成员。
+    1. 证明，若每一步都取 $\tilde\sigma = 0$，则前向过程是 $\mathbf{x}_t = \alpha_t \mathbf{x}_0 + \sigma_t \boldsymbol\epsilon$，其中同一个 $\boldsymbol\epsilon$ 为所有时刻共享。为什么回归不能把这些前向过程区分开？
    :exlabel:`ex_samplers-forward-step`
-1. **Gaussian data.** Let the data be one-dimensional with distribution
-   $\mathcal{N}(0, v)$.
-    1. In the coordinates $(\bar x, \bar\sigma)$, show that the exact noise
-       estimate is $\hat\epsilon = \bar\sigma \bar x / (v + \bar\sigma^2)$,
-       that one deterministic stride from $\bar\sigma$ to $\bar\sigma'$
-       multiplies $\bar x$ by $(v + \bar\sigma \bar\sigma') / (v +
-       \bar\sigma^2)$, and that the exact flow multiplies it by $\sqrt{(v +
-       \bar\sigma'^2) / (v + \bar\sigma^2)}$.
-    1. Show that the factor of the stride never exceeds the exact one, with
-       equality only for $\bar\sigma' = \bar\sigma$. What does this imply for
-       the variance of deterministic samples of Gaussian data on any grid?
-    1. Now take any member of the family :eqref:`eq_diffusion-ddim-step`
-       with $0 \leq \eta \leq 1$ and exact estimates. Write the variance of
-       $x_s$ after one step from $x_t \sim \mathcal{N}(0, \alpha_t^2 v +
-       \sigma_t^2)$ as a function of $c = \sqrt{\sigma_s^2 -
-       \tilde\sigma^2}$, and show with the Cauchy--Schwarz inequality that it
-       stays below the exact $\alpha_s^2 v + \sigma_s^2$ and falls as $\eta$
-       grows. Which of the spreads printed in this section does this explain?
-    1. Take $v = 0.25$, the variance of one coordinate of a mode of `mix`.
-       Compute the standard deviation $s$ of deterministic samples from $x_1
-       \sim \mathcal{N}(0, 1)$ on the variance-preserving grids with 200,
-       50, 20, 10 and 5 steps. Compare $2s^2$, the spread of a
-       two-dimensional cloud with this standard deviation per coordinate,
-       with the data's $0.5$ and with the spreads printed in this section.
-       Does a Gaussian mode predict the mixture's contraction, more of it,
-       or less?
+1. **高斯数据。** 设数据是一维的，分布为 $\mathcal{N}(0, v)$。
+    1. 在坐标 $(\bar x, \bar\sigma)$ 中，证明精确的噪声估计是 $\hat\epsilon = \bar\sigma \bar x / (v + \bar\sigma^2)$，从 $\bar\sigma$ 到 $\bar\sigma'$ 的一次确定性跨步把 $\bar x$ 乘以 $(v + \bar\sigma \bar\sigma') / (v + \bar\sigma^2)$，而精确的流把它乘以 $\sqrt{(v + \bar\sigma'^2) / (v + \bar\sigma^2)}$。
+    1. 证明跨步的因子从不大于精确的那个，仅当 $\bar\sigma' = \bar\sigma$ 时相等。这对任意网格上高斯数据的确定性样本的方差意味着什么？
+    1. 现在取族 :eqref:`eq_diffusion-ddim-step` 中 $0 \leq \eta \leq 1$、估计精确的任一成员。把 $x_s$ 的方差，这一步从 $x_t \sim \mathcal{N}(0, \alpha_t^2 v + \sigma_t^2)$ 出发，写成 $c = \sqrt{\sigma_s^2 - \tilde\sigma^2}$ 的函数，并用 Cauchy--Schwarz 不等式证明它保持在精确的 $\alpha_s^2 v + \sigma_s^2$ 之下，并随 $\eta$ 增大而下降。这解释了本节打印的哪些散布？
+    1. 取 $v = 0.25$，即 `mix` 一个模式的一个坐标的方差。计算确定性样本的标准差 $s$，它们来自 $x_1 \sim \mathcal{N}(0, 1)$，网格是步数为 200、50、20、10 和 5 的方差保持网格。把 $2s^2$（每个坐标具有这一标准差的二维云的散布）与数据的 $0.5$、以及本节打印的散布比较。一个高斯模式所预言的，是混合的收缩、更多，还是更少？
    :exlabel:`ex_samplers-gaussian-data`
-1. [extended] **A second-order sampler in log-SNR.** ●● DPM-Solver-2
-   :cite:`Lu.Zhou.Bao.ea.2022` takes a step from $\bar\sigma$ to
-   $\bar\sigma'$ in two evaluations, the second at the midpoint
-   $\bar\sigma_m = \sqrt{\bar\sigma \bar\sigma'}$ in $\log \bar\sigma$:
-   $\bar{\mathbf{x}}_m = \bar{\mathbf{x}} + (\bar\sigma_m - \bar\sigma)\,
-   \hat{\boldsymbol\epsilon}(\bar{\mathbf{x}}, \bar\sigma)$ and
-   $\bar{\mathbf{x}}' = \bar{\mathbf{x}} + (\bar\sigma' - \bar\sigma)\,
-   \hat{\boldsymbol\epsilon}(\bar{\mathbf{x}}_m, \bar\sigma_m)$.
-    1. Let $h = \log(\bar\sigma / \bar\sigma')$. Write the exact change of
-       $\bar{\mathbf{x}}$ over the step as an integral of
-       $\hat{\boldsymbol\epsilon}$ along the trajectory, and show that the
-       local error of the update is $O(\bar\sigma h^3)$ while that of the
-       Euler step is $O(\bar\sigma h^2)$. Assume that
-       $\hat{\boldsymbol\epsilon}$ is a smooth function of $\log \bar\sigma$
-       along the trajectory and Lipschitz in $\mathbf{x} =
-       \bar{\mathbf{x}} / \sqrt{1 + \bar\sigma^2}$, so with a constant of
-       order $1/\bar\sigma$ in $\bar{\mathbf{x}}$ at large $\bar\sigma$.
-    1. Implement the update with the interface `pred(x, alpha, sigma)`,
-       using $\alpha = 1 / \sqrt{1 + \bar\sigma^2}$ and $\sigma = \bar\sigma
-       \alpha$, and take the last step to $\bar\sigma = 0$ with Euler's
-       method. Compare it with `ode_sample`, `heun_sample` and
-       `multistep_sample` at about 11, 21 and 51 evaluations, on the mixture
-       with `pred_exact` by the distance to a 1,000-step reference, and on
-       images by the FD.
-    1. Repeat with levels evenly spaced in $\log \bar\sigma$ between 80 and
-       0.002. Which combination of method and grid is best at each budget?
+1. [extended] **对数信噪比中的二阶采样器。** ●● DPM-Solver-2 :cite:`Lu.Zhou.Bao.ea.2022` 用两次求值从 $\bar\sigma$ 走到 $\bar\sigma'$，第二次在中点 $\bar\sigma_m = \sqrt{\bar\sigma \bar\sigma'}$，位于 $\log \bar\sigma$ 中：$\bar{\mathbf{x}}_m = \bar{\mathbf{x}} + (\bar\sigma_m - \bar\sigma)\, \hat{\boldsymbol\epsilon}(\bar{\mathbf{x}}, \bar\sigma)$，以及 $\bar{\mathbf{x}}' = \bar{\mathbf{x}} + (\bar\sigma' - \bar\sigma)\, \hat{\boldsymbol\epsilon}(\bar{\mathbf{x}}_m, \bar\sigma_m)$。
+    1. 令 $h = \log(\bar\sigma / \bar\sigma')$。把 $\bar{\mathbf{x}}$ 在这一步上的精确变化写成沿轨迹对 $\hat{\boldsymbol\epsilon}$ 的积分，并证明更新的局部误差是 $O(\bar\sigma h^3)$，而 Euler 步的是 $O(\bar\sigma h^2)$。假设 $\hat{\boldsymbol\epsilon}$ 沿轨迹是 $\log \bar\sigma$ 的光滑函数，并且对 $\mathbf{x} = \bar{\mathbf{x}} / \sqrt{1 + \bar\sigma^2}$ 是 Lipschitz 的，因此常数的量级是 $1/\bar\sigma$，作用在 $\bar{\mathbf{x}}$ 上，当 $\bar\sigma$ 很大时。
+    1. 用接口 `pred(x, alpha, sigma)` 实现这个更新，取 $\alpha = 1 / \sqrt{1 + \bar\sigma^2}$ 与 $\sigma = \bar\sigma \alpha$，并用 Euler 法把最后一步走到 $\bar\sigma = 0$。在大约 11、21 和 51 次求值上把它与 `ode_sample`、`heun_sample` 和 `multistep_sample` 比较：在混合上用 `pred_exact`，以到 1,000 步参照的距离来比，在图像上用 FD 来比。
+    1. 用在 80 与 0.002 之间按 $\log \bar\sigma$ 均匀隔开的水平重复。在每个预算上，方法和网格的哪种组合最好？
    :exlabel:`ex_samplers-dpm-solver`
-1. **The optimal reverse variance.** ● A stochastic step from $t$ to $s$ moves
-   to the posterior mean $\alpha_s \hat{\mathbf{x}}_0 + \sigma_s \kappa
-   \hat{\boldsymbol\epsilon}$ and adds Gaussian noise of variance $v$ per
-   coordinate. :citet:`ho2020denoising` tried the forward-step variance and
-   the posterior variance; :citet:`Bao.Li.Zhu.ea.2022` found the best $v$
-   for any data. Assume exact estimates, and let $\bar e_t =
-   \mathbb{E}\|\boldsymbol\epsilon - \hat{\boldsymbol\epsilon}\|^2 / d$ be
-   the error per coordinate of the exact noise estimate at time $t$ in $d$
-   dimensions.
-    1. Exercise :exref:`ex_gaussian-paths-gaussian-reversal`a of
-       :numref:`sec_diffusion-integration` shows that the true reverse
-       transition $q(\mathbf{x}_s \mid \mathbf{x}_t)$ has covariance $\tau^2
-       \mathbf{I} + c^2 \textrm{Cov}(\mathbf{x}_0 \mid \mathbf{x}_t)$, where
-       $c$ is the coefficient of $\mathbf{x}_0$ in the mean of
-       $q(\mathbf{x}_s \mid \mathbf{x}_t, \mathbf{x}_0)$. Write that mean as
-       $\alpha_s \mathbf{x}_0 + \sigma_s \kappa \boldsymbol\epsilon$ with
-       $\boldsymbol\epsilon = (\mathbf{x}_t - \alpha_t
-       \mathbf{x}_0)/\sigma_t$, and conclude that $\tau^2 = \tilde\sigma^2$,
-       the posterior variance, and $c = k = \alpha_s - \sigma_s \kappa\,
-       \alpha_t / \sigma_t$. What is the mean of the true reverse
-       transition?
-    1. Show that the $v$ that minimizes the expected KL divergence from
-       $q(\mathbf{x}_s \mid \mathbf{x}_t)$ to the Gaussian step is
-       $v^\star = \tilde\sigma^2 + k^2 \bar\sigma_t^2 \bar e_t$, and that
-       $\bar e_t = 1 - \sigma_t^2\, \mathbb{E}\|\nabla \log
-       p_t(\mathbf{x}_t)\|^2 / d$, so that $v^\star$ follows from the score
-       alone.
-    1. Show that $v^\star$ is the posterior variance when the data are one
-       point, and the forward-step variance when the data are standard
-       Gaussian on the variance-preserving path.
-    1. (Optional, code.) Estimate $\bar e_t$ on the mixture with
-       `pred_exact` on the 50-step variance-preserving grid, and compare the
-       spread of 20,000 samples of the stochastic step with the three
-       variances.
+1. **最优的逆向方差。** ● 从 $t$ 到 $s$ 的随机步移到后验均值 $\alpha_s \hat{\mathbf{x}}_0 + \sigma_s \kappa \hat{\boldsymbol\epsilon}$，并加上每个坐标方差为 $v$ 的高斯噪声。:citet:`ho2020denoising` 试过前向步方差和后验方差；:citet:`Bao.Li.Zhu.ea.2022` 对任意数据找出了最好的 $v$。假设估计精确，并令 $\bar e_t = \mathbb{E}\|\boldsymbol\epsilon - \hat{\boldsymbol\epsilon}\|^2 / d$ 为时刻 $t$、在 $d$ 维中的精确噪声估计的每坐标误差。
+    1. 练习 :exref:`ex_gaussian-paths-gaussian-reversal`a（:numref:`sec_diffusion-integration`）表明，真实的逆向转移 $q(\mathbf{x}_s \mid \mathbf{x}_t)$ 的协方差是 $\tau^2 \mathbf{I} + c^2 \textrm{Cov}(\mathbf{x}_0 \mid \mathbf{x}_t)$，其中 $c$ 是 $\mathbf{x}_0$ 在 $q(\mathbf{x}_s \mid \mathbf{x}_t, \mathbf{x}_0)$ 的均值里的系数。把该均值写成 $\alpha_s \mathbf{x}_0 + \sigma_s \kappa \boldsymbol\epsilon$，其中 $\boldsymbol\epsilon = (\mathbf{x}_t - \alpha_t \mathbf{x}_0)/\sigma_t$，并得出 $\tau^2 = \tilde\sigma^2$，即后验方差，以及 $c = k = \alpha_s - \sigma_s \kappa\, \alpha_t / \sigma_t$。真实逆向转移的均值是什么？
+    1. 证明，使期望 KL 散度最小的 $v$，这个散度是从 $q(\mathbf{x}_s \mid \mathbf{x}_t)$ 到这一高斯步的，等于 $v^\star = \tilde\sigma^2 + k^2 \bar\sigma_t^2 \bar e_t$，并且 $\bar e_t = 1 - \sigma_t^2\, \mathbb{E}\|\nabla \log p_t(\mathbf{x}_t)\|^2 / d$，因此 $v^\star$ 只由得分得出。
+    1. 证明，当数据是一个点时 $v^\star$ 是后验方差，当数据是方差保持路径上的标准高斯时它是前向步方差。
+    1. （可选，代码。）用 `pred_exact` 在 50 步方差保持网格上估计混合的 $\bar e_t$，并比较随机步的 20,000 个样本在三种方差下的散布。
    :exlabel:`ex_samplers-optimal-variance`
-1. [code] **Inpainting with harmonization.** ● The completions of `inpaint`
-   can disagree with the known half along the boundary.
-    1. Measure the seam: the mean absolute difference between rows 13 and 14
-       of the completions, against the same quantity for real test images.
-    1. RePaint :cite:`Lugmayr.Danelljan.Romero.ea.2022` lets the two halves
-       exchange information: after each step from $t$ to $s$, it noises the
-       result back to $t$ with the forward step and repeats the step, $r$
-       times per level. Implement it with $r \in \{1, 5, 10\}$ at 50 levels
-       and measure the seam again. What does each repetition cost?
-    1. Draw five completions of one test image for each $r$. How varied are
-       they?
+1. [code] **带协调的图像补全。** ● `inpaint` 的补全可能沿边界与已知的半幅不一致。
+    1. 测量接缝：补全的第 13 行与第 14 行之间的平均绝对差，对照真实测试图像的同一量。
+    1. RePaint :cite:`Lugmayr.Danelljan.Romero.ea.2022` 让两半交换信息：每一步从 $t$ 到 $s$ 之后，它用前向步把结果加噪回 $t$ 并重复这一步，每个水平 $r$ 次。用 $r \in \{1, 5, 10\}$ 在 50 个水平上实现它，并再次测量接缝。每次重复的代价是什么？
+    1. 对每个 $r$ 画一张测试图像的五份补全。它们的变化有多大？
    :exlabel:`ex_samplers-repaint`
-1. [code] **Editing toward another class.** Use the class-conditional model
-   of this section and steer with
-   `d2l.make_pred(d2l.cfg(ema, c, gamma), lin, 'velocity')`, where `c` holds
-   one label per image.
-    1. Noise 100 test images of trousers to $t_0 \in \{0.3, 0.5, 0.7, 0.9\}$
-       and integrate back with 25 DDIM steps toward the label of dresses, at
-       $\gamma = 1$ and $\gamma = 2$. Report the fraction of outputs that
-       `cnn` classifies as dresses and the squared distance per pixel to the
-       input, as in the editing cell.
-    1. From pure noise, sample with the label of trousers and $\gamma = 1$
-       from $t = 1$ down to $t^*$, then with the label of dresses and the
-       two scales of (a) down to $t = 0$ (`ddim_sample` takes `t_start` and
-       `t_end`), for $t^* \in \{0.3, 0.5, 0.7, 0.9\}$. Plot the fraction
-       classified as dresses against $t^*$, next to the curve of (a) against
-       $t_0$, and compare both with the commitment time of Exercise
-       :exref:`ex_gaussian-paths-commitment-time` of
-       :numref:`sec_diffusion-integration` on the mixture.
-    1. Show that with an exact network the two experiments at the same
-       $\gamma$ and $t_0 = t^*$ produce outputs with the same distribution.
-       Which differences between the curves remain, and where do they come
-       from?
+1. [code] **朝另一个类编辑。** 用本节的类条件模型，并以 `d2l.make_pred(d2l.cfg(ema, c, gamma), lin, 'velocity')` 来驾驭，其中 `c` 为每幅图像保存一个标签。
+    1. 把 100 张裤子的测试图像加噪到 $t_0 \in \{0.3, 0.5, 0.7, 0.9\}$，再用 25 步 DDIM 积回连衣裙的标签，取 $\gamma = 1$ 与 $\gamma = 2$。报告被 `cnn` 分类为连衣裙的输出比例，以及到输入的每像素平方距离，如同编辑那一格。
+    1. 从纯噪声出发，用裤子的标签和 $\gamma = 1$ 从 $t = 1$ 采样到 $t^*$，再用连衣裙的标签和 (a) 的两个尺度采样到 $t = 0$（`ddim_sample` 接受 `t_start` 与 `t_end`），其中 $t^* \in \{0.3, 0.5, 0.7, 0.9\}$。画出被分类为连衣裙的比例对 $t^*$ 的曲线，旁边是 (a) 对 $t_0$ 的曲线，并把两者与练习 :exref:`ex_gaussian-paths-commitment-time`（:numref:`sec_diffusion-integration`）在混合上的承诺时刻比较。
+    1. 证明，用精确的网络时，两个实验在相同的 $\gamma$ 与 $t_0 = t^*$ 下产生具有相同分布的输出。两条曲线之间还剩下哪些差别，它们从哪里来？
 
-    *Part (a) is adapted from Berkeley CS180/280A,
+    *（a）改编自 Berkeley CS180/280A 的
     [Project 5A](https://cal-cs180.github.io/fa25/hw/proj5/parta.html)
-    (Fall 2025), Section 1.7.3.*
+    （2025 年秋季），第 1.7.3 节。*
    :exlabel:`ex_samplers-class-edit`
 
-[Discussions](https://d2l.discourse.group/t/36890)
+[讨论](https://d2l.discourse.group/t/36890)
 
 <!-- slides -->
 
@@ -1401,18 +894,18 @@ Because training depends only on the marginal distribution of $\mathbf{x}_t$ at 
 ::: {.cover}
 [Dive into Deep Learning · §17.5]{.kicker}
 
-Fast Diffusion Samplers, Inversion, and Editing<br>**DDIM family (η) · Heun & multistep ODE solvers · step-grid placement · ODE inversion & slerp · partial-noising edits · inpainting**
+快速扩散采样器、反演与编辑<br>**DDIM 族（η） · Heun 与多步常微分方程求解器 · 步网格的放置 · 常微分方程反演与球面插值 · 部分加噪编辑 · 图像补全**
 :::
 :::
 
-::: {.slide title="Why One Trained Network Supports Many Samplers"}
-[Motivation]{.kicker}
+::: {.slide title="为什么一个训练好的网络支撑许多采样器（Why One Trained Network Supports Many Samplers）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Training depends only on single-time marginals $p_t(\mathbf{x}_t)$:** The regression loss never depends on the joint transition $q(\mathbf{x}_s, \mathbf{x}_t \mid \mathbf{x}_0)$ between two noise levels $s < t$.
-- **Non-Markovian reverse families (Song, Meng & Ermon, 2020):** Any transition from $t \to s$ that preserves the marginal $\mathcal{N}(\alpha_s\mathbf{x}_0, \sigma_s^2\mathbf{I})$ is consistent with the trained predictor $(\hat{\mathbf{x}}_0, \hat{\boldsymbol\epsilon})$.
-- **Three levers for fast sampling:** Stochasticity $\eta$, higher-order ODE solvers (Heun / multistep), and step-grid placement ($\bar\sigma_i$).
+- **训练只依赖于单时刻边缘 $p_t(\mathbf{x}_t)$：** 回归损失从不依赖于联合转移 $q(\mathbf{x}_s, \mathbf{x}_t \mid \mathbf{x}_0)$，那是两个噪声水平 $s < t$ 之间的。
+- **非马尔可夫逆向族（Song、Meng 与 Ermon，2020）：** 任何从 $t \to s$、保持边缘 $\mathcal{N}(\alpha_s\mathbf{x}_0, \sigma_s^2\mathbf{I})$ 的转移，都与训练好的预测器 $(\hat{\mathbf{x}}_0, \hat{\boldsymbol\epsilon})$ 一致。
+- **快速采样的三根杠杆：** 随机性 $\eta$、更高阶的常微分方程求解器（Heun / 多步），以及步网格的放置（$\bar\sigma_i$）。
 :::
 
 ::: {.col .fig .big}
@@ -1421,15 +914,15 @@ Fast Diffusion Samplers, Inversion, and Editing<br>**DDIM family (η) · Heun & 
 :::
 :::
 
-::: {.slide title="The DDIM Family: Splitting the Noise Budget"}
-[Marginal-Preserving Reverse Steps]{.kicker}
+::: {.slide title="DDIM 族：拆分噪声预算（The DDIM Family: Splitting the Noise Budget）"}
+[保持边缘的逆向步]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\mathbf{x}_s = \alpha_s \hat{\mathbf{x}}_0 + \sqrt{\sigma_s^2 - \tilde\sigma^2}\,\hat{\boldsymbol\epsilon} + \tilde\sigma\,\boldsymbol\xi, \qquad \tilde\sigma = \eta\,\sigma_s\sqrt{1 - \kappa^2}$$
 
-- **Marginal preservation for all $\tilde\sigma \in [0, \sigma_s]$:** Conditioned on $\mathbf{x}_0$, the orthogonal kept-noise and fresh-noise terms have variances $(\sigma_s^2 - \tilde\sigma^2) + \tilde\sigma^2 = \sigma_s^2$.
-- **DDIM stochasticity parameter $\eta \ge 0$:** Scales $\tilde\sigma$ relative to the forward-posterior standard deviation using $\kappa = \bar\sigma_s/\bar\sigma_t < 1$.
+- **对一切 $\tilde\sigma \in [0, \sigma_s]$ 保持边缘：** 在给定 $\mathbf{x}_0$ 时，正交的保留噪声项与新鲜噪声项的方差是 $(\sigma_s^2 - \tilde\sigma^2) + \tilde\sigma^2 = \sigma_s^2$。
+- **DDIM 随机性参数 $\eta \ge 0$：** 把 $\tilde\sigma$ 相对于前向后验的标准差来缩放，所用的是 $\kappa = \bar\sigma_s/\bar\sigma_t < 1$。
 :::
 
 ::: {.col .fig}
@@ -1438,16 +931,16 @@ $$\mathbf{x}_s = \alpha_s \hat{\mathbf{x}}_0 + \sqrt{\sigma_s^2 - \tilde\sigma^2
 :::
 :::
 
-::: {.slide title="Comparing DDIM (η = 0, 1) and the Ancestral Chain"}
-[Deterministic ODE vs. Stochastic Chains]{.kicker}
+::: {.slide title="比较 DDIM（η = 0、1）与祖先链（Comparing DDIM (η = 0, 1) and the Ancestral Chain）"}
+[确定性常微分方程对随机链]{.kicker}
 
-Setting $\eta = 0$, $\eta = 1$, or using Ho et al.'s ancestral variance defines three distinct reverse processes from the exact same network predictions $(\hat{\mathbf{x}}_0, \hat{\boldsymbol\epsilon})$:
+令 $\eta = 0$、$\eta = 1$，或使用 Ho 等人的祖先方差，就从完全相同的网络预测 $(\hat{\mathbf{x}}_0, \hat{\boldsymbol\epsilon})$ 定义出三个不同的逆向过程：
 
 ::: {.cols .vc}
 ::: {.col}
-- **$\eta = 0$ (Deterministic DDIM = Euler ODE):** $\tilde\sigma = 0$, so $\mathbf{x}_s = \alpha_s\hat{\mathbf{x}}_0 + \sigma_s\hat{\boldsymbol\epsilon}$, or $\bar{\mathbf{x}}_s = \bar{\mathbf{x}}_t + (\bar\sigma_s - \bar\sigma_t)\hat{\boldsymbol\epsilon}$—an exact Euler step of $d\bar{\mathbf{x}}/d\bar\sigma = \hat{\boldsymbol\epsilon}$.
-- **$\eta = 1$ (Posterior-variance DDIM):** $\tilde\sigma^2 = \sigma_s^2(1 - \kappa^2)$ is the exact conditional variance of $q(\mathbf{x}_s \mid \mathbf{x}_t, \mathbf{x}_0)$ (exact when data is a single point).
-- **Ancestral chain:** Uses the larger forward-step variance $\sigma_t^2(1 - \kappa^2) = (\sigma_t^2/\sigma_s^2)\tilde\sigma_{\eta=1}^2$ (exact for $\mathcal{N}(\mathbf{0}, \mathbf{I})$ data on VP).
+- **$\eta = 0$（确定性 DDIM = Euler 常微分方程）：** $\tilde\sigma = 0$，因此 $\mathbf{x}_s = \alpha_s\hat{\mathbf{x}}_0 + \sigma_s\hat{\boldsymbol\epsilon}$，或 $\bar{\mathbf{x}}_s = \bar{\mathbf{x}}_t + (\bar\sigma_s - \bar\sigma_t)\hat{\boldsymbol\epsilon}$，即 $d\bar{\mathbf{x}}/d\bar\sigma = \hat{\boldsymbol\epsilon}$ 的一步精确 Euler。
+- **$\eta = 1$（后验方差 DDIM）：** $\tilde\sigma^2 = \sigma_s^2(1 - \kappa^2)$ 是 $q(\mathbf{x}_s \mid \mathbf{x}_t, \mathbf{x}_0)$ 的精确条件方差（当数据是单个点时精确）。
+- **祖先链：** 使用更大的前向步方差 $\sigma_t^2(1 - \kappa^2) = (\sigma_t^2/\sigma_s^2)\tilde\sigma_{\eta=1}^2$（对 VP 上的 $\mathcal{N}(\mathbf{0}, \mathbf{I})$ 数据精确）。
 :::
 
 ::: {.col .fig}
@@ -1456,15 +949,15 @@ Setting $\eta = 0$, $\eta = 1$, or using Ho et al.'s ancestral variance defines 
 :::
 :::
 
-::: {.slide title="First-Order Stride Error on the 2D Mixture" layout="tight"}
-[Exact Predictor Across Step Budgets]{.kicker}
+::: {.slide title="二维混合上的一阶跨步误差（First-Order Stride Error on the 2D Mixture）" layout="tight"}
+[跨步数预算的精确预测器]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-Running DDIM ($\eta = 0, 1$) and the ancestral chain with the exact mixture predictor `pred_exact` from $20{,}000$ starts across $N \in \{5, 10, 20, 50, 200, 1000\}$ steps isolates pure discretization error:
+运行 DDIM（$\eta = 0, 1$）和祖先链，使用精确混合预测器 `pred_exact`，从 $20{,}000$ 个起点、跨 $N \in \{5, 10, 20, 50, 200, 1000\}$ 步，就把纯粹的离散化误差分离出来：
 
-- **$O(1/N)$ first-order convergence:** The mean $L_2$ distance of $\eta = 0$ samples to the 1,000-step trajectory halves each time $N$ doubles ($0.40$ at $5$ steps $\to$ $0.21$ at $10$ $\to$ $0.04$ at $50$).
-- **Systematic mode contraction at coarse steps:** At $N = 10$ steps, deterministic DDIM ($\eta = 0$) contracts within-mode spread to **$0.38$** (vs. $0.48$ for true data) because holding $\hat{\boldsymbol\epsilon}$ constant across a stride over-removes noise.
+- **$O(1/N)$ 的一阶收敛：** 平均 $L_2$ 距离，对 $\eta = 0$ 的样本到 1,000 步轨迹，在 $N$ 每翻一倍时减半（$0.40$，在 $5$ 步 $\to$ $0.21$，在 $10$ $\to$ $0.04$，在 $50$）。
+- **粗步上系统性的模式收缩：** 在 $N = 10$ 步时，确定性 DDIM（$\eta = 0$）把模式内散布收到 **$0.38$**（真实数据是 $0.48$），因为把 $\hat{\boldsymbol\epsilon}$ 在跨步上保持常数会去掉过多的噪声。
 :::
 
 ::: {.col .fig}
@@ -1473,23 +966,23 @@ Running DDIM ($\eta = 0, 1$) and the ancestral chain with the exact mixture pred
 :::
 :::
 
-::: {.slide title="First-Order Stride Error on the 2D Mixture (cont.)" layout="tight"}
-[Exact Predictor Across Step Budgets]{.kicker}
+::: {.slide title="二维混合上的一阶跨步误差（续）（First-Order Stride Error on the 2D Mixture (cont.)）" layout="tight"}
+[跨步数预算的精确预测器]{.kicker}
 
 @!samplers-skipping-steps-on-the-running-example[out=1]
 
-- **Why $\eta = 1$ contracts even more ($0.32$):** Replacing correlated kept noise $\hat{\boldsymbol\epsilon}$ with orthogonal fresh noise $\boldsymbol\xi$ eliminates the positive cross-term with $\hat{\mathbf{x}}_0$, whereas the ancestral chain over-inflates spread to **$0.52$**.
+- **为什么 $\eta = 1$ 收得更紧（$0.32$）：** 用正交的新鲜噪声替换相关的保留噪声 $\hat{\boldsymbol\epsilon}$，换成 $\boldsymbol\xi$，消去了与 $\hat{\mathbf{x}}_0$ 的正交叉项，而祖先链把散布过度膨胀到 **$0.52$**。
 :::
 
-::: {.slide title="Second-Order Integration: Heun's Predictor–Corrector"}
-[Cutting Discretization Error from O(h) to O(h²)]{.kicker}
+::: {.slide title="二阶积分：Heun 的预测–校正（Second-Order Integration: Heun's Predictor–Corrector）"}
+[把离散化误差从 O(h) 降到 O(h²)]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\bar{\mathbf{x}}' = \bar{\mathbf{x}}_t + (\bar\sigma_s - \bar\sigma_t)\,\hat{\boldsymbol\epsilon}(\bar{\mathbf{x}}_t, \bar\sigma_t), \qquad \bar{\mathbf{x}}_s = \bar{\mathbf{x}}_t + (\bar\sigma_s - \bar\sigma_t)\,\frac{\hat{\boldsymbol\epsilon}(\bar{\mathbf{x}}_t, \bar\sigma_t) + \hat{\boldsymbol\epsilon}(\bar{\mathbf{x}}', \bar\sigma_s)}{2}$$
 
-- **Trapezoidal slope averaging:** Takes an Euler trial step to $\bar{\mathbf{x}}'$ and averages start and end slopes ($2$ NFE/step), cutting local error from $O(\Delta^2)$ to $O(\Delta^3)$.
-- **Quantitative check on $\mathcal{N}(\mathbf{0}, \mathbf{I})$ ($\bar\sigma: 1 \to 0.5$):** Exact factor is $0.7906$; Euler gives $0.7500$ (error $-0.0406$), whereas Heun gives $0.8000$ ($4.3\times$ smaller error $+0.0094$).
+- **梯形斜率平均：** 取一步 Euler 试探到 $\bar{\mathbf{x}}'$，并平均起点与终点的斜率（每步 $2$ 次网络函数求值（network function evaluation, NFE）），把局部误差从 $O(\Delta^2)$ 降到 $O(\Delta^3)$。
+- **在 $\mathcal{N}(\mathbf{0}, \mathbf{I})$ 上的定量检验（$\bar\sigma: 1 \to 0.5$）：** 精确因子是 $0.7906$；Euler 给出 $0.7500$（误差 $-0.0406$），而 Heun 给出 $0.8000$（$4.3\times$ 更小的误差 $+0.0094$）。
 :::
 
 ::: {.col .fig}
@@ -1498,15 +991,15 @@ $$\bar{\mathbf{x}}' = \bar{\mathbf{x}}_t + (\bar\sigma_s - \bar\sigma_t)\,\hat{\
 :::
 :::
 
-::: {.slide title="Exponential Integrators and Multistep Solvers"}
-[Second-Order Accuracy at One Evaluation per Step]{.kicker}
+::: {.slide title="指数积分器与多步求解器（Exponential Integrators and Multistep Solvers）"}
+[每步一次求值的二阶精度]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\bar{\mathbf{x}}_s = \bar{\mathbf{x}}_t + \Delta\!\left(\hat{\boldsymbol\epsilon}_t + \frac{\Delta}{2\Delta'}\big(\hat{\boldsymbol\epsilon}_t - \hat{\boldsymbol\epsilon}'\big)\right)$$
 
-- **Exponential integrator coordinates ($\bar{\mathbf{x}} = \mathbf{x}/\alpha_t$):** Integrates the linear drift analytically, leaving $d\bar{\mathbf{x}}/d\bar\sigma = \hat{\boldsymbol\epsilon}(\bar{\mathbf{x}}, \bar\sigma)$ driven purely by the neural network.
-- **2nd-order Adams–Bashforth (`multistep_sample` / DPM-Solver++):** Reuses the cached slope $\hat{\boldsymbol\epsilon}'$ from the previous step $\Delta'$ to extrapolate linearly to the midpoint at **1 NFE per step**.
+- **指数积分器坐标（$\bar{\mathbf{x}} = \mathbf{x}/\alpha_t$）：** 把线性漂移解析地积分掉，留下 $d\bar{\mathbf{x}}/d\bar\sigma = \hat{\boldsymbol\epsilon}(\bar{\mathbf{x}}, \bar\sigma)$，完全由神经网络驱动。
+- **二阶 Adams–Bashforth（`multistep_sample` / DPM-Solver++）：** 复用缓存的斜率 $\hat{\boldsymbol\epsilon}'$，来自上一步 $\Delta'$，线性外推到中点，**每步 1 次 NFE**。
 :::
 
 ::: {.col .fig}
@@ -1515,47 +1008,47 @@ $$\bar{\mathbf{x}}_s = \bar{\mathbf{x}}_t + \Delta\!\left(\hat{\boldsymbol\epsil
 :::
 :::
 
-::: {.slide title="Step-Grid Placement: Linear vs. VP vs. EDM Grids"}
-[Where Should a Solver Spend Its Evaluations?]{.kicker}
+::: {.slide title="步网格的放置：线性、VP 与 EDM 网格（Step-Grid Placement: Linear vs. VP vs. EDM Grids）"}
+[求解器应当把求值花在哪里？]{.kicker}
 
-Karras et al. (2022) decoupled the **sampling step grid** $\{\bar\sigma_0, \ldots, \bar\sigma_N\}$ from the training schedule, proposing the polynomial **EDM grid** spaced evenly in $\bar\sigma^{1/\rho}$ ($\bar\sigma_{\max} = 80, \bar\sigma_{\min} = 0.002, \rho = 7$):
+Karras 等人（2022）把**采样步网格** $\{\bar\sigma_0, \ldots, \bar\sigma_N\}$ 与训练调度解耦，提出多项式的 **EDM 网格**，在 $\bar\sigma^{1/\rho}$ 上均匀隔开（$\bar\sigma_{\max} = 80, \bar\sigma_{\min} = 0.002, \rho = 7$）：
 
 $$\bar\sigma_i = \Big(\bar\sigma_{\max}^{1/\rho} + \frac{i}{N - 1}\big(\bar\sigma_{\min}^{1/\rho} - \bar\sigma_{\max}^{1/\rho}\big)\Big)^\rho, \qquad i = 0, \ldots, N - 1, \quad \bar\sigma_N = 0$$
 
 @!samplers-second-order-and-the-step-grid
 
-- **Contrast in $\bar\sigma = \sigma/\alpha$ allocation:** On a 10-step budget, the VP and EDM grids spend $4$ steps at very high noise ($\bar\sigma > 4$, where images are nearly pure Gaussian noise and trajectories are straight), whereas the linear grid jumps $\infty \to 9 \to 4$ and places **$7$ of its $10$ steps in the critical structure-forming band $\bar\sigma \in [0.11, 4.0]$**.
+- **$\bar\sigma = \sigma/\alpha$ 分配上的对照：** 在 10 步预算上，VP 与 EDM 网格把 $4$ 步花在很高的噪声上（$\bar\sigma > 4$，那里图像几乎是纯高斯噪声、轨迹是直的），而线性网格跳过 $\infty \to 9 \to 4$，并把 **$7$ 步（共 $10$ 步）放在结构形成的关键带 $\bar\sigma \in [0.11, 4.0]$**。
 :::
 
-::: {.slide title="Deterministic vs. Stochastic Samplers on Garments"}
-[Empirical Benchmark Across Step Counts]{.kicker}
+::: {.slide title="服装上的确定性采样器与随机采样器（Deterministic vs. Stochastic Samplers on Garments）"}
+[跨步数的经验基准]{.kicker}
 
-On our trained class-conditional Fashion-MNIST U-Net, we evaluate 1,000-sample FD across three paired noise draws (mean $\pm$ half-range; real-vs.-real floor is about $0.9$, with a half-range of $0.15$–$0.2$):
+在我们训练好的类条件 Fashion-MNIST U-Net 上，我们在三份配对的噪声抽取上评估 1,000 样本的 FD（均值 $\pm$ 半极差；真实对真实的地板大约是 $0.9$，半极差为 $0.15$–$0.2$）：
 
 @!samplers-quality-against-evaluations-on-images-3
 
-- **Deterministic DDIM ($\eta = 0$) dominates at every budget $\le 200$ steps:** Scores a third to nearly a half lower FD than $\eta = 1$ across $10$–$200$ steps, and at $50$ steps ($\approx 1.7$–$1.8$) already approaches the $1{,}000$-step plateau ($\approx 1.3$).
-- **Why the ancestral chain fails at $\le 100$ steps:** Its forward-step variance $\sigma_t^2(1 - \kappa^2)$ injects far too much noise for images on coarse grids, scoring $\mathrm{FD} \approx 8$–$11$ at $50$ steps (worse than 10-step DDIM at about $5.4$) and only tying $\eta = 0$ at $1{,}000$ steps.
+- **确定性 DDIM（$\eta = 0$）在每一个 $\le 200$ 步的预算上都占优：** 比 $\eta = 1$ 的 FD 低三分之一到将近一半，跨 $10$–$200$ 步，并且在 $50$ 步（$\approx 1.7$–$1.8$）已经接近 $1{,}000$ 步的平台（$\approx 1.3$）。
+- **为什么祖先链在 $\le 100$ 步时失败：** 它的前向步方差 $\sigma_t^2(1 - \kappa^2)$ 在粗网格上为图像注入了远远过多的噪声，得分 $\mathrm{FD} \approx 8$–$11$，在 $50$ 步（比大约 $5.4$ 的 10 步 DDIM 更差），并且只与 $\eta = 0$ 打平，在 $1{,}000$ 步时。
 :::
 
-::: {.slide title="Solver Order vs. Step Grid at Equal Evaluations"}
-[Benchmarking Euler, Heun, and Multistep Solvers]{.kicker}
+::: {.slide title="相等求值次数下的求解器阶与步网格（Solver Order vs. Step Grid at Equal Evaluations）"}
+[为 Euler、Heun 与多步求解器做基准]{.kicker}
 
-Comparing Euler, Heun ($2$ NFE/step), and 2nd-order Adams–Bashforth multistep ($1$ NFE/step) at equal **network function evaluations (NFE)** across three grids shows that grid placement and solver order interact strongly:
+在相等的**网络函数求值**上比较 Euler、Heun（每步 $2$ 次 NFE）和二阶 Adams–Bashforth 多步（每步 $1$ 次 NFE），跨三张网格，表明网格放置与求解器的阶强烈地相互作用：
 
 @!samplers-quality-against-evaluations-on-images-6
 :::
 
-::: {.slide title="FD Convergence vs. Network Function Evaluations"}
-[Reaching the Model's Asymptotic Plateau]{.kicker}
+::: {.slide title="FD 收敛对网络函数求值（FD Convergence vs. Network Function Evaluations）"}
+[到达模型的渐近平台]{.kicker}
 
-Plotting FD against total network evaluations on log–log axes shows how quickly each solver saturates the model's asymptotic quality ceiling ($\mathrm{FD} \approx 1.15$–$1.30$):
+把 FD 对总网络求值画在双对数轴上，显示每个求解器多快饱和于模型的渐近质量天花板（$\mathrm{FD} \approx 1.15$–$1.30$）：
 
 ::: {.cols .vc}
 ::: {.col}
-- **20 evaluations suffice with 2nd-order Heun:** On the linear grid, Heun reaches $\mathrm{FD} \approx 1.2$–$1.3$ at just $20$ evaluations ($11$ steps)—matching $1{,}000$ ancestral steps at **$1/50\text{th}$ the compute**.
-- **50 evaluations for multistep, 50 to 100 for Euler:** The multistep solver reaches $\approx 1.2$–$1.3$ by $50$ evaluations on the linear grid; Euler is still at $\approx 1.4$–$1.5$ there.
-- **Why EDM grids trail at $10$–$20$ NFE here:** Spending $40\%$ of steps at $\bar\sigma > 4$ starves the middle regime where $28 \times 28$ garments form.
+- **20 次求值配上二阶 Heun 就够：** 在线性网格上，Heun 到达 $\mathrm{FD} \approx 1.2$–$1.3$，仅仅 $20$ 次求值（$11$ 步），对齐 $1{,}000$ 步祖先，计算量是 **$1/50\text{th}$**。
+- **多步 50 次，Euler 50 到 100：** 多步求解器在线性网格上到达 $\approx 1.2$–$1.3$，到 $50$ 次求值时；Euler 在那里仍是 $\approx 1.4$–$1.5$。
+- **为什么 EDM 网格在这里的 $10$–$20$ 次 NFE 上落后：** 把 $40\%$ 的步花在 $\bar\sigma > 4$，饿着了 $28 \times 28$ 的服装形成的中间区间。
 :::
 
 ::: {.col .fig}
@@ -1564,27 +1057,27 @@ Plotting FD against total network evaluations on log–log axes shows how quickl
 :::
 :::
 
-::: {.slide title="Trajectory Error vs. FD Under Guidance (γ = 1, 2)"}
-[Comparing Solvers Against a 200-NFE Reference]{.kicker}
+::: {.slide title="引导下的轨迹误差与 FD（γ = 1、2）（Trajectory Error vs. FD Under Guidance (γ = 1, 2)）"}
+[对照 200 次 NFE 参照比较求解器]{.kicker}
 
-Does lower FD always mean smaller per-image ODE integration error? We measure per-pixel RMS distance to a 200-NFE Heun reference alongside FD at $\gamma = 1$ (un-guided conditional) and $\gamma = 2$ (CFG):
+更低的 FD 是否总意味着更小的逐图像常微分方程积分误差？我们测量到 200 次 NFE 的 Heun 参照的每像素均方根距离，并与 FD 并列，在 $\gamma = 1$（无引导的条件）和 $\gamma = 2$（无分类器引导）处：
 
 @!samplers-quality-against-evaluations-on-images-7
 
-- **Distributional FD vs. pointwise trajectory accuracy:** At $10$ NFE ($\gamma = 1$), Heun has *larger* pointwise RMS error than Euler ($0.12$–$0.13$ vs. about $0.1$) yet **half the FD** (about $1.6$ vs. about $3.2$): Euler blurs images toward the mean, whereas Heun draws sharp garments that slightly overshoot the exact trajectory.
-- **Under guidance ($\gamma = 2$), multistep wins:** Extrapolating $(1-\gamma)\mathbf{u}_\varnothing + \gamma\mathbf{u}_c$ stiffens the ODE; 2nd-order multistep achieves both the lowest RMS trajectory error and reaches the $\gamma = 2$ FD plateau by $50$ evaluations.
+- **分布的 FD 对逐点轨迹精度：** 在 $10$ 次 NFE（$\gamma = 1$）时，Heun 的逐点均方根误差*大于* Euler（$0.12$–$0.13$ 对大约 $0.1$），然而 FD **只有一半**（大约 $1.6$ 对大约 $3.2$）：Euler 把图像模糊向均值，而 Heun 画出略微越过精确轨迹的锐利服装。
+- **在引导下（$\gamma = 2$），多步胜出：** 外推 $(1-\gamma)\mathbf{u}_\varnothing + \gamma\mathbf{u}_c$ 使常微分方程变刚；二阶多步既取得最低的均方根轨迹误差，又到达 $\gamma = 2$ 的 FD 平台，在 $50$ 次求值时。
 :::
 
-::: {.slide title="Visualizing Sampler Artifacts from Shared Noise"}
-[Deterministic Convergence vs. Ancestral Speckle]{.kicker}
+::: {.slide title="从共享噪声看采样器的瑕疵（Visualizing Sampler Artifacts from Shared Noise）"}
+[确定性收敛对祖先麻点]{.kicker}
 
-Generating eight garments from the exact same initial noise $\mathbf{z}$ and class labels across four samplers makes the quantitative table visible at a glance:
+从完全相同的初始噪声 $\mathbf{z}$ 和类标签、用四种采样器生成八件服装，让那张定量的表一眼可见：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Row 1 (Ancestral, 50 steps):** Excess forward-step variance leaves visible salt-and-pepper speckle across backgrounds and fabrics.
-- **Row 2 (DDIM, 10 steps):** Smooths away fine prints and collar edges.
-- **Rows 3 & 4 (DDIM 50 vs. Heun 20 NFE):** Match column-by-column in pose, shading, and sharp details—confirming both converge to the same deterministic ODE map.
+- **第 1 行（祖先，50 步）：** 多余的前向步方差在背景和织物上留下可见的椒盐麻点。
+- **第 2 行（DDIM，10 步）：** 抹掉细小的印花和领口边缘。
+- **第 3 与第 4 行（DDIM 50 对 Heun 20 次 NFE）：** 在姿态、明暗和锐利细节上逐列吻合，证实两者收敛到同一个确定性常微分方程映射。
 :::
 
 ::: {.col .fig}
@@ -1593,34 +1086,34 @@ Generating eight garments from the exact same initial noise $\mathbf{z}$ and cla
 :::
 :::
 
-::: {.slide title="Practical Protocol for Selecting a Sampler"}
-[How to Tune Sampling for a New Model]{.kicker}
+::: {.slide title="选择采样器的实用规程（Practical Protocol for Selecting a Sampler）"}
+[如何为新模型调节采样]{.kicker}
 
-Because optimal step counts depend on image resolution, training schedule, and guidance scale $\gamma$, use a paired doubling protocol whenever deploying a new model:
+因为最优步数依赖于图像分辨率、训练调度和引导尺度 $\gamma$，部署新模型时使用配对的翻倍规程：
 
-1. **Fix paired noise seeds and a calibrated metric:** Draw a fixed validation noise tensor $\mathbf{Z}$ ($n \ge 1{,}000$) and measure FD against the real-vs.-real reference floor at the same $n$.
-2. **Start deterministic on the model's native training grid:** Use 2nd-order Heun (for $\gamma = 1$) or 2nd-order multistep / DPM-Solver++(2M) (for guided generation $\gamma > 1$) on the training path's grid.
-3. **Double NFE until FD changes by less than run-to-run spread:** Once doubling evaluations ($10 \to 20 \to 50 \to 100$) moves FD by less than the multi-seed range, solver discretization error is negligible—any remaining gap to the real floor is model capacity or training error.
+1. **固定配对的噪声种子和一个校准过的度量：** 抽取固定的验证噪声张量 $\mathbf{Z}$（$n \ge 1{,}000$），并在同样的 $n$ 上对照真实对真实的参照地板测量 FD。
+2. **在模型原生的训练网格上从确定性开始：** 对 $\gamma = 1$ 用二阶 Heun，对有引导的生成 $\gamma > 1$ 用二阶多步 / DPM-Solver++(2M)，网格用训练路径的。
+3. **把 NFE 翻倍，直到 FD 的变化小于各次运行之间的散布：** 一旦把求值翻倍（$10 \to 20 \to 50 \to 100$）使 FD 的移动小于多种子的极差，求解器的离散化误差就可忽略，剩下的到真实地板的差距是模型容量或训练误差。
 :::
 
-::: {.slide title="Deterministic ODE Inversion: Image to Latent Code"}
-[Running the Probability-Flow ODE Forward]{.kicker}
+::: {.slide title="确定性常微分方程反演：图像到潜码（Deterministic ODE Inversion: Image to Latent Code）"}
+[把概率流常微分方程向前跑]{.kicker}
 
-Because the probability-flow ODE is deterministic and reversible, running Euler steps upward from $t = 0$ to $1$ (`ddim_invert`) encodes any real image $\mathbf{x}_0$ into a latent noise code $\mathbf{z} = \mathbf{x}_1$:
+因为概率流常微分方程是确定性且可逆的，从 $t = 0$ 到 $1$ 向上做 Euler 步（`ddim_invert`）把任意真实图像 $\mathbf{x}_0$ 编码成潜在噪声码 $\mathbf{z} = \mathbf{x}_1$：
 
 $$\bar{\mathbf{x}}_{t'} = \bar{\mathbf{x}}_t + (\bar\sigma_{t'} - \bar\sigma_t)\,\hat{\boldsymbol\epsilon}(\bar{\mathbf{x}}_t, \bar\sigma_t), \qquad t' > t$$
 
 @!samplers-the-latent-code-1
 :::
 
-::: {.slide title="Analyzing Round-Trip Inversion Error and Code Norm"}
-[Why Inverted Codes Are Narrower Than N(0, I)]{.kicker}
+::: {.slide title="分析往返反演误差与码的范数（Analyzing Round-Trip Inversion Error and Code Norm）"}
+[为什么反演得到的码比 N(0, I) 更窄]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Local slope mismatch:** Forward Euler ($t \to t'$) evaluates $\hat{\boldsymbol\epsilon}$ at the lower end $t$, whereas reverse Euler ($t' \to t$) evaluates $\hat{\boldsymbol\epsilon}$ at the upper end $t'$.
-- **Discretization error, not field roughness:** As step count increases $10 \to 50 \to 200$, round-trip MSE drops more than $100\times$ ($\approx 0.035 \to \approx 0.003 \to 0.0002$) on our U-Net and on the exact 2D oracle alike.
-- **Code norm contraction (`std` $\approx 0.7$–$0.85 < 1$):** Forward Euler under-amplifies variance on curved paths.
+- **局部斜率不匹配：** 向前的 Euler（$t \to t'$）求值 $\hat{\boldsymbol\epsilon}$，在下端 $t$，而逆向的 Euler（$t' \to t$）求值 $\hat{\boldsymbol\epsilon}$，在上端 $t'$。
+- **离散化误差，不是场的粗糙：** 随着步数增加 $10 \to 50 \to 200$，往返均方误差下降超过 $100\times$（$\approx 0.035 \to \approx 0.003 \to 0.0002$），在我们的 U-Net 上和精确的二维神谕上都是如此。
+- **码范数的收缩（`std` $\approx 0.7$–$0.85 < 1$）：** 向前的 Euler 在弯曲路径上对方差放大不足。
 :::
 
 ::: {.col .fig .big}
@@ -1629,30 +1122,30 @@ $$\bar{\mathbf{x}}_{t'} = \bar{\mathbf{x}}_t + (\bar\sigma_{t'} - \bar\sigma_t)\
 :::
 :::
 
-::: {.slide title="Spherical Interpolation (Slerp) in Latent Space"}
-[Traversing Between Two Real Images]{.kicker}
+::: {.slide title="潜在空间中的球面插值（Slerp）（Spherical Interpolation (Slerp) in Latent Space）"}
+[在两幅真实图像之间穿行]{.kicker}
 
-Why can we not interpolate linearly ($(1 - u)\mathbf{z}_0 + u\mathbf{z}_1$) between two inverted noise codes $\mathbf{z}_0, \mathbf{z}_1 \in \mathbb{R}^{784}$?
+为什么不能线性插值（$(1 - u)\mathbf{z}_0 + u\mathbf{z}_1$），对象是两个反演得到的噪声码 $\mathbf{z}_0, \mathbf{z}_1 \in \mathbb{R}^{784}$？
 
-- **The high-dimensional norm-collapse hazard:** Two independent Gaussian vectors in $d = 784$ dimensions are nearly orthogonal ($\omega \approx \pi/2$) with norm $r \approx \sqrt{d}$. Their linear midpoint $\frac{1}{2}(\mathbf{z}_0 + \mathbf{z}_1)$ has norm $r / \sqrt{2} \approx 0.71\,r$—lying completely outside the $\mathcal{N}(\mathbf{0}, \mathbf{I})$ shell where the denoiser was trained.
-- **Spherical linear interpolation (Slerp):** Rotates along the great circle of constant radius $r$ connecting $\mathbf{z}_0$ and $\mathbf{z}_1$ at angle $\cos\omega = \frac{\mathbf{z}_0^\top \mathbf{z}_1}{\|\mathbf{z}_0\|\|\mathbf{z}_1\|}$:
+- **高维范数坍缩的危险：** $d = 784$ 维中两个独立的高斯向量几乎正交（$\omega \approx \pi/2$），范数 $r \approx \sqrt{d}$。它们的线性中点 $\frac{1}{2}(\mathbf{z}_0 + \mathbf{z}_1)$ 的范数是 $r / \sqrt{2} \approx 0.71\,r$，完全落在去噪器受训练的 $\mathcal{N}(\mathbf{0}, \mathbf{I})$ 壳之外。
+- **球面线性插值（spherical linear interpolation, Slerp）：** 沿常半径 $r$ 的大圆旋转，它连接 $\mathbf{z}_0$ 与 $\mathbf{z}_1$，夹角为 $\cos\omega = \frac{\mathbf{z}_0^\top \mathbf{z}_1}{\|\mathbf{z}_0\|\|\mathbf{z}_1\|}$：
   $$\mathbf{z}_u = \frac{\sin\big((1 - u)\omega\big)\,\mathbf{z}_0 + \sin(u\omega)\,\mathbf{z}_1}{\sin\omega}, \qquad u \in [0, 1]$$
 
 @!samplers-the-latent-code-2
 :::
 
-::: {.slide title="Editing by Partial Noising (SDEdit)" layout="tight"}
-[Trading Input Fidelity for Sample Realism]{.kicker}
+::: {.slide title="用部分加噪编辑（SDEdit）（Editing by Partial Noising (SDEdit)）" layout="tight"}
+[用输入保真换样本真实性]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-Given a coarse user sketch or blurred composite $\mathbf{y}$ (here the 10 blurred class-mean silhouettes, $\mathrm{FD} \approx 87$), **SDEdit** (Meng et al., 2022) corrupts $\mathbf{y}$ to an intermediate time $t_0 \in (0, 1]$ and integrates backward from $t_0$ to $0$:
+给定粗略的用户草图或模糊合成 $\mathbf{y}$（这里是 10 张模糊的类均值轮廓，$\mathrm{FD} \approx 87$），**SDEdit**（Meng 等人，2022）把 $\mathbf{y}$ 腐蚀到中间时刻 $t_0 \in (0, 1]$，并从 $t_0$ 向后积分到 $0$：
 
 $$\mathbf{x}_{t_0} = \alpha_{t_0}\mathbf{y} + \sigma_{t_0}\boldsymbol\epsilon \implies \hat{\mathbf{x}}_0$$
 
-- **Small $t_0 = 0.3$ (high fidelity, poor realism):** Keeps pixel MSE to the input small ($\approx 0.02$), but noise is too weak to erase unnatural blur ($\mathrm{FD} \approx 30$).
-- **Sweet spot $t_0 = 0.7$:** Noise erases high-frequency blur while $\alpha_{0.7} = 0.3$ preserves coarse pose and silhouette, synthesizing sharp textures ($\mathrm{FD} \approx 4$).
-- **Full noise $t_0 = 1.0$:** Forgets $\mathbf{y}$ completely ($\mathrm{FD}$ below $2$).
+- **小的 $t_0 = 0.3$（高保真，真实性差）：** 把到输入的像素均方误差保持得很小（$\approx 0.02$），但噪声太弱，抹不掉不自然的模糊（$\mathrm{FD} \approx 30$）。
+- **合适的点 $t_0 = 0.7$：** 噪声抹掉高频模糊，同时 $\alpha_{0.7} = 0.3$ 保留粗略的姿态和轮廓，合成锐利的纹理（$\mathrm{FD} \approx 4$）。
+- **完全的噪声 $t_0 = 1.0$：** 完全忘掉 $\mathbf{y}$（$\mathrm{FD}$ 低于 $2$）。
 :::
 
 ::: {.col .fig}
@@ -1661,25 +1154,25 @@ $$\mathbf{x}_{t_0} = \alpha_{t_0}\mathbf{y} + \sigma_{t_0}\boldsymbol\epsilon \i
 :::
 :::
 
-::: {.slide title="Editing by Partial Noising (SDEdit) (cont.)"}
-[Trading Input Fidelity for Sample Realism]{.kicker}
+::: {.slide title="用部分加噪编辑（SDEdit）（续）（Editing by Partial Noising (SDEdit) (cont.)）"}
+[用输入保真换样本真实性]{.kicker}
 
-As $t_0$ grows, the distance to the input $\mathbf{y}$ rises while FD falls:
+随着 $t_0$ 增大，到输入 $\mathbf{y}$ 的距离上升，而 FD 下降：
 
 @!samplers-editing-by-partial-noising[out=1]
 :::
 
-::: {.slide title="Zero-Shot Replacement Inpainting"}
-[Conditioning on Partial Pixel Observations]{.kicker}
+::: {.slide title="零样本替换式图像补全（Zero-Shot Replacement Inpainting）"}
+[在部分像素观测上条件化]{.kicker}
 
-Given known pixels $\mathbf{y}$ on a binary mask $\mathbf{m} \in \{0, 1\}^{28 \times 28}$ (here the top half of an image), **replacement inpainting** (Song et al., 2021) runs standard DDIM steps and overwrites the masked region at every level $s$ with a freshly noised copy of $\mathbf{y}$:
+给定已知像素 $\mathbf{y}$，位于二值掩码 $\mathbf{m} \in \{0, 1\}^{28 \times 28}$ 上（这里是图像的上半部分），**替换式图像补全**（Song 等人，2021）运行标准 DDIM 步，并在每一个水平 $s$ 用 $\mathbf{y}$ 的一份新鲜带噪副本覆盖被掩的区域：
 
 ::: {.cols .vc}
 ::: {.col}
 $$\mathbf{x}_s \leftarrow \mathbf{m} \odot \big(\alpha_s\mathbf{y} + \sigma_s\boldsymbol\xi\big) + (\mathbf{1} - \mathbf{m}) \odot \mathbf{x}_s$$
 
-- **Zero retraining required:** Diverse lower-half completions emerge from different initial noise draws.
-- **Boundary seam limitation:** Because the unmasked step and the overwrite happen separately, texture mismatches can appear at the row-14 seam (remedied by RePaint's back-and-forth resampling steps; Lugmayr et al., 2022).
+- **不必重新训练：** 不同的初始噪声抽取产生多样的下半部分补全。
+- **边界接缝的限制：** 因为未掩的步和覆盖是分开发生的，纹理不匹配可能出现在第 14 行的接缝（由 RePaint 的来回重采样步补救；Lugmayr 等人，2022）。
 :::
 
 ::: {.col .fig}
@@ -1688,33 +1181,33 @@ $$\mathbf{x}_s \leftarrow \mathbf{m} \odot \big(\alpha_s\mathbf{y} + \sigma_s\bo
 :::
 :::
 
-::: {.slide title="Concept Check: DDIM, Heun, and Slerp Geometry"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：DDIM、Heun 与 Slerp 几何（Concept Check: DDIM, Heun, and Slerp Geometry）"}
+[检查你的理解]{.kicker}
 
-Test your understanding of fast diffusion solvers and deterministic inversion:
+检验你对快速扩散求解器和确定性反演的理解：
 
-1. **Noise replacement fraction at $\eta = 1$:** On a 10-step VP grid, the first step drops from $\bar\sigma_t = 152$ to $\bar\sigma_s = 59$. Since $\mathrm{SNR} = 1/\bar\sigma^2$, what fraction $f = 1 - \mathrm{SNR}_t/\mathrm{SNR}_s$ of the noise variance at level $s$ is replaced by fresh noise $\boldsymbol\xi$ when $\eta = 1$?
-2. **Why ancestral sampling speckles at 50 steps:** Why does the 50-step ancestral chain produce grainy images ($\mathrm{FD} \approx 8$–$11$) while 50-step DDIM ($\eta = 0$) is crisp ($\mathrm{FD} \approx 1.7$–$1.8$), even though both tie at $1{,}000$ steps?
-3. **When is DDIM round-trip inversion exact?** Under an exact velocity oracle, for what data distribution is `ddim_sample(ddim_invert(x0))` exact in just $1$ step, and why does linear interpolation between two codes $\mathbf{z}_0, \mathbf{z}_1$ fail?
+1. **$\eta = 1$ 时的噪声替换比例：** 在 10 步 VP 网格上，第一步从 $\bar\sigma_t = 152$ 降到 $\bar\sigma_s = 59$。由于 $\mathrm{SNR} = 1/\bar\sigma^2$，有多大比例 $f = 1 - \mathrm{SNR}_t/\mathrm{SNR}_s$，针对水平 $s$ 的噪声方差，被新鲜噪声 $\boldsymbol\xi$ 替换，当 $\eta = 1$ 时？
+2. **为什么祖先采样在 50 步时起麻点：** 为什么 50 步祖先链产生颗粒状图像（$\mathrm{FD} \approx 8$–$11$），而 50 步 DDIM（$\eta = 0$）是清晰的（$\mathrm{FD} \approx 1.7$–$1.8$），尽管两者在 $1{,}000$ 步时打平？
+3. **DDIM 往返反演何时精确？** 在精确的速度神谕下，对什么样的数据分布，`ddim_sample(ddim_invert(x0))` 在仅仅 $1$ 步内精确，以及为什么两个码 $\mathbf{z}_0, \mathbf{z}_1$ 之间的线性插值会失败？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. $\kappa^2 = \mathrm{SNR}_t / \mathrm{SNR}_s = (\bar\sigma_s / \bar\sigma_t)^2 = (59 / 152)^2 \approx 0.151$, so $f = 1 - \kappa^2 \approx \mathbf{84.9\%}$ of the noise variance is replaced by fresh noise.
-2. The ancestral chain injects the forward-step variance $\sigma_t^2(1 - \kappa^2) = (\sigma_t^2/\sigma_s^2)\tilde\sigma_{\eta=1}^2$. On a 50-step grid at low noise, $\sigma_t^2/\sigma_s^2 \gg 1$, injecting excessive noise when the garment is already nearly determined; at $1{,}000$ steps, $\sigma_t^2/\sigma_s^2 \approx 1$.
-3. Inversion is exact in 1 step when $\hat{\boldsymbol\epsilon}$ is constant along trajectories (a single data point). For two orthogonal codes of norm $r$, the linear midpoint $\frac{1}{2}(\mathbf{z}_0 + \mathbf{z}_1)$ shrinks in norm to $r/\sqrt{2} \approx 0.71r$, falling outside the unit Gaussian shell.
+1. $\kappa^2 = \mathrm{SNR}_t / \mathrm{SNR}_s = (\bar\sigma_s / \bar\sigma_t)^2 = (59 / 152)^2 \approx 0.151$，因此 $f = 1 - \kappa^2 \approx \mathbf{84.9\%}$ 的噪声方差被新鲜噪声替换。
+2. 祖先链注入前向步方差 $\sigma_t^2(1 - \kappa^2) = (\sigma_t^2/\sigma_s^2)\tilde\sigma_{\eta=1}^2$。在低噪声的 50 步网格上，$\sigma_t^2/\sigma_s^2 \gg 1$，在服装已经几乎被确定时注入过多噪声；在 $1{,}000$ 步时，$\sigma_t^2/\sigma_s^2 \approx 1$。
+3. 当 $\hat{\boldsymbol\epsilon}$ 沿轨迹为常数时（单个数据点），反演在 1 步内精确。对两个范数为 $r$ 的正交码，线性中点 $\frac{1}{2}(\mathbf{z}_0 + \mathbf{z}_1)$ 的范数收缩到 $r/\sqrt{2} \approx 0.71r$，落到单位高斯壳之外。
 :::
 :::
 
-::: {.slide title="Summary: Fast Samplers, Inversion, and Editing"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：快速采样器、反演与编辑（Summary: Fast Samplers, Inversion, and Editing）"}
+[要点]{.kicker}
 
-| Method / Tool | Update Rule in $(\bar{\mathbf{x}}, \bar\sigma) = (\mathbf{x}/\alpha, \sigma/\alpha)$ | Order & Cost per Step | Key Empirical Result & Role |
+| 方法 / 工具 | $(\bar{\mathbf{x}}, \bar\sigma) = (\mathbf{x}/\alpha, \sigma/\alpha)$ 中的更新规则 | 每步的阶与代价 | 关键的经验结果与角色 |
 | :--- | :--- | :--- | :--- |
-| **DDIM ($\eta = 0$)** | $\bar{\mathbf{x}}_s = \bar{\mathbf{x}}_t + (\bar\sigma_s - \bar\sigma_t)\hat{\boldsymbol\epsilon}_t$ | 1st-order ($O(h)$), 1 NFE | Exact Euler on flow ODE; needs $50$–$100$ NFE to reach the plateau |
-| **Stochastic DDIM ($\eta > 0$)** | $\mathbf{x}_s = \alpha_s\hat{\mathbf{x}}_0 + \sqrt{\sigma_s^2 - \tilde\sigma^2}\hat{\boldsymbol\epsilon} + \tilde\sigma\boldsymbol\xi$ | 1st-order SDE, 1 NFE | $\eta = 1$ uses posterior variance; trails $\eta = 0$ at $\le 200$ steps |
-| **Heun's Method** | Average of Euler start & trial slopes | 2nd-order ($O(h^2)$), 2 NFE | Reaches asymptotic FD plateau in **$20$ NFE** on linear grid |
-| **Multistep (AB2 / DPM++)** | $\bar{\mathbf{x}}_t + \Delta\big(\hat{\boldsymbol\epsilon}_t + \frac{\Delta}{2\Delta'}(\hat{\boldsymbol\epsilon}_t - \hat{\boldsymbol\epsilon}')\big)$ | 2nd-order ($O(h^2)$), 1 NFE | Reuses previous slope; best solver under CFG ($\gamma = 2$) |
-| **DDIM Inversion & Slerp** | Forward Euler $t: 0 \to 1$; great-circle arc | $O(h)$ round-trip error | Encodes real images to noise codes $\mathbf{z}$ while preserving $\|\mathbf{z}\|$ |
-| **SDEdit & Inpainting** | Start at $t_0 \in (0, 1)$ or overwrite mask $\mathbf{m}$ | Zero-shot (no retraining) | $t_0$ trades fidelity vs. realism; mask overwrite fills missing regions |
+| **DDIM（$\eta = 0$）** | $\bar{\mathbf{x}}_s = \bar{\mathbf{x}}_t + (\bar\sigma_s - \bar\sigma_t)\hat{\boldsymbol\epsilon}_t$ | 一阶（$O(h)$），1 次 NFE | 流常微分方程上的精确 Euler；需要 $50$–$100$ 次 NFE 才能到达平台 |
+| **随机 DDIM（$\eta > 0$）** | $\mathbf{x}_s = \alpha_s\hat{\mathbf{x}}_0 + \sqrt{\sigma_s^2 - \tilde\sigma^2}\hat{\boldsymbol\epsilon} + \tilde\sigma\boldsymbol\xi$ | 一阶随机微分方程，1 次 NFE | $\eta = 1$ 使用后验方差；落后于 $\eta = 0$，在 $\le 200$ 步时 |
+| **Heun 法** | 起点斜率与试探斜率的 Euler 平均 | 二阶（$O(h^2)$），2 次 NFE | 在线性网格上用 **$20$ 次 NFE** 到达渐近 FD 平台 |
+| **多步（AB2 / DPM++）** | $\bar{\mathbf{x}}_t + \Delta\big(\hat{\boldsymbol\epsilon}_t + \frac{\Delta}{2\Delta'}(\hat{\boldsymbol\epsilon}_t - \hat{\boldsymbol\epsilon}')\big)$ | 二阶（$O(h^2)$），1 次 NFE | 复用先前的斜率；无分类器引导下最好的求解器（$\gamma = 2$） |
+| **DDIM 反演与 Slerp** | 向前 Euler $t: 0 \to 1$；大圆弧 | 往返误差 $O(h)$ | 把真实图像编码成噪声码 $\mathbf{z}$，同时保持 $\|\mathbf{z}\|$ |
+| **SDEdit 与图像补全** | 从 $t_0 \in (0, 1)$ 出发，或覆盖掩码 $\mathbf{m}$ | 零样本（不必重新训练） | $t_0$ 在保真与真实性之间权衡；掩码覆盖填上缺失区域 |
 :::

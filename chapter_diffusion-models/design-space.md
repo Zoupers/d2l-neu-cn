@@ -1,9 +1,9 @@
-# Likelihood, Weighting and the Design Space
+# 似然、加权与设计空间（Likelihood, Weighting and the Design Space）
 :label:`sec_diffusion-design-space`
 
-In the preceding sections we trained diffusion and flow-matching models by unweighted squared error on noise or velocity targets and evaluated them by their samples. Unlike the adversarial models of :numref:`chap_gans`, diffusion models also assign probability densities to data points: :citet:`sohl2015deep` and :citet:`ho2020denoising` showed that the reverse Markov chain defines a latent-variable model whose evidence lower bound (ELBO) decomposes into a weighted sum of noise-prediction regressions across noise levels, while the probability-flow ODE defines an exact log-likelihood via the instantaneous change-of-variables formula :cite:`song2021score`.
+在前面几节里，我们用噪声或速度目标上的未加权平方误差训练扩散模型和流匹配模型，并用它们的样本来评估。与 :numref:`chap_gans` 的对抗模型不同，扩散模型还给数据点赋予概率密度：:citet:`sohl2015deep` 与 :citet:`ho2020denoising` 表明，逆向马尔可夫链定义了一个潜变量模型（latent-variable model），它的证据下界（evidence lower bound, ELBO）分解为跨噪声水平的噪声预测回归的加权和，而概率流常微分方程则通过瞬时变量替换公式给出精确的对数似然 :cite:`song2021score`。
 
-Furthermore, :citet:`Kingma.Salimans.Poole.ea.2021` and :citet:`Kingma.Gao.2023` showed that when written in terms of the log signal-to-noise ratio $\lambda_t = \log(\alpha_t^2 / \sigma_t^2)$, every standard diffusion and flow-matching objective reduces to the same integral of the noise-prediction error weighted by a function $w(\lambda)$. Alongside this loss weighting, :citet:`Karras.Aittala.Aila.ea.2022` (EDM) identified input/output preconditioning and the training noise-level distribution as independent design axes. In this section we derive the discrete and continuous ELBO, compare exact flow likelihoods and bounds on the three-mode mixture, unify published objectives by their implied log-SNR weightings $w(\lambda)$, and run a controlled one-factor ablation on Fashion-MNIST.
+此外，:citet:`Kingma.Salimans.Poole.ea.2021` 与 :citet:`Kingma.Gao.2023` 表明，若用对数信噪比（log signal-to-noise ratio, log-SNR）$\lambda_t = \log(\alpha_t^2 / \sigma_t^2)$ 来写，每一个标准的扩散与流匹配目标都化成同一个积分：噪声预测误差乘上一个函数 $w(\lambda)$。与这份损失加权并立，:citet:`Karras.Aittala.Aila.ea.2022`（EDM）把输入/输出预条件（preconditioning）和训练噪声水平的分布识别为彼此独立的设计轴。本节我们推导离散与连续的 ELBO，在三模式混合上比较精确的流似然与界，用它们所隐含的对数信噪比加权 $w(\lambda)$ 把已发表的目标统一起来，并在 Fashion-MNIST 上做一次受控的单因素消融（ablation）。
 
 ```{.python .input #design-space-likelihood-weighting-and-the-design-space}
 %%tab pytorch
@@ -31,13 +31,13 @@ from d2l import jax as d2l
 torch.set_float32_matmul_precision('high')  # tf32 matmuls on tensor cores
 ```
 
-## The Likelihood Bound
+## 似然界（The Likelihood Bound）
 
-Let us first write the chain of :numref:`sec_diffusion-gaussian-paths` as a generative model and bound its likelihood; the noise regression will then appear by itself.
+让我们先把 :numref:`sec_diffusion-gaussian-paths` 的链写成一个生成模型，并给它的似然（likelihood）加界；噪声回归随后会自己出现。
 
-### The Chain as a Latent-Variable Model
+### 作为潜变量模型的链（The Chain as a Latent-Variable Model）
 
-Step $k$ of the forward chain shrinks the current point and adds noise, $\mathbf{x}_k = \sqrt{1 - \beta_k}\, \mathbf{x}_{k-1} + \sqrt{\beta_k}\, \boldsymbol\epsilon_k$, and the steps compose into one Gaussian draw, $\mathbf{x}_k = \alpha_k \mathbf{x}_0 + \sigma_k \boldsymbol\epsilon$ with $\alpha_k^2 = \prod_{j \le k}(1 - \beta_j)$ and $\sigma_k^2 = 1 - \alpha_k^2$: the VP path at the times $t_k = k/T$. We write $q$ for the distributions of this forward chain. The generative model runs it backward through learned Gaussian steps,
+前向链的第 $k$ 步把当前点缩小并加上噪声，$\mathbf{x}_k = \sqrt{1 - \beta_k}\, \mathbf{x}_{k-1} + \sqrt{\beta_k}\, \boldsymbol\epsilon_k$，而这些步合起来是一次高斯抽取，$\mathbf{x}_k = \alpha_k \mathbf{x}_0 + \sigma_k \boldsymbol\epsilon$，其中 $\alpha_k^2 = \prod_{j \le k}(1 - \beta_j)$、$\sigma_k^2 = 1 - \alpha_k^2$：这就是时刻 $t_k = k/T$ 上的 VP 路径。我们用 $q$ 表示这条前向链的分布。生成模型通过学到的高斯步把它反过来跑，
 
 $$
 \begin{aligned}
@@ -47,9 +47,9 @@ p_{\boldsymbol\theta}(\mathbf{x}_{k-1} \mid \mathbf{x}_k) &= \mathcal{N}\big(\bo
 $$
 :eqlabel:`eq_diffusion-reverse-chain`
 
-with $p(\mathbf{x}_T) = \mathcal{N}(\mathbf{0}, \mathbf{I})$, a mean $\boldsymbol\mu_{\boldsymbol\theta}$ computed by a network, and fixed variances $\nu_k$ ($\sigma_k$ remains the path's noise scale).
+其中 $p(\mathbf{x}_T) = \mathcal{N}(\mathbf{0}, \mathbf{I})$，均值 $\boldsymbol\mu_{\boldsymbol\theta}$ 由一个网络计算，方差 $\nu_k$ 是固定的（$\sigma_k$ 仍是路径的噪声尺度）。
 
-The density of $\mathbf{x}_0$ is this joint integrated over the latents $\mathbf{x}_{1:T}$, an integral over $T$ copies of the data space that we cannot compute. Any distribution $q(\mathbf{x}_{1:T} \mid \mathbf{x}_0)$ over the latents turns it into an expectation, $p_{\boldsymbol\theta}(\mathbf{x}_0) = \mathbb{E}_{q}\big[p_{\boldsymbol\theta}(\mathbf{x}_{0:T}) / q(\mathbf{x}_{1:T} \mid \mathbf{x}_0)\big]$, and since the logarithm is concave, the logarithm of an average is at least the average of the logarithms (Jensen's inequality). For the negative log-likelihood this gives an upper bound,
+$\mathbf{x}_0$ 的密度是这个联合分布对潜变量 $\mathbf{x}_{1:T}$ 积分的结果，那是对数据空间的 $T$ 份拷贝的积分，我们算不出来。潜变量上的任意分布 $q(\mathbf{x}_{1:T} \mid \mathbf{x}_0)$ 把它变成一个期望，$p_{\boldsymbol\theta}(\mathbf{x}_0) = \mathbb{E}_{q}\big[p_{\boldsymbol\theta}(\mathbf{x}_{0:T}) / q(\mathbf{x}_{1:T} \mid \mathbf{x}_0)\big]$，而因为对数是凹的，平均的对数至少是对数的平均（Jensen 不等式）。对负对数似然，这就给出一个上界，
 
 $$
 \begin{aligned}
@@ -60,16 +60,16 @@ $$
 $$
 :eqlabel:`eq_diffusion-elbo`
 
-This is the *evidence lower bound* (ELBO) of variational inference (:numref:`sec_mdl-latent-em-elbo`) with its sign flipped. In most latent-variable models $q$ has to be learned so that it comes close to the true posterior; here the forward chain supplies it, and nothing about it is learned. The gap in the inequality is $D_{\textrm{KL}}\big(q(\mathbf{x}_{1:T} \mid \mathbf{x}_0) \,\|\, p_{\boldsymbol\theta}(\mathbf{x}_{1:T} \mid \mathbf{x}_0)\big)$, so the bound is tight when the learned reverse chain, given $\mathbf{x}_0$, retraces the forward chain. Averaged over the data, the bound is at least the cross-entropy $\mathbb{E}_{p}[-\log p_{\boldsymbol\theta}(\mathbf{x}_0)] = H(p) + D_{\textrm{KL}}(p \,\|\, p_{\boldsymbol\theta})$, so a model that drops a mode pays on every point of it.
+这是变分推断（variational inference）的*证据下界*（ELBO）（:numref:`sec_mdl-latent-em-elbo`），只是符号反过来。在大多数潜变量模型里，$q$ 必须被学出来，才能接近真实后验；这里前向链把它提供出来，其中没有任何东西是学来的。不等式里的间隙是 $D_{\textrm{KL}}\big(q(\mathbf{x}_{1:T} \mid \mathbf{x}_0) \,\|\, p_{\boldsymbol\theta}(\mathbf{x}_{1:T} \mid \mathbf{x}_0)\big)$，因此当学到的逆向链在给定 $\mathbf{x}_0$ 时重走前向链，界就是紧的。对数据取平均，这个界至少是交叉熵（cross-entropy）$\mathbb{E}_{p}[-\log p_{\boldsymbol\theta}(\mathbf{x}_0)] = H(p) + D_{\textrm{KL}}(p \,\|\, p_{\boldsymbol\theta})$，因此一个丢掉某个模式的模型，在该模式的每一个点上都要付出代价。
 
-To compare the two chains we substitute their factorizations, the product above for $p_{\boldsymbol\theta}$ and $q(\mathbf{x}_{1:T} \mid \mathbf{x}_0) = \prod_k q(\mathbf{x}_k \mid \mathbf{x}_{k-1})$, which splits the bound into one term per step:
+为了比较两条链，我们代入它们的分解，上面那个乘积给 $p_{\boldsymbol\theta}$，而 $q(\mathbf{x}_{1:T} \mid \mathbf{x}_0) = \prod_k q(\mathbf{x}_k \mid \mathbf{x}_{k-1})$，这就把界拆成每步一项：
 
 $$
 L(\mathbf{x}_0) = \mathbb{E}_q\Big[-\log p(\mathbf{x}_T) - \sum_{k=1}^{T} \log \frac{p_{\boldsymbol\theta}(\mathbf{x}_{k-1} \mid \mathbf{x}_k)}{q(\mathbf{x}_k \mid \mathbf{x}_{k-1})}\Big].
 $$
 :eqlabel:`eq_diffusion-elbo-steps`
 
-The $k$-th term cannot yet be read as a divergence, since the learned step goes from $\mathbf{x}_k$ to $\mathbf{x}_{k-1}$ and the forward step the other way. Bayes' rule turns the forward step around. By the Markov property it does not change when we also condition on $\mathbf{x}_0$, and then
+第 $k$ 项还不能读成一个散度，因为学到的步从 $\mathbf{x}_k$ 走到 $\mathbf{x}_{k-1}$，而前向步走另一个方向。Bayes 法则把前向步掉过头来。由马尔可夫性质，当我们再条件于 $\mathbf{x}_0$ 时它不变，于是
 
 $$
 \begin{aligned}
@@ -78,7 +78,7 @@ q(\mathbf{x}_k \mid \mathbf{x}_{k-1}) &= q(\mathbf{x}_k \mid \mathbf{x}_{k-1}, \
 \end{aligned}
 $$
 
-Substituted for $k \ge 2$, the ratios of marginals telescope, $\prod_{k=2}^{T} q(\mathbf{x}_{k-1} \mid \mathbf{x}_0) / q(\mathbf{x}_k \mid \mathbf{x}_0) = q(\mathbf{x}_1 \mid \mathbf{x}_0) / q(\mathbf{x}_T \mid \mathbf{x}_0)$, and the numerator cancels the forward step left over at $k = 1$. Each remaining logarithm is, in expectation, a divergence:
+对 $k \ge 2$ 代入之后，边缘之比套叠起来，$\prod_{k=2}^{T} q(\mathbf{x}_{k-1} \mid \mathbf{x}_0) / q(\mathbf{x}_k \mid \mathbf{x}_0) = q(\mathbf{x}_1 \mid \mathbf{x}_0) / q(\mathbf{x}_T \mid \mathbf{x}_0)$，而分子抵消掉 $k = 1$ 处剩下的前向步。剩下的每一个对数，在期望下都是一个散度：
 
 $$
 \begin{aligned}
@@ -90,7 +90,7 @@ L(\mathbf{x}_0)
 $$
 :eqlabel:`eq_diffusion-elbo-terms`
 
-The *prior term* $L_T$ checks that the chain ends at the Gaussian the sampler starts from, the *denoising terms* $L_{k-1}$ compare each learned step with the *forward posterior*, the reversal of step $k$ for a known clean point, and the *reconstruction term* $L_0$ scores the last step. Conditioning on $\mathbf{x}_0$ makes the forward posterior computable: as a product of two Gaussians in $\mathbf{x}_{k-1}$, the forward step and $q(\mathbf{x}_{k-1} \mid \mathbf{x}_0)$, it is Gaussian (Exercise :exref:`ex_design-space-forward-posterior` completes the square),
+*先验项*（prior term）$L_T$ 检查链是否停在采样器出发的那个高斯上，*去噪项*（denoising term）$L_{k-1}$ 把每一步学到的步与*前向后验*（forward posterior）比较，后者是已知干净点时第 $k$ 步的逆，而*重构项*（reconstruction term）$L_0$ 给最后一步打分。条件于 $\mathbf{x}_0$ 使前向后验可以计算：作为 $\mathbf{x}_{k-1}$ 上两个高斯的乘积，即前向步与 $q(\mathbf{x}_{k-1} \mid \mathbf{x}_0)$，它是高斯的（练习 :exref:`ex_design-space-forward-posterior` 完成配方），
 
 $$
 \begin{aligned}
@@ -101,9 +101,9 @@ q(\mathbf{x}_{k-1} \mid \mathbf{x}_k, \mathbf{x}_0) &= \mathcal{N}\big(\tilde{\b
 $$
 :eqlabel:`eq_diffusion-posterior`
 
-The mean is a weighted average of where the clean point and the noisy point put $\mathbf{x}_{k-1}$, and the variance is below the forward step's $\beta_k$: knowing both ends pins the middle down.
+这个均值是干净点和带噪点把 $\mathbf{x}_{k-1}$ 放在何处的加权平均，而方差低于前向步的 $\beta_k$：知道两端就把中间钉住了。
 
-The prior and denoising terms compare Gaussians, so one formula evaluates them. For isotropic Gaussians in $d$ dimensions,
+先验项和去噪项比较的是高斯，因此一个公式就能算出它们。对 $d$ 维的各向同性高斯，
 
 $$
 \begin{aligned}
@@ -113,42 +113,42 @@ $$
 $$
 :eqlabel:`eq_diffusion-gauss-kl`
 
-a special case of the formula of :numref:`subsec_gan_fit`. The first part charges a wrong variance, the second a wrong mean, measured in units of the second variance.
+这是 :numref:`subsec_gan_fit` 那个公式的特例。第一部分惩罚错误的方差，第二部分惩罚错误的均值，以第二个方差为单位来量。
 
-How large is each term? The smallest case can be worked by hand. Take one coordinate, data drawn from $\mathcal{N}(0, 1)$, a chain of $T = 2$ steps with $\beta_1 = \beta_2 = \tfrac12$, so that $\alpha_1^2 = \tfrac12$ and $\alpha_2^2 = \tfrac14$, and the best possible learned means. The prior term compares the chain's end $\mathcal{N}(\alpha_2 x_0, \tfrac34)$ with $\mathcal{N}(0, 1)$ and equals $x_0^2/8 + 0.019$, or $0.144$ on average: two large steps leave much of $x_0$ behind. The forward posterior of the second step has mean $\tfrac{\sqrt 2}{3}(x_0 + x_2)$ and variance $\tilde\beta_2 = \tfrac13$, and the best learned step replaces $x_0$ in that mean by its best guess from $x_2$, which is still uncertain by a variance of $\tfrac34$. With $\nu_k = \beta_k$, the forward step's own variance, the expected bound is
+每一项有多大？最小的情形可以手算。取一个坐标，数据抽自 $\mathcal{N}(0, 1)$，链有 $T = 2$ 步，且 $\beta_1 = \beta_2 = \tfrac12$，因此 $\alpha_1^2 = \tfrac12$、$\alpha_2^2 = \tfrac14$，并取最好的可学习均值。先验项比较链的终点 $\mathcal{N}(\alpha_2 x_0, \tfrac34)$ 与 $\mathcal{N}(0, 1)$，等于 $x_0^2/8 + 0.019$，平均为 $0.144$：两大步把 $x_0$ 的很大一部分留了下来。第二步的前向后验均值为 $\tfrac{\sqrt 2}{3}(x_0 + x_2)$、方差为 $\tilde\beta_2 = \tfrac13$，而最好的可学习步把该均值里的 $x_0$ 替换成来自 $x_2$ 的最好猜测，这份猜测仍有方差 $\tfrac34$ 的不确定性。取 $\nu_k = \beta_k$，即前向步自己的方差，期望的界是
 
 $$
 \mathbb{E}\, L = \underbrace{0.144}_{L_2} + \underbrace{0.203}_{L_1} + \underbrace{1.072}_{L_0} = 1.419 = \tfrac12 \log(2\pi e),
 $$
 
-the true negative log-likelihood of $\mathcal{N}(0, 1)$: for Gaussian data and these variances, two steps already make the bound exact. The reconstruction term is the easiest to check. Given $x_1$, the clean point is still uncertain by a variance of $\tfrac12$, which is just $\nu_1$, so $L_0 = \tfrac12 \log(2\pi \cdot \tfrac12) + \tfrac12 = 1.072$. With $\nu_2 = \tilde\beta_2$ instead, $L_1$ grows to $0.25$ and the bound to $1.466$. The reason is worth remembering. The forward posterior knows $x_0$, so its variance is small; the learned step from $x_2$ does not, and its variance has to include that uncertainty too. At $T = 1000$ the prior term is nearly zero, each step is small, and the denoising terms carry the training signal.
+这正是 $\mathcal{N}(0, 1)$ 的真实负对数似然：对高斯数据和这些方差，两步已经使界精确。重构项最容易核对。给定 $x_1$，干净点的不确定性仍有方差 $\tfrac12$，恰好是 $\nu_1$，因此 $L_0 = \tfrac12 \log(2\pi \cdot \tfrac12) + \tfrac12 = 1.072$。若改取 $\nu_2 = \tilde\beta_2$，则 $L_1$ 增到 $0.25$，界增到 $1.466$。这个理由值得记住。前向后验知道 $x_0$，所以它的方差小；从 $x_2$ 出发的可学习步并不知道，它的方差还必须包含那份不确定性。在 $T = 1000$ 时先验项几乎为零，每一步都小，训练信号由去噪项承担。
 
-### From the Bound to Weighted Regression
+### 从界到加权回归（From the Bound to Weighted Regression）
 
-Each denoising term compares two Gaussians whose variances do not depend on the network, so by :eqref:`eq_diffusion-gauss-kl` only the distance between the means involves $\boldsymbol\theta$:
+每一个去噪项比较两个方差不依赖于网络的高斯，因此由 :eqref:`eq_diffusion-gauss-kl`，只有均值之间的距离涉及 $\boldsymbol\theta$：
 
 $$
 L_{k-1} = \mathbb{E}_q\Big[\frac{1}{2\nu_k} \big\|\tilde{\boldsymbol\mu}_k(\mathbf{x}_k, \mathbf{x}_0) - \boldsymbol\mu_{\boldsymbol\theta}(\mathbf{x}_k, k)\big\|^2\Big] + \textrm{const},
 $$
 :eqlabel:`eq_diffusion-mean-matching`
 
-where the constant vanishes for $\nu_k = \tilde\beta_k$: each step asks the network for the mean of the forward posterior.
+其中当 $\nu_k = \tilde\beta_k$ 时常数消失：每一步都要求网络给出前向后验的均值。
 
-The network does not have to output that mean directly. Substituting $\mathbf{x}_0 = (\mathbf{x}_k - \sigma_k \boldsymbol\epsilon)/\alpha_k$ into :eqref:`eq_diffusion-posterior` and using $\sigma_k^2 = \beta_k + (1 - \beta_k)\sigma_{k-1}^2$, the coefficients of $\mathbf{x}_k$ combine into $1/\sqrt{1 - \beta_k}$ and the mean becomes
+网络不必直接输出那个均值。把 $\mathbf{x}_0 = (\mathbf{x}_k - \sigma_k \boldsymbol\epsilon)/\alpha_k$ 代入 :eqref:`eq_diffusion-posterior`，并用 $\sigma_k^2 = \beta_k + (1 - \beta_k)\sigma_{k-1}^2$，$\mathbf{x}_k$ 的系数合成 $1/\sqrt{1 - \beta_k}$，均值变成
 
 $$
 \tilde{\boldsymbol\mu}_k = \frac{1}{\sqrt{1 - \beta_k}}\Big(\mathbf{x}_k - \frac{\beta_k}{\sigma_k}\, \boldsymbol\epsilon\Big).
 $$
 :eqlabel:`eq_diffusion-posterior-mean-eps`
 
-Everything here but $\boldsymbol\epsilon$ is known to a network that receives $\mathbf{x}_k$ and $k$, so we let it predict the noise and form its mean the same way,
+这里除了 $\boldsymbol\epsilon$ 之外，接收 $\mathbf{x}_k$ 和 $k$ 的网络全都知道，因此我们让它预测噪声，并以同样的方式形成它的均值，
 
 $$
 \boldsymbol\mu_{\boldsymbol\theta}(\mathbf{x}_k, k) = \frac{1}{\sqrt{1 - \beta_k}}\Big(\mathbf{x}_k - \frac{\beta_k}{\sigma_k}\, \hat{\boldsymbol\epsilon}_{\boldsymbol\theta}(\mathbf{x}_k, k)\Big),
 $$
 :eqlabel:`eq_diffusion-mu-theta`
 
-and the difference of the two means is a multiple of the noise error:
+而两个均值之差是噪声误差的一个倍数：
 
 $$
 \begin{aligned}
@@ -158,13 +158,13 @@ L_{k-1} &= \mathbb{E}_{\mathbf{x}_0, \boldsymbol\epsilon}\Big[\frac{\beta_k^2}{2
 $$
 :eqlabel:`eq_diffusion-lt-eps`
 
-Each term of the bound is the noise regression of :numref:`sec_diffusion-gaussian-paths` at one level, with a weight, for $\nu_k = \tilde\beta_k$ equal to $\beta_k / (2(1 - \beta_k)\sigma_{k-1}^2)$. Over step $k$ the signal-to-noise ratio $\alpha_k^2/\sigma_k^2$ falls by the factor $\sigma_k^2 / ((1 - \beta_k)\sigma_{k-1}^2) = 1 + \beta_k/((1 - \beta_k)\sigma_{k-1}^2)$, so with $\lambda_k = \log(\alpha_k^2/\sigma_k^2)$ the weight is
+界的每一项都是 :numref:`sec_diffusion-gaussian-paths` 在一个水平上的噪声回归，带一个权重，当 $\nu_k = \tilde\beta_k$ 时等于 $\beta_k / (2(1 - \beta_k)\sigma_{k-1}^2)$。经过第 $k$ 步，信噪比 $\alpha_k^2/\sigma_k^2$ 下降一个因子 $\sigma_k^2 / ((1 - \beta_k)\sigma_{k-1}^2) = 1 + \beta_k/((1 - \beta_k)\sigma_{k-1}^2)$，因此令 $\lambda_k = \log(\alpha_k^2/\sigma_k^2)$，权重是
 
 $$
 \frac{\beta_k}{2(1 - \beta_k)\sigma_{k-1}^2} = \tfrac12\big(e^{\lambda_{k-1} - \lambda_k} - 1\big) \approx \tfrac12(\lambda_{k-1} - \lambda_k).
 $$
 
-The bound charges every step by how much it lowers the log-SNR. The cell prints both weights along our VP chain ($T = 1000$), next to half the log-SNR step.
+界按每一步把对数信噪比降低多少来收费。这一格沿我们的 VP 链（$T = 1000$）打印两种权重，旁边是对数信噪比步的一半。
 
 ```{.python .input #design-space-from-the-bound-to-weighted-regression}
 %%tab pytorch, jax
@@ -181,26 +181,26 @@ for k in (2, 10, 100, 500, 1000):
           f'half log-SNR step {dlam / 2:.4f}')
 ```
 
-Where the steps are small, the weight for $\nu_k = \tilde\beta_k$ equals half the log-SNR step, and the weight for $\nu_k = \beta_k$ differs from it only at the start. Both are largest at the first steps, where the log-SNR drops fastest: twice the printed half-steps gives $0.78$ at $k = 2$ and $0.157$ at $k = 10$. No grid of equal time steps escapes this. Even a constant $\beta$ lowers the log-SNR by at least $\log(k/(k-1))$ at step $k$, which is $\log 2 \approx 0.69$ at $k = 2$ and $\log(10/9) \approx 0.105$ at $k = 10$; our $\beta$ grows along the chain, and our first steps drop by more. After the first few dozen steps both weights stay near $0.01$ or below. The simple loss of :numref:`sec_diffusion-gaussian-paths`,
+在步很小的地方，$\nu_k = \tilde\beta_k$ 的权重等于对数信噪比步的一半，而 $\nu_k = \beta_k$ 的权重只在开头与它不同。两者都在最初几步最大，那里对数信噪比掉得最快：把打印出来的半步乘二，得到 $0.78$（在 $k = 2$）和 $0.157$（在 $k = 10$）。没有任何等时间步的网格能躲开这一点。即使常数 $\beta$ 也至少把对数信噪比降低 $\log(k/(k-1))$（第 $k$ 步），即 $\log 2 \approx 0.69$（$k = 2$）和 $\log(10/9) \approx 0.105$（$k = 10$）；我们的 $\beta$ 沿链增长，最初几步掉得更多。最初几十步之后，两种权重都停在 $0.01$ 附近或以下。:numref:`sec_diffusion-gaussian-paths` 的简单损失（simple loss），
 
 $$
 L_{\textrm{simple}}(\boldsymbol\theta) = \mathbb{E}_{k,\, \mathbf{x}_0,\, \boldsymbol\epsilon}\, \big\|\boldsymbol\epsilon - \hat{\boldsymbol\epsilon}_{\boldsymbol\theta}(\alpha_k \mathbf{x}_0 + \sigma_k \boldsymbol\epsilon, k)\big\|^2,
 $$
 
-with $k$ uniform on $\{1, \ldots, T\}$, sets every weight to one and so neglects the least noisy steps relative to the bound. :citet:`ho2020denoising` found that it nevertheless gives better samples. Those steps hold the finest details of an image (:numref:`subsec_diffusion-design-space-scales`), which a likelihood counts in full and a viewer hardly notices.
+其中 $k$ 在 $\{1, \ldots, T\}$ 上均匀，把每个权重都设成一，因此相对于界，它忽视了噪声最少的那些步。:citet:`ho2020denoising` 发现它仍然给出更好的样本。那些步保存着图像最细的细节（:numref:`subsec_diffusion-design-space-scales`），似然把它们全额计入，而观看者几乎注意不到。
 
-As the steps shrink, the weighted sum becomes an integral over the log-SNR,
+随着步缩小，加权和变成对数信噪比上的一个积分，
 
 $$
 L(\mathbf{x}_0) \to \frac12 \int_{\lambda_{\min}}^{\lambda_{\max}} \mathbb{E}_{\boldsymbol\epsilon}\big\|\boldsymbol\epsilon - \hat{\boldsymbol\epsilon}_{\boldsymbol\theta}(\mathbf{x}_\lambda, \lambda)\big\|^2\, d\lambda + L_T + L_0,
 $$
 :eqlabel:`eq_diffusion-elbo-continuous`
 
-where $\mathbf{x}_\lambda$ is the point of the path with log-SNR $\lambda$ :cite:`Kingma.Salimans.Poole.ea.2021`, from $\lambda_{\max}$ at the smallest noise level to $\lambda_{\min}$ at the path's end. In words, the bound is the noise error integrated over the log-SNR with weight one, plus the two end terms. The limit needs steps small in $\lambda$, which the chain's grid lacks at the data end: from the first step to the second the log-SNR falls by more than $\log 2$, whatever $T$ is. There the chain's bound is loose (Exercise :exref:`ex_design-space-weights-of-the-bound`).
+其中 $\mathbf{x}_\lambda$ 是路径上对数信噪比为 $\lambda$ 的那个点 :cite:`Kingma.Salimans.Poole.ea.2021`，从最小噪声水平处的 $\lambda_{\max}$ 到路径终点的 $\lambda_{\min}$。用话说，界就是权重为一的、在对数信噪比上积分的噪声误差，再加上两个端项。这个极限需要在 $\lambda$ 上步很小，而链的网格在数据端做不到：从第一步到第二步，对数信噪比下降超过 $\log 2$，不论 $T$ 是多少。那里链的界是松的（练习 :exref:`ex_design-space-weights-of-the-bound`）。
 
-### A Number for the Mixture
+### 混合的一个数（A Number for the Mixture）
 
-Two numbers measure the likelihood of a trained network. The bound :eqref:`eq_diffusion-elbo-continuous` belongs to the stochastic reverse process. The probability-flow ODE of :numref:`sec_diffusion-integration` is a deterministic map from noise to data, and its density follows by a change of variables. For the exact field the two agree; for a trained network they need not. We train a noise predictor on the VP path with the mixture recipe of :numref:`sec_diffusion-gaussian-paths` for $20{,}000$ steps.
+两个数度量一个训练好的网络的似然。界 :eqref:`eq_diffusion-elbo-continuous` 属于随机的逆向过程。:numref:`sec_diffusion-integration` 的概率流常微分方程是从噪声到数据的确定性映射，它的密度由变量替换得出。对精确的场，两者一致；对训练好的网络，不必一致。我们在 VP 路径上用 :numref:`sec_diffusion-gaussian-paths` 的混合配方训练一个噪声预测器，共 $20{,}000$ 步。
 
 ```{.python .input #design-space-a-number-for-the-mixture}
 %%tab pytorch
@@ -223,13 +223,13 @@ _, ema, _ = d2l.train_regression(
     cosine=True, ema_half_life=700)
 ```
 
-Along a trajectory of $d\mathbf{x}/dt = \mathbf{u}_t(\mathbf{x})$ the log-density changes at the rate $-\nabla \cdot \mathbf{u}_t$: where the flow spreads points apart, the density thins. This is the instantaneous change of variables of :numref:`sec_mdl-continuous-normalizing-flows`. Integrating from a data point at a small time $t_{\min}$ to $t = 1$, where the density is a standard Gaussian, gives
+沿 $d\mathbf{x}/dt = \mathbf{u}_t(\mathbf{x})$ 的一条轨迹，对数密度以速率 $-\nabla \cdot \mathbf{u}_t$ 变化：流把点摊开的地方，密度变稀。这就是 :numref:`sec_mdl-continuous-normalizing-flows` 的瞬时变量替换。从一个小时刻 $t_{\min}$ 处的数据点积分到 $t = 1$，那里密度是标准高斯，得到
 
 $$
 \log p(\mathbf{x}_{t_{\min}}) = \log \mathcal{N}(\mathbf{x}_1; \mathbf{0}, \mathbf{I}) + \int_{t_{\min}}^{1} \nabla \cdot \mathbf{u}_t(\mathbf{x}_t)\, dt.
 $$
 
-`pf_nll` integrates the point and its accumulated divergence together on 100 steps that crowd toward the data, where the field changes fastest. It uses the classical fourth-order Runge--Kutta method (:numref:`sec_mdl-euler-runge-kutta`), a relative of Heun's method of :numref:`sec_diffusion-samplers` that evaluates the field four times per step. The velocity comes from the noise prediction through the conversions of :numref:`sec_diffusion-gaussian-paths`. The divergence is the trace of the $2 \times 2$ Jacobian, one forward-mode derivative per coordinate; in $d$ dimensions that is $d$ derivatives per evaluation, which is why an image needs a cheaper estimate (Exercise :exref:`ex_design-space-hutchinson`). We start at $t_{\min} = 0.001$, where the noise is about $1\%$ of the signal, and take the mixture's exact noise prediction as the reference.
+`pf_nll` 把这个点和它累积的散度一起积分，用 100 步、向数据端挤密，那里场变得最快。它使用经典的四阶 Runge--Kutta 法（:numref:`sec_mdl-euler-runge-kutta`），是 :numref:`sec_diffusion-samplers` 的 Heun 法的亲戚，每步把场求值四次。速度由噪声预测经 :numref:`sec_diffusion-gaussian-paths` 的转换得到。散度是 $2 \times 2$ Jacobian 的迹，每个坐标一次前向模式导数；在 $d$ 维里那就是每次求值 $d$ 次导数，这就是一幅图像需要更便宜的估计的原因（练习 :exref:`ex_design-space-hutchinson`）。我们从 $t_{\min} = 0.001$ 出发，那里噪声大约是信号的 $1\%$，并把混合的精确噪声预测当作参照。
 
 ```{.python .input #design-space-a-number-for-the-mixture-1}
 %%tab pytorch
@@ -294,10 +294,7 @@ def pf_nll(eps_fn, path, x, t_min=1e-3, steps=100):
     return (x ** 2).sum(1) / 2 + x.shape[1] / 2 * math.log(2 * math.pi) - div
 ```
 
-We now draw 20,000 test points from `mix` and run `pf_nll` on the first 4,000
-with both the exact noise predictor `eps_exact` and the trained network `ema`,
-comparing their probability-flow negative log-likelihoods against the true
-`-mix.log_prob(test)`:
+现在我们从 `mix` 抽取 20,000 个测试点，并对前 4,000 个运行 `pf_nll`，同时用精确噪声预测器 `eps_exact` 和训练好的网络 `ema`，把它们的概率流负对数似然与真实的 `-mix.log_prob(test)` 比较：
 
 ```{.python .input #design-space-a-number-for-the-mixture-2}
 %%tab pytorch
@@ -324,17 +321,17 @@ print(f'flow, exact field - true: {mean_se(pf_exact - nll[:4000])}')
 print(f'flow, network - exact field: {mean_se(pf_net - pf_exact)}')
 ```
 
-The exact field's flow reproduces the true 2.5 nats per point to about four decimals, which checks the integrator. The trained network's negative log-likelihood lies within a few thousandths of a nat of it, a paired difference with a standard error of about a thousandth. The network has learned the density, not only how to sample from it.
+精确场的流把真实的每点 2.5 奈特（nat）再现到大约四位小数，这检验了积分器。训练好的网络的负对数似然与它相差不到千分之几奈特，配对差的标准误差（standard error）大约是千分之一。网络学到了密度，而不只是如何从中采样。
 
-The bound needs its two end terms. The prior term is about $\tfrac12 \alpha_1^2 \|\mathbf{x}_0\|^2 \approx 2 \cdot 10^{-4}$ nats. The last step outputs a Gaussian around $\hat{\mathbf{x}}_0$ with the variance $e^{-\lambda_{\max}} = \sigma^2/\alpha^2$ of the smallest noise level, and since $\mathbf{x}_0 - \hat{\mathbf{x}}_0 = (\sigma/\alpha)(\hat{\boldsymbol\epsilon} - \boldsymbol\epsilon)$,
+界需要它的两个端项。先验项大约是 $\tfrac12 \alpha_1^2 \|\mathbf{x}_0\|^2 \approx 2 \cdot 10^{-4}$ 奈特。最后一步在 $\hat{\mathbf{x}}_0$ 周围输出一个高斯，方差是最小噪声水平的 $e^{-\lambda_{\max}} = \sigma^2/\alpha^2$，而因为 $\mathbf{x}_0 - \hat{\mathbf{x}}_0 = (\sigma/\alpha)(\hat{\boldsymbol\epsilon} - \boldsymbol\epsilon)$，
 
 $$
 L_0 = \frac{d}{2} \log\big(2\pi e^{-\lambda_{\max}}\big) + \frac12\, \mathbb{E}\big\|\boldsymbol\epsilon - \hat{\boldsymbol\epsilon}_{\boldsymbol\theta}(\mathbf{x}_{t_{\min}}, t_{\min})\big\|^2 .
 $$
 
-We can predict the split before the cell prints it. In two dimensions at a noise level of $0.01$ the first part is about $-7.3$ nats, the log-normalizer of a very narrow Gaussian. The second is about $1$, half the expected squared error of a network that cannot tell noise this small from the data's own variation, so $L_0 \approx -6.3$. If the whole bound is near 2.5 nats, the integral alone must be about $2.5 + 6.3 \approx 8.8$ nats. Neither part is a likelihood; only the sum bounds one.
+我们可以在这一格打印之前预言这个拆分。在二维、噪声水平为 $0.01$ 时，第一部分大约是 $-7.3$ 奈特，一个非常窄的高斯的对数归一化常数。第二部分大约是 $1$，一个分不清这么小的噪声与数据自身变化的网络，其期望平方误差的一半，因此 $L_0 \approx -6.3$。若整个界接近 2.5 奈特，单是积分就必须大约是 $2.5 + 6.3 \approx 8.8$ 奈特。两部分都不是似然；只有和才给一个似然加界。
 
-`bound` estimates the integral by Monte Carlo, with $\lambda$ uniform and stratified. Pinning the bound down to $0.01$ nats takes a few million network evaluations. The difference between two predictors takes far fewer when both see the same points, levels and noise, because most of the Monte Carlo noise is then common to both and cancels (:numref:`subsec_mdl-paired-comparisons`); `bound` therefore evaluates a list of predictors on shared draws.
+`bound` 用 Monte Carlo 估计这个积分，$\lambda$ 均匀并分层。把界钉到 $0.01$ 奈特需要几百万次网络求值。两个预测器之间的差，当两者看到相同的点、水平和噪声时，需要的次数少得多，因为大部分 Monte Carlo 噪声那时是两者共有的，会抵消（:numref:`subsec_mdl-paired-comparisons`）；因此 `bound` 在共享的抽取上对一列预测器求值。
 
 ```{.python .input #design-space-a-number-for-the-mixture-3}
 %%tab pytorch
@@ -409,11 +406,11 @@ print(f'bound, exact field - true: {mean_se(b_exact - nll)}')
 print(f'bound, network - exact field: {mean_se(b_net - b_exact)}')
 ```
 
-The cell confirms the prediction: an integral of about 8.75 nats and end terms of about $-6.3$. For the exact field the bound minus the true negative log-likelihood, paired point by point over all 20,000 test points, is zero within its standard error of $0.015$, so with the best possible predictor the continuous bound shows no gap at that precision. The network's bound lies about half a hundredth of a nat above the exact field's, a paired difference resolved to half a thousandth. Both measures agree: on the mixture this network is within half a hundredth of a nat of maximum likelihood.
+这一格证实了预言：积分大约 8.75 奈特，端项大约 $-6.3$。对精确的场，界减去真实负对数似然，在全部 20,000 个测试点上逐点配对，在其标准误差 $0.015$ 以内为零，因此用最好的可能预测器，连续界在那个精度上没有间隙。网络的界大约比精确场的高出半个百分之一奈特，配对差分辨到半个千分之一。两种度量一致：在这个混合上，这个网络离最大似然不到半个百分之一奈特。
 
-### The Simple Loss against the Bound
+### 简单损失对照界（The Simple Loss against the Bound）
 
-That result does not yet answer the opening question. With capacity to spare, every weighting that covers all levels has the same minimizer, the exact noise prediction, so any of them would land this close. The weighting can matter only when the network is too small to be exact everywhere; it then decides where the error goes. We therefore train noise predictors with two weightings, the simple loss and the bound's own ($\lambda$ uniform, which `bound_loss` draws through `time_at`), at full width and with 32 hidden units, from two seeds each. Each of the eight models gets 10,000 steps, half the budget of the model above, to keep the experiment affordable. Before reading the result we can guess it. At full width the two weightings should nearly agree. At 32 units the bound-weighted model should have the lower bound, since that is what it is trained on. The simple loss spends far fewer of its draws on nearly clean points and more on the noisy levels, which every sample and every flow trajectory crosses, so it may do better there.
+这个结果还没有回答开头的问题。在容量有余时，每一种覆盖全部水平的加权都有同一个最小化者，即精确的噪声预测，因此其中任何一种都会落得这么近。加权只有在网络太小、不能处处精确时才要紧；那时它决定误差去向哪里。因此我们用两种加权训练噪声预测器，简单损失和界自己的（$\lambda$ 均匀，`bound_loss` 通过 `time_at` 来抽取），在全宽度和 32 个隐藏单元上，各从两个种子出发。八个模型各得 10,000 步，是上面那个模型预算的一半，以使实验负担得起。在读结果之前我们可以猜。在全宽度上两种加权应当几乎一致。在 32 个单元上，按界加权的模型应当有更低的界，因为那就是它被训练的东西。简单损失把它的抽取远远更少地花在几乎干净的点上，更多地花在噪声水平上，而每一个样本和每一条流轨迹都经过那里，因此它可能在那里做得更好。
 
 ```{.python .input #design-space-a-number-for-the-mixture-4}
 %%tab pytorch
@@ -465,7 +462,7 @@ for width in (256, 32):
                 jax.random.key(seed), cosine=True, ema_half_life=700)[1]
 ```
 
-Each model is scored three ways: by the bound and by the flow likelihood, each as a paired difference from the exact field on the test points, and by its samples, drawn with the ancestral chain from shared noise and scored under the true density. For the samples we report their mean negative log-likelihood under the true density and the fraction of strays, points more than three standard deviations from every mode; the data themselves score about 2.47 nats and 1%.
+每个模型用三种方式打分：用界，以及用流似然，各自作为测试点上相对精确场的配对差，还有用它的样本，从共享噪声用祖先链抽取，并在真实密度下打分。对样本，我们报告它们在真实密度下的平均负对数似然，以及游离点（stray）的比例，即离每一个模式都超过三个标准差的点；数据本身大约得分 2.47 奈特和 1%。
 
 ```{.python .input #design-space-a-number-for-the-mixture-5}
 %%tab pytorch
@@ -511,17 +508,17 @@ for (width, name), (r0, r1) in rows.items():
 print(f'data {"":36}{mix.nll(test):7.3f}{mix.summary(test)["stray"]:14.3f}')
 ```
 
-At full width the weighting matters little. All four models lie within two hundredths of a nat of the exact field on both measures, and their samples cannot be told apart, with stray fractions close to the data's. Each weighting is already ahead on its own measure, though, by one to five thousandths of a nat on the bound and by half a hundredth to a hundredth on the flow. At 32 units the split grows and reaches the samples. The bound-weighted model has the lower bound, by one to two hundredths of a nat. The simple loss, which is no bound on the likelihood, nonetheless gives the better flow likelihood, its negative log-likelihood lower by one to two hundredths, and the better samples: a sample negative log-likelihood lower by two to six hundredths and fewer strays, about 1.5 to 1.8% against 2.0 to 2.3%. On this mixture, training on the bound did not give the small network its best likelihood. The likely reason is the one we guessed, where the draws go: uniform $\lambda$ on $[-10.05, 9.12]$ puts about $7/19$, more than a third, of the bound's draws above $\lambda = 2$, where the point is nearly clean, and uniform $t$ on our VP path puts about a tenth there.
+在全宽度上加权关系不大。四个模型在两种度量上都落在精确场的百分之二奈特以内，它们的样本无法区分，游离比例接近数据的。不过每一种加权已经在它自己的度量上领先，界上领先千分之一到千分之五奈特，流上领先半个百分之一到一个百分之一。在 32 个单元上分裂变大，并到达样本。按界加权的模型有更低的界，低一个到两个百分之一奈特。简单损失并不是似然的界，却给出更好的流似然，其负对数似然低一个到两个百分之一，以及更好的样本：样本负对数似然低两个到六个百分之一，游离点更少，大约 1.5% 到 1.8%，对照 2.0% 到 2.3%。在这个混合上，在界上训练并没有给小网络它最好的似然。很可能的原因就是我们猜的那个，即抽取去向哪里：均匀的 $\lambda$，范围是 $[-10.05, 9.12]$，把界的抽取中大约 $7/19$、超过三分之一放在 $\lambda = 2$ 以上，那里点几乎是干净的，而我们 VP 路径上均匀的 $t$ 只把大约十分之一放在那里。
 
-So the answer to the opening question is no, with a qualification. The simple loss is not the likelihood bound but the bound's integrand under another weight. With capacity to spare the weight moves either likelihood by about a hundredth of a nat at most; with little capacity it decides between a better bound on one side and a better flow likelihood and better samples on the other.
+因此对开头那个问题的回答是否定的，带一个限定。简单损失不是似然界，而是另一种权重下界的被积函数。在容量有余时，权重使任一似然最多移动大约一个百分之一奈特；在容量很少时，它在一边更好的界、另一边更好的流似然和更好的样本之间做决定。
 
-## Objectives as Weightings
+## 作为加权的目标（Objectives as Weightings）
 
-The bound weights each unit of log-SNR equally, the simple loss each step of the chain, and flow matching regresses a velocity on another path. In a common variable these are one objective with three weightings.
+界对对数信噪比的每一单位同等加权，简单损失对链的每一步同等加权，而流匹配在另一条路径上回归一个速度。在一个共同的变量里，这些是带三种加权的同一个目标。
 
-### The Log-SNR Form
+### 对数信噪比形式（The Log-SNR Form）
 
-Each of our losses draws a time $t$, forms $\mathbf{x}_t$, and takes the squared error of a target. At fixed $\mathbf{x}_t$ every target is affine in the noise prediction, with a scalar slope that depends only on $t$, so each squared error is $c(t)\, \|\hat{\boldsymbol\epsilon} - \boldsymbol\epsilon\|^2$ for a factor $c(t)$ set by the target and the path. Changing the variable from $t$ to $\lambda$ gives the form of :citet:`Kingma.Gao.2023`,
+我们的每一种损失都抽取一个时刻 $t$，形成 $\mathbf{x}_t$，并取一个目标的平方误差。在固定的 $\mathbf{x}_t$ 上，每一个目标都是噪声预测的仿射函数，斜率是只依赖于 $t$ 的标量，因此每一个平方误差都是 $c(t)\, \|\hat{\boldsymbol\epsilon} - \boldsymbol\epsilon\|^2$，因子 $c(t)$ 由目标和路径决定。把变量从 $t$ 换成 $\lambda$，就得到 :citet:`Kingma.Gao.2023` 的形式，
 
 $$
 \begin{aligned}
@@ -531,27 +528,27 @@ w(\lambda) &= 2\, c(t)\, p(t) \left|\frac{dt}{d\lambda}\right|,
 $$
 :eqlabel:`eq_diffusion-weighted-loss`
 
-where $p(t)$ is the density of training times. A loss is thus described completely by one function, how much it cares about the noise error at each log-SNR. The bound :eqref:`eq_diffusion-elbo-continuous` is the weighting $w \equiv 1$.
+其中 $p(t)$ 是训练时刻的密度。因此一种损失被一个函数完全描述：它在每个对数信噪比上对噪声误差有多在意。界 :eqref:`eq_diffusion-elbo-continuous` 就是加权 $w \equiv 1$。
 
-The expectation inside the integral does not depend on the path: at the same $\lambda$ two paths hold the same noisy point up to scale (:numref:`sec_diffusion-gaussian-paths`), so the network faces the same prediction problem. A schedule thus enters $\mathcal{L}_w$ only through the weighting and the endpoints $\lambda_{\min}$ and $\lambda_{\max}$; for the bound, schedules with the same endpoints give the same loss :cite:`Kingma.Salimans.Poole.ea.2021`.
+积分里面的期望不依赖于路径：在同一个 $\lambda$ 上，两条路径所持的带噪点直到尺度都相同（:numref:`sec_diffusion-gaussian-paths`），因此网络面对同一个预测问题。于是调度进入 $\mathcal{L}_w$ 只通过加权和端点 $\lambda_{\min}$ 与 $\lambda_{\max}$；对界而言，端点相同的调度给出相同的损失 :cite:`Kingma.Salimans.Poole.ea.2021`。
 
-As the smallest worked case, take the noise loss with uniform $t$ on the linear path, $c = p = 1$. There $\sigma_t/\alpha_t = t/(1 - t) = e^{-\lambda/2}$, so $t = 1/(1 + e^{\lambda/2})$ and $|dt/d\lambda| = \tfrac18 \operatorname{sech}^2(\lambda/4)$. The weighting $w(\lambda) = \tfrac14 \operatorname{sech}^2(\lambda/4)$ is a bump centered at $\lambda = 0$, where signal and noise are equally strong, decaying like $e^{-|\lambda|/2}$ on both sides.
+作为最小的可算情形，取线性路径上 $t$ 均匀的噪声损失，$c = p = 1$。那里 $\sigma_t/\alpha_t = t/(1 - t) = e^{-\lambda/2}$，因此 $t = 1/(1 + e^{\lambda/2})$，且 $|dt/d\lambda| = \tfrac18 \operatorname{sech}^2(\lambda/4)$。加权 $w(\lambda) = \tfrac14 \operatorname{sech}^2(\lambda/4)$ 是一个以 $\lambda = 0$ 为中心的峰，那里信号与噪声同样强，两侧像 $e^{-|\lambda|/2}$ 那样衰减。
 
-### Weightings of Published Objectives
+### 已发表目标的加权（Weightings of Published Objectives）
 
-The other objectives need two conversions. On the VP path the $\mathbf{v}$-target of :citet:`Salimans.Ho.2022` satisfies $\hat{\mathbf{v}} - \mathbf{v} = (\hat{\boldsymbol\epsilon} - \boldsymbol\epsilon)/\alpha_t$, so $c = 1/\alpha_t^2 = 1 + e^{-\lambda}$. The velocity on the linear path satisfies the same relation, and there $1/\alpha_t = 1 + e^{-\lambda/2}$. With uniform $t$ this gives the following weightings, each up to a constant factor (Exercise :exref:`ex_design-space-implied-weighting` derives them). The EDM row, which draws its own levels, uses the data's scale $\sigma_{\mathrm{data}}$, defined with EDM below.
+其他目标需要两次转换。在 VP 路径上，:citet:`Salimans.Ho.2022` 的 $\mathbf{v}$ 目标满足 $\hat{\mathbf{v}} - \mathbf{v} = (\hat{\boldsymbol\epsilon} - \boldsymbol\epsilon)/\alpha_t$，因此 $c = 1/\alpha_t^2 = 1 + e^{-\lambda}$。线性路径上的速度满足同一个关系，而那里 $1/\alpha_t = 1 + e^{-\lambda/2}$。在 $t$ 均匀时，这给出下面的加权，每一个都直到一个常数因子（练习 :exref:`ex_design-space-implied-weighting` 推导它们）。EDM 那一行抽取它自己的水平，使用数据的尺度 $\sigma_{\mathrm{data}}$，其定义见下面的 EDM。
 
-| objective | path and noise levels | $w(\lambda)$ |
+| 目标 | 路径与噪声水平 | $w(\lambda)$ |
 |---|---|---|
-| bound (ELBO) | any path | $1$ |
-| noise, DDPM | VP, linear $\beta$, $t$ uniform | $\lvert dt/d\lambda\rvert$ |
-| noise | linear, $t$ uniform | $\operatorname{sech}^2(\lambda/4)$, a bump at $\lambda = 0$ |
-| noise | cosine, $t$ uniform | $\operatorname{sech}(\lambda/2)$ |
-| $\mathbf{v}$ | cosine, $t$ uniform | $e^{-\lambda/2}$ |
-| velocity (flow matching) | linear, $t$ uniform | $e^{-\lambda/2}$ |
+| 界（ELBO） | 任意路径 | $1$ |
+| 噪声，DDPM | VP，线性 $\beta$，$t$ 均匀 | $\lvert dt/d\lambda\rvert$ |
+| 噪声 | 线性，$t$ 均匀 | $\operatorname{sech}^2(\lambda/4)$，在 $\lambda = 0$ 处的一个峰 |
+| 噪声 | 余弦，$t$ 均匀 | $\operatorname{sech}(\lambda/2)$ |
+| $\mathbf{v}$ | 余弦，$t$ 均匀 | $e^{-\lambda/2}$ |
+| 速度（流匹配） | 线性，$t$ 均匀 | $e^{-\lambda/2}$ |
 | EDM | $\log(\sigma_t/\alpha_t) \sim \mathcal{N}(-1.2, 1.2^2)$ | $\mathcal{N}(\lambda; 2.4, 2.4^2)\,(e^{-\lambda} + \sigma_{\mathrm{data}}^2)$ |
 
-Algebra of this kind is easy to get wrong by a factor, so let us have the computer check two rows and the peak of the DDPM weighting. `weighting` computes $w(\lambda)$ for uniform $t$ without any algebra: the factor $c(t)$ is the squared slope of a target in the predicted noise, which `x0_eps` and `target` give at a fixed $\mathbf{x}_t$, and $d\lambda/dt$ comes by forward-mode differentiation, as in `rates`.
+这类代数很容易错一个因子，因此让计算机核对两行，以及 DDPM 加权的峰。`weighting` 计算 $w(\lambda)$，针对均匀的 $t$，不做任何代数：因子 $c(t)$ 是目标在预测噪声里的斜率的平方，`x0_eps` 和 `target` 在固定的 $\mathbf{x}_t$ 上给出它，而 $d\lambda/dt$ 由前向模式微分得到，如同 `rates`。
 
 ```{.python .input #design-space-weightings-of-published-objectives}
 %%tab pytorch
@@ -607,45 +604,45 @@ peak = fine[weighting(vp, 'eps', fine).argmax()]
 print(f'noise, VP path: largest weight at lambda = {peak:.1f}')
 ```
 
-The velocity weighting is $e^{-\lambda/2}$ to every printed digit, and the $\mathbf{v}$ weighting is the same curve times $0.64$ from $\lambda = -8$ to $4$. The constant, $0.642$ at the noisy end, is $2 \cdot 1.008/\pi$. Our cosine path is that of :citet:`Nichol.Dhariwal.2021`, $\alpha_t \propto \cos\big(\tfrac{\pi}{2}(t + 0.008)/1.008\big)$ with a small offset of $0.008$ and rescaled to start at one, so its angle advances slightly more slowly than that of $\cos\frac{\pi t}{2}$. The offset matters only where the point is nearly clean, and there the ratio falls, to $0.62$ at $\lambda = 6$ and $0.53$ at $\lambda = 8$. Up to a constant and that clean end, then, $\mathbf{v}$-prediction on the cosine path and flow matching on the linear path are the same objective :cite:`Gao.Hoogeboom.Heek.ea.2024`. The noise loss on the VP path peaks at $\lambda = -0.9$, a little on the noisy side of the point where signal and noise are equal. The velocity and noise models of :numref:`sec_diffusion-gaussian-paths` differ in their weighting, not in what they learn (:numref:`fig_diffusion-weightings`).
+速度加权在每一个打印出来的数位上都是 $e^{-\lambda/2}$，而 $\mathbf{v}$ 加权是同一条曲线乘上 $0.64$，从 $\lambda = -8$ 到 $4$。那个常数，在噪声端是 $0.642$，等于 $2 \cdot 1.008/\pi$。我们的余弦路径是 :citet:`Nichol.Dhariwal.2021` 的那条，$\alpha_t \propto \cos\big(\tfrac{\pi}{2}(t + 0.008)/1.008\big)$，带一个 $0.008$ 的小偏移，并重缩放到从一开始，因此它的角度比 $\cos\frac{\pi t}{2}$ 的前进得略慢。偏移只在点几乎干净的地方要紧，而那里比值下降，降到 $0.62$（在 $\lambda = 6$）和 $0.53$（在 $\lambda = 8$）。因此直到一个常数和那个干净端，余弦路径上的 $\mathbf{v}$ 预测与线性路径上的流匹配是同一个目标 :cite:`Gao.Hoogeboom.Heek.ea.2024`。VP 路径上的噪声损失在 $\lambda = -0.9$ 达到峰，略偏于信号与噪声相等的那一点的噪声一侧。:numref:`sec_diffusion-gaussian-paths` 的速度模型与噪声模型差别在加权，不在它们学什么（:numref:`fig_diffusion-weightings`）。
 
-![Diffusion objectives as weightings of the noise error over the log signal-to-noise ratio $\lambda$. (a) $w(\lambda)$ on a logarithmic scale: the bound is flat, the noise loss on the linear-$\beta$ VP path peaks near $\lambda \approx -1$, $\mathbf{v}$-prediction and flow matching share the curve $e^{-\lambda/2}$, and EDM's weighting (with the paper's $\sigma_{\mathrm{data}} = 0.5$) is a bump. (b) The density of $\lambda$ under uniform $t$ on the three paths, and under the logit-normal times of :citet:`Esser.Kulal.Blattmann.ea.2024` on the linear path.](../img/mdl-diffusion-weightings.svg)
+![扩散目标作为噪声误差在对数信噪比 $\lambda$ 上的加权。(a) 对数尺度上的 $w(\lambda)$：界是平的，线性 $\beta$ 的 VP 路径上的噪声损失在 $\lambda \approx -1$ 附近达到峰，$\mathbf{v}$ 预测与流匹配共享曲线 $e^{-\lambda/2}$，而 EDM 的加权（用论文的 $\sigma_{\mathrm{data}} = 0.5$）是一个峰。(b) 三条路径上 $\lambda$ 的密度，在均匀 $t$ 之下，以及线性路径上 :citet:`Esser.Kulal.Blattmann.ea.2024` 的 logit 正态（logit-normal）时刻之下的密度。](../img/mdl-diffusion-weightings.svg)
 :label:`fig_diffusion-weightings`
 
-Which of these weightings are likelihood bounds? Surprisingly, more than one. A weighting that is one below some level $\mu$ and zero above is the bound :eqref:`eq_diffusion-elbo-continuous` for data noised to log-SNR $\mu$: such data start the path at $\mu$, so only the levels below $\mu$ remain in their bound. A weighting that falls monotonically in $\lambda$ is a positive mixture of such steps. Such an $\mathcal{L}_w$ is therefore the bound for data augmented with Gaussian noise of a random level :cite:`Kingma.Gao.2023`. For $w = e^{-\lambda/2}$ the mixing density, $-w'(\mu) = \tfrac12 e^{-\mu/2}$, grows toward low log-SNR, so $\mathbf{v}$-prediction and flow matching are likelihood training of data noised to a random level, mostly a heavy one. They train the coarse structure that survives heavy noise and give the finest detail, which dominates a likelihood, little weight. DDPM's noise loss and EDM's weighting both peak, and they are not bounds of this kind at all.
+这些加权里哪些是似然界？令人惊讶的是，不止一个。在某个水平 $\mu$ 以下为一、以上为零的加权，就是被加噪到对数信噪比 $\mu$ 的数据的界 :eqref:`eq_diffusion-elbo-continuous`：这样的数据在 $\mu$ 处开始路径，因此它们的界里只剩下 $\mu$ 以下的水平。在 $\lambda$ 上单调下降的加权是这样一些台阶的正混合。这样的 $\mathcal{L}_w$ 因此是用随机水平的高斯噪声增广后的数据的界 :cite:`Kingma.Gao.2023`。对 $w = e^{-\lambda/2}$，混合密度 $-w'(\mu) = \tfrac12 e^{-\mu/2}$ 向低对数信噪比增长，因此 $\mathbf{v}$ 预测和流匹配是对加噪到随机水平、大多是很重的水平的数据做似然训练。它们训练在重噪声下仍存活的粗结构，而给最细的细节很少的权重，那些细节支配着一个似然。DDPM 的噪声损失和 EDM 的加权都有峰，它们根本不是这类界。
 
-### The Time Distribution as Importance Sampling
+### 作为重要性采样的时间分布（The Time Distribution as Importance Sampling）
 
-Training times enter :eqref:`eq_diffusion-weighted-loss` only through the product $w(\lambda) = 2c\, p\, |dt/d\lambda|$. In principle the density of training times and the weighting are separate choices: for $\lambda$ drawn from any density $p(\lambda)$ that covers the range,
+训练时刻进入 :eqref:`eq_diffusion-weighted-loss` 只通过乘积 $w(\lambda) = 2c\, p\, |dt/d\lambda|$。原则上，训练时刻的密度和加权是分开的选择：对抽取的 $\lambda$，其密度 $p(\lambda)$ 任意、只要覆盖该范围，
 
 $$
 \mathcal{L}_w = \mathbb{E}_{\lambda \sim p}\Big[\frac{w(\lambda)}{2\, p(\lambda)}\, \mathbb{E}\big\|\hat{\boldsymbol\epsilon}_{\boldsymbol\theta}(\mathbf{x}_\lambda, \lambda) - \boldsymbol\epsilon\big\|^2\Big],
 $$
 
-the importance-sampling identity of :numref:`sec_mdl-bayes-importance`, so $p(\lambda)$ changes only the variance of the estimate. The choice still matters. Uniform $t$ on the linear-$\beta$ VP path spends almost half its draws below $\lambda = -3$ (panel (b) of :numref:`fig_diffusion-weightings`), where the bound's integrand is small: $\mathbf{x}_t$ there is nearly the noise itself, and predicting the noise from it is easy. :citet:`Nichol.Dhariwal.2021` moved to the cosine path for this reason. To estimate the bound itself, they also drew its steps by importance (Exercise :exref:`ex_design-space-weights-of-the-bound`).
+这是 :numref:`sec_mdl-bayes-importance` 的重要性采样（importance sampling）恒等式，因此 $p(\lambda)$ 只改变估计的方差。这个选择仍然要紧。均匀的 $t$，在线性 $\beta$ 的 VP 路径上，把几乎一半的抽取花在 $\lambda = -3$ 以下（:numref:`fig_diffusion-weightings` 的 (b) 图），那里界的被积函数很小：那里的 $\mathbf{x}_t$ 几乎就是噪声本身，从它预测噪声很容易。:citet:`Nichol.Dhariwal.2021` 为此改用余弦路径。为了估计界本身，他们也用重要性来抽取它的步（练习 :exref:`ex_design-space-weights-of-the-bound`）。
 
-In practice nobody divides by $p(\lambda)$, so a time distribution is a weighting in disguise. A common one is the *logit-normal* of :citet:`Esser.Kulal.Blattmann.ea.2024`, $t = 1/(1 + e^{-(m + s n)})$ with $n \sim \mathcal{N}(0, 1)$: the center $m$ moves the times along the path, the spread $s$ sets how tightly they cluster, and $m = 0$ concentrates them around $t = \tfrac12$. Used without division at $m = 0$, it multiplies the weighting of the loss by a bump around the middle of the path.
+实践中没有人除以 $p(\lambda)$，因此一个时间分布是伪装的加权。常见的一种是 :citet:`Esser.Kulal.Blattmann.ea.2024` 的 *logit 正态*，$t = 1/(1 + e^{-(m + s n)})$，其中 $n \sim \mathcal{N}(0, 1)$：中心 $m$ 沿路径移动时刻，散布 $s$ 设定它们聚得多紧，而 $m = 0$ 把它们集中在 $t = \tfrac12$ 附近。在 $m = 0$ 处不除就使用时，它把损失的加权乘上路径中部周围的一个峰。
 
-## The Design Space
+## 设计空间（The Design Space）
 
-A diffusion paper fixes a path, a target, a weighting, the training levels, a network and a sampler. :citet:`Karras.Aittala.Aila.ea.2022` separated these choices and showed that most of them can be made independently, which is what lets us compare them one at a time.
+一篇扩散论文固定一条路径、一个目标、一种加权、训练水平、一个网络和一个采样器。:citet:`Karras.Aittala.Aila.ea.2022` 把这些选择分开，并表明其中大多数可以独立地做，这才让我们能一次比较一个。
 
-One of these choices, the target, seems to have vanished in the previous part, where every target turned into a weighting of the same noise error. The weighting view says which function a loss is minimized by. It says nothing about how hard that function is for a finite network to output, or how much an error grows when one output is converted into another. Two losses with the same weighting can therefore train different networks (the last part of Exercise :exref:`ex_design-space-implied-weighting` looks for the difference), and what the network is asked to output still matters.
+这些选择之一，目标，在上一部分里似乎消失了，那里每一个目标都变成同一个噪声误差的一种加权。加权的观点说出一个损失被哪个函数最小化。它不说那个函数对一个有限的网络有多难输出，也不说把一个输出转换成另一个时误差增长多少。因此两种加权相同的损失仍可能训练出不同的网络（练习 :exref:`ex_design-space-implied-weighting` 的最后一部分寻找这个差别），而网络被要求输出什么仍然要紧。
 
-### EDM's Table
+### EDM 的表（EDM's Table）
 
-In the columns of Karras et al., who call their own method EDM, three models of :numref:`tab_diffusion_models` and EDM itself read as follows:
+在 Karras 等人的各列里，他们把自己的方法称为 EDM，:numref:`tab_diffusion_models` 的三个模型和 EDM 本身读起来如下：
 
-| method | training: path, levels, weighting | network output | sampler |
+| 方法 | 训练：路径、水平、加权 | 网络输出 | 采样器 |
 |---|---|---|---|
-| DDPM | VP, linear $\beta$, $t$ uniform, simple loss | noise | ancestral chain, 1,000 steps |
-| NCSN | $\mathbf{x}_0 + \sigma\boldsymbol\epsilon$, geometric ladder of $\sigma$, weight $\sigma^2$ | score | annealed Langevin dynamics |
-| flow matching | linear, $t$ uniform | velocity | Euler or an adaptive ODE solver |
-| EDM | $\log \bar\sigma \sim \mathcal{N}(-1.2, 1.2^2)$, weight $1/c_{\mathrm{out}}^2$ | preconditioned clean image | Heun on the $\rho = 7$ grid |
+| DDPM | VP，线性 $\beta$，$t$ 均匀，简单损失 | 噪声 | 祖先链，1,000 步 |
+| NCSN | $\mathbf{x}_0 + \sigma\boldsymbol\epsilon$，$\sigma$ 的几何阶梯，权重 $\sigma^2$ | 得分 | 退火 Langevin 动力学 |
+| 流匹配 | 线性，$t$ 均匀 | 速度 | Euler 或自适应常微分方程求解器 |
+| EDM | $\log \bar\sigma \sim \mathcal{N}(-1.2, 1.2^2)$，权重 $1/c_{\mathrm{out}}^2$ | 预条件后的干净图像 | $\rho = 7$ 网格上的 Heun |
 
-NCSN :cite:`song2019generative` (:numref:`sec_mdl-score-based-generative-modeling`) never scales the data ($\alpha = 1$), the *variance-exploding* view. EDM works in these coordinates on every path, $\bar{\mathbf{x}} = \mathbf{x}/\alpha$ with noise level $\bar\sigma = \sigma/\alpha$, as `ode_sample` does.
+NCSN :cite:`song2019generative`（:numref:`sec_mdl-score-based-generative-modeling`）从不缩放数据（$\alpha = 1$），这是*方差爆炸*（variance-exploding, VE）的观点。EDM 在每一条路径上都在这些坐标里工作，$\bar{\mathbf{x}} = \mathbf{x}/\alpha$，噪声水平 $\bar\sigma = \sigma/\alpha$，如同 `ode_sample` 所做的。
 
-EDM's new column is this parameterization: what the network outputs, and how its input and output are scaled. Two considerations decide it. The first is scale. The network $F$ shares its weights across noise levels, so it should see inputs and produce outputs of unit variance at every level. For data of zero mean and standard deviation $\sigma_{\mathrm{data}}$, the denoiser is
+EDM 的新列就是这个参数化：网络输出什么，以及它的输入和输出如何缩放。两个考虑决定它。第一个是尺度。网络 $F$ 在各噪声水平之间共享权重，因此它在每一个水平上都应当看到单位方差的输入、产生单位方差的输出。对均值为零、标准差为 $\sigma_{\mathrm{data}}$ 的数据，去噪器是
 
 $$
 \begin{aligned}
@@ -657,13 +654,13 @@ c_{\mathrm{out}} &= \frac{\bar\sigma\, \sigma_{\mathrm{data}}}{\sqrt{\bar\sigma^
 $$
 :eqlabel:`eq_diffusion-edm-precond`
 
-and trains it on $\|D - \mathbf{x}_0\|^2$ with weight $1/c_{\mathrm{out}}^2$, which gives $F$ a unit-variance target too (Exercise :exref:`ex_design-space-edm-preconditioning` derives the coefficients). At low noise the denoiser passes its input through ($c_{\mathrm{skip}} \to 1$, $c_{\mathrm{out}} \to 0$) and $F$ only corrects it; at high noise the output is $F$'s guess scaled to the data ($c_{\mathrm{skip}} \to 0$, $c_{\mathrm{out}} \to \sigma_{\mathrm{data}}$). For data that are not centered the derivation goes through with the root mean square in place of $\sigma_{\mathrm{data}}$, since every variance in it is then a second moment about zero. Karras et al. use $\sigma_{\mathrm{data}} = 0.5$ for their natural images; we measure the value on our own data below.
+并在 $\|D - \mathbf{x}_0\|^2$ 上训练它，权重为 $1/c_{\mathrm{out}}^2$，这使 $F$ 也有一个单位方差的目标（练习 :exref:`ex_design-space-edm-preconditioning` 推导这些系数）。在低噪声时去噪器把输入传过去（$c_{\mathrm{skip}} \to 1$，$c_{\mathrm{out}} \to 0$），$F$ 只做修正；在高噪声时输出是把 $F$ 的猜测缩放到数据（$c_{\mathrm{skip}} \to 0$，$c_{\mathrm{out}} \to \sigma_{\mathrm{data}}$）。对不居中的数据，推导用均方根（root mean square）代替 $\sigma_{\mathrm{data}}$ 仍然成立，因为其中每一个方差那时都是关于零的二阶矩。Karras 等人对他们的自然图像使用 $\sigma_{\mathrm{data}} = 0.5$；我们在下面测量自己数据上的值。
 
-The scale argument also shows what goes wrong with a bare noise predictor. It turns its output into a clean image by dividing by the signal coefficient, $\hat{\mathbf{x}}_0 = (\mathbf{x}_t - \sigma_t \hat{\boldsymbol\epsilon})/\alpha_t$, and on the VP path $\alpha_1 \approx 0.007$, so near pure noise the division magnifies the noise error about 150-fold. The noise loss, nearly satisfied there by copying the input, has no reason to push its error below the one part in 150 that the division needs. EDM never divides by a small number.
+尺度的论证也表明一个赤裸的噪声预测器会出什么错。它把输出变成干净图像的办法是除以信号系数，$\hat{\mathbf{x}}_0 = (\mathbf{x}_t - \sigma_t \hat{\boldsymbol\epsilon})/\alpha_t$，而在 VP 路径上 $\alpha_1 \approx 0.007$，因此在纯噪声附近这个除法把噪声误差放大大约 150 倍。噪声损失在那里靠复制输入就几乎被满足，没有理由把误差压到除法所需要的 150 分之一以下。EDM 从不除以一个小数。
 
-The second consideration is what a finite network can represent. An image lies near a set of much lower dimension than its pixel count, while the noise fills every dimension. At high noise, where the network must produce a whole image from little signal, the clean image is the easier output, and there $c_{\mathrm{skip}} \to 0$ and $F$ predicts a scaled clean image; at low noise $F$ predicts a multiple of the noise, a small correction to its input. :citet:`Li.He.2026` take this argument to its limit: transformers on large pixel patches fail at predicting the noise or the velocity and work at predicting the clean image.
+第二个考虑是一个有限的网络能表示什么。一幅图像靠近一个维数远低于其像素数的集合，而噪声填满每一个维度。在高噪声处，网络必须从很少的信号产生整幅图像，干净图像是更容易的输出，而那里 $c_{\mathrm{skip}} \to 0$，$F$ 预测一幅缩放后的干净图像；在低噪声处 $F$ 预测噪声的一个倍数，对其输入的一个小修正。:citet:`Li.He.2026` 把这个论证推到极限：大像素块上的 transformer 在预测噪声或速度时失败，而在预测干净图像时工作。
 
-`EDM` wraps a network $F(\mathbf{x}, t)$ in this preconditioning in the coordinates of a path ($c_{\mathrm{in}} \bar{\mathbf{x}} = \mathbf{x}/n$ with $n^2 = \sigma^2 + \alpha^2 \sigma_{\mathrm{data}}^2$, finite even at $\alpha = 0$) and predicts the clean image; `edm_loss` draws the log-normal levels and applies the weight. Karras et al. also feed the network the noise level as $\tfrac14 \log \bar\sigma$. Our `EDM` passes the path's time $t$, like every other model of this chapter, so that the comparisons below change only the output.
+`EDM` 把网络 $F(\mathbf{x}, t)$ 包进一条路径的坐标里的这个预条件（$c_{\mathrm{in}} \bar{\mathbf{x}} = \mathbf{x}/n$，其中 $n^2 = \sigma^2 + \alpha^2 \sigma_{\mathrm{data}}^2$，即使在 $\alpha = 0$ 处也有限），并预测干净图像；`edm_loss` 抽取对数正态水平并施加权重。Karras 等人还把噪声水平作为 $\tfrac14 \log \bar\sigma$ 喂给网络。我们的 `EDM` 传入路径的时刻 $t$，和本章的每一个其他模型一样，以使下面的比较只改变输出。
 
 ```{.python .input #design-space-edm-s-table}
 %%tab pytorch
@@ -715,10 +712,10 @@ def edm_loss(edm, x0, key):
     return (weight.reshape(-1, 1, 1, 1) * (edm(x, t) - x0) ** 2).mean()
 ```
 
-### Noise Levels and Image Scales
+### 噪声水平与图像尺度（Noise Levels and Image Scales）
 :label:`subsec_diffusion-design-space-scales`
 
-What does a noise level remove from an image? Under an orthonormal two-dimensional Fourier transform, white noise of standard deviation $\sigma$ has power $\sigma^2$ at every frequency, while images concentrate their power at low frequencies; a frequency is hidden once the noise power exceeds the image's. The cell plots the power of the test images, averaged over rings of radius $r$ cycles per image, against three noise levels.
+一个噪声水平从一幅图像里去掉什么？在一个正交归一的二维 Fourier 变换下，标准差为 $\sigma$ 的白噪声在每一个频率上都有功率 $\sigma^2$，而图像把功率集中在低频；一旦噪声功率超过图像的，一个频率就被藏起来。这一格把测试图像的功率，对半径为 $r$ 周/图像的环取平均，对着三个噪声水平画出来。
 
 ```{.python .input #design-space-noise-levels-are-scales}
 %%tab pytorch
@@ -756,28 +753,28 @@ for s in (0.1, 0.3, 0.5, 1.0, 2.0):
           if len(hidden) else 'no ring below 15')
 ```
 
-The image power falls by three orders of magnitude from one to fourteen cycles per image. Noise at $\sigma = 0.1$ stays below it everywhere, $\sigma = 0.3$ hides the rings from about 9 cycles per image outward, and $\sigma = 1$ from about 4. Adding noise is thus a low-pass filter whose cutoff falls as $\sigma$ grows, and sampling runs from coarse to fine: the high-noise steps decide a garment's silhouette, the last steps its texture :cite:`Dieleman.2024`.
+图像功率从每图像一周到十四周下降三个数量级。$\sigma = 0.1$ 的噪声处处都在它下面，$\sigma = 0.3$ 从大约每图像 9 周向外把环藏起来，$\sigma = 1$ 则从大约 4 周起。因此加噪声是一个低通滤波器，其截止随 $\sigma$ 增大而下降，而采样从粗到细地跑：高噪声的步决定一件服装的轮廓，最后几步决定它的纹理 :cite:`Dieleman.2024`。
 
-The same view explains why a schedule depends on the resolution. At $56 \times 56$ with the same per-pixel noise, averaging each $2 \times 2$ block recovers the $28 \times 28$ image while the four noise values average to variance $\sigma^2/4$: for the coarse structure the signal-to-noise ratio has grown fourfold, and a schedule tuned at one resolution is too easy at a higher one. :citet:`Hoogeboom.Heek.Salimans.2023` shift $\lambda_t$ down by the logarithm of the ratio of pixel counts (Exercise :exref:`ex_design-space-resolution-schedule`, :numref:`fig_diffusion-schedules`).
+同一个观点解释为什么调度依赖于分辨率。在 $56 \times 56$、每像素噪声相同时，把每个 $2 \times 2$ 块取平均就恢复 $28 \times 28$ 的图像，而四个噪声值平均到方差 $\sigma^2/4$：对粗结构，信噪比增长了四倍，而在一个分辨率上调好的调度在更高的分辨率上太容易。:citet:`Hoogeboom.Heek.Salimans.2023` 把 $\lambda_t$ 向下移动像素数之比的对数（练习 :exref:`ex_design-space-resolution-schedule`，:numref:`fig_diffusion-schedules`）。
 
-![Noise schedules on the log-SNR clock: $\lambda_t$ against $t$ for the linear-$\beta$ VP, cosine and linear paths, and the cosine path shifted for four times the side length ($\lambda_t - \log 16$). The VP path ends at $\lambda \approx -10$, the others at $-\infty$. The band marks the log-SNR at which noise hides the image above 6 cycles per image on Fashion-MNIST.](../img/mdl-diffusion-schedules.svg)
+![对数信噪比时钟上的噪声调度：$\lambda_t$ 对 $t$，线性 $\beta$ 的 VP、余弦与线性路径，以及为四倍边长而移动的余弦路径（$\lambda_t - \log 16$）。VP 路径停在 $\lambda \approx -10$，其余停在 $-\infty$。色带标出噪声在 Fashion-MNIST 上藏起每图像 6 周以上的图像时的对数信噪比。](../img/mdl-diffusion-schedules.svg)
 :label:`fig_diffusion-schedules`
 
-Block averaging also magnifies whatever signal the end of a schedule leaves behind. Our VP path ends at $\lambda \approx -10$, where the mean of all 784 pixels has a signal-to-noise ratio of at most $784\, e^{-10} \approx 0.04$, far too little to read. Stable Diffusion's schedule stopped at a log-SNR of about $-5$ on latents of $64 \times 64$ values per channel, where the mean of a channel reaches $4096\, e^{-5} \approx 28$. The model learned to rely on the brightness that survived, and since its sampler starts from noise of mean zero, it could not generate very bright or very dark images :cite:`Lin.Liu.Li.ea.2024`.
+分块平均还放大调度终点留下的任何信号。我们的 VP 路径停在 $\lambda \approx -10$，那里全部 784 个像素的均值的信噪比至多是 $784\, e^{-10} \approx 0.04$，远远小到读不出来。Stable Diffusion 的调度停在对数信噪比大约 $-5$，在每通道 $64 \times 64$ 个值的潜变量上，那里一个通道的均值达到 $4096\, e^{-5} \approx 28$。模型学会依赖存活下来的亮度，而因为它的采样器从均值为零的噪声出发，它无法生成非常亮或非常暗的图像 :cite:`Lin.Liu.Li.ea.2024`。
 
-### One-Factor Comparisons
+### 单因素比较（One-Factor Comparisons）
 
-We can now test the choices on images, one at a time. The base is the recipe of :numref:`sec_diffusion-images`, the velocity on the linear path with $t$ uniform, and each other row changes one thing:
+:numref:`sec_diffusion-images` 的配方是基线，线性路径上 $t$ 均匀的速度，而其他每一行改变一件事：
 
-| row | what changes against the base |
+| 行 | 相对基线改变了什么 |
 |---|---|
-| `t logit-normal` | logit-normal times with $m = 0$, $s = 1$, the choice of :citet:`Esser.Kulal.Blattmann.ea.2024` |
-| `t logit-normal, m = -0.5` | the same, centered at $t \approx 0.38$, nearer the data |
-| `cosine path, v` | $\mathbf{v}$ on the cosine path, by the weightings table the base's objective |
-| `t at EDM's levels` | EDM's log-normal noise levels, a control for the next row |
-| `EDM, clean image` | EDM's preconditioned clean image, with its levels and weight |
+| `t logit-normal` | logit 正态时刻，$m = 0$，$s = 1$，:citet:`Esser.Kulal.Blattmann.ea.2024` 的选择 |
+| `t logit-normal, m = -0.5` | 同样，中心在 $t \approx 0.38$，更靠近数据 |
+| `cosine path, v` | 余弦路径上的 $\mathbf{v}$，按加权表就是基线的目标 |
+| `t at EDM's levels` | EDM 的对数正态噪声水平，下一行的对照 |
+| `EDM, clean image` | EDM 的预条件干净图像，连同它的水平和权重 |
 
-Each model is an unconditional 64-channel `d2l.UNet`, trained for 5,000 updates, a third of the budget of :numref:`sec_diffusion-images`, from two seeds; the base, the control and EDM, whose comparison is the hardest to read, get four. All are sampled from the same 5,000 noise images by Heun's method and scored by the Fréchet distance (FD) against 5,000 test images. The sampler raises a question of fairness. EDM's own paper samples on its $\rho = 7$ grid, but for a model trained with uniform times :numref:`sec_diffusion-samplers` found that grid no better than the linear one at this budget. It may still suit a model trained at EDM's levels, which the control row lets us check. A comparison on one grid could thus favor one recipe, so every model is sampled on both, EDM's grid (49 evaluations) and the linear grid (48). The cell first measures the pixels, for EDM's $\sigma_{\mathrm{data}}$, and the floor of :numref:`subsec_diffusion-fd-reference`, the FD between two sets of real images.
+每个模型都是无条件的 64 通道 `d2l.UNet`，训练 5,000 次更新，是 :numref:`sec_diffusion-images` 预算的三分之一，从两个种子出发；基线、对照和 EDM，它们的比较最难读，各得四个。全部从相同的 5,000 张噪声图像用 Heun 法采样，并用对 5,000 张测试图像的 Fréchet 距离（Fréchet distance, FD）打分。采样器提出一个公平性的问题。EDM 自己的论文在它的 $\rho = 7$ 网格上采样，但对用均匀时刻训练的模型，:numref:`sec_diffusion-samplers` 发现在这个预算上那张网格并不比线性的更好。它仍可能适合在 EDM 的水平上训练的模型，对照行让我们检查这一点。因此在一张网格上的比较可能偏袒一种配方，所以每个模型都在两张网格上采样，EDM 的网格（49 次求值）和线性网格（48 次）。这一格先测量像素，为了 EDM 的 $\sigma_{\mathrm{data}}$，以及 :numref:`subsec_diffusion-fd-reference` 的地板，即两套真实图像之间的 FD。
 
 ```{.python .input #design-space-a-recipe-ablation}
 %%tab pytorch
@@ -801,9 +798,9 @@ floor = d2l.fid_score(f_test, d2l.fd_features(cnn, X_test[5000:]))
 print(f'FD, real against real: {floor:.2f}')
 ```
 
-Fashion-MNIST is mostly black background: the pixels have a mean of $-0.43$ and a root mean square of $0.83$, well above the paper's $0.5$, and the cell passes the measured value to `EDM`. Two sets of 5,000 real images score a little under $0.2$ against each other.
+Fashion-MNIST 大多是黑色背景：像素的均值是 $-0.43$，均方根是 $0.83$，远高于论文的 $0.5$，而这一格把测得的值传给 `EDM`。两套 5,000 张真实图像互相对打略低于 $0.2$。
 
-`logit_normal_loss` is `regression_loss` with logit-normal times in place of uniform ones. On the linear path $\bar\sigma = t/(1 - t)$, so $\log \bar\sigma = m + s n$: with $m = -1.2$ and $s = 1.2$ the velocity model trains at EDM's log-normal levels, and the row of that name differs from EDM's only in the parameterization and the weight. It is also a logit-normal centered further toward the data than the $m = -0.5$ row, at $t \approx 0.23$.
+`logit_normal_loss` 是把均匀时刻换成 logit 正态时刻的 `regression_loss`。在线性路径上 $\bar\sigma = t/(1 - t)$，因此 $\log \bar\sigma = m + s n$：取 $m = -1.2$、$s = 1.2$，速度模型就在 EDM 的对数正态水平上训练，而那个名字的一行与 EDM 的差别只在参数化和权重。它也是一个 logit 正态，中心比 $m = -0.5$ 那一行更靠数据，在 $t \approx 0.23$。
 
 ```{.python .input #design-space-a-recipe-ablation-1}
 %%tab pytorch
@@ -865,7 +862,7 @@ grids = {'EDM grid': d2l.edm_grid(25),            # 49 network evaluations
          'linear grid': linear.sigma_bars(25)}    # 48 network evaluations
 ```
 
-The loop trains each recipe, samples every model on both grids from the same noise and prints, for each row and grid, the mean FD over the seeds and then each seed's FD in parentheses. One result we can predict before the run. The $\mathbf{v}$-loss on the cosine path is the base's objective in other coordinates, so it should do no worse.
+循环训练每一种配方，从相同的噪声在两张网格上给每个模型采样，并对每一行和每一张网格打印种子上的平均 FD，然后在括号里打印每个种子的 FD。有一个结果我们可以在运行之前预言。余弦路径上的 $\mathbf{v}$ 损失是基线的目标换了坐标，因此它不应当更差。
 
 ```{.python .input #design-space-a-recipe-ablation-2}
 %%tab pytorch
@@ -920,13 +917,13 @@ for name, (path, kind, make_net, loss_fn) in recipes.items():
     print(f'{name:27} {edm:28} {lin}')
 ```
 
-At 5,000 updates (one-quarter the 20,000-step budget we will use for latent diffusion in :numref:`sec_diffusion-latent`), this table measures sample quality early in training across multiple seeds on two sampling grids:
+在 5,000 次更新时（我们将在 :numref:`sec_diffusion-latent` 用于潜在扩散的 20,000 步预算的四分之一），这张表在训练早期、跨多个种子、在两张采样网格上测量样本质量：
 
-1. **Sampling grid sensitivity:** Every velocity model trained on the linear path (including the control trained at EDM's noise levels) scores $0.3$–$1.3$ FD lower on the linear grid than on the EDM grid, whereas the preconditioned EDM model is insensitive to the grid choice. Training at EDM's levels does not by itself make its grid the better one.
-2. **Training noise-level distribution:** Centering logit-normal training times at $m = 0$ ($t = 0.5$) degrades FD by $1.1$–$1.3$ on the EDM grid ($0.5$–$0.75$ on the linear grid) relative to uniform $t$. Shifting the logit-normal center toward the data ($m = -0.5$, $t \approx 0.38$) or using EDM's levels ($m = -1.2$, $t \approx 0.23$) eliminates this deficit.
-3. **Target and preconditioning:** On the linear grid, the base velocity recipe, $\mathbf{v}$-prediction on the cosine path, and EDM achieve overlapping FD ranges across seeds.
+1. **采样网格的敏感性：** 在线性路径上训练的每一个速度模型（包括在 EDM 噪声水平上训练的对照）在线性网格上的 FD 比在 EDM 网格上低 $0.3$–$1.3$，而预条件后的 EDM 模型对网格的选择不敏感。在 EDM 的水平上训练，本身并不使它的网格成为更好的那张。
+2. **训练噪声水平的分布：** 把 logit 正态训练时刻的中心放在 $m = 0$（$t = 0.5$），使 FD 变差 $1.1$–$1.3$（在 EDM 网格上；在线性网格上是 $0.5$–$0.75$），相对均匀的 $t$。把 logit 正态的中心移向数据（$m = -0.5$，$t \approx 0.38$），或使用 EDM 的水平（$m = -1.2$，$t \approx 0.23$），就消除这份亏损。
+3. **目标与预条件：** 在线性网格上，基线的速度配方、余弦路径上的 $\mathbf{v}$ 预测，以及 EDM，跨种子的 FD 范围互相重叠。
 
-The samples of the first seed on EDM's grid, one row per recipe in the order of the table, from the same ten noise images:
+第一个种子在 EDM 网格上的样本，按表的顺序每种配方一行，来自相同的十张噪声图像：
 
 ```{.python .input #design-space-a-recipe-ablation-3}
 %%tab pytorch
@@ -938,9 +935,9 @@ d2l.show_gray(torch.cat(list(samples.values())), len(samples), 10);
 d2l.show_gray(jnp.concatenate(list(samples.values())), len(samples), 10);
 ```
 
-In most columns all six recipes draw the same garment from the same noise, differing in detail; only in a few columns does a garment change its kind. The recipes learn nearly the same map from noise to image, as one posterior mean in different weightings should.
+在大多数列里，六种配方都从同一噪声画出同一件服装，差别在细节；只有少数列里一件服装改变了种类。这些配方学到的从噪声到图像的映射几乎相同，正如不同加权下的同一个后验均值所应当的。
 
-The per-level test loss locates the deficit of the centered logit-normal model. The cell evaluates it and the base at single noise levels, on the same 2,000 test images and noise.
+逐水平的测试损失定位居中的 logit 正态模型的亏损。这一格在单个噪声水平上评估它和基线，用相同的 2,000 张测试图像和噪声。
 
 ```{.python .input #design-space-a-recipe-ablation-4}
 %%tab pytorch
@@ -973,62 +970,62 @@ for t in (0.01, 0.03, 0.1, 0.5, 0.9, 0.98):
           f'{loss[1]:6.1f} (logit-normal)')
 ```
 
-At $t = \tfrac12$, where most of its training times fall, the logit-normal model is slightly better than the base (a loss of 127 against 131); at $t = 0.01$ it is far worse (about 670 to 700 against 420 to 440). It draws fewer than one training time in three thousand below $t = 0.03$, where uniform times draw three in a hundred, and the last steps of every sampler use these levels to fix the fine detail. Esser et al. chose the center for the latents of much larger images; by the scale argument above, a $28 \times 28$ image decides its structure at less noise, and the shifted row moves the training levels there.
+在 $t = \tfrac12$，它的大部分训练时刻落在那里，logit 正态模型略好于基线（损失 127 对 131）；在 $t = 0.01$ 它差得多（大约 670 到 700，对 420 到 440）。它在 $t = 0.03$ 以下抽取的训练时刻不到三千分之一，而均匀时刻在那里抽百分之三，每一个采样器的最后几步都用这些水平来修正细部。Esser 等人为更大图像的潜变量选择了这个中心；按上面的尺度论证，一幅 $28 \times 28$ 的图像在更少的噪声处决定它的结构，而移动后的那一行把训练水平移到那里。
 
-### Choosing a Recipe
+### 选择一个配方（Choosing a Recipe）
 
-For a new model, three design rules emerge from our analysis:
+对新模型，我们的分析得出三条设计规则：
 
-1. **Choose a well-conditioned target on a path that reaches pure noise ($\alpha_1 = 0$):** Velocity prediction on the linear path, $\mathbf{v}$-prediction on the cosine path, and EDM preconditioning remain well scaled at both ends of $[0, 1]$, whereas bare noise prediction divides by $\alpha_t \to 0$ when reconstructing $\hat{\mathbf{x}}_0$ at high noise.
-2. **Place training levels where spatial structure forms:** For $28 \times 28$ images, uniform $t$ or a logit-normal shifted toward low noise ($m < 0$) outperforms a $t = 0.5$-centered logit-normal; as image resolution increases by a factor $r$, shift log-SNR downward by $\log r^2$ (:numref:`subsec_diffusion-design-space-scales`).
-3. **Choose the loss weighting for the samples, not for the bound:** The weighting $w(\lambda) \equiv 1$ trains the likelihood bound and spends much of its effort on low-noise fine detail. Weightings that discount high log-SNR, such as $w(\lambda) = e^{-\lambda/2}$ (flow matching and $\mathbf{v}$-prediction), are the ones that have given good image samples in practice :cite:`Kingma.Gao.2023`. On our mixture the bound weighting did not even give the small network its best flow likelihood.
+1. **在一条到达纯噪声（$\alpha_1 = 0$）的路径上选择一个条件良好的目标：** 线性路径上的速度预测、余弦路径上的 $\mathbf{v}$ 预测，以及 EDM 预条件，在 $[0, 1]$ 的两端都保持良好的尺度，而赤裸的噪声预测在高噪声处要除以 $\alpha_t \to 0$ 才能重构 $\hat{\mathbf{x}}_0$。
+2. **把训练水平放在空间结构形成的地方：** 对 $28 \times 28$ 的图像，均匀的 $t$ 或向低噪声移动的 logit 正态（$m < 0$）优于以 $t = 0.5$ 为中心的 logit 正态；当图像分辨率增大一个因子 $r$ 时，把对数信噪比向下移动 $\log r^2$（:numref:`subsec_diffusion-design-space-scales`）。
+3. **为样本而不是为界选择损失加权：** 加权 $w(\lambda) \equiv 1$ 训练似然界，并把很多力气花在低噪声的细部上。对高对数信噪比打折的加权，例如 $w(\lambda) = e^{-\lambda/2}$（流匹配与 $\mathbf{v}$ 预测），才是实践中给出好的图像样本的那些 :cite:`Kingma.Gao.2023`。在我们的混合上，界的加权甚至没有给小网络它最好的流似然。
 
-The chapter's default, velocity regression on the linear path with uniform $t$ integrated on the linear grid, satisfies these criteria without extra hyperparameters. In :numref:`sec_diffusion-latent` we examine how to avoid spending network evaluations on high-frequency pixel detail by moving diffusion into a learned latent space.
+本章的默认，线性路径上均匀 $t$ 的速度回归、在线性网格上积分，满足这些准则，而不需要额外的超参数。在 :numref:`sec_diffusion-latent` 里我们考察如何把扩散移进一个学到的潜在空间，以避免把网络求值花在高频像素细节上。
 
-## Summary
+## 小结
 
-Reversing the forward noising chain defines a latent-variable model whose negative log-likelihood is bounded by the ELBO, a sum of noise-prediction errors weighted by half the per-step log-SNR drop $\tfrac12(\lambda_{k-1} - \lambda_k)$, with continuous-time limit $\frac12 \int \mathbb{E}\|\boldsymbol\epsilon - \hat{\boldsymbol\epsilon}_{\boldsymbol\theta}\|^2\, d\lambda$. More generally, every standard diffusion and flow-matching objective can be written in log-SNR coordinates as $\mathcal{L}_w = \frac12 \int w(\lambda)\, \mathbb{E}\|\hat{\boldsymbol\epsilon}_{\boldsymbol\theta} - \boldsymbol\epsilon\|^2\, d\lambda$, where monotonically decreasing weightings $w(\lambda)$ correspond to likelihood bounds on noise-augmented data; in particular, flow matching on the linear path and $\mathbf{v}$-prediction on the cosine path share $w(\lambda) \propto e^{-\lambda/2}$. On the three-mode mixture, a trained network matches the exact oracle's negative log-likelihood within $0.005$ nats under both the continuous ELBO and the probability-flow ODE change-of-variables formula, while under constrained capacity $w(\lambda) \equiv 1$ yields a tighter ELBO whereas unweighted noise regression yields better flow likelihoods and fewer stray samples. Finally, EDM preconditioning scales network inputs, skip connections, and targets to unit variance across noise levels, and because white noise acts as a low-pass filter on natural images, increasing image resolution by a factor $r$ requires shifting the log-SNR schedule downward by $2 \log r$.
+把前向加噪链反过来，定义一个潜变量模型，它的负对数似然被 ELBO 所界，那是噪声预测误差的和，权重是每步对数信噪比下降的一半 $\tfrac12(\lambda_{k-1} - \lambda_k)$，连续时间极限是 $\frac12 \int \mathbb{E}\|\boldsymbol\epsilon - \hat{\boldsymbol\epsilon}_{\boldsymbol\theta}\|^2\, d\lambda$。更一般地，每一个标准的扩散与流匹配目标都可以在对数信噪比坐标里写成 $\mathcal{L}_w = \frac12 \int w(\lambda)\, \mathbb{E}\|\hat{\boldsymbol\epsilon}_{\boldsymbol\theta} - \boldsymbol\epsilon\|^2\, d\lambda$，其中单调下降的加权 $w(\lambda)$ 对应噪声增广数据上的似然界；特别地，线性路径上的流匹配与余弦路径上的 $\mathbf{v}$ 预测共享 $w(\lambda) \propto e^{-\lambda/2}$。在三模式混合上，一个训练好的网络在连续 ELBO 和概率流常微分方程的变量替换公式下，都在 $0.005$ 奈特以内对齐精确神谕（oracle）的负对数似然，而在容量受限时 $w(\lambda) \equiv 1$ 给出更紧的 ELBO，未加权的噪声回归则给出更好的流似然和更少的游离样本。最后，EDM 预条件把网络输入、跳跃连接和目标在各噪声水平上缩放到单位方差，而因为白噪声对自然图像起着低通滤波器的作用，把图像分辨率增大一个因子 $r$ 就要求把对数信噪比调度向下移动 $2 \log r$。
 
-## Exercises
+## 练习
 
-1. [code] **The weights of the bound.** ● Let $\omega_k$ be the weight in :eqref:`eq_diffusion-lt-eps`.
-    1. Compute $\omega_k$ for $\nu_k = \beta_k$ and for $\nu_k = \tilde\beta_k$ at every step $k = 2, \ldots, 1000$ of the VP chain and plot both on a logarithmic axis. What fraction of $\sum_k \omega_k$ lies on the steps $k \le 20$ for each choice? What fraction does the simple loss put there?
-    1. Evaluate the chain's bound :eqref:`eq_diffusion-elbo-terms` on the mixture with the exact noise predictor, $\nu_k = \tilde\beta_k$, and the reconstruction term of the text at the noise level of step 1. Compare it with the true negative log-likelihood and with the continuous bound of the text. By the two-step example of the text, which steps would you expect to contribute most of the excess, and why?
-    1. A minibatch estimate of the chain's bound draws $k$ uniformly. :citet:`Nichol.Dhariwal.2021` instead draw $k$ with probability $p_k$ proportional to the root mean square of the per-sample value of $L_{k-1}$ and divide the drawn term by $p_k$. Why does this reduce the variance of the estimate? Which steps would such a sampler draw most often on the mixture?
+1. [code] **界的权重。** ● 令 $\omega_k$ 为 :eqref:`eq_diffusion-lt-eps` 里的权重。
+    1. 计算 $\omega_k$，对 $\nu_k = \beta_k$ 和对 $\nu_k = \tilde\beta_k$，在 VP 链的每一步 $k = 2, \ldots, 1000$，并把两者画在对数轴上。对每种选择，$\sum_k \omega_k$ 中有多大比例落在 $k \le 20$ 的步上？简单损失把多大比例放在那里？
+    1. 用精确噪声预测器、$\nu_k = \tilde\beta_k$，以及正文在第 1 步噪声水平上的重构项，在混合上计算链的界 :eqref:`eq_diffusion-elbo-terms`。把它与真实负对数似然、以及正文的连续界比较。按正文的两步例子，你预期哪些步贡献大部分超出，为什么？
+    1. 链的界的小批量估计均匀地抽取 $k$。:citet:`Nichol.Dhariwal.2021` 改为抽取 $k$，概率为 $p_k$，正比于 $L_{k-1}$ 的逐样本值的均方根，并把抽到的项除以 $p_k$。为什么这降低估计的方差？这样的采样器在混合上会最常抽取哪些步？
    :exlabel:`ex_design-space-weights-of-the-bound`
-1. **The implied weighting.** Use :eqref:`eq_diffusion-weighted-loss`.
-    1. Show that the velocity loss on the linear path with $t$ uniform has $w(\lambda) \propto e^{-\lambda/2}$, and that the $\mathbf{v}$-loss on the cosine path $\alpha_t = \cos\frac{\pi t}{2}$, $\sigma_t = \sin\frac{\pi t}{2}$ has the same weighting.
-    1. Show that the noise loss on the cosine path with $t$ uniform has $w(\lambda) \propto \operatorname{sech}(\lambda/2)$, and compute $w$ for the noise loss and the $\mathbf{v}$-loss on the linear-$\beta$ VP path `vp`.
-    1. Which of these weightings are monotone in $\lambda$? Which noise levels does the noise loss on the VP path downweight relative to the $\mathbf{v}$-loss on the same path, and by what factor at its last step?
-    1. (Code.) By the first part, the $\mathbf{v}$-loss on the cosine path and the velocity loss on the linear path are one objective, yet the comparison of the text trains two different networks with them. Evaluate the two first-seed models of the comparison at single noise levels, as the last cell of the comparison does, after converting both outputs to noise predictions at the same $\lambda$ with `make_pred`. At which levels do they differ? The two paths feed the network the same point at different scales: which scale does each path's input have at $t = 1/2$, and how could the difference explain what you see?
+1. **隐含的加权。** 使用 :eqref:`eq_diffusion-weighted-loss`。
+    1. 证明线性路径上 $t$ 均匀的速度损失有 $w(\lambda) \propto e^{-\lambda/2}$，并且 $\mathbf{v}$ 损失在余弦路径 $\alpha_t = \cos\frac{\pi t}{2}$、$\sigma_t = \sin\frac{\pi t}{2}$ 上有同样的加权。
+    1. 证明余弦路径上 $t$ 均匀的噪声损失有 $w(\lambda) \propto \operatorname{sech}(\lambda/2)$，并计算 $w$，对噪声损失和 $\mathbf{v}$ 损失，在线性 $\beta$ 的 VP 路径 `vp` 上。
+    1. 这些加权里哪些在 $\lambda$ 上单调？VP 路径上的噪声损失相对同一路径上的 $\mathbf{v}$ 损失，下调哪些噪声水平，在它的最后一步相差什么因子？
+    1. （代码。）由第一部分，余弦路径上的 $\mathbf{v}$ 损失和线性路径上的速度损失是同一个目标，然而正文的比较用它们训练两个不同的网络。像比较的最后一格那样，在单个噪声水平上评估比较中两个第一种子的模型，用 `make_pred` 把两个输出都转换成同一个 $\lambda$ 上的噪声预测之后。它们在哪些水平上不同？两条路径以不同的尺度把同一个点喂给网络：每条路径的输入在 $t = 1/2$ 有哪个尺度，这个差别如何解释你看到的东西？
    :exlabel:`ex_design-space-implied-weighting`
-1. [code] **Likelihoods in many dimensions.** ● In $d$ dimensions the exact divergence in `pf_nll` takes $d$ forward-mode derivatives per evaluation. Replace it by the Hutchinson trace estimate $\mathbf{r}^\top (\partial \mathbf{u}/\partial \mathbf{x})\, \mathbf{r}$ of :numref:`sec_mdl-neural-odes-cnf` with one Rademacher vector $\mathbf{r}$ per step, which takes one derivative :cite:`Grathwohl.Chen.Bettencourt.ea.2018`.
-    1. Show that the resulting estimate of $\log p$ is unbiased. The variance of one probe is derived in the first part of Exercise :exref:`ex_mdl-odes-solvers-hutchinson-variance` of :numref:`sec_mdl-neural-odes-cnf`; measure the standard deviation of the estimate per point on the mixture, and compare it with the gap of a few thousandths of a nat between the trained network and the exact field. How many probes per step, or how many points, does resolving that gap take?
-    1. Apply the estimate to the base model of the comparison (the velocity on the linear path) on 100 test images, after adding uniform noise of the width of one gray level, $2/255$, to each pixel. Report the result in bits per dimension, $\big(-\log p(\mathbf{x})/d + \log 127.5\big)/\log 2$, which counts the bits per pixel of the 8-bit image. A density that is uniform over the 256 gray levels scores exactly 8 bits; a working model scores far less, a few bits or fewer, and a value near or above 8 usually means a missing $\log 127.5$ or a sign error. What would 15,000 updates change?
+1. [code] **多维中的似然。** ● 在 $d$ 维里，`pf_nll` 中的精确散度每次求值要做 $d$ 次前向模式导数。把它换成 :numref:`sec_mdl-neural-odes-cnf` 的 Hutchinson 迹估计 $\mathbf{r}^\top (\partial \mathbf{u}/\partial \mathbf{x})\, \mathbf{r}$，每步一个 Rademacher 向量 $\mathbf{r}$，这只做一次导数 :cite:`Grathwohl.Chen.Bettencourt.ea.2018`。
+    1. 证明由此得到的 $\log p$ 的估计是无偏的。一次探测的方差在练习 :exref:`ex_mdl-odes-solvers-hutchinson-variance`（:numref:`sec_mdl-neural-odes-cnf`）的第一部分里导出；在混合上测量估计的逐点标准差，并把它与训练好的网络和精确场之间千分之几奈特的间隙比较。分辨那个间隙，每步需要多少次探测，或需要多少个点？
+    1. 把这个估计用到比较的基线模型（线性路径上的速度）的 100 张测试图像上，先给每个像素加上一个灰度级宽度的均匀噪声，$2/255$。以每维比特（bits per dimension）报告结果，$\big(-\log p(\mathbf{x})/d + \log 127.5\big)/\log 2$，它计数 8 比特图像的每像素比特。在 256 个灰度级上均匀的密度恰好得分 8 比特；一个能用的模型得分少得多，几比特或更少，而接近或超过 8 的值通常意味着漏了 $\log 127.5$ 或符号错误。15,000 次更新会改变什么？
    :exlabel:`ex_design-space-hutchinson`
-1. **Resolution and the schedule.** Write $\mathrm{SNR}_t = \alpha_t^2/\sigma_t^2$ for data with unit variance per pixel.
-    1. Show that multiplying the data by a constant $\kappa$ multiplies the ratio of signal to noise variance in $\mathbf{x}_t$ by $\kappa^2$ at every $t$.
-    1. Upsample each image to $28 r \times 28 r$ pixels by repeating every pixel in an $r \times r$ block, and noise the large image with the same schedule. Show that averaging the noisy image over the blocks gives the original image at the ratio $r^2\, \mathrm{SNR}_t$.
-    1. For $r = 32$, an $896 \times 896$ image, compute $r^2\, \mathrm{SNR}_1$ for `vp`, and find the time of the $28 \times 28$ path with the same ratio. What does the result imply for an $896 \times 896$ model trained with this schedule, whose sampler starts from pure noise?
-    1. Which shift of $\lambda_t$ lets the averaged large image pass through the same ratios as the $28 \times 28$ model? Compare it with the shift of :citet:`Hoogeboom.Heek.Salimans.2023`.
-    1. (Code.) Upsample Fashion-MNIST to $56 \times 56$ by repeating pixels, and train the base recipe of the comparison on it twice, once on the linear path and once with $\lambda_t$ shifted by $-\log 4$, from two seeds each. Does the shift help by more than the seed spread, as the fourth part leads you to expect?
+1. **分辨率与调度。** 对每像素单位方差的数据，写下 $\mathrm{SNR}_t = \alpha_t^2/\sigma_t^2$。
+    1. 证明把数据乘上常数 $\kappa$，把 $\mathbf{x}_t$ 里信号方差对噪声方差的比乘上 $\kappa^2$，在每一个 $t$。
+    1. 把每幅图像上采样到 $28 r \times 28 r$ 像素，办法是在一个 $r \times r$ 块里重复每一个像素，并用同一调度给大图像加噪。证明把带噪图像在块上取平均，给出原图像在比值 $r^2\, \mathrm{SNR}_t$ 处的结果。
+    1. 对 $r = 32$，一幅 $896 \times 896$ 的图像，计算 `vp` 的 $r^2\, \mathrm{SNR}_1$，并找出具有同一比值的 $28 \times 28$ 路径的时刻。这个结果对一个用此调度训练、采样器从纯噪声出发的 $896 \times 896$ 模型意味着什么？
+    1. $\lambda_t$ 的哪一次移动，让平均后的大图像经过与 $28 \times 28$ 模型相同的比值？把它与 :citet:`Hoogeboom.Heek.Salimans.2023` 的移动比较。
+    1. （代码。）用重复像素把 Fashion-MNIST 上采样到 $56 \times 56$，并在其上把比较的基线配方训练两次，一次在线性路径上，一次把 $\lambda_t$ 移动 $-\log 4$，各从两个种子。这次移动是否以超过种子散布的幅度有帮助，正如第四部分让你预期的？
    :exlabel:`ex_design-space-resolution-schedule`
-1. **The forward posterior.** Derive :eqref:`eq_diffusion-posterior`.
-    1. Write
+1. **前向后验。** 推导 :eqref:`eq_diffusion-posterior`。
+    1. 写下
 
        $$q(\mathbf{x}_{k-1} \mid \mathbf{x}_k, \mathbf{x}_0) \propto q(\mathbf{x}_k \mid \mathbf{x}_{k-1})\, q(\mathbf{x}_{k-1} \mid \mathbf{x}_0)$$
 
-       as a product of two Gaussians in $\mathbf{x}_{k-1}$, add their precisions, and combine their means in proportion to precision.
-    1. Show that $\tilde\beta_k \le \beta_k$, with equality only if $\sigma_{k-1}^2 = 1$. Where in the chain is $\tilde\beta_k$ much smaller than $\beta_k$?
-    1. In the two-step example of the text, let the data be $\mathcal{N}(0, a^2)$. Show that the variance $\nu_2$ that minimizes the bound is $\mathrm{Var}(x_1 \mid x_2)$, and that it equals $\tilde\beta_2$ as $a \to 0$ and $\beta_2$ at $a = 1$, the two choices of :citet:`ho2020denoising`.
+       作为 $\mathbf{x}_{k-1}$ 上两个高斯的乘积，把它们的精度相加，并按精度的比例合并它们的均值。
+    1. 证明 $\tilde\beta_k \le \beta_k$，仅当 $\sigma_{k-1}^2 = 1$ 时相等。链的哪里 $\tilde\beta_k$ 比 $\beta_k$ 小得多？
+    1. 在正文的两步例子里，令数据为 $\mathcal{N}(0, a^2)$。证明使界最小的方差 $\nu_2$ 是 $\mathrm{Var}(x_1 \mid x_2)$，并且它等于 $\tilde\beta_2$（当 $a \to 0$），等于 $\beta_2$（在 $a = 1$），即 :citet:`ho2020denoising` 的两种选择。
    :exlabel:`ex_design-space-forward-posterior`
-1. **EDM's preconditioning.** ● Let $\mathbf{x}_0$ have zero mean and per-coordinate variance $\sigma_{\mathrm{data}}^2$, independent of the noise.
-    1. Choose $c_{\mathrm{in}}$ so that the input $c_{\mathrm{in}}(\mathbf{x}_0 + \bar\sigma\boldsymbol\epsilon)$ of $F$ has unit variance. Writing the training target of $F$ as $(\mathbf{x}_0 - c_{\mathrm{skip}}\, \bar{\mathbf{x}})/c_{\mathrm{out}}$, choose $c_{\mathrm{skip}}$ to minimize its variance, and then $c_{\mathrm{out}}$ to make that variance one. Check the result against :eqref:`eq_diffusion-edm-precond`. Repeat with second moments in place of variances for data whose mean is not zero, and show that $\sigma_{\mathrm{data}}$ becomes the root mean square.
-    1. Show that the loss $\|D - \mathbf{x}_0\|^2 / c_{\mathrm{out}}^2$ is $\|F - \textrm{target}\|^2$, and that, written as a noise loss, it is the noise error times $(e^{-\lambda} + \sigma_{\mathrm{data}}^2)/\sigma_{\mathrm{data}}^2$.
-    1. With $\log \bar\sigma \sim \mathcal{N}(-1.2, 1.2^2)$, show that EDM's weighting is $w(\lambda) \propto \mathcal{N}(\lambda; 2.4, 2.4^2)\, (e^{-\lambda} + \sigma_{\mathrm{data}}^2)$. Where is its peak? :citet:`Kingma.Gao.2023` make it monotone by holding it at its peak value for all $\lambda$ below the peak. By the theorem of the text, what does the change make of EDM's objective?
+1. **EDM 的预条件。** ● 令 $\mathbf{x}_0$ 均值为零、每坐标方差为 $\sigma_{\mathrm{data}}^2$，与噪声独立。
+    1. 选取 $c_{\mathrm{in}}$，使输入 $c_{\mathrm{in}}(\mathbf{x}_0 + \bar\sigma\boldsymbol\epsilon)$ 具有单位方差，这是 $F$ 的输入。把 $F$ 的训练目标写成 $(\mathbf{x}_0 - c_{\mathrm{skip}}\, \bar{\mathbf{x}})/c_{\mathrm{out}}$，选取 $c_{\mathrm{skip}}$ 以最小化它的方差，再选取 $c_{\mathrm{out}}$ 使该方差为一。对照 :eqref:`eq_diffusion-edm-precond` 核对结果。对均值不为零的数据，用二阶矩代替方差重复，并证明 $\sigma_{\mathrm{data}}$ 变成均方根。
+    1. 证明损失 $\|D - \mathbf{x}_0\|^2 / c_{\mathrm{out}}^2$ 就是 $\|F - \textrm{target}\|^2$，并且写成噪声损失时，它是噪声误差乘上 $(e^{-\lambda} + \sigma_{\mathrm{data}}^2)/\sigma_{\mathrm{data}}^2$。
+    1. 在 $\log \bar\sigma \sim \mathcal{N}(-1.2, 1.2^2)$ 下，证明 EDM 的加权是 $w(\lambda) \propto \mathcal{N}(\lambda; 2.4, 2.4^2)\, (e^{-\lambda} + \sigma_{\mathrm{data}}^2)$。它的峰在哪里？:citet:`Kingma.Gao.2023` 把它在峰以下的所有 $\lambda$ 上都保持在峰值，从而使之单调。按正文的定理，这个改变把 EDM 的目标变成什么？
    :exlabel:`ex_design-space-edm-preconditioning`
 
-[Discussions](https://d2l.discourse.group/t/36891)
+[讨论](https://d2l.discourse.group/t/36891)
 
 <!-- slides -->
 
@@ -1036,18 +1033,18 @@ Reversing the forward noising chain defines a latent-variable model whose negati
 ::: {.cover}
 [Dive into Deep Learning · §17.6]{.kicker}
 
-Likelihood, Weighting, and the Diffusion Design Space<br>**variational bound (ELBO) · log-SNR weightings w(λ) · probability-flow ODE likelihood · EDM preconditioning · resolution scaling**
+似然、加权与扩散的设计空间<br>**变分界（ELBO） · 对数信噪比加权 w(λ) · 概率流常微分方程似然 · EDM 预条件 · 分辨率缩放**
 :::
 :::
 
-::: {.slide title="How Does Noise Regression Relate to Maximum Likelihood?"}
-[Motivation]{.kicker}
+::: {.slide title="噪声回归与最大似然有什么关系？（How Does Noise Regression Relate to Maximum Likelihood?）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **1. Variational bound (ELBO):** Sohl-Dickstein et al. (2015) and Ho et al. (2020) showed the reverse chain is a latent-variable model whose NLL is bounded by weighted noise-prediction errors.
-- **2. Probability-flow ODE likelihood:** Song et al. (2021) integrated $-\nabla \cdot \mathbf{u}_t(\mathbf{x}_t)$ along the deterministic ODE trajectory for exact log-density $\log p_{\boldsymbol\theta}(\mathbf{x}_0)$.
-- **3. Log-SNR weighting $w(\lambda)$:** Kingma & Gao (2023) proved every diffusion and flow objective reduces to $\frac{1}{2}\int w(\lambda)\,\mathbb{E}\|\hat{\boldsymbol\epsilon}_{\boldsymbol\theta} - \boldsymbol\epsilon\|^2\,d\lambda$.
+- **1. 变分界（ELBO）：** Sohl-Dickstein 等人（2015）与 Ho 等人（2020）表明，逆向链是一个潜变量模型，它的负对数似然被加权的噪声预测误差所界。
+- **2. 概率流常微分方程似然：** Song 等人（2021）沿确定性常微分方程轨迹积分 $-\nabla \cdot \mathbf{u}_t(\mathbf{x}_t)$，得到精确对数密度 $\log p_{\boldsymbol\theta}(\mathbf{x}_0)$。
+- **3. 对数信噪比加权 $w(\lambda)$：** Kingma 与 Gao（2023）证明每一个扩散与流目标都化成 $\frac{1}{2}\int w(\lambda)\,\mathbb{E}\|\hat{\boldsymbol\epsilon}_{\boldsymbol\theta} - \boldsymbol\epsilon\|^2\,d\lambda$。
 :::
 
 ::: {.col .fig .big}
@@ -1056,15 +1053,15 @@ Likelihood, Weighting, and the Diffusion Design Space<br>**variational bound (EL
 :::
 :::
 
-::: {.slide title="The Reverse Chain as a Latent-Variable Model (ELBO)"}
-[Variational Upper Bound on Negative Log-Likelihood]{.kicker}
+::: {.slide title="作为潜变量模型的逆向链（ELBO）（The Reverse Chain as a Latent-Variable Model (ELBO)）"}
+[负对数似然的变分上界]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$-\log p_{\boldsymbol\theta}(\mathbf{x}_0) \le \mathbb{E}_{q(\mathbf{x}_{1:T} \mid \mathbf{x}_0)}\!\left[-\log \frac{p_{\boldsymbol\theta}(\mathbf{x}_{0:T})}{q(\mathbf{x}_{1:T} \mid \mathbf{x}_0)}\right] =: L(\mathbf{x}_0)$$
 
-- **Exact Jensen gap:** The bound gap is $D_{\textrm{KL}}\big(q(\mathbf{x}_{1:T} \mid \mathbf{x}_0) \,\|\, p_{\boldsymbol\theta}(\mathbf{x}_{1:T} \mid \mathbf{x}_0)\big)$, vanishing when the reverse chain matches the true time-reversed posterior.
-- **Mode-dropping penalty:** Averaged over $p(\mathbf{x}_0)$, $\mathbb{E}_p[L(\mathbf{x}_0)] \ge H(p) + D_{\textrm{KL}}(p \,\|\, p_{\boldsymbol\theta})$, charging a heavy penalty for any dropped mode.
+- **精确的 Jensen 间隙：** 界的间隙是 $D_{\textrm{KL}}\big(q(\mathbf{x}_{1:T} \mid \mathbf{x}_0) \,\|\, p_{\boldsymbol\theta}(\mathbf{x}_{1:T} \mid \mathbf{x}_0)\big)$，当逆向链匹配真实的时间反演后验时消失。
+- **丢掉模式的惩罚：** 对 $p(\mathbf{x}_0)$ 取平均，$\mathbb{E}_p[L(\mathbf{x}_0)] \ge H(p) + D_{\textrm{KL}}(p \,\|\, p_{\boldsymbol\theta})$，对任何被丢掉的模式收取重罚。
 :::
 
 ::: {.col .fig}
@@ -1073,15 +1070,15 @@ $$-\log p_{\boldsymbol\theta}(\mathbf{x}_0) \le \mathbb{E}_{q(\mathbf{x}_{1:T} \
 :::
 :::
 
-::: {.slide title="Telescoping the ELBO into Per-Step KL Divergences"}
-[Prior, Denoising, and Reconstruction Terms]{.kicker}
+::: {.slide title="把 ELBO 套叠成逐步的 KL 散度（Telescoping the ELBO into Per-Step KL Divergences）"}
+[先验项、去噪项与重构项]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$L(\mathbf{x}_0) = \underbrace{D_{\textrm{KL}}(q_T \| p_T)}_{L_T \text{ (prior)}} + \sum_{k=2}^T \underbrace{\mathbb{E}_q\big[D_{\textrm{KL}}(q_{k-1|k,0} \| p_{\boldsymbol\theta})\big]}_{L_{k-1} \text{ (denoising)}} + \underbrace{\mathbb{E}_q[-\log p_{\boldsymbol\theta}(\mathbf{x}_0|\mathbf{x}_1)]}_{L_0 \text{ (recon)}}$$
 
-- **Bayes telescoping:** Rewriting $q(\mathbf{x}_k \mid \mathbf{x}_{k-1}, \mathbf{x}_0)$ via Bayes' rule cancels intermediate marginals across $k = 2, \ldots, T$.
-- **Tractable Gaussian posterior:** Conditioning on both endpoints $(\mathbf{x}_0, \mathbf{x}_k)$ makes $q(\mathbf{x}_{k-1} \mid \mathbf{x}_k, \mathbf{x}_0) = \mathcal{N}(\tilde{\boldsymbol\mu}_k, \tilde\beta_k\mathbf{I})$ an exact Gaussian with $\tilde\beta_k = \beta_k\sigma_{k-1}^2/\sigma_k^2 < \beta_k$.
+- **Bayes 套叠：** 用 Bayes 法则改写 $q(\mathbf{x}_k \mid \mathbf{x}_{k-1}, \mathbf{x}_0)$，在 $k = 2, \ldots, T$ 上抵消中间的边缘。
+- **可计算的高斯后验：** 条件于两端 $(\mathbf{x}_0, \mathbf{x}_k)$，使 $q(\mathbf{x}_{k-1} \mid \mathbf{x}_k, \mathbf{x}_0) = \mathcal{N}(\tilde{\boldsymbol\mu}_k, \tilde\beta_k\mathbf{I})$ 成为精确的高斯，且 $\tilde\beta_k = \beta_k\sigma_{k-1}^2/\sigma_k^2 < \beta_k$。
 :::
 
 ::: {.col .fig}
@@ -1090,26 +1087,26 @@ $$L(\mathbf{x}_0) = \underbrace{D_{\textrm{KL}}(q_T \| p_T)}_{L_T \text{ (prior)
 :::
 :::
 
-::: {.slide title="Worked Example: Exact Two-Step ELBO on N(0, 1) Data"}
-[Verifying Every Term by Hand]{.kicker}
+::: {.slide title="算例：N(0, 1) 数据上精确的两步 ELBO（Worked Example: Exact Two-Step ELBO on N(0, 1) Data）"}
+[逐项手算核对]{.kicker}
 
-Consider $1\text{D}$ standard normal data $x_0 \sim \mathcal{N}(0, 1)$, a $T = 2$ chain with $\beta_1 = \beta_2 = \frac{1}{2}$ ($\alpha_1^2 = \frac{1}{2}, \alpha_2^2 = \frac{1}{4}$), optimal posterior-mean predictors, and reverse variance $\nu_k = \beta_k$:
+考虑 $1\text{D}$ 的标准正态数据 $x_0 \sim \mathcal{N}(0, 1)$，$T = 2$ 的链，且 $\beta_1 = \beta_2 = \frac{1}{2}$（$\alpha_1^2 = \frac{1}{2}, \alpha_2^2 = \frac{1}{4}$），最优的后验均值预测器，以及逆向方差 $\nu_k = \beta_k$：
 
 $$\mathbb{E}_{x_0}[L(x_0)] = \underbrace{0.144}_{L_2 \text{ (prior)}} + \underbrace{0.203}_{L_1 \text{ (denoising)}} + \underbrace{1.072}_{L_0 \text{ (reconstruction)}} = \mathbf{1.419\text{ nats}} = \frac{1}{2}\log(2\pi e)$$
 
-- **Exactness in two steps:** Even with giant steps $\beta_k = 0.5$, the sum equals the exact differential entropy $\frac{1}{2}\log(2\pi e) \approx 1.419$ nats of $\mathcal{N}(0, 1)$.
-- **Why $\nu_2 = \beta_2 = \frac{1}{2}$ beats $\nu_2 = \tilde\beta_2 = \frac{1}{3}$ here:** The forward posterior $q(x_1 \mid x_2, x_0)$ knows $x_0$ (so its conditional variance is $\tilde\beta_2 = \frac{1}{3}$), whereas the reverse step $p_{\boldsymbol\theta}(x_1 \mid x_2)$ does *not* know $x_0$—setting $\nu_2 = \tilde\beta_2$ underestimates the true reverse variance and inflates the bound to $1.466$ nats.
+- **两步内的精确性：** 即使步很大，$\beta_k = 0.5$，这个和也等于精确微分熵 $\frac{1}{2}\log(2\pi e) \approx 1.419$，即 $\mathcal{N}(0, 1)$ 的。
+- **为什么这里 $\nu_2 = \beta_2 = \frac{1}{2}$ 胜过 $\nu_2 = \tilde\beta_2 = \frac{1}{3}$：** 前向后验 $q(x_1 \mid x_2, x_0)$ 知道 $x_0$（因此它的条件方差是 $\tilde\beta_2 = \frac{1}{3}$），而逆向步 $p_{\boldsymbol\theta}(x_1 \mid x_2)$ *不*知道 $x_0$，把 $\nu_2 = \tilde\beta_2$ 会低估真实的逆向方差，并把界抬到 $1.466$ 奈特。
 :::
 
-::: {.slide title="From Gaussian KL to Log-SNR Weighted Regression"}
-[Deriving the Continuous-Time ELBO Integral]{.kicker}
+::: {.slide title="从高斯 KL 到对数信噪比加权回归（From Gaussian KL to Log-SNR Weighted Regression）"}
+[推导连续时间的 ELBO 积分]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$L(\mathbf{x}_0) \xrightarrow{T \to \infty} \frac{1}{2}\int_{\lambda_{\min}}^{\lambda_{\max}} \mathbb{E}_{\boldsymbol\epsilon}\big[\|\boldsymbol\epsilon - \hat{\boldsymbol\epsilon}_{\boldsymbol\theta}(\mathbf{x}_\lambda, \lambda)\|^2\big]\,d\lambda + L_T + L_0$$
 
-- **The ELBO weight is half the log-SNR drop:** For $\nu_k = \tilde\beta_k$, each step's Gaussian KL weight simplifies to $\frac{1}{2}(e^{\lambda_{k-1} - \lambda_k} - 1) \approx \frac{1}{2}(\lambda_{k-1} - \lambda_k)$.
-- **Continuous-time limit ($T \to \infty$, Kingma et al., 2021):** The Riemann sum over $\Delta\lambda_k$ converges to a schedule-invariant integral with flat weighting $w(\lambda) \equiv 1$.
+- **ELBO 的权重是对数信噪比下降的一半：** 对 $\nu_k = \tilde\beta_k$，每一步的高斯 KL 权重化成 $\frac{1}{2}(e^{\lambda_{k-1} - \lambda_k} - 1) \approx \frac{1}{2}(\lambda_{k-1} - \lambda_k)$。
+- **连续时间极限（$T \to \infty$，Kingma 等人，2021）：** 对 $\Delta\lambda_k$ 的 Riemann 和收敛到一个与调度无关的积分，加权为平坦的 $w(\lambda) \equiv 1$。
 :::
 
 ::: {.col .fig}
@@ -1118,21 +1115,21 @@ $$L(\mathbf{x}_0) \xrightarrow{T \to \infty} \frac{1}{2}\int_{\lambda_{\min}}^{\
 :::
 :::
 
-::: {.slide title="Inspecting the Discrete ELBO Weights Along the VP Chain"}
-[Why DDPM Dropped the Variational Weights]{.kicker}
+::: {.slide title="查看 VP 链上的离散 ELBO 权重（Inspecting the Discrete ELBO Weights Along the VP Chain）"}
+[为什么 DDPM 丢掉了变分权重]{.kicker}
 
-Evaluating the discrete ELBO weights $\omega_k$ for $\nu_k = \beta_k$ and $\nu_k = \tilde\beta_k$ alongside $\frac{1}{2}(\lambda_{k-1} - \lambda_k)$ on our $T = 1{,}000$ VP chain reveals an extreme skew toward $k \to 0$:
+计算离散 ELBO 权重 $\omega_k$，对 $\nu_k = \beta_k$ 与 $\nu_k = \tilde\beta_k$，并与 $\frac{1}{2}(\lambda_{k-1} - \lambda_k)$ 并列，在我们的 $T = 1{,}000$ 的 VP 链上，揭示出朝 $k \to 0$ 的极端偏斜：
 
 @!design-space-from-the-bound-to-weighted-regression
 
-- **Massive weight spike near clean data ($k \le 10$):** Because $\sigma_k^2$ starts near zero, the log-SNR drops by $\approx 0.78$ at $k = 2$ and $\approx 0.16$ at $k = 10$, vs. about $0.01$–$0.02$ for $k \ge 100$.
-- **Why $L_{\textrm{simple}}$ sets all weights to $1$:** The true ELBO puts about a fifth of its weight on the first 20 of 1,000 steps ($k \le 20$), about ten times the share uniform weighting gives them, and these steps are imperceptible low-noise pixel perturbations; uniform step weighting focuses capacity on intermediate noise levels where global image structure forms.
+- **靠近干净数据的巨大权重尖峰（$k \le 10$）：** 因为 $\sigma_k^2$ 从接近零开始，对数信噪比下降 $\approx 0.78$（$k = 2$），下降 $\approx 0.16$（$k = 10$），而大约是 $0.01$–$0.02$（$k \ge 100$）。
+- **为什么 $L_{\textrm{simple}}$ 把所有权重设为 $1$：** 真实的 ELBO 把大约五分之一的权重放在 1,000 步中的前 20 步（$k \le 20$），大约是均匀加权分给它们的份额的十倍，而这些步是察觉不到的低噪声像素扰动；均匀的步加权把容量集中在全局图像结构形成的中间噪声水平上。
 :::
 
-::: {.slide title="Exact Flow Likelihood vs. Continuous ELBO"}
-[Measuring Learned Density Against the 2.47-Nat Truth]{.kicker}
+::: {.slide title="精确的流似然对照连续 ELBO（Exact Flow Likelihood vs. Continuous ELBO）"}
+[对照 2.47 奈特的真值测量学到的密度]{.kicker}
 
-Along any trajectory of the probability-flow ODE $d\mathbf{x}/dt = \mathbf{u}_t(\mathbf{x})$, the log-density evolves by the instantaneous change-of-variables formula $d\log p_t(\mathbf{x}_t)/dt = -\nabla \cdot \mathbf{u}_t(\mathbf{x}_t)$:
+沿概率流常微分方程 $d\mathbf{x}/dt = \mathbf{u}_t(\mathbf{x})$ 的任意轨迹，对数密度按瞬时变量替换公式 $d\log p_t(\mathbf{x}_t)/dt = -\nabla \cdot \mathbf{u}_t(\mathbf{x}_t)$ 演化：
 
 $$\log p_{\boldsymbol\theta}(\mathbf{x}_{t_{\min}}) = \log \mathcal{N}(\mathbf{x}_1; \mathbf{0}, \mathbf{I}) + \int_{t_{\min}}^1 \nabla \cdot \mathbf{u}_t(\mathbf{x}_t)\,dt$$
 
@@ -1141,31 +1138,31 @@ $$\log p_{\boldsymbol\theta}(\mathbf{x}_{t_{\min}}) = \log \mathcal{N}(\mathbf{x
 @!design-space-a-number-for-the-mixture-3
 
 ::: {.d2l-note}
-**Within $0.005$ nats of maximum likelihood:** Integrating `pf_nll` via 100-step RK4 and estimating the stratified continuous ELBO `bound` confirm that our trained MLP matches the exact analytical mixture field within **$0.002$–$0.005$ nats**.
+**离最大似然不到 $0.005$ 奈特：** 用 100 步 RK4 积分 `pf_nll`，并估计分层的连续 ELBO `bound`，证实我们训练的 MLP 在 **$0.002$–$0.005$ 奈特**以内对齐精确的解析混合场。
 :::
 :::
 
-::: {.slide title="Capacity Bottleneck: ELBO Weighting vs. Simple Loss"}
-[When Does the Loss Weighting Matter?]{.kicker}
+::: {.slide title="容量瓶颈：ELBO 加权对照简单损失（Capacity Bottleneck: ELBO Weighting vs. Simple Loss）"}
+[损失加权何时要紧？]{.kicker}
 
-With abundant capacity (`width = 256`), any positive weighting reaches the exact oracle. When capacity is constrained (`width = 32`), the weighting decides where approximation error goes:
+在容量充裕时（`width = 256`），任何正的加权都到达精确神谕。当容量受限时（`width = 32`），加权决定近似误差去向哪里：
 
 @!design-space-a-number-for-the-mixture-5
 
-- **At `width = 32`, each weighting wins on its own objective:** Uniform-$\lambda$ (`bound`) achieves a lower ELBO by $0.01$–$0.02$ nats because it places $>35\%$ of training draws at $\lambda > 2$ (nearly clean data).
-- **Simple loss wins on flow likelihood and samples:** Uniform-$t$ (`simple`) places $90\%$ of draws in the noisy transport regime ($\lambda < 2$), yielding better exact ODE likelihoods (`flow - exact`) and fewer stray samples ($1.6\%$ vs. $2.2\%$).
+- **在 `width = 32` 时，每种加权在自己的目标上获胜：** 均匀的 $\lambda$（`bound`）把 ELBO 降低 $0.01$–$0.02$ 奈特，因为它把超过 $>35\%$ 的训练抽取放在 $\lambda > 2$（几乎干净的数据）。
+- **简单损失在流似然和样本上获胜：** 均匀的 $t$（`simple`）把 $90\%$ 的抽取放在噪声输运区间（$\lambda < 2$），给出更好的精确常微分方程似然（`flow - exact`）和更少的游离样本（$1.6\%$ 对 $2.2\%$）。
 :::
 
-::: {.slide title="Unifying All Objectives via Log-SNR Weighting w(λ)"}
-[The Canonical Integral Form (Kingma & Gao, 2023)]{.kicker}
+::: {.slide title="用对数信噪比加权 w(λ) 统一全部目标（Unifying All Objectives via Log-SNR Weighting w(λ)）"}
+[典范积分形式（Kingma 与 Gao，2023）]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\mathcal{L}_w(\boldsymbol\theta) = \frac{1}{2}\int_{\lambda_{\min}}^{\lambda_{\max}} w(\lambda)\,\mathbb{E}\big[\|\hat{\boldsymbol\epsilon}_{\boldsymbol\theta}(\mathbf{x}_\lambda, \lambda) - \boldsymbol\epsilon\|^2\big]\,d\lambda, \quad w(\lambda) = 2\,c(t)\,p(t)\,\left|\frac{dt}{d\lambda}\right|$$
 
-- **Continuous ELBO ($w(\lambda) = 1$):** Flat across all scales; trains the likelihood bound on clean data.
-- **Flow matching & cosine $\mathbf{v}$-prediction ($w(\lambda) = e^{-\lambda/2}$):** Monotonically decreasing; equals an ELBO on noise-augmented data.
-- **DDPM simple, linear noise & EDM:** Bell-shaped bumps focused on perceptual mid-SNR structure (not likelihood bounds).
+- **连续 ELBO（$w(\lambda) = 1$）：** 在所有尺度上平坦；在干净数据上训练似然界。
+- **流匹配与余弦 $\mathbf{v}$ 预测（$w(\lambda) = e^{-\lambda/2}$）：** 单调下降；等于噪声增广数据上的一个 ELBO。
+- **DDPM 简单损失、线性噪声与 EDM：** 钟形的峰，集中在感知上的中等信噪比结构（不是似然界）。
 :::
 
 ::: {.col .fig}
@@ -1174,24 +1171,24 @@ $$\mathcal{L}_w(\boldsymbol\theta) = \frac{1}{2}\int_{\lambda_{\min}}^{\lambda_{
 :::
 :::
 
-::: {.slide title="Verifying the Flow-Matching and v-Prediction Identity"}
-[Automatic Differentiation Check of w(λ)]{.kicker}
+::: {.slide title="核对流匹配与 v 预测的恒等式（Verifying the Flow-Matching and v-Prediction Identity）"}
+[w(λ) 的自动微分检验]{.kicker}
 
-Computing $w(\lambda) = 2\,c(t)\,|dt/d\lambda|$ numerically via forward-mode AD confirms that linear-path velocity regression and cosine-path $\mathbf{v}$-prediction share the exact same $e^{-\lambda/2}$ weighting:
+用前向模式自动微分数值计算 $w(\lambda) = 2\,c(t)\,|dt/d\lambda|$，证实线性路径的速度回归与余弦路径的 $\mathbf{v}$ 预测共享完全相同的 $e^{-\lambda/2}$ 加权：
 
 @!design-space-weightings-of-published-objectives
 
 ![](../img/mdl-diffusion-weightings.svg){.nostretch width=60%}
 :::
 
-::: {.slide title="Why Monotone Weightings Are Likelihood Bounds"}
-[Noise-Augmented Data Interpretation & Time Sampling]{.kicker}
+::: {.slide title="为什么单调加权是似然界（Why Monotone Weightings Are Likelihood Bounds）"}
+[噪声增广数据的解释与时间采样]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Step-function basis:** A step weighting $w_\mu(\lambda) = \mathbf{1}\{\lambda \le \mu\}$ is the exact continuous ELBO for data pre-corrupted to log-SNR level $\mu$.
-- **Monotone decreasing $w(\lambda)$ = mixture of bounds (Kingma & Gao, 2023):** Any $w'(\lambda) \le 0$ decomposes as $\int w_\mu(\lambda)\,(-w'(\mu))\,d\mu$—an average of ELBOs over noise-augmented data.
-- **Time sampling $p(t)$ as a multiplier:** Drawing $\operatorname{logit}(t) \sim \mathcal{N}(m, s^2)$ multiplies $w(\lambda)$ by a bell curve in $\lambda$ centered at $\lambda = -2m$ (on the linear path $\lambda = -2\operatorname{logit} t$).
+- **阶跃函数基：** 阶跃加权 $w_\mu(\lambda) = \mathbf{1}\{\lambda \le \mu\}$ 是被预先腐蚀到对数信噪比水平 $\mu$ 的数据的精确连续 ELBO。
+- **单调下降的 $w(\lambda)$ = 界的混合（Kingma 与 Gao，2023）：** 任何 $w'(\lambda) \le 0$ 都分解为 $\int w_\mu(\lambda)\,(-w'(\mu))\,d\mu$，即噪声增广数据上的 ELBO 的平均。
+- **时间采样 $p(t)$ 作为一个乘数：** 抽取 $\operatorname{logit}(t) \sim \mathcal{N}(m, s^2)$ 把 $w(\lambda)$ 乘上 $\lambda$ 中一条钟形曲线，中心在 $\lambda = -2m$（在线性路径上 $\lambda = -2\operatorname{logit} t$）。
 :::
 
 ::: {.col .fig .big}
@@ -1200,15 +1197,15 @@ Computing $w(\lambda) = 2\,c(t)\,|dt/d\lambda|$ numerically via forward-mode AD 
 :::
 :::
 
-::: {.slide title="The EDM Design Space and Network Preconditioning"}
-[Unit-Variance Inputs, Skip Connections, and Targets]{.kicker}
+::: {.slide title="EDM 设计空间与网络预条件（The EDM Design Space and Network Preconditioning）"}
+[单位方差的输入、跳跃连接与目标]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$D_{\boldsymbol\theta}(\bar{\mathbf{x}}; \bar\sigma) = c_{\mathrm{skip}}(\bar\sigma)\,\bar{\mathbf{x}} + c_{\mathrm{out}}(\bar\sigma)\,F_{\boldsymbol\theta}\big(c_{\mathrm{in}}(\bar\sigma)\,\bar{\mathbf{x}};\; \bar\sigma\big)$$
 
-- **Exact unit-variance normalization (Karras et al., 2022):** With $n = \sqrt{\bar\sigma^2 + \sigma_{\mathrm{data}}^2}$, setting $c_{\mathrm{in}} = 1/n$, $c_{\mathrm{skip}} = \sigma_{\mathrm{data}}^2/n^2$, and $c_{\mathrm{out}} = \bar\sigma\sigma_{\mathrm{data}}/n$ normalizes both network inputs and training targets to unit variance across $\bar\sigma \in [0.002, 80]$.
-- **Adaptive target interpolation:** Smoothly shifts $F_{\boldsymbol\theta}$ from predicting clean data $\mathbf{x}_0/\sigma_{\mathrm{data}}$ at high noise to $-\boldsymbol\epsilon$ at low noise.
+- **精确的单位方差归一化（Karras 等人，2022）：** 令 $n = \sqrt{\bar\sigma^2 + \sigma_{\mathrm{data}}^2}$，取 $c_{\mathrm{in}} = 1/n$、$c_{\mathrm{skip}} = \sigma_{\mathrm{data}}^2/n^2$、$c_{\mathrm{out}} = \bar\sigma\sigma_{\mathrm{data}}/n$，就把网络输入和训练目标在 $\bar\sigma \in [0.002, 80]$ 上归一化到单位方差。
+- **自适应的目标插值：** 平滑地把 $F_{\boldsymbol\theta}$ 从高噪声处预测干净数据 $\mathbf{x}_0/\sigma_{\mathrm{data}}$ 移到低噪声处预测 $-\boldsymbol\epsilon$。
 :::
 
 ::: {.col .fig}
@@ -1217,34 +1214,34 @@ $$D_{\boldsymbol\theta}(\bar{\mathbf{x}}; \bar\sigma) = c_{\mathrm{skip}}(\bar\s
 :::
 :::
 
-::: {.slide title="Implementing EDM Preconditioning and Log-Normal Loss"}
-[Wrapping Any Path in Unit-Variance Coordinates]{.kicker}
+::: {.slide title="实现 EDM 预条件与对数正态损失（Implementing EDM Preconditioning and Log-Normal Loss）"}
+[把任意路径包进单位方差坐标]{.kicker}
 
-In path coordinates $\mathbf{x} = \alpha\mathbf{x}_0 + \sigma\boldsymbol\epsilon$, the normalizing denominator $n = \sqrt{\sigma^2 + (\alpha\sigma_{\mathrm{data}})^2}$ stays strictly positive even when $\alpha_1 = 0$:
+在路径坐标 $\mathbf{x} = \alpha\mathbf{x}_0 + \sigma\boldsymbol\epsilon$ 中，归一化分母 $n = \sqrt{\sigma^2 + (\alpha\sigma_{\mathrm{data}})^2}$ 即使在 $\alpha_1 = 0$ 时也严格为正：
 
 @-design-space-edm-s-table[1-12]
 :::
 
-::: {.slide title="Implementing EDM Preconditioning and Log-Normal Loss (cont.)"}
-[Wrapping Any Path in Unit-Variance Coordinates]{.kicker}
+::: {.slide title="实现 EDM 预条件与对数正态损失（续）（Implementing EDM Preconditioning and Log-Normal Loss (cont.)）"}
+[把任意路径包进单位方差坐标]{.kicker}
 
-`edm_loss` draws log-normal noise levels $\bar\sigma$ and weights each squared error by $1/c_{\mathrm{out}}^2$:
+`edm_loss` 抽取对数正态噪声水平 $\bar\sigma$，并把每个平方误差乘以权重 $1/c_{\mathrm{out}}^2$：
 
 @design-space-edm-s-table[13-]
 :::
 
-::: {.slide title="Why White Noise Acts as a Spatial Low-Pass Filter" layout="tight"}
-[Fourier Power Spectrum of Natural Images]{.kicker}
+::: {.slide title="为什么白噪声起着空间低通滤波器的作用（Why White Noise Acts as a Spatial Low-Pass Filter）" layout="tight"}
+[自然图像的 Fourier 功率谱]{.kicker}
 
-Under an orthonormal 2D Fourier transform (`fft2`), isotropic Gaussian noise $\sigma\boldsymbol\epsilon$ has flat expected power $\sigma^2$ across all spatial frequencies $k$, whereas natural and garment images follow a steep power-law decay:
+在正交归一的二维 Fourier 变换（`fft2`）下，各向同性高斯噪声 $\sigma\boldsymbol\epsilon$ 在所有空间频率上具有平坦的期望功率 $\sigma^2$（记为 $k$），而自然图像和服装图像遵循陡峭的幂律衰减：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Three orders of magnitude spectral decay:** From $k = 1$ to $14$ cycles per image on Fashion-MNIST, signal power drops $1{,}000\times$.
-- **Frequency-dependent SNR cutoff:**
-  - At $\sigma = 1.0$, noise buries all frequencies $k \ge 4$ cycles/image (leaving only coarse global silhouette).
-  - At $\sigma = 0.3$, frequencies $k \ge 9$ cycles/image are hidden.
-  - At $\sigma = 0.1$, signal dominates across all $14$ frequency rings.
+- **三个数量级的谱衰减：** 在 Fashion-MNIST 上从 $k = 1$ 到 $14$ 周/图像，信号功率下降 $1{,}000\times$。
+- **依赖于频率的信噪比截止：**
+  - 在 $\sigma = 1.0$ 时，噪声埋掉所有 $k \ge 4$ 周/图像的频率（只留下粗略的全局轮廓）。
+  - 在 $\sigma = 0.3$ 时，$k \ge 9$ 周/图像的频率被藏起。
+  - 在 $\sigma = 0.1$ 时，信号在全部 $14$ 个频率环上占主导。
 :::
 
 ::: {.col}
@@ -1253,16 +1250,16 @@ Under an orthonormal 2D Fourier transform (`fft2`), isotropic Gaussian noise $\s
 :::
 :::
 
-::: {.slide title="Resolution Scaling and Schedule Endpoint Leakage"}
-[Shifting Log-SNR by 2 log r at Higher Resolutions]{.kicker}
+::: {.slide title="分辨率缩放与调度终点的泄漏（Resolution Scaling and Schedule Endpoint Leakage）"}
+[在更高分辨率上把对数信噪比移动 2 log r]{.kicker}
 
-Because neighboring pixels are strongly correlated, increasing image resolution from $H \times W$ to $(rH) \times (rW)$ fundamentally changes the effective SNR of coarse spatial structure:
+因为相邻像素强烈相关，把图像分辨率从 $H \times W$ 增到 $(rH) \times (rW)$ 从根本上改变粗空间结构的有效信噪比：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Block-averaging SNR boost ($r^2\times$):** Averaging an $r \times r$ pixel block preserves the coarse signal while dividing independent per-pixel noise variance by $r^2$—shifting the coarse log-SNR upward by $+2\log r$.
-- **Resolution schedule shift (Hoogeboom et al., 2023):** To keep coarse structure forming at the same time $t$, shift the schedule downward by $\lambda_t^{(r)} = \lambda_t^{(1)} - 2\log r$ (e.g., $-\log 16 \approx -2.77$ for $4\times$ side length).
-- **Endpoint brightness leakage (Lin et al., 2024):** Stopping a schedule at $\lambda_1 = -5$ on a $64 \times 64$ grid leaves channel-mean $\mathrm{SNR} = 4096\,e^{-5} \approx 28$, preventing zero-mean noise starts from generating very dark or bright images.
+- **分块平均的信噪比提升（$r^2\times$）：** 把一个 $r \times r$ 像素块取平均，保留粗信号，同时把独立的每像素噪声方差除以 $r^2$，把粗的对数信噪比向上移动 $+2\log r$。
+- **分辨率调度移动（Hoogeboom 等人，2023）：** 为了让粗结构在同一个时刻 $t$ 形成，把调度向下移动 $\lambda_t^{(r)} = \lambda_t^{(1)} - 2\log r$（例如 $-\log 16 \approx -2.77$，即 $4\times$ 边长）。
+- **终点亮度泄漏（Lin 等人，2024）：** 把调度停在 $\lambda_1 = -5$，网格为 $64 \times 64$，留下通道均值 $\mathrm{SNR} = 4096\,e^{-5} \approx 28$，使均值为零的噪声起点无法生成非常暗或非常亮的图像。
 :::
 
 ::: {.col .fig}
@@ -1271,25 +1268,25 @@ Because neighboring pixels are strongly correlated, increasing image resolution 
 :::
 :::
 
-::: {.slide title="Controlled One-Factor Ablation on Fashion-MNIST"}
-[Testing Time Distributions, Targets, and Grids]{.kicker}
+::: {.slide title="Fashion-MNIST 上受控的单因素消融（Controlled One-Factor Ablation on Fashion-MNIST）"}
+[检验时间分布、目标与网格]{.kicker}
 
-Starting from our baseline recipe (linear-path velocity, $t \sim U(0, 1)$, 64-channel U-Net, $5{,}000$ updates), we vary one design axis per row across 2–4 training seeds and evaluate 5,000-sample Heun FD on both the EDM ($\rho = 7$) and linear grids:
+从我们的基线配方出发（线性路径速度，$t \sim U(0, 1)$，64 通道 U-Net，$5{,}000$ 次更新），我们按行每次变动一根设计轴，跨 2–4 个训练种子，并在 EDM（$\rho = 7$）与线性网格上评估 5,000 样本的 Heun FD：
 
 @!design-space-a-recipe-ablation-2
 :::
 
-::: {.slide title="Diagnosing the Logit-Normal Low-Noise Starvation"}
-[Why Centered Logit-Normal Times Hurt 28×28 Garments]{.kicker}
+::: {.slide title="诊断 logit 正态的低噪声饥饿（Diagnosing the Logit-Normal Low-Noise Starvation）"}
+[为什么居中的 logit 正态时刻伤害 28×28 的服装]{.kicker}
 
-Why did centering logit-normal training times at $m = 0$ ($t = 0.5$) degrade FD by $+0.5$ to $+1.3$, whereas shifting the center to $m = -0.5$ ($t \approx 0.38$) or EDM's $m = -1.2$ ($t \approx 0.23$) restored top quality?
+为什么把 logit 正态训练时刻的中心放在 $m = 0$（$t = 0.5$）使 FD 变差 $+0.5$ 到 $+1.3$，而把中心移到 $m = -0.5$（$t \approx 0.38$）或 EDM 的 $m = -1.2$（$t \approx 0.23$）就恢复了最好的质量？
 
 ::: {.cols .vc}
 ::: {.col}
 @!design-space-a-recipe-ablation-4
 
-- **Starving the fine-detail regime ($t \le 0.03$):** A standard logit-normal ($m = 0, s = 1$) places $< 1/3000$ of its training draws below $t = 0.03$ (vs. $3\%$ for uniform $t$), inflating test velocity loss at $t = 0.01$ from **$430$ to $690$**.
-- **Resolution dependence:** Large $512^2$ latent models need $m = 0$ because high resolution boosts coarse SNR; small $28 \times 28$ images form structure at lower noise ($m < 0$).
+- **饿着细部区间（$t \le 0.03$）：** 标准的 logit 正态（$m = 0, s = 1$）把它的训练抽取中不到 $< 1/3000$ 放在 $t = 0.03$ 以下（$3\%$，均匀的 $t$），把 $t = 0.01$ 处的测试速度损失从 **$430$ 抬到 $690$**。
+- **对分辨率的依赖：** 大的 $512^2$ 潜变量模型需要 $m = 0$，因为高分辨率提升粗的信噪比；小的 $28 \times 28$ 图像在更低的噪声处形成结构（$m < 0$）。
 :::
 
 ::: {.col .fig}
@@ -1298,52 +1295,52 @@ Why did centering logit-normal training times at $m = 0$ ($t = 0.5$) degrade FD 
 :::
 :::
 
-::: {.slide title="Choosing a Diffusion Recipe: Three Design Rules"}
-[Synthesizing Our Empirical and Theoretical Findings]{.kicker}
+::: {.slide title="选择一个扩散配方：三条设计规则（Choosing a Diffusion Recipe: Three Design Rules）"}
+[综合我们的经验与理论发现]{.kicker}
 
-When configuring a diffusion or flow-matching recipe on a new domain or resolution, three rules govern the design space:
+在新的领域或分辨率上配置扩散或流匹配配方时，三条规则支配设计空间：
 
-1. **Choose a well-conditioned target on a path reaching pure noise ($\alpha_1 = 0$):** Velocity prediction on the linear path, $\mathbf{v}$-prediction on the cosine path, and EDM preconditioning stay well scaled at both endpoints $[0, 1]$, avoiding both $\alpha_1 \to 0$ division blow-up and brightness leakage ($\lambda_1 > -\infty$).
-2. **Place training noise levels where spatial structure forms:** Small $28 \times 28$ images need uniform $t$ or a logit-normal shifted toward low noise ($m < 0$); as side resolution scales by $r$, shift the log-SNR schedule downward by $2\log r$.
-3. **Choose the loss weighting $w(\lambda)$ for the samples, not for the bound:** Flat $w(\lambda) \equiv 1$ (`bound`) trains the likelihood bound; weightings that discount high log-SNR, such as $w(\lambda) = e^{-\lambda/2}$ (flow matching or $\mathbf{v}$-prediction), are the ones that give good samples in practice (Kingma & Gao, 2023). On the mixture the bound weighting did not even give the small network its best flow likelihood.
+1. **在一条到达纯噪声（$\alpha_1 = 0$）的路径上选择一个条件良好的目标：** 线性路径上的速度预测、余弦路径上的 $\mathbf{v}$ 预测，以及 EDM 预条件，在端点 $[0, 1]$ 两端都保持良好的尺度，既避免 $\alpha_1 \to 0$ 的除法爆炸，也避免亮度泄漏（$\lambda_1 > -\infty$）。
+2. **把训练噪声水平放在空间结构形成的地方：** 小的 $28 \times 28$ 图像需要均匀的 $t$，或向低噪声移动的 logit 正态（$m < 0$）；当边分辨率按 $r$ 缩放时，把对数信噪比调度向下移动 $2\log r$。
+3. **为样本而不是为界选择损失加权 $w(\lambda)$：** 平坦的 $w(\lambda) \equiv 1$（`bound`）训练似然界；对高对数信噪比打折的加权，例如 $w(\lambda) = e^{-\lambda/2}$（流匹配或 $\mathbf{v}$ 预测），才是实践中给出好样本的那些（Kingma 与 Gao，2023）。在混合上，界的加权甚至没有给小网络它最好的流似然。
 :::
 
-::: {.slide title="Concept Check: ELBO Splits, Weightings & Resolution"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：ELBO 的拆分、加权与分辨率（Concept Check: ELBO Splits, Weightings & Resolution）"}
+[检查你的理解]{.kicker}
 
-Test your command of the diffusion likelihood bound and design space:
+检验你对扩散似然界和设计空间的掌握：
 
-1. **Why $L_0$ can be negative in continuous space:** For 2D data ($d = 2$) at minimum noise ratio $e^{-\lambda_{\max}} = \sigma_{\min}^2/\alpha_{\min}^2 = 10^{-4}$ where irreducible noise error is $\mathbb{E}\|\boldsymbol\epsilon - \hat{\boldsymbol\epsilon}\|^2 \approx 2$, what is the reconstruction term $L_0 = \frac{d}{2}\log(2\pi e^{-\lambda_{\max}}) + \frac{1}{2}\mathbb{E}\|\boldsymbol\epsilon - \hat{\boldsymbol\epsilon}\|^2$?
-2. **Identifying valid likelihood bounds:** On the linear path with $t \sim U(0, 1)$, the noise loss has $w(\lambda) \propto \operatorname{sech}^2(\lambda/4)$ while the velocity loss has $w(\lambda) \propto e^{-\lambda/2}$. Which one is a valid likelihood bound on noise-augmented data, and why?
+1. **为什么 $L_0$ 在连续空间里可以为负：** 对二维数据（$d = 2$），在最小噪声比 $e^{-\lambda_{\max}} = \sigma_{\min}^2/\alpha_{\min}^2 = 10^{-4}$ 处，不可约的噪声误差是 $\mathbb{E}\|\boldsymbol\epsilon - \hat{\boldsymbol\epsilon}\|^2 \approx 2$，重构项 $L_0 = \frac{d}{2}\log(2\pi e^{-\lambda_{\max}}) + \frac{1}{2}\mathbb{E}\|\boldsymbol\epsilon - \hat{\boldsymbol\epsilon}\|^2$ 是什么？
+2. **识别有效的似然界：** 在线性路径上、$t \sim U(0, 1)$ 时，噪声损失有 $w(\lambda) \propto \operatorname{sech}^2(\lambda/4)$，而速度损失有 $w(\lambda) \propto e^{-\lambda/2}$。哪一个是噪声增广数据上有效的似然界，为什么？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. $L_0 = \log(2\pi \times 10^{-4}) + \frac{1}{2}(2) \approx -7.37 + 1.00 = \mathbf{-6.37\text{ nats}}$ (a differential log-density term). Added to the measured log-SNR integral ($\approx +8.75$ nats; at the cell's actual $e^{-\lambda_{\max}} \approx 1.1 \times 10^{-4}$ the end terms are $\approx -6.3$ nats), the total bound is $\approx \mathbf{+2.47\text{ nats}}$.
-2. **The velocity loss ($w(\lambda) \propto e^{-\lambda/2}$):** Because $e^{-\lambda/2}$ is **monotonically decreasing** in $\lambda$, it is a positive mixture of step-function ELBOs on noise-augmented data; $\operatorname{sech}^2(\lambda/4)$ peaks at $\lambda = 0$.
+1. $L_0 = \log(2\pi \times 10^{-4}) + \frac{1}{2}(2) \approx -7.37 + 1.00 = \mathbf{-6.37\text{ nats}}$（一个微分对数密度项）。加上测得的对数信噪比积分（$\approx +8.75$ 奈特；在这一格实际的 $e^{-\lambda_{\max}} \approx 1.1 \times 10^{-4}$ 处，端项是 $\approx -6.3$ 奈特），总的界是 $\approx \mathbf{+2.47\text{ nats}}$。
+2. **速度损失（$w(\lambda) \propto e^{-\lambda/2}$）：** 因为 $e^{-\lambda/2}$ 在 $\lambda$ 上**单调下降**，它是噪声增广数据上阶跃函数 ELBO 的正混合；$\operatorname{sech}^2(\lambda/4)$ 在 $\lambda = 0$ 达到峰。
 :::
 :::
 
-::: {.slide title="Concept Check: ELBO Splits, Weightings & Resolution (cont.)"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：ELBO 的拆分、加权与分辨率（续）（Concept Check: ELBO Splits, Weightings & Resolution (cont.)）"}
+[检查你的理解]{.kicker}
 
-3. **Shifting schedules across resolutions:** If a log-SNR schedule $\lambda_t$ is tuned for $28 \times 28$ images, by how many log-SNR units must $\lambda_t$ be shifted for $56 \times 56$ images and for $112 \times 112$ images?
+3. **跨分辨率移动调度：** 若对数信噪比调度 $\lambda_t$ 是为 $28 \times 28$ 图像调的，$\lambda_t$ 对 $56 \times 56$ 图像和 $112 \times 112$ 图像必须移动多少个对数信噪比单位？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answer:**
+**答案：**
 
-3. Shift downward by $\log(r^2) = 2\log r$: for $56 \times 56$ ($r = 2$), shift by **$-\log 4 \approx -1.39$**; for $112 \times 112$ ($r = 4$), shift by **$-\log 16 \approx -2.77$**.
+3. 向下移动 $\log(r^2) = 2\log r$：对 $56 \times 56$（$r = 2$），移动 **$-\log 4 \approx -1.39$**；对 $112 \times 112$（$r = 4$），移动 **$-\log 16 \approx -2.77$**。
 :::
 :::
 
-::: {.slide title="Summary: Likelihood, Weighting, and Design Space"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：似然、加权与设计空间（Summary: Likelihood, Weighting, and Design Space）"}
+[要点]{.kicker}
 
-| Design Axis | Mathematical Formulation | Key Theoretical / Empirical Result | Practical Design Rule |
+| 设计轴 | 数学表述 | 关键的理论 / 经验结果 | 实用设计规则 |
 | :--- | :--- | :--- | :--- |
-| **Discrete & Continuous ELBO** | $\frac{1}{2}\int_{\lambda_{\min}}^{\lambda_{\max}} \mathbb{E}\|\boldsymbol\epsilon - \hat{\boldsymbol\epsilon}_{\boldsymbol\theta}\|^2\,d\lambda + L_T + L_0$ | Per-step weight is $\frac{1}{2}(\lambda_{k-1} - \lambda_k)$; $w(\lambda) \equiv 1$ | Tight within $0.005$ nats of exact NLL on 2D mixture |
-| **Probability-Flow ODE NLL** | $\log p_1(\mathbf{x}_1) + \int_{t_{\min}}^1 \nabla \cdot \mathbf{u}_t(\mathbf{x}_t)\,dt$ | Exact log-density via Jacobian trace ($\text{RK4}$) | Use Hutchinson trace estimator $\mathbf{r}^\top(\nabla\mathbf{u}_t)\mathbf{r}$ in high-$d$ |
-| **Canonical $w(\lambda)$ Weighting** | $w(\lambda) = 2\,c(t)\,p(t)\,|dt/d\lambda|$ | Flow matching & cosine $\mathbf{v}$ share $w(\lambda) \propto e^{-\lambda/2}$ | Monotone decreasing $w(\lambda)$ favors perceptual sample FD |
-| **EDM Preconditioning** | $c_{\mathrm{skip}}\bar{\mathbf{x}} + c_{\mathrm{out}}F_{\boldsymbol\theta}(c_{\mathrm{in}}\bar{\mathbf{x}}; \bar\sigma)$ | Normalizes input and target variance to $1$ across $\bar\sigma$ | Measure dataset RMS $\sigma_{\mathrm{data}}$ ($0.83$ on Fashion-MNIST) |
-| **Resolution Schedule Shift** | $\lambda_t^{(r)} = \lambda_t^{(1)} - 2\log r$ | $r \times r$ pooling boosts coarse SNR by $r^2$ | Shift training noise levels higher as resolution grows |
+| **离散与连续 ELBO** | $\frac{1}{2}\int_{\lambda_{\min}}^{\lambda_{\max}} \mathbb{E}\|\boldsymbol\epsilon - \hat{\boldsymbol\epsilon}_{\boldsymbol\theta}\|^2\,d\lambda + L_T + L_0$ | 每步权重是 $\frac{1}{2}(\lambda_{k-1} - \lambda_k)$；$w(\lambda) \equiv 1$ | 在二维混合上，离精确负对数似然 $0.005$ 奈特以内为紧 |
+| **概率流常微分方程负对数似然** | $\log p_1(\mathbf{x}_1) + \int_{t_{\min}}^1 \nabla \cdot \mathbf{u}_t(\mathbf{x}_t)\,dt$ | 经由 Jacobian 迹的精确对数密度（$\text{RK4}$） | 使用 Hutchinson 迹估计 $\mathbf{r}^\top(\nabla\mathbf{u}_t)\mathbf{r}$（在高 $d$ 中） |
+| **典范的 $w(\lambda)$ 加权** | $w(\lambda) = 2\,c(t)\,p(t)\,|dt/d\lambda|$ | 流匹配与余弦 $\mathbf{v}$ 共享 $w(\lambda) \propto e^{-\lambda/2}$ | 单调下降的 $w(\lambda)$ 有利于感知上的样本 FD |
+| **EDM 预条件** | $c_{\mathrm{skip}}\bar{\mathbf{x}} + c_{\mathrm{out}}F_{\boldsymbol\theta}(c_{\mathrm{in}}\bar{\mathbf{x}}; \bar\sigma)$ | 把输入和目标方差归一化到 $1$（在 $\bar\sigma$ 上） | 测量数据集均方根 $\sigma_{\mathrm{data}}$（Fashion-MNIST 上为 $0.83$） |
+| **分辨率调度移动** | $\lambda_t^{(r)} = \lambda_t^{(1)} - 2\log r$ | $r \times r$ 池化把粗信噪比提升 $r^2$ | 分辨率增大时把训练噪声水平移高 |
 :::

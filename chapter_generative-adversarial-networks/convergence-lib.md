@@ -1,26 +1,12 @@
-# Gradient Penalties and Convergence: Launch Plumbing (build-only, unlisted)
+# 梯度惩罚与收敛：启动管线（仅构建，不列入目录）（Gradient Penalties and Convergence: Launch Plumbing (build-only, unlisted)）
 
 <!--
-This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
-rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
-scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
-`LIB_ONLY_FILES` (appended after the numbered chapters, not early: nothing
-uses it at import time). It holds `cuda_graphed`, the CUDA-graph replay that
-`train_grid` of :numref:`subsec_gan_25_gaussians` runs its training step
-through. The section explains it in one sentence: one step of those small
-networks launches a few hundred short kernels, and issuing them from Python
-takes longer than running them (:numref:`subsec_comp-overhead`). Off CUDA
-the step runs eagerly, so the notebook also runs on a machine without a GPU.
+本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib`（`tools/build_lib.py`）只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外（接在已编号的各章之后，而不是靠前：导入时没有东西用到它）。它收录 `cuda_graphed`，也就是 :numref:`subsec_gan_25_gaussians` 的 `train_grid` 用来跑训练步的 CUDA 图（CUDA graph）重放。那一节用一句话说明了它：这些小网络的一步会启动几百个短计算核（kernel），从 Python 把它们发出去比跑它们更久（:numref:`subsec_comp-overhead`）。离开 CUDA，这一步就即时（eager）执行，所以这本笔记本在没有 GPU 的机器上也能跑。
 
-Moved here from the PyTorch cell `convergence-mode-coverage-on-25-gaussians-3`
-in the 2026-11 quality pass (code-guide section 1: scaffolding is written once,
-in the library, or not at all). The block is tagged `%%tab pytorch`; a
-module-level import would join the `_preamble` shard and move the freshness
-fingerprint of every notebook in the book.
+这段代码是在 2026-11 的质量修订里，从 PyTorch 单元格 `convergence-mode-coverage-on-25-gaussians-3` 搬过来的（代码指南第 1 节：脚手架要么在库里写一次，要么干脆不写）。代码块标成 `%%tab pytorch`；若在模块顶层导入，它会并进 `_preamble` 分片（shard），从而挪动全书每一本笔记本的新鲜度指纹（freshness fingerprint）。
 -->
 
-<!-- Not rendered; it sets the "Defined in" suffix of the docstring (the
-section label: `build_lib.py` reads only `sec_*` labels). -->
+<!-- 不会被渲染；它设定文档字符串（docstring）里的 "Defined in" 后缀（节标签：`build_lib.py` 只读取 `sec_*` 标签）。 -->
 :label:`sec_gan_convergence`
 
 ```{.python .input #convergence-lib-cuda-graphed}

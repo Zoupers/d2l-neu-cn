@@ -1,11 +1,11 @@
-# Dynamic Programming
+# 动态规划（Dynamic Programming）
 :label:`sec_valueiter`
 
-The previous section wrote the frozen lake down as two arrays and a discount, and left a question open. In cell 9, *down* is the only command that cannot slide the agent into the hole next to it, but it slides the agent sideways two times in three. Is that safety worth the lost moves? On calm ice there would be nothing to decide: the shortest path to the goal takes six moves, and following it is best. On slippery ice the shortest path runs past the holes, and a command that gains a cell can, on a slip, end the episode. Which command is best cannot be read off the next cell. It depends on how much reward the agent can still expect from every cell it may land in, if it keeps acting well from there.
+上一节把冰湖写成两个数组和一个折扣（discount），并留下一个问题。在格子 9，*下*是唯一不会把智能体（agent）滑进旁边那个洞的指令，但它三次里有两次把智能体侧向滑出。这份安全是否值得所损失的那些步？在平静的冰（calm ice）上本没有什么可决定的：到终点（goal）的最短路要六步，顺着它走就是最好的。在打滑的冰（slippery ice）上，最短路擦着那些洞走过，而一条多赢得一格的指令，一旦打滑，就可能结束这个回合（episode）。哪条指令最好，不能从下一格读出来。它取决于，如果智能体此后继续好好行动，它从自己可能落入的每一个格子还能期望到多少奖励（reward）。
 
-Richard Bellman studied such multistage decisions in the 1950s and found that this score, the *value* of a state, satisfies a local equation :cite:`BellmanDPBook`. The value of a cell is the reward of one move plus the discounted value of the cell that the move leads to, averaged over the slips. Values are defined by the whole future, yet each one is tied only to the values of its neighbors, so all of them can be computed together by repeating a one-step look-ahead. Bellman called the method *dynamic programming*. Its answers are the exact ones that the learning methods of later sections try to approach, and on a small problem they let us check those methods.
+Richard Bellman 在 1950 年代研究了这种多阶段的决策，并发现这个分数，即一个状态（state）的*价值*（value），满足一个局部的方程 :cite:`BellmanDPBook`。一个格子的价值是一步移动的奖励，加上该移动所通向的那个格子的折扣价值，再对打滑取平均。价值由整个未来来定义，然而每一个价值只与其邻居的价值拴在一起，因此全部价值都可以靠重复一步前瞻（lookahead）一起算出来。Bellman 把这个方法称为*动态规划*。它给出的答案，正是后面各节的学习方法试图逼近的精确答案；而在一个小问题上，这些答案让我们能够检验那些方法。
 
-This section defines values for a fixed policy and for the best one, derives Bellman's equations, and shows that repeating the look-ahead converges, with a rule that says when to stop. On the slippery lake the policy it finds reaches the goal about sixteen times as often as the shortest path, and in four cells it walks away from the goal; we compute why. At the end we return to the approach bonus of the previous section and compute what it does to the best policy. Everything here reads the known transition table $P$.
+本节为一个固定的策略（policy）和那个最好的策略定义价值，推导出 Bellman 方程，并说明重复这个前瞻会收敛，同时给出一条说明何时停止的规则。在打滑的冰湖上，它所找到的策略到达终点的频繁程度大约是最短路的十六倍，而且在四个格子里它背离终点走；我们来计算这是为什么。最后我们回到上一节的靠近加成，并计算它对最佳策略做了什么。这里的一切都读取已知的转移表 $P$。
 
 ```{.python .input #value-iter-dynamic-programming}
 %%tab pytorch
@@ -33,19 +33,19 @@ from d2l import jax as d2l
 import gymnasium as gym
 ```
 
-## Values and the Bellman Equations
+## 价值与 Bellman 方程（Values and the Bellman Equations）
 
-### Policies and Values
+### 策略与价值（Policies and Values）
 
-:numref:`sec_mdp` called any rule for choosing actions a policy. In general a *policy* $\pi(a \mid s)$ is a conditional distribution over the actions $a \in \mathcal{A}$ given the state $s \in \mathcal{S}$: at some cell of the lake the probabilities of *left*, *down*, *right* and *up* might be $(0.4, 0.2, 0.1, 0.3)$. We write $\pi(\cdot \mid s)$ for the whole distribution at $s$. A *deterministic* policy puts all its probability on one action, which we write $\pi(s)$.
+:numref:`sec_mdp` 把任何一条选择动作的规则都称作策略。一般而言，一个*策略* $\pi(a \mid s)$ 是给定状态 $s \in \mathcal{S}$ 时、动作（action）$a \in \mathcal{A}$ 上的一个条件分布：在冰湖的某个格子上，*左*、*下*、*右*与*上*的概率可能是 $(0.4, 0.2, 0.1, 0.3)$。我们把 $s$ 处的整个分布写成 $\pi(\cdot \mid s)$。一个*确定性*（deterministic）策略把全部概率放在一个动作上，我们把它写成 $\pi(s)$。
 
-Fix a policy. An agent that starts from $s_0$ draws $a_t \sim \pi(\cdot \mid s_t)$, moves to $s_{t+1} \sim P(\cdot \mid s_t, a_t)$, and collects the discounted return $\sum_t \gamma^t r(s_t, a_t)$ of :numref:`sec_mdp`. Different runs give different trajectories, so we score the start state by the average return,
+固定一个策略。从 $s_0$ 出发的智能体抽取 $a_t \sim \pi(\cdot \mid s_t)$，移动到 $s_{t+1} \sim P(\cdot \mid s_t, a_t)$，并收集 :numref:`sec_mdp` 里的折扣回报（return）$\sum_t \gamma^t r(s_t, a_t)$。不同的运行给出不同的轨迹（trajectory），因此我们用平均回报来给初始状态打分，
 
 $$V^\pi(s_0) = \mathbb{E}_{a_t \sim \pi(\cdot \mid s_t),\ s_{t+1} \sim P(\cdot \mid s_t, a_t)} \Big[ \sum_{t=0}^\infty \gamma^t r(s_t, a_t) \Big].$$
 
-This is the *value function* of $\pi$. The start state is arbitrary, so $V^\pi$ assigns a number to every state: the reward an agent that follows $\pi$ from there can expect to collect. On the lake the only reward is the one for entering the goal, so $V^\pi(s)$ is the probability of reaching the goal from $s$, with each success weighted by $\gamma^t$ for the step $t$ on which it enters the goal.
+这就是 $\pi$ 的*价值函数*（value function）。初始状态是任意的，因此 $V^\pi$ 为每一个状态指定一个数：一个从那里起遵循 $\pi$ 的智能体可以期望收集到的奖励。在冰湖上，唯一的奖励是进入终点的那一份，因此 $V^\pi(s)$ 就是从 $s$ 到达终点的概率，每一次成功都按它进入终点的那一步 $t$ 乘上 $\gamma^t$ 来加权。
 
-The question at cell 9 compares commands, while $V^\pi$ averages over them. The *action value* pins the first action and follows the policy afterwards:
+格子 9 的问题比较的是一条条指令，而 $V^\pi$ 把它们平均掉了。*动作价值*（action value）把第一个动作钉住，此后再遵循策略：
 
 $$
 \begin{aligned}
@@ -54,20 +54,20 @@ Q^\pi(s_0, a_0) &= r(s_0, a_0) \\
 \end{aligned}
 $$
 
-The sum starts at $t = 1$ because the first reward is fixed by $a_0$: take the given action for one step, then follow the policy forever. Averaging the action value over the policy's own first action gives back the value,
+这个和从 $t = 1$ 开始，是因为第一份奖励由 $a_0$ 固定：先按给定的动作走一步，然后永远遵循该策略。把动作价值对策略自己的第一个动作取平均，就回到了价值，
 
 $$V^\pi(s) = \sum_{a \in \mathcal{A}} \pi(a \mid s)\, Q^\pi(s, a) \quad \textrm{for all } s \in \mathcal{S}.$$
 
-Thus $V^\pi(s)$ is a weighted average of the numbers $Q^\pi(s, \cdot)$ and never exceeds the largest of them: $\max_a Q^\pi(s, a) \geq V^\pi(s)$, with equality only if the policy puts all its probability on actions that attain the maximum. Every improvement step in this section starts from this inequality.
+因此 $V^\pi(s)$ 是那些数 $Q^\pi(s, \cdot)$ 的一个加权平均，并且永远不超过其中最大的一个：$\max_a Q^\pi(s, a) \geq V^\pi(s)$，等号只在策略把全部概率放在达到该最大值的那些动作上时才成立。本节的每一次改进，都从这个不等式出发。
 
-### The Expectation Form
+### 期望形式（The Expectation Form）
 
-The values are defined by infinite sums, but the Markov property ties each one to its neighbors. Split a trajectory after its first transition. The first part contains the action $a_0$, the reward $r(s_0, a_0)$ and the next state $s_1$; the rest is a trajectory that starts at $s_1$. By the Markov property the expected return of the rest depends on the past only through $s_1$, and it equals $V^\pi(s_1)$. The value at $s_0$ is therefore the expected immediate reward plus the discounted expected value of the next state:
+价值由无穷和来定义，但马尔可夫性质（Markov property）把每一个价值拴到它的邻居上。在第一次转移（transition）之后把一条轨迹切开。前一部分包含动作 $a_0$、奖励 $r(s_0, a_0)$ 以及下一状态 $s_1$；其余部分是一条从 $s_1$ 开始的轨迹。由马尔可夫性质，其余部分的期望回报只通过 $s_1$ 依赖于过去，并且它等于 $V^\pi(s_1)$。因此 $s_0$ 处的价值，就是期望的即时奖励（immediate reward），加上下一状态的折扣期望价值：
 
 $$V^\pi(s_0) = \mathbb{E}_{a_0 \sim \pi(\cdot \mid s_0)} \Big[ r(s_0, a_0) + \gamma\ \mathbb{E}_{s_1 \sim P(\cdot \mid s_0, a_0)} \Big[ V^\pi(s_1) \Big] \Big].$$
 :eqlabel:`eq_dynamic_programming`
 
-The outer expectation averages over the policy's choice of $a_0$; the inner one averages over the environment's next state $s_1$ given that action. For finite state and action spaces, the expectations are sums:
+外层期望对策略所选择的 $a_0$ 取平均；内层期望则对给定该动作时、环境（environment）的下一状态 $s_1$ 取平均。当状态空间与动作空间有限时，这些期望就是和：
 
 $$
 \begin{aligned}
@@ -77,7 +77,7 @@ V^\pi(s) &= \sum_{a \in \mathcal{A}} \pi(a \mid s) \Big[ r(s, a) + \gamma\ \sum_
 $$
 :eqlabel:`eq_dynamic_programming_val`
 
-Conditioning also on the first action gives the corresponding equation for the action value:
+再对第一个动作取条件，就得到动作价值的对应方程：
 
 $$
 \begin{aligned}
@@ -87,15 +87,15 @@ Q^\pi(s, a) &= r(s, a) + \gamma \sum_{s' \in \mathcal{S}} P(s' \mid s, a) \sum_{
 $$
 :eqlabel:`eq_dynamic_programming_q`
 
-These are the *Bellman expectation equations*. For a fixed policy, :eqref:`eq_dynamic_programming_val` is a system of $|\mathcal{S}|$ linear equations in the $|\mathcal{S}|$ unknowns $V^\pi(s)$: the infinite horizon has disappeared into the recursion.
+这些就是*Bellman 期望方程*（Bellman expectation equation）。对一个固定的策略，:eqref:`eq_dynamic_programming_val` 是 $|\mathcal{S}|$ 个未知数 $V^\pi(s)$ 的 $|\mathcal{S}|$ 个线性方程：无穷视界（horizon）已经消失进这个递推之中。
 
-One cell of the lake shows what kind of system this is. Take a policy that commands *down* in cell 14, next to the goal. *Down* runs into the bottom wall and leaves the agent in cell 14, and the two slips carry it left to cell 13 or right into the goal, which pays one. Each outcome has probability $1/3$, and the goal, a terminal state, has value zero, so :eqref:`eq_dynamic_programming_val` at cell 14 reads
+冰湖的一个格子说明，这是怎样的一个方程组。取一个在格子 14——终点旁边——下令*下*的策略。*下*撞上底墙，把智能体留在格子 14，而两次打滑把它向左带到格子 13，或向右带进支付 1 的终点。每一种结果的概率都是 $1/3$，而终点作为一个终止（terminal）状态，其价值为零，因此格子 14 处的 :eqref:`eq_dynamic_programming_val` 写成
 
 $$V^\pi(14) = \frac{1}{3} + \frac{\gamma}{3} \big[ V^\pi(13) + V^\pi(14) \big].$$
 
-The unknown $V^\pi(14)$ appears on both sides, because a slip can leave the agent where it was, and $V^\pi(13)$ depends in turn on its own neighbors, cell 14 among them. In a game tree the values could be filled in from the leaves back to the root, one at a time. The slippery lake has loops, and its equations must be solved together: as one linear system, or by starting from a guess and applying the right-hand side over and over. Both ways appear below.
+未知数 $V^\pi(14)$ 出现在两边，因为一次打滑可以把智能体留在原地，而 $V^\pi(13)$ 反过来又依赖于它自己的邻居，格子 14 也在其中。在一棵博弈树里，价值可以从叶子填回到根，一次填一个。打滑的冰湖却有环，它的方程必须一起解：或者作为一个线性系统，或者从一个猜测出发、把右端一遍遍施加。两种做法都出现在下面。
 
-Every right-hand side above evaluates the same bracket for one state-action pair: the immediate reward plus the discounted expected value of the next state. This one-step look-ahead is called a *backup*, because it carries values back from the successors to the state. On the arrays of `TabularMDP` from :numref:`sec_mdp`, the backups of all state-action pairs are one matrix product, which contracts the last axis of `P[s, a, s']` against a value vector `V`. We add it to the class as the method `backup`, which returns the array of brackets indexed by $(s, a)$:
+上面的每一个右端，都对一个状态–动作对计算同一个括号：即时奖励，加上下一状态的折扣期望价值。这个一步前瞻称为一次*备份*（backup），因为它把价值从后继带回到当前状态。在 :numref:`sec_mdp` 里 `TabularMDP` 的数组上，所有状态–动作对的备份是一次矩阵乘积，它把 `P[s, a, s']` 的最后一轴对着一个价值向量 `V` 作收缩。我们把它作为方法 `backup` 加到这个类上，返回按 $(s, a)$ 索引的括号数组：
 
 ```{.python .input #value-iter-the-expectation-form}
 %%tab pytorch, jax
@@ -106,14 +106,14 @@ def backup(self, V):
     return self.r + self.gamma * self.P @ V
 ```
 
-### The Optimality Equation
+### 最优方程（The Optimality Equation）
 :label:`subsec_vi_optimality`
 
-An *optimal* policy maximizes the value. In principle the best policy could depend on the start state, look at the whole history of the episode, or randomize. For a discounted finite MDP none of this is needed, as :numref:`sec_mdp` stated:
+一个*最优*策略把价值最大化。原则上，最好的策略可以依赖于初始状态，可以查看回合的整段历史，也可以随机化。对一个带折扣的有限 MDP，这些都不需要，正如 :numref:`sec_mdp` 所说的那样：
 
-**Proposition (a uniformly optimal policy exists).** *In a finite MDP with discount $0 \leq \gamma < 1$ there is a deterministic, stationary policy $\pi^*$ that is optimal at every state simultaneously: $V^{\pi^*}(s) \geq V^\pi(s)$ for all $s \in \mathcal{S}$ and all policies $\pi$, including stochastic policies and policies that depend on the history* :cite:`Puterman.1994`.
+**命题（存在一个一致最优（uniformly optimal）的策略）。** *在折扣满足 $0 \leq \gamma < 1$ 的有限 MDP 中，存在一个确定性的、平稳（stationary）的策略 $\pi^*$，它在每一个状态上同时最优：对所有 $s \in \mathcal{S}$ 以及所有策略 $\pi$，包括随机（stochastic）策略和依赖于历史的策略，都有 $V^{\pi^*}(s) \geq V^\pi(s)$* :cite:`Puterman.1994`。
 
-The value of a policy that depends on the history is defined by the same expected return. We write $V^* \equiv V^{\pi^*}$ and $Q^* \equiv Q^{\pi^*}$, and ask which equation $V^*$ satisfies. Two comparisons give the answer. First, the expectation equation of $\pi^*$ says that $V^*(s)$ equals the bracket $r(s, a) + \gamma \sum_{s'} P(s' \mid s, a) V^*(s')$ of the action $a = \pi^*(s)$, so $V^*(s)$ cannot exceed the largest bracket. Second, a policy that takes some action $a$ at $s$ once and follows $\pi^*$ afterwards has value equal to the bracket of $a$; by the proposition no policy beats $\pi^*$, so no bracket exceeds $V^*(s)$. Together, the two comparisons say that $V^*(s)$ is the largest bracket:
+一个依赖于历史的策略，其价值由同一个期望回报来定义。我们写 $V^* \equiv V^{\pi^*}$、$Q^* \equiv Q^{\pi^*}$，并问 $V^*$ 满足哪一个方程。两次比较给出答案。首先，$\pi^*$ 的期望方程说，$V^*(s)$ 等于动作 $a = \pi^*(s)$ 的那个括号 $r(s, a) + \gamma \sum_{s'} P(s' \mid s, a) V^*(s')$，因此 $V^*(s)$ 不能超过最大的括号。其次，一个在 $s$ 处一次性采取某个动作 $a$、此后遵循 $\pi^*$ 的策略，其价值等于 $a$ 的括号；由上述命题，没有任何策略能胜过 $\pi^*$，因此没有任何括号超过 $V^*(s)$。合在一起，这两次比较说明 $V^*(s)$ 就是那个最大的括号：
 
 $$
 \begin{aligned}
@@ -123,29 +123,29 @@ V^*(s) &= \max_{a \in \mathcal{A}} \Big[ r(s, a) + \gamma\ \sum_{s' \in \mathcal
 $$
 :eqlabel:`eq_bellman_optimality`
 
-This is the *Bellman optimality equation* :cite:`BellmanDPPaper,BellmanDPBook`. In words, the value of a state under optimal play is the value of the best first move followed by optimal play from wherever that move leads. Unlike the expectation form, the equation mentions no policy: it is an equation in the unknown table $V^*$, and it is nonlinear because of the maximum. The first comparison also shows that the action $\pi^*(s)$ attains the maximum. Given $V^*$, an optimal action is therefore found by one look-ahead with the model:
+这就是*Bellman 最优方程*（Bellman optimality equation） :cite:`BellmanDPPaper,BellmanDPBook`。用话来说，最优玩法之下一个状态的价值，就是最好的第一步的价值，再加上从该步所通向的任何地方继续最优地玩。与期望形式不同，这个方程并不提到任何策略：它是关于未知表 $V^*$ 的一个方程，并且因为那个最大值而是非线性的。第一次比较还表明，动作 $\pi^*(s)$ 达到这个最大值。因此给定 $V^*$，一个最优动作可以由借助模型做的一次前瞻找到：
 
 $$\pi^*(s) = \underset{a \in \mathcal{A}}{\mathrm{argmax}} \Big[ r(s, a) + \gamma \sum_{s' \in \mathcal{S}} P(s' \mid s, a)\ V^*(s') \Big].$$
 :eqlabel:`eq_optimal_policy`
 
-The action-value version of :eqref:`eq_bellman_optimality` follows by inserting $V^*(s') = \max_{a'} Q^*(s', a')$ into the bracket:
+:eqref:`eq_bellman_optimality` 的动作价值版本，是把 $V^*(s') = \max_{a'} Q^*(s', a')$ 代进括号得到的：
 
 $$Q^*(s, a) = r(s, a) + \gamma \sum_{s' \in \mathcal{S}} P(s' \mid s, a) \max_{a' \in \mathcal{A}} Q^*(s', a').$$
 :eqlabel:`eq_bellman_optimality_q`
 
-The two forms differ in what extraction needs. From $Q^*$ the optimal action is $\pi^*(s) = \mathrm{argmax}_a Q^*(s, a)$, with no model, whereas extraction from $V^*$ through :eqref:`eq_optimal_policy` needs $P$ and $r$. The difference matters as soon as the model is unknown. When the model is known, the one-step look-ahead of :eqref:`eq_optimal_policy` can also be extended to many steps. Programs that play board games search many moves ahead, with the rules of the game as the model :cite:`Silver.Hubert.Schrittwieser.ea.2018` or with a model they learn :cite:`Schrittwieser.Antonoglou.Hubert.ea.2020`.
+两种形式的差别在于，提取最优动作时各自需要什么。从 $Q^*$ 出发，最优动作是 $\pi^*(s) = \mathrm{argmax}_a Q^*(s, a)$，并不需要模型；而经由 :eqref:`eq_optimal_policy` 从 $V^*$ 提取，则需要 $P$ 与 $r$。模型一旦未知，这个差别就变得要紧。当模型已知时，:eqref:`eq_optimal_policy` 的一步前瞻也可以延伸到许多步。下棋的程序向前搜索许多步，以游戏规则作为模型 :cite:`Silver.Hubert.Schrittwieser.ea.2018`，或者以它们学到的一个模型作为模型 :cite:`Schrittwieser.Antonoglou.Hubert.ea.2020`。
 
-### Backup Diagrams
+### 备份图（Backup Diagrams）
 
-The four equations share one structure: the value at a root is assembled from the values one step below it. :numref:`fig_rl_backups` draws them side by side. The last diagram shows what a learner must do without the model: it cannot average over the environment's next states, so it uses the one transition it observed.
+这四个方程共享同一个结构：根处的价值，由它下面一步的那些价值组装而成。:numref:`fig_rl_backups` 把它们并排画了出来。最后一幅图表示一个没有模型的学习者必须做的事：它不能对环境的各个下一状态取平均，于是它使用自己所观测到的那一次转移。
 
-![Backup diagrams. Open circles are states, filled dots are state-action pairs, and each diagram shows how the value at the root is assembled from the values one step below it. Left to right: (a) the value function averages over the policy's actions and the environment's next states; (b) the action-value function fixes the first action and averages afterwards; (c) the optimality operator replaces the average over actions by a maximum, drawn as the arc; (d) a sampled backup cannot take the environment's average, so it uses the single observed transition, in blue, and keeps the maximum at the next state.](../img/mdl-rl-backups.svg)
+![备份图。空心圆是状态，实心点是状态–动作对，每一幅图都表示根处的价值如何由它下面一步的价值组装而成。从左到右：(a) 价值函数对策略的动作以及环境的下一状态取平均；(b) 动作价值函数钉住第一个动作，此后再取平均；(c) 最优算子把对动作的平均换成一个最大值，画成那段弧；(d) 一次采样的备份无法取环境的平均，于是它使用所观测到的单次转移，以蓝色画出，并在下一状态保留那个最大值。](../img/mdl-rl-backups.svg)
 :label:`fig_rl_backups`
 
-## Value Iteration
+## 价值迭代（Value Iteration）
 :label:`subsec_vi_value_iteration`
 
-We load the slippery lake of :numref:`sec_mdp` as a `TabularMDP` with $\gamma = 0.95$, together with one arrow glyph per action for printing:
+我们把 :numref:`sec_mdp` 的打滑冰湖装成一个 $\gamma = 0.95$ 的 `TabularMDP`，并给每个动作配上一个箭头字形，供打印之用：
 
 ```{.python .input #value-iter-three-algorithms}
 %%tab pytorch, jax
@@ -155,14 +155,14 @@ env = gym.make('FrozenLake-v1', is_slippery=True)
 mdp = d2l.TabularMDP.from_gym(env, gamma)
 ```
 
-### The Algorithm
+### 算法（The Algorithm）
 
-The optimality equation defines $V^*$ only implicitly. To compute it, read the right-hand side of :eqref:`eq_bellman_optimality` as a map: the *Bellman optimality operator* $\mathcal{T}$ takes any table $V: \mathcal{S} \to \mathbb{R}$ and returns the table of best brackets,
+最优方程只是隐式地定义了 $V^*$。要计算它，把 :eqref:`eq_bellman_optimality` 的右端读成一个映射：*Bellman 最优算子*（Bellman optimality operator）$\mathcal{T}$ 取任意一张表 $V: \mathcal{S} \to \mathbb{R}$，并返回由最佳括号组成的那张表，
 
 $$(\mathcal{T}V)(s) = \max_{a \in \mathcal{A}} \Big[ r(s, a) + \gamma \sum_{s' \in \mathcal{S}} P(s' \mid s, a)\ V(s') \Big].$$
 :eqlabel:`eq_bellman_operator`
 
-The optimality equation says $V^* = \mathcal{T}V^*$: the optimal value function is a *fixed point* of $\mathcal{T}$. The simplest way to look for a fixed point is to apply the map over and over. Start from $V_0 = 0$ and sweep
+最优方程说的是 $V^* = \mathcal{T}V^*$：最优价值函数是 $\mathcal{T}$ 的一个*不动点*（fixed point）。寻找不动点最简单的办法，就是把这个映射反复施加。从 $V_0 = 0$ 出发，并作扫描（sweep）
 
 $$
 \begin{aligned}
@@ -172,7 +172,7 @@ V_{k+1}(s) &= \max_{a \in \mathcal{A}} \Big[ r(s, a) + \gamma\ \sum_{s' \in \mat
 $$
 :eqlabel:`eq_value_iteration`
 
-that is, $V_{k+1} = \mathcal{T}V_k$. This is *value iteration* :cite:`BellmanDPBook`. Each sweep performs one backup per state-action pair and keeps the best one per state. In code the sweep is one line, because `backup` computes all the brackets at once. The function returns every iterate, so that we can watch the values move:
+也就是 $V_{k+1} = \mathcal{T}V_k$。这就是*价值迭代*（value iteration） :cite:`BellmanDPBook`。每一次扫描对每个状态–动作对做一次备份，并在每个状态上保留最好的那一次。在代码里这次扫描只有一行，因为 `backup` 一次就把所有括号算了出来。这个函数返回每一次迭代，好让我们看着这些价值如何移动：
 
 ```{.python .input #value-iter-value-iteration-1}
 %%tab pytorch, jax
@@ -185,16 +185,16 @@ def value_iteration(mdp, num_iters):  #@save
     return np.array(history)
 ```
 
-The iterates are more than stepping stones on the way to $V^*$. Each one answers a question of its own. Suppose that the agent has only $k$ steps left to act, and that nothing is paid afterwards. With no steps left it can collect nothing, which is $V_0 = 0$. With one step left the best it can do is the largest expected immediate reward, $\mathcal{T}V_0$, and by induction $V_k = \mathcal{T}V_{k-1}$ is the best expected return over $k$ steps. This is *finite-horizon* dynamic programming. A problem that ends after $H$ steps is solved backward from its end: if $V_t$ denotes the best return from step $t$ on, then $V_H = 0$, or the terminal reward if one is paid, and $V_t = \mathcal{T}V_{t+1}$. One thing changes against the stationary case. The value depends on the time as well as on the state, and so does the best action: a safe detour that is optimal in the long run may not be worth taking when few steps remain. :numref:`sec_optimal_control` solves its control problems in this backward form.
+这些迭代并不只是通往 $V^*$ 路上的踏脚石。每一次迭代都回答它自己的一个问题。假设智能体只剩下 $k$ 步可以行动，而此后什么也不再支付。一步都不剩时，它什么也收集不到，这就是 $V_0 = 0$。只剩一步时，它至多能做的就是最大的那份期望即时奖励 $\mathcal{T}V_0$，而由归纳，$V_k = \mathcal{T}V_{k-1}$ 就是 $k$ 步之上最好的期望回报。这就是*有限视界*（finite-horizon）的动态规划。一个在 $H$ 步之后结束的问题，要从它的尽头往回解：若 $V_t$ 表示从第 $t$ 步起的最佳回报，则 $V_H = 0$，或者等于所支付的那份终止奖励，并且 $V_t = \mathcal{T}V_{t+1}$。相对于平稳的情形，有一件事变了。价值既依赖于时间，也依赖于状态，最好的动作也是如此：一条在长期里最优的安全绕路，当剩下的步数很少时，可能并不值得走。:numref:`sec_optimal_control` 就是以这种向后的形式来解它的控制问题的。
 
-### Calm Ice
+### 平静的冰（Calm Ice）
 
-The smallest case is the lake without slips, where every command does what it says. The goal's reward is paid on the move into the goal, so a cell one move from the goal has value 1. A cell two moves away has value $\gamma$, because its best move reaches a cell of value 1 one step later. In general a cell whose shortest route around the holes takes $j$ moves has value $V^*(s) = \gamma^{j-1}$. Value iteration from $V_0 = 0$ finds these values one ring at a time. After sweep $k$, the cells within $k$ moves of the goal have nonzero values, each already final, and the others are still zero. :numref:`fig_rl_value_wavefront` shows the first six sweeps.
+最小的情形是没有打滑的冰湖，每一条指令都做它所宣称的那件事。终点的奖励是在进入终点的那次移动上支付的，因此离终点一步之遥的格子，其价值为 1。离终点两步的格子，其价值为 $\gamma$，因为它最好的一步会在再走一步之后到达一个价值为 1 的格子。一般地，一个其绕洞最短路线要走 $j$ 步的格子，价值为 $V^*(s) = \gamma^{j-1}$。从 $V_0 = 0$ 出发的价值迭代，一次找出一个环上的这些价值。第 $k$ 次扫描之后，距终点不超过 $k$ 步的格子有了非零的价值，而且每一个都已经是最终值，其余的仍然是零。:numref:`fig_rl_value_wavefront` 展示前六次扫描。
 
-![Value iteration on calm FrozenLake, whose values have a closed form. Sweep $k$ reaches the cells within $k$ moves of the goal, the orange outline marking the newly reached ones, and a cell $j$ moves from the goal has value $\gamma^{j-1}$. The start cell is six moves away, so its estimate stays at zero for five sweeps and equals $\gamma^5 = 0.774$ from the sixth on.](../img/mdl-rl-value-wavefront.svg)
+![平静的 FrozenLake 上的价值迭代，其价值有闭式。第 $k$ 次扫描到达距终点不超过 $k$ 步的那些格子，橙色轮廓标出新到达的格子，而一个距终点 $j$ 步的格子，其价值为 $\gamma^{j-1}$。起点格子距终点六步，因此它的估计在前五次扫描里停留在零，并从第六次起等于 $\gamma^5 = 0.774$。](../img/mdl-rl-value-wavefront.svg)
 :label:`fig_rl_value_wavefront`
 
-The cell below runs ten sweeps on the calm lake, counts the cells with a nonzero value after each sweep, and extracts the greedy policy `shortest` by :eqref:`eq_optimal_policy`:
+下面这个单元格在平静的冰湖上运行十次扫描，数出每次扫描之后价值非零的格子个数，并按 :eqref:`eq_optimal_policy` 提取贪心（greedy）策略 `shortest`：
 
 ```{.python .input #value-iter-what-the-optimal-policy-looks-like-on-ice-4}
 %%tab pytorch, jax
@@ -208,48 +208,48 @@ print(f'cells with nonzero value after each sweep: '
 print(f'V*(s0) on calm ice: {V_calm[0]:.4f};  gamma^5 = {gamma ** 5:.4f}')
 ```
 
-The count grows 1, 3, 5, 7, 10, 11 and then stays at 11, the number of frozen cells other than the goal. After six sweeps every value is final, and the start cell holds $\gamma^5 = 0.774$. On calm ice, value iteration is a shortest-path algorithm: values travel back from the goal one move per sweep. Its greedy policy `shortest` moves along a shortest route from every cell. At cells 0 and 9 two moves are equally short, and `argmax` picks the first of them, *down*.
+这个计数按 1、3、5、7、10、11 增长，然后停在 11，也就是除终点以外那些结冰格子的个数。六次扫描之后，每一个价值都已是最终的，而起点格子持有 $\gamma^5 = 0.774$。在平静的冰上，价值迭代就是一个最短路算法：价值从终点出发，每次扫描往回走一步。它的贪心策略 `shortest` 从每一个格子沿着一条最短路线移动。在格子 0 与 9，有两个移动同样短，而 `argmax` 选取其中的第一个，也就是*下*。
 
-Slips change one thing. A slip can carry the agent back to a cell it came from, or leave it in place, as at cell 14 above, so the values feed back into each other. No finite number of sweeps then reaches them, and we must ask whether the iteration converges at all, how fast, and when to stop.
+打滑改变了一件事。一次打滑可以把智能体带回它刚才所在的格子，也可以把它留在原地，就像上面的格子 14 那样，于是这些价值彼此反馈。这时没有任何有限次数的扫描能够到达它们，而我们必须问：这个迭代究竟会不会收敛，有多快，以及该在何时停下来。
 
-### Convergence via Contraction
+### 经由压缩的收敛（Convergence via Contraction）
 :label:`subsec_vi_contraction`
 
-All three answers rest on one property of $\mathcal{T}$: it brings any two tables closer together. We measure the distance between tables in the sup norm $\|V\|_\infty = \max_{s} |V(s)|$, the largest disagreement at any state.
+这三个答案都依托 $\mathcal{T}$ 的一个性质：它把任何两张表拉得更近。我们用上确界范数（sup norm）$\|V\|_\infty = \max_{s} |V(s)|$ 来度量两张表之间的距离，也就是任何一个状态上最大的那点不一致。
 
-**Proposition (the Bellman operator is a $\gamma$-contraction).** *For any two tables $V, V': \mathcal{S} \to \mathbb{R}$,*
+**命题（Bellman 算子是一个 $\gamma$-压缩（contraction））。** *对任何两张表 $V, V': \mathcal{S} \to \mathbb{R}$，*
 
 $$\|\mathcal{T}V - \mathcal{T}V'\|_\infty \leq \gamma\, \|V - V'\|_\infty.$$
 
-**Proof.** Fix $s$ and write $f(a)$ and $g(a)$ for the bracketed terms in $(\mathcal{T}V)(s)$ and $(\mathcal{T}V')(s)$. For every $a$, $|f(a) - g(a)| = \gamma\, |\sum_{s'} P(s' \mid s, a)(V(s') - V'(s'))| \leq \gamma \|V - V'\|_\infty$, because the probabilities are nonnegative and sum to one. The difference between two maxima is bounded by the largest difference of their inputs, $|\max_a f(a) - \max_a g(a)| \leq \max_a |f(a) - g(a)|$, so $|(\mathcal{T}V)(s) - (\mathcal{T}V')(s)| \leq \gamma \|V - V'\|_\infty$ for every $s$. $\blacksquare$
+**证明。** 固定 $s$，并把 $(\mathcal{T}V)(s)$ 与 $(\mathcal{T}V')(s)$ 里带括号的那些项写成 $f(a)$ 与 $g(a)$。对每一个 $a$，都有 $|f(a) - g(a)| = \gamma\, |\sum_{s'} P(s' \mid s, a)(V(s') - V'(s'))| \leq \gamma \|V - V'\|_\infty$，因为这些概率非负，并且和为一。两个最大值之差，被它们的输入之间的最大差所界定，$|\max_a f(a) - \max_a g(a)| \leq \max_a |f(a) - g(a)|$，因此对每一个 $s$ 都有 $|(\mathcal{T}V)(s) - (\mathcal{T}V')(s)| \leq \gamma \|V - V'\|_\infty$。$\blacksquare$
 
-Thus one sweep shrinks the largest disagreement between any two tables by at least the factor $\gamma$, whatever the tables are. Applied to $V_k$ and to $V^*$, which $\mathcal{T}$ leaves in place, it says that every sweep shrinks the error of value iteration by at least $\gamma$. :numref:`fig_rl_contraction` shows this on an MDP with two states, where a table is a point in the plane.
+于是一次扫描把任何两张表之间最大的不一致至少缩小一个因子 $\gamma$，无论这两张表是什么。把它用到 $V_k$ 与 $V^*$ 上——$\mathcal{T}$ 把 $V^*$ 留在原地——就说明每一次扫描都把价值迭代的误差至少缩小 $\gamma$。:numref:`fig_rl_contraction` 在一个有两个状态的 MDP 上展示这一点；在那里，一张表就是平面上的一个点。
 
-![Value iteration converges because the Bellman operator $\mathcal T$ is a contraction in the sup norm. The MDP has two states; in each the agent may stay or switch, staying in $s_1$ pays 1, every other choice pays 0, and $\gamma = 0.8$, so $V^* = (5, 4)$. The squares are the sup-norm balls of radius $\gamma^k r_0$ around $V^*$, where $r_0 = \|V_0 - V^*\|_\infty = 7$ for the start $V_0 = (-2, 3)$, and sweep $k$ lands inside the $k$-th square.](../img/mdl-rl-contraction.svg)
+![价值迭代收敛，是因为 Bellman 算子 $\mathcal T$ 在上确界范数下是一个压缩。这个 MDP 有两个状态；在每一个状态里智能体可以留下或换过去，留在 $s_1$ 支付 1，其余每一种选择支付 0，而 $\gamma = 0.8$，因此 $V^* = (5, 4)$。方块是以 $V^*$ 为中心、半径为 $\gamma^k r_0$ 的上确界范数球，其中起点 $V_0 = (-2, 3)$ 给出 $r_0 = \|V_0 - V^*\|_\infty = 7$，而第 $k$ 次扫描落在第 $k$ 个方块之内。](../img/mdl-rl-contraction.svg)
 :label:`fig_rl_contraction`
 
-Four consequences follow. The first is that the fixed point is unique. If $V$ and $V'$ are both fixed points, then $\|V - V'\|_\infty = \|\mathcal{T}V - \mathcal{T}V'\|_\infty \leq \gamma \|V - V'\|_\infty$, which for $\gamma < 1$ forces $V = V'$. So $V^*$ is the only solution of the optimality equation.
+由此得到四个推论。第一个是不动点是唯一的。若 $V$ 与 $V'$ 都是不动点，则 $\|V - V'\|_\infty = \|\mathcal{T}V - \mathcal{T}V'\|_\infty \leq \gamma \|V - V'\|_\infty$，而 $\gamma < 1$ 迫使 $V = V'$。因此 $V^*$ 是最优方程的唯一解。
 
-The second is that value iteration converges from any start at a geometric rate. Write $e_k = \|V_k - V^*\|_\infty$ for the error after $k$ sweeps. Then
+第二个是，价值迭代从任何一个起点都以几何速率收敛。把 $k$ 次扫描之后的误差写成 $e_k = \|V_k - V^*\|_\infty$。于是
 
 $$e_k = \|\mathcal{T}V_{k-1} - \mathcal{T}V^*\|_\infty \leq \gamma\, e_{k-1} \leq \cdots \leq \gamma^k e_0,$$
 
-so the error falls below $10^{-6}$ after at most $\log(e_0/10^{-6})/\log(1/\gamma)$ sweeps. For $\gamma$ near one the denominator is about $1-\gamma$, and the sweep count grows in proportion to the effective horizon $1/(1-\gamma)$ of :numref:`sec_mdp`.
+因此误差至多在 $\log(e_0/10^{-6})/\log(1/\gamma)$ 次扫描之后降到 $10^{-6}$ 以下。当 $\gamma$ 接近 1 时，分母大约是 $1-\gamma$，而扫描的次数与 :numref:`sec_mdp` 中的有效视界 $1/(1-\gamma)$ 成比例地增长。
 
-The third is that the iterates certify their own accuracy. The error $e_k$ cannot be observed, since $V^*$ is what we are computing, but the change between consecutive iterates can, and it bounds the error (exercise :exref:`ex_value-iter-certificate` derives the bound):
+第三个是，这些迭代为自己的精度出具证书（certificate）。误差 $e_k$ 无法被观测到，因为 $V^*$ 正是我们正在计算的东西；但相继两次迭代之间的变化可以观测，并且它给误差以界（练习 :exref:`ex_value-iter-certificate` 推导这个界）：
 
 $$\|V_k - V^*\|_\infty \leq \frac{\gamma}{1 - \gamma}\, \|V_k - V_{k-1}\|_\infty.$$
 :eqlabel:`eq_vi_certificate`
 
-The right-hand side depends only on the last two iterates, so value iteration can stop as soon as it falls below the target.
+右端只依赖于最后的两次迭代，因此一旦它降到目标之下，价值迭代就可以停下来。
 
-The fourth concerns policies. Replacing the maximum in $\mathcal{T}$ by the average under a fixed policy $\pi$ gives the operator $\mathcal{T}^\pi$, which maps a table $V$ to the right-hand side of the expectation equation :eqref:`eq_dynamic_programming_val` with $V$ in place of $V^\pi$. The proof above, with an average in place of the maximum, shows that $\mathcal{T}^\pi$ is a $\gamma$-contraction too, so $V^\pi$ is its unique fixed point :cite:`Puterman.1994,Bertsekas.2025`. Now let $\pi$ be greedy with respect to $V^*$, as in :eqref:`eq_optimal_policy`. Then $\mathcal{T}^\pi V^* = \mathcal{T}V^* = V^*$, so $V^*$ is the fixed point of $\mathcal{T}^\pi$, which is $V^\pi$. Every greedy policy of $V^*$ is therefore optimal, whichever way ties between maximizing actions are broken, and extracting a policy with `argmax` is safe.
+第四个推论是关于策略的。把 $\mathcal{T}$ 里的最大值换成某个固定策略 $\pi$ 之下的平均，就得到算子 $\mathcal{T}^\pi$，它把一张表 $V$ 映到期望方程 :eqref:`eq_dynamic_programming_val` 的右端，其中用 $V$ 代替 $V^\pi$。上面那个证明若把最大值换成平均，就表明 $\mathcal{T}^\pi$ 同样是一个 $\gamma$-压缩，因此 $V^\pi$ 是它唯一的不动点 :cite:`Puterman.1994,Bertsekas.2025`。现在设 $\pi$ 关于 $V^*$ 是贪心的，如 :eqref:`eq_optimal_policy`。于是 $\mathcal{T}^\pi V^* = \mathcal{T}V^* = V^*$，因此 $V^*$ 是 $\mathcal{T}^\pi$ 的不动点，也就是 $V^\pi$。所以 $V^*$ 的每一个贪心策略都是最优的，无论那些达到最大的动作之间的平局如何被打破，而用 `argmax` 来提取一个策略是安全的。
 
-All four consequences need $\gamma < 1$. At $\gamma = 1$ the proof shows only that $\mathcal{T}$ does not increase distances, and both uniqueness and convergence can fail (exercise :exref:`ex_value-iter-undiscounted-lake`). The always-*up* policy of :numref:`sec_mdp`, which never ends its episode, shows how: with a reward of $0.05$ per step, its undiscounted values would grow by $0.05$ with every sweep and never converge. Problems in which every policy ends its episodes with probability one, called stochastic shortest-path problems, keep a unique solution at $\gamma = 1$ once the values of the terminal states are fixed at zero :cite:`Bertsekas.2025`.
+这四个推论都需要 $\gamma < 1$。在 $\gamma = 1$ 时，证明只表明 $\mathcal{T}$ 并不增大距离，而唯一性和收敛都可能失败（练习 :exref:`ex_value-iter-undiscounted-lake`）。:numref:`sec_mdp` 里那个回合永不结束的、总是*上*的策略说明了这一点：若每步奖励为 $0.05$，它的未折扣价值就会随每一次扫描增加 $0.05$，并且永不收敛。若每一个策略都以概率 1 结束自己的回合，这样的问题称为随机最短路（stochastic shortest-path）问题；一旦把终止状态的价值固定为零，它们在 $\gamma = 1$ 仍有唯一解 :cite:`Bertsekas.2025`。
 
-### Slippery Ice
+### 打滑的冰（Slippery Ice）
 
-We now run value iteration on the slippery lake. After 1,000 sweeps the guarantee $\gamma^{1000} e_0$ is below $10^{-22}$, so we take the last iterate as $V^*$ and extract its greedy policy $\pi^*$ by :eqref:`eq_optimal_policy`. The cell checks the equation of cell 14 with the computed values, prints the action values $Q^*(9, \cdot)$ of the question in cell 9, and draws the values and greedy commands of both lakes:
+现在我们在打滑的冰湖上运行价值迭代。1,000 次扫描之后，保证 $\gamma^{1000} e_0$ 低于 $10^{-22}$，因此我们把最后一次迭代取作 $V^*$，并按 :eqref:`eq_optimal_policy` 提取它的贪心策略 $\pi^*$。这个单元格用算得的价值来检验格子 14 的方程，打印格子 9 那个问题的动作价值 $Q^*(9, \cdot)$，并把两个冰湖的价值与贪心指令画出来：
 
 ```{.python .input #value-iter-value-iteration-2}
 %%tab pytorch, jax
@@ -265,9 +265,9 @@ d2l.show_grid(env.unwrapped.desc, [V_calm, V_star], [shortest, pi_star],
               titles=['calm ice', 'slippery ice'])
 ```
 
-The equation of cell 14 holds with $V^*(13) = 0.509$: $\tfrac13 + 0.95\,(0.509 + 0.724)/3 = 0.724$, the same number on both sides. The question of cell 9 has its answer. Commanding *down* is worth $0.375$, against $0.289$ for *right*, the better of the commands that risk the hole: the safety of *down* is worth the sideways slips. Compared with calm ice, the slips lower every value. The start cell falls from $0.774$ to $0.180$, and even cell 14, beside the goal, is worth $0.724$ rather than $1$. The commands change as well. In four cells the slippery optimum points away from the goal, and in several others into a wall; :numref:`subsec_vi_slippery_ice` explains each of them.
+格子 14 的方程在 $V^*(13) = 0.509$ 时成立：$\tfrac13 + 0.95\,(0.509 + 0.724)/3 = 0.724$，两边是同一个数。格子 9 的问题有了它的答案。下令*下*值 $0.375$，而*右*值 $0.289$，*右*是那些冒着掉进洞里的风险的指令之中较好的一条：*下*的这份安全，值得那些侧向的打滑。与平静的冰相比，打滑降低了每一个价值。起点格子从 $0.774$ 降到 $0.180$，即便紧挨终点的格子 14，也只值 $0.724$，而不是 $1$。指令同样改变了。在四个格子里，打滑情形下的最优指向远离终点的方向，在另外几个格子里则指向一堵墙；:numref:`subsec_vi_slippery_ice` 逐一解释它们。
 
-How fast did the sweeps converge? The cell below plots the error $e_k$ of the first 170 sweeps against the guarantee $\gamma^k e_0$, with the tolerance $10^{-6}$ as a dashed line, and asserts that the guarantee is never violated:
+这些扫描收敛得有多快？下面的单元格把前 170 次扫描的误差 $e_k$ 与保证 $\gamma^k e_0$ 画在一起，以容差 $10^{-6}$ 作为虚线，并断言这个保证从不被违反：
 
 ```{.python .input #value-iter-value-iteration-3}
 %%tab pytorch, jax
@@ -281,11 +281,11 @@ d2l.plot_curves({'value iteration': err[k],
                 yscale='log', reference=1e-6)
 ```
 
-On a logarithmic scale a geometric decay is a straight line. The guarantee falls by $\gamma = 0.95$ per sweep; from $e_0 = V^*(14) = 0.724$ it reaches $10^{-6}$ at sweep 264. The measured error falls faster, by about $0.92$ per sweep, and crosses the dashed line at sweep 158. The guarantee holds for every MDP with this discount, so neither the number of cells nor their distance from the goal enters it (exercise :exref:`ex_value-iter-contraction-rate` explains the faster rate).
+在对数尺度上，几何衰减是一条直线。保证按每次扫描一个因子 $\gamma = 0.95$ 下降；从 $e_0 = V^*(14) = 0.724$ 出发，它在第 264 次扫描到达 $10^{-6}$。测得的误差下降得更快，大约每次扫描一个因子 $0.92$，并在第 158 次扫描穿过那条虚线。这个保证对具有这一折扣的每一个 MDP 都成立，因此格子的个数、以及它们离终点有多远，都不进入这个保证（练习 :exref:`ex_value-iter-contraction-rate` 解释这个更快的速率）。
 
-### Stopping Rules
+### 停止规则（Stopping Rules）
 
-An implementation cannot watch the true error, since it does not know $V^*$. It must stop on something it can see. The cell compares two observable rules with the truth: stop when the sweep-to-sweep change $\|V_k - V_{k-1}\|_\infty$ falls below $10^{-6}$, or when the certificate :eqref:`eq_vi_certificate` does:
+一次实现无法盯着真实的误差，因为它并不知道 $V^*$。它必须在自己看得见的东西上停下来。这个单元格把两条可观测的规则与真相作比较：当一次扫描到下一次扫描的变化 $\|V_k - V_{k-1}\|_\infty$ 降到 $10^{-6}$ 以下时停止，或者当证书 :eqref:`eq_vi_certificate` 降到那里时停止：
 
 ```{.python .input #value-iter-value-iteration-4}
 %%tab pytorch, jax
@@ -302,15 +302,15 @@ print(f'distance to V* when the change first falls below 1e-6: '
 k_cert = np.argmax(certified <= 1e-6) + 2
 ```
 
-The rule on the change stops at sweep 128. There the true error is still $1.1 \times 10^{-5}$, more than eleven times the tolerance, and nothing the rule can see reveals this. The certificate stops at sweep 164, six sweeps after the true error first fell below $10^{-6}$ at sweep 158. It is conservative, but only slightly.
+关于变化的那条规则在第 128 次扫描停止。那里的真实误差仍然是 $1.1 \times 10^{-5}$，是容差的十一倍有余，而这条规则所能看见的任何东西都揭示不了这一点。证书在第 164 次扫描停止，只比真实误差在第 158 次扫描第一次降到 $10^{-6}$ 以下晚了六次扫描。它是保守的，但也只保守一点点。
 
-## Policy Evaluation and Policy Iteration
+## 策略评估与策略迭代（Policy Evaluation and Policy Iteration）
 
-Value iteration improves the policy implicitly, at every sweep. A second family of methods separates the two jobs: measure how good a given policy is, then improve it. Measuring is also useful on its own, since it scores any policy, including ones we did not optimize.
+价值迭代在每一次扫描中都隐含地改进策略。第二族方法把这两件事分开：先度量一个给定的策略有多好，再去改进它。度量本身也有用，因为它为任何一个策略打分，包括那些我们并没有去优化的策略。
 
-### Policy Evaluation
+### 策略评估（Policy Evaluation）
 
-Replace the maximum in the sweep by the policy's own average, that is, apply $\mathcal{T}^\pi$ instead of $\mathcal{T}$:
+把扫描中的最大值换成该策略自己的平均，也就是施加 $\mathcal{T}^\pi$，而不是 $\mathcal{T}$：
 
 $$
 \begin{aligned}
@@ -320,7 +320,7 @@ V^\pi_{k+1}(s) &= \sum_{a \in \mathcal{A}} \pi(a \mid s) \Big[ r(s, a) + \gamma\
 $$
 :eqlabel:`eq_policy_eval`
 
-This is *policy evaluation*. It converges to $V^\pi$ from any start because $\mathcal{T}^\pi$ is a $\gamma$-contraction. The code is the value-iteration sweep with the maximum replaced by the average under `pi[s, a]`; we apply it to the uniformly random policy:
+这就是*策略评估*（policy evaluation）。它从任何一个起点都收敛到 $V^\pi$，因为 $\mathcal{T}^\pi$ 是一个 $\gamma$-压缩。代码就是价值迭代的那次扫描，只是把最大值换成了 `pi[s, a]` 之下的平均；我们把它用到均匀随机的策略上：
 
 ```{.python .input #value-iter-policy-evaluation}
 %%tab pytorch, jax
@@ -337,14 +337,14 @@ print(f'V(s0) for the uniformly random policy: '
       f'{policy_evaluation(mdp, uniform, 400)[-1][0]:.4f}')
 ```
 
-The uniformly random policy has start value $0.0078$, about four percent of the optimum $0.180$: a walker that picks its commands at random rarely reaches the goal, and late when it does.
+均匀随机的策略，其起点价值为 $0.0078$，大约是最优值 $0.180$ 的百分之四：一个随机挑选指令的行走者很少到达终点，而即便到达，时间也已经很晚。
 
-Without the maximum the equations are linear, and a table admits a direct solution. Write $P_\pi(s' \mid s) = \sum_a \pi(a \mid s) P(s' \mid s, a)$ for the kernel under $\pi$, the probability of moving from $s$ to $s'$ in one step when the action is drawn from $\pi$, and $r_\pi(s) = \sum_a \pi(a \mid s) r(s, a)$ for its expected reward. Then :eqref:`eq_dynamic_programming_val` reads $V^\pi = r_\pi + \gamma P_\pi V^\pi$, whose solution is
+没有那个最大值，这些方程就是线性的，而一张表允许直接求解。把 $P_\pi(s' \mid s) = \sum_a \pi(a \mid s) P(s' \mid s, a)$ 写成 $\pi$ 下的转移核，也就是当动作从 $\pi$ 中抽取时、一步之内从 $s$ 走到 $s'$ 的概率，并把 $r_\pi(s) = \sum_a \pi(a \mid s) r(s, a)$ 写成它的期望奖励。于是 :eqref:`eq_dynamic_programming_val` 写成 $V^\pi = r_\pi + \gamma P_\pi V^\pi$，其解为
 
 $$V^\pi = (I - \gamma P_\pi)^{-1} r_\pi.$$
 :eqlabel:`eq_policy_value_solve`
 
-The matrix $I - \gamma P_\pi$ is invertible for $\gamma < 1$, because $\gamma P_\pi$ shrinks every vector in the sup norm; exercise :exref:`ex_value-iter-linear-system` reads its inverse as discounted visit counts. For a table, one linear solve gives $V^\pi$ exactly. The sweeps do the same work one contraction at a time, and they are the form that extends to problems too large to solve directly. We add the solve to `TabularMDP`:
+矩阵 $I - \gamma P_\pi$ 在 $\gamma < 1$ 时是可逆的，因为 $\gamma P_\pi$ 在上确界范数下缩小每一个向量；练习 :exref:`ex_value-iter-linear-system` 把它的逆读成折扣后的访问计数。对一张表而言，一次线性求解就精确地给出 $V^\pi$。那些扫描把同一件工作一次一次地压缩着做完，而它们才是能够延伸到大得无法直接求解的问题上去的形式。我们把这个求解加进 `TabularMDP`：
 
 ```{.python .input #value-iter-policy-evaluation-1}
 %%tab pytorch, jax
@@ -362,18 +362,18 @@ print(f'V(s0) for the uniformly random policy, solved exactly: '
       f'{mdp.policy_value(uniform)[0]:.4f}')
 ```
 
-Both methods give $0.0078$. The `einsum` forms $P_\pi$ by averaging the kernel's rows over the actions with the policy's probabilities. The solve needs $\gamma < 1$ on these arrays: `from_gym` stores each terminal state as a state whose actions lead back to itself, so at $\gamma = 1$ the matrix $I - P_\pi$ has a zero row there and is singular. Quantities at $\gamma = 1$, such as probabilities of reaching the goal, therefore use the sweeps.
+两种方法都给出 $0.0078$。`einsum` 用策略的概率，对转移核的各行在动作上取平均，从而形成 $P_\pi$。在这些数组上，求解需要 $\gamma < 1$：`from_gym` 把每一个终止状态存成一个其动作回到自身的状态，因此在 $\gamma = 1$ 时，矩阵 $I - P_\pi$ 在那里有一行零，并且是奇异的。$\gamma = 1$ 处的那些量，例如到达终点的概率，因此改用扫描。
 
-### Policy Iteration and Generalized Policy Iteration
+### 策略迭代与广义策略迭代（Policy Iteration and Generalized Policy Iteration）
 :label:`subsec_vi_policy_iteration`
 
-Evaluation and the greedy step together suggest a different algorithm, due to :citet:`Howard.1960`: evaluate the current policy exactly, act greedily with respect to its values, and repeat. The greedy step rests on the inequality $\max_a Q^\pi(s, a) \geq V^\pi(s)$ from the start of the section, applied at every state at once.
+评估与贪心的那一步合在一起，提示出另一种算法，它归之于 :citet:`Howard.1960`：精确地评估当前策略，关于它的价值贪心地行动，然后重复。贪心的那一步依托本节开头的不等式 $\max_a Q^\pi(s, a) \geq V^\pi(s)$，并且一次用在每一个状态上。
 
-**Proposition (policy improvement).** *Let $\pi$ be any policy and let $\pi'$ be greedy with respect to $V^\pi$, that is, $\pi'(s) = \mathrm{argmax}_a \big[ r(s, a) + \gamma \sum_{s'} P(s' \mid s, a) V^\pi(s') \big]$. Then $V^{\pi'}(s) \geq V^\pi(s)$ at every state, and if equality holds everywhere, then both policies are optimal.*
+**命题（策略改进）。** *设 $\pi$ 为任意策略，并设 $\pi'$ 关于 $V^\pi$ 是贪心的，也就是 $\pi'(s) = \mathrm{argmax}_a \big[ r(s, a) + \gamma \sum_{s'} P(s' \mid s, a) V^\pi(s') \big]$。则在每一个状态都有 $V^{\pi'}(s) \geq V^\pi(s)$；而若等号处处成立，则两个策略都是最优的。*
 
-**Proof.** Greediness says that one step of $\pi'$ followed by the values of $\pi$ is at least as good as one step of $\pi$: $\mathcal{T}^{\pi'} V^\pi = \mathcal{T} V^\pi \geq \mathcal{T}^\pi V^\pi = V^\pi$. The operator $\mathcal{T}^{\pi'}$ is monotone, since its coefficients are probabilities: $V \leq U$ at every state implies $\mathcal{T}^{\pi'} V \leq \mathcal{T}^{\pi'} U$. Applying it repeatedly gives $V^\pi \leq \mathcal{T}^{\pi'} V^\pi \leq (\mathcal{T}^{\pi'})^2 V^\pi \leq \cdots$, and the sequence converges to the unique fixed point of $\mathcal{T}^{\pi'}$, which is $V^{\pi'}$. If $V^{\pi'} = V^\pi$, the first line reads $\mathcal{T}V^\pi = V^\pi$, so $V^\pi$ solves the optimality equation; its only solution is $V^*$, so $\pi$ is optimal. $\blacksquare$
+**证明。** 贪心所说的是：$\pi'$ 的一步，再加上 $\pi$ 的价值，至少与 $\pi$ 的一步一样好，即 $\mathcal{T}^{\pi'} V^\pi = \mathcal{T} V^\pi \geq \mathcal{T}^\pi V^\pi = V^\pi$。算子 $\mathcal{T}^{\pi'}$ 是单调（monotone）的，因为它的系数是概率：若 $V \leq U$ 在每一个状态成立，则 $\mathcal{T}^{\pi'} V \leq \mathcal{T}^{\pi'} U$。反复施加它，就得到 $V^\pi \leq \mathcal{T}^{\pi'} V^\pi \leq (\mathcal{T}^{\pi'})^2 V^\pi \leq \cdots$，而这个序列收敛到 $\mathcal{T}^{\pi'}$ 的唯一不动点，也就是 $V^{\pi'}$。若 $V^{\pi'} = V^\pi$，第一行就写成 $\mathcal{T}V^\pi = V^\pi$，因此 $V^\pi$ 解出了最优方程；它唯一的解是 $V^*$，所以 $\pi$ 是最优的。$\blacksquare$
 
-Each round of *policy iteration* therefore either raises the value at some state or leaves every value unchanged, and in the second case the policy is already optimal. The values never decrease, so no policy recurs before the optimum is reached, and a finite MDP has finitely many deterministic policies: policy iteration ends after finitely many rounds :cite:`Puterman.1994`. The test for the end is the proposition's equality condition, that the greedy step gains nothing at any state. Testing instead whether the greedy policy has stopped changing can fail with ties, which the slippery lake has: at cell 6, *left* and *right* have the same action value, and rounding can flip `argmax` between them from one round to the next. The loop below starts from the uniform policy, evaluates each policy with `policy_value`, and stops when no action beats the current value by more than rounding error:
+因此*策略迭代*（policy iteration）的每一轮，要么在某个状态上提高价值，要么让每一个价值都保持不变；在后一种情形，策略已经是最优的。价值从不下降，因此在到达最优之前，没有任何策略会再次出现，而一个有限的 MDP 只有有限多个确定性策略：策略迭代在有限轮之后结束 :cite:`Puterman.1994`。结束与否的检验，是命题里的那个等号条件，即贪心的一步在任何一个状态都毫无收获。改成去检验贪心策略是否已经不再改变，在出现平局时可能失败，而打滑的冰湖恰好有平局：在格子 6，*左*与*右*有相同的动作价值，舍入可以让 `argmax` 从一轮到下一轮在二者之间翻转。下面的循环从均匀策略出发，用 `policy_value` 评估每一个策略，并在没有任何动作能以超过舍入误差的幅度胜过当前价值时停下来：
 
 ```{.python .input #value-iter-policy-iteration-and-generalized-policy-iteration-1}
 %%tab pytorch, jax
@@ -388,7 +388,7 @@ while True:
 assert np.abs(V - V_star).max() < 1e-12
 ```
 
-The assertion checks that policy iteration and value iteration agree on $V^*$ to twelve decimal places. The next cell counts the work each did. A backup is one evaluation of the bracket for one state-action pair, so a sweep of value iteration costs $|\mathcal{S}||\mathcal{A}| = 64$ backups:
+这个断言检验的是：策略迭代与价值迭代在 $V^*$ 上一致到小数点后十二位。下一个单元格数一数各自做了多少工作。一次备份，就是对一个状态–动作对的括号作一次求值，因此价值迭代的一次扫描要花费 $|\mathcal{S}||\mathcal{A}| = 64$ 次备份：
 
 ```{.python .input #value-iter-policy-iteration-and-generalized-policy-iteration-2}
 %%tab pytorch, jax
@@ -404,21 +404,21 @@ print(f'its greedy policy already equals pi* from sweep {np.argmax(ok) + 1} '
       f'on ({(np.argmax(ok) + 1) * per_sweep:,} backups)')
 ```
 
-Policy iteration needed two exact solves. The greedy policy of the uniform policy's values is already $\pi^*$, and the second round only confirms that the greedy step gains nothing. Value iteration needed 10,496 backups to certify its values, but its greedy policy was already $\pi^*$ after 14 sweeps, or 896 backups. A policy depends only on which action value is largest, so it can settle long before the values do. Each round of policy iteration solves a linear system in 16 unknowns, which is cheap here; with many states, the cubic cost of a solve is what makes sweeps preferable (exercise :exref:`ex_value-iter-backup-budgets` compares the costs).
+策略迭代需要两次精确求解。均匀策略之价值的贪心策略已经就是 $\pi^*$，而第二轮只是确认贪心的一步毫无收获。价值迭代需要 10,496 次备份，才为自己的价值出具证书，但它的贪心策略在 14 次扫描、也就是 896 次备份之后，就已经是 $\pi^*$。一个策略只取决于哪一个动作价值最大，因此它可以在价值安定下来之前很久就先安定下来。策略迭代的每一轮求解一个有 16 个未知数的线性系统，在这里并不贵；状态一多，求解的三次方代价正是让扫描更为可取的原因（练习 :exref:`ex_value-iter-backup-budgets` 比较这些代价）。
 
-Evaluation and improvement need not alternate in complete phases. *Generalized policy iteration* is the name for any scheme that interleaves steps that move the values toward $V^\pi$ with steps that move the policy toward the greedy one :cite:`Sutton.Barto.2018`. Policy iteration completes each evaluation before it improves; value iteration improves after a single sweep of evaluation. Methods that learn from experience take smaller and noisier steps of the same two kinds, computed from sampled transitions instead of the model. :numref:`fig_rl_gpi` draws four such schemes.
+评估与改进不必以完整的阶段交替进行。*广义策略迭代*（generalized policy iteration）是任何一种这样的方案的名字：它把推动价值走向 $V^\pi$ 的步骤，与推动策略走向贪心策略的步骤交织起来 :cite:`Sutton.Barto.2018`。策略迭代在每一次改进之前，都把评估做完；价值迭代则在评估的一次扫描之后就改进。从经验中学习的方法，采取的是同样这两种步骤的更小、噪声也更大的版本，它们由采样得到的转移算出来，而不是由模型算出来。:numref:`fig_rl_gpi` 画出四种这样的方案。
 
-![Generalized policy iteration. The line $V = V^\pi$ holds the value estimates that are exact for their policy, the line $\pi = \mathrm{greedy}(V)$ the policies that are greedy for their estimate, and both hold only at $(V^*, \pi^*)$. From the same start, policy iteration evaluates all the way to the first line before each improvement, value iteration takes one sweep toward it, sampled backups take short noisy steps, and methods that update a policy and its value estimate together move both coordinates a little at once. The axes stand for the spaces of value functions and policies; the drawing is schematic.](../img/mdl-rl-gpi.svg)
+![广义策略迭代。直线 $V = V^\pi$ 上，是对其策略而言精确的那些价值估计；直线 $\pi = \mathrm{greedy}(V)$ 上，是对其估计而言贪心的那些策略；二者只在 $(V^*, \pi^*)$ 同时成立。从同一个起点出发，策略迭代在每一次改进之前一直评估到第一条直线，价值迭代朝它走一次扫描，采样的备份走短而带噪声的步，而同时更新一个策略及其价值估计的方法则让两个坐标各移动一点。两根轴代表价值函数的空间与策略的空间；这幅图是示意。](../img/mdl-rl-gpi.svg)
 :label:`fig_rl_gpi`
 
-## The Optimal Policy on Slippery Ice
+## 打滑冰上的最优策略（The Optimal Policy on Slippery Ice）
 :label:`subsec_vi_slippery_ice`
 
-The values say that $\pi^*$ is the best policy. How much better is it than the obvious alternative, the shortest path of calm ice, and why does it point away from the goal in four cells? We answer both questions exactly from the model, and check the answers by simulation.
+这些价值说明 $\pi^*$ 是最好的策略。它比那个显而易见的替代方案，也就是平静冰上的最短路，要好多少？它又为什么在四个格子里指向远离终点的方向？我们从模型精确地回答这两个问题，并用仿真来核对这些答案。
 
-### Monte Carlo Evaluation
+### 蒙特卡洛评估（Monte Carlo Evaluation）
 
-A check that does not use the model runs the policy in the simulator and averages the returns. For this purpose we represent a policy as a function `policy(obs, rng)` from an observation to an action, which draws from the random generator `rng` if the policy is stochastic. The function `evaluate` returns the mean discounted return over a number of episodes:
+一种不用模型的核对，是在仿真器里运行该策略，并对回报取平均。为此，我们把一个策略表示成函数 `policy(obs, rng)`，它从一个观测映到一个动作；若策略是随机的，它就从随机数发生器 `rng` 中抽取。函数 `evaluate` 返回若干个回合上的平均折扣回报：
 
 ```{.python .input #value-iter-what-the-optimal-policy-looks-like-on-ice-1}
 %%tab pytorch, jax
@@ -437,11 +437,11 @@ def evaluate(env, policy, num_episodes, gamma=1.0, rng=None):  #@save
     return total / num_episodes
 ```
 
-The variable `discount` holds $\gamma^t$ for the current step, and an episode ends on either `terminated` or `truncated`. With the default $\gamma = 1$ and the lake's single reward for entering the goal, the mean return is the fraction of episodes that reach the goal within the simulator's 100-step limit.
+变量 `discount` 保存当前这一步的 $\gamma^t$，而一个回合在 `terminated` 或 `truncated` 之时结束。取默认的 $\gamma = 1$，再取冰湖进入终点的那唯一一份奖励，平均回报就是在仿真器的 100 步限制之内到达终点的那些回合所占的比例。
 
-### Success Rates
+### 成功率（Success Rates）
 
-The same probability can be computed from the model. At $\gamma = 1$, $k$ sweeps of policy evaluation from $V_0 = 0$ add up the expected rewards of the first $k$ steps. The only reward is the one for entering the goal, so the $k$-th iterate at $s_0$ is the probability of reaching the goal within $k$ steps, and $k = 100$ matches the simulator's limit. We build the model with $\gamma = 1$ as `lake1` and compute the probability for $\pi^*$, for `shortest` and for the uniform policy, each with a 2,000-episode Monte Carlo estimate beside it:
+同一个概率也可以从模型算出来。在 $\gamma = 1$ 时，从 $V_0 = 0$ 出发的策略评估做 $k$ 次扫描，就是把前 $k$ 步的期望奖励加起来。唯一的奖励是进入终点的那一份，因此 $s_0$ 处的第 $k$ 次迭代，就是在 $k$ 步之内到达终点的概率，而 $k = 100$ 与仿真器的限制相符。我们以 $\gamma = 1$ 把模型建成 `lake1`，并为 $\pi^*$、`shortest` 以及均匀策略计算这个概率，每一个旁边再放上一个 2,000 回合的蒙特卡洛估计：
 
 ```{.python .input #value-iter-what-the-optimal-policy-looks-like-on-ice-2}
 %%tab pytorch, jax
@@ -458,11 +458,11 @@ for name, p in [('slip-aware optimum', np.eye(4)[pi_star]),
           f'{mc:.3f} in 2000 episodes')
 ```
 
-The optimal policy reaches the goal within 100 steps with probability $0.730$, the shortest-path policy with probability $0.045$, about one sixteenth as often, and the random walker with probability $0.014$. Each Monte Carlo estimate differs from its exact value by no more than sampling noise explains: the standard error of 2,000 episodes is about one percentage point at $0.73$ and a quarter of a point at $0.014$. The time limit costs $\pi^*$ a little, because its cautious commands make for long episodes and some that would reach the goal after more than 100 steps are cut off.
+最优策略在 100 步之内到达终点的概率是 $0.730$，最短路策略是 $0.045$，大约只有十六分之一那么频繁，而随机行走者是 $0.014$。每一个蒙特卡洛估计与其精确值之差，都不超出采样噪声所能解释的范围：2,000 个回合的标准误差（standard error），在 $0.73$ 附近大约是一个百分点，在 $0.014$ 附近大约是四分之一个百分点。时限让 $\pi^*$ 略有损失，因为它那些谨慎的指令造成很长的回合，而有些本会在超过 100 步之后才到达终点的回合被切断了。
 
-### Commands That Turn Away from the Goal
+### 背离终点的那些指令（Commands That Turn Away from the Goal）
 
-Why does the shortest path fail so badly? We look at each of the eleven frozen cells where the agent acts and ask two things: where the command of $\pi^*$ points, and how likely each policy's command is to move the agent into a hole on the next step. The direction is read from the calm-ice values: a command moves toward the goal if its calm-ice successor has a larger value `V_calm`, into a wall if the successor is the cell itself, and away from the goal otherwise; a move into a hole or the goal counts as away, since both have value zero on calm ice. The array `risk[s, a]` holds the one-step hole probability $\sum_{s' \textrm{ a hole}} P(s' \mid s, a)$:
+最短路为什么失败得这么厉害？我们查看智能体在其中采取行动的那十一个结冰格子，并问两件事：$\pi^*$ 的指令指向何处，以及每个策略的指令在下一步把智能体移进一个洞的可能性有多大。方向从平静冰的价值读出：若一条指令在平静冰上的后继具有更大的价值 `V_calm`，它就是朝向终点；若后继就是这个格子本身，它就是朝向一堵墙；否则就是背离终点。进入一个洞或终点都算作背离，因为二者在平静冰上的价值都是零。数组 `risk[s, a]` 保存一步之内掉进洞的概率 $\sum_{s' \textrm{ a hole}} P(s' \mid s, a)$：
 
 ```{.python .input #value-iter-what-the-optimal-policy-looks-like-on-ice-3}
 %%tab pytorch, jax
@@ -478,11 +478,11 @@ for s in np.flatnonzero(~end):
           f'least {risk[s].min():.2f}')
 ```
 
-The optimal policy moves toward the goal in only two cells, 9 and 13. In five cells, 0, 1, 3, 4 and 14, it commands into a wall. Such a command turns the intended move into staying put and leaves the two slips as the moves that happen. At cell 4, for instance, *left* slides the agent up or down along the wall and never right into the hole at cell 5. At cell 14, *down* and *right* both reach the goal one time in three and stay in cell 14 one time in three. The third outcome is cell 13 for *down* and cell 10 for *right*, and cell 10 is worth less (0.40 against 0.51 in the grid above).
+最优策略只在两个格子里朝向终点移动，即 9 与 13。在五个格子，0、1、3、4 与 14，它下令朝向一堵墙。这样一条指令把意图中的移动变成留在原地，而留下两次打滑作为真正发生的移动。例如在格子 4，*左*让智能体沿着墙向上或向下滑，而从不向右滑进格子 5 的那个洞。在格子 14，*下*与*右*都是三次里有一次到达终点，并三次里有一次留在格子 14。第三种结果，对*下*而言是格子 13，对*右*而言是格子 10，而格子 10 更不值钱（上面那张网格里是 0.40 对 0.51）。
 
-In four cells, 2, 6, 8 and 10, the optimal policy points away from the goal. At cells 8 and 10 the commands toward the goal can lead into a hole, 12 below cell 8 and 11 beside cell 10; *up* at 8 and *left* at 10 cannot, and *left* at 10 still slides the agent down to cell 14 one time in three. At cell 6 every command risks a hole, since holes lie on both sides. *Left* and *right* risk one third, *up* and *down* two thirds, and $\pi^*$ takes one of the two least risky commands, which tie; `argmax` picks *left*, and *right* would point toward the goal. It commands the move into hole 5, which happens one time in three, because both of its slips land on safe cells, while both slips of *up* and *down* land in holes. At cell 2 no command risks a hole, and *left* wins because it cannot slip the agent into the corner cell 3, the least valuable cell of the top row, from which every route passes back through cell 2.
+在四个格子，2、6、8 与 10，最优策略指向远离终点的方向。在格子 8 与 10，朝向终点的那些指令可能进入一个洞：格子 8 的下方是 12，格子 10 的旁边是 11；格子 8 的*上*与格子 10 的*左*则不会，而格子 10 的*左*仍然三次里有一次把智能体向下滑到格子 14。在格子 6，每一条指令都冒着掉洞的风险，因为两侧都有洞。*左*与*右*的风险是三分之一，*上*与*下*是三分之二，而 $\pi^*$ 选取风险最小的两条指令之一，它们打成平局；`argmax` 选取*左*，而*右*本会指向终点。它下令走那条进入洞 5 的移动，这件事三次里发生一次，是因为它的两次打滑都落在安全的格子上，而*上*与*下*的两次打滑都落进洞里。在格子 2，没有任何指令冒掉洞的风险，而*左*胜出，是因为它不会把智能体滑进角落格子 3，那是顶行里最不值钱的格子，从那里出发的每一条路线都要再经过格子 2。
 
-Over all eleven cells the risk of the optimal command is the least available, and it is zero everywhere except at cell 6. The shortest-path policy takes a risk of one third at cells 1, 3, 4, 8 and 10 and of two thirds at cell 6. These one-step risks do not yet say where episodes end, because that also depends on how often each cell is visited. For a deterministic policy $\pi$, let $P_\pi$ be the kernel under $\pi$ with the rows of the terminal states set to zero, so that the process stops there. Both policies studied here end every episode with probability one, so $I - P_\pi$ is invertible, and the expected numbers of visits to the states, starting from $s_0 = 0$, form the row of $(I - P_\pi)^{-1}$ that belongs to $s_0$, which the function `falls` obtains by solving the transposed system. Visits times the hole risk of the command in each cell give the probability that the episode ends in a hole from that cell:
+在全部十一个格子上，最优指令的风险都是当时所能得到的最小风险，并且除了格子 6 之外处处为零。最短路策略在格子 1、3、4、8 与 10 承担三分之一的风险，在格子 6 承担三分之二。这些一步的风险还说明不了回合在何处结束，因为那也取决于每一个格子被访问得多频繁。对一个确定性策略 $\pi$，设 $P_\pi$ 是 $\pi$ 下的转移核，并把终止状态的那些行设成零，使得过程在那里停止。这里所研究的两个策略都以概率 1 结束每一个回合，因此 $I - P_\pi$ 可逆，而从 $s_0 = 0$ 出发、对各状态的期望访问次数，就构成 $(I - P_\pi)^{-1}$ 中属于 $s_0$ 的那一行；函数 `falls` 通过求解转置之后的系统得到它。再乘上每个格子中该指令的掉洞风险，就给出回合从那个格子掉进洞中而结束的概率：
 
 ```{.python .input #value-iter-the-optimal-policy-on-slippery-ice-1}
 %%tab pytorch, jax
@@ -500,20 +500,20 @@ for name, p in [('pi*', pi_star), ('shortest', shortest)]:
           ', '.join(f'{s}: {f[s]:.2f}' for s in np.argsort(-f) if f[s] > 0))
 ```
 
-Without a time limit the optimal policy falls into a hole with probability $0.22$, all of it at cell 6, and reaches the goal in the other $78$ percent of its episodes; the 100-step limit lowers this to the $0.730$ above. The shortest-path policy falls in $96$ percent of its episodes. About a third of the falls start from cell 4, on its route, and another third from cell 1, which is not on the route at all. The first command, *down* at cell 0, slips the agent right to cell 1 one time in three, and there `shortest` commands *right*, which slips down into the hole at cell 5 one time in three. The rest of the falls start from cells 8, 6, 3 and 10. The shortest path fails less on its own route than in the cells that slips carry it to, and the optimal policy avoids the holes in every cell where some command can.
+没有时限时，最优策略以概率 $0.22$ 掉进一个洞，而且全部发生在格子 6，并在其余的 $78\%$ 个回合里到达终点；100 步的限制把这一比例降到了上面的 $0.730$。最短路策略在它 $96\%$ 的回合里掉了进去。大约三分之一的掉落从格子 4 开始，格子 4 就在它的路线上；另有三分之一从格子 1 开始，而格子 1 根本不在路线上。第一条指令是格子 0 处的*下*，它三次里有一次把智能体向右滑到格子 1，而在那里 `shortest` 下令*右*，又三次里有一次向下滑进格子 5 的洞。其余的掉落从格子 8、6、3 与 10 开始。最短路在它自己的路线上失败得较少，更多是失败在打滑把它带去的那些格子里；而最优策略则在每一处尚有某条指令能够避开洞的格子里，都避开了洞。
 
-## Reward Shaping and the Optimal Policy
+## 奖励塑造与最优策略（Reward Shaping and the Optimal Policy）
 :label:`subsec_vi_shaping`
 
-:numref:`sec_mdp` proposed helping a learner on the sparse lake with a bonus of $0.3$ for every move that gets closer to the goal, in the Manhattan distance $\ell(s)$, and showed with calm-ice arithmetic that the bonus pays for going in circles. With value iteration and exact policy evaluation we can now compute what the bonus does to the best policy on slippery ice, and prove that the potential form proposed there leaves the best policy unchanged.
+:numref:`sec_mdp` 曾经提议，用一份加成来帮助稀疏冰湖上的学习者：按曼哈顿距离（Manhattan distance）$\ell(s)$，每一次更靠近终点的移动给予 $0.3$，并用平静冰上的算术表明，这份加成为绕圈子付钱。有了价值迭代和精确的策略评估，我们现在可以算出这份加成在打滑的冰上对最佳策略做了什么，并证明那里所提议的势的形式并不改变最佳策略。
 
-### An Approach Bonus
+### 一份靠近加成（An Approach Bonus）
 
-Averaged over the next state, the bonus adds $0.3$ times the probability of moving closer to the expected reward:
+对下一状态取过平均之后，这份加成在期望奖励上加上 $0.3$ 乘以变得更近的概率：
 
 $$\tilde r(s, a) = r(s, a) + 0.3 \sum_{s'} P(s' \mid s, a)\, \mathbf{1}\big(\ell(s') < \ell(s)\big).$$
 
-The cell builds this reward for bonuses of $0.3$, $0.1$ and $0$, finds the optimal policy of each shaped MDP by value iteration, and evaluates that policy under the original reward with `policy_value`. The row with bonus $0$ is the original problem:
+这个单元格为加成 $0.3$、$0.1$ 与 $0$ 构造这一奖励，用价值迭代找出每一个经塑造的 MDP 的最优策略，并用 `policy_value` 在原来的奖励之下评估该策略。加成为 $0$ 的那一行，就是原来的问题：
 
 ```{.python .input #mdp-model-based-versus-model-free}
 %%tab pytorch, jax
@@ -532,225 +532,93 @@ for bonus in [0.3, 0.1, 0.0]:
           f'{V_shaped[14]:.2f}; true V(0) {V_true[0]:.3f}')
 ```
 
-With a bonus of $0.3$ the shaped optimum commands *left* at cell 14, which leads to cell 13, 10 or 14 and never to the goal. Under the shaped reward its start value is $2.15$, far above the $0.180$ of the original optimum; under the original reward its value is zero, because it never reaches the goal. The shaped values show why. Cell 13 is worth more than cell 14 under the shaped reward, $1.71$ against $1.52$, because a move from 13 toward 14 collects the bonus, and from 14 the agent can always return to 13 to collect it again. This is the loop of :numref:`sec_mdp` with values attached: shuttling between cells 13 and 14 earns the bonus on every lap, which is worth more than the reward and bonus that entering the goal collects once. With a bonus of $0.1$ the loop is worth less than the goal, and the shaped optimum reaches the goal again, but its true value is $0.115$ rather than $0.180$, so it is a different and worse policy. One plausible bonus changes the optimal policy completely, and a smaller one still changes it.
+当加成为 $0.3$ 时，塑造之后的最优在格子 14 下令*左*，它通向格子 13、10 或 14，而永远通不到终点。在塑造后的奖励之下，它的起点价值是 $2.15$，远高于原来那个最优的 $0.180$；在原来的奖励之下，它的价值是零，因为它永远到不了终点。塑造后的价值说明了原因。在塑造后的奖励下，格子 13 比格子 14 更值钱，是 $1.71$ 对 $1.52$，因为从 13 朝向 14 的一次移动收集到这份加成，而从 14 出发，智能体总可以回到 13，再收集一次。这就是 :numref:`sec_mdp` 里的那个环，现在附上了价值：在格子 13 与 14 之间来回穿梭，每一圈都挣到这份加成，这比进入终点一次所收集到的奖励加加成更为值钱。当加成为 $0.1$ 时，这个环不如终点值钱，塑造后的最优重新能够到达终点，但它的真实价值是 $0.115$ 而不是 $0.180$，因此它是一个不同的、而且更差的策略。一份看似合理的加成，把最优策略完全改变了；一份更小的加成，也仍然改变了它。
 
-### Potential-Based Shaping
+### 基于势的塑造（Potential-Based Shaping）
 
-The bonus that :numref:`sec_mdp` proposed instead is a difference of potentials,
+:numref:`sec_mdp` 转而提议的那份加成，是势的一个差，
 
 $$\tilde r(s, a, s') = r(s, a) + \gamma \Phi(s') - \Phi(s),$$
 
-for a bounded function $\Phi$ on the states. Around a loop its terms cancel up to the discount, and the following proposition shows that it changes the value of every policy by the same amount.
+其中 $\Phi$ 是状态上的一个有界函数。绕着一个环，它的各项直到折扣都会抵消，而下面的命题表明，它对每一个策略的价值都改变同一个量。
 
-**Proposition (potential-based shaping).** *Let $0 \leq \gamma < 1$, let the terminal states be absorbing, as in `TabularMDP`, and let $\tilde V^\pi$ and $\tilde Q^\pi$ be the values under the shaped reward. Then for every policy $\pi$, state $s$ and action $a$,*
+**命题（基于势的塑造）。** *设 $0 \leq \gamma < 1$，设终止状态如 `TabularMDP` 中那样是吸收（absorbing）的，并设 $\tilde V^\pi$ 与 $\tilde Q^\pi$ 是塑造后奖励之下的价值。则对每一个策略 $\pi$、每一个状态 $s$ 与每一个动作 $a$，*
 
 $$\tilde V^\pi(s) = V^\pi(s) - \Phi(s), \qquad \tilde Q^\pi(s, a) = Q^\pi(s, a) - \Phi(s).$$
 
-*In particular $\tilde V^* = V^* - \Phi$ and $\tilde Q^*(s, a) = Q^*(s, a) - \Phi(s)$, and the shaped and the original MDP have the same optimal policies* :cite:`Ng.Harada.Russell.1999`.
+*特别地，$\tilde V^* = V^* - \Phi$，且 $\tilde Q^*(s, a) = Q^*(s, a) - \Phi(s)$，而经塑造的 MDP 与原来的 MDP 有相同的最优策略* :cite:`Ng.Harada.Russell.1999`。
 
-**Proof.** Along any trajectory the shaping terms of the first $T$ steps telescope:
+**证明。** 沿任何一条轨迹，前 $T$ 步的塑造项作望远镜相消：
 
 $$\sum_{t=0}^{T-1} \gamma^t \big( \gamma \Phi(s_{t+1}) - \Phi(s_t) \big) = \gamma^T \Phi(s_T) - \Phi(s_0).$$
 
-As $T \to \infty$ the first term vanishes, because $\Phi$ is bounded and $\gamma < 1$. The shaped return of every trajectory is therefore its original return minus $\Phi(s_0)$. Taking expectations under $\pi$ from $s$ gives the first identity, and from $(s, a)$ the second. At each state the shift $\Phi(s)$ is the same for every policy and every action, so the ordering of policies and the maximizing actions of $Q^*(s, \cdot)$ are unchanged. $\blacksquare$
+当 $T \to \infty$ 时，第一项消失，因为 $\Phi$ 有界，且 $\gamma < 1$。因此每一条轨迹的塑造后回报，就是它原来的回报减去 $\Phi(s_0)$。在 $\pi$ 之下从 $s$ 取期望，得到第一个恒等式；从 $(s, a)$ 取期望，得到第二个。在每一个状态，平移 $\Phi(s)$ 对每一个策略、每一个动作都是相同的，因此策略之间的排序，以及 $Q^*(s, \cdot)$ 的那些最大化动作，都保持不变。$\blacksquare$
 
-Thus a potential changes every value, but every policy feels the change equally, and the comparison between policies, which is all that optimization uses, stays the same. Exercise :exref:`ex_mdp-reward-design-its-failure`c checks $\tilde V^* = V^* - \Phi$ on the lake. :citet:`Ng.Harada.Russell.1999` also proved a converse. If an added term $F(s, a, s')$ is not a difference of potentials, then there are a kernel and a reward on the same states and actions for which no optimal policy of the shaped MDP is optimal for the original one. The approach bonus is such a term, and the slippery lake is such an MDP.
+因此，一个势改变每一个价值，但每一个策略对这一改变的感受都相同，而策略之间的比较——这正是优化所使用的全部东西——保持不变。练习 :exref:`ex_mdp-reward-design-its-failure`c 在冰湖上检验 $\tilde V^* = V^* - \Phi$。:citet:`Ng.Harada.Russell.1999` 还证明了一个逆命题。若一个被加上的项 $F(s, a, s')$ 并不是势的差，那么在同样的状态与动作上，存在一个转移核和一份奖励，使得经塑造的 MDP 的任何一个最优策略，对原来的那个 MDP 都不是最优的。靠近加成就是这样的一项，而打滑的冰湖就是这样一个 MDP。
 
-If a potential cannot change the optimal policy, why use one? For exact planning there is no reason, since value iteration finds the same policy with or without it. The purpose is a learner that sees only sampled transitions. A potential that rises toward the goal, such as $\Phi = -0.3\,\ell$, spreads the goal's reward over the route, so that a learner receives a signal on every move instead of only on the last one.
+如果一个势并不能改变最优策略，为什么还要用它？对精确的规划（planning）而言并没有理由，因为有它或没有它，价值迭代找到的是同一个策略。它的用途，是给一个只看得到采样转移的学习者。一个朝向终点上升的势，例如 $\Phi = -0.3\,\ell$，把终点的奖励铺在整条路线上，于是学习者在每一次移动上都收到一个信号，而不是只在最后一次移动上才收到。
 
-The proof used one property of `TabularMDP`: its terminal states are absorbing, so trajectories continue forever and the term $\gamma^T \Phi(s_T)$ vanishes in the limit. A simulator stops at the first terminal state instead. If that happens after $T$ steps, the shaped return of the episode is its original return plus $\gamma^T \Phi(s_T) - \Phi(s_0)$. The term $\gamma^T \Phi(s_T)$ depends on which terminal state the episode ends in, and when, so it can change which policy is best, unless $\Phi$ is zero at every terminal state. This is the condition that :numref:`sec_mdp` stated in words. The potential $\Phi = -0.3\,\ell$ is zero at the goal but negative at the holes. In a simulator it would therefore charge the agent for falling in, more for an early fall than for a late one, a penalty the original task does not contain.
+这个证明用到了 `TabularMDP` 的一个性质：它的终止状态是吸收的，因此轨迹永远继续下去，而项 $\gamma^T \Phi(s_T)$ 在极限之中消失。仿真器却在第一个终止状态就停下来。如果这发生在 $T$ 步之后，该回合的塑造后回报就是它原来的回报，加上 $\gamma^T \Phi(s_T) - \Phi(s_0)$。项 $\gamma^T \Phi(s_T)$ 取决于回合结束于哪一个终止状态，以及在何时结束，因此它可以改变哪一个策略是最好的，除非 $\Phi$ 在每一个终止状态都为零。这正是 :numref:`sec_mdp` 用文字陈述的那个条件。势 $\Phi = -0.3\,\ell$ 在终点处为零，在那些洞处却是负的。在仿真器里，它因此会因为掉进去而向智能体收费，掉得越早收得越多，而原来的任务里并没有这样一份惩罚。
 
-Everything in this section read the table $P$: every backup averaged over the next states with their exact probabilities. We can now compute the value of every state and every command of a known finite MDP, find an optimal policy with a certificate, and check what a change of reward does to it. A learning agent is rarely given the table. It sees one transition at a time, the one its own action produced. :numref:`sec_qlearning` asks whether values and an optimal policy can be learned from such samples alone.
+本节里的一切都读取了那张表 $P$：每一次备份都按其精确概率对下一状态取了平均。我们现在可以算出一个已知的有限 MDP 中每一个状态、每一条指令的价值，带着一份证书找到一个最优策略，并检验奖励的一次改变对它做了什么。一个正在学习的智能体很少被给予这张表。它一次只看到一次转移，就是它自己的动作所产生的那一次。:numref:`sec_qlearning` 所问的是：单从这样的样本，是否就能学到这些价值，以及一个最优策略。
 
-## Summary
+## 小结（Summary）
 
-Dynamic programming computes the best policy of a known MDP from the values of its states. The value $V^\pi(s)$ is the expected discounted return from $s$ under $\pi$, and the Bellman equations tie each value to those of its successors: by an average over actions for a fixed policy, by a maximum for the optimal one. For $\gamma < 1$ the Bellman operator $\mathcal{T}$ is a $\gamma$-contraction, so value iteration converges geometrically to the unique $V^*$ from any start and the change between sweeps certifies its error; policy iteration alternates exact evaluation, one linear solve, with a greedy improvement. On the slippery lake the optimal policy reaches the goal about sixteen times as often as the shortest path, because in every cell it chooses the command with the least risk of a hole, even when that command points away from the goal. A bonus that pays for approaching the goal can change the optimal policy, while a bonus that is a difference of potentials cannot.
+动态规划从一个已知 MDP 的各个状态的价值，算出它的最佳策略。价值 $V^\pi(s)$ 是在 $\pi$ 之下从 $s$ 出发的期望折扣回报，而 Bellman 方程把每一个价值拴到它的后继之上：对一个固定的策略，用的是对动作的平均；对最优的那个，用的是一个最大值。当 $\gamma < 1$ 时，Bellman 算子 $\mathcal{T}$ 是一个 $\gamma$-压缩，因此价值迭代从任何一个起点都几何地收敛到唯一的 $V^*$，而各次扫描之间的变化为其误差出具证书；策略迭代则把精确的评估，也就是一次线性求解，与一次贪心的改进交替进行。在打滑的冰湖上，最优策略到达终点的频繁程度大约是最短路的十六倍，因为在每一个格子里，它选择的都是掉洞风险最小的那条指令，即便那条指令指向远离终点的方向。一份为靠近终点而付钱的加成可以改变最优策略，而一份作为势之差的加成则不能。
 
-## Exercises
+## 练习（Exercises）
 
-1. [code] **Policy evaluation as a linear system.** By
-   :eqref:`eq_policy_value_solve`, $V^\pi = M_\pi r_\pi$ with
-   $M_\pi = (I - \gamma P_\pi)^{-1}$.
-    1. Show that $I - \gamma P_\pi$ is invertible for $0 \leq \gamma < 1$ and
-       that $M_\pi = \sum_{t \geq 0} \gamma^t P_\pi^t$.
-    1. Interpret the entry $M_\pi(s, s')$ in terms of the visits to $s'$ by an
-       agent that starts at $s$ and follows $\pi$ in the terminating process
-       of problem :exref:`ex_mdp-discount-as-termination`b
-       of :numref:`sec_mdp`. Conclude that every row of $M_\pi$ sums to
-       $1/(1-\gamma)$, so that $(1 - \gamma) M_\pi(s, \cdot)$ is a
-       distribution over states, the *discounted state-visitation
-       distribution* of $\pi$ from $s$. Write $V^\pi(s)$ as $1/(1-\gamma)$
-       times the expectation of $r_\pi$ under this distribution.
-    1. Compute $M_\pi$ for the policy `uniform` on the slippery lake and check
-       that $M_\pi r_\pi$ reproduces the start-state value $0.0078$ printed by
-       `policy_evaluation`. Episodes of this policy last fewer than eight steps
-       on average, yet the row of the start state sums to $20$. Where does the
-       rest of the mass sit?
+1. [code] **把策略评估写成线性系统。** 由 :eqref:`eq_policy_value_solve`，$V^\pi = M_\pi r_\pi$，其中 $M_\pi = (I - \gamma P_\pi)^{-1}$。
+    1. 证明：当 $0 \leq \gamma < 1$ 时 $I - \gamma P_\pi$ 可逆，并且 $M_\pi = \sum_{t \geq 0} \gamma^t P_\pi^t$。
+    1. 用一个从 $s$ 出发、在 :numref:`sec_mdp` 的问题 :exref:`ex_mdp-discount-as-termination`b 那个会终止的过程里遵循 $\pi$ 的智能体对 $s'$ 的访问，来解释元素 $M_\pi(s, s')$。由此得出 $M_\pi$ 的每一行都和为 $1/(1-\gamma)$，因此 $(1 - \gamma) M_\pi(s, \cdot)$ 是状态上的一个分布，即 $\pi$ 从 $s$ 出发的*折扣状态访问分布*（discounted state-visitation distribution）。把 $V^\pi(s)$ 写成 $1/(1-\gamma)$ 乘以 $r_\pi$ 在这个分布下的期望。
+    1. 对打滑的冰湖上的策略 `uniform` 计算 $M_\pi$，并检验 $M_\pi r_\pi$ 重现 `policy_evaluation` 所打印的起点价值 $0.0078$。这个策略的回合平均不到八步，然而起点那一行的和是 $20$。其余的质量落在哪里？
    :exlabel:`ex_value-iter-linear-system`
-1. **Stopping certificate.** The certificate :eqref:`eq_vi_certificate` bounds
-   the unobservable error $\|V_k - V^*\|_\infty$ by the observable change
-   $\|V_k - V_{k-1}\|_\infty$.
-    1. Derive it from the contraction proposition of
-       :numref:`subsec_vi_contraction` by bounding the tail
-       $\sum_{j \geq k} \|V_{j+1} - V_j\|_\infty$ of a telescoping sum. How
-       small must the sweep-to-sweep change be to guarantee an error below a
-       given tolerance?
-    1. Derive an a priori bound that fixes the number of sweeps before value
-       iteration starts and uses only $\gamma$, the tolerance and
-       $\|V_1 - V_0\|_\infty$. Evaluate it for the slippery lake with
-       $V_0 = 0$ and a tolerance of $10^{-6}$, and compare it with the $164$
-       sweeps that the certificate needed in the value iteration of
-       :numref:`subsec_vi_value_iteration` on this lake.
+1. **停止证书。** 证书 :eqref:`eq_vi_certificate` 用可观测的变化 $\|V_k - V_{k-1}\|_\infty$ 来界定不可观测的误差 $\|V_k - V^*\|_\infty$。
+    1. 由 :numref:`subsec_vi_contraction` 的压缩命题，通过界定一个望远镜和的尾 $\sum_{j \geq k} \|V_{j+1} - V_j\|_\infty$ 来推导它。要保证误差低于一个给定的容差，扫描到扫描的变化必须小到什么程度？
+    1. 推导一个先验的界，它在价值迭代开始之前就定下扫描的次数，并且只用到 $\gamma$、容差以及 $\|V_1 - V_0\|_\infty$。对打滑的冰湖、取 $V_0 = 0$ 与容差 $10^{-6}$ 来计算它，并与 :numref:`subsec_vi_value_iteration` 里这个冰湖上的价值迭代中证书所需要的 $164$ 次扫描相比较。
    :exlabel:`ex_value-iter-certificate`
-1. **The undiscounted lake.** The contraction proposition of
-   :numref:`subsec_vi_contraction` needs $\gamma < 1$, yet value iteration on
-   FrozenLake also converges at $\gamma = 1$. In FrozenLake the holes and the
-   goal are absorbing states with zero reward, and the only nonzero reward,
-   $1$, is collected on entering the goal.
-    1. Repeat the proof of the proposition with $\gamma = 1$. What does it
-       still show? Then show that whenever the operator $\mathcal{T}$ of
-       :eqref:`eq_bellman_operator` has a fixed point at $\gamma = 1$, it has
-       infinitely many.
-    1. Show that value iteration from $V_0 = 0$ at $\gamma = 1$ produces a
-       nondecreasing sequence $V_0 \leq V_1 \leq V_2 \leq \cdots$ that is
-       bounded by one, so that it converges. What does $V_k(s)$ measure?
-    1. Construct a two-state MDP with a single action on which $V_k$ grows
-       without bound at $\gamma = 1$. Which property of FrozenLake used in
-       part b does it lack?
+1. **不折扣的冰湖。** :numref:`subsec_vi_contraction` 的压缩命题需要 $\gamma < 1$，然而 FrozenLake 上的价值迭代在 $\gamma = 1$ 时也收敛。在 FrozenLake 里，洞和终点是奖励为零的吸收状态，而唯一的非零奖励 $1$ 是在进入终点时收集到的。
+    1. 把该命题的证明在 $\gamma = 1$ 时重做一遍。它还表明什么？然后证明：只要 :eqref:`eq_bellman_operator` 的算子 $\mathcal{T}$ 在 $\gamma = 1$ 有一个不动点，它就有无穷多个。
+    1. 证明：从 $V_0 = 0$ 出发、在 $\gamma = 1$ 的价值迭代产生一个不降的序列 $V_0 \leq V_1 \leq V_2 \leq \cdots$，并且以 1 为上界，因此它收敛。$V_k(s)$ 度量的是什么？
+    1. 构造一个只有单个动作的两状态 MDP，使 $V_k$ 在 $\gamma = 1$ 时无界增长。它缺少第 b 部分里用到的 FrozenLake 的哪一个性质？
    :exlabel:`ex_value-iter-undiscounted-lake`
-1. [code] **In-place sweeps.** ● `value_iteration` computes all of $V_{k+1}$
-   from $V_k$. An *in-place* sweep instead visits the states in a fixed order
-   and overwrites $V(s)$ immediately, so that states later in the same sweep
-   already use the new values.
-    1. Show that an in-place sweep is a $\gamma$-contraction in the sup norm
-       for every order of the states, with the same fixed point as
-       $\mathcal{T}$ of :eqref:`eq_bellman_operator`. Conclude that the
-       certificate :eqref:`eq_vi_certificate` remains valid for its iterates.
-    1. Implement the in-place sweep and count the sweeps that the certificate
-       needs to reach $10^{-6}$, with the states in ascending and in
-       descending order, on the slippery and the calm $4 \times 4$ and
-       $8 \times 8$ maps. Compare the counts with those of `value_iteration`.
-    1. Why does the order matter much more on calm ice than on slippery ice?
-       Explain the calm-ice counts with :numref:`fig_rl_value_wavefront`.
+1. [code] **原地扫描。** ● `value_iteration` 由 $V_k$ 算出全部的 $V_{k+1}$。一次*原地*（in-place）扫描则按固定的顺序访问状态，并立刻覆写 $V(s)$，于是同一次扫描里较后的状态已经用上了新的价值。
+    1. 证明：对状态的每一种顺序，原地扫描在上确界范数下都是一个 $\gamma$-压缩，并且与 :eqref:`eq_bellman_operator` 的 $\mathcal{T}$ 有同一个不动点。由此得出，证书 :eqref:`eq_vi_certificate` 对它的迭代仍然有效。
+    1. 实现原地扫描，并数一数证书要达到 $10^{-6}$ 需要多少次扫描；状态分别按升序与降序，地图取打滑的与平静的 $4 \times 4$ 和 $8 \times 8$。把这些次数与 `value_iteration` 的次数相比较。
+    1. 为什么顺序在平静的冰上比在打滑的冰上要紧得多？用 :numref:`fig_rl_value_wavefront` 解释平静冰上的那些次数。
 
-    *Adapted from Sutton and Barto,
-    [Reinforcement Learning: An Introduction](http://incompleteideas.net/book/RLbook2020.pdf),
-    2nd edition, Sections 4.1 and 4.5.*
-1. [code] **Measured contraction rate.** ● In
-   :numref:`subsec_vi_value_iteration` the error of value iteration shrinks by
-   a factor of about $0.92$ per sweep, faster than the guaranteed
-   $\gamma = 0.95$. From sweep 14 on, the greedy
-   policy of every iterate is `pi_star`.
-    1. Show that from then on the error obeys the linear recursion
-       $V_{k+1} - V^* = \gamma P_{\pi^*} (V_k - V^*)$, with $P_{\pi^*}$ the
-       kernel under $\pi^*$ of :eqref:`eq_policy_value_solve`, and that the
-       error is zero at the holes and the goal. Conclude that the asymptotic
-       rate is the spectral radius $\rho$ of $\gamma P_{\pi^*}$ restricted to
-       the nonterminal states, and compute $\rho$.
-    1. Compute $\rho$ at $\gamma = 0.999$, using the optimal policy at that
-       discount, and predict the number of sweeps that value iteration needs
-       to reach an error of $10^{-6}$. The guarantee
-       $\gamma^k \|V_0 - V^*\|_\infty$ needs more than $13{,}000$ sweeps. Check
-       the prediction with `value_iteration`. Which property of FrozenLake makes
-       $\rho$ smaller than $\gamma$?
-    1. The rule $\|V_k - V_{k-1}\|_\infty \leq 10^{-6}$ of
-       :numref:`subsec_vi_value_iteration` stops at sweep 128. There the true
-       error was $11.7$ times the sweep-to-sweep change, well below
-       the certificate's factor $\gamma/(1-\gamma) = 19$. Show that an error
-       that shrinks geometrically with ratio $\rho$ gives the factor
-       $\rho/(1-\rho)$. Why can the certificate :eqref:`eq_vi_certificate` not
-       use $\rho$ in place of $\gamma$?
+   *改编自 Sutton 与 Barto，[《强化学习导论》](http://incompleteideas.net/book/RLbook2020.pdf)（*Reinforcement Learning: An Introduction*），第 2 版，第 4.1 与 4.5 节。*
+1. [code] **测得的压缩速率。** ● 在 :numref:`subsec_vi_value_iteration` 里，价值迭代的误差每次扫描大约缩小一个因子 $0.92$，快于所保证的 $\gamma = 0.95$。从第 14 次扫描起，每一次迭代的贪心策略都是 `pi_star`。
+    1. 证明：从那时起，误差服从线性递推 $V_{k+1} - V^* = \gamma P_{\pi^*} (V_k - V^*)$，其中 $P_{\pi^*}$ 是 :eqref:`eq_policy_value_solve` 里 $\pi^*$ 下的转移核，并且误差在洞和终点处为零。由此得出，渐近速率是 $\gamma P_{\pi^*}$ 限制到非终止状态上的谱半径（spectral radius）$\rho$，并计算 $\rho$。
+    1. 在 $\gamma = 0.999$ 处、用该折扣下的最优策略计算 $\rho$，并预测价值迭代要达到误差 $10^{-6}$ 需要多少次扫描。保证 $\gamma^k \|V_0 - V^*\|_\infty$ 需要超过 $13{,}000$ 次扫描。用 `value_iteration` 检验这个预测。FrozenLake 的哪一个性质使 $\rho$ 小于 $\gamma$？
+    1. :numref:`subsec_vi_value_iteration` 的规则 $\|V_k - V_{k-1}\|_\infty \leq 10^{-6}$ 在第 128 次扫描停止。那里的真实误差是扫描到扫描的变化的 $11.7$ 倍，远低于证书的因子 $\gamma/(1-\gamma) = 19$。证明：一个以比值 $\rho$ 几何缩小的误差给出因子 $\rho/(1-\rho)$。为什么证书 :eqref:`eq_vi_certificate` 不能用 $\rho$ 来代替 $\gamma$？
    :exlabel:`ex_value-iter-contraction-rate`
-1. [code] **Improvement, quantified.** ● The policy-improvement proposition of
-   :numref:`subsec_vi_policy_iteration` says that a greedy step does not
-   lower the value. The following identity, a matrix form of the
-   performance-difference lemma :cite:`Kakade.Langford.2002`, measures the
-   gain. For a policy $\pi'$, let $\mathcal{T}^{\pi'}$ be the
-   policy-evaluation operator of :eqref:`eq_policy_eval` for $\pi'$, and let
-   $M_{\pi'}$ be the matrix of problem :exref:`ex_value-iter-linear-system`.
-    1. Show that for any two policies $\pi$ and $\pi'$
+1. [code] **把改进定量。** ● :numref:`subsec_vi_policy_iteration` 的策略改进命题说，贪心的一步不会降低价值。下面这个恒等式，即性能差分引理（performance-difference lemma）的一个矩阵形式 :cite:`Kakade.Langford.2002`，把收获度量出来。对一个策略 $\pi'$，设 $\mathcal{T}^{\pi'}$ 是 :eqref:`eq_policy_eval` 里 $\pi'$ 的策略评估算子，并设 $M_{\pi'}$ 是问题 :exref:`ex_value-iter-linear-system` 里的那个矩阵。
+    1. 证明：对任何两个策略 $\pi$ 与 $\pi'$，
 
        $$V^{\pi'} - V^\pi = M_{\pi'} \big( \mathcal{T}^{\pi'} V^\pi - V^\pi \big),$$
 
-       and that
-       $(\mathcal{T}^{\pi'} V^\pi - V^\pi)(s) = \sum_a \pi'(a \mid s)\, \big[ Q^\pi(s, a) - V^\pi(s) \big]$.
-    1. Use the identity to reprove the policy-improvement proposition. Show
-       that the improvement is strict at every state $s$ with
-       $Q^\pi(s, \pi'(s)) > V^\pi(s)$.
-    1. Apply the identity with $\pi^*$ in the role of $\pi$ to show that
-       $V^{\pi'} \leq V^*$ for every stationary policy $\pi'$, stochastic
-       ones included.
-    1. Check the identity numerically at the start state for $\pi$ =
-       `uniform` and $\pi' = \pi^*$.
+       并且 $(\mathcal{T}^{\pi'} V^\pi - V^\pi)(s) = \sum_a \pi'(a \mid s)\, \big[ Q^\pi(s, a) - V^\pi(s) \big]$。
+    1. 用这个恒等式重新证明策略改进命题。证明：在每一个满足 $Q^\pi(s, \pi'(s)) > V^\pi(s)$ 的状态 $s$，改进是严格的。
+    1. 把 $\pi^*$ 放在 $\pi$ 的位置上使用这个恒等式，证明对每一个平稳策略 $\pi'$，包括随机的那些，都有 $V^{\pi'} \leq V^*$。
+    1. 在起点状态、对 $\pi =$ `uniform` 与 $\pi' = \pi^*$ 数值地检验这个恒等式。
    :exlabel:`ex_value-iter-improvement-quantified`
-1. [code] **Potential-based shaping.** ● The proposition of
-   :numref:`subsec_vi_shaping` holds for every potential when the terminal
-   states are absorbing, as in `TabularMDP`, but only for potentials that
-   vanish at the terminal states when episodes stop there, as in the
-   simulator.
-    1. Add a constant $c$ to every entry of `mdp.r`, the absorbing states
-       included. Show that the discounted return of every trajectory changes
-       by the same amount, and find that amount. Which constant potential
-       $\Phi$ satisfies $\gamma \Phi(s') - \Phi(s) = c$?
-    1. Now charge the constant only while the episode runs: add $c$ to
-       $r(s, a)$ at the nonterminal states alone. For
-       $c \in \{-0.02, -0.01, 0.01, 0.05\}$, compute the optimal policy with
-       `value_iteration`, and report its action at state 0, its value under
-       the original reward with `mdp.policy_value`, and its probability of
-       reaching the goal within 100 steps, computed as
-       in :numref:`subsec_vi_slippery_ice`. Explain the effect of each sign of
-       $c$ with the constant potential and the terminal condition.
-    1. Replace the approach bonus of `shaped` by the potential
-       $\Phi(s) = -0.3\, \ell(s)$, where $\ell$ is the Manhattan distance
-       `dist`, and average the shaped reward over the next state, which gives
-       at every state
+1. [code] **基于势的塑造。** ● :numref:`subsec_vi_shaping` 的命题，在终止状态如 `TabularMDP` 中那样是吸收的时候，对每一个势都成立；但当回合像仿真器那样在那里停止时，它只对在终止状态处消失的那些势成立。
+    1. 给 `mdp.r` 的每一个元素加上一个常数 $c$，吸收状态也包括在内。证明每一条轨迹的折扣回报都改变同一个量，并求出这个量。哪一个常数势 $\Phi$ 满足 $\gamma \Phi(s') - \Phi(s) = c$？
+    1. 现在只在回合进行期间收取这个常数：只在非终止状态把 $c$ 加到 $r(s, a)$ 上。对 $c \in \{-0.02, -0.01, 0.01, 0.05\}$，用 `value_iteration` 计算最优策略，并报告它在状态 0 的动作、用 `mdp.policy_value` 得到的它在原来奖励下的价值，以及它在 100 步之内到达终点的概率，计算方式如 :numref:`subsec_vi_slippery_ice`。用常数势和终止条件解释 $c$ 的每一种符号的效应。
+    1. 用势 $\Phi(s) = -0.3\, \ell(s)$ 替换 `shaped` 的靠近加成，其中 $\ell$ 是曼哈顿距离 `dist`，并把塑造后的奖励对下一状态取平均，这在每一个状态给出
 
         $$\tilde r(s, a) = r(s, a) + \sum_{s'} P(s' \mid s, a)\,[\gamma \Phi(s') - \Phi(s)].$$
 
-       Check that the values $\tilde V$ that `value_iteration` returns
-       satisfy $\tilde V(s) = V^*(s) - \Phi(s)$ at every state, and that the
-       shaped optimum has the same value under the original reward as
-       `pi_star`; at cell 6, where *left* and *right* tie, the two policies
-       may differ. Then drop the shaping term at the terminal states, as a
-       simulator that stops there would, and recompute the value of the
-       optimum under the original reward. Finally set $\Phi$ to zero at the
-       terminal states and repeat.
+       检验 `value_iteration` 所返回的价值 $\tilde V$ 在每一个状态满足 $\tilde V(s) = V^*(s) - \Phi(s)$，并且塑造后的最优在原来的奖励下与 `pi_star` 有相同的价值；在格子 6，*左*与*右*打成平局，两个策略可以不同。然后像一个在那里停止的仿真器那样，丢掉终止状态上的塑造项，并重新计算这个最优在原来奖励下的价值。最后把 $\Phi$ 在终止状态设为零，再重复一遍。
 
-    *Adapted from Sutton and Barto,
-    [Reinforcement Learning: An Introduction](http://incompleteideas.net/book/RLbook2020.pdf),
-    Exercises 3.15 and 3.16.*
+    *改编自 Sutton 与 Barto，[《强化学习导论》](http://incompleteideas.net/book/RLbook2020.pdf)（*Reinforcement Learning: An Introduction*），练习 3.15 与 3.16。*
    :exlabel:`ex_mdp-reward-design-its-failure`
-1. [extended] **Backup budgets.** ●● Policy iteration in
-   :numref:`subsec_vi_policy_iteration` needed only two rounds, each with one
-   exact linear solve, while value iteration needed 164 sweeps to certify its
-   values. With many states a solve is too expensive, and the evaluation is
-   done by sweeps instead. Measure cost in *backups*: one backup evaluates the
-   bracket of :eqref:`eq_value_iteration` for one state-action pair, so a
-   value-iteration sweep costs $|\mathcal{S}||\mathcal{A}|$ backups and an
-   evaluation sweep of a deterministic policy costs $|\mathcal{S}|$.
-   *Modified policy iteration* :cite:`Puterman.1994` interpolates between
-   the two algorithms. It starts from $U_0 = 0$. Round $k$ performs one
-   value-iteration sweep, which also yields the greedy policy $\pi_k$ of
-   $U_k$, followed by $m$ sweeps of :eqref:`eq_policy_eval` for $\pi_k$ that
-   start from the current table. With the operator $\mathcal{T}^{\pi_k}$ of
-   :eqref:`eq_policy_eval`, a round reads
-   $U_{k+1} = (\mathcal{T}^{\pi_k})^{m+1} U_k$. With $m = 0$ it is value
-   iteration, and as $m \to \infty$ it becomes policy iteration.
-    1. Let $V_k = \mathcal{T}^k U_0$ be the iterates of value iteration. Show
-       that $\mathcal{T} U_0 \geq U_0$ implies
-       $V_k \leq U_k \leq U_{k+1} \leq V^*$ for every $k$ and every $m$, and
-       check that the premise holds on FrozenLake. Conclude that after the
-       same number of rounds, modified policy iteration is never further from
-       $V^*$ than value iteration.
-    1. Implement modified policy iteration and plot the error
-       $\|U - V^*\|_\infty$ of the current table $U$ after every sweep
-       against the cumulative number of backups for
-       $m \in \{0, 1, 5, 20, 100\}$ on the slippery $4 \times 4$ and
-       $8 \times 8$ maps at $\gamma = 0.95$.
-    1. Explain the shape of the curves for large $m$. Why does the error
-       stall between greedy steps?
-    1. Repeat part b at $\gamma = 0.99$. How does the $m$ that reaches an
-       error of $10^{-6}$ with the fewest backups move as $\gamma \to 1$?
+1. [extended] **备份预算。** ●● :numref:`subsec_vi_policy_iteration` 里的策略迭代只需要两轮，每一轮一次精确的线性求解，而价值迭代需要 164 次扫描才为自己的价值出具证书。状态一多，求解就太贵，评估便改由扫描来做。用*备份*来度量代价：一次备份对一个状态–动作对求值 :eqref:`eq_value_iteration` 的括号，因此价值迭代的一次扫描花费 $|\mathcal{S}||\mathcal{A}|$ 次备份，而一个确定性策略的一次评估扫描花费 $|\mathcal{S}|$ 次。*修正策略迭代*（modified policy iteration） :cite:`Puterman.1994` 在两种算法之间插值。它从 $U_0 = 0$ 出发。第 $k$ 轮做一次价值迭代扫描，这一步也给出 $U_k$ 的贪心策略 $\pi_k$，随后对 $\pi_k$ 做 :eqref:`eq_policy_eval` 的 $m$ 次扫描，并从当前的表出发。用 :eqref:`eq_policy_eval` 的算子 $\mathcal{T}^{\pi_k}$，一轮写成 $U_{k+1} = (\mathcal{T}^{\pi_k})^{m+1} U_k$。当 $m = 0$ 时它就是价值迭代，而当 $m \to \infty$ 时它变成策略迭代。
+    1. 设 $V_k = \mathcal{T}^k U_0$ 是价值迭代的各次迭代。证明：$\mathcal{T} U_0 \geq U_0$ 蕴含对每一个 $k$ 和每一个 $m$ 都有 $V_k \leq U_k \leq U_{k+1} \leq V^*$，并检验这个前提在 FrozenLake 上成立。由此得出：在同样的轮数之后，修正策略迭代离 $V^*$ 从不比价值迭代更远。
+    1. 实现修正策略迭代，并对 $m \in \{0, 1, 5, 20, 100\}$，在 $\gamma = 0.95$ 的打滑 $4 \times 4$ 与 $8 \times 8$ 地图上，把当前表 $U$ 在每一次扫描之后的误差 $\|U - V^*\|_\infty$ 对累计备份次数作图。
+    1. 解释 $m$ 很大时这些曲线的形状。为什么误差会在贪心步之间停住？
+    1. 在 $\gamma = 0.99$ 重做第 b 部分。随着 $\gamma \to 1$，那个以最少备份达到误差 $10^{-6}$ 的 $m$ 如何移动？
    :exlabel:`ex_value-iter-backup-budgets`
 
 [Discussions](https://d2l.discourse.group/t/36795)
@@ -761,20 +629,20 @@ Dynamic programming computes the best policy of a known MDP from the values of i
 ::: {.cover}
 [Dive into Deep Learning · §14.2]{.kicker}
 
-Dynamic Programming<br>**state & action values · Bellman expectation & optimality equations · contraction & certificates · policy iteration · risk-averse control**
+动态规划（Dynamic Programming）<br>**状态价值与动作价值 · Bellman 期望方程与最优方程 · 压缩与证书 · 策略迭代 · 厌恶风险的控制**
 :::
 :::
 
-::: {.slide title="Why Local Distance Fails on Slippery Ice"}
-[Motivation & Mental Model]{.kicker}
+::: {.slide title="为什么局部距离在打滑的冰上失效（Why Local Distance Fails on Slippery Ice）"}
+[动机与心智模型]{.kicker}
 
-On calm ice, following the 6-move shortest path always reaches the goal; on slippery ice, that same shortest-path policy succeeds in only **$4.5\%$** of episodes:
+在平静的冰上，顺着 6 步的最短路走总能到达终点；在打滑的冰上，同一个最短路策略只在 **$4.5\%$** 的回合里成功：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Coupled multistage decisions:** At cell 9, *right* steps closer to the goal on calm ice, but on slippery ice it lands in hole 5 one time in three.
-- **Safety vs. delay:** *Down* never enters hole 5, yet slides sideways into cell 8 or 10 two times in three.
-- **Bellman's core insight:** We cannot rank actions by one-step distance; we must score each cell by the total future return still achievable from it.
+- **耦合的多阶段决策：** 在格子 9，*右*在平静的冰上更靠近终点，但在打滑的冰上它三次里有一次落进洞 5。
+- **安全对延迟：** *下*从不进入洞 5，却三次里有两次侧向滑进格子 8 或 10。
+- **Bellman 的核心洞见：** 我们不能用一步的距离来给动作排序；必须用从每个格子仍然能够得到的未来总回报来给它打分。
 :::
 
 ::: {.col .fig}
@@ -783,15 +651,15 @@ On calm ice, following the 6-move shortest path always reaches the goal; on slip
 :::
 :::
 
-::: {.slide title="State-Value and Action-Value Functions"}
-[Scoring States and Commands]{.kicker}
+::: {.slide title="状态价值函数与动作价值函数（State-Value and Action-Value Functions）"}
+[为状态和指令打分]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$V^\pi(s_0) = \mathbb{E}_{\pi, P}\Big[\sum_{t=0}^{\infty} \gamma^t r(s_t, a_t)\Big]$$
 
-- **Interpretation on FrozenLake:** $V^\pi(s)$ is the probability of reaching the goal from $s$, weighted by $\gamma^t$ for arrival step $t$.
-- **Action value $Q^\pi(s, a)$:** Commits to action $a$ at step $0$, then follows $\pi$ thereafter, satisfying $V^\pi(s) = \sum_a \pi(a \mid s) Q^\pi(s, a)$.
+- **在 FrozenLake 上的含义：** $V^\pi(s)$ 是从 $s$ 到达终点的概率，按到达的那一步 $t$ 乘以 $\gamma^t$ 加权。
+- **动作价值 $Q^\pi(s, a)$：** 在第 0 步承诺动作 $a$，此后遵循 $\pi$，并满足 $V^\pi(s) = \sum_a \pi(a \mid s) Q^\pi(s, a)$。
 :::
 
 ::: {.col .fig}
@@ -800,27 +668,27 @@ $$V^\pi(s_0) = \mathbb{E}_{\pi, P}\Big[\sum_{t=0}^{\infty} \gamma^t r(s_t, a_t)\
 :::
 :::
 
-::: {.slide title="Bellman Expectation Equations and Tensor Backup"}
-[Recursive One-Step Lookahead]{.kicker}
+::: {.slide title="Bellman 期望方程与张量备份（Bellman Expectation Equations and Tensor Backup）"}
+[递归的一步前瞻]{.kicker}
 
-Splitting a trajectory after its first step and invoking the Markov property turns the infinite-horizon sum into a coupled linear system across neighboring states:
+在第一步之后切开一条轨迹，并调用马尔可夫性质，就把这个无穷视界的和变成跨相邻状态的一个耦合线性系统：
 
 $$V^\pi(s) = \sum_{a \in \mathcal{A}} \pi(a \mid s)\Big[r(s, a) + \gamma \sum_{s' \in \mathcal{S}} P(s' \mid s, a)\,V^\pi(s')\Big]$$
 
-- **The one-step backup bracket:** For any value vector $\mathbf{V} \in \mathbb{R}^{|\mathcal{S}|}$, the bracketed lookahead across all $(s, a)$ pairs is a single matrix-vector product:
+- **一步备份的括号：** 对任何一个价值向量 $\mathbf{V} \in \mathbb{R}^{|\mathcal{S}|}$，所有 $(s, a)$ 对上带括号的前瞻是一次矩阵–向量乘积：
 
 @value-iter-the-expectation-form
 :::
 
-::: {.slide title="The Bellman Optimality Equations"}
-[Characterizing Optimal Play]{.kicker}
+::: {.slide title="Bellman 最优方程（The Bellman Optimality Equations）"}
+[刻画最优的玩法]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$V^*(s) = \max_{a \in \mathcal{A}} \Big[r(s, a) + \gamma \sum_{s' \in \mathcal{S}} P(s' \mid s, a)\,V^*(s')\Big]$$
 
-- **Action-value optimality:** $Q^*(s, a) = r(s, a) + \gamma \sum_{s'} P(s' \mid s, a) \max_{a'} Q^*(s', a')$.
-- **Model-based vs. model-free extraction:** Extracting $\pi^*$ from $V^*$ requires a lookahead with $P$ and $r$, whereas $\pi^*(s) = \mathrm{argmax}_a Q^*(s, a)$ requires no model.
+- **动作价值的最优性：** $Q^*(s, a) = r(s, a) + \gamma \sum_{s'} P(s' \mid s, a) \max_{a'} Q^*(s', a')$。
+- **基于模型的提取对无模型的提取：** 从 $V^*$ 提取 $\pi^*$ 需要用 $P$ 与 $r$ 做一次前瞻，而 $\pi^*(s) = \mathrm{argmax}_a Q^*(s, a)$ 不需要模型。
 :::
 
 ::: {.col .fig}
@@ -829,37 +697,37 @@ $$V^*(s) = \max_{a \in \mathcal{A}} \Big[r(s, a) + \gamma \sum_{s' \in \mathcal{
 :::
 :::
 
-::: {.slide title="Visualizing Exact and Sampled Bellman Backups"}
-[Backup Tree Diagrams]{.kicker}
+::: {.slide title="把精确的与采样的 Bellman 备份画出来（Visualizing Exact and Sampled Bellman Backups）"}
+[备份树图]{.kicker}
 
-Every Bellman equation assembles the value at a root node from the values one step below it:
+每一个 Bellman 方程都由根节点下面一步的价值来组装根处的价值：
 
 ![](../img/mdl-rl-backups.svg){.nostretch width=95%}
 
-- **Expectation vs. optimality (a–c):** $V^\pi$ and $Q^\pi$ average over policy actions $\pi(a \mid s)$, whereas the optimality operator replaces the action average with $\max_a$ (drawn as an arc).
-- **Sampled backup (d):** When $P$ is unknown (§{sec_qlearning}), the learner follows a single realized environment transition (blue) instead of summing over $P(s' \mid s, a)$.
+- **期望对最优（a–c）：** $V^\pi$ 与 $Q^\pi$ 对策略的动作 $\pi(a \mid s)$ 取平均，而最优算子把对动作的平均换成 $\max_a$（画成一段弧）。
+- **采样的备份（d）：** 当 $P$ 未知时（§{sec_qlearning}），学习者跟随环境里实现出来的单次转移（蓝色），而不是对 $P(s' \mid s, a)$ 求和。
 :::
 
-::: {.slide title="Value Iteration: Sweeping the Bellman Operator"}
-[Fixed-Point Iteration]{.kicker}
+::: {.slide title="价值迭代：扫描 Bellman 算子（Value Iteration: Sweeping the Bellman Operator）"}
+[不动点迭代]{.kicker}
 
-The **Bellman optimality operator** $\mathcal{T}$ maps any value table $V$ to its best one-step lookahead $(\mathcal{T}V)(s) = \max_a \big[r(s, a) + \gamma \sum_{s'} P(s' \mid s, a)V(s')\big]$:
+**Bellman 最优算子** $\mathcal{T}$ 把任何一张价值表 $V$ 映到它最好的一步前瞻 $(\mathcal{T}V)(s) = \max_a \big[r(s, a) + \gamma \sum_{s'} P(s' \mid s, a)V(s')\big]$：
 
 @value-iter-value-iteration-1
 
-- **Fixed-point characterization:** The optimal value table $V^*$ satisfies $V^* = \mathcal{T}V^*$; value iteration starts from $V_0 = \mathbf{0}$ and applies $V_{k+1} = \mathcal{T}V_k$ repeatedly.
+- **不动点的刻画：** 最优价值表 $V^*$ 满足 $V^* = \mathcal{T}V^*$；价值迭代从 $V_0 = \mathbf{0}$ 出发，并反复施加 $V_{k+1} = \mathcal{T}V_k$。
 :::
 
-::: {.slide title="Wavefront Propagation on Calm Ice"}
-[Deterministic Shortest-Path Limit]{.kicker}
+::: {.slide title="平静冰上的波前传播（Wavefront Propagation on Calm Ice）"}
+[确定性最短路的极限]{.kicker}
 
-When transitions are deterministic, value iteration propagates exact values backward from the goal one ring per sweep:
+当转移是确定的时候，价值迭代把精确的价值从终点往回传播，每次扫描一个环：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Closed-form calm values:** A cell whose shortest path around the holes takes $j$ moves has exact value $V^*(s) = \gamma^{j-1}$.
-- **Finite termination in 6 sweeps:** Sweep $k$ finalizes all cells at distance $k$; the start cell ($j = 6$) stays at $0$ for five sweeps and locks onto $\gamma^5 = 0.774$ on sweep 6.
-- **Why slips require analysis:** Stochastic slips create cycles (such as $14 \leftrightarrow 13$), coupling all states together across infinitely many sweeps.
+- **平静冰上的闭式价值：** 一个绕洞的最短路要 $j$ 步的格子，其精确价值为 $V^*(s) = \gamma^{j-1}$。
+- **六次扫描之内结束：** 第 $k$ 次扫描把距离为 $k$ 的所有格子定稿；起点格子（$j = 6$）在前五次扫描停留在 $0$，并在第 6 次锁定为 $\gamma^5 = 0.774$。
+- **为什么打滑需要分析：** 随机的打滑造成环（例如 $14 \leftrightarrow 13$），把所有状态在无穷多次扫描上耦合在一起。
 :::
 
 ::: {.col .fig}
@@ -868,17 +736,17 @@ When transitions are deterministic, value iteration propagates exact values back
 :::
 :::
 
-::: {.slide title="Contraction of the Bellman Operator in Sup Norm"}
-[Why Value Iteration Always Converges]{.kicker}
+::: {.slide title="Bellman 算子在上确界范数下的压缩（Contraction of the Bellman Operator in Sup Norm）"}
+[为什么价值迭代总是收敛]{.kicker}
 
-In the sup norm $\|V\|_\infty = \max_s |V(s)|$, $\mathcal{T}$ shrinks the gap between any two value tables by at least $\gamma$:
+在上确界范数 $\|V\|_\infty = \max_s |V(s)|$ 里，$\mathcal{T}$ 把任何两张价值表之间的差距至少缩小 $\gamma$：
 
 ::: {.cols .vc}
 ::: {.col}
 $$\|\mathcal{T}V - \mathcal{T}V'\|_\infty \leq \gamma\,\|V - V'\|_\infty$$
 
-- **Proof in two inequalities:** First, averaging over $P(\cdot \mid s, a)$ cannot exceed $\max_{s'} |V(s') - V'(s')|$; second, $|\max_a f(a) - \max_a g(a)| \leq \max_a |f(a) - g(a)|$.
-- **Geometric nested balls:** Starting at distance $r_0 = \|V_0 - V^*\|_\infty$, sweep $k$ lands inside the sup-norm square of radius $\gamma^k r_0$ around $V^*$.
+- **用两个不等式证明：** 首先，对 $P(\cdot \mid s, a)$ 取平均不能超过 $\max_{s'} |V(s') - V'(s')|$；其次，$|\max_a f(a) - \max_a g(a)| \leq \max_a |f(a) - g(a)|$。
+- **几何地套在一起的球：** 从距离 $r_0 = \|V_0 - V^*\|_\infty$ 出发，第 $k$ 次扫描落进以 $V^*$ 为中心、半径为 $\gamma^k r_0$ 的上确界范数方块之内。
 :::
 
 ::: {.col .fig}
@@ -887,16 +755,16 @@ $$\|\mathcal{T}V - \mathcal{T}V'\|_\infty \leq \gamma\,\|V - V'\|_\infty$$
 :::
 :::
 
-::: {.slide title="Uniqueness, Convergence Rate, and Certificates"}
-[Four Consequences of Contraction]{.kicker}
+::: {.slide title="唯一性、收敛速率与证书（Uniqueness, Convergence Rate, and Certificates）"}
+[压缩的四个推论]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\|V_k - V^*\|_\infty \leq \frac{\gamma}{1 - \gamma}\,\|V_k - V_{k-1}\|_\infty$$
 
-1. **Unique fixed point:** $V = \mathcal{T}V$ and $V' = \mathcal{T}V'$ implies $V = V' = V^*$.
-2. **Geometric decay:** Error $e_k \leq \gamma^k e_0$ shrinks by $\gamma$ per sweep.
-3. **Observable stopping certificate:** Bound true distance using consecutive iterates and horizon factor $\gamma/(1-\gamma)$.
+1. **唯一的不动点：** $V = \mathcal{T}V$ 且 $V' = \mathcal{T}V'$ 蕴含 $V = V' = V^*$。
+2. **几何衰减：** 误差 $e_k \leq \gamma^k e_0$ 每次扫描缩小一个因子 $\gamma$。
+3. **可观测的停止证书：** 用相继的迭代以及视界因子 $\gamma/(1-\gamma)$ 来界定真实距离。
 :::
 
 ::: {.col .fig}
@@ -905,15 +773,15 @@ $$\|V_k - V^*\|_\infty \leq \frac{\gamma}{1 - \gamma}\,\|V_k - V_{k-1}\|_\infty$
 :::
 :::
 
-::: {.slide title="Calm vs. Slippery Optimal Values and Policies" layout="tight"}
-[Solving FrozenLake Exactly]{.kicker}
+::: {.slide title="平静与打滑的最优价值及策略（Calm vs. Slippery Optimal Values and Policies）" layout="tight"}
+[精确求解 FrozenLake]{.kicker}
 
-Running value iteration on slippery FrozenLake answers the cell 9 question and reveals how drastically stochastic slips reshape optimal behavior:
+在打滑的 FrozenLake 上运行价值迭代，回答了格子 9 的问题，并揭示随机的打滑如何剧烈地重塑最优行为：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Safety wins at cell 9:** $Q^*(9, \textrm{down}) = 0.375$ beats $Q^*(9, \textrm{right}) = 0.289$; avoiding hole 5 is worth sliding sideways two times in three.
-- **Lower values everywhere:** Slips cut the start-state value $V^*(s_0)$ from $0.774$ to $0.180$, and even cell 14 adjacent to the goal drops from $1.000$ to $0.724$.
+- **安全在格子 9 胜出：** $Q^*(9, \textrm{down}) = 0.375$ 胜过 $Q^*(9, \textrm{right}) = 0.289$；避开洞 5，值得三次里有两次的侧向滑动。
+- **价值处处更低：** 打滑把起点价值 $V^*(s_0)$ 从 $0.774$ 削到 $0.180$，即便紧挨终点的格子 14 也从 $1.000$ 降到 $0.724$。
 :::
 
 ::: {.col .fig}
@@ -922,15 +790,15 @@ Running value iteration on slippery FrozenLake answers the cell 9 question and r
 :::
 :::
 
-::: {.slide title="Empirical Convergence vs. Stopping Rules" layout="tight"}
-[Certifying Accuracy]{.kicker}
+::: {.slide title="经验上的收敛对停止规则（Empirical Convergence vs. Stopping Rules）" layout="tight"}
+[为精度出具证书]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-Comparing true distance $\|V_k - V^*\|_\infty$ against the a priori bound $\gamma^k e_0$ and the observable certificate highlights a common stopping pitfall:
+把真实距离 $\|V_k - V^*\|_\infty$ 与先验界 $\gamma^k e_0$ 以及可观测的证书放在一起比较，就突出了一个常见的停止陷阱：
 
-- **Stopping on raw change is premature:** Stopping when $\|V_k - V_{k-1}\|_\infty \leq 10^{-6}$ halts at sweep 128, where true error is still $1.1 \times 10^{-5}$ ($11\times$ above tolerance).
-- **Certificate reliability:** Waiting for $\frac{\gamma}{1-\gamma}\|V_k - V_{k-1}\|_\infty \leq 10^{-6}$ halts at sweep 164, just 6 sweeps after the true error crosses $10^{-6}$ at sweep 158.
+- **在原始变化上停止为时过早：** 当 $\|V_k - V_{k-1}\|_\infty \leq 10^{-6}$ 时停止，会在第 128 次扫描停下，而真实误差仍是 $1.1 \times 10^{-5}$（是容差的 $11$ 倍）。
+- **证书是可靠的：** 等到 $\frac{\gamma}{1-\gamma}\|V_k - V_{k-1}\|_\infty \leq 10^{-6}$ 才停，停在第 164 次扫描，只比真实误差在第 158 次扫描穿过 $10^{-6}$ 晚 6 次扫描。
 :::
 
 ::: {.col}
@@ -939,13 +807,13 @@ Comparing true distance $\|V_k - V^*\|_\infty$ against the a priori bound $\gamm
 :::
 :::
 
-::: {.slide title="Policy Evaluation: Sweeps vs. Direct Linear Solve" layout="tight"}
-[Scoring a Fixed Policy]{.kicker}
+::: {.slide title="策略评估：扫描对直接的线性求解（Policy Evaluation: Sweeps vs. Direct Linear Solve）" layout="tight"}
+[为一个固定策略打分]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Linear Bellman system:** Under a fixed policy $\pi$, $V^\pi = r_\pi + \gamma P_\pi V^\pi$ with $P_\pi(s' \mid s) = \sum_a \pi(a \mid s)P(s' \mid s, a)$.
-- **Exact matrix solve:** For $\gamma < 1$, $V^\pi = (I - \gamma P_\pi)^{-1}r_\pi$ yields the uniform policy's start value $V(s_0) = 0.0078$ in one $O(|\mathcal{S}|^3)$ solve.
+- **线性的 Bellman 系统：** 在固定策略 $\pi$ 下，$V^\pi = r_\pi + \gamma P_\pi V^\pi$，其中 $P_\pi(s' \mid s) = \sum_a \pi(a \mid s)P(s' \mid s, a)$。
+- **精确的矩阵求解：** 当 $\gamma < 1$ 时，$V^\pi = (I - \gamma P_\pi)^{-1}r_\pi$ 用一次 $O(|\mathcal{S}|^3)$ 的求解给出均匀策略的起点价值 $V(s_0) = 0.0078$。
 
 :::
 
@@ -955,33 +823,33 @@ Comparing true distance $\|V_k - V^*\|_\infty$ against the a priori bound $\gamm
 :::
 :::
 
-::: {.slide title="Policy Evaluation: Sweeps vs. Direct Linear Solve (Code)" layout="tight"}
-[Scoring a Fixed Policy]{.kicker}
+::: {.slide title="策略评估：扫描对直接的线性求解（代码）（Policy Evaluation: Sweeps vs. Direct Linear Solve (Code)）" layout="tight"}
+[为一个固定策略打分]{.kicker}
 
 @value-iter-policy-evaluation-1
 
 :::
 
-::: {.slide title="Policy Improvement and Policy Iteration"}
-[Howard's Monotone Improvement Loop]{.kicker}
+::: {.slide title="策略改进与策略迭代（Policy Improvement and Policy Iteration）"}
+[Howard 的单调改进循环]{.kicker}
 
-Acting greedily with respect to $V^\pi$ via $\pi'(s) = \mathrm{argmax}_a Q^\pi(s, a)$ guarantees monotone improvement $V^{\pi'}(s) \geq V^\pi(s)$ at every state:
+关于 $V^\pi$ 贪心地行动，即 $\pi'(s) = \mathrm{argmax}_a Q^\pi(s, a)$，保证在每一个状态都有单调的改进 $V^{\pi'}(s) \geq V^\pi(s)$：
 
 @value-iter-policy-iteration-and-generalized-policy-iteration-1
 
-- **Proof via monotonicity:** Greediness ensures $\mathcal{T}^{\pi'}V^\pi = \mathcal{T}V^\pi \geq \mathcal{T}^\pi V^\pi = V^\pi$; applying the monotone operator $\mathcal{T}^{\pi'}$ repeatedly gives $V^\pi \leq (\mathcal{T}^{\pi'})^k V^\pi \to V^{\pi'}$.
-- **Tie-safe termination:** Stop when $\max_a Q^\pi(s, a) \leq V^\pi(s) + \varepsilon$ everywhere, rather than checking if `argmax` indices changed (which can cycle on tied actions like cell 6).
+- **经由单调性的证明：** 贪心保证 $\mathcal{T}^{\pi'}V^\pi = \mathcal{T}V^\pi \geq \mathcal{T}^\pi V^\pi = V^\pi$；反复施加单调算子 $\mathcal{T}^{\pi'}$，得到 $V^\pi \leq (\mathcal{T}^{\pi'})^k V^\pi \to V^{\pi'}$。
+- **对平局安全的终止：** 当处处都有 $\max_a Q^\pi(s, a) \leq V^\pi(s) + \varepsilon$ 时停止，而不是去检查 `argmax` 的下标是否改变了（在格子 6 这样的平局动作上，下标可能循环）。
 :::
 
-::: {.slide title="Generalized Policy Iteration (GPI)"}
-[Interleaving Evaluation and Improvement]{.kicker}
+::: {.slide title="广义策略迭代（GPI）（Generalized Policy Iteration (GPI)）"}
+[把评估与改进交织起来]{.kicker}
 
-Policy iteration and value iteration are two extremes of **Generalized Policy Iteration**, which alternates value evaluation steps toward $V^\pi$ with greedy improvement steps toward $\textrm{greedy}(V)$:
+策略迭代与价值迭代是**广义策略迭代**的两个极端，它把走向 $V^\pi$ 的价值评估步骤与走向 $\textrm{greedy}(V)$ 的贪心改进步骤交替进行：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Policy iteration:** Completes exact evaluation ($V = V^\pi$) before each greedy step; on FrozenLake, the very first greedy step on the uniform policy's values already yields $\pi^*$ (2 solves total).
-- **Value iteration:** Takes a single evaluation sweep before improving; while certifying $V^*$ takes 164 sweeps ($10{,}496$ backups), its greedy policy locks onto $\pi^*$ by sweep 14 ($896$ backups).
+- **策略迭代：** 在每一次贪心步之前完成精确评估（$V = V^\pi$）；在 FrozenLake 上，对均匀策略的价值所做的第一次贪心步就已经给出 $\pi^*$（总共 2 次求解）。
+- **价值迭代：** 在改进之前只做一次评估扫描；为 $V^*$ 出具证书要 164 次扫描（$10{,}496$ 次备份），而它的贪心策略在第 14 次扫描就锁定为 $\pi^*$（$896$ 次备份）。
 :::
 
 ::: {.col .fig}
@@ -990,65 +858,65 @@ Policy iteration and value iteration are two extremes of **Generalized Policy It
 :::
 :::
 
-::: {.slide title="Slip-Aware Optimum Beats Shortest Path 16 to 1"}
-[Exact vs. Monte Carlo Success Rates]{.kicker}
+::: {.slide title="顾及打滑的最优以 16 比 1 胜过最短路（Slip-Aware Optimum Beats Shortest Path 16 to 1）"}
+[精确的成功率对蒙特卡洛成功率]{.kicker}
 
-Evaluating policies over 100 sweeps at $\gamma = 1$ gives the exact probability of reaching the goal within Gymnasium's 100-step limit, matching 2,000-episode Monte Carlo rollouts:
+在 $\gamma = 1$ 下做 100 次扫描来评估策略，就给出在 Gymnasium 的 100 步限制之内到达终点的精确概率，并与 2,000 回合的蒙特卡洛展开相符：
 
 @!value-iter-what-the-optimal-policy-looks-like-on-ice-2
 
-- **Dramatic survival gap:** The slip-aware optimal policy $\pi^*$ reaches the goal in **$73.0\%$** of episodes, compared with **$4.5\%$** for the calm-ice shortest path and **$1.4\%$** for random play.
+- **悬殊的存活差距：** 顾及打滑的最优策略 $\pi^*$ 在 **$73.0\%$** 的回合里到达终点，平静冰的最短路是 **$4.5\%$**，随机玩法则是 **$1.4\%$**。
 :::
 
-::: {.slide title="Why the Optimal Policy Walks Away from the Goal"}
-[Risk Analysis Across Cells]{.kicker}
+::: {.slide title="最优策略为什么背离终点走（Why the Optimal Policy Walks Away from the Goal）"}
+[逐格的风险分析]{.kicker}
 
-Solving $(I - P_\pi^\top)\,\mathbf{v} = \mathbf{e}_{s_0}$ for expected cell visits before termination reveals exactly where episodes fall into holes:
+求解 $(I - P_\pi^\top)\,\mathbf{v} = \mathbf{e}_{s_0}$ 以得到终止之前对各格子的期望访问，正好揭示回合在何处掉进洞里：
 
 @!value-iter-the-optimal-policy-on-slippery-ice-1
 
-- **Wall-bouncing as a shield:** In five cells (0, 1, 3, 4, 14), $\pi^*$ commands *into a wall* so the intended direction stays put and both perpendicular slips stay away from holes.
-- **Pointing away from the goal:** In four cells (2, 6, 8, 10), $\pi^*$ points away from the goal, reducing one-step hole risk to $0$ everywhere except cell 6 (flanked by holes 5 and 7), where all $22\%$ of its falls occur.
+- **把撞墙当作盾牌：** 在五个格子（0、1、3、4、14）里，$\pi^*$ 下令*朝向一堵墙*，于是意图方向变成留在原地，而两次垂直的打滑都远离那些洞。
+- **指向远离终点：** 在四个格子（2、6、8、10）里，$\pi^*$ 指向远离终点的方向，把一步掉洞的风险在除格子 6 之外的所有地方降到 $0$（格子 6 两侧是洞 5 与 7），它全部 $22\%$ 的掉落都发生在那里。
 :::
 
-::: {.slide title="How Naive Approach Bonuses Corrupt Optimal Play"}
-[Reward Shaping Verification]{.kicker}
+::: {.slide title="天真的靠近加成如何败坏最优的玩法（How Naive Approach Bonuses Corrupt Optimal Play）"}
+[奖励塑造的核验]{.kicker}
 
-Using value iteration on the shaped MDP $\tilde{r}(s, a) = r(s, a) + b \sum_{s'} P(s' \mid s, a)\mathbf{1}(\ell(s') < \ell(s))$ proves that naive progress bonuses break $\pi^*$ on slippery ice:
+在塑造后的 MDP $\tilde{r}(s, a) = r(s, a) + b \sum_{s'} P(s' \mid s, a)\mathbf{1}(\ell(s') < \ell(s))$ 上使用价值迭代，证明天真的进展加成在打滑的冰上破坏了 $\pi^*$：
 
 @!mdp-model-based-versus-model-free
 
-- **Catastrophic looping ($b = 0.3$):** The shaped optimum commands *left* (`<`) at cell 14 to shuttle back to cell 13 and farm the bonus, earning shaped value $2.15$ but **$0.000$ true goal value**.
-- **Potential-based invariance (Ng et al., 1999):** Shaping via $\tilde{r} = r + \gamma\Phi(s') - \Phi(s)$ shifts every policy's value by identical $-\Phi(s)$ ($\tilde{V}^\pi = V^\pi - \Phi$), leaving $\pi^*$ invariant.
+- **灾难性的绕圈（$b = 0.3$）：** 塑造后的最优在格子 14 下令*左*（`<`），以便穿梭回格子 13 去收割加成，挣得塑造后的价值 $2.15$，但**真实的终点价值是 $0.000$**。
+- **基于势的不变性（Ng et al., 1999）：** 经由 $\tilde{r} = r + \gamma\Phi(s') - \Phi(s)$ 的塑造，把每一个策略的价值移动同一个 $-\Phi(s)$（$\tilde{V}^\pi = V^\pi - \Phi$），使 $\pi^*$ 保持不变。
 :::
 
-::: {.slide title="Concept Check: Bellman Equations and Contraction"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：Bellman 方程与压缩（Concept Check: Bellman Equations and Contraction）"}
+[检查你的理解]{.kicker}
 
-Work through these three questions on dynamic programming:
+做一做这三道关于动态规划的题：
 
-1. **Bellman equation at cell 14:** Cell 14 lies left of the goal on the bottom wall. If $\pi$ commands *down* at cell 14, write the Bellman expectation equation for $V^\pi(14)$ in terms of $V^\pi(13)$ and $V^\pi(14)$.
-2. **Contraction & certificates:** If $\gamma = 0.95$ and consecutive value-iteration sweeps satisfy $\|V_k - V_{k-1}\|_\infty = 10^{-5}$, what upper bound does the certificate place on $\|V_k - V^*\|_\infty$?
-3. **Action values vs. state values:** Once we have converged to the optimal tables, why can an agent act optimally from $Q^*$ without knowing $P(s' \mid s, a)$, whereas acting from $V^*$ still requires $P$?
+1. **格子 14 的 Bellman 方程：** 格子 14 在底墙上、位于终点的左侧。若 $\pi$ 在格子 14 下令*下*，用 $V^\pi(13)$ 与 $V^\pi(14)$ 写出 $V^\pi(14)$ 的 Bellman 期望方程。
+2. **压缩与证书：** 若 $\gamma = 0.95$，且价值迭代相继的两次扫描满足 $\|V_k - V_{k-1}\|_\infty = 10^{-5}$，证书给 $\|V_k - V^*\|_\infty$ 加上的上界是什么？
+3. **动作价值对状态价值：** 一旦我们收敛到了最优的那些表，为什么一个智能体可以在不知道 $P(s' \mid s, a)$ 的情况下从 $Q^*$ 最优地行动，而从 $V^*$ 行动却仍然需要 $P$？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. Commanding *down* hits the bottom wall (staying at 14), slips left to 13, or slips right into the goal (reward 1, value 0) with probability $1/3$ each: $V^\pi(14) = \frac{1}{3} + \frac{\gamma}{3}[V^\pi(13) + V^\pi(14)]$.
-2. By the certificate inequality, $\|V_k - V^*\|_\infty \leq \frac{\gamma}{1-\gamma}\|V_k - V_{k-1}\|_\infty = 19 \times 10^{-5} = 1.9 \times 10^{-4}$.
-3. Because $Q^*(s, a)$ already averages over the transition distribution $P(\cdot \mid s, a)$, greedy extraction is just $\mathrm{argmax}_a Q^*(s, a)$, whereas $V^*$ requires computing $r(s, a) + \gamma \sum_{s'} P(s' \mid s, a)V^*(s')$.
+1. 下令*下*会撞上底墙（留在 14），或向左滑到 13，或向右滑进终点（奖励 1，价值 0），三者概率各为 $1/3$：$V^\pi(14) = \frac{1}{3} + \frac{\gamma}{3}[V^\pi(13) + V^\pi(14)]$。
+2. 由证书不等式，$\|V_k - V^*\|_\infty \leq \frac{\gamma}{1-\gamma}\|V_k - V_{k-1}\|_\infty = 19 \times 10^{-5} = 1.9 \times 10^{-4}$。
+3. 因为 $Q^*(s, a)$ 已经对转移分布 $P(\cdot \mid s, a)$ 取过平均，贪心提取就只是 $\mathrm{argmax}_a Q^*(s, a)$，而 $V^*$ 仍需要计算 $r(s, a) + \gamma \sum_{s'} P(s' \mid s, a)V^*(s')$。
 :::
 :::
 
-::: {.slide title="Summary: Dynamic Programming Methods"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：动态规划方法（Summary: Dynamic Programming Methods）"}
+[要点]{.kicker}
 
-| Method / Operator | Mathematical Update | Computational Cost & Guarantee |
+| 方法 / 算子 | 数学上的更新 | 计算代价与保证 |
 |:--|:--|:--|
-| **Bellman expectation $\mathcal{T}^\pi$** | $(\mathcal{T}^\pi V)(s) = \sum_a \pi(a \mid s)[r + \gamma \sum_{s'} P V(s')]$ | Linear $\gamma$-contraction; fixed point $V^\pi = (I - \gamma P_\pi)^{-1}r_\pi$ |
-| **Bellman optimality $\mathcal{T}$** | $(\mathcal{T}V)(s) = \max_a [r(s, a) + \gamma \sum_{s'} P(s' \mid s, a)V(s')]$ | Nonlinear $\gamma$-contraction in $\|\cdot\|_\infty$; unique fixed point $V^*$ |
-| **Value iteration** | $V_{k+1} = \mathcal{T}V_k$ from $V_0 = \mathbf{0}$ | $O(|\mathcal{S}|^2|\mathcal{A}|)$ per sweep; error $\leq \frac{\gamma}{1-\gamma}\|V_k - V_{k-1}\|_\infty$ |
-| **Policy iteration** | Solve $V^{\pi_k} = \mathcal{T}^{\pi_k}V^{\pi_k}$, set $\pi_{k+1} = \mathrm{argmax}_a Q^{\pi_k}$ | $O(|\mathcal{S}|^3)$ per exact solve; converges in 2 outer rounds on Lake |
-| **Potential shaping** | $\tilde{r}(s, a, s') = r(s, a) + \gamma\Phi(s') - \Phi(s)$ | Shifts $\tilde{Q}^*(s, a) = Q^*(s, a) - \Phi(s)$, preserving $\pi^*$ exactly |
+| **Bellman 期望 $\mathcal{T}^\pi$** | $(\mathcal{T}^\pi V)(s) = \sum_a \pi(a \mid s)[r + \gamma \sum_{s'} P V(s')]$ | 线性的 $\gamma$-压缩；不动点 $V^\pi = (I - \gamma P_\pi)^{-1}r_\pi$ |
+| **Bellman 最优 $\mathcal{T}$** | $(\mathcal{T}V)(s) = \max_a [r(s, a) + \gamma \sum_{s'} P(s' \mid s, a)V(s')]$ | 在 $\|\cdot\|_\infty$ 下的非线性 $\gamma$-压缩；唯一不动点 $V^*$ |
+| **价值迭代** | 从 $V_0 = \mathbf{0}$ 出发，$V_{k+1} = \mathcal{T}V_k$ | 每次扫描 $O(|\mathcal{S}|^2|\mathcal{A}|)$；误差 $\leq \frac{\gamma}{1-\gamma}\|V_k - V_{k-1}\|_\infty$ |
+| **策略迭代** | 求解 $V^{\pi_k} = \mathcal{T}^{\pi_k}V^{\pi_k}$，令 $\pi_{k+1} = \mathrm{argmax}_a Q^{\pi_k}$ | 每次精确求解 $O(|\mathcal{S}|^3)$；在冰湖上于 2 轮外循环内收敛 |
+| **势塑造** | $\tilde{r}(s, a, s') = r(s, a) + \gamma\Phi(s') - \Phi(s)$ | 把价值平移为 $\tilde{Q}^*(s, a) = Q^*(s, a) - \Phi(s)$，并精确保持 $\pi^*$ |
 :::
 

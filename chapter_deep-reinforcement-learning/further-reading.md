@@ -1,103 +1,103 @@
-# Further Reading
+# 延伸阅读（Further Reading）
 :label:`sec_deep_rl-further-reading`
 
-Each section of this chapter taught one method and measured it on a small task. A reader who opens a recent paper meets variants of these methods, and most of them change one thing: a detail of the update, the data the update may use, or what it constrains. This page names the variants a reader is most likely to meet, in the order of the chapter, with the problem each addresses and what it changes, and ends with reference resources and a project that builds the post-training loop of :numref:`sec_rl_sequences` in full.
+本章每一节教一种方法，并在一个小任务上测量它。打开一篇近期论文的读者会遇到这些方法的变体，其中大多数只改一件事：更新的一处细节、更新可以用的数据，或者它约束什么。这一页按本章的顺序，点出读者最可能遇到的变体，说明每一个针对的问题以及它改了什么，最后给出参考资料，以及一个把 :numref:`sec_rl_sequences` 的后训练（post-training）循环完整搭起来的项目。
 
-## Policy Optimization in Practice
+## 实践中的策略优化（Policy Optimization in Practice）
 
-The PPO of :numref:`sec_ppo` reaches CartPole's ceiling, yet an implementation that reproduces published results on harder tasks differs from it in many small choices that papers rarely state. :citet:`Huang.Dossa.Raffin.ea.2022` traced 37 of them to lines of the reference code. Those that change the update most are these:
+:numref:`sec_ppo` 的近端策略优化（proximal policy optimization, PPO）能达到 CartPole 的上限，可是一个能在更难的任务上复现已发表结果的实现，与它有许多论文很少写明的小选择。:citet:`Huang.Dossa.Raffin.ea.2022` 把其中 37 项追溯到参考代码的各行。对更新改变最大的是这些：
 
-| detail | what it changes |
+| 细节 | 它改变什么 |
 |:--|:--|
-| observation and reward normalization | running statistics keep the network's inputs and the critic's targets near unit scale |
-| advantage normalization per minibatch | the per-batch standardization of :numref:`sec_baselines`, applied to each minibatch |
-| a learning rate annealed to zero | smaller steps as training ends |
-| orthogonal initialization, small policy head | the first policy is nearly uniform, so the first ratios stay near 1 |
-| a clip on the global gradient norm | a bound on every step in parameter space as well |
-| one loss for actor and critic | policy, value and entropy terms share each minibatch pass, where :numref:`sec_ppo` fits the critic first |
-| value-loss clipping | a clip band on the critic's change, shipped by some implementations and not by others |
-| early stopping on the approximate KL | the epochs of a batch end once the measured KL passes a threshold |
+| 观测与奖励（reward）归一化（normalization） | 运行中的统计量把网络的输入和评论家（critic）的目标（target）保持在单位尺度附近 |
+| 按小批量做的优势（advantage）归一化 | :numref:`sec_baselines` 的按批量（batch）标准化，用到每一个小批量（minibatch）上 |
+| 退火到零的学习率（learning rate） | 训练（training）结束时步子更小 |
+| 正交初始化（orthogonal initialization），小的策略头 | 最初的策略（policy）近乎均匀，于是最初的比率停在 1 附近 |
+| 对全局梯度（gradient）范数的裁剪（clipping） | 对参数（parameter）空间里的每一步也加上一个界 |
+| 演员（actor）与评论家共用一份损失（loss） | 策略、价值（value）与熵（entropy）项共用每一次小批量前向，而 :numref:`sec_ppo` 先拟合评论家 |
+| 价值损失的裁剪 | 评论家改变量上的一条裁剪带，有的实现带上，有的不带 |
+| 在近似 KL 上早停（early stopping） | 一个批量的各轮（epoch）一旦测得的 KL 超过阈值就结束 |
 
-Two studies measured which of these matter. :citet:`Engstrom.Ilyas.Santurkar.ea.2020` found that without them PPO's ratios leave the clip band freely, and that TRPO given the same details performs about as well as PPO, so much of PPO's advantage comes from the code around its objective. :citet:`Andrychowicz.Raichuk.Stanczyk.ea.2021` trained hundreds of thousands of agents over a grid of such choices and turned the results into recommendations: normalizing observations helped on most tasks, and neither study found value-loss clipping to help. Reading a maintained single-file implementation beside :numref:`sec_ppo` turns this table into code.
+两项研究测量了其中哪些要紧。:citet:`Engstrom.Ilyas.Santurkar.ea.2020` 发现，没有这些细节时，PPO 的比率会自由地离开裁剪带，而给了同样细节的 TRPO 表现得和 PPO 差不多，因此 PPO 高出的那一截有很大一部分来自其目标周围的代码。:citet:`Andrychowicz.Raichuk.Stanczyk.ea.2021` 在这样的选择网格上训练了几十万个智能体（agent），并把结果变成建议：归一化观测在大多数任务上有帮助，两项研究都没有发现价值损失裁剪有帮助。把一份维护中的单文件实现放在 :numref:`sec_ppo` 旁边读，这张表就变成了代码。
 
-The PPO paper offers a second way to bound the step :cite:`Schulman.Wolski.Dhariwal.ea.2017`: a KL penalty on the change from the old policy, whose weight is doubled after a batch that overshot a target KL and halved after one that fell short. It did worse than the clip in their experiments, but it is a close relative of the penalty to a fixed reference in :numref:`sec_regularized`.
+PPO 论文给出第二种限制这一步的办法 :cite:`Schulman.Wolski.Dhariwal.ea.2017`：对相对旧策略的变化加一项 KL 惩罚（penalty），其权重在一个批量超过目标 KL 之后加倍，在一个批量达不到之后减半。在他们的实验里它比裁剪更差，但它和 :numref:`sec_regularized` 里对固定参考分布的惩罚是近亲。
 
-In distributed training, many actors collect data with copies of the policy that lag the learner by several updates. IMPALA's V-trace target :cite:`Espeholt.Soyer.Munos.ea.2018` corrects the $n$-step targets of :numref:`sec_actorcritic` with importance ratios truncated at one. The truncation keeps the variance bounded, and in exchange the targets estimate the value of a policy between the actors' and the learner's.
+在分布式训练（distributed training）中，许多演员用落后于学习器若干次更新的策略副本收集数据。IMPALA 的 V-trace 目标 :cite:`Espeholt.Soyer.Munos.ea.2018` 用截断在 1 的重要性比率（importance ratio），修正 :numref:`sec_actorcritic` 的 $n$ 步目标。截断（truncation）使方差（variance）有界，作为交换，这些目标估计的是介于演员策略与学习器策略之间的那个策略的价值。
 
-When the simulator itself runs on the GPU, thousands of environments step in parallel, and wall-clock time rather than the number of samples is the cost :cite:`Makoviychuk.Wawrzyniak.Guo.ea.2021`. PPO with very large batches and domain randomization is then the standard recipe for legged and dexterous robots :cite:`Rudin.Hoeller.Reist.ea.2022`, while the off-policy and model-based methods below are preferred when the steps are taken on real hardware.
+当仿真器本身在 GPU 上跑时，成千上万个环境并行地走步，代价是墙钟时间（wall-clock time）而不是样本个数 :cite:`Makoviychuk.Wawrzyniak.Guo.ea.2021`。于是极大批量、加上域随机化（domain randomization）的 PPO，成为足式与灵巧机器人的标准配方 :cite:`Rudin.Hoeller.Reist.ea.2022`，而下面的异策略（off-policy）与基于模型的（model-based）方法，则在步子发生在真实硬件上时更受青睐。
 
-## Value Learning after DQN
+## DQN 之后的价值学习（Value Learning after DQN）
 
-The DQN of :numref:`sec_dqn` needs tens of thousands of CartPole steps, and its maximum over noisy estimates overestimates. Its successors each change one part. A multi-step target puts the $n$-step return of :numref:`sec_actorcritic` inside the Q-learning target, so a reward reaches earlier states in fewer updates. Prioritized replay :cite:`Schaul.Quan.Antonoglou.ea.2016` samples transitions in proportion to their TD error and reweights them to undo the bias this introduces. A dueling network :cite:`Wang.Schaul.Hessel.ea.2016` splits the output into a state value and per-action advantages, so the shared value learns from the transitions of every action.
+:numref:`sec_dqn` 的深度 Q 网络（Deep Q-Network, DQN）需要几万步 CartPole，而它对带噪声估计取的最大值会过高估计（overestimation）。它的后继者各自改一部分。多步目标把 :numref:`sec_actorcritic` 的 $n$ 步回报（$n$-step return）放进 Q 学习（Q-learning）的目标里，于是一份奖励用更少的更新就能到达更早的状态（state）。优先回放（prioritized replay） :cite:`Schaul.Quan.Antonoglou.ea.2016` 按转移（transition）的时序差分（temporal difference）误差成比例地抽样，并重新加权以抵消由此引入的偏差（bias）。对决网络（dueling network） :cite:`Wang.Schaul.Hessel.ea.2016` 把输出拆成一个状态价值和各动作（action）的优势，于是共享的价值从每一个动作的转移中学习。
 
-Distributional methods learn the whole distribution of the return rather than its mean, with a Bellman equation for distributions :cite:`Bellemare.Dabney.Munos.2017`. :citet:`Lyle.Castro.Bellemare.2019` showed that in tabular and linear settings the expected values they learn are those of the ordinary update, so their gains come from how the richer target trains a deep network. Rainbow :cite:`Hessel.Modayil.vanHasselt.ea.2018` combined six of these changes, the double estimator of :numref:`sec_dqn` among them. Its ablation on Atari ranked prioritized replay and multi-step targets as the most important parts, and the double estimator and the dueling head as the least. A later finding points the same way as Lyle et al.: a critic trained with a cross-entropy loss, its scalar target spread over neighboring bins of a discretized return, scales to large networks where the squared loss does not :cite:`Farebrother.Orbay.Vuong.ea.2024`. Dreamer and TD-MPC2, which appear below, train their value functions with such a loss.
+分布方法（distributional method）学习的是回报（return）的整个分布，而不是它的均值，并带有一条针对分布的 Bellman 方程 :cite:`Bellemare.Dabney.Munos.2017`。:citet:`Lyle.Castro.Bellemare.2019` 表明，在表格（tabular）与线性设定下，它们学到的期望价值就是普通更新的那些，因此它们的收益来自更丰富的目标如何训练一个深度网络。Rainbow :cite:`Hessel.Modayil.vanHasselt.ea.2018` 把其中六项改动合在一起，包括 :numref:`sec_dqn` 的双估计器（double estimator）。它在 Atari 上的消融（ablation）把优先回放和多步目标列为最重要的部分，把双估计器和对决头列为最不重要的。后来的一项发现与 Lyle 等人指向同一边：用交叉熵损失（cross-entropy loss）训练的评论家，把标量目标摊到离散化回报的相邻箱上，能够扩展到平方损失做不到的大网络 :cite:`Farebrother.Orbay.Vuong.ea.2024`。下面会出现的 Dreamer 与 TD-MPC2，就用这样的损失训练它们的价值函数（value function）。
 
-:citet:`vanHasselt.Doron.Strub.ea.2018` measured how often the deadly triad of :numref:`sec_dqn` causes trouble in deep Q-networks trained under many settings. Unbounded divergence was rare, but estimates that rose for a while above any achievable return were common; multi-step targets and target networks made such episodes rarer. Two recent designs drop the repairs of :numref:`sec_dqn` altogether. PQN :cite:`Gallici.Fellows.Ellis.ea.2025` trains on batches from many parallel environments with layer normalization in the network, and uses neither a replay buffer nor a target network. Streaming methods :cite:`Elsayed.Vasan.Mahmood.2024` learn from each transition once, as it arrives, after normalizing observations and rewards and bounding the size of each update. Replay and a frozen copy are therefore one repair of correlated data and moving targets, not the only one.
+:citet:`vanHasselt.Doron.Strub.ea.2018` 测量了 :numref:`sec_dqn` 的致命三元组（deadly triad）在许多设定下训练的深度 Q 网络里造成麻烦的频率。无界的发散很少见，但估计在一段时间里升到任何可达到的回报之上却很常见；多步目标和目标网络（target network）让这样的情形更少。两种近期的设计干脆丢掉 :numref:`sec_dqn` 的修补。PQN :cite:`Gallici.Fellows.Ellis.ea.2025` 在来自许多并行环境的批量上训练，网络里用层归一化（layer normalization），既不用回放缓冲区（replay buffer），也不用目标网络。流式方法（streaming method） :cite:`Elsayed.Vasan.Mahmood.2024` 在归一化观测与奖励、并限制每次更新的大小之后，对每个转移在它到来时只学习一次。因此回放和一份冻结副本是对相关数据与移动目标的一种修补，不是唯一的一种。
 
-## Continuous Control since 2018
+## 2018 年以来的连续控制（Continuous Control since 2018）
 
-TD3 :cite:`Fujimoto.vanHoof.Meger.2018` made three changes to DDPG :cite:`Lillicrap.Hunt.Pritzel.ea.2016`, whose deterministic actor climbs its critic's errors: the twin critics that :numref:`sec_sac` adopted, an actor updated less often than the critics, and noise on the target's action, so that the actor cannot exploit a narrow peak of the critic.
+TD3 :cite:`Fujimoto.vanHoof.Meger.2018` 对 DDPG :cite:`Lillicrap.Hunt.Pritzel.ea.2016` 做了三处改动，而 DDPG 的确定性（deterministic）演员会爬上评论家的误差：:numref:`sec_sac` 采用的双评论家、比评论家更少更新的演员，以及目标动作上的噪声，使演员不能利用评论家的一个窄峰。
 
-Most progress since has come from taking more gradient steps per environment step, the update ratio of :numref:`sec_sac`, without the critic's estimates running away. REDQ :cite:`Chen.Wang.Zhou.ea.2021` keeps a large ensemble of critics and takes the minimum over a random pair of them, which sustains many updates per step. DroQ :cite:`Hiraoka.Imagawa.Hashimoto.ea.2022` replaces the ensemble by dropout and layer normalization in two critics. CrossQ :cite:`Bhatt.Palenicek.Belousov.ea.2024` is the exception: it matches REDQ at one update per step and has no target networks; its critic uses batch normalization and passes the current and the next state-action pairs through the network in one batch, so that both see the same statistics. BRO :cite:`Nauman.Ostaszewski.Jankowski.ea.2024` scales the critic up to a wide residual network with layer normalization and adds optimistic exploration. The common thread with PQN is normalization inside the critic.
+此后的大部分进展来自每个环境步做更多的梯度步，也就是 :numref:`sec_sac` 的更新比（update ratio），同时不让评论家的估计跑飞。REDQ :cite:`Chen.Wang.Zhou.ea.2021` 保留一大组评论家的集成（ensemble），并对随机的一对取最小值，从而能在每步维持许多次更新。DroQ :cite:`Hiraoka.Imagawa.Hashimoto.ea.2022` 用两个评论家里的暂退法（dropout）和层归一化替换这个集成。CrossQ :cite:`Bhatt.Palenicek.Belousov.ea.2024` 是例外：它在每步一次更新时比得上 REDQ，并且没有目标网络；它的评论家使用批量归一化（batch normalization），并把当前的与下一步的状态–动作对在一个批量里送过网络，使两者看到相同的统计量。BRO :cite:`Nauman.Ostaszewski.Jankowski.ea.2024` 把评论家放大到带层归一化的宽残差网络（residual network），并加上乐观探索（exploration）。与 PQN 的共同线索是评论家内部的归一化。
 
-Overestimation is not the only limit on the update ratio. :citet:`Nikishin.Schwarzer.DOro.ea.2022` found that agents trained at high ratios overfit their earliest data and then learn poorly from what follows, a primacy bias, and that periodically resetting the networks while keeping the replay buffer restores the ability to learn. With such resets the ratio can be raised much further before the returns stop improving :cite:`DOro.Schwarzer.Nikishin.ea.2023`.
+过高估计不是更新比的唯一限制。:citet:`Nikishin.Schwarzer.DOro.ea.2022` 发现，以高更新比训练的智能体会过拟合（overfitting）它们最早的数据，然后从随后的数据中学得很差，这是一种首因偏差（primacy bias）；周期性地重置网络、同时保留回放缓冲区，能恢复学习的能力。有了这样的重置，更新比可以提得高得多，回报才会停止改善 :cite:`DOro.Schwarzer.Nikishin.ea.2023`。
 
-## Models, Imagination and Search
+## 模型、想象与搜索（Models, Imagination and Search）
 
-The planner of :numref:`sec_model_based` spends thousands of model evaluations per real step and trusts its model only near the data; the methods below use a learned model differently. Dyna :cite:`Sutton.1990` uses it to imagine extra transitions for a model-free learner, the counted model of :numref:`sec_qlearning` driving Q-learning updates between real steps. MBPO :cite:`Janner.Fu.Zhang.ea.2019` keeps the imagined rollouts short, a few steps branching from states in the replay buffer, and mixes them into soft actor-critic's batches, so the model's compounding error stays small. REDQ, from the previous topic, matched MBPO's sample efficiency without a model, which suggests that much of MBPO's gain came from more updates per real step.
+:numref:`sec_model_based` 的规划器每个真实步要做几千次模型评估，并且只在数据附近信任它的模型；下面的方法以不同的方式使用学到的模型。Dyna :cite:`Sutton.1990` 用它为一个无模型（model-free）的学习器想象额外的转移，:numref:`sec_qlearning` 的计数模型在真实步之间驱动 Q 学习的更新。MBPO :cite:`Janner.Fu.Zhang.ea.2019` 把想象的推演（rollout）保持得很短，从回放缓冲区里的状态分支出几步，并混进软演员–评论家（soft actor-critic）的批量，于是模型的复合误差保持很小。上一话题里的 REDQ 在没有模型时比得上 MBPO 的样本效率（sample efficiency），这暗示 MBPO 的收益有很大一部分来自每个真实步更多的更新。
 
-PETS :cite:`Chua.Calandra.McAllister.ea.2018` fits an ensemble of probabilistic networks and plans through samples from it with the cross-entropy method. The members agree where the data is dense and disagree elsewhere, so their disagreement marks where a plan should not be trusted. Dreamer :cite:`Hafner.Pasukonis.Ba.ea.2025` learns a recurrent model of the dynamics in a learned latent space, from images, and trains its actor and critic entirely on imagined latent trajectories, with one setting of its hyperparameters across many domains.
+PETS :cite:`Chua.Calandra.McAllister.ea.2018` 拟合一组概率网络的集成，并用交叉熵方法（cross-entropy method）通过从中抽取的样本来规划（planning）。成员在数据稠密处一致，在别处不一致，因此它们的分歧标出一份计划不该被信任的地方。Dreamer :cite:`Hafner.Pasukonis.Ba.ea.2025` 从图像中、在学到的潜在空间（latent space）里学习动力学的循环模型，并完全在想象的潜在轨迹（trajectory）上训练它的演员和评论家，一套超参数（hyperparameter）用在许多域（domain）上。
 
-Search with a learned value closes the loop of :numref:`sec_model_based`. AlphaZero :cite:`Silver.Schrittwieser.Simonyan.ea.2017,Silver.Hubert.Schrittwieser.ea.2018` searches with the rules of the game as its model and a value network at the leaves, and distills the search's choices into the policy. MuZero :cite:`Schrittwieser.Antonoglou.Hubert.ea.2020` learns a model that predicts only rewards, values and policies, not observations, and searches in it. TD-MPC2 :cite:`Hansen.Su.Wang.2024` plans over short horizons in a latent model and closes each plan with a learned value.
+用学到的价值做搜索，闭合了 :numref:`sec_model_based` 的环。AlphaZero :cite:`Silver.Schrittwieser.Simonyan.ea.2017,Silver.Hubert.Schrittwieser.ea.2018` 以游戏规则为模型、在叶节点放一个价值网络来搜索，并把搜索的选择蒸馏（distillation）进策略。MuZero :cite:`Schrittwieser.Antonoglou.Hubert.ea.2020` 学习一个只预测奖励、价值和策略、不预测观测的模型，并在其中搜索。TD-MPC2 :cite:`Hansen.Su.Wang.2024` 在一个潜在模型里做短视界（horizon）的规划，并用一个学到的价值闭合每一份计划。
 
-A learned model also helps when no new data may be collected, provided the offline learner distrusts it where the data is thin. MOPO :cite:`Yu.Thomas.Yu.ea.2020` and MOReL :cite:`Kidambi.Rajeswaran.Netrapalli.ea.2020` penalize imagined rewards where an ensemble of models disagrees: the pessimism of :numref:`sec_offline`, applied to a model.
+学到的模型在不能再收集新数据时也有帮助，前提是离线（offline）学习器在数据稀薄处不信任它。MOPO :cite:`Yu.Thomas.Yu.ea.2020` 与 MOReL :cite:`Kidambi.Rajeswaran.Netrapalli.ea.2020` 在一组模型不一致的地方惩罚想象的奖励：这是 :numref:`sec_offline` 的悲观性（pessimism），用到模型上。
 
-## Offline Methods at Scale
+## 大规模的离线方法（Offline Methods at Scale）
 
-The penalty of :numref:`sec_offline` shrinks with the square root of the count of a state-action pair in the log. With continuous actions almost every action a learned policy proposes has a count of zero, so the deep offline methods replace the count by something a network can estimate. They differ in what they constrain:
+:numref:`sec_offline` 的惩罚随日志里一个状态–动作对的计数的平方根缩小。连续动作下，学到的策略提出的几乎每一个动作计数都是零，因此深度离线方法用网络能够估计的某种东西替换计数。它们的差别在于约束什么：
 
-| method | what it constrains | how |
+| 方法 | 它约束什么 | 怎样约束 |
 |:--|:--|:--|
-| BCQ :cite:`Fujimoto.Meger.Precup.2019` | the actions the policy may take | a generative model of the logged actions proposes candidates, and the policy picks among them |
-| CQL :cite:`Kumar.Zhou.Tucker.ea.2020` | the values | a loss term lowers $Q$ on the policy's actions and raises it on the logged ones |
-| IQL :cite:`Kostrikov.Nair.Levine.2022` | which actions the backup queries | $V$ is fitted to an upper expectile of $Q$ over logged actions only, and the policy is extracted by advantage-weighted regression |
-| TD3+BC :cite:`Fujimoto.Gu.2021` | the policy's distance from the data | a cloning term is added to TD3's actor loss |
+| BCQ :cite:`Fujimoto.Meger.Precup.2019` | 策略可以采取的动作 | 已记录动作的一个生成模型（generative model）提出候选，策略从中挑选 |
+| CQL :cite:`Kumar.Zhou.Tucker.ea.2020` | 价值 | 一项损失压低策略动作上的 $Q$，并抬高已记录动作上的 $Q$ |
+| IQL :cite:`Kostrikov.Nair.Levine.2022` | 备份（backup）查询哪些动作 | $V$ 只在已记录动作上拟合到 $Q$ 的一个上期望分位数（expectile），策略则由优势加权回归（advantage-weighted regression）抽出 |
+| TD3+BC :cite:`Fujimoto.Gu.2021` | 策略与数据的距离 | 在 TD3 的演员损失上加上一项克隆项 |
 
-Return-conditioned sequence models, the other family, are discussed in :numref:`sec_offline` together with their limits.
+另一族，以回报为条件的序列模型（sequence model），连同它们的限度，在 :numref:`sec_offline` 里一起讨论。
 
-Most of these methods fit a Gaussian or deterministic policy, and demonstrations often do not have that shape: human operators solve the same task in several ways, and one Gaussian fitted to two ways averages them into an action that nobody took. Diffusion policies :cite:`Chi.Feng.Du.ea.2023` clone the demonstrations with the generative models of :numref:`chap_diffusion`, which represent several modes at once, and have become the usual form of behavior cloning in robotics. Offline methods then take such a model as the policy and constrain it toward the log as above :cite:`Wang.Hunt.Zhou.2023`, often followed by the online fine-tuning described next.
+这些方法大多拟合一个高斯或确定性策略，而演示（demonstration）常常不是那个形状：人类操作员用好几种方式解决同一个任务，拟合到两种方式上的一个高斯会把它们平均成谁都没采取过的动作。扩散（diffusion）策略 :cite:`Chi.Feng.Du.ea.2023` 用 :numref:`chap_diffusion` 的生成模型克隆这些演示，它们同时表示若干个模式（mode），并已成为机器人学中行为克隆（behavior cloning）的常用形式。离线方法随后把这样的模型当作策略，并像上面那样把它约束向日志 :cite:`Wang.Hunt.Zhou.2023`，后面常常接着接下来描述的在线微调（fine-tuning）。
 
-Many applications have a log and can also collect a little new data. Cal-QL :cite:`Nakamoto.Zhai.Singh.ea.2023` calibrates the pessimistic values so that they never fall below those of a reference policy such as the logging policy, which removes the drop in return that overly low values otherwise cause when online fine-tuning begins. RLPD :cite:`Ball.Smith.Kostrikov.ea.2023` skips offline training and runs an off-policy learner online from the start, with half of every batch drawn from the log and with the normalized critics of the previous topics.
+许多应用既有一份日志，也能再收集少量新数据。Cal-QL :cite:`Nakamoto.Zhai.Singh.ea.2023` 校准（calibration）悲观的价值，使它们从不低于一个参考策略（例如记录策略（logging policy））的价值，从而去掉过低的价值在在线微调开始时原本会造成的回报下跌。RLPD :cite:`Ball.Smith.Kostrikov.ea.2023` 跳过离线训练，从一开始就在线运行一个异策略学习器，每个批量的一半抽自日志，并使用前面话题里那些归一化的评论家。
 
-## Post-Training Variants
+## 后训练的变体（Post-Training Variants）
 
-:numref:`sec_rl_sequences` assembles the post-training update from the group weight of :numref:`sec_baselines`, PPO's clipped ratio and the KL penalty of :numref:`sec_regularized`, and names DAPO, Dr. GRPO and GSPO. Trained at the scale of reasoning models :cite:`Shao.Wang.Zhu.ea.2024,DeepSeekAI.2025`, the update met problems that the one-token task cannot show, and the variants answer them. DAPO :cite:`Yu.Zhang.Zhu.ea.2025` also averages the loss over all tokens of a batch rather than first within each response, so that a long response counts in proportion to its length, and it shapes the reward of responses cut off at the length limit. Dr. GRPO :cite:`Liu.Chen.Li.ea.2025` traces two biases to the divisions it removes: dividing by the response length shrinks the per-token penalty of long wrong answers, so training lengthens them, and dividing by the group's standard deviation gives the most weight to prompts whose groups are nearly all right or all wrong. GSPO :cite:`Zheng.Liu.Li.ea.2025` was introduced for the stability of large mixture-of-experts models, whose per-token ratios are especially noisy.
+:numref:`sec_rl_sequences` 用 :numref:`sec_baselines` 的组权重、PPO 的裁剪比率和 :numref:`sec_regularized` 的 KL 惩罚装配后训练更新，并点出 DAPO、Dr. GRPO 与 GSPO。在推理模型的规模上训练时 :cite:`Shao.Wang.Zhu.ea.2024,DeepSeekAI.2025`，这次更新遇到单词元任务显示不了的问题，而这些变体回答它们。DAPO :cite:`Yu.Zhang.Zhu.ea.2025` 还把损失对一个批量的全部词元（token）取平均，而不是先在每条回答内部平均，于是一条长回答按其长度成比例地计入，并且它塑造在长度限制处被截断的回答的奖励。Dr. GRPO :cite:`Liu.Chen.Li.ea.2025` 把两种偏差追溯到它去掉的那些除法：除以回答长度会缩小长的错误答案的逐词元惩罚，于是训练把它们变长；除以组的标准差则把最大的权重给那些组内几乎全对或全错的提示（prompt）。GSPO :cite:`Zheng.Liu.Li.ea.2025` 是为了大型混合专家（mixture of experts）模型的稳定性而提出的，这些模型的逐词元比率噪声特别大。
 
-Process rewards change where the reward comes from. :citet:`Lightman.Kosaraju.Burda.ea.2024` trained a reward model on human labels of individual reasoning steps, and it judged solutions better than a model trained on final answers alone. A learned process reward gives each step its own credit, as the prefix values of :numref:`sec_rl_sequences` do, and brings with it the exploitable errors of a learned reward that :numref:`sec_regularized` measured.
+过程奖励（process reward）改变奖励从哪里来。:citet:`Lightman.Kosaraju.Burda.ea.2024` 在对单个推理步骤的人类标签（label）上训练一个奖励模型（reward model），它判断解答好于只在最终答案上训练的模型。学到的过程奖励给每一步自己的信用（credit），正如 :numref:`sec_rl_sequences` 的前缀价值所做的，并带来 :numref:`sec_regularized` 测量过的、学到的奖励那种可被利用的误差。
 
-## Beyond the Chapter
+## 本章之外（Beyond the Chapter）
 
-Four assumptions of these two chapters can fail. When several agents learn at once, each one's environment contains the others, and nothing is stationary; self-play combined with search reached superhuman play in heads-up no-limit poker :cite:`Brown.Sandholm.2017`. When the agent sees observations rather than the state, the Markov property of :numref:`sec_mdp` fails, and the policy needs memory, a recurrent network or a belief over states :cite:`Kaelbling.Littman.Cassandra.1998`. When tasks change, an agent can learn to adapt to a new task from a few episodes (meta-learning), or learn sub-policies that act over many steps together with a policy that chooses among them (hierarchical learning). When rewards are so sparse that random actions almost never reach one, $\epsilon$-greedy and an entropy bonus explore too slowly, and the agent must seek out what it has not seen. A network keeps no visit counts to turn into the bonus of :numref:`sec_exploration`, so deep methods substitute a quantity that a network can supply: the pseudo-count of a density model :cite:`Bellemare.Srinivasan.Ostrovski.ea.2016`, or the error of a network that predicts the next state :cite:`Pathak.Agrawal.Efros.ea.2017` or the output of a fixed random network :cite:`Burda.Edwards.Storkey.ea.2019`, each added to the reward where the agent's experience is thin. Alternatively the agent follows one randomly drawn member of an ensemble of value functions for a whole episode, and the members disagree where the data is thin :cite:`Osband.Blundell.Pritzel.ea.2016`. Murphy's overview :cite:`Murphy.2025` surveys all four.
+这两章的四个假设都可能失败。当若干智能体同时学习时，每一个的环境里都含有其他智能体，没有什么是平稳（stationary）的；自我对弈（self-play）结合搜索，在单挑无限注扑克（heads-up no-limit poker）中达到了超人的水平 :cite:`Brown.Sandholm.2017`。当智能体看到的是观测而不是状态时，:numref:`sec_mdp` 的马尔可夫性质（Markov property）失败，策略需要记忆，一个循环网络（recurrent network）或状态上的一个信念（belief） :cite:`Kaelbling.Littman.Cassandra.1998`。当任务改变时，智能体可以学会从少数回合（episode）适应一个新任务（元学习（meta-learning）），或者学一些跨许多步行动的子策略，再加上一个在它们之间做选择的策略（分层学习（hierarchical learning））。当奖励稀疏到随机动作几乎从不到达一份奖励时，$\epsilon$-贪心（$\epsilon$-greedy）和熵奖励（entropy bonus）探索得太慢，智能体必须去找它还没见过的东西。网络并不保存可以变成 :numref:`sec_exploration` 那份额外奖励的访问计数，因此深度方法换成网络能够提供的一个量：密度模型的伪计数（pseudo-count） :cite:`Bellemare.Srinivasan.Ostrovski.ea.2016`，或者一个预测下一状态的网络的误差 :cite:`Pathak.Agrawal.Efros.ea.2017`，或者一个固定随机网络的输出的误差 :cite:`Burda.Edwards.Storkey.ea.2019`，各自加到智能体经验稀薄处的奖励上。另一种做法是，智能体在整个回合里跟随价值函数集成中随机抽出的一个成员，而这些成员在数据稀薄处意见不一 :cite:`Osband.Blundell.Pritzel.ea.2016`。Murphy 的综述 :cite:`Murphy.2025` 考察全部四种。
 
-## Reference Texts, Benchmarks and Codebases
+## 参考教材、基准与代码库（Reference Texts, Benchmarks and Codebases）
 
-Alongside the foundational resources of :numref:`chap_reinforcement_learning` (including CleanRL's single-file implementations :cite:`Huang.Dossa.Ye.ea.2022` and the catalog of PPO's implementation details :cite:`Huang.Dossa.Raffin.ea.2022`), the following accompany specific sections of this chapter:
+在 :numref:`chap_reinforcement_learning` 的基础资料之外（包括 CleanRL 的单文件实现 :cite:`Huang.Dossa.Ye.ea.2022`，以及 PPO 实现细节的目录 :cite:`Huang.Dossa.Raffin.ea.2022`），下面这些配合本章的具体各节：
 
-- Chapters 11 to 13 of Sutton and Barto :cite:`Sutton.Barto.2018` treat the $\lambda$-return and eligibility traces of :numref:`sec_actorcritic`, the actor-critic methods built on them, and the deadly triad of :numref:`sec_dqn` with what can be proved once one of its three ingredients is dropped; chapter 8 develops Dyna and planning with a learned model (:numref:`sec_model_based`).
-- The controlled study of :citet:`Engstrom.Ilyas.Santurkar.ea.2020` accompanies :numref:`sec_ppo`: at matched code-level choices PPO and TRPO perform nearly alike, so much of PPO's practical edge comes from details its objective does not mention.
-- The [RL Baselines3 Zoo](https://github.com/DLR-RM/rl-baselines3-zoo) :cite:`Raffin.Hill.Gleave.ea.2021` ships tuned hyperparameters per environment for PPO (:numref:`sec_ppo`), DQN (:numref:`sec_dqn`), and SAC (:numref:`sec_sac`).
-- [rliable](https://github.com/google-research/rliable) :cite:`Agarwal.Schwarzer.Castro.ea.2021` provides stratified bootstrap confidence intervals and performance profiles for comparing deep RL runs across a small number of seeds.
-- The survey of :citet:`Levine.Kumar.Tucker.ea.2020` continues :numref:`sec_offline` from the tabular diagnosis to deep offline methods.
-- [The RLHF Book](https://rlhfbook.com/) :cite:`Lambert.2026` develops the post-training methods whose update :numref:`sec_regularized` and :numref:`sec_rl_sequences` assemble, at the scale of full language models.
+- Sutton 与 Barto 的第 11 至 13 章 :cite:`Sutton.Barto.2018` 讨论 :numref:`sec_actorcritic` 的 $\lambda$-回报（$\lambda$-return）与资格迹（eligibility trace）、建立在它们之上的演员–评论家（actor-critic）方法，以及 :numref:`sec_dqn` 的致命三元组，连同丢掉三种成分之一之后能证明什么；第 8 章展开 Dyna 和用学到的模型做的规划（:numref:`sec_model_based`）。
+- :citet:`Engstrom.Ilyas.Santurkar.ea.2020` 的对照研究配合 :numref:`sec_ppo`：在对齐的代码级选择下，PPO 与 TRPO 的表现几乎一样，因此 PPO 的实践长处有很大一部分来自其目标没有提到的细节。
+- [RL Baselines3 Zoo](https://github.com/DLR-RM/rl-baselines3-zoo) :cite:`Raffin.Hill.Gleave.ea.2021` 为 PPO（:numref:`sec_ppo`）、DQN（:numref:`sec_dqn`）和软演员–评论家（SAC，:numref:`sec_sac`）按环境提供调好的超参数。
+- [rliable](https://github.com/google-research/rliable) :cite:`Agarwal.Schwarzer.Castro.ea.2021` 为在少量随机种子（seed）上比较深度强化学习（reinforcement learning）运行，提供分层自助法（bootstrap）置信区间（confidence interval）和性能剖面（performance profile）。
+- :citet:`Levine.Kumar.Tucker.ea.2020` 的综述把 :numref:`sec_offline` 从表格诊断延续到深度离线方法。
+- [《RLHF 手册》](https://rlhfbook.com/) :cite:`Lambert.2026` 在完整语言模型的规模上，展开 :numref:`sec_regularized` 与 :numref:`sec_rl_sequences` 所装配的那种更新的后训练方法。
 
-## A Project
+## 一个项目（A Project）
 
-:numref:`sec_rl_sequences` assembles the post-training update and applies it to a single group. This project builds the training loop around it and checks it against what the chapter can compute exactly.
+:numref:`sec_rl_sequences` 装配后训练更新，并把它用到单个组上。这个项目在它周围搭起训练循环，并对照本章能够精确算出的东西来核对。
 
-1. **The task.** Use the four prompts of the verifier task, answered with two digit tokens as in :numref:`sec_rl_sequences`, so that `04`, `12`, `64` and `81` are the correct responses. The policy is a table of preferences for the tens digit per prompt and for the units digit per prompt and tens digit; the reference is uniform.
-2. **The update.** Extend `grpo_step` to two-token responses. For each prompt, sample a group of 16 responses, store their token log-probabilities, and standardize the rewards within the group. Then run $E$ epochs of gradient ascent with step size 1 on the clipped per-token surrogate with $\epsilon_{\textrm{clip}} = 0.2$, averaged over the tokens of the group, minus $\beta$ times the $k_3$ term of :numref:`sec_rl_sequences`; record the clip fraction of each epoch.
-3. **The checks.** In the first epoch every ratio equals 1 and the clip fraction is zero, so with $E = 1$ the update is the REINFORCE step with group-standardized weights.
-4. **The bar for reuse.** With $\beta = 0$ and the same step size, four epochs per group should reach a success rate of 0.9 with about half the sampled responses that one epoch needs, on every seed you try, while the clip fraction rises from the first epoch to the fourth.
-5. **The bar for the penalty.** On the one-token verifier task with the lenient checker of :numref:`sec_rl_sequences`, use the leave-one-out weight of :numref:`sec_baselines` and $\beta = 1/2$, and train until the policy settles. Under the $k_3$ loss the hedge should keep about half of the probability on `8*8`, the maximizer of the objective with the KL in the other direction (exercise :exref:`ex_rl-sequences-kl-loss`); with the penalty folded into the reward it should stay under two percent, the tilted optimum. Explain why the leave-one-out weight is needed for these two numbers, and what group standardization would change.
+1. **任务。** 使用验证器（verifier）任务的四个提示，像 :numref:`sec_rl_sequences` 那样用两个数字词元作答，于是 `04`、`12`、`64` 和 `81` 是正确回答。策略是一张偏好（preference）表，按提示给出十位数字的偏好，并按提示和十位数字给出个位数字的偏好；参考是均匀的。
+2. **更新。** 把 `grpo_step` 扩展到两词元的回答。对每个提示，采样一个 16 条回答的组，存下它们的词元对数概率，并在组内标准化奖励。然后以步长 1 对裁剪后的逐词元代理目标（surrogate）做 $E$ 轮梯度上升，$\epsilon_{\textrm{clip}} = 0.2$，在组的词元上取平均，再减去 $\beta$ 乘 :numref:`sec_rl_sequences` 的 $k_3$ 项；记录每一轮的裁剪比例。
+3. **核对。** 第一轮里每个比率都等于 1，裁剪比例为零，因此 $E = 1$ 时，这次更新就是带组内标准化权重的 REINFORCE 步。
+4. **复用的标准。** 取 $\beta = 0$ 和同样的步长，每个组四轮应当以大约一半于一轮所需的采样回答数，在你试的每一个随机种子上达到 0.9 的成功率，同时裁剪比例从第一轮升到第四轮。
+5. **惩罚的标准。** 在 :numref:`sec_rl_sequences` 的宽松检查器下的单词元验证器任务上，使用 :numref:`sec_baselines` 的留一（leave-one-out）权重和 $\beta = 1/2$，训练到策略安定下来。在 $k_3$ 损失下，骑墙（hedge）应当把大约一半的概率留在 `8*8` 上，也就是目标在 KL 取另一个方向时的最大化者（练习 :exref:`ex_rl-sequences-kl-loss`）；把惩罚折进奖励时，它应当停在百分之二以下，也就是倾斜最优（tilted optimum）。解释为什么这两个数需要留一权重，以及组内标准化会改变什么。
 
-[Discussions](https://d2l.discourse.group/t/36873)
+[讨论](https://d2l.discourse.group/t/36873)

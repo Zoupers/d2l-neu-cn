@@ -1,11 +1,11 @@
-# Deep Q-Networks
+# 深度 Q 网络（Deep Q-Networks）
 :label:`sec_dqn`
 
-In :numref:`sec_qlearning` an agent learned a table of action values one transition at a time, from transitions that any behavior could have produced. In :numref:`sec_deeprl` we replaced a policy table by a network and trained it on CartPole. Doing the same for Q-learning looks like a one-line change: let a network output the two action values and keep the update. For the policy gradient the swap cost nothing, because nothing in its derivation used the table. For Q-learning the table sits inside the target, $r + \gamma \max_{a'} Q(s', a')$. Once the table is a network, every update moves the target together with the prediction, one update changes the values of states it never visited, and the contraction argument that made the tabular method converge no longer applies. Can a network keep the table's licence to learn from any transition?
+在 :numref:`sec_qlearning` 里，智能体（agent）一次一个转移（transition）地学一张动作价值（action-value）表，这些转移可以由任何行为产生。在 :numref:`sec_deeprl` 里，我们用一个网络换掉策略（policy）表，并在 CartPole 上训练它。对 Q 学习（Q-learning）做同样的事，看起来只是改一行：让网络输出两个动作价值，更新照旧。对策略梯度（policy gradient）来说，这次替换没有代价，因为它的推导里没有一处用到那张表。对 Q 学习来说，表坐在目标（target）里面，$r + \gamma \max_{a'} Q(s', a')$。一旦表变成网络，每一次更新都让目标跟着预测一起动，一次更新会改变它从未访问过的状态（state）的价值（value），而让表格方法收敛的那个压缩（contraction）论证也不再适用。网络还能保有那张表的许可，从任意转移里学习吗？
 
-In 2013 a group at DeepMind made the swap work: a network learned to play seven Atari games from the screen pixels, training on a store of past transitions :cite:`mnih2013playing`. They called it a Deep Q-Network (DQN). By 2015 the same network and hyperparameters, now with a frozen copy of the network to compute targets from, played 49 games, more than half of them about as well as a human tester :cite:`mnih2015human`. The two devices that kept it stable, the store of transitions and the frozen copy, have been part of almost every off-policy deep method since. They also give the agent what the preceding sections could not: actor-critic used each batch once and PPO for a few epochs, while DQN trains on every transition it has stored, many times over.
+2013 年 DeepMind 的一个小组让这次替换成功了：一个网络从屏幕像素学会玩七个 Atari 游戏，训练用的是过去转移的一份存储 :cite:`mnih2013playing`。他们称之为深度 Q 网络（Deep Q-Network, DQN）。到 2015 年，同一个网络和同一组超参数（hyperparameter），现在用网络的一份冻结副本来计算目标，玩了 49 个游戏，其中一半以上大致和一个人类测试员一样好 :cite:`mnih2015human`。保住稳定的两件装置，转移的存储和冻结副本，此后几乎成了每一种异策略（off-policy）深度方法的一部分。它们也给了智能体前面几节给不了的东西：演员–评论家（actor-critic）每个批量（batch）只用一次，近端策略优化（proximal policy optimization, PPO）用几轮（epoch），而 DQN 对它存下的每一个转移训练许多遍。
 
-We first show why the naive swap can fail, on a seven-state example whose weights grow without bound although there is no sampling noise. We then build DQN on CartPole, remove the frozen copy to see what it prevents, and end with the bias that the maximum in the target creates and a small change that reduces it. :numref:`sec_regularized` replaced that maximum by a soft one; here it stays hard.
+我们先说明为什么朴素的替换会失败，用一个七状态的例子，其中权重无界地增长，尽管没有抽样噪声。然后我们在 CartPole 上搭建 DQN，去掉冻结副本以看清它防止了什么，最后处理目标里的最大值造成的偏差（bias），以及一个减小它的小改动。:numref:`sec_regularized` 把那个最大值换成了一个软的；这里它保持为硬的。
 
 ```{.python .input #dqn-setup}
 %%tab jax
@@ -56,7 +56,7 @@ import gymnasium as gym
 torch.set_num_threads(1)
 ```
 
-We again use CartPole with discount $0.99$, but specify the training budget as $50{,}000$ environment steps because episode length changes as the policy improves. The agent takes one gradient step after every two environment steps, on a minibatch of 128 stored transitions. Its Q-network maps a state through two hidden layers of 128 units to one value per action, and the greedy action is the argmax. Exploration is $\epsilon$-greedy, with $\epsilon$ falling linearly from 1 to 0.05 over the first 10,000 steps, the `linear_schedule` of :numref:`sec_qlearning`. `make_env` builds the environment, whose optional argument `copies` offers each action several times (it serves the last experiment of the section and is 1 until then).
+我们再次使用 CartPole，折扣（discount）为 $0.99$，但把训练（training）预算指定为 $50{,}000$ 个环境步，因为回合（episode）长度会随着策略变好而改变。智能体每两个环境步做一次梯度（gradient）步，用的是 128 个已存储转移的小批量（minibatch）。它的 Q 网络把一个状态经两个各 128 个单元的隐藏层（hidden layer），映射到每个动作（action）一个价值，贪心（greedy）动作是 argmax。探索（exploration）是 $\epsilon$-贪心（$\epsilon$-greedy），$\epsilon$ 在前 10,000 步上从 1 线性降到 0.05，即 :numref:`sec_qlearning` 的 `linear_schedule`。`make_env` 构建环境，它的可选参数 `copies` 把每个动作提供若干次（它服务于本节最后一个实验，在那之前为 1）。
 
 ```{.python .input #dqn-deep-q-networks-2}
 %%tab pytorch, jax
@@ -73,9 +73,7 @@ def make_env(copies=1):
         env, lambda a: a % 2, gym.spaces.Discrete(2 * copies))
 ```
 
-Next, `make_qnet(seed, copies=1)` constructs a seeded two-hidden-layer MLP that
-maps the 4-dimensional CartPole state to $2 \times \text{copies}$ action
-values:
+接下来，`make_qnet(seed, copies=1)` 构造一个带随机种子（seed）的、两层隐藏层的多层感知机（multilayer perceptron, MLP），把 4 维的 CartPole 状态映射到 $2 \times \text{copies}$ 个动作价值：
 
 ```{.python .input #dqn-deep-q-networks-3}
 %%tab pytorch
@@ -98,33 +96,33 @@ def make_qnet(seed, copies=1):
 ```
 
 :begin_tab:`jax`
-The Q-network's layers are `d2l.Linear`, whose uniform initialization :numref:`sec_deeprl` describes. With Flax's default initialization this DQN solved CartPole on fewer seeds in our runs.
+Q 网络的层是 `d2l.Linear`，其均匀初始化 :numref:`sec_deeprl` 有说明。用 Flax 的默认初始化时，这个 DQN 在我们的运行里于更少的随机种子上解出了 CartPole。
 :end_tab:
 
-## Sources of Instability
+## 不稳定的来源（Sources of Instability）
 
-### The Semi-Gradient Update
+### 半梯度更新（The Semi-Gradient Update）
 
-Replace the table of :numref:`sec_qlearning` by a network $Q_w$ with parameters $w$, and the update stays what it was, a semi-gradient step toward the bootstrapped target. Sample a transition $(s, a, r, s')$, form the target
+用参数（parameter）为 $w$ 的网络 $Q_w$ 替换 :numref:`sec_qlearning` 的表，更新仍是原来的样子：朝自举（bootstrapping）目标走的一个半梯度（semi-gradient）步。采样一个转移 $(s, a, r, s')$，构成目标
 
 $$y = r + \gamma\, \big(1 - \mathbf{1}(s' \textrm{ terminal})\big) \max_{a'} Q_w(s', a'),$$
 
-hold $y$ fixed, and take one optimizer step that moves $Q_w(s, a)$ toward $y$. The indicator removes the bootstrap when $s'$ ends the episode. Each step is a step of ordinary regression toward a fixed number. The sequence of steps is not descent on any fixed objective, though, because the number moves with $w$, which :numref:`sec_deeprl` observed for every bootstrapped target. A falling loss therefore shows that the network fits its current targets, not that the targets are right.
+把 $y$ 固定住，再做一步优化器（optimizer）步，把 $Q_w(s, a)$ 推向 $y$。指示函数在 $s'$ 结束回合时去掉自举。每一步都是朝一个固定的数做的普通回归（regression）。这一串步却不是在任何一个固定目标上的下降，因为那个数跟着 $w$ 动，:numref:`sec_deeprl` 对每一个自举目标都观察到了这一点。因此损失（loss）下降只说明网络拟合它当前的目标，并不说明目标是对的。
 
-For a table, the expected update is a damped step of value iteration, and the Bellman backup is a contraction (:numref:`sec_valueiter`): it shrinks the largest error over all states by the factor $\gamma$. A network cannot represent every backed-up function, so each regression returns the function in its class closest to the targets. "Closest" is measured by least squares over the training data, in which the error at a state counts in proportion to how often the data visit it; for linear features this fit is a projection. The backup shrinks the largest error, while the fit shrinks a visitation-weighted average error. The two measures disagree, and a fit that reduces the weighted error can enlarge the error at a rarely visited state, which the next backup carries into the targets of the states that lead there. When the data come from the policy being evaluated, the two measures agree well enough for linear features to converge :cite:`Tsitsiklis.VanRoy.1997`. With data from another policy, even linear features can diverge.
+对一张表，期望的更新是价值迭代（value iteration）的一个阻尼步，Bellman 备份（backup）是一个压缩（:numref:`sec_valueiter`）：它把所有状态上的最大误差按因子 $\gamma$ 缩小。网络不能表示每一个备份后的函数，因此每次回归返回它的函数类里最接近目标的那个函数。「最近」用训练数据上的最小二乘（least squares）来度量，其中一个状态上的误差按其被数据访问的频率成比例地计入；对线性特征，这次拟合是一个投影（projection）。备份缩小最大误差，而拟合缩小的是按访问加权的平均误差。两种度量并不一致，一次减小加权误差的拟合可以放大一个很少被访问的状态上的误差，下一次备份再把它带进通向那里的那些状态的目标。当数据来自正在被评估的策略时，两种度量对线性特征一致到足以收敛 :cite:`Tsitsiklis.VanRoy.1997`。数据来自另一个策略时，即便线性特征也可能发散。
 
-### Correlated Data and Moving Targets
+### 相关的数据与移动的目标（Correlated Data and Moving Targets）
 
-Two couplings make the network case harder in practice than the table case. The first is in the data. Consecutive transitions of one episode are nearly identical, since the cart and pole move only slightly from one step to the next, so training on the stream as it arrives updates a narrow region of the state space many times in a row. A table changes only the visited entry, so correlation only slows it down. A network changes its predictions at many states with every step (:numref:`fig_rl_table_vs_network`), so a run of similar updates can overwrite what it learned elsewhere.
+两种耦合使网络情形在实践中比表格情形更难。第一种在数据里。一个回合里连续的转移几乎相同，因为小车和杆从一步到下一步只移动一点点，因此按到来的流来训练，会在状态空间的一个窄区域上一连更新许多次。表只改变被访问的那一格，所以相关只是让它变慢。网络每一步都改变许多状态上的预测（:numref:`fig_rl_table_vs_network`），因此一串相似的更新可以覆盖它在别处学到的东西。
 
-The second coupling is in the targets. The target $y$ contains $Q_w$, so every optimizer step changes both the prediction and the number it is regressed toward. The critic of :numref:`sec_actorcritic` had the same coupling, but it was refitted on fresh transitions of the current policy after every update, so an error at the states the policy visits was soon exposed and corrected.
+第二种耦合在目标里。目标 $y$ 含有 $Q_w$，因此每一步优化器步既改变预测，也改变它被回归过去的那个数。:numref:`sec_actorcritic` 的评论家有同样的耦合，但它在每次更新之后都在当前策略的新转移上重新拟合，因此策略所访问的状态上的误差很快就会暴露并被纠正。
 
-### The Deadly Triad and Baird's Counterexample
+### 致命三元组与 Baird 的反例（The Deadly Triad and Baird's Counterexample）
 :label:`subsec_dqn-deadly-triad`
 
-Three ingredients meet in the network version of Q-learning: *function approximation*, *bootstrapping*, and *off-policy data*, that is, data collected by a policy other than the one whose values are learned. :numref:`fig_rl_deadly_triad` places the algorithms of this chapter and the last by the ingredients they use. Each region with two ingredients holds a method that converges under its own conditions. Tabular Q-learning bootstraps from off-policy data and converges under the step-size conditions of :numref:`sec_qlearning`. Linear temporal-difference learning, the critic of actor-critic in its simplest form, bootstraps with function approximation and converges for linear features when the data come from the evaluated policy. Behavior cloning fits a network to off-policy data without bootstrapping, which is supervised regression to fixed labels. These are sufficient conditions, not a theorem about pairs: nonlinear temporal-difference learning can diverge even on-policy :cite:`Tsitsiklis.VanRoy.1997`. The name *deadly triad* refers to all three ingredients at once :cite:`Sutton.Barto.2018,vanHasselt.Doron.Strub.ea.2018`.
+三种成分在 Q 学习的网络版本里相遇：*函数逼近（function approximation）*、*自举*，以及*异策略数据*，也就是由另一个策略收集的数据，而不是其价值正在被学习的那个策略。:numref:`fig_rl_deadly_triad` 按它们用到的成分，安放本章和上一章的算法。每一个含两种成分的区域里，都有一个在自己的条件下收敛的方法。表格 Q 学习从异策略数据自举，并在 :numref:`sec_qlearning` 的步长（step size）条件下收敛。线性时序差分（temporal-difference）学习，也就是演员–评论家最简单形式里的评论家，带着函数逼近做自举，当数据来自被评估的策略时对线性特征收敛。行为克隆（behavior cloning）把网络拟合到没有自举的异策略数据上，这是对固定标签（label）的监督回归。这些是充分条件，不是关于成对成分的定理：非线性的时序差分学习即便同策略（on-policy）也可能发散 :cite:`Tsitsiklis.VanRoy.1997`。*致命三元组（deadly triad）*这个名字指的是三种成分同时出现 :cite:`Sutton.Barto.2018,vanHasselt.Doron.Strub.ea.2018`。
 
-Baird's counterexample isolates the triad in a seven-state linear problem :cite:`Baird.1995`. Every reward is zero, so the true value function is zero and is represented exactly by $w = 0$. The computation uses expected temporal-difference updates, so there is no sampling noise. It weights the seven states uniformly, an off-policy distribution, while it evaluates a policy that always moves to state 7:
+Baird 的反例把这个三元组隔离在一个七状态的线性问题里 :cite:`Baird.1995`。每一份奖励（reward）都是零，因此真实的价值函数（value function）是零，并且恰好由 $w = 0$ 表示。计算用的是期望的时序差分更新，所以没有抽样噪声。它对七个状态均匀加权，这是一个异策略分布，同时它评估的策略总是移到状态 7：
 
 ```{.python .input #dqn-the-deadly-triad}
 %%tab pytorch, jax
@@ -147,25 +145,25 @@ d2l.plot(np.arange(1, 1001), sup, 'sweeps over all seven states',
          'sup norm of w', yscale='log')
 ```
 
-After a transient, the weights grow by a factor per sweep that settles to a constant: after a thousand sweeps their sup norm has grown from $10$ to $335$, and the value that the weights claim for state 7 is $677$, although its true value is zero. No sampling error is involved, and a smaller step size slows the divergence but does not remove it. Since the true value function is representable, the cause is not an approximation error either. Under the off-policy weighting, the expected update has a direction along which the weights grow :cite:`Sutton.Barto.2018`. Weighting the states by the evaluated policy's own visits instead stops the divergence, although the values it reaches are wrong at the states that this weighting never visits (exercise :exref:`ex_dqn-baird-on-policy`).
+经过一段瞬态之后，权重按每一遍（sweep）一个因子增长，这个因子安定到一个常数：一千遍之后，它们的上确界范数（sup norm）从 $10$ 增长到 $335$，权重声称状态 7 的价值是 $677$，尽管它的真实价值是零。这里没有抽样误差，更小的步长会放慢发散，但去不掉它。既然真实的价值函数可以表示，原因也不是逼近误差。在异策略加权下，期望的更新有一个权重沿其增长的方向 :cite:`Sutton.Barto.2018`。改用被评估策略自己的访问来给状态加权，发散就停下来，尽管它到达的价值在这种加权从不访问的状态上是错的（练习 :exref:`ex_dqn-baird-on-policy`）。
 
-Replay and target networks do not remove an ingredient of the triad. They reduce temporal correlation and slow the changes of the targets, which makes training much more stable in practice but does not restore a general convergence guarantee.
+回放（replay）和目标网络（target network）并不去掉三元组的一种成分。它们减弱时间上的相关，并放慢目标的变化，这使训练在实践中稳定得多，但并不恢复一般的收敛保证。
 
-![The deadly triad. Each circle is one ingredient, and every region is occupied by an algorithm these two chapters have taught; the center, all three ingredients at once, is where DQN and offline Q-learning live, and where Baird's counterexample shows that divergence is possible. Drop any one ingredient and a convergence argument becomes available, each under its own step-size, coverage and representation conditions: the triad is a warning pattern, not an if-and-only-if theorem.](../img/mdl-rl-deadly-triad.svg)
+![致命三元组。每个圆是一种成分，每个区域都由这两章教过的一个算法占据；中心是三种成分同时出现的地方，DQN 和离线（offline）Q 学习住在这里，Baird 的反例也表明发散是可能的。丢掉任何一种成分，就有一个收敛论证可用，各自带上自己的步长、覆盖（coverage）和表示（representation）条件：三元组是一种警告模式，不是一条当且仅当的定理。](../img/mdl-rl-deadly-triad.svg)
 :label:`fig_rl_deadly_triad`
 
-## Replay and Target Networks
+## 回放与目标网络（Replay and Target Networks）
 
-DQN answers the two couplings with two devices, one for each. :numref:`fig_rl_dqn_dataflow` shows how they fit together.
+DQN 用两件装置回答这两种耦合，一种对一种。:numref:`fig_rl_dqn_dataflow` 显示它们怎样拼在一起。
 
-![Deep Q-learning as a data flow. The behavior policy acts with the online network; transitions enter the replay buffer, and uniformly sampled minibatches scramble time, which makes the data nearly independent and reusable. The regression target is computed by a frozen copy of the network, refreshed every $C$ steps, so the targets stand still between syncs. The gradient flows along exactly one path, into the online network; the marked edge from the frozen copy carries no gradient. Each stored transition carries the flag $\mathrm{term}$, and the mask $1 - \mathrm{term}$ in the target stops the bootstrap only at a true termination. The drawn buffer is full and evicting its oldest entries, the steady state of a long run; in this section's runs the 50,000-step budget never fills the 200,000-slot ring, so nothing is evicted.](../img/mdl-rl-dqn-dataflow.svg)
+![深度 Q 学习作为一条数据流。行为策略（behavior policy）用在线网络（online network）行动；转移进入回放缓冲区（replay buffer），均匀抽样的小批量打乱时间，使数据近乎独立、并且可以复用。回归目标由网络的一份冻结副本计算，每 $C$ 步刷新一次，因此目标在两次同步之间站着不动。梯度恰好沿一条路径流入在线网络；从冻结副本画出的那条边不携带梯度。每个存下的转移带有标志 $\mathrm{term}$，目标里的掩码 $1 - \mathrm{term}$ 只在真正终止（termination）时停掉自举。画出的缓冲区是满的，正在驱逐最旧的条目，这是一次长运行的稳态；本节的运行里，$50{,}000$ 步的预算从来填不满 $200{,}000$ 个槽的环，因此什么都不会被驱逐。](../img/mdl-rl-dqn-dataflow.svg)
 :label:`fig_rl_dqn_dataflow`
 
-### Experience Replay
+### 经验回放（Experience Replay）
 
-The remedy for correlated data is an *experience replay buffer* :cite:`Lin.1992`. Every transition is stored in a large array, and each training minibatch is drawn uniformly from the array. A minibatch then combines transitions collected at different times, and each transition is used in many updates. Q-learning permits this because the target for $(s, a, r, s')$ does not depend on the policy that chose $a$. Replay has a drawback: most stored transitions were collected by older policies, so an error in the targets can persist over many updates until the current behavior revisits the states where it lives.
+相关数据的补救是一个*经验回放缓冲区* :cite:`Lin.1992`。每一个转移存在一个大数组里，每个训练小批量从数组里均匀抽出。一个小批量于是组合不同时刻收集的转移，每个转移用在许多次更新里。Q 学习允许这样做，因为 $(s, a, r, s')$ 的目标并不依赖于选择了 $a$ 的那个策略。回放有一个缺点：存下的转移大多是由更旧的策略收集的，因此目标里的一处误差可以在许多次更新里持续，直到当前的行为重新访问它住着的那些状态。
 
-`ReplayBuffer` keeps the five fields of a transition in preallocated arrays: the state, the action, the reward, the next state, and the flag `term` that records termination. `add` writes a transition at the next free slot, overwriting the oldest one once the array is full, and `sample` draws `batch_size` slots uniformly and returns them as the `Batch` of :numref:`sec_policygradient`:
+`ReplayBuffer` 把一个转移的五个字段放在预先分配的数组里：状态、动作、奖励、下一状态，以及记录终止的标志 `term`。`add` 把一个转移写到下一个空槽，数组满了就覆盖最旧的一个，`sample` 均匀抽出 `batch_size` 个槽，并把它们作为 :numref:`sec_policygradient` 的 `Batch` 返回：
 
 ```{.python .input #dqn-replay-and-the-off-policy-licence}
 %%tab pytorch, jax
@@ -198,18 +196,18 @@ class ReplayBuffer:  #@save
                          np.arange(1, batch_size + 1))
 ```
 
-The capacity in this section is $200{,}000$ transitions, larger than the $50{,}000$-step budget, so no transition is evicted; exercise :exref:`ex_dqn-shrink-buffer` studies a smaller buffer. `sample` declares every transition an episode fragment of length one, because a uniform draw has no episode order. On such a batch `reward_to_go` is the reward itself, and the `truncation_bootstrap` of :numref:`sec_deeprl` adds $\gamma (1 - \mathrm{term})\, \hat{V}(s')$ for a given value estimate $\hat V$, so their sum is the one-step target that `td_target` from :numref:`sec_actorcritic` computes. Replay leaves only the one-step target, which is why it pairs with one-step bootstrapping. An $n$-step target needs consecutive transitions, so the buffer would have to keep their order (exercise :exref:`ex_dqn-nstep-replay`).
+本节的容量是 $200{,}000$ 个转移，大于 $50{,}000$ 步的预算，因此没有转移被驱逐；练习 :exref:`ex_dqn-shrink-buffer` 研究一个更小的缓冲区。`sample` 把每个转移声明为长度为 1 的回合片段，因为均匀抽取没有回合顺序。在这样的一个批量上，`reward_to_go` 就是奖励本身，:numref:`sec_deeprl` 的 `truncation_bootstrap` 对给定的价值估计 $\hat V$ 加上 $\gamma (1 - \mathrm{term})\, \hat{V}(s')$，因此它们的和就是 :numref:`sec_actorcritic` 的 `td_target` 所计算的一步目标。回放只留下一步目标，这就是它与一步自举配对的原因。一个 $n$ 步目标需要连续的转移，因此缓冲区必须保持它们的顺序（练习 :exref:`ex_dqn-nstep-replay`）。
 
-### The Target Network
+### 目标网络（The Target Network）
 
-The remedy for moving targets is the *target network* :cite:`mnih2015human`. A frozen copy $Q_{w^-}$ of the online network computes every bootstrap,
+移动目标的补救是*目标网络* :cite:`mnih2015human`。在线网络的一份冻结副本 $Q_{w^-}$ 计算每一次自举，
 
 $$y = r + \gamma\, \big(1 - \mathbf{1}(s' \textrm{ terminal})\big) \max_{a'} Q_{w^-}(s', a'),$$
 :eqlabel:`eq_dqn_target`
 
-and the copy is synchronized with the online weights, $w^- \leftarrow w$, every $C$ environment steps, here 250. Between synchronizations the targets stand still, and the online network solves an ordinary regression problem. Predictions feed back into targets once per synchronization instead of once per gradient step. The critic of :numref:`sec_actorcritic` bootstrapped from its newest weights, because each batch was fresh; replay removes that freshness, and DQN accepts targets a few hundred steps old in exchange for a regression problem that changes slowly.
+副本每 $C$ 个环境步与在线权重同步（synchronization），$w^- \leftarrow w$，这里是 250。两次同步之间目标站着不动，在线网络解一个普通的回归问题。预测反馈进目标的频率是每次同步一次，而不是每个梯度步一次。:numref:`sec_actorcritic` 的评论家从它最新的权重自举，因为每个批量都是新的；回放去掉了那份新鲜，DQN 接受几百步之旧的目标，换一个变化缓慢的回归问题。
 
-Two further controls bound the size of a step. The Huber loss is quadratic for residuals below 1 and linear above, so its derivative with respect to the prediction never exceeds 1. The full gradient also contains $\nabla_w Q_w(s, a)$, which the Huber loss does not bound, so the update clips the norm of the parameter gradient at 10, the default of Stable-Baselines3 rather than of the original paper :cite:`Raffin.Hill.Gleave.ea.2021`. In code, `q_values` runs the network on a NumPy state without recording gradients, `fit_q` takes one clipped Huber step of $Q_w(s, a)$ toward fixed targets $y$, and `q_step` is the DQN update: the targets are `batch.td_target` with the bootstrap $\max_{a'} Q_{w^-}(s', a')$ of the frozen copy.
+还有两道控制给一步的大小加上界。Huber 损失（Huber loss）在残差低于 1 时是二次的，高于 1 时是线性的，因此它对预测的导数从不超过 1。完整的梯度还含有 $\nabla_w Q_w(s, a)$，Huber 损失并不给它加界，因此更新把参数梯度的范数裁剪（clipping）在 10，这是 Stable-Baselines3 的默认，而不是原论文的 :cite:`Raffin.Hill.Gleave.ea.2021`。在代码里，`q_values` 在一个 NumPy 状态上跑网络，不记录梯度，`fit_q` 把 $Q_w(s, a)$ 朝固定目标 $y$ 做一步带裁剪的 Huber 步，`q_step` 是 DQN 更新：目标是 `batch.td_target`，自举用冻结副本的 $\max_{a'} Q_{w^-}(s', a')$。
 
 ```{.python .input #dqn-the-target-network-1}
 %%tab pytorch
@@ -255,12 +253,12 @@ q_values = d2l.forward_np   # the acting forward: numpy in, numpy out
 ```
 
 :begin_tab:`jax`
-`q_values` is `d2l.forward_np`, which compiles one forward pass per network structure (:numref:`sec_utils`). The norm clip is part of the optimizer chain, and `q_step` is compiled with the `td_target` computation inside it. A compiled function takes arrays, not a `d2l.Batch`, so `q_step` receives the batch's columns and rebuilds a `Batch` inside only to call `td_target`.
+`q_values` 是 `d2l.forward_np`，它对每种网络结构编译一次前向传播（forward pass）（:numref:`sec_utils`）。范数裁剪是优化器链的一部分，`q_step` 连同内部的 `td_target` 计算一起被编译。编译后的函数接受数组，不接受 `d2l.Batch`，因此 `q_step` 接收批量的各列，只在内部重建一个 `Batch`，以便调用 `td_target`。
 :end_tab:
 
-### The Training Loop
+### 训练循环（The Training Loop）
 
-The parts of the learner that differ between frameworks come from `make_learner`: the frozen copy, the optimizer, `update`, which takes one step of the update rule `step` on a sampled batch, and `sync`, which copies the online weights into the frozen copy.
+学习器里随框架而不同的部分来自 `make_learner`：冻结副本、优化器、`update`（它在一个抽样批量上把更新规则 `step` 走一步），以及 `sync`（它把在线权重复制进冻结副本）。
 
 ```{.python .input #dqn-the-target-network-3}
 %%tab pytorch
@@ -289,10 +287,10 @@ def make_learner(qnet, step):
 ```
 
 :begin_tab:`jax`
-`nnx.cached_partial` binds the network, its copy and the optimizer to the compiled step once, so the loop does not traverse the modules at every call.
+`nnx.cached_partial` 把网络、它的副本和优化器一次性绑到编译后的步上，于是循环不必在每次调用时遍历模块。
 :end_tab:
 
-The loop acts $\epsilon$-greedily with `epsilon_greedy` of :numref:`sec_qlearning`, which takes a random action with probability $\epsilon$ and the argmax otherwise, stores every transition, and after the warm-up of 1,000 steps calls `update` on a sampled minibatch every second step. One switch sets up the experiment of this section. With `use_target=True` the copy is refreshed every `sync_every` steps. With `use_target=False` it is refreshed after every step, so the target is computed by the online network itself, the naive recipe without a target network. The argument `step` selects the update rule, and `copies` the number of copies of each action. At the end of every episode the generator yields the step count, the episode's return, and the network's estimate $\max_a Q_w(s_0, a)$ at the centered start state $s_0 = \mathbf{0}$.
+循环用 :numref:`sec_qlearning` 的 `epsilon_greedy` 做 $\epsilon$-贪心，它以概率 $\epsilon$ 取一个随机动作，否则取 argmax，存下每一个转移，并在 1,000 步的预热（warm-up）之后，每两步在一个抽样小批量上调用 `update`。一个开关设定本节的实验。`use_target=True` 时，副本每 `sync_every` 步刷新一次。`use_target=False` 时，它每一步之后刷新，因此目标由在线网络自己计算，这是没有目标网络的朴素配方。参数 `step` 选择更新规则，`copies` 是每个动作的副本数。每个回合结束时，生成器交出步数、该回合的回报（return），以及网络在居中的起始状态 $s_0 = \mathbf{0}$ 上的估计 $\max_a Q_w(s_0, a)$。
 
 ```{.python .input #dqn-the-training-loop-1}
 %%tab pytorch, jax
@@ -316,12 +314,12 @@ def train_dqn(seed, qnet, use_target=True, step=q_step, copies=1):
             sync()
 ```
 
-The buffer stores `terminated`, never `truncated`. A CartPole episode cut off at 500 steps ends in a state that has a future, and :numref:`sec_qlearning` showed that masking the bootstrap there teaches the network that surviving is worthless; exercise :exref:`ex_dqn-terminated-not-done` traces what would go wrong.
+缓冲区存的是 `terminated`，从来不是 `truncated`。一个在 500 步被截断的 CartPole 回合，结束在一个仍有未来的状态上，:numref:`sec_qlearning` 表明在那里掩掉自举，会教网络活下去毫无价值；练习 :exref:`ex_dqn-terminated-not-done` 追这会错在哪里。
 
-### The Target-Network Ablation
+### 目标网络的消融（The Target-Network Ablation）
 :label:`subsec_dqn-ablation`
 
-Is the frozen copy needed? We train three seeds of each arm, identical except for the switch. Statements below about how often something happens across seeds were checked over twenty seeds per arm. The networks are built outside the training loop so that later cells can evaluate the trained agents. `train_checked` wraps `train_dqn`. It collects the per-episode records and, at the first episode end past every multiple of 5,000 environment steps, runs the *greedy policy*, which always takes $\mathrm{argmax}_a Q_w(s, a)$, for ten episodes on a separate copy of the environment, and once more at the end of the budget; `d2l.evaluate` is the Monte Carlo evaluation of :numref:`sec_valueiter`, which averages the returns of a policy over a number of episodes, and `greedy` turns a Q-network into such a policy. These checks do not change training; we read them once the value estimates are understood.
+冻结副本是必需的吗？每个实验臂（arm）我们训练三个随机种子，除了那个开关之外完全相同。下面关于某件事跨种子发生得多频繁的陈述，是在每个实验臂二十个种子上核对过的。网络建在训练循环之外，以便后面的单元格评估训练好的智能体。`train_checked` 包住 `train_dqn`。它收集逐回合的记录，并在每过 5,000 个环境步的第一个回合结束时，在环境的一份单独副本上把*贪心策略*跑十个回合，预算结束时再跑一次；贪心策略总是取 $\mathrm{argmax}_a Q_w(s, a)$。`d2l.evaluate` 是 :numref:`sec_valueiter` 的蒙特卡洛（Monte Carlo）评估，它对一个策略在若干回合上的回报取平均，`greedy` 把一个 Q 网络变成这样一个策略。这些核对不改变训练；我们等价值估计被理解之后再读它们。
 
 ```{.python .input #dqn-the-ablation-1}
 %%tab pytorch, jax
@@ -342,9 +340,7 @@ def train_checked(seed, qnet, every=5_000, episodes=10, **kwargs):
     return run, checks
 ```
 
-Using `train_checked`, we now train three seeds for each arm in
-`arms = ('DQN', 'no target network')`, storing the per-episode training records
-in `runs` and the periodic greedy-evaluation scores in `checks`:
+用 `train_checked`，我们现在对 `arms = ('DQN', 'no target network')` 里的每个实验臂训练三个随机种子，把逐回合的训练记录存进 `runs`，把周期性的贪心评估分数存进 `checks`：
 
 ```{.python .input #dqn-the-target-network-ablation-1}
 %%tab pytorch, jax
@@ -357,7 +353,7 @@ for arm in arms:
     runs[arm], checks[arm] = [r for r, _ in out], [c for _, c in out]
 ```
 
-Seeds finish different numbers of episodes, so we plot against environment steps, the unit the budget is written in. `d2l.on_grid` resamples each run's per-episode records onto a common grid of environment steps, and `d2l.plot_curves` draws the median over seeds with a band from the lowest to the highest seed:
+种子结束的回合数不同，因此我们对着环境步来画，这是预算书写用的单位。`d2l.on_grid` 把每次运行的逐回合记录重采样到一条共用的环境步网格上，`d2l.plot_curves` 画出种子上的中位数，并带一条从最低种子到最高种子的带：
 
 ```{.python .input #dqn-the-ablation-2}
 %%tab pytorch, jax
@@ -368,9 +364,9 @@ d2l.plot_curves({arm: d2l.on_grid(runs[arm], grid, 1) for arm in runs},
                 reference=500)
 ```
 
-With a target network every seed improves from the random policy's return of about 20 to returns in the hundreds, although the curves stay ragged. The behavior return understates the policy, because the final exploration rate $\epsilon = 0.05$ still forces a random action on one step in twenty. Without a target network the return never rises above the random policy's and soon falls to about 9, the length of an episode in which the cart is pushed the same way at every step.
+有目标网络时，每个种子都从随机策略大约 20 的回报改善到几百，尽管曲线一直是锯齿状的。行为回报低估了策略，因为最终的探索率 $\epsilon = 0.05$ 仍然在二十步里强迫一步随机动作。没有目标网络时，回报从不升到随机策略之上，并很快落到大约 9，也就是每一步都把小车往同一边推的那个回合的长度。
 
-The value estimates show what went wrong. The training loop records $\max_a Q_w(s_0, a)$ at the centered start state, and we can say in advance where it should end. The buffer masks the bootstrap only on `terminated`, so the update keeps bootstrapping across the 500-step limit, and the state contains no clock. The network therefore learns the value of a continuing task, in which the time limit stops data collection but not the process. A policy that balances the pole forever earns $\sum_t \gamma^t = 1/(1-\gamma) = 100$ from the start, and no policy earns more, because every step pays 1. The dashed line marks this ceiling:
+价值估计显示出错在哪里。训练循环在居中的起始状态记录 $\max_a Q_w(s_0, a)$，我们可以事先说出它应当停在哪里。缓冲区只在 `terminated` 上掩掉自举，因此更新跨过 500 步的限制继续自举，而状态里没有时钟。网络于是学到一个持续任务（continuing task）的价值，时限（time limit）停掉的是数据收集，不是过程。一个永远平衡杆的策略从起点挣得 $\sum_t \gamma^t = 1/(1-\gamma) = 100$，没有策略挣得更多，因为每一步付 1。虚线标出这个上限：
 
 ```{.python .input #dqn-the-ablation-5}
 %%tab pytorch, jax
@@ -384,22 +380,22 @@ print(f'continuing-task ceiling: {ceiling:.0f}; the no-target arm ends at ' +
                 runs['no target network']))
 ```
 
-DQN's estimate climbs toward the ceiling, while the estimate without a target network passes $10^8$. The runaway goes up rather than in an arbitrary direction because CartPole pays 1 at every step. Every target of a transition that does not end the episode is $1 + \gamma \max_{a'} Q_w(s', a')$, one more than a discounted output of the network itself, and the shared parameters that lift $Q_w(s, a)$ toward it also lift $Q_w(s', \cdot)$, because $s'$ is close to $s$. The target stays ahead of the prediction at every step, and nothing stops the climb. :numref:`fig_rl_target_feedback` draws the cycle, and the one edge of it that a frozen copy cuts.
+DQN 的估计朝上限爬，而没有目标网络的估计越过 $10^8$。失控往上走，而不是往任意方向，因为 CartPole 每一步付 1。一个不结束回合的转移的每个目标都是 $1 + \gamma \max_{a'} Q_w(s', a')$，比网络自己的一个折扣输出多 1，而把 $Q_w(s, a)$ 抬向它的那些共享参数也抬起 $Q_w(s', \cdot)$，因为 $s'$ 靠近 $s$。目标在每一步都领先于预测，没有东西阻止这次攀升。:numref:`fig_rl_target_feedback` 画出这个循环，以及冻结副本切断的那一条边。
 
-![Q-learning without a target network, on CartPole. A gradient step lifts $Q_w(s, a)$ toward its target $y$; the shared weights lift $Q_w(s', \cdot)$ as well; the next target is computed from $Q_w(s', \cdot)$ and rises with it, and the next step follows the higher target. A frozen copy $Q_{w^-}$ computes the target instead and so cuts the marked edge until the next synchronization.](../img/mdl-rl-target-feedback.svg)
+![没有目标网络的 Q 学习，在 CartPole 上。一步梯度把 $Q_w(s, a)$ 抬向它的目标 $y$；共享权重也抬起 $Q_w(s', \cdot)$；下一个目标由 $Q_w(s', \cdot)$ 算出，并跟着它上升，下一步就跟着更高的目标走。一份冻结副本 $Q_{w^-}$ 改为计算目标，于是切断画出的那条边，直到下一次同步。](../img/mdl-rl-target-feedback.svg)
 :label:`fig_rl_target_feedback`
 
-A frozen copy holds the target still for 125 gradient steps, so values can climb only one synchronization at a time. Suppose every value starts at zero and the online network fits its targets exactly between two synchronizations. Then after $n$ synchronizations no value exceeds
+一份冻结副本把目标按住 125 个梯度步，因此价值每次同步只能爬一截。设每个价值从零开始，并且在线网络在两次同步之间精确拟合它的目标。那么 $n$ 次同步之后，没有价值超过
 
 $$\sum_{k=0}^{n-1} \gamma^k = \frac{1 - \gamma^n}{1 - \gamma},$$
 
-the discounted return of $n$ steps of reward 1. The budget holds about 196 synchronizations after the first gradient step, which bounds the start-state value by about 86. The plotted estimate follows this bound closely, a few points above it from about 10,000 steps on, and ends above 86 on every seed, because a network generalizes: a step that lifts the value of one state lifts its neighbors too, so value spreads faster than one backup per synchronization (exercise :exref:`ex_dqn-sync-period`).
+也就是 $n$ 步奖励为 1 的折扣回报。预算在第一个梯度步之后大约有 196 次同步，这把起始状态的价值界在大约 86。画出的估计紧跟着这个界，从大约 10,000 步起高出几点，并且在每个种子上都结束在 86 之上，因为网络会泛化（generalization）：抬起一个状态的价值的一步也抬起它的邻居，因此价值比每次同步一次备份传播得更快（练习 :exref:`ex_dqn-sync-period`）。
 
-A target network is one repair for this feedback, not the only one. PQN :cite:`Gallici.Fellows.Ellis.ea.2025` drops both the frozen copy and the replay buffer, normalizes the activations of every hidden layer, and collects data from many environments in parallel; exercise :exref:`ex_dqn-layernorm` tries the normalization on CartPole.
+目标网络是对这种反馈的一种修补，不是唯一的一种。PQN :cite:`Gallici.Fellows.Ellis.ea.2025` 丢掉冻结副本和回放缓冲区，归一化每一个隐藏层的激活（activation），并从许多环境并行地收集数据；练习 :exref:`ex_dqn-layernorm` 在 CartPole 上试这个归一化。
 
-### Evaluation of the Greedy Policy
+### 贪心策略的评估（Evaluation of the Greedy Policy）
 
-The return curve is a poor summary of a run. It includes the exploratory actions, its final value depends on when the run happens to stop, and its best value is chosen after looking at the whole curve, which flatters every method. We therefore evaluate the greedy policy at budgets fixed in advance. These are the checks that `train_checked` recorded, a ten-episode greedy return after every 5,000 environment steps and one at the end of the budget:
+回报曲线是一次运行的糟糕摘要。它包含探索性的动作，它的终值取决于运行碰巧何时停下，而它的最佳值是在看完整条曲线之后挑出来的，这让每一种方法都显得好看。因此我们在事先固定的预算上评估贪心策略。这些就是 `train_checked` 记录的核对：每 5,000 个环境步之后的一个十回合贪心回报，以及预算结束时的一次：
 
 ```{.python .input #dqn-the-ablation-3}
 %%tab pytorch, jax
@@ -409,9 +405,9 @@ for arm in arms:
         print(f'{arm:>17}, seed {seed}: ' + ' '.join(f'{x:3.0f}' for x in c))
 ```
 
-Checked this way, DQN's greedy policy sits mostly at a return of about 50 to 250 for the first 30,000 steps, with an occasional early check at 500, and then reaches 500 on most seeds between 35,000 and 45,000 steps. A good check is not final: some seeds later fall back by hundreds of points, as one seed of the printout does, and about half of the twenty did. Without a target network the greedy policy never lasts more than about 10 steps at any check, so training longer does not rescue it. Although DQN trains on each stored transition many times, it needs more environment steps to balance the pole for the full episode than PPO with four epochs per batch needed in :numref:`sec_ppo`.
+这样核对时，DQN 的贪心策略在前 30,000 步大多停在大约 50 到 250 的回报上，偶尔有一次早期核对达到 500，然后在 35,000 到 45,000 步之间在大多数种子上达到 500。一次好的核对不是终局：有些种子后来回落几百点，打印输出里的一个种子就是这样，二十个里大约一半如此。没有目标网络时，贪心策略在任何一次核对上都持续不了大约 10 步，因此把训练拉长也救不了它。尽管 DQN 对每个存下的转移训练许多遍，它要平衡杆走完整个回合，需要的环境步仍多于 :numref:`sec_ppo` 里每个批量四轮的 PPO。
 
-A greedy return says how good the policy is, not whether the network knows how good it is. :citet:`Hasselt.Guez.Silver.2016` test a value estimate against the discounted return that the greedy policy actually earns, which is the quantity the estimate claims to predict. `audit` computes three numbers for a trained network: the greedy return over 100 episodes, the greedy policy's discounted return over 20 episodes (`d2l.evaluate` with `gamma`), and the estimate $\max_a Q_w(s_0, a)$. Episodes start close to the centered state, so the discounted return measures the value of $s_0$. Under the 500-step limit even a perfect policy earns only $(1 - \gamma^{500})/(1 - \gamma) \approx 99.3$, slightly less than the ceiling of the continuing task.
+一份贪心回报说出策略有多好，并不说出网络是否知道它有多好。:citet:`Hasselt.Guez.Silver.2016` 把价值估计拿去对贪心策略实际挣得的折扣回报做检验，那正是估计声称要预测的量。`audit` 为一个训练好的网络计算三个数：100 个回合上的贪心回报、贪心策略在 20 个回合上的折扣回报（带 `gamma` 的 `d2l.evaluate`），以及估计 $\max_a Q_w(s_0, a)$。回合从靠近居中状态的地方开始，因此折扣回报度量的是 $s_0$ 的价值。在 500 步的限制下，即便完美的策略也只挣得 $(1 - \gamma^{500})/(1 - \gamma) \approx 99.3$，略低于持续任务的上限。
 
 ```{.python .input #dqn-the-ablation-4}
 %%tab pytorch, jax
@@ -433,16 +429,16 @@ for arm in arms:
               f'{disc:5.1f}, max_a Q(s0) {v0:8.3g}')
 ```
 
-Where the greedy policy balances the pole, the estimate sits within about eight points of the discounted return that the policy earns, usually below it, because the values are still climbing at the end of the budget: the plot of the start-state value above has not leveled off. Where the greedy policy fails, which happened on about two seeds in five, the estimate is above what the policy earns, by more than 20 points on about half of such runs. With two actions, these failing runs are the only sign of the network promising more than its policy delivers, too few and too mixed with other errors to measure the effect. A cleaner test needs a maximum over more actions.
+在贪心策略平衡住杆的地方，估计落在策略挣得的折扣回报大约八点之内，通常低于它，因为价值在预算结束时仍在爬：上面起始状态价值的图还没有走平。在贪心策略失败的地方，大约五分之二的种子如此，估计高于策略挣得的，在大约一半这样的运行上高出 20 点以上。只有两个动作时，这些失败的运行是网络许诺多于其策略所交付的唯一迹象，太少，又和其他误差混在一起，测不出这个效应。更干净的检验需要对更多动作取最大值。
 
-## Overestimation
+## 过高估计（Overestimation）
 
-### The Maximization Bias in Numbers
+### 用数字看最大化偏差（The Maximization Bias in Numbers）
 :label:`subsec_dqn-max-bias`
 
-The target :eqref:`eq_dqn_target` maximizes estimated action values. For noisy estimates, $\mathbb{E}[\max_{a'}\hat{Q}(s',a')]\geq\max_{a'}\mathbb{E}[\hat{Q}(s',a')]$, with strict inequality when the noise can change which action is largest. :numref:`sec_qlearning` demonstrated this bias in a table, and :numref:`sec_regularized` showed that the hard maximum is the $\beta\to0$ limit of the soft backup with a uniform reference. With function approximation, the bias at one state feeds into the targets of the states that lead to it :cite:`Thrun.Schwartz.1993`.
+目标 :eqref:`eq_dqn_target` 对估计的动作价值取最大。对有噪声的估计，$\mathbb{E}[\max_{a'}\hat{Q}(s',a')]\geq\max_{a'}\mathbb{E}[\hat{Q}(s',a')]$，当噪声能够改变哪个动作最大时，不等式是严格的。:numref:`sec_qlearning` 在一张表里演示了这个偏差，:numref:`sec_regularized` 表明硬最大值是均匀参考下软备份（soft backup）的 $\beta\to0$ 极限。有了函数逼近，一个状态上的偏差会喂进通向它的那些状态的目标 :cite:`Thrun.Schwartz.1993`。
 
-The following simulation gives four actions the same true value of zero and adds independent unit noise to each estimate. The single estimator selects and evaluates an action with the same noisy values. The double estimator selects with one set of noisy values and evaluates with an independent second set :cite:`vanHasselt.2010`:
+下面的模拟给四个动作同一个真实价值零，并给每个估计加上独立的单位噪声。单估计器（single estimator）用同一组有噪声的值既选择又评估一个动作。双估计器（double estimator）用一组有噪声的值来选择，用独立的第二组来评估 :cite:`vanHasselt.2010`：
 
 ```{.python .input #dqn-the-max-bias-measured}
 %%tab pytorch, jax
@@ -455,20 +451,20 @@ print(f'select with one, evaluate with the other: '
       f'{second[np.arange(100_000), sel].mean():+.3f}')
 ```
 
-The maximum of four unit-noise estimates has an upward bias of about one unit. With independent estimates for selection and evaluation, the evaluator's noise has mean zero whichever action was selected, and the measured bias is near zero. :numref:`fig_rl_max_bias` shows that the single estimator's bias grows with the number of actions, while the independent double estimator stays at zero. A language model choosing its next token among $10^5$ actions would face a far larger bias from a maximum over noisy estimates, one of several reasons why language-model post-training uses policy gradients rather than a Q-network. A fixed dataset makes the bias worse still, because no new interaction corrects an overrated action (:numref:`sec_offline`).
+四个单位噪声估计的最大值有大约一个单位的向上偏差。选择和评估用独立的估计时，无论选中哪个动作，评估者的噪声均值都是零，测得的偏差接近零。:numref:`fig_rl_max_bias` 显示单估计器的偏差随动作数增长，而独立的双估计器停在零。一个语言模型（language model）在 $10^5$ 个动作里选下一个词元（token），会面对有噪声估计的最大值带来的大得多的偏差，这也是语言模型后训练（post-training）用策略梯度而不是 Q 网络的若干原因之一。一份固定的数据集（dataset）把偏差弄得更糟，因为没有新的交互来纠正一个被高估的动作（:numref:`sec_offline`）。
 
-![A maximum over noisy estimates is biased upward. Left: the distribution of the largest of four independent estimates of the same true value of zero, against the distribution of a single estimate; the maximum carries a measured bias of $1.03$. Right: the bias of the single estimator grows with the number of actions, while the bias of the independent double estimator, one set of estimates selecting the action and an independent set scoring it, is indistinguishable from zero throughout.](../img/mdl-rl-max-bias.svg)
+![对有噪声估计取最大值是向上有偏的。左：同一个真实价值为零的四个独立估计里最大的那个的分布，对照单个估计的分布；最大值带有测得的偏差 $1.03$。右：单估计器的偏差随动作数增长，而独立双估计器的偏差——一组估计选择动作，一组独立的估计给它打分——从头到尾都与零无法区分。](../img/mdl-rl-max-bias.svg)
 :label:`fig_rl_max_bias`
 
-### Double DQN
+### 双深度 Q 网络（Double DQN）
 :label:`subsec_dqn-double-dqn`
 
-The double estimator needs two value estimates, and DQN already has two networks. Double DQN :cite:`Hasselt.Guez.Silver.2016` selects the action with the online network and evaluates it with the target network:
+双估计器需要两份价值估计，而 DQN 已经有两个网络。双深度 Q 网络 :cite:`Hasselt.Guez.Silver.2016` 用在线网络选择动作，用目标网络评估它：
 
 $$y = r + \gamma\, \big(1 - \mathbf{1}(s' \textrm{ terminal})\big)\ Q_{w^-}\big(s',\ \underset{a'}{\mathrm{argmax}}\ Q_w(s', a')\big).$$
 :eqlabel:`eq_double_dqn`
 
-An action that the online network overrates by chance is then scored by a different network. The change needs no new network, only one more forward pass of the online network on $s'$. The two networks are not independent, since the copy is the online network of at most 125 gradient steps earlier, so Double DQN removes only part of the bias. If the evaluating estimate is correlated with the selecting one with coefficient $\rho$, the bias that remains is $\rho$ times that of the single estimator (exercise :exref:`ex_dqn-max-bias-closed-form`). The change to `q_step` is three lines:
+一个被在线网络偶然高估的动作，随后由另一个网络打分。这个改动不需要新的网络，只需要在线网络在 $s'$ 上再做一次前向传播。两个网络并不独立，因为副本至多是 125 个梯度步之前的在线网络，因此双深度 Q 网络只去掉一部分偏差。若评估用的估计与选择用的估计以系数 $\rho$ 相关，留下的偏差是单估计器的 $\rho$ 倍（练习 :exref:`ex_dqn-max-bias-closed-form`）。对 `q_step` 的改动是三行：
 
 ```{.python .input #dqn-double-dqn-in-three-lines-1}
 %%tab pytorch
@@ -490,9 +486,9 @@ def q_step_double(qnet, target, opt, obs, act, rew, next_obs, term):
         target(s), sel[:, None], -1).squeeze(-1), gamma))
 ```
 
-### Duplicated Actions
+### 重复的动作（Duplicated Actions）
 
-CartPole gives the maximum little to choose from. The bias of the larger of two independent unit-noise estimates is $1/\sqrt{\pi} \approx 0.56$, about half the four-action value, and the two-action estimates of the ablation are pulled the other way by the lag of the synchronizations. To see the bias on a trained network without changing the task, we offer each of CartPole's actions nine times. `make_env(copies=9)` exposes 18 actions, the size of the full Atari action set, and action $a$ pushes the cart the way action $a \bmod 2$ does; `make_qnet(seed, copies=9)` has 18 outputs. The duplicates change neither the optimal values nor the ceiling of 100. The 18 outputs are nine noisy estimates of each of two values, and the maximum in the target picks the luckiest of nine, the right panel of :numref:`fig_rl_max_bias` on a real network. The next cell trains DQN and Double DQN with 18 actions, and Double DQN with two, and audits every trained network; DQN with two actions is the arm of the ablation:
+CartPole 给最大值的选择很少。两个独立单位噪声估计里较大者的偏差是 $1/\sqrt{\pi} \approx 0.56$，大约是四动作时的一半，而消融里两个动作的估计被同步的滞后拉向另一边。要在一个训练好的网络上看见偏差、又不改变任务，我们把 CartPole 的每个动作提供九次。`make_env(copies=9)` 露出 18 个动作，这是完整 Atari 动作集的大小，动作 $a$ 按动作 $a \bmod 2$ 的方式推小车；`make_qnet(seed, copies=9)` 有 18 个输出。这些重复既不改变最优价值，也不改变 100 的上限。18 个输出是两个价值各自的九个有噪声估计，目标里的最大值挑出九个里最走运的那个，也就是 :numref:`fig_rl_max_bias` 的右图落在一个真实网络上。下一个单元格用 18 个动作训练 DQN 和双深度 Q 网络，并用两个动作训练双深度 Q 网络，然后审计每一个训练好的网络；两个动作的 DQN 就是消融的那个实验臂：
 
 ```{.python .input #dqn-double-dqn-in-three-lines-2}
 %%tab pytorch, jax
@@ -510,7 +506,7 @@ for name, (step, copies) in arms2.items():
                     for seed in range(num_seeds)]
 ```
 
-For each arm we print, per seed, the greedy return, the greedy policy's discounted return and the start-state estimate:
+对每个实验臂，我们按种子打印贪心回报、贪心策略的折扣回报和起始状态的估计：
 
 ```{.python .input #dqn-double-dqn-in-three-lines-3}
 %%tab pytorch, jax
@@ -522,7 +518,7 @@ for name in names:
                                      for row in res))
 ```
 
-The start-state estimates of the 18-action pair, against the ceiling, over training:
+18 个动作那一对的起始状态估计，对照上限，在训练过程中：
 
 ```{.python .input #dqn-duplicated-actions-1}
 %%tab pytorch, jax
@@ -532,215 +528,80 @@ d2l.plot_curves({name: d2l.on_grid(runs[name], grid, 2) for name in names[2:]},
                 reference=ceiling)
 ```
 
-With each action offered nine times, DQN's start-state estimate ends above the ceiling on every seed, typically 10 to 30 points above it. Where its greedy policy balances the pole and earns about 99, the estimate exceeds that return by about as much. No value the task allows lies above the ceiling, so the overestimation is certain without any further evaluation. In the plot, DQN's estimate crosses the ceiling before 40,000 steps and keeps rising, while Double DQN's stays near or below it. Double DQN's estimate ends 10 to 25 points lower on almost every seed, near the ceiling, although a seed whose policy fails can still overshoot. A few of the twenty 18-action DQN runs are still climbing at 50,000 steps, the bias feeding back through the bootstrap. With two actions the two targets agree within a few points, and at this budget neither arm's greedy return differs beyond the variation across seeds. On CartPole the double estimator makes the values more accurate without changing how well the greedy policy balances the pole.
+每个动作被提供九次时，DQN 的起始状态估计在每个种子上都结束在上限之上，通常高出 10 到 30 点。在它的贪心策略平衡住杆、挣得大约 99 的地方，估计超出那份回报大约同样多。任务允许的任何价值都不在上限之上，因此过高估计是确定的，不需要进一步评估。在图里，DQN 的估计在 40,000 步之前越过上限并继续上升，而双深度 Q 网络的估计停在它附近或之下。双深度 Q 网络的估计在几乎每个种子上都低 10 到 25 点，靠近上限，尽管一个策略失败的种子仍可能冲过去。二十次 18 动作的 DQN 运行里有几次在 50,000 步时仍在爬，偏差经由自举反馈回来。两个动作时，两个目标在几点之内一致，在这个预算上，哪个实验臂的贪心回报都不超出种子之间的变异。在 CartPole 上，双估计器让价值更准确，而不改变贪心策略把杆平衡得多好。
 
-We can now train a value network on transitions from any policy, replayed many times, with a frozen copy that keeps the targets still and a second estimate that keeps the maximum from inflating them. Both repairs assume that the maximum over actions can be computed: CartPole's two pushes and Atari's 18 joystick actions form a list. The torque of a motor is a number in an interval, and an argmax over it is an optimization problem of its own at every step. The next section keeps replay and the frozen copy, and replaces the maximum by a second network trained to propose the best action, which completes the off-policy column of :numref:`fig_rl_roadmap`.
+我们现在可以在来自任何策略的转移上训练一个价值网络，回放许多遍，用一份冻结副本让目标站着不动，再用第二份估计不让最大值把它们抬高。两种修补都假定对动作的最大值可以算出来：CartPole 的两下推动和 Atari 的 18 个手柄动作构成一张列表。电机的力矩是一个区间里的数，对它取 argmax 在每一步都是一个单独的优化问题。下一节保留回放和冻结副本，并用第二个受训来提出最佳动作的网络替换最大值，从而补全 :numref:`fig_rl_roadmap` 的异策略一列。
 
-## Summary
+## 小结
 
-A network in place of the Q-table combines function approximation, bootstrapping and off-policy data, and Baird's seven states show that this combination can diverge even when the true values are representable and no sampling noise is present. DQN keeps all three ingredients and repairs two couplings: a replay buffer breaks the correlation of consecutive transitions and reuses each of them many times, and a frozen target network holds the regression targets still between synchronizations. On CartPole, removing the frozen copy sends the start-state value past $10^8$; with it, the value climbs one synchronization at a time toward the ceiling of 100, and the greedy policy balances the pole for the full 500 steps on most seeds after 35,000 to 45,000 environment steps. The maximum in the target biases the values upward, more so the more actions it chooses among, and with each action offered nine times DQN's estimate ends above the ceiling on every seed. Double DQN selects the action with the online network and evaluates it with the frozen copy, which removes most of that bias at the cost of one extra forward pass.
+用网络替换 Q 表，就把函数逼近、自举和异策略数据合在一起，Baird 的七个状态表明，即便真实价值可以表示、也没有抽样噪声，这个组合仍可能发散。DQN 保留全部三种成分，并修补两种耦合：回放缓冲区打断连续转移的相关，并把每一个复用许多次；冻结的目标网络让回归目标在两次同步之间站着不动。在 CartPole 上，去掉冻结副本会把起始状态的价值送过 $10^8$；有了它，价值每次同步爬一截，朝向 100 的上限，贪心策略在大多数种子上于 35,000 到 45,000 个环境步之后把杆平衡满 500 步。目标里的最大值把价值向上偏，它在其中选择的动作越多，偏得越多；每个动作提供九次时，DQN 的估计在每个种子上都结束在上限之上。双深度 Q 网络用在线网络选择动作、用冻结副本评估它，以多一次前向传播的代价去掉这个偏差的大部分。
 
-## Exercises
+## 练习
 
-1. [code] **Baird under on-policy weighting.** The computation of Baird's
-   counterexample in :numref:`subsec_dqn-deadly-triad` weights the seven
-   states equally through `.mean(0)`. In matrix form, one sweep is
-   $\mathbf{w} \leftarrow \mathbf{w} + \alpha A \mathbf{w}$ with $\alpha = 0.01$ and
+1. [code] **同策略加权下的 Baird。** :numref:`subsec_dqn-deadly-triad` 里 Baird 反例的计算通过 `.mean(0)` 对七个状态等权。写成矩阵，一遍是 $\mathbf{w} \leftarrow \mathbf{w} + \alpha A \mathbf{w}$，$\alpha = 0.01$，并且
 
    $$A = \Phi^\top D (\gamma P - I) \Phi,$$
 
-   where $D$ is the diagonal matrix of the state weights and $P$ is the
-   transition matrix of the evaluated policy, every row of which puts all
-   probability on state 7.
-    1. Compute the eigenvalues of $A$ for $D = I/7$. Compare $1 + \alpha\lambda$,
-       for the eigenvalue $\lambda$ with the largest real part, with the
-       per-sweep growth factor of the sup norm of $\mathbf{w}$ late in a run
-       of $20{,}000$ sweeps.
-    1. The evaluated policy moves to state 7 and stays there, so its
-       visitation distribution puts all weight on state 7. Rerun the
-       iteration with this weighting. To which weights and which state values
-       does it converge, and how do these values compare with the true
-       values?
-    1. Mix the two weightings, $\mathbf{d} = (1 - p)\,\mathbf{1}/7 + p\,\mathbf{e}_7$,
-       and find by bisection the smallest $p$ for which no eigenvalue of $A$
-       has a positive real part, for $\gamma \in \{0.9, 0.95, 0.99\}$.
-       How does the amount of off-policy weight that the iteration tolerates depend on the
-       discount?
+   其中 $D$ 是状态权重的对角矩阵，$P$ 是被评估策略的转移矩阵，它的每一行都把全部概率放在状态 7 上。
+    1. 对 $D = I/7$ 计算 $A$ 的特征值（eigenvalue）。把实部最大的特征值 $\lambda$ 的 $1 + \alpha\lambda$，与一次 $20{,}000$ 遍运行后期 $\mathbf{w}$ 的上确界范数的每遍增长因子比较。
+    1. 被评估的策略移到状态 7 并留在那里，因此它的访问分布把全部权重放在状态 7 上。用这种加权重跑迭代。它收敛到哪些权重、哪些状态价值，这些价值与真实价值相比如何？
+    1. 混合两种加权，$\mathbf{d} = (1 - p)\,\mathbf{1}/7 + p\,\mathbf{e}_7$，用二分法（bisection）对 $\gamma \in \{0.9, 0.95, 0.99\}$ 找出使 $A$ 没有正实部特征值的最小 $p$。迭代能够容忍的异策略权重的量怎样依赖于折扣？
    :exlabel:`ex_dqn-baird-on-policy`
 
-1. **Terminated, not done.** `train_dqn` stores `float(terminated)`, so a
-   transition into CartPole's 500-step time limit still bootstraps. Consider
-   an implementation that stores `float(terminated or truncated)` instead.
-    1. Which stored transitions does the change affect while the greedy
-       policy still fails within a few hundred steps, and which once every
-       episode reaches the limit?
-    1. The observation contains no clock, so the network cannot tell a state
-       at step 499 from a similar balanced state at step 50. Model its
-       estimate on balanced states by a single number $q$, the value of a
-       one-state task that pays reward 1 at every step and is cut off after
-       $H$ steps. With the faulty mask, $H - 1$ of the $H$ transitions of an
-       episode have the target $1 + \gamma q$ and the last one has the
-       target $1$. Show that the fixed point of the averaged update is
-       $q = H / \big(H - \gamma (H - 1)\big)$, and evaluate it at $H = 500$
-       and $\gamma = 0.99$. The start-state value plot of
-       :numref:`subsec_dqn-ablation` marks $1/(1 - \gamma)$ as the ceiling.
-       Compare $q$ with the value of the start state of a 500-step episode
-       when the remaining time is known, $(1 - \gamma^{H})/(1 - \gamma)$.
-       Which of the two is the ceiling of the faulty implementation for a
-       network without a clock? What would a final estimate of $94$
-       indicate?
+1. **终止，而不是结束。** `train_dqn` 存的是 `float(terminated)`，因此进入 CartPole 500 步时限的转移仍然自举。考虑一个改为存 `float(terminated or truncated)` 的实现。
+    1. 当贪心策略仍在几百步内失败时，这个改动影响哪些存下的转移？一旦每个回合都到达限制，又影响哪些？
+    1. 观测（observation）里没有时钟，因此网络分不出第 499 步的一个状态和与它相似的、第 50 步的平衡状态。用单个数 $q$ 为它在平衡状态上的估计建模，这是一个单状态任务的价值：每一步付奖励 1，并在 $H$ 步后被切断。用错误的掩码，一个回合的 $H$ 个转移里有 $H - 1$ 个的目标是 $1 + \gamma q$，最后一个的目标是 $1$。证明平均更新的不动点（fixed point）是 $q = H / \big(H - \gamma (H - 1)\big)$，并在 $H = 500$、$\gamma = 0.99$ 处求值。:numref:`subsec_dqn-ablation` 的起始状态价值图把 $1/(1 - \gamma)$ 标为上限。把 $q$ 与剩余时间已知时一个 500 步回合的起始状态价值 $(1 - \gamma^{H})/(1 - \gamma)$ 比较。对一个没有时钟的网络，二者哪一个是错误实现的上限？一个最终估计 $94$ 会表明什么？
    :exlabel:`ex_dqn-terminated-not-done`
 
-1. [code] **Maximization bias in closed form.** Let the estimates
-   $X_1, \ldots, X_m$ of $m$ actions with the same true value $0$ be jointly
-   normal with variance $\sigma^2$ each.
-    1. For $m = 2$ and independent estimates, show that
-       $\mathbb{E}[\max(X_1, X_2)] = \sigma/\sqrt{\pi}$, using
-       $\max(x, y) = (x + y)/2 + |x - y|/2$.
-    1. The outputs of one network share its hidden layers, so their errors
-       are correlated. For $m = 2$ and correlation $c$ between $X_1$ and
-       $X_2$, show that the bias becomes $\sigma \sqrt{(1 - c)/\pi}$.
-    1. In Double DQN, the target network evaluates the action that the online
-       network selects, and the errors of the two networks are correlated.
-       Model the evaluating estimate of action $a$ as
-       $Y_a = \rho X_a + \sqrt{1 - \rho^2}\, Z_a$, where $Z_1, \ldots, Z_m$
-       have mean zero and variance $\sigma^2$ each and are independent of
-       $X_1, \ldots, X_m$, so that $Y_a$ has variance $\sigma^2$ and
-       correlation $\rho$ with $X_a$. Show that the bias of
-       $Y_{\mathrm{argmax}_a X_a}$ is $\rho\, \mathbb{E}[\max_a X_a]$.
-    1. Check parts (a) and (c) by modifying the simulation of
-       :numref:`subsec_dqn-max-bias`: use two actions, and draw the second
-       estimate as `rho * est + np.sqrt(1 - rho**2) * noise` with fresh
-       standard normal `noise`, for $\rho \in \{0, 0.5, 0.9\}$.
+1. [code] **最大化偏差的闭式。** 设 $m$ 个真实价值同为 $0$ 的动作的估计 $X_1, \ldots, X_m$ 联合正态，各自方差为 $\sigma^2$。
+    1. 对 $m = 2$ 且估计独立，用 $\max(x, y) = (x + y)/2 + |x - y|/2$ 证明 $\mathbb{E}[\max(X_1, X_2)] = \sigma/\sqrt{\pi}$。
+    1. 一个网络的输出共享它的隐藏层，因此它们的误差相关。对 $m = 2$、$X_1$ 与 $X_2$ 的相关为 $c$，证明偏差变成 $\sigma \sqrt{(1 - c)/\pi}$。
+    1. 在双深度 Q 网络里，目标网络评估在线网络选中的动作，两个网络的误差相关。把动作 $a$ 的评估估计建模为 $Y_a = \rho X_a + \sqrt{1 - \rho^2}\, Z_a$，其中 $Z_1, \ldots, Z_m$ 各自均值为零、方差为 $\sigma^2$，并且独立于 $X_1, \ldots, X_m$，于是 $Y_a$ 的方差为 $\sigma^2$，与 $X_a$ 的相关为 $\rho$。证明 $Y_{\mathrm{argmax}_a X_a}$ 的偏差是 $\rho\, \mathbb{E}[\max_a X_a]$。
+    1. 修改 :numref:`subsec_dqn-max-bias` 的模拟来核对 (a) 和 (c)：用两个动作，把第二份估计画成 `rho * est + np.sqrt(1 - rho**2) * noise`，`noise` 是新的标准正态，取 $\rho \in \{0, 0.5, 0.9\}$。
    :exlabel:`ex_dqn-max-bias-closed-form`
 
-1. [code] **Replay reuse and buffer capacity.** ● Once the buffer holds
-   `warmup` transitions, `train_dqn` takes one gradient step on
-   `batch_size` $= 128$ uniformly sampled transitions every `train_freq`
-   $= 2$ environment steps. With the default capacity, no transition is
-   evicted.
-    1. Show that a transition stored at step $t_0 \geq 1000$ is sampled about
-       $64 \ln(50{,}000/t_0)$ times in expectation over the run, and evaluate
-       this for $t_0 \in \{1000, 25{,}000, 49{,}000\}$. Data from which phase
-       of training dominate the updates?
-    1. With a capacity of 500 transitions, how often is a transition sampled
-       in expectation while it stays in the full buffer? Compare this with
-       part (a).
-    1. Set `buffer_size` to $500$ and to $5000$, and lower `warmup` to 500
-       for the smaller capacity, because `train_dqn` waits until the buffer
-       holds `warmup` transitions. Train one seed for each capacity and
-       compare the return curve and the start-state value trace with the
-       default run. At which stage of training does the damage appear?
-    1. A small buffer both correlates the transitions of a minibatch and
-       discards old states. To separate the two effects, keep the default
-       capacity and change `ReplayBuffer.sample` to return `batch_size`
-       consecutive transitions from a uniformly drawn start index. Compare
-       this run with the run at capacity 500. Which of the two effects
-       accounts for the damage of part (c)?
+1. [code] **回放的复用与缓冲区容量。** ● 一旦缓冲区持有 `warmup` 个转移，`train_dqn` 每 `train_freq` $= 2$ 个环境步，就在 `batch_size` $= 128$ 个均匀抽样的转移上做一次梯度步。默认容量下，没有转移被驱逐。
+    1. 证明一个在步 $t_0 \geq 1000$ 存下的转移，在整次运行的期望上大约被抽到 $64 \ln(50{,}000/t_0)$ 次，并对 $t_0 \in \{1000, 25{,}000, 49{,}000\}$ 求值。训练的哪个阶段的数据主导更新？
+    1. 容量为 500 个转移时，一个转移在它留在已满的缓冲区里的期间，期望上被抽到多少次？与 (a) 比较。
+    1. 把 `buffer_size` 设为 $500$ 和 $5000$，并对较小的容量把 `warmup` 降到 500，因为 `train_dqn` 要等到缓冲区持有 `warmup` 个转移。每种容量训练一个种子，把回报曲线和起始状态价值的轨迹与默认运行比较。损害出现在训练的哪个阶段？
+    1. 小缓冲区既让一个小批量的转移相关，又丢掉旧状态。为了分开这两种效应，保持默认容量，并改 `ReplayBuffer.sample`，使它从一个均匀抽出的起始下标返回 `batch_size` 个连续转移。把这次运行与容量 500 的运行比较。(c) 的损害由两种效应里的哪一种解释？
    :exlabel:`ex_dqn-shrink-buffer`
 
-1. [code] **The sync period.** ● `train_dqn` copies the online weights into
-   the target network every `sync_every` $= 250$ environment steps, which is
-   every 125 gradient steps.
-    1. :numref:`subsec_dqn-ablation` bounds every value after $n$
-       synchronizations by $(1 - \gamma^n)/(1 - \gamma)$. Evaluate this bound
-       at the end of the budget for `sync_every`
-       $\in \{10, 50, 250, 1000, 5000\}$, counting the synchronizations that
-       follow the first gradient step.
-    1. Rerun the DQN arm with these five values, two seeds each, and record
-       the greedy evaluation after the budget and the start-state value
-       trace. Which end of the sweep behaves like the run without a target
-       network? At which end does the bound of part (a) limit what the run
-       can reach?
-    1. The bound assumes that every value starts at zero and that the online
-       network fits its targets exactly between synchronizations. With
-       `sync_every` $= 250$, record $\max_a Q_w(s_0, a)$ just before each of
-       the first 40 synchronizations of one seed and plot it against the
-       bound. Where does the run first cross the bound, and which of the two
-       assumptions does the crossing violate?
+1. [code] **同步周期。** ● `train_dqn` 每 `sync_every` $= 250$ 个环境步把在线权重复制进目标网络，也就是每 125 个梯度步。
+    1. :numref:`subsec_dqn-ablation` 用 $(1 - \gamma^n)/(1 - \gamma)$ 给 $n$ 次同步之后的每个价值加界。对 `sync_every` $\in \{10, 50, 250, 1000, 5000\}$，在预算结束时求这个界，计入第一个梯度步之后的那些同步。
+    1. 用这五个值重跑 DQN 实验臂，每个两个种子，记录预算之后的贪心评估和起始状态价值的轨迹。遍历的哪一端表现得像没有目标网络的运行？(a) 的界在哪一端限制运行能够到达的地方？
+    1. 这个界假定每个价值从零开始，并且在线网络在两次同步之间精确拟合它的目标。取 `sync_every` $= 250$，记录一个种子在前 40 次同步的每一次之前的 $\max_a Q_w(s_0, a)$，并对照这个界作图。运行第一次在哪里越过这个界，越过违反了两个假定里的哪一个？
    :exlabel:`ex_dqn-sync-period`
 
-1. **n-step targets from replay.** ● Several successors of DQN replace the
-   one-step target :eqref:`eq_dqn_target` by an $n$-step target, the
-   $n$-step return of :numref:`sec_actorcritic` with a maximum at its end,
+1. **来自回放的 $n$ 步目标。** ● DQN 的若干后继者把一步目标 :eqref:`eq_dqn_target` 换成一个 $n$ 步目标，即 :numref:`sec_actorcritic` 的 $n$ 步回报，末尾带一个最大值，
 
    $$y^{(n)}_t = \sum_{i=0}^{n-1} \gamma^i r_{t+i} + \gamma^n \max_{a'} Q_{w^-}(s_{t+n}, a'),$$
 
-   written here for an episode that continues past step $t + n$.
-    1. `ReplayBuffer.sample` returns isolated transitions. What must the
-       buffer store, and how must `sample` choose its indices, so that
-       $y^{(n)}_t$ can be formed?
-    1. Write $y^{(n)}_t$ for an episode that terminates at step $t + j$ with
-       $j < n$. How does it change when the episode is truncated at step
-       $t + j$ instead?
-    1. The actions $a_{t+1}, \ldots, a_{t+n-1}$ were chosen by the
-       $\epsilon$-greedy behavior policy of an older network. For $n = 2$ and
-       $Q_{w^-} = Q^*$, write $\mathbb{E}[y^{(2)}_t \mid s_t, a_t]$ and show that it
-       equals the one-step target of $Q^*$ only if $a_{t+1}$ is greedy for
-       $Q^*$ with probability one. Which policy's value does the $n$-step
-       target estimate?
-    1. The $n$-step returns of :numref:`sec_actorcritic` did not raise the
-       question of part (c). Why not?
+   这里写的是一个在步 $t + n$ 之后仍继续的回合。
+    1. `ReplayBuffer.sample` 返回孤立的转移。缓冲区必须存什么，`sample` 必须怎样选择它的下标，才能构成 $y^{(n)}_t$？
+    1. 为一个在步 $t + j$、$j < n$ 处终止的回合写出 $y^{(n)}_t$。若回合改为在步 $t + j$ 被截断，它怎样改变？
+    1. 动作 $a_{t+1}, \ldots, a_{t+n-1}$ 是由一个更旧网络的 $\epsilon$-贪心行为策略选择的。对 $n = 2$ 且 $Q_{w^-} = Q^*$，写出 $\mathbb{E}[y^{(2)}_t \mid s_t, a_t]$，并证明它等于 $Q^*$ 的一步目标，仅当 $a_{t+1}$ 以概率一是 $Q^*$ 的贪心动作。$n$ 步目标估计的是哪个策略的价值？
+    1. :numref:`sec_actorcritic` 的 $n$ 步回报没有提出 (c) 的问题。为什么？
    :exlabel:`ex_dqn-nstep-replay`
 
-1. [code] **Baird with a target network.** ●● DQN computes its bootstrap
-   from a frozen copy of the weights. In the computation of Baird's
-   counterexample in :numref:`subsec_dqn-deadly-triad`, compute `delta` from
-   a copy `w_target` as `gamma * (Phi @ w_target)[6] - Phi @ w`, and set
-   `w_target = w.copy()` every $k$ sweeps.
-    1. Run $100{,}000$ sweeps for $k \in \{1, 10, 30, 100, 300, 1000\}$ and
-       plot both the sup norm of $\mathbf{w}$ and the largest value error
-       $\max_i |(\Phi \mathbf{w})_i|$. For which $k$ does the iteration
-       converge, and how does its speed depend on $k$? Why does the sup norm
-       of $\mathbf{w}$ not approach zero where the values do?
-    1. Show that the seven rows of `Phi` are linearly independent, so that
-       every vector of target values is represented exactly by some
-       $\mathbf{w}$. Deduce that if the regression between two
-       synchronizations were solved exactly, each synchronization would map
-       the values $\mathbf{v}$ to $\gamma P \mathbf{v}$ under every positive
-       state weighting. Use this to explain both ends of part (a).
-    1. In the counterexample of Tsitsiklis and Van Roy, two nonterminal
-       states have values $w$ and $2w$ for one weight $w$, and every reward is
-       zero. The first state moves to the second, and the second stays where
-       it is with probability $1 - \xi$ and terminates otherwise. Weight both
-       states equally. Show that exact least-squares regression to the targets
-       of a frozen weight $w_k$ gives
-       $w_{k+1} = \gamma (6 - 4\xi)\, w_k / 5$, and that the semi-gradient
-       iteration without a target network diverges under the same condition
-       on $\gamma$ and $\xi$.
-    1. Both examples contain all three ingredients of the triad. Which
-       property of the function class separates the example that a target
-       network repairs from the one that it cannot repair?
+1. [code] **带目标网络的 Baird。** ●● DQN 从权重的一份冻结副本计算它的自举。在 :numref:`subsec_dqn-deadly-triad` 的 Baird 反例计算里，从一份副本 `w_target` 计算 `delta`，即 `gamma * (Phi @ w_target)[6] - Phi @ w`，并每 $k$ 遍设 `w_target = w.copy()`。
+    1. 对 $k \in \{1, 10, 30, 100, 300, 1000\}$ 跑 $100{,}000$ 遍，并同时画出 $\mathbf{w}$ 的上确界范数和最大价值误差 $\max_i |(\Phi \mathbf{w})_i|$。对哪些 $k$ 迭代收敛，它的速度怎样依赖于 $k$？为什么在价值趋于零的地方，$\mathbf{w}$ 的上确界范数不趋于零？
+    1. 证明 `Phi` 的七行线性无关（linearly independent），因此每一个目标价值向量都由某个 $\mathbf{w}$ 精确表示。由此推出：若两次同步之间的回归被精确解出，每一次同步都会在每一种正的状态加权下把价值 $\mathbf{v}$ 映到 $\gamma P \mathbf{v}$。用这一点解释 (a) 的两端。
+    1. 在 Tsitsiklis 与 Van Roy 的反例里，两个非终止状态对一个权重 $w$ 的价值是 $w$ 和 $2w$，每一份奖励都是零。第一个状态移到第二个，第二个以概率 $1 - \xi$ 留在原地，否则终止。对两个状态等权。证明：对一个冻结权重 $w_k$ 的目标做精确最小二乘回归，给出 $w_{k+1} = \gamma (6 - 4\xi)\, w_k / 5$，并且没有目标网络的半梯度迭代在同样的 $\gamma$ 与 $\xi$ 条件下发散。
+    1. 两个例子都含有三元组的全部三种成分。函数类的哪个性质把目标网络能够修补的例子和它不能修补的例子分开？
 
-    *Adapted from Richard S. Sutton and Andrew G. Barto,
-    [Reinforcement Learning: An Introduction](http://incompleteideas.net/book/RLbook2020.pdf),
-    Example 11.1.*
+    *改编自 Richard S. Sutton 与 Andrew G. Barto 的[《强化学习导论》](http://incompleteideas.net/book/RLbook2020.pdf)，例 11.1。*
    :exlabel:`ex_dqn-baird-target-network`
 
-1. [extended] **LayerNorm instead of a target network.** ●●
-   :citet:`Gallici.Fellows.Ellis.ea.2025` prove that a sufficiently wide
-   Q-network with LayerNorm, trained with an $\ell_2$ penalty on its
-   final-layer weights, satisfies a stability condition for
-   temporal-difference learning without a target network, even on off-policy
-   data. In their experiments, LayerNorm alone sufficed in every environment
-   except Baird's counterexample.
-    1. Insert a LayerNorm after each hidden linear layer of `make_qnet`,
-       before the ReLU, and rerun the arm without a target network on three
-       seeds. Compare the start-state value traces and the greedy evaluations
-       with both arms of :numref:`subsec_dqn-ablation`.
-    1. Add the same layers to the DQN arm, which keeps its target network.
-       What does LayerNorm change there?
-    1. If a seed of part (a) still diverges, add an $\ell_2$ penalty on the
-       weights of the last linear layer and find the smallest coefficient
-       that prevents divergence. What does a large coefficient do to the
-       learned values?
-    1. The theorem concerns sufficiently wide networks and a regularized
-       update. Which of its assumptions does your experiment satisfy? Which
-       outcomes of parts (a) to (c) would contradict the paper's claim, and
-       which would only fall outside its scope?
+1. [extended] **用 LayerNorm 代替目标网络。** ●●
+   :citet:`Gallici.Fellows.Ellis.ea.2025` 证明，一个足够宽的、带层归一化（layer normalization, LayerNorm）的 Q 网络，若在最后一层的权重上加 $\ell_2$ 惩罚（penalty）来训练，就满足没有目标网络的时序差分学习的一个稳定性条件，即便在异策略数据上也是如此。在他们的实验里，除了 Baird 的反例，每个环境里只图层归一化就够了。
+    1. 在 `make_qnet` 的每个隐藏线性层之后、ReLU 之前插入一个 LayerNorm，并在三个种子上重跑没有目标网络的实验臂。把起始状态价值的轨迹和贪心评估与 :numref:`subsec_dqn-ablation` 的两个实验臂比较。
+    1. 把同样的层加到保留目标网络的 DQN 实验臂上。层归一化在那里改变什么？
+    1. 若 (a) 的一个种子仍然发散，在最后一层线性层的权重上加 $\ell_2$ 惩罚，并找出防止发散的最小系数。一个大系数对学到的价值做什么？
+    1. 定理关心的是足够宽的网络和一次正则化（regularized）的更新。你的实验满足它的哪些假定？(a) 到 (c) 的哪些结果会与论文的主张矛盾，哪些只是落在它的范围之外？
    :exlabel:`ex_dqn-layernorm`
 
-[Discussions](https://d2l.discourse.group/t/36804)
+[讨论](https://d2l.discourse.group/t/36804)
 
 <!-- slides -->
 
@@ -748,17 +609,17 @@ A network in place of the Q-table combines function approximation, bootstrapping
 ::: {.cover}
 [Dive into Deep Learning · §15.4]{.kicker}
 
-Deep Q-Networks, Replay Buffers, and Double DQN<br>**the deadly triad · Baird's counterexample · experience replay · target networks · maximization bias · Double DQN**
+深度 Q 网络、回放缓冲区与双深度 Q 网络（Deep Q-Networks, Replay Buffers, and Double DQN）<br>**致命三元组 · Baird 的反例 · 经验回放 · 目标网络 · 最大化偏差 · 双深度 Q 网络**
 :::
 :::
 
-::: {.slide title="Why Naive Neural Q-Learning Explodes Past 10^8"}
-[Motivation]{.kicker}
+::: {.slide title="为什么朴素的神经 Q 学习会炸过 10^8（Why Naive Neural Q-Learning Explodes Past 10^8）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Runaway feedback loop:** On CartPole ($V^\infty = 100$ at $\gamma = 0.99$), regressing $Q_w(s, a)$ directly onto $1 + \gamma \max_{a'} Q_w(s', a')$ lifts $Q_w(s', \cdot)$ via shared weights, driving predictions past **$10^8$** while greedy return collapses to $\sim 9$.
-- **The DQN breakthrough (Mnih et al., 2015):** Experience replay and a frozen target network $Q_{w^-}$ stabilize off-policy value learning.
+- **失控的反馈环：** 在 CartPole 上（$\gamma = 0.99$ 时 $V^\infty = 100$），把 $Q_w(s, a)$ 直接回归到 $1 + \gamma \max_{a'} Q_w(s', a')$，会经由共享权重抬起 $Q_w(s', \cdot)$，把预测送过 **$10^8$**，同时贪心回报塌到约 $9$。
+- **DQN 的突破（Mnih 等人，2015）：** 经验回放和一份冻结的目标网络 $Q_{w^-}$ 稳住异策略的价值学习。
 :::
 
 ::: {.col .fig .big}
@@ -767,15 +628,15 @@ Deep Q-Networks, Replay Buffers, and Double DQN<br>**the deadly triad · Baird's
 :::
 :::
 
-::: {.slide title="Why Semi-Gradient Backups Conflict with Least Squares"}
-[Sources of Instability]{.kicker}
+::: {.slide title="为什么半梯度备份与最小二乘冲突（Why Semi-Gradient Backups Conflict with Least Squares）"}
+[不稳定的来源]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$y = r + \gamma\, \big(1 - \mathbf{1}(s' \textrm{ terminal})\big) \max_{a'} Q_w(s', a')$$
 
-- **Moving targets:** Semi-gradient steps hold $y$ fixed while updating $w$, so they are not gradient descent on any fixed loss.
-- **Norm mismatch:** The Bellman backup contracts in the supremum norm $\|\cdot\|_\infty$, whereas neural regression projects in a visitation-weighted $L_2(d)$ norm that can expand $\|\cdot\|_\infty$.
+- **移动的目标：** 半梯度步在更新 $w$ 时把 $y$ 固定住，因此它们不是在任何一个固定损失上的梯度下降。
+- **范数不匹配：** Bellman 备份在上确界范数 $\|\cdot\|_\infty$ 里压缩，而神经回归在一个按访问加权的 $L_2(d)$ 范数里投影，这个范数可以放大 $\|\cdot\|_\infty$。
 :::
 
 ::: {.col .fig}
@@ -784,14 +645,14 @@ $$y = r + \gamma\, \big(1 - \mathbf{1}(s' \textrm{ terminal})\big) \max_{a'} Q_w
 :::
 :::
 
-::: {.slide title="The Deadly Triad and Baird's Counterexample"}
-[Fundamental Theory]{.kicker}
+::: {.slide title="致命三元组与 Baird 的反例（The Deadly Triad and Baird's Counterexample）"}
+[基本理论]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **The Deadly Triad (Sutton & Barto, 2018):** Instability arises when **function approximation**, **bootstrapping**, and **off-policy data** meet simultaneously.
-- **Baird's 7-State Counterexample (1995):** Linear value function $v = \Phi \mathbf{w}$ (8 weights, 7 states), zero rewards everywhere ($V^* = \mathbf{0}$, exactly representable by $\mathbf{w} = \mathbf{0}$), and exact expected updates (zero noise).
-- Under uniform off-policy state weighting while evaluating a policy that always jumps to state 7, $\|\mathbf{w}\|_\infty$ diverges exponentially from $10 \to 335$.
+- **致命三元组（Sutton 与 Barto，2018）：** 当**函数逼近**、**自举**和**异策略数据**同时相遇，不稳定就出现。
+- **Baird 的 7 状态反例（1995）：** 线性价值函数 $v = \Phi \mathbf{w}$（8 个权重，7 个状态），处处奖励为零（$V^* = \mathbf{0}$，恰好由 $\mathbf{w} = \mathbf{0}$ 表示），以及精确的期望更新（零噪声）。
+- 在均匀的异策略状态加权下评估一个总是跳到状态 7 的策略时，$\|\mathbf{w}\|_\infty$ 从 $10 \to 335$ 指数发散。
 :::
 
 ::: {.col .fig}
@@ -800,16 +661,16 @@ $$y = r + \gamma\, \big(1 - \mathbf{1}(s' \textrm{ terminal})\big) \max_{a'} Q_w
 :::
 :::
 
-::: {.slide title="Where Algorithms Live Inside the Deadly Triad"}
-[Algorithmic Taxonomy]{.kicker}
+::: {.slide title="算法住在致命三元组的哪里（Where Algorithms Live Inside the Deadly Triad）"}
+[算法分类]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Any Two Ingredients Can Converge:**
-  - *Bootstrapping + Off-Policy (No Network):* **Tabular Q-learning** converges by $\|\cdot\|_\infty$ contraction.
-  - *Function Approx + Bootstrapping (On-Policy):* **Linear TD($0$) / Actor-Critic** converges under the evaluated policy's steady-state distribution (Tsitsiklis & Van Roy, 1997).
-  - *Function Approx + Off-Policy (No Bootstrap):* **Behavior Cloning** is standard supervised learning on fixed targets.
-- **Center Intersection:** DQN and offline RL combine all three, requiring architectural stabilization.
+- **任意两种成分都可以收敛：**
+  - *自举 + 异策略（没有网络）：* **表格 Q 学习**靠 $\|\cdot\|_\infty$ 压缩收敛。
+  - *函数逼近 + 自举（同策略）：* **线性 TD($0$) / 演员–评论家**在被评估策略的稳态分布（steady-state distribution）下收敛（Tsitsiklis 与 Van Roy，1997）。
+  - *函数逼近 + 异策略（没有自举）：* **行为克隆**是对固定目标的标准监督学习。
+- **中心的交集：** DQN 和离线强化学习把三种合在一起，需要架构上的稳定化。
 :::
 
 ::: {.col .fig}
@@ -818,13 +679,13 @@ $$y = r + \gamma\, \big(1 - \mathbf{1}(s' \textrm{ terminal})\big) \max_{a'} Q_w
 :::
 :::
 
-::: {.slide title="Two Architectural Devices: Replay and Target Networks"}
-[DQN Architecture]{.kicker}
+::: {.slide title="两件架构装置：回放与目标网络（Two Architectural Devices: Replay and Target Networks）"}
+[DQN 的架构]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Device 1 — Experience Replay Buffer:** Stores transitions $(s, a, r, s', \textrm{term})$ in a circular ring and samples uniform minibatches, breaking temporal correlation and reusing each transition dozens of times.
-- **Device 2 — Frozen Target Network ($Q_{w^-}$):** Computes the bootstrap $\max_{a'} Q_{w^-}(s', a')$ from a frozen copy of the weights synced only every $C = 250$ environment steps, holding targets stationary for $125$ gradient steps.
+- **装置 1 — 经验回放缓冲区：** 把转移 $(s, a, r, s', \textrm{term})$ 存在一个环里，并抽样均匀的小批量，打断时间相关，并把每个转移复用几十次。
+- **装置 2 — 冻结的目标网络（$Q_{w^-}$）：** 从只每 $C = 250$ 个环境步同步一次的权重副本计算自举 $\max_{a'} Q_{w^-}(s', a')$，让目标在 $125$ 个梯度步里保持静止。
 :::
 
 ::: {.col .fig}
@@ -833,12 +694,12 @@ $$y = r + \gamma\, \big(1 - \mathbf{1}(s' \textrm{ terminal})\big) \max_{a'} Q_w
 :::
 :::
 
-::: {.slide title="Experience Replay: Preallocated Ring Buffer" layout="tight"}
-[Replay Mechanics]{.kicker}
+::: {.slide title="经验回放：预先分配的环形缓冲区（Experience Replay: Preallocated Ring Buffer）" layout="tight"}
+[回放的机制]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Circular ring buffer ($200{,}000$ slots):** Overwrites oldest transitions at `ptr = (ptr + 1) % cap` and samples uniform minibatches of $128$ uncorrelated 1-step fragments.
+- **环形缓冲区（$200{,}000$ 个槽）：** 在 `ptr = (ptr + 1) % cap` 处覆盖最旧的转移，并抽样 $128$ 个不相关的 1 步片段的均匀小批量。
 
 :::
 
@@ -848,48 +709,48 @@ $$y = r + \gamma\, \big(1 - \mathbf{1}(s' \textrm{ terminal})\big) \max_{a'} Q_w
 :::
 :::
 
-::: {.slide title="Experience Replay: Preallocated Ring Buffer (Code)" layout="tight"}
-[Replay Mechanics]{.kicker}
+::: {.slide title="经验回放：预先分配的环形缓冲区（代码）（Experience Replay: Preallocated Ring Buffer (Code)）" layout="tight"}
+[回放的机制]{.kicker}
 
 @dqn-replay-and-the-off-policy-licence
 
 :::
 
-::: {.slide title="Target Network Regression with Clipped Huber Loss"}
-[Update Implementation]{.kicker}
+::: {.slide title="带裁剪 Huber 损失的目标网络回归（Target Network Regression with Clipped Huber Loss）"}
+[更新的实现]{.kicker}
 
-Between syncs (every $C = 250$ steps), $Q_w$ solves a stationary Huber regression, gradient norm clipped at `10.0`:
+两次同步之间（每 $C = 250$ 步），$Q_w$ 解一个静止的 Huber 回归，梯度范数裁剪在 `10.0`：
 
 @dqn-the-target-network-1
 :::
 
-::: {.slide title="The DQN Training Loop on CartPole" layout="tight"}
-[Training Loop]{.kicker}
+::: {.slide title="CartPole 上的 DQN 训练循环（The DQN Training Loop on CartPole）" layout="tight"}
+[训练循环]{.kicker}
 
-After a $1{,}000$-step warm-up, `train_dqn` acts $\epsilon$-greedily ($\epsilon: 1.0 \to 0.05$ over $10\text{k}$ steps), updates every `train_freq = 2` steps, and syncs $w^- \leftarrow w$ every `sync_every = 250` steps (or every step when `use_target=False`):
+经过 $1{,}000$ 步预热之后，`train_dqn` 做 $\epsilon$-贪心（$\epsilon$ 在 $10\text{k}$ 步上从 $1.0 \to 0.05$），每 `train_freq = 2` 步更新一次，并每 `sync_every = 250` 步同步 $w^- \leftarrow w$（`use_target=False` 时则每一步同步）：
 
 @-dqn-the-training-loop-1[1-6]
 :::
 
-::: {.slide title="The DQN Training Loop on CartPole (cont.)" layout="tight"}
-[Training Loop]{.kicker}
+::: {.slide title="CartPole 上的 DQN 训练循环（续）（The DQN Training Loop on CartPole (cont.)）" layout="tight"}
+[训练循环]{.kicker}
 
-Each environment step acts, stores the transition, and then trains and syncs on their schedules:
+每个环境步先行动、存下转移，再按各自的日程训练和同步：
 
 @dqn-the-training-loop-1[7-]
 
 ::: {.d2l-note .rule}
-Always store `float(terminated)`, never `terminated or truncated`, so that episodes reaching CartPole's 500-step time limit still bootstrap their continuation value.
+始终存 `float(terminated)`，绝不存 `terminated or truncated`，这样到达 CartPole 500 步时限的回合仍然自举它们的后续价值。
 :::
 :::
 
-::: {.slide title="Ablation: Behavior Returns With and Without Target Sync"}
-[Target Network Ablation]{.kicker}
+::: {.slide title="消融：有无目标同步时的行为回报（Ablation: Behavior Returns With and Without Target Sync）"}
+[目标网络的消融]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- With the frozen target network refreshed every $250$ steps (**DQN**), every seed climbs from the random policy's return ($\sim 20$) to hundreds of steps (with $\epsilon = 0.05$ exploration still randomizing $1$ in $20$ actions).
-- **Without a target network** (`use_target=False`, syncing after every step), the policy collapses to $\sim 9$ steps on every seed and never recovers.
+- 冻结的目标网络每 $250$ 步刷新一次（**DQN**）时，每个种子都从随机策略的回报（约 $20$）爬到几百步（$\epsilon = 0.05$ 的探索仍然把 $20$ 步里的 $1$ 步随机化）。
+- **没有目标网络**（`use_target=False`，每一步之后同步）时，策略在每个种子上都塌到约 $9$ 步，再也不恢复。
 :::
 
 ::: {.col .fig}
@@ -898,15 +759,15 @@ Always store `float(terminated)`, never `terminated or truncated`, so that episo
 :::
 :::
 
-::: {.slide title="Bounding Value Propagation Across Target Syncs"}
-[Why the Target Network Works]{.kicker}
+::: {.slide title="跨目标同步给价值传播加界（Bounding Value Propagation Across Target Syncs）"}
+[目标网络为什么起作用]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Without a target network, shared weights lift $Q_w(s', \cdot)$ alongside $Q_w(s, a)$, driving $\max_a Q_w(s_0, a) > 10^8$.
-- **Synchronization Bound:** If values start at $0$ and fit targets exactly between syncs, after $n$ syncs with $r=1$ no value can exceed:
+- 没有目标网络时，共享权重在抬起 $Q_w(s, a)$ 的同时也抬起 $Q_w(s', \cdot)$，把 $\max_a Q_w(s_0, a)$ 送到 $10^8$ 之上。
+- **同步界：** 若价值从 $0$ 开始，并在两次同步之间精确拟合目标，那么 $r=1$ 时 $n$ 次同步之后没有价值能超过：
   $$Q \le \sum_{k=0}^{n-1} \gamma^k = \frac{1 - \gamma^n}{1 - \gamma}$$
-- Over $50{,}000$ steps ($n \approx 196$ syncs after warm-up), the bound is $\approx 86$; neural generalization lifts $\max_a Q_w(s_0, a)$ just above this curve toward the true ceiling $100$.
+- 在 $50{,}000$ 步上（预热之后 $n \approx 196$ 次同步），这个界约为 $86$；神经泛化把 $\max_a Q_w(s_0, a)$ 抬到这条曲线稍上，朝向真实上限 $100$。
 :::
 
 ::: {.col .fig}
@@ -915,35 +776,35 @@ Always store `float(terminated)`, never `terminated or truncated`, so that episo
 :::
 :::
 
-::: {.slide title="Periodic Greedy Evaluation at Fixed Step Budgets"}
-[Policy Evaluation]{.kicker}
+::: {.slide title="在固定的步数预算上做周期性的贪心评估（Periodic Greedy Evaluation at Fixed Step Budgets）"}
+[策略评估]{.kicker}
 
-Training return curves mix exploratory $\epsilon$-greedy actions with policy improvements. Evaluating the deterministic **greedy policy** ($\operatorname{argmax}_a Q_w(s, a)$) for 10 episodes at fixed $5{,}000$-step milestones provides an unbiased progress trace:
+训练回报曲线把探索性的 $\epsilon$-贪心动作和策略的改进混在一起。在固定的 $5{,}000$ 步里程碑上，把确定性的**贪心策略**（$\operatorname{argmax}_a Q_w(s, a)$）评估 10 个回合，给出一条无偏的进展轨迹：
 
 @!dqn-the-ablation-3
 
-- **DQN Progress:** Greedy returns sit around $50$–$250$ for the first $30{,}000$ steps, then reach the $500$-step ceiling on most seeds between $35{,}000$ and $45{,}000$ steps (though some seeds temporarily drop back).
-- **No Target Network:** Never exceeds $\sim 10$ steps at any evaluation checkpoint across the entire $50{,}000$-step run.
+- **DQN 的进展：** 贪心回报在前 $30{,}000$ 步大约停在 $50$–$250$，然后在 $35{,}000$ 到 $45{,}000$ 步之间于大多数种子上到达 $500$ 步的上限（尽管有些种子会暂时掉回去）。
+- **没有目标网络：** 在整个 $50{,}000$ 步的运行里，任何一次评估检查点都不超过约 $10$ 步。
 :::
 
-::: {.slide title="Auditing Value Estimates Against Realized Returns"}
-[Value Calibration]{.kicker}
+::: {.slide title="用实现的回报审计价值估计（Auditing Value Estimates Against Realized Returns）"}
+[价值校准]{.kicker}
 
-A high greedy return shows that the *argmax ranking* is good, not that the *value predictions* are accurate. Following van Hasselt, Guez, & Silver (2016), `audit` compares $\max_a Q_w(s_0, a)$ against the policy's actual 500-step discounted return ($(1 - 0.99^{500})/0.01 \approx 99.3$ ceiling):
+高的贪心回报表明*argmax 的排序*是好的，并不表明*价值预测*是准的。遵循 van Hasselt、Guez 与 Silver（2016），`audit` 把 $\max_a Q_w(s_0, a)$ 与策略实际的 500 步折扣回报比较（上限 $(1 - 0.99^{500})/0.01 \approx 99.3$）：
 
 @!dqn-the-ablation-4
 
-- On solved seeds, $Q_w(s_0, a)$ sits within $\sim 8$ points of $99.3$; on failed seeds (where the policy drops the pole early), the network often **overestimates** its own discounted return by $20+$ points.
+- 在解出的种子上，$Q_w(s_0, a)$ 落在 $99.3$ 的约 $8$ 点之内；在失败的种子上（策略早早掉了杆），网络常常把自己的折扣回报**过高估计** $20$ 点以上。
 :::
 
-::: {.slide title="Maximization Bias: Why Taking the Max Overestimates"}
-[Overestimation Bias]{.kicker}
+::: {.slide title="最大化偏差：为什么取最大会过高估计（Maximization Bias: Why Taking the Max Overestimates）"}
+[过高估计偏差]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- By Jensen's inequality, the maximum of noisy estimates is biased upward: $\mathbb{E}[\max_a \hat{Q}(s', a)] \ge \max_a \mathbb{E}[\hat{Q}(s', a)]$ (Thrun & Schwartz, 1993).
-- For $m = 4$ actions with true value $0$ and independent $\mathcal{N}(0, 1)$ noise, the single estimator $\max_a \hat{Q}(a)$ averages **$+1.03$**.
-- **The Double Estimator (van Hasselt, 2010):** Selecting $a^\star = \operatorname{argmax}_a \hat{Q}^{(1)}(a)$ with one estimate and evaluating $\hat{Q}^{(2)}(a^\star)$ with an independent second estimate has expectation **$0.000$** for any number of actions $m$.
+- 由 Jensen 不等式（Jensen's inequality），有噪声估计的最大值向上有偏：$\mathbb{E}[\max_a \hat{Q}(s', a)] \ge \max_a \mathbb{E}[\hat{Q}(s', a)]$（Thrun 与 Schwartz，1993）。
+- 对 $m = 4$ 个真实价值为 $0$、带独立 $\mathcal{N}(0, 1)$ 噪声的动作，单估计器 $\max_a \hat{Q}(a)$ 的平均是 **$+1.03$**。
+- **双估计器（van Hasselt，2010）：** 用一份估计选择 $a^\star = \operatorname{argmax}_a \hat{Q}^{(1)}(a)$，再用一份独立的第二估计评估 $\hat{Q}^{(2)}(a^\star)$，对任何动作数 $m$ 的期望都是 **$0.000$**。
 :::
 
 ::: {.col .fig}
@@ -952,14 +813,14 @@ A high greedy return shows that the *argmax ranking* is good, not that the *valu
 :::
 :::
 
-::: {.slide title="Double DQN: Decoupling Selection from Evaluation"}
-[Double DQN]{.kicker}
+::: {.slide title="双深度 Q 网络：把选择和评估拆开（Double DQN: Decoupling Selection from Evaluation）"}
+[双深度 Q 网络]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$y^{\textrm{DDQN}} = r + \gamma\,(1 - \textrm{term})\, Q_{w^-}\Big(s',\ \underset{a'}{\operatorname{argmax}}\, Q_w(s', a')\Big)$$
 
-- **Decoupled selection & evaluation (van Hasselt et al., 2016):** Reuses online network $Q_w$ to *select* $a^\star$ and target network $Q_{w^-}$ to *evaluate* it.
+- **拆开的选择与评估（van Hasselt 等人，2016）：** 复用在线网络 $Q_w$ 来*选择* $a^\star$，用目标网络 $Q_{w^-}$ 来*评估*它。
 
 @dqn-double-dqn-in-three-lines-1
 :::
@@ -970,23 +831,23 @@ $$y^{\textrm{DDQN}} = r + \gamma\,(1 - \textrm{term})\, Q_{w^-}\Big(s',\ \unders
 :::
 :::
 
-::: {.slide title="Exposing Overestimation with 18 Duplicated Actions"}
-[18-Action Audit]{.kicker}
+::: {.slide title="用 18 个重复动作暴露过高估计（Exposing Overestimation with 18 Duplicated Actions）"}
+[18 个动作的审计]{.kicker}
 
-Offering each of CartPole's 2 pushes $9$ times (`copies=9`, 18 actions—the size of the Atari action set) leaves $Q^*$ and the ceiling $V^\infty = 100$ unchanged, but forces $\max_{a'}$ to pick the luckiest of $9$ noisy action heads:
+把 CartPole 的 2 下推动各提供 $9$ 次（`copies=9`，18 个动作，即 Atari 动作集的大小），$Q^*$ 和上限 $V^\infty = 100$ 都不变，但迫使 $\max_{a'}$ 挑出 $9$ 个有噪声的动作头里最走运的那个：
 
 @!dqn-double-dqn-in-three-lines-3
 
-- With 18 actions, **standard DQN ends $10$ to $30$ points above the impossible ceiling of $100$ on every seed**, whereas **Double DQN** pulls the estimates down by $10$–$25$ points to stay near $100$.
+- 有 18 个动作时，**标准 DQN 在每个种子上都结束在不可能的上限 $100$ 之上 10 到 30 点**，而**双深度 Q 网络**把估计拉低 $10$–$25$ 点，停在 $100$ 附近。
 :::
 
-::: {.slide title="Double DQN Holds 18-Action Estimates Near the Ceiling"}
-[Value Trajectory Comparison]{.kicker}
+::: {.slide title="双深度 Q 网络把 18 动作的估计按在上限附近（Double DQN Holds 18-Action Estimates Near the Ceiling）"}
+[价值轨迹的比较]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Tracking $\max_a Q_w(s_0, a)$ across training on the 18-action CartPole task shows standard DQN crossing the theoretical ceiling of $100$ before $40{,}000$ steps and continuing to climb as maximization bias feeds back through the bootstrap.
-- Double DQN's decoupled target keeps the value trajectory bounded near the true continuing ceiling of $100$.
+- 在 18 动作的 CartPole 任务上跟踪训练过程中的 $\max_a Q_w(s_0, a)$，标准 DQN 在 $40{,}000$ 步之前越过理论上限 $100$，并随着最大化偏差经由自举反馈而继续爬。
+- 双深度 Q 网络拆开的目标把价值轨迹限制在真实的持续上限 $100$ 附近。
 :::
 
 ::: {.col .fig}
@@ -995,31 +856,31 @@ Offering each of CartPole's 2 pushes $9$ times (`copies=9`, 18 actions—the siz
 :::
 :::
 
-::: {.slide title="Concept Check: Triad, Sync Rates, and Token Spaces"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：三元组、同步速率与词元空间（Concept Check: Triad, Sync Rates, and Token Spaces）"}
+[检查你的理解]{.kicker}
 
-Work through these three design questions:
+把下面三个设计问题做一遍：
 
-1. **Triad Identification:** Which ingredient(s) of the deadly triad are absent in (a) Tabular Q-learning, (b) On-policy REINFORCE with a neural network, and (c) Behavior Cloning?
-2. **Slowing the Sync Period:** If we increase `sync_every` from $C = 250$ to $C = 1{,}000$ on our $50{,}000$-step budget ($1{,}000$-step warm-up), what is the theoretical upper bound $(1 - \gamma^n)/(1 - \gamma)$ on $Q(s_0, a)$ after $n = 49$ syncs at $\gamma = 0.99$?
-3. **Q-Learning for LLMs:** Why don't we train a standard DQN over a language model's vocabulary of $m = 10^5$ tokens?
+1. **辨认三元组：** 致命三元组的哪些成分在 (a) 表格 Q 学习、(b) 带神经网络的同策略 REINFORCE、(c) 行为克隆里是缺的？
+2. **放慢同步周期：** 若在我们 $50{,}000$ 步的预算（$1{,}000$ 步预热）上把 `sync_every` 从 $C = 250$ 增到 $C = 1{,}000$，$\gamma = 0.99$、$n = 49$ 次同步之后，$Q(s_0, a)$ 的理论上界 $(1 - \gamma^n)/(1 - \gamma)$ 是多少？
+3. **用于大语言模型的 Q 学习：** 为什么我们不在一个语言模型的 $m = 10^5$ 个词元的词表（vocabulary）上训练一个标准 DQN？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. (a) No **function approximation**; (b) No **bootstrapping** and no **off-policy data**; (c) No **bootstrapping**.
-2. With $n = 49$ syncs, $(1 - 0.99^{49}) / 0.01 \approx \mathbf{38.9}$—a very slow target sync stabilizes regression but starves value propagation.
-3. The expected maximum of $m = 10^5$ unit-variance noise variables is $\approx \mathbf{4.4\sigma}$ (bounded by $\sqrt{2 \ln 10^5} \approx 4.8\sigma$, and $Q_{w^-}$ remains heavily correlated with $Q_w$), creating massive maximization bias across $10^5$ heads.
+1. (a) 没有**函数逼近**；(b) 没有**自举**，也没有**异策略数据**；(c) 没有**自举**。
+2. $n = 49$ 次同步时，$(1 - 0.99^{49}) / 0.01 \approx \mathbf{38.9}$——一次很慢的目标同步稳住回归，却饿着价值的传播。
+3. $m = 10^5$ 个单位方差噪声变量的期望最大值约为 $\mathbf{4.4\sigma}$（上界是 $\sqrt{2 \ln 10^5} \approx 4.8\sigma$，而且 $Q_{w^-}$ 与 $Q_w$ 仍然高度相关），在 $10^5$ 个头上造成巨大的最大化偏差。
 :::
 :::
 
-::: {.slide title="Summary: Stabilizing Off-Policy Deep Value Learning"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：稳住异策略的深度价值学习（Summary: Stabilizing Off-Policy Deep Value Learning）"}
+[要点]{.kicker}
 
-| Component / Variant | Mechanism | Failure Mode Prevented | Cost / Trade-off |
+| 成分 / 变体 | 机制 | 防止的失败模式 | 代价 / 权衡 |
 | :--- | :--- | :--- | :--- |
-| **Experience Replay** | Uniform minibatch sampling from ring buffer | Temporal correlation & catastrophic forgetting | Requires off-policy target; uses 1-step fragments |
-| **Target Network ($Q_{w^-}$)** | Frozen copy synced every $C = 250$ steps | Runaway feedback loop ($Q(s_0) > 10^8$) | Propagates reward $1$ horizon step per sync |
-| **Termination Mask** | Mask bootstrap on `terminated`, not `truncated` | Falsely teaching that surviving to step 500 is worth $0$ | Learns continuing value $V^\infty = 1/(1-\gamma) = 100$ |
-| **Double DQN** | $Q_{w^-}(s', \operatorname{argmax}_{a'} Q_w(s', a'))$ | Upward maximization bias across many actions | $1$ extra online forward pass per update |
+| **经验回放** | 从环形缓冲区均匀抽样小批量 | 时间相关与灾难性遗忘（catastrophic forgetting） | 需要异策略目标；使用 1 步片段 |
+| **目标网络（$Q_{w^-}$）** | 每 $C = 250$ 步同步一次的冻结副本 | 失控的反馈环（$Q(s_0) > 10^8$） | 每次同步传播奖励 $1$ 的一个视界（horizon）步 |
+| **终止掩码** | 在 `terminated` 上掩掉自举，不在 `truncated` 上 | 错误地教给网络：活到第 500 步价值为 $0$ | 学到持续价值 $V^\infty = 1/(1-\gamma) = 100$ |
+| **双深度 Q 网络** | $Q_{w^-}(s', \operatorname{argmax}_{a'} Q_w(s', a'))$ | 跨许多动作的向上最大化偏差 | 每次更新多一次在线前向传播 |
 :::

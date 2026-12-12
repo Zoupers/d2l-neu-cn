@@ -1,11 +1,11 @@
-# Actor-Critic Methods and Multi-Step Returns
+# 演员–评论家方法与多步回报（Actor-Critic Methods and Multi-Step Returns）
 :label:`sec_actorcritic`
 
-The agent of :numref:`sec_deeprl` learns to balance the pole, but it learns late. Each of its updates waits for eight whole episodes, up to 4,000 steps of balancing, and only then asks of every action whether the rest of its episode went better than expected. The Q-learning agent of :numref:`sec_qlearning` needed no such patience: it changed one table entry after every transition, using its own estimate of what came next in place of the rest of the episode. Can a policy-gradient agent learn the same way?
+:numref:`sec_deeprl` 的智能体（agent）学会平衡杆，但学得晚。它的每一次更新都要等八个完整回合（episode），最多 4,000 步的平衡，然后才问每一个动作（action），它的回合余下的部分是否好于预期。:numref:`sec_qlearning` 的 Q 学习（Q-learning）智能体不需要这样的耐心：它在每个转移（transition）之后改表格的一格，用它自己对接下来会发生什么的估计，代替回合的余下部分。一个策略梯度（policy gradient）智能体能用同样的方式学习吗？
 
-It can, and the piece it needs is already in hand. The learned baseline $\hat{V}$ of :numref:`sec_deeprl` is trained to predict the reward-to-go, the discounted sum of the rewards that follow a state. If it predicts the rest of the episode, the agent need not wait for it: one reward plus the prediction at the next state can stand in for the sampled tail. The policy then becomes the *actor* and the value estimate its *critic*. :citet:`Barto.Sutton.Anderson.1983` built the first such pair for this very cart-pole problem, and the "adaptive critic element" of their paper gave the critic its name.
+能，而且它需要的那一块已经在手里。:numref:`sec_deeprl` 学到的基线（baseline）$\hat{V}$ 被训练来预测待走回报（reward-to-go），也就是跟随一个状态（state）的那些奖励（reward）打过折扣（discount）之后的和。如果它预测回合的余下部分，智能体就不必等它：一份奖励加上在下一状态的预测，可以代替抽到的尾部。策略于是成为*演员*，价值（value）估计成为它的*评论家*。:citet:`Barto.Sutton.Anderson.1983` 为这同一个倒立摆问题造出第一对这样的东西，他们论文里的「自适应评论家元件（adaptive critic element）」给了评论家这个名字。
 
-The substitution trades the randomness of the future for the error of the critic. This section works out that trade: what a single transition can tell the actor, how much of the sampled tail to keep, and how the trade comes out on CartPole, where the critic's error turns out to matter more than the variance it removes. Most methods in the rest of this chapter carry a critic of some kind, and the estimator built here, a geometric mix of one-step and many-step targets, is the one PPO uses.
+这次替换用评论家的误差换掉未来的随机性。本节把这笔交易算清楚：一个转移能告诉演员什么，抽到的尾部要留下多少，以及这笔交易在 CartPole 上怎样收场——那里评论家的误差结果比它去掉的方差（variance）更要紧。本章其余部分的大多数方法都带着某种评论家，而这里造出的估计器，一步目标与多步目标的一个几何混合，就是近端策略优化（proximal policy optimization, PPO）用的那个。
 
 ```{.python .input #actor-critic-setup}
 %%tab jax
@@ -50,7 +50,7 @@ import gymnasium as gym
 torch.set_num_threads(1)
 ```
 
-We keep the task and the agent of :numref:`sec_deeprl`. CartPole's state is four numbers, the cart's position and velocity and the pole's angle and angular velocity; its two actions push the cart left or right; every step with the pole up pays $1$; and an episode is cut off after 500 steps, so the largest possible return is 500. The discount is $\gamma = 0.99$. The agent is `ActorCritic.mlp`, a policy network and a value network with one hidden layer of 64 units each, each with its own Adam optimizer. The main training runs below take 150 updates of eight episodes each, up to 600,000 environment steps. The new hyperparameter `critic_steps` sets how many regression passes the critic takes per batch, and `grad_clip` caps the norm of the actor's gradient; both are explained with the training loop.
+我们保留 :numref:`sec_deeprl` 的任务和智能体。CartPole 的状态是四个数：小车的位置和速度，以及杆的角度和角速度；它的两个动作把小车向左或向右推；杆立着的每一步付 $1$；回合在 500 步后被切断，因此最大可能的回报（return）是 500。折扣是 $\gamma = 0.99$。智能体是 `ActorCritic.mlp`，一个策略（policy）网络和一个价值网络，各有一个 64 单元的隐藏层（hidden layer），各有自己的 Adam 优化器（optimizer）。下面的主要训练跑 150 次更新，每次八个回合，最多 600,000 个环境步。新的超参数（hyperparameter）`critic_steps` 设定评论家每个批量（batch）做多少次回归（regression），`grad_clip` 给演员梯度（gradient）的范数加上限；二者都随训练（training）循环说明。
 
 ```{.python .input #actor-critic-actor-critic-and-the-credit-assignment-dial-2}
 %%tab pytorch, jax
@@ -60,22 +60,22 @@ def cartpole_agent(seed):
     return d2l.ActorCritic.mlp(4, 2, seed=seed)
 ```
 
-## The Temporal-Difference Advantage
+## 时序差分优势（The Temporal-Difference Advantage）
 
-### Bootstrapping the Reward-to-Go
+### 自举待走回报（Bootstrapping the Reward-to-Go）
 
-To see what the critic can replace, write out one step of the reward-to-go:
+要看清评论家能替换什么，把待走回报的一步写出来：
 
 $$\hat{G}_t = r_t + \gamma\, \hat{G}_{t+1}.$$
 
-The learned baseline is regressed toward the reward-to-go, so $\hat{V}(s_{t+1})$ predicts the very quantity that $\hat{G}_{t+1}$ samples. Instead of waiting for the sample, we substitute the prediction, $\hat{G}_t \approx r_t + \gamma \hat{V}(s_{t+1})$. The weight on the score at step $t$ was $\hat{G}_t - \hat{V}(s_t)$; after the substitution it becomes
+学到的基线被回归向待走回报，因此 $\hat{V}(s_{t+1})$ 预测的正是 $\hat{G}_{t+1}$ 所抽样的那个量。我们不必等样本，而是代入预测，$\hat{G}_t \approx r_t + \gamma \hat{V}(s_{t+1})$。第 $t$ 步上得分（score）的权重曾经是 $\hat{G}_t - \hat{V}(s_t)$；替换之后它变成
 
 $$\delta_t = r_t + \gamma\, \hat{V}(s_{t+1}) - \hat{V}(s_t),$$
 :eqlabel:`eq_td_error_v`
 
-with $\hat{V}(s_{t+1}) = 0$ when $s_{t+1}$ is terminal. This *temporal-difference (TD) error* compares two predictions of the same return: one made at $s_t$, and one made a step later with a real reward in hand.
+当 $s_{t+1}$ 终止时 $\hat{V}(s_{t+1}) = 0$。这个*时序差分（temporal-difference, TD）误差*比较对同一回报的两个预测：一个在 $s_t$ 作出，一个在一步之后、手里有一份真实奖励时作出。
 
-The TD error of :numref:`sec_qlearning` had the same form with one difference. Q-learning bootstraps on the best continuation, $\max_{a'} \hat{Q}(s', a')$, because it estimates the optimal values; here the bootstrap is the current policy's own continuation value, as in the SARSA target of that section. The terminal mask follows `terminated`, not `truncated`: a time limit stops the observation without ending the task, so the value of the state at a cut is not zero (:numref:`sec_mdp`). `td_target` computes the target $r_t + \gamma \hat{V}(s_{t+1})$ for every transition of a `Batch`, the flat record of transitions and episode boundaries that `d2l.rollout` fills (:numref:`sec_policygradient`), from any function that maps states to values. It returns a NumPy array, so the critic's gradient does not flow through the target.
+:numref:`sec_qlearning` 的 TD 误差形式相同，只有一处差别。Q 学习自举（bootstrapping）在最好的后继上，$\max_{a'} \hat{Q}(s', a')$，因为它估计的是最优价值；这里的自举是当前策略自己的后继价值，正如那一节的 SARSA 目标。终止掩码跟着 `terminated`，不跟着 `truncated`：时限（time limit）停掉的是观测（observation），不是任务，因此切断处那个状态的价值不是零（:numref:`sec_mdp`）。`td_target` 为一个 `Batch` 的每个转移计算目标 $r_t + \gamma \hat{V}(s_{t+1})$，`Batch` 是 `d2l.rollout` 填入的转移与回合边界的扁平记录（:numref:`sec_policygradient`），自举来自任何一个把状态映到价值的函数。它返回一个 NumPy 数组，因此评论家的梯度不流过目标。
 
 ```{.python .input #actor-critic-the-td-error}
 %%tab pytorch, jax
@@ -85,17 +85,17 @@ def td_target(self, bootstrap, gamma):
     return self.rew + gamma * (1 - self.term) * bootstrap(self.next_obs)
 ```
 
-As in the reward-to-go estimator of :numref:`sec_baselines`, the actor's update omits the factor $\gamma^t$ that would discount late steps of an episode relative to early ones.
+和 :numref:`sec_baselines` 的待走回报估计器一样，演员的更新省掉因子 $\gamma^t$，那个因子会相对早的步折扣一个回合里晚的步。
 
-### One Transition by Hand
+### 手工算一个转移（One Transition by Hand）
 
-Three numbers show what the new weight says. Suppose the critic predicts $100$ at every state, the value $1/(1-\gamma)$ of balancing forever at $\gamma = 0.99$. On a step on which the pole stays up, $\delta_t = 1 + 0.99 \cdot 100 - 100 = 0$: the step went as predicted, and the action taken is neither encouraged nor discouraged. On the step on which the pole falls, the episode terminates, the bootstrap is masked, and $\delta_t = 1 - 100 = -99$: the action that ended the episode is pushed down hard.
+三个数说明新的权重在说什么。设评论家在每个状态都预测 $100$，也就是 $\gamma = 0.99$ 时永远平衡的价值 $1/(1-\gamma)$。在杆保持立着的一步上，$\delta_t = 1 + 0.99 \cdot 100 - 100 = 0$：这一步如预测那样过去，采取的动作既不被鼓励也不被劝阻。在杆倒下的那一步，回合终止，自举被掩掉，$\delta_t = 1 - 100 = -99$：结束回合的那个动作被用力往下推。
 
-A freshly initialized critic predicts values near $0$ everywhere. Then every step gives $\delta_t \approx 1$, whether its action kept the pole up or dropped it. Every action taken is pushed up by the same amount, and the actor learns little until the critic can tell the two apart.
+一个刚初始化的评论家在处处预测接近 $0$ 的价值。于是每一步都给出 $\delta_t \approx 1$，无论它的动作让杆立着还是让它倒下。每一个被采取的动作都被抬起同样的量，演员学不到什么，直到评论家能把二者分开。
 
-### An Exact Critic Gives the Advantage
+### 精确的评论家给出优势（An Exact Critic Gives the Advantage）
 
-With a perfect critic, the TD error estimates the same quantity as the Monte Carlo weight. Suppose for a moment that $\hat{V} = V^\pi$. The action value satisfies $Q^\pi(s, a) = r(s, a) + \gamma \sum_{s'} P(s' \mid s, a)\, V^\pi(s')$, the Bellman equation of :numref:`sec_valueiter` written with $V^\pi$. Averaging :eqref:`eq_td_error_v` over the next state therefore gives
+有一个完美的评论家时，TD 误差估计的量和蒙特卡洛（Monte Carlo）权重相同。暂时设 $\hat{V} = V^\pi$。动作价值满足 $Q^\pi(s, a) = r(s, a) + \gamma \sum_{s'} P(s' \mid s, a)\, V^\pi(s')$，这是用 $V^\pi$ 写出的 :numref:`sec_valueiter` 的 Bellman 方程。因此把 :eqref:`eq_td_error_v` 对下一状态取平均，得到
 
 $$
 \begin{aligned}
@@ -104,50 +104,50 @@ $$
 \end{aligned}
 $$
 
-The right-hand side is the advantage $A^\pi(s_t, a_t)$, how much better the action taken is than the policy's average at that state. The learned baseline of :numref:`sec_baselines` estimated it with $\hat{G}_t - \hat{V}(s_t)$. One transition, with one reward and two critic evaluations, gives an unbiased sample of the advantage, where the Monte Carlo weight needed the entire rest of the episode.
+右边是优势（advantage）$A^\pi(s_t, a_t)$，即采取的动作比策略在该状态的平均好多少。:numref:`sec_baselines` 学到的基线用 $\hat{G}_t - \hat{V}(s_t)$ 估计它。一个转移，一份奖励和两次评论家求值，给出优势的一个无偏样本，而蒙特卡洛权重需要回合的整个余下部分。
 
-During training $\hat{V}$ is not equal to $V^\pi$, and then $\delta_t$ is a biased estimate of the advantage. The zero-mean identity of :numref:`sec_baselines` says that anything fixed before the action may be subtracted from the weight without moving the gradient's mean. It covers $\hat{V}(s_t)$, which depends on the current state only. It does not cover $\hat{V}(s_{t+1})$, which depends on the action through the next state, so the critic's error at the states the actions lead to enters the update as bias (exercise :exref:`ex_actor-critic-why-baseline-argument-does`). This bias comes on top of the tilt that dropping $\gamma^t$ already introduces (:numref:`sec_baselines`).
+训练期间 $\hat{V}$ 不等于 $V^\pi$，于是 $\delta_t$ 是优势的一个有偏（biased）估计。:numref:`sec_baselines` 的零均值恒等式说，任何在动作之前就固定的东西都可以从权重里减去，而不移动梯度的均值。它覆盖 $\hat{V}(s_t)$，后者只依赖于当前状态。它不覆盖 $\hat{V}(s_{t+1})$，后者通过下一状态依赖于动作，因此评论家在动作通向的那些状态上的误差作为偏差进入更新（练习 :exref:`ex_actor-critic-why-baseline-argument-does`）。这个偏差叠在丢掉 $\gamma^t$ 已经引入的倾斜之上（:numref:`sec_baselines`）。
 
-The critic's own update is sampled policy evaluation. Policy evaluation in :numref:`sec_valueiter` applied the Bellman expectation backup, whose fixed point is $V^\pi$. Regressing $\hat{V}(s_t)$ toward $r_t + \gamma \hat{V}(s_{t+1})$ replaces that expectation by one sampled transition, just as Q-learning replaced the optimality backup by a sample. The critic estimates the value of the current policy and the actor improves the policy against that estimate, so actor-critic is an approximate form of the generalized policy iteration of :numref:`sec_valueiter`. Because the regression target contains $\hat{V}$ itself, the gradient is taken through the prediction $\hat{V}(s_t)$ and not through the target. Such an update is called a *semi-gradient* step: its expected update is not the gradient of any fixed objective.
+评论家自己的更新是抽样的策略评估（policy evaluation）。:numref:`sec_valueiter` 里的策略评估施加 Bellman 期望备份（backup），其不动点（fixed point）是 $V^\pi$。把 $\hat{V}(s_t)$ 回归向 $r_t + \gamma \hat{V}(s_{t+1})$，用一个抽样的转移替换那个期望，正如 Q 学习用一个样本替换最优性备份。评论家估计当前策略的价值，演员对着那个估计改进策略，因此演员–评论家是 :numref:`sec_valueiter` 的广义策略迭代（generalized policy iteration）的一种近似形式。因为回归目标含有 $\hat{V}$ 本身，梯度穿过预测 $\hat{V}(s_t)$ 来取，不穿过目标。这样的更新称为一个*半梯度（semi-gradient）*步：它的期望更新不是任何一个固定目标的梯度。
 
-### The Chain Example
+### 链的例子（The Chain Example）
 
-How much variance does the bootstrap remove, and how much bias does it add? A small chain answers both in closed form. Take ten states $0, 1, \ldots, 9$. From state $s$ the agent always moves to $s+1$, and the transition out of state $9$ ends the episode and pays $1$. Every reward carries independent Gaussian noise of standard deviation $\sigma = 0.15$, and $\gamma = 0.97$. The critic is wrong by $e(s) = 0.5\,(1 - s/9)^2$: badly at the start, not at all at the end. TD learning from a zero initialization tends to produce errors of this shape, because the reward at the end reaches the late states first.
+自举去掉多少方差，又加上多少偏差？一条小链用闭式（closed form）同时回答二者。取十个状态 $0, 1, \ldots, 9$。从状态 $s$ 智能体总是移到 $s+1$，离开状态 $9$ 的转移结束回合并付 $1$。每一份奖励带独立的高斯噪声，标准差 $\sigma = 0.15$，并且 $\gamma = 0.97$。评论家错在 $e(s) = 0.5\,(1 - s/9)^2$：开头错得厉害，结尾一点不错。从零初始化的 TD 学习倾向于产生这种形状的误差，因为结尾的奖励先到达靠后的状态。
 
-A target that samples $n$ rewards and then bootstraps from the critic at state $n$ inherits the critic's error there, discounted, and the noise of $n$ rewards. Its bias and variance are
+一个抽样 $n$ 份奖励、然后从状态 $n$ 的评论家自举的目标，继承评论家在那里的误差，经过折扣，以及 $n$ 份奖励的噪声。它的偏差和方差是
 
 $$\textrm{bias} = \gamma^n e(n), \qquad \textrm{variance} = \sigma^2\, \frac{1 - \gamma^{2n}}{1 - \gamma^2},$$
 
-for $n \leq 9$; the Monte Carlo target, $n = 10$, has no bias. At $n = 1$ the bias is $0.38$ and the variance $0.02$; at $n = 10$ the bias is zero and the variance $0.17$. The mean squared error, bias squared plus variance, falls from $0.17$ at $n = 1$ to $0.10$ at $n = 4$ and rises back to $0.17$ at $n = 10$.
+对 $n \leq 9$；蒙特卡洛目标 $n = 10$ 没有偏差。$n = 1$ 时偏差是 $0.38$、方差是 $0.02$；$n = 10$ 时偏差是零、方差是 $0.17$。均方误差，偏差的平方加方差，从 $n = 1$ 的 $0.17$ 降到 $n = 4$ 的 $0.10$，再回到 $n = 10$ 的 $0.17$。
 
-The best depth lies in the interior because deeper targets bootstrap from better-known states. A critic wrong by the same $0.5$ at every state would make the error monotone over the bootstrapped depths (exercise :exref:`ex_actor-critic-optimal-bootstrap-depth`). :numref:`fig_rl_td_mc_spectrum` draws the family of targets and the measured curves.
+最佳深度在内部，因为更深的目标从了解得更好的状态自举。一个在每个状态都错同一个 $0.5$ 的评论家，会让误差在自举的深度上单调（练习 :exref:`ex_actor-critic-optimal-bootstrap-depth`）。:numref:`fig_rl_td_mc_spectrum` 画出这族目标和测得的曲线。
 
-![The family of bootstrapped targets. Left: backup diagrams of depth one, two, $n$ and to termination, where the green node marks the state at which a target stops sampling and trusts the critic, with the weights $(1-\lambda)\lambda^{n-1}$ that the $\lambda$-return of this section puts on them at $\lambda = 0.9$; right: bias, variance and mean squared error of the depth-$n$ target on the ten-state chain of the text, measured over $20{,}000$ rollouts, with the smallest error at $n = 4$.](../img/mdl-rl-td-mc-spectrum.svg)
+![自举目标的一族。左：深度为一、二、$n$ 以及直到终止的备份图，绿节点标出目标停止抽样、信任评论家的那个状态，并标出本节的 $\lambda$-回报在 $\lambda = 0.9$ 时放在它们上的权重 $(1-\lambda)\lambda^{n-1}$；右：正文那条十状态链上深度 $n$ 的目标的偏差、方差和均方误差，在 $20{,}000$ 次推演（rollout）上测得，最小误差在 $n = 4$。](../img/mdl-rl-td-mc-spectrum.svg)
 :label:`fig_rl_td_mc_spectrum`
 
-## The Actor-Critic Update
+## 演员–评论家更新（The Actor-Critic Update）
 
-### Two Updates from One Number
+### 一个数驱动两次更新（Two Updates from One Number）
 
-Both learners now update from the same scalar. Write $w$ for the critic's parameters and $\hat{V}_w$ for the critic. After the transition $(s_t, a_t, r_t, s_{t+1})$ the two updates are
+两个学习器现在从同一个标量更新。用 $w$ 记评论家的参数（parameter），用 $\hat{V}_w$ 记评论家。转移 $(s_t, a_t, r_t, s_{t+1})$ 之后，两次更新是
 
 $$w \leftarrow w + \alpha\, \delta_t\, \nabla_w \hat{V}_w(s_t), \qquad \theta \leftarrow \theta + \eta\, \delta_t\, \nabla_\theta \log \pi_\theta(a_t \mid s_t),$$
 :eqlabel:`eq_actor_critic`
 
-with step size $\alpha$ for the critic, as for TD learning in :numref:`sec_qlearning`, and $\eta$ for the actor, as for the policy gradient in :numref:`sec_policygradient`. The critic's update is the semi-gradient step toward the one-step target. The actor's update is the policy-gradient step of :numref:`sec_baselines` with $\delta_t$ as the weight. One number does both jobs: $\delta_t$ tells the critic how wrong its prediction was, and it tells the actor whether the action just taken turned out better or worse than the critic expected (:numref:`fig_rl_actor_critic_loop`). Because $\delta_t$ needs a single transition, :eqref:`eq_actor_critic` can be applied at every step while the agent acts, the way Q-learning updated its table, and nothing has to terminate before learning starts.
+评论家的步长（step size）是 $\alpha$，如同 :numref:`sec_qlearning` 的 TD 学习，演员的是 $\eta$，如同 :numref:`sec_policygradient` 的策略梯度。评论家的更新是朝一步目标的半梯度步。演员的更新是 :numref:`sec_baselines` 的策略梯度步，以 $\delta_t$ 为权重。一个数做两件事：$\delta_t$ 告诉评论家它的预测错了多少，也告诉演员刚刚采取的动作结果比评论家预期的更好还是更差（:numref:`fig_rl_actor_critic_loop`）。因为 $\delta_t$ 只需要一个转移，:eqref:`eq_actor_critic` 可以在智能体行动的每一步施加，就像 Q 学习更新它的表，学习开始之前什么都不必终止。
 
-![The actor-critic loop: one transition produces one TD error, which corrects the critic's prediction and weights the actor's step.](../img/mdl-rl-actor-critic-loop.svg)
+![演员–评论家循环：一个转移产生一个 TD 误差，它纠正评论家的预测，并给演员的一步加权。](../img/mdl-rl-actor-critic-loop.svg)
 :label:`fig_rl_actor_critic_loop`
 
-The critic's target moves with both networks. An actor step changes the values the critic should predict, and a critic step changes its own targets. If the actor moves faster than the critic can follow, the actor is weighted by the errors of a stale critic. :citet:`Konda.Tsitsiklis.2000` proved that actor-critic converges, for linear critics and decaying step sizes, when the critic's step sizes shrink more slowly than the actor's, so that the critic keeps up with the current policy. The loop below gets the same effect by giving the critic several regression passes per batch.
+评论家的目标随着两个网络一起动。演员的一步改变评论家应当预测的价值，评论家的一步改变它自己的目标。如果演员比评论家跟得上的速度更快，演员就被一个过时评论家的误差加权。:citet:`Konda.Tsitsiklis.2000` 证明，对线性评论家和衰减的步长，当评论家的步长比演员的缩得更慢、从而使评论家跟上当前策略时，演员–评论家收敛。下面的循环用每个批量给评论家若干次回归来得到同样的效果。
 
-### The Batched Loop
+### 成批的循环（The Batched Loop）
 
-The code does not apply :eqref:`eq_actor_critic` after every transition. It keeps the eight-episode batches of :numref:`sec_deeprl` and changes what happens to each batch. The critic first takes `critic_steps` regression passes toward the batch's one-step targets, recomputing the targets from the current critic before every pass. Regression toward targets that contain the regressor's own predictions is called *fitted TD*, and recomputing the targets makes them a moving target. The actor then takes one step weighted by the TD errors of the refitted critic. We call this loop a batched one-step actor-critic. Its best-known relative is the advantage actor-critic of :citet:`Mnih.Badia.Mirza.ea.2016`, which weights the same score by $n$-step advantages and adds an entropy bonus. The original, A3C, ran many workers asynchronously. The synchronous form that implementations now use, *A2C*, takes one joint gradient step per rollout collected from many environments in parallel.
+代码并不在每个转移之后施加 :eqref:`eq_actor_critic`。它保留 :numref:`sec_deeprl` 的八回合批量，并改变对每个批量做的事。评论家先朝批量的一步目标做 `critic_steps` 次回归，每次之前都从当前评论家重新计算目标。朝含有回归器自己的预测的目标做回归，称为*拟合时序差分（fitted TD）*，重新计算目标使它们成为移动的目标。演员然后用重新拟合的评论家的 TD 误差加权，走一步。我们称这个循环为成批的一步演员–评论家。它最著名的亲戚是 :citet:`Mnih.Badia.Mirza.ea.2016` 的优势演员–评论家，用 $n$ 步优势给同一个得分加权，并加上熵奖励（entropy bonus）。最初的那个，异步优势演员–评论家（asynchronous advantage actor-critic, A3C），让许多工人异步地跑。实现现在用的同步形式 *A2C*（同步优势演员–评论家），对从许多环境并行收集的一次推演做一次联合梯度步。
 
-The actor's weight is the raw TD error, not normalized within the batch as the Monte Carlo weight of :numref:`sec_deeprl` was, because of the way Adam scales its steps. Adam divides each gradient coordinate by the square root of a running average of its past squares, an average that with the default decay remembers about a thousand steps, longer than our 150 updates. Its first steps therefore have about the same size whatever the scale of the weights, and later steps shrink only when the gradients shrink below their early size. As the critic improves, the TD errors fall from a standard deviation of about $3$ early in training to $0.1$ or less near the ceiling, by then mostly the critic's own noise, and Adam's steps fall with them, about eightfold over a run. Normalized TD errors would keep the gradient near its early size, and Adam would keep taking large steps in directions set by that noise (exercise :exref:`ex_actor-critic-gradient-norms`).
+演员的权重是原始的 TD 误差，不像 :numref:`sec_deeprl` 的蒙特卡洛权重那样在批量内归一化（normalization），这是因为 Adam 缩放它的步的方式。Adam 把每个梯度坐标除以它过去平方的一个运行平均的平方根，这个平均用默认衰减大约记得一千步，比我们的 150 次更新更长。因此它的最初几步无论权重的尺度如何，大小都差不多，后来的步只在梯度缩到它们早期的大小之下时才缩小。随着评论家变好，TD 误差从训练早期大约 $3$ 的标准差降到上限附近的 $0.1$ 或更小，那时大多是评论家自己的噪声，Adam 的步跟着它们降，一次运行大约降到八分之一。归一化的 TD 误差会把梯度保持在它早期的大小附近，Adam 就会继续在由那份噪声定下的方向上迈大步（练习 :exref:`ex_actor-critic-gradient-norms`）。
 
-Early in training the raw weights, and with them the actor's gradient, are larger than a normalized weight would give. We cap the gradient's norm at $0.5$, a common value. Under Adam the cap does not limit the size of a step; it limits how much these large early batches count in Adam's running averages. `policy_step_clip` is the `policy_step` of :numref:`sec_imitation`, one gradient step on the weighted log-probabilities of the batch's actions, with the cap added; it returns the norm measured before the cap.
+训练早期，原始权重以及随它们而来的演员梯度，大于一个归一化权重会给出的。我们把梯度的范数上限设在 $0.5$，这是一个常用的值。在 Adam 下，这个上限并不限制一步的大小；它限制这些早期的大批量在 Adam 的运行平均里占多少。`policy_step_clip` 是 :numref:`sec_imitation` 的 `policy_step`，在批量动作的加权对数概率上做一次梯度步，并加上这个上限；它返回上限之前测得的范数。
 
 ```{.python .input #actor-critic-a2c-by-name-1}
 %%tab pytorch
@@ -194,14 +194,14 @@ def policy_step_clip(ac, obs, act, weight, clip=grad_clip):
 ```
 
 :begin_tab:`pytorch`
-The loss alone is `actor_loss`, which the probe at the end of the section reuses.
+单独的损失是 `actor_loss`，本节末尾的探针会复用它。
 :end_tab:
 
 :begin_tab:`jax`
-`policy_step_clip` pads its batch to a bucket length with `d2l.padded`, as `d2l.policy_step` does, so that the compiled `_actor_pass` is reused across batches of different lengths; the mask keeps the padded rows out of the loss. The gradient alone is `actor_grads`, which the probe at the end of the section reuses.
+`policy_step_clip` 用 `d2l.padded` 把批量填充到一个桶长度，正如 `d2l.policy_step` 所做的，以便编译后的 `_actor_pass` 在不同长度的批量上被复用；掩码把填充的行排除在损失（loss）之外。单独的梯度是 `actor_grads`，本节末尾的探针会复用它。
 :end_tab:
 
-`train` is the loop. Each update collects a batch with `d2l.rollout`, asks a function `weight(ac, b)` for the actor's weight at every step of the batch `b`, takes one capped actor step with these weights, and yields the number of environment steps taken so far, the batch's mean return, and the actor's gradient norm before the cap. The weight function also fits the critic, so the loop stays the same for every estimator of this section and only the weight changes. The actor-critic weight is `td_weight`: `d2l.fit_value` (:numref:`sec_deeprl`) takes one Adam step on the squared error between the critic's predictions and a target vector, `ac.value_np` evaluates the critic on a batch of states, and after the critic's passes the weight is the raw TD error of the refitted critic.
+`train` 就是这个循环。每次更新用 `d2l.rollout` 收集一个批量，向函数 `weight(ac, b)` 询问演员在批量 `b` 的每一步上的权重，用这些权重走一步带上限的演员步，并交出到目前为止的环境步数、批量的平均回报，以及上限之前的演员梯度范数。权重函数也拟合评论家，因此对本节的每一个估计器循环都一样，变的只有权重。演员–评论家的权重是 `td_weight`：`d2l.fit_value`（:numref:`sec_deeprl`）在评论家的预测与一个目标向量的平方误差上做一步 Adam，`ac.value_np` 在一批状态上评估评论家，评论家的各次通过之后，权重是重新拟合的评论家的原始 TD 误差。
 
 ```{.python .input #actor-critic-a2c-by-name-5}
 %%tab pytorch, jax
@@ -226,13 +226,13 @@ def td_weight(ac, b):
     return b.td_target(ac.value_np, gamma) - ac.value_np(b.obs)
 ```
 
-Fitting the critic before computing the actor's weights is a choice. A2C and most GAE implementations compute the TD errors with the critic that was current when the batch was collected, and update both networks afterward. With one critic step per rollout, as in A2C, the order hardly matters. With twenty passes per batch it can: the refitted critic is much closer to $V^\pi$ on the batch's own states, so the actor's weights, which here rest entirely on the critic, carry less of its error (exercise :exref:`ex_actor-critic-critic-passes` compares the two orders).
+先拟合评论家、再计算演员的权重，是一个选择。A2C 和大多数广义优势估计（generalized advantage estimation, GAE）的实现，用收集批量时当前的那个评论家计算 TD 误差，然后再更新两个网络。像 A2C 那样每次推演只给评论家一步时，次序几乎无关。每个批量二十次通过时它就有关系：重新拟合的评论家在批量自己的状态上离 $V^\pi$ 近得多，因此这里完全依靠评论家的演员权重，携带的误差更少（练习 :exref:`ex_actor-critic-critic-passes` 比较两种次序）。
 
-Fresh batches help the critic in a second way. Each batch comes from the current policy and from the states it visits, so a critic error that matters to the current behavior is likely to meet relevant transitions in the next batch. This feedback does not guarantee convergence: semi-gradient TD with a nonlinear critic can diverge even on its own policy's data :cite:`Tsitsiklis.VanRoy.1997`. Trained on replayed transitions of older policies, the same update combines function approximation, bootstrapping and off-policy data, the *deadly triad* of :citet:`Sutton.Barto.2018`, and divergence becomes common; :numref:`sec_dqn` takes up that case.
+新的批量以第二种方式帮助评论家。每个批量来自当前策略和它访问的状态，因此一个对当前行为要紧的评论家误差，很可能在下一个批量里遇到相关的转移。这种反馈并不保证收敛：带非线性评论家的半梯度 TD，即便在它自己策略的数据上也可能发散 :cite:`Tsitsiklis.VanRoy.1997`。在更旧策略被回放（replay）的转移上训练时，同一次更新把函数逼近（function approximation）、自举和异策略（off-policy）数据合在一起，也就是 :citet:`Sutton.Barto.2018` 的*致命三元组（deadly triad）*，发散就变得常见；:numref:`sec_dqn` 接手那种情形。
 
-### Bootstrapped and Monte Carlo Weights on CartPole
+### CartPole 上的自举权重与蒙特卡洛权重（Bootstrapped and Monte Carlo Weights on CartPole）
 
-Does the bootstrapped weight learn faster than the Monte Carlo weight it replaces? The reference is REINFORCE with a learned baseline, the loop of :numref:`sec_deeprl`, written as a second weight function, `mc_weight`, so that the two arms share every other line. Two more details keep only the weight different: the actor's step goes through `policy_step_clip`, and the critic takes the same `critic_steps` regression passes per batch, here toward the fixed Monte Carlo targets $\hat{G}_t$. As in :numref:`sec_deeprl`, `truncation_bootstrap` adds the critic's discounted value at a time-limit cut to the reward-to-go, `d2l.standardize` standardizes the weights within the batch, and the weights are computed before the critic's passes; the actor and the critic are separate networks, so this order does not change the actor's step.
+自举的权重比它替换的蒙特卡洛权重要学得更快吗？参照是带学到的基线的 REINFORCE，即 :numref:`sec_deeprl` 的循环，写成第二个权重函数 `mc_weight`，使两个实验臂（arm）共享其余每一行。还有两处细节让只有权重不同：演员的步经过 `policy_step_clip`，评论家每个批量做同样的 `critic_steps` 次回归，这里朝向固定的蒙特卡洛目标 $\hat{G}_t$。和 :numref:`sec_deeprl` 一样，`truncation_bootstrap` 把评论家在时限切断处的折扣价值加到待走回报上，`d2l.standardize` 在批量内标准化权重，而且权重在评论家的各次通过之前计算；演员和评论家是分开的网络，因此这次序不改变演员的步。
 
 ```{.python .input #actor-critic-a2c-by-name-4}
 %%tab pytorch, jax
@@ -246,7 +246,7 @@ def mc_weight(ac, b):
     return w
 ```
 
-We train three seeds of each and plot the batch's mean return against the number of environment steps, the measure of cost that the rest of the chapter uses. `d2l.plot_curves` (:numref:`sec_utils`) draws the median over seeds with a band from the lowest to the highest seed. Seeds take different numbers of steps per update, so `d2l.on_grid` first interpolates every run onto a common grid of steps.
+每种我们训练三个随机种子（seed），并把批量的平均回报对着环境步数来画，这是本章其余部分使用的代价度量。`d2l.plot_curves`（:numref:`sec_utils`）画出种子上的中位数，并带一条从最低种子到最高种子的带。种子每次更新走的步数不同，因此 `d2l.on_grid` 先把每次运行插值到一条共用的步数网格上。
 
 ```{.python .input #actor-critic-a2c-by-name-6}
 %%tab pytorch, jax
@@ -254,9 +254,7 @@ runs = {'REINFORCE + baseline': np.array(
     [list(train(s, cartpole_agent(s), mc_weight)) for s in range(num_seeds)])}
 ```
 
-Now we train the `'actor-critic'` arm with `td_weight` on the same three seeds,
-interpolate both arms onto a common step `grid` with `d2l.on_grid`, and plot
-the median batch return and min–max band across seeds:
+现在我们用 `td_weight` 在同样的三个种子上训练 `'actor-critic'` 实验臂，用 `d2l.on_grid` 把两个实验臂插值到一条共用的步数 `grid` 上，并画出种子上的中位批量回报和最小–最大带：
 
 ```{.python .input #actor-critic-a2c-by-name-9}
 %%tab pytorch, jax
@@ -268,7 +266,7 @@ d2l.plot_curves({name: d2l.on_grid(r, grid, 1) for name, r in runs.items()},
                 x=grid, reference=500)
 ```
 
-To read the plot by seed, we count the steps each run takes until the mean return of its last ten batches first reaches 450, and how often the cap on the actor's gradient was active. `steps_to` finds the first such step in a run's rows; :numref:`sec_sac` uses it again.
+要按种子读这张图，我们数每次运行直到它最后十个批量的平均回报第一次达到 450 所用的步数，以及演员梯度的上限有多频繁地起作用。`steps_to` 找出一次运行的各行里第一个这样的步；:numref:`sec_sac` 会再用它。
 
 ```{.python .input #actor-critic-bootstrapped-and-monte-carlo-weights-on-cartpole-2}
 %%tab pytorch, jax
@@ -281,10 +279,7 @@ def steps_to(run, level, window):  #@save
     return run[hit[0] + window - 1, 0] if len(hit) else np.inf
 ```
 
-Applying `steps_to(run, 450, 10)` to each seed in `runs` summarizes how many
-thousand environment steps each arm needs to sustain a mean return of 450 over
-ten batches, alongside the fraction of updates where the actor gradient norm
-exceeded `grad_clip`:
+把 `steps_to(run, 450, 10)` 用到 `runs` 里的每个种子上，汇总每个实验臂需要多少千个环境步，才能在十个批量上维持 450 的平均回报，以及演员梯度范数超过 `grad_clip` 的更新所占的比例：
 
 ```{.python .input #actor-critic-bootstrapped-and-monte-carlo-weights-on-cartpole-1}
 %%tab pytorch, jax
@@ -294,13 +289,13 @@ for name, r in runs.items():
           f'cap active {(r[:, :, 2] > grad_clip).mean():.0%}')
 ```
 
-The Monte Carlo weight reaches the ceiling first on at least two of the three seeds shown. Three seeds are a small sample; over 40 seeds, with the same twenty critic passes per batch, REINFORCE reached 450 first on at least 35, typically with roughly a sixth to a third fewer environment steps, and no REINFORCE run ended far below the ceiling, while two actor-critic runs did. The cap is active on a fifth to two fifths of actor-critic's updates and on none of REINFORCE's, whose normalized weights keep the gradient small.
+蒙特卡洛权重在画出的三个种子里至少两个上先到达上限。三个种子是一个小样本；在 40 个种子上，每个批量同样二十次评论家通过，REINFORCE 在至少 35 个上先到达 450，通常少用大约六分之一到三分之一的环境步，而且没有一次 REINFORCE 运行结束时远低于上限，而有两次演员–评论家的运行如此。上限在演员–评论家的更新里有五分之一到五分之二起作用，在 REINFORCE 的更新里一次也没有，后者归一化的权重把梯度保持得很小。
 
-On CartPole the bootstrap does not even make the runs steadier. The reward is a deterministic $+1$ per step, and the bootstrap at the time limit already replaces the long tail of every cut episode by the critic's value, so the Monte Carlo weight is far less noisy than its worst case. What remains is the critic's bias, and it is largest while the critic is young, the phase in which actor-critic falls behind. The uniform $\delta_t \approx 1$ of an untrained critic is the extreme case.
+在 CartPole 上，自举甚至没有让运行更稳。奖励是确定性的每步 $+1$，时限处的自举已经用评论家的价值替换每个被切断回合的长尾，因此蒙特卡洛权重比它最坏的情形安静得多。剩下的是评论家的偏差，而它在评论家年轻时最大，也就是演员–评论家落后的那个阶段。未训练评论家的均匀 $\delta_t \approx 1$ 是极端情形。
 
-### The Two Weights on Shared Batches
+### 同一批上的两种权重（The Two Weights on Shared Batches）
 
-If the bootstrap does not speed up learning here, what does it change? We measure both weights on the same batches. The cell below reruns the actor-critic arm for one seed with a weight that calls `td_weight` and, at every update, also records the standard deviation of the TD error and of the Monte Carlo advantage `A_mc`, the weight of `mc_weight` before standardization.
+如果自举在这里并不加快学习，它改变了什么？我们在同一批上测量两种权重。下面的单元格用一个调用 `td_weight` 的权重，为一个种子重跑演员–评论家实验臂，并在每次更新时也记录 TD 误差的标准差，以及蒙特卡洛优势 `A_mc` 的标准差，也就是标准化之前 `mc_weight` 的权重。
 
 ```{.python .input #actor-critic-why-the-critic-s-moving-target-is-survivable-here-and-fatal-later}
 %%tab pytorch, jax
@@ -319,10 +314,7 @@ for _ in train(0, cartpole_agent(0), traced_td_weight):
 trace = np.array(trace)
 ```
 
-From `trace`, we compare the median standard deviation of the TD error against
-that of the Monte Carlo advantage over the first 10 and last 50 updates,
-compute their median variance ratio, and plot both per-batch variances on a
-logarithmic scale:
+从 `trace` 出发，我们比较前 10 次和后 50 次更新上 TD 误差的中位标准差与蒙特卡洛优势的中位标准差，计算它们的中位方差比，并把两种逐批量的方差画在对数尺度上：
 
 ```{.python .input #actor-critic-why-the-critic-s-moving-target-is-survivable-here-and-fatal-later-1}
 %%tab pytorch, jax
@@ -336,46 +328,46 @@ d2l.plot_curves({'TD error': trace[:, 0] ** 2, 'MC advantage': trace[:, 1] ** 2}
                 yscale='log')
 ```
 
-On the same transitions, the Monte Carlo advantage has two to three times the TD error's standard deviation in the first updates, a variance five to ten times larger, and over the whole run its variance is a few tens of times the TD error's; the plot's scale is logarithmic. The TD error depends on one reward and one transition; the Monte Carlo advantage depends on every reward and transition left in the episode. Both variances drop sharply once nearly every episode reaches the 500-step cut: the TD error's because the critic is then accurate, the Monte Carlo advantage's because the bootstrap replaces the tail of every cut episode by the critic's value.
+在同样的转移上，最初几次更新里蒙特卡洛优势的标准差是 TD 误差的两到三倍，方差大到五到十倍，而在整个运行上它的方差是 TD 误差的几十倍；图的尺度是对数的。TD 误差依赖于一份奖励和一个转移；蒙特卡洛优势依赖于回合里剩下的每一份奖励和每一个转移。一旦几乎每个回合都到达 500 步的切断，两种方差都急剧下降：TD 误差的，是因为评论家那时已经准确；蒙特卡洛优势的，是因为自举用评论家的价值替换每个被切断回合的尾部。
 
-The variance saving is real, but on CartPole it is not what limits learning. REINFORCE averages eight episodes per update and normalizes its weights, and with a well-fitted baseline that suffices; the critic's bias, by contrast, slows every update until the critic catches up.
+方差上的节省是真的，但在 CartPole 上它并不是限制学习的东西。REINFORCE 每次更新平均八个回合，并归一化它的权重，配上一个拟合得好的基线，这就够了；相比之下，评论家的偏差放慢每一次更新，直到评论家赶上来。
 
-The bootstrap's lasting advantage is structural: the TD error needs one transition, so an update can come before the episode ends. In a continuing task the return never arrives, and in a task whose episodes last thousands of steps, eight episodes per update take tens of thousands of steps. There a critic is the only option (exercise :exref:`ex_actor-critic-fully-online` builds the fully online form). Between these extremes lies a dial: bootstrap after several steps instead of one, and keep most of the variance saving while taking on less of the critic's bias.
+自举持久的长处是结构上的：TD 误差只需要一个转移，因此更新可以在回合结束之前到来。在一个持续任务（continuing task）里回报永远不到来，而在回合长达几千步的任务里，每次更新八个回合就要几万步。那里评论家是唯一的选择（练习 :exref:`ex_actor-critic-fully-online` 搭出完全在线的形式）。这两个极端之间有一个旋钮：不要在一步之后自举，而在若干步之后自举，留下大部分方差上的节省，同时少承担一些评论家的偏差。
 
-## Multi-Step Returns and GAE
+## 多步回报与广义优势估计（Multi-Step Returns and GAE）
 
-### n-Step Returns
+### $n$ 步回报（n-Step Returns）
 
-The one-step target and the Monte Carlo return are the endpoints of a family. Include $n$ sampled rewards and then bootstrap from the critic:
+一步目标和蒙特卡洛回报是一族的两个端点。纳入 $n$ 份抽样的奖励，然后从评论家自举：
 
 $$\hat{G}^{(n)}_t = r_t + \gamma\, r_{t+1} + \cdots + \gamma^{n-1} r_{t+n-1} + \gamma^n\, \hat{V}(s_{t+n}),$$
 :eqlabel:`eq_nstep_return`
 
-and use $\hat{G}^{(n)}_t-\hat{V}(s_t)$ as the advantage estimate. For $n=1$ this is $\delta_t$; when $n$ reaches the end of the episode, it is the Monte Carlo advantage. Each additional step discounts the critic's error by another factor $\gamma$ and evaluates it at a later state, and adds another sampled reward and transition. This is the trade of the chain example, where $n = 4$ balanced the two.
+并用 $\hat{G}^{(n)}_t-\hat{V}(s_t)$ 作为优势估计。$n=1$ 时这就是 $\delta_t$；当 $n$ 到达回合的结尾，它就是蒙特卡洛优势。每多一步，就把评论家的误差再折扣一个因子 $\gamma$，并在一个更后的状态上评估它，同时再加上一份抽样的奖励和一个转移。这就是链的例子里的那笔交易，$n = 4$ 平衡了两边。
 
-### The $\lambda$-Return and the Telescoping Identity
+### $\lambda$-回报与裂项恒等式（The $\lambda$-Return and the Telescoping Identity）
 
-Rather than pick one depth, we can average them all, with geometric weights that make the average computable:
+与其挑一个深度，我们可以把它们全部平均，用使平均可以计算的几何权重：
 
 $$\hat{A}^{\textrm{GAE}}_t = (1 - \lambda) \sum_{n=1}^{\infty} \lambda^{n-1} \big( \hat{G}^{(n)}_t - \hat{V}(s_t) \big), \qquad \lambda \in [0, 1].$$
 :eqlabel:`eq_lambda_return`
 
-The weights $(1-\lambda)\lambda^{n-1}$ sum to one. At $\lambda = 0$ all weight is on the one-step estimate. On an episode that terminates, every depth past the end equals the Monte Carlo advantage, so as $\lambda \to 1$ the mixture tends to the Monte Carlo advantage. Written this way, the estimator seems to need every depth computed separately. It does not, because the mixture collapses.
+权重 $(1-\lambda)\lambda^{n-1}$ 求和为 1。$\lambda = 0$ 时全部权重在一步估计上。在一个终止的回合上，超过结尾的每个深度都等于蒙特卡洛优势，因此当 $\lambda \to 1$ 时，混合趋于蒙特卡洛优势。写成这样，估计器似乎需要把每个深度分开计算。其实不用，因为混合会坍缩。
 
-**Proposition.** The mixture is a discounted sum of TD errors:
+**命题。** 这个混合是 TD 误差的一个折扣和：
 
 $$
 \hat{A}^{\textrm{GAE}}_t = \sum_{l=0}^{\infty} (\gamma\lambda)^l\, \delta_{t+l}.
 $$
 :eqlabel:`eq_gae_deltas`
 
-**Proof.** Each depth telescopes into TD errors: $\sum_{l=0}^{n-1} \gamma^l \delta_{t+l} = \sum_{l=0}^{n-1} \gamma^l r_{t+l} + \gamma^n \hat{V}(s_{t+n}) - \hat{V}(s_t) = \hat{G}^{(n)}_t - \hat{V}(s_t)$, the interior $\hat{V}$ terms cancelling in pairs. Substitute this into :eqref:`eq_lambda_return` and swap the two sums: the pair $(n, l)$ with $l < n$ contributes $(1-\lambda)\lambda^{n-1} \gamma^l \delta_{t+l}$, so $\hat{A}^{\textrm{GAE}}_t = \sum_{l \ge 0} \gamma^l \delta_{t+l}\, (1-\lambda) \sum_{n \ge l+1} \lambda^{n-1}$. The inner geometric sum is $\lambda^l$. $\blacksquare$
+**证明。** 每个深度裂项（telescoping）成 TD 误差：$\sum_{l=0}^{n-1} \gamma^l \delta_{t+l} = \sum_{l=0}^{n-1} \gamma^l r_{t+l} + \gamma^n \hat{V}(s_{t+n}) - \hat{V}(s_t) = \hat{G}^{(n)}_t - \hat{V}(s_t)$，中间的 $\hat{V}$ 项成对抵消。把这个代进 :eqref:`eq_lambda_return` 并交换两个求和：满足 $l < n$ 的对 $(n, l)$ 贡献 $(1-\lambda)\lambda^{n-1} \gamma^l \delta_{t+l}$，因此 $\hat{A}^{\textrm{GAE}}_t = \sum_{l \ge 0} \gamma^l \delta_{t+l}\, (1-\lambda) \sum_{n \ge l+1} \lambda^{n-1}$。内层的几何和是 $\lambda^l$。$\blacksquare$
 
-The identity turns an average over all depths into one backward pass over the episode, linear in its length, which is how implementations compute it :cite:`Schulman.Moritz.Levine.ea.2016`. On an episodic task the sums stop at termination, where $\hat{V} = 0$ and no rewards follow, so every $\delta$ past the end is zero and the infinite sum is also the finite one.
+这个恒等式把对所有深度的平均变成沿回合的一次反向扫描（backward scan），长度是线性的，实现就是这样计算它的 :cite:`Schulman.Moritz.Levine.ea.2016`。在分回合的（episodic）任务上，求和在终止处停下，那里 $\hat{V} = 0$ 并且后面没有奖励，因此结尾之后的每个 $\delta$ 都是零，无穷和也就是有限和。
 
-### GAE as a Backward Scan
+### 作为反向扫描的广义优势估计（GAE as a Backward Scan）
 
-The sum :eqref:`eq_gae_deltas` is an algorithm for *generalized advantage estimation* (GAE): compute the TD errors, then accumulate them backward with factor $\gamma\lambda$, restarting at every episode boundary. The method `Batch.backward_scan` of :numref:`sec_baselines`, which computes the reward-to-go by the recurrence $\hat{G}_t = r_t + \gamma \hat{G}_{t+1}$, already implements this recurrence; only its input and its factor change.
+和式 :eqref:`eq_gae_deltas` 是*广义优势估计*的一个算法：先计算 TD 误差，再以因子 $\gamma\lambda$ 反向累加，在每个回合边界重新开始。:numref:`sec_baselines` 的方法 `Batch.backward_scan` 用递推 $\hat{G}_t = r_t + \gamma \hat{G}_{t+1}$ 计算待走回报，已经实现了这个递推；变的只有它的输入和它的因子。
 
 ```{.python .input #actor-critic-gae-in-one-old-function-1}
 %%tab pytorch, jax
@@ -386,7 +378,7 @@ def gae(self, value_fn, gamma, lam):
     return self.backward_scan(delta, gamma * lam)
 ```
 
-Both endpoints are identities that we can check on a batch. At $\lambda = 0$ the scan returns the TD errors themselves. At $\lambda = 1$, on episodes that terminate, the telescoping runs to termination and returns the reward-to-go minus the baseline, the Monte Carlo advantage of :numref:`sec_baselines`.
+两个端点都是我们可以在一个批量上检查的恒等式。$\lambda = 0$ 时扫描返回 TD 误差本身。$\lambda = 1$ 时，在终止的回合上，裂项一直跑到终止，返回待走回报减去基线，也就是 :numref:`sec_baselines` 的蒙特卡洛优势。
 
 ```{.python .input #actor-critic-gae-in-one-old-function-2}
 %%tab pytorch, jax
@@ -402,13 +394,13 @@ assert np.allclose(b.gae(fresh.value_np, gamma, 1.0),
 print('lambda = 0 is the TD error; lambda = 1 is the Monte Carlo advantage')
 ```
 
-The $\lambda = 1$ identity needs episodes that terminate. On an episode cut off by the time limit, `gae` bootstraps the missing future through its last TD error, while `reward_to_go` treats the future as empty until `truncation_bootstrap` adds it back; the untrained policy above drops the pole long before the cut, so the assertion holds. The same backward sum has an online form, TD($\lambda$), which keeps a decaying *eligibility trace* per critic parameter and suits agents that learn from a stream without storing episodes :cite:`Sutton.1988,Elsayed.Vasan.Mahmood.2024`.
+$\lambda = 1$ 的恒等式需要终止的回合。在被时限切断的回合上，`gae` 通过它最后的 TD 误差自举缺失的未来，而 `reward_to_go` 把未来当作空的，直到 `truncation_bootstrap` 把它加回来；上面那个未训练的策略在切断之前很久就把杆掉下去了，因此断言成立。同一个反向和有一个在线形式 TD($\lambda$)，它为每个评论家参数保留一条衰减的*资格迹（eligibility trace）*，适合从不存储回合、从一条流里学习的智能体 :cite:`Sutton.1988,Elsayed.Vasan.Mahmood.2024`。
 
-## Bias and Variance of the $\lambda$-Return
+## $\lambda$-回报的偏差与方差（Bias and Variance of the $\lambda$-Return）
 
-### The $\lambda$ Sweep
+### $\lambda$ 的遍历（The $\lambda$ Sweep）
 
-Which $\lambda$ trains best? The dial needs a new weight and a new critic target. The actor is weighted by the GAE advantage, and the critic is fitted toward the $\lambda$-return, the advantage plus the value it is measured from, which `lambda_return` computes; at $\lambda = 0$ it is the one-step target of `td_weight`. :numref:`sec_ppo` fits its critic the same way.
+哪个 $\lambda$ 训练得最好？这个旋钮需要一个新的权重和一个新的评论家目标。演员由 GAE 优势加权，评论家拟合向 $\lambda$-回报，也就是优势加上测量它时所依据的价值，由 `lambda_return` 计算；$\lambda = 0$ 时它就是 `td_weight` 的一步目标。:numref:`sec_ppo` 以同样的方式拟合它的评论家。
 
 ```{.python .input #actor-critic-the-lambda-sweep-1}
 %%tab pytorch, jax
@@ -419,7 +411,7 @@ def lambda_return(self, value_fn, gamma, lam):
     return self.gae(value_fn, gamma, lam) + value_fn(self.obs)
 ```
 
-`gae_weight(lam)` returns the weight function of one setting of the dial, and `gae_run` trains one seed with it. Unlike `td_weight`, the weight is standardized, because near $\lambda = 1$ it has the scale of the Monte Carlo advantage, with a variance of several tens, and raw weights would hit the cap at large $\lambda$ and not at small $\lambda$. The budget is short, 50 updates of four episodes, so the comparison shows which estimator helps an agent whose critic is still being learned.
+`gae_weight(lam)` 返回旋钮的一个设定的权重函数，`gae_run` 用它训练一个种子。和 `td_weight` 不同，这个权重被标准化，因为靠近 $\lambda = 1$ 时它具有蒙特卡洛优势的尺度，方差有几十，原始权重会在大的 $\lambda$ 上撞到上限，而在小的 $\lambda$ 上不会。预算很短，50 次更新、每次四个回合，因此比较显示的是，哪个估计器帮助一个评论家仍在被学习的智能体。
 
 ```{.python .input #actor-critic-measuring-the-dial-1}
 %%tab pytorch, jax
@@ -443,9 +435,7 @@ def gae_run(seed, lam):
 sweep = {lam: d2l.run_seeds(gae_run, 5, lam=lam) for lam in lams}
 ```
 
-For each $\lambda$ in `sweep`, we report the best 20-update moving-average
-return per seed (along with the cross-seed median) and plot the median batch
-return across the 50 updates:
+对 `sweep` 里的每个 $\lambda$，我们报告每个种子上最好的 20 次更新移动平均回报（以及跨种子的中位数），并画出 50 次更新上的中位批量回报：
 
 ```{.python .input #actor-critic-measuring-the-dial-2}
 %%tab pytorch, jax
@@ -460,11 +450,11 @@ d2l.plot_curves({f'lambda = {lam:g}': np.median(r, axis=0)
                 smooth=10, reference=500)
 ```
 
-In the median over seeds, $\lambda = 0$ and $\lambda = 0.5$ reach a best 20-update window of about 150 to 250, far below the ceiling, while $\lambda \geq 0.9$ reaches about twice as high. Individual seeds overlap across this divide, so we compare medians. On a short budget the critic is wrong for most of training, and the estimators that lean on it least learn fastest. This is the CartPole comparison above seen from the other end: on CartPole a young critic's bias costs more than the variance it removes.
+在种子上的中位数里，$\lambda = 0$ 和 $\lambda = 0.5$ 到达大约 150 到 250 的最好 20 次更新窗口，远低于上限，而 $\lambda \geq 0.9$ 到达大约两倍高。单个种子在这条分界两边有重叠，因此我们比较中位数。在短预算上，评论家在训练的大部分时间里都是错的，最不倚靠它的那些估计器学得最快。这就是上面 CartPole 比较从另一端看到的样子：在 CartPole 上，年轻评论家的偏差比它去掉的方差代价更高。
 
-### A Frozen-Policy Probe
+### 冻结策略的探针（A Frozen-Policy Probe）
 
-Training curves mix the quality of the estimator with optimization and changing data. To examine the estimator alone, we freeze a partly trained agent, draw many batches at its fixed parameters, and compare the policy-gradient estimate of each $\lambda$ with a reference. The reference is the mean of the $\lambda = 1$ estimates over all draws. When the episodes terminate before the time limit, this approximates the unbiased Monte Carlo gradient without a model of the environment (exercise :exref:`ex_actor-critic-lambda-return-recursion` treats truncated episodes). `grad_vec` returns the gradient of one batch's weighted log-probabilities as a flat vector.
+训练曲线把估计器的质量与优化（optimization）和变化的数据混在一起。要单独检查估计器，我们冻结一个部分训练过的智能体，在它固定的参数上抽许多批量，并把每个 $\lambda$ 的策略梯度估计与一个参照比较。参照是所有抽取上 $\lambda = 1$ 估计的均值。当回合在时限之前终止时，这近似无偏的蒙特卡洛梯度，而不需要环境的模型（练习 :exref:`ex_actor-critic-lambda-return-recursion` 处理被切断的回合）。`grad_vec` 把一个批量的加权对数概率的梯度作为一个扁平向量返回。
 
 ```{.python .input #actor-critic-measuring-the-dial-3}
 %%tab pytorch
@@ -484,9 +474,7 @@ def grad_vec(ac, b, w):
                            for x in jax.tree.leaves(g)])
 ```
 
-Next, `freeze` trains a fresh agent with `td_weight` for `warmup=40`
-actor-critic updates (about a quarter of a full run) so we can inspect its
-policy-gradient estimates while its critic is still inaccurate:
+接下来，`freeze` 用 `td_weight` 为一个新的智能体训练 `warmup=40` 次演员–评论家更新（大约完整运行的四分之一），以便我们在它的评论家仍然不准时检查它的策略梯度估计：
 
 ```{.python .input #actor-critic-a-frozen-policy-probe-2}
 %%tab pytorch, jax
@@ -499,7 +487,7 @@ def freeze(seed, warmup=40):
     return ac
 ```
 
-`probe` draws 200 batches of four episodes at a frozen agent and returns, for every $\lambda$, the bias of the mean estimate and the variance of a single estimate, the bias relative to the reference's length and the variance relative to its squared length. Their sum, bias squared plus variance, is the expected squared error of one draw.
+`probe` 在一个冻结的智能体上抽 200 个批量、每个四个回合，并对每个 $\lambda$ 返回均值估计的偏差和单次估计的方差，偏差相对于参照的长度，方差相对于它长度的平方。它们的和，偏差的平方加方差，是一次抽取的期望平方误差。
 
 ```{.python .input #actor-critic-measuring-the-dial-4}
 %%tab pytorch, jax
@@ -521,7 +509,7 @@ def probe(ac, seed, num_draws=200):
             np.array(var) / (u_ref ** 2).sum())
 ```
 
-One frozen agent is a single draw from many possible ones, and the best $\lambda$ for one agent depends on how wrong its particular critic is. We therefore freeze eight agents and report, per $\lambda$, the median over agents of the bias, of the variance, and of the error divided by the same agent's error at $\lambda = 1$:
+一个冻结的智能体只是许多可能的智能体里的一次抽取，而对一个智能体最好的 $\lambda$ 取决于它那个特定的评论家错到什么程度。因此我们冻结八个智能体，并按 $\lambda$ 报告智能体上的中位偏差、中位方差，以及误差除以同一个智能体在 $\lambda = 1$ 的误差：
 
 ```{.python .input #actor-critic-a-frozen-policy-probe-1}
 %%tab pytorch, jax
@@ -537,235 +525,217 @@ print(f'{hits} of {len(stats)} agents have their smallest error at lambda = 0.9 
       f'or 0.95')
 ```
 
-Across the eight frozen agents, the median error is smallest at $\lambda = 0.9$ or $0.95$, roughly half to three fifths of the error at $\lambda = 1$. It also lies below the error at $\lambda = 0$, by a margin that varies a great deal from run to run. From $\lambda = 0$ to $\lambda = 1$ the bias falls to zero and the variance rises more than tenfold, most of the rise in the last step, where the weight $(\gamma\lambda)^l$ of distant TD errors stops decaying. Individual agents vary: most have their smallest error at $0.9$ or $0.95$, and in the others a smaller $\lambda$ wins, as the proposition below predicts for a critic that is already accurate. The $\lambda = 1$ row has zero bias by construction, because its own mean is the reference. The common default in PPO implementations is $\lambda = 0.95$ :cite:`Schulman.Wolski.Dhariwal.ea.2017`.
+在八个冻结的智能体上，中位误差在 $\lambda = 0.9$ 或 $0.95$ 最小，大约是 $\lambda = 1$ 处误差的一半到五分之三。它也低于 $\lambda = 0$ 处的误差，差距从一次运行到另一次变化很大。从 $\lambda = 0$ 到 $\lambda = 1$，偏差降到零，方差上升十倍以上，上升的大部分在最后一步，那里远处 TD 误差的权重 $(\gamma\lambda)^l$ 不再衰减。单个智能体各不相同：大多数的最小误差在 $0.9$ 或 $0.95$，其余的是更小的 $\lambda$ 获胜，正如下面的命题对一个已经准确的评论家所预言的。$\lambda = 1$ 那一行的偏差按构造为零，因为它自己的均值就是参照。PPO 实现里常见的默认值是 $\lambda = 0.95$ :cite:`Schulman.Wolski.Dhariwal.ea.2017`。
 
-### The Source of the Interior Optimum
+### 内部最优的来源（The Source of the Interior Optimum）
 
-Why should the best $\lambda$ lie strictly between the endpoints? A perfect critic gives the answer by contrast.
+最好的 $\lambda$ 为什么应当严格落在两个端点之间？一个完美的评论家用对比给出答案。
 
-**Proposition.** Let the critic be exact, $\hat{V} = V^\pi$, and let episodes have no time limit. Then every $\lambda$ gives an unbiased estimate of $A^\pi(s_t, a_t)$, and
+**命题。** 设评论家是精确的，$\hat{V} = V^\pi$，并且回合没有时限。那么每个 $\lambda$ 都给出 $A^\pi(s_t, a_t)$ 的一个无偏估计，并且
 
 $$
 \mathbb{E}\big[ (\hat{A}^{\textrm{GAE}}_t)^2 \mid s_t, a_t \big] = \sum_{l \geq 0} (\gamma\lambda)^{2l}\, \mathbb{E}\big[ \delta_{t+l}^2 \mid s_t, a_t \big],
 $$
 
-so the error of the estimate is smallest at $\lambda = 0$.
+因此估计的误差在 $\lambda = 0$ 最小。
 
-**Proof.** With an exact critic the TD error at any state has mean zero given that state: $\mathbb{E}[\delta_{t+l} \mid s_{t+l}] = \sum_a \pi(a \mid s_{t+l})\, Q^\pi(s_{t+l}, a) - V^\pi(s_{t+l}) = 0$, by the identity of the previous section averaged over the action. By the Markov property this holds also given the whole history up to $s_{t+l}$, which for $l \geq 1$ includes $s_t$, $a_t$ and every earlier TD error. So every term with $l \geq 1$ in :eqref:`eq_gae_deltas` has mean zero given $(s_t, a_t)$, and the estimate's mean is $\mathbb{E}[\delta_t \mid s_t, a_t] = A^\pi(s_t, a_t)$. For $k < l$ the cross term $\mathbb{E}[\delta_{t+k}\, \delta_{t+l} \mid s_t, a_t]$ vanishes for the same reason, leaving the sum of squares. Each squared term is nonnegative and its weight $(\gamma\lambda)^{2l}$ grows with $\lambda$, while the mean does not change, so the mean squared error grows with $\lambda$. $\blacksquare$
+**证明。** 评论家精确时，任何状态上的 TD 误差在给定该状态时均值为零：$\mathbb{E}[\delta_{t+l} \mid s_{t+l}] = \sum_a \pi(a \mid s_{t+l})\, Q^\pi(s_{t+l}, a) - V^\pi(s_{t+l}) = 0$，这是上一节的恒等式对动作取平均。由马尔可夫性（Markov property），给定直到 $s_{t+l}$ 的全部历史时这也成立，而对 $l \geq 1$，这段历史包含 $s_t$、$a_t$ 和每一个更早的 TD 误差。因此 :eqref:`eq_gae_deltas` 里每一个 $l \geq 1$ 的项在给定 $(s_t, a_t)$ 时均值为零，估计的均值是 $\mathbb{E}[\delta_t \mid s_t, a_t] = A^\pi(s_t, a_t)$。对 $k < l$，交叉项 $\mathbb{E}[\delta_{t+k}\, \delta_{t+l} \mid s_t, a_t]$ 因同样的理由消失，留下平方和。每一项平方非负，它的权重 $(\gamma\lambda)^{2l}$ 随 $\lambda$ 增长，而均值不变，因此均方误差随 $\lambda$ 增长。$\blacksquare$
 
-With an exact critic, the sampled tail only adds noise, and the one-step TD error is best. An interior optimum therefore measures the critic's error: it exists because the critic is wrong, and it should move toward $\lambda = 0$ as the critic improves, which exercise :exref:`ex_actor-critic-bias-of-gae` tests at a frozen policy. The default $\lambda = 0.95$ is in this sense a statement about how accurate critics usually are during training.
+评论家精确时，抽到的尾部只增加噪声，一步 TD 误差最好。因此一个内部最优度量的是评论家的误差：它存在是因为评论家是错的，并且应当随着评论家变好而移向 $\lambda = 0$，练习 :exref:`ex_actor-critic-bias-of-gae` 在一个冻结的策略上检验这一点。默认的 $\lambda = 0.95$ 在这个意义上是一句关于评论家在训练期间通常有多准确的话。
 
-### A Critic or a Group Baseline
+### 评论家还是组基线（A Critic or a Group Baseline）
 
-A learned critic is one way to estimate the advantage. :numref:`sec_baselines` met another, the group baseline, which compares several samples from the same start state with one another. Which one to use follows from the trade of this section. A critic is the better estimator where rewards arrive at every step, episodes are long, and states are cheap to evaluate: its error shrinks as it learns, and it lets an update come before the episode ends. A group baseline is the better estimator where each episode ends in a single reward and samples are expensive, as when a language model answers a prompt and a checker grades the answer. A critic would have to predict the final grade from every prefix of every response, a hard regression problem of its own, while the other responses to the same prompt give a baseline with no second network. GRPO, whose weights :numref:`sec_baselines` derived, makes this choice.
+学到的评论家是估计优势的一种方式。:numref:`sec_baselines` 见过另一种，组基线（group baseline），它把来自同一起始状态的若干样本互相比较。用哪一种，由本节的这笔交易决定。在奖励每一步都到来、回合很长、状态评估起来便宜的地方，评论家是更好的估计器：它的误差随着学习缩小，并且它让更新在回合结束之前就能到来。在每个回合以单独一份奖励结束、样本又昂贵的地方，组基线是更好的估计器，例如一个语言模型（language model）回答一个提示、一个检查器给答案打分。评论家得从每个回答的每个前缀预测最终的分数，这本身就是一个困难的回归问题，而同一提示的其他回答给出一个基线，不需要第二个网络。GRPO 做的就是这个选择，:numref:`sec_baselines` 推导过它的权重。
 
-Deployed actor-critic implementations also do not collect whole episodes. They step many environments in parallel for a fixed number of steps, cut every segment there whether or not its episodes have ended, and update. The cut is handled like a time limit: the last TD error of an unfinished segment bootstraps from the critic's value at the cut, which is what `td_target` does on a truncated episode, and the backward scan of `gae` restarts at every cut. Fixed-length segments make the interval between updates independent of the episode length, the structural property of the bootstrap that whole-episode batches leave unused.
+部署的演员–评论家实现也不收集完整回合。它们让许多环境并行走固定的步数，在那里切断每一段，无论它的回合是否已经结束，然后更新。切断的处理像时限：未完成的段的最后一个 TD 误差从切断处评论家的价值自举，这正是 `td_target` 在被切断的回合上所做的，而 `gae` 的反向扫描在每一次切断处重新开始。固定长度的段使更新之间的间隔与回合长度无关，这是自举的结构性质，整回合的批量把它留着没用。
 
-We can now update a policy from a single transition and choose how much of the sampled tail to keep: the TD error for one step, the $\lambda$-return for a geometric mix of all depths, and GAE to compute the mix in one backward pass. On CartPole the best choice keeps most of the tail, $\lambda$ near $0.95$, because the critic is young for much of training. Two limits of :numref:`sec_deeprl` remain: every batch is used for one actor step and then discarded, and nothing bounds how far that step moves the policy. :numref:`sec_ppo` takes up both.
+现在我们可以从一个转移更新策略，并选择抽到的尾部留下多少：一步用 TD 误差，所有深度的几何混合用 $\lambda$-回报，一次反向扫描算出这个混合用广义优势估计。在 CartPole 上最好的选择留下大部分尾部，$\lambda$ 靠近 $0.95$，因为评论家在训练的很大部分时间里都年轻。:numref:`sec_deeprl` 的两个限制还在：每个批量只用一次演员步然后丢掉，而且没有东西限制那一步把策略移动多远。:numref:`sec_ppo` 接手二者。
 
-## Summary
+## 小结
 
-An actor-critic method weights the policy gradient by the TD error of a learned critic instead of the sampled return. With an exact critic the TD error is an unbiased one-transition sample of the advantage; with a learned one it trades the variance of the sampled tail for the critic's bias, and the critic's own update is a semi-gradient step of sampled policy evaluation. On CartPole, with equal critic budgets, the Monte Carlo weight reaches the ceiling in fewer environment steps, because the young critic's bias does more harm than the variance it removes; the bootstrap's lasting advantage is that an update needs no finished episode. The $n$-step returns and the $\lambda$-return interpolate between the two weights, and GAE computes the $\lambda$-return as a backward scan of TD errors. At a frozen policy the error is smallest near $\lambda = 0.9$ to $0.95$; with an exact critic it would be smallest at $\lambda = 0$, so the interior optimum measures the critic's error.
+演员–评论家方法用学到的评论家的 TD 误差给策略梯度加权，而不是用抽到的回报。评论家精确时，TD 误差是优势的一个无偏的单转移样本；评论家是学到的时，它用评论家的偏差换掉抽到的尾部的方差，而评论家自己的更新是抽样策略评估的一个半梯度步。在 CartPole 上，评论家的预算相同时，蒙特卡洛权重用更少的环境步到达上限，因为年轻评论家的偏差比它去掉的方差危害更大；自举持久的长处是，一次更新不需要已经结束的回合。$n$ 步回报和 $\lambda$-回报在两种权重之间插值，广义优势估计把 $\lambda$-回报算成 TD 误差的一次反向扫描。在冻结的策略上，误差在 $\lambda = 0.9$ 到 $0.95$ 附近最小；评论家精确时它会在 $\lambda = 0$ 最小，因此内部最优度量的是评论家的误差。
 
-## Exercises
+## 练习
 
-1. **Bias of the bootstrapped weight.** The conditional zero-mean identity of
-   :numref:`sec_baselines` allows any function $b(s_t)$ of the current state
-   to be subtracted from the weight of the score
+1. **自举权重的偏差。** :numref:`sec_baselines` 的条件零均值恒等式允许把当前状态的任何函数 $b(s_t)$ 从得分
    $\boldsymbol{\psi}_t = \nabla_\theta \log \pi_\theta(a_t \mid s_t)$
-   without biasing the gradient. Write
-   $e(s) = \hat{V}(s) - V^{\pi}(s)$ for the critic's error, with
-   $e = 0$ at terminal states, where both values are zero.
-    1. Show that the TD error of :eqref:`eq_td_error_v` splits as
-       $\delta_t = \delta^{\pi}_t + \gamma\, e(s_{t+1}) - e(s_t)$,
-       where $\delta^{\pi}_t$ is the TD error of the exact critic $V^{\pi}$.
-       The identity removes one of the two error terms. For the other one,
-       which step of the identity's proof fails?
-    1. Show that the bias of the step-$t$ term
-       $\mathbb{E}[\delta_t\, \boldsymbol{\psi}_t]$ relative to
-       $\mathbb{E}[A^{\pi}(s_t, a_t)\, \boldsymbol{\psi}_t]$ is
-       $\gamma\, \mathbb{E}\big[\bar{e}(s_t, a_t)\, \boldsymbol{\psi}_t\big]$
-       with $\bar{e}(s, a) = \mathbb{E}[e(s_{t+1}) \mid s_t = s, a_t = a]$.
-       Under what condition on $e$ does the bias vanish? Is
-       $\hat{V} = V^{\pi}$ necessary for it?
-    1. Let the critic overestimate every nonterminal state by the same
-       constant $c > 0$. At a state where one action ends the episode and
-       the other does not, which action does the bias favor, and what
-       changes for $c < 0$? On CartPole, which pays $1$ per step, a freshly
-       initialized critic predicts values near zero while $V^{\pi}$ is
-       positive. In which direction does this model predict the bias to
-       push the policy early in training?
+   的权重里减去，而不使梯度产生偏差。记
+   $e(s) = \hat{V}(s) - V^{\pi}(s)$ 为评论家的误差，在终止状态
+   $e = 0$，那里两个价值都是零。
+    1. 证明 :eqref:`eq_td_error_v` 的 TD 误差分解为
+       $\delta_t = \delta^{\pi}_t + \gamma\, e(s_{t+1}) - e(s_t)$，
+       其中 $\delta^{\pi}_t$ 是精确评论家 $V^{\pi}$ 的 TD 误差。
+       该恒等式去掉两个误差项中的一个。对另一个，
+       恒等式证明的哪一步失败了？
+    1. 证明第 $t$ 步那一项
+       $\mathbb{E}[\delta_t\, \boldsymbol{\psi}_t]$ 相对于
+       $\mathbb{E}[A^{\pi}(s_t, a_t)\, \boldsymbol{\psi}_t]$ 的偏差是
+       $\gamma\, \mathbb{E}\big[\bar{e}(s_t, a_t)\, \boldsymbol{\psi}_t\big]$，
+       其中 $\bar{e}(s, a) = \mathbb{E}[e(s_{t+1}) \mid s_t = s, a_t = a]$。
+       偏差在 $e$ 的什么条件下消失？
+       $\hat{V} = V^{\pi}$ 对它是必要的吗？
+    1. 设评论家把每个非终止状态都高估同一个
+       常数 $c > 0$。在一个状态上，一个动作结束回合，
+       另一个不结束，偏差偏爱哪个动作，
+       $c < 0$ 时又改变什么？在 CartPole 上，每步付 $1$，刚
+       初始化的评论家预测接近零的价值，而 $V^{\pi}$ 为
+       正。这个模型预测偏差在训练早期把策略往哪个方向推？
    :exlabel:`ex_actor-critic-why-baseline-argument-does`
-1. [code] **Optimal bootstrap depth.** Take the chain example of this
-   section: $\sigma = 0.15$, $\gamma = 0.97$, and the critic error
-   $e(s) = 0.5\,(1 - s/9)^2$.
-    1. Derive the bias $\gamma^n e(n)$ and the variance
-       $\sigma^2 (1 - \gamma^{2n}) / (1 - \gamma^2)$ of the depth-$n$
-       target from state $0$. Then simulate $20{,}000$ rollouts of every
-       depth, compare the measured mean squared errors with the formulas,
-       and confirm the optimum $n = 4$.
-    1. Replace the critic's error by the constant $e(s) = 0.5$ at every
-       nonterminal state. Show that for $n \leq 9$ the mean squared error
-       is
+1. [code] **最优自举深度。** 取本节的链的例子：$\sigma = 0.15$，$\gamma = 0.97$，评论家误差
+   $e(s) = 0.5\,(1 - s/9)^2$。
+    1. 从状态 $0$ 推导深度为 $n$ 的目标的偏差 $\gamma^n e(n)$ 和方差
+       $\sigma^2 (1 - \gamma^{2n}) / (1 - \gamma^2)$。然后模拟每个
+       深度的 $20{,}000$ 次推演，把测得的均方误差与公式比较，
+       并确认最优是 $n = 4$。
+    1. 把评论家的误差换成每个
+       非终止状态上的常数 $e(s) = 0.5$。证明对 $n \leq 9$，均方误差
+       是
 
        $$\frac{\sigma^2}{1 - \gamma^2} + \gamma^{2n} \Big( 0.25 - \frac{\sigma^2}{1 - \gamma^2} \Big),$$
 
-       so that it is monotone over the bootstrapped depths for every
-       $\sigma$. Does it remain monotone once the Monte Carlo target
-       $n = 10$ is included? Which depths can be optimal for such a
-       critic, and which one is optimal at $\sigma = 0.15$?
-    1. Return to the tapered error and find the optimal depth for
-       $\sigma = 0.04$ and for $\sigma = 0.3$. Explain the direction in
-       which the optimum moves.
+       因此对每个
+       $\sigma$，它在自举的深度上是单调的。一旦纳入蒙特卡洛目标
+       $n = 10$，它还保持单调吗？对这样的
+       评论家，哪些深度可以是最优的，$\sigma = 0.15$ 时哪一个是最优的？
+    1. 回到渐缩的误差，找出
+       $\sigma = 0.04$ 和 $\sigma = 0.3$ 的最优深度。解释最优移动的
+       方向。
    :exlabel:`ex_actor-critic-optimal-bootstrap-depth`
-1. [code] **Critic passes and the order of the updates.** `td_weight` gives
-   the critic `critic_steps` regression passes per batch and recomputes
-   `td_target` before every pass.
-    1. Rerun the actor-critic arm with `critic_steps` in $\{1, 5, 20\}$,
-       two seeds each, and plot the curves. How does the number of passes change the
-       speed of learning and the behavior near the ceiling of $500$?
-    1. Compute the target once per batch instead, and fit it with
-       `d2l.fit_value(ac, b.obs, target, num_steps=critic_steps)`.
-       Train the same two seeds at $20$ passes. Ignoring generalization
-       between states, how many steps back along an episode can a reward's
-       influence on $\hat{V}$ travel during one batch with a fixed target?
-       How many steps can it travel at most with a target recomputed before
-       every pass? Use the two answers to explain the difference between
-       the fixed-target and the recomputed-target curves at $20$ passes.
-    1. Move the line that computes `delta` above the critic's passes, so
-       that the actor is weighted by the TD errors of the critic that was
-       current when the batch was collected. Train ten seeds under each
-       order and count the runs whose last ten batches average below 300.
-       Why does the order matter more with twenty passes than with one?
+1. [code] **评论家的通过次数与更新的次序。** `td_weight` 每个批量给
+   评论家 `critic_steps` 次回归，并在每次通过之前重新计算
+   `td_target`。
+    1. 用 `critic_steps` 属于 $\{1, 5, 20\}$ 重跑演员–评论家实验臂，
+       各两个种子，并画出曲线。通过次数怎样改变学习的
+       速度，以及靠近 $500$ 这个上限时的行为？
+    1. 改为每个批量只计算一次目标，并用
+       `d2l.fit_value(ac, b.obs, target, num_steps=critic_steps)` 拟合它。
+       在 $20$ 次通过上训练同样的两个种子。先不管状态之间的泛化（generalization），
+       目标固定时，一份奖励对 $\hat{V}$ 的影响在一个批量里能沿回合往回走多少步？
+       每次通过之前重新计算目标时，它最多能走多少步？用这两个答案解释
+       $20$ 次通过上固定目标与重新计算目标的曲线之间的差别。
+    1. 把计算 `delta` 的那一行移到评论家的各次通过之上，使
+       演员由收集批量时当前的那个评论家的 TD 误差加权。两种
+       次序各训练十个种子，并数最后十个批量平均低于 300 的运行。
+       为什么二十次通过时次序比一次通过时更要紧？
    :exlabel:`ex_actor-critic-critic-passes`
-1. **The $\lambda$-return recursion.** Write
-   $G^{\lambda}_t = \hat{A}^{\textrm{GAE}}_t + \hat{V}(s_t)$ for the target
-   on which `gae_weight` fits the critic.
-    1. From :eqref:`eq_gae_deltas`, show that
-       $\hat{A}^{\textrm{GAE}}_t = \delta_t + \gamma \lambda\, \hat{A}^{\textrm{GAE}}_{t+1}$
-       within an episode, and conclude that at a nonterminal step that is
-       not the last of its episode
+1. **$\lambda$-回报的递推。** 记
+   $G^{\lambda}_t = \hat{A}^{\textrm{GAE}}_t + \hat{V}(s_t)$ 为
+   `gae_weight` 用来拟合评论家的目标。
+    1. 由 :eqref:`eq_gae_deltas` 证明，在一个回合内部
+       $\hat{A}^{\textrm{GAE}}_t = \delta_t + \gamma \lambda\, \hat{A}^{\textrm{GAE}}_{t+1}$，
+       并得出：在一个非终止的、且不是其所在回合最后一步的步上
 
        $$G^{\lambda}_t = r_t + \gamma \big( (1 - \lambda)\, \hat{V}(s_{t+1}) + \lambda\, G^{\lambda}_{t+1} \big).$$
 
-       What does the recursion become at the last step of an episode that
-       terminates, and at the last step of an episode that the time limit
-       truncates?
-    1. Let an episode be truncated after $T$ steps, and let $s_T$ be its
-       last `next_obs`. Show that at step $t$ of this episode
-       `b.gae(value_fn, gamma, 1.0)` exceeds
-       `b.reward_to_go(gamma) - value_fn(b.obs)` by exactly
-       $\gamma^{T-t}\, \hat{V}(s_T)$. For general $\lambda$, compute the
-       derivative of $G^{\lambda}_t$ with respect to $\hat{V}(s_T)$. Which
-       steps of a truncated episode does the critic's value at the
-       truncation point influence when $\lambda < 1$?
-    1. The weight of $\delta_{t+l}$ in :eqref:`eq_gae_deltas` is
-       $(\gamma \lambda)^l$. Derive the half-life $\tau$, the number of
-       steps after which this weight has fallen to half its value at
-       $l = 0$, and evaluate it at $\gamma = 0.99$ for
-       $\lambda \in \{0.5, 0.9, 0.95, 1\}$. The variance that the
-       frozen-policy probe prints grows most between $\lambda = 0.95$ and
-       $\lambda = 1$. Relate this to the half-lives.
+       在终止的回合的最后一步，以及被时限
+       切断的回合的最后一步，这个递推变成什么？
+    1. 设一个回合在 $T$ 步之后被切断，并设 $s_T$ 是它
+       最后的 `next_obs`。证明在这个回合的第 $t$ 步，
+       `b.gae(value_fn, gamma, 1.0)` 比
+       `b.reward_to_go(gamma) - value_fn(b.obs)` 恰好多出
+       $\gamma^{T-t}\, \hat{V}(s_T)$。对一般的 $\lambda$，计算
+       $G^{\lambda}_t$ 对 $\hat{V}(s_T)$ 的
+       导数。$\lambda < 1$ 时，评论家在
+       切断点的价值影响被切断回合的哪些步？
+    1. :eqref:`eq_gae_deltas` 里 $\delta_{t+l}$ 的权重是
+       $(\gamma \lambda)^l$。推导半衰期（half-life）$\tau$，即这个权重降到
+       $l = 0$ 处的值的一半所经过的步数，并在 $\gamma = 0.99$、
+       $\lambda \in \{0.5, 0.9, 0.95, 1\}$ 处求它的值。
+       冻结策略的探针打印的方差在 $\lambda = 0.95$ 与
+       $\lambda = 1$ 之间增长最多。把这一点与半衰期联系起来。
 
-   *Adapted from Richard S. Sutton and Andrew G. Barto,
-   [Reinforcement Learning: An Introduction](http://incompleteideas.net/book/RLbook2020.pdf),
-   Exercises 12.1 and 12.2.*
+   *改编自 Richard S. Sutton 与 Andrew G. Barto，
+   [《强化学习导论》](http://incompleteideas.net/book/RLbook2020.pdf)，
+   练习 12.1 与 12.2。*
    :exlabel:`ex_actor-critic-lambda-return-recursion`
-1. [extended] **Fully online.** ● The update :eqref:`eq_actor_critic` can
-   be applied after every transition, with no batch at all: one critic step
-   toward the single target $r_t + \gamma\, \hat{V}(s_{t+1})$, masked at
-   termination, and one actor step weighted by $\delta_t$ itself, as in
-   `td_weight`.
-    1. Implement this variant with `d2l.fit_value` and `policy_step_clip`
-       applied to arrays of length one. Count the environment steps
-       of one actor-critic run of `train` and give the online variant the
-       same number.
-       Train three seeds at the default learning rate of `ActorCritic.mlp`
-       and at one ten times smaller, passed as `lr` inside `cartpole_agent`,
-       and compare the curves with those of the batched loop.
-    1. Successive updates now come from successive states of one episode.
-       What goes wrong? A replay buffer stores past transitions and trains
-       on minibatches drawn uniformly from them. Which of the failures would
-       it address? Why can the actor's score-function update not simply
-       train on replayed transitions?
-    1. Parallel environments decorrelate the data without a replay buffer
-       :cite:`Mnih.Badia.Mirza.ea.2016`. Step eight CartPole environments in
-       lockstep and update on each slice of eight transitions, one from each
-       environment. Which of the failures does this repair, and which does
-       it leave?
+1. [extended] **完全在线。** ● 更新 :eqref:`eq_actor_critic` 可以
+   在每个转移之后施加，完全没有批量：朝单个目标 $r_t + \gamma\, \hat{V}(s_{t+1})$ 走一步评论家，
+   在终止处掩掉，再走一步由 $\delta_t$ 本身加权的演员步，正如
+   `td_weight`。
+    1. 用 `d2l.fit_value` 和 `policy_step_clip`
+       作用在长度为 1 的数组上实现这个变体。数一次 `train` 的演员–评论家运行的环境步数，
+       并给在线变体同样的数目。
+       在 `ActorCritic.mlp` 的默认学习率（learning rate）上、以及小十倍的学习率上各训练三个种子，后者作为 `lr` 传进 `cartpole_agent`，
+       并把曲线与成批循环的曲线比较。
+    1. 相继的更新现在来自一个回合的相继状态。
+       出了什么问题？回放缓冲区（replay buffer）存储过去的转移，并在从中均匀抽出的小批量（minibatch）上训练。
+       它会处理哪些失败？为什么演员的得分函数更新不能简单地
+       在回放的转移上训练？
+    1. 并行的环境不用回放缓冲区就把数据去相关
+       :cite:`Mnih.Badia.Mirza.ea.2016`。让八个 CartPole 环境
+       同步步进，并在每一片八个转移上更新，每个环境一个。这修复哪些失败，又留下
+       哪些？
    :exlabel:`ex_actor-critic-fully-online`
-1. [code] **Gradient norms and the cap.** ● The norm that
-   `policy_step_clip` reports is that of
-   $\hat{\mathbf{g}} = \frac{1}{N} \sum_t \hat{A}_t\, \boldsymbol{\psi}_t$,
-   where $\hat{A}_t$ is the actor's weight, the normalized Monte Carlo
-   advantage of `mc_weight` and the raw TD error of `td_weight`, and
-   $\boldsymbol{\psi}_t = \nabla_\theta \log \pi_\theta(a_t \mid s_t)$.
-   The last column of `runs` records it for every update.
-    1. Compare the median norm of the two arms in `runs`. Treat the $N$
-       terms as independent and identically distributed and show that
+1. [code] **梯度范数与上限。** ● `policy_step_clip`
+   报告的范数是
+   $\hat{\mathbf{g}} = \frac{1}{N} \sum_t \hat{A}_t\, \boldsymbol{\psi}_t$
+   的范数，其中 $\hat{A}_t$ 是演员的权重，即 `mc_weight` 的归一化蒙特卡洛
+   优势和 `td_weight` 的原始 TD 误差，并且
+   $\boldsymbol{\psi}_t = \nabla_\theta \log \pi_\theta(a_t \mid s_t)$。
+   `runs` 的最后一列对每次更新记录它。
+    1. 比较 `runs` 里两个实验臂的中位范数。把这 $N$
+       项当作独立同分布的，并证明
 
        $$\mathbb{E}\big[\|\hat{\mathbf{g}}\|^2\big] = \big\|\mathbb{E}[\hat{A}_t\, \boldsymbol{\psi}_t]\big\|^2 + \frac{1}{N} \Big( \mathbb{E}\big[\|\hat{A}_t\, \boldsymbol{\psi}_t\|^2\big] - \big\|\mathbb{E}[\hat{A}_t\, \boldsymbol{\psi}_t]\big\|^2 \Big).$$
 
-       Split the weight into its signal $\mathbb{E}[\hat{A}_t \mid s_t, a_t] - \mathbb{E}[\hat{A}_t \mid s_t]$
-       and the rest, and show that only the signal contributes to
-       $\mathbb{E}[\hat{A}_t\, \boldsymbol{\psi}_t]$. What does a large
-       remainder of a unit-variance weight do to the norm?
-    1. At the agent `freeze(0)`, draw 50 batches of eight episodes with
-       `d2l.rollout`. For each batch, compute the norm of
-       `grad_vec(ac, b, d2l.standardize(w))` for the TD error and for the
-       Monte Carlo advantage `b.reward_to_go(gamma) - ac.value_np(b.obs)`,
-       and again after randomly permuting each weight vector within the
-       batch. Normalizing both weights removes the difference in scale
-       that the raw TD error of `td_weight` carries. What does the permutation
-       remove? How does the norm of each estimator compare with that of its
-       permuted version?
-    1. Modify the actor-critic arm to record in every batch the standard
-       deviation of `delta` (in `td_weight`) and the norm of the change in
-       the actor's parameters made by the step (in `train`). Train ten
-       seeds under three rules: as written, with `clip=float('inf')`, and
-       with `d2l.standardize(delta)` as the weight.
-       Compare the parameter change over the first ten and the last fifty
-       updates under each rule, and count the runs that fall below a
-       running mean of 300 after reaching 475. Use the recorded standard
-       deviations and Adam's per-coordinate scaling to explain why
-       normalizing a weight that shrinks toward critic noise can hurt late
-       in training, and what the cap changes under Adam.
+       把权重分成它的信号 $\mathbb{E}[\hat{A}_t \mid s_t, a_t] - \mathbb{E}[\hat{A}_t \mid s_t]$
+       和其余部分，并证明只有信号贡献于
+       $\mathbb{E}[\hat{A}_t\, \boldsymbol{\psi}_t]$。单位方差权重的一个大的
+       剩余部分对范数做什么？
+    1. 在智能体 `freeze(0)` 上，用
+       `d2l.rollout` 抽 50 个批量、每个八个回合。对每个批量，计算
+       TD 误差以及蒙特卡洛优势 `b.reward_to_go(gamma) - ac.value_np(b.obs)` 的
+       `grad_vec(ac, b, d2l.standardize(w))` 的范数，
+       并在批量内随机置换每个权重向量之后再算一次。
+       把两种权重都归一化，去掉 `td_weight` 的原始 TD 误差所携带的尺度
+       差别。置换去掉了什么？每个估计器的范数与它
+       置换后的版本相比如何？
+    1. 修改演员–评论家实验臂，使每个批量记录
+       `delta`（在 `td_weight` 里）的标准差，以及这一步造成的
+       演员参数变化的范数（在 `train` 里）。在三条规则下训练十个
+       种子：按所写的，用 `clip=float('inf')`，以及
+       用 `d2l.standardize(delta)` 作为权重。
+       比较每条规则下前十次更新和后五十次
+       更新上的参数变化，并数到达 475 之后又掉到
+       300 的运行均值以下的运行。用记录的标准
+       差和 Adam 的逐坐标缩放解释，为什么
+       归一化一个朝评论家噪声收缩的权重会在训练后期有害，
+       以及在 Adam 下上限改变了什么。
    :exlabel:`ex_actor-critic-gradient-norms`
-1. [code] **Bias of GAE.** ● Problem
-   :exref:`ex_actor-critic-why-baseline-argument-does` found the bias of
-   the weight $\delta_t$ in terms of the critic's error
-   $e = \hat{V} - V^{\pi}$. This problem extends the result to
-   every $\lambda$; take episodes that terminate, with $e = 0$ at
-   and after termination.
-    1. Show that
+1. [code] **广义优势估计的偏差。** ● 问题
+   :exref:`ex_actor-critic-why-baseline-argument-does` 用评论家的误差
+   $e = \hat{V} - V^{\pi}$ 找到了权重 $\delta_t$ 的偏差。这个问题把结果推广到
+   每一个 $\lambda$；取会终止的回合，在终止处
+   以及终止之后 $e = 0$。
+    1. 证明
 
        $$\hat{A}^{\textrm{GAE}}_t = \sum_{l \geq 0} (\gamma \lambda)^l\, \delta^{\pi}_{t+l} - e(s_t) + (1 - \lambda) \sum_{k \geq 1} \gamma^k \lambda^{k-1}\, e(s_{t+k}),$$
 
-       where $\delta^{\pi}$ is the TD error of $V^{\pi}$. With the
-       proposition on the interior optimum, conclude that the bias of the
-       step-$t$ term of the gradient estimate is
-       $\mathbf{b}(\lambda) = (1 - \lambda) \sum_{k \geq 1} \gamma^k \lambda^{k-1}\, \mathbf{c}_k$
-       with $\mathbf{c}_k = \mathbb{E}[e(s_{t+k})\, \boldsymbol{\psi}_t]$.
-    1. Suppose $\mathbf{c}_k = q^{k-1} \mathbf{c}_1$ for a fixed vector
-       $\mathbf{c}_1$ and some $0 \leq q \leq 1$: the action's influence
-       on the critic's error at later states decays geometrically. Show that
-       $\|\mathbf{b}(\lambda)\| / \|\mathbf{b}(0)\| = (1 - \lambda) / (1 - \gamma \lambda q)$,
-       and evaluate this ratio for the values in `lams` at $\gamma = 0.99$
-       with $q = 1$ and $q = 0.9$. For each of the eight agents of the
-       frozen-policy probe, divide its bias at each $\lambda$ by its bias
-       at $\lambda = 0$ and compare the results with the predicted ratios.
-       Which $q$ fits? If a ratio exceeds $1$, what does that say about the
-       vectors $\mathbf{c}_k$?
-    1. Hold the policy of `freeze(0)` fixed and keep fitting only its
-       critic: run 50 further batches of the critic's passes without the
-       actor's step, and repeat the probe. How do the relative bias and the
-       $\lambda$ with the smallest one-draw error move as the critic is
-       fitted longer at a fixed policy? Does the measured optimum move
-       toward the $\lambda = 0$ that the proposition predicts for an exact
-       critic?
+       其中 $\delta^{\pi}$ 是 $V^{\pi}$ 的 TD 误差。用关于
+       内部最优的命题得出，梯度估计的
+       第 $t$ 步那一项的偏差是
+       $\mathbf{b}(\lambda) = (1 - \lambda) \sum_{k \geq 1} \gamma^k \lambda^{k-1}\, \mathbf{c}_k$，
+       其中 $\mathbf{c}_k = \mathbb{E}[e(s_{t+k})\, \boldsymbol{\psi}_t]$。
+    1. 设对一个固定向量
+       $\mathbf{c}_1$ 和某个 $0 \leq q \leq 1$ 有 $\mathbf{c}_k = q^{k-1} \mathbf{c}_1$：动作对更后状态上
+       评论家误差的影响按几何衰减。证明
+       $\|\mathbf{b}(\lambda)\| / \|\mathbf{b}(0)\| = (1 - \lambda) / (1 - \gamma \lambda q)$，
+       并在 $\gamma = 0.99$、
+       $q = 1$ 与 $q = 0.9$ 处对 `lams` 里的值求这个比。对冻结策略探针的八个智能体中的每一个，
+       把它在每个 $\lambda$ 的偏差除以它在
+       $\lambda = 0$ 的偏差，并与预言的比比较。
+       哪个 $q$ 拟合？如果一个比超过 $1$，这对
+       向量 $\mathbf{c}_k$ 说明什么？
+    1. 保持 `freeze(0)` 的策略固定，并只继续拟合它的
+       评论家：再跑 50 个批量的评论家通过，不做
+       演员的步，并重复探针。随着评论家在固定策略上
+       被拟合得更久，相对偏差和
+       单次抽取误差最小的那个 $\lambda$ 怎样移动？测得的最优是否移
+       向命题对精确
+       评论家所预言的 $\lambda = 0$？
    :exlabel:`ex_actor-critic-bias-of-gae`
 
-[Discussions](https://d2l.discourse.group/t/36801)
+[讨论](https://d2l.discourse.group/t/36801)
 
 <!-- slides -->
 
@@ -773,17 +743,17 @@ An actor-critic method weights the policy gradient by the TD error of a learned 
 ::: {.cover}
 [Dive into Deep Learning · §15.1]{.kicker}
 
-Actor–Critic Methods and Generalized Advantage Estimation<br>**TD error as advantage · semi-gradient critics · bias–variance trade-off · n-step returns · GAE backward scan**
+演员–评论家方法与广义优势估计<br>**把 TD 误差当作优势 · 半梯度评论家 · 偏差–方差权衡 · $n$ 步回报 · 广义优势估计的反向扫描**
 :::
 :::
 
-::: {.slide title="Why Wait for an Episode to End Before Updating?"}
-[Motivation]{.kicker}
+::: {.slide title="为何要等回合结束才更新？（Why Wait for an Episode to End Before Updating?）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **The Monte Carlo Bottleneck:** Weighting by $\hat{G}_t - \hat{V}(s_t)$ waits for termination and accumulates high tail variance over all remaining steps.
-- **The Actor–Critic Synthesis:** Since $\hat{V}(s_{t+1})$ already predicts $\hat{G}_{t+1}$, we substitute the critic's prediction for the sampled tail—trading remaining-episode variance for young-critic bias.
+- **蒙特卡洛的瓶颈：** 用 $\hat{G}_t - \hat{V}(s_t)$ 加权要等到终止，并在所有剩余的步上积累很高的尾部方差。
+- **演员–评论家的综合：** 既然 $\hat{V}(s_{t+1})$ 已经预测 $\hat{G}_{t+1}$，我们用评论家的预测替换抽到的尾部——用年轻评论家的偏差换掉回合余下部分的方差。
 :::
 
 ::: {.col .fig .big}
@@ -792,27 +762,27 @@ Actor–Critic Methods and Generalized Advantage Estimation<br>**TD error as adv
 :::
 :::
 
-::: {.slide title="Bootstrapping the Reward-to-Go with a Critic"}
-[The TD Advantage]{.kicker}
+::: {.slide title="用评论家自举待走回报（Bootstrapping the Reward-to-Go with a Critic）"}
+[时序差分优势]{.kicker}
 
-Unrolling one step of the reward-to-go recurrence $\hat{G}_t = r_t + \gamma \hat{G}_{t+1}$ and substituting $\hat{V}(s_{t+1})$ for $\hat{G}_{t+1}$ transforms the baseline-subtracted weight $\hat{G}_t - \hat{V}(s_t)$ into the **temporal-difference (TD) error**:
+把待走回报的递推 $\hat{G}_t = r_t + \gamma \hat{G}_{t+1}$ 展开一步，并用 $\hat{V}(s_{t+1})$ 替换 $\hat{G}_{t+1}$，就把减去基线的权重 $\hat{G}_t - \hat{V}(s_t)$ 变成**时序差分误差**：
 
 $$\delta_t = r_t + \gamma\, \hat{V}(s_{t+1}) - \hat{V}(s_t)$$
 
 @actor-critic-the-td-error
 
 ::: {.d2l-note .rule}
-**Termination vs. Truncation:** The bootstrap is zeroed out only when `terminated` is true ($\hat{V}(s_{\textrm{term}}) = 0$); at a 500-step time-limit `truncated` cut, the pole has not fallen and the future value is nonzero.
+**终止对切断：** 只有 `terminated` 为真时自举才被置零（$\hat{V}(s_{\textrm{term}}) = 0$）；在 500 步时限的 `truncated` 切断处，杆还没有倒下，未来的价值不是零。
 :::
 :::
 
-::: {.slide title="Tracing One Transition by Hand on CartPole"}
-[Concrete Intuition]{.kicker}
+::: {.slide title="在 CartPole 上手工追踪一个转移（Tracing One Transition by Hand on CartPole）"}
+[具体直觉]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Calibrated Critic ($\hat{V}(s) = 100$):** Survival gives $\delta_t = 1 + 0.99(100) - 100 = 0$; dropping the pole (`terminated`) gives $\delta_t = 1 + 0 - 100 = -99$.
-- **Freshly Initialized Critic ($\hat{V}(s) \approx 0$):** Both survival and falling produce the exact same positive TD error $\delta_t \approx +1$, teaching the actor nothing until the critic catches up.
+- **校准过的评论家（$\hat{V}(s) = 100$）：** 存活给出 $\delta_t = 1 + 0.99(100) - 100 = 0$；杆倒下（`terminated`）给出 $\delta_t = 1 + 0 - 100 = -99$。
+- **刚初始化的评论家（$\hat{V}(s) \approx 0$）：** 存活和倒下产生完全相同的正 TD 误差 $\delta_t \approx +1$，在评论家赶上来之前，演员什么也学不到。
 :::
 
 ::: {.col .fig .big}
@@ -821,15 +791,15 @@ $$\delta_t = r_t + \gamma\, \hat{V}(s_{t+1}) - \hat{V}(s_t)$$
 :::
 :::
 
-::: {.slide title="An Exact Critic Yields an Unbiased Advantage Sample"}
-[Theoretical Foundation]{.kicker}
+::: {.slide title="精确的评论家给出优势的无偏样本（An Exact Critic Yields an Unbiased Advantage Sample）"}
+[理论基础]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\mathbb{E}\big[\delta_t \mid s_t, a_t\big] = Q^\pi(s_t, a_t) - V^\pi(s_t) = A^\pi(s_t, a_t)$$
 
-- **Current-state error vanishes:** Error $e(s_t) = \hat{V}(s_t) - V^\pi(s_t)$ depends only on $s_t$ and averages to zero in the policy gradient.
-- **Next-state coupling:** Error $\gamma e(s_{t+1})$ depends on action $a_t$ via $s_{t+1} \sim P(\cdot \mid s_t, a_t)$ and biases the actor update.
+- **当前状态的误差消失：** 误差 $e(s_t) = \hat{V}(s_t) - V^\pi(s_t)$ 只依赖于 $s_t$，在策略梯度里平均为零。
+- **下一状态的耦合：** 误差 $\gamma e(s_{t+1})$ 通过 $s_{t+1} \sim P(\cdot \mid s_t, a_t)$ 依赖于动作 $a_t$，并使演员的更新产生偏差。
 :::
 
 ::: {.col .fig}
@@ -838,15 +808,15 @@ $$\mathbb{E}\big[\delta_t \mid s_t, a_t\big] = Q^\pi(s_t, a_t) - V^\pi(s_t) = A^
 :::
 :::
 
-::: {.slide title="Semi-Gradient Policy Evaluation in the Critic"}
-[Critic Mechanics]{.kicker}
+::: {.slide title="评论家里的半梯度策略评估（Semi-Gradient Policy Evaluation in the Critic）"}
+[评论家的机制]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\Delta w = \alpha\, \delta_t\, \nabla_w \hat{V}_w(s_t)$$
 
-- **Sampled Bellman backup:** Regresses $\hat{V}_w(s_t)$ toward the one-step target $y_t = r_t + \gamma \hat{V}_w(s_{t+1})$.
-- **Why semi-gradient?** `td_target` stops the gradient through $y_t$ so derivatives are taken only through the prediction $\hat{V}_w(s_t)$.
+- **抽样的 Bellman 备份：** 把 $\hat{V}_w(s_t)$ 回归向一步目标 $y_t = r_t + \gamma \hat{V}_w(s_{t+1})$。
+- **为什么是半梯度？** `td_target` 挡住穿过 $y_t$ 的梯度，因此导数只穿过预测 $\hat{V}_w(s_t)$ 来取。
 :::
 
 ::: {.col .fig}
@@ -855,15 +825,15 @@ $$\Delta w = \alpha\, \delta_t\, \nabla_w \hat{V}_w(s_t)$$
 :::
 :::
 
-::: {.slide title="Bias–Variance Trade-off on a Ten-State Chain"}
-[Closed-Form Analysis]{.kicker}
+::: {.slide title="十状态链上的偏差–方差权衡（Bias–Variance Trade-off on a Ten-State Chain）"}
+[闭式分析]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Consider a 10-state deterministic chain ($s \to s+1$, reward noise $\sigma = 0.15$, $\gamma = 0.97$) where a young critic has tapered error $e(s) = 0.5(1 - s/9)^2$.
-- An $n$-step target samples $n$ rewards and bootstraps at state $n$:
+- 考虑一条 10 状态的确定性链（$s \to s+1$，奖励噪声 $\sigma = 0.15$，$\gamma = 0.97$），年轻的评论家有渐缩的误差 $e(s) = 0.5(1 - s/9)^2$。
+- $n$ 步目标抽样 $n$ 份奖励，并在状态 $n$ 自举：
   $$\textrm{Bias}(n) = \gamma^n e(n), \quad \textrm{Var}(n) = \sigma^2 \frac{1 - \gamma^{2n}}{1 - \gamma^2}$$
-- **Interior Optimum ($n = 4$):** $\textrm{MSE} = \textrm{Bias}^2 + \textrm{Var}$ drops from $0.17$ at $n=1$ to $0.10$ at $n=4$, then rises back to $0.17$ at $n=10$ (Monte Carlo).
+- **内部最优（$n = 4$）：** $\textrm{MSE} = \textrm{Bias}^2 + \textrm{Var}$ 从 $n=1$ 的 $0.17$ 降到 $n=4$ 的 $0.10$，再回到 $n=10$（蒙特卡洛）的 $0.17$。
 :::
 
 ::: {.col .fig}
@@ -872,15 +842,15 @@ $$\Delta w = \alpha\, \delta_t\, \nabla_w \hat{V}_w(s_t)$$
 :::
 :::
 
-::: {.slide title="Two Parameter Updates Driven by One Scalar"}
-[The Actor-Critic Loop]{.kicker}
+::: {.slide title="一个标量驱动两次参数更新（Two Parameter Updates Driven by One Scalar）"}
+[演员–评论家循环]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Every transition $(s_t, a_t, r_t, s_{t+1})$ produces a single scalar TD error $\delta_t = r_t + \gamma \hat{V}_w(s_{t+1}) - \hat{V}_w(s_t)$ that drives both networks:
+- 每个转移 $(s_t, a_t, r_t, s_{t+1})$ 产生一个标量 TD 误差 $\delta_t = r_t + \gamma \hat{V}_w(s_{t+1}) - \hat{V}_w(s_t)$，驱动两个网络：
   $$w \leftarrow w + \alpha\, \delta_t\, \nabla_w \hat{V}_w(s_t)$$
   $$\theta \leftarrow \theta + \eta\, \delta_t\, \nabla_\theta \log \pi_\theta(a_t \mid s_t)$$
-- **Two-Timescale Requirement (Konda & Tsitsiklis, 2000):** If the actor moves faster than the critic, it climbs stale value estimates; the critic must update faster (`critic_steps = 20` passes per batch) to track $V^{\pi_\theta}$.
+- **两个时间尺度的要求（Konda 与 Tsitsiklis，2000）：** 如果演员比评论家动得更快，它就在爬过时的价值估计；评论家必须更新得更快（每个批量 `critic_steps = 20` 次通过），才能跟上 $V^{\pi_\theta}$。
 :::
 
 ::: {.col .fig}
@@ -889,54 +859,54 @@ $$\Delta w = \alpha\, \delta_t\, \nabla_w \hat{V}_w(s_t)$$
 :::
 :::
 
-::: {.slide title="Capping Actor Gradients Under Adam" only="pytorch"}
-[Optimization Mechanics]{.kicker}
+::: {.slide title="在 Adam 下给演员梯度加上限（Capping Actor Gradients Under Adam）" only="pytorch"}
+[优化机制]{.kicker}
 
-We step the actor on raw (unnormalized) TD errors while capping the gradient norm at `grad_clip = 0.5`:
+我们在原始（未归一化）的 TD 误差上走演员的步，同时把梯度范数的上限设在 `grad_clip = 0.5`：
 
 @actor-critic-a2c-by-name-1
 
 ::: {.d2l-note}
-**Why raw $\delta_t$ with Adam?** As the critic converges, $\textrm{std}(\delta_t)$ shrinks from $\sim 3.0$ to $\le 0.1$ (mostly critic noise). Because Adam divides by a long running average of squared gradients ($\beta_2 = 0.999$), shrinking raw TD errors naturally anneal the effective step size $\sim 8\times$ near the ceiling, whereas batch-standardized TD errors would amplify late critic noise.
+**为什么 Adam 配原始的 $\delta_t$？** 随着评论家收敛，$\textrm{std}(\delta_t)$ 从 $\sim 3.0$ 缩到 $\le 0.1$（大多是评论家的噪声）。因为 Adam 除以平方梯度的一个很长的运行平均（$\beta_2 = 0.999$），缩小的原始 TD 误差自然地把有效步长退火（anneal）大约 $8\times$，靠近上限时如此，而批量标准化的 TD 误差会放大后期的评论家噪声。
 :::
 :::
 
-::: {.slide title="Capping Actor Gradients Under Adam" only="jax"}
-[Optimization Mechanics]{.kicker}
+::: {.slide title="在 Adam 下给演员梯度加上限（Capping Actor Gradients Under Adam）" only="jax"}
+[优化机制]{.kicker}
 
-We step the actor on raw (unnormalized) TD errors while capping the gradient norm at `grad_clip = 0.5`:
+我们在原始（未归一化）的 TD 误差上走演员的步，同时把梯度范数的上限设在 `grad_clip = 0.5`：
 
 @-actor-critic-a2c-by-name-1[1-16]
 :::
 
-::: {.slide title="Capping Actor Gradients Under Adam (cont.)" only="jax"}
-[Optimization Mechanics]{.kicker}
+::: {.slide title="在 Adam 下给演员梯度加上限（续）（Capping Actor Gradients Under Adam (cont.)）" only="jax"}
+[优化机制]{.kicker}
 
-`policy_step_clip` pads the batch and runs the compiled, capped step:
+`policy_step_clip` 填充批量，并运行编译后的、带上限的那一步：
 
 @actor-critic-a2c-by-name-1[17-]
 
 ::: {.d2l-note}
-**Why raw $\delta_t$ with Adam?** As the critic converges, $\textrm{std}(\delta_t)$ shrinks from $\sim 3.0$ to $\le 0.1$ (mostly critic noise). Because Adam divides by a long running average of squared gradients ($\beta_2 = 0.999$), shrinking raw TD errors naturally anneal the effective step size $\sim 8\times$ near the ceiling, whereas batch-standardized TD errors would amplify late critic noise.
+**为什么 Adam 配原始的 $\delta_t$？** 随着评论家收敛，$\textrm{std}(\delta_t)$ 从 $\sim 3.0$ 缩到 $\le 0.1$（大多是评论家的噪声）。因为 Adam 除以平方梯度的一个很长的运行平均（$\beta_2 = 0.999$），缩小的原始 TD 误差自然地把有效步长退火大约 $8\times$，靠近上限时如此，而批量标准化的 TD 误差会放大后期的评论家噪声。
 :::
 :::
 
-::: {.slide title="The Batched Fitted-TD Actor-Critic Loop"}
-[Implementation]{.kicker}
+::: {.slide title="成批的拟合时序差分演员–评论家循环（The Batched Fitted-TD Actor-Critic Loop）"}
+[实现]{.kicker}
 
-Each update collects an 8-episode rollout, refits the critic for `critic_steps = 20` passes against freshly recomputed one-step targets (*fitted TD*), and takes one clipped actor step:
+每次更新收集一次 8 回合的推演，对着重新计算的一步目标把评论家重新拟合 `critic_steps = 20` 次通过（*拟合时序差分*），并走一步带上限的演员步：
 
 @actor-critic-a2c-by-name-5
 :::
 
-::: {.slide title="Three Systems Choices in Batched Actor-Critic"}
-[Design Decisions]{.kicker}
+::: {.slide title="成批演员–评论家里的三个系统设计（Three Systems Choices in Batched Actor-Critic）"}
+[设计决定]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **1. Refit critic *before* scoring actor:** The 20 fitted-TD passes on `b` run before $\delta_t$ is evaluated, so the actor's weights carry less of the critic's error.
-- **2. Recompute targets every pass:** Calling `b.td_target` inside the 20-step loop propagates reward up to 20 steps backward per batch.
-- **3. Raw $\delta_t$ + gradient cap $0.5$:** Avoids amplifying late critic noise while capping large early TD steps under Adam.
+- **1. 先重新拟合评论家，再计算演员的得分：** `b` 上的 20 次拟合时序差分通过在评估 $\delta_t$ 之前跑完，因此演员的权重少携带一些评论家的误差。
+- **2. 每次通过都重新计算目标：** 在 20 步的循环里调用 `b.td_target`，使奖励在每个批量里最多往回传播 20 步。
+- **3. 原始的 $\delta_t$ 加梯度上限 $0.5$：** 避免放大后期的评论家噪声，同时在 Adam 下给早期很大的 TD 步加上限。
 :::
 
 ::: {.col .fig .big}
@@ -945,14 +915,14 @@ Each update collects an 8-episode rollout, refits the critic for `critic_steps =
 :::
 :::
 
-::: {.slide title="Bootstrapped vs. Monte Carlo Weights on CartPole"}
-[Experimental Comparison]{.kicker}
+::: {.slide title="CartPole 上的自举权重对蒙特卡洛权重（Bootstrapped vs. Monte Carlo Weights on CartPole）"}
+[实验比较]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- To isolate the effect of the weight alone, `mc_weight` gives REINFORCE the exact same `critic_steps = 20` regression passes and gradient norm cap `0.5`.
-- Over 40 seeds, **REINFORCE + baseline** reaches a return of 450 first on at least 35 seeds, using $15\%$–$35\%$ fewer environment steps than one-step actor-critic.
-- The gradient cap triggers on $20\%$–$40\%$ of actor-critic updates (due to unnormalized early $\delta_t$) and $0\%$ of REINFORCE updates.
+- 为了单独隔离权重的效果，`mc_weight` 给 REINFORCE 完全相同的 `critic_steps = 20` 次回归和梯度范数上限 `0.5`。
+- 在 40 个种子上，**REINFORCE 加基线**在至少 35 个种子上先到达 450 的回报，比一步演员–评论家少用 $15\%$–$35\%$ 的环境步。
+- 梯度上限在演员–评论家的更新里有 $20\%$–$40\%$ 被触发（因为早期未归一化的 $\delta_t$），在 REINFORCE 的更新里是 $0\%$。
 :::
 
 ::: {.col .fig}
@@ -963,14 +933,14 @@ Each update collects an 8-episode rollout, refits the critic for `critic_steps =
 :::
 :::
 
-::: {.slide title="Why Young-Critic Bias Slows Early CartPole Learning"}
-[Diagnostic Analysis]{.kicker}
+::: {.slide title="年轻评论家的偏差为何放慢 CartPole 的早期学习（Why Young-Critic Bias Slows Early CartPole Learning）"}
+[诊断分析]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Measuring both weights on the exact same trajectories confirms that the TD error's variance is **$25\times$ to $60\times$ smaller** than the Monte Carlo advantage's variance.
-- **Why doesn't lower variance win on CartPole?** CartPole's reward is a deterministic $+1$ per step, and bootstrapping at the 500-step truncation cut already removes the infinite tail variance.
-- With 8 episodes per batch, Monte Carlo variance is already manageable, whereas the young critic's **bias** misdirects early actor updates.
+- 在完全相同的轨迹上测量两种权重，确认 TD 误差的方差比蒙特卡洛优势的方差**小 $25\times$ 到 $60\times$**。
+- **为什么更低的方差在 CartPole 上并不获胜？** CartPole 的奖励是确定性的每步 $+1$，500 步切断处的自举已经去掉无穷尾部的方差。
+- 每个批量八个回合时，蒙特卡洛方差已经可控，而年轻评论家的**偏差**把早期的演员更新指错方向。
 :::
 
 ::: {.col .fig}
@@ -979,16 +949,16 @@ Each update collects an 8-episode rollout, refits the critic for `critic_steps =
 :::
 :::
 
-::: {.slide title="Interpolating Horizons with n-Step Returns"}
-[Multi-Step Returns]{.kicker}
+::: {.slide title="用 $n$ 步回报插值视界（Interpolating Horizons with n-Step Returns）"}
+[多步回报]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\hat{G}^{(n)}_t = \sum_{l=0}^{n-1} \gamma^l r_{t+l} + \gamma^n\, \hat{V}(s_{t+n})$$
 $$\hat{A}^{\textrm{GAE}}_t = (1 - \lambda) \sum_{n=1}^{\infty} \lambda^{n-1} \big( \hat{G}^{(n)}_t - \hat{V}(s_t) \big)$$
 
-- **Endpoint $\lambda = 0$:** Places all weight on $n = 1$, recovering the one-step TD error $\delta_t$.
-- **Endpoint $\lambda \to 1$:** Places all weight on the full episode return, recovering $\hat{G}_t - \hat{V}(s_t)$.
+- **端点 $\lambda = 0$：** 全部权重放在 $n = 1$ 上，恢复一步 TD 误差 $\delta_t$。
+- **端点 $\lambda \to 1$：** 全部权重放在整个回合的回报上，恢复 $\hat{G}_t - \hat{V}(s_t)$。
 :::
 
 ::: {.col .fig}
@@ -997,15 +967,15 @@ $$\hat{A}^{\textrm{GAE}}_t = (1 - \lambda) \sum_{n=1}^{\infty} \lambda^{n-1} \bi
 :::
 :::
 
-::: {.slide title="Telescoping the Lambda-Return into TD Errors"}
-[Mathematical Derivation]{.kicker}
+::: {.slide title="把 $\lambda$-回报裂项成 TD 误差（Telescoping the Lambda-Return into TD Errors）"}
+[数学推导]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\hat{A}^{\textrm{GAE}}_t = \sum_{l=0}^{\infty} (\gamma\lambda)^l\, \delta_{t+l}$$
 
-- **Telescoping cancellation:** Every $n$-step advantage $\hat{G}^{(n)}_t - \hat{V}(s_t)$ collapses into $\sum_{l=0}^{n-1} \gamma^l \delta_{t+l}$ as interior $\pm \gamma^l \hat{V}(s_{t+l})$ terms cancel in pairs.
-- **Geometric sum:** Term $\gamma^l \delta_{t+l}$ appears in every depth $n \ge l + 1$ with total weight $(1 - \lambda) \sum_{n > l} \lambda^{n-1} = \lambda^l$.
+- **裂项抵消：** 每一个 $n$ 步优势 $\hat{G}^{(n)}_t - \hat{V}(s_t)$ 坍缩成 $\sum_{l=0}^{n-1} \gamma^l \delta_{t+l}$，中间的 $\pm \gamma^l \hat{V}(s_{t+l})$ 项成对抵消。
+- **几何和：** 项 $\gamma^l \delta_{t+l}$ 出现在每一个深度 $n \ge l + 1$ 里，总权重 $(1 - \lambda) \sum_{n > l} \lambda^{n-1} = \lambda^l$。
 :::
 
 ::: {.col .fig}
@@ -1014,24 +984,24 @@ $$\hat{A}^{\textrm{GAE}}_t = \sum_{l=0}^{\infty} (\gamma\lambda)^l\, \delta_{t+l
 :::
 :::
 
-::: {.slide title="Generalized Advantage Estimation in Two Lines"}
-[GAE Implementation]{.kicker}
+::: {.slide title="两行里的广义优势估计（Generalized Advantage Estimation in Two Lines）"}
+[广义优势估计的实现]{.kicker}
 
-Because $\hat{A}^{\textrm{GAE}}_t = \delta_t + \gamma\lambda\, \hat{A}^{\textrm{GAE}}_{t+1}$, GAE is identical to the `backward_scan` used for reward-to-go in Chapter §{num:chap_reinforcement_learning}, run on $\delta_t$ with discount factor $\gamma\lambda$:
+因为 $\hat{A}^{\textrm{GAE}}_t = \delta_t + \gamma\lambda\, \hat{A}^{\textrm{GAE}}_{t+1}$，广义优势估计与第 §{num:chap_reinforcement_learning} 章里用于待走回报的 `backward_scan` 相同，作用在 $\delta_t$ 上，折扣因子是 $\gamma\lambda$：
 
 @actor-critic-gae-in-one-old-function-1
 
 @!actor-critic-gae-in-one-old-function-2
 :::
 
-::: {.slide title="Sweeping Lambda on Short-Budget CartPole Runs" layout="tight"}
-[Empirical Sweep]{.kicker}
+::: {.slide title="在短预算的 CartPole 运行上遍历 $\lambda$（Sweeping Lambda on Short-Budget CartPole Runs）" layout="tight"}
+[经验遍历]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- With GAE, the critic fits the **$\lambda$-return** $G^\lambda_t = \hat{A}^{\textrm{GAE}}_t + \hat{V}(s_t)$; the actor uses standardized advantages.
-- On a short budget (50 updates of 4 episodes, 5 seeds), heavily bootstrapped estimators ($\lambda = 0$ and $\lambda = 0.5$) stall at median returns of $150$–$250$.
-- Longer-horizon mixtures ($\lambda \in \{0.9, 0.95, 1.0\}$) reach about twice as high (medians of roughly $350$–$450$), because downweighting the young critic's bias outweighs the extra reward noise.
+- 有了广义优势估计，评论家拟合**$\lambda$-回报** $G^\lambda_t = \hat{A}^{\textrm{GAE}}_t + \hat{V}(s_t)$；演员使用标准化的优势。
+- 在短预算上（50 次更新、每次 4 个回合、5 个种子），重度自举的估计器（$\lambda = 0$ 和 $\lambda = 0.5$）停在 $150$–$250$ 的中位回报。
+- 更长视界的混合（$\lambda \in \{0.9, 0.95, 1.0\}$）到达大约两倍高（中位数大约 $350$–$450$），因为压低年轻评论家的偏差，比多出来的奖励噪声更值。
 :::
 
 ::: {.col .narrow}
@@ -1042,56 +1012,56 @@ Because $\hat{A}^{\textrm{GAE}}_t = \delta_t + \gamma\lambda\, \hat{A}^{\textrm{
 @!actor-critic-measuring-the-dial-2[out=1]
 :::
 
-::: {.slide title="Measuring Gradient Bias and Variance at Frozen Policies"}
-[Frozen-Policy Probe]{.kicker}
+::: {.slide title="在冻结的策略上测量梯度的偏差与方差（Measuring Gradient Bias and Variance at Frozen Policies）"}
+[冻结策略的探针]{.kicker}
 
-To decouple estimator quality from training dynamics, we freeze 8 partially trained agents (at 40 updates), draw 200 batches of 4 episodes each, and measure relative gradient bias and variance against the 200-batch mean of $\lambda = 1$:
+为了把估计器的质量与训练动态拆开，我们冻结 8 个部分训练过的智能体（在 40 次更新处），各抽 200 个批量、每个 4 个回合，并相对 $\lambda = 1$ 的 200 个批量的均值测量相对的梯度偏差和方差：
 
 @!actor-critic-a-frozen-policy-probe-1
 
 ::: {.d2l-note}
-Across the 8 frozen agents, increasing $\lambda$ from $0$ to $1$ drives bias to $0$ while increasing variance more than $10\times$ (most sharply between $0.95$ and $1.0$, where the half-life of $(\gamma\lambda)^l$ jumps from $11$ steps to $69$ steps). Total error $\textrm{Bias}^2 + \textrm{Var}$ is minimized at **$\lambda \in [0.9, 0.95]$**.
+在这 8 个冻结的智能体上，把 $\lambda$ 从 $0$ 增到 $1$ 把偏差驱到 $0$，同时把方差增加 $10\times$ 以上（在 $0.95$ 与 $1.0$ 之间最陡，那里 $(\gamma\lambda)^l$ 的半衰期从 $11$ 步跳到 $69$ 步）。总误差 $\textrm{Bias}^2 + \textrm{Var}$ 在 **$\lambda \in [0.9, 0.95]$** 最小。
 :::
 :::
 
-::: {.slide title="Why an Exact Critic Makes Lambda = 0 Optimal"}
-[Theory vs. Practice]{.kicker}
+::: {.slide title="为什么精确的评论家使 $\lambda = 0$ 最优（Why an Exact Critic Makes Lambda = 0 Optimal）"}
+[理论与实践]{.kicker}
 
-- **Proposition (Exact Critic $\hat{V} = V^\pi$):** Because $\mathbb{E}[\delta_{t+l} \mid s_t, a_t, \delta_t, \dots, \delta_{t+l-1}] = 0$ for all $l \ge 1$ by the Markov property, all cross terms vanish and:
+- **命题（精确的评论家 $\hat{V} = V^\pi$）：** 由马尔可夫性，对所有 $l \ge 1$ 有 $\mathbb{E}[\delta_{t+l} \mid s_t, a_t, \delta_t, \dots, \delta_{t+l-1}] = 0$，因此所有交叉项消失，并且：
   $$\mathbb{E}\big[(\hat{A}^{\textrm{GAE}}_t)^2 \mid s_t, a_t\big] = \sum_{l=0}^{\infty} (\gamma\lambda)^{2l}\, \mathbb{E}\big[\delta_{t+l}^2 \mid s_t, a_t\big]$$
-  which is strictly minimized at **$\lambda = 0$**. Thus an interior optimum ($\lambda \approx 0.95$) exists *solely* because the critic is imperfect.
+  它在 **$\lambda = 0$** 严格最小。因此一个内部最优（$\lambda \approx 0.95$）*仅仅*因为评论家不完美而存在。
 
-| Estimator Architecture | Reward Structure | Episode Horizon | Extra Cost | Canonical Use Case |
+| 估计器结构 | 奖励结构 | 回合视界 | 额外代价 | 典型用途 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Learned Critic + GAE** | Dense per-step rewards | Long or continuing | Value network + critic bias | Robotics, games, PPO (§{sec_ppo}) |
-| **Group Baseline (GRPO)** | Single terminal verdict | Single completion | $K$ parallel rollouts per prompt | LLM reasoning with verifiers (§{sec_rl_sequences}) |
+| **学到的评论家 + 广义优势估计** | 每步都有的稠密奖励 | 长，或持续 | 价值网络 + 评论家偏差 | 机器人、游戏、PPO（§{sec_ppo}） |
+| **组基线（GRPO）** | 单独的终止裁决 | 单次完成 | 每个提示 $K$ 次并行推演 | 带验证器的大语言模型（LLM）推理（§{sec_rl_sequences}） |
 :::
 
-::: {.slide title="Concept Check: TD Errors, GAE Horizons, and Critic Bias"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：TD 误差、广义优势估计的视界与评论家偏差（Concept Check: TD Errors, GAE Horizons, and Critic Bias）"}
+[检查你的理解]{.kicker}
 
-Work out these three diagnostic questions:
+算出这三个诊断问题：
 
-1. **Effective Horizon:** At $\gamma = 0.99$, after how many steps $l$ does the GAE weight $(\gamma\lambda)^l$ decay to $0.5$ when $\lambda = 0.95$ versus when $\lambda = 1.0$?
-2. **Schedule Adaptation:** Late in a long training run, your critic $\hat{V}_w$ has become nearly exact across all visited states. Should you increase $\lambda$ toward $1$ or decrease it toward $0$?
-3. **Constant Overestimation:** Suppose $\hat{V}(s) = V^\pi(s) + c$ for a positive constant $c > 0$ at every nonterminal state (and $\hat{V} = 0$ at terminal states). Does $\delta_t$ remain unbiased?
+1. **有效视界：** 在 $\gamma = 0.99$，广义优势估计的权重 $(\gamma\lambda)^l$ 在多少步 $l$ 之后衰减到 $0.5$，$\lambda = 0.95$ 时与 $\lambda = 1.0$ 时各是多少？
+2. **日程的调整：** 在一次长训练的后期，你的评论家 $\hat{V}_w$ 在所有访问过的状态上已经接近精确。你应当把 $\lambda$ 朝 $1$ 增大，还是朝 $0$ 减小？
+3. **常数过高估计：** 设在每个非终止状态 $\hat{V}(s) = V^\pi(s) + c$，其中正常数 $c > 0$（终止状态上 $\hat{V} = 0$）。$\delta_t$ 还保持无偏吗？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. Half-life $l_{1/2} = \ln 2 / (-\ln(\gamma\lambda))$: for $\lambda = 0.95$ ($\gamma\lambda = 0.9405$), **$l_{1/2} \approx 11.3$ steps**; for $\lambda = 1.0$ ($\gamma\lambda = 0.99$), **$l_{1/2} \approx 69.0$ steps**.
-2. **Decrease $\lambda$ toward $0$:** once critic bias vanishes, future TD errors $\delta_{t+l}$ ($l \ge 1$) have zero conditional mean and only add variance.
-3. **Only on nonterminal transitions** where $\gamma c - c = (\gamma - 1)c$ is state-independent; at any state where one action risks termination ($e(s') = 0$), $+c$ biases the actor *against* terminating.
+1. 半衰期 $l_{1/2} = \ln 2 / (-\ln(\gamma\lambda))$：对 $\lambda = 0.95$（$\gamma\lambda = 0.9405$），**$l_{1/2} \approx 11.3$ 步**；对 $\lambda = 1.0$（$\gamma\lambda = 0.99$），**$l_{1/2} \approx 69.0$ 步**。
+2. **把 $\lambda$ 朝 $0$ 减小：** 一旦评论家的偏差消失，未来的 TD 误差 $\delta_{t+l}$（$l \ge 1$）的条件均值为零，只增加方差。
+3. **只在非终止的转移上**，那里 $\gamma c - c = (\gamma - 1)c$ 与状态无关；在任何一个有动作可能终止的状态（$e(s') = 0$），$+c$ 使演员*偏向不*终止。
 :::
 :::
 
-::: {.slide title="Summary: Advantage Estimators Across the TD–MC Spectrum"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：TD–蒙特卡洛谱上的优势估计器（Summary: Advantage Estimators Across the TD–MC Spectrum）"}
+[要点]{.kicker}
 
-| Estimator | Formula for Advantage Weight $\hat{A}_t$ | Bias (When $\hat{V} \neq V^\pi$) | Single-Sample Variance | Needs Finished Episode? |
+| 估计器 | 优势权重 $\hat{A}_t$ 的公式 | 偏差（当 $\hat{V} \neq V^\pi$） | 单样本方差 | 需要结束的回合吗？ |
 | :--- | :--- | :--- | :--- | :--- |
-| **One-Step TD ($\lambda = 0$)** | $\delta_t = r_t + \gamma \hat{V}(s_{t+1}) - \hat{V}(s_t)$ | **Highest** ($\gamma \mathbb{E}[e(s_{t+1})]$) | **Lowest** ($1$ transition) | **No** (fully online / 1 step) |
-| **$n$-Step Return** | $\sum_{l=0}^{n-1} \gamma^l r_{t+l} + \gamma^n \hat{V}(s_{t+n}) - \hat{V}(s_t)$ | Decays as $\gamma^n \mathbb{E}[e(s_{t+n})]$ | Grows with horizon $n$ | **No** ($n$-step lookahead) |
-| **GAE ($\lambda \in (0, 1)$)** | $\sum_{l=0}^{\infty} (\gamma\lambda)^l \delta_{t+l}$ (`backward_scan`) | Tunable via $1 - \lambda$ | Balanced at $\lambda \approx 0.95$ | Segment cut + bootstrap |
-| **Monte Carlo ($\lambda = 1$)** | $\hat{G}_t - \hat{V}(s_t) = \sum_{l=0}^{T-t-1} \gamma^l r_{t+l} - \hat{V}(s_t)$ | **Zero** (exact baseline) | **Highest** (full tail sum) | **Yes** (or truncation cut) |
+| **一步 TD（$\lambda = 0$）** | $\delta_t = r_t + \gamma \hat{V}(s_{t+1}) - \hat{V}(s_t)$ | **最高**（$\gamma \mathbb{E}[e(s_{t+1})]$） | **最低**（$1$ 个转移） | **否**（完全在线 / 1 步） |
+| **$n$ 步回报** | $\sum_{l=0}^{n-1} \gamma^l r_{t+l} + \gamma^n \hat{V}(s_{t+n}) - \hat{V}(s_t)$ | 按 $\gamma^n \mathbb{E}[e(s_{t+n})]$ 衰减 | 随视界 $n$ 增长 | **否**（$n$ 步前瞻） |
+| **广义优势估计（$\lambda \in (0, 1)$）** | $\sum_{l=0}^{\infty} (\gamma\lambda)^l \delta_{t+l}$（`backward_scan`） | 可用 $1 - \lambda$ 调节 | 在 $\lambda \approx 0.95$ 平衡 | 段的切断 + 自举 |
+| **蒙特卡洛（$\lambda = 1$）** | $\hat{G}_t - \hat{V}(s_t) = \sum_{l=0}^{T-t-1} \gamma^l r_{t+l} - \hat{V}(s_t)$ | **零**（精确的基线） | **最高**（整段尾部和） | **是**（或切断） |
 :::

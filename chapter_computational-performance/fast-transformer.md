@@ -1,11 +1,11 @@
-# Case Study: Optimizing a Transformer
+# 案例：优化一个 Transformer（Case Study: Optimizing a Transformer）
 :label:`sec_fast_transformer`
 
-Each section of this chapter has isolated one cause of a slow training step and the change that removes it: host dispatch overhead, memory traffic from small kernels, wide number formats, and single-GPU boundaries. A real training step suffers from several at once, and removing one shifts the bottleneck to the others. Here we take a single model, as a practitioner would, and ask how much faster its training step can become—and in what order the changes should be applied.
+本章每一节都单独拎出训练一步变慢的一个原因，以及去掉它的那一处改动：主机派发开销（host dispatch overhead）、小计算核（kernel）带来的访存量（memory traffic）、过宽的数制（number format），以及单 GPU 的边界。真正的一步训练会同时吃到好几项，去掉一项就把瓶颈（bottleneck）推到其余几项上。这里我们像实践者那样只取一个模型，问它的训练步能快多少——以及这些改动应当按什么顺序施加。
 
-The model is the GPT of :numref:`sec_gpt` with its width doubled to 512 (19 million parameters). One training step on 64 windows of 128 bytes ($8{,}192$ tokens) performs about $6 \times 1.9 \times 10^{7} \times 8{,}192 \approx 9 \times 10^{11}$ FLOPs: two per parameter and token in the forward pass and four in the backward pass. On an RTX 4090 ($165\text{ TFLOP/s}$ in bf16), the arithmetic needs less than $6\text{ ms}$. A plain fp32 step with AdamW takes about $25\text{ ms}$. The number format alone accounts for about $6\text{ ms}$ of that $19\text{ ms}$ gap (tf32 tensor cores run at half the bf16 rate, requiring $11\text{ ms}$); the remaining $13\text{ ms}$ or so is time in which the tensor cores run below peak or sit idle.
+模型是 :numref:`sec_gpt` 里的 GPT，宽度加倍到 512（1,900 万参数）。在 64 个 128 字节的窗口上训练一步（$8{,}192$ 个词元（token）），大约做 $6 \times 1.9 \times 10^{7} \times 8{,}192 \approx 9 \times 10^{11}$ 次浮点运算（FLOP）：前向传播（forward pass）里每个参数、每个词元两次，反向传播（backward pass）里四次。在一块 RTX 4090 上（bf16 下 $165\text{ TFLOP/s}$），这些算术用不了 $6\text{ ms}$。普通的 fp32、带 AdamW 的一步大约要 $25\text{ ms}$。仅数制就解释了大约 $6\text{ ms}$，出在那 $19\text{ ms}$ 的差距里（tf32 张量核心（tensor core）以 bf16 一半的速率运行，需要 $11\text{ ms}$）；剩下的大约 $13\text{ ms}$，是张量核心跑在峰值以下或闲着的时间。
 
-We follow the method of :numref:`sec_perf_model`: count, predict, measure, and explain the difference. Before each change, the profile of the previous step bounds what the change can gain; after it, we compare. Each change is measured cumulatively on top of the previous ones. The section concludes by checking that the fastest step still trains the model and accounting for where its remaining time goes.
+我们沿用 :numref:`sec_perf_model` 的方法：计数、预测、测量，再解释差值。每次改动之前，上一步的性能分析（profile）给这次改动能拿到的收益封顶；改完再比较。每一次改动都叠在前面那些之上累积测量。本节最后核对最快的那一步仍然能把模型训练起来，并给它剩下的时间记账。
 
 ```{.python .input #fast-transformer-setup}
 %%tab jax
@@ -67,18 +67,18 @@ torch.set_float32_matmul_precision('high')  # fp32 products on tf32 cores
 os.environ['TEARDOWN_CUPTI'] = '1'
 ```
 
-## Experimental Setup
+## 实验设置（Experimental Setup）
 :label:`subsec_ft-subject`
 
-Every change in this section is judged by the same measurement, so the model, data, and throughput benchmark stay fixed throughout.
+本节里的每一次改动都用同一种测量来评判，因此模型、数据和吞吐量（throughput）基准（benchmark）从头到尾保持不变。
 
-### Model and Data
+### 模型与数据（Model and Data）
 
-We train `d2l.GPT` (:numref:`sec_gpt`): six pre-norm blocks with eight attention heads each, rotary position embeddings, RMSNorm, SwiGLU, and an input embedding tied to the output layer. The data are 128-byte windows of WikiText-103 drawn at random offsets over the 256-byte vocabulary (`d2l.WikiText103`, :numref:`sec_test_models`).
+我们训练 `d2l.GPT`（:numref:`sec_gpt`）：六个预归一化（pre-norm）块，每块八个注意力头，旋转位置嵌入（rotary position embedding），RMSNorm，SwiGLU，以及与输出层绑在一起的输入嵌入。数据是 WikiText-103 的 128 字节窗口，在 256 字节的词表上按随机偏移抽取（`d2l.WikiText103`，:numref:`sec_test_models`）。
 
-We double the width from 256 to 512 so the matrix products sit comfortably in the compute-bound regime (:numref:`sec_perf_model`). Multiplying an $n \times d$ activation matrix by a $d \times d'$ weight matrix performs $2ndd'$ FLOPs and moves $b(nd + dd' + nd')$ bytes ($b$ bytes per element). For $n = 8{,}192$ tokens at width $d = 512$, the block projections reach $125\text{--}185\text{ FLOP/byte}$ in tf32 ($b = 4$) and $250\text{--}370\text{ FLOP/byte}$ in bf16 ($b = 2$), well above the RTX 4090 ridge points ($82\text{ FLOP/byte}$ for tf32 and $164\text{ FLOP/byte}$ for bf16). A faster number format therefore shortens these products directly. At width 256 they straddle the ridge point (Exercise :exref:`ex_ft-width`).
+我们把宽度从 256 加倍到 512，使矩阵乘舒适地落在计算受限（compute-bound）区间（:numref:`sec_perf_model`）。把一个 $n \times d$ 的激活矩阵乘上一个 $d \times d'$ 的权重矩阵，做 $2ndd'$ 次浮点运算，并搬动 $b(nd + dd' + nd')$ 字节（每个元素 $b$ 字节）。对 $n = 8{,}192$ 个词元、宽度 $d = 512$，块内投影在 tf32 下达到 $125\text{--}185\text{ FLOP/byte}$（$b = 4$），在 bf16 下达到 $250\text{--}370\text{ FLOP/byte}$（$b = 2$），远高于 RTX 4090 的脊点（ridge point）（tf32 为 $82\text{ FLOP/byte}$，bf16 为 $164\text{ FLOP/byte}$）。因此更快的数制会直接缩短这些乘积。宽度 256 时它们跨在脊点两侧（练习 :exref:`ex_ft-width`）。
 
-The 270 MB training corpus fits in GPU memory as a flat byte array. The next cell places it on the GPU, defines `windows` to sample minibatches directly on the device without host transfers, and builds the model.
+270 MB 的训练语料作为一块平坦的字节数组放得进 GPU 显存。下一个单元把它放到 GPU 上，定义 `windows`，以便在设备上直接抽取小批量（minibatch）、不经主机传输，并建起模型。
 
 ```{.python .input #fast-transformer-the-subject-1}
 %%tab pytorch
@@ -126,23 +126,23 @@ print(f'{num_params / 1e6:.1f}M parameters, '
       f'{len(corpus) / 1e6:.0f}M training bytes on the GPU')
 ```
 
-At 16 bytes per parameter (weight, gradient, and two Adam moments), the 19M-parameter training state occupies only $0.3\text{ GiB}$, requiring neither gradient accumulation nor sharding (:numref:`sec_memory_precision`, :numref:`sec_sharding`). Keeping the corpus on the GPU also isolates the training step from the input pipeline (:numref:`sec_hardware`).
+按每参数 16 字节（权重、梯度，以及 Adam 的两个矩），1,900 万参数的训练状态只占 $0.3\text{ GiB}$，既不需要梯度累积（gradient accumulation），也不需要分片（sharding）（:numref:`sec_memory_precision`，:numref:`sec_sharding`）。把语料留在 GPU 上，也把训练步与输入流水线隔开（:numref:`sec_hardware`）。
 
-### Throughput Measurement
+### 吞吐量的测量（Throughput Measurement）
 
-We measure end-to-end training throughput in tokens per second, including minibatch sampling, forward and backward passes, and the optimizer update:
+我们以每秒词元数测量端到端（end-to-end）的训练吞吐量，计入小批量抽样、前向传播与反向传播，以及优化器（optimizer）更新：
 
-| setting | value |
+| 设置 | 取值 |
 |:--|:--|
-| hardware | 1 of 4 RTX 4090 GPUs (2 and 4 for data parallelism) |
-| model | `d2l.GPT`: 6 blocks, width 512, 8 heads, byte vocabulary, context 128 |
-| data | random 128-byte windows of WikiText-103 drawn on the GPU every step |
-| optimizer | AdamW ($\text{lr} = 10^{-3}$, weight decay $0.01$) |
-| precision | fp32 with tf32 matrix products until bf16 is introduced |
-| timing | `d2l.Benchmark`: 20 warm-up steps, then 3 windows of 50 steps between device syncs |
-| result | median tokens/s across the 3 windows, ratio to previous kept config, and relative window spread |
+| 硬件 | 4 块 RTX 4090 中的 1 块（数据并行时用 2 块和 4 块） |
+| 模型 | `d2l.GPT`：6 个块，宽度 512，8 个头，字节词表，上下文 128 |
+| 数据 | 每一步在 GPU 上抽取的 WikiText-103 随机 128 字节窗口 |
+| 优化器 | AdamW（$\text{lr} = 10^{-3}$，权重衰减（weight decay）$0.01$） |
+| 精度 | fp32，矩阵乘用 tf32，直到引入 bf16 |
+| 计时 | `d2l.Benchmark`：20 步预热，然后在设备同步之间取 3 个窗口、每窗 50 步 |
+| 结果 | 3 个窗口上词元/秒的中位数、相对上一个保留配置的比值，以及窗口的相对散布 |
 
-`tokens_per_second` applies these rules via `d2l.Benchmark` (:numref:`sec_perf_model`). `record` stores each result and prints its speedup over the previous kept configuration along with the relative spread across the three measurement windows ($\text{range} / \text{median}$). Configurations passed with `kept=False` are stored as branches that subsequent configurations do not build upon.
+`tokens_per_second` 经 `d2l.Benchmark`（:numref:`sec_perf_model`）施加这些规则。`record` 存下每一项结果，并打印它相对上一个保留配置的加速比（speedup），以及三个测量窗口上的相对散布（$\text{range} / \text{median}$）。以 `kept=False` 传入的配置作为分支存放，其后的配置不在它们之上继续搭建。
 
 ```{.python .input #fast-transformer-the-subject-2}
 %%tab pytorch, jax
@@ -168,24 +168,24 @@ def record(name, measured, kept=True):
           f'windows within {spread:.1%}')
 ```
 
-Steps that perform substantial host work are sensitive to background host activity and show a wider window spread than compiled or graph-captured steps. Because day-to-day host load varies more than consecutive windows in a single run, we read speedup ratios to one decimal place and trust small gains of a few percent only when the profile predicts them.
+主机工作量可观的步对后台的主机活动敏感，窗口散布比编译过的或捕获成图的步更宽。因为逐日的主机负载比单次运行里连续窗口的起伏更大，我们把加速比读到一位小数，并且只在性能分析预测得到时，才相信几个百分点的小收益。
 
-## A Single GPU
+## 单块 GPU（A Single GPU）
 :label:`subsec_ft-rungs`
 
-We first optimize the training step on a single GPU, one change at a time, starting from the baseline implementation of :numref:`sec_gpt`.
+我们先在单块 GPU 上优化训练步，一次改一处，从 :numref:`sec_gpt` 的基线实现出发。
 
-### Baseline
+### 基线（Baseline）
 :label:`subsec_ft-baseline`
 
-The baseline is the standard training step of :numref:`sec_gpt` with AdamW: forward pass, cross-entropy loss, backward pass, and parameter update.
+基线是 :numref:`sec_gpt` 里标准的、带 AdamW 的训练步：前向传播、交叉熵（cross-entropy）损失、反向传播，以及参数更新。
 
 :begin_tab:`pytorch`
-The step runs eagerly: Python and autograd dispatch each forward and backward operation as individual kernel launches, while AdamW (`fused=True`) updates all parameters and moments in a few fused kernels. `make_step` packages the training step; its `forward` and `bf16` arguments support the modifications in the subsections ahead.
+这一步即时（eager）运行：Python 和自动微分（autograd）把每一次前向与反向运算都作为单独的计算核启动（kernel launch）派发出去，而 AdamW（`fused=True`）用少数几个融合的计算核更新全部参数和矩。`make_step` 把训练步包起来；它的 `forward` 和 `bf16` 参数供后面各小节里的改动使用。
 :end_tab:
 
 :begin_tab:`jax`
-`train_step` is compiled with `nnx.jit` as in `d2l.train_steps` (:numref:`sec_test_models`). It takes the model and optimizer as arguments and computes the cross-entropy loss from fp32 logits.
+`train_step` 用 `nnx.jit` 编译，做法与 `d2l.train_steps`（:numref:`sec_test_models`）相同。它以模型和优化器为参数，并从 fp32 的对数几率（logit）计算交叉熵损失。
 :end_tab:
 
 ```{.python .input #fast-transformer-rung-0-baseline-profiled}
@@ -235,7 +235,7 @@ step = lambda X, Y: jit_step(model, optimizer, X, Y)
 record('baseline', tokens_per_second(step, windows(corpus, 64)))
 ```
 
-As expected, the baseline windows spread roughly ten times more widely than later configurations because of per-step host work. To see where the step spends its time, `profile` records five steps with `d2l.kernel_times`, displays the breakdown with `d2l.show_profile` (:numref:`subsec_perf-profiler`) (total device kernel time versus wall-clock step time, the share taken by matrix products including fused attention kernels, and the top kernels), and saves the profile for our final accounting.
+正如预期，基线的窗口散布大约是后来那些配置的十倍，因为每一步都有主机工作。要看这一步把时间花在哪里，`profile` 用 `d2l.kernel_times` 记录五步，用 `d2l.show_profile`（:numref:`subsec_perf-profiler`）显示拆分（设备计算核的总时间对墙钟（wall-clock）步时间、矩阵乘所占的份额，含融合的注意力计算核，以及最耗时的计算核），并把这份性能分析存下来，供最后的记账使用。
 
 ```{.python .input #fast-transformer-the-baseline-2}
 %%tab pytorch, jax
@@ -253,29 +253,29 @@ def profile(step, batches):
 profile(step, windows(corpus, 64))
 ```
 
-The device runs kernels for nearly the entire step, with matrix products taking about two-thirds of the time. Because the host mostly keeps up, the step is bottlenecked by device work.
+设备几乎在整步里都在跑计算核，矩阵乘约占三分之二的时间。因为主机大体跟得上，这一步的瓶颈是设备上的工作。
 
 :begin_tab:`pytorch`
-The remaining third outside the matrix products is fragmented across many short kernels (SwiGLU, rotary embeddings, residual additions, and RMSNorm), each reading and writing device memory and thus limited by memory bandwidth (:numref:`subsec_comp-fusion`).
+矩阵乘之外剩下的三分之一，碎在许多短计算核上（SwiGLU、旋转嵌入、残差相加，以及 RMSNorm），每一个都读写设备显存，因而受内存带宽（memory bandwidth）限制（:numref:`subsec_comp-fusion`）。
 :end_tab:
 
 :begin_tab:`jax`
-Because `nnx.jit` compiles the entire step, XLA has already fused the elementwise operations into surrounding kernels. The third of device time outside the matrix products goes to these fused kernels, which remain limited by the bytes they move.
+因为 `nnx.jit` 编译了整个一步，XLA 已经把逐元素（elementwise）运算融合进周围的计算核。矩阵乘之外那三分之一的设备时间花在这些融合的计算核上，它们仍然受自己搬动的字节数限制。
 :end_tab:
 
-### Host Overhead and Small Kernels
+### 主机开销与小计算核（Host Overhead and Small Kernels）
 
-Two remedies target the time spent outside matrix products, and the profile bounds what each can gain. The bound is *Amdahl's law* :cite:`Amdahl.1967`: if a change speeds up a fraction $f$ of the step by a factor $s$, the step as a whole speeds up by $1/(1 - f + f/s)$, which stays below $1/(1 - f)$ however large $s$ becomes. Applied to the two remedies:
+两种补救都对准矩阵乘之外的时间，而性能分析给每一种能拿到的收益封顶。这个上界是*阿姆达尔定律*（Amdahl's law）:cite:`Amdahl.1967`：若一项改动把一步里占 $f$ 的那一部分加速 $s$ 倍，整步的加速是 $1/(1 - f + f/s)$，并且不超过 $1/(1 - f)$，无论 $s$ 多大。用到这两种补救上：
 
-1. *Reducing host overhead* targets idle gaps where the device waits for the host (:numref:`sec_perf_model`); its speedup is bounded by the idle fraction of the step.
-2. *Kernel fusion* merges chains of bandwidth-bound elementwise kernels so intermediate arrays stay on chip; its speedup is bounded by the non-matmul device time.
+1. *减少主机开销*对准设备等待主机的那些空闲间隙（:numref:`sec_perf_model`）；它的加速比被这一步的空闲比例封顶。
+2. *计算核融合*（kernel fusion）把一串带宽受限（bandwidth-bound）的逐元素计算核合并起来，使中间数组留在片上；它的加速比被非矩阵乘的设备时间封顶。
 
 :begin_tab:`pytorch`
-Our baseline is in the second regime: the GPU is idle for only a few percent of the step, while non-matmul kernels consume $8.8\text{ ms}$ out of $24.5\text{ ms}$ of device time. Even if compilation eliminated all non-matmul kernels and idle gaps, the step would shrink to the $15.6\text{ ms}$ of matrix products—at most a $1.6\times$ speedup. `torch.compile` (:numref:`sec_compilation`) fuses elementwise operations across the forward and backward passes while leaving matrix products and the fused optimizer update intact. Passing `mode='reduce-overhead'` and `dynamic=False` also captures static-shape CUDA graphs (:numref:`subsec_comp-overhead`), eliminating the few percent of host idle time now and preventing host dispatch from becoming a bottleneck as device execution shrinks later. First, we verify that the compiled model matches the eager logits.
+我们的基线处于第二种情形：GPU 在这一步里只空闲几个百分点，而非矩阵乘的计算核用掉 $8.8\text{ ms}$，出在 $24.5\text{ ms}$ 的设备时间里。即便编译去掉了全部非矩阵乘计算核和空闲间隙，这一步也只会缩到矩阵乘的 $15.6\text{ ms}$——最多 $1.6\times$ 的加速。`torch.compile`（:numref:`sec_compilation`）把前向传播和反向传播里的逐元素运算融合起来，同时留下矩阵乘和融合的优化器更新不动。传入 `mode='reduce-overhead'` 和 `dynamic=False` 还会捕获形状固定的 CUDA 图（CUDA graph）（:numref:`subsec_comp-overhead`），现在就去掉那几个百分点的主机空闲，并防止后面设备执行变短时主机派发变成瓶颈。我们先验证编译后的模型与即时执行的对数几率相符。
 :end_tab:
 
 :begin_tab:`jax`
-Our step is already fused by XLA and the GPU waits for only 2% of the step, so reducing host work can gain at most 2% right now. We remove it anyway because it is a fixed per-step cost that would surface once later optimizations shorten device execution. On every call, `nnx.jit` traverses the Python model and optimizer objects to extract and update their arrays. Below, we benchmark this traversal overhead on a no-op function using plain `nnx.jit`, `nnx.jit(..., graph=False)` (tree mode), and `nnx.jit_partial(..., graph=False)` (which binds the model and optimizer state once so each step passes only the minibatch).
+我们的这一步已经被 XLA 融合，GPU 只在这一步的 2% 里等待，因此现在减少主机工作最多只能拿到 2%。我们还是把它去掉，因为它是每步固定的代价，一旦后面的优化缩短了设备执行，它就会露出来。每一次调用，`nnx.jit` 都要遍历 Python 的模型和优化器对象，以取出并更新它们的数组。下面我们在一个空函数上给这种遍历开销做基准：用普通的 `nnx.jit`、`nnx.jit(..., graph=False)`（树模式），以及 `nnx.jit_partial(..., graph=False)`（它把模型和优化器状态绑定一次，于是每步只传入小批量）。
 :end_tab:
 
 ```{.python .input #fast-transformer-rungs-each-one-measured-1}
@@ -305,11 +305,11 @@ for name, call in (('nnx.jit', lambda: walk(model, optimizer)),
 ```
 
 :begin_tab:`pytorch`
-The compiled logits match to four significant digits (minor differences arise from reordered fp32 rounding inside fused kernels amplified by tf32 matrix products). Throughput rises by over 10%, well within the $1.6\times$ upper bound.
+编译后的对数几率相符到四位有效数字（微小的差别来自融合计算核内部重排过的 fp32 舍入，又被 tf32 矩阵乘放大）。吞吐量上升超过 10%，稳稳落在 $1.6\times$ 的上界之内。
 :end_tab:
 
 :begin_tab:`jax`
-A no-op call through `nnx.jit` takes nearly $9\text{ ms}$ of host time, over a third of the step's device time. That cost is hidden only as long as the host stays ahead of the device; switching to tree traversal removes most of it, and binding with `nnx.jit_partial` eliminates nearly all the rest. Next, we verify that `nnx.jit_partial` produces identical loss and weight updates to `nnx.jit`.
+经 `nnx.jit` 的一次空调用要花将近 $9\text{ ms}$ 的主机时间，超过这一步设备时间的三分之一。这份代价只有在主机一直领先于设备时才被藏住；改成树遍历就去掉了其中的大部分，再用 `nnx.jit_partial` 绑定则几乎去掉其余全部。接下来我们验证 `nnx.jit_partial` 产生的损失和权重更新与 `nnx.jit` 完全相同。
 :end_tab:
 
 ```{.python .input #fast-transformer-host-overhead-1}
@@ -328,39 +328,39 @@ record('+ jit_partial', tokens_per_second(step, windows(corpus, 64)))
 ```
 
 :begin_tab:`jax`
-The updated weights agree exactly, and throughput rises by about 1%, within the 2% bound and the baseline noise spread.
+更新后的权重完全一致，吞吐量上升约 1%，落在 2% 的上界和基线的噪声散布之内。
 :end_tab:
 
-A second profile shows how the step changed:
+第二份性能分析显示这一步变成了什么样：
 
 ```{.python .input #fast-transformer-rungs-each-one-measured-5}
 %%tab pytorch, jax
 profile(step, windows(corpus, 64))
 ```
 
-The device remains busy for nearly the entire step, and matrix products now account for roughly two-thirds or more of device time.
+设备在几乎整步里仍然忙碌，矩阵乘现在占设备时间的大约三分之二或更多。
 
 :begin_tab:`pytorch`
-Device time per step dropped from $24.5\text{ ms}$ to $22.3\text{ ms}$ and inter-kernel gaps vanished: Inductor fusion shaved $2.2\text{ ms}$ (a quarter of non-matmul time), while CUDA graph replay closed about $1\text{ ms}$ of host launch gaps.
+每步的设备时间从 $24.5\text{ ms}$ 降到 $22.3\text{ ms}$，计算核之间的间隙消失了：Inductor 的融合削掉 $2.2\text{ ms}$（非矩阵乘时间的四分之一），而 CUDA 图的重放合上了大约 $1\text{ ms}$ 的主机启动间隙。
 :end_tab:
 
 :begin_tab:`jax`
-Device kernel times are unchanged because `nnx.jit_partial` only reduced host-side dispatch overhead.
+设备计算核的时间没有变化，因为 `nnx.jit_partial` 只减少了主机一侧的派发开销。
 :end_tab:
 
-### Reduced Precision
+### 降低精度（Reduced Precision）
 :label:`subsec_ft-precision`
 
-With the GPU busy and matrix products dominating device time, the next step is to speed up the matrix products. Switching from tf32 to bf16 doubles RTX 4090 tensor-core peak throughput to $165\text{ TFLOP/s}$ and halves the memory footprint of bf16 activations (:numref:`sec_memory_precision`). If matrix products take a fraction $f \in [2/3, 0.7]$ of the step and only they double in speed, the step shrinks to $1 - f/2$ of its time—a speedup of about $1.5\times$ (rising toward $2\times$ if non-matmul kernels also move half as many bytes).
+GPU 已经忙碌，矩阵乘又占着设备时间的大头，下一步就是加快矩阵乘。从 tf32 换到 bf16，把 RTX 4090 张量核心的峰值吞吐量加倍到 $165\text{ TFLOP/s}$，并把 bf16 激活的显存占用减半（:numref:`sec_memory_precision`）。若矩阵乘占这一步的 $f \in [2/3, 0.7]$，并且只有它们的速度加倍，这一步就缩到原来时间的 $1 - f/2$——加速大约 $1.5\times$（若非矩阵乘的计算核也只搬一半的字节，则升向 $2\times$）。
 
-We apply the mixed-precision recipe of :numref:`subsec_mp-mixed`: matrix products (including attention) and intermediate elementwise operations run in bf16, while master weights, gradients, Adam moments, normalizations, the loss, and the residual stream remain in fp32 (keeping the residual stream in fp32 prevents small block updates from rounding away in bf16's 8-bit significand). Because bf16 matches fp32's exponent range, no loss scaling is needed. Before timing, we verify that the bf16 forward pass matches fp32 logits to within bf16 precision (~1%).
+我们采用 :numref:`subsec_mp-mixed` 的混合精度（mixed precision）做法：矩阵乘（含注意力）和中间的逐元素运算跑在 bf16，而主权重（master weight）、梯度、Adam 的矩、归一化、损失和残差流（residual stream）保持 fp32（残差流保持 fp32，是为了避免小的块更新在 bf16 的 8 位尾数（significand）里被舍入掉）。因为 bf16 的指数范围与 fp32 相同，不需要损失缩放（loss scaling）。计时之前，我们验证 bf16 的前向传播与 fp32 对数几率的相符程度落在 bf16 精度以内（约 1%）。
 
 :begin_tab:`pytorch`
-`torch.autocast` applies mixed precision per operation (:numref:`sec_numerics`), casting matrix products and attention inputs to bf16 while keeping embeddings, normalizations, the residual stream, and the loss softmax in fp32.
+`torch.autocast` 按运算施加混合精度（:numref:`sec_numerics`），把矩阵乘和注意力的输入转换成 bf16，同时把嵌入、归一化、残差流和损失的 softmax 留在 fp32。
 :end_tab:
 
 :begin_tab:`jax`
-`d2l.to_bf16` (:numref:`subsec_mp-mixed`) sets `dtype=jnp.bfloat16` on the linear layers while leaving `param_dtype` and all other layers (embeddings, normalizations, and the tied output projection) in fp32.
+`d2l.to_bf16`（:numref:`subsec_mp-mixed`）在线性层上设置 `dtype=jnp.bfloat16`，而 `param_dtype` 以及其余所有层（嵌入、归一化，以及绑在一起的输出投影）保持 fp32。
 :end_tab:
 
 ```{.python .input #fast-transformer-rungs-each-one-measured-2}
@@ -392,14 +392,14 @@ step = nnx.jit_partial(train_step, xla16,
 record('+ bf16', tokens_per_second(step, windows(corpus, 64)))
 ```
 
-The bf16 logits agree with fp32 to within 1%.
+bf16 的对数几率与 fp32 相符到 1% 以内。
 
 :begin_tab:`pytorch`
-Throughput rises by about $1.75\times$—exceeding the $1.55\times$ predicted from halving the 71% matrix-product share alone because bf16 GEMMs run at higher utilization than tf32 and intermediate fused kernels move 2-byte bf16 activations instead of 4-byte floats. Note that `F.scaled_dot_product_attention` has already been using a fused FlashAttention kernel since the baseline.
+吞吐量上升约 $1.75\times$——超过只把 71% 的矩阵乘份额减半所预测的 $1.55\times$，因为 bf16 的通用矩阵乘（general matrix multiply, GEMM）利用率高于 tf32，而且中间的融合计算核搬动的是 2 字节的 bf16 激活，而不是 4 字节的浮点数。注意 `F.scaled_dot_product_attention` 从基线起就已经在用融合的 FlashAttention 计算核。
 :end_tab:
 
 :begin_tab:`jax`
-Throughput rises by $1.45\times$, just under the $1.48\times$ predicted by halving the 65% matrix-product share alone, indicating that non-matmul kernels did not speed up. One culprit is attention: by default, `jax.nn.dot_product_attention` uses XLA's implementation, which materializes the full attention matrix in device memory (:numref:`sec_attention-at-scale`). Now that activations are in 16-bit precision, we can switch to cuDNN's fused FlashAttention kernel (`implementation='cudnn'`), which keeps the attention scores on chip.
+吞吐量上升 $1.45\times$，刚好低于只把 65% 的矩阵乘份额减半所预测的 $1.48\times$，说明非矩阵乘的计算核没有变快。一个原因是注意力：默认情况下，`jax.nn.dot_product_attention` 用的是 XLA 的实现，它会在设备显存里物化完整的注意力矩阵（:numref:`sec_attention-at-scale`）。既然激活已经是 16 位精度，我们可以换成 cuDNN 的融合 FlashAttention 计算核（`implementation='cudnn'`），它把注意力分数留在片上。
 :end_tab:
 
 ```{.python .input #fast-transformer-rungs-each-one-measured-9}
@@ -414,9 +414,7 @@ class FusedGPT(d2l.GPT):
 ```
 
 :begin_tab:`jax`
-We instantiate `model16` from `FusedGPT` with the same parameters converted to
-bf16, verify that its logits still match the fp32 reference `high` within 1%,
-and benchmark the training step:
+我们实例化 `model16`，它来自 `FusedGPT`，用的是转换成 bf16 的同一组参数，验证它的对数几率仍与 fp32 参照 `high` 相符到 1% 以内，并对训练步做基准：
 :end_tab:
 
 ```{.python .input #fast-transformer-fused-attention}
@@ -435,19 +433,19 @@ record('+ fused attention', tokens_per_second(step, windows(corpus, 64)))
 ```
 
 :begin_tab:`jax`
-Switching to cuDNN fused attention raises throughput by another third while preserving 1% logit agreement, bringing the combined bf16 + fused-attention speedup close to $2\times$.
+换成 cuDNN 的融合注意力后，吞吐量再提高三分之一，同时保持 1% 的对数几率相符，使 bf16 加融合注意力合在一起的加速比接近 $2\times$。
 :end_tab:
 
-### Larger Minibatches
+### 更大的小批量（Larger Minibatches）
 
-Increasing the minibatch size amortizes fixed per-step costs over more tokens. Because the device is already busy throughout the step, only device work that scales with parameter count rather than token count can be amortized:
+增大小批量，把每步固定的代价分摊到更多词元上。因为设备在整步里已经忙碌，只有随参数个数而不是随词元个数缩放的那部分设备工作才能被分摊：
 
-- AdamW reads weights, gradients, and two moments, and writes weights and two moments ($28\text{ bytes/param}$ in fp32).
-- Mixed precision casts fp32 master weights to bf16 in the forward pass and bf16 weight gradients back to fp32 in the backward pass ($12\text{ bytes/param}$).
+- AdamW 读入权重、梯度和两个矩，并写出权重和两个矩（fp32 下 $28\text{ bytes/param}$）。
+- 混合精度在前向传播里把 fp32 主权重转换成 bf16，在反向传播里把 bf16 的权重梯度转换回 fp32（$12\text{ bytes/param}$）。
 
-Together, these move $40\text{ bytes/param}$, or $0.76\text{ GB/step}$. At $1.0\text{ TB/s}$ of memory bandwidth, this fixed work takes about $0.75\text{ ms}$—roughly $1/16$ of a $12\text{--}13\text{ ms}$ bf16 step at batch size 64. Growing the minibatch $8\times$ from 64 to 512 windows ($65{,}536$ tokens) amortizes $7/8$ of this fixed cost, predicting around a 5% throughput gain.
+合在一起，它们搬动 $40\text{ bytes/param}$，即 $0.76\text{ GB/step}$。在 $1.0\text{ TB/s}$ 的内存带宽下，这份固定工作大约要 $0.75\text{ ms}$——大约是 $1/16$，相对于批量大小为 64 时那一步 $12\text{--}13\text{ ms}$ 的 bf16 步。把小批量从 64 个窗口增大 $8\times$ 到 512 个窗口（$65{,}536$ 个词元），分摊掉这份固定代价的 $7/8$，预测吞吐量大约提高 5%。
 
-Even a modest single-GPU gain is worthwhile because data parallelism scales well only when the per-GPU step time is much longer than the gradient allreduce (:numref:`subsec_ft-dp`). Keep in mind, however, that larger batches reduce sample efficiency once the batch size exceeds the critical batch size (:numref:`sec_batch_size`, Exercise :exref:`ex_ft-target`). Because activation memory grows linearly with batch size, we also record peak memory beyond weights and optimizer state (:numref:`subsec_mp-measuring`).
+即便单 GPU 上这点收益不大，也值得做，因为只有当每块 GPU 的步时间远长于梯度全归约（allreduce）时，数据并行（data parallelism）才缩得好（:numref:`subsec_ft-dp`）。不过要记住，批量大小一旦超过临界批量大小（critical batch size），更大的批量会降低样本效率（sample efficiency）（:numref:`sec_batch_size`，练习 :exref:`ex_ft-target`）。因为激活显存随批量大小线性增长，我们还记录权重和优化器状态之外的峰值显存（:numref:`subsec_mp-measuring`）。
 
 ```{.python .input #fast-transformer-rungs-each-one-measured-3}
 %%tab pytorch
@@ -467,21 +465,21 @@ memory = plan.temp_size_in_bytes / 2**30
 print(f'memory beyond weights and optimizer state: {memory:.1f} GiB')
 ```
 
-At batch size 512, activation memory uses about a third of the GPU's $24\text{ GiB}$, and throughput increases by a few percent (Exercise :exref:`ex_ft-fixed` separates the fixed per-step cost from the per-token cost across batch sizes). A third profile shows the breakdown at batch size 512:
+在批量大小 512 时，激活显存大约用掉这块 GPU $24\text{ GiB}$ 的三分之一，吞吐量提高几个百分点（练习 :exref:`ex_ft-fixed` 把每步固定的代价和每词元的代价在各个批量大小上分开）。第三份性能分析给出批量大小 512 时的拆分：
 
 ```{.python .input #fast-transformer-larger-minibatches-1}
 %%tab pytorch, jax
 profile(step, windows(corpus, 512))
 ```
 
-The device is busy for the entire step: matrix products (including fused attention) take just under 60% of the time, while fused bandwidth-bound kernels for RMSNorm, SwiGLU, rotary embeddings, and fp32/bf16 casts take the rest.
+设备在整步里都忙碌：矩阵乘（含融合的注意力）刚好不到 60% 的时间，而 RMSNorm、SwiGLU、旋转嵌入以及 fp32/bf16 转换这些融合的、带宽受限的计算核占掉其余时间。
 
-### Activation Checkpointing
+### 激活检查点（Activation Checkpointing）
 
-Activation checkpointing (:numref:`subsec_mp-checkpointing`) saves memory by storing only each block's input during the forward pass and recomputing its internal activations during the backward pass. Because batch size 512 uses only a third of GPU memory, checkpointing is unnecessary here and can only slow the step down. We can predict the slowdown in two ways:
+激活检查点（activation checkpointing）（:numref:`subsec_mp-checkpointing`）靠只在前向传播里保存每个块的输入、在反向传播里重算它的内部激活来省显存。因为批量大小 512 只用了 GPU 显存的三分之一，这里并不需要检查点，它只会把这一步拖慢。我们可以用两种办法预测这个变慢：
 
-1. *By FLOP count*: recomputing the forward pass raises per-token block arithmetic from $6$ to $8\text{ FLOPs/param}$, predicting $6/8 = 0.75$ of the uncheckpointed throughput.
-2. *By timing the forward pass*: below, we time a standalone forward pass $t_{\text{fwd}}$ at batch size 512 and compute $1 / (1 + t_{\text{fwd}} / t_{\text{step}})$.
+1. *按浮点运算次数*：重算前向传播，把每词元、每块的算术从 $6$ 提高到 $8\text{ FLOPs/param}$，预测保留无检查点吞吐量的 $6/8 = 0.75$。
+2. *按给前向传播计时*：下面我们给批量大小 512 上一次独立的前向传播 $t_{\text{fwd}}$ 计时，并计算 $1 / (1 + t_{\text{fwd}} / t_{\text{step}})$。
 
 ```{.python .input #fast-transformer-activation-checkpointing-1}
 %%tab pytorch
@@ -497,9 +495,7 @@ forward = nnx.jit_partial(lambda model, X: model(X), model16, graph=False)
 t_forward = d2l.Benchmark(lambda: forward(X512)).time
 ```
 
-Comparing `t_forward` against the full step duration `t_step` at batch size 512
-predicts the fraction of throughput `1 / (1 + t_forward / t_step)` retained
-when every block's forward pass is repeated:
+把 `t_forward` 与批量大小 512 时整步的时长 `t_step` 比较，就预测出每个块的前向传播都被重复一次时，吞吐量还留下的那一份 `1 / (1 + t_forward / t_step)`：
 
 ```{.python .input #fast-transformer-activation-checkpointing-2}
 %%tab pytorch, jax
@@ -509,14 +505,14 @@ print(f'forward pass {1e3 * t_forward:.1f} ms of a {1e3 * t_step:.1f} ms '
       f'of the throughput')
 ```
 
-Both estimates agree: the forward pass takes about a third of the step, so repeating it should retain at least three-quarters of the throughput (slightly more because embeddings and the output projection are not checkpointed). We now wrap each block in `Checkpointed`, verify logit equality, and measure both throughput (`kept=False`) and activation memory.
+两种估计一致：前向传播大约占这一步的三分之一，因此重复它应当至少留下四分之三的吞吐量（还要略多一点，因为嵌入和输出投影没有做检查点）。现在我们把每个块包进 `Checkpointed`，验证对数几率相等，并同时测量吞吐量（`kept=False`）和激活显存。
 
 :begin_tab:`pytorch`
-`Checkpointed` calls `torch.utils.checkpoint.checkpoint`.
+`Checkpointed` 调用 `torch.utils.checkpoint.checkpoint`。
 :end_tab:
 
 :begin_tab:`jax`
-`Checkpointed` calls `nnx.remat`.
+`Checkpointed` 调用 `nnx.remat`。
 :end_tab:
 
 ```{.python .input #fast-transformer-rungs-each-one-measured-4}
@@ -585,56 +581,56 @@ memory = plan.temp_size_in_bytes / 2**30
 print(f'memory beyond weights and optimizer state: {memory:.1f} GiB')
 ```
 
-Checkpointing cuts activation memory by roughly two-thirds while retaining more throughput than the standalone forward-pass time predicted.
+检查点把激活显存大约砍掉三分之二，同时留下的吞吐量比独立前向传播的计时所预测的更多。
 
 :begin_tab:`pytorch`
-Throughput drops to $0.85\times$ (above the $0.77\times$ bound). As the kernel split reveals, recomputing the block matrix products adds $14\text{ ms}$ (close to the $17\text{ ms}$ of all forward products including the output projection), whereas recomputing the non-matmul kernels adds only $3\text{ ms}$ instead of $13\text{ ms}$: Inductor fuses the recomputed elementwise operations directly into the backward kernels that consume them, making their recomputation nearly free in memory traffic.
+吞吐量降到 $0.85\times$（高于 $0.77\times$ 的下界）。正如计算核的拆分所显示的，重算块内的矩阵乘多出 $14\text{ ms}$（接近全部前向乘积的 $17\text{ ms}$，含输出投影），而重算非矩阵乘的计算核只多出 $3\text{ ms}$，而不是 $13\text{ ms}$：Inductor 把重算的逐元素运算直接融合进消费它们的反向计算核，使它们的重算在访存量上几乎免费。
 :end_tab:
 
 :begin_tab:`jax`
-Throughput drops to $0.79\times$ (above the $0.76\times$ bound) because XLA similarly fuses recomputed elementwise work into the backward pass (Exercise :exref:`ex_ft-remat`).
+吞吐量降到 $0.79\times$（高于 $0.76\times$ 的下界），因为 XLA 同样把重算的逐元素工作融合进反向传播（练习 :exref:`ex_ft-remat`）。
 :end_tab:
 
-Checkpointing is essential when a model or batch size would otherwise exceed device memory, but here memory is plentiful, so we leave it out of the configurations that follow.
+当模型或批量大小否则就会超出设备显存时，检查点是必需的；但这里显存充裕，所以后面的配置里我们不用它。
 
-## Data Parallelism
+## 数据并行（Data Parallelism）
 :label:`subsec_ft-dp`
 
-Our fastest single-GPU step leaves three of the machine's four RTX 4090s idle. Before running on multiple GPUs, we use the cost model of :numref:`subsec_mg-accounting` to predict the data-parallel speedup.
+我们最快的单 GPU 步让这台机器四块 RTX 4090 里的三块闲着。在跑到多块 GPU 上之前，我们用 :numref:`subsec_mg-accounting` 的代价模型预测数据并行的加速比。
 
-### Predicted Speedup
+### 预测的加速比（Predicted Speedup）
 
-In data parallelism (:numref:`sec_multi_gpu`), each of $k$ GPUs holds a replica of the model, computes gradients on its own minibatch, and sums gradients via an allreduce of size $S$ bytes in $c$ buckets:
+在数据并行里（:numref:`sec_multi_gpu`），$k$ 块 GPU 中的每一块持有模型的一份副本，在自己的小批量上计算梯度，并用一次大小为 $S$ 字节、分成 $c$ 个桶（bucket）的全归约把梯度加总：
 
 $$
 t_{\textrm{compute}}(B/k) + c\,\alpha +
 \frac{2(k-1)}{k}\,S\,\beta_{\textrm{link}}.
 $$
 
-On our PCIe machine without peer-to-peer access, GPU transfers stage through host memory at a bus bandwidth of roughly $2.4\text{ GB/s}$ (:numref:`sec_multi_gpu_concise`), or $\beta_{\textrm{link}} \approx 0.42\text{ ns/byte}$. Under weak scaling (fixed per-GPU batch size), per-bucket latency $c\,\alpha$ is under a millisecond and negligible next to tens of milliseconds of step time, simplifying the step time without overlap to:
+在我们这台没有对等访问（peer-to-peer）的 PCIe 机器上，GPU 传输经主机内存中转，总线带宽（bus bandwidth）大约 $2.4\text{ GB/s}$（:numref:`sec_multi_gpu_concise`），即 $\beta_{\textrm{link}} \approx 0.42\text{ ns/byte}$。在弱缩放（weak scaling）下（每块 GPU 的批量大小固定），每桶的延迟 $c\,\alpha$ 不到一毫秒，相对几十毫秒的步时间可以忽略，于是不重叠时的步时间简化为：
 
 $$t_{\textrm{step}}(k) \approx t_{\textrm{step}}(1) + t_{\textrm{allreduce}}(k),$$
 :eqlabel:`eq_ft-dp`
 
-for a throughput multiplier of $k\, t_{\textrm{step}}(1) / (t_{\textrm{step}}(1) + t_{\textrm{allreduce}}(k))$. Adding a second GPU increases throughput only if $t_{\textrm{allreduce}}(2) < t_{\textrm{step}}(1)$.
+吞吐量的乘数是 $k\, t_{\textrm{step}}(1) / (t_{\textrm{step}}(1) + t_{\textrm{allreduce}}(k))$。加上第二块 GPU，只有当 $t_{\textrm{allreduce}}(2) < t_{\textrm{step}}(1)$ 时吞吐量才会增加。
 
-For our 19M-parameter GPT, fp32 gradients occupy $S = 76\text{ MB}$, giving $t_{\textrm{allreduce}}(2) \approx S\beta_{\textrm{link}} \approx 31\text{ ms}$ on two GPUs and $t_{\textrm{allreduce}}(4) \approx 1.5\,S\beta_{\textrm{link}} \approx 47\text{ ms}$ on four:
+对我们这个 1,900 万参数的 GPT，fp32 梯度占 $S = 76\text{ MB}$，于是两块 GPU 上 $t_{\textrm{allreduce}}(2) \approx S\beta_{\textrm{link}} \approx 31\text{ ms}$，四块 GPU 上 $t_{\textrm{allreduce}}(4) \approx 1.5\,S\beta_{\textrm{link}} \approx 47\text{ ms}$：
 
-- *Compiled fp32 at batch 64 per GPU* ($t_{\textrm{step}}(1) \approx 22\text{ ms}$): the allreduce takes longer than the step itself. Equation :eqref:`eq_ft-dp` predicts a *slowdown* on 2 GPUs ($\sim 0.85\times$) and only $\sim 1.3\times$ on 4 GPUs.
-- *Compiled bf16 at batch 512 per GPU* ($t_{\textrm{step}}(1) \approx 90\text{--}100\text{ ms}$): the step is much longer than the allreduce, predicting $\sim 1.5\times$ on 2 GPUs and $2.6\text{--}2.7\times$ on 4 GPUs.
+- *每块 GPU 批量 64 的编译后 fp32*（$t_{\textrm{step}}(1) \approx 22\text{ ms}$）：全归约比这一步本身还长。方程 :eqref:`eq_ft-dp` 预测 2 块 GPU 上会*变慢*（$\sim 0.85\times$），4 块 GPU 上只有 $\sim 1.3\times$。
+- *每块 GPU 批量 512 的编译后 bf16*（$t_{\textrm{step}}(1) \approx 90\text{--}100\text{ ms}$）：这一步比全归约长得多，预测 2 块 GPU 上 $\sim 1.5\times$，4 块 GPU 上 $2.6\text{--}2.7\times$。
 
-Because frameworks overlap gradient allreduce buckets with the backward pass (:numref:`fig_ddp_overlap`), :eqref:`eq_ft-dp` is usually a lower bound on speedup, and the margin above it measures how much communication was hidden behind backward computation. It is not a guaranteed one: NCCL's copy kernels compete with the backward pass for the same GPU (:numref:`subsec_mgp-scaling`), and this contention can eat the margin.
+因为框架把梯度全归约的桶与反向传播重叠（:numref:`fig_ddp_overlap`），:eqref:`eq_ft-dp` 通常是加速比的一个下界，高出它的那一截量出有多少通信藏在了反向计算后面。它不是保证：NCCL 的拷贝计算核与反向传播争夺同一块 GPU（:numref:`subsec_mgp-scaling`），而这种争用（contention）可以把那一截吃掉。
 
-### Measured Speedup
+### 测得的加速比（Measured Speedup）
 
-`data_parallel(k, bf16, batch_size)` measures training throughput on $k$ GPUs alongside the standalone allreduce time for a $76\text{ MB}$ gradient buffer on the same GPUs.
+`data_parallel(k, bf16, batch_size)` 在 $k$ 块 GPU 上测量训练吞吐量，并在同样的 GPU 上测量一个 $76\text{ MB}$ 梯度缓冲区的独立全归约时间。
 
 :begin_tab:`pytorch`
-`DistributedDataParallel` runs one process per GPU via `d2l.torchrun` (:numref:`sec_multi_gpu_concise`), overlapping bucketed allreduces with the backward pass. It compiles without CUDA graphs (device execution is long enough to hide host dispatch) and benchmarks $k = 1$ under identical conditions.
+`DistributedDataParallel` 经 `d2l.torchrun`（:numref:`sec_multi_gpu_concise`）做到每块 GPU 一个进程，把装进桶的全归约与反向传播重叠。它编译时不用 CUDA 图（设备执行已经长到足以藏住主机派发），并在同样的条件下给 $k = 1$ 做基准。
 :end_tab:
 
 :begin_tab:`jax`
-JAX drives all $k$ GPUs from a single process (:numref:`sec_multi_gpu_concise`), replicating the model, optimizer, and corpus across an `Auto` mesh while sharding each $k \times \text{batch\_size}$ minibatch across `'data'`. XLA automatically inserts the gradient allreduce and overlaps it with the backward pass via the latency-hiding scheduler enabled in the first cell.
+JAX 从单一进程驱动全部 $k$ 块 GPU（:numref:`sec_multi_gpu_concise`），把模型、优化器和语料复制到一张 `Auto` 网格上，同时把每个 $k \times \text{batch\_size}$ 的小批量沿 `'data'` 分片。XLA 自动插入梯度全归约，并经由第一个单元里打开的延迟隐藏调度器，把它与反向传播重叠。
 :end_tab:
 
 ```{.python .input #fast-transformer-rungs-each-one-measured-7}
@@ -701,10 +697,7 @@ def data_parallel(k, bf16, batch_size):
     return speed, d2l.Benchmark(lambda: psum(grads), repeats=10).time
 ```
 
-We now run `data_parallel` for both the short fp32 step (`batch_size=64`) and
-the long bf16 step (`batch_size=512`) across $k \in \{1, 2, 4\}$ GPUs,
-comparing the no-overlap prediction :eqref:`eq_ft-dp` against the measured
-speedup:
+现在我们跑 `data_parallel`，既对短的 fp32 步（`batch_size=64`），也对长的 bf16 步（`batch_size=512`），跨 $k \in \{1, 2, 4\}$ 块 GPU，把不重叠的预测 :eqref:`eq_ft-dp` 与测得的加速比比较：
 
 ```{.python .input #fast-transformer-rungs-each-one-measured-8}
 %%tab pytorch, jax
@@ -722,16 +715,16 @@ for bf16, batch_size in ((False, 64), (True, 512)):
                   f'measured {speed / one:.2f}x')
 ```
 
-The standalone allreduce takes $31\text{ ms}$ on 2 GPUs and $48\text{ ms}$ on 4 GPUs, matching our link-rate estimate within a millisecond. Both predictions of opposite sign hold: at batch 64, 2 GPUs are slower than 1 GPU and 4 GPUs gain less than $1.5\times$; at batch 512 in bf16, 4 GPUs reach roughly $3\times$ single-GPU throughput (the largest speedup of any single change in this section), with communication overlap pushing the measured speedup above the no-overlap floor :eqref:`eq_ft-dp`. (On an NVLink machine with $900\text{ GB/s}$ per direction, a $76\text{ MB}$ allreduce takes a fraction of a millisecond and scales nearly linearly even at batch 64.)
+独立的全归约在 2 块 GPU 上要 $31\text{ ms}$，在 4 块 GPU 上要 $48\text{ ms}$，与我们的链路速率估计相差不到一毫秒。两个符号相反的预测都成立：批量 64 时，2 块 GPU 比 1 块 GPU 更慢，4 块 GPU 的收益不到 $1.5\times$；bf16、批量 512 时，4 块 GPU 达到大约 $3\times$ 的单 GPU 吞吐量（本节任何单项改动里最大的加速），通信重叠把测得的加速比推到了不重叠下界 :eqref:`eq_ft-dp` 之上。（在一台每个方向 $900\text{ GB/s}$ 的 NVLink 机器上，一次 $76\text{ MB}$ 的全归约只要零点几毫秒，即便在批量 64 时也接近线性缩放。）
 
-## Results
+## 结果（Results）
 :label:`subsec_ft-waterfall`
 
-We now summarize all single-GPU optimizations side by side, verify that the final step still trains the model properly, and account for where its remaining time goes.
+现在我们把全部单 GPU 优化并排放在一起，验证最后一步仍然能把模型正常训练起来，并给它剩下的时间记账。
 
-### Cumulative Comparison
+### 累积比较（Cumulative Comparison）
 
-The table below lists the single-GPU configurations in order. Each `step` ratio is measured relative to the row above it, `total` is the cumulative speedup over the baseline, and checkpointing appears below the line as an unkept branch. `TFLOP/s` converts throughput to arithmetic rate at $6\text{ FLOPs}$ per parameter and token, and `MFU` divides by the RTX 4090's $165.2\text{ TFLOP/s}$ bf16 peak (*model FLOPs utilization*, :citet:`chowdhery2022palm`; Exercise :exref:`ex_ft-mfu` adds the attention-score FLOPs).
+下面的表按顺序列出单 GPU 的配置。每一个 `step` 比值都相对它上面那一行测量，`total` 是相对基线的累积加速比，检查点作为一条未保留的分支出现在横线下面。`TFLOP/s` 按每个参数、每个词元 $6\text{ FLOPs}$ 把吞吐量换算成算术速率，`MFU` 再除以 RTX 4090 的 bf16 峰值 $165.2\text{ TFLOP/s}$（*模型浮点运算利用率*，model FLOPs utilization，:citet:`chowdhery2022palm`；练习 :exref:`ex_ft-mfu` 把注意力分数的浮点运算也加进去）。
 
 ```{.python .input #fast-transformer-the-waterfall}
 %%tab pytorch, jax
@@ -752,13 +745,13 @@ for name, speed in branches.items():  # Measured on top of the last row
           '  (not kept)')
 ```
 
-Cumulatively, the single-GPU optimizations double training throughput, reaching roughly 50% of the RTX 4090's bf16 peak. Nearly all of the gain comes from speeding up the matrix products (bf16) and reducing memory traffic around them (kernel fusion), whereas removing host overhead and enlarging the minibatch contribute a few percent each, just as the profiles predicted.
+累积起来，单 GPU 的优化把训练吞吐量加倍，达到 RTX 4090 的 bf16 峰值的大约 50%。收益几乎全部来自加快矩阵乘（bf16）和减少它们周围的访存量（计算核融合），而去掉主机开销和增大小批量各自只贡献几个百分点，正如性能分析所预测的。
 
-Note that each speedup ratio depends on its position in the sequence (Exercise :exref:`ex_ft-order`) and on the hardware balance: on a faster GPU (or with a smaller model), device execution is shorter, making host dispatch removal much more impactful.
+注意每一个加速比都取决于它在这个序列里的位置（练习 :exref:`ex_ft-order`），也取决于硬件的平衡：在更快的 GPU 上（或者模型更小时），设备执行更短，去掉主机派发就重要得多。
 
-### Training Check
+### 训练核对（Training Check）
 
-Higher throughput is useless if an optimization silently breaks training. We verify correctness by training two identically initialized models (one with the baseline step and one with the final compiled bf16 step) on the same 200 minibatches of 512 windows ($\sim 13\text{M}$ tokens), using a 50-step linear learning-rate warm-up to prevent late AdamW loss spikes (:numref:`sec_gpt`). We check that both models agree within $0.15\text{ nats/byte}$ on the mean loss of the last 20 steps and on the validation loss (`d2l.lm_perplexity`, :numref:`sec_test_models`), and that both beat the $2.45\text{ nats/byte}$ bigram baseline of :numref:`sec_gpt`.
+如果一项优化悄悄弄坏了训练，更高的吞吐量就毫无用处。我们用两个初始化完全相同的模型来验证正确性（一个用基线步，一个用最终的、编译后的 bf16 步），在同样的 200 个、各含 512 个窗口的小批量上训练（$\sim 13\text{M}$ 个词元），并用 50 步线性的学习率（learning rate）预热，以免 AdamW 的损失在后期尖峰（:numref:`sec_gpt`）。我们检查两个模型在最后 20 步的平均损失上，以及在验证（validation）损失上（`d2l.lm_perplexity`，:numref:`sec_test_models`），都相符到 $0.15\text{ nats/byte}$ 以内，并且都胜过 :numref:`sec_gpt` 里 $2.45\text{ nats/byte}$ 的二元语法（bigram）基线。
 
 ```{.python .input #fast-transformer-the-waterfall-1}
 %%tab pytorch
@@ -801,10 +794,7 @@ validation = {name: math.log(d2l.lm_perplexity(net, data.val_dataloader()))
               for name, net in (('baseline', reference), ('final', learner))}
 ```
 
-We now compare the training loss trajectories at steps 1, 50, 100, and 200
-alongside the final 20-step mean (`late`) and validation log-perplexity
-(`validation`), asserting that both runs beat the $2.45\text{ nats/byte}$
-bigram threshold and agree within $0.15\text{ nats/byte}$:
+现在我们比较第 1、50、100 和 200 步的训练损失轨迹，以及最后 20 步的均值（`late`）和验证对数困惑度（log-perplexity）（`validation`），并断言两次运行都胜过 $2.45\text{ nats/byte}$ 的二元语法阈值，且相符到 $0.15\text{ nats/byte}$ 以内：
 
 ```{.python .input #fast-transformer-training-check}
 %%tab pytorch, jax
@@ -820,12 +810,12 @@ for values in (late, validation):  # The final step trains like the baseline
     assert abs(values['baseline'] - values['final']) < 0.15
 ```
 
-Both curves start at $\log 256 \approx 5.55$, track each other closely across all 200 steps, and reach nearly identical validation losses well below the bigram threshold. Notice, however, that 200 steps at batch size 512 ($13\text{M}$ tokens) end at a higher loss than 1,000 cosine-decayed steps at batch size 64 ($8\text{M}$ tokens) in :numref:`sec_gpt`: raw token throughput is not identical to time-to-target-loss (Exercise :exref:`ex_ft-target`).
+两条曲线都从 $\log 256 \approx 5.55$ 出发，在全部 200 步上紧贴着彼此，并达到几乎相同的、远低于二元语法阈值的验证损失。不过要注意，批量大小 512 的 200 步（$13\text{M}$ 个词元）结束时的损失，高于 :numref:`sec_gpt` 里批量大小 64、余弦衰减（cosine decay）的 1,000 步（$8\text{M}$ 个词元）：原始的词元吞吐量并不等于到达目标损失的时间（练习 :exref:`ex_ft-target`）。
 
-### Account of the Final Step
+### 最后一步的账目（Account of the Final Step）
 :label:`subsec_ft-account`
 
-Finally, `account` normalizes the baseline and final profiles to milliseconds per $8{,}192$ tokens, comparing total wall-clock time against ideal peak arithmetic time, actual matrix-product kernel time, and non-matmul kernel time.
+最后，`account` 把基线和最终的性能分析归一化成每 $8{,}192$ 个词元的毫秒数，把总的墙钟时间与理想的峰值算术时间、实际的矩阵乘计算核时间，以及非矩阵乘的计算核时间相比较。
 
 ```{.python .input #fast-transformer-account}
 %%tab pytorch, jax
@@ -850,54 +840,54 @@ for name, tokens, fmt in (('baseline', 64 * 128, 'tf32'),
           f'{products:10.1f}{other:7.1f}')
 ```
 
-Per $8{,}192$ tokens, the final step spends about $7\text{ ms}$ in matrix products (running at over 80% of the $5.7\text{ ms}$ bf16 ideal) and $5\text{ ms}$ in bandwidth-bound kernels between them—a classic roofline split where contractions perform over 99% of the FLOPs but take roughly 60% of the time :cite:`Ivanov.Dryden.Ben-Nun.ea.2021`. Because neither faster arithmetic alone (e.g., fp8) nor eliminating non-matmul memory traffic alone can halve a step split $7\text{ ms}$ to $5\text{ ms}$, another $2\times$ speedup would require both.
+每 $8{,}192$ 个词元，最后一步大约把 $7\text{ ms}$ 花在矩阵乘上（跑在 $5.7\text{ ms}$ 这一 bf16 理想值的 80% 以上），并把 $5\text{ ms}$ 花在它们之间那些带宽受限的计算核上——这是典型的屋顶线（roofline）拆分：缩并（contraction）做了 99% 以上的浮点运算，却只花大约 60% 的时间 :cite:`Ivanov.Dryden.Ben-Nun.ea.2021`。因为单独更快的算术（例如 fp8）和单独去掉非矩阵乘的访存量，都不能把一步从 $7\text{ ms}$ 对 $5\text{ ms}$ 的拆分减半，再要一个 $2\times$ 的加速就得两者一起上。
 
-## Summary
+## 小结
 
-A kernel profile classifies a training step's bottleneck and bounds the gain of each candidate optimization before it is applied: reducing host dispatch saves at most the device idle time, kernel fusion saves at most the non-matmul device time, and doubling tensor-core precision throughput gives a speedup between $1/(1 - f/2)$ and $2$ when matrix products occupy a fraction $f$ of the step. Because removing one bottleneck shifts the remaining shares of the step, optimizations must be verified for numerical equivalence and measured cumulatively. On a single RTX 4090, our 19M-parameter GPT step doubled in speed to reach 45–50% MFU, driven almost entirely by bf16 matrix products and kernel fusion, leaving a final step split roughly 60/40 between near-peak matrix contractions and bandwidth-bound kernels. Finally, the data-parallel cost model $t_{\textrm{step}}(1) + t_{\textrm{allreduce}}(k)$ predicted both the slowdown on two GPUs for the short fp32 step ($22\text{ ms}$ step versus a $31\text{ ms}$ PCIe allreduce) and the roughly $3\times$ speedup on four GPUs for the batch-512 bf16 step ($90\text{--}100\text{ ms}$ step versus a $48\text{ ms}$ allreduce).
+一份计算核的性能分析给训练步的瓶颈分类，并在施加之前就给每一种候选优化的收益封顶：减少主机派发最多省下设备的空闲时间，计算核融合最多省下非矩阵乘的设备时间，而把张量核心的精度吞吐量加倍，给出介于 $1/(1 - f/2)$ 和 $2$ 之间的加速，此时矩阵乘占这一步的 $f$。因为去掉一个瓶颈会改变这一步里其余部分的份额，优化必须核对数值上的等价，并累积地测量。在单块 RTX 4090 上，我们这个 1,900 万参数的 GPT 步把速度加倍，达到 45–50% 的 MFU，几乎完全由 bf16 矩阵乘和计算核融合推动，留下的最后一步大约按 60/40 拆成接近峰值的矩阵缩并和带宽受限的计算核。最后，数据并行的代价模型 $t_{\textrm{step}}(1) + t_{\textrm{allreduce}}(k)$ 同时预测了短的 fp32 步在两块 GPU 上的变慢（$22\text{ ms}$ 的一步对一次 $31\text{ ms}$ 的 PCIe 全归约），以及批量 512 的 bf16 步在四块 GPU 上大约 $3\times$ 的加速（$90\text{--}100\text{ ms}$ 的一步对一次 $48\text{ ms}$ 的全归约）。
 
-## Exercises
+## 练习
 
-1. [code] **Model FLOPs utilization.** The GPT of :numref:`subsec_ft-subject` has $L = 6$ blocks of width $d = 512$ and context length $T = 128$. Up to SwiGLU rounding, each block holds $12d^2$ weights in its matrix products, and training costs about $6\text{ FLOPs}$ per weight and token.
-    1. The attention score product $\mathbf{Q}\mathbf{K}^\top$ and value aggregation are weightless matrix products. Count their training FLOPs per token and block (taking the backward pass as twice the forward pass and including masked entries). Show that their ratio to the weight FLOPs is $T/(6d)$, and evaluate this ratio for $T = 128$ and $T = 1{,}024$.
-    1. Recompute the `TFLOP/s` and `MFU` columns of the cumulative table with attention FLOPs included, along with the fraction of each configuration's native format peak ($165\text{ TFLOP/s}$ in bf16, $83\text{ TFLOP/s}$ in tf32).
-    1. Name two configurations or kernels in :numref:`subsec_ft-rungs` where theoretical model FLOPs differ from hardware-executed FLOPs, and state the direction of each difference.
+1. [code] **模型浮点运算利用率。** :numref:`subsec_ft-subject` 的 GPT 有 $L = 6$ 个宽度 $d = 512$、上下文长度 $T = 128$ 的块。在 SwiGLU 的舍入之内，每个块的矩阵乘里有 $12d^2$ 个权重，训练大约每个权重、每个词元花费 $6\text{ FLOPs}$。
+    1. 注意力分数的乘积 $\mathbf{Q}\mathbf{K}^\top$ 和值的聚合是没有权重的矩阵乘。数一数它们每个词元、每个块的训练浮点运算（反向传播按前向传播的两倍计，并计入被掩掉的项）。证明它们与权重浮点运算之比是 $T/(6d)$，并对 $T = 128$ 和 $T = 1{,}024$ 算出这个比。
+    1. 把注意力的浮点运算算进去，重算累积表里的 `TFLOP/s` 和 `MFU` 两列，以及每种配置相对其原生数制峰值的比例（bf16 下 $165\text{ TFLOP/s}$，tf32 下 $83\text{ TFLOP/s}$）。
+    1. 在 :numref:`subsec_ft-rungs` 里举出两种配置或计算核，其理论上的模型浮点运算与硬件实际执行的浮点运算不同，并指出每一个差值的方向。
    :exlabel:`ex_ft-mfu`
 
-1. [code] **Fixed cost of a step.** Model the bf16 step time at batch size $B$ windows as $t(B) = a + bB$, with fixed per-step cost $a$ and per-window cost $b$.
-    1. Measure the step time at $B = 32, 64, 128, 256, 512$, fit $a$ and $b$ by least squares, and report the fraction of the $B = 64$ step accounted for by $a$.
-    1. The text estimated AdamW updates and fp32/bf16 weight casts at $\sim 0.75\text{ ms/step}$. What fraction of $a$ does this explain? Identify other $B$-independent work and check against a profile at $B = 32$.
-    1. Use your linear fit to predict throughput at $B = 1{,}024$ and $B = 2{,}048$, check whether they fit in $24\text{ GiB}$ of GPU memory, and measure those that do.
+1. [code] **一步的固定代价。** 把批量大小为 $B$ 个窗口时的 bf16 步时间建模为 $t(B) = a + bB$，其中每步固定代价是 $a$，每个窗口的代价是 $b$。
+    1. 在 $B = 32, 64, 128, 256, 512$ 处测量步时间，用最小二乘拟合 $a$ 和 $b$，并报告 $B = 64$ 这一步里由 $a$ 所占的比例。
+    1. 正文把 AdamW 更新和 fp32/bf16 的权重转换估计为 $\sim 0.75\text{ ms/step}$。这解释了 $a$ 的多大比例？指出其他与 $B$ 无关的工作，并对照 $B = 32$ 处的一份性能分析来检查。
+    1. 用你的线性拟合预测 $B = 1{,}024$ 和 $B = 2{,}048$ 处的吞吐量，检查它们是否放得进 $24\text{ GiB}$ 的 GPU 显存，并测量放得进的那些。
    :exlabel:`ex_ft-fixed`
 
-1. [code] **Cost of recomputation.** Activation checkpointing in :numref:`subsec_ft-rungs` beat both the FLOP-count estimate and the standalone forward-pass timing estimate.
-    1. Profile the standalone forward pass and the checkpointed step with `d2l.kernel_times`. Match the kernels added by checkpointing against the standalone forward kernels: which reappear unchanged, and which are fused into backward kernels?
-    1. Time the forward pass of the six blocks alone (excluding embeddings and the output layer) and recompute the throughput lower bound.
-    1. Checkpoint only every second block: predict the throughput and memory from your measurements before running, then measure and compare.
+1. [code] **重算的代价。** :numref:`subsec_ft-rungs` 里的激活检查点，同时胜过了按浮点运算次数的估计和按独立前向传播计时的估计。
+    1. 用 `d2l.kernel_times` 对独立的前向传播和做了检查点的一步做性能分析。把检查点多出来的计算核与独立前向的计算核配对：哪些原样重新出现，哪些被融合进反向计算核？
+    1. 只给六个块的前向传播计时（不含嵌入和输出层），并重算吞吐量的下界。
+    1. 只对每隔一个块做检查点：在跑之前根据你的测量预测吞吐量和显存，然后测量并比较。
    :exlabel:`ex_ft-remat`
 
-1. [code] **Causality gate.** Suppose a defective attention kernel silently ignores the causal mask.
-    1. Explain why the training loss, validation window loss, and the $2.45\text{ nats/byte}$ bigram threshold in :numref:`subsec_ft-waterfall` would all fail to flag this defect if both baseline and learner used the defective kernel.
-    1. Write a test that perturbs the final input token of every sequence in a minibatch and verifies that logits at all earlier positions remain unchanged within numerical tolerance. Run it on `learner` and on a copy whose attention omits the causal mask.
+1. [code] **因果性检验（causality gate）。** 假定一个有缺陷的注意力计算核悄悄忽略了因果掩码（causal mask）。
+    1. 解释为什么若基线和学习者都用了这个有缺陷的计算核，:numref:`subsec_ft-waterfall` 里的训练损失、验证窗口损失，以及 $2.45\text{ nats/byte}$ 的二元语法阈值，都会没能标出这个缺陷。
+    1. 写一个测试：扰动一个小批量里每条序列的最后一个输入词元，并验证更早所有位置上的对数几率在数值容差内保持不变。在 `learner` 上跑它，也在一份去掉因果掩码的注意力拷贝上跑它。
 
-1. **Throughput versus time to target.** The model of :numref:`sec_batch_size` estimates that training at batch size $b$ requires $E(b) = E_{\min}(1 + b / b_{\textrm{noise}})$ training examples to reach a target loss, where $b_{\textrm{noise}}$ is the gradient noise scale.
-    1. Let $\rho > 1$ be the throughput ratio of batch 512 to batch 64. Show that batch 512 reaches the target loss in less wall-clock time if and only if
+1. **吞吐量对到达目标的时间。** :numref:`sec_batch_size` 的模型估计，以批量大小 $b$ 训练，需要 $E(b) = E_{\min}(1 + b / b_{\textrm{noise}})$ 个训练样本才能到达目标损失，其中 $b_{\textrm{noise}}$ 是梯度噪声尺度（gradient noise scale）。
+    1. 设 $\rho > 1$ 是批量 512 相对批量 64 的吞吐量之比。证明批量 512 以更少的墙钟时间到达目标损失，当且仅当
        $$b_{\textrm{noise}} > \frac{512 - 64\rho}{\rho - 1},$$
-       and evaluate this threshold for $\rho = 1.2$, $\rho = 1.7$, and the measured $\rho$ from :numref:`subsec_ft-waterfall`.
-    1. Classify each change in :numref:`subsec_ft-rungs`, weak-scaling data parallelism, and switching to Muon (:numref:`sec_muon`) by whether it alters $E(b)$, token throughput, or both.
+       并对 $\rho = 1.2$、$\rho = 1.7$，以及 :numref:`subsec_ft-waterfall` 里测得的 $\rho$ 算出这个阈值。
+    1. 把 :numref:`subsec_ft-rungs` 里的每一项改动、弱缩放的数据并行，以及换用 Muon（:numref:`sec_muon`），按它改变的是 $E(b)$、词元吞吐量，还是两者都改变来分类。
    :exlabel:`ex_ft-target`
 
-1. [code] **Width 256.** At `num_hiddens=256`, `d2l.GPT` matches the architecture trained in :numref:`sec_gpt`.
-    1. For the $8{,}192 \times 256$ by $256 \times 256$ output projection $\mathbf{W}_o$, compute the arithmetic intensity in 4-byte tf32 and 2-byte bf16, place both on the RTX 4090 roofline (:numref:`fig_roofline`), and predict the bf16 speedup for this product.
-    1. Run the baseline and the first two optimizations of :numref:`subsec_ft-rungs` at `num_hiddens=256`, profile them with `profile` and `account`, and compare the measured matrix-product speedup with your roofline prediction.
+1. [code] **宽度 256。** 在 `num_hiddens=256` 时，`d2l.GPT` 与 :numref:`sec_gpt` 里训练的那个架构相符。
+    1. 对 $8{,}192 \times 256$ 乘以 $256 \times 256$ 的输出投影 $\mathbf{W}_o$，计算 4 字节 tf32 和 2 字节 bf16 下的算术强度（arithmetic intensity），把两者放到 RTX 4090 的屋顶线上（:numref:`fig_roofline`），并预测这个乘积的 bf16 加速比。
+    1. 跑 :numref:`subsec_ft-rungs` 的基线和前两项优化，设置是 `num_hiddens=256`，用 `profile` 和 `account` 做性能分析，并把测得的矩阵乘加速比与你的屋顶线预测比较。
    :exlabel:`ex_ft-width`
 
-1. [code] **Order of the changes.** Each speedup ratio in the cumulative table depends on the optimizations applied before it.
-    1. Using the baseline profile and the bound in :numref:`subsec_ft-precision`, predict the speedup of applying bf16 directly to the uncompiled baseline.
-    1. Measure that speedup and compare it with your prediction and with the `+ bf16` row in the cumulative table. Then apply compilation (the table's second row) on top of bf16 and explain how both ratios shifted using the kernel profiles.
+1. [code] **改动的顺序。** 累积表里的每一个加速比都取决于它之前施加了哪些优化。
+    1. 用基线的性能分析以及 :numref:`subsec_ft-precision` 里的上界，预测把 bf16 直接施加到未编译的基线上的加速比。
+    1. 测量这个加速比，并与你的预测以及累积表里的 `+ bf16` 一行比较。然后在 bf16 之上再施加编译（表的第二行），并用计算核的性能分析解释这两个比值如何移动。
    :exlabel:`ex_ft-order`
 
-[Discussions](https://d2l.discourse.group/t/36793)
+[讨论](https://d2l.discourse.group/t/36793)
 
 <!-- slides -->
 
@@ -905,18 +895,18 @@ A kernel profile classifies a training step's bottleneck and bounds the gain of 
 ::: {.cover}
 [Dive into Deep Learning · §13.8]{.kicker}
 
-Case Study: Making a Transformer Fast Step by Step<br>**profile-guided Amdahl bounds · fusion & CUDA graphs · bf16 & FlashAttention · batch sizing · multi-GPU scaling · MFU**
+一步一步把 Transformer 变快的案例（Case Study: Making a Transformer Fast Step by Step）<br>**由性能分析指导的阿姆达尔上界 · 融合与 CUDA 图 · bf16 与 FlashAttention · 批量大小 · 多 GPU 缩放 · MFU**
 :::
 :::
 
-::: {.slide title="A GPT Step Needs 6 ms of Math but Takes 25 ms"}
-[Motivation]{.kicker}
+::: {.slide title="一步 GPT 的算术只要 6 ms，实际却要 25 ms（A GPT Step Needs 6 ms of Math but Takes 25 ms）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Hardware speed limit ($5.7\text{ ms}$):** One step of our 6-block, width-512 GPT ($N = 19\text{M}$, $n = 8{,}192$ tokens) performs $6Nn \approx 0.93\text{ TFLOP}$, requiring only $5.7\text{ ms}$ at $165.2\text{ TFLOP/s}$ (`bf16`).
-- **Measured `fp32` baseline ($\sim 25\text{ ms}$):** Runs $> 4\times$ slower than the `bf16` compute floor ($\sim 23\%$ MFU).
-- **Decomposing the $19\text{ ms}$ gap:** About $6\text{ ms}$ comes from the `tf32` vs. `bf16` Tensor Core rate; the remaining $\sim 13\text{ ms}$ comes from unfused bandwidth-bound kernels and dispatch gaps.
+- **硬件的速度上限（$5.7\text{ ms}$）：** 我们这个 6 个块、宽度 512 的 GPT（$N = 19\text{M}$，$n = 8{,}192$ 个词元）一步做 $6Nn \approx 0.93\text{ TFLOP}$，只需要 $5.7\text{ ms}$，速率是 $165.2\text{ TFLOP/s}$（`bf16`）。
+- **测得的 `fp32` 基线（$\sim 25\text{ ms}$）：** 比 `bf16` 的计算下限慢 $> 4\times$（MFU $\sim 23\%$）。
+- **拆开 $19\text{ ms}$ 的差距：** 大约 $6\text{ ms}$ 来自 `tf32` 与 `bf16` 的张量核心速率；剩下的 $\sim 13\text{ ms}$ 来自未融合的、带宽受限的计算核和派发间隙。
 :::
 
 ::: {.col .fig .big}
@@ -925,15 +915,15 @@ Case Study: Making a Transformer Fast Step by Step<br>**profile-guided Amdahl bo
 :::
 :::
 
-::: {.slide title="Choosing Model Width 512: Placing Matmuls Above I*"}
-[Roofline Positioning]{.kicker}
+::: {.slide title="选择宽度 512：把矩阵乘放到 I* 之上（Choosing Model Width 512: Placing Matmuls Above I*）"}
+[屋顶线上的位置]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$I \;=\; \frac{2 n d d'}{b\,(n d + d d' + n d')}$$
 
-- **Clearing the ridge point:** At $d = 512$ and $n = 8{,}192$ tokens, block projections achieve $I = 125\text{--}185\text{ FLOP/B}$ in `tf32` ($> I^* = 82$) and $250\text{--}370\text{ FLOP/B}$ in `bf16` ($> I^* = 164$).
-- **Why width 512 matters:** Because every GEMM sits firmly on the compute roof, doubling Tensor Core $P$ from `tf32` to `bf16` cuts GEMM time directly in half.
+- **越过脊点：** 在 $d = 512$、$n = 8{,}192$ 个词元时，块内投影在 `tf32` 下达到 $I = 125\text{--}185\text{ FLOP/B}$（$> I^* = 82$），在 `bf16` 下达到 $250\text{--}370\text{ FLOP/B}$（$> I^* = 164$）。
+- **为什么宽度 512 要紧：** 因为每一个 GEMM 都稳稳坐在计算的屋顶上，把张量核心的 $P$ 从 `tf32` 加倍到 `bf16`，就直接把 GEMM 的时间砍半。
 :::
 
 ::: {.col .fig}
@@ -942,25 +932,25 @@ $$I \;=\; \frac{2 n d d'}{b\,(n d + d d' + n d')}$$
 :::
 :::
 
-::: {.slide title="End-to-End Experimental Setup and Timing Protocol"}
-[Benchmark Discipline]{.kicker}
+::: {.slide title="端到端的实验设置与计时协议（End-to-End Experimental Setup and Timing Protocol）"}
+[基准的纪律]{.kicker}
 
-To ensure every optimization is judged on equal footing, our benchmark holds the model, data pipeline, and timing protocol fixed across all rungs:
+为了让每一项优化都在同等条件下被评判，我们的基准在所有级别上固定模型、数据流水线和计时协议：
 
-- **Zero host-transfer noise:** The entire $270\text{ MB}$ WikiText-103 byte corpus resides in GPU DRAM; each step samples random $128$-byte windows directly on the device.
-- **Compact parameter state:** At $16\text{ B/param}$, the $19\text{M}$-parameter AdamW state occupies only $0.3\text{ GiB}$, requiring neither gradient accumulation nor FSDP sharding.
-- **Synchronized multi-window measurement (`tokens_per_second`):** Runs $20$ warm-up steps followed by $3$ timed windows of $50$ steps between device barriers, reporting median $\text{tokens/s}$, incremental speedup, and window spread ($\textrm{range}/\textrm{median}$).
-- **Correctness gate before timing:** Every rung asserts numerical agreement (`allclose` on logits or weight updates) before entering the benchmark.
+- **没有主机传输的噪声：** 全部 $270\text{ MB}$ 的 WikiText-103 字节语料放在 GPU 的 DRAM 里；每一步在设备上直接抽取随机的 $128$ 字节窗口。
+- **紧凑的参数状态：** 在 $16\text{ B/param}$ 下，$19\text{M}$ 参数的 AdamW 状态只占 $0.3\text{ GiB}$，既不需要梯度累积，也不需要 FSDP 分片。
+- **同步的多窗口测量（`tokens_per_second`）：** 跑 $20$ 步预热，再在设备屏障之间取 $3$ 个计时窗口、每窗 $50$ 步，报告中位的 $\text{tokens/s}$、增量加速比，以及窗口散布（$\textrm{range}/\textrm{median}$）。
+- **计时之前的正确性门：** 每一级都先断言数值相符（对数几率或权重更新上的 `allclose`），然后才进入基准。
 :::
 
-::: {.slide title="Using the Previous Profile to Bound the Next Speedup"}
-[Predictive Method]{.kicker}
+::: {.slide title="用上一份性能分析给下一次加速封顶（Using the Previous Profile to Bound the Next Speedup）"}
+[预测的方法]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Host dispatch & fusion bounds:** Removing idle launch gaps bounds speedup by $t_{\textrm{step}}/t_{\textrm{busy}}$, while fusing non-matmul kernels ($t_{\textrm{other}}$) bounds speedup by $t_{\textrm{step}}/t_{\textrm{products}}$.
-- **Precision (`tf32` $\to$ `bf16`):** When GEMMs take share $f$ of the step, doubling GEMM rate gives $\ge \frac{1}{1 - f/2}$ (up to $2.0\times$ as activation traffic also halves).
-- **Batch sizing & remat:** Growing $B \to 8B$ amortizes only fixed $40\text{ B/param}$ work ($\le 1.05\times$), while remat costs $+2N\text{ FLOPs/tok}$ ($\ge 0.75\times$).
+- **主机派发与融合的上界：** 去掉空闲的启动间隙，加速比被 $t_{\textrm{step}}/t_{\textrm{busy}}$ 封顶；融合非矩阵乘的计算核（$t_{\textrm{other}}$），加速比被 $t_{\textrm{step}}/t_{\textrm{products}}$ 封顶。
+- **精度（`tf32` $\to$ `bf16`）：** 当 GEMM 占这一步的份额 $f$ 时，把 GEMM 的速率加倍给出 $\ge \frac{1}{1 - f/2}$（激活的访存量也减半时，最高到 $2.0\times$）。
+- **批量大小与重算：** 把 $B \to 8B$ 增大，只能分摊固定的 $40\text{ B/param}$ 工作（$\le 1.05\times$），而重算要付出 $+2N\text{ FLOPs/tok}$（$\ge 0.75\times$）。
 :::
 
 ::: {.col .fig .big}
@@ -969,32 +959,32 @@ To ensure every optimization is judged on equal footing, our benchmark holds the
 :::
 :::
 
-::: {.slide title="Rung 0 (Baseline): Profiling the Eager fp32 Step" only="pytorch"}
-[Baseline Profile]{.kicker}
+::: {.slide title="第 0 级（基线）：对即时执行的 fp32 步做性能分析（Rung 0 (Baseline): Profiling the Eager fp32 Step）" only="pytorch"}
+[基线的性能分析]{.kicker}
 
-Profiling the eager `float32` baseline (`tf32` matmuls, fused AdamW) at batch size $64$ ($8{,}192$ tokens/step) establishes where the $\sim 25\text{ ms}$ goes:
-
-@!fast-transformer-the-baseline-2
-
-- **Diagnosis:** The GPU is busy for nearly $100\%$ of the $25\text{ ms}$ step (not overhead-bound), with matrix products taking $\sim 64\%$ ($15.6\text{ ms}$) and short bandwidth-bound elementwise/norm kernels taking the remaining $\sim 36\%$ ($8.8\text{ ms}$).
-- **Amdahl bound for compilation:** Even if fusion and CUDA graphs eliminated *all* non-matmul kernels and launch gaps, the step could shrink at most from $25\text{ ms} \to 15.6\text{ ms}$ (**$\le 1.6\times$ speedup**).
-:::
-
-::: {.slide title="Rung 0 (Baseline): Profiling the Jitted fp32 Step" only="jax"}
-[Baseline Profile]{.kicker}
-
-In JAX, our baseline `train_step` is already compiled with `nnx.jit`, so XLA has already fused the elementwise chains:
+对即时执行的 `float32` 基线（`tf32` 矩阵乘、融合的 AdamW）在批量大小 $64$（每步 $8{,}192$ 个词元）做性能分析，弄清这 $\sim 25\text{ ms}$ 花在哪里：
 
 @!fast-transformer-the-baseline-2
 
-- **Diagnosis:** The GPU is busy for $98\%$ of the $\sim 24\text{ ms}$ step, with matrix products taking $\sim 65\%$ and XLA's fused kernels (plus non-fused XLA attention) taking $\sim 35\%$.
-- **Amdahl bound for host-overhead removal:** Because the device waits for the host for only $2\%$ of the step right now, reducing Python dispatch work can gain **at most $2\%$** on this rung, though removing it prevents host dispatch from bottlenecking later rungs once device time shrinks.
+- **诊断：** GPU 将近 $100\%$ 忙碌，出在 $25\text{ ms}$ 这一步里（不是开销受限），矩阵乘占 $\sim 64\%$（$15.6\text{ ms}$），短的、带宽受限的逐元素和归一化计算核占剩下的 $\sim 36\%$（$8.8\text{ ms}$）。
+- **编译的阿姆达尔上界：** 即便融合和 CUDA 图去掉了*全部*非矩阵乘计算核和启动间隙，这一步最多也只能从 $25\text{ ms} \to 15.6\text{ ms}$ 缩起（**加速 $\le 1.6\times$**）。
 :::
 
-::: {.slide title="Rung 1: Inductor Fusion and CUDA Graph Replay" only="pytorch"}
-[Compiler & Replay]{.kicker}
+::: {.slide title="第 0 级（基线）：对编译后的 fp32 步做性能分析（Rung 0 (Baseline): Profiling the Jitted fp32 Step）" only="jax"}
+[基线的性能分析]{.kicker}
 
-We compile the model with `torch.compile(model, dynamic=False, mode='reduce-overhead')`, combining Inductor operator fusion with static-shape CUDA graph replay:
+在 JAX 里，我们的基线 `train_step` 已经用 `nnx.jit` 编译，因此 XLA 已经融合了逐元素的链：
+
+@!fast-transformer-the-baseline-2
+
+- **诊断：** GPU 有 $98\%$ 忙碌，出在 $\sim 24\text{ ms}$ 这一步里，矩阵乘占 $\sim 65\%$，XLA 的融合计算核（加上未融合的 XLA 注意力）占 $\sim 35\%$。
+- **去掉主机开销的阿姆达尔上界：** 因为设备现在只在这一步的 $2\%$ 里等待主机，减少 Python 的派发工作在这一级上最多只能拿到 **$2\%$**，不过去掉它，可以防止后面各级在设备时间缩短之后被主机派发卡住。
+:::
+
+::: {.slide title="第 1 级：Inductor 融合与 CUDA 图重放（Rung 1: Inductor Fusion and CUDA Graph Replay）" only="pytorch"}
+[编译器与重放]{.kicker}
+
+我们用 `torch.compile(model, dynamic=False, mode='reduce-overhead')` 编译模型，把 Inductor 的算子融合和形状固定的 CUDA 图重放合在一起：
 
 ```{.python #fast-transformer-exercises}
 compiled = torch.compile(model, dynamic=False, mode='reduce-overhead')
@@ -1006,131 +996,131 @@ step = make_step(model, compiled)
 
 @!fast-transformer-rungs-each-one-measured-1
 
-- **Result ($1.16\times$ speedup):** Logits match to $1.5 \times 10^{-5}$; fusion shaves $2.2\text{ ms}$ off non-matmul kernels ($24.5 \to 22.3\text{ ms}$) and CUDA graphs close $\sim 1\text{ ms}$ of inter-kernel launch gaps.
+- **结果（加速 $1.16\times$）：** 对数几率相符到 $1.5 \times 10^{-5}$；融合从非矩阵乘的计算核上削掉 $2.2\text{ ms}$（$24.5 \to 22.3\text{ ms}$），CUDA 图合上 $\sim 1\text{ ms}$ 的计算核间启动间隙。
 :::
 
-::: {.slide title="Rung 1: Eliminating PyTree Traversal with jit_partial" only="jax"}
-[Host Dispatch Removal]{.kicker}
+::: {.slide title="第 1 级：用 jit_partial 去掉 PyTree 遍历（Rung 1: Eliminating PyTree Traversal with jit_partial）" only="jax"}
+[去掉主机派发]{.kicker}
 
-Timing a no-op call through `nnx.jit` reveals that traversing the Python `nnx.Module` and `nnx.Optimizer` reference graph takes nearly **$9\text{ ms}$ of CPU time per step**—hidden only because the GPU step takes $24\text{ ms}$:
+给一次经 `nnx.jit` 的空调用计时可以发现，遍历 Python 的 `nnx.Module` 和 `nnx.Optimizer` 引用图，每步要将近 **$9\text{ ms}$ 的 CPU 时间**——它被藏住，只是因为 GPU 的这一步要 $24\text{ ms}$：
 
 @!fast-transformer-rungs-each-one-measured-1
 
-- **`nnx.jit_partial(..., graph=False)`:** Binds the model and optimizer state once in tree mode so each step passes only the minibatch `(X, Y)`, cutting host dispatch from $\sim 9\text{ ms}$ to $0.23\text{ ms}$ (gaining $\sim 1\%$ throughput now and removing the $9\text{ ms}$ host floor for all later rungs).
+- **`nnx.jit_partial(..., graph=False)`：** 在树模式下把模型和优化器状态绑定一次，于是每步只传入小批量 `(X, Y)`，把主机派发从 $\sim 9\text{ ms}$ 降到 $0.23\text{ ms}$（现在拿到 $\sim 1\%$ 的吞吐量，并给后面所有级别去掉 $9\text{ ms}$ 的主机下限）。
 :::
 
-::: {.slide title="Profile After Rung 1: Matrix Products Take Two-Thirds"}
-[Second Profile]{.kicker}
+::: {.slide title="第 1 级之后的性能分析：矩阵乘占三分之二（Profile After Rung 1: Matrix Products Take Two-Thirds）"}
+[第二份性能分析]{.kicker}
 
-Profiling the step after Rung 1 shows the GPU busy for $99\text{--}100\%$ of the step, with matrix products consuming $f \approx 65\text{--}71\%$ of device time:
+对第 1 级之后的这一步做性能分析，GPU 在这一步的 $99\text{--}100\%$ 里忙碌，矩阵乘用掉设备时间的 $f \approx 65\text{--}71\%$：
 
 @!fast-transformer-rungs-each-one-measured-5
 
-- **Predicting Rung 2 (`bfloat16` mixed precision):** Switching Tensor Core GEMMs from `tf32` ($82.6\text{ TFLOP/s}$) to `bfloat16` ($165.2\text{ TFLOP/s}$) halves matrix-product time.
-- **Theoretical bounds:** If *only* matrix products ($f \approx 0.68$) double in speed, the speedup is $\frac{1}{1 - f/2} \approx \mathbf{1.52\times}$; if non-matmul kernels also halve their memory traffic by moving 2-byte activations, the speedup approaches **$2.0\times$**.
+- **预测第 2 级（`bfloat16` 混合精度）：** 把张量核心的 GEMM 从 `tf32`（$82.6\text{ TFLOP/s}$）换到 `bfloat16`（$165.2\text{ TFLOP/s}$），矩阵乘的时间减半。
+- **理论上界：** 若*只有*矩阵乘（$f \approx 0.68$）速度加倍，加速比是 $\frac{1}{1 - f/2} \approx \mathbf{1.52\times}$；若非矩阵乘的计算核也因搬动 2 字节激活而把访存量减半，加速比趋近 **$2.0\times$**。
 :::
 
-::: {.slide title="Rung 2: Mixed-Precision bf16 Speeds Up the Step 1.75×" only="pytorch"}
-[Reduced Precision]{.kicker}
+::: {.slide title="第 2 级：混合精度 bf16 把这一步加快 1.75×（Rung 2: Mixed-Precision bf16 Speeds Up the Step 1.75×）" only="pytorch"}
+[降低精度]{.kicker}
 
-Enabling `torch.autocast('cuda', torch.bfloat16)` runs linear layers and fused FlashAttention (`F.scaled_dot_product_attention`) in `bfloat16` while keeping master weights, norms, the residual stream, and the loss in `float32`:
+打开 `torch.autocast('cuda', torch.bfloat16)`，让线性层和融合的 FlashAttention（`F.scaled_dot_product_attention`）跑在 `bfloat16`，同时把主权重、归一化、残差流和损失留在 `float32`：
 
 @!fast-transformer-rungs-each-one-measured-2
 
-- **Why $1.74\times$ sits cleanly inside $[1.55\times, 2.0\times]$:** Logits agree within $0.2\%$ ($< 1\%$ gate). The speedup exceeds the $1.55\times$ matmul-only bound because `bfloat16` GEMMs achieve higher Tensor Core efficiency than `tf32` and intermediate fused kernels move 2-byte `bfloat16` tensors instead of 4-byte `float32` tensors.
+- **为什么 $1.74\times$ 干净地落在 $[1.55\times, 2.0\times]$ 之内：** 对数几率相符到 $0.2\%$ 以内（$< 1\%$ 这道门）。加速比超过只计矩阵乘的 $1.55\times$，因为 `bfloat16` 的 GEMM 比 `tf32` 有更高的张量核心效率，而且中间的融合计算核搬动 2 字节的 `bfloat16` 张量，而不是 4 字节的 `float32` 张量。
 :::
 
-::: {.slide title="Why bf16 Beat the Matmul-Only Amdahl Bound" only="pytorch"}
-[Precision & Bandwidth]{.kicker}
+::: {.slide title="为什么 bf16 超过了只计矩阵乘的阿姆达尔上界（Why bf16 Beat the Matmul-Only Amdahl Bound）" only="pytorch"}
+[精度与带宽]{.kicker}
 
-Decomposing the $1.75\times$ speedup from `torch.autocast('cuda', torch.bfloat16)` highlights how reduced precision accelerates both roofline regimes simultaneously:
+拆开这份来自 `torch.autocast('cuda', torch.bfloat16)` 的 $1.75\times$ 加速，可以看出降低精度如何同时加快屋顶线的两个区间：
 
-- **Compute-bound kernels (GEMMs & FlashAttention):** Tensor Core peak throughput doubles from $82.6 \to 165.2\text{ TFLOP/s}$, and smaller 16-bit operands reduce register-file pressure and shared-memory bank conflicts.
-- **Bandwidth-bound kernels (SwiGLU, rotary embeddings, views):** Halving activation element size from $4\text{ B} \to 2\text{ B}$ cuts DRAM read/write traffic in half for every intermediate tensor between linear projections.
-- **What stays in `float32` (preventing a full $2.0\times$):** Master weights, gradients, AdamW moments ($28\text{ B/param}$), RMSNorm reductions, residual-stream additions, and cross-entropy log-probabilities remain 32-bit for numerical stability.
+- **计算受限的计算核（GEMM 与 FlashAttention）：** 张量核心的峰值吞吐量从 $82.6 \to 165.2\text{ TFLOP/s}$ 加倍，更小的 16 位操作数还减轻寄存器堆的压力和共享内存的体冲突。
+- **带宽受限的计算核（SwiGLU、旋转嵌入、视图）：** 把激活元素从 $4\text{ B} \to 2\text{ B}$ 减半，使线性投影之间每一个中间张量的 DRAM 读写流量减半。
+- **留在 `float32` 的部分（因而到不了完整的 $2.0\times$）：** 主权重、梯度、AdamW 的矩（$28\text{ B/param}$）、RMSNorm 的归约、残差流的相加，以及交叉熵的对数概率，为了数值稳定都保持 32 位。
 :::
 
-::: {.slide title="Rung 2a: Mixed-Precision bf16 Speeds Up Matmuls 1.45×" only="jax"}
-[Reduced Precision]{.kicker}
+::: {.slide title="第 2a 级：混合精度 bf16 把矩阵乘加快 1.45×（Rung 2a: Mixed-Precision bf16 Speeds Up Matmuls 1.45×）" only="jax"}
+[降低精度]{.kicker}
 
-Applying `d2l.to_bf16` sets `dtype=jnp.bfloat16` on all linear projections while keeping master parameters, norms, embeddings, and the residual stream in `float32`:
+施加 `d2l.to_bf16`，在所有线性投影上设置 `dtype=jnp.bfloat16`，同时把主参数、归一化、嵌入和残差流留在 `float32`：
 
 @!fast-transformer-rungs-each-one-measured-2
 
-- **Why `bf16` alone gave $1.45\times$ (matching the $1.48\times$ matmul-only bound):** Default `jax.nn.dot_product_attention` uses an XLA implementation that materializes the full $T \times T$ attention matrix in DRAM.
+- **为什么单凭 `bf16` 就给出 $1.45\times$（与只计矩阵乘的上界 $1.48\times$ 相符）：** 默认的 `jax.nn.dot_product_attention` 用的是 XLA 实现，它在 DRAM 里物化完整的 $T \times T$ 注意力矩阵。
 :::
 
-::: {.slide title="Rung 2b: cuDNN Fused FlashAttention Adds Another 1.35×" only="jax"}
-[On-Chip Attention]{.kicker}
+::: {.slide title="第 2b 级：cuDNN 融合的 FlashAttention 再加快 1.35×（Rung 2b: cuDNN Fused FlashAttention Adds Another 1.35×）" only="jax"}
+[片上注意力]{.kicker}
 
-Now that Q, K, and V are in 16-bit `bfloat16`, we can switch `jax.nn.dot_product_attention` to cuDNN's fused FlashAttention kernel (`implementation='cudnn'`), which tiles attention in on-chip SRAM without writing the $T \times T$ score matrix to DRAM:
+既然 Q、K、V 已经是 16 位的 `bfloat16`，我们可以把 `jax.nn.dot_product_attention` 换成 cuDNN 的融合 FlashAttention 计算核（`implementation='cudnn'`），它在片上 SRAM 里分块做注意力，而不把 $T \times T$ 的分数矩阵写入 DRAM：
 
 @!fast-transformer-fused-attention
 
-- **Combined `bf16` + FlashAttention gain ($\approx 1.96\times$):** Eliminating the off-chip attention matrix traffic speeds up the step by another **$1.35\times$**, bringing the cumulative precision + attention speedup to nearly $2\times$.
+- **`bf16` 加 FlashAttention 合在一起的收益（$\approx 1.96\times$）：** 去掉片外的注意力矩阵流量，把这一步再加快 **$1.35\times$**，使精度加注意力的累积加速比接近 $2\times$。
 :::
 
-::: {.slide title="Rung 3: Growing the Minibatch to 512 Windows"}
-[Amortizing Fixed Work]{.kicker}
+::: {.slide title="第 3 级：把小批量增大到 512 个窗口（Rung 3: Growing the Minibatch to 512 Windows）"}
+[分摊固定工作]{.kicker}
 
-Because the GPU is already $100\%$ busy, growing the batch $8\times$ from $64 \to 512$ windows ($65{,}536$ tokens/step) can only amortize device work that scales with parameter count $N = 19\text{M}$ rather than token count $n$:
+因为 GPU 已经 $100\%$ 忙碌，把批量增大 $8\times$，从 $64 \to 512$ 个窗口（每步 $65{,}536$ 个词元）起，只能分摊随参数个数 $N = 19\text{M}$ 而不是随词元个数 $n$ 缩放的那部分设备工作：
 
-- **Fixed per-step memory traffic ($40\text{ B/param} = 0.76\text{ GB}$):** Fused AdamW reads/writes $28\text{ B/param}$ (`fp32` weight, grad, two moments) and mixed precision casts weights/gradients between `fp32` and `bf16` ($12\text{ B/param}$), taking $\sim 0.75\text{ ms}$ at $1\text{ TB/s}$ ($\sim 6\%$ of a $12.5\text{ ms}$ batch-64 step).
-- **Prediction ($\le 5\%$ gain):** Amortizing $7/8$ of $0.75\text{ ms}$ predicts a few percent throughput gain, while lengthening the step to $\sim 95\text{ ms}$ so multi-GPU allreduce can scale.
+- **每步固定的访存量（$40\text{ B/param} = 0.76\text{ GB}$）：** 融合的 AdamW 读写 $28\text{ B/param}$（`fp32` 的权重、梯度和两个矩），并在 `fp32` 与 `bf16` 之间转换权重和梯度（$12\text{ B/param}$），耗时 $\sim 0.75\text{ ms}$，带宽是 $1\text{ TB/s}$（$\sim 6\%$，相对于一步 $12.5\text{ ms}$）。
+- **预测（收益 $\le 5\%$）：** 分摊 $7/8$，对象是 $0.75\text{ ms}$，预测几个百分点的吞吐量收益，同时把这一步拉长到 $\sim 95\text{ ms}$，使多 GPU 的全归约能够缩放。
 
 @!fast-transformer-rungs-each-one-measured-3
 :::
 
-::: {.slide title="Profile at Batch 512: 60% Matmuls, 40% Memory Traffic"}
-[Third Profile]{.kicker}
+::: {.slide title="批量 512 时的性能分析：60% 矩阵乘，40% 访存量（Profile at Batch 512: 60% Matmuls, 40% Memory Traffic）"}
+[第三份性能分析]{.kicker}
 
-At batch size $512$, activation memory consumes $\sim 8\text{ GiB}$ (leaving two-thirds of the $24\text{ GiB}$ GPU free), and the profile shows the step's final single-GPU balance:
+在批量大小 $512$ 时，激活显存用掉 $\sim 8\text{ GiB}$（这块 $24\text{ GiB}$ 的 GPU 还空着三分之二），性能分析给出这一步最终的单 GPU 平衡：
 
 @!fast-transformer-larger-minibatches-1
 
-- **Where the time goes:** The GPU is busy for $100\%$ of the $\sim 91\text{--}100\text{ ms}$ step; matrix products and fused attention take **$\sim 57\text{--}60\%$** of the step, while fused bandwidth-bound kernels (RMSNorm, SwiGLU, RoPE, and `fp32`/`bf16` casts) take the remaining **$\sim 40\%$**.
+- **时间花在哪里：** GPU 有 $100\%$ 忙碌，出在 $\sim 91\text{--}100\text{ ms}$ 这一步里；矩阵乘和融合的注意力占这一步的 **$\sim 57\text{--}60\%$**，而融合的、带宽受限的计算核（RMSNorm、SwiGLU、RoPE，以及 `fp32`/`bf16` 转换）占剩下的 **$\sim 40\%$**。
 :::
 
-::: {.slide title="Branch Test: Predicting Activation Checkpointing Cost"}
-[Checkpointing Prediction]{.kicker}
+::: {.slide title="分支试验：预测激活检查点的代价（Branch Test: Predicting Activation Checkpointing Cost）"}
+[检查点的预测]{.kicker}
 
-Even though batch size $512$ easily fits in $24\text{ GiB}$, what happens if we turn on per-block activation checkpointing (`kept=False` branch)? We can bound the throughput retention in two ways:
+尽管批量大小 $512$ 轻松放得进 $24\text{ GiB}$，若打开按块的激活检查点（`kept=False` 分支）会怎样？我们可以用两种办法给留下的吞吐量封顶：
 
-1. **By FLOP count:** Recomputing each block's forward pass during backpropagation increases block arithmetic from $6N \to 8N\text{ FLOPs/token}$, predicting $6/8 = \mathbf{0.75\times}$ throughput.
-2. **By standalone forward-pass time ($t_{\textrm{fwd}}$):** Timing the forward pass alone predicts $\frac{1}{1 + t_{\textrm{fwd}} / t_{\textrm{step}}} \approx \mathbf{0.76\text{--}0.77\times}$ throughput.
+1. **按浮点运算次数：** 在反向传播期间重算每个块的前向传播，把块的算术从 $6N \to 8N\text{ FLOPs/token}$ 提高，预测吞吐量为 $6/8 = \mathbf{0.75\times}$。
+2. **按独立的前向传播时间（$t_{\textrm{fwd}}$）：** 只给前向传播计时，预测吞吐量为 $\frac{1}{1 + t_{\textrm{fwd}} / t_{\textrm{step}}} \approx \mathbf{0.76\text{--}0.77\times}$。
 
 @!fast-transformer-activation-checkpointing-2
 :::
 
-::: {.slide title="Measuring Checkpointing: Fused Remat Beats the Floor"}
-[Checkpointing Measured]{.kicker}
+::: {.slide title="测量检查点：融合的重算好过下界（Measuring Checkpointing: Fused Remat Beats the Floor）"}
+[测得的检查点]{.kicker}
 
-Wrapping all 6 Transformer blocks in `Checkpointed` cuts activation memory by two-thirds ($7\text{--}9\text{ GiB} \to 2.6\text{--}3.2\text{ GiB}$) while retaining **$0.79\text{--}0.85\times$** of throughput—beating both the $0.75\times$ FLOP bound and the $0.77\times$ forward-timing bound:
+把全部 6 个 Transformer 块包进 `Checkpointed`，把激活显存砍掉三分之二（$7\text{--}9\text{ GiB} \to 2.6\text{--}3.2\text{ GiB}$），同时留下吞吐量的 **$0.79\text{--}0.85\times$**——同时好过 $0.75\times$ 的浮点运算下界和 $0.77\times$ 的前向计时下界：
 
 @!fast-transformer-rungs-each-one-measured-4
 
-- **Why recomputation costs less than a standalone forward pass:** While the block matrix products must be re-executed in full ($+14\text{ ms}$), the compiler fuses the recomputed elementwise kernels (SwiGLU, RoPE, norms) directly into the backward kernels that consume them, saving most of their $13\text{ ms}$ of standalone DRAM traffic.
+- **为什么重算比一次独立的前向传播更便宜：** 块内的矩阵乘必须完整重做（$+14\text{ ms}$），但编译器把重算的逐元素计算核（SwiGLU、RoPE、归一化）直接融合进消费它们的反向计算核，省下它们独立时 DRAM 流量 $13\text{ ms}$ 的大部分。
 :::
 
-::: {.slide title="Cumulative Single-GPU Waterfall: ~2× Speedup, 45–50% MFU"}
-[Single-GPU Results]{.kicker}
+::: {.slide title="累积的单 GPU 瀑布：约 2× 加速，45–50% 的 MFU（Cumulative Single-GPU Waterfall: ~2× Speedup, 45–50% MFU）"}
+[单 GPU 的结果]{.kicker}
 
-Summarizing all single-GPU rungs side by side converts token throughput into achieved `TFLOP/s` ($6N\text{ FLOPs/token}$) and **Model FLOPs Utilization** ($\textrm{MFU} = \textrm{achieved FLOP/s} / 165.2\text{ TFLOP/s}$):
+把全部单 GPU 级别并排放在一起，把词元吞吐量换算成达到的 `TFLOP/s`（$6N\text{ FLOPs/token}$）和**模型浮点运算利用率**（$\textrm{MFU} = \textrm{achieved FLOP/s} / 165.2\text{ TFLOP/s}$）：
 
 @!fast-transformer-the-waterfall
 
-- **Takeaway:** Cumulative single-GPU optimizations **double throughput ($\sim 2.0\text{--}2.1\times$)**, reaching **$\sim 45\text{--}50\%$ MFU** on the RTX 4090—driven overwhelmingly by `bfloat16` Tensor Cores and operator/attention fusion.
+- **要点：** 累积的单 GPU 优化**把吞吐量加倍（$\sim 2.0\text{--}2.1\times$）**，在 RTX 4090 上达到 **$\sim 45\text{--}50\%$ 的 MFU**——压倒性地由 `bfloat16` 张量核心以及算子和注意力的融合推动。
 :::
 
-::: {.slide title="Predicting Multi-GPU Scaling From Step and Link Times"}
-[Data-Parallel Cost Model]{.kicker}
+::: {.slide title="用步时间和链路时间预测多 GPU 缩放（Predicting Multi-GPU Scaling From Step and Link Times）"}
+[数据并行的代价模型]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\textrm{Speedup}(k) \;\gtrsim\; \frac{k\, t_{\textrm{step}}(1)}{t_{\textrm{step}}(1) + t_{\textrm{allreduce}}(k)}$$
 
-- **Fixed $76\text{ MB}$ allreduce cost:** Over host-staged PCIe ($\beta_{\textrm{link}} \approx 0.42\text{ ns/B}$), syncing $19\text{M}$ `fp32` grads takes $31\text{ ms}$ ($k=2$) and $47\text{ ms}$ ($k=4$).
-- **Two opposite predictions:** At batch $64$ ($t_{\textrm{step}}(1) \approx 22\text{ ms} < 31\text{ ms}$), $k=2$ **slows down** ($\sim 0.85\times$); at batch $512$ ($t_{\textrm{step}}(1) \approx 95\text{ ms}$), $k=4$ achieves **$\approx 2.6\text{--}2.7\times$**.
+- **固定的 $76\text{ MB}$ 全归约代价：** 在经主机中转的 PCIe 上（$\beta_{\textrm{link}} \approx 0.42\text{ ns/B}$），同步 $19\text{M}$ 份 `fp32` 梯度要 $31\text{ ms}$（$k=2$）和 $47\text{ ms}$（$k=4$）。
+- **两个相反的预测：** 在批量 $64$（$t_{\textrm{step}}(1) \approx 22\text{ ms} < 31\text{ ms}$）时，$k=2$ **变慢**（$\sim 0.85\times$）；在批量 $512$（$t_{\textrm{step}}(1) \approx 95\text{ ms}$）时，$k=4$ 达到 **$\approx 2.6\text{--}2.7\times$**。
 :::
 
 ::: {.col .fig}
@@ -1139,36 +1129,36 @@ $$\textrm{Speedup}(k) \;\gtrsim\; \frac{k\, t_{\textrm{step}}(1)}{t_{\textrm{ste
 :::
 :::
 
-::: {.slide title="Measured Scaling: Batch 64 Loses, Batch 512 Hits 3×"}
-[Multi-GPU Measured]{.kicker}
+::: {.slide title="测得的缩放：批量 64 变慢，批量 512 达到 3×（Measured Scaling: Batch 64 Loses, Batch 512 Hits 3×）"}
+[测得的多 GPU]{.kicker}
 
-Running production data parallelism on $k = 1, 2, 4$ GPUs tests both predictions of opposite sign:
+在 $k = 1, 2, 4$ 块 GPU 上跑生产环境的数据并行，检验这两个符号相反的预测：
 
 @!fast-transformer-rungs-each-one-measured-8
 
 ::: {.d2l-note .rule}
-**Both predictions hold:** The standalone $76\text{ MB}$ allreduce measures $31\text{ ms}$ ($k=2$) and $48\text{ ms}$ ($k=4$). At batch $64$, adding a second GPU slows training down ($\sim 0.85\text{--}0.95\times$); at batch $512$ in `bfloat16`, $4$ GPUs achieve **$\sim 2.9\text{--}3.2\times$ single-GPU throughput** ($\sim 1.9\text{--}2.3\text{M tokens/s}$, or **$6\text{--}7\times$ our single-GPU baseline**), with backward-pass bucket overlap providing the margin above the no-overlap floor.
+**两个预测都成立：** 独立的 $76\text{ MB}$ 全归约测得 $31\text{ ms}$（$k=2$）和 $48\text{ ms}$（$k=4$）。在批量 $64$ 时，加上第二块 GPU 会拖慢训练（$\sim 0.85\text{--}0.95\times$）；在批量 $512$、`bfloat16` 下，$4$ 块 GPU 达到 **$\sim 2.9\text{--}3.2\times$ 的单 GPU 吞吐量**（$\sim 1.9\text{--}2.3\text{M tokens/s}$，即**我们单 GPU 基线的 $6\text{--}7\times$**），反向传播的桶重叠提供了高出不重叠下界的那一截。
 :::
 :::
 
-::: {.slide title="End-to-End Training Gate: Matching Baseline Convergence"}
-[Numerical Verification]{.kicker}
+::: {.slide title="端到端的训练门：与基线的收敛相符（End-to-End Training Gate: Matching Baseline Convergence）"}
+[数值核对]{.kicker}
 
-A $2\times$ faster single-GPU step is only valid if it learns the same representation as the `float32` baseline. We train two identically initialized models (one using `baseline` and one using `final`, `+ batch 512` in `bf16`) on the exact same $200$ minibatches of $512$ windows ($\sim 13\text{M}$ tokens, with a 50-step linear LR warm-up):
+快 $2\times$ 的单 GPU 步，只有在它学到与 `float32` 基线相同的表示时才算数。我们训练两个初始化相同的模型（一个用 `baseline`，一个用 `final`，做的是 `+ batch 512`，在 `bf16` 里），用的是完全相同的 $200$ 个小批量、每个 $512$ 个窗口（$\sim 13\text{M}$ 个词元，带 50 步线性的学习率预热）：
 
 @!fast-transformer-training-check
 
-- **Passed gate:** Both curves start at $\ln 256 \approx 5.55$, track within $0.05\text{ nats/byte}$ across all $200$ steps, and reach the same validation loss ($1.5\text{--}1.6$, well below the $2.45$ bigram threshold).
+- **通过了这道门：** 两条曲线都从 $\ln 256 \approx 5.55$ 出发，相差不超过 $0.05\text{ nats/byte}$，贯穿全部 $200$ 步，并达到相同的验证损失（$1.5\text{--}1.6$，远低于 $2.45$ 的二元语法阈值）。
 :::
 
-::: {.slide title="Throughput vs. Time-to-Target-Loss"}
-[Optimization Caveat]{.kicker}
+::: {.slide title="吞吐量对到达目标损失的时间（Throughput vs. Time-to-Target-Loss）"}
+[优化上的提醒]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **The critical batch size ($b_{\textrm{noise}}$):** Training at batch size $b$ requires $E(b) = E_{\min}(1 + b/b_{\textrm{noise}})$ total tokens to reach a target validation loss.
-- **Diminishing returns past $b_{\textrm{noise}}$:** When $b \gg b_{\textrm{noise}}$, cleaner gradient estimates make nearly the same parameter progress per step as smaller batches, needing more total tokens.
-- **Systems rule:** Batch-preserving speedups (`compile`, `bf16`, FlashAttention, strong-scaling DP) always cut time-to-loss; batch-growing changes help only while $b \lesssim b_{\textrm{noise}}$.
+- **临界批量大小（$b_{\textrm{noise}}$）：** 以批量大小 $b$ 训练，需要 $E(b) = E_{\min}(1 + b/b_{\textrm{noise}})$ 个词元才能到达目标验证损失。
+- **过了 $b_{\textrm{noise}}$ 之后收益递减：** 当 $b \gg b_{\textrm{noise}}$ 时，更干净的梯度估计使每一步的参数进展与更小的批量几乎相同，却需要更多的总词元。
+- **系统上的规则：** 不改变批量的加速（`compile`、`bf16`、FlashAttention、强缩放的数据并行）总会缩短到达损失的时间；增大批量的改动只有在 $b \lesssim b_{\textrm{noise}}$ 时才有帮助。
 :::
 
 ::: {.col .fig .big}
@@ -1177,58 +1167,58 @@ A $2\times$ faster single-GPU step is only valid if it learns the same represent
 :::
 :::
 
-::: {.slide title="Millisecond Accounting of the Final Step"}
-[Final Accounting]{.kicker}
+::: {.slide title="最后一步的毫秒账（Millisecond Accounting of the Final Step）"}
+[最后的记账]{.kicker}
 
-Normalizing our kernel profiles to milliseconds per $8{,}192$ tokens accounts for every millisecond of the baseline and final steps against ideal Tensor Core peak time ($5.7\text{ ms}$ in `bf16`, $11.3\text{ ms}$ in `tf32`):
+把我们的计算核性能分析归一化成每 $8{,}192$ 个词元的毫秒数，就把基线和最终这两步的每一毫秒，都对着理想的张量核心峰值时间（`bf16` 下 $5.7\text{ ms}$，`tf32` 下 $11.3\text{ ms}$）对上了账：
 
 @!fast-transformer-account
 
-- **Why the final step runs at $\sim 45\text{--}50\%$ MFU ($11.4\text{--}12.5\text{ ms}$ vs. $5.7\text{ ms}$ ideal):**
-  - **Matrix products ($\sim 7\text{ ms}$):** Run at **$> 80\%$ of the $5.7\text{ ms}$ hardware peak** while performing $> 99\%$ of all arithmetic.
-  - **Bandwidth-bound kernels ($\sim 5\text{ ms}$):** Norms, SwiGLU, RoPE, casts, and AdamW perform $< 1\%$ of the FLOPs but consume **$\sim 40\%$ of the step time** moving bytes through DRAM.
+- **为什么最后一步跑在 $\sim 45\text{--}50\%$ 的 MFU（$11.4\text{--}12.5\text{ ms}$，对理想的 $5.7\text{ ms}$）：**
+  - **矩阵乘（$\sim 7\text{ ms}$）：** 跑在 **$> 80\%$，相对于 $5.7\text{ ms}$ 这一硬件峰值**，同时做了全部算术的 $> 99\%$。
+  - **带宽受限的计算核（$\sim 5\text{ ms}$）：** 归一化、SwiGLU、RoPE、类型转换和 AdamW 只做了浮点运算的 $< 1\%$，却占了**这一步时间的 $\sim 40\%$**，在 DRAM 里搬字节。
 :::
 
-::: {.slide title="Concept Check: Amdahl Bounds, Scaling, and Next Steps"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：阿姆达尔上界、缩放与下一步（Concept Check: Amdahl Bounds, Scaling, and Next Steps）"}
+[自测]{.kicker}
 
-Use the final millisecond accounting ($7\text{ ms}$ in matrix products near `bf16` peak + $5\text{ ms}$ in bandwidth-bound non-matmul kernels $= 12\text{ ms}$ per $8{,}192$ tokens) to answer three questions:
+用最后的毫秒账（矩阵乘里接近 `bf16` 峰值的 $7\text{ ms}$ + 带宽受限的非矩阵乘计算核 $5\text{ ms}$ $= 12\text{ ms}$，每 $8{,}192$ 个词元）来回答三问：
 
-1. Suppose we switch the matrix products from `bfloat16` ($165\text{ TFLOP/s}$) to `fp8` ($330\text{ TFLOP/s}$), halving matrix-product time from $7\text{ ms} \to 3.5\text{ ms}$ while leaving the $5\text{ ms}$ of non-matmul kernels unchanged. What is the step speedup?
-2. Conversely, suppose custom hand-written mega-kernels fuse away *all* $5\text{ ms}$ of non-matmul memory traffic while `bfloat16` matrix products stay at $7\text{ ms}$. What is the step speedup?
-3. What would it take to achieve another **$2\times$ single-GPU speedup** ($12\text{ ms} \to 6\text{ ms}$)?
+1. 假定我们把矩阵乘从 `bfloat16`（$165\text{ TFLOP/s}$）换到 `fp8`（$330\text{ TFLOP/s}$），把矩阵乘时间从 $7\text{ ms} \to 3.5\text{ ms}$ 减半，而非矩阵乘计算核的 $5\text{ ms}$ 保持不变。这一步的加速比是多少？
+2. 反过来，假定手写的巨型计算核融合掉全部 $5\text{ ms}$ 的非矩阵乘访存量，而 `bfloat16` 的矩阵乘停在 $7\text{ ms}$。这一步的加速比是多少？
+3. 再取得一个 **$2\times$ 的单 GPU 加速**（$12\text{ ms} \to 6\text{ ms}$）需要什么？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**解答：**
 
-1. **`fp8` matmuls alone:** Step time drops from $12\text{ ms} \to 3.5 + 5.0 = 8.5\text{ ms}$, a speedup of **$12 / 8.5 \approx 1.41\times$** (far below $2\times$).
-2. **Eliminating all non-matmul kernels alone:** Step time drops from $12\text{ ms} \to 7.0\text{ ms}$, a speedup of **$12 / 7.0 \approx 1.71\times$** (also below $2\times$).
-3. **Both are required simultaneously:** Because the $12\text{ ms}$ step is split $58\%$ compute-bound ($7\text{ ms}$) and $42\%$ bandwidth-bound ($5\text{ ms}$), halving it to $6\text{ ms}$ requires **both** faster `fp8` matrix products ($7 \to 3.5\text{ ms}$) **and** narrower/fused activation memory traffic ($5 \to 2.5\text{ ms}$).
+1. **只有 `fp8` 的矩阵乘：** 步时间从 $12\text{ ms} \to 3.5 + 5.0 = 8.5\text{ ms}$ 下降，加速 **$12 / 8.5 \approx 1.41\times$**（远低于 $2\times$）。
+2. **只去掉全部非矩阵乘计算核：** 步时间从 $12\text{ ms} \to 7.0\text{ ms}$ 下降，加速 **$12 / 7.0 \approx 1.71\times$**（同样低于 $2\times$）。
+3. **两者必须同时：** 因为 $12\text{ ms}$ 的这一步拆成 $58\%$ 的计算受限（$7\text{ ms}$）和 $42\%$ 的带宽受限（$5\text{ ms}$），把它减半到 $6\text{ ms}$，需要**既有**更快的 `fp8` 矩阵乘（$7 \to 3.5\text{ ms}$），**又有**更窄或经过融合的激活访存量（$5 \to 2.5\text{ ms}$）。
 :::
 :::
 
-::: {.slide title="Summary: Step-by-Step Transformer Optimization" only="pytorch"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：一步一步优化 Transformer（Summary: Step-by-Step Transformer Optimization）" only="pytorch"}
+[要点]{.kicker}
 
-| Optimization Rung | Bottleneck Targeted | Amdahl Prediction | Measured Gain | Cumulative Speedup / MFU |
+| 优化级别 | 对准的瓶颈 | 阿姆达尔预测 | 测得的收益 | 累积加速比 / MFU |
 | :--- | :--- | :---: | :---: | :---: |
-| **0. Baseline (`fp32`/`tf32`)** | Reference ($26\text{ ms}$ / $8192$ tok) | — | $1.00\times$ | $1.00\times$ ($\sim 22\%$ MFU) |
-| **1. `torch.compile`** | Non-matmul traffic & host dispatch | $\le 1.6\times$ | $1.16\times$ | $1.16\times$ ($\sim 25\%$ MFU) |
-| **2. `bf16` (FlashAttention already on)** | Tensor Core GEMMs | $1.5\text{--}2.0\times$ | $1.74\times$ | $\approx 2.0\times$ ($\sim 44\%$ MFU) |
-| **3. Batch $64 \to 512$** | Fixed $40\text{ B/param}$ step work ($0.75\text{ ms}$) | $\approx 1.05\times$ | $1.02\times$ | **$\approx 2.1\times$ ($\sim 45\%$ MFU)** |
-| **Branch: Checkpointing** | Activation memory ($8.6 \to 3.2\text{ GiB}$) | $\ge 0.77\times$ | $0.85\times$ | Memory saver (not kept) |
-| **4. 4-GPU Data Parallel** | Single-GPU ceiling ($48\text{ ms}$ allreduce) | $\approx 2.7\times$ (batch 512) | **$\approx 2.9\times$** over 1 GPU | **$\approx 6\times$ over 1-GPU baseline** |
+| **0. 基线（`fp32`/`tf32`）** | 参照（$26\text{ ms}$ / $8192$ 个词元） | — | $1.00\times$ | $1.00\times$（MFU $\sim 22\%$） |
+| **1. `torch.compile`** | 非矩阵乘的流量与主机派发 | $\le 1.6\times$ | $1.16\times$ | $1.16\times$（MFU $\sim 25\%$） |
+| **2. `bf16`（FlashAttention 已经打开）** | 张量核心的 GEMM | $1.5\text{--}2.0\times$ | $1.74\times$ | $\approx 2.0\times$（MFU $\sim 44\%$） |
+| **3. 批量 $64 \to 512$** | 每步固定的 $40\text{ B/param}$ 工作（$0.75\text{ ms}$） | $\approx 1.05\times$ | $1.02\times$ | **$\approx 2.1\times$（MFU $\sim 45\%$）** |
+| **分支：检查点** | 激活显存（$8.6 \to 3.2\text{ GiB}$） | $\ge 0.77\times$ | $0.85\times$ | 省显存（未保留） |
+| **4. 4 块 GPU 的数据并行** | 单 GPU 的天花板（全归约 $48\text{ ms}$） | $\approx 2.7\times$（批量 512） | 相对 1 块 GPU **$\approx 2.9\times$** | 相对单 GPU 基线 **$\approx 6\times$** |
 :::
 
-::: {.slide title="Summary: Step-by-Step Transformer Optimization" only="jax"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：一步一步优化 Transformer（Summary: Step-by-Step Transformer Optimization）" only="jax"}
+[要点]{.kicker}
 
-| Optimization Rung | Bottleneck Targeted | Amdahl Prediction | Measured Gain | Cumulative Speedup / MFU |
+| 优化级别 | 对准的瓶颈 | 阿姆达尔预测 | 测得的收益 | 累积加速比 / MFU |
 | :--- | :--- | :---: | :---: | :---: |
-| **0. Baseline (`fp32`/`tf32`)** | Reference ($24\text{ ms}$ / $8192$ tok) | — | $1.00\times$ | $1.00\times$ ($\sim 23\%$ MFU) |
-| **1. `jit_partial`** | Host dispatch | $1.02\times$ | $1.01\times$ | $1.01\times$ ($\sim 24\%$ MFU) |
-| **2. `bf16` + fused attention** | Tensor Core GEMMs & $T \times T$ attn | $1.5\text{--}2.0\times$ | $1.45\times$, then $1.35\times$ | $\approx 2.0\times$ ($\sim 47\%$ MFU) |
-| **3. Batch $64 \to 512$** | Fixed $40\text{ B/param}$ step work ($0.75\text{ ms}$) | $\approx 1.05\times$ | $1.06\times$ | **$\approx 2.1\times$ ($\sim 50\%$ MFU)** |
-| **Branch: Checkpointing** | Activation memory ($7.4 \to 2.6\text{ GiB}$) | $\ge 0.76\times$ | $0.79\times$ | Memory saver (not kept) |
-| **4. 4-GPU Data Parallel** | Single-GPU ceiling ($48\text{ ms}$ allreduce) | $\approx 2.6\times$ (batch 512) | **$\approx 3.2\times$** over 1 GPU | **$\approx 7\times$ over 1-GPU baseline** |
+| **0. 基线（`fp32`/`tf32`）** | 参照（$24\text{ ms}$ / $8192$ 个词元） | — | $1.00\times$ | $1.00\times$（MFU $\sim 23\%$） |
+| **1. `jit_partial`** | 主机派发 | $1.02\times$ | $1.01\times$ | $1.01\times$（MFU $\sim 24\%$） |
+| **2. `bf16` + 融合的注意力** | 张量核心的 GEMM 与 $T \times T$ 的注意力 | $1.5\text{--}2.0\times$ | $1.45\times$，然后 $1.35\times$ | $\approx 2.0\times$（MFU $\sim 47\%$） |
+| **3. 批量 $64 \to 512$** | 每步固定的 $40\text{ B/param}$ 工作（$0.75\text{ ms}$） | $\approx 1.05\times$ | $1.06\times$ | **$\approx 2.1\times$（MFU $\sim 50\%$）** |
+| **分支：检查点** | 激活显存（$7.4 \to 2.6\text{ GiB}$） | $\ge 0.76\times$ | $0.79\times$ | 省显存（未保留） |
+| **4. 4 块 GPU 的数据并行** | 单 GPU 的天花板（全归约 $48\text{ ms}$） | $\approx 2.6\times$（批量 512） | 相对 1 块 GPU **$\approx 3.2\times$** | 相对单 GPU 基线 **$\approx 7\times$** |
 :::

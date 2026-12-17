@@ -630,3 +630,63 @@
 | backbone | 骨干（backbone） |
 | task head | 任务头（task head） |
 | consensus | 共识（consensus） |
+
+## 自然语言处理：预训练（GloVe、子词与 BERT）
+
+| 英文 | 中文 |
+|---|---|
+| skip-gram | 跳元模型（skip-gram）；不要写成「跳字模型」 |
+| continuous bag of words, CBOW | 连续词袋（continuous bag of words, CBOW） |
+| center word | 中心词（center word） |
+| context word | 上下文词（context word） |
+| context window | 上下文窗口（context window） |
+| co-occurrence | 共现（co-occurrence） |
+| multiset | 多重集（multiset） |
+| multiplicity | 重数（multiplicity） |
+| squared loss | 平方损失（squared loss） |
+| pointwise mutual information, PMI | 点互信息（pointwise mutual information, PMI） |
+| noise word | 噪声词（noise word） |
+| asymmetric / symmetric | 非对称（asymmetric）/ 对称（symmetric） |
+| subword embedding | 子词嵌入（subword embedding） |
+| fastText | fastText（不译） |
+| WordPiece | WordPiece（不译） |
+| character $n$-gram | 字符 $n$ 元语法（character $n$-gram） |
+| inflected form | 屈折形式（inflected form） |
+| morphology | 形态学（morphology） |
+| case（语言学的格） | 格（case）；字母大小写仍写「大小写（case）」 |
+| out of vocabulary, OOV | 词表外（out of vocabulary, OOV） |
+| end-of-word symbol | 词尾符号（end-of-word symbol） |
+| morpheme | 语素（morpheme） |
+| in-vocabulary | 词表内（in-vocabulary） |
+| SentencePiece | SentencePiece（不译） |
+| cosine similarity | 余弦相似度（cosine similarity） |
+| $k$-nearest neighbors | $k$ 近邻（$k$-nearest neighbors） |
+| distributional similarity | 分布相似度（distributional similarity） |
+| polysemous / polysemy | 多义词（polysemous word）/ 一词多义（polysemy） |
+| sense | 义项（sense） |
+| social stereotype | 社会刻板印象（social stereotype） |
+| static embedding | 静态嵌入（static embedding） |
+| contextual embedding | 上下文嵌入（contextual embedding） |
+| vector arithmetic | 向量算术（vector arithmetic） |
+| named entity | 命名实体（named entity） |
+| context-independent | 与上下文无关（context-independent） |
+| context-sensitive | 对上下文敏感（context-sensitive） |
+| task-specific | 针对任务（task-specific） |
+| task-agnostic | 与任务无关（task-agnostic） |
+| BERT input sequence | BERT 输入序列（BERT input sequence） |
+| token embedding | 词元嵌入（token embedding） |
+| semantic role labeling | 语义角色标注（semantic role labeling） |
+| coreference resolution | 共指消解（coreference resolution） |
+| named entity recognition | 命名实体识别（named entity recognition） |
+| self-attention head | 自注意力头（self-attention head） |
+| dynamic masking | 动态掩码（dynamic masking）；不要写成「动态掩盖」 |
+| replaced-token detection | 被替换词元检测（replaced-token detection） |
+| disentangled attention | 解耦注意力（disentangled attention） |
+| smoke test | 冒烟测试（smoke test） |
+| underrepresented | 代表性不足（underrepresented） |
+| post-LN | 后置层归一化（post-LN） |
+| primitive | 原语（primitive） |
+| histogram | 直方图（histogram） |
+| signature | 函数签名（signature） |
+| name collision | 同名冲突（name collision） |
+| release（发布版图书） | 发布版（release） |

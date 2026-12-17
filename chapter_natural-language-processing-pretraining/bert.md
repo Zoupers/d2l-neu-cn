@@ -9,11 +9,11 @@
 
 这推动了*对上下文敏感*（context-sensitive）的词表示，也就是词的表示依赖于它的上下文。因此，词元 $x$ 的对上下文敏感的表示是函数 $f(x, c(x))$，同时依赖于 $x$ 和它的上下文 $c(x)$。常见的对上下文敏感的表示包括 TagLM（用语言模型增强的序列标注器，language-model-augmented sequence tagger） :cite:`Peters.Ammar.Bhagavatula.ea.2017`、CoVe（上下文向量，Context Vectors） :cite:`McCann.Bradbury.Xiong.ea.2017`，以及 ELMo（来自语言模型的嵌入，Embeddings from Language Models） :cite:`Peters.Neumann.Iyyer.ea.2018`。
 
-例如，ELMo 把整条序列（sequence）当作输入，为输入序列中的每个词分配一个表示。具体地说，ELMo 把预训练的双向长短期记忆（bidirectional long short-term memory, LSTM）各中间层的表示合起来，作为输出表示。然后，ELMo 表示会作为额外的特征（feature），加到下游（downstream）任务已有的监督（supervised）模型上，例如把 ELMo 表示与已有模型中词元的原始表示（例如 GloVe）拼接起来。一方面，加上 ELMo 表示之后，预训练双向 LSTM 里的全部权重（weight）都被冻结（frozen）。另一方面，已有的监督模型是为给定任务专门定制的。当时的做法是，不同任务选用各自最好的模型；加上 ELMo 之后，六项自然语言处理（natural language processing）任务上的最高水平（state of the art）都得到了提高：情感分析（sentiment analysis）、自然语言推断（natural language inference, NLI）、语义角色标注（semantic role labeling）、共指消解（coreference resolution）、命名实体识别（named entity recognition）和问答（question answering）。
+例如，ELMo 把整条序列（sequence）当作输入，为输入序列中的每个词分配一个表示。具体地说，ELMo 把预训练的双向长短期记忆（bidirectional long short-term memory, LSTM）各中间层的表示合起来，作为输出表示。然后，ELMo 表示会作为额外的特征（feature），加到下游（downstream）任务已有的监督（supervised）模型上，例如把 ELMo 表示与已有模型中词元的原始表示（例如 GloVe）拼接起来。一方面，加上 ELMo 表示之后，预训练双向 LSTM 里的全部权重（weight）都被冻结（frozen）。另一方面，已有的监督模型是为给定任务专门定制的。当时的做法是，不同任务选用各自最好的模型；加上 ELMo 之后，六项自然语言处理（natural language processing）任务上的当时的最优结果（state of the art）都得到了提高：情感分析（sentiment analysis）、自然语言推断（natural language inference, NLI）、语义角色标注（semantic role labeling）、共指消解（coreference resolution）、命名实体识别（named entity recognition）和问答（question answering）。
 
 ## 从针对任务到与任务无关（From Task-Specific to Task-Agnostic）
 
-尽管 ELMo 显著改进了多种多样的自然语言处理任务的解法，每个解法仍然依赖一种*针对任务*（task-specific）的架构（architecture）。为每一个自然语言处理任务都设计专门的架构，实际上并不容易。GPT（生成式预训练，Generative Pre-Training）模型是一次尝试：设计一个通用的、*与任务无关*（task-agnostic）的模型，用来做对上下文敏感的表示 :cite:`Radford.Narasimhan.Salimans.ea.2018`。GPT 建立在 Transformer 解码器（decoder）之上，预训练一个用来表示文本序列的语言模型（language model）。把 GPT 用到下游任务时，语言模型的输出会送进一个另加的线性输出层，去预测该任务的标签（label）。ELMo 冻结预训练模型的参数（parameter），GPT 则在下游任务的监督学习（supervised learning）中，微调（fine-tuning）预训练 Transformer 解码器的*全部*参数。GPT 在自然语言推断、问答、句子相似度（sentence similarity）和分类（classification）这十二项任务上做了评估，其中九项只对模型架构做了最小的改动，就提高了最高水平。
+尽管 ELMo 显著改进了多种多样的自然语言处理任务的解法，每个解法仍然依赖一种*针对任务*（task-specific）的架构（architecture）。为每一个自然语言处理任务都设计专门的架构，实际上并不容易。GPT（生成式预训练，Generative Pre-Training）模型是一次尝试：设计一个通用的、*与任务无关*（task-agnostic）的模型，用来做对上下文敏感的表示 :cite:`Radford.Narasimhan.Salimans.ea.2018`。GPT 建立在 Transformer 解码器（decoder）之上，预训练一个用来表示文本序列的语言模型（language model）。把 GPT 用到下游任务时，语言模型的输出会送进一个另加的线性输出层，去预测该任务的标签（label）。ELMo 冻结预训练模型的参数（parameter），GPT 则在下游任务的监督学习（supervised learning）中，微调（fine-tuning）预训练 Transformer 解码器的*全部*参数。GPT 在自然语言推断、问答、句子相似度（sentence similarity）和分类（classification）这十二项任务上做了评估，其中九项只对模型架构做了最小的改动，就提高了当时的最优结果。
 
 然而，由于语言模型的自回归（autoregressive）性质，GPT 只向前看，也就是从左到右。在上下文 "i went to the bank to deposit cash" 和 "i went to the bank to sit down" 里，"bank" 对它左边的上下文敏感，因此 GPT 会给 "bank" 返回同一个表示，尽管意思并不相同。
 
@@ -24,7 +24,7 @@
 ![ELMo、GPT 与 BERT 的比较。](../img/elmo-gpt-bert.svg)
 :label:`fig_elmo-gpt-bert`
 
-BERT 又在十一项自然语言处理任务上提高了最高水平。这些任务大致分成：(i) 单文本分类（single text classification，例如情感分析），(ii) 文本对分类（text pair classification，例如自然语言推断），(iii) 问答，(iv) 文本标注（text tagging，例如命名实体识别）。它们都在 2018 年提出。从对上下文敏感的 ELMo，到与任务无关的 GPT 和 BERT，为自然语言预训练深度表示这件事在概念上简单，经验上却很有力，改变了各种自然语言处理任务的解法。
+BERT 又在十一项自然语言处理任务上提高了当时的最优结果。这些任务大致分成：(i) 单文本分类（single text classification，例如情感分析），(ii) 文本对分类（text pair classification，例如自然语言推断），(iii) 问答，(iv) 文本标注（text tagging，例如命名实体识别）。它们都在 2018 年提出。从对上下文敏感的 ELMo，到与任务无关的 GPT 和 BERT，为自然语言预训练深度表示这件事在概念上简单，经验上却很有力，改变了各种自然语言处理任务的解法。
 
 本章余下的部分深入 BERT 的预训练。:numref:`chap_nlp_app` 讲解自然语言处理的应用时，我们会说明怎样为下游应用微调 BERT。
 

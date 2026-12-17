@@ -1,24 +1,12 @@
-# Natural Language Inference: Fine-Tuning BERT
+# 自然语言推断：微调 BERT（Natural Language Inference: Fine-Tuning BERT）
 :label:`sec_natural-language-inference-bert`
 
-In earlier sections of this chapter,
-we have designed an attention-based architecture
-(in :numref:`sec_natural-language-inference-attention`)
-for the natural language inference task
-on the SNLI dataset (as described in :numref:`sec_natural-language-inference-and-dataset`).
-Now we revisit this task by fine-tuning BERT.
-As discussed in :numref:`sec_finetuning-bert`,
-natural language inference is a sequence-level text pair classification problem,
-and fine-tuning BERT only requires an additional MLP-based architecture,
-as illustrated in :numref:`fig_nlp-map-nli-bert`.
+在本章前面几节里，我们为自然语言推断（natural language inference）设计了一个基于注意力（attention）的架构（:numref:`sec_natural-language-inference-attention`），任务数据是 :numref:`sec_natural-language-inference-and-dataset` 里的斯坦福自然语言推断（Stanford Natural Language Inference, SNLI）数据集。现在我们改用微调 BERT 来重新做这个任务。如 :numref:`sec_finetuning-bert` 所讨论的，自然语言推断是序列级（sequence-level）的文本对分类（text pair classification）问题，微调 BERT 只需要再加一个基于多层感知机（multilayer perceptron, MLP）的架构，如 :numref:`fig_nlp-map-nli-bert` 所示。
 
-![This section feeds pretrained BERT to an MLP-based architecture for natural language inference.](../img/nlp-map-nli-bert.svg)
+![本节把预训练的 BERT 送进基于多层感知机的架构，用于自然语言推断。](../img/nlp-map-nli-bert.svg)
 :label:`fig_nlp-map-nli-bert`
 
-In this section,
-we will download a pretrained small version of BERT,
-then fine-tune it
-for natural language inference on the SNLI dataset.
+本节将下载一个预训练（pretrained）的小型 BERT，再在 SNLI 数据集上把它微调到自然语言推断。
 
 ```{.python .input #natural-language-inference-bert-natural-language-inference-fine-tuning-bert}
 #@tab mxnet
@@ -80,17 +68,9 @@ import multiprocessing
 import os
 ```
 
-## Loading Pretrained BERT
+## 加载预训练的 BERT（Loading Pretrained BERT）
 
-We have explained how to pretrain BERT on the WikiText-2 dataset in
-:numref:`sec_bert-dataset` and :numref:`sec_bert-pretraining`
-(note that the original BERT model is pretrained on much bigger corpora).
-As discussed in :numref:`sec_bert-pretraining`,
-the original BERT model has hundreds of millions of parameters.
-In the following,
-we provide two versions of pretrained BERT:
-"bert.base" is about as big as the original BERT base model that requires a lot of computational resources to fine-tune,
-while "bert.small" is a small version to facilitate demonstration.
+我们在 :numref:`sec_bert-dataset` 和 :numref:`sec_bert-pretraining` 中说明了如何在 WikiText-2 数据集上预训练 BERT（请注意，原始的 BERT 模型是在大得多的语料库（corpus）上预训练的）。如 :numref:`sec_bert-pretraining` 所讨论的，原始 BERT 模型有数亿个参数（parameter）。下面提供两个预训练好的 BERT：“bert.base” 与原始的 BERT base 大小大致相当，微调它需要大量计算资源；“bert.small” 则是便于演示的小版本。
 
 ```{.python .input #natural-language-inference-bert-loading-pretrained-bert-1}
 #@tab mxnet
@@ -200,9 +180,7 @@ def _load_torch_state_dict(path):
     return result
 ```
 
-Either pretrained BERT model contains a "vocab.json" file that defines the vocabulary set
-and a "pretrained.params" file of the pretrained parameters.
-We implement the following `load_pretrained_model` function to load pretrained BERT parameters.
+两个预训练好的 BERT 都包含一个 “vocab.json” 文件，用来定义词表（vocabulary），以及一个存放预训练参数的 “pretrained.params” 文件。我们实现下面的 `load_pretrained_model` 函数，用来加载预训练的 BERT 参数。
 
 ```{.python .input #natural-language-inference-bert-loading-pretrained-bert-2}
 #@tab mxnet
@@ -352,9 +330,7 @@ def load_pretrained_model(pretrained_model, num_hiddens, ffn_num_hiddens,
     return bert, vocab
 ```
 
-To facilitate demonstration on most machines,
-we will load and fine-tune the small version ("bert.small") of the pretrained BERT in this section.
-In the exercise, we will show how to fine-tune the much larger "bert.base" to significantly improve the testing accuracy.
+为了便于在大多数机器上演示，本节加载并微调预训练 BERT 的小版本（“bert.small”）。练习中会说明怎样微调大得多的 “bert.base”，从而把测试准确率（accuracy）明显提高。
 
 ```{.python .input #natural-language-inference-bert-loading-pretrained-bert-3}
 #@tab mxnet, pytorch
@@ -380,21 +356,9 @@ bert, vocab = load_pretrained_model(
     num_blks=2, dropout=0.1, max_len=512, devices=devices)
 ```
 
-## The Dataset for Fine-Tuning BERT
+## 微调 BERT 所用的数据集（The Dataset for Fine-Tuning BERT）
 
-For the downstream task natural language inference on the SNLI dataset,
-we define a customized dataset class `SNLIBERTDataset`.
-In each example,
-the premise and hypothesis form a pair of text sequence
-and is packed into one BERT input sequence as depicted in :numref:`fig_bert-two-seqs`.
-Recall :numref:`subsec_bert_input_rep` that segment IDs
-are used to distinguish the premise and the hypothesis in a BERT input sequence.
-With the predefined maximum length of a BERT input sequence (`max_len`),
-the last token of the longer of the input text pair keeps getting removed until
-`max_len` is met.
-To accelerate generation of the SNLI dataset
-for fine-tuning BERT,
-we use 4 worker processes to generate training or testing examples in parallel.
+针对在 SNLI 上做自然语言推断这一下游（downstream）任务，我们定义数据集类 `SNLIBERTDataset`。每个样本里，前提（premise）和假设（hypothesis）组成一对文本序列（text sequence），并按 :numref:`fig_bert-two-seqs` 打包成一条 BERT 输入序列。回忆 :numref:`subsec_bert_input_rep`：片段编号（segment ID）用来在一条 BERT 输入序列里区分前提和假设。BERT 输入序列有预先定好的最大长度 `max_len`。输入的文本对里，较长的那一条会不断删去最后一个词元（token），直到两条文本再加上 “&lt;cls&gt;” 和两个 “&lt;sep&gt;” 仍不超过 `max_len`。为了加快生成供 BERT 微调使用的 SNLI 样本，MXNet、PyTorch 和 TensorFlow 用 4 个工作进程并行生成训练或测试样本。JAX 里的这段词元处理足够轻，改为列表推导，省去多进程的启动和序列化。
 
 ```{.python .input #natural-language-inference-bert-the-dataset-for-fine-tuning-bert-1}
 #@tab mxnet
@@ -614,11 +578,7 @@ class SNLIBERTDataset:
         return len(self.all_token_ids)
 ```
 
-After downloading the SNLI dataset,
-we generate training and testing examples
-by instantiating the `SNLIBERTDataset` class.
-Such examples will be read in minibatches during training and testing
-of natural language inference.
+下载 SNLI 数据集之后，实例化 `SNLIBERTDataset` 来生成训练样本和测试样本。训练和测试自然语言推断时，这些样本按小批量（minibatch）读入。
 
 ```{.python .input #natural-language-inference-bert-the-dataset-for-fine-tuning-bert-2}
 #@tab mxnet
@@ -683,19 +643,9 @@ test_iter = tf.data.Dataset.from_tensor_slices(
 ).batch(batch_size).prefetch(AUTOTUNE)
 ```
 
-## Fine-Tuning BERT
+## 微调 BERT（Fine-Tuning BERT）
 
-As :numref:`fig_bert-two-seqs` indicates,
-fine-tuning BERT for natural language inference
-requires only an extra MLP consisting of two fully connected layers
-(see `self.hidden` and `self.output`---named `self.output_layer` in the
-TensorFlow tab to avoid clashing with Keras's reserved `output` property---in
-the following `BERTClassifier` class).
-This MLP transforms the
-BERT representation of the special “&lt;cls&gt;” token,
-which encodes the information of both the premise and the hypothesis,
-into three outputs of natural language inference:
-entailment, contradiction, and neutral.
+如 :numref:`fig_bert-two-seqs` 所示，为自然语言推断微调 BERT，只需要再加一个由两个全连接层（fully connected layer）组成的多层感知机（见下面 `BERTClassifier` 类里的 `self.hidden` 和 `self.output`；TensorFlow 标签页为了避开 Keras 所保留的 `output` 属性，把后者命名为 `self.output_layer`）。这个多层感知机把特殊词元（special token）“&lt;cls&gt;” 的 BERT 表示变换成自然语言推断的三个输出：蕴涵（entailment）、矛盾（contradiction）和中性（neutral）。这个表示同时编码了前提和假设的信息。
 
 ```{.python .input #natural-language-inference-bert-fine-tuning-bert-1}
 #@tab mxnet
@@ -756,12 +706,7 @@ class BERTClassifier(keras.Model):
         return self.output_layer(self.hidden(encoded_X[:, 0, :]))
 ```
 
-In the following,
-the pretrained BERT model `bert` is fed into the `BERTClassifier` instance `net` for
-the downstream application.
-In common implementations of BERT fine-tuning,
-only the parameters of the output layer of the additional MLP (`net.output`, or `net.output_layer` in the TensorFlow tab) will be learned from scratch.
-All the parameters of the pretrained BERT encoder (`net.encoder`) and the hidden layer of the additional MLP (`net.hidden`) will be fine-tuned.
+接下来，预训练的 BERT 模型 `bert` 被送进 `BERTClassifier` 的实例 `net`，供这个下游应用使用。在 BERT 微调的常见实现里，只有额外多层感知机的输出层（`net.output`，TensorFlow 标签页中是 `net.output_layer`）的参数从头学习。预训练 BERT 编码器（encoder）的全部参数（`net.encoder`），以及额外多层感知机中隐藏层的参数（`net.hidden`），都会参与微调。
 
 ```{.python .input #natural-language-inference-bert-fine-tuning-bert-2}
 #@tab mxnet
@@ -789,26 +734,9 @@ dummy_valid_lens = tf.cast(tf.fill((2,), max_len), dtype=tf.float32)
 net((dummy_tokens, dummy_segments, dummy_valid_lens), training=False)
 ```
 
-Recall that
-in :numref:`sec_bert`
-both the `MaskLM` class and the `NextSentencePred` class
-have parameters in their employed MLPs.
-These parameters are part of those in the pretrained BERT model
-`bert`, and thus part of parameters in `net`.
-However, such parameters are only for computing
-the masked language modeling loss
-and the next sentence prediction loss
-during pretraining.
-These two loss functions are irrelevant to fine-tuning downstream applications,
-thus the parameters of the employed MLPs in 
-`MaskLM` and `NextSentencePred` are not updated (and so their gradients become stale) when BERT is fine-tuned.
+回忆 :numref:`sec_bert`：`MaskLM` 类和 `NextSentencePred` 类在各自所用的多层感知机里都带有参数。这些参数属于预训练的 BERT 模型 `bert`，因此也属于 `net` 的参数。然而它们只在预训练时用来计算掩码语言建模（masked language modeling）的损失（loss），以及下一句预测（next sentence prediction, NSP）的损失。这两个损失函数与下游应用的微调无关，所以微调 BERT 时，`MaskLM` 和 `NextSentencePred` 里这些多层感知机的参数不会更新，它们的梯度也就成了过期梯度（stale gradient）。
 
-To allow parameters with stale gradients,
-the flag `ignore_stale_grad=True` is set in the `step` function of `d2l.train_batch_ch13`.
-We use this function to train and evaluate the model `net` using the training set
-(`train_iter`) and the testing set (`test_iter`) of SNLI.
-Due to the limited computational resources, the training and testing accuracy
-can be further improved: we leave its discussions in the exercises.
+为了容许这些梯度已经过期的参数，`d2l.train_batch_ch13` 的 `step` 函数把标志 `ignore_stale_grad=True` 设上。我们用这个函数，在 SNLI 的训练集（`train_iter`）和测试集（`test_iter`）上训练并评估模型 `net`。计算资源有限，训练准确率和测试准确率都还可以再提高，相关讨论留到练习。
 
 ```{.python .input #natural-language-inference-bert-fine-tuning-bert-3}
 #@tab mxnet
@@ -889,83 +817,68 @@ net.fit(train_iter_tf, validation_data=test_iter_tf, epochs=num_epochs,
         verbose=2)
 ```
 
-## Summary
+## 小结
 
-* We can fine-tune the pretrained BERT model for downstream applications, such as natural language inference on the SNLI dataset.
-* During fine-tuning, the BERT model becomes part of the model for the downstream application. Parameters that are only related to pretraining loss will not be updated during fine-tuning. 
+* 可以把预训练的 BERT 模型微调到下游应用，例如在 SNLI 数据集上做自然语言推断。
+* 微调时，BERT 模型成为下游应用所用模型的一部分。只与预训练损失有关的参数，在微调期间不会更新。
 
+## 练习
 
-
-## Exercises
-
-1. Write the number of parameters of the BERT encoder `bert.encoder` as a function of the vocabulary size $V$, the hidden size $h$, the feed-forward width $f$, the number of blocks $L$, and the maximum length $T$ (`max_len`). Count the token, segment, and position embeddings, and in each block the four attention projections with their biases, the two layer normalizations, and the feed-forward network. Evaluate the formula for `bert.small` with $V$ equal to `len(vocab)` and compare the result with the sum of the sizes of the encoder's parameters. What fraction of the encoder's parameters is in the token embedding, for `bert.small` and for a model with the same vocabulary, $h = 768$, $f = 3072$, and $L = 12$?
-1. Fine-tune a much larger pretrained BERT model that is about as big as the original BERT base model if your computational resource allows. Set arguments in the `load_pretrained_model` function as: replacing 'bert.small' with 'bert.base', increasing values of `num_hiddens=256`, `ffn_num_hiddens=512`, `num_heads=4`, and `num_blks=2` to 768, 3072, 12, and 12, respectively. By increasing fine-tuning epochs (and possibly tuning other hyperparameters), can you get a testing accuracy higher than 0.86?
-1. How to truncate a pair of sequences according to their ratio of length? Compare this pair truncation method and the one used in the `SNLIBERTDataset` class. What are their pros and cons?
-1. Compute the distribution of `valid_lens` in `train_set`. Report the fraction of token positions in a minibatch that are padding at `max_len = 128`, and the number of training pairs that `max_len = 64` would truncate. Predict the speedup of one encoder block from halving `max_len`, taking the cost of the attention scores and of the weighted sums as quadratic in the length and the cost of the projections and of the feed-forward network as linear, and then measure the examples per second at both settings. Explain why halving `max_len` does not change the prediction for any pair that it does not truncate.
-1. Fine-tune `BERTClassifier` on inputs that contain only the hypothesis: modify `SNLIBERTDataset` so that each input consists of “&lt;cls&gt;”, the hypothesis tokens, and “&lt;sep&gt;”, and keep the section's hyperparameters. Report the test accuracy next to the one third accuracy of uniform guessing and the accuracy of the model that reads both sentences. Explain what the result implies for reading the accuracy of the full model as a measure of inference between the two sentences.
+1. 把 BERT 编码器 `bert.encoder` 的参数个数，写成词表大小 $V$、隐藏大小 $h$、前馈网络（feed-forward network）的宽度 $f$、块数 $L$ 和最大长度 $T$（`max_len`）的函数。计入词元嵌入、片段嵌入（segment embedding）和位置嵌入（position embedding）；在每一个块里，计入四个注意力投影及其偏置（bias）、两个层归一化（layer normalization），以及前馈网络。对 `bert.small` 代入这个公式，其中 $V$ 等于 `len(vocab)`，再与编码器各参数的尺寸之和比较。对 `bert.small`，以及词表相同、$h = 768$、$f = 3072$、$L = 12$ 的模型，词元嵌入各占编码器参数的多大比例？
+1. 若计算资源允许，微调一个大得多的预训练 BERT，其大小与原始的 BERT base 大致相当。把 `load_pretrained_model` 的实参改成：用 “bert.base” 替换 “bert.small”，并把 `num_hiddens=256`、`ffn_num_hiddens=512`、`num_heads=4`、`num_blks=2` 分别增大到 768、3072、12 和 12。增加微调的轮数（epoch），并在需要时再调节其他超参数（hyperparameter），测试准确率能高于 0.86 吗？
+1. 怎样按照两条序列的长度之比来截断它们？把这种成对截断与 `SNLIBERTDataset` 类所用的方法作比较。两者各有什么优点和缺点？
+1. 计算 `train_set` 里 `valid_lens` 的分布。报告 `max_len = 128` 时，一个小批量中属于填充（padding）的词元位置占多大比例，以及 `max_len = 64` 会截断多少个训练对。把注意力得分与加权求和的代价看作随长度呈二次增长，把投影和前馈网络的代价看作随长度呈线性增长，据此预测把 `max_len` 减半后，一个编码器块能加速多少，再在两种设置下测量每秒处理的样本数。解释为什么：只要某一对没有被截断，把 `max_len` 减半就不会改变对它的预测。
+1. 在只含假设的输入上微调 `BERTClassifier`。修改 `SNLIBERTDataset`，使每条输入由 “&lt;cls&gt;”、假设的词元和 “&lt;sep&gt;” 组成，并保持本节的超参数。把测试准确率与均匀猜测（uniform guessing）的三分之一准确率、以及同时阅读两个句子的那个模型的准确率并列报告。说明这个结果对如下解读有什么含义：把完整模型的准确率，看成它在两个句子之间做推断的能力的度量。
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/397)
+[讨论](https://d2l.discourse.group/t/397)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/1526)
+[讨论](https://d2l.discourse.group/t/1526)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/1526)
+[讨论](https://d2l.discourse.group/t/1526)
 :end_tab:
 
 :begin_tab:`tensorflow`
-[Discussions](https://d2l.discourse.group/t/1526)
+[讨论](https://d2l.discourse.group/t/1526)
 :end_tab:
 
 <!-- slides -->
 
-::: {.slide title="BERT for NLI"}
-Pretrained BERT does NLI off the shelf, near
-state-of-the-art, with one trick: feed
-`<cls> premise <sep> hypothesis <sep>` and stick a 3-way
-classifier on the `<cls>` token.
+::: {.slide title="用于自然语言推断的 BERT（BERT for NLI）"}
+预训练的 BERT 几乎不用改架构，就能把自然语言推断做到接近当时的最优结果（state of the art）。关键的一步是：送入 `<cls> premise <sep> hypothesis <sep>`，再在 `<cls>` 词元上接一个三分类器。
 
-The illustration of why BERT mattered: arbitrary
-sentence-pair classification reduces to a few lines of
-fine-tuning on a pretrained encoder.
+BERT 的重要性就在这里：任意的句对分类，都归结为在一个预训练编码器上的几行微调。
 :::
 
-::: {.slide title="Pipeline"}
-![BERT encoder + small MLP head on `<cls>`.](../img/nlp-map-nli-bert.svg){width=82%}
+::: {.slide title="流程（Pipeline）"}
+![BERT 编码器，外加接在 `<cls>` 上的小型多层感知机头。](../img/nlp-map-nli-bert.svg){width=82%}
 :::
 
-::: {.slide title="Setup"}
+::: {.slide title="准备代码（Setup）"}
 @natural-language-inference-bert-natural-language-inference-fine-tuning-bert
 :::
 
-::: {.slide title="Loading pretrained BERT"}
-We use a small pretrained BERT (the one we trained
-ourselves in the previous chapter, or a downloaded
-checkpoint). The framework-specific checkpoint conversion
-helpers are implementation plumbing, so the slide shows only
-the teaching contract:
+::: {.slide title="加载预训练的 BERT（Loading Pretrained BERT）"}
+我们使用一个小型的预训练 BERT（前一章里自己训练的那个，或者一份下载的检查点（checkpoint））。把检查点转换到各个框架的辅助函数是实现细节，因此这张幻灯片只列出要教的约定：
 
-- register a checkpoint URL and checksum;
-- load the vocabulary;
-- instantiate the same BERT architecture;
-- copy pretrained weights into the encoder.
+- 登记检查点的 URL 和校验和；
+- 加载词表；
+- 实例化同一个 BERT 架构；
+- 把预训练的权重复制进编码器。
 :::
 
-::: {.slide title="Instantiate pretrained BERT"}
-The loaded encoder returns contextual token representations and
-the `<cls>` representation. Fine-tuning reuses that backbone and
-adds only a small task head.
+::: {.slide title="实例化预训练的 BERT（Instantiate Pretrained BERT）"}
+加载后的编码器返回每个词元的上下文表示，以及 `<cls>` 的表示。微调复用这个骨干（backbone），只加上一个很小的任务头（task head）。
 
 @!natural-language-inference-bert-loading-pretrained-bert-3
 :::
 
-::: {.slide title="Encoding sentence pairs"}
-Tokenize each (premise, hypothesis) pair into BERT input
-format: `<cls> + premise + <sep> + hypothesis + <sep>` with
-segment IDs distinguishing the two halves:
+::: {.slide title="为句对编码（Encoding Sentence Pairs）"}
+把每一个（前提，假设）对分词成 BERT 的输入格式：`<cls> + premise + <sep> + hypothesis + <sep>`，并用片段编号区分前后两半：
 
 @natural-language-inference-bert-the-dataset-for-fine-tuning-bert-1
 
@@ -974,10 +887,8 @@ segment IDs distinguishing the two halves:
 @natural-language-inference-bert-the-dataset-for-fine-tuning-bert-2
 :::
 
-::: {.slide title="Classifier head"}
-Tiny MLP on the `<cls>` representation — 3 outputs
-(entailment, contradiction, neutral). Encoder weights are
-fine-tuned end-to-end:
+::: {.slide title="分类头（Classifier Head）"}
+接在 `<cls>` 表示上的小型多层感知机有 3 个输出（蕴涵、矛盾、中性）。编码器的权重端到端（end-to-end）地微调：
 
 @natural-language-inference-bert-fine-tuning-bert-1
 
@@ -986,23 +897,15 @@ fine-tuned end-to-end:
 @natural-language-inference-bert-fine-tuning-bert-2
 :::
 
-::: {.slide title="Fine-tuning"}
-Standard cross-entropy + Adam at a low learning rate
-(here $10^{-4}$). Few epochs are enough — the model already knows
-language; we're just teaching it the specific task. Validation
-accuracy is the main signal, since training loss can keep falling
-after the classifier starts overfitting SNLI artifacts:
+::: {.slide title="微调（Fine-Tuning）"}
+用标准的交叉熵（cross-entropy），加上学习率（learning rate）很低的 Adam，这里是 $10^{-4}$。不多的几轮就够了：模型已经掌握了语言，我们只是在教它这一项具体任务。验证准确率才是主要的信号。分类器一旦对 SNLI 里的那些表面线索发生过拟合（overfitting），训练损失仍可能继续下降：
 
 @natural-language-inference-bert-fine-tuning-bert-3
 :::
 
-::: {.slide title="Recap"}
-- Sentence-pair classification = encode `<cls> A <sep> B
-  <sep>`, classify the `<cls>` representation.
-- Same recipe handles NLI, paraphrase, semantic similarity,
-  and many more.
-- Fine-tuning hyperparameters: batch 32, lr ~2e-5, 2-4
-  epochs. Short, cheap, and reproducible.
-- The end of the pre-2018 NLI architecture wars: BERT made
-  per-task model design largely obsolete.
+::: {.slide title="回顾（Recap）"}
+- 句对分类，就是编码 `<cls> A <sep> B <sep>`，再对 `<cls>` 的表示做分类。
+- 同一套做法适用于自然语言推断、释义（paraphrase）、语义相似度（semantic similarity），以及更多的任务。
+- 微调的超参数：批量大小（batch size）为 32，学习率约为 $2\times 10^{-5}$，训练 2 到 4 轮。时间短，花费少，而且可以复现。
+- 这是 2018 年之前自然语言推断架构之争的终点：BERT 让按任务单独设计模型这件事，在很大程度上成为过去。
 :::

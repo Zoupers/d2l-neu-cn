@@ -1,4 +1,4 @@
-# Subword Embedding
+# 子词嵌入（Subword Embedding）
 :label:`sec_fasttext`
 
 ```{.python .input}
@@ -6,107 +6,28 @@
 tab.interact_select('mxnet', 'pytorch', 'tensorflow', 'jax')
 ```
 
-In English,
-words such as
-"helps", "helped", and "helping" are 
-inflected forms of the same word "help".
-The relationship 
-between "dog" and "dogs"
-is the same as 
-that between "cat" and "cats",
-and 
-the relationship 
-between "boy" and "boyfriend"
-is the same as 
-that between "girl" and "girlfriend".
-In other languages
-such as French and Spanish,
-many verbs have over 40 inflected forms,
-while in Finnish,
-a noun may have up to 15 cases.
-In linguistics,
-morphology studies word formation and word relationships.
-However,
-the internal structure of words
-was neither explored in word2vec
-nor in GloVe.
+在英语里，"helps"、"helped" 和 "helping" 这些词，都是同一个词 "help" 的屈折形式（inflected form）。"dog" 与 "dogs" 之间的关系，和 "cat" 与 "cats" 之间的关系相同；"boy" 与 "boyfriend" 之间的关系，和 "girl" 与 "girlfriend" 之间的关系相同。在法语、西班牙语等其他语言里，许多动词有 40 多种屈折形式；在芬兰语里，一个名词最多可以有 15 个格（case）。语言学里，形态学（morphology）研究的是构词，以及词与词之间的关系。然而，word2vec 和 GloVe 都没有考察词的内部结构。
 
-## The fastText Model
+## fastText 模型（The fastText Model）
 
-Recall how words are represented in word2vec.
-In both the skip-gram model
-and the continuous bag-of-words model,
-different inflected forms of the same word
-are directly represented by different vectors
-without shared parameters.
-To use morphological information,
-the *fastText* model
-proposed a *subword embedding* approach,
-where a subword is a character $n$-gram :cite:`Bojanowski.Grave.Joulin.ea.2017`.
-Instead of learning word-level vector representations,
-fastText can be considered as
-the subword-level skip-gram,
-where each *center word* is represented by the sum of 
-its subword vectors.
+回想 word2vec 怎样表示词。在跳元模型（skip-gram）和连续词袋（continuous bag of words, CBOW）模型里，同一个词的不同屈折形式直接由不同的向量表示，参数（parameter）并不共享。为了利用形态信息，*fastText* 模型提出了*子词嵌入*的做法，其中子词（subword）是字符 $n$ 元语法（character $n$-gram） :cite:`Bojanowski.Grave.Joulin.ea.2017`。fastText 不去学习词级（word-level）的向量表示，它可以看成子词级（subword-level）的跳元模型：每个*中心词*（center word）由其子词向量之和来表示。
 
-Let's illustrate how to obtain 
-subwords for each center word in fastText
-using the word "where".
-First, add special characters “&lt;” and “&gt;” 
-at the beginning and end of the word to distinguish prefixes and suffixes from other subwords. 
-Then, extract character $n$-grams from the word.
-For example, when $n=3$,
-we obtain all subwords of length 3: "&lt;wh", "whe", "her", "ere", "re&gt;", and the special subword "&lt;where&gt;".
+下面用词 "where" 说明，fastText 怎样取得每个中心词的子词。首先，在词的开头和结尾加上特殊字符 “&lt;” 和 “&gt;”，以便把前缀（prefix）和后缀（suffix）同其他子词区分开。然后，从词里抽出字符 $n$ 元语法。例如当 $n=3$ 时，得到全部长度为 3 的子词："&lt;wh"、"whe"、"her"、"ere"、"re&gt;"，以及特殊子词 "&lt;where&gt;"。
 
-
-In fastText, for any word $w$,
-denote by $\mathcal{G}_w$
-the union of all its subwords of length between 3 and 6
-and its special subword.
-The vocabulary 
-is the union of the subwords of all words.
-Letting $\mathbf{z}_g$
-be the vector of subword $g$ in the dictionary,
-the vector $\mathbf{v}_w$ for 
-word $w$ as a center word
-in the skip-gram model
-is the sum of its subword vectors:
+在 fastText 里，对任意词 $w$，用 $\mathcal{G}_w$ 表示它长度在 3 到 6 之间的全部子词与特殊子词的并集。词表（vocabulary）是所有词的子词的并集。令 $\mathbf{z}_g$ 为字典（dictionary）中子词 $g$ 的向量，则在跳元模型里，词 $w$ 作为中心词的向量 $\mathbf{v}_w$ 是它的子词向量之和：
 
 $$\mathbf{v}_w = \sum_{g\in\mathcal{G}_w} \mathbf{z}_g.$$
 
-The rest of fastText is the same as the skip-gram model. Compared with the skip-gram model, 
-the vocabulary in fastText is larger,
-resulting in more model parameters. 
-Besides, 
-to calculate the representation of a word,
-all its subword vectors
-have to be summed,
-leading to higher computational complexity.
-However,
-thanks to shared parameters from subwords among words with similar structures,
-rare words and even out-of-vocabulary words
-may obtain better vector representations in fastText.
+fastText 的其余部分与跳元模型相同。与跳元模型相比，fastText 的词表更大，模型参数也就更多。此外，计算一个词的表示时，必须把它的全部子词向量加起来，计算复杂度（computational complexity）因此更高。不过，结构相近的词共享子词参数，罕见词乃至词表外（out of vocabulary, OOV）的词，在 fastText 里都可能得到更好的向量表示。
 
-
-
-## Byte Pair Encoding
+## 字节对编码（Byte Pair Encoding）
 :label:`subsec_Byte_Pair_Encoding`
 
-In fastText, all the extracted subwords have to be of the specified lengths, such as $3$ to $6$, thus the vocabulary size cannot be predefined.
-To allow for variable-length subwords in a fixed-size vocabulary,
-we can apply a compression algorithm
-called *byte pair encoding* (BPE) to extract subwords :cite:`Sennrich.Haddow.Birch.2015`.
+在 fastText 里，抽出的每个子词都必须是指定的长度，例如 $3$ 到 $6$，因此词表大小无法预先给定。若要在固定大小的词表里容纳变长的子词，可以应用一种称为*字节对编码*（byte pair encoding, BPE）的压缩（compression）算法来抽取子词 :cite:`Sennrich.Haddow.Birch.2015`。
 
-Byte pair encoding performs a statistical analysis of the training dataset to discover common symbols within a word,
-such as consecutive characters of arbitrary length.
-Starting from symbols of length 1,
-byte pair encoding iteratively merges the most frequent pair of consecutive symbols to produce new longer symbols.
-Note that for efficiency, pairs crossing word boundaries are not considered.
-In the end, we can use such symbols as subwords to segment words.
-Byte pair encoding and its variants has been used for input representations in popular natural language processing pretraining models such as GPT-2 :cite:`Radford.Wu.Child.ea.2019` and RoBERTa :cite:`Liu.Ott.Goyal.ea.2019`.
-In the following, we will illustrate how byte pair encoding works.
+字节对编码对训练数据集（training dataset）做统计分析，发现一个词内部的常见符号（symbol），例如任意长度的连续字符。从长度为 1 的符号出发，字节对编码迭代地把最频繁的一对连续符号合并（merge），产生新的、更长的符号。注意，为了效率，跨越词边界的符号对不予考虑。最后，可以用这些符号作为子词来切分词。字节对编码及其变体已被用于一些流行的自然语言处理（natural language processing）预训练（pretraining）模型的输入表示，例如 GPT-2 :cite:`Radford.Wu.Child.ea.2019` 和 RoBERTa :cite:`Liu.Ott.Goyal.ea.2019`。下面说明字节对编码怎样工作。
 
-First, we initialize the vocabulary of symbols as all the English lowercase characters, a special end-of-word symbol `'_'`, and a special unknown symbol `'[UNK]'`.
+首先，把符号词表初始化为全部英文小写字符、一个特殊的词尾符号（end-of-word symbol）`'_'`，以及一个特殊的未知符号 `'[UNK]'`。
 
 ```{.python .input #subword-embedding-byte-pair-encoding-1}
 import collections
@@ -117,14 +38,7 @@ symbols = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm',
            '_', '[UNK]']
 ```
 
-Since we do not consider symbol pairs that cross boundaries of words,
-we only need a dictionary `raw_token_freqs` that maps words to their frequencies (number of occurrences)
-in a dataset.
-Note that the special symbol `'_'` is appended to each word so that
-we can easily recover a word sequence (e.g., "a taller man")
-from a sequence of output symbols ( e.g., "a_ tall er_ man").
-Since we start the merging process from a vocabulary of only single characters and special symbols, space is inserted between every pair of consecutive characters within each word (keys of the dictionary `token_freqs`).
-In other words, space is the delimiter between symbols within a word.
+既然不考虑跨越词边界的符号对，就只需要字典 `raw_token_freqs`，把词映射到它在数据集（dataset）里的频率（frequency），也就是出现次数。注意，特殊符号 `'_'` 接在每个词的末尾，这样就能从输出符号的序列（例如 "a_ tall er_ man"）方便地恢复词的序列（sequence）（例如 "a taller man"）。合并从只含单字符和特殊符号的词表开始，因此在每个词内部、每一对连续字符之间插入空格（字典 `token_freqs` 的键）。换句话说，空格是一个词内部各符号之间的分隔符（delimiter）。
 
 ```{.python .input #subword-embedding-byte-pair-encoding-2}
 raw_token_freqs = {'fast_': 4, 'faster_': 3, 'tall_': 5, 'taller_': 4}
@@ -134,9 +48,7 @@ for token, freq in raw_token_freqs.items():
 token_freqs
 ```
 
-We define the following `get_max_freq_pair` function that
-returns the most frequent pair of consecutive symbols within a word,
-where words come from keys of the input dictionary `token_freqs`.
+下面定义函数 `get_max_freq_pair`，它返回一个词内部最频繁的连续符号对。这些词来自输入字典 `token_freqs` 的键。
 
 ```{.python .input #subword-embedding-byte-pair-encoding-3}
 def get_max_freq_pair(token_freqs):
@@ -149,8 +61,7 @@ def get_max_freq_pair(token_freqs):
     return max(pairs, key=pairs.get)  # Key of `pairs` with the max value
 ```
 
-As a greedy approach based on frequency of consecutive symbols,
-byte pair encoding will use the following `merge_symbols` function to merge the most frequent pair of consecutive symbols to produce new symbols.
+作为一种按连续符号的频率来做的贪心（greedy）方法，字节对编码用下面的函数 `merge_symbols`，把最频繁的连续符号对合并，产生新符号。
 
 ```{.python .input #subword-embedding-byte-pair-encoding-4}
 def merge_symbols(max_freq_pair, token_freqs, symbols):
@@ -163,7 +74,7 @@ def merge_symbols(max_freq_pair, token_freqs, symbols):
     return new_token_freqs
 ```
 
-Now we iteratively perform the byte pair encoding algorithm over the keys of the dictionary `token_freqs`. In the first iteration, the most frequent pair of consecutive symbols are `'t'` and `'a'`, thus byte pair encoding merges them to produce a new symbol `'ta'`. In the second iteration, byte pair encoding continues to merge `'ta'` and `'l'` to result in another new symbol `'tal'`.
+现在对字典 `token_freqs` 的键迭代地执行字节对编码算法。第一次迭代里，最频繁的连续符号对是 `'t'` 和 `'a'`，于是字节对编码把它们合并，产生新符号 `'ta'`。第二次迭代里，字节对编码继续合并 `'ta'` 和 `'l'`，得到另一个新符号 `'tal'`。
 
 ```{.python .input #subword-embedding-byte-pair-encoding-5}
 num_merges = 10
@@ -173,25 +84,19 @@ for i in range(num_merges):
     print(f'merge #{i + 1}:', max_freq_pair)
 ```
 
-After 10 iterations of byte pair encoding, we can see that list `symbols` now contains 10 more symbols that are iteratively merged from other symbols.
+经过 10 次字节对编码迭代之后，可以看到列表 `symbols` 又多了 10 个符号，它们是由其他符号迭代合并而来的。
 
 ```{.python .input #subword-embedding-byte-pair-encoding-6}
 pprint(symbols, compact=True)
 ```
 
-For the same dataset specified in the keys of the dictionary `raw_token_freqs`,
-each word in the dataset is now segmented by subwords "fast_", "fast", "er_", "tall_", and "tall"
-as a result of the byte pair encoding algorithm.
-For instance, words "faster_" and "taller_" are segmented as "fast er_" and "tall er_", respectively.
+对于字典 `raw_token_freqs` 的键所指定的同一数据集，字节对编码算法现在把其中每个词切成子词 "fast_"、"fast"、"er_"、"tall_" 和 "tall"。例如，词 "faster_" 和 "taller_" 分别被切成 "fast er_" 和 "tall er_"。
 
 ```{.python .input #subword-embedding-byte-pair-encoding-7}
 print(list(token_freqs.keys()))
 ```
 
-Note that the result of byte pair encoding depends on the dataset being used.
-We can also use the subwords learned from one dataset
-to segment words of another dataset.
-As a greedy approach, the following `segment_BPE` function tries to break words into the longest possible subwords from the input argument `symbols`.
+注意，字节对编码的结果取决于所用的数据集。也可以用从一个数据集学到的子词，去切分另一个数据集里的词。作为一种贪心方法，下面的函数 `segment_BPE` 试着把词拆成输入参数 `symbols` 中尽可能长的子词。
 
 ```{.python .input #subword-embedding-byte-pair-encoding-8}
 def segment_BPE(tokens, symbols):
@@ -213,80 +118,55 @@ def segment_BPE(tokens, symbols):
     return outputs
 ```
 
-In the following, we use the subwords in list `symbols`, which is learned from the aforementioned dataset,
-to segment `tokens` that represent another dataset.
+下面用列表 `symbols` 中的子词来切分 `tokens`。这些子词从前面那个数据集学得，`tokens` 则代表另一个数据集。
 
 ```{.python .input #subword-embedding-byte-pair-encoding-9}
 tokens = ['tallest_', 'fatter_']
 print(segment_BPE(tokens, symbols))
 ```
 
-## Summary
+## 小结
 
-* The fastText model proposes a subword embedding approach. Based on the skip-gram model in word2vec, it represents a center word as the sum of its subword vectors.
-* Byte pair encoding performs a statistical analysis of the training dataset to discover common symbols within a word. As a greedy approach, byte pair encoding iteratively merges the most frequent pair of consecutive symbols.
-* Subword embedding may improve the quality of representations of rare words and out-of-dictionary words.
+fastText 模型提出了子词嵌入的做法。它基于 word2vec 里的跳元模型，把中心词表示成其子词向量之和。字节对编码对训练数据集做统计分析，发现一个词内部的常见符号。作为一种贪心方法，字节对编码迭代地合并最频繁的连续符号对。子词嵌入有可能改善罕见词和词表外词的表示质量。
 
-## Exercises
+## 练习
 
-1. As an example, there are about $3\times 10^8$ possible  $6$-grams in English. What is the issue when there are too many subwords? How to address the issue? Hint: refer to the end of Section 3.2 of the fastText paper :cite:`Bojanowski.Grave.Joulin.ea.2017`.
-1. How to design a subword embedding model based on the continuous bag-of-words model?
-1. To get a vocabulary of size $m$, how many merging operations are needed when the initial symbol vocabulary size is $n$?
-1. `segment_BPE` segments a word greedily, taking the longest symbol that
-   matches at the current position. It does not replay the merges that
-   training learned.
-    1. Record `max_freq_pair` in every iteration of the training loop, and
-       write a function that segments a word by splitting it into
-       characters and applying the recorded merges in the order in which
-       they were learned.
-    1. Segment "tallest_", "fatter_", and "fastall_" with both functions,
-       and report the results.
-    1. Explain why the two functions disagree on one of these words, and
-       show that replaying the merges reproduces the segmentation of every
-       word in `token_freqs`.
-1. How to extend the idea of byte pair encoding to extract phrases?
-
-
+1. 举个例子，英语里大约有 $3\times 10^8$ 个可能的 $6$ 元语法。子词太多会带来什么问题？怎样处理？提示：见 fastText 论文 :cite:`Bojanowski.Grave.Joulin.ea.2017` 第 3.2 节的末尾。
+1. 怎样基于连续词袋模型设计一个子词嵌入模型？
+1. 初始符号词表的大小为 $n$ 时，要得到大小为 $m$ 的词表，需要多少次合并？
+1. `segment_BPE` 贪心地切分一个词，在当前位置取能够匹配上的最长符号。它并不重放训练中学到的那些合并。
+    1. 在训练循环的每一次迭代里记下 `max_freq_pair`，并写一个函数：把词拆成字符，再按学到的顺序施加这些记录下来的合并，从而把词切开。
+    1. 用这两个函数分别切分 "tallest_"、"fatter_" 和 "fastall_"，并报告结果。
+    1. 解释为什么两个函数在其中一个词上结果不同，并说明重放这些合并能够复现 `token_freqs` 里每一个词的切分。
+1. 怎样把字节对编码的想法推广，用来抽取短语（phrase）？
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/386)
+[讨论](https://d2l.discourse.group/t/386)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/4587)
+[讨论](https://d2l.discourse.group/t/4587)
 :end_tab:
 
 :begin_tab:`tensorflow,jax`
-[Discussions](https://d2l.discourse.group/t/4587)
+[讨论](https://d2l.discourse.group/t/4587)
 :end_tab:
 
 <!-- slides -->
 
-::: {.slide title="Subword Embeddings"}
-Word-level embeddings have a problem: morphologically
-related words ("happy", "happily", "happiness") get
-*independent* vectors. Rare or out-of-vocabulary words
-get nothing.
+::: {.slide title="子词嵌入（Subword Embeddings）"}
+词级嵌入有一个问题：形态上相关的词（"happy"、"happily"、"happiness"）得到的是彼此*独立*的向量。罕见词和词表外的词则什么也得不到。
 
-Two responses:
+两种应对：
 
-- **fastText** (Bojanowski et al., 2017) — represent each
-  word as a sum of n-gram embeddings. Generalizes to
-  unseen words via shared subword vectors.
-- **Byte pair encoding (BPE)** — learn a vocabulary of
-  variable-length subword units from the training data.
-  Frequent words become single tokens; rare words split
-  into morpheme-like pieces. The default in modern
-  Transformers (GPT, BERT-WordPiece, T5).
+- **fastText**（Bojanowski et al., 2017）：把每个词表示成 $n$ 元语法嵌入之和。靠共享的子词向量，可以推广到没见过的词。
+- **字节对编码**：从训练数据里学习一套变长的子词单元词表。高频词成为单个词元（token）；罕见词被拆成语素（morpheme）般的片段。这是现代 Transformer 的默认做法（GPT、BERT 的 WordPiece、T5）。
 
-This deck implements BPE in pure Python.
+这一组幻灯片用纯 Python 实现 BPE。
 :::
 
-::: {.slide title="BPE: greedy merging"}
-Start with a character-level vocabulary. Repeatedly: count
-adjacent symbol pairs, merge the most common one into a
-new token. Stop after $k$ merges (sets the final
-vocabulary size).
+::: {.slide title="BPE：贪心合并（BPE: greedy merging）"}
+从字符级（character-level）词表出发。反复进行：统计相邻的符号对，把最常见的一对合并成一个新词元。做完 $k$ 次合并后停止（由此确定最终的词表大小）。
 
 @subword-embedding-byte-pair-encoding-1
 
@@ -299,7 +179,7 @@ vocabulary size).
 @subword-embedding-byte-pair-encoding-3
 :::
 
-::: {.slide title="Building the merge list"}
+::: {.slide title="建立合并表（Building the merge list）"}
 @subword-embedding-byte-pair-encoding-4
 
 . . .
@@ -311,10 +191,8 @@ vocabulary size).
 @subword-embedding-byte-pair-encoding-6
 :::
 
-::: {.slide title="Tokenizing new text"}
-After learning, segment a new word by greedily applying
-the merge rules in order. Out-of-vocabulary words still
-work — they're broken into in-vocabulary subwords:
+::: {.slide title="为新文本分词（Tokenizing new text）"}
+学完之后，按顺序贪心地施加合并规则，把一个新词切开。词表外的词仍然可以处理：它们被拆成词表内（in-vocabulary）的子词。
 
 @subword-embedding-byte-pair-encoding-7
 
@@ -327,16 +205,9 @@ work — they're broken into in-vocabulary subwords:
 @subword-embedding-byte-pair-encoding-9
 :::
 
-::: {.slide title="Recap"}
-- Subword tokenization sits between character-level
-  (universal but long sequences) and word-level (compact
-  but OOV-prone).
-- BPE greedily merges the most frequent symbol pair each
-  iteration.
-- Modern variants: WordPiece (BERT) — uses likelihood
-  instead of frequency; SentencePiece (T5, LLaMA) —
-  language-agnostic, handles whitespace as a regular
-  symbol.
-- Every modern LM tokenizer is a subword tokenizer of
-  some flavor.
+::: {.slide title="回顾（Recap）"}
+- 子词分词（subword tokenization）介于字符级和词级之间：字符级什么文本都能表示，但序列很长；词级紧凑，但容易碰到词表外的词。
+- BPE 在每一次迭代里贪心地合并最频繁的符号对。
+- 现代的变体：WordPiece（BERT）用的是似然（likelihood），而不是频率；SentencePiece（T5、LLaMA）与语言无关（language-agnostic），把空白（whitespace）当作普通符号。
+- 每一种现代语言模型（language model）的分词器（tokenizer），都是某种子词分词器。
 :::

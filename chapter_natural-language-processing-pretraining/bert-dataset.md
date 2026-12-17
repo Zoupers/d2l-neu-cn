@@ -1,23 +1,9 @@
-# The Dataset for Pretraining BERT
+# 预训练 BERT 的数据集（The Dataset for Pretraining BERT）
 :label:`sec_bert-dataset`
 
-To pretrain the BERT model as implemented in :numref:`sec_bert`,
-we need to generate the dataset in the ideal format to facilitate
-the two pretraining tasks:
-masked language modeling and next sentence prediction.
-On the one hand,
-the original BERT model is pretrained on the concatenation of
-two huge corpora BookCorpus and English Wikipedia (see :numref:`subsec_bert_pretraining_tasks`),
-making it hard to run for most readers of this book.
-On the other hand,
-the off-the-shelf pretrained BERT model
-may not fit for applications from specific domains like medicine.
-Thus, it is getting popular to pretrain BERT on a customized dataset.
-To facilitate the demonstration of BERT pretraining,
-we use a smaller corpus WikiText-2 :cite:`Merity.Xiong.Bradbury.ea.2016`.
+要预训练 :numref:`sec_bert` 里实现的 BERT 模型，需要生成格式合适的数据集（dataset），以便进行两项预训练（pretraining）任务：掩码语言建模（masked language modeling, MLM）和下一句预测（next sentence prediction, NSP）。一方面，原始的 BERT 模型是在 BookCorpus 和英文维基百科（Wikipedia）这两份巨大语料库（corpus）的拼接上预训练的（见 :numref:`subsec_bert_pretraining_tasks`），本书的大多数读者都很难跑起来。另一方面，现成的预训练 BERT 模型未必适合医学这类特定领域（domain）的应用。因此，在定制的数据集上预训练 BERT 渐渐流行起来。为了便于演示 BERT 的预训练，我们使用较小的语料库 WikiText-2 :cite:`Merity.Xiong.Bradbury.ea.2016`。
 
-Comparing with the PTB dataset used for pretraining word2vec in :numref:`sec_word2vec_data`,
-WikiText-2 (i) retains the original punctuation, making it suitable for next sentence prediction; (ii) retains the original case and numbers; (iii) is over twice larger.
+与 :numref:`sec_word2vec_data` 里用来预训练 word2vec 的 PTB 数据集相比，WikiText-2 (i) 保留了原来的标点（punctuation），因此适合下一句预测；(ii) 保留了原来的大小写（case）和数字；(iii) 规模在两倍以上。
 
 ```{.python .input #bert-dataset-the-dataset-for-pretraining-bert-1}
 #@tab mxnet
@@ -63,13 +49,7 @@ import os
 import random
 ```
 
-In the WikiText-2 dataset,
-each line represents a paragraph where
-space is inserted between any punctuation and its preceding token.
-Paragraphs with at least two sentences are retained.
-To split sentences, we only use the period as the delimiter for simplicity.
-We leave discussions of more complex sentence splitting techniques in the exercises
-at the end of this section.
+在 WikiText-2 数据集里，每一行代表一个段落，任何标点与它前面的词元（token）之间都插入了空格。至少含有两个句子的段落会被保留。为简单起见，切分句子时只用句号作为分隔符（delimiter）。更复杂的句子切分技术，放到本节末尾的练习里讨论。
 
 ```{.python .input #bert-dataset-the-dataset-for-pretraining-bert-2}
 #@save
@@ -93,20 +73,13 @@ def _read_wiki(data_dir=None):
     return paragraphs
 ```
 
-## Defining Helper Functions for Pretraining Tasks
+## 为预训练任务定义辅助函数（Defining Helper Functions for Pretraining Tasks）
 
-In the following,
-we begin by implementing helper functions for the two BERT pretraining tasks:
-next sentence prediction and masked language modeling.
-These helper functions will be invoked later
-when transforming the raw text corpus
-into the dataset of the ideal format to pretrain BERT.
+下面先实现 BERT 两项预训练任务的辅助函数：下一句预测和掩码语言建模。后面把原始文本语料变换成预训练 BERT 所需的格式时，会调用这些辅助函数。
 
-### Generating the Next Sentence Prediction Task
+### 生成下一句预测任务（Generating the Next Sentence Prediction Task）
 
-According to descriptions of :numref:`subsec_nsp`,
-the `_get_next_sentence` function generates a training example
-for the binary classification task.
+按照 :numref:`subsec_nsp` 的描述，函数 `_get_next_sentence` 为这项二分类（binary classification）任务生成一个训练样本。
 
 ```{.python .input #bert-dataset-generating-the-next-sentence-prediction-task-1}
 #@save
@@ -120,10 +93,7 @@ def _get_next_sentence(sentence, next_sentence, paragraphs):
     return sentence, next_sentence, is_next
 ```
 
-The following function generates training examples for next sentence prediction
-from the input `paragraph` by invoking the `_get_next_sentence` function.
-Here `paragraph` is a list of sentences, where each sentence is a list of tokens.
-The argument `max_len` specifies the maximum length of a BERT input sequence during pretraining.
+下面的函数调用 `_get_next_sentence`，从输入的 `paragraph` 生成下一句预测的训练样本。这里 `paragraph` 是句子的列表，每个句子又是词元的列表。参数 `max_len` 指定预训练期间一条 BERT 输入序列（BERT input sequence）的最大长度。
 
 ```{.python .input #bert-dataset-generating-the-next-sentence-prediction-task-2}
 #@save
@@ -140,22 +110,10 @@ def _get_nsp_data_from_paragraph(paragraph, paragraphs, vocab, max_len):
     return nsp_data_from_paragraph
 ```
 
-### Generating the Masked Language Modeling Task
+### 生成掩码语言建模任务（Generating the Masked Language Modeling Task）
 :label:`subsec_prepare_mlm_data`
 
-In order to generate training examples
-for the masked language modeling task
-from a BERT input sequence,
-we define the following `_replace_mlm_tokens` function.
-In its inputs, `tokens` is a list of tokens representing a BERT input sequence,
-`candidate_pred_positions` is a list of token indices of the BERT input sequence
-excluding those of special tokens (special tokens are not predicted in the masked language modeling task),
-and `num_mlm_preds` indicates the number of predictions (recall 15% random tokens to predict).
-Following the definition of the masked language modeling task in :numref:`subsec_mlm`,
-at each prediction position, the input may be replaced by
-a special “&lt;mask&gt;” token or a random token, or remain unchanged.
-In the end, the function returns the input tokens after possible replacement,
-the token indices where predictions take place and labels for these predictions.
+为了从一条 BERT 输入序列生成掩码语言建模任务的训练样本，我们定义下面的函数 `_replace_mlm_tokens`。在它的输入里，`tokens` 是表示一条 BERT 输入序列的词元列表，`candidate_pred_positions` 是这条 BERT 输入序列中的词元索引列表，其中排除了特殊词元（掩码语言建模任务不预测特殊词元），`num_mlm_preds` 表示预测的个数（回想一下，要随机选取 15% 的词元来预测）。按照 :numref:`subsec_mlm` 中掩码语言建模任务的定义，在每个预测位置上，输入可以换成特殊词元 “&lt;mask&gt;”，也可以换成一个随机词元，或者保持不变。最后，函数返回可能经过替换的输入词元、发生预测的词元索引，以及这些预测的标签（label）。
 
 ```{.python .input #bert-dataset-generating-the-masked-language-modeling-task-1}
 #@save
@@ -188,12 +146,7 @@ def _replace_mlm_tokens(tokens, candidate_pred_positions, num_mlm_preds,
     return mlm_input_tokens, pred_positions_and_labels
 ```
 
-By invoking the aforementioned `_replace_mlm_tokens` function,
-the following function takes a BERT input sequence (`tokens`)
-as an input and returns indices of the input tokens
-(after possible token replacement as described in :numref:`subsec_mlm`),
-the token indices where predictions take place,
-and label indices for these predictions.
+调用上面的函数 `_replace_mlm_tokens`，下面的函数以一条 BERT 输入序列（`tokens`）为输入，返回输入词元的索引（可能经过 :numref:`subsec_mlm` 所说的词元替换）、发生预测的词元索引，以及这些预测的标签索引。
 
 ```{.python .input #bert-dataset-generating-the-masked-language-modeling-task-2}
 #@save
@@ -217,13 +170,9 @@ def _get_mlm_data_from_tokens(tokens, vocab):
     return vocab[mlm_input_tokens], pred_positions, vocab[mlm_pred_labels]
 ```
 
-## Transforming Text into the Pretraining Dataset
+## 把文本变换成预训练数据集（Transforming Text into the Pretraining Dataset）
 
-Now we are almost ready to customize a `Dataset` class for pretraining BERT.
-Before that, 
-we still need to define a helper function `_pad_bert_inputs`
-to append the special “&lt;pad&gt;” tokens to the inputs.
-Its argument `examples` contain the outputs from the helper functions `_get_nsp_data_from_paragraph` and `_get_mlm_data_from_tokens` for the two pretraining tasks.
+现在差不多可以为预训练 BERT 定制一个 `Dataset` 类了。在此之前，还需要定义辅助函数 `_pad_bert_inputs`，把特殊词元 “&lt;pad&gt;” 接到输入的末尾。它的参数 `examples` 包含辅助函数 `_get_nsp_data_from_paragraph` 和 `_get_mlm_data_from_tokens` 为两项预训练任务给出的输出。
 
 ```{.python .input #bert-dataset-transforming-text-into-the-pretraining-dataset-1}
 #@tab mxnet
@@ -346,19 +295,9 @@ def _pad_bert_inputs(examples, max_len, vocab):
             all_mlm_weights, all_mlm_labels, nsp_labels)
 ```
 
-Putting the helper functions for
-generating training examples of the two pretraining tasks,
-and the helper function for padding inputs together,
-we customize the following `_WikiTextDataset` class as the WikiText-2 dataset for pretraining BERT.
-By implementing the `__getitem__ `function,
-we can arbitrarily access the pretraining (masked language modeling and next sentence prediction) examples 
-generated from a pair of sentences from the WikiText-2 corpus.
+把生成两项预训练任务的训练样本的辅助函数，和填充（padding）输入的辅助函数合在一起，我们定制下面的 `_WikiTextDataset` 类，作为预训练 BERT 用的 WikiText-2 数据集。实现 `__getitem__` 函数之后，就可以任意访问由 WikiText-2 语料里的一对句子生成的预训练样本，包括掩码语言建模和下一句预测。
 
-The original BERT model uses WordPiece embeddings whose vocabulary size is 30000 :cite:`Wu.Schuster.Chen.ea.2016`.
-The tokenization method of WordPiece is a slight modification of
-the original byte pair encoding algorithm in :numref:`subsec_Byte_Pair_Encoding`.
-For simplicity, we use the `d2l.tokenize` function for tokenization.
-Infrequent tokens that appear less than five times are filtered out.
+原始的 BERT 模型使用 WordPiece 嵌入（embedding），词表（vocabulary）大小为 30000 :cite:`Wu.Schuster.Chen.ea.2016`。WordPiece 的分词（tokenization）方法，是对 :numref:`subsec_Byte_Pair_Encoding` 里原始字节对编码（byte pair encoding, BPE）算法的一点修改。为简单起见，我们用函数 `d2l.tokenize` 来分词。出现少于五次的低频词元会被滤掉。
 
 ```{.python .input #bert-dataset-transforming-text-into-the-pretraining-dataset-2}
 #@tab mxnet
@@ -510,9 +449,7 @@ class _WikiTextDataset:
         return len(self.all_token_ids)
 ```
 
-By using the `_read_wiki` function and the `_WikiTextDataset` class,
-we define the following `load_data_wiki` to download the WikiText-2 dataset
-and generate pretraining examples from it.
+借助函数 `_read_wiki` 和类 `_WikiTextDataset`，我们定义下面的 `load_data_wiki`，用来下载 WikiText-2 数据集，并从中生成预训练样本。
 
 ```{.python .input #bert-dataset-transforming-text-into-the-pretraining-dataset-3}
 #@tab mxnet
@@ -585,10 +522,7 @@ def load_data_wiki(batch_size, max_len):
     return train_iter, train_set.vocab
 ```
 
-Setting the batch size to 512 and the maximum length of a BERT input sequence to be 64,
-we print out the shapes of a minibatch of BERT pretraining examples.
-Note that in each BERT input sequence,
-$10$ ($64 \times 0.15$) positions are predicted for the masked language modeling task.
+把批量大小（batch size）设为 512，把一条 BERT 输入序列的最大长度设为 64，我们打印出一个小批量（minibatch）BERT 预训练样本的形状。注意，在每条 BERT 输入序列里，有 $10$（即 $64 \times 0.15$）个位置用于掩码语言建模任务的预测。
 
 ```{.python .input #bert-dataset-transforming-text-into-the-pretraining-dataset-4}
 #@tab mxnet, pytorch, tensorflow
@@ -617,93 +551,58 @@ for (tokens_X, segments_X, valid_lens_x, pred_positions_X, mlm_weights_X,
     break
 ```
 
-In the end, let's take a look at the vocabulary size.
-Even after filtering out infrequent tokens,
-it is still over twice larger than that of the PTB dataset.
+最后看一看词表大小。即使滤掉了低频词元，它仍然是 PTB 数据集词表的两倍以上。
 
 ```{.python .input #bert-dataset-transforming-text-into-the-pretraining-dataset-5}
 len(vocab)
 ```
 
-## Summary
+## 小结
 
-* Comparing with the PTB dataset, the WikiText-2 dataset retains the original punctuation, case and numbers, and is over twice larger.
-* We can arbitrarily access the pretraining (masked language modeling and next sentence prediction) examples generated from a pair of sentences from the WikiText-2 corpus.
+与 PTB 数据集相比，WikiText-2 数据集保留了原来的标点、大小写和数字，规模也在两倍以上。由 WikiText-2 语料里的一对句子生成的预训练样本，包括掩码语言建模和下一句预测，都可以任意访问。
 
+## 练习
 
-## Exercises
-
-1. For simplicity, the period is used as the only delimiter for splitting sentences. Try other sentence splitting techniques, such as the spaCy and NLTK. Take NLTK as an example. You need to install NLTK first: `pip install nltk`. In the code, first `import nltk`. Then, download the Punkt sentence tokenizer: `nltk.download('punkt')`. To split sentences such as `sentences = 'This is great ! Why not ?'`, invoking `nltk.tokenize.sent_tokenize(sentences)` will return a list of two sentence strings: `['This is great !', 'Why not ?']`.
-1. What is the vocabulary size if we do not filter out any infrequent token?
-1. `_get_nsp_data_from_paragraph` drops a sentence pair whose BERT input
-   sequence would be longer than `max_len` tokens instead of truncating it.
-    1. For `max_len` = 64, compute the fraction of candidate sentence pairs
-       that are dropped and the fraction of all their tokens that the
-       dropped pairs contain. Repeat for `max_len` = 128.
-    1. Which sentences are underrepresented in the resulting pretraining
-       data? Modify the function so that it removes tokens from the end of
-       the longer sentence until the pair fits, and report the number of
-       examples for `max_len` = 64.
-1. Every BERT input sequence is padded to `max_len` = 64 tokens and every
-   example to 10 masked language modeling predictions.
-    1. From the lists `valid_lens` and `all_mlm_weights` of
-       `_WikiTextDataset`, compute the fraction of token positions that hold
-       `<pad>` and the fraction of prediction slots whose weight is zero.
-    1. Self-attention over $n$ positions computes $n^2$ attention scores.
-       Estimate the fraction of attention scores that involve a padded
-       position.
-    1. Sort the examples by length and group them into minibatches of 512,
-       each padded only to its longest sequence. Compute the fraction of
-       attention scores that involve a padded position in this scheme.
-1. `_get_next_sentence` draws the second sentence of a negative example by
-   choosing a paragraph uniformly at random and then a sentence of that
-   paragraph uniformly at random.
-    1. With $P$ paragraphs in the corpus, what is the probability of drawing
-       a given sentence of a paragraph with $n$ sentences? Compare with
-       drawing uniformly from all sentences of the corpus.
-    1. From `paragraphs`, compute the average number of sentences of the
-       paragraph that the second sentence comes from, for positive and for
-       negative examples.
-    1. The two sentences of a negative example almost always come from
-       different articles. Explain how a classifier can then solve next
-       sentence prediction without checking whether the second sentence
-       follows the first, and propose negative examples that remove this
-       shortcut.
+1. 为简单起见，切分句子时只用句号作为唯一的分隔符。试一试其他的句子切分技术，例如 spaCy 和 NLTK。以 NLTK 为例，需要先安装 NLTK：`pip install nltk`。在代码里先 `import nltk`。然后下载 Punkt 句子分词器（sentence tokenizer）：`nltk.download('punkt')`。要切分 `sentences = 'This is great ! Why not ?'` 这样的句子，调用 `nltk.tokenize.sent_tokenize(sentences)` 会返回含有两个句子字符串的列表：`['This is great !', 'Why not ?']`。
+1. 若完全不滤掉低频词元，词表有多大？
+1. 当一个句对的 BERT 输入序列会长过 `max_len` 个词元时，`_get_nsp_data_from_paragraph` 丢掉这个句对，而不是把它截断。
+    1. 对 `max_len` = 64，计算被丢掉的候选句对所占的比例，以及这些被丢掉的句对含有全部词元中的多大比例。再对 `max_len` = 128 重复一次。
+    1. 哪些句子在得到的预训练数据里代表性不足（underrepresented）？修改这个函数，从较长的那个句子的末尾删掉词元，直到这个句对装得下，并报告 `max_len` = 64 时的样本个数。
+1. 每条 BERT 输入序列都被填充到 `max_len` = 64 个词元，每个样本都备有 10 个掩码语言建模预测。
+    1. 由 `_WikiTextDataset` 的列表 `valid_lens` 和 `all_mlm_weights`，计算由 `<pad>` 占据的词元位置所占比例，以及权重为零的预测槽位所占比例。
+    1. 在 $n$ 个位置上的自注意力（self-attention）要计算 $n^2$ 个注意力得分（score）。估计其中涉及填充位置的注意力得分所占比例。
+    1. 按长度把样本排序，分成大小为 512 的小批量，每个小批量只填充到其中最长的那条序列。计算在这种方案里，涉及填充位置的注意力得分所占比例。
+1. `_get_next_sentence` 抽取负样本的第二句时，先均匀随机地选择一个段落，再在该段落里均匀随机地选择一个句子。
+    1. 语料里有 $P$ 个段落时，抽到某个含 $n$ 个句子的段落里一个给定句子的概率是多少？与在语料的全部句子里均匀抽取相比，结果如何？
+    1. 由 `paragraphs` 计算：正样本和负样本的第二句所来自的那个段落，平均各有多少个句子。
+    1. 负样本的两个句子几乎总是来自不同的文章（article）。解释分类器（classifier）这时可以怎样不去检查第二句是否紧跟第一句，就把下一句预测做出来，并提出能够去掉这条捷径（shortcut）的负样本。
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/389)
+[讨论](https://d2l.discourse.group/t/389)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/1496)
+[讨论](https://d2l.discourse.group/t/1496)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/1496)
+[讨论](https://d2l.discourse.group/t/1496)
 :end_tab:
 
 :begin_tab:`tensorflow`
-[Discussions](https://d2l.discourse.group/t/1496)
+[讨论](https://d2l.discourse.group/t/1496)
 :end_tab:
 
 <!-- slides -->
 
-::: {.slide title="BERT Pretraining Data"}
-The previous deck specified BERT's *model*. This one
-specifies the *data*: how to turn raw text into the
-(masked tokens, NSP label, segment IDs, valid lengths)
-tuples that the pretraining loop expects.
+::: {.slide title="BERT 的预训练数据（BERT Pretraining Data）"}
+上一组幻灯片规定了 BERT 的*模型*。这一组规定*数据*：怎样把原始文本变成预训练循环所期望的元组（tuple），也就是被掩盖的词元、NSP 标签、片段编号和有效长度（valid length）。
 
-We use **WikiText-2** — a small, readable Wikipedia
-subset. Real BERT was pretrained on BookCorpus + English
-Wikipedia (~3.3B tokens); the recipe is identical, just
-scaled up.
+我们使用 **WikiText-2**，一份小而可读的维基百科子集。真正的 BERT 在 BookCorpus 加英文维基百科上预训练（大约 33 亿个词元）；做法相同，只是规模更大。
 :::
 
-::: {.slide title="Read WikiText-2"}
-WikiText-2 keeps punctuation, case, and numbers. The loader
-returns paragraphs as sentence lists so NSP can sample adjacent
-or random sentence pairs:
+::: {.slide title="读取 WikiText-2（Read WikiText-2）"}
+WikiText-2 保留标点、大小写和数字。加载器把段落作为句子列表返回，于是下一句预测可以抽取相邻的句对（sentence pair），也可以抽取随机的句对：
 
 @bert-dataset-the-dataset-for-pretraining-bert-1
 
@@ -712,10 +611,8 @@ or random sentence pairs:
 @bert-dataset-the-dataset-for-pretraining-bert-2
 :::
 
-::: {.slide title="Generating NSP examples"}
-For each sentence, with probability 0.5 pair it with the
-*next* sentence (`is_next=1`); otherwise pair with a
-*random* sentence (`is_next=0`):
+::: {.slide title="生成 NSP 样本（Generating NSP examples）"}
+对每个句子，以概率 0.5 把它和*下一*句配对（`is_next=1`）；否则和一句*随机*的句子配对（`is_next=0`）：
 
 @bert-dataset-generating-the-next-sentence-prediction-task-1
 
@@ -724,13 +621,12 @@ For each sentence, with probability 0.5 pair it with the
 @bert-dataset-generating-the-next-sentence-prediction-task-2
 :::
 
-::: {.slide title="Generating Masked LM labels"}
-Pick 15% of token positions. For those:
+::: {.slide title="生成掩码语言建模的标签（Generating Masked LM labels）"}
+选出 15% 的词元位置。对这些位置：
 
-- 80%: replace with `<mask>`.
-- 10%: replace with a random token.
-- 10%: leave the original (so the model can't tell which
-  position was selected for prediction).
+- 80%：换成 `<mask>`。
+- 10%：换成一个随机词元。
+- 10%：保留原来的词元，于是模型无法分辨哪个位置被选来做预测。
 
 @bert-dataset-generating-the-masked-language-modeling-task-1
 
@@ -739,33 +635,26 @@ Pick 15% of token positions. For those:
 @bert-dataset-generating-the-masked-language-modeling-task-2
 :::
 
-::: {.slide title="Padding"}
-Pad to the batch max length; track `valid_lens` for
-attention masking; pad MLM labels with zero so the loss
-ignores them:
+::: {.slide title="填充（Padding）"}
+填充到该批量的最大长度；用 `valid_lens` 做跟踪，以便施加注意力掩码（mask）；掩码语言建模的标签用零来填充，使损失（loss）忽略它们：
 
 @bert-dataset-transforming-text-into-the-pretraining-dataset-1
 :::
 
-::: {.slide title="Custom Dataset class"}
-Wraps the per-example generators into a `__getitem__`
-interface — the standard PyTorch / framework idiom:
+::: {.slide title="定制的 Dataset 类（Custom Dataset class）"}
+把逐个样本的生成器包进 `__getitem__` 接口。这是 PyTorch 以及各个框架（framework）里的标准写法：
 
 @bert-dataset-transforming-text-into-the-pretraining-dataset-2
 :::
 
-::: {.slide title="Loader factory"}
-Download corpus → tokenize → generate NSP + MLM pairs →
-Data loader:
+::: {.slide title="加载器工厂（Loader factory）"}
+下载语料，然后分词，再生成下一句预测与掩码语言建模的句对，最后做成数据加载器（data loader）：
 
 @bert-dataset-transforming-text-into-the-pretraining-dataset-3
 :::
 
-::: {.slide title="Inspect a minibatch"}
-Verify shapes: `tokens`, `segments`, `valid_lens`,
-`pred_positions`, `mlm_weights`, `mlm_labels`,
-`nsp_labels`. `mlm_weights` marks which padded prediction
-slots should contribute to the MLM loss:
+::: {.slide title="查看一个小批量（Inspect a minibatch）"}
+核对这些张量（tensor）的形状：`tokens`、`segments`、`valid_lens`、`pred_positions`、`mlm_weights`、`mlm_labels`、`nsp_labels`。`mlm_weights` 标出哪些被填充的预测槽位应当计入掩码语言建模的损失：
 
 @bert-dataset-transforming-text-into-the-pretraining-dataset-4
 
@@ -774,13 +663,8 @@ slots should contribute to the MLM loss:
 @bert-dataset-transforming-text-into-the-pretraining-dataset-5
 :::
 
-::: {.slide title="Recap"}
-- A BERT minibatch carries seven tensors: tokens,
-  segments, valid_lens, masked positions, MLM weights,
-  MLM labels, NSP label.
-- 15% MLM masking with the 80/10/10 split is the original
-  recipe; modern variants (RoBERTa) drop NSP, increase
-  masking, and dynamic-mask each epoch.
-- Pretraining BERT for real takes 16+ TPU/GPU-days; the
-  WikiText-2 demo is small enough to play with.
+::: {.slide title="回顾（Recap）"}
+- 一个 BERT 小批量带有七个张量：词元、片段、`valid_lens`、被掩盖的位置、掩码语言建模的权重、掩码语言建模的标签，以及 NSP 标签。
+- 掩盖 15% 的词元，再按 80/10/10 划分，这是原始的做法。现代的变体（RoBERTa）去掉下一句预测，提高掩盖比例，并且每一轮（epoch）都动态掩盖。
+- 真正地预训练 BERT 需要 16 个以上的 TPU 日或 GPU 日；WikiText-2 上的演示小到可以拿来试手。
 :::

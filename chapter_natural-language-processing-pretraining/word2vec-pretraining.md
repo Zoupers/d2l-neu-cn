@@ -563,7 +563,7 @@ get_similar_tokens('chip', 3, embed_v)
 
 $$\mathcal{L} = -\log \sigma(\mathbf{u}_{c+}^\top \mathbf{v}_w) - \sum_{c-} \log \sigma(-\mathbf{u}_{c-}^\top \mathbf{v}_w).$$
 
-这是二元分类，用来把真实的（中心词，上下文）对和负例分开。代价低，极易并行（embarrassingly parallel），在 CPU 上训练得很快。收敛之后，$\mathbf{v}_w$（或者 $\mathbf{u}_w$，或者二者之和）就是词嵌入。
+这是二分类（binary classification），用来把真实的（中心词，上下文）对和负例分开。代价低，极易并行（embarrassingly parallel），在 CPU 上训练得很快。收敛之后，$\mathbf{v}_w$（或者 $\mathbf{u}_w$，或者二者之和）就是词嵌入。
 :::
 
 ::: {.slide title="准备（Setup）"}
@@ -612,7 +612,7 @@ $$\mathcal{L} = -\log \sigma(\mathbf{u}_{c+}^\top \mathbf{v}_w) - \sum_{c-} \log
 :::
 
 ::: {.slide title="训练循环（Training Loop）"}
-标准的随机梯度下降（stochastic gradient descent, SGD）；CPU 就够用，因为模型很小，时间主要花在加载数据上。报告出来的损失，是真实上下文对和负样本上下文对上的二元分类损失：
+标准的随机梯度下降（stochastic gradient descent, SGD）；CPU 就够用，因为模型很小，时间主要花在加载数据上。报告出来的损失，是真实上下文对和负样本上下文对上的二分类损失：
 
 @word2vec-pretraining-defining-the-training-loop-1
 
@@ -631,5 +631,5 @@ $$\mathcal{L} = -\log \sigma(\mathbf{u}_{c+}^\top \mathbf{v}_w) - \sum_{c-} \log
 - 跳元模型加上负采样，就是用二元交叉熵，在（中心词，上下文）对上为每个词训练两个嵌入。
 - 代价低，可以并行，不必在整个词表上做 softmax。
 - 得到的是带有语义结构的稠密（dense）词向量（$\mathbf{v}_\text{king} - \mathbf{v}_\text{man} + \mathbf{v}_\text{woman} \approx \mathbf{v}_\text{queen}$）。
-- 若论当前最优（state of the art），它已经过时了：BERT 和上下文嵌入（contextual embedding）占主导。作为小型分类器的输入，以及作为教学例子，它仍然有用。
+- 若论当时的最优结果（state of the art），它已经过时了：BERT 和上下文嵌入（contextual embedding）占主导。作为小型分类器的输入，以及作为教学例子，它仍然有用。
 :::

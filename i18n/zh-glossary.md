@@ -506,7 +506,7 @@
 |---|---|
 | natural language processing, NLP | 自然语言处理（natural language processing, NLP） |
 | downstream | 下游（downstream） |
-| representation | 表征（representation） |
+| representation | 表征（representation）；预训练章里词和文本的表示写「表示」，与「用……表示」放在一起。同一文件里不要混用 |
 | representation learning | 表征学习（representation learning） |
 | architecture | 架构（architecture） |
 | machine translation | 机器翻译（machine translation） |
@@ -690,3 +690,39 @@
 | signature | 函数签名（signature） |
 | name collision | 同名冲突（name collision） |
 | release（发布版图书） | 发布版（release） |
+
+## 自然语言处理：预训练（word2vec）
+
+| 英文 | 中文 |
+|---|---|
+| self-supervised learning | 自监督学习（self-supervised learning） |
+| labeling | 标注（labeling） |
+| upstream | 上游（upstream） |
+| dictionary | 词表（dictionary）；与 vocabulary 同一译法，不要写成「词典」 |
+| feature vector | 特征向量（feature vector） |
+| conditional probability | 条件概率（conditional probability） |
+| conditional independence | 条件独立（conditional independence） |
+| likelihood function | 似然函数（likelihood function） |
+| approximate training | 近似训练（approximate training） |
+| objective function | 目标函数（objective function） |
+| positive example | 正例（positive example） |
+| negative example | 负例（negative example） |
+| joint probability | 联合概率（joint probability） |
+| hierarchical softmax | 层序 softmax（hierarchical softmax）；softmax 不另译 |
+| binary tree | 二叉树（binary tree） |
+| leaf node | 叶节点（leaf node） |
+| non-leaf node | 非叶节点（non-leaf node） |
+| root node | 根节点（root node） |
+| left child | 左子节点（left child） |
+| pointwise mutual information | 点互信息（pointwise mutual information） |
+| co-occur | 共现（co-occur） |
+| subsampling | 下采样（subsampling）；指丢掉高频词。卷积的 downsampling 也译「下采样」 |
+| unnormalized | 未归一化（unnormalized） |
+| content word | 实义词（content word） |
+| data pipeline | 数据流水线（data pipeline） |
+| embedding layer | 嵌入层（embedding layer） |
+| batch matrix multiplication | 批量矩阵乘法（batch matrix multiplication） |
+| forward propagation | 前向传播；与 forward pass 同一译法 |
+| binary cross-entropy | 二元交叉熵（binary cross-entropy） |
+| binary entropy | 二元熵（binary entropy） |
+| embarrassingly parallel | 极易并行（embarrassingly parallel） |

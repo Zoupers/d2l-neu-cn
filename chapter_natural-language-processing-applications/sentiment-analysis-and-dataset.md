@@ -1,45 +1,9 @@
-# Sentiment Analysis and the Dataset
+# 情感分析与数据集（Sentiment Analysis and the Dataset）
 :label:`sec_sentiment`
 
+随着在线社交媒体和评论平台激增，大量带观点的数据（opinionated data）被记录下来，为支持决策过程提供了很大的潜力。*情感分析*研究人们在自己所写文本中的情感，例如产品评论、博客留言和论坛讨论。它的应用领域差别很大，包括政治（例如分析公众对政策的情感）、金融（例如分析市场的情感）和市场营销（例如产品研究与品牌管理）。
 
-With the proliferation of online social media
-and review platforms,
-a plethora of
-opinionated data
-has been logged,
-bearing great potential for
-supporting decision making processes.
-*Sentiment analysis*
-studies people's sentiments
-in their produced text,
-such as product reviews,
-blog comments,
-and
-forum discussions.
-It enjoys wide applications
-to fields as diverse as 
-politics (e.g., analysis of public sentiments towards policies),
-finance (e.g., analysis of sentiments of the market),
-and 
-marketing (e.g., product research and brand management).
-
-Since sentiments
-can be categorized
-as discrete polarities or scales (e.g., positive and negative),
-we can consider 
-sentiment analysis 
-as a text classification task,
-which transforms a varying-length text sequence
-into a fixed-length text category.
-In this chapter,
-we will use Stanford's [large movie review dataset](https://ai.stanford.edu/%7Eamaas/data/sentiment/)
-for sentiment analysis. 
-It consists of a training set and a testing set, 
-each containing 25000 movie reviews downloaded from IMDb.
-In both datasets, 
-there are an equal number of 
-"positive" and "negative" labels,
-indicating different sentiment polarities.
+情感可以分成离散的极性（polarity）或等级（scale）（例如正面（positive）和负面（negative）），因此可以把情感分析看成一个文本分类（text classification）任务：它把一条变长的文本序列（sequence）变换成一个定长的文本类别（category）。本章将使用斯坦福（Stanford）的[大型电影评论数据集](https://ai.stanford.edu/%7Eamaas/data/sentiment/)做情感分析。它由一个训练集（training set）和一个测试集（testing set）组成，各含 25,000 条从 IMDb 下载的电影评论。两个数据集里，"positive" 和 "negative" 标签（label）的数量相等，表示不同的情感极性。
 
 ```{.python .input #sentiment-analysis-and-dataset-sentiment-analysis-and-the-dataset}
 #@tab mxnet
@@ -84,10 +48,9 @@ from d2l import tensorflow as d2l
 import os
 ```
 
-##  Reading the Dataset
+## 读取数据集（Reading the Dataset）
 
-First, download and extract this IMDb review dataset
-in the path `../data/aclImdb`.
+首先，把这个 IMDb 评论数据集下载并解压到路径 `../data/aclImdb`。
 
 ```{.python .input #sentiment-analysis-and-dataset-reading-the-dataset-1}
 #@save
@@ -97,7 +60,7 @@ d2l.DATA_HUB['aclImdb'] = (d2l.DATA_URL + 'aclImdb_v1.tar.gz',
 data_dir = d2l.download_extract('aclImdb', 'aclImdb')
 ```
 
-Next, read the training and test datasets. Each example is a review and its label: 1 for "positive" and 0 for "negative".
+接下来读取训练数据集和测试数据集。每个样本是一条评论及其标签：1 表示 "positive"，0 表示 "negative"。
 
 ```{.python .input #sentiment-analysis-and-dataset-reading-the-dataset-2}
 #@save
@@ -120,20 +83,16 @@ for x, y in zip(train_data[0][:3], train_data[1][:3]):
     print('label:', y, 'review:', x[:60])
 ```
 
-## Preprocessing the Dataset
+## 预处理数据集（Preprocessing the Dataset）
 
-Treating each word as a token
-and filtering out words that appear less than 5 times,
-we create a vocabulary out of the training dataset.
+把每个词当作一个词元（token），并滤掉出现次数少于 5 次的词，我们从训练数据集建立词表（vocabulary）。
 
 ```{.python .input #sentiment-analysis-and-dataset-preprocessing-the-dataset-1}
 train_tokens = d2l.tokenize(train_data[0], token='word')
 vocab = d2l.Vocab(train_tokens, min_freq=5, reserved_tokens=['<pad>'])
 ```
 
-After tokenization,
-let's plot the histogram of
-review lengths in tokens.
+分词（tokenization）之后，我们来画评论长度（以词元计）的直方图（histogram）。
 
 ```{.python .input #sentiment-analysis-and-dataset-preprocessing-the-dataset-2}
 d2l.set_figsize()
@@ -142,15 +101,7 @@ d2l.plt.ylabel('count')
 d2l.plt.hist([len(line) for line in train_tokens], bins=range(0, 1000, 50));
 ```
 
-As we expected,
-the reviews have varying lengths.
-To process
-a minibatch of such reviews at each time,
-we set the length of each review to 500 with truncation and padding,
-which is similar to 
-the preprocessing step 
-for the machine translation dataset
-in :numref:`sec_seq2seq`.
+正如所料，这些评论长短不一。为了每次处理这样一个小批量（minibatch），我们用截断（truncation）和填充（padding）把每条评论的长度设为 500，这与 :numref:`sec_seq2seq` 里机器翻译（machine translation）数据集的预处理（preprocessing）步骤相似。
 
 ```{.python .input #sentiment-analysis-and-dataset-preprocessing-the-dataset-3}
 num_steps = 500  # sequence length
@@ -159,10 +110,9 @@ train_features = d2l.tensor([d2l.truncate_pad(
 print(train_features.shape)
 ```
 
-## Creating Data Iterators
+## 创建数据迭代器（Creating Data Iterators）
 
-Now we can create data iterators.
-At each iteration, a minibatch of examples are returned.
+现在可以创建数据迭代器（data iterator）。每次迭代返回一个小批量样本。
 
 ```{.python .input #sentiment-analysis-and-dataset-creating-data-iterators}
 #@tab mxnet
@@ -204,10 +154,9 @@ for X, y in train_iter:
 print('# batches:', len(train_iter))
 ```
 
-## Putting It All Together
+## 整合起来（Putting It All Together）
 
-Last, we wrap up the above steps into the `load_data_imdb` function.
-It returns training and test data iterators and the vocabulary of the IMDb review dataset.
+最后，把上面这些步骤收进 `load_data_imdb` 函数。它返回 IMDb 评论数据集的训练与测试数据迭代器，以及词表。
 
 ```{.python .input #sentiment-analysis-and-dataset-putting-it-all-together}
 #@tab mxnet
@@ -301,59 +250,51 @@ def load_data_imdb(batch_size, num_steps=500):
     return train_iter, test_iter, vocab
 ```
 
-## Summary
+## 小结
 
-* Sentiment analysis studies people's sentiments in their produced text, which is considered as a text classification problem that transforms a varying-length text sequence
-into a fixed-length text category.
-* After preprocessing, we can load Stanford's large movie review dataset (IMDb review dataset) into data iterators with a vocabulary.
-
-
-## Exercises
+* 情感分析研究人们在自己所写文本中的情感，可以看成一个文本分类问题：它把一条变长的文本序列变换成一个定长的文本类别。
+* 预处理之后，可以把斯坦福的大型电影评论数据集（IMDb 评论数据集）装进带词表的数据迭代器。
 
 
-1. What hyperparameters in this section can we modify to accelerate training sentiment analysis models?
-1. The vocabulary built in the preprocessing cell reserves the token `<pad>`, but the one built inside `load_data_imdb` does not. Find the index that `load_data_imdb` uses for padding and the other token that has the same index. Report the fraction of positions in the training features built by `load_data_imdb` that hold this index, separately for padding and for words that occur fewer than 5 times. Explain why a model trained on these features cannot tell the end of a short review from a rare word, and change `load_data_imdb` so that the two receive different indices.
-1. With `num_steps = 500`, compute the fraction of positions in `train_features` that are padding and the fraction of reviews that are truncated. An RNN or a CNN processes every position, so a padding position costs as much computation as a word. Pad each minibatch of 64 reviews only to the length of its longest review (at most 500 tokens) and report the padding fraction twice: for minibatches drawn after shuffling, and for minibatches of reviews sorted by length. Explain the difference between the two numbers, and describe how to group reviews by length while still presenting the minibatches in random order.
-1. Can you implement a function to load the dataset of [Amazon reviews](https://snap.stanford.edu/data/web-Amazon.html) into data iterators and labels for sentiment analysis?
-1. Build a bag-of-words baseline: a linear classifier that assigns each vocabulary token a learned vector of two scores and predicts the class with the larger average score over the non-padding positions of a review. This is softmax regression (:numref:`sec_softmax`) on the relative word frequencies of the review. Train it on the iterators returned by `load_data_imdb` and report its test accuracy. Then list the 10 tokens with the largest and the 10 with the smallest difference between their positive and negative scores, among tokens that occur at least 100 times in the training set.
+## 练习
+
+1. 本节有哪些超参数（hyperparameter）可以修改，以加速情感分析模型（model）的训练（training）？
+1. 预处理那个单元里建立的词表保留了词元 `<pad>`，但 `load_data_imdb` 内部建立的词表没有。找出 `load_data_imdb` 用来填充的下标，以及共用这个下标的另一个词元。分别就填充、以及出现次数少于 5 次的词，报告 `load_data_imdb` 所建训练特征（feature）里持有该下标的位置所占的比例。解释为什么在这些特征上训练的模型无法把一条短评论的结尾和生僻词区分开，并修改 `load_data_imdb`，使二者得到不同的下标。
+1. 取 `num_steps = 500`，计算 `train_features` 里填充位置所占的比例，以及被截断的评论所占的比例。循环神经网络（recurrent neural network, RNN）或卷积神经网络（convolutional neural network, CNN）会处理每一个位置，因此一个填充位置和词一样费计算。把每个含 64 条评论的小批量只填充到该小批量里最长评论的长度（至多 500 个词元），并报告两次填充比例：打乱之后抽出的小批量，以及按长度排序后的小批量。解释这两个数为什么不同，并说明怎样按长度把评论分组，同时仍然以随机顺序给出小批量。
+1. 你能实现一个函数，把[亚马逊评论](https://snap.stanford.edu/data/web-Amazon.html)的数据集装进用于情感分析的数据迭代器和标签吗？
+1. 建立一个词袋（bag-of-words）基线（baseline）：一个线性分类器（linear classifier），它给词表中的每个词元分配一个学到的、含两个得分（score）的向量（vector），并在评论的非填充位置上，用平均得分较大的那个类别（class）做预测。这就是在评论的相对词频（relative word frequency）上做 softmax 回归（softmax regression）（:numref:`sec_softmax`）。在 `load_data_imdb` 返回的迭代器上训练它，并报告测试准确率（accuracy）。然后在训练集里至少出现 100 次的词元中，列出正面得分与负面得分之差最大的 10 个词元，以及最小的 10 个词元。
 
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/391)
+[讨论](https://d2l.discourse.group/t/391)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/1387)
+[讨论](https://d2l.discourse.group/t/1387)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/1387)
+[讨论](https://d2l.discourse.group/t/1387)
 :end_tab:
 
 :begin_tab:`tensorflow`
-[Discussions](https://d2l.discourse.group/t/1387)
+[讨论](https://d2l.discourse.group/t/1387)
 :end_tab:
 
 <!-- slides -->
 
-::: {.slide title="Sentiment Analysis Data"}
-**Sentiment analysis** — predict positive/negative from a
-movie review. Classic text-classification benchmark; the
-hello-world for applying deep learning to NLP.
+::: {.slide title="情感分析数据（Sentiment Analysis Data）"}
+**情感分析**：根据一条电影评论预测正面或负面。这是经典的文本分类基准（benchmark），也是把深度学习（deep learning）用到自然语言处理（natural language processing, NLP）上的入门例子。
 
-This chapter uses **IMDb**: 25k positive + 25k negative
-movie reviews, balanced. The next two decks build an RNN
-and a CNN classifier on top of this pipeline; the deck
-after fine-tunes BERT on it.
+本章使用 **IMDb**：25,000 条正面加 25,000 条负面的电影评论，两类数量平衡。接下来的两套幻灯片在这条流水线上分别搭建一个循环神经网络分类器和一个卷积神经网络分类器；再往后的一套则在其上微调（fine-tuning）BERT。
 
-This deck is just the data plumbing.
+这一套只讲数据管道。
 
 @sentiment-analysis-and-dataset-sentiment-analysis-and-the-dataset
 :::
 
-::: {.slide title="Reading IMDb"}
-Each review is a separate text file. Walk the directory,
-one folder per label:
+::: {.slide title="读取 IMDb（Reading IMDb）"}
+每条评论是一个单独的文本文件。遍历目录，每个标签一个文件夹：
 
 @sentiment-analysis-and-dataset-reading-the-dataset-1
 
@@ -362,9 +303,8 @@ one folder per label:
 @sentiment-analysis-and-dataset-reading-the-dataset-2
 :::
 
-::: {.slide title="Preprocessing"}
-Tokenize words, build a vocabulary with frequency cutoff,
-truncate or pad each review to a fixed length:
+::: {.slide title="预处理（Preprocessing）"}
+把词分成词元，按词频下限（frequency cutoff）建立词表，再把每条评论截断或填充到固定长度：
 
 @sentiment-analysis-and-dataset-preprocessing-the-dataset-1
 
@@ -377,7 +317,7 @@ truncate or pad each review to a fixed length:
 @sentiment-analysis-and-dataset-preprocessing-the-dataset-3
 :::
 
-::: {.slide title="Data loaders"}
+::: {.slide title="数据加载器（Data Loaders）"}
 @sentiment-analysis-and-dataset-creating-data-iterators
 
 . . .
@@ -385,10 +325,8 @@ truncate or pad each review to a fixed length:
 @sentiment-analysis-and-dataset-putting-it-all-together
 :::
 
-::: {.slide title="Recap"}
-- IMDb: 25k+25k movie reviews, binary sentiment.
-- Standard preprocessing: tokenize, build vocab,
-  truncate/pad, batch.
-- Output: `(token_ids, label)` minibatches, ready for
-  the RNN, CNN, and BERT classifiers in the next decks.
+::: {.slide title="回顾（Recap）"}
+- IMDb：25,000 加 25,000 条电影评论，二分类情感。
+- 标准预处理：分词、建立词表、截断或填充、再按批量（batch）装好。
+- 输出是 `(token_ids, label)` 小批量，供接下来几套幻灯片里的循环神经网络、卷积神经网络和 BERT 分类器（classifier）使用。
 :::

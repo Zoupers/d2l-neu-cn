@@ -1,33 +1,9 @@
-# Sentiment Analysis: Using Recurrent Neural Networks
+# 情感分析：使用循环神经网络（Sentiment Analysis: Using Recurrent Neural Networks）
 :label:`sec_sentiment_rnn`
 
+和词相似度（word similarity）与类比（analogy）任务一样，预训练词向量（word vector）也可以用到情感分析上。:numref:`sec_sentiment` 里的 IMDb 评论数据集并不大，用在大规模语料库（corpus）上预训练（pretraining）的文本表征（representation），可以减轻模型（model）的过拟合（overfitting）。作为一个具体例子，如 :numref:`fig_nlp-map-sa-rnn` 所示，我们将用预训练的全局向量（global vectors for word representation, GloVe）模型表示每个词元（token），再把这些词元表征送进一个多层的双向（bidirectional）循环神经网络，得到文本序列（sequence）的表征，并把它变换成情感分析的输出 :cite:`Maas.Daly.Pham.ea.2011`。对同一个下游（downstream）应用，我们稍后会考虑另一种架构（architecture）选择。
 
-
-Like word similarity and analogy tasks,
-we can also apply pretrained word vectors
-to sentiment analysis.
-Since the IMDb review dataset
-in :numref:`sec_sentiment`
-is not very big,
-using text representations
-that were pretrained
-on large-scale corpora
-may reduce overfitting of the model.
-As a specific example
-illustrated in :numref:`fig_nlp-map-sa-rnn`,
-we will represent each token
-using the pretrained GloVe model,
-and feed these token representations
-into a multilayer bidirectional RNN
-to obtain the text sequence representation,
-which will
-be transformed into 
-sentiment analysis outputs :cite:`Maas.Daly.Pham.ea.2011`.
-For the same downstream application,
-we will consider a different architectural
-choice later.
-
-![This section feeds pretrained GloVe to an RNN-based architecture for sentiment analysis.](../img/nlp-map-sa-rnn.svg)
+![本节把预训练的 GloVe 送进一个基于循环神经网络的架构，做情感分析。](../img/nlp-map-sa-rnn.svg)
 :label:`fig_nlp-map-sa-rnn`
 
 ```{.python .input #sentiment-analysis-rnn-sentiment-analysis-using-recurrent-neural-networks}
@@ -104,30 +80,9 @@ train_iter = (train_iter.unbatch()
               .batch(batch_size))
 ```
 
-## Representing Single Text with RNNs
+## 用循环神经网络表示单条文本（Representing Single Text with RNNs）
 
-In text classification tasks,
-such as sentiment analysis,
-a varying-length text sequence 
-will be transformed into fixed-length categories.
-In the following `BiRNN` class,
-while each token of a text sequence
-gets its individual
-pretrained GloVe
-representation via the embedding layer
-(`self.embedding`),
-the entire sequence
-is encoded by a bidirectional RNN (`self.encoder`).
-More concretely,
-the hidden states (at the last layer)
-of the bidirectional LSTM
-at both the initial and final time steps
-are concatenated 
-as the representation of the text sequence.
-This single text representation
-is then transformed into output categories
-by a fully connected layer (`self.decoder`)
-with two outputs ("positive" and "negative").
+在文本分类（text classification）任务里，例如情感分析，一条变长的文本序列会被变换成定长的类别（category）。在下面的 `BiRNN` 类中，文本序列的每个词元都经由嵌入（embedding）层（`self.embedding`）得到各自的预训练 GloVe 表征，整条序列则由一个双向循环神经网络（`self.encoder`）编码。更具体地说，把双向长短期记忆（bidirectional long short-term memory, BiLSTM）最后一层在初始时间步（time step）和最终时间步的隐藏状态（hidden state）拼接（concatenation）起来，作为这条文本序列的表征。这个单条文本表征再由一个有两个输出（"positive" 与 "negative"）的全连接层（fully connected layer）（`self.decoder`）变换成输出类别。
 
 ```{.python .input #sentiment-analysis-rnn-representing-single-text-with-rnns-1}
 #@tab mxnet
@@ -258,7 +213,7 @@ class BiRNN(d2l.Classifier):
         return outs
 ```
 
-Let's construct a bidirectional RNN with two hidden layers to represent single text for sentiment analysis.
+我们来构建一个有两个隐藏层（hidden layer）的双向循环神经网络，用它表示单条文本，做情感分析。
 
 ```{.python .input #sentiment-analysis-rnn-representing-single-text-with-rnns-2}
 embed_size, num_hiddens, num_layers, devices = 100, 100, 2, d2l.try_all_gpus()
@@ -300,27 +255,22 @@ dummy_input = tf.zeros((1, 500), dtype=tf.int32)
 net(dummy_input)
 ```
 
-## Loading Pretrained Word Vectors
+## 加载预训练词向量（Loading Pretrained Word Vectors）
 
-Below we load the pretrained 100-dimensional (needs to be consistent with `embed_size`) GloVe embeddings for tokens in the vocabulary.
+下面加载词表（vocabulary）中各词元的、预训练的 100 维 GloVe 嵌入（须与 `embed_size` 一致）。
 
 ```{.python .input #sentiment-analysis-rnn-loading-pretrained-word-vectors-1}
 glove_embedding = d2l.TokenEmbedding('glove.6b.100d')
 ```
 
-Print the shape of the vectors
-for all the tokens in the vocabulary.
+打印词表中全部词元的向量形状。
 
 ```{.python .input #sentiment-analysis-rnn-loading-pretrained-word-vectors-2}
 embeds = glove_embedding[vocab.idx_to_token]
 embeds.shape
 ```
 
-We use these pretrained
-word vectors
-to represent tokens in the reviews
-and will not update
-these vectors during training.
+我们用这些预训练词向量表示评论中的词元，训练（training）过程中不更新这些向量。
 
 ```{.python .input #sentiment-analysis-rnn-loading-pretrained-word-vectors-3}
 #@tab mxnet
@@ -347,9 +297,9 @@ net.embedding.set_weights([np.array(embeds)])
 net.embedding.trainable = False
 ```
 
-## Training and Evaluating the Model
+## 训练并评价模型（Training and Evaluating the Model）
 
-Now we can train the bidirectional RNN for sentiment analysis.
+现在可以训练这个用于情感分析的双向循环神经网络。
 
 ```{.python .input #sentiment-analysis-rnn-training-and-evaluating-the-model-1}
 #@tab mxnet
@@ -421,7 +371,7 @@ net.fit(train_iter, validation_data=test_iter, epochs=num_epochs,
         verbose=2)
 ```
 
-We define the following function to predict the sentiment of a text sequence using the trained model `net`.
+我们定义下面的函数，用训练好的模型 `net` 预测一条文本序列的情感。
 
 ```{.python .input #sentiment-analysis-rnn-training-and-evaluating-the-model-2}
 #@tab mxnet
@@ -464,7 +414,7 @@ def predict_sentiment(net, vocab, sequence):
     return 'positive' if int(label[0]) == 1 else 'negative'
 ```
 
-Finally, let's use the trained model to predict the sentiment for two simple sentences.
+最后，用训练好的模型预测两个简单句子的情感。
 
 ```{.python .input #sentiment-analysis-rnn-training-and-evaluating-the-model-3}
 #@tab mxnet, pytorch
@@ -496,74 +446,64 @@ predict_sentiment(net, vocab, 'this movie is so bad')
 predict_sentiment(net, vocab, 'this movie is so bad')
 ```
 
-## Summary
+## 小结
 
-* Pretrained word vectors can represent individual tokens in a text sequence.
-* Bidirectional RNNs can represent a text sequence, such as via the concatenation of its hidden states at the initial and final time steps. This single text representation can be transformed into categories using a fully connected layer.
+* 预训练词向量可以表示文本序列中的各个词元。
+* 双向循环神经网络可以表示一条文本序列，例如把它在初始时间步和最终时间步的隐藏状态拼接起来。这个单条文本表征可以用全连接层变换成类别。
 
 
+## 练习
 
-## Exercises
-
-1. Increase the number of epochs. Can you improve the training and testing accuracies? How about tuning other hyperparameters?
-1. Use larger pretrained word vectors, such as 300-dimensional GloVe embeddings. Does it improve classification accuracy?
-1. `glove_embedding` returns the zero vector for every token that GloVe does not contain, and the embedding layer is frozen, so these tokens pass no information to the LSTM. Count the rows of `embeds` that are zero and the fraction of token occurrences in the training reviews that map to them. List the 20 most frequent such tokens and explain why GloVe lacks them. Then build `embeds` from each vocabulary token in lowercase with leading and trailing punctuation removed, keeping `vocab` unchanged, and report the two numbers and the test accuracy again.
-1. Can we improve the classification accuracy by using the spaCy tokenization? You need to install spaCy (`pip install spacy`) and install the English package (`python -m spacy download en_core_web_sm`). In the code, first, import spaCy (`import spacy`). Then, load the spaCy English package (`spacy_en = spacy.load('en_core_web_sm')`). Finally, define the function `def tokenizer(text): return [tok.text for tok in spacy_en.tokenizer(text)]` and replace the original `tokenizer` function. Note the different forms of phrase tokens in GloVe and spaCy. For example, the phrase token "new york" takes the form of "new-york" in GloVe and the form of "new york" after the spaCy tokenization.
-1. `BiRNN` represents a review by the top-layer outputs at the first and the last time step, and `load_data_imdb` pads each review at the end to 500 tokens.
-    1. For a single-layer bidirectional LSTM and a review of $L < 500$ tokens, state for each of the four blocks of `encoding` (forward and backward state at the first and the last time step) which input positions it has read. Which block is the same for all reviews shorter than 500 tokens?
-    1. Explain why in the section's two-layer model, whose second layer reads both directions of the first, no block is the same for all short reviews. Identify the blocks that receive the review's content only through $500 - L$ steps of padding.
-    1. Change `forward` to use the outputs at the first token and at the last token of the review instead of the last time step. Find each review's length from its last non-padding position (padding and `<unk>` share index 0 in `load_data_imdb`, so counting nonzero entries is not enough), train with the section's hyperparameters, and report the test accuracy next to that of the original model.
+1. 增加轮数（epoch）。训练准确率（accuracy）和测试准确率能提高吗？调整其他超参数（hyperparameter）又如何？
+1. 换用更大的预训练词向量，例如 300 维的 GloVe 嵌入。分类准确率会提高吗？
+1. `glove_embedding` 对 GloVe 未收录的每个词元都返回零向量（zero vector），而嵌入层是冻结（frozen）的，因此这些词元不会向 LSTM 传递任何信息。统计 `embeds` 中为零的行数，以及训练评论里映射到这些行的词元出现次数所占的比例。列出这样的词元里出现最多的 20 个，并解释 GloVe 为什么没有它们。然后在不改动 `vocab` 的前提下，把每个词表词元变成小写并去掉首尾标点，再据此构建 `embeds`，重新报告这两个数和测试准确率。
+1. 用 spaCy 的分词（tokenization）能提高分类准确率吗？需要安装 spaCy（`pip install spacy`），并安装英语包（`python -m spacy download en_core_web_sm`）。代码里先导入 spaCy（`import spacy`），再加载 spaCy 的英语包（`spacy_en = spacy.load('en_core_web_sm')`），最后定义函数 `def tokenizer(text): return [tok.text for tok in spacy_en.tokenizer(text)]`，替换原来的 `tokenizer` 函数。注意 GloVe 和 spaCy 里短语词元（phrase token）的形式不同。例如短语词元 "new york" 在 GloVe 里是 "new-york"，经过 spaCy 分词之后是 "new york"。
+1. `BiRNN` 用最上层在第一个时间步和最后一个时间步的输出表示一条评论，而 `load_data_imdb` 把每条评论在末尾填充（padding）到 500 个词元。
+    1. 对单层双向 LSTM 和一条 $L < 500$ 个词元的评论，说明 `encoding` 的四块（第一个时间步和最后一个时间步上的前向（forward）状态与后向（backward）状态）各自读过哪些输入位置。哪一块对所有短于 500 个词元的评论都相同？
+    1. 本节的两层模型里，第二层读的是第一层的两个方向。解释为什么这时没有任何一块对所有短评论都相同。指出哪些块只能经过 $500 - L$ 步填充才接收到评论的内容。
+    1. 修改 `forward`，改用评论的第一个词元和最后一个词元处的输出，而不是最后一个时间步。由最后的非填充位置确定每条评论的长度（在 `load_data_imdb` 里，填充和 `<unk>` 共用下标 0，因此数非零项是不够的），用本节的超参数训练，并把测试准确率与原模型的测试准确率并列报告。
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/392)
+[讨论](https://d2l.discourse.group/t/392)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/1424)
+[讨论](https://d2l.discourse.group/t/1424)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/1424)
+[讨论](https://d2l.discourse.group/t/1424)
 :end_tab:
 
 :begin_tab:`tensorflow`
-[Discussions](https://d2l.discourse.group/t/1424)
+[讨论](https://d2l.discourse.group/t/1424)
 :end_tab:
 
 <!-- slides -->
 
-::: {.slide title="Sentiment RNN"}
-Sentiment classification on IMDb: pretrained word vectors
-→ bidirectional LSTM → linear head. Standard
-pre-Transformer text-classification recipe.
+::: {.slide title="情感分析的循环神经网络（Sentiment RNN）"}
+IMDb 上的情感分类：预训练词向量 → 双向 LSTM → 线性头（linear head）。这是 Transformer 出现之前标准的文本分类做法。
 
-The encoder reads the review left-to-right and
-right-to-left; concatenated final hidden states feed a
-binary classifier. GloVe gives a strong initialization
-that the LSTM then specializes for sentiment.
+编码器（encoder）从左到右、也从右到左读评论；拼在一起的最终隐藏状态送进一个二分类器（binary classifier）。GloVe 给出一个强的初始化（initialization），LSTM 再把它专门化到情感上。
 :::
 
-::: {.slide title="Pipeline"}
-![GloVe embeddings → BiLSTM → output classifier.](../img/nlp-map-sa-rnn.svg){width=82%}
+::: {.slide title="流水线（Pipeline）"}
+![GloVe 嵌入 → BiLSTM → 输出分类器。](../img/nlp-map-sa-rnn.svg){width=82%}
 :::
 
-::: {.slide title="Setup"}
+::: {.slide title="准备（Setup）"}
 @sentiment-analysis-rnn-sentiment-analysis-using-recurrent-neural-networks
 @sentiment-analysis-rnn-sentiment-analysis-using-recurrent-neural-networks-2
 :::
 
-::: {.slide title="BiRNN classifier"}
-Class definition: embedding -> bidirectional LSTM -> concatenate
-the first and last hidden states -> 2-way decoder. The decoder
-input has width $4h$: two directions times two endpoint states.
+::: {.slide title="BiRNN 分类器（BiRNN Classifier）"}
+类的定义：嵌入 → 双向 LSTM → 拼接第一个和最后一个隐藏状态 → 二分类解码器（decoder）。解码器的输入宽度是 $4h$：两个方向乘以两个端点（endpoint）状态。
 
 @sentiment-analysis-rnn-representing-single-text-with-rnns-1
 :::
 
-::: {.slide title="BiRNN instance"}
-Instantiate a 2-layer BiLSTM with 100-dimensional embeddings and
-100 hidden units. Frameworks initialize recurrent weights
-differently, but the model contract is the same:
+::: {.slide title="BiRNN 实例（BiRNN Instance）"}
+实例化一个 2 层的 BiLSTM，嵌入为 100 维，隐藏单元（hidden unit）为 100。各框架（framework）对循环权重（weight）的初始化不同，但模型的约定是一样的：
 
 @sentiment-analysis-rnn-representing-single-text-with-rnns-2
 
@@ -572,11 +512,8 @@ differently, but the model contract is the same:
 @sentiment-analysis-rnn-representing-single-text-with-rnns-3
 :::
 
-::: {.slide title="Loading pretrained GloVe"}
-Use 100-dim GloVe vectors trained on Wikipedia + Gigaword.
-Initialize the embedding layer from them; freeze or
-fine-tune (we **freeze** — we do not update the pretrained
-GloVe vectors):
+::: {.slide title="加载预训练的 GloVe（Loading Pretrained GloVe）"}
+使用在维基百科（Wikipedia）加 Gigaword 上训练的 100 维 GloVe 向量。用它们初始化嵌入层；可以冻结，也可以微调（fine-tuning）（这里我们**冻结**：不更新预训练的 GloVe 向量）：
 
 @sentiment-analysis-rnn-loading-pretrained-word-vectors-1
 
@@ -589,10 +526,8 @@ GloVe vectors):
 @sentiment-analysis-rnn-loading-pretrained-word-vectors-3
 :::
 
-::: {.slide title="Training"}
-Standard cross-entropy + Adam. Watch validation accuracy, not
-just training loss; sentiment models overfit quickly on IMDb if
-the embedding and classifier are too large:
+::: {.slide title="训练（Training）"}
+标准的交叉熵（cross-entropy）加 Adam。要看验证准确率（validation accuracy），不要只看训练损失（loss）；如果嵌入和分类器太大，情感模型在 IMDb 上会很快过拟合：
 
 @sentiment-analysis-rnn-training-and-evaluating-the-model-1
 
@@ -601,10 +536,8 @@ the embedding and classifier are too large:
 @sentiment-analysis-rnn-training-and-evaluating-the-model-2
 :::
 
-::: {.slide title="Predict on new reviews"}
-The final check should classify clearly positive and clearly
-negative synthetic reviews differently. This is not a full
-evaluation, but it catches label/order mistakes in the pipeline.
+::: {.slide title="预测新评论（Predict on New Reviews）"}
+最后的检查应当把明显正面和明显负面的合成评论分成不同的类。这不是完整的评价（evaluation），但能抓住流水线里标签（label）或顺序上的错误。
 
 @sentiment-analysis-rnn-training-and-evaluating-the-model-3
 
@@ -613,11 +546,8 @@ evaluation, but it catches label/order mistakes in the pipeline.
 @sentiment-analysis-rnn-training-and-evaluating-the-model-4
 :::
 
-::: {.slide title="Recap"}
-- BiLSTM-on-GloVe: a strong pre-Transformer baseline for
-  text classification.
-- Pretrained embeddings carry general-purpose word
-  semantics; LSTM specializes for sentiment.
-- Easily beaten today by fine-tuned BERT, but a clean
-  template for sequence-to-label tasks more broadly.
+::: {.slide title="回顾（Recap）"}
+- 叠在 GloVe 上的 BiLSTM：Transformer 出现之前，文本分类的一个强基线（baseline）。
+- 预训练嵌入带有通用的词语义；LSTM 专门化到情感上。
+- 今天它很容易被微调后的 BERT 超过，但对更广泛的序列到标签（sequence-to-label）任务，它仍是一个干净的模板。
 :::

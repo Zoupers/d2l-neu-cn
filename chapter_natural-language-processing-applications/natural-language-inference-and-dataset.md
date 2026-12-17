@@ -1,55 +1,39 @@
-# Natural Language Inference and the Dataset
+# 自然语言推断与数据集（Natural Language Inference and the Dataset）
 :label:`sec_natural-language-inference-and-dataset`
 
-In :numref:`sec_sentiment`, we discussed the problem of sentiment analysis.
-This task aims to classify a single text sequence into predefined categories,
-such as a set of sentiment polarities.
-However, when there is a need to decide whether one sentence can be inferred from another, 
-or eliminate redundancy by identifying sentences that are semantically equivalent,
-knowing how to classify one text sequence is insufficient.
-Instead, we need to be able to reason over pairs of text sequences.
+在 :numref:`sec_sentiment` 中，我们讨论了情感分析（sentiment analysis）。这个任务要把单条文本序列（text sequence）分到预先定义的类别中，例如一组情感极性（sentiment polarity）。可是，若要判断一个句子能否从另一个句子推断出来，或者通过识别语义等价（semantically equivalent）的句子来消除冗余（redundancy），只会给一条文本序列分类就不够了。我们需要能够对成对的文本序列做推断。
 
+## 自然语言推断（Natural Language Inference）
 
-## Natural Language Inference
+*自然语言推断*（natural language inference）研究一条*假设*（hypothesis）能否从一条*前提*（premise）推断出来，两者都是文本序列。换句话说，自然语言推断判定一对文本序列之间的逻辑关系。这类关系通常分为三种：
 
-*Natural language inference* studies whether a *hypothesis*
-can be inferred from a *premise*, where both are a text sequence.
-In other words, natural language inference determines the logical relationship between a pair of text sequences.
-Such relationships usually fall into three types:
+* *蕴涵*（entailment）：假设可以从前提推断出来。
+* *矛盾*（contradiction）：假设的否定可以从前提推断出来。
+* *中性*（neutral）：其余所有情形。
 
-* *Entailment*: the hypothesis can be inferred from the premise.
-* *Contradiction*: the negation of the hypothesis can be inferred from the premise.
-* *Neutral*: all the other cases.
+自然语言推断也称为识别文本蕴涵（recognizing textual entailment）任务。例如，下面这一对会被标成*蕴涵*，因为假设中的 “showing affection” 可以从前提中的 “hugging one another” 推断出来。
 
-Natural language inference is also known as the recognizing textual entailment task.
-For example, the following pair will be labeled as *entailment* because "showing affection" in the hypothesis can be inferred from "hugging one another" in the premise.
+> 前提：Two women are hugging each other.
 
-> Premise: Two women are hugging each other.
+> 假设：Two women are showing affection.
 
-> Hypothesis: Two women are showing affection.
+下面是*矛盾*的例子，因为 “running the coding example” 表明的是 “not sleeping”，而不是 “sleeping”。
 
-The following is an example of *contradiction* as "running the coding example" indicates "not sleeping" rather than "sleeping".
+> 前提：A man is running the coding example from Dive into Deep Learning.
 
-> Premise: A man is running the coding example from Dive into Deep Learning.
+> 假设：The man is sleeping.
 
-> Hypothesis: The man is sleeping.
+第三个例子是*中性*关系，因为从 “are performing for us” 这一事实，既推断不出 “famous”，也推断不出 “not famous”。
 
-The third example shows a *neutral* relationship because neither "famous" nor "not famous" can be inferred from the fact that "are performing for us".
+> 前提：The musicians are performing for us.
 
-> Premise: The musicians are performing for us.
+> 假设：The musicians are famous.
 
-> Hypothesis: The musicians are famous.
+自然语言推断一直是理解自然语言的核心问题。它的应用很广，从信息检索（information retrieval）到开放域问答（open-domain question answering）都有。为了研究这个问题，我们先考察一个常用的自然语言推断基准数据集（benchmark dataset）。
 
-Natural language inference has been a central topic for understanding natural language.
-It enjoys wide applications ranging from
-information retrieval to open-domain question answering.
-To study this problem, we will begin by investigating a popular natural language inference benchmark dataset.
+## 斯坦福自然语言推断数据集（The Stanford Natural Language Inference (SNLI) Dataset）
 
-
-## The Stanford Natural Language Inference (SNLI) Dataset
-
-Stanford Natural Language Inference (SNLI) Corpus is a collection of over 500000 labeled English sentence pairs :cite:`Bowman.Angeli.Potts.ea.2015`.
-We download and store the extracted SNLI dataset in the path `../data/snli_1.0`.
+斯坦福自然语言推断（Stanford Natural Language Inference, SNLI）语料库收集了超过 500000 条带标签的英文句对（sentence pair） :cite:`Bowman.Angeli.Potts.ea.2015`。我们下载 SNLI 数据集，并把解压后的文件存放在路径 `../data/snli_1.0`。
 
 ```{.python .input #natural-language-inference-and-dataset-the-stanford-natural-language-inference-snli-dataset}
 #@tab mxnet
@@ -104,9 +88,9 @@ d2l.DATA_HUB['SNLI'] = (
 data_dir = d2l.download_extract('SNLI')
 ```
 
-### Reading the Dataset
+### 读取数据集（Reading the Dataset）
 
-The original SNLI dataset contains much richer information than what we really need in our experiments. Thus, we define a function `read_snli` to only extract part of the dataset, then return lists of premises, hypotheses, and their labels.
+原始的 SNLI 数据集所含的信息，比实验里真正用到的丰富得多。因此我们定义函数 `read_snli`，只抽取其中一部分，然后返回前提、假设及其标签（label）的列表。
 
 ```{.python .input #natural-language-inference-and-dataset-reading-the-dataset-1}
 #@save
@@ -130,7 +114,7 @@ def read_snli(data_dir, is_train):
     return premises, hypotheses, labels
 ```
 
-Now let's print the first 3 pairs of premise and hypothesis, as well as their labels ("0", "1", and "2" correspond to "entailment", "contradiction", and "neutral", respectively ).
+现在打印前 3 对前提和假设，以及它们的标签（“0”、“1” 和 “2” 分别对应数据中的 “entailment”、“contradiction” 和 “neutral”，也就是蕴涵、矛盾和中性）。
 
 ```{.python .input #natural-language-inference-and-dataset-reading-the-dataset-2}
 train_data = read_snli(data_dir, is_train=True)
@@ -140,11 +124,7 @@ for x0, x1, y in zip(train_data[0][:3], train_data[1][:3], train_data[2][:3]):
     print('label:', y)
 ```
 
-The training set has about 550000 pairs,
-and the testing set has about 10000 pairs.
-The following shows that 
-the three labels "entailment", "contradiction", and "neutral" are balanced in 
-both the training set and the testing set.
+训练集（training set）大约有 550000 对，测试集（test set）大约有 10000 对。下面的输出表明，三个标签在训练集和测试集中都是均衡的。
 
 ```{.python .input #natural-language-inference-and-dataset-reading-the-dataset-3}
 test_data = read_snli(data_dir, is_train=False)
@@ -152,12 +132,9 @@ for data in [train_data, test_data]:
     print([[row for row in data[2]].count(i) for i in range(3)])
 ```
 
-### Defining a Class for Loading the Dataset
+### 定义加载数据集的类（Defining a Class for Loading the Dataset）
 
-Below we define a class for loading the SNLI dataset by inheriting from the `Dataset` class in Gluon. The argument `num_steps` in the class constructor specifies the length of a text sequence so that each minibatch of sequences will have the same shape. 
-In other words,
-tokens after the first `num_steps` ones in longer sequence are trimmed, while special tokens “&lt;pad&gt;” will be appended to shorter sequences until their length becomes `num_steps`.
-By implementing the `__getitem__` function, we can arbitrarily access the premise, hypothesis, and label with the index `idx`.
+下面定义一个类来加载 SNLI 数据集。MXNet 这一版继承 Gluon 中的 `Dataset`。构造函数的参数 `num_steps` 指定文本序列的长度，使每个小批量（minibatch）中的序列形状相同。也就是说，较长序列里位于前 `num_steps` 个词元（token）之后的部分会被截掉，较短的序列则补上特殊词元（special token）“&lt;pad&gt;”，直到长度变为 `num_steps`。实现 `__getitem__` 之后，可以用下标 `idx` 任意访问前提、假设和标签。
 
 ```{.python .input #natural-language-inference-and-dataset-defining-a-class-for-loading-the-dataset}
 #@tab mxnet
@@ -283,12 +260,9 @@ class SNLIDataset:
         return len(self.premises)
 ```
 
-### Putting It All Together
+### 整合（Putting It All Together）
 
-Now we can invoke the `read_snli` function and the `SNLIDataset` class to download the SNLI dataset and return data-loader objects for both training and testing sets, together with the vocabulary of the training set.
-It is noteworthy that we must use the vocabulary constructed from the training set
-as that of the testing set. 
-As a result, any new token from the testing set will be unknown to the model trained on the training set.
+现在可以调用 `read_snli` 函数和 `SNLIDataset` 类来下载 SNLI 数据集，并返回训练集与测试集的数据加载器（data loader），以及训练集的词表（vocabulary）。要注意，测试集必须使用由训练集构造出来的词表。因此，测试集中的任何新词元，对在训练集上训练出来的模型都是未知的。
 
 ```{.python .input #natural-language-inference-and-dataset-putting-it-all-together-1}
 #@tab mxnet
@@ -367,18 +341,14 @@ def load_data_snli(batch_size, num_steps=50):
     return train_iter, test_iter, train_set.vocab
 ```
 
-Here we set the batch size to 128 and sequence length to 50,
-and invoke the `load_data_snli` function to get the data iterators and vocabulary.
-Then we print the vocabulary size.
+这里把批量大小（batch size）设为 128，序列长度设为 50，调用 `load_data_snli` 取得数据迭代器（data iterator）和词表，然后打印词表大小。
 
 ```{.python .input #natural-language-inference-and-dataset-putting-it-all-together-2}
 train_iter, test_iter, vocab = load_data_snli(128, 50)
 len(vocab)
 ```
 
-Now we print the shape of the first minibatch.
-Contrary to sentiment analysis,
-we have two inputs `X[0]` and `X[1]` representing pairs of premises and hypotheses.
+现在打印第一个小批量的形状。与情感分析不同，这里有两个输入 `X[0]` 和 `X[1]`，表示成对的前提和假设。
 
 ```{.python .input #natural-language-inference-and-dataset-putting-it-all-together-3}
 #@tab mxnet, pytorch
@@ -407,66 +377,57 @@ for premises, hypotheses, labels in train_iter:
     break
 ```
 
-## Summary
+## 小结
 
-* Natural language inference studies whether a hypothesis can be inferred from a premise, where both are a text sequence.
-* In natural language inference, relationships between premises and hypotheses include entailment, contradiction, and neutral.
-* Stanford Natural Language Inference (SNLI) Corpus is a popular benchmark dataset of natural language inference.
+* 自然语言推断研究一条假设能否从一条前提推断出来，两者都是文本序列。
+* 在自然语言推断中，前提与假设之间的关系包括蕴涵、矛盾和中性。
+* 斯坦福自然语言推断（SNLI）语料库是常用的自然语言推断基准数据集。
 
+## 练习
 
-## Exercises
-
-1. Machine translation has long been evaluated based on superficial $n$-gram matching between an output translation and a ground-truth translation. Can you design a measure for evaluating machine translation results by using natural language inference?
-1. How can we change hyperparameters to reduce the vocabulary size?
-1. Swap the premise and the hypothesis of a pair. Show that a contradiction stays a contradiction under the definitions given in this section, and give one example each of an entailment pair and of a neutral pair whose label changes. Then print 20 randomly chosen contradiction pairs from the SNLI training set with the two sentences swapped, report how many you would still label as contradictions, and explain the pairs that do not remain contradictions.
-1. SNLI was collected by showing crowdworkers a premise and asking them for one hypothesis that is definitely true, one that might be true, and one that is definitely false :cite:`Bowman.Angeli.Potts.ea.2015`. For every word that occurs in at least 500 training hypotheses (ignoring case), compute the distribution of labels over the pairs whose hypothesis contains it. List the 10 words with the most skewed distributions, together with their distributions, and explain for each why the instructions lead annotators to use it for one label. Explain why such words let a classifier that never reads the premise beat the one third accuracy of uniform guessing.
-1. The SNLI files store the labels of up to five annotators in the columns `label1` to `label5`, which `read_snli` discards. Extend `read_snli` to return them for the test set, and report the number of test pairs that `read_snli` drops because their gold label is `-` (no majority among the annotators), the fraction of the remaining pairs on which all five annotators agree, and how often one annotator's label matches the majority label of the other four (skip ties). Explain why this agreement of a single annotator is not an upper bound on the test accuracy of a model evaluated against the gold labels.
+1. 机器翻译（machine translation）长期依靠输出译文与标准译文（ground-truth translation）之间表面的 $n$ 元语法（$n$-gram）匹配来评价。能否设计一种利用自然语言推断来评价机器翻译结果的指标？
+1. 怎样修改超参数（hyperparameter）来缩小词表？
+1. 把一对句子的前提和假设对调。说明按本节给出的定义，矛盾在对调之后仍是矛盾，并各举一个蕴涵对和一个中性对，使它们的标签在对调之后改变。然后从 SNLI 训练集中随机打印 20 个对调了两个句子的矛盾对，报告其中有多少个你仍会标成矛盾，并解释那些不再保持为矛盾的句子对。
+1. SNLI 的收集方式，是向众包标注员（crowdworker）展示一条前提，并请他们各写一条一定为真、一条可能为真、一条一定为假的假设 :cite:`Bowman.Angeli.Potts.ea.2015`。对每一个至少出现在 500 条训练假设中的词（忽略大小写），计算假设含有该词的那些句子对上的标签分布。列出分布最偏斜（skewed）的 10 个词及其分布，并逐个解释标注说明为什么会让标注员（annotator）把这个词用在某一个标签上。再解释，为什么这些词能让一个从不阅读前提的分类器（classifier），胜过均匀猜测（uniform guessing）那三分之一的准确率（accuracy）。
+1. SNLI 文件把至多五名标注员的标签存在列 `label1` 到 `label5` 中，`read_snli` 把它们丢掉了。扩展 `read_snli`，让它为测试集返回这些标签，并报告：因金标准标签（gold label）为 `-`（标注员之间没有多数）而被 `read_snli` 丢弃的测试对有多少；其余句子对中，五名标注员完全一致的比例是多少；一名标注员的标签与另外四名的多数标签（majority label）相符的频率是多少（跳过平局）。解释为什么单个标注员的这种一致率，并不是模型对照金标准标签来评价时测试准确率的上界。
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/394)
+[讨论](https://d2l.discourse.group/t/394)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/1388)
+[讨论](https://d2l.discourse.group/t/1388)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/1388)
+[讨论](https://d2l.discourse.group/t/1388)
 :end_tab:
 
 :begin_tab:`tensorflow`
-[Discussions](https://d2l.discourse.group/t/1388)
+[讨论](https://d2l.discourse.group/t/1388)
 :end_tab:
 
 <!-- slides -->
 
-::: {.slide title="NLI Data"}
-**Natural Language Inference (NLI)** — given a *premise*
-sentence and a *hypothesis* sentence, decide whether the
-hypothesis is
+::: {.slide title="自然语言推断的数据（NLI Data）"}
+**自然语言推断**：给定一个*前提*句和一个*假设*句，判断假设是
 
-- **entailed** by the premise,
-- **contradicted** by it, or
-- **neutral** (independent).
+- 被前提**蕴涵**，
+- 与前提**矛盾**，还是
+- **中性**（彼此独立）。
 
-A 3-way sentence-pair classification benchmark. Pre-BERT
-NLI was a hard task that drove a lot of attention-based
-research; BERT then crushed it and made NLI a standard
-fine-tuning probe.
+这是一个三分类的句对分类基准。BERT 出现之前，自然语言推断是一项困难的任务，推动了大量基于注意力（attention）的研究；BERT 随后在这项任务上取得了压倒性的结果，并使自然语言推断成为标准的微调探针（fine-tuning probe）。
 
-This deck loads **SNLI** (Stanford NLI), 570k labeled
-sentence pairs. Output: `(premise_ids, hypothesis_ids,
-label)` minibatches.
+本幻灯片加载 **SNLI**（斯坦福自然语言推断），共 57 万条带标签的句对。输出是 `(premise_ids, hypothesis_ids, label)` 这样的小批量。
 :::
 
-::: {.slide title="Setup"}
+::: {.slide title="准备代码（Setup）"}
 @natural-language-inference-and-dataset-the-stanford-natural-language-inference-snli-dataset
 @natural-language-inference-and-dataset-the-stanford-natural-language-inference-snli-dataset-2
 :::
 
-::: {.slide title="Reading SNLI"}
-TSV format: gold_label \t premise \t hypothesis \t ...
-Skip the `-` (no consensus) labels:
+::: {.slide title="读取 SNLI（Reading SNLI）"}
+TSV 格式：`gold_label \t premise \t hypothesis \t ...`。跳过标签为 `-`（没有共识（consensus））的行：
 
 @natural-language-inference-and-dataset-reading-the-dataset-1
 
@@ -479,13 +440,13 @@ Skip the `-` (no consensus) labels:
 @natural-language-inference-and-dataset-reading-the-dataset-3
 :::
 
-::: {.slide title="Custom Dataset"}
-Two parallel sequence inputs, one label per pair:
+::: {.slide title="自定义数据集（Custom Dataset）"}
+两条并行的序列输入，每一对一个标签：
 
 @natural-language-inference-and-dataset-defining-a-class-for-loading-the-dataset
 :::
 
-::: {.slide title="Loader factory"}
+::: {.slide title="加载器工厂（Loader Factory）"}
 @natural-language-inference-and-dataset-putting-it-all-together-1
 
 . . .
@@ -497,11 +458,8 @@ Two parallel sequence inputs, one label per pair:
 @natural-language-inference-and-dataset-putting-it-all-together-3
 :::
 
-::: {.slide title="Recap"}
-- NLI = 3-way premise/hypothesis classification
-  (entailment, contradiction, neutral).
-- SNLI is the standard corpus; 550k+ labeled pairs.
-- Output: aligned premise/hypothesis token ID pairs +
-  label, ready for the attention model (next deck) and
-  BERT fine-tuning (deck after).
+::: {.slide title="回顾（Recap）"}
+- 自然语言推断是前提与假设的三分类（蕴涵、矛盾、中性）。
+- SNLI 是标准语料库，有超过 55 万条带标签的句对。
+- 输出是对齐好的前提与假设词元编号对，再加上标签，可以直接送给注意力模型（下一组幻灯片）和 BERT 微调（再下一组）。
 :::

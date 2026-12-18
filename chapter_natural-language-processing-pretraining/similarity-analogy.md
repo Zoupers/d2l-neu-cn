@@ -1,23 +1,7 @@
-# Word Similarity and Analogy
+# 词的相似度与类比（Word Similarity and Analogy）
 :label:`sec_synonyms`
 
-In :numref:`sec_word2vec_pretraining`, 
-we trained a word2vec model on a small dataset, 
-and applied it
-to find semantically similar words 
-for an input word.
-In practice,
-word vectors that are pretrained
-on large corpora can be
-applied to downstream
-natural language processing tasks,
-which will be covered later
-in :numref:`chap_nlp_app`.
-To demonstrate 
-semantics of pretrained word vectors
-from large corpora in a straightforward way,
-let's apply them
-in the word similarity and analogy tasks.
+在 :numref:`sec_word2vec_pretraining` 里，我们在一个小数据集（dataset）上训练了 word2vec 模型，并用它为一个输入词寻找语义（semantics）上相似的词。实践中，在大型语料库（corpus）上预训练（pretraining）得到的词向量（word vector），可以用到下游（downstream）的自然语言处理（natural language processing）任务上，:numref:`chap_nlp_app` 会讲到这些任务。为了直截了当地展示大型语料库上预训练词向量的语义，下面把它们用到词的相似度与类比任务上。
 
 ```{.python .input #similarity-analogy-word-similarity-and-analogy}
 #@tab mxnet
@@ -62,13 +46,9 @@ from d2l import tensorflow as d2l
 import os
 ```
 
-## Loading Pretrained Word Vectors
+## 加载预训练的词向量（Loading Pretrained Word Vectors）
 
-Below lists pretrained GloVe embeddings of dimension 50, 100, and 300,
-which can be downloaded from the [GloVe website](https://nlp.stanford.edu/projects/glove/).
-The pretrained fastText embeddings are available in multiple languages.
-Here we consider one English version (300-dimensional "wiki.en") that can be downloaded from the
-[fastText website](https://fasttext.cc/).
+下面列出维度（dimension）为 50、100 和 300 的预训练 GloVe 嵌入（embedding），可以从 [GloVe 网站](https://nlp.stanford.edu/projects/glove/) 下载。预训练的 fastText 嵌入提供多种语言的版本。这里采用一个英语版本（300 维的 "wiki.en"），可以从 [fastText 网站](https://fasttext.cc/) 下载。
 
 ```{.python .input #similarity-analogy-loading-pretrained-word-vectors-1}
 #@save
@@ -88,7 +68,7 @@ d2l.DATA_HUB['wiki.en'] = (d2l.DATA_URL + 'wiki.en.zip',
                            'c1816da3821ae9f43899be655002f6c723e91b88')
 ```
 
-To load these pretrained GloVe and fastText embeddings, we define the following `TokenEmbedding` class.
+为了加载这些预训练的 GloVe 和 fastText 嵌入，我们定义下面的 `TokenEmbedding` 类。
 
 ```{.python .input #similarity-analogy-loading-pretrained-word-vectors-2}
 #@tab pytorch, mxnet, jax
@@ -162,46 +142,31 @@ class TokenEmbedding:
         return len(self.idx_to_token)
 ```
 
-Below we load the
-50-dimensional GloVe embeddings
-(pretrained on a Wikipedia subset).
-When creating the `TokenEmbedding` instance,
-the specified embedding file has to be downloaded if it
-was not yet.
+下面加载 50 维的 GloVe 嵌入（在维基百科（Wikipedia）的一个子集上预训练）。创建 `TokenEmbedding` 实例时，若指定的嵌入文件还没有下载，就会去下载。
 
 ```{.python .input #similarity-analogy-loading-pretrained-word-vectors-3}
 glove_6b50d = TokenEmbedding('glove.6b.50d')
 ```
 
-Output the vocabulary size. The vocabulary contains 400000 words (tokens) and a special unknown token.
+输出词表（vocabulary）大小。词表包含 400000 个词，也就是词元（token），以及一个特殊的未知词元。
 
 ```{.python .input #similarity-analogy-loading-pretrained-word-vectors-4}
 len(glove_6b50d)
 ```
 
-We can get the index of a word in the vocabulary, and vice versa.
+可以取得一个词在词表中的索引，也可以由索引取回词。
 
 ```{.python .input #similarity-analogy-loading-pretrained-word-vectors-5}
 glove_6b50d.token_to_idx['beautiful'], glove_6b50d.idx_to_token[3367]
 ```
 
-## Applying Pretrained Word Vectors
+## 应用预训练的词向量（Applying Pretrained Word Vectors）
 
-Using the loaded GloVe vectors,
-we will demonstrate their semantics
-by applying them
-in the following word similarity and analogy tasks.
+利用已经加载的 GloVe 向量，我们把它们用到下面的词相似度任务和词类比任务上，以此来展示它们的语义。
 
+### 词的相似度（Word Similarity）
 
-### Word Similarity
-
-Similar to :numref:`subsec_apply-word-embed`,
-in order to find semantically similar words
-for an input word
-based on cosine similarities between
-word vectors,
-we implement the following `knn`
-($k$-nearest neighbors) function.
+与 :numref:`subsec_apply-word-embed` 类似，要根据词向量之间的余弦相似度（cosine similarity），给一个输入词找出语义上相似的词，我们实现下面的 `knn` 函数，也就是 $k$ 近邻（$k$-nearest neighbors）。
 
 ```{.python .input #similarity-analogy-word-similarity-1}
 #@tab mxnet
@@ -246,10 +211,7 @@ def knn(W, x, k):
     return topk, [cos[int(i)] for i in topk]
 ```
 
-Then, we 
-search for similar words
-using the pretrained word vectors 
-from the `TokenEmbedding` instance `embed`.
+然后，用 `TokenEmbedding` 实例 `embed` 中的预训练词向量来搜索相似词。
 
 ```{.python .input #similarity-analogy-word-similarity-2}
 def get_similar_tokens(query_token, k, embed):
@@ -258,20 +220,13 @@ def get_similar_tokens(query_token, k, embed):
         print(f'cosine sim={float(c):.3f}: {embed.idx_to_token[int(i)]}')
 ```
 
-The vocabulary of the pretrained word vectors
-in `glove_6b50d` contains 400000 words and a special unknown token. 
-Excluding the input word and unknown token,
-among this vocabulary
-let's find 
-three most semantically similar words
-to word "chip".
+`glove_6b50d` 中预训练词向量的词表包含 400000 个词和一个特殊的未知词元。排除输入词和未知词元之后，我们在这个词表里找出与词 "chip" 在语义上最相似的三个词。
 
 ```{.python .input #similarity-analogy-word-similarity-3}
 get_similar_tokens('chip', 3, glove_6b50d)
 ```
 
-Below outputs similar words
-to "baby" and "beautiful".
+下面输出与 "baby" 和 "beautiful" 相似的词。
 
 ```{.python .input #similarity-analogy-word-similarity-4}
 get_similar_tokens('baby', 3, glove_6b50d)
@@ -281,25 +236,9 @@ get_similar_tokens('baby', 3, glove_6b50d)
 get_similar_tokens('beautiful', 3, glove_6b50d)
 ```
 
-### Word Analogy
+### 词的类比（Word Analogy）
 
-Besides finding similar words,
-we can also apply word vectors
-to word analogy tasks.
-For example,
-“man”:“woman”::“son”:“daughter”
-is the form of a word analogy:
-“man” is to “woman” as “son” is to “daughter”.
-Specifically,
-the word analogy completion task
-can be defined as:
-for a word analogy 
-$a : b :: c : d$, given the first three words $a$, $b$ and $c$, find $d$. 
-Denote the vector of word $w$ by $\textrm{vec}(w)$. 
-To complete the analogy,
-we will find the word 
-whose vector is most similar
-to the result of $\textrm{vec}(c)+\textrm{vec}(b)-\textrm{vec}(a)$.
+除了寻找相似词，还可以把词向量用到词的类比任务上。例如，“man”:“woman”::“son”:“daughter” 就是词类比的形式：“man” 之于 “woman”，如同 “son” 之于 “daughter”。具体地说，词类比的补全任务可以定义为：对于词类比 $a : b :: c : d$，给定前三个词 $a$、$b$ 和 $c$，找出 $d$。用 $\textrm{vec}(w)$ 表示词 $w$ 的向量。为了完成类比，要找的那个词，其向量与 $\textrm{vec}(c)+\textrm{vec}(b)-\textrm{vec}(a)$ 的结果最相似。
 
 ```{.python .input #similarity-analogy-word-analogy-1}
 def get_analogy(token_a, token_b, token_c, embed):
@@ -309,127 +248,85 @@ def get_analogy(token_a, token_b, token_c, embed):
     return embed.idx_to_token[int(topk[0])]  # Remove unknown words
 ```
 
-Let's verify the "male-female" analogy using the loaded word vectors.
+用加载好的词向量核验“男性–女性”（"male-female"）类比。
 
 ```{.python .input #similarity-analogy-word-analogy-2}
 get_analogy('man', 'woman', 'son', glove_6b50d)
 ```
 
-Below completes a
-“capital-country” analogy: 
-“beijing”:“china”::“tokyo”:“japan”.
-This demonstrates 
-semantics in the pretrained word vectors.
+下面完成一个“首都–国家”（“capital-country”）类比：“beijing”:“china”::“tokyo”:“japan”。这说明预训练的词向量里带有语义。
 
 ```{.python .input #similarity-analogy-word-analogy-3}
 get_analogy('beijing', 'china', 'tokyo', glove_6b50d)
 ```
 
-For the
-“adjective-superlative adjective” analogy
-such as 
-“bad”:“worst”::“big”:“biggest”,
-we can see that the pretrained word vectors
-may capture the syntactic information.
+对于“形容词–最高级形容词”（“adjective-superlative adjective”）这类类比，例如 “bad”:“worst”::“big”:“biggest”，可以看到预训练的词向量可能抓住了句法（syntactic）信息。
 
 ```{.python .input #similarity-analogy-word-analogy-4}
 get_analogy('bad', 'worst', 'big', glove_6b50d)
 ```
 
-To show the captured notion
-of past tense in the pretrained word vectors,
-we can test the syntax using the
-"present tense-past tense" analogy: “do”:“did”::“go”:“went”.
+为了展示预训练词向量所抓住的过去时（past tense）概念，可以用“现在时–过去时”（"present tense-past tense"）类比来检验句法：“do”:“did”::“go”:“went”。
 
 ```{.python .input #similarity-analogy-word-analogy-5}
 get_analogy('do', 'did', 'go', glove_6b50d)
 ```
 
-## Summary
+## 小结
 
-* In practice, word vectors that are pretrained on large corpora can be applied to downstream natural language processing tasks.
-* Pretrained word vectors can be applied to the word similarity and analogy tasks.
+实践中，在大型语料库上预训练的词向量可以用于下游的自然语言处理任务。预训练的词向量可以用于词的相似度和类比任务。
 
+## 练习
 
-## Exercises
+1. 用 `TokenEmbedding('wiki.en')` 测试 fastText 的结果。
+1. 写一个 `knn` 的变体，按点积（dot-product）$\mathbf{W} \mathbf{x}$ 而不是余弦相似度给词排序。对 "chip"、"baby" 和 "beautiful"，用两种得分分别运行 `get_similar_tokens`，报告每个词的五个最近词，以及这些向量的范数（norm）。解释为什么点积更偏向它额外放进列表的那些词。
+1. `get_analogy` 返回的词，其向量在全部词（包括 $a$、$b$ 和 $c$）当中最接近
+   $\mathbf{x} = \textrm{vec}(b) - \textrm{vec}(a) + \textrm{vec}(c)$。
+    1. 用 `get_analogy` 和 `glove_6b50d` 完成类比 "man":"king"::"woman":? 与 "good":"better"::"bad":?，并报告答案。
+    1. 证明：按 $\textrm{vec}(d)$ 与 $\mathbf{x}$ 的余弦相似度对词 $d$ 排序，等同于按
+       $\|\textrm{vec}(b)\| \cos(d, b) - \|\textrm{vec}(a)\| \cos(d, a) + \|\textrm{vec}(c)\| \cos(d, c)$
+       排序，其中 $\cos(d, b)$ 是 $\textrm{vec}(d)$ 与 $\textrm{vec}(b)$ 的余弦相似度。用这一点解释上一问的答案。
+    1. 修改 `get_analogy`，把 $a$、$b$、$c$ 和未知词元排除出候选。报告它对上面两个类比，以及本节四个类比的答案。
+1. 词向量会复现训练语料里已有的关联（association）。使用把查询词排除出候选的那个 `get_analogy`，报告 "man":"doctor"::"woman":? 和 "woman":"nurse"::"man":? 的五个最佳候选。再在 `glove_6b50d` 里找一个同样复现了社会刻板印象（social stereotype）的类比，例如关于职业或国籍的。解释 :numref:`sec_glove` 里的共现（co-occurrence）计数 $x_{ij}$ 怎样产生这样的关联，并描述一种它们会伤害下游系统的方式：该系统把这些向量用作输入特征（feature）。
 
-1. Test the fastText results using `TokenEmbedding('wiki.en')`.
-1. Write a variant of `knn` that ranks words by the dot product
-   $\mathbf{W} \mathbf{x}$ instead of the cosine similarity. Run
-   `get_similar_tokens` with both scores for "chip", "baby", and
-   "beautiful", and report the five nearest words of each together with
-   the norms of their vectors. Explain why the dot product prefers the
-   words that it adds to the lists.
-1. `get_analogy` returns the word whose vector is closest to
-   $\mathbf{x} = \textrm{vec}(b) - \textrm{vec}(a) + \textrm{vec}(c)$ among
-   all words, including $a$, $b$, and $c$.
-    1. Complete the analogies "man":"king"::"woman":? and
-       "good":"better"::"bad":? with `get_analogy` and `glove_6b50d`, and
-       report the answers.
-    1. Show that ranking words $d$ by the cosine similarity of
-       $\textrm{vec}(d)$ and $\mathbf{x}$ is the same as ranking them by
-       $\|\textrm{vec}(b)\| \cos(d, b) - \|\textrm{vec}(a)\| \cos(d, a) + \|\textrm{vec}(c)\| \cos(d, c)$,
-       where $\cos(d, b)$ is the cosine similarity of $\textrm{vec}(d)$ and
-       $\textrm{vec}(b)$. Use this to explain the answers of the previous
-       part.
-    1. Modify `get_analogy` to exclude $a$, $b$, $c$, and the unknown token
-       from the candidates. Report its answers for the two analogies above
-       and for the four analogies of this section.
-1. Word vectors reproduce associations that are present in their training
-   corpus. Using a version of `get_analogy` that excludes the query words
-   from the candidates, report the five best candidates for
-   "man":"doctor"::"woman":? and for "woman":"nurse"::"man":?. Find one more
-   analogy in `glove_6b50d` that reproduces a social stereotype, for
-   example about professions or nationalities. Explain how the
-   co-occurrence counts $x_{ij}$ of :numref:`sec_glove` produce such
-   associations, and describe one way in which they can harm a downstream
-   system that uses these vectors as input features.
-
-   *Adapted from Stanford CS224N,
-   [Assignment 1](https://web.stanford.edu/class/cs224n/assignments/a1_preview/exploring_word_vectors.html),
-   Questions 2.7–2.9.*
-1. When the vocabulary is extremely large, how can we find similar words or complete a word analogy faster?
+   *改编自 Stanford CS224N，
+   [Assignment 1](https://web.stanford.edu/class/cs224n/assignments/a1_preview/exploring_word_vectors.html)，
+   第 2.7–2.9 题。*
+1. 词表极大时，怎样才能更快地找出相似词，或完成一个词类比？
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/387)
+[讨论](https://d2l.discourse.group/t/387)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/1336)
+[讨论](https://d2l.discourse.group/t/1336)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/1336)
+[讨论](https://d2l.discourse.group/t/1336)
 :end_tab:
 
 :begin_tab:`tensorflow`
-[Discussions](https://d2l.discourse.group/t/1336)
+[讨论](https://d2l.discourse.group/t/1336)
 :end_tab:
 
 <!-- slides -->
 
-::: {.slide title="Similarity and Analogy"}
-What does a trained word embedding actually capture? Two
-classical probes:
+::: {.slide title="相似度与类比（Similarity and Analogy）"}
+训练好的词嵌入实际抓住了什么？有两种经典的探测（probe）：
 
-- **Similarity** — cosine distance between word vectors.
-  Words used in similar contexts should be close.
-- **Analogy** — vector arithmetic: $\mathbf{v}_\text{king} - \mathbf{v}_\text{man} + \mathbf{v}_\text{woman}$
-  should land near $\mathbf{v}_\text{queen}$. The famous
-  word2vec result.
+- **相似度**：词向量之间的余弦距离（cosine distance）。用在相似上下文（context）里的词应当彼此接近。
+- **类比**：向量算术（vector arithmetic），$\mathbf{v}_\text{king} - \mathbf{v}_\text{man} + \mathbf{v}_\text{woman}$ 应当落在 $\mathbf{v}_\text{queen}$ 附近。这是 word2vec 那个著名的结果。
 
-This deck loads pretrained GloVe vectors (50-dim, trained
-on a 6B-token Wikipedia corpus) and exercises both
-properties.
+这一组幻灯片加载预训练的 GloVe 向量（50 维，在一份 60 亿词元的维基百科语料上训练），并检验这两种性质。
 :::
 
-::: {.slide title="Setup"}
+::: {.slide title="准备（Setup）"}
 @similarity-analogy-word-similarity-and-analogy
 :::
 
-::: {.slide title="Loading GloVe"}
-GloVe ships as text — `<word> <50 floats>` per line. Parse
-into a vocab + a tensor of vectors:
+::: {.slide title="加载 GloVe（Loading GloVe）"}
+GloVe 以文本发布，每行是 `<word> <50 floats>`。把它解析成一个词表，外加一个由向量组成的张量（tensor）：
 
 @similarity-analogy-loading-pretrained-word-vectors-1
 
@@ -442,7 +339,7 @@ into a vocab + a tensor of vectors:
 @similarity-analogy-loading-pretrained-word-vectors-3
 :::
 
-::: {.slide title="Loading GloVe (cont.)"}
+::: {.slide title="加载 GloVe（续）（Loading GloVe (cont.)）"}
 @similarity-analogy-loading-pretrained-word-vectors-4
 
 . . .
@@ -450,10 +347,8 @@ into a vocab + a tensor of vectors:
 @similarity-analogy-loading-pretrained-word-vectors-5
 :::
 
-::: {.slide title="Word similarity"}
-$k$ nearest neighbors by cosine distance. Try seed words:
-synonyms, related concepts, named entities. The result is
-distributional similarity, not dictionary synonymy:
+::: {.slide title="词的相似度（Word similarity）"}
+按余弦距离取 $k$ 个最近邻。可以试一些种子词（seed word）：同义词（synonym）、相关概念、命名实体（named entity）。得到的是分布相似度（distributional similarity），它不同于词典中的同义关系（dictionary synonymy）：
 
 @similarity-analogy-word-similarity-1
 
@@ -466,10 +361,8 @@ distributional similarity, not dictionary synonymy:
 @similarity-analogy-word-similarity-3
 :::
 
-::: {.slide title="Word similarity (more)"}
-Expect topical neighbors as well as true synonyms. Static
-vectors collapse all senses of a word into one point, so
-polysemous words can produce mixed neighborhoods.
+::: {.slide title="词的相似度（续）（Word similarity (more)）"}
+既会看到话题上的近邻，也会看到真正的同义词。静态向量把一个词的全部义项（sense）塌到一个点上，因此多义词（polysemous word）的邻域可能混在一起。
 
 @similarity-analogy-word-similarity-4
 
@@ -478,10 +371,8 @@ polysemous words can produce mixed neighborhoods.
 @similarity-analogy-word-similarity-5
 :::
 
-::: {.slide title="Word analogy"}
-$\mathbf{v}_b - \mathbf{v}_a + \mathbf{v}_c \approx \mathbf{v}_d$ —
-classic A:B :: C:D analogies. Look up the nearest neighbor
-of the query vector to read out $D$.
+::: {.slide title="词的类比（Word analogy）"}
+$\mathbf{v}_b - \mathbf{v}_a + \mathbf{v}_c \approx \mathbf{v}_d$，这是经典的 A:B :: C:D 类比。查找查询向量的最近邻，就能读出 $D$。
 
 @similarity-analogy-word-analogy-1
 
@@ -490,10 +381,8 @@ of the query vector to read out $D$.
 @similarity-analogy-word-analogy-2
 :::
 
-::: {.slide title="More analogies"}
-Good analogy results mean the training corpus encoded a fairly
-linear relation. Bad results are still useful: they show the
-limits of one-vector-per-word embeddings.
+::: {.slide title="更多类比（More analogies）"}
+类比结果好，说明训练语料编码了一种相当线性的关系（linear relation）。结果差也同样有用：它们显示出一词一向量这种嵌入的限度。
 
 @similarity-analogy-word-analogy-3
 
@@ -506,13 +395,8 @@ limits of one-vector-per-word embeddings.
 @similarity-analogy-word-analogy-5
 :::
 
-::: {.slide title="Recap"}
-- Trained word vectors capture meaningful structure even
-  without explicit supervision: similarity, syntax,
-  semantics.
-- Vector arithmetic for analogies works *partially* — easy
-  cases yes, harder ones often pick a typo or near-miss.
-- Static embeddings (one vector per word) are the
-  pre-2018 paradigm; contextual embeddings (BERT next
-  deck) replace them in modern NLP.
+::: {.slide title="回顾（Recap）"}
+- 训练得到的词向量即使没有显式监督（supervision），也能抓住有意义的结构：相似度、句法（syntax）、语义。
+- 用于类比的向量算术只*部分*奏效：容易的情形可以，更难的情形常常挑中一个拼写错误（typo），或一个差一点的词。
+- 静态嵌入（static embedding）（一词一个向量）是 2018 年之前的范式（paradigm）；上下文嵌入（contextual embedding）（下一组幻灯片里的 BERT）在现代自然语言处理中取而代之。
 :::

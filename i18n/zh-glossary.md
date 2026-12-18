@@ -499,3 +499,230 @@
 | latent diffusion | 潜在扩散（latent diffusion） |
 | inpainting | 图像补全（inpainting） |
 | consistency distillation | 一致性蒸馏（consistency distillation） |
+
+## 自然语言处理：应用（情感分析）
+
+| 英文 | 中文 |
+|---|---|
+| natural language processing, NLP | 自然语言处理（natural language processing, NLP） |
+| downstream | 下游（downstream） |
+| representation | 表征（representation）；预训练章里词和文本的表示写「表示」，与「用……表示」放在一起。同一文件里不要混用 |
+| representation learning | 表征学习（representation learning） |
+| architecture | 架构（architecture） |
+| machine translation | 机器翻译（machine translation） |
+| sentiment analysis | 情感分析（sentiment analysis） |
+| natural language inference, NLI | 自然语言推断（natural language inference, NLI）；不要写成「自然语言推理」 |
+| single text | 单条文本（single text） |
+| text pair | 文本对（text pair）；sentence pair 仍是「句对」 |
+| text classification | 文本分类（text classification） |
+| single text classification | 单文本分类（single text classification） |
+| text pair classification | 文本对分类（text pair classification） |
+| sequence level | 序列级（sequence level） |
+| token level | 词元级（token level） |
+| text tagging | 文本标注（text tagging） |
+| question answering | 问答（question answering） |
+| opinionated data | 带观点的数据（opinionated data） |
+| polarity | 极性（polarity） |
+| sentiment polarity | 情感极性（sentiment polarity） |
+| scale（情感的等级） | 等级（scale） |
+| positive / negative（情感标签） | 正面（positive）/ 负面（negative） |
+| data iterator | 数据迭代器（data iterator） |
+| data loader | 数据加载器（data loader） |
+| truncation | 截断（truncation） |
+| frequency cutoff | 词频下限（frequency cutoff） |
+| bag-of-words | 词袋（bag-of-words） |
+| linear classifier | 线性分类器（linear classifier） |
+| relative word frequency | 相对词频（relative word frequency） |
+| binary classification | 二分类（binary classification） |
+| binary classifier | 二分类器（binary classifier） |
+| word similarity | 词相似度（word similarity） |
+| word vector | 词向量（word vector） |
+| word embedding | 词嵌入（word embedding） |
+| analogy | 类比（analogy） |
+| global vectors for word representation, GloVe | 全局向量（global vectors for word representation, GloVe）；后文写 GloVe |
+| bidirectional | 双向（bidirectional） |
+| bidirectional long short-term memory, BiLSTM | 双向长短期记忆（bidirectional long short-term memory, BiLSTM）；后文写 BiLSTM |
+| time step | 时间步（time step） |
+| concatenation | 拼接（concatenation） |
+| zero vector | 零向量（zero vector） |
+| frozen | 冻结（frozen） |
+| phrase token | 短语词元（phrase token） |
+| linear head | 线性头（linear head） |
+| sequence-to-label | 序列到标签（sequence-to-label） |
+| computer vision | 计算机视觉（computer vision） |
+| one-dimensional convolution | 一维卷积（one-dimensional convolution） |
+| two-dimensional convolution | 二维卷积（two-dimensional convolution） |
+| convolution window | 卷积窗口（convolution window） |
+| subtensor | 子张量（subtensor） |
+| elementwise | 逐元素（elementwise） |
+| multi-input-channel | 多输入通道（multi-input-channel） |
+| single-input-channel | 单输入通道（single-input-channel） |
+| max-over-time pooling | 时序最大池化（max-over-time pooling） |
+| textCNN | textCNN（不译） |
+| kernel width | 卷积核宽度（kernel width） |
+| multiply-accumulate | 乘加运算（multiply-accumulate） |
+| multi-scale | 多尺度（multi-scale） |
+| semantic anchor | 语义锚点（semantic anchor） |
+| sentiment phrase | 情感短语（sentiment phrase） |
+| recurrence | 循环（recurrence） |
+
+## 自然语言处理：应用（自然语言推断）
+
+| 英文 | 中文 |
+|---|---|
+| premise | 前提（premise） |
+| hypothesis | 假设（hypothesis） |
+| entailment | 蕴涵（entailment） |
+| contradiction | 矛盾（contradiction） |
+| neutral | 中性（neutral） |
+| recognizing textual entailment | 识别文本蕴涵（recognizing textual entailment） |
+| Stanford Natural Language Inference, SNLI | 斯坦福自然语言推断（Stanford Natural Language Inference, SNLI）；后文写 SNLI |
+| sentence pair | 句对（sentence pair） |
+| natural language processing | 自然语言处理（natural language processing） |
+| information retrieval | 信息检索（information retrieval） |
+| open-domain question answering | 开放域问答（open-domain question answering） |
+| decomposable attention model | 可分解注意力模型（decomposable attention model） |
+| attending / comparing / aggregating | 注意（attending）/ 比较（comparing）/ 聚合（aggregating）；聚合不要写成「汇聚」 |
+| soft alignment / hard alignment | 软对齐（soft alignment）/ 硬对齐（hard alignment） |
+| decomposition | 分解（decomposition） |
+| comparison vector | 比较向量（comparison vector） |
+| weighted average | 加权平均（weighted average） |
+| linear complexity / quadratic complexity | 线性复杂度（linear complexity）/ 二次复杂度（quadratic complexity） |
+| masked softmax | 掩码 softmax（masked softmax） |
+| permutation | 置换（permutation） |
+| semantic similarity | 语义相似度（semantic similarity） |
+| sequence-level / token-level | 序列级（sequence-level）/ 词元级（token-level） |
+| text pair classification / text pair regression | 文本对分类（text pair classification）/ 文本对回归（text pair regression） |
+| semantic textual similarity | 语义文本相似度（semantic textual similarity） |
+| Semantic Textual Similarity Benchmark | 语义文本相似度基准（Semantic Textual Similarity Benchmark） |
+| ordinal scale | 有序量表（ordinal scale） |
+| regression | 回归（regression） |
+| mean squared loss | 均方损失（mean squared loss） |
+| state of the art | 当时的最优结果（state of the art） |
+| supervised learning | 监督学习（supervised learning） |
+| linguistic acceptability | 语言可接受性（linguistic acceptability） |
+| Corpus of Linguistic Acceptability, CoLA | 语言可接受性语料库（Corpus of Linguistic Acceptability, CoLA）；后文写 CoLA |
+| part-of-speech tagging | 词性标注（part-of-speech tagging） |
+| part-of-speech tag | 词性标记（part-of-speech tag） |
+| determiner | 限定词（determiner） |
+| reading comprehension | 阅读理解（reading comprehension） |
+| Stanford Question Answering Dataset, SQuAD | 斯坦福问答数据集（Stanford Question Answering Dataset, SQuAD）；后文写 SQuAD |
+| text span | 文本片段（text span） |
+| log-likelihood | 对数似然（log-likelihood） |
+| ground truth | 真实（ground-truth）；标准译文写 ground-truth translation |
+| hidden size | 隐藏大小（hidden size） |
+| segment embedding | 片段嵌入（segment embedding） |
+| segment ID | 片段编号（segment ID） |
+| next sentence prediction, NSP | 下一句预测（next sentence prediction, NSP） |
+| stale gradient | 过期梯度（stale gradient） |
+| negative sampling | 负采样（negative sampling） |
+| benchmark | 基准（benchmark） |
+| data loader / data iterator | 数据加载器（data loader）/ 数据迭代器（data iterator） |
+| batch size | 批量大小（batch size） |
+| gold label | 金标准标签（gold label） |
+| majority label | 多数标签（majority label） |
+| crowdworker | 众包标注员（crowdworker） |
+| annotator | 标注员（annotator） |
+| uniform guessing | 均匀猜测（uniform guessing） |
+| skewed | 偏斜（skewed） |
+| fine-tuning probe | 微调探针（fine-tuning probe） |
+| paraphrase | 释义（paraphrase） |
+| backbone | 骨干（backbone） |
+| task head | 任务头（task head） |
+| consensus | 共识（consensus） |
+
+## 自然语言处理：预训练（GloVe、子词与 BERT）
+
+| 英文 | 中文 |
+|---|---|
+| skip-gram | 跳元模型（skip-gram）；不要写成「跳字模型」 |
+| continuous bag of words, CBOW | 连续词袋（continuous bag of words, CBOW） |
+| center word | 中心词（center word） |
+| context word | 上下文词（context word） |
+| context window | 上下文窗口（context window） |
+| co-occurrence | 共现（co-occurrence） |
+| multiset | 多重集（multiset） |
+| multiplicity | 重数（multiplicity） |
+| squared loss | 平方损失（squared loss） |
+| pointwise mutual information, PMI | 点互信息（pointwise mutual information, PMI） |
+| noise word | 噪声词（noise word） |
+| asymmetric / symmetric | 非对称（asymmetric）/ 对称（symmetric） |
+| subword embedding | 子词嵌入（subword embedding） |
+| fastText | fastText（不译） |
+| WordPiece | WordPiece（不译） |
+| character $n$-gram | 字符 $n$ 元语法（character $n$-gram） |
+| inflected form | 屈折形式（inflected form） |
+| morphology | 形态学（morphology） |
+| case（语言学的格） | 格（case）；字母大小写仍写「大小写（case）」 |
+| out of vocabulary, OOV | 词表外（out of vocabulary, OOV） |
+| end-of-word symbol | 词尾符号（end-of-word symbol） |
+| morpheme | 语素（morpheme） |
+| in-vocabulary | 词表内（in-vocabulary） |
+| SentencePiece | SentencePiece（不译） |
+| cosine similarity | 余弦相似度（cosine similarity） |
+| $k$-nearest neighbors | $k$ 近邻（$k$-nearest neighbors） |
+| distributional similarity | 分布相似度（distributional similarity） |
+| polysemous / polysemy | 多义词（polysemous word）/ 一词多义（polysemy） |
+| sense | 义项（sense） |
+| social stereotype | 社会刻板印象（social stereotype） |
+| static embedding | 静态嵌入（static embedding） |
+| contextual embedding | 上下文嵌入（contextual embedding） |
+| vector arithmetic | 向量算术（vector arithmetic） |
+| named entity | 命名实体（named entity） |
+| context-independent | 与上下文无关（context-independent） |
+| context-sensitive | 对上下文敏感（context-sensitive） |
+| task-specific | 针对任务（task-specific） |
+| task-agnostic | 与任务无关（task-agnostic） |
+| BERT input sequence | BERT 输入序列（BERT input sequence） |
+| token embedding | 词元嵌入（token embedding） |
+| semantic role labeling | 语义角色标注（semantic role labeling） |
+| coreference resolution | 共指消解（coreference resolution） |
+| named entity recognition | 命名实体识别（named entity recognition） |
+| self-attention head | 自注意力头（self-attention head） |
+| dynamic masking | 动态掩码（dynamic masking）；不要写成「动态掩盖」 |
+| replaced-token detection | 被替换词元检测（replaced-token detection） |
+| disentangled attention | 解耦注意力（disentangled attention） |
+| smoke test | 冒烟测试（smoke test） |
+| underrepresented | 代表性不足（underrepresented） |
+| post-LN | 后置层归一化（post-LN） |
+| primitive | 原语（primitive） |
+| histogram | 直方图（histogram） |
+| signature | 函数签名（signature） |
+| name collision | 同名冲突（name collision） |
+| release（发布版图书） | 发布版（release） |
+
+## 自然语言处理：预训练（word2vec）
+
+| 英文 | 中文 |
+|---|---|
+| self-supervised learning | 自监督学习（self-supervised learning） |
+| labeling | 标注（labeling） |
+| upstream | 上游（upstream） |
+| dictionary | 词表（dictionary）；与 vocabulary 同一译法，不要写成「词典」 |
+| feature vector | 特征向量（feature vector） |
+| conditional probability | 条件概率（conditional probability） |
+| conditional independence | 条件独立（conditional independence） |
+| likelihood function | 似然函数（likelihood function） |
+| approximate training | 近似训练（approximate training） |
+| objective function | 目标函数（objective function） |
+| positive example | 正例（positive example） |
+| negative example | 负例（negative example） |
+| joint probability | 联合概率（joint probability） |
+| hierarchical softmax | 层序 softmax（hierarchical softmax）；softmax 不另译 |
+| binary tree | 二叉树（binary tree） |
+| leaf node | 叶节点（leaf node） |
+| non-leaf node | 非叶节点（non-leaf node） |
+| root node | 根节点（root node） |
+| left child | 左子节点（left child） |
+| pointwise mutual information | 点互信息（pointwise mutual information） |
+| co-occur | 共现（co-occur） |
+| subsampling | 下采样（subsampling）；指丢掉高频词。卷积的 downsampling 也译「下采样」 |
+| unnormalized | 未归一化（unnormalized） |
+| content word | 实义词（content word） |
+| data pipeline | 数据流水线（data pipeline） |
+| embedding layer | 嵌入层（embedding layer） |
+| batch matrix multiplication | 批量矩阵乘法（batch matrix multiplication） |
+| forward propagation | 前向传播；与 forward pass 同一译法 |
+| binary cross-entropy | 二元交叉熵（binary cross-entropy） |
+| binary entropy | 二元熵（binary entropy） |
+| embarrassingly parallel | 极易并行（embarrassingly parallel） |

@@ -1,114 +1,32 @@
-# Bidirectional Encoder Representations from Transformers (BERT)
+# 来自 Transformer 的双向编码器表示（Bidirectional Encoder Representations from Transformers (BERT)）
 :label:`sec_bert`
 
-We have introduced several word embedding models for natural language understanding.
-After pretraining, the output can be thought of as a matrix
-where each row is a vector that represents a word of a predefined vocabulary.
-In fact, these word embedding models are all *context-independent*.
-Let's begin by illustrating this property.
+我们已经介绍了几种用于自然语言理解（natural language understanding）的词嵌入（word embedding）模型。预训练（pretraining）之后，输出可以看成一个矩阵（matrix），每一行是一个向量（vector），表示预定义词表（vocabulary）中的一个词。事实上，这些词嵌入模型都是*与上下文无关*（context-independent）的。下面先说明这一性质。
 
+## 从与上下文无关到对上下文敏感（From Context-Independent to Context-Sensitive）
 
-## From Context-Independent to Context-Sensitive
+回想 :numref:`sec_word2vec_pretraining` 和 :numref:`sec_synonyms` 里的实验。例如，无论一个词处在什么上下文（context）里（如果有上下文的话），word2vec 和 GloVe 都给同一个词分配同一个预训练向量。形式地说，任意词元（token）$x$ 的与上下文无关的表示，是一个只以 $x$ 为输入的函数 $f(x)$。自然语言里一词多义（polysemy）和复杂的语义（semantics）比比皆是，与上下文无关的表示因此有明显的局限。例如，"crane" 在上下文 "a crane is flying" 和 "a crane driver came" 里意思完全不同；于是同一个词可以随上下文得到不同的表示。
 
-Recall the experiments in :numref:`sec_word2vec_pretraining` and :numref:`sec_synonyms`.
-For instance, word2vec and GloVe both assign the same pretrained vector to the same word regardless of the context of the word (if any).
-Formally, a context-independent representation of any token $x$
-is a function $f(x)$ that only takes $x$ as its input.
-Given the abundance of polysemy and complex semantics in natural languages,
-context-independent representations have obvious limitations.
-For instance, the word "crane" in contexts
-"a crane is flying" and "a crane driver came" has completely different meanings;
-thus, the same word may be assigned different representations depending on contexts.
+这推动了*对上下文敏感*（context-sensitive）的词表示，也就是词的表示依赖于它的上下文。因此，词元 $x$ 的对上下文敏感的表示是函数 $f(x, c(x))$，同时依赖于 $x$ 和它的上下文 $c(x)$。常见的对上下文敏感的表示包括 TagLM（用语言模型增强的序列标注器，language-model-augmented sequence tagger） :cite:`Peters.Ammar.Bhagavatula.ea.2017`、CoVe（上下文向量，Context Vectors） :cite:`McCann.Bradbury.Xiong.ea.2017`，以及 ELMo（来自语言模型的嵌入，Embeddings from Language Models） :cite:`Peters.Neumann.Iyyer.ea.2018`。
 
-This motivates the development of *context-sensitive* word representations,
-where representations of words depend on their contexts.
-Hence, a context-sensitive representation of token $x$ is a function $f(x, c(x))$
-depending on both $x$ and its context $c(x)$.
-Popular context-sensitive representations
-include TagLM (language-model-augmented sequence tagger) :cite:`Peters.Ammar.Bhagavatula.ea.2017`,
-CoVe (Context Vectors) :cite:`McCann.Bradbury.Xiong.ea.2017`,
-and ELMo (Embeddings from Language Models) :cite:`Peters.Neumann.Iyyer.ea.2018`.
+例如，ELMo 把整条序列（sequence）当作输入，为输入序列中的每个词分配一个表示。具体地说，ELMo 把预训练的双向长短期记忆（bidirectional long short-term memory, LSTM）各中间层的表示合起来，作为输出表示。然后，ELMo 表示会作为额外的特征（feature），加到下游（downstream）任务已有的监督（supervised）模型上，例如把 ELMo 表示与已有模型中词元的原始表示（例如 GloVe）拼接起来。一方面，加上 ELMo 表示之后，预训练双向 LSTM 里的全部权重（weight）都被冻结（frozen）。另一方面，已有的监督模型是为给定任务专门定制的。当时的做法是，不同任务选用各自最好的模型；加上 ELMo 之后，六项自然语言处理（natural language processing）任务上的当时的最优结果（state of the art）都得到了提高：情感分析（sentiment analysis）、自然语言推断（natural language inference, NLI）、语义角色标注（semantic role labeling）、共指消解（coreference resolution）、命名实体识别（named entity recognition）和问答（question answering）。
 
-For example, by taking the entire sequence as input,
-ELMo is a function that assigns a representation to each word from the input sequence.
-Specifically, ELMo combines all the intermediate layer representations from pretrained bidirectional LSTM as the output representation.
-Then the ELMo representation will be added to a downstream task's existing supervised model
-as additional features, such as by concatenating ELMo representation and the original representation (e.g., GloVe) of tokens in the existing model.
-On the one hand,
-all the weights in the pretrained bidirectional LSTM model are frozen after ELMo representations are added.
-On the other hand,
-the existing supervised model is specifically customized for a given task.
-Leveraging different best models for different tasks at that time,
-adding ELMo improved the state of the art across six natural language processing tasks:
-sentiment analysis, natural language inference,
-semantic role labeling, coreference resolution,
-named entity recognition, and question answering.
+## 从针对任务到与任务无关（From Task-Specific to Task-Agnostic）
 
+尽管 ELMo 显著改进了多种多样的自然语言处理任务的解法，每个解法仍然依赖一种*针对任务*（task-specific）的架构（architecture）。为每一个自然语言处理任务都设计专门的架构，实际上并不容易。GPT（生成式预训练，Generative Pre-Training）模型是一次尝试：设计一个通用的、*与任务无关*（task-agnostic）的模型，用来做对上下文敏感的表示 :cite:`Radford.Narasimhan.Salimans.ea.2018`。GPT 建立在 Transformer 解码器（decoder）之上，预训练一个用来表示文本序列的语言模型（language model）。把 GPT 用到下游任务时，语言模型的输出会送进一个另加的线性输出层，去预测该任务的标签（label）。ELMo 冻结预训练模型的参数（parameter），GPT 则在下游任务的监督学习（supervised learning）中，微调（fine-tuning）预训练 Transformer 解码器的*全部*参数。GPT 在自然语言推断、问答、句子相似度（sentence similarity）和分类（classification）这十二项任务上做了评估，其中九项只对模型架构做了最小的改动，就提高了当时的最优结果。
 
-## From Task-Specific to Task-Agnostic
+然而，由于语言模型的自回归（autoregressive）性质，GPT 只向前看，也就是从左到右。在上下文 "i went to the bank to deposit cash" 和 "i went to the bank to sit down" 里，"bank" 对它左边的上下文敏感，因此 GPT 会给 "bank" 返回同一个表示，尽管意思并不相同。
 
-Although ELMo has significantly improved solutions to a diverse set of natural language processing tasks,
-each solution still hinges on a *task-specific* architecture.
-However, it is practically non-trivial to craft a specific architecture for every natural language processing task.
-The GPT (Generative Pre-Training) model represents an effort in designing
-a general *task-agnostic* model for context-sensitive representations :cite:`Radford.Narasimhan.Salimans.ea.2018`.
-Built on a Transformer decoder,
-GPT pretrains a language model that will be used to represent text sequences.
-When applying GPT to a downstream task,
-the output of the language model will be fed into an added linear output layer
-to predict the label of the task.
-In sharp contrast to ELMo that freezes parameters of the pretrained model,
-GPT fine-tunes *all* the parameters in the pretrained Transformer decoder
-during supervised learning of the downstream task.
-GPT was evaluated on twelve tasks of natural language inference,
-question answering, sentence similarity, and classification,
-and improved the state of the art in nine of them with minimal changes
-to the model architecture.
+## 两全其美的 BERT（BERT: Combining the Best of Both Worlds）
 
-However, due to the autoregressive nature of language models,
-GPT only looks forward (left-to-right).
-In contexts "i went to the bank to deposit cash" and "i went to the bank to sit down",
-as "bank" is sensitive to the context to its left,
-GPT will return the same representation for "bank",
-though it has different meanings.
+前面看到，ELMo 双向地编码上下文，但使用针对任务的架构；GPT 与任务无关，但从左到右编码上下文。BERT（来自 Transformer 的双向编码器表示，Bidirectional Encoder Representations from Transformers）把两边的长处合在一起：它双向编码上下文，并且对广泛的自然语言处理任务只需要最小的架构改动 :cite:`Devlin.Chang.Lee.ea.2018`。借助预训练的 Transformer 编码器（encoder），BERT 能够根据双向上下文表示任意词元。在下游任务的监督学习中，BERT 在两个方面与 GPT 相似。第一，BERT 的表示会送进一个另加的输出层，模型架构只按任务的性质做最小改动，例如对每个词元做预测，或对整条序列做预测。第二，预训练 Transformer 编码器的全部参数都要微调，另加的输出层则从头（from scratch）训练。:numref:`fig_elmo-gpt-bert` 画出了 ELMo、GPT 和 BERT 之间的差别。
 
-
-## BERT: Combining the Best of Both Worlds
-
-As we have seen,
-ELMo encodes context bidirectionally but uses task-specific architectures;
-while GPT is task-agnostic but encodes context left-to-right.
-Combining the best of both worlds,
-BERT (Bidirectional Encoder Representations from Transformers)
-encodes context bidirectionally and requires minimal architecture changes
-for a wide range of natural language processing tasks :cite:`Devlin.Chang.Lee.ea.2018`.
-Using a pretrained Transformer encoder,
-BERT is able to represent any token based on its bidirectional context.
-During supervised learning of downstream tasks,
-BERT is similar to GPT in two aspects.
-First, BERT representations will be fed into an added output layer,
-with minimal changes to the model architecture depending on nature of tasks,
-such as predicting for every token vs. predicting for the entire sequence.
-Second,
-all the parameters of the pretrained Transformer encoder are fine-tuned,
-while the additional output layer will be trained from scratch.
-:numref:`fig_elmo-gpt-bert` depicts the differences among ELMo, GPT, and BERT.
-
-![A comparison of ELMo, GPT, and BERT.](../img/elmo-gpt-bert.svg)
+![ELMo、GPT 与 BERT 的比较。](../img/elmo-gpt-bert.svg)
 :label:`fig_elmo-gpt-bert`
 
+BERT 又在十一项自然语言处理任务上提高了当时的最优结果。这些任务大致分成：(i) 单文本分类（single text classification，例如情感分析），(ii) 文本对分类（text pair classification，例如自然语言推断），(iii) 问答，(iv) 文本标注（text tagging，例如命名实体识别）。它们都在 2018 年提出。从对上下文敏感的 ELMo，到与任务无关的 GPT 和 BERT，为自然语言预训练深度表示这件事在概念上简单，经验上却很有力，改变了各种自然语言处理任务的解法。
 
-BERT further improved the state of the art on eleven natural language processing tasks
-under broad categories of (i) single text classification (e.g., sentiment analysis), (ii) text pair classification (e.g., natural language inference),
-(iii) question answering, (iv) text tagging (e.g., named entity recognition).
-All proposed in 2018,
-from context-sensitive ELMo to task-agnostic GPT and BERT,
-conceptually simple yet empirically powerful pretraining of deep representations for natural languages have revolutionized solutions to various natural language processing tasks.
-
-In the rest of this chapter,
-we will dive into the pretraining of BERT.
-When natural language processing applications are explained in :numref:`chap_nlp_app`,
-we will illustrate fine-tuning of BERT for downstream applications.
+本章余下的部分深入 BERT 的预训练。:numref:`chap_nlp_app` 讲解自然语言处理的应用时，我们会说明怎样为下游应用微调 BERT。
 
 ```{.python .input #bert-bert-combining-the-best-of-both-worlds}
 #@tab mxnet
@@ -154,35 +72,14 @@ from d2l import tensorflow as d2l
 from tensorflow import keras
 ```
 
-## Input Representation
+## 输入表示（Input Representation）
 :label:`subsec_bert_input_rep`
 
-In natural language processing,
-some tasks (e.g., sentiment analysis) take single text as input,
-while in some other tasks (e.g., natural language inference),
-the input is a pair of text sequences.
-The BERT input sequence unambiguously represents both single text and text pairs.
-In the former,
-the BERT input sequence is the concatenation of
-the special classification token “&lt;cls&gt;”,
-tokens of a text sequence,
-and the special separation token “&lt;sep&gt;”.
-In the latter,
-the BERT input sequence is the concatenation of
-“&lt;cls&gt;”, tokens of the first text sequence,
-“&lt;sep&gt;”, tokens of the second text sequence, and “&lt;sep&gt;”.
-We will consistently distinguish the terminology "BERT input sequence"
-from other types of "sequences".
-For instance, one *BERT input sequence* may include either one *text sequence* or two *text sequences*.
+在自然语言处理里，有些任务（例如情感分析）以单段文本为输入，另一些任务（例如自然语言推断）的输入是一对文本序列。BERT 输入序列（BERT input sequence）能够无歧义地同时表示单段文本和文本对。对前者，BERT 输入序列由特殊的分类词元 “&lt;cls&gt;”、一段文本序列的词元，以及特殊的分隔词元 “&lt;sep&gt;” 拼接而成。对后者，BERT 输入序列由 “&lt;cls&gt;”、第一段文本序列的词元、“&lt;sep&gt;”、第二段文本序列的词元，以及 “&lt;sep&gt;” 拼接而成。我们始终把术语“BERT 输入序列”同其他类型的“序列”区分开。例如，一条 *BERT 输入序列* 里可以包含一条*文本序列*（text sequence），也可以包含两条*文本序列*。
 
-To distinguish text pairs,
-the learned segment embeddings $\mathbf{e}_A$ and $\mathbf{e}_B$
-are added to the token embeddings of the first sequence and the second sequence, respectively.
-For single text inputs, only $\mathbf{e}_A$ is used.
+为了区分文本对，学到的片段嵌入（segment embedding）$\mathbf{e}_A$ 和 $\mathbf{e}_B$ 分别加到第一段序列和第二段序列的词元嵌入（token embedding）上。单段文本的输入只用 $\mathbf{e}_A$。
 
-The following `get_tokens_and_segments` takes either one sentence or two sentences
-as input, then returns tokens of the BERT input sequence
-and their corresponding segment IDs.
+下面的 `get_tokens_and_segments` 以一个句子或两个句子为输入，返回 BERT 输入序列的词元，以及对应的片段编号。
 
 ```{.python .input #bert-input-representation-1}
 #@save
@@ -197,23 +94,12 @@ def get_tokens_and_segments(tokens_a, tokens_b=None):
     return tokens, segments
 ```
 
-BERT chooses the Transformer encoder as its bidirectional architecture.
-Common in the Transformer encoder,
-positional embeddings are added at every position of the BERT input sequence.
-However, different from the original Transformer encoder,
-BERT uses *learnable* positional embeddings.
-To sum up, :numref:`fig_bert-input` shows that
-the embeddings of the BERT input sequence are the sum
-of the token embeddings, segment embeddings, and positional embeddings.
+BERT 选择 Transformer 编码器作为它的双向架构。与 Transformer 编码器里的通常做法一样，位置嵌入（positional embedding）加在 BERT 输入序列的每一个位置上。不过，与原来的 Transformer 编码器不同，BERT 使用*可学习*（learnable）的位置嵌入。总起来说，:numref:`fig_bert-input` 表明，BERT 输入序列的嵌入是词元嵌入、片段嵌入和位置嵌入三者之和。
 
-![The embeddings of the BERT input sequence are the sum
-of the token embeddings, segment embeddings, and positional embeddings.](../img/bert-input.svg)
+![BERT 输入序列的嵌入是词元嵌入、片段嵌入与位置嵌入之和。](../img/bert-input.svg)
 :label:`fig_bert-input`
 
-The following `BERTEncoder` class is similar to the `TransformerEncoder` class
-as implemented in :numref:`sec_transformer`.
-Different from `TransformerEncoder`, `BERTEncoder` uses
-segment embeddings and learnable positional embeddings.
+下面的 `BERTEncoder` 类与 :numref:`sec_transformer` 里实现的 `TransformerEncoder` 类相似。与 `TransformerEncoder` 不同，`BERTEncoder` 使用片段嵌入和可学习的位置嵌入。
 
 ```{.python .input #bert-input-representation-2}
 #@tab mxnet
@@ -332,9 +218,7 @@ class BERTEncoder(keras.layers.Layer):
         return X
 ```
 
-Suppose that the vocabulary size is 10000.
-To demonstrate forward inference of `BERTEncoder`,
-let's create an instance of it and initialize its parameters.
+假设词表大小为 10000。为了演示 `BERTEncoder` 的前向推理（forward inference），我们创建它的一个实例，并初始化它的参数。
 
 ```{.python .input #bert-input-representation-3}
 #@tab mxnet
@@ -371,13 +255,7 @@ encoder = BERTEncoder(vocab_size, num_hiddens, ffn_num_hiddens, num_heads,
                       num_blks, dropout)
 ```
 
-We define `tokens` to be 2 BERT input sequences of length 8,
-where each token is an index of the vocabulary.
-The forward inference of `BERTEncoder` with the input `tokens`
-returns the encoded result where each token is represented by a vector
-whose length is predefined by the hyperparameter `num_hiddens`.
-This hyperparameter is usually referred to as the *hidden size*
-(number of hidden units) of the Transformer encoder.
+我们把 `tokens` 定义为两条长度为 8 的 BERT 输入序列，其中每个词元都是词表里的一个索引。以 `tokens` 为输入，`BERTEncoder` 的前向推理返回编码结果：每个词元由一个向量表示，向量长度由超参数（hyperparameter）`num_hiddens` 预先给定。这个超参数通常称为 Transformer 编码器的*隐藏层大小*（hidden size），也就是隐藏单元（hidden unit）的个数。
 
 ```{.python .input #bert-input-representation-4}
 #@tab mxnet
@@ -412,50 +290,25 @@ encoded_X = encoder(tokens, segments, None, training=False)
 encoded_X.shape
 ```
 
-## Pretraining Tasks
+## 预训练任务（Pretraining Tasks）
 :label:`subsec_bert_pretraining_tasks`
 
-The forward inference of `BERTEncoder` gives the BERT representation
-of each token of the input text and the inserted
-special tokens “&lt;cls&gt;” and “&lt;sep&gt;”.
-Next, we will use these representations to compute the loss function
-for pretraining BERT.
-The pretraining is composed of the following two tasks:
-masked language modeling and next sentence prediction.
+`BERTEncoder` 的前向推理给出输入文本里每个词元的 BERT 表示，也给出插入的特殊词元 “&lt;cls&gt;” 和 “&lt;sep&gt;” 的表示。接下来用这些表示计算预训练 BERT 的损失函数（loss function）。预训练由下面两项任务组成：掩码语言建模（masked language modeling, MLM）和下一句预测（next sentence prediction, NSP）。
 
-### Masked Language Modeling
+### 掩码语言建模（Masked Language Modeling）
 :label:`subsec_mlm`
 
-As illustrated in :numref:`sec_language-model`,
-a language model predicts a token using the context on its left.
-To encode context bidirectionally for representing each token,
-BERT randomly masks tokens and uses tokens from the bidirectional context to
-predict the masked tokens in a self-supervised fashion.
-This task is referred to as a *masked language model*.
+如 :numref:`sec_language-model` 所示，语言模型用左侧的上下文预测一个词元。为了在表示每个词元时双向地编码上下文，BERT 随机掩盖词元，并用来自双向上下文的词元，以自监督（self-supervised）的方式预测被掩盖的词元。这项任务称为*掩码语言模型*。
 
-In this pretraining task,
-15% of tokens will be selected at random as the masked tokens for prediction.
-To predict a masked token without cheating by using the label,
-one straightforward approach is to always replace it with a special “&lt;mask&gt;” token in the BERT input sequence.
-However, the artificial special token “&lt;mask&gt;” will never appear
-in fine-tuning.
-To avoid such a mismatch between pretraining and fine-tuning,
-if a token is masked for prediction (e.g., "great" is selected to be masked and predicted in "this movie is great"),
-in the input it will be replaced with:
+在这项预训练任务里，15% 的词元会被随机选出来，作为要预测的掩码词元。要预测一个被掩盖的词元，又不靠标签作弊，一个直接的办法是在 BERT 输入序列里始终把它换成特殊词元 “&lt;mask&gt;”。然而，这个人造的特殊词元 “&lt;mask&gt;” 在微调时永远不会出现。为了避免预训练和微调之间的这种不一致，若一个词元被掩盖以供预测（例如在 "this movie is great" 里选中 "great" 来掩盖并预测），它在输入里会被换成下面三种之一：
 
-* a special “&lt;mask&gt;” token for 80% of the time (e.g., "this movie is great" becomes "this movie is &lt;mask&gt;");
-* a random token for 10% of the time (e.g., "this movie is great" becomes "this movie is drink");
-* the unchanged label token for 10% of the time (e.g., "this movie is great" becomes "this movie is great").
+* 80% 的时间换成特殊词元 “&lt;mask&gt;”（例如 "this movie is great" 变成 "this movie is &lt;mask&gt;"）；
+* 10% 的时间换成一个随机词元（例如 "this movie is great" 变成 "this movie is drink"）；
+* 10% 的时间保持标签词元不变（例如 "this movie is great" 变成 "this movie is great"）。
 
-Note that for 10% of 15% time a random token is inserted.
-This occasional noise encourages BERT to be less biased towards the masked token (especially when the label token remains unchanged) in its bidirectional context encoding.
+注意，在那 15% 的情形里，又有 10% 会插入一个随机词元。这种偶尔出现的噪声（noise）促使 BERT 在编码双向上下文时，少偏向那个被掩盖的词元，标签词元保持不变时尤其如此。
 
-We implement the following `MaskLM` class to predict masked tokens
-in the masked language model task of BERT pretraining.
-The prediction uses a one-hidden-layer MLP (`self.mlp`).
-In forward inference, it takes two inputs:
-the encoded result of `BERTEncoder` and the token positions for prediction.
-The output is the prediction results at these positions.
+我们实现下面的 `MaskLM` 类，在 BERT 预训练的掩码语言模型任务里预测被掩盖的词元。预测使用一个单隐藏层的多层感知机（multilayer perceptron）`self.mlp`。前向推理接受两个输入：`BERTEncoder` 的编码结果，以及要预测的词元位置。输出是这些位置上的预测结果。
 
 ```{.python .input #bert-masked-language-modeling-1}
 #@tab mxnet
@@ -565,14 +418,7 @@ class MaskLM(keras.layers.Layer):
         return mlm_Y_hat
 ```
 
-To demonstrate the forward inference of `MaskLM`,
-we create its instance `mlm` and initialize it.
-Recall that `encoded_X` from the forward inference of `BERTEncoder`
-represents 2 BERT input sequences.
-We define `mlm_positions` as the 3 indices to predict in either BERT input sequence of `encoded_X`.
-The forward inference of `mlm` returns prediction results `mlm_Y_hat`
-at all the masked positions `mlm_positions` of `encoded_X`.
-For each prediction, the size of the result is equal to the vocabulary size.
+为了演示 `MaskLM` 的前向推理，我们创建它的实例 `mlm` 并做初始化。回想一下，`BERTEncoder` 前向推理得到的 `encoded_X` 表示两条 BERT 输入序列。我们把 `mlm_positions` 定义为在 `encoded_X` 的每条 BERT 输入序列里要预测的 3 个索引。`mlm` 的前向推理在 `encoded_X` 的全部掩码位置 `mlm_positions` 上返回预测结果 `mlm_Y_hat`。每一次预测的结果，大小都等于词表大小。
 
 ```{.python .input #bert-masked-language-modeling-2}
 #@tab mxnet
@@ -607,8 +453,7 @@ mlm_Y_hat = mlm(encoded_X, mlm_positions)
 mlm_Y_hat.shape
 ```
 
-With the ground truth labels `mlm_Y` of the predicted tokens `mlm_Y_hat` under masks,
-we can calculate the cross-entropy loss of the masked language model task in BERT pretraining.
+有了掩码之下被预测词元 `mlm_Y_hat` 的真实标签（ground truth）`mlm_Y`，就可以计算 BERT 预训练中掩码语言模型任务的交叉熵（cross-entropy）损失（loss）。
 
 ```{.python .input #bert-masked-language-modeling-3}
 #@tab mxnet
@@ -644,26 +489,12 @@ mlm_l = loss(tf.reshape(mlm_Y, [-1]),
 mlm_l.shape
 ```
 
-### Next Sentence Prediction
+### 下一句预测（Next Sentence Prediction）
 :label:`subsec_nsp`
 
-Although masked language modeling is able to encode bidirectional context
-for representing words, it does not explicitly model the logical relationship
-between text pairs.
-To help understand the relationship between two text sequences,
-BERT considers a binary classification task, *next sentence prediction*, in its pretraining.
-When generating sentence pairs for pretraining,
-for half of the time they are indeed consecutive sentences with the label "True";
-while for the other half of the time the second sentence is randomly sampled from the corpus with the label "False".
+掩码语言建模能够为了表示词而双向编码上下文，但它并不显式地建模文本对之间的逻辑关系。为了帮助理解两条文本序列之间的关系，BERT 在预训练里加入一项二分类（binary classification）任务：*下一句预测*。生成预训练用的句对（sentence pair）时，有一半时间它们确实是前后相接的句子，标签为 "True"；另一半时间，第二句从语料库（corpus）里随机抽取，标签为 "False"。
 
-The following `NextSentencePred` class uses a one-hidden-layer MLP
-to predict whether the second sentence is the next sentence of the first
-in the BERT input sequence.
-Due to self-attention in the Transformer encoder,
-the BERT representation of the special token “&lt;cls&gt;”
-encodes both the two sentences from the input.
-Hence, the output layer (`self.output`) of the MLP classifier takes `X` as input,
-where `X` is the output of the MLP hidden layer whose input is the encoded “&lt;cls&gt;” token.
+下面的 `NextSentencePred` 类用一个单隐藏层的多层感知机，预测 BERT 输入序列里的第二句是不是第一句的下一句。由于 Transformer 编码器里的自注意力（self-attention），特殊词元 “&lt;cls&gt;” 的 BERT 表示把输入中的两个句子都编码了进去。因此，这个多层感知机分类器的输出层（`self.output`）以 `X` 为输入，其中 `X` 是多层感知机隐藏层的输出，而该隐藏层的输入是编码后的 “&lt;cls&gt;” 词元。
 
 ```{.python .input #bert-next-sentence-prediction-1}
 #@tab mxnet
@@ -723,8 +554,7 @@ class NextSentencePred(keras.layers.Layer):
         return self.dense(X)
 ```
 
-We can see that the forward inference of an `NextSentencePred` instance
-returns binary predictions for each BERT input sequence.
+可以看到，一个 `NextSentencePred` 实例的前向推理，为每条 BERT 输入序列返回一个二分类预测。
 
 ```{.python .input #bert-next-sentence-prediction-2}
 #@tab mxnet
@@ -763,7 +593,7 @@ nsp_Y_hat = nsp(encoded_X[:, 0, :])
 nsp_Y_hat.shape
 ```
 
-The cross-entropy loss of the 2 binary classifications can also be computed.
+这 2 个二分类的交叉熵损失同样可以计算。
 
 ```{.python .input #bert-next-sentence-prediction-3}
 #@tab mxnet
@@ -793,23 +623,11 @@ nsp_l = loss(nsp_y, nsp_Y_hat)
 nsp_l.shape
 ```
 
-It is noteworthy that all the labels in both the aforementioned pretraining tasks
-can be trivially obtained from the pretraining corpus without manual labeling effort.
-The original BERT has been pretrained on the concatenation of BookCorpus :cite:`Zhu.Kiros.Zemel.ea.2015`
-and English Wikipedia.
-These two text corpora are huge:
-they have 800 million words and 2.5 billion words, respectively.
+值得注意的是，上述两项预训练任务里的全部标签，都可以从预训练语料里直接得到，不需要人工标注。原始的 BERT 在 BookCorpus :cite:`Zhu.Kiros.Zemel.ea.2015` 与英文维基百科（Wikipedia）的拼接语料上做了预训练。这两份文本语料都很大：分别有 8 亿个词和 25 亿个词。
 
+## 合在一起（Putting It All Together）
 
-## Putting It All Together
-
-When pretraining BERT, the final loss function is a linear combination of
-both the loss functions for masked language modeling and next sentence prediction.
-Now we can define the `BERTModel` class by instantiating the three classes
-`BERTEncoder`, `MaskLM`, and `NextSentencePred`.
-The forward inference returns the encoded BERT representations `encoded_X`,
-predictions of masked language modeling `mlm_Y_hat`,
-and next sentence predictions `nsp_Y_hat`.
+预训练 BERT 时，最终的损失函数是掩码语言建模与下一句预测这两项损失函数的线性组合（linear combination）。现在可以实例化 `BERTEncoder`、`MaskLM` 和 `NextSentencePred` 这三个类，从而定义 `BERTModel` 类。前向推理返回编码后的 BERT 表示 `encoded_X`、掩码语言建模的预测 `mlm_Y_hat`，以及下一句预测 `nsp_Y_hat`。
 
 ```{.python .input #bert-putting-it-all-together}
 #@tab mxnet
@@ -923,118 +741,77 @@ class BERTModel(keras.Model):
         return encoded_X, mlm_Y_hat, nsp_Y_hat
 ```
 
-## Summary
+## 小结
 
-* Word embedding models such as word2vec and GloVe are context-independent. They assign the same pretrained vector to the same word regardless of the context of the word (if any). It is hard for them to handle well polysemy or complex semantics in natural languages.
-* For context-sensitive word representations such as ELMo and GPT, representations of words depend on their contexts.
-* ELMo encodes context bidirectionally but uses task-specific architectures (however, it is practically non-trivial to craft a specific architecture for every natural language processing task); while GPT is task-agnostic but encodes context left-to-right.
-* BERT combines the best of both worlds: it encodes context bidirectionally and requires minimal architecture changes for a wide range of natural language processing tasks.
-* The embeddings of the BERT input sequence are the sum of the token embeddings, segment embeddings, and positional embeddings.
-* Pretraining BERT is composed of two tasks: masked language modeling and next sentence prediction. The former is able to encode bidirectional context for representing words, while the latter explicitly models the logical relationship between text pairs.
+word2vec 和 GloVe 这类词嵌入模型与上下文无关。无论一个词处在什么上下文里（如果有上下文的话），它们都给同一个词分配同一个预训练向量。它们很难处理好自然语言里的一词多义或复杂语义。对 ELMo 和 GPT 这类对上下文敏感的词表示来说，词的表示依赖于它的上下文。ELMo 双向编码上下文，但使用针对任务的架构；为每一个自然语言处理任务都设计专门的架构，实际上并不容易。GPT 与任务无关，但从左到右编码上下文。BERT 把两边的长处合在一起：它双向编码上下文，并且对广泛的自然语言处理任务只需要最小的架构改动。BERT 输入序列的嵌入是词元嵌入、片段嵌入和位置嵌入三者之和。BERT 的预训练由两项任务组成：掩码语言建模和下一句预测。前者能够为了表示词而双向编码上下文，后者则显式地建模文本对之间的逻辑关系。
 
+## 练习
 
-## Exercises
-
-1. All other things being equal, will a masked language model require more or fewer pretraining steps to converge than a left-to-right language model? Why?
-1. In the original implementation of BERT, the positionwise feed-forward network in `BERTEncoder` (via `d2l.TransformerEncoderBlock`) and the fully connected layer in `MaskLM` both use the Gaussian error linear unit (GELU) :cite:`Hendrycks.Gimpel.2016` as the activation function. Research into the difference between GELU and ReLU.
-1. `MaskLM` applies its MLP only at the positions in `pred_positions`. For
-   the instances `encoder` and `mlm` of this section, count the
-   multiply-adds per token of one `d2l.TransformerEncoderBlock`, ignoring
-   the attention scores and the normalization layers, and of the MLP of
-   `MaskLM`. If 15% of the positions are predicted, what fraction of the
-   forward computation of the encoder and `MaskLM` together does gathering
-   these positions save, compared with applying the MLP at every position?
-1. The text claims that GPT gives "bank" the same representation in
-   "i went to the bank to deposit cash" and "i went to the bank to sit
-   down". `BERTEncoder` becomes causal without any change to its code when
-   it receives a `valid_lens` of shape (batch size, sequence length) whose
-   rows are $1, 2, \ldots, T$. Position $t$ then attends only to positions
-   up to $t$, as in the decoder of :numref:`sec_transformer`.
-    1. Map the words of both sentences to indices with a small vocabulary
-       of your own, build the inputs with `get_tokens_and_segments`, and
-       encode both with the untrained `encoder`, dropout disabled, once with
-       `valid_lens` set to `None` and once with the causal `valid_lens`.
-    1. In each case, report the largest absolute difference between the
-       two encodings of "bank" and between the two encodings of the last
-       word.
-    1. Explain why the result does not depend on the parameter values, so
-       that no training is needed to confirm the claim.
-1. Suppose that, instead of corrupting the input, we train `BERTEncoder` to
-   predict every input token $x_t$ from the encoding at position $t$, and
-   prevent each query from attending to its own key, so that position $t$
-   cannot read $x_t$ through attention.
-    1. Show that $x_t$ still reaches the encoding at position $t$ within a
-       single `d2l.TransformerEncoderBlock`. Which component carries it?
-    1. Remove that component as well. Show that with two blocks $x_t$
-       reaches the encoding at position $t$ again, and give the path.
-    1. Explain why replacing $x_t$ by `<mask>` in the input blocks every
-       such path, and why the causal mask of GPT blocks them when position
-       $t$ predicts $x_{t+1}$.
+1. 其他条件相同的时候，掩码语言模型达到收敛（convergence）所需的预训练步数，会比从左到右的语言模型更多，还是更少？为什么？
+1. 在 BERT 的原始实现里，`BERTEncoder` 里的逐位置前馈网络（positionwise feed-forward network，经由 `d2l.TransformerEncoderBlock`）和 `MaskLM` 里的全连接层（fully connected layer），都用 GELU（Gaussian error linear unit）作为激活函数（activation function） :cite:`Hendrycks.Gimpel.2016`。查一查 GELU 和 ReLU 的差别。
+1. `MaskLM` 只在 `pred_positions` 中的位置上应用它的多层感知机。就本节的实例 `encoder` 和 `mlm` 而言，不计注意力得分（score）和归一化（normalization）层，数一数一个 `d2l.TransformerEncoderBlock` 在每个词元上的乘加（multiply-add）次数，以及 `MaskLM` 的多层感知机在每个词元上的乘加次数。若要预测的位置占 15%，与在每一个位置上都应用多层感知机相比，只收集这些位置能省下编码器与 `MaskLM` 合在一起的前向计算中的多大比例？
+1. 正文说，GPT 在 "i went to the bank to deposit cash" 和 "i went to the bank to sit down" 里给 "bank" 同一个表示。当 `BERTEncoder` 收到的 `valid_lens` 形状对应批量大小（batch size）与序列长度，且各行是 $1, 2, \ldots, T$ 时，代码不用任何改动就会变成因果（causal）的。于是位置 $t$ 只注意到不超过 $t$ 的那些位置，如同 :numref:`sec_transformer` 里的解码器。
+    1. 用你自己的一个小词表，把两个句子里的词映射成索引，用 `get_tokens_and_segments` 构造输入，并用未经训练的 `encoder`、关掉暂退法（dropout），把两者各编码一次：一次把 `valid_lens` 设为 `None`，一次使用因果的 `valid_lens`。
+    1. 在每种情况下，报告 "bank" 的两种编码之间的最大绝对差，以及最后一个词的两种编码之间的最大绝对差。
+    1. 解释为什么这个结果不依赖于参数取值，因此不需要训练就能核验正文里的说法。
+1. 假设我们不去破坏输入，而是训练 `BERTEncoder`，让它根据位置 $t$ 的编码预测每一个输入词元 $x_t$，并阻止每个查询（query）注意到它自己的键（key），使得位置 $t$ 不能通过注意力读到 $x_t$。
+    1. 证明：在单独一个 `d2l.TransformerEncoderBlock` 之内，$x_t$ 仍然会到达位置 $t$ 的编码。是哪个部件把它带过去的？
+    1. 把那个部件也去掉。证明：有两个块的时候，$x_t$ 会再次到达位置 $t$ 的编码，并给出这条路径。
+    1. 解释为什么在输入里用 `<mask>` 替换 $x_t$ 会堵住每一条这样的路径，以及为什么当位置 $t$ 去预测 $x_{t+1}$ 时，GPT 的因果掩码（causal mask）也会把这些路径堵住。
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/388)
+[讨论](https://d2l.discourse.group/t/388)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/1490)
+[讨论](https://d2l.discourse.group/t/1490)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/1490)
+[讨论](https://d2l.discourse.group/t/1490)
 :end_tab:
 
 :begin_tab:`tensorflow`
-[Discussions](https://d2l.discourse.group/t/1490)
+[讨论](https://d2l.discourse.group/t/1490)
 :end_tab:
 
 <!-- slides -->
 
 ::: {.slide title="BERT"}
-**BERT** (Devlin et al., 2018) — bidirectional Transformer
-encoder pretrained on a giant corpus, then fine-tuned to
-arbitrary downstream NLP tasks. Started the "pretrain +
-fine-tune" era for NLP.
+**BERT**（Devlin et al., 2018）是在巨型语料上预训练的双向 Transformer 编码器，再微调到任意的下游自然语言处理任务。它开启了自然语言处理里“预训练加微调”的时代。
 :::
 
-::: {.slide title="Lineage"}
-- **ELMo** — LSTM, contextual but task-specific architecture.
-- **GPT** — Transformer, unidirectional (left context only).
-- **BERT** — Transformer, *bidirectional* via masked LM,
-  task-agnostic.
+::: {.slide title="谱系（Lineage）"}
+- **ELMo**：用的是 LSTM，表示随上下文变化，但架构针对任务。
+- **GPT**：用的是 Transformer，单向（unidirectional），只有左侧上下文。
+- **BERT**：用的是 Transformer，借助掩码语言模型做到*双向*，并且与任务无关。
 
-![ELMo vs GPT vs BERT.](../img/elmo-gpt-bert.svg){width=82%}
+![ELMo、GPT 与 BERT。](../img/elmo-gpt-bert.svg){width=82%}
 :::
 
-::: {.slide title="Setup"}
+::: {.slide title="准备（Setup）"}
 @bert-bert-combining-the-best-of-both-worlds
 :::
 
-::: {.slide title="Input representation"}
-A BERT input sequence packs in a lot:
+::: {.slide title="输入表示（Input representation）"}
+一条 BERT 输入序列里装了不少东西：
 
-- `<cls>` + tokens of segment A + `<sep>` + tokens of
-  segment B + `<sep>`.
-- Three additive embeddings: token, segment (A vs B),
-  position.
+- `<cls>`，加上片段 A 的词元，加上 `<sep>`，加上片段 B 的词元，再加上 `<sep>`。
+- 三种相加的嵌入：词元、片段（A 与 B），以及位置。
 
-![Token + segment + position embeddings, all summed.](../img/bert-input.svg){width=72%}
+![词元嵌入、片段嵌入与位置嵌入全部相加。](../img/bert-input.svg){width=72%}
 
 @bert-input-representation-1
 :::
 
 ::: {.slide title="BERTEncoder"}
-A standard Transformer encoder stack on the summed
-embeddings. The pretrained model exposes one hidden
-vector per input position:
+在相加之后的嵌入上，叠一个标准的 Transformer 编码器。预训练模型为每个输入位置给出一个隐藏向量：
 
 @bert-input-representation-2
 :::
 
-::: {.slide title="Encoder shape check"}
-The encoder emits a contextual vector for every input token plus
-one pooled `<cls>` vector. Both shapes should agree with
-`num_hiddens`; mismatches usually mean segment or position
-embeddings were not summed correctly.
+::: {.slide title="编码器的形状检查（Encoder shape check）"}
+编码器为每个输入词元发出一个随上下文变化的向量，外加一个经过池化（pooling）的 `<cls>` 向量。两个形状都应当与 `num_hiddens` 一致；对不上，通常是片段嵌入或位置嵌入没有正确地加进去。
 
 @bert-input-representation-3
 
@@ -1043,19 +820,14 @@ embeddings were not summed correctly.
 @bert-input-representation-4
 :::
 
-::: {.slide title="Pretraining task 1: Masked LM"}
-Randomly mask 15% of input tokens (replace with `<mask>`
-80% of the time, a random token 10%, leave unchanged
-10%). Train the encoder to predict the originals. Forces
-the model to use *both* left and right context.
+::: {.slide title="预训练任务一：掩码语言建模（Pretraining task 1: Masked LM）"}
+随机掩盖 15% 的输入词元：80% 的时间换成 `<mask>`，10% 换成一个随机词元，10% 保持不变。训练编码器去预测原来的词元。这迫使模型*同时*使用左侧和右侧的上下文。
 
 @bert-masked-language-modeling-1
 :::
 
-::: {.slide title="MaskLM forward"}
-Gather hidden states at the masked positions; project
-through an MLP head to vocab logits. The loss is evaluated
-only on these selected positions, not on every token:
+::: {.slide title="MaskLM 的前向计算（MaskLM forward）"}
+收集被掩盖位置上的隐藏状态，经一个多层感知机头投影到词表上的 logit。损失只在这些被选中的位置上计算，而不是在每一个词元上：
 
 @bert-masked-language-modeling-2
 
@@ -1064,17 +836,14 @@ only on these selected positions, not on every token:
 @bert-masked-language-modeling-3
 :::
 
-::: {.slide title="Pretraining task 2: Next Sentence Prediction"}
-Auxiliary binary task: given two segments, are they
-consecutive in the corpus? Trains the `<cls>` token's
-representation to capture sentence-pair relationships
-(useful for QA, NLI):
+::: {.slide title="预训练任务二：下一句预测（Pretraining task 2: Next Sentence Prediction）"}
+这是一项辅助的二分类任务：给定两个片段，它们在语料里是否前后相接？它训练 `<cls>` 词元的表示，使这个表示抓住句对之间的关系（对问答和自然语言推断有用）：
 
 @bert-next-sentence-prediction-1
 :::
 
-::: {.slide title="NSP head"}
-2-way classifier on the `<cls>` representation:
+::: {.slide title="NSP 头（NSP head）"}
+在 `<cls>` 的表示上做一个二路分类器：
 
 @bert-next-sentence-prediction-2
 
@@ -1083,23 +852,15 @@ representation to capture sentence-pair relationships
 @bert-next-sentence-prediction-3
 :::
 
-::: {.slide title="Putting it together"}
-Encoder + MaskLM head + NSP head, sharing the same
-backbone. Pretrain end-to-end on (masked tokens, NSP
-label) tuples; fine-tune downstream by replacing the
-heads:
+::: {.slide title="合在一起（Putting it together）"}
+编码器、MaskLM 头和 NSP 头共享同一个主干（backbone）。在（被掩盖的词元，NSP 标签）这样的元组上做端到端（end-to-end）的预训练；下游微调时换掉这些头：
 
 @bert-putting-it-all-together
 :::
 
-::: {.slide title="Recap"}
-- BERT = bidirectional Transformer encoder, pretrained
-  with masked LM + next-sentence prediction.
-- Three additive embeddings (token, segment, position) —
-  the "BERT input" recipe.
-- Pretrain once on a huge corpus, fine-tune the head on
-  any classification / tagging / QA task.
-- Successors: RoBERTa (drop NSP, more data), ELECTRA
-  (replaced-token detection), DeBERTa (disentangled
-  attention). All variations on the same template.
+::: {.slide title="回顾（Recap）"}
+- BERT 是双向的 Transformer 编码器，用掩码语言建模和下一句预测来预训练。
+- 三种相加的嵌入（词元、片段、位置），这就是 BERT 输入的做法。
+- 在巨型语料上预训练一次，再在任何分类、标注或问答任务上微调那个头。
+- 后继的模型有：RoBERTa（去掉 NSP，并用更多数据）、ELECTRA（被替换词元检测，replaced-token detection）、DeBERTa（解耦注意力，disentangled attention）。它们都是同一套模板上的变体。
 :::

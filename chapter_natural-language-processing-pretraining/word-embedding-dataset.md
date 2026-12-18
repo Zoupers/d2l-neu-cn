@@ -1,20 +1,7 @@
-# The Dataset for Pretraining Word Embeddings
+# 预训练词嵌入的数据集（The Dataset for Pretraining Word Embeddings）
 :label:`sec_word2vec_data`
 
-Now that we know the technical details of 
-the word2vec models and approximate training methods,
-let's walk through their implementations. 
-Specifically,
-we will take the skip-gram model in :numref:`sec_word2vec`
-and negative sampling in :numref:`sec_approx_train`
-as an example.
-In this section,
-we begin with the dataset
-for pretraining the word embedding model:
-the original format of the data
-will be transformed
-into minibatches
-that can be iterated over during training.
+word2vec 模型的技术细节和近似训练（approximate training）方法都已经清楚，下面来看它们的实现。具体地说，以 :numref:`sec_word2vec` 中的跳元模型（skip-gram）和 :numref:`sec_approx_train` 中的负采样（negative sampling）为例。本节从预训练词嵌入（word embedding）模型所用的数据集讲起：数据的原始格式会被转换成训练（training）时可以反复迭代的小批量（minibatch）。
 
 ```{.python .input #word-embedding-dataset-the-dataset-for-pretraining-word-embeddings}
 #@tab mxnet
@@ -61,17 +48,9 @@ import os
 import random
 ```
 
-## Reading the Dataset
+## 读取数据集（Reading the Dataset）
 
-The dataset that we use here
-is [Penn Tree Bank (PTB)]( https://catalog.ldc.upenn.edu/LDC99T42). 
-This corpus is sampled
-from Wall Street Journal articles,
-split into training, validation, and test sets.
-In the original format,
-each line of the text file
-represents a sentence of words that are separated by spaces.
-Here we treat each word as a token.
+这里使用的数据集是 [Penn Tree Bank (PTB)]( https://catalog.ldc.upenn.edu/LDC99T42)。这份语料库（corpus）抽样自《华尔街日报》（*Wall Street Journal*）的文章，并划分成训练集（training set）、验证集（validation set）和测试集（test set）。原始格式里，文本文件的每一行是一个句子，词与词之间用空格分开。这里把每个词当作一个词元（token）。
 
 ```{.python .input #word-embedding-dataset-reading-the-dataset-1}
 #@save
@@ -91,58 +70,20 @@ sentences = read_ptb()
 f'# sentences: {len(sentences)}'
 ```
 
-After reading the training set,
-we build a vocabulary for the corpus,
-where any word that appears 
-less than 10 times is replaced by 
-the "&lt;unk&gt;" token.
-Note that the original dataset
-also contains "&lt;unk&gt;" tokens that represent rare (unknown) words.
+读入训练集之后，为语料库建立词表（vocabulary）。出现次数少于 10 次的任何词，都换成 “&lt;unk&gt;” 词元。原始数据集里本来也有 “&lt;unk&gt;” 词元，表示罕见的未知词。
 
 ```{.python .input #word-embedding-dataset-reading-the-dataset-2}
 vocab = d2l.Vocab(sentences, min_freq=10)
 f'vocab size: {len(vocab)}'
 ```
 
-## Subsampling
+## 下采样（Subsampling）
 
-Text data
-typically have high-frequency words
-such as "the", "a", and "in":
-they may even occur billions of times in
-very large corpora.
-However,
-these words often co-occur
-with many different words in
-context windows, providing little useful signals.
-For instance,
-consider the word "chip" in a context window:
-intuitively
-its co-occurrence with a low-frequency word "intel"
-is more useful in training
-than 
-the co-occurrence with a high-frequency word "a".
-Moreover, training with vast amounts of (high-frequency) words
-is slow.
-Thus, when training word embedding models, 
-high-frequency words can be *subsampled* :cite:`Mikolov.Sutskever.Chen.ea.2013`.
-Specifically, 
-each indexed word $w_i$ 
-in the dataset will be discarded with probability
-
+文本数据里通常有 “the”、“a” 和 “in” 这样的高频词。在非常大的语料库里，它们甚至会出现几十亿次。可是这些词常常在上下文窗口（context window）里与许多不同的词共现，能提供的有用信号很少。例如，考虑上下文窗口中的 “chip”：直观上，它与低频词 “intel” 的共现对训练更有用，与高频词 “a” 的共现则用处不大。此外，拿海量高频词来训练也很慢。因此，训练词嵌入模型时，可以对高频词做*下采样* :cite:`Mikolov.Sutskever.Chen.ea.2013`。具体地说，数据集里每个带索引的词 $w_i$ 会以如下概率被丢弃：
 
 $$ P(w_i) = \max\left(1 - \sqrt{\frac{t}{f(w_i)}}, 0\right),$$
 
-where $f(w_i)$ is the ratio of 
-the number of words $w_i$
-to the total number of words in the dataset, 
-and the constant $t$ is a hyperparameter
-($10^{-4}$ in the experiment). 
-We can see that only when
-the relative frequency
-$f(w_i) > t$  can the (high-frequency) word $w_i$ be discarded, 
-and the higher the relative frequency of the word, 
-the greater the probability of being discarded.
+其中 $f(w_i)$ 是词 $w_i$ 的个数占数据集中全部词数的比例，常数 $t$ 是超参数（hyperparameter）（实验中取 $10^{-4}$）。可以看出，只有相对频率 $f(w_i) > t$ 时，高频词 $w_i$ 才可能被丢弃，而且词的相对频率越高，被丢弃的概率越大。
 
 ```{.python .input #word-embedding-dataset-subsampling-1}
 #@save
@@ -166,21 +107,14 @@ def subsample(sentences, vocab):
 subsampled, counter = subsample(sentences, vocab)
 ```
 
-The following code snippet 
-plots the histogram of
-the number of tokens per sentence
-before and after subsampling.
-As expected, 
-subsampling significantly shortens sentences
-by dropping high-frequency words,
-which will lead to training speedup.
+下面的代码画出下采样前后、每个句子所含词元个数的直方图。正如预期，下采样丢掉高频词，句子因此明显变短，训练也会加快。
 
 ```{.python .input #word-embedding-dataset-subsampling-2}
 d2l.show_list_len_pair_hist(['origin', 'subsampled'], '# tokens per sentence',
                             'count', sentences, subsampled);
 ```
 
-For individual tokens, the sampling rate of the high-frequency word "the" is less than 1/20.
+就单个词元而言，高频词 “the” 被保留下来的比例不到 1/20。
 
 ```{.python .input #word-embedding-dataset-subsampling-3}
 def compare_counts(token):
@@ -191,35 +125,22 @@ def compare_counts(token):
 compare_counts('the')
 ```
 
-In contrast, 
-low-frequency words "join" are completely kept.
+相反，低频词 “join” 会被完整保留。
 
 ```{.python .input #word-embedding-dataset-subsampling-4}
 compare_counts('join')
 ```
 
-After subsampling, we map tokens to their indices for the corpus.
+下采样之后，把语料库中的词元映射到它们的索引。
 
 ```{.python .input #word-embedding-dataset-subsampling-5}
 corpus = [vocab[line] for line in subsampled]
 corpus[:3]
 ```
 
-## Extracting Center Words and Context Words
+## 提取中心词与上下文词（Extracting Center Words and Context Words）
 
-
-The following `get_centers_and_contexts`
-function extracts all the 
-center words and their context words
-from `corpus`.
-It uniformly samples an integer between 1 and `max_window_size`
-at random as the context window size.
-For any center word,
-those words 
-whose distance from it
-does not exceed the sampled
-context window size
-are its context words.
+函数 `get_centers_and_contexts` 从 `corpus` 中提取全部中心词（center word）及其上下文词（context word）。它在 1 和 `max_window_size` 之间均匀随机抽取一个整数，作为上下文窗口的大小。对任意中心词，距离不超过所抽到的窗口大小的那些词，就是它的上下文词。
 
 ```{.python .input #word-embedding-dataset-extracting-center-words-and-context-words-1}
 #@save
@@ -242,9 +163,7 @@ def get_centers_and_contexts(corpus, max_window_size):
     return centers, contexts
 ```
 
-Next, we create an artificial dataset containing two sentences of 7 and 3 words, respectively. 
-Let the maximum context window size be 2 
-and print all the center words and their context words.
+接下来构造一个人工数据集，含两个句子，分别有 7 个词和 3 个词。把最大上下文窗口设为 2，并打印全部中心词及其上下文词。
 
 ```{.python .input #word-embedding-dataset-extracting-center-words-and-context-words-2}
 tiny_dataset = [list(range(7)), list(range(7, 10))]
@@ -253,23 +172,16 @@ for center, context in zip(*get_centers_and_contexts(tiny_dataset, 2)):
     print('center', center, 'has contexts', context)
 ```
 
-When training on the PTB dataset,
-we set the maximum context window size to 5. 
-The following extracts all the center words and their context words in the dataset.
+在 PTB 数据集上训练时，最大上下文窗口设为 5。下面提取数据集中的全部中心词及其上下文词。
 
 ```{.python .input #word-embedding-dataset-extracting-center-words-and-context-words-3}
 all_centers, all_contexts = get_centers_and_contexts(corpus, 5)
 f'# center-context pairs: {sum([len(contexts) for contexts in all_contexts])}'
 ```
 
-## Negative Sampling
+## 负采样（Negative Sampling）
 
-We use negative sampling for approximate training. 
-To sample noise words according to 
-a predefined distribution,
-we define the following `RandomGenerator` class,
-where the (possibly unnormalized) sampling distribution is passed
-via the argument `sampling_weights`.
+近似训练使用负采样。为了按预先定义的分布采样噪声词（noise word），下面定义 `RandomGenerator` 类。参数 `sampling_weights` 传入的是采样分布，它可能尚未归一化（unnormalized）。
 
 ```{.python .input #word-embedding-dataset-negative-sampling-1}
 #@save
@@ -292,10 +204,7 @@ class RandomGenerator:
         return self.candidates[self.i - 1]
 ```
 
-For example, 
-we can draw 10 random variables $X$
-among indices 1, 2, and 3
-with sampling probabilities $P(X=1)=2/9, P(X=2)=3/9$, and $P(X=3)=4/9$ as follows.
+例如，可以按采样概率 $P(X=1)=2/9, P(X=2)=3/9$ 和 $P(X=3)=4/9$，在索引 1、2 和 3 中抽取 10 个随机变量 $X$，如下所示。
 
 ```{.python .input #word-embedding-dataset-negative-sampling-2}
 #@tab mxnet
@@ -321,15 +230,7 @@ generator = RandomGenerator([2, 3, 4])
 [generator.draw() for _ in range(10)]
 ```
 
-For a pair of center word and context word, 
-we randomly sample `K` (5 in the experiment) noise words. According to the suggestions in the word2vec paper,
-the sampling probability $P(w)$ of 
-a noise word $w$
-is 
-set to its relative frequency 
-in the dictionary
-raised to 
-the power of 0.75 :cite:`Mikolov.Sutskever.Chen.ea.2013`.
+对每一对中心词和上下文词，随机采样 `K` 个噪声词（实验中为 5）。按照 word2vec 论文的建议，噪声词 $w$ 的采样概率 $P(w)$ 设成它在词表中的相对频率的 0.75 次方 :cite:`Mikolov.Sutskever.Chen.ea.2013`。
 
 ```{.python .input #word-embedding-dataset-negative-sampling-3}
 #@save
@@ -353,57 +254,16 @@ def get_negatives(all_contexts, vocab, counter, K):
 all_negatives = get_negatives(all_contexts, vocab, counter, 5)
 ```
 
-## Loading Training Examples in Minibatches
+## 以小批量加载训练样本（Loading Training Examples in Minibatches）
 :label:`subsec_word2vec-minibatch-loading`
 
-After
-all the center words
-together with their
-context words and sampled noise words are extracted,
-they will be transformed into 
-minibatches of examples
-that can be iteratively loaded
-during training.
+全部中心词，连同它们的上下文词和采样得到的噪声词，提取出来之后，会被转换成训练时可以反复加载的小批量样本。
 
+在一个小批量里，第 $i^\textrm{th}$ 个样本包含一个中心词、它的 $n_i$ 个上下文词和 $m_i$ 个噪声词。上下文窗口大小不同，不同的 $i$ 上 $n_i+m_i$ 也不相同。因此，对每个样本，把它的上下文词和噪声词拼接进变量 `contexts_negatives`，并用 0 填充（padding），直到拼接长度达到 $\max_i n_i+m_i$（即 `max_len`）。为了在计算损失（loss）时排除填充，定义掩码（mask）变量 `masks`。`masks` 中的元素与 `contexts_negatives` 中的元素一一对应：`masks` 里的 0（其余为 1）对应 `contexts_negatives` 中的填充。
 
+为了区分正例（positive example）和负例（negative example），用变量 `labels` 把 `contexts_negatives` 里的上下文词和噪声词分开。与 `masks` 类似，`labels` 中的元素也与 `contexts_negatives` 中的元素一一对应：`labels` 里的 1（其余为 0）对应 `contexts_negatives` 中的上下文词，也就是正例。
 
-In a minibatch,
-the $i^\textrm{th}$ example includes a center word
-and its $n_i$ context words and $m_i$ noise words. 
-Due to varying context window sizes,
-$n_i+m_i$ varies for different $i$.
-Thus,
-for each example
-we concatenate its context words and noise words in 
-the `contexts_negatives` variable,
-and pad zeros until the concatenation length
-reaches $\max_i n_i+m_i$ (`max_len`).
-To exclude paddings
-in the calculation of the loss,
-we define a mask variable `masks`.
-There is a one-to-one correspondence
-between elements in `masks` and elements in `contexts_negatives`,
-where zeros (otherwise ones) in `masks` correspond to paddings in `contexts_negatives`.
-
-
-To distinguish between positive and negative examples,
-we separate context words from noise words in  `contexts_negatives` via a `labels` variable. 
-Similar to `masks`,
-there is also a one-to-one correspondence
-between elements in `labels` and elements in `contexts_negatives`,
-where ones (otherwise zeros) in `labels` correspond to context words (positive examples) in `contexts_negatives`.
-
-
-The above idea is implemented in the following `batchify` function.
-Its input `data` is a list with length
-equal to the batch size,
-where each element is an example
-consisting of
-the center word `center`, its context words `context`, and its noise words `negative`.
-This function returns 
-a minibatch that can be loaded for calculations 
-during training,
-such as including the mask variable.
+上面的想法实现在函数 `batchify` 里。它的输入 `data` 是一个列表，长度等于批量大小（batch size），每个元素是一个样本，由中心词 `center`、它的上下文词 `context` 和它的噪声词 `negative` 组成。函数返回一个可供训练计算加载的小批量，其中就包括掩码变量。
 
 ```{.python .input #word-embedding-dataset-loading-training-examples-in-minibatches-1}
 #@save
@@ -421,7 +281,7 @@ def batchify(data):
         contexts_negatives), d2l.tensor(masks), d2l.tensor(labels))
 ```
 
-Let's test this function using a minibatch of two examples.
+用一个含两个样本的小批量来测试这个函数。
 
 ```{.python .input #word-embedding-dataset-loading-training-examples-in-minibatches-2}
 x_1 = (1, [2, 2], [3, 3, 3, 3])
@@ -433,16 +293,9 @@ for name, data in zip(names, batch):
     print(name, '=', data)
 ```
 
-## Putting It All Together
+## 合在一起（Putting It All Together）
 
-`batchify` makes the padding/masking logic explicit on a single minibatch,
-but calling it once per training step would dominate the cost of our tiny
-skip-gram step. A simple optimization is to apply the same idea *once*
-to the whole dataset at load time: pad every example to the *global* max
-of `len(context) + len(negative)`, and store the result as dense NumPy
-arrays. Per-epoch shuffling and per-batch slicing are then both O(1)
-per batch. The helper `_pad_ptb` below does the one-time padding and is
-what `load_data_ptb` actually calls.
+`batchify` 把单个小批量上的填充和掩码写得很明白。可是每个训练步都调用一次的话，这份开销就会盖过这个很小的跳元步骤。一个简单的优化，是加载时对整个数据集*只做一次*同样的事：把每个样本都填充到 `len(context) + len(negative)` 的*全局*最大值，并把结果存成稠密（dense）的 NumPy 数组。此后每一轮（epoch）的打乱，以及每个批量内的切片，对每个批量都是 $O(1)$。下面的辅助函数 `_pad_ptb` 做这一次性的填充，`load_data_ptb` 实际调用的就是它。
 
 ```{.python .input #word-embedding-dataset-putting-it-all-together-1}
 #@save
@@ -467,9 +320,7 @@ def _pad_ptb(all_centers, all_contexts, all_negatives):
     return centers, contexts_negatives, masks, labels
 ```
 
-Finally, `load_data_ptb` wires everything together: read the PTB dataset,
-build the vocabulary, extract centers/contexts/negatives, pad once, and
-return a framework-native data iterator backed by those arrays.
+最后，`load_data_ptb` 把各步接起来：读取 PTB 数据集，建立词表，提取中心词、上下文词和噪声词，填充一次，并返回由这些数组支撑的、框架（framework）原生的数据迭代器（data iterator）。
 
 ```{.python .input #word-embedding-dataset-putting-it-all-together-2}
 #@tab mxnet
@@ -579,7 +430,7 @@ def load_data_ptb(batch_size, max_window_size, num_noise_words):
     return dataset, vocab
 ```
 
-Let's print the first minibatch of the data iterator.
+打印数据迭代器的第一个小批量。
 
 ```{.python .input #word-embedding-dataset-putting-it-all-together-3}
 data_iter, vocab = load_data_ptb(512, 5, 5)
@@ -589,78 +440,58 @@ for batch in data_iter:
     break
 ```
 
-## Summary
+## 小结
 
-* High-frequency words may not be so useful in training. We can subsample them for speedup in training.
-* For computational efficiency, we load examples in minibatches. We can define other variables to distinguish paddings from non-paddings, and positive examples from negative ones.
+* 高频词对训练未必那么有用。可以对它们下采样，从而加快训练。
+* 为了计算上的效率，样本按小批量加载。可以另外定义变量，把填充和非填充分开，也把正例和负例分开。
 
+## 练习
 
-
-## Exercises
-
-1. How does the running time of code in this section changes if not using subsampling?
-1. The `RandomGenerator` class caches `k` random sampling results. Set `k` to other values and see how it affects the data loading speed.
-1. What other hyperparameters in the code of this section may affect the data loading speed?
-1. Let $c(w)$ be the number of occurrences of word $w$ and $N$ the total
-   number of tokens, both counted after removing unknown tokens, as
-   `counter` and `num_tokens` are in `subsample`.
-    1. Show that the expected number of occurrences of $w$ that `subsample`
-       keeps is $\min\left(c(w), \sqrt{t N c(w)}\right)$, so that the kept
-       count of a frequent word grows only as the square root of its count.
-    1. Predict the kept count of "the" from `counter`, and compare it with
-       the output of `compare_counts('the')`.
-    1. Predict the total number of tokens in `subsampled` from `counter`,
-       and compare it with the actual number.
-1. `get_centers_and_contexts` draws the context window size of every center
-   word uniformly from $\{1, \ldots, W\}$, where $W$ is `max_window_size`.
-    1. Ignoring sentence boundaries, show that a word at distance
-       $d \leq W$ from the center word is one of its context words with
-       probability $(W - d + 1)/W$, and that a center word has $W + 1$
-       context words on average.
-    1. For the PTB corpus with $W = 5$, compute the average number of
-       context words per center word from `all_centers` and
-       `all_contexts`. Explain why it is smaller than $W + 1$.
+1. 如果不用下采样，本节代码的运行时间会怎样变化？
+1. `RandomGenerator` 类会缓存 `k` 次随机采样的结果。把 `k` 改成别的值，看看数据加载速度如何变化。
+1. 本节代码里还有哪些超参数可能影响数据加载速度？
+1. 令 $c(w)$ 为词 $w$ 的出现次数，$N$ 为词元总数。两者都在去掉未知词元之后计数，正如 `subsample` 里的 `counter` 和 `num_tokens`。
+    1. 证明：`subsample` 保留下来的 $w$ 的出现次数，其期望是 $\min\left(c(w), \sqrt{t N c(w)}\right)$，因此高频词被保留的次数只随着它自身计数的平方根增长。
+    1. 由 `counter` 预测 “the” 被保留的次数，并与 `compare_counts('the')` 的输出比较。
+    1. 由 `counter` 预测 `subsampled` 中的词元总数，并与实际个数比较。
+1. `get_centers_and_contexts` 把每个中心词的上下文窗口大小从 $\{1, \ldots, W\}$ 中均匀抽取，其中 $W$ 就是 `max_window_size`。
+    1. 忽略句子边界。证明：与中心词距离为 $d \leq W$ 的词，成为它的上下文词的概率是 $(W - d + 1)/W$，并且一个中心词平均有 $W + 1$ 个上下文词。
+    1. 对 $W = 5$ 的 PTB 语料库，由 `all_centers` 和 `all_contexts` 计算每个中心词的平均上下文词个数。解释为什么它小于 $W + 1$。
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/383)
+[讨论](https://d2l.discourse.group/t/383)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/1330)
+[讨论](https://d2l.discourse.group/t/1330)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/1330)
+[讨论](https://d2l.discourse.group/t/1330)
 :end_tab:
 
 :begin_tab:`tensorflow`
-[Discussions](https://d2l.discourse.group/t/1330)
+[讨论](https://d2l.discourse.group/t/1330)
 :end_tab:
 
 <!-- slides -->
 
-::: {.slide title="word2vec Data"}
-Data pipeline for word2vec. Three classical tricks make
-skip-gram tractable on large corpora:
+::: {.slide title="word2vec 的数据（word2vec Data）"}
+word2vec 的数据流水线（data pipeline）。三个经典技巧使跳元模型在大规模语料库上变得可行：
 
-- **Subsampling** — drop frequent words ("the", "a") with
-  probability rising with their frequency.
-- **Center / context window** — each token contributes a
-  few (center, context) pairs.
-- **Negative sampling** — train a binary classifier with
-  $K$ random negatives per positive; $O(|V|) \to O(K)$.
+- **下采样：** 按随词频升高的概率丢掉高频词（“the”、“a”）。
+- **中心词与上下文窗口：** 每个词元贡献若干个（中心词，上下文）对。
+- **负采样：** 对每个正例，用 $K$ 个随机负例训练一个二分类器（binary classifier）；$O(|V|) \to O(K)$。
 
-Output: minibatches of `(center, context+, context-)` ready
-for the next deck's skip-gram model.
+输出是形如 `(center, context+, context-)` 的小批量，供下一组幻灯片里的跳元模型使用。
 :::
 
-::: {.slide title="Setup"}
+::: {.slide title="准备（Setup）"}
 @word-embedding-dataset-the-dataset-for-pretraining-word-embeddings
 :::
 
-::: {.slide title="PTB corpus"}
-Standard small-corpus NLP benchmark. Stream as a list of
-sentences, each a list of tokens:
+::: {.slide title="PTB 语料库（PTB Corpus）"}
+标准的小语料自然语言处理（natural language processing）基准（benchmark）。按句子的列表来读，每个句子是词元的列表：
 
 @word-embedding-dataset-reading-the-dataset-1
 
@@ -669,11 +500,8 @@ sentences, each a list of tokens:
 @word-embedding-dataset-reading-the-dataset-2
 :::
 
-::: {.slide title="Subsampling frequent words"}
-Drop word $w$ with probability
-$1 - \sqrt{t / f(w)}$, where $f(w)$ is its corpus
-frequency. Common words get aggressively dropped, rare
-ones almost never:
+::: {.slide title="对高频词下采样（Subsampling Frequent Words）"}
+以概率 $1 - \sqrt{t / f(w)}$ 丢掉词 $w$，其中 $f(w)$ 是它在语料库中的频率。常见词被大量丢掉，罕见词几乎从不丢掉：
 
 @word-embedding-dataset-subsampling-1
 
@@ -682,11 +510,8 @@ ones almost never:
 @word-embedding-dataset-subsampling-2
 :::
 
-::: {.slide title="Subsampling effect"}
-Compare counts before / after — frequent words shrink,
-rare words mostly survive. The target is not a smaller corpus
-for its own sake; it is a less dominated training signal for
-content words:
+::: {.slide title="下采样的效果（Subsampling Effect）"}
+比较前后的计数：高频词变少，低频词大多留下来。要的不是一个更小的语料库本身，而是让实义词（content word）的训练信号少受高频词支配：
 
 @word-embedding-dataset-subsampling-3
 
@@ -699,10 +524,8 @@ content words:
 @word-embedding-dataset-subsampling-5
 :::
 
-::: {.slide title="Center + context windows"}
-For each center token, sample a window size up to
-`max_window_size` and take the surrounding tokens as
-context:
+::: {.slide title="中心词与上下文窗口（Center and Context Windows）"}
+对每个中心词元，采样一个不超过 `max_window_size` 的窗口大小，把周围的词元当作上下文：
 
 @word-embedding-dataset-extracting-center-words-and-context-words-1
 
@@ -715,11 +538,8 @@ context:
 @word-embedding-dataset-extracting-center-words-and-context-words-3
 :::
 
-::: {.slide title="Negative sampling"}
-Sample $K$ negative context words per positive pair from
-$P(w) \propto f(w)^{0.75}$ — the empirical-frequency
-distribution dampened by an exponent (the original
-word2vec choice):
+::: {.slide title="负采样（Negative Sampling）"}
+对每个正例对，从 $P(w) \propto f(w)^{0.75}$ 中采样 $K$ 个负的上下文词。这是用一个指数把经验频率压低之后的分布，也是 word2vec 最初的选择：
 
 @word-embedding-dataset-negative-sampling-1
 
@@ -732,10 +552,8 @@ word2vec choice):
 @word-embedding-dataset-negative-sampling-3
 :::
 
-::: {.slide title="Padding into minibatches"}
-Different centers have different numbers of context +
-negative tokens. Pad to the batch max, store a mask so
-loss only counts real positions:
+::: {.slide title="填充成小批量（Padding into Minibatches）"}
+不同的中心词，上下文词元加上负样本词元的个数并不相同。填充到该批量的最大长度，并保存一份掩码，使损失只计算真实位置：
 
 @word-embedding-dataset-loading-training-examples-in-minibatches-1
 
@@ -744,9 +562,8 @@ loss only counts real positions:
 @word-embedding-dataset-loading-training-examples-in-minibatches-2
 :::
 
-::: {.slide title="Reusable loader"}
-The final factory returns the same pieces the skip-gram loss
-expects: centers, contexts+negatives, masks, and labels.
+::: {.slide title="可复用的加载器（Reusable Loader）"}
+最终这个工厂函数返回跳元损失所要的那几样：中心词、上下文词与负样本、掩码，以及标签（label）。
 
 @word-embedding-dataset-putting-it-all-together-1
 
@@ -759,12 +576,8 @@ expects: centers, contexts+negatives, masks, and labels.
 @word-embedding-dataset-putting-it-all-together-3
 :::
 
-::: {.slide title="Recap"}
-- Subsample frequent words, sample dynamic-size context
-  windows, draw $K$ negatives per pair.
-- Pad to batch-max with a binary mask — same trick as
-  variable-length sequence batching elsewhere.
-- This loader feeds the skip-gram model in the next deck;
-  same pattern still used by fastText / GloVe-style
-  pretraining.
+::: {.slide title="回顾（Recap）"}
+- 对高频词下采样，采样大小可变的上下文窗口，每一对抽取 $K$ 个负例。
+- 用二元掩码填充到该批量的最大长度。变长序列组成批量时，用的是同一个办法。
+- 这个加载器喂给下一组幻灯片里的跳元模型；fastText 和 GloVe 式的预训练仍在用同一套做法。
 :::

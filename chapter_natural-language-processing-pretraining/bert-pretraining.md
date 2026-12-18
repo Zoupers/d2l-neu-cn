@@ -1,8 +1,7 @@
-# Pretraining BERT
+# 预训练 BERT（Pretraining BERT）
 :label:`sec_bert-pretraining`
 
-With the BERT model implemented in :numref:`sec_bert`
-and the pretraining examples generated from the WikiText-2 dataset in :numref:`sec_bert-dataset`, we will pretrain BERT on the WikiText-2 dataset in this section.
+有了 :numref:`sec_bert` 里实现的 BERT 模型，以及 :numref:`sec_bert-dataset` 里由 WikiText-2 数据集生成的预训练样本，本节就在 WikiText-2 数据集上预训练（pretraining）BERT。
 
 ```{.python .input #bert-pretraining-setup}
 #@tab tensorflow
@@ -60,10 +59,7 @@ from d2l import tensorflow as d2l
 from tensorflow import keras
 ```
 
-To start, we load the WikiText-2 dataset as minibatches
-of pretraining examples for masked language modeling and next sentence prediction.
-The batch size is 512 and the maximum length of a BERT input sequence is 64.
-Note that in the original BERT model, the maximum length is 512.
+首先，把 WikiText-2 数据集加载成小批量（minibatch），其中是掩码语言建模（masked language modeling, MLM）和下一句预测（next sentence prediction, NSP）的预训练样本。批量大小（batch size）是 512，一条 BERT 输入序列（BERT input sequence）的最大长度是 64。注意，在原始的 BERT 模型里，最大长度是 512。
 
 ```{.python .input #bert-pretraining-pretraining-bert-2}
 #@tab mxnet, pytorch, tensorflow
@@ -78,16 +74,9 @@ batch_size, max_len = 512, 64
 train_iter, vocab = d2l.load_data_wiki(batch_size, max_len)
 ```
 
-## Pretraining BERT
+## 预训练 BERT（Pretraining BERT）
 
-The original BERT has two versions of different model sizes :cite:`Devlin.Chang.Lee.ea.2018`.
-The base model ($\textrm{BERT}_{\textrm{BASE}}$) uses 12 layers (Transformer encoder blocks)
-with 768 hidden units (hidden size) and 12 self-attention heads.
-The large model ($\textrm{BERT}_{\textrm{LARGE}}$) uses 24 layers
-with 1024 hidden units and 16 self-attention heads.
-Notably, the former has 110 million parameters while the latter has 340 million parameters.
-For demonstration with ease,
-we define a small BERT, using 2 layers, 128 hidden units, and 2 self-attention heads.
+原始的 BERT 有两个不同模型大小的版本 :cite:`Devlin.Chang.Lee.ea.2018`。基础模型（base model）$\textrm{BERT}_{\textrm{BASE}}$ 使用 12 层（Transformer 编码器块），768 个隐藏单元（hidden unit），也就是隐藏层大小（hidden size），以及 12 个自注意力头（self-attention head）。大模型（large model）$\textrm{BERT}_{\textrm{LARGE}}$ 使用 24 层、1024 个隐藏单元和 16 个自注意力头。值得注意的是，前者有 1.1 亿个参数（parameter），后者有 3.4 亿个参数。为了便于演示，我们定义一个小的 BERT，使用 2 层、128 个隐藏单元和 2 个自注意力头。
 
 ```{.python .input #bert-pretraining-pretraining-bert-2-1}
 #@tab mxnet
@@ -119,13 +108,7 @@ net = d2l.BERTModel(len(vocab), num_hiddens=128,
                     ffn_num_hiddens=256, num_heads=2, num_blks=2, dropout=0.2)
 ```
 
-Before defining the training loop,
-we define a helper function `_get_batch_loss_bert`.
-Given the shard of training examples,
-this function computes the loss for both the masked language modeling and next sentence prediction tasks.
-Note that the final loss of BERT pretraining
-is just the sum of both the masked language modeling loss
-and the next sentence prediction loss.
+定义训练循环之前，先定义辅助函数 `_get_batch_loss_bert`。给定训练样本的一个分片（shard），这个函数同时计算掩码语言建模和下一句预测这两项任务的损失（loss）。注意，BERT 预训练的最终损失就是掩码语言建模损失与下一句预测损失之和。
 
 ```{.python .input #bert-pretraining-pretraining-bert-2-2}
 #@tab mxnet
@@ -233,14 +216,7 @@ def _get_batch_loss_bert(net, vocab_size, tokens_X, segments_X,
     return mlm_l, nsp_l, l
 ```
 
-Invoking the two aforementioned helper functions,
-the following `train_bert` function
-defines the procedure to pretrain BERT (`net`) on the WikiText-2 (`train_iter`) dataset.
-Training BERT can take very long.
-Instead of specifying the number of epochs for training
-as in the `train_ch13` function (see :numref:`sec_image_augmentation`),
-the input `num_steps` of the following function
-specifies the number of iteration steps for training.
+调用上面这两个辅助函数，下面的函数 `train_bert` 规定了在 WikiText-2 数据集（`train_iter`）上预训练 BERT（`net`）的过程。训练 BERT 可能很久。下面这个函数的输入 `num_steps` 指定的是训练的迭代步数，而不是像 `train_ch13` 函数（见 :numref:`sec_image_augmentation`）那样指定训练的轮数（epoch）。
 
 ```{.python .input #bert-pretraining-pretraining-bert-2-3}
 #@tab mxnet
@@ -435,10 +411,7 @@ def train_bert(train_iter, net, vocab_size, devices, num_steps, num_micro=2):
           f'{len(devices)} devices')
 ```
 
-We can plot both the masked language modeling loss and the next sentence prediction loss
-during BERT pretraining.
-The 50-step run below is a mechanics-only smoke test for the training loop;
-it is intentionally too short to produce a converged BERT model or meaningful downstream representations.
+可以画出 BERT 预训练期间的掩码语言建模损失和下一句预测损失。下面这 50 步只是一次冒烟测试（smoke test），用来检验训练循环能不能跑通；它故意设得很短，既得不出一个收敛的 BERT 模型，也得不出有意义的下游（downstream）表示。
 
 ```{.python .input #bert-pretraining-pretraining-bert-2-4}
 #@tab mxnet
@@ -461,12 +434,9 @@ devices = d2l.try_all_gpus()
 train_bert(train_iter, net, len(vocab), devices, 50)
 ```
 
-## Representing Text with BERT
+## 用 BERT 表示文本（Representing Text with BERT）
 
-After pretraining BERT,
-we can use it to represent single text, text pairs, or any token in them.
-The following function returns the BERT (`net`) representations for all tokens
-in `tokens_a` and `tokens_b`.
+预训练 BERT 之后，可以用它来表示单段文本、文本对，或其中的任意词元（token）。下面的函数返回 `tokens_a` 和 `tokens_b` 中全部词元的 BERT（`net`）表示。
 
 ```{.python .input #bert-pretraining-representing-text-with-bert-1}
 #@tab mxnet
@@ -516,15 +486,7 @@ def get_bert_encoding(net, tokens_a, tokens_b=None):
     return encoded_X
 ```
 
-Consider the sentence "a crane is flying".
-Recall the input representation of BERT as discussed in :numref:`subsec_bert_input_rep`.
-After inserting special tokens “&lt;cls&gt;” (used for classification)
-and “&lt;sep&gt;” (used for separation),
-the BERT input sequence has a length of six.
-Since zero is the index of the “&lt;cls&gt;” token,
-`encoded_text[:, 0, :]` is the BERT representation of the entire input sentence.
-To evaluate the polysemy token "crane",
-we also print out the first three elements of the BERT representation of the token.
+考虑句子 "a crane is flying"。回想 :numref:`subsec_bert_input_rep` 里讨论的 BERT 输入表示。插入特殊词元 “&lt;cls&gt;”（用于分类）和 “&lt;sep&gt;”（用于分隔）之后，BERT 输入序列的长度是 6。由于 “&lt;cls&gt;” 词元的索引是 0，`encoded_text[:, 0, :]` 就是整个输入句子的 BERT 表示。为了考察一词多义（polysemy）的词元 "crane"，我们也打印出这个词元的 BERT 表示的前三个元素。
 
 ```{.python .input #bert-pretraining-representing-text-with-bert-2}
 #@tab mxnet, pytorch
@@ -557,11 +519,7 @@ encoded_text_crane = encoded_text[:, 2, :]
  encoded_text_crane[0][:3].numpy())
 ```
 
-Now consider a sentence pair
-"a crane driver came" and "he just left".
-Similarly, `encoded_pair[:, 0, :]` is the encoded result of the entire sentence pair from the pretrained BERT.
-Note that the first three elements of the polysemy token "crane" are different from those when the context is different.
-This supports that BERT representations are context-sensitive.
+现在考虑句对（sentence pair）"a crane driver came" 和 "he just left"。类似地，`encoded_pair[:, 0, :]` 是预训练 BERT 对整个句对的编码结果。注意，一词多义的词元 "crane" 的前三个元素，与上下文不同时的那三个元素并不相同。这支持了 BERT 的表示是对上下文敏感（context-sensitive）的。
 
 ```{.python .input #bert-pretraining-representing-text-with-bert-3}
 #@tab mxnet, pytorch
@@ -597,128 +555,81 @@ encoded_pair_crane = encoded_pair[:, 2, :]
  encoded_pair_crane[0][:3].numpy())
 ```
 
-In :numref:`chap_nlp_app`, we will fine-tune a pretrained BERT model
-for downstream natural language processing applications.
+在 :numref:`chap_nlp_app` 里，我们将为下游的自然语言处理（natural language processing）应用微调（fine-tuning）一个预训练的 BERT 模型。
 
-## Summary
+## 小结
 
-* The original BERT has two versions, where the base model has 110 million parameters and the large model has 340 million parameters.
-* After pretraining BERT, we can use it to represent single text, text pairs, or any token in them.
-* In the experiment, the same token has different BERT representation when their contexts are different. This supports that BERT representations are context-sensitive.
+原始的 BERT 有两个版本，基础模型有 1.1 亿个参数，大模型有 3.4 亿个参数。预训练 BERT 之后，可以用它来表示单段文本、文本对，或其中的任意词元。在实验里，同一个词元在上下文不同时，BERT 表示也不相同。这支持了 BERT 的表示是对上下文敏感的。
 
+## 练习
 
-## Exercises
-
-1. In the experiment, we can see that the masked language modeling loss is significantly higher than the next sentence prediction loss. Why?
-1. Set the maximum length of a BERT input sequence to be 512 (same as the original BERT model). Use the configurations of the original BERT model such as $\textrm{BERT}_{\textrm{LARGE}}$. Do you encounter any error when running this section? Why?
-1. The text quotes 110 million parameters for
-   $\textrm{BERT}_{\textrm{BASE}}$ and 340 million for
-   $\textrm{BERT}_{\textrm{LARGE}}$.
-    1. Write the number of parameters of `BERTEncoder` as a function of the
-       vocabulary size $V$, the hidden size $H$, the hidden size $F$ of the
-       positionwise feed-forward network, the number of blocks $L$, and
-       `max_len`. Note that its attention projections have biases.
-    1. Evaluate the function for both models with $V = 30000$,
-       `max_len` = 512, and $F = 4H$, and compare with the quoted numbers.
-    1. Count the parameters of `net` in this section with code. What
-       fraction lies in the token embedding and in the output layer of
-       `MaskLM`? How many parameters would tying the output weights of
-       `MaskLM` to the token embedding save?
-1. The section compares the first three elements of the encoding of
-   "crane" in two contexts and concludes that BERT representations are
-   context-sensitive.
-    1. Encode "a crane is flying" twice with `get_bert_encoding` and compare
-       the two encodings of "crane". If they differ, find the cause and fix
-       it.
-    1. Construct a freshly initialized `BERTModel` with the same
-       hyperparameters as `net`. For both models, compute the cosine
-       similarity between the encodings of "crane" in the two contexts of
-       this section.
-    1. What does the comparison of this section show about pretraining, and
-       what does it not show? Design a comparison with several sentences
-       for each meaning of "crane" that tests whether pretraining made the
-       encodings depend on the meaning, run it on `net`, and report the
-       result.
-1. `_WikiTextDataset` draws the masked positions of every example once,
-   when the dataset is built, so that every pass over the data repeats the
-   same masks.
-    1. How many passes over the dataset does the 50-step run of this
-       section make? Could drawing new masks every time an example is
-       loaded change its result?
-    1. Implement such dynamic masking :cite:`Liu.Ott.Goyal.ea.2019` by
-       calling `_get_mlm_data_from_tokens` in `__getitem__`. Train once
-       with static and once with dynamic masking for about ten passes over
-       the data. For each model, report the masked language modeling loss
-       at the end of training and on the same 5,000 examples with newly
-       drawn masks.
-    1. Explain the differences among the four numbers.
+1. 在实验里可以看到，掩码语言建模的损失显著高于下一句预测的损失。为什么？
+1. 把一条 BERT 输入序列的最大长度设为 512（与原始 BERT 模型相同）。使用原始 BERT 模型的配置，例如 $\textrm{BERT}_{\textrm{LARGE}}$。运行本节时会遇到错误吗？为什么？
+1. 正文给出 $\textrm{BERT}_{\textrm{BASE}}$ 有 1.1 亿个参数，$\textrm{BERT}_{\textrm{LARGE}}$ 有 3.4 亿个参数。
+    1. 把 `BERTEncoder` 的参数个数写成词表大小 $V$、隐藏层大小 $H$、逐位置前馈网络（positionwise feed-forward network）的隐藏层大小 $F$、块数 $L$ 和 `max_len` 的函数。注意，它的注意力投影（projection）带有偏置（bias）。
+    1. 对两个模型都取 $V = 30000$、`max_len` = 512 和 $F = 4H$，计算这个函数，并与正文给出的数字比较。
+    1. 用代码数一数本节 `net` 的参数。词元嵌入（embedding）里占多大比例，`MaskLM` 的输出层里又占多大比例？若把 `MaskLM` 的输出权重与词元嵌入做权重绑定（weight tying），能省下多少参数？
+1. 本节比较了 "crane" 在两种上下文里的编码的前三个元素，并得出 BERT 的表示对上下文敏感。
+    1. 用 `get_bert_encoding` 把 "a crane is flying" 编码两次，并比较 "crane" 的两种编码。若它们不同，找出原因并改掉。
+    1. 用与 `net` 相同的超参数（hyperparameter），构造一个重新初始化的 `BERTModel`。对两个模型，分别计算 "crane" 在本节两种上下文里的编码之间的余弦相似度（cosine similarity）。
+    1. 本节的比较说明了预训练的哪一点，又没有说明哪一点？为 "crane" 的每个意思各设计几个句子，用来检验预训练是否使编码依赖于意思；在 `net` 上运行，并报告结果。
+1. `_WikiTextDataset` 在构建数据集时为每个样本抽一次被掩盖的位置，因此数据每过一遍，掩码都相同。
+    1. 本节这 50 步的运行，把数据集过了几遍？每次加载样本时重新抽掩码，会改变它的结果吗？
+    1. 实现这种动态掩码（dynamic masking） :cite:`Liu.Ott.Goyal.ea.2019`：在 `__getitem__` 里调用 `_get_mlm_data_from_tokens`。用静态掩码和动态掩码各训练一次，大约把数据过十遍。对每个模型，报告训练结束时的掩码语言建模损失，以及在同样的 5000 个样本上、用新抽的掩码计算的损失。
+    1. 解释这四个数之间的差别。
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/390)
+[讨论](https://d2l.discourse.group/t/390)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/1497)
+[讨论](https://d2l.discourse.group/t/1497)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/1497)
+[讨论](https://d2l.discourse.group/t/1497)
 :end_tab:
 
 :begin_tab:`tensorflow`
-[Discussions](https://d2l.discourse.group/t/1497)
+[讨论](https://d2l.discourse.group/t/1497)
 :end_tab:
 
 <!-- slides -->
 
-::: {.slide title="Pretraining BERT"}
-With the model (last deck) and the data (deck before
-that), we can finally pretrain a small BERT end-to-end.
-This deck does it on a tiny scale: 2 layers, 128 hidden
-dim, 2 heads. The recipe scales to BERT-Base (12 layers,
-768 dim, 12 heads) and BERT-Large by just changing the
-config.
+::: {.slide title="预训练 BERT（Pretraining BERT）"}
+有了模型（上一组幻灯片）和数据（再上一组），终于可以端到端（end-to-end）地预训练一个小的 BERT。这一组幻灯片的规模很小：2 层、128 维的隐藏层、2 个头。只要改配置（config），同一套做法就能放大到 BERT-Base（12 层、768 维、12 个头）和 BERT-Large。
 :::
 
-::: {.slide title="Load pretraining data"}
-Each batch supplies tokens, segment IDs, valid lengths, masked
-positions/labels, MLM weights, and NSP labels:
+::: {.slide title="加载预训练数据（Load pretraining data）"}
+每个批量提供词元、片段编号、有效长度、被掩盖的位置与标签、掩码语言建模的权重，以及 NSP 标签：
 
 @bert-pretraining-pretraining-bert-1
 :::
 
-::: {.slide title="Tiny BERT config"}
-The notebook uses a deliberately small encoder so the full
-pretraining loop is runnable in class:
+::: {.slide title="小型 BERT 的配置（Tiny BERT config）"}
+这个笔记本故意用一个很小的编码器，好让完整的预训练循环在课堂上就能跑：
 
 @bert-pretraining-pretraining-bert-2
 :::
 
-::: {.slide title="Trainer setup"}
-Initialize the optimizer/trainer for this tiny BERT. Scaling to
-BERT-Base changes only the data size, model width/depth, and
-compute budget:
+::: {.slide title="训练器的设置（Trainer setup）"}
+为这个小型 BERT 初始化优化器（optimizer）和训练器（trainer）。放大到 BERT-Base 时，要改的只是数据规模、模型的宽度与深度，以及计算预算（compute budget）：
 
 @bert-pretraining-pretraining-bert-2-1
 :::
 
-::: {.slide title="Combined loss"}
-Two heads, one combined loss:
+::: {.slide title="合在一起的损失（Combined loss）"}
+两个头，一项合在一起的损失：
 
 $$\mathcal{L} = \mathcal{L}_\text{MLM} + \mathcal{L}_\text{NSP}.$$
 
-MLM cross-entropy averaged over masked positions; NSP
-binary cross-entropy on the `<cls>` head:
+掩码语言建模的交叉熵（cross-entropy）在被掩盖的位置上取平均；下一句预测则是 `<cls>` 头上的二元交叉熵（binary cross-entropy）：
 
 @bert-pretraining-pretraining-bert-2-2
 :::
 
-::: {.slide title="Training loop"}
-Adam at a fixed learning rate. The 50-step run is a smoke
-test: MLM loss falls only slowly, and NSP loss stays near
-$\ln 2 \approx 0.69$, chance for a binary label. MLM loss stays
-higher than NSP because it predicts a large vocabulary rather
-than a binary label:
+::: {.slide title="训练循环（Training loop）"}
+Adam 使用固定的学习率（learning rate）。这 50 步是一次冒烟测试：掩码语言建模的损失下降得很慢，下一句预测的损失停在 $\ln 2 \approx 0.69$ 附近，对一个二分类标签来说，这正是碰运气的水平。掩码语言建模的损失高于下一句预测，因为它预测的是一个大词表（vocabulary），而不是一个二分类标签：
 
 @bert-pretraining-pretraining-bert-2-3
 
@@ -727,36 +638,26 @@ than a binary label:
 @bert-pretraining-pretraining-bert-2-4
 :::
 
-::: {.slide title="Using the trained encoder"}
-After pretraining, the encoder is the *useful* part —
-turn token sequences into contextual representations. The
-pretraining heads can be discarded for most downstream tasks:
+::: {.slide title="使用训练好的编码器（Using the trained encoder）"}
+预训练之后，编码器才是*有用*的那一部分：它把词元序列变成随上下文变化的表示。对大多数下游任务，预训练用的那些头可以丢掉：
 
 @bert-pretraining-representing-text-with-bert-1
 :::
 
-::: {.slide title="Single sentence"}
-"a crane is flying" → 6 hidden vectors (one per token,
-including `<cls>` and `<sep>`). Each is *contextual* — the
-representation of "crane" depends on its neighbors:
+::: {.slide title="单个句子（Single sentence）"}
+"a crane is flying" 得到 6 个隐藏向量（每个词元一个，包括 `<cls>` 和 `<sep>`）。每一个都*随上下文变化*："crane" 的表示依赖于它的邻居：
 
 @bert-pretraining-representing-text-with-bert-2
 :::
 
-::: {.slide title="Sentence pair"}
-"a crane driver came" / "he just left". Same encoder,
-two-segment input — segment IDs distinguish the two halves
-inside the same sequence:
+::: {.slide title="句对（Sentence pair）"}
+"a crane driver came" 与 "he just left"。同一个编码器，输入分成两个片段，片段编号在同一条序列里把两半区分开：
 
 @bert-pretraining-representing-text-with-bert-3
 :::
 
-::: {.slide title="Recap"}
-- BERT pretraining is just two losses (MLM + NSP)
-  optimized end-to-end on the encoder + heads.
-- Output of pretraining: a *contextual* token encoder.
-- For downstream tasks: load encoder weights, attach a
-  small head, fine-tune. The next chapter does exactly
-  this for sentiment classification, NLI, and SQuAD-style
-  QA.
+::: {.slide title="回顾（Recap）"}
+- BERT 的预训练就是两项损失（掩码语言建模与下一句预测），在编码器和各个头上端到端地优化。
+- 预训练的产出，是一个*随上下文变化*的词元编码器。
+- 下游任务的做法是：加载编码器的权重（weight），接上一个小的头，再微调。下一章对情感分类（sentiment classification）、自然语言推断（natural language inference, NLI）和 SQuAD 式的问答，做的正是这件事。
 :::

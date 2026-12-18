@@ -1,30 +1,20 @@
-# Natural Language Inference: Using Attention
+# 自然语言推断：使用注意力（Natural Language Inference: Using Attention）
 :label:`sec_natural-language-inference-attention`
 
-We introduced the natural language inference task and the SNLI dataset in :numref:`sec_natural-language-inference-and-dataset`. In view of many models that are based on complex and deep architectures, :citet:`Parikh.Tackstrom.Das.ea.2016` proposed to address natural language inference with attention mechanisms and called it a "decomposable attention model".
-This results in a model without recurrent or convolutional layers, achieving the best result at the time on the SNLI dataset with much fewer parameters.
-In this section, we will describe and implement this attention-based method (with MLPs) for natural language inference, as depicted in :numref:`fig_nlp-map-nli-attention`.
+我们在 :numref:`sec_natural-language-inference-and-dataset` 引入了自然语言推断（natural language inference）任务，以及斯坦福自然语言推断（Stanford Natural Language Inference, SNLI）数据集。面对诸多基于复杂深层架构的模型，:citet:`Parikh.Tackstrom.Das.ea.2016` 提出用注意力机制（attention mechanism）来处理自然语言推断，并称之为可分解注意力模型（decomposable attention model）。这样得到的模型没有循环层（recurrent layer），也没有卷积层（convolutional layer），参数（parameter）少得多，却在当时的 SNLI 数据集上取得了最好的结果。本节描述并实现这一基于注意力、并配合多层感知机（multilayer perceptron, MLP）的方法，如 :numref:`fig_nlp-map-nli-attention` 所示。
 
-![This section feeds pretrained GloVe to an architecture based on attention and MLPs for natural language inference.](../img/nlp-map-nli-attention.svg)
+![本节把预训练的全局向量（global vectors for word representation, GloVe）送进基于注意力与多层感知机的架构，用于自然语言推断。](../img/nlp-map-nli-attention.svg)
 :label:`fig_nlp-map-nli-attention`
 
 
-## The Model
+## 模型（The Model）
 
-Rather than preserving the order of tokens in premises and hypotheses,
-we can simply align tokens in one text sequence to every token in the other, and vice versa,
-then compare and aggregate such information to predict the logical relationships
-between premises and hypotheses.
-Similar to alignment of tokens between source and target sentences in machine translation,
-the alignment of tokens between premises and hypotheses
-can be neatly accomplished by attention mechanisms.
+与其保留前提（premise）和假设（hypothesis）中词元（token）的顺序，我们可以把一条文本序列（text sequence）里的词元与另一条中的每个词元对齐，反之亦然，再比较并聚合这些信息，从而预测前提与假设之间的逻辑关系。这与机器翻译（machine translation）中源句和目标句的词元对齐类似，前提与假设之间的词元对齐，用注意力机制就能利落地完成。
 
-![Natural language inference using attention mechanisms.](../img/nli-attention.svg)
+![用注意力机制做自然语言推断。](../img/nli-attention.svg)
 :label:`fig_nli_attention`
 
-:numref:`fig_nli_attention` depicts the natural language inference method using attention mechanisms.
-At a high level, it consists of three jointly trained steps: attending, comparing, and aggregating.
-We will illustrate them step by step in the following.
+:numref:`fig_nli_attention` 画出了使用注意力机制的自然语言推断方法。从较高的层次看，它由三个联合训练（jointly trained）的步骤组成：注意（attending）、比较（comparing）和聚合（aggregating）。下面逐步说明。
 
 ```{.python .input #natural-language-inference-attention-the-model}
 #@tab mxnet
@@ -70,31 +60,16 @@ from d2l import tensorflow as d2l
 import keras
 ```
 
-### Attending
+### 注意（Attending）
 
-The first step is to align tokens in one text sequence to each token in the other sequence.
-Suppose that the premise is "i do need sleep" and the hypothesis is "i am tired".
-Due to semantical similarity,
-we may wish to align "i" in the hypothesis with "i" in the premise,
-and align "tired" in the hypothesis with "sleep" in the premise.
-Likewise, we may wish to align "i" in the premise with "i" in the hypothesis,
-and align "need" and "sleep" in the premise with "tired" in the hypothesis.
-Note that such alignment is *soft* using weighted average,
-where ideally large weights are associated with the tokens to be aligned.
-For ease of demonstration, :numref:`fig_nli_attention` shows such alignment in a *hard* way.
+第一步，把一条文本序列中的词元与另一条序列中的每个词元对齐。设前提是 “i do need sleep”，假设是 “i am tired”。由于语义相近，我们希望把假设中的 “i” 与前提中的 “i” 对齐，并把假设中的 “tired” 与前提中的 “sleep” 对齐。同样，我们希望把前提中的 “i” 与假设中的 “i” 对齐，并把前提中的 “need” 和 “sleep” 与假设中的 “tired” 对齐。这种对齐是*软对齐*（soft alignment），用的是加权平均（weighted average）：理想情况下，要对齐的词元得到较大的权重。为了便于展示，:numref:`fig_nli_attention` 把这种对齐画成了*硬对齐*（hard alignment）。
 
-Now we describe the soft alignment using attention mechanisms in more detail.
-Denote by $\mathbf{A} = (\mathbf{a}_1, \ldots, \mathbf{a}_m)$
-and $\mathbf{B} = (\mathbf{b}_1, \ldots, \mathbf{b}_n)$ the premise and hypothesis,
-whose number of tokens are $m$ and $n$, respectively,
-where $\mathbf{a}_i, \mathbf{b}_j \in \mathbb{R}^{d}$ ($i = 1, \ldots, m, j = 1, \ldots, n$) is a $d$-dimensional word vector.
-For soft alignment, we compute the attention weights $e_{ij} \in \mathbb{R}$ as
+下面更具体地描述用注意力机制做的软对齐。把前提和假设分别记为 $\mathbf{A} = (\mathbf{a}_1, \ldots, \mathbf{a}_m)$ 和 $\mathbf{B} = (\mathbf{b}_1, \ldots, \mathbf{b}_n)$，词元个数分别为 $m$ 和 $n$，其中 $\mathbf{a}_i, \mathbf{b}_j \in \mathbb{R}^{d}$（$i = 1, \ldots, m$，$j = 1, \ldots, n$）是 $d$ 维词向量（word vector）。做软对齐时，注意力权重（attention weight）$e_{ij} \in \mathbb{R}$ 按下面的式子计算
 
 $$e_{ij} = f(\mathbf{a}_i)^\top f(\mathbf{b}_j),$$
 :eqlabel:`eq_nli_e`
 
-where the function $f$ is an MLP defined in the following `mlp` function.
-The output dimension of $f$ is specified by the `num_hiddens` argument of `mlp`.
+其中函数 $f$ 是下面 `mlp` 函数定义的多层感知机。$f$ 的输出维度由 `mlp` 的参数 `num_hiddens` 指定。
 
 ```{.python .input #natural-language-inference-attention-attending-1}
 #@tab mxnet
@@ -160,27 +135,21 @@ def mlp(num_hiddens, flatten):
     return net
 ```
 
-It should be highlighted that, in :eqref:`eq_nli_e`
-$f$ takes inputs $\mathbf{a}_i$ and $\mathbf{b}_j$ separately rather than taking a pair of them together as input.
-This *decomposition* trick leads to only $m + n$ applications (linear complexity) of $f$ rather than $mn$ applications
-(quadratic complexity).
+需要强调的是，在 :eqref:`eq_nli_e` 中，$f$ 分别接收 $\mathbf{a}_i$ 和 $\mathbf{b}_j$，而不是把它们成对地一起作为输入。这种*分解*（decomposition）使 $f$ 只被调用 $m + n$ 次（线性复杂度（linear complexity）），而不是 $mn$ 次（二次复杂度（quadratic complexity））。
 
-
-Normalizing the attention weights in :eqref:`eq_nli_e`,
-we compute the weighted average of all the token vectors in the hypothesis
-to obtain representation of the hypothesis that is softly aligned with the token indexed by $i$ in the premise:
+对 :eqref:`eq_nli_e` 中的注意力权重做归一化（normalization）之后，我们计算假设中全部词元向量的加权平均，得到与前提下标为 $i$ 的词元软对齐的假设表示：
 
 $$
 \boldsymbol{\beta}_i = \sum_{j=1}^{n}\frac{\exp(e_{ij})}{ \sum_{k=1}^{n} \exp(e_{ik})} \mathbf{b}_j.
 $$
 
-Likewise, we compute soft alignment of premise tokens for each token indexed by $j$ in the hypothesis:
+同样，对假设中下标为 $j$ 的每个词元，计算前提词元的软对齐：
 
 $$
 \boldsymbol{\alpha}_j = \sum_{i=1}^{m}\frac{\exp(e_{ij})}{ \sum_{k=1}^{m} \exp(e_{kj})} \mathbf{a}_i.
 $$
 
-Below we define the `Attend` class to compute the soft alignment of hypotheses (`beta`) with input premises `A` and soft alignment of premises (`alpha`) with input hypotheses `B`.
+下面定义 `Attend` 类。它计算假设向输入前提 `A` 的软对齐（`beta`），以及前提向输入假设 `B` 的软对齐（`alpha`）。
 
 ```{.python .input #natural-language-inference-attention-attending-2}
 #@tab mxnet
@@ -294,14 +263,11 @@ class Attend(keras.layers.Layer):
         return beta, alpha
 ```
 
-### Comparing
+### 比较（Comparing）
 
-In the next step, we compare a token in one sequence with the other sequence that is softly aligned with that token.
-Note that in soft alignment, all the tokens from one sequence, though with probably different attention weights, will be compared with a token in the other sequence.
-For ease of demonstration, :numref:`fig_nli_attention` pairs tokens with aligned tokens in a *hard* way.
-For example, suppose that the attending step determines that "need" and "sleep" in the premise are both aligned with "tired" in the hypothesis, the pair "tired--need sleep" will be compared.
+下一步，把一条序列中的一个词元，与软对齐到该词元的另一条序列相比较。在软对齐里，一条序列的全部词元都会拿去和另一条序列中的某个词元比较，只是注意力权重往往不同。为了便于展示，:numref:`fig_nli_attention` 以硬对齐的方式把词元与对齐后的词元配对。例如，若注意这一步判定前提中的 “need” 和 “sleep” 都与假设中的 “tired” 对齐，就会去比较 “tired--need sleep” 这一对。
 
-In the comparing step, we feed the concatenation (operator $[\cdot, \cdot]$) of tokens from one sequence and aligned tokens from the other sequence into a function $g$ (an MLP):
+在比较这一步，我们把一条序列的词元与另一条序列中对齐后的词元拼接（concatenation，算子 $[\cdot, \cdot]$）起来，送入函数 $g$（一个多层感知机）：
 
 $$
 \begin{aligned}
@@ -312,9 +278,7 @@ $$
 :eqlabel:`eq_nli_v_ab`
 
 
-In :eqref:`eq_nli_v_ab`, $\mathbf{v}_{A,i}$ is the comparison between token $i$ in the premise and all the hypothesis tokens that are softly aligned with token $i$;
-while $\mathbf{v}_{B,j}$ is the comparison between token $j$ in the hypothesis and all the premise tokens that are softly aligned with token $j$.
-The following `Compare` class defines such a comparing step.
+在 :eqref:`eq_nli_v_ab` 中，$\mathbf{v}_{A,i}$ 是前提里第 $i$ 个词元与所有软对齐到该词元的假设词元之间的比较；$\mathbf{v}_{B,j}$ 则是假设里第 $j$ 个词元与所有软对齐到该词元的前提词元之间的比较。下面的 `Compare` 类定义了这个比较步骤。
 
 ```{.python .input #natural-language-inference-attention-comparing}
 #@tab mxnet
@@ -367,23 +331,21 @@ class Compare(keras.layers.Layer):
         return V_A, V_B
 ```
 
-### Aggregating
+### 聚合（Aggregating）
 
-With two sets of comparison vectors $\mathbf{v}_{A,i}$ ($i = 1, \ldots, m$) and $\mathbf{v}_{B,j}$ ($j = 1, \ldots, n$) on hand,
-in the last step we will aggregate such information to infer the logical relationship.
-We begin by summing up both sets:
+现在有了两组比较向量（comparison vector）$\mathbf{v}_{A,i}$（$i = 1, \ldots, m$）和 $\mathbf{v}_{B,j}$（$j = 1, \ldots, n$），最后一步把这些信息聚合起来，以推断逻辑关系。先把两组分别求和：
 
 $$
 \mathbf{v}_A = \sum_{i=1}^{m} \mathbf{v}_{A,i}, \quad \mathbf{v}_B = \sum_{j=1}^{n}\mathbf{v}_{B,j}.
 $$
 
-Next we feed the concatenation of both summarization results into function $h$ (an MLP) to obtain the classification result of the logical relationship:
+然后把两个汇总结果拼接起来，送入函数 $h$（一个多层感知机），得到逻辑关系的分类结果：
 
 $$
 \hat{\mathbf{y}} = h([\mathbf{v}_A, \mathbf{v}_B]).
 $$
 
-The aggregation step is defined in the following `Aggregate` class.
+聚合步骤由下面的 `Aggregate` 类定义。
 
 ```{.python .input #natural-language-inference-attention-aggregating}
 #@tab mxnet
@@ -453,10 +415,9 @@ class Aggregate(keras.layers.Layer):
         return Y_hat
 ```
 
-### Putting It All Together
+### 整合（Putting It All Together）
 
-By putting the attending, comparing, and aggregating steps together,
-we define the decomposable attention model to jointly train these three steps.
+把注意、比较和聚合三步合在一起，就定义了可分解注意力模型，三个步骤因此可以联合训练。
 
 ```{.python .input #natural-language-inference-attention-putting-it-all-together}
 #@tab mxnet
@@ -542,22 +503,14 @@ class DecomposableAttention(keras.Model):
         return Y_hat
 ```
 
-## Training and Evaluating the Model
+## 训练与评估模型（Training and Evaluating the Model）
 
-Now we will train and evaluate the defined decomposable attention model on the SNLI dataset.
-We begin by reading the dataset.
+现在我们在 SNLI 数据集上训练并评估所定义的可分解注意力模型。先读取数据集。
 
 
-### Reading the dataset
+### 读取数据集（Reading the Dataset）
 
-We download and read the SNLI dataset using the function defined in
-:numref:`sec_natural-language-inference-and-dataset`. Most implementations use
-minibatches of $256$ examples padded or truncated to $50$ tokens. The JAX
-implementation uses minibatches of $512$ and length $32$ to avoid spending most
-of its time on padding. With the tokenization performed by `read_snli`, about
-1.2% of the labeled training premises and 0.02% of the hypotheses exceed 32
-tokens. This substantially reduces computation while introducing little
-additional truncation.
+我们用 :numref:`sec_natural-language-inference-and-dataset` 中定义的函数下载并读取 SNLI 数据集。多数实现使用含 $256$ 个样本的小批量（minibatch），并把序列填充（padding）或截断（truncation）到 $50$ 个词元。JAX 实现使用大小为 $512$ 的小批量，长度则为 $32$，以免把大部分时间花在填充上。按 `read_snli` 所做的分词（tokenization），已标注的训练前提里约有 1.2% 超过 32 个词元，假设里约有 0.02% 超过 32 个词元。这样计算量明显下降，额外的截断却很少。
 
 ```{.python .input #natural-language-inference-attention-reading-the-dataset}
 #@tab mxnet,pytorch,tensorflow
@@ -571,13 +524,9 @@ batch_size, num_steps = 512, 32
 train_iter, test_iter, vocab = d2l.load_data_snli(batch_size, num_steps)
 ```
 
-### Creating the Model
+### 创建模型（Creating the Model）
 
-We use the pretrained 100-dimensional GloVe embedding to represent the input tokens.
-Thus, we predefine the dimension of vectors $\mathbf{a}_i$ and $\mathbf{b}_j$ in :eqref:`eq_nli_e` as 100.
-The output dimension of functions $f$ in :eqref:`eq_nli_e` and $g$ in :eqref:`eq_nli_v_ab` is set to 200.
-Then we create a model instance, initialize its parameters,
-and load the GloVe embedding to initialize vectors of input tokens.
+我们用预训练（pretrained）的 100 维 GloVe 嵌入（embedding）来表示输入词元。因此，:eqref:`eq_nli_e` 中向量 $\mathbf{a}_i$ 和 $\mathbf{b}_j$ 的维度预先定为 100。:eqref:`eq_nli_e` 中的函数 $f$ 与 :eqref:`eq_nli_v_ab` 中的函数 $g$，输出维度都设为 200。然后创建模型实例，初始化参数，并载入 GloVe 嵌入，用来初始化输入词元的向量。
 
 ```{.python .input #natural-language-inference-attention-creating-the-model}
 #@tab mxnet
@@ -617,13 +566,10 @@ net.embedding.build((None,))
 net.embedding.set_weights([embeds])
 ```
 
-### Training and Evaluating the Model
+### 训练与评估模型（Training and Evaluating the Model）
 
 :begin_tab:`mxnet`
-`d2l.train_ch13` splits each minibatch across the GPUs with
-`d2l.split_batch`, which takes a single input, such as a batch of text
-sequences or images. Our model takes two inputs, premises and hypotheses,
-so we define `split_batch_multi_inputs`, which splits both.
+`d2l.train_ch13` 用 `d2l.split_batch` 把每个小批量拆到各块 GPU 上。`d2l.split_batch` 只接受单个输入，例如一批文本序列或图像。我们的模型有前提和假设两个输入，因此定义 `split_batch_multi_inputs`，把两个输入都拆开。
 :end_tab:
 
 ```{.python .input #natural-language-inference-attention-training-and-evaluating-the-model-2-1}
@@ -636,7 +582,7 @@ def split_batch_multi_inputs(X, y, devices):
     return (X, gluon.utils.split_and_load(y, devices, even_split=False))
 ```
 
-Now we can train and evaluate the model on the SNLI dataset.
+现在就可以在 SNLI 数据集上训练并评估这个模型。
 
 ```{.python .input #natural-language-inference-attention-training-and-evaluating-the-model-2-2}
 #@tab mxnet
@@ -718,9 +664,9 @@ net.fit(train_iter_tf, validation_data=test_iter_tf, epochs=num_epochs,
         verbose=2)
 ```
 
-### Using the Model
+### 使用模型（Using the Model）
 
-Finally, define the prediction function to output the logical relationship between a pair of premise and hypothesis.
+最后定义预测函数，用来输出一对前提和假设之间的逻辑关系。
 
 ```{.python .input #natural-language-inference-attention-using-the-model-1}
 #@tab mxnet
@@ -774,7 +720,7 @@ def predict_snli(net, vocab, premise, hypothesis):
             else 'neutral'
 ```
 
-We can use the trained model to obtain the natural language inference result for a sample pair of sentences.
+可以用训练好的模型，得到一对例句的自然语言推断结果。
 
 ```{.python .input #natural-language-inference-attention-using-the-model-2}
 #@tab mxnet, pytorch
@@ -792,64 +738,59 @@ predict_snli(net, vocab, ['he', 'is', 'good', '.'],
 predict_snli(net, vocab, ['he', 'is', 'good', '.'], ['he', 'is', 'bad', '.'])
 ```
 
-## Summary
+## 小结
 
-* The decomposable attention model consists of three steps for predicting the logical relationships between premises and hypotheses: attending, comparing, and aggregating.
-* With attention mechanisms, we can align tokens in one text sequence to every token in the other, and vice versa. Such alignment is soft using weighted average, where ideally large weights are associated with the tokens to be aligned.
-* The decomposition trick leads to a more desirable linear complexity than quadratic complexity when computing attention weights.
-* We can use pretrained word vectors as the input representation for downstream natural language processing tasks such as natural language inference.
+* 可分解注意力模型分三步预测前提与假设之间的逻辑关系：注意、比较和聚合。
+* 借助注意力机制，可以把一条文本序列中的词元与另一条中的每个词元对齐，反之亦然。这种对齐是软的，用的是加权平均，理想情况下要对齐的词元得到较大的权重。
+* 计算注意力权重时，分解这一技巧给出线性复杂度，而不是二次复杂度，前者更可取。
+* 可以把预训练的词向量当作下游（downstream）自然语言处理（natural language processing）任务的输入表示，例如自然语言推断。
 
+## 练习
 
-## Exercises
-
-1. Train the model with other combinations of hyperparameters. Can you get better accuracy on the test set?
-1. What are major drawbacks of the decomposable attention model for natural language inference?
-1. Show that the output of `DecomposableAttention` does not change when the tokens of the premise are permuted, or when those of the hypothesis are permuted (with dropout turned off). Confirm it numerically by comparing the outputs of the trained `net` for a premise and for its reversal. Then write a premise and two hypotheses that consist of the same words in different orders but should receive different labels, and state which change to the model would let it tell them apart.
-1. `Attend` normalizes the attention weights over all `num_steps` positions, padding included, and `Aggregate` sums the comparison vectors over the padding positions as well, so the prediction for a pair depends on how much padding it carries. Take 1000 test pairs and report the fraction whose predicted label changes when they are fed without padding, as `predict_snli` does, instead of padded to `num_steps`. Then mask the padding: compute the valid lengths of premises and hypotheses by counting the positions that differ from `vocab['<pad>']`, replace the softmax operations in `Attend` by a masked softmax that gives the padding zero weight (:numref:`sec_attention-scoring-functions`), and set the comparison vectors of padding positions to zero before `Aggregate` sums them. Retrain the model and report the same fraction and the test accuracy for both models.
-1. Suppose that we want to get the level of semantical similarity (e.g., a continuous value between 0 and 1) for any pair of sentences. How shall we collect and label the dataset? Can you design a model with attention mechanisms?
+1. 换用其他超参数（hyperparameter）组合来训练模型。测试集上的准确率（accuracy）能更高吗？
+1. 可分解注意力模型做自然语言推断时，主要缺点是什么？
+1. 说明在关掉暂退法（dropout）之后，无论置换（permutation）前提的词元，还是置换假设的词元，`DecomposableAttention` 的输出都不变。用数值确认这一点：比较训练好的 `net` 对一条前提与对它的倒序的输出。然后写一条前提和两条假设，它们由相同的词按不同顺序组成，但应当得到不同的标签，并说明对模型做哪一处改动，才能把它们区分开。
+1. `Attend` 在全部 `num_steps` 个位置上归一化注意力权重，填充也算在内；`Aggregate` 求和时同样加进了填充位置上的比较向量，因此一对句子的预测取决于它带了多少填充。取 1000 个测试对，报告当它们像 `predict_snli` 那样不带填充地送入、而不是填充到 `num_steps` 时，预测标签发生变化的比例。然后掩掉填充：数出与 `vocab['<pad>']` 不同的位置，得到前提和假设的有效长度；把 `Attend` 里的 softmax 换成掩码 softmax（masked softmax），使填充的权重为 0（:numref:`sec_attention-scoring-functions`）；并在 `Aggregate` 求和之前把填充位置的比较向量置为 0。重新训练模型，报告同一个比例，以及两个模型的测试准确率。
+1. 假设我们想得到任意两句之间的语义相似度（semantic similarity），例如 0 到 1 之间的连续值。应当怎样收集并标注这个数据集？能否设计一个使用注意力机制的模型？
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/395)
+[讨论](https://d2l.discourse.group/t/395)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/1530)
+[讨论](https://d2l.discourse.group/t/1530)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/1530)
+[讨论](https://d2l.discourse.group/t/1530)
 :end_tab:
 
 :begin_tab:`tensorflow`
-[Discussions](https://d2l.discourse.group/t/1530)
+[讨论](https://d2l.discourse.group/t/1530)
 :end_tab:
 
 <!-- slides -->
 
-::: {.slide title="Decomposable Attention"}
-**Decomposable Attention** (Parikh et al., 2016) — a
-small, fast NLI model that beat much more complex
-recurrence-based architectures on SNLI in 2016. No
-recurrence, no convolution — pure attention + MLPs.
+::: {.slide title="可分解注意力（Decomposable Attention）"}
+**可分解注意力**（Parikh 等人，2016）是一个小而快的自然语言推断模型，2016 年在 SNLI 上胜过了复杂得多的基于循环的架构。没有循环，也没有卷积，只有注意力加上多层感知机。
 
-Three steps: **Attend** → **Compare** → **Aggregate**.
+三步：**注意** → **比较** → **聚合**。
 :::
 
-::: {.slide title="Pipeline"}
-![GloVe → attend → compare → aggregate → 3-way classifier.](../img/nlp-map-nli-attention.svg){width=82%}
+::: {.slide title="流程（Pipeline）"}
+![GloVe → 注意 → 比较 → 聚合 → 三分类器。](../img/nlp-map-nli-attention.svg){width=82%}
 :::
 
-::: {.slide title="The decomposable attention model"}
-![Align premise/hypothesis tokens, then compare and aggregate.](../img/nli-attention.svg){width=82%}
+::: {.slide title="可分解注意力模型（The decomposable attention model）"}
+![对齐前提与假设的词元，再比较并聚合。](../img/nli-attention.svg){width=82%}
 :::
 
-::: {.slide title="Setup"}
+::: {.slide title="准备代码（Setup）"}
 @natural-language-inference-attention-the-model
 :::
 
-::: {.slide title="Step 1: Attend"}
-Score every premise word $a_i$ against every hypothesis word $b_j$
-with a shared MLP $f$, then softly align each side to the other:
+::: {.slide title="第一步：注意（Step 1: Attend）"}
+用共享的多层感知机 $f$，给每个前提词 $a_i$ 对每个假设词 $b_j$ 打分，再把每一边软对齐到另一边：
 
 ~~~python
 e = f(A) @ f(B).transpose(1, 2)        # (batch, m, n) scores
@@ -857,27 +798,23 @@ beta = softmax(e, -1) @ B              # hypothesis context per premise word
 alpha = softmax(e.transpose(1, 2), -1) @ A
 ~~~
 
-$f$ is two ReLU layers with dropout 0.2.
+$f$ 是两层修正线性单元（rectified linear unit, ReLU），暂退概率为 0.2。
 :::
 
-::: {.slide title="Step 2: Compare"}
-For each premise word $a_i$, run an MLP on
-$[a_i, \beta_i]$ where $\beta_i$ is the soft-aligned
-hypothesis context. Same for hypothesis words:
+::: {.slide title="第二步：比较（Step 2: Compare）"}
+对每个前提词 $a_i$，把 $[a_i, \beta_i]$ 送进一个多层感知机，其中 $\beta_i$ 是软对齐得到的假设上下文。假设中的词也同样处理：
 
 @natural-language-inference-attention-comparing
 :::
 
-::: {.slide title="Step 3: Aggregate"}
-Sum the per-token compared vectors → concat the two
-sentence summaries → final MLP → 3-way logits:
+::: {.slide title="第三步：聚合（Step 3: Aggregate）"}
+把逐词元的比较向量求和 → 拼接两句的摘要 → 最后的多层感知机 → 三路 logit：
 
 @natural-language-inference-attention-aggregating
 :::
 
-::: {.slide title="Putting it together"}
-One classifier: premise and hypothesis IDs in, 3 logits out
-(entailment, contradiction, neutral).
+::: {.slide title="合在一起（Putting It Together）"}
+一个分类器：输入前提和假设的编号，输出 3 个 logit（蕴涵、矛盾、中性）。
 
 ~~~python
 A, B = embed(premises), embed(hypotheses)
@@ -887,10 +824,8 @@ logits = aggregate(V_A, V_B)
 ~~~
 :::
 
-::: {.slide title="Loading data + model"}
-SNLI examples are padded premise/hypothesis pairs. Initialize
-the model with GloVe embeddings, then train all MLP stages
-end-to-end:
+::: {.slide title="加载数据与模型（Loading Data and the Model）"}
+SNLI 的样本是填充后的前提与假设对。用 GloVe 嵌入初始化模型，再把多层感知机的各个阶段端到端（end-to-end）地训练：
 
 @natural-language-inference-attention-reading-the-dataset
 
@@ -899,18 +834,14 @@ end-to-end:
 @natural-language-inference-attention-creating-the-model
 :::
 
-::: {.slide title="Training" only="mxnet"}
-Loss should fall quickly: there is no recurrence, so every
-token-pair alignment and every MLP comparison is fully
-parallelizable.
+::: {.slide title="训练（Training）" only="mxnet"}
+损失应当下降得很快：这里没有循环，因此每一次词元对的对齐、每一次多层感知机的比较都可以完全并行。
 
 @!natural-language-inference-attention-training-and-evaluating-the-model-2-2
 :::
 
-::: {.slide title="Training" except="mxnet"}
-Loss should fall quickly: there is no recurrence, so every
-token-pair alignment and every MLP comparison is fully
-parallelizable.
+::: {.slide title="训练（Training）" except="mxnet"}
+损失应当下降得很快：这里没有循环，因此每一次词元对的对齐、每一次多层感知机的比较都可以完全并行。
 
 ~~~python
 trainer = Adam(net.parameters(), lr=0.001)   # 4 epochs, cross-entropy
@@ -919,10 +850,8 @@ trainer = Adam(net.parameters(), lr=0.001)   # 4 epochs, cross-entropy
 @!natural-language-inference-attention-training-and-evaluating-the-model-2-2
 :::
 
-::: {.slide title="Predict"}
-Read the examples semantically: "he is good" follows from
-"he is great", while "he is bad" contradicts it. The model's
-label mapping should reflect that ordering.
+::: {.slide title="预测（Predict）"}
+按语义来读这些例子：“he is good” 可以由 “he is great” 推断出来，而 “he is bad” 与之矛盾。模型的标签映射应当反映出这个顺序。
 
 @natural-language-inference-attention-using-the-model-1
 
@@ -931,12 +860,8 @@ label mapping should reflect that ordering.
 @natural-language-inference-attention-using-the-model-2
 :::
 
-::: {.slide title="Recap"}
-- Decomposable Attention does NLI in three small MLP
-  stages: attend, compare, aggregate.
-- No recurrence — completely parallelizable; trains
-  fast even before GPU acceleration was abundant.
-- A precursor to the cross-attention machinery that BERT
-  (next deck) does end-to-end inside one Transformer
-  encoder.
+::: {.slide title="回顾（Recap）"}
+- 可分解注意力用三个小型多层感知机阶段完成自然语言推断：注意、比较、聚合。
+- 没有循环，因此完全可并行；即便在 GPU 加速还不充裕的时候，训练也很快。
+- 它是交叉注意力（cross-attention）那套机制的前身。BERT（下一组幻灯片）把这套机制端到端地放进一个 Transformer 编码器里完成。
 :::

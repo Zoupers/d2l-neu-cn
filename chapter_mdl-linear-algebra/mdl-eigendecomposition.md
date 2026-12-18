@@ -470,7 +470,7 @@ $$
 让我们在 $\mathbf S$ 上用 $\mathbf x=\mathbf e_1$ 检验 :eqref:`eq_mdl-quadform`：特征坐标是 $\mathbf y=\mathbf V^\top\mathbf e_1=(1/\sqrt2,1/\sqrt2)$，加权和给出 $3\cdot\tfrac12+1\cdot\tfrac12=2$，与 $\mathbf e_1^\top\mathbf S\mathbf e_1=s_{11}$ 相符。三个推论说明了正定性在深度学习中的大部分出现：
 
 * **PD 蕴含可逆。** 若 $\mathbf{A}\succ0$ 且 $\mathbf{A}\mathbf{x}=\mathbf 0$，则 $\mathbf{x}^\top\mathbf{A}\mathbf{x}=0$，这迫使 $\mathbf{x}=\mathbf 0$。
-* **Gram 矩阵（Gram matrix）与协方差矩阵是 PSD。** 对任何一个矩阵 $\mathbf{X}$，$\mathbf{x}^\top\mathbf{X}^\top\mathbf{X}\mathbf{x}=\|\mathbf{X}\mathbf{x}\|^2\ge0$，因此 $\mathbf X^\top\mathbf X\succeq0$。它是严格 PD 的，当且仅当 $\mathbf{X}$ 有列满秩（full column rank）（从而 $\mathbf{X}\mathbf{x}=\mathbf 0$ 蕴含 $\mathbf{x}=\mathbf 0$）。因为中心化（centered）数据的样本协方差是一个 Gram 矩阵除以样本个数，它总是 PSD。
+* **格拉姆矩阵（Gram matrix）与协方差矩阵是 PSD。** 对任何一个矩阵 $\mathbf{X}$，$\mathbf{x}^\top\mathbf{X}^\top\mathbf{X}\mathbf{x}=\|\mathbf{X}\mathbf{x}\|^2\ge0$，因此 $\mathbf X^\top\mathbf X\succeq0$。它是严格 PD 的，当且仅当 $\mathbf{X}$ 有列满秩（full column rank）（从而 $\mathbf{X}\mathbf{x}=\mathbf 0$ 蕴含 $\mathbf{x}=\mathbf 0$）。因为中心化（centered）数据的样本协方差是一个格拉姆矩阵除以样本个数，它总是 PSD。
 * **一个 PD 的海森矩阵保证严格的局部极小值。** 设 $f$ 二阶连续可微（twice continuously differentiable），且 $\nabla f(\mathbf x^*)=\mathbf 0$，而它的海森矩阵（Hessian） $\nabla^2 f(\mathbf x^*)$（二阶偏导数（partial derivative）构成的对称矩阵）是 PD 的。对任何一个小步 $\boldsymbol\delta$，二阶泰勒展开（Taylor expansion）（:numref:`subsec_mdl-second-order-taylor`）写成 $f(\mathbf x^*+\boldsymbol\delta)=f(\mathbf x^*)+\tfrac12\boldsymbol\delta^\top\nabla^2 f(\mathbf x^*)\boldsymbol\delta+o(\|\boldsymbol\delta\|^2)$。由 :eqref:`eq_mdl-quadform`，二次项至少是 $\tfrac12\lambda_{\min}\|\boldsymbol\delta\|^2>0$，因此 $\mathbf x^*$ 是一个严格局部极小值（strict local minimum）。注意这个条件是充分的而不是必要的：$f(x)=x^4$ 在 $0$ 处有一个严格极小值，尽管那里的二阶导数是 $0$。
 
 正定性还允许一个快速的算法检验，即 *Cholesky 分解*（Cholesky factorization）：$\mathbf{A}\succ0$ 当且仅当 $\mathbf{A}=\mathbf{L}\mathbf{L}^\top$，其中 $\mathbf{L}$ 是对角元为正的下三角（lower triangular）矩阵。一个方向是直接的：这样一个 $\mathbf{L}$ 是可逆的，因此对每一个非零的 $\mathbf{x}$ 有 $\mathbf{x}^\top\mathbf{A}\mathbf{x}=\|\mathbf{L}^\top\mathbf{x}\|^2>0$。尝试一次 Cholesky 分解，是检验正定性的标准数值方法，而且它比计算全部特征值便宜得多。作为额外的收获，同一个因子 $\mathbf{L}$ 把独立的标准高斯（Gaussian）样本 $\mathbf z$ 变成协方差为 $\mathbf L\mathbf L^\top=\mathbf A$ 的样本 $\mathbf L\mathbf z$。
@@ -480,7 +480,7 @@ $$
 ![三个对角矩阵的二次型曲面 $z=\mathbf{x}^\top\mathbf{A}\mathbf{x}$，形状来自特征值的符号：所有 $\lambda_i>0$ 时是一只碗（正定），某个 $\lambda_i=0$ 时是一道槽（半正定），符号混合时是一个鞍（不定）。](../img/mdl-la-psd.svg)
 :label:`fig_mdl-la-psd`
 
-我们可以直接在特征值里看见 Gram 矩阵的秩条件。下面我们比较一个列线性无关的瘦高矩阵 $\mathbf{X}$，它的 $\mathbf X^\top\mathbf X$ 应当是 PD 的，与一个第二列是第一列两倍的矩阵，后者应当给出一个带有零特征值的 PSD 矩阵。
+我们可以直接在特征值里看见格拉姆矩阵的秩条件。下面我们比较一个列线性无关的瘦高矩阵 $\mathbf{X}$，它的 $\mathbf X^\top\mathbf X$ 应当是 PD 的，与一个第二列是第一列两倍的矩阵，后者应当给出一个带有零特征值的 PSD 矩阵。
 ```{.python .input #eigendecomposition-psd-gram}
 X_full = np.array([[1., 0.], [1., 1.], [0., 1.], [2., 1.]])  # rank 2
 X_dep = np.array([[1., 2.], [1., 2.], [0., 0.], [2., 4.]])   # col 2 = 2*col 1
@@ -878,7 +878,7 @@ print(f'Marchenko-Pastur edges: {(1 - c ** 0.5) ** 2:.3f}, '
 :::
 :::
 
-::: {.slide title="Gram 矩阵、海森矩阵与 Cholesky 检验（Gram Matrices, Hessians, and Cholesky Testing）"}
+::: {.slide title="格拉姆矩阵、海森矩阵与 Cholesky 检验（Gram Matrices, Hessians, and Cholesky Testing）"}
 [机器学习中的正定性]{.kicker}
 
 - **PD 与 PSD 矩阵在深度学习中出现在哪里：**

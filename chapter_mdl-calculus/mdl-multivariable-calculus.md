@@ -461,7 +461,7 @@ $$
     1. 取 $n = 4$，$(\lambda_1, \ldots, \lambda_4) = (4, 3, 2, 1)$，以及一组随机的标准正交特征向量基底。从许多不同尺度的随机起点运行牛顿法，记录它所到达的每一个临界点的损失与指标。除原点外，每一个临界点处的海森矩阵都是奇异的，因此用最小二乘（least squares）计算每一个牛顿步。像 :citet:`Dauphin.Pascanu.Gulcehre.ea.2014` 的图 1 那样，把损失对指标作图。牛顿法以怎样的频率停在每一种临界点，从小的随机初始化出发的梯度下降又停在哪里？
     1. 用两个隐藏单元，把 $\mathbf{u}\mathbf{v}^\top$ 换成 $\mathbf{U}\mathbf{V}^\top$，使 $\mathbf{U}$ 与 $\mathbf{V}$ 为 $4 \times 2$ 矩阵。由秩一分析预测临界点的损失值，并用牛顿法确认。海森矩阵在这些临界点有多少个零特征值，哪条对称性解释它们？指标是损失的单调函数吗？
 
-1. **拉格朗日乘子与瑞利商（Rayleigh quotient）。** 设 $\mathbf{A}$ 是对称的 $n \times n$ 矩阵。在 $g(\mathbf{x}) =
+1. **拉格朗日乘子与 Rayleigh 商（Rayleigh quotient）。** 设 $\mathbf{A}$ 是对称的 $n \times n$ 矩阵。在 $g(\mathbf{x}) =
    \|\mathbf{x}\|^2 = 1$ 的约束下极大化 $f(\mathbf{x}) =
    \mathbf{x}^\top\mathbf{A}\mathbf{x}$。
     1. 写出拉格朗日条件，并证明它写成 $\mathbf{A}\mathbf{x} = \mu\mathbf{x}$：每一个约束临界点都是单位特征向量，它的乘子就是特征值。

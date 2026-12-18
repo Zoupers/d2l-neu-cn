@@ -103,7 +103,7 @@ $$
 ### 存在性（Existence）
 :label:`subsec_mdl-svd-via-ata`
 
-$\sigma_i$、$\mathbf{v}_i$ 和 $\mathbf{u}_i$ 从哪里来，为什么输出方向会是标准正交的？:numref:`subsec_mdl-spectral-theorem` 的谱定理（spectral theorem）保证每一个对称矩阵都有一组特征向量的标准正交基，特征值是实的。我们可以把它用到 *Gram 矩阵*（Gram matrix） $\mathbf{A}^\top\mathbf{A}$ 上，这是 $\mathbf{A}$ 各列之间的点积（dot product）构成的 $n\times n$ 矩阵。这个矩阵是对称的，并且它是半正定（positive semidefinite）的（:numref:`subsec_mdl-psd`），因为对每一个向量 $\mathbf{x}$ 有 $\mathbf{x}^\top\mathbf{A}^\top\mathbf{A}\mathbf{x}=\|\mathbf{A}\mathbf{x}\|^2\ge0$。
+$\sigma_i$、$\mathbf{v}_i$ 和 $\mathbf{u}_i$ 从哪里来，为什么输出方向会是标准正交的？:numref:`subsec_mdl-spectral-theorem` 的谱定理（spectral theorem）保证每一个对称矩阵都有一组特征向量的标准正交基，特征值是实的。我们可以把它用到 *格拉姆矩阵*（Gram matrix） $\mathbf{A}^\top\mathbf{A}$ 上，这是 $\mathbf{A}$ 各列之间的点积（dot product）构成的 $n\times n$ 矩阵。这个矩阵是对称的，并且它是半正定（positive semidefinite）的（:numref:`subsec_mdl-psd`），因为对每一个向量 $\mathbf{x}$ 有 $\mathbf{x}^\top\mathbf{A}^\top\mathbf{A}\mathbf{x}=\|\mathbf{A}\mathbf{x}\|^2\ge0$。
 
 **:eqref:`eq_mdl-svd` 的证明（存在性）。** 由谱定理，$\mathbf{A}^\top\mathbf{A}$ 有一组特征向量的标准正交基 $\mathbf{v}_1,\ldots,\mathbf{v}_n$，特征值为 $\lambda_1\ge\cdots\ge\lambda_n$。每一个特征值都是非负的，因为 $\lambda_i=\mathbf{v}_i^\top\mathbf{A}^\top\mathbf{A}\mathbf{v}_i=\|\mathbf{A}\mathbf{v}_i\|^2$。定义
 
@@ -111,7 +111,7 @@ $$
 \sigma_i = \sqrt{\lambda_i}, \qquad r = \#\{i : \sigma_i > 0\} .
 $$
 
-因此奇异值是 Gram 矩阵的特征值的平方根，而 $r$ 数的是正的那些。对每一个 $i\le r$，令 $\mathbf{u}_i = \mathbf{A}\mathbf{v}_i/\sigma_i$。关键的检验是，这些被推过去的向量自动是标准正交的，这来自 $\mathbf{v}_j$ 是 $\mathbf{A}^\top\mathbf{A}$ 的特征向量，以及这些 $\mathbf{v}_i$ 是标准正交的：
+因此奇异值是格拉姆矩阵的特征值的平方根，而 $r$ 数的是正的那些。对每一个 $i\le r$，令 $\mathbf{u}_i = \mathbf{A}\mathbf{v}_i/\sigma_i$。关键的检验是，这些被推过去的向量自动是标准正交的，这来自 $\mathbf{v}_j$ 是 $\mathbf{A}^\top\mathbf{A}$ 的特征向量，以及这些 $\mathbf{v}_i$ 是标准正交的：
 
 $$
 \mathbf{u}_i^\top\mathbf{u}_j
@@ -125,7 +125,7 @@ $$
 
 这个证明也是一个做法：把对称矩阵 $\mathbf{A}^\top\mathbf{A}$ 对角化，取平方根得到奇异值，再把特征向量经 $\mathbf{A}$ 映过去，得到左奇异向量。
 
-让我们手工把剪切走一遍，看见每一步如何起作用。对 $\mathbf{T}=\left(\begin{smallmatrix}1&1\\0&1\end{smallmatrix}\right)$，Gram 矩阵是 $\mathbf{T}^\top\mathbf{T}=\left(\begin{smallmatrix}1&1\\1&2\end{smallmatrix}\right)$。它的迹（trace）是 3，行列式（determinant）是 1，因此它的特征多项式（characteristic polynomial）是 $\lambda^2-3\lambda+1$，给出特征值 $(3\pm\sqrt5)/2$。引进黄金比（golden ratio） $\varphi=(1+\sqrt5)/2$，它满足 $\varphi^2=\varphi+1$，这些特征值就干净地化成 $\varphi^2$ 与 $\varphi^{-2}$。因此奇异值是 $\sigma_1=\varphi\approx1.618$ 与 $\sigma_2=1/\varphi\approx0.618$，而它们的乘积是 $1=|\det\mathbf{T}|$。
+让我们手工把剪切走一遍，看见每一步如何起作用。对 $\mathbf{T}=\left(\begin{smallmatrix}1&1\\0&1\end{smallmatrix}\right)$，格拉姆矩阵是 $\mathbf{T}^\top\mathbf{T}=\left(\begin{smallmatrix}1&1\\1&2\end{smallmatrix}\right)$。它的迹（trace）是 3，行列式（determinant）是 1，因此它的特征多项式（characteristic polynomial）是 $\lambda^2-3\lambda+1$，给出特征值 $(3\pm\sqrt5)/2$。引进黄金比（golden ratio） $\varphi=(1+\sqrt5)/2$，它满足 $\varphi^2=\varphi+1$，这些特征值就干净地化成 $\varphi^2$ 与 $\varphi^{-2}$。因此奇异值是 $\sigma_1=\varphi\approx1.618$ 与 $\sigma_2=1/\varphi\approx0.618$，而它们的乘积是 $1=|\det\mathbf{T}|$。
 
 现在我们找奇异向量。对第一个右奇异向量 $(x,y)$，$(\mathbf{T}^\top\mathbf{T}-\varphi^2\mathbf{I})(x,y)=\mathbf{0}$ 的第一行读成 $(1-\varphi^2)x+y=0$；利用 $\varphi^2-1=\varphi$，得到 $y=\varphi x$，因此 $\mathbf{v}_1\propto(1,\varphi)$。施加 $\mathbf{T}$，得到 $\mathbf{T}(1,\varphi)=(1+\varphi,\varphi)=\varphi\,(\varphi,1)$，因此 $\mathbf{u}_1\propto(\varphi,1)$。两个向量的长度都是 $\sqrt{1+\varphi^2}=\sqrt{\varphi+2}$，给出 $\mathbf{v}_1\approx(0.526,0.851)$，角度为 $\arctan\varphi=58.3^\circ$，以及 $\mathbf{u}_1\approx(0.851,0.526)$，角度为 $31.7^\circ$。第二对由正交性得出，$\mathbf{v}_2=(-\varphi,1)/\sqrt{\varphi+2}$ 与 $\mathbf{u}_2=(-1,\varphi)/\sqrt{\varphi+2}$，而且确实 $\mathbf{T}\mathbf{v}_2=(1-\varphi,1)/\sqrt{\varphi+2}=\varphi^{-1}\mathbf{u}_2$，因为 $(1-\varphi)\varphi=-1$。$\mathbf{V}$ 与 $\mathbf{U}$ 都是旋转 $\mathbf{R}_\theta=\left(\begin{smallmatrix}\cos\theta&-\sin\theta\\\sin\theta&\cos\theta\end{smallmatrix}\right)$，因此剪切分解为
 
@@ -159,7 +159,7 @@ print('A v_1 = sigma_1 u_1:', np.allclose(A @ Vt[0], s[0] * U[:, 0]),
 
 它相符：库返回 $\varphi$ 与 $1/\varphi$，以及 :eqref:`eq_mdl-shear-svd` 的两个旋转。
 
-同一个构造对长方矩阵原样适用。考虑行是 $(3,1)$、$(1,3)$ 和 $(0,2)$ 的 $3\times2$ 矩阵。它的 Gram 矩阵是 $\left(\begin{smallmatrix}10&6\\6&14\end{smallmatrix}\right)$，特征值是 $12\pm\sqrt{40}$。下一个单元格直接执行证明的三步（$\mathbf{A}^\top\mathbf{A}$ 的特征向量、平方根，以及 $\mathbf{u}_i=\mathbf{A}\mathbf{v}_i/\sigma_i$），并把结果与 `np.linalg.svd` 比较。
+同一个构造对长方矩阵原样适用。考虑行是 $(3,1)$、$(1,3)$ 和 $(0,2)$ 的 $3\times2$ 矩阵。它的格拉姆矩阵是 $\left(\begin{smallmatrix}10&6\\6&14\end{smallmatrix}\right)$，特征值是 $12\pm\sqrt{40}$。下一个单元格直接执行证明的三步（$\mathbf{A}^\top\mathbf{A}$ 的特征向量、平方根，以及 $\mathbf{u}_i=\mathbf{A}\mathbf{v}_i/\sigma_i$），并把结果与 `np.linalg.svd` 比较。
 
 ```{.python .input #svd-verify}
 A = np.array([[3., 1.], [1., 3.], [0., 2.]])
@@ -199,7 +199,7 @@ $$
 ### 奇异值与特征值（Singular Values and Eigenvalues）
 :label:`subsec_mdl-svd-eigenvalues`
 
-奇异值与特征值如何关联？把 :eqref:`eq_mdl-svd` 代入两个 Gram 矩阵，并利用 $\mathbf{U}^\top\mathbf{U}=\mathbf{I}$ 与 $\mathbf{V}^\top\mathbf{V}=\mathbf{I}$，得到
+奇异值与特征值如何关联？把 :eqref:`eq_mdl-svd` 代入两个格拉姆矩阵，并利用 $\mathbf{U}^\top\mathbf{U}=\mathbf{I}$ 与 $\mathbf{V}^\top\mathbf{V}=\mathbf{I}$，得到
 
 $$
 \mathbf{A}^\top\mathbf{A} = \mathbf{V}\,\boldsymbol{\Sigma}^\top\boldsymbol{\Sigma}\,\mathbf{V}^\top,
@@ -208,9 +208,9 @@ $$
 $$
 :eqlabel:`eq_mdl-svd-gram`
 
-两个表达式都是对称的特征分解：右奇异向量是 $\mathbf{A}^\top\mathbf{A}$ 的特征向量，左奇异向量是 $\mathbf{A}\mathbf{A}^\top$ 的特征向量，而平方 $\sigma_i^2$ 是两个 Gram 矩阵共享的非零特征值。当 $\mathbf{A}$ 是对称半正定的时候，它的 SVD 与特征分解重合，且 $\mathbf{U}=\mathbf{V}$。
+两个表达式都是对称的特征分解：右奇异向量是 $\mathbf{A}^\top\mathbf{A}$ 的特征向量，左奇异向量是 $\mathbf{A}\mathbf{A}^\top$ 的特征向量，而平方 $\sigma_i^2$ 是两个格拉姆矩阵共享的非零特征值。当 $\mathbf{A}$ 是对称半正定的时候，它的 SVD 与特征分解重合，且 $\mathbf{U}=\mathbf{V}$。
 
-然而对任何其他矩阵，这两种分解不同，而一个常见的错误是假定奇异值等于特征值的幅度。考虑本章的贯穿矩阵 $\mathbf{A}=\left(\begin{smallmatrix}1&2\\-1&3\end{smallmatrix}\right)$，它的特征值是 $2\pm i$，模（modulus）都是 $\sqrt5\approx2.236$（:numref:`sec_mdl-eigendecompositions`）。它的 Gram 矩阵 $\mathbf{A}^\top\mathbf{A}=\left(\begin{smallmatrix}2&-1\\-1&13\end{smallmatrix}\right)$ 的迹是 15、行列式是 25，给出 $\sigma_{1,2}^2=(15\pm5\sqrt5)/2$，因此 $\sigma_{1,2}=(5\pm\sqrt5)/2\approx3.618,\,1.382$，离 $2.236$ 很远。尽管如此，一条干净的恒等式对每一个方阵把两串数联系起来：
+然而对任何其他矩阵，这两种分解不同，而一个常见的错误是假定奇异值等于特征值的幅度。考虑本章的贯穿矩阵 $\mathbf{A}=\left(\begin{smallmatrix}1&2\\-1&3\end{smallmatrix}\right)$，它的特征值是 $2\pm i$，模（modulus）都是 $\sqrt5\approx2.236$（:numref:`sec_mdl-eigendecompositions`）。它的格拉姆矩阵 $\mathbf{A}^\top\mathbf{A}=\left(\begin{smallmatrix}2&-1\\-1&13\end{smallmatrix}\right)$ 的迹是 15、行列式是 25，给出 $\sigma_{1,2}^2=(15\pm5\sqrt5)/2$，因此 $\sigma_{1,2}=(5\pm\sqrt5)/2\approx3.618,\,1.382$，离 $2.236$ 很远。尽管如此，一条干净的恒等式对每一个方阵把两串数联系起来：
 
 $$
 |\det\mathbf{A}| = \prod_i \sigma_i = \prod_i |\lambda_i| .
@@ -240,7 +240,7 @@ $$
 
 这就给任何一个线性映射一幅非常干净的图。输入空间分成两块正交的部分：$r$ 维的行空间，以及 $(n-r)$ 维的零空间。同样，输出空间分成 $r$ 维的列空间和 $(m-r)$ 维的左零空间。在行空间上，$\mathbf{A}$ 把每一个 $\mathbf{v}_i$ 映到 $\sigma_i\mathbf{u}_i$，这是到列空间上的一个单射（one-to-one）双射（bijection）；零空间里的一切都被送到零。
 
-为了在最简单的非平凡情形里看见这一点，考虑 :numref:`sec_mdl-linear-maps` 中的奇异矩阵 $\mathbf{B}=\left(\begin{smallmatrix}2&1\\4&2\end{smallmatrix}\right)$。它的 Gram 矩阵 $\left(\begin{smallmatrix}20&10\\10&5\end{smallmatrix}\right)$ 的特征值是 25 和 0，因此 $\sigma_1=5$，$\sigma_2=0$，而 $r=1$。四个子空间是由下列向量张成的直线
+为了在最简单的非平凡情形里看见这一点，考虑 :numref:`sec_mdl-linear-maps` 中的奇异矩阵 $\mathbf{B}=\left(\begin{smallmatrix}2&1\\4&2\end{smallmatrix}\right)$。它的格拉姆矩阵 $\left(\begin{smallmatrix}20&10\\10&5\end{smallmatrix}\right)$ 的特征值是 25 和 0，因此 $\sigma_1=5$，$\sigma_2=0$，而 $r=1$。四个子空间是由下列向量张成的直线
 
 $$
 \mathbf{v}_1=\tfrac{1}{\sqrt5}(2,1),\quad
@@ -554,7 +554,7 @@ $$
 
 因此数据里的相对误差至多被放大 $\kappa$ 倍。若 $\kappa=10^4$，$\mathbf{b}$ 里 $10^{-8}$ 的相对误差可以长成 $\mathbf{x}$ 里的 $10^{-4}$，损失四位精度。在我们的 $2\times2$ 例子里，$\mathbf{b}$ 的相对变化是 $10^{-4}/\|\mathbf{b}\|\approx3.5\times10^{-5}$，因此这个界允许 $\mathbf{x}$ 有 $1.41$ 的相对变化，而实现的变化是 $1.0$。扰动 $(0,10^{-4})$ 把它长度的 $1/\sqrt2$ 放在被放大得最厉害的方向 $\mathbf{u}_2\approx(1,-1)/\sqrt2$ 上，而 $\mathbf{b}$ 几乎正对着 $\mathbf{u}_1$。
 
-在理想的极端，一个正交矩阵的全部奇异值都等于 1，因此 $\kappa=1$：旋转和反射从不放大误差。这就是为什么用正交因子 $\mathbf{U}$ 与 $\mathbf{V}$ 来计算在数值上是安全的，以及为什么一个正交初始化的权重矩阵保持每一个输入向量的范数。在相反的极端，构造 Gram 矩阵把条件数平方，
+在理想的极端，一个正交矩阵的全部奇异值都等于 1，因此 $\kappa=1$：旋转和反射从不放大误差。这就是为什么用正交因子 $\mathbf{U}$ 与 $\mathbf{V}$ 来计算在数值上是安全的，以及为什么一个正交初始化的权重矩阵保持每一个输入向量的范数。在相反的极端，构造格拉姆矩阵把条件数平方，
 
 $$
 \kappa(\mathbf{A}^\top\mathbf{A})=\kappa(\mathbf{A})^2 ,
@@ -678,7 +678,7 @@ for name, W in [('Gaussian', G), ('photograph', img - img.mean())]:
 
 ## 小结
 
-每一个实矩阵 $\mathbf{A}$，无论形状如何，都有一组标准正交的输入基 $\{\mathbf{v}_i\}$ 和一组标准正交的输出基 $\{\mathbf{u}_i\}$，在两者之间它的作用不过是一串非负的拉伸，$\mathbf{A}\mathbf{v}_i=\sigma_i\mathbf{u}_i$，且 $\sigma_1\ge\sigma_2\ge\cdots\ge0$。这个分解来自把谱定理用到 Gram 矩阵 $\mathbf{A}^\top\mathbf{A}$ 上，其中 $\sigma_i=\sqrt{\lambda_i(\mathbf{A}^\top\mathbf{A})}$。
+每一个实矩阵 $\mathbf{A}$，无论形状如何，都有一组标准正交的输入基 $\{\mathbf{v}_i\}$ 和一组标准正交的输出基 $\{\mathbf{u}_i\}$，在两者之间它的作用不过是一串非负的拉伸，$\mathbf{A}\mathbf{v}_i=\sigma_i\mathbf{u}_i$，且 $\sigma_1\ge\sigma_2\ge\cdots\ge0$。这个分解来自把谱定理用到格拉姆矩阵 $\mathbf{A}^\top\mathbf{A}$ 上，其中 $\sigma_i=\sqrt{\lambda_i(\mathbf{A}^\top\mathbf{A})}$。
 
 从这一串有序的奇异值，五件核心的量立刻掉出来：秩（正的 $\sigma_i$ 的个数），谱范数与 Frobenius 范数（$\|\mathbf{A}\|_2=\sigma_1$ 与 $\|\mathbf{A}\|_F^2=\sum_i\sigma_i^2$），由截断 SVD $\mathbf{A}_k$ 给出的最优秩为 $k$ 的近似（Eckart–Young，它在中心化数据上变成主成分分析），返回最小范数最小二乘解的 Moore–Penrose 伪逆 $\mathbf{A}^{+}$，以及给相对误差放大加界的条件数 $\kappa=\sigma_1/\sigma_r$。在深度学习里，同一个奇异谱决定低秩微调适配器的规模，定义 Muon 所用的极因子，并给出谱归一化所控制的 Lipschitz 常数。
 
@@ -798,7 +798,7 @@ for name, W in [('Gaussian', G), ('photograph', img - img.mean())]:
 
 ::: {.cols .vc}
 ::: {.col}
-- **1. 把半正定 Gram 矩阵 $\mathbf{A}^\top\mathbf{A}$ 对角化：** 标准正交特征向量 $\mathbf{v}_1, \ldots, \mathbf{v}_n$ 的特征值是 $\lambda_1 \ge \cdots \ge \lambda_n \ge 0$。
+- **1. 把半正定格拉姆矩阵 $\mathbf{A}^\top\mathbf{A}$ 对角化：** 标准正交特征向量 $\mathbf{v}_1, \ldots, \mathbf{v}_n$ 的特征值是 $\lambda_1 \ge \cdots \ge \lambda_n \ge 0$。
 - **2. 推过去（$\sigma_i = \sqrt{\lambda_i}$）：** 对 $i \le r$，令 $\mathbf{u}_i = \mathbf{A}\mathbf{v}_i/\sigma_i$；对 $i > r$，$\|\mathbf{A}\mathbf{v}_i\|^2 = 0 \implies \mathbf{A}\mathbf{v}_i = \mathbf{0}$。
 - **3. 自动的标准正交性：** $\mathbf{u}_i^\top\mathbf{u}_j = \frac{\mathbf{v}_i^\top\mathbf{A}^\top\mathbf{A}\mathbf{v}_j}{\sigma_i\sigma_j} = \delta_{ij}$。
 :::
@@ -1020,7 +1020,7 @@ for name, W in [('Gaussian', G), ('photograph', img - img.mean())]:
 ::: {.col}
 - **极端拉伸之比：** $\kappa(\mathbf{A}) = \sigma_1/\sigma_r \ge 1$（对正交的 $\mathbf{Q}$ 有 $\kappa = 1$；对奇异矩阵有 $\kappa = \infty$）。
 - **相对误差的放大：** 用 $\delta\mathbf{b}$ 扰动 $\mathbf{A}\mathbf{x} = \mathbf{b}$，把解的相对误差至多放大 $\kappa(\mathbf{A})$：$\frac{\|\delta\mathbf{x}\|}{\|\mathbf{x}\|} \le \kappa(\mathbf{A})\frac{\|\delta\mathbf{b}\|}{\|\mathbf{b}\|}$。
-- **Gram 矩阵的平方：** $\kappa(\mathbf{A}^\top\mathbf{A}) = (\sigma_1/\sigma_r)^2 = \kappa(\mathbf{A})^2$。
+- **格拉姆矩阵的平方：** $\kappa(\mathbf{A}^\top\mathbf{A}) = (\sigma_1/\sigma_r)^2 = \kappa(\mathbf{A})^2$。
 :::
 
 ::: {.col .fig .big}
@@ -1102,7 +1102,7 @@ for name, W in [('Gaussian', G), ('photograph', img - img.mean())]:
 ::: {.d2l-note .fragment .fade-up}
 **答案：**
 **1.** 否：$\mathbf{A}^\top\mathbf{A} = \left(\begin{smallmatrix}2&-1\\-1&13\end{smallmatrix}\right)$ 的特征值是 $\sigma_{1,2}^2 = (15 \pm 5\sqrt{5})/2$，给出 $\sigma_1 \approx 3.618$ 与 $\sigma_2 \approx 1.382$；它们的乘积是 $\sigma_1\sigma_2 = 5 = |\det\mathbf{A}| = |\lambda_1\lambda_2|$。
-**2.** $\kappa(\mathbf{T}) = \sigma_1/\sigma_2 = \varphi / (1/\varphi) = \varphi^2 \approx 2.618$，而构造 Gram 矩阵把它平方成 $\kappa(\mathbf{T}^\top\mathbf{T}) = \varphi^4 \approx 6.854$。
+**2.** $\kappa(\mathbf{T}) = \sigma_1/\sigma_2 = \varphi / (1/\varphi) = \varphi^2 \approx 2.618$，而构造格拉姆矩阵把它平方成 $\kappa(\mathbf{T}^\top\mathbf{T}) = \varphi^4 \approx 6.854$。
 **3.** $\hat{\mathbf{x}} = (1, 1)$，即直线 $x_1 + x_2 = 2$ 上离原点最近的唯一点（沿零空间向量 $(1, -1)$ 的分量为零）。
 :::
 :::

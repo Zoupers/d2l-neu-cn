@@ -1,260 +1,91 @@
-# Further Reading
+# 进一步阅读（Further Reading）
 :label:`sec_mdl-calculus-further-reading`
 
-Throughout this chapter, we proved our main results under clean assumptions
-that deep learning practice routinely bends: a ReLU network is full of sharp
-kinks, a reverse-mode tape can easily outgrow GPU memory, and a
-thousand-dimensional integral cannot be placed on a grid. The short notes
-below summarize what happens when those assumptions break down, followed by a
-curated list of textbooks, courses, and tutorials covering the chapter's core
-material. Two topics bear directly on everyday training and are worth reading
-first: conservative fields, which explain in what sense backpropagation
-through kinks is still valid, and recursive checkpointing, which keeps memory
-manageable on long computations. Nothing elsewhere in the book depends on this
-section.
+贯穿本章，我们在干净的假设下证明了主要结果，而深度学习的实践经常把这些假设弯过去：一个 ReLU 网络里满是尖锐的折点（kink），一条反向模式（reverse mode）的带很容易超出 GPU 内存，而一个千维的积分（integral）无法放到网格上。下面的短注总结这些假设垮掉时会发生什么，随后是一份精选的教科书、课程与教程，覆盖本章的核心材料。两个主题直接关系到日常训练，值得先读：保守场（conservative field），它解释穿过折点的反向传播（backpropagation）在什么意义上仍然合法；以及递归检查点（recursive checkpointing），它让长计算的内存保持可控。书中其他地方都不依赖本节。
 
-## Derivatives at Kinks
+## 折点处的导数（Derivatives at Kinks）
 
-### Conservative Fields
+### 保守场（Conservative Fields）
 
-As :numref:`sec_mdl-single_variable_calculus` illustrates, adopting the
-standard convention $\mathrm{ReLU}'(0)=0$ leads to a curious anomaly: if we
-write the identity function as $\mathrm{ReLU}(x)-\mathrm{ReLU}(-x)=x$,
-backpropagation returns slope $0$ at $x=0$, a number that is neither the true
-derivative nor even a valid subgradient of $x$. Classical subdifferentials
-cannot explain this behavior, because their sum and chain rules hold only as
-set inclusions once the constituent functions are no longer convex. To close
-this gap, :citet:`Bolte.Pauwels.2021` introduce *conservative fields*,
-set-valued generalizations of the derivative that obey the chain rule by
-construction and agree with the ordinary gradient everywhere outside a set of
-measure zero. Backpropagation with any fixed choice of slope at each kink
-always returns an element of such a field. And why is the exceptional set of
-kinks harmlessly small? By Rademacher's theorem :cite:`Rademacher.1919`, every
-Lipschitz function on $\mathbb R^n$ is differentiable almost everywhere, so
-the kinks of a ReLU network's loss occupy a set of measure zero.
+如 :numref:`sec_mdl-single_variable_calculus` 所说明的，采用标准约定 $\mathrm{ReLU}'(0)=0$ 会导致一个古怪的反常：若把恒等函数写成 $\mathrm{ReLU}(x)-\mathrm{ReLU}(-x)=x$，反向传播在 $x=0$ 处返回斜率（slope） $0$，这个数既不是真导数（derivative），甚至也不是 $x$ 的一个合法次梯度（subgradient）。经典的次微分（subdifferential）解释不了这种行为，因为一旦组成函数不再凸，它们的和法则与链式法则（chain rule）只作为集合包含成立。为了填上这个缺口，:citet:`Bolte.Pauwels.2021` 引入*保守场*，即导数的集值推广，它们按构造服从链式法则，并在一个测度为零的集合之外处处与普通梯度（gradient）一致。在每个折点处任取一个固定的斜率，反向传播总是返回这样一个场的一个元素。为什么这个例外的折点集合小到无害？由拉德马赫定理（Rademacher's theorem）:cite:`Rademacher.1919`，$\mathbb R^n$ 上的每一个 Lipschitz 函数几乎处处可微，因此 ReLU 网络损失的折点占据一个测度为零的集合。
 
-The same work settles the practical question of whether stochastic gradient
-descent driven by these backpropagation values still converges. For losses
-built from standard neural network layers, assuming bounded iterates and the
-usual conditions on step sizes and gradient noise, the iterates converge to
-the set of critical points where the conservative field contains zero. That
-guarantee holds in exact arithmetic, whereas in finite-precision floating
-point, iterates actually land on kinks.
-:numref:`sec_mdl-single_variable_calculus` reports how often this occurs across
-three numerical precisions, as measured by
-:citet:`Bertoin.Bolte.Gerchinovitz.ea.2021` and corrected in their 2023
-erratum, and shows how little the choice of $\mathrm{ReLU}'(0)$ ends up
-affecting training.
+同一项工作解决了实践中的问题：由这些反向传播值驱动的随机梯度下降是否仍然收敛。对由标准神经网络层构成的损失，假设迭代有界，并且步长（step size）与梯度噪声满足通常的条件，迭代收敛到保守场包含零的临界点（critical point）集合。这个保证在精确算术下成立，而在有限精度浮点里，迭代实际上会落在折点上。:numref:`sec_mdl-single_variable_calculus` 报告这件事在三种数值精度下发生得多频繁，测量来自 :citet:`Bertoin.Bolte.Gerchinovitz.ea.2021`，并在他们 2023 年的勘误里作了更正，同时表明 $\mathrm{ReLU}'(0)$ 的选择最终对训练影响多么小。
 
-### Subgradient Methods
+### 次梯度方法（Subgradient Methods）
 
-Smooth optimization relies on the descent lemma, which guarantees that a small
-step against the gradient lowers the objective. Nonsmooth functions break that
-guarantee: at the minimum of $|x|$, the valid subgradient $\tfrac12$ actually
-points uphill, as shown in :numref:`sec_mdl-single_variable_calculus`.
-Remarkably, the subgradient method converges anyway, because its analysis
-tracks the Euclidean distance to a minimizer rather than the objective value
-itself. With diminishing step sizes satisfying $\sum_t\eta_t=\infty$ and
-$\sum_t\eta_t^2<\infty$, the best objective value seen so far converges to the
-minimum. Obtaining the optimal convergence rate calls for a different schedule:
-for a convex function whose subgradients have norm at most $G$, starting at
-distance $R$ from a minimizer, a constant step size $R/(G\sqrt T)$ brings the
-best of $T$ iterates within $RG/\sqrt T$ of the minimum. When the dimension
-exceeds $T$, no method relying solely on subgradients can improve on this rate
-by more than a constant factor :cite:`Nesterov.2018`. For a systematic
-development of subdifferential calculus, including exact conditions under
-which the sum rule holds with equality, see :citet:`Rockafellar.1970`.
+光滑优化依赖下降引理（descent lemma），它保证逆着梯度走一小步会降低目标。非光滑函数打破这个保证：在 $|x|$ 的极小值处，合法的次梯度 $\tfrac12$ 实际上指向上坡，如 :numref:`sec_mdl-single_variable_calculus` 所示。值得注意的是，次梯度方法仍然收敛，因为它的分析跟踪到一个极小化点的欧氏距离，而不是目标值本身。在递减步长满足 $\sum_t\eta_t=\infty$ 与 $\sum_t\eta_t^2<\infty$ 时，迄今见过的最好目标值收敛到最小值。要得到最优收敛速率，需要另一种调度：对一个凸函数，其次梯度的范数（norm）至多为 $G$，从距离一个极小化点 $R$ 处出发，常数步长 $R/(G\sqrt T)$ 使 $T$ 次迭代里最好的一次落在最小值的 $RG/\sqrt T$ 之内。当维数超过 $T$ 时，任何只依赖次梯度的方法都不能把这个速率改进超过一个常数因子 :cite:`Nesterov.2018`。次微分演算的系统发展，包括和法则何时以等式成立的精确条件，见 :citet:`Rockafellar.1970`。
 
-## Derivatives of Vector and Matrix Maps
+## 向量与矩阵映射的导数（Derivatives of Vector and Matrix Maps）
 
-### The Mean Value Theorem for Vector-Valued Maps
+### 向量值映射的中值定理（The Mean Value Theorem for Vector-Valued Maps）
 
-In one dimension, the mean value theorem of
-:numref:`sec_mdl-single_variable_calculus` guarantees an intermediate point
-$\xi$ such that $f(b)-f(a)=f'(\xi)(b-a)$. It is tempting to assume the same
-equality holds for vector-valued curves
-$\boldsymbol\gamma:\mathbb R\to\mathbb R^n$, but it fails completely. Take the
-unit circle $\boldsymbol\gamma(t)=(\cos t,\sin t)$: after a full turn at
-$t=2\pi$, the curve returns to its starting point so
-$\boldsymbol\gamma(2\pi)-\boldsymbol\gamma(0)=\mathbf 0$, yet the velocity
-$\boldsymbol\gamma'(\xi)$ has unit length and is never $\mathbf 0$ for any
-$\xi$. What survives in higher dimensions is only the *mean value inequality*,
-$\|\boldsymbol\gamma(b)-\boldsymbol\gamma(a)\|\le\sup_\xi\|\boldsymbol\gamma'(\xi)\|\,|b-a|$
-(Theorem 5.19 of :citet:`Rudin.1976`). Fortunately, the Taylor bounds in
-:numref:`sec_mdl-multivariable_calculus` never need a vector version of the
-theorem, because they restrict a scalar-valued loss to a line segment, where
-the ordinary one-variable theorem applies directly.
+在一维，:numref:`sec_mdl-single_variable_calculus` 的中值定理（mean value theorem）保证存在一个中间点 $\xi$，使得 $f(b)-f(a)=f'(\xi)(b-a)$。人们很容易以为同一条等式对向量值曲线 $\boldsymbol\gamma:\mathbb R\to\mathbb R^n$ 也成立，但它完全失败。取单位圆 $\boldsymbol\gamma(t)=(\cos t,\sin t)$：在 $t=2\pi$ 转完一圈后，曲线回到起点，因此 $\boldsymbol\gamma(2\pi)-\boldsymbol\gamma(0)=\mathbf 0$，然而速度 $\boldsymbol\gamma'(\xi)$ 具有单位长度，对任何 $\xi$ 都不是 $\mathbf 0$。在更高维里留下来的，只有*中值不等式*（mean value inequality），$\|\boldsymbol\gamma(b)-\boldsymbol\gamma(a)\|\le\sup_\xi\|\boldsymbol\gamma'(\xi)\|\,|b-a|$（:citet:`Rudin.1976` 的定理 5.19）。幸运的是，:numref:`sec_mdl-multivariable_calculus` 里的泰勒界从不需要这条定理的向量版本，因为它们把标量值损失限制到一条线段上，那里普通的单变量定理直接适用。
 
-### Jacobians of Matrix-Valued Maps
+### 矩阵值映射的雅可比矩阵（Jacobians of Matrix-Valued Maps）
 
-In :numref:`sec_mdl-matrix-calculus`, we differentiate scalar losses, so every
-gradient conveniently has the same shape as its matrix variable. Once we
-differentiate a matrix-valued function with respect to a matrix input, however,
-the full derivative becomes a four-index array. A standard way to keep the
-algebra linear and familiar is to flatten both matrices with the column-stacking
-operator $\operatorname{vec}$, turning the four-index tensor into an ordinary
-Jacobian matrix. Under this flattening, a matrix differential
-$d\mathbf F=\mathbf A\,d\mathbf X\,\mathbf B$ becomes
-$d\operatorname{vec}\mathbf F=(\mathbf B^\top\otimes\mathbf A)\,d\operatorname{vec}\mathbf X$,
-and the chain rule simply multiplies Kronecker products. :citet:`Giles.2008b`
-provides a handy catalog of forward and reverse differentiation rules for
-matrix products, inverses, determinants, and standard matrix decompositions.
+在 :numref:`sec_mdl-matrix-calculus` 里，我们对标量损失求导，因此每一个梯度都恰好与它的矩阵变量同形。然而一旦我们对一个矩阵值函数关于矩阵输入求导，完整的导数就变成一个四指标数组。保持代数线性而熟悉的标准办法，是用列堆叠算子 $\operatorname{vec}$ 把两个矩阵都展平，把四指标张量变成一个普通的雅可比矩阵（Jacobian）。在这份展平下，矩阵微分 $d\mathbf F=\mathbf A\,d\mathbf X\,\mathbf B$ 变成 $d\operatorname{vec}\mathbf F=(\mathbf B^\top\otimes\mathbf A)\,d\operatorname{vec}\mathbf X$，链式法则只是把克罗内克积（Kronecker product）乘起来。:citet:`Giles.2008b` 提供矩阵乘积、逆、行列式（determinant）以及标准矩阵分解的前向与反向微分法则的一份方便目录。
 
-## Automatic Differentiation
+## 自动微分（Automatic Differentiation）
 
-### Optimal Jacobian Accumulation
+### 最优的雅可比累积（Optimal Jacobian Accumulation）
 
-As :numref:`sec_mdl-matrix-calculus` shows, simply changing the order in which
-we multiply a chain of Jacobians can alter the computational cost by roughly a
-factor of the layer width. For a straight chain of $K$ factors, finding the
-cheapest parenthesization is the classical matrix-chain multiplication problem,
-which dynamic programming solves in $O(K^3)$ time. A general computation graph
-with branches and skip connections opens up a much larger space of elimination
-orders: each intermediate node can be eliminated by multiplying the partial
-derivatives on its incoming and outgoing edges, in any sequence. Finding the
-elimination order with the fewest multiplications turns out to be NP-complete
-:cite:`Naumann.2008`. Deep learning frameworks therefore do not attempt global
-optimization of the elimination order; instead, they provide forward mode,
-reverse mode, and their compositions, leaving the choice of mode to the user.
-:citet:`Griewank.Walther.2008` develop vertex, edge, and face elimination in
-full generality and review the heuristics used by derivative compilers.
+如 :numref:`sec_mdl-matrix-calculus` 所示，仅仅改变我们乘一条雅可比链的顺序，就可以把计算代价改变大约一个层宽的因子。对 $K$ 个因子的一条直线链，寻找最便宜的加括号方式是经典的矩阵链乘法问题，动态规划以 $O(K^3)$ 时间解决它。带分支与跳跃连接的一般计算图（computation graph）打开大得多的消元顺序空间：每一个中间节点都可以由把它入边与出边上的偏导数（partial derivative）乘起来来消去，顺序任意。寻找乘法次数最少的消元顺序原来是 NP 完全的 :cite:`Naumann.2008`。因此深度学习框架并不试图全局优化消元顺序；它们提供前向模式（forward mode）、反向模式，以及二者的复合，把模式的选择留给用户。:citet:`Griewank.Walther.2008` 在完全的一般性下发展顶点、边与面的消元，并评述导数编译器所用的启发式。
 
-### Recursive Checkpointing
+### 递归检查点（Recursive Checkpointing）
 
-The one-level checkpointing scheme in
-:numref:`sec_mdl-matrix-calculus-autodiff` reduces peak activation memory to
-$T/s+s$ stored states, reaching $2\sqrt T$ at the optimal block size $s$ at the
-cost of one extra forward pass :cite:`Chen.Xu.Zhang.ea.2016`. For very long
-sequences or unrolled iterative solvers, even $O(\sqrt T)$ memory can be too
-much. Applying the same idea recursively inside each recomputed segment brings
-memory all the way down to $O(\log T)$ while requiring $O(T\log T)$
-recomputation :cite:`Griewank.1992`. When every step has the same cost,
-Griewank's binomial checkpointing schedule is provably optimal for any fixed
-memory budget :cite:`Griewank.Walther.2008`. In practice,
-checkpointing utilities implement one level of
-checkpointing per marked block.
+:numref:`sec_mdl-matrix-calculus-autodiff` 里的一层检查点方案把峰值激活内存降到 $T/s+s$ 个存储的状态，在最优块大小 $s$ 处达到 $2\sqrt T$，代价是额外一次前向传播（forward pass）:cite:`Chen.Xu.Zhang.ea.2016`。对很长的序列或展开的迭代求解器，即使 $O(\sqrt T)$ 的内存也可能太多。把同一个想法在每一段重算的片段内部递归地用下去，把内存一路降到 $O(\log T)$，同时需要 $O(T\log T)$ 的重算 :cite:`Griewank.1992`。当每一步的代价相同时，Griewank 的二项式检查点调度对任何固定的内存预算都可证最优 :cite:`Griewank.Walther.2008`。实践中，检查点工具对每一个标记的块实现一层检查点。
 
 :begin_tab:`pytorch`
-PyTorch provides `torch.utils.checkpoint`.
+PyTorch 提供 `torch.utils.checkpoint`。
 :end_tab:
 
 :begin_tab:`tensorflow`
-TensorFlow provides `tf.recompute_grad`.
+TensorFlow 提供 `tf.recompute_grad`。
 :end_tab:
 
 :begin_tab:`jax`
-JAX provides `jax.checkpoint`; nesting those blocks lets you build a
-recursive schedule manually.
+JAX 提供 `jax.checkpoint`；把这些块嵌套起来，就可以手工建造一份递归调度。
 :end_tab:
 
-### Taylor Mode
+### 泰勒模式（Taylor Mode）
 
-Computing a $k$-th directional derivative by nesting forward-mode automatic
-differentiation $k$ times is wasteful, because each nesting doubles the state
-and carries $2^k$ components per value. *Taylor mode* avoids this exponential
-blow-up by replacing dual numbers with truncated power series
-$a_0+a_1\varepsilon+\cdots+a_k\varepsilon^k$ subject to $\varepsilon^{k+1}=0$.
-Each elementary operation propagates all $k+1$ coefficients in a single pass:
-multiplication convolves the two coefficient sequences in $O(k^2)$ operations,
-and transcendental functions such as $\exp$, $\log$, and $\sin$ follow from
-recurrences of the same $O(k^2)$ cost :cite:`Griewank.Walther.2008`. The
-exercise on computing second derivatives in one forward pass in
-:numref:`sec_mdl-matrix-calculus-autodiff` is the $k=2$ case.
+把前向模式自动微分嵌套 $k$ 次来计算第 $k$ 阶方向导数（directional derivative）是浪费的，因为每一次嵌套都把状态加倍，每个值携带 $2^k$ 个分量。*泰勒模式*（Taylor mode）用截断幂级数 $a_0+a_1\varepsilon+\cdots+a_k\varepsilon^k$（满足 $\varepsilon^{k+1}=0$）代替对偶数（dual number），从而避免这次指数爆炸。每一个初等运算在一次扫描里传播全部 $k+1$ 个系数：乘法以 $O(k^2)$ 次运算对两条系数序列做卷积，而 $\exp$、$\log$ 与 $\sin$ 这样的超越函数来自同样 $O(k^2)$ 代价的递推 :cite:`Griewank.Walther.2008`。:numref:`sec_mdl-matrix-calculus-autodiff` 里关于在一次前向扫描中计算二阶导数的练习，就是 $k=2$ 的情形。
 
 :begin_tab:`jax`
-`jax.experimental.jet` implements Taylor mode for arbitrary order $k$.
+`jax.experimental.jet` 对任意阶 $k$ 实现泰勒模式。
 :end_tab:
 
-### Forward Gradients
+### 前向梯度（Forward Gradients）
 
-Reverse-mode differentiation requires storing a tape of intermediate values,
-whereas forward mode avoids the tape but requires one pass per input parameter.
-:citet:`Baydin.Pearlmutter.Syme.ea.2022` sidestep both costs by running a
-single forward pass along a random Gaussian tangent
-$\mathbf v\sim\mathcal N(\mathbf 0,\mathbf I)$ and taking
-$(\nabla\ell^\top\mathbf v)\,\mathbf v$ as a stochastic gradient estimate.
-Because $\mathbb{E}[\mathbf v\mathbf v^\top]=\mathbf I$, the estimate is
-unbiased, and for $n$ parameters its mean squared error is
-$(n+1)\|\nabla\ell\|^2$. The
-memory tape disappears completely, but the trade-off is stark: the typical
-estimation error is roughly $\sqrt n$ times the norm of the true gradient,
-which is manageable for small models yet prohibitive at modern neural network
-scales.
+反向模式微分要求存储一条中间值的带，而前向模式避开这条带，但每个输入参数需要一次扫描。:citet:`Baydin.Pearlmutter.Syme.ea.2022` 用一次沿着随机高斯切量（tangent） $\mathbf v\sim\mathcal N(\mathbf 0,\mathbf I)$ 的前向扫描，并取 $(\nabla\ell^\top\mathbf v)\,\mathbf v$ 作为随机梯度估计，从而同时避开两种代价。因为 $\mathbb{E}[\mathbf v\mathbf v^\top]=\mathbf I$，这个估计无偏，而对 $n$ 个参数，它的均方误差是 $(n+1)\|\nabla\ell\|^2$。内存带完全消失，但权衡很尖锐：典型的估计误差大约是真梯度范数的 $\sqrt n$ 倍，对小模型可以应付，在现代神经网络的规模上则贵得用不起。
 
-## Integration
+## 积分（Integration）
 
-### The Lebesgue Integral
+### 勒贝格积分（The Lebesgue Integral）
 
-The Riemann integral partitions the domain into intervals, a strategy that
-breaks down on wildly discontinuous functions: as shown in
-:numref:`sec_mdl-integral_calculus`, the indicator of the rational numbers has
-tagged sums that never settle, and even a pointwise limit of
-Riemann-integrable functions need not remain Riemann integrable. Lebesgue's
-insight is to slice the range instead of the domain: measure the size of the
-set where $f$ exceeds each height level, and add up those measures. Sets of
-measure zero, such as the rational numbers or the ray $\theta=0$ in polar
-coordinates, contribute nothing at all, so the indicator of the rationals
-cleanly integrates to $0$. Both :numref:`sec_mdl-integral_calculus` and
-:numref:`sec_mdl-expectation-gradients` invoke three workhorse theorems of
-this theory without proof: Fubini–Tonelli, the $n$-dimensional change of
-variables, and differentiation under an integral over an infinite domain. All
-three rest on the monotone and dominated convergence theorems, which specify
-when a limit may be swapped with an integral: if $f_k\to f$ pointwise and
-$|f_k|\le g$ for a single integrable function $g$, then $\int f_k\to\int f$
-:cite:`Folland.1999`.
+黎曼积分（Riemann integral）把定义域划分成区间，这个策略在剧烈不连续的函数上垮掉：如 :numref:`sec_mdl-integral_calculus` 所示，有理数的指示函数的带标记的和永远安定不下来，甚至黎曼可积函数的逐点极限也不必仍然黎曼可积。勒贝格的洞察是切片值域而不是定义域：度量 $f$ 超过每一个高度水平的集合的大小，再把这些测度加起来。测度为零的集合，例如有理数，或极坐标里的射线 $\theta=0$，完全没有贡献，因此有理数的指示函数干净地积分为 $0$。:numref:`sec_mdl-integral_calculus` 与 :numref:`sec_mdl-expectation-gradients` 都不加证明地调用这套理论的三条主力定理：Fubini–Tonelli、 $n$ 维换元（change of variables），以及在无穷区域上的积分号下求导。三者都建立在单调收敛定理与控制收敛定理上，它们规定何时可以把极限与积分交换：若 $f_k\to f$ 逐点，并且 $|f_k|\le g$ 对单独一个可积函数 $g$ 成立，则 $\int f_k\to\int f$ :cite:`Folland.1999`。
 
-### Quasi-Monte Carlo
+### 拟蒙特卡洛（Quasi-Monte Carlo）
 
-In :numref:`subsec_mdl-monte-carlo`, we compared a second-order grid, whose
-error decays as $N^{-2/d}$, with Monte Carlo integration, whose error decays
-as $N^{-1/2}$ regardless of dimension. Purely random samples, however,
-inevitably leave accidental clumps and empty gaps. *Low-discrepancy* point
-sets (such as Sobol sequences, Halton sequences, and lattice rules) are
-constructed to fill the unit cube far more evenly, achieving an error of
-$O(N^{-1}(\log N)^d)$ for integrands of bounded variation (in the sense of
-Hardy and Krause). Taken purely as a worst-case guarantee, this bound is
-sobering: ignoring constants, it drops below $N^{-1/2}$ only past several
-thousand points for $d=2$ and past $10^{15}$ points for $d=5$. In practice,
-quasi-Monte Carlo still frequently outperforms ordinary Monte Carlo even in
-high dimensions, usually because real integrands depend primarily on a small
-number of effective coordinates at a time. Because a deterministic point set
-provides no built-in error bar, *randomized quasi-Monte Carlo* randomly shifts
-or scrambles the points so that independent replicates yield an unbiased
-variance estimate. :citet:`Owen.2013` covers both deterministic and randomized
-methods in Chapters 15–17.
+在 :numref:`subsec_mdl-monte-carlo` 里，我们比较了二阶网格（其误差按 $N^{-2/d}$ 衰减）与蒙特卡洛（Monte Carlo）积分（其误差按 $N^{-1/2}$ 衰减，与维数无关）。然而纯粹随机的样本不可避免地留下偶然的团块与空的缺口。*低偏差*（low-discrepancy）点集（例如 Sobol 序列、Halton 序列与格点法则）被构造来远更均匀地填满单位立方体，对有界变差（Hardy 与 Krause 的意义下）的被积函数达到误差 $O(N^{-1}(\log N)^d)$。纯粹作为最坏情形的保证，这个界令人清醒：忽略常数，它只有在 $d=2$ 时越过几千个点、在 $d=5$ 时越过 $10^{15}$ 个点之后，才降到 $N^{-1/2}$ 以下。实践中，拟蒙特卡洛即使在高维也常常胜过普通蒙特卡洛，通常是因为真实的被积函数一次主要只依赖于少数有效坐标。因为确定性点集不提供内建的误差条，*随机化拟蒙特卡洛*随机地平移或打乱这些点，使独立的重复给出无偏的方差（variance）估计。:citet:`Owen.2013` 在第 15–17 章覆盖确定性与随机化两种方法。
 
-### Gradient Estimators beyond Score and Pathwise
+### 超出得分与路径式的梯度估计（Gradient Estimators beyond Score and Pathwise）
 
-In :numref:`sec_mdl-expectation-gradients`, we derived the score-function and
-pathwise estimators and reduced the variance of the score-function estimator
-using a constant baseline. More sophisticated control variates exploit the
-structure of the model itself: REBAR :cite:`Tucker.Mnih.Maddison.ea.2017`
-subtracts the pathwise gradient of a continuous relaxation from the
-score-function estimator and adds back its analytic expectation, lowering
-variance while keeping the estimator unbiased for discrete random variables.
-The continuous relaxations themselves, such as Gumbel-softmax
-:cite:`Jang.Gu.Poole.2017,Maddison.Mnih.Teh.2017` and straight-through
-estimators :cite:`Bengio.Leonard.Courville.2013`, offer low variance at the
-cost of introducing bias relative to the original discrete objective. A third
-approach, *measure-valued derivatives*, expresses the derivative of a
-probability density as a scaled difference of two densities and estimates the
-gradient by sampling from both. :citet:`Mohamed.Rosca.Figurnov.ea.2020` unite
-all three families in a single framework and spell out the conditions under
-which each applies.
+在 :numref:`sec_mdl-expectation-gradients` 里，我们推导了得分函数（score function）估计与路径式（pathwise）估计，并用常数基线（baseline）降低得分函数估计的方差。更精细的控制变量（control variate）利用模型本身的结构：REBAR :cite:`Tucker.Mnih.Maddison.ea.2017` 从得分函数估计里减去一个连续松弛的路径式梯度，再加回它的解析期望（expectation），在对离散随机变量保持估计无偏的同时降低方差。连续松弛本身，例如 Gumbel-softmax :cite:`Jang.Gu.Poole.2017,Maddison.Mnih.Teh.2017` 与直通估计（straight-through estimator）:cite:`Bengio.Leonard.Courville.2013`，以相对于原始离散目标引入偏差为代价，提供低方差。第三条途径，*测度值导数*（measure-valued derivative），把概率密度的导数表示成两个密度的缩放差，并通过从两者抽样来估计梯度。:citet:`Mohamed.Rosca.Figurnov.ea.2020` 把三个家族统一在一个框架里，并写明每一个适用的条件。
 
-## Books, Courses, and Tutorials
+## 书籍、课程与教程（Books, Courses, and Tutorials）
 
-**Books**
+**书籍**
 
-- [Mathematics for Machine Learning](https://mml-book.github.io/) by Deisenroth, Faisal, and Ong: Chapter 5 ("Vector Calculus") covers gradients, Jacobians, and the chain rule for machine learning (:numref:`sec_mdl-single_variable_calculus` and :numref:`sec_mdl-multivariable_calculus`).
-- [Calculus](https://ocw.mit.edu/courses/res-18-001-calculus-fall-2023/) by Gilbert Strang (MIT OpenCourseWare): a free textbook whose chapters on integrals, the fundamental theorem, and multiple integrals accompany :numref:`sec_mdl-integral_calculus`.
-- [The Matrix Cookbook](https://archive.org/details/imm3274) by Petersen and Pedersen: a reference table of matrix-derivative identities useful for checking results derived by the differential method (:numref:`sec_mdl-matrix-calculus`).
-- [Evaluating Derivatives: Principles and Techniques of Algorithmic Differentiation](https://epubs.siam.org/doi/book/10.1137/1.9780898717761) by Griewank and Walther, and [The Art of Differentiating Computer Programs](https://epubs.siam.org/doi/book/10.1137/1.9781611972078) by Naumann: the standard monographs on forward and reverse mode, VJPs and JVPs, checkpointing, and derivative compilers (:numref:`sec_mdl-matrix-calculus-autodiff`).
+- Deisenroth、Faisal 与 Ong 的 [Mathematics for Machine Learning](https://mml-book.github.io/)：第 5 章（“Vector Calculus”）涵盖机器学习里的梯度、雅可比矩阵与链式法则（:numref:`sec_mdl-single_variable_calculus` 与 :numref:`sec_mdl-multivariable_calculus`）。
+- Gilbert Strang 的 [Calculus](https://ocw.mit.edu/courses/res-18-001-calculus-fall-2023/)（MIT OpenCourseWare）：一本免费教科书，其中关于积分、微积分基本定理（fundamental theorem of calculus）与多重积分的各章配合 :numref:`sec_mdl-integral_calculus`。
+- Petersen 与 Pedersen 的 [The Matrix Cookbook](https://archive.org/details/imm3274)：一份矩阵导数恒等式的参考表，用于核实用微分法推导的结果（:numref:`sec_mdl-matrix-calculus`）。
+- Griewank 与 Walther 的 [Evaluating Derivatives: Principles and Techniques of Algorithmic Differentiation](https://epubs.siam.org/doi/book/10.1137/1.9780898717761)，以及 Naumann 的 [The Art of Differentiating Computer Programs](https://epubs.siam.org/doi/book/10.1137/1.9781611972078)：关于前向模式与反向模式、向量–雅可比积（vector–Jacobian product, VJP）与雅可比–向量积（Jacobian–vector product, JVP）、检查点以及导数编译器的标准专著（:numref:`sec_mdl-matrix-calculus-autodiff`）。
 
-**Courses and Tutorials**
+**课程与教程**
 
-- [Essence of Calculus](https://www.3blue1brown.com/topics/calculus) by 3Blue1Brown, [Single Variable Calculus (18.01SC)](https://ocw.mit.edu/courses/18-01sc-single-variable-calculus-fall-2010/), and [Multivariable Calculus (18.02SC)](https://ocw.mit.edu/courses/18-02sc-multivariable-calculus-fall-2010/) on MIT OpenCourseWare.
-- [Matrix Calculus for Machine Learning and Beyond (18.S096)](https://ocw.mit.edu/courses/18-s096-matrix-calculus-for-machine-learning-and-beyond-january-iap-2023/) by Edelman and Johnson (MIT OCW), [The Matrix Calculus You Need For Deep Learning](https://explained.ai/matrix-calculus/) by Parr and Howard, and [matrixcalculus.org](https://www.matrixcalculus.org/) by Laue, Mitterreiter, and Giesen.
-- [Calculus on Computational Graphs: Backpropagation](https://colah.github.io/posts/2015-08-Backprop/) by Christopher Olah, [Automatic Differentiation in Machine Learning: a Survey](https://www.jmlr.org/papers/volume18/17-468/17-468.pdf) by Baydin et al., [The Autodiff Cookbook](https://docs.jax.dev/en/latest/notebooks/autodiff_cookbook.html) and [Autodidax](https://docs.jax.dev/en/latest/autodidax.html) in the JAX documentation (:numref:`sec_mdl-matrix-calculus-autodiff`), and [Monte Carlo Gradient Estimation in Machine Learning](https://jmlr.org/papers/v21/19-346.html) by Mohamed et al. for the score-function (REINFORCE) estimator, pathwise reparameterization, and variance reduction with control variates (:numref:`sec_mdl-expectation-gradients`).
+- 3Blue1Brown 的 [Essence of Calculus](https://www.3blue1brown.com/topics/calculus)，以及 MIT OpenCourseWare 上的 [Single Variable Calculus (18.01SC)](https://ocw.mit.edu/courses/18-01sc-single-variable-calculus-fall-2010/) 与 [Multivariable Calculus (18.02SC)](https://ocw.mit.edu/courses/18-02sc-multivariable-calculus-fall-2010/)。
+- Edelman 与 Johnson 的 [Matrix Calculus for Machine Learning and Beyond (18.S096)](https://ocw.mit.edu/courses/18-s096-matrix-calculus-for-machine-learning-and-beyond-january-iap-2023/)（MIT OCW），Parr 与 Howard 的 [The Matrix Calculus You Need For Deep Learning](https://explained.ai/matrix-calculus/)，以及 Laue、Mitterreiter 与 Giesen 的 [matrixcalculus.org](https://www.matrixcalculus.org/)。
+- Christopher Olah 的 [Calculus on Computational Graphs: Backpropagation](https://colah.github.io/posts/2015-08-Backprop/)，Baydin 等人的 [Automatic Differentiation in Machine Learning: a Survey](https://www.jmlr.org/papers/volume18/17-468/17-468.pdf)，JAX 文档里的 [The Autodiff Cookbook](https://docs.jax.dev/en/latest/notebooks/autodiff_cookbook.html) 与 [Autodidax](https://docs.jax.dev/en/latest/autodidax.html)（:numref:`sec_mdl-matrix-calculus-autodiff`），以及 Mohamed 等人的 [Monte Carlo Gradient Estimation in Machine Learning](https://jmlr.org/papers/v21/19-346.html)，讨论得分函数（REINFORCE）估计、路径式重参数化（reparameterization），以及用控制变量降低方差（:numref:`sec_mdl-expectation-gradients`）。
 
-[Discussions](https://d2l.discourse.group/t/36858)
+[讨论](https://d2l.discourse.group/t/36858)

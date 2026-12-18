@@ -1,88 +1,27 @@
-# Neural Style Transfer
+# 神经风格迁移（Neural Style Transfer）
 :label:`sec_neural_style`
 
-If you are a photography enthusiast,
-you may be familiar with filters.
-It can change the color style of photos
-so that landscape photos become sharper
-or portrait photos have whitened skins.
-However,
-one filter usually only changes
-one aspect of the photo.
-To apply an ideal style
-to a photo,
-you probably need to
-try many different filter combinations.
-This process is
-as complex as tuning the hyperparameters of a model.
+如果你是摄影爱好者，大概熟悉滤镜。它可以改变照片的色彩风格，让风景照片更锐利，或让人像照片的皮肤更白。然而，一个滤镜通常只改变照片的一个方面。要把一种理想的风格用到一张照片上，你大概需要尝试许多不同的滤镜组合。这个过程复杂得像在调节一个模型（model）的超参数（hyperparameter）。
 
+本节里，我们将利用 CNN 的逐层表征（layerwise representation），自动把一幅图像的风格用到另一幅图像上，也就是*风格迁移*（style transfer） :cite:`Gatys.Ecker.Bethge.2016`。这个任务需要两幅输入图像：一幅是*内容图像*（content image），另一幅是*风格图像*（style image）。我们将用神经网络（neural network）修改内容图像，使它在风格上接近风格图像。例如，:numref:`fig_style_transfer` 里的内容图像是我们在西雅图郊区的雷尼尔山国家公园拍摄的一张风景照片，而风格图像是一幅以秋天的橡树为主题的油画。在输出的合成图像（synthesized image）里，用上了风格图像的油画笔触，色彩更加鲜明，同时又保留了内容图像里物体的主要形状。
 
-
-In this section, we will
-leverage layerwise representations of a CNN
-to automatically apply the style of one image
-to another image, i.e., *style transfer* :cite:`Gatys.Ecker.Bethge.2016`.
-This task needs two input images:
-one is the *content image* and
-the other is the *style image*.
-We will use neural networks
-to modify the content image
-to make it close to the style image in style.
-For example,
-the content image in :numref:`fig_style_transfer` is a landscape photo taken by us
-in Mount Rainier National Park in the suburbs of Seattle, while the style image is an oil painting
-with the theme of autumn oak trees.
-In the output synthesized image,
-the oil brush strokes of the style image
-are applied, leading to more vivid colors,
-while preserving the main shape of the objects
-in the content image.
-
-![Given content and style images, style transfer outputs a synthesized image.](../img/style-transfer.svg)
+![给定内容图像和风格图像，风格迁移输出一幅合成图像。](../img/style-transfer.svg)
 :label:`fig_style_transfer`
 
-## Method
+## 方法（Method）
 
-:numref:`fig_style_transfer_model` illustrates
-the CNN-based style transfer method with a simplified example.
-First, we initialize the synthesized image,
-for example, into the content image.
-This synthesized image is the only variable that needs to be updated during the style transfer process,
-i.e., the model parameters to be updated during training.
-Then we choose a pretrained CNN
-to extract image features and freeze its
-model parameters during training.
-This deep CNN uses multiple layers
-to extract
-hierarchical features for images.
-We can choose the output of some of these layers as content features or style features.
-Take :numref:`fig_style_transfer_model` as an example.
-The pretrained neural network here has 3 convolutional layers,
-where the second layer outputs the content features,
-and the first and third layers output the style features.
+:numref:`fig_style_transfer_model` 用一个简化的例子说明基于 CNN 的风格迁移方法。首先，我们初始化合成图像，例如初始化成内容图像。这幅合成图像是风格迁移过程中唯一需要更新的变量，也就是训练期间要更新的模型参数（parameter）。然后我们选择一个预训练（pretrained）的 CNN 来提取图像特征（feature），并在训练期间冻结（freeze）它的模型参数。这个深度 CNN 用多个层来为图像提取层次化的特征。我们可以选择其中一些层的输出作为内容特征或风格特征。以 :numref:`fig_style_transfer_model` 为例。这里的预训练神经网络有 3 个卷积层（convolutional layer），其中第二层输出内容特征，第一层和第三层输出风格特征。
 
-![CNN-based style transfer process. Solid lines show the direction of forward propagation and dotted lines show backward propagation. ](../img/neural-style.svg)
+![基于 CNN 的风格迁移过程。实线表示前向传播（forward propagation）的方向，点线表示反向传播（backward propagation）的方向。](../img/neural-style.svg)
 :label:`fig_style_transfer_model`
 
-Next, we calculate the loss function of style transfer through forward propagation (direction of solid arrows), and update the model parameters (the synthesized image for output) through backpropagation (direction of dashed arrows).
-The loss function commonly used in style transfer consists of three parts:
-(i) *content loss* makes the synthesized image and the content image close in content features;
-(ii) *style loss* makes the synthesized image and style image close in style features;
-and (iii) *total variation loss* helps to reduce the noise in the synthesized image.
-Finally, when the model training is over, we output the model parameters of the style transfer to generate
-the final synthesized image.
+接下来，我们通过前向传播（实线箭头的方向）计算风格迁移的损失函数（loss function），并通过反向传播（虚线箭头的方向）更新模型参数（也就是要输出的合成图像）。风格迁移里常用的损失函数由三部分组成：（i）*内容损失*（content loss）使合成图像与内容图像在内容特征上接近；（ii）*风格损失*（style loss）使合成图像与风格图像在风格特征上接近；（iii）*全变分损失*（total variation loss）有助于减少合成图像里的噪声（noise）。最后，当模型训练结束时，我们输出风格迁移的模型参数，以生成最终的合成图像。
 
+下面，我们将通过一个具体的实验来说明风格迁移的技术细节。
 
+## 读取内容图像与风格图像（Reading the Content and Style Images）
 
-In the following,
-we will explain the technical details of style transfer via a concrete experiment.
-
-
-## Reading the Content and Style Images
-
-First, we read the content and style images.
-From their printed coordinate axes,
-we can tell that these images have different sizes.
+首先，我们读取内容图像和风格图像。从它们打印出的坐标轴可以看出，这些图像的大小不同。
 
 ```{.python .input #neural-style-setup}
 #@tab tensorflow
@@ -200,14 +139,9 @@ style_img = Image.open('../img/autumn-oak.jpg')
 d2l.plt.imshow(style_img);
 ```
 
-## Preprocessing and Postprocessing
+## 预处理与后处理（Preprocessing and Postprocessing）
 
-Below, we define two functions for preprocessing and postprocessing images.
-The `preprocess` function standardizes
-each of the three RGB channels of the input image and transforms the results into the CNN input format.
-The `postprocess` function restores the pixel values in the output image to their original values before standardization.
-Since the image printing function requires that each pixel has a floating point value from 0 to 1,
-we replace any value smaller than 0 or greater than 1 with 0 or 1, respectively.
+下面，我们定义两个函数，分别用于图像的预处理（preprocessing）和后处理（postprocessing）。函数 `preprocess` 对输入图像的三个 RGB 通道（channel）分别做标准化（standardization），并把结果变换成 CNN 的输入格式。函数 `postprocess` 把输出图像里的像素（pixel）值恢复到标准化之前的原始值。由于打印图像的函数要求每个像素是 0 到 1 之间的浮点数，我们把任何小于 0 或大于 1 的值分别替换成 0 或 1。
 
 ```{.python .input #neural-style-preprocessing-and-postprocessing}
 #@tab mxnet
@@ -285,15 +219,12 @@ def postprocess(img):
     return img
 ```
 
-## Extracting Features
+## 提取特征（Extracting Features）
 
-We use the VGG-19 model pretrained on the ImageNet dataset to extract image features :cite:`Gatys.Ecker.Bethge.2016`.
+我们用在 ImageNet 数据集（dataset）上预训练的 VGG-19 模型来提取图像特征 :cite:`Gatys.Ecker.Bethge.2016`。
 
 :begin_tab:`jax`
-The original experiment uses VGG-19. Here we use a pretrained ResNet-50,
-which gives us a native NNX model while preserving the central idea: shallow
-and deep features from a frozen ImageNet network describe style and content,
-respectively.
+原始实验使用 VGG-19。这里我们使用一个预训练的 ResNet-50，它给我们一个原生的 NNX 模型，同时保留核心想法：一个被冻结的 ImageNet 网络的浅层特征和深层特征，分别描述风格和内容。
 :end_tab:
 
 ```{.python .input #neural-style-extracting-features-1}
@@ -317,33 +248,20 @@ pretrained_net = ResNet50.from_pretrained()
 pretrained_net = keras.applications.VGG19(weights='imagenet', include_top=False)
 ```
 
-In order to extract the content features and style features of the image, we can select the output of certain layers in the VGG network.
-Generally speaking, the closer to the input layer, the easier to extract details of the image, and vice versa, the easier to extract the global information of the image. In order to avoid excessively
-retaining the details of the content image in the synthesized image,
-we choose a VGG layer that is closer to the output as the *content layer* to output the content features of the image.
-We also select the output of different VGG layers for extracting local and global style features.
-These layers are also called *style layers*.
-As mentioned in :numref:`sec_vgg`,
-the VGG network uses 5 convolutional blocks.
-In the experiment, we choose the last convolutional layer of the fourth convolutional block as the content layer, and the first convolutional layer of each convolutional block as the style layer.
-The indices of these layers can be obtained by printing the `pretrained_net` instance.
+为了提取图像的内容特征和风格特征，我们可以选择 VGG 网络中某些层的输出。一般说来，越靠近输入层，越容易提取图像的细节，反过来则越容易提取图像的全局信息。为了避免在合成图像里过多地保留内容图像的细节，我们选择一个更靠近输出的 VGG 层作为*内容层*（content layer），用来输出图像的内容特征。我们还选择不同 VGG 层的输出来提取局部和全局的风格特征。这些层也称*风格层*（style layer）。如 :numref:`sec_vgg` 所述，VGG 网络使用 5 个卷积块。实验里，我们选择第四个卷积块的最后一个卷积层作为内容层，并选择每个卷积块的第一个卷积层作为风格层。这些层的下标可以通过打印实例 `pretrained_net` 得到。
 
 :begin_tab:`jax`
-For the ResNet-50 we instead use the output of the pooled stem and of each of the four residual stages as the style layers (indices 0 to 4), and the output of the third stage as the content layer (index 3).
+对 ResNet-50，我们改为把池化后的 stem 的输出，以及四个残差（residual）阶段中每一个的输出，用作风格层（下标 0 到 4），并把第三阶段的输出用作内容层（下标 3）。
 :end_tab:
 
 ```{.python .input #neural-style-extracting-features-2}
 style_layers, content_layers = [0, 5, 10, 19, 28], [25]
 ```
 
-When extracting features using VGG layers,
-we only need to use all those
-from the input layer to the content layer or style layer that is closest to the output layer.
-Let's construct a new network instance `net`, which only retains all the VGG layers to be
-used for feature extraction.
+用 VGG 层提取特征时，我们只需要使用从输入层到最靠近输出层的那个内容层或风格层之间的全部层。让我们构造一个新的网络实例 `net`，它只保留所有要用于特征提取的 VGG 层。
 
 :begin_tab:`jax`
-For the ResNet-50, `net` is the whole pretrained network; `extract_features` below runs its stem and its four residual stages.
+对 ResNet-50，`net` 就是整个预训练网络；下面的 `extract_features` 运行它的 stem 和它的四个残差阶段。
 :end_tab:
 
 ```{.python .input #neural-style-extracting-features-3}
@@ -382,11 +300,7 @@ net = keras.Model(
              for i in sorted(set(content_layers + style_layers))])
 ```
 
-Given the input `X`, if we simply invoke
-the forward propagation `net(X)`, we can only get the output of the last layer.
-Since we also need the outputs of intermediate layers,
-we need to perform layer-by-layer computation and keep
-the content and style layer outputs.
+给定输入 `X`，如果我们只是调用前向传播 `net(X)`，就只能得到最后一层的输出。由于我们还需要中间层的输出，我们需要逐层计算，并保留内容层和风格层的输出。
 
 ```{.python .input #neural-style-extracting-features-4}
 #@tab mxnet, pytorch
@@ -449,16 +363,7 @@ def extract_features(X, content_layers, style_layers):
     return contents, styles
 ```
 
-Two functions are defined below:
-the `get_contents` function extracts content features from the content image,
-and the `get_styles` function extracts style features from the style image.
-Since there is no need to update the model parameters of the pretrained network during training,
-we can extract the content and the style features
-even before the training starts.
-Since the synthesized image
-is a set of model parameters to be updated
-for style transfer,
-we can only extract the content and style features of the synthesized image by calling the `extract_features` function during training.
+下面定义两个函数：函数 `get_contents` 从内容图像提取内容特征，函数 `get_styles` 从风格图像提取风格特征。由于训练期间不需要更新预训练网络的模型参数，我们甚至可以在训练开始之前就提取内容和风格特征。由于合成图像是风格迁移里一组待更新的模型参数，我们只能在训练期间通过调用函数 `extract_features` 来提取合成图像的内容特征和风格特征。
 
 ```{.python .input #neural-style-extracting-features-5}
 #@tab mxnet
@@ -512,21 +417,13 @@ def get_styles(image_shape):
     return style_X, styles_Y
 ```
 
-## Defining the Loss Function
+## 定义损失函数（Defining the Loss Function）
 
-Now we will describe the loss function for style transfer. The loss function consists of
-the content loss, style loss, and total variation loss.
+现在我们描述风格迁移的损失函数。损失函数由内容损失、风格损失和全变分损失组成。
 
-### Content Loss
+### 内容损失（Content Loss）
 
-Similar to the loss function in linear regression,
-the content loss measures the difference
-in content features
-between the synthesized image and the content image via
-the squared loss function.
-The two inputs of the squared loss function
-are both
-outputs of the content layer computed by the `extract_features` function.
+与线性回归（linear regression）里的损失函数类似，内容损失通过平方损失（squared loss）函数来度量合成图像与内容图像在内容特征上的差别。平方损失函数的两个输入都是由函数 `extract_features` 计算得到的内容层输出。
 
 ```{.python .input #neural-style-content-loss}
 #@tab mxnet
@@ -555,34 +452,11 @@ def content_loss(Y_hat, Y):
     return tf.reduce_mean(tf.square(Y_hat - tf.stop_gradient(Y)))
 ```
 
-### Style Loss
+### 风格损失（Style Loss）
 
-Style loss, similar to content loss,
-also uses the squared loss function to measure the difference in style between the synthesized image and the style image.
-To express the style output of any style layer,
-we first use the `extract_features` function to
-compute the style layer output.
-Suppose that the output has
-1 example, $c$ channels,
-height $h$, and width $w$,
-we can transform this output into
-matrix $\mathbf{X}$ with $c$ rows and $hw$ columns.
-This matrix can be thought of as
-the concatenation of
-$c$ vectors $\mathbf{x}_1, \ldots, \mathbf{x}_c$,
-each of which has a length of $hw$.
-Here, vector $\mathbf{x}_i$ represents the style feature of channel $i$.
+风格损失与内容损失类似，也用平方损失函数来度量合成图像与风格图像在风格上的差别。为了表示任意一个风格层的风格输出，我们先用函数 `extract_features` 计算该风格层的输出。设这个输出有 1 个样本、$c$ 个通道、高为 $h$、宽为 $w$，我们可以把这个输出变换成有 $c$ 行、$hw$ 列的矩阵 $\mathbf{X}$。这个矩阵可以看成是 $c$ 个向量 $\mathbf{x}_1, \ldots, \mathbf{x}_c$ 的拼接，其中每个向量的长度都是 $hw$。这里，向量 $\mathbf{x}_i$ 表示通道 $i$ 的风格特征。
 
-In the *Gram matrix* of these vectors $\mathbf{X}\mathbf{X}^\top \in \mathbb{R}^{c \times c}$, element $x_{ij}$ in row $i$ and column $j$ is the dot product of vectors $\mathbf{x}_i$ and $\mathbf{x}_j$.
-It represents the correlation of the style features of channels $i$ and $j$.
-We use this Gram matrix to represent the style output of any style layer.
-Note that when the value of $hw$ is larger,
-it likely leads to larger values in the Gram matrix.
-Note also that the height and width of the Gram matrix are both the number of channels $c$.
-To allow style loss not to be affected
-by these values,
-the `gram` function below divides
-the Gram matrix by the number of its elements, i.e., $chw$.
+在这些向量的*格拉姆矩阵*（Gram matrix）$\mathbf{X}\mathbf{X}^\top \in \mathbb{R}^{c \times c}$ 里，第 $i$ 行、第 $j$ 列的元素 $x_{ij}$ 是向量 $\mathbf{x}_i$ 与 $\mathbf{x}_j$ 的点积（dot product）。它表示通道 $i$ 和 $j$ 的风格特征之间的相关性。我们用这个格拉姆矩阵来表示任意一个风格层的风格输出。注意，当 $hw$ 的值更大时，格拉姆矩阵里的值很可能也更大。还要注意，格拉姆矩阵的高和宽都是通道数 $c$。为了让风格损失不受这些值的影响，下面的函数 `gram` 把格拉姆矩阵除以它的元素个数，也就是 $chw$。
 
 ```{.python .input #neural-style-style-loss-1}
 def gram(X):
@@ -591,11 +465,7 @@ def gram(X):
     return d2l.matmul(X, d2l.transpose(X)) / (num_channels * n)
 ```
 
-Obviously,
-the two Gram matrix inputs of the squared loss function for style loss are based on
-the style layer outputs for
-the synthesized image and the style image.
-It is assumed here that the Gram matrix `gram_Y` based on the style image has been precomputed.
+显然，风格损失的平方损失函数的两个格拉姆矩阵输入，分别基于合成图像和风格图像的风格层输出。这里假设基于风格图像的格拉姆矩阵 `gram_Y` 已经预先算好。
 
 ```{.python .input #neural-style-style-loss-2}
 #@tab mxnet
@@ -621,19 +491,13 @@ def style_loss(Y_hat, gram_Y):
     return tf.reduce_mean(tf.square(gram(Y_hat) - tf.stop_gradient(gram_Y)))
 ```
 
-### Total Variation Loss
+### 全变分损失（Total Variation Loss）
 
-Sometimes, the learned synthesized image
-has a lot of high-frequency noise,
-i.e., particularly bright or dark pixels.
-One common noise reduction method is
-*total variation denoising*.
-Denote by $x_{i, j}$ the pixel value at coordinate $(i, j)$.
-Reducing total variation loss
+有时，学到的合成图像有很多高频噪声，也就是特别亮或特别暗的像素。一种常见的降噪方法是*全变分去噪*（total variation denoising）。把坐标 $(i, j)$ 处的像素值记为 $x_{i, j}$。减小全变分损失
 
 $$\sum_{i, j} \left|x_{i, j} - x_{i+1, j}\right| + \left|x_{i, j} - x_{i, j+1}\right|$$
 
-makes values of neighboring pixels on the synthesized image closer.
+会使合成图像上相邻像素的值更接近。
 
 ```{.python .input #neural-style-total-variation-loss}
 def tv_loss(Y_hat):
@@ -643,14 +507,9 @@ def tv_loss(Y_hat):
         d2l.abs(Y_hat[:, :, :, 1:] - Y_hat[:, :, :, :-1])))
 ```
 
-### Loss Function
+### 损失函数（Loss Function）
 
-The loss function of style transfer is the weighted sum of content loss, style loss, and total variation loss.
-By adjusting these weight hyperparameters,
-we can balance among
-content retention,
-style transfer,
-and noise reduction on the synthesized image.
+风格迁移的损失函数是内容损失、风格损失和全变分损失的加权和。通过调节这些权重超参数，我们可以在合成图像的内容保留、风格迁移和降噪之间取得平衡。
 
 ```{.python .input #neural-style-loss-function}
 content_weight, style_weight, tv_weight = 1, 1e4, 10
@@ -667,26 +526,24 @@ def compute_loss(X, contents_Y_hat, styles_Y_hat, contents_Y, styles_Y_gram):
     return contents_l, styles_l, tv_l, l
 ```
 
-## Initializing the Synthesized Image
+## 初始化合成图像（Initializing the Synthesized Image）
 
-In style transfer,
-the synthesized image is the only variable that needs to be updated during training.
-Thus, we can treat the synthesized image as the model parameters.
+在风格迁移里，合成图像是训练期间唯一需要更新的变量。因此，我们可以把合成图像当作模型参数。
 
 :begin_tab:`mxnet`
-We define a simple model, `SynthesizedImage`, whose forward propagation just returns the model parameters.
+我们定义一个简单的模型 `SynthesizedImage`，它的前向传播只是返回模型参数。
 :end_tab:
 
 :begin_tab:`pytorch`
-We define a simple model, `SynthesizedImage`, whose forward propagation just returns the model parameters.
+我们定义一个简单的模型 `SynthesizedImage`，它的前向传播只是返回模型参数。
 :end_tab:
 
 :begin_tab:`jax`
-No model class is needed: we optimize the synthesized image array directly.
+不需要模型类：我们直接优化合成图像的数组。
 :end_tab:
 
 :begin_tab:`tensorflow`
-No model class is needed: we optimize the synthesized image as a `tf.Variable` directly.
+不需要模型类：我们直接把合成图像当作一个 `tf.Variable` 来优化。
 :end_tab:
 
 ```{.python .input #neural-style-initializing-the-synthesized-image-1}
@@ -721,9 +578,7 @@ class SynthesizedImage(nn.Module):
 # In TF, we optimize the synthesized image as a tf.Variable directly
 ```
 
-Next, we define the `get_inits` function.
-This function creates the synthesized image and initializes it to the image `X`.
-Gram matrices for the style image at various style layers, `styles_Y_gram`, are computed prior to training.
+接下来，我们定义函数 `get_inits`。这个函数创建合成图像，并把它初始化为图像 `X`。风格图像在各个风格层上的格拉姆矩阵 `styles_Y_gram` 在训练之前就算好。
 
 ```{.python .input #neural-style-initializing-the-synthesized-image-2}
 #@tab mxnet
@@ -767,13 +622,9 @@ def get_inits(X, lr, styles_Y):
     return gen_img, styles_Y_gram, trainer
 ```
 
-## Training
+## 训练（Training）
 
-
-When training the model for style transfer,
-we continuously extract
-content features and style features of the synthesized image, and calculate the loss function.
-Below defines the training loop.
+训练风格迁移的模型时，我们不断地提取合成图像的内容特征和风格特征，并计算损失函数。下面定义训练循环。
 
 ```{.python .input #neural-style-training-1}
 #@tab mxnet
@@ -896,9 +747,7 @@ def train(X, contents_Y, styles_Y, lr, num_epochs, lr_decay_epoch):
     return X
 ```
 
-Now we start to train the model.
-We rescale the height and width of the content and style images to 300 by 450 pixels.
-We use the content image to initialize the synthesized image.
+现在我们开始训练模型。我们把内容图像和风格图像的高和宽重新缩放到 300 乘 450 像素。我们用内容图像来初始化合成图像。
 
 ```{.python .input #neural-style-training-2}
 #@tab mxnet
@@ -934,100 +783,82 @@ _, styles_Y = get_styles(image_shape)
 output = train(content_X, contents_Y, styles_Y, 0.3, 500, 50)
 ```
 
-We can see that the synthesized image
-retains the scenery and objects of the content image,
-and transfers the color of the style image
-at the same time.
-For example,
-the synthesized image has blocks of color like
-those in the style image.
-Some of these blocks even have the subtle texture of brush strokes.
+可以看到，合成图像保留了内容图像的风景和物体，同时又迁移了风格图像的色彩。例如，合成图像里有像风格图像那样的色块。其中一些色块甚至带有笔触的细微纹理。
+
+## 小结
+
+* 风格迁移里常用的损失函数由三部分组成：（i）内容损失使合成图像与内容图像在内容特征上接近；（ii）风格损失使合成图像与风格图像在风格特征上接近；（iii）全变分损失有助于减少合成图像里的噪声。
+* 我们可以用一个预训练的 CNN 来提取图像特征，并通过最小化损失函数，在训练期间把合成图像作为模型参数不断更新。
+* 我们用格拉姆矩阵来表示风格层的风格输出。
 
 
+## 练习
 
-
-## Summary
-
-* The loss function commonly used in style transfer consists of three parts: (i) content loss makes the synthesized image and the content image close in content features; (ii) style loss makes the synthesized image and style image close in style features; and (iii) total variation loss helps to reduce the noise in the synthesized image.
-* We can use a pretrained CNN to extract image features and minimize the loss function to continuously update the synthesized image as model parameters during training.
-* We use Gram matrices to represent the style outputs from the style layers.
-
-
-## Exercises
-
-1. How does the output change when you select different content and style layers?
-1. Adjust the weight hyperparameters in the loss function. Does the output retain more content or have less noise?
-1. Use different content and style images. Can you create more interesting synthesized images?
-1. Evaluate `tv_loss` by hand for three single-channel $h\times w$ images: a constant image, a checkerboard with values $\pm 1$, and an image that steps from 0 to 1 between two neighboring columns. Then take an image that ramps linearly from 0 to 1 over $m$ columns. Show that `tv_loss` takes the same value for the step and for every ramp, while a penalty on squared differences of neighboring pixels decreases as $1/m$ for the ramp. Based on these results, state which of the two penalties removes isolated noisy pixels while keeping sharp edges, and why.
-1. The style loss compares Gram matrices.
-    1. Show that `gram(Y)` does not change when the $hw$ spatial positions of a feature map `Y` are permuted, and verify this numerically for the style features `styles_Y` at one style layer.
-    1. Set `content_weight` to 0, initialize the synthesized image with random noise instead of the content image, and train. Describe the output. Using the first part, explain which properties of the style image it reproduces and which it does not.
-1. Can we apply style transfer for text? Hint: you may refer to the survey paper by :citet:`10.1145/3544903.3544906`.
+1. 当你选择不同的内容层和风格层时，输出会怎样变化？
+1. 调节损失函数里的权重超参数。输出会保留更多内容，还是噪声更少？
+1. 使用不同的内容图像和风格图像。你能创造出更有趣的合成图像吗？
+1. 用手计算 `tv_loss` 在三张单通道的 $h\times w$ 图像上的值：一张常数图像，一张取值为 $\pm 1$ 的棋盘格，以及一张在相邻两列之间从 0 跳到 1 的图像。然后取一张在 $m$ 列上从 0 到 1 线性上升的图像。证明 `tv_loss` 对这个阶跃和每一条斜坡都取同一个值，而对相邻像素之差的平方所加的惩罚，在斜坡上会按 $1/m$ 减小。根据这些结果，说明这两种惩罚里哪一种能去掉孤立的噪声像素、同时保留锐利的边缘，以及为什么。
+1. 风格损失比较的是格拉姆矩阵。
+    1. 证明当特征图（feature map）`Y` 的 $hw$ 个空间位置被置换时，`gram(Y)` 不变，并在某一个风格层的风格特征 `styles_Y` 上用数值验证这一点。
+    1. 把 `content_weight` 设为 0，用随机噪声而不是内容图像来初始化合成图像，然后训练。描述输出。利用第一问，解释它复现了风格图像的哪些性质，又没有复现哪些。
+1. 我们能对文本做风格迁移吗？提示：可以参考 :citet:`10.1145/3544903.3544906` 的综述。
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/378)
+[讨论](https://d2l.discourse.group/t/378)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/1476)
+[讨论](https://d2l.discourse.group/t/1476)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/1476)
+[讨论](https://d2l.discourse.group/t/1476)
 :end_tab:
 
 :begin_tab:`tensorflow`
-[Discussions](https://d2l.discourse.group/t/1476)
+[讨论](https://d2l.discourse.group/t/1476)
 :end_tab:
 
 <!-- slides -->
 
-::: {.slide title="Neural Style Transfer"}
-**Neural style transfer** (Gatys, Ecker, Bethge 2015):
-combine the *content* of one image with the *style* of
-another. No model training — just iterative optimization
-of pixel values against a loss defined over a frozen
-pretrained CNN.
+::: {.slide title="神经风格迁移（Neural Style Transfer）"}
+**神经风格迁移**（Gatys、Ecker、Bethge，2015）：把一幅图像的*内容*与另一幅图像的*风格*结合起来。没有模型训练——只是针对一个定义在被冻结的预训练 CNN 上的损失，对像素值做迭代优化。
 
-![Content + style → synthesized image.](../img/style-transfer.svg){width=82%}
+![内容 + 风格 → 合成图像。](../img/style-transfer.svg){width=82%}
 :::
 
-::: {.slide title="The key insight"}
-In a pretrained ImageNet CNN:
+::: {.slide title="关键的洞察（The key insight）"}
+在一个预训练的 ImageNet CNN 里：
 
-- **Deeper layer activations** capture *content*.
-- **Gram matrices of activations** capture *style*
-  (textures, brush strokes, color palette).
+- **更深层的激活**（activation）捕捉*内容*。
+- **激活的格拉姆矩阵**捕捉*风格*（纹理、笔触、配色）。
 
-Define a loss matching both; optimize over the synthesized
-image's pixels.
+定义一个同时匹配这两者的损失；在合成图像的像素上做优化。
 
-![Pipeline: forward pass extracts content + style features; backprop into pixels.](../img/neural-style.svg){width=82%}
+![流水线：前向传播提取内容特征和风格特征；反向传播进像素里。](../img/neural-style.svg){width=82%}
 :::
 
-::: {.slide title="Loading content and style"}
-The content image, whose layout the result keeps:
+::: {.slide title="加载内容与风格（Loading content and style）"}
+内容图像，结果保留它的布局：
 
 @neural-style-reading-the-content-and-style-images-1
 @neural-style-reading-the-content-and-style-images-4
 :::
 
-::: {.slide title="Loading content and style (cont.)"}
-The style image, whose colors and textures we transfer:
+::: {.slide title="加载内容与风格（续）（Loading content and style (cont.)）"}
+风格图像，我们迁移它的色彩和纹理：
 
 @neural-style-reading-the-content-and-style-images-2
 :::
 
-::: {.slide title="Preprocessing"}
-ImageNet mean/std normalization in, inverse on the way out:
+::: {.slide title="预处理（Preprocessing）"}
+进去时做 ImageNet 的均值和标准差归一化（normalization），出来时做逆变换：
 
 @neural-style-preprocessing-and-postprocessing
 :::
 
-::: {.slide title="Pretrained VGG-19 feature extractor"}
-Style is a multi-scale phenomenon — match it across
-several VGG-19 layers (Conv1_1, 2_1, 3_1, 4_1, 5_1).
-Content is matched at one deeper layer (Conv4_2):
+::: {.slide title="预训练的 VGG-19 特征提取器（Pretrained VGG-19 feature extractor）"}
+风格是一种多尺度（multiscale）的现象——在 VGG-19 的若干层上匹配它（Conv1_1、2_1、3_1、4_1、5_1）。内容在一个更深的层上匹配（Conv4_2）：
 
 @neural-style-extracting-features-1
 
@@ -1040,7 +871,7 @@ Content is matched at one deeper layer (Conv4_2):
 @neural-style-extracting-features-3
 :::
 
-::: {.slide title="Feature extractor (cont.)" except="jax,tensorflow"}
+::: {.slide title="特征提取器（续）（Feature extractor (cont.)）" except="jax,tensorflow"}
 @neural-style-extracting-features-4
 
 . . .
@@ -1048,28 +879,24 @@ Content is matched at one deeper layer (Conv4_2):
 @neural-style-extracting-features-5
 :::
 
-::: {.slide title="Feature extractor (cont.)" only="jax,tensorflow"}
+::: {.slide title="特征提取器（续）（Feature extractor (cont.)）" only="jax,tensorflow"}
 @neural-style-extracting-features-4
 :::
 
-::: {.slide title="Content and style targets" only="jax,tensorflow"}
-Extract the content features of the content image and the style
-features of the style image once, before optimization starts:
+::: {.slide title="内容目标与风格目标（Content and style targets）" only="jax,tensorflow"}
+在优化开始之前，一次性提取内容图像的内容特征，以及风格图像的风格特征：
 
 @neural-style-extracting-features-5
 :::
 
-::: {.slide title="Content loss"}
-Squared error between content and synthesized features at
-the content layer:
+::: {.slide title="内容损失（Content loss）"}
+内容层上，内容特征与合成特征之间的平方误差：
 
 @neural-style-content-loss
 :::
 
-::: {.slide title="Style loss"}
-Squared error between *Gram matrices* of features at each
-style layer. Gram matrix $G = F F^\top$ captures pairwise
-channel correlations, discarding spatial location:
+::: {.slide title="风格损失（Style loss）"}
+每个风格层上，特征的*格拉姆矩阵*之间的平方误差。格拉姆矩阵 $G = F F^\top$ 捕捉通道之间成对的相关性，丢掉空间位置：
 
 @neural-style-style-loss-1
 
@@ -1078,27 +905,22 @@ channel correlations, discarding spatial location:
 @neural-style-style-loss-2
 :::
 
-::: {.slide title="Total variation loss"}
-Penalizes high-frequency noise; keeps the synthesized
-image smooth:
+::: {.slide title="全变分损失（Total variation loss）"}
+惩罚高频噪声；让合成图像保持光滑：
 
 @neural-style-total-variation-loss
 :::
 
-::: {.slide title="Combined loss"}
+::: {.slide title="组合起来的损失（Combined loss）"}
 $$\mathcal{L} = \alpha\, \mathcal{L}_\text{content} + \beta\, \mathcal{L}_\text{style} + \gamma\, \mathcal{L}_\text{tv}.$$
 
-The relative weights determine the visual style — high
-$\beta$ pushes towards painterly, low $\beta$ keeps
-photorealism.
+相对权重决定视觉风格——$\beta$ 大则偏向绘画感，$\beta$ 小则保持照片的真实感。
 
 @neural-style-loss-function
 :::
 
-::: {.slide title="Initializing the synthesized image"}
-Start from the content image (or noise — converges slower
-but works). The synthesized image *is* the optimization
-variable; the network parameters are frozen:
+::: {.slide title="初始化合成图像（Initializing the synthesized image）"}
+从内容图像开始（也可以从噪声开始——收敛更慢，但也能用）。合成图像*就是*优化变量；网络参数是被冻结的：
 
 @neural-style-initializing-the-synthesized-image-1
 
@@ -1107,50 +929,37 @@ variable; the network parameters are frozen:
 @neural-style-initializing-the-synthesized-image-2
 :::
 
-::: {.slide title="Optimization loop" except="jax"}
-Adam updates the image pixels; the VGG weights stay frozen:
+::: {.slide title="优化循环（Optimization loop）" except="jax"}
+Adam 更新图像的像素；VGG 的权重保持冻结：
 
 @neural-style-training-1
 :::
 
-::: {.slide title="Optimization Loop: The Step" only="jax"}
-Adam updates the image pixels; the VGG weights stay frozen:
+::: {.slide title="优化循环：一步（Optimization Loop: The Step）" only="jax"}
+Adam 更新图像的像素；VGG 的权重保持冻结：
 
 @-neural-style-training-1[1-25]
 :::
 
-::: {.slide title="Optimization Loop: Iterating" only="jax"}
+::: {.slide title="优化循环：迭代（Optimization Loop: Iterating）" only="jax"}
 @neural-style-training-1[27-]
 :::
 
-::: {.slide title="Optimization result" except="jax"}
-After a few hundred iterations, the content layout should
-remain recognizable while colors and local textures move
-toward the style image. The three plotted losses are
-weighted differently, so compare their trends rather than
-their raw magnitudes:
+::: {.slide title="优化结果（Optimization result）" except="jax"}
+几百次迭代之后，内容的布局应当仍然认得出，而色彩和局部纹理则移向风格图像。画出的三项损失权重不同，所以比较它们的趋势，而不是比较原始的数值大小：
 
 @neural-style-training-2
 :::
 
-::: {.slide title="Optimization result" only="jax"}
-After a few hundred iterations, the content layout should
-remain recognizable while colors and local textures move
-toward the style image. The three plotted losses are
-weighted differently, so compare their trends rather than
-their raw magnitudes:
+::: {.slide title="优化结果（Optimization result）" only="jax"}
+几百次迭代之后，内容的布局应当仍然认得出，而色彩和局部纹理则移向风格图像。画出的三项损失权重不同，所以比较它们的趋势，而不是比较原始的数值大小：
 
 @neural-style-training-2[out=2]
 :::
 
-::: {.slide title="Recap"}
-- Style transfer = optimize pixels to minimize a content
-  loss + a Gram-matrix style loss + TV smoothness loss.
-- The CNN is *frozen*; we backprop into the image, not
-  the weights.
-- Multi-layer style matching is what gives the recognizable
-  texture-on-content look.
-- Modern variants: feedforward style nets (one pass per
-  image), AdaIN, neural style with diffusion models —
-  same idea, faster inference.
+::: {.slide title="回顾（Recap）"}
+- 风格迁移 = 优化像素，以最小化内容损失 + 格拉姆矩阵的风格损失 + 全变分的光滑损失。
+- CNN 是*被冻结的*；我们把反向传播送进图像，而不是送进权重。
+- 多层的风格匹配，正是那种“纹理铺在内容上”的样子的来源。
+- 现代的变体：前馈风格网络（每张图像一次前向传播）、AdaIN、带扩散模型（diffusion model）的神经风格——想法相同，推理更快。
 :::

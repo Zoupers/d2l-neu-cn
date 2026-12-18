@@ -1,23 +1,9 @@
-# Anchor Boxes
+# 锚框（Anchor Boxes）
 :label:`sec_anchor`
 
+目标检测（object detection）算法通常会在输入图像里采样大量区域，判断这些区域是否包含感兴趣的物体，并调整区域的边界，从而更准确地预测物体的*真实边界框*（ground-truth bounding box）。不同的模型（model）可以采用不同的区域采样方案。这里介绍其中一种：它以每个像素（pixel）为中心，生成多个尺度和宽高比各不相同的边界框（bounding box）。这些边界框称为*锚框*（anchor box）。我们将在 :numref:`sec_ssd` 里设计一个基于锚框的目标检测模型。
 
-Object detection algorithms usually
-sample a large number of regions in the input image, determine whether these regions contain
-objects of interest, and adjust the boundaries
-of the regions so as to predict the
-*ground-truth bounding boxes*
-of the objects more accurately.
-Different models may adopt
-different region sampling schemes. 
-Here we introduce one such method:
-it generates multiple bounding boxes with varying scales and aspect ratios centered on each pixel. 
-These bounding boxes are called *anchor boxes*.
-We will design an object detection model
-based on anchor boxes in :numref:`sec_ssd`.
-
-First, let's modify the printing accuracy
-just for more concise outputs.
+首先改一下打印精度，只为了让输出更简洁。
 
 ```{.python .input #anchor-anchor-boxes}
 #@tab mxnet
@@ -73,31 +59,17 @@ np.set_printoptions(2)  # Simplify printing accuracy
 torch.set_printoptions(2)  # Simplify printing accuracy
 ```
 
-## Generating Multiple Anchor Boxes
+## 生成多个锚框（Generating Multiple Anchor Boxes）
 
-Suppose that the input image has a height of $h$ and width of $w$. 
-We generate anchor boxes with different shapes centered on each pixel of the image.
-Let the *scale* be $s\in (0, 1]$ and
-the *aspect ratio* (ratio of width to height) is $r > 0$. 
-Then the width and height of the anchor box are $ws\sqrt{r}$ and $hs/\sqrt{r}$, respectively.
-Note that when the center position is given, an anchor box with known width and height is determined.
+设输入图像的高为 $h$、宽为 $w$。我们以图像的每个像素为中心，生成不同形状的锚框。设*尺度*（scale）为 $s\in (0, 1]$，*宽高比*（aspect ratio）（宽与高之比）为 $r > 0$。那么锚框的宽和高分别是 $ws\sqrt{r}$ 和 $hs/\sqrt{r}$。注意，中心位置一旦给定，宽和高已知的锚框就确定了。
 
-To generate multiple anchor boxes with different shapes,
-let's set a series of scales
-$s_1,\ldots, s_n$ and 
-a series of aspect ratios $r_1,\ldots, r_m$.
-When using all the combinations of these scales and aspect ratios with each pixel as the center,
-the input image will have a total of $whnm$ anchor boxes. Although these anchor boxes may cover all the
-ground-truth bounding boxes, the computational complexity is easily too high.
-In practice,
-we can only consider those combinations
-containing $s_1$ or $r_1$:
+要生成多种形状的锚框，我们取一系列尺度 $s_1,\ldots, s_n$，以及一系列宽高比 $r_1,\ldots, r_m$。若以每个像素为中心，用上这些尺度和宽高比的全部组合，输入图像上一共会有 $whnm$ 个锚框。这些锚框虽然可能盖住全部真实边界框，计算复杂度却很容易变得过高。实践中，我们只考虑那些包含 $s_1$ 或 $r_1$ 的组合：
 
 $$(s_1, r_1), (s_1, r_2), \ldots, (s_1, r_m), (s_2, r_1), (s_3, r_1), \ldots, (s_n, r_1).$$
 
-That is to say, the number of anchor boxes centered on the same pixel is $n+m-1$. For the entire input image, we will generate a total of $wh(n+m-1)$ anchor boxes.
+也就是说，以同一个像素为中心的锚框个数是 $n+m-1$。对整张输入图像，我们将一共生成 $wh(n+m-1)$ 个锚框。
 
-The above method of generating anchor boxes is implemented in the following `multibox_prior` function. We specify the input image, a list of scales, and a list of aspect ratios, then this function will return all the anchor boxes.
+上面这种生成锚框的方法，实现在下面的函数 `multibox_prior` 里。指定输入图像、一个尺度列表和一个宽高比列表，这个函数就会返回全部锚框。
 
 ```{.python .input #anchor-generating-multiple-anchor-boxes-1}
 #@tab mxnet
@@ -263,8 +235,7 @@ def multibox_prior(data, sizes, ratios):
     return tf.expand_dims(output, axis=0)
 ```
 
-We can see that the shape of the returned anchor box variable `Y` is
-(batch size, number of anchor boxes, 4).
+可以看到，返回的锚框变量 `Y` 的形状（shape）是（批量大小（batch size），锚框个数，4）。
 
 ```{.python .input #anchor-generating-multiple-anchor-boxes-2}
 #@tab mxnet
@@ -310,12 +281,7 @@ Y = multibox_prior(X, sizes=[0.75, 0.5, 0.25], ratios=[1, 2, 0.5])
 Y.shape
 ```
 
-After changing the shape of the anchor box variable `Y` to (image height, image width, number of anchor boxes centered on the same pixel, 4),
-we can obtain all the anchor boxes centered on a specified pixel position.
-In the following,
-we access the first anchor box centered on (250, 250). It has four elements: the $(x, y)$-axis coordinates at the upper-left corner and the $(x, y)$-axis coordinates at the lower-right corner of the anchor box.
-The coordinate values of both axes
-are divided by the width and height of the image, respectively.
+把锚框变量 `Y` 的形状改成（图像高，图像宽，以同一像素为中心的锚框个数，4）之后，我们就能取出以某个指定像素位置为中心的全部锚框。下面我们访问以 (250, 250) 为中心的第一个锚框。它有四个元素：锚框左上角的 $(x, y)$ 轴坐标，以及右下角的 $(x, y)$ 轴坐标。两个轴上的坐标值，分别除以了图像的宽和高。
 
 ```{.python .input #anchor-generating-multiple-anchor-boxes-3}
 #@tab pytorch, mxnet, jax
@@ -329,8 +295,7 @@ boxes = tf.reshape(Y, (h, w, 5, 4))
 boxes[250, 250, 0, :]
 ```
 
-In order to show all the anchor boxes centered on one pixel in the image,
-we define the following `show_bboxes` function to draw multiple bounding boxes on the image.
+为了把以图像中某一个像素为中心的全部锚框都显示出来，我们定义下面的函数 `show_bboxes`，用来在图像上画出多个边界框。
 
 ```{.python .input #anchor-generating-multiple-anchor-boxes-4}
 #@save
@@ -357,13 +322,7 @@ def show_bboxes(axes, bboxes, labels=None, colors=None):
                       bbox=dict(facecolor=color, lw=0))
 ```
 
-As we just saw, the coordinate values of the $x$ and $y$ axes in the variable `boxes` have been divided by the width and height of the image, respectively.
-When drawing anchor boxes,
-we need to restore their original coordinate values;
-thus, we define variable `bbox_scale` below. 
-Now, we can draw all the anchor boxes centered on (250, 250) in the image.
-As you can see, the blue anchor box with a scale of 0.75 and an aspect ratio of 1 well
-surrounds the dog in the image.
+正如刚才所见，变量 `boxes` 里 $x$ 轴和 $y$ 轴的坐标值，已经分别除以了图像的宽和高。画锚框的时候，需要把它们还原成原来的坐标值，因此下面定义变量 `bbox_scale`。现在可以把图像上以 (250, 250) 为中心的全部锚框画出来。可以看到，尺度为 0.75、宽高比为 1 的那个蓝色锚框，很好地围住了图像里的狗。
 
 ```{.python .input #anchor-generating-multiple-anchor-boxes-5}
 #@tab pytorch, mxnet, jax
@@ -385,30 +344,18 @@ show_bboxes(fig.axes, boxes[250, 250, :, :] * bbox_scale,
              's=0.75, r=0.5'])
 ```
 
-## Intersection over Union (IoU)
+## 交并比（Intersection over Union (IoU)）
 
-We just mentioned that an anchor box "well" surrounds the dog in the image.
-If the ground-truth bounding box of the object is known, how can "well" here be quantified?
-Intuitively, we can measure the similarity between
-the anchor box and the ground-truth bounding box.
-We know that the *Jaccard index* can measure the similarity between two sets. Given sets $\mathcal{A}$ and $\mathcal{B}$, their Jaccard index is the size of their intersection divided by the size of their union:
+刚才我们说，有一个锚框“很好地”围住了图像里的狗。如果物体的真实边界框是已知的，这里的“很好”该怎样量化？直观上，我们可以度量锚框和真实边界框之间的相似度。我们知道，*Jaccard 指数*（Jaccard index）可以度量两个集合的相似度。给定集合 $\mathcal{A}$ 和 $\mathcal{B}$，它们的 Jaccard 指数是交集的大小除以并集的大小：
 
 $$J(\mathcal{A},\mathcal{B}) = \frac{\left|\mathcal{A} \cap \mathcal{B}\right|}{\left| \mathcal{A} \cup \mathcal{B}\right|}.$$
 
+事实上，任何一个边界框的像素面积都可以看成一个像素集合。这样，两个边界框的相似度就可以用它们像素集合的 Jaccard 指数来度量。对两个边界框，我们通常把它们的 Jaccard 指数称为*交并比*（intersection over union, IoU），也就是相交面积与相并面积之比，如 :numref:`fig_iou` 所示。交并比的取值在 0 和 1 之间：0 表示两个边界框完全不重叠，1 表示两个边界框相等。
 
-In fact, we can consider the pixel area of any bounding box as a set of pixels. 
-In this way, we can measure the similarity of the two bounding boxes by the Jaccard index of their pixel sets. For two bounding boxes, we usually refer their Jaccard index as *intersection over union* (*IoU*), which is the ratio of their intersection area to their union area, as shown in :numref:`fig_iou`.
-The range of an IoU is between 0 and 1:
-0 means that two bounding boxes do not overlap at all,
-while 1 indicates that the two bounding boxes are equal.
-
-![IoU is the ratio of the intersection area to the union area of two bounding boxes.](../img/iou.svg)
+![交并比是两个边界框的相交面积与相并面积之比。](../img/iou.svg)
 :label:`fig_iou`
 
-For the remainder of this section, we will use IoU to measure the similarity between anchor boxes and ground-truth bounding boxes, and between different anchor boxes.
-Given two lists of anchor or bounding boxes,
-the following `box_iou` computes their pairwise IoU
-across these two lists.
+本节余下的部分，我们将用交并比来度量锚框与真实边界框之间、以及不同锚框之间的相似度。给定两列锚框或边界框，下面的 `box_iou` 计算这两列之间两两的交并比。
 
 ```{.python .input #anchor-intersection-over-union-iou}
 #@tab mxnet
@@ -499,77 +446,43 @@ def box_iou(boxes1, boxes2):
     return inter_areas / union_areas
 ```
 
-## Labeling Anchor Boxes in Training Data
+## 在训练数据里标注锚框（Labeling Anchor Boxes in Training Data）
 :label:`subsec_labeling-anchor-boxes`
 
+在一个训练数据集（training dataset）里，我们把每个锚框都看作一个训练样本（training example）。为了训练目标检测模型，每个锚框都需要*类别*（class）和*偏移量*（offset）两种标签（label）：前者是与该锚框相关的物体的类别，后者是真实边界框相对于该锚框的偏移量。预测时，对每张图像我们生成多个锚框，为所有锚框预测类别和偏移量，再按预测的偏移量调整它们的位置，得到预测的边界框，最后只输出那些满足一定条件的预测边界框。
 
-In a training dataset,
-we consider each anchor box as a training example.
-In order to train an object detection model,
-we need *class* and *offset* labels for each anchor box,
-where the former is
-the class of the object relevant to the anchor box
-and the latter is the offset
-of the ground-truth bounding box relative to the anchor box.
-During the prediction,
-for each image
-we generate multiple anchor boxes,
-predict classes and offsets for all the anchor boxes,
-adjust their positions according to the predicted offsets to obtain the predicted bounding boxes,
-and finally only output those 
-predicted bounding boxes that satisfy certain criteria.
+我们知道，目标检测的训练集（training set）带有*真实边界框*位置的标签，以及这些框所围物体的类别。要给任何一个生成出来的*锚框*做标注，我们参照指派给它的、离它最近的那个真实边界框上已经标好的位置和类别。下面描述一个算法，用来把最近的真实边界框指派给锚框。
 
+### 把真实边界框指派给锚框（Assigning Ground-Truth Bounding Boxes to Anchor Boxes）
 
-As we know, an object detection training set
-comes with labels for
-locations of *ground-truth bounding boxes*
-and classes of their surrounded objects.
-To label any generated *anchor box*,
-we refer to the labeled
-location and class of its *assigned* ground-truth bounding box that is closest to the anchor box.
-In the following,
-we describe an algorithm for assigning
-closest ground-truth bounding boxes to anchor boxes. 
+给定一张图像，设锚框为 $A_1, A_2, \ldots, A_{n_a}$，真实边界框为 $B_1, B_2, \ldots, B_{n_b}$，其中 $n_a \geq n_b$。定义矩阵 $\mathbf{X} \in \mathbb{R}^{n_a \times n_b}$，它位于第 $i^\textrm{th}$ 行、第 $j^\textrm{th}$ 列的元素 $x_{ij}$，是锚框 $A_i$ 与真实边界框 $B_j$ 的交并比。算法分为以下几步：
 
-### Assigning Ground-Truth Bounding Boxes to Anchor Boxes
+1. 找出矩阵 $\mathbf{X}$ 中最大的元素，把它的行指标和列指标分别记为 $i_1$ 和 $j_1$。然后把真实边界框 $B_{j_1}$ 指派给锚框 $A_{i_1}$。这很直观，因为在锚框与真实边界框的所有配对里，$A_{i_1}$ 和 $B_{j_1}$ 是最接近的一对。第一次指派之后，丢掉矩阵 $\mathbf{X}$ 里第 ${i_1}^\textrm{th}$ 行和第 ${j_1}^\textrm{th}$ 列的全部元素。
+1. 找出矩阵 $\mathbf{X}$ 中剩余元素里最大的那个，把它的行指标和列指标分别记为 $i_2$ 和 $j_2$。我们把真实边界框 $B_{j_2}$ 指派给锚框 $A_{i_2}$，并丢掉矩阵 $\mathbf{X}$ 里第 ${i_2}^\textrm{th}$ 行和第 ${j_2}^\textrm{th}$ 列的全部元素。
+1. 至此，矩阵 $\mathbf{X}$ 里已经有两行两列的元素被丢掉。我们继续做下去，直到矩阵 $\mathbf{X}$ 里 $n_b$ 列的元素全部被丢掉。这时，我们已经给 $n_b$ 个锚框各指派了一个真实边界框。
+1. 只遍历剩下的 $n_a - n_b$ 个锚框。例如，对任意锚框 $A_i$，在矩阵 $\mathbf{X}$ 的第 $i^\textrm{th}$ 行里，找出与 $A_i$ 交并比最大的真实边界框 $B_j$，并且只有当这个交并比大于一个预先设定的阈值（threshold）时，才把 $B_j$ 指派给 $A_i$。
 
-Given an image,
-suppose that the anchor boxes are $A_1, A_2, \ldots, A_{n_a}$ and the ground-truth bounding boxes are $B_1, B_2, \ldots, B_{n_b}$, where $n_a \geq n_b$.
-Let's define a matrix $\mathbf{X} \in \mathbb{R}^{n_a \times n_b}$, whose element $x_{ij}$ in the $i^\textrm{th}$ row and $j^\textrm{th}$ column is the IoU of the anchor box $A_i$ and the ground-truth bounding box $B_j$. The algorithm consists of the following steps:
+我们用一个具体例子来说明上面的算法。如 :numref:`fig_anchor_label`（左）所示，假设矩阵 $\mathbf{X}$ 中的最大值是 $x_{23}$，我们把真实边界框 $B_3$ 指派给锚框 $A_2$。然后丢掉矩阵第 2 行和第 3 列的全部元素，在剩余元素（阴影区域）里找出最大的 $x_{71}$，并把真实边界框 $B_1$ 指派给锚框 $A_7$。接下来，如 :numref:`fig_anchor_label`（中）所示，丢掉矩阵第 7 行和第 1 列的全部元素，在剩余元素（阴影区域）里找出最大的 $x_{54}$，并把真实边界框 $B_4$ 指派给锚框 $A_5$。最后，如 :numref:`fig_anchor_label`（右）所示，丢掉矩阵第 5 行和第 4 列的全部元素，在剩余元素（阴影区域）里找出最大的 $x_{92}$，并把真实边界框 $B_2$ 指派给锚框 $A_9$。此后，我们只需要遍历剩下的锚框 $A_1, A_3, A_4, A_6, A_8$，再按阈值决定要不要给它们指派真实边界框。
 
-1. Find the largest element in matrix $\mathbf{X}$ and denote its row and column indices as $i_1$ and $j_1$, respectively. Then the ground-truth bounding box $B_{j_1}$ is assigned to the anchor box $A_{i_1}$. This is quite intuitive because $A_{i_1}$ and $B_{j_1}$ are the closest among all the pairs of anchor boxes and ground-truth bounding boxes. After the first assignment, discard all the elements in the ${i_1}^\textrm{th}$ row and the ${j_1}^\textrm{th}$ column in matrix $\mathbf{X}$. 
-1. Find the largest of the remaining elements in matrix $\mathbf{X}$ and denote its row and column indices as $i_2$ and $j_2$, respectively. We assign ground-truth bounding box $B_{j_2}$ to anchor box $A_{i_2}$ and discard all the elements in the ${i_2}^\textrm{th}$ row and the ${j_2}^\textrm{th}$ column in matrix $\mathbf{X}$.
-1. At this point, elements in two rows and two columns in  matrix $\mathbf{X}$ have been discarded. We proceed until all elements in $n_b$ columns in matrix $\mathbf{X}$ are discarded. At this time, we have assigned a ground-truth bounding box to each of $n_b$ anchor boxes.
-1. Only traverse through the remaining $n_a - n_b$ anchor boxes. For example, given any anchor box $A_i$, find the ground-truth bounding box $B_j$ with the largest IoU with $A_i$ throughout the $i^\textrm{th}$ row of matrix $\mathbf{X}$, and assign $B_j$ to $A_i$ only if this IoU is greater than a predefined threshold.
-
-Let's illustrate the above algorithm using a concrete
-example.
-As shown in :numref:`fig_anchor_label` (left), assuming that the maximum value in matrix $\mathbf{X}$ is $x_{23}$, we assign the ground-truth bounding box $B_3$ to the anchor box $A_2$.
-Then, we discard all the elements in row 2 and column 3 of the matrix, find the largest $x_{71}$ in the remaining  elements (shaded area), and assign the ground-truth bounding box $B_1$ to the anchor box $A_7$. 
-Next, as shown in :numref:`fig_anchor_label` (middle), discard all the elements in row 7 and column 1 of the matrix, find the largest $x_{54}$ in the remaining  elements (shaded area), and assign the ground-truth bounding box $B_4$ to the anchor box $A_5$. 
-Finally, as shown in :numref:`fig_anchor_label` (right), discard all the elements in row 5 and column 4 of the matrix, find the largest $x_{92}$ in the remaining elements (shaded area), and assign the ground-truth bounding box $B_2$ to the anchor box $A_9$.
-After that, we only need to traverse through
-the remaining anchor boxes $A_1, A_3, A_4, A_6, A_8$ and determine whether to assign them ground-truth bounding boxes according to the threshold.
-
-![Assigning ground-truth bounding boxes to anchor boxes.](../img/anchor-label.svg)
+![把真实边界框指派给锚框。](../img/anchor-label.svg)
 :label:`fig_anchor_label`
 
-This algorithm is implemented in the following `assign_anchor_to_bbox` function. Note that this routine and the `nms` function below are written as explicit per-box Python loops to mirror the algorithm step by step for teaching; production code should instead use a vectorized/library routine, since each in-loop `argmax` forces a device-to-host synchronization on every iteration.
+这个算法实现在下面的函数 `assign_anchor_to_bbox` 里。请注意，这个例程和下面的函数 `nms` 写成了显式的、逐框的 Python 循环，是为了教学时逐步对照算法；正式代码应当改用向量化的库例程，因为循环里每一次 `argmax` 都会在每次迭代时迫使一次从设备到主机的同步。
 
 :begin_tab:`mxnet`
-MXNet provides such a routine for non-maximum suppression as `npx.box_nms`.
+MXNet 把非极大值抑制（non-maximum suppression, NMS）的这样一个例程提供为 `npx.box_nms`。
 :end_tab:
 
 :begin_tab:`pytorch`
-PyTorch provides such a routine for non-maximum suppression as `torchvision.ops.batched_nms`.
+PyTorch 把非极大值抑制的这样一个例程提供为 `torchvision.ops.batched_nms`。
 :end_tab:
 
 :begin_tab:`jax`
-JAX has no built-in routine for non-maximum suppression.
+JAX 没有内置的非极大值抑制例程。
 :end_tab:
 
 :begin_tab:`tensorflow`
-TensorFlow provides such a routine for non-maximum suppression as `tf.image.non_max_suppression`.
+TensorFlow 把非极大值抑制的这样一个例程提供为 `tf.image.non_max_suppression`。
 :end_tab:
 
 ```{.python .input #anchor-assigning-ground-truth-bounding-boxes-to-anchor-boxes}
@@ -694,40 +607,16 @@ def assign_anchor_to_bbox(ground_truth, anchors, device, iou_threshold=0.5):
     return tf.constant(anchors_bbox_map, dtype=tf.int32)
 ```
 
-### Labeling Classes and Offsets
+### 标注类别与偏移量（Labeling Classes and Offsets）
 
-Now we can label the class and offset for each anchor box. Suppose that an anchor box $A$ is assigned
-a ground-truth bounding box $B$. 
-On the one hand,
-the class of the anchor box $A$ will be
-labeled as that of $B$.
-On the other hand,
-the offset of the anchor box $A$ 
-will be labeled according to the 
-relative position between
-the central coordinates of $B$ and $A$
-together with the relative size between
-these two boxes.
-Given varying
-positions and sizes of different boxes in the dataset,
-we can apply transformations
-to those relative positions and sizes
-that may lead to 
-more uniformly distributed offsets
-that are easier to fit.
-Here we describe a common transformation.
-Given the central coordinates of $A$ and $B$ as $(x_a, y_a)$ and $(x_b, y_b)$, 
-their widths as $w_a$ and $w_b$, 
-and their heights as $h_a$ and $h_b$, respectively. 
-We may label the offset of $A$ as
+现在我们可以为每个锚框标注类别和偏移量。设锚框 $A$ 被指派了一个真实边界框 $B$。一方面，锚框 $A$ 的类别将标成 $B$ 的类别。另一方面，锚框 $A$ 的偏移量，将按照 $B$ 与 $A$ 的中心坐标之间的相对位置，以及这两个框之间的相对大小来标注。数据集里不同的框位置和大小各不相同，我们可以对那些相对位置和相对大小做变换，使得到的偏移量分布得更均匀，从而更容易拟合。这里描述一种常用的变换。给定 $A$ 和 $B$ 的中心坐标分别为 $(x_a, y_a)$ 和 $(x_b, y_b)$，它们的宽分别为 $w_a$ 和 $w_b$，高分别为 $h_a$ 和 $h_b$。我们可以把 $A$ 的偏移量标成
 
 $$\left( \frac{ \frac{x_b - x_a}{w_a} - \mu_x }{\sigma_x},
 \frac{ \frac{y_b - y_a}{h_a} - \mu_y }{\sigma_y},
 \frac{ \log \frac{w_b}{w_a} - \mu_w }{\sigma_w},
 \frac{ \log \frac{h_b}{h_a} - \mu_h }{\sigma_h}\right),$$
 
-where default values of the constants are $\mu_x = \mu_y = \mu_w = \mu_h = 0, \sigma_x=\sigma_y=0.1$, and $\sigma_w=\sigma_h=0.2$.
-This transformation is implemented below in the `offset_boxes` function.
+其中这些常数的默认值是 $\mu_x = \mu_y = \mu_w = \mu_h = 0, \sigma_x=\sigma_y=0.1$，以及 $\sigma_w=\sigma_h=0.2$。这个变换实现在下面的函数 `offset_boxes` 里。
 
 ```{.python .input #anchor-labeling-classes-and-offsets-1}
 #@save
@@ -741,12 +630,7 @@ def offset_boxes(anchors, assigned_bb, eps=1e-6):
     return offset
 ```
 
-If an anchor box is not assigned a ground-truth bounding box, we just label the class of the anchor box as "background".
-Anchor boxes whose classes are background are often referred to as *negative* anchor boxes,
-and the rest are called *positive* anchor boxes.
-We implement the following `multibox_target` function
-to label classes and offsets for anchor boxes (the `anchors` argument) using ground-truth bounding boxes (the `labels` argument).
-This function sets the background class to zero and increments the integer index of a new class by one.
+如果一个锚框没有被指派真实边界框，我们就把它的类别标成“背景”。类别为背景的锚框通常称为*负类*（negative）锚框，其余的称为*正类*（positive）锚框。我们实现下面的函数 `multibox_target`，用真实边界框（参数 `labels`）来给锚框（参数 `anchors`）标注类别和偏移量。这个函数把背景类别设为 0，并把一个新类别的整数下标加 1。
 
 ```{.python .input #anchor-labeling-classes-and-offsets-2}
 #@tab mxnet
@@ -897,22 +781,9 @@ def multibox_target(anchors, labels):
     return (bbox_offset, bbox_mask, class_labels)
 ```
 
-### An Example
+### 一个例子（An Example）
 
-Let's illustrate anchor box labeling
-via a concrete example.
-We define ground-truth bounding boxes for the dog and cat in the loaded image,
-where the first element is the class (0 for dog and 1 for cat) and the remaining four elements are the
-$(x, y)$-axis coordinates
-at the upper-left corner and the lower-right corner
-(range is between 0 and 1). 
-We also construct five anchor boxes to be labeled
-using the coordinates of
-the upper-left corner and the lower-right corner:
-$A_0, \ldots, A_4$ (the index starts from 0).
-Then we plot these ground-truth bounding boxes 
-and anchor boxes 
-in the image.
+我们用一个具体例子来说明锚框的标注。我们为已加载图像里的狗和猫定义真实边界框，其中第一个元素是类别（0 表示狗，1 表示猫），其余四个元素是左上角和右下角的 $(x, y)$ 轴坐标（范围在 0 和 1 之间）。我们还构造五个待标注的锚框，用的是左上角和右下角的坐标：$A_0, \ldots, A_4$（下标从 0 开始）。然后把这些真实边界框和锚框画在图像上。
 
 ```{.python .input #anchor-an-example-1}
 ground_truth = d2l.tensor([[0, 0.1, 0.08, 0.52, 0.92],
@@ -926,14 +797,7 @@ show_bboxes(fig.axes, ground_truth[:, 1:] * bbox_scale, ['dog', 'cat'], 'k')
 show_bboxes(fig.axes, anchors * bbox_scale, ['0', '1', '2', '3', '4']);
 ```
 
-Using the `multibox_target` function defined above,
-we can label classes and offsets
-of these anchor boxes based on
-the ground-truth bounding boxes for the dog and cat.
-In this example, indices of
-the background, dog, and cat classes
-are 0, 1, and 2, respectively. 
-Below we add a dimension for examples of anchor boxes and ground-truth bounding boxes.
+使用上面定义的函数 `multibox_target`，我们可以根据狗和猫的真实边界框，给这些锚框标注类别和偏移量。在这个例子里，背景、狗和猫这三个类别的下标分别是 0、1 和 2。下面我们为锚框和真实边界框的样本各增加一个维度。
 
 ```{.python .input #anchor-an-example-2}
 #@tab mxnet
@@ -959,63 +823,30 @@ labels = multibox_target(tf.expand_dims(anchors, axis=0),
                          tf.expand_dims(ground_truth, axis=0))
 ```
 
-There are three items in the returned result, all of which are in the tensor format.
-The third item contains the labeled classes of the input anchor boxes.
+返回结果里有三项，全都是张量（tensor）格式。第三项包含输入锚框被标注的类别。
 
-Let's analyze the returned class labels below based on
-anchor box and ground-truth bounding box positions in the image.
-First, among all the pairs of anchor boxes
-and ground-truth bounding boxes,
-the IoU of the anchor box $A_4$ and the ground-truth bounding box of the cat is the largest. 
-Thus, the class of $A_4$ is labeled as the cat.
-Taking out 
-pairs containing $A_4$ or the ground-truth bounding box of the cat, among the rest 
-the pair of the anchor box $A_1$ and the ground-truth bounding box of the dog has the largest IoU.
-So the class of $A_1$ is labeled as the dog.
-Next, we need to traverse through the remaining three unlabeled anchor boxes: $A_0$, $A_2$, and $A_3$.
-For $A_0$,
-the class of the ground-truth bounding box with the largest IoU is the dog,
-but the IoU is below the predefined threshold (0.5),
-so the class is labeled as background;
-for $A_2$,
-the class of the ground-truth bounding box with the largest IoU is the cat and the IoU exceeds the threshold, so the class is labeled as the cat;
-for $A_3$,
-the class of the ground-truth bounding box with the largest IoU is the cat, but the value is below the threshold, so the class is labeled as background.
+下面我们根据图像里锚框和真实边界框的位置，分析返回的类别标签。首先，在锚框与真实边界框的所有配对里，锚框 $A_4$ 和猫的真实边界框的交并比最大。因此 $A_4$ 的类别被标成猫。去掉包含 $A_4$ 或猫的真实边界框的那些配对之后，在剩下的配对里，锚框 $A_1$ 和狗的真实边界框这一对的交并比最大。所以 $A_1$ 的类别被标成狗。接下来要遍历剩下的三个尚未标注的锚框：$A_0$、$A_2$ 和 $A_3$。对 $A_0$，交并比最大的真实边界框属于狗，但交并比低于预先设定的阈值（0.5），所以类别被标成背景；对 $A_2$，交并比最大的真实边界框属于猫，而且交并比超过了阈值，所以类别被标成猫；对 $A_3$，交并比最大的真实边界框属于猫，但数值低于阈值，所以类别被标成背景。
 
 ```{.python .input #anchor-an-example-3}
 labels[2]
 ```
 
-The second returned item is a mask variable of the shape (batch size, four times the number of anchor boxes).
-Every four elements in the mask variable 
-correspond to the four offset values of each anchor box.
-Since we do not care about background detection,
-offsets of this negative class should not affect the objective function.
-Through elementwise multiplications, zeros in the mask variable will filter out negative class offsets before calculating the objective function.
+返回的第二项是一个掩码（mask）变量，形状为（批量大小，锚框个数的四倍）。掩码变量里每四个元素，对应每个锚框的四个偏移量。既然我们不关心背景的检测，这个负类的偏移量就不应当影响目标函数（objective function）。通过逐元素（elementwise）乘法，掩码变量里的零会在计算目标函数之前滤掉负类的偏移量。
 
 ```{.python .input #anchor-an-example-4}
 labels[1]
 ```
 
-The first returned item contains the four offset values labeled for each anchor box.
-Note that the offsets of negative-class anchor boxes are labeled as zeros.
+返回的第一项包含为每个锚框标注的四个偏移量。注意，负类锚框的偏移量被标成零。
 
 ```{.python .input #anchor-an-example-5}
 labels[0]
 ```
 
-## Predicting Bounding Boxes with Non-Maximum Suppression
+## 使用非极大值抑制预测边界框（Predicting Bounding Boxes with Non-Maximum Suppression）
 :label:`subsec_predicting-bounding-boxes-nms`
 
-During prediction,
-we generate multiple anchor boxes for the image and predict classes and offsets for each of them.
-A *predicted bounding box*
-is thus obtained according to 
-an anchor box with its predicted offset.
-Below we implement the `offset_inverse` function
-that takes in anchors and
-offset predictions as inputs and applies inverse offset transformations to
-return the predicted bounding box coordinates.
+预测时，我们为图像生成多个锚框，并为每个锚框预测类别和偏移量。于是，一个*预测边界框*（predicted bounding box）就由一个锚框及其预测偏移量得到。下面我们实现函数 `offset_inverse`，它以锚框和偏移量预测为输入，施加偏移量的逆变换，返回预测边界框的坐标。
 
 ```{.python .input #anchor-predicting-bounding-boxes-with-non-maximum-suppression-1}
 #@save
@@ -1029,34 +860,16 @@ def offset_inverse(anchors, offset_preds):
     return predicted_bbox
 ```
 
-When there are many anchor boxes,
-many similar (with significant overlap)
-predicted bounding boxes 
-can be potentially output for surrounding the same object.
-To simplify the output,
-we can merge similar predicted bounding boxes
-that belong to the same object
-by using *non-maximum suppression* (NMS).
+锚框很多的时候，围绕同一个物体，可能会输出许多相似的（有明显重叠的）预测边界框。为了简化输出，我们可以用*非极大值抑制*把属于同一个物体的相似预测边界框合并起来。
 
-Here is how non-maximum suppression works.
-For a predicted bounding box $B$,
-the object detection model calculates the predicted likelihood
-for each class.
-Denoting by $p$ the largest predicted likelihood,
-the class corresponding to this probability is the predicted class for $B$.
-Specifically, we refer to $p$ as the *confidence* (score) of the predicted bounding box $B$.
-On the same image,
-all the predicted non-background bounding boxes 
-are sorted by confidence in descending order
-to generate a list $L$.
-Then we manipulate the sorted list $L$ in the following steps:
+非极大值抑制是这样工作的。对一个预测边界框 $B$，目标检测模型为每个类别计算预测的似然（likelihood）。把最大的那个预测似然记为 $p$，与这个概率对应的类别就是 $B$ 的预测类别。具体地说，我们把 $p$ 称为预测边界框 $B$ 的*置信度*（confidence）（即得分（score））。在同一张图像上，所有预测为非背景的边界框按置信度从高到低排序，生成一个列表 $L$。然后我们按下面的步骤处理这个排好序的列表 $L$：
 
-1. Select the predicted bounding box $B_1$ with the highest confidence from $L$ as a basis and remove all non-basis predicted bounding boxes whose IoU with $B_1$ exceeds a predefined threshold $\epsilon$ from $L$. At this point, $L$ keeps the predicted bounding box with the highest confidence but drops others that are too similar to it. In a nutshell, those with *non-maximum* confidence scores are *suppressed*.
-1. Select the predicted bounding box $B_2$ with the second highest confidence from $L$ as another basis and remove all non-basis predicted bounding boxes whose IoU with $B_2$ exceeds $\epsilon$ from $L$.
-1. Repeat the above process until all the predicted bounding boxes in $L$ have been used as a basis. At this time, the IoU of any pair of predicted bounding boxes in $L$ is below the threshold $\epsilon$; thus, no pair is too similar with each other. 
-1. Output all the predicted bounding boxes in the list $L$.
+1. 从 $L$ 里选出置信度最高的预测边界框 $B_1$ 作为基准，并把 $L$ 里所有与 $B_1$ 的交并比超过预先设定阈值 $\epsilon$ 的、非基准的预测边界框去掉。此时 $L$ 保留了置信度最高的那个预测边界框，但丢掉了与它过于相似的其他框。简而言之，置信度得分*并非最大*的那些被*抑制*了。
+1. 从 $L$ 里选出置信度次高的预测边界框 $B_2$ 作为另一个基准，并把 $L$ 里所有与 $B_2$ 的交并比超过 $\epsilon$ 的、非基准的预测边界框去掉。
+1. 重复上面的过程，直到 $L$ 里的所有预测边界框都做过基准。这时，$L$ 里任意一对预测边界框的交并比都低于阈值 $\epsilon$，因此没有任何一对彼此过于相似。
+1. 输出列表 $L$ 里的全部预测边界框。
 
-The following `nms` function sorts confidence scores in descending order and returns their indices.
+下面的函数 `nms` 把置信度得分按降序排序，并返回它们的下标。
 
 ```{.python .input #anchor-predicting-bounding-boxes-with-non-maximum-suppression-2}
 #@tab mxnet
@@ -1148,12 +961,7 @@ def nms(boxes, scores, iou_threshold):
     return tf.constant(keep, dtype=tf.int32)
 ```
 
-We define the following `multibox_detection`
-to apply non-maximum suppression
-to predicting bounding boxes.
-Do not worry if you find the implementation
-a bit complicated: we will show how it works
-with a concrete example right after the implementation.
+我们定义下面的 `multibox_detection`，把非极大值抑制用到预测边界框上。如果觉得这个实现有点复杂，不必担心：实现之后，我们马上用一个具体例子说明它是怎样工作的。
 
 ```{.python .input #anchor-predicting-bounding-boxes-with-non-maximum-suppression-3}
 #@tab mxnet
@@ -1307,13 +1115,7 @@ def multibox_detection(cls_probs, offset_preds, anchors, nms_threshold=0.5,
     return tf.stack(out)
 ```
 
-Now let's apply the above implementations
-to a concrete example with four anchor boxes.
-For simplicity, we assume that the
-predicted offsets are all zeros.
-This means that the predicted bounding boxes are anchor boxes. 
-For each class among the background, dog, and cat,
-we also define its predicted likelihood.
+现在把上面的实现用到一个有四个锚框的具体例子上。为简单起见，我们假设预测的偏移量全都是零。这意味着预测边界框就是锚框。对背景、狗和猫中的每一个类别，我们也定义它的预测似然。
 
 ```{.python .input #anchor-predicting-bounding-boxes-with-non-maximum-suppression-4}
 #@tab pytorch, mxnet, jax
@@ -1336,7 +1138,7 @@ cls_probs = d2l.tensor([[0] * 4,  # Predicted background likelihood
                       [0.1, 0.2, 0.3, 0.9]])  # Predicted cat likelihood
 ```
 
-We can plot these predicted bounding boxes with their confidence on the image.
+我们可以把这些预测边界框连同它们的置信度画在图像上。
 
 ```{.python .input #anchor-predicting-bounding-boxes-with-non-maximum-suppression-5}
 fig = d2l.plt.imshow(img)
@@ -1344,20 +1146,9 @@ show_bboxes(fig.axes, anchors * bbox_scale,
             ['dog=0.9', 'dog=0.8', 'dog=0.7', 'cat=0.9'])
 ```
 
-Now we can invoke the `multibox_detection` function
-to perform non-maximum suppression,
-where the threshold is set to 0.5.
-Note that we add
-a dimension for examples in the tensor input.
+现在可以调用函数 `multibox_detection` 来执行非极大值抑制，阈值设为 0.5。注意，我们在张量输入里为样本增加了一个维度。
 
-We can see that the shape of the returned result is
-(batch size, number of anchor boxes, 6).
-The six elements in the innermost dimension
-gives the output information for the same predicted bounding box.
-The first element is the predicted class index, which starts from 0 (0 is dog and 1 is cat). The value -1 indicates background or removal in non-maximum suppression.
-The second element is the confidence of the predicted bounding box.
-The remaining four elements are the $(x, y)$-axis coordinates of the upper-left corner and 
-the lower-right corner of the predicted bounding box, respectively (range is between 0 and 1).
+可以看到，返回结果的形状是（批量大小，锚框个数，6）。最里面那一维的六个元素，给出同一个预测边界框的输出信息。第一个元素是预测的类别下标，从 0 开始（0 是狗，1 是猫）。值 -1 表示背景，或者在非极大值抑制中被移除。第二个元素是预测边界框的置信度。其余四个元素分别是预测边界框左上角和右下角的 $(x, y)$ 轴坐标（范围在 0 和 1 之间）。
 
 ```{.python .input #anchor-predicting-bounding-boxes-with-non-maximum-suppression-6}
 #@tab mxnet
@@ -1395,10 +1186,7 @@ output = multibox_detection(tf.expand_dims(cls_probs, axis=0),
 output
 ```
 
-After removing those predicted bounding boxes
-of class -1, 
-we can output the final predicted bounding box
-kept by non-maximum suppression.
+去掉类别为 -1 的那些预测边界框之后，我们就可以输出非极大值抑制所保留的最终预测边界框。
 
 ```{.python .input #anchor-predicting-bounding-boxes-with-non-maximum-suppression-7}
 fig = d2l.plt.imshow(img)
@@ -1409,109 +1197,88 @@ for i in d2l.numpy(output[0]):
     show_bboxes(fig.axes, [d2l.tensor(i[2:]) * bbox_scale], label)
 ```
 
-In practice, we can remove predicted bounding boxes with lower confidence even before performing non-maximum suppression, thereby reducing computation in this algorithm.
-We may also post-process the output of non-maximum suppression, for example, by only keeping
-results with higher confidence
-in the final output.
+实践中，甚至可以在做非极大值抑制之前，就去掉置信度较低的预测边界框，从而减少这个算法里的计算。我们也可以对非极大值抑制的输出再做后处理，例如在最终输出里只保留置信度较高的结果。
+
+## 小结
+
+* 我们以图像的每个像素为中心，生成不同形状的锚框。
+* 交并比，也称 Jaccard 指数，度量两个边界框的相似度。它是相交面积与相并面积之比。
+* 在训练集里，每个锚框需要两种标签。一种是与该锚框相关的物体的类别，另一种是真实边界框相对于该锚框的偏移量。
+* 预测时，我们可以用非极大值抑制去掉相似的预测边界框，从而简化输出。
 
 
-## Summary
+## 练习
 
-* We generate anchor boxes with different shapes centered on each pixel of the image.
-* Intersection over union (IoU), also known as Jaccard index, measures the similarity of two bounding boxes. It is the ratio of their intersection area to their union area.
-* In a training set, we need two types of labels for each anchor box. One is the class of the object relevant to the anchor box and the other is the offset of the ground-truth bounding box relative to the anchor box.
-* During prediction, we can use non-maximum suppression (NMS) to remove similar predicted bounding boxes, thereby simplifying the output.
-
-
-## Exercises
-
-1. Change values of `sizes` and `ratios` in the `multibox_prior` function. What are the changes to the generated anchor boxes?
-1. Construct and visualize two bounding boxes with an IoU of 0.5. How do they overlap with each other?
-1. Modify the variable `anchors` in :numref:`subsec_labeling-anchor-boxes` and :numref:`subsec_predicting-bounding-boxes-nms`. How do the results change?
-1. Non-maximum suppression is a greedy algorithm that suppresses predicted bounding boxes by *removing* them. Is it possible that some of these removed ones are actually useful? How can this algorithm be modified to suppress *softly*? You may refer to Soft-NMS :cite:`Bodla.Singh.Chellappa.ea.2017`.
-1. Rather than being hand-crafted, can non-maximum suppression be learned?
+1. 改变函数 `multibox_prior` 里 `sizes` 和 `ratios` 的值。生成的锚框有什么变化？
+1. 构造并可视化两个交并比为 0.5 的边界框。它们彼此怎样重叠？
+1. 修改 :numref:`subsec_labeling-anchor-boxes` 和 :numref:`subsec_predicting-bounding-boxes-nms` 里的变量 `anchors`。结果会怎样变化？
+1. 非极大值抑制是一种贪心（greedy）算法，它通过*去掉*预测边界框来抑制它们。这些被去掉的框里，有没有可能其实是有用的？怎样修改这个算法，才能*软*地抑制？可以参考 Soft-NMS :cite:`Bodla.Singh.Chellappa.ea.2017`。
+1. 非极大值抑制能不能改成学出来的，而不是手工设计的？
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/370)
+[讨论](https://d2l.discourse.group/t/370)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/1603)
+[讨论](https://d2l.discourse.group/t/1603)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/1603)
+[讨论](https://d2l.discourse.group/t/1603)
 :end_tab:
 
 :begin_tab:`tensorflow`
-[Discussions](https://d2l.discourse.group/t/1603)
+[讨论](https://d2l.discourse.group/t/1603)
 :end_tab:
 
 <!-- slides -->
 
-::: {.slide title="Anchor Boxes"}
-A dense detector should not regress arbitrary boxes from
-scratch at every location. **Anchor boxes** turn the problem
-into residual regression around structured candidate boxes.
+::: {.slide title="锚框（Anchor Boxes）"}
+一个稠密检测器不应当在每个位置都从头回归任意的框。**锚框**把这个问题变成围绕结构化候选框的残差（residual）回归。
 
-1. Attach anchors to spatial locations, usually feature-map
-   cells mapped back to image coordinates.
-2. For each anchor, predict **class** and box **offset**.
-3. After the forward pass, **non-maximum suppression**
-   prunes overlapping high-confidence predictions.
+1. 把锚框安放到空间位置上，通常是特征图（feature map）的格子，再映射回图像坐标。
+2. 对每个锚框，预测**类别**和框的**偏移量**。
+3. 前向传播（forward pass）之后，**非极大值抑制**剪掉互相重叠的高置信度预测。
 
-Core of SSD, RetinaNet, and the region proposal network in
-Faster R-CNN. Some modern detectors are anchor-free, but the
-same ideas — dense classification, localization, and NMS —
-remain central.
+这是 SSD、RetinaNet，以及 Faster R-CNN 里候选区域（region proposal）网络的核心。有些现代检测器是无锚框（anchor-free）的，但同样的想法——稠密分类（classification）、定位（localization）和非极大值抑制——仍然处于中心位置。
 :::
 
-::: {.slide title="Setup"}
+::: {.slide title="准备（Setup）"}
 @anchor-anchor-boxes
 :::
 
-::: {.slide title="Coordinates and feature maps"}
-Keep three coordinate systems separate:
+::: {.slide title="坐标与特征图（Coordinates and feature maps）"}
+把三种坐标系分开：
 
-- **image coordinates:** box corners or centers measured in pixels;
-- **feature-map cells:** locations after CNN downsampling, each with
-  a receptive field in the image;
-- **normalized anchors:** candidate boxes parameterized relative to
-  image width/height or to a feature-map stride.
+- **图像坐标：** 以像素度量的框的角点或中心；
+- **特征图格子：** 卷积神经网络（convolutional neural network, CNN）下采样（downsampling）之后的位置，每一个都在图像里有一个感受野（receptive field）；
+- **归一化的锚框：** 相对于图像宽高，或者相对于特征图步幅（stride）来参数化的候选框。
 
-In toy code we generate anchors at image pixels for clarity. In
-production detectors, anchors are usually tied to feature-map
-locations so each prediction uses the local receptive field.
+在示意代码里，我们为了看得清楚，在图像像素上生成锚框。在实际的检测器里，锚框通常绑在特征图的位置上，这样每一次预测都用到局部的感受野。
 :::
 
-::: {.slide title="Generating anchors"}
-At each pixel center, generate boxes for $n$ scales and
-$m$ aspect ratios — but only those involving the smallest
-scale or smallest ratio, giving $n + m - 1$ boxes per
-pixel (not $nm$):
+::: {.slide title="生成锚框（Generating anchors）"}
+在每个像素中心，为 $n$ 个尺度和 $m$ 个宽高比生成框——但只保留那些用到最小尺度或最小宽高比的组合，于是每个像素得到 $n + m - 1$ 个框（而不是 $nm$ 个）：
 
 $$\text{anchor width} = w s\sqrt{r}, \quad \text{anchor height} = h s / \sqrt{r}.$$
 
 @-anchor-generating-multiple-anchor-boxes-1[1-13]
 :::
 
-::: {.slide title="Generating anchors: centers and sizes"}
-Anchor centers sit at pixel centers in normalized coordinates;
-widths and heights follow the formula above:
+::: {.slide title="生成锚框：中心与大小（Generating anchors: centers and sizes）"}
+锚框的中心落在归一化坐标下的像素中心；宽和高遵循上面的公式：
 
 @-anchor-generating-multiple-anchor-boxes-1[15-27]
 :::
 
-::: {.slide title="Generating anchors: corners"}
-Pair every center with each of its $n + m - 1$ half-widths and
-half-heights; the sums are the corners $(x_1, y_1, x_2, y_2)$:
+::: {.slide title="生成锚框：角点（Generating anchors: corners）"}
+把每个中心和它的 $n + m - 1$ 组半宽、半高配对；相加得到的就是角点 $(x_1, y_1, x_2, y_2)$：
 
 @-anchor-generating-multiple-anchor-boxes-1[28-37]
 :::
 
-::: {.slide title="Anchor tensor shape"}
-For a $h \times w$ feature map, total anchors = $hw(n+m-1)$.
-Stored as a tensor of shape `(1, num_anchors, 4)`:
+::: {.slide title="锚框张量的形状（Anchor tensor shape）"}
+对一张 $h \times w$ 的特征图，锚框总数为 $hw(n+m-1)$。存成形状为 `(1, num_anchors, 4)` 的张量：
 
 @anchor-generating-multiple-anchor-boxes-2
 
@@ -1520,79 +1287,67 @@ Stored as a tensor of shape `(1, num_anchors, 4)`:
 @anchor-generating-multiple-anchor-boxes-3
 :::
 
-::: {.slide title="Drawing boxes"}
-`show_bboxes` draws a list of boxes, with optional labels, on a
-matplotlib axis:
+::: {.slide title="绘制边界框（Drawing boxes）"}
+`show_bboxes` 在 matplotlib 的坐标轴上画出一列框，标签可选：
 
 @-anchor-generating-multiple-anchor-boxes-4
 :::
 
-::: {.slide title="Anchors at one pixel"}
-Visualize the $n + m - 1$ anchors centered at a single
-pixel — different scales and ratios:
+::: {.slide title="一个像素上的锚框（Anchors at one pixel）"}
+把以单个像素为中心的 $n + m - 1$ 个锚框画出来——尺度和宽高比各不相同：
 
 @anchor-generating-multiple-anchor-boxes-5
 :::
 
-::: {.slide title="Intersection over Union"}
-We need a similarity measure between two boxes to know
-which anchor matches which ground truth.
+::: {.slide title="交并比（Intersection over Union）"}
+我们需要一个两个框之间的相似度，才知道哪个锚框对应哪一个真实框。
 
 $$\text{IoU}(A, B) = \frac{|A \cap B|}{|A \cup B|}.$$
 
-![IoU = intersection area / union area.](../img/iou.svg){width=42%}
+![交并比 = 相交面积 / 相并面积。](../img/iou.svg){width=42%}
 :::
 
-::: {.slide title="Intersection over Union (cont.)"}
-`box_iou` computes all pairwise IoUs between two lists of boxes
-at once, as an $(n_1, n_2)$ matrix:
+::: {.slide title="交并比（续）（Intersection over Union (cont.)）"}
+`box_iou` 一次算出两列框之间全部的两两交并比，结果是一个 $(n_1, n_2)$ 矩阵：
 
 @anchor-intersection-over-union-iou
 :::
 
-::: {.slide title="Matching anchors to ground truth"}
-For each anchor box, decide which ground-truth box (if any)
-it should learn to predict. Common rule: greedy assignment
-by highest IoU, with a threshold (e.g. 0.5) for "positive"
-matches:
+::: {.slide title="把锚框匹配到真实框（Matching anchors to ground truth）"}
+对每个锚框，决定它应当学习去预测哪一个真实框（如果有的话）。常用规则：按最高交并比做贪心指派，并用一个阈值（例如 0.5）来判定“正”匹配：
 
-![Anchor → GT assignment by IoU.](../img/anchor-label.svg){width=58%}
+![按交并比把锚框指派给真实框。](../img/anchor-label.svg){width=58%}
 :::
 
-::: {.slide title="Matching anchors to ground truth (cont.)"}
+::: {.slide title="把锚框匹配到真实框（续）（Matching anchors to ground truth (cont.)）"}
 @anchor-assigning-ground-truth-bounding-boxes-to-anchor-boxes
 :::
 
-::: {.slide title="Labels and offsets"}
-A matched anchor learns:
+::: {.slide title="标签与偏移量（Labels and offsets）"}
+一个匹配上的锚框要学习：
 
-- **Class** = the ground-truth class.
-- **Offset** = the parameterized residual between anchor
-  and ground truth, normalized by per-component mean/std:
+- **类别** = 真实类别。
+- **偏移量** = 锚框与真实框之间经过参数化的残差，并按每个分量的均值和标准差做归一化（normalization）：
 
 $$\Big(\frac{(x_b{-}x_a)/w_a - \mu_x}{\sigma_x},\; \frac{(y_b{-}y_a)/h_a - \mu_y}{\sigma_y},\; \frac{\log(w_b/w_a) - \mu_w}{\sigma_w},\; \frac{\log(h_b/h_a) - \mu_h}{\sigma_h}\Big).$$
 
-The log-scale on width/height keeps gradients stable for
-both small and large boxes.
+宽和高上的对数尺度，让小框和大框的梯度（gradient）都保持稳定。
 
 @anchor-labeling-classes-and-offsets-1
 :::
 
-::: {.slide title="Labeling implementation"}
+::: {.slide title="标注的实现（Labeling implementation）"}
 @anchor-labeling-classes-and-offsets-2
 :::
 
-::: {.slide title="Worked example"}
-Hand-pick ground truth (dog, cat) and a few anchors; plot
-them:
+::: {.slide title="一个算例（Worked example）"}
+手工指定真实框（狗、猫）和几个锚框，再把它们画出来：
 
 @anchor-an-example-1
 :::
 
-::: {.slide title="Worked example: run the labeler"}
-Run the labeler. It returns offsets, an offset mask, and class
-labels; class label 0 means background, and positive labels are
-shifted by one:
+::: {.slide title="算例：运行标注程序（Worked example: run the labeler）"}
+运行标注程序。它返回偏移量、一个偏移量掩码和类别标签；类别标签 0 表示背景，正类标签则都加了 1：
 
 @anchor-an-example-2
 
@@ -1601,9 +1356,8 @@ shifted by one:
 @anchor-an-example-3
 :::
 
-::: {.slide title="Worked example: masks and offsets"}
-The offset mask zeros out anchors that should not contribute to
-the localization loss; background anchors get zero offsets.
+::: {.slide title="算例：掩码与偏移量（Worked example: masks and offsets）"}
+偏移量掩码把那些不应当计入定位损失（loss）的锚框清成零；背景锚框的偏移量为零。
 
 @anchor-an-example-4
 
@@ -1612,73 +1366,61 @@ the localization loss; background anchors get zero offsets.
 @anchor-an-example-5
 :::
 
-::: {.slide title="Inverse: offset → predicted box"}
-At inference, the network spits out class scores and offset
-deltas; invert the offset to recover predicted boxes:
+::: {.slide title="反过来：偏移量到预测框（Inverse: offset → predicted box）"}
+推理（inference）时，网络吐出类别得分和偏移量的增量；把偏移量反过来，就恢复出预测框：
 
 @anchor-predicting-bounding-boxes-with-non-maximum-suppression-1
 :::
 
-::: {.slide title="Non-maximum suppression (NMS)"}
-A single object generates many high-confidence anchors.
-NMS keeps the highest-scoring one and suppresses any with
-$\text{IoU} > \tau$ to it:
+::: {.slide title="非极大值抑制（Non-maximum suppression (NMS)）"}
+单个物体会生成许多高置信度的锚框。非极大值抑制留下得分最高的那一个，并抑制任何与它满足 $\text{IoU} > \tau$ 的框：
 
-1. Sort boxes by confidence.
-2. Keep the current top box.
-3. Remove lower-scoring boxes whose IoU with it exceeds
-   $\tau$.
-4. Repeat until no candidates remain.
+1. 按置信度给框排序。
+2. 留下当前最靠前的框。
+3. 去掉与它的交并比超过 $\tau$ 的、得分更低的框。
+4. 重复，直到没有候选剩下。
 :::
 
-::: {.slide title="NMS in code"}
-`nms` returns the indices of the kept boxes, highest score first:
+::: {.slide title="代码里的非极大值抑制（NMS in code）"}
+`nms` 返回被留下的框的下标，得分最高的在最前面：
 
 @anchor-predicting-bounding-boxes-with-non-maximum-suppression-2
 :::
 
-::: {.slide title="Detection with NMS"}
-`multibox_detection`: invert offsets, run NMS, mark dropped boxes $-1$:
+::: {.slide title="带非极大值抑制的检测（Detection with NMS）"}
+`multibox_detection`：把偏移量反过来，运行非极大值抑制，并把被丢掉的框标成 $-1$：
 
 @anchor-predicting-bounding-boxes-with-non-maximum-suppression-3
 :::
 
-::: {.slide title="NMS demo"}
-Four overlapping predictions. A lower-score box on the same
-object should disappear; one on a different object survives:
+::: {.slide title="非极大值抑制的演示（NMS demo）"}
+四个互相重叠的预测。同一个物体上得分较低的框应当消失；另一个物体上的框则留下来：
 
 @anchor-predicting-bounding-boxes-with-non-maximum-suppression-4
 :::
 
-::: {.slide title="NMS demo (cont.)"}
-All four predictions before NMS: three dog boxes and one cat box.
+::: {.slide title="非极大值抑制的演示（续）（NMS demo (cont.)）"}
+非极大值抑制之前的全部四个预测：三个狗的框，一个猫的框。
 
 @anchor-predicting-bounding-boxes-with-non-maximum-suppression-5
 :::
 
-::: {.slide title="End-to-end output"}
-Each output row is `(class_id, confidence, x1, y1, x2, y2)`.
-Rows with class `-1` have been suppressed or filtered out;
-the remaining rows are the detector's final boxes.
+::: {.slide title="端到端的输出（End-to-end output）"}
+输出的每一行是 `(class_id, confidence, x1, y1, x2, y2)`。类别为 `-1` 的行已经被抑制或滤掉；剩下的行就是检测器最终的框。
 
 @anchor-predicting-bounding-boxes-with-non-maximum-suppression-6
 :::
 
-::: {.slide title="End-to-end output (cont.)"}
-Drawing only the surviving boxes leaves one box per object:
+::: {.slide title="端到端的输出（续）（End-to-end output (cont.)）"}
+只画那些留下来的框，每个物体就剩下一个框：
 
 @anchor-predicting-bounding-boxes-with-non-maximum-suppression-7
 :::
 
-::: {.slide title="Recap"}
-- Anchor boxes = densely tiled candidate rectangles; the
-  network predicts class + offset per anchor.
-- IoU drives ground-truth assignment.
-- Offset parameterization (center delta normalized by
-  width, log-scale for size) is what makes regression
-  stable.
-- NMS at inference time prunes redundant high-scoring
-  predictions to one box per object.
-- This whole pipeline is the substrate for SSD (next deck)
-  and the RPN inside Faster R-CNN.
+::: {.slide title="回顾（Recap）"}
+- 锚框，就是密铺的候选矩形；网络对每个锚框预测类别和偏移量。
+- 交并比驱动真实框的指派。
+- 偏移量的参数化（中心位移按宽度归一化，大小用对数尺度）使回归（regression）保持稳定。
+- 推理时的非极大值抑制，把多余的高分预测修剪成每个物体一个框。
+- 整条流水线（pipeline）是 SSD（下一组幻灯片）以及 Faster R-CNN 内部区域候选网络的基底。
 :::

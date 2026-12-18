@@ -1,37 +1,11 @@
-# Object Detection and Bounding Boxes
+# 目标检测与边界框（Object Detection and Bounding Boxes）
 :label:`sec_bbox`
 
+在前面的各节里（例如 :numref:`sec_alexnet`--:numref:`sec_googlenet`），我们介绍了各种用于图像分类（image classification）的模型（model）。在图像分类任务中，我们假定图像里只有*一个*主要物体，并且只关心如何识别它的类别（category）。然而，我们感兴趣的图像里常常有*多个*物体。我们不仅想知道它们的类别，还想知道它们在图像中的具体位置。在计算机视觉（computer vision）里，这样的任务称为*目标检测*（object detection）（或*目标识别*（object recognition））。
 
-In earlier sections (e.g., :numref:`sec_alexnet`--:numref:`sec_googlenet`),
-we introduced various models for image classification.
-In image classification tasks,
-we assume that there is only *one*
-major object
-in the image and we only focus on how to 
-recognize its category.
-However, there are often *multiple* objects
-in the image of interest.
-We not only want to know their categories, but also their specific positions in the image.
-In computer vision, we refer to such tasks as *object detection* (or *object recognition*).
+目标检测已经广泛用在许多领域。例如，自动驾驶需要检测所拍摄的视频图像里车辆、行人、道路和障碍物的位置，据此规划行驶路线。此外，机器人在一个环境里导航时，也可以用这项技术检测并定位感兴趣的物体。还有，安防系统可能需要检测异常物体，例如闯入者或炸弹。
 
-Object detection has been
-widely applied in many fields.
-For example, self-driving needs to plan 
-traveling routes
-by detecting the positions
-of vehicles, pedestrians, roads, and obstacles in the captured video images.
-Besides,
-robots may use this technique
-to detect and localize objects of interest
-throughout its navigation of an environment.
-Moreover,
-security systems
-may need to detect abnormal objects, such as intruders or bombs.
-
-In the next few sections, we will introduce 
-several deep learning methods for object detection.
-We will begin with an introduction
-to *positions* (or *locations*) of objects.
+在接下来的几节里，我们将介绍若干用于目标检测的深度学习（deep learning）方法。我们先从物体的*位置*（position）（或*所在之处*（location））讲起。
 
 ```{.python .input #bounding-box-object-detection-and-bounding-boxes-1}
 #@tab mxnet
@@ -77,8 +51,7 @@ from d2l import jax as d2l
 from mxnet import image
 ```
 
-We will load the sample image to be used in this section. We can see that there is a dog on the left side of the image and a cat on the right.
-They are the two major objects in this image.
+我们将加载本节要用的示例图像。可以看到，图像左侧是一只狗，右侧是一只猫。它们是这张图像里的两个主要物体。
 
 ```{.python .input #bounding-box-object-detection-and-bounding-boxes-2}
 #@tab mxnet
@@ -94,22 +67,11 @@ img = d2l.plt.imread('../img/catdog.jpg')
 d2l.plt.imshow(img);
 ```
 
-## Bounding Boxes
+## 边界框（Bounding Boxes）
 
+在目标检测里，我们通常用一个*边界框*（bounding box）来描述物体的空间位置。边界框是矩形的，由矩形左上角的 $x$ 与 $y$ 坐标，以及右下角的同样坐标共同确定。另一种常用的边界框表示，是边界框中心的 $(x, y)$ 轴坐标，再加上框的宽和高。
 
-In object detection,
-we usually use a *bounding box* to describe the spatial location of an object.
-The bounding box is rectangular, which is determined by the $x$ and $y$ coordinates of the upper-left corner of the rectangle and the such coordinates of the lower-right corner. 
-Another commonly used bounding box representation is the $(x, y)$-axis
-coordinates of the bounding box center, and the width and height of the box.
-
-Here we define functions to convert between these two
-representations:
-`box_corner_to_center` converts from the two-corner
-representation to the center-width-height representation,
-and `box_center_to_corner` vice versa.
-The input argument `boxes` should be a two-dimensional tensor of
-shape ($n$, 4), where $n$ is the number of bounding boxes.
+这里定义两个函数，用来在这两种表示之间转换：`box_corner_to_center` 把两角表示转换成中心–宽–高表示，`box_center_to_corner` 则做相反的转换。输入参数 `boxes` 应当是一个形状（shape）为（$n$，4）的二维张量（tensor），其中 $n$ 是边界框的个数。
 
 ```{.python .input #bounding-box-bounding-boxes-1}
 #@save
@@ -135,27 +97,21 @@ def box_center_to_corner(boxes):
     return boxes
 ```
 
-We will define the bounding boxes of the dog and the cat in the image based
-on the coordinate information.
-The origin of the coordinates in the image
-is the upper-left corner of the image, and to the right and down are the
-positive directions of the $x$ and $y$ axes, respectively.
+我们将根据坐标信息，定义图像中狗和猫的边界框。图像坐标的原点是图像的左上角，向右、向下分别是 $x$ 轴和 $y$ 轴的正方向。
 
 ```{.python .input #bounding-box-bounding-boxes-2}
 # Here `bbox` is the abbreviation for bounding box
 dog_bbox, cat_bbox = [60.0, 45.0, 378.0, 516.0], [400.0, 112.0, 655.0, 493.0]
 ```
 
-We can verify the correctness of the two
-bounding box conversion functions by converting twice.
+把边界框转换两次，就可以检验这两个转换函数是否正确。
 
 ```{.python .input #bounding-box-bounding-boxes-3}
 boxes = d2l.tensor((dog_bbox, cat_bbox))
 box_center_to_corner(box_corner_to_center(boxes)) == boxes
 ```
 
-Let's draw the bounding boxes in the image to check if they are accurate.
-Before drawing, we will define a helper function `bbox_to_rect`. It represents the bounding box in the bounding box format of the  `matplotlib` package.
+我们把边界框画到图像上，检查它们是否准确。画图之前，先定义一个辅助函数 `bbox_to_rect`。它用 `matplotlib` 包的边界框格式来表示边界框。
 
 ```{.python .input #bounding-box-bounding-boxes-4}
 #@save
@@ -169,8 +125,7 @@ def bbox_to_rect(bbox, color):
         fill=False, edgecolor=color, linewidth=2)
 ```
 
-After adding the bounding boxes on the image,
-we can see that the main outline of the two objects is basically inside the two boxes.
+在图像上加上边界框之后可以看到，两个物体的主要轮廓基本上都落在这两个框里。
 
 ```{.python .input #bounding-box-bounding-boxes-5}
 fig = d2l.plt.imshow(img)
@@ -178,61 +133,54 @@ fig.axes.add_patch(bbox_to_rect(dog_bbox, 'blue'))
 fig.axes.add_patch(bbox_to_rect(cat_bbox, 'red'));
 ```
 
-## Summary
+## 小结
 
-* Object detection not only recognizes all the objects of interest in the image, but also their positions. The position is generally represented by a rectangular bounding box.
-* We can convert between two commonly used bounding box representations.
+* 目标检测不仅要识别图像中所有感兴趣的物体，还要识别它们的位置。位置通常表示为一个矩形边界框。
+* 我们可以在两种常用的边界框表示之间互相转换。
 
-## Exercises
 
-1. Find another image and try to label a bounding box that contains the object. Compare labeling bounding boxes and categories: which usually takes longer?
-1. Why is the innermost dimension of the input argument `boxes` of `box_corner_to_center` and `box_center_to_corner` always 4?
-1. Data augmentation for object detection must transform the boxes together with the image. Let the image have width $W$ and height $H$.
-    1. Show that flipping the image left to right maps the box $(x_1, y_1, x_2, y_2)$ to $(W - x_2, y_1, W - x_1, y_2)$, and that rotating it by 90 degrees counterclockwise maps the box to $(y_1, W - x_2, y_2, W - x_1)$ in an image of width $H$ and height $W$. Why do the corners have to be reordered?
-    1. Implement both maps for a tensor `boxes` of shape ($n$, 4). Apply them to `dog_bbox` and `cat_bbox`, and draw the results with `bbox_to_rect` on the flipped image `img[:, ::-1]` and on the rotated image `img.transpose(1, 0, 2)[::-1]` to check them.
-1. Suppose that an annotator places each of the four corner coordinates $x_1, y_1, x_2, y_2$ with an independent error of standard deviation $\sigma$ pixels. Write `box_corner_to_center` as a $4 \times 4$ matrix acting on $(x_1, y_1, x_2, y_2)^\top$, and use it to show that the center coordinates have standard deviation $\sigma/\sqrt{2}$, the width and height have standard deviation $\sqrt{2}\sigma$, and the center is uncorrelated with the width and height. For the cat box and $\sigma = 5$ pixels, estimate to first order the relative standard deviation of the box area.
-1. An axis-aligned box describes a rotated object only loosely. Show that a rectangular object of width $a$ and height $b$, rotated by an angle $\theta \in [0, \pi/2]$, has a bounding box of width $a\cos\theta + b\sin\theta$ and height $a\sin\theta + b\cos\theta$. Show that the fraction of the box area covered by the object is smallest at $\theta = \pi/4$, where it equals $2ab/(a+b)^2$. Evaluate this for an elongated object such as a pen with $a = 4b$: what fraction of its box is background?
+## 练习
+
+1. 另找一张图像，试着标出一个包含物体的边界框。比较给边界框做标注和给类别做标注：哪一种通常更花时间？
+1. 为什么 `box_corner_to_center` 和 `box_center_to_corner` 的输入参数 `boxes`，其最里面的那一维总是 4？
+1. 目标检测的数据增广（data augmentation）必须把边界框和图像一起变换。设图像的宽为 $W$、高为 $H$。
+    1. 证明：把图像左右翻转，会把框 $(x_1, y_1, x_2, y_2)$ 映到 $(W - x_2, y_1, W - x_1, y_2)$；把它逆时针旋转 90 度，会把框映到一张宽为 $H$、高为 $W$ 的图像中的 $(y_1, W - x_2, y_2, W - x_1)$。为什么这些角点必须重新排序？
+    1. 对一个形状为（$n$，4）的张量 `boxes` 实现这两种映射。把它们用到 `dog_bbox` 和 `cat_bbox` 上，并用 `bbox_to_rect` 把结果画在翻转后的图像 `img[:, ::-1]` 以及旋转后的图像 `img.transpose(1, 0, 2)[::-1]` 上，以此来检验。
+1. 假设一位标注员（annotator）为四个角点坐标 $x_1, y_1, x_2, y_2$ 各自加上标准差为 $\sigma$ 个像素的独立误差。把 `box_corner_to_center` 写成作用在 $(x_1, y_1, x_2, y_2)^\top$ 上的一个 $4 \times 4$ 矩阵，并用它证明：中心坐标的标准差是 $\sigma/\sqrt{2}$，宽和高的标准差是 $\sqrt{2}\sigma$，而且中心与宽、高都不相关。对猫的框，取 $\sigma = 5$ 个像素，到一阶为止估计框面积的相对标准差。
+1. 轴对齐的框只能松散地描述一个旋转之后的物体。证明：宽为 $a$、高为 $b$ 的矩形物体，旋转一个角度 $\theta \in [0, \pi/2]$ 之后，其边界框的宽为 $a\cos\theta + b\sin\theta$、高为 $a\sin\theta + b\cos\theta$。证明：物体覆盖框面积的比例在 $\theta = \pi/4$ 时最小，此时等于 $2ab/(a+b)^2$。对一支笔这样的细长物体，取 $a = 4b$，计算这个比例：它的框里有多大一部分是背景？
 
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/369)
+[讨论](https://d2l.discourse.group/t/369)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/1527)
+[讨论](https://d2l.discourse.group/t/1527)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/1527)
+[讨论](https://d2l.discourse.group/t/1527)
 :end_tab:
 
 :begin_tab:`tensorflow`
-[Discussions](https://d2l.discourse.group/t/1527)
+[讨论](https://d2l.discourse.group/t/1527)
 :end_tab:
 
 <!-- slides -->
 
-::: {.slide title="Bounding Boxes"}
-Image classification answers "what's in the image". **Object
-detection** answers "what's in the image *and where*" —
-locate one or more objects and return both class labels and
-bounding boxes.
+::: {.slide title="边界框（Bounding Boxes）"}
+图像分类回答“图像里有什么”。**目标检测**回答“图像里有什么，以及*在哪里*”——定位一个或多个物体，并同时返回类别标签（label）和边界框。
 
-A **bounding box** is a rectangle. Two equivalent
-parameterizations:
+**边界框**是一个矩形。两种等价的参数化（parameterization）：
 
-- **Corner**: $(x_1, y_1, x_2, y_2)$ — top-left and
-  bottom-right.
-- **Center**: $(c_x, c_y, w, h)$ — center plus width and
-  height.
+- **角点**：$(x_1, y_1, x_2, y_2)$——左上角和右下角。
+- **中心**：$(c_x, c_y, w, h)$——中心，再加上宽和高。
 
-Models predict one or the other; we need conversion
-helpers. This deck sets up the basic plumbing; later
-sections build SSD and R-CNN on top.
+模型预测其中的一种；我们需要用来转换的辅助函数。这一组幻灯片先把这些基本工具备好；后面各节在此之上搭建单发多框检测（single shot multibox detection, SSD）和区域卷积神经网络（region-based CNN, R-CNN）。
 :::
 
-::: {.slide title="A sample image"}
-One image with a dog and a cat; we will annotate both:
+::: {.slide title="一张示例图像（A sample image）"}
+一张图像里有一只狗和一只猫；我们把两者都标出来：
 
 @bounding-box-object-detection-and-bounding-boxes-1
 
@@ -241,11 +189,8 @@ One image with a dog and a cat; we will annotate both:
 @bounding-box-object-detection-and-bounding-boxes-2
 :::
 
-::: {.slide title="Box format conversion"}
-`box_corner_to_center` and `box_center_to_corner` —
-inverses of each other. Useful because some loss functions
-prefer center coords and some IoU code prefers corner
-coords:
+::: {.slide title="框格式的转换（Box format conversion）"}
+`box_corner_to_center` 和 `box_center_to_corner` 互为逆运算。它们之所以有用，是因为有的损失函数（loss function）更喜欢中心坐标，有的交并比（intersection over union, IoU）代码更喜欢角点坐标：
 
 $$
 c_x=\frac{x_1+x_2}{2},\quad
@@ -256,16 +201,14 @@ $$
 @-bounding-box-bounding-boxes-1[1-10]
 :::
 
-::: {.slide title="Box format conversion (cont.)"}
-The inverse map, from center to corner coordinates:
+::: {.slide title="框格式的转换（续）（Box format conversion (cont.)）"}
+从中心坐标回到角点坐标的逆映射：
 
 @-bounding-box-bounding-boxes-1[13-21]
 :::
 
-::: {.slide title="Annotating an image"}
-Label dog and cat with hand-picked boxes; verify the
-conversion is round-trip exact. The visual check catches the
-most common bug: swapped width/height or x/y coordinates.
+::: {.slide title="为图像做标注（Annotating an image）"}
+用手工挑出的框给狗和猫做标注，并验证这种转换来回一次之后严格相等。目视检查能抓住最常见的错误：把宽和高对调，或者把 x 坐标和 y 坐标对调。
 
 @bounding-box-bounding-boxes-2
 
@@ -274,27 +217,21 @@ most common bug: swapped width/height or x/y coordinates.
 @bounding-box-bounding-boxes-3
 :::
 
-::: {.slide title="Drawing boxes"}
-A small helper to render a list of `(x1, y1, x2, y2)` boxes
-on a matplotlib axis. We'll reuse it everywhere in this
-chapter:
+::: {.slide title="绘制边界框（Drawing boxes）"}
+一个小的辅助函数，用来在 matplotlib 的坐标轴上画出一组 `(x1, y1, x2, y2)` 框。本章后面会反复用到它：
 
 @bounding-box-bounding-boxes-4
 :::
 
-::: {.slide title="Drawing boxes (cont.)"}
-Both boxes drawn on the image; they should frame the dog and
-the cat tightly:
+::: {.slide title="绘制边界框（续）（Drawing boxes (cont.)）"}
+两个框都画在图像上；它们应当紧紧框住这只狗和这只猫：
 
 @bounding-box-bounding-boxes-5
 :::
 
-::: {.slide title="Recap"}
-- Bounding box: a rectangle pinning down where an object is.
-- Two parameterizations — corner and center; conversion
-  is a 4-line affine.
-- Detection ground truth = (class, box) per object.
-- Drawing helpers established here are reused by anchor
-  generation, NMS visualization, and SSD demo throughout
-  this chapter.
+::: {.slide title="回顾（Recap）"}
+- 边界框：一个矩形，用来钉住物体在哪里。
+- 两种参数化——角点和中心；两者的转换是一个四行的仿射变换。
+- 检测的真实（ground truth）等于每个物体一对（类别，框）。
+- 这里建立的绘制辅助函数，会在本章后面生成锚框（anchor box）、做非极大值抑制（non-maximum suppression, NMS）的可视化，以及 SSD 的演示时反复使用。
 :::

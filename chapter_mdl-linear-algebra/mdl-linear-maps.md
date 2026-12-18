@@ -1,51 +1,15 @@
-# Matrices as Linear Maps
+# 矩阵作为线性映射（Matrices as Linear Maps）
 :label:`sec_mdl-linear-maps`
 
-In :numref:`sec_mdl-geometry-linear-algebraic-ops` we read a matrix--vector
-product $\mathbf{A}\mathbf{x}$ one row at a time: entry $i$ is the dot product
-of row $i$ with $\mathbf{x}$, a single hyperplane test. That row view tells us
-what a matrix computes for one input vector, but it hides what the matrix does
-to the entire input space at once. In particular, it does not tell us whether
-the map preserves information or throws it away, and whether its effect can ever
-be undone.
+在 :numref:`sec_mdl-geometry-linear-algebraic-ops` 中，我们一行一行地阅读矩阵–向量积 $\mathbf{A}\mathbf{x}$：第 $i$ 个分量（entry）是第 $i$ 行与 $\mathbf{x}$ 的点积（dot product），也就是一次超平面（hyperplane）检验。这种行的看法告诉我们，一个矩阵（matrix）对一个输入向量（vector）算出什么，却掩盖了这个矩阵一下子对整个输入空间做了什么。特别是，它并不告诉我们这个映射是保留信息还是把它丢掉，以及它的效果究竟能否被撤销。
 
-This question comes up as soon as a neural network layer is narrower than its
-input. A fully connected layer mapping the 784 pixels of a Fashion-MNIST image
-to 256 hidden features is a $256 \times 784$ matrix. Because its output holds
-fewer numbers than its input, it must collapse space: by a count we will make
-precise shortly, at least $784 - 256 = 528$ independent input directions are
-sent to zero, so distinct images can produce identical features before any
-nonlinearity even sees them.
+这个问题一出现，就是因为神经网络（neural network）的一层（layer）比它的输入更窄。一个全连接层（fully connected layer）把 Fashion-MNIST 图像的 $784$ 个像素映射到 $256$ 个隐藏特征（feature），它是一个 $256 \times 784$ 矩阵。因为它的输出所含的数比输入少，它必须塌缩空间：按我们片刻后要精确做出的计数，至少有 $784 - 256 = 528$ 个线性无关（linearly independent）的输入方向被送到零，因此不同的图像可以产生相同的特征，哪怕任何非线性（nonlinearity）还没看见它们。
 
-Even a square matrix can lose information. Consider the running matrix of this
-chapter,
-$\mathbf{A} = \left(\begin{smallmatrix}1 & 2\\ -1 & 3\end{smallmatrix}\right)$.
-It sends $(2, -1)$ to $(0, -5)$, and there is another matrix that sends
-$(0, -5)$ right back to $(2, -1)$. In fact, that second matrix undoes
-$\mathbf{A}$ on every input, so $\mathbf{A}$ loses nothing. Contrast this with
-$\mathbf{B} = \left(\begin{smallmatrix}2 & 1\\ 4 & 2\end{smallmatrix}\right)$,
-which sends both $(1, 1)$ and $(0, 3)$ to $(3, 6)$. Given only the output
-$(3, 6)$, we have no way to tell which input produced it, so no matrix can
-reverse $\mathbf{B}$.
+即便一个方阵（square matrix）也会丢失信息。考虑本章的贯穿矩阵 $\mathbf{A} = \left(\begin{smallmatrix}1 & 2\\ -1 & 3\end{smallmatrix}\right)$。它把 $(2, -1)$ 送到 $(0, -5)$，而且存在另一个矩阵把 $(0, -5)$ 正好送回 $(2, -1)$。事实上，第二个矩阵在每一个输入上都撤销 $\mathbf{A}$，因此 $\mathbf{A}$ 什么也不丢失。与此对照，$\mathbf{B} = \left(\begin{smallmatrix}2 & 1\\ 4 & 2\end{smallmatrix}\right)$ 把 $(1, 1)$ 和 $(0, 3)$ 都送到 $(3, 6)$。只给定输出 $(3, 6)$，我们无法分辨是哪个输入产生了它，因此没有任何矩阵能够把 $\mathbf{B}$ 反过来。
 
-Whether a linear map can be undone determines whether a layer discards
-information, whether a linear system has a unique solution, and how a
-probability density rescales under a change of variables
-(:numref:`subsec_mdl-change-of-variables`). To answer this question cleanly, we
-shift from rows to columns. Column $j$ of a matrix is simply where it sends the
-$j$-th coordinate axis, and those images alone fix the entire map. Counting how
-many columns are linearly independent tells us how many input dimensions survive
-the map, while measuring the signed volume of the transformed unit cube gives a
-single number that detects whether any dimension was lost. We develop both ideas
-first in two dimensions, where every statement is a picture, and then extend
-them to $n$ dimensions.
+一个线性映射（linear map）能否被撤销，决定了一层是否丢掉信息，一个线性方程组（linear system）是否有唯一解，以及一个概率密度（probability density）在变量替换（change of variables）下如何重缩放（:numref:`subsec_mdl-change-of-variables`）。为了干净地回答这个问题，我们从行转到列。一个矩阵的第 $j$ 列，就是它把第 $j$ 条坐标轴送到的地方，而仅仅这些像就确定了整个映射。数一数有多少列线性无关，就告诉我们有多少输入维数（dimension）在这个映射下幸存；而度量变换后的单位立方体的带符号体积（signed volume），则给出单独一个数，用来检测是否有任何一维丢失了。我们先在二维中发展这两个想法，那里每一条陈述都是一幅图，然后再把它们推广到 $n$ 维。
 
-Three results organize the section: the balance between surviving and collapsed
-dimensions, the exact conditions under which a square matrix has an inverse, and
-the rule for how volume scaling behaves when two maps are composed. The general
-$n$-dimensional construction of the determinant
-(:numref:`subsec_mdl-determinant-general`) is the most technical part and can
-be skimmed on a first reading.
+有三个结果组织着本节：幸存的维与塌缩的维之间的平衡，一个方阵拥有逆（inverse）的精确条件，以及两个映射复合（composition）时体积缩放如何表现的规则。行列式（determinant）的一般 $n$ 维构造（:numref:`subsec_mdl-determinant-general`）是技术性最强的部分，初读时可以略过。
 
 ```{.python .input #mdl-linear-maps-matrices-as-linear-maps}
 #@tab mxnet
@@ -67,16 +31,12 @@ import numpy as np
 import numpy as np
 ```
 
-## Linear Maps
+## 线性映射（Linear Maps）
 
-### Columns as Images of the Axes
+### 列作为坐标轴的像（Columns as Images of the Axes）
 :label:`subsec_mdl-column-view`
 
-A matrix acts on infinitely many input vectors, yet it is stored as a finite
-table of numbers. How can just four numbers fix the output for every vector in
-the plane? Take a $2 \times 2$ matrix $\mathbf{A}$ with entries $p, q, r, s$
-and apply it to $\mathbf{x} = (x, y)$. Collecting the terms that multiply $x$
-and those that multiply $y$ gives
+一个矩阵作用在无穷多个输入向量上，它却被存成一张有限的数表。仅仅四个数，如何能确定平面上每一个向量的输出？取一个分量为 $p, q, r, s$ 的 $2 \times 2$ 矩阵 $\mathbf{A}$，把它作用到 $\mathbf{x} = (x, y)$ 上。把乘 $x$ 的项和乘 $y$ 的项分别收集起来，得到
 
 $$
 \mathbf{A}\mathbf{x} = \begin{bmatrix}p & q \\ r & s\end{bmatrix}\begin{bmatrix}x \\ y\end{bmatrix}
@@ -85,92 +45,43 @@ $$
  = x\,\mathbf{A}\mathbf{e}_1 + y\,\mathbf{A}\mathbf{e}_2.
 $$
 
-Thus $\mathbf{A}\mathbf{x}$ is simply a weighted sum of the two columns of
-$\mathbf{A}$, using the coordinates of $\mathbf{x}$ as weights. Because
-$\mathbf{A}\mathbf{e}_1 = (p, r)$ and $\mathbf{A}\mathbf{e}_2 = (q, s)$, the
-columns are the images of the standard basis vectors $\mathbf{e}_1 = (1, 0)$
-and $\mathbf{e}_2 = (0, 1)$. Once we know where those two axes land, the image
-of every other vector in the plane is completely determined.
+因此 $\mathbf{A}\mathbf{x}$ 不过是 $\mathbf{A}$ 的两列的一个加权和（weighted sum），权重就是 $\mathbf{x}$ 的坐标。因为 $\mathbf{A}\mathbf{e}_1 = (p, r)$ 且 $\mathbf{A}\mathbf{e}_2 = (q, s)$，这两列就是标准基（standard basis）向量 $\mathbf{e}_1 = (1, 0)$ 与 $\mathbf{e}_2 = (0, 1)$ 的像。一旦我们知道这两条轴落到哪里，平面上每一个其他向量的像就完全确定了。
 
-For our running matrix ($p = 1$, $q = 2$, $r = -1$, $s = 3$), the two axes go
-to $\mathbf{A}\mathbf{e}_1 = (1, -1)$ and $\mathbf{A}\mathbf{e}_2 = (2, 3)$.
-Since the input $\mathbf{v} = (2, -1)$ is $2\mathbf{e}_1 - \mathbf{e}_2$, its
-image is the exact same combination of the columns:
+对我们的贯穿矩阵（$p = 1$，$q = 2$，$r = -1$，$s = 3$），两条轴去到 $\mathbf{A}\mathbf{e}_1 = (1, -1)$ 与 $\mathbf{A}\mathbf{e}_2 = (2, 3)$。因为输入 $\mathbf{v} = (2, -1)$ 是 $2\mathbf{e}_1 - \mathbf{e}_2$，它的像就是这两列的同一个组合：
 
 $$
 \mathbf{A}\mathbf{v} = 2\,(1, -1) - (2, 3) = (0, -5).
 $$
 
-Checking by rows confirms the result: $(1, 2)\cdot(2, -1) = 0$ and
-$(-1, 3)\cdot(2, -1) = -5$. Both views compute the same product, but the column
-view lets us see what $\mathbf{A}$ does to the entire plane at once.
-:numref:`fig_mdl-la-linear-map` illustrates this geometry: the unit square
-spanned by $\mathbf{e}_1$ and $\mathbf{e}_2$ is carried to the parallelogram
-spanned by the two columns, and the grid point $\mathbf{v}$ lands on the
-corresponding point $\mathbf{A}\mathbf{v}$ of the transformed grid.
+按行检验确认了这个结果：$(1, 2)\cdot(2, -1) = 0$，$(-1, 3)\cdot(2, -1) = -5$。两种看法算出同一个乘积，但列的看法让我们一下子看见 $\mathbf{A}$ 对整个平面做了什么。:numref:`fig_mdl-la-linear-map` 画出了这个几何：由 $\mathbf{e}_1$ 与 $\mathbf{e}_2$ 张成（span）的单位正方形被带到由两列张成的平行四边形上，网格点 $\mathbf{v}$ 落到变换后网格上对应的点 $\mathbf{A}\mathbf{v}$。
 
-![The running matrix $\mathbf{A} = \left(\begin{smallmatrix}1 & 2\\ -1 & 3\end{smallmatrix}\right)$ acting on the plane. (a) The input grid, shaded unit square, basis vectors, and input $\mathbf{v} = (2, -1)$. (b) Its image: $\mathbf{e}_1$ goes to $(1, -1)$, $\mathbf{e}_2$ to $(2, 3)$, and $\mathbf{v}$ to $(0, -5)$. Lines remain lines, the origin stays fixed, and equally spaced points stay equally spaced. The shaded square maps to the shaded parallelogram, whose area leads to the determinant. Panel (b) is drawn at one-third the scale of (a).](../img/mdl-la-linear-map.svg)
+![贯穿矩阵 $\mathbf{A} = \left(\begin{smallmatrix}1 & 2\\ -1 & 3\end{smallmatrix}\right)$ 作用在平面上。(a) 输入网格、涂了阴影的单位正方形、基向量，以及输入 $\mathbf{v} = (2, -1)$。(b) 它的像：$\mathbf{e}_1$ 去到 $(1, -1)$，$\mathbf{e}_2$ 去到 $(2, 3)$，$\mathbf{v}$ 去到 $(0, -5)$。直线仍是直线，原点（origin）保持不动，等间距的点仍等间距。涂了阴影的正方形映成涂了阴影的平行四边形，其面积通向行列式。幅 (b) 按 (a) 的三分之一比例绘制。](../img/mdl-la-linear-map.svg)
 :label:`fig_mdl-la-linear-map`
 
-The same column picture holds in any dimension. An $m \times n$ matrix maps
-vectors in $\mathbb{R}^n$ to vectors in $\mathbb{R}^m$, and it is *linear*:
+同一幅列的图景在任意维度中都成立。一个 $m \times n$ 矩阵把 $\mathbb{R}^n$ 中的向量映到 $\mathbb{R}^m$ 中的向量，并且它是*线性*的：
 
 $$
 \mathbf{A}(\alpha\mathbf{x} + \beta\mathbf{y}) = \alpha\,\mathbf{A}\mathbf{x} + \beta\,\mathbf{A}\mathbf{y}
 \quad \textrm{for all } \mathbf{x}, \mathbf{y} \in \mathbb{R}^n \textrm{ and } \alpha, \beta \in \mathbb{R}.
 $$
 
-In words, the image of a weighted sum is the same weighted sum of the images.
-Writing any input as $\mathbf{x} = \sum_j x_j \mathbf{e}_j$ gives
-$\mathbf{A}\mathbf{x} = \sum_j x_j\,\mathbf{A}\mathbf{e}_j$, where multiplying
-by $\mathbf{e}_j$ picks out column $j$. Conversely, every map
-$f : \mathbb{R}^n \to \mathbb{R}^m$ that satisfies this linearity rule can be
-written as a matrix whose $j$-th column is $f(\mathbf{e}_j)$, because
-$f(\mathbf{x}) = f(\sum_j x_j\mathbf{e}_j) = \sum_j x_j f(\mathbf{e}_j)$.
-Linear maps from $\mathbb{R}^n$ to $\mathbb{R}^m$ and $m \times n$ matrices
-are therefore two ways of describing the same object.
+用话说，一个加权和的像，就是这些像的同一个加权和。把任意输入写成 $\mathbf{x} = \sum_j x_j \mathbf{e}_j$，就得到 $\mathbf{A}\mathbf{x} = \sum_j x_j\,\mathbf{A}\mathbf{e}_j$，其中乘上 $\mathbf{e}_j$ 就挑出第 $j$ 列。反过来，每一个满足这条线性规则的映射 $f : \mathbb{R}^n \to \mathbb{R}^m$，都可以写成一个矩阵，它的第 $j$ 列是 $f(\mathbf{e}_j)$，因为 $f(\mathbf{x}) = f(\sum_j x_j\mathbf{e}_j) = \sum_j x_j f(\mathbf{e}_j)$。因此，从 $\mathbb{R}^n$ 到 $\mathbb{R}^m$ 的线性映射，与 $m \times n$ 矩阵，是描述同一个对象的两种方式。
 
-Linearity is also what keeps the grid in :numref:`fig_mdl-la-linear-map`
-looking like a grid. Every line $\mathbf{p} + t\mathbf{u}$ maps to
-$\mathbf{A}\mathbf{p} + t\,\mathbf{A}\mathbf{u}$, which is again a line (or a
-single point if $\mathbf{A}\mathbf{u} = \mathbf{0}$), and the origin never
-moves: $\mathbf{A}\mathbf{0} = \mathbf{0}$.
+线性也是 :numref:`fig_mdl-la-linear-map` 中的网格看起来仍像网格的原因。每一条直线 $\mathbf{p} + t\mathbf{u}$ 都映到 $\mathbf{A}\mathbf{p} + t\,\mathbf{A}\mathbf{u}$，这仍是一条直线（如果 $\mathbf{A}\mathbf{u} = \mathbf{0}$，就缩成单独一个点），而原点从不移动：$\mathbf{A}\mathbf{0} = \mathbf{0}$。
 
-Nothing here requires the matrix to be square. A $2 \times 3$ matrix maps
-$\mathbb{R}^3$ into the span of its three columns in $\mathbb{R}^2$, filling
-the whole output plane as long as at least two columns are linearly
-independent. Going the other way, a $3 \times 2$ matrix maps the plane into
-$\mathbb{R}^3$, where its outputs form a plane through the origin, a line, or
-the origin alone, depending on its two columns. Every fully connected layer in
-a neural network is a rectangular map of this kind, followed by a bias shift
-and a nonlinearity.
+这里没有任何东西要求矩阵是方的。一个 $2 \times 3$ 矩阵把 $\mathbb{R}^3$ 映进它的三列在 $\mathbb{R}^2$ 中的张成，只要至少有两列线性无关，就填满整个输出平面。反过来，一个 $3 \times 2$ 矩阵把平面映进 $\mathbb{R}^3$，它的输出构成一张过原点的平面、一条直线，或单独一个原点，取决于它的两列。神经网络中的每一个全连接层都是这种矩形映射，后面跟着一次偏置（bias）平移（translation）和一次非线性。
 
-To build visual intuition, :numref:`fig_mdl-la-map-gallery` displays six
-$2 \times 2$ matrices through their effect on the unit square. A $90^\circ$
-counter-clockwise rotation sends $\mathbf{e}_1$ to $\mathbf{e}_2$ and
-$\mathbf{e}_2$ to $-\mathbf{e}_1$, so its columns are $(0, 1)$ and $(-1, 0)$.
-A horizontal shear leaves $\mathbf{e}_1$ untouched and tilts $\mathbf{e}_2$ to
-$(1, 1)$, sliding every horizontal line sideways in proportion to its height.
-The last two panels are qualitatively different: they lose a dimension,
-flattening the entire square, and with it the entire plane, onto a single line.
+为了建立视觉直觉，:numref:`fig_mdl-la-map-gallery` 通过六个 $2 \times 2$ 矩阵对单位正方形的作用来展示它们。一次 $90^\circ$ 的逆时针旋转把 $\mathbf{e}_1$ 送到 $\mathbf{e}_2$，把 $\mathbf{e}_2$ 送到 $-\mathbf{e}_1$，因此它的列是 $(0, 1)$ 与 $(-1, 0)$。一次水平剪切（shear）让 $\mathbf{e}_1$ 不动，并把 $\mathbf{e}_2$ 倾斜到 $(1, 1)$，使每一条水平线按其高度成比例地向侧面滑动。最后两幅在性质上不同：它们丢掉一维，把整个正方形，连同整个平面，压平到单独一条直线上。
 
-![Six ways a $2 \times 2$ matrix can transform the unit square (dashed). In each panel, the arrows show the columns, which are the images of $\mathbf{e}_1$ (blue) and $\mathbf{e}_2$ (orange), and the shaded region is the image of the square. Panels (e) and (f) collapse the plane onto a line; in (f) both columns are $(1, 1)$.](../img/mdl-la-map-gallery.svg)
+![一个 $2 \times 2$ 矩阵变换单位正方形（虚线）的六种方式。每一幅中，箭头表示列，它们是 $\mathbf{e}_1$（蓝色）与 $\mathbf{e}_2$（橙色）的像，涂了阴影的区域是正方形的像。幅 (e) 与 (f) 把平面塌缩到一条直线上；在 (f) 中两列都是 $(1, 1)$。](../img/mdl-la-map-gallery.svg)
 :label:`fig_mdl-la-map-gallery`
 
-One familiar operation is noticeably absent from this gallery: a translation
-$\mathbf{x} \mapsto \mathbf{x} + \mathbf{c}$ with $\mathbf{c} \neq \mathbf{0}$.
-Because it moves the origin, it is not linear. An affine layer
-$\mathbf{W}\mathbf{x} + \mathbf{b}$ in a neural network is therefore a linear
-map followed by a translation.
+有一种熟悉的运算在这组图里明显缺席：平移 $\mathbf{x} \mapsto \mathbf{x} + \mathbf{c}$，其中 $\mathbf{c} \neq \mathbf{0}$。因为它移动原点，所以它不是线性的。因此神经网络中的仿射层（affine layer） $\mathbf{W}\mathbf{x} + \mathbf{b}$ 是一个线性映射再跟着一次平移。
 
-### Composition
+### 复合（Composition）
 :label:`subsec_mdl-composition`
 
-Two linear layers placed back to back, with no nonlinearity between them,
-collapse into a single linear map. Which matrix represents that combined map?
-Let us test this on two concrete maps from :numref:`fig_mdl-la-map-gallery`:
-the $90^\circ$ rotation $\mathbf{R}_{90}$ and the shear $\mathbf{T}$ (named
-for how it tilts the vertical axis),
+两个线性层前后相接，中间没有非线性，就会塌缩成单独一个线性映射。哪一个矩阵表示这个合并后的映射？让我们在 :numref:`fig_mdl-la-map-gallery` 的两个具体映射上检验这一点：$90^\circ$ 旋转 $\mathbf{R}_{90}$，以及剪切 $\mathbf{T}$（这个名字来自它如何倾斜竖直轴），
 
 $$
 \mathbf{R}_{90} = \begin{bmatrix}0 & -1\\ 1 & 0\end{bmatrix},
@@ -178,14 +89,7 @@ $$
 \mathbf{T} = \begin{bmatrix}1 & 1\\ 0 & 1\end{bmatrix}.
 $$
 
-Both matrices will reappear throughout the chapter. Let us track where the
-standard basis vectors go under each ordering. If we shear first, $\mathbf{e}_1$
-stays at $(1, 0)$ and the rotation sends it to $(0, 1)$; meanwhile
-$\mathbf{e}_2$ shears to $(1, 1)$ and rotates to $(-1, 1)$. Thus "shear, then
-rotate" has columns $(0, 1)$ and $(-1, 1)$. In the opposite order, rotating
-sends $\mathbf{e}_1$ to $(0, 1)$, which the shear moves to $(1, 1)$, and sends
-$\mathbf{e}_2$ to $(-1, 0)$, which the shear leaves unchanged. The two
-composites are therefore
+这两个矩阵会在全章反复出现。让我们追踪标准基向量在每种顺序下去到哪里。如果先剪切，$\mathbf{e}_1$ 留在 $(1, 0)$，旋转把它送到 $(0, 1)$；与此同时 $\mathbf{e}_2$ 剪切到 $(1, 1)$，再旋转到 $(-1, 1)$。因此「先剪切，再旋转」的列是 $(0, 1)$ 与 $(-1, 1)$。在相反的顺序下，旋转把 $\mathbf{e}_1$ 送到 $(0, 1)$，剪切再把它移到 $(1, 1)$，并把 $\mathbf{e}_2$ 送到 $(-1, 0)$，剪切让它保持不变。因此两个复合是
 
 $$
 \textrm{shear, then rotate: }\begin{bmatrix}0 & -1\\ 1 & 1\end{bmatrix},
@@ -193,15 +97,12 @@ $$
 \textrm{rotate, then shear: }\begin{bmatrix}1 & -1\\ 1 & 0\end{bmatrix}.
 $$
 
-They are not the same map, as :numref:`fig_mdl-la-composition` makes clear.
+它们不是同一个映射，:numref:`fig_mdl-la-composition` 把这一点说清楚了。
 
-![The order of composition matters. (a) Applying the shear $\mathbf{T}$ (dotted outline) followed by the rotation $\mathbf{R}_{90}$ produces $\mathbf{R}_{90}\mathbf{T}$. (b) Applying the rotation (dotted outline) followed by the shear produces $\mathbf{T}\mathbf{R}_{90}$. The labels show the final images of $\mathbf{e}_1$ (blue) and $\mathbf{e}_2$ (orange). Matrix products are always read from right to left.](../img/mdl-la-composition.svg)
+![复合的顺序有关系。(a) 先施加剪切 $\mathbf{T}$（虚线轮廓），再施加旋转 $\mathbf{R}_{90}$，得到 $\mathbf{R}_{90}\mathbf{T}$。(b) 先施加旋转（虚线轮廓），再施加剪切，得到 $\mathbf{T}\mathbf{R}_{90}$。标签标出 $\mathbf{e}_1$（蓝色）与 $\mathbf{e}_2$（橙色）的最终的像。矩阵乘积始终从右向左读。](../img/mdl-la-composition.svg)
 :label:`fig_mdl-la-composition`
 
-Matrix multiplication is the algebraic rule that computes such composites. For
-any two matrices $\mathbf{A}$ and $\mathbf{B}$ whose dimensions match, apply
-$\mathbf{B}$ to $\mathbf{v}$, then $\mathbf{A}$ to the result, and inspect
-entry $i$:
+矩阵乘法（matrix multiplication）就是计算这种复合的代数规则。对任意两个维度相配的矩阵 $\mathbf{A}$ 与 $\mathbf{B}$，先把 $\mathbf{B}$ 作用到 $\mathbf{v}$ 上，再把 $\mathbf{A}$ 作用到结果上，并查看第 $i$ 个分量：
 
 $$
 \bigl(\mathbf{A}(\mathbf{B}\mathbf{v})\bigr)_i
@@ -212,27 +113,9 @@ $$
 $$
 :eqlabel:`eq_mdl-composition`
 
-Applying the two maps in sequence is identical to applying the single matrix
-$\mathbf{A}\mathbf{B}$, whose $(i, k)$ entry is the dot product of row $i$ of
-$\mathbf{A}$ with column $k$ of $\mathbf{B}$. Notice the order: the product
-$\mathbf{A}\mathbf{B}$ means "apply $\mathbf{B}$ first, then $\mathbf{A}$,"
-read from right to left just like function composition $f(g(x))$. Setting
-$\mathbf{v} = \mathbf{e}_j$ in :eqref:`eq_mdl-composition` also gives a useful
-column rule: column $j$ of $\mathbf{A}\mathbf{B}$ is $\mathbf{A}\mathbf{b}_j$,
-the image under $\mathbf{A}$ of column $j$ of $\mathbf{B}$. We will lean on
-this fact when we study the determinant.
+按顺序施加这两个映射，与施加单独一个矩阵 $\mathbf{A}\mathbf{B}$ 完全相同，后者的第 $(i, k)$ 个分量是 $\mathbf{A}$ 的第 $i$ 行与 $\mathbf{B}$ 的第 $k$ 列的点积。注意这个顺序：乘积 $\mathbf{A}\mathbf{B}$ 的意思是「先施加 $\mathbf{B}$，再施加 $\mathbf{A}$」，从右向左读，正如函数复合 $f(g(x))$。在 :eqref:`eq_mdl-composition` 中令 $\mathbf{v} = \mathbf{e}_j$，还给出一条有用的列规则：$\mathbf{A}\mathbf{B}$ 的第 $j$ 列是 $\mathbf{A}\mathbf{b}_j$，也就是 $\mathbf{B}$ 的第 $j$ 列在 $\mathbf{A}$ 下的像。我们研究行列式时会依靠这个事实。
 
-Seeing multiplication as composition explains its seemingly odd definition.
-The row-times-column formula is not an arbitrary convention; it is simply what
-composing two linear maps produces. It also makes the algebraic properties
-immediate. Matrix multiplication is associative,
-$(\mathbf{A}\mathbf{B})\mathbf{C} = \mathbf{A}(\mathbf{B}\mathbf{C})$, because
-function composition is associative: both sides apply $\mathbf{C}$, then
-$\mathbf{B}$, then $\mathbf{A}$. And it is not commutative in general, because
-performing two geometric operations in opposite orders usually leads to
-different results. In NumPy, matrix multiplication uses the `@` operator. Let
-us check that it reproduces both composites of the rotation and the shear
-(stored as `R90` and `S` below).
+把乘法看成复合，就解释了它那看似古怪的定义。行乘列的公式不是一条任意的约定；它不过是复合两个线性映射所产生的东西。这也使代数性质变得直接。矩阵乘法是结合（associative）的，$(\mathbf{A}\mathbf{B})\mathbf{C} = \mathbf{A}(\mathbf{B}\mathbf{C})$，因为函数复合是结合的：两边都是先施加 $\mathbf{C}$，再施加 $\mathbf{B}$，再施加 $\mathbf{A}$。而它一般不可交换（commutative），因为把两个几何运算按相反的顺序执行，通常得到不同的结果。在 NumPy 中，矩阵乘法使用 `@` 算符。让我们检验它复现了旋转与剪切的两个复合（下面存为 `R90` 与 `S`）。
 
 ```{.python .input #mdl-linear-maps-composition}
 R90 = np.array([[0.0, -1.0], [1.0, 0.0]])  # rotation by 90 degrees
@@ -241,53 +124,28 @@ print(R90 @ S)
 print(S @ R90)
 ```
 
-Of course, some pairs of matrices do commute. Two rotations in the plane
-commute, since rotating by $\phi$ and then by $\psi$ yields a rotation by
-$\phi + \psi$ in either order. Two diagonal matrices commute as well, since
-each scales the coordinate axes independently. Exercise
-:exref:`ex_mdl-linear-maps-commute-rotation` characterizes every $2 \times 2$
-matrix that commutes with $\mathbf{R}_{90}$.
+当然，有些矩阵对确实交换（commute）。平面上的两个旋转彼此交换，因为先转 $\phi$ 再转 $\psi$，无论哪种顺序，都得到转角 $\phi + \psi$ 的旋转。两个对角矩阵（diagonal matrix）也彼此交换，因为每一个都独立地缩放各条坐标轴。练习 :exref:`ex_mdl-linear-maps-commute-rotation` 刻画了每一个与 $\mathbf{R}_{90}$ 交换的 $2 \times 2$ 矩阵。
 
-### Orthogonal Matrices
+### 正交矩阵（Orthogonal Matrices）
 :label:`subsec_mdl-orthogonal-matrices`
 
-Some linear maps move space rigidly, leaving every length and every angle
-untouched. Which matrices have this property? Consider a counter-clockwise
-rotation by an angle $\phi$ in the plane. It sends $\mathbf{e}_1$ to
-$(\cos\phi, \sin\phi)$ and $\mathbf{e}_2$ to $(-\sin\phi, \cos\phi)$, so its
-matrix is
+有些线性映射刚性地移动空间，让每一个长度和每一个角度都不受触动。哪些矩阵具有这个性质？考虑平面上转角为 $\phi$ 的一次逆时针旋转。它把 $\mathbf{e}_1$ 送到 $(\cos\phi, \sin\phi)$，把 $\mathbf{e}_2$ 送到 $(-\sin\phi, \cos\phi)$，因此它的矩阵是
 
 $$
 \mathbf{R}_\phi = \begin{bmatrix}\cos\phi & -\sin\phi\\ \sin\phi & \cos\phi\end{bmatrix}.
 $$
 
-Its columns have unit length, $\sqrt{\cos^2\phi + \sin^2\phi} = 1$, and zero
-dot product, $-\cos\phi\sin\phi + \sin\phi\cos\phi = 0$. They are orthonormal,
-a condition we wrote in :numref:`sec_mdl-geometry-linear-algebraic-ops` as
-$\mathbf{R}_\phi^\top\mathbf{R}_\phi = \mathbf{I}$. Setting $\phi = 90^\circ$
-recovers $\mathbf{R}_{90}$, which sends $(3, 2)$ to $(-2, 3)$; both vectors
-have length $\sqrt{13}$. The reflection $\operatorname{diag}(1, -1)$ across
-the $x$-axis has orthonormal columns as well.
+它的列具有单位长度，$\sqrt{\cos^2\phi + \sin^2\phi} = 1$，并且点积为零，$-\cos\phi\sin\phi + \sin\phi\cos\phi = 0$。它们是标准正交（orthonormal）的，这个条件我们在 :numref:`sec_mdl-geometry-linear-algebraic-ops` 中写成 $\mathbf{R}_\phi^\top\mathbf{R}_\phi = \mathbf{I}$。令 $\phi = 90^\circ$ 就恢复 $\mathbf{R}_{90}$，它把 $(3, 2)$ 送到 $(-2, 3)$；两个向量的长度都是 $\sqrt{13}$。跨 $x$ 轴的反射（reflection） $\operatorname{diag}(1, -1)$ 的列同样标准正交。
 
-In any dimension, a square matrix $\mathbf{Q}$ is called *orthogonal* when its
-columns are orthonormal, that is,
+在任意维度中，一个方阵 $\mathbf{Q}$ 在其列标准正交时称为*正交*（orthogonal），也就是
 
 $$
 \mathbf{Q}^\top\mathbf{Q} = \mathbf{I}.
 $$
 
-Two subtleties in this definition are worth flagging. First, columns that are
-merely perpendicular are not enough: $\operatorname{diag}(1, 10)$ has
-perpendicular columns of lengths $1$ and $10$, yet it bends the $90^\circ$
-angle between $(1, 1)$ and $(1, -1)$ into
-$\arccos(-99/101) \approx 169^\circ$
-(:exref:`ex_mdl-geometry-linear-algebraic-ops-angle-preserving`). Second, the
-name "orthogonal" is reserved for square matrices. A tall $n \times k$ matrix
-with $k < n$ orthonormal columns still preserves lengths, but it embeds
-$\mathbb{R}^k$ into a larger space $\mathbb{R}^n$ and therefore has no
-two-sided inverse (:numref:`subsec_mdl-inverses`).
+这个定义里有两处微妙之处值得标明。第一，仅仅互相垂直的列是不够的：$\operatorname{diag}(1, 10)$ 的列互相垂直，长度分别为 $1$ 和 $10$，但它把 $(1, 1)$ 与 $(1, -1)$ 之间的 $90^\circ$ 角弯成 $\arccos(-99/101) \approx 169^\circ$（:exref:`ex_mdl-geometry-linear-algebraic-ops-angle-preserving`）。第二，「正交」这个名字是留给方阵的。一个瘦高的 $n \times k$ 矩阵，$k < n$，列标准正交，仍然保持长度，但它把 $\mathbb{R}^k$ 嵌入（embed）到更大的空间 $\mathbb{R}^n$ 中，因此没有双侧逆（:numref:`subsec_mdl-inverses`）。
 
-An orthogonal map preserves every dot product:
+一个正交映射保持每一个点积：
 
 $$
 (\mathbf{Q}\mathbf{x})\cdot(\mathbf{Q}\mathbf{y})
@@ -297,54 +155,24 @@ $$
  = \mathbf{x}\cdot\mathbf{y}.
 $$
 
-Setting $\mathbf{y} = \mathbf{x}$ gives
-$\|\mathbf{Q}\mathbf{x}\| = \|\mathbf{x}\|$, so lengths are unchanged; and
-because angles depend only on dot products and lengths, angles are unchanged
-as well. If you rotate an entire set of embedding vectors by the same
-orthogonal matrix, every pairwise cosine similarity stays identical.
+令 $\mathbf{y} = \mathbf{x}$，得到 $\|\mathbf{Q}\mathbf{x}\| = \|\mathbf{x}\|$，因此长度不变；又因为角度只依赖于点积和长度，角度也不变。如果你用同一个正交矩阵旋转一整组嵌入向量，每一对的余弦相似度（cosine similarity）都保持不变。
 
-The defining equation $\mathbf{Q}^\top\mathbf{Q} = \mathbf{I}$ says that
-applying $\mathbf{Q}^\top$ *after* $\mathbf{Q}$ undoes it. For a square matrix
-$\mathbf{Q}$, it turns out that $\mathbf{Q}^\top$ also undoes $\mathbf{Q}$
-when applied *before* it, $\mathbf{Q}\mathbf{Q}^\top = \mathbf{I}$, meaning
-the rows of $\mathbf{Q}$ are orthonormal too and $\mathbf{Q}^{-1} =
-\mathbf{Q}^\top$. This is not obvious from the definition alone; it follows
-from a general theorem on square matrices that we prove in
-:numref:`subsec_mdl-inverses`.
+定义方程 $\mathbf{Q}^\top\mathbf{Q} = \mathbf{I}$ 说的是，在 $\mathbf{Q}$ *之后*施加 $\mathbf{Q}^\top$ 就把它撤销。对一个方阵 $\mathbf{Q}$，结果是 $\mathbf{Q}^\top$ 在*之前*施加也同样撤销 $\mathbf{Q}$，即 $\mathbf{Q}\mathbf{Q}^\top = \mathbf{I}$，这意味着 $\mathbf{Q}$ 的行同样标准正交，并且 $\mathbf{Q}^{-1} = \mathbf{Q}^\top$。这从定义本身看不出来；它来自一条关于方阵的一般定理，我们在 :numref:`subsec_mdl-inverses` 中证明它。
 
-In two dimensions, rotations and reflections are the only orthogonal matrices.
-The first column must be a unit vector $(\cos\phi, \sin\phi)$, which leaves
-only two unit vectors perpendicular to it for the second column:
-$\pm(-\sin\phi, \cos\phi)$. The plus sign gives the rotation
-$\mathbf{R}_\phi$. The minus sign gives
-$\mathbf{R}_\phi\operatorname{diag}(1, -1)$, a reflection across the $x$-axis
-followed by a rotation, which is itself a reflection across a line through the
-origin. Later, the sign of the determinant will separate rotations from
-reflections at a glance (:numref:`subsec_mdl-multiplicativity`).
+在二维中，旋转和反射是仅有的正交矩阵。第一列必须是一个单位向量 $(\cos\phi, \sin\phi)$，这就只给第二列留下两个与它垂直的单位向量：$\pm(-\sin\phi, \cos\phi)$。正号给出旋转 $\mathbf{R}_\phi$。负号给出 $\mathbf{R}_\phi\operatorname{diag}(1, -1)$，也就是先跨 $x$ 轴反射、再旋转，而这本身是跨一条过原点的直线的反射。稍后，行列式的符号会一眼把旋转和反射分开（:numref:`subsec_mdl-multiplicativity`）。
 
-### Tensors and Einstein Summation
+### 张量与 Einstein 求和（Tensors and Einstein Summation）
 :label:`subsec_mdl-einsum`
 
-In a transformer, self-attention compares every query with every key, across
-every attention head and every sequence in a batch. Labeling the batch by $b$,
-the head by $h$, the query position by $i$, the key position by $t$, and the
-feature dimension within a head by $j$, the attention scores are
+在一个 Transformer 里，自注意力（self-attention）把每一个查询（query）与每一个键（key）比较，横跨每一个注意力头（attention head）和批量（batch）中的每一个序列（sequence）。用 $b$ 标记批量，用 $h$ 标记头，用 $i$ 标记查询位置，用 $t$ 标记键位置，用 $j$ 标记一个头内部的特征维，注意力得分（score）是
 
 $$
 s_{bhit} = \sum_j q_{bhij}\, k_{bhtj},
 $$
 
-where $q_{bhij}$ and $k_{bhtj}$ are entries of the four-axis query and key
-tensors (:numref:`sec_ndarray`). Each score is a dot product along the feature
-axis $j$, evaluated for every combination of the other four indices. Standard
-matrix notation has no clean way to write this four-index contraction; calling
-it "a batched matrix multiplication with a transpose on the last two axes"
-obscures which axis is actually being summed.
+其中 $q_{bhij}$ 与 $k_{bhtj}$ 是四轴查询张量（tensor）与键张量的分量（:numref:`sec_ndarray`）。每一个得分都是沿特征轴 $j$ 的一个点积，对另外四个指标的每一种组合都计算一次。标准的矩阵记号没有干净的办法写出这个四指标收缩（contraction）；把它叫做「在最后两轴上带一次转置（transpose）的批量矩阵乘法（batch matrix multiplication）」会掩盖真正被求和的是哪一条轴。
 
-Step back, and notice that every product we have met so far follows the exact
-same pattern. The dot product, the matrix--vector product, the matrix product,
-and the *trace* $\operatorname{tr}(\mathbf{A})$ (the sum of the diagonal
-entries of a square matrix) all read
+退后一步，会注意到我们到目前为止遇到的每一个乘积都遵循完全相同的模式。点积、矩阵–向量积、矩阵乘积，以及*迹*（trace） $\operatorname{tr}(\mathbf{A})$（一个方阵对角元之和），都读作
 
 $$
 \mathbf{v} \cdot \mathbf{w} = \sum_i v_i w_i,
@@ -356,21 +184,9 @@ $$
 \operatorname{tr}(\mathbf{A}) = \sum_i a_{ii}.
 $$
 
-The trace is new here and will return in :numref:`sec_mdl-eigendecompositions`
-as the sum of a matrix's eigenvalues. Each of these four formulas multiplies
-entries together and sums over an index that appears twice. *Einstein
-notation* turns that pattern into a convention: drop the summation sign and
-automatically sum over every repeated index. Under this rule,
-$\mathbf{v}\cdot\mathbf{w} = v_i w_i$ and
-$(\mathbf{A}\mathbf{B})_{ik} = a_{ij}b_{jk}$.
+迹在这里是新的，它会在 :numref:`sec_mdl-eigendecompositions` 中作为矩阵特征值（eigenvalue）之和再次出现。这四个公式中的每一个都把分量乘在一起，并对一个出现两次的指标求和。*Einstein 记号*（Einstein notation）把这个模式变成一条约定：丢掉求和号，自动对每一个重复的指标求和。在这条规则下，$\mathbf{v}\cdot\mathbf{w} = v_i w_i$，并且 $(\mathbf{A}\mathbf{B})_{ik} = a_{ij}b_{jk}$。
 
-The attention scores reveal where the classical convention falls short: the
-batch and head indices $b$ and $h$ appear in both factors, yet we want to keep
-them rather than sum them out. Numerical libraries solve this in `einsum` by
-having you name the kept indices explicitly. You pass a string listing the
-input indices, an arrow `->`, and the output indices; any index omitted from
-the right-hand side is summed over. Let us express our four basic products
-this way and check them on our running matrices.
+注意力得分揭示了经典约定在哪里不够用：批量指标与头指标 $b$ 和 $h$ 在两个因子里都出现，但我们想保留它们，而不是把它们求和消掉。数值库在 `einsum` 里解决这一点，办法是让你显式地命名要保留的指标。你传入一个字符串，列出输入指标、一个箭头 `->`，以及输出指标；右边省掉的任何指标都被求和。让我们用这种方式写出四个基本乘积，并在贯穿矩阵上检验它们。
 
 ```{.python .input #geometry-linear-algebraic-ops-expressing-in-code-2}
 A = np.array([[1.0, 2.0], [-1.0, 3.0]])    # the running matrix
@@ -381,11 +197,7 @@ v = np.array([2.0, -1.0])
  np.einsum('ii->', A))            # trace: tr(A)
 ```
 
-Every output matches our hand calculations from earlier, including
-$\operatorname{tr}\mathbf{A} = 1 + 3 = 4$. The attention scores take just one
-line in the same notation. Below, we compute them with `einsum`, verify that
-they agree with a batched matrix product against the transposed keys, and
-count the total number of multiply--adds.
+每一个输出都与我们早先的手工计算相符，包括 $\operatorname{tr}\mathbf{A} = 1 + 3 = 4$。注意力得分用同一种记号只占一行。下面我们用 `einsum` 计算它们，验证它们与对转置后的键所做的批量矩阵乘积一致，并数一数乘加（multiply-add）的总次数。
 
 ```{.python .input #mdl-linear-maps-tensors-and-einstein-summation-1}
 rng = np.random.default_rng()
@@ -396,15 +208,9 @@ scores = np.einsum('bhij,bhtj->bhit', queries, keys)
  scores.size * queries.shape[-1])             # multiply-adds
 ```
 
-The output has shape $(2, 3, 4, 5)$, giving one $4 \times 5$ score table per
-sequence and head. Both expressions agree, and the contraction takes
-$2 \cdot 3 \cdot 4 \cdot 5 \cdot 8 = 960$ multiply--adds, which is simply the
-product of the sizes of all five indices.
+输出的形状（shape）是 $(2, 3, 4, 5)$，每个序列、每个头一张 $4 \times 5$ 的得分表。两个表达式一致，而这次收缩用了 $2 \cdot 3 \cdot 4 \cdot 5 \cdot 8 = 960$ 次乘加，也就是全部五个指标的大小之积。
 
-Beyond code, index notation yields effortless one-line proofs. For any
-$\mathbf{A} \in \mathbb{R}^{m \times n}$ and
-$\mathbf{B} \in \mathbb{R}^{n \times m}$, both $\mathbf{A}\mathbf{B}$ and
-$\mathbf{B}\mathbf{A}$ are square, and their traces satisfy
+在代码之外，指标记号给出不费力的一行证明。对任何 $\mathbf{A} \in \mathbb{R}^{m \times n}$ 与 $\mathbf{B} \in \mathbb{R}^{n \times m}$，$\mathbf{A}\mathbf{B}$ 与 $\mathbf{B}\mathbf{A}$ 都是方阵，而且它们的迹满足
 
 $$
 \operatorname{tr}(\mathbf{A}\mathbf{B}) = a_{ij} b_{ji} = b_{ji} a_{ij}
@@ -412,115 +218,56 @@ $$
 $$
 :eqlabel:`eq_mdl-trace-cyclic`
 
-The middle step merely swaps two scalar numbers while leaving the indices
-alone. Surprisingly, the trace of a product does not depend on the order of
-the two factors, even when $\mathbf{A}\mathbf{B} \neq \mathbf{B}\mathbf{A}$
-and even when the two products do not have the same dimensions. One immediate
-consequence will matter when we study eigenvalues: if $\mathbf{V}$ has an
-inverse $\mathbf{V}^{-1}$ (:numref:`subsec_mdl-inverses`), then
-$\operatorname{tr}(\mathbf{V}\mathbf{A}\mathbf{V}^{-1}) =
-\operatorname{tr}(\mathbf{A}\mathbf{V}^{-1}\mathbf{V}) =
-\operatorname{tr}(\mathbf{A})$. Because $\mathbf{V}\mathbf{A}\mathbf{V}^{-1}$
-represents the same linear map $\mathbf{A}$ written in a different coordinate
-system, the trace is an intrinsic property of the map rather than an artifact
-of the coordinates we chose. The determinant will turn out to share this
-invariance (:numref:`subsec_mdl-multiplicativity`).
+中间这一步不过是交换两个标量（scalar），而指标保持不动。出人意料的是，一个乘积的迹并不依赖于两个因子的顺序，即便 $\mathbf{A}\mathbf{B} \neq \mathbf{B}\mathbf{A}$，甚至即便两个乘积的维度并不相同。一个直接的结论在我们研究特征值时会有用：若 $\mathbf{V}$ 有逆 $\mathbf{V}^{-1}$（:numref:`subsec_mdl-inverses`），则 $\operatorname{tr}(\mathbf{V}\mathbf{A}\mathbf{V}^{-1}) = \operatorname{tr}(\mathbf{A}\mathbf{V}^{-1}\mathbf{V}) = \operatorname{tr}(\mathbf{A})$。因为 $\mathbf{V}\mathbf{A}\mathbf{V}^{-1}$ 表示的是同一个线性映射 $\mathbf{A}$，只是写在另一个坐标系里，所以迹是这个映射的内在性质，而不是我们所选坐标的人为产物。行列式结果也会享有这个不变性（:numref:`subsec_mdl-multiplicativity`）。
 
-One practical warning: when an `einsum` expression combines three or more
-tensors, the string specifies the mathematical result but not the order in
-which pairwise contractions are carried out, and that order can make a huge
-difference in speed. For $n \times n$ matrices, computing
-$(\mathbf{A}\mathbf{B})\mathbf{v}$ takes roughly $n^3$ multiply--adds, whereas
-computing $\mathbf{A}(\mathbf{B}\mathbf{v})$ takes only $2n^2$.
+一条实用的警告：当一个 `einsum` 表达式组合三个或更多张量时，那个字符串规定的是数学结果，而不是成对收缩的执行顺序，而这个顺序可以在速度上造成巨大差别。对 $n \times n$ 矩阵，计算 $(\mathbf{A}\mathbf{B})\mathbf{v}$ 大约需要 $n^3$ 次乘加，而计算 $\mathbf{A}(\mathbf{B}\mathbf{v})$ 只需要 $2n^2$ 次。
 
-## Rank and Invertibility
+## 秩与可逆性（Rank and Invertibility）
 
-### Column Space and Null Space
+### 列空间与零空间（Column Space and Null Space）
 :label:`subsec_mdl-column-null-space`
 
-Which outputs can a matrix actually produce, and which inputs does it erase?
-To see both at once, examine our singular example
+一个矩阵实际上能产生哪些输出，又把哪些输入抹掉？为了同时看到两者，查看我们的奇异矩阵（singular matrix）例子
 
 $$
 \mathbf{B} = \begin{bmatrix} 2 & 1 \\ 4 & 2 \end{bmatrix}.
 $$
 
-Its columns are $\mathbf{b}_1 = (2, 4)$ and $\mathbf{b}_2 = (1, 2)$, so one
-is simply twice the other: $\mathbf{b}_1 = 2\mathbf{b}_2$. Because every
-output of $\mathbf{B}$ is a weighted sum of its columns, every output
-collapses to a scalar multiple of $\mathbf{b}_2$:
+它的列是 $\mathbf{b}_1 = (2, 4)$ 与 $\mathbf{b}_2 = (1, 2)$，因此一列不过是另一列的两倍：$\mathbf{b}_1 = 2\mathbf{b}_2$。因为 $\mathbf{B}$ 的每一个输出都是它的列的加权和，每一个输出都塌缩成 $\mathbf{b}_2$ 的一个标量倍数：
 
 $$
 a_1\mathbf{b}_1 + a_2\mathbf{b}_2 = (2a_1 + a_2)\,\mathbf{b}_2.
 $$
 
-Thus $\mathbf{B}$ sends the entire two-dimensional plane onto the single line
-$y = 2x$ through $(1, 2)$. Inevitably, distinct inputs collide on that line:
-both $(1, 1)$ and $(0, 3)$ land on $(3, 6)$. By linearity, their difference
-$(1, -2)$ must map to the difference of their outputs,
-$\mathbf{B}(1, -2) = \mathbf{0}$. The row view gives a second way to see why:
-both rows of $\mathbf{B}$, $(2, 1)$ and $(4, 2)$, are perpendicular to
-$(1, -2)$, so both hyperplane tests return zero.
-:numref:`fig_mdl-la-null-collapse` shows both lines side by side.
+因此 $\mathbf{B}$ 把整个二维平面送到过 $(1, 2)$ 的那条直线 $y = 2x$ 上。不可避免地，不同的输入在这条直线上相撞：$(1, 1)$ 与 $(0, 3)$ 都落到 $(3, 6)$。由线性，它们的差 $(1, -2)$ 必须映到它们输出之差，$\mathbf{B}(1, -2) = \mathbf{0}$。行的看法给出第二种看出原因的方式：$\mathbf{B}$ 的两行 $(2, 1)$ 与 $(4, 2)$ 都垂直于 $(1, -2)$，因此两次超平面检验都返回零。:numref:`fig_mdl-la-null-collapse` 把两条直线并排画出。
 
-![The matrix $\mathbf{B} = \left(\begin{smallmatrix}2 & 1\\ 4 & 2\end{smallmatrix}\right)$ collapsing the plane. (a) In the input plane, the dashed null-space line through $(1, -2)$ is perpendicular to the row direction $(2, 1)$; three inputs are marked: $\mathbf{x}_1 = (1, 1)$, $\mathbf{x}_2 = (0, 3)$, and $\mathbf{x}_3 = (1, -2)$ on the null-space line. (b) In the output plane (same scale), every output lands on the column space, the line $y = 2x$ spanned by $\mathbf{b}_1$ and $\mathbf{b}_2$; both $\mathbf{x}_1$ and $\mathbf{x}_2$ map to $(3, 6)$, while $\mathbf{x}_3$ collapses to the origin. Because distinct inputs share the same image, no inverse can exist.](../img/mdl-la-null-collapse.svg)
+![矩阵 $\mathbf{B} = \left(\begin{smallmatrix}2 & 1\\ 4 & 2\end{smallmatrix}\right)$ 把平面塌缩。(a) 在输入平面上，过 $(1, -2)$ 的虚线零空间（null space）直线垂直于行方向 $(2, 1)$；标出了三个输入：$\mathbf{x}_1 = (1, 1)$，$\mathbf{x}_2 = (0, 3)$，以及零空间直线上的 $\mathbf{x}_3 = (1, -2)$。(b) 在输出平面上（同一比例），每一个输出都落到列空间（column space）上，也就是由 $\mathbf{b}_1$ 与 $\mathbf{b}_2$ 张成的直线 $y = 2x$；$\mathbf{x}_1$ 与 $\mathbf{x}_2$ 都映到 $(3, 6)$，而 $\mathbf{x}_3$ 塌缩到原点。因为不同的输入共享同一个像，逆不可能存在。](../img/mdl-la-null-collapse.svg)
 :label:`fig_mdl-la-null-collapse`
 
-This example illustrates two fundamental subspaces attached to every
-$m \times n$ matrix $\mathbf{A}$. The *column space*, written
-$\operatorname{col}\mathbf{A}$, is the span of the columns of $\mathbf{A}$.
-Since $\mathbf{A}\mathbf{x}$ is a weighted combination of the columns with
-weights $x_1, \ldots, x_n$, the column space is precisely the set of all
-reachable outputs. The *null space*, also called the *kernel* and written
-$\ker\mathbf{A}$, is the set of all inputs that $\mathbf{A}$ sends to zero:
+这个例子说明，每一个 $m \times n$ 矩阵 $\mathbf{A}$ 都附带着两个基本的子空间（subspace）。*列空间*，写作 $\operatorname{col}\mathbf{A}$，是 $\mathbf{A}$ 各列的张成。因为 $\mathbf{A}\mathbf{x}$ 是各列以权重 $x_1, \ldots, x_n$ 做的加权组合，列空间恰恰是全部可达输出的集合。*零空间*，也称为*核*（kernel），写作 $\ker\mathbf{A}$，是 $\mathbf{A}$ 送到零的全部输入的集合：
 
 $$
 \ker\mathbf{A} = \{\mathbf{x} \in \mathbb{R}^n : \mathbf{A}\mathbf{x} = \mathbf{0}\}.
 $$
 
-It is a subspace of $\mathbb{R}^n$: if
-$\mathbf{A}\mathbf{x} = \mathbf{A}\mathbf{y} = \mathbf{0}$, then
-$\mathbf{A}(\alpha\mathbf{x} + \beta\mathbf{y}) = \alpha\mathbf{A}\mathbf{x} +
-\beta\mathbf{A}\mathbf{y} = \mathbf{0}$. For $\mathbf{B}$, the column space is
-the line $y = 2x$ in the output plane, and the null space is the line through
-$(1, -2)$ in the input plane. (That both live in $\mathbb{R}^2$ is just an
-accident of $\mathbf{B}$ being square; in general, $\ker\mathbf{A} \subseteq
-\mathbb{R}^n$ and $\operatorname{col}\mathbf{A} \subseteq \mathbb{R}^m$.)
+它是 $\mathbb{R}^n$ 的一个子空间：若 $\mathbf{A}\mathbf{x} = \mathbf{A}\mathbf{y} = \mathbf{0}$，则 $\mathbf{A}(\alpha\mathbf{x} + \beta\mathbf{y}) = \alpha\mathbf{A}\mathbf{x} + \beta\mathbf{A}\mathbf{y} = \mathbf{0}$。对 $\mathbf{B}$，列空间是输出平面中的直线 $y = 2x$，零空间是输入平面中过 $(1, -2)$ 的直线。（两者都生活在 $\mathbb{R}^2$ 中，只是 $\mathbf{B}$ 为方阵的一个偶然；一般地，$\ker\mathbf{A} \subseteq \mathbb{R}^n$，而 $\operatorname{col}\mathbf{A} \subseteq \mathbb{R}^m$。）
 
-Three general facts carry straight over from this example:
+有三条一般事实直接从这个例子带过来：
 
-1. *The null space consists of all inputs perpendicular to every row.* In the
-   row view, $(\mathbf{A}\mathbf{x})_i$ is the dot product of row $i$ with
-   $\mathbf{x}$, so all entries of $\mathbf{A}\mathbf{x}$ vanish if and only
-   if $\mathbf{x}$ is orthogonal to every row.
-2. *The columns are linearly dependent if and only if the null space contains
-   a nonzero vector.* A nontrivial dependence
-   $\sum_j x_j\mathbf{a}_j = \mathbf{0}$ among the columns $\mathbf{a}_j$
-   simply says $\mathbf{A}\mathbf{x} = \mathbf{0}$ for a nonzero vector
-   $\mathbf{x}$, and reading the equation backwards gives the converse. For
-   $\mathbf{B}$, the relation $\mathbf{b}_1 - 2\mathbf{b}_2 = \mathbf{0}$
-   yields the null vector $(1, -2)$.
-3. *Two inputs produce the same output if and only if they differ by a null
-   vector.* Indeed, $\mathbf{A}\mathbf{x} = \mathbf{A}\mathbf{y}$ is
-   equivalent to $\mathbf{A}(\mathbf{x} - \mathbf{y}) = \mathbf{0}$. The set
-   of all inputs that $\mathbf{B}$ maps to $(3, 6)$ is the shifted line
-   $(1, 1) + t(1, -2)$, which passes through $(0, 3)$ at $t = -1$. Whenever
-   $\ker\mathbf{A}$ contains a nonzero vector, distinct inputs collide and no
-   inverse can exist.
+1. *零空间由垂直于每一行的全部输入组成。* 在行的看法里，$(\mathbf{A}\mathbf{x})_i$ 是第 $i$ 行与 $\mathbf{x}$ 的点积，因此 $\mathbf{A}\mathbf{x}$ 的全部分量为零，当且仅当 $\mathbf{x}$ 与每一行正交。
+2. *各列线性相关（linearly dependent），当且仅当零空间含有一个非零向量。* 各列 $\mathbf{a}_j$ 之间一个非平凡的相关 $\sum_j x_j\mathbf{a}_j = \mathbf{0}$，不过是说对某个非零向量 $\mathbf{x}$ 有 $\mathbf{A}\mathbf{x} = \mathbf{0}$，把这个方程倒过来读就得到反过来的方向。对 $\mathbf{B}$，关系 $\mathbf{b}_1 - 2\mathbf{b}_2 = \mathbf{0}$ 给出零空间向量 $(1, -2)$。
+3. *两个输入产生同一个输出，当且仅当它们相差一个零空间向量。* 事实上，$\mathbf{A}\mathbf{x} = \mathbf{A}\mathbf{y}$ 等价于 $\mathbf{A}(\mathbf{x} - \mathbf{y}) = \mathbf{0}$。$\mathbf{B}$ 映到 $(3, 6)$ 的全部输入构成平移后的直线 $(1, 1) + t(1, -2)$，它在 $t = -1$ 处经过 $(0, 3)$。只要 $\ker\mathbf{A}$ 含有一个非零向量，不同的输入就会相撞，逆就不可能存在。
 
-### Rank
+### 秩（Rank）
 :label:`subsec_mdl-rank`
 
-How many input dimensions survive a linear map? The *rank* of a matrix is the
-dimension of its column space, or equivalently the maximum number of linearly
-independent columns:
+一个线性映射让多少输入维数幸存下来？一个矩阵的*秩*（rank）是它的列空间的维数，或者等价地，是线性无关的列的最大个数：
 
 $$
 \operatorname{rank}\mathbf{A} = \dim\operatorname{col}\mathbf{A}.
 $$
 
-Our matrix $\mathbf{B}$ has rank $1$: its two columns are dependent, and
-neither is zero. For a richer example, consider the $4 \times 5$ matrix
+我们的矩阵 $\mathbf{B}$ 的秩是 $1$：它的两列相关，而且都不是零。作为一个更丰富的例子，考虑这个 $4 \times 5$ 矩阵
 
 $$
 \mathbf{C} = \begin{bmatrix}
@@ -531,50 +278,25 @@ $$
 \end{bmatrix},
 $$
 
-which has rank $2$: its first two columns are linearly independent, yet every
-one of the $\binom{5}{3} = 10$ triples of columns is linearly dependent.
+它的秩是 $2$：前两列线性无关，然而 $\binom{5}{3} = 10$ 个三列组中的每一个都线性相关。
 
-Remarkably, the number of dimensions that survive the map and the number of
-dimensions crushed to zero always add up to the dimension of the input space.
+值得注意的是，在映射下幸存的维数，与被压到零的维数，加起来总是等于输入空间的维数。
 
-**Proposition (rank--nullity).** *For an $m \times n$ matrix $\mathbf{A}$,*
+**命题（秩–零化度）。** 对一个 $m \times n$ 矩阵 $\mathbf{A}$，
 
 $$
 \operatorname{rank}\mathbf{A} + \dim\ker\mathbf{A} = n.
 $$
 :eqlabel:`eq_mdl-rank-nullity`
 
-**Proof.** Pick a basis $\mathbf{w}_1, \ldots, \mathbf{w}_k$ of
-$\ker\mathbf{A}$ and extend it to a basis $\mathbf{w}_1, \ldots,
-\mathbf{w}_k, \mathbf{u}_1, \ldots, \mathbf{u}_{n-k}$ of $\mathbb{R}^n$.
-(That any linearly independent list can be extended to a basis, and that all
-bases of a subspace have the same size, are standard facts we use without
-proof.) The images $\mathbf{A}\mathbf{u}_1, \ldots,
-\mathbf{A}\mathbf{u}_{n-k}$ span $\operatorname{col}\mathbf{A}$, because any
-input $\mathbf{x} \in \mathbb{R}^n$ is a combination of the full basis and
-the $\mathbf{w}_j$ vanish under $\mathbf{A}$. They are also linearly
-independent: if $\sum_i c_i \mathbf{A}\mathbf{u}_i = \mathbf{0}$, then
-$\sum_i c_i \mathbf{u}_i$ lies in $\ker\mathbf{A}$ and can therefore be
-written as a combination of $\mathbf{w}_1, \ldots, \mathbf{w}_k$. Within a
-basis, that is impossible unless every $c_i = 0$. Hence
-$\operatorname{col}\mathbf{A}$ has dimension $n - k$. $\blacksquare$
+**证明。** 取 $\ker\mathbf{A}$ 的一组基 $\mathbf{w}_1, \ldots, \mathbf{w}_k$，并把它扩张成 $\mathbb{R}^n$ 的一组基 $\mathbf{w}_1, \ldots, \mathbf{w}_k, \mathbf{u}_1, \ldots, \mathbf{u}_{n-k}$。（任何一组线性无关的列表都可以扩张成一组基，并且一个子空间的所有基大小相同，这是我们不加证明地使用的标准事实。）像 $\mathbf{A}\mathbf{u}_1, \ldots, \mathbf{A}\mathbf{u}_{n-k}$ 张成 $\operatorname{col}\mathbf{A}$，因为任何输入 $\mathbf{x} \in \mathbb{R}^n$ 都是整组基的一个组合，而各个 $\mathbf{w}_j$ 在 $\mathbf{A}$ 下变为零。它们也线性无关：若 $\sum_i c_i \mathbf{A}\mathbf{u}_i = \mathbf{0}$，则 $\sum_i c_i \mathbf{u}_i$ 落在 $\ker\mathbf{A}$ 中，因此可以写成 $\mathbf{w}_1, \ldots, \mathbf{w}_k$ 的一个组合。在一组基之内，除非每一个 $c_i = 0$，否则这是不可能的。因此 $\operatorname{col}\mathbf{A}$ 的维数是 $n - k$。$\blacksquare$
 
-:numref:`fig_mdl-la-rank-nullity` shows the basis that the proof builds. Each
-of its $n$ vectors either vanishes under $\mathbf{A}$ or contributes one
-dimension to the column space, and no vector does both.
+:numref:`fig_mdl-la-rank-nullity` 画出证明所构造的那组基。它的 $n$ 个向量中，每一个要么在 $\mathbf{A}$ 下变为零，要么为列空间贡献一维，而且没有一个向量两件事都做。
 
-![The basis in the proof of rank--nullity. The $k$ vectors $\mathbf{w}_1, \ldots, \mathbf{w}_k$ span $\ker\mathbf{A}$ and are sent to $\mathbf{0}$. The $n-k$ vectors $\mathbf{u}_1, \ldots, \mathbf{u}_{n-k}$ complete them to a basis of $\mathbb{R}^n$, and their images form a basis of $\operatorname{col}\mathbf{A}$.](../img/mdl-la-rank-nullity.svg)
+![秩–零化度证明中的那组基。$k$ 个向量 $\mathbf{w}_1, \ldots, \mathbf{w}_k$ 张成 $\ker\mathbf{A}$，并被送到 $\mathbf{0}$。$n-k$ 个向量 $\mathbf{u}_1, \ldots, \mathbf{u}_{n-k}$ 把它们补成 $\mathbb{R}^n$ 的一组基，而它们的像构成 $\operatorname{col}\mathbf{A}$ 的一组基。](../img/mdl-la-rank-nullity.svg)
 :label:`fig_mdl-la-rank-nullity`
 
-Let us check this conservation of dimensions on our examples. For $\mathbf{B}$
-we get $1 + 1 = 2$. For the $256 \times 784$ Fashion-MNIST layer from the
-opening, the rank cannot exceed the $256$ output coordinates, so the null
-space must have dimension at least $784 - 256 = 528$. For $\mathbf{C}$, the
-null space must have dimension $5 - 2 = 3$, meaning any three linearly
-independent null vectors form a basis of $\ker\mathbf{C}$. Below, we verify
-that $(3, -1, 3, 0, 0)$, $(1, 0, 0, 1, 0)$, and $(0, 0, 1, 0, 1)$ all map to
-zero under $\mathbf{C}$ and check the rank of the matrix `Z` holding them as
-columns.
+让我们在例子上检验这种维数守恒。对 $\mathbf{B}$，我们得到 $1 + 1 = 2$。对开头那个 $256 \times 784$ 的 Fashion-MNIST 层，秩不能超过 $256$ 个输出坐标，因此零空间的维数至少是 $784 - 256 = 528$。对 $\mathbf{C}$，零空间的维数必须是 $5 - 2 = 3$，也就是说任意三个线性无关的零空间向量都构成 $\ker\mathbf{C}$ 的一组基。下面我们验证 $(3, -1, 3, 0, 0)$、$(1, 0, 0, 1, 0)$ 与 $(0, 0, 1, 0, 1)$ 在 $\mathbf{C}$ 下都映到零，并检查以它们为列的矩阵 `Z` 的秩。
 
 ```{.python .input #mdl-linear-maps-rank}
 B = np.array([[2.0, 1.0], [4.0, 2.0]])
@@ -586,87 +308,42 @@ rank_C, rank_Z = np.linalg.matrix_rank(C), np.linalg.matrix_rank(Z)
 np.linalg.matrix_rank(B), rank_C, np.abs(C @ Z).max(), rank_Z, rank_C + rank_Z
 ```
 
-The ranks of $\mathbf{B}$ and $\mathbf{C}$ come out to $1$ and $2$, the
-maximum entry of $|\mathbf{C}\mathbf{Z}|$ is zero, and the three columns of
-`Z` have rank $3$, confirming $2 + 3 = 5$.
+$\mathbf{B}$ 与 $\mathbf{C}$ 的秩算出来是 $1$ 和 $2$，$|\mathbf{C}\mathbf{Z}|$ 的最大分量是零，而 `Z` 的三列的秩是 $3$，从而确认 $2 + 3 = 5$。
 
-What if we read a matrix by rows instead of columns? Its *row rank*, the
-maximum number of linearly independent rows, counts how many independent
-hyperplane tests the matrix performs. In $\mathbf{C}$, row 3 is row 1 plus
-row 2 and row 4 is row 1 minus row 2, so the row rank is $2$, matching the
-column rank. That agreement is universal.
+如果我们按行而不是按列来读一个矩阵呢？它的*行秩*（row rank），也就是线性无关的行的最大个数，数的是这个矩阵做了多少次独立的超平面检验。在 $\mathbf{C}$ 中，第 3 行是第 1 行加第 2 行，第 4 行是第 1 行减第 2 行，因此行秩是 $2$，与列秩相符。这种一致是普遍的。
 
-**Proposition (row rank equals column rank).** *For every matrix
-$\mathbf{A}$, the largest number of linearly independent rows equals the
-largest number of linearly independent columns.*
+**命题（行秩等于列秩）。** 对每一个矩阵 $\mathbf{A}$，线性无关的行的最大个数等于线性无关的列的最大个数。
 
-**Proof.** Let $r = \operatorname{rank}\mathbf{A}$, and place a basis of
-$\operatorname{col}\mathbf{A}$ into the columns of an $m \times r$ matrix
-$\mathbf{G}$. Since every column of $\mathbf{A}$ is a linear combination of
-the columns of $\mathbf{G}$, storing the coefficients for column $j$ of
-$\mathbf{A}$ in column $j$ of an $r \times n$ matrix $\mathbf{H}$ gives the
-factorization
+**证明。** 设 $r = \operatorname{rank}\mathbf{A}$，并把 $\operatorname{col}\mathbf{A}$ 的一组基放进一个 $m \times r$ 矩阵 $\mathbf{G}$ 的各列。因为 $\mathbf{A}$ 的每一列都是 $\mathbf{G}$ 各列的线性组合，把 $\mathbf{A}$ 第 $j$ 列的系数存在一个 $r \times n$ 矩阵 $\mathbf{H}$ 的第 $j$ 列，就得到分解
 
 $$
 \mathbf{A} = \mathbf{G}\mathbf{H}.
 $$
 :eqlabel:`eq_mdl-row-rank`
 
-Now read the same product by rows. Row $i$ of $\mathbf{A}$ is
-$\sum_k g_{ik}\,(\textrm{row } k \textrm{ of } \mathbf{H})$, so every row of
-$\mathbf{A}$ lies in the span of the $r$ rows of $\mathbf{H}$. Thus the row
-rank of $\mathbf{A}$ is at most $r$. Repeating the argument for
-$\mathbf{A}^\top$, whose columns are the rows of $\mathbf{A}$, shows that the
-column rank is at most the row rank, so the two must be equal. $\blacksquare$
+现在按行读同一个乘积。$\mathbf{A}$ 的第 $i$ 行是 $\sum_k g_{ik}\,(\textrm{row } k \textrm{ of } \mathbf{H})$，因此 $\mathbf{A}$ 的每一行都落在 $\mathbf{H}$ 的 $r$ 行的张成里。于是 $\mathbf{A}$ 的行秩至多是 $r$。对 $\mathbf{A}^\top$ 重复这个论证，它的列就是 $\mathbf{A}$ 的行，表明列秩至多是行秩，因此两者必须相等。$\blacksquare$
 
-The factorization $\mathbf{A} = \mathbf{G}\mathbf{H}$ is more than a proof
-device. It reveals that any rank-$r$ matrix passes its input through a
-bottleneck of width $r$: $\mathbf{H}$ compresses $\mathbf{x} \in \mathbb{R}^n$
-to $r$ numbers, and $\mathbf{G}$ expands those $r$ numbers back to
-$\mathbb{R}^m$. When $r$ is much smaller than $m$ and $n$, storing
-$\mathbf{G}$ and $\mathbf{H}$ requires only $r(m + n)$ parameters instead of
-$mn$, which is the core idea behind the low-rank updates of
-:numref:`subsec_mdl-low-rank-updates`.
+分解 $\mathbf{A} = \mathbf{G}\mathbf{H}$ 不只是证明的工具。它揭示任何一个秩为 $r$ 的矩阵都让输入穿过一个宽度为 $r$ 的瓶颈（bottleneck）：$\mathbf{H}$ 把 $\mathbf{x} \in \mathbb{R}^n$ 压缩成 $r$ 个数，$\mathbf{G}$ 再把这 $r$ 个数展开回 $\mathbb{R}^m$。当 $r$ 远小于 $m$ 和 $n$ 时，存储 $\mathbf{G}$ 与 $\mathbf{H}$ 只需要 $r(m + n)$ 个参数（parameter），而不是 $mn$ 个，这正是 :numref:`subsec_mdl-low-rank-updates` 中低秩（low-rank）更新背后的核心想法。
 
-In practice, finding rank by testing subsets of columns would take
-exponentially long. By hand one uses Gaussian elimination (which this chapter
-does not cover). Numerical libraries like `np.linalg.matrix_rank` instead
-count how many *singular values* (:numref:`sec_mdl-svd-low-rank`) exceed a
-small tolerance. A tolerance is unavoidable because rank is not a continuous
-function of the matrix entries: a tiny perturbation can jump the rank from
-deficient to full (:numref:`subsec_mdl-det-limits`).
+在实践中，靠检验列的子集来求秩会花费指数长的时间。手工计算使用高斯消元（Gaussian elimination）（本章不讲它）。像 `np.linalg.matrix_rank` 这样的数值库，改为去数有多少*奇异值*（singular value）（:numref:`sec_mdl-svd-low-rank`）超过一个小的容差（tolerance）。容差不可避免，因为秩不是矩阵分量的连续函数：一个微小的扰动（perturbation）就能把秩从亏秩（rank-deficient）跳到满秩（full rank）（:numref:`subsec_mdl-det-limits`）。
 
-### Inverses
+### 逆（Inverses）
 :label:`subsec_mdl-inverses`
 
-Given an output $\mathbf{A}\mathbf{x}$, when can we reliably recover the input
-$\mathbf{x}$? An *inverse* of a square matrix $\mathbf{A}$ is a matrix
-$\mathbf{A}^{-1}$ that undoes $\mathbf{A}$ from both sides:
+给定一个输出 $\mathbf{A}\mathbf{x}$，我们何时能可靠地恢复输入 $\mathbf{x}$？一个方阵 $\mathbf{A}$ 的*逆*，是一个从两侧都撤销 $\mathbf{A}$ 的矩阵 $\mathbf{A}^{-1}$：
 
 $$
 \mathbf{A}^{-1}\mathbf{A} = \mathbf{A}\mathbf{A}^{-1} = \mathbf{I},
 $$
 
-so that $\mathbf{x} = \mathbf{A}^{-1}(\mathbf{A}\mathbf{x})$ for every input
-$\mathbf{x}$. For a $2 \times 2$ matrix with entries $p, q, r, s$ satisfying
-$ps - qr \neq 0$, there is an explicit formula:
+从而对每一个输入 $\mathbf{x}$ 都有 $\mathbf{x} = \mathbf{A}^{-1}(\mathbf{A}\mathbf{x})$。对一个分量为 $p, q, r, s$ 且满足 $ps - qr \neq 0$ 的 $2 \times 2$ 矩阵，有一个显式公式：
 
 $$
 \mathbf{A}^{-1} = \frac{1}{ps - qr}\begin{bmatrix} s & -q \\ -r & p \end{bmatrix}.
 $$
 :eqlabel:`eq_mdl-inverse-2x2`
 
-A quick multiplication confirms it: multiplying
-$\left(\begin{smallmatrix}s & -q\\ -r & p\end{smallmatrix}\right)$ by
-$\mathbf{A}$ in either order yields $(ps - qr)\,\mathbf{I}$, and dividing by
-$ps - qr$ leaves $\mathbf{I}$. The condition $ps - qr \neq 0$ cannot be
-dropped. If $ps - qr = 0$, that product is the zero matrix; multiplying both
-sides by a hypothetical inverse $\mathbf{A}^{-1}$ would force
-$\left(\begin{smallmatrix}s & -q\\ -r & p\end{smallmatrix}\right) =
-\mathbf{0}$, and hence $\mathbf{A} = \mathbf{0}$, which plainly has no
-inverse. We will meet the quantity $ps - qr$ again as a signed area in
-:numref:`subsec_mdl-parallelogram-area`. For our running matrix,
-$ps - qr = 3 + 2 = 5$, so
+一次快速的乘法确认了它：把 $\left(\begin{smallmatrix}s & -q\\ -r & p\end{smallmatrix}\right)$ 以任一顺序乘上 $\mathbf{A}$，都得到 $(ps - qr)\,\mathbf{I}$，再除以 $ps - qr$ 就留下单位矩阵（identity） $\mathbf{I}$。条件 $ps - qr \neq 0$ 不能丢掉。如果 $ps - qr = 0$，那个乘积就是零矩阵；两边再乘上一个假设中的逆 $\mathbf{A}^{-1}$，就会迫使 $\left(\begin{smallmatrix}s & -q\\ -r & p\end{smallmatrix}\right) = \mathbf{0}$，从而 $\mathbf{A} = \mathbf{0}$，而它显然没有逆。我们会在 :numref:`subsec_mdl-parallelogram-area` 中再次遇到量 $ps - qr$，把它当作一块带符号的面积。对我们的贯穿矩阵，$ps - qr = 3 + 2 = 5$，因此
 
 $$
 \mathbf{A}^{-1} = \frac{1}{5}\begin{bmatrix} 3 & -2 \\ 1 & 1 \end{bmatrix},
@@ -674,105 +351,34 @@ $$
 \mathbf{A}^{-1}(0, -5) = \tfrac15\,(10, -5) = (2, -1).
 $$
 
-Sure enough, $\mathbf{A}^{-1}$ reverses the worked example of
-:numref:`subsec_mdl-column-view`.
+果然，$\mathbf{A}^{-1}$ 把 :numref:`subsec_mdl-column-view` 中算过的例子反过来了。
 
-Whenever an inverse exists, it is unique. Even better, any left inverse and
-any right inverse of the same matrix must coincide: if
-$\mathbf{L}\mathbf{A} = \mathbf{I}$ and $\mathbf{A}\mathbf{X} = \mathbf{I}$,
-then by associativity,
+只要逆存在，它就是唯一的。更好的是，同一个矩阵的任何一个左逆和任何一个右逆都必须重合：若 $\mathbf{L}\mathbf{A} = \mathbf{I}$ 且 $\mathbf{A}\mathbf{X} = \mathbf{I}$，则由结合性，
 
 $$
 \mathbf{L} = \mathbf{L}(\mathbf{A}\mathbf{X}) = (\mathbf{L}\mathbf{A})\mathbf{X} = \mathbf{X}.
 $$
 
-When does an inverse exist in general? For a square matrix, the answer
-requires only the null space and rank--nullity, and the rest of this chapter
-relies on it more than on any other result in this section.
+一般地，逆何时存在？对方阵，答案只需要零空间和秩–零化度，而本章其余部分对它的依赖，超过对本节任何其他结果的依赖。
 
-**Proposition (invertible matrices).** *For an $n \times n$ matrix
-$\mathbf{A}$, the following are equivalent:*
-(i) *$\mathbf{A}$ is invertible;*
-(ii) *the columns of $\mathbf{A}$ are linearly independent;*
-(iii) *$\ker\mathbf{A} = \{\mathbf{0}\}$;*
-(iv) *$\operatorname{rank}\mathbf{A} = n$.*
+**命题（可逆矩阵）。** 对一个 $n \times n$ 矩阵 $\mathbf{A}$，下列陈述等价：(i) $\mathbf{A}$ 可逆（invertible）；(ii) $\mathbf{A}$ 的列线性无关；(iii) $\ker\mathbf{A} = \{\mathbf{0}\}$；(iv) $\operatorname{rank}\mathbf{A} = n$。
 
-**Proof.** Statements (ii) and (iii) are equivalent by fact 2 of
-:numref:`subsec_mdl-column-null-space`, and (iii) and (iv) are equivalent by
-rank--nullity. If $\mathbf{A}$ is invertible and $\mathbf{A}\mathbf{x} =
-\mathbf{0}$, multiplying on the left by $\mathbf{A}^{-1}$ gives
-$\mathbf{x} = \mathbf{A}^{-1}\mathbf{A}\mathbf{x} = \mathbf{0}$, so (i)
-implies (iii).
+**证明。** 陈述 (ii) 与 (iii) 由 :numref:`subsec_mdl-column-null-space` 的事实 2 等价，(iii) 与 (iv) 由秩–零化度等价。若 $\mathbf{A}$ 可逆并且 $\mathbf{A}\mathbf{x} = \mathbf{0}$，从左边乘以 $\mathbf{A}^{-1}$ 就得到 $\mathbf{x} = \mathbf{A}^{-1}\mathbf{A}\mathbf{x} = \mathbf{0}$，因此 (i) 蕴含 (iii)。
 
-The converse takes more work because we must actually construct the inverse.
-By (iv), the column space is an $n$-dimensional subspace of $\mathbb{R}^n$,
-which must be all of $\mathbb{R}^n$: appending any vector outside it to a
-basis of $\operatorname{col}\mathbf{A}$ would produce $n + 1$ linearly
-independent vectors in $\mathbb{R}^n$, which is impossible. Thus every target
-vector in $\mathbb{R}^n$ is reached. By (iii) and fact 3, no two inputs map
-to the same output. We can therefore define column $j$ of a matrix
-$\mathbf{X}$ to be the unique solution of $\mathbf{A}\mathbf{x} =
-\mathbf{e}_j$. By construction, $\mathbf{A}\mathbf{X} = \mathbf{I}$. To see
-that $\mathbf{X}$ also works on the left, take any $\mathbf{x} \in
-\mathbb{R}^n$: since
-$\mathbf{A}(\mathbf{X}\mathbf{A}\mathbf{x}) =
-(\mathbf{A}\mathbf{X})\mathbf{A}\mathbf{x} = \mathbf{A}\mathbf{x}$ and no two
-inputs collide, we must have $\mathbf{X}\mathbf{A}\mathbf{x} = \mathbf{x}$.
-Hence $\mathbf{X}\mathbf{A} = \mathbf{I}$ as well, and $\mathbf{X} =
-\mathbf{A}^{-1}$. $\blacksquare$
+反过来需要更多的工作，因为我们必须实际构造出这个逆。由 (iv)，列空间是 $\mathbb{R}^n$ 的一个 $n$ 维子空间，它必须就是整个 $\mathbb{R}^n$：把任何一个落在它外面的向量追加到 $\operatorname{col}\mathbf{A}$ 的一组基上，会在 $\mathbb{R}^n$ 中产生 $n + 1$ 个线性无关的向量，这是不可能的。因此 $\mathbb{R}^n$ 中的每一个目标向量都被达到。由 (iii) 与事实 3，没有两个输入映到同一个输出。因此我们可以把一个矩阵 $\mathbf{X}$ 的第 $j$ 列定义为 $\mathbf{A}\mathbf{x} = \mathbf{e}_j$ 的那个唯一解。按构造，$\mathbf{A}\mathbf{X} = \mathbf{I}$。为了看出 $\mathbf{X}$ 在左边也同样成立，任取 $\mathbf{x} \in \mathbb{R}^n$：因为 $\mathbf{A}(\mathbf{X}\mathbf{A}\mathbf{x}) = (\mathbf{A}\mathbf{X})\mathbf{A}\mathbf{x} = \mathbf{A}\mathbf{x}$，而且没有两个输入相撞，我们必须有 $\mathbf{X}\mathbf{A}\mathbf{x} = \mathbf{x}$。因此同样 $\mathbf{X}\mathbf{A} = \mathbf{I}$，并且 $\mathbf{X} = \mathbf{A}^{-1}$。$\blacksquare$
 
-This immediately settles the claim left open in
-:numref:`subsec_mdl-orthogonal-matrices`. For a square orthogonal matrix
-$\mathbf{Q}$ (satisfying $\mathbf{Q}^\top\mathbf{Q} = \mathbf{I}$), if
-$\mathbf{Q}\mathbf{c} = \mathbf{0}$, then
-$\mathbf{c} = \mathbf{Q}^\top\mathbf{Q}\mathbf{c} = \mathbf{0}$, so
-$\ker\mathbf{Q} = \{\mathbf{0}\}$. By the proposition, $\mathbf{Q}$ is
-invertible, its left inverse $\mathbf{Q}^\top$ must equal $\mathbf{Q}^{-1}$,
-and therefore $\mathbf{Q}\mathbf{Q}^\top = \mathbf{I}$.
+这立刻解决了 :numref:`subsec_mdl-orthogonal-matrices` 中留着的那个断言。对一个方的正交矩阵 $\mathbf{Q}$（满足 $\mathbf{Q}^\top\mathbf{Q} = \mathbf{I}$），若 $\mathbf{Q}\mathbf{c} = \mathbf{0}$，则 $\mathbf{c} = \mathbf{Q}^\top\mathbf{Q}\mathbf{c} = \mathbf{0}$，因此 $\ker\mathbf{Q} = \{\mathbf{0}\}$。由这条命题，$\mathbf{Q}$ 可逆，它的左逆 $\mathbf{Q}^\top$ 必须等于 $\mathbf{Q}^{-1}$，从而 $\mathbf{Q}\mathbf{Q}^\top = \mathbf{I}$。
 
-A square matrix that has no inverse is called *singular*; $\mathbf{B}$ is our
-standard example. Rectangular matrices never have a two-sided inverse at all.
-The rank of an $m \times n$ matrix is at most $\min(m, n)$. When $m > n$, the
-column space has dimension at most $n < m$, so the map is not *onto*: some
-targets in $\mathbb{R}^m$ can never be hit. When $n > m$, rank--nullity
-forces a null space of dimension at least $n - m > 0$, so the map is not
-*one-to-one*: distinct inputs collide. Running a map backwards requires both
-properties, and the beauty of the proposition above is that for a square
-matrix, either one guarantees the other.
+一个没有逆的方阵称为*奇异*的；$\mathbf{B}$ 是我们的标准例子。矩形矩阵根本从来没有双侧逆。一个 $m \times n$ 矩阵的秩至多是 $\min(m, n)$。当 $m > n$ 时，列空间的维数至多是 $n < m$，因此这个映射不是*满射*（onto）：$\mathbb{R}^m$ 中的某些目标永远打不中。当 $n > m$ 时，秩–零化度迫使零空间的维数至少是 $n - m > 0$，因此这个映射不是*单射*（one-to-one）：不同的输入相撞。把一个映射倒着跑，需要这两个性质同时具备，而上面这条命题的妙处在于：对方阵，其中任何一个都保证另一个。
 
-### Solving Linear Systems in Practice
+### 实践中求解线性方程组（Solving Linear Systems in Practice）
 :label:`subsec_mdl-numerical-issues`
 
-The matrix inverse is an indispensable tool for algebra and proofs, yet in
-numerical computation we almost never form it explicitly. When you need to
-solve $\mathbf{A}\mathbf{x} = \mathbf{b}$, use `np.linalg.solve(A, b)` rather
-than `np.linalg.inv(A) @ b`.
+矩阵的逆是代数和证明中不可缺少的工具，然而在数值计算中我们几乎从不显式地构造它。当你需要求解 $\mathbf{A}\mathbf{x} = \mathbf{b}$ 时，用 `np.linalg.solve(A, b)`，而不是 `np.linalg.inv(A) @ b`。
 
-There are two main reasons: speed and accuracy. First, `solve` factors
-$\mathbf{A}$ once into triangular matrices (an *LU factorization*, costing
-about $n^3/3$ multiply--adds) and solves two fast triangular systems. Forming
-$\mathbf{A}^{-1}$ explicitly costs roughly $n^3$ multiply--adds, three times
-as much work, before you even multiply by $\mathbf{b}$. Second, `solve` is
-*backward stable*: its computed solution is the exact solution to a slightly
-perturbed system whose entries differ from $\mathbf{A}$ and $\mathbf{b}$ only
-at the level of floating-point rounding. Consequently, its residual
-$\|\mathbf{A}\mathbf{x} - \mathbf{b}\|$ stays on the order of machine
-precision times $\|\mathbf{A}\|\,\|\mathbf{x}\|$ (using the spectral norm of
-:numref:`subsec_lin-algebra-norms`). Computing `inv(A) @ b` carries no such
-guarantee; its residual can be larger by a factor up to the *condition number*
-$\kappa(\mathbf{A})$, which measures how close $\mathbf{A}$ is to being
-singular (:numref:`subsec_mdl-condition-number`).
+主要有两个原因：速度和准确率（accuracy）。第一，`solve` 把 $\mathbf{A}$ 一次分解成三角矩阵（一次 *LU 分解*（LU factorization），大约花费 $n^3/3$ 次乘加），再求解两个快速的三角方程组。显式构造 $\mathbf{A}^{-1}$ 大约花费 $n^3$ 次乘加，是三倍的工作量，这还没算上乘以 $\mathbf{b}$。第二，`solve` 是*向后稳定*（backward stable）的：它算出的解，是一个略受扰动的方程组的精确解，该方程组的分量与 $\mathbf{A}$ 和 $\mathbf{b}$ 的差别只在浮点（floating-point）舍入（rounding）的量级上。因此，它的残差（residual） $\|\mathbf{A}\mathbf{x} - \mathbf{b}\|$ 保持在机器精度（machine precision）乘以 $\|\mathbf{A}\|\,\|\mathbf{x}\|$ 的量级（这里用的是 :numref:`subsec_lin-algebra-norms` 中的谱范数（spectral norm））。计算 `inv(A) @ b` 没有这样的保证；它的残差可以大出一个因子，直到*条件数*（condition number） $\kappa(\mathbf{A})$，后者度量 $\mathbf{A}$ 离成为奇异有多近（:numref:`subsec_mdl-condition-number`）。
 
-How close a matrix sits to singularity is a property of the problem itself,
-not of the algorithm. In double precision (roughly sixteen decimal digits),
-both methods can lose up to about $\log_{10}\kappa(\mathbf{A})$ digits of
-accuracy in the solution $\mathbf{x}$. That is a worst-case bound rather than
-an exact prediction for any single right-hand side, so let us see how close a
-notorious example comes to it. The *Hilbert matrix*, with entries
-$h_{ij} = 1/(i + j - 1)$, is a classic test case of a nearly singular matrix.
-We take $\mathbf{x}_{\textrm{true}} = \mathbf{1}$, form
-$\mathbf{b} = \mathbf{H}\mathbf{1}$ for the $10 \times 10$ Hilbert matrix
-$\mathbf{H}$, and attempt to recover $\mathbf{x}$ both ways.
+一个矩阵离奇异有多近，是问题本身的性质，而不是算法的性质。在双精度（double precision）（大约十六位十进制数字）下，两种方法在解 $\mathbf{x}$ 中都可能失去大约 $\log_{10}\kappa(\mathbf{A})$ 位的准确率。这是一个最坏情形的界，而不是对任何一个单独右端的精确预言，因此让我们看看一个声名在外的例子离它有多近。*Hilbert 矩阵*（Hilbert matrix）的分量是 $h_{ij} = 1/(i + j - 1)$，它是近乎奇异的矩阵的一个经典测试。我们取 $\mathbf{x}_{\textrm{true}} = \mathbf{1}$，对 $10 \times 10$ 的 Hilbert 矩阵 $\mathbf{H}$ 构造 $\mathbf{b} = \mathbf{H}\mathbf{1}$，并尝试用两种方式恢复 $\mathbf{x}$。
 
 ```{.python .input #mdl-linear-maps-solving-linear-systems-in-practice}
 H = 1 / (np.arange(10)[:, None] + np.arange(10) + 1)   # Hilbert matrix
@@ -784,58 +390,27 @@ for x in (np.linalg.solve(H, b), np.linalg.inv(H) @ b):
 np.linalg.cond(H)
 ```
 
-The condition number is $\kappa(\mathbf{H}) \approx 1.6 \cdot 10^{13}$,
-warning us that up to thirteen digits can vanish. As promised, `solve` keeps
-its residual near machine precision, while `inv` suffers a residual roughly
-eleven orders of magnitude larger, right in line with the factor $\kappa$.
-Notice, however, that a tiny residual does not guarantee an accurate
-solution. Both routes lose twelve or more of the sixteen digits, approaching
-the worst-case bound, with `inv` still worse by more than an order of
-magnitude.
+条件数是 $\kappa(\mathbf{H}) \approx 1.6 \cdot 10^{13}$，警告我们最多可以有十三位数字消失。正如所承诺的，`solve` 把它的残差保持在机器精度附近，而 `inv` 的残差大约大了十一个数量级，正好与因子 $\kappa$ 相符。然而要注意，一个微小的残差并不保证解是准确的。两条途径都失去了十六位中的十二位或更多，接近最坏情形的界，而 `inv` 仍然再差一个数量级以上。
 
-Sparse matrices add a third, decisive reason never to invert. A million-by-million
-matrix with only five million nonzero entries fits comfortably in memory,
-whereas its inverse is typically completely dense, requiring roughly $10^{12}$
-entries.
+稀疏（sparse）矩阵再加上第三条、决定性的理由，让人永远不要去求逆。一个百万乘百万、只有五百万个非零分量的矩阵，可以舒服地放进内存，而它的逆通常是完全稠密（dense）的，大约需要 $10^{12}$ 个分量。
 
-## The Determinant
+## 行列式（The Determinant）
 
-### Area of a Parallelogram
+### 平行四边形的面积（Area of a Parallelogram）
 :label:`subsec_mdl-parallelogram-area`
 
-By what factor does a matrix scale areas? Look back at
-:numref:`fig_mdl-la-linear-map`: our running matrix $\mathbf{A}$ sends the
-unit square (edges $\mathbf{e}_1$ and $\mathbf{e}_2$, area $1$) to the
-parallelogram with edges $\mathbf{a}_1 = (1, -1)$ and $\mathbf{a}_2 = (2, 3)$
-and corners $(0, 0)$, $(1, -1)$, $(3, 2)$, and $(2, 3)$. That parallelogram
-sits snugly inside the bounding box $[0, 3] \times [-1, 3]$ of area $12$. The
-unused portion of the box consists of four right triangles with legs $1$ and
-$1$, $2$ and $3$, $1$ and $1$, and $2$ and $3$, whose areas sum to
-$\tfrac12 + 3 + \tfrac12 + 3 = 7$. Subtracting leaves an area of
-$12 - 7 = 5$ (:numref:`fig_mdl-la-parallelogram-area`, panel (a)). The matrix
-$\mathbf{A}$ multiplies the area of the unit square by $5$.
+一个矩阵把面积缩放多少倍？回头看 :numref:`fig_mdl-la-linear-map`：我们的贯穿矩阵 $\mathbf{A}$ 把单位正方形（边为 $\mathbf{e}_1$ 与 $\mathbf{e}_2$，面积为 $1$）送到以 $\mathbf{a}_1 = (1, -1)$ 与 $\mathbf{a}_2 = (2, 3)$ 为边、角点为 $(0, 0)$、$(1, -1)$、$(3, 2)$ 和 $(2, 3)$ 的平行四边形。这个平行四边形刚好坐在包围盒 $[0, 3] \times [-1, 3]$ 里，盒子的面积是 $12$。盒子里没用到的部分由四个直角三角形组成，直角边分别是 $1$ 与 $1$、$2$ 与 $3$、$1$ 与 $1$、$2$ 与 $3$，面积之和为 $\tfrac12 + 3 + \tfrac12 + 3 = 7$。相减之后留下面积 $12 - 7 = 5$（:numref:`fig_mdl-la-parallelogram-area`，幅 (a)）。矩阵 $\mathbf{A}$ 把单位正方形的面积乘以 $5$。
 
-![The image of the unit square under $\mathbf{A}$ has area $5$. (a) Bounding-box method: the box $[0, 3] \times [-1, 3]$ of area $12$ minus four right triangles of total area $7$. (b) Base times height: the base $\mathbf{a}_1 = (1, -1)$ has length $\sqrt{2}$, the unit normal $\mathbf{n} = (1, 1)/\sqrt{2}$ is perpendicular to it, and the height of $\mathbf{a}_2 = (2, 3)$ above the base line is $\mathbf{a}_2\cdot\mathbf{n} = 5/\sqrt{2}$.](../img/mdl-la-parallelogram-area.svg)
+![单位正方形在 $\mathbf{A}$ 下的像面积为 $5$。(a) 包围盒方法：面积为 $12$ 的盒子 $[0, 3] \times [-1, 3]$ 减去总面积为 $7$ 的四个直角三角形。(b) 底乘高：底 $\mathbf{a}_1 = (1, -1)$ 的长度是 $\sqrt{2}$，单位法向量（unit normal） $\mathbf{n} = (1, 1)/\sqrt{2}$ 与它垂直，$\mathbf{a}_2 = (2, 3)$ 在底边直线上方的高是 $\mathbf{a}_2\cdot\mathbf{n} = 5/\sqrt{2}$。](../img/mdl-la-parallelogram-area.svg)
 :label:`fig_mdl-la-parallelogram-area`
 
-Carving out triangles works for one picture, but every new arrangement of
-corners would need a new diagram. Base times height handles every case in one
-stroke. Let the parallelogram have edges $\mathbf{u} = (p, r)$ and
-$\mathbf{w} = (q, s)$, the two columns of a general $2 \times 2$ matrix. Its
-base has length $\|\mathbf{u}\|$. Rotating $\mathbf{u}$ counter-clockwise by
-$90^\circ$ gives $\mathbf{R}_{90}\mathbf{u} = (-r, p)$, so
+挖掉三角形对一幅图管用，但角点的每一种新排列都需要一幅新图。底乘高用一笔处理每一种情形。设平行四边形的边是 $\mathbf{u} = (p, r)$ 与 $\mathbf{w} = (q, s)$，也就是一个一般 $2 \times 2$ 矩阵的两列。它的底长为 $\|\mathbf{u}\|$。把 $\mathbf{u}$ 逆时针旋转 $90^\circ$，得到 $\mathbf{R}_{90}\mathbf{u} = (-r, p)$，因此
 
 $$
 \mathbf{n} = \frac{(-r, p)}{\|\mathbf{u}\|}
 $$
 
-is a unit vector perpendicular to the base. From
-:numref:`sec_mdl-geometry-linear-algebraic-ops`, the signed component of
-$\mathbf{w}$ along a unit vector $\mathbf{n}$ is the dot product
-$\mathbf{w}\cdot\mathbf{n}$. Geometrically, this is the height of the
-parallelogram above its base, equipped with a sign: positive when $\mathbf{w}$
-lies on the counter-clockwise side of $\mathbf{u}$, and negative when it lies
-on the clockwise side. Multiplying base by signed height gives
+是一个垂直于底的单位向量。由 :numref:`sec_mdl-geometry-linear-algebraic-ops`，$\mathbf{w}$ 沿单位向量 $\mathbf{n}$ 的带符号分量就是点积 $\mathbf{w}\cdot\mathbf{n}$。几何上，这是平行四边形在其底上方的高，并带一个符号：当 $\mathbf{w}$ 落在 $\mathbf{u}$ 的逆时针一侧时为正，落在顺时针一侧时为负。底乘带符号的高，得到
 
 $$
 \|\mathbf{u}\|\,(\mathbf{w}\cdot\mathbf{n})
@@ -843,70 +418,36 @@ $$
  = ps - qr.
 $$
 
-Conveniently, the lengths $\|\mathbf{u}\|$ cancel out, leaving a clean
-polynomial in the four matrix entries with no sign cases to split. For our
-running matrix, $\|\mathbf{u}\| = \sqrt{2}$, $\mathbf{n} = (1, 1)/\sqrt{2}$,
-and $\mathbf{w}\cdot\mathbf{n} = 5/\sqrt{2}$, giving a signed area of $5$
-(panel (b)), positive because $\mathbf{a}_2$ lies counter-clockwise from
-$\mathbf{a}_1$.
+方便的是，长度 $\|\mathbf{u}\|$ 消掉了，留下四个矩阵分量的一个干净多项式，不必按符号分情形。对我们的贯穿矩阵，$\|\mathbf{u}\| = \sqrt{2}$，$\mathbf{n} = (1, 1)/\sqrt{2}$，而 $\mathbf{w}\cdot\mathbf{n} = 5/\sqrt{2}$，给出带符号面积 $5$（幅 (b)），为正是因为 $\mathbf{a}_2$ 位于 $\mathbf{a}_1$ 的逆时针一侧。
 
-We define the *determinant* of a $2 \times 2$ matrix to be this signed area of
-the image of the unit square:
+我们把一个 $2 \times 2$ 矩阵的*行列式*定义成单位正方形的像的这块带符号面积：
 
 $$
 \det\begin{bmatrix} p & q \\ r & s \end{bmatrix} = ps - qr.
 $$
 :eqlabel:`eq_mdl-det-2x2`
 
-Its magnitude $|\det\mathbf{A}|$ is the factor by which the map scales area,
-and its sign records whether the images of $\mathbf{e}_1$ and $\mathbf{e}_2$
-preserve their counter-clockwise orientation. For $\mathbf{A}$, we get
-$1 \cdot 3 - 2 \cdot (-1) = 5$. Swapping the two columns of $\mathbf{A}$
-produces $\left(\begin{smallmatrix}2 & 1\\ 3 & -1\end{smallmatrix}\right)$,
-which spans the exact same parallelogram with its edges listed in the reverse
-order, and its determinant flips sign to $-2 - 3 = -5$. For the singular
-matrix $\mathbf{B}$, we get $2 \cdot 2 - 1 \cdot 4 = 0$: the unit square
-flattens onto the line segment from $\mathbf{0}$ to $(3, 6)$, which has zero
-area.
+它的幅度 $|\det\mathbf{A}|$ 是这个映射缩放面积的因子，它的符号记录 $\mathbf{e}_1$ 与 $\mathbf{e}_2$ 的像是否保持逆时针的定向（orientation）。对 $\mathbf{A}$，我们得到 $1 \cdot 3 - 2 \cdot (-1) = 5$。交换 $\mathbf{A}$ 的两列，得到 $\left(\begin{smallmatrix}2 & 1\\ 3 & -1\end{smallmatrix}\right)$，它张成完全同一个平行四边形，只是边的列举顺序相反，而它的行列式变号成为 $-2 - 3 = -5$。对奇异矩阵 $\mathbf{B}$，我们得到 $2 \cdot 2 - 1 \cdot 4 = 0$：单位正方形被压平到从 $\mathbf{0}$ 到 $(3, 6)$ 的线段上，面积为零。
 
-:numref:`fig_mdl-la-determinant` contrasts all three regimes: a positive
-determinant preserves orientation, a negative determinant reverses it, and a
-zero determinant collapses the square.
+:numref:`fig_mdl-la-determinant` 对照了全部三种情形：正的行列式保持定向，负的行列式把它反过来，零行列式把正方形塌缩掉。
 
-![The determinant as signed area for our three $2 \times 2$ examples. The unit square (dashed) maps to the region spanned by the columns. (a) $\mathbf{A}$, with determinant $5$: the columns keep their counter-clockwise order (curved arrow). (b) $\mathbf{A}$ with its columns swapped, determinant $-5$: the same parallelogram with reversed orientation. (c) $\mathbf{B}$, determinant $0$: the square collapses onto a segment of the line $y = 2x$. Panel (c) is drawn at half the scale of (a) and (b).](../img/mdl-la-determinant.svg)
+![对我们的三个 $2 \times 2$ 例子，行列式作为带符号面积。单位正方形（虚线）映到由各列张成的区域。(a) $\mathbf{A}$，行列式为 $5$：两列保持逆时针顺序（弯箭头）。(b) 交换了列的 $\mathbf{A}$，行列式为 $-5$：同一个平行四边形，定向反过来。(c) $\mathbf{B}$，行列式为 $0$：正方形塌缩到直线 $y = 2x$ 的一段上。幅 (c) 按 (a) 与 (b) 的一半比例绘制。](../img/mdl-la-determinant.svg)
 :label:`fig_mdl-la-determinant`
 
-Base times height gives us the plane. To move to $n$ dimensions, we need the
-signed volume of an $n$-dimensional box.
+底乘高给了我们平面。要走到 $n$ 维，我们需要一个 $n$ 维盒子的带符号体积。
 
-### The Determinant in General
+### 一般的行列式（The Determinant in General）
 :label:`subsec_mdl-determinant-general`
 
-How do we define the signed volume of the box spanned by $n$ columns in
-$\mathbb{R}^n$? Rather than trying to compute high-dimensional volumes by
-chopping up shapes, we take a cleaner route: we write down the three
-geometric properties any signed volume must satisfy, and let those properties
-uniquely determine the formula. Viewed as a function of the columns
-$\mathbf{a}_1, \ldots, \mathbf{a}_n$ of an $n \times n$ matrix, the
-determinant is:
+我们如何定义由 $n$ 列在 $\mathbb{R}^n$ 中张成的盒子的带符号体积？与其试图把形状切碎来计算高维体积，我们走一条更干净的路：写下任何带符号体积都必须满足的三条几何性质，并让这些性质唯一地确定公式。看作一个 $n \times n$ 矩阵的列 $\mathbf{a}_1, \ldots, \mathbf{a}_n$ 的函数，行列式是：
 
-1. **Multilinear**: linear in each column separately while the other columns
-   are held fixed. (Scaling one edge of a box scales its volume by the same
-   factor; writing one edge as a sum splits the volume accordingly.)
-2. **Alternating**: equal to zero whenever two columns are identical. (When
-   two edges coincide, the box collapses into a lower-dimensional slab of zero
-   volume.)
-3. **Normalized**: $\det \mathbf{I} = 1$. (The unit cube has volume $1$.)
+1. **多重线性（multilinear）**：在其余列保持固定时，对每一列分别是线性的。（把盒子的一条边缩放，体积就按同一个因子缩放；把一条边写成一个和，体积就相应地拆开。）
+2. **交替（alternating）**：只要有两列相同，就等于零。（当两条边重合时，盒子塌缩成一块更低维的、体积为零的薄片。）
+3. **归一（normalized）**：$\det \mathbf{I} = 1$。（单位立方体的体积是 $1$。）
 
-Check that our $2 \times 2$ formula $ps - qr$ satisfies all three: it is
-linear in $(p, r)$ and in $(q, s)$, it vanishes whenever $(p, r) = (q, s)$,
-and it equals $1$ on $\mathbf{I}$. Two powerful consequences follow
-immediately from these three axioms alone: a rule for swapping columns, and an
-explicit formula proving that at most one function can satisfy all three.
+检验我们的 $2 \times 2$ 公式 $ps - qr$ 满足这三条：它对 $(p, r)$ 和对 $(q, s)$ 都是线性的，只要 $(p, r) = (q, s)$ 它就为零，并且在 $\mathbf{I}$ 上等于 $1$。仅仅从这三条公理，立刻得到两个有力的推论：一条交换列的规则，以及一个显式公式，证明至多只有一个函数能同时满足这三条。
 
-First, **swapping any two columns flips the sign of the determinant**. To see
-why, place $\mathbf{u} + \mathbf{w}$ in two column slots and expand using
-multilinearity:
+首先，**交换任意两列，就把行列式变号**。为了看出原因，把 $\mathbf{u} + \mathbf{w}$ 放进两个列的位置，并用多重线性展开：
 
 $$
 \begin{aligned}
@@ -918,33 +459,18 @@ $$
 \end{aligned}
 $$
 
-The left-hand side, the first term, and the last term all have two identical
-columns, so they vanish by the alternating property. What remains is
+左边、第一项和最后一项都有两列相同，因此由交替性质它们为零。剩下的是
 
 $$
 \det(\ldots, \mathbf{u}, \ldots, \mathbf{w}, \ldots)
  = -\det(\ldots, \mathbf{w}, \ldots, \mathbf{u}, \ldots).
 $$
 
-Exchanging two edges of the box reverses its orientation, just as we saw in
-panel (b) of :numref:`fig_mdl-la-determinant`.
+交换盒子的两条边就把它的定向反过来，正如我们在 :numref:`fig_mdl-la-determinant` 的幅 (b) 中看到的。
 
-Second, the three properties completely determine a formula. Expand each
-column in the standard basis as $\mathbf{a}_j = \sum_i a_{ij}\,\mathbf{e}_i$
-and apply multilinearity column by column. This turns $\det\mathbf{A}$ into a
-large sum of terms
-$a_{i_1 1} a_{i_2 2} \cdots a_{i_n n}\, \det(\mathbf{e}_{i_1}, \ldots,
-\mathbf{e}_{i_n})$, one for every choice of a row index $i_j$ in each column
-$j$. Whenever two chosen row indices are equal, the term vanishes by the
-alternating property. When all $n$ row indices are distinct, the list
-$\mathbf{e}_{i_1}, \ldots, \mathbf{e}_{i_n}$ is just a reordering of the
-columns of $\mathbf{I}$, so repeated column swaps reduce
-$\det(\mathbf{e}_{i_1}, \ldots, \mathbf{e}_{i_n})$ to $\pm 1$.
+其次，这三条性质完全确定一个公式。把每一列按标准基展开为 $\mathbf{a}_j = \sum_i a_{ij}\,\mathbf{e}_i$，并逐列应用多重线性。这就把 $\det\mathbf{A}$ 变成一大堆项 $a_{i_1 1} a_{i_2 2} \cdots a_{i_n n}\, \det(\mathbf{e}_{i_1}, \ldots, \mathbf{e}_{i_n})$ 的和，每一列 $j$ 中行指标 $i_j$ 的每一种选择都有一项。只要有两个被选中的行指标相等，这一项就由交替性质变为零。当全部 $n$ 个行指标互不相同时，列表 $\mathbf{e}_{i_1}, \ldots, \mathbf{e}_{i_n}$ 不过是 $\mathbf{I}$ 各列的一个重新排序，因此反复交换列就把 $\det(\mathbf{e}_{i_1}, \ldots, \mathbf{e}_{i_n})$ 化成 $\pm 1$。
 
-In the $2 \times 2$ case, with columns $\mathbf{a}_1 = p\,\mathbf{e}_1 +
-r\,\mathbf{e}_2$ and $\mathbf{a}_2 = q\,\mathbf{e}_1 + s\,\mathbf{e}_2$, the
-expansion has four terms. The two with a repeated basis vector drop out,
-leaving
+在 $2 \times 2$ 的情形，列是 $\mathbf{a}_1 = p\,\mathbf{e}_1 + r\,\mathbf{e}_2$ 与 $\mathbf{a}_2 = q\,\mathbf{e}_1 + s\,\mathbf{e}_2$，展开有四项。带有重复基向量的两项掉出去，留下
 
 $$
 \det(\mathbf{a}_1, \mathbf{a}_2)
@@ -953,50 +479,26 @@ $$
  = ps - qr,
 $$
 
-recovering the signed area we derived by hand. In general, $\det\mathbf{A}$ is
-a signed sum over all ways of picking one entry from every row and every
-column. Writing $\sigma(j)$ for the row chosen in column $j$, we obtain the
-*permutation formula*:
+恢复了我们手工导出的带符号面积。一般地，$\det\mathbf{A}$ 是对从每一行、每一列各取一个分量的所有方式所做的一个带符号的和。用 $\sigma(j)$ 表示在第 $j$ 列中所选的行，我们就得到*置换公式*（permutation formula）：
 
 $$
 \det\mathbf{A} = \sum_{\sigma} \operatorname{sgn}(\sigma)\, a_{\sigma(1)1}\, a_{\sigma(2)2} \cdots a_{\sigma(n)n},
 $$
 :eqlabel:`eq_mdl-det-permutation`
 
-where $\sigma$ ranges over all $n!$ permutations of $\{1, \ldots, n\}$, and
-$\operatorname{sgn}(\sigma) = \det(\mathbf{e}_{\sigma(1)}, \ldots,
-\mathbf{e}_{\sigma(n)})$ is $+1$ if $\sigma$ requires an even number of swaps
-and $-1$ if it requires an odd number. Because any function satisfying the
-three axioms must equal this formula, there can be at most one determinant.
+其中 $\sigma$ 取遍 $\{1, \ldots, n\}$ 的全部 $n!$ 个置换，而 $\operatorname{sgn}(\sigma) = \det(\mathbf{e}_{\sigma(1)}, \ldots, \mathbf{e}_{\sigma(n)})$ 在 $\sigma$ 需要偶数次交换时为 $+1$，需要奇数次交换时为 $-1$。因为任何满足这三条公理的函数都必须等于这个公式，行列式至多只能有一个。
 
-We do not prove existence in full here. The subtle point is that
-$\operatorname{sgn}(\sigma)$ is well defined (no permutation can be built from
-both an even and an odd number of swaps), a standard fact we take from
-:cite:`Horn.Johnson.2012`. Once that parity fact is in hand, the formula
-satisfies all three axioms: each term contains one entry from each column
-(giving multilinearity), only the identity permutation survives for
-$\mathbf{I}$ (giving normalization), and the alternating property follows
-from the same parity argument (which we omit).
+我们在这里不完整地证明存在性。微妙之处在于 $\operatorname{sgn}(\sigma)$ 是良好定义的（没有任何置换既能由偶数次交换构成，又能由奇数次交换构成），这是我们从 :cite:`Horn.Johnson.2012` 取来的一条标准事实。一旦有了这条奇偶性（parity）事实，这个公式就满足全部三条公理：每一项从每一列含有一个分量（给出多重线性），对 $\mathbf{I}$ 只有恒等置换（identity permutation）幸存（给出归一），而交替性质来自同一个奇偶性论证（我们省略它）。
 
-Notice that normalization entered only at the very end of the derivation. That
-observation gives us a sharper tool that we will use in the next subsection:
-if $f$ is *any* multilinear and alternating function of the columns, the same
-swap rule and expansion apply, turning every factor
-$f(\mathbf{e}_{\sigma(1)}, \ldots, \mathbf{e}_{\sigma(n)})$ into
-$\operatorname{sgn}(\sigma)\,f(\mathbf{I})$. Consequently,
+注意，归一只在推导的最末尾才进入。这个观察给了我们一件更锐利的工具，下一小节会用到：如果 $f$ 是列的*任意*一个多重线性且交替的函数，同样的交换规则和展开都适用，把每一个因子 $f(\mathbf{e}_{\sigma(1)}, \ldots, \mathbf{e}_{\sigma(n)})$ 变成 $\operatorname{sgn}(\sigma)\,f(\mathbf{I})$。因此，
 
 $$
 f(\mathbf{A}) = f(\mathbf{I})\,\det\mathbf{A}.
 $$
 
-In short, every multilinear alternating function of the columns is just a
-scalar multiple of the determinant.
+简言之，列的每一个多重线性交替函数，都不过是行列式的一个标量倍数。
 
-For small hand calculations, grouping the terms of
-:eqref:`eq_mdl-det-permutation` by the row picked in column $1$ produces the
-*cofactor expansion*: each entry $a_{i1}$ multiplies the determinant of the
-$(n-1) \times (n-1)$ submatrix formed by deleting row $i$ and column $1$,
-weighted by the alternating sign $(-1)^{i+1}$. For the $3 \times 3$ matrix
+对于小型的手工计算，把 :eqref:`eq_mdl-det-permutation` 的项按第 $1$ 列所选的行分组，就产生*余子式展开*（cofactor expansion）：每一个分量 $a_{i1}$ 乘上删去第 $i$ 行和第 $1$ 列后形成的 $(n-1) \times (n-1)$ 子矩阵（submatrix）的行列式，并乘上交替的符号 $(-1)^{i+1}$。对这个 $3 \times 3$ 矩阵
 
 $$
 \mathbf{M} = \begin{bmatrix}
@@ -1006,7 +508,7 @@ $$
 \end{bmatrix},
 $$
 
-expanding along the first column gives
+沿第一列展开，得到
 
 $$
 \begin{aligned}
@@ -1019,205 +521,83 @@ $$
 $$
 :eqlabel:`eq_mdl-det-3x3`
 
-Thus $\mathbf{M}$ maps the unit cube in $\mathbb{R}^3$ to a box of volume $8$.
+因此 $\mathbf{M}$ 把 $\mathbb{R}^3$ 中的单位立方体映到一个体积为 $8$ 的盒子。
 
-For a triangular matrix, the determinant simplifies dramatically: it is just
-the product of the diagonal entries. Of all the rules for computing
-determinants, this is the one to remember. Suppose $\mathbf{U}$ is upper
-triangular, so $u_{ij} = 0$ whenever $i > j$. In the permutation formula, a
-nonzero term must pick one entry from every column, all in distinct rows.
-From column $1$, the only nonzero entry sits in row $1$. From column $2$, row
-$1$ is already taken and rows $3, \ldots, n$ are zero, forcing us to pick row
-$2$. Continuing across the columns, only the diagonal permutation survives,
-and it requires zero swaps, so
+对三角矩阵，行列式戏剧性地简化：它就是对角元的乘积。在计算行列式的所有规则里，这一条是要记住的。设 $\mathbf{U}$ 是上三角（upper triangular）的，因此只要 $i > j$ 就有 $u_{ij} = 0$。在置换公式中，一个非零项必须从每一列取一个分量，并且落在互不相同的行里。从第 $1$ 列，唯一的非零分量坐在第 $1$ 行。从第 $2$ 列，第 $1$ 行已经被占用，而第 $3, \ldots, n$ 行为零，迫使我们取第 $2$ 行。继续走过各列，只有对角置换幸存，而且它需要零次交换，因此
 
 $$
 \det \mathbf{U} = u_{11} u_{22} \cdots u_{nn}.
 $$
 
-Running the same argument backwards from column $n$ covers lower triangular
-matrices. Better still, it extends to blocks. Consider a *block upper
-triangular* matrix $\left(\begin{smallmatrix}\mathbf{D}_1 & *\\ \mathbf{0} &
-\mathbf{D}_2\end{smallmatrix}\right)$ whose square diagonal blocks
-$\mathbf{D}_1$ and $\mathbf{D}_2$ need not be triangular themselves. Any
-nonzero permutation term must pick its entries in the columns of
-$\mathbf{D}_1$ from the rows of $\mathbf{D}_1$, because everything underneath
-is zero. That consumes all rows of $\mathbf{D}_1$, forcing the remaining
-columns to pick from the rows of $\mathbf{D}_2$; the off-diagonal block $*$
-never contributes at all. Every surviving permutation splits into a pair of
-independent permutations on the two blocks, their signs multiply, and the sum
-factors cleanly:
+从第 $n$ 列把同一个论证倒着跑，就覆盖下三角（lower triangular）矩阵。更好的是，它推广到块。考虑一个*块上三角*（block upper triangular）矩阵 $\left(\begin{smallmatrix}\mathbf{D}_1 & *\\ \mathbf{0} & \mathbf{D}_2\end{smallmatrix}\right)$，它的方形对角块 $\mathbf{D}_1$ 与 $\mathbf{D}_2$ 本身不必是三角的。任何一个非零的置换项，都必须从 $\mathbf{D}_1$ 的行里为 $\mathbf{D}_1$ 的列选取分量，因为下面的一切都是零。这就用掉了 $\mathbf{D}_1$ 的全部行，迫使其余的列从 $\mathbf{D}_2$ 的行里选取；非对角块 $*$ 根本从不贡献。每一个幸存的置换都拆成两个块上的一对独立置换，它们的符号相乘，而这个和干净地分解：
 
 $$
 \det\begin{bmatrix}\mathbf{D}_1 & *\\ \mathbf{0} & \mathbf{D}_2\end{bmatrix}
  = \det\mathbf{D}_1\,\det\mathbf{D}_2 .
 $$
 
-:numref:`fig_mdl-la-triangular-det` marks the entries that survive in each
-case.
+:numref:`fig_mdl-la-triangular-det` 标出了每种情形下幸存的分量。
 
-![Entries that enter the determinant. (a) In an upper triangular matrix, the zeros below the diagonal rule out every permutation except the diagonal one, so the determinant is the product of the diagonal entries. (b) In a block upper triangular matrix, the zero block confines every surviving permutation to the diagonal blocks $\mathbf{D}_1$ and $\mathbf{D}_2$. The entries marked $*$ never enter.](../img/mdl-la-triangular-det.svg)
+![进入行列式的分量。(a) 在一个上三角矩阵中，对角线下方的零排除了除对角置换之外的每一个置换，因此行列式是对角元的乘积。(b) 在一个块上三角矩阵中，零块把每一个幸存的置换限制在对角块 $\mathbf{D}_1$ 与 $\mathbf{D}_2$ 里。标成 $*$ 的分量从不进入。](../img/mdl-la-triangular-det.svg)
 :label:`fig_mdl-la-triangular-det`
 
-These two rules are essential in modern machine learning, not just in hand
-calculations. A normalizing flow transforms a simple random variable through
-an invertible neural network and must evaluate the log-determinant of the
-network's Jacobian at every step, because a change of variables divides the
-probability density by the local volume scaling factor
-(:numref:`subsec_mdl-change-of-variables`). Flows are therefore designed so
-that each layer has a triangular or block-triangular Jacobian: the
-log-determinant then reduces to a sum of $n$ scalar logarithms, avoiding the
-roughly $n^3/3$ multiply--adds required for a general matrix.
+这两条规则在现代机器学习中是必不可少的，不只是在手工计算里。一个归一化流（normalizing flow）把一个简单的随机变量经由一个可逆的神经网络做变换，并且必须在每一步计算这个网络的雅可比矩阵（Jacobian）的对数行列式（log-determinant），因为变量替换要把概率密度除以局部的体积缩放因子（:numref:`subsec_mdl-change-of-variables`）。因此流被设计成每一层都有三角或块三角的雅可比矩阵：对数行列式于是化成 $n$ 个标量对数（logarithm）之和，避开一般矩阵所需的大约 $n^3/3$ 次乘加。
 
-Another useful symmetry is that transposing leaves the determinant unchanged:
-$\det\mathbf{A}^\top = \det\mathbf{A}$. In the permutation formula for
-$\mathbf{A}^\top$, each term is
-$\operatorname{sgn}(\sigma)\prod_j a_{j\sigma(j)}$. Setting
-$j = \sigma^{-1}(i)$ rewrites the product as $\prod_i a_{\sigma^{-1}(i)\, i}$,
-which is the term for $\mathbf{A}$ corresponding to the inverse permutation
-$\sigma^{-1}$. Since undoing a sequence of swaps takes the exact same number
-of swaps, $\operatorname{sgn}(\sigma^{-1}) = \operatorname{sgn}(\sigma)$.
-The two sums therefore contain the exact same terms, which means every
-statement about columns of a determinant applies equally well to rows.
+另一个有用的对称是，转置不改变行列式：$\det\mathbf{A}^\top = \det\mathbf{A}$。在 $\mathbf{A}^\top$ 的置换公式里，每一项是 $\operatorname{sgn}(\sigma)\prod_j a_{j\sigma(j)}$。令 $j = \sigma^{-1}(i)$，就把这个乘积改写成 $\prod_i a_{\sigma^{-1}(i)\, i}$，这是 $\mathbf{A}$ 对应于逆置换 $\sigma^{-1}$ 的那一项。因为撤销一串交换需要完全相同次数的交换，$\operatorname{sgn}(\sigma^{-1}) = \operatorname{sgn}(\sigma)$。因此两个和含有完全相同的项，这意味着关于行列式的列的每一条陈述，对行也同样成立。
 
-With $n!$ terms, the permutation formula is strictly a theoretical tool and is
-never used numerically beyond tiny matrices. Libraries compute determinants by
-factoring the matrix into triangular factors (as in `solve`) and multiplying
-their diagonal entries, adjusting the sign for any row exchanges, at a cost
-of roughly $n^3/3$ multiply--adds.
+带有 $n!$ 项，置换公式严格地是一件理论工具，除了极小的矩阵之外从不在数值上使用。库通过把矩阵分解成三角因子（如同 `solve`）并乘上它们的对角元来计算行列式，对任何行交换调整符号，代价大约是 $n^3/3$ 次乘加。
 
-### Multiplicativity
+
+### 可乘性（Multiplicativity）
 :label:`subsec_mdl-multiplicativity`
 
-If $\mathbf{B}$ scales areas by $\det\mathbf{B}$ and $\mathbf{A}$ scales them
-by $\det\mathbf{A}$, then applying $\mathbf{B}$ followed by $\mathbf{A}$
-should scale areas by the product of the two factors. Let us check two
-examples. For our running matrix, $\mathbf{A}^2 =
-\left(\begin{smallmatrix}-1 & 8\\ -4 & 7\end{smallmatrix}\right)$, which has
-$\det\mathbf{A}^2 = -7 + 32 = 25 = 5^2$. For the composite of
-:numref:`subsec_mdl-composition`, $\det(\mathbf{R}_{90}\mathbf{T}) = 0 \cdot
-1 - (-1) \cdot 1 = 1$, matching $\det\mathbf{R}_{90} \cdot \det\mathbf{T} =
-1 \cdot 1$.
+如果 $\mathbf{B}$ 把面积缩放 $\det\mathbf{B}$ 倍，而 $\mathbf{A}$ 把它们缩放 $\det\mathbf{A}$ 倍，那么先施加 $\mathbf{B}$ 再施加 $\mathbf{A}$，应当把面积缩放成这两个因子的乘积。让我们检验两个例子。对我们的贯穿矩阵，$\mathbf{A}^2 = \left(\begin{smallmatrix}-1 & 8\\ -4 & 7\end{smallmatrix}\right)$，它有 $\det\mathbf{A}^2 = -7 + 32 = 25 = 5^2$。对 :numref:`subsec_mdl-composition` 的那个复合，$\det(\mathbf{R}_{90}\mathbf{T}) = 0 \cdot 1 - (-1) \cdot 1 = 1$，与 $\det\mathbf{R}_{90} \cdot \det\mathbf{T} = 1 \cdot 1$ 相符。
 
-A simple tiling picture explains why this should hold in general. Cover any
-planar region with a fine grid of tiny squares. Because a linear map acts
-uniformly across space, it carries every square to a parallelogram whose area
-is $|\det\mathbf{A}|$ times that of the original square. Consequently, a
-linear map scales the area of *every* shape by $|\det\mathbf{A}|$. Applying
-$\mathbf{B}$ to a region of area $V$ produces area $|\det\mathbf{B}|\,V$, and
-applying $\mathbf{A}$ next scales it to
-$|\det\mathbf{A}|\,|\det\mathbf{B}|\,V$. Since the composite
-$\mathbf{A}\mathbf{B}$ is itself a single linear map, its scaling factor must
-be this product. Using the characterization from
-:numref:`subsec_mdl-determinant-general`, we can turn that intuition into a
-three-line proof that handles the signs as well.
+一幅简单的铺砖图解释了为什么这一点一般应当成立。用细密的小正方形网格覆盖任意一个平面区域。因为线性映射在整个空间上作用均匀，它把每一个正方形带到一个平行四边形，其面积是原来正方形的 $|\det\mathbf{A}|$ 倍。因此，一个线性映射把*每一个*形状的面积都缩放 $|\det\mathbf{A}|$ 倍。把 $\mathbf{B}$ 作用到面积为 $V$ 的区域上，产生面积 $|\det\mathbf{B}|\,V$，再施加 $\mathbf{A}$ 就把它缩放到 $|\det\mathbf{A}|\,|\det\mathbf{B}|\,V$。因为复合 $\mathbf{A}\mathbf{B}$ 本身是单独一个线性映射，它的缩放因子必须是这个乘积。利用 :numref:`subsec_mdl-determinant-general` 中的刻画，我们可以把这个直觉变成一个三行的证明，把符号也一并处理。
 
-**Proposition (multiplicativity of the determinant).** *For square matrices
-$\mathbf{A}$ and $\mathbf{B}$ of the same size,*
+**命题（行列式的可乘性）。** 对同样大小的方阵 $\mathbf{A}$ 与 $\mathbf{B}$，
 
 $$
 \det(\mathbf{A}\mathbf{B}) = \det(\mathbf{A})\,\det(\mathbf{B}).
 $$
 :eqlabel:`eq_mdl-det-multiplicative`
 
-**Proof.** Fix $\mathbf{A}$ and treat
-$D(\mathbf{B}) = \det(\mathbf{A}\mathbf{B})$ as a function of the columns of
-$\mathbf{B}$. By :numref:`subsec_mdl-composition`, column $j$ of
-$\mathbf{A}\mathbf{B}$ is $\mathbf{A}\mathbf{b}_j$. Because $\mathbf{A}$ is
-linear and $\det$ is multilinear, $D$ is multilinear in the columns of
-$\mathbf{B}$. If two columns of $\mathbf{B}$ coincide, the matching columns
-of $\mathbf{A}\mathbf{B}$ coincide too, so $D(\mathbf{B}) = 0$ and $D$ is
-alternating. Every multilinear alternating function of the columns is a
-scalar multiple of the determinant (:numref:`subsec_mdl-determinant-general`),
-which gives
+**证明。** 固定 $\mathbf{A}$，并把 $D(\mathbf{B}) = \det(\mathbf{A}\mathbf{B})$ 看作 $\mathbf{B}$ 的列的函数。由 :numref:`subsec_mdl-composition`，$\mathbf{A}\mathbf{B}$ 的第 $j$ 列是 $\mathbf{A}\mathbf{b}_j$。因为 $\mathbf{A}$ 是线性的，而 $\det$ 是多重线性的，$D$ 对 $\mathbf{B}$ 的列是多重线性的。如果 $\mathbf{B}$ 有两列重合，$\mathbf{A}\mathbf{B}$ 的对应列也重合，因此 $D(\mathbf{B}) = 0$，而 $D$ 是交替的。列的每一个多重线性交替函数都是行列式的一个标量倍数（:numref:`subsec_mdl-determinant-general`），这就给出
 
 $$
 \det(\mathbf{A}\mathbf{B}) = D(\mathbf{B}) = D(\mathbf{I})\,\det(\mathbf{B})
  = \det(\mathbf{A})\,\det(\mathbf{B}). \qquad \blacksquare
 $$
 
-Four consequences of :eqref:`eq_mdl-det-multiplicative` appear repeatedly
-throughout the rest of this chapter:
+:eqref:`eq_mdl-det-multiplicative` 的四个推论在本章其余部分反复出现：
 
-1. *Determinants commute even when matrices do not.* Because determinants are
-   ordinary scalars, $\det(\mathbf{A}\mathbf{B}) =
-   \det\mathbf{A}\,\det\mathbf{B} = \det\mathbf{B}\,\det\mathbf{A} =
-   \det(\mathbf{B}\mathbf{A})$. For our rotation and shear,
-   $\mathbf{R}_{90}\mathbf{T} \neq \mathbf{T}\mathbf{R}_{90}$, yet both
-   products have determinant $1$.
-2. *Similarity invariance.* For any invertible matrix $\mathbf{V}$, applying
-   consequence 1 to the factors $\mathbf{V}\mathbf{A}$ and $\mathbf{V}^{-1}$
-   gives $\det(\mathbf{V}\mathbf{A}\mathbf{V}^{-1}) =
-   \det(\mathbf{V}^{-1}\mathbf{V}\mathbf{A}) = \det\mathbf{A}$. The matrix
-   $\mathbf{V}\mathbf{A}\mathbf{V}^{-1}$ is simply the map $\mathbf{A}$
-   written in the coordinate system whose axes are the columns of
-   $\mathbf{V}^{-1}$, and changing coordinates cannot alter the volume
-   scaling factor.
-3. *Inverses.* If $\mathbf{A}$ is invertible, setting $\mathbf{B} =
-   \mathbf{A}^{-1}$ yields $\det\mathbf{A}\,\det\mathbf{A}^{-1} =
-   \det\mathbf{I} = 1$. Therefore every invertible matrix satisfies
-   $\det\mathbf{A} \neq 0$ and $\det\mathbf{A}^{-1} = 1/\det\mathbf{A}$ (for
-   our running matrix, $1/5 = 0.2$).
-4. *Orthogonal matrices.* Combining multiplicativity with
-   $\det\mathbf{Q}^\top = \det\mathbf{Q}$ on $\mathbf{Q}^\top\mathbf{Q} =
-   \mathbf{I}$ gives
+1. *行列式即使在矩阵不交换时也交换。* 因为行列式是普通的标量，$\det(\mathbf{A}\mathbf{B}) = \det\mathbf{A}\,\det\mathbf{B} = \det\mathbf{B}\,\det\mathbf{A} = \det(\mathbf{B}\mathbf{A})$。对我们的旋转和剪切，$\mathbf{R}_{90}\mathbf{T} \neq \mathbf{T}\mathbf{R}_{90}$，然而两个乘积的行列式都是 $1$。
+2. *相似不变性（similarity invariance）。* 对任何一个可逆矩阵 $\mathbf{V}$，把推论 1 用到因子 $\mathbf{V}\mathbf{A}$ 与 $\mathbf{V}^{-1}$ 上，得到 $\det(\mathbf{V}\mathbf{A}\mathbf{V}^{-1}) = \det(\mathbf{V}^{-1}\mathbf{V}\mathbf{A}) = \det\mathbf{A}$。矩阵 $\mathbf{V}\mathbf{A}\mathbf{V}^{-1}$ 不过是映射 $\mathbf{A}$ 写在以 $\mathbf{V}^{-1}$ 的列为轴的坐标系里，而更换坐标不能改变体积缩放因子。
+3. *逆。* 若 $\mathbf{A}$ 可逆，令 $\mathbf{B} = \mathbf{A}^{-1}$，得到 $\det\mathbf{A}\,\det\mathbf{A}^{-1} = \det\mathbf{I} = 1$。因此每一个可逆矩阵都满足 $\det\mathbf{A} \neq 0$，并且 $\det\mathbf{A}^{-1} = 1/\det\mathbf{A}$（对我们的贯穿矩阵，$1/5 = 0.2$）。
+4. *正交矩阵。* 把可乘性与 $\det\mathbf{Q}^\top = \det\mathbf{Q}$ 用到 $\mathbf{Q}^\top\mathbf{Q} = \mathbf{I}$ 上，得到
 
    $$
    \det(\mathbf{Q})^2 = \det(\mathbf{Q}^\top)\det(\mathbf{Q})
     = \det(\mathbf{Q}^\top\mathbf{Q}) = \det(\mathbf{I}) = 1,
    $$
 
-   so $\det\mathbf{Q} = \pm 1$. Rigid motions never change volume, and the
-   sign distinguishes orientation-preserving rotations ($\det = +1$) from
-   orientation-reversing reflections ($\det = -1$) in the plane
-   (:numref:`subsec_mdl-orthogonal-matrices`).
+   因此 $\det\mathbf{Q} = \pm 1$。刚体运动从不改变体积，而这个符号在平面上把保持定向的旋转（$\det = +1$）与反转定向的反射（$\det = -1$）区分开（:numref:`subsec_mdl-orthogonal-matrices`）。
 
-### Invertibility and the Determinant
+### 可逆性与行列式（Invertibility and the Determinant）
 :label:`subsec_mdl-invertibility-determinant`
 
-The determinant adds a fifth equivalent condition to the invertibility
-theorem of :numref:`subsec_mdl-inverses`, and it is the only one expressed as
-a single number. In two dimensions the equivalence is immediate: the signed
-area $ps - qr$ vanishes if and only if the two columns lie on the same line
-through the origin (or one of them is $\mathbf{0}$), which is to say, if and
-only if the columns are linearly dependent. The same holds in every dimension.
+行列式给 :numref:`subsec_mdl-inverses` 的可逆性定理加上第五个等价条件，而且它是唯一一个表达成单独一个数的条件。在二维中，这个等价是直接的：带符号面积 $ps - qr$ 为零，当且仅当两列落在同一条过原点的直线上（或者其中一列是 $\mathbf{0}$），也就是说，当且仅当这两列线性相关。在每一个维度中都是如此。
 
-**Proposition (invertibility and the determinant).** *An $n \times n$ matrix
-$\mathbf{A}$ is invertible if and only if $\det\mathbf{A} \neq 0$.
-Equivalently, $\det\mathbf{A} = 0$ if and only if the columns of $\mathbf{A}$
-are linearly dependent.*
+**命题（可逆性与行列式）。** 一个 $n \times n$ 矩阵 $\mathbf{A}$ 可逆，当且仅当 $\det\mathbf{A} \neq 0$。等价地，$\det\mathbf{A} = 0$ 当且仅当 $\mathbf{A}$ 的列线性相关。
 
-**Proof.** If $\mathbf{A}$ is invertible, then
-$\det\mathbf{A}\,\det\mathbf{A}^{-1} = 1$ by consequence 3 of
-multiplicativity, so $\det\mathbf{A} \neq 0$. Conversely, suppose
-$\mathbf{A}$ is not invertible. By the proposition in
-:numref:`subsec_mdl-inverses`, its columns are linearly dependent, so some
-column is a combination of the others:
-$\mathbf{a}_j = \sum_{i \neq j} c_i\mathbf{a}_i$. Expanding column $j$ by
-multilinearity gives
-$\det\mathbf{A} = \sum_{i \neq j} c_i\det(\ldots, \mathbf{a}_i, \ldots)$,
-where $\mathbf{a}_i$ now appears both in slot $i$ and in slot $j$. Every term
-has two identical columns and therefore vanishes by the alternating property.
-$\blacksquare$
+**证明。** 若 $\mathbf{A}$ 可逆，则由可乘性的推论 3 有 $\det\mathbf{A}\,\det\mathbf{A}^{-1} = 1$，因此 $\det\mathbf{A} \neq 0$。反过来，假设 $\mathbf{A}$ 不可逆。由 :numref:`subsec_mdl-inverses` 中的命题，它的列线性相关，因此某一列是其余列的一个组合：$\mathbf{a}_j = \sum_{i \neq j} c_i\mathbf{a}_i$。用多重线性把第 $j$ 列展开，得到 $\det\mathbf{A} = \sum_{i \neq j} c_i\det(\ldots, \mathbf{a}_i, \ldots)$，其中 $\mathbf{a}_i$ 现在既出现在位置 $i$，又出现在位置 $j$。每一项都有两列相同，因此由交替性质变为零。$\blacksquare$
 
-For our running matrix, $\det\mathbf{A} = 5 \neq 0$ certifies invertibility;
-for $\mathbf{B}$, $\det\mathbf{B} = 0$ confirms singularity. Keep in mind,
-however, what this theorem does *not* promise: a nonzero determinant
-guarantees that $\mathbf{A}^{-1}$ exists mathematically, not that it is safe
-to compute numerically (:numref:`subsec_mdl-det-limits`).
+对我们的贯穿矩阵，$\det\mathbf{A} = 5 \neq 0$ 证明了可逆性；对 $\mathbf{B}$，$\det\mathbf{B} = 0$ 确认了奇异性。然而要记住这条定理*不*承诺什么：一个非零的行列式保证 $\mathbf{A}^{-1}$ 在数学上存在，而不是保证它在数值上可以安全地计算（:numref:`subsec_mdl-det-limits`）。
 
-### Block Matrices and Low-Rank Updates
+### 分块矩阵与低秩更新（Block Matrices and Low-Rank Updates）
 :label:`subsec_mdl-block-matrices`
 
-Often we already know the inverse of a part of a matrix: of one block, or of
-the matrix as it was before a small change. Can we reuse it? The answer comes
-from a single step of elimination, carried out on blocks instead of numbers.
-Split a square matrix $\mathbf{M}$ into four blocks $\mathbf{M}_{11}$,
-$\mathbf{M}_{12}$, $\mathbf{M}_{21}$, and $\mathbf{M}_{22}$, with
-$\mathbf{M}_{11}$ square and invertible. Subtracting
-$\mathbf{M}_{21}\mathbf{M}_{11}^{-1}$ times the first block row from the
-second clears the lower-left block, and the same step on the columns clears
-the upper-right one. Written as a product, this reads
+我们常常已经知道一个矩阵的某一部分的逆：某一块的逆，或者这个矩阵在一次小改动之前的逆。我们能把它重新用上吗？答案来自消元的单独一步，只是作用在块上而不是数上。把一个方阵 $\mathbf{M}$ 分成四块 $\mathbf{M}_{11}$、$\mathbf{M}_{12}$、$\mathbf{M}_{21}$ 和 $\mathbf{M}_{22}$，其中 $\mathbf{M}_{11}$ 是方的并且可逆。从第二块行减去第一块行的 $\mathbf{M}_{21}\mathbf{M}_{11}^{-1}$ 倍，就清掉左下块，而在列上做同一步就清掉右上块。写成一个乘积，这就是
 
 $$
 \begin{bmatrix}\mathbf{M}_{11} & \mathbf{M}_{12}\\ \mathbf{M}_{21} & \mathbf{M}_{22}\end{bmatrix}
@@ -1228,18 +608,9 @@ $$
 $$
 :eqlabel:`eq_mdl-block-ldu`
 
-as multiplying out the three factors confirms. The matrix $\mathbf{S}$ is the
-*Schur complement* of $\mathbf{M}_{11}$: it is what remains of
-$\mathbf{M}_{22}$ once the first block has been eliminated. For our running
-matrix with $1 \times 1$ blocks, $\mathbf{S} = 3 - (-1) \cdot 1^{-1} \cdot 2
-= 5$.
+把三个因子乘开就确认了这一点。矩阵 $\mathbf{S}$ 是 $\mathbf{M}_{11}$ 的 *Schur 补*（Schur complement）：一旦第一块被消掉，它就是 $\mathbf{M}_{22}$ 所剩下的。对我们的贯穿矩阵，块是 $1 \times 1$ 的，$\mathbf{S} = 3 - (-1) \cdot 1^{-1} \cdot 2 = 5$。
 
-Both outer factors are triangular with ones on the diagonal, so each has
-determinant $1$. Multiplicativity and the block rule then give
-$\det\mathbf{M} = \det\mathbf{M}_{11}\,\det\mathbf{S}$ (in the example,
-$1 \cdot 5$), and $\mathbf{M}$ is invertible if and only if $\mathbf{S}$ is.
-An outer factor is inverted by flipping the sign of its off-diagonal block.
-Inverting the three factors in reverse order therefore yields
+两个外侧因子都是对角线上为 $1$ 的三角矩阵，因此每一个的行列式都是 $1$。可乘性与分块规则于是给出 $\det\mathbf{M} = \det\mathbf{M}_{11}\,\det\mathbf{S}$（在这个例子里是 $1 \cdot 5$），并且 $\mathbf{M}$ 可逆当且仅当 $\mathbf{S}$ 可逆。一个外侧因子的逆，是把它的非对角块变号。因此按相反的顺序把三个因子求逆，得到
 
 $$
 \mathbf{M}^{-1}
@@ -1249,28 +620,9 @@ $$
 $$
 :eqlabel:`eq_mdl-block-inverse`
 
-The lower-right block of $\mathbf{M}^{-1}$ is simply $\mathbf{S}^{-1}$, and
-the upper-left block is $\mathbf{M}_{11}^{-1} +
-\mathbf{M}_{11}^{-1}\mathbf{M}_{12}\mathbf{S}^{-1}\mathbf{M}_{21}\mathbf{M}_{11}^{-1}$.
-Nothing forces us to start in the upper-left corner, however. Eliminating
-$\mathbf{M}_{22}$ first exchanges the roles of the blocks, and the upper-left
-block of $\mathbf{M}^{-1}$ then appears as the inverse of the other Schur
-complement, $\mathbf{M}_{11} -
-\mathbf{M}_{12}\mathbf{M}_{22}^{-1}\mathbf{M}_{21}$. That matrix returns as
-the conditional covariance of a Gaussian in
-:numref:`subsec_mdl-mvn-conditioning`.
+$\mathbf{M}^{-1}$ 的右下块就是 $\mathbf{S}^{-1}$，左上块是 $\mathbf{M}_{11}^{-1} + \mathbf{M}_{11}^{-1}\mathbf{M}_{12}\mathbf{S}^{-1}\mathbf{M}_{21}\mathbf{M}_{11}^{-1}$。然而没有任何东西迫使我们从左上角开始。先消掉 $\mathbf{M}_{22}$，就把各块的角色对换，而 $\mathbf{M}^{-1}$ 的左上块于是表现为另一个 Schur 补的逆，即 $\mathbf{M}_{11} - \mathbf{M}_{12}\mathbf{M}_{22}^{-1}\mathbf{M}_{21}$。那个矩阵会作为高斯的条件协方差（conditional covariance）在 :numref:`subsec_mdl-mvn-conditioning` 中回来。
 
-The two expressions for the upper-left block must agree, and this is
-surprisingly useful. Suppose that we know $\mathbf{A}^{-1}$ for an
-$n \times n$ matrix $\mathbf{A}$, and that $\mathbf{A}$ then changes by a
-matrix of rank $k$, which we write as $\mathbf{U}\mathbf{W}^\top$ with
-$\mathbf{U}, \mathbf{W} \in \mathbb{R}^{n \times k}$. Choose the blocks
-$\mathbf{M}_{11} = \mathbf{A}$, $\mathbf{M}_{12} = -\mathbf{U}$,
-$\mathbf{M}_{21} = \mathbf{W}^\top$, and $\mathbf{M}_{22} = \mathbf{I}_k$.
-One Schur complement is then $\mathbf{A} + \mathbf{U}\mathbf{W}^\top$, and the
-other is the $k \times k$ matrix $\mathbf{I}_k +
-\mathbf{W}^\top\mathbf{A}^{-1}\mathbf{U}$. Equating the two upper-left blocks
-gives the *Woodbury identity*
+左上块的两个表达式必须一致，而这出人意料地有用。假设我们对一个 $n \times n$ 矩阵 $\mathbf{A}$ 已经知道 $\mathbf{A}^{-1}$，然后 $\mathbf{A}$ 改变了一个秩为 $k$ 的矩阵，我们把它写成 $\mathbf{U}\mathbf{W}^\top$，其中 $\mathbf{U}, \mathbf{W} \in \mathbb{R}^{n \times k}$。选取各块 $\mathbf{M}_{11} = \mathbf{A}$，$\mathbf{M}_{12} = -\mathbf{U}$，$\mathbf{M}_{21} = \mathbf{W}^\top$，以及 $\mathbf{M}_{22} = \mathbf{I}_k$。一个 Schur 补于是是 $\mathbf{A} + \mathbf{U}\mathbf{W}^\top$，另一个是 $k \times k$ 矩阵 $\mathbf{I}_k + \mathbf{W}^\top\mathbf{A}^{-1}\mathbf{U}$。令两个左上块相等，就得到 *Woodbury 恒等式*（Woodbury identity）
 
 $$
 (\mathbf{A} + \mathbf{U}\mathbf{W}^\top)^{-1}
@@ -1280,16 +632,7 @@ $$
 $$
 :eqlabel:`eq_mdl-woodbury`
 
-A change of rank $k$ in a matrix changes its inverse by a matrix of rank at
-most $k$, and finding that change requires only a $k \times k$ inverse. With
-$\mathbf{A}^{-1}$ in hand, the update costs on the order of $n^2k$
-multiply--adds instead of the $n^3$ of a fresh inversion. When $\mathbf{A}$ is
-diagonal, solving a system with $\mathbf{A} + \mathbf{U}\mathbf{W}^\top$ costs
-only on the order of $nk^2$. The two eliminations also give two expressions
-for $\det\mathbf{M}$, and hence $\det(\mathbf{A} + \mathbf{U}\mathbf{W}^\top)
-= \det\mathbf{A}\,\det(\mathbf{I}_k +
-\mathbf{W}^\top\mathbf{A}^{-1}\mathbf{U})$. For $k = 1$ the inner inverse is a
-division, and the identity is known as the *Sherman--Morrison formula*:
+矩阵中一个秩为 $k$ 的改变，把它的逆改变一个秩至多为 $k$ 的矩阵，而找出这个改变只需要一个 $k \times k$ 的逆。手里有了 $\mathbf{A}^{-1}$，这次更新的代价是 $n^2k$ 这个量级的乘加，而不是重新求逆的 $n^3$。当 $\mathbf{A}$ 是对角的时候，用 $\mathbf{A} + \mathbf{U}\mathbf{W}^\top$ 求解一个方程组的代价只是 $nk^2$ 这个量级。两次消元还给出 $\det\mathbf{M}$ 的两个表达式，从而 $\det(\mathbf{A} + \mathbf{U}\mathbf{W}^\top) = \det\mathbf{A}\,\det(\mathbf{I}_k + \mathbf{W}^\top\mathbf{A}^{-1}\mathbf{U})$。对 $k = 1$，里面的那个逆是一次除法，而这个恒等式称为 *Sherman–Morrison 公式*（Sherman–Morrison formula）：
 
 $$
 (\mathbf{A} + \mathbf{u}\mathbf{w}^\top)^{-1}
@@ -1298,29 +641,14 @@ $$
 $$
 :eqlabel:`eq_mdl-sherman-morrison`
 
-This formula is why a least-squares fit can absorb or drop one example at a
-time: each example changes $\mathbf{X}^\top\mathbf{X}$ by a rank-one term.
-Exercise :exref:`ex_mdl-geometry-linear-algebraic-ops-det-rank-one-update`
-applies both the determinant and the inverse to a normalizing flow.
+这个公式就是一次最小二乘拟合能够一次吸收或丢掉一个样本的原因：每一个样本都把 $\mathbf{X}^\top\mathbf{X}$ 改变一个秩一的项。练习 :exref:`ex_mdl-geometry-linear-algebraic-ops-det-rank-one-update` 把行列式和逆都用到一个归一化流上。
 
-### Limits of the Determinant
+### 行列式的限度（Limits of the Determinant）
 :label:`subsec_mdl-det-limits`
 
-Knowing that $\det\mathbf{A} \neq 0$ tells us a matrix can be inverted, but
-it says nothing about how *close* the matrix is to collapsing space, or along
-which directions. Two stark examples make the point from opposite extremes.
-First, the scaled identity $0.1\,\mathbf{I}_{400}$ is as well-behaved as a
-matrix can be, with inverse $10\,\mathbf{I}_{400}$, yet its
-determinant $10^{-400}$ is so tiny that it underflows beneath the smallest
-positive double-precision floating-point number. Second, the extreme shear
-$\left(\begin{smallmatrix}1 & 10^8\\ 0 & 1\end{smallmatrix}\right)$ has
-determinant $1$, yet changing its lower-left entry by just $10^{-8}$ makes it
-singular (:exref:`ex_mdl-geometry-linear-algebraic-ops-det-near-singular`).
+知道 $\det\mathbf{A} \neq 0$，告诉我们一个矩阵可以被求逆，但它对这个矩阵离塌缩空间有多*近*、或者沿着哪些方向，什么也没说。两个鲜明的例子从相反的极端说明这一点。第一，缩放后的单位矩阵 $0.1\,\mathbf{I}_{400}$ 是一个矩阵所能有的最规矩的样子，逆是 $10\,\mathbf{I}_{400}$，然而它的行列式 $10^{-400}$ 小到在最小的正双精度浮点数之下发生下溢（underflow）。第二，极端的剪切 $\left(\begin{smallmatrix}1 & 10^8\\ 0 & 1\end{smallmatrix}\right)$ 的行列式是 $1$，然而把它的左下分量只改 $10^{-8}$ 就使它成为奇异（:exref:`ex_mdl-geometry-linear-algebraic-ops-det-near-singular`）。
 
-Below, we compute both determinants (using `slogdet` for the first to obtain
-its sign and log-magnitude safely) along with the singular values of the
-shear. Before running the cell, guess what rank NumPy will report for the
-*unchanged* shear.
+下面我们计算这两个行列式（对第一个使用 `slogdet`，以便安全地得到它的符号和对数幅度），以及这个剪切的奇异值。在运行这个单元格之前，猜一猜 NumPy 会给*未改动*的剪切报告怎样的秩。
 
 ```{.python .input #mdl-linear-maps-limits-of-the-determinant}
 sign, logdet = np.linalg.slogdet(0.1 * np.eye(400))
@@ -1332,213 +660,63 @@ shear[1, 0] = 1e-8
 print(np.linalg.det(shear), np.linalg.matrix_rank(shear))
 ```
 
-As expected, `det` on $0.1\,\mathbf{I}_{400}$ underflows to `0.0`, while
-`slogdet` computes $400 \ln 0.1 \approx -921.03$ effortlessly. The unchanged
-shear has determinant $1$, and the perturbed shear has determinant $0$ up to
-rounding, yet `matrix_rank` reports rank $1$ for *both*. In exact arithmetic
-the unchanged shear has rank $2$, but its two singular values are roughly
-$10^8$ and $10^{-8}$. NumPy treats any singular value as zero once it falls
-below the largest singular value times the matrix size times machine
-precision, here $10^8 \cdot 2 \cdot 2.2 \cdot 10^{-16} \approx 4 \cdot
-10^{-8}$. Even though the shear's entries are stored exactly, floating-point
-arithmetic with numbers of size $10^8$ introduces rounding errors around
-$10^{-8}$, so numerically the shear is indistinguishable from a singular
-matrix.
+正如预期，对 $0.1\,\mathbf{I}_{400}$ 做 `det` 会下溢成 `0.0`，而 `slogdet` 毫不费力地算出 $400 \ln 0.1 \approx -921.03$。未改动的剪切的行列式是 $1$，扰动后的剪切的行列式在舍入意义下是 $0$，然而 `matrix_rank` 对*两者*都报告秩 $1$。在精确算术中，未改动的剪切的秩是 $2$，但它的两个奇异值大约是 $10^8$ 和 $10^{-8}$。一旦一个奇异值落到最大奇异值乘以矩阵大小再乘以机器精度之下，NumPy 就把它当成零，这里是 $10^8 \cdot 2 \cdot 2.2 \cdot 10^{-16} \approx 4 \cdot 10^{-8}$。即使这个剪切的分量被精确地存储，大小为 $10^8$ 的数上的浮点算术也会引入大约 $10^{-8}$ 的舍入误差，因此在数值上这个剪切与一个奇异矩阵无法区分。
 
-A single number simply cannot capture how a matrix stretches and compresses
-space along different directions. To see those directions, we need eigenvalues
-and singular values. For our running matrix $\mathbf{A}$, the eigenvalues are
-$2 \pm i$, whose product is $5 = \det\mathbf{A}$
-(:numref:`sec_mdl-eigendecompositions`), and the singular values are roughly
-$3.618$ and $1.382$, whose product is $5 = |\det\mathbf{A}|$
-(:numref:`sec_mdl-svd-low-rank`). In fact, for every square matrix, the
-determinant is the product of its eigenvalues (counted with multiplicity,
-including complex pairs), and $|\det\mathbf{A}|$ is the product of its
-singular values. It is the *ratio* of the largest to the smallest singular
-value, not the determinant, that measures how close a matrix is to collapsing
-space, and finding those directional factors is our next task.
+单独一个数根本无法刻画一个矩阵如何沿着不同方向拉伸和压缩空间。要看见那些方向，我们需要特征值和奇异值。对我们的贯穿矩阵 $\mathbf{A}$，特征值是 $2 \pm i$，它们的乘积是 $5 = \det\mathbf{A}$（:numref:`sec_mdl-eigendecompositions`），而奇异值大约是 $3.618$ 和 $1.382$，它们的乘积是 $5 = |\det\mathbf{A}|$（:numref:`sec_mdl-svd-low-rank`）。事实上，对每一个方阵，行列式都是它的特征值的乘积（按重数（multiplicity）计算，包括复共轭对），而 $|\det\mathbf{A}|$ 是它的奇异值的乘积。度量一个矩阵离塌缩空间有多近的，是最大奇异值与最小奇异值的*比值*，而不是行列式，找出那些方向性的因子是我们的下一件事。
 
-## Summary
+## 小结
 
-A matrix is a linear map completely determined by its columns, which record
-where the standard coordinate axes land, and matrix multiplication is simply
-the composition of linear maps read from right to left. Einstein notation and
-`einsum` unify dot products, matrix products, traces, and multi-axis tensor
-contractions such as transformer attention under a single index rule.
+一个矩阵是一个由它的列完全确定的线性映射，这些列记录标准坐标轴落到哪里，而矩阵乘法不过是从右向左读的线性映射的复合。Einstein 记号和 `einsum` 用单独一条指标规则，把点积、矩阵乘积、迹，以及 Transformer 注意力这类多轴张量缩并统一起来。
 
-Every $m \times n$ matrix defines a column space of reachable outputs and a
-null space of inputs sent to zero, linked by the rank--nullity theorem
-$\operatorname{rank}\mathbf{A} + \dim\ker\mathbf{A} = n$: a $256 \times 784$
-layer necessarily erases at least $528$ input dimensions. For a square matrix,
-having independent columns, trivial null space, full rank, a nonzero
-determinant, and an inverse are all equivalent. The determinant measures the
-signed factor by which a map scales volume; it multiplies under composition
-and equals the product of the diagonal entries for any triangular matrix.
-One step of block elimination produces the Schur complement, which gives the
-determinant and the inverse of a block matrix and, through the Woodbury
-identity, the inverse of a matrix after a low-rank change.
-Still, while a nonzero determinant guarantees that an inverse exists, it
-cannot tell us how close a matrix is to singularity, a question that leads
-directly to eigenvalues and singular values.
+每一个 $m \times n$ 矩阵都定义一个可达输出的列空间，以及一个被送到零的输入的零空间，二者由秩–零化度定理 $\operatorname{rank}\mathbf{A} + \dim\ker\mathbf{A} = n$ 联系起来：一个 $256 \times 784$ 的层必然抹掉至少 $528$ 个输入维。对一个方阵，列线性无关、零空间平凡、满秩、行列式非零、以及存在逆，全都等价。行列式度量一个映射缩放体积的带符号因子；它在复合下相乘，并且对任何一个三角矩阵等于对角元的乘积。分块消元的一步产生 Schur 补，它给出分块矩阵的行列式和逆，并经由 Woodbury 恒等式给出一个矩阵在低秩改变之后的逆。尽管如此，一个非零的行列式虽然保证逆存在，却不能告诉我们一个矩阵离奇异有多近，这个问题直接通向特征值和奇异值。
 
-## Exercises
+## 练习
 
-1. **Maps that preserve angles.** Rotating every embedding vector by the same
-   orthogonal matrix leaves all cosine similarities unchanged. This problem
-   finds every linear map with that property.
-    1. Find the condition on the columns of a square matrix $\mathbf{A}$
-       under which $\mathbf{A}\mathbf{e}_1$ and $\mathbf{A}\mathbf{e}_2$ are
-       orthogonal. Show that $\mathbf{A} = \operatorname{diag}(1, 10)$
-       satisfies it but changes the angle between $(1, 1)$ and $(1, -1)$.
-    1. Suppose that an invertible $\mathbf{A}$ preserves the angle between
-       every pair of nonzero vectors. Apply this to the pairs
-       $\mathbf{e}_i, \mathbf{e}_j$ and
-       $\mathbf{e}_i + \mathbf{e}_j, \mathbf{e}_i - \mathbf{e}_j$ for
-       $i \neq j$ to show that $\mathbf{A}^\top\mathbf{A} = c^2\mathbf{I}$ for
-       some $c > 0$, so that $\mathbf{A} = c\mathbf{Q}$ with $\mathbf{Q}$
-       orthogonal. Conversely, show that every such matrix preserves all
-       cosine similarities.
-    1. Suppose instead that $\|\mathbf{A}\mathbf{x}\| = \|\mathbf{x}\|$ for
-       every $\mathbf{x}$. Expand $\|\mathbf{x} + \mathbf{y}\|^2$ and
-       $\|\mathbf{x} - \mathbf{y}\|^2$ to show that $\mathbf{A}$ preserves
-       every dot product, and conclude that $\mathbf{A}$ is orthogonal.
+1. **保持角度的映射。** 把每一个嵌入向量用同一个正交矩阵旋转，所有余弦相似度都不变。本题找出具有这个性质的每一个线性映射。
+    1. 找出方阵 $\mathbf{A}$ 的列上的条件，使得 $\mathbf{A}\mathbf{e}_1$ 与 $\mathbf{A}\mathbf{e}_2$ 正交。证明 $\mathbf{A} = \operatorname{diag}(1, 10)$ 满足它，但改变了 $(1, 1)$ 与 $(1, -1)$ 之间的角度。
+    1. 假设一个可逆的 $\mathbf{A}$ 保持每一对非零向量之间的角度。把这一点用到 $\mathbf{e}_i, \mathbf{e}_j$ 以及 $\mathbf{e}_i + \mathbf{e}_j, \mathbf{e}_i - \mathbf{e}_j$（$i \neq j$）上，证明对某个 $c > 0$ 有 $\mathbf{A}^\top\mathbf{A} = c^2\mathbf{I}$，从而 $\mathbf{A} = c\mathbf{Q}$，其中 $\mathbf{Q}$ 正交。反过来，证明每一个这样的矩阵都保持全部余弦相似度。
+    1. 反过来假设对每一个 $\mathbf{x}$ 有 $\|\mathbf{A}\mathbf{x}\| = \|\mathbf{x}\|$。展开 $\|\mathbf{x} + \mathbf{y}\|^2$ 与 $\|\mathbf{x} - \mathbf{y}\|^2$，证明 $\mathbf{A}$ 保持每一个点积，并推出 $\mathbf{A}$ 是正交的。
    :exlabel:`ex_mdl-geometry-linear-algebraic-ops-angle-preserving`
 
-1. **Rank of a product.** A linear autoencoder sends a $d$-dimensional input
-   through a hidden layer of width $k < d$,
-   $\mathbf{x} \mapsto \mathbf{W}_2\mathbf{W}_1\mathbf{x}$ with
-   $\mathbf{W}_1 \in \mathbb{R}^{k \times d}$ and
-   $\mathbf{W}_2 \in \mathbb{R}^{d \times k}$.
-    1. Let $\mathbf{A}$ be an $m \times n$ matrix and $\mathbf{B}$ an
-       $n \times p$ matrix. Show that the column space of
-       $\mathbf{A}\mathbf{B}$ lies in the column space of $\mathbf{A}$, and
-       that the null space of $\mathbf{B}$ lies in the null space of
-       $\mathbf{A}\mathbf{B}$. Use the first fact,
-       and rank--nullity with the second, to prove
-       $\operatorname{rank}(\mathbf{A}\mathbf{B}) \le
-       \min(\operatorname{rank}\mathbf{A}, \operatorname{rank}\mathbf{B})$.
-    1. Conclude that $\mathbf{W}_2\mathbf{W}_1$ has rank at most $k$. What
-       is the smallest possible dimension of its null space? What is the
-       largest dimension of a subspace on which the autoencoder reconstructs
-       every input exactly?
-    1. Construct a $2 \times 3$ matrix and a $3 \times 2$ matrix, both of
-       rank two, whose $2 \times 2$ product has rank one.
+1. **乘积的秩。** 一个线性自编码器（autoencoder）把一个 $d$ 维输入送过一个宽度为 $k < d$ 的隐藏层，$\mathbf{x} \mapsto \mathbf{W}_2\mathbf{W}_1\mathbf{x}$，其中 $\mathbf{W}_1 \in \mathbb{R}^{k \times d}$，$\mathbf{W}_2 \in \mathbb{R}^{d \times k}$。
+    1. 设 $\mathbf{A}$ 是一个 $m \times n$ 矩阵，$\mathbf{B}$ 是一个 $n \times p$ 矩阵。证明 $\mathbf{A}\mathbf{B}$ 的列空间含于 $\mathbf{A}$ 的列空间，并且 $\mathbf{B}$ 的零空间含于 $\mathbf{A}\mathbf{B}$ 的零空间。用第一条事实，以及秩–零化度与第二条事实，证明 $\operatorname{rank}(\mathbf{A}\mathbf{B}) \le \min(\operatorname{rank}\mathbf{A}, \operatorname{rank}\mathbf{B})$。
+    1. 推出 $\mathbf{W}_2\mathbf{W}_1$ 的秩至多为 $k$。它的零空间可能的最小维数是多少？在怎样一个最大维数的子空间上，这个自编码器把每一个输入都精确地重建出来？
+    1. 构造一个 $2 \times 3$ 矩阵和一个 $3 \times 2$ 矩阵，二者的秩都是二，而它们的 $2 \times 2$ 乘积的秩是一。
    :exlabel:`ex_mdl-geometry-linear-algebraic-ops-rank-of-product`
 
-1. **Matrices that commute with a rotation.** Matrix products do not commute
-   in general. This problem finds the exceptions for $\mathbf{R}_{90}$.
-    1. Find all $2 \times 2$ matrices $\mathbf{X}$ with
-       $\mathbf{X}\mathbf{R}_{90} = \mathbf{R}_{90}\mathbf{X}$, and show that
-       they are $\left(\begin{smallmatrix}p & -q\\ q & p\end{smallmatrix}\right)
-       = p\mathbf{I} + q\mathbf{R}_{90}$.
-    1. Using $\mathbf{R}_{90}^2 = -\mathbf{I}$, show that
-       $(p\mathbf{I} + q\mathbf{R}_{90})(r\mathbf{I} + s\mathbf{R}_{90}) =
-       (pr - qs)\,\mathbf{I} + (ps + qr)\,\mathbf{R}_{90}$, so these matrices
-       multiply like the complex numbers $p + qi$.
-    1. For $(p, q) \neq (0, 0)$, show that $p\mathbf{I} + q\mathbf{R}_{90} =
-       \sqrt{p^2 + q^2}\,\mathbf{R}_\phi$ for the angle $\phi$ with
-       $(\cos\phi, \sin\phi) = (p, q)/\sqrt{p^2 + q^2}$, a scaled rotation.
-       Compute its determinant, and conclude that it is invertible unless
-       $p = q = 0$.
-    1. Does the running matrix $\mathbf{A}$ commute with $\mathbf{R}_{90}$?
-       Compute both products.
+1. **与一个旋转交换的矩阵。** 矩阵乘积一般不交换。本题找出对 $\mathbf{R}_{90}$ 的例外。
+    1. 找出所有满足 $\mathbf{X}\mathbf{R}_{90} = \mathbf{R}_{90}\mathbf{X}$ 的 $2 \times 2$ 矩阵 $\mathbf{X}$，并证明它们是 $\left(\begin{smallmatrix}p & -q\\ q & p\end{smallmatrix}\right) = p\mathbf{I} + q\mathbf{R}_{90}$。
+    1. 利用 $\mathbf{R}_{90}^2 = -\mathbf{I}$，证明 $(p\mathbf{I} + q\mathbf{R}_{90})(r\mathbf{I} + s\mathbf{R}_{90}) = (pr - qs)\,\mathbf{I} + (ps + qr)\,\mathbf{R}_{90}$，因此这些矩阵像复数 $p + qi$ 那样相乘。
+    1. 对 $(p, q) \neq (0, 0)$，证明 $p\mathbf{I} + q\mathbf{R}_{90} = \sqrt{p^2 + q^2}\,\mathbf{R}_\phi$，其中角度 $\phi$ 满足 $(\cos\phi, \sin\phi) = (p, q)/\sqrt{p^2 + q^2}$，这是一个缩放后的旋转。计算它的行列式，并推出除非 $p = q = 0$，它都是可逆的。
+    1. 贯穿矩阵 $\mathbf{A}$ 与 $\mathbf{R}_{90}$ 交换吗？把两个乘积都算出来。
    :exlabel:`ex_mdl-linear-maps-commute-rotation`
 
-1. **Householder reflections.** Let $\mathbf{u}$ be a unit vector in
-   $\mathbb{R}^n$ and $\mathbf{H} = \mathbf{I} - 2\mathbf{u}\mathbf{u}^\top$.
-    1. Show that $\mathbf{H}$ is symmetric and orthogonal, that
-       $\mathbf{H}\mathbf{u} = -\mathbf{u}$, and that $\mathbf{H}\mathbf{x} =
-       \mathbf{x}$ for every $\mathbf{x}$ perpendicular to $\mathbf{u}$, so
-       that $\mathbf{H}$ reflects in the hyperplane with normal $\mathbf{u}$.
-    1. Write $\mathbf{H} = \mathbf{I} - 2\mathbf{P}$ with
-       $\mathbf{P} = \mathbf{u}\mathbf{u}^\top$, and explain the formula with
-       the projection onto $\mathbf{u}$ from
-       :numref:`sec_mdl-geometry-linear-algebraic-ops`: what does
-       $\mathbf{x} - 2\mathbf{P}\mathbf{x}$ do to the component of
-       $\mathbf{x}$ along $\mathbf{u}$?
-    1. Prove $\det\mathbf{H} = -1$. Extend $\mathbf{u}$ to an orthonormal
-       basis, the columns of an orthogonal matrix $\mathbf{Q} = [\mathbf{u}\
-       \mathbf{q}_2 \cdots \mathbf{q}_n]$, compute
-       $\mathbf{Q}^\top\mathbf{H}\mathbf{Q}$, and use multiplicativity.
-    1. Find the unit vector $\mathbf{u}$ whose reflection sends $(3, 4)$ to
-       $(5, 0)$ (hint: $\mathbf{u}$ is parallel to $(3, 4) - (5, 0)$), write
-       down $\mathbf{H}$, and check $\det\mathbf{H} = -1$. Reflections of this
-       kind, applied column by column, are how libraries factor a matrix into
-       an orthogonal and a triangular factor.
+1. **Householder 反射。** 设 $\mathbf{u}$ 是 $\mathbb{R}^n$ 中的一个单位向量，$\mathbf{H} = \mathbf{I} - 2\mathbf{u}\mathbf{u}^\top$。
+    1. 证明 $\mathbf{H}$ 是对称且正交的，$\mathbf{H}\mathbf{u} = -\mathbf{u}$，并且对每一个垂直于 $\mathbf{u}$ 的 $\mathbf{x}$ 有 $\mathbf{H}\mathbf{x} = \mathbf{x}$，因此 $\mathbf{H}$ 是关于以 $\mathbf{u}$ 为法向量的超平面的反射。
+    1. 把 $\mathbf{H} = \mathbf{I} - 2\mathbf{P}$ 写成 $\mathbf{P} = \mathbf{u}\mathbf{u}^\top$，并用 :numref:`sec_mdl-geometry-linear-algebraic-ops` 中到 $\mathbf{u}$ 上的投影（projection）解释这个公式：$\mathbf{x} - 2\mathbf{P}\mathbf{x}$ 对 $\mathbf{x}$ 沿 $\mathbf{u}$ 的分量做了什么？
+    1. 证明 $\det\mathbf{H} = -1$。把 $\mathbf{u}$ 扩充成一组标准正交基，即一个正交矩阵 $\mathbf{Q} = [\mathbf{u}\ \mathbf{q}_2 \cdots \mathbf{q}_n]$ 的列，计算 $\mathbf{Q}^\top\mathbf{H}\mathbf{Q}$，并用可乘性。
+    1. 找出把 $(3, 4)$ 送到 $(5, 0)$ 的那个反射的单位向量 $\mathbf{u}$（提示：$\mathbf{u}$ 平行于 $(3, 4) - (5, 0)$），写下 $\mathbf{H}$，并检验 $\det\mathbf{H} = -1$。这种反射逐列施加，就是库把一个矩阵分解成一个正交因子和一个三角因子的方式。
    :exlabel:`ex_mdl-linear-maps-householder`
 
-1. [code] **Determinant and near-singularity.** A square matrix is invertible
-   if and only if its determinant is nonzero. How well does the size of the
-   determinant measure how close a matrix is to being singular?
-    1. Use multilinearity to prove $\det(c\mathbf{A}) = c^n\det\mathbf{A}$
-       for an $n \times n$ matrix $\mathbf{A}$ and a scalar $c$, and check
-       the identity in code for the matrix $\mathbf{M}$ of
-       :eqref:`eq_mdl-det-3x3` with $c = 2$.
-    1. Draw an $n \times n$ lower triangular matrix with independent standard
-       Gaussian entries on and below the diagonal, for $n = 20$, $100$, and
-       $1000$. Compare the logarithm that `np.linalg.slogdet` returns with
-       the sum of the logarithms of the absolute diagonal entries, which the
-       triangular rule makes exact up to rounding. From which $n$ on do the
-       two disagree, and by how much at $n = 1000$? Compute `np.linalg.cond`
-       for $n = 20$ and $n = 100$, and explain the failure. (The routine does
-       not know that the matrix is triangular. It factors it with row
-       exchanges, like any other matrix.)
-    1. The text states that a change of $10^{-8}$ in the lower left entry
-       makes the shear $\left(\begin{smallmatrix}1 & 10^8\\ 0 &
-       1\end{smallmatrix}\right)$ singular. Verify it, and show that no
-       smaller change of a single entry does.
+1. [code] **行列式与近奇异。** 一个方阵可逆，当且仅当它的行列式非零。行列式的大小在多大程度上度量一个矩阵离奇异有多近？
+    1. 用多重线性证明，对一个 $n \times n$ 矩阵 $\mathbf{A}$ 和一个标量 $c$ 有 $\det(c\mathbf{A}) = c^n\det\mathbf{A}$，并对 :eqref:`eq_mdl-det-3x3` 的矩阵 $\mathbf{M}$ 在 $c = 2$ 时用代码检验这个恒等式。
+    1. 对 $n = 20$、$100$ 和 $1000$，抽取一个 $n \times n$ 的下三角矩阵，在对角线上和对角线下方放独立的标准高斯分量。把 `np.linalg.slogdet` 返回的对数，与对角元绝对值的对数之和比较，三角规则使后者在舍入意义下是精确的。从哪个 $n$ 起二者开始不一致，在 $n = 1000$ 时差多少？对 $n = 20$ 和 $n = 100$ 计算 `np.linalg.cond`，并解释这个失败。（这个例程并不知道矩阵是三角的。它像对任何其他矩阵一样，用带行交换的分解来处理它。）
+    1. 正文说，把剪切 $\left(\begin{smallmatrix}1 & 10^8\\ 0 & 1\end{smallmatrix}\right)$ 的左下分量改变 $10^{-8}$ 就使它奇异。验证这一点，并证明对单独一个分量的任何更小的改变都做不到。
    :exlabel:`ex_mdl-geometry-linear-algebraic-ops-det-near-singular`
 
-1. **Determinant of a rank-one update.** ● A *planar flow*
-   :cite:`rezende2015variational` transforms
-   $\mathbf{z} \in \mathbb{R}^d$ by
-   $f(\mathbf{z}) = \mathbf{z} + \mathbf{u}\,h(\mathbf{w}\cdot\mathbf{z} + b)$
-   for vectors $\mathbf{u}, \mathbf{w}$, a scalar $b$, and a scalar
-   nonlinearity $h$. Computing the density of $f(\mathbf{z})$ requires the
-   determinant of the Jacobian
-   $\mathbf{I} + h'(\mathbf{w}\cdot\mathbf{z} + b)\,\mathbf{u}\mathbf{w}^\top$.
-    1. Use multilinearity and the alternating property to show
-       $\det(\mathbf{u}\mathbf{w}^\top) = 0$ for $n \times n$ matrices with
-       $n \ge 2$.
-    1. Verify the two factorizations
+1. **秩一更新的行列式。** ● 一个*平面流*（planar flow） :cite:`rezende2015variational` 把 $\mathbf{z} \in \mathbb{R}^d$ 变换为 $f(\mathbf{z}) = \mathbf{z} + \mathbf{u}\,h(\mathbf{w}\cdot\mathbf{z} + b)$，其中 $\mathbf{u}, \mathbf{w}$ 是向量，$b$ 是标量，$h$ 是一个标量非线性。计算 $f(\mathbf{z})$ 的密度需要雅可比矩阵 $\mathbf{I} + h'(\mathbf{w}\cdot\mathbf{z} + b)\,\mathbf{u}\mathbf{w}^\top$ 的行列式。
+    1. 用多重线性和交替性质证明，对 $n \ge 2$ 的 $n \times n$ 矩阵有 $\det(\mathbf{u}\mathbf{w}^\top) = 0$。
+    1. 验证这两个分解
        $$\begin{aligned}\begin{bmatrix}\mathbf{I} & -\mathbf{u}\\ \mathbf{w}^\top & 1\end{bmatrix} &= \begin{bmatrix}\mathbf{I} & \mathbf{0}\\ \mathbf{w}^\top & 1\end{bmatrix}\begin{bmatrix}\mathbf{I} & -\mathbf{u}\\ \mathbf{0}^\top & 1 + \mathbf{w}\cdot\mathbf{u}\end{bmatrix} \\ &= \begin{bmatrix}\mathbf{I} & -\mathbf{u}\\ \mathbf{0}^\top & 1\end{bmatrix}\begin{bmatrix}\mathbf{I} + \mathbf{u}\mathbf{w}^\top & \mathbf{0}\\ \mathbf{w}^\top & 1\end{bmatrix}.\end{aligned}$$
-       Use the permutation formula :eqref:`eq_mdl-det-permutation` to show
-       that a matrix whose last column is $\mathbf{e}_{n+1}$ has the
-       determinant of its upper-left $n \times n$ block. Deduce
-       $\det(\mathbf{I} + \mathbf{u}\mathbf{w}^\top) = 1 + \mathbf{w}\cdot\mathbf{u}$
-       from :eqref:`eq_mdl-det-multiplicative` and the triangular rule.
-    1. Write the logarithm of the absolute Jacobian determinant of a planar
-       flow, and compare the cost of evaluating it with the cost of a
-       general $d \times d$ determinant. For $h = \tanh$, which values of
-       $\mathbf{u}\cdot\mathbf{w}$ keep the Jacobian invertible at every
-       $\mathbf{z}$?
-    1. Use the Sherman--Morrison formula :eqref:`eq_mdl-sherman-morrison` to
-       write the inverse of the Jacobian
-       $\mathbf{I} + c\,\mathbf{u}\mathbf{w}^\top$, where
-       $c = h'(\mathbf{w}\cdot\mathbf{z} + b)$. Check that the formula
-       breaks down at the same values of $c$ at which the determinant
-       vanishes, and count the multiply--adds needed to apply the inverse to
-       a vector. The inverse Jacobian does not invert $f$ itself: show that
-       recovering $\mathbf{z}$ from $f(\mathbf{z})$ reduces to solving one
-       scalar equation for $\mathbf{w}\cdot\mathbf{z}$.
+       用置换公式 :eqref:`eq_mdl-det-permutation` 证明，最后一列是 $\mathbf{e}_{n+1}$ 的矩阵，其行列式等于它的左上 $n \times n$ 块的行列式。由 :eqref:`eq_mdl-det-multiplicative` 和三角规则推出 $\det(\mathbf{I} + \mathbf{u}\mathbf{w}^\top) = 1 + \mathbf{w}\cdot\mathbf{u}$。
+    1. 写出一个平面流的雅可比行列式的绝对值的对数，并把计算它的代价与一个一般 $d \times d$ 行列式的代价比较。对 $h = \tanh$，哪些 $\mathbf{u}\cdot\mathbf{w}$ 的值使雅可比矩阵在每一个 $\mathbf{z}$ 处都可逆？
+    1. 用 Sherman–Morrison 公式 :eqref:`eq_mdl-sherman-morrison` 写出雅可比矩阵 $\mathbf{I} + c\,\mathbf{u}\mathbf{w}^\top$ 的逆，其中 $c = h'(\mathbf{w}\cdot\mathbf{z} + b)$。检验这个公式在行列式为零的那些 $c$ 值上同样失效，并数一数把这个逆作用到一个向量上需要多少次乘加。这个逆雅可比并不把 $f$ 本身求逆：证明从 $f(\mathbf{z})$ 恢复 $\mathbf{z}$ 归结为对 $\mathbf{w}\cdot\mathbf{z}$ 解一个标量方程。
    :exlabel:`ex_mdl-geometry-linear-algebraic-ops-det-rank-one-update`
 
-1. [code] **Einstein summation for attention.** Let the query, key and value
-   tensors have the shapes $(n_b, n_h, n_q, d_h)$, $(n_b, n_h, n_k, d_h)$ and
-   $(n_b, n_h, n_k, d_h)$.
-    1. Write the `einsum` strings for the scores $s_{bhit} = \sum_j
-       q_{bhij}k_{bhtj}$ and for the weighted sum of values $o_{bhij} =
-       \sum_t p_{bhit}\,v_{bhtj}$, where $p_{bhit}$ are the attention weights,
-       and check both against `@` with `swapaxes`.
-    1. Count the multiply--adds of each contraction as a product of the
-       sizes. Compare them with the multiply--adds of applying one
-       $d_h \times d_h$ linear map to every query, and find the number of
-       keys $n_k$ beyond which the scores cost more.
-    1. Write $\operatorname{tr}(\mathbf{A}^\top\mathbf{A})$,
-       $\operatorname{tr}(\mathbf{A}\mathbf{A}^\top)$ and $\sum_{ij}
-       a_{ij}^2$ as one `einsum` each for a random $3 \times 5$ matrix, and
-       check that they agree. Which of the two equalities is an instance of
-       :eqref:`eq_mdl-trace-cyclic`, and why does the other one hold?
+1. [code] **注意力的 Einstein 求和。** 设查询、键和值（value）张量的形状分别是 $(n_b, n_h, n_q, d_h)$、$(n_b, n_h, n_k, d_h)$ 和 $(n_b, n_h, n_k, d_h)$。
+    1. 为得分 $s_{bhit} = \sum_j q_{bhij}k_{bhtj}$ 以及值的加权和 $o_{bhij} = \sum_t p_{bhit}\,v_{bhtj}$ 写下 `einsum` 字符串，其中 $p_{bhit}$ 是注意力权重，并用带 `swapaxes` 的 `@` 检验二者。
+    1. 把每一次缩并的乘加数写成各维大小的乘积。把它们与把一个 $d_h \times d_h$ 线性映射作用到每一个查询上的乘加数比较，并找出得分的代价开始更大的那个键的个数 $n_k$。
+    1. 对一个随机的 $3 \times 5$ 矩阵，把 $\operatorname{tr}(\mathbf{A}^\top\mathbf{A})$、$\operatorname{tr}(\mathbf{A}\mathbf{A}^\top)$ 和 $\sum_{ij} a_{ij}^2$ 各写成一个 `einsum`，并检验它们一致。两个等式中哪一个是 :eqref:`eq_mdl-trace-cyclic` 的一个实例，另一个为什么成立？
    :exlabel:`ex_mdl-linear-maps-einsum-attention`
 
 :begin_tab:`mxnet`
@@ -1553,7 +731,8 @@ directly to eigenvalues and singular values.
 :begin_tab:`jax`
 :end_tab:
 
-[Discussions](https://d2l.discourse.group/t/36855)
+[讨论](https://d2l.discourse.group/t/36855)
+
 
 <!-- slides -->
 
@@ -1561,18 +740,18 @@ directly to eigenvalues and singular values.
 ::: {.cover}
 [Dive into Deep Learning · §33.2]{.kicker}
 
-Matrices as Linear Maps<br>**column geometry · composition & einsum · rank–nullity · invertibility · determinants & volume scaling**
+矩阵作为线性映射（Matrices as Linear Maps）<br>**列的几何 · 复合与 einsum · 秩–零化度 · 可逆性 · 行列式与体积缩放**
 :::
 :::
 
-::: {.slide title="When Does a Linear Layer Destroy Information?"}
-[Motivation]{.kicker}
+::: {.slide title="线性层何时毁掉信息（When Does a Linear Layer Destroy Information?）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **From Rows to Columns:** Reading $\mathbf{A}\mathbf{x}$ by rows shows $m$ hyperplane tests, while reading by columns shows where the input coordinate axes land.
-- **Dimension Bottlenecks:** A $256 \times 784$ Fashion-MNIST layer outputs fewer numbers than it takes in, collapsing at least $784 - 256 = 528$ directions to zero.
-- **Invertible vs. Singular:** Running matrix $\mathbf{A} = \left(\begin{smallmatrix}1&2\\-1&3\end{smallmatrix}\right)$ is reversible, whereas $\mathbf{B} = \left(\begin{smallmatrix}2&1\\4&2\end{smallmatrix}\right)$ merges $(1, 1)$ and $(0, 3)$ onto $(3, 6)$.
+- **从行到列：** 按行读 $\mathbf{A}\mathbf{x}$ 看到的是 $m$ 次超平面检验，按列读看到的是输入坐标轴落到哪里。
+- **维数瓶颈：** 一个 $256 \times 784$ 的 Fashion-MNIST 层输出的数比它接收的少，至少把 $784 - 256 = 528$ 个方向塌缩到零。
+- **可逆与奇异：** 贯穿矩阵 $\mathbf{A} = \left(\begin{smallmatrix}1&2\\-1&3\end{smallmatrix}\right)$ 是可逆的，而 $\mathbf{B} = \left(\begin{smallmatrix}2&1\\4&2\end{smallmatrix}\right)$ 把 $(1, 1)$ 和 $(0, 3)$ 合并到 $(3, 6)$ 上。
 :::
 
 ::: {.col .fig .big}
@@ -1581,15 +760,15 @@ Matrices as Linear Maps<br>**column geometry · composition & einsum · rank–n
 :::
 :::
 
-::: {.slide title="Columns Are the Images of the Coordinate Axes"}
-[Column Geometry]{.kicker}
+::: {.slide title="列是坐标轴的像（Columns Are the Images of the Coordinate Axes）"}
+[列的几何]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Action on Basis Vectors:** Writing $\mathbf{x} = x\mathbf{e}_1 + y\mathbf{e}_2$ shows that $\mathbf{A}\mathbf{x}$ is a weighted combination of the columns of $\mathbf{A}$:
+- **在基向量上的作用：** 写下 $\mathbf{x} = x\mathbf{e}_1 + y\mathbf{e}_2$，就看出 $\mathbf{A}\mathbf{x}$ 是 $\mathbf{A}$ 各列的一个加权组合：
   $$\mathbf{A}\mathbf{x} = x\,\mathbf{A}\mathbf{e}_1 + y\,\mathbf{A}\mathbf{e}_2$$
-- **Running Matrix $\mathbf{A}$:** Column 1 is $\mathbf{A}\mathbf{e}_1 = (1, -1)$ and Column 2 is $\mathbf{A}\mathbf{e}_2 = (2, 3)$, so $\mathbf{v} = (2, -1)$ maps to $2(1, -1) - (2, 3) = (0, -5)$.
-- **Grid Preservation:** Because $\mathbf{A}(\alpha\mathbf{x} + \beta\mathbf{y}) = \alpha\mathbf{A}\mathbf{x} + \beta\mathbf{A}\mathbf{y}$, lines remain lines, the origin stays fixed ($\mathbf{A}\mathbf{0} = \mathbf{0}$), and the unit square maps to a parallelogram.
+- **贯穿矩阵 $\mathbf{A}$：** 第 1 列是 $\mathbf{A}\mathbf{e}_1 = (1, -1)$，第 2 列是 $\mathbf{A}\mathbf{e}_2 = (2, 3)$，因此 $\mathbf{v} = (2, -1)$ 映到 $2(1, -1) - (2, 3) = (0, -5)$。
+- **网格得以保持：** 因为 $\mathbf{A}(\alpha\mathbf{x} + \beta\mathbf{y}) = \alpha\mathbf{A}\mathbf{x} + \beta\mathbf{A}\mathbf{y}$，直线仍是直线，原点保持不动（$\mathbf{A}\mathbf{0} = \mathbf{0}$），单位正方形映到一个平行四边形。
 :::
 
 ::: {.col .fig}
@@ -1598,13 +777,13 @@ Matrices as Linear Maps<br>**column geometry · composition & einsum · rank–n
 :::
 :::
 
-::: {.slide title="Six Geometric Actions on the Unit Square"}
-[Linear Map Gallery]{.kicker}
+::: {.slide title="单位正方形上的六种几何作用（Six Geometric Actions on the Unit Square）"}
+[线性映射一览]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Full-Rank vs. Rank-Deficient Maps:** Scaling, rotation $\mathbf{R}_{90} = \left(\begin{smallmatrix}0&-1\\1&0\end{smallmatrix}\right)$, shear $\mathbf{T} = \left(\begin{smallmatrix}1&1\\0&1\end{smallmatrix}\right)$, and reflection map the unit square to a 2D parallelogram, whereas projection (e) and dependent columns (f) squash the entire plane onto a 1D line.
-- **Affine Layers ($\mathbf{W}\mathbf{x} + \mathbf{b}$):** A nonzero bias translation moves the origin ($\mathbf{0} \mapsto \mathbf{b}$), making an affine layer a linear map followed by a shift.
+- **满秩与秩亏的映射：** 缩放、旋转 $\mathbf{R}_{90} = \left(\begin{smallmatrix}0&-1\\1&0\end{smallmatrix}\right)$、剪切 $\mathbf{T} = \left(\begin{smallmatrix}1&1\\0&1\end{smallmatrix}\right)$ 和反射把单位正方形映到一个二维平行四边形，而投影 (e) 和相关的列 (f) 把整个平面压到一条一维直线上。
+- **仿射层（$\mathbf{W}\mathbf{x} + \mathbf{b}$）：** 一个非零的偏置平移移动原点（$\mathbf{0} \mapsto \mathbf{b}$），使仿射层成为先做线性映射、再做一次平移。
 :::
 
 ::: {.col .fig}
@@ -1613,15 +792,15 @@ Matrices as Linear Maps<br>**column geometry · composition & einsum · rank–n
 :::
 :::
 
-::: {.slide title="Matrix Multiplication Is Map Composition"}
-[Composition]{.kicker}
+::: {.slide title="矩阵乘法就是映射的复合（Matrix Multiplication Is Map Composition）"}
+[复合]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Right-to-Left Composition:** Applying $\mathbf{B}$ first and $\mathbf{A}$ second to $\mathbf{v}$ equals applying the product $\mathbf{A}\mathbf{B}$, whose $j$-th column is $\mathbf{A}\mathbf{b}_j$:
+- **从右到左的复合：** 对 $\mathbf{v}$ 先施加 $\mathbf{B}$、再施加 $\mathbf{A}$，等于施加乘积 $\mathbf{A}\mathbf{B}$，它的第 $j$ 列是 $\mathbf{A}\mathbf{b}_j$：
   $$\bigl(\mathbf{A}(\mathbf{B}\mathbf{v})\bigr)_i = \sum_k \Bigl(\sum_j a_{ij} b_{jk}\Bigr) v_k = \bigl((\mathbf{A}\mathbf{B})\mathbf{v}\bigr)_i$$
-- **Order Matters ($\mathbf{R}_{90}\mathbf{T} \neq \mathbf{T}\mathbf{R}_{90}$):** Shearing then rotating sends $\mathbf{e}_1 \mapsto (0, 1)$, whereas rotating then shearing sends $\mathbf{e}_1 \mapsto (1, 1)$.
-- **Associativity:** $(\mathbf{A}\mathbf{B})\mathbf{C} = \mathbf{A}(\mathbf{B}\mathbf{C})$ holds automatically because function composition is associative.
+- **顺序有关系（$\mathbf{R}_{90}\mathbf{T} \neq \mathbf{T}\mathbf{R}_{90}$）：** 先剪切再旋转把 $\mathbf{e}_1 \mapsto (0, 1)$，而先旋转再剪切把 $\mathbf{e}_1 \mapsto (1, 1)$。
+- **结合性：** $(\mathbf{A}\mathbf{B})\mathbf{C} = \mathbf{A}(\mathbf{B}\mathbf{C})$ 自动成立，因为函数复合是结合的。
 :::
 
 ::: {.col .fig}
@@ -1630,14 +809,14 @@ Matrices as Linear Maps<br>**column geometry · composition & einsum · rank–n
 :::
 :::
 
-::: {.slide title="Orthogonal Matrices Preserve Lengths and Angles"}
-[Rigid Motions]{.kicker}
+::: {.slide title="正交矩阵保持长度和角度（Orthogonal Matrices Preserve Lengths and Angles）"}
+[刚体运动]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Orthonormal Columns ($\mathbf{Q}^\top\mathbf{Q} = \mathbf{I}$):** Square $\mathbf{Q}$ preserves dot products $(\mathbf{Q}\mathbf{x})\cdot(\mathbf{Q}\mathbf{y}) = \mathbf{x}^\top\mathbf{Q}^\top\mathbf{Q}\mathbf{y} = \mathbf{x}\cdot\mathbf{y}$, lengths, and angles.
-- **Two-Sided Inverse ($\mathbf{Q}^{-1} = \mathbf{Q}^\top$):** In $\mathbb{R}^2$, only rotations $\mathbf{R}_\phi$ and reflections are orthogonal.
-- **Equal Lengths Are Essential:** $\operatorname{diag}(1, 10)$ has perpendicular columns but bends $90^\circ$ into $169^\circ$.
+- **标准正交的列（$\mathbf{Q}^\top\mathbf{Q} = \mathbf{I}$）：** 方阵 $\mathbf{Q}$ 保持点积 $(\mathbf{Q}\mathbf{x})\cdot(\mathbf{Q}\mathbf{y}) = \mathbf{x}^\top\mathbf{Q}^\top\mathbf{Q}\mathbf{y} = \mathbf{x}\cdot\mathbf{y}$、长度和角度。
+- **双侧逆（$\mathbf{Q}^{-1} = \mathbf{Q}^\top$）：** 在 $\mathbb{R}^2$ 中，只有旋转 $\mathbf{R}_\phi$ 和反射是正交的。
+- **等长是必不可少的：** $\operatorname{diag}(1, 10)$ 的列互相垂直，却把 $90^\circ$ 弯成 $169^\circ$。
 :::
 
 ::: {.col .fig .big}
@@ -1646,13 +825,13 @@ Matrices as Linear Maps<br>**column geometry · composition & einsum · rank–n
 :::
 :::
 
-::: {.slide title="Einstein Summation Unifies Tensor Contractions"}
-[Index Notation]{.kicker}
+::: {.slide title="Einstein 求和统一张量缩并（Einstein Summation Unifies Tensor Contractions）"}
+[指标记号]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **One Rule for Every Product:** Multiply entries and sum over indices omitted after `->`.
-- **Cyclic Trace Invariance:** $\operatorname{tr}(\mathbf{A}\mathbf{B}) = \sum_{i,j} a_{ij}b_{ji} = \operatorname{tr}(\mathbf{B}\mathbf{A})$, so $\operatorname{tr}(\mathbf{V}\mathbf{A}\mathbf{V}^{-1}) = \operatorname{tr}(\mathbf{A})$.
+- **每一种乘积的同一条规则：** 把分量相乘，并对 `->` 之后省掉的指标求和。
+- **迹的循环不变性：** $\operatorname{tr}(\mathbf{A}\mathbf{B}) = \sum_{i,j} a_{ij}b_{ji} = \operatorname{tr}(\mathbf{B}\mathbf{A})$，因此 $\operatorname{tr}(\mathbf{V}\mathbf{A}\mathbf{V}^{-1}) = \operatorname{tr}(\mathbf{A})$。
 
 @geometry-linear-algebraic-ops-expressing-in-code-2
 :::
@@ -1663,13 +842,13 @@ Matrices as Linear Maps<br>**column geometry · composition & einsum · rank–n
 :::
 :::
 
-::: {.slide title="Multi-Head Attention Contractions With einsum"}
-[Index Notation in Practice]{.kicker}
+::: {.slide title="用 einsum 做多头注意力的缩并（Multi-Head Attention Contractions With einsum）"}
+[指标记号的实践]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Named Kept vs. Summed Axes:** `'bhij,bhtj->bhit'` keeps batch $b$, head $h$, query $i$, key $t$, and sums feature width $j$.
-- **Contraction Order Pitfall:** Evaluating $\mathbf{A}(\mathbf{B}\mathbf{v})$ takes $2n^2$ ops vs. $n^3$ for $(\mathbf{A}\mathbf{B})\mathbf{v}$.
+- **点名保留的轴与求和的轴：** `'bhij,bhtj->bhit'` 保留批量 $b$、头 $h$、查询 $i$、键 $t$，并对特征宽度 $j$ 求和。
+- **缩并顺序的陷阱：** 计算 $\mathbf{A}(\mathbf{B}\mathbf{v})$ 需要 $2n^2$ 次运算，而 $(\mathbf{A}\mathbf{B})\mathbf{v}$ 需要 $n^3$ 次。
 
 @mdl-linear-maps-tensors-and-einstein-summation-1
 :::
@@ -1680,14 +859,14 @@ Matrices as Linear Maps<br>**column geometry · composition & einsum · rank–n
 :::
 :::
 
-::: {.slide title="Column Space and Null Space of a Matrix"}
-[Fundamental Subspaces]{.kicker}
+::: {.slide title="矩阵的列空间与零空间（Column Space and Null Space of a Matrix）"}
+[基本子空间]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Column Space ($\operatorname{col}\mathbf{A} \subseteq \mathbb{R}^m$):** The span of the columns of $\mathbf{A}$, which is the exact set of reachable outputs $\{\mathbf{A}\mathbf{x} : \mathbf{x} \in \mathbb{R}^n\}$.
-- **Null Space / Kernel ($\ker\mathbf{A} \subseteq \mathbb{R}^n$):** The subspace of inputs crushed to zero, $\{\mathbf{x} \in \mathbb{R}^n : \mathbf{A}\mathbf{x} = \mathbf{0}\}$, consisting of all vectors orthogonal to every row of $\mathbf{A}$.
-- **Singular Example $\mathbf{B} = \left(\begin{smallmatrix}2&1\\4&2\end{smallmatrix}\right)$:** Since $\mathbf{b}_1 = 2\mathbf{b}_2$, $\operatorname{col}\mathbf{B}$ is the line $y = 2x$, and $\ker\mathbf{B}$ is the line through $(1, -2)$: inputs $(1, 1)$ and $(0, 3)$ differ by $(1, -2)$ and collide at $(3, 6)$.
+- **列空间（$\operatorname{col}\mathbf{A} \subseteq \mathbb{R}^m$）：** $\mathbf{A}$ 各列的张成，也就是可达输出的精确集合 $\{\mathbf{A}\mathbf{x} : \mathbf{x} \in \mathbb{R}^n\}$。
+- **零空间 / 核（$\ker\mathbf{A} \subseteq \mathbb{R}^n$）：** 被压到零的输入所成的子空间，$\{\mathbf{x} \in \mathbb{R}^n : \mathbf{A}\mathbf{x} = \mathbf{0}\}$，由所有与 $\mathbf{A}$ 的每一行都正交的向量组成。
+- **奇异矩阵的例子 $\mathbf{B} = \left(\begin{smallmatrix}2&1\\4&2\end{smallmatrix}\right)$：** 因为 $\mathbf{b}_1 = 2\mathbf{b}_2$，$\operatorname{col}\mathbf{B}$ 是直线 $y = 2x$，而 $\ker\mathbf{B}$ 是过 $(1, -2)$ 的直线：输入 $(1, 1)$ 与 $(0, 3)$ 相差 $(1, -2)$，并在 $(3, 6)$ 处相撞。
 :::
 
 ::: {.col .fig}
@@ -1696,14 +875,14 @@ Matrices as Linear Maps<br>**column geometry · composition & einsum · rank–n
 :::
 :::
 
-::: {.slide title="The Rank–Nullity Theorem: Dimension Conservation"}
-[Rank and Dimension]{.kicker}
+::: {.slide title="秩–零化度定理：维数守恒（The Rank–Nullity Theorem: Dimension Conservation）"}
+[秩与维数]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Dimension Conservation:** For every $\mathbf{A} \in \mathbb{R}^{m \times n}$, $\operatorname{rank}\mathbf{A} + \dim\ker\mathbf{A} = n$.
-- **Proof by Basis Extension:** Extending a basis $\mathbf{w}_1, \ldots, \mathbf{w}_k$ of $\ker\mathbf{A}$ with $\mathbf{u}_1, \ldots, \mathbf{u}_{n-k}$ yields independent images $\mathbf{A}\mathbf{u}_i$ spanning $\operatorname{col}\mathbf{A}$.
-- **Bottleneck Layers:** A $256 \times 784$ layer has $\operatorname{rank}\mathbf{A} \le 256$, forcing $\dim\ker\mathbf{A} \ge 528$.
+- **维数守恒：** 对每一个 $\mathbf{A} \in \mathbb{R}^{m \times n}$，$\operatorname{rank}\mathbf{A} + \dim\ker\mathbf{A} = n$。
+- **用基的扩充来证明：** 把 $\ker\mathbf{A}$ 的一组基 $\mathbf{w}_1, \ldots, \mathbf{w}_k$ 用 $\mathbf{u}_1, \ldots, \mathbf{u}_{n-k}$ 扩充，就得到张成 $\operatorname{col}\mathbf{A}$ 的线性无关的像 $\mathbf{A}\mathbf{u}_i$。
+- **瓶颈层：** 一个 $256 \times 784$ 的层有 $\operatorname{rank}\mathbf{A} \le 256$，迫使 $\dim\ker\mathbf{A} \ge 528$。
 :::
 
 ::: {.col .fig .big}
@@ -1712,13 +891,13 @@ Matrices as Linear Maps<br>**column geometry · composition & einsum · rank–n
 :::
 :::
 
-::: {.slide title="Row Rank Equals Column Rank & Bottleneck Factors"}
-[Rank and Bottlenecks]{.kicker}
+::: {.slide title="行秩等于列秩，以及瓶颈因子（Row Rank Equals Column Rank & Bottleneck Factors）"}
+[秩与瓶颈]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Rank-$r$ Factorization ($\mathbf{A} = \mathbf{G}\mathbf{H}$):** $\mathbf{G} \in \mathbb{R}^{m \times r}$ holds a column-space basis and $\mathbf{H} \in \mathbb{R}^{r \times n}$ holds row-space basis coefficients, proving row rank equals column rank.
-- **Low-Rank Storage:** $\mathbf{G}\mathbf{H}$ stores $r(m+n)$ numbers instead of $mn$.
+- **秩 $r$ 的分解（$\mathbf{A} = \mathbf{G}\mathbf{H}$）：** $\mathbf{G} \in \mathbb{R}^{m \times r}$ 持有一组列空间的基，$\mathbf{H} \in \mathbb{R}^{r \times n}$ 持有行空间（row space）基的系数，证明行秩等于列秩。
+- **低秩存储：** $\mathbf{G}\mathbf{H}$ 存储 $r(m+n)$ 个数，而不是 $mn$ 个。
 
 @mdl-linear-maps-rank
 :::
@@ -1729,14 +908,14 @@ Matrices as Linear Maps<br>**column geometry · composition & einsum · rank–n
 :::
 :::
 
-::: {.slide title="Matrix Inverses and the 2×2 Explicit Formula"}
-[Invertibility]{.kicker}
+::: {.slide title="矩阵的逆与 2×2 的显式公式（Matrix Inverses and the 2×2 Explicit Formula）"}
+[可逆性]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Two-Sided Inverse ($\mathbf{A}^{-1}\mathbf{A} = \mathbf{A}\mathbf{A}^{-1} = \mathbf{I}$):** Uniquely recovers inputs via $\mathbf{x} = \mathbf{A}^{-1}(\mathbf{A}\mathbf{x})$.
-- **Explicit $2 \times 2$ Rule:** When $ps - qr \neq 0$, $\mathbf{A}^{-1} = \frac{1}{ps - qr}\left(\begin{smallmatrix}s & -q \\ -r & p\end{smallmatrix}\right)$.
-- **Running Matrix $\mathbf{A}$:** $ps - qr = 5$ gives $\mathbf{A}^{-1} = \frac{1}{5}\left(\begin{smallmatrix}3&-2\\1&1\end{smallmatrix}\right)$, mapping $(0, -5) \mapsto (2, -1)$.
+- **双侧逆（$\mathbf{A}^{-1}\mathbf{A} = \mathbf{A}\mathbf{A}^{-1} = \mathbf{I}$）：** 经由 $\mathbf{x} = \mathbf{A}^{-1}(\mathbf{A}\mathbf{x})$ 唯一地恢复输入。
+- **显式的 $2 \times 2$ 规则：** 当 $ps - qr \neq 0$ 时，$\mathbf{A}^{-1} = \frac{1}{ps - qr}\left(\begin{smallmatrix}s & -q \\ -r & p\end{smallmatrix}\right)$。
+- **贯穿矩阵 $\mathbf{A}$：** $ps - qr = 5$ 给出 $\mathbf{A}^{-1} = \frac{1}{5}\left(\begin{smallmatrix}3&-2\\1&1\end{smallmatrix}\right)$，把 $(0, -5) \mapsto (2, -1)$。
 :::
 
 ::: {.col .fig .big}
@@ -1745,41 +924,40 @@ Matrices as Linear Maps<br>**column geometry · composition & einsum · rank–n
 :::
 :::
 
-::: {.slide title="The Invertible Matrix Theorem for Square Maps"}
-[Invertibility]{.kicker}
+::: {.slide title="对方阵映射的可逆矩阵定理（The Invertible Matrix Theorem for Square Maps）"}
+[可逆性]{.kicker}
 
-For an $n \times n$ square matrix $\mathbf{A}$, being one-to-one and being onto $\mathbb{R}^n$ are equivalent, tying our subspace conditions together:
+对一个 $n \times n$ 的方阵 $\mathbf{A}$，单射与成为到 $\mathbb{R}^n$ 的满射是等价的，把我们的子空间条件系在一起：
 
 ::: {.d2l-note .rule}
-**Proposition (Invertible Matrices).** For an $n \times n$ matrix $\mathbf{A}$, the following are equivalent:
-(i) $\mathbf{A}$ is invertible; (ii) the columns of $\mathbf{A}$ are linearly independent; (iii) $\ker\mathbf{A} = \{\mathbf{0}\}$; (iv) $\operatorname{rank}\mathbf{A} = n$.
+**命题（可逆矩阵）。** 对一个 $n \times n$ 矩阵 $\mathbf{A}$，下列各项等价：(i) $\mathbf{A}$ 可逆；(ii) $\mathbf{A}$ 的列线性无关；(iii) $\ker\mathbf{A} = \{\mathbf{0}\}$；(iv) $\operatorname{rank}\mathbf{A} = n$。
 :::
 
-- **Constructing $\mathbf{A}^{-1}$ Column by Column:** When $\operatorname{rank}\mathbf{A} = n$, $\operatorname{col}\mathbf{A} = \mathbb{R}^n$ and $\ker\mathbf{A} = \{\mathbf{0}\}$, so $\mathbf{A}\mathbf{x} = \mathbf{e}_j$ has a unique solution $\mathbf{x}_j$ for each axis; assembling $\mathbf{X} = [\mathbf{x}_1 \cdots \mathbf{x}_n]$ gives $\mathbf{A}\mathbf{X} = \mathbf{I}$ and $\mathbf{X}\mathbf{A} = \mathbf{I}$.
-- **Why Rectangular Matrices Have No Two-Sided Inverse:** If $m > n$ (tall), $\operatorname{rank}\mathbf{A} \le n < m$ so the map is never onto; if $n > m$ (wide), $\dim\ker\mathbf{A} \ge n - m > 0$ so distinct inputs always collide.
+- **逐列构造 $\mathbf{A}^{-1}$：** 当 $\operatorname{rank}\mathbf{A} = n$ 时，$\operatorname{col}\mathbf{A} = \mathbb{R}^n$ 且 $\ker\mathbf{A} = \{\mathbf{0}\}$，因此对每一条轴，$\mathbf{A}\mathbf{x} = \mathbf{e}_j$ 都有唯一解 $\mathbf{x}_j$；把 $\mathbf{X} = [\mathbf{x}_1 \cdots \mathbf{x}_n]$ 组装起来，就得到 $\mathbf{A}\mathbf{X} = \mathbf{I}$ 与 $\mathbf{X}\mathbf{A} = \mathbf{I}$。
+- **为什么长方矩阵没有双侧逆：** 若 $m > n$（瘦高），则 $\operatorname{rank}\mathbf{A} \le n < m$，因此这个映射永远不是满射；若 $n > m$（扁宽），则 $\dim\ker\mathbf{A} \ge n - m > 0$，因此不同的输入总会相撞。
 :::
 
-::: {.slide title="Numerical Rule: Solve Linear Systems, Do Not Invert"}
-[Numerical Linear Algebra]{.kicker}
+::: {.slide title="数值规则：解线性方程组，不要求逆（Numerical Rule: Solve Linear Systems, Do Not Invert）"}
+[数值线性代数]{.kicker}
 
-- **Speed & Backward Stability:** `np.linalg.solve(A, b)` factors $\mathbf{A}$ via LU in $\sim n^3/3$ operations and guarantees a machine-precision residual $\|\mathbf{A}\hat{\mathbf{x}} - \mathbf{b}\|$, whereas `np.linalg.inv(A) @ b` costs $\sim n^3$ operations and inflates the residual by up to $\kappa(\mathbf{A})$:
+- **速度与向后稳定性：** `np.linalg.solve(A, b)` 经由 LU 在大约 $n^3/3$ 次运算中分解 $\mathbf{A}$，并保证一个机器精度的残差 $\|\mathbf{A}\hat{\mathbf{x}} - \mathbf{b}\|$，而 `np.linalg.inv(A) @ b` 花费大约 $n^3$ 次运算，并把残差放大最多 $\kappa(\mathbf{A})$ 倍：
 
 @mdl-linear-maps-solving-linear-systems-in-practice
 
 ::: {.d2l-note .warn}
-**Conditioning vs. Stability:** On the ill-conditioned $10 \times 10$ Hilbert matrix ($\kappa \approx 1.6 \times 10^{13}$), `solve` achieves a $10^{-16}$ residual while `inv` leaves a $10^{-5}$ residual—and for sparse matrices, `inv` destroys sparsity by filling memory with dense entries.
+**条件与稳定性：** 在病态（ill-conditioned）的 $10 \times 10$ Hilbert 矩阵（$\kappa \approx 1.6 \times 10^{13}$）上，`solve` 达到 $10^{-16}$ 的残差，而 `inv` 留下 $10^{-5}$ 的残差——并且对稀疏矩阵，`inv` 用稠密分量填满内存，毁掉稀疏性。
 :::
 :::
 
-::: {.slide title="The 2×2 Determinant as Signed Parallelogram Area"}
-[The Determinant]{.kicker}
+::: {.slide title="2×2 行列式作为平行四边形的带符号面积（The 2×2 Determinant as Signed Parallelogram Area）"}
+[行列式]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Base Times Signed Height:** For columns $\mathbf{u} = (p, r)$ and $\mathbf{w} = (q, s)$, rotating $\mathbf{u}$ by $+90^\circ$ gives unit normal $\mathbf{n} = (-r, p)/\|\mathbf{u}\|$.
-- **Lengths Cancel Cleanly:** Projecting $\mathbf{w}$ onto $\mathbf{n}$ gives the signed height, so area is:
+- **底乘带符号的高：** 对列 $\mathbf{u} = (p, r)$ 与 $\mathbf{w} = (q, s)$，把 $\mathbf{u}$ 旋转 $+90^\circ$ 得到单位法向量 $\mathbf{n} = (-r, p)/\|\mathbf{u}\|$。
+- **长度干净地消去：** 把 $\mathbf{w}$ 投影到 $\mathbf{n}$ 上得到带符号的高，因此面积是：
   $$\det\begin{bmatrix}p & q \\ r & s\end{bmatrix} = \|\mathbf{u}\|(\mathbf{w}\cdot\mathbf{n}) = ps - qr$$
-- **Running Matrix ($\det\mathbf{A} = 5$):** Bounding box $12$ minus outer right triangles $7$ equals $5$, matching $1(3) - 2(-1) = 5$.
+- **贯穿矩阵（$\det\mathbf{A} = 5$）：** 包围盒 $12$ 减去外侧的直角三角形 $7$ 等于 $5$，与 $1(3) - 2(-1) = 5$ 相符。
 :::
 
 ::: {.col .fig}
@@ -1788,22 +966,22 @@ For an $n \times n$ square matrix $\mathbf{A}$, being one-to-one and being onto 
 :::
 :::
 
-::: {.slide title="Orientation Sign and Volume Collapse"}
-[Geometric Regimes]{.kicker}
+::: {.slide title="定向的符号与体积塌缩（Orientation Sign and Volume Collapse）"}
+[几何情形]{.kicker}
 
 ![](../img/mdl-la-determinant.svg){.nostretch width=82%}
 
-- **Three Geometric Regimes:** $|\det\mathbf{A}|$ is the area scaling factor: $\det > 0$ preserves counter-clockwise orientation (a), $\det < 0$ reverses orientation when columns swap (b), and $\det = 0$ collapses the square onto a line segment of zero area (c).
+- **三种几何情形：** $|\det\mathbf{A}|$ 是面积缩放因子：$\det > 0$ 保持逆时针定向 (a)，列交换时 $\det < 0$ 反转定向 (b)，而 $\det = 0$ 把正方形塌缩到一段面积为零的线段上 (c)。
 :::
 
-::: {.slide title="Three Axioms Define the n-Dimensional Determinant"}
-[General Determinant]{.kicker}
+::: {.slide title="三条公理定义 n 维行列式（Three Axioms Define the n-Dimensional Determinant）"}
+[一般行列式]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **1. Multilinear in Each Column:** Scaling or adding in column $j$ scales or adds signed volume.
-- **2. Alternating ($\det = 0$ on Equal Columns):** Coinciding columns flatten the box; swapping any two columns flips the sign.
-- **3. Normalized ($\det\mathbf{I} = 1$):** Uniquely forces the $n!$ permutation sum $\det\mathbf{A} = \sum_\sigma \operatorname{sgn}(\sigma)\prod_j a_{\sigma(j)j}$.
+- **1. 对每一列多重线性：** 在第 $j$ 列里缩放或相加，就缩放或相加带符号体积。
+- **2. 交替（列相等时 $\det = 0$）：** 重合的列把盒子压扁；交换任意两列就把符号反过来。
+- **3. 归一（$\det\mathbf{I} = 1$）：** 唯一地迫使那个 $n!$ 项的置换和 $\det\mathbf{A} = \sum_\sigma \operatorname{sgn}(\sigma)\prod_j a_{\sigma(j)j}$。
 :::
 
 ::: {.col .fig .big}
@@ -1812,14 +990,14 @@ For an $n \times n$ square matrix $\mathbf{A}$, being one-to-one and being onto 
 :::
 :::
 
-::: {.slide title="Triangular Matrices, Block Rules, and Cofactors"}
-[Computing Determinants]{.kicker}
+::: {.slide title="三角矩阵、分块规则与余子式（Triangular Matrices, Block Rules, and Cofactors）"}
+[计算行列式]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Triangular Shortcut:** Only $\sigma(j) = j$ avoids zeros, so $\det\mathbf{U} = \prod_i u_{ii}$ and $\det\left(\begin{smallmatrix}\mathbf{D}_1 & * \\ \mathbf{0} & \mathbf{D}_2\end{smallmatrix}\right) = \det\mathbf{D}_1\det\mathbf{D}_2$.
-- **Transpose Symmetry:** $\det\mathbf{A}^\top = \det\mathbf{A}$.
-- **Normalizing Flows:** Triangular Jacobians turn $\log|\det\mathbf{J}| = \sum_i \log|J_{ii}|$ into an $O(d)$ sum instead of $O(d^3)$.
+- **三角捷径：** 只有 $\sigma(j) = j$ 能避开零，因此 $\det\mathbf{U} = \prod_i u_{ii}$，并且 $\det\left(\begin{smallmatrix}\mathbf{D}_1 & * \\ \mathbf{0} & \mathbf{D}_2\end{smallmatrix}\right) = \det\mathbf{D}_1\det\mathbf{D}_2$。
+- **转置对称：** $\det\mathbf{A}^\top = \det\mathbf{A}$。
+- **归一化流：** 三角的雅可比矩阵把 $\log|\det\mathbf{J}| = \sum_i \log|J_{ii}|$ 变成一个 $O(d)$ 的和，而不是 $O(d^3)$。
 :::
 
 ::: {.col .fig .big}
@@ -1828,13 +1006,13 @@ For an $n \times n$ square matrix $\mathbf{A}$, being one-to-one and being onto 
 :::
 :::
 
-::: {.slide title="Multiplicativity: Volume Scaling Under Composition"}
-[Multiplicativity]{.kicker}
+::: {.slide title="可乘性：复合下的体积缩放（Multiplicativity: Volume Scaling Under Composition）"}
+[可乘性]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Multiplicativity ($\det(\mathbf{A}\mathbf{B}) = \det\mathbf{A}\det\mathbf{B}$):** $D(\mathbf{B}) = \det(\mathbf{A}\mathbf{B})$ is multilinear and alternating in columns of $\mathbf{B}$, so $D(\mathbf{B}) = D(\mathbf{I})\det\mathbf{B}$.
-- **Key Corollaries:** Scalar commutativity $\det(\mathbf{A}\mathbf{B}) = \det(\mathbf{B}\mathbf{A})$, similarity invariance $\det(\mathbf{V}\mathbf{A}\mathbf{V}^{-1}) = \det\mathbf{A}$, $\det(\mathbf{A}^{-1}) = 1/\det\mathbf{A}$, and $\det\mathbf{Q} = \pm 1$.
+- **可乘性（$\det(\mathbf{A}\mathbf{B}) = \det\mathbf{A}\det\mathbf{B}$）：** $D(\mathbf{B}) = \det(\mathbf{A}\mathbf{B})$ 对 $\mathbf{B}$ 的列是多重线性且交替的，因此 $D(\mathbf{B}) = D(\mathbf{I})\det\mathbf{B}$。
+- **关键推论：** 标量的交换性 $\det(\mathbf{A}\mathbf{B}) = \det(\mathbf{B}\mathbf{A})$，相似不变性 $\det(\mathbf{V}\mathbf{A}\mathbf{V}^{-1}) = \det\mathbf{A}$，$\det(\mathbf{A}^{-1}) = 1/\det\mathbf{A}$，以及 $\det\mathbf{Q} = \pm 1$。
 :::
 
 ::: {.col .fig .big}
@@ -1843,63 +1021,63 @@ For an $n \times n$ square matrix $\mathbf{A}$, being one-to-one and being onto 
 :::
 :::
 
-::: {.slide title="Invertibility Criterion: det A ≠ 0"}
-[Invertibility & Volume]{.kicker}
+::: {.slide title="可逆性判据：det A ≠ 0（Invertibility Criterion: det A ≠ 0）"}
+[可逆性与体积]{.kicker}
 
 ::: {.d2l-note .rule}
-**Proposition (Invertibility via Determinant).** An $n \times n$ matrix $\mathbf{A}$ is invertible if and only if $\det\mathbf{A} \neq 0$. Equivalently, $\det\mathbf{A} = 0$ if and only if the columns of $\mathbf{A}$ are linearly dependent.
+**命题（经由行列式的可逆性）。** 一个 $n \times n$ 矩阵 $\mathbf{A}$ 可逆，当且仅当 $\det\mathbf{A} \neq 0$。等价地，$\det\mathbf{A} = 0$ 当且仅当 $\mathbf{A}$ 的列线性相关。
 :::
 
-- **Proof (Both Directions):**
-  - If $\mathbf{A}$ is invertible, $\det(\mathbf{A})\det(\mathbf{A}^{-1}) = \det\mathbf{I} = 1$, which makes $\det\mathbf{A} = 0$ impossible.
-  - If $\mathbf{A}$ is not invertible, one column is a linear combination of the others, $\mathbf{a}_j = \sum_{i \neq j} c_i \mathbf{a}_i$; expanding column $j$ by multilinearity produces a sum of determinants that each have two identical columns $\mathbf{a}_i$ and therefore vanish.
-- **Five Unified Equivalences for $n \times n$ Matrices:** Invertible $\iff$ independent columns $\iff$ $\ker\mathbf{A} = \{\mathbf{0}\}$ $\iff$ $\operatorname{rank}\mathbf{A} = n$ $\iff$ $\det\mathbf{A} \neq 0$.
+- **证明（两个方向）：**
+  - 若 $\mathbf{A}$ 可逆，则 $\det(\mathbf{A})\det(\mathbf{A}^{-1}) = \det\mathbf{I} = 1$，这使得 $\det\mathbf{A} = 0$ 不可能。
+  - 若 $\mathbf{A}$ 不可逆，则某一列是其余列的线性组合，$\mathbf{a}_j = \sum_{i \neq j} c_i \mathbf{a}_i$；用多重线性展开第 $j$ 列，产生一串行列式，每一个都有两列相同的 $\mathbf{a}_i$，因此为零。
+- **$n \times n$ 矩阵的五个统一等价：** 可逆 $\iff$ 列线性无关 $\iff$ $\ker\mathbf{A} = \{\mathbf{0}\}$ $\iff$ $\operatorname{rank}\mathbf{A} = n$ $\iff$ $\det\mathbf{A} \neq 0$。
 :::
 
-::: {.slide title="Why Determinant Size Does Not Measure Conditioning"}
-[Numerical Pitfalls]{.kicker}
+::: {.slide title="为什么行列式的大小不能度量条件（Why Determinant Size Does Not Measure Conditioning）"}
+[数值陷阱]{.kicker}
 
-- **Two Opposite Failure Modes:** A tiny determinant need not mean a nearly singular matrix, and $\det = 1$ need not mean a well-conditioned matrix:
+- **两种相反的失败模式：** 一个微小的行列式不必意味着一个近乎奇异的矩阵，而 $\det = 1$ 也不必意味着一个条件良好的矩阵：
 
 @mdl-linear-maps-limits-of-the-determinant
 
-- **Underflow vs. Ill-Conditioning:** $0.1\,\mathbf{I}_{400}$ is perfectly conditioned ($\kappa = 1$, inverse $10\,\mathbf{I}_{400}$) yet `det` underflows to `0.0` ($10^{-400}$, requiring `slogdet`), while the extreme shear $\left(\begin{smallmatrix}1&10^8\\0&1\end{smallmatrix}\right)$ has $\det = 1$ yet singular values $10^8$ and $10^{-8}$, just $10^{-8}$ away from singularity.
+- **下溢与病态：** $0.1\,\mathbf{I}_{400}$ 的条件完美（$\kappa = 1$，逆为 $10\,\mathbf{I}_{400}$），然而 `det` 下溢到 `0.0`（$10^{-400}$，需要 `slogdet`），而极端的剪切 $\left(\begin{smallmatrix}1&10^8\\0&1\end{smallmatrix}\right)$ 有 $\det = 1$，奇异值却是 $10^8$ 和 $10^{-8}$，离奇异只有 $10^{-8}$。
 :::
 
-::: {.slide title="Preview: Eigenvalues vs. Singular Values"}
-[Looking Ahead]{.kicker}
+::: {.slide title="预告：特征值与奇异值（Preview: Eigenvalues vs. Singular Values）"}
+[向前看]{.kicker}
 
-- **Why One Scalar Is Not Enough:** The determinant multiplies the directional stretches across all $n$ dimensions into a single product, hiding whether a matrix stretches every axis evenly or crushes one axis while blowing up another.
-- **Running Matrix $\mathbf{A} = \left(\begin{smallmatrix}1&2\\-1&3\end{smallmatrix}\right)$:**
-  - Its eigenvalues are $\lambda_{1,2} = 2 \pm i$, whose product is $(2+i)(2-i) = 5 = \det\mathbf{A}$ (§{sec_mdl-eigendecompositions}).
-  - Its singular values are $\sigma_1 \approx 3.618$ and $\sigma_2 \approx 1.382$, whose product is $3.618 \times 1.382 = 5 = |\det\mathbf{A}|$ (§{sec_mdl-svd-low-rank}).
-- **True Proximity to Singularity:** The ratio $\kappa(\mathbf{A}) = \sigma_1/\sigma_n$, not $\det\mathbf{A}$, measures how close a matrix is to collapsing space.
+- **为什么一个标量不够：** 行列式把全部 $n$ 个维度上的方向性拉伸乘成单独一个乘积，掩盖了一个矩阵是均匀地拉伸每一条轴，还是压扁一条轴的同时把另一条轴吹大。
+- **贯穿矩阵 $\mathbf{A} = \left(\begin{smallmatrix}1&2\\-1&3\end{smallmatrix}\right)$：**
+  - 它的特征值是 $\lambda_{1,2} = 2 \pm i$，乘积是 $(2+i)(2-i) = 5 = \det\mathbf{A}$（§{sec_mdl-eigendecompositions}）。
+  - 它的奇异值是 $\sigma_1 \approx 3.618$ 与 $\sigma_2 \approx 1.382$，乘积是 $3.618 \times 1.382 = 5 = |\det\mathbf{A}|$（§{sec_mdl-svd-low-rank}）。
+- **离奇异的真正接近程度：** 比值 $\kappa(\mathbf{A}) = \sigma_1/\sigma_n$ 度量一个矩阵离塌缩空间有多近，而不是 $\det\mathbf{A}$。
 :::
 
-::: {.slide title="Concept Check: Linear Maps, Rank & Determinants"}
-[Concept Check]{.kicker}
+::: {.slide title="概念检查：线性映射、秩与行列式（Concept Check: Linear Maps, Rank & Determinants）"}
+[概念检查]{.kicker}
 
-1. **Commutativity Check:** Do $\mathbf{D} = \operatorname{diag}(2, 1)$ and the $90^\circ$ rotation $\mathbf{R}_{90} = \left(\begin{smallmatrix}0&-1\\1&0\end{smallmatrix}\right)$ commute? Test both products on $\mathbf{e}_1 = (1, 0)$.
-2. **Rank–Nullity in Action:** For $\mathbf{M} = \left(\begin{smallmatrix}1&1\\2&2\end{smallmatrix}\right)$, what are its column space, a basis vector for its null space, its rank, and its determinant?
-3. **Autoencoder Bottleneck:** A linear autoencoder $\mathbf{W}_2\mathbf{W}_1$ maps $\mathbb{R}^{100} \to \mathbb{R}^{16} \to \mathbb{R}^{100}$. What is the minimum possible dimension of $\ker(\mathbf{W}_2\mathbf{W}_1)$?
+1. **交换性检查：** $\mathbf{D} = \operatorname{diag}(2, 1)$ 与 $90^\circ$ 旋转 $\mathbf{R}_{90} = \left(\begin{smallmatrix}0&-1\\1&0\end{smallmatrix}\right)$ 交换吗？在 $\mathbf{e}_1 = (1, 0)$ 上检验两个乘积。
+2. **秩–零化度的实例：** 对 $\mathbf{M} = \left(\begin{smallmatrix}1&1\\2&2\end{smallmatrix}\right)$，它的列空间、零空间的一个基向量、它的秩和它的行列式各是什么？
+3. **自编码器瓶颈：** 一个线性自编码器 $\mathbf{W}_2\mathbf{W}_1$ 把 $\mathbb{R}^{100} \to \mathbb{R}^{16} \to \mathbb{R}^{100}$。$\ker(\mathbf{W}_2\mathbf{W}_1)$ 可能的最小维数是多少？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
-**1.** No: $\mathbf{R}_{90}\mathbf{D}\mathbf{e}_1 = \mathbf{R}_{90}(2, 0) = (0, 2)$, whereas $\mathbf{D}\mathbf{R}_{90}\mathbf{e}_1 = \mathbf{D}(0, 1) = (0, 1)$.
-**2.** Both columns are $(1, 2)$, so $\operatorname{col}\mathbf{M}$ is the line $y = 2x$, $\ker\mathbf{M} = \operatorname{span}\{(1, -1)\}$, $\operatorname{rank}\mathbf{M} = 1$, and $\det\mathbf{M} = 2 - 2 = 0$.
-**3.** The intermediate space has dimension $16$, so $\operatorname{rank}(\mathbf{W}_2\mathbf{W}_1) \le 16$ and $\dim\ker(\mathbf{W}_2\mathbf{W}_1) \ge 100 - 16 = 84$.
+**答案：**
+**1.** 否：$\mathbf{R}_{90}\mathbf{D}\mathbf{e}_1 = \mathbf{R}_{90}(2, 0) = (0, 2)$，而 $\mathbf{D}\mathbf{R}_{90}\mathbf{e}_1 = \mathbf{D}(0, 1) = (0, 1)$。
+**2.** 两列都是 $(1, 2)$，因此 $\operatorname{col}\mathbf{M}$ 是直线 $y = 2x$，$\ker\mathbf{M} = \operatorname{span}\{(1, -1)\}$，$\operatorname{rank}\mathbf{M} = 1$，并且 $\det\mathbf{M} = 2 - 2 = 0$。
+**3.** 中间空间的维数是 $16$，因此 $\operatorname{rank}(\mathbf{W}_2\mathbf{W}_1) \le 16$，而 $\dim\ker(\mathbf{W}_2\mathbf{W}_1) \ge 100 - 16 = 84$。
 :::
 :::
 
-::: {.slide title="Summary: Matrices as Linear Maps"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：矩阵作为线性映射（Summary: Matrices as Linear Maps）"}
+[要点]{.kicker}
 
-| Concept | Mathematical Rule | Geometric Meaning & Deep Learning Role |
+| 概念 | 数学规则 | 几何含义与深度学习中的角色 |
 | :--- | :--- | :--- |
-| **Column View** | $\mathbf{A}\mathbf{x} = \sum_{j=1}^n x_j \mathbf{a}_j$, $\mathbf{a}_j = \mathbf{A}\mathbf{e}_j$ | Columns are images of coordinate axes; fixes action on the entire input grid |
-| **Composition & `einsum`** | $(\mathbf{A}\mathbf{B})_{ik} = \sum_j a_{ij}b_{jk}$ | Applies $\mathbf{B}$ then $\mathbf{A}$; `einsum` generalizes contractions to 4D attention tensors |
-| **Orthogonal Matrix** | $\mathbf{Q}^\top\mathbf{Q} = \mathbf{I} \iff \mathbf{Q}^{-1} = \mathbf{Q}^\top$ | Rigid rotation/reflection preserving dot products, Euclidean norms, and angles |
-| **Rank–Nullity Theorem** | $\operatorname{rank}\mathbf{A} + \dim\ker\mathbf{A} = n$ | Surviving dimensions ($\operatorname{col}\mathbf{A}$) plus erased dimensions ($\ker\mathbf{A}$) equal input width $n$ |
-| **Invertibility & `solve`** | $\ker\mathbf{A} = \{\mathbf{0}\} \iff \operatorname{rank}\mathbf{A} = n \iff \det\mathbf{A} \neq 0$ | Square map is one-to-one and onto; always use `solve(A, b)` ($n^3/3$), never `inv(A)` |
-| **Determinant Volume** | $\det(\mathbf{A}\mathbf{B}) = \det\mathbf{A}\det\mathbf{B}$, $\det\mathbf{U} = \prod_i u_{ii}$ | Signed volume scaling factor; triangular Jacobians give $O(n)$ `slogdet` in flows |
+| **列的观点** | $\mathbf{A}\mathbf{x} = \sum_{j=1}^n x_j \mathbf{a}_j$， $\mathbf{a}_j = \mathbf{A}\mathbf{e}_j$ | 列是坐标轴的像；由此确定在整个输入网格上的作用 |
+| **复合与 `einsum`** | $(\mathbf{A}\mathbf{B})_{ik} = \sum_j a_{ij}b_{jk}$ | 先施加 $\mathbf{B}$ 再施加 $\mathbf{A}$；`einsum` 把缩并推广到四维的注意力张量 |
+| **正交矩阵** | $\mathbf{Q}^\top\mathbf{Q} = \mathbf{I} \iff \mathbf{Q}^{-1} = \mathbf{Q}^\top$ | 保持点积、欧氏范数（Euclidean norm）和角度的刚体旋转或反射 |
+| **秩–零化度定理** | $\operatorname{rank}\mathbf{A} + \dim\ker\mathbf{A} = n$ | 幸存的维数（$\operatorname{col}\mathbf{A}$）加上被抹掉的维数（$\ker\mathbf{A}$）等于输入宽度 $n$ |
+| **可逆性与 `solve`** | $\ker\mathbf{A} = \{\mathbf{0}\} \iff \operatorname{rank}\mathbf{A} = n \iff \det\mathbf{A} \neq 0$ | 方阵映射既是单射又是满射；始终用 `solve(A, b)`（$n^3/3$），从不用 `inv(A)` |
+| **行列式体积** | $\det(\mathbf{A}\mathbf{B}) = \det\mathbf{A}\det\mathbf{B}$， $\det\mathbf{U} = \prod_i u_{ii}$ | 带符号的体积缩放因子；三角的雅可比矩阵在流中给出 $O(n)$ 的 `slogdet` |
 :::

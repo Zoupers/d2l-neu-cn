@@ -1,32 +1,9 @@
-# Transposed Convolution
+# 转置卷积（Transposed Convolution）
 :label:`sec_transposed_conv`
 
-The CNN layers we have seen so far,
-such as convolutional layers (:numref:`sec_conv_layer`) and pooling layers (:numref:`sec_pooling`),
-typically reduce (downsample) the spatial dimensions (height and width) of the input,
-or keep them unchanged.
-In semantic segmentation
-that classifies at pixel-level,
-it will be convenient if
-the spatial dimensions of the
-input and output are the same.
-For example,
-the channel dimension at one output pixel 
-can hold the classification results
-for the input pixel at the same spatial position.
+到目前为止我们见过的 CNN 层，例如卷积层（convolutional layer）（:numref:`sec_conv_layer`）和池化层（pooling layer）（:numref:`sec_pooling`），通常会缩小（下采样（downsampling））输入的空间维度（高和宽），或者保持它们不变。在像素级分类的语义分割（semantic segmentation）里，如果输入和输出的空间维度相同，会很方便。例如，一个输出像素的通道（channel）维就可以存放同一空间位置上那个输入像素的分类结果。
 
-
-To achieve this, especially after 
-the spatial dimensions are reduced by CNN layers,
-we can use another type
-of CNN layers
-that can increase (upsample) the spatial dimensions
-of intermediate feature maps.
-In this section,
-we will introduce 
-*transposed convolution*, which is also called *fractionally-strided convolution* :cite:`Dumoulin.Visin.2016`, 
-for reversing downsampling operations
-by the convolution.
+要做到这一点，尤其是在空间维度已经被 CNN 层缩小之后，我们可以使用另一类 CNN 层，它能放大（上采样（upsampling））中间特征图（feature map）的空间维度。本节介绍*转置卷积*（transposed convolution），它也称*分数步幅卷积*（fractionally-strided convolution） :cite:`Dumoulin.Visin.2016`，用来反过来做卷积所做的下采样。
 
 ```{.python .input #transposed-conv-transposed-convolution}
 #@tab mxnet
@@ -67,47 +44,16 @@ import optax
 from d2l import jax as d2l
 ```
 
-## Basic Operation
+## 基本运算（Basic Operation）
 
-Ignoring channels for now,
-let's begin with
-the basic transposed convolution operation
-with stride of 1 and no padding.
-Suppose that
-we are given a 
-$n_h \times n_w$ input tensor
-and a $k_h \times k_w$ kernel.
-Sliding the kernel window with stride of 1
-for $n_w$ times in each row
-and $n_h$ times in each column
-yields 
-a total of $n_h n_w$ intermediate results.
-Each intermediate result is
-a $(n_h + k_h - 1) \times (n_w + k_w - 1)$
-tensor that are initialized as zeros.
-To compute each intermediate tensor,
-each element in the input tensor
-is multiplied by the kernel
-so that the resulting $k_h \times k_w$ tensor
-replaces a portion in
-each intermediate tensor.
-Note that
-the position of the replaced portion in each
-intermediate tensor corresponds to the position of the element
-in the input tensor used for the computation.
-In the end, all the intermediate results
-are summed over to produce the output.
+暂且忽略通道，我们从步幅（stride）为 1、没有填充（padding）的基本转置卷积运算开始。设给定一个 $n_h \times n_w$ 的输入张量（tensor）和一个 $k_h \times k_w$ 的卷积核（kernel）。以步幅 1 滑动卷积核窗口，每一行滑动 $n_w$ 次、每一列滑动 $n_h$ 次，一共得到 $n_h n_w$ 个中间结果。每个中间结果都是一个初始化为零的 $(n_h + k_h - 1) \times (n_w + k_w - 1)$ 张量。为了计算每个中间张量，输入张量里的每个元素都乘以卷积核，使得到的 $k_h \times k_w$ 张量替换每个中间张量中的一块。注意，每个中间张量里被替换的那一块的位置，对应于计算所用的那个输入张量元素的位置。最后，把所有中间结果加起来，就得到输出。
 
-As an example,
-:numref:`fig_trans_conv` illustrates
-how transposed convolution with a $2\times 2$ kernel is computed for a $2\times 2$ input tensor.
+作为一个例子，:numref:`fig_trans_conv` 说明了对一个 $2\times 2$ 的输入张量，如何用 $2\times 2$ 的卷积核计算转置卷积。
 
-
-![Transposed convolution with a $2\times 2$ kernel. The shaded portions are a portion of an intermediate tensor as well as the input and kernel tensor elements used for the  computation.](../img/trans_conv.svg)
+![用 $2\times 2$ 卷积核做的转置卷积。阴影部分既是某个中间张量的一块，也是计算所用的输入张量元素和卷积核张量元素。](../img/trans_conv.svg)
 :label:`fig_trans_conv`
 
-
-We can implement this basic transposed convolution operation `trans_conv` for a input matrix `X` and a kernel matrix `K`.
+对输入矩阵 `X` 和卷积核矩阵 `K`，我们可以实现这个基本的转置卷积运算 `trans_conv`。
 
 ```{.python .input #transposed-conv-basic-operation-1}
 #@tab mxnet, pytorch
@@ -140,14 +86,7 @@ def trans_conv(X, K):
     return Y
 ```
 
-In contrast to the regular convolution (in :numref:`sec_conv_layer`) that *reduces* input elements
-via the kernel,
-the transposed convolution
-*broadcasts* input elements 
-via the kernel, thereby
-producing an output
-that is larger than the input.
-We can construct the input tensor `X` and the kernel tensor `K` from :numref:`fig_trans_conv` to validate the output of the above implementation of the basic two-dimensional transposed convolution operation.
+与通过卷积核*减少*输入元素的常规卷积（:numref:`sec_conv_layer`）相反，转置卷积通过卷积核*广播*（broadcast）输入元素，从而产生一个比输入更大的输出。我们可以按 :numref:`fig_trans_conv` 构造输入张量 `X` 和卷积核张量 `K`，来验证上面这个基本二维转置卷积运算实现的输出。
 
 ```{.python .input #transposed-conv-basic-operation-2}
 X = d2l.tensor([[0.0, 1.0], [2.0, 3.0]])
@@ -155,10 +94,7 @@ K = d2l.tensor([[0.0, 1.0], [2.0, 3.0]])
 trans_conv(X, K)
 ```
 
-Alternatively,
-when the input `X` and kernel `K` are both
-four-dimensional tensors,
-we can use high-level APIs to obtain the same results.
+另一种做法是，当输入 `X` 和卷积核 `K` 都是四维张量时，我们可以用高级 API 得到同样的结果。
 
 ```{.python .input #transposed-conv-basic-operation-3}
 #@tab mxnet
@@ -196,25 +132,16 @@ tconv.kernel[...] = K
 tconv(X)
 ```
 
-## Padding, Strides, and Multiple Channels
+## 填充、步幅与多通道（Padding, Strides, and Multiple Channels）
 
-Different from in the regular convolution
-where padding is applied to input,
-it is applied to output
-in the transposed convolution.
-For example,
-when specifying the padding number
-on either side of the height and width 
-as 1,
-the first and last rows and columns
-will be removed from the transposed convolution output.
+与填充加在输入上的常规卷积不同，转置卷积里填充加在输出上。例如，当把高和宽每一侧的填充数指定为 1 时，转置卷积输出的第一行、最后一行、第一列和最后一列都会被去掉。
 
 :begin_tab:`tensorflow`
-Keras's `Conv2DTranspose` takes no numeric padding, so we remove the first and last rows and columns by slicing its output.
+Keras 的 `Conv2DTranspose` 不接受数值形式的填充，因此我们通过切分它的输出来去掉第一行、最后一行、第一列和最后一列。
 :end_tab:
 
 :begin_tab:`jax`
-We use `nnx.ConvTranspose` without padding (`padding='VALID'`) and remove the first and last rows and columns by slicing its output.
+我们使用不带填充的 `nnx.ConvTranspose`（`padding='VALID'`），并通过切分它的输出来去掉第一行、最后一行、第一列和最后一列。
 :end_tab:
 
 ```{.python .input #transposed-conv-padding-strides-and-multiple-channels-1}
@@ -247,22 +174,12 @@ tconv.kernel[...] = K
 tconv(X)[:, 1:-1, 1:-1, :]
 ```
 
-In the transposed convolution,
-strides are specified for intermediate results (thus output), not for input.
-Using the same input and kernel tensors
-from :numref:`fig_trans_conv`,
-changing the stride from 1 to 2
-increases both the height and width
-of intermediate tensors, hence the output tensor
-in :numref:`fig_trans_conv_stride2`.
+在转置卷积里，步幅是为中间结果（因而也是为输出）指定的，不是为输入指定的。使用与 :numref:`fig_trans_conv` 相同的输入张量和卷积核张量，把步幅从 1 改成 2，会同时增大中间张量的高和宽，因而也增大 :numref:`fig_trans_conv_stride2` 里的输出张量。
 
-
-![Transposed convolution with a $2\times 2$ kernel with stride of 2. The shaded portions are a portion of an intermediate tensor as well as the input and kernel tensor elements used for the  computation.](../img/trans_conv_stride2.svg)
+![用 $2\times 2$ 卷积核、步幅为 2 做的转置卷积。阴影部分既是某个中间张量的一块，也是计算所用的输入张量元素和卷积核张量元素。](../img/trans_conv_stride2.svg)
 :label:`fig_trans_conv_stride2`
 
-
-
-The following code snippet can validate the transposed convolution output for stride of 2 in :numref:`fig_trans_conv_stride2`.
+下面这段代码可以验证 :numref:`fig_trans_conv_stride2` 里步幅为 2 的转置卷积输出。
 
 ```{.python .input #transposed-conv-padding-strides-and-multiple-channels-2}
 #@tab mxnet
@@ -296,40 +213,24 @@ tconv.kernel[...] = K
 tconv(X)
 ```
 
-For multiple input and output channels,
-the transposed convolution
-works in the same way as the regular convolution.
-Suppose that
-the input has $c_i$ channels,
-and that the transposed convolution
-assigns a $k_h\times k_w$ kernel tensor
-to each input channel.
-When multiple output channels 
-are specified,
-we will have a $c_i\times k_h\times k_w$ kernel for each output channel.
+对于多个输入通道和输出通道，转置卷积的做法与常规卷积相同。设输入有 $c_i$ 个通道，并且转置卷积为每个输入通道指定一个 $k_h\times k_w$ 的卷积核张量。当指定了多个输出通道时，每个输出通道都会有一个 $c_i\times k_h\times k_w$ 的卷积核。
 
-
-As in all, if we feed $\mathsf{X}$ into a convolutional layer $f$ to output $\mathsf{Y}=f(\mathsf{X})$ and create a transposed convolutional layer $g$ with the same hyperparameters as $f$ except 
-for the number of output channels 
-being the number of channels in $\mathsf{X}$,
-then $g(Y)$ will have the same shape as $\mathsf{X}$.
-This can be illustrated in the following example.
-Note that when the stride is greater than 1, multiple input shapes can map to the same output shape under convolution, so the shape match is not guaranteed in general. In such cases, an additional output padding can be used to resolve the ambiguity.
+总的来说，如果我们把 $\mathsf{X}$ 送入卷积层 $f$ 以输出 $\mathsf{Y}=f(\mathsf{X})$，并创建一个转置卷积层 $g$，它的超参数（hyperparameter）与 $f$ 相同，只是输出通道数等于 $\mathsf{X}$ 的通道数，那么 $g(Y)$ 就会与 $\mathsf{X}$ 形状（shape）相同。下面的例子可以说明这一点。注意，当步幅大于 1 时，多种输入形状在卷积下都可以映射到同一个输出形状，因此形状匹配在一般情况下并不能保证。这时可以用额外的输出填充来消除这种歧义。
 
 :begin_tab:`mxnet`
-`nn.Conv2DTranspose` takes it as the `output_padding` argument.
+`nn.Conv2DTranspose` 通过参数 `output_padding` 接受它。
 :end_tab:
 
 :begin_tab:`pytorch`
-`nn.ConvTranspose2d` takes it as the `output_padding` argument.
+`nn.ConvTranspose2d` 通过参数 `output_padding` 接受它。
 :end_tab:
 
 :begin_tab:`tensorflow`
-`tf.keras.layers.Conv2DTranspose` takes it as the `output_padding` argument.
+`tf.keras.layers.Conv2DTranspose` 通过参数 `output_padding` 接受它。
 :end_tab:
 
 :begin_tab:`jax`
-`nnx.ConvTranspose` has no `output_padding` argument; explicit `(low, high)` padding pairs set the output size instead.
+`nnx.ConvTranspose` 没有参数 `output_padding`；改由显式的 `(low, high)` 填充对来设定输出大小。
 :end_tab:
 
 ```{.python .input #transposed-conv-padding-strides-and-multiple-channels-3}
@@ -375,16 +276,10 @@ tconv = nnx.ConvTranspose(20, 10, kernel_size=(5, 5), strides=(3, 3),
 tconv(conv(X))[:, 2:-2, 2:-2, :].shape == X.shape
 ```
 
-## Connection to Matrix Transposition
+## 与矩阵转置的联系（Connection to Matrix Transposition）
 :label:`subsec-connection-to-mat-transposition`
 
-The transposed convolution is named after
-the matrix transposition.
-To explain,
-let's first
-see how to implement convolutions
-using matrix multiplications.
-In the example below, we define a $3\times 3$ input `X` and a $2\times 2$ convolution kernel `K`, and then use the `corr2d` function to compute the convolution output `Y`.
+转置卷积得名于矩阵转置（matrix transposition）。为了说明这一点，我们先看如何用矩阵乘法来实现卷积。在下面的例子里，我们定义一个 $3\times 3$ 的输入 `X` 和一个 $2\times 2$ 的卷积核 `K`，然后用函数 `corr2d` 计算卷积输出 `Y`。
 
 ```{.python .input #transposed-conv-connection-to-matrix-transposition-1}
 X = d2l.reshape(d2l.arange(9.0), (3, 3))
@@ -393,12 +288,7 @@ Y = d2l.corr2d(X, K)
 Y
 ```
 
-Next, we rewrite the convolution kernel `K` as
-a sparse weight matrix `W`
-containing a lot of zeros. 
-The shape of the weight matrix is ($4$, $9$),
-where the non-zero elements come from
-the convolution kernel `K`.
+接下来，我们把卷积核 `K` 改写成一个含有大量零的稀疏权重矩阵 `W`。这个权重矩阵的形状是（$4$，$9$），其中的非零元素来自卷积核 `K`。
 
 ```{.python .input #transposed-conv-connection-to-matrix-transposition-2}
 #@tab mxnet, pytorch
@@ -440,108 +330,65 @@ W = kernel2matrix(K)
 W
 ```
 
-Concatenate the input `X` row by row to get a vector of length 9. Then the matrix multiplication of `W` and the vectorized `X` gives a vector of length 4.
-After reshaping it, we can obtain the same result `Y`
-from the original convolution operation above:
-we just implemented convolutions using matrix multiplications.
+把输入 `X` 按行拼接起来，得到一个长度为 9 的向量。然后 `W` 与向量化之后的 `X` 的矩阵乘法给出一个长度为 4 的向量。把它重新塑形之后，我们就能得到与上面那个原始卷积运算相同的结果 `Y`：我们刚刚用矩阵乘法实现了卷积。
 
 ```{.python .input #transposed-conv-connection-to-matrix-transposition-3}
 Y == d2l.reshape(d2l.matmul(W, d2l.reshape(X, (-1, 1))), (2, 2))
 ```
 
-Likewise, we can implement transposed convolutions using
-matrix multiplications.
-In the following example,
-we take the $2 \times 2$ output `Y` from the above
-regular convolution
-as input to the transposed convolution.
-To implement this operation by multiplying matrices,
-we only need to transpose the weight matrix `W`
-with the new shape $(9, 4)$.
+同样，我们可以用矩阵乘法来实现转置卷积。在下面的例子里，我们把上面常规卷积的 $2 \times 2$ 输出 `Y` 当作转置卷积的输入。要用矩阵相乘来实现这个运算，我们只需要把权重矩阵 `W` 转置，新的形状是 $(9, 4)$。
 
 ```{.python .input #transposed-conv-connection-to-matrix-transposition-4}
 Z = trans_conv(Y, K)
 Z == d2l.reshape(d2l.matmul(d2l.transpose(W), d2l.reshape(Y, (-1, 1))), (3, 3))
 ```
 
-Consider implementing the convolution
-by multiplying matrices.
-Given an input vector $\mathbf{x}$
-and a weight matrix $\mathbf{W}$,
-the forward propagation function of the convolution
-can be implemented
-by multiplying its input with the weight matrix
-and outputting a vector 
-$\mathbf{y}=\mathbf{W}\mathbf{x}$.
-Since backpropagation
-follows the chain rule
-and $\nabla_{\mathbf{x}}\mathbf{y}=\mathbf{W}^\top$,
-the backpropagation function of the convolution
-can be implemented
-by multiplying its input with the 
-transposed weight matrix $\mathbf{W}^\top$.
-Therefore, 
-the transposed convolutional layer
-can just exchange the forward propagation function
-and the backpropagation function of the convolutional layer:
-its forward propagation 
-and backpropagation functions
-multiply their input vector with 
-$\mathbf{W}^\top$ and $\mathbf{W}$, respectively.
+考虑用矩阵相乘来实现卷积。给定一个输入向量 $\mathbf{x}$ 和一个权重矩阵 $\mathbf{W}$，卷积的前向传播（forward propagation）函数可以通过把输入乘以权重矩阵来实现，并输出一个向量 $\mathbf{y}=\mathbf{W}\mathbf{x}$。由于反向传播（backpropagation）遵循链式法则（chain rule），并且 $\nabla_{\mathbf{x}}\mathbf{y}=\mathbf{W}^\top$，卷积的反向传播函数可以通过把输入乘以转置后的权重矩阵 $\mathbf{W}^\top$ 来实现。因此，转置卷积层正好可以交换卷积层的前向传播函数和反向传播函数：它的前向传播函数和反向传播函数分别把输入向量乘以 $\mathbf{W}^\top$ 和 $\mathbf{W}$。
+
+## 小结
+
+* 与通过卷积核减少输入元素的常规卷积相反，转置卷积通过卷积核广播输入元素，从而产生一个比输入更大的输出。
+* 如果我们把 $\mathsf{X}$ 送入卷积层 $f$ 以输出 $\mathsf{Y}=f(\mathsf{X})$，并创建一个转置卷积层 $g$，它的超参数与 $f$ 相同，只是输出通道数等于 $\mathsf{X}$ 的通道数，那么 $g(Y)$ 就会与 $\mathsf{X}$ 形状相同。当步幅为 1 时这一点成立；当步幅大于 1 时，由于多种输入形状可以共用同一个卷积输出形状，可能还需要额外的 `output_padding`。
+* 我们可以用矩阵乘法来实现卷积。转置卷积层正好可以交换卷积层的前向传播函数和反向传播函数。
 
 
-## Summary
+## 练习
 
-* In contrast to the regular convolution that reduces input elements via the kernel, the transposed convolution broadcasts input elements via the kernel, thereby producing an output that is larger than the input.
-* If we feed $\mathsf{X}$ into a convolutional layer $f$ to output $\mathsf{Y}=f(\mathsf{X})$ and create a transposed convolutional layer $g$ with the same hyperparameters as $f$ except for the number of output channels being the number of channels in $\mathsf{X}$, then $g(Y)$ will have the same shape as $\mathsf{X}$. This holds when the stride is 1; for stride > 1, an additional `output_padding` may be needed since multiple input shapes can share the same convolution output shape.
-* We can implement convolutions using matrix multiplications. The transposed convolutional layer can just exchange the forward propagation function and the backpropagation function of the convolutional layer.
-
-
-## Exercises
-
-1. In :numref:`subsec-connection-to-mat-transposition`, the convolution input `X` and the transposed convolution output `Z` have the same shape. Do they have the same value? Why?
-1. Is it efficient to use matrix multiplications to implement convolutions? Why?
-1. Derive the output height of a transposed convolution with input height $n$, kernel height $k$, padding $p$, and stride $s$ from the description in this section: the intermediate results are placed $s$ rows apart, and padding removes $p$ rows at each border. Check the formula on `conv` and `tconv` of this section (kernel 5, padding 2, stride 3): compute the height of `conv(X)` for the $16\times 16$ input, then the height of `tconv(conv(X))`. List all input heights that `conv` maps to the same output height, and give the number of extra rows (the `output_padding`) that `tconv` needs to restore each of them.
-1. Apply a transposed convolution with a $3\times 3$ kernel of ones and stride 2, without padding, to a $4\times 4$ input of ones, and report the $9\times 9$ output. Explain its checkerboard pattern by counting, for each output position, the input elements that contribute to it. Prove that for stride $s$ the interior of the output is constant if and only if $s$ divides the kernel size $k$, and check which of the kernel sizes 2, 3, and 4 give a constant interior for stride 2.
-1. Extend `trans_conv` with a `stride` argument and check it against the output in :numref:`fig_trans_conv_stride2`. Then show that the same output results from three steps: insert $s-1$ zeros between neighboring input elements along rows and columns, pad the result with $k-1$ zeros on every side, and apply `d2l.corr2d` with the kernel rotated by 180 degrees. Prove the equivalence, verify it numerically for random inputs and kernels, and explain from it the name *fractionally-strided convolution*.
+1. 在 :numref:`subsec-connection-to-mat-transposition` 里，卷积的输入 `X` 和转置卷积的输出 `Z` 形状相同。它们的值也相同吗？为什么？
+1. 用矩阵乘法来实现卷积高效吗？为什么？
+1. 根据本节的描述，推导输入高为 $n$、卷积核高为 $k$、填充为 $p$、步幅为 $s$ 的转置卷积的输出高：中间结果相隔 $s$ 行放置，填充在每一边去掉 $p$ 行。在本节的 `conv` 和 `tconv` 上检验这个公式（卷积核 5，填充 2，步幅 3）：对 $16\times 16$ 的输入计算 `conv(X)` 的高，再计算 `tconv(conv(X))` 的高。列出 `conv` 会映射到同一个输出高的所有输入高，并给出 `tconv` 为了恢复其中每一个所需要的额外行数（即 `output_padding`）。
+1. 把一个元素全为 1、步幅为 2、没有填充的 $3\times 3$ 卷积核的转置卷积，作用到一个元素全为 1 的 $4\times 4$ 输入上，并报告 $9\times 9$ 的输出。通过数一数每个输出位置有哪些输入元素对它有贡献，解释它的棋盘格图案。证明：对步幅 $s$，输出的内部为常数，当且仅当 $s$ 整除卷积核大小 $k$；并检验卷积核大小 2、3 和 4 里，哪些在步幅为 2 时给出常数的内部。
+1. 给 `trans_conv` 加上一个参数 `stride`，并对照 :numref:`fig_trans_conv_stride2` 里的输出做检查。然后说明，同样的输出可以由三步得到：在相邻的输入元素之间，沿行和列各插入 $s-1$ 个零；在结果的每一侧用 $k-1$ 个零做填充；再用旋转 180 度的卷积核调用 `d2l.corr2d`。证明这个等价性，对随机的输入和卷积核做数值验证，并由此解释*分数步幅卷积*这个名称。
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/376)
+[讨论](https://d2l.discourse.group/t/376)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/1450)
+[讨论](https://d2l.discourse.group/t/1450)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/1450)
+[讨论](https://d2l.discourse.group/t/1450)
 :end_tab:
 
 :begin_tab:`tensorflow`
-[Discussions](https://d2l.discourse.group/t/1450)
+[讨论](https://d2l.discourse.group/t/1450)
 :end_tab:
 
 <!-- slides -->
 
-::: {.slide title="Transposed Convolution"}
-A standard convolution + pooling stack reduces spatial
-resolution. For dense prediction (semantic segmentation,
-generative models, super-resolution) we need to go the
-*other* way — upsample features back to image resolution.
+::: {.slide title="转置卷积（Transposed Convolution）"}
+标准的卷积加池化这一叠会降低空间分辨率。对于稠密预测（语义分割、生成模型（generative model）、超分辨率（super-resolution）），我们需要走*另一*个方向——把特征上采样回图像分辨率。
 
-The standard tool: **transposed convolution**, also called
-"deconvolution" (a misnomer — it's not a true inverse).
-Each input element broadcasts a *full kernel* into the
-output, contributions from neighbors get summed:
+标准的工具是**转置卷积**，也称“反卷积（deconvolution）”（这个叫法并不准确——它并不是真正的逆）。每个输入元素都把*整个卷积核*广播到输出里，来自相邻位置的贡献再加起来：
 
-![A $2 \times 2$ transposed convolution: each input element scatters its kernel into the output.](../img/trans_conv.svg){width=68%}
+![一个 $2 \times 2$ 的转置卷积：每个输入元素都把自己的卷积核散布到输出里。](../img/trans_conv.svg){width=68%}
 
-Output shape grows: with stride 1, kernel $k$, no padding,
-$n_{\text{out}} = n_{\text{in}} + k - 1$. With stride $s$,
-multiplied accordingly.
+输出形状变大：步幅为 1、卷积核为 $k$、没有填充时，$n_{\text{out}} = n_{\text{in}} + k - 1$。步幅为 $s$ 时，相应地成倍放大。
 :::
 
-::: {.slide title="From-scratch implementation"}
+::: {.slide title="从零实现（From-scratch implementation）"}
 @transposed-conv-transposed-convolution
 
 . . .
@@ -549,81 +396,69 @@ multiplied accordingly.
 @transposed-conv-basic-operation-1
 :::
 
-::: {.slide title="Verify on a small example"}
-The hand-written implementation should match the framework
-operator. If the shape or values differ, the usual culprits
-are padding semantics or channel layout:
+::: {.slide title="在一个小例子上验证（Verify on a small example）"}
+手写的实现应当与框架的算子一致。如果形状或数值不同，通常的原因是填充的语义或通道的布局：
 
 @transposed-conv-basic-operation-2
 :::
 
-::: {.slide title="Verify on a small example (cont.)" except="jax,tensorflow"}
-Same result via the framework op (PyTorch
-`ConvTranspose2d`, etc.):
+::: {.slide title="在一个小例子上验证（续）（Verify on a small example (cont.)）" except="jax,tensorflow"}
+通过框架的算子得到同样的结果（PyTorch 的 `ConvTranspose2d` 等）：
 
 @transposed-conv-basic-operation-3
 :::
 
-::: {.slide title="Verify on a small example (cont.)" only="jax,tensorflow" layout="code"}
-Same result via the framework op (PyTorch
-`ConvTranspose2d`, etc.):
+::: {.slide title="在一个小例子上验证（续）（Verify on a small example (cont.)）" only="jax,tensorflow" layout="code"}
+通过框架的算子得到同样的结果（PyTorch 的 `ConvTranspose2d` 等）：
 
 @transposed-conv-basic-operation-3
 :::
 
-::: {.slide title="Padding, stride, channels"}
-Padding here *removes* output rows/columns instead of
-adding them — it's the inverse interpretation:
+::: {.slide title="填充、步幅、通道（Padding, stride, channels）"}
+这里的填充是*去掉*输出的行和列，而不是加上它们——这是反过来的理解：
 
 @transposed-conv-padding-strides-and-multiple-channels-1
 :::
 
-::: {.slide title="Stride"}
-Stride > 1 inserts zeros *between* input elements before
-the scatter — that's how transposed conv upsamples:
+::: {.slide title="步幅（Stride）"}
+步幅大于 1 会在散布之前，在输入元素*之间*插入零——转置卷积就是这样上采样的：
 
-![Stride-2 transposed conv: each input element's kernel is placed at twice-spaced positions, then summed.](../img/trans_conv_stride2.svg){width=68%}
+![步幅为 2 的转置卷积：每个输入元素的卷积核被放到间距加倍的位置上，然后再求和。](../img/trans_conv_stride2.svg){width=68%}
 :::
 
-::: {.slide title="Stride (cont.)" except="jax,tensorflow"}
-With stride 2, the $2 \times 2$ input becomes a $4 \times 4$ output:
+::: {.slide title="步幅（续）（Stride (cont.)）" except="jax,tensorflow"}
+步幅为 2 时，$2 \times 2$ 的输入变成 $4 \times 4$ 的输出：
 
 @transposed-conv-padding-strides-and-multiple-channels-2
 :::
 
-::: {.slide title="Stride (cont.)" only="jax,tensorflow" layout="code"}
-With stride 2, the $2 \times 2$ input becomes a $4 \times 4$ output:
+::: {.slide title="步幅（续）（Stride (cont.)）" only="jax,tensorflow" layout="code"}
+步幅为 2 时，$2 \times 2$ 的输入变成 $4 \times 4$ 的输出：
 
 @transposed-conv-padding-strides-and-multiple-channels-2
 :::
 
-::: {.slide title="Multiple channels"}
-Multi-channel works as expected: input channels reduce-add
-through the kernel, output channels stack in parallel:
+::: {.slide title="多通道（Multiple channels）"}
+多通道的做法正如预期：输入通道经由卷积核做归约求和，输出通道并行地叠在一起：
 
 @transposed-conv-padding-strides-and-multiple-channels-3
 :::
 
-::: {.slide title="Connection to matrix transposition"}
-A standard convolution can be written as a sparse matrix
-multiplication $\mathbf{y} = \mathbf{K}\mathbf{x}$ where
-$\mathbf{K}$ encodes the kernel + stride + padding.
+::: {.slide title="与矩阵转置的联系（Connection to matrix transposition）"}
+标准卷积可以写成一次稀疏矩阵乘法 $\mathbf{y} = \mathbf{K}\mathbf{x}$，其中 $\mathbf{K}$ 编码了卷积核、步幅和填充。
 
-A transposed convolution multiplies by the *transpose*:
-$\mathbf{x}' = \mathbf{K}^\top \mathbf{y}$. That's where
-the name comes from.
+转置卷积乘的是*转置*：$\mathbf{x}' = \mathbf{K}^\top \mathbf{y}$。名称就是由此而来的。
 
 @transposed-conv-connection-to-matrix-transposition-1
 :::
 
-::: {.slide title="Connection to matrix transposition (cont.)"}
-Write the $2 \times 2$ kernel as a sparse $4 \times 9$ matrix
-$\mathbf{W}$, one row per output element:
+::: {.slide title="与矩阵转置的联系（续）（Connection to matrix transposition (cont.)）"}
+把 $2 \times 2$ 的卷积核写成一个稀疏的 $4 \times 9$ 矩阵 $\mathbf{W}$，每一行对应一个输出元素：
 
 @transposed-conv-connection-to-matrix-transposition-2
 :::
 
-::: {.slide title="Matrix view (cont.)"}
+::: {.slide title="矩阵视角（续）（Matrix view (cont.)）"}
 @transposed-conv-connection-to-matrix-transposition-3
 
 . . .
@@ -631,16 +466,10 @@ $\mathbf{W}$, one row per output element:
 @transposed-conv-connection-to-matrix-transposition-4
 :::
 
-::: {.slide title="Recap"}
-- Transposed conv = upsampling op; each input element
-  scatters a full kernel into the output and overlapping
-  contributions sum.
-- Stride > 1 inserts zeros between inputs → upsamples by
-  $s$.
-- Mathematically the *transpose* of a normal convolution's
-  matrix form (hence the name).
-- Workhorse for FCN, U-Net, GAN generators, VAE decoders.
-- Modern alternative: bilinear upsample + 3×3 conv —
-  avoids checkerboard artifacts that transposed conv can
-  produce.
+::: {.slide title="回顾（Recap）"}
+- 转置卷积是一种上采样运算；每个输入元素把整个卷积核散布到输出里，重叠的贡献再求和。
+- 步幅大于 1 会在输入之间插入零，从而按 $s$ 上采样。
+- 在数学上，它是普通卷积的矩阵形式的*转置*（名称由此而来）。
+- 它是全卷积网络（fully convolutional network, FCN）、U-Net、GAN 生成器和 VAE 解码器的主力。
+- 现代的替代做法是：双线性上采样加上 3×3 卷积——可以避免转置卷积可能产生的棋盘格伪影。
 :::

@@ -1,52 +1,13 @@
-# Probability and Statistical Learning
+# 概率与统计学习（Probability and Statistical Learning）
 :label:`chap_mdl-probability-statistics`
 
-Throughout the main text, we train regression models with squared error and
-classifiers with cross-entropy (:numref:`sec_linear_regression`,
-:numref:`sec_softmax`), report accuracies on finite test sets, and pick models
-by comparing validation scores (:numref:`sec_generalization_basics`). Every
-one of those steps draws an inference from a finite sample. Consider a coin
-that lands heads $9$ times in $13$ flips: its empirical bias is
-$9/13 \approx 0.69$, yet a fair coin produces at least nine heads more than
-one time in eight. A test accuracy is that same coin flipped once per test
-example, and this chapter develops the mathematics that explains when finite
-samples support reliable conclusions and when they mislead us.
+贯穿正文，我们用平方误差（squared error）训练回归模型（regression model），用交叉熵（cross-entropy）训练分类器（classifier）（:numref:`sec_linear_regression`，:numref:`sec_softmax`），在有限的测试集（test set）上报告准确率（accuracy），并通过比较验证分数（validation score）来挑选模型（:numref:`sec_generalization_basics`）。这些步骤中的每一步，都是从一份有限样本作出推断。设想一枚硬币在 $13$ 次抛掷中有 $9$ 次正面朝上：它的经验偏差（empirical bias）是 $9/13 \approx 0.69$，然而一枚公平硬币出现至少九次正面的概率大于八分之一。测试准确率就是同一枚硬币，对每个测试样本各抛一次；本章展开的数学，说明有限样本何时支持可靠的结论，何时又会误导我们。
 
-Sorting out sample uncertainty rests on four distinct ideas: a *distribution*
-describing how outcomes vary; an *estimator* mapping a sample to a number,
-whose spread across hypothetical samples differs from a *posterior*
-conditioned on the single sample in front of us; and a *generalization bound*
-certifying when low error on a finite sample guarantees low error on fresh
-data.
+理清样本不确定性，依靠四个彼此不同的想法：一份描述结果如何变化的*分布*（distribution）；一个把样本映射成一个数的*估计量*（estimator），它在假想样本上的散布，不同于以眼前这一份样本为条件的*后验*（posterior）；以及一条*泛化界*（generalization bound），它证明有限样本上的低误差何时保证新数据上的低误差。
 
-We take these four ideas in order. First, we establish continuous densities
-(:numref:`sec_mdl-random_variables`), joint distributions and Jacobian
-transformations (:numref:`sec_mdl-joint-distributions`), the standard named
-distributions (:numref:`sec_mdl-distributions`), and their unification in the
-exponential family (:numref:`sec_mdl-exponential-family`), which explains why
-linear, logistic, and softmax regression all share the gradient "prediction
-minus observation." Next, :numref:`sec_mdl-statistics` develops error bars,
-hypothesis tests, confidence intervals, and the bootstrap, while
-:numref:`sec_mdl-maximum_likelihood` derives our training losses from maximum
-likelihood and links parameter variance to Fisher curvature. Hidden variables
-motivate the evidence lower bound and expectation--maximization
-(:numref:`sec_mdl-latent-em-elbo`), followed by Laplace, Monte Carlo, Markov
-chain Monte Carlo, and variational approximations when posteriors lack closed
-forms (:numref:`sec_mdl-bayesian-computation`). Finally,
-:numref:`sec_mdl-concentration-generalization` proves finite-sample tail
-bounds and high-dimensional shell concentration,
-:numref:`sec_mdl-generalization-bounds` extends them to post-selection uniform
-convergence (:numref:`chap_classification_generalization`), and
-:numref:`sec_mdl-naive_bayes` puts distributions, smoothing, and calibration to
-work on image classification.
+我们按顺序处理这四个想法。首先，我们建立连续密度（density）（:numref:`sec_mdl-random_variables`）、联合分布（joint distribution）与雅可比变换（Jacobian transformation）（:numref:`sec_mdl-joint-distributions`）、标准的具名分布（:numref:`sec_mdl-distributions`），以及它们在指数族（exponential family）中的统一（:numref:`sec_mdl-exponential-family`）；后者解释了为什么线性回归（linear regression）、逻辑回归（logistic regression）与 softmax 回归（softmax regression）共享同一个梯度（gradient）“预测减去观测”。接着，:numref:`sec_mdl-statistics` 展开误差条（error bar）、假设检验（hypothesis test）、置信区间（confidence interval）与自助法（bootstrap），而 :numref:`sec_mdl-maximum_likelihood` 从最大似然（maximum likelihood）推出我们的训练损失（loss），并把参数方差（variance）与费舍尔曲率（Fisher curvature）联系起来。隐藏变量（hidden variable）引出证据下界（evidence lower bound, ELBO）与期望最大化（expectation--maximization, EM）（:numref:`sec_mdl-latent-em-elbo`）；随后，当后验没有闭式（closed form）时，我们转向拉普拉斯（Laplace）、蒙特卡洛（Monte Carlo）、马尔可夫链蒙特卡洛（Markov chain Monte Carlo）与变分近似（variational approximation）（:numref:`sec_mdl-bayesian-computation`）。最后，:numref:`sec_mdl-concentration-generalization` 证明有限样本的尾界（tail bound）与高维球壳集中（shell concentration），:numref:`sec_mdl-generalization-bounds` 把它们推广到选择之后的一致收敛（uniform convergence）（:numref:`chap_classification_generalization`），而 :numref:`sec_mdl-naive_bayes` 把分布、平滑（smoothing）与校准（calibration）用到图像分类（image classification）上。
 
-Readers familiar with :numref:`sec_prob` can skim the opening moment algebra,
-and :numref:`sec_mdl-bayesian-computation` and :numref:`sec_mdl-naive_bayes`
-can be skipped on a first pass without breaking later dependencies. Full
-entropy and divergence theory continues in
-:numref:`chap_mdl-information-theory`, while measure theory, time series, and
-nonparametric extensions are surveyed in
-:numref:`sec_mdl-probability-statistics-further-reading`.
+熟悉 :numref:`sec_prob` 的读者可以略读开头的矩代数（moment algebra），而 :numref:`sec_mdl-bayesian-computation` 与 :numref:`sec_mdl-naive_bayes` 在第一遍可以跳过，不会打断后面的依赖。完整的熵（entropy）与散度（divergence）理论在 :numref:`chap_mdl-information-theory` 继续；测度论（measure theory）、时间序列（time series）与非参数（nonparametric）推广则在 :numref:`sec_mdl-probability-statistics-further-reading` 综述。
 
 ```toc
 :maxdepth: 2
@@ -71,18 +32,18 @@ further-reading
 ::: {.cover}
 [Dive into Deep Learning · §36]{.kicker}
 
-Probability and Statistical Learning: Foundations of Inference Under Uncertainty<br>**densities & Jacobians · exponential families · estimation & testing · MLE & ELBO · Bayesian computation · concentration & generalization**
+概率与统计学习：不确定性下推断的基础（Probability and Statistical Learning: Foundations of Inference Under Uncertainty）<br>**密度与雅可比矩阵（Jacobian） · 指数族 · 估计与检验 · 最大似然与证据下界 · 贝叶斯计算（Bayesian computation） · 集中与泛化**
 :::
 :::
 
-::: {.slide title="Why Deep Learning Needs Statistical Foundations"}
-[Motivation]{.kicker}
+::: {.slide title="为什么深度学习需要统计学基础（Why Deep Learning Needs Statistical Foundations）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **The Running Coin ($9$ Heads in $13$ Flips):** $\hat{\theta} = 9/13 \approx 0.692$, yet a fair coin ($\theta = 0.5$) yields $\ge 9$ heads $13.3\%$ of the time—just like test accuracy on a finite holdout set.
-- **Forward vs. Backward Reasoning:** *Probability* (§{sec_mdl-random_variables}–§{num:sec_mdl-exponential-family}) maps a known model to outcome frequencies; *statistics* (§{sec_mdl-statistics}–§{num:sec_mdl-bayesian-computation}) maps finite data back to estimates, error bars, and posteriors.
-- **Post-Selection Guarantees (§{sec_mdl-concentration-generalization}–§{num:sec_mdl-generalization-bounds}):** Picking the best model across validation runs is multiple testing in disguise and requires uniform convergence bounds.
+- **贯穿全章的硬币（$13$ 次抛掷中 $9$ 次正面）：** $\hat{\theta} = 9/13 \approx 0.692$，然而一枚公平硬币（$\theta = 0.5$）出现 $\ge 9$ 次正面的时间占 $13.3\%$——正如有限留出集上的测试准确率。
+- **正向推理与反向推理：** *概率*（probability）（§{sec_mdl-random_variables}–§{num:sec_mdl-exponential-family}）把已知模型映射到结果频率；*统计学*（statistics）（§{sec_mdl-statistics}–§{num:sec_mdl-bayesian-computation}）把有限数据反向映射到估计、误差条与后验。
+- **选择之后的保证（§{sec_mdl-concentration-generalization}–§{num:sec_mdl-generalization-bounds}）：** 在多次验证运行中挑出最好的模型，是伪装起来的多重检验（multiple testing），需要一致收敛界。
 :::
 
 ::: {.col .fig .big}
@@ -91,15 +52,15 @@ Probability and Statistical Learning: Foundations of Inference Under Uncertainty
 :::
 :::
 
-::: {.slide title="Four Pillars of Probabilistic Learning"}
-[Chapter Architecture]{.kicker}
+::: {.slide title="概率学习的四根支柱（Four Pillars of Probabilistic Learning）"}
+[本章结构]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **1. Distributions & Unified Form (§{sec_mdl-random_variables}–§{num:sec_mdl-exponential-family}):** Densities, Jacobians, named distributions, and the exponential family $h(\mathbf{x})e^{\boldsymbol{\eta}^\top T(\mathbf{x}) - A(\boldsymbol{\eta})}$.
-- **2. Estimation, Tests & Likelihood (§{sec_mdl-statistics}–§{num:sec_mdl-maximum_likelihood}):** Bias–variance trade-off, $p$-values, confidence intervals, MLE as KL projection, and Fisher information.
-- **3. Latent Models & Posteriors (§{sec_mdl-latent-em-elbo}–§{num:sec_mdl-bayesian-computation}):** Marginal likelihood $\log p(\mathbf{x})$, Jensen's inequality, ELBO, EM, Laplace approximation, VI, and MCMC.
-- **4. Concentration & Generalization (§{sec_mdl-concentration-generalization}–§{num:sec_mdl-naive_bayes}):** Chernoff/Hoeffding bounds, high-$d$ shell geometry, Rademacher complexity, and Naive Bayes.
+- **1. 分布与统一形式（§{sec_mdl-random_variables}–§{num:sec_mdl-exponential-family}）：** 密度、雅可比矩阵、具名分布，以及指数族 $h(\mathbf{x})e^{\boldsymbol{\eta}^\top T(\mathbf{x}) - A(\boldsymbol{\eta})}$。
+- **2. 估计、检验与似然（§{sec_mdl-statistics}–§{num:sec_mdl-maximum_likelihood}）：** 偏差–方差权衡（bias–variance trade-off）、$p$ 值（$p$-value）、置信区间、作为 KL 投影的最大似然估计（maximum likelihood estimation, MLE），以及费舍尔信息（Fisher information）。
+- **3. 潜变量模型与后验（§{sec_mdl-latent-em-elbo}–§{num:sec_mdl-bayesian-computation}）：** 边缘似然（marginal likelihood） $\log p(\mathbf{x})$、Jensen 不等式（Jensen's inequality）、证据下界、期望最大化、拉普拉斯近似、变分推断（variational inference, VI），以及马尔可夫链蒙特卡洛（Markov chain Monte Carlo, MCMC）。
+- **4. 集中与泛化（§{sec_mdl-concentration-generalization}–§{num:sec_mdl-naive_bayes}）：** Chernoff/Hoeffding 界、高维球壳几何、Rademacher 复杂度（Rademacher complexity），以及朴素贝叶斯（Naive Bayes）。
 :::
 
 ::: {.col .fig .big}
@@ -108,14 +69,14 @@ Probability and Statistical Learning: Foundations of Inference Under Uncertainty
 :::
 :::
 
-::: {.slide title="Roadmap: Distributions to Posteriors (§{sec_mdl-random_variables}–§{num:sec_mdl-bayesian-computation})"}
-[Section Guide (Part I)]{.kicker}
+::: {.slide title="路线图：从分布到后验（Roadmap: Distributions to Posteriors）（§{sec_mdl-random_variables}–§{num:sec_mdl-bayesian-computation}）"}
+[分节指南（第一部分）]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **§{sec_mdl-random_variables}–§{num:sec_mdl-joint-distributions} (Continuous Calculus):** $F'(x) = p(x)$, inverse-transform sampling $X = F^{-1}(U)$, Eve's law, and Jacobian volume stretch $|\det J_g|^{-1}$.
-- **§{sec_mdl-distributions}–§{num:sec_mdl-exponential-family} (Catalog & Exponential Family):** Binomial-to-Poisson and CLT limits, Schur Gaussian conditioning, cumulant derivatives $\nabla A = \mathbb{E}[T]$, and conjugate updates.
-- **§{sec_mdl-statistics}–§{num:sec_mdl-bayesian-computation} (Inference & Latent Variables):** $\mathrm{MSE} = \mathrm{Bias}^2 + \mathrm{Var}$, paired tests, bootstrap, Fisher curvature $nI(\theta)$, EM via ELBO, and MCMC/VI posteriors.
+- **§{sec_mdl-random_variables}–§{num:sec_mdl-joint-distributions}（连续微积分）：** $F'(x) = p(x)$、逆变换采样（inverse-transform sampling） $X = F^{-1}(U)$、Eve 定律（Eve's law），以及雅可比体积拉伸 $|\det J_g|^{-1}$。
+- **§{sec_mdl-distributions}–§{num:sec_mdl-exponential-family}（目录与指数族）：** 从二项到泊松的极限与中心极限定理（central limit theorem, CLT）、Schur 高斯条件化、累积量导数 $\nabla A = \mathbb{E}[T]$，以及共轭更新（conjugate update）。
+- **§{sec_mdl-statistics}–§{num:sec_mdl-bayesian-computation}（推断与潜变量）：** $\mathrm{MSE} = \mathrm{Bias}^2 + \mathrm{Var}$、配对检验（paired test）、自助法、费舍尔曲率 $nI(\theta)$、经由证据下界的期望最大化，以及马尔可夫链蒙特卡洛/变分推断后验。
 :::
 
 ::: {.col .fig .big}
@@ -124,14 +85,14 @@ Probability and Statistical Learning: Foundations of Inference Under Uncertainty
 :::
 :::
 
-::: {.slide title="Roadmap: Guarantees and Synthesis (§{sec_mdl-concentration-generalization}–§{num:sec_mdl-naive_bayes})"}
-[Section Guide (Part II)]{.kicker}
+::: {.slide title="路线图：保证与综合（Roadmap: Guarantees and Synthesis）（§{sec_mdl-concentration-generalization}–§{num:sec_mdl-naive_bayes}）"}
+[分节指南（第二部分）]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **§{sec_mdl-concentration-generalization} Concentration Inequalities:** Upgrades Chebyshev's $1/(n\varepsilon^2)$ bound to exponential decay $\exp(-2n\varepsilon^2)$ via Chernoff/Hoeffding and proves why high-$d$ Gaussians concentrate on a thin shell of radius $\sqrt{d}$.
-- **§{sec_mdl-generalization-bounds} Generalization Bounds:** Bounds worst-case generalization error $\sup_{h \in \mathcal{H}} |R(h) - \hat{R}_n(h)|$ across model search via union bounds, Rademacher complexity, and benign overfitting.
-- **§{sec_mdl-naive_bayes} Naive Bayes Classifier:** Combines categorical/Bernoulli likelihoods and Laplace add-one smoothing into an end-to-end generative image classifier.
+- **§{sec_mdl-concentration-generalization} 集中不等式（Concentration Inequalities）：** 经由 Chernoff/Hoeffding，把切比雪夫（Chebyshev）的 $1/(n\varepsilon^2)$ 界升级为指数衰减 $\exp(-2n\varepsilon^2)$，并证明高维高斯为何集中在半径 $\sqrt{d}$ 的薄壳上。
+- **§{sec_mdl-generalization-bounds} 泛化界（Generalization Bounds）：** 经由联合界（union bound）、Rademacher 复杂度与良性过拟合（benign overfitting），给模型搜索上最坏情形的泛化误差 $\sup_{h \in \mathcal{H}} |R(h) - \hat{R}_n(h)|$ 定界。
+- **§{sec_mdl-naive_bayes} 朴素贝叶斯分类器（Naive Bayes Classifier）：** 把类别分布/伯努利似然与拉普拉斯加一平滑（Laplace add-one smoothing）合成一个端到端的生成式图像分类器。
 :::
 
 ::: {.col .fig .big}
@@ -140,23 +101,22 @@ Probability and Statistical Learning: Foundations of Inference Under Uncertainty
 :::
 :::
 
-::: {.slide title="How to Navigate Chapter §{num:chap_mdl-probability-statistics}"}
-[Study Guide]{.kicker}
+::: {.slide title="如何阅读第 §{num:chap_mdl-probability-statistics} 章（How to Navigate Chapter §{num:chap_mdl-probability-statistics}）"}
+[学习指南]{.kicker}
 
 ::: {.cols}
 ::: {.col}
-- **Core theoretical backbone:** Read **§{sec_mdl-random_variables}–§{num:sec_mdl-maximum_likelihood}** in sequence to see how continuous densities and the exponential family unify every supervised loss function and statistical error bar in the main text.
-- **Fast-track option:** If you are already comfortable with §{sec_prob} (preliminary discrete probability), skim the basic moment algebra in §{sec_mdl-random_variables}–§{num:sec_mdl-joint-distributions} and focus on inverse-transform sampling, Eve's law, Jacobian determinants, and Gaussian conditioning.
+- **核心理论主干：** 按顺序阅读 **§{sec_mdl-random_variables}–§{num:sec_mdl-maximum_likelihood}**，看连续密度与指数族如何统一正文里的每一个监督损失与统计误差条。
+- **快速通道：** 若你已经熟悉 §{sec_prob}（预备知识里的离散概率），略读 §{sec_mdl-random_variables}–§{num:sec_mdl-joint-distributions} 里的基本矩代数，把注意力放在逆变换采样、Eve 定律、雅可比行列式与高斯条件化上。
 :::
 
 ::: {.col}
-- **Modular advanced topics:** **§{sec_mdl-bayesian-computation} (Bayesian Computation)** and **§{sec_mdl-naive_bayes} (Naive Bayes)** are self-contained and can be skipped on a first pass without breaking later dependencies.
-- **Connections to other math chapters:** Linear-algebraic spectra and positive definiteness come from **Chapter §{num:chap_mdl-linear-algebra}**, multivariable Jacobians and convexity from **Chapters §{num:chap_mdl-calculus}–§{num:chap_mdl-optimization}**, and full entropy/KL theory continues in **Chapter §{num:chap_mdl-information-theory}**.
+- **可拆开的进阶主题：** **§{sec_mdl-bayesian-computation}（贝叶斯计算）** 与 **§{sec_mdl-naive_bayes}（朴素贝叶斯）** 自成一体，第一遍可以跳过，不会打断后面的依赖。
+- **与其他数学章的联系：** 线性代数的谱与正定性来自**第 §{num:chap_mdl-linear-algebra} 章**，多元雅可比矩阵与凸性来自**第 §{num:chap_mdl-calculus}–§{num:chap_mdl-optimization} 章**，完整的熵/KL 理论在**第 §{num:chap_mdl-information-theory} 章**继续。
 :::
 :::
 
 ::: {.d2l-note}
-**Up next (§{sec_mdl-random_variables} Random Variables):** Why continuous outcomes have zero point probability, how densities and CDFs relate via $F'(x) = p(x)$, and why heavy tails break sample averages.
+**接下来（§{sec_mdl-random_variables} 随机变量（Random Variables））：** 连续结果为何具有零点概率、密度与累积分布函数（cumulative distribution function）如何经由 $F'(x) = p(x)$ 相连，以及重尾（heavy tail）为何会破坏样本平均。
 :::
 :::
-

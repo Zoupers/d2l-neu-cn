@@ -1019,3 +1019,133 @@
 | Gamma function | 伽马函数（Gamma function） |
 | Pareto density | 帕累托密度（Pareto density） |
 | Cauchy density | 柯西密度（Cauchy density） |
+
+## 优化（第 35 章）
+
+动量、海森矩阵、鞍点、牛顿法、条件数、稳定性边界、驻点、下降引理、L-光滑已在上面。海森矩阵不要写成「黑塞」。稳定性边界不要写成「稳定性边缘」。
+
+| 英文 | 中文 |
+|---|---|
+| convexity / convex set / convex function | 凸性（convexity）/ 凸集（convex set）/ 凸函数（convex function） |
+| strongly convex | 强凸（strongly convex） |
+| iterate | 迭代点（iterate） |
+| minimizer | 极小化点（minimizer） |
+| noise floor / noise ball | 噪声底（noise floor）/ 噪声球（noise ball） |
+| heavy-ball momentum | 重球动量（heavy-ball momentum） |
+| quasi-Newton | 拟牛顿法（quasi-Newton） |
+| trust region | 信赖域（trust region） |
+| line search / backtracking | 线搜索（line search）/ 回溯（backtracking） |
+| Armijo condition | Armijo 条件（Armijo condition） |
+| sharpness | 锐度（sharpness） |
+| mode (eigenmode) | 模态（mode） |
+| contraction factor | 收缩因子（contraction factor） |
+| duality / dual function | 对偶（duality）/ 对偶函数（dual function） |
+| strong / weak duality | 强对偶（strong duality）/ 弱对偶（weak duality） |
+| duality gap | 对偶间隙（duality gap） |
+| Lagrangian | 拉格朗日函数（Lagrangian） |
+| KKT conditions | KKT 条件（KKT conditions） |
+| complementary slackness | 互补松弛（complementary slackness） |
+| constraint qualification | 约束规范（constraint qualification） |
+| Slater's condition | Slater 条件（Slater's condition） |
+| projected gradient descent, PGD | 投影梯度下降（projected gradient descent, PGD） |
+| proximal operator | 近端算子（proximal operator） |
+| soft-thresholding | 软阈值（soft-thresholding） |
+| probability simplex | 概率单纯形（probability simplex） |
+| convex conjugate | 凸共轭（convex conjugate） |
+| Fenchel duality | Fenchel 对偶（Fenchel duality） |
+| water-filling | 注水（water-filling） |
+| epigraph / sublevel set | 上图（epigraph）/ 下水平集（sublevel set） |
+| Jensen's inequality | Jensen 不等式（Jensen's inequality） |
+| Polyak–Łojasiewicz condition | Polyak–Łojasiewicz 条件（Polyak–Łojasiewicz condition） |
+| conditioning | 条件性（conditioning） |
+| machine epsilon / unit roundoff | 机器精度（machine epsilon）/ 单位舍入（unit roundoff） |
+| catastrophic cancellation | 灾难性相消（catastrophic cancellation） |
+| Hilbert matrix | 希尔伯特矩阵（Hilbert matrix） |
+| interior-point method | 内点法（interior-point method） |
+| ADMM | 交替方向乘子法（alternating direction method of multipliers, ADMM） |
+| mirror descent | 镜像下降（mirror descent） |
+| Bregman divergence | Bregman 散度（Bregman divergence） |
+| Gauss–Newton matrix | 高斯–牛顿矩阵（Gauss–Newton matrix） |
+| interpolation (optimization regime) | 插值（interpolation） |
+| Chebyshev polynomial | 切比雪夫多项式（Chebyshev polynomial） |
+| ISTA | ISTA（迭代收缩阈值算法，iterative shrinkage-thresholding algorithm） |
+| lasso / sparsemax | 不译 |
+| bias correction | 偏差校正（bias correction） |
+| feasible set | 可行集（feasible set） |
+| active constraint | 起作用约束（active constraint） |
+| normal cone | 法锥（normal cone） |
+
+## 概率与统计学习（第 36 章）
+
+概率、随机变量、期望、方差、最大似然、独立同分布、密度、蒙特卡洛、重要性采样、估计量、先验、后验、似然已在上面。估计量的 bias 译作偏差；神经网络的 bias 仍用偏置。潜变量（latent variable）是本章的主译名。
+
+| 英文 | 中文 |
+|---|---|
+| statistical learning | 统计学习（statistical learning） |
+| probability mass function, pmf | 概率质量函数（probability mass function, pmf） |
+| cumulative distribution function, CDF | 累积分布函数（cumulative distribution function, CDF） |
+| quantile | 分位数（quantile） |
+| inverse-transform sampling | 逆变换采样（inverse-transform sampling） |
+| atom / point mass | 原子（atom）/ 点质量（point mass） |
+| Markov's inequality | 马尔可夫不等式（Markov's inequality） |
+| Chebyshev's inequality | 切比雪夫不等式（Chebyshev's inequality） |
+| law of total expectation | 全期望定律（law of total expectation） |
+| covariance / covariance matrix | 协方差（covariance）/ 协方差矩阵（covariance matrix） |
+| Bernoulli / binomial / Poisson | 伯努利（Bernoulli）/ 二项（binomial）/ 泊松（Poisson） |
+| categorical / multinomial | 类别分布（categorical）/ 多项分布（multinomial） |
+| exponential family | 指数族（exponential family） |
+| natural parameter | 自然参数（natural parameter） |
+| sufficient statistic | 充分统计量（sufficient statistic） |
+| log-partition function | 对数配分函数（log-partition function） |
+| conjugate prior | 共轭先验（conjugate prior） |
+| central limit theorem, CLT | 中心极限定理（central limit theorem, CLT） |
+| bias–variance decomposition | 偏差–方差分解（bias–variance decomposition） |
+| hypothesis test / p-value | 假设检验（hypothesis test）/ p 值（p-value） |
+| confidence interval | 置信区间（confidence interval） |
+| bootstrap | 自助法（bootstrap） |
+| Fisher information | 费舍尔信息（Fisher information） |
+| Cramér–Rao bound | Cramér–Rao 界（Cramér–Rao bound） |
+| MAP estimation | 最大后验估计（MAP estimation） |
+| latent variable | 潜变量（latent variable） |
+| Gaussian mixture model, GMM | 高斯混合模型（Gaussian mixture model, GMM） |
+| evidence lower bound, ELBO | 证据下界（evidence lower bound, ELBO） |
+| responsibility | 责任（responsibility） |
+| rejection sampling | 拒绝采样（rejection sampling） |
+| Markov chain Monte Carlo, MCMC | 马尔可夫链蒙特卡洛（Markov chain Monte Carlo, MCMC） |
+| variational inference, VI | 变分推断（variational inference, VI） |
+| concentration inequality | 集中不等式（concentration inequality） |
+| uniform convergence | 一致收敛（uniform convergence） |
+| Rademacher complexity | Rademacher 复杂度（Rademacher complexity） |
+| VC dimension | VC 维（VC dimension） |
+| naive Bayes | 朴素贝叶斯（naive Bayes） |
+| Laplace smoothing | 拉普拉斯平滑（Laplace smoothing） |
+
+## 信息论（第 37 章）
+
+交叉熵、困惑度、奈特已在上面。奈特不要写成「纳特」。信息论里的散度与向量微积分里的散度同形，首次仍给出英文。得分函数沿用微积分章：对数密度对数据点的梯度。
+
+| 英文 | 中文 |
+|---|---|
+| entropy | 熵（entropy） |
+| surprisal | 惊异度（surprisal） |
+| KL divergence | KL 散度（KL divergence） |
+| mutual information | 互信息（mutual information） |
+| lossless compression | 无损压缩（lossless compression） |
+| codeword | 码字（codeword） |
+| Kraft's inequality | Kraft 不等式（Kraft's inequality） |
+| arithmetic coding | 算术编码（arithmetic coding） |
+| f-divergence | f-散度（f-divergence） |
+| total variation | 全变差（total variation） |
+| integral probability metric, IPM | 积分概率度量（integral probability metric, IPM） |
+| maximum mean discrepancy, MMD | 最大均值差异（maximum mean discrepancy, MMD） |
+| optimal transport | 最优传输（optimal transport） |
+| Wasserstein distance | Wasserstein 距离（Wasserstein distance） |
+| Sinkhorn | Sinkhorn（不译） |
+| Fisher divergence | 费舍尔散度（Fisher divergence） |
+| kernel Stein discrepancy, KSD | 核 Stein 差异（kernel Stein discrepancy, KSD） |
+| partition function | 配分函数（partition function） |
+| energy-based model | 基于能量的模型（energy-based model） |
+| data processing inequality | 数据处理不等式（data processing inequality） |
+| Fano's inequality | Fano 不等式（Fano's inequality） |
+| information bottleneck | 信息瓶颈（information bottleneck） |
+| InfoNCE | InfoNCE（不译） |

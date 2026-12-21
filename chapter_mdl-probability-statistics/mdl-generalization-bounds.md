@@ -58,7 +58,7 @@ rng = np.random.default_rng()
 :label:`subsec_mdl-best-of-many-coins`
 
 让我们先用本节将通篇使用的记号，陈述单函数保证。一个样本
-$S=\{(\mathbf x_1,y_1),\ldots,(\mathbf x_n,y_n)\}$ 由从未知分布独立（independent）抽取的 $n$ 次组成，而一个在 $[0,1]$ 上取值的损失（loss） $\ell$ 给每一次预测打分，例如 0-1 损失（0-1 loss），它对一次错误取 $1$，否则取 $0$。
+$S=\{(\mathbf x_1,y_1),\ldots,(\mathbf x_n,y_n)\}$ 由从未知分布独立（independent）抽取的 $n$ 个点组成，而一个在 $[0,1]$ 上取值的损失（loss） $\ell$ 给每一次预测打分，例如 0-1 损失（0-1 loss），它对一次错误取 $1$，否则取 $0$。
 
 函数 $f$ 的*经验风险*（empirical risk）是它在样本上的平均损失，
 $\hat R(f)=\frac1n\sum_{i=1}^n\ell(f(\mathbf x_i),y_i)$，而它的*风险*（risk）是它在一次新鲜抽取上的期望（expectation）损失，$R(f)=\mathbb{E}[\ell(f(\mathbf x),y)]$。
@@ -153,7 +153,7 @@ $t=\sqrt{|\mathcal F|/(4n\delta)}$。对 $10{,}000$ 个例子上的 $2{,}000$ �
 ## Rademacher 复杂度（Rademacher Complexity）
 
 我们实际训练的函数类是无穷的。每一个权重向量
-$\mathbf w\in\mathbb{R}^d$ 定义一个不同的线性分类器（linear classifier），而对无穷多个事件作联合界是空泛的。经典学习理论（learning theory）绕过这一点，要么用有限多个代表来逼近该类（覆盖数（covering number）），要么计数它能在 $n$ 个点上实现多少种不同的标记（VC 维（VC dimension），在
+$\mathbf w\in\mathbb{R}^d$ 定义一个不同的线性分类器（linear classifier），而对无穷多个事件作联合界是空泛（vacuous）的。经典学习理论（learning theory）绕过这一点，要么用有限多个代表来逼近该类（覆盖数（covering number）），要么计数它能在 $n$ 个点上实现多少种不同的标记（VC 维（VC dimension），在
 :numref:`chap_classification_generalization` 中勾勒）。这里我们采取一种更直接的办法 :cite:`Bartlett.Mendelson.2002`，它提出一个任何实践者都能检验的操作性（operational）问题：该类拟合纯噪声能有多好？
 
 本节的两个核心结果都住在这一部分：一致收敛定理 :eqref:`eq_mdl-rademacher-bound`，以及范数有界线性模型的复杂度界 $Br/\sqrt n$，
@@ -185,7 +185,7 @@ $\mathfrak R_n(\mathcal F)=\mathbb{E}_S[\widehat{\mathfrak R}_S(\mathcal F)]$
 一个能匹配任何符号模式的类得分很高，而一个几乎没有自由的类得分接近零。精确的天花板依赖于函数的取值范围。如果每一个 $f\in\mathcal F$ 都在 $[-1,1]$ 上取值，那么每一个相关至多为 $1$，而映到
 $[-1,1]$ 的*所有*函数构成的类，通过令
 $f(\mathbf x_i)=\varepsilon_i$ 对每一种符号模式，在互异点上达到 $1$。对一个在 $[0,1]$ 上取值的类，最大可能复杂度是 $\tfrac12$：最好的选择在 $\varepsilon_i=+1$ 处令 $f(\mathbf x_i)=1$，在别处令 $0$，得分是正号的比例，其平均为 $\tfrac12$。
-一个无界类，例如我们稍后研究的线性函数，没有这样的天花板：如果它能在样本上插值每一种符号模式，它的复杂度至少为 $1$，并且还可以更大。
+一个无界类，例如我们稍后研究的线性函数，没有这样的天花板：如果它能在样本上插值（interpolate）每一种符号模式，它的复杂度至少为 $1$，并且还可以更大。
 
 为了对这些数有感觉，考虑最简单的非平凡类：两个常值函数 $\{+1,-1\}$。它与一个符号向量的最好相关是 $\max(\bar\varepsilon,-\bar\varepsilon)=|\bar\varepsilon|$，其中
 $\bar\varepsilon$ 是符号的样本平均。对 $n=2$，四种等可能模式 $(+,+),(+,-),(-,+),(-,-)$ 给出
@@ -229,7 +229,7 @@ $$
 
 **证明。** 我们首先在三个步骤里界定期望最坏情形间隙，
 $\mathbb{E}_S\bigl[\sup_g(R(g)-\hat R_S(g))\bigr]\le2\mathfrak R_n(\mathcal G)$；
-高概率陈述随后由集中得出。
+高概率陈述随后由集中（concentration）得出。
 
 I. *幽灵样本（ghost sample）。* 引入样本 $S$ 的一份独立副本
 $S'=(z'_1,\ldots,z'_n)$，它在证明内部纯粹作为分析装置。因为
@@ -417,7 +417,7 @@ for d in (2, 20, 1000):
 蒙特卡洛（Monte Carlo）估计在平面上落在 $0.125$ 附近，在 $20$ 与 $1{,}000$ 维落在
 $0.139$ 与 $0.141$ 之间，紧贴 $0.141$ 的界，正如所预言。把维数从 $20$ 增加到 $1{,}000$，即五十倍，复杂度保持不变。
 
-另一端，是一个丰富到足以*插值*（interpolate）的类，意思是它能在训练样本上精确再现任何标签指派。考虑在 $p=2n$ 个标准高斯特征上的最小二乘（least squares），其中特征矩阵 $\boldsymbol\Phi\in\mathbb{R}^{n\times p}$
+另一端，是一个丰富到足以*插值*的类，意思是它能在训练样本上精确再现任何标签指派。考虑在 $p=2n$ 个标准高斯特征上的最小二乘（least squares），其中特征矩阵 $\boldsymbol\Phi\in\mathbb{R}^{n\times p}$
 把 $n$ 个点的特征向量作为行。使用 :numref:`subsec_mdl-pseudoinverse` 的伪逆（pseudoinverse），解
 $\mathbf w=\boldsymbol\Phi^+\boldsymbol\varepsilon$ 对每一个符号向量 $\boldsymbol\varepsilon$ 返回最小范数插值器（minimum-norm interpolant），按构造在每一种模式上达到相关 $1$。我们的命题告诉我们，需要多大的权重球才能装下所有这些拟合：任何插值每一种符号模式的类都必须有 $\widehat{\mathfrak R}_S\ge1$，
 而 :eqref:`eq_mdl-linear-rademacher` 把它界定为 $Br/\sqrt n$，因此任何包含全部插值器的球都必须满足 $Br/\sqrt n\ge1$。实际拟合离这一下限有多近？接下来，我们拟合 $2{,}000$ 个随机符号向量，把它们的权重范数与理论预言
@@ -441,7 +441,7 @@ print(f'r = {r:.1f}, B r / sqrt(n) with B = largest ||w||: '
 
 每一个拟合的权重范数接近 $1$，而 $\boldsymbol\Phi$ 的行平均长度接近 $\sqrt p=10$，把一个典型拟合放在
 $\|\mathbf w\|r/\sqrt n\approx1.4$。在 $2{,}000$ 种符号模式上，最大权重范数落在 $1.3$ 与 $1.8$ 之间，最长的行落在 $11$ 与 $12.5$ 之间，因此包围全部 $2{,}000$ 个拟合的球具有介于
-$2$ 与 $3$ 之间的 $Br/\sqrt n$。插值纯噪声因此只需要理论下限 $1.5$ 到 $3$ 倍的范数：线性类界 $Br/\sqrt n$ 即便在它不再提供信息的体制里，仍然几乎是紧的。
+$2$ 与 $3$ 之间的 $Br/\sqrt n$。插值纯噪声因此只需要理论下限 $1.5$ 到 $3$ 倍的范数：线性类界 $Br/\sqrt n$ 即便在它不再提供信息的体制（regime）里，仍然几乎是紧的。
 
 同样的算术直接适用于神经网络（neural network）。考虑一个给定架构所能表示的全部分类器构成的类。每当在随机符号 $\boldsymbol\varepsilon$ 上训练找到一个几乎在每一点都匹配它们的函数，:eqref:`eq_mdl-rademacher` 中的上确界对那个 $\boldsymbol\varepsilon$ 就接近
 $1$；如果这对典型符号向量发生，Rademacher 复杂度本身就接近 $1$。在
@@ -450,9 +450,9 @@ $1$；如果这对典型符号向量发生，Rademacher 复杂度本身就接近
 
 ## 插值与双下降（Interpolation and Double Descent）
 
-在 :numref:`subsec_double_descent` 里，我们扫过一个网络的宽度 $h$，其隐藏层（hidden layer）保持冻结在随机初始化（initialization）。测试误差在 $h=n$ 处尖峰，那正是插值首次变得可能、并且隐藏表示的最小奇异值（singular value）坍缩的阈值，然后随着 $h$ 进一步增长再次下降。这里我们在合成数据上重现那个构造，那里机制的每一块都可以显式计算，并给正文的叙述加上两样成分：拟合权重用奇异值表示的闭式公式，以及把测试误差分解为由真实目标引起的部分与由标签噪声引起的部分。特征是
+在 :numref:`subsec_double_descent` 里，我们扫过一个网络的宽度 $h$，其隐藏层（hidden layer）保持冻结在随机初始化（initialization）。测试误差在 $h=n$ 处尖峰，那正是插值首次变得可能、并且隐藏表示的最小奇异值（singular value）坍缩的阈值，然后随着 $h$ 进一步增长再次下降。这里我们在合成数据（synthetic data）上重现那个构造，那里机制的每一块都可以显式计算，并给正文的叙述加上两样成分：拟合权重用奇异值表示的闭式公式，以及把测试误差分解为由真实目标引起的部分与由标签噪声引起的部分。特征是
 $\boldsymbol\phi(\mathbf x)=\mathrm{ReLU}(\mathbf V\mathbf x)$，带一个冻结的随机矩阵 $\mathbf V$，称为*随机特征*（random-features）模型
-:cite:`Rahimi.Recht.2007`，而我们只拟合线性输出头
+:cite:`Rahimi.Recht.2007`，而我们只拟合线性输出头（linear output head）
 $\mathbf w$。第一遍阅读的读者可以跳过这一部分，不会丢失本章的线索。
 
 ### 最小范数插值器（The Minimum-Norm Interpolant）
@@ -482,11 +482,11 @@ $\sigma_{\min}=\sigma_q$ 充当最强的放大器。$\mathbf y$ 落在 $\mathbf 
 当 $p<n$ 时，拟合预测 $\boldsymbol\Phi\mathbf w$ 不过是把
 $\mathbf y$ 投影到 $\mathbf u_i$ 的 $p$ 维张成上，把余下部分留作训练残差（residual）。然而在 $p=n$ 处，那 $n$ 个方向张成整个 $\mathbb{R}^n$：拟合变得精确，没有残差留下来吸收表示得很差的分量。一个方的随机 ReLU 特征矩阵几乎必然可逆，却很少*良态*（well conditioned）：它的最小奇异值典型地很小，并且由 :numref:`subsec_mdl-condition-number` 的条件数（condition number）分析，解沿 $\mathbf v_q$ 远远射出。把特征加到 $p=n$ 之外，给矩阵额外的空间去张成 $\mathbb{R}^n$，而 $\sigma_{\min}$ 重新爬升。
 
-过了阈值，只要特征集是嵌套的（$(p+1)$-特征模型保留全部 $p$ 个先前特征并再追加一个），解的范数随着我们添加特征只能下降。这由 :numref:`subsec_double_descent` 的填充论证得出：给新特征赋权重零，把最小范数 $p$-特征插值器变成一个范数相同的有效 $(p+1)$-特征插值器，因此新的最小范数不能更大。注意这一单调性依赖于精确插值。
+过了阈值，只要特征集是嵌套的（$(p+1)$-特征模型保留全部 $p$ 个先前特征并再追加一个），解的范数随着我们添加特征只能下降。这由 :numref:`subsec_double_descent` 的填充论证（padding argument）得出：给新特征赋权重零，把最小范数 $p$-特征插值器变成一个范数相同的有效 $(p+1)$-特征插值器，因此新的最小范数不能更大。注意这一单调性依赖于精确插值。
 在 $p=n$ 以下，最小二乘拟合并不插值，而它的范数实际上随 $p$ *增长*：在下面的扫掠里，它从 $p=2$ 处大约 $0.5$ 爬到 $p=15$ 处接近 $2$。
 
 我们的线性类界提示一个沿扫掠值得监视的自然量：*容量乘积*（capacity product）
-$\|\mathbf w\|\cdot\max_i\|\boldsymbol\phi(\mathbf x_i)\|/\sqrt n$，它对应包含拟合权重的最小球的 $Br/\sqrt n$。我们纯粹把它借来作为诊断，而不是作为形式界，因为这次扫掠在无界回归目标上使用平方损失，而不是有界分类损失。过了阈值，特征半径像 $\sqrt p$ 那样增长，而 $\|\mathbf w\|$ 收缩，因此乘积的净行为事先并不显然。
+$\|\mathbf w\|\cdot\max_i\|\boldsymbol\phi(\mathbf x_i)\|/\sqrt n$，它对应包含拟合权重的最小球的 $Br/\sqrt n$。我们纯粹把它借来作为诊断（diagnostic），而不是作为形式界，因为这次扫掠在无界回归目标上使用平方损失，而不是有界分类损失。过了阈值，特征半径像 $\sqrt p$ 那样增长，而 $\|\mathbf w\|$ 收缩，因此乘积的净行为事先并不显然。
 
 ### 一次双下降扫掠（A Double-Descent Sweep）
 :label:`subsec_mdl-double-descent-example`
@@ -560,14 +560,14 @@ $40$ 再次爬升，描出熟悉的经典 U 形曲线。在我们把任何东西
 $0.01\cdot15/(40-15-1)\approx0.006$（噪声方差乘以 $d=15$ 时的 $d/(n-d-1)$），并由输出的最后一行确认。随机特征模型按设计就处于不利地位：它必须从 ReLU 脊重建一个线性函数，而四十个点对此远远不够。
 
 *在阈值处*，三列齐步移动。训练误差从 $p=38$ 处几倍于 $10^{-3}$ 骤降到大约 $10^{-28}$，精确到浮点精度的插值。同时，最小奇异值降到大约 $0.01$–$0.04$，比 $p=38$ 或 $p=42$ 处小好几倍。因为 :eqref:`eq_mdl-svd-interpolant` 除以
-$\sigma_{\min}$，解爆炸：$\|\mathbf w\|$ 跳到 $10$ 与 $30$ 之间，测试 MSE 尖峰到 $10$ 与 $70$ 之间，比 U 形曲线最小值高一到两个数量级（orders of magnitude）。那些范围很宽，因为峰是重尾（heavy-tailed）的，正如对方的高斯矩阵有 $\mathbb{E}[1/\sigma_{\min}^2]=\infty$；即便 $20$ 次试验上的中位数，也会从一次运行到另一次运行明显涨落。
+$\sigma_{\min}$，解爆炸：$\|\mathbf w\|$ 跳到 $10$ 与 $30$ 之间，测试 MSE 尖峰到 $10$ 与 $70$ 之间，比 U 形曲线最小值高一到两个数量级（orders of magnitude）。那些范围很宽，因为峰是重尾（heavy-tailed）的，正如一个方的高斯矩阵有 $\mathbb{E}[1/\sigma_{\min}^2]=\infty$；即便 $20$ 次试验上的中位数，也会从一次运行到另一次运行明显涨落。
 
 *阈值以外*，所有尖峰过的东西都回来了。最小奇异值在 $p=400$ 处恢复到大约 $2.8$。正如填充论证所保证的，$\|\mathbf w\|$ 在每一次试验里单调下降（不只是在中位数里），到达大约 $0.4$。测试 MSE 跟随它下降，到 $p=80$ 处大约 $0.2$，到 $p=400$ 处 $0.04$–$0.07$。与此同时，有一列完全沉默：训练误差在 $p=40$ 之后处处坐在零上（直到浮点），因此任何基于训练损失的准则都不能把
 $p=42$ 与 $p=400$ 区分开，即便它们的测试误差相差超过一个数量级。解范数、$\sigma_{\min}$ 与容量乘积都清楚地把它们区分开。
 
 那么，这次扫掠实际证明了什么？比戏剧性曲线乍看可能暗示的要少。在嵌套的随机特征族内部，最宽的模型胜过每一个更窄的模型，包括最好的欠参数化（underparameterized）模型，大约十倍，即便远远过了它记住全部标签噪声的那一点。那是一个真实而令人惊讶的现象。然而它仍然以另外十倍输给原始输入上的普通最小二乘。一个插值模型能否胜过一个设定正确的小模型，是一个单独的问题，而这里答案是否定的。
 
-容量乘积在 $p=40$ 处峰值接近 $10$ 到 $35$，并在 $p=400$ 处回落到大约 $1.2$–$1.3$。它跟随测试曲线的形状，但我们不应把它误当成一张泛化证书：本节没有定理覆盖无界平方损失，乘积对重新缩放目标并不不变，而 $B$ 是从拟合解读出的，而不是在看见数据之前固定的。
+容量乘积在 $p=40$ 处峰值接近 $10$ 到 $35$，并在 $p=400$ 处回落到大约 $1.2$–$1.3$。它跟随测试曲线的形状，但我们不应把它误当成一张泛化证书（generalization certificate）：本节没有定理覆盖无界平方损失，乘积对重新缩放目标并不不变，而 $B$ 是从拟合解读出的，而不是在看见数据之前固定的。
 
 最后，注意标签噪声*并不是*造成峰的原因。用 `noise = 0` 重跑扫掠，产生几乎同样高度的峰，而表表明了为什么：在 $p=40$ 处，测试误差的干净部分已经大于噪声部分，典型地大好几倍。因为线性教师不能写成 ReLU 特征的有限组合，沿 $\mathbf u_q$ 的逼近误差正是 $\sigma_{\min}$ 所除的东西。如果我们把教师换成前十个特征的精确线性组合并去掉噪声，峰就完全消失（练习
 :exref:`ex_mdl-generalization-bounds-square-case`）。
@@ -608,7 +608,7 @@ $$
 $$
 
 即噪声方差乘以沿每一个右奇异方向（right singular direction） $\mathbf v_i$ 的均方测试特征能量与均方训练特征能量之比的平均。一个很小的奇异值 $\sigma_i$ 只有在测试输入在同一方向上携带可观能量时才造成麻烦。在 $p=n$ 处，一个很小的 $\sigma_{\min}$ 是四十个训练点的偶然：沿 $\mathbf v_q$，测试特征在均方上典型地比训练特征大数千倍。相比之下，在 $p=400$ 处，一个小的 $\sigma_i$ 标记一个特征对训练点与测试点都很小的方向。表的最后两列确认这一点：`ratio_q`（沿 $\mathbf v_q$）只有大约 $2$，而 `ratio`（对所有方向平均）坐在略低于
-$1$，因此小分母被小分子抵消。这就是过拟合被称为*良性*（benign）的意义。注意良性意味着*有界*，而不是零：在 $p=400$ 处，预测仍然携带大约一个带噪声训练标签的方差。
+$1$，因此小分母被小分子抵消。这就是过拟合（overfitting）被称为*良性*（benign）的意义。注意良性意味着*有界*，而不是零：在 $p=400$ 处，预测仍然携带大约一个带噪声训练标签的方差。
 
 :citet:`Bartlett.Long.Lugosi.Tsigler.2020` 通过输入协方差矩阵（covariance matrix）的两个有效秩（effective rank），使这一现象对线性回归（linear regression）变得精确，练习
 :exref:`ex_mdl-concentration-generalization-benign-spectra` 直接计算它们。
@@ -909,7 +909,7 @@ $$\mathbb{E}_S\Bigl[\sup_{g \in \mathcal{G}}\bigl(R(g) - \hat{R}_S(g)\bigr)\Bigr
 :::
 
 ::: {.slide title="与维数无关的线性 Rademacher 复杂度（Dimension-Free Linear Rademacher Complexity）"}
-[证明 R_S(F) <= B r / sqrt(n)]{.kicker}
+[证明 $R_S(\mathcal F)\le Br/\sqrt n$]{.kicker}
 
 经由 Jensen 不等式（$\mathbb{E}\|\mathbf{s}\|_2 \le \sqrt{\mathbb{E}\|\mathbf{s}\|_2^2}$），用均方根范数界定 $\mathbf{s} = \sum_{i=1}^n \varepsilon_i \mathbf{x}_i$ 的期望欧氏范数，得到一个闭式上界：
 
@@ -1054,7 +1054,7 @@ $$\mathbb{E}_{\boldsymbol{\xi}}\bigl[\mathrm{MSE}_{\mathrm{test}}\bigr] = \frac{
 | **有限候选池** $\mathcal{F}$ | $\log\lvert\mathcal{F}\rvert$ | $\sqrt{\frac{\log(2\lvert\mathcal{F}\rvert/\delta)}{2n}}$ | 池 $\mathcal{F}$ 必须非自适应（没有排行榜反馈） |
 | **一般无穷类** $\mathcal{G}$ | $2\,\mathfrak{R}_n(\mathcal{G})$ | $2\,\mathfrak{R}_n(\mathcal{G}) + \sqrt{\frac{\log(1/\delta)}{2n}}$ | 需要损失有界于 $[0, 1]$ 以及独立同分布数据 |
 | **线性间隔分类器** | $\frac{Br}{\gamma\sqrt{n}}$ | $\hat{R}_\gamma(\mathbf{w}) + \frac{2Br}{\gamma\sqrt{n}} + \sqrt{\frac{\log(1/\delta)}{2n}}$ | 与维数无关；一旦 $Br/\gamma \gtrsim \sqrt{n}$ 就空泛 |
-| **两层 ReLU 网络** | $\frac{2B_1 B_2 r}{\sqrt{n}}$ | 由 $\ell_1 \times \ell_2$ 路径范数控制 | 与宽度无关，但训练后的范数常常超过 $\sqrt{n}$ |
+| **两层 ReLU 网络** | $\frac{2B_1 B_2 r}{\sqrt{n}}$ | 由 $\ell_1 \times \ell_2$ 路径范数（path norm）控制 | 与宽度无关，但训练后的范数常常超过 $\sqrt{n}$ |
 | **最小范数插值器** | $\sigma_{\min}(\boldsymbol{\Phi})$ 与有效秩 | 噪声误差 $\frac{\sigma_\xi^2}{n}\sum_i \frac{\|\boldsymbol{\Phi}_{\mathrm{te}}\mathbf{v}_i\|^2/n_{\mathrm{te}}}{\|\boldsymbol{\Phi}\mathbf{v}_i\|^2/n}$ | 依赖算法；在 $p = n$ 处尖峰，对 $p \gg n$ 良性 |
 :::
 

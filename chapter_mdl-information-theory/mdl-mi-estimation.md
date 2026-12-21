@@ -1,39 +1,22 @@
-# Estimating Mutual Information
+# 估计互信息（Estimating Mutual Information）
 :label:`sec_mdl-mi-estimation`
 
-Every mutual information we have computed so far came from a closed-form joint
-density. In practice, data never come with a density attached. Instead, we are
-given a collection of pairs, such as spoken sentences with their transcripts or
-search queries with the documents that answered them, and from those samples
-alone we want to quantify how much one member of a pair reveals about the other.
-Representation learning pushes this one step further: it trains models to make
-that shared information large, turning the estimate itself into a training
-objective.
+迄今为止我们算出的每一个互信息（mutual information），都来自闭式（closed form）的联合密度（joint density）。实践中，数据从不附带一份密度。
+相反，我们拿到的是一堆成对样本，例如带转写的口语句子，或搜索查询与回答它们的文档；仅凭这些样本，我们想量化一对中的一方能揭示另一方多少信息。
+表征学习（representation learning）更进一步：它训练模型（model），使这份共享信息变大，从而把估计本身变成训练（training）目标。
 
-A familiar contrastive loss makes the challenge concrete. Systems such as SimCLR
-and CLIP train on paired *views* of the same example, such as two random crops
-of a photograph or an image paired with its caption. Given one view, the model
-learns to identify its true partner among a batch of candidates, say $128$ of
-them, by minimizing a cross-entropy loss known as the InfoNCE loss. Papers
-frequently subtract this loss from $\ln 128 = 4.85$ and report the difference as
-the mutual information between the two views. Yet that difference can never
-exceed $4.85$ nats, no matter how much information the views actually share: a
-model that picks the right partner every time has only proved that it can
-distinguish $128$ candidates. Because we both train models on such quantities
-and interpret them as measurements, we need to distinguish a genuine measurement
-from a lower bound, and to separate the slack of a bound from the error of a
-learned model.
+一个熟悉的对比学习（contrastive learning）损失把这一挑战说具体。SimCLR 与 CLIP 这类系统，在同一例子的成对*视图*（view）上训练，
+例如一张照片的两次随机裁剪，或一张图像与它的说明文字。给定一个视图，模型学会在一个批量（batch）的候选里认出它的真正搭档，比方说 $128$ 个，
+办法是最小化一种称为 InfoNCE 损失的交叉熵（cross-entropy）损失（loss）。论文常常从 $\ln 128 = 4.85$ 里减去这个损失，
+并把差值报告为两个视图之间的互信息。然而，无论两个视图实际共享多少信息，这个差值都不能超过 $4.85$ 奈特（nat）：一个每次都挑中正确搭档的模型，
+只证明了它能区分 $128$ 个候选。因为我们既用这类量训练模型，又把它们解释为测量，我们需要把真正的测量与下界（lower bound）分开，并把一个界的松弛（slack）
+与一个学到的模型的误差分开。
 
-There are two main ways to estimate mutual information from samples. The direct
-approach counts samples, either inside histogram bins or within nearest-neighbor
-regions; it works well for small amounts of information between low-dimensional
-variables, but breaks down for vectors. The second approach replaces the unknown
-densities with a learned model arranged so that the resulting expectation is a
-lower bound on $I(X; Y)$, and then maximizes that bound. Two results anchor the
-rest of this section: the fundamental limit on what any estimator can guarantee
-without distributional assumptions (:numref:`subsec_mdl-mi-distribution-free`),
-and the variational bound behind the InfoNCE loss together with its logarithmic
-ceiling (:numref:`sec_mdl-infonce`).
+从样本估计互信息，主要有两条路。直接的做法是计数样本，或落在直方图（histogram）的箱里，或落在最近邻（nearest neighbor）区域里；
+它对低维变量之间少量的信息有效，对向量则失效。第二条路用一个学到的模型替换未知密度（density），安排得使所得期望（expectation）是 $I(X; Y)$ 的下界，
+然后再最大化这个界。有两条结果锚定本节余下部分：任何估计量（estimator）在无分布假设（distribution-free）
+时所能保证的根本极限（:numref:`subsec_mdl-mi-distribution-free`），
+以及 InfoNCE 损失背后的变分下界（variational lower bound）连同它的对数天花板（:numref:`sec_mdl-infonce`）。
 
 ```{.python .input #mdl-mi-estimation-estimating-mutual-information-1}
 #@tab mxnet
@@ -79,35 +62,26 @@ from scipy.spatial.distance import cdist
 from scipy.special import digamma, logsumexp
 ```
 
-## A Pair with Known Information
+## 一对已知信息的变量（A Pair with Known Information）
 
-To judge an estimator fairly, we need a benchmark whose exact mutual information
-we already know. Throughout this section we use the standard bivariate Gaussian
-pair from :numref:`subsec_mdl-mi-gaussian` with correlation $\rho$, which shares
+要公正地评判一个估计量，我们需要一个基准（benchmark），它的精确互信息我们已经知道。
+本节始终使用 :numref:`subsec_mdl-mi-gaussian` 里相关系数为 $\rho$ 的标准二元高斯对，它共享
 
 $$I(X; Y) = -\tfrac{1}{2}\log\left(1 - \rho^2\right)$$
 
-nats: $0.83$ nats at $\rho = 0.9$ and $1.96$ nats at $\rho = 0.99$. All
-logarithms in this section are natural.
+奈特：$\rho = 0.9$ 时为 $0.83$ 奈特，$\rho = 0.99$ 时为 $1.96$ 奈特。本节所有对数都是自然对数。
 
-The variational bounds we will derive rely on the *pointwise mutual information*
-(:numref:`subsec_mdl-pmi`),
-$\textrm{pmi}(x, y) = \log \frac{p(x, y)}{p(x)\,p(y)}$, which measures how much
-more likely a specific pair $(x, y)$ is under the joint distribution than under
-independence. For our standard Gaussian pair, the pmi is a simple quadratic
-function:
+我们将推导的变分界依赖*点互信息*（pointwise mutual information）（:numref:`subsec_mdl-pmi`），
+$\textrm{pmi}(x, y) = \log \frac{p(x, y)}{p(x)\,p(y)}$，
+它度量一对具体的 $(x, y)$ 在联合分布（joint distribution）下比在独立时更可能多少。对我们的标准高斯对，点互信息是一个简单的二次函数：
 
 $$\textrm{pmi}(x, y) = -\tfrac{1}{2}\log(1 - \rho^2) - \frac{x^2 - 2\rho x y + y^2}{2(1 - \rho^2)} + \frac{x^2 + y^2}{2}.$$
 
-Two identities follow immediately from this definition. First, averaging
-$\textrm{pmi}(x, y)$ over pairs drawn from the joint distribution gives
-$I(X; Y)$. Second, averaging its exponential $e^{\textrm{pmi}(x, y)}$ over
-*independent* draws of $x$ and $y$ gives $1$, because
-$p(x)\,p(y)\,e^{\textrm{pmi}(x, y)} = p(x, y)$ integrates to $1$. Let us verify
-both identities on samples. For the second identity, we break the dependence by
-pairing each $x$ with the $y$ from the next sample in the array. We call these
-*mismatched pairs*; each one is an independent draw from $P_X \otimes P_Y$, and
-we will reuse this simple trick whenever a bound requires independent pairs.
+由这个定义立刻得到两条恒等式。第一，把 $\textrm{pmi}(x, y)$ 对从联合分布抽出的对取平均，得到 $I(X; Y)$。第二，
+把它的指数 $e^{\textrm{pmi}(x, y)}$ 对 $x$ 与 $y$ 的*独立*抽取取平均，得到 $1$，因为
+$p(x)\,p(y)\,e^{\textrm{pmi}(x, y)} = p(x, y)$ 积分为 $1$。让我们在样本上核验这两条恒等式。对第二条，
+我们把每个 $x$ 与数组里下一个样本的 $y$ 配对，从而打断依赖。我们称这些为*错配对*；每一个都是从 $P_X \otimes P_Y$ 的一次独立抽取，
+每当一个界需要独立对时，我们都会重用这个简单技巧。
 
 ```{.python .input #mdl-mi-estimation-estimating-mutual-information-2}
 def gauss_pair(rng, rho, n):
@@ -134,62 +108,39 @@ print(f'mean exp(pmi) over independent pairs = '
       f'{np.exp(pmi_gauss(x, np.roll(y, 1), 0.9)).mean():.3f}')
 ```
 
-Both sample averages match their theoretical values to within about $0.01$.
-Every variational bound in this section builds on these two identities, and it
-is the second one that will cause almost all of our statistical trouble. At
-$\rho = 0.9$, $e^{\textrm{pmi}}$ is well behaved: its variance over independent
-pairs is $e^{2I} - 1$ (Exercise :exref:`ex_mdl-mi-estimation-heavy-tails`),
-which is only $4.3$ here. At $I = 6$, however, that variance explodes to
-$160{,}000$, leaving the same $200{,}000$-sample average uncertain by roughly
-$0.9$.
+两个样本平均都与它们的理论值相符到大约 $0.01$ 以内。本节每一个变分界都建立在这两条恒等式上，而几乎全部统计麻烦都来自第二条。在
+$\rho = 0.9$ 时，$e^{\textrm{pmi}}$ 表现良好：它在独立对上的方差（variance）
+是 $e^{2I} - 1$（练习 :exref:`ex_mdl-mi-estimation-heavy-tails`），
+这里只有 $4.3$。然而在 $I = 6$ 时，那个方差爆炸到
+$160{,}000$，使同样 $200{,}000$ 个样本的平均大约不确定 $0.9$。
 
-## Nonparametric Estimation
+## 非参数估计（Nonparametric Estimation）
 :label:`sec_mdl-mi-hard`
 
-The most direct way to estimate a probability distribution from data is to count
-how many samples fall into each region of space. The key design choice is how to
-define those regions. We begin with the simplest choice: a fixed grid.
+从数据估计一个概率分布（probability distribution）最直接的办法，是计数有多少样本落入空间的每一个区域。关键的设计选择是如何定义那些区域。
+我们从最简单的选择开始：一张固定网格。
 
-### Histograms
+### 直方图（Histograms）
 :label:`subsec_mdl-mi-high-dim`
 
-The histogram estimator partitions the range of each variable into $b$
-equal-width intervals, counts how many samples land in each of the $b \times b$
-cells, and plugs the resulting empirical frequencies into the discrete formula
-for mutual information. Despite its simplicity, this estimator suffers from two
-competing biases that push in opposite directions.
+直方图估计量把每个变量的取值范围分成 $b$ 个等宽区间，计数有多少样本落入 $b \times b$ 个格子中的每一个，再把所得经验频率代入互信息的离散公式。尽管简单，
+这个估计量承受两种方向相反的竞争偏差（bias）。
 
-The first bias pulls the estimate *down*. Replacing a continuous value by its
-bin index applies a deterministic function to $X$, and by the data-processing
-inequality (:numref:`subsec_mdl-dpi`) any function of $X$ shares at most as
-much information with $Y$ as $X$ itself does. Binning can therefore only destroy
-information, and the loss is severe whenever the dependence is narrower than a
-bin. At $\rho = 0.99$, for example, the conditional standard deviation of $y$
-given $x$ is $\sqrt{1 - \rho^2} = 0.14$. Dividing a sample that spans roughly
-$[-4.5, 4.5]$ into $10$ bins produces cells of width $0.9$, more than six times
-wider than the conditional spread.
+第一种偏差把估计往*下*拉。用箱编号替换一个连续值，是对 $X$ 施加一个确定性函数，而由数据处理不等式（data-processing inequality）
+（:numref:`subsec_mdl-dpi`），$X$ 的任何函数与 $Y$ 共享的信息至多与 $X$ 本身一样多。因此分箱只能毁掉信息，而当依赖窄于一个箱时，损失很严重。
+例如在 $\rho = 0.99$ 时，给定 $x$ 后 $y$ 的条件标准差是 $\sqrt{1 - \rho^2} = 0.14$。把大约跨越
+$[-4.5, 4.5]$ 的样本分成 $10$ 个箱，得到宽度 $0.9$ 的格子，比条件散布宽六倍以上。
 
-The second bias pulls the estimate *up*. The plug-in estimate is the KL
-divergence between the empirical joint table and the product of its row and
-column marginals. It is therefore always nonnegative, and equals zero only if
-the table factorizes exactly. Even when $X$ and $Y$ are completely independent,
-random sampling fluctuations prevent exact factorization, so noise masquerades
-as dependence. The fewer samples each cell contains, the worse this upward bias
-becomes.
+第二种偏差把估计往*上*拉。插入估计（plug-in estimate）是经验联合表与它的行、列边缘之积之间的 KL 散度（KL divergence）。因此它总是非负，
+并且仅当该表恰好分解时等于零。即便 $X$ 与 $Y$ 完全独立，随机抽样涨落也阻止精确分解，于是噪声伪装成依赖。每个格子里的样本越少，这种向上偏差就越糟。
 
-On top of these two errors, a histogram has a hard ceiling. Its estimate cannot
-exceed the entropy of the binned $X$, and $b$ bins can carry at most $\log b$
-nats: just $2.30$ nats for ten bins, no matter how tightly $X$ and $Y$ are
-linked. We will encounter a version of this ceiling in every estimator in this
-section: no method can report more information than the logarithm of the number
-of states it can distinguish.
+在这两种误差之上，直方图还有一个硬天花板。它的估计不能超过分箱后 $X$ 的熵（entropy），而 $b$ 个箱至多携带 $\log b$
+奈特：十个箱只有 $2.30$ 奈特，无论 $X$ 与 $Y$ 连得多紧。本节每一个估计量里，我们都会遇到这个天花板的一个版本：
+任何方法都不能报告比它所能区分的状态数的对数更多的信息。
 
-Let us implement this estimator as `binned_mi` and test it on $200{,}000$
-samples from four distributions using $b = 10$, $40$, and $160$: an independent
-pair, the Gaussian pair at $\rho = 0.9$ and $\rho = 0.99$, and the parabolic
-pair $Y = X^2 + 0.3\,\epsilon$ from
-:numref:`sec_mdl-mi-nonlinear-correlation`, which has zero linear correlation
-yet shares $1.141$ nats.
+让我们把这个估计量实现为 `binned_mi`，并在来自四个分布的 $200{,}000$
+个样本上、用 $b = 10$、$40$ 和 $160$ 测试它：一对独立变量、$\rho = 0.9$ 与 $\rho = 0.99$ 的高斯对，以及来自
+:numref:`sec_mdl-mi-nonlinear-correlation` 的抛物线对 $Y = X^2 + 0.3\,\epsilon$，它的线性相关为零，却共享 $1.141$ 奈特。
 
 ```{.python .input #mutual-information-gaussian-binned}
 def binned_mi(x, y, bins):
@@ -212,26 +163,17 @@ for name, ((u, v), truth) in pairs.items():
           + ''.join(f'  {binned_mi(u, v, b):6.3f}' for b in (10, 40, 160)))
 ```
 
-Both biases show up clearly in the table. With $b = 10$, every dependent pair
-reads low: roughly $0.6$ instead of $0.83$ nats at $\rho = 0.9$, and only about
-half the true value at $\rho = 0.99$ and for the parabola. With $b = 160$, the
-independent pair is credited with a few hundredths of a nat, and the pair at
-$\rho = 0.9$ actually overshoots its true value, something coarse binning alone
-could never cause. At $\rho = 0.99$ with $b = 160$, the estimate lands within
-about $0.01$ of the truth, but only through a fortunate cancellation of opposite
-errors; the row directly above shows the same grid overshooting. When the true
-value is unknown, nothing in the table tells us which column to trust.
+两种偏差在表里都清楚可见。在 $b = 10$ 时，每一对有依赖的变量都读得偏低：$\rho = 0.9$ 时大约 $0.6$ 而不是 $0.83$ 奈特，而在
+$\rho = 0.99$ 以及对抛物线，只有真值的大约一半。在 $b = 160$ 时，独立对被记上百分之几奈特，而
+$\rho = 0.9$ 的那一对实际上超过了真值，单靠粗分箱绝不会造成这一点。在 $\rho = 0.99$、$b = 160$ 时，估计落在真值大约 $0.01$ 以内，
+但这只是因为相反误差碰巧相消；紧挨着的上一行显示同一张网格超过了真值。当真值未知时，表里没有任何东西告诉我们该信任哪一列。
 
-A third weakness is sensitivity to coordinates. Applying an invertible
-transformation to either variable leaves mutual information unchanged
-(:numref:`sec_mdl-mi-nonlinear-correlation`), yet it distorts a fixed-width
-grid. Suppose we replace $x$ with $x^3$ in the Gaussian pair at $\rho = 0.9$.
-The largest of $200{,}000$ standard normal draws is around $\pm 4.5$, so $x^3$
-spans roughly $\pm 90$. Each of $40$ equal-width bins is then about $4.5$ wide,
-which packs roughly nine out of ten samples into the two or three bins around
-zero. A clean fix is to bin the *ranks*, meaning each value's position in the
-sorted sample. Any strictly increasing map preserves ranks, and every rank bin
-automatically holds the same number of samples.
+第三个弱点是对坐标敏感。对任一变量施加可逆变换，互信息保持不变
+（:numref:`sec_mdl-mi-nonlinear-correlation`），却会扭曲一张固定宽度的网格。
+假设我们在 $\rho = 0.9$ 的高斯对里把 $x$ 换成 $x^3$。
+$200{,}000$ 次标准正态抽取里最大的大约在 $\pm 4.5$，因此 $x^3$
+大约跨越 $\pm 90$。于是 $40$ 个等宽箱每一个大约宽 $4.5$，把大约十个样本里的九个挤进零附近的两三个箱。一个干净的修补是对*秩次*（rank）分箱，
+也就是每个值在排序样本里的位置。任何严格递增的映射都保持秩次，而每个秩次箱自动装有同样数目的样本。
 
 ```{.python .input #mdl-mutual-information-mutual-information-as-nonlinear-correlation-2}
 x, y = gauss_pair(rng, 0.9, n)
@@ -243,78 +185,49 @@ for name, u in (('x', x), ('x**3', x**3)):
           f'ranks {binned_mi(rank(u), rank(y), 40):.3f} nats')
 ```
 
-Even though the true mutual information remains $0.830$ nats, cubing $x$ drops
-the linear correlation from $0.90$ to about $0.7$ and slashes the raw histogram
-estimate to between $0.3$ and $0.5$ nats (with the exact value depending on the
-few extreme draws that set the bin span). Binning the ranks, by contrast, gives
-the exact same estimate for $x$ and $x^3$, digit for digit, and stays within
-$0.02$ nats of the truth.
+尽管真正的互信息仍是 $0.830$ 奈特，把 $x$ 立方使线性相关从 $0.90$ 降到大约 $0.7$，
+并把原始直方图估计砍到 $0.3$ 与 $0.5$ 奈特之间（精确值取决于决定箱跨度的那几次极端抽取）。相比之下，对秩次分箱给出 $x$ 与 $x^3$ 完全相同的估计，逐位相同，
+并且保持在真值 $0.02$ 奈特以内。
 
-Ranks fix the coordinate problem, but nothing can save histograms from high
-dimension. A pair of five-dimensional vectors requires a ten-dimensional grid;
-putting just ten bins along each axis creates $10^{10}$ cells, almost all of
-which will be empty for any realistic sample size. To handle vectors, an
-estimator must let the data themselves set the resolution, using small regions
-where samples are dense and larger ones where they are sparse.
+秩次修好了坐标问题，但没有任何东西能把直方图从高维里救出来。一对五维向量需要一张十维网格；沿每一轴只放十个箱就产生 $10^{10}$ 个格子，对任何现实的样本量，
+几乎全部都会是空的。要处理向量，估计量必须让数据自己设定分辨率：样本稠密处用小区域，稀疏处用较大区域。
 
-### The KSG Estimator
+### KSG 估计量（The KSG Estimator）
 :label:`subsec_mdl-ksg`
 
-The estimator of :citet:`Kraskov.Stogbauer.Grassberger.2004`, known as KSG,
-replaces fixed histogram cells with adaptive nearest-neighbor regions around
-each data point. It is the standard nonparametric tool for pairs of
-low-dimensional variables. (This subsection and the next can be skipped on a
-first reading.)
+:citet:`Kraskov.Stogbauer.Grassberger.2004` 的估计量，称为 KSG 估计量（KSG estimator），用围绕每个数据点的自适应最近邻区域替换固定的直方图格子。它是低维变量对的标准非参数（nonparametric）工具。（这一小节与下一小节在第一次阅读时可以跳过。）
 
-KSG measures distances using the largest coordinate difference (the Chebyshev,
-or $\ell_\infty$, distance), so that a ball of radius $r$ is a square in two
-dimensions and a hypercube in higher dimensions. Around each sample point $i$,
-we draw the smallest box in the joint $(x, y)$ space that reaches its $m$-th
-nearest neighbor, and let $r_i$ denote the half-width of that box. By
-construction, this box contains a fraction $m/n$ of the $n$ samples, giving a
-local estimate of the joint probability mass near $(x_i, y_i)$.
+KSG 用最大坐标差（Chebyshev 距离，即 $\ell_\infty$ 距离）度量距离，因此半径为 $r$ 的球在二维是正方形，在更高维是超立方体。围绕每个样本点 $i$，
+我们在联合 $(x, y)$ 空间里画出到达它第 $m$ 个最近邻的最小盒子，并令 $r_i$ 表示该盒子的半宽。按构造，这个盒子包含 $n$ 个样本中的比例 $m/n$，
+从而给出 $(x_i, y_i)$ 附近联合概率质量的一个局部估计。
 
-Next, we measure the two marginal probabilities at the exact same scale $r_i$.
-Let $n_x^{(i)}$ be the number of other samples falling strictly inside the
-vertical strip $|x - x_i| < r_i$, and let $n_y^{(i)}$ be the number falling
-strictly inside the horizontal strip $|y - y_i| < r_i$. Sharing the half-width
-$r_i$ is what lets raw counts stand in for probability densities: if the
-densities are roughly constant across the box, the box holds probability mass
-about $p(x_i, y_i)\,(2r_i)^2$ while the two strips hold about
-$p(x_i)\,2r_i$ and $p(y_i)\,2r_i$. When we divide the box fraction by the
-product of the two strip fractions, the geometric factors $2r_i$ cancel out.
-Taking the logarithm produces a local estimate of the pointwise mutual
-information computed purely by counting. :numref:`fig_mdl-ksg-box` illustrates
-these three counts at a single point.
+接下来，我们在完全相同的尺度 $r_i$ 上度量两个边缘概率。令 $n_x^{(i)}$ 为严格落在竖直条带 $|x - x_i| < r_i$ 内的其他样本数，
+令 $n_y^{(i)}$ 为严格落在水平条带 $|y - y_i| < r_i$ 内的数目。共享半宽
+$r_i$，正是让原始计数可以代替概率密度的原因：若密度在盒子上大致恒定，盒子持有的概率质量大约是
+$p(x_i, y_i)\,(2r_i)^2$，而两个条带分别持有大约
+$p(x_i)\,2r_i$ 与 $p(y_i)\,2r_i$。当我们把盒子比例除以两个条带比例之积时，几何因子 $2r_i$ 相消。
+取对数就得到一个纯粹靠计数算出的点互信息局部估计。:numref:`fig_mdl-ksg-box` 画出了单个点上的这三个计数。
 
-![The KSG count at one sample point $i$ (the star), with $m = 3$. The box of half-width $r_i$ reaches the third nearest neighbor in the joint plane (the ring on its left edge, which lies in the horizontal strip and counts toward $n_y^{(i)}$ only), while two neighbors lie strictly inside. The vertical strip of the same half-width holds $n_x^{(i)}$ other samples and the horizontal strip holds $n_y^{(i)}$ (blue and green dots lie in one strip only). Each summand of the estimator is approximately $\log\frac{m/n}{(n_x/n)(n_y/n)}$, a pointwise mutual information computed from counts.](../img/mdl-it-ksg-box.svg)
+![KSG 在一个样本点 $i$（星号）处的计数，$m = 3$。半宽为 $r_i$ 的盒子到达联合平面上的第三个最近邻（它左边缘上的圆环，落在水平条带里，只计入 $n_y^{(i)}$），同时有两个邻居严格落在内部。同一半宽的竖直条带持有 $n_x^{(i)}$ 个其他样本，水平条带持有 $n_y^{(i)}$ 个（蓝点和绿点只落在一个条带里）。估计量的每一项大约是 $\log\frac{m/n}{(n_x/n)(n_y/n)}$，即由计数算出的点互信息。](../img/mdl-it-ksg-box.svg)
 :label:`fig_mdl-ksg-box`
 
-Averaging these local log ratios across all $n$ points estimates $I(X; Y)$,
-with one finite-sample correction. Taking the logarithm of a small count is a
-biased estimate of a log probability: for the box reaching the $m$-th of
-$n - 1$ neighbors, the expected log probability mass is
-$\mathbb{E}[\log p] = \psi(m) - \psi(n)$ rather than $\log(m/n)$, where
-$\psi = (\log \Gamma)'$ is the digamma function (we omit the derivation).
-Replacing logarithms with $\psi$ gives the KSG estimator:
+把这些局部对数比在全部 $n$ 个点上取平均，就估计 $I(X; Y)$，并带一项有限样本修正。对一个小计数取对数，是对数概率的有偏估计：
+对到达 $n - 1$ 个邻居中第 $m$ 个的盒子，期望对数概率质量是
+$\mathbb{E}[\log p] = \psi(m) - \psi(n)$，而不是 $\log(m/n)$，其中
+$\psi = (\log \Gamma)'$ 是双伽马函数（digamma function）（我们略去推导）。
+用 $\psi$ 替换对数，得到 KSG 估计量：
 
 $$\hat{I}_{\textrm{KSG}} = \psi(m) + \psi(n) - \frac{1}{n} \sum_{i=1}^{n} \left(\psi\left(n_x^{(i)} + 1\right) + \psi\left(n_y^{(i)} + 1\right)\right).$$
 :eqlabel:`eq_mdl-ksg`
 
-Because $\psi(j) \approx \log j$ for large $j$, each summand is approximately
-$\log\frac{m\,n}{n_x^{(i)}\, n_y^{(i)}}$, matching the local log ratio of the
-box fraction to the product of the strip fractions. The $+1$ inside the strip
-terms aligns them with the box: $\psi(m)$ corresponds to a box whose boundary
-passes through its $m$-th neighbor, so a strip containing $n_x^{(i)}$ points
-strictly inside is treated as if its boundary passed through the
-$(n_x^{(i)} + 1)$-th point. Both strip counts use strict inequalities and
-exclude point $i$ itself, so a neighbor lying right on a strip boundary is not
-counted. Because every radius $r_i$ adapts automatically to the local sample
-density, there is no bin width or kernel bandwidth to tune.
+因为对大的 $j$ 有 $\psi(j) \approx \log j$，每一项大约是
+$\log\frac{m\,n}{n_x^{(i)}\, n_y^{(i)}}$，与盒子比例对两个条带比例之积的局部对数比相符。条带项里的 $+1$ 使它们与盒子对齐：
+$\psi(m)$ 对应一个边界穿过其第 $m$ 个邻居的盒子，因此一个严格内部含有 $n_x^{(i)}$ 个点的条带，被当作边界穿过第
+$(n_x^{(i)} + 1)$ 个点。两个条带计数都用严格不等式，并排除点 $i$ 本身，因此正好落在条带边界上的邻居不被计入。因为每个半径 $r_i$ 自动适应局部样本密度，
+没有箱宽或核带宽（kernel bandwidth）需要调节。
 
-We can compute all neighbor counts at once from the $n \times n$ matrices of
-Chebyshev distances in $x$ and $y$ using `cdist`, taking their elementwise
-maximum for the joint distance.
+我们可以用 `cdist` 从 $x$ 与 $y$ 上的 $n \times n$ 个 Chebyshev 距离矩阵一次算出全部邻居计数，再对它们取逐元素（elementwise）
+最大值作为联合距离。
 
 ```{.python .input #mdl-mutual-information-the-curse-of-estimation}
 def ksg_counts(x, y, m=5):
@@ -334,58 +247,40 @@ def ksg_mi(x, y, m=5):
                  - (digamma(n_x + 1) + digamma(n_y + 1)).mean())
 ```
 
-Because every summand in :eqref:`eq_mdl-ksg` depends solely on neighbor counts,
-counting alone places a hard ceiling on what KSG can report.
+因为 :eqref:`eq_mdl-ksg` 里的每一项只依赖邻居计数，单靠计数就给 KSG 能报告的东西加上一个硬天花板。
 
-**Proposition (sample-size ceiling of KSG).** *For any sample of $n$ points
-in which no two joint distances from the same point are equal,*
+**命题（KSG 的样本量天花板）。** *对任何 $n$ 个点的样本，其中从同一点出发的任何两个联合距离都不相等，*
 
 $$\hat{I}_{\textrm{KSG}} \leq \psi(n) - \psi(m),$$
 :eqlabel:`eq_mdl-ksg-ceiling`
 
-*with equality when $Y = X$.*
+*当 $Y = X$ 时取等。*
 
-**Proof.** Without distance ties, exactly $m - 1$ samples lie strictly closer
-to point $i$ than its $m$-th neighbor. Since the joint Chebyshev distance is
-the larger of the two coordinate distances, each of these $m - 1$ points
-satisfies both $|x_j - x_i| < r_i$ and $|y_j - y_i| < r_i$, so it lies in both
-strips: $n_x^{(i)} \geq m - 1$ and $n_y^{(i)} \geq m - 1$. Because $\psi$ is
-strictly increasing, every summand is at most
-$\psi(m) + \psi(n) - 2\psi(m) = \psi(n) - \psi(m)$. When $Y = X$, the joint
-and marginal distances coincide, so both strips contain only the $m - 1$ points
-strictly inside the box and every summand attains the bound. $\blacksquare$
+**证明。** 没有距离并列时，恰好有 $m - 1$ 个样本严格比点 $i$ 的第 $m$ 个邻居更近。因为联合 Chebyshev 距离是两个坐标距离中较大的那个，
+这 $m - 1$ 个点每一个都满足 $|x_j - x_i| < r_i$ 与 $|y_j - y_i| < r_i$，因此它落在两个条带里：
+$n_x^{(i)} \geq m - 1$ 且 $n_y^{(i)} \geq m - 1$。因为 $\psi$
+严格递增，每一项至多是
+$\psi(m) + \psi(n) - 2\psi(m) = \psi(n) - \psi(m)$。当 $Y = X$ 时，联合距离与边缘距离重合，
+因此两个条带只含盒子内部严格的那 $m - 1$ 个点，每一项都达到该界。$\blacksquare$
 
-For $n = 2{,}000$ and $m = 5$, this ceiling is $\psi(2000) - \psi(5) = 6.09$
-nats, close to $\log(n/m) = 5.99$. Even for $Y = X$ with continuous $X$, where
-the true mutual information is infinite, KSG reports $6.1$ nats, and doubling
-the sample size raises that ceiling by only about $\log 2$. We are seeing the
-histogram's $\log b$ ceiling again, with adaptive neighborhoods in place of
-bins: a neighbor-counting estimator can report at most the logarithm of the
-number of distinct neighborhoods the sample affords, roughly $n/m$.
+对 $n = 2{,}000$ 与 $m = 5$，这个天花板是 $\psi(2000) - \psi(5) = 6.09$
+奈特，接近 $\log(n/m) = 5.99$。即便对连续的 $X$ 取 $Y = X$，那里真正的互信息是无穷，KSG 也只报告 $6.1$ 奈特，
+而把样本量加倍只把那个天花板抬高大约 $\log 2$。我们又一次看到直方图的 $\log b$ 天花板，只是用自适应邻域代替了箱：
+一个邻居计数估计量至多能报告样本所提供的不同邻域数的对数，大约 $n/m$。
 
-### KSG in High Dimension
+### 高维中的 KSG（KSG in High Dimension）
 :label:`subsec_mdl-ksg-dimension`
 
-Unfortunately, in higher dimensions KSG breaks down well below its sample-size
-ceiling, and for a geometric reason. Consider $d$ independent copies of our
-Gaussian pair, each with $\rho = 0.9$, so that $X$ and $Y$ are $d$-dimensional
-vectors. Because the log density ratio splits into a sum of $d$ independent
-terms, mutual information is additive across independent coordinates, making
-the true value $d \times 0.83$ nats.
+不幸的是，在更高维里，KSG 远在它的样本量天花板之下就失效，而且原因是几何的。考虑我们高斯对的 $d$ 个独立副本，每一个 $\rho = 0.9$，
+于是 $X$ 与 $Y$ 是 $d$ 维向量。因为对数密度比拆成 $d$ 个独立项之和，互信息在独立坐标上可加，真正的值是 $d \times 0.83$ 奈特。
 
-KSG relies on the joint and marginal densities being nearly constant across
-each neighbor box, an assumption that collapses as dimension grows. With
-$n = 2{,}000$ and $m = 5$, each box captures a fraction $m/n = 0.0025$ of the
-sample. If points were spread uniformly across $2d$ dimensions, such a box
-would span a fraction $(m/n)^{1/(2d)}$ of the data's width along every axis:
-$0.05$ at $d = 1$, jumping to $0.47$ at $d = 4$ and $0.83$ at $d = 16$. Yet the
-dependence lives inside a thin band around $y = \rho x$: given $x$, each
-coordinate of $y$ has standard deviation $\sqrt{1 - \rho^2} = 0.44$, roughly
-$0.07$ of the total span (about $-3.3$ to $3.3$) of the sample. A box many
-times wider than that band smears out the dependence just like an overly coarse
-histogram bin. Let us run KSG on $2{,}000$ samples for $d = 1, 2, 4, 8, 16$,
-recording both the estimate and the average strip count, along with the
-$Y = X$ case that attains the ceiling.
+KSG 依赖联合密度与边缘密度在每个邻居盒子上几乎恒定，这一假设随维数增长而崩溃。在
+$n = 2{,}000$ 与 $m = 5$ 时，每个盒子捕获样本的比例 $m/n = 0.0025$。若点在 $2d$ 维上均匀铺开，
+这样一个盒子会沿每一轴跨越数据宽度的比例 $(m/n)^{1/(2d)}$：
+$d = 1$ 时为 $0.05$，到 $d = 4$ 跳到 $0.47$，到 $d = 16$ 为 $0.83$。然而依赖活在 $y = \rho x$ 附近的一条薄带里：
+给定 $x$，$y$ 的每个坐标的标准差是 $\sqrt{1 - \rho^2} = 0.44$，大约是样本总跨度（大约 $-3.3$ 到 $3.3$）的 $0.07$。
+一个比那条带宽许多倍的盒子，会像过粗的直方图箱一样把依赖抹开。让我们对 $d = 1, 2, 4, 8, 16$ 在 $2{,}000$ 个样本上运行 KSG，
+同时记录估计与平均条带计数，以及达到天花板的 $Y = X$ 情形。
 
 ```{.python .input #mdl-mi-estimation-ksg-in-dimension}
 n, rho = 2000, 0.9
@@ -400,152 +295,99 @@ print(f'Y = X:  KSG = {ksg_mi(x, x):.2f}, '
       f'ceiling psi(n) - psi(m) = {digamma(n) - digamma(5):.2f} nats')
 ```
 
-In one and two dimensions, KSG stays within about $0.1$ nat of the truth. By
-$d = 4$, it drops to roughly $2.5$ nats against a true value of $3.3$, nearly a
-full nat low. After that it stalls: at both $d = 8$ and $d = 16$, KSG reports
-just under $3$ nats even as the true mutual information doubles from $6.6$ to
-$13.3$. Notice that the sample-size ceiling is not what stops it here, since
-$3$ nats is less than half of the $6.1$-nat ceiling printed for $Y = X$.
+在一维和二维，KSG 保持在真值大约 $0.1$ 奈特以内。到
+$d = 4$，它降到大约 $2.5$ 奈特，而真值是 $3.3$，几乎低了整整一奈特。此后它停滞：在 $d = 8$ 与 $d = 16$，
+即便真正的互信息从 $6.6$ 加倍到
+$13.3$，KSG 也只报告略低于 $3$ 奈特。注意这里拦住它的并不是样本量天花板，因为
+$3$ 奈特不到为 $Y = X$ 印出的 $6.1$ 奈特天花板的一半。
 
-The average strip counts expose why the estimate stalls. Each summand is
-approximately $\log\frac{m\,n}{n_x n_y}$, so the estimate can climb only if
-the marginal strips empty out. They drop from about $70$ points at $d = 1$ to
-about $31$ at $d = 4$, and then level off near $26$. To keep boxes as local at
-$d = 16$ as they were at $d = 1$, we would need $m/n = 0.05^{32}$, requiring a
-sample of roughly $10^{42}$ points. The sample size needed to maintain local
-neighborhoods grows exponentially with the dimension.
+平均条带计数暴露了估计为何停滞。每一项大约是 $\log\frac{m\,n}{n_x n_y}$，因此估计只有在边缘条带变空时才能爬升。
+它们从 $d = 1$ 时大约 $70$ 个点降到
+$d = 4$ 时大约 $31$ 个，然后在 $26$ 附近持平。要让 $d = 16$ 的盒子与 $d = 1$ 时一样局部，我们需要 $m/n = 0.05^{32}$，
+大约需要
+$10^{42}$ 个点的样本。维持局部邻域所需的样本量随维数指数增长。
 
-### Limits of Distribution-Free Estimation
+### 无分布假设估计的极限（Limits of Distribution-Free Estimation）
 :label:`subsec_mdl-mi-distribution-free`
 
-Perhaps a more clever estimator could bypass this bottleneck. To test that
-hope, let us ask for something weaker than an exact measurement: a *lower
-bound*. Specifically, we seek a function $B$ of $n$ samples such that
-$B \leq I(X; Y)$ with probability at least $0.95$ *for every distribution* of
-the pair $(X, Y)$. (Any confidence level above $1/2$ would work just as well.)
-Lower bounds are also what representation learning wants, since we want to be
-confident that two views share a large amount of information.
+或许一个更聪明的估计量能绕过这个瓶颈。为检验这一希望，让我们要求比精确测量更弱的东西：一个*下界*。具体地，我们寻求 $n$ 个样本的一个函数 $B$，使得
+$B \leq I(X; Y)$ 以至少 $0.95$ 的概率成立，*对变量对 $(X, Y)$ 的每一个分布*都如此。（任何高于 $1/2$ 的置信水平同样可用。）
+下界也正是表征学习想要的，因为我们希望确信两个视图共享大量信息。
 
-The simplest possible case already reveals the fundamental barrier. Set
-$Y = X$ for a discrete variable $X$, so that $I(X; Y) = H(X)$. If an estimator
-treats the discrete symbols as arbitrary labels with no built-in metric or
-ordering, it cannot exploit *which* symbols appeared. All it can inspect is the
-pattern of repetitions: how many distinct values appeared once, how many
-appeared twice, and so on. This summary is called the *type* of the sample, and
-we assume $B$ depends only on it. Four short steps establish the limit, with
-the third step doing the real work:
+最简单的情形已经揭示根本障碍。对离散变量 $X$ 令
+$Y = X$，于是 $I(X; Y) = H(X)$。若一个估计量把离散符号当作没有内在度量或次序的任意标签，它就不能利用*哪些*符号出现了。它能检查的只有重复的模式：
+有多少个不同的值出现一次，有多少个出现两次，如此等等。这一摘要称为样本的*型*（type），我们假定 $B$ 只依赖它。四个短步骤确立这个极限，其中第三步做了真正的工作：
 
-1. Let $X$ be uniform over $M$ symbols and draw $n$ samples. Any given pair of
-   draws collides with probability $1/M$, so by the union bound the probability
-   that *some* two of the $n(n-1)/2$ pairs coincide is at most $n(n-1)/(2M)$.
-1. Apply the $0.95$ guarantee to the uniform distribution on $M = n^2$ symbols,
-   whose entropy is $2 \log n$: on a sample drawn from *this* distribution,
-   $B \leq 2 \log n$ with probability at least $0.95$.
-1. By the first step, a sample of size $n$ from $M = n^2$ symbols consists of
-   $n$ distinct values with probability greater than $\tfrac{1}{2}$. Because
-   two events whose probabilities sum to more than $1$ must overlap, there
-   exists at least one all-distinct sample on which $B \leq 2 \log n$.
-1. Every sample of $n$ distinct values has the exact same type, so $B$ must
-   return the same value (at most $2 \log n$) on *every* all-distinct sample,
-   no matter what distribution actually generated it.
+1. 令 $X$ 在 $M$ 个符号上均匀，并抽取 $n$ 个样本。任何给定的一对抽取以概率 $1/M$ 碰撞，因此由联合界（union bound），$n(n-1)/2$ 对中*某*两对重合的概率至多是 $n(n-1)/(2M)$。
+1. 把 $0.95$ 保证用到 $M = n^2$ 个符号上的均匀分布，其熵是 $2 \log n$：在从*这个*分布抽出的样本上，
+   $B \leq 2 \log n$ 以至少 $0.95$ 的概率成立。
+1. 由第一步，从 $M = n^2$ 个符号抽出的大小为 $n$ 的样本，以大于 $\tfrac{1}{2}$ 的概率由 $n$ 个不同的值组成。因为两个概率之和大于 $1$ 的事件必须重叠，至少存在一个全不同的样本，其上 $B \leq 2 \log n$。
+1. 每一个由 $n$ 个不同值组成的样本都有完全相同的型，因此 $B$ 必须在*每一个*全不同样本上返回同一个值（至多 $2 \log n$），无论实际生成它的是什么分布。
 
-Now test this bound on a uniform distribution over $M = 2^{256}$ symbols, whose
-entropy is $256 \ln 2 = 177$ nats. With $n = 10^6$ samples, all draws are
-distinct with probability at least $1 - 4.3 \times 10^{-66}$, and on that
-sample $B$ can certify at most $2 \log 10^6 = 27.6$ nats. A million samples
-cannot guarantee $177$ nats; in fact, they cannot even guarantee $30$. Exercise
-:exref:`ex_mdl-mutual-information-entropy-bounds-samples` sharpens the constant
-and asks how many samples would be needed.
+现在在 $M = 2^{256}$ 个符号上的均匀分布上检验这个界，其熵是 $256 \ln 2 = 177$ 奈特。在 $n = 10^6$ 个样本时，
+全部抽取以至少 $1 - 4.3 \times 10^{-66}$ 的概率互不相同，而在那个样本上 $B$ 至多能认证 $2 \log 10^6 = 27.6$ 奈特。
+一百万个样本不能保证 $177$ 奈特；事实上，它们甚至不能保证 $30$。练习
+:exref:`ex_mdl-mutual-information-entropy-bounds-samples` 收紧常数，并问需要多少样本。
 
-:citet:`McAllester.Stratos.2020` proved the general theorem without restricting
-the estimator to depend only on the sample type:
+:citet:`McAllester.Stratos.2020` 证明了一般定理，而不把估计量限制为只依赖样本的型：
 
-> **Theorem (McAllester–Stratos, informal).** Any distribution-free lower
-> bound on $I(X; Y)$ that holds with fixed confidence from $n$ samples is
-> $O(\log n)$.
+> **定理（McAllester–Stratos，非正式）。** 任何无分布假设（distribution-free）、从 $n$ 个样本以固定置信度成立的 $I(X; Y)$ 下界，都是 $O(\log n)$。
 
-The invariance of mutual information lies behind this barrier. Because any
-invertible relabelling of $X$ or $Y$ leaves $I(X; Y)$ unchanged
-(:numref:`sec_mdl-mi-nonlinear-correlation`), an estimator that makes no
-assumptions about the coordinates must behave consistently under every possible
-relabelling, leaving only the pattern of repetitions to work with. To break
-past $O(\log n)$, an estimator must assume something about the data. KSG
-assumes that coordinate distances are meaningful and that densities are smooth,
-yielding an estimate with no finite-sample guarantee. The variational bounds of
-:numref:`sec_mdl-mi-variational-bounds` can report numbers larger than
-$\log n$, and in :numref:`subsec_mdl-exact-critics` we will see how much we
-can actually trust them when they do.
+互信息的不变性位于这一障碍背后。因为对 $X$ 或 $Y$ 的任何可逆重新标记都使 $I(X; Y)$ 不变
+（:numref:`sec_mdl-mi-nonlinear-correlation`），一个不对坐标作任何假设的估计量，必须在每一种可能的重新标记下行为一致，
+只剩下重复的模式可用。要突破 $O(\log n)$，估计量必须对数据作某种假设。KSG
+假定坐标距离有意义且密度光滑，得到一个没有有限样本保证的估计。:numref:`sec_mdl-mi-variational-bounds` 的变分界可以报告大于
+$\log n$ 的数，而在 :numref:`subsec_mdl-exact-critics` 里我们将看到，当它们这样做时，我们究竟能信任它们多少。
 
-### The Compression-Phase Debate
+### 压缩阶段之争（The Compression-Phase Debate）
 :label:`subsec_mdl-compression-debate`
 
-The two limitations we have just seen, coordinate-dependent histograms and the
-logarithmic sample ceiling, shed light on a famous debate in deep learning.
-:citet:`Shwartz-Ziv.Tishby.2017` trained a small classifier on the $4{,}096$
-binary patterns of $12$ bits, binned the activations of each hidden layer $Z$
-throughout training, and plotted estimates of $I(X; Z)$ and $I(Y; Z)$ for input
-$X$ and label $Y$. They observed a brief *fitting* phase in which both
-quantities rose, followed by a long *compression* phase in which $I(X; Z)$
-dropped while $I(Y; Z)$ remained high, and proposed that this compression
-explains why deep networks generalize. Later,
-:citet:`Saxe.Bansal.Dapello.ea.2018` showed that this compression phase appears
-with saturating activations like $\tanh$, but disappears with ReLU
-activations, even though ReLU networks generalize just as well.
+我们刚刚看到的两个限制——依赖坐标的直方图，以及对数样本量天花板——照亮了深度学习（deep learning）里一场著名的争论。
+:citet:`Shwartz-Ziv.Tishby.2017` 在 $12$ 比特（bit）的 $4{,}096$
+个二元模式上训练一个小分类器（classifier），在整个训练过程中对每个隐藏层（hidden layer） $Z$ 的激活分箱，并画出输入
+$X$ 与标签（label） $Y$ 的 $I(X; Z)$ 与 $I(Y; Z)$ 的估计。他们观察到一个短暂的*拟合*（fitting）阶段，两个量都上升，
+随后是一个漫长的*压缩*（compression）阶段，$I(X; Z)$
+下降而 $I(Y; Z)$ 保持很高，并提出这种压缩解释了深度网络为何泛化（generalization）。后来，
+:citet:`Saxe.Bansal.Dapello.ea.2018` 表明，这个压缩阶段在 $\tanh$ 这类饱和激活下出现，但在 ReLU
+激活下消失，尽管 ReLU 网络泛化得同样好。
 
-What was the histogram actually measuring? In a deterministic network, the
-binned activation $Z_{\textrm{bin}}$ is a deterministic function of the input
-$X$. Consequently, $H(Z_{\textrm{bin}} \mid X) = 0$, and the binned estimate
-simplifies to $I(X; Z_{\textrm{bin}}) = H(Z_{\textrm{bin}})$, simply the
-entropy of the binned activations. That quantity can never exceed the logarithm
-of the number of inputs, $\ln 4096 = 8.3$ nats, and it drops whenever distinct
-inputs collapse into the same histogram cell, exactly what happens when
-training drives saturating $\tanh$ units into the two outer bins near $\pm 1$.
-The true mutual information $I(X; Z)$ itself never moves: as long as distinct
-inputs produce distinct activations, $I(X; Z) = H(X)$ for a finite input set,
-and for continuous inputs $I(X; Z)$ is infinite
-(:numref:`subsec_mdl-mi-gaussian`). The plotted curves track how activations
-cluster across fixed bins, a property of the estimator rather than of the
-network's true mutual information (Exercise
-:exref:`ex_mdl-mutual-information-compression-phase`).
+直方图实际在度量什么？在确定性网络里，分箱后的激活 $Z_{\textrm{bin}}$ 是输入
+$X$ 的确定性函数。因此，$H(Z_{\textrm{bin}} \mid X) = 0$，
+分箱估计简化为 $I(X; Z_{\textrm{bin}}) = H(Z_{\textrm{bin}})$，不过是分箱激活的熵。那个量永远不能超过输入个数的对数，
+$\ln 4096 = 8.3$ 奈特，并且每当不同输入塌进同一个直方图格子时它就下降，而这正是训练把饱和的 $\tanh$ 单元推进 $\pm 1$ 附近两个外侧箱时所发生的。
+真正的互信息 $I(X; Z)$ 本身从不移动：只要不同输入产生不同激活，对有限输入集就有 $I(X; Z) = H(X)$，
+而对连续输入 $I(X; Z)$ 是无穷
+（:numref:`subsec_mdl-mi-gaussian`）。画出的曲线跟踪激活如何在固定箱上聚集，这是估计量的性质，而不是网络真正互信息的性质（练习
+:exref:`ex_mdl-mutual-information-compression-phase`）。
 
-## Variational Lower Bounds
+## 变分下界（Variational Lower Bounds）
 :label:`sec_mdl-mi-variational-bounds`
 
-Because counting cannot measure large mutual information in high dimensions,
-variational methods change the goal. Rather than estimating the unknown
-densities in $\log\frac{p(x, y)}{p(x)\,p(y)}$ directly, we introduce an
-auxiliary model arranged so that its expected score is guaranteed to be a
-*lower bound* on $I(X; Y)$, no matter how imperfect the model is. Training the
-model to maximize that expectation tightens the bound without ever overshooting
-$I(X; Y)$. Estimation thus becomes optimization. Its output carries two
-distinct sources of error: approximation error from the auxiliary model, which
-may fall short of the optimal one, and sampling error, because we must replace
-population expectations with finite batch averages.
+因为计数不能在高维度量大的互信息，变分方法改变了目标。我们不直接估计 $\log\frac{p(x, y)}{p(x)\,p(y)}$ 里的未知密度，而是引入一个辅助模型，
+安排得使它的期望得分（score）保证是 $I(X; Y)$ 的*下界*，无论模型有多不完善。训练模型去最大化那个期望，会收紧这个界，而从不越过
+$I(X; Y)$。于是估计变成优化（optimization）。它的输出携带两种不同的误差来源：来自辅助模型的近似误差，它可能达不到最优模型；以及抽样误差，
+因为我们必须用有限的批量平均替换总体期望。
 
-We examine four variational bounds in turn, unified in a single framework by
-:citet:`Poole.Oord.Alemi.ea.2019`. The first uses a normalized decoder
-(Barber–Agakov). The next two use an unnormalized scoring function, yielding
-the Donsker–Varadhan (DV) bound and the bound of Nguyen, Wainwright, and Jordan
-(NWJ). The fourth, InfoNCE, is important enough to merit its own section. Every
-proof relies on a single tool, Gibbs' inequality
-(:numref:`sec_mdl-information_theory`): a KL divergence is always nonnegative.
+我们依次考察四个变分界，它们由
+:citet:`Poole.Oord.Alemi.ea.2019` 统一在一个框架里。第一个使用归一化的解码器（decoder）（Barber–Agakov）。接下来两个使用未归一化（unnormalized）的打分函数，得到
+Donsker–Varadhan（DV）界，以及 Nguyen、Wainwright 与 Jordan
+的界（NWJ）。第四个，InfoNCE，重要到值得单独一节。每一个证明都依赖一件工具，Gibbs 不等式（Gibbs' inequality）
+（:numref:`sec_mdl-information_theory`）：KL 散度总是非负。
 
-### The Barber–Agakov Bound
+### Barber–Agakov 界（The Barber–Agakov Bound）
 
-The simplest variational bound replaces the unknown posterior $p(x \mid y)$ with
-a tractable model $q(x \mid y)$.
+最简单的变分界用一个易处理的模型 $q(x \mid y)$ 替换未知后验（posterior） $p(x \mid y)$。
 
-**Proposition (Barber–Agakov bound).** *For any conditional density
-$q(x \mid y)$,*
+**命题（Barber–Agakov 界）。** *对任何条件密度
+$q(x \mid y)$，*
 
 $$I(X; Y) \geq H(X) + \mathbb{E}_{(x,y) \sim P_{X,Y}}\left[\log q(x \mid y)\right],$$
 :eqlabel:`eq_mdl-ba_bound`
 
-*with equality if and only if $q(x \mid y) = p(x \mid y)$. For continuous
-$X$, the differential entropy $h(X)$ replaces $H(X)$.*
+*等号成立当且仅当 $q(x \mid y) = p(x \mid y)$。对连续的
+$X$，微分熵（differential entropy） $h(X)$ 替换 $H(X)$。*
 
-**Proof.** Starting from $I(X; Y) = H(X) - H(X \mid Y)$, we subtract the
-right-hand side of :eqref:`eq_mdl-ba_bound`:
+**证明。** 从 $I(X; Y) = H(X) - H(X \mid Y)$ 出发，我们减去 :eqref:`eq_mdl-ba_bound` 的右边：
 
 $$
 \begin{aligned}
@@ -556,72 +398,54 @@ I(X; Y) - H(X) - \mathbb{E}\left[\log q(x \mid y)\right]
 \end{aligned}
 $$
 
-The inequality follows from Gibbs' inequality applied for each $y$ and averaged
-over $P_Y$. Equality holds if and only if the KL divergence vanishes for every
-$y$, meaning $q(x \mid y) = p(x \mid y)$. $\blacksquare$
+不等式来自对每个 $y$ 应用 Gibbs 不等式，再对 $P_Y$ 取平均。等号成立当且仅当 KL 散度对每个
+$y$ 都消失，也就是 $q(x \mid y) = p(x \mid y)$。$\blacksquare$
 
-The Barber–Agakov bound :cite:`Barber.Agakov.2003` gives an
-information-theoretic reading of an encoder–decoder: if a decoder $q(x \mid y)$
-reconstructs $X$ from $Y$ with low cross-entropy, then $X$ and $Y$ must share a
-large amount of information. Its practical limitation is the term $H(X)$, which
-is usually unknown. Fortunately, $H(X)$ does not depend on $q$, so *maximizing*
-the bound over $q$ never requires knowing it. Writing
-$H(X) = -\mathbb{E}[\log p(x)]$ yields the equivalent ratio form
-$I(X; Y) \geq \mathbb{E}\left[\log \left(q(x \mid y)/p(x)\right)\right]$, which
-will be the key step in proving the InfoNCE bound.
+Barber–Agakov 界 :cite:`Barber.Agakov.2003` 给出编码器–解码器（encoder–decoder）的一种信息论读法：
+若一个解码器 $q(x \mid y)$
+以低交叉熵从 $Y$ 重建 $X$，则 $X$ 与 $Y$ 必须共享大量信息。它的实际限制是项 $H(X)$，它通常未知。幸好 $H(X)$ 不依赖 $q$，
+因此对 $q$ *最大化*这个界从不需要知道它。写下
+$H(X) = -\mathbb{E}[\log p(x)]$ 得到等价的比值形式
+$I(X; Y) \geq \mathbb{E}\left[\log \left(q(x \mid y)/p(x)\right)\right]$，
+这将是证明 InfoNCE 界的关键一步。
 
-Throughout this section, we say that a model *certifies* the value of its
-bound. Keep in mind that this certification holds at the level of population
-expectations; a finite batch average only estimates the certified value and can
-fluctuate above or below it.
+本节始终说，一个模型*认证*它的界的值。请记住，这种认证在总体期望的层次上成立；有限的批量平均只估计被认证的值，并且可以在它之上或之下涨落。
 
-A standard classifier is a familiar special case. By the symmetry of mutual
-information, we can swap $X$ and $Y$ and treat a classifier $q(y \mid x)$ as a
-decoder of the label. This recovers the loss certificate of
-:numref:`subsec_mdl-loss-certificate`: for $k$ balanced classes and held-out
-cross-entropy $L$, $I(X; Y) \geq \log k - L$. Because $L \geq 0$, a $10$-class
-classifier can never certify more than $\ln 10 = 2.30$ nats. InfoNCE will take
-the exact same form.
+标准分类器是一个熟悉的特例。由互信息的对称性，我们可以交换 $X$ 与 $Y$，并把分类器 $q(y \mid x)$ 当作标签的解码器。这恢复了
+:numref:`subsec_mdl-loss-certificate` 的损失证书：对 $k$ 个平衡类别与留出交叉熵 $L$，$I(X; Y) \geq \log k - L$。因为 $L \geq 0$，一个 $10$ 类分类器永远不能认证超过 $\ln 10 = 2.30$ 奈特。InfoNCE 将取完全相同的形式。
 
-Our Gaussian pair illustrates how much a mismatched decoder can lose. Training a
-predictor by squared error alone corresponds to a unit-variance Gaussian
-decoder $q(x \mid y) = \mathcal{N}(x; a y, 1)$. Since
-$h(X) = \tfrac{1}{2}\log(2\pi e)$, the Barber–Agakov bound evaluates to
-$\tfrac{1}{2} - \tfrac{1}{2}\mathbb{E}[(X - aY)^2] = \tfrac{1}{2} - \tfrac{1}{2}(1 - 2a\rho + a^2)$,
-which peaks at $a = \rho$ with value $\rho^2/2$. At $\rho = 0.9$, this decoder
-certifies only $0.41$ nats out of the true $0.83$, and no matter how close
-$\rho$ gets to $1$, it can never certify more than $\tfrac{1}{2}$ nat. The
-missing information is the penalty for fixing the decoder's variance at $1$
-instead of matching the true conditional variance $1 - \rho^2$ (Exercise
-:exref:`ex_mdl-mutual-information-ba-gaussian-decoder`).
+我们的高斯对说明一个不匹配的解码器能损失多少。仅用平方误差训练一个预测器，对应单位方差的高斯解码器 $q(x \mid y) = \mathcal{N}(x; a y, 1)$。
+因为
+$h(X) = \tfrac{1}{2}\log(2\pi e)$，Barber–Agakov 界求值为
+$\tfrac{1}{2} - \tfrac{1}{2}\mathbb{E}[(X - aY)^2] = \tfrac{1}{2} - \tfrac{1}{2}(1 -
+2a\rho + a^2)$，
+在 $a = \rho$ 处达到峰值，值为 $\rho^2/2$。在 $\rho = 0.9$ 时，这个解码器只认证真正 $0.83$ 中的 $0.41$ 奈特，并且无论
+$\rho$ 多么接近 $1$，它永远不能认证超过 $\tfrac{1}{2}$ 奈特。缺失的信息，是把解码器方差固定在 $1$、
+而不是匹配真正条件方差 $1 - \rho^2$ 的代价（练习
+:exref:`ex_mdl-mutual-information-ba-gaussian-decoder`）。
 
-### The Donsker–Varadhan Bound
+### Donsker–Varadhan 界（The Donsker–Varadhan Bound）
 
-Our second bound removes both requirements of Barber–Agakov: it needs neither
-$H(X)$ nor a normalized density $q$. Because mutual information is the KL
-divergence from the joint distribution to the product of its marginals
-(:numref:`sec_mdl-mutual-information`), any lower bound on KL divergence
-immediately bounds $I(X; Y)$. The Donsker–Varadhan bound achieves this using an
-arbitrary scoring function $T$, called a *critic* (as in
-:numref:`sec_mdl-f-gan-dual`), with no normalization constraint whatsoever.
+我们的第二个界去掉了 Barber–Agakov 的两项要求：它既不需要
+$H(X)$，也不需要归一化密度 $q$。因为互信息是从联合分布到其边缘之积的 KL 散度
+（:numref:`sec_mdl-mutual-information`），KL 散度的任何下界立刻给出 $I(X; Y)$ 的界。
+Donsker–Varadhan 界用一个任意打分函数 $T$ 做到这一点，称为*评论家*（critic）（如
+:numref:`sec_mdl-f-gan-dual`），完全没有归一化约束。
 
-**Proposition (Donsker–Varadhan bound).** *For distributions $P$ and $Q$ and
-any function $T$ for which $\mathbb{E}_P[T]$ is defined and
-$\mathbb{E}_Q[e^T] < \infty$,*
+**命题（Donsker–Varadhan 界）。** *对分布 $P$ 与 $Q$，以及任何使 $\mathbb{E}_P[T]$ 有定义且
+$\mathbb{E}_Q[e^T] < \infty$ 的函数 $T$，*
 
 $$D_{\textrm{KL}}(P \| Q) \geq \mathbb{E}_P[T] - \log \mathbb{E}_Q\left[e^{T}\right],$$
 :eqlabel:`eq_mdl-dv_bound`
 
-*with equality if and only if $T = \log \frac{dP}{dQ} + c$ for some constant
-$c$. When $P \ll Q$ and the divergence is finite, the supremum over $T$
-attains $D_{\textrm{KL}}(P \| Q)$, giving the Donsker–Varadhan
-representation of KL divergence* :cite:`Donsker.Varadhan.1983`.
+*等号成立当且仅当对某个常数
+$c$ 有 $T = \log \frac{dP}{dQ} + c$。当 $P \ll Q$ 且散度有限时，
+对 $T$ 的上确界达到 $D_{\textrm{KL}}(P \| Q)$，给出 KL 散度的 Donsker–Varadhan
+表示* :cite:`Donsker.Varadhan.1983`。
 
-**Proof.** If $P$ is not absolutely continuous with respect to $Q$, the
-left-hand side is infinite and the inequality is trivial. Otherwise, use the
-critic to reweight $Q$: define the *tilted distribution* $\tilde{Q}$ with
-density $\tilde{q}(x) = q(x)\, e^{T(x)} / Z$, where $Z = \mathbb{E}_Q[e^T]$ is
-the normalizing constant. Then
+**证明。** 若 $P$ 关于 $Q$ 不是绝对连续（absolutely continuous）的，左边是无穷，不等式平凡。否则，用评论家对 $Q$ 重新加权：
+定义*倾斜分布*（tilted distribution） $\tilde{Q}$，密度为 $\tilde{q}(x) = q(x)\, e^{T(x)} / Z$，
+其中 $Z = \mathbb{E}_Q[e^T]$ 是归一化常数。则
 
 $$
 \begin{aligned}
@@ -632,147 +456,111 @@ D_{\textrm{KL}}(P \| Q) - \left(\mathbb{E}_P[T] - \log Z\right)
 \end{aligned}
 $$
 
-by Gibbs' inequality. Equality holds if and only if $P = \tilde{Q}$, which
-means $p/q = e^{T}/Z$, or equivalently $T = \log(p/q) + \log Z$. $\blacksquare$
+由 Gibbs 不等式。等号成立当且仅当 $P = \tilde{Q}$，这意味着 $p/q = e^{T}/Z$，或等价地 $T = \log(p/q) + \log Z$。
+$\blacksquare$
 
-The slack in the bound is simply $D_{\textrm{KL}}(P \| \tilde{Q})$, so a critic
-is accurate precisely when tilting $Q$ by $e^T$ reproduces $P$. Notice also
-that shifting $T$ by any constant $c$ cancels between the two terms. Setting
-$P = P_{X,Y}$ and $Q = P_X \otimes P_Y$ gives a lower bound on mutual
-information for any critic $T(x, y)$:
+界的松弛不过是 $D_{\textrm{KL}}(P \| \tilde{Q})$，因此评论家准确，当且仅当用 $e^T$ 倾斜 $Q$ 能重现 $P$。还要注意，
+把 $T$ 平移任何常数 $c$，在两项之间相消。令
+$P = P_{X,Y}$ 且 $Q = P_X \otimes P_Y$，对任何评论家 $T(x, y)$ 给出互信息的一个下界：
 
 $$
 I(X; Y) \geq \mathbb{E}_{P_{X,Y}}[T] - \log \mathbb{E}_{P_X \otimes P_Y}\left[e^{T}\right],
 $$
 
-whose optimal critic is $\textrm{pmi}(x, y)$ up to an arbitrary additive
-constant. In practice, we estimate the first expectation by averaging $T$ over
-observed pairs and the second by averaging $e^T$ over mismatched pairs from the
-same minibatch. Parameterizing $T$ with a neural network yields *MINE* (mutual
-information neural estimation) :cite:`Belghazi.Baratin.Rajeshwar.ea.2018`.
+其最优评论家是 $\textrm{pmi}(x, y)$，相差一个任意加性常数。实践中，我们通过对观测对平均 $T$ 来估计第一个期望，通过对同一小批量（minibatch）
+的错配对平均 $e^T$ 来估计第二个。用神经网络参数化 $T$，得到 *MINE*（mutual information neural estimation，互信息神经估计）
+:cite:`Belghazi.Baratin.Rajeshwar.ea.2018`。
 
-### The NWJ Bound
+### NWJ 界（The NWJ Bound）
 
-Although the Donsker–Varadhan bound is tight in expectation, the logarithm
-outside $\mathbb{E}_Q[e^T]$ creates a subtle bias on minibatches. Because
-$\log$ is concave, Jensen's inequality implies that the logarithm of a batch
-average is on average smaller than the logarithm of the true expectation.
-Subtracting a smaller number pushes the batch estimate
-$\overline{T} - \log \overline{e^T}$ *upward* on average, an undesirable
-property for an estimator of a lower bound.
+尽管 Donsker–Varadhan 界在期望上是紧的，$\mathbb{E}_Q[e^T]$ 外面的对数在小批量上造成一种微妙的偏差。因为
+$\log$ 是凹的，Jensen 不等式（Jensen's inequality）意味着批量平均的对数平均小于真正期望的对数。减去一个更小的数，把批量估计
+$\overline{T} - \log \overline{e^T}$ 平均往*上*推，这对一个下界的估计量是不受欢迎的性质。
 
-We can eliminate the logarithm using the elementary tangent inequality
-$\log z \leq z/e$, which holds for all $z > 0$ with equality at $z = e$.
-Applying it to $Z = \mathbb{E}_Q[e^T]$ in :eqref:`eq_mdl-dv_bound` gives, for
-every critic $T$,
+我们可以用初等的切线不等式
+$\log z \leq z/e$ 消去对数，它对所有 $z > 0$ 成立，并在 $z = e$ 处取等。
+把它用到 :eqref:`eq_mdl-dv_bound` 里的 $Z = \mathbb{E}_Q[e^T]$，对每个评论家 $T$ 得到
 
 $$I(X; Y) \geq \mathbb{E}_{P_{X,Y}}[T] - e^{-1}\, \mathbb{E}_{P_X \otimes P_Y}\left[e^{T}\right].$$
 :eqlabel:`eq_mdl-nwj_bound`
 
-This is the *NWJ bound* :cite:`Nguyen.Wainwright.Jordan.2010`. For any fixed
-critic $T$, NWJ is never larger than DV, matching it only when $Z = e$. It is
-tight at $T^* = 1 + \textrm{pmi}$: whereas DV is invariant to adding a constant
-to the critic, NWJ pins that constant to $1$. Writing
-$e^{-1}\, \mathbb{E}_Q[e^T] = \mathbb{E}_Q[e^{T-1}]$ shows that NWJ is simply
-the general f-divergence dual bound of :numref:`sec_mdl-f-gan-dual` specialized
-to the KL divergence,
-$D_{\textrm{KL}}(P \| Q) \geq \mathbb{E}_P[T] - \mathbb{E}_Q[e^{T-1}]$,
-derived there from the convex conjugate of $u \log u$. For KL divergence,
-Donsker–Varadhan strictly sharpens that general bound.
+这就是 *NWJ 界* :cite:`Nguyen.Wainwright.Jordan.2010`。对任何固定评论家 $T$，NWJ 从不大于 DV，
+仅当 $Z = e$ 时与它相符。它在 $T^* = 1 + \textrm{pmi}$ 处是紧的：DV 对给评论家加常数不变，而 NWJ 把那个常数钉在 $1$。
+写下
+$e^{-1}\, \mathbb{E}_Q[e^T] = \mathbb{E}_Q[e^{T-1}]$ 表明，
+NWJ 不过是 :numref:`sec_mdl-f-gan-dual` 的一般 $f$-散度对偶界专门化到 KL 散度，
+$D_{\textrm{KL}}(P \| Q) \geq \mathbb{E}_P[T] - \mathbb{E}_Q[e^{T-1}]$，
+那里由 $u \log u$ 的凸共轭（convex conjugate）导出。对 KL 散度，Donsker–Varadhan 严格收紧那个一般界。
 
-Because no logarithm wraps the second expectation, evaluating
-:eqref:`eq_mdl-nwj_bound` on a minibatch yields an *unbiased* estimate of the
-lower bound. Unbiased, however, does not mean reliable. At the optimal critic,
-$e^{T^*-1} = e^{\textrm{pmi}}$ is the density ratio $p(x,y)/(p(x)p(y))$. Its
-expectation over independent pairs is $1$, but when $X$ and $Y$ are strongly
-dependent, that expectation is dominated by a tiny fraction of huge values
-mixed among many values near zero. Any batch that happens to miss those rare
-spikes severely underestimates the second term and therefore overshoots the
-bound. We will quantify and measure this behavior in
-:numref:`subsec_mdl-exact-critics`.
+因为没有对数包住第二个期望，在小批量上求值
+:eqref:`eq_mdl-nwj_bound` 得到下界的一个*无偏*（unbiased）估计。然而无偏并不意味着可靠。在最优评论家处，
+$e^{T^*-1} = e^{\textrm{pmi}}$ 是密度比 $p(x,y)/(p(x)p(y))$。它在独立对上的期望是 $1$，但当 $X$ 与 $Y$ 强烈依赖时，
+那个期望被混在许多接近零的值里的一小部分巨大值所支配。任何碰巧错过那些稀有尖峰的批量，都会严重低估第二项，从而越过该界。我们将在
+:numref:`subsec_mdl-exact-critics` 里量化并测量这一行为。
 
-## InfoNCE
+## InfoNCE（InfoNCE）
 :label:`sec_mdl-infonce`
 
-### The Contrastive Loss
+### 对比损失（The Contrastive Loss）
 
-Because the exponential term $e^T$ in the DV and NWJ bounds is unnormalized, a
-single extreme pair can dominate an entire batch. InfoNCE avoids this
-instability by normalizing *within* the batch, forcing the candidates to compete
-against one another. Specifically, we draw one *positive* pair
-$(x, y^+) \sim P_{X,Y}$, calling $x$ the *anchor*, together with $N - 1$
-*negatives* $y_2, \ldots, y_N$ drawn independently from the marginal $P_Y$. We
-score all $N$ candidates with a critic $T(x, y)$ and pass the scores through a
-softmax to predict which candidate is the true partner. The *InfoNCE loss*
-:cite:`Oord.Li.Vinyals.2018` is the resulting cross-entropy:
+因为 DV 与 NWJ 界里的指数项 $e^T$ 未归一化，一对极端的对就能支配整个批量。InfoNCE 通过在批量*内部*归一化来避免这种不稳定，迫使候选彼此竞争。具体地，
+我们抽取一个*正例*（positive）对
+$(x, y^+) \sim P_{X,Y}$，称 $x$ 为*锚点*（anchor），连同 $N - 1$ 个从边缘 $P_Y$ 独立抽出的*负例*（negative）
+$y_2, \ldots, y_N$。我们用评论家 $T(x, y)$ 给全部 $N$ 个候选打分，并把得分送进 softmax，以预测哪个候选是真正的搭档。
+*InfoNCE 损失*
+:cite:`Oord.Li.Vinyals.2018` 就是所得的交叉熵：
 
 $$\mathcal{L}_{\textrm{NCE}} = -\mathbb{E}\left[\log \frac{e^{T(x, y^+)}}{e^{T(x, y^+)} + \sum_{j=2}^{N} e^{T(x, y_j)}}\right],$$
 :eqlabel:`eq_mdl-infonce_def`
 
-where the expectation runs over both the positive pair and the $N - 1$
-negatives. The corresponding mutual information estimate subtracts this loss
-from $\log N$:
+其中期望既对正例对也对 $N - 1$ 个负例。相应的互信息估计从这个损失里减去 $\log N$：
 
 $$\hat{I}_{\textrm{NCE}} = \log N - \mathcal{L}_{\textrm{NCE}}.$$
 :eqlabel:`eq_mdl-infonce_est`
 
-Some papers write the denominator as an average
-$\frac{1}{N}\sum_{j=1}^N e^{T(x, y_j)}$, in which case the expected log ratio
-directly equals $\hat{I}_{\textrm{NCE}}$. Conceptually, $\mathcal{L}_{\textrm{NCE}}$
-is simply an $N$-class cross-entropy whose classes are the other examples in the
-batch rather than fixed labels. This is the training objective behind CPC,
-SimCLR, and CLIP
-:cite:`Oord.Li.Vinyals.2018,Chen.Kornblith.Norouzi.ea.2020,radford2021learning`,
-where $x$ and $y$ are two views or two modalities of the same example and the
-remaining examples in the batch serve as negatives.
+有些论文把分母写成平均
+$\frac{1}{N}\sum_{j=1}^N e^{T(x, y_j)}$，这时期望对数比直接等于 $\hat{I}_{\textrm{NCE}}$。概念上，
+$\mathcal{L}_{\textrm{NCE}}$
+不过是一个 $N$ 类交叉熵，其类别是批量里的其他例子，而不是固定标签。这就是对比预测编码（contrastive predictive coding, CPC）、
+SimCLR 与 CLIP 背后的训练目标
+:cite:`Oord.Li.Vinyals.2018,Chen.Kornblith.Norouzi.ea.2020,radford2021learning`，
+其中 $x$ 与 $y$ 是同一例子的两个视图或两种模态（modality），批量里其余例子充当负例。
 
-![The InfoNCE task. Left: an anchor $x$ is scored by the critic against its positive partner $y^+$, drawn jointly with it, and $N-1$ negatives drawn independently from the marginal; the rays carry the scores $T(x, y_j)$. Right: a softmax over the $N$ scores must identify the positive. The resulting cross-entropy certifies $I(X;Y) \geq \log N - \mathcal{L}_{\textrm{NCE}}$, a bound that can never exceed $\log N$.](../img/mdl-it-infonce-pos-neg.svg)
+![InfoNCE 任务。左：锚点 $x$ 由评论家对照它的正例搭档 $y^+$（与它联合抽出）以及从边缘独立抽出的 $N-1$ 个负例打分；射线携带得分 $T(x, y_j)$。右：对 $N$ 个得分的 softmax 必须认出正例。所得交叉熵认证 $I(X;Y) \geq \log N - \mathcal{L}_{\textrm{NCE}}$，这个界永远不能超过 $\log N$。](../img/mdl-it-infonce-pos-neg.svg)
 :label:`fig_mdl-infonce-pos-neg`
 
-:numref:`fig_mdl-infonce-pos-neg` illustrates the setup. In the smallest
-nontrivial case, $N = 2$, the model faces a single negative and the loss
-reduces to binary cross-entropy: telling the true partner from one distractor.
-Even a perfect model can then demonstrate only that it chose the right option
-out of two, so the estimate is capped at $\ln 2 = 0.69$ nats.
+:numref:`fig_mdl-infonce-pos-neg` 画出这一设置。在最小的非平凡情形 $N = 2$，模型面对单个负例，损失化为二元交叉熵（binary cross-entropy）：把真正的搭档与一个干扰项（distractor）区分开。即便一个完美模型，那时也只能证明它从两个选项里选对了，因此估计被封顶在 $\ln 2 = 0.69$ 奈特。
 
-### The InfoNCE Bound
+### InfoNCE 界（The InfoNCE Bound）
 
-The following proposition confirms that minimizing the InfoNCE loss certifies a
-lower bound on mutual information, and shows where the $\log N$ ceiling comes
-from :cite:`Poole.Oord.Alemi.ea.2019`.
+下面的命题确认，最小化 InfoNCE 损失认证互信息的一个下界，并表明 $\log N$ 天花板从何而来 :cite:`Poole.Oord.Alemi.ea.2019`。
 
-**Proposition (InfoNCE bound).** *For any measurable critic $T$ and any
-$N \geq 1$,*
+**命题（InfoNCE 界）。** *对任何可测（measurable）评论家 $T$ 以及任何
+$N \geq 1$，*
 
 $$I(X; Y) \geq \log N - \mathcal{L}_{\textrm{NCE}}.$$
 :eqlabel:`eq_mdl-infonce_bound`
 
-*Moreover, the right-hand side is at most $\log N$.*
+*此外，右边至多是 $\log N$。*
 
-**Proof.** Label the candidates $y_1 = y^+, y_2, \ldots, y_N$ and collect them
-into a single random bag $V = (Y_1, \ldots, Y_N)$, where the negatives
-$Y_{2:N}$ are independent of $(X, Y_1)$. The strategy is to replace $Y$ with
-the bag $V$, construct a normalized conditional distribution over bags given
-$X$, and invoke the Barber–Agakov bound.
+**证明。** 把候选标为 $y_1 = y^+, y_2, \ldots, y_N$，并把它们收进一个随机袋（bag） $V = (Y_1, \ldots, Y_N)$，
+其中负例
+$Y_{2:N}$ 独立于 $(X, Y_1)$。策略是用袋 $V$ 替换 $Y$，构造给定 $X$ 时袋上的一个归一化条件分布，并援引 Barber–Agakov 界。
 
-*Step 1: independent negatives add no information.* By the chain rule for
-mutual information (:numref:`sec_mdl-mutual-information`),
-$I(X; Y_1, Y_{2:N}) = I(X; Y_1) + I(X; Y_{2:N} \mid Y_1)$. Because $Y_{2:N}$ is
-independent of $(X, Y_1)$, it remains independent of $X$ given $Y_1$. The
-second term is therefore $0$, giving $I(X; V) = I(X; Y)$.
+*步骤 1：独立负例不增加信息。* 由互信息的链式法则（chain rule）
+（:numref:`sec_mdl-mutual-information`），
+$I(X; Y_1, Y_{2:N}) = I(X; Y_1) + I(X; Y_{2:N} \mid Y_1)$。因为 $Y_{2:N}$
+独立于 $(X, Y_1)$，给定 $Y_1$ 后它仍独立于 $X$。因此第二项是 $0$，得到 $I(X; V) = I(X; Y)$。
 
-*Step 2: the softmax ratio defines a normalized model.* Here is the key
-calculation. Define the rescaled softmax score
+*步骤 2：softmax 比定义一个归一化模型。* 这是关键计算。定义重新缩放的 softmax 得分
 
 $$
 \gamma(x, v) = \frac{e^{T(x, y_1)}}{\frac{1}{N}\sum_{j=1}^N e^{T(x, y_j)}},
 $$
 
-which takes values in $(0, N]$. Let $p(v)$ be the distribution of a bag of $N$
-independent draws from $P_Y$, including the first slot. Because all $N$ entries
-are i.i.d., permuting them leaves $p(v)$ unchanged. Consequently, all $N$
-ratios $e^{T(x, Y_i)} / \left(\frac{1}{N}\sum_j e^{T(x, Y_j)}\right)$ have the
-same expectation under $p(v)$, and for every fixed $x$ we have
+它取值于 $(0, N]$。令 $p(v)$ 为从 $P_Y$ 独立抽取 $N$ 次（包括第一个槽位）所成袋的分布。因为全部 $N$ 个条目独立同分布（i.i.d.），
+置换它们不改变 $p(v)$。因此，全部 $N$ 个比 $e^{T(x, Y_i)} / \left(\frac{1}{N}\sum_j e^{T(x,
+Y_j)}\right)$ 在 $p(v)$ 下有相同期望，并且对每个固定的 $x$ 我们有
 
 $$
 \begin{aligned}
@@ -782,13 +570,10 @@ $$
 \end{aligned}
 $$
 
-Thus $q(v \mid x) = p(v)\, \gamma(x, v)$ is a valid conditional probability
-distribution over bags.
+于是 $q(v \mid x) = p(v)\, \gamma(x, v)$ 是袋上一个有效的条件概率分布。
 
-*Step 3: apply Barber–Agakov to the bag.* Because $Y_1$ has marginal $P_Y$ and
-is independent of $Y_{2:N}$, the marginal distribution of $V$ is also $p(v)$.
-Applying the ratio form of :eqref:`eq_mdl-ba_bound` to $(X, V)$ with the roles
-of the two variables swapped (using the symmetry of $I$) gives
+*步骤 3：对袋应用 Barber–Agakov。* 因为 $Y_1$ 有边缘 $P_Y$ 且独立于 $Y_{2:N}$，$V$ 的边缘分布也是 $p(v)$。
+把 :eqref:`eq_mdl-ba_bound` 的比值形式用到 $(X, V)$，并交换两个变量的角色（用 $I$ 的对称性），得到
 
 $$
 I(X; V) \geq \mathbb{E}_{p(x, v)}\left[\log \frac{q(v \mid x)}{p(v)}\right]
@@ -796,63 +581,46 @@ I(X; V) \geq \mathbb{E}_{p(x, v)}\left[\log \frac{q(v \mid x)}{p(v)}\right]
 = \log N - \mathcal{L}_{\textrm{NCE}}.
 $$
 
-The final equality holds because $\log \gamma$ equals $\log N$ plus the
-log-softmax probability assigned to the positive. Combining this with Step 1
-proves the bound. Finally, since the softmax probability of the positive cannot
-exceed $1$, we have $\mathcal{L}_{\textrm{NCE}} \geq 0$, and hence the
-right-hand side is at most $\log N$. $\blacksquare$
+最后的等式成立，因为 $\log \gamma$ 等于 $\log N$ 加上赋给正例的对数 softmax 概率。把它与步骤 1 合在一起，就证明了该界。最后，
+因为正例的 softmax 概率不能超过 $1$，我们有 $\mathcal{L}_{\textrm{NCE}} \geq 0$，从而右边至多是 $\log N$。
+$\blacksquare$
 
-Intuitively, picking the true partner out of $N$ candidates, even with zero
-error, demonstrates at most $\log N$ nats: the information contained in a
-single choice among $N$ alternatives. No critic can squeeze more information
-out of that task, just as a $10$-class classifier could never certify more than
-$\ln 10$ nats. Increasing $N$ raises the ceiling, which is one motivation
-given for the large batches of contrastive methods such as CPC, SimCLR, and
-CLIP. It is not the whole story: as we will see at the end of the section, a
-tighter bound is not what makes a representation good. The loss is
-minimized by any critic of the form $T^*(x, y) = \textrm{pmi}(x, y) + c(x)$,
-where $c(x)$ is an arbitrary function of the anchor alone (Exercise
-:exref:`ex_mdl-mutual-information-optimal-critic`).
+直观上，即便零误差地从 $N$ 个候选里挑出真正的搭档，也至多证明 $\log N$ 奈特：在 $N$ 个备选中作一次选择所含的信息。没有任何评论家能从那个任务里挤出更多信息，
+正如一个 $10$ 类分类器永远不能认证超过
+$\ln 10$ 奈特。增大 $N$ 抬高天花板，这是 CPC、SimCLR 与 CLIP 这类对比方法使用大批量的一个动机。这不是全部故事：正如我们将在本节末尾看到的，
+更紧的界并不是使表征变好的原因。任何形如 $T^*(x, y) = \textrm{pmi}(x, y) + c(x)$ 的评论家都最小化该损失，
+其中 $c(x)$ 是只依赖锚点的任意函数（练习
+:exref:`ex_mdl-mutual-information-optimal-critic`）。
 
-### The Ceiling with an Exact Critic
+### 精确评论家下的天花板（The Ceiling with an Exact Critic）
 :label:`subsec_mdl-infonce-ceiling`
 
-One might naturally expect that with the exact critic $T = \textrm{pmi}$,
-$\hat{I}_{\textrm{NCE}}$ tracks the true $I(X; Y)$ all the way up to $\log N$
-and then flattens out at a sharp corner. Substituting $T = \textrm{pmi}$ into
-:eqref:`eq_mdl-infonce_est` reveals a softer, and more sobering, behavior:
+人们自然会期望，在精确评论家 $T = \textrm{pmi}$ 下，
+$\hat{I}_{\textrm{NCE}}$ 一路跟踪真正的 $I(X; Y)$ 直到 $\log N$，然后在一个尖角处持平。
+把 $T = \textrm{pmi}$ 代入
+:eqref:`eq_mdl-infonce_est`，揭示一种更软、也更清醒的行为：
 
 $$\hat{I}_{\textrm{NCE}} = I(X; Y) - \mathbb{E}\left[\log \frac{1}{N}\sum_{j=1}^N e^{\textrm{pmi}(x, y_j)}\right].$$
 
-The estimate equals the true mutual information minus a slack term, which is
-nonnegative by the proposition. We can estimate the size of this slack with a
-quick back-of-the-envelope calculation. Inside the logarithm sits an average of
-$N$ terms: the $N - 1$ negatives are independent of $x$, so each has mean $1$
-(the second identity we checked at the start of the section), contributing
-roughly $1$ to the average; meanwhile, the positive contributes
-$e^{\textrm{pmi}(x, y^+)}/N$, which is roughly $e^I / N$ for a typical pair.
-Replacing the random average by this typical value yields
+估计等于真正的互信息减去一个松弛项，由命题它是非负的。我们可以用一次快速的粗略估算来估计这份松弛的大小。对数里面坐着 $N$ 项的平均：$N - 1$ 个负例独立于 $x$，
+因此每一个的均值是 $1$（本节开头核验过的第二条恒等式），对平均贡献大约 $1$；同时，正例贡献
+$e^{\textrm{pmi}(x, y^+)}/N$，对典型的一对大约是 $e^I / N$。
+用这个典型值替换随机平均，得到
 
 $$\hat{I}_{\textrm{NCE}} \approx I - \log\left(1 + \frac{e^I}{N}\right) = -\log\left(e^{-I} + \frac{1}{N}\right).$$
 :eqlabel:`eq_mdl-infonce-smooth-min`
 
-The right-hand side is a smooth minimum of $I$ and $\log N$. It tracks $I$
-closely when $e^I \ll N$, approaches $\log N$ when $e^I \gg N$, and bends well
-below both in the transition region: right at $I = \log N$, it reads
-$\log N - \log 2$, falling $0.69$ nats short. Our initial guess forgot that the
-positive sits inside its own denominator alongside negatives that average $1$;
-the positive dominates the denominator only once $e^I$ greatly exceeds $N$.
+右边是 $I$ 与 $\log N$ 的一个光滑最小值（smooth minimum）。当 $e^I \ll N$ 时它紧跟 $I$，
+当 $e^I \gg N$ 时它接近 $\log N$，而在过渡区它弯到两者之下很远：正好在 $I = \log N$ 处，它读作
+$\log N - \log 2$，短了 $0.69$ 奈特。我们最初的猜测忘了正例坐在它自己的分母里，旁边还有平均为 $1$ 的负例；只有当 $e^I$ 大大超过 $N$ 时，
+正例才支配分母。
 
-Because replacing a heavy-tailed average with its mean is a rough heuristic, we
-should check :eqref:`eq_mdl-infonce-smooth-min` empirically. For $N = 128$ and
-$I = 4$, it predicts $3.6$ nats even though the ceiling $\ln 128 = 4.85$ still
-looks comfortably far away. Below, we score all $N \times N$ pairs in a batch
-simultaneously: row $i$ pairs anchor $x_i$ with every $y_j$, so its diagonal
-entry is the positive and the $N - 1$ off-diagonal entries are its negatives.
-Although the rows share candidates, the bound remains valid (Exercise
-:exref:`ex_mdl-mi-estimation-in-batch-negatives`). Let us sweep $I(X; Y)$ for
-$N = 16$, $128$, and $1024$ (ceilings $2.77$, $4.85$, and $6.93$ nats) and
-compare the empirical estimates against the truth.
+因为用均值替换一个重尾（heavy-tailed）平均是粗糙的启发式，我们应该经验地检查 :eqref:`eq_mdl-infonce-smooth-min`。
+对 $N = 128$ 与
+$I = 4$，它预测 $3.6$ 奈特，尽管天花板 $\ln 128 = 4.85$ 看起来仍然舒适地远。下面，我们同时给一个批量里全部 $N \times N$ 对打分：
+第 $i$ 行把锚点 $x_i$ 与每一个 $y_j$ 配对，因此它的对角元是正例，$N - 1$ 个非对角元是它的负例。尽管各行共享候选，
+该界仍然有效（练习
+:exref:`ex_mdl-mi-estimation-in-batch-negatives`）。让我们对 $N = 16$、$128$ 与 $1024$（天花板 $2.77$、$4.85$ 与 $6.93$ 奈特）扫过 $I(X; Y)$，并把经验估计与真值比较。
 
 ```{.python .input #mutual-information-log-n-ceiling}
 def infonce_bound(f):
@@ -881,84 +649,61 @@ for I in (1, 4, 7):
                                      for N, e in zip(Ns, ests[:, k])))
 ```
 
-None of the curves has a sharp corner. Each peels away from the diagonal early
-and bends smoothly toward its ceiling, with all nine printed values falling
-within $0.1$ nat of :eqref:`eq_mdl-infonce-smooth-min`. At $I = 1$, every batch
-size lands within about $0.1$ nat of the truth. By $I = 4$, a batch of $128$
-reports only $3.7$ nats, and even $N = 1024$ begins to lag slightly behind. At
-$I = 7$, just past its ceiling of $6.93$, $N = 1024$ reports only $6.3$.
+没有一条曲线有尖角。每一条都早早离开对角线，并光滑地弯向它的天花板，九个印出的值全部落在 :eqref:`eq_mdl-infonce-smooth-min` 的 $0.1$
+奈特以内。在 $I = 1$ 时，每个批量大小都落在真值大约 $0.1$ 奈特以内。到 $I = 4$，大小为 $128$ 的批量只报告 $3.7$ 奈特，
+即便 $N = 1024$ 也开始略微落后。在
+$I = 7$，刚过它 $6.93$ 的天花板，$N = 1024$ 只报告 $6.3$。
 
-Two exact facts explain why this happens. First, the average inside the
-logarithm is at least the positive's own term $e^{\textrm{pmi}(x, y^+)}/N$, so
-the slack is at least $\mathbb{E}[\textrm{pmi}(x, y^+)] - \log N = I - \log N$,
-recovering the $\log N$ ceiling. Second, the slack disappears only in the limit
-$N \to \infty$ (Exercise :exref:`ex_mdl-mutual-information-optimal-critic`). The
-hard ceiling $\log N$ is merely the crudest symptom of this finite-batch slack.
+两个精确事实解释了为何如此。第一，对数里面的平均至少是正例自己的项 $e^{\textrm{pmi}(x, y^+)}/N$，
+因此松弛至少是 $\mathbb{E}[\textrm{pmi}(x, y^+)] - \log N = I - \log N$，
+恢复了 $\log N$ 天花板。第二，松弛只在极限
+$N \to \infty$ 时消失（练习 :exref:`ex_mdl-mutual-information-optimal-critic`）。
+硬天花板 $\log N$ 不过是这种有限批量松弛最粗糙的症状。
 
-This smooth compression also makes the estimate difficult to invert. With
-$N = 128$, a reading of $3.7$ corresponds to $4$ nats and a reading near $4.75$
-corresponds to $7$ nats, squeezing every true value from $4$ nats to infinity
-into the top $1.2$ nats of the scale.
+这种光滑压缩也使估计难以反演。在
+$N = 128$ 时，读数 $3.7$ 对应 $4$ 奈特，而接近 $4.75$ 的读数对应 $7$ 奈特，把从 $4$ 奈特到无穷的每一个真值，
+挤进尺度顶端的 $1.2$ 奈特。
 
-Image classification puts these numbers in perspective. Suppose two views of an
-image each determine its class among $1{,}000$ balanced categories. Because the
-label is a function of either view, the data-processing inequality
-(:numref:`subsec_mdl-dpi`) implies that the two views share at least the
-entropy of the label, $\ln 1000 = 6.91$ nats. An InfoNCE loss with $N = 128$
-candidates can never certify anything close to that, and even with $N = 1024$
-the estimate reads only $6.3$ when the true shared information is $7$. Whether
-two views retain enough information for fine-grained classification simply
-cannot be read off such a number.
+图像分类（image classification）把这些数字放进视野。假设一张图像的两个视图各自在 $1{,}000$ 个平衡类别中确定它的类别。因为标签是任一视图的函数，
+数据处理不等式
+（:numref:`subsec_mdl-dpi`）意味着两个视图至少共享标签的熵，$\ln 1000 = 6.91$ 奈特。带 $N = 128$
+个候选的 InfoNCE 损失永远不能认证接近那个值的任何东西，即便 $N = 1024$，当真共享信息是 $7$ 时估计也只读作 $6.3$。
+两个视图是否保留了足够信息以做细粒度分类，并不能从这样一个数读出来。
 
-### Exact Critics Compared
+### 精确评论家的比较（Exact Critics Compared）
 :label:`subsec_mdl-exact-critics`
 
-We can now compare DV, NWJ, and InfoNCE on equal footing: batch size $N = 128$,
-each given the exact optimal critic $T^* = 1 + \textrm{pmi}$ (adding a constant
-leaves InfoNCE unchanged). DV and NWJ draw their independent pairs from the $N$
-mismatched pairs of the batch, and the heavy-tailed behavior we noted earlier
-lets us predict what will happen before running a single line of code.
+现在我们可以在同等条件下比较 DV、NWJ 与 InfoNCE：批量大小 $N = 128$，
+每一个都给定精确最优评论家 $T^* = 1 + \textrm{pmi}$（加一个常数不改变 InfoNCE）。DV 与 NWJ 从批量的 $N$ 个错配对抽取它们的独立对，
+而我们先前注意到的重尾行为，让我们在运行任何一行代码之前就能预测会发生什么。
 
-A typical joint pair has pmi close to $I$. Under the product distribution
-$P_X \otimes P_Y$, such a pair occurs with probability roughly $e^{-I}$, since
-$p(x)\,p(y) = p(x, y)\,e^{-\textrm{pmi}}$. In other words, roughly one
-mismatched pair in $e^I$ looks plausible enough to pass for a genuine pair.
-Each of these *rare pairs* carries a huge weight $e^{\textrm{pmi}} \approx e^I$,
-and together they account for the entire expectation $\mathbb{E}[e^{\textrm{pmi}}] = 1$.
-A batch of size $N$ contains roughly $N e^{-I}$ such pairs on average: about
-six at $I = 3$, two at $I = 4$, and only $0.3$ at $I = 6$.
+典型的联合对有接近 $I$ 的点互信息。在乘积分布
+$P_X \otimes P_Y$ 下，这样一对以大约 $e^{-I}$ 的概率出现，因为
+$p(x)\,p(y) = p(x, y)\,e^{-\textrm{pmi}}$。换句话说，大约每 $e^I$ 个错配对里有一个看起来足够可信，可以冒充真正的对。
+这些*稀有对*每一个都携带巨大权重 $e^{\textrm{pmi}} \approx e^I$，
+合在一起它们占满整个期望 $\mathbb{E}[e^{\textrm{pmi}}] = 1$。
+大小为 $N$ 的批量平均大约含有 $N e^{-I}$ 个这样的对：在 $I = 3$ 时大约六个，在 $I = 4$ 时两个，在 $I = 6$ 时只有 $0.3$。
 
-As long as a batch contains several rare pairs, its sample average of
-$e^{\textrm{pmi}}$ stays near $1$ and all three bounds should agree. Once the
-expected count $N e^{-I}$ drops below $1$, most batches contain no rare pairs
-at all. Call such a batch *starved*. On a starved batch, the average of
-$e^{\textrm{pmi}}$ is close to zero: NWJ then reports the batch mean of $T^*$
-minus almost nothing (about $I + 1$, one nat too high), while DV subtracts the
-logarithm of a tiny number and overshoots by many nats.
+只要一个批量含有若干稀有对，它对 $e^{\textrm{pmi}}$ 的样本平均就停在 $1$ 附近，三个界应当一致。一旦期望计数 $N e^{-I}$ 降到 $1$ 以下，
+大多数批量根本不含稀有对。称这样的批量为*饥饿*（starved）。在饥饿批量上，$e^{\textrm{pmi}}$ 的平均接近零：
+于是 NWJ 报告 $T^*$ 的批量均值减去几乎什么都没有（大约 $I + 1$，高了一奈特），而 DV 减去一个很小的数的对数，越过许多奈特。
 
-Because NWJ is unbiased, something must balance those starved batches. That
-counterweight is a *hit* batch, one that happens to contain a mismatched pair
-with $e^{\textrm{pmi}} \geq N$. A single such pair adds at least $1$ to the
-batch mean of $e^{\textrm{pmi}}$ and drags NWJ down by at least a nat, leaving
-it near $I$ or occasionally far below. At $I = 6$, a rare pair has
-$e^{\textrm{pmi}} \approx e^6 = 403 > N$, so every batch that contains one is a
-hit batch. With an average of $0.3$ rare pairs per batch, roughly one batch in
-four should be hit, while most of the remaining batches are starved.
+因为 NWJ 是无偏的，必须有什么来平衡那些饥饿批量。那个配重是一个*命中*（hit）批量，它碰巧含有一个 $e^{\textrm{pmi}} \geq N$ 的错配对。
+单独这样一个对至少给 $e^{\textrm{pmi}}$ 的批量均值加上 $1$，并把 NWJ 往下拖至少一奈特，使它停在 $I$ 附近，或偶尔远低于它。在 $I = 6$ 时，
+一个稀有对有
+$e^{\textrm{pmi}} \approx e^6 = 403 > N$，因此每一个含有它的批量都是命中批量。平均每个批量 $0.3$ 个稀有对，
+大约四个批量里有一个应当命中，而其余大多数批量是饥饿的。
 
-InfoNCE behaves completely differently. Because it normalizes within the batch,
-a convincing negative affects at most one row of the softmax. It should stay
-steady right where :eqref:`eq_mdl-infonce-smooth-min` predicts, around $4.6$
-nats at $I = 6$. Notice that the crossover $N e^{-I} \approx 1$ occurs at
-$I \approx \ln N$. The logarithm of the batch size limits DV and NWJ just as
-much as it limits InfoNCE; DV and NWJ simply hide that limit behind exploding
-variance instead of a visible ceiling.
+InfoNCE 的行为完全不同。因为它在批量内部归一化，一个令人信服的负例至多影响 softmax 的一行。
+它应当稳稳停在 :eqref:`eq_mdl-infonce-smooth-min` 所预测的地方，在 $I = 6$ 时大约 $4.6$
+奈特。注意交叉点 $N e^{-I} \approx 1$ 出现在
+$I \approx \ln N$。批量大小的对数限制 DV 与 NWJ，正如它限制 InfoNCE 一样；DV 与 NWJ 只是把那个限制藏在爆炸的方差后面，
+而不是一个可见的天花板。
 
-Let us test these predictions by drawing $200$ batches at each level of $I$.
-Because heavy-tailed distributions distort sample means and standard
-deviations, we report the median and interquartile range for each bound, along
-with the sample mean for NWJ. The final two columns track the fraction of
-starved batches (mean $e^{\textrm{pmi}} < 0.1$) and the fraction of hit batches
-($\max e^{\textrm{pmi}} \geq N$), and the plot compares the three medians.
+让我们在每个 $I$ 水平上抽取 $200$ 个批量来检验这些预测。因为重尾分布会扭曲样本均值与标准差，我们对每个界报告中位数（median）
+与四分位距（interquartile range），并对 NWJ 报告样本均值。
+最后两列跟踪饥饿批量的比例（错配对上 $e^{\textrm{pmi}}$ 的均值 $< 0.1$）与命中批量的比例
+（$\max e^{\textrm{pmi}} \geq N$），图则比较三个中位数。
 
 ```{.python .input #mutual-information-perfect-critic-bounds}
 def quartiles(a):
@@ -994,47 +739,31 @@ d2l.plot(true_mi, [*np.array(medians).T, true_mi, [np.log(N)] * len(true_mi)],
          legend_loc='outside')
 ```
 
-Up to $I = 3$, all three medians stay within about $0.2$ nat of the truth,
-almost no batch is starved or hit, and InfoNCE displays the tightest spread.
-Beyond that point, starved batches appear right on schedule: at most about one
-in ten at $I = 4$, roughly a third at $I = 5$, and more than half at $I = 6$.
+直到 $I = 3$，三个中位数都保持在真值大约 $0.2$ 奈特以内，几乎没有批量饥饿或命中，而 InfoNCE 显示最紧的散布。过了那一点，饥饿批量准时出现：
+在 $I = 4$ 时至多大约十个里有一个，在 $I = 5$ 时大约三分之一，在 $I = 6$ 时超过一半。
 
-In the $I = 6$ row, NWJ's median climbs to about $7 = I + 1$ with its upper
-quartile sitting right on top of it, meaning that half of all batches overshoot
-by roughly a full nat. The quarter or so of hit batches drag the sample mean
-back to within about half a nat of $6$. DV fares even worse: its median sits
-several nats above the truth, and its upper quartile reaches into the tens,
-sending its curve right off the top of the plot. InfoNCE, by contrast, reads a
-rock-steady $4.6$ nats with an interquartile range under $0.1$.
+在 $I = 6$ 那一行，NWJ 的中位数爬到大约 $7 = I + 1$，其上四分位数正好坐在它上面，意味着全部批量的一半大约越过整整一奈特。
+大约四分之一的命中批量把样本均值拉回到 $6$ 的大约半奈特以内。DV 更糟：它的中位数坐在真值之上好几个奈特，其上四分位数伸进几十，把它的曲线直接送出图的顶端。相比之下，
+InfoNCE 读作稳如磐石的 $4.6$ 奈特，四分位距低于 $0.1$。
 
-We can also calculate NWJ's spread analytically. Its mismatched-pair term is a
-batch average of $e^{\textrm{pmi}}$, whose variance is $(e^{2I} - 1)/N$. At
-$I = 6$ and $N = 128$, that works out to a standard deviation of $36$ nats,
-driven by extreme hit batches so rare that $200$ draws rarely contain one
-(Exercise :exref:`ex_mdl-mi-estimation-heavy-tails`).
+我们也可以解析地计算 NWJ 的散布。它的错配对项是 $e^{\textrm{pmi}}$ 的批量平均，其方差是 $(e^{2I} - 1)/N$。在
+$I = 6$ 与 $N = 128$ 时，这算出标准差 $36$ 奈特，由如此稀有的极端命中批量驱动，以至于 $200$ 次抽取很少含有一个
+（练习 :exref:`ex_mdl-mi-estimation-heavy-tails`）。
 
-None of this contradicts the variational inequalities, which hold for
-population expectations. Rather, it shows how variational bounds reconcile with
-the distribution-free limit of :numref:`subsec_mdl-mi-distribution-free`.
-InfoNCE cannot exceed $\log N$ (with $N$ at most the sample size), so it obeys
-the logarithmic limit by construction. DV and NWJ are free to report larger
-numbers, but whenever they do, their batch estimates cease to be reliable
-lower bounds.
+这一切都不与变分不等式矛盾，那些不等式对总体期望成立。相反，它表明变分界如何与 :numref:`subsec_mdl-mi-distribution-free`
+的无分布假设极限调和。
+InfoNCE 不能超过 $\log N$（$N$ 至多是样本量），因此它按构造服从对数极限。DV 与 NWJ 可以报告更大的数，但每当它们这样做时，
+它们的批量估计就不再是可靠的下界。
 
-### Training a Critic
+### 训练一个评论家（Training a Critic）
 :label:`subsec_mdl-infonce-learned-critic`
 
-In real applications we do not know the true pmi, so the critic must be
-learned from data. When a contrastive loss reports less than the true mutual
-information, how do we tell whether the shortfall comes from an imperfect
-critic or from the slack of the bound itself? To answer this, let us train a
-dual-encoder critic of the exact form used by CLIP and SimCLR: two small
-networks $g, h : \mathbb{R} \to \mathbb{R}^{16}$ embed $x$ and $y$, and the
-critic is their inner product $T(x, y) = g(x)^\top h(y)$. Computing all
-$N \times N$ scores for a batch then takes just one matrix multiplication of
-the two embedding matrices, reducing $N^2$ network evaluations to $2N$. We
-generate two disjoint pools of $4{,}096$ pairs at $\rho = 0.99$ (true
-information $1.96$ nats), one for training and one for evaluation.
+在真实应用里我们不知道真正的点互信息，因此评论家必须从数据中学到。当一个对比损失报告的值低于真正的互信息时，我们如何分辨缺口来自不完善的评论家，还是来自界本身的松弛？为回答这一点，
+让我们训练一个 CLIP 与 SimCLR 所用精确形式的双编码器（dual-encoder）评论家：
+两个小网络 $g, h : \mathbb{R} \to \mathbb{R}^{16}$ 把 $x$ 与 $y$ 映成嵌入（embedding），
+评论家是它们的内积（inner product） $T(x, y) = g(x)^\top h(y)$。于是计算一个批量的全部
+$N \times N$ 个得分，只需两个嵌入矩阵的一次矩阵乘法，把 $N^2$ 次网络求值降到 $2N$。我们在 $\rho = 0.99$（真正信息 $1.96$ 奈特）
+生成两池互不相交的 $4{,}096$ 对，一池用于训练，一池用于评估。
 
 ```{.python .input #mdl-mi-estimation-training-a-critic-1}
 rho, n_pool = 0.99, 4096
@@ -1042,10 +771,9 @@ x_tr, y_tr = (a.astype(np.float32) for a in gauss_pair(rng, rho, n_pool))
 x_ev, y_ev = (a.astype(np.float32) for a in gauss_pair(rng, rho, n_pool))
 ```
 
-Each encoder is a multilayer perceptron with two hidden layers of $64$ ReLU
-units and Glorot-uniform initialization. On the resulting $N \times N$ score
-matrix, the InfoNCE loss is simply standard multi-class cross-entropy where the
-target class for row $i$ is $i$, the index of its diagonal positive pair.
+每个编码器是一个多层感知机（multilayer perceptron），有两个 $64$ 个 ReLU
+单元的隐藏层，以及 Glorot 均匀初始化（Glorot-uniform initialization）。在所得 $N \times N$ 得分矩阵上，
+InfoNCE 损失不过是标准的多类交叉熵，其中第 $i$ 行的目标类别是 $i$，即它对角正例对的编号。
 
 ```{.python .input #mdl-mi-estimation-training-a-critic-2}
 #@tab mxnet
@@ -1147,9 +875,8 @@ key_g, key_h = jax.random.split(jax.random.key(int(rng.integers(2**31))))
 params = (init_encoder(key_g), init_encoder(key_h))
 ```
 
-We train for $1{,}000$ Adam steps with learning rate $10^{-3}$ on minibatches
-of $N = 128$ pairs sampled from the training pool, then wrap the trained model
-as `critic_np` so it accepts NumPy arrays just like `exact_scores`.
+我们在从训练池抽出的 $N = 128$ 对的小批量上，以学习率（learning rate） $10^{-3}$ 训练 $1{,}000$ 步 Adam，
+然后把训练好的模型包成 `critic_np`，使它像 `exact_scores` 一样接受 NumPy 数组。
 
 ```{.python .input #mutual-information-infonce-train}
 #@tab mxnet
@@ -1230,12 +957,10 @@ def critic_np(a, b):
     return np.asarray(scores(params, a, b))
 ```
 
-To separate critic error from bound slack cleanly, we evaluate both the learned
-critic and the exact critic on the *same* held-out batches. Below, we partition
-the evaluation pool into disjoint batches of size $N \in \{2, 8, 32, 128\}$ and
-average the InfoNCE bound across them. Notice that a critic trained at $N = 128$
-can be evaluated at any other batch size, because the optimal critic
-$\textrm{pmi}(x, y) + c(x)$ does not depend on $N$.
+为干净地分开评论家误差与界的松弛，我们在*同一批*留出批量上评估学到的评论家与精确评论家。下面，
+我们把评估池分成大小为 $N \in \{2, 8, 32, 128\}$ 的互不相交批量，并对它们平均 InfoNCE 界。注意，
+在 $N = 128$ 训练的评论家可以在任何其他批量大小上评估，因为最优评论家
+$\textrm{pmi}(x, y) + c(x)$ 不依赖 $N$。
 
 ```{.python .input #mdl-mi-estimation-training-a-critic-3}
 def infonce_eval(score, x, y, N):
@@ -1253,284 +978,166 @@ for N_ev in (2, 8, 32, 128):
 print(f'true I(X;Y) = {mi_gauss(rho):.2f} nats')
 ```
 
-Across every batch size, the learned critic matches the exact critic to within
-a few hundredths of a nat. The remaining gap to the true $1.96$ nats therefore
-belongs entirely to the bound, closing gradually as $N$ increases until both
-critics reach about $1.9$ nats at $N = 128$. Look closely at $N = 8$: the
-ceiling $\ln 8 = 2.08$ already sits above the true value of $1.96$, so the
-shortfall of roughly $0.55$ nat is not caused by hitting the ceiling. It is the
-smooth-minimum slack of the bound, which :eqref:`eq_mdl-infonce-smooth-min`
-predicts at about $0.6$ nat. Of course, a scalar Gaussian pair gives the critic
-an easy task; in high dimensions, critic approximation error is no longer
-negligible, and without a known ground truth the two sources of error cannot be
-disentangled.
+在每一个批量大小上，学到的评论家都与精确评论家相符到百分之几奈特以内。因此，到真正 $1.96$ 奈特的剩余缺口完全属于该界，并随 $N$ 增大逐渐合拢，
+直到两个评论家在 $N = 128$ 时都达到大约 $1.9$ 奈特。仔细看 $N = 8$：天花板 $\ln 8 = 2.08$ 已经坐在真值 $1.96$ 之上，
+因此大约 $0.55$ 奈特的缺口并不是撞上天花板造成的。它是该界的光滑最小值松弛，:eqref:`eq_mdl-infonce-smooth-min`
+预测大约 $0.6$ 奈特。当然，标量高斯对给评论家一个容易的任务；在高维，评论家近似误差不再可以忽略，而没有已知的真实值，两种误差来源无法拆开。
 
-Contrastive systems such as SimCLR modify the critic slightly: they normalize
-the embeddings $z_x$ and $z_y$ to unit length and divide their cosine
-similarity by a *temperature* $\tau$, setting
-$T(x, y) = \textrm{sim}(z_x, z_y)/\tau$ :cite:`Chen.Kornblith.Norouzi.ea.2020`.
-The temperature controls how sharply the softmax separates candidates, and it
-introduces a second ceiling of its own. Because cosine similarity lies in
-$[-1, 1]$, no two scores can differ by more than $2/\tau$, so a cosine critic
-can never certify $2/\tau$ nats or more regardless of how large $N$ is
-(Exercise :exref:`ex_mdl-mutual-information-temperature`): that caps the bound
-below $4$ nats at $\tau = 0.5$ and below $20$ nats at $\tau = 0.1$. A large
-temperature can therefore bottle up the bound well before the batch size does.
+SimCLR 这类对比系统稍微改动评论家：它们把嵌入 $z_x$ 与 $z_y$ 归一化到单位长度，并把它们的余弦相似度（cosine similarity）
+除以一个*温度*（temperature） $\tau$，令
+$T(x, y) = \textrm{sim}(z_x, z_y)/\tau$ :cite:`Chen.Kornblith.Norouzi.ea.2020`。
+温度控制 softmax 把候选分开得有多锐，并且它自己引入第二个天花板。因为余弦相似度落在
+$[-1, 1]$，任何两个得分之差不能超过 $2/\tau$，因此余弦评论家无论 $N$ 多大，永远不能认证 $2/\tau$ 奈特或更多
+（练习 :exref:`ex_mdl-mutual-information-temperature`）：这在 $\tau = 0.5$ 时把该界封在 $4$ 奈特以下，
+在 $\tau = 0.1$ 时封在 $20$ 奈特以下。因此，大的温度可以远在批量大小之前就把该界堵住。
 
-In practice, which estimator should we choose? For a pair of one- or
-two-dimensional variables sharing at most a few nats, nearest-neighbor counting
-is the right tool: KSG landed within about $0.1$ nat of the truth in that
-regime. For high-dimensional vectors, none of the estimators in this section
-can accurately measure a large mutual information, so the question shifts from
-*how much* information two views share to *at least how much*. InfoNCE answers
-that question reliably: train it with as many negatives as memory allows and
-interpret $\log N - \mathcal{L}_{\textrm{NCE}}$ strictly as a lower bound. A
-reading within a nat or so of $\log N$ tells us only that the views share at
-least that much, while a low reading could simply reflect a weak critic. As for
-DV and NWJ, they have no sweet spot of their own: several nats below $\log N$,
-where their batch estimates remain trustworthy, InfoNCE is nearly as accurate
-and far steadier; higher up, their typical minibatch overshoots.
+实践中，我们该选哪个估计量？对共享至多几个奈特的一对一维或二维变量，最近邻计数是正确的工具：KSG 在那个区间里落在真值大约 $0.1$ 奈特以内。对高维向量，
+本节没有一个估计量能准确测量大的互信息，因此问题从两个视图共享*多少*信息，转到*至少多少*。InfoNCE 可靠地回答那个问题：用内存允许的尽可能多的负例训练它，
+并把 $\log N - \mathcal{L}_{\textrm{NCE}}$ 严格解释为下界。一个落在 $\log N$ 大约一奈特以内的读数，只告诉我们视图至少共享那么多，
+而一个低读数可能只是反映一个弱评论家。至于
+DV 与 NWJ，它们没有自己的甜点：在 $\log N$ 以下若干奈特、它们的批量估计仍然可信的地方，InfoNCE 几乎同样准确且稳定得多；再往上，它们典型的小批量会越过真值。
 
-Finally, a tighter lower bound does not automatically produce a better
-representation. :citet:`Tschannen.Djolonga.Rubenstein.ea.2020` showed that
-downstream task performance correlates poorly with the tightness of the mutual
-information bound being maximized: looser bounds often yield stronger
-representations, and architectural choices for the encoder and critic matter at
-least as much as the estimated information. Two fundamental questions thus
-remain open: how to estimate large mutual information reliably in high
-dimensions, and why maximizing loose variational bounds still produces such
-effective representations.
+最后，更紧的下界并不自动产生更好的表征。:citet:`Tschannen.Djolonga.Rubenstein.ea.2020` 表明，下游（downstream）
+任务表现与正在被最大化的互信息界的紧度相关很差：更松的界常常给出更强的表征，而编码器与评论家的架构选择至少与估计出的信息同样重要。于是两个根本问题仍然开放：
+如何在高维可靠地估计大的互信息，以及为何最大化松的变分界仍然产生如此有效的表征。
 
-## Summary
+## 小结
 
-From finite samples alone, mutual information can be measured directly only
-when the variables are low-dimensional and the shared information is modest.
-Beyond that regime, every estimator is constrained by the logarithm of the
-number of outcomes it can distinguish: $\log b$ for a histogram with $b$ bins,
-roughly $\log(n/m)$ for KSG nearest-neighbor counts (which saturate far below
-even that ceiling in high dimensions), and $O(\log n)$ for any
-distribution-free lower bound. Variational methods sidestep density estimation
-by maximizing a lower bound parameterized by a decoder or a critic. InfoNCE,
-the cross-entropy objective of contrastive learning, is low-variance and well
-behaved, yielding roughly $-\log(e^{-I} + 1/N)$ with an exact critic and never
-exceeding $\log N$ for $N$ candidates. Donsker–Varadhan and NWJ have no hard
-ceiling, yet their minibatch estimates remain reliable only a couple of nats
-below $\log N$. On our Gaussian benchmark, a learned dual-encoder critic
-matched the exact pmi critic to within a few hundredths of a nat, confirming
-that the observed gap belonged to the bound itself. Even so, the tightness of
-an information bound does not by itself predict the quality of a learned
-representation.
+仅从有限样本，互信息只有在变量低维且共享信息不多时才能直接测量。超出那个区间，每个估计量都受它所能区分的结果数的对数约束：带 $b$ 个箱的直方图是 $\log b$，
+KSG 最近邻计数大约是 $\log(n/m)$（在高维甚至远在那个天花板之下就饱和），而任何无分布假设下界是 $O(\log n)$。
+变分方法通过最大化由解码器或评论家参数化的下界，绕开密度估计（density estimation）。InfoNCE，对比学习的交叉熵目标，方差低且表现良好，
+在精确评论家下给出大约 $-\log(e^{-I} + 1/N)$，并且对 $N$ 个候选从不
+超过 $\log N$。Donsker–Varadhan 与 NWJ 没有硬天花板，但它们的小批量估计只有在 $\log N$ 以下一两奈特时才仍然可靠。在我们的高斯基准上，
+学到的双编码器评论家与精确点互信息评论家相符到百分之几奈特以内，确认观察到的缺口属于界本身。即便如此，一个信息界的紧度本身并不预测学到的表征的质量。
 
-## Exercises
+## 练习
 
-1. **Heavy tails of the exponentiated pmi.** ● Let $(X, Y)$ be the Gaussian
-   pair with correlation $\rho$, $I = -\tfrac{1}{2}\log(1 - \rho^2)$, and
-   $Q = P_X \otimes P_Y$. Under $Q$ the mean of $e^{\textrm{pmi}}$ is $1$
-   for every $\rho$, although a typical independent pair has
-   $e^{\textrm{pmi}}$ near $0$ when $\rho$ is close to $1$.
-    1. Show that
-       $\mathbb{E}_Q[e^{2\,\textrm{pmi}}] = \int p^2/q = 1/(1 - \rho^2) = e^{2I}$,
-       so that $e^{\textrm{pmi}}$ has variance $e^{2I} - 1$ under $Q$.
-       *Hint:* the integrand is proportional to a Gaussian density with
-       precision matrix $2\boldsymbol{\Sigma}^{-1} - \mathbf{I}$, where
-       $\boldsymbol{\Sigma}$ is the covariance of the pair, and
-       $\det(2\boldsymbol{\Sigma}^{-1} - \mathbf{I}) = 1$.
-    1. A random permutation of a batch leaves on average one $y$ paired with
-       its own $x$. Show that such a fixed point adds $e^{\textrm{pmi}}/N$ to
-       the batch mean of $e^{\textrm{pmi}}$ over the permuted pairs, with
-       expectation $e^{2I}/N$: $0.43$, $23$ and $1270$ at $I = 2, 4, 6$ with
-       $N = 128$. Why does `np.roll` avoid this?
-    1. For the NWJ critic $T^* = 1 + \textrm{pmi}$, show that the batch
-       estimate has mean $I$ when the mismatched pairs are independent draws,
-       and that its mismatched-pair term then has variance $(e^{2I} - 1)/N$:
-       standard deviations of $0.65$, $4.8$ and $36$ nats at $I = 2, 4, 6$
-       with $N = 128$. Show that the rolled pairs $(x_j, y_{j+1})$ of the cell
-       give the same variance for $N \geq 3$, although neighboring terms
-       share a variable. *Hint:* condition on the shared pair.
+1. **指数化点互信息的重尾。** ● 设 $(X, Y)$ 是相关系数为 $\rho$ 的高斯对，$I = -\tfrac{1}{2}\log(1 - \rho^2)$，且
+   $Q = P_X \otimes P_Y$。在 $Q$ 下，$e^{\textrm{pmi}}$ 的均值对每个 $\rho$ 都是 $1$，
+   尽管当 $\rho$ 接近 $1$ 时，典型的独立对有接近 $0$ 的
+   $e^{\textrm{pmi}}$。
+    1. 证明
+       $\mathbb{E}_Q[e^{2\,\textrm{pmi}}] = \int p^2/q = 1/(1 - \rho^2) = e^{2I}$，
+       从而 $e^{\textrm{pmi}}$ 在 $Q$ 下的方差是 $e^{2I} - 1$。
+       *提示：* 被积函数正比于一个精度矩阵（precision matrix）为 $2\boldsymbol{\Sigma}^{-1} - \mathbf{I}$ 的高斯密度，其中
+       $\boldsymbol{\Sigma}$ 是该对的协方差（covariance），并且
+       $\det(2\boldsymbol{\Sigma}^{-1} - \mathbf{I}) = 1$。
+    1. 一个批量的随机置换平均留下一个 $y$ 与它自己的 $x$ 配对。证明这样一个不动点（fixed point）给置换对上 $e^{\textrm{pmi}}$ 的批量均值加上 $e^{\textrm{pmi}}/N$，期望为 $e^{2I}/N$：在 $I = 2, 4, 6$、$N = 128$ 时为 $0.43$、$23$ 与 $1270$。为什么 `np.roll` 能避开这一点？
+    1. 对 NWJ 评论家 $T^* = 1 + \textrm{pmi}$，证明当错配对是独立抽取时，批量估计的均值是 $I$，并且那时它的错配对项的方差是 $(e^{2I} - 1)/N$：在 $I = 2, 4, 6$、$N = 128$ 时标准差为 $0.65$、$4.8$ 与 $36$ 奈特。证明该单元的滚动对 $(x_j, y_{j+1})$ 在 $N \geq 3$ 时给出相同方差，尽管相邻项共享一个变量。*提示：* 对共享的那一对取条件。
    :exlabel:`ex_mdl-mi-estimation-heavy-tails`
 
-1. **Barber–Agakov with a Gaussian decoder.** Take the standard bivariate
-   Gaussian pair with correlation $\rho$, whose information is
-   $-\tfrac{1}{2}\log(1 - \rho^2)$, and the decoders
-   $q(x \mid y) = \mathcal{N}(x; a y, s^2)$ with parameters $a \in \mathbb{R}$
-   and $s^2 > 0$. In the bound :eqref:`eq_mdl-ba_bound`, use the
-   differential entropy $h(X) = \tfrac{1}{2}\log(2\pi e)$.
-    1. Evaluate the right-hand side of :eqref:`eq_mdl-ba_bound` as a
-       function of $a$ and $s^2$. Maximize it over both parameters and show
-       that the maximum is the true information.
-    1. The text fixes $s^2 = 1$, which is what training with the squared
-       error alone amounts to, and finds the best bound $\rho^2/2$. Show
-       that its gap to the true information is
-       $D_{\textrm{KL}}\big(\mathcal{N}(0, 1 - \rho^2) \,\|\, \mathcal{N}(0, 1)\big)$,
-       as the proof of the proposition says it must be. How does the gap
-       behave as $\rho \to 1$?
-    1. Let $\hat{x}(y)$ be any predictor of $X$ with mean squared error $D$.
-       Use the decoder $\mathcal{N}(x; \hat{x}(y), D)$ to show that
-       $I(X; Y) \geq -\tfrac{1}{2}\log D$. What is the corresponding bound
-       when $X \sim \mathcal{N}(0, v)$? Compare it with the Gaussian
-       rate–distortion function $R(D) = \tfrac{1}{2}\log(v/D)$ for $D < v$
-       of :numref:`subsec_mdl-rate-distortion`, the least information any
-       description of $X$ needs to reach squared error $D$.
+1. **带高斯解码器的 Barber–Agakov。** 取相关系数为 $\rho$ 的标准二元高斯对，其信息是
+   $-\tfrac{1}{2}\log(1 - \rho^2)$，以及解码器
+   $q(x \mid y) = \mathcal{N}(x; a y, s^2)$，参数 $a \in \mathbb{R}$
+   与 $s^2 > 0$。在界 :eqref:`eq_mdl-ba_bound` 里，使用微分熵 $h(X) = \tfrac{1}{2}\log(2\pi e)$。
+    1. 把 :eqref:`eq_mdl-ba_bound` 的右边求值为 $a$ 与 $s^2$ 的函数。对两个参数最大化它，并证明最大值是真正的信息。
+    1. 正文固定 $s^2 = 1$，这正是仅用平方误差训练所相当于的，并找到最好的界 $\rho^2/2$。证明它到真正信息的缺口是
+       $D_{\textrm{KL}}\big(\mathcal{N}(0, 1 - \rho^2) \,\|\, \mathcal{N}(0, 1)\big)$，
+       正如命题的证明所说它必须如此。当 $\rho \to 1$ 时，这个缺口如何变化？
+    1. 设 $\hat{x}(y)$ 是 $X$ 的任何预测器，均方误差（mean squared error）为 $D$。用解码器 $\mathcal{N}(x; \hat{x}(y), D)$ 证明
+       $I(X; Y) \geq -\tfrac{1}{2}\log D$。当 $X \sim \mathcal{N}(0, v)$ 时，相应的界是什么？把它与 :numref:`subsec_mdl-rate-distortion` 里 $D < v$ 时的高斯率失真（rate–distortion）函数 $R(D) = \tfrac{1}{2}\log(v/D)$ 比较，那是 $X$ 的任何描述要达到平方误差 $D$ 所需的最少信息。
    :exlabel:`ex_mdl-mutual-information-ba-gaussian-decoder`
 
-1. **Temperature of a cosine critic.** SimCLR-style systems score candidates
-   with $T(x, y) = s(x, y)/\tau$, where
-   $s(x, y) = \textrm{sim}(z_x, z_y) \in [-1, 1]$ is a cosine similarity and
-   $\tau > 0$ is the temperature. For one anchor $x$, write
-   $s_j = s(x, y_j)$, with $y_1 = y^+$ the positive, and let $\ell$ be the
-   loss inside the expectation :eqref:`eq_mdl-infonce_def`.
-    1. Show that
-       $\mathcal{L}_{\textrm{NCE}} \geq \log\big(1 + (N-1)e^{-2/\tau}\big)$,
-       and hence $\hat{I}_{\textrm{NCE}} < 2/\tau$ for every $N$. Evaluate
-       the ceiling $\log N - \log\big(1 + (N-1)e^{-2/\tau}\big)$ for $N = 4096$
-       and $\tau \in \{1, 0.5, 0.1\}$ (you should find about $2.0$, $4.0$ and
-       $8.3$ nats). When does the temperature rather than the batch size
-       limit the bound?
-    1. Show that $\partial \ell / \partial s_j = p_j/\tau$ for every negative
-       $j \geq 2$, where $p_j$ is the softmax probability of candidate $j$.
-       Express $\partial \ell / \partial s_1$ through the $p_j$.
-    1. Show that $\tau \ell \to \max\{0, \max_{j \geq 2} s_j - s_1\}$ as
-       $\tau \to 0$, and that
+1. **余弦评论家的温度。** SimCLR 风格的系统用 $T(x, y) = s(x, y)/\tau$ 给候选打分，其中
+   $s(x, y) = \textrm{sim}(z_x, z_y) \in [-1, 1]$ 是余弦相似度，$\tau > 0$ 是温度。对一个锚点 $x$，写下
+   $s_j = s(x, y_j)$，其中 $y_1 = y^+$ 是正例，并令 $\ell$ 为期望 :eqref:`eq_mdl-infonce_def` 里面的损失。
+    1. 证明
+       $\mathcal{L}_{\textrm{NCE}} \geq \log\big(1 + (N-1)e^{-2/\tau}\big)$，
+       从而对每个 $N$ 有 $\hat{I}_{\textrm{NCE}} < 2/\tau$。对 $N = 4096$
+       与 $\tau \in \{1, 0.5, 0.1\}$ 求值天花板 $\log N - \log\big(1 + (N-1)e^{-2/\tau}\big)$（你应当得到大约 $2.0$、$4.0$ 与
+       $8.3$ 奈特）。何时是温度而不是批量大小限制该界？
+    1. 证明对每个负例
+       $j \geq 2$ 有 $\partial \ell / \partial s_j = p_j/\tau$，其中 $p_j$ 是候选 $j$ 的 softmax 概率。
+       用 $p_j$ 表示 $\partial \ell / \partial s_1$。
+    1. 证明当 $\tau \to 0$ 时 $\tau \ell \to \max\{0, \max_{j \geq 2} s_j - s_1\}$，并且
 
        $$\ell = \log N - \frac{1}{\tau}\Big(s_1 - \frac{1}{N}\sum_{j=1}^N s_j\Big) + O(\tau^{-2}) \quad \textrm{as } \tau \to \infty.$$
 
-       Which negatives drive the gradient in each limit
-       :cite:`Wang.Liu.2021`?
+       在每个极限里，哪些负例驱动梯度（gradient）
+       :cite:`Wang.Liu.2021`？
    :exlabel:`ex_mdl-mutual-information-temperature`
 
-1. **Entropy bounds from samples.** ●
-   :numref:`subsec_mdl-mi-distribution-free` states the theorem of
-   :citet:`McAllester.Stratos.2020` informally and proves a version of it
-   for entropy; this problem sharpens and applies that proof. Draw a sample
-   $S$ of $n$ i.i.d. values from a discrete distribution $p$. The *type* of
-   $S$ records, for each $i \geq 1$, how many distinct values occur exactly
-   $i$ times in $S$; it forgets which values these are. Let $B$ be a
-   function of the type that is a lower confidence bound for every discrete
-   distribution: $P_{S \sim p^n}\big(B \leq H(p)\big) \geq 0.95$ for every
-   $p$. Let $\mathcal{T}_0$ be the type of a sample of $n$ distinct values.
-    1. The text applies the guarantee to the uniform distribution on $n^2$
-       values. Show that any integer $M \geq n^2/1.9$ serves as well, so
-       that $B(\mathcal{T}_0) \leq \log M$. By how much does this improve
-       on $2 \log n$?
-    1. Let $p$ be uniform on $M = 2^{256}$ values. How large must $n$ be
-       before $2 \log n$ reaches $H(p)$? What does this say about measuring
-       the entropy of a cryptographic key from samples?
+1. **来自样本的熵界。** ●
+   :numref:`subsec_mdl-mi-distribution-free` 非正式地陈述了
+   :citet:`McAllester.Stratos.2020` 的定理，并对熵证明了它的一个版本；本题收紧并应用那个证明。
+   从一个离散分布 $p$ 抽取 $n$ 个独立同分布值的样本
+   $S$。$S$ 的*型*记录，对每个 $i \geq 1$，$S$ 里有多少个不同的值恰好出现
+   $i$ 次；它忘掉这些值是哪些。令 $B$ 为型的一个函数，它是每个离散分布的下置信界：
+   $P_{S \sim p^n}\big(B \leq H(p)\big) \geq 0.95$ 对每个
+   $p$ 成立。令 $\mathcal{T}_0$ 为 $n$ 个不同值的样本的型。
+    1. 正文把保证用到 $n^2$ 个值上的均匀分布。证明任何整数 $M \geq n^2/1.9$ 同样可用，从而
+       $B(\mathcal{T}_0) \leq \log M$。这比 $2 \log n$ 改进了多少？
+    1. 令 $p$ 在 $M = 2^{256}$ 个值上均匀。$n$ 必须多大，$2 \log n$ 才能达到 $H(p)$？这对从样本测量密码学密钥的熵说明什么？
    :exlabel:`ex_mdl-mutual-information-entropy-bounds-samples`
 
-1. **Optimal InfoNCE critic.** ● For one anchor $x$ and one bag
-   $v = (y_1, \ldots, y_N)$ with $y_1 = y^+$, write
-   $\ell(x, v) = -\log\big(e^{T(x, y_1)} / \sum_{j=1}^N e^{T(x, y_j)}\big)$,
-   so that $\mathcal{L}_{\textrm{NCE}}$ of :eqref:`eq_mdl-infonce_def` is
-   its expectation.
-    1. Show that replacing $T(x, y)$ by $T(x, y) + c(x)$, for any function
-       $c$, leaves $\mathcal{L}_{\textrm{NCE}}$ unchanged.
-    1. Shuffle the bag so that the positive sits at a uniformly random
-       position $J$ and the other $N - 1$ positions hold the negatives. Show
-       that
+1. **最优 InfoNCE 评论家。** ● 对一个锚点 $x$ 与一个袋
+   $v = (y_1, \ldots, y_N)$，其中 $y_1 = y^+$，写下
+   $\ell(x, v) = -\log\big(e^{T(x, y_1)} / \sum_{j=1}^N e^{T(x, y_j)}\big)$，
+   于是 :eqref:`eq_mdl-infonce_def` 的 $\mathcal{L}_{\textrm{NCE}}$ 是它的期望。
+    1. 证明把 $T(x, y)$ 换成 $T(x, y) + c(x)$，对任何函数
+       $c$，都不改变 $\mathcal{L}_{\textrm{NCE}}$。
+    1. 打乱袋，使正例坐在均匀随机的位置 $J$，其余 $N - 1$ 个位置放负例。证明
 
        $$P(J = i \mid x, y_1, \ldots, y_N) = \frac{e^{\textrm{pmi}(x, y_i)}}{\sum_{j=1}^N e^{\textrm{pmi}(x, y_j)}}.$$
 
-       Use Gibbs' inequality to conclude that every critic
-       $T(x, y) = \textrm{pmi}(x, y) + c(x)$ minimizes
-       $\mathcal{L}_{\textrm{NCE}}$.
-    1. For this critic, show that
+       用 Gibbs 不等式得出，每个评论家
+       $T(x, y) = \textrm{pmi}(x, y) + c(x)$ 都最小化
+       $\mathcal{L}_{\textrm{NCE}}$。
+    1. 对这个评论家，证明
 
        $$\hat{I}_{\textrm{NCE}} = I(X;Y) - \mathbb{E}\left[\log \frac{1}{N}\sum_{j=1}^N e^{\textrm{pmi}(x, y_j)}\right].$$
 
-       Use the law of large numbers to argue that the correction tends to
-       zero as $N \to \infty$ when $I(X;Y)$ is finite. Evaluate the
-       correction by Monte Carlo at $\rho = 0.99$ and $N = 8$, and compare it
-       with the gap between the exact-critic value (about $1.4$) and the
-       truth ($1.96$) in :numref:`subsec_mdl-infonce-learned-critic`.
-    1. The approximation :eqref:`eq_mdl-infonce-smooth-min` replaces the
-       negatives' share of the average by $1$ and $\textrm{pmi}(x, y^+)$ by
-       $I$. Use Jensen's inequality to show that the first replacement
-       lowers the estimate and the second raises it. Which of the two wins
-       in the table of :numref:`subsec_mdl-infonce-ceiling`?
+       用大数定律论证，当 $I(X;Y)$ 有限时，修正随 $N \to \infty$ 趋于零。在 $\rho = 0.99$ 与 $N = 8$ 用蒙特卡洛（Monte Carlo）求值该修正，并把它与 :numref:`subsec_mdl-infonce-learned-critic` 里精确评论家的值（大约 $1.4$）与真值（$1.96$）之间的缺口比较。
+    1. 近似 :eqref:`eq_mdl-infonce-smooth-min` 把负例在平均中的份额换成 $1$，并把 $\textrm{pmi}(x, y^+)$ 换成
+       $I$。用 Jensen 不等式证明第一次替换降低估计，第二次抬高它。在 :numref:`subsec_mdl-infonce-ceiling` 的表里，两者中哪一个胜出？
    :exlabel:`ex_mdl-mutual-information-optimal-critic`
 
-1. **In-batch negatives and the symmetric loss.** The cells of
-   :numref:`subsec_mdl-infonce-learned-critic` score all $N \times N$ pairs
-   of a batch of $N$ independent pairs $(x_i, y_i)$ and use row $i$'s
-   off-diagonal entries as the negatives of anchor $x_i$.
-    1. Show that each row satisfies the hypotheses of the InfoNCE
-       proposition: its candidates $y_j$, $j \neq i$, are draws from $P_Y$
-       that are independent of $(x_i, y_i)$. Conclude that the mean row loss
-       $\mathcal{L}$ certifies $I(X; Y) \geq \log N - \mathcal{L}$ in
-       expectation.
-    1. The rows share candidates, so their losses are dependent. Does this
-       affect the validity of the bound, the expectation of the mean row
-       loss, or its variance?
-    1. CLIP uses the symmetric loss, the mean of the row-wise and the
-       column-wise cross-entropies. Show that it bounds $I(X; Y)$ in the same
-       way, with the same ceiling $\log N$.
-    1. A joint critic $T(x, y)$, a network applied to the concatenated
-       pair, needs $N^2$ network evaluations for the scores of a batch,
-       where the separable critic $g(x)^\top h(y)$ needs $2N$. Evaluate both
-       counts for CLIP's batches of $N = 32{,}768$. A separable critic
-       cannot represent every function of the pair. Show that the pmi of
-       the Gaussian pair is separable with embeddings of three dimensions,
-       and that two suffice for InfoNCE.
+1. **批量内负例与对称损失。**
+   :numref:`subsec_mdl-infonce-learned-critic` 的单元给 $N$ 个独立对 $(x_i, y_i)$ 的一个批量的全部 $N \times N$ 对打分，并用第 $i$ 行的非对角元作为锚点 $x_i$ 的负例。
+    1. 证明每一行满足 InfoNCE
+       命题的假设：它的候选 $y_j$，$j \neq i$，是从 $P_Y$ 抽出、且独立于 $(x_i, y_i)$ 的。得出平均行损失
+       $\mathcal{L}$ 在期望上认证 $I(X; Y) \geq \log N - \mathcal{L}$。
+    1. 各行共享候选，因此它们的损失是相依的。这是否影响该界的有效性、平均行损失的期望，或它的方差？
+    1. CLIP 使用对称损失，即按行与按列交叉熵的平均。证明它以同样方式给出 $I(X; Y)$ 的界，并有相同的天花板 $\log N$。
+    1. 联合评论家 $T(x, y)$，即施加到拼接对上的网络，对一个批量的得分需要 $N^2$ 次网络求值，而可分离评论家 $g(x)^\top h(y)$ 需要 $2N$。对 CLIP 的 $N = 32{,}768$ 批量求值这两个计数。可分离评论家不能表示该对的每一个函数。证明高斯对的点互信息可用三维嵌入分离，而对 InfoNCE 两维就够。
    :exlabel:`ex_mdl-mi-estimation-in-batch-negatives`
 
-1. **Negative sampling as shifted PMI.** ● Skip-gram with negative
-   sampling, the training method of word2vec, scores a center word $w$ and
-   a context word $o$ by the inner product
-   $s(w, o) = \mathbf{u}_o^\top \mathbf{v}_w$ of their vectors. It learns to
-   tell the pairs that occur in a corpus from pairs whose context word is
-   one of $K$ noise words drawn from a distribution $P$. Let $p(w, o)$ be
-   the frequency of the pair among all (center, context) pairs of the
-   corpus, with marginals $p(w)$ and $p(o)$. Averaged over the corpus, the
-   loss is
+1. **作为移位 PMI 的负采样。** ● 带负采样（negative sampling）的跳元模型（skip-gram），即 word2vec 的训练方法，用中心词（center word） $w$ 与上下文词（context word） $o$ 的向量内积
+   $s(w, o) = \mathbf{u}_o^\top \mathbf{v}_w$ 给它们打分。它学会把语料库（corpus）里出现的对，
+   与上下文词是从分布 $P$ 抽出的 $K$ 个噪声词（noise word）之一的对区分开。令 $p(w, o)$ 为该对在语料库全部（中心，上下文）对中的频率，
+   边缘为 $p(w)$ 与 $p(o)$。对语料库取平均，损失是
 
    $$\ell = -\sum_{w, o} p(w, o) \log \sigma\big(s(w, o)\big) - K \sum_{w} p(w) \sum_{o} P(o) \log \sigma\big(-s(w, o)\big),$$
 
-   where $\sigma(s) = 1/(1 + e^{-s})$ is the sigmoid. Assume that the
-   embeddings have enough dimensions for every score $s(w, o)$ to be chosen
-   independently.
-    1. Show that $\ell$ is minimized at
-       $s^*(w, o) = \log \frac{p(w, o)}{p(w)\, P(o)} - \log K$, which equals
-       $\textrm{pmi}(w, o) - \log K$ when $P$ is the unigram distribution
-       $p(o)$ :cite:`Levy.Goldberg.2014`.
-    1. word2vec draws noise words with probability proportional to their
-       count raised to the power $0.75$. Show that $s^*$ then differs from
-       $\textrm{pmi}(w, o) - \log K$ by a term that depends on $o$ alone.
-       For which context words is this term negative? How does it act on
-       pairs of rare words, such as the "sri lanka" of Exercise
-       :exref:`ex_mdl-mutual-information-rare-pairs` of
-       :numref:`sec_mdl-mutual-information`?
-    1. Compare $s^*$ with the optimal InfoNCE critic of Exercise
-       :exref:`ex_mdl-mutual-information-optimal-critic`b. Why does the
-       binary classification of negative sampling fix the additive term that
-       InfoNCE leaves free?
+   其中 $\sigma(s) = 1/(1 + e^{-s})$ 是 sigmoid。假定嵌入有足够维数，使每个得分 $s(w, o)$ 可以独立选取。
+    1. 证明 $\ell$ 在
+       $s^*(w, o) = \log \frac{p(w, o)}{p(w)\, P(o)} - \log K$ 处最小，当 $P$ 是一元语法（unigram）分布
+       $p(o)$ 时，它等于 $\textrm{pmi}(w, o) - \log K$ :cite:`Levy.Goldberg.2014`。
+    1. word2vec 以正比于计数的 $0.75$ 次幂的概率抽取噪声词。证明那时 $s^*$ 与
+       $\textrm{pmi}(w, o) - \log K$ 相差一个只依赖 $o$ 的项。
+       对哪些上下文词这一项为负？它如何作用于稀有词对，例如 :numref:`sec_mdl-mutual-information` 的练习
+       :exref:`ex_mdl-mutual-information-rare-pairs` 里的 “sri lanka”？
+    1. 把 $s^*$ 与练习
+       :exref:`ex_mdl-mutual-information-optimal-critic`b 的最优 InfoNCE 评论家比较。为什么负采样的二分类（binary classification）固定了 InfoNCE 留下自由的那个加性项？
    :exlabel:`ex_mdl-mutual-information-negative-sampling-pmi`
 
-1. [extended] **Compression phase at small scale.** ●●
-   :citet:`Shwartz-Ziv.Tishby.2017` studied fully connected tanh networks of
-   widths 12-10-7-5-4-3-2 on the $4096$ binary input patterns of $12$ bits.
-   For each hidden layer $Z$ they binned every unit's activation into $30$
-   equal intervals of $[-1, 1]$ and computed $I(X;Z)$ and $I(Y;Z)$ from the
-   binned values. :numref:`subsec_mdl-compression-debate` describes the
-   debate about the compression phase they reported.
-    1. Let $X$ be uniform on the $4096$ patterns and let $Z_{\textrm{bin}}$
-       be the binned layer of a deterministic network. Show that the binned
-       estimate of $I(X;Z)$ equals $H(Z_{\textrm{bin}})$ and never exceeds
-       $\ln 4096 \approx 8.32$ nats. When does it decrease during training?
-    1. Fix a random vector $\mathbf{w} \in \mathbb{R}^{12}$ and let $Y = 1$
-       when $\mathbf{w}^\top \mathbf{x}$ exceeds its median over the $4096$
-       patterns. Train the tanh network, with a softmax over its two output
-       units, by SGD with the cross-entropy loss on a random $85\%$ of the
-       patterns. Plot the trajectory of every hidden layer in the
-       information plane $\big(I(X;Z), I(Y;Z)\big)$ over training.
-    1. Repeat (b) with ReLU hidden units, binning each unit into $30$ equal
-       intervals between $0$ and its largest activation over the run.
-    1. Record the fraction of tanh units with $|z| > 0.99$ during training.
-       Does the decrease of the binned $I(X;Z)$ in (b) track this fraction?
-       Which conclusions about compression survive the change of activation
-       in (c) :cite:`Saxe.Bansal.Dapello.ea.2018`?
+1. [extended] **小规模上的压缩阶段。** ●●
+   :citet:`Shwartz-Ziv.Tishby.2017` 在 $12$ 比特的 $4096$ 个二元输入模式上，
+   研究宽度为 12-10-7-5-4-3-2 的全连接（fully connected） tanh 网络。对每个隐藏层 $Z$，
+   他们把每个单元的激活分进 $[-1, 1]$ 的 $30$
+   个等区间，并从分箱值计算 $I(X;Z)$ 与 $I(Y;Z)$。:numref:`subsec_mdl-compression-debate`
+   描述了关于他们所报告压缩阶段的争论。
+    1. 令 $X$ 在 $4096$ 个模式上均匀，并令 $Z_{\textrm{bin}}$
+       为确定性网络的分箱层。证明 $I(X;Z)$ 的分箱估计等于 $H(Z_{\textrm{bin}})$，并且从不
+       超过 $\ln 4096 \approx 8.32$ 奈特。它在训练中何时下降？
+    1. 固定一个随机向量 $\mathbf{w} \in \mathbb{R}^{12}$，并当 $\mathbf{w}^\top \mathbf{x}$ 超过它在 $4096$
+       个模式上的中位数时令 $Y = 1$。用 SGD 与交叉熵损失，在模式的随机 $85\%$ 上训练该 tanh 网络，对其两个输出单元做 softmax。画出每个隐藏层在训练过程中于信息平面（information plane） $\big(I(X;Z), I(Y;Z)\big)$ 上的轨迹。
+    1. 用 ReLU 隐藏单元重复 (b)，把每个单元分进 $0$ 与该次运行中它最大激活之间的 $30$ 个等区间。
+    1. 记录训练中 $|z| > 0.99$ 的 tanh 单元的比例。(b) 里分箱 $I(X;Z)$ 的下降是否跟踪这一比例？在 (c) 里更换激活后，关于压缩的哪些结论仍然成立
+       :cite:`Saxe.Bansal.Dapello.ea.2018`？
    :exlabel:`ex_mdl-mutual-information-compression-phase`
 
-[Discussions](https://d2l.discourse.group/t/36866)
+[讨论](https://d2l.discourse.group/t/36866)
 
 <!-- slides -->
 
@@ -1538,68 +1145,75 @@ representation.
 ::: {.cover}
 [Dive into Deep Learning · §37.7]{.kicker}
 
-Estimating Mutual Information from Samples<br>**histograms & ranks · KSG nearest neighbors · McAllester–Stratos ceiling · DV & NWJ bounds · InfoNCE**
+从样本估计互信息（Estimating Mutual Information from Samples）
+<br>**直方图与秩次 · KSG 最近邻 · McAllester–Stratos 天花板 · DV 与 NWJ 界 · InfoNCE**
 :::
 :::
 
-::: {.slide title="Why InfoNCE Reports at Most ln N Nats"}
-[Motivation: Contrastive Learning vs. Measurement]{.kicker}
+::: {.slide title="InfoNCE 为何至多报告 ln N 奈特（Why InfoNCE Reports at Most ln N Nats）"}
+[动机：对比学习与测量（Motivation: Contrastive Learning vs. Measurement）]{.kicker}
 
-In self-supervised contrastive learning (SimCLR, CLIP, CPC), a network scores an anchor view $x$ against its positive partner $y^+$ and $N - 1$ negative distractors using the $N$-way cross-entropy loss $\mathcal{L}_{\textrm{NCE}} \ge 0$:
+在自监督学习（self-supervised learning）的对比学习（SimCLR、CLIP、CPC）里，
+网络用 $N$ 路交叉熵损失 $\mathcal{L}_{\textrm{NCE}} \ge 0$，
+给锚点视图 $x$ 对照它的正例搭档 $y^+$ 与 $N - 1$ 个负例干扰项打分：
 
 $$\hat{I}_{\textrm{NCE}} = \log N - \mathcal{L}_{\textrm{NCE}} \le \log N$$
 
-- **The $\log N$ batch-size ceiling:** With $N = 128$ candidates, $\hat{I}_{\textrm{NCE}}$ can never exceed $\ln 128 = 4.85\text{ nats}$, even if the two views share $50\text{ nats}$ of information—identifying $1$ partner out of $128$ candidates demonstrates at most $\ln 128\text{ nats}$.
-- **Two distinct paradigms for sample-based MI:**
-  1. **Direct nonparametric counting (Histograms & KSG):** Counts points in bins or adaptive neighbor boxes; accurate in $1\text{--}2$ dimensions for small $I$, but breaks down in high dimensions.
-  2. **Variational lower bounds (Barber–Agakov, DV, NWJ, InfoNCE):** Trains an auxiliary decoder or critic $T(x, y)$ to maximize a guaranteed population lower bound on $I(X; Y)$.
+- **$\log N$ 的批量大小天花板：** 在 $N = 128$ 个候选时，$\hat{I}_{\textrm{NCE}}$ 永远不能超过 $\ln 128 = 4.85\text{ 奈特}$，即便两个视图共享 $50\text{ 奈特}$ 的信息——从 $128$ 个候选里认出 $1$ 个搭档，至多证明 $\ln 128\text{ 奈特}$。
+- **基于样本的互信息的两种不同范式：**
+  1. **直接的非参数计数（直方图与 KSG）：** 在箱或自适应邻居盒子里计数点；对小的 $I$，在 $1\text{--}2$ 维准确，但在高维失效。
+  2. **变分下界（Barber–Agakov、DV、NWJ、InfoNCE）：** 训练一个辅助解码器或评论家 $T(x, y)$，
+去最大化 $I(X; Y)$ 的一个有保证的总体下界。
 :::
 
-::: {.slide title="Benchmark: The Gaussian Pair and Exp-PMI Tails"}
-[Ground Truth & Heavy-Tailed Ratios]{.kicker}
+::: {.slide title="基准：高斯对与指数点互信息的尾（Benchmark: The Gaussian Pair and Exp-PMI Tails）"}
+[真实值与重尾比值（Ground Truth & Heavy-Tailed Ratios）]{.kicker}
 
-To test estimators against an exact ground truth, we use the standard bivariate Gaussian pair $(X, Y)$ with correlation $\rho$, where $I(X; Y) = -\tfrac12\log(1 - \rho^2)$ and the pointwise mutual information is quadratic:
+为对照精确真实值测试估计量，我们使用相关系数为 $\rho$ 的标准二元高斯对 $(X, Y)$，其中 $I(X; Y) = -\tfrac12\log(1 - \rho^2)$，
+点互信息是二次的：
 
 $$\textrm{pmi}(x, y) = \log\frac{p(x, y)}{p(x)p(y)} = -\frac{1}{2}\log(1 - \rho^2) - \frac{x^2 - 2\rho xy + y^2}{2(1 - \rho^2)} + \frac{x^2 + y^2}{2}$$
 
-- **Two fundamental identities:** Under joint draws $(x, y) \sim P_{X,Y}$, $\mathbb{E}_{P_{X,Y}}[\textrm{pmi}(x, y)] = I(X; Y)$. Under independent draws $(x, y) \sim P_X \otimes P_Y$ (formed by rolling $y$ by one index), $\mathbb{E}_{P_X \otimes P_Y}[e^{\textrm{pmi}(x, y)}] = 1$, but its variance $\textrm{Var}_{P_X \otimes P_Y}(e^{\textrm{pmi}}) = e^{2I} - 1$ explodes with $I$.
+- **两条基本恒等式：** 在联合抽取 $(x, y) \sim P_{X,Y}$ 下，$\mathbb{E}_{P_{X,Y}}[\textrm{pmi}(x, y)] = I(X; Y)$。在独立抽取 $(x, y) \sim P_X \otimes P_Y$ 下（通过把 $y$ 滚动一个编号形成），$\mathbb{E}_{P_X \otimes P_Y}[e^{\textrm{pmi}(x, y)}] = 1$，但它的方差 $\textrm{Var}_{P_X \otimes P_Y}(e^{\textrm{pmi}}) = e^{2I} - 1$ 随 $I$ 爆炸。
 
 @!mdl-mi-estimation-estimating-mutual-information-2
 :::
 
-::: {.slide title="Plug-In Histograms: Two Competing Biases"}
-[Coarse Binning vs. Finite-Sample Noise]{.kicker}
+::: {.slide title="插入直方图：两种竞争偏差（Plug-In Histograms: Two Competing Biases）"}
+[粗分箱与有限样本噪声（Coarse Binning vs. Finite-Sample Noise）]{.kicker}
 
-Partitioning each axis into $b$ equal-width bins and applying discrete MI to the $b \times b$ empirical frequency table triggers two opposing errors plus a hard $\log b$ ceiling:
+把每一轴分成 $b$ 个等宽箱，并对 $b \times b$ 经验频率表应用离散互信息，触发两种方向相反的误差，外加一个硬的 $\log b$ 天花板：
 
-- **Downward data-processing bias (coarse bins):** By DPI, $I(X_{\textrm{bin}}; Y_{\textrm{bin}}) \le I(X; Y)$. When bin width ($\approx 9/b$) exceeds the conditional spread $\sqrt{1 - \rho^2}$ ($0.14$ at $\rho = 0.99$), binning destroys fine dependence.
-- **Upward finite-sample bias (fine bins):** Empirical cell frequencies fluctuate randomly around independence, and since $D_{\textrm{KL}} \ge 0$, sampling noise always masquerades as positive mutual information.
+- **向下的数据处理偏差（粗箱）：** 由数据处理不等式，$I(X_{\textrm{bin}}; Y_{\textrm{bin}}) \le I(X; Y)$。当箱宽（$\approx 9/b$）超过条件散布 $\sqrt{1 - \rho^2}$（$\rho = 0.99$ 时为 $0.14$）时，分箱毁掉精细依赖。
+- **向上的有限样本偏差（细箱）：** 经验格子频率在独立附近随机涨落，而因为 $D_{\textrm{KL}} \ge 0$，抽样噪声总是伪装成正的互信息。
 
 @!mutual-information-gaussian-binned
 :::
 
-::: {.slide title="Coordinate Sensitivity and Rank-Based Binning"}
-[Fixing Grid Distortion in 1D]{.kicker}
+::: {.slide title="坐标敏感与基于秩次的分箱（Coordinate Sensitivity and Rank-Based Binning）"}
+[修好一维里的网格扭曲（Fixing Grid Distortion in 1D）]{.kicker}
 
-Although true $I(X; Y)$ is invariant to any bijection $X \mapsto \phi(X)$, cubing $X \mapsto X^3$ stretches the sample range to $\pm 90$ and packs $90\%$ of points into 2–3 equal-width bins. Binning sorted **ranks** restores exact invariance under monotone maps:
+尽管真正的 $I(X; Y)$ 对任何双射 $X \mapsto \phi(X)$ 不变，把 $X$ 立方成 $X \mapsto X^3$ 把样本范围拉到 $\pm 90$，
+并把 $90\%$ 的点挤进 $2$–$3$ 个等宽箱。对排序后的**秩次**分箱，恢复单调映射下的精确不变性：
 
 @!mdl-mutual-information-mutual-information-as-nonlinear-correlation-2
 
 ::: {.d2l-note .warn}
-**Why Histograms Stop at $d = 2$:** For two $d$-dimensional vectors with $b = 10$ bins per axis, the joint grid has $b^{2d} = 10^{2d}$ cells ($10^{10}$ cells at $d = 5$), leaving almost every cell empty.
+**直方图为何停在 $d = 2$：** 对两个 $d$ 维向量、每轴 $b = 10$ 个箱，
+联合网格有 $b^{2d} = 10^{2d}$ 个格子（$d = 5$ 时 $10^{10}$ 个格子），几乎每个格子都是空的。
 :::
 :::
 
-::: {.slide title="The KSG Adaptive Nearest-Neighbor Estimator"}
-[Local Chebyshev Boxes & Strips]{.kicker}
+::: {.slide title="KSG 自适应最近邻估计量（The KSG Adaptive Nearest-Neighbor Estimator）"}
+[局部 Chebyshev 盒子与条带（Local Chebyshev Boxes & Strips）]{.kicker}
 
-The **Kraskov–Stögbauer–Grassberger (KSG)** estimator replaces fixed grids with local boxes adapted to sample density:
+**Kraskov–Stögbauer–Grassberger（KSG）** 估计量用适应样本密度的局部盒子替换固定网格：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Joint Chebyshev ($\ell_\infty$) box:** Around point $i$, find distance $r_i$ to its $m$-th nearest neighbor under $\max(\|x - x_i\|_\infty, \|y - y_i\|_\infty)$, enclosing fraction $\approx m/n$ of joint mass.
-- **Marginal strips at the exact same radius $r_i$:** Count points $n_x^{(i)}$ with $\|x_j - x_i\|_\infty < r_i$ and $n_y^{(i)}$ with $\|y_j - y_i\|_\infty < r_i$. Side lengths $(2r_i)$ cancel in the ratio $\frac{m/n}{(n_x/n)(n_y/n)}$.
-- **Digamma bias correction ($\psi = \Gamma'/\Gamma$):**
+- **联合 Chebyshev（$\ell_\infty$）盒子：** 围绕点 $i$，在 $\max(\|x - x_i\|_\infty, \|y - y_i\|_\infty)$ 下找到到它第 $m$ 个最近邻的距离 $r_i$，围住联合质量的比例 $\approx m/n$。
+- **完全相同半径 $r_i$ 上的边缘条带：** 计数满足 $\|x_j - x_i\|_\infty < r_i$ 的点 $n_x^{(i)}$，以及满足 $\|y_j - y_i\|_\infty < r_i$ 的 $n_y^{(i)}$。边长 $(2r_i)$ 在比值 $\frac{m/n}{(n_x/n)(n_y/n)}$ 里相消。
+- **双伽马偏差修正（$\psi = \Gamma'/\Gamma$）：**
   $$\hat{I}_{\textrm{KSG}} = \psi(m) + \psi(n) - \overline{\psi(n_x + 1) + \psi(n_y + 1)}$$
 :::
 
@@ -1609,33 +1223,35 @@ The **Kraskov–Stögbauer–Grassberger (KSG)** estimator replaces fixed grids 
 :::
 :::
 
-::: {.slide title="Implementing KSG and Proving Its Sample Ceiling"}
-[Exact Digamma Upper Bound]{.kicker}
+::: {.slide title="实现 KSG 并证明它的样本天花板（Implementing KSG and Proving Its Sample Ceiling）"}
+[精确的双伽马上界（Exact Digamma Upper Bound）]{.kicker}
 
-Because every point strictly inside the joint $\ell_\infty$ box of half-width $r_i$ satisfies both $\|x_j - x_i\|_\infty < r_i$ and $\|y_j - y_i\|_\infty < r_i$, both marginal strips hold at least $m - 1$ points ($n_x^{(i)}, n_y^{(i)} \ge m - 1$). Since $\psi$ is increasing:
+因为半宽为 $r_i$ 的联合 $\ell_\infty$ 盒子内部严格的每个点都满足 $\|x_j - x_i\|_\infty < r_i$ 与 $\|y_j -
+y_i\|_\infty < r_i$，两个边缘条带都至少持有 $m - 1$ 个点（$n_x^{(i)}, n_y^{(i)} \ge m - 1$）。因为 $\psi$ 递增：
 
 $$\hat{I}_{\textrm{KSG}} \le \psi(m) + \psi(n) - 2\psi(m) = \psi(n) - \psi(m) \approx \log\frac{n}{m} \quad (\text{attained when } Y = X)$$
 
 @mdl-mutual-information-the-curse-of-estimation
 :::
 
-::: {.slide title="Why KSG Breaks Down in Higher Dimensions"}
-[The Curse of Dimensionality]{.kicker}
+::: {.slide title="KSG 为何在更高维失效（Why KSG Breaks Down in Higher Dimensions）"}
+[维数灾难（The Curse of Dimensionality）]{.kicker}
 
-On $d$ independent copies of the $\rho = 0.9$ Gaussian pair (true $I = 0.830\,d\text{ nats}$), KSG ($n = 2{,}000, m = 5$) is accurate at $d \le 2$ but stalls below $3\text{ nats}$ for $d \ge 8$—well below its $6.09$-nat sample ceiling:
+在 $\rho = 0.9$ 高斯对的 $d$ 个独立副本上（真正的 $I = 0.830\,d\text{ 奈特}$），KSG（$n = 2{,}000, m = 5$）
+在 $d \le 2$ 时准确，但对 $d \ge 8$ 停滞在 $3\text{ 奈特}$ 以下——远低于它 $6.09$ 奈特的样本天花板：
 
 @!mdl-mi-estimation-ksg-in-dimension
 
-- **Geometric failure of local constancy:** Capturing fraction $m/n = 0.0025$ of samples in $2d$ dimensions requires a box spanning $(m/n)^{1/(2d)}$ of each axis ($5\%$ at $d = 1$, jumping to $83\%$ at $d = 16$), smearing out the $7\%$-wide conditional band.
+- **局部恒定的几何失效：** 在 $2d$ 维捕获样本比例 $m/n = 0.0025$，需要一个沿每一轴跨越 $(m/n)^{1/(2d)}$ 的盒子（$d = 1$ 时 $5\%$，到 $d = 16$ 跳到 $83\%$），把宽 $7\%$ 的条件带抹开。
 :::
 
-::: {.slide title="The McAllester–Stratos Distribution-Free Limit"}
-[Four-Step Collision Proof]{.kicker}
+::: {.slide title="McAllester–Stratos 无分布假设极限（The McAllester–Stratos Distribution-Free Limit）"}
+[四步碰撞证明（Four-Step Collision Proof）]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Theorem (McAllester & Stratos, 2020):** Any distribution-free estimator $B(S_n)$ satisfying $\Pr(B(S_n) \le I(X; Y)) \ge 0.95$ for all distributions is capped at $\mathcal{O}(\log n)$ ($\approx 2\log n$).
-- **Birthday collision proof:** On $M = n^2$ uniform symbols ($H = 2\log n$), all $n$ draws are distinct with probability $> 1/2$, forcing any label-invariant bound to output $\le 2\log n$ on *every* collision-free sample.
+- **定理（McAllester 与 Stratos，2020）：** 任何满足对所有分布 $\Pr(B(S_n) \le I(X; Y)) \ge 0.95$ 的无分布假设估计量 $B(S_n)$，都被封顶在 $\mathcal{O}(\log n)$（$\approx 2\log n$）。
+- **生日碰撞证明：** 在 $M = n^2$ 个均匀符号上（$H = 2\log n$），全部 $n$ 次抽取以概率 $> 1/2$ 互不相同，迫使任何对标签不变的界在*每一个*无碰撞样本上输出 $\le 2\log n$。
 :::
 
 ::: {.col .fig .big}
@@ -1644,16 +1260,17 @@ On $d$ independent copies of the $\rho = 0.9$ Gaussian pair (true $I = 0.830\,d\
 :::
 :::
 
-::: {.slide title="Resolving the Deep Network Compression Debate"}
-[What Binned Activations Actually Measure]{.kicker}
+::: {.slide title="化解深度网络压缩之争（Resolving the Deep Network Compression Debate）"}
+[分箱激活实际在度量什么（What Binned Activations Actually Measure）]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-In a deterministic network, binned activations $Z_{\textrm{bin}} = f_{\textrm{bin}}(X)$ have $H(Z_{\textrm{bin}} \mid X) = 0$, so:
+在确定性网络里，分箱激活 $Z_{\textrm{bin}} = f_{\textrm{bin}}(X)$ 有 $H(Z_{\textrm{bin}} \mid X) = 0$，
+因此：
 
 $$I(X; Z_{\textrm{bin}}) = H(Z_{\textrm{bin}}) - H(Z_{\textrm{bin}} \mid X) = H(Z_{\textrm{bin}})$$
 
-- **Saturation vs. true MI:** As weights grow, $\tanh(z)$ saturates near $\pm 1$, collapsing inputs into the two extreme histogram bins and lowering $H(Z_{\textrm{bin}})$, whereas ReLU does not saturate and true unbinned $I(X; Z)$ never drops.
+- **饱和与真正的互信息：** 随着权重增长，$\tanh(z)$ 在 $\pm 1$ 附近饱和，把输入塌进两个极端直方图箱并降低 $H(Z_{\textrm{bin}})$，而 ReLU 不饱和，真正未分箱的 $I(X; Z)$ 从不下降。
 :::
 
 ::: {.col .fig}
@@ -1662,14 +1279,14 @@ $$I(X; Z_{\textrm{bin}}) = H(Z_{\textrm{bin}}) - H(Z_{\textrm{bin}} \mid X) = H(
 :::
 :::
 
-::: {.slide title="Variational Lower Bounds: Estimation as Optimization"}
-[Poole et al. Unified Framework]{.kicker}
+::: {.slide title="变分下界：估计即优化（Variational Lower Bounds: Estimation as Optimization）"}
+[Poole 等人的统一框架（Poole et al. Unified Framework）]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Barber–Agakov (BA):** Uses a normalized decoder $q(x \mid y)$ to certify $I(X; Y) \ge H(X) + \mathbb{E}[\log q(x \mid y)]$.
-- **Donsker–Varadhan (DV / MINE) & NWJ:** Use an unconstrained scalar critic $T(x, y)$ ($T^* = \textrm{pmi} + c$), but suffer from $\textrm{Var}_Q(e^{\textrm{pmi}}) = e^{2I} - 1$.
-- **InfoNCE (Contrastive):** Normalizes $e^{T(x,y)}$ across $N$ in-batch candidates, trading a smooth $\log N$ ceiling for low variance.
+- **Barber–Agakov（BA）：** 用归一化解码器 $q(x \mid y)$ 认证 $I(X; Y) \ge H(X) + \mathbb{E}[\log q(x \mid y)]$。
+- **Donsker–Varadhan（DV / MINE）与 NWJ：** 使用无约束的标量评论家 $T(x, y)$（$T^* = \textrm{pmi} + c$），但承受 $\textrm{Var}_Q(e^{\textrm{pmi}}) = e^{2I} - 1$。
+- **InfoNCE（对比）：** 在 $N$ 个批量内候选上归一化 $e^{T(x,y)}$，用一个光滑的 $\log N$ 天花板换取低方差。
 :::
 
 ::: {.col .fig .big}
@@ -1678,28 +1295,31 @@ $$I(X; Z_{\textrm{bin}}) = H(Z_{\textrm{bin}}) - H(Z_{\textrm{bin}} \mid X) = H(
 :::
 :::
 
-::: {.slide title="The Barber–Agakov Variational Decoder Bound"}
-[Reconstruction Certifies Information]{.kicker}
+::: {.slide title="Barber–Agakov 变分解码器界（The Barber–Agakov Variational Decoder Bound）"}
+[重建认证信息（Reconstruction Certifies Information）]{.kicker}
 
-Replacing the unknown true posterior $p(x \mid y)$ in $I(X; Y) = H(X) - H(X \mid Y) = H(X) + \mathbb{E}[\log p(x \mid y)]$ with any tractable decoder $q(x \mid y)$ yields the **Barber–Agakov bound** (2003):
+在 $I(X; Y) = H(X) - H(X \mid Y) = H(X) + \mathbb{E}[\log p(x \mid y)]$ 里，
+用任何易处理的解码器 $q(x \mid y)$ 替换未知的真正后验 $p(x \mid y)$，得到 **Barber–Agakov 界**（2003）：
 
 $$I(X; Y) \ge H(X) + \mathbb{E}_{(x, y) \sim P_{X,Y}}\big[\log q(x \mid y)\big] = \mathbb{E}_{(x, y) \sim P_{X,Y}}\!\left[\log\frac{q(x \mid y)}{p(x)}\right]$$
 
-- **Exact slack:** Subtracting the bound from $I(X; Y)$ leaves $\mathbb{E}_{y \sim P_Y}\big[D_{\textrm{KL}}(p(\cdot \mid y) \,\|\, q(\cdot \mid y))\big] \ge 0$, which vanishes if and only if $q(x \mid y) = p(x \mid y)$.
-- **Penalty of a fixed-variance MSE decoder:** On our unit-variance Gaussian pair ($h(X) = \tfrac12\log(2\pi e)$), a fixed-variance Gaussian decoder $q(x \mid y) = \mathcal{N}(x; ay, 1)$ certifies $\tfrac12 - \tfrac12\mathbb{E}[(X - aY)^2] = \rho^2/2$ at $a^* = \rho$—capturing only $0.405$ of $0.830\text{ nats}$ at $\rho = 0.9$ and never exceeding $0.5\text{ nats}$ as $\rho \to 1$.
+- **精确松弛：** 从 $I(X; Y)$ 减去该界，留下 $\mathbb{E}_{y \sim P_Y}\big[D_{\textrm{KL}}(p(\cdot \mid y) \,\|\, q(\cdot \mid y))\big] \ge 0$，它消失当且仅当 $q(x \mid y) = p(x \mid y)$。
+- **固定方差均方误差解码器的代价：** 在我们的单位方差高斯对上（$h(X) = \tfrac12\log(2\pi e)$），固定方差的高斯解码器 $q(x \mid y) = \mathcal{N}(x; ay, 1)$ 在 $a^* = \rho$ 处认证 $\tfrac12 - \tfrac12\mathbb{E}[(X - aY)^2] = \rho^2/2$——在 $\rho = 0.9$ 时只捕获 $0.830\text{ 奈特}$ 中的 $0.405$，并且当 $\rho \to 1$ 时从不
+  超过 $0.5\text{ 奈特}$。
 :::
 
-::: {.slide title="The Donsker–Varadhan (DV) and MINE Critic Bound"}
-[Exponential Tilting Without H(X)]{.kicker}
+::: {.slide title="Donsker–Varadhan（DV）与 MINE 评论家界（The Donsker–Varadhan (DV) and MINE Critic Bound）"}
+[没有 H(X) 的指数倾斜（Exponential Tilting Without H(X)）]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-With tilted density $\tilde{q}(x) = q(x)e^{T(x)} / Z$ ($Z = \mathbb{E}_Q[e^T]$), the DV gap equals $D_{\textrm{KL}}(P \| \tilde{Q}) \ge 0$:
+在倾斜密度 $\tilde{q}(x) = q(x)e^{T(x)} / Z$（$Z = \mathbb{E}_Q[e^T]$）下，
+DV 缺口等于 $D_{\textrm{KL}}(P \| \tilde{Q}) \ge 0$：
 
 $$D_{\textrm{KL}}(P \| Q) \ge \mathbb{E}_{P}[T] - \log \mathbb{E}_{Q}\big[e^T\big]$$
 
-- **MINE specialization:** Setting $P = P_{X,Y}$ and $Q = P_X \otimes P_Y$ attains $I(X; Y)$ at $T^*(x, y) = \textrm{pmi}(x, y) + c$.
-- **NWJ linearization:** Applying $\log Z \le Z/e$ gives $\mathbb{E}_P[T] - e^{-1}\mathbb{E}_Q[e^T]$ (unbiased on minibatches, tight at $T^* = 1 + \textrm{pmi}$).
+- **MINE 专门化：** 令 $P = P_{X,Y}$ 且 $Q = P_X \otimes P_Y$，在 $T^*(x, y) = \textrm{pmi}(x, y) + c$ 处达到 $I(X; Y)$。
+- **NWJ 线性化：** 应用 $\log Z \le Z/e$ 得到 $\mathbb{E}_P[T] - e^{-1}\mathbb{E}_Q[e^T]$（在小批量上无偏，在 $T^* = 1 + \textrm{pmi}$ 处紧）。
 :::
 
 ::: {.col .fig}
@@ -1708,30 +1328,35 @@ $$D_{\textrm{KL}}(P \| Q) \ge \mathbb{E}_{P}[T] - \log \mathbb{E}_{Q}\big[e^T\bi
 :::
 :::
 
-::: {.slide title="The NWJ Bound: Unbiased Batch Estimates"}
-[Linearizing the Logarithm]{.kicker}
+::: {.slide title="NWJ 界：无偏的批量估计（The NWJ Bound: Unbiased Batch Estimates）"}
+[把对数线性化（Linearizing the Logarithm）]{.kicker}
 
-In Donsker–Varadhan, the outer logarithm in $-\log \mathbb{E}_Q[e^T]$ makes minibatch estimates $\overline{T} - \log \overline{e^T}$ **biased upward** (by Jensen's inequality, $\mathbb{E}[\log \overline{e^T}] < \log \mathbb{E}[e^T]$). Applying the tangent inequality $\log Z \le Z/e$ (tight at $Z = e$) linearizes the second term into the **NWJ bound** (Nguyen, Wainwright & Jordan, 2010):
+在 Donsker–Varadhan 里，$-\log \mathbb{E}_Q[e^T]$ 中外面的对数使小批量估计 $\overline{T} - \log
+\overline{e^T}$ **向上有偏**（由 Jensen 不等式，$\mathbb{E}[\log \overline{e^T}] < \log
+\mathbb{E}[e^T]$）。应用切线不等式 $\log Z \le Z/e$（在 $Z = e$ 处紧），把第二项线性化成 **NWJ 界**（Nguyen、
+Wainwright 与 Jordan，2010）：
 
 $$I(X; Y) \ge \mathbb{E}_{P_{X,Y}}\big[T(x, y)\big] - e^{-1}\mathbb{E}_{P_X \otimes P_Y}\big[e^{T(x, y)}\big]$$
 
-- **Connection to §{sec_mdl-divergences-distances} $f$-GAN duality:** Writing $e^{-1}\mathbb{E}_Q[e^T] = \mathbb{E}_Q[e^{T-1}]$ shows that NWJ is identically the Fenchel–Young critic bound $\mathbb{E}_P[T] - \mathbb{E}_Q[f^*(T)]$ for $f(u) = u\log u$ ($f^*(t) = e^{t-1}$).
-- **Pinned additive constant:** Unlike DV, shifting $T$ changes $\log Z - Z/e$; NWJ attains equality $I(X; Y)$ uniquely at $T^*(x, y) = 1 + \textrm{pmi}(x, y)$ (where $Z = \mathbb{E}_Q[e^{1+\textrm{pmi}}] = e$).
-- **Unbiased but heavy-tailed:** Because no $\log$ wraps the expectation, minibatch averages of NWJ are strictly unbiased, yet suffer from the explosive variance $\textrm{Var}_Q(e^{\textrm{pmi}}) = e^{2I} - 1$.
+- **与 §{sec_mdl-divergences-distances} 的 $f$-GAN 对偶的联系：** 写下 $e^{-1}\mathbb{E}_Q[e^T] = \mathbb{E}_Q[e^{T-1}]$ 表明，NWJ 恰好是 $f(u) = u\log u$（$f^*(t) = e^{t-1}$）的 Fenchel–Young 评论家界 $\mathbb{E}_P[T] - \mathbb{E}_Q[f^*(T)]$。
+- **钉住的加性常数：** 与 DV 不同，平移 $T$ 会改变 $\log Z - Z/e$；NWJ 唯一地在 $T^*(x, y) = 1 + \textrm{pmi}(x, y)$ 处达到等式 $I(X; Y)$（那里 $Z = \mathbb{E}_Q[e^{1+\textrm{pmi}}] = e$）。
+- **无偏但重尾：** 因为没有 $\log$ 包住期望，NWJ 的小批量平均严格无偏，却承受爆炸的方差 $\textrm{Var}_Q(e^{\textrm{pmi}}) = e^{2I} - 1$。
 :::
 
-::: {.slide title="InfoNCE: Contrastive Retrieval as an MI Bound"}
-[In-Batch Softmax Classification]{.kicker}
+::: {.slide title="InfoNCE：作为互信息界的对比检索（InfoNCE: Contrastive Retrieval as an MI Bound）"}
+[批量内 softmax 分类（In-Batch Softmax Classification）]{.kicker}
 
-Instead of averaging an unnormalized exponential $e^{T(x, y)}$, **InfoNCE** (van den Oord et al., 2018) normalizes $e^{T}$ *within* a bag of $N$ candidates—one positive partner $y_1 = y^+$ drawn from $p(y \mid x)$ and $N - 1$ negatives $y_{2:N}$ drawn i.i.d. from $P_Y$:
+InfoNCE（van den Oord 等人，2018）不对未归一化的指数 $e^{T(x, y)}$ 取平均，
+而是在 $N$ 个候选的一个袋*内部*归一化 $e^{T}$——一个从 $p(y \mid x)$ 抽出的正例搭档 $y_1 = y^+$，
+以及从 $P_Y$ 独立同分布抽出的 $N - 1$ 个负例 $y_{2:N}$：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Contrastive cross-entropy loss:**
+- **对比交叉熵损失：**
   $$\mathcal{L}_{\textrm{NCE}} = -\mathbb{E}\!\left[\log\frac{e^{T(x, y^+)}}{e^{T(x, y^+)} + \sum_{j=2}^N e^{T(x, y_j)}}\right]$$
-- **Mutual information lower bound:**
+- **互信息下界：**
   $$\hat{I}_{\textrm{NCE}} = \log N - \mathcal{L}_{\textrm{NCE}} \le I(X; Y)$$
-- Self-normalized softmax keeps every batch term at most $\log N$ (the ratio $\gamma$ lies in $(0, N]$).
+- 自归一化的 softmax 使每个批量项至多是 $\log N$（比值 $\gamma$ 落在 $(0, N]$）。
 :::
 
 ::: {.col .fig}
@@ -1740,16 +1365,16 @@ Instead of averaging an unnormalized exponential $e^{T(x, y)}$, **InfoNCE** (van
 :::
 :::
 
-::: {.slide title="Three-Step Proof of the InfoNCE Lower Bound"}
-[Barber–Agakov on a Bag of N Candidates]{.kicker}
+::: {.slide title="InfoNCE 下界的三步证明（Three-Step Proof of the InfoNCE Lower Bound）"}
+[对 N 个候选的袋应用 Barber–Agakov（Barber–Agakov on a Bag of N Candidates）]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-For a bag $V = (Y_1, \ldots, Y_N)$ with $Y_1 = Y^+$ and $Y_{2:N} \sim P_Y^{\otimes(N-1)}$:
+对袋 $V = (Y_1, \ldots, Y_N)$，其中 $Y_1 = Y^+$ 且 $Y_{2:N} \sim P_Y^{\otimes(N-1)}$：
 
 $$I(X; Y) = I(X; V) \ge \mathbb{E}\!\left[\log\frac{q(V \mid X)}{p(V)}\right] = \log N - \mathcal{L}_{\textrm{NCE}}$$
 
-- **Why it works:** Independent negatives add zero MI ($I(X; V) = I(X; Y_1)$), and by permutation symmetry of $p(v) = \prod_j p_Y(y_j)$, $q(v \mid x) = p(v)\frac{N e^{T(x,y_1)}}{\sum_j e^{T(x,y_j)}}$ integrates to $1$.
+- **为何有效：** 独立负例增加零互信息（$I(X; V) = I(X; Y_1)$），并且由 $p(v) = \prod_j p_Y(y_j)$ 的置换对称性，$q(v \mid x) = p(v)\frac{N e^{T(x,y_1)}}{\sum_j e^{T(x,y_j)}}$ 积分为 $1$。
 :::
 
 ::: {.col .fig}
@@ -1758,33 +1383,36 @@ $$I(X; Y) = I(X; V) \ge \mathbb{E}\!\left[\log\frac{q(V \mid X)}{p(V)}\right] = 
 :::
 :::
 
-::: {.slide title="Why InfoNCE Bends Smoothly Below Its ln N Ceiling"}
-[Exact Critic Slack Analysis]{.kicker}
+::: {.slide title="InfoNCE 为何光滑地弯到它的 ln N 天花板之下（Why InfoNCE Bends Smoothly Below Its ln N Ceiling）"}
+[精确评论家的松弛分析（Exact Critic Slack Analysis）]{.kicker}
 
-InfoNCE is minimized by any critic $T^*(x, y) = \textrm{pmi}(x, y) + c(x)$. Substituting $T = \textrm{pmi}$ into $\hat{I}_{\textrm{NCE}} = \log N - \mathcal{L}_{\textrm{NCE}}$ reveals its exact population slack:
+任何评论家 $T^*(x, y) = \textrm{pmi}(x, y) + c(x)$ 都最小化 InfoNCE。
+把 $T = \textrm{pmi}$ 代入 $\hat{I}_{\textrm{NCE}} = \log N - \mathcal{L}_{\textrm{NCE}}$，
+揭示它的精确总体松弛：
 
 $$\hat{I}_{\textrm{NCE}} = I(X; Y) - \mathbb{E}\!\left[\log\!\left(\frac{1}{N}e^{\textrm{pmi}(x, y^+)} + \frac{1}{N}\sum_{j=2}^N e^{\textrm{pmi}(x, y_j)}\right)\right]$$
 
-- **Smooth-minimum approximation:** In the denominator average, the $N - 1$ independent negatives each have expectation $\mathbb{E}[e^{\textrm{pmi}(x, y_j)}] = 1$, while a typical positive pair contributes $\frac{1}{N}e^{\textrm{pmi}(x, y^+)} \approx \frac{e^I}{N}$:
+- **光滑最小值近似：** 在分母平均里，$N - 1$ 个独立负例每一个的期望是 $\mathbb{E}[e^{\textrm{pmi}(x, y_j)}] = 1$，而典型的正例对贡献 $\frac{1}{N}e^{\textrm{pmi}(x, y^+)} \approx \frac{e^I}{N}$：
   $$\hat{I}_{\textrm{NCE}} \approx I - \log\!\left(1 + \frac{e^I}{N}\right) = -\log\!\left(e^{-I} + \frac{1}{N}\right)$$
-- **Why InfoNCE bends early:** Right at $I = \log N$ (where $e^I/N = 1$), the positive and the $N-1$ negatives contribute equally to the denominator, leaving $\hat{I}_{\textrm{NCE}} \approx \log N - \ln 2$ (falling $0.69\text{ nats}$ below the ceiling).
+- **InfoNCE 为何早早弯曲：** 正好在 $I = \log N$（那里 $e^I/N = 1$）时，正例与 $N-1$ 个负例对分母贡献相等，留下 $\hat{I}_{\textrm{NCE}} \approx \log N - \ln 2$（落到天花板之下 $0.69\text{ 奈特}$）。
 :::
 
-::: {.slide title="Simulating the Smooth InfoNCE Ceiling Across N"}
-[Batch Sizes N = 16, 128, 1024]{.kicker}
+::: {.slide title="在不同 N 上模拟光滑的 InfoNCE 天花板（Simulating the Smooth InfoNCE Ceiling Across N）"}
+[批量大小 N = 16、128、1024（Batch Sizes N = 16, 128, 1024）]{.kicker}
 
-Sweeping true $I(X; Y) \in [0.25, 7]$ with the exact critic $T^* = \textrm{pmi}$ for $N \in \{16, 128, 1024\}$ confirms that every curve follows the smooth minimum $-\log(e^{-I} + 1/N)$ within $0.1\text{ nat}$:
+用精确评论家 $T^* = \textrm{pmi}$，对 $N \in \{16, 128, 1024\}$ 扫过真正的 $I(X; Y) \in [0.25, 7]$，
+确认每条曲线都在 $0.1\text{ 奈特}$ 以内跟随光滑最小值 $-\log(e^{-I} + 1/N)$：
 
 @!mutual-information-log-n-ceiling
 :::
 
-::: {.slide title="Starved vs. Hit Batches in DV and NWJ Bounds"}
-[Why Unnormalized Critics Explode Above ln N]{.kicker}
+::: {.slide title="DV 与 NWJ 界里的饥饿批量与命中批量（Starved vs. Hit Batches in DV and NWJ Bounds）"}
+[未归一化评论家为何在 ln N 之上爆炸（Why Unnormalized Critics Explode Above ln N）]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Rare-pair lottery under $P_X \otimes P_Y$:** A plausible pair ($\textrm{pmi} \approx I$, weight $e^I$) occurs by chance with probability $\sim e^{-I}$, so a batch of $N$ negatives sees $N e^{-I}$ hits on average.
-- **Starved vs. hit batches ($I > \log N \implies N e^{-I} < 1$):** Most batches are *starved* ($\overline{e^{\textrm{pmi}}} \ll 1$), causing DV and NWJ to overshoot $I$ wildly, while rare *hit* batches explode with standard deviation $\sqrt{(e^{2I}-1)/N}$.
+- **$P_X \otimes P_Y$ 下的稀有对抽奖：** 一个可信的对（$\textrm{pmi} \approx I$，权重 $e^I$）以概率 $\sim e^{-I}$ 偶然出现，因此 $N$ 个负例的批量平均看到 $N e^{-I}$ 次命中。
+- **饥饿批量与命中批量（$I > \log N \implies N e^{-I} < 1$）：** 大多数批量是*饥饿*的（$\overline{e^{\textrm{pmi}}} \ll 1$），使 DV 与 NWJ 狂野地越过 $I$，而稀有的*命中*批量以标准差 $\sqrt{(e^{2I}-1)/N}$ 爆炸。
 :::
 
 ::: {.col .fig .big}
@@ -1793,93 +1421,96 @@ Sweeping true $I(X; Y) \in [0.25, 7]$ with the exact critic $T^* = \textrm{pmi}$
 :::
 :::
 
-::: {.slide title="Comparing DV, NWJ, and InfoNCE on Exact Critics"}
-[200-Batch Quartile Experiment]{.kicker}
+::: {.slide title="在精确评论家上比较 DV、NWJ 与 InfoNCE（Comparing DV, NWJ, and InfoNCE on Exact Critics）"}
+[200 个批量的四分位实验（200-Batch Quartile Experiment）]{.kicker}
 
-Evaluating $200$ batches of size $N = 128$ with exact critics shows DV and NWJ destabilizing once $I > 3$, while InfoNCE maintains an interquartile range under $0.1\text{ nat}$:
+用精确评论家评估 $200$ 个大小为 $N = 128$ 的批量，显示 DV 与 NWJ 一旦 $I > 3$ 就不稳定，
+而 InfoNCE 保持四分位距低于 $0.1\text{ 奈特}$：
 
 @!mutual-information-perfect-critic-bounds[out=2]
 :::
 
-::: {.slide title="Comparing DV, NWJ, and InfoNCE on Exact Critics (cont.)"}
-[200-Batch Quartile Experiment]{.kicker}
+::: {.slide title="在精确评论家上比较 DV、NWJ 与 InfoNCE（续）（Comparing DV, NWJ, and InfoNCE on Exact Critics (cont.)）"}
+[200 个批量的四分位实验（200-Batch Quartile Experiment）]{.kicker}
 
-The medians and interquartile ranges behind the plot; the last two columns give the share of batches whose mismatched pairs have mean $e^{\textrm{pmi}} < 0.1$, and the share holding a mismatched pair with $e^{\textrm{pmi}} \ge N$:
+图背后的中位数与四分位距；最后两列给出错配对上 $e^{\textrm{pmi}}$ 均值 $< 0.1$ 的批量比例，
+以及持有一个 $e^{\textrm{pmi}} \ge N$ 的错配对的批量比例：
 
 @!mutual-information-perfect-critic-bounds[out=1]
 :::
 
-::: {.slide title="Training a Dual-Encoder Contrastive Critic"}
-[Separable Inner-Product Architecture]{.kicker}
+::: {.slide title="训练一个双编码器对比评论家（Training a Dual-Encoder Contrastive Critic）"}
+[可分离内积架构（Separable Inner-Product Architecture）]{.kicker}
 
-In practice $\textrm{pmi}(x, y)$ is unknown. Systems like SimCLR and CLIP train a **separable dual-encoder critic** $T(x, y) = g(x)^\top h(y)$ with embeddings $g, h : \mathcal{X} \to \mathbb{R}^d$, computing all $N \times N$ in-batch scores via one matrix product ($2N$ encoder passes instead of $N^2$):
+实践中 $\textrm{pmi}(x, y)$ 未知。SimCLR 与 CLIP 这类系统训练一个**可分离双编码器评论家** $T(x, y) = g(x)^\top
+h(y)$，嵌入 $g, h : \mathcal{X} \to \mathbb{R}^d$，
+通过一次矩阵乘积计算全部 $N \times N$ 个批量内得分（$2N$ 次编码器前向，而不是 $N^2$ 次）：
 :::
 
-::: {.slide title="Training a Dual-Encoder Contrastive Critic (cont.)"}
-[Separable Inner-Product Architecture]{.kicker}
+::: {.slide title="训练一个双编码器对比评论家（续）（Training a Dual-Encoder Contrastive Critic (cont.)）"}
+[可分离内积架构（Separable Inner-Product Architecture）]{.kicker}
 
 @mdl-mi-estimation-training-a-critic-2
 :::
 
-::: {.slide title="Training the Dual-Encoder Critic With InfoNCE"}
-[Separable Inner-Product Architecture]{.kicker}
+::: {.slide title="用 InfoNCE 训练双编码器评论家（Training the Dual-Encoder Critic With InfoNCE）"}
+[可分离内积架构（Separable Inner-Product Architecture）]{.kicker}
 
 @mutual-information-infonce-train
 :::
 
-::: {.slide title="Disentangling Critic Error from Bound Slack"}
-[Learned vs. Exact Critic Across Batch Sizes]{.kicker}
+::: {.slide title="把评论家误差与界的松弛拆开（Disentangling Critic Error from Bound Slack）"}
+[学到的评论家与精确评论家跨批量大小（Learned vs. Exact Critic Across Batch Sizes）]{.kicker}
 
-Evaluating our trained dual-encoder critic alongside the exact $\textrm{pmi}$ critic on held-out batches at $\rho = 0.99$ ($I = 1.96\text{ nats}$) separates network approximation error from bound slack:
+在 $\rho = 0.99$（$I = 1.96\text{ 奈特}$）的留出批量上，把我们训练好的双编码器评论家与精确点互信息评论家一起评估，把网络近似误差与界的松弛分开：
 
 @!mdl-mi-estimation-training-a-critic-3
 
-- **Bound slack vs. temperature ceiling:** The learned critic matches the exact critic within $0.02\text{ nats}$ at every $N$, proving that the $\approx 1.4\text{ nat}$ reading at $N = 8$ ($\ln 8 = 2.08 > 1.96$) is pure smooth-minimum slack. Moreover, for cosine similarity $T(x, y) = \mathrm{sim}(z_x, z_y)/\tau \in [-1/\tau, 1/\tau]$, the score gap is at most $2/\tau$, imposing a second ceiling $\hat{I}_{\textrm{NCE}} < 2/\tau$.
+- **界的松弛与温度天花板：** 学到的评论家在每个 $N$ 上都与精确评论家相符到 $0.02\text{ 奈特}$ 以内，证明 $N = 8$（$\ln 8 = 2.08 > 1.96$）时大约 $1.4\text{ 奈特}$ 的读数是纯粹的光滑最小值松弛。此外，对余弦相似度 $T(x, y) = \mathrm{sim}(z_x, z_y)/\tau \in [-1/\tau, 1/\tau]$，得分缺口至多是 $2/\tau$，施加第二个天花板 $\hat{I}_{\textrm{NCE}} < 2/\tau$。
 :::
 
-::: {.slide title="Practical Guidelines for MI Estimation & Learning"}
-[When to Count vs. When to Bound]{.kicker}
+::: {.slide title="互信息估计与学习的实用指南（Practical Guidelines for MI Estimation & Learning）"}
+[何时计数、何时给界（When to Count vs. When to Bound）]{.kicker}
 
-How should you choose and interpret a mutual information estimator in research and engineering?
+在研究与工程里，你该如何选择并解释一个互信息估计量？
 
-- **Low dimension ($d \le 2$) and moderate dependence ($I \lesssim 4\text{ nats}$):** Use **KSG nearest neighbors** (or rank histograms in 1D) for direct, tuning-free nonparametric measurement within $\sim 0.1\text{ nat}$.
-- **High-dimensional representations ($d \gg 2$):** Direct estimation is impossible due to the $\mathcal{O}(\log n)$ McAllester–Stratos barrier and exponential box growth. Use **InfoNCE** with large negative pools $N$ and interpret $\log N - \mathcal{L}_{\textrm{NCE}}$ strictly as a certified lower bound.
-- **Avoid unnormalized exponential critics (DV / NWJ) when $I \gtrsim \log N - 2$:** Their apparent ability to report values above $\log N$ on minibatches is an artifact of starved-batch upward bias and $\mathcal{O}(e^I/\sqrt{N})$ standard deviation.
-- **More MI is not always a better representation (Tschannen et al., 2020):** Downstream linear-probe accuracy depends heavily on encoder inductive biases and critic temperature $\tau$, often peaking under looser MI bounds.
+- **低维（$d \le 2$）与中等依赖（$I \lesssim 4\text{ 奈特}$）：** 用 **KSG 最近邻**（或一维的秩次直方图）做直接、无需调节的非参数测量，误差在 $\sim 0.1\text{ 奈特}$ 以内。
+- **高维表征（$d \gg 2$）：** 由于 $\mathcal{O}(\log n)$ 的 McAllester–Stratos 障碍以及盒子的指数增长，直接估计不可能。用带大负例池 $N$ 的 **InfoNCE**，并把 $\log N - \mathcal{L}_{\textrm{NCE}}$ 严格解释为认证的下界。
+- **当 $I \gtrsim \log N - 2$ 时避免未归一化的指数评论家（DV / NWJ）：** 它们在小批量上显得能报告高于 $\log N$ 的值，是饥饿批量向上偏差以及 $\mathcal{O}(e^I/\sqrt{N})$ 标准差的假象。
+- **更多互信息并不总是更好的表征（Tschannen 等人，2020）：** 下游线性探针（linear probe）准确率强烈依赖编码器的归纳偏置（inductive bias）与评论家温度 $\tau$，常常在更松的互信息界下达到峰值。
 :::
 
-::: {.slide title="Concept Check: KSG, Temperature, and Bound Slack"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：KSG、温度与界的松弛（Concept Check: KSG, Temperature, and Bound Slack）"}
+[检验你的理解（Check Your Understanding）]{.kicker}
 
-Test your grasp of mutual information estimation and contrastive bounds:
+检验你对互信息估计与对比界的掌握：
 
-1. **KSG on deterministic copies:** You run KSG with $m = 5$ neighbors on $n = 2{,}000$ samples of a continuous pair where $Y = X \sim \mathcal{N}(0, 1)$ (true $I(X; Y) = \infty$). What numerical value does KSG return and why?
-2. **Cosine temperature ceiling:** In SimCLR with batch size $N = 256$ and cosine critic $T(x, y) = \mathrm{sim}(z_x, z_y)/\tau$ where $\mathrm{sim} \in [-1, 1]$, what is the maximum possible $\hat{I}_{\textrm{NCE}}$ with an unconstrained critic versus at temperature $\tau = 0.5$?
-3. **Diagnosing a contrastive shortfall:** On a dataset where true $I(X; Y) = 1.96\text{ nats}$, your trained InfoNCE critic at $N = 8$ ($\ln 8 = 2.08\text{ nats}$) reports $\hat{I}_{\textrm{NCE}} = 1.40\text{ nats}$. Why does it fall $0.56\text{ nats}$ short even though $\ln 8 > 1.96$?
+1. **确定性副本上的 KSG：** 你在连续对 $Y = X \sim \mathcal{N}(0, 1)$（真正的 $I(X; Y) = \infty$）的 $n = 2{,}000$ 个样本上，用 $m = 5$ 个邻居运行 KSG。KSG 返回什么数值，为什么？
+2. **余弦温度天花板：** 在批量大小 $N = 256$、余弦评论家 $T(x, y) = \mathrm{sim}(z_x, z_y)/\tau$、其中 $\mathrm{sim} \in [-1, 1]$ 的 SimCLR 里，无约束评论家与温度 $\tau = 0.5$ 时，$\hat{I}_{\textrm{NCE}}$ 最大可能是多少？
+3. **诊断对比缺口：** 在真正 $I(X; Y) = 1.96\text{ 奈特}$ 的数据集上，你训练好的 InfoNCE 评论家在 $N = 8$（$\ln 8 = 2.08\text{ 奈特}$）报告 $\hat{I}_{\textrm{NCE}} = 1.40\text{ 奈特}$。尽管 $\ln 8 > 1.96$，它为何短了 $0.56\text{ 奈特}$？
 :::
 
-::: {.slide title="Concept Check: KSG, Temperature, and Bound Slack (cont.)"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：KSG、温度与界的松弛（续）（Concept Check: KSG, Temperature, and Bound Slack (cont.)）"}
+[检验你的理解（Check Your Understanding）]{.kicker}
 
 ::: {.d2l-note}
-**Answers:**
+**答案：**
 
-1. **KSG ceiling:** When $Y = X$, the joint Chebyshev distance equals the marginal distance, so every marginal strip holds only the $m - 1 = 4$ points inside the box, returning $\psi(2000) - \psi(5) = 6.09\text{ nats} \approx \ln(400)$.
-2. **Temperature vs. batch ceiling:** An unconstrained critic is capped at $\ln 256 = 5.55\text{ nats}$. With $\mathrm{sim} \in [-1, 1]$ and $\tau = 0.5$, scores differ by at most $2/\tau = 4$, so $\mathcal{L}_{\textrm{NCE}} \ge \ln(1 + 255 e^{-4}) = 1.74$ and $\hat{I}_{\textrm{NCE}} \le 5.55 - 1.74 = 3.81 < 2/\tau = 4\text{ nats}$ (temperature binds before batch size).
-3. **Smooth-minimum slack:** Even with the exact critic $T^* = \textrm{pmi}$, the positive sits inside its own denominator alongside $N-1$ negatives averaging $1$, giving $-\ln(e^{-1.96} + 1/8) = 1.33\text{ nats}$—the shortfall is intrinsic bound slack, not critic failure.
+1. **KSG 天花板：** 当 $Y = X$ 时，联合 Chebyshev 距离等于边缘距离，因此每个边缘条带只持有盒子内部的 $m - 1 = 4$ 个点，返回 $\psi(2000) - \psi(5) = 6.09\text{ 奈特} \approx \ln(400)$。
+2. **温度与批量天花板：** 无约束评论家被封顶在 $\ln 256 = 5.55\text{ 奈特}$。在 $\mathrm{sim} \in [-1, 1]$ 与 $\tau = 0.5$ 时，得分之差至多 $2/\tau = 4$，因此 $\mathcal{L}_{\textrm{NCE}} \ge \ln(1 + 255 e^{-4}) = 1.74$，且 $\hat{I}_{\textrm{NCE}} \le 5.55 - 1.74 = 3.81 < 2/\tau = 4\text{ 奈特}$（温度先于批量大小起约束）。
+3. **光滑最小值松弛：** 即便用精确评论家 $T^* = \textrm{pmi}$，正例也坐在它自己的分母里，旁边还有平均为 $1$ 的 $N-1$ 个负例，给出 $-\ln(e^{-1.96} + 1/8) = 1.33\text{ 奈特}$——缺口是界固有的松弛，不是评论家失败。
 :::
 :::
 
-::: {.slide title="Summary: Mutual Information Estimators & Bounds"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：互信息估计量与界（Summary: Mutual Information Estimators & Bounds）"}
+[要点（Key Takeaways）]{.kicker}
 
-| Estimator / Bound | Mathematical Formula | Ceiling / Variance Scaling | Best Regime & Primary Pitfall |
+| 估计量 / 界 | 数学公式 | 天花板 / 方差缩放 | 最佳区间与主要陷阱 |
 |:--|:---|:---|:---|
-| **Histogram / Ranks** | $\sum_{i,j} \hat{p}_{ij}\log\frac{\hat{p}_{ij}}{\hat{p}_i\hat{p}_j}$ on $b \times b$ grid | $\le \log b$; $b^{2d}$ cells in $\mathbb{R}^{2d}$ | 1D rank histograms are coordinate-invariant; fails for $d > 2$ |
-| **KSG Neighbors** | $\psi(m) + \psi(n) - \overline{\psi(n_x+1) + \psi(n_y+1)}$ | $\le \psi(n) - \psi(m) \approx \log(n/m)$ | Gold standard for $d \le 2$; boxes span $(m/n)^{1/(2d)}$ and fail in high-$d$ |
-| **McAllester–Stratos** | Any distribution-free 95% lower bound $B(S_n)$ | $B(S_n) \le \mathcal{O}(\log n)$ ($\approx 2\log n$) | Proves high-$I$ certification is impossible without model assumptions |
-| **Barber–Agakov** | $H(X) + \mathbb{E}_{P_{X,Y}}[\log q(x \mid y)]$ | Slack $\mathbb{E}_y[D_{\textrm{KL}}(p(\cdot\mid y) \| q(\cdot\mid y))]$ | Certifies $I \ge \log k - L$ for classifiers; requires known $H(X)$ |
-| **DV (MINE) & NWJ** | $\mathbb{E}_P[T] - \log \mathbb{E}_Q[e^T]$; $\mathbb{E}_P[T] - e^{-1}\mathbb{E}_Q[e^T]$ | No ceiling, but $\textrm{Var}_Q(e^{\textrm{pmi}}) = e^{2I}-1$ | Starved minibatches overshoot wildly whenever $I \gtrsim \log N$ |
-| **InfoNCE** | $\log N + \mathbb{E}\big[\log\frac{e^{T(x,y^+)}}{\sum_{j=1}^N e^{T(x,y_j)}}\big]$ | $\le \min(\log N, 2/\tau)$; $\approx -\log(e^{-I}+1/N)$ | Low-variance workhorse of SimCLR/CLIP; saturates smoothly at $\log N$ |
+| **直方图 / 秩次** | 在 $b \times b$ 网格上 $\sum_{i,j} \hat{p}_{ij}\log\frac{\hat{p}_{ij}}{\hat{p}_i\hat{p}_j}$ | $\le \log b$；在 $\mathbb{R}^{2d}$ 中 $b^{2d}$ 个格子 | 一维秩次直方图对坐标不变；对 $d > 2$ 失效 |
+| **KSG 邻居** | $\psi(m) + \psi(n) - \overline{\psi(n_x+1) + \psi(n_y+1)}$ | $\le \psi(n) - \psi(m) \approx \log(n/m)$ | $d \le 2$ 的金标准；盒子跨越 $(m/n)^{1/(2d)}$，在高维失效 |
+| **McAllester–Stratos** | 任何无分布假设的 95% 下界 $B(S_n)$ | $B(S_n) \le \mathcal{O}(\log n)$（$\approx 2\log n$） | 证明没有模型假设就不能认证高的 $I$ |
+| **Barber–Agakov** | $H(X) + \mathbb{E}_{P_{X,Y}}[\log q(x \mid y)]$ | 松弛 $\mathbb{E}_y[D_{\textrm{KL}}(p(\cdot\mid y) \| q(\cdot\mid y))]$ | 对分类器认证 $I \ge \log k - L$；需要已知的 $H(X)$ |
+| **DV（MINE）与 NWJ** | $\mathbb{E}_P[T] - \log \mathbb{E}_Q[e^T]$；$\mathbb{E}_P[T] - e^{-1}\mathbb{E}_Q[e^T]$ | 无天花板，但 $\textrm{Var}_Q(e^{\textrm{pmi}}) = e^{2I}-1$ | 每当 $I \gtrsim \log N$，饥饿小批量狂野地越过 |
+| **InfoNCE** | $\log N + \mathbb{E}\big[\log\frac{e^{T(x,y^+)}}{\sum_{j=1}^N e^{T(x,y_j)}}\big]$ | $\le \min(\log N, 2/\tau)$；$\approx -\log(e^{-I}+1/N)$ | SimCLR/CLIP 的低方差主力；在 $\log N$ 处光滑饱和 |
 :::
-

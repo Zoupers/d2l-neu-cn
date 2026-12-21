@@ -118,7 +118,7 @@ $f$ 偏离 $t$ 或更多的概率界定为 $2e^{-2nt^2}$。把联合界（union 
 个候选上，把*任何*一个偏离 $t$ 或更多的概率界定为
 $2|\mathcal F|e^{-2nt^2}$。把这个总失败概率设为等于
 $\delta$ 并对 $t$ 求解，得到我们的第一条一致收敛定理：
-对一个在 $[0,1]$ 上取值的损失，以及一个容量为 $n$ 的独立同分布（independent and identically distributed, i.i.d.）样本，以至少 $1-\delta$ 的概率，
+对一个在 $[0,1]$ 上取值的损失，以及一个样本量为 $n$ 的独立同分布（independent and identically distributed, i.i.d.）样本，以至少 $1-\delta$ 的概率，
 
 $$
 \bigl|\hat R(f) - R(f)\bigr|
@@ -180,7 +180,7 @@ $$
 
 而它的 *Rademacher 复杂度*
 $\mathfrak R_n(\mathcal F)=\mathbb{E}_S[\widehat{\mathfrak R}_S(\mathcal F)]$
-是这一量在容量为 $n$ 的随机样本上的平均。
+是这一量在样本量为 $n$ 的随机样本上的平均。
 
 一个能匹配任何符号模式的类得分很高，而一个几乎没有自由的类得分接近零。精确的天花板依赖于函数的取值范围。如果每一个 $f\in\mathcal F$ 都在 $[-1,1]$ 上取值，那么每一个相关至多为 $1$，而映到
 $[-1,1]$ 的*所有*函数构成的类，通过令
@@ -417,7 +417,7 @@ for d in (2, 20, 1000):
 蒙特卡洛（Monte Carlo）估计在平面上落在 $0.125$ 附近，在 $20$ 与 $1{,}000$ 维落在
 $0.139$ 与 $0.141$ 之间，紧贴 $0.141$ 的界，正如所预言。把维数从 $20$ 增加到 $1{,}000$，即五十倍，复杂度保持不变。
 
-光谱的另一端，是一个丰富到足以*插值*（interpolate）的类，意思是它能在训练样本上精确再现任何标签指派。考虑在 $p=2n$ 个标准高斯特征上的最小二乘（least squares），其中特征矩阵 $\boldsymbol\Phi\in\mathbb{R}^{n\times p}$
+另一端，是一个丰富到足以*插值*（interpolate）的类，意思是它能在训练样本上精确再现任何标签指派。考虑在 $p=2n$ 个标准高斯特征上的最小二乘（least squares），其中特征矩阵 $\boldsymbol\Phi\in\mathbb{R}^{n\times p}$
 把 $n$ 个点的特征向量作为行。使用 :numref:`subsec_mdl-pseudoinverse` 的伪逆（pseudoinverse），解
 $\mathbf w=\boldsymbol\Phi^+\boldsymbol\varepsilon$ 对每一个符号向量 $\boldsymbol\varepsilon$ 返回最小范数插值器（minimum-norm interpolant），按构造在每一种模式上达到相关 $1$。我们的命题告诉我们，需要多大的权重球才能装下所有这些拟合：任何插值每一种符号模式的类都必须有 $\widehat{\mathfrak R}_S\ge1$，
 而 :eqref:`eq_mdl-linear-rademacher` 把它界定为 $Br/\sqrt n$，因此任何包含全部插值器的球都必须满足 $Br/\sqrt n\ge1$。实际拟合离这一下限有多近？接下来，我们拟合 $2{,}000$ 个随机符号向量，把它们的权重范数与理论预言
@@ -445,7 +445,7 @@ $2$ 与 $3$ 之间的 $Br/\sqrt n$。插值纯噪声因此只需要理论下限 
 
 同样的算术直接适用于神经网络（neural network）。考虑一个给定架构所能表示的全部分类器构成的类。每当在随机符号 $\boldsymbol\varepsilon$ 上训练找到一个几乎在每一点都匹配它们的函数，:eqref:`eq_mdl-rademacher` 中的上确界对那个 $\boldsymbol\varepsilon$ 就接近
 $1$；如果这对典型符号向量发生，Rademacher 复杂度本身就接近 $1$。在
-:numref:`subsec_random_labels` 里，一个多层感知机（multilayer perceptron, MLP）以零误差拟合其训练图像上的随机标签，映照了 :citet:`zhang2021understanding` 的图像分类实验。（那些实验用十个类别测试了少数几种标记，因此它们是经验证据而不是形式证明。）损失类复杂度的两倍于是接近 $1$，而
+:numref:`subsec_random_labels` 里，一个多层感知机（multilayer perceptron, MLP）以零误差拟合其训练图像上的随机标签，复现了 :citet:`zhang2021understanding` 的图像分类实验。（那些实验用十个类别测试了少数几种标记，因此它们是经验证据而不是形式证明。）损失类复杂度的两倍于是接近 $1$，而
 :eqref:`eq_mdl-rademacher-bound` 允许任何测试误差。然而同一个网络在真实标签上训练时泛化良好。因此，无论什么支配它的测试误差，对整个函数类的任何最坏情形界都看不见：它依赖于数据、优化器（optimizer），以及训练到达的那个具体解。为了看见那是如何工作的，我们转向一个所学到的解可以闭式分析的模型。
 
 ## 插值与双下降（Interpolation and Double Descent）
@@ -557,9 +557,9 @@ print(f'least squares on the {d_in} raw inputs: test MSE {np.median(ols):.4f}')
 
 *阈值以下*，模型表现得经典，参数少于训练点。它的测试误差先从 $p=2$ 处大约 $1$ 降到 $p=15$ 附近大约 $0.65$–$0.85$，然后随着 $p$ 接近
 $40$ 再次爬升，描出熟悉的经典 U 形曲线。在我们把任何东西与这一体制相比较之前，有两条必要的告诫。第一，即便在它最好的时候，这一经典拟合也是弱的：目标具有方差（variance） $1$（总是预测零的误差），因此 U 形曲线的最小值至多去掉大约三分之一的方差。第二，存在一个好得多的经典模型。因为真实教师在 $15$ 个原始输入上是线性的，那些原始输入上的普通最小二乘具有期望测试误差
-$0.01\cdot15/(40-15-1)\approx0.006$（噪声方差乘以 $d=15$ 时的 $d/(n-d-1)$），并由输出的最后一行确认。随机特征模型按设计是残障的：它必须从 ReLU 脊重建一个线性函数，而四十个点对此远远不够。
+$0.01\cdot15/(40-15-1)\approx0.006$（噪声方差乘以 $d=15$ 时的 $d/(n-d-1)$），并由输出的最后一行确认。随机特征模型按设计就处于不利地位：它必须从 ReLU 脊重建一个线性函数，而四十个点对此远远不够。
 
-*在阈值处*，三列齐步移动。训练误差从 $p=38$ 处几倍于 $10^{-3}$ 骤降到大约 $10^{-28}$，精确到浮点精度的插值。同时，最小奇异值降到大约 $0.01$–$0.04$，比 $p=38$ 或 $p=42$ 处小数倍。因为 :eqref:`eq_mdl-svd-interpolant` 除以
+*在阈值处*，三列齐步移动。训练误差从 $p=38$ 处几倍于 $10^{-3}$ 骤降到大约 $10^{-28}$，精确到浮点精度的插值。同时，最小奇异值降到大约 $0.01$–$0.04$，比 $p=38$ 或 $p=42$ 处小好几倍。因为 :eqref:`eq_mdl-svd-interpolant` 除以
 $\sigma_{\min}$，解爆炸：$\|\mathbf w\|$ 跳到 $10$ 与 $30$ 之间，测试 MSE 尖峰到 $10$ 与 $70$ 之间，比 U 形曲线最小值高一到两个数量级（orders of magnitude）。那些范围很宽，因为峰是重尾（heavy-tailed）的，正如对方的高斯矩阵有 $\mathbb{E}[1/\sigma_{\min}^2]=\infty$；即便 $20$ 次试验上的中位数，也会从一次运行到另一次运行明显涨落。
 
 *阈值以外*，所有尖峰过的东西都回来了。最小奇异值在 $p=400$ 处恢复到大约 $2.8$。正如填充论证所保证的，$\|\mathbf w\|$ 在每一次试验里单调下降（不只是在中位数里），到达大约 $0.4$。测试 MSE 跟随它下降，到 $p=80$ 处大约 $0.2$，到 $p=400$ 处 $0.04$–$0.07$。与此同时，有一列完全沉默：训练误差在 $p=40$ 之后处处坐在零上（直到浮点），因此任何基于训练损失的准则都不能把
@@ -567,7 +567,7 @@ $p=42$ 与 $p=400$ 区分开，即便它们的测试误差相差超过一个数�
 
 那么，这次扫掠实际证明了什么？比戏剧性曲线乍看可能暗示的要少。在嵌套的随机特征族内部，最宽的模型胜过每一个更窄的模型，包括最好的欠参数化（underparameterized）模型，大约十倍，即便远远过了它记住全部标签噪声的那一点。那是一个真实而令人惊讶的现象。然而它仍然以另外十倍输给原始输入上的普通最小二乘。一个插值模型能否胜过一个设定正确的小模型，是一个单独的问题，而这里答案是否定的。
 
-容量乘积在 $p=40$ 处峰值接近 $10$ 到 $35$，并在 $p=400$ 处回落到大约 $1.2$–$1.3$。它映照测试曲线的形状，但我们不应把它误当成一张泛化证书：本节没有定理覆盖无界平方损失，乘积对重新缩放目标并不不变，而 $B$ 是从拟合解读出的，而不是在看见数据之前固定的。
+容量乘积在 $p=40$ 处峰值接近 $10$ 到 $35$，并在 $p=400$ 处回落到大约 $1.2$–$1.3$。它跟随测试曲线的形状，但我们不应把它误当成一张泛化证书：本节没有定理覆盖无界平方损失，乘积对重新缩放目标并不不变，而 $B$ 是从拟合解读出的，而不是在看见数据之前固定的。
 
 最后，注意标签噪声*并不是*造成峰的原因。用 `noise = 0` 重跑扫掠，产生几乎同样高度的峰，而表表明了为什么：在 $p=40$ 处，测试误差的干净部分已经大于噪声部分，典型地大好几倍。因为线性教师不能写成 ReLU 特征的有限组合，沿 $\mathbf u_q$ 的逼近误差正是 $\sigma_{\min}$ 所除的东西。如果我们把教师换成前十个特征的精确线性组合并去掉噪声，峰就完全消失（练习
 :exref:`ex_mdl-generalization-bounds-square-case`）。
@@ -629,7 +629,7 @@ Hoeffding 不等式与联合界以容差 $t$ 下 $\log|\mathcal F|/(2t^2)$ 个�
    并且同一界对下尾成立。请先接受这一陈述；它的证明使用鞅（martingale）。
     1. 从它恢复独立项 $X_i\in[a_i,b_i]$ 的平均的 Hoeffding 不等式。
     1. 对一个在 $[0,1]$ 上取值的损失类 $\mathcal G$，令 $\Phi(S)=\sup_{g\in\mathcal G}\bigl(R(g)-\hat R_S(g)\bigr)$。证明 $\Phi$ 具有有界差分 $c_i=1/n$。把 McDiarmid 不等式与正文的对称化界 $\mathbb{E}_S[\Phi(S)]\le 2\mathfrak R_n(\mathcal G)$ 结合，并导出 :eqref:`eq_mdl-rademacher-bound`。
-    1. 对 $[0,1]$ 中的数据，样本均值具有有界差分 $1/n$。构造一个 $[0,1]$ 中奇数容量 $n$ 的样本，其中改动一个点把样本中位数（sample median）移动 $1$。这对用 McDiarmid 不等式给 :numref:`sec_mdl-statistics` 中中位数的自助法（bootstrap）估计附上误差条，意味着什么？
+    1. 对 $[0,1]$ 中的数据，样本均值具有有界差分 $1/n$。构造一个 $[0,1]$ 中奇数样本量 $n$ 的样本，其中改动一个点把样本中位数（sample median）移动 $1$。这对用 McDiarmid 不等式给 :numref:`sec_mdl-statistics` 中中位数的自助法（bootstrap）估计附上误差条，意味着什么？
    :exlabel:`ex_mdl-concentration-generalization-mcdiarmid-s-inequality`
 
 1. **Massart 引理与 $\ell_1$ 球。** ● 有限类的 Massart 引理，以及 $\ell_1$ 有界线性类的 Rademacher 复杂度，都建立在次高斯（sub-Gaussian）变量期望最大值的一条界上。
@@ -867,11 +867,11 @@ Rademacher 复杂度从一个固定函数的零，平滑地缩放到一个在 $S
 ::: {.slide title="定理：经由 Rademacher 复杂度的一致收敛（Theorem: Uniform Convergence via Rademacher Complexity）"}
 [无穷类的泛化界]{.kicker}
 
-为了界定泛化风险，我们把 Rademacher 复杂度用到 **$[0, 1]$ 取值的损失类** $\mathcal{G} = \{z = (\mathbf{x}, y) \mapsto \ell(f(\mathbf{x}), y) : f \in \mathcal{F}\}$ 上。在容量为 $n$ 的独立同分布样本 $S$ 上，以至少 $1 - \delta$ 的概率，对每一个 $g \in \mathcal{G}$ 同时成立：
+为了界定泛化风险，我们把 Rademacher 复杂度用到 **$[0, 1]$ 取值的损失类** $\mathcal{G} = \{z = (\mathbf{x}, y) \mapsto \ell(f(\mathbf{x}), y) : f \in \mathcal{F}\}$ 上。在样本量为 $n$ 的独立同分布样本 $S$ 上，以至少 $1 - \delta$ 的概率，对每一个 $g \in \mathcal{G}$ 同时成立：
 
 $$R(g) \le \hat{R}_S(g) + 2\,\mathfrak{R}_n(\mathcal{G}) + \sqrt{\frac{\log(1/\delta)}{2n}}$$
 
-- **依赖数据的经验形式：** 第二次应用 McDiarmid 不等式，用可计算的样本量 $\widehat{\mathfrak{R}}_S(\mathcal{G})$ 替换总体平均 $\mathfrak{R}_n(\mathcal{G})$，代价是把置信项加宽到 $3\sqrt{\frac{\log(2/\delta)}{2n}}$。
+- **依赖数据的经验形式：** 第二次应用 McDiarmid 不等式，用可计算的样本统计量 $\widehat{\mathfrak{R}}_S(\mathcal{G})$ 替换总体平均 $\mathfrak{R}_n(\mathcal{G})$，代价是把置信项加宽到 $3\sqrt{\frac{\log(2/\delta)}{2n}}$。
 - **二元 $0\text{--}1$ 分类的精确关系：** 对预测器 $f(\mathbf{x}) \in \{-1, +1\}$ 与标签 $y \in \{-1, +1\}$，$0\text{--}1$ 损失是 $g(\mathbf{x}, y) = \frac{1 - yf(\mathbf{x})}{2}$。因为 $-\varepsilon_i y_i$ 与 $\varepsilon_i$ 具有完全相同的分布，$\widehat{\mathfrak{R}}_S(\mathcal{G}) = \frac{1}{2}\widehat{\mathfrak{R}}_S(\mathcal{F})$ 且 $2\widehat{\mathfrak{R}}_S(\mathcal{G}) = \widehat{\mathfrak{R}}_S(\mathcal{F})$。
 :::
 

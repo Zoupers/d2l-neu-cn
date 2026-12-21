@@ -1,37 +1,25 @@
-# Stochastic Gradient Methods
+# 随机梯度方法（Stochastic Gradient Methods）
 :label:`sec_mdl-stochastic-gradient-methods`
 
-Training a neural network almost never uses the exact gradient of its loss.
-Instead of sweeping through the entire dataset for every update, each step
-computes the gradient on a random minibatch of a few hundred examples. Every
-section so far assumed exact gradients, where curvature determines the number
-of steps and convexity turns any stationary point into a global minimizer. A
-minibatch gradient points in the right direction on average, but it is noisy,
-and that noise changes the central question of optimization from how many steps
-a run needs to how close to the minimizer it can get. This section asks what
-gradient noise costs and how we can overcome it.
+训练一个神经网络（neural network）几乎从不使用其损失（loss）的精确梯度（gradient）。
+每一步并不扫过整个数据集（dataset）来做一次更新，而是在由几百个样本组成的随机小批量（minibatch）上计算梯度。
+迄今每一节都假定梯度精确，此时曲率（curvature）决定步数，而凸性（convexity）把任何一个驻点（stationary point）变成全局极小化点（global minimizer）。
+小批量梯度平均而言指向正确方向，但它带有噪声，
+而这份噪声把优化（optimization）的中心问题，从一次运行需要多少步，改成它能靠近极小化点（minimizer）到什么程度。
+本节问梯度噪声（gradient noise）要付出什么代价，以及我们如何克服它。
 
-Even the simplest possible loss reveals the cost. Consider
-$f(x) = \tfrac12 x^2$, whose minimizer is $0$, and suppose we add independent
-noise of unit variance to every gradient while taking constant steps of size
-$\eta = 0.1$. With exact gradients, each step would shrink $x$ by a tenth,
-driving the iterate as close to $0$ as we like. With noisy gradients, the
-iterate never settles: its mean square converges to $0.1/1.9 \approx 0.053$, so
-it wanders roughly $0.23$ away from the minimizer no matter how many steps we
-take. Three quantities determine how low the loss can get: the size of the
-noise, the step size, and the number of steps we can afford.
+即便最简单的损失也会揭示这份代价。考虑
+$f(x) = \tfrac12 x^2$，其极小化点是 $0$，并假定我们在每一步梯度上加上单位方差（variance）的独立噪声，同时取恒定步长（step size）
+$\eta = 0.1$。若梯度精确，每一步会把 $x$ 缩小十分之一，
+把迭代点（iterate）推到我们想要的任意接近 $0$。若梯度带噪声，
+迭代点永远安定不下来：它的均方收敛到 $0.1/1.9 \approx 0.053$，因此
+无论我们走多少步，它都在离极小化点大约 $0.23$ 处游荡。三个量决定损失能降到多低：噪声的大小、步长，以及我们负担得起的步数。
 
-We begin by quantifying the noise of a minibatch gradient. On a quadratic
-objective, we then compute where a fixed step size stalls and how many steps it
-takes to get there. Next, we show how decaying step sizes eliminate that stall
-and what constant a $1/k$ schedule requires, before bounding the error that a
-constant step tuned to a fixed budget achieves on both convex and nonconvex
-losses. Finally, we show how to cancel the noise on a finite training set using
-a stored snapshot gradient. Three takeaways are worth keeping in mind
-throughout: the noise floor is proportional to the step size, a $1/k$ schedule
-needs a large enough constant to achieve its rate, and a fixed budget of $K$
-steps calls for a step size proportional to $1/\sqrt{K}$. The final subsection
-on variance reduction can be skipped on a first reading.
+我们先量化小批量梯度的噪声。在一个二次（quadratic）目标上，我们随后算出固定步长停在何处，以及到达那里需要多少步。
+接下来，我们说明衰减的步长如何消除那种停滞，以及一个 $1/k$ 调度（schedule）需要怎样的常数，然后给针对固定预算调好的恒定步长在凸损失与非凸（nonconvex）损失上所能达到的误差定界。
+最后，我们说明如何用一份存下来的快照（snapshot）梯度，在有限训练集（training set）上消去噪声。
+贯穿全节有三条值得记住的要点：噪声底（noise floor）与步长成正比，$1/k$ 调度需要足够大的常数才能达到其速率，而固定的 $K$ 步预算要求步长与 $1/\sqrt{K}$ 成正比。
+关于方差缩减（variance reduction）的最后一小节，第一遍阅读可以跳过。
 
 ```{.python .input #mdl-stochastic-gradient-methods-stochastic-gradient-methods}
 #@tab mxnet
@@ -72,29 +60,24 @@ import optax
 from d2l import jax as d2l
 ```
 
-## Minibatch Gradients
+## 小批量梯度（Minibatch Gradients）
 :label:`subsec_mdl-stochastic-gradients`
 
-### The Cost of a Full Gradient
+### 完整梯度的代价（The Cost of a Full Gradient）
 
-A typical training objective averages the losses of $n$ examples,
+一个典型的训练目标对 $n$ 个样本的损失取平均，
 
 $$
 f(\mathbf{x}) = \frac{1}{n} \sum_{i=1}^n f_i(\mathbf{x}),
 $$
 
-where $f_i$ is the loss on example $i$ and $\mathbf{x} \in \mathbb{R}^d$ holds
-the model parameters. Because its gradient
-$\nabla f = \tfrac1n \sum_i \nabla f_i$ is also an average, evaluating it
-touches all $n$ examples. When $n = 10^9$, a single step of gradient descent
-requires a full pass over the dataset, and gradient descent typically needs
-thousands of steps. Even on this chapter's running example,
-$\tfrac12(x_1^2 + 1000\,x_2^2)$, whose curvatures differ by a factor of
-$1000$, the optimal fixed step requires about $7{,}000$ iterations to shrink
-the error a million-fold (:numref:`sec_mdl-gradient-based-optimization`).
-**Stochastic gradient descent** (SGD) avoids this cost by replacing the full
-average with the average over a random **minibatch** $\mathcal{B}$ of $b$
-indices,
+其中 $f_i$ 是样本 $i$ 上的损失，而 $\mathbf{x} \in \mathbb{R}^d$ 存放模型参数（model parameters）。
+因为它的梯度
+$\nabla f = \tfrac1n \sum_i \nabla f_i$ 也是一个平均，求值它会触及全部 $n$ 个样本。
+当 $n = 10^9$ 时，梯度下降（gradient descent）的单独一步就需要对数据集完整过一遍，而梯度下降通常需要数千步。
+即便在本章的贯穿例子
+$\tfrac12(x_1^2 + 1000\,x_2^2)$ 上——其曲率相差 $1000$ 倍——最优固定步长也大约需要 $7{,}000$ 次迭代，才能把误差缩小一百万倍（:numref:`sec_mdl-gradient-based-optimization`）。
+**随机梯度下降**（stochastic gradient descent, SGD）用一个由 $b$ 个下标组成的随机**小批量** $\mathcal{B}$ 上的平均，取代完整平均，从而避开这份代价，
 
 $$
 \hat{\mathbf{g}}_b(\mathbf{x}) = \frac{1}{b} \sum_{i \in \mathcal{B}} \nabla f_i(\mathbf{x}),
@@ -103,33 +86,23 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-minibatch`
 
-Each step now inspects only $b$ examples instead of $n$: a minibatch of
-$b = 256$ out of $10^9$ examples is roughly four million times cheaper than a
-full pass. Throughout this section, $k$ indexes optimizer steps, and the step
-size $\eta_k$ may vary with $k$. For our analysis, we draw a fresh minibatch at
-every step whose $b$ indices are independent and uniform on $\{1, \ldots, n\}$
-(sampling with replacement). Real training loops usually shuffle the dataset
-and sample without replacement, which multiplies the gradient variance derived
-below by $(n-b)/(n-1)$—a factor close to one whenever $b \ll n$
-(:numref:`sec_sgd`).
+现在每一步只检查 $b$ 个样本，而不是 $n$ 个：从 $10^9$ 个样本里取出 $b = 256$ 的小批量，大约比完整过一遍便宜四百万倍。
+贯穿本节，$k$ 给优化器（optimizer）步编号，而步长 $\eta_k$ 可以随 $k$ 变化。
+为了分析，我们在每一步抽取一个新的小批量，其 $b$ 个下标在 $\{1, \ldots, n\}$ 上独立且均匀（有放回抽样（sampling with replacement））。
+真实的训练循环通常打乱数据集并无放回抽样（sampling without replacement），这会把下面导出的梯度方差乘以 $(n-b)/(n-1)$——每当 $b \ll n$ 时，这个因子接近 $1$（:numref:`sec_sgd`）。
 
-### Unbiasedness and the $1/b$ Law
+### 无偏性与 $1/b$ 定律（Unbiasedness and the $1/b$ Law）
 
-How accurate is a minibatch gradient? Two quantities capture its quality: its
-mean, which tells us whether it points in the right direction on average, and
-its mean squared distance from the true gradient, which we call its *noise
-power*. That noise power depends on how widely individual example gradients
-scatter around their mean, as measured by their covariance matrix.
+小批量梯度有多准？两个量刻画它的质量：它的均值，告诉我们它平均而言是否指向正确方向；以及它到真实梯度的均方距离，我们称之为它的*噪声功率*（noise power）。
+那个噪声功率取决于各个样本梯度围绕其均值散开得有多宽，由它们的协方差矩阵（covariance matrix）度量。
 
-**Proposition (minibatch gradients are unbiased with noise power
-$\operatorname{tr}\boldsymbol{\Sigma}/b$).** *Fix $\mathbf{x}$ and let*
+**命题（小批量梯度无偏，噪声功率为 $\operatorname{tr}\boldsymbol{\Sigma}/b$）。** *固定 $\mathbf{x}$，并令*
 
 $$
 \boldsymbol{\Sigma} = \frac{1}{n} \sum_{i=1}^n \big(\nabla f_i(\mathbf{x}) - \nabla f(\mathbf{x})\big)\big(\nabla f_i(\mathbf{x}) - \nabla f(\mathbf{x})\big)^\top
 $$
 
-*be the covariance of a single uniformly drawn example gradient. If the $b$
-indices of $\mathcal{B}$ are independent and uniform on $\{1, \ldots, n\}$, then*
+*为一个均匀抽取的单个样本梯度的协方差。若 $\mathcal{B}$ 的 $b$ 个下标在 $\{1, \ldots, n\}$ 上独立且均匀，则*
 
 $$
 \mathbb{E}\big[\hat{\mathbf{g}}_b(\mathbf{x})\big] = \nabla f(\mathbf{x}),
@@ -138,49 +111,35 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-variance`
 
-**Proof.** For a single uniform index $i$,
-$\mathbb{E}[\nabla f_i(\mathbf{x})] = \tfrac1n \sum_i \nabla f_i(\mathbf{x}) = \nabla f(\mathbf{x})$.
-Every term in the minibatch therefore has mean $\nabla f(\mathbf{x})$, and so
-does their average. Because the $b$ indices are independent and each term has
-covariance $\boldsymbol{\Sigma}$, the covariance of their sum is
-$b\boldsymbol{\Sigma}$, and dividing by $b$ scales the covariance by $1/b^2$ to
-give $\boldsymbol{\Sigma}/b$. Finally, the expected squared norm of any
-mean-zero random vector equals the trace of its covariance matrix.
+**证明。** 对单独一个均匀下标 $i$，
+$\mathbb{E}[\nabla f_i(\mathbf{x})] = \tfrac1n \sum_i \nabla f_i(\mathbf{x}) = \nabla f(\mathbf{x})$。
+因此小批量里的每一项都有均值 $\nabla f(\mathbf{x})$，它们的平均也是如此。
+因为 $b$ 个下标独立，且每一项的协方差都是 $\boldsymbol{\Sigma}$，它们之和的协方差是
+$b\boldsymbol{\Sigma}$，再除以 $b$ 就把协方差按 $1/b^2$ 缩放，得到 $\boldsymbol{\Sigma}/b$。
+最后，任何均值为零的随机向量的期望（expectation）平方范数（norm）等于其协方差矩阵的迹（trace）。
 $\blacksquare$
 
-During optimization, $\mathbf{x}$ is the current iterate $\mathbf{x}_k$ and the
-minibatch is drawn independently of past steps, so both identities hold
-conditionally on $\mathbf{x}_k$. Note that unbiasedness depends on uniform
-sampling: if a sampler draws example $i$ with probability $p_i$, each gradient
-must be reweighted by $1/(np_i)$ to keep the estimator unbiased.
+在优化过程中，$\mathbf{x}$ 是当前迭代点 $\mathbf{x}_k$，而小批量的抽取独立于过去的步，因此两条恒等式在给定 $\mathbf{x}_k$ 的条件下都成立。
+注意无偏性（unbiasedness）依赖于均匀抽样：若一个抽样器以概率 $p_i$ 抽取样本 $i$，则每一个梯度都必须按 $1/(np_i)$ 重新加权，才能让估计器（estimator）保持无偏（unbiased）。
 
-Because the noise power decays like $1/b$, its root-mean-square amplitude
-decays only like $1/\sqrt{b}$: cutting the gradient noise in ten requires a
-hundred times as many examples per step. Meanwhile, the true gradient signal
-has squared norm $\|\nabla f\|^2$ regardless of batch size. Signal and noise
-have equal power at the batch size
-$b_{\textrm{noise}} = \operatorname{tr}\boldsymbol{\Sigma}/\|\nabla f\|^2$,
-which the main text calls the *gradient-noise scale* (:numref:`sec_batch_size`);
-exercise :exref:`ex_mdl-gradient-based-optimization-use-eqref-eq-mdl` derives
-its curvature-weighted counterpart.
+因为噪声功率按 $1/b$ 衰减，它的均方根（root-mean-square）幅度只按 $1/\sqrt{b}$ 衰减：要把梯度噪声砍到十分之一，每一步需要一百倍那么多样本。
+与此同时，真实梯度信号的平方范数是 $\|\nabla f\|^2$，与批量大小（batch size）无关。
+信号与噪声在批量大小
+$b_{\textrm{noise}} = \operatorname{tr}\boldsymbol{\Sigma}/\|\nabla f\|^2$
+处功率相等，正文把这个量称为*梯度噪声尺度*（gradient-noise scale）（:numref:`sec_batch_size`）；
+练习 :exref:`ex_mdl-gradient-based-optimization-use-eqref-eq-mdl` 推导它按曲率加权的对应量。
 
-To see how large this noise is on concrete data, we set up a small
-logistic-regression problem that we will reuse in the step-size experiment
-below. It has $n = 200$ examples $\mathbf{a}_i \in \mathbb{R}^5$ with standard
-normal features, labels $y_i \in \{-1, +1\}$ generated from a logistic model
-with true weights $(1, -2, 1.5, 0, 2)$, and the regularized loss
+为了看清这份噪声在具体数据上有多大，我们搭一个小型逻辑回归（logistic regression）问题，后面的步长实验会再次用到它。
+它有 $n = 200$ 个样本 $\mathbf{a}_i \in \mathbb{R}^5$，特征（feature）为标准正态，标签（label） $y_i \in \{-1, +1\}$ 由真实权重（weight）为 $(1, -2, 1.5, 0, 2)$ 的逻辑模型生成，以及正则化（regularization）损失
 
 $$
 f(\mathbf{x}) = \frac{1}{n} \sum_{i=1}^n \log\big(1 + e^{-y_i \mathbf{a}_i^\top \mathbf{x}}\big) + \frac{0.1}{2} \|\mathbf{x}\|^2.
 $$
 
-The quadratic penalty makes $f$ strongly convex with $\mu \ge 0.1$. The gradient
-of example $i$ is
-$\nabla f_i(\mathbf{x}) = -y_i s_i \mathbf{a}_i + 0.1\,\mathbf{x}$, where
-$s_i = 1/(1 + e^{y_i \mathbf{a}_i^\top \mathbf{x}})$ is the probability that
-the model assigns to the wrong label. The cell below generates the dataset and
-defines the loss together with a vectorized helper returning all $n$
-per-example gradients as the rows of an $n \times d$ matrix.
+二次惩罚使 $f$ 强凸（strongly convex），且 $\mu \ge 0.1$。样本 $i$ 的梯度是
+$\nabla f_i(\mathbf{x}) = -y_i s_i \mathbf{a}_i + 0.1\,\mathbf{x}$，其中
+$s_i = 1/(1 + e^{y_i \mathbf{a}_i^\top \mathbf{x}})$ 是模型赋给错误标签的概率。
+下面的单元生成数据集，并定义损失，以及一个向量化辅助函数，把全部 $n$ 个逐样本梯度作为 $n \times d$ 矩阵的行返回。
 
 ```{.python .input #mdl-stochastic-gradient-methods-unbiasedness-and-the-1-b-law-1}
 n, d, reg = 200, 5, 0.1                          # examples, parameters, l2 weight
@@ -199,11 +158,8 @@ def example_grads(x, A, y, reg):
     return -(y * s)[:, None] * A + reg * x
 ```
 
-Since the proposition is exact, simulation serves mainly as a sanity check and
-to show the actual scale of $\operatorname{tr}\boldsymbol{\Sigma}$ on this
-problem. Below, we evaluate $10{,}000$ random minibatches of each size at
-$\mathbf{x} = \mathbf{0}$ and compare the empirical error against
-$\operatorname{tr}\boldsymbol{\Sigma}/b$.
+因为命题是精确的，模拟主要用作健全性检查，并展示这个问题上 $\operatorname{tr}\boldsymbol{\Sigma}$ 的实际尺度。
+下面，我们在 $\mathbf{x} = \mathbf{0}$ 处对每一种大小求值 $10{,}000$ 个随机小批量，并把经验误差与 $\operatorname{tr}\boldsymbol{\Sigma}/b$ 比较。
 
 ```{.python .input #gradient-based-optimization-sgd-variance}
 G = example_grads(np.zeros(d), A, y, reg)        # per-example gradients at x = 0
@@ -217,54 +173,44 @@ for b in [1, 4, 16, 64]:
           f'ratio {err * b / tr_sigma:.3f}')
 ```
 
-The single-example noise power $\operatorname{tr}\boldsymbol{\Sigma}$ is about
-$1.1$, and across all four batch sizes the measured error matches
-$\operatorname{tr}\boldsymbol{\Sigma}/b$ to within a few percent of sampling
-fluctuation. Knowing the noise of a single step, we can now ask what that noise
-does over an entire optimization run.
+单样本噪声功率 $\operatorname{tr}\boldsymbol{\Sigma}$ 大约是 $1.1$，而在全部四种批量大小上，测得的误差与 $\operatorname{tr}\boldsymbol{\Sigma}/b$ 相符，偏差落在抽样涨落的百分之几以内。
+知道了单独一步的噪声，我们现在可以问：这份噪声在整次优化运行里会做什么。
 
-### The Noise Floor
+### 噪声底（The Noise Floor）
 
-Does gradient noise average out over many steps, or does it accumulate?
-:numref:`sec_sgd` measured the cloud in which SGD settles inside a valley and
-derived its radius. Here we solve the entire trajectory in closed form, which
-also tells us how many steps it takes to reach that cloud. The simplest case
-already contains the full mechanism: a single coordinate of a quadratic,
-$f(x) = \tfrac12 \lambda x^2$ with curvature $\lambda > 0$ and minimizer $0$.
-Model the stochastic gradient as the true gradient $\lambda x_k$ plus random
-noise $\xi_k$ with mean zero given $x_k$ and variance $\sigma^2$. Here
-$\sigma^2$ plays the role of a diagonal entry of $\boldsymbol{\Sigma}/b$, so
-every quantity proportional to $\sigma^2$ scales as $1/b$. One SGD step reads
+梯度噪声会在许多步上平均掉，还是会累积？
+:numref:`sec_sgd` 测量了 SGD 在山谷里安定下来的那团云，并导出了它的半径。
+这里我们以闭式（closed form）解出整条轨迹，这同时也告诉我们到达那团云需要多少步。
+最简单的情形已经包含完整机制：二次函数的单独一个坐标，
+$f(x) = \tfrac12 \lambda x^2$，曲率 $\lambda > 0$，极小化点为 $0$。
+把随机梯度建模为真实梯度 $\lambda x_k$ 加上随机噪声 $\xi_k$，后者在给定 $x_k$ 时均值为零、方差为 $\sigma^2$。
+这里 $\sigma^2$ 扮演 $\boldsymbol{\Sigma}/b$ 的一个对角元，因此每一个与 $\sigma^2$ 成正比的量都按 $1/b$ 缩放。
+一步 SGD 写成
 
 $$
 x_{k+1} = x_k - \eta\,(\lambda x_k + \xi_k) = \rho\, x_k - \eta\, \xi_k,
 \qquad \rho = 1 - \eta\lambda.
 $$
 
-At each step, the deterministic part pulls the iterate toward the minimizer by
-the factor $\rho$, just as exact gradient descent does, while the stochastic
-part delivers a random kick $-\eta\xi_k$. To track the iterate's size, we
-follow its second moment $e_k = \mathbb{E}[x_k^2]$. Squaring the update and
-taking expectations, the cross term $-2\rho\eta\,\mathbb{E}[x_k \xi_k]$
-vanishes because $\xi_k$ has mean zero conditioned on $x_k$, leaving
+每一步，确定性部分按因子 $\rho$ 把迭代点拉向极小化点，正如精确梯度下降所做的，而随机部分则给出一次随机踢动 $-\eta\xi_k$。
+为了跟踪迭代点的大小，我们跟随它的二阶矩（second moment） $e_k = \mathbb{E}[x_k^2]$。
+把更新平方并取期望，交叉项 $-2\rho\eta\,\mathbb{E}[x_k \xi_k]$ 消失，因为 $\xi_k$ 在给定 $x_k$ 时均值为零，留下
 
 $$
 e_{k+1} = \rho^2 e_k + \eta^2 \sigma^2.
 $$
 
-Every step contracts the second moment by $\rho^2$ and injects fresh noise
-power $\eta^2\sigma^2$. Nearly every result in this section can be read off
-this one recursion. A linear recurrence with a constant driving term is solved
-by finding its fixed point $V$, where $V = \rho^2 V + \eta^2\sigma^2$.
-Subtracting that fixed-point equation from the recursion shows that the
-remainder $e_k - V$ shrinks by $\rho^2$ at every step, giving
+每一步把二阶矩按 $\rho^2$ 收缩，并注入新的噪声功率 $\eta^2\sigma^2$。
+本节几乎每一个结果都可以从这一条递推读出来。
+带常数驱动项的线性递推，通过找出其不动点 $V$ 来求解，那里 $V = \rho^2 V + \eta^2\sigma^2$。
+从递推中减去那条不动点方程，表明余项 $e_k - V$ 每一步按 $\rho^2$ 缩小，给出
 
 $$
 e_k = V + \rho^{2k}\,(e_0 - V)
 $$
 :eqlabel:`eq_mdl-opt-noise-floor-trajectory`
 
-with the **noise floor**
+以及**噪声底**
 
 $$
 V = \frac{\eta^2 \sigma^2}{1 - \rho^2}
@@ -274,95 +220,68 @@ V = \frac{\eta^2 \sigma^2}{1 - \rho^2}
 $$
 :eqlabel:`eq_mdl-opt-noise-ball`
 
-The floor grows linearly with the step size and the noise variance, and shrinks
-inversely with the curvature. Both formulas require $0 < \eta < 2/\lambda$, the
-same stability ceiling as exact gradient descent on a quadratic; above it, the
-second moment diverges even without noise.
+这个底随步长和噪声方差线性增长，并随曲率成反比缩小。
+两个公式都要求 $0 < \eta < 2/\lambda$，这与二次函数上精确梯度下降的稳定性上限（stability ceiling）相同；高于它时，即便没有噪声，二阶矩也会发散（diverge）。
 
-The trajectory splits cleanly into two phases. The transient
-$\rho^{2k}(e_0 - V)$ decays geometrically, just as in deterministic gradient
-descent, whereas the floor $V$ is purely an effect of noise. Far from the
-minimizer, the transient dominates and SGD behaves much like gradient descent.
-Close to the minimizer, the inward pull $\eta\lambda x$ weakens while the
-random kicks keep the same variance $\eta^2\sigma^2$, until the two balance at
-$e = V$. From then on the iterate never converges; instead, its distribution
-settles into a stationary **noise ball** around the minimizer whose
-root-mean-square radius, roughly $\sqrt{\eta\sigma^2/(2\lambda)}$, scales as
-$\sqrt{\eta}$. :numref:`fig_mdl-opt-sgd-noise-ball` illustrates both phases on
-a two-dimensional quadratic bowl.
+轨迹干净地分成两个阶段。
+暂态（transient） $\rho^{2k}(e_0 - V)$ 按几何方式衰减，正如确定性梯度下降，而底 $V$ 纯粹是噪声的效应。
+远离极小化点时，暂态占主导，SGD 的行为很像梯度下降。
+靠近极小化点时，向内的拉力 $\eta\lambda x$ 减弱，而随机踢动保持同样的方差 $\eta^2\sigma^2$，直到二者在 $e = V$ 处平衡。
+从那时起迭代点永不收敛；相反，它的分布安定进极小化点周围一个平稳的**噪声球**（noise ball），其均方根半径大约是 $\sqrt{\eta\sigma^2/(2\lambda)}$，按 $\sqrt{\eta}$ 缩放。
+:numref:`fig_mdl-opt-sgd-noise-ball` 在一个二维二次碗上说明这两个阶段。
 
-![Gradient descent and fixed-step SGD on $\tfrac12\|\mathbf{x}\|^2$ with $\eta=0.15$ and gradient noise of standard deviation $0.6$. The full-batch path converges to the minimizer, whereas SGD descends like gradient descent and then fluctuates inside a noise ball. Dashed circles mark the noise ball at this step size and at half the step size; their radii, drawn at three times the per-coordinate root-mean-square distance $\sqrt{\eta\sigma^2/(2\lambda)}$ to enclose the scatter, differ by a factor of $\sqrt{2}$.](../img/mdl-opt-sgd-noise-ball.svg)
+![在 $\tfrac12\|\mathbf{x}\|^2$ 上、$\eta=0.15$、梯度噪声标准差（standard deviation）为 $0.6$ 的梯度下降与固定步长 SGD。全批量（full-batch）路径收敛到极小化点，而 SGD 先像梯度下降那样下降，然后在一个噪声球里波动。虚线圆标出该步长以及一半步长下的噪声球；它们的半径按逐坐标均方根距离 $\sqrt{\eta\sigma^2/(2\lambda)}$ 的三倍画出，以包住散点，二者相差因子 $\sqrt{2}$。](../img/mdl-opt-sgd-noise-ball.svg)
 :label:`fig_mdl-opt-sgd-noise-ball`
 
-In practice we care about the expected loss rather than the squared distance.
-Because $\mathbb{E} f(x_k) = \tfrac12 \lambda e_k$, the loss floor is
+实践中我们关心的是期望损失，而不是平方距离。
+因为 $\mathbb{E} f(x_k) = \tfrac12 \lambda e_k$，损失底是
 
 $$
 \tfrac12 \lambda V = \frac{\eta\, \sigma^2}{2\,(2 - \eta\lambda)} \;\approx\; \frac{\eta\, \sigma^2}{4}.
 $$
 
-Surprisingly, for small steps the curvature $\lambda$ cancels out completely: a
-flatter direction lets the iterate wander farther, by precisely the factor that
-its flatness discounts from the loss.
+令人惊讶的是，对小步长，曲率 $\lambda$ 完全抵消：更平坦的方向让迭代点游荡得更远，恰好按它的平坦性从损失里折掉的那个因子。
 
-On a $d$-dimensional quadratic, the coordinates along the eigenvectors of the
-Hessian decouple into $d$ independent copies of this scalar recursion, each
-with its own eigenvalue $\lambda_i$ and noise variance $\sigma_i^2$. The total
-expected loss floor is therefore the sum
-$\sum_i \eta\sigma_i^2/(2(2 - \eta\lambda_i))$. Because the $\sigma_i^2$ are
-the diagonal entries of $\boldsymbol{\Sigma}/b$ in the eigenbasis, they sum to
-$\operatorname{tr}\boldsymbol{\Sigma}/b$. Whenever every $\eta\lambda_i \ll 1$,
-the total loss floor simplifies to approximately
-$\eta\operatorname{tr}\boldsymbol{\Sigma}/(4b)$, which depends on the step size
-and batch size only through their ratio $\eta/b$. Halving the step size and
-doubling the batch size therefore lower the floor by the same factor—the
-coupling behind the large-batch learning-rate rules in
-:numref:`sec_batch_size`.
+在 $d$ 维二次函数上，沿海森矩阵（Hessian）特征向量（eigenvector）的坐标解耦成这条标量递推的 $d$ 份独立副本，每一份有自己的特征值（eigenvalue） $\lambda_i$ 与噪声方差 $\sigma_i^2$。
+因此总的期望损失底是和
+$\sum_i \eta\sigma_i^2/(2(2 - \eta\lambda_i))$。
+因为 $\sigma_i^2$ 是特征基（eigenbasis）下 $\boldsymbol{\Sigma}/b$ 的对角元，它们加起来等于
+$\operatorname{tr}\boldsymbol{\Sigma}/b$。
+每当每一个 $\eta\lambda_i \ll 1$，总损失底简化为大约
+$\eta\operatorname{tr}\boldsymbol{\Sigma}/(4b)$，它只通过比值 $\eta/b$ 依赖于步长与批量大小。
+因此把步长减半并把批量大小加倍，会按同一因子降低这个底——这就是
+:numref:`sec_batch_size` 里大批量学习率（learning rate）规则背后的耦合。
 
-How quickly does a run reach its floor? Take $\lambda = \sigma = 1$, as in the
-opening example, where $\eta = 0.1$ produced $V = 0.053$. Raising the step to
-$\eta = 0.3$ raises the floor to $V = 0.176$ (a little more than three times as
-high, with a loss floor of $0.088$). Starting from $x_0 = 3$ ($e_0 = 9$), the
-transient $e_k - V$ drops below a tenth of $V$ after $36$ steps at $\eta = 0.1$
-($\rho^2 = 0.81$), compared with just $9$ steps at $\eta = 0.3$
-($\rho^2 = 0.49$). Cutting the step size to a third cuts the floor to roughly a
-third, but demands four times as many steps to reach it. Every method in the
-rest of this section is a different way of navigating this trade-off between
-speed and accuracy.
+一次运行多快到达它的底？取 $\lambda = \sigma = 1$，如同开篇例子，那里 $\eta = 0.1$ 产生 $V = 0.053$。
+把步长抬到 $\eta = 0.3$，把底抬到 $V = 0.176$（略高于三倍，损失底为 $0.088$）。
+从 $x_0 = 3$（$e_0 = 9$）出发，暂态 $e_k - V$ 在 $\eta = 0.1$ 下经过 $36$ 步落到 $V$ 的十分之一以下
+（$\rho^2 = 0.81$），而在 $\eta = 0.3$ 下只需 $9$ 步
+（$\rho^2 = 0.49$）。
+把步长砍到三分之一，把底砍到大约三分之一，但到达它需要四倍那么多步。
+本节其余每一种方法，都是在速度与精度之间驾驭这一权衡（trade-off）的不同方式。
 
-Now return to our running example $\tfrac12(x_1^2 + 1000\,x_2^2)$, modeling the
-noise directly by adding independent mean-zero noise of variance $\sigma^2 = 1$
-to each coordinate of the gradient $(x_1, 1000\,x_2)$ at every step. The two
-coordinates obey the scalar recursion with $\lambda_1 = 1$ and
-$\lambda_2 = 1000$. Set $\eta = 1/L = 10^{-3}$, half the stability ceiling
-$2/1000$. The stiff coordinate has $\rho_2 = 0$: a single step erases its
-transient completely, leaving it on its floor $V_2 = 10^{-3}/1000 = 10^{-6}$.
-The slow coordinate has $\rho_1 = 0.999$ and floor
-$V_1 = 10^{-3}/1.999 = 5.0 \times 10^{-4}$, and its transient takes
-$\log 1000/(-2\log 0.999) \approx 3{,}450$ steps to shrink a thousandfold. The
-total loss floor is $7.5 \times 10^{-4}$, split between $2.5 \times 10^{-4}$
-from the slow coordinate and $5 \times 10^{-4}$ from the stiff one. Notice the
-irony: the stiff coordinate that gradient descent eliminates in one step
-accounts for two-thirds of the loss floor, because at $\eta\lambda_2 = 1$ its
-loss floor is $\eta\sigma^2/2$, twice the small-step value $\eta\sigma^2/4$.
-Ill-conditioning slows down the flat direction, while noise raises the loss
-along both.
+现在回到我们的贯穿例子 $\tfrac12(x_1^2 + 1000\,x_2^2)$，直接建模噪声：每一步给梯度 $(x_1, 1000\,x_2)$ 的每一个坐标加上方差 $\sigma^2 = 1$、均值为零的独立噪声。
+两个坐标服从标量递推，其中 $\lambda_1 = 1$、$\lambda_2 = 1000$。
+取 $\eta = 1/L = 10^{-3}$，即稳定性上限 $2/1000$ 的一半。
+刚性坐标有 $\rho_2 = 0$：单独一步就把它的暂态完全抹掉，把它留在它的底 $V_2 = 10^{-3}/1000 = 10^{-6}$ 上。
+慢坐标有 $\rho_1 = 0.999$，底为
+$V_1 = 10^{-3}/1.999 = 5.0 \times 10^{-4}$，而它的暂态需要
+$\log 1000/(-2\log 0.999) \approx 3{,}450$ 步才能缩小一千倍。
+总损失底是 $7.5 \times 10^{-4}$，其中 $2.5 \times 10^{-4}$ 来自慢坐标，$5 \times 10^{-4}$ 来自刚性坐标。
+注意这份反讽：梯度下降一步就消灭的刚性坐标，却占了损失底的三分之二，因为在 $\eta\lambda_2 = 1$ 时它的损失底是 $\eta\sigma^2/2$，是小步长值 $\eta\sigma^2/4$ 的两倍。
+病态条件（ill-conditioning）拖慢平坦方向，而噪声沿两个方向都抬高损失。
 
-Our closed-form floor is exact only for a quadratic with additive noise. Next,
-we test whether the scaling "floor proportional to $\eta$" still holds on the
-non-quadratic logistic loss, and see how decaying step sizes break through the
-floor.
+我们的闭式底只对带加性噪声的二次函数精确。
+接下来，我们检验缩放关系「底与 $\eta$ 成正比」在非二次的逻辑损失上是否仍然成立，并看衰减的步长如何突破这个底。
 
-## Step-Size Decay
+## 步长衰减（Step-Size Decay）
 :label:`subsec_mdl-step-size-decay`
 
-### The Robbins--Monro Conditions
+### Robbins–Monro 条件（The Robbins--Monro Conditions）
 
-Because the noise floor scales linearly with $\eta$, actually reaching the
-minimizer requires shrinking the step size toward zero. Shrink it too fast,
-however, and the iterate stalls short of the goal: with unit-sized gradients,
-the total distance traveled cannot exceed $\sum_k \eta_k$. The classical
-conditions of :citet:`Robbins.Monro.1951` capture both requirements at once,
+因为噪声底随 $\eta$ 线性缩放，真正到达极小化点需要把步长缩向零。
+然而缩得太快，迭代点会在目标之前停滞：在单位大小的梯度下，走过的总距离不能超过 $\sum_k \eta_k$。
+:citet:`Robbins.Monro.1951` 的经典条件同时抓住这两项要求，
 
 $$
 \sum_{k} \eta_k = \infty,
@@ -371,29 +290,19 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-robbins-monro`
 
-The first condition guarantees that the iterate can travel arbitrarily far from
-its starting point, while the second keeps the cumulative variance injected by
-the noise, $\sigma^2 \sum_k \eta_k^2$, finite. The schedule $\eta_k = c/k$
-satisfies both conditions, whereas $\eta_k = c/\sqrt{k}$ and a constant step
-satisfy only the first. Together with unbiased gradients whose variance grows
-at most quadratically with the distance to the minimizer, these two conditions
-guarantee that SGD converges to the minimizer of any strongly convex loss
-:cite:`Robbins.Monro.1951,Bottou.Curtis.Nocedal.2018`.
+第一个条件保证迭代点可以从起点走出任意远，而第二个条件使噪声注入的累积方差 $\sigma^2 \sum_k \eta_k^2$ 保持有限。
+调度 $\eta_k = c/k$ 同时满足两个条件，而 $\eta_k = c/\sqrt{k}$ 与恒定步长只满足第一个。
+再加上方差随到极小化点的距离至多二次增长的无偏梯度，这两个条件保证 SGD 收敛到任何强凸损失的极小化点
+:cite:`Robbins.Monro.1951,Bottou.Curtis.Nocedal.2018`。
 
-On our scalar quadratic, convergence in mean square actually needs less.
-Unrolling the recursion shows that $e_k \to 0$ whenever $\eta_k \to 0$ and
-$\sum_k \eta_k = \infty$ (with $\eta_k < 2/\lambda$); in particular,
-$\eta_k = c/\sqrt{k}$ yields $e_k \approx c\sigma^2/(2\lambda\sqrt{k})$, which
-simply tracks the instantaneous floor of the current step.
-The stronger square-summability condition is what the general theorem requires
-to guarantee convergence along almost every individual sample path.
+在我们的标量二次函数上，均方收敛实际上需要更少。
+展开递推表明，每当 $\eta_k \to 0$ 且
+$\sum_k \eta_k = \infty$（并且 $\eta_k < 2/\lambda$）时，$e_k \to 0$；特别地，
+$\eta_k = c/\sqrt{k}$ 给出 $e_k \approx c\sigma^2/(2\lambda\sqrt{k})$，它只是跟踪当前步的瞬时底。
+更强的平方可和条件，才是一般定理为保证沿几乎每一条单独样本路径（sample path）收敛所需要的。
 
-Two questions remain for a non-quadratic objective: does the noise floor still
-scale linearly with $\eta$, and does a decaying schedule push below it? To
-check on our logistic-regression problem, we first compute the reference
-optimum $f^\star$ with $4{,}000$ full-gradient steps, then define a minibatch
-SGD loop that records the suboptimality gap $f(\mathbf{x}_k) - f^\star$ at
-every step.
+对非二次目标还剩两个问题：噪声底是否仍随 $\eta$ 线性缩放，以及衰减调度是否把它压到更低？
+为了在我们的逻辑回归问题上检查，我们先用 $4{,}000$ 步全梯度算出参照最优 $f^\star$，然后定义一个小批量 SGD 循环，在每一步记录次优性间隙（suboptimality gap） $f(\mathbf{x}_k) - f^\star$。
 
 ```{.python .input #mdl-stochastic-gradient-methods-the-robbins-monro-conditions-1}
 x_star = np.zeros(d)
@@ -411,12 +320,10 @@ def sgd(schedule, A, y, reg, f_star, rng, steps=4000, b=8):
     return gaps
 ```
 
-If the quadratic model is a reliable guide, halving a fixed step size should
-halve the gap at which SGD stalls. We run $4{,}000$ steps with $b = 8$ using
-constant steps $\eta = 0.8$ and $\eta = 0.4$, alongside the decaying schedule
-$\eta_k = 80/(k + 100) = 0.8/(1 + k/100)$, which begins at $0.8$. The cell
-prints the mean gap over the final $1{,}000$ steps of each run, reports the
-ratios between them, and plots $100$-step moving averages on log--log axes.
+若二次模型是可靠的向导，把固定步长减半应当把 SGD 停滞处的间隙减半。
+我们用恒定步长 $\eta = 0.8$ 与 $\eta = 0.4$，以及衰减调度
+$\eta_k = 80/(k + 100) = 0.8/(1 + k/100)$（它从 $0.8$ 开始），以 $b = 8$ 跑 $4{,}000$ 步。
+该单元印出每次运行最后 $1{,}000$ 步的平均间隙，报告它们之间的比值，并在对数–对数轴上画出 $100$ 步移动平均。
 
 ```{.python .input #gradient-based-optimization-sgd-schedule}
 rules = {'fixed 0.8': lambda k: 0.8, 'fixed 0.4': lambda k: 0.4,
@@ -431,108 +338,79 @@ d2l.plot(np.arange(100, 4001), [np.convolve(gap, window, 'valid') for gap in gap
          'step k', 'f(x_k) - f*', xscale='log', yscale='log', legend=list(gaps))
 ```
 
-Both fixed-step runs stall. At $\eta = 0.8$, the mean gap over the last
-$1{,}000$ steps settles around $1$ to $2 \times 10^{-2}$, and halving the step
-size cuts it roughly in half: across repeated runs, the ratio fluctuates
-between about $1.7$ and $2.8$, centered on the factor of $2$ predicted by the
-quadratic model even though the logistic loss is not quadratic. Meanwhile, the
-decaying schedule finishes roughly $20$ to $90$ times below the $\eta = 0.8$
-floor, and its curve on the log--log plot is still trending downward despite
-minibatch jitter. Its large early steps cover the distance to the minimizer
-quickly, while its small late steps shrink the noise ball.
+两次固定步长运行都停滞。
+在 $\eta = 0.8$ 时，最后 $1{,}000$ 步的平均间隙安定在大约 $1$ 到 $2 \times 10^{-2}$，而把步长减半大约把它砍半：在重复运行中，比值在大约 $1.7$ 与 $2.8$ 之间涨落，中心落在二次模型预言的因子 $2$ 上，即便逻辑损失并不是二次的。
+与此同时，衰减调度结束时大约比 $\eta = 0.8$ 的底低 $20$ 到 $90$ 倍，尽管有小批量抖动，它在对数–对数图上的曲线仍在向下走。
+它早期的大步迅速覆盖到极小化点的距离，而后期的小步则缩小噪声球。
 
-### The Constant in a $1/k$ Schedule
+### $1/k$ 调度中的常数（The Constant in a $1/k$ Schedule）
 
-The schedule $\eta_k = c/(k + k_0)$ satisfies both Robbins--Monro conditions
-for any $c > 0$, with the shift $k_0$ keeping the initial steps safely below
-the stability ceiling. Does every choice of $c$ achieve an $O(1/k)$ rate? The
-scalar quadratic with curvature $\lambda = \mu$ gives an exact answer. Writing
-$t = k + k_0$, the second-moment recursion becomes
+调度 $\eta_k = c/(k + k_0)$ 对任何 $c > 0$ 都满足两个 Robbins–Monro 条件，移位 $k_0$ 使初始步安全地低于稳定性上限。
+每一个 $c$ 的选择都能达到 $O(1/k)$ 速率吗？
+曲率为 $\lambda = \mu$ 的标量二次函数给出精确答案。
+记 $t = k + k_0$，二阶矩递推变成
 
 $$
 e_{k+1} = \Big(1 - \frac{c\mu}{t}\Big)^2 e_k + \frac{c^2 \sigma^2}{t^2}.
 $$
 
-Here the contraction weakens like $1/t$, while the injected noise power falls
-like $1/t^2$. Which effect dominates depends critically on $c$: if $c$ is too
-small, the step size shrinks faster than the iterate can contract toward the
-minimizer, so the schedule itself becomes the bottleneck rather than the noise.
+这里收缩按 $1/t$ 减弱，而注入的噪声功率按 $1/t^2$ 下降。
+哪一种效应占主导，关键取决于 $c$：若 $c$ 太小，步长缩小得比迭代点向极小化点收缩更快，于是调度本身成为瓶颈，而不是噪声。
 
-**Proposition (the constant of a $1/k$ schedule).** *On the scalar model with
-curvature $\mu$ and step sizes $\eta_k = c/(k + k_0)$, if $2c\mu > 1$ then
-$k\, e_k \to A$, where*
+**命题（$1/k$ 调度的常数）。** *在曲率为 $\mu$、步长为 $\eta_k = c/(k + k_0)$ 的标量模型上，若 $2c\mu > 1$，则
+$k\, e_k \to A$，其中*
 
 $$
 A = \frac{c^2 \sigma^2}{2c\mu - 1}.
 $$
 :eqlabel:`eq_mdl-opt-one-over-k-constant`
 
-*If $2c\mu < 1$, then $e_k$ decays like $k^{-2c\mu}$, strictly slower than
-$1/k$, and at the boundary $2c\mu = 1$ it decays like $\log k / k$. For every
-$c > 0$, $e_k \to 0$.*
+*若 $2c\mu < 1$，则 $e_k$ 按 $k^{-2c\mu}$ 衰减，严格慢于
+$1/k$，而在边界 $2c\mu = 1$ 处它按 $\log k / k$ 衰减。对每一个
+$c > 0$，$e_k \to 0$。*
 
-We omit the full proof here, deriving the constant $A$ by matching leading
-terms and sketching the other two regimes informally; exercise
-:exref:`ex_mdl-gradient-based-optimization-one-over-k-constant` provides a
-complete proof by induction above the threshold and by unrolling the recursion
-below it.
+我们在这里略去完整证明，通过匹配主导项导出常数 $A$，并非正式地勾勒另外两个体制；练习
+:exref:`ex_mdl-gradient-based-optimization-one-over-k-constant` 提供一份完整证明：在阈值以上用归纳法，在阈值以下展开递推。
 
-**Derivation of the constant.** Try the asymptotic form $e_k \approx A/t$. The
-left-hand side of the recursion is $A/(t+1) \approx A/t - A/t^2$. On the
-right-hand side, expanding $(1 - c\mu/t)^2 \approx 1 - 2c\mu/t$ gives
-$A/t - 2c\mu A/t^2 + c^2\sigma^2/t^2$ up to terms of order $t^{-3}$. The $1/t$
-terms match automatically, and equating the $1/t^2$ coefficients yields
-$-A = -2c\mu A + c^2\sigma^2$, or $A(2c\mu - 1) = c^2\sigma^2$. Notice the
-subtle term on the left: advancing from $t$ to $t+1$ contributes $-A/t^2$,
-which is of the same order as the contraction term and creates the threshold
-$2c\mu > 1$. Ignoring that shift would falsely predict $A = c\sigma^2/(2\mu)$
-for every $c > 0$.
+**常数的推导。** 尝试渐近形式 $e_k \approx A/t$。
+递推的左边是 $A/(t+1) \approx A/t - A/t^2$。
+在右边，展开 $(1 - c\mu/t)^2 \approx 1 - 2c\mu/t$ 给出
+$A/t - 2c\mu A/t^2 + c^2\sigma^2/t^2$，直到 $t^{-3}$ 阶的项。
+$1/t$ 项自动匹配，令 $1/t^2$ 的系数相等得到
+$-A = -2c\mu A + c^2\sigma^2$，或 $A(2c\mu - 1) = c^2\sigma^2$。
+注意左边那个微妙的项：从 $t$ 前进到 $t+1$ 贡献 $-A/t^2$，它与收缩项同阶，并造成阈值
+$2c\mu > 1$。忽略那个移位，会错误地预言对每一个 $c > 0$ 都有 $A = c\sigma^2/(2\mu)$。
 
-**Below the threshold (informally).** When $2c\mu < 1$, the cumulative
-contraction sets the decay rate for both the initial error and the early noise.
-Because $\log(1 - u) \approx -u$ and $\sum_{j \le t} 1/j \approx \log t$, the
-product of contractions behaves as
-$\prod_{j}(1 - c\mu/(j + k_0))^2 \approx (k_0/t)^{2c\mu}$, which decays more
-slowly than $1/t$. At the boundary $2c\mu = 1$, noise injected at step $j$
-survives at step $t$ with weight roughly $c^2\sigma^2/(jt)$, and summing over
-$j$ produces the extra $\log k$ factor.
+**阈值以下（非正式）。** 当 $2c\mu < 1$ 时，累积收缩为初始误差与早期噪声都设定衰减速率。
+因为 $\log(1 - u) \approx -u$ 且 $\sum_{j \le t} 1/j \approx \log t$，收缩之积表现为
+$\prod_{j}(1 - c\mu/(j + k_0))^2 \approx (k_0/t)^{2c\mu}$，它衰减得比 $1/t$ 更慢。
+在边界 $2c\mu = 1$ 处，第 $j$ 步注入的噪声在第 $t$ 步以大约 $c^2\sigma^2/(jt)$ 的权重存活，对 $j$ 求和产生额外的 $\log k$ 因子。
 
-To see the sensitivity in numbers, take $\mu = \sigma = 1$. Setting $c = 1$
-gives $A = 1$, and iterating the recursion from $e_0 = 1$ with $k_0 = 10$
-yields $k\, e_k = 1.0001$ at $k = 10^6$. Doubling to $c = 2$ raises the
-constant only modestly, to $A = 4/3$. Dropping below the threshold is far more
-damaging: $c = 0.25$ yields a log--log slope of $-0.50$ between $k = 10^5$ and
-$10^6$, and $c = 0.1$ yields a slope of just $-0.20$. Minimizing $A$ over $c$
-gives the optimal constant $c = 1/\mu$, where $A = \sigma^2/\mu^2$ and
-$e_k \approx \sigma^2/(\mu^2 k)$. Remarkably, averaging the iterates of a
-constant-step run achieves the exact same optimal constant without decaying the
-step size at all (exercise
-:exref:`ex_mdl-stochastic-gradient-methods-iterate-averaging`). The sharp
-threshold at $c = 1/(2\mu)$ makes $1/k$ schedules fragile in practice: the
-smallest curvature $\mu$ is rarely known, and underestimating $c$ sacrifices
-the convergence rate itself. This fragility is one major reason practical
-learning-rate schedules decay more slowly than $1/k$.
+为了用数字看到这份敏感性，取 $\mu = \sigma = 1$。取 $c = 1$
+给出 $A = 1$，从 $e_0 = 1$、$k_0 = 10$ 迭代递推，在 $k = 10^6$ 处得到 $k\, e_k = 1.0001$。
+加倍到 $c = 2$ 只把常数略微抬到 $A = 4/3$。
+掉到阈值以下则破坏得多：
+$c = 0.25$ 在 $k = 10^5$ 与 $10^6$ 之间给出对数–对数斜率 $-0.50$，而 $c = 0.1$ 只给出斜率 $-0.20$。
+对 $c$ 极小化 $A$ 给出最优常数 $c = 1/\mu$，那里 $A = \sigma^2/\mu^2$ 且
+$e_k \approx \sigma^2/(\mu^2 k)$。
+值得注意的是，对一次恒定步长运行的迭代点做平均，达到完全相同的最优常数，而根本不必衰减步长（练习
+:exref:`ex_mdl-stochastic-gradient-methods-iterate-averaging`）。
+$c = 1/(2\mu)$ 处的尖锐阈值使 $1/k$ 调度在实践中很脆弱：最小曲率 $\mu$ 很少已知，而低估 $c$ 会牺牲收敛速率本身。
+这种脆弱性是实践中学习率调度（learning-rate schedule）比 $1/k$ 衰减得更慢的一个主要原因。
 
-On the running example $\tfrac12(x_1^2 + 1000\,x_2^2)$, the shift $k_0$
-creates a second difficulty. Stability at the very first step requires
-$c/k_0 < 2/L$, or $k_0 > cL/2$. Choosing the optimal constant $c = 1/\mu = 1$
-for the slow coordinate therefore forces $k_0 > 500$. With $k_0 = 1000$ and
-$\mathbf{x}_0 = (1, 1)$, the slow coordinate's transient still retains a
-fraction $(k_0/(k + k_0))^2 \approx 0.008$ of its initial error after
-$k = 10^4$ steps, leaving the expected loss at $4.2 \times 10^{-3}$—more than
-five times worse than the constant-step floor of $7.5 \times 10^{-4}$. The
-small initial steps demanded by the stiff coordinate starve the slow
-coordinate, and the condition number reappears inside $k_0$.
+在贯穿例子 $\tfrac12(x_1^2 + 1000\,x_2^2)$ 上，移位 $k_0$
+造成第二个困难。第一步的稳定性要求
+$c/k_0 < 2/L$，或 $k_0 > cL/2$。因此为慢坐标选择最优常数 $c = 1/\mu = 1$，就迫使 $k_0 > 500$。
+取 $k_0 = 1000$ 与
+$\mathbf{x}_0 = (1, 1)$，慢坐标的暂态在 $k = 10^4$ 步之后仍保留其初始误差的一份
+$(k_0/(k + k_0))^2 \approx 0.008$，使期望损失停在 $4.2 \times 10^{-3}$——比恒定步长底 $7.5 \times 10^{-4}$ 差五倍以上。
+刚性坐标所要求的小初始步饿着慢坐标，而条件数（condition number）在 $k_0$ 里重新出现。
 
-### Schedule Shapes under the Exact Recursion
+### 精确递推下的调度形状（Schedule Shapes under the Exact Recursion）
 
-Modern training rarely uses $1/k$ decay; instead, practitioners favor cosine
-decay and warmup--stable--decay, which :numref:`sec_scheduler` compares on
-neural networks. Although no general theorem ranks those schedules on deep
-networks, our quadratic model lets us compute the expected loss of *any*
-schedule exactly, with no sampling and no random noise. Because our earlier
-derivation of the second-moment recursion holds step by step even when $\eta_k$
-varies, we simply have
+现代训练很少使用 $1/k$ 衰减；实践者更偏好余弦衰减（cosine decay）与预热–平稳–衰减（warmup–stable–decay, WSD），:numref:`sec_scheduler` 在神经网络上比较它们。
+尽管没有一般定理在深度网络（deep network）上给那些调度排名，我们的二次模型让我们能够精确计算*任何*调度的期望损失，无需抽样、也无需随机噪声。
+因为我们先前对二阶矩递推的推导即便在 $\eta_k$ 变化时也逐步成立，我们简单地有
 
 $$
 e_{k+1} = (1 - \eta_k \lambda)^2 e_k + \eta_k^2 \sigma^2,
@@ -540,13 +418,10 @@ e_{k+1} = (1 - \eta_k \lambda)^2 e_k + \eta_k^2 \sigma^2,
 \mathbb{E} f(x_k) = \tfrac12 \lambda e_k.
 $$
 
-Iterating this update computes the exact expected loss curve across a budget of
-$K$ steps in $K$ multiplications. We compare four shapes over the same budget
-$K$, illustrated in :numref:`fig_mdl-opt-schedule-zoo`: a constant step
-$\eta_0$; the $1/k$ schedule $c/(k + k_0)$ with $c = \eta_0 k_0$ so that it
-also starts at $\eta_0$; **cosine decay** :cite:`Loshchilov.Hutter.2016`; and
-**warmup--stable--decay** (WSD) :cite:`Hu.Tu.Han.ea.2024`, which holds $\eta_0$
-constant for the first $80\%$ of the budget and then decays linearly to zero:
+迭代这一更新，用 $K$ 次乘法算出 $K$ 步预算上的精确期望损失曲线。
+我们在同一预算 $K$ 上比较四种形状，如 :numref:`fig_mdl-opt-schedule-zoo` 所示：恒定步长
+$\eta_0$；$1/k$ 调度 $c/(k + k_0)$，取 $c = \eta_0 k_0$ 使它也从 $\eta_0$ 开始；**余弦衰减** :cite:`Loshchilov.Hutter.2016`；以及
+**预热–平稳–衰减**（WSD） :cite:`Hu.Tu.Han.ea.2024`，它在预算的前 $80\%$ 保持 $\eta_0$ 恒定，然后线性衰减到零：
 
 $$
 \begin{aligned}
@@ -559,24 +434,16 @@ $$
 \end{aligned}
 $$
 
-Both cosine and WSD start at $\eta_0$ and end at zero, but cosine decays
-continuously throughout the run while WSD delays all decay until the final
-fifth. We omit the brief initial warmup ramp (discussed in
-:numref:`subsec_mdl-schedules-warmup`) because the quadratic model is already
-stable at $\eta_0$ from step zero. WSD is popular in large-scale pretraining
-for an operational reason: any checkpoint from its constant plateau can be
-decayed to any chosen horizon, so the total budget need not be committed in
-advance. Our quadratic model evaluates final expected loss, not that
-flexibility.
+余弦与 WSD 都从 $\eta_0$ 开始并在零结束，但余弦在整次运行中连续衰减，而 WSD 把全部衰减推迟到最后五分之一。
+我们略去短暂的初始预热（warmup）斜坡（在 :numref:`subsec_mdl-schedules-warmup` 讨论），因为二次模型从第零步起在 $\eta_0$ 处已经稳定。
+WSD 在大规模预训练（pretraining）里流行，有一个操作上的原因：从其恒定平台上的任何检查点（checkpoint）都可以衰减到任意选定的地平线，因此总预算不必事先承诺。
+我们的二次模型评估的是最终期望损失，而不是那种灵活性。
 
-![Schedule shapes over one budget $K$: constant, the $1/k$ decay (labelled $c/k$), cosine, and warmup--stable--decay (WSD), each preceded by a short linear warmup omitted in the computation below. The figure plots the step-size sequences; the expected loss each produces on the quadratic model is computed below.](../img/mdl-opt-schedule-zoo.svg)
+![一个预算 $K$ 上的调度形状：恒定、$1/k$ 衰减（标为 $c/k$）、余弦，以及预热–平稳–衰减（WSD），每一种前面都有一段短暂的线性预热，下面的计算中略去。图画出步长序列；每一种在二次模型上产生的期望损失在下面计算。](../img/mdl-opt-schedule-zoo.svg)
 :label:`fig_mdl-opt-schedule-zoo`
 
-Which of these four schedules reaches the lowest final loss? It is worth
-guessing before running the numbers. The cell below iterates the exact
-recursion with $\lambda = \sigma = 1$, $K = 2000$, $\eta_0 = 0.3$, $x_0 = 3$,
-and $k_0 = 50$ for the $1/k$ schedule, printing the expected loss at $80\%$ of
-the budget and at the end before plotting $\mathbb{E} f(x_k)$.
+这四种调度哪一种到达最低的最终损失？在跑数字之前值得先猜一猜。
+下面的单元用 $\lambda = \sigma = 1$、$K = 2000$、$\eta_0 = 0.3$、$x_0 = 3$，以及对 $1/k$ 调度取 $k_0 = 50$，迭代精确递推，在预算的 $80\%$ 处与结束时印出期望损失，然后画出 $\mathbb{E} f(x_k)$。
 
 ```{.python .input #adaptive-stochastic-methods-schedules}
 lam, sigma, K, eta0, x0 = 1.0, 1.0, 2000, 0.3, 3.0
@@ -604,149 +471,112 @@ d2l.plot(np.arange(1, K + 1), list(traces.values()), 'step k', 'E f(x_k)',
          yscale='log', legend=list(traces))
 ```
 
-Because the recursion is deterministic, the numbers are identical on every run.
-The constant step settles within a tenth of its loss floor $0.0882$ by step $9$
-and stays there. WSD *is* the constant run until its decay phase begins, so at
-$80\%$ of the budget it sits on the exact same floor; its final $400$ steps
-then drop the loss by a factor of $14.4$, down to $6.1 \times 10^{-3}$,
-accounting for all of its gain. Cosine decay and $1/k$ decay finish close
-together at $1.7 \times 10^{-3}$ and $1.9 \times 10^{-3}$, roughly three to
-four times lower than WSD.
+因为递推是确定性的，数字在每一次运行上都相同。
+恒定步长在第 $9$ 步就安定到其损失底 $0.0882$ 的十分之一以内，并停在那里。
+WSD *就是*恒定运行，直到它的衰减阶段开始，因此在预算的 $80\%$ 处它坐在完全相同的底上；它最后的 $400$ 步随后把损失按因子 $14.4$ 降下来，降到 $6.1 \times 10^{-3}$，
+这构成它全部的增益。余弦衰减与 $1/k$ 衰减结束时彼此接近，分别为 $1.7 \times 10^{-3}$ 与 $1.9 \times 10^{-3}$，大约比 WSD 低三到四倍。
 
-The $1/k$ endpoint matches our proposition closely: here
-$c = 0.3 \cdot 50 = 15$, giving $A = 225/29 \approx 7.8$ and
-$\mathbb{E} f(x_K) \approx \tfrac12 A/(K + k_0) = 1.9 \times 10^{-3}$. Keep in
-mind that this ranking is exact for these quadratic parameters and need not
-transfer directly to neural networks. On the quadratic itself, holding a
-constant plateau does not improve the final loss: lengthening WSD's decay phase
-reduces the final loss monotonically, reaching $2.7 \times 10^{-3}$ for a
-linear decay across the entire run.
+$1/k$ 的终点与我们的命题密切相符：这里
+$c = 0.3 \cdot 50 = 15$，给出 $A = 225/29 \approx 7.8$ 以及
+$\mathbb{E} f(x_K) \approx \tfrac12 A/(K + k_0) = 1.9 \times 10^{-3}$。
+记住，这个排名对这些二次参数是精确的，不必直接迁移到神经网络。
+在二次函数本身上，保持一段恒定平台并不改善最终损失：加长 WSD 的衰减阶段会单调地降低最终损失，对整次运行的线性衰减达到 $2.7 \times 10^{-3}$。
 
-## Rates for a Fixed Budget
+## 固定预算下的速率（Rates for a Fixed Budget）
 :label:`subsec_mdl-fixed-budget-rates`
 
-A decaying schedule is built for an indefinite run. In practice, however, we
-usually know our compute budget $K$ ahead of time, which reframes the question:
-what constant step size should we choose for $K$ steps, and what accuracy does
-it guarantee? Without strong convexity, there is no geometric contraction
-factor and no exact noise floor, so we prove upper bounds rather than exact
-trajectories. Both bounds below share the same two-term structure: a transient
-term that decreases as $1/(\eta K)$ plus a noise term that grows as $\eta$.
-Balancing the two selects $\eta \propto 1/\sqrt{K}$, as shown in
-:numref:`fig_mdl-opt-budget-tradeoff`.
+衰减调度是为无限期运行而建的。然而实践中，我们通常事先知道计算预算 $K$，这把问题重新表述为：
+对 $K$ 步我们应当选择怎样的恒定步长，它保证怎样的精度？
+没有强凸性（strong convexity），就没有几何收缩因子，也没有精确噪声底，因此我们证明上界，而不是精确轨迹。
+下面两个界共享同一套两项结构：一项暂态按 $1/(\eta K)$ 下降，加上一项噪声按 $\eta$ 增长。
+平衡二者选出 $\eta \propto 1/\sqrt{K}$，如
+:numref:`fig_mdl-opt-budget-tradeoff` 所示。
 
-![The two-term bound $D^2/(2\eta K)+\eta G^2/2$ of :eqref:`eq_mdl-opt-convex-averaged` plotted against the step size $\eta$ for $D=G=1$ and two budgets. The transient falls with $\eta$ while the floor rises with it; their sum reaches its minimum $DG/\sqrt{K}$ at $\eta^\star=D/(G\sqrt{K})$, so a $100\times$ larger budget lowers both the optimal step and the bound by $10\times$.](../img/mdl-opt-budget-tradeoff.svg)
+![:eqref:`eq_mdl-opt-convex-averaged` 的两项界 $D^2/(2\eta K)+\eta G^2/2$ 对步长 $\eta$ 作图，$D=G=1$，两种预算。暂态随 $\eta$ 下降，而底随它上升；它们的和在 $\eta^\star=D/(G\sqrt{K})$ 处达到最小值 $DG/\sqrt{K}$，因此预算大 $100\times$ 会把最优步长与这个界都降低 $10\times$。](../img/mdl-opt-budget-tradeoff.svg)
 :label:`fig_mdl-opt-budget-tradeoff`
 
-### Averaged Iterates on Convex Losses
+### 凸损失上的平均迭代点（Averaged Iterates on Convex Losses）
 
-Our first bound requires nothing beyond convexity, applied through the
-subgradient inequality of :numref:`sec_mdl-convexity`:
-$f(\mathbf{y}) \ge f(\mathbf{x}) + \mathbf{s}^\top(\mathbf{y} - \mathbf{x})$
-for all $\mathbf{y}$ and every subgradient
-$\mathbf{s} \in \partial f(\mathbf{x})$ (which reduces to $\nabla f(\mathbf{x})$
-wherever $f$ is differentiable).
+我们的第一个界除凸性之外什么也不需要，通过 :numref:`sec_mdl-convexity` 的次梯度不等式（subgradient inequality）来应用：
+对一切 $\mathbf{y}$ 以及每一个次梯度（subgradient）
+$\mathbf{s} \in \partial f(\mathbf{x})$（在 $f$ 可微处它归结为 $\nabla f(\mathbf{x})$），有
+$f(\mathbf{y}) \ge f(\mathbf{x}) + \mathbf{s}^\top(\mathbf{y} - \mathbf{x})$。
 
-**Proposition (SGD on a convex loss, averaged iterate).** *Let $f$ be convex
-with a minimizer $\mathbf{x}^\star$ and optimal value
-$f^\star = f(\mathbf{x}^\star)$. Run
-$\mathbf{x}_{k+1} = \mathbf{x}_k - \eta\, \mathbf{g}_k$ from an initial point
-satisfying $\|\mathbf{x}_0 - \mathbf{x}^\star\| \le D$, where each stochastic
-gradient satisfies
-$\mathbb{E}[\mathbf{g}_k \mid \mathbf{x}_k] \in \partial f(\mathbf{x}_k)$ and
-$\mathbb{E}[\|\mathbf{g}_k\|^2 \mid \mathbf{x}_k] \le G^2$. Then the averaged
-iterate $\bar{\mathbf{x}}_K = \frac1K \sum_{k=0}^{K-1} \mathbf{x}_k$ satisfies*
+**命题（凸损失上的 SGD，平均迭代点）。** *设 $f$ 凸，有极小化点 $\mathbf{x}^\star$ 与最优值
+$f^\star = f(\mathbf{x}^\star)$。从满足 $\|\mathbf{x}_0 - \mathbf{x}^\star\| \le D$ 的初始点运行
+$\mathbf{x}_{k+1} = \mathbf{x}_k - \eta\, \mathbf{g}_k$，其中每一个随机梯度满足
+$\mathbb{E}[\mathbf{g}_k \mid \mathbf{x}_k] \in \partial f(\mathbf{x}_k)$ 以及
+$\mathbb{E}[\|\mathbf{g}_k\|^2 \mid \mathbf{x}_k] \le G^2$。则平均迭代点
+$\bar{\mathbf{x}}_K = \frac1K \sum_{k=0}^{K-1} \mathbf{x}_k$ 满足*
 
 $$
 \mathbb{E}\big[f(\bar{\mathbf{x}}_K)\big] - f^\star \;\le\; \frac{D^2}{2\eta K} + \frac{\eta\, G^2}{2},
 $$
 :eqlabel:`eq_mdl-opt-convex-averaged`
 
-*and choosing $\eta = D/(G\sqrt{K})$ gives
-$\mathbb{E}[f(\bar{\mathbf{x}}_K)] - f^\star \le DG/\sqrt{K}$.*
+*并且选择 $\eta = D/(G\sqrt{K})$ 给出
+$\mathbb{E}[f(\bar{\mathbf{x}}_K)] - f^\star \le DG/\sqrt{K}$。*
 
-**Proof.** We track the squared distance to the minimizer. Expanding one update
-gives
+**证明。** 我们跟踪到极小化点的平方距离。展开一次更新给出
 
 $$
 \|\mathbf{x}_{k+1} - \mathbf{x}^\star\|^2
 = \|\mathbf{x}_k - \mathbf{x}^\star\|^2 - 2\eta\, \mathbf{g}_k^\top(\mathbf{x}_k - \mathbf{x}^\star) + \eta^2 \|\mathbf{g}_k\|^2.
 $$
 
-Now take the conditional expectation given $\mathbf{x}_k$. Writing
-$\mathbf{s}_k = \mathbb{E}[\mathbf{g}_k \mid \mathbf{x}_k]$, the cross term
-becomes $-2\eta\, \mathbf{s}_k^\top(\mathbf{x}_k - \mathbf{x}^\star)$. By the
-subgradient inequality at $\mathbf{y} = \mathbf{x}^\star$,
-$\mathbf{s}_k^\top(\mathbf{x}_k - \mathbf{x}^\star) \ge f(\mathbf{x}_k) - f^\star$.
-The entire argument hinges on this step: whenever the loss gap is large, the
-gradient aligns with the displacement from $\mathbf{x}^\star$ and pulls the
-iterate closer. Bounding the final term by $\eta^2 G^2$, taking total
-expectations, and setting
-$r_k = \mathbb{E}\|\mathbf{x}_k - \mathbf{x}^\star\|^2$, we obtain
+现在取给定 $\mathbf{x}_k$ 的条件期望（conditional expectation）。记
+$\mathbf{s}_k = \mathbb{E}[\mathbf{g}_k \mid \mathbf{x}_k]$，交叉项变成 $-2\eta\, \mathbf{s}_k^\top(\mathbf{x}_k - \mathbf{x}^\star)$。
+由在 $\mathbf{y} = \mathbf{x}^\star$ 处的次梯度不等式，
+$\mathbf{s}_k^\top(\mathbf{x}_k - \mathbf{x}^\star) \ge f(\mathbf{x}_k) - f^\star$。
+整个论证都系于这一步：每当损失间隙很大时，梯度与从 $\mathbf{x}^\star$ 出发的位移对齐，并把迭代点拉近。
+用 $\eta^2 G^2$ 给最后一项定界，取全期望，并令
+$r_k = \mathbb{E}\|\mathbf{x}_k - \mathbf{x}^\star\|^2$，我们得到
 
 $$
 2\eta\, \mathbb{E}\big[f(\mathbf{x}_k) - f^\star\big] \;\le\; r_k - r_{k+1} + \eta^2 G^2 .
 $$
 
-Summing over $k = 0, \ldots, K-1$ telescopes the distances, and since
-$r_0 - r_K \le r_0 \le D^2$, we have
-$2\eta \sum_{k<K} \mathbb{E}[f(\mathbf{x}_k) - f^\star] \le D^2 + K\eta^2 G^2$.
-Dividing by $2\eta K$ and applying Jensen's inequality to the convex function
-$f$, $f(\bar{\mathbf{x}}_K) \le \frac1K \sum_{k<K} f(\mathbf{x}_k)$, yields
-:eqref:`eq_mdl-opt-convex-averaged`. The two terms match at
-$\eta = D/(G\sqrt{K})$, where each equals $DG/(2\sqrt{K})$. $\blacksquare$
+对 $k = 0, \ldots, K-1$ 求和使距离望远镜相消，并且因为
+$r_0 - r_K \le r_0 \le D^2$，我们有
+$2\eta \sum_{k<K} \mathbb{E}[f(\mathbf{x}_k) - f^\star] \le D^2 + K\eta^2 G^2$。
+除以 $2\eta K$，并对凸函数 $f$ 应用 Jensen 不等式（Jensen's inequality），
+$f(\bar{\mathbf{x}}_K) \le \frac1K \sum_{k<K} f(\mathbf{x}_k)$，得到
+:eqref:`eq_mdl-opt-convex-averaged`。两项在
+$\eta = D/(G\sqrt{K})$ 处匹配，那里每一项都等于 $DG/(2\sqrt{K})$。$\blacksquare$
 
-The meaning of the two terms is transparent: $D^2/(2\eta K)$ is the transient
-cost of traversing distance $D$ in $K$ steps of size $\eta$, while
-$\eta G^2/2$ is the noise floor injected per step. Notably, the proof requires
-no smoothness at all, so the bound holds even for nonsmooth losses with
-corners such as the hinge loss. Multiplying the budget by $100$ reduces both
-the optimal step size and the guaranteed error by a factor of $10$. This
-$O(1/\sqrt{K})$ rate is unimprovable in the worst case: over the class of
-problems in the proposition, no algorithm that sees only unbiased stochastic
-gradients with $\mathbb{E}\|\mathbf{g}\|^2 \le G^2$ can guarantee better than
-a constant multiple of $DG/\sqrt{K}$ :cite:`Nemirovski.Yudin.1983`.
+两项的含义是透明的：$D^2/(2\eta K)$ 是用大小为 $\eta$ 的 $K$ 步走过距离 $D$ 的暂态代价，而
+$\eta G^2/2$ 是每一步注入的噪声底。
+值得注意的是，证明完全不需要光滑性（smoothness），因此这个界即便对带折角的非光滑（nonsmooth）损失也成立，例如铰链损失（hinge loss）。
+把预算乘以 $100$，会把最优步长与保证误差都按因子 $10$ 降低。
+这个 $O(1/\sqrt{K})$ 速率在最坏情形下不可改进：在命题中的问题类上，任何只看到满足 $\mathbb{E}\|\mathbf{g}\|^2 \le G^2$ 的无偏随机梯度的算法，都不能保证优于 $DG/\sqrt{K}$ 的一个常数倍 :cite:`Nemirovski.Yudin.1983`。
 
-Adding strong convexity changes the scaling dramatically. On our scalar
-quadratic, the optimal constant step for a budget $K$ achieves
-$e_K = \Theta(\log K / K)$, because strong
-convexity shrinks the transient geometrically like $\rho^{2K}$ rather than
-algebraically like $1/(\eta K)$.
+加上强凸性会剧烈改变缩放。在我们的标量二次函数上，预算 $K$ 的最优恒定步长达到
+$e_K = \Theta(\log K / K)$，因为强凸性把暂态按几何方式像 $\rho^{2K}$ 那样缩小，而不是按代数方式像 $1/(\eta K)$ 那样缩小。
 
-Two caveats are worth noting. First, the proposition bounds the *averaged*
-iterate $\bar{\mathbf{x}}_K$; the final iterate obeys a weaker bound, and for
-the final iterate over a known budget the worst-case optimal schedule decays
-linearly to zero :cite:`Defazio.Cutkosky.Mehta.ea.2023`. Second, the assumption
-$\mathbb{E}\|\mathbf{g}_k\|^2 \le G^2$ excludes unbounded-gradient losses such
-as a quadratic on all of $\mathbb{R}^d$, though it holds for Lipschitz losses
-with bounded features (such as unregularized logistic regression) or whenever
-the iterates remain inside a bounded set. Because it is a worst-case bound, it
-can also be conservative on benign problems: on our logistic-regression task
-restricted to a ball, it overestimates the true gap by roughly an order of
-magnitude.
+有两点告诫值得注意。第一，命题给的是*平均*迭代点 $\bar{\mathbf{x}}_K$ 的界；最终迭代点服从更弱的界，而对已知预算上的最终迭代点，最坏情形最优调度线性衰减到零 :cite:`Defazio.Cutkosky.Mehta.ea.2023`。
+第二，假设
+$\mathbb{E}\|\mathbf{g}_k\|^2 \le G^2$ 排除了无界梯度损失，例如整个 $\mathbb{R}^d$ 上的二次函数，尽管它对特征有界的 Lipschitz 损失成立（例如未正则化的逻辑回归），或每当迭代点留在一个有界集内时成立。
+因为它是最坏情形界，它在良性问题上也可能保守：在我们限制到一个球上的逻辑回归任务上，它把真实间隙高估了大约一个数量级。
 
-### Random Iterates on Nonconvex Losses
+### 非凸损失上的随机迭代点（Random Iterates on Nonconvex Losses）
 :label:`subsec_mdl-nonconvex-sgd`
 
-Neural networks confront us with nonconvex losses *and* noisy gradients at the
-same time, whereas our results so far have tackled one difficulty at a time.
-For a function $f$ whose gradient is $L$-Lipschitz (an $L$-smooth function),
-the loss surface lies everywhere below a tangent parabola of curvature $L$:
+神经网络同时把非凸损失*与*带噪声的梯度摆在我们面前，而迄今我们的结果一次只处理一种困难。
+对梯度为 $L$-Lipschitz 的函数 $f$（一个 $L$-光滑（$L$-smooth）函数），损失曲面处处位于一条曲率为 $L$ 的切抛物线之下：
 
 $$
 f(\mathbf{y}) \;\le\; f(\mathbf{x}) + \nabla f(\mathbf{x})^\top(\mathbf{y} - \mathbf{x}) + \frac{L}{2}\|\mathbf{y} - \mathbf{x}\|^2
 \quad \textrm{for all } \mathbf{x}, \mathbf{y}.
 $$
 
-With exact gradients and $\eta = 1/L$, this quadratic upper bound yields
-$\min_{k<K}\|\nabla f(\mathbf{x}_k)\|^2 \le 2L\Delta/K$ without any convexity
-assumption, where $f^\star$ is a lower bound on $f$ and
+在精确梯度与 $\eta = 1/L$ 下，这个二次上界给出
+$\min_{k<K}\|\nabla f(\mathbf{x}_k)\|^2 \le 2L\Delta/K$，无需任何凸性假设，其中 $f^\star$ 是 $f$ 的一个下界，而
 $\Delta = f(\mathbf{x}_0) - f^\star$
-(:numref:`sec_mdl-gradient-based-optimization`). With noisy gradients on a
-quadratic, a constant step stalls on a noise floor. The theorem of
-:citet:`Ghadimi.Lan.2013` combines both ingredients. Model each SGD step as
-$\mathbf{x}_{k+1} = \mathbf{x}_k - \eta\, \mathbf{g}_k$, where the stochastic
-gradient satisfies
+（:numref:`sec_mdl-gradient-based-optimization`）。
+在二次函数上带噪声梯度时，恒定步长停在一个噪声底上。
+:citet:`Ghadimi.Lan.2013` 的定理把两种成分合在一起。
+把每一步 SGD 建模为
+$\mathbf{x}_{k+1} = \mathbf{x}_k - \eta\, \mathbf{g}_k$，其中随机梯度满足
 
 $$
 \mathbb{E}\left[\mathbf{g}_k \mid \mathbf{x}_k\right] = \nabla f(\mathbf{x}_k),
@@ -755,19 +585,16 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-sgd-oracle`
 
-In words, the stochastic gradient is unbiased and its noise power is uniformly
-bounded by $\sigma^2$. By :eqref:`eq_mdl-opt-variance`, a minibatch gradient
-satisfies both assumptions with
-$\sigma^2 = \sup_{\mathbf{x}} \operatorname{tr}\boldsymbol{\Sigma}(\mathbf{x})/b$,
-provided that supremum is finite. It is finite for the bounded $\tanh$ model
-below, though it is infinite for least squares on all of $\mathbb{R}^d$, where
-the gradient noise grows with the distance from the minimizer.
+用文字说，随机梯度是无偏的，并且它的噪声功率被 $\sigma^2$ 一致地界住。
+由 :eqref:`eq_mdl-opt-variance`，小批量梯度在
+$\sigma^2 = \sup_{\mathbf{x}} \operatorname{tr}\boldsymbol{\Sigma}(\mathbf{x})/b$
+下同时满足两条假设，只要那个上确界有限。
+它对下面有界的 $\tanh$ 模型是有限的，尽管它对整个 $\mathbb{R}^d$ 上的最小二乘（least squares）是无穷的，那里梯度噪声随到极小化点的距离增长。
 
-**Proposition (SGD finds approximate stationary points).** *Let $f$ be
-$L$-smooth and bounded below by $f^\star$, set
-$\Delta = f(\mathbf{x}_0) - f^\star$, and run SGD with stochastic gradients
-satisfying :eqref:`eq_mdl-opt-sgd-oracle` and a constant step size
-$\eta \le 1/L$. Then*
+**命题（SGD 找到近似驻点）。** *设 $f$ 为
+$L$-光滑且被 $f^\star$ 下界，令
+$\Delta = f(\mathbf{x}_0) - f^\star$，并用满足 :eqref:`eq_mdl-opt-sgd-oracle` 的随机梯度以及恒定步长
+$\eta \le 1/L$ 运行 SGD。则*
 
 $$
 \frac{1}{K} \sum_{k=0}^{K-1} \mathbb{E}\left[\|\nabla f(\mathbf{x}_k)\|^2\right]
@@ -775,10 +602,8 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-ghadimi-lan`
 
-*and choosing
-$\eta = \min\bigl(1/L,\ \sqrt{2\Delta/(L\sigma^2 K)}\bigr)$ ensures that for
-an index $R$ drawn uniformly from $\{0, \ldots, K-1\}$ independently of the
-run,*
+*并且选择
+$\eta = \min\bigl(1/L,\ \sqrt{2\Delta/(L\sigma^2 K)}\bigr)$ 保证：对一个从 $\{0, \ldots, K-1\}$ 均匀抽取、且独立于这次运行的下标 $R$，*
 
 $$
 \mathbb{E}\left[\|\nabla f(\mathbf{x}_R)\|^2\right]
@@ -786,86 +611,67 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-ghadimi-lan-balanced`
 
-**Proof.** Apply the $L$-smoothness upper bound to the actual step
-$\mathbf{y} - \mathbf{x} = -\eta\, \mathbf{g}_k$:
+**证明。** 把 $L$-光滑性上界应用到实际步
+$\mathbf{y} - \mathbf{x} = -\eta\, \mathbf{g}_k$：
 
 $$
 f(\mathbf{x}_{k+1}) \;\le\; f(\mathbf{x}_k) - \eta\, \nabla f(\mathbf{x}_k)^\top \mathbf{g}_k + \tfrac{L\eta^2}{2}\, \|\mathbf{g}_k\|^2.
 $$
 
-Taking the conditional expectation given $\mathbf{x}_k$ accomplishes two things
-at once: unbiasedness turns the middle term into
-$-\eta\,\|\nabla f(\mathbf{x}_k)\|^2$, and the variance decomposition splits
-the quadratic term into signal plus noise,
-$\mathbb{E}[\|\mathbf{g}_k\|^2 \mid \mathbf{x}_k] = \|\nabla f(\mathbf{x}_k)\|^2 + \mathbb{E}[\|\mathbf{g}_k - \nabla f(\mathbf{x}_k)\|^2 \mid \mathbf{x}_k] \le \|\nabla f(\mathbf{x}_k)\|^2 + \sigma^2$.
-Collecting terms gives
+取给定 $\mathbf{x}_k$ 的条件期望同时做成两件事：无偏性把中间项变成
+$-\eta\,\|\nabla f(\mathbf{x}_k)\|^2$，而方差分解把二次项拆成信号加噪声，
+$\mathbb{E}[\|\mathbf{g}_k\|^2 \mid \mathbf{x}_k] = \|\nabla f(\mathbf{x}_k)\|^2 + \mathbb{E}[\|\mathbf{g}_k - \nabla f(\mathbf{x}_k)\|^2 \mid \mathbf{x}_k] \le \|\nabla f(\mathbf{x}_k)\|^2 + \sigma^2$。
+收集各项得到
 
 $$
 \mathbb{E}\left[f(\mathbf{x}_{k+1}) \mid \mathbf{x}_k\right]
 \;\le\; f(\mathbf{x}_k) - \eta\left(1 - \tfrac{L\eta}{2}\right) \|\nabla f(\mathbf{x}_k)\|^2 + \tfrac{L\eta^2 \sigma^2}{2}.
 $$
 
-This is the standard descent lemma with one extra variance penalty
-$\tfrac12 L\eta^2\sigma^2$ per step. Whenever $\eta \le 1/L$, we have
-$1 - \tfrac{L\eta}{2} \ge \tfrac12$. Taking total expectations and summing over
-$k = 0, \ldots, K-1$, the losses telescope to
-$\mathbb{E}[f(\mathbf{x}_K)] - f(\mathbf{x}_0) \ge -\Delta$; dividing both
-sides by $\eta K/2$ yields :eqref:`eq_mdl-opt-ghadimi-lan`. The left-hand side
-is precisely $\mathbb{E}[\|\nabla f(\mathbf{x}_R)\|^2]$ for a uniformly random
-index $R$. Finally, for the balanced step size there are two cases. If
-$\sqrt{2\Delta/(L\sigma^2 K)} \le 1/L$, the two terms in
-:eqref:`eq_mdl-opt-ghadimi-lan` are equal, each giving
-$\sigma\sqrt{2L\Delta/K}$. Otherwise $\eta = 1/L$ and
-$\sigma^2 < 2L\Delta/K$, so the bound is
-$2L\Delta/K + \sigma^2 \le 2L\Delta/K + \sigma\sqrt{2L\Delta/K}$. Both cases
-are bounded by :eqref:`eq_mdl-opt-ghadimi-lan-balanced`. $\blacksquare$
+这就是标准的下降引理（descent lemma），每一步多一项方差惩罚
+$\tfrac12 L\eta^2\sigma^2$。每当 $\eta \le 1/L$，我们有
+$1 - \tfrac{L\eta}{2} \ge \tfrac12$。取全期望并对
+$k = 0, \ldots, K-1$ 求和，损失望远镜相消到
+$\mathbb{E}[f(\mathbf{x}_K)] - f(\mathbf{x}_0) \ge -\Delta$；两边除以 $\eta K/2$ 得到 :eqref:`eq_mdl-opt-ghadimi-lan`。
+左边恰好是均匀随机下标 $R$ 的 $\mathbb{E}[\|\nabla f(\mathbf{x}_R)\|^2]$。
+最后，对平衡步长有两种情形。若
+$\sqrt{2\Delta/(L\sigma^2 K)} \le 1/L$，则
+:eqref:`eq_mdl-opt-ghadimi-lan` 中的两项相等，每一项给出
+$\sigma\sqrt{2L\Delta/K}$。否则 $\eta = 1/L$ 且
+$\sigma^2 < 2L\Delta/K$，因此这个界是
+$2L\Delta/K + \sigma^2 \le 2L\Delta/K + \sigma\sqrt{2L\Delta/K}$。两种情形都被 :eqref:`eq_mdl-opt-ghadimi-lan-balanced` 界住。$\blacksquare$
 
-When $\sigma = 0$, the second term disappears and we recover the deterministic
-rate $2L\Delta/K$. When noise is present and the budget is large enough that
-$K > 2L\Delta/\sigma^2$ (so $\eta < 1/L$), the noise term dominates and decays
-only like $K^{-1/2}$. With $L = \Delta = \sigma = 1$ and $K = 10^4$, for
-instance, the balanced step is $\eta \approx 0.014$ and the bound reads
-$2 \times 10^{-4} + 0.028$—the noise term is $140$ times larger than the
-deterministic term. Notice also that this bound controls the *squared* gradient
-norm: multiplying the budget by $100$ reduces $\mathbb{E}\|\nabla f\|^2$ by a
-factor of $10$, meaning that shrinking the gradient norm itself by a factor of
-$10$ requires $10^4$ times as many steps. If the gradient estimator is biased,
-an extra inner product survives the proof and adds a constant floor that never
-vanishes with $K$ (exercise
-:exref:`ex_mdl-stochastic-gradient-methods-biased-estimators`).
+当 $\sigma = 0$ 时，第二项消失，我们恢复确定性速率 $2L\Delta/K$。
+当存在噪声且预算大到
+$K > 2L\Delta/\sigma^2$（从而 $\eta < 1/L$）时，噪声项占主导，并且只按 $K^{-1/2}$ 衰减。
+例如取 $L = \Delta = \sigma = 1$ 与 $K = 10^4$，平衡步长是 $\eta \approx 0.014$，这个界读作
+$2 \times 10^{-4} + 0.028$——噪声项比确定性项大 $140$ 倍。
+还要注意，这个界控制的是*平方*梯度范数：把预算乘以 $100$，会把 $\mathbb{E}\|\nabla f\|^2$ 按因子 $10$ 降低，这意味着把梯度范数本身缩小因子 $10$ 需要 $10^4$ 倍那么多步。
+若梯度估计器有偏，证明里会留下一个额外的内积（inner product），并加上一个永不随 $K$ 消失的常数底（练习
+:exref:`ex_mdl-stochastic-gradient-methods-biased-estimators`）。
 
-Why does the theorem return a *random* iterate $\mathbf{x}_R$ rather than the
-best one? With exact gradients, we observe $\|\nabla f(\mathbf{x}_k)\|$ at
-every step and can simply pick the iterate with the smallest gradient. With
-stochastic gradients, the true gradient norm is hidden from the algorithm;
-picking an index $R$ uniformly at random is an implementable rule, and the
-time-average in :eqref:`eq_mdl-opt-ghadimi-lan` is exactly its expected squared
-gradient norm.
+为什么定理返回一个*随机*迭代点 $\mathbf{x}_R$，而不是最好的那个？
+在精确梯度下，我们在每一步都观察到 $\|\nabla f(\mathbf{x}_k)\|$，并且可以简单地挑出梯度最小的迭代点。
+在随机梯度下，真实梯度范数对算法是隐藏的；
+均匀随机地挑一个下标 $R$ 是一条可实现的规则，而
+:eqref:`eq_mdl-opt-ghadimi-lan` 里的时间平均恰好就是它的期望平方梯度范数。
 
-Compared with the convex case, two things changed: we bound the squared
-gradient norm instead of the loss gap, and we evaluate at a random iterate
-instead of the average. Without convexity, a small gradient is all a first-order
-method can certify, since a stationary point need not be a global minimizer.
-Like the convex bound, this $K^{-1/2}$ rate is worst-case optimal for any
-method given access only to stochastic gradients satisfying
-:eqref:`eq_mdl-opt-sgd-oracle` :cite:`Arjevani.Carmon.Duchi.ea.2023`.
+与凸情形相比，有两件事变了：我们给平方梯度范数定界，而不是损失间隙；并且我们在一个随机迭代点上求值，而不是在平均上。
+没有凸性，小梯度是一阶方法（first-order method）所能认证的全部，因为驻点不必是全局极小化点。
+与凸界一样，这个 $K^{-1/2}$ 速率对任何只接触满足
+:eqref:`eq_mdl-opt-sgd-oracle` 的随机梯度的方法，都是最坏情形最优的 :cite:`Arjevani.Carmon.Duchi.ea.2023`。
 
-### The Rate on a Single $\tanh$ Neuron
+### 单个 $\tanh$ 神经元上的速率（The Rate on a Single $\tanh$ Neuron）
 
-Because the proposition is an upper bound, an experiment cannot prove that the
-rate is tight; it can only check how real runs behave relative to the $K^{-1/2}$
-ceiling. Below, we measure both the random-iterate quantity and the best
-iterate on a small nonconvex problem—fitting a single $\tanh$ neuron by least
-squares to $n = 64$ noisy examples in five dimensions:
+因为命题是一个上界，实验不能证明速率是紧的；它只能检查真实运行相对于 $K^{-1/2}$ 天花板表现如何。
+下面，我们在一个小型非凸问题上同时测量随机迭代点量与最佳迭代点——用最小二乘把单个 $\tanh$ 神经元（neuron）拟合到五维里 $n = 64$ 个带噪声样本：
 
 $$
 f(\mathbf{x}) = \frac1n \sum_{i=1}^n \big(\tanh(\mathbf{a}_i^\top \mathbf{x}) - y_i\big)^2 .
 $$
 
-Each component is smooth and bounded, but none is convex because $\tanh$
-saturates into flat plateaus for large arguments. The cell below creates the
-data and defines a vectorized helper computing the exact full gradient for a
-batch of parameter vectors, one per row of `X`.
+每一个分量都光滑且有界，但没有一个是凸的，因为 $\tanh$ 对大的自变量饱和进平坦的平台。
+下面的单元创建数据，并定义一个向量化辅助函数，对一批参数向量计算精确的完整梯度，`X` 的每一行一个。
 
 ```{.python .input #mdl-stochastic-gradient-methods-the-measured-slope-1}
 n_nc, d_nc = 64, 5                                # a small nonconvex problem
@@ -878,12 +684,8 @@ def full_grad(X, A, y):
     return 2 * ((t - y) * (1 - t**2)) @ A / len(y)
 ```
 
-We run single-example SGD for budgets $K \in \{125, 500, 2000, 8000\}$ using
-the theorem's scaling $\eta = 0.5/\sqrt{K}$, executing $20$ independent runs in
-parallel as the rows of `X`. For each budget, the cell records both the average
-of $\|\nabla f(\mathbf{x}_k)\|^2$ across the run (the random-iterate metric)
-and its minimum (the best iterate), prints their log--log slopes against $K$,
-and plots the random-iterate curve beside a reference slope of $-1/2$.
+我们对预算 $K \in \{125, 500, 2000, 8000\}$ 运行单样本 SGD，使用定理的缩放 $\eta = 0.5/\sqrt{K}$，把 $20$ 次独立运行作为 `X` 的行并行执行。
+对每一个预算，该单元同时记录整次运行上 $\|\nabla f(\mathbf{x}_k)\|^2$ 的平均（随机迭代点度量）及其最小值（最佳迭代点），印出它们对 $K$ 的对数–对数斜率，并把随机迭代点曲线画在参考斜率 $-1/2$ 旁边。
 
 ```{.python .input #adaptive-stochastic-methods-ghadimi-lan}
 runs, Ks, avg, best = 20, np.array([125, 500, 2000, 8000]), [], []
@@ -908,46 +710,29 @@ d2l.plot(Ks, [avg, avg[0] * (Ks / Ks[0])**-0.5], 'budget K', 'E |grad f(x_R)|^2'
          xscale='log', yscale='log', legend=['random iterate', 'slope -1/2'])
 ```
 
-Over a $64$-fold increase in budget, the random-iterate metric drops by a
-factor of about $12$ (typically between $9$ and $16$ across runs), corresponding
-to a log--log slope near $-0.6$. That is slightly steeper than the theorem's
-$-1/2$ upper bound, as expected. The best iterate falls much faster—with a
-slope around $-1$ or steeper—but as noted above, an algorithm that sees only
-noisy gradients has no way to identify it.
+在预算增加 $64$ 倍的过程中，随机迭代点度量下降大约 $12$ 倍（各次运行通常在 $9$ 与 $16$ 之间），对应接近 $-0.6$ 的对数–对数斜率。
+这比定理的 $-1/2$ 上界略陡，正如预期。
+最佳迭代点下降得快得多——斜率大约 $-1$ 或更陡——但如上所述，只看到带噪声梯度的算法没有办法识别它。
 
-## Variance Reduction
+## 方差缩减（Variance Reduction）
 :label:`sec_mdl-variance-reduction`
 
-### Control Variates
+### 控制变量（Control Variates）
 
-Decaying the step size eliminates the noise floor by shrinking $\eta$, but only
-by slowing progress to an algebraic rate. When the objective is a *finite* sum
-over $n$ examples, there is a second option: eliminate the gradient noise
-itself. At the minimizer $\mathbf{x}^\star$, the full gradient vanishes, yet
-the individual example gradients $\nabla f_i(\mathbf{x}^\star)$ generally do
-not—and those nonzero component gradients are the noise that a constant step
-size keeps injecting.
+衰减步长通过缩小 $\eta$ 来消除噪声底，但只是把进展放慢到代数速率。
+当目标是对 $n$ 个样本的*有限*和（finite sum）时，还有第二种选择：消除梯度噪声本身。
+在极小化点 $\mathbf{x}^\star$ 处，完整梯度消失，然而各个样本梯度 $\nabla f_i(\mathbf{x}^\star)$ 一般并不消失——那些非零的分量梯度，正是恒定步长不断注入的噪声。
 
-One important regime needs no remedy at all. If a model interpolates the
-training set (fitting every single example with zero loss), then every
-$\nabla f_i(\mathbf{x}^\star)$ vanishes at the minimizer, and constant-step
-SGD on a strongly convex objective converges linearly with no noise floor
-(exercise :exref:`ex_mdl-stochastic-gradient-methods-interpolation`). Large
-neural networks often interpolate their training sets, which helps explain why
-constant-step SGD performs much better on them than the additive-noise floor
-predicts.
+有一个重要体制根本不需要补救。
+若一个模型插值（interpolate）训练集（以零损失拟合每一个样本），则每一个 $\nabla f_i(\mathbf{x}^\star)$ 在极小化点处都消失，而强凸目标上的恒定步长 SGD 线性收敛，没有噪声底
+（练习 :exref:`ex_mdl-stochastic-gradient-methods-interpolation`）。
+大型神经网络常常插值它们的训练集，这有助于解释为什么恒定步长 SGD 在它们上面的表现，远好于加性噪声底所预言的。
 
-When the component gradients do not vanish at $\mathbf{x}^\star$, we must
-cancel their variance directly. A standard Monte Carlo trick does this: from
-the noisy estimator $\nabla f_i(\mathbf{x})$, subtract a correlated random
-variable whose exact mean we know, and add that mean back. Such a correction
-is called a **control variate**; we meet it again in the baseline of policy
-gradients (:numref:`sec_baselines`). On a finite sum, a natural control
-variate is the gradient $\nabla f_i(\tilde{\mathbf{x}})$ of the same example
-evaluated at a saved snapshot $\tilde{\mathbf{x}}$, whose average over all $i$
-is the full gradient $\nabla f(\tilde{\mathbf{x}})$, computed once per pass
-over the dataset. This yields the **SVRG** (stochastic variance-reduced
-gradient) estimator :cite:`Johnson.Zhang.2013`,
+当分量梯度在 $\mathbf{x}^\star$ 处并不消失时，我们必须直接抵消它们的方差。
+一个标准的蒙特卡洛（Monte Carlo）技巧做到这一点：从带噪声的估计器 $\nabla f_i(\mathbf{x})$ 减去一个相关的随机变量，其精确均值我们已知，再把那个均值加回去。
+这样一种校正称为**控制变量**（control variate）；我们在策略梯度（policy gradient）的基线（baseline）里会再次遇到它（:numref:`sec_baselines`）。
+在有限和上，一个自然的控制变量是同一例样本在保存的快照 $\tilde{\mathbf{x}}$ 处求值的梯度 $\nabla f_i(\tilde{\mathbf{x}})$，它对全部 $i$ 的平均是完整梯度 $\nabla f(\tilde{\mathbf{x}})$，每次过一遍数据集计算一次。
+这给出随机方差缩减梯度（stochastic variance-reduced gradient, SVRG）估计器 :cite:`Johnson.Zhang.2013`，
 
 $$
 \tilde{\mathbf{g}}_i(\mathbf{x})
@@ -955,10 +740,9 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-svrg`
 
-In words, SVRG starts from the exact full gradient at the snapshot and adjusts
-it by how much a single example's gradient has changed between
-$\tilde{\mathbf{x}}$ and $\mathbf{x}$. For a uniformly drawn index $i$, the
-estimator remains unbiased,
+用文字说，SVRG 从快照处的精确完整梯度出发，并按单个样本的梯度在
+$\tilde{\mathbf{x}}$ 与 $\mathbf{x}$ 之间改变了多少来调整它。
+对均匀抽取的下标 $i$，估计器保持无偏，
 
 $$
 \mathbb{E}_i\big[\tilde{\mathbf{g}}_i(\mathbf{x})\big]
@@ -966,11 +750,11 @@ $$
 = \nabla f(\mathbf{x}),
 $$
 
-while its variance shrinks to zero as the iterate and snapshot converge.
+而它的方差随迭代点与快照收敛而缩到零。
 
-**Proposition (SVRG variance is bounded by the distance to the snapshot).**
-*If each component $f_i$ has an $L_i$-Lipschitz gradient and
-$L_{\max} = \max_i L_i$, then for a uniformly drawn index $i$,*
+**命题（SVRG 方差被到快照的距离界住）。**
+*若每一个分量 $f_i$ 有 $L_i$-Lipschitz 梯度，且
+$L_{\max} = \max_i L_i$，则对均匀抽取的下标 $i$，*
 
 $$
 \mathbb{E}_i\big\|\tilde{\mathbf{g}}_i(\mathbf{x}) - \nabla f(\mathbf{x})\big\|^2
@@ -979,48 +763,35 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-svrg-variance`
 
-**Proof.** The left-hand side is the variance of the random vector
-$\nabla f_i(\mathbf{x}) - \nabla f_i(\tilde{\mathbf{x}})$, whose mean is
-$\nabla f(\mathbf{x}) - \nabla f(\tilde{\mathbf{x}})$. Because the variance of
-any random vector is at most its second moment, the first inequality follows
-immediately. Applying the $L_i$-Lipschitz bound to each term of the second
-moment gives the second inequality. $\blacksquare$
+**证明。** 左边是随机向量
+$\nabla f_i(\mathbf{x}) - \nabla f_i(\tilde{\mathbf{x}})$ 的方差，其均值是
+$\nabla f(\mathbf{x}) - \nabla f(\tilde{\mathbf{x}})$。
+因为任何随机向量的方差至多是它的二阶矩，第一个不等式立刻得出。
+把 $L_i$-Lipschitz 界应用到二阶矩的每一项，得到第二个不等式。$\blacksquare$
 
-Because the noise power is bounded by a multiple of
-$\|\mathbf{x} - \tilde{\mathbf{x}}\|^2$, it vanishes automatically as both
-$\mathbf{x}$ and $\tilde{\mathbf{x}}$ approach $\mathbf{x}^\star$, removing
-the noise floor even for a constant step size. Intuitively, evaluating the same
-example at two nearby points produces gradients that share nearly identical
-noise; taking their difference cancels that shared noise while retaining the
-small genuine change in the gradient.
+因为噪声功率被 $\|\mathbf{x} - \tilde{\mathbf{x}}\|^2$ 的一个倍数界住，当 $\mathbf{x}$ 与 $\tilde{\mathbf{x}}$ 都趋近 $\mathbf{x}^\star$ 时它自动消失，即便对恒定步长也去掉了噪声底。
+直观上，在两个邻近点求值同一例样本，产生几乎共享同一份噪声的梯度；取它们的差抵消那份共享噪声，同时保留梯度里那一小份真正的变化。
 
-### SVRG and SAGA
+### SVRG 与 SAGA（SVRG and SAGA）
 
-To keep the bound :eqref:`eq_mdl-opt-svrg-variance` shrinking, the snapshot
-must periodically catch up to the iterate; yet recomputing a full gradient at
-every step would defeat the purpose of stochastic optimization. SVRG resolves
-this by running in epochs. At the beginning of each epoch, it saves the current
-iterate as the snapshot $\tilde{\mathbf{x}}$ and computes its full gradient
-$\nabla f(\tilde{\mathbf{x}})$. It then performs $m$ inner updates
-$\mathbf{x} \leftarrow \mathbf{x} - \eta\, \tilde{\mathbf{g}}_i(\mathbf{x})$
-with fresh random indices, and sets the final inner iterate as the next
-snapshot. One epoch therefore costs $n + 2m$ example-gradient evaluations.
-:citet:`Johnson.Zhang.2013` (Theorem 1) prove that if every $f_i$ is convex
-with an $L_{\max}$-Lipschitz gradient, $f$ is $\mu$-strongly convex,
-$\eta < 1/(4L_{\max})$, and $m$ is large enough that the per-epoch contraction
-factor falls below one, then the expected suboptimality
-$\mathbb{E}[f(\tilde{\mathbf{x}})] - f^\star$ decays geometrically with the
-number of epochs. (The theorem selects a random inner iterate as the next
-snapshot; our implementation uses the last iterate, which behaves similarly in
-practice.)
+为了让界 :eqref:`eq_mdl-opt-svrg-variance` 持续缩小，快照必须周期性地追上迭代点；然而每一步都重新计算完整梯度，会挫败随机优化的目的。
+SVRG 通过按轮（epoch）运行来解决这一点。
+在每一轮开始时，它把当前迭代点保存为快照 $\tilde{\mathbf{x}}$，并计算其完整梯度
+$\nabla f(\tilde{\mathbf{x}})$。
+然后它用新的随机下标执行 $m$ 次内部更新
+$\mathbf{x} \leftarrow \mathbf{x} - \eta\, \tilde{\mathbf{g}}_i(\mathbf{x})$，并把最终的内部迭代点设为下一个快照。
+因此一轮花费 $n + 2m$ 次样本梯度求值。
+:citet:`Johnson.Zhang.2013`（定理 1）证明：若每一个 $f_i$ 凸且有 $L_{\max}$-Lipschitz 梯度，$f$ 为 $\mu$-强凸，
+$\eta < 1/(4L_{\max})$，并且 $m$ 大到使每轮收缩因子落到 $1$ 以下，则期望次优性
+$\mathbb{E}[f(\tilde{\mathbf{x}})] - f^\star$ 随轮数几何衰减。
+（定理选取一个随机内部迭代点作为下一个快照；我们的实现使用最后一个迭代点，实践中行为类似。）
 
-We test SVRG on ridge regression, a strongly convex finite sum with
-$f_i(\mathbf{x}) = \tfrac12(\mathbf{a}_i^\top\mathbf{x} - y_i)^2 + \tfrac{0.1}{2}\|\mathbf{x}\|^2$,
-$n = 300$ examples, and $d = 12$ parameters. Its exact minimizer solves the
-normal equations, and each component gradient is $L_i$-Lipschitz with
-$L_i = \|\mathbf{a}_i\|^2 + 0.1$. The cell below generates the data, defines
-the component and full gradients, and prints $L_{\max}$ along with the
-theoretical step-size ceiling $1/(4L_{\max})$.
+我们在岭回归（ridge regression）上检验 SVRG，这是一个强凸有限和，
+$f_i(\mathbf{x}) = \tfrac12(\mathbf{a}_i^\top\mathbf{x} - y_i)^2 + \tfrac{0.1}{2}\|\mathbf{x}\|^2$，
+$n = 300$ 个样本，$d = 12$ 个参数。
+它的精确极小化点求解正规方程（normal equations），并且每一个分量梯度是 $L_i$-Lipschitz 的，其中
+$L_i = \|\mathbf{a}_i\|^2 + 0.1$。
+下面的单元生成数据，定义分量梯度与完整梯度，并印出 $L_{\max}$ 以及理论步长上限 $1/(4L_{\max})$。
 
 ```{.python .input #mdl-stochastic-gradient-methods-svrg-and-saga-1}
 n_r, d_r, reg_r = 300, 12, 0.1                    # ridge regression, a finite sum
@@ -1045,17 +816,11 @@ L_max = (A_r**2).sum(axis=1).max() + reg_r       # largest per-example smoothnes
 print(f'L_max = {L_max:.0f}, 1 / (4 L_max) = {1 / (4 * L_max):.4f}')
 ```
 
-Across random draws of the data, $L_{\max}$ is typically between $25$ and $40$,
-putting the theorem's step-size ceiling $1/(4L_{\max})$ between roughly $0.006$
-and $0.01$.
+在数据的随机抽取上，$L_{\max}$ 通常在 $25$ 与 $40$ 之间，使定理的步长上限 $1/(4L_{\max})$ 大约落在 $0.006$ 与 $0.01$ 之间。
 
-Next, we compare SVRG ($m = n$) against single-example SGD at the same constant
-step size $\eta = 0.02$ (more than twice the theorem's bound) for $12$ epochs
-costing $3n$ example-gradient evaluations each. We also test our earlier
-quadratic-floor formula on SGD: its steady-state loss gap should equal the sum
-of $\eta\sigma_i^2/(2(2 - \eta\lambda_i))$ over the eigenvectors of the
-Hessian, where $\sigma_i^2$ is the variance of the example gradients at
-$\mathbf{x}^\star$ along eigenvector $i$.
+接下来，我们在同一恒定步长 $\eta = 0.02$（超过定理界的两倍）下，把 SVRG（$m = n$）与单样本 SGD 比较 $12$ 轮，每轮花费 $3n$ 次样本梯度求值。
+我们还在 SGD 上检验先前的二次底公式：它的稳态（steady state）损失间隙应当等于海森矩阵特征向量上
+$\eta\sigma_i^2/(2(2 - \eta\lambda_i))$ 之和，其中 $\sigma_i^2$ 是 $\mathbf{x}^\star$ 处样本梯度沿特征向量 $i$ 的方差。
 
 ```{.python .input #mdl-adaptive-svrg}
 eta, epochs = 0.02, 12
@@ -1086,77 +851,51 @@ d2l.plot(np.arange(1, epochs + 1), [gaps_sgd, gaps_svrg], 'epoch (3n gradients)'
          'f(x) - f*', yscale='log', legend=['SGD', 'SVRG'])
 ```
 
-SGD drops rapidly at first and then plateaus at a few times $10^{-2}$, right
-where our floor formula predicts. Across runs, the measured plateau falls
-between roughly $10\%$ below and $40\%$ above the prediction—slightly above
-more often than below, because the formula evaluates gradient variance only at
-$\mathbf{x}^\star$, whereas the example gradients spread slightly more away
-from the minimizer. SVRG starts behind and finishes far ahead. After its first
-epoch (which takes only $n$ inner steps anchored at the starting point), its gap
-still exceeds SGD's. From epoch $2$ onward, however, it shrinks by roughly a
-factor of eight per epoch (between five and thirteen across runs), reaching
-$10^{-13}$ to $10^{-8}$ by epoch $12$. Notably, it achieves this linear
-convergence at a step size more than twice the theorem's limit, showing that
-the theoretical step condition is sufficient rather than necessary. Keep in
-mind the three assumptions behind this win: a finite sum, multiple passes over
-it, and strong convexity for the linear rate. On streaming data, where each
-example is seen only once, there is no finite sum to snapshot.
+SGD 起初迅速下降，然后在几倍 $10^{-2}$ 处形成平台，正好是我们的底公式所预言的位置。
+在各次运行中，测得的平台落在大约比预言低 $10\%$ 到高 $40\%$ 之间——略高比略低更常见，因为公式只在 $\mathbf{x}^\star$ 处求值梯度方差，而样本梯度在离开极小化点时散得略开一些。
+SVRG 起步落后，结束时远远领先。
+在它的第一轮之后（那一轮只走 $n$ 次锚定在起点的内部步），它的间隙仍超过 SGD 的。
+然而从第 $2$ 轮起，它大约每轮按因子八缩小（各次运行在五与十三之间），到第 $12$ 轮达到 $10^{-13}$ 到 $10^{-8}$。
+值得注意的是，它在超过定理极限两倍多的步长上达到这种线性收敛（linear convergence），表明理论步长条件是充分的，而不是必要的。
+记住这场胜利背后的三条假设：有限和、对它的多遍扫描，以及线性速率所需的强凸性。
+在流式数据（streaming data）上，每一例样本只见一次，没有可供做快照的有限和。
 
-**SAGA** :cite:`Defazio.Bach.Lacoste-Julien.2014` avoids periodic full passes
-altogether by replacing the snapshot with a table
-$\mathbf{t}_1, \ldots, \mathbf{t}_n$ storing the most recent gradient evaluated
-for each example. At each step it forms the estimator
-$\nabla f_i(\mathbf{x}) - \mathbf{t}_i + \tfrac1n\sum_j \mathbf{t}_j$ and then
-overwrites $\mathbf{t}_i$ with $\nabla f_i(\mathbf{x})$. SAGA computes only one
-new example gradient per step, at the price of storing $n \times d$ numbers (or
-just one scalar per example for generalized linear models; see exercise
-:exref:`ex_mdl-adaptive-stochastic-methods-svrg-inner-loop`).
+**SAGA** :cite:`Defazio.Bach.Lacoste-Julien.2014` 完全避开周期性的完整扫描，办法是用一张表
+$\mathbf{t}_1, \ldots, \mathbf{t}_n$ 取代快照，存放每一例样本最近一次求值的梯度。
+每一步它形成估计器
+$\nabla f_i(\mathbf{x}) - \mathbf{t}_i + \tfrac1n\sum_j \mathbf{t}_j$，然后用 $\nabla f_i(\mathbf{x})$ 覆盖 $\mathbf{t}_i$。
+SAGA 每一步只计算一个新的样本梯度，代价是存储 $n \times d$ 个数（对广义线性模型（generalized linear models）只需每例一个标量；见练习
+:exref:`ex_mdl-adaptive-stochastic-methods-svrg-inner-loop`）。
 
-On deep neural networks, unfortunately, neither SVRG nor SAGA has delivered
-consistent gains: the control variate quickly goes stale when the loss
-landscape shifts rapidly or when data augmentation perturbs each example on
-every pass. Meanwhile, a second limitation has been with us since the
-ill-conditioned valley: every method in this section applies a single global
-step size to all coordinates, forcing the stiffest direction of our running
-example to cap $\eta$ at $2/1000$. In the next section, we remove that
-bottleneck by letting each coordinate adapt its own step size from the
-gradients it has observed.
+不幸的是，在深度神经网络上，SVRG 与 SAGA 都没有交出一致的增益：当损失地形迅速移动，或数据增广（data augmentation）在每一遍都扰动每一例样本时，控制变量很快过期。
+与此同时，第二种限制自从病态山谷以来一直伴随着我们：本节每一种方法都对所有坐标施加单独一个全局步长，迫使我们贯穿例子的最刚方向把 $\eta$ 封顶在 $2/1000$。
+在下一节，我们通过让每一个坐标从它观察到的梯度自适应自己的步长，去掉那个瓶颈。
 
-## Summary
+## 小结
 
-A minibatch gradient of size $b$ is an unbiased estimator of $\nabla f$ whose
-noise power is $\operatorname{tr}\boldsymbol{\Sigma}/b$. On a quadratic, a
-fixed step size $\eta$ drives the second moment of each coordinate
-geometrically at rate $(1 - \eta\lambda)^2$ onto the noise floor
-$\eta\sigma^2/(\lambda(2 - \eta\lambda))$, and the per-coordinate loss floors
-$\eta\sigma^2/(2(2 - \eta\lambda))$ add up across dimensions. Because the floor
-grows linearly with $\eta$ while the transient shrinks faster at larger $\eta$,
-no constant step reaches the minimizer, and every technique in this section
-manages that trade-off. A Robbins--Monro schedule removes the floor, with
-$\eta_k = c/k$ achieving $O(1/k)$ only when $c > 1/(2\mu)$. Over a fixed budget
-of $K$ steps, a constant step $\eta \propto 1/\sqrt{K}$ guarantees
-$DG/\sqrt{K}$ for the averaged iterate on convex losses and
-$O(\sigma\sqrt{L\Delta/K})$ for the expected squared gradient at a random
-iterate on smooth nonconvex losses. Finally, on a finite sum, the SVRG control
-variate stays unbiased with variance at most
-$L_{\max}^2\|\mathbf{x} - \tilde{\mathbf{x}}\|^2$, allowing a fixed step size
-to converge linearly on strongly convex problems.
+大小为 $b$ 的小批量梯度是 $\nabla f$ 的无偏估计器，其噪声功率是 $\operatorname{tr}\boldsymbol{\Sigma}/b$。
+在二次函数上，固定步长 $\eta$ 把每一个坐标的二阶矩按速率 $(1 - \eta\lambda)^2$ 几何地驱向噪声底
+$\eta\sigma^2/(\lambda(2 - \eta\lambda))$，而逐坐标损失底
+$\eta\sigma^2/(2(2 - \eta\lambda))$ 在各维上相加。
+因为底随 $\eta$ 线性增长，而暂态在更大的 $\eta$ 下收缩得更快，没有恒定步长能到达极小化点，本节每一种技术都在管理这一权衡。
+Robbins–Monro 调度去掉这个底，其中
+$\eta_k = c/k$ 只在 $c > 1/(2\mu)$ 时达到 $O(1/k)$。
+在固定的 $K$ 步预算上，恒定步长 $\eta \propto 1/\sqrt{K}$ 对凸损失上的平均迭代点保证
+$DG/\sqrt{K}$，并对光滑非凸损失上随机迭代点处的期望平方梯度保证
+$O(\sigma\sqrt{L\Delta/K})$。
+最后，在有限和上，SVRG 控制变量保持无偏，方差至多为
+$L_{\max}^2\|\mathbf{x} - \tilde{\mathbf{x}}\|^2$，从而允许固定步长在强凸问题上线性收敛。
 
-## Exercises
+## 练习
 
-1. [code] **Noise scale and critical batch size.** ● How much does one
-   minibatch step lower the loss, and how does the gain depend on $b$? Write
-   $\mathbf{g} = \nabla f(\mathbf{x})$ and $\mathbf{H} = \nabla^2 f(\mathbf{x})$,
-   and approximate the loss after the step
-   $\mathbf{x} - \eta\,\hat{\mathbf{g}}_b$ of :eqref:`eq_mdl-opt-minibatch`
-   by its second-order Taylor expansion at $\mathbf{x}$. The analysis follows
-   :citet:`McCandlish.Kaplan.Amodei.ea.2018`.
-    1. Use the covariance $\boldsymbol{\Sigma}/b$ of $\hat{\mathbf{g}}_b$,
-       established in the proof of :eqref:`eq_mdl-opt-variance`, to show that
-       the expected loss after the step is minimized by
-       $\eta_{\textrm{opt}}(b) = \eta_{\max} / (1 + B_{\textrm{noise}}/b)$,
-       with expected improvement $\Delta_{\max} / (1 + B_{\textrm{noise}}/b)$,
-       where
+1. [code] **噪声尺度与临界批量大小。** ● 一步小批量把损失降低多少，增益如何依赖于 $b$？记
+   $\mathbf{g} = \nabla f(\mathbf{x})$ 与 $\mathbf{H} = \nabla^2 f(\mathbf{x})$，
+   并用 :eqref:`eq_mdl-opt-minibatch` 的步
+   $\mathbf{x} - \eta\,\hat{\mathbf{g}}_b$ 之后的损失，在 $\mathbf{x}$ 处用其二阶泰勒展开（Taylor expansion）来近似。
+   分析跟随 :citet:`McCandlish.Kaplan.Amodei.ea.2018`。
+    1. 用 :eqref:`eq_mdl-opt-variance` 的证明中确立的 $\hat{\mathbf{g}}_b$ 的协方差 $\boldsymbol{\Sigma}/b$，证明该步之后的期望损失被
+       $\eta_{\textrm{opt}}(b) = \eta_{\max} / (1 + B_{\textrm{noise}}/b)$
+       极小化，期望改进为 $\Delta_{\max} / (1 + B_{\textrm{noise}}/b)$，其中
 
        $$
        \eta_{\max} = \frac{\|\mathbf{g}\|^2}{\mathbf{g}^\top \mathbf{H} \mathbf{g}},
@@ -1166,149 +905,95 @@ to converge linearly on strongly convex problems.
        B_{\textrm{noise}} = \frac{\operatorname{tr}(\mathbf{H} \boldsymbol{\Sigma})}{\mathbf{g}^\top \mathbf{H} \mathbf{g}}.
        $$
 
-    1. The linear scaling rule of :citet:`Goyal.Dollar.Girshick.ea.2017`
-       multiplies $\eta$ by the same factor as $b$. For which
-       batch sizes does this rule follow from $\eta_{\textrm{opt}}(b)$? What
-       does a larger batch gain per step once $b \gg B_{\textrm{noise}}$?
-    1. For $\mathbf{H}$ proportional to the identity, $B_{\textrm{noise}}$
-       reduces to $B_{\textrm{simple}} = \operatorname{tr}\boldsymbol{\Sigma} / \|\mathbf{g}\|^2$,
-       the gradient-noise scale $b_{\textrm{noise}}$ of the text. Compute
-       $B_{\textrm{simple}}$ and $B_{\textrm{noise}}$ for the logistic-regression
-       problem of this section at $\mathbf{x} = \mathbf{0}$ and after $5$, $10$,
-       and $20$ full-gradient steps with $\eta = 0.5$, using `example_grads`
-       and the Hessian
+    1. :citet:`Goyal.Dollar.Girshick.ea.2017` 的线性缩放规则（linear scaling rule）把 $\eta$ 乘以与 $b$ 相同的因子。
+       对哪些批量大小，这条规则从 $\eta_{\textrm{opt}}(b)$ 得出？一旦 $b \gg B_{\textrm{noise}}$，更大的批量每一步还得到什么？
+    1. 对与单位矩阵成正比的 $\mathbf{H}$，$B_{\textrm{noise}}$
+       归结为 $B_{\textrm{simple}} = \operatorname{tr}\boldsymbol{\Sigma} / \|\mathbf{g}\|^2$，
+       即正文的梯度噪声尺度 $b_{\textrm{noise}}$。对本节的逻辑回归问题，在 $\mathbf{x} = \mathbf{0}$ 处以及用 $\eta = 0.5$ 走 $5$、$10$ 与 $20$ 步全梯度之后，用 `example_grads` 与海森矩阵
        $\mathbf{H}(\mathbf{x}) = \frac1n \sum_i s_i(1 - s_i)\,\mathbf{a}_i \mathbf{a}_i^\top + 0.1\,\mathbf{I}$
-       with $s_i = 1/(1 + e^{y_i \mathbf{a}_i^\top \mathbf{x}})$. How does the
-       noise scale change as the iterates approach the optimum? Treat
-       $B_{\textrm{noise}}$ as the critical batch size that separates the two
-       regimes of (b). How should the batch size change over a training run?
+       （其中 $s_i = 1/(1 + e^{y_i \mathbf{a}_i^\top \mathbf{x}})$）计算
+       $B_{\textrm{simple}}$ 与 $B_{\textrm{noise}}$。当迭代点接近最优时，噪声尺度如何变化？把
+       $B_{\textrm{noise}}$ 当作分隔 (b) 中两个体制的临界批量大小（critical batch size）。一次训练运行中批量大小应当如何变化？
    :exlabel:`ex_mdl-gradient-based-optimization-use-eqref-eq-mdl`
 
-1. [code] **The constant in a $1/k$ schedule.** ●● The text found the
-   constant $A$ of :eqref:`eq_mdl-opt-one-over-k-constant` to leading order.
-   This exercise makes it rigorous and carries it to the running example.
-    1. Let $t = k + k_0$ and suppose
-       $u_{k+1} \le (1 - a/t)\, u_k + q/t^2$ for all $k \ge 0$, with $a > 1$,
-       $q > 0$, $u_k \ge 0$ and $k_0 \ge a$. Prove by induction that
-       $u_k \le \nu/(k + k_0)$ with $\nu = \max\{q/(a - 1),\ k_0 u_0\}$.
-       (Hint: $1 - a/t \ge 0$, and $1/t - 1/t^2 \le 1/(t + 1)$.)
-    1. Apply the lemma to the recursion
-       $e_{k+1} = (1 - c\mu/t)^2 e_k + c^2\sigma^2/t^2$. Show that
-       $(1 - c\mu/t)^2 \le 1 - (2c\mu - (c\mu)^2/k_0)/t$ for $t \ge k_0$, so
-       that any $2c\mu > 1$ gives $e_k = O(1/k)$ once $k_0$ is large enough.
-       Identify $a$ and $q$, and show that $q/(a - 1) \to A$ as $k_0 \to \infty$.
-    1. For $2c\mu < 1$, show $e_k = \Theta(k^{-2c\mu})$ from the product
-       $\prod_{j<k}(1 - c\mu/(j + k_0))^2$ and the unrolled noise sum.
-    1. Iterate the recursion with $\mu = \sigma = 1$, $k_0 = 10$ and $e_0 = 1$
-       up to $k = 10^6$ for $c \in \{0.1, 0.25, 0.5, 1, 2\}$. Report the
-       log–log slope between $k = 10^5$ and $10^6$ and the value of $k\, e_k$
-       at $10^6$. Which costs more, a constant twice the minimizer of $A$ or
-       half of it?
-    1. On the running example $\tfrac12(x_1^2 + 1000\,x_2^2)$ with unit
-       noise per coordinate, stability at the first step forces
-       $c/k_0 < 2/1000$. Take $c = 1/\mu = 1$, $k_0 = 1000$,
-       $\mathbf{x}_0 = (1, 1)$ and $K = 10^4$. Compute the expected loss by the
-       two-coordinate recursion (it is about $4.2 \times 10^{-3}$) and compare
-       it with the constant step $\eta = 10^{-3}$ ($7.5 \times 10^{-4}$) and with
-       cosine decay from the same $\eta_0$ ($1.0 \times 10^{-4}$). Which
-       coordinate does the $1/k$ decay starve, and why does the condition
-       number reappear in $k_0$?
+1. [code] **$1/k$ 调度中的常数。** ●● 正文按主导阶找到了 :eqref:`eq_mdl-opt-one-over-k-constant` 的常数 $A$。
+   本练习把它做成严格的，并把它带到贯穿例子上。
+    1. 令 $t = k + k_0$，并假定对一切 $k \ge 0$ 有
+       $u_{k+1} \le (1 - a/t)\, u_k + q/t^2$，其中 $a > 1$、
+       $q > 0$、$u_k \ge 0$ 且 $k_0 \ge a$。用归纳法证明
+       $u_k \le \nu/(k + k_0)$，其中 $\nu = \max\{q/(a - 1),\ k_0 u_0\}$。
+       （提示：$1 - a/t \ge 0$，并且 $1/t - 1/t^2 \le 1/(t + 1)$。）
+    1. 把引理应用到递推
+       $e_{k+1} = (1 - c\mu/t)^2 e_k + c^2\sigma^2/t^2$。证明对 $t \ge k_0$ 有
+       $(1 - c\mu/t)^2 \le 1 - (2c\mu - (c\mu)^2/k_0)/t$，从而任何 $2c\mu > 1$ 在 $k_0$ 足够大时给出 $e_k = O(1/k)$。
+       识别 $a$ 与 $q$，并证明当 $k_0 \to \infty$ 时 $q/(a - 1) \to A$。
+    1. 对 $2c\mu < 1$，从乘积
+       $\prod_{j<k}(1 - c\mu/(j + k_0))^2$ 以及展开的噪声和，证明 $e_k = \Theta(k^{-2c\mu})$。
+    1. 用 $\mu = \sigma = 1$、$k_0 = 10$ 与 $e_0 = 1$，对 $c \in \{0.1, 0.25, 0.5, 1, 2\}$ 把递推迭代到 $k = 10^6$。报告
+       $k = 10^5$ 与 $10^6$ 之间的对数–对数斜率，以及 $10^6$ 处 $k\, e_k$ 的值。哪一种代价更大：常数取 $A$ 的极小化点的两倍，还是它的一半？
+    1. 在贯穿例子 $\tfrac12(x_1^2 + 1000\,x_2^2)$ 上，每个坐标单位噪声，第一步的稳定性迫使
+       $c/k_0 < 2/1000$。取 $c = 1/\mu = 1$、$k_0 = 1000$、
+       $\mathbf{x}_0 = (1, 1)$ 与 $K = 10^4$。用两坐标递推计算期望损失（大约是 $4.2 \times 10^{-3}$），并与恒定步长 $\eta = 10^{-3}$（$7.5 \times 10^{-4}$）以及从同一 $\eta_0$ 出发的余弦衰减（$1.0 \times 10^{-4}$）比较。
+       $1/k$ 衰减饿着哪一个坐标，为什么条件数在 $k_0$ 里重新出现？
    :exlabel:`ex_mdl-gradient-based-optimization-one-over-k-constant`
 
-1. [code] **SVRG inner loop and SAGA.** Use the ridge data and the functions
-   `component_grad`, `full_grad_sum` and `objective` of this section with a
-   budget of $36n = 10{,}800$ example-gradient evaluations, the budget behind
-   the $12$ reported epochs of the SVRG cell. Measure each run by the number
-   of evaluations it needs to bring the gap below $10^{-10}$, checking once per
-   epoch.
-    1. Let the inner loop run $m$ steps, so that one epoch costs $n + 2m$
-       evaluations, and vary $m \in \{10, 30, 75, 300, 1200\}$ at
-       $\eta \in \{0.01, 0.02\}$. Which $m$ is best at each step size?
-       Explain the trade-off between amortizing the snapshot gradient and
-       letting the control variate go stale, and why the best $m$ moves
-       with $\eta$.
-    1. Implement SAGA: keep a table with the most recent gradient of every
-       example, filled at $\mathbf{x}_0$ for $n$ evaluations, and use
+1. [code] **SVRG 内循环与 SAGA。** 使用本节的岭数据以及函数
+   `component_grad`、`full_grad_sum` 与 `objective`，预算为 $36n = 10{,}800$ 次样本梯度求值，这是 SVRG 单元所报告的 $12$ 轮背后的预算。
+   用每一次运行把间隙降到 $10^{-10}$ 以下所需的求值次数来度量它，每轮检查一次。
+    1. 让内循环跑 $m$ 步，从而一轮花费 $n + 2m$ 次求值，并在
+       $\eta \in \{0.01, 0.02\}$ 下变动 $m \in \{10, 30, 75, 300, 1200\}$。
+       每一个步长下哪一个 $m$ 最好？
+       解释在摊销快照梯度与让控制变量过期之间的权衡，以及为什么最好的 $m$ 随 $\eta$ 移动。
+    1. 实现 SAGA：保留一张存放每一例样本最近梯度的表，在 $\mathbf{x}_0$ 处用 $n$ 次求值填满，并用
        $\nabla f_i(\mathbf{x}) - \mathbf{t}_i + \tfrac1n \sum_j \mathbf{t}_j$
-       as the estimator, where $\mathbf{t}_i$ is the table entry of example
-       $i$. Compare SAGA with the best SVRG run at both step sizes. How many
-       numbers does the table hold for this problem, and how many would
-       suffice if you stored only the scalar $\mathbf{a}_i^\top\mathbf{x} - y_i$
-       per example?
+       作为估计器，其中 $\mathbf{t}_i$ 是样本 $i$ 的表项。
+       在两个步长上把 SAGA 与最好的 SVRG 运行比较。这张表对这个问题存放多少个数，若你每例只存储标量 $\mathbf{a}_i^\top\mathbf{x} - y_i$，又需要多少个？
    :exlabel:`ex_mdl-adaptive-stochastic-methods-svrg-inner-loop`
 
-1. **Biased gradient estimators.** ● Keep the variance bound of
-   :eqref:`eq_mdl-opt-sgd-oracle`, now measured around the conditional mean,
-   but replace unbiasedness by
-   $\mathbb{E}[\mathbf{g}_k \mid \mathbf{x}_k] = \nabla f(\mathbf{x}_k) + \boldsymbol{\delta}_k$
-   with $\|\boldsymbol{\delta}_k\| \le \delta$.
-    1. Redo the proof of :eqref:`eq_mdl-opt-ghadimi-lan` for
-       $\eta \le 1/L$ and show
+1. **有偏梯度估计器。** ● 保留 :eqref:`eq_mdl-opt-sgd-oracle` 的方差界，现在围绕条件均值来度量，但把无偏性换成
+   $\mathbb{E}[\mathbf{g}_k \mid \mathbf{x}_k] = \nabla f(\mathbf{x}_k) + \boldsymbol{\delta}_k$，
+   其中 $\|\boldsymbol{\delta}_k\| \le \delta$。
+    1. 对 $\eta \le 1/L$ 重做 :eqref:`eq_mdl-opt-ghadimi-lan` 的证明，并证明
 
        $$\frac{1}{K} \sum_{k=0}^{K-1} \mathbb{E}\left[\|\nabla f(\mathbf{x}_k)\|^2\right] \;\le\; \frac{2\Delta}{\eta K} + L\eta\sigma^2 + \delta^2.$$
 
-       Use $L\eta \le 1$ on the term
+       在展开项
        $\tfrac{L\eta^2}{2}\|\nabla f(\mathbf{x}_k) + \boldsymbol{\delta}_k\|^2$
-       before expanding it.
-    1. Show that the term $\delta^2$ cannot be removed: give a
-       one-dimensional $f$ and a constant bias for which SGD with $\sigma = 0$
-       converges to a point where $|f'|^2 = \delta^2$.
-    1. A single minibatch drawn uniformly without replacement is still an
-       unbiased estimator of the full gradient. Which of the following
-       estimators are biased in this sense: the example gradient
-       at a step of random reshuffling (:numref:`sec_sgd`), which visits
-       every example once per epoch in a fresh random order; a stochastic
-       gradient clipped to a fixed maximum norm; the gradient evaluated at the
-       iterate of $\tau$ steps earlier, as in asynchronous training?
+       之前，对它使用 $L\eta \le 1$。
+    1. 证明项 $\delta^2$ 不能去掉：给出一个一维 $f$ 与一个恒定偏差，使得 $\sigma = 0$ 的 SGD 收敛到 $|f'|^2 = \delta^2$ 的一点。
+    1. 均匀无放回抽取的单独一个小批量，仍然是完整梯度的无偏估计器。下列估计器中哪些在这个意义上是有偏的：随机重排的一步处的样本梯度（:numref:`sec_sgd`），它以新的随机顺序每轮访问每一例样本一次；裁剪（clip）到固定最大范数的随机梯度；在 $\tau$ 步之前的迭代点处求值的梯度，如同异步训练（asynchronous training）？
    :exlabel:`ex_mdl-stochastic-gradient-methods-biased-estimators`
 
-1. [code] **Iterate averaging.** ● :citet:`Polyak.Juditsky.1992` showed that
-   averaging the iterates of a slowly decaying or constant-step run reaches
-   the best possible constant. Consider the scalar model with a constant step
-   $\eta \in (0, 2/\lambda)$, started in its stationary distribution.
-    1. Show that $\textrm{Cov}(x_j, x_k) = V\rho^{|j - k|}$.
-    1. Show that the average $\bar{x}_K = \frac1K \sum_{k<K} x_k$ has
-       $\mathbb{E}[\bar{x}_K^2] = \frac{V}{K}\cdot\frac{1 + \rho}{1 - \rho} - O(K^{-2})$,
-       and that $V(1 + \rho)/(1 - \rho) = \sigma^2/\lambda^2$ for every such
-       $\eta$: to leading order the averaged iterate does not depend on the
-       step.
-    1. Check by simulation with $K = 2000$ and $4{,}000$ runs at $\eta = 0.3$ and
-       $\eta = 0.1$, with $\lambda = \sigma = 1$. You should find
-       $\mathbb{E}[\bar{x}_K^2] \approx 5 \times 10^{-4}$ in both cases, against
-       last-iterate floors of $0.18$ and $0.053$.
-    1. Started at $x_0 = 3$ instead, the average remembers the transient. Show
-       that its contribution to $\mathbb{E}[\bar{x}_K^2]$ is about
-       $(x_0/(\eta\lambda K))^2$, and decide when averaging only the second half
-       of the run is better.
-    1. Compare with the best $1/k$ schedule, whose constant is
-       $A = \sigma^2/\mu^2$. What does each of the two routes to the rate
-       $\sigma^2/(\mu^2 K)$ require?
+1. [code] **迭代点平均（iterate averaging）。** ● :citet:`Polyak.Juditsky.1992` 表明，对缓慢衰减或恒定步长运行的迭代点做平均，达到最好可能的常数。
+   考虑带恒定步长 $\eta \in (0, 2/\lambda)$、从其平稳分布出发的标量模型。
+    1. 证明 $\textrm{Cov}(x_j, x_k) = V\rho^{|j - k|}$。
+    1. 证明平均 $\bar{x}_K = \frac1K \sum_{k<K} x_k$ 有
+       $\mathbb{E}[\bar{x}_K^2] = \frac{V}{K}\cdot\frac{1 + \rho}{1 - \rho} - O(K^{-2})$，
+       并且对每一个这样的 $\eta$ 有 $V(1 + \rho)/(1 - \rho) = \sigma^2/\lambda^2$：到主导阶，平均迭代点不依赖于步长。
+    1. 用 $K = 2000$ 以及 $\eta = 0.3$ 与 $\eta = 0.1$ 下的 $4{,}000$ 次运行做模拟检查，取 $\lambda = \sigma = 1$。你应当在两种情形下都发现
+       $\mathbb{E}[\bar{x}_K^2] \approx 5 \times 10^{-4}$，对照末迭代点底 $0.18$ 与 $0.053$。
+    1. 若改为从 $x_0 = 3$ 出发，平均会记住暂态。证明它对 $\mathbb{E}[\bar{x}_K^2]$ 的贡献大约是
+       $(x_0/(\eta\lambda K))^2$，并判断何时只平均运行的后一半更好。
+    1. 与最好的 $1/k$ 调度比较，其常数是
+       $A = \sigma^2/\mu^2$。通向速率 $\sigma^2/(\mu^2 K)$ 的两条路各自需要什么？
    :exlabel:`ex_mdl-stochastic-gradient-methods-iterate-averaging`
 
-1. [code] **Interpolation and linear convergence.** ●● Suppose each $f_i$ is
-   convex with an $L_i$-Lipschitz gradient, $f$ is $\mu$-strongly convex, and
-   every $f_i$ is minimized at the same point $\mathbf{x}^\star$, as when a
-   model fits every training example exactly. The analysis follows
-   :citet:`Vaswani.Bach.Schmidt.2019`.
-    1. Show that $\mathbb{E}_i\|\nabla f_i(\mathbf{x})\|^2 \le 2L_{\max}(f(\mathbf{x}) - f^\star)$.
-       (Hint: a convex $L$-smooth $h$ minimized at $\mathbf{x}^\star$ satisfies
-       $\|\nabla h(\mathbf{x})\|^2 \le 2L(h(\mathbf{x}) - h(\mathbf{x}^\star))$.)
-    1. Deduce that single-example SGD with a constant $\eta \le 1/L_{\max}$
-       satisfies
-       $\mathbb{E}\|\mathbf{x}_{k+1} - \mathbf{x}^\star\|^2 \le (1 - \eta\mu)\,\mathbb{E}\|\mathbf{x}_k - \mathbf{x}^\star\|^2$:
-       linear convergence with no floor. What is
-       $\operatorname{tr}\boldsymbol{\Sigma}(\mathbf{x}^\star)$ in this case?
-    1. Check it on least squares with $n = 50$ examples and $d = 100$
-       parameters, $\eta = 1/L_{\max}$ and $\mathbf{x}_0 = \mathbf{0}$. The
-       iterates stay in the row space of $\mathbf{A}$, where $f$ is strongly
-       convex, so (b) applies there. Show that the gap falls linearly with
-       consistent labels and also with labels corrupted by noise of standard
-       deviation $0.5$, and explain why the noise does not matter here.
-    1. Repeat with $n = 200$ and $d = 100$. Now the noisy labels bring the
-       floor back. Why?
+1. [code] **插值与线性收敛。** ●● 假定每一个 $f_i$ 凸且有 $L_i$-Lipschitz 梯度，$f$ 为 $\mu$-强凸，并且每一个 $f_i$ 在同一点 $\mathbf{x}^\star$ 处被极小化，如同一个模型精确拟合每一个训练样本。
+   分析跟随 :citet:`Vaswani.Bach.Schmidt.2019`。
+    1. 证明 $\mathbb{E}_i\|\nabla f_i(\mathbf{x})\|^2 \le 2L_{\max}(f(\mathbf{x}) - f^\star)$。
+       （提示：在 $\mathbf{x}^\star$ 处被极小化的凸 $L$-光滑 $h$ 满足
+       $\|\nabla h(\mathbf{x})\|^2 \le 2L(h(\mathbf{x}) - h(\mathbf{x}^\star))$。）
+    1. 由此推出，带恒定 $\eta \le 1/L_{\max}$ 的单样本 SGD 满足
+       $\mathbb{E}\|\mathbf{x}_{k+1} - \mathbf{x}^\star\|^2 \le (1 - \eta\mu)\,\mathbb{E}\|\mathbf{x}_k - \mathbf{x}^\star\|^2$：
+       没有底的线性收敛。在这种情形下
+       $\operatorname{tr}\boldsymbol{\Sigma}(\mathbf{x}^\star)$ 是什么？
+    1. 在最小二乘上检查它，取 $n = 50$ 个样本与 $d = 100$ 个参数、$\eta = 1/L_{\max}$ 与 $\mathbf{x}_0 = \mathbf{0}$。
+       迭代点留在 $\mathbf{A}$ 的行空间（row space）里，那里 $f$ 强凸，因此 (b) 在那里适用。
+       证明间隙在一致标签下线性下降，在被标准差 $0.5$ 的噪声污染的标签下也线性下降，并解释为什么噪声在这里无关紧要。
+    1. 用 $n = 200$ 与 $d = 100$ 重复。现在带噪声的标签把底带回来。为什么？
    :exlabel:`ex_mdl-stochastic-gradient-methods-interpolation`
 
-[Discussions](https://d2l.discourse.group/t/36859)
+[讨论](https://d2l.discourse.group/t/36859)
 
 <!-- slides -->
 
@@ -1316,43 +1001,43 @@ to converge linearly on strongly convex problems.
 ::: {.cover}
 [Dive into Deep Learning · §35.4]{.kicker}
 
-Stochastic Gradient Methods<br>**minibatch variance · stationary noise floor · Robbins–Monro decay · fixed-budget rates · variance reduction**
+随机梯度方法<br>**小批量方差 · 平稳噪声底 · Robbins–Monro 衰减 · 固定预算速率 · 方差缩减**
 :::
 :::
 
-::: {.slide title="Why Minibatch Noise Changes the Optimization Question"}
-[Motivation]{.kicker}
+::: {.slide title="为什么小批量噪声改变优化问题（Why Minibatch Noise Changes the Optimization Question）"}
+[动机]{.kicker}
 
-Training a foundation model on $n = 10^9$ examples never evaluates the exact gradient $\nabla f(\mathbf{x}) = \frac{1}{n}\sum_{i=1}^n \nabla f_i(\mathbf{x})$:
+在 $n = 10^9$ 个样本上训练一个基础模型（foundation model），从不求值精确梯度 $\nabla f(\mathbf{x}) = \frac{1}{n}\sum_{i=1}^n \nabla f_i(\mathbf{x})$：
 
 ::: {.cols}
 ::: {.col}
-- **The cost of exact gradients:** Reaching six digits of accuracy on $\tfrac12(x_1^2 + 1000\,x_2^2)$ takes $\approx 7{,}000$ full-batch steps—requiring $7 \times 10^{12}$ example evaluations.
-- **The minibatch shortcut:** Averaging over a random minibatch $\mathcal{B}$ of size $b = 256$ is roughly $4 \times 10^6$ times cheaper per step and points in the right direction on average.
+- **精确梯度的代价：** 在 $\tfrac12(x_1^2 + 1000\,x_2^2)$ 上达到六位精度需要 $\approx 7{,}000$ 步全批量——需要 $7 \times 10^{12}$ 次样本求值。
+- **小批量捷径：** 对大小为 $b = 256$ 的随机小批量 $\mathcal{B}$ 取平均，每一步大约便宜 $4 \times 10^6$ 倍，并且平均而言指向正确方向。
 :::
 
 ::: {.col}
-- **The price of gradient noise:** On $f(x) = \tfrac12 x^2$ with unit-variance gradient noise and constant step $\eta = 0.1$, the iterate never converges to $x^\star = 0$.
-- Instead, its mean square settles at $\mathbb{E}[x_k^2] \to \frac{0.1}{1.9} \approx 0.053$, wandering at distance $\approx 0.23$ from the minimum forever.
+- **梯度噪声的代价：** 在 $f(x) = \tfrac12 x^2$ 上，带单位方差梯度噪声与恒定步长 $\eta = 0.1$，迭代点永不收敛到 $x^\star = 0$。
+- 相反，它的均方安定到 $\mathbb{E}[x_k^2] \to \frac{0.1}{1.9} \approx 0.053$，永远在离最小值距离 $\approx 0.23$ 处游荡。
 :::
 :::
 
 ::: {.d2l-note}
-Gradient noise shifts the central question from *how many steps* an optimizer needs to *how close to the minimum* a given step size and budget can get.
+梯度噪声把中心问题从优化器需要*多少步*，改成给定步长与预算能*靠近最小值到什么程度*。
 :::
 :::
 
-::: {.slide title="Minibatch Gradients and the 1/b Variance Law"}
-[Minibatch Statistics]{.kicker}
+::: {.slide title="小批量梯度与 $1/b$ 方差定律（Minibatch Gradients and the 1/b Variance Law）"}
+[小批量统计]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-For $b$ independent example gradients with per-example covariance $\boldsymbol{\Sigma}$, the minibatch average $\hat{\mathbf{g}}_b(\mathbf{x}) = \frac{1}{b}\sum_{i \in \mathcal{B}}\nabla f_i(\mathbf{x})$ is unbiased with variance:
+对 $b$ 个独立的样本梯度，逐样本协方差为 $\boldsymbol{\Sigma}$，小批量平均 $\hat{\mathbf{g}}_b(\mathbf{x}) = \frac{1}{b}\sum_{i \in \mathcal{B}}\nabla f_i(\mathbf{x})$ 无偏，方差为：
 
 $$\mathbb{E}\big[\|\hat{\mathbf{g}}_b(\mathbf{x}) - \nabla f(\mathbf{x})\|^2\big] = \frac{\operatorname{tr}\boldsymbol{\Sigma}}{b}$$
 
-- **Square-root amplitude law:** RMS noise amplitude falls as $1/\sqrt{b}$, so cutting noise $10\times$ requires $100\times$ larger batches.
-- **Gradient-noise scale:** Signal and noise have equal power at $b_{\mathrm{noise}} = \operatorname{tr}\boldsymbol{\Sigma}/\|\nabla f(\mathbf{x})\|^2$.
+- **平方根幅度定律：** 均方根噪声幅度按 $1/\sqrt{b}$ 下降，因此把噪声砍 $10\times$ 需要大 $100\times$ 的批量。
+- **梯度噪声尺度：** 信号与噪声在 $b_{\mathrm{noise}} = \operatorname{tr}\boldsymbol{\Sigma}/\|\nabla f(\mathbf{x})\|^2$ 处功率相等。
 :::
 
 ::: {.col .fig}
@@ -1361,29 +1046,29 @@ $$\mathbb{E}\big[\|\hat{\mathbf{g}}_b(\mathbf{x}) - \nabla f(\mathbf{x})\|^2\big
 :::
 :::
 
-::: {.slide title="Empirical Verification of the 1/b Noise Law"}
-[Minibatch Statistics]{.kicker}
+::: {.slide title="$1/b$ 噪声定律的经验核验（Empirical Verification of the 1/b Noise Law）"}
+[小批量统计]{.kicker}
 
-On $\ell_2$-regularized logistic regression ($n = 200$ examples, $d = 5$ features) evaluated at $\mathbf{x} = \mathbf{0}$, single-example noise power is $\operatorname{tr}\boldsymbol{\Sigma} \approx 1.1$, and $10{,}000$ random minibatches per size match $\operatorname{tr}\boldsymbol{\Sigma}/b$ across all scales:
+在 $\ell_2$ 正则化的逻辑回归（$n = 200$ 个样本，$d = 5$ 个特征）上、于 $\mathbf{x} = \mathbf{0}$ 处求值，单样本噪声功率是 $\operatorname{tr}\boldsymbol{\Sigma} \approx 1.1$，而每一种大小 $10{,}000$ 个随机小批量在所有尺度上都与 $\operatorname{tr}\boldsymbol{\Sigma}/b$ 相符：
 
 @!gradient-based-optimization-sgd-variance
 
 ::: {.d2l-note}
-Sampling without replacement (standard epoch shuffling) multiplies this variance by the finite-population factor $(n - b)/(n - 1)$, which is nearly $1$ whenever $b \ll n$.
+无放回抽样（标准的按轮打乱）把这份方差乘以有限总体（finite-population）因子 $(n - b)/(n - 1)$，每当 $b \ll n$ 时它几乎是 $1$。
 :::
 :::
 
-::: {.slide title="Exact Second-Moment Recursion Under Gradient Noise"}
-[The Noise Floor]{.kicker}
+::: {.slide title="梯度噪声下的精确二阶矩递推（Exact Second-Moment Recursion Under Gradient Noise）"}
+[噪声底]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-On a scalar mode $f(x) = \tfrac12\lambda x^2$ with noisy gradient $g_k = \lambda x_k + \xi_k$ ($\mathbb{E}[\xi_k \mid x_k] = 0, \mathbb{E}[\xi_k^2 \mid x_k] = \sigma^2$), the second moment $e_k = \mathbb{E}[x_k^2]$ obeys ($\rho = 1 - \eta\lambda$):
+在标量模态 $f(x) = \tfrac12\lambda x^2$ 上，带噪声梯度 $g_k = \lambda x_k + \xi_k$（$\mathbb{E}[\xi_k \mid x_k] = 0, \mathbb{E}[\xi_k^2 \mid x_k] = \sigma^2$），二阶矩 $e_k = \mathbb{E}[x_k^2]$ 服从（$\rho = 1 - \eta\lambda$）：
 
 $$e_{k+1} = \rho^2\,e_k + \eta^2\sigma^2$$
 
-- **Orthogonal noise injection:** The cross term $\mathbb{E}[x_k\xi_k] = 0$ vanishes by iterated expectations.
-- **Physical balance:** Every step contracts existing variance by $\rho^2$ while injecting fresh noise power $\eta^2\sigma^2$.
+- **正交噪声注入：** 交叉项 $\mathbb{E}[x_k\xi_k] = 0$ 由迭代期望消失。
+- **物理平衡：** 每一步把已有方差按 $\rho^2$ 收缩，同时注入新的噪声功率 $\eta^2\sigma^2$。
 :::
 
 ::: {.col .fig}
@@ -1392,18 +1077,18 @@ $$e_{k+1} = \rho^2\,e_k + \eta^2\sigma^2$$
 :::
 :::
 
-::: {.slide title="Closed-Form Trajectory and the Stationary Noise Ball"}
-[The Noise Floor]{.kicker}
+::: {.slide title="闭式轨迹与平稳噪声球（Closed-Form Trajectory and the Stationary Noise Ball）"}
+[噪声底]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-When $0 < \eta < 2/\lambda$ ($|\rho| < 1$), the linear recurrence $e_{k+1} = \rho^2 e_k + \eta^2\sigma^2$ has a unique stationary fixed point $V = \rho^2 V + \eta^2\sigma^2$:
+当 $0 < \eta < 2/\lambda$（$|\rho| < 1$）时，线性递推 $e_{k+1} = \rho^2 e_k + \eta^2\sigma^2$ 有唯一的平稳不动点 $V = \rho^2 V + \eta^2\sigma^2$：
 
 $$e_k = V + \rho^{2k}(e_0 - V)$$
 
-- **The stationary noise floor:**
+- **平稳噪声底：**
   $$V = \frac{\eta^2\sigma^2}{1 - \rho^2} = \frac{\eta\,\sigma^2}{\lambda(2 - \eta\lambda)} \approx \frac{\eta\,\sigma^2}{2\lambda}$$
-- **Two-phase dynamics:** A deterministic transient $\rho^{2k}(e_0 - V)$ decays geometrically into a stationary **noise ball** of RMS radius $\sqrt{V} \propto \sqrt{\eta}$.
+- **两阶段动力学：** 确定性暂态 $\rho^{2k}(e_0 - V)$ 按几何方式衰减，进入均方根半径 $\sqrt{V} \propto \sqrt{\eta}$ 的平稳**噪声球**。
 :::
 
 ::: {.col .fig}
@@ -1412,28 +1097,28 @@ $$e_k = V + \rho^{2k}(e_0 - V)$$
 :::
 :::
 
-::: {.slide title="Additive Loss Floors and Linear Batch-Size Scaling"}
-[The Noise Floor]{.kicker}
+::: {.slide title="可加的损失底与线性批量大小缩放（Additive Loss Floors and Linear Batch-Size Scaling）"}
+[噪声底]{.kicker}
 
-In deep learning we care about the expected suboptimality gap $\mathbb{E}[f(\mathbf{x}_k)] - f^\star$ rather than parameter distance:
+在深度学习（deep learning）里我们关心的是期望次优性间隙 $\mathbb{E}[f(\mathbf{x}_k)] - f^\star$，而不是参数距离：
 
-- **Curvature cancellation in the loss floor:** For a scalar mode $f(x) = \tfrac12\lambda x^2$, multiplying $V$ by $\tfrac12\lambda$ cancels $\lambda$ in the small-step regime ($\eta\lambda \ll 1$):
+- **损失底中的曲率抵消：** 对标量模态 $f(x) = \tfrac12\lambda x^2$，把 $V$ 乘以 $\tfrac12\lambda$，在小步长体制（$\eta\lambda \ll 1$）下抵消 $\lambda$：
   $$\mathbb{E}[f(x_\infty)] = \tfrac12\lambda V = \frac{\eta\,\sigma^2}{2(2 - \eta\lambda)} \approx \frac{\eta\,\sigma^2}{4}$$
-  Flatter directions let the iterate wander farther ($\propto 1/\lambda$), by the exact factor that flatness discounts from the loss ($\propto \lambda$).
-- **Summing across $d$ eigenmodes:** On $\tfrac12\mathbf{x}^\top\mathbf{A}\mathbf{x}$ with minibatch covariance $\boldsymbol{\Sigma}/b$, the mode variances sum to $\sum_{i=1}^d \sigma_i^2 = \operatorname{tr}\boldsymbol{\Sigma}/b$, giving total expected loss floor:
+  更平坦的方向让迭代点游荡得更远（$\propto 1/\lambda$），恰好按平坦性从损失里折掉的那个因子（$\propto \lambda$）。
+- **对 $d$ 个特征模态求和：** 在 $\tfrac12\mathbf{x}^\top\mathbf{A}\mathbf{x}$ 上，小批量协方差为 $\boldsymbol{\Sigma}/b$，模态方差加起来 $\sum_{i=1}^d \sigma_i^2 = \operatorname{tr}\boldsymbol{\Sigma}/b$，给出总的期望损失底：
   $$\mathbb{E}[f(\mathbf{x}_\infty)] = \sum_{i=1}^d \frac{\eta\,\sigma_i^2}{2(2 - \eta\lambda_i)} \approx \frac{\eta\,\operatorname{tr}\boldsymbol{\Sigma}}{4b}$$
-- **Linear scaling rule:** Because the floor depends on $(\eta, b)$ only through $\eta/b$, doubling batch size $b$ and halving learning rate $\eta$ lower the noise floor by the exact same factor.
+- **线性缩放规则：** 因为底只通过 $\eta/b$ 依赖于 $(\eta, b)$，把批量大小 $b$ 加倍并把学习率 $\eta$ 减半，会按完全相同的因子降低噪声底。
 :::
 
-::: {.slide title="Speed vs. Accuracy on the κ = 1000 Valley"}
-[Running Benchmark]{.kicker}
+::: {.slide title="$\kappa = 1000$ 山谷上的速度对精度（Speed vs. Accuracy on the κ = 1000 Valley）"}
+[贯穿基准]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-On $f(\mathbf{x}) = \tfrac12(x_1^2 + 1000\,x_2^2)$ with $\eta = 1/L = 10^{-3}$ and unit noise ($\sigma_1^2 = \sigma_2^2 = 1$):
+在 $f(\mathbf{x}) = \tfrac12(x_1^2 + 1000\,x_2^2)$ 上，取 $\eta = 1/L = 10^{-3}$ 与单位噪声（$\sigma_1^2 = \sigma_2^2 = 1$）：
 
-- **Flat mode ($\lambda_1 = 1$):** Contracts at $\rho_1 = 0.999$, taking $\approx 3{,}450$ steps to decay its transient to the floor $\tfrac12\lambda_1 V_1 = 2.5 \times 10^{-4}$ ($33\%$).
-- **Steep mode ($\lambda_2 = 1000$):** Contracts in $1$ step ($\rho_2 = 0$), but because $2 - \eta\lambda_2 = 1$, it contributes $\tfrac12\lambda_2 V_2 = 5.0 \times 10^{-4}$ ($67\%$ of the total $7.5 \times 10^{-4}$ loss floor).
+- **平坦模态（$\lambda_1 = 1$）：** 按 $\rho_1 = 0.999$ 收缩，需要 $\approx 3{,}450$ 步才把它的暂态衰减到底 $\tfrac12\lambda_1 V_1 = 2.5 \times 10^{-4}$（$33\%$）。
+- **陡峭模态（$\lambda_2 = 1000$）：** $1$ 步收缩（$\rho_2 = 0$），但因为 $2 - \eta\lambda_2 = 1$，它贡献 $\tfrac12\lambda_2 V_2 = 5.0 \times 10^{-4}$（总损失底 $7.5 \times 10^{-4}$ 的 $67\%$）。
 :::
 
 ::: {.col .fig .big}
@@ -1442,17 +1127,17 @@ On $f(\mathbf{x}) = \tfrac12(x_1^2 + 1000\,x_2^2)$ with $\eta = 1/L = 10^{-3}$ a
 :::
 :::
 
-::: {.slide title="Breaking the Floor: The Robbins–Monro Conditions"}
-[Step-Size Decay]{.kicker}
+::: {.slide title="突破这个底：Robbins–Monro 条件（Breaking the Floor: The Robbins–Monro Conditions）"}
+[步长衰减]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-To break the constant-step noise floor, a decaying schedule $\eta_k \to 0$ must balance two series:
+要突破恒定步长的噪声底，衰减调度 $\eta_k \to 0$ 必须平衡两个级数：
 
 $$\sum_{k=1}^\infty \eta_k = \infty, \qquad \sum_{k=1}^\infty \eta_k^2 < \infty$$
 
-- **Infinite reach ($\sum \eta_k = \infty$):** Ensures the iterate can travel arbitrarily far from $\mathbf{x}_0$ to reach $\mathbf{x}^\star$.
-- **Finite cumulative noise ($\sum \eta_k^2 < \infty$):** Ensures total injected variance $\sigma^2\sum \eta_k^2$ remains finite (satisfied by $\eta_k = c/(k + k_0)$).
+- **无穷可达（$\sum \eta_k = \infty$）：** 保证迭代点可以从 $\mathbf{x}_0$ 走出任意远，到达 $\mathbf{x}^\star$。
+- **有限累积噪声（$\sum \eta_k^2 < \infty$）：** 保证总注入方差 $\sigma^2\sum \eta_k^2$ 保持有限（由 $\eta_k = c/(k + k_0)$ 满足）。
 :::
 
 ::: {.col .fig}
@@ -1461,27 +1146,27 @@ $$\sum_{k=1}^\infty \eta_k = \infty, \qquad \sum_{k=1}^\infty \eta_k^2 < \infty$
 :::
 :::
 
-::: {.slide title="Fixed Steps vs. 1/k Decay on Logistic Regression"}
-[Step-Size Decay]{.kicker}
+::: {.slide title="逻辑回归上的固定步长对 $1/k$ 衰减（Fixed Steps vs. 1/k Decay on Logistic Regression）"}
+[步长衰减]{.kicker}
 
-On our $\ell_2$-regularized logistic regression benchmark ($n = 200, d = 5, b = 8$), compare constant steps $\eta = 0.8$ and $\eta = 0.4$ against the decaying schedule $\eta_k = 0.8 / (1 + k/100)$:
+在我们的 $\ell_2$ 正则化逻辑回归基准（$n = 200, d = 5, b = 8$）上，把恒定步长 $\eta = 0.8$ 与 $\eta = 0.4$ 对照衰减调度 $\eta_k = 0.8 / (1 + k/100)$：
 
 @!gradient-based-optimization-sgd-schedule
 
-- Halving the constant step from $0.8$ to $0.4$ cuts the asymptotic loss plateau in half (confirming $V \propto \eta$ on a non-quadratic objective), while the $1/k$ schedule drops $20\times$–$90\times$ lower and keeps descending.
+- 把恒定步长从 $0.8$ 减半到 $0.4$，把渐近损失平台砍半（在非二次目标上确认 $V \propto \eta$），而 $1/k$ 调度降到低 $20\times$–$90\times$，并继续下降。
 :::
 
-::: {.slide title="Why the Constant c in a c/k Schedule Is Critical"}
-[Step-Size Decay]{.kicker}
+::: {.slide title="为什么 $c/k$ 调度里的常数 $c$ 至关重要（Why the Constant c in a c/k Schedule Is Critical）"}
+[步长衰减]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-Substituting $\eta_k = c/t$ ($t = k + k_0$) into the second-moment recursion gives:
+把 $\eta_k = c/t$（$t = k + k_0$）代入二阶矩递推给出：
 
 $$e_{k+1} = \left(1 - \frac{c\mu}{t}\right)^{\!2} e_k + \frac{c^2\sigma^2}{t^2}$$
 
-- **Critical threshold ($2c\mu > 1$):** Matching $e_k \approx A/t$ yields $A = \frac{c^2\sigma^2}{2c\mu - 1}$, minimized at $c^\star = 1/\mu$ ($e_k \approx \frac{\sigma^2}{\mu^2 k}$).
-- **Catastrophic slowdown ($2c\mu < 1$):** Steps shrink faster than the iterate contracts, degrading the rate to $\Theta(k^{-2c\mu})$.
+- **临界阈值（$2c\mu > 1$）：** 匹配 $e_k \approx A/t$ 得到 $A = \frac{c^2\sigma^2}{2c\mu - 1}$，在 $c^\star = 1/\mu$ 处极小（$e_k \approx \frac{\sigma^2}{\mu^2 k}$）。
+- **灾难性放慢（$2c\mu < 1$）：** 步长缩小得比迭代点收缩更快，把速率降到 $\Theta(k^{-2c\mu})$。
 :::
 
 ::: {.col .fig}
@@ -1490,26 +1175,26 @@ $$e_{k+1} = \left(1 - \frac{c\mu}{t}\right)^{\!2} e_k + \frac{c^2\sigma^2}{t^2}$
 :::
 :::
 
-::: {.slide title="Sensitivity of 1/k Schedules and Condition Number"}
-[Step-Size Decay]{.kicker}
+::: {.slide title="$1/k$ 调度的敏感性与条件数（Sensitivity of 1/k Schedules and Condition Number）"}
+[步长衰减]{.kicker}
 
-The threshold $2c\mu > 1$ explains why raw $1/k$ decay is fragile in deep learning and why modern pipelines prefer slower decay schedules or iterate averaging:
+阈值 $2c\mu > 1$ 解释了为什么原始 $1/k$ 衰减在深度学习里很脆弱，以及为什么现代流水线更偏好更慢的衰减调度或迭代点平均：
 
-- **Optimal constant $c^\star = 1/\mu$:** Minimizing $A(c) = \frac{c^2\sigma^2}{2c\mu - 1}$ over $c > \frac{1}{2\mu}$ selects $c^\star = \frac{1}{\mu}$, achieving the minimax rate $e_k \approx \frac{\sigma^2}{\mu^2 k}$.
-- **Asymmetric sensitivity:** Choosing $c$ twice too large ($c = 2/\mu$) raises $A$ by only $33\%$ ($A = \frac{4}{3}\frac{\sigma^2}{\mu^2}$), whereas choosing $c$ four times too small ($c = 1/(4\mu)$) ruins the exponent from $O(k^{-1})$ to $O(k^{-1/2})$.
-- **Ill-conditioning re-enters via $k_0$:** On $\tfrac12(x_1^2 + 1000\,x_2^2)$, setting $c = 1/\mu = 1$ for the flat mode while keeping $\eta_0 = c/k_0 < 2/L = 2/1000$ for the stiff mode forces $k_0 > 500$, starving the flat mode of early progress.
+- **最优常数 $c^\star = 1/\mu$：** 对 $c > \frac{1}{2\mu}$ 极小化 $A(c) = \frac{c^2\sigma^2}{2c\mu - 1}$ 选出 $c^\star = \frac{1}{\mu}$，达到极小极大速率 $e_k \approx \frac{\sigma^2}{\mu^2 k}$。
+- **不对称敏感性：** 把 $c$ 选大两倍（$c = 2/\mu$）只把 $A$ 抬高 $33\%$（$A = \frac{4}{3}\frac{\sigma^2}{\mu^2}$），而把 $c$ 选小四倍（$c = 1/(4\mu)$）把指数从 $O(k^{-1})$ 毁掉到 $O(k^{-1/2})$。
+- **病态条件经由 $k_0$ 重新进入：** 在 $\tfrac12(x_1^2 + 1000\,x_2^2)$ 上，为平坦模态取 $c = 1/\mu = 1$，同时为刚性模态保持 $\eta_0 = c/k_0 < 2/L = 2/1000$，迫使 $k_0 > 500$，饿着平坦模态的早期进展。
 :::
 
-::: {.slide title="Modern Schedule Shapes: Cosine and WSD"}
-[Practical Schedules]{.kicker}
+::: {.slide title="现代调度形状：余弦与 WSD（Modern Schedule Shapes: Cosine and WSD）"}
+[实用调度]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-Over a fixed training horizon of $K$ steps starting from base learning rate $\eta_0$, modern pretraining favors schedules that stay large early and decay smoothly to zero at $k = K$:
+在从基础学习率 $\eta_0$ 出发、固定训练地平线为 $K$ 步时，现代预训练偏好早期保持较大、并在 $k = K$ 处平滑衰减到零的调度：
 
-- **Cosine decay:**
+- **余弦衰减：**
   $$\eta_k^{\mathrm{cos}} = \tfrac12\eta_0\left(1 + \cos\frac{\pi k}{K}\right)$$
-- **Warmup–Stable–Decay (WSD):** Hold $\eta_0$ constant for $80\%$ of the budget, then decay linearly over the final $20\%$, allowing checkpoints from the plateau to be branched to any horizon $K$.
+- **预热–平稳–衰减（WSD）：** 在预算的 $80\%$ 保持 $\eta_0$ 恒定，然后在最后 $20\%$ 线性衰减，使平台上的检查点可以分支到任意地平线 $K$。
 :::
 
 ::: {.col .fig}
@@ -1518,26 +1203,26 @@ Over a fixed training horizon of $K$ steps starting from base learning rate $\et
 :::
 :::
 
-::: {.slide title="Ranking Schedule Shapes via the Exact Recursion"}
-[Practical Schedules]{.kicker}
+::: {.slide title="经由精确递推给调度形状排名（Ranking Schedule Shapes via the Exact Recursion）"}
+[实用调度]{.kicker}
 
-Because $e_{k+1} = (1 - \eta_k\lambda)^2 e_k + \eta_k^2\sigma^2$ holds step-by-step for any time-varying sequence $\eta_k$, we can compute the exact expected loss curve $\mathbb{E}[f(x_k)] = \tfrac12\lambda e_k$ over $K = 2000$ steps with zero sampling noise:
+因为 $e_{k+1} = (1 - \eta_k\lambda)^2 e_k + \eta_k^2\sigma^2$ 对任何随时间变化的序列 $\eta_k$ 都逐步成立，我们可以在 $K = 2000$ 步上、以零抽样噪声计算精确期望损失曲线 $\mathbb{E}[f(x_k)] = \tfrac12\lambda e_k$：
 
 @!adaptive-stochastic-methods-schedules
 
-- WSD sits on the constant-step floor ($0.0882$) for the first $1{,}600$ steps, then drops $14.4\times$ during its $400$-step linear cooldown; cosine and $c/(k+k_0)$ decay continuously to reach $\approx 1.8 \times 10^{-3}$.
+- WSD 在前 $1{,}600$ 步坐在恒定步长底（$0.0882$）上，然后在其 $400$ 步线性冷却期间下降 $14.4\times$；余弦与 $c/(k+k_0)$ 连续衰减，到达 $\approx 1.8 \times 10^{-3}$。
 :::
 
-::: {.slide title="Fixed Compute Budgets: Transient vs. Noise Balance"}
-[Fixed-Budget Rates]{.kicker}
+::: {.slide title="固定计算预算：暂态对噪声平衡（Fixed Compute Budgets: Transient vs. Noise Balance）"}
+[固定预算速率]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-When the compute budget $K$ is fixed in advance and $\mu = 0$ (no strong convexity), what constant learning rate $\eta$ minimizes the final error?
+当计算预算 $K$ 事先固定且 $\mu = 0$（没有强凸性）时，怎样的恒定学习率 $\eta$ 极小化最终误差？
 
-- **Universal two-term bound structure:**
+- **普适的两项界结构：**
   $$\text{Error}(K, \eta) \le \underbrace{\frac{\text{Initial Gap}}{\eta K}}_{\text{transient progress}} + \underbrace{\eta \cdot (\text{Noise Scale})}_{\text{stationary noise floor}}$$
-- **Optimal budget scaling:** Equalizing the two competing terms always selects $\eta^\star \propto 1/\sqrt{K}$, yielding an overall convergence rate of $O(1/\sqrt{K})$.
+- **最优预算缩放：** 令两个竞争项相等，总是选出 $\eta^\star \propto 1/\sqrt{K}$，给出整体收敛速率 $O(1/\sqrt{K})$。
 :::
 
 ::: {.col .fig}
@@ -1546,16 +1231,16 @@ When the compute budget $K$ is fixed in advance and $\mu = 0$ (no strong convexi
 :::
 :::
 
-::: {.slide title="Proving the O(1/√K) Rate for Convex SGD"}
-[Convex Budget Proof]{.kicker}
+::: {.slide title="证明凸 SGD 的 $O(1/\sqrt{K})$ 速率（Proving the O(1/√K) Rate for Convex SGD）"}
+[凸预算证明]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-For convex $f$ with $\|\mathbf{x}_0 - \mathbf{x}^\star\| \le D$ and $\mathbb{E}[\|\mathbf{g}_k\|^2 \mid \mathbf{x}_k] \le G^2$, telescoping the distance expansion and applying Jensen to $\bar{\mathbf{x}}_K = \frac{1}{K}\sum_{k=0}^{K-1}\mathbf{x}_k$ gives:
+对凸 $f$，满足 $\|\mathbf{x}_0 - \mathbf{x}^\star\| \le D$ 与 $\mathbb{E}[\|\mathbf{g}_k\|^2 \mid \mathbf{x}_k] \le G^2$，对距离展开做望远镜求和，并对 $\bar{\mathbf{x}}_K = \frac{1}{K}\sum_{k=0}^{K-1}\mathbf{x}_k$ 应用 Jensen，给出：
 
 $$\mathbb{E}\big[f(\bar{\mathbf{x}}_K)\big] - f^\star \le \frac{D^2}{2\eta K} + \frac{\eta G^2}{2}$$
 
-- **Minimax budget step:** Setting $\eta^\star = \frac{D}{G\sqrt{K}}$ equalizes the two terms and achieves $\mathbb{E}[f(\bar{\mathbf{x}}_K)] - f^\star \le \frac{DG}{\sqrt{K}}$ without requiring smoothness.
+- **极小极大预算步长：** 令 $\eta^\star = \frac{D}{G\sqrt{K}}$ 使两项相等，并达到 $\mathbb{E}[f(\bar{\mathbf{x}}_K)] - f^\star \le \frac{DG}{\sqrt{K}}$，无需光滑性。
 :::
 
 ::: {.col .fig}
@@ -1564,28 +1249,28 @@ $$\mathbb{E}\big[f(\bar{\mathbf{x}}_K)\big] - f^\star \le \frac{D^2}{2\eta K} + 
 :::
 :::
 
-::: {.slide title="Nonconvex SGD: The Ghadimi–Lan Stationarity Bound"}
-[Nonconvex Budget Proof]{.kicker}
+::: {.slide title="非凸 SGD：Ghadimi–Lan 平稳性界（Nonconvex SGD: The Ghadimi–Lan Stationarity Bound）"}
+[非凸预算证明]{.kicker}
 
-For nonconvex neural networks, assume $f$ is $L$-smooth with $\Delta = f(\mathbf{x}_0) - f^\star$, and stochastic gradients satisfy $\mathbb{E}[\mathbf{g}_k \mid \mathbf{x}_k] = \nabla f(\mathbf{x}_k)$ and $\mathbb{E}[\|\mathbf{g}_k - \nabla f(\mathbf{x}_k)\|^2 \mid \mathbf{x}_k] \le \sigma^2$:
+对非凸神经网络，假定 $f$ 为 $L$-光滑，且 $\Delta = f(\mathbf{x}_0) - f^\star$，并且随机梯度满足 $\mathbb{E}[\mathbf{g}_k \mid \mathbf{x}_k] = \nabla f(\mathbf{x}_k)$ 与 $\mathbb{E}[\|\mathbf{g}_k - \nabla f(\mathbf{x}_k)\|^2 \mid \mathbf{x}_k] \le \sigma^2$：
 
-- **Step 1: Stochastic descent lemma:** Plug $\mathbf{x}_{k+1} = \mathbf{x}_k - \eta\mathbf{g}_k$ into the $L$-smoothness quadratic ceiling and use $\mathbb{E}[\|\mathbf{g}_k\|^2 \mid \mathbf{x}_k] \le \|\nabla f(\mathbf{x}_k)\|^2 + \sigma^2$:
+- **第 1 步：随机下降引理：** 把 $\mathbf{x}_{k+1} = \mathbf{x}_k - \eta\mathbf{g}_k$ 代入 $L$-光滑性二次天花板，并使用 $\mathbb{E}[\|\mathbf{g}_k\|^2 \mid \mathbf{x}_k] \le \|\nabla f(\mathbf{x}_k)\|^2 + \sigma^2$：
   $$\mathbb{E}\big[f(\mathbf{x}_{k+1}) \mid \mathbf{x}_k\big] \le f(\mathbf{x}_k) - \eta\left(1 - \frac{L\eta}{2}\right)\|\nabla f(\mathbf{x}_k)\|^2 + \frac{L\eta^2\sigma^2}{2}$$
-- **Step 2: Telescope for $\eta \le 1/L$ (so $1 - L\eta/2 \ge \tfrac12$):** Summing over $k = 0, \ldots, K-1$ and dividing by $\eta K / 2$ bounds the average squared gradient norm:
+- **第 2 步：对 $\eta \le 1/L$ 做望远镜求和（从而 $1 - L\eta/2 \ge \tfrac12$）：** 对 $k = 0, \ldots, K-1$ 求和并除以 $\eta K / 2$，给平均平方梯度范数定界：
   $$\frac{1}{K}\sum_{k=0}^{K-1}\mathbb{E}\big[\|\nabla f(\mathbf{x}_k)\|^2\big] \le \frac{2\Delta}{\eta K} + L\eta\sigma^2$$
 :::
 
-::: {.slide title="Optimal Nonconvex Step and Sample Complexity"}
-[Nonconvex Budget Proof]{.kicker}
+::: {.slide title="最优非凸步长与样本复杂度（Optimal Nonconvex Step and Sample Complexity）"}
+[非凸预算证明]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-Returning a uniformly drawn iterate $\mathbf{x}_R$ ($R \sim \mathrm{Uniform}\{0, \ldots, K-1\}$) with $\eta^\star = \min\!\big(\frac{1}{L}, \sqrt{\frac{2\Delta}{L\sigma^2 K}}\big)$ certifies:
+返回一个均匀抽取的迭代点 $\mathbf{x}_R$（$R \sim \mathrm{Uniform}\{0, \ldots, K-1\}$），取 $\eta^\star = \min\!\big(\frac{1}{L}, \sqrt{\frac{2\Delta}{L\sigma^2 K}}\big)$，认证：
 
 $$\mathbb{E}\big[\|\nabla f(\mathbf{x}_R)\|^2\big] \le \frac{2L\Delta}{K} + 2\sigma\sqrt{\frac{2L\Delta}{K}}$$
 
-- **Why random stopping?** SGD cannot observe exact $\|\nabla f(\mathbf{x}_k)\|$ to pick the best iterate, so sampling $R$ turns the average into an expectation.
-- **$O(1/\epsilon^4)$ sample complexity:** Cutting $\mathbb{E}\|\nabla f\|^2$ by $100\times$ (so the RMS gradient drops $10\times$) requires $10^4\times$ more steps.
+- **为什么随机停止？** SGD 无法观察精确的 $\|\nabla f(\mathbf{x}_k)\|$ 来挑选最佳迭代点，因此对 $R$ 抽样把平均变成期望。
+- **$O(1/\epsilon^4)$ 样本复杂度（sample complexity）：** 把 $\mathbb{E}\|\nabla f\|^2$ 砍 $100\times$（从而均方根梯度下降 $10\times$）需要多 $10^4\times$ 步。
 :::
 
 ::: {.col .fig}
@@ -1594,36 +1279,36 @@ $$\mathbb{E}\big[\|\nabla f(\mathbf{x}_R)\|^2\big] \le \frac{2L\Delta}{K} + 2\si
 :::
 :::
 
-::: {.slide title="Measuring the Nonconvex Rate on a tanh Neuron"}
-[Empirical Verification]{.kicker}
+::: {.slide title="在 $\tanh$ 神经元上测量非凸速率（Measuring the Nonconvex Rate on a tanh Neuron）"}
+[经验核验]{.kicker}
 
-Training a nonconvex single-neuron regression model $f(\mathbf{x}) = \frac{1}{n}\sum_{i=1}^n \big(\tanh(\mathbf{a}_i^\top\mathbf{x}) - y_i\big)^2$ ($n = 64, d = 5$) with $\eta = 0.5/\sqrt{K}$ across budgets $K \in \{125, 500, 2000, 8000\}$ tracks the theoretical $K^{-1/2}$ law:
+用 $\eta = 0.5/\sqrt{K}$，在预算 $K \in \{125, 500, 2000, 8000\}$ 上训练一个非凸单神经元回归模型 $f(\mathbf{x}) = \frac{1}{n}\sum_{i=1}^n \big(\tanh(\mathbf{a}_i^\top\mathbf{x}) - y_i\big)^2$（$n = 64, d = 5$），跟踪理论 $K^{-1/2}$ 定律：
 
 @!adaptive-stochastic-methods-ghadimi-lan
 
-- The random-iterate metric $\mathbb{E}\|\nabla f(\mathbf{x}_R)\|^2$ decays with log–log slope $\approx -0.60$, closely tracking the worst-case $-0.50$ guarantee.
+- 随机迭代点度量 $\mathbb{E}\|\nabla f(\mathbf{x}_R)\|^2$ 以对数–对数斜率 $\approx -0.60$ 衰减，密切跟踪最坏情形 $-0.50$ 保证。
 :::
 
-::: {.slide title="Finite-Sum Objectives and Interpolation vs. Noise"}
-[Variance Reduction]{.kicker}
+::: {.slide title="有限和目标与插值对噪声（Finite-Sum Objectives and Interpolation vs. Noise）"}
+[方差缩减]{.kicker}
 
-Why does constant-step SGD stall on a noise floor? At the global minimizer $\mathbf{x}^\star$, the average gradient vanishes ($\nabla f(\mathbf{x}^\star) = \frac{1}{n}\sum_{i=1}^n \nabla f_i(\mathbf{x}^\star) = \mathbf{0}$), but individual example gradients $\nabla f_i(\mathbf{x}^\star)$ generally do not:
+为什么恒定步长 SGD 停在一个噪声底上？在全局极小化点 $\mathbf{x}^\star$ 处，平均梯度消失（$\nabla f(\mathbf{x}^\star) = \frac{1}{n}\sum_{i=1}^n \nabla f_i(\mathbf{x}^\star) = \mathbf{0}$），但各个样本梯度 $\nabla f_i(\mathbf{x}^\star)$ 一般并不消失：
 
-- **The interpolation regime ($\nabla f_i(\mathbf{x}^\star) = \mathbf{0}$ for all $i$):** When an overparameterized network fits every training example with zero loss, every component gradient vanishes at $\mathbf{x}^\star$. The noise variance $\operatorname{tr}\boldsymbol{\Sigma}(\mathbf{x}^\star) = 0$ vanishes automatically at the optimum, and constant-step SGD converges linearly with no noise floor.
-- **Non-interpolating finite sums ($\nabla f_i(\mathbf{x}^\star) \neq \mathbf{0}$):** When individual examples disagree at $\mathbf{x}^\star$, we can cancel their persistent variance using a Monte Carlo **control variate**—subtracting a correlated gradient whose exact mean over the $n$ examples is known.
+- **插值体制（对一切 $i$ 有 $\nabla f_i(\mathbf{x}^\star) = \mathbf{0}$）：** 当过参数化（overparameterized）网络以零损失拟合每一个训练样本时，每一个分量梯度在 $\mathbf{x}^\star$ 处都消失。噪声方差 $\operatorname{tr}\boldsymbol{\Sigma}(\mathbf{x}^\star) = 0$ 在最优点自动消失，而恒定步长 SGD 线性收敛，没有噪声底。
+- **非插值有限和（$\nabla f_i(\mathbf{x}^\star) \neq \mathbf{0}$）：** 当各个样本在 $\mathbf{x}^\star$ 处意见不一，我们可以用蒙特卡洛**控制变量**抵消它们持续的方差——减去一个相关梯度，其对 $n$ 个样本的精确均值已知。
 :::
 
-::: {.slide title="SVRG: Snapshot Control Variates Shrink Variance"}
-[Variance Reduction]{.kicker}
+::: {.slide title="SVRG：快照控制变量缩小方差（SVRG: Snapshot Control Variates Shrink Variance）"}
+[方差缩减]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-**SVRG** periodically saves a snapshot $\tilde{\mathbf{x}}$ with exact full gradient $\nabla f(\tilde{\mathbf{x}})$ and forms the unbiased control-variate estimator:
+**SVRG** 周期性地保存快照 $\tilde{\mathbf{x}}$ 及其精确完整梯度 $\nabla f(\tilde{\mathbf{x}})$，并形成无偏的控制变量估计器：
 
 $$\tilde{\mathbf{g}}_i(\mathbf{x}) = \nabla f_i(\mathbf{x}) - \nabla f_i(\tilde{\mathbf{x}}) + \nabla f(\tilde{\mathbf{x}})$$
 
-- **Vanishing variance:** By $L_{\max}$-smoothness of each $f_i$, $\mathbb{E}_i\|\tilde{\mathbf{g}}_i(\mathbf{x}) - \nabla f(\mathbf{x})\|^2 \le L_{\max}^2\|\mathbf{x} - \tilde{\mathbf{x}}\|^2$.
-- **Linear convergence at fixed $\eta$:** As $\mathbf{x}, \tilde{\mathbf{x}} \to \mathbf{x}^\star$, the gradient noise vanishes without decaying $\eta$.
+- **消失的方差：** 由每一个 $f_i$ 的 $L_{\max}$-光滑性，$\mathbb{E}_i\|\tilde{\mathbf{g}}_i(\mathbf{x}) - \nabla f(\mathbf{x})\|^2 \le L_{\max}^2\|\mathbf{x} - \tilde{\mathbf{x}}\|^2$。
+- **固定 $\eta$ 下的线性收敛：** 当 $\mathbf{x}, \tilde{\mathbf{x}} \to \mathbf{x}^\star$ 时，梯度噪声消失，而无需衰减 $\eta$。
 :::
 
 ::: {.col .fig}
@@ -1632,39 +1317,38 @@ $$\tilde{\mathbf{g}}_i(\mathbf{x}) = \nabla f_i(\mathbf{x}) - \nabla f_i(\tilde{
 :::
 :::
 
-::: {.slide title="SVRG vs. SGD on Ridge Regression"}
-[Variance Reduction]{.kicker}
+::: {.slide title="岭回归上的 SVRG 对 SGD（SVRG vs. SGD on Ridge Regression）"}
+[方差缩减]{.kicker}
 
-Comparing single-example SGD and SVRG at the same constant step $\eta = 0.02$ and the same budget of $3n$ example gradients per epoch on ridge regression ($n = 300, d = 12$):
+在岭回归（$n = 300, d = 12$）上，以同一恒定步长 $\eta = 0.02$ 以及每轮 $3n$ 次样本梯度的同一预算，比较单样本 SGD 与 SVRG：
 
 @!mdl-adaptive-svrg
 
-- **SGD** stalls permanently at the exact theoretical noise floor $\sum_i \frac{\eta\sigma_i^2}{2(2-\eta\lambda_i)} \approx 2 \times 10^{-2}$, whereas **SVRG** contracts geometrically by $\sim 8\times$ per epoch down to machine precision ($10^{-11}$).
+- **SGD** 永久停在精确的理论噪声底 $\sum_i \frac{\eta\sigma_i^2}{2(2-\eta\lambda_i)} \approx 2 \times 10^{-2}$，而 **SVRG** 每轮按几何方式收缩 $\sim 8\times$，直到机器精度（machine precision）（$10^{-11}$）。
 :::
 
-::: {.slide title="Concept Check: Noise Floors, Schedules, and Budgets"}
-[Concept Check]{.kicker}
+::: {.slide title="概念检查：噪声底、调度与预算（Concept Check: Noise Floors, Schedules, and Budgets）"}
+[概念检查]{.kicker}
 
-Test your understanding of stochastic gradient dynamics:
+检验你对随机梯度动力学的理解：
 
-1. On a scalar quadratic with $\lambda = \sigma = 1$, what is the expected loss floor at $\eta = 0.3$, and by what factor does the floor drop if we simultaneously halve $\eta$ to $0.15$ and double the batch size $b$?
-2. Suppose a strongly convex objective has minimum curvature $\mu = 0.25$. What condition must $c$ satisfy for the schedule $\eta_k = c/(k + k_0)$ to achieve an $O(1/k)$ rate, and what choice of $c$ minimizes the asymptotic constant?
-3. For a smooth nonconvex loss with $L = \Delta = \sigma = 1$ and budget $K = 10^6$, what step size $\eta$ and stationarity bound does the Ghadimi–Lan theorem prescribe?
+1. 在 $\lambda = \sigma = 1$ 的标量二次函数上，$\eta = 0.3$ 处的期望损失底是什么？若我们同时把 $\eta$ 减半到 $0.15$ 并把批量大小 $b$ 加倍，这个底按什么因子下降？
+2. 假定一个强凸目标的最小曲率为 $\mu = 0.25$。调度 $\eta_k = c/(k + k_0)$ 要达到 $O(1/k)$ 速率，$c$ 必须满足什么条件，哪一种 $c$ 的选择极小化渐近常数？
+3. 对 $L = \Delta = \sigma = 1$、预算 $K = 10^6$ 的光滑非凸损失，Ghadimi–Lan 定理规定怎样的步长 $\eta$ 与平稳性界？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:** **(1)** At $\eta = 0.3$, the loss floor is $\frac{\eta\sigma^2}{2(2 - \eta\lambda)} = \frac{0.3}{3.4} \approx 0.0882$. Halving $\eta$ and doubling $b$ cuts $\eta/b$ by a factor of **$4\times$** (and slightly more, $\approx 4.3\times$, because $2 - \eta\lambda$ increases from $1.7$ to $1.85$). **(2)** Requiring $2c\mu > 1$ with $\mu = 0.25$ forces **$c > 2$**; below $c = 2$, convergence slows to $O(k^{-c/2})$. The optimal constant is $c^\star = 1/\mu = \mathbf{4}$. **(3)** $\eta = \sqrt{2\Delta/(L\sigma^2 K)} = \sqrt{2} \times 10^{-3} \approx \mathbf{0.00141}$, guaranteeing $\mathbb{E}\|\nabla f(\mathbf{x}_R)\|^2 \le 2 \times 10^{-6} + 2\sqrt{2} \times 10^{-3} \approx \mathbf{0.00283}$.
+**答案：** **(1)** 在 $\eta = 0.3$ 时，损失底是 $\frac{\eta\sigma^2}{2(2 - \eta\lambda)} = \frac{0.3}{3.4} \approx 0.0882$。把 $\eta$ 减半并把 $b$ 加倍，把 $\eta/b$ 按因子 **$4\times$** 砍掉（并且略多，约 $4.3\times$，因为 $2 - \eta\lambda$ 从 $1.7$ 增加到 $1.85$）。**(2)** 要求 $2c\mu > 1$ 且 $\mu = 0.25$，迫使 **$c > 2$**；低于 $c = 2$ 时，收敛放慢到 $O(k^{-c/2})$。最优常数是 $c^\star = 1/\mu = \mathbf{4}$。**(3)** $\eta = \sqrt{2\Delta/(L\sigma^2 K)} = \sqrt{2} \times 10^{-3} \approx \mathbf{0.00141}$，保证 $\mathbb{E}\|\nabla f(\mathbf{x}_R)\|^2 \le 2 \times 10^{-6} + 2\sqrt{2} \times 10^{-3} \approx \mathbf{0.00283}$。
 :::
 :::
 
-::: {.slide title="Summary: Stochastic Gradient Methods and Rates"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：随机梯度方法与速率（Summary: Stochastic Gradient Methods and Rates）"}
+[要点]{.kicker}
 
-| Regime / Algorithm | Step Size / Estimator | Convergence Rate / Floor | Key Mechanism & Practical Takeaway |
+| 体制 / 算法 | 步长 / 估计器 | 收敛速率 / 底 | 关键机制与实践要点 |
 | :--- | :--- | :--- | :--- |
-| **Constant-Step SGD** | Fixed $\eta \in (0, 2/L)$, minibatch $b$ | Transient $\rho^{2k} \to$ loss floor $\approx \frac{\eta \operatorname{tr}\boldsymbol{\Sigma}}{4b}$ | Fast initial descent, stalls in a noise ball $\propto \eta/b$ |
-| **Robbins–Monro Decay** | $\eta_k = \frac{c}{k + k_0}$ with $2c\mu > 1$ | $\mathbb{E}\|\mathbf{x}_k - \mathbf{x}^\star\|^2 \approx \frac{c^2\sigma^2}{(2c\mu - 1)k}$ | Breaks the noise floor; degrades to $O(k^{-2c\mu})$ if $c < \frac{1}{2\mu}$ |
-| **Convex Fixed Budget** | Fixed $\eta = \frac{D}{G\sqrt{K}}$, averaged $\bar{\mathbf{x}}_K$ | $\mathbb{E}[f(\bar{\mathbf{x}}_K)] - f^\star \le \frac{DG}{\sqrt{K}}$ | Minimax optimal $O(K^{-1/2})$ without smoothness |
-| **Nonconvex Fixed Budget** | Fixed $\eta = \sqrt{\frac{2\Delta}{L\sigma^2 K}}$, random $\mathbf{x}_R$ | $\mathbb{E}\|\nabla f(\mathbf{x}_R)\|^2 \le \frac{2L\Delta}{K} + 2\sigma\sqrt{\frac{2L\Delta}{K}}$ | Certifies approximate stationarity in $O(1/\epsilon^4)$ steps |
-| **SVRG / SAGA** | $\nabla f_i(\mathbf{x}) - \nabla f_i(\tilde{\mathbf{x}}) + \nabla f(\tilde{\mathbf{x}})$ | Variance $\le L_{\max}^2\|\mathbf{x} - \tilde{\mathbf{x}}\|^2 \to 0$; linear rate | Eliminates finite-sum noise floor at constant $\eta$ |
+| **恒定步长 SGD** | 固定 $\eta \in (0, 2/L)$，小批量 $b$ | 暂态 $\rho^{2k} \to$ 损失底 $\approx \frac{\eta \operatorname{tr}\boldsymbol{\Sigma}}{4b}$ | 初期快速下降，停在与 $\eta/b$ 成正比的噪声球里 |
+| **Robbins–Monro 衰减** | $\eta_k = \frac{c}{k + k_0}$，且 $2c\mu > 1$ | $\mathbb{E}\|\mathbf{x}_k - \mathbf{x}^\star\|^2 \approx \frac{c^2\sigma^2}{(2c\mu - 1)k}$ | 突破噪声底；若 $c < \frac{1}{2\mu}$ 则降到 $O(k^{-2c\mu})$ |
+| **凸固定预算** | 固定 $\eta = \frac{D}{G\sqrt{K}}$，平均 $\bar{\mathbf{x}}_K$ | $\mathbb{E}[f(\bar{\mathbf{x}}_K)] - f^\star \le \frac{DG}{\sqrt{K}}$ | 无需光滑性的极小极大最优 $O(K^{-1/2})$ |
+| **非凸固定预算** | 固定 $\eta = \sqrt{\frac{2\Delta}{L\sigma^2 K}}$，随机 $\mathbf{x}_R$ | $\mathbb{E}\|\nabla f(\mathbf{x}_R)\|^2 \le \frac{2L\Delta}{K} + 2\sigma\sqrt{\frac{2L\Delta}{K}}$ | 在 $O(1/\epsilon^4)$ 步内认证近似平稳性 |
+| **SVRG / SAGA** | $\nabla f_i(\mathbf{x}) - \nabla f_i(\tilde{\mathbf{x}}) + \nabla f(\tilde{\mathbf{x}})$ | 方差 $\le L_{\max}^2\|\mathbf{x} - \tilde{\mathbf{x}}\|^2 \to 0$；线性速率 | 在恒定 $\eta$ 下消除有限和噪声底 |
 :::
-

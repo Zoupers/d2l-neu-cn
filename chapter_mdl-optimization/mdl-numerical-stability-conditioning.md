@@ -1,51 +1,15 @@
-# Numerical Stability and Conditioning
+# 数值稳定性与条件性（Numerical Stability and Conditioning）
 :label:`sec_mdl-numerical-stability-conditioning`
 
-Every computation in this chapter so far ran in floating point, and we read
-its results as if they were exact real numbers. Most of the time, that
-convenient fiction holds up. Occasionally, however, a training loss turns into
-`NaN`, or a linear solver returns an answer that looks completely plausible
-and is badly wrong. In this section we ask when finite-precision arithmetic,
-rather than the optimization algorithm, decides the answer—and what we can do
-about it.
+本章到目前为止的每一次计算都在浮点（floating point）里进行，而我们把结果读作精确的实数。大多数时候，这个方便的虚构站得住。然而偶尔，训练损失（loss）会变成 `NaN`，或者一个线性求解器（linear solver）返回一个看起来完全合理、却错得很厉害的答案。在这一节里，我们问：有限精度算术何时取代优化算法来决定答案——以及我们能对此做什么。
 
-Two small examples show the two ways numerical trouble arrives. First, the
-three logits $(1000, 1001, 1002)$ define an entirely ordinary softmax, with
-probabilities $(0.09, 0.24, 0.67)$. Yet if we evaluate the textbook formula as
-written, it returns `NaN` three times, even in double precision (fp64).
-Second, `np.linalg.solve` applied to a $12\times12$ linear system returns an
-answer that is off by 30%, even though it is the exact solution of a system
-that differs from the stated one only in the seventeenth decimal digit. The
-first failure halts training with a `NaN` loss; the second slips past
-unnoticed.
+两个小例子展示数值麻烦到来的两种方式。第一，三个 logit $(1000, 1001, 1002)$ 定义一个完全普通的 softmax，概率为 $(0.09, 0.24, 0.67)$。然而若按教科书公式原样求值，它会返回三次 `NaN`，即便在双精度（double precision）（fp64）里也是如此。第二，把 `np.linalg.solve` 用到一个 $12\times12$ 线性方程组上，返回的答案偏了 30%，尽管它是一个只在第十七位十进制数字上与所述方程组不同的方程组的精确解。第一种失败以 `NaN` 损失中止训练（training）；第二种则悄无声息地溜过去。
 
-These two failures have fundamentally different causes. The naive softmax
-formula passes through $e^{1000}$, a number too large for any standard
-floating-point format to hold, whereas an algebraically equivalent rewrite
-that never forms $e^{1000}$ is accurate to a few units in the last place. By
-contrast, the $12\times12$ linear system is so sensitive that a rounding error
-in the sixteenth digit of its data moves the solution in the first digit, and
-no rewriting of the solver can undo that sensitivity.
+这两种失败有根本不同的原因。朴素的 softmax 公式要经过 $e^{1000}$，这个数大到任何标准浮点格式都装不下，而一个代数上等价、却从不形成 $e^{1000}$ 的改写，则精确到末位的几个单位。相比之下，那个 $12\times12$ 线性方程组如此敏感，以至于其数据第十六位上的一次舍入（rounding）误差，会把解挪到第一位，而无论怎样改写求解器，都无法消除这种敏感性。
 
-To tell those two situations apart, we begin by examining how computers store
-real numbers and how much error each rounding introduces. Next, we rewrite
-softmax and cross-entropy so they never pass through numbers the format cannot
-hold, and we rewrite the variance so it never subtracts nearly equal large
-numbers. We then introduce a sensitivity measure—the condition number of a
-function—that separates a bad algorithm from an inherently hard problem.
-Finally, we see how the condition number of a linear system governs both the
-digits a least-squares solve can keep and, as in
-:numref:`sec_mdl-gradient-based-optimization`, the number of steps gradient
-descent requires. While :numref:`sec_numerics` shows how modern training uses
-low-precision formats in practice, here we derive why computations in them
-succeed or fail.
+为了把这两种情形分开，我们先考察计算机如何存储实数，以及每一次舍入引入多少误差。接着，我们改写 softmax 与交叉熵（cross-entropy），使它们从不经过格式装不下的数，并改写方差（variance），使它从不把几乎相等的大数相减。然后我们引入一个敏感性度量——函数的条件数（condition number）——它把坏算法与本身就难的问题分开。最后，我们看到线性方程组的条件数如何既支配最小二乘（least squares）求解能保住的位数，也像 :numref:`sec_mdl-gradient-based-optimization` 里那样，支配梯度下降（gradient descent）所需的步数。:numref:`sec_numerics` 展示现代训练在实践中如何使用低精度（low-precision）格式，这里我们则推导这些格式里的计算为何成功或失败。
 
-Three ideas matter more than any individual formula: the relative rounding
-model for floating-point arithmetic, the principle that an unstable algorithm
-routes a well-conditioned problem through an ill-conditioned intermediate
-step, and the bound linking a solver's solution error to the problem's
-sensitivity. The subsections on summation order and ridge regularization can
-be skipped on a first reading.
+有三个想法比任何一条具体公式都更要紧：浮点算术的相对舍入模型、不稳定算法会把一个良态（well-conditioned）问题绕经一个病态（ill-conditioned）中间步骤这一原则，以及把求解器的解误差与问题敏感性联系起来的界。关于求和顺序与岭正则化（ridge regularization）的小节，第一次阅读时可以跳过。
 
 ```{.python .input #numerical-stability-conditioning-imports}
 #@tab mxnet
@@ -97,85 +61,41 @@ from fractions import Fraction
 from fractions import Fraction
 ```
 
-## Floating-Point Arithmetic
+## 浮点算术（Floating-Point Arithmetic）
 :label:`subsec_mdl-floating-point`
 
-### Representation and Spacing
+### 表示与间距（Representation and Spacing）
 
-What does a computer actually store when we ask it to store $1.1$? The
-mechanism is easiest to see in a toy binary format that keeps only two bits
-after the binary point. Between $1$ and $2$, this format can hold just four
-values: $(1.00)_2=1$, $(1.01)_2=1.25$, $(1.10)_2=1.5$, and $(1.11)_2=1.75$.
-Multiplying these four values by powers of two fills out the other intervals:
-$2, 2.5, 3, 3.5$ between $2$ and $4$, and $0.5, 0.625, 0.75, 0.875$ between
-$0.5$ and $1$. Each *octave*—an interval $[2^e, 2^{e+1})$ between consecutive
-powers of two—holds exactly four values, so the absolute gap between adjacent
-numbers doubles every time the magnitude doubles.
+当我们请计算机存储 $1.1$ 时，它实际存下的是什么？在一个二进制小数点后只保留两位的玩具二进制格式里，机制最容易看清。在 $1$ 与 $2$ 之间，这种格式只能容纳四个值：$(1.00)_2=1$、$(1.01)_2=1.25$、$(1.10)_2=1.5$ 和 $(1.11)_2=1.75$。把这四个值乘以 $2$ 的幂，就填满其余区间：$2$ 与 $4$ 之间是 $2, 2.5, 3, 3.5$，$0.5$ 与 $1$ 之间是 $0.5, 0.625, 0.75, 0.875$。每一个*八度*（octave）——相邻两个 $2$ 的幂之间的区间 $[2^e, 2^{e+1})$——恰好容纳四个值，因此每当数量级加倍，相邻数之间的绝对间距也加倍。
 
-Any real number that falls between grid points is rounded to the nearest one:
-$1.1\mapsto1$ (a relative error of $-0.091$), $1.3\mapsto1.25$ (an error of
-$-0.038$), and $3.3\mapsto3.5$ (an error of $+0.061$). Halfway points are
-ties, and standard arithmetic breaks ties toward the neighbor whose last bit
-is $0$: the midpoint $1.125$ therefore rounds to $1$, an error of $-0.111$.
-Notice that no relative error exceeds $1/8$. Rounding moves a number by at
-most half a gap, and in every octave half a gap is $1/8$ of the octave's
-smallest value. :numref:`fig_mdl-opt-fp-number-line` sketches this grid on the
-real line.
+落在网格点之间的任何实数，都被舍入到最近的那个：$1.1\mapsto1$（相对误差 $-0.091$）、$1.3\mapsto1.25$（误差 $-0.038$），以及 $3.3\mapsto3.5$（误差 $+0.061$）。中点是平局，而标准算术把平局打破到末位为 $0$ 的那个邻居：因此中点 $1.125$ 舍入到 $1$，误差为 $-0.111$。注意，没有任何相对误差超过 $1/8$。舍入至多把一个数移动半个间距，而在每一个八度里，半个间距都是该八度最小值的 $1/8$。:numref:`fig_mdl-opt-fp-number-line` 在实数轴上勾出这张网格。
 
-![Floating-point numbers on the real line for a toy format with two mantissa bits (four values per octave, $\varepsilon_{\mathrm{mach}}=1/4$, smallest normal $0.25$). The absolute gap between neighbors doubles at every power of two while the relative gap stays near $\varepsilon_{\mathrm{mach}}$. Below the smallest normal, subnormal numbers continue with the same spacing down to zero; after the axis break, real formats end at their overflow thresholds (fp16 at $65504$, fp32 at about $3.4\times10^{38}$).](../img/mdl-opt-fp-number-line.svg)
+![一种尾数为两位的玩具格式在实数轴上的浮点数（每个八度四个值，$\varepsilon_{\mathrm{mach}}=1/4$，最小正规数 $0.25$）。邻居之间的绝对间距在每一个 $2$ 的幂处加倍，而相对间距保持在 $\varepsilon_{\mathrm{mach}}$ 附近。在最小正规数之下，次正规数以同样的间距一直延续到零；轴断开之后，真实格式在其上溢阈值处结束（fp16 在 $65504$，fp32 约在 $3.4\times10^{38}$）。](../img/mdl-opt-fp-number-line.svg)
 :label:`fig_mdl-opt-fp-number-line`
 
-Real floating-point formats work in the same way, simply with more bits. A
-floating-point number is scientific notation in base two with a fixed budget
-of $p$ binary digits after the binary point,
+真实的浮点格式以同样的方式工作，只是位数更多。一个浮点数是以 $2$ 为底的科学记数法，二进制小数点后有固定预算的 $p$ 个二进制数字，
 
 $$
 x = (-1)^s \cdot (1.b_1 b_2 \ldots b_p)_2 \cdot 2^{e},
 $$
 :eqlabel:`eq_mdl-opt-float-format`
 
-specified by a sign bit $s$, *mantissa* (or significand) bits
-$b_1,\ldots,b_p$, and an integer exponent $e$ drawn from a fixed range. The
-exponent sets the range of magnitudes the format can represent, while the
-mantissa sets its relative precision. Within the octave $[2^e, 2^{e+1})$,
-adjacent values are spaced $2^{e-p}$ apart. The gap from $1$ to the next
-representable number, $\varepsilon_{\mathrm{mach}}=2^{-p}$, is called
-*machine epsilon*; our toy format has $p=2$ and
-$\varepsilon_{\mathrm{mach}}=1/4$.
+由一个符号位 $s$、*尾数*（mantissa，或 significand）位 $b_1,\ldots,b_p$，以及取自固定范围的整数指数 $e$ 指定。指数设定格式所能表示的数量级范围，而尾数设定它的相对精度。在八度 $[2^e, 2^{e+1})$ 内，相邻值相距 $2^{e-p}$。从 $1$ 到下一个可表示数的间距 $\varepsilon_{\mathrm{mach}}=2^{-p}$，称为*机器精度*（machine epsilon）；我们的玩具格式有 $p=2$ 以及 $\varepsilon_{\mathrm{mach}}=1/4$。
 
-Rounding a real number $x$ to the nearest representable value moves it by at
-most half a gap, $2^{e-p-1}$. Because $|x|\ge2^e$ throughout the octave, the
-relative error is at most $2^{-p-1}$. Calling a value *normal* when it has the
-form :eqref:`eq_mdl-opt-float-format` with an in-range exponent, every real
-$x$ that rounds to a normal number satisfies
+把实数 $x$ 舍入到最近的可表示值，至多把它移动半个间距 $2^{e-p-1}$。因为在整个八度里 $|x|\ge2^e$，相对误差至多为 $2^{-p-1}$。当一个值具有 :eqref:`eq_mdl-opt-float-format` 的形式且指数在范围内时，称它为*正规*（normal）的，每一个舍入到正规数的实数 $x$ 都满足
 
 $$
 \mathrm{fl}(x) = x\,(1 + \delta), \qquad |\delta| \le u = \tfrac12\,\varepsilon_{\mathrm{mach}} = 2^{-p-1} .
 $$
 :eqlabel:`eq_mdl-opt-rounding-model`
 
-In words, each rounding perturbs a number by at most one part in $2^{p+1}$:
-one part in $8$ for our toy format, about one part in 17 million for fp32
-($p=23$), and one part in $256$ for bf16 ($p=7$). The bound $u$ is called the
-*unit roundoff*. Standard IEEE arithmetic rounds the result of every basic
-operation to the nearest representable value, so the computed sum
-$x\oplus y$ equals $(x+y)(1+\delta)$ with $|\delta|\le u$, and the same
-guarantee holds for $-$, $\times$, and $/$
-:cite:`IEEE.754.2019,Goldberg.1991`.
+用话说，每一次舍入至多把一个数扰动 $2^{p+1}$ 分之一：对我们的玩具格式是 $8$ 分之一，对 fp32（$p=23$）大约是一千七百万分之一，对 bf16（$p=7$）是 $256$ 分之一。界 $u$ 称为*单位舍入*（unit roundoff）。标准 IEEE 算术把每一个基本运算的结果舍入到最近的可表示值，因此算得的和 $x\oplus y$ 等于 $(x+y)(1+\delta)$，其中 $|\delta|\le u$，并且同样的保证对 $-$、$\times$ 和 $/$ 也成立 :cite:`IEEE.754.2019,Goldberg.1991`。
 
-This clean relative model has three exceptions. Results larger than the format
-can hold *overflow* to $\infty$. Results smaller than the smallest normal
-number *underflow*, stepping down through *subnormal* numbers that fill the
-remaining gap to zero. Undefined operations, such as $0/0$ or $\infty/\infty$,
-produce `NaN`. All three are absolute-scale effects rather than relative ones,
-and we will return to them right after putting the standard formats on the
-table.
+这个干净的相对模型有三个例外。大于格式所能容纳的结果*上溢*（overflow）到 $\infty$。小于最小正规数的结果*下溢*（underflow），逐步穿过填满剩余空隙直到零的*次正规*（subnormal）数。未定义运算，例如 $0/0$ 或 $\infty/\infty$，产生 `NaN`。这三者都是绝对尺度上的效应，而不是相对效应，我们会在把标准格式列上桌之后立刻回到它们。
 
-### Formats
+### 格式（Formats）
 
-Deep learning relies on five formats narrower than double precision (fp64).
-Let us inspect each format's machine epsilon $\varepsilon_{\mathrm{mach}}$,
-smallest normal number, and largest finite value directly from the library:
+深度学习（deep learning）依赖五种比双精度（fp64）更窄的格式。让我们直接从库里查看每一种格式的机器精度 $\varepsilon_{\mathrm{mach}}$、最小正规数和最大有限值：
 
 ```{.python .input #numerical-stability-conditioning-finfo}
 #@tab pytorch
@@ -197,34 +117,10 @@ for dt in [np.float16, np.float32, ml_dtypes.bfloat16,
           f'{float(fi.smallest_normal):16.3e} {float(fi.max):10.3e}')
 ```
 
-**fp32** keeps $p=23$ mantissa bits (about seven decimal digits) and reaches up
-to $3.4\times10^{38}$. **fp16** keeps $p=10$ bits (about three decimal digits)
-but has a narrow exponent range: it overflows above $65504$, and below
-$2^{-14}\approx6.1\times10^{-5}$ its values become subnormal. **bf16**
-(`bfloat16` in the libraries) makes the opposite trade-off. It keeps all eight
-exponent bits of fp32, preserving its vast dynamic range, at the cost of
-keeping only $p=7$ mantissa bits ($\varepsilon_{\mathrm{mach}}=2^{-7}\approx
-0.0078$, roughly two to three decimal digits). Notice that the value $2^{-8}$
-often quoted for bf16 is its unit roundoff $u=\varepsilon_{\mathrm{mach}}/2$.
-The two fp8 formats push this trade-off further still: E4M3 keeps three
-mantissa bits (about one decimal digit) and tops out at $448$, while E5M2
-keeps two mantissa bits with fp16's exponent range. With so little dynamic
-range, fp8 is practical only when paired with a separate scale factor per
-tensor or per block of values.
+**fp32** 保留 $p=23$ 个尾数位（大约七位十进制数字），并一直达到 $3.4\times10^{38}$。**fp16** 保留 $p=10$ 位（大约三位十进制数字），但指数范围很窄：它在 $65504$ 以上上溢，而在 $2^{-14}\approx6.1\times10^{-5}$ 以下，它的值变成次正规的。**bf16**（库里的 `bfloat16`）做的是相反的取舍。它保留 fp32 的全部八个指数位，从而保住其巨大的动态范围（dynamic range），代价是只保留 $p=7$ 个尾数位（$\varepsilon_{\mathrm{mach}}=2^{-7}\approx
+0.0078$，大约两到三位十进制数字）。注意，人们常为 bf16 引用的值 $2^{-8}$ 是它的单位舍入 $u=\varepsilon_{\mathrm{mach}}/2$。两种 fp8 格式把这一取舍推得更远：E4M3 保留三个尾数位（大约一位十进制数字），最高到 $448$，而 E5M2 保留两个尾数位，并带有 fp16 的指数范围。动态范围如此之小，fp8 只有在为每个张量（tensor）或每块值配一个单独的缩放因子时才实用。
 
-Because bf16 is simply the top 16 bits of an fp32 number—the same sign bit,
-the same eight exponent bits, and the first seven mantissa bits—converting
-fp32 to bf16 amounts to rounding off the low 16 bits. We can implement that
-rounding directly with integer arithmetic on the raw bit pattern. The midpoint
-of the discarded 16 bits is `0x8000`, so we add `0x7FFF` (one below the
-midpoint), plus one more if the lowest kept bit is $1$, and then clear the
-low 16 bits. This sum carries into the kept bits if and only if the discarded
-part lies strictly above the midpoint, or sits right on the midpoint with an
-odd kept bit. That is round-to-nearest, ties-to-even in a single line of bit
-manipulation; Exercise
-:exref:`ex_mdl-numerical-stability-conditioning-stochastic-rounding` builds
-stochastic rounding on top of it. Let us verify it on one input above a
-midpoint and two exact ties:
+因为 bf16 不过是一个 fp32 数的高 $16$ 位——同一个符号位、同样的八个指数位，以及前七个尾数位——把 fp32 转换成 bf16，就等于把低 $16$ 位舍掉。我们可以直接在原始位模式上用整数算术实现这一舍入。被丢弃的 $16$ 位的中点是 `0x8000`，因此我们加上 `0x7FFF`（比中点小一），若保留的最低位是 $1$ 再多加一，然后清掉低 $16$ 位。这个和当且仅当被丢弃部分严格高于中点，或恰好落在中点且保留位为奇数时，才会向保留位进位。这就是一行位操作里的向最近舍入、平局向偶数（round-to-nearest, ties-to-even）；练习 :exref:`ex_mdl-numerical-stability-conditioning-stochastic-rounding` 在它之上构造随机舍入（stochastic rounding）。让我们在一个高于中点的输入和两个精确平局上验证它：
 
 ```{.python .input #mdl-numerical-stability-conditioning-formats-1}
 def to_bf16(x):
@@ -239,13 +135,7 @@ for x, expected in [(1 + 2**-8 + 2**-10, 1 + 2**-7),   # above the midpoint
     print(f'{x:.8f} -> {to_bf16(x).item():.8f}   (expected {expected:.8f})')
 ```
 
-As expected, the first input lies above the midpoint between $1$ and
-$1+2^{-7}$ and rounds up. The second sits right on that midpoint and rounds
-down to the even neighbor $1$, whereas the third sits on the midpoint between
-$1+2^{-7}$ and $1+2^{-6}$ and rounds up to the even neighbor $1+2^{-6}$. Next,
-let us check the same tie rule in fp32, observe how the spacing grows with
-magnitude, and find the largest logit each format can exponentiate without
-overflow:
+正如所料，第一个输入落在 $1$ 与 $1+2^{-7}$ 之间的中点之上，并向上舍入。第二个恰好坐在那个中点上，并向下舍入到偶数邻居 $1$，而第三个坐在 $1+2^{-7}$ 与 $1+2^{-6}$ 之间的中点上，并向上舍入到偶数邻居 $1+2^{-6}$。接下来，让我们在 fp32 里检查同一条平局规则，观察间距如何随数量级增长，并找出每一种格式在不上溢的情况下所能取指数的最大 logit：
 
 ```{.python .input #numerical-stability-conditioning-spacing}
 eps = np.finfo(np.float32).eps
@@ -259,71 +149,30 @@ for dt in [np.float16, np.float32, np.float64]:
           f'{np.log(np.finfo(dt).max):.2f}')
 ```
 
-Here $1+\varepsilon_{\mathrm{mach}}/2$ is the midpoint between $1$ and its
-upper neighbor, so ties-to-even sends it back to $1$. The worst-case rounding
-error of half a gap really does occur, giving a relative error of $u/(1+u)$,
-just inside the bound $|\delta|\le u$. Meanwhile, the gap at $2^{20}$ is
-$2^{20}$ times (about a million times) the gap at $1$. Finally, the last three
-lines pinpoint where $e^x$ overflows: above $11.09$ in fp16, $88.72$ in fp32,
-and $709.78$ in fp64.
+这里 $1+\varepsilon_{\mathrm{mach}}/2$ 是 $1$ 与其上邻居之间的中点，因此平局向偶数把它送回 $1$。半个间距的最坏情形舍入误差确实会发生，给出相对误差 $u/(1+u)$，刚好落在界 $|\delta|\le u$ 之内。与此同时，$2^{20}$ 处的间距是 $1$ 处间距的 $2^{20}$ 倍（大约一百万倍）。最后，末三行指出 $e^x$ 在何处上溢：fp16 里高于 $11.09$，fp32 里高于 $88.72$，fp64 里高于 $709.78$。
 
-### Overflow, Underflow, and Small Updates
+### 上溢、下溢与小更新（Overflow, Underflow, and Small Updates）
 
-Because the exponential turns an additive scale into a multiplicative one,
-even modest logits can overflow. In fp16, the ceiling
-$\log 65504\approx11.09$ sits well inside the range of ordinary unnormalized
-classifier scores.
+因为指数把加法尺度变成乘法尺度，即便并不夸张的 logit 也可能上溢。在 fp16 里，天花板 $\log 65504\approx11.09$ 稳稳落在普通未归一化分类器得分的范围之内。
 
-At the opposite end, $e^{-x}$ underflows. Below the smallest normal number, a
-format steps through subnormal numbers that keep the same absolute spacing
-while shedding significant bits one by one, until values round all the way to
-$0$. Taking $\log 0$ later produces $-\infty$, and the backward pass fills
-with `inf` or `NaN`. In fp16, subnormals begin below
-$2^{-14}\approx6.1\times10^{-5}$, the smallest subnormal is
-$2^{-24}\approx6\times10^{-8}$, and anything below
-$2^{-25}\approx3\times10^{-8}$ rounds straight to zero.
+在另一端，$e^{-x}$ 下溢。在最小正规数之下，格式逐步穿过次正规数，它们保持同样的绝对间距，同时一位一位地丢掉有效位，直到值一路舍入到 $0$。稍后取 $\log 0$ 产生 $-\infty$，反向传播（backward pass）则被 `inf` 或 `NaN` 填满。在 fp16 里，次正规数从 $2^{-14}\approx6.1\times10^{-5}$ 以下开始，最小的次正规数是 $2^{-24}\approx6\times10^{-8}$，而任何低于 $2^{-25}\approx3\times10^{-8}$ 的值都直接舍入到零。
 
-Addition introduces a second absolute threshold that matters directly for
-training. A gradient step replaces a weight $w$ by $w-\eta g$. If the update
-$\eta g$ is small compared with the spacing around $w$, the sum simply rounds
-back to $w$, and the step vanishes without a trace.
+加法引入第二个直接关系到训练的绝对阈值。一次梯度（gradient）步把权重（weight） $w$ 换成 $w-\eta g$。若更新 $\eta g$ 相对 $w$ 周围的间距很小，这个和就直接舍回 $w$，这一步消失得无影无踪。
 
-**Proposition (small updates vanish).** *Let $w>0$ be a floating-point number
-with $2^e\le w<2^{e+1}$ in a format with $p$ mantissa bits, and let
-$\Delta$ be real. If $|\Delta|<2^{e-p-1}$, then $\mathrm{fl}(w+\Delta)=w$,
-except when $w=2^e$ and $\Delta<0$; in that case the same holds for
-$|\Delta|<2^{e-p-2}$.*
+**命题（小更新消失）。** *设 $w>0$ 是一种带 $p$ 个尾数位的格式里的浮点数，满足 $2^e\le w<2^{e+1}$，并设 $\Delta$ 为实数。若 $|\Delta|<2^{e-p-1}$，则 $\mathrm{fl}(w+\Delta)=w$，除非 $w=2^e$ 且 $\Delta<0$；在那种情形下，同样的结论对 $|\Delta|<2^{e-p-2}$ 成立。*
 
-**Proof.** In $[2^e, 2^{e+1}]$ the representable numbers are $2^{e-p}$ apart,
-so the neighbors of $w$ are $w\pm2^{e-p}$, except that below $w=2^e$ the
-lower octave $[2^{e-1},2^e)$ begins and the spacing halves to $2^{e-p-1}$.
-Rounding to the nearest number returns $w$ whenever $w+\Delta$ is closer to
-$w$ than to the adjacent grid point on its side—that is, whenever $|\Delta|$
-is strictly less than half of that gap. $\blacksquare$
+**证明。** 在 $[2^e, 2^{e+1}]$ 里，可表示数相距 $2^{e-p}$，因此 $w$ 的邻居是 $w\pm2^{e-p}$，只是在 $w=2^e$ 之下，较低的八度 $[2^{e-1},2^e)$ 开始，间距减半到 $2^{e-p-1}$。每当 $w+\Delta$ 离 $w$ 比离它那一侧相邻网格点更近——也就是每当 $|\Delta|$ 严格小于那个间距的一半——向最近数舍入就返回 $w$。$\blacksquare$
 
-For a weight update $\Delta=-\eta g$ with $2^e<w<2^{e+1}$, the proposition
-reads
+对满足 $2^e<w<2^{e+1}$ 的权重更新 $\Delta=-\eta g$，这条命题读作
 
 $$
 \mathrm{fl}(w-\eta g)=w \qquad \textrm{whenever } |\eta g|<2^{e-p-1}=u\,2^e .
 $$
 :eqlabel:`eq_mdl-opt-small-update`
 
-In short, any update smaller than roughly $u|w|$ is lost. The relative model
-:eqref:`eq_mdl-opt-rounding-model` describes products and quotients well, but
-when we add two numbers of very different magnitudes, it hides this sharp
-absolute cutoff.
+简言之，任何小于大约 $u|w|$ 的更新都会丢失。相对模型 :eqref:`eq_mdl-opt-rounding-model` 很好地描述了乘积与商，但当我们把数量级相差很大的两个数相加时，它藏起了这个尖锐的绝对截止。
 
-A weight sitting right on a power of two, such as $w=1$, falls into the
-exceptional case of the proposition: because the spacing halves below $1$, an
-increase vanishes below $u$ (as :numref:`sec_numerics` tests), whereas a
-decrease already vanishes below $u/2$. In bf16, a weight equal to $1$ therefore
-ignores any decrease smaller than $2^{-9}\approx0.002$, so a learning rate of
-$10^{-3}$ with an order-$1$ gradient leaves the weight completely frozen. The
-corresponding threshold is $2^{-12}\approx2.4\times10^{-4}$ in fp16 and
-$2^{-25}\approx3\times10^{-8}$ in fp32—which is why mixed-precision training
-keeps a master copy of the weights in fp32. Let us test steps straddling these
-thresholds (computing the bf16 updates in fp32 and rounding with `to_bf16`):
+恰好坐在 $2$ 的幂上的权重，例如 $w=1$，落入命题的例外情形：因为 $1$ 以下间距减半，一次增加在低于 $u$ 时消失（如 :numref:`sec_numerics` 所检验），而一次减少已经在低于 $u/2$ 时消失。因此在 bf16 里，等于 $1$ 的权重会忽略任何小于 $2^{-9}\approx0.002$ 的减少，所以学习率（learning rate） $10^{-3}$ 配上数量级为 $1$ 的梯度，会让权重完全冻结。对应的阈值在 fp16 里是 $2^{-12}\approx2.4\times10^{-4}$，在 fp32 里是 $2^{-25}\approx3\times10^{-8}$——这就是为什么混合精度（mixed precision）训练要在 fp32 里保留一份权重的主副本。让我们检验跨过这些阈值的步（在 fp32 里计算 bf16 更新，再用 `to_bf16` 舍入）：
 
 ```{.python .input #mdl-numerical-stability-conditioning-overflow-underflow-and-small-updates}
 one32, one16 = np.float32(1.0), np.float16(1.0)
@@ -334,59 +183,28 @@ print('fp16    : 1 - 3e-4 ->', one16 - np.float16(3e-4))
 print('fp32    : 1 - 1e-3 ->', one32 - np.float32(1e-3))
 ```
 
-Sure enough, a step of $10^{-3}$ leaves the bf16 weight stuck at $1$, whereas
-$2\times10^{-3}$ clears the $0.00195$ threshold and jumps to the neighbor
-$1-2^{-8}=0.99609375$. Similarly, fp16 swallows $10^{-4}$ and responds to
-$3\times10^{-4}$ by stepping to $1-2^{-11}\approx0.9995$, while fp32 keeps the
-full update.
+果然，$10^{-3}$ 的一步让 bf16 权重卡在 $1$，而 $2\times10^{-3}$ 越过 $0.00195$ 的阈值，跳到邻居 $1-2^{-8}=0.99609375$。类似地，fp16 吞掉 $10^{-4}$，并对 $3\times10^{-4}$ 作出反应，走到 $1-2^{-11}\approx0.9995$，而 fp32 则保住完整的更新。
 
-Gradients run into the underflow threshold instead. In fp16, gradients below
-$6.1\times10^{-5}$ lose precision and those below $3\times10^{-8}$ vanish to
-zero. Multiplying the loss by a constant factor $S$ before the backward pass
-scales every gradient up by $S$ and lifts them back into the normal range;
-dividing by $S$ afterward in fp32 restores the true scale
-(:numref:`subsec_loss_scaling` covers the practical workflow, and Exercise
-:exref:`ex_mdl-numerical-stability-conditioning-loss-scale-window` determines
-the admissible window for $S$).
+梯度撞上的则是下溢阈值。在 fp16 里，低于 $6.1\times10^{-5}$ 的梯度失去精度，低于 $3\times10^{-8}$ 的梯度消失为零。在反向传播之前把损失乘以常数因子 $S$，会把每一个梯度放大 $S$ 倍，并把它们抬回正规范围；事后在 fp32 里除以 $S$，就恢复真实尺度（:numref:`subsec_loss_scaling` 覆盖实践工作流，练习 :exref:`ex_mdl-numerical-stability-conditioning-loss-scale-window` 确定 $S$ 的容许窗口）。
 
-*Stochastic rounding* :cite:`Gupta.Agrawal.Gopalakrishnan.ea.2015` removes the
-lost-update cutoff in a different way. Instead of always rounding to the
-nearest grid point, it rounds up or down at random with probabilities chosen
-so that the expected stored value equals the exact result. Updates far too
-small for round-to-nearest then still accumulate over many steps in
-expectation
-(Exercise :exref:`ex_mdl-numerical-stability-conditioning-stochastic-rounding`).
+*随机舍入*（stochastic rounding） :cite:`Gupta.Agrawal.Gopalakrishnan.ea.2015` 以另一种方式去掉丢失更新的截止。它并不总是舍入到最近的网格点，而是按选定的概率随机向上或向下舍入，使存储值的期望（expectation）等于精确结果。对向最近舍入来说小得太多的更新，于是仍会在许多步上按期望累积（练习 :exref:`ex_mdl-numerical-stability-conditioning-stochastic-rounding`）。
 
-## Stable Softmax and Cross-Entropy
+## 稳定的 softmax 与交叉熵（Stable Softmax and Cross-Entropy）
 :label:`subsec_mdl-stable-softmax`
 
-Softmax, log-sum-exp, and cross-entropy all exponentiate logits, so all three
-collide head-on with the overflow and underflow thresholds we just computed.
-To keep everything concrete, we will carry one running example through this
-subsection: a two-class classifier with logits $\mathbf z=(0,t)$ whose true
-label is the unlikely class $0$. Its probabilities are
-$\mathrm{softmax}(\mathbf z)=\bigl(1/(1+e^t),\, e^t/(1+e^t)\bigr)$, its
-log-sum-exp is $\log(1+e^t)$, and the cross-entropy loss for class $0$ is
-$\log(1+e^t)\approx t$ for large $t$. None of these outputs is extreme: even
-at $t=100$, the probabilities are $3.7\times10^{-44}$ and $1$, and the loss
-is simply $100$.
+Softmax、对数和指数（log-sum-exp）与交叉熵都要对 logit 取指数，因此三者都会迎头撞上我们刚算出的上溢与下溢阈值。为了把一切说具体，我们在这一小节里带着一个贯穿例子：一个两类分类器，logit 为 $\mathbf z=(0,t)$，真实标签（label）是不太可能的类别 $0$。它的概率是 $\mathrm{softmax}(\mathbf z)=\bigl(1/(1+e^t),\, e^t/(1+e^t)\bigr)$，它的对数和指数是 $\log(1+e^t)$，而类别 $0$ 的交叉熵损失在 $t$ 很大时是 $\log(1+e^t)\approx t$。这些输出没有一个是极端的：即便在 $t=100$，概率也是 $3.7\times10^{-44}$ 和 $1$，而损失干脆就是 $100$。
 
-### The Max Shift
+### 最大值平移（The Max Shift）
 
-Given logits $\mathbf z\in\mathbb R^n$, the softmax vector is defined by
+给定 logit $\mathbf z\in\mathbb R^n$，softmax 向量定义为
 
 $$
 \mathrm{softmax}(\mathbf{z})_i = \frac{e^{z_i}}{\sum_{j=1}^n e^{z_j}} .
 $$
 
-At $t=100$, evaluating this formula directly forms $e^{100}$, which exceeds
-fp32's overflow ceiling of $88.72$. The second entry turns into `inf/inf`
-(`NaN`), and the first collapses to $1/\infty=0$. Notice that the true
-probabilities themselves fit easily in fp32; only the intermediate exponential
-does not.
+在 $t=100$，直接求这个公式会形成 $e^{100}$，它超过 fp32 的上溢天花板 $88.72$。第二个分量变成 `inf/inf`（`NaN`），第一个则塌成 $1/\infty=0$。注意，真实概率本身轻松装进 fp32；装不下的只是中间的指数。
 
-Luckily, multiplying numerator and denominator by the same positive constant
-$e^{-c}$ leaves the ratio untouched, so softmax is *shift-invariant*:
+幸好，把分子和分母乘以同一个正常数 $e^{-c}$ 并不改变比值，因此 softmax 是*移位不变*（shift-invariant）的：
 
 $$
 \mathrm{softmax}(\mathbf{z} - c\mathbf{1}) = \mathrm{softmax}(\mathbf{z})
@@ -394,22 +212,14 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-softmax-shift`
 
-Factoring $e^c$ out of the sum inside a logarithm gives the companion
-identity for **log-sum-exp**, $\mathrm{lse}(\mathbf{z}) = \log \sum_j e^{z_j}$,
-which is the logarithm of the softmax denominator:
+从对数里面的和里提出 $e^c$，就得到 **对数和指数** 的同伴恒等式，$\mathrm{lse}(\mathbf{z}) = \log \sum_j e^{z_j}$，它是 softmax 分母的对数：
 
 $$
 \mathrm{lse}(\mathbf{z}) = c + \log \sum_{j=1}^n e^{z_j - c} .
 $$
 :eqlabel:`eq_mdl-opt-stable-lse`
 
-Both identities hold for any $c\in\mathbb{R}$, and choosing $c=\max_j z_j$
-makes both computations safe. Every shifted exponent $z_j-c$ is then at most
-$0$, so no exponential can overflow. At the same time, the largest term
-equals $e^0=1$, so the sum is guaranteed to lie in $[1,n]$ and its logarithm
-cannot underflow to $-\infty$. Let us test this on $(0, 100)$ in fp32, on the
-opening's $(1000, 1001, 1002)$ in fp64, and on $(0, 10)$ where both versions
-stay finite—do they return the exact same bits there?
+两条恒等式对任何 $c\in\mathbb{R}$ 都成立，而选取 $c=\max_j z_j$ 使两次计算都安全。每一个平移后的指数 $z_j-c$ 于是至多为 $0$，因此没有任何指数会上溢。与此同时，最大的一项等于 $e^0=1$，因此和保证落在 $[1,n]$ 里，它的对数不可能下溢到 $-\infty$。让我们在 fp32 里的 $(0, 100)$、开篇 fp64 里的 $(1000, 1001, 1002)$，以及两种版本都保持有限的 $(0, 10)$ 上检验这一点——它们在那里返回的比特是否完全相同？
 
 ```{.python .input #numerical-stability-conditioning-stable-softmax}
 def softmax_naive(z):
@@ -434,55 +244,28 @@ print('softmax(0, 10), naive minus stable, in ulps:',
       (a - b) / np.spacing(b))
 ```
 
-At $t=100$, the shifted softmax returns $(3.8\times10^{-44}, 1)$, the true
-$3.7\times10^{-44}$ rounded onto the subnormal grid with five significant
-bits left, while the direct formula returns $0$ and `NaN`. Switching to higher
-precision does not cure the problem: the logits $(1000, 1001, 1002)$ from the
-opening overflow $e^{1000}$ even in fp64, turning the direct formula into
-three `NaN`s where the shifted version cleanly returns $(0.09, 0.24, 0.67)$.
-At $t=10$, the two formulas either agree to the last bit or differ by one or
-two units in the last place (*ulps*), because real-number identities do not
-guarantee identical rounding orders. One edge case remains: the max shift
-cannot rescue non-finite logits—if an entire row is $-\infty$, then
-$c=-\infty$ and $z_j-c$ is undefined.
+在 $t=100$，平移后的 softmax 返回 $(3.8\times10^{-44}, 1)$，即真实的 $3.7\times10^{-44}$ 舍入到次正规网格上、还剩五位有效数字，而直接公式返回 $0$ 和 `NaN`。换成更高精度并不能治好这个问题：开篇的 logit $(1000, 1001, 1002)$ 即便在 fp64 里也会让 $e^{1000}$ 上溢，把直接公式变成三个 `NaN`，而平移后的版本干净地返回 $(0.09, 0.24, 0.67)$。在 $t=10$，两个公式要么一致到最后一位，要么相差一两个*末位单位*（unit in the last place, ulp），因为实数恒等式并不保证相同的舍入顺序。还剩一个边缘情形：最大值平移救不了非有限的 logit——若整行都是 $-\infty$，则 $c=-\infty$，而 $z_j-c$ 没有定义。
 
-### Bounds for Log-Sum-Exp
+### 对数和指数的界（Bounds for Log-Sum-Exp）
 
-Log-sum-exp is the log-normalizer of every exponential-family model
-(:numref:`sec_mdl-exponential-family`), and up to a single subtraction it is
-the cross-entropy loss. The shift :eqref:`eq_mdl-opt-stable-lse` immediately
-tells us how close it sits to the largest logit:
+对数和指数是每一个指数族（exponential family）模型的对数归一化子（log-normalizer）（:numref:`sec_mdl-exponential-family`），并且只差一次减法，它就是交叉熵损失。平移 :eqref:`eq_mdl-opt-stable-lse` 立刻告诉我们它离最大的 logit 有多近：
 
-**Proposition (log-sum-exp sandwich).** *For every
-$\mathbf{z} \in \mathbb{R}^n$,*
+**命题（对数和指数夹逼）。** *对每一个 $\mathbf{z} \in \mathbb{R}^n$，*
 
 $$
 \max_j z_j \;\le\; \mathrm{lse}(\mathbf{z}) \;\le\; \max_j z_j + \log n .
 $$
 
-**Proof.** Set $c = \max_j z_j$ in :eqref:`eq_mdl-opt-stable-lse`. Every
-exponential $e^{z_j - c}$ lies in $(0, 1]$ and the maximizing term equals
-$1$, so the sum lies in $[1, n]$ and its logarithm in $[0, \log n]$. Adding
-$c$ yields both bounds. $\blacksquare$
+**证明。** 在 :eqref:`eq_mdl-opt-stable-lse` 里令 $c = \max_j z_j$。每一个指数 $e^{z_j - c}$ 都落在 $(0, 1]$ 里，而取到最大值的那一项等于 $1$，因此和落在 $[1, n]$ 里，它的对数落在 $[0, \log n]$ 里。加上 $c$ 就得到两条界。$\blacksquare$
 
-Log-sum-exp is therefore a *soft maximum*. In our two-class example,
-$\mathrm{lse}(0,t)=\log(1+e^t)$ stays within $\log 2\approx0.69$ of
-$\max(0,t)$, attaining the full gap at $t=0$ where the two logits tie and
-hugging the maximum closely as $|t|$ grows
-(:numref:`fig_mdl-opt-softplus-max`).
+因此对数和指数是一个*软最大值*（soft maximum）。在我们的两类例子里，$\mathrm{lse}(0,t)=\log(1+e^t)$ 与 $\max(0,t)$ 的差距保持在 $\log 2\approx0.69$ 以内，在两个 logit 打平的 $t=0$ 处达到全部差距，并在 $|t|$ 增大时紧贴最大值（:numref:`fig_mdl-opt-softplus-max`）。
 
-![Log-sum-exp as a soft maximum: $\mathrm{lse}(0,t)=\log(1+e^t)$ stays within $\log 2$ of $\max(0,t)$, matching the sandwich bound for $n=2$. The gap peaks at $t=0$, where the two logits tie, and vanishes as $|t|$ grows.](../img/mdl-opt-softplus-max.svg)
+![作为软最大值的对数和指数：$\mathrm{lse}(0,t)=\log(1+e^t)$ 与 $\max(0,t)$ 的差距保持在 $\log 2$ 以内，与 $n=2$ 的夹逼界相符。差距在两个 logit 打平的 $t=0$ 处达到峰值，并在 $|t|$ 增大时消失。](../img/mdl-opt-softplus-max.svg)
 :label:`fig_mdl-opt-softplus-max`
 
-Moreover, its gradient is the softmax itself,
-$\partial\,\mathrm{lse}(\mathbf z)/\partial z_i=e^{z_i}/\sum_j e^{z_j}=\mathrm{softmax}(\mathbf z)_i$.
-That is why the gradient of cross-entropy with respect to the logits, for
-label $y$, simplifies to $\mathrm{softmax}(\mathbf z)-\mathbf e_y$;
-:numref:`sec_mdl-convexity` also shows that log-sum-exp is convex.
+此外，它的梯度就是 softmax 本身，$\partial\,\mathrm{lse}(\mathbf z)/\partial z_i=e^{z_i}/\sum_j e^{z_j}=\mathrm{softmax}(\mathbf z)_i$。这就是为什么交叉熵对 logit 的梯度，对标签 $y$，简化为 $\mathrm{softmax}(\mathbf z)-\mathbf e_y$；:numref:`sec_mdl-convexity` 也表明对数和指数是凸的（convex）。
 
-Subtracting the shifted log-sum-exp from the shifted logit yields the
-**log-softmax**, computing log-probabilities directly without ever forming
-the probabilities themselves:
+从平移后的 logit 减去平移后的对数和指数，就得到 **对数 softmax**（log-softmax），直接计算对数概率，而从不形成概率本身：
 
 $$
 \log \mathrm{softmax}(\mathbf{z})_i = (z_i - c) - \log \sum_{j=1}^n e^{z_j - c},
@@ -490,14 +273,7 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-log-softmax`
 
-Because we never exponentiate the final result, a tiny probability cannot
-underflow to zero before its logarithm is taken. Notice a subtle detail in
-:eqref:`eq_mdl-opt-log-softmax`: the algebraically equivalent form
-$z_i-\mathrm{lse}(\mathbf z)$ is noticeably worse in floating point, because
-it first forms the large number $\mathrm{lse}=c+\log\sum_j e^{z_j-c}$ and
-then subtracts it from the large number $z_i$. How much difference does that
-parenthesization make? Let us compare both forms in fp32 on the logits
-$(1000, 1001, 1002)$:
+因为我们从不对最终结果取指数，一个微小的概率不可能在取对数之前下溢到零。注意 :eqref:`eq_mdl-opt-log-softmax` 里一个细微之处：代数上等价的形式 $z_i-\mathrm{lse}(\mathbf z)$ 在浮点里明显更差，因为它先形成大数 $\mathrm{lse}=c+\log\sum_j e^{z_j-c}$，再从大数 $z_i$ 里减去它。这种括号写法能差多少？让我们在 fp32 里、在 logit $(1000, 1001, 1002)$ 上比较两种形式：
 
 ```{.python .input #numerical-stability-conditioning-logsumexp}
 z = np.array([1000.0, 1001.0, 1002.0], dtype=np.float32)
@@ -513,49 +289,22 @@ print(f'sum of exp(z - lse)    : {np.exp(log_p_sub).sum():.8f}')
 print(f'sum of exp((z - c) - s): {np.exp(log_p).sum():.8f}')
 ```
 
-The direct computation overflows to `inf`—as it would even in fp64, since
-$1000>709.78$, which is what turned `inf/inf` into three `NaN`s in the
-opening. The shifted value $\mathrm{lse}=1002.4076$ sits comfortably inside
-the sandwich $[1002, 1002+\log 3]$. More interestingly, the two log-softmax
-forms disagree: exponentiating $z_i-\mathrm{lse}$ gives probabilities that
-sum to $1.0000132$, whereas :eqref:`eq_mdl-opt-log-softmax` sums to
-$1.0000000$.
+直接计算上溢到 `inf`——即便在 fp64 里也会如此，因为 $1000>709.78$，而这正是开篇把 `inf/inf` 变成三个 `NaN` 的原因。平移后的值 $\mathrm{lse}=1002.4076$ 舒适地坐在夹逼 $[1002, 1002+\log 3]$ 之内。更有意思的是，两种对数 softmax 形式并不一致：对 $z_i-\mathrm{lse}$ 取指数得到的概率之和为 $1.0000132$，而 :eqref:`eq_mdl-opt-log-softmax` 之和为 $1.0000000$。
 
-Why did $z_i-\mathrm{lse}$ lose accuracy? Surprisingly, the subtraction
-itself made no error at all. Whenever two floating-point numbers lie within a
-factor of two of each other, their difference is exactly representable,
-because both are multiples of the smaller number's spacing and their
-difference needs no extra bits (Sterbenz's lemma, Exercise
-:exref:`ex_mdl-numerical-stability-conditioning-exact-subtraction`).
+$z_i-\mathrm{lse}$ 为什么丢了精度？令人惊讶的是，减法本身一点误差都没有犯。每当两个浮点数彼此相差不超过两倍，它们的差就可以精确表示，因为二者都是较小数间距的倍数，它们的差不需要额外的位（Sterbenz 引理（Sterbenz's lemma），练习 :exref:`ex_mdl-numerical-stability-conditioning-exact-subtraction`）。
 
-The error entered earlier, when $\mathrm{lse}$ was stored. Near $1002$,
-fp32 numbers are $2^{-14}\approx6.1\times10^{-5}$ apart, so the true value
-$1002.4076060$ rounds down by $1.32\times10^{-5}$. Every log-probability
-computed as $z_i-\mathrm{lse}$ is therefore $1.32\times10^{-5}$ too high,
-every resulting probability is inflated by the factor $e^{1.32\times10^{-5}}$,
-and their sum overshoots $1$ by $1.32\times10^{-5}$. An absolute error in an
-exponent turns into a relative error of the same size after exponentiation,
-and the subtraction merely exposed an error that was already sitting in its
-input—the central theme of :numref:`subsec_mdl-catastrophic-cancellation`.
+误差更早进入，是在 $\mathrm{lse}$ 被存储的时候。在 $1002$ 附近，fp32 数相距 $2^{-14}\approx6.1\times10^{-5}$，因此真实值 $1002.4076060$ 向下舍入了 $1.32\times10^{-5}$。每一个按 $z_i-\mathrm{lse}$ 算出的对数概率于是都偏高 $1.32\times10^{-5}$，每一个由此得到的概率都被因子 $e^{1.32\times10^{-5}}$ 放大，而它们的和超出 $1$ 达 $1.32\times10^{-5}$。指数上的绝对误差在取指数之后变成同样大小的相对误差，而减法只是暴露了已经坐在其输入里的误差——这正是 :numref:`subsec_mdl-catastrophic-cancellation` 的中心主题。
 
-### Cross-Entropy from Logits
+### 由 logit 计算交叉熵（Cross-Entropy from Logits）
 
-The cross-entropy loss for label $y$ is simply the negative log-softmax, so
-:eqref:`eq_mdl-opt-log-softmax` gives it directly from the logits:
+标签 $y$ 的交叉熵损失就是负的对数 softmax，因此 :eqref:`eq_mdl-opt-log-softmax` 直接从 logit 给出它：
 
 $$
 -\log \mathrm{softmax}(\mathbf{z})_y = \mathrm{lse}(\mathbf{z}) - z_y .
 $$
 :eqlabel:`eq_mdl-opt-ce-from-logits`
 
-Computing the loss this way requires one stable log-sum-exp and one
-subtraction, without ever forming a probability. On our running example, the
-loss for class $0$ is $\mathrm{lse}(0,t)-0=\log(1+e^t)$. If we instead
-compute probabilities first, the true-class probability
-$e^{-t}/(1+e^{-t})\approx e^{-t}$ drops below fp32's normal range once
-$t>87.3$ and underflows completely to zero near $t=104$, sending its negative
-logarithm to $\infty$. Let us compare the two routes using the library's
-built-in functions, with $t=103$ and $104$ straddling that cliff:
+这样计算损失需要一次稳定的对数和指数和一次减法，而从不形成概率。在我们的贯穿例子里，类别 $0$ 的损失是 $\mathrm{lse}(0,t)-0=\log(1+e^t)$。若我们改为先计算概率，真实类别的概率 $e^{-t}/(1+e^{-t})\approx e^{-t}$ 一旦 $t>87.3$ 就掉到 fp32 的正规范围以下，并在 $t=104$ 附近完全下溢到零，把它的负对数送到 $\infty$。让我们用库的内置函数比较这两条路线，取跨过那道悬崖的 $t=103$ 和 $104$：
 
 ```{.python .input #numerical-stability-conditioning-cross-entropy}
 #@tab mxnet
@@ -606,84 +355,44 @@ for t in [20.0, 60.0, 103.0, 104.0]:
     print(f'{t:5.0f}  {float(from_logits[0]):15.4f}  {float(from_probs):15.4f}')
 ```
 
-Computed directly from logits, the loss equals $t$ in every row, and the
-probability route matches it at $t=20$ and $60$. At $t=103$, however, the
-probability $e^{-103}$ falls into the subnormal range, and what happens next
-depends on how the library handles subnormal numbers.
+直接从 logit 计算时，每一行的损失都等于 $t$，而概率路线在 $t=20$ 和 $60$ 与它相符。然而在 $t=103$，概率 $e^{-103}$ 落入次正规范围，接下来发生什么取决于库如何处理次正规数。
 
 :begin_tab:`mxnet`
-MXNet's exponential flushes subnormal results to $0$, so the probability
-becomes $0$ and the loss jumps to `inf` already at $t=103$ as well as $104$.
+MXNet 的指数把次正规结果冲刷成 $0$，因此概率变成 $0$，损失在 $t=103$ 以及 $104$ 都已经跳到 `inf`。
 :end_tab:
 
 :begin_tab:`pytorch`
-PyTorch preserves subnormals: $e^{-103}\approx1.32\times2^{-149}$ rounds to
-the smallest fp32 subnormal, $2^{-149}$. Only a single significant bit
-survives, so the loss reads $149\log 2=103.2789$—wrong in the first decimal
-place with no warning. At $t=104$, $e^{-104}<2^{-150}$ rounds to $0$, and
-the loss becomes `inf`.
+PyTorch 保留次正规数：$e^{-103}\approx1.32\times2^{-149}$ 舍入到最小的 fp32 次正规数 $2^{-149}$。只剩一位有效位，因此损失读作 $149\log 2=103.2789$——在第一位小数上就错了，而且没有任何警告。在 $t=104$，$e^{-104}<2^{-150}$ 舍入到 $0$，损失变成 `inf`。
 :end_tab:
 
 :begin_tab:`tensorflow`
-TensorFlow's softmax flushes subnormals to zero, producing `inf` at both
-$t=103$ and $104$. The rightmost column shows that Keras masks the same
-failure rather than signaling it: with `from_logits=False`, it clips
-probabilities to $[10^{-7}, 1-10^{-7}]$ before taking the logarithm and
-returns $16.1181=-\log 10^{-7}$ for every $t$ above about $16$—a flat loss,
-and hence a zero gradient, that ignores the model's logits.
+TensorFlow 的 softmax 把次正规数冲刷到零，在 $t=103$ 和 $104$ 都产生 `inf`。最右一列表明，Keras 掩盖了同样的失败，而不是发出信号：在 `from_logits=False` 时，它在取对数之前把概率裁剪到 $[10^{-7}, 1-10^{-7}]$，并对大约 $16$ 以上的每一个 $t$ 返回 $16.1181=-\log 10^{-7}$——一个平坦的损失，因而梯度为零，完全无视模型的 logit。
 :end_tab:
 
 :begin_tab:`jax`
-XLA runs compiled operations with subnormals flushed to zero, so the
-probability becomes $0$ and the loss jumps to `inf` at both $t=103$ and $104$.
+XLA 在编译后的运算里把次正规数冲刷到零，因此概率变成 $0$，损失在 $t=103$ 和 $104$ 都跳到 `inf`。
 :end_tab:
 
-The practical takeaway is simple: keep losses, likelihoods, and posteriors
-in log space until you actually need a probability. The fused loss in
-:numref:`subsec_softmax-implementation-revisited` implements
-:eqref:`eq_mdl-opt-ce-from-logits` for this reason,
-:numref:`sec_mdl-information_theory` interprets what cross-entropy measures,
-and :numref:`sec_mdl-naive_bayes` sums hundreds of per-pixel
-log-probabilities to avoid the same underflow.
+实践上的要点很简单：在你真正需要一个概率之前，把损失、似然（likelihood）和后验（posterior）留在对数空间里。:numref:`subsec_softmax-implementation-revisited` 里的融合损失正是为此实现 :eqref:`eq_mdl-opt-ce-from-logits`，:numref:`sec_mdl-information_theory` 解释交叉熵度量什么，而 :numref:`sec_mdl-naive_bayes` 把数百个逐像素对数概率加起来，以避免同样的下溢。
 
-## Catastrophic Cancellation
+## 灾难性相消（Catastrophic Cancellation）
 :label:`subsec_mdl-catastrophic-cancellation`
 
-### The Condition Number of a Function
+### 函数的条件数（The Condition Number of a Function）
 :label:`subsec_mdl-relative-condition-number`
 
-In fp32, evaluating $\log(1+x)$ at $x=10^{-8}$ returns $0$—a relative error
-of 100%—whereas the library function `log1p` returns $10^{-8}$. Is
-$\log(1+x)$ near $x=0$ inherently hard to compute, or is the formula to
-blame? To answer questions like this systematically, we need a quantity that
-measures how strongly a function amplifies errors in its input, independent
-of any particular algorithm.
+在 fp32 里，在 $x=10^{-8}$ 处求 $\log(1+x)$ 返回 $0$——相对误差 100%——而库函数 `log1p` 返回 $10^{-8}$。$\log(1+x)$ 在 $x=0$ 附近本身就难算，还是公式该受责备？要系统地回答这类问题，我们需要一个量，它度量一个函数把输入误差放大得多厉害，并且与任何特定算法无关。
 
-The **relative condition number** of a differentiable function $f$ at a point
-$x$ with $f(x)\ne0$ is the factor by which a small relative perturbation in
-$x$ turns into a relative perturbation in $f(x)$. Perturbing $x$ to
-$x(1+\delta)$ changes the output, to first order, to
-$f(x(1+\delta))\approx f(x)+xf'(x)\,\delta$. Dividing the change by $f(x)$
-gives the amplification factor
+可微函数 $f$ 在满足 $f(x)\ne0$ 的点 $x$ 处的**相对条件数**（relative condition number），是 $x$ 的一个小相对扰动变成 $f(x)$ 的相对扰动时所乘的因子。把 $x$ 扰动到 $x(1+\delta)$，在一阶上把输出变成 $f(x(1+\delta))\approx f(x)+xf'(x)\,\delta$。把这一变化除以 $f(x)$，得到放大因子
 
 $$
 \kappa_f(x)=\left|\frac{x\,f'(x)}{f(x)}\right| .
 $$
 :eqlabel:`eq_mdl-opt-kappa-f`
 
-For example, the exponential has $\kappa_f(x)=|x|$: at $x=88$, an input error
-of one unit roundoff becomes $88$ units in the output. That is the exact
-mechanism we just saw in the log-softmax cell, where an absolute error in an
-exponent became a relative error of the same size in the probability. Notice
-that $\kappa_f$ is a first-order property of the exact mathematical function.
-It says nothing about how $f$ is evaluated, and it breaks down where
-$f(x)=0$, since relative error is undefined there.
+例如，指数函数有 $\kappa_f(x)=|x|$：在 $x=88$，一个单位舍入的输入误差变成输出里的 $88$ 个单位。这正是我们刚在对数 softmax 单元格里看到的机制：指数上的绝对误差变成概率里同样大小的相对误差。注意，$\kappa_f$ 是精确数学函数的一阶性质。它丝毫不谈 $f$ 如何被求值，并且在 $f(x)=0$ 处失效，因为那里相对误差没有定义。
 
-Subtraction takes two inputs, and the same first-order reasoning applies to
-both. Suppose $\hat a=a(1+\delta_a)$ and $\hat b=b(1+\delta_b)$ carry
-relative errors $|\delta_a|,|\delta_b|\le u$, and suppose the subtraction
-itself is exact. Then $\hat a-\hat b=(a-b)+(a\delta_a-b\delta_b)$, so the
-triangle inequality bounds the relative error of the difference by
+减法有两个输入，同样的一阶推理对二者都适用。假设 $\hat a=a(1+\delta_a)$ 与 $\hat b=b(1+\delta_b)$ 带着相对误差 $|\delta_a|,|\delta_b|\le u$，并假设减法本身是精确的。则 $\hat a-\hat b=(a-b)+(a\delta_a-b\delta_b)$，因此三角不等式把差的相对误差界为
 
 $$
 \frac{|(\hat a-\hat b)-(a-b)|}{|a-b|}
@@ -692,46 +401,24 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-cancellation-factor`
 
-The factor $(|a|+|b|)/|a-b|$ is subtraction's condition number, and it blows
-up whenever $a\approx b$. Subtracting two nearly equal numbers that already
-carry rounding errors is called **catastrophic cancellation**: the accurate
-leading digits cancel out, promoting the noise in the trailing digits into
-the leading digits of the answer. For reference, the table below collects the
-condition numbers of several common problems:
+因子 $(|a|+|b|)/|a-b|$ 是减法的条件数，并且每当 $a\approx b$ 时它就会爆炸。把两个已经带着舍入误差、又几乎相等的数相减，称为**灾难性相消**（catastrophic cancellation）：准确的前导数字互相抵消，把尾随数字里的噪声提升成答案的前导数字。作为参考，下表收集了若干常见问题的条件数：
 
-| problem | $\kappa_f$ | regime |
+| 问题 | $\kappa_f$ | 敏感区域 |
 |----|----|----|
-| $a-b$ | $(\lvert a\rvert+\lvert b\rvert)/\lvert a-b\rvert$ | large when $a\approx b$ |
-| $\log(1+x)$ | $x/((1+x)\log(1+x))$ | $1.000$ at $x=10^{-8}$, $0.82$ at $x=0.5$ |
-| $e^x$ | $\lvert x\rvert$ | large for large $\lvert x\rvert$ |
-| $1-\cos x$ | $x\sin x/(1-\cos x)$ | tends to $2$ as $x\to0$ |
-| $\sqrt x$ | $1/2$ | always |
-| variance of data with mean $m$, spread $s$ | at most $2(1+\lvert m\rvert/s)$ | derived below |
+| $a-b$ | $(\lvert a\rvert+\lvert b\rvert)/\lvert a-b\rvert$ | 当 $a\approx b$ 时很大 |
+| $\log(1+x)$ | $x/((1+x)\log(1+x))$ | 在 $x=10^{-8}$ 为 $1.000$，在 $x=0.5$ 为 $0.82$ |
+| $e^x$ | $\lvert x\rvert$ | 对很大的 $\lvert x\rvert$ 很大 |
+| $1-\cos x$ | $x\sin x/(1-\cos x)$ | 当 $x\to0$ 时趋于 $2$ |
+| $\sqrt x$ | $1/2$ | 始终如此 |
+| 均值为 $m$、散布为 $s$ 的数据的方差 | 至多 $2(1+\lvert m\rvert/s)$ | 下文推导 |
 
-The second row settles our opening question: $\log(1+x)$ near $x=0$ is
-completely well conditioned ($\kappa_f\approx 1$). The naive algorithm
-`log(1 + x)` fails because it takes a detour through an ill-conditioned
-intermediate step. It first forms $y=1+x$ and then evaluates $\log y$ at
-$y\approx 1$, where the logarithm has
-$\kappa_{\log}(y)=1/|\log y|\approx 1/x=10^8$. Rounding $1+x$ introduces a
-relative error of order $u$ in $y$, which $\log$ magnifies by $10^8$—more
-than 100% in fp32. By contrast, `log1p` is written so that the rounding error
-of $1+x$ never enters the result; for tiny $x$, it simply returns $x$.
+第二行解决了我们开篇的问题：$\log(1+x)$ 在 $x=0$ 附近完全良态（$\kappa_f\approx 1$）。朴素算法 `log(1 + x)` 失败，是因为它绕经一个病态的中间步骤。它先形成 $y=1+x$，再在 $y\approx 1$ 处求 $\log y$，而那里对数有 $\kappa_{\log}(y)=1/|\log y|\approx 1/x=10^8$。舍入 $1+x$ 在 $y$ 里引入数量级为 $u$ 的相对误差，再被 $\log$ 放大 $10^8$ 倍——在 fp32 里超过 100%。相比之下，`log1p` 写得使 $1+x$ 的舍入误差从不进入结果；对微小的 $x$，它干脆返回 $x$。
 
-This gives us the organizing principle of the entire section: *an unstable
-algorithm routes a well-conditioned problem through an ill-conditioned
-intermediate step.* Whenever $\kappa_f$ is small and the computed answer is
-bad, the algorithm is at fault and we should rewrite it. Whenever $\kappa_f$
-itself is large, no algorithm can rescue the answer—we must change the
-problem instead, which is the subject of
-:numref:`subsec_mdl-conditioning-revisited`.
+这给出整节的组织原则：*不稳定算法会把一个良态问题绕经一个病态中间步骤。* 每当 $\kappa_f$ 很小而算得的答案很差，算法就有过错，我们应当改写它。每当 $\kappa_f$ 本身很大，没有任何算法能挽救答案——我们必须改问题本身，这是 :numref:`subsec_mdl-conditioning-revisited` 的主题。
 
-### Subtraction of Nearly Equal Numbers
+### 几乎相等的数相减（Subtraction of Nearly Equal Numbers）
 
-Let us test this in code. The cell below repeats the $\log(1+x)$ experiment
-and then subtracts two fp32 numbers that agree in their first seven decimal
-digits, $1.0002344$ and $1.0002341$, whose true difference is
-$3.0\times10^{-7}$:
+让我们在代码里检验这一点。下面的单元格重复 $\log(1+x)$ 实验，然后把两个在前七位十进制数字上一致的 fp32 数相减，$1.0002344$ 与 $1.0002341$，它们的真实差是 $3.0\times10^{-7}$：
 
 ```{.python .input #numerical-stability-conditioning-log1p}
 x = np.float32(1e-8)
@@ -744,45 +431,18 @@ print('float64: log(1 + 1e-20) =', np.log(1 + 1e-20),
       '  log1p(1e-20) =', np.log1p(1e-20))
 ```
 
-Between $1$ and $2$, every fp32 difference is an integer multiple of
-$\varepsilon_{\mathrm{mach}}=1.19\times10^{-7}$, and the true difference
-$3.0\times10^{-7}$ does not fall on that grid. The subtraction returned two
-ulps, $2.38\times10^{-7}$ (20% too small), yet once again it committed no error
-of its own. The inputs were stored as $1.0002343655$ and $1.0002341270$, and
-their exact difference is what the cell printed; the error was already baked
-into the stored inputs. Here the cancellation factor
-:eqref:`eq_mdl-opt-cancellation-factor` is
-$2.0005/(3\times10^{-7})\approx7\times10^6$. Multiplied by
-$u\approx6\times10^{-8}$, it allows a relative error of up to $0.4$, and the
-observed $0.2$ falls squarely inside the bound.
+在 $1$ 与 $2$ 之间，每一个 fp32 差都是 $\varepsilon_{\mathrm{mach}}=1.19\times10^{-7}$ 的整数倍，而真实差 $3.0\times10^{-7}$ 并不落在那张网格上。减法返回了两个末位单位，$2.38\times10^{-7}$（偏小 20%），然而它再一次没有犯自己的误差。输入被存成 $1.0002343655$ 与 $1.0002341270$，它们的精确差就是单元格打印的那个；误差已经烤进存储的输入里。这里相消因子 :eqref:`eq_mdl-opt-cancellation-factor` 是 $2.0005/(3\times10^{-7})\approx7\times10^6$。乘以 $u\approx6\times10^{-8}$，它允许高达 $0.4$ 的相对误差，而观察到的 $0.2$ 稳稳落在界内。
 
-The same cancellation appears in $\log(1+x)$ and $e^x-1$ near $0$ (where
-`log1p` and `expm1` avoid it), in $1-\cos x$ near $0$ (rewritten as
-$2\sin^2(x/2)$), and in the quadratic formula when $b^2\gg 4|ac|$ (Exercise
-:exref:`ex_mdl-numerical-stability-conditioning-blame`). In every one of
-these cases, an algebraic rewrite removes the offending subtraction.
+同样的相消出现在 $0$ 附近的 $\log(1+x)$ 与 $e^x-1$（那里 `log1p` 与 `expm1` 避开它）、$0$ 附近的 $1-\cos x$（改写成 $2\sin^2(x/2)$），以及当 $b^2\gg 4|ac|$ 时的二次公式（练习 :exref:`ex_mdl-numerical-stability-conditioning-blame`）。在这些情形的每一个里，一次代数改写都去掉了那个惹事的减法。
 
-Finite differences are the one place where we cannot eliminate the
-subtraction and must settle for a compromise. A numerical gradient check
-compares automatic differentiation against the forward difference
-$(f(x+h)-f(x))/h$. How small should we make the step $h$? By Taylor's
-theorem, the mathematical truncation error is about $\tfrac h2|f''(x)|$,
-which shrinks as $h\to 0$. Meanwhile, each function evaluation carries a
-rounding error of roughly $u|f(x)|$, and dividing their difference by $h$
-magnifies that error to about $2u|f(x)|/h$, which blows up as $h\to 0$. The
-total error is minimized where the two terms balance, at
+有限差分（finite difference）是我们无法消除减法、只能接受折中的那一处。数值梯度检验把自动微分（automatic differentiation）与前向差分（forward difference） $(f(x+h)-f(x))/h$ 相比较。步长 $h$ 应当取多小？由泰勒定理（Taylor's theorem），数学上的截断误差（truncation error）大约是 $\tfrac h2|f''(x)|$，它随 $h\to 0$ 而缩小。与此同时，每一次函数求值带着大约 $u|f(x)|$ 的舍入误差，把它们的差除以 $h$ 会把该误差放大到大约 $2u|f(x)|/h$，它随 $h\to 0$ 而爆炸。总误差在两项平衡处取到最小，即
 
 $$
 h^\star=2\sqrt{\frac{u\,|f(x)|}{|f''(x)|}},
 \qquad \textrm{with error about } 2\sqrt{u\,|f(x)f''(x)|} .
 $$
 
-Because the optimal error scales as $\sqrt{u}$, the best possible forward
-difference keeps only about half of the format's digits. For $f=\sin$ at
-$x=1$, this predicts $h^\star\approx2\times10^{-8}$ (error
-$1.8\times10^{-8}$) in fp64 and $h^\star\approx5\times10^{-4}$ in fp32. Let
-us sweep $h$ from $10^{-2}$ down to $10^{-12}$ in both formats to see the
-trade-off directly:
+因为最优误差按 $\sqrt{u}$ 缩放，最好的前向差分只保住格式大约一半的位数。对 $x=1$ 处的 $f=\sin$，这预测 fp64 里 $h^\star\approx2\times10^{-8}$（误差 $1.8\times10^{-8}$），fp32 里 $h^\star\approx5\times10^{-4}$。让我们在两种格式里把 $h$ 从 $10^{-2}$ 扫到 $10^{-12}$，直接看见这一取舍：
 
 ```{.python .input #mdl-numerical-stability-conditioning-subtraction-of-nearly-equal-numbers-1}
 print('      h   error in fp64   error in fp32')
@@ -792,74 +452,32 @@ for h in 10.0 ** -np.arange(2, 13):
     print(f'{h:7.0e}  {err[0]:14.1e}  {err[1]:14.1e}')
 ```
 
-In fp64, the error drops linearly with $h$ from $4\times10^{-3}$ at
-$h=10^{-2}$ (where truncation dominates) down to roughly $10^{-8}$ near
-$h=10^{-8}$ (the exact value at any single $h$ fluctuates with rounding
-noise), and then climbs back to $4\times10^{-5}$ at $h=10^{-12}$ as
-cancellation takes over. In fp32, the sweet spot at $h=10^{-3}$ to $10^{-4}$
-leaves only about three correct digits; from $h=10^{-8}$ downward, $1+h$
-rounds straight to $1$, making the difference quotient $0$ and the error
-equal to the entire derivative, $\cos 1=0.54$. That is why numerical gradient
-checks should always run in fp64.
+在 fp64 里，误差从 $h=10^{-2}$ 处的 $4\times10^{-3}$（那里截断占主导）随 $h$ 线性下降，到 $h=10^{-8}$ 附近大约 $10^{-8}$（任何一个单独 $h$ 上的精确值会随舍入噪声起伏），然后在 $h=10^{-12}$ 处随着相消接管而爬回 $4\times10^{-5}$。在 fp32 里，$h=10^{-3}$ 到 $10^{-4}$ 的甜点只留下大约三位正确数字；从 $h=10^{-8}$ 往下，$1+h$ 直接舍入到 $1$，使差商为 $0$，误差等于整个导数 $\cos 1=0.54$。这就是为什么数值梯度检验应当总是在 fp64 里跑。
 
-Notice, too, that switching to higher precision never cures cancellation—it
-merely pushes the failure to smaller inputs. The last line of the earlier
-`log1p` cell showed `log(1 + 1e-20)` returning $0$ in fp64 just as fp32 did
-at $10^{-8}$, while `log1p` stayed accurate in both. Reformulating the
-expression removes the ill-conditioned step itself :cite:`Higham.2002`.
+也请注意，换成更高精度从不治好相消——它只是把失败推到更小的输入。更早那个 `log1p` 单元格的最后一行表明，`log(1 + 1e-20)` 在 fp64 里返回 $0$，正如 fp32 在 $10^{-8}$ 处所做的那样，而 `log1p` 在两种格式里都保持准确。重新表述表达式，去掉的是那个病态步骤本身 :cite:`Higham.2002`。
 
-### One-Pass Variance
+### 单遍方差（One-Pass Variance）
 
-Catastrophic cancellation also hides inside formulas that look completely
-innocent. Computing a sample variance is the classic example—and it matters
-directly in deep learning, where normalization layers and data-preprocessing
-pipelines compute variances continuously.
+灾难性相消也藏在看起来完全无辜的公式里。计算样本方差是经典例子——并且它直接关系到深度学习，那里归一化层（normalization layer）与数据预处理流水线不停地计算方差。
 
-For data $x_1,\ldots,x_N$ with mean $m$ and standard deviation $s$, the
-textbook identity
+对均值为 $m$、标准差（standard deviation）为 $s$ 的数据 $x_1,\ldots,x_N$，教科书恒等式
 
 $$
 \frac1N\sum_{i=1}^N(x_i-m)^2 = \frac1N\sum_{i=1}^N x_i^2 - m^2 ,
 $$
 
-tempts us to compute the variance in a single pass by accumulating only the
-sums of $x_i$ and $x_i^2$. In exact arithmetic the identity is flawless; in
-floating point it is a trap. Whenever $s\ll|m|$, both terms on the right sit
-near $m^2$ while their difference is $s^2$, so the cancellation factor
-:eqref:`eq_mdl-opt-cancellation-factor` is roughly $2m^2/s^2$. For $m=10^9$
-and $s=1$, that factor reaches $2\times10^{18}$—two orders of magnitude
-larger than the $10^{16}$ that fp64 can absorb.
+诱使我们只累加 $x_i$ 与 $x_i^2$ 的和，在单遍里计算方差。在精确算术里这条恒等式无懈可击；在浮点里它是一个陷阱。每当 $s\ll|m|$，右边两项都坐在 $m^2$ 附近，而它们的差是 $s^2$，因此相消因子 :eqref:`eq_mdl-opt-cancellation-factor` 大约是 $2m^2/s^2$。对 $m=10^9$ 与 $s=1$，该因子达到 $2\times10^{18}$——比 fp64 所能吸收的 $10^{16}$ 还大两个数量级。
 
-How much of this loss is forced by the problem itself? Let us check the
-condition number of the variance. Perturb each input $x_i$ by a relative
-error $\delta_i$ with $|\delta_i|\le u$, replacing $x_i$ by
-$x_i+x_i\delta_i$. The derivative of the variance with respect to $x_i$ is
-$\tfrac2N(x_i-m)$, because the induced change in $m$ multiplies
-$\sum_i(x_i-m)=0$. Writing $x_i=(x_i-m)+m$, the first-order change in the
-variance is therefore
+这份损失里有多少是问题本身逼出来的？让我们检查方差的条件数。把每一个输入 $x_i$ 扰动一个相对误差 $\delta_i$，满足 $|\delta_i|\le u$，把 $x_i$ 换成 $x_i+x_i\delta_i$。方差对 $x_i$ 的导数是 $\tfrac2N(x_i-m)$，因为 $m$ 的诱导变化乘上 $\sum_i(x_i-m)=0$。写成 $x_i=(x_i-m)+m$，方差的一阶变化因此是
 
 $$
 \frac2N\sum_{i=1}^N(x_i-m)\,x_i\delta_i
 =\frac2N\sum_{i=1}^N(x_i-m)^2\delta_i+\frac{2m}N\sum_{i=1}^N(x_i-m)\,\delta_i .
 $$
 
-The first sum has magnitude at most $2s^2 u$. By the Cauchy–Schwarz
-inequality, the second has magnitude at most
-$2|m|u\cdot\frac1N\sum_i|x_i-m|\le 2|m|s\,u$. Dividing by $s^2$ shows that
-the relative condition number of the variance is at most
-$2(1+|m|/s)\approx 2|m|/s$, or about $2\times10^9$ here (choosing
-$\delta_i=u\,\mathrm{sign}(x_i-m)$ gives $1.6\,|m|/s$ for Gaussian data).
-The problem itself therefore permits an error of only
-$2\times10^9 u\approx 2\times10^{-7}$—about seven accurate digits. The naive
-one-pass formula, by contrast, suffers an error of order $(m/s)^2 u$: it
-*squares* the condition number, just as the normal equations will square the
-condition number of a matrix in :numref:`subsec_mdl-conditioning-revisited`.
+第一个和的大小至多为 $2s^2 u$。由柯西–施瓦茨不等式（Cauchy–Schwarz inequality），第二个的大小至多为 $2|m|u\cdot\frac1N\sum_i|x_i-m|\le 2|m|s\,u$。除以 $s^2$ 表明，方差的相对条件数至多为 $2(1+|m|/s)\approx 2|m|/s$，在这里大约是 $2\times10^9$（选取 $\delta_i=u\,\mathrm{sign}(x_i-m)$，对高斯数据给出 $1.6\,|m|/s$）。因此问题本身只允许 $2\times10^9 u\approx 2\times10^{-7}$ 的误差——大约七位准确数字。相比之下，朴素的单遍公式遭受数量级为 $(m/s)^2 u$ 的误差：它把条件数*平方*，正如正规方程（normal equations）将在 :numref:`subsec_mdl-conditioning-revisited` 里把矩阵的条件数平方。
 
-A stable one-pass algorithm keeps all deviations at the scale $s$ rather than
-$m^2$. :citet:`Welford.1962` maintains a running mean $m_k$ and a running sum
-of *centered* squares $M_k = \sum_{i \le k} (x_i - m_k)^2$, updating both
-from the deviation $d_k=x_k-m_{k-1}$ of each new sample from the previous
-mean:
+一个稳定的单遍算法把所有偏差保持在尺度 $s$ 上，而不是 $m^2$。:citet:`Welford.1962` 维护一个运行均值 $m_k$ 和一个*中心化*平方的运行和 $M_k = \sum_{i \le k} (x_i - m_k)^2$，并用每一个新样本相对先前均值的偏差 $d_k=x_k-m_{k-1}$ 更新二者：
 
 $$
 m_k = m_{k-1} + \frac{d_k}{k},
@@ -868,13 +486,9 @@ M_k = M_{k-1} + d_k\,(x_k - m_k).
 $$
 :eqlabel:`eq_mdl-opt-welford`
 
-Notice the asymmetry in the update of $M_k$: it multiplies the deviation from
-the *old* mean by the deviation from the *new* mean. That asymmetry is
-precisely what makes the recursion exact:
+注意 $M_k$ 更新里的不对称：它把相对*旧*均值的偏差乘以相对*新*均值的偏差。正是这种不对称使递推精确：
 
-**Proposition (Welford's recursion).** *With $m_0 = M_0 = 0$, the
-recursions :eqref:`eq_mdl-opt-welford` satisfy, for every $k \ge 1$ and in
-exact arithmetic,*
+**命题（Welford 递推）。** *取 $m_0 = M_0 = 0$，递推 :eqref:`eq_mdl-opt-welford` 对每一个 $k \ge 1$，在精确算术里满足*
 
 $$
 m_k = \frac{1}{k} \sum_{i=1}^k x_i,
@@ -882,10 +496,7 @@ m_k = \frac{1}{k} \sum_{i=1}^k x_i,
 M_k = \sum_{i=1}^k (x_i - m_k)^2 .
 $$
 
-**Proof.** The mean identity $k\, m_k = (k-1)\, m_{k-1} + x_k$ follows
-immediately from the first recursion. For $M_k$, we induct on $k$. Using
-$m_k - m_{k-1} = d_k/k$ and $x_k - m_k = d_k\,(k-1)/k$, we split off the
-$k$-th term and recenter the first $k-1$ terms around $m_{k-1}$:
+**证明。** 均值恒等式 $k\, m_k = (k-1)\, m_{k-1} + x_k$ 立刻由第一条递推得出。对 $M_k$，我们对 $k$ 归纳。利用 $m_k - m_{k-1} = d_k/k$ 与 $x_k - m_k = d_k\,(k-1)/k$，我们拆出第 $k$ 项，并把前 $k-1$ 项重新中心化到 $m_{k-1}$ 周围：
 
 $$
 \begin{aligned}
@@ -895,29 +506,11 @@ $$
 \end{aligned}
 $$
 
-The cross term vanishes because $\sum_{i \le k-1} (x_i - m_{k-1}) = 0$, and
-the inductive hypothesis identifies the first sum as $M_{k-1}$. Combining the
-remaining two terms gives
-$\frac{k-1}{k}\,d_k^2 = d_k \cdot d_k\frac{k-1}{k} = d_k(x_k - m_k)$, which
-is exactly what the recursion adds. $\blacksquare$
+交叉项消失，因为 $\sum_{i \le k-1} (x_i - m_{k-1}) = 0$，而归纳假设把第一个和认作 $M_{k-1}$。把剩下两项合起来得到 $\frac{k-1}{k}\,d_k^2 = d_k \cdot d_k\frac{k-1}{k} = d_k(x_k - m_k)$，这正是递推所加上的。$\blacksquare$
 
-Proving that Welford's recursion also stays accurate in floating point is the
-harder step, and we sketch only the intuition here (see :citet:`Higham.2002`
-for the full analysis). At first glance, Welford's update still subtracts
-large numbers, since $x_k$ and $m_{k-1}$ both sit near $10^9$. By Sterbenz's
-lemma, however, that subtraction is exact, and $x_k$ is exact input data, so
-the only error in $d_k$ comes from the running mean—at most a few dozen ulps
-at $|m|$ over $10^5$ steps. Every quantity added into $M_k$ is therefore a
-deviation of scale $s$, so rounding errors in the updates enter relative to
-$s^2$ rather than $m^2$. Even a constant offset $\varepsilon$ in the mean
-shifts a centered sum of squares only by $N\varepsilon^2$, because the
-first-order term multiplies $\sum_i(x_i-m)=0$. In practice, Welford's error
-matches the problem's own sensitivity, $u|m|/s\approx 1.1\times10^{-7}$,
-whereas the naive one-pass formula suffers an error of
-$(m/s)^2 u\approx 100$.
+证明 Welford 递推在浮点里也保持准确是更难的一步，这里我们只勾勒直觉（完整分析见 :citet:`Higham.2002`）。乍一看，Welford 的更新仍在减大数，因为 $x_k$ 与 $m_{k-1}$ 都坐在 $10^9$ 附近。然而由 Sterbenz 引理，那次减法是精确的，而 $x_k$ 是精确的输入数据，因此 $d_k$ 里唯一的误差来自运行均值——在 $10^5$ 步上，在 $|m|$ 处至多几十个末位单位。因此加进 $M_k$ 的每一个量都是尺度为 $s$ 的偏差，于是更新里的舍入误差相对 $s^2$ 进入，而不是相对 $m^2$。即便均值里有一个常数偏移 $\varepsilon$，也只把中心化平方和移动 $N\varepsilon^2$，因为一阶项乘上 $\sum_i(x_i-m)=0$。在实践中，Welford 的误差与问题自身的敏感性相符，$u|m|/s\approx 1.1\times10^{-7}$，而朴素的单遍公式遭受 $(m/s)^2 u\approx 100$ 的误差。
 
-Let us compare all three methods—naive one-pass, Welford, and a two-pass
-reference—on $10^5$ fp64 samples with mean $10^9$ and variance $1$:
+让我们在 $10^5$ 个均值为 $10^9$、方差为 $1$ 的 fp64 样本上，比较全部三种方法——朴素单遍、Welford，以及一个两遍参考：
 
 ```{.python .input #numerical-stability-conditioning-welford}
 rng = np.random.default_rng()
@@ -940,45 +533,20 @@ print(f'Welford vs two-pass   : {abs(welford - two_pass) / two_pass:.1e} relativ
 print('float64 gap near 1e18 :', np.spacing(1e18))
 ```
 
-The naive one-pass estimate comes out as an exact multiple of $128$ (typically
-$0$, $\pm128$, or $\pm256$), nowhere near the true variance $1$, and frequently
-negative. Why $128$? Both $\frac1N\sum x_i^2$ and $m^2$ lie in
-$[2^{59}, 2^{60})$, where adjacent fp64 numbers are $2^{59-52}=128$ apart, so
-their difference can only be a multiple of $128$: our predicted error of
-about $100$, quantized to the grid. Welford's recursion, on the other hand,
-matches the two-pass reference to at least seven digits—and often eight or
-nine, because rounding errors of opposite signs partly cancel across the sum.
+朴素的单遍估计出来是 $128$ 的精确倍数（通常是 $0$、$\pm128$ 或 $\pm256$），离真实方差 $1$ 很远，并且常常为负。为什么是 $128$？$\frac1N\sum x_i^2$ 与 $m^2$ 都落在 $[2^{59}, 2^{60})$ 里，那里相邻的 fp64 数相距 $2^{59-52}=128$，因此它们的差只能是 $128$ 的倍数：我们预测的大约 $100$ 的误差，被量化到网格上。另一方面，Welford 递推与两遍参考至少相符到七位——并且常常八位或九位，因为符号相反的舍入误差在求和中部分相消。
 
-The same caution applies whenever a variance is accumulated in one pass, such
-as computing streaming statistics over a dataset. (The running moments that
-batch normalization maintains for inference are exponential moving averages,
-:numref:`sec_batch_norm`, which do not subtract large running sums.)
+每当方差在单遍里被累加，同样的谨慎都适用，例如在数据集上计算流式统计量。（批量归一化（batch normalization）为推理（inference）维护的运行矩是指数移动平均（exponential moving average），:numref:`sec_batch_norm`，它们并不把很大的运行和相减。）
 
-### Summation Order
+### 求和顺序（Summation Order）
 
-Both the naive variance and the two-pass reference sum $10^5$ numbers, and in
-floating point the order of addition matters. Each addition introduces a
-factor $(1+\delta_k)$, so in a plain left-to-right sum the first term passes
-through all $n-1$ roundings. To first order in $u$, a left-to-right sum
-satisfies
+朴素方差与两遍参考都对 $10^5$ 个数求和，而在浮点里加法的顺序要紧。每一次加法引入一个因子 $(1+\delta_k)$，因此在朴素的从左到右求和里，第一项要穿过全部 $n-1$ 次舍入。在 $u$ 的一阶上，从左到右的和满足
 
 $$
 \Bigl|\mathrm{fl}\Bigl(\sum_{i=1}^n x_i\Bigr)-\sum_{i=1}^n x_i\Bigr|
 \le(n-1)\,u\sum_{i=1}^n|x_i| .
 $$
 
-Because early terms accumulate the rounding error of every subsequent
-addition, the worst-case error grows linearly with $n$. *Pairwise* summation
-avoids this by recursively summing the two halves of the array, so every term
-passes through only $\log_2 n$ additions and the bound shrinks to
-$u\log_2 n\sum_i|x_i|$; NumPy's `sum` uses a blocked version of this idea.
-Kahan's compensated summation goes one step further, carrying each addition's
-rounding error in a running correction variable to achieve an error bound
-independent of $n$ (Exercise
-:exref:`ex_mdl-numerical-stability-conditioning-summation-error-growth`). Let
-us add $10^7$ copies of fp32's $0.1$ (whose stored value is
-$0.100000001490\ldots$) both left to right and pairwise, padding the pairwise
-array with zeros to $2^{24}$ entries and repeatedly adding adjacent pairs:
+因为早先的项累积每一次后续加法的舍入误差，最坏情形误差随 $n$ 线性增长。*成对*（pairwise）求和通过递归地对数组的两半求和来避开这一点，因此每一项只穿过 $\log_2 n$ 次加法，界缩小到 $u\log_2 n\sum_i|x_i|$；NumPy 的 `sum` 使用这一想法的分块版本。Kahan 补偿求和更进一步，用一个运行校正变量携带每一次加法的舍入误差，以达到与 $n$ 无关的误差界（练习 :exref:`ex_mdl-numerical-stability-conditioning-summation-error-growth`）。让我们把 fp32 的 $0.1$（其存储值为 $0.100000001490\ldots$）的 $10^7$ 份拷贝既从左到右、也成对地加起来，把成对数组用零填充到 $2^{24}$ 个条目，并反复把相邻对相加：
 
 ```{.python .input #mdl-numerical-stability-conditioning-summation-order}
 x = np.full(10_000_000, 0.1, dtype=np.float32)
@@ -991,131 +559,55 @@ print(f'pairwise         : {s[0]:16.4f}')
 print(f'exact            : {exact:16.4f}')
 ```
 
-The left-to-right sum finishes at $1{,}087{,}937$—almost 9% too high, though
-still inside its bound $(n-1)u\sum_i|x_i|\approx6\times10^5$. Pairwise
-summation lands at $1{,}000{,}000$, within $0.015$ of the exact sum and well
-inside its bound $u\log_2 n\sum_i|x_i|\approx1.4$.
+从左到右的和停在 $1{,}087{,}937$——几乎偏高 9%，尽管仍在其界 $(n-1)u\sum_i|x_i|\approx6\times10^5$ 之内。成对求和落在 $1{,}000{,}000$，与精确和相差不到 $0.015$，并且稳稳落在其界 $u\log_2 n\sum_i|x_i|\approx1.4$ 之内。
 
-The culprit behind the left-to-right drift is the same grid effect that
-erased small weight updates: each addend is rounded to the spacing of the
-current running sum. Once the sum crosses $2^{19}=524{,}288$, fp32 numbers
-sit $1/16$ apart, so $0.1$ equals $1.6$ gaps and every addition rounds up to
-two gaps, $0.125$—25% too large. Above $2^{20}$ the spacing doubles to $1/8$,
-and each addend again rounds to $0.125$; earlier, between $2^{17}$ and
-$2^{19}$, it rounded down to $0.09375$. Because floating-point addition is
-not associative, a parallel reduction across GPU threads need not produce the
-exact same bits from one device or run to another. Fortunately, Welford's
-recursion also supports pairwise reduction: the merge rule in Exercise
-:exref:`ex_mdl-numerical-stability-conditioning-pairwise-merge` combines
-statistics from two partial sums, which is how running moments are merged
-across devices in distributed training.
+从左到右漂移背后的罪魁，是抹掉小权重更新的同一个网格效应：每一个加数都被舍入到当前运行和的间距上。一旦和越过 $2^{19}=524{,}288$，fp32 数相距 $1/16$，因此 $0.1$ 等于 $1.6$ 个间距，每一次加法都向上舍入到两个间距 $0.125$——偏大 25%。在 $2^{20}$ 以上，间距加倍到 $1/8$，每一个加数再次舍入到 $0.125$；更早，在 $2^{17}$ 与 $2^{19}$ 之间，它向下舍入到 $0.09375$。因为浮点加法不满足结合律，跨 GPU 线程的并行归约，从一台设备或一次运行到另一次，不必产生完全相同的比特。幸好，Welford 递推也支持成对归约：练习 :exref:`ex_mdl-numerical-stability-conditioning-pairwise-merge` 里的合并规则把两份部分和的统计量合在一起，分布式训练正是这样跨设备合并运行矩的。
 
-## Conditioning
+## 条件性（Conditioning）
 :label:`subsec_mdl-conditioning-revisited`
 
-The condition number of a matrix and the filter factors of ridge regression
-are developed in :numref:`sec_mdl-svd-low-rank`. New here are forward and
-backward error, a formula that measures the backward error, and the price in
-digits of the normal equations.
+矩阵的条件数与岭回归（ridge regression）的滤波因子（filter factor）在 :numref:`sec_mdl-svd-low-rank` 里展开。这里新的是前向误差（forward error）与后向误差（backward error）、一个度量后向误差的公式，以及正规方程在位数上的代价。
 
-### Two Nearly Parallel Lines
+### 两条几乎平行的直线（Two Nearly Parallel Lines）
 :label:`subsec_mdl-two-lines`
 
-So far the answer of a computation was a number. For a linear system it is a
-vector, and :numref:`subsec_mdl-condition-number` showed on the system
+到目前为止，一次计算的答案是一个数。对线性方程组，它是一个向量，而 :numref:`subsec_mdl-condition-number` 在方程组
 
 $$
 x_1+x_2=2, \qquad x_1+1.0001\,x_2=2.0001 ,
 $$
 
-how fragile such an answer can be. The solution is $(1,1)$, and raising the
-second right-hand side by $10^{-4}$, a relative change of $3.5\times10^{-5}$
-in the data, moves it to $(0,2)$. Each equation is a line in the plane, and
-the solution is where the lines cross. These two lines have slopes $-1$ and
-$-0.9999$ and meet at an angle of $0.003^\circ$, so shifting one of them
-slightly slides the crossing far along the other
-(:numref:`fig_mdl-opt-two-lines`).
+上表明这样一个答案可以有多脆弱。解是 $(1,1)$，而把第二个右端抬高 $10^{-4}$，即数据里 $3.5\times10^{-5}$ 的相对变化，会把它移到 $(0,2)$。每一个方程是平面里的一条直线，解是直线相交之处。这两条直线的斜率是 $-1$ 与 $-0.9999$，并以 $0.003^\circ$ 的角相交，因此稍微移动其中一条，就会让交点沿着另一条滑得很远（:numref:`fig_mdl-opt-two-lines`）。
 
-![A linear system is sensitive when its lines are nearly parallel. (a) Two perpendicular lines meet at $(1,1)$; shifting the second by $0.1$ moves the crossing by 5%: amplification $1$, $\kappa=1$. (b) The lines $x_1+x_2=2$ and $x_1+1.1x_2=2.1$ also meet at $(1,1)$, but the same shift moves the crossing to $(0,2)$, a 100% change from a 3.4% change in $\mathbf{b}$: amplification $29$, bounded by $\kappa\approx42$. The text's system, with $1.0001$ in place of $1.1$, has the same geometry at an angle of $0.003^\circ$ and $\kappa\approx4\times10^4$.](../img/mdl-opt-two-lines.svg)
+![当直线几乎平行时，线性方程组是敏感的。(a) 两条互相垂直的直线在 $(1,1)$ 相交；把第二条移动 $0.1$，交点移动 5%：放大 $1$，$\kappa=1$。(b) 直线 $x_1+x_2=2$ 与 $x_1+1.1x_2=2.1$ 也在 $(1,1)$ 相交，但同样的移动把交点移到 $(0,2)$，即 $\mathbf{b}$ 变化 3.4% 带来 100% 的变化：放大 $29$，被 $\kappa\approx42$ 所界。正文的方程组用 $1.0001$ 代替 $1.1$，几何相同，夹角为 $0.003^\circ$，$\kappa\approx4\times10^4$。](../img/mdl-opt-two-lines.svg)
 :label:`fig_mdl-opt-two-lines`
 
-Let us read the same numbers in the other direction. Suppose a solver returned
-$\hat{\mathbf x}=(0,2)$ for the original system. Its **forward error**, the
-distance to the true solution, is 100%. Yet $(0,2)$ is the exact solution of a
-nearby problem, the one with $b_2$ changed by $10^{-4}$. The smallest such
-change of the data is the **backward error**. A solver with a tiny backward
-error has solved a nearby problem exactly, and it can still be far from the
-answer.
+让我们从另一个方向读同一组数字。假设一个求解器对原方程组返回了 $\hat{\mathbf x}=(0,2)$。它的**前向误差**，即到真实解的距离，是 100%。然而 $(0,2)$ 是一个邻近问题的精确解，也就是把 $b_2$ 改变 $10^{-4}$ 的那个。数据的这种最小改变就是**后向误差**。后向误差很小的求解器精确地解出了一个邻近问题，却仍可能离答案很远。
 
-How far is a property of the problem, not of the solver. It is the condition
-number of :numref:`subsec_mdl-relative-condition-number` once more, now for
-the function $\mathbf b\mapsto\mathbf A^{-1}\mathbf b$: the largest factor
-by which a relative change of the input can become a relative change of the
-output, taken over all right-hand sides and all directions of the change.
-For a matrix with singular values $\sigma_1\ge\cdots\ge\sigma_d>0$ that
-factor is $\kappa(\mathbf A)=\sigma_1/\sigma_d$
-(:numref:`subsec_mdl-condition-number`), and it is about $4\times10^4$ for the two
-lines. The shift $(0,10^{-4})$ realizes $2.8\times10^4$ of it, because it is
-not along the most amplified direction.
+离得多远是问题的性质，而不是求解器的性质。它再次是 :numref:`subsec_mdl-relative-condition-number` 的条件数，现在针对函数 $\mathbf b\mapsto\mathbf A^{-1}\mathbf b$：输入的相对变化变成输出的相对变化所能达到的最大因子，在所有右端以及变化的所有方向上取值。对奇异值（singular value）为 $\sigma_1\ge\cdots\ge\sigma_d>0$ 的矩阵，该因子是 $\kappa(\mathbf A)=\sigma_1/\sigma_d$（:numref:`subsec_mdl-condition-number`），而对这两条直线大约是 $4\times10^4$。移动 $(0,10^{-4})$ 实现了其中的 $2.8\times10^4$，因为它并不沿着被放得最大的那个方向。
 
-### Backward and Forward Error
+### 后向误差与前向误差（Backward and Forward Error）
 
-For a linear system $\mathbf A\mathbf x=\mathbf b$ and a computed solution
-$\hat{\mathbf x}$, the forward error is
-$\|\hat{\mathbf x}-\mathbf x\|/\|\mathbf x\|$ and the backward error is the
-size of the smallest change of the data that makes $\hat{\mathbf x}$ exact.
-An algorithm is **backward stable** if its backward error is of the order of
-$u$, so that it returns the exact answer of a problem that differs from the
-given one by about one rounding of the data. The SVD and the QR decomposition
-are backward stable, and so in practice is the LU decomposition with pivoting
-that `np.linalg.solve` uses. The one-pass variance is not: the variance of
-any data set is nonnegative, so a negative output is the exact variance of no
-data at all.
+对线性方程组 $\mathbf A\mathbf x=\mathbf b$ 与一个算得的解 $\hat{\mathbf x}$，前向误差是 $\|\hat{\mathbf x}-\mathbf x\|/\|\mathbf x\|$，而后向误差是使 $\hat{\mathbf x}$ 精确的数据最小改变的大小。若一个算法的后向误差是 $u$ 的数量级，从而它返回一个与给定问题只差大约一次数据舍入的问题的精确答案，则称该算法是**后向稳定**（backward stable）的。奇异值分解（singular value decomposition, SVD）与 QR 分解（QR decomposition）是后向稳定的，实践中 `np.linalg.solve` 所用的带主元（pivoting）的 LU 分解（LU decomposition）也是。单遍方差则不是：任何数据集的方差都非负，因此一个负的输出不是任何数据的精确方差。
 
-The definition asks for a minimization over all changes of the data. Luckily,
-for changes of the matrix it has a closed form, computable from the residual.
+定义要求对数据的所有改变做一次极小化。幸好，对矩阵的改变它有闭式（closed form），可由残差（residual）算出。
 
-**Proposition (backward error from the residual).** *Let
-$\hat{\mathbf x}\ne\mathbf 0$ and $\mathbf r=\mathbf b-\mathbf A\hat{\mathbf x}$.
-The smallest $\|\Delta\mathbf A\|_2$ with
-$(\mathbf A+\Delta\mathbf A)\hat{\mathbf x}=\mathbf b$ is
-$\|\mathbf r\|/\|\hat{\mathbf x}\|$, attained by
-$\Delta\mathbf A=\mathbf r\hat{\mathbf x}^\top/\|\hat{\mathbf x}\|^2$.*
+**命题（由残差得到的后向误差）。** *设 $\hat{\mathbf x}\ne\mathbf 0$ 且 $\mathbf r=\mathbf b-\mathbf A\hat{\mathbf x}$。满足 $(\mathbf A+\Delta\mathbf A)\hat{\mathbf x}=\mathbf b$ 的最小 $\|\Delta\mathbf A\|_2$ 是 $\|\mathbf r\|/\|\hat{\mathbf x}\|$，由 $\Delta\mathbf A=\mathbf r\hat{\mathbf x}^\top/\|\hat{\mathbf x}\|^2$ 达到。*
 
-**Proof.** Any such $\Delta\mathbf A$ satisfies
-$\Delta\mathbf A\hat{\mathbf x}=\mathbf b-\mathbf A\hat{\mathbf x}=\mathbf r$,
-so $\|\mathbf r\|\le\|\Delta\mathbf A\|\,\|\hat{\mathbf x}\|$. The rank-one
-matrix $\mathbf r\hat{\mathbf x}^\top/\|\hat{\mathbf x}\|^2$ maps
-$\hat{\mathbf x}$ to $\mathbf r$, and its norm is
-$\|\mathbf r\|\,\|\hat{\mathbf x}\|/\|\hat{\mathbf x}\|^2=\|\mathbf r\|/\|\hat{\mathbf x}\|$.
-$\blacksquare$
+**证明。** 任何这样的 $\Delta\mathbf A$ 都满足 $\Delta\mathbf A\hat{\mathbf x}=\mathbf b-\mathbf A\hat{\mathbf x}=\mathbf r$，因此 $\|\mathbf r\|\le\|\Delta\mathbf A\|\,\|\hat{\mathbf x}\|$。秩一矩阵 $\mathbf r\hat{\mathbf x}^\top/\|\hat{\mathbf x}\|^2$ 把 $\hat{\mathbf x}$ 映到 $\mathbf r$，它的范数（norm）是 $\|\mathbf r\|\,\|\hat{\mathbf x}\|/\|\hat{\mathbf x}\|^2=\|\mathbf r\|/\|\hat{\mathbf x}\|$。$\blacksquare$
 
-Relative to the size of $\mathbf A$, the backward error is
+相对 $\mathbf A$ 的大小，后向误差是
 
 $$
 \omega=\frac{\|\mathbf b-\mathbf A\hat{\mathbf x}\|}{\|\mathbf A\|\,\|\hat{\mathbf x}\|} .
 $$
 :eqlabel:`eq_mdl-opt-residual-backward-error`
 
-A small residual certifies a small backward error, whatever the condition of
-the problem. For $\hat{\mathbf x}=(0,2)$ in the two-line system,
-$\mathbf r=(0,-10^{-4})$ and
-$\omega=10^{-4}/(2.00005\cdot2)=2.5\times10^{-5}$. The version that perturbs
-$\mathbf b$ as well is due to Rigal and Gaches (see :citet:`Higham.2002`). In
-floating point the residual is itself computed with rounding errors, so
-printed values of $\omega$ below about $u$ are noise.
+小残差认证小后向误差，无论问题的条件如何。对两直线方程组里的 $\hat{\mathbf x}=(0,2)$，$\mathbf r=(0,-10^{-4})$，并且 $\omega=10^{-4}/(2.00005\cdot2)=2.5\times10^{-5}$。同时扰动 $\mathbf b$ 的版本归于 Rigal 与 Gaches（见 :citet:`Higham.2002`）。在浮点里，残差本身是带着舍入误差算出来的，因此打印出来低于大约 $u$ 的 $\omega$ 值是噪声。
 
-The condition number converts backward error into forward error. This is the
-result to remember, and its proof needs only the two norms
-$\|\mathbf A\|=\sigma_1$ and $\|\mathbf A^{-1}\|=1/\sigma_d$
-(:numref:`sec_mdl-svd-low-rank`).
+条件数把后向误差转换成前向误差。这是应当记住的结果，它的证明只需要两个范数 $\|\mathbf A\|=\sigma_1$ 与 $\|\mathbf A^{-1}\|=1/\sigma_d$（:numref:`sec_mdl-svd-low-rank`）。
 
-**Proposition (forward error $\le$ condition number $\times$ backward
-error).** *Let $\mathbf{A}$ be invertible, let
-$\mathbf{A}\mathbf{x} = \mathbf{b}$, and suppose the computed
-$\hat{\mathbf{x}}$ exactly solves a nearby system,
-$(\mathbf{A} + \Delta\mathbf{A})\,\hat{\mathbf{x}} = \mathbf{b}$ with
-$\|\Delta\mathbf{A}\| \le \omega \|\mathbf{A}\|$. Then*
+**命题（前向误差 $\le$ 条件数 $\times$ 后向误差）。** *设 $\mathbf{A}$ 可逆，设 $\mathbf{A}\mathbf{x} = \mathbf{b}$，并假设算得的 $\hat{\mathbf{x}}$ 精确求解一个邻近方程组，$(\mathbf{A} + \Delta\mathbf{A})\,\hat{\mathbf{x}} = \mathbf{b}$，其中 $\|\Delta\mathbf{A}\| \le \omega \|\mathbf{A}\|$。则*
 
 $$
 \frac{\|\hat{\mathbf{x}} - \mathbf{x}\|}{\|\hat{\mathbf{x}}\|}
@@ -1123,11 +615,7 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-backward-forward`
 
-**Proof.** Subtracting $\mathbf{A}\mathbf{x} = \mathbf{b}$ from
-$(\mathbf{A} + \Delta\mathbf{A})\hat{\mathbf{x}} = \mathbf{b}$ gives
-$\mathbf{A}(\hat{\mathbf{x}} - \mathbf{x}) = -\Delta\mathbf{A}\,\hat{\mathbf{x}}$,
-hence $\hat{\mathbf{x}} - \mathbf{x} = -\mathbf{A}^{-1}\Delta\mathbf{A}\,\hat{\mathbf{x}}$
-and
+**证明。** 从 $(\mathbf{A} + \Delta\mathbf{A})\hat{\mathbf{x}} = \mathbf{b}$ 减去 $\mathbf{A}\mathbf{x} = \mathbf{b}$，得到 $\mathbf{A}(\hat{\mathbf{x}} - \mathbf{x}) = -\Delta\mathbf{A}\,\hat{\mathbf{x}}$，从而 $\hat{\mathbf{x}} - \mathbf{x} = -\mathbf{A}^{-1}\Delta\mathbf{A}\,\hat{\mathbf{x}}$，并且
 
 $$
 \|\hat{\mathbf{x}} - \mathbf{x}\|
@@ -1137,46 +625,21 @@ $$
 \qquad\blacksquare
 $$
 
-The error here is measured relative to $\hat{\mathbf x}$, the vector we have.
-Relative to the true $\mathbf x$, substituting
-$\|\hat{\mathbf x}\|\le\|\mathbf x\|+\|\hat{\mathbf x}-\mathbf x\|$ and
-solving for $\|\hat{\mathbf x}-\mathbf x\|$ gives the bound
-$\kappa\omega/(1-\kappa\omega)$ when $\kappa\omega<1$, the same to first
-order. On the two-line system, $\kappa\omega=4\times10^4\cdot
-2.5\times10^{-5}=1.0$, and the error relative to $\hat{\mathbf x}$ is
-$\|(-1,1)\|/\|(0,2)\|=0.71$, inside the bound. For an error in the
-right-hand side instead of the matrix, the corresponding bound appears in
-:numref:`subsec_mdl-condition-number`.
+这里的误差是相对我们手头的向量 $\hat{\mathbf x}$ 来度量的。相对真实的 $\mathbf x$，代入 $\|\hat{\mathbf x}\|\le\|\mathbf x\|+\|\hat{\mathbf x}-\mathbf x\|$ 并对 $\|\hat{\mathbf x}-\mathbf x\|$ 求解，在 $\kappa\omega<1$ 时给出界 $\kappa\omega/(1-\kappa\omega)$，在一阶上相同。在两直线方程组上，$\kappa\omega=4\times10^4\cdot
+2.5\times10^{-5}=1.0$，而相对 $\hat{\mathbf x}$ 的误差是 $\|(-1,1)\|/\|(0,2)\|=0.71$，落在界内。对右端而不是矩阵的误差，对应的界出现在 :numref:`subsec_mdl-condition-number`。
 
-A backward-stable solver has $\omega\approx u$, and taking $\log_{10}$ of the
-bound gives the rule of thumb
+后向稳定的求解器有 $\omega\approx u$，对界取 $\log_{10}$ 得到经验法则
 
 $$
 \textrm{correct digits in } \hat{\mathbf{x}}
 \;\approx\; \textrm{digits carried by the format} \;-\; \log_{10} \kappa(\mathbf{A}).
 $$
 
-The rule is a worst case. A matrix with $\kappa=10^3$ can lose three of fp32's
-seven digits. The chapter's running example $\tfrac12(x_1^2+1000x_2^2)$ has
-that $\kappa$ and loses none: its matrix is diagonal, and each unknown takes
-one correctly rounded division.
+这条法则是最坏情形。条件数 $\kappa=10^3$ 的矩阵可以丢掉 fp32 七位数字里的三位。本章的贯穿例子 $\tfrac12(x_1^2+1000x_2^2)$ 有那个 $\kappa$，却一位也不丢：它的矩阵是对角的，每一个未知数只做一次正确舍入的除法。
 
-### Example: The Hilbert Matrix
+### 例子：希尔伯特矩阵（Example: The Hilbert Matrix）
 
-The **Hilbert matrix** $\mathbf H_{ij}=1/(i+j-1)$, $i,j=1,\ldots,n$, has a
-condition number that grows exponentially with $n$: its rows become nearly
-parallel in the same way as the two lines above. We solve
-$\mathbf H\mathbf x=\mathbf b$ with $\mathbf b=\mathbf H\mathbf 1$, whose
-exact solution is $\mathbf 1$, and compare the forward error with the rule of
-thumb and with the backward error :eqref:`eq_mdl-opt-residual-backward-error`.
-One caveat before we judge the solver. Computing
-$\mathbf b=\mathbf H\mathbf 1$ in fp64 rounds every entry of $\mathbf b$, a
-change of the data of relative size $u$ before the solver starts. (Rounding
-the entries $1/3$, $1/7$, … does no harm here, because $\mathbf b$ is built
-from the matrix as stored.) How much does that alone cost? Every fp64
-number is a rational number, so the stored system can also be solved without
-any rounding, by Gauss–Jordan elimination on `Fraction` entries. The table
-reports the error of that exact solve beside the error of `np.linalg.solve`.
+**希尔伯特矩阵**（Hilbert matrix） $\mathbf H_{ij}=1/(i+j-1)$，$i,j=1,\ldots,n$，其条件数随 $n$ 指数增长：它的行以与上面两条直线同样的方式变得几乎平行。我们求解 $\mathbf H\mathbf x=\mathbf b$，其中 $\mathbf b=\mathbf H\mathbf 1$，精确解是 $\mathbf 1$，并把前向误差与经验法则以及后向误差 :eqref:`eq_mdl-opt-residual-backward-error` 相比较。在评判求解器之前有一句提醒。在 fp64 里计算 $\mathbf b=\mathbf H\mathbf 1$ 会舍入 $\mathbf b$ 的每一个分量，这是求解器开始之前一次相对大小为 $u$ 的数据改变。（把分量 $1/3$、$1/7$、…… 舍入在这里并无害处，因为 $\mathbf b$ 是由存储的矩阵构造的。）单是这一点要付出多少？每一个 fp64 数都是有理数，因此存储的方程组也可以完全不经舍入来求解，即在 `Fraction` 分量上做高斯–若尔当消元（Gauss–Jordan elimination）。表格把那次精确求解的误差与 `np.linalg.solve` 的误差并列报告。
 
 ```{.python .input #mdl-numerical-stability-conditioning-example-the-hilbert-matrix-1}
 def solve_exact(A, b):
@@ -1191,10 +654,7 @@ def solve_exact(A, b):
     return np.array([float(M[i][n] / M[i][i]) for i in range(n)])
 ```
 
-For dimensions $n \in \{4, 6, 8, 10, 12\}$, we now construct the $n \times n$
-Hilbert matrix `H` and right-hand side `b = H @ x_true`, comparing the
-floating-point solver `np.linalg.solve(H, b)` against `solve_exact(H, b)`
-across condition number, forward error, digits retained, and backward error:
+对维数 $n \in \{4, 6, 8, 10, 12\}$，我们现在构造 $n \times n$ 希尔伯特矩阵 `H` 与右端 `b = H @ x_true`，在条件数、前向误差、保留位数与后向误差上，把浮点求解器 `np.linalg.solve(H, b)` 与 `solve_exact(H, b)` 相比较：
 
 ```{.python .input #numerical-stability-conditioning-hilbert}
 print(' n     kappa  forward error  digits kept  16 - log10 kappa  backward error'
@@ -1214,55 +674,20 @@ for n in [4, 6, 8, 10, 12]:
           f'  {16 - np.log10(kappa):16.1f}  {omega:14.1e}  {exact:17.1e}')
 ```
 
-The digits kept fall from about $13$ at $n=4$ to well under one at $n=12$,
-while the backward error stays at or below about $10^{-16}$: each computed
-vector solves a system that differs from the stored one in the sixteenth or
-seventeenth digit. Is the solver to blame for the lost digits, then? The
-last column acquits it. The exact solve of the stored system, which commits
-no rounding error at all, misses $\mathbf 1$ by an error of the same order
-in every row, about $10^{-7}$, $10^{-4}$ and $10^{-1}$ for $n=8$, $10$ and
-$12$. The digits were lost when $\mathbf b$ was stored, before any solver
-ran. The rule of
-thumb is pessimistic by about one digit (from about half a digit to about
-one and a half, depending on the row), because the error is not aligned with
-the most amplified direction. At
-$n=12$, $\kappa u\approx2$ and the bound no longer constrains anything. The
-last decimals vary with the LAPACK build; the trend does not.
+保留的位数从 $n=4$ 时大约 $13$ 位，降到 $n=12$ 时远低于一位，而后向误差保持在大约 $10^{-16}$ 或更低：每一个算得的向量都求解一个与存储方程组只在第十六或第十七位上不同的方程组。那么，丢掉的位数该怪求解器吗？最后一列宣告它无罪。对存储方程组的精确求解，完全不犯任何舍入误差，却在每一行都以同样数量级的误差错过 $\mathbf 1$，对 $n=8$、$10$ 和 $12$ 大约是 $10^{-7}$、$10^{-4}$ 和 $10^{-1}$。位数是在 $\mathbf b$ 被存储时丢掉的，在任何求解器运行之前。经验法则大约悲观一位（视行而定，从大约半位到大约一位半），因为误差并不与被放得最大的方向对齐。在 $n=12$，$\kappa u\approx2$，界不再约束任何东西。最后几位小数随 LAPACK 构建而变；趋势不变。
 
-### Conditioning of the Normal Equations
+### 正规方程的条件性（Conditioning of the Normal Equations）
 
-The least-squares problem
-$\min_{\mathbf{w}}\|\mathbf{A}\mathbf{w}-\mathbf{b}\|^2$ with
-$\mathbf A\in\mathbb R^{n\times d}$ of full column rank is solved by the
-normal equations
-$\mathbf{A}^\top\mathbf{A}\mathbf{w}=\mathbf{A}^\top\mathbf{b}$. This is an
-algebraically equivalent route through a worse-conditioned matrix
-(:numref:`subsec_mdl-condition-number`):
+最小二乘问题 $\min_{\mathbf{w}}\|\mathbf{A}\mathbf{w}-\mathbf{b}\|^2$，其中 $\mathbf A\in\mathbb R^{n\times d}$ 列满秩，由正规方程 $\mathbf{A}^\top\mathbf{A}\mathbf{w}=\mathbf{A}^\top\mathbf{b}$ 求解。这是一条代数上等价、却穿过一个条件更差的矩阵的路线（:numref:`subsec_mdl-condition-number`）：
 
 $$
 \kappa(\mathbf{A}^\top\mathbf{A}) = \kappa(\mathbf{A})^2 .
 $$
 :eqlabel:`eq_mdl-opt-kappa-squared`
 
-We have seen this before, in the one-pass variance: the convenient formula
-squares the condition number of the problem. By the rule of thumb, the normal
-equations can lose about $2\log_{10}\kappa$ digits. A solve by QR
-($\mathbf A=\mathbf Q\mathbf R$ with orthonormal $\mathbf Q$ and triangular
-$\mathbf R$) or by the SVD works on $\mathbf A$ directly and loses about
-$\log_{10}\kappa$, *when the residual $\mathbf b-\mathbf A\mathbf w$ is
-small*. With a large residual the least-squares problem itself is more
-sensitive: its condition number is about $\kappa+\kappa^2\tan\theta$, where
-$\theta$ is the angle between $\mathbf b$ and the column space of $\mathbf A$.
-QR and SVD then lose close to $2\log_{10}\kappa$ digits too, but never more
-than the problem forces; the normal equations lose that many whatever the
-residual.
+我们以前见过这一点，在单遍方差里：方便的公式把问题的条件数平方。由经验法则，正规方程可以丢掉大约 $2\log_{10}\kappa$ 位。经由 QR（$\mathbf A=\mathbf Q\mathbf R$，其中 $\mathbf Q$ 标准正交（orthonormal）、$\mathbf R$ 为三角）或经由 SVD 的求解直接在 $\mathbf A$ 上工作，并丢掉大约 $\log_{10}\kappa$，*当残差 $\mathbf b-\mathbf A\mathbf w$ 很小时*。残差很大时，最小二乘问题本身更敏感：它的条件数大约是 $\kappa+\kappa^2\tan\theta$，其中 $\theta$ 是 $\mathbf b$ 与 $\mathbf A$ 的列空间（column space）之间的夹角。QR 与 SVD 那时也会丢掉接近 $2\log_{10}\kappa$ 位，但从不比问题所逼出的更多；正规方程无论残差如何都丢掉那么多。
 
-The chapter's running example is too well conditioned to show the difference:
-its design has $\mathbf A^\top\mathbf A=\mathrm{diag}(1,1000)$, so
-$\kappa(\mathbf A)=\sqrt{1000}\approx32$. The cell therefore builds harder
-designs, with $\kappa(\mathbf A)=10^3$ and $10^6$, from random orthonormal
-factors and a right-hand side in the column space (zero residual). We expect
-gaps of three and of six digits:
+本章的贯穿例子条件太好，显示不出差别：它的设计有 $\mathbf A^\top\mathbf A=\mathrm{diag}(1,1000)$，因此 $\kappa(\mathbf A)=\sqrt{1000}\approx32$。因此单元格从随机标准正交因子以及落在列空间里的右端（零残差）构造更难的设计，取 $\kappa(\mathbf A)=10^3$ 与 $10^6$。我们预期三位与六位的差距：
 
 ```{.python .input #numerical-stability-conditioning-normal-equations}
 rng = np.random.default_rng()
@@ -1282,41 +707,20 @@ for kappa in [1e3, 1e6]:
           f'digits, lstsq keeps {digits[1]:4.1f}')
 ```
 
-At $\kappa(\mathbf A)=10^3$ the normal equations keep about $10$ to $12$
-digits against about $14$ for `lstsq`, and at $10^6$ about $4$ to $6$
-against about $11$ to $13$. The exact digits vary from run to run by a digit
-or two; the gaps scatter around $\log_{10}\kappa$, mostly within a digit of
-it. This is why `lstsq` and the pseudoinverse of
-:numref:`subsec_mdl-pseudoinverse` work from the SVD and not from
-$(\mathbf A^\top\mathbf A)^{-1}\mathbf A^\top$.
+在 $\kappa(\mathbf A)=10^3$，正规方程保住大约 $10$ 到 $12$ 位，而 `lstsq` 大约 $14$ 位；在 $10^6$，大约 $4$ 到 $6$ 位，对大约 $11$ 到 $13$ 位。精确位数从一次运行到另一次会差一两位；差距散布在 $\log_{10}\kappa$ 周围，大多落在它的一位之内。这就是为什么 `lstsq` 与 :numref:`subsec_mdl-pseudoinverse` 的伪逆（pseudoinverse）从 SVD 出发，而不是从 $(\mathbf A^\top\mathbf A)^{-1}\mathbf A^\top$ 出发。
 
-### Ridge Regularization and Conditioning
+### 岭正则化与条件性（Ridge Regularization and Conditioning）
 
-When $\kappa(\mathbf A)$ itself is large, because features are nearly
-collinear or the design is rank deficient, no choice of algorithm helps: the
-problem must change. One change keeps the answer. A **preconditioner**
-changes variables so that the new problem is better conditioned and its
-solution maps back to the original one. Dividing each column of $\mathbf A$
-by its norm is an example (Exercise
-:exref:`ex_mdl-numerical-stability-conditioning-feature-scaling`), and the
-per-coordinate step sizes of :numref:`sec_mdl-adaptive-stochastic-methods`
-do the same inside an optimizer.
+当 $\kappa(\mathbf A)$ 本身很大，因为特征（feature）几乎共线或设计秩亏时，任何算法选择都帮不上忙：必须改问题。有一种改变保住答案。**预条件子**（preconditioner）改变变量，使新问题条件更好，并且它的解映回原来的解。把 $\mathbf A$ 的每一列除以它的范数是一个例子（练习 :exref:`ex_mdl-numerical-stability-conditioning-feature-scaling`），而 :numref:`sec_mdl-adaptive-stochastic-methods` 的逐坐标步长在优化器（optimizer）内部做同样的事。
 
-Ridge regularization changes the answer as well. It minimizes
-$\tfrac12\|\mathbf{A}\mathbf{w}-\mathbf{b}\|^2+\tfrac\lambda2\|\mathbf{w}\|^2$,
-whose minimizer is
+岭正则化也改变答案。它极小化 $\tfrac12\|\mathbf{A}\mathbf{w}-\mathbf{b}\|^2+\tfrac\lambda2\|\mathbf{w}\|^2$，其极小化点是
 
 $$
 \mathbf{w}_\lambda = (\mathbf{A}^\top\mathbf{A} + \lambda \mathbf{I})^{-1} \mathbf{A}^\top \mathbf{b} ,
 $$
 :eqlabel:`eq_mdl-opt-ridge-solution`
 
-the ridge solution of :numref:`subsec_mdl-pseudoinverse`. Let $\sigma_1\ge\cdots\ge\sigma_d\ge0$ be the singular values
-of $\mathbf A\in\mathbb R^{n\times d}$, with $\sigma_i=0$ beyond its rank. The
-matrix $\mathbf A^\top\mathbf A+\lambda\mathbf I$ has the eigenvectors of
-$\mathbf A^\top\mathbf A$ and the eigenvalues
-$\sigma_i^2+\lambda\ge\lambda>0$. It is therefore positive definite, hence
-invertible even when $\mathbf A$ is rank deficient, and
+即 :numref:`subsec_mdl-pseudoinverse` 的岭解。设 $\sigma_1\ge\cdots\ge\sigma_d\ge0$ 是 $\mathbf A\in\mathbb R^{n\times d}$ 的奇异值，超出其秩时 $\sigma_i=0$。矩阵 $\mathbf A^\top\mathbf A+\lambda\mathbf I$ 有 $\mathbf A^\top\mathbf A$ 的特征向量（eigenvector）以及特征值（eigenvalue） $\sigma_i^2+\lambda\ge\lambda>0$。因此它是正定（positive definite）的，从而即便 $\mathbf A$ 秩亏也可逆，并且
 
 $$
 \kappa(\mathbf{A}^\top\mathbf{A} + \lambda\mathbf{I})
@@ -1324,41 +728,21 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-ridge-kappa`
 
-Whenever $\sigma_1>\sigma_d$ this ratio decreases strictly in $\lambda$ (its
-derivative is $(\sigma_d^2-\sigma_1^2)/(\sigma_d^2+\lambda)^2<0$) and tends to
-$1$ as $\lambda\to\infty$. Adding $\lambda$ lifts the floor of the spectrum.
-While $\lambda\ll\sigma_1^2$ it barely moves the ceiling, so $\kappa$ falls
-about in proportion to $1/\lambda$ once $\lambda\gg\sigma_d^2$. The damping
-term of second-order optimizers and the jitter added to a kernel matrix in
-Gaussian process regression (:numref:`chap_gp`) are this $\lambda\mathbf I$
-under other names.
+每当 $\sigma_1>\sigma_d$，这个比值随 $\lambda$ 严格递减（它的导数是 $(\sigma_d^2-\sigma_1^2)/(\sigma_d^2+\lambda)^2<0$），并在 $\lambda\to\infty$ 时趋于 $1$。加上 $\lambda$ 抬起谱的下限。当 $\lambda\ll\sigma_1^2$ 时它几乎不动上限，因此一旦 $\lambda\gg\sigma_d^2$，$\kappa$ 大约按 $1/\lambda$ 下降。二阶优化器的阻尼项，以及高斯过程（Gaussian process）回归（:numref:`chap_gp`）里加到核矩阵上的抖动（jitter），就是这个 $\lambda\mathbf I$ 的别名。
 
-The price is a different minimizer. In the present notation, with
-$\mathbf v_i$ the right singular vectors of $\mathbf A$ and
-$\mathbf w_0=\mathbf A^+\mathbf b$ the minimum-norm least-squares solution,
-the filter factors of :numref:`subsec_mdl-pseudoinverse` read
+代价是一个不同的极小化点。在当前记号下，以 $\mathbf v_i$ 为 $\mathbf A$ 的右奇异向量（right singular vector），并以 $\mathbf w_0=\mathbf A^+\mathbf b$ 为最小范数最小二乘解，:numref:`subsec_mdl-pseudoinverse` 的滤波因子读作
 
 $$
 \mathbf w_\lambda=\sum_{i=1}^d\frac{\sigma_i^2}{\sigma_i^2+\lambda}\,(\mathbf v_i^\top\mathbf w_0)\,\mathbf v_i .
 $$
 :eqlabel:`eq_mdl-opt-filter-factors`
 
-Ridge damps most the directions with small $\sigma_i$, and these are the very
-directions in which the unregularized solve amplifies data errors by
-$1/\sigma_i$. :numref:`fig_mdl-opt-conditioning-ellipse` shows the effect on
-the level sets; each panel is centered on its own minimizer, so the shift of
-the minimizer toward the origin is not drawn.
+岭把 $\sigma_i$ 小的方向阻尼得最多，而这些正是未正则化求解把数据误差放大 $1/\sigma_i$ 的那些方向。:numref:`fig_mdl-opt-conditioning-ellipse` 在水平集（level set）上展示这一效应；每一幅都以它自己的极小化点为中心，因此极小化点朝原点的移动没有画出来。
 
-![Level sets of the least-squares objective before and after adding the ridge term $\tfrac\lambda2\|\mathbf{w}\|^2$, drawn for $\kappa=16$ so that both panels stay legible (the running example's $\kappa=1000$ would draw as a line). The penalty lifts every eigenvalue of $\mathbf{A}^\top\mathbf{A}$ by $\lambda$; the semi-axes, proportional to $1/\sqrt{\sigma_i^2+\lambda}$, are long where the curvature is small, and the valley rounds into a bowl. Orange: gradient-descent iterates from the same start at each panel's best fixed step; green arrows: the principal axes, labeled by their curvatures.](../img/mdl-opt-conditioning-ellipse.svg)
+![加上岭项 $\tfrac\lambda2\|\mathbf{w}\|^2$ 前后，最小二乘目标的水平集，按 $\kappa=16$ 绘制，使两幅都保持可读（贯穿例子的 $\kappa=1000$ 会画成一条线）。惩罚把 $\mathbf{A}^\top\mathbf{A}$ 的每一个特征值抬高 $\lambda$；半轴正比于 $1/\sqrt{\sigma_i^2+\lambda}$，在曲率（curvature）小的地方很长，山谷圆成一只碗。橙色：从同一起点、在每一幅各自最佳固定步长下的梯度下降迭代点；绿色箭头：主轴，按其曲率标注。](../img/mdl-opt-conditioning-ellipse.svg)
 :label:`fig_mdl-opt-conditioning-ellipse`
 
-The same $\kappa$ counts the steps of gradient descent on the ridge objective.
-At the best fixed step, gradient descent on a quadratic with condition number
-$\kappa>1$ contracts the error by $\rho=(\kappa-1)/(\kappa+1)$ per step
-(:numref:`sec_mdl-gradient-based-optimization`). Started at the origin, where the error is
-$-\mathbf w^\star$, it has relative error
-$\|\mathbf w_k-\mathbf w^\star\|/\|\mathbf w^\star\|\le\rho^k$ after $k$
-steps, so a tolerance $0<\mathrm{tol}<1$ is met within
+同一个 $\kappa$ 也计数岭目标上梯度下降的步数。在最佳固定步长下，条件数 $\kappa>1$ 的二次函数上的梯度下降每一步把误差收缩 $\rho=(\kappa-1)/(\kappa+1)$（:numref:`sec_mdl-gradient-based-optimization`）。从原点出发，那里误差是 $-\mathbf w^\star$，经过 $k$ 步后它有相对误差 $\|\mathbf w_k-\mathbf w^\star\|/\|\mathbf w^\star\|\le\rho^k$，因此容差 $0<\mathrm{tol}<1$ 在
 
 $$
 k \le \left\lceil\frac{\log(1/\mathrm{tol})}{\log\frac{\kappa+1}{\kappa-1}}\right\rceil
@@ -1367,20 +751,9 @@ k \le \left\lceil\frac{\log(1/\mathrm{tol})}{\log\frac{\kappa+1}{\kappa-1}}\righ
 $$
 :eqlabel:`eq_mdl-opt-gd-iteration-bound`
 
-The second inequality holds because
-$\log\frac{\kappa+1}{\kappa-1}=2\,\mathrm{artanh}(1/\kappa)\ge2/\kappa$. For
-six digits it allows $\tfrac12\log10^6=6.9$ steps per unit of $\kappa$; a
-run in more than two dimensions can finish sooner (Exercise
-:exref:`ex_mdl-numerical-stability-conditioning-feature-scaling`).
+步之内达到。第二个不等式成立，因为 $\log\frac{\kappa+1}{\kappa-1}=2\,\mathrm{artanh}(1/\kappa)\ge2/\kappa$。对六位数字，它允许每单位 $\kappa$ 有 $\tfrac12\log10^6=6.9$ 步；超过二维的一次运行可以更早结束（练习 :exref:`ex_mdl-numerical-stability-conditioning-feature-scaling`）。
 
-How many steps does a given $\lambda$ save, and what does it cost? We measure
-both on the running example. Its objective
-$\tfrac12(w_1^2+1000w_2^2)-w_1-1000w_2$ is least squares with
-$\mathbf A^\top\mathbf A=\mathrm{diag}(1,1000)$ and
-$\mathbf A^\top\mathbf b=(1,1000)$. Its minimizer is $(1,1)$, so the ridge
-minimizer displays the two filter factors directly. The function
-`gd_iterations` runs gradient descent at the best fixed step and returns the
-step count and the ridge minimizer:
+给定的 $\lambda$ 节省多少步，代价又是什么？我们在贯穿例子上度量二者。它的目标 $\tfrac12(w_1^2+1000w_2^2)-w_1-1000w_2$ 是最小二乘，其中 $\mathbf A^\top\mathbf A=\mathrm{diag}(1,1000)$ 且 $\mathbf A^\top\mathbf b=(1,1000)$。它的极小化点是 $(1,1)$，因此岭极小化点直接展示两个滤波因子。函数 `gd_iterations` 在最佳固定步长下跑梯度下降，并返回步数与岭极小化点：
 
 ```{.python .input #numerical-stability-conditioning-ridge}
 def gd_iterations(AtA, Atb, lam, tol=1e-6):
@@ -1401,14 +774,7 @@ for lam in [0, 1, 10, 100, 1000]:
     print(f'{lam:6d} {kappa:7.1f} {k:6d} {k / kappa:12.2f}  {w_star.round(4)}')
 ```
 
-The condition number falls from $1000$ to $2$ as $\lambda$ goes from $0$ to
-$1000$, and the step count falls with it, from $6{,}908$ to $13$. The ratio of
-steps to $\kappa$ stays near $6.9$ (at small $\kappa$ the approximation
-$2/\kappa$ is loose, and rounding up to a whole step matters). The last column
-shows what the saved steps cost. At $\lambda=1$ the slow direction, with
-$\sigma^2=1$, is halved to $0.5$, while the stiff direction, with
-$\sigma^2=1000$, moves by $0.1\%$. At $\lambda=1000$ the stiff direction is
-halved too. A sweep over $\lambda$ shows $\kappa$ and the step count together:
+当 $\lambda$ 从 $0$ 走到 $1000$，条件数从 $1000$ 降到 $2$，步数随之从 $6{,}908$ 降到 $13$。步数与 $\kappa$ 之比保持在 $6.9$ 附近（在小 $\kappa$ 处，近似 $2/\kappa$ 较松，向上取整到整步也要紧）。最后一列展示省下的步付出了什么。在 $\lambda=1$，慢方向 $\sigma^2=1$ 被减半到 $0.5$，而硬方向 $\sigma^2=1000$ 只移动 $0.1\%$。在 $\lambda=1000$，硬方向也被减半。对 $\lambda$ 的一次扫描同时展示 $\kappa$ 与步数：
 
 ```{.python .input #mdl-numerical-stability-conditioning-ridge-regularization-and-conditioning-1}
 lams = np.logspace(-2, 3, 11)
@@ -1418,258 +784,82 @@ d2l.plot(lams, [kappas, steps], 'lambda', None,
          legend=['kappa', 'GD steps to 1e-6'], xscale='log', yscale='log')
 ```
 
-On log–log axes the two curves are parallel, a factor of $6.9$ apart, with
-slope close to $-1$ while $\lambda$ lies well between the eigenvalues $1$
-and $1000$. Ridge thus conditions the linear solve and
-gradient descent alike, and it pays for both by shrinking the solution.
-:numref:`subsec_mdl-weight-decay-duality` shows that the penalty
-$\tfrac\lambda2\|\mathbf w\|^2$ corresponds to a constraint on
-$\|\mathbf w\|$, so a $\lambda$ chosen for statistical reasons also sets the
-conditioning of the computation.
+在对数–对数坐标上，两条曲线平行，相隔因子 $6.9$，并且当 $\lambda$ 稳稳落在特征值 $1$ 与 $1000$ 之间时，斜率接近 $-1$。因此岭同样地改善线性求解与梯度下降的条件性，并为二者付出把解缩小的代价。:numref:`subsec_mdl-weight-decay-duality` 表明惩罚 $\tfrac\lambda2\|\mathbf w\|^2$ 对应于对 $\|\mathbf w\|$ 的一个约束，因此为统计理由选取的 $\lambda$ 也设定计算的条件性。
 
-None of these tools covers error that grows over many steps of an iteration,
-such as a gradient through a hundred layers;
-:numref:`sec_numerical_stability` takes that up.
+这些工具没有一个覆盖在迭代的许多步上增长的误差，例如穿过一百层的梯度；:numref:`sec_numerical_stability` 接手这一点。
 
-## Summary
+## 小结
 
-A floating-point format stores numbers with about $p$ bits of relative
-precision and a finite exponent range. Every rounding introduces a relative
-error of at most $u=2^{-p-1}$, while overflow, underflow, and a lost small
-update are absolute effects that the relative model does not show. Softmax and
-cross-entropy fail because they pass through values the format cannot hold,
-and the one-pass variance because it subtracts nearly equal large numbers;
-none of their answers is extreme. The max shift, cross-entropy computed from
-logits, and Welford's recursion avoid the detour. The relative condition
-number $\kappa_f=|xf'/f|$ separates a bad algorithm from a hard problem: when
-it is small and the computed answer is bad, the algorithm is to blame. For a
-linear system, $\kappa(\mathbf A)$ bounds the forward error by $\kappa$ times
-the backward error, which a residual certifies, so about $\log_{10}\kappa$
-digits are lost, and twice that through the normal equations. Ridge adds
-$\lambda$ to every squared singular value, which lowers $\kappa$ for the solve
-and for gradient descent alike, at the price of shrinking the solution by the
-filter factors $\sigma_i^2/(\sigma_i^2+\lambda)$.
+一种浮点格式用大约 $p$ 位相对精度和一个有限的指数范围来存储数。每一次舍入引入至多 $u=2^{-p-1}$ 的相对误差，而上溢、下溢以及丢失的小更新是相对模型显示不出的绝对效应。Softmax 与交叉熵失败，是因为它们经过格式装不下的值，而单遍方差失败，是因为它把几乎相等的大数相减；它们的答案没有一个是极端的。最大值平移、由 logit 计算的交叉熵，以及 Welford 递推避开了那条弯路。相对条件数 $\kappa_f=|xf'/f|$ 把坏算法与难问题分开：当它很小而算得的答案很差时，算法该受责备。对线性方程组，$\kappa(\mathbf A)$ 把前向误差界为 $\kappa$ 乘以后向误差，后者由残差认证，因此大约丢掉 $\log_{10}\kappa$ 位，而经由正规方程则丢掉两倍。岭给每一个平方奇异值加上 $\lambda$，这既降低求解的 $\kappa$，也降低梯度下降的 $\kappa$，代价是按滤波因子 $\sigma_i^2/(\sigma_i^2+\lambda)$ 把解缩小。
 
-## Exercises
+## 练习
 
-1. **Loss-scale window.** Loss scaling multiplies the loss by a factor $S$,
-   which multiplies every gradient by $S$, and divides the gradients by $S$
-   after they have been converted to fp32. In fp16 the smallest normal
-   number is $2^{-14} \approx 6.1 \times 10^{-5}$, the smallest subnormal
-   number is $2^{-24} \approx 6.0 \times 10^{-8}$ (values below $2^{-25}$
-   round to zero), and the largest finite number is $65504$. Suppose that
-   the exact nonzero gradient entries of a network have magnitudes between
-   $10^{-9}$ and $10^{-1}$, and that the backward pass computes the scaled
-   gradients in fp16.
-    1. Find all powers of two $S$ for which every scaled gradient is a
-       normal fp16 number.
-    1. The gradients of a deeper network have magnitudes between
-       $10^{-12}$ and $10^{-1}$. Show that no scale keeps all of them
-       normal. Take the largest power of two $S$ that avoids overflow. How
-       many significant bits does a scaled gradient of magnitude $10^{-12}$
-       keep, and what is its relative rounding error?
-    1. Dynamic loss scaling (:numref:`subsec_loss_scaling`) picks the
-       largest scale that avoids overflow and thereby sacrifices the
-       smallest gradients. Why is that the better end to sacrifice?
-    1. How do the answers to the first two sub-items change when the
-       gradients are computed in bf16?
+1. **损失缩放窗口。** 损失缩放（loss scaling）把损失乘以因子 $S$，从而把每一个梯度乘以 $S$，并在梯度被转换成 fp32 之后再除以 $S$。在 fp16 里，最小正规数是 $2^{-14} \approx 6.1 \times 10^{-5}$，最小次正规数是 $2^{-24} \approx 6.0 \times 10^{-8}$（低于 $2^{-25}$ 的值舍入到零），最大有限数是 $65504$。假设一个网络的精确非零梯度分量的大小在 $10^{-9}$ 与 $10^{-1}$ 之间，并且反向传播在 fp16 里计算缩放后的梯度。
+    1. 找出所有使每一个缩放后的梯度都是正规 fp16 数的 $2$ 的幂 $S$。
+    1. 一个更深网络的梯度大小在 $10^{-12}$ 与 $10^{-1}$ 之间。证明没有任何缩放能让它们全部保持正规。取避开上溢的最大 $2$ 的幂 $S$。大小为 $10^{-12}$ 的缩放后梯度保住多少有效位，它的相对舍入误差是多少？
+    1. 动态损失缩放（:numref:`subsec_loss_scaling`）选取避开上溢的最大缩放，从而牺牲最小的那些梯度。为什么那是更好的一端去牺牲？
+    1. 当梯度在 bf16 里计算时，前两小问的答案如何改变？
    :exlabel:`ex_mdl-numerical-stability-conditioning-loss-scale-window`
 
-1. [code] **Blame the problem or the algorithm.** Each expression below is
-   evaluated in fp32. For each, compute the relative condition number
-   :eqref:`eq_mdl-opt-kappa-f` of the *function* in the stated regime and the
-   cancellation factor :eqref:`eq_mdl-opt-cancellation-factor` of the
-   *formula as written*. Decide whether the problem or the algorithm is to
-   blame, and rewrite the formula so that its error matches the problem's.
-   Check both forms against fp64.
-    1. The root of smaller magnitude of $ax^2 + bx + c = 0$ for $b > 0$ and
-       $b^2 \gg 4|ac|$, as a function of $c$, for example $a = c = 1$ and
-       $b = 10^4$. (Hint: multiply by the conjugate.)
-    1. The function $\log(1 - e^{-x})$ for $x > 0$, which computes
-       $\log(1 - q)$ from $\log q = -x$, at
-       $x \in \{10^{-6}, 10^{-3}, 1, 20\}$. Find one formulation that is
-       accurate for small $x$ and one that is accurate for large $x$, and
-       choose a switching point.
-    1. The binary cross-entropy of a logit $t$ with label $1$,
-       $\log(1+e^{-t})$, at $t\in\{-800,-50,0,50\}$. At which of these
-       does the formula as written overflow, and at which does it return
-       $0$? Show that $\max(-t,0)+\mathrm{log1p}(e^{-|t|})$ equals it,
-       never overflows, and loses no digits. Which part of the log-sum-exp
-       sandwich is it?
-    1. $\sqrt{x+1}-\sqrt x$ at $x=10^8$.
+1. [code] **责备问题还是算法。** 下面每一个表达式都在 fp32 里求值。对每一个，计算所述区域里*函数*的相对条件数 :eqref:`eq_mdl-opt-kappa-f`，以及*按原样写出的公式*的相消因子 :eqref:`eq_mdl-opt-cancellation-factor`。判定该责备问题还是算法，并改写公式，使它的误差与问题的误差相符。把两种形式都对照 fp64 核对。
+    1. $ax^2 + bx + c = 0$ 中绝对值较小的根，作为 $c$ 的函数，其中 $b > 0$ 且 $b^2 \gg 4|ac|$，例如 $a = c = 1$ 与 $b = 10^4$。（提示：乘以共轭。）
+    1. 函数 $\log(1 - e^{-x})$，对 $x > 0$，它从 $\log q = -x$ 计算 $\log(1 - q)$，取 $x \in \{10^{-6}, 10^{-3}, 1, 20\}$。找出一个对小 $x$ 准确的表述和一个对大 $x$ 准确的表述，并选择一个切换点。
+    1. logit $t$ 与标签 $1$ 的二元交叉熵（binary cross-entropy） $\log(1+e^{-t})$，取 $t\in\{-800,-50,0,50\}$。在这些值的哪一个上，按原样写出的公式上溢，在哪一个上它返回 $0$？证明 $\max(-t,0)+\mathrm{log1p}(e^{-|t|})$ 等于它，从不上溢，并且不丢位数。它是对数和指数夹逼的哪一部分？
+    1. 在 $x=10^8$ 处的 $\sqrt{x+1}-\sqrt x$。
    :exlabel:`ex_mdl-numerical-stability-conditioning-blame`
 
-    *Part 2 is adapted from Martin Mächler, [Accurately Computing log(1 − exp(−|a|))](https://cran.r-project.org/web/packages/Rmpfr/vignettes/log1mexp-note.pdf), Section 2.*
+    *第 2 部分改编自 Martin Mächler 的 [Accurately Computing log(1 − exp(−|a|))](https://cran.r-project.org/web/packages/Rmpfr/vignettes/log1mexp-note.pdf)，第 2 节。*
 
-1. [code] **Normal equations in floating point.** The normal equations
-   square the condition number :eqref:`eq_mdl-opt-kappa-squared`.
-    1. For $\tau > 0$, the $(m + 1) \times m$ matrix $\mathbf{A}$ of
-       :citet:`Lauchli.1961` has a first row of ones and $\tau\mathbf{I}$
-       below it. Compute $\mathbf{A}^\top\mathbf{A}$, the singular values
-       of $\mathbf{A}$, and $\kappa(\mathbf{A})$. Show that for
-       $\tau = 10^{-8}$ the matrix $\mathbf{A}^\top\mathbf{A}$ rounds to
-       a singular matrix in fp64. How many correct digits does the rule
-       of thumb of :numref:`subsec_mdl-conditioning-revisited` predict for
-       a QR-based least-squares solve with this $\mathbf{A}$ when
-       $\mathbf b$ lies in the range of $\mathbf A$? What changes in the
-       prediction when the residual is large?
-    1. Modify the `#numerical-stability-conditioning-normal-equations` cell
-       to sweep $\kappa(\mathbf{A}) = 10^k$ for $k = 2, \ldots, 10$. Plot
-       the correct digits of the normal equations and of `lstsq` against
-       $k$, together with the two rule-of-thumb lines $16-2k$ and $16-k$.
-       At which $k$ does the rule predict that the normal equations keep no
-       correct digit, and what do you observe there?
+1. [code] **浮点里的正规方程。** 正规方程把条件数平方 :eqref:`eq_mdl-opt-kappa-squared`。
+    1. 对 $\tau > 0$，:citet:`Lauchli.1961` 的 $(m + 1) \times m$ 矩阵 $\mathbf{A}$ 第一行全为 $1$，下面是 $\tau\mathbf{I}$。计算 $\mathbf{A}^\top\mathbf{A}$、$\mathbf{A}$ 的奇异值，以及 $\kappa(\mathbf{A})$。证明对 $\tau = 10^{-8}$，矩阵 $\mathbf{A}^\top\mathbf{A}$ 在 fp64 里舍入成一个奇异矩阵（singular matrix）。当 $\mathbf b$ 落在 $\mathbf A$ 的值域里时，:numref:`subsec_mdl-conditioning-revisited` 的经验法则对用这个 $\mathbf{A}$ 做基于 QR 的最小二乘求解，预测多少正确位数？残差很大时，预测有何变化？
+    1. 修改 `#numerical-stability-conditioning-normal-equations` 单元格，对 $k = 2, \ldots, 10$ 扫描 $\kappa(\mathbf{A}) = 10^k$。把正规方程与 `lstsq` 的正确位数对 $k$ 作图，并加上两条经验法则直线 $16-2k$ 与 $16-k$。法则在哪个 $k$ 预测正规方程保不住任何正确位数，你在那里观察到什么？
 
-1. [code] **Feature scaling as preconditioning.** Features measured in
-   different units give the columns of a design matrix very different
-   norms. Let $\mathbf{X}$ be a $200 \times 5$ matrix with standard normal
-   entries, let $\mathbf{A} = \mathbf{X}\,\mathrm{diag}(1, 3, 10, 30, 100)$,
-   and let $\mathbf{b} = \mathbf{A}\mathbf{w}^\star$ for a random
-   $\mathbf{w}^\star$.
-    1. Apply `gd_iterations` of the `#numerical-stability-conditioning-ridge`
-       cell, which takes $\mathbf A^\top\mathbf A$ and $\mathbf A^\top\mathbf b$,
-       to this design at $\lambda = 0$. Compute
-       $\kappa(\mathbf{A}^\top\mathbf{A})$ and compare the step count with
-       the bound :eqref:`eq_mdl-opt-gd-iteration-bound`. Explain the
-       shortfall through the components of the start's error along the two
-       extreme eigenvectors of $\mathbf A^\top\mathbf A$.
-    1. Divide every column of $\mathbf{A}$ by its norm and repeat the
-       measurement. How does the minimizer of the rescaled problem map back
-       to $\mathbf{w}^\star$?
-    1. Part 2 of Exercise
-       :exref:`ex_mdl-gradient-based-optimization-newton-show-that-any` of
-       :numref:`sec_mdl-curvature-methods` writes gradient descent
-       in new coordinates $\mathbf{u}$ with $\mathbf{w} = \mathbf T\mathbf{u}$
-       as gradient descent on the original problem preconditioned by a
-       positive definite matrix $\mathbf P$, with update
-       $\mathbf{w} \leftarrow \mathbf{w} - \eta\,\mathbf{P}^{-1}\nabla f(\mathbf{w})$.
-       Which $\mathbf T$ and which $\mathbf P$ correspond to column
-       scaling? How is $\mathbf P$ related to the diagonal of
-       $\mathbf{A}^\top\mathbf{A}$?
+1. [code] **作为预条件的特征缩放。** 用不同单位测量的特征，使设计矩阵（design matrix）各列的范数相差很大。设 $\mathbf{X}$ 是一个 $200 \times 5$ 矩阵，分量为标准正态，设 $\mathbf{A} = \mathbf{X}\,\mathrm{diag}(1, 3, 10, 30, 100)$，并设对一个随机的 $\mathbf{w}^\star$ 有 $\mathbf{b} = \mathbf{A}\mathbf{w}^\star$。
+    1. 把 `#numerical-stability-conditioning-ridge` 单元格的 `gd_iterations`（它接受 $\mathbf A^\top\mathbf A$ 与 $\mathbf A^\top\mathbf b$）在 $\lambda = 0$ 处用到这个设计上。计算 $\kappa(\mathbf{A}^\top\mathbf{A})$，并把步数与界 :eqref:`eq_mdl-opt-gd-iteration-bound` 相比较。通过起点误差沿 $\mathbf A^\top\mathbf A$ 两个极端特征向量的分量，解释这一不足。
+    1. 把 $\mathbf{A}$ 的每一列除以它的范数，并重复测量。重新缩放后问题的极小化点如何映回 $\mathbf{w}^\star$？
+    1. :numref:`sec_mdl-curvature-methods` 的练习 :exref:`ex_mdl-gradient-based-optimization-newton-show-that-any` 第 2 部分，把新坐标 $\mathbf{u}$ 里、满足 $\mathbf{w} = \mathbf T\mathbf{u}$ 的梯度下降，写成原问题上由正定矩阵 $\mathbf P$ 预条件的梯度下降，更新为 $\mathbf{w} \leftarrow \mathbf{w} - \eta\,\mathbf{P}^{-1}\nabla f(\mathbf{w})$。哪一个 $\mathbf T$ 与哪一个 $\mathbf P$ 对应列缩放？$\mathbf P$ 与 $\mathbf{A}^\top\mathbf{A}$ 的对角线有何关系？
    :exlabel:`ex_mdl-numerical-stability-conditioning-feature-scaling`
 
-1. [code] **Stochastic rounding.** ● Stochastic rounding
-   :cite:`Gupta.Agrawal.Gopalakrishnan.ea.2015` rounds a real number $x$
-   between adjacent representable values $x_- < x_+$ to $x_+$ with
-   probability $q = (x - x_-)/(x_+ - x_-)$ and to $x_-$ otherwise.
-    1. Show that the rounded value has expectation $x$ and variance
-       $q(1 - q)\Delta^2 \le \Delta^2/4$, where $\Delta = x_+ - x_-$.
-    1. A bf16 weight starts at $w = 1$ and receives $K = 1000$ updates
-       of $-10^{-4}$, each followed by stochastic rounding. The weight stays
-       in $[0.5, 1]$, where the bf16 spacing is $\Delta = 2^{-8}$. Show
-       that the rounding errors of different steps are uncorrelated, and
-       predict the mean and the standard deviation of the final weight.
-       Which final weight does round-to-nearest produce?
-    1. For a positive fp32 number, adding a uniformly random integer
-       from $\{0, \ldots, 2^{16} - 1\}$ to its bit pattern and then clearing
-       the lower 16 bits rounds it stochastically to bf16. Explain why.
-       Implement this rounding next to the `to_bf16` function of
-       :numref:`subsec_mdl-floating-point` and check the predictions of the
-       previous sub-item with 1000 independent runs. Compare with an fp32
-       master copy that receives the same updates.
+1. [code] **随机舍入。** ● 随机舍入 :cite:`Gupta.Agrawal.Gopalakrishnan.ea.2015` 把落在相邻可表示值 $x_- < x_+$ 之间的实数 $x$，以概率 $q = (x - x_-)/(x_+ - x_-)$ 舍入到 $x_+$，否则舍入到 $x_-$。
+    1. 证明舍入后的值有期望 $x$ 与方差 $q(1 - q)\Delta^2 \le \Delta^2/4$，其中 $\Delta = x_+ - x_-$。
+    1. 一个 bf16 权重从 $w = 1$ 出发，接收 $K = 1000$ 次 $-10^{-4}$ 的更新，每一次之后做随机舍入。权重保持在 $[0.5, 1]$ 里，那里 bf16 间距是 $\Delta = 2^{-8}$。证明不同步的舍入误差不相关，并预测最终权重的均值与标准差。向最近舍入会产生哪个最终权重？
+    1. 对一个正的 fp32 数，把它的位模式加上一个从 $\{0, \ldots, 2^{16} - 1\}$ 均匀随机抽取的整数，再清掉低 $16$ 位，就把它随机舍入到 bf16。解释为什么。在 :numref:`subsec_mdl-floating-point` 的 `to_bf16` 函数旁边实现这一舍入，并用 1000 次独立运行核对前一小问的预测。与接收同样更新的一份 fp32 主副本相比较。
    :exlabel:`ex_mdl-numerical-stability-conditioning-stochastic-rounding`
 
-1. **Exact subtraction.** ● Subtraction can be exact and still return an
-   inaccurate difference.
-    1. Show that the bound :eqref:`eq_mdl-opt-cancellation-factor` is
-       attained for suitable $\delta_a$ and $\delta_b$ with
-       $|\delta_a|,|\delta_b|\le u$.
-    1. Prove Sterbenz's lemma :cite:`Sterbenz.1974`: if $a$ and $b$ are
-       floating-point numbers in the format
-       :eqref:`eq_mdl-opt-float-format` with $b/2 \le a \le 2b$, then
-       $a - b$ is a floating-point number, so the computed difference is
-       exact. Assume that the format includes subnormal numbers.
-    1. In the `#numerical-stability-conditioning-log1p` cell, the fp32
-       difference $a - b$ misses the true value $3.0 \times 10^{-7}$ by
-       about 20 percent. Use Sterbenz's lemma and the printed number of
-       ulps to verify that the subtraction was exact, compute the relative
-       errors of the stored $a$ and $b$, and check that the bound of the
-       first sub-item covers the error.
+1. **精确减法。** ● 减法可以是精确的，却仍返回一个不准确的差。
+    1. 证明界 :eqref:`eq_mdl-opt-cancellation-factor` 对适当的、满足 $|\delta_a|,|\delta_b|\le u$ 的 $\delta_a$ 与 $\delta_b$ 可以达到。
+    1. 证明 Sterbenz 引理 :cite:`Sterbenz.1974`：若 $a$ 与 $b$ 是格式 :eqref:`eq_mdl-opt-float-format` 里的浮点数，且 $b/2 \le a \le 2b$，则 $a - b$ 是一个浮点数，因此算得的差是精确的。假定格式包含次正规数。
+    1. 在 `#numerical-stability-conditioning-log1p` 单元格里，fp32 差 $a - b$ 以大约 20% 错过真实值 $3.0 \times 10^{-7}$。用 Sterbenz 引理与打印出的末位单位数验证减法是精确的，计算存储的 $a$ 与 $b$ 的相对误差，并核对第一小问的界覆盖该误差。
    :exlabel:`ex_mdl-numerical-stability-conditioning-exact-subtraction`
 
-1. [code] **Merging running moments.** ● Data-parallel training computes
-   statistics on shards and combines them. Let shard $A$ hold $k_A$ values
-   with mean $m_A$ and centered sum of squares $M_A$, and let shard $B$
-   hold $k_B$ values with $m_B$ and $M_B$.
-    1. Derive exact formulas for the mean $m$ and the centered sum of
-       squares $M$ of the union of the two shards in terms of $k_A$, $m_A$,
-       $M_A$, $k_B$, $m_B$, and $M_B$.
-    1. Show that the case $k_B = 1$ is Welford's
-       recursion :eqref:`eq_mdl-opt-welford`.
-    1. Split the $10^5$ samples of the
-       `#numerical-stability-conditioning-welford` cell into $2^j$ shards
-       of nearly equal size (`np.array_split`) for $j \in \{1, 4, 8\}$.
-       Compute each shard's statistics with
-       Welford's recursion, merge them pairwise in a binary tree, and
-       compare the variance with the two-pass reference. Merge the shards a
-       second time by adding their sums $\sum_i x_i$ and $\sum_i x_i^2$ and
-       applying the one-pass formula. Explain the difference.
+1. [code] **合并运行矩。** ● 数据并行（data parallelism）训练在分片（shard）上计算统计量再把它们合起来。设分片 $A$ 持有 $k_A$ 个值，均值为 $m_A$，中心化平方和为 $M_A$，并设分片 $B$ 持有 $k_B$ 个值，带有 $m_B$ 与 $M_B$。
+    1. 用 $k_A$、$m_A$、$M_A$、$k_B$、$m_B$ 与 $M_B$，导出两个分片之并的均值 $m$ 与中心化平方和 $M$ 的精确公式。
+    1. 证明 $k_B = 1$ 的情形就是 Welford 递推 :eqref:`eq_mdl-opt-welford`。
+    1. 把 `#numerical-stability-conditioning-welford` 单元格的 $10^5$ 个样本，对 $j \in \{1, 4, 8\}$ 拆成 $2^j$ 个大小几乎相等的分片（`np.array_split`）。用 Welford 递推计算每个分片的统计量，在一棵二叉树里成对合并它们，并把方差与两遍参考相比较。再一次合并这些分片：把它们的和 $\sum_i x_i$ 与 $\sum_i x_i^2$ 相加，并应用单遍公式。解释差别。
    :exlabel:`ex_mdl-numerical-stability-conditioning-pairwise-merge`
 
-1. [code] **Summation error growth.** ● Let $S_n = \sum_{i=1}^n x_i$ and
-   let $\hat S_n$ be its computed value. In-order summation has the
-   worst-case bound $|\hat S_n - S_n| \le (n - 1)\,u \sum_i |x_i| + O(u^2)$.
-    1. For $n = 2^k$, recursive pairwise summation splits the terms into
-       two halves, sums each half recursively, and adds the two results.
-       Prove that it satisfies
-       $|\hat S_n - S_n| \le u \log_2(n) \sum_i |x_i| + O(u^2)$.
-    1. For $n \in \{2^4, 2^8, 2^{12}, 2^{16}, 2^{20}\}$ uniform random
-       numbers in $[0, 1)$ stored as fp32, measure the relative errors of
-       in-order summation (`np.cumsum(x)[-1]`), of `np.sum` (a blocked
-       pairwise summation), and of Kahan's compensated summation
-       :cite:`Kahan.1965` against a float64 reference. Kahan's method keeps
-       a correction $c$: after each addition $t = s + y$ it sets
-       $c = (t - s) - y$ and subtracts $c$ from the next term. Plot the
-       three errors against $n$ together with the two bounds.
-    1. How does the measured error of in-order summation grow with $n$
-       compared with its worst-case bound, and why? Why is the text's sum
-       of $10^7$ copies of $0.1$ so much closer to the worst case?
-    1. What limits the error of the two accurate methods at large $n$?
+1. [code] **求和误差的增长。** ● 设 $S_n = \sum_{i=1}^n x_i$，并设 $\hat S_n$ 是它的计算值。按顺序求和有最坏情形界 $|\hat S_n - S_n| \le (n - 1)\,u \sum_i |x_i| + O(u^2)$。
+    1. 对 $n = 2^k$，递归成对求和把各项分成两半，递归地对每一半求和，再把两个结果相加。证明它满足 $|\hat S_n - S_n| \le u \log_2(n) \sum_i |x_i| + O(u^2)$。
+    1. 对 $n \in \{2^4, 2^8, 2^{12}, 2^{16}, 2^{20}\}$ 个存储为 fp32、在 $[0, 1)$ 上均匀随机的数，对照一个 float64 参考，测量按顺序求和（`np.cumsum(x)[-1]`）、`np.sum`（一种分块成对求和）以及 Kahan 补偿求和 :cite:`Kahan.1965` 的相对误差。Kahan 方法保持一个校正 $c$：在每一次加法 $t = s + y$ 之后，它令 $c = (t - s) - y$，并从下一项减去 $c$。把三种误差对 $n$ 作图，并加上两条界。
+    1. 按顺序求和测得的误差随 $n$ 如何增长，与它的最坏情形界相比如何，为什么？为什么正文里 $10^7$ 份 $0.1$ 的和如此接近最坏情形？
+    1. 在大 $n$ 处，什么限制了两种准确方法的误差？
    :exlabel:`ex_mdl-numerical-stability-conditioning-summation-error-growth`
 
-    *Adapted from Steven G. Johnson, [MIT 18.335 Introduction to Numerical Methods, Problem Set 1](https://ocw.mit.edu/courses/18-335j-introduction-to-numerical-methods-spring-2019/6e6730885b20bd046cbde805d15a4835_MIT18_335JS19_pset1.pdf), Problem 4.*
+    *改编自 Steven G. Johnson 的 [MIT 18.335 Introduction to Numerical Methods, Problem Set 1](https://ocw.mit.edu/courses/18-335j-introduction-to-numerical-methods-spring-2019/6e6730885b20bd046cbde805d15a4835_MIT18_335JS19_pset1.pdf)，问题 4。*
 
-1. [code] **Mixed-precision iterative refinement.** ●● Mixed-precision
-   training does the bulk of its arithmetic in low precision and keeps the
-   quantities that accumulate small corrections in high precision. Iterative
-   refinement :cite:`Moler.1967,Carson.Higham.2018` applies the same split
-   to $\mathbf{A}\mathbf{x} = \mathbf{b}$: the $O(n^3)$ factorization runs
-   in low precision and only $O(n^2)$ residual work runs in high precision.
-   Starting from an fp32 solution $\mathbf{x}_0$, it repeats
+1. [code] **混合精度迭代精化。** ●● 混合精度训练把大部分算术放在低精度里做，并把累积小校正的那些量保持在高精度里。迭代精化（iterative refinement） :cite:`Moler.1967,Carson.Higham.2018` 把同样的分裂用到 $\mathbf{A}\mathbf{x} = \mathbf{b}$： $O(n^3)$ 的分解在低精度里跑，只有 $O(n^2)$ 的残差工作在高精度里跑。从一个 fp32 解 $\mathbf{x}_0$ 出发，它重复
    $$
    \mathbf{r}_k = \mathbf{b} - \mathbf{A}\mathbf{x}_k, \qquad
    (\mathbf{A} + \Delta\mathbf{A}_k)\,\mathbf{d}_k = \mathbf{r}_k, \qquad
    \mathbf{x}_{k+1} = \mathbf{x}_k + \mathbf{d}_k,
    $$
-   where the residual and the update are computed in fp64 and the
-   correction $\mathbf{d}_k$ comes from an fp32 solve.
-    1. Model the fp32 solve as backward stable,
-       $\|\Delta\mathbf{A}_k\| \le c\,u_{32}\,\|\mathbf{A}\|$ with
-       $u_{32} = 2^{-24}$ and a moderate constant $c$, and neglect the
-       fp64 rounding errors. Show that the error
-       $\mathbf{e}_k = \mathbf{x}_k - \mathbf{x}$ satisfies
-       $\mathbf{e}_{k+1} = (\mathbf{A} + \Delta\mathbf{A}_k)^{-1}
-       \Delta\mathbf{A}_k\,\mathbf{e}_k$. Derive a contraction factor in
-       terms of $c\,\kappa(\mathbf{A})\,u_{32}$, and state when it is below
-       $1$.
-    1. Implement the iteration for the Hilbert matrices of the
-       `#numerical-stability-conditioning-hilbert` cell with
-       $n = 3, \ldots, 10$, using `np.linalg.solve` on fp32 copies of
-       $\mathbf{H}$ and $\mathbf{r}_k$ for the correction. Record the
-       forward error over ten iterations and compare its final value with
-       that of an fp64 solve. For which $n$ does refinement reach the
-       accuracy of the fp64 solve? For which $n$ does it still converge,
-       but too slowly to reach that accuracy within ten iterations? For
-       which $n$ does the error grow?
-    1. Estimate the measured contraction per iteration for each $n$ and
-       compare it with $\kappa(\mathbf{H})\,u_{32}$ and with the spectral
-       radius of $\mathbf{I} - \hat{\mathbf{H}}^{-1}\mathbf{H}$, where
-       $\hat{\mathbf{H}}$ is the fp32 copy of $\mathbf{H}$ and the
-       inverse is applied in fp64. Which perturbation dominates
-       $\Delta\mathbf{A}_k$ in this experiment, and how pessimistic is the
-       bound of the first sub-item?
+   其中残差与更新在 fp64 里计算，校正 $\mathbf{d}_k$ 来自一次 fp32 求解。
+    1. 把 fp32 求解建模为后向稳定的，$\|\Delta\mathbf{A}_k\| \le c\,u_{32}\,\|\mathbf{A}\|$，其中 $u_{32} = 2^{-24}$，$c$ 是一个适中的常数，并忽略 fp64 的舍入误差。证明误差 $\mathbf{e}_k = \mathbf{x}_k - \mathbf{x}$ 满足 $\mathbf{e}_{k+1} = (\mathbf{A} + \Delta\mathbf{A}_k)^{-1}
+       \Delta\mathbf{A}_k\,\mathbf{e}_k$。用 $c\,\kappa(\mathbf{A})\,u_{32}$ 导出一个收缩因子，并说明它何时低于 $1$。
+    1. 对 `#numerical-stability-conditioning-hilbert` 单元格的希尔伯特矩阵实现该迭代，取 $n = 3, \ldots, 10$，用 `np.linalg.solve` 作用在 $\mathbf{H}$ 与 $\mathbf{r}_k$ 的 fp32 拷贝上求校正。记录十次迭代上的前向误差，并把它的最终值与一次 fp64 求解的最终值相比较。对哪些 $n$，精化达到 fp64 求解的准确率？对哪些 $n$，它仍然收敛，但慢到在十次迭代内达不到那个准确率？对哪些 $n$，误差增长？
+    1. 对每一个 $n$ 估计测得的每次迭代收缩，并把它与 $\kappa(\mathbf{H})\,u_{32}$ 以及 $\mathbf{I} - \hat{\mathbf{H}}^{-1}\mathbf{H}$ 的谱半径（spectral radius）相比较，其中 $\hat{\mathbf{H}}$ 是 $\mathbf{H}$ 的 fp32 拷贝，逆在 fp64 里施加。在这个实验里，哪一种扰动主导 $\Delta\mathbf{A}_k$，第一小问的界有多悲观？
 
-[Discussions](https://d2l.discourse.group/t/36832)
+[讨论](https://d2l.discourse.group/t/36832)
 
 <!-- slides -->
 
@@ -1677,17 +867,17 @@ filter factors $\sigma_i^2/(\sigma_i^2+\lambda)$.
 ::: {.cover}
 [Dive into Deep Learning · §35.8]{.kicker}
 
-Numerical Stability and Conditioning<br>**IEEE floating point · max-shifted softmax · catastrophic cancellation · Welford variance · matrix conditioning & ridge**
+数值稳定性与条件性（Numerical Stability and Conditioning）<br>**IEEE 浮点 · 最大值平移的 softmax · 灾难性相消 · Welford 方差 · 矩阵条件性与岭**
 :::
 :::
 
-::: {.slide title="Two Faces of Numerical Failure: NaN vs. Silent Drift"}
-[Motivation]{.kicker}
+::: {.slide title="数值失败的两副面孔：NaN 对无声漂移（Two Faces of Numerical Failure: NaN vs. Silent Drift）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Unstable algorithm on an easy problem:** Naive softmax on $\mathbf{z} = (1000, 1001, 1002)$ overflows $e^{1000} = \infty \implies \text{NaN}$, cured completely by the max-shift rewrite $\mathbf{z} - \max(\mathbf{z})$.
-- **Stable solver on an ill-conditioned problem:** On a $12 \times 12$ Hilbert system ($\kappa \approx 1.7 \times 10^{16}$), `np.linalg.solve` has backward error $\omega \approx 10^{-16}$ yet returns an answer off by $30\%$—requiring problem regularization.
+- **容易问题上的不稳定算法：** 在 $\mathbf{z} = (1000, 1001, 1002)$ 上的朴素 softmax 使 $e^{1000} = \infty \implies \text{NaN}$ 上溢，被最大值平移改写 $\mathbf{z} - \max(\mathbf{z})$ 完全治好。
+- **病态问题上的稳定求解器：** 在一个 $12 \times 12$ 希尔伯特方程组（$\kappa \approx 1.7 \times 10^{16}$）上，`np.linalg.solve` 的后向误差 $\omega \approx 10^{-16}$，却返回偏了 $30\%$ 的答案——需要问题正则化。
 :::
 
 ::: {.col .fig .big}
@@ -1696,17 +886,17 @@ Numerical Stability and Conditioning<br>**IEEE floating point · max-shifted sof
 :::
 :::
 
-::: {.slide title="Binary Floating-Point Grid and Relative Spacing"}
-[Floating-Point Arithmetic]{.kicker}
+::: {.slide title="二进制浮点网格与相对间距（Binary Floating-Point Grid and Relative Spacing）"}
+[浮点算术]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-A normal floating-point number is base-2 scientific notation with $p$ mantissa (significand) bits after the binary point and an integer exponent $e$:
+一个正规浮点数是以 $2$ 为底的科学记数法，二进制小数点后有 $p$ 个尾数（mantissa，significand）位，以及一个整数指数 $e$：
 
 $$x = (-1)^s \cdot (1.b_1 b_2 \ldots b_p)_2 \cdot 2^e$$
 
-- **Constant relative spacing:** Each octave $[2^e, 2^{e+1})$ holds $2^p$ equally spaced grid points separated by $2^{e-p}$.
-- **Machine epsilon & unit roundoff:** The gap above $1$ is $\varepsilon_{\mathrm{mach}} = 2^{-p}$. Rounding any real $x$ to the nearest grid point moves it by at most half a gap, so $\mathrm{fl}(x) = x(1 + \delta)$ with relative error bounded by the unit roundoff $u$:
+- **恒定的相对间距：** 每一个八度 $[2^e, 2^{e+1})$ 容纳 $2^p$ 个等距网格点，相隔 $2^{e-p}$。
+- **机器精度与单位舍入：** $1$ 上方的间距是 $\varepsilon_{\mathrm{mach}} = 2^{-p}$。把任何实数 $x$ 舍入到最近的网格点，至多把它移动半个间距，因此 $\mathrm{fl}(x) = x(1 + \delta)$，相对误差被单位舍入 $u$ 所界：
   $$|\delta| \le u = \tfrac12\varepsilon_{\mathrm{mach}} = 2^{-p-1}$$
 :::
 
@@ -1716,63 +906,63 @@ $$x = (-1)^s \cdot (1.b_1 b_2 \ldots b_p)_2 \cdot 2^e$$
 :::
 :::
 
-::: {.slide title="Deep Learning Formats: Dynamic Range vs. Precision"}
-[Floating-Point Arithmetic]{.kicker}
+::: {.slide title="深度学习格式：动态范围对精度（Deep Learning Formats: Dynamic Range vs. Precision）"}
+[浮点算术]{.kicker}
 
-Modern deep learning trades mantissa precision ($p$) against exponent dynamic range across five formats narrower than `fp64` ($p = 52$, $u \approx 1.1 \times 10^{-16}$):
+现代深度学习在五种比 `fp64`（$p = 52$，$u \approx 1.1 \times 10^{-16}$）更窄的格式上，用尾数精度（$p$）换取指数动态范围：
 
 @!numerical-stability-conditioning-finfo
 
-- **`fp16` vs. `bfloat16`:** `fp16` keeps $p = 10$ mantissa bits ($\sim 3$ decimal digits) but only $5$ exponent bits, overflowing at $65{,}504$. `bfloat16` keeps all $8$ exponent bits of `fp32` (reaching $3.4 \times 10^{38}$) while truncating the mantissa to $p = 7$ bits ($\varepsilon_{\mathrm{mach}} = 2^{-7} \approx 7.8 \times 10^{-3}$, $u = 2^{-8} \approx 3.9 \times 10^{-3}$).
+- **`fp16` 对 `bfloat16`：** `fp16` 保留 $p = 10$ 个尾数位（$\sim 3$ 位十进制数字），但只有 $5$ 个指数位，在 $65{,}504$ 处上溢。`bfloat16` 保留 `fp32` 的全部 $8$ 个指数位（达到 $3.4 \times 10^{38}$），同时把尾数截到 $p = 7$ 位（$\varepsilon_{\mathrm{mach}} = 2^{-7} \approx 7.8 \times 10^{-3}$，$u = 2^{-8} \approx 3.9 \times 10^{-3}$）。
 :::
 
-::: {.slide title="Round-to-Nearest Ties-to-Even and Overflow Ceilings"}
-[Floating-Point Arithmetic]{.kicker}
+::: {.slide title="向最近舍入、平局向偶数与上溢天花板（Round-to-Nearest Ties-to-Even and Overflow Ceilings）"}
+[浮点算术]{.kicker}
 
-Because `bfloat16` is simply the top 16 bits of an `fp32` word, converting `fp32` to `bfloat16` rounds off the lower 16 bits, breaking exact midpoint ties (`0x8000`) toward the neighbor whose lowest kept bit is even ($0$):
+因为 `bfloat16` 不过是一个 `fp32` 字的高 $16$ 位，把 `fp32` 转换成 `bfloat16` 会舍掉低 $16$ 位，并把精确中点平局（`0x8000`）打破到保留最低位为偶数（$0$）的那个邻居：
 
 @!mdl-numerical-stability-conditioning-formats-1
 
 @!numerical-stability-conditioning-spacing
 :::
 
-::: {.slide title="When Small Gradient Updates Vanish Completely"}
-[Floating-Point Arithmetic]{.kicker}
+::: {.slide title="小梯度更新何时完全消失（When Small Gradient Updates Vanish Completely）"}
+[浮点算术]{.kicker}
 
-While multiplication and division obey the relative model $\mathrm{fl}(x \odot y) = (x \odot y)(1 + \delta)$, adding a small update $\Delta = -\eta g$ to a weight $w \in (2^e, 2^{e+1})$ hits a sharp absolute cutoff whenever $|\eta g|$ is less than half the grid spacing $2^{e-p}$ around $w$:
+乘法与除法服从相对模型 $\mathrm{fl}(x \odot y) = (x \odot y)(1 + \delta)$，而把小更新 $\Delta = -\eta g$ 加到权重 $w \in (2^e, 2^{e+1})$ 上，每当 $|\eta g|$ 小于 $w$ 周围网格间距 $2^{e-p}$ 的一半，就会撞上一个尖锐的绝对截止：
 
 $$\mathrm{fl}(w - \eta g) = w \qquad \text{whenever } |\eta g| < 2^{e-p-1} = u\,2^e \quad (\text{or } u/2 = 2^{-p-2} \text{ when decreasing from } w = 1)$$
 
 @!mdl-numerical-stability-conditioning-overflow-underflow-and-small-updates
 
 ::: {.d2l-note .warn}
-In `bfloat16` ($p = 7$), a weight at $w = 1$ ignores any decrease smaller than $2^{-9} \approx 0.00195$, freezing completely on $\eta g = 10^{-3}$. Mixed-precision training therefore accumulates updates into an **`fp32` master copy of the weights** (or uses unbiased **stochastic rounding**).
+在 `bfloat16`（$p = 7$）里，$w = 1$ 处的权重忽略任何小于 $2^{-9} \approx 0.00195$ 的减少，在 $\eta g = 10^{-3}$ 上完全冻结。因此混合精度训练把更新累加进一份 **`fp32` 权重主副本**（或使用无偏的**随机舍入**）。
 :::
 :::
 
-::: {.slide title="Shift Invariance and the Max-Shifted Softmax"}
-[Stable Softmax]{.kicker}
+::: {.slide title="移位不变性与最大值平移的 softmax（Shift Invariance and the Max-Shifted Softmax）"}
+[稳定的 softmax]{.kicker}
 
-Evaluating $\mathrm{softmax}(\mathbf{z})_i = \frac{e^{z_i}}{\sum_{j=1}^n e^{z_j}}$ directly overflows whenever any logit exceeds $\log(\text{max float})$ ($11.09$ in `fp16`, $88.72$ in `fp32`, $709.78$ in `fp64`). Multiplying numerator and denominator by $e^{-c}$ leaves softmax invariant for any $c \in \mathbb{R}$:
+直接求 $\mathrm{softmax}(\mathbf{z})_i = \frac{e^{z_i}}{\sum_{j=1}^n e^{z_j}}$，每当任何一个 logit 超过 $\log(\text{max float})$（`fp16` 里 $11.09$，`fp32` 里 $88.72$，`fp64` 里 $709.78$）就会上溢。把分子和分母乘以 $e^{-c}$，对任何 $c \in \mathbb{R}$ 都不改变 softmax：
 
 $$\mathrm{softmax}(\mathbf{z}) = \mathrm{softmax}(\mathbf{z} - c\mathbf{1}), \qquad \mathrm{lse}(\mathbf{z}) = \log\sum_{j=1}^n e^{z_j} = c + \log\sum_{j=1}^n e^{z_j - c}$$
 
 @!numerical-stability-conditioning-stable-softmax
 
-- **Why $c = \max_j z_j$ is optimal:** Every shifted exponent satisfies $z_j - c \le 0$ (making overflow impossible), while the largest term is $e^0 = 1$, keeping the denominator sum in $[1, n]$ (making denominator underflow to $0$ impossible).
+- **为什么 $c = \max_j z_j$ 最优：** 每一个平移后的指数满足 $z_j - c \le 0$（使上溢不可能），而最大的一项是 $e^0 = 1$，使分母之和保持在 $[1, n]$（使分母下溢到 $0$ 不可能）。
 :::
 
-::: {.slide title="Log-Sum-Exp as a Soft Maximum Sandwich"}
-[Stable Softmax]{.kicker}
+::: {.slide title="作为软最大值夹逼的对数和指数（Log-Sum-Exp as a Soft Maximum Sandwich）"}
+[稳定的 softmax]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-Setting $c = \max_j z_j$ in $\mathrm{lse}(\mathbf{z}) = c + \log\sum_{j=1}^n e^{z_j - c}$ proves that $\mathrm{lse}(\mathbf{z})$ is a smooth upper envelope of the hard maximum:
+在 $\mathrm{lse}(\mathbf{z}) = c + \log\sum_{j=1}^n e^{z_j - c}$ 里令 $c = \max_j z_j$，证明 $\mathrm{lse}(\mathbf{z})$ 是硬最大值的一条光滑上包络：
 
 $$\max_{1 \le j \le n} z_j \;\le\; \mathrm{lse}(\mathbf{z}) \;\le\; \max_{1 \le j \le n} z_j + \log n$$
 
-- **Proof:** Since each $e^{z_j - c} \in (0, 1]$ and the maximizing term equals $1$, the sum lies in $[1, n]$ and its logarithm lies in $[0, \log n]$.
-- **Gradient & cross-entropy:** $\nabla\mathrm{lse}(\mathbf{z}) = \mathrm{softmax}(\mathbf{z})$, and for $n = 2$ with $\mathbf{z} = (0, t)$, $\mathrm{lse}(0, t) = \log(1 + e^t)$ is the **softplus** activation (within $\log 2 \approx 0.693$ of $\mathrm{ReLU}(t) = \max(0, t)$).
+- **证明：** 因为每一个 $e^{z_j - c} \in (0, 1]$，且取到最大值的那一项等于 $1$，和落在 $[1, n]$ 里，它的对数落在 $[0, \log n]$ 里。
+- **梯度与交叉熵：** $\nabla\mathrm{lse}(\mathbf{z}) = \mathrm{softmax}(\mathbf{z})$，并且对 $n = 2$、$\mathbf{z} = (0, t)$，$\mathrm{lse}(0, t) = \log(1 + e^t)$ 是**软加函数**（softplus）激活（与 $\mathrm{ReLU}(t) = \max(0, t)$ 的差距在 $\log 2 \approx 0.693$ 以内）。
 :::
 
 ::: {.col .fig}
@@ -1781,89 +971,89 @@ $$\max_{1 \le j \le n} z_j \;\le\; \mathrm{lse}(\mathbf{z}) \;\le\; \max_{1 \le 
 :::
 :::
 
-::: {.slide title="Parenthesizing Log-Softmax to Avoid Rounding Loss"}
-[Stable Softmax]{.kicker}
+::: {.slide title="给对数 softmax 加括号以避免舍入损失（Parenthesizing Log-Softmax to Avoid Rounding Loss）"}
+[稳定的 softmax]{.kicker}
 
-To compute log-probabilities $\log\mathrm{softmax}(\mathbf{z})_i$ without underflowing small probabilities, compare two algebraically identical formulas with $c = \max_j z_j$ and $s = \log\sum_{j=1}^n e^{z_j - c} \in [0, \log n]$:
+要在不下溢小概率的情况下计算对数概率 $\log\mathrm{softmax}(\mathbf{z})_i$，比较两个代数上相同的公式，其中 $c = \max_j z_j$ 且 $s = \log\sum_{j=1}^n e^{z_j - c} \in [0, \log n]$：
 
 $$\text{Stable:}\quad (z_i - c) - s \qquad \text{vs.} \qquad \text{Naive subtraction:}\quad z_i - \underbrace{(c + s)}_{\mathrm{lse}(\mathbf{z})}$$
 
 @!numerical-stability-conditioning-logsumexp
 
-- **Where did $z_i - \mathrm{lse}(\mathbf{z})$ lose precision?** Near $c = 1002$, `fp32` grid points sit $2^{-14} \approx 6.1 \times 10^{-5}$ apart. Forming $c + s = 1002.4076$ rounds $s$ to the coarse grid of $1002$, losing $1.32 \times 10^{-5}$ before $z_i$ is subtracted.
+- **$z_i - \mathrm{lse}(\mathbf{z})$ 在何处丢了精度？** 在 $c = 1002$ 附近，`fp32` 网格点相距 $2^{-14} \approx 6.1 \times 10^{-5}$。形成 $c + s = 1002.4076$ 会把 $s$ 舍入到 $1002$ 的粗网格上，在减去 $z_i$ 之前丢掉 $1.32 \times 10^{-5}$。
 :::
 
-::: {.slide title="Cross-Entropy from Logits vs. Probability Underflow" only="pytorch"}
-[Stable Softmax]{.kicker}
+::: {.slide title="由 logit 计算交叉熵对概率下溢（Cross-Entropy from Logits vs. Probability Underflow）" only="pytorch"}
+[稳定的 softmax]{.kicker}
 
-The cross-entropy loss for true class $y$ is $-\log\mathrm{softmax}(\mathbf{z})_y = \mathrm{lse}(\mathbf{z}) - z_y$. On $\mathbf{z} = (0, t)$ with true label $y = 0$, the exact loss is $\log(1 + e^t) \approx t$. If we compute `softmax` probabilities first, $p_0 \approx e^{-t}$ underflows to subnormals above $t = 87.3$ and to $0$ at $t = 104$:
+真实类别 $y$ 的交叉熵损失是 $-\log\mathrm{softmax}(\mathbf{z})_y = \mathrm{lse}(\mathbf{z}) - z_y$。在 $\mathbf{z} = (0, t)$、真实标签 $y = 0$ 上，精确损失是 $\log(1 + e^t) \approx t$。若我们先计算 `softmax` 概率，$p_0 \approx e^{-t}$ 在 $t = 87.3$ 以上下溢到次正规数，并在 $t = 104$ 下溢到 $0$：
 
 @!numerical-stability-conditioning-cross-entropy
 
 ::: {.d2l-note .warn}
-At $t = 103$, PyTorch rounds $e^{-103} \approx 1.32 \times 2^{-149}$ to the smallest `fp32` subnormal $2^{-149}$ (keeping just 1 bit), returning $149\log 2 = 103.2789$. At $t = 104$, $p_0 = 0$ and $-\log p_0 = \infty$, whereas `F.cross_entropy` on logits is exact.
+在 $t = 103$，PyTorch 把 $e^{-103} \approx 1.32 \times 2^{-149}$ 舍入到最小的 `fp32` 次正规数 $2^{-149}$（只保住 $1$ 位），返回 $149\log 2 = 103.2789$。在 $t = 104$，$p_0 = 0$ 且 $-\log p_0 = \infty$，而作用在 logit 上的 `F.cross_entropy` 是精确的。
 :::
 :::
 
-::: {.slide title="Cross-Entropy from Logits vs. Probability Underflow" only="mxnet"}
-[Stable Softmax]{.kicker}
+::: {.slide title="由 logit 计算交叉熵对概率下溢（Cross-Entropy from Logits vs. Probability Underflow）" only="mxnet"}
+[稳定的 softmax]{.kicker}
 
-The cross-entropy loss for true class $y$ is $-\log\mathrm{softmax}(\mathbf{z})_y = \mathrm{lse}(\mathbf{z}) - z_y$. On $\mathbf{z} = (0, t)$ with true label $y = 0$, the exact loss is $\log(1 + e^t) \approx t$. If we compute `softmax` probabilities first, $p_0 \approx e^{-t}$ underflows below the `fp32` normal limit at $t > 87.3$:
+真实类别 $y$ 的交叉熵损失是 $-\log\mathrm{softmax}(\mathbf{z})_y = \mathrm{lse}(\mathbf{z}) - z_y$。在 $\mathbf{z} = (0, t)$、真实标签 $y = 0$ 上，精确损失是 $\log(1 + e^t) \approx t$。若我们先计算 `softmax` 概率，$p_0 \approx e^{-t}$ 在 $t > 87.3$ 下溢到 `fp32` 正规下限以下：
 
 @!numerical-stability-conditioning-cross-entropy
 
 ::: {.d2l-note .warn}
-Because MXNet flushes subnormal exponentials directly to $0$, the intermediate probability $p_0$ vanishes and $-\log p_0$ explodes to `inf` already at $t = 103$, whereas `-npx.log_softmax(logits)` remains exact.
+因为 MXNet 把次正规指数直接冲刷到 $0$，中间概率 $p_0$ 消失，$-\log p_0$ 在 $t = 103$ 就已经爆炸到 `inf`，而 `-npx.log_softmax(logits)` 保持精确。
 :::
 :::
 
-::: {.slide title="Cross-Entropy from Logits vs. Probability Underflow" only="tensorflow"}
-[Stable Softmax]{.kicker}
+::: {.slide title="由 logit 计算交叉熵对概率下溢（Cross-Entropy from Logits vs. Probability Underflow）" only="tensorflow"}
+[稳定的 softmax]{.kicker}
 
-The cross-entropy loss for true class $y$ is $-\log\mathrm{softmax}(\mathbf{z})_y = \mathrm{lse}(\mathbf{z}) - z_y$. On $\mathbf{z} = (0, t)$ with true label $y = 0$, the exact loss is $\log(1 + e^t) \approx t$. Compare direct logit cross-entropy against probability cross-entropy:
+真实类别 $y$ 的交叉熵损失是 $-\log\mathrm{softmax}(\mathbf{z})_y = \mathrm{lse}(\mathbf{z}) - z_y$。在 $\mathbf{z} = (0, t)$、真实标签 $y = 0$ 上，精确损失是 $\log(1 + e^t) \approx t$。比较直接的 logit 交叉熵与概率交叉熵：
 
 @!numerical-stability-conditioning-cross-entropy
 
 ::: {.d2l-note .warn}
-TensorFlow flushes subnormal probabilities to $0$ (`inf` at $t = 103$). Worse, Keras with `from_logits=False` clips probabilities to $10^{-7}$, freezing the loss at $-\log 10^{-7} = 16.1181$ with **zero gradient** for all $t > 16$.
+TensorFlow 把次正规概率冲刷到 $0$（$t = 103$ 时为 `inf`）。更糟的是，`from_logits=False` 的 Keras 把概率裁剪到 $10^{-7}$，对所有 $t > 16$ 把损失冻结在 $-\log 10^{-7} = 16.1181$，并且**梯度为零**。
 :::
 :::
 
-::: {.slide title="Cross-Entropy from Logits vs. Probability Underflow" only="jax"}
-[Stable Softmax]{.kicker}
+::: {.slide title="由 logit 计算交叉熵对概率下溢（Cross-Entropy from Logits vs. Probability Underflow）" only="jax"}
+[稳定的 softmax]{.kicker}
 
-The cross-entropy loss for true class $y$ is $-\log\mathrm{softmax}(\mathbf{z})_y = \mathrm{lse}(\mathbf{z}) - z_y$. On $\mathbf{z} = (0, t)$ with true label $y = 0$, the exact loss is $\log(1 + e^t) \approx t$. If we compute `softmax` probabilities first, $p_0 \approx e^{-t}$ underflows below the `fp32` normal range at $t > 87.3$:
+真实类别 $y$ 的交叉熵损失是 $-\log\mathrm{softmax}(\mathbf{z})_y = \mathrm{lse}(\mathbf{z}) - z_y$。在 $\mathbf{z} = (0, t)$、真实标签 $y = 0$ 上，精确损失是 $\log(1 + e^t) \approx t$。若我们先计算 `softmax` 概率，$p_0 \approx e^{-t}$ 在 $t > 87.3$ 下溢到 `fp32` 正规范围以下：
 
 @!numerical-stability-conditioning-cross-entropy
 
 ::: {.d2l-note .warn}
-Because XLA flushes subnormal floating-point values to zero, `jax.nn.softmax` returns $p_0 = 0$ and $-\log p_0 = \infty$ already at $t = 103$, whereas `optax.softmax_cross_entropy_with_integer_labels` on raw logits is exact.
+因为 XLA 把次正规浮点值冲刷到零，`jax.nn.softmax` 返回 $p_0 = 0$，并且 $-\log p_0 = \infty$ 在 $t = 103$ 就已经出现，而作用在原始 logit 上的 `optax.softmax_cross_entropy_with_integer_labels` 是精确的。
 :::
 :::
 
-::: {.slide title="Relative Condition Number of a Mathematical Function"}
-[Catastrophic Cancellation]{.kicker}
+::: {.slide title="数学函数的相对条件数（Relative Condition Number of a Mathematical Function）"}
+[灾难性相消]{.kicker}
 
-To distinguish a bad algorithm from an inherently sensitive mathematical problem, the **relative condition number** $\kappa_f(x)$ measures the factor by which a small relative input perturbation $\delta$ is amplified in the relative output $\frac{f(x(1+\delta)) - f(x)}{f(x)} \approx \frac{x f'(x)}{f(x)}\delta$:
+为了把坏算法与本身就敏感的数学问题区分开，**相对条件数** $\kappa_f(x)$ 度量一个小的相对输入扰动 $\delta$ 在相对输出 $\frac{f(x(1+\delta)) - f(x)}{f(x)} \approx \frac{x f'(x)}{f(x)}\delta$ 里被放大的因子：
 
 $$\kappa_f(x) = \left|\frac{x\,f'(x)}{f(x)}\right|, \qquad \text{and for subtraction } f(a, b) = a - b:\quad \kappa_{-}(a, b) = \frac{|a| + |b|}{|a - b|}$$
 
-| Mathematical Problem $f$ | Relative Condition Number $\kappa_f$ | Sensitive Regime |
+| 数学问题 $f$ | 相对条件数 $\kappa_f$ | 敏感区域 |
 | :--- | :--- | :--- |
-| **Subtraction** $a - b$ | $(|a| + |b|) / |a - b|$ | Ill-conditioned when $a \approx b$ (**catastrophic cancellation**) |
-| **Shifted Logarithm** $\log(1 + x)$ | $\left|\frac{x}{(1+x)\log(1+x)}\right|$ | Well-conditioned near $x = 0$ ($\kappa_f \to 1$ as $x \to 0$) |
-| **Exponential** $e^x$ | $|x|$ | Ill-conditioned for large $|x|$ (absolute error in $x$ $\to$ relative error) |
-| **Sample Variance** (mean $m$, std $s$) | $\le 2(1 + |m|/s)$ | Loses $\approx \log_{10}(|m|/s)$ digits when $s \ll |m|$ |
+| **减法** $a - b$ | $(|a| + |b|) / |a - b|$ | 当 $a \approx b$ 时病态（**灾难性相消**） |
+| **平移对数** $\log(1 + x)$ | $\left|\frac{x}{(1+x)\log(1+x)}\right|$ | 在 $x = 0$ 附近良态（当 $x \to 0$ 时 $\kappa_f \to 1$） |
+| **指数** $e^x$ | $|x|$ | 对很大的 $|x|$ 病态（$x$ 的绝对误差 $\to$ 相对误差） |
+| **样本方差**（均值 $m$，标准差 $s$） | $\le 2(1 + |m|/s)$ | 当 $s \ll |m|$ 时丢掉 $\approx \log_{10}(|m|/s)$ 位 |
 :::
 
-::: {.slide title="Separating an Unstable Algorithm from a Hard Problem"}
-[Catastrophic Cancellation]{.kicker}
+::: {.slide title="把不稳定算法与难问题分开（Separating an Unstable Algorithm from a Hard Problem）"}
+[灾难性相消]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Well-conditioned problem:** $f(x) = \log(1 + x)$ near $x = 0$ has $\kappa_f(x) = \left|\frac{x}{(1+x)\log(1+x)}\right| \to 1$.
-- **Unstable intermediate detour:** Evaluating `log(1.0 + x)` at $x = 10^{-8}$ in `fp32` rounds $y = \mathrm{fl}(1 + 10^{-8}) = 1.0$, and $\log(y)$ near $y = 1$ has $\kappa_{\log}(y) = 1/|\log y| = 10^8$, magnifying the $10^{-8}$ rounding error to $100\%$ error.
-- **Direct series (`log1p`):** Evaluates $x - x^2/2 + \cdots$ directly to full machine precision.
+- **良态问题：** $f(x) = \log(1 + x)$ 在 $x = 0$ 附近有 $\kappa_f(x) = \left|\frac{x}{(1+x)\log(1+x)}\right| \to 1$。
+- **不稳定的中间弯路：** 在 `fp32` 里于 $x = 10^{-8}$ 求 `log(1.0 + x)`，会把 $y = \mathrm{fl}(1 + 10^{-8}) = 1.0$ 舍入，而 $y = 1$ 附近的 $\log(y)$ 有 $\kappa_{\log}(y) = 1/|\log y| = 10^8$，把 $10^{-8}$ 的舍入误差放大到 $100\%$ 误差。
+- **直接级数（`log1p`）：** 直接求 $x - x^2/2 + \cdots$，达到完整的机器精度。
 :::
 
 ::: {.col .fig .big}
@@ -1872,21 +1062,21 @@ $$\kappa_f(x) = \left|\frac{x\,f'(x)}{f(x)}\right|, \qquad \text{and for subtrac
 :::
 :::
 
-::: {.slide title="Sterbenz's Lemma and Cancellation in Stored Inputs"}
-[Catastrophic Cancellation]{.kicker}
+::: {.slide title="Sterbenz 引理与存储输入里的相消（Sterbenz's Lemma and Cancellation in Stored Inputs）"}
+[灾难性相消]{.kicker}
 
-Subtracting two nearly equal `fp32` numbers $a = 1.0002344$ and $b = 1.0002341$ (true difference $3.0 \times 10^{-7}$) returns $2.384 \times 10^{-7}$—an error of $20\%$:
+把两个几乎相等的 `fp32` 数 $a = 1.0002344$ 与 $b = 1.0002341$（真实差 $3.0 \times 10^{-7}$）相减，返回 $2.384 \times 10^{-7}$——误差 $20\%$：
 
 @!numerical-stability-conditioning-log1p
 
-- **Sterbenz's Lemma (1974):** Whenever two floating-point numbers satisfy $b/2 \le a \le 2b$, their difference $a - b$ is *exactly representable* with zero rounding error.
-- **Why the result is still off by $20\%$:** The subtraction operation itself committed zero error; it merely cancelled the shared leading bits and exposed the prior rounding errors committed when $a$ and $b$ were first stored on the $2^{-23} \approx 1.19 \times 10^{-7}$ grid.
+- **Sterbenz 引理（1974）：** 每当两个浮点数满足 $b/2 \le a \le 2b$，它们的差 $a - b$ *可以精确表示*，舍入误差为零。
+- **结果为何仍偏了 $20\%$：** 减法运算本身犯了零误差；它只是抵消了共有的前导位，并暴露了 $a$ 与 $b$ 最初被存到 $2^{-23} \approx 1.19 \times 10^{-7}$ 网格上时已经犯下的舍入误差。
 :::
 
-::: {.slide title="Truncation vs. Cancellation in Finite Differences" layout="tall-output"}
-[Catastrophic Cancellation]{.kicker}
+::: {.slide title="有限差分里的截断对相消（Truncation vs. Cancellation in Finite Differences）" layout="tall-output"}
+[灾难性相消]{.kicker}
 
-In numerical gradient checks via the forward difference $\frac{f(x + h) - f(x)}{h}$, we cannot algebraically eliminate the subtraction of nearly equal numbers:
+在经由前向差分 $\frac{f(x + h) - f(x)}{h}$ 的数值梯度检验里，我们无法用代数消去几乎相等的数的减法：
 
 $$\text{Total Error}(h) \;\approx\; \underbrace{\frac{h}{2}\,|f''(x)|}_{\text{Taylor truncation error}} \;+\; \underbrace{\frac{2u\,|f(x)|}{h}}_{\text{cancellation of rounding noise}}$$
 
@@ -1896,32 +1086,32 @@ $$\text{Total Error}(h) \;\approx\; \underbrace{\frac{h}{2}\,|f''(x)|}_{\text{Ta
 :::
 
 ::: {.col}
-- **Optimal step $h^\star = 2\sqrt{\frac{u|f(x)|}{|f''(x)|}}$:** Minimizing the sum yields minimum error $\approx 2\sqrt{u|f(x)f''(x)|} \propto \sqrt{u}$, retaining only **half the digits** of the format ($\sim 8$ digits at $h^\star \approx 10^{-8}$ in `fp64`, vs. $\sim 3.5$ digits at $h^\star \approx 5 \times 10^{-4}$ in `fp32`).
+- **最优步长 $h^\star = 2\sqrt{\frac{u|f(x)|}{|f''(x)|}}$：** 极小化这个和得到最小误差 $\approx 2\sqrt{u|f(x)f''(x)|} \propto \sqrt{u}$，只保住格式**一半的位数**（`fp64` 里在 $h^\star \approx 10^{-8}$ 大约 $8$ 位，对 `fp32` 里在 $h^\star \approx 5 \times 10^{-4}$ 大约 $3.5$ 位）。
 :::
 :::
 :::
 
-::: {.slide title="Why Naive One-Pass Variance Squares Conditioning"}
-[Catastrophic Cancellation]{.kicker}
+::: {.slide title="朴素单遍方差为何把条件性平方（Why Naive One-Pass Variance Squares Conditioning）"}
+[灾难性相消]{.kicker}
 
-Normalization layers and data pipelines continuously compute sample variances $s^2 = \frac{1}{N}\sum_{i=1}^N (x_i - m)^2$. When the spread $s$ is small compared with the mean $|m|$, compare the problem's inherent sensitivity against the textbook one-pass formula:
+归一化层与数据流水线不停地计算样本方差 $s^2 = \frac{1}{N}\sum_{i=1}^N (x_i - m)^2$。当散布 $s$ 相对均值 $|m|$ 很小时，把问题固有的敏感性与教科书的单遍公式相比较：
 
 $$\text{Two-Pass:}\quad \frac{1}{N}\sum_{i=1}^N (x_i - m)^2 \qquad \text{vs.} \qquad \text{Naive One-Pass:}\quad \frac{1}{N}\sum_{i=1}^N x_i^2 - m^2$$
 
-- **Condition number of the variance problem:** Perturbing each input $x_i \mapsto x_i(1 + \delta_i)$ with $|\delta_i| \le u$ changes the variance by $\frac{2}{N}\sum_i (x_i - m)x_i\delta_i$, yielding relative condition number $\kappa_{\mathrm{var}} \le 2(1 + |m|/s) \approx 2|m|/s$. For $m = 10^9, s = 1$ in `fp64` ($u \approx 1.1 \times 10^{-16}$), the problem permits $\approx 7$ accurate digits ($\kappa_{\mathrm{var}} u \approx 2 \times 10^{-7}$).
-- **Catastrophic cancellation in $\frac{1}{N}\sum x_i^2 - m^2$:** Both terms have magnitude $\approx m^2 = 10^{18}$ while their difference is $s^2 = 1$, so the subtraction condition number is $\frac{2m^2}{s^2} = 2 \times 10^{18} > 1/u$, **squaring the condition number** and destroying every single digit.
+- **方差问题的条件数：** 把每一个输入扰动 $x_i \mapsto x_i(1 + \delta_i)$，其中 $|\delta_i| \le u$，会把方差改变 $\frac{2}{N}\sum_i (x_i - m)x_i\delta_i$，给出相对条件数 $\kappa_{\mathrm{var}} \le 2(1 + |m|/s) \approx 2|m|/s$。对 `fp64`（$u \approx 1.1 \times 10^{-16}$）里的 $m = 10^9, s = 1$，问题允许 $\approx 7$ 位准确数字（$\kappa_{\mathrm{var}} u \approx 2 \times 10^{-7}$）。
+- **$\frac{1}{N}\sum x_i^2 - m^2$ 里的灾难性相消：** 两项的大小都 $\approx m^2 = 10^{18}$，而它们的差是 $s^2 = 1$，因此减法条件数是 $\frac{2m^2}{s^2} = 2 \times 10^{18} > 1/u$，**把条件数平方**，并毁掉每一位数字。
 :::
 
-::: {.slide title="Welford's Stable One-Pass Variance Recursion"}
-[Catastrophic Cancellation]{.kicker}
+::: {.slide title="Welford 的稳定单遍方差递推（Welford's Stable One-Pass Variance Recursion）"}
+[灾难性相消]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-**Welford's algorithm (1962)** updates the running mean $m_k$ and centered sum of squares $M_k = \sum_{i=1}^k(x_i - m_k)^2$ in a single streaming pass:
+**Welford 算法（1962）** 在单次流式遍历里更新运行均值 $m_k$ 与中心化平方和 $M_k = \sum_{i=1}^k(x_i - m_k)^2$：
 
 $$d_k = x_k - m_{k-1}, \quad m_k = m_{k-1} + \frac{d_k}{k}, \quad M_k = M_{k-1} + d_k(x_k - m_k)$$
 
-- **Zero cancellation:** Every increment $d_k(x_k - m_k)$ is a centered deviation of scale $s^2 = O(1)$ rather than $m^2 = 10^{18}$, achieving the optimal error $O(u|m|/s)$.
+- **零相消：** 每一个增量 $d_k(x_k - m_k)$ 是尺度为 $s^2 = O(1)$ 的中心化偏差，而不是 $m^2 = 10^{18}$，达到最优误差 $O(u|m|/s)$。
 :::
 
 ::: {.col .fig}
@@ -1930,39 +1120,39 @@ $$d_k = x_k - m_{k-1}, \quad m_k = m_{k-1} + \frac{d_k}{k}, \quad M_k = M_{k-1} 
 :::
 :::
 
-::: {.slide title="Naive Variance vs. Welford at Mean 10⁹"}
-[Catastrophic Cancellation]{.kicker}
+::: {.slide title="均值 $10^9$ 处的朴素方差对 Welford（Naive Variance vs. Welford at Mean 10⁹）"}
+[灾难性相消]{.kicker}
 
-On $N = 10^5$ `fp64` samples drawn from $\mathcal{N}(10^9, 1)$, compare naive one-pass $\mathbb{E}[x^2] - (\mathbb{E}[x])^2$, Welford's one-pass recursion, and the two-pass reference:
+在从 $\mathcal{N}(10^9, 1)$ 抽取的 $N = 10^5$ 个 `fp64` 样本上，比较朴素单遍 $\mathbb{E}[x^2] - (\mathbb{E}[x])^2$、Welford 的单遍递推，以及两遍参考：
 
 @!numerical-stability-conditioning-welford
 
-- Because $10^{18} \in [2^{59}, 2^{60})$, adjacent `fp64` numbers are spaced $2^{59-52} = 128$ apart—so the naive formula can only return integer multiples of $128$ (often $0$ or negative), whereas Welford matches the two-pass reference to $7+$ digits.
+- 因为 $10^{18} \in [2^{59}, 2^{60})$，相邻 `fp64` 数相距 $2^{59-52} = 128$——因此朴素公式只能返回 $128$ 的整数倍（常常是 $0$ 或负数），而 Welford 与两遍参考相符到 $7+$ 位。
 :::
 
-::: {.slide title="Summation Order: Left-to-Right vs. Pairwise Trees"}
-[Summation Stability]{.kicker}
+::: {.slide title="求和顺序：从左到右对成对树（Summation Order: Left-to-Right vs. Pairwise Trees）"}
+[求和稳定性]{.kicker}
 
-In floating point, addition is not associative: when summing $n$ numbers, the accumulation tree determines how many roundings each term passes through:
+在浮点里，加法不满足结合律：对 $n$ 个数求和时，累加树决定每一项穿过多少次舍入：
 
 $$\text{Left-to-Right Error} \le (n - 1)\,u\sum_{i=1}^n |x_i| \qquad \text{vs.} \qquad \text{Pairwise Tree Error} \le (\log_2 n)\,u\sum_{i=1}^n |x_i|$$
 
 @!mdl-numerical-stability-conditioning-summation-order
 
-- **Why left-to-right drifts by $+8.8\%$ on $10^7$ copies of $0.1$:** Once the running `fp32` sum crosses $2^{19} = 524{,}288$, grid spacing is $1/16 = 0.0625$, so every $+0.1$ rounds up to two grid steps ($+0.125$). Pairwise summation keeps partial sums of equal scale, cutting the error bound by $O(n / \log_2 n)$.
+- **从左到右为何在 $10^7$ 份 $0.1$ 上漂移 $+8.8\%$：** 一旦运行中的 `fp32` 和越过 $2^{19} = 524{,}288$，网格间距是 $1/16 = 0.0625$，因此每一次 $+0.1$ 都向上舍入到两个网格步（$+0.125$）。成对求和保持尺度相等的部分和，把误差界削减 $O(n / \log_2 n)$。
 :::
 
-::: {.slide title="Geometric Conditioning of Linear Systems"}
-[Matrix Conditioning]{.kicker}
+::: {.slide title="线性方程组的几何条件性（Geometric Conditioning of Linear Systems）"}
+[矩阵条件性]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-Consider solving a linear system $\mathbf{A}\mathbf{x} = \mathbf{b}$ where the two equations $x_1 + x_2 = 2$ and $x_1 + 1.0001\,x_2 = 2.0001$ represent two nearly parallel lines meeting at $\mathbf{x} = (1, 1)$:
+考虑求解线性方程组 $\mathbf{A}\mathbf{x} = \mathbf{b}$，其中两个方程 $x_1 + x_2 = 2$ 与 $x_1 + 1.0001\,x_2 = 2.0001$ 表示两条几乎平行、在 $\mathbf{x} = (1, 1)$ 相交的直线：
 
 $$\mathbf{A} = \begin{pmatrix} 1 & 1 \\ 1 & 1.0001 \end{pmatrix}, \;\; \kappa(\mathbf{A}) \approx 4 \times 10^4$$
 
-- **Extreme sensitivity:** Perturbing $b_2$ by $+10^{-4}$ (a relative data change of $3.5 \times 10^{-5}$) shifts the intersection to $\hat{\mathbf{x}} = (0, 2)$, a **$100\%$ forward error**.
-- **Forward vs. backward error:** For the original system, $\hat{\mathbf{x}} = (0, 2)$ has $100\%$ **forward error**, yet its **backward error** (the smallest relative data perturbation for which $\hat{\mathbf{x}}$ is exact) is only $3.5 \times 10^{-5}$.
+- **极端敏感性：** 把 $b_2$ 扰动 $+10^{-4}$（数据的相对变化 $3.5 \times 10^{-5}$）把交点移到 $\hat{\mathbf{x}} = (0, 2)$，即 **$100\%$ 的前向误差**。
+- **前向误差对后向误差：** 对原方程组，$\hat{\mathbf{x}} = (0, 2)$ 有 $100\%$ 的**前向误差**，然而它的**后向误差**（使 $\hat{\mathbf{x}}$ 精确的最小相对数据扰动）只有 $3.5 \times 10^{-5}$。
 :::
 
 ::: {.col .fig}
@@ -1971,28 +1161,28 @@ $$\mathbf{A} = \begin{pmatrix} 1 & 1 \\ 1 & 1.0001 \end{pmatrix}, \;\; \kappa(\m
 :::
 :::
 
-::: {.slide title="Backward Error, Residuals, and Backward Stability"}
-[Matrix Conditioning]{.kicker}
+::: {.slide title="后向误差、残差与后向稳定性（Backward Error, Residuals, and Backward Stability）"}
+[矩阵条件性]{.kicker}
 
-An algorithm for $\mathbf{A}\mathbf{x} = \mathbf{b}$ is **backward stable** if its computed solution $\hat{\mathbf{x}}$ is the exact solution of a nearby system $(\mathbf{A} + \Delta\mathbf{A})\hat{\mathbf{x}} = \mathbf{b}$ with relative backward error $\omega = \|\Delta\mathbf{A}\|_2 / \|\mathbf{A}\|_2 = O(u)$:
+若 $\mathbf{A}\mathbf{x} = \mathbf{b}$ 的一个算法，其算得的解 $\hat{\mathbf{x}}$ 是邻近方程组 $(\mathbf{A} + \Delta\mathbf{A})\hat{\mathbf{x}} = \mathbf{b}$ 的精确解，且相对后向误差 $\omega = \|\Delta\mathbf{A}\|_2 / \|\mathbf{A}\|_2 = O(u)$，则称该算法是**后向稳定**的：
 
-- **Exact formula for backward error from the residual $\mathbf{r} = \mathbf{b} - \mathbf{A}\hat{\mathbf{x}}$:**
-  - Any perturbation satisfying $(\mathbf{A} + \Delta\mathbf{A})\hat{\mathbf{x}} = \mathbf{b}$ must map $\Delta\mathbf{A}\hat{\mathbf{x}} = \mathbf{b} - \mathbf{A}\hat{\mathbf{x}} = \mathbf{r}$, so $\|\mathbf{r}\|_2 \le \|\Delta\mathbf{A}\|_2\,\|\hat{\mathbf{x}}\|_2$.
-  - The rank-one perturbation $\Delta\mathbf{A}^\star = \frac{\mathbf{r}\hat{\mathbf{x}}^\top}{\|\hat{\mathbf{x}}\|_2^2}$ achieves equality with spectral norm $\|\Delta\mathbf{A}^\star\|_2 = \frac{\|\mathbf{r}\|_2}{\|\hat{\mathbf{x}}\|_2}$, giving the exact relative backward error:
+- **由残差 $\mathbf{r} = \mathbf{b} - \mathbf{A}\hat{\mathbf{x}}$ 得到后向误差的精确公式：**
+  - 任何满足 $(\mathbf{A} + \Delta\mathbf{A})\hat{\mathbf{x}} = \mathbf{b}$ 的扰动都必须映 $\Delta\mathbf{A}\hat{\mathbf{x}} = \mathbf{b} - \mathbf{A}\hat{\mathbf{x}} = \mathbf{r}$，因此 $\|\mathbf{r}\|_2 \le \|\Delta\mathbf{A}\|_2\,\|\hat{\mathbf{x}}\|_2$。
+  - 秩一扰动 $\Delta\mathbf{A}^\star = \frac{\mathbf{r}\hat{\mathbf{x}}^\top}{\|\hat{\mathbf{x}}\|_2^2}$ 以谱范数（spectral norm） $\|\Delta\mathbf{A}^\star\|_2 = \frac{\|\mathbf{r}\|_2}{\|\hat{\mathbf{x}}\|_2}$ 达到等号，给出精确的相对后向误差：
     $$\omega = \min_{(\mathbf{A} + \Delta\mathbf{A})\hat{\mathbf{x}} = \mathbf{b}} \frac{\|\Delta\mathbf{A}\|_2}{\|\mathbf{A}\|_2} = \frac{\|\mathbf{b} - \mathbf{A}\hat{\mathbf{x}}\|_2}{\|\mathbf{A}\|_2\,\|\hat{\mathbf{x}}\|_2}$$
-- **Certificate of solver quality:** A small relative residual $\omega \approx u$ proves that the solver did its job to machine precision, regardless of how large the forward error turns out to be.
+- **求解器质量的证书：** 小的相对残差 $\omega \approx u$ 证明求解器把工作做到了机器精度，无论前向误差最终有多大。
 :::
 
-::: {.slide title="Forward Error Bound and the Lost-Digits Rule"}
-[Matrix Conditioning]{.kicker}
+::: {.slide title="前向误差界与丢失位数法则（Forward Error Bound and the Lost-Digits Rule）"}
+[矩阵条件性]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-With relative backward error $\omega = \frac{\|\mathbf{b} - \mathbf{A}\hat{\mathbf{x}}\|_2}{\|\mathbf{A}\|_2\|\hat{\mathbf{x}}\|_2}$ and $\kappa(\mathbf{A}) = \sigma_1/\sigma_d$:
+相对后向误差 $\omega = \frac{\|\mathbf{b} - \mathbf{A}\hat{\mathbf{x}}\|_2}{\|\mathbf{A}\|_2\|\hat{\mathbf{x}}\|_2}$ 且 $\kappa(\mathbf{A}) = \sigma_1/\sigma_d$：
 
 $$\frac{\|\hat{\mathbf{x}} - \mathbf{x}\|_2}{\|\hat{\mathbf{x}}\|_2} \le \kappa(\mathbf{A})\,\omega$$
 
-- **Lost-Digits Rule of Thumb:** For any backward-stable solver ($\omega \approx u$), $\hat{\mathbf{x}}$ retains roughly $\log_{10}(1/u) - \log_{10}\kappa(\mathbf{A})$ accurate decimal digits.
+- **丢失位数经验法则：** 对任何后向稳定的求解器（$\omega \approx u$），$\hat{\mathbf{x}}$ 大约保住 $\log_{10}(1/u) - \log_{10}\kappa(\mathbf{A})$ 位准确的十进制数字。
 :::
 
 ::: {.col .fig}
@@ -2001,40 +1191,40 @@ $$\frac{\|\hat{\mathbf{x}} - \mathbf{x}\|_2}{\|\hat{\mathbf{x}}\|_2} \le \kappa(
 :::
 :::
 
-::: {.slide title="Acquitting the Solver on the Hilbert Matrix"}
-[Matrix Conditioning]{.kicker}
+::: {.slide title="在希尔伯特矩阵上宣告求解器无罪（Acquitting the Solver on the Hilbert Matrix）"}
+[矩阵条件性]{.kicker}
 
-The Hilbert matrix $H_{ij} = \frac{1}{i + j - 1}$ has $\kappa(\mathbf{H})$ growing as $O\big((1 + \sqrt{2})^{4n}/\sqrt{n}\big)$. Solving $\mathbf{H}\mathbf{x} = \mathbf{b}$ ($\mathbf{b} = \mathbf{H}\mathbf{1}$, true solution $\mathbf{1}$) in `fp64` vs. exact rational arithmetic (`Fraction`) reveals where the digits are actually lost:
+希尔伯特矩阵 $H_{ij} = \frac{1}{i + j - 1}$ 的 $\kappa(\mathbf{H})$ 按 $O\big((1 + \sqrt{2})^{4n}/\sqrt{n}\big)$ 增长。在 `fp64` 里对照精确有理算术（`Fraction`）求解 $\mathbf{H}\mathbf{x} = \mathbf{b}$（$\mathbf{b} = \mathbf{H}\mathbf{1}$，真实解 $\mathbf{1}$），揭示位数实际在何处丢失：
 
 @!numerical-stability-conditioning-hilbert
 
-- At $n = 12$ ($\kappa \approx 1.7 \times 10^{16}$), `np.linalg.solve` has backward error $\omega \approx 10^{-16}$, and an *exact* rational solve of the stored `fp64` system still misses $\mathbf{1}$ by $14\%$, the same order as the $30\%$ forward error: the digits were already lost when $\mathbf{b} = \mathbf{H}\mathbf{1}$ was rounded to `fp64`.
+- 在 $n = 12$（$\kappa \approx 1.7 \times 10^{16}$），`np.linalg.solve` 的后向误差 $\omega \approx 10^{-16}$，而对存储的 `fp64` 方程组做一次*精确*有理求解，仍以 $14\%$ 错过 $\mathbf{1}$，与 $30\%$ 前向误差同一数量级：位数在 $\mathbf{b} = \mathbf{H}\mathbf{1}$ 被舍入到 `fp64` 时就已经丢掉。
 :::
 
-::: {.slide title="Why the Normal Equations Square κ(A)"}
-[Least-Squares Conditioning]{.kicker}
+::: {.slide title="正规方程为何把 κ(A) 平方（Why the Normal Equations Square κ(A)）"}
+[最小二乘条件性]{.kicker}
 
-To solve linear least squares $\min_{\mathbf{w}}\|\mathbf{A}\mathbf{w} - \mathbf{b}\|_2^2$ ($\mathbf{A} \in \mathbb{R}^{n \times d}$ of full column rank), forming the normal equations $\mathbf{A}^\top\mathbf{A}\mathbf{w} = \mathbf{A}^\top\mathbf{b}$ squares the singular values $\sigma_i(\mathbf{A}^\top\mathbf{A}) = \sigma_i(\mathbf{A})^2$ and **squares the condition number**:
+要求解线性最小二乘 $\min_{\mathbf{w}}\|\mathbf{A}\mathbf{w} - \mathbf{b}\|_2^2$（$\mathbf{A} \in \mathbb{R}^{n \times d}$ 列满秩），形成正规方程 $\mathbf{A}^\top\mathbf{A}\mathbf{w} = \mathbf{A}^\top\mathbf{b}$ 会把奇异值平方 $\sigma_i(\mathbf{A}^\top\mathbf{A}) = \sigma_i(\mathbf{A})^2$，并**把条件数平方**：
 
 $$\kappa(\mathbf{A}^\top\mathbf{A}) = \frac{\sigma_1(\mathbf{A})^2}{\sigma_d(\mathbf{A})^2} = \kappa(\mathbf{A})^2 \implies \text{loses } 2\log_{10}\kappa(\mathbf{A}) \text{ digits instead of } \log_{10}\kappa(\mathbf{A})$$
 
 @!numerical-stability-conditioning-normal-equations
 
-- At $\kappa(\mathbf{A}) = 10^6$ in `fp64`, solving $\mathbf{A}^\top\mathbf{A}\mathbf{w} = \mathbf{A}^\top\mathbf{b}$ has $\kappa(\mathbf{A}^\top\mathbf{A}) = 10^{12}$ and keeps only $\sim 5$ digits, whereas SVD/QR (`np.linalg.lstsq`) works directly on $\mathbf{A}$ and keeps $\sim 11$–$12$ digits.
+- 在 `fp64` 里 $\kappa(\mathbf{A}) = 10^6$ 时，求解 $\mathbf{A}^\top\mathbf{A}\mathbf{w} = \mathbf{A}^\top\mathbf{b}$ 有 $\kappa(\mathbf{A}^\top\mathbf{A}) = 10^{12}$，只保住 $\sim 5$ 位，而 SVD/QR（`np.linalg.lstsq`）直接在 $\mathbf{A}$ 上工作，保住 $\sim 11$–$12$ 位。
 :::
 
-::: {.slide title="Ridge Regularization Lifts the Spectral Floor"}
-[Regularization & Conditioning]{.kicker}
+::: {.slide title="岭正则化抬起谱的下限（Ridge Regularization Lifts the Spectral Floor）"}
+[正则化与条件性]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-When $\kappa(\mathbf{A})$ itself is huge, no solver algorithm can prevent data noise amplification; we must regularize the problem. Adding $\tfrac{\lambda}{2}\|\mathbf{w}\|_2^2$ shifts every eigenvalue of $\mathbf{A}^\top\mathbf{A}$ upward by $\lambda > 0$:
+当 $\kappa(\mathbf{A})$ 本身巨大时，没有任何求解器算法能阻止数据噪声被放大；我们必须正则化问题。加上 $\tfrac{\lambda}{2}\|\mathbf{w}\|_2^2$ 把 $\mathbf{A}^\top\mathbf{A}$ 的每一个特征值向上移动 $\lambda > 0$：
 
 $$\kappa(\mathbf{A}^\top\mathbf{A} + \lambda\mathbf{I}) = \frac{\sigma_1^2 + \lambda}{\sigma_d^2 + \lambda}$$
 
-- **SVD filter factors:** With $\mathbf{w}_0 = \mathbf{A}^+\mathbf{b}$,
+- **SVD 滤波因子：** 取 $\mathbf{w}_0 = \mathbf{A}^+\mathbf{b}$，
   $$\mathbf{w}_\lambda = \sum_{i=1}^d \frac{\sigma_i^2}{\sigma_i^2 + \lambda}\,(\mathbf{v}_i^\top\mathbf{w}_0)\,\mathbf{v}_i$$
-  Ridge damps noisy directions ($\sigma_i^2 \ll \lambda$) while preserving strong directions ($\sigma_i^2 \gg \lambda$).
+  岭阻尼噪声方向（$\sigma_i^2 \ll \lambda$），同时保住强方向（$\sigma_i^2 \gg \lambda$）。
 :::
 
 ::: {.col .fig}
@@ -2043,50 +1233,49 @@ $$\kappa(\mathbf{A}^\top\mathbf{A} + \lambda\mathbf{I}) = \frac{\sigma_1^2 + \la
 :::
 :::
 
-::: {.slide title="How Ridge Simultaneously Speeds Up Gradient Descent"}
-[Regularization & Conditioning]{.kicker}
+::: {.slide title="岭如何同时加快梯度下降（How Ridge Simultaneously Speeds Up Gradient Descent）"}
+[正则化与条件性]{.kicker}
 
-The condition number $\kappa(\lambda) = \frac{\sigma_1^2 + \lambda}{\sigma_d^2 + \lambda}$ governs *both* the numerical sensitivity of the linear solve and the iteration count $k \le \big\lceil\frac{\kappa(\lambda)}{2}\log\frac{1}{\mathrm{tol}}\big\rceil$ of gradient descent at $\eta^\star = \frac{2}{L + \mu}$:
+条件数 $\kappa(\lambda) = \frac{\sigma_1^2 + \lambda}{\sigma_d^2 + \lambda}$ 同时支配线性求解的数值敏感性，以及在 $\eta^\star = \frac{2}{L + \mu}$ 处梯度下降的迭代次数 $k \le \big\lceil\frac{\kappa(\lambda)}{2}\log\frac{1}{\mathrm{tol}}\big\rceil$：
 
 @!numerical-stability-conditioning-ridge
 
-- On our chapter benchmark $\mathbf{A}^\top\mathbf{A} = \mathrm{diag}(1, 1000)$ with true unregularized minimizer $\mathbf{w}_0 = (1, 1)$, setting $\lambda = 100$ lowers $\kappa$ from $1000$ to $10.9$ and cuts GD steps from $6{,}908$ to $76$—at the bias cost of shrinking the flat coordinate by the filter factor $\frac{1}{1 + 100} \approx 0.0099$.
+- 在我们的本章基准 $\mathbf{A}^\top\mathbf{A} = \mathrm{diag}(1, 1000)$ 上，真实未正则化极小化点为 $\mathbf{w}_0 = (1, 1)$，取 $\lambda = 100$ 把 $\kappa$ 从 $1000$ 降到 $10.9$，并把梯度下降步数从 $6{,}908$ 砍到 $76$——代价是按滤波因子 $\frac{1}{1 + 100} \approx 0.0099$ 把平坦坐标缩小的偏差。
 :::
 
-::: {.slide title="Log–Log Scaling of Condition Number and GD Steps"}
-[Regularization & Conditioning]{.kicker}
+::: {.slide title="条件数与梯度下降步数的对数–对数缩放（Log–Log Scaling of Condition Number and GD Steps）"}
+[正则化与条件性]{.kicker}
 
-Sweeping $\lambda$ from $10^{-2}$ to $10^3$ on $\mathbf{A}^\top\mathbf{A} = \mathrm{diag}(1, 1000)$ shows the GD iteration count to reach $10^{-6}$ relative error tracking $\kappa(\lambda) = \frac{1000 + \lambda}{1 + \lambda}$ across three orders of magnitude:
+在 $\mathbf{A}^\top\mathbf{A} = \mathrm{diag}(1, 1000)$ 上把 $\lambda$ 从 $10^{-2}$ 扫到 $10^3$，表明达到 $10^{-6}$ 相对误差的梯度下降迭代次数，在三个数量级上跟踪 $\kappa(\lambda) = \frac{1000 + \lambda}{1 + \lambda}$：
 
 @!mdl-numerical-stability-conditioning-ridge-regularization-and-conditioning-1
 
-- The two curves stay parallel on log–log axes, separated by the constant factor $\tfrac12\ln(10^6) \approx 6.9$ steps per unit of $\kappa$.
+- 两条曲线在对数–对数坐标上保持平行，相隔常数因子 $\tfrac12\ln(10^6) \approx 6.9$ 步每单位 $\kappa$。
 :::
 
-::: {.slide title="Concept Check: Precision, Cancellation, and κ"}
-[Concept Check]{.kicker}
+::: {.slide title="概念检查：精度、相消与 κ（Concept Check: Precision, Cancellation, and κ）"}
+[概念检查]{.kicker}
 
-Test your grasp of floating-point arithmetic, cancellation, and conditioning:
+检验你对浮点算术、相消与条件性的掌握：
 
-1. A parameter equals $w = 1.0$, and gradient descent applies an update $\eta g = 10^{-3}$. Does the stored parameter change in `bfloat16` ($p = 7$)? What about in `fp16` ($p = 10$)?
-2. In `fp64` ($u \approx 1.1 \times 10^{-16}$), why does the one-pass variance formula $\frac{1}{N}\sum x_i^2 - m^2$ fail completely for data with mean $m = 10^9$ and standard deviation $s = 1$, whereas Welford's one-pass algorithm keeps $\sim 7$ digits?
-3. If a design matrix $\mathbf{A}$ has condition number $\kappa(\mathbf{A}) = 10^6$ and zero residual, roughly how many accurate decimal digits do the normal equations $\mathbf{A}^\top\mathbf{A}\mathbf{w} = \mathbf{A}^\top\mathbf{b}$ vs. QR/SVD keep in `fp64` ($\sim 16$ digits)?
+1. 一个参数等于 $w = 1.0$，梯度下降施加更新 $\eta g = 10^{-3}$。存储的参数在 `bfloat16`（$p = 7$）里会改变吗？在 `fp16`（$p = 10$）里呢？
+2. 在 `fp64`（$u \approx 1.1 \times 10^{-16}$）里，为什么单遍方差公式 $\frac{1}{N}\sum x_i^2 - m^2$ 对均值 $m = 10^9$、标准差 $s = 1$ 的数据完全失败，而 Welford 的单遍算法保住 $\sim 7$ 位？
+3. 若设计矩阵 $\mathbf{A}$ 有条件数 $\kappa(\mathbf{A}) = 10^6$ 且残差为零，在 `fp64`（$\sim 16$ 位）里，正规方程 $\mathbf{A}^\top\mathbf{A}\mathbf{w} = \mathbf{A}^\top\mathbf{b}$ 与 QR/SVD 大约各保住多少准确的十进制数字？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:** **(1) `bfloat16`: No.** Decreasing from $w = 1$ requires $|\eta g| > 2^{-p-2} = 2^{-9} \approx 0.00195 > 10^{-3}$, so $\mathrm{fl}(1 - 10^{-3}) = 1$. **`fp16`: Yes.** Its threshold below $1$ is $2^{-12} \approx 2.44 \times 10^{-4} < 10^{-3}$, stepping to $0.99902$. **(2)** The variance problem has $\kappa_{\mathrm{var}} \approx 2|m|/s = 2 \times 10^9$, losing $9$ of `fp64`'s $16$ digits ($\sim 7$ digits kept by Welford). The naive formula subtracts two numbers of size $m^2 = 10^{18}$, squaring the condition factor to $2m^2/s^2 = 2 \times 10^{18} > 1/u$ (grid gap $128$). **(3) Normal equations** square $\kappa$ to $\kappa(\mathbf{A}^\top\mathbf{A}) = 10^{12}$, keeping roughly $16 - 12 = \mathbf{4\text{ digits}}$. **QR/SVD** works directly on $\mathbf{A}$ ($\kappa = 10^6$), keeping roughly $16 - 6 = \mathbf{10\text{ digits}}$.
+**答案：** **(1) `bfloat16`：否。** 从 $w = 1$ 减少需要 $|\eta g| > 2^{-p-2} = 2^{-9} \approx 0.00195 > 10^{-3}$，因此 $\mathrm{fl}(1 - 10^{-3}) = 1$。**`fp16`：是。** 它在 $1$ 以下的阈值是 $2^{-12} \approx 2.44 \times 10^{-4} < 10^{-3}$，走到 $0.99902$。**(2)** 方差问题有 $\kappa_{\mathrm{var}} \approx 2|m|/s = 2 \times 10^9$，丢掉 `fp64` $16$ 位里的 $9$ 位（Welford 保住 $\sim 7$ 位）。朴素公式把两个大小为 $m^2 = 10^{18}$ 的数相减，把条件因子平方到 $2m^2/s^2 = 2 \times 10^{18} > 1/u$（网格间距 $128$）。**(3) 正规方程**把 $\kappa$ 平方到 $\kappa(\mathbf{A}^\top\mathbf{A}) = 10^{12}$，大约保住 $16 - 12 = \mathbf{4\text{ 位}}$。**QR/SVD** 直接在 $\mathbf{A}$ 上工作（$\kappa = 10^6$），大约保住 $16 - 6 = \mathbf{10\text{ 位}}$。
 :::
 :::
 
-::: {.slide title="Summary: Numerical Stability and Conditioning"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：数值稳定性与条件性（Summary: Numerical Stability and Conditioning）"}
+[要点]{.kicker}
 
-| Phenomenon / Task | Naive / Unstable Route | Numerical Failure Mode | Stable Algorithm / Remedy |
+| 现象 / 任务 | 朴素 / 不稳定路线 | 数值失败模式 | 稳定算法 / 补救 |
 | :--- | :--- | :--- | :--- |
-| **Low-Precision Updates** | Direct weight update in `bf16`/`fp16` | $\mathrm{fl}(w - \eta g) = w$ when $|\eta g| < u\,2^e$ | Master weights in `fp32` + loss scaling / stochastic rounding |
-| **Softmax & Log-Sum-Exp** | $\frac{e^{z_i}}{\sum_j e^{z_j}}$ and $\log\sum_j e^{z_j}$ | $e^{z_i} \to \infty$ (`NaN`) for $z_i > 88.7$ (`fp32`) | Max shift $c = \max_j z_j$: $\mathrm{lse}(\mathbf{z}) = c + \log\sum_j e^{z_j - c}$ |
-| **Cross-Entropy Loss** | $-\log(\mathrm{softmax}(\mathbf{z})_y)$ | $p_y \to 0 \implies -\log p_y = \infty$ | Fused logit loss $(c - z_y) + \log\sum_j e^{z_j - c}$ |
-| **Near-Zero & Variance** | $\log(1 + x)$ and $\frac{1}{N}\sum x_i^2 - m^2$ | Catastrophic cancellation ($\kappa \to \kappa^2$) | `log1p(x)` and Welford's centered recursion $M_k = M_{k-1} + d_k(x_k - m_k)$ |
-| **Large Array Sums** | Left-to-right loop $\sum_{i=1}^n x_i$ | Error grows linearly: $(n-1)u\sum |x_i|$ | Pairwise tree sum ($u\log_2 n\sum|x_i|$) or Kahan compensation |
-| **Least Squares & Ridge** | Normal equations $\mathbf{A}^\top\mathbf{A}\mathbf{w} = \mathbf{A}^\top\mathbf{b}$ | Squares condition number $\kappa(\mathbf{A}^\top\mathbf{A}) = \kappa(\mathbf{A})^2$ | QR/SVD (`lstsq`) + ridge damping $\kappa = \frac{\sigma_1^2 + \lambda}{\sigma_d^2 + \lambda}$ |
+| **低精度更新** | 在 `bf16`/`fp16` 里直接更新权重 | 当 $|\eta g| < u\,2^e$ 时 $\mathrm{fl}(w - \eta g) = w$ | `fp32` 主权重 + 损失缩放 / 随机舍入 |
+| **Softmax 与对数和指数** | $\frac{e^{z_i}}{\sum_j e^{z_j}}$ 与 $\log\sum_j e^{z_j}$ | 对 $z_i > 88.7$（`fp32`）有 $e^{z_i} \to \infty$（`NaN`） | 最大值平移 $c = \max_j z_j$：$\mathrm{lse}(\mathbf{z}) = c + \log\sum_j e^{z_j - c}$ |
+| **交叉熵损失** | $-\log(\mathrm{softmax}(\mathbf{z})_y)$ | $p_y \to 0 \implies -\log p_y = \infty$ | 融合的 logit 损失 $(c - z_y) + \log\sum_j e^{z_j - c}$ |
+| **近零与方差** | $\log(1 + x)$ 与 $\frac{1}{N}\sum x_i^2 - m^2$ | 灾难性相消（$\kappa \to \kappa^2$） | `log1p(x)` 与 Welford 的中心化递推 $M_k = M_{k-1} + d_k(x_k - m_k)$ |
+| **大数组求和** | 从左到右循环 $\sum_{i=1}^n x_i$ | 误差线性增长：$(n-1)u\sum |x_i|$ | 成对树求和（$u\log_2 n\sum|x_i|$）或 Kahan 补偿 |
+| **最小二乘与岭** | 正规方程 $\mathbf{A}^\top\mathbf{A}\mathbf{w} = \mathbf{A}^\top\mathbf{b}$ | 把条件数平方 $\kappa(\mathbf{A}^\top\mathbf{A}) = \kappa(\mathbf{A})^2$ | QR/SVD（`lstsq`）+ 岭阻尼 $\kappa = \frac{\sigma_1^2 + \lambda}{\sigma_d^2 + \lambda}$ |
 :::
-

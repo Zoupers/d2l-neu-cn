@@ -1,56 +1,13 @@
-# Duality
+# 对偶（Duality）
 :label:`sec_mdl-lagrangian-duality`
 
-When an iterative solver stops making progress and reports convergence, a
-natural question remains: is the point it returned actually optimal? For an
-unconstrained convex function, a zero gradient settles the question at once
-(:numref:`sec_mdl-convexity`). With constraints, however, the optimum usually
-sits on the boundary with a nonzero gradient
-(:numref:`sec_mdl-constrained-optimization-duality`), so that simple test
-disappears. Both numerical solvers and mathematical proofs therefore need a
-different tool: a reliable lower bound on the optimal value. In this section we
-develop a systematic way to construct such bounds and uncover what the Lagrange
-multipliers of the KKT conditions actually measure.
+当一个迭代求解器（iterative solver）停止取得进展并报告收敛（convergence）时，仍留下一个自然的问题：它返回的点真的是最优的吗？对一个无约束（unconstrained）的凸（convex）函数，零梯度（gradient）立刻了结这个问题（:numref:`sec_mdl-convexity`）。然而有了约束（constraint），最优解通常坐落在边界（boundary）上，并且梯度非零（:numref:`sec_mdl-constrained-optimization-duality`），于是那个简单的检验消失了。因此，数值求解器（numerical solver）与数学证明（proof）都需要另一件工具：最优值（optimal value）的一个可靠下界（lower bound）。本节我们发展一种系统地构造这类界的方法，并揭示 KKT 条件（KKT conditions）的拉格朗日乘子（Lagrange multiplier）实际度量的是什么。
 
-To see the difficulty concretely, return to the clipping problem of
-:numref:`subsec_mdl-kkt-conditions`. There we minimized the squared distance
-$\tfrac12\|\mathbf{x} - \mathbf{x}_0\|^2$ to the target $\mathbf{x}_0 = (3, 4)$
-over the unit disk $\|\mathbf{x}\| \le 1$, finding the optimum
-$\mathbf{x}^\star = (0.6, 0.8)$ with optimal value $8$. (We write
-$\mathbf{x}_0$ here instead of $\mathbf{y}$, reserving $\mathbf{y}$ for labels
-and for the argument of the convex conjugate later.) Now imagine an iterative
-solver stops at $\mathbf{x} = (0.55, 0.835)$. This point is feasible, since
-$\|\mathbf{x}\|^2 = 0.9997 \le 1$, and achieves an objective value of $8.01$.
-How can we tell whether $8.01$ is nearly optimal, or whether some other point
-in the disk reaches $7$? The gradient at the true optimum is $(-2.4, -3.2)$,
-nowhere near zero, and the disk contains infinitely many points, so checking
-them one by one is out of the question.
+为了具体看到这一困难，回到 :numref:`subsec_mdl-kkt-conditions` 的裁剪问题（clipping problem）。那里我们在单位圆盘（unit disk） $\|\mathbf{x}\| \le 1$ 上极小化到目标 $\mathbf{x}_0 = (3, 4)$ 的平方距离（squared distance） $\tfrac12\|\mathbf{x} - \mathbf{x}_0\|^2$，找到最优解 $\mathbf{x}^\star = (0.6, 0.8)$，最优值为 $8$。（我们在这里写 $\mathbf{x}_0$ 而不写 $\mathbf{y}$，把 $\mathbf{y}$ 留给标签（label）以及稍后凸共轭的自变量。）现在设想一个迭代求解器停在 $\mathbf{x} = (0.55, 0.835)$。这一点是可行（feasible）的，因为 $\|\mathbf{x}\|^2 = 0.9997 \le 1$，并且达到目标值（objective value） $8.01$。我们怎样才能判断 $8.01$ 已经接近最优，还是圆盘里另有一点达到 $7$？真正最优处的梯度是 $(-2.4, -3.2)$，远非零，而圆盘里有无穷多个点，逐个检查它们是不可能的。
 
-The key idea is to fold the constraint into the objective. Add a nonnegative
-multiple $\lambda \ge 0$ of the constraint function
-$\tfrac12(\|\mathbf{x}\|^2 - 1)$ to the objective. At every feasible point this
-added term is nonpositive, so minimizing the modified objective over *all* of
-$\mathbb{R}^2$ must yield a value no larger than the constrained optimum. Each
-choice of $\lambda \ge 0$ thus produces a lower bound through an unconstrained
-minimization, and $\lambda = 4$ gives a bound of $8$—proving immediately that
-the solver's $8.01$ is within $0.01$ of optimal. Searching for the tightest such
-bound defines a companion optimization problem, the *dual problem*. Remarkably,
-the dual problem is always convex, even when the original problem is not. For a
-convex problem with a strictly feasible point, its optimal value matches the
-constrained optimum, and its optimal multipliers tell us how rapidly the
-optimal value improves when each constraint is relaxed.
+关键想法是把约束折进目标（objective）。把约束函数（constraint function） $\tfrac12(\|\mathbf{x}\|^2 - 1)$ 的一个非负（nonnegative）倍数 $\lambda \ge 0$ 加到目标上。在每一个可行点，这个附加项都是非正的，因此在*整个* $\mathbb{R}^2$ 上极小化修改后的目标，必定得到一个不大于约束最优值的值。于是每一个 $\lambda \ge 0$ 的选择都通过一次无约束极小化（unconstrained minimization）产生一个下界，而 $\lambda = 4$ 给出界 $8$——立刻证明求解器的 $8.01$ 与最优相差不到 $0.01$。寻找最紧的这样一个界，定义了一个伴随的优化问题，即*对偶问题*（dual problem）。值得注意的是，即使原问题（primal problem）不是凸的，对偶问题也总是凸的。对一个带有严格可行（strictly feasible）点的凸问题，它的最优值与约束最优值相符，而它的最优乘子告诉我们：当每一条约束被放松时，最优值改善得有多快。
 
-In what follows, we first use this bounding idea to prove optimality for the
-clipping problem and state *weak duality*, a two-line argument that holds for
-every optimization problem. We then establish *strong duality* for convex
-problems, whose proof contains the one subtle geometric step in the section,
-and interpret the optimal multipliers as *shadow prices*, connecting weight
-decay directly to norm constraints. After introducing the *convex conjugate* as
-a convenient tool for computing duals of linearly constrained problems (which
-can be skimmed on a first reading), we work through three revealing examples:
-the support vector machine, water-filling power allocation, and a nonconvex
-problem whose best dual bound stays strictly below its optimum. All
-computations are small enough for NumPy, and `d2l` handles the plots.
+接下来，我们首先用这一下界想法证明裁剪问题的最优性，并陈述*弱对偶*（weak duality），这是一个对每一个优化问题都成立的两行论证。然后我们为凸问题建立*强对偶*（strong duality），其证明包含本节唯一微妙的几何步骤，并把最优乘子解释为*影子价格*（shadow price），把权重衰减（weight decay）直接连到范数（norm）约束。在引入*凸共轭*（convex conjugate）作为计算线性约束问题对偶的方便工具之后（第一次阅读时尽可略读），我们走过三个有启发的例子：支持向量机（support vector machine, SVM）、注水（water-filling）功率分配，以及一个最佳对偶界严格低于其最优值的非凸问题。所有计算都小到可以用 NumPy 完成，作图由 `d2l` 处理。
 
 ```{.python .input #mdl-lagrangian-duality-duality}
 #@tab mxnet
@@ -91,34 +48,16 @@ import optax
 from d2l import jax as d2l
 ```
 
-## The Dual Problem
+## 对偶问题（The Dual Problem）
 :label:`subsec_mdl-dual-problem`
 
-Our first goal is to prove that no feasible point of the clipping problem
-achieves a value below $8$, without checking feasible points one by one. Every
-lower bound in this section rests on a single elementary observation: at any
-feasible point, every inequality constraint function is nonpositive.
+我们的第一个目标是证明裁剪问题没有任何可行点达到低于 $8$ 的值，而不必逐个检查可行点。本节的每一个下界都建立在一条初等观察上：在任何一个可行点，每一个不等式约束函数都是非正的。
 
-### A Lower Bound from One Multiplier
+### 来自一个乘子的下界（A Lower Bound from One Multiplier）
 
-Recall the clipping problem: minimize
-$f(\mathbf{x}) = \tfrac12\|\mathbf{x} - \mathbf{x}_0\|^2$ with
-$\mathbf{x}_0 = (3, 4)$, subject to
-$g(\mathbf{x}) = \tfrac12(\|\mathbf{x}\|^2 - 1) \le 0$. Including the factor of
-$\tfrac12$ in $g$ simply makes its gradient equal to $\mathbf{x}$. From the KKT
-conditions we already know the solution:
-$\mathbf{x}^\star = \mathbf{x}_0 / \|\mathbf{x}_0\| = (0.6, 0.8)$ with optimal
-value $p^\star = \tfrac12(5 - 1)^2 = 8$, and optimal multiplier
-$\lambda^\star = 4$, determined by the stationarity condition
-$\nabla f(\mathbf{x}^\star) + \lambda^\star \mathbf{x}^\star = (-2.4, -3.2) + 4\,(0.6, 0.8) = \mathbf{0}$.
+回想裁剪问题：在约束 $g(\mathbf{x}) = \tfrac12(\|\mathbf{x}\|^2 - 1) \le 0$ 下极小化 $f(\mathbf{x}) = \tfrac12\|\mathbf{x} - \mathbf{x}_0\|^2$，其中 $\mathbf{x}_0 = (3, 4)$。在 $g$ 里包含因子 $\tfrac12$，只是为了让它的梯度等于 $\mathbf{x}$。由 KKT 条件我们已经知道解：$\mathbf{x}^\star = \mathbf{x}_0 / \|\mathbf{x}_0\| = (0.6, 0.8)$，最优值 $p^\star = \tfrac12(5 - 1)^2 = 8$，以及最优乘子 $\lambda^\star = 4$，它由驻点条件（stationarity condition） $\nabla f(\mathbf{x}^\star) + \lambda^\star \mathbf{x}^\star = (-2.4, -3.2) + 4\,(0.6, 0.8) = \mathbf{0}$ 确定。
 
-Now pick any multiplier $\lambda \ge 0$ and any feasible point $\mathbf{x}$.
-Because $g(\mathbf{x}) \le 0$ and $\lambda \ge 0$, their product
-$\lambda g(\mathbf{x})$ is nonpositive, which means
-$f(\mathbf{x}) + \lambda g(\mathbf{x}) \le f(\mathbf{x})$. Minimizing the
-left-hand side over all of $\mathbb{R}^2$ can only make it smaller still, so
-that unconstrained minimum is at most $f(\mathbf{x})$. Since this holds for
-every feasible $\mathbf{x}$, it also holds for the best feasible $\mathbf{x}$:
+现在任取一个乘子 $\lambda \ge 0$ 和任何一个可行点 $\mathbf{x}$。因为 $g(\mathbf{x}) \le 0$ 且 $\lambda \ge 0$，它们的乘积 $\lambda g(\mathbf{x})$ 是非正的，这意味着 $f(\mathbf{x}) + \lambda g(\mathbf{x}) \le f(\mathbf{x})$。在整个 $\mathbb{R}^2$ 上极小化左边只会让它更小，因此那个无约束极小值至多是 $f(\mathbf{x})$。因为这对每一个可行的 $\mathbf{x}$ 都成立，它对最好的可行 $\mathbf{x}$ 也成立：
 
 $$
 \min_{\mathbf{x} \in \mathbb{R}^2} \bigl[ f(\mathbf{x}) + \lambda g(\mathbf{x}) \bigr]
@@ -126,60 +65,22 @@ $$
 \qquad \textrm{for every } \lambda \ge 0 .
 $$
 
-Let us evaluate the left-hand side explicitly. The function being minimized is
-the Lagrangian
-$\mathcal{L}(\mathbf{x}, \lambda) = \tfrac12\|\mathbf{x} - \mathbf{x}_0\|^2 + \tfrac\lambda2(\|\mathbf{x}\|^2 - 1)$.
-For any $\lambda \ge 0$, this is a convex quadratic in $\mathbf{x}$ with
-Hessian $(1 + \lambda)\mathbf{I}$, so its unique minimizer occurs where the
-gradient $(\mathbf{x} - \mathbf{x}_0) + \lambda \mathbf{x}$ vanishes:
-$\mathbf{x}(\lambda) = \mathbf{x}_0 / (1 + \lambda)$. Increasing $\lambda$
-shrinks $\mathbf{x}_0$ more strongly toward the origin. Substituting
-$\mathbf{x}(\lambda)$ back into the Lagrangian—using
-$\mathbf{x}(\lambda) - \mathbf{x}_0 = -\lambda\mathbf{x}_0 / (1 + \lambda)$ and
-$\|\mathbf{x}_0\|^2 = 25$—gives
-$\tfrac12\|\mathbf{x}(\lambda) - \mathbf{x}_0\|^2 = \tfrac{25}{2}\lambda^2/(1+\lambda)^2$
-and $\tfrac\lambda2\|\mathbf{x}(\lambda)\|^2 = \tfrac{25}{2}\lambda/(1+\lambda)^2$.
-Combining these two fractions cancels a factor of $(1 + \lambda)$, leaving the
-minimum value as a simple function of $\lambda$:
+让我们显式地计算左边。被极小化的函数是拉格朗日函数（Lagrangian）
+$\mathcal{L}(\mathbf{x}, \lambda) = \tfrac12\|\mathbf{x} - \mathbf{x}_0\|^2 + \tfrac\lambda2(\|\mathbf{x}\|^2 - 1)$。
+对任何 $\lambda \ge 0$，这是 $\mathbf{x}$ 的一个凸二次函数，海森矩阵（Hessian）为 $(1 + \lambda)\mathbf{I}$，因此它唯一的极小值点出现在梯度 $(\mathbf{x} - \mathbf{x}_0) + \lambda \mathbf{x}$ 消失处：$\mathbf{x}(\lambda) = \mathbf{x}_0 / (1 + \lambda)$。增大 $\lambda$ 会更强地把 $\mathbf{x}_0$ 朝原点收缩。把 $\mathbf{x}(\lambda)$ 代回拉格朗日函数——利用 $\mathbf{x}(\lambda) - \mathbf{x}_0 = -\lambda\mathbf{x}_0 / (1 + \lambda)$ 与 $\|\mathbf{x}_0\|^2 = 25$——得到 $\tfrac12\|\mathbf{x}(\lambda) - \mathbf{x}_0\|^2 = \tfrac{25}{2}\lambda^2/(1+\lambda)^2$ 以及 $\tfrac\lambda2\|\mathbf{x}(\lambda)\|^2 = \tfrac{25}{2}\lambda/(1+\lambda)^2$。把这两个分数合在一起会消去一个因子 $(1 + \lambda)$，留下作为 $\lambda$ 的简单函数的最小值：
 
 $$
 q(\lambda) \;=\; \frac{25}{2}\,\frac{\lambda}{1 + \lambda} \;-\; \frac{\lambda}{2}.
 $$
 :eqlabel:`eq_mdl-opt-ball-dual`
 
-The two terms pull in opposite directions. As $\lambda$ grows, the first term
-rises toward $12.5$, while the second term—coming from the constant $-\tfrac12$
-inside $g$—drops linearly without bound. The tightest lower bound sits where
-these two effects balance.
+这两项朝相反方向拉。随着 $\lambda$ 增大，第一项升向 $12.5$，而第二项——来自 $g$ 里的常数 $-\tfrac12$——则线性地无界下降。最紧的下界坐落在这两种效应平衡之处。
 
-Plugging in a few numbers makes this balance concrete: $q(0) = 0$,
-$q(1) = 5.75$, $q(2) = 7.33$, $q(3) = 7.875$, $q(4) = 8$, $q(5) = 7.92$, and
-$q(8) = 7.11$. Every single one of these values is a valid lower bound on
-$p^\star$. Differentiating gives
-$q'(\lambda) = \tfrac{25}{2(1 + \lambda)^2} - \tfrac12$, which vanishes when
-$(1 + \lambda)^2 = 25$, or $\lambda = 4$. Since
-$q''(\lambda) = -25/(1 + \lambda)^3 < 0$, $\lambda = 4$ is the unique maximum,
-attaining $q(4) = 10 - 2 = 8 = p^\star$. The best lower bound equals the true
-optimum, and the multiplier that achieves it is the KKT multiplier. This
-certifies that the solver's value of $8.01$ is within $0.01$ of optimal; even
-an unoptimized guess like $\lambda = 3$ already certifies that it is within
-$0.135$.
+代入几个数字使这一平衡变得具体：$q(0) = 0$、$q(1) = 5.75$、$q(2) = 7.33$、$q(3) = 7.875$、$q(4) = 8$、$q(5) = 7.92$，以及 $q(8) = 7.11$。这些值中的每一个都是 $p^\star$ 的有效下界。求导给出 $q'(\lambda) = \tfrac{25}{2(1 + \lambda)^2} - \tfrac12$，它在 $(1 + \lambda)^2 = 25$ 即 $\lambda = 4$ 时消失。因为 $q''(\lambda) = -25/(1 + \lambda)^3 < 0$，$\lambda = 4$ 是唯一的极大值点，达到 $q(4) = 10 - 2 = 8 = p^\star$。最佳下界等于真正的最优值，而达到它的乘子就是 KKT 乘子。这认证求解器的值 $8.01$ 与最优相差不到 $0.01$；即使像 $\lambda = 3$ 这样一个未经优化的猜测，也已经认证它相差不到 $0.135$。
 
-Why does $\lambda = 4$ hit the optimum? Look at the constraint value at the
-Lagrangian minimizer:
-$g(\mathbf{x}(\lambda)) = \tfrac12\bigl(25/(1 + \lambda)^2 - 1\bigr)$. When
-$\lambda < 4$, the multiplier is too weak to pull the minimizer inside the
-unit disk (for example, $\mathbf{x}(1) = (1.5, 2)$ has norm $2.5$), so
-$g(\mathbf{x}(\lambda)) > 0$ and the bound reflects an infeasible point. When
-$\lambda > 4$, the multiplier pulls the minimizer too far inside (for example,
-$\mathbf{x}(8)$ has norm $\tfrac59$), so $\lambda g(\mathbf{x}(\lambda)) < 0$
-drags the bound back down. Right at $\lambda = 4$, the minimizer
-$\mathbf{x}(4) = (0.6, 0.8)$ lands on the boundary circle, the penalty term
-$\lambda g(\mathbf{x}(\lambda))$ vanishes, and the bound coincides with the
-objective of a feasible point.
+为什么 $\lambda = 4$ 击中最优？看拉格朗日函数极小值点处的约束值：$g(\mathbf{x}(\lambda)) = \tfrac12\bigl(25/(1 + \lambda)^2 - 1\bigr)$。当 $\lambda < 4$ 时，乘子太弱，拉不进极小值点进入单位圆盘（例如，$\mathbf{x}(1) = (1.5, 2)$ 的范数是 $2.5$），因此 $g(\mathbf{x}(\lambda)) > 0$，而下界反映的是一个不可行点。当 $\lambda > 4$ 时，乘子把极小值点拉得太靠里（例如，$\mathbf{x}(8)$ 的范数是 $\tfrac59$），因此 $\lambda g(\mathbf{x}(\lambda)) < 0$ 把下界又拖了回去。恰好在 $\lambda = 4$ 处，极小值点 $\mathbf{x}(4) = (0.6, 0.8)$ 落在边界圆上，惩罚项（penalty term） $\lambda g(\mathbf{x}(\lambda))$ 消失，而下界与一个可行点的目标重合。
 
-Let us plot $q(\lambda)$ alongside $p^\star$ across a grid of $\lambda$ values
-to see how these bounds behave.
+让我们在一张 $\lambda$ 值的网格上把 $q(\lambda)$ 与 $p^\star$ 一起画出来，看看这些下界如何表现。
 
 ```{.python .input #mdl-lagrangian-duality-a-lower-bound-from-one-multiplier}
 x0 = np.array([3.0, 4.0])                             # the point to clip
@@ -194,89 +95,47 @@ d2l.plot(lams, [qs, np.full_like(lams, p_star)], 'lambda', 'value',
          legend=['dual function q(lambda)', 'p* = 8'])
 ```
 
-The resulting curve is concave and stays everywhere below the horizontal line
-$p^\star = 8$, touching it once at $\lambda = 4$. Surprisingly, concavity here
-has nothing to do with the geometry of the disk: as we now show, the dual
-function is concave for *every* optimization problem.
+所得曲线是凹（concave）的，并且处处停留在水平线 $p^\star = 8$ 之下，只在 $\lambda = 4$ 处与它相触一次。令人惊讶的是，这里的凹性与圆盘的几何毫无关系：正如我们现在所表明的，对偶函数（dual function）对*每一个*优化问题都是凹的。
 
-### The Lagrange Dual Function
+### 拉格朗日对偶函数（The Lagrange Dual Function）
 
-Nothing in the bounding argument above depended on the clipping problem. Let us
-apply the same construction to the general constrained problem from
-:numref:`subsec_mdl-kkt-conditions`,
+上面的下界论证没有任何地方依赖裁剪问题。让我们把同一构造应用到 :numref:`subsec_mdl-kkt-conditions` 的一般约束问题，
 
 $$
 \min_{\mathbf{x} \in \mathcal{D}}\; f(\mathbf{x}) \quad \textrm{subject to} \quad
 g_i(\mathbf{x}) \le 0,\; i = 1, \ldots, m, \qquad h_j(\mathbf{x}) = 0,\; j = 1, \ldots, p,
 $$
 
-with optimal value $p^\star$, defined as the infimum of $f$ over all feasible
-points (with $p^\star = +\infty$ if no feasible point exists). Here
-$\mathcal{D}$ is the domain on which $f$ and all constraint functions are
-defined; it is simply $\mathbb{R}^n$ unless we keep a set as a hard constraint,
-as we will do with $[0, 1]$ in the duality-gap example at the end of this
-section. The Lagrangian introduces one multiplier per constraint,
+最优值为 $p^\star$，定义为 $f$ 在所有可行点上的下确界（infimum）（若不存在可行点，则 $p^\star = +\infty$）。这里 $\mathcal{D}$ 是 $f$ 与所有约束函数有定义的定义域（domain）；除非我们把一个集合当作硬约束保留下来——正如本节末尾对偶间隙（duality gap）例子里对 $[0, 1]$ 所做的那样——它就是 $\mathbb{R}^n$。拉格朗日函数为每一条约束引入一个乘子，
 
 $$
 \mathcal{L}(\mathbf{x}, \boldsymbol{\lambda}, \boldsymbol{\nu})
 = f(\mathbf{x}) + \sum_{i=1}^m \lambda_i\, g_i(\mathbf{x}) + \sum_{j=1}^p \nu_j\, h_j(\mathbf{x}),
 $$
 
-with $\lambda_i \ge 0$ for inequalities and $\nu_j \in \mathbb{R}$ unconstrained
-in sign for equalities. We write $\boldsymbol{\lambda} \succeq 0$ to mean
-$\lambda_i \ge 0$ for every coordinate $i$.
+其中对不等式有 $\lambda_i \ge 0$，而对等式 $\nu_j \in \mathbb{R}$ 的符号不受约束。我们写 $\boldsymbol{\lambda} \succeq 0$ 表示每一个坐标 $i$ 都有 $\lambda_i \ge 0$。
 
-Minimizing the Lagrangian over $\mathbf{x}$ for fixed multipliers turns our
-lower-bound construction into a function of $(\boldsymbol{\lambda}, \boldsymbol{\nu})$.
-The **Lagrange dual function** is
+对固定的乘子，在 $\mathbf{x}$ 上极小化拉格朗日函数，把我们的下界构造变成 $(\boldsymbol{\lambda}, \boldsymbol{\nu})$ 的一个函数。**拉格朗日对偶函数**（Lagrange dual function）是
 
 $$
 q(\boldsymbol{\lambda}, \boldsymbol{\nu}) = \inf_{\mathbf{x} \in \mathcal{D}}\; \mathcal{L}(\mathbf{x}, \boldsymbol{\lambda}, \boldsymbol{\nu}).
 $$
 :eqlabel:`eq_mdl-opt-dual-function`
 
-In words, $q(\boldsymbol{\lambda}, \boldsymbol{\nu})$ asks how low $f$ can go
-once we drop the hard constraints and replace them with linear penalties
-weighted by $\boldsymbol{\lambda}$ and $\boldsymbol{\nu}$. For the clipping
-problem this gave :eqref:`eq_mdl-opt-ball-dual`. In general, the infimum need
-not be attained, and it can even be $-\infty$. For example, suppose we minimize
-$x$ subject to $-x \le 0$: the Lagrangian $(1 - \lambda)x$ is unbounded below
-unless $\lambda = 1$, so $q(1) = 0$ and $q(\lambda) = -\infty$ for all other
-$\lambda$. A bound of $-\infty$ is trivially valid but useless. The set of
-multipliers where $q(\boldsymbol{\lambda}, \boldsymbol{\nu}) > -\infty$ is
-called the *effective domain* of $q$; when we derive the support vector machine
-dual below, this implicit domain restriction will surface as an explicit
-equality constraint.
+用文字来说，$q(\boldsymbol{\lambda}, \boldsymbol{\nu})$ 问的是：一旦我们丢掉硬约束，并用由 $\boldsymbol{\lambda}$ 与 $\boldsymbol{\nu}$ 加权的线性惩罚取代它们，$f$ 能降到多低。对裁剪问题，这给出了 :eqref:`eq_mdl-opt-ball-dual`。一般而言，下确界不必被达到，它甚至可以是 $-\infty$。例如，假设我们在 $-x \le 0$ 的约束下极小化 $x$：拉格朗日函数 $(1 - \lambda)x$ 除非 $\lambda = 1$ 否则下方无界，因此 $q(1) = 0$，而对所有其他 $\lambda$ 有 $q(\lambda) = -\infty$。$-\infty$ 的界平凡地有效，却毫无用处。使 $q(\boldsymbol{\lambda}, \boldsymbol{\nu}) > -\infty$ 的乘子集合称为 $q$ 的*有效定义域*（effective domain）；当我们在下面导出支持向量机对偶时，这一隐含的定义域限制会作为一条显式的等式约束浮现出来。
 
-Two fundamental properties of $q$ hold with no assumptions whatsoever on $f$,
-$g_i$, or $h_j$—not even convexity or differentiability.
+$q$ 的两条基本性质在对 $f$、$g_i$ 或 $h_j$ 不作任何假设时就成立——甚至不需要凸性（convexity）或可微性（differentiability）。
 
-**Proposition (the dual function is concave).** *For any primal problem,
-$q(\boldsymbol{\lambda}, \boldsymbol{\nu})$ in :eqref:`eq_mdl-opt-dual-function`
-is concave.*
+**命题（对偶函数是凹的）。** *对任何原问题，:eqref:`eq_mdl-opt-dual-function` 中的 $q(\boldsymbol{\lambda}, \boldsymbol{\nu})$ 是凹的。*
 
-**Proof.** Fix any $\mathbf{x} \in \mathcal{D}$. Because the multipliers enter
-$\mathcal{L}$ linearly, the map
-$(\boldsymbol{\lambda}, \boldsymbol{\nu}) \mapsto \mathcal{L}(\mathbf{x}, \boldsymbol{\lambda}, \boldsymbol{\nu})$
-is affine. The dual function $q$ is the pointwise infimum of this family of
-affine functions. Its **hypograph**—the set of points lying on or below its
-graph—is therefore the intersection of the half-spaces below these affine
-functions. Since any intersection of convex sets is convex, $q$ is concave.
-$\blacksquare$
+**证明。** 固定任意 $\mathbf{x} \in \mathcal{D}$。因为乘子线性地进入 $\mathcal{L}$，映射 $(\boldsymbol{\lambda}, \boldsymbol{\nu}) \mapsto \mathcal{L}(\mathbf{x}, \boldsymbol{\lambda}, \boldsymbol{\nu})$ 是仿射（affine）的。对偶函数 $q$ 是这一族仿射函数的逐点下确界。因此它的**下方图**（hypograph）——位于其图像上或下方的点的集合——是这些仿射函数下方半空间（half-space）的交。因为凸集的任何交都是凸的，$q$ 是凹的。$\blacksquare$
 
-:numref:`fig_mdl-opt-dual-envelope` draws this construction for the clipping
-problem. Each dashed line is the Lagrangian of one fixed $\mathbf{x}$ as a
-function of $\lambda$, and $q$ is the curve that stays below all of them. The
-objective of the clipping problem happens to be convex, but the argument never
-used that: a lower envelope of lines is concave whatever shape $f$ and $g$
-have.
+:numref:`fig_mdl-opt-dual-envelope` 为裁剪问题画出这一构造。每一条虚线是一个固定 $\mathbf{x}$ 的拉格朗日函数作为 $\lambda$ 的函数，而 $q$ 是停留在它们全体之下的曲线。裁剪问题的目标碰巧是凸的，但论证从未用到这一点：无论 $f$ 与 $g$ 有什么形状，直线的下包络（lower envelope）都是凹的。
 
-![The dual function of the clipping problem as a lower envelope. Each fixed $\mathbf{x}$ contributes one line $\lambda \mapsto \mathcal{L}(\mathbf{x}, \lambda)$ (dashed), and $q(\lambda)$ is the lowest value that any of these lines takes at $\lambda$. The lines drawn belong to the minimizers $\mathbf{x}(\lambda) = \mathbf{x}_0/(1+\lambda)$ for several values of $\lambda$, and each touches $q$ at its own $\lambda$ (dots). The line of $\mathbf{x}^\star = \mathbf{x}(4)$ is flat because $g(\mathbf{x}^\star) = 0$; it touches $q$ at the maximum $d^\star = q(4) = p^\star = 8$.](../img/mdl-opt-dual-envelope.svg)
+![作为下包络的裁剪问题对偶函数。每一个固定的 $\mathbf{x}$ 贡献一条直线 $\lambda \mapsto \mathcal{L}(\mathbf{x}, \lambda)$（虚线），而 $q(\lambda)$ 是这些直线中任何一条在 $\lambda$ 处所取的最低值。所画的直线属于若干 $\lambda$ 值下的极小值点 $\mathbf{x}(\lambda) = \mathbf{x}_0/(1+\lambda)$，并且每一条在它自己的 $\lambda$ 处与 $q$ 相触（圆点）。$\mathbf{x}^\star = \mathbf{x}(4)$ 的直线是平坦的，因为 $g(\mathbf{x}^\star) = 0$；它在极大值 $d^\star = q(4) = p^\star = 8$ 处与 $q$ 相触。](../img/mdl-opt-dual-envelope.svg)
 :label:`fig_mdl-opt-dual-envelope`
 
-**Proposition (weak duality).** *If $\mathbf{x}$ is feasible and
-$\boldsymbol{\lambda} \succeq 0$, then
-$q(\boldsymbol{\lambda}, \boldsymbol{\nu}) \le f(\mathbf{x})$. Consequently,*
+**命题（弱对偶）。** *若 $\mathbf{x}$ 可行且 $\boldsymbol{\lambda} \succeq 0$，则 $q(\boldsymbol{\lambda}, \boldsymbol{\nu}) \le f(\mathbf{x})$。因此，*
 
 $$
 d^\star \;=\; \sup_{\boldsymbol{\lambda} \succeq 0,\, \boldsymbol{\nu}} q(\boldsymbol{\lambda}, \boldsymbol{\nu})
@@ -284,9 +143,7 @@ d^\star \;=\; \sup_{\boldsymbol{\lambda} \succeq 0,\, \boldsymbol{\nu}} q(\bolds
 $$
 :eqlabel:`eq_mdl-opt-weak-duality`
 
-**Proof.** For any feasible $\mathbf{x}$ and any $\boldsymbol{\lambda} \succeq 0$,
-we have $\lambda_i g_i(\mathbf{x}) \le 0$ (since $\lambda_i \ge 0$ and
-$g_i(\mathbf{x}) \le 0$) and $\nu_j h_j(\mathbf{x}) = 0$. Therefore,
+**证明。** 对任何可行的 $\mathbf{x}$ 与任何 $\boldsymbol{\lambda} \succeq 0$，我们有 $\lambda_i g_i(\mathbf{x}) \le 0$（因为 $\lambda_i \ge 0$ 且 $g_i(\mathbf{x}) \le 0$）以及 $\nu_j h_j(\mathbf{x}) = 0$。因此，
 
 $$
 q(\boldsymbol{\lambda}, \boldsymbol{\nu})
@@ -295,157 +152,58 @@ q(\boldsymbol{\lambda}, \boldsymbol{\nu})
 \;\le\; f(\mathbf{x}).
 $$
 
-Taking the supremum over $(\boldsymbol{\lambda}, \boldsymbol{\nu})$ with
-$\boldsymbol{\lambda} \succeq 0$ on the left and the infimum over feasible
-$\mathbf{x}$ on the right yields :eqref:`eq_mdl-opt-weak-duality`. $\blacksquare$
+在左边对满足 $\boldsymbol{\lambda} \succeq 0$ 的 $(\boldsymbol{\lambda}, \boldsymbol{\nu})$ 取上确界（supremum），在右边对可行的 $\mathbf{x}$ 取下确界，就得到 :eqref:`eq_mdl-opt-weak-duality`。$\blacksquare$
 
-Weak duality is the two-line inequality that turned every $q(\lambda)$ in the
-clipping problem into a certified lower bound. It is also the exact engine
-behind KKT sufficiency in :numref:`subsec_mdl-kkt-conditions`, where evaluating
-the same chain at the KKT multipliers makes both inequalities tight via
-complementary slackness.
+弱对偶就是那条两行不等式，它把裁剪问题里每一个 $q(\lambda)$ 都变成一个经过认证的下界。它也是 :numref:`subsec_mdl-kkt-conditions` 中 KKT 充分性背后的确切引擎：在那里，把同一条链在 KKT 乘子处求值，经由互补松弛（complementary slackness）使两个不等式都取等。
 
-Maximizing $q(\boldsymbol{\lambda}, \boldsymbol{\nu})$ over
-$\boldsymbol{\lambda} \succeq 0$ and $\boldsymbol{\nu}$ is called the **dual
-problem**. Because it maximizes a concave function over a convex set, the dual
-problem is *always* a convex optimization problem, even when the primal problem
-is badly nonconvex. Its optimal value $d^\star$ is the tightest lower bound
-this construction can provide, and every dual-feasible
-$(\boldsymbol{\lambda}, \boldsymbol{\nu})$ gives a valid lower bound. The
-nonnegative difference $p^\star - d^\star \ge 0$ is the **duality gap**. For
-the clipping problem the gap was zero, whereas our final worked example will
-exhibit a strict gap. The natural next question is when we can guarantee in
-advance that the gap vanishes.
+在 $\boldsymbol{\lambda} \succeq 0$ 与 $\boldsymbol{\nu}$ 上极大化 $q(\boldsymbol{\lambda}, \boldsymbol{\nu})$，称为**对偶问题**。因为它在一个凸集上极大化一个凹函数，即使原问题严重非凸，对偶问题也*总是*一个凸优化问题。它的最优值 $d^\star$ 是这一构造所能提供的最紧下界，而每一个对偶可行（dual-feasible）的 $(\boldsymbol{\lambda}, \boldsymbol{\nu})$ 都给出一个有效下界。非负差 $p^\star - d^\star \ge 0$ 是**对偶间隙**。对裁剪问题，间隙为零，而我们最后一个工作例子将展示一个严格间隙。下一个自然的问题是：我们何时能事先保证间隙消失。
 
-## Strong Duality
+## 强对偶（Strong Duality）
 :label:`subsec_mdl-strong-duality`
 
-In the clipping problem, the best dual bound matched the primal optimum
-exactly. For a nonconvex problem, however, the dual bound can fall strictly
-short, certifying only part of the answer. Fortunately, two mild ingredients—
-convexity and a single strictly feasible point—are enough to close the gap. A
-simple geometric view of the attainable constraint and objective values shows
-why both are needed.
+在裁剪问题里，最佳对偶界恰好与原最优值相符。然而对一个非凸问题，对偶界可以严格落后，只认证答案的一部分。幸运的是，两个温和的成分——凸性与单独一个严格可行点——就足以闭合间隙。对可达的约束值与目标值的一个简单几何看法，说明为什么二者都需要。
 
-### Slater's Condition
+### Slater 条件（Slater's Condition）
 
-**Proposition (Slater's condition implies strong duality).** *Suppose the
-problem is convex ($f$ and every $g_i$ convex, every $h_j$ affine) and
-satisfies Slater's condition (:numref:`subsec_mdl-constraint-qualifications`): there exists a
-feasible point $\bar{\mathbf{x}}$ in the relative interior of $\mathcal{D}$
-such that $g_i(\bar{\mathbf{x}}) < 0$ for every inequality constraint $g_i$
-that is not affine. Then $d^\star = p^\star$, and whenever $p^\star$ is finite,
-the dual optimum is attained.*
+**命题（Slater 条件蕴含强对偶）。** *假设问题是凸的（$f$ 与每一个 $g_i$ 凸，每一个 $h_j$ 仿射）并且满足 Slater 条件（Slater's condition）（:numref:`subsec_mdl-constraint-qualifications`）：存在 $\mathcal{D}$ 的相对内部（relative interior）中的一个可行点 $\bar{\mathbf{x}}$，使得对每一个并非仿射的不等式约束 $g_i$ 有 $g_i(\bar{\mathbf{x}}) < 0$。则 $d^\star = p^\star$，并且每当 $p^\star$ 有限时，对偶最优被达到。*
 
-This is the same constraint qualification introduced for convex problems in
-:numref:`subsec_mdl-kkt-conditions`: at least one point must sit strictly
-inside all curved inequality constraints. (See
-:citet:`Boyd.Vandenberghe.2004`, section 5.3.2 for the full proof in multiple
-dimensions.) The clipping problem satisfies Slater's condition effortlessly:
-both $f$ and $g$ are convex, and the origin $\mathbf{0}$ satisfies
-$g(\mathbf{0}) = -\tfrac12 < 0$. Thus $q(4) = p^\star$ was guaranteed before we
-ever computed a derivative.
+这就是在 :numref:`subsec_mdl-kkt-conditions` 中为凸问题引入的同一约束规范（constraint qualification）：至少有一个点必须严格位于所有弯曲的不等式约束之内。（多维情形的完整证明见 :citet:`Boyd.Vandenberghe.2004` 第 5.3.2 节。）裁剪问题毫不费力地满足 Slater 条件：$f$ 与 $g$ 都是凸的，并且原点 $\mathbf{0}$ 满足 $g(\mathbf{0}) = -\tfrac12 < 0$。因此，在我们计算任何导数之前，$q(4) = p^\star$ 就已经得到保证。
 
-To understand *why* convexity and strict feasibility close the gap, consider a
-problem with a single inequality constraint $g(\mathbf{x}) \le 0$. Map every
-point $\mathbf{x} \in \mathcal{D}$ to the pair $(g(\mathbf{x}), f(\mathbf{x}))$
-of its constraint value and objective value, and collect all points lying above
-and to the right of these pairs:
+要理解*为什么*凸性与严格可行性闭合间隙，考虑一个带有单独一条不等式约束 $g(\mathbf{x}) \le 0$ 的问题。把每一个点 $\mathbf{x} \in \mathcal{D}$ 映到它的约束值与目标值这一对 $(g(\mathbf{x}), f(\mathbf{x}))$，并收集位于这些对上方与右方的所有点：
 
 $$
 \mathcal{A} = \bigl\{ (u, t) : u \ge g(\mathbf{x}),\ t \ge f(\mathbf{x})
 \ \textrm{for some } \mathbf{x} \in \mathcal{D} \bigr\}.
 $$
 
-In this $(u, t)$-plane, feasible points correspond to $u \le 0$, so the primal
-optimum $p^\star$ is simply the lowest height $t$ that $\mathcal{A}$ reaches on
-the vertical axis $u = 0$. Now fix $\lambda \ge 0$. Over all $(u, t)$
-contributed by a given $\mathbf{x}$, the linear function $t + \lambda u$ is
-minimized at $(g(\mathbf{x}), f(\mathbf{x}))$, so
-$q(\lambda) = \inf_{(u, t) \in \mathcal{A}} (t + \lambda u)$. Geometrically, we
-take a line $t + \lambda u = c$ of slope $-\lambda$ and push it upward from
-below until it just supports $\mathcal{A}$; its intercept on the vertical axis
-$u = 0$ is $q(\lambda)$. Because the entire set $\mathcal{A}$ lies on or above
-this supporting line, the intercept $q(\lambda)$ can never exceed $p^\star$.
-This is weak duality made visible (:numref:`fig_mdl-opt-primal-dual-gap`).
+在这一 $(u, t)$ 平面里，可行点对应于 $u \le 0$，因此原最优值 $p^\star$ 就是 $\mathcal{A}$ 在竖直轴 $u = 0$ 上所达到的最低高度 $t$。现在固定 $\lambda \ge 0$。在由给定 $\mathbf{x}$ 贡献的所有 $(u, t)$ 上，线性函数 $t + \lambda u$ 在 $(g(\mathbf{x}), f(\mathbf{x}))$ 处被极小化，因此 $q(\lambda) = \inf_{(u, t) \in \mathcal{A}} (t + \lambda u)$。几何上，我们取一条斜率为 $-\lambda$ 的直线 $t + \lambda u = c$，并从下方把它向上推，直到它刚好支撑 $\mathcal{A}$；它在竖直轴 $u = 0$ 上的截距就是 $q(\lambda)$。因为整个集合 $\mathcal{A}$ 位于这条支撑线（supporting line）上或上方，截距 $q(\lambda)$ 永远不能超过 $p^\star$。这就是被看见的弱对偶（:numref:`fig_mdl-opt-primal-dual-gap`）。
 
-![The supporting-line geometry of duality. Every $\mathbf{x}$ maps to $(g(\mathbf{x}),f(\mathbf{x}))$; the shaded set $\mathcal{A}$ contains these pairs and all points above and to the right of them. Evaluating the dual at $\lambda$ pushes a line of slope $-\lambda$ up until it supports $\mathcal{A}$ from below, and its intercept at $u=0$ is $q(\lambda)$. (a) The clipping problem: $\mathcal{A}$ is convex and $\mathbf{0}$ is strictly feasible, so the optimal supporting line touches at $(0,p^\star)$ with slope $-4$, giving $d^\star=p^\star=8$. (b) Minimizing $-x^2$ on $[0,1]$ subject to $x\le\tfrac12$: $\mathcal{A}$ is nonconvex, so the highest supporting line passes strictly below $(0,p^\star)$, leaving $d^\star=-\tfrac12<-\tfrac14=p^\star$.](../img/mdl-opt-primal-dual-gap.svg)
+![对偶的支撑线几何。每一个 $\mathbf{x}$ 映到 $(g(\mathbf{x}),f(\mathbf{x}))$；阴影集合 $\mathcal{A}$ 包含这些对以及位于它们上方与右方的所有点。在 $\lambda$ 处求对偶的值，把一条斜率为 $-\lambda$ 的直线从下方向上推，直到它支撑 $\mathcal{A}$，它在 $u=0$ 处的截距就是 $q(\lambda)$。(a) 裁剪问题：$\mathcal{A}$ 是凸的且 $\mathbf{0}$ 严格可行，因此最优支撑线以斜率 $-4$ 在 $(0,p^\star)$ 处相触，给出 $d^\star=p^\star=8$。(b) 在 $[0,1]$ 上、约束 $x\le\tfrac12$ 下极小化 $-x^2$：$\mathcal{A}$ 是非凸的，因此最高的支撑线严格从 $(0,p^\star)$ 下方穿过，留下 $d^\star=-\tfrac12<-\tfrac14=p^\star$。](../img/mdl-opt-primal-dual-gap.svg)
 :label:`fig_mdl-opt-primal-dual-gap`
 
-With this geometry in place, the proof of strong duality for a single
-inequality constraint becomes transparent.
+有了这一几何，对单独一条不等式约束的强对偶证明就变得透明。
 
-**Proof (one inequality constraint with $g(\bar{\mathbf{x}}) < 0$, $p^\star$ finite).**
-First, $\mathcal{A}$ is convex. Take any two points $(u_1, t_1)$ and
-$(u_2, t_2)$ in $\mathcal{A}$, contributed by $\mathbf{x}_1$ and $\mathbf{x}_2$,
-and any $\theta \in [0, 1]$. By convexity of $g$, the midpoint
-$\mathbf{x}_\theta = \theta\mathbf{x}_1 + (1 - \theta)\mathbf{x}_2$ satisfies
-$g(\mathbf{x}_\theta) \le \theta g(\mathbf{x}_1) + (1 - \theta) g(\mathbf{x}_2) \le \theta u_1 + (1 - \theta) u_2$,
-and the same inequality holds for $f$. Hence the convex combination of
-$(u_1, t_1)$ and $(u_2, t_2)$ belongs to $\mathcal{A}$.
+**证明（带 $g(\bar{\mathbf{x}}) < 0$、$p^\star$ 有限的一条不等式约束）。**
+首先，$\mathcal{A}$ 是凸的。任取 $\mathcal{A}$ 中由 $\mathbf{x}_1$ 与 $\mathbf{x}_2$ 贡献的两点 $(u_1, t_1)$ 与 $(u_2, t_2)$，以及任意 $\theta \in [0, 1]$。由 $g$ 的凸性，中点 $\mathbf{x}_\theta = \theta\mathbf{x}_1 + (1 - \theta)\mathbf{x}_2$ 满足 $g(\mathbf{x}_\theta) \le \theta g(\mathbf{x}_1) + (1 - \theta) g(\mathbf{x}_2) \le \theta u_1 + (1 - \theta) u_2$，并且同样的不等式对 $f$ 成立。因此 $(u_1, t_1)$ 与 $(u_2, t_2)$ 的凸组合（convex combination）属于 $\mathcal{A}$。
 
-Second, $(0, p^\star)$ lies on the boundary of $\mathcal{A}$: it is a limit of
-points in $\mathcal{A}$, whereas $(0, p^\star - \varepsilon) \notin \mathcal{A}$
-for every $\varepsilon > 0$. Every boundary point of a convex set admits a
-supporting line: there exists a nonzero vector $(\lambda, \gamma) \neq (0, 0)$
-such that $\gamma t + \lambda u \ge \gamma p^\star$ for all
-$(u, t) \in \mathcal{A}$ (:citet:`Boyd.Vandenberghe.2004`, section 2.5.2; this
-is the same geometric fact that produces subgradients in
-:numref:`sec_mdl-convexity`). Because $\mathcal{A}$ extends indefinitely upward
-and to the right, we must have $\gamma \ge 0$ and $\lambda \ge 0$.
+其次，$(0, p^\star)$ 位于 $\mathcal{A}$ 的边界上：它是 $\mathcal{A}$ 中点的极限，而对每一个 $\varepsilon > 0$ 有 $(0, p^\star - \varepsilon) \notin \mathcal{A}$。凸集的每一个边界点都容许一条支撑线：存在一个非零向量 $(\lambda, \gamma) \neq (0, 0)$，使得对所有 $(u, t) \in \mathcal{A}$ 有 $\gamma t + \lambda u \ge \gamma p^\star$（:citet:`Boyd.Vandenberghe.2004` 第 2.5.2 节；这就是在 :numref:`sec_mdl-convexity` 中产生次梯度（subgradient）的同一几何事实）。因为 $\mathcal{A}$ 向上方与右方无限延伸，我们必须有 $\gamma \ge 0$ 且 $\lambda \ge 0$。
 
-Could $\gamma = 0$? If so, the supporting line is vertical and $\lambda > 0$,
-forcing $\lambda u \ge 0$ (and thus $u \ge 0$) throughout $\mathcal{A}$. That
-contradicts the strictly feasible point $\bar{\mathbf{x}}$, which contributes
-$u = g(\bar{\mathbf{x}}) < 0$. Therefore $\gamma > 0$. Dividing by $\gamma$
-yields $t + (\lambda/\gamma)\,u \ge p^\star$ for all $(u, t) \in \mathcal{A}$,
-which means $q(\lambda/\gamma) \ge p^\star$. Combined with weak duality,
-$q(\lambda/\gamma) = p^\star$: the dual optimum is attained and equals
-$p^\star$. $\blacksquare$
+$\gamma = 0$ 可能吗？若如此，支撑线是竖直的且 $\lambda > 0$，迫使在整个 $\mathcal{A}$ 上 $\lambda u \ge 0$（从而 $u \ge 0$）。这与严格可行点 $\bar{\mathbf{x}}$ 矛盾，它贡献 $u = g(\bar{\mathbf{x}}) < 0$。因此 $\gamma > 0$。除以 $\gamma$ 得到对所有 $(u, t) \in \mathcal{A}$ 有 $t + (\lambda/\gamma)\,u \ge p^\star$，这意味着 $q(\lambda/\gamma) \ge p^\star$。与弱对偶合在一起，$q(\lambda/\gamma) = p^\star$：对偶最优被达到并且等于 $p^\star$。$\blacksquare$
 
-Notice how cleanly the two hypotheses separate in the proof. Convexity is used
-once, to make $\mathcal{A}$ convex so that a supporting line exists at
-$(0, p^\star)$. Slater's condition is used once, to prevent that supporting
-line from being vertical, which would correspond to an infinite multiplier. In
-panel (a) of :numref:`fig_mdl-opt-primal-dual-gap`, for the clipping problem,
-a point of norm $\|\mathbf{x}\| = r$ has minimum objective $\tfrac12(5 - r)^2$
-and constraint value $u = \tfrac12(r^2 - 1)$, so the lower boundary of
-$\mathcal{A}$ is the curve $t = \tfrac12\bigl(5 - \sqrt{1 + 2u}\bigr)^2$. Its
-slope at $u = 0$ is $-4$, matching the optimal supporting line of slope
-$-\lambda^\star = -4$. Panel (b) previews the nonconvex example at the end of
-this section: there $\mathcal{A}$ bends the wrong way, so every line below
-$\mathcal{A}$ passes strictly underneath $(0, p^\star)$.
+注意两条假设在证明里分离得多么干净。凸性只用了一次，用来使 $\mathcal{A}$ 凸，从而在 $(0, p^\star)$ 处存在一条支撑线。Slater 条件只用了一次，用来防止那条支撑线竖直，那将对应于一个无穷大的乘子。在 :numref:`fig_mdl-opt-primal-dual-gap` 的图 (a) 里，对裁剪问题，范数为 $\|\mathbf{x}\| = r$ 的点有最小目标 $\tfrac12(5 - r)^2$ 与约束值 $u = \tfrac12(r^2 - 1)$，因此 $\mathcal{A}$ 的下边界是曲线 $t = \tfrac12\bigl(5 - \sqrt{1 + 2u}\bigr)^2$。它在 $u = 0$ 处的斜率是 $-4$，与斜率为 $-\lambda^\star = -4$ 的最优支撑线相符。图 (b) 预告本节末尾的非凸例子：那里 $\mathcal{A}$ 朝错误的方向弯曲，因此 $\mathcal{A}$ 下方的每一条直线都严格从 $(0, p^\star)$ 下方穿过。
 
-### Saddle Points
+### 鞍点（Saddle Points）
 
-Strong duality can also be restated purely in terms of the Lagrangian, without
-even mentioning the dual function. Observe that we can rewrite the primal
-problem as a min--max problem: for any $\mathbf{x} \in \mathcal{D}$,
+强对偶也可以纯粹用拉格朗日函数来重述，甚至不必提到对偶函数。注意我们可以把原问题改写成一个极小–极大（min–max）问题：对任何 $\mathbf{x} \in \mathcal{D}$，
 
 $$
 \sup_{\boldsymbol{\lambda} \succeq 0,\, \boldsymbol{\nu}} \mathcal{L}(\mathbf{x}, \boldsymbol{\lambda}, \boldsymbol{\nu})
 = \begin{cases} f(\mathbf{x}) & \textrm{if } \mathbf{x} \textrm{ is feasible}, \\ +\infty & \textrm{otherwise}. \end{cases}
 $$
 
-If $\mathbf{x}$ violates any constraint, we can scale the corresponding
-multiplier to drive $\mathcal{L}$ to $+\infty$; if $\mathbf{x}$ is feasible,
-the best the multipliers can do is set $\lambda_i = 0$ on every slack
-constraint, leaving $f(\mathbf{x})$. Consequently,
-$p^\star = \inf_{\mathbf{x}} \sup_{\boldsymbol{\lambda} \succeq 0, \boldsymbol{\nu}} \mathcal{L}$,
-while by definition
-$d^\star = \sup_{\boldsymbol{\lambda} \succeq 0, \boldsymbol{\nu}} \inf_{\mathbf{x}} \mathcal{L}$.
-Weak duality is simply the universal inequality $\sup \inf \le \inf \sup$,
-which holds for any function of two variables. Strong duality says that we can
-swap the order of minimization and maximization without changing the value.
-When both optima are attained, this swapability is equivalent to the existence
-of a saddle point of the Lagrangian.
+若 $\mathbf{x}$ 违反任何约束，我们可以缩放相应的乘子，把 $\mathcal{L}$ 驱动到 $+\infty$；若 $\mathbf{x}$ 可行，乘子所能做到的最好就是在每一条松弛约束（slack constraint）上置 $\lambda_i = 0$，留下 $f(\mathbf{x})$。因此，$p^\star = \inf_{\mathbf{x}} \sup_{\boldsymbol{\lambda} \succeq 0, \boldsymbol{\nu}} \mathcal{L}$，而按定义 $d^\star = \sup_{\boldsymbol{\lambda} \succeq 0, \boldsymbol{\nu}} \inf_{\mathbf{x}} \mathcal{L}$。弱对偶就是普遍不等式 $\sup \inf \le \inf \sup$，它对任何二元函数都成立。强对偶说的是，我们可以交换极小化与极大化的次序而不改变值。当两个最优都被达到时，这种可交换性等价于拉格朗日函数存在一个鞍点（saddle point）。
 
-**Proposition (strong duality is a saddle point).** *Suppose strong duality
-holds and both optima are attained, at a primal optimum $\mathbf{x}^\star$ and
-a dual optimum $(\boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$. Then
-$(\mathbf{x}^\star, \boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$ is a*
-**saddle point** *of the Lagrangian: for all $\mathbf{x} \in \mathcal{D}$, all
-$\boldsymbol{\lambda} \succeq 0$, and all $\boldsymbol{\nu}$,*
+**命题（强对偶就是一个鞍点）。** *假设强对偶成立，并且两个最优都被达到，分别在原最优 $\mathbf{x}^\star$ 与对偶最优 $(\boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$。则 $(\mathbf{x}^\star, \boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$ 是拉格朗日函数的一个* **鞍点**：*对所有 $\mathbf{x} \in \mathcal{D}$、所有 $\boldsymbol{\lambda} \succeq 0$ 以及所有 $\boldsymbol{\nu}$，*
 
 $$
 \mathcal{L}(\mathbf{x}^\star, \boldsymbol{\lambda}, \boldsymbol{\nu})
@@ -454,11 +212,9 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-saddle-point`
 
-*Conversely, any saddle point of $\mathcal{L}$ over
-$\mathbf{x} \in \mathcal{D}$ and $(\boldsymbol{\lambda} \succeq 0, \boldsymbol{\nu})$
-closes the duality gap, with saddle value $p^\star = d^\star$.*
+*反过来，$\mathcal{L}$ 在 $\mathbf{x} \in \mathcal{D}$ 与 $(\boldsymbol{\lambda} \succeq 0, \boldsymbol{\nu})$ 上的任何鞍点都闭合对偶间隙，鞍点值为 $p^\star = d^\star$。*
 
-**Proof.** By definition of $q$ and weak duality,
+**证明。** 由 $q$ 的定义与弱对偶，
 
 $$
 d^\star
@@ -469,23 +225,9 @@ d^\star
 = p^\star,
 $$
 
-where the final inequality holds because $\lambda_i^\star \ge 0$ and
-$g_i(\mathbf{x}^\star) \le 0$ make every penalty term nonpositive. Strong
-duality ($d^\star = p^\star$) forces every inequality in this chain to be an
-equality. Equality on the left means $\mathbf{x}^\star$ minimizes
-$\mathcal{L}(\cdot, \boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$,
-giving the right-hand inequality of :eqref:`eq_mdl-opt-saddle-point`. Equality
-on the right forces $\sum_i \lambda_i^\star g_i(\mathbf{x}^\star) = 0$, which
-is complementary slackness. Hence, for any $\boldsymbol{\lambda} \succeq 0$ and
-$\boldsymbol{\nu}$,
-$\mathcal{L}(\mathbf{x}^\star, \boldsymbol{\lambda}, \boldsymbol{\nu})
-= f(\mathbf{x}^\star) + \sum_i \lambda_i g_i(\mathbf{x}^\star)
-\le f(\mathbf{x}^\star)
-= \mathcal{L}(\mathbf{x}^\star, \boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$,
-giving the left-hand inequality of :eqref:`eq_mdl-opt-saddle-point`.
+其中最后一个不等式成立，是因为 $\lambda_i^\star \ge 0$ 与 $g_i(\mathbf{x}^\star) \le 0$ 使每一个惩罚项都非正。强对偶（$d^\star = p^\star$）迫使这条链里的每一个不等式都成为等式。左边的等式意味着 $\mathbf{x}^\star$ 极小化 $\mathcal{L}(\cdot, \boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$，给出 :eqref:`eq_mdl-opt-saddle-point` 的右边不等式。右边的等式迫使 $\sum_i \lambda_i^\star g_i(\mathbf{x}^\star) = 0$，这就是互补松弛。因此，对任何 $\boldsymbol{\lambda} \succeq 0$ 与 $\boldsymbol{\nu}$，$\mathcal{L}(\mathbf{x}^\star, \boldsymbol{\lambda}, \boldsymbol{\nu}) = f(\mathbf{x}^\star) + \sum_i \lambda_i g_i(\mathbf{x}^\star) \le f(\mathbf{x}^\star) = \mathcal{L}(\mathbf{x}^\star, \boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$，给出 :eqref:`eq_mdl-opt-saddle-point` 的左边不等式。
 
-Conversely, if $(\mathbf{x}^\star, \boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$
-is a saddle point, then
+反过来，若 $(\mathbf{x}^\star, \boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$ 是一个鞍点，则
 
 $$
 \begin{aligned}
@@ -497,112 +239,45 @@ $$
 \end{aligned}
 $$
 
-which shows $p^\star \le d^\star$. Weak duality supplies the reverse
-inequality, so $p^\star = d^\star$. $\blacksquare$
+这表明 $p^\star \le d^\star$。弱对偶提供反向不等式，因此 $p^\star = d^\star$。$\blacksquare$
 
-In our clipping example, the saddle point is
-$(\mathbf{x}^\star, \lambda^\star) = ((0.6, 0.8), 4)$: perturbing $\mathbf{x}$
-away from $\mathbf{x}^\star$ increases $\mathcal{L}(\cdot, 4)$, while varying
-$\lambda$ leaves $\mathcal{L}(\mathbf{x}^\star, \lambda) = 8$ flat because
-$g(\mathbf{x}^\star) = 0$.
+在我们的裁剪例子里，鞍点是 $(\mathbf{x}^\star, \lambda^\star) = ((0.6, 0.8), 4)$：把 $\mathbf{x}$ 从 $\mathbf{x}^\star$ 扰动开去会增大 $\mathcal{L}(\cdot, 4)$，而变动 $\lambda$ 使 $\mathcal{L}(\mathbf{x}^\star, \lambda) = 8$ 保持平坦，因为 $g(\mathbf{x}^\star) = 0$。
 
-Strong duality brings three practical benefits:
+强对偶带来三项实际好处：
 
-- *The dual can be simpler or smaller than the primal.* The support vector
-  machine dual has one variable per data point with simple sign constraints and
-  at most one equality; the ridge regression dual in
-  Exercise :exref:`ex_mdl-lagrangian-duality-ridge-dual` reduces to a linear
-  system of size equal to the number of examples rather than the feature
-  dimension.
-- *Every dual point gives a stopping criterion.* For any primal-feasible
-  $\mathbf{x}$ and any dual-feasible $(\boldsymbol{\lambda}, \boldsymbol{\nu})$,
-  the gap $f(\mathbf{x}) - q(\boldsymbol{\lambda}, \boldsymbol{\nu})$ upper-bounds
-  how far $f(\mathbf{x})$ can be from $p^\star$.
-- *The dual solution helps recover the primal solution.* By
-  :eqref:`eq_mdl-opt-saddle-point`, $\mathbf{x}^\star$ is *among* the
-  minimizers of $\mathcal{L}(\cdot, \boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$.
-  When that minimizer is unique (for instance, when $f$ is strictly convex), it
-  immediately gives $\mathbf{x}^\star$, as in the clipping problem where
-  $\mathbf{x}(4) = \mathbf{x}_0 / 5 = \mathbf{x}^\star$. When the minimizer is
-  not unique, feasibility and complementary slackness pick $\mathbf{x}^\star$
-  out of the minimizer set. In a linear program,
-  $\mathcal{L}(\cdot, \boldsymbol{\lambda}^\star)$ is flat in $\mathbf{x}$; in
-  the SVM with an unpenalized offset below, minimizing the Lagrangian leaves
-  the offset undetermined, and complementary slackness pins it down.
+- *对偶可以比原问题更简单或更小。* 支持向量机对偶对每个数据点有一个变量，带有简单的符号约束以及至多一条等式；练习 :exref:`ex_mdl-lagrangian-duality-ridge-dual` 里的岭回归（ridge regression）对偶，化成一个大小等于样本数、而不是特征维数的线性方程组。
+- *每一个对偶点都给出一个停止准则。* 对任何原可行的 $\mathbf{x}$ 与任何对偶可行的 $(\boldsymbol{\lambda}, \boldsymbol{\nu})$，间隙 $f(\mathbf{x}) - q(\boldsymbol{\lambda}, \boldsymbol{\nu})$ 给出 $f(\mathbf{x})$ 可以离 $p^\star$ 多远的上界。
+- *对偶解帮助恢复原解。* 由 :eqref:`eq_mdl-opt-saddle-point`，$\mathbf{x}^\star$ *属于* $\mathcal{L}(\cdot, \boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$ 的极小值点之列。当那个极小值点唯一时（例如当 $f$ 严格凸时），它立刻给出 $\mathbf{x}^\star$，正如裁剪问题里 $\mathbf{x}(4) = \mathbf{x}_0 / 5 = \mathbf{x}^\star$。当极小值点不唯一时，可行性与互补松弛从极小值点集合里挑出 $\mathbf{x}^\star$。在一个线性规划（linear program）里，$\mathcal{L}(\cdot, \boldsymbol{\lambda}^\star)$ 在 $\mathbf{x}$ 上是平坦的；在下面带有未加惩罚偏移的支持向量机里，极小化拉格朗日函数使偏移不确定，而互补松弛把它钉住。
 
-The saddle-point proposition also settles the necessity of the KKT conditions,
-which :numref:`subsec_mdl-kkt-conditions` established as sufficient for convex
-problems. Suppose a convex problem with differentiable $f$, $g_i$, and $h_j$ on
-$\mathcal{D} = \mathbb{R}^n$ satisfies Slater's condition and attains its
-optimum at $\mathbf{x}^\star$. Then strong duality holds with an attained dual
-optimum $(\boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$. Because
-$\mathbf{x}^\star$ minimizes
-$\mathcal{L}(\cdot, \boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$ over
-all of $\mathbb{R}^n$, its gradient $\nabla_{\mathbf{x}} \mathcal{L}$ vanishes
-there, and as we just saw, complementary slackness holds as well. Combined with
-primal and dual feasibility, these are precisely the four KKT conditions: under
-Slater's condition, they are both necessary and sufficient.
+鞍点命题也解决了 KKT 条件的必要性，:numref:`subsec_mdl-kkt-conditions` 已经确立它们对凸问题是充分的。假设一个在 $\mathcal{D} = \mathbb{R}^n$ 上 $f$、$g_i$ 与 $h_j$ 可微的凸问题满足 Slater 条件，并在 $\mathbf{x}^\star$ 处达到其最优。则强对偶成立，并且对偶最优 $(\boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$ 被达到。因为 $\mathbf{x}^\star$ 在整个 $\mathbb{R}^n$ 上极小化 $\mathcal{L}(\cdot, \boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$，它的梯度 $\nabla_{\mathbf{x}} \mathcal{L}$ 在那里消失，并且正如我们刚才看到的，互补松弛也成立。与原可行性及对偶可行性合在一起，这些恰好是四条 KKT 条件：在 Slater 条件下，它们既必要又充分。
 
-Finally, the min--max structure appears even in deep learning problems that have
-no explicit constraints. Generative adversarial networks
-(:numref:`sec_basic_gan`) and adversarial training are formulated directly as
-$\min_{\boldsymbol{\theta}} \max_{\boldsymbol{\phi}}$ games
-:cite:`Goodfellow.Pouget-Abadie.Mirza.ea.2014,Madry.Makelov.Schmidt.ea.2018`.
-Without a saddle point, a gap can separate their $\min\max$ and $\max\min$
-values. Even when a saddle point does exist, taking simultaneous gradient
-descent steps in the minimizing variable and ascent steps in the maximizing
-variable can fail to converge: for the simple bilinear objective $xy$, whose
-saddle point is the origin, simultaneous descent--ascent spirals outward for
-every positive step size
-(Exercise :exref:`ex_mdl-lagrangian-duality-descent-ascent`).
+最后，极小–极大结构甚至出现在没有显式约束的深度学习问题里。生成对抗网络（generative adversarial network, GAN）（:numref:`sec_basic_gan`）与对抗训练（adversarial training）被直接表述为 $\min_{\boldsymbol{\theta}} \max_{\boldsymbol{\phi}}$ 博弈 :cite:`Goodfellow.Pouget-Abadie.Mirza.ea.2014,Madry.Makelov.Schmidt.ea.2018`。没有鞍点时，它们的 $\min\max$ 值与 $\max\min$ 值之间可以隔着一个间隙。即使鞍点确实存在，在极小化变量上同时做梯度下降步、在极大化变量上做上升步，也可能不收敛：对简单的双线性目标 $xy$，其鞍点是原点，对每一个正步长，同时的下降–上升都向外盘旋（练习 :exref:`ex_mdl-lagrangian-duality-descent-ascent`）。
 
-## Multipliers as Prices
+## 作为价格的乘子（Multipliers as Prices）
 :label:`subsec_mdl-shadow-prices`
 
-What is a constraint worth? In the clipping problem, if we slightly enlarge the
-unit disk, how much closer to $\mathbf{x}_0$ can we get? The optimal Lagrange
-multiplier answers that question directly. Even better, the same sensitivity
-argument reveals that for a convex loss, weight decay and a norm constraint on
-the weights trace out the exact same family of solutions.
+一条约束值多少？在裁剪问题里，如果我们稍微扩大单位圆盘，我们能离 $\mathbf{x}_0$ 近多少？最优拉格朗日乘子直接回答这个问题。更好的是，同一灵敏度论证揭示：对一个凸损失，权重衰减与权重上的范数约束描出完全相同的一族解。
 
-### Shadow Prices
+### 影子价格（Shadow Prices）
 
-To measure the value of each constraint, perturb its right-hand side and track
-how the optimal objective changes. For perturbation vectors
-$\mathbf{u} \in \mathbb{R}^m$ and $\mathbf{v} \in \mathbb{R}^p$, define the
-perturbed optimal value
+要度量每一条约束的价值，扰动它的右边，并跟踪最优目标如何变化。对扰动向量 $\mathbf{u} \in \mathbb{R}^m$ 与 $\mathbf{v} \in \mathbb{R}^p$，定义扰动最优值
 
 $$
 p^\star(\mathbf{u}, \mathbf{v}) = \inf\,\{ f(\mathbf{x}) : g_i(\mathbf{x}) \le u_i,\; h_j(\mathbf{x}) = v_j \}.
 $$
 
-At $(\mathbf{0}, \mathbf{0})$ we recover the original optimum
-$p^\star(\mathbf{0}, \mathbf{0})$, while taking $u_i > 0$ relaxes the $i$-th
-inequality constraint. We have already seen this function geometrically: for a
-single inequality constraint, $p^\star(u)$ is the lowest height $t$ that the
-set $\mathcal{A}$ in :numref:`fig_mdl-opt-primal-dual-gap` reaches at
-horizontal coordinate $u$. The lower boundary of $\mathcal{A}$ is the graph of
-$p^\star(u)$, and the supporting line of slope $-\lambda^\star$ lies everywhere
-below it. The next proposition extends that geometric inequality to any number
-of constraints.
+在 $(\mathbf{0}, \mathbf{0})$ 处我们恢复原来的最优值 $p^\star(\mathbf{0}, \mathbf{0})$，而取 $u_i > 0$ 则放松第 $i$ 条不等式约束。我们已经在几何上见过这个函数：对单独一条不等式约束，$p^\star(u)$ 是 :numref:`fig_mdl-opt-primal-dual-gap` 中集合 $\mathcal{A}$ 在水平坐标 $u$ 处所达到的最低高度 $t$。$\mathcal{A}$ 的下边界是 $p^\star(u)$ 的图像，而斜率为 $-\lambda^\star$ 的支撑线处处位于它之下。下一命题把那条几何不等式推广到任意多条约束。
 
-**Proposition (multipliers are shadow prices).** *Suppose strong duality
-holds with dual optimum $(\boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$.
-Then for all $\mathbf{u}$ and $\mathbf{v}$,*
+**命题（乘子就是影子价格）。** *假设强对偶成立，对偶最优为 $(\boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$。则对所有 $\mathbf{u}$ 与 $\mathbf{v}$，*
 
 $$
 p^\star(\mathbf{u}, \mathbf{v}) \;\ge\; p^\star(\mathbf{0}, \mathbf{0}) - \boldsymbol{\lambda}^{\star\top} \mathbf{u} - \boldsymbol{\nu}^{\star\top} \mathbf{v},
 $$
 :eqlabel:`eq_mdl-opt-shadow-price`
 
-*and if $p^\star$ is differentiable at $(\mathbf{0}, \mathbf{0})$, then
-$\nabla_{\mathbf{u}} p^\star = -\boldsymbol{\lambda}^\star$ and
-$\nabla_{\mathbf{v}} p^\star = -\boldsymbol{\nu}^\star$ there.*
+*并且若 $p^\star$ 在 $(\mathbf{0}, \mathbf{0})$ 处可微，则那里 $\nabla_{\mathbf{u}} p^\star = -\boldsymbol{\lambda}^\star$ 且 $\nabla_{\mathbf{v}} p^\star = -\boldsymbol{\nu}^\star$。*
 
-**Proof.** Let $\mathbf{x}$ be any point feasible for the perturbed problem, so
-$g_i(\mathbf{x}) \le u_i$ and $h_j(\mathbf{x}) = v_j$. Using strong duality,
-the definition of $q$ as an infimum, $\lambda_i^\star \ge 0$, and the perturbed
-constraints, we obtain
+**证明。** 设 $\mathbf{x}$ 是扰动问题的任何一个可行点，因此 $g_i(\mathbf{x}) \le u_i$ 且 $h_j(\mathbf{x}) = v_j$。利用强对偶、$q$ 作为下确界的定义、$\lambda_i^\star \ge 0$，以及扰动后的约束，我们得到
 
 $$
 \begin{aligned}
@@ -612,60 +287,20 @@ p^\star(\mathbf{0}, \mathbf{0}) &= q(\boldsymbol{\lambda}^\star, \boldsymbol{\nu
 \end{aligned}
 $$
 
-Taking the infimum over all perturbed-feasible $\mathbf{x}$ yields
-:eqref:`eq_mdl-opt-shadow-price`. If $p^\star$ is differentiable at the origin,
-the nonnegative function
-$p^\star(\mathbf{u}, \mathbf{v}) - p^\star(\mathbf{0}, \mathbf{0}) + \boldsymbol{\lambda}^{\star\top}\mathbf{u} + \boldsymbol{\nu}^{\star\top}\mathbf{v}$
-attains its global minimum of $0$ at $(\mathbf{0}, \mathbf{0})$, so its
-gradient must vanish there. $\blacksquare$
+对所有扰动可行的 $\mathbf{x}$ 取下确界，就得到 :eqref:`eq_mdl-opt-shadow-price`。若 $p^\star$ 在原点可微，非负函数 $p^\star(\mathbf{u}, \mathbf{v}) - p^\star(\mathbf{0}, \mathbf{0}) + \boldsymbol{\lambda}^{\star\top}\mathbf{u} + \boldsymbol{\nu}^{\star\top}\mathbf{v}$ 在 $(\mathbf{0}, \mathbf{0})$ 处达到其全局极小值 $0$，因此它的梯度必须在那里消失。$\blacksquare$
 
-The optimal multiplier $\lambda_i^\star$ is called the **shadow price** of
-constraint $i$: it measures the rate at which the optimal value improves as the
-constraint is relaxed. Notice that :eqref:`eq_mdl-opt-shadow-price` is global,
-holding for perturbations of *any* size. Relaxing constraint $i$ by $u_i > 0$
-can lower the optimal value by at most $\lambda_i^\star u_i$, whereas
-tightening it by the same amount raises the optimal value by at least
-$\lambda_i^\star u_i$; to first order, when $p^\star$ is differentiable, the
-change is $-\lambda_i^\star u_i$. A slack constraint has $\lambda_i^\star = 0$
-by complementary slackness, matching intuition: loosening a constraint that is
-not binding cannot improve the optimum.
+最优乘子 $\lambda_i^\star$ 称为约束 $i$ 的**影子价格**：它度量当约束被放松时最优值改善的速率。注意 :eqref:`eq_mdl-opt-shadow-price` 是全局的，对*任何*大小的扰动都成立。把约束 $i$ 放松 $u_i > 0$，最多只能把最优值降低 $\lambda_i^\star u_i$，而把它收紧同样的量，至少把最优值升高 $\lambda_i^\star u_i$；在一阶上，当 $p^\star$ 可微时，改变量是 $-\lambda_i^\star u_i$。一条松弛约束由互补松弛有 $\lambda_i^\star = 0$，这与直觉相符：放松一条并不起作用的约束不能改善最优值。
 
-Let us check this on the clipping problem. Relaxing $g(\mathbf{x}) \le 0$ to
-$g(\mathbf{x}) \le u$ expands the disk to radius $r = \sqrt{1 + 2u}$, giving
-$p^\star(u) = \tfrac12\bigl(5 - \sqrt{1 + 2u}\bigr)^2$—the lower boundary of
-$\mathcal{A}$ we computed earlier—whose derivative at $u = 0$ is indeed
-$-4 = -\lambda^\star$. If we relax the constraint by $u = \tfrac12$ (a disk of
-radius $\sqrt2$), the new optimum is
-$p^\star(\tfrac12) = \tfrac12(5 - \sqrt2)^2 \approx 6.43$, safely above the
-global lower bound $8 - 4 \cdot \tfrac12 = 6$ guaranteed by
-:eqref:`eq_mdl-opt-shadow-price`.
+让我们在裁剪问题上检验这一点。把 $g(\mathbf{x}) \le 0$ 放松到 $g(\mathbf{x}) \le u$，把圆盘扩大到半径 $r = \sqrt{1 + 2u}$，给出 $p^\star(u) = \tfrac12\bigl(5 - \sqrt{1 + 2u}\bigr)^2$——就是我们早先算出的 $\mathcal{A}$ 的下边界——它在 $u = 0$ 处的导数确实是 $-4 = -\lambda^\star$。如果我们把约束放松 $u = \tfrac12$（半径为 $\sqrt2$ 的圆盘），新的最优值是 $p^\star(\tfrac12) = \tfrac12(5 - \sqrt2)^2 \approx 6.43$，安全地位于 :eqref:`eq_mdl-opt-shadow-price` 所保证的全局下界 $8 - 4 \cdot \tfrac12 = 6$ 之上。
 
-One subtlety is worth keeping in mind: a multiplier depends on how the
-constraint is scaled. Here $\lambda^\star = 4$ prices $u$, which is *half* the
-squared radius, rather than the radius $r$ itself. Per unit of radius, the
-chain rule gives $\mathrm{d}p^\star / \mathrm{d}r = -(5 - r)$, which equals $r$
-times the derivative with respect to $u$ and matches $-\lambda^\star$ only
-because $r = 1$. Rescaling a constraint rescales its multiplier accordingly:
-writing $\|\mathbf{x}\|^2 - 1 \le 0$ without the factor of $\tfrac12$ would
-halve the multiplier to $2$.
+有一处微妙值得记住：乘子依赖于约束如何被缩放。这里 $\lambda^\star = 4$ 给 $u$ 定价，而 $u$ 是半径平方的*一半*，而不是半径 $r$ 本身。按单位半径，链式法则（chain rule）给出 $\mathrm{d}p^\star / \mathrm{d}r = -(5 - r)$，它等于对 $u$ 的导数乘以 $r$，并且只因为 $r = 1$ 才与 $-\lambda^\star$ 相符。重新缩放一条约束会相应地重新缩放它的乘子：把 $\|\mathbf{x}\|^2 - 1 \le 0$ 写成不带因子 $\tfrac12$，会把乘子减半到 $2$。
 
-The closest-point problem of :numref:`subsec_mdl-closest-point` illustrates the
-equality case. There, the minimum of $\tfrac12\|\mathbf{x}\|^2$ over the
-hyperplane $\mathbf{a}^\top\mathbf{x} = b$ is
-$p^\star(b) = b^2 / (2\|\mathbf{a}\|^2)$, and
-$\partial p^\star / \partial b = -\nu^\star$ is simply
-:eqref:`eq_mdl-opt-shadow-price` applied to the perturbation
-$h(\mathbf{x}) = \mathbf{a}^\top\mathbf{x} - b = v$, which shifts the
-hyperplane to $b + v$. That explains the increase of $0.02 = 0.2 \cdot 0.1$
-that we observed numerically in that section.
+:numref:`subsec_mdl-closest-point` 的最近点问题说明等式情形。那里，在超平面（hyperplane） $\mathbf{a}^\top\mathbf{x} = b$ 上 $\tfrac12\|\mathbf{x}\|^2$ 的最小值是 $p^\star(b) = b^2 / (2\|\mathbf{a}\|^2)$，而 $\partial p^\star / \partial b = -\nu^\star$ 就是把 :eqref:`eq_mdl-opt-shadow-price` 应用到扰动 $h(\mathbf{x}) = \mathbf{a}^\top\mathbf{x} - b = v$，它把超平面移到 $b + v$。这就解释了我们在那一节数值上观察到的增加 $0.02 = 0.2 \cdot 0.1$。
 
-### Weight Decay and Norm Constraints
+### 权重衰减与范数约束（Weight Decay and Norm Constraints）
 :label:`subsec_mdl-weight-decay-duality`
 
-In deep learning, we regularly control model complexity either by adding weight
-decay (:numref:`sec_weight_decay`) to a training loss $\ell(\mathbf{w})$ or by
-imposing a hard norm constraint on the weights. Using the book's convention,
-these two problems are
+在深度学习里，我们经常要么通过给训练损失 $\ell(\mathbf{w})$ 加上权重衰减（:numref:`sec_weight_decay`），要么通过对权重施加硬范数约束，来控制模型复杂度。沿用本书的约定，这两个问题是
 
 $$
 \min_{\mathbf{w}}\; \ell(\mathbf{w}) + \frac{\lambda}{2} \|\mathbf{w}\|^2
@@ -673,74 +308,19 @@ $$
 \min_{\mathbf{w}}\; \ell(\mathbf{w}) \quad \textrm{subject to} \quad \tfrac12\|\mathbf{w}\|^2 \le \tfrac12 r^2 .
 $$
 
-At a stationary point of the penalized problem,
-$\nabla\ell(\mathbf{w}) + \lambda\mathbf{w} = \mathbf{0}$. For the constrained
-problem, introducing a multiplier $\lambda \ge 0$ for
-$g(\mathbf{w}) = \tfrac12\|\mathbf{w}\|^2 - \tfrac12 r^2$ produces the KKT
-stationarity condition $\nabla\ell(\mathbf{w}) + \lambda\mathbf{w} = \mathbf{0}$:
-the very same equation, with the weight-decay coefficient playing the role of
-the Lagrange multiplier.
+在惩罚问题的一个驻点（stationary point）处，$\nabla\ell(\mathbf{w}) + \lambda\mathbf{w} = \mathbf{0}$。对约束问题，为 $g(\mathbf{w}) = \tfrac12\|\mathbf{w}\|^2 - \tfrac12 r^2$ 引入一个乘子 $\lambda \ge 0$，产生 KKT 驻点条件 $\nabla\ell(\mathbf{w}) + \lambda\mathbf{w} = \mathbf{0}$：完全相同的方程，权重衰减系数扮演拉格朗日乘子的角色。
 
-When the loss $\ell$ is *convex*, this equivalence works in both directions.
-Going from penalty to constraint, let $\mathbf{w}_\lambda$ minimize the
-penalized objective and choose the norm budget $r = \|\mathbf{w}_\lambda\|$.
-Then $\mathbf{w}_\lambda$ is feasible, the constraint is active (satisfying
-complementary slackness), and KKT stationarity holds automatically. Because the
-KKT conditions are sufficient for convex problems
-(:numref:`subsec_mdl-kkt-conditions`), $\mathbf{w}_\lambda$ solves the
-constrained problem.
+当损失 $\ell$ 是*凸*的时，这一等价在两个方向上都成立。从惩罚走到约束，设 $\mathbf{w}_\lambda$ 极小化惩罚目标，并选取范数预算 $r = \|\mathbf{w}_\lambda\|$。则 $\mathbf{w}_\lambda$ 可行，约束是起作用的（满足互补松弛），并且 KKT 驻点条件自动成立。因为 KKT 条件对凸问题是充分的（:numref:`subsec_mdl-kkt-conditions`），$\mathbf{w}_\lambda$ 解出约束问题。
 
-Going from constraint to penalty, take any budget $r > 0$. The origin
-$\mathbf{w} = \mathbf{0}$ is strictly feasible, so Slater's condition holds. If
-the constrained minimum is attained at $\mathbf{w}^\star$, KKT necessity yields
-a multiplier $\lambda^\star(r) \ge 0$, and $\mathbf{w}^\star$ minimizes the
-convex penalized objective $\ell(\mathbf{w}) + \tfrac{\lambda^\star}{2}\|\mathbf{w}\|^2$.
-Whenever $\lambda^\star > 0$, the quadratic term makes this objective strictly
-convex, so $\mathbf{w}^\star$ is its unique minimizer; when the budget is
-slack, $\lambda^\star = 0$ and the penalized problem reduces to unregularized
-minimization. By the shadow-price proposition,
-$\lambda^\star(r) = -\partial p^\star / \partial(\tfrac12 r^2)$: the
-weight-decay coefficient is the marginal reduction in training loss per unit of
-half squared norm.
+从约束走到惩罚，取任何预算 $r > 0$。原点 $\mathbf{w} = \mathbf{0}$ 是严格可行的，因此 Slater 条件成立。若约束极小值在 $\mathbf{w}^\star$ 处被达到，KKT 必要性给出一个乘子 $\lambda^\star(r) \ge 0$，并且 $\mathbf{w}^\star$ 极小化凸的惩罚目标 $\ell(\mathbf{w}) + \tfrac{\lambda^\star}{2}\|\mathbf{w}\|^2$。每当 $\lambda^\star > 0$ 时，二次项使这一目标严格凸，因此 $\mathbf{w}^\star$ 是它唯一的极小值点；当预算松弛时，$\lambda^\star = 0$，惩罚问题退化为无正则化的极小化。由影子价格命题，$\lambda^\star(r) = -\partial p^\star / \partial(\tfrac12 r^2)$：权重衰减系数是每单位半平方范数所带来的训练损失边际减少。
 
-In fact, neither direction depends on the $\ell_2$ norm specifically. Replace
-$\tfrac12\|\mathbf{w}\|^2$ by any convex penalty $\Omega(\mathbf{w})$, such as
-the $\ell_1$ norm $\|\mathbf{w}\|_1$ used in the lasso
-(:numref:`subsec_mdl-proximal-operators`). Any minimizer $\mathbf{w}_\lambda$
-of $\ell + \lambda\Omega$ solves the constrained problem with budget
-$\Omega(\mathbf{w}) \le \Omega(\mathbf{w}_\lambda)$, since every $\mathbf{w}$
-within that budget satisfies
-$\ell(\mathbf{w}) \ge \ell(\mathbf{w}_\lambda) + \lambda\,(\Omega(\mathbf{w}_\lambda) - \Omega(\mathbf{w})) \ge \ell(\mathbf{w}_\lambda)$.
-Conversely, for convex $\ell$ and any budget strictly above $\inf \Omega$,
-Slater's condition holds, and the saddle-point proposition ensures that any
-constrained minimizer also minimizes $\ell + \lambda^\star\Omega$.
+事实上，两个方向都不特别依赖 $\ell_2$ 范数。把 $\tfrac12\|\mathbf{w}\|^2$ 换成任何凸惩罚 $\Omega(\mathbf{w})$，例如套索（lasso）里所用的 $\ell_1$ 范数 $\|\mathbf{w}\|_1$（:numref:`subsec_mdl-proximal-operators`）。$\ell + \lambda\Omega$ 的任何极小值点 $\mathbf{w}_\lambda$ 都解出预算为 $\Omega(\mathbf{w}) \le \Omega(\mathbf{w}_\lambda)$ 的约束问题，因为该预算之内的每一个 $\mathbf{w}$ 都满足 $\ell(\mathbf{w}) \ge \ell(\mathbf{w}_\lambda) + \lambda\,(\Omega(\mathbf{w}_\lambda) - \Omega(\mathbf{w})) \ge \ell(\mathbf{w}_\lambda)$。反过来，对凸的 $\ell$ 以及任何严格高于 $\inf \Omega$ 的预算，Slater 条件成立，并且鞍点命题保证任何约束极小值点也极小化 $\ell + \lambda^\star\Omega$。
 
-Convexity of $\ell$, however, is essential for the full equivalence. For a
-nonconvex loss, a penalized stationary point is still a KKT point of the
-matching constrained problem, but the global solution sets can differ, and
-certain norm budgets may be unattainable by *any* penalty weight $\lambda$
-(Exercise :exref:`ex_mdl-lagrangian-duality-penalty-nonconvex`).
+然而，$\ell$ 的凸性对完全等价是必不可少的。对一个非凸损失，一个惩罚驻点仍然是匹配约束问题的一个 KKT 点，但全局解集可以不同，并且某些范数预算可能无法被*任何*惩罚权重 $\lambda$ 达到（练习 :exref:`ex_mdl-lagrangian-duality-penalty-nonconvex`）。
 
-It is worth noting a third interpretation of the same quadratic term. For a
-squared loss with noise variance $\sigma^2$ and an isotropic Gaussian prior
-$\mathcal{N}(\mathbf{0}, \tau^2\mathbf{I})$ on the weights, the penalty
-$\tfrac\lambda2\|\mathbf{w}\|^2$ with $\lambda = \sigma^2/\tau^2$ is the
-negative log-prior up to a constant and overall scale
-(:numref:`sec_mdl-maximum_likelihood`). Thus a single number $\lambda$ can be
-read three ways: as a weight-decay coefficient, as a Lagrange multiplier for a
-norm budget, and as a ratio of noise to prior variance.
+值得注意同一二次项的第三种解释。对带有噪声方差 $\sigma^2$ 的平方损失，以及权重上的各向同性高斯先验 $\mathcal{N}(\mathbf{0}, \tau^2\mathbf{I})$，带 $\lambda = \sigma^2/\tau^2$ 的惩罚 $\tfrac\lambda2\|\mathbf{w}\|^2$ 是负对数先验，相差一个常数与一个整体尺度（:numref:`sec_mdl-maximum_likelihood`）。因此单独一个数 $\lambda$ 可以按三种方式来读：作为权重衰减系数，作为范数预算的拉格朗日乘子，以及作为噪声方差与先验方差之比。
 
-Let us verify this equivalence numerically. For the convex least-squares loss
-$\ell(\mathbf{w}) = \tfrac12\|\mathbf{A}\mathbf{w} - \mathbf{b}\|^2$ on random
-data, we solve the penalized problem in closed form via
-$(\mathbf{A}^\top\mathbf{A} + \lambda\mathbf{I})\mathbf{w} = \mathbf{A}^\top\mathbf{b}$,
-set $r = \|\mathbf{w}_\lambda\|$, and then solve the constrained problem using
-projected gradient descent with step size $1/\lambda_{\max}(\mathbf{A}^\top\mathbf{A})$,
-projecting onto the $r$-ball by clipping. Does the constrained solver recover
-the same weights, and does the multiplier computed from stationarity—taking the
-inner product of $\nabla\ell(\mathbf{w}) + \lambda\mathbf{w} = \mathbf{0}$ with
-$\mathbf{w}$ to get $\lambda = -\mathbf{w}^\top\nabla\ell(\mathbf{w}) / r^2$—match
-$\lambda$?
+让我们数值上验证这一等价。对随机数据上的凸最小二乘（least squares）损失 $\ell(\mathbf{w}) = \tfrac12\|\mathbf{A}\mathbf{w} - \mathbf{b}\|^2$，我们经由 $(\mathbf{A}^\top\mathbf{A} + \lambda\mathbf{I})\mathbf{w} = \mathbf{A}^\top\mathbf{b}$ 以闭式（closed form）解出惩罚问题，置 $r = \|\mathbf{w}_\lambda\|$，然后用步长 $1/\lambda_{\max}(\mathbf{A}^\top\mathbf{A})$ 的投影梯度下降（projected gradient descent, PGD）解约束问题，通过裁剪投影到 $r$ 球上。约束求解器是否恢复相同的权重，并且由驻点条件算出的乘子——把 $\nabla\ell(\mathbf{w}) + \lambda\mathbf{w} = \mathbf{0}$ 与 $\mathbf{w}$ 作内积（inner product）得到 $\lambda = -\mathbf{w}^\top\nabla\ell(\mathbf{w}) / r^2$——是否与 $\lambda$ 相符？
 
 ```{.python .input #constrained-weight-decay}
 rng = np.random.default_rng()
@@ -759,93 +339,42 @@ for lam in [0.1, 1.0, 10.0]:
     print(f'{lam:7.2f}  {r:10.4f}  {np.linalg.norm(w - w_pen):15.2e}  {lam_rec:20.6f}')
 ```
 
-In every row, the constrained solution agrees with the penalized one to machine
-precision, and the multiplier recovered from stationarity matches $\lambda$ to
-all six printed decimals (the exact budgets $r$ vary with the random draw).
-Penalty and constraint are simply two parameterizations of the same solution
-path, with the Lagrange multiplier translating between them.
+在每一行，约束解与惩罚解相符到机器精度（machine precision），并且由驻点条件恢复的乘子与 $\lambda$ 相符到全部六位打印小数（精确的预算 $r$ 随随机抽取而变）。惩罚与约束只是同一条解路径的两种参数化，拉格朗日乘子在它们之间翻译。
 
-## The Convex Conjugate
+## 凸共轭（The Convex Conjugate）
 :label:`subsec_mdl-convex-conjugate`
 
-Evaluating the dual function $q$ normally requires solving a fresh unconstrained
-minimization for each choice of multipliers. When the constraints are linear,
-however, we can factor out the shared work and perform that minimization once
-and for all. For constraints $\mathbf{A}\mathbf{x} \preceq \mathbf{b}$, the
-Lagrangian is
-$f(\mathbf{x}) + \boldsymbol{\lambda}^\top(\mathbf{A}\mathbf{x} - \mathbf{b})$,
-so
+求对偶函数 $q$ 的值，通常需要对乘子的每一个选择求解一次新的无约束极小化。然而当约束是线性的时，我们可以把共享的工作提出来，一劳永逸地做那次极小化。对约束 $\mathbf{A}\mathbf{x} \preceq \mathbf{b}$，拉格朗日函数是 $f(\mathbf{x}) + \boldsymbol{\lambda}^\top(\mathbf{A}\mathbf{x} - \mathbf{b})$，因此
 
 $$
 q(\boldsymbol{\lambda}) = \inf_{\mathbf{x}} \bigl[ f(\mathbf{x}) + (\mathbf{A}^\top\boldsymbol{\lambda})^\top \mathbf{x} \bigr] - \mathbf{b}^\top \boldsymbol{\lambda}.
 $$
 
-Notice that the infimum depends on $f$ and on the single vector
-$\mathbf{A}^\top\boldsymbol{\lambda}$, not on $\mathbf{A}$ or $\mathbf{b}$
-separately. If we compute, once for each common objective $f$, the value of
-$\inf_{\mathbf{x}} [f(\mathbf{x}) - \mathbf{y}^\top\mathbf{x}]$ as a function
-of $\mathbf{y}$, then the dual of *any* linearly constrained problem with
-objective $f$ can be read straight off a lookup table. That lookup table is
-the convex conjugate.
+注意下确界依赖于 $f$ 以及单独一个向量 $\mathbf{A}^\top\boldsymbol{\lambda}$，而不分别依赖于 $\mathbf{A}$ 或 $\mathbf{b}$。如果我们为每一个常见目标 $f$ 计算一次 $\inf_{\mathbf{x}} [f(\mathbf{x}) - \mathbf{y}^\top\mathbf{x}]$ 作为 $\mathbf{y}$ 的函数，那么带目标 $f$ 的*任何*线性约束问题的对偶，都可以直接从一张查找表读出。那张查找表就是凸共轭。
 
-### Supporting Lines
+### 支撑线（Supporting Lines）
 
-Start in one dimension with $f(x) = \tfrac12 x^2$ and pick a slope $y = 2$.
-Which lines $t = 2x + c$ of slope $2$ stay everywhere on or below the parabola?
-We need $2x + c \le \tfrac12 x^2$ for all $x$, meaning
-$c \le \min_x (\tfrac12 x^2 - 2x) = -2$, attained at $x = 2$. The highest such
-line, $t = 2x - 2$, touches the parabola tangentially at $(2, 2)$, where
-$f'(2) = 2$. Lowering a line of slope $2$ until it touches the graph lands its
-vertical intercept at $-2$, and the number
-$\max_x (2x - \tfrac12 x^2) = 2$ is minus that intercept, as shown in
-:numref:`fig_mdl-opt-conjugate-intercept`(a).
+从一维开始，取 $f(x) = \tfrac12 x^2$ 并选取斜率 $y = 2$。哪些斜率为 $2$ 的直线 $t = 2x + c$ 处处停留在抛物线上或下方？我们需要对所有 $x$ 有 $2x + c \le \tfrac12 x^2$，这意味着 $c \le \min_x (\tfrac12 x^2 - 2x) = -2$，在 $x = 2$ 处达到。最高的这样一条直线 $t = 2x - 2$，在 $(2, 2)$ 处与抛物线相切，那里 $f'(2) = 2$。把一条斜率为 $2$ 的直线降低直到它触及图像，使它的竖直截距落在 $-2$，而数 $\max_x (2x - \tfrac12 x^2) = 2$ 是那个截距的相反数，如 :numref:`fig_mdl-opt-conjugate-intercept`(a) 所示。
 
-![The convex conjugate as a supporting line. (a) For $f(x)=\tfrac12x^2$ and slope $2$, lowering the dashed line of slope $2$ until it touches the graph lands at $x=2$ with intercept $-2$, giving $f^*(2)=2$. (b) For $f(x)=|x|$, a line of slope $\tfrac12$ supports the graph at the origin with intercept $0$, whereas a line of slope $2$ climbs faster than $|x|$ for every intercept, giving $f^*(\tfrac12)=0$ and $f^*(2)=+\infty$. Thus the conjugate is finite precisely for the slopes that admit a supporting line below the graph.](../img/mdl-opt-conjugate-intercept.svg)
+![作为支撑线的凸共轭。(a) 对 $f(x)=\tfrac12x^2$ 与斜率 $2$，把斜率为 $2$ 的虚线降低直到它触及图像，落在 $x=2$、截距 $-2$，给出 $f^*(2)=2$。(b) 对 $f(x)=|x|$，斜率为 $\tfrac12$ 的直线在原点以截距 $0$ 支撑图像，而斜率为 $2$ 的直线对每一个截距都比 $|x|$ 爬升得更快，给出 $f^*(\tfrac12)=0$ 与 $f^*(2)=+\infty$。因此，共轭恰好对那些容许图像下方一条支撑线的斜率是有限的。](../img/mdl-opt-conjugate-intercept.svg)
 :label:`fig_mdl-opt-conjugate-intercept`
 
-The **convex conjugate** (also known as the Fenchel--Legendre transform) of a
-function $f : \mathbb{R}^n \to \mathbb{R} \cup \{+\infty\}$ records this
-negated intercept for every slope vector $\mathbf{y}$ (we use an asterisk $*$
-for conjugates and a star $\star$ for optima):
+函数 $f : \mathbb{R}^n \to \mathbb{R} \cup \{+\infty\}$ 的**凸共轭**（也称为 Fenchel–Legendre 变换（Fenchel–Legendre transform））记录每一个斜率向量 $\mathbf{y}$ 的这一负截距（我们对共轭用星号 $*$，对最优用星号 $\star$）：
 
 $$
 f^*(\mathbf{y}) \;=\; \sup_{\mathbf{x}} \;\left( \mathbf{y}^\top \mathbf{x} - f(\mathbf{x}) \right).
 $$
 :eqlabel:`eq_mdl-opt-conjugate`
 
-In geometric terms, $f^*(\mathbf{y})$ is minus the vertical intercept of the
-highest affine function of slope $\mathbf{y}$ that lies everywhere below the
-graph of $f$. Rather than describing $f$ by its point values, the conjugate
-describes $f$ by its family of supporting lines. For $f(x) = \tfrac12 x^2$ and
-any slope $y$, the supremum is attained at $x = y$, giving
-$f^*(y) = \tfrac12 y^2$: the quadratic is its own conjugate.
+用几何语言来说，$f^*(\mathbf{y})$ 是斜率为 $\mathbf{y}$、处处位于 $f$ 图像下方的最高仿射函数的竖直截距的相反数。共轭并不用 $f$ 的点值来描述 $f$，而是用它的一族支撑线来描述 $f$。对 $f(x) = \tfrac12 x^2$ 与任何斜率 $y$，上确界在 $x = y$ 处达到，给出 $f^*(y) = \tfrac12 y^2$：二次函数是它自己的共轭。
 
-Allowing $f$ to take the value $+\infty$ is a convenient way to encode a
-restricted domain: points where $f(\mathbf{x}) = +\infty$ never contribute to
-the supremum, and convexity of such an extended-valued function simply means
-convexity of its epigraph.
+允许 $f$ 取值 $+\infty$，是编码受限定义域的一种方便方式：$f(\mathbf{x}) = +\infty$ 的点从不对上确界有贡献，而这样一个扩展值函数的凸性，就意味着它的上方图（epigraph）的凸性。
 
-The supremum itself can also be $+\infty$. Take $f(x) = |x|$ and slope $y = 2$.
-For $x > 0$, $2x - |x| = x$ grows without bound: no line of slope $2$ can stay
-below the V-shaped graph, no matter how low its intercept. Whenever $|y| \le 1$,
-on the other hand, $yx - |x| \le 0$ with equality at $x = 0$, so the line of
-slope $y$ through the origin supports the graph. Therefore $f^*(y) = 0$ for
-$|y| \le 1$ and $f^*(y) = +\infty$ otherwise
-(:numref:`fig_mdl-opt-conjugate-intercept`(b)). In other words, the conjugate
-of the absolute value is the *indicator function* of the interval $[-1, 1]$—the
-function equal to $0$ inside the set and $+\infty$ outside it.
+上确界本身也可以是 $+\infty$。取 $f(x) = |x|$ 与斜率 $y = 2$。对 $x > 0$，$2x - |x| = x$ 无界增长：无论截距多低，斜率为 $2$ 的直线都不能停留在 V 形图像之下。另一方面，每当 $|y| \le 1$ 时，$yx - |x| \le 0$，在 $x = 0$ 处取等，因此过原点、斜率为 $y$ 的直线支撑图像。因此对 $|y| \le 1$ 有 $f^*(y) = 0$，否则 $f^*(y) = +\infty$（:numref:`fig_mdl-opt-conjugate-intercept`(b)）。换句话说，绝对值的共轭是区间 $[-1, 1]$ 的*指示函数*（indicator function）——在集合内部等于 $0$、在外部等于 $+\infty$ 的函数。
 
-Two immediate properties follow straight from :eqref:`eq_mdl-opt-conjugate`.
-First, $f^*$ is *always* convex, regardless of whether $f$ is convex. For each
-fixed $\mathbf{x}$, the expression $\mathbf{y}^\top\mathbf{x} - f(\mathbf{x})$
-is affine in $\mathbf{y}$, and the pointwise supremum of affine functions is
-convex because its epigraph is the intersection of the half-spaces above them
-(the exact mirror image of the argument that made $q$ concave).
+两条直接性质立刻从 :eqref:`eq_mdl-opt-conjugate` 得出。第一，$f^*$ *总是*凸的，无论 $f$ 是否凸。对每一个固定的 $\mathbf{x}$，表达式 $\mathbf{y}^\top\mathbf{x} - f(\mathbf{x})$ 在 $\mathbf{y}$ 上是仿射的，而仿射函数的逐点上确界是凸的，因为它的上方图是它们上方半空间的交（这恰好是使 $q$ 凹的那个论证的镜像）。
 
-Second, because $f^*(\mathbf{y})$ is the supremum over all $\mathbf{x}$, we
-have $f^*(\mathbf{y}) \ge \mathbf{y}^\top\mathbf{x} - f(\mathbf{x})$ for every
-$\mathbf{x}$ and $\mathbf{y}$. Rearranging gives the **Fenchel--Young
-inequality**,
+第二，因为 $f^*(\mathbf{y})$ 是对所有 $\mathbf{x}$ 的上确界，对每一个 $\mathbf{x}$ 与 $\mathbf{y}$ 我们有 $f^*(\mathbf{y}) \ge \mathbf{y}^\top\mathbf{x} - f(\mathbf{x})$。重新整理得到 **Fenchel–Young 不等式**（Fenchel–Young inequality），
 
 $$
 \mathbf{y}^\top \mathbf{x} \;\le\; f(\mathbf{x}) + f^*(\mathbf{y})
@@ -853,47 +382,20 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-fenchel-young`
 
-Equality holds if and only if $\mathbf{x}$ attains the supremum in
-:eqref:`eq_mdl-opt-conjugate`. When $f$ is convex and differentiable, this
-happens precisely when $\mathbf{y} = \nabla f(\mathbf{x})$, since
-$\mathbf{x} \mapsto \mathbf{y}^\top\mathbf{x} - f(\mathbf{x})$ is then concave
-and maximized where its gradient vanishes. Convexity matters here: the
-nonconvex double well $\phi_0(x) = (x^2 - 1)^2$ has $\phi_0'(0) = 0$, yet
-$\phi_0^*(0) = -\min \phi_0 = 0$ and $\phi_0(0) + \phi_0^*(0) = 1 > 0$,
-because $x = 0$ is a local maximum rather than a point where a horizontal line
-supports the graph from below. For the self-conjugate pair
-$\tfrac12\|\mathbf{x}\|^2$, Fenchel--Young reduces to the familiar inequality
-$\mathbf{y}^\top\mathbf{x} \le \tfrac12\|\mathbf{x}\|^2 + \tfrac12\|\mathbf{y}\|^2$.
+等号成立当且仅当 $\mathbf{x}$ 达到 :eqref:`eq_mdl-opt-conjugate` 中的上确界。当 $f$ 凸且可微时，这恰好发生在 $\mathbf{y} = \nabla f(\mathbf{x})$ 时，因为此时 $\mathbf{x} \mapsto \mathbf{y}^\top\mathbf{x} - f(\mathbf{x})$ 是凹的，并在其梯度消失处被极大化。凸性在这里要紧：非凸双阱（double well） $\phi_0(x) = (x^2 - 1)^2$ 有 $\phi_0'(0) = 0$，然而 $\phi_0^*(0) = -\min \phi_0 = 0$ 且 $\phi_0(0) + \phi_0^*(0) = 1 > 0$，因为 $x = 0$ 是一个局部极大值，而不是一条水平线从下方支撑图像的点。对自共轭对 $\tfrac12\|\mathbf{x}\|^2$，Fenchel–Young 退化为熟悉的不等式 $\mathbf{y}^\top\mathbf{x} \le \tfrac12\|\mathbf{x}\|^2 + \tfrac12\|\mathbf{y}\|^2$。
 
-Does passing to the conjugate lose any information? For any convex function $f$
-that is *proper* (never $-\infty$ and not identically $+\infty$) and *closed*
-(its epigraph is a closed set), its supporting lines determine the graph
-completely, and taking the conjugate a second time recovers $f$: $f^{**} = f$
-:cite:`Rockafellar.1970`. When $f$ is nonconvex (and bounded below by at least
-one affine function), $f^{**}$ is the tightest closed convex function lying
-below $f$—its convex envelope
-(Exercise :exref:`ex_mdl-convexity-conjugate-pairs`d).
+转到共轭会丢失任何信息吗？对任何*正常*（proper）（从不取 $-\infty$ 且不恒等于 $+\infty$）并且*闭*（closed）（其上方图是闭集）的凸函数 $f$，它的支撑线完全决定图像，再取一次共轭就恢复 $f$：$f^{**} = f$ :cite:`Rockafellar.1970`。当 $f$ 非凸（并且至少被一条仿射函数从下方界住）时，$f^{**}$ 是位于 $f$ 下方的最紧闭凸函数——它的凸包络（convex envelope）（练习 :exref:`ex_mdl-convexity-conjugate-pairs`d）。
 
-Here are the four conjugate pairs we use in this section and its exercises:
+下面是本节及其练习所用的四对共轭：
 
-- $\tfrac12\|\mathbf{x}\|^2$ and $\tfrac12\|\mathbf{y}\|^2$, the self-conjugate
-  pair;
-- $\tfrac12\mathbf{x}^\top\mathbf{A}\mathbf{x}$ and
-  $\tfrac12\mathbf{y}^\top\mathbf{A}^{-1}\mathbf{y}$ for $\mathbf{A} \succ 0$
-  (attained at $\mathbf{x} = \mathbf{A}^{-1}\mathbf{y}$);
-- $e^x$ and $y \log y - y$ for $y > 0$, taking the value $0$ at $y = 0$ and
-  $+\infty$ for $y < 0$ (attained at $x = \log y$, so for instance
-  $f^*(1) = -1$ and $f^*(e) = 0$);
-- $\lambda\|\mathbf{x}\|_1$ and the indicator of the box
-  $\{\mathbf{y} : \|\mathbf{y}\|_\infty \le \lambda\}$, the vector version of
-  the absolute value above.
+- $\tfrac12\|\mathbf{x}\|^2$ 与 $\tfrac12\|\mathbf{y}\|^2$，自共轭对；
+- 对 $\mathbf{A} \succ 0$，$\tfrac12\mathbf{x}^\top\mathbf{A}\mathbf{x}$ 与 $\tfrac12\mathbf{y}^\top\mathbf{A}^{-1}\mathbf{y}$（在 $\mathbf{x} = \mathbf{A}^{-1}\mathbf{y}$ 处达到）；
+- 对 $y > 0$，$e^x$ 与 $y \log y - y$，在 $y = 0$ 处取值 $0$，对 $y < 0$ 取值 $+\infty$（在 $x = \log y$ 处达到，因此例如 $f^*(1) = -1$ 且 $f^*(e) = 0$）；
+- $\lambda\|\mathbf{x}\|_1$ 与盒子 $\{\mathbf{y} : \|\mathbf{y}\|_\infty \le \lambda\}$ 的指示函数，即上面绝对值的向量版本。
 
-### Duals of Linearly Constrained Problems
+### 线性约束问题的对偶（Duals of Linearly Constrained Problems）
 
-Now return to the linearly constrained problem that motivated the conjugate:
-minimize $f(\mathbf{x})$ subject to $\mathbf{A}\mathbf{x} \preceq \mathbf{b}$.
-Pulling a minus sign out of the infimum turns it directly into the supremum
-defining $f^*$:
+现在回到当初引出共轭的线性约束问题：在 $\mathbf{A}\mathbf{x} \preceq \mathbf{b}$ 的约束下极小化 $f(\mathbf{x})$。从下确界里提出一个负号，直接把它变成定义 $f^*$ 的上确界：
 
 $$
 \begin{aligned}
@@ -905,70 +407,23 @@ q(\boldsymbol{\lambda})
 $$
 :eqlabel:`eq_mdl-opt-dual-conjugate`
 
-For equality constraints $\mathbf{A}\mathbf{x} = \mathbf{b}$, the exact same
-three lines yield
-$q(\boldsymbol{\nu}) = -f^*(-\mathbf{A}^\top\boldsymbol{\nu}) - \mathbf{b}^\top\boldsymbol{\nu}$,
-with $\boldsymbol{\nu}$ unconstrained in sign. Notice that this gives a second
-explanation for why $q$ is concave: $f^*$ is convex, its argument is linear in
-$\boldsymbol{\lambda}$, and the minus sign flips convexity to concavity.
+对等式约束 $\mathbf{A}\mathbf{x} = \mathbf{b}$，完全相同的三行给出 $q(\boldsymbol{\nu}) = -f^*(-\mathbf{A}^\top\boldsymbol{\nu}) - \mathbf{b}^\top\boldsymbol{\nu}$，其中 $\boldsymbol{\nu}$ 的符号不受约束。注意这给出了 $q$ 为何是凹的第二种解释：$f^*$ 是凸的，它的自变量在 $\boldsymbol{\lambda}$ 上是线性的，而负号把凸性翻成凹性。
 
-Let us try :eqref:`eq_mdl-opt-dual-conjugate` on the smallest possible example:
-finding the point closest to the origin in a half-plane,
-$\min_{\mathbf{x}} \tfrac12\|\mathbf{x}\|^2$ subject to
-$\mathbf{a}^\top\mathbf{x} \le b$, with $\mathbf{a} = (1, 2)$ and $b = -1$.
-Since the origin violates the constraint ($\mathbf{a}^\top\mathbf{0} = 0 > -1$),
-the constraint must bind at the optimum. Plugging
-$f^*(\mathbf{y}) = \tfrac12\|\mathbf{y}\|^2$ and $\|\mathbf{a}\|^2 = 5$ into
-:eqref:`eq_mdl-opt-dual-conjugate` gives the dual function in one step:
+让我们在尽可能小的例子上试用 :eqref:`eq_mdl-opt-dual-conjugate`：在一个半平面里找离原点最近的点，$\min_{\mathbf{x}} \tfrac12\|\mathbf{x}\|^2$，约束为 $\mathbf{a}^\top\mathbf{x} \le b$，其中 $\mathbf{a} = (1, 2)$ 且 $b = -1$。因为原点违反约束（$\mathbf{a}^\top\mathbf{0} = 0 > -1$），约束必须在最优处起作用。把 $f^*(\mathbf{y}) = \tfrac12\|\mathbf{y}\|^2$ 与 $\|\mathbf{a}\|^2 = 5$ 代入 :eqref:`eq_mdl-opt-dual-conjugate`，一步得到对偶函数：
 
 $$
 q(\lambda) = -\tfrac12 \lambda^2 \|\mathbf{a}\|^2 - b\lambda = \lambda - \tfrac52 \lambda^2 .
 $$
 
-Setting $q'(\lambda) = 1 - 5\lambda = 0$ yields $\lambda^\star = \tfrac15$ and
-$d^\star = \tfrac15 - \tfrac1{10} = \tfrac1{10}$. The minimizer of the
-Lagrangian at $\lambda^\star$ is the point attaining the conjugate supremum,
-$\mathbf{x} = -\lambda^\star\mathbf{a} = (-0.2, -0.4)$. Checking directly,
-$\mathbf{a}^\top\mathbf{x} = -1 = b$ and
-$f(\mathbf{x}) = \tfrac12(0.04 + 0.16) = \tfrac1{10} = d^\star$, so weak
-duality certifies that $\mathbf{x}$ is optimal. This matches the projection
-formula $(b / \|\mathbf{a}\|^2)\,\mathbf{a}$ from
-:numref:`subsec_mdl-closest-point`, obtained here for a different hyperplane—and
-where the primal had two variables, the dual had one and fell in a single line.
+置 $q'(\lambda) = 1 - 5\lambda = 0$ 得到 $\lambda^\star = \tfrac15$ 与 $d^\star = \tfrac15 - \tfrac1{10} = \tfrac1{10}$。在 $\lambda^\star$ 处拉格朗日函数的极小值点，是达到共轭上确界的点，$\mathbf{x} = -\lambda^\star\mathbf{a} = (-0.2, -0.4)$。直接检验，$\mathbf{a}^\top\mathbf{x} = -1 = b$ 且 $f(\mathbf{x}) = \tfrac12(0.04 + 0.16) = \tfrac1{10} = d^\star$，因此弱对偶认证 $\mathbf{x}$ 是最优的。这与 :numref:`subsec_mdl-closest-point` 的投影（projection）公式 $(b / \|\mathbf{a}\|^2)\,\mathbf{a}$ 相符，这里是对另一个超平面得到的——并且原问题有两个变量，对偶只有一个，一行就落下。
 
-### Log-Sum-Exp and Entropy
+### 对数和指数与熵（Log-Sum-Exp and Entropy）
 
-Throughout deep learning, softmax converts raw scores into probabilities by
-exponentiating and normalizing. Why exponentials, rather than some other
-positive function? The conjugate of the log-sum-exp function,
-$\mathrm{lse}(\mathbf{x}) = \log \sum_i e^{x_i}$, gives a clean answer. Let
-$\Delta = \{\mathbf{p} : \mathbf{p} \succeq 0,\ \mathbf{1}^\top\mathbf{p} = 1\}$
-denote the probability simplex and $H(\mathbf{p}) = -\sum_i p_i \log p_i$ the
-Shannon entropy.
+贯穿深度学习，softmax 通过取指数并归一化，把原始得分转换成概率。为什么是指数，而不是某个别的正函数？对数和指数（log-sum-exp）函数 $\mathrm{lse}(\mathbf{x}) = \log \sum_i e^{x_i}$ 的共轭给出一个干净的答案。令 $\Delta = \{\mathbf{p} : \mathbf{p} \succeq 0,\ \mathbf{1}^\top\mathbf{p} = 1\}$ 表示概率单纯形（probability simplex），并令 $H(\mathbf{p}) = -\sum_i p_i \log p_i$ 为 Shannon 熵（entropy）。
 
-To compute
-$\mathrm{lse}^*(\mathbf{p}) = \sup_{\mathbf{x}} \bigl(\mathbf{p}^\top\mathbf{x} - \mathrm{lse}(\mathbf{x})\bigr)$,
-first check when the supremum can be finite. If any coordinate $p_i$ is
-negative, sending $x_i \to -\infty$ drives $\mathbf{p}^\top\mathbf{x}$ to
-$+\infty$ while $\mathrm{lse}(\mathbf{x})$ stays bounded, so the supremum is
-$+\infty$. If $\mathbf{1}^\top\mathbf{p} \neq 1$, shifting all coordinates by a
-constant $\mathbf{x} = c\mathbf{1}$ gives
-$c(\mathbf{1}^\top\mathbf{p} - 1) - \log n$ (since
-$\mathrm{lse}(c\mathbf{1}) = c + \log n$), which again blows up as
-$c \to \pm\infty$. Hence $\mathrm{lse}^*(\mathbf{p})$ is finite only on the
-probability simplex $\Delta$.
+要计算 $\mathrm{lse}^*(\mathbf{p}) = \sup_{\mathbf{x}} \bigl(\mathbf{p}^\top\mathbf{x} - \mathrm{lse}(\mathbf{x})\bigr)$，先检查上确界何时可以有限。若任何坐标 $p_i$ 为负，把 $x_i \to -\infty$ 会把 $\mathbf{p}^\top\mathbf{x}$ 驱动到 $+\infty$，而 $\mathrm{lse}(\mathbf{x})$ 保持有界，因此上确界是 $+\infty$。若 $\mathbf{1}^\top\mathbf{p} \neq 1$，把所有坐标平移一个常数 $\mathbf{x} = c\mathbf{1}$ 给出 $c(\mathbf{1}^\top\mathbf{p} - 1) - \log n$（因为 $\mathrm{lse}(c\mathbf{1}) = c + \log n$），当 $c \to \pm\infty$ 时它再次爆炸。因此 $\mathrm{lse}^*(\mathbf{p})$ 只在概率单纯形 $\Delta$ 上有限。
 
-For $\mathbf{p}$ in the interior of $\Delta$ (all $p_i > 0$), setting the
-gradient with respect to $\mathbf{x}$ to zero gives
-$\mathrm{softmax}(\mathbf{x}) = \mathbf{p}$, which is solved by
-$\mathbf{x} = \log\mathbf{p}$ (up to an additive constant), yielding the value
-$\sum_i p_i \log p_i$. If $\mathbf{p}$ lies on the boundary of $\Delta$ with
-some $p_i = 0$, no finite maximizer exists because softmax outputs are always
-strictly positive; nevertheless, sending those coordinates $x_i \to -\infty$
-approaches the same value, so the formula extends continuously to all of
-$\Delta$ under the standard convention $0 \log 0 = 0$. Because $\mathrm{lse}$
-is convex and finite everywhere, $\mathrm{lse}^{**} = \mathrm{lse}$, giving the
-conjugate pair
+对 $\Delta$ 内部的 $\mathbf{p}$（所有 $p_i > 0$），把关于 $\mathbf{x}$ 的梯度置为零给出 $\mathrm{softmax}(\mathbf{x}) = \mathbf{p}$，它由 $\mathbf{x} = \log\mathbf{p}$（相差一个可加常数）解出，得到值 $\sum_i p_i \log p_i$。若 $\mathbf{p}$ 位于 $\Delta$ 的边界上、某些 $p_i = 0$，则不存在有限的极大值点，因为 softmax 的输出总是严格为正；尽管如此，把那些坐标 $x_i \to -\infty$ 会逼近同一值，因此在标准约定 $0 \log 0 = 0$ 下，公式连续地延拓到整个 $\Delta$。因为 $\mathrm{lse}$ 凸且处处有限，$\mathrm{lse}^{**} = \mathrm{lse}$，给出共轭对
 
 $$
 \begin{aligned}
@@ -982,44 +437,17 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-lse-entropy`
 
-Read the second line of :eqref:`eq_mdl-opt-lse-entropy` in words: log-sum-exp
-is the maximum of an expected score $\mathbf{p}^\top\mathbf{x}$ plus an entropy
-bonus $H(\mathbf{p})$ over all distributions on $n$ outcomes. Which
-distribution achieves this maximum? By the equality condition of Fenchel--Young,
-it is $\mathbf{p} = \nabla\mathrm{lse}(\mathbf{x})$, whose $i$-th entry is
-$\partial\,\mathrm{lse}/\partial x_i = e^{x_i} / \sum_j e^{x_j}$—precisely the
-softmax (whose Hessian we computed in :numref:`sec_mdl-convexity`). Put another
-way, among all distributions achieving the same expected score
-$\mathbf{p}^\top\mathbf{x}$, softmax is the one with the largest entropy,
-matching the maximum-entropy derivation in
-:numref:`subsec_mdl-max-entropy-derivation` (and
-Exercise :exref:`ex_mdl-lagrangian-duality-max-entropy` derives softmax from
-that constraint side). Without the entropy term, maximizing
-$\mathbf{p}^\top\mathbf{x}$ over $\Delta$ puts all mass on $\arg\max_i x_i$;
-adding entropy softens that hard selection into a smooth probability
-distribution. The very same conjugacy construction, applied to the convex
-generator of an $f$-divergence, produces the variational bounds used to train
-$f$-GANs (:numref:`sec_mdl-f-gan-dual`).
+用文字读 :eqref:`eq_mdl-opt-lse-entropy` 的第二行：对数和指数是在 $n$ 个结果上的所有分布中，期望得分 $\mathbf{p}^\top\mathbf{x}$ 加上熵奖励 $H(\mathbf{p})$ 的最大值。哪个分布达到这一最大值？由 Fenchel–Young 的等号条件，它是 $\mathbf{p} = \nabla\mathrm{lse}(\mathbf{x})$，其第 $i$ 个分量是 $\partial\,\mathrm{lse}/\partial x_i = e^{x_i} / \sum_j e^{x_j}$——恰好是 softmax（其海森矩阵我们在 :numref:`sec_mdl-convexity` 中算过）。换一种说法，在达到同一期望得分 $\mathbf{p}^\top\mathbf{x}$ 的所有分布中，softmax 是熵最大的那个，这与 :numref:`subsec_mdl-max-entropy-derivation` 的最大熵推导相符（并且练习 :exref:`ex_mdl-lagrangian-duality-max-entropy` 从那条约束一侧导出 softmax）。没有熵项时，在 $\Delta$ 上极大化 $\mathbf{p}^\top\mathbf{x}$ 把全部质量放在 $\arg\max_i x_i$ 上；加上熵把那种硬选择软化成一个光滑的概率分布。完全相同的共轭构造，应用到一个 $f$-散度（$f$-divergence）的凸生成元上，产生用来训练 $f$-GAN 的变分界（:numref:`sec_mdl-f-gan-dual`）。
 
-## Worked Examples
+## 工作例子（Worked Examples）
 :label:`subsec_mdl-worked-duals`
 
-We now work through three examples that highlight what duality reveals in
-practice. In the support vector machine, complementary slackness concentrates
-the solution on a handful of data points, while the dual exposes the data only
-through inner products. In water-filling, the Lagrange multiplier carries
-tangible engineering units—communication rate per unit of power. Finally, a
-one-dimensional nonconvex problem demonstrates the strict duality gap that
-convexity prevents.
+我们现在走过三个例子，突出对偶在实践中揭示了什么。在支持向量机里，互补松弛把解集中在少数几个数据点上，而对偶只通过内积暴露数据。在注水里，拉格朗日乘子带着可触摸的工程单位——每单位功率的通信速率。最后，一个一维非凸问题展示凸性所防止的严格对偶间隙。
 
-### The Support Vector Machine Dual
+### 支持向量机对偶（The Support Vector Machine Dual）
 :label:`subsec_mdl-svm-dual`
 
-Given linearly separable training data $(\mathbf{x}_i, y_i)$ with labels
-$y_i \in \{\pm 1\}$, the support vector machine
-:cite:`Boser.Guyon.Vapnik.1992`
-seeks the separating hyperplane $\mathbf{w}^\top\mathbf{x} + b = 0$ with the
-widest possible margin. Its primal problem is
+给定线性可分（linearly separable）的训练数据 $(\mathbf{x}_i, y_i)$，标签 $y_i \in \{\pm 1\}$，支持向量机 :cite:`Boser.Guyon.Vapnik.1992` 寻求间隔（margin）尽可能宽的分离超平面 $\mathbf{w}^\top\mathbf{x} + b = 0$。它的原问题是
 
 $$
 \min_{\mathbf{w}, b}\; \tfrac12 \|\mathbf{w}\|^2
@@ -1027,36 +455,16 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-svm-primal`
 
-Because the distance from a point $\mathbf{x}$ to the hyperplane is
-$|\mathbf{w}^\top\mathbf{x} + b| / \|\mathbf{w}\|$
-(:numref:`sec_mdl-geometry-linear-algebraic-ops`), the two margin hyperplanes
-$\mathbf{w}^\top\mathbf{x} + b = \pm 1$ sit at distance $1/\|\mathbf{w}\|$ on
-either side of the decision boundary, or $2/\|\mathbf{w}\|$ apart. Minimizing
-$\tfrac12\|\mathbf{w}\|^2$ therefore maximizes the margin. This is a convex
-quadratic program with one affine inequality per training point. Since the
-constraints are affine, Slater's condition requires only a feasible point—which
-we obtain by rescaling any separating $(\mathbf{w}, b)$ until every point has
-margin at least $1$. Strong duality is thus guaranteed.
+因为从点 $\mathbf{x}$ 到超平面的距离是 $|\mathbf{w}^\top\mathbf{x} + b| / \|\mathbf{w}\|$（:numref:`sec_mdl-geometry-linear-algebraic-ops`），两条间隔超平面 $\mathbf{w}^\top\mathbf{x} + b = \pm 1$ 位于决策边界（decision boundary）两侧距离 $1/\|\mathbf{w}\|$ 处，或者说相距 $2/\|\mathbf{w}\|$。因此极小化 $\tfrac12\|\mathbf{w}\|^2$ 就极大化间隔。这是一个凸二次规划（quadratic program），每个训练点一条仿射不等式。因为约束是仿射的，Slater 条件只需要一个可行点——我们通过把任何分离的 $(\mathbf{w}, b)$ 重新缩放，直到每一个点的间隔至少为 $1$，来得到它。因此强对偶得到保证。
 
-Introduce one nonnegative multiplier $\alpha_i \ge 0$ for each constraint and
-form the Lagrangian,
+为每一条约束引入一个非负乘子 $\alpha_i \ge 0$，并形成拉格朗日函数，
 
 $$
 \mathcal{L}(\mathbf{w}, b, \boldsymbol{\alpha})
 = \tfrac12\|\mathbf{w}\|^2 + \sum_i \alpha_i \left(1 - y_i(\mathbf{w}^\top\mathbf{x}_i + b)\right).
 $$
 
-To compute the dual function
-$q(\boldsymbol{\alpha}) = \inf_{\mathbf{w}, b} \mathcal{L}$, notice first that
-$\mathcal{L}$ is affine in the unpenalized offset $b$, with coefficient
-$-\sum_i \alpha_i y_i$. Unless that coefficient vanishes, sending
-$b \to \pm\infty$ drives $\mathcal{L}$ to $-\infty$, so
-$q(\boldsymbol{\alpha}) = -\infty$ whenever $\sum_i \alpha_i y_i \neq 0$. Here
-we see the effective domain of :eqref:`eq_mdl-opt-dual-function` in action:
-the finiteness condition $\sum_i \alpha_i y_i = 0$ becomes an explicit equality
-constraint in the dual. On this domain the $b$-term disappears, leaving a
-strictly convex quadratic in $\mathbf{w}$ whose unique minimum occurs where
-$\nabla_{\mathbf{w}} \mathcal{L} = \mathbf{0}$:
+要计算对偶函数 $q(\boldsymbol{\alpha}) = \inf_{\mathbf{w}, b} \mathcal{L}$，首先注意 $\mathcal{L}$ 在未加惩罚的偏移 $b$ 上是仿射的，系数为 $-\sum_i \alpha_i y_i$。除非那个系数消失，把 $b \to \pm\infty$ 会把 $\mathcal{L}$ 驱动到 $-\infty$，因此每当 $\sum_i \alpha_i y_i \neq 0$ 时 $q(\boldsymbol{\alpha}) = -\infty$。这里我们看到 :eqref:`eq_mdl-opt-dual-function` 的有效定义域在起作用：有限性条件 $\sum_i \alpha_i y_i = 0$ 成为对偶里的一条显式等式约束。在这一定义域上，$b$ 项消失，留下一个在 $\mathbf{w}$ 上严格凸的二次函数，其唯一最小值出现在 $\nabla_{\mathbf{w}} \mathcal{L} = \mathbf{0}$ 处：
 
 $$
 \mathbf{w} = \sum_i \alpha_i y_i\, \mathbf{x}_i,
@@ -1064,9 +472,7 @@ $$
 \sum_i \alpha_i y_i = 0.
 $$
 
-Thus the optimal weight vector is a linear combination of the training inputs,
-weighted by their multipliers. Substituting this expression back into
-$\mathcal{L}$ yields the **SVM dual**:
+因此最优权重向量是训练输入的线性组合，由它们的乘子加权。把这一表达式代回 $\mathcal{L}$，得到 **SVM 对偶**：
 
 $$
 \max_{\boldsymbol{\alpha} \succeq 0,\ \sum_i \alpha_i y_i = 0}\;\;
@@ -1074,51 +480,19 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-svm-dual`
 
-Two striking consequences follow before we even choose a solver. First,
-complementary slackness, $\alpha_i (1 - y_i(\mathbf{w}^\top\mathbf{x}_i + b)) = 0$,
-tells us that any point with $\alpha_i > 0$ must satisfy
-$y_i(\mathbf{w}^\top\mathbf{x}_i + b) = 1$, lying right on one of the margin
-hyperplanes. These points are the **support vectors**. In
-:numref:`fig_mdl-opt-svm-margin` they can only be among the four ringed
-points. Their constraints are active and their normals balance $\nabla f$, as
-in :numref:`fig_mdl-opt-kkt-active-set`, whereas every point with
-$\alpha_i = 0$ drops out of $\mathbf{w}$ completely. Second, the training inputs enter
-:eqref:`eq_mdl-opt-svm-dual` exclusively through inner products
-$\mathbf{x}_i^\top\mathbf{x}_j$. Replacing those inner products with a kernel
-function $k(\mathbf{x}_i, \mathbf{x}_j)$ immediately yields a nonlinear
-classifier—a structure the primal formulation hides.
+在我们甚至选定求解器之前，就有两个引人注目的后果。第一，互补松弛 $\alpha_i (1 - y_i(\mathbf{w}^\top\mathbf{x}_i + b)) = 0$ 告诉我们，任何 $\alpha_i > 0$ 的点必须满足 $y_i(\mathbf{w}^\top\mathbf{x}_i + b) = 1$，恰好落在其中一条间隔超平面上。这些点是**支持向量**（support vector）。在 :numref:`fig_mdl-opt-svm-margin` 里，它们只能在四个被圈出的点之中。它们的约束是起作用的，并且它们的法向平衡 $\nabla f$，正如 :numref:`fig_mdl-opt-kkt-active-set` 那样，而每一个 $\alpha_i = 0$ 的点则完全从 $\mathbf{w}$ 里掉出去。第二，训练输入进入 :eqref:`eq_mdl-opt-svm-dual` 只通过内积 $\mathbf{x}_i^\top\mathbf{x}_j$。把那些内积换成核（kernel）函数 $k(\mathbf{x}_i, \mathbf{x}_j)$，立刻得到一个非线性分类器——这是原问题表述所隐藏的结构。
 
-![Maximum-margin separation of the eight points that the code cell below uses. The solid line is the decision boundary $\mathbf{w}^{\star\top}\mathbf{x} + b^\star = 0$ with $\mathbf{w}^\star = (\tfrac47, \tfrac47)$ and $b^\star = -\tfrac37$. The dashed lines are the margin hyperplanes $\mathbf{w}^{\star\top}\mathbf{x} + b^\star = \pm 1$, a distance $2/\|\mathbf{w}^\star\|$ apart. Only the four ringed points, which lie on a margin hyperplane, can carry $\alpha_i > 0$.](../img/mdl-opt-svm-margin.svg)
+![下面代码单元所用八个点的最大间隔分离。实线是决策边界 $\mathbf{w}^{\star\top}\mathbf{x} + b^\star = 0$，其中 $\mathbf{w}^\star = (\tfrac47, \tfrac47)$ 且 $b^\star = -\tfrac37$。虚线是间隔超平面 $\mathbf{w}^{\star\top}\mathbf{x} + b^\star = \pm 1$，相距 $2/\|\mathbf{w}^\star\|$。只有四个被圈出的点——它们位于一条间隔超平面上——才能携带 $\alpha_i > 0$。](../img/mdl-opt-svm-margin.svg)
 :label:`fig_mdl-opt-svm-margin`
 
-Notice that the equality constraint $\sum_i \alpha_i y_i = 0$ arose solely
-because the unpenalized offset $b$ left the Lagrangian affine in one direction.
-To keep the dual feasible set as simple as the nonnegative orthant (where
-projection just clips negative entries to zero), we solve a closely related
-variant in code by folding the offset into the weights: augment each input with
-a constant feature $\tilde{\mathbf{x}}_i = (\mathbf{x}_i, 1)$, set
-$\tilde{\mathbf{w}} = (\mathbf{w}, b)$, and minimize
-$\tfrac12\|\tilde{\mathbf{w}}\|^2$ subject to
-$y_i \tilde{\mathbf{w}}^\top \tilde{\mathbf{x}}_i \ge 1$. Because this variant
-penalizes $b$ as well, its decision boundary can differ slightly from
-:eqref:`eq_mdl-opt-svm-primal`; in return, its Lagrangian is strictly convex in
-every primal variable, eliminating the equality constraint. Defining
-$\mathbf{Q}_{ij} = y_i y_j \tilde{\mathbf{x}}_i^\top \tilde{\mathbf{x}}_j$, the
-dual becomes
+注意等式约束 $\sum_i \alpha_i y_i = 0$ 之所以出现，仅仅因为未加惩罚的偏移 $b$ 使拉格朗日函数在一个方向上保持仿射。为了使对偶可行集像非负卦限（nonnegative orthant）那样简单（那里投影只是把负分量裁到零），我们在代码里求解一个密切相关的变体，把偏移折进权重：给每一个输入附加一个常数特征 $\tilde{\mathbf{x}}_i = (\mathbf{x}_i, 1)$，置 $\tilde{\mathbf{w}} = (\mathbf{w}, b)$，并在 $y_i \tilde{\mathbf{w}}^\top \tilde{\mathbf{x}}_i \ge 1$ 的约束下极小化 $\tfrac12\|\tilde{\mathbf{w}}\|^2$。因为这一变体也惩罚 $b$，它的决策边界可以与 :eqref:`eq_mdl-opt-svm-primal` 略有不同；作为回报，它的拉格朗日函数在每一个原变量上都严格凸，消去了等式约束。定义 $\mathbf{Q}_{ij} = y_i y_j \tilde{\mathbf{x}}_i^\top \tilde{\mathbf{x}}_j$，对偶变成
 
 $$
 \max_{\boldsymbol{\alpha} \succeq 0}\;\; \mathbf{1}^\top \boldsymbol{\alpha} - \tfrac12 \boldsymbol{\alpha}^\top \mathbf{Q}\, \boldsymbol{\alpha},
 $$
 :eqlabel:`eq_mdl-opt-svm-dual-folded`
 
-a concave quadratic over the nonnegative orthant. Applying projected gradient
-ascent—the update of :numref:`subsec_mdl-projected-gd` with the step sign
-flipped—iterates
-$\boldsymbol{\alpha} \leftarrow \max(\mathbf{0},\, \boldsymbol{\alpha} + \eta\,(\mathbf{1} - \mathbf{Q}\boldsymbol{\alpha}))$
-using the safe step size $\eta = 1/\lambda_{\max}(\mathbf{Q})$. Let us run this
-ascent on eight points in the plane and check three predictions: does the
-recovered hyperplane separate the data, do all positive multipliers sit on
-points of margin $1$, and does the dual value match the primal value?
+非负卦限上的一个凹二次函数。应用投影梯度上升（projected gradient ascent）——把 :numref:`subsec_mdl-projected-gd` 的更新翻转步的符号——用安全步长 $\eta = 1/\lambda_{\max}(\mathbf{Q})$ 迭代 $\boldsymbol{\alpha} \leftarrow \max(\mathbf{0},\, \boldsymbol{\alpha} + \eta\,(\mathbf{1} - \mathbf{Q}\boldsymbol{\alpha}))$。让我们在平面上的八个点上运行这一上升，并检验三项预测：恢复的超平面是否分离数据，所有正乘子是否坐落在间隔为 $1$ 的点上，以及对偶值是否与原值相符？
 
 ```{.python .input #constrained-svm-dual}
 X = np.array([[1.0, 1.5], [2.0, 0.5], [2.5, 2.0], [1.5, 3.0],
@@ -1143,49 +517,13 @@ print(f'primal = {primal:.6f}, dual = {dual:.6f}, gap = {abs(primal - dual):.1e}
       f'comp. slack = {np.abs(alpha * (margins - 1.0)).max():.1e}')
 ```
 
-All three predictions hold. Four multipliers are positive, and precisely those
-four points sit at margin $1$; the other four have margins between $1.29$ and
-$2.43$ with $\alpha_i = 0$. The printed digits match the exact solution
-$\tilde{\mathbf{w}}^\star = (\tfrac47, \tfrac47, -\tfrac37)$—that is,
-$\mathbf{w}^\star = (\tfrac47, \tfrac47)$ and $b^\star = -\tfrac37$—with
-$p^\star = d^\star = \tfrac{41}{98} \approx 0.418367$ and a duality gap near
-$10^{-16}$. (The equality of the primal and dual values also follows directly
-from the identity $\sum_i \alpha_i^\star = \|\tilde{\mathbf{w}}^\star\|^2$ at
-the optimum; see
-Exercise :exref:`ex_mdl-constrained-optimization-duality-offset-folded-svm-dual`a.)
+三项预测全部成立。四个乘子为正，并且恰好那四个点坐落在间隔 $1$ 处；另外四个的间隔介于 $1.29$ 与 $2.43$ 之间，且 $\alpha_i = 0$。打印出的数字与精确解 $\tilde{\mathbf{w}}^\star = (\tfrac47, \tfrac47, -\tfrac37)$ 相符——也就是 $\mathbf{w}^\star = (\tfrac47, \tfrac47)$ 与 $b^\star = -\tfrac37$——并且 $p^\star = d^\star = \tfrac{41}{98} \approx 0.418367$，对偶间隙接近 $10^{-16}$。（原值与对偶值相等也直接由最优处的恒等式 $\sum_i \alpha_i^\star = \|\tilde{\mathbf{w}}^\star\|^2$ 得出；见练习 :exref:`ex_mdl-constrained-optimization-duality-offset-folded-svm-dual`a。）
 
-The printout also highlights a subtle point about interpreting dual solutions.
-Because the primal objective $\tfrac12\|\tilde{\mathbf{w}}\|^2$ is strictly
-convex, the primal optimum $\tilde{\mathbf{w}}^\star$ is unique. The dual
-optimum $\boldsymbol{\alpha}^\star$ is *not*. Here
-$\mathbf{Q} = \mathbf{G}\mathbf{G}^\top$, where $\mathbf{G}$ is the
-$8 \times 3$ matrix with rows $y_i\tilde{\mathbf{x}}_i^\top$, so $\mathbf{Q}$
-has rank at most $3$. Because the four support vectors correspond to four
-vectors in $\mathbb{R}^3$, they are linearly dependent: there exists a nonzero
-vector $\mathbf{d}$ supported on those four indices with
-$\mathbf{G}^\top\mathbf{d} = \mathbf{0}$. Moving $\boldsymbol{\alpha}^\star$
-along $\mathbf{d}$ leaves the quadratic term unchanged (since
-$\mathbf{Q}\mathbf{d} = \mathbf{0}$) and leaves the linear term unchanged as
-well, because every support vector has margin $1$:
-$\mathbf{1}^\top\mathbf{d} = \sum_i d_i\, y_i\tilde{\mathbf{w}}^{\star\top}\tilde{\mathbf{x}}_i = \tilde{\mathbf{w}}^{\star\top}\mathbf{G}^\top\mathbf{d} = 0$.
-Thus an entire line segment of multiplier vectors is optimal, all yielding the
-same $\tilde{\mathbf{w}}^\star$ and the same dual value; projected ascent from
-$\mathbf{0}$ simply returns one point on that segment. At each endpoint of the
-segment, one of the four margin-$1$ points actually has $\alpha_i = 0$
-(Exercise :exref:`ex_mdl-constrained-optimization-duality-offset-folded-svm-dual`c).
-Remember that complementary slackness runs in one direction: $\alpha_i > 0$
-guarantees margin $1$, but margin $1$ does not force $\alpha_i > 0$.
+打印结果也突出了关于解释对偶解的一处微妙。因为原目标 $\tfrac12\|\tilde{\mathbf{w}}\|^2$ 严格凸，原最优 $\tilde{\mathbf{w}}^\star$ 是唯一的。对偶最优 $\boldsymbol{\alpha}^\star$ *并不*唯一。这里 $\mathbf{Q} = \mathbf{G}\mathbf{G}^\top$，其中 $\mathbf{G}$ 是以 $y_i\tilde{\mathbf{x}}_i^\top$ 为行的 $8 \times 3$ 矩阵，因此 $\mathbf{Q}$ 的秩至多为 $3$。因为四个支持向量对应于 $\mathbb{R}^3$ 中的四个向量，它们线性相关：存在一个支撑在那四个指标上的非零向量 $\mathbf{d}$，使得 $\mathbf{G}^\top\mathbf{d} = \mathbf{0}$。沿 $\mathbf{d}$ 移动 $\boldsymbol{\alpha}^\star$ 使二次项不变（因为 $\mathbf{Q}\mathbf{d} = \mathbf{0}$），并且也使线性项不变，因为每一个支持向量的间隔都是 $1$：$\mathbf{1}^\top\mathbf{d} = \sum_i d_i\, y_i\tilde{\mathbf{w}}^{\star\top}\tilde{\mathbf{x}}_i = \tilde{\mathbf{w}}^{\star\top}\mathbf{G}^\top\mathbf{d} = 0$。因此一整条乘子向量的线段都是最优的，它们全都给出相同的 $\tilde{\mathbf{w}}^\star$ 与相同的对偶值；从 $\mathbf{0}$ 出发的投影上升只是返回那条线段上的一个点。在线段的每一个端点，四个间隔为 $1$ 的点中有一个实际上有 $\alpha_i = 0$（练习 :exref:`ex_mdl-constrained-optimization-duality-offset-folded-svm-dual`c）。记住互补松弛只朝一个方向走：$\alpha_i > 0$ 保证间隔为 $1$，但间隔为 $1$ 并不迫使 $\alpha_i > 0$。
 
-### Water-Filling
+### 注水（Water-Filling）
 
-Our second worked example has both a closed-form solution and an unforgettable
-physical picture. Suppose a transmitter must divide a total power budget $P$
-across $n$ independent communication channels. Channel $i$ has background noise
-power $N_i > 0$, and allocating power $P_i \ge 0$ to it yields a transmission
-rate of $\log(1 + P_i / N_i)$ nats per use :cite:`Cover.Thomas.1999`. (Cover
-and Thomas include a factor of $\tfrac12$ for a real Gaussian channel, which
-rescales the Lagrange multiplier below without changing the optimal
-allocation.) To maximize the total rate, we solve
+我们的第二个工作例子既有闭式解，又有一幅难忘的物理图像。假设一台发射机必须把总功率预算 $P$ 分配到 $n$ 条独立的通信信道上。信道 $i$ 有背景噪声功率 $N_i > 0$，给它分配功率 $P_i \ge 0$ 产生传输速率 $\log(1 + P_i / N_i)$ 奈特（nat）每次使用 :cite:`Cover.Thomas.1999`。（Cover 与 Thomas 对实高斯信道包含一个因子 $\tfrac12$，它重新缩放下面的拉格朗日乘子，而不改变最优分配。）为了极大化总速率，我们求解
 
 $$
 \max_{\mathbf{P}}\; U(\mathbf{P}) = \sum_{i=1}^n \log\left(1 + \frac{P_i}{N_i}\right)
@@ -1193,53 +531,25 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-waterfilling`
 
-Maximizing the concave function $U$ is equivalent to minimizing the convex
-function $-U$ under affine constraints. Because a strictly positive feasible
-allocation exists, Slater's condition holds, and the KKT conditions are both
-necessary and sufficient. Introducing a multiplier $\nu$ for the budget
-equality $\sum_i P_i - P = 0$ and multipliers $\lambda_i \ge 0$ for the
-nonnegativity constraints $-P_i \le 0$, stationarity of the Lagrangian of $-U$
-reads
+极大化凹函数 $U$ 等价于在仿射约束下极小化凸函数 $-U$。因为存在一个严格为正的可行分配，Slater 条件成立，并且 KKT 条件既必要又充分。为预算等式 $\sum_i P_i - P = 0$ 引入一个乘子 $\nu$，并为非负约束 $-P_i \le 0$ 引入乘子 $\lambda_i \ge 0$，$-U$ 的拉格朗日函数的驻点条件读作
 
 $$
 \frac{1}{N_i + P_i} = \nu - \lambda_i .
 $$
 
-Now read off the two cases. Whenever channel $i$ receives positive power
-($P_i > 0$), complementary slackness forces $\lambda_i = 0$, so
-$N_i + P_i = 1/\nu$: every active channel ends up at the exact same total
-level $1/\nu$. Whenever channel $i$ receives no power ($P_i = 0$), dual
-feasibility $\lambda_i = \nu - 1/N_i \ge 0$ requires $N_i \ge 1/\nu$. Writing
-$\theta = 1/\nu$ for this common threshold, the optimal allocation takes the
-compact form
+现在读出两种情形。每当信道 $i$ 收到正功率（$P_i > 0$）时，互补松弛迫使 $\lambda_i = 0$，因此 $N_i + P_i = 1/\nu$：每一条活跃信道最终都处在完全相同的总水平 $1/\nu$。每当信道 $i$ 收不到功率（$P_i = 0$）时，对偶可行性 $\lambda_i = \nu - 1/N_i \ge 0$ 要求 $N_i \ge 1/\nu$。把这一公共阈值写成 $\theta = 1/\nu$，最优分配取紧凑形式
 
 $$
 P_i^\star = \max(\theta - N_i,\, 0),
 \qquad \textrm{with } \theta \textrm{ set by } \sum_i \max(\theta - N_i,\, 0) = P.
 $$
 
-This is the classic **water-filling** rule. Imagine each channel as a basin
-whose floor sits at height $N_i$, and pour a volume $P$ of water into the
-collection of basins. As :numref:`fig_mdl-opt-water-filling` illustrates, the
-water settles to a uniform surface level $\theta$, pouring the most power into
-the quietest channels and leaving any basin whose floor exceeds $\theta$
-completely dry. Because $\sum_i \max(\theta - N_i, 0)$ is continuous, piecewise
-linear, zero for $\theta \le \min_i N_i$, and strictly increasing for
-$\theta > \min_i N_i$, any budget $P > 0$ determines a unique water level
-$\theta$, which bisection finds effortlessly. (The simplex projection in
-:numref:`subsec_mdl-projected-gd` has the same threshold structure inverted:
-subtract a common level from each coordinate and clip at zero.)
+这就是经典的**注水**规则。把每一条信道想象成一个盆，其底部位于高度 $N_i$，并把体积 $P$ 的水倒进这些盆的集合。如 :numref:`fig_mdl-opt-water-filling` 所示，水安定到一个均匀的水面高度 $\theta$，把最多的功率倒进最安静的信道，并使任何底部超过 $\theta$ 的盆完全干燥。因为 $\sum_i \max(\theta - N_i, 0)$ 连续、分段线性、对 $\theta \le \min_i N_i$ 为零，并且对 $\theta > \min_i N_i$ 严格递增，任何预算 $P > 0$ 都决定一个唯一的水位 $\theta$，二分法（bisection）毫不费力地找到它。（:numref:`subsec_mdl-projected-gd` 中的单纯形投影有同样的阈值结构，只是反过来：从每一个坐标减去一个公共水平，并在零处裁剪。）
 
-![Water-filling for the noise floors and budget in the code cell below: pouring $P=3$ units of power into basins with floors at $N_i$ fills the three quietest channels to the common level $\theta=1/\nu^\star\approx1.43$, allocating $P_i^\star=\theta-N_i$ to each, while the two basins with floors above $\theta$ receive nothing, as complementary slackness requires.](../img/mdl-opt-water-filling.svg)
+![下面代码单元中噪声底与预算的注水：把 $P=3$ 单位功率倒进底部在 $N_i$ 的盆里，把三条最安静的信道填到公共水平 $\theta=1/\nu^\star\approx1.43$，给每一条分配 $P_i^\star=\theta-N_i$，而底部高于 $\theta$ 的两个盆什么也得不到，正如互补松弛所要求的。](../img/mdl-opt-water-filling.svg)
 :label:`fig_mdl-opt-water-filling`
 
-The shadow-price proposition gives $\nu^\star$ an immediate engineering
-meaning. Since maximizing $U$ is minimizing $-U$, relaxing the budget from $P$
-to $P + v$ changes $-U^\star$ at rate $-\nu^\star$, so
-$\mathrm{d}U^\star / \mathrm{d}P = \nu^\star = 1/\theta$: the optimal
-multiplier is the extra communication rate gained per unit of additional power.
-Let us compute the water-filling allocation for five channels and check this
-shadow-price prediction against finite differences at $P \pm 10^{-4}$.
+影子价格命题立刻给 $\nu^\star$ 一个工程含义。因为极大化 $U$ 就是极小化 $-U$，把预算从 $P$ 放松到 $P + v$ 以速率 $-\nu^\star$ 改变 $-U^\star$，因此 $\mathrm{d}U^\star / \mathrm{d}P = \nu^\star = 1/\theta$：最优乘子是每单位额外功率所获得的额外通信速率。让我们计算五条信道的注水分配，并在 $P \pm 10^{-4}$ 处用有限差分对照这一影子价格预测。
 
 ```{.python .input #constrained-water-filling}
 N = np.array([0.1, 0.4, 0.8, 1.6, 2.5])       # channel noise levels
@@ -1265,45 +575,25 @@ sens = (rate(water_fill(P + dP, N)[1]) - rate(water_fill(P - dP, N)[1])) / (2 * 
 print(f'nu = 1/theta = {nu:.6f} vs finite-difference dU*/dP = {sens:.6f}')
 ```
 
-The power budget is met to machine precision, the three active channels all sit
-at the common level $\theta = (3 + 0.1 + 0.4 + 0.8)/3 \approx 1.4333$, and the
-noisy channels at $1.6$ and $2.5$ stay dry, just as dual feasibility requires.
-Moreover, the multiplier $\nu^\star = 1/\theta = 0.697674$ matches the
-finite-difference sensitivity $\mathrm{d}U^\star / \mathrm{d}P$ to all six
-printed digits.
+功率预算被满足到机器精度，三条活跃信道全都坐落在公共水平 $\theta = (3 + 0.1 + 0.4 + 0.8)/3 \approx 1.4333$，而位于 $1.6$ 与 $2.5$ 的噪声信道保持干燥，正如对偶可行性所要求的。此外，乘子 $\nu^\star = 1/\theta = 0.697674$ 与有限差分灵敏度 $\mathrm{d}U^\star / \mathrm{d}P$ 相符到全部六位打印数字。
 
-### An Explicit Duality Gap
+### 一个显式的对偶间隙（An Explicit Duality Gap）
 :label:`subsec_mdl-explicit-duality-gap`
 
-Weak duality holds for every problem, but strong duality does not. A
-one-dimensional nonconvex example makes the gap concrete. Over the domain
-$\mathcal{D} = [0, 1]$, consider
+弱对偶对每一个问题都成立，但强对偶并不如此。一个一维非凸例子使间隙变得具体。在定义域 $\mathcal{D} = [0, 1]$ 上，考虑
 
 $$
 \min_{x \in [0, 1]}\; f(x) = -x^2
 \quad \textrm{subject to} \quad g(x) = x - \tfrac12 \le 0 .
 $$
 
-Because $f(x) = -x^2$ is concave rather than convex, the problem is nonconvex.
-The feasible set is $[0, \tfrac12]$, and the minimum sits at the right
-endpoint, $p^\star = f(\tfrac12) = -\tfrac14$. We dualize only the constraint
-$g(x) \le 0$, keeping $\mathcal{D} = [0, 1]$ as a hard domain constraint so
-that the infimum in :eqref:`eq_mdl-opt-dual-function` runs over $[0, 1]$ (weak
-duality applies unchanged). For any $\lambda \ge 0$, the Lagrangian
-$\mathcal{L}(x, \lambda) = -x^2 + \lambda(x - \tfrac12)$ is concave in $x$, so
-its minimum on $[0, 1]$ must occur at one of the two endpoints:
-$\mathcal{L}(0, \lambda) = -\lambda/2$ or
-$\mathcal{L}(1, \lambda) = \lambda/2 - 1$. Therefore,
+因为 $f(x) = -x^2$ 是凹的而不是凸的，问题是非凸的。可行集是 $[0, \tfrac12]$，最小值坐落在右端点，$p^\star = f(\tfrac12) = -\tfrac14$。我们只对约束 $g(x) \le 0$ 作对偶，把 $\mathcal{D} = [0, 1]$ 当作硬定义域约束保留下来，使得 :eqref:`eq_mdl-opt-dual-function` 中的下确界在 $[0, 1]$ 上跑（弱对偶原样适用）。对任何 $\lambda \ge 0$，拉格朗日函数 $\mathcal{L}(x, \lambda) = -x^2 + \lambda(x - \tfrac12)$ 在 $x$ 上是凹的，因此它在 $[0, 1]$ 上的最小值必须出现在两个端点之一：$\mathcal{L}(0, \lambda) = -\lambda/2$ 或 $\mathcal{L}(1, \lambda) = \lambda/2 - 1$。因此，
 
 $$
 q(\lambda) = \min\!\left(-\frac{\lambda}{2},\; \frac{\lambda}{2} - 1\right),
 $$
 
-which is piecewise linear and concave, as guaranteed. The two lines intersect
-at $\lambda^\star = 1$, where $d^\star = -\tfrac12 < -\tfrac14 = p^\star$: a
-strict duality gap of $\tfrac14$. Let us plot $q(\lambda)$ alongside $p^\star$
-to compare this nonconvex dual curve with the clipping plot from the start of
-the section.
+它是分段线性且凹的，正如所保证的那样。两条直线在 $\lambda^\star = 1$ 处相交，那里 $d^\star = -\tfrac12 < -\tfrac14 = p^\star$：一个大小为 $\tfrac14$ 的严格对偶间隙。让我们把 $q(\lambda)$ 与 $p^\star$ 一起画出来，把这条非凸对偶曲线与本节开头的裁剪图作比较。
 
 ```{.python .input #constrained-duality-gap}
 xs = np.linspace(0.0, 1.0, 4001)              # the domain D = [0, 1]
@@ -1318,273 +608,82 @@ d2l.plot(lams, [q, np.full_like(lams, p_star)], 'lambda', 'value',
          legend=['dual function q(lambda)', 'primal optimum p*'])
 ```
 
-Unlike the clipping curve, which rose smoothly to touch $p^\star$, this tent
-peaks at $-\tfrac12$, a full quarter below the primal optimum. Notice that a
-strictly feasible point certainly exists—$x = \tfrac14$ lies in the interior of
-$\mathcal{D}$ with $g(\tfrac14) = -\tfrac14 < 0$—so the gap is caused entirely
-by the lack of convexity, not by a failure of Slater's condition. Returning to
-panel (b) of :numref:`fig_mdl-opt-primal-dual-gap`, the image curve
-$\{(u, -(u + \tfrac12)^2) : u \in [-\tfrac12, \tfrac12]\}$ bends downward, so
-no supporting line below $\mathcal{A}$ can reach $(0, p^\star)$; the highest
-one, of slope $-1$, certifies only $-\tfrac12$.
+与裁剪曲线不同——它光滑地上升到触及 $p^\star$——这座帐篷在 $-\tfrac12$ 处达到峰值，整整比原最优低四分之一。注意一个严格可行点确实存在——$x = \tfrac14$ 位于 $\mathcal{D}$ 的内部，且 $g(\tfrac14) = -\tfrac14 < 0$——因此间隙完全由缺乏凸性引起，而不是由 Slater 条件的失败引起。回到 :numref:`fig_mdl-opt-primal-dual-gap` 的图 (b)，像曲线 $\{(u, -(u + \tfrac12)^2) : u \in [-\tfrac12, \tfrac12]\}$ 向下弯曲，因此 $\mathcal{A}$ 下方没有任何支撑线能到达 $(0, p^\star)$；最高的那条，斜率为 $-1$，只认证 $-\tfrac12$。
 
-Two open challenges remain. First, for a nonconvex problem, the dual can bound
-the optimum but need not reach it. Second, even when a saddle point exists,
-updating $\mathbf{x}$ and $\boldsymbol{\lambda}$ simultaneously can fail to
-converge, a central difficulty in minimax training. While training an entire
-deep network is nonconvex, many of its building blocks (projections, clipped
-updates, last-layer fits, and convex trust-region subproblems) are convex, and
-everything in this section applies directly to them. So far, however, every
-derivation in this chapter has assumed exact real arithmetic; in the next
-section we turn to what happens when finite floating-point precision, rather
-than the optimization algorithm itself, determines the answer.
+仍有两个开放的挑战。第一，对一个非凸问题，对偶可以给最优值定界，但不必达到它。第二，即使鞍点存在，同时更新 $\mathbf{x}$ 与 $\boldsymbol{\lambda}$ 也可能不收敛，这是极小极大训练中的一个核心困难。虽然训练整个深度网络是非凸的，它的许多构件（投影、裁剪更新、最后一层拟合，以及凸的信赖域子问题）是凸的，本节的一切都直接适用于它们。然而到目前为止，本章的每一处推导都假定了精确的实数算术；下一节我们转向当有限的浮点精度、而不是优化算法本身决定答案时会发生什么。
 
-## Summary
+## 小结
 
-For any constrained optimization problem, the Lagrange dual function
-$q(\boldsymbol{\lambda}, \boldsymbol{\nu}) = \inf_{\mathbf{x} \in \mathcal{D}} \mathcal{L}(\mathbf{x}, \boldsymbol{\lambda}, \boldsymbol{\nu})$
-is concave and satisfies weak duality, $q(\boldsymbol{\lambda}, \boldsymbol{\nu}) \le p^\star$,
-so every choice of $\boldsymbol{\lambda} \succeq 0$ certifies a lower bound on
-the primal optimum. When the primal problem is convex and satisfies Slater's
-condition (a strictly feasible point for all non-affine inequalities), strong
-duality closes the gap ($d^\star = p^\star$) and attained primal--dual optima
-form a saddle point of the Lagrangian. For linear constraints, the dual reduces
-to the convex conjugate,
-$q(\boldsymbol{\lambda}) = -f^*(-\mathbf{A}^\top\boldsymbol{\lambda}) - \mathbf{b}^\top\boldsymbol{\lambda}$,
-which turns conjugate pairs such as log-sum-exp and negative entropy directly
-into dual formulations. Under strong duality, the optimal multipliers act as
-shadow prices ($\lambda_i^\star = -\partial p^\star / \partial u_i$ and
-$\nu_j^\star = -\partial p^\star / \partial v_j$ wherever $p^\star$ is
-differentiable), explaining why weight decay matches a norm constraint for
-convex losses, why SVM multipliers vanish off the support vectors, and why the
-water-filling multiplier $1/\theta$ measures communication rate per unit of
-power. Without convexity, a strict duality gap can remain, as shown by
-minimizing $-x^2$ on $[0, 1]$ subject to $x \le \tfrac12$.
+对任何约束优化问题，拉格朗日对偶函数 $q(\boldsymbol{\lambda}, \boldsymbol{\nu}) = \inf_{\mathbf{x} \in \mathcal{D}} \mathcal{L}(\mathbf{x}, \boldsymbol{\lambda}, \boldsymbol{\nu})$ 是凹的并且满足弱对偶，$q(\boldsymbol{\lambda}, \boldsymbol{\nu}) \le p^\star$，因此 $\boldsymbol{\lambda} \succeq 0$ 的每一个选择都认证原最优值的一个下界。当原问题是凸的并且满足 Slater 条件（对所有非仿射不等式有一个严格可行点）时，强对偶闭合间隙（$d^\star = p^\star$），并且被达到的原–对偶最优构成拉格朗日函数的一个鞍点。对线性约束，对偶化为凸共轭，$q(\boldsymbol{\lambda}) = -f^*(-\mathbf{A}^\top\boldsymbol{\lambda}) - \mathbf{b}^\top\boldsymbol{\lambda}$，这把诸如对数和指数与负熵这样的共轭对直接变成对偶表述。在强对偶下，最优乘子充当影子价格（在 $p^\star$ 可微之处 $\lambda_i^\star = -\partial p^\star / \partial u_i$ 且 $\nu_j^\star = -\partial p^\star / \partial v_j$），解释了为什么对凸损失权重衰减与范数约束相符、为什么 SVM 乘子在支持向量之外消失，以及为什么注水乘子 $1/\theta$ 度量每单位功率的通信速率。没有凸性时，严格对偶间隙可以留下，正如在 $[0, 1]$ 上、约束 $x \le \tfrac12$ 下极小化 $-x^2$ 所示。
 
-## Exercises
+## 练习
 
-1. **Conjugate pairs.** Compute each conjugate
-   from :eqref:`eq_mdl-opt-conjugate`.
-    1. $f(\mathbf{x}) = \lambda\|\mathbf{x}\|_1$ with $\lambda > 0$.
-    1. $f(\mathbf{x}) = \tfrac12 \mathbf{x}^\top \mathbf{A} \mathbf{x}$ with
-       $\mathbf{A} \succ 0$. What does the Fenchel--Young inequality
-       :eqref:`eq_mdl-opt-fenchel-young` state for this pair?
-    1. The softplus $f(t) = \log(1 + e^t)$ on $\mathbb{R}$. The binary
-       cross-entropy of a logit $t$ against a soft label $p \in [0, 1]$ is
-       $\log(1 + e^t) - pt$. Use Fenchel--Young to show that it is at least
-       the binary entropy $H(p) = -p\log p - (1-p)\log(1-p)$, with equality
-       exactly when $p = 1/(1 + e^{-t})$, the sigmoid of $t$. Write the
-       difference as a KL divergence.
-    1. The double well $\phi_0(x) = (x^2 - 1)^2$ of
-       :numref:`subsec_mdl-recognizing-convexity` (the function $\phi$ there
-       without its tilt $x/2$) is not convex. Find its convex envelope
-       $\phi_0^{**}$ and the set on which $\phi_0^{**} < \phi_0$.
+1. **共轭对。** 由 :eqref:`eq_mdl-opt-conjugate` 计算每一个共轭。
+    1. $f(\mathbf{x}) = \lambda\|\mathbf{x}\|_1$，其中 $\lambda > 0$。
+    1. $f(\mathbf{x}) = \tfrac12 \mathbf{x}^\top \mathbf{A} \mathbf{x}$，其中 $\mathbf{A} \succ 0$。Fenchel–Young 不等式 :eqref:`eq_mdl-opt-fenchel-young` 对这一对陈述了什么？
+    1. $\mathbb{R}$ 上的软加函数（softplus） $f(t) = \log(1 + e^t)$。logit $t$ 对软标签 $p \in [0, 1]$ 的二元交叉熵（binary cross-entropy）是 $\log(1 + e^t) - pt$。用 Fenchel–Young 证明它至少是二元熵（binary entropy） $H(p) = -p\log p - (1-p)\log(1-p)$，等号恰好当 $p = 1/(1 + e^{-t})$，即 $t$ 的 sigmoid。把差写成一个 KL 散度（KL divergence）。
+    1. :numref:`subsec_mdl-recognizing-convexity` 的双阱 $\phi_0(x) = (x^2 - 1)^2$（那里的函数 $\phi$ 去掉其倾斜 $x/2$）不是凸的。找出它的凸包络 $\phi_0^{**}$ 以及使 $\phi_0^{**} < \phi_0$ 的集合。
 
-   *Adapted from Boyd and Vandenberghe,
-   [Convex Optimization](https://web.stanford.edu/~boyd/cvxbook/),
-   Examples 3.22 and 3.26.*
+   *改编自 Boyd 与 Vandenberghe 的
+   [Convex Optimization](https://web.stanford.edu/~boyd/cvxbook/)，
+   例 3.22 与 3.26。*
    :exlabel:`ex_mdl-convexity-conjugate-pairs`
 
-1. **Maximum entropy and temperature.** The entropy of a probability vector
-   $\mathbf{p} \in \mathbb{R}^n$ is $H(\mathbf{p}) = -\sum_i p_i \log p_i$.
-   This exercise derives the softmax from the constraint side.
-    1. Maximize $H$ subject to $\sum_i p_i = 1$ with one Lagrange
-       multiplier, ignoring the sign constraints $p_i \ge 0$. Show that the
-       only stationary point is the uniform distribution. Why does ignoring
-       the sign constraints not change the answer?
-    1. Fix scores $s_1, \ldots, s_n$, not all equal, and a target $\bar s$
-       strictly between $\min_i s_i$ and $\max_i s_i$, and add the constraint
-       $\sum_i p_i s_i = \bar s$. Show that the maximizer is
-       $\mathbf{p} = \mathrm{softmax}(\beta\mathbf{s})$ for a scalar $\beta$
-       determined by the multiplier of the score constraint. Show that the
-       mean score under $\mathrm{softmax}(\beta\mathbf{s})$ increases strictly
-       with $\beta$, so that exactly one $\beta$ meets the target.
-    1. Let $H^\star(\bar s)$ be the maximal entropy. Show that
-       $\mathrm{d}H^\star / \mathrm{d}\bar s = -\beta$, so that the multiplier
-       prices the score constraint as the multiplier of
-       :numref:`subsec_mdl-closest-point` prices the offset $b$. For which
-       targets $\bar s$ is $\beta$ negative? What happens to the softmax
-       temperature $1/\beta$ as $\bar s$ approaches $\max_i s_i$?
+1. **最大熵与温度。** 概率向量 $\mathbf{p} \in \mathbb{R}^n$ 的熵是 $H(\mathbf{p}) = -\sum_i p_i \log p_i$。本题从约束一侧导出 softmax。
+    1. 在 $\sum_i p_i = 1$ 的约束下用一个拉格朗日乘子极大化 $H$，忽略符号约束 $p_i \ge 0$。证明唯一的驻点是均匀分布（uniform distribution）。为什么忽略符号约束不改变答案？
+    1. 固定得分 $s_1, \ldots, s_n$，不全相等，以及一个严格介于 $\min_i s_i$ 与 $\max_i s_i$ 之间的目标 $\bar s$，并加上约束 $\sum_i p_i s_i = \bar s$。证明极大值点是 $\mathbf{p} = \mathrm{softmax}(\beta\mathbf{s})$，其中标量 $\beta$ 由得分约束的乘子确定。证明 $\mathrm{softmax}(\beta\mathbf{s})$ 下的平均得分随 $\beta$ 严格递增，因此恰好有一个 $\beta$ 满足目标。
+    1. 令 $H^\star(\bar s)$ 为最大熵。证明 $\mathrm{d}H^\star / \mathrm{d}\bar s = -\beta$，因此该乘子给得分约束定价，正如 :numref:`subsec_mdl-closest-point` 的乘子给偏移 $b$ 定价。对哪些目标 $\bar s$，$\beta$ 为负？当 $\bar s$ 接近 $\max_i s_i$ 时，softmax 温度 $1/\beta$ 会发生什么？
    :exlabel:`ex_mdl-lagrangian-duality-max-entropy`
 
-1. **A dual certificate for $\ell_1$ minimization.** Basis pursuit,
+1. **$\ell_1$ 极小化的一个对偶证书。** 基追踪（basis pursuit），
 
    $$\min_{\mathbf{x}}\; \|\mathbf{x}\|_1 \quad \textrm{subject to} \quad \mathbf{A}\mathbf{x} = \mathbf{b},$$
 
-   with $\mathbf{A} \in \mathbb{R}^{m \times n}$ and $m < n$, selects a sparse
-   solution of an underdetermined linear system. Its constraints are affine,
-   so Slater's condition needs only a feasible point and gives
-   $d^\star = p^\star$ whenever the system has a solution. The conjugate of
-   $\|\cdot\|_1$ is the indicator of the box
-   $\{\mathbf{y} : \|\mathbf{y}\|_\infty \le 1\}$.
-    1. Use the equality form of :eqref:`eq_mdl-opt-dual-conjugate` to show
-       that, after replacing $\boldsymbol{\nu}$ by $-\boldsymbol{\nu}$, the
-       dual problem is $\max_{\boldsymbol{\nu}} \mathbf{b}^\top \boldsymbol{\nu}$
-       subject to $\|\mathbf{A}^\top \boldsymbol{\nu}\|_\infty \le 1$.
-    1. Solve both problems by hand for $\mathbf{A} = (1\;\; 2)$ and $b = 2$,
-       and check $d^\star = p^\star$.
-    1. Let $\mathbf{x}^\star$ and $\boldsymbol{\nu}^\star$ be optimal. Show
-       that $x_i^\star = 0$ wherever
-       $|(\mathbf{A}^\top \boldsymbol{\nu}^\star)_i| < 1$, and that
-       $(\mathbf{A}^\top \boldsymbol{\nu}^\star)_i = \mathrm{sign}(x_i^\star)$
-       wherever $x_i^\star \neq 0$. A candidate $\mathbf{x}$ with
-       $\mathbf{A}\mathbf{x} = \mathbf{b}$ is given. Which conditions must a
-       vector $\boldsymbol{\nu}$ satisfy to certify that $\mathbf{x}$ is
-       optimal without solving the problem?
+   其中 $\mathbf{A} \in \mathbb{R}^{m \times n}$ 且 $m < n$，为一个欠定线性方程组选取一个稀疏解。它的约束是仿射的，因此 Slater 条件只需要一个可行点，并且每当方程组有解时给出 $d^\star = p^\star$。$\|\cdot\|_1$ 的共轭是盒子 $\{\mathbf{y} : \|\mathbf{y}\|_\infty \le 1\}$ 的指示函数。
+    1. 用 :eqref:`eq_mdl-opt-dual-conjugate` 的等式形式证明，在把 $\boldsymbol{\nu}$ 换成 $-\boldsymbol{\nu}$ 之后，对偶问题是在 $\|\mathbf{A}^\top \boldsymbol{\nu}\|_\infty \le 1$ 的约束下 $\max_{\boldsymbol{\nu}} \mathbf{b}^\top \boldsymbol{\nu}$。
+    1. 对 $\mathbf{A} = (1\;\; 2)$ 与 $b = 2$ 手算求解两个问题，并检验 $d^\star = p^\star$。
+    1. 设 $\mathbf{x}^\star$ 与 $\boldsymbol{\nu}^\star$ 最优。证明在 $|(\mathbf{A}^\top \boldsymbol{\nu}^\star)_i| < 1$ 之处 $x_i^\star = 0$，并且在 $x_i^\star \neq 0$ 之处 $(\mathbf{A}^\top \boldsymbol{\nu}^\star)_i = \mathrm{sign}(x_i^\star)$。给定一个满足 $\mathbf{A}\mathbf{x} = \mathbf{b}$ 的候选 $\mathbf{x}$。一个向量 $\boldsymbol{\nu}$ 必须满足哪些条件，才能在不解问题的情况下认证 $\mathbf{x}$ 是最优的？
 
-1. **Support vectors and the dual value.** For the offset-folded SVM dual
-   :eqref:`eq_mdl-opt-svm-dual-folded`, let $\boldsymbol{\alpha}^\star$ be
-   optimal and
-   $\tilde{\mathbf{w}}^\star = \sum_i \alpha_i^\star y_i \tilde{\mathbf{x}}_i$.
-    1. Show that $\sum_i \alpha_i^\star = \|\tilde{\mathbf{w}}^\star\|^2$ by
-       writing the KKT conditions of the dual over the orthant. Conclude that
-       the dual optimal value equals the primal value
-       $\tfrac12 \|\tilde{\mathbf{w}}^\star\|^2$.
-    1. Show that deleting a training point with $\alpha_j^\star = 0$ leaves
-       the remaining multipliers optimal for the smaller problem and leaves
-       $\tilde{\mathbf{w}}^\star$ unchanged. In leave-one-out validation, each
-       of the $n$ points is classified by the SVM trained on the other
-       $n - 1$ points. Conclude that the leave-one-out error rate is at most
-       the fraction of points with $\alpha_i^\star > 0$, for every optimal
-       $\boldsymbol{\alpha}^\star$. Which optimal $\boldsymbol{\alpha}^\star$
-       gives the best bound?
-    1. [code] The matrix $\mathbf{Q}$ of the SVM cell has rank $3$. Let $S$
-       be the four indices with $\alpha_i^\star > 0$ and $\mathbf{G}_S$ the
-       corresponding rows of `G`. Find a nonzero $\mathbf{d} \in \mathbb{R}^4$
-       with $\mathbf{G}_S^\top\mathbf{d} = \mathbf{0}$ (use `np.linalg.svd` of
-       $\mathbf{G}_S^\top$), and move $\boldsymbol{\alpha}^\star_S + t\mathbf{d}$ in
-       each direction until a coordinate reaches zero. Verify that both
-       endpoints are dual feasible, have dual value $\tfrac{41}{98}$, and give
-       the same $\tilde{\mathbf{w}}^\star$. Which margin-$1$ point has
-       $\alpha_i = 0$ at each endpoint? What does this say about reading
-       "support vector" off the multipliers? (You should find the endpoints
-       $(0, 0.204, 0, 0, 0, 0.192, 0, 0.441)$ and
-       $(0.204, 0, 0, 0, 0, 0.273, 0, 0.359)$.)
+1. **支持向量与对偶值。** 对折进偏移的 SVM 对偶 :eqref:`eq_mdl-opt-svm-dual-folded`，设 $\boldsymbol{\alpha}^\star$ 最优，并且 $\tilde{\mathbf{w}}^\star = \sum_i \alpha_i^\star y_i \tilde{\mathbf{x}}_i$。
+    1. 通过写出对偶在卦限上的 KKT 条件，证明 $\sum_i \alpha_i^\star = \|\tilde{\mathbf{w}}^\star\|^2$。由此得出对偶最优值等于原值 $\tfrac12 \|\tilde{\mathbf{w}}^\star\|^2$。
+    1. 证明删去一个 $\alpha_j^\star = 0$ 的训练点，使剩余乘子对更小的问题仍然最优，并且使 $\tilde{\mathbf{w}}^\star$ 不变。在留一验证（leave-one-out validation）里，$n$ 个点中的每一个都由在另外 $n - 1$ 个点上训练的 SVM 来分类。由此得出，对每一个最优的 $\boldsymbol{\alpha}^\star$，留一错误率至多是 $\alpha_i^\star > 0$ 的点所占的比例。哪一个最优的 $\boldsymbol{\alpha}^\star$ 给出最好的界？
+    1. [code] SVM 单元的矩阵 $\mathbf{Q}$ 的秩为 $3$。令 $S$ 为 $\alpha_i^\star > 0$ 的四个指标，并令 $\mathbf{G}_S$ 为 `G` 的相应行。找出一个非零的 $\mathbf{d} \in \mathbb{R}^4$，使得 $\mathbf{G}_S^\top\mathbf{d} = \mathbf{0}$（用 $\mathbf{G}_S^\top$ 的 `np.linalg.svd`），并沿每个方向移动 $\boldsymbol{\alpha}^\star_S + t\mathbf{d}$，直到一个坐标到达零。验证两个端点都是对偶可行的，对偶值为 $\tfrac{41}{98}$，并且给出相同的 $\tilde{\mathbf{w}}^\star$。在每一个端点，哪一个间隔为 $1$ 的点有 $\alpha_i = 0$？这对从乘子读出“支持向量”说明了什么？（你应当找到端点 $(0, 0.204, 0, 0, 0, 0.192, 0, 0.441)$ 与 $(0.204, 0, 0, 0, 0, 0.273, 0, 0.359)$。）
    :exlabel:`ex_mdl-constrained-optimization-duality-offset-folded-svm-dual`
 
-1. [code] **Gradient descent--ascent.** ● Primal--dual methods and GAN
-   training update the minimizing variable by gradient descent and the
-   maximizing variable by gradient ascent at the same time.
-    1. For the bilinear game $\min_x \max_y\, xy$, whose saddle point is the
-       origin, write simultaneous descent--ascent,
-       $x \leftarrow x - \eta y$ and $y \leftarrow y + \eta x$, as a linear
-       map. Show that every nonzero start spirals away from the saddle for
-       every $\eta > 0$. Show that the alternating version, in which the
-       $y$-update uses the new $x$, is a linear map with determinant $1$.
-       What do its iterates do for $\eta < 2$?
-    1. Run simultaneous descent--ascent on the Lagrangian
-       $\mathcal{L}(\mathbf{x}, \nu) = \tfrac12\mathbf{x}^\top \mathbf{x} + \nu(\mathbf{a}^\top \mathbf{x} - b)$
-       of the closest-point problem of :numref:`subsec_mdl-closest-point`, here
-       with $\mathbf{a} = (1, 2)$, $b = 1$, and the start
-       $\mathbf{x} = \mathbf{0}$, $\nu = 0$. Find the step sizes for which the
-       iterates converge to
-       $(\mathbf{x}^\star, \nu^\star)$. Derive them from the eigenvalues of
-       the update acting on the pair
-       $(\mathbf{a}^\top \mathbf{x} / \|\mathbf{a}\|, \nu)$ and on the
-       components of $\mathbf{x}$ orthogonal to $\mathbf{a}$.
-    1. Add $\tfrac{\epsilon}{2} x^2$ with $0 < \epsilon \le 2$ to the
-       objective of the bilinear game. For which step sizes does simultaneous
-       descent--ascent converge now? Which term of the Lagrangian of the
-       previous part plays the role of $\epsilon$?
+1. [code] **梯度下降–上升。** ● 原–对偶方法与 GAN 训练同时用梯度下降更新极小化变量、用梯度上升更新极大化变量。
+    1. 对双线性博弈 $\min_x \max_y\, xy$，其鞍点是原点，把同时的下降–上升 $x \leftarrow x - \eta y$ 与 $y \leftarrow y + \eta x$ 写成一个线性映射。证明对每一个 $\eta > 0$，每一个非零起点都从鞍点向外盘旋。证明交替版本——其中 $y$ 的更新使用新的 $x$——是一个行列式为 $1$ 的线性映射。对 $\eta < 2$，它的迭代做什么？
+    1. 在 :numref:`subsec_mdl-closest-point` 的最近点问题的拉格朗日函数 $\mathcal{L}(\mathbf{x}, \nu) = \tfrac12\mathbf{x}^\top \mathbf{x} + \nu(\mathbf{a}^\top \mathbf{x} - b)$ 上运行同时的下降–上升，这里 $\mathbf{a} = (1, 2)$、$b = 1$，起点为 $\mathbf{x} = \mathbf{0}$、$\nu = 0$。找出使迭代收敛到 $(\mathbf{x}^\star, \nu^\star)$ 的步长。从作用在对 $(\mathbf{a}^\top \mathbf{x} / \|\mathbf{a}\|, \nu)$ 以及 $\mathbf{x}$ 正交于 $\mathbf{a}$ 的分量上的更新的特征值导出它们。
+    1. 给双线性博弈的目标加上 $\tfrac{\epsilon}{2} x^2$，其中 $0 < \epsilon \le 2$。现在对哪些步长，同时的下降–上升收敛？前一部分拉格朗日函数的哪一项扮演 $\epsilon$ 的角色？
    :exlabel:`ex_mdl-lagrangian-duality-descent-ascent`
 
-1. [code] **Penalty versus constraint without convexity.** ● For a convex
-   loss, :numref:`subsec_mdl-weight-decay-duality` shows that weight decay and
-   a norm constraint trace the same solutions. Take instead the nonconvex
-   one-dimensional loss $\ell(w) = (w - 1)^2 (w - 3)^2 - w$, whose local
-   minima lie near $w = 1.16$ and $w = 3.11$.
-    1. On a fine grid of $w$, compute the penalized minimizers
-       $w_\lambda = \mathrm{argmin}_w\, \ell(w) + \tfrac\lambda2 w^2$ for
-       $\lambda$ on a logarithmic grid, and the constrained optimum
-       $p^\star(r) = \min \{\ell(w) : w^2 \le r^2\}$ for $r \in [0, 3.2]$. Plot
-       the points $(w_\lambda^2, \ell(w_\lambda))$ on top of the curve
-       $(r^2, p^\star(r))$. Which budgets $r$ are never the norm $|w_\lambda|$
-       of a penalized minimizer?
-    1. Show that $w_\lambda$ minimizes $\ell(w) + \tfrac\lambda2 w^2$ if and
-       only if the line of slope $-\tfrac\lambda2$ through
-       $(w_\lambda^2, \ell(w_\lambda))$ lies below every point of the set
-       $\{(w^2, \ell(w)) : w \in \mathbb{R}\}$. Use this and the
-       supporting-line picture of :numref:`fig_mdl-opt-primal-dual-gap` to
-       explain the missing budgets.
-    1. Pick a budget $r$ in the missing range at which the constraint is
-       active. Compute the KKT multiplier $\lambda$ of the constrained
-       solution, with the constraint written $\tfrac12 w^2 \le \tfrac12 r^2$
-       as in the text, and find a point where the penalized objective with this
-       $\lambda$ is lower. Compute the duality gap $p^\star(r) - d^\star(r)$
-       of the constrained problem.
+1. [code] **没有凸性时的惩罚对约束。** ● 对一个凸损失，:numref:`subsec_mdl-weight-decay-duality` 表明权重衰减与范数约束描出相同的解。改为取非凸的一维损失 $\ell(w) = (w - 1)^2 (w - 3)^2 - w$，其局部极小值位于 $w = 1.16$ 与 $w = 3.11$ 附近。
+    1. 在 $w$ 的一张细网格上，对对数网格上的 $\lambda$ 计算惩罚极小值点 $w_\lambda = \mathrm{argmin}_w\, \ell(w) + \tfrac\lambda2 w^2$，并对 $r \in [0, 3.2]$ 计算约束最优值 $p^\star(r) = \min \{\ell(w) : w^2 \le r^2\}$。把点 $(w_\lambda^2, \ell(w_\lambda))$ 画在曲线 $(r^2, p^\star(r))$ 之上。哪些预算 $r$ 从来不是某个惩罚极小值点的范数 $|w_\lambda|$？
+    1. 证明 $w_\lambda$ 极小化 $\ell(w) + \tfrac\lambda2 w^2$，当且仅当过 $(w_\lambda^2, \ell(w_\lambda))$、斜率为 $-\tfrac\lambda2$ 的直线位于集合 $\{(w^2, \ell(w)) : w \in \mathbb{R}\}$ 的每一点之下。用这一点以及 :numref:`fig_mdl-opt-primal-dual-gap` 的支撑线图像来解释缺失的预算。
+    1. 在缺失范围内选取一个约束起作用的预算 $r$。计算约束解的 KKT 乘子 $\lambda$，约束写成 $\tfrac12 w^2 \le \tfrac12 r^2$，如正文那样，并找出一个点，使带有这个 $\lambda$ 的惩罚目标更低。计算约束问题的对偶间隙 $p^\star(r) - d^\star(r)$。
    :exlabel:`ex_mdl-lagrangian-duality-penalty-nonconvex`
 
-1. [extended] **Entropic optimal transport.** ●● Given probability vectors
-   $\mathbf{p} \in \mathbb{R}^n$ and $\mathbf{r} \in \mathbb{R}^m$ and a cost
-   matrix $\mathbf{C} \in \mathbb{R}^{n \times m}$, optimal transport finds
-   the cheapest plan $\boldsymbol{\Gamma}$ that moves the mass $\mathbf{p}$ to
-   the mass $\mathbf{r}$,
+1. [extended] **熵正则最优传输。** ●● 给定概率向量 $\mathbf{p} \in \mathbb{R}^n$ 与 $\mathbf{r} \in \mathbb{R}^m$ 以及代价矩阵 $\mathbf{C} \in \mathbb{R}^{n \times m}$，最优传输（optimal transport, OT）找出把质量 $\mathbf{p}$ 移到质量 $\mathbf{r}$ 的最便宜计划 $\boldsymbol{\Gamma}$，
 
    $$\mathrm{OT} = \min_{\boldsymbol{\Gamma} \ge 0}\; \sum_{i,j} C_{ij} \Gamma_{ij} \quad \textrm{subject to} \quad \boldsymbol{\Gamma} \mathbf{1} = \mathbf{p}, \;\; \boldsymbol{\Gamma}^\top \mathbf{1} = \mathbf{r},$$
 
-   a linear program with $nm$ variables. Entropic regularization
-   :cite:`Cuturi.2013` adds $\varepsilon \sum_{i,j} \Gamma_{ij} (\log \Gamma_{ij} - 1)$
-   to the objective, with $\varepsilon > 0$; let $\boldsymbol{\Gamma}_\varepsilon$
-   be the regularized optimum. Its solution by Sinkhorn iterations is used to
-   compare distributions :cite:`Peyre.Cuturi.2019`.
-    1. Form the Lagrangian with the terms
-       $\boldsymbol{\phi}^\top (\mathbf{p} - \boldsymbol{\Gamma} \mathbf{1}) + \boldsymbol{\psi}^\top (\mathbf{r} - \boldsymbol{\Gamma}^\top \mathbf{1})$
-       for the marginal constraints. Show that
-       $\boldsymbol{\Gamma}_\varepsilon = \mathrm{diag}(\mathbf{u})\, \mathbf{K}\, \mathrm{diag}(\mathbf{v})$
-       with $K_{ij} = e^{-C_{ij} / \varepsilon}$, $u_i = e^{\phi_i / \varepsilon}$,
-       and $v_j = e^{\psi_j / \varepsilon}$. Why can the sign constraints
-       $\Gamma_{ij} \ge 0$ be left out of the Lagrangian?
-    1. Show that the dual function is
+   这是一个有 $nm$ 个变量的线性规划。熵正则化（entropic regularization） :cite:`Cuturi.2013` 给目标加上 $\varepsilon \sum_{i,j} \Gamma_{ij} (\log \Gamma_{ij} - 1)$，其中 $\varepsilon > 0$；令 $\boldsymbol{\Gamma}_\varepsilon$ 为正则化最优。它由 Sinkhorn 迭代求解，用来比较分布 :cite:`Peyre.Cuturi.2019`。
+    1. 用边缘约束的项 $\boldsymbol{\phi}^\top (\mathbf{p} - \boldsymbol{\Gamma} \mathbf{1}) + \boldsymbol{\psi}^\top (\mathbf{r} - \boldsymbol{\Gamma}^\top \mathbf{1})$ 形成拉格朗日函数。证明 $\boldsymbol{\Gamma}_\varepsilon = \mathrm{diag}(\mathbf{u})\, \mathbf{K}\, \mathrm{diag}(\mathbf{v})$，其中 $K_{ij} = e^{-C_{ij} / \varepsilon}$、$u_i = e^{\phi_i / \varepsilon}$，以及 $v_j = e^{\psi_j / \varepsilon}$。为什么符号约束 $\Gamma_{ij} \ge 0$ 可以留在拉格朗日函数之外？
+    1. 证明对偶函数是
 
        $$q(\boldsymbol{\phi}, \boldsymbol{\psi}) = \mathbf{p}^\top \boldsymbol{\phi} + \mathbf{r}^\top \boldsymbol{\psi} - \varepsilon \sum_{i,j} e^{(\phi_i + \psi_j - C_{ij}) / \varepsilon},$$
 
-       and that maximizing it exactly over $\boldsymbol{\phi}$ with
-       $\boldsymbol{\psi}$ fixed gives the Sinkhorn update
-       $\mathbf{u} = \mathbf{p} / (\mathbf{K} \mathbf{v})$, elementwise.
-       Conclude that Sinkhorn's algorithm is block-coordinate ascent on a
-       concave function and that its dual value never decreases. Why is every
-       dual value a lower bound on $\mathrm{OT}$?
-    1. Let $H(\boldsymbol{\Gamma}) = -\sum_{i,j} \Gamma_{ij} \log \Gamma_{ij}$,
-       and grant that every feasible plan satisfies
-       $\max(H(\mathbf{p}), H(\mathbf{r})) \le H(\boldsymbol{\Gamma}) \le H(\mathbf{p}) + H(\mathbf{r})$.
-       Show that
-       $0 \le \sum_{i,j} C_{ij} (\boldsymbol{\Gamma}_\varepsilon)_{ij} - \mathrm{OT} \le \varepsilon \min(H(\mathbf{p}), H(\mathbf{r}))$.
-    1. Let the costs lie in $[0, 1]$. In float64, $e^{-x}$ rounds to zero
-       for $x$ above about $745$. For which $\varepsilon$ can entries of
-       $\mathbf{K}$ vanish, and what then happens to the multiplicative
-       updates $\mathbf{u} = \mathbf{p} / (\mathbf{K}\mathbf{v})$? Explain why
-       updating $\boldsymbol{\phi}$ and $\boldsymbol{\psi}$ directly, with a
-       log-sum-exp in place of the products with $\mathbf{K}$, avoids the
-       problem.
+       并且在 $\boldsymbol{\psi}$ 固定时对 $\boldsymbol{\phi}$ 精确极大化它，给出 Sinkhorn 更新 $\mathbf{u} = \mathbf{p} / (\mathbf{K} \mathbf{v})$，逐元素。由此得出 Sinkhorn 算法是在一个凹函数上的分块坐标上升（block-coordinate ascent），并且它的对偶值从不下降。为什么每一个对偶值都是 $\mathrm{OT}$ 的一个下界？
+    1. 令 $H(\boldsymbol{\Gamma}) = -\sum_{i,j} \Gamma_{ij} \log \Gamma_{ij}$，并承认每一个可行计划满足 $\max(H(\mathbf{p}), H(\mathbf{r})) \le H(\boldsymbol{\Gamma}) \le H(\mathbf{p}) + H(\mathbf{r})$。证明 $0 \le \sum_{i,j} C_{ij} (\boldsymbol{\Gamma}_\varepsilon)_{ij} - \mathrm{OT} \le \varepsilon \min(H(\mathbf{p}), H(\mathbf{r}))$。
+    1. 令代价位于 $[0, 1]$。在 float64 里，对大约高于 $745$ 的 $x$，$e^{-x}$ 舍入到零。对哪些 $\varepsilon$，$\mathbf{K}$ 的元素可以消失，那时乘法更新 $\mathbf{u} = \mathbf{p} / (\mathbf{K}\mathbf{v})$ 会发生什么？解释为什么直接更新 $\boldsymbol{\phi}$ 与 $\boldsymbol{\psi}$，用对数和指数取代与 $\mathbf{K}$ 的乘积，可以避开这个问题。
    :exlabel:`ex_mdl-lagrangian-duality-entropic-ot`
 
-1. [code] **The dual of ridge regression.** Write
-   $\min_{\mathbf{w}}\tfrac12\|\mathbf{A}\mathbf{w} - \mathbf{b}\|^2 + \tfrac\lambda2\|\mathbf{w}\|^2$,
-   with $\mathbf{A} \in \mathbb{R}^{n \times d}$, as
-   $\min_{\mathbf{w}, \mathbf{z}}\tfrac12\|\mathbf{z}\|^2 + \tfrac\lambda2\|\mathbf{w}\|^2$
-   subject to $\mathbf{A}\mathbf{w} - \mathbf{b} - \mathbf{z} = \mathbf{0}$,
-   with multiplier $\boldsymbol{\alpha} \in \mathbb{R}^n$.
-    1. Minimize the Lagrangian over $\mathbf{z}$ and $\mathbf{w}$ to get
-       $\mathbf{z} = \boldsymbol{\alpha}$, $\mathbf{w} = -\mathbf{A}^\top\boldsymbol{\alpha}/\lambda$,
-       and the dual function
-       $q(\boldsymbol{\alpha}) = -\tfrac12\|\boldsymbol{\alpha}\|^2 - \tfrac1{2\lambda}\boldsymbol{\alpha}^\top\mathbf{A}\mathbf{A}^\top\boldsymbol{\alpha} - \mathbf{b}^\top\boldsymbol{\alpha}$.
-       Why does strong duality hold?
-    1. Maximize $q$ to get
-       $\boldsymbol{\alpha}^\star = -\lambda(\mathbf{A}\mathbf{A}^\top + \lambda\mathbf{I})^{-1}\mathbf{b}$
-       and
-       $\mathbf{w}^\star = \mathbf{A}^\top(\mathbf{A}\mathbf{A}^\top + \lambda\mathbf{I})^{-1}\mathbf{b}$.
-       Explain why the solution is a combination of the rows of $\mathbf{A}$,
-       as the SVM weight vector is a combination of the data points, and why
-       the data enter only through $\mathbf{A}\mathbf{A}^\top$.
-    1. For $n = 20$ examples and $d = 50$ features, verify numerically that
-       the primal solve
-       $(\mathbf{A}^\top\mathbf{A} + \lambda\mathbf{I})\mathbf{w} = \mathbf{A}^\top\mathbf{b}$
-       and the dual formula agree to about $10^{-14}$, and that the primal and
-       dual values coincide. Which solve is cheaper when $n \ll d$? What does
-       replacing $\mathbf{A}\mathbf{A}^\top$ by a kernel matrix give?
+1. [code] **岭回归的对偶。** 把 $\min_{\mathbf{w}}\tfrac12\|\mathbf{A}\mathbf{w} - \mathbf{b}\|^2 + \tfrac\lambda2\|\mathbf{w}\|^2$，其中 $\mathbf{A} \in \mathbb{R}^{n \times d}$，写成在 $\mathbf{A}\mathbf{w} - \mathbf{b} - \mathbf{z} = \mathbf{0}$ 的约束下 $\min_{\mathbf{w}, \mathbf{z}}\tfrac12\|\mathbf{z}\|^2 + \tfrac\lambda2\|\mathbf{w}\|^2$，乘子为 $\boldsymbol{\alpha} \in \mathbb{R}^n$。
+    1. 在 $\mathbf{z}$ 与 $\mathbf{w}$ 上极小化拉格朗日函数，得到 $\mathbf{z} = \boldsymbol{\alpha}$、$\mathbf{w} = -\mathbf{A}^\top\boldsymbol{\alpha}/\lambda$，以及对偶函数 $q(\boldsymbol{\alpha}) = -\tfrac12\|\boldsymbol{\alpha}\|^2 - \tfrac1{2\lambda}\boldsymbol{\alpha}^\top\mathbf{A}\mathbf{A}^\top\boldsymbol{\alpha} - \mathbf{b}^\top\boldsymbol{\alpha}$。为什么强对偶成立？
+    1. 极大化 $q$ 得到 $\boldsymbol{\alpha}^\star = -\lambda(\mathbf{A}\mathbf{A}^\top + \lambda\mathbf{I})^{-1}\mathbf{b}$ 与 $\mathbf{w}^\star = \mathbf{A}^\top(\mathbf{A}\mathbf{A}^\top + \lambda\mathbf{I})^{-1}\mathbf{b}$。解释为什么解是 $\mathbf{A}$ 的行的组合，正如 SVM 权重向量是数据点的组合，以及为什么数据只通过 $\mathbf{A}\mathbf{A}^\top$ 进入。
+    1. 对 $n = 20$ 个样本与 $d = 50$ 个特征，数值上验证原求解 $(\mathbf{A}^\top\mathbf{A} + \lambda\mathbf{I})\mathbf{w} = \mathbf{A}^\top\mathbf{b}$ 与对偶公式相符到大约 $10^{-14}$，并且原值与对偶值重合。当 $n \ll d$ 时哪一种求解更便宜？把 $\mathbf{A}\mathbf{A}^\top$ 换成一个核矩阵给出什么？
    :exlabel:`ex_mdl-lagrangian-duality-ridge-dual`
 
-[Discussions](https://d2l.discourse.group/t/36860)
+[讨论](https://d2l.discourse.group/t/36860)
 
 <!-- slides -->
 
@@ -1592,19 +691,19 @@ minimizing $-x^2$ on $[0, 1]$ subject to $x \le \tfrac12$.
 ::: {.cover}
 [Dive into Deep Learning · §35.7]{.kicker}
 
-Duality<br>**Lagrange dual function · weak & strong duality · Slater's condition · shadow prices · Fenchel conjugates · SVM & water-filling**
+对偶<br>**拉格朗日对偶函数 · 弱对偶与强对偶 · Slater 条件 · 影子价格 · Fenchel 共轭 · 支持向量机与注水**
 :::
 :::
 
-::: {.slide title="Certifying Optimality When the Gradient Is Nonzero"}
-[Motivation]{.kicker}
+::: {.slide title="当梯度非零时认证最优性（Certifying Optimality When the Gradient Is Nonzero）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-Suppose an iterative solver for $\min_{\|\mathbf{x}\|_2 \le 1}\tfrac12\|\mathbf{x} - \mathbf{x}_0\|_2^2$ ($\mathbf{x}_0 = (3, 4)$) halts at feasible $\mathbf{x} = (0.55, 0.835)$ with $f(\mathbf{x}) = 8.01 \ge p^\star$:
+假设 $\min_{\|\mathbf{x}\|_2 \le 1}\tfrac12\|\mathbf{x} - \mathbf{x}_0\|_2^2$（$\mathbf{x}_0 = (3, 4)$）的一个迭代求解器停在可行点 $\mathbf{x} = (0.55, 0.835)$，且 $f(\mathbf{x}) = 8.01 \ge p^\star$：
 
-- **Why unconstrained checks fail:** At the constrained optimum $\mathbf{x}^\star = (0.6, 0.8)$, $\nabla f(\mathbf{x}^\star) = (-2.4, -3.2) \neq \mathbf{0}$.
-- **Dual lower-bound certificate:** For any $\lambda \ge 0$, $\lambda g(\mathbf{x}) \le 0$ on the disk, so minimizing $f(\mathbf{x}) + \lambda g(\mathbf{x})$ over all of $\mathbb{R}^2$ certifies an ironclad lower bound $q(\lambda) \le p^\star$.
+- **为什么无约束检验失效：** 在约束最优 $\mathbf{x}^\star = (0.6, 0.8)$ 处，$\nabla f(\mathbf{x}^\star) = (-2.4, -3.2) \neq \mathbf{0}$。
+- **对偶下界证书：** 对任何 $\lambda \ge 0$，在圆盘上 $\lambda g(\mathbf{x}) \le 0$，因此在整个 $\mathbb{R}^2$ 上极小化 $f(\mathbf{x}) + \lambda g(\mathbf{x})$ 认证一个铁定的下界 $q(\lambda) \le p^\star$。
 :::
 
 ::: {.col .fig .big}
@@ -1613,33 +712,33 @@ Suppose an iterative solver for $\min_{\|\mathbf{x}\|_2 \le 1}\tfrac12\|\mathbf{
 :::
 :::
 
-::: {.slide title="Folding Constraints into Unconstrained Lower Bounds"}
-[The Dual Problem]{.kicker}
+::: {.slide title="把约束折进无约束下界（Folding Constraints into Unconstrained Lower Bounds）"}
+[对偶问题]{.kicker}
 
-For the clipping problem ($f(\mathbf{x}) = \tfrac12\|\mathbf{x} - \mathbf{x}_0\|^2$, $g(\mathbf{x}) = \tfrac12(\|\mathbf{x}\|^2 - 1) \le 0$, $\|\mathbf{x}_0\|^2 = 25$), fix any $\lambda \ge 0$:
+对裁剪问题（$f(\mathbf{x}) = \tfrac12\|\mathbf{x} - \mathbf{x}_0\|^2$，$g(\mathbf{x}) = \tfrac12(\|\mathbf{x}\|^2 - 1) \le 0$，$\|\mathbf{x}_0\|^2 = 25$），固定任何 $\lambda \ge 0$：
 
 $$\min_{\mathbf{x} \in \mathbb{R}^2} \big[f(\mathbf{x}) + \lambda\,g(\mathbf{x})\big] \le \min_{\|\mathbf{x}\| \le 1} \big[f(\mathbf{x}) + \underbrace{\lambda\,g(\mathbf{x})}_{\le 0}\big] \le \min_{\|\mathbf{x}\| \le 1} f(\mathbf{x}) = p^\star$$
 
-- **Closed-form unconstrained minimization:** Setting $\nabla_{\mathbf{x}}\mathcal{L}(\mathbf{x}, \lambda) = (\mathbf{x} - \mathbf{x}_0) + \lambda\mathbf{x} = \mathbf{0}$ yields the unique minimizer $\mathbf{x}(\lambda) = \frac{\mathbf{x}_0}{1 + \lambda}$.
-- **Evaluating the lower bound $q(\lambda) = \mathcal{L}(\mathbf{x}(\lambda), \lambda)$:**
+- **闭式无约束极小化：** 置 $\nabla_{\mathbf{x}}\mathcal{L}(\mathbf{x}, \lambda) = (\mathbf{x} - \mathbf{x}_0) + \lambda\mathbf{x} = \mathbf{0}$ 得到唯一极小值点 $\mathbf{x}(\lambda) = \frac{\mathbf{x}_0}{1 + \lambda}$。
+- **计算下界 $q(\lambda) = \mathcal{L}(\mathbf{x}(\lambda), \lambda)$：**
   $$q(\lambda) = \frac{25}{2}\frac{\lambda^2}{(1+\lambda)^2} + \frac{\lambda}{2}\left(\frac{25}{(1+\lambda)^2} - 1\right) = \frac{25}{2}\frac{\lambda}{1 + \lambda} - \frac{\lambda}{2}$$
-- **Tightest lower bound:** Setting $q'(\lambda) = \frac{25}{2(1+\lambda)^2} - \frac12 = 0$ selects $\lambda^\star = 4$, where $q(4) = 10 - 2 = \mathbf{8 = p^\star}$, proving immediately that $8.01$ is within $0.01$ of optimal.
+- **最紧下界：** 置 $q'(\lambda) = \frac{25}{2(1+\lambda)^2} - \frac12 = 0$ 选出 $\lambda^\star = 4$，那里 $q(4) = 10 - 2 = \mathbf{8 = p^\star}$，立刻证明 $8.01$ 与最优相差不到 $0.01$。
 :::
 
-::: {.slide title="Visualizing the Dual Function on the Unit Disk"}
-[The Dual Problem]{.kicker}
+::: {.slide title="在单位圆盘上可视化对偶函数（Visualizing the Dual Function on the Unit Disk）"}
+[对偶问题]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-Every $\lambda \ge 0$ furnishes a valid lower bound $q(\lambda) \le p^\star = 8$:
+每一个 $\lambda \ge 0$ 都提供一个有效下界 $q(\lambda) \le p^\star = 8$：
 
 | $\lambda$ | $0$ | $1$ | $2$ | $3$ | **$4$** | $5$ | $8$ |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | $q(\lambda)$ | $0.00$ | $5.75$ | $7.33$ | $7.88$ | **$8.00$** | $7.92$ | $7.11$ |
 
-- For $\lambda < 4$, $\mathbf{x}(\lambda)$ lies outside the disk ($g > 0$).
-- For $\lambda > 4$, $\mathbf{x}(\lambda)$ is pulled strictly inside ($g < 0$).
-- At $\lambda^\star = 4$, $\mathbf{x}(4) = (0.6, 0.8)$ lands on the boundary circle ($g = 0$).
+- 对 $\lambda < 4$，$\mathbf{x}(\lambda)$ 位于圆盘之外（$g > 0$）。
+- 对 $\lambda > 4$，$\mathbf{x}(\lambda)$ 被严格拉进内部（$g < 0$）。
+- 在 $\lambda^\star = 4$ 处，$\mathbf{x}(4) = (0.6, 0.8)$ 落在边界圆上（$g = 0$）。
 :::
 
 ::: {.col .fig}
@@ -1648,16 +747,16 @@ Every $\lambda \ge 0$ furnishes a valid lower bound $q(\lambda) \le p^\star = 8$
 :::
 :::
 
-::: {.slide title="The Lagrange Dual Function Is Always Concave"}
-[The Dual Problem]{.kicker}
+::: {.slide title="拉格朗日对偶函数总是凹的（The Lagrange Dual Function Is Always Concave）"}
+[对偶问题]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-The **Lagrange dual function** is the unconstrained infimum of $\mathcal{L}$ over $\mathbf{x} \in \mathcal{D}$:
+**拉格朗日对偶函数**是 $\mathcal{L}$ 在 $\mathbf{x} \in \mathcal{D}$ 上的无约束下确界：
 
 $$q(\boldsymbol{\lambda}, \boldsymbol{\nu}) = \inf_{\mathbf{x} \in \mathcal{D}}\left[f(\mathbf{x}) + \sum_{i=1}^m \lambda_i\,g_i(\mathbf{x}) + \sum_{j=1}^p \nu_j\,h_j(\mathbf{x})\right]$$
 
-- **Universal concavity:** For each fixed $\mathbf{x}$, $\mathcal{L}(\mathbf{x}, \boldsymbol{\lambda}, \boldsymbol{\nu})$ is affine in $(\boldsymbol{\lambda}, \boldsymbol{\nu})$. Because a pointwise infimum of affine lines is always concave, **$q$ is concave even when the primal is nonconvex**.
+- **普遍凹性：** 对每一个固定的 $\mathbf{x}$，$\mathcal{L}(\mathbf{x}, \boldsymbol{\lambda}, \boldsymbol{\nu})$ 在 $(\boldsymbol{\lambda}, \boldsymbol{\nu})$ 上是仿射的。因为仿射直线的逐点下确界总是凹的，**即使原问题非凸，$q$ 也是凹的**。
 :::
 
 ::: {.col .fig}
@@ -1666,25 +765,25 @@ $$q(\boldsymbol{\lambda}, \boldsymbol{\nu}) = \inf_{\mathbf{x} \in \mathcal{D}}\
 :::
 :::
 
-::: {.slide title="Weak Duality and the Duality Gap"}
-[The Dual Problem]{.kicker}
+::: {.slide title="弱对偶与对偶间隙（Weak Duality and the Duality Gap）"}
+[对偶问题]{.kicker}
 
-Maximizing the concave dual function over dual-feasible multipliers ($\boldsymbol{\lambda} \succeq \mathbf{0}$) defines the convex **dual problem**:
+在对偶可行乘子（$\boldsymbol{\lambda} \succeq \mathbf{0}$）上极大化凹的对偶函数，定义凸的**对偶问题**：
 
 $$d^\star = \sup_{\boldsymbol{\lambda} \succeq \mathbf{0},\, \boldsymbol{\nu}} q(\boldsymbol{\lambda}, \boldsymbol{\nu}) \le \inf_{\mathbf{x}\text{ feasible}} f(\mathbf{x}) = p^\star$$
 
-- **Two-line proof of Weak Duality ($d^\star \le p^\star$):** For any primal-feasible $\mathbf{x}$ ($g_i(\mathbf{x}) \le 0, h_j(\mathbf{x}) = 0$) and any dual-feasible $(\boldsymbol{\lambda} \succeq \mathbf{0}, \boldsymbol{\nu})$, every penalty term satisfies $\lambda_i g_i(\mathbf{x}) \le 0$ and $\nu_j h_j(\mathbf{x}) = 0$:
+- **弱对偶（$d^\star \le p^\star$）的两行证明：** 对任何原可行的 $\mathbf{x}$（$g_i(\mathbf{x}) \le 0, h_j(\mathbf{x}) = 0$）与任何对偶可行的 $(\boldsymbol{\lambda} \succeq \mathbf{0}, \boldsymbol{\nu})$，每一个惩罚项满足 $\lambda_i g_i(\mathbf{x}) \le 0$ 与 $\nu_j h_j(\mathbf{x}) = 0$：
   $$q(\boldsymbol{\lambda}, \boldsymbol{\nu}) = \inf_{\mathbf{z} \in \mathcal{D}}\mathcal{L}(\mathbf{z}, \boldsymbol{\lambda}, \boldsymbol{\nu}) \le \mathcal{L}(\mathbf{x}, \boldsymbol{\lambda}, \boldsymbol{\nu}) = f(\mathbf{x}) + \sum_{i=1}^m \lambda_i g_i(\mathbf{x}) + \sum_{j=1}^p \nu_j h_j(\mathbf{x}) \le f(\mathbf{x})$$
-- **Duality gap and stopping certificates:** The nonnegative difference $p^\star - d^\star \ge 0$ is the **duality gap**. Any dual-feasible pair $(\boldsymbol{\lambda}, \boldsymbol{\nu})$ immediately bounds the suboptimality of any primal-feasible candidate $\mathbf{x}$ via $f(\mathbf{x}) - p^\star \le f(\mathbf{x}) - q(\boldsymbol{\lambda}, \boldsymbol{\nu})$.
+- **对偶间隙与停止证书：** 非负差 $p^\star - d^\star \ge 0$ 是**对偶间隙**。任何对偶可行对 $(\boldsymbol{\lambda}, \boldsymbol{\nu})$ 立刻通过 $f(\mathbf{x}) - p^\star \le f(\mathbf{x}) - q(\boldsymbol{\lambda}, \boldsymbol{\nu})$ 给任何原可行候选 $\mathbf{x}$ 的次优性定界。
 :::
 
-::: {.slide title="Slater's Condition and Strong Duality"}
-[Strong Duality]{.kicker}
+::: {.slide title="Slater 条件与强对偶（Slater's Condition and Strong Duality）"}
+[强对偶]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Slater's Condition ($\Rightarrow d^\star = p^\star$):** If the primal problem is convex ($f, g_i$ convex, $h_j$ affine) and there exists a point $\bar{\mathbf{x}} \in \mathrm{relint}(\mathcal{D})$ with $g_i(\bar{\mathbf{x}}) < 0$ (for non-affine $g_i$), $g_i(\bar{\mathbf{x}}) \le 0$ (for affine $g_i$), and $h_j(\bar{\mathbf{x}}) = 0$, then **strong duality holds ($d^\star = p^\star$)** and dual optimal multipliers $(\boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$ exist.
-- **Affine shortcut:** When all inequalities are linear/affine (LPs, SVMs), mere feasibility suffices.
+- **Slater 条件（$\Rightarrow d^\star = p^\star$）：** 若原问题是凸的（$f, g_i$ 凸，$h_j$ 仿射），并且存在一点 $\bar{\mathbf{x}} \in \mathrm{relint}(\mathcal{D})$，满足 $g_i(\bar{\mathbf{x}}) < 0$（对非仿射的 $g_i$）、$g_i(\bar{\mathbf{x}}) \le 0$（对仿射的 $g_i$）以及 $h_j(\bar{\mathbf{x}}) = 0$，则**强对偶成立（$d^\star = p^\star$）**，并且对偶最优乘子 $(\boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$ 存在。
+- **仿射捷径：** 当所有不等式都是线性/仿射的（线性规划、支持向量机）时，仅仅可行性就够了。
 :::
 
 ::: {.col .fig .big}
@@ -1693,17 +792,17 @@ $$d^\star = \sup_{\boldsymbol{\lambda} \succeq \mathbf{0},\, \boldsymbol{\nu}} q
 :::
 :::
 
-::: {.slide title="Supporting-Line Geometry of Strong Duality"}
-[Strong Duality]{.kicker}
+::: {.slide title="强对偶的支撑线几何（Supporting-Line Geometry of Strong Duality）"}
+[强对偶]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-For a single inequality $g(\mathbf{x}) \le 0$, form the epigraph set of attainable constraint and objective values:
+对单独一条不等式 $g(\mathbf{x}) \le 0$，形成可达约束值与目标值的上方图集合：
 
 $$\mathcal{A} = \big\{(u, t) : u \ge g(\mathbf{x}),\; t \ge f(\mathbf{x})\text{ for some }\mathbf{x} \in \mathcal{D}\big\}$$
 
-- **Visualizing $p^\star$ and $q(\lambda)$:** $p^\star$ is the lowest height $t$ of $\mathcal{A}$ on the vertical axis $u = 0$. Evaluating $q(\lambda) = \inf_{(u,t)\in\mathcal{A}}(t + \lambda u)$ pushes a line of slope $-\lambda$ up from below until it supports $\mathcal{A}$; its intercept at $u = 0$ is $q(\lambda)$.
-- **Why convexity + Slater work:** Convexity makes $\mathcal{A}$ convex so a supporting line exists at $(0, p^\star)$; Slater's point $u = g(\bar{\mathbf{x}}) < 0$ prevents that line from being vertical.
+- **可视化 $p^\star$ 与 $q(\lambda)$：** $p^\star$ 是 $\mathcal{A}$ 在竖直轴 $u = 0$ 上的最低高度 $t$。求 $q(\lambda) = \inf_{(u,t)\in\mathcal{A}}(t + \lambda u)$ 的值，把一条斜率为 $-\lambda$ 的直线从下方向上推，直到它支撑 $\mathcal{A}$；它在 $u = 0$ 处的截距就是 $q(\lambda)$。
+- **为什么凸性 + Slater 起作用：** 凸性使 $\mathcal{A}$ 凸，从而在 $(0, p^\star)$ 处存在一条支撑线；Slater 点 $u = g(\bar{\mathbf{x}}) < 0$ 防止那条直线竖直。
 :::
 
 ::: {.col .fig}
@@ -1712,17 +811,17 @@ $$\mathcal{A} = \big\{(u, t) : u \ge g(\mathbf{x}),\; t \ge f(\mathbf{x})\text{ 
 :::
 :::
 
-::: {.slide title="Saddle Points and Min–Max Swapability"}
-[Strong Duality]{.kicker}
+::: {.slide title="鞍点与极小–极大可交换性（Saddle Points and Min–Max Swapability）"}
+[强对偶]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-Primal and dual optima are the two orders of a min–max game on $\mathcal{L}$:
+原最优与对偶最优是 $\mathcal{L}$ 上一个极小–极大博弈的两种次序：
 
 $$d^\star = \sup_{\boldsymbol{\lambda} \succeq \mathbf{0}, \boldsymbol{\nu}}\inf_{\mathbf{x} \in \mathcal{D}}\mathcal{L} \;\le\; \inf_{\mathbf{x} \in \mathcal{D}}\sup_{\boldsymbol{\lambda} \succeq \mathbf{0}, \boldsymbol{\nu}}\mathcal{L} = p^\star$$
 
-- **Saddle-point equivalence:** $d^\star = p^\star$ with attained optima holds iff $(\mathbf{x}^\star, \boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$ is a saddle point ($\mathcal{L}(\mathbf{x}^\star, \boldsymbol{\lambda}, \boldsymbol{\nu}) \le \mathcal{L}(\mathbf{x}^\star, \boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star) \le \mathcal{L}(\mathbf{x}, \boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$).
-- **KKT necessity:** Minimizing over $\mathbf{x}$ gives $\nabla_{\mathbf{x}}\mathcal{L} = \mathbf{0}$, and $d^\star = p^\star$ forces $\sum_i \lambda_i^\star g_i(\mathbf{x}^\star) = 0$.
+- **鞍点等价：** $d^\star = p^\star$ 且最优被达到，当且仅当 $(\mathbf{x}^\star, \boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$ 是一个鞍点（$\mathcal{L}(\mathbf{x}^\star, \boldsymbol{\lambda}, \boldsymbol{\nu}) \le \mathcal{L}(\mathbf{x}^\star, \boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star) \le \mathcal{L}(\mathbf{x}, \boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$）。
+- **KKT 必要性：** 在 $\mathbf{x}$ 上极小化给出 $\nabla_{\mathbf{x}}\mathcal{L} = \mathbf{0}$，并且 $d^\star = p^\star$ 迫使 $\sum_i \lambda_i^\star g_i(\mathbf{x}^\star) = 0$。
 :::
 
 ::: {.col .fig}
@@ -1731,13 +830,13 @@ $$d^\star = \sup_{\boldsymbol{\lambda} \succeq \mathbf{0}, \boldsymbol{\nu}}\inf
 :::
 :::
 
-::: {.slide title="Min–Max Games in Deep Learning: GANs and Robustness"}
-[Strong Duality]{.kicker}
+::: {.slide title="深度学习中的极小–极大博弈：GAN 与稳健性（Min–Max Games in Deep Learning: GANs and Robustness）"}
+[强对偶]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Primal recovery & dimension reduction:** When $f$ is strictly convex, $\mathbf{x}^\star = \mathrm{argmin}_{\mathbf{x}}\mathcal{L}(\mathbf{x}, \boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$ recovers the primal solution from the $n$-variable dual (e.g., kernel SVMs when $n \ll d$).
-- **GAN & adversarial rotational instability:** On a bilinear game $\min_x\max_y xy$, simultaneous gradient descent–ascent multiplies the radius by $\sqrt{1 + \eta^2} > 1$ at every step, spiraling outward unless stabilized by extragradient or damping.
+- **原解恢复与维数缩减：** 当 $f$ 严格凸时，$\mathbf{x}^\star = \mathrm{argmin}_{\mathbf{x}}\mathcal{L}(\mathbf{x}, \boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$ 从 $n$ 变量对偶恢复原解（例如，当 $n \ll d$ 时的核支持向量机）。
+- **GAN 与对抗的旋转不稳定性：** 在双线性博弈 $\min_x\max_y xy$ 上，同时的梯度下降–上升每一步把半径乘以 $\sqrt{1 + \eta^2} > 1$，向外盘旋，除非用外梯度或阻尼来稳定。
 :::
 
 ::: {.col .fig .big}
@@ -1746,30 +845,30 @@ $$d^\star = \sup_{\boldsymbol{\lambda} \succeq \mathbf{0}, \boldsymbol{\nu}}\inf
 :::
 :::
 
-::: {.slide title="Lagrange Multipliers as Shadow Prices"}
-[Sensitivity & Prices]{.kicker}
+::: {.slide title="作为影子价格的拉格朗日乘子（Lagrange Multipliers as Shadow Prices）"}
+[灵敏度与价格]{.kicker}
 
-How much does the optimal value improve if we relax the constraints to $g_i(\mathbf{x}) \le u_i$ and $h_j(\mathbf{x}) = v_j$? Let $p^\star(\mathbf{u}, \mathbf{v})$ denote the perturbed optimal value:
+如果我们把约束放松到 $g_i(\mathbf{x}) \le u_i$ 与 $h_j(\mathbf{x}) = v_j$，最优值改善多少？令 $p^\star(\mathbf{u}, \mathbf{v})$ 表示扰动最优值：
 
-- **Global sensitivity lower bound:** Under strong duality with dual optimum $(\boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$, any $\mathbf{x}$ feasible for $(\mathbf{u}, \mathbf{v})$ satisfies:
+- **全局灵敏度下界：** 在强对偶且对偶最优为 $(\boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star)$ 下，任何对 $(\mathbf{u}, \mathbf{v})$ 可行的 $\mathbf{x}$ 满足：
   $$p^\star(\mathbf{0}, \mathbf{0}) = q(\boldsymbol{\lambda}^\star, \boldsymbol{\nu}^\star) \le f(\mathbf{x}) + \sum_{i=1}^m \lambda_i^\star g_i(\mathbf{x}) + \sum_{j=1}^p \nu_j^\star h_j(\mathbf{x}) \le f(\mathbf{x}) + \boldsymbol{\lambda}^{\star\top}\mathbf{u} + \boldsymbol{\nu}^{\star\top}\mathbf{v}$$
-  Taking the infimum over perturbed-feasible $\mathbf{x}$ yields:
+  对扰动可行的 $\mathbf{x}$ 取下确界得到：
   $$p^\star(\mathbf{u}, \mathbf{v}) \ge p^\star(\mathbf{0}, \mathbf{0}) - \boldsymbol{\lambda}^{\star\top}\mathbf{u} - \boldsymbol{\nu}^{\star\top}\mathbf{v}$$
-- **Differential shadow price:** Wherever $p^\star(\mathbf{u}, \mathbf{v})$ is differentiable at $(\mathbf{0}, \mathbf{0})$,
+- **微分影子价格：** 在 $p^\star(\mathbf{u}, \mathbf{v})$ 于 $(\mathbf{0}, \mathbf{0})$ 处可微之处，
   $$\lambda_i^\star = -\frac{\partial p^\star}{\partial u_i}(\mathbf{0}, \mathbf{0}), \qquad \nu_j^\star = -\frac{\partial p^\star}{\partial v_j}(\mathbf{0}, \mathbf{0})$$
 :::
 
-::: {.slide title="Equivalence of Weight Decay and Norm Budgets"}
-[Sensitivity & Prices]{.kicker}
+::: {.slide title="权重衰减与范数预算的等价（Equivalence of Weight Decay and Norm Budgets）"}
+[灵敏度与价格]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-For convex $\ell(\mathbf{w})$, adding an $\ell_2$ penalty is path-equivalent to constraining weights to a norm ball:
+对凸的 $\ell(\mathbf{w})$，加上一个 $\ell_2$ 惩罚，在路径上等价于把权重约束到一个范数球：
 
 $$\min_{\mathbf{w}}\;\ell(\mathbf{w}) + \frac{\lambda}{2}\|\mathbf{w}\|_2^2 \;\Longleftrightarrow\; \min_{\tfrac12\|\mathbf{w}\|_2^2 \le \tfrac12 r^2}\;\ell(\mathbf{w})$$
 
-- **Identical KKT stationarity:** Both share $\nabla\ell(\mathbf{w}) + \lambda\mathbf{w} = \mathbf{0}$.
-- **Bijective correspondence:** The penalized minimizer $\mathbf{w}_\lambda$ solves the ball problem of radius $r = \|\mathbf{w}_\lambda\|_2$, and the ball multiplier satisfies $\lambda^\star = -\partial p^\star/\partial(\tfrac12 r^2)$.
+- **相同的 KKT 驻点条件：** 二者共享 $\nabla\ell(\mathbf{w}) + \lambda\mathbf{w} = \mathbf{0}$。
+- **双射对应：** 惩罚极小值点 $\mathbf{w}_\lambda$ 解出半径 $r = \|\mathbf{w}_\lambda\|_2$ 的球问题，并且球乘子满足 $\lambda^\star = -\partial p^\star/\partial(\tfrac12 r^2)$。
 :::
 
 ::: {.col .fig}
@@ -1778,29 +877,29 @@ $$\min_{\mathbf{w}}\;\ell(\mathbf{w}) + \frac{\lambda}{2}\|\mathbf{w}\|_2^2 \;\L
 :::
 :::
 
-::: {.slide title="Numerical Verification: Penalty vs. Ball Projection"}
-[Sensitivity & Prices]{.kicker}
+::: {.slide title="数值验证：惩罚对球投影（Numerical Verification: Penalty vs. Ball Projection）"}
+[灵敏度与价格]{.kicker}
 
-On a convex least-squares loss $\ell(\mathbf{w}) = \tfrac12\|\mathbf{A}\mathbf{w} - \mathbf{b}\|_2^2$ ($30 \times 5$), we solve the penalized ridge problem in closed form for $\lambda \in \{0.1, 1.0, 10.0\}$, set $r = \|\mathbf{w}_\lambda\|_2$, and run PGD on the $r$-ball:
+在一个凸最小二乘损失 $\ell(\mathbf{w}) = \tfrac12\|\mathbf{A}\mathbf{w} - \mathbf{b}\|_2^2$（$30 \times 5$）上，我们对 $\lambda \in \{0.1, 1.0, 10.0\}$ 以闭式求解惩罚岭问题，置 $r = \|\mathbf{w}_\lambda\|_2$，并在 $r$ 球上运行 PGD：
 
 @!constrained-weight-decay
 
-- PGD on the norm ball recovers the penalized solution $\mathbf{w}_\lambda$ to machine precision ($10^{-16}$), and the multiplier recovered from $-\mathbf{w}^\top\nabla\ell(\mathbf{w})/r^2$ matches $\lambda$ to all six decimal places.
+- $r$ 球上的 PGD 把惩罚解 $\mathbf{w}_\lambda$ 恢复到机器精度（$10^{-16}$），并且由 $-\mathbf{w}^\top\nabla\ell(\mathbf{w})/r^2$ 恢复的乘子与 $\lambda$ 相符到全部六位小数。
 :::
 
-::: {.slide title="The Fenchel Convex Conjugate: Supporting Lines"}
-[Convex Conjugates]{.kicker}
+::: {.slide title="Fenchel 凸共轭：支撑线（The Fenchel Convex Conjugate: Supporting Lines）"}
+[凸共轭]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-The **convex conjugate** (or Fenchel conjugate) $f^*(\mathbf{y})$ encodes a function $f(\mathbf{x})$ by the intercepts of its supporting hyperplanes of slope $\mathbf{y}$:
+**凸共轭**（或 Fenchel 共轭） $f^*(\mathbf{y})$ 用斜率为 $\mathbf{y}$ 的支撑超平面的截距来编码函数 $f(\mathbf{x})$：
 
 $$f^*(\mathbf{y}) = \sup_{\mathbf{x} \in \mathcal{D}}\big(\mathbf{y}^\top\mathbf{x} - f(\mathbf{x})\big)$$
 
-- **Always convex & biconjugacy:** $f^*$ is a pointwise supremum of affine functions of $\mathbf{y}$, hence always convex. If $f$ is proper, closed, and convex, then $f^{**} = f$.
-- **Fenchel–Young inequality ($\forall\,\mathbf{x}, \mathbf{y}$):**
+- **总是凸的，以及双共轭：** $f^*$ 是 $\mathbf{y}$ 的仿射函数的逐点上确界，因此总是凸的。若 $f$ 正常、闭且凸，则 $f^{**} = f$。
+- **Fenchel–Young 不等式（$\forall\,\mathbf{x}, \mathbf{y}$）：**
   $$\mathbf{y}^\top\mathbf{x} \le f(\mathbf{x}) + f^*(\mathbf{y})$$
-  For convex differentiable $f$, equality holds iff $\mathbf{y} = \nabla f(\mathbf{x})$.
+  对凸且可微的 $f$，等号成立当且仅当 $\mathbf{y} = \nabla f(\mathbf{x})$。
 :::
 
 ::: {.col .fig}
@@ -1809,14 +908,14 @@ $$f^*(\mathbf{y}) = \sup_{\mathbf{x} \in \mathcal{D}}\big(\mathbf{y}^\top\mathbf
 :::
 :::
 
-::: {.slide title="Four Essential Fenchel Conjugate Pairs"}
-[Convex Conjugates]{.kicker}
+::: {.slide title="四对必不可少的 Fenchel 共轭（Four Essential Fenchel Conjugate Pairs）"}
+[凸共轭]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Quadratics:** $\tfrac12\|\mathbf{x}\|_2^2$ is self-conjugate ($\tfrac12\|\mathbf{y}\|_2^2$), and $\tfrac12\mathbf{x}^\top\mathbf{A}\mathbf{x}$ ($\mathbf{A} \succ \mathbf{0}$) has conjugate $\tfrac12\mathbf{y}^\top\mathbf{A}^{-1}\mathbf{y}$.
-- **Exponential $\leftrightarrow$ entropy:** $f(x) = e^x$ has conjugate $f^*(y) = y\log y - y$ for $y > 0$ (attained at $x^\star = \log y$).
-- **$\ell_1$ penalty $\leftrightarrow$ $\ell_\infty$ box:** $f(\mathbf{x}) = \lambda\|\mathbf{x}\|_1$ has conjugate $I_{\{\|\mathbf{y}\|_\infty \le \lambda\}}(\mathbf{y})$.
+- **二次函数：** $\tfrac12\|\mathbf{x}\|_2^2$ 是自共轭的（$\tfrac12\|\mathbf{y}\|_2^2$），并且 $\tfrac12\mathbf{x}^\top\mathbf{A}\mathbf{x}$（$\mathbf{A} \succ \mathbf{0}$）的共轭是 $\tfrac12\mathbf{y}^\top\mathbf{A}^{-1}\mathbf{y}$。
+- **指数 $\leftrightarrow$ 熵：** $f(x) = e^x$ 对 $y > 0$ 的共轭是 $f^*(y) = y\log y - y$（在 $x^\star = \log y$ 处达到）。
+- **$\ell_1$ 惩罚 $\leftrightarrow$ $\ell_\infty$ 盒子：** $f(\mathbf{x}) = \lambda\|\mathbf{x}\|_1$ 的共轭是 $I_{\{\|\mathbf{y}\|_\infty \le \lambda\}}(\mathbf{y})$。
 :::
 
 ::: {.col .fig .big}
@@ -1825,29 +924,29 @@ $$f^*(\mathbf{y}) = \sup_{\mathbf{x} \in \mathcal{D}}\big(\mathbf{y}^\top\mathbf
 :::
 :::
 
-::: {.slide title="One-Line Duals of Linearly Constrained Problems"}
-[Convex Conjugates]{.kicker}
+::: {.slide title="线性约束问题的一行对偶（One-Line Duals of Linearly Constrained Problems）"}
+[凸共轭]{.kicker}
 
-For any linearly constrained problem $\min_{\mathbf{x}} f(\mathbf{x})$ subject to $\mathbf{A}\mathbf{x} \preceq \mathbf{b}$ (or $\mathbf{A}\mathbf{x} = \mathbf{b}$), the dual function $q(\boldsymbol{\lambda})$ reduces directly to the Fenchel conjugate $f^*$:
+对任何线性约束问题 $\min_{\mathbf{x}} f(\mathbf{x})$，约束为 $\mathbf{A}\mathbf{x} \preceq \mathbf{b}$（或 $\mathbf{A}\mathbf{x} = \mathbf{b}$），对偶函数 $q(\boldsymbol{\lambda})$ 直接化为 Fenchel 共轭 $f^*$：
 
 $$q(\boldsymbol{\lambda}) = \inf_{\mathbf{x}}\big[f(\mathbf{x}) + (\mathbf{A}^\top\boldsymbol{\lambda})^\top\mathbf{x}\big] - \mathbf{b}^\top\boldsymbol{\lambda} = -\sup_{\mathbf{x}}\big[(-\mathbf{A}^\top\boldsymbol{\lambda})^\top\mathbf{x} - f(\mathbf{x})\big] - \mathbf{b}^\top\boldsymbol{\lambda} = -f^*(-\mathbf{A}^\top\boldsymbol{\lambda}) - \mathbf{b}^\top\boldsymbol{\lambda}$$
 
-- **Worked example (closest point in a half-plane):** Minimize $f(\mathbf{x}) = \tfrac12\|\mathbf{x}\|_2^2$ subject to $\mathbf{a}^\top\mathbf{x} \le b$ with $\mathbf{a} = (1, 2)$ ($\|\mathbf{a}\|^2 = 5$) and $b = -1$.
-- **One-line dual via $f^*(\mathbf{y}) = \tfrac12\|\mathbf{y}\|_2^2$:**
+- **工作例子（半平面里的最近点）：** 在 $\mathbf{a}^\top\mathbf{x} \le b$ 的约束下极小化 $f(\mathbf{x}) = \tfrac12\|\mathbf{x}\|_2^2$，其中 $\mathbf{a} = (1, 2)$（$\|\mathbf{a}\|^2 = 5$）且 $b = -1$。
+- **经由 $f^*(\mathbf{y}) = \tfrac12\|\mathbf{y}\|_2^2$ 的一行对偶：**
   $$q(\lambda) = -f^*(-\lambda\mathbf{a}) - b\lambda = -\tfrac12\lambda^2\|\mathbf{a}\|_2^2 - b\lambda = \lambda - \tfrac52\lambda^2 \quad (\lambda \ge 0)$$
-- Setting $q'(\lambda) = 1 - 5\lambda = 0$ gives $\lambda^\star = \tfrac15$, $d^\star = p^\star = \tfrac{1}{10}$, and primal optimum $\mathbf{x}^\star = -\lambda^\star\mathbf{a} = (-0.2, -0.4)$.
+- 置 $q'(\lambda) = 1 - 5\lambda = 0$ 给出 $\lambda^\star = \tfrac15$、$d^\star = p^\star = \tfrac{1}{10}$，以及原最优 $\mathbf{x}^\star = -\lambda^\star\mathbf{a} = (-0.2, -0.4)$。
 :::
 
-::: {.slide title="Log-Sum-Exp and Negative Shannon Entropy"}
-[Convex Conjugates]{.kicker}
+::: {.slide title="对数和指数与负 Shannon 熵（Log-Sum-Exp and Negative Shannon Entropy）"}
+[凸共轭]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-The Fenchel conjugate of $\mathrm{lse}(\mathbf{x}) = \log\sum_{i=1}^n e^{x_i}$ is negative Shannon entropy on the probability simplex $\Delta$:
+$\mathrm{lse}(\mathbf{x}) = \log\sum_{i=1}^n e^{x_i}$ 的 Fenchel 共轭是概率单纯形 $\Delta$ 上的负 Shannon 熵：
 
 $$\mathrm{lse}^*(\mathbf{p}) = \sum_{i=1}^n p_i\log p_i = -H(\mathbf{p}) \quad (\mathbf{p} \in \Delta)$$
 
-- **Biconjugate variational law ($\mathrm{lse}^{**} = \mathrm{lse}$):** $\mathrm{lse}(\mathbf{x}) = \max_{\mathbf{p} \in \Delta}(\mathbf{p}^\top\mathbf{x} + H(\mathbf{p}))$, uniquely attained at $\mathbf{p}^\star = \mathrm{softmax}(\mathbf{x})$.
+- **双共轭变分律（$\mathrm{lse}^{**} = \mathrm{lse}$）：** $\mathrm{lse}(\mathbf{x}) = \max_{\mathbf{p} \in \Delta}(\mathbf{p}^\top\mathbf{x} + H(\mathbf{p}))$，唯一地在 $\mathbf{p}^\star = \mathrm{softmax}(\mathbf{x})$ 处达到。
 :::
 
 ::: {.col .fig}
@@ -1856,30 +955,30 @@ $$\mathrm{lse}^*(\mathbf{p}) = \sum_{i=1}^n p_i\log p_i = -H(\mathbf{p}) \quad (
 :::
 :::
 
-::: {.slide title="Deriving the Support Vector Machine (SVM) Dual"}
-[Worked Duals: SVM]{.kicker}
+::: {.slide title="导出支持向量机（SVM）对偶（Deriving the Support Vector Machine (SVM) Dual）"}
+[工作对偶：支持向量机]{.kicker}
 
-For linearly separable data $\{(\mathbf{x}_i, y_i)\}_{i=1}^n$ with $y_i \in \{\pm 1\}$, the hard-margin SVM maximizes the geometric margin $2/\|\mathbf{w}\|_2$ by solving the convex quadratic program:
+对线性可分数据 $\{(\mathbf{x}_i, y_i)\}_{i=1}^n$，其中 $y_i \in \{\pm 1\}$，硬间隔支持向量机通过求解凸二次规划来极大化几何间隔 $2/\|\mathbf{w}\|_2$：
 
 $$\min_{\mathbf{w}, b}\;\tfrac12\|\mathbf{w}\|_2^2 \quad \text{subject to} \quad g_i(\mathbf{w}, b) = 1 - y_i(\mathbf{w}^\top\mathbf{x}_i + b) \le 0, \quad i = 1, \ldots, n$$
 
-- **Forming and minimizing the Lagrangian ($\alpha_i \ge 0$):**
+- **形成并极小化拉格朗日函数（$\alpha_i \ge 0$）：**
   $$\mathcal{L}(\mathbf{w}, b, \boldsymbol{\alpha}) = \tfrac12\|\mathbf{w}\|_2^2 + \sum_{i=1}^n \alpha_i\big(1 - y_i(\mathbf{w}^\top\mathbf{x}_i + b)\big)$$
-  1. **Minimize over $b$:** $\partial_b\mathcal{L} = -\sum_{i=1}^n \alpha_i y_i = 0$ (otherwise $\inf_b \mathcal{L} = -\infty$).
-  2. **Minimize over $\mathbf{w}$:** $\nabla_{\mathbf{w}}\mathcal{L} = \mathbf{w} - \sum_{i=1}^n \alpha_i y_i \mathbf{x}_i = \mathbf{0} \implies \mathbf{w}^\star = \sum_{i=1}^n \alpha_i^\star y_i \mathbf{x}_i$.
+  1. **在 $b$ 上极小化：** $\partial_b\mathcal{L} = -\sum_{i=1}^n \alpha_i y_i = 0$（否则 $\inf_b \mathcal{L} = -\infty$）。
+  2. **在 $\mathbf{w}$ 上极小化：** $\nabla_{\mathbf{w}}\mathcal{L} = \mathbf{w} - \sum_{i=1}^n \alpha_i y_i \mathbf{x}_i = \mathbf{0} \implies \mathbf{w}^\star = \sum_{i=1}^n \alpha_i^\star y_i \mathbf{x}_i$。
 :::
 
-::: {.slide title="Support Vectors and the Kernel Trick"}
-[Worked Duals: SVM]{.kicker}
+::: {.slide title="支持向量与核技巧（Support Vectors and the Kernel Trick）"}
+[工作对偶：支持向量机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-Substituting $\mathbf{w}^\star = \sum_i \alpha_i^\star y_i \mathbf{x}_i$ and $\sum_i \alpha_i y_i = 0$ into $\mathcal{L}$ yields the **SVM Dual**:
+把 $\mathbf{w}^\star = \sum_i \alpha_i^\star y_i \mathbf{x}_i$ 与 $\sum_i \alpha_i y_i = 0$ 代入 $\mathcal{L}$，得到 **SVM 对偶**：
 
 $$\max_{\boldsymbol{\alpha} \succeq \mathbf{0},\, \sum \alpha_i y_i = 0}\;\sum_{i=1}^n \alpha_i - \frac12\sum_{i,j=1}^n \alpha_i \alpha_j\,y_i y_j\,(\mathbf{x}_i^\top\mathbf{x}_j)$$
 
-- **Support vector sparsity:** By complementary slackness, $\alpha_i^\star > 0$ only for active points on the margin $y_i(\mathbf{w}^{\star\top}\mathbf{x}_i + b^\star) = 1$.
-- **Kernel trick:** Training and prediction depend on $\mathbf{x}_i$ solely via inner products $\mathbf{x}_i^\top\mathbf{x}_j \mapsto k(\mathbf{x}_i, \mathbf{x}_j)$.
+- **支持向量稀疏性：** 由互补松弛，$\alpha_i^\star > 0$ 只对间隔 $y_i(\mathbf{w}^{\star\top}\mathbf{x}_i + b^\star) = 1$ 上的起作用点成立。
+- **核技巧：** 训练与预测只经由内积 $\mathbf{x}_i^\top\mathbf{x}_j \mapsto k(\mathbf{x}_i, \mathbf{x}_j)$ 依赖于 $\mathbf{x}_i$。
 :::
 
 ::: {.col .fig}
@@ -1888,27 +987,27 @@ $$\max_{\boldsymbol{\alpha} \succeq \mathbf{0},\, \sum \alpha_i y_i = 0}\;\sum_{
 :::
 :::
 
-::: {.slide title="Solving the SVM Dual via Projected Gradient Ascent"}
-[Worked Duals: SVM]{.kicker}
+::: {.slide title="经由投影梯度上升求解 SVM 对偶（Solving the SVM Dual via Projected Gradient Ascent）"}
+[工作对偶：支持向量机]{.kicker}
 
-Folding the offset $b$ into $\tilde{\mathbf{w}} = (\mathbf{w}, b)$ with $\tilde{\mathbf{x}}_i = (\mathbf{x}_i, 1)$ turns the dual into $\max_{\boldsymbol{\alpha} \succeq \mathbf{0}}\big(\mathbf{1}^\top\boldsymbol{\alpha} - \tfrac12\boldsymbol{\alpha}^\top\mathbf{Q}\boldsymbol{\alpha}\big)$ over the nonnegative orthant, solved via projected gradient ascent:
+把偏移 $b$ 折进 $\tilde{\mathbf{w}} = (\mathbf{w}, b)$，其中 $\tilde{\mathbf{x}}_i = (\mathbf{x}_i, 1)$，把对偶变成非负卦限上的 $\max_{\boldsymbol{\alpha} \succeq \mathbf{0}}\big(\mathbf{1}^\top\boldsymbol{\alpha} - \tfrac12\boldsymbol{\alpha}^\top\mathbf{Q}\boldsymbol{\alpha}\big)$，经由投影梯度上升求解：
 
 @!constrained-svm-dual
 
-- All $4$ positive multipliers sit at margin $1.0000$, and $p^\star = d^\star = 41/98 \approx 0.418367$ with gap $10^{-16}$.
+- 全部 $4$ 个正乘子坐落在间隔 $1.0000$ 处，并且 $p^\star = d^\star = 41/98 \approx 0.418367$，间隙为 $10^{-16}$。
 :::
 
-::: {.slide title="Water-Filling Power Allocation Across Channels"}
-[Worked Duals: Water-Filling]{.kicker}
+::: {.slide title="跨信道的注水功率分配（Water-Filling Power Allocation Across Channels）"}
+[工作对偶：注水]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-Divide total power $P > 0$ across $n$ channels with noise floors $N_i > 0$ to maximize total Shannon capacity:
+把总功率 $P > 0$ 分配到 $n$ 条噪声底为 $N_i > 0$ 的信道上，以极大化总 Shannon 容量：
 
 $$\max_{\mathbf{P} \succeq \mathbf{0},\; \sum_{i=1}^n P_i = P}\;\; U(\mathbf{P}) = \sum_{i=1}^n \log\!\left(1 + \frac{P_i}{N_i}\right)$$
 
-- **KKT stationarity:** With multiplier $\nu$ on $\sum_i P_i = P$ and $\lambda_i \ge 0$ on $-P_i \le 0$ ($\lambda_i P_i = 0$), stationarity requires $\frac{1}{N_i + P_i} = \nu - \lambda_i$.
-- **Uniform water level $\theta = 1/\nu^\star$:** Active channels fill to $\theta$ ($P_i^\star = \max(\theta - N_i,\, 0)$), where $\theta$ solves:
+- **KKT 驻点条件：** 在 $\sum_i P_i = P$ 上有乘子 $\nu$，在 $-P_i \le 0$ 上有 $\lambda_i \ge 0$（$\lambda_i P_i = 0$），驻点条件要求 $\frac{1}{N_i + P_i} = \nu - \lambda_i$。
+- **均匀水位 $\theta = 1/\nu^\star$：** 活跃信道填到 $\theta$（$P_i^\star = \max(\theta - N_i,\, 0)$），其中 $\theta$ 求解：
   $$\sum_{i=1}^n \max(\theta - N_i,\, 0) = P$$
 :::
 
@@ -1918,51 +1017,50 @@ $$\max_{\mathbf{P} \succeq \mathbf{0},\; \sum_{i=1}^n P_i = P}\;\; U(\mathbf{P})
 :::
 :::
 
-::: {.slide title="Verifying Water-Filling and Its Shadow Price"}
-[Worked Duals: Water-Filling]{.kicker}
+::: {.slide title="验证注水及其影子价格（Verifying Water-Filling and Its Shadow Price）"}
+[工作对偶：注水]{.kicker}
 
-With noise floors $\mathbf{N} = (0.1, 0.4, 0.8, 1.6, 2.5)$ and total budget $P = 3.0$, bisection finds the water level $\theta$ and verifies that the Lagrange multiplier $\nu^\star = 1/\theta$ equals the marginal capacity $\mathrm{d}U^\star / \mathrm{d}P$:
+噪声底为 $\mathbf{N} = (0.1, 0.4, 0.8, 1.6, 2.5)$、总预算 $P = 3.0$ 时，二分法找到水位 $\theta$，并验证拉格朗日乘子 $\nu^\star = 1/\theta$ 等于边际容量 $\mathrm{d}U^\star / \mathrm{d}P$：
 
 @!constrained-water-filling
 
-- The three quietest channels fill to $N_i + P_i^\star = \theta = 1.433333$, the two noisy channels ($N_i > \theta$) stay dry ($P_4^\star = P_5^\star = 0$), and $\nu^\star = 1/\theta = 0.697674$ matches $\mathrm{d}U^\star/\mathrm{d}P$ to six digits.
+- 三条最安静的信道填到 $N_i + P_i^\star = \theta = 1.433333$，两条噪声信道（$N_i > \theta$）保持干燥（$P_4^\star = P_5^\star = 0$），并且 $\nu^\star = 1/\theta = 0.697674$ 与 $\mathrm{d}U^\star/\mathrm{d}P$ 相符到六位数字。
 :::
 
-::: {.slide title="When Strong Duality Fails: An Explicit Duality Gap"}
-[Nonconvex Duality]{.kicker}
+::: {.slide title="当强对偶失败时：一个显式的对偶间隙（When Strong Duality Fails: An Explicit Duality Gap）"}
+[非凸对偶]{.kicker}
 
-To see why convexity is required for strong duality, minimize the *concave* objective $f(x) = -x^2$ over $\mathcal{D} = [0, 1]$ subject to $g(x) = x - \tfrac12 \le 0$ ($p^\star = f(\tfrac12) = -\tfrac14$):
+要看到为什么强对偶需要凸性，在 $\mathcal{D} = [0, 1]$ 上、约束 $g(x) = x - \tfrac12 \le 0$ 下极小化*凹*目标 $f(x) = -x^2$（$p^\star = f(\tfrac12) = -\tfrac14$）：
 
 $$q(\lambda) = \min_{x \in [0, 1]}\big(-x^2 + \lambda(x - \tfrac12)\big) = \min\!\left(-\frac{\lambda}{2},\; \frac{\lambda}{2} - 1\right) \implies d^\star = q(1) = -\frac12 < -\frac14 = p^\star$$
 
 @!constrained-duality-gap
 
-- Even though $x = 1/4$ is strictly feasible ($g(1/4) = -1/4 < 0$), nonconvexity leaves a strict duality gap $p^\star - d^\star = 1/4$.
+- 即使 $x = 1/4$ 严格可行（$g(1/4) = -1/4 < 0$），非凸性仍留下严格对偶间隙 $p^\star - d^\star = 1/4$。
 :::
 
-::: {.slide title="Concept Check: Dual Bounds, Prices, and Water Levels"}
-[Concept Check]{.kicker}
+::: {.slide title="概念检查：对偶界、价格与水位（Concept Check: Dual Bounds, Prices, and Water Levels）"}
+[概念检查]{.kicker}
 
-Test your understanding of dual certificates, shadow prices, and water-filling:
+检验你对对偶证书、影子价格与注水的理解：
 
-1. In the disk-clipping problem ($p^\star = 8$), a solver stops at a feasible point with $f(\mathbf{x}) = 8.01$. Without finding $\lambda^\star = 4$, what suboptimality bound does the unoptimized multiplier $\lambda = 3$ ($q(3) = 7.875$) certify?
-2. Clipping $(3, 4)$ to the unit disk ($\tfrac12(\|\mathbf{x}\|^2 - 1) \le 0$) has $p^\star(0) = 8$ and optimal multiplier $\lambda^\star = 4$. If we relax the constraint by $u = \tfrac12$ (enlarging the disk to radius $r = \sqrt{2}$), what lower bound on $p^\star(\tfrac12)$ does the shadow price guarantee, and how does it compare with the true $p^\star(\tfrac12)$?
-3. In water-filling with noise floors $(0.1, 0.4, 0.8, 1.6, 2.5)$, how did we calculate the exact water level $\theta = 1.433333$ for $P = 3$ by hand?
+1. 在圆盘裁剪问题（$p^\star = 8$）里，一个求解器停在一个可行点，且 $f(\mathbf{x}) = 8.01$。在不找出 $\lambda^\star = 4$ 的情况下，未经优化的乘子 $\lambda = 3$（$q(3) = 7.875$）认证怎样的次优性界？
+2. 把 $(3, 4)$ 裁剪到单位圆盘（$\tfrac12(\|\mathbf{x}\|^2 - 1) \le 0$）有 $p^\star(0) = 8$ 与最优乘子 $\lambda^\star = 4$。如果我们把约束放松 $u = \tfrac12$（把圆盘扩大到半径 $r = \sqrt{2}$），影子价格保证 $p^\star(\tfrac12)$ 的怎样一个下界，它与真正的 $p^\star(\tfrac12)$ 相比如何？
+3. 在噪声底为 $(0.1, 0.4, 0.8, 1.6, 2.5)$ 的注水里，对 $P = 3$，我们怎样手算出精确水位 $\theta = 1.433333$？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:** **(1)** Weak duality guarantees $p^\star \ge q(3) = 7.875$, certifying immediately that $f(\mathbf{x}) - p^\star \le 8.01 - 7.875 = \mathbf{0.135}$. **(2)** The global sensitivity bound guarantees $p^\star(\tfrac12) \ge p^\star(0) - \lambda^\star u = 8 - 4(\tfrac12) = \mathbf{6.00}$. The exact new optimum is $\tfrac12(5 - \sqrt{2})^2 \approx \mathbf{6.43} > 6.00$. **(3)** Guessing that the $3$ quietest channels are active, $\sum_{i=1}^3(\theta - N_i) = 3\theta - (0.1 + 0.4 + 0.8) = 3 \implies 3\theta = 4.3 \implies \theta = \mathbf{4.3/3 \approx 1.4333}$, which is consistent since $0.8 < 1.4333 < 1.6$.
+**答案：** **(1)** 弱对偶保证 $p^\star \ge q(3) = 7.875$，立刻认证 $f(\mathbf{x}) - p^\star \le 8.01 - 7.875 = \mathbf{0.135}$。**(2)** 全局灵敏度界保证 $p^\star(\tfrac12) \ge p^\star(0) - \lambda^\star u = 8 - 4(\tfrac12) = \mathbf{6.00}$。精确的新最优值是 $\tfrac12(5 - \sqrt{2})^2 \approx \mathbf{6.43} > 6.00$。**(3)** 猜测 $3$ 条最安静的信道是活跃的，$\sum_{i=1}^3(\theta - N_i) = 3\theta - (0.1 + 0.4 + 0.8) = 3 \implies 3\theta = 4.3 \implies \theta = \mathbf{4.3/3 \approx 1.4333}$，这是相容的，因为 $0.8 < 1.4333 < 1.6$。
 :::
 :::
 
-::: {.slide title="Summary: Lagrangian Duality and Conjugates"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：拉格朗日对偶与共轭（Summary: Lagrangian Duality and Conjugates）"}
+[要点]{.kicker}
 
-| Concept / Theorem | Mathematical Statement | Hypotheses Required | Practical Significance |
+| 概念 / 定理 | 数学陈述 | 所需假设 | 实际意义 |
 | :--- | :--- | :--- | :--- |
-| **Lagrange Dual $q(\boldsymbol{\lambda}, \boldsymbol{\nu})$** | $\inf_{\mathbf{x} \in \mathcal{D}}\big(f(\mathbf{x}) + \sum_i \lambda_i g_i(\mathbf{x}) + \sum_j \nu_j h_j(\mathbf{x})\big)$ | None | Always concave in $(\boldsymbol{\lambda}, \boldsymbol{\nu})$ even for nonconvex primal |
-| **Weak Duality** | $d^\star = \sup_{\boldsymbol{\lambda} \succeq \mathbf{0}, \boldsymbol{\nu}} q(\boldsymbol{\lambda}, \boldsymbol{\nu}) \le p^\star$ | None | Any dual-feasible $(\boldsymbol{\lambda}, \boldsymbol{\nu})$ certifies a lower bound on $p^\star$ |
-| **Strong Duality (Slater)** | $d^\star = p^\star$ and saddle point of $\mathcal{L}$ | Convex primal + strict interior $\bar{\mathbf{x}}$ | Zero duality gap; KKT conditions are necessary & sufficient |
-| **Shadow Prices** | $p^\star(\mathbf{u}, \mathbf{v}) \ge p^\star(\mathbf{0}, \mathbf{0}) - \boldsymbol{\lambda}^{\star\top}\mathbf{u} - \boldsymbol{\nu}^{\star\top}\mathbf{v}$ | Strong duality ($d^\star = p^\star$) | $\lambda_i^\star = -\partial p^\star/\partial u_i$; equates weight decay to a norm budget |
-| **Fenchel Conjugate $f^*(\mathbf{y})$** | $\sup_{\mathbf{x}}(\mathbf{y}^\top\mathbf{x} - f(\mathbf{x}))$; $\mathbf{y}^\top\mathbf{x} \le f(\mathbf{x}) + f^*(\mathbf{y})$ | $f^{**} = f$ if proper closed convex | Linearly constrained dual is $-f^*(-\mathbf{A}^\top\boldsymbol{\lambda}) - \mathbf{b}^\top\boldsymbol{\lambda}$; $\mathrm{lse}^* = -H$ |
+| **拉格朗日对偶 $q(\boldsymbol{\lambda}, \boldsymbol{\nu})$** | $\inf_{\mathbf{x} \in \mathcal{D}}\big(f(\mathbf{x}) + \sum_i \lambda_i g_i(\mathbf{x}) + \sum_j \nu_j h_j(\mathbf{x})\big)$ | 无 | 即使对非凸原问题，在 $(\boldsymbol{\lambda}, \boldsymbol{\nu})$ 上也总是凹的 |
+| **弱对偶** | $d^\star = \sup_{\boldsymbol{\lambda} \succeq \mathbf{0}, \boldsymbol{\nu}} q(\boldsymbol{\lambda}, \boldsymbol{\nu}) \le p^\star$ | 无 | 任何对偶可行的 $(\boldsymbol{\lambda}, \boldsymbol{\nu})$ 认证 $p^\star$ 的一个下界 |
+| **强对偶（Slater）** | $d^\star = p^\star$ 以及 $\mathcal{L}$ 的鞍点 | 凸原问题 + 严格内部点 $\bar{\mathbf{x}}$ | 对偶间隙为零；KKT 条件既必要又充分 |
+| **影子价格** | $p^\star(\mathbf{u}, \mathbf{v}) \ge p^\star(\mathbf{0}, \mathbf{0}) - \boldsymbol{\lambda}^{\star\top}\mathbf{u} - \boldsymbol{\nu}^{\star\top}\mathbf{v}$ | 强对偶（$d^\star = p^\star$） | $\lambda_i^\star = -\partial p^\star/\partial u_i$；把权重衰减等同于范数预算 |
+| **Fenchel 共轭 $f^*(\mathbf{y})$** | $\sup_{\mathbf{x}}(\mathbf{y}^\top\mathbf{x} - f(\mathbf{x}))$；$\mathbf{y}^\top\mathbf{x} \le f(\mathbf{x}) + f^*(\mathbf{y})$ | 若正常、闭且凸则 $f^{**} = f$ | 线性约束对偶是 $-f^*(-\mathbf{A}^\top\boldsymbol{\lambda}) - \mathbf{b}^\top\boldsymbol{\lambda}$；$\mathrm{lse}^* = -H$ |
 :::
-

@@ -1,44 +1,13 @@
-# Gradient Descent and Curvature
+# 梯度下降与曲率（Gradient Descent and Curvature）
 :label:`sec_mdl-gradient-based-optimization`
 
-In practice, a learning rate is usually chosen by trial and error: we pick a
-value, watch the loss, and turn it down if training blows up. Because every
-step moves opposite the gradient of the loss, the gradient fixes the direction
-and the learning rate sets only the distance. Yet a poor choice of distance
-turns training either painfully slow or unstable. How far can we trust a step
-along the gradient, and how many iterations does that limit force upon us?
+实践中，学习率（learning rate）通常靠试错来选：我们挑一个值，盯着损失（loss），训练一旦炸掉就把它调低。因为每一步都朝着损失梯度（gradient）的相反方向走，梯度固定方向，学习率只决定距离。然而距离选得不好，训练要么慢得令人痛苦，要么不稳定。沿梯度的一步可以信任到多远，这个限度又会迫使我们走多少次迭代？
 
-A function of just two variables already exposes the difficulty. Consider the
-elliptical bowl $f(x, y) = \tfrac12(x^2 + 10\,y^2)$, which curves ten times
-more steeply along $y$ than along $x$, and start at $(2, 1)$, where $f = 7$
-and $\nabla f = (2, 10)$. Taking a step of size $\eta$ against the gradient
-lands at $(2 - 2\eta,\, 1 - 10\eta)$. With $\eta = 0.01$, the loss barely
-budges, dropping to $6.01$. With $\eta = 0.1$, it falls sharply to $1.62$.
-With $\eta = 0.25$, it *rises* to $12.4$. Every one of those steps pointed
-downhill; only the step length changed.
+仅仅两个变量的函数就已经把困难暴露出来。考虑椭圆碗 $f(x, y) = \tfrac12(x^2 + 10\,y^2)$，它沿 $y$ 比沿 $x$ 弯曲得陡十倍，并从 $(2, 1)$ 出发，那里 $f = 7$ 且 $\nabla f = (2, 10)$。逆着梯度迈出大小为 $\eta$ 的一步，落在 $(2 - 2\eta,\, 1 - 10\eta)$。取 $\eta = 0.01$，损失几乎不动，只降到 $6.01$。取 $\eta = 0.1$，它陡降到 $1.62$。取 $\eta = 0.25$，它反而*上升*到 $12.4$。这些步每一步都指向下坡；改变的只有步长（step length）。
 
-The culprit is curvature. A step short enough to stay safe along the steep
-$y$-axis creeps along the flat $x$-axis. Even the best fixed learning rate
-needs $69$ iterations to shrink the error by a factor of $10^6$ (six digits of
-accuracy). Stretch the curvature ratio to $1000$—our chapter's running example
-$\tfrac12(x_1^2 + 1000\,x_2^2)$—and gradient descent needs $6{,}908$ steps.
-Adding momentum brings that count down to $315$. We will work by hand on the
-gentler bowl, whose Hessian $\mathrm{diag}(1, 10)$ keeps every number easy to
-check, and quote the corresponding counts for the stiffer running example.
+罪魁是曲率（curvature）。短到能沿陡峭的 $y$ 轴保持安全的一步，沿平坦的 $x$ 轴只能爬行。即便最好的固定学习率，也需要 $69$ 次迭代才能把误差缩小 $10^6$ 倍（六位精度）。把曲率比拉到 $1000$——本章的贯穿例子 $\tfrac12(x_1^2 + 1000\,x_2^2)$——梯度下降（gradient descent）需要 $6{,}908$ 步。加上动量（momentum）把这个计数降到 $315$。我们将在更缓的碗上手算，它的海森矩阵（Hessian） $\mathrm{diag}(1, 10)$ 让每一个数都容易核对，并引用更硬的贯穿例子上对应的计数。
 
-We build the analysis in three stages. First, we formalize smoothness to turn
-the local linear approximation of :numref:`sec_mdl-multivariable_calculus` into
-a guarantee on finite steps, yielding the descent lemma
-:eqref:`eq_mdl-opt-descent-lemma`. Next, we solve gradient descent exactly on
-quadratics, where the ratio of curvatures emerges as the condition number and
-fixes the optimal step :eqref:`eq_mdl-opt-optimal-step`. Finally, we introduce
-momentum and derive its $\sqrt\kappa$ convergence law
-:eqref:`eq_mdl-opt-hb-rate`. Throughout this section, our methods only respect
-curvature without modeling it; methods that model curvature directly, such as
-Newton's method, appear in :numref:`sec_mdl-curvature-methods`. We also assume
-exact gradients here, leaving the noisy gradients of minibatch training to
-:numref:`sec_mdl-stochastic-gradient-methods`. All code below is plain NumPy,
-so each update can be read directly against its equation.
+我们分三个阶段建立分析。首先，我们把光滑性（smoothness）形式化，把 :numref:`sec_mdl-multivariable_calculus` 的局部线性近似变成对有限步的保证，得到下降引理（descent lemma） :eqref:`eq_mdl-opt-descent-lemma`。接着，我们在二次函数上精确求解梯度下降，那里曲率之比显现为条件数（condition number），并固定最优步 :eqref:`eq_mdl-opt-optimal-step`。最后，我们引入动量，并导出它的 $\sqrt\kappa$ 收敛定律 :eqref:`eq_mdl-opt-hb-rate`。贯穿本节，我们的方法只尊重曲率而不建模它；直接建模曲率的方法，例如牛顿法（Newton's method），出现在 :numref:`sec_mdl-curvature-methods`。这里我们也假定梯度精确，把小批量（minibatch）训练的带噪声梯度留给 :numref:`sec_mdl-stochastic-gradient-methods`。下面的代码全是普通 NumPy，因此每一次更新都可以直接对照它的方程来读。
 
 ```{.python .input #gradient-based-optimization-imports}
 #@tab mxnet
@@ -79,39 +48,26 @@ import optax
 from d2l import jax as d2l
 ```
 
-## Descent Directions and Smoothness
+## 下降方向与光滑性（Descent Directions and Smoothness）
 :label:`subsec_mdl-gd-smoothness`
 
-Every gradient step settles two questions: which way to move, and how far. The
-first has an immediate answer from the first-order Taylor expansion. The second
-requires knowing how quickly the gradient itself can change—an assumption that
-turns a local linear approximation into a guarantee for steps of finite length.
+每一步梯度都要回答两个问题：朝哪边走，以及走多远。第一个由一阶泰勒展开（first-order Taylor expansion）立刻给出答案。第二个需要知道梯度本身能变多快——这条假设把局部线性近似变成对有限长度步的保证。
 
-### The Steepest Direction
+### 最速方向（The Steepest Direction）
 :label:`subsec_mdl-descent-directions`
 
-In our opening example, we stepped along $-\nabla f$ without asking whether
-another direction might be better. To see why the negative gradient is the
-natural choice, expand $f : \mathbb{R}^d \to \mathbb{R}$ to first order. A
-small step of size $\eta > 0$ along a direction $\mathbf{d}$ changes the
-function value by
+在开篇例子里，我们沿 $-\nabla f$ 迈步，却没有问另一个方向会不会更好。要看出为什么负梯度是自然的选择，把 $f : \mathbb{R}^d \to \mathbb{R}$ 展开到一阶。沿方向 $\mathbf{d}$ 迈出大小为 $\eta > 0$ 的一小步，函数值改变
 
 $$
 f(\mathbf{x} + \eta\,\mathbf{d}) = f(\mathbf{x}) + \eta\, \nabla f(\mathbf{x})^\top \mathbf{d} + o(\eta).
 $$
 
-To first order, the change is simply $\eta$ times the directional derivative
-$\nabla f(\mathbf{x})^\top \mathbf{d}$. We call $\mathbf{d}$ a **descent
-direction** at $\mathbf{x}$ whenever $\nabla f(\mathbf{x})^\top \mathbf{d} < 0$.
+在一阶上，改变就是 $\eta$ 乘以方向导数（directional derivative） $\nabla f(\mathbf{x})^\top \mathbf{d}$。只要 $\nabla f(\mathbf{x})^\top \mathbf{d} < 0$，我们就称 $\mathbf{d}$ 是 $\mathbf{x}$ 处的一个**下降方向**（descent direction）。
 
-**Proposition (descent directions, and the steepest one).** *Let $f$ be
-differentiable at $\mathbf{x}$ with $\nabla f(\mathbf{x}) \neq \mathbf{0}$.*
+**命题（下降方向，以及最速的那一个）。** *设 $f$ 在 $\mathbf{x}$ 处可微，且 $\nabla f(\mathbf{x}) \neq \mathbf{0}$。*
 
-1. *If $\nabla f(\mathbf{x})^\top \mathbf{d} < 0$, then
-   $f(\mathbf{x} + \eta\,\mathbf{d}) < f(\mathbf{x})$ for every sufficiently
-   small $\eta > 0$.*
-2. *Among all unit vectors, the directional derivative is minimized uniquely by
-   the normalized negative gradient:*
+1. *若 $\nabla f(\mathbf{x})^\top \mathbf{d} < 0$，则对每一个足够小的 $\eta > 0$，都有 $f(\mathbf{x} + \eta\,\mathbf{d}) < f(\mathbf{x})$。*
+2. *在一切单位向量中，方向导数由归一化的负梯度唯一地达到最小：*
 
 $$
 \begin{aligned}
@@ -121,27 +77,9 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-steepest`
 
-**Proof.** For the first claim, define
-$\varphi(\eta) = f(\mathbf{x} + \eta\,\mathbf{d})$. By the chain rule,
-$\varphi'(0) = \nabla f(\mathbf{x})^\top \mathbf{d} < 0$, so the difference
-quotient $(\varphi(\eta) - \varphi(0))/\eta$ is strictly negative for all
-sufficiently small $\eta > 0$; hence $\varphi(\eta) < \varphi(0)$. For the
-second claim, the Cauchy--Schwarz inequality gives
-$\nabla f(\mathbf{x})^\top \mathbf{d} \ge -\|\nabla f(\mathbf{x})\|\,\|\mathbf{d}\| = -\|\nabla f(\mathbf{x})\|$
-for every unit vector $\mathbf{d}$, with equality if and only if $\mathbf{d}$
-is a negative scalar multiple of $\nabla f(\mathbf{x})$. The unique such unit
-vector is $-\nabla f(\mathbf{x})/\|\nabla f(\mathbf{x})\|$, and it attains the
-bound. $\blacksquare$
+**证明。** 对第一条断言，定义 $\varphi(\eta) = f(\mathbf{x} + \eta\,\mathbf{d})$。由链式法则（chain rule），$\varphi'(0) = \nabla f(\mathbf{x})^\top \mathbf{d} < 0$，因此差商（difference quotient） $(\varphi(\eta) - \varphi(0))/\eta$ 对一切足够小的 $\eta > 0$ 严格为负；于是 $\varphi(\eta) < \varphi(0)$。对第二条断言，Cauchy–Schwarz 不等式给出 $\nabla f(\mathbf{x})^\top \mathbf{d} \ge -\|\nabla f(\mathbf{x})\|\,\|\mathbf{d}\| = -\|\nabla f(\mathbf{x})\|$，对每一个单位向量 $\mathbf{d}$ 成立，等号成立当且仅当 $\mathbf{d}$ 是 $\nabla f(\mathbf{x})$ 的负标量倍数。唯一这样的单位向量是 $-\nabla f(\mathbf{x})/\|\nabla f(\mathbf{x})\|$，并且它达到这个界。$\blacksquare$
 
-On our opening bowl, the steepest unit direction at $(2, 1)$ is
-$-(2, 10)/\sqrt{104} = (-0.196, -0.981)$, with slope
-$-\|\nabla f\| = -10.198$. The coordinate direction $(-1, 0)$ also points
-downhill, but with a much gentler slope of $-2$. In fact, descent directions
-fill the entire open half-space of vectors making an acute angle with
-$-\nabla f$; the negative gradient simply picks out the steepest one. Because
-this result governs slopes (the limit of vanishingly short steps), we next check
-how faithfully those slopes predict the actual decrease over a small finite
-step, $\eta = 0.01$, across four unit directions.
+在开篇的碗上，$(2, 1)$ 处最速的单位方向是 $-(2, 10)/\sqrt{104} = (-0.196, -0.981)$，斜率为 $-\|\nabla f\| = -10.198$。坐标方向 $(-1, 0)$ 也指向下坡，但斜率温和得多，是 $-2$。事实上，下降方向填满与 $-\nabla f$ 成锐角的向量所构成的整个开半空间；负梯度只是挑出其中最陡的那一个。因为这个结果支配的是斜率（无穷短步的极限），接下来我们检查这些斜率在一小段有限步 $\eta = 0.01$ 上，对四个单位方向预测实际下降有多忠实。
 
 ```{.python .input #gradient-based-optimization-steepest-direction}
 def f(v):
@@ -163,31 +101,20 @@ for name, d in candidates:
           f'f(x + eta d) - f(x) = {f(x + eta * d) - f(x):+.6f}')
 ```
 
-At $\eta = 0.01$, each actual change matches $\eta$ times the directional slope
-to within one percent, so the first-order model is a reliable guide for short
-steps. Differentiability promises nothing beyond that: a decrease for
-sufficiently small steps. How small is "sufficiently small" is the question we
-turn to next.
+在 $\eta = 0.01$ 处，每一个实际改变都与 $\eta$ 乘以方向斜率相符到百分之一以内，因此一阶模型对短步是可靠的向导。可微性许诺的不过如此：对足够小的步有下降。“足够小”到底多小，是我们接下来转向的问题。
 
-### Smoothness and the Descent Lemma
+### 光滑性与下降引理（Smoothness and the Descent Lemma）
 
-**Gradient descent** repeats the steepest-descent step with a fixed **step
-size** (or learning rate) $\eta > 0$:
+**梯度下降**以固定的**步长**（step size）（或学习率） $\eta > 0$ 重复最速下降（steepest descent）步：
 
 $$
 \mathbf{x}_{k+1} = \mathbf{x}_k - \eta\, \nabla f(\mathbf{x}_k).
 $$
 :eqlabel:`eq_mdl-opt-gd-step`
 
-Throughout this section, $k$ indexes iterations and we abbreviate
-$\mathbf{g}_k = \nabla f(\mathbf{x}_k)$. The first-order Taylor expansion
-justified the direction $-\mathbf{g}_k$, but it says nothing about how far to
-trust it: once the iterate moves far enough that the gradient changes
-significantly, $\mathbf{g}_k$ no longer describes $f$. To certify a finite step
-size, we need a bound on how fast the gradient can vary.
+贯穿本节，$k$ 给迭代编号，我们把 $\mathbf{g}_k = \nabla f(\mathbf{x}_k)$ 简写。一阶泰勒展开为方向 $-\mathbf{g}_k$ 提供了理由，却没有说明可以信任它走多远：一旦迭代点（iterate）走得足够远、梯度显著改变，$\mathbf{g}_k$ 就不再描述 $f$。要认证一个有限步长，我们需要对梯度能变多快有一个界。
 
-**Definition ($L$-smoothness).** A differentiable function $f$ is
-**$L$-smooth** if its gradient changes by at most $L$ per unit of distance:
+**定义（$L$-光滑性）。** 一个可微函数 $f$ 是 **$L$-光滑**（$L$-smooth）的，如果它的梯度每单位距离至多改变 $L$：
 
 $$
 \|\nabla f(\mathbf{x}) - \nabla f(\mathbf{y})\| \;\le\; L\, \|\mathbf{x} - \mathbf{y}\|
@@ -195,55 +122,27 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-smoothness`
 
-When $f$ is twice continuously differentiable, $L$-smoothness is equivalent to
-requiring every eigenvalue of its Hessian to lie in $[-L, L]$. Bounded
-eigenvalues imply :eqref:`eq_mdl-opt-smoothness` by integrating the Hessian
-along the line segment from $\mathbf{y}$ to $\mathbf{x}$, and the converse
-follows by taking a difference-quotient limit (exercise
-:exref:`ex_mdl-gradient-based-optimization-smoothness-constants`a). In short,
-$L$ caps the curvature in every direction. Our opening bowl has constant
-Hessian $\mathrm{diag}(1, 10)$, so $L = 10$. By contrast, a function whose
-curvature grows without bound has no global smoothness constant: $\tfrac14 x^4$
-has $f''(x) = 3x^2$, so no finite global $L$ exists. We will handle that case
-shortly using backtracking line search.
+当 $f$ 二次连续可微时，$L$-光滑等价于要求它的海森矩阵的每一个特征值（eigenvalue）都落在 $[-L, L]$ 里。有界特征值通过对从 $\mathbf{y}$ 到 $\mathbf{x}$ 的线段积分海森矩阵，推出 :eqref:`eq_mdl-opt-smoothness`，而逆命题由取差商极限得到（练习 :exref:`ex_mdl-gradient-based-optimization-smoothness-constants`a）。简言之，$L$ 给每一个方向上的曲率设上限。开篇的碗有常值海森矩阵 $\mathrm{diag}(1, 10)$，因此 $L = 10$。相比之下，曲率无界增长的函数没有全局光滑常数：$\tfrac14 x^4$ 有 $f''(x) = 3x^2$，因此不存在有限的全局 $L$。我们稍后会用回溯线搜索（backtracking line search）处理这种情形。
 
-Smoothness upgrades the local tangent plane into a global upper bound—a
-quadratic ceiling:
+光滑性把局部切平面升级成一个全局上界——一个二次天花板：
 
 $$
 f(\mathbf{y}) \;\le\; f(\mathbf{x}) + \nabla f(\mathbf{x})^\top (\mathbf{y} - \mathbf{x}) + \tfrac{L}{2}\, \|\mathbf{y} - \mathbf{x}\|^2.
 $$
 :eqlabel:`eq_mdl-opt-quadratic-ceiling`
 
-Geometrically, the graph of $f$ can never rise above its tangent plane at
-$\mathbf{x}$ by more than $\tfrac{L}{2}$ times the squared distance. Before we
-prove this inequality, plug in a gradient step
-$\mathbf{y} = \mathbf{x} - \eta\,\mathbf{g}$ and watch the two terms compete.
-The linear first-order decrease $\eta\,\|\mathbf{g}\|^2$ grows proportionally
-to $\eta$, whereas the quadratic curvature penalty
-$\tfrac{L}{2}\eta^2\|\mathbf{g}\|^2$ grows as $\eta^2$. For small $\eta$, the
-linear decrease wins; at $\eta = 2/L$, the two terms exactly cancel.
+几何上，$f$ 的图像在 $\mathbf{x}$ 处绝不会高出它的切平面超过 $\tfrac{L}{2}$ 乘以距离的平方。在证明这条不等式之前，代入一个梯度步 $\mathbf{y} = \mathbf{x} - \eta\,\mathbf{g}$，看两项如何竞争。线性的一阶下降 $\eta\,\|\mathbf{g}\|^2$ 随 $\eta$ 成比例增长，而二次的曲率惩罚 $\tfrac{L}{2}\eta^2\|\mathbf{g}\|^2$ 按 $\eta^2$ 增长。对小的 $\eta$，线性下降获胜；在 $\eta = 2/L$，两项恰好相消。
 
-**Proposition (descent lemma).** *If $f$ is $L$-smooth, then the gradient step
-:eqref:`eq_mdl-opt-gd-step` satisfies*
+**命题（下降引理）。** *若 $f$ 是 $L$-光滑的，则梯度步 :eqref:`eq_mdl-opt-gd-step` 满足*
 
 $$
 f(\mathbf{x}_{k+1}) \;\le\; f(\mathbf{x}_k) - \eta \left(1 - \tfrac{L\eta}{2}\right) \|\mathbf{g}_k\|^2.
 $$
 :eqlabel:`eq_mdl-opt-descent-lemma`
 
-*In particular, $f$ strictly decreases whenever $0 < \eta < 2/L$ and
-$\mathbf{g}_k \neq \mathbf{0}$. The guaranteed decrease is maximized at
-$\eta = 1/L$, where
-$f(\mathbf{x}_{k+1}) \le f(\mathbf{x}_k) - \tfrac{1}{2L}\|\mathbf{g}_k\|^2$.*
+*特别地，只要 $0 < \eta < 2/L$ 且 $\mathbf{g}_k \neq \mathbf{0}$，$f$ 就严格下降。保证的下降在 $\eta = 1/L$ 处达到最大，那里 $f(\mathbf{x}_{k+1}) \le f(\mathbf{x}_k) - \tfrac{1}{2L}\|\mathbf{g}_k\|^2$。*
 
-**Proof.** We first establish the quadratic ceiling
-:eqref:`eq_mdl-opt-quadratic-ceiling`. Restrict $f$ to the line segment
-between $\mathbf{x}$ and $\mathbf{y}$ via
-$\psi(t) = f(\mathbf{x} + t(\mathbf{y} - \mathbf{x}))$ for $t \in [0, 1]$, so
-that $\psi'(t) = \nabla f(\mathbf{x} + t(\mathbf{y}-\mathbf{x}))^\top (\mathbf{y} - \mathbf{x})$.
-Applying the fundamental theorem of calculus, Cauchy--Schwarz, and the
-Lipschitz condition :eqref:`eq_mdl-opt-smoothness` yields
+**证明。** 我们先建立二次天花板 :eqref:`eq_mdl-opt-quadratic-ceiling`。通过 $\psi(t) = f(\mathbf{x} + t(\mathbf{y} - \mathbf{x}))$（$t \in [0, 1]$）把 $f$ 限制到 $\mathbf{x}$ 与 $\mathbf{y}$ 之间的线段上，于是 $\psi'(t) = \nabla f(\mathbf{x} + t(\mathbf{y}-\mathbf{x}))^\top (\mathbf{y} - \mathbf{x})$。应用微积分基本定理（fundamental theorem of calculus）、Cauchy–Schwarz 以及 Lipschitz 条件 :eqref:`eq_mdl-opt-smoothness`，得到
 
 $$
 \begin{aligned}
@@ -253,25 +152,15 @@ f(\mathbf{y}) - f(\mathbf{x}) &- \nabla f(\mathbf{x})^\top (\mathbf{y}-\mathbf{x
 \end{aligned}
 $$
 
-Substituting the gradient step $\mathbf{y} = \mathbf{x}_k - \eta\,\mathbf{g}_k$
-gives
+代入梯度步 $\mathbf{y} = \mathbf{x}_k - \eta\,\mathbf{g}_k$ 给出
 
 $$
 f(\mathbf{x}_{k+1}) \;\le\; f(\mathbf{x}_k) - \eta\,\|\mathbf{g}_k\|^2 + \tfrac{L}{2}\,\eta^2\, \|\mathbf{g}_k\|^2.
 $$
 
-The factor $\eta(1 - L\eta/2)$ is strictly positive if and only if
-$0 < \eta < 2/L$, and it reaches its maximum at $\eta = 1/L$. $\blacksquare$
+因子 $\eta(1 - L\eta/2)$ 严格为正当且仅当 $0 < \eta < 2/L$，并且它在 $\eta = 1/L$ 处达到最大值。$\blacksquare$
 
-Notice that the proof only compares gradients between $\mathbf{x}_k$ and points
-along the segment to $\mathbf{x}_{k+1}$, so it suffices for $\nabla f$ to be
-$L$-Lipschitz on that segment. Let us test the lemma on our opening bowl, where
-$\|\mathbf{g}\|^2 = 104$ and $L = 10$. At $\eta = 1/L = 0.1$, the bound
-guarantees $f \le 7 - 104/20 = 1.8$. At $\eta = 0.01$, it guarantees
-$f \le 7 - 104 \cdot 0.01 \cdot 0.95 = 6.012$. At $\eta = 0.25 > 2/L$, the
-factor $1 - L\eta/2$ turns negative and the bound rises above the starting
-value, offering no guarantee at all. How tight are these bounds compared with
-the values the three steps actually reach?
+注意证明只比较 $\mathbf{x}_k$ 与通向 $\mathbf{x}_{k+1}$ 的线段上各点之间的梯度，因此只要 $\nabla f$ 在该线段上是 $L$-Lipschitz 就够了。让我们在开篇的碗上检验这条引理，那里 $\|\mathbf{g}\|^2 = 104$ 且 $L = 10$。在 $\eta = 1/L = 0.1$，界保证 $f \le 7 - 104/20 = 1.8$。在 $\eta = 0.01$，它保证 $f \le 7 - 104 \cdot 0.01 \cdot 0.95 = 6.012$。在 $\eta = 0.25 > 2/L$，因子 $1 - L\eta/2$ 变成负的，界升到起始值之上，完全不提供保证。这些界与三步实际达到的值相比有多紧？
 
 ```{.python .input #mdl-gradient-based-optimization-smoothness-and-the-descent-lemma}
 x, L = np.array([2.0, 1.0]), 10.0
@@ -281,106 +170,42 @@ for eta in (0.01, 0.1, 0.25):
     print(f'eta = {eta:4.2f}:  bound {bound:7.4f},  actual {f(x - eta * g):7.4f}')
 ```
 
-For the two stable steps, the bounds are remarkably tight: $6.0102$ lies just
-under $6.012$, and $1.62$ sits cleanly below $1.8$. At $\eta = 0.25$, the bound
-$13.5$ lies well above the starting value $f = 7$, and indeed the step overshoots
-to $12.375$. :numref:`fig_mdl-opt-descent-lemma-slice` plots both curves as
-functions of $\eta$. Along the search direction,
-$\mathbf{g}^\top\mathrm{diag}(1, 10)\,\mathbf{g} = 1004$, so the true objective
-is the parabola $7 - 104\,\eta + 502\,\eta^2$, while the quadratic ceiling is
-$7 - 104\,\eta + 520\,\eta^2$. The two parabolas hug each other so closely
-because this gradient points almost along the stiff axis, where the directional
-curvature is nearly $L$.
+对两个稳定步，界出奇地紧：$6.0102$ 刚好低于 $6.012$，而 $1.62$ 干净地坐在 $1.8$ 之下。在 $\eta = 0.25$，界 $13.5$ 远高于起始值 $f = 7$，而这一步确实越过到 $12.375$。:numref:`fig_mdl-opt-descent-lemma-slice` 把两条曲线都画成 $\eta$ 的函数。沿搜索方向，$\mathbf{g}^\top\mathrm{diag}(1, 10)\,\mathbf{g} = 1004$，因此真正的目标是抛物线 $7 - 104\,\eta + 502\,\eta^2$，而二次天花板是 $7 - 104\,\eta + 520\,\eta^2$。两条抛物线贴得如此之近，是因为这个梯度几乎指向硬轴，那里的方向曲率接近 $L$。
 
-![The descent lemma on the opening example. Along $-\mathbf{g}$ from $(2,1)$, the true objective is the lower parabola and the quadratic ceiling $f-\eta\|\mathbf{g}\|^2+\tfrac{L}{2}\eta^2\|\mathbf{g}\|^2$ is the upper one, tangent at $\eta=0$. Minimizing the ceiling at $\eta=1/L=0.1$ guarantees $f\le 1.8$, and the step achieves $1.62$. Beyond $2/L=0.2$ the ceiling rises above the starting value and promises nothing; at $\eta=0.25$ the objective climbs to $12.4$.](../img/mdl-opt-descent-lemma-slice.svg)
+![开篇例子上的下降引理。从 $(2,1)$ 沿 $-\mathbf{g}$，真正的目标是下面那条抛物线，二次天花板 $f-\eta\|\mathbf{g}\|^2+\tfrac{L}{2}\eta^2\|\mathbf{g}\|^2$ 是上面那条，二者在 $\eta=0$ 处相切。在 $\eta=1/L=0.1$ 处极小化天花板保证 $f\le 1.8$，而这一步达到 $1.62$。越过 $2/L=0.2$ 之后天花板升到起始值之上，什么也不许诺；在 $\eta=0.25$，目标爬到 $12.4$。](../img/mdl-opt-descent-lemma-slice.svg)
 :label:`fig_mdl-opt-descent-lemma-slice`
 
-In short, the step $\eta = 1/L$ minimizes the quadratic ceiling, and $f$ is
-guaranteed to lie beneath that ceiling. :numref:`sec_mdl-single_variable_calculus`
-develops the same geometric argument in one variable.
+简言之，步 $\eta = 1/L$ 极小化二次天花板，而 $f$ 保证落在那个天花板之下。:numref:`sec_mdl-single_variable_calculus` 在一个变量上展开同样的几何论证。
 
-### Stationary Points Without Convexity
+### 没有凸性的驻点（Stationary Points Without Convexity）
 
-Surprisingly, the descent lemma alone, without any convexity assumption, already
-places a quantitative limit on a long run: the gradient cannot stay large
-forever.
+出人意料的是，仅凭下降引理、不要任何凸性（convexity）假设，就已经给一次长运行加上定量限度：梯度不可能永远保持很大。
 
-**Proposition (gradient descent finds approximate stationary points).** *Let
-$f$ be $L$-smooth and bounded below by $f_{\mathrm{low}}$, and run
-:eqref:`eq_mdl-opt-gd-step` with $\eta = 1/L$. Then for every $K \ge 1$,*
+**命题（梯度下降找到近似驻点）。** *设 $f$ 是 $L$-光滑的，并且以 $f_{\mathrm{low}}$ 为下界，以 $\eta = 1/L$ 运行 :eqref:`eq_mdl-opt-gd-step`。则对每一个 $K \ge 1$，*
 
 $$
 \min_{0 \le k < K} \|\nabla f(\mathbf{x}_k)\|^2 \;\le\; \frac{2L\,\big(f(\mathbf{x}_0) - f_{\mathrm{low}}\big)}{K}.
 $$
 :eqlabel:`eq_mdl-opt-stationarity-rate`
 
-**Proof.** At $\eta = 1/L$, the descent lemma rearranges to
-$\|\mathbf{g}_k\|^2 \le 2L\,(f(\mathbf{x}_k) - f(\mathbf{x}_{k+1}))$. Summing
-over $k = 0, \ldots, K-1$, the right-hand side telescopes to
-$2L\,(f(\mathbf{x}_0) - f(\mathbf{x}_K)) \le 2L\,(f(\mathbf{x}_0) - f_{\mathrm{low}})$.
-Because the minimum of $K$ numbers is at most their average, dividing by $K$
-gives the bound. $\blacksquare$
+**证明。** 在 $\eta = 1/L$，下降引理重排为 $\|\mathbf{g}_k\|^2 \le 2L\,(f(\mathbf{x}_k) - f(\mathbf{x}_{k+1}))$。对 $k = 0, \ldots, K-1$ 求和，右端望远镜式地缩成 $2L\,(f(\mathbf{x}_0) - f(\mathbf{x}_K)) \le 2L\,(f(\mathbf{x}_0) - f_{\mathrm{low}})$。因为 $K$ 个数的最小值至多是它们的平均，除以 $K$ 就得到这个界。$\blacksquare$
 
-Thus, among the first $K$ iterates, at least one has squared gradient norm
-$O(1/K)$, using nothing beyond a lower bound on $f$ and a smoothness constant.
-Keep in mind that this result assumes a global $L$; ReLU networks are not
-smooth, so for them the bound serves as an idealized model rather than a formal
-guarantee.
+因此，在前 $K$ 个迭代点里，至少有一个的梯度范数平方是 $O(1/K)$，所用的不过是 $f$ 的一个下界和一个光滑常数。记住这个结果假定全局的 $L$；ReLU 网络并不光滑，因此对它们而言这个界充当理想化模型，而不是形式保证。
 
-A small gradient, however, does not guarantee a minimum. Consider
-$f(x, y) = \tfrac12 x^2 + \cos y$, which is bounded below by $-1$ and
-$1$-smooth (its Hessian $\mathrm{diag}(1, -\cos y)$ has eigenvalues in
-$[-1, 1]$). Starting gradient descent with $\eta = 1$ at $(1, 0)$ drives $x$ to
-$0$ in a single step and never changes $y$, since $\partial f/\partial y = -\sin y$
-vanishes at $y = 0$. The algorithm halts at $(0, 0)$ with $f = 1$—a saddle
-point where $f$ curves upward along $x$ and downward along $y$, far from the
-true minimum value $-1$ at $(0, \pi)$. The theorem still holds, because the
-gradient vanishes at the saddle, yet it cannot tell us which kind of stationary
-point we reached. The stall itself is an accident of the starting point. Start
-at $(1, y_0)$ with any small $y_0 \neq 0$ instead, and each step
-$y \leftarrow y + \eta \sin y$ moves $y$ further from $0$ until the run settles
-at a minimum. In general, the starting points from which gradient descent
-converges to a saddle with a direction of negative curvature form a set of
-measure zero (:numref:`subsec_opt-intro-saddles`), so a random initialization
-avoids it, although the iterates can linger nearby for a long time. For convex
-objectives, the question does not arise: every stationary point is
-automatically a global minimum (:numref:`sec_mdl-convexity`).
+然而梯度小并不能保证是极小值。考虑 $f(x, y) = \tfrac12 x^2 + \cos y$，它以 $-1$ 为下界并且是 $1$-光滑的（它的海森矩阵 $\mathrm{diag}(1, -\cos y)$ 的特征值落在 $[-1, 1]$）。从 $(1, 0)$ 以 $\eta = 1$ 开始梯度下降，一步就把 $x$ 推到 $0$，并且从不改变 $y$，因为 $\partial f/\partial y = -\sin y$ 在 $y = 0$ 处消失。算法停在 $(0, 0)$，那里 $f = 1$——一个鞍点（saddle point），$f$ 沿 $x$ 向上弯、沿 $y$ 向下弯，远离 $(0, \pi)$ 处真正的最小值 $-1$。定理仍然成立，因为梯度在鞍点处消失，但它无法告诉我们到达的是哪一种驻点（stationary point）。停滞本身是起点的一次偶然。改为从 $(1, y_0)$ 出发，取任何小的 $y_0 \neq 0$，则每一步 $y \leftarrow y + \eta \sin y$ 都把 $y$ 推得离 $0$ 更远，直到运行安定在一个极小值。一般说来，梯度下降收敛到带负曲率方向的鞍点的那些起点，构成一个测度为零的集合（:numref:`subsec_opt-intro-saddles`），因此随机初始化会避开它，尽管迭代点可能在附近逗留很久。对凸目标，这个问题不会出现：每一个驻点自动是全局极小值（:numref:`sec_mdl-convexity`）。
 
-### Backtracking Line Search
+### 回溯线搜索（Backtracking Line Search）
 
-Using $\eta = 1/L$ presupposes that we know $L$. In practice we rarely do, and
-even when a global $L$ exists, the local curvature varies across the loss
-landscape, making a single global constant overly conservative. A **line
-search** adapts the step size at run time. Given a candidate step $\eta$, it
-accepts the step only if the actual decrease achieves at least a fixed fraction
-$c \in (0, 1)$ of the decrease predicted by the first-order model—the **Armijo
-condition** (or sufficient decrease condition) :cite:`Armijo.1966`:
+使用 $\eta = 1/L$ 预先假定我们知道 $L$。实践中我们很少知道，即便存在全局的 $L$，局部曲率也在损失地形上变化，使单独一个全局常数过于保守。**线搜索**（line search）在运行时自适应步长。给定一个候选步 $\eta$，它只在实际下降至少达到一阶模型所预测下降的一个固定比例 $c \in (0, 1)$ 时才接受这一步——即 **Armijo 条件**（Armijo condition）（或充分下降条件） :cite:`Armijo.1966`：
 
 $$
 f\big(\mathbf{x} - \eta\, \nabla f(\mathbf{x})\big) \;\le\; f(\mathbf{x}) - c\,\eta\, \|\nabla f(\mathbf{x})\|^2.
 $$
 :eqlabel:`eq_mdl-opt-armijo`
 
-The right-hand side is simply the linear Taylor prediction with its slope
-scaled down by $c$. **Backtracking** starts from an optimistic trial step
-$\eta_0$ and repeatedly halves $\eta$ until :eqref:`eq_mdl-opt-armijo` is
-satisfied. By the descent lemma, the test is guaranteed to pass as soon as
-$1 - L\eta/2 \ge c$, or equivalently $\eta \le 2(1-c)/L$. Consequently, the
-loop always terminates in finitely many halvings and returns a step
-$\eta \ge \min\big(\eta_0,\, (1-c)/L\big)$—within a factor of two of the
-theoretical threshold—without ever needing to know $L$ in advance.
+右端就是线性泰勒预测，只是把它的斜率按 $c$ 缩小。**回溯**（backtracking）从一个乐观的试探步 $\eta_0$ 开始，反复把 $\eta$ 减半，直到 :eqref:`eq_mdl-opt-armijo` 成立。由下降引理，一旦 $1 - L\eta/2 \ge c$，或者说等价地 $\eta \le 2(1-c)/L$，检验就保证通过。因此循环总在有限次减半后终止，并返回一个步 $\eta \ge \min\big(\eta_0,\, (1-c)/L\big)$——落在理论阈值的两倍因子之内——而从不需要事先知道 $L$。
 
-Better still, this guarantee only requires $L$ on the region the iterates
-actually visit. Take the quartic $f(x) = \tfrac14 x^4$, which has no global
-$L$, starting at $x_0 = 3$ with $c = \tfrac12$. Because backtracking never
-increases $f$, every iterate remains in $[-3, 3]$, where $f''(x) = 3x^2 \le 27$.
-A trial step with $\eta \le 1/27$ sends $x$ to $x(1 - \eta x^2)$, which lies
-between $\tfrac23 x$ and $x$, keeping the entire segment inside $[-3, 3]$ so
-that $L = 27$ suffices locally. Since the quartic's curvature is steep far from
-the origin and vanishes near zero, no single fixed step size suits the entire
-trajectory. Let us compare both strategies from $x_0 = 3$: a fixed step
-$\eta = 0.3$ (which would be completely safe near the origin) and backtracking
-starting from $\eta_0 = 1$.
+更好的是，这个保证只要求迭代点实际访问的区域上的 $L$。取四次函数 $f(x) = \tfrac14 x^4$，它没有全局的 $L$，从 $x_0 = 3$ 出发，取 $c = \tfrac12$。因为回溯从不增大 $f$，每一个迭代点都留在 $[-3, 3]$ 里，那里 $f''(x) = 3x^2 \le 27$。一个 $\eta \le 1/27$ 的试探步把 $x$ 送到 $x(1 - \eta x^2)$，它落在 $\tfrac23 x$ 与 $x$ 之间，使整条线段都留在 $[-3, 3]$ 里，因此局部上 $L = 27$ 就够了。因为四次函数的曲率在远离原点处很陡、在零附近消失，没有任何单独一个固定步长适合整条轨迹。让我们从 $x_0 = 3$ 比较两种策略：固定步 $\eta = 0.3$（它在原点附近会完全安全）以及从 $\eta_0 = 1$ 开始的回溯。
 
 ```{.python .input #gradient-based-optimization-backtracking}
 quartic = lambda v: 0.25 * (v ** 4).sum()
@@ -403,38 +228,14 @@ print('accepted steps:', np.array(etas[:8]), '...')
 print(f'backtracking from x0 = 3:  f(x_25) = {quartic(x):.2e}  (monotone descent)')
 ```
 
-The fixed step explodes immediately: after just six iterations,
-$|x_6| \approx 6.5 \times 10^{103}$. Because the update
-$x \mapsto x(1 - \eta x^2)$ shrinks $|x|$ if and only if $\eta x^2 < 2$, a
-fixed step from $x_0 = 3$ converges for $\eta < 2/9 \approx 0.22$ and diverges
-above it. Notice
-that this stability threshold is $2/9$, not $2/f''(x_0) = 2/27$; the
-$2/f''(x_0)$ rule belongs to quadratics. A step toward the origin experiences
-the average of $f''$ between $0$ and $x$ (which is $x^2$) rather than its peak
-value $3x^2$. The descent lemma must guard against the worst-case curvature
-along the segment and therefore certifies only a third of the true safe range.
+固定步立刻爆炸：仅仅六次迭代之后，$|x_6| \approx 6.5 \times 10^{103}$。因为更新 $x \mapsto x(1 - \eta x^2)$ 收缩 $|x|$ 当且仅当 $\eta x^2 < 2$，从 $x_0 = 3$ 出发的固定步在 $\eta < 2/9 \approx 0.22$ 时收敛，高于它则发散。注意这个稳定性阈值是 $2/9$，而不是 $2/f''(x_0) = 2/27$；$2/f''(x_0)$ 法则属于二次函数。朝原点走的一步经历的是 $0$ 与 $x$ 之间 $f''$ 的平均（也就是 $x^2$），而不是它的峰值 $3x^2$。下降引理必须防备线段上最坏情形的曲率，因此只认证真正安全范围的三分之一。
 
-Backtracking, by contrast, accepts $0.031$ on the first step. Its previous
-trial, $0.0625$, fails the Armijo test, which on this quartic holds if and only
-if $\eta x^2 \le 0.456$ (roughly $\eta \le 0.05$ at $x_0 = 3$). As the iterate
-moves toward the origin and the curvature flattens, the accepted steps grow
-automatically ($0.0625, 0.125, 0.25, 0.5, 1.0$, each close to $0.3/x^2$) because
-the line search probes the local curvature on the fly. Deep learning training
-rarely uses backtracking, since a minibatch loss is too noisy to compare two
-candidate steps reliably and each trial costs an extra forward pass. Instead,
-training usually specifies the step size in advance via a schedule
-(:numref:`sec_scheduler`).
+相比之下，回溯在第一步接受 $0.031$。它上一次试探 $0.0625$ 没有通过 Armijo 检验，在这个四次函数上该检验成立当且仅当 $\eta x^2 \le 0.456$（在 $x_0 = 3$ 处大约 $\eta \le 0.05$）。随着迭代点移向原点、曲率变平，被接受的步自动增大（$0.0625, 0.125, 0.25, 0.5, 1.0$，每一个都接近 $0.3/x^2$），因为线搜索当场探测局部曲率。深度学习训练很少使用回溯，因为小批量损失太嘈杂，无法可靠地比较两个候选步，并且每一次试探都要额外一次前向传播（forward pass）。训练通常改为通过调度（schedule）事先指定步长（:numref:`sec_scheduler`）。
 
-### Relaxed Smoothness and Gradient Clipping
+### 松弛光滑性与梯度裁剪（Relaxed Smoothness and Gradient Clipping）
 :label:`subsec_mdl-relaxed-smoothness`
 
-A schedule cannot react when the iterate enters a region of high curvature.
-The safeguard that training uses for this is gradient clipping, and the
-quartic shows why it works. The curvature $f''(x) = 3x^2$ is unbounded, but it
-is large only where the gradient $f'(x) = x^3$ is large as well:
-$3x^2 \le 4 + |x|^3$ for every $x$. A twice differentiable function is
-**$(L_0, L_1)$-smooth** if its curvature is bounded in this way by its
-gradient :cite:`Zhang.He.Sra.ea.2020`:
+当迭代点进入高曲率区域时，调度无法作出反应。训练为此使用的防护是梯度裁剪（gradient clipping），而四次函数说明它为什么有效。曲率 $f''(x) = 3x^2$ 无界，但它只在梯度 $f'(x) = x^3$ 也很大的地方才大：$3x^2 \le 4 + |x|^3$ 对每一个 $x$ 成立。一个二次可微函数是 **$(L_0, L_1)$-光滑**的，如果它的曲率以这种方式被它的梯度所界 :cite:`Zhang.He.Sra.ea.2020`：
 
 $$
 \|\nabla^2 f(\mathbf{x})\| \;\le\; L_0 + L_1\, \|\nabla f(\mathbf{x})\|
@@ -442,50 +243,21 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-relaxed-smoothness`
 
-where the norm on the left is the largest absolute eigenvalue of the Hessian.
-Setting $L_1 = 0$ recovers $L$-smoothness, and the quartic qualifies with
-$L_0 = 4$ and $L_1 = 1$. Under this condition, the step that the descent lemma
-can certify is no longer a constant $1/L$. It is of order
-$1/(L_0 + L_1\|\mathbf{g}\|)$: a fixed step where the gradient is small, and
-a fixed *distance* $\eta\,\|\mathbf{g}\|$ of order $1/L_1$ where it is large.
-Gradient clipping, which replaces $\mathbf{g}$ by
-$\min(1, c/\|\mathbf{g}\|)\,\mathbf{g}$ for a threshold $c$, takes steps of
-this form at no extra cost. On the quartic with $c = 1$, the step
-$\eta = 0.3$ that diverged above now moves $x$ by $0.3$ per iteration until
-$|x| \le 1$ and converges from there (Exercise
-:exref:`ex_mdl-gradient-based-optimization-relaxed-smoothness`).
+其中左端的范数是海森矩阵最大的绝对特征值。令 $L_1 = 0$ 就回到 $L$-光滑，而四次函数以 $L_0 = 4$ 与 $L_1 = 1$ 合格。在这条条件下，下降引理能够认证的步不再是常数 $1/L$。它是 $1/(L_0 + L_1\|\mathbf{g}\|)$ 阶的：梯度小时是固定步，梯度大时是 $1/L_1$ 阶的固定*距离* $\eta\,\|\mathbf{g}\|$。梯度裁剪把 $\mathbf{g}$ 换成 $\min(1, c/\|\mathbf{g}\|)\,\mathbf{g}$（阈值 $c$），以零额外代价走出这种形式的步。在 $c = 1$ 的四次函数上，上面发散的步 $\eta = 0.3$ 现在每次迭代把 $x$ 移动 $0.3$，直到 $|x| \le 1$，并从那里收敛（练习 :exref:`ex_mdl-gradient-based-optimization-relaxed-smoothness`）。
 
-## The Quadratic Model and the Condition Number
+## 二次模型与条件数（The Quadratic Model and the Condition Number）
 :label:`subsec_mdl-quadratic-model`
 
-In the opening, we promised to explain why one bowl takes $69$ steps and
-another takes $6{,}908$. Both objectives are quadratics, and on a quadratic we
-can solve gradient descent in closed form. Remarkably, the iteration count
-boils down to a single quantity: the ratio of the largest curvature to the
-smallest.
+开篇我们许诺解释为什么一只碗要 $69$ 步、另一只要 $6{,}908$ 步。两个目标都是二次函数，而在二次函数上我们可以闭式求解梯度下降。值得注意的是，迭代次数归结为一个单独的量：最大曲率与最小曲率之比。
 
-### Ill-Conditioned Valleys
+### 病态山谷（Ill-Conditioned Valleys）
 
-Before writing any algebra, look at :numref:`fig_mdl-opt-gd-bowl-vs-valley`,
-which contrasts gradient descent on two quadratics. On a round bowl, the
-iterates march almost straight to the minimum. In an elongated valley, the
-walls are steep while the floor is flat: any step near the stability ceiling
-imposed by the walls overshoots across the valley and bounces from wall to
-wall, while barely inching along the floor. The result is the classic zigzag
-trajectory. (The valley shown uses $\mathrm{diag}(1, 20)$ with $\eta = 0.097$,
-just below its stability ceiling $0.1$, producing the contraction factors noted
-in the caption.)
+在写任何代数之前，先看 :numref:`fig_mdl-opt-gd-bowl-vs-valley`，它对照两个二次函数上的梯度下降。在圆碗上，迭代点几乎笔直走向最小值。在拉长的山谷里，壁很陡而谷底很平：靠近壁所施加的稳定性上限的任何一步，都会越过山谷并从一壁弹到另一壁，同时沿谷底几乎寸步难进。结果就是经典的之字形轨迹。（所示山谷使用 $\mathrm{diag}(1, 20)$ 与 $\eta = 0.097$，刚好低于它的稳定性上限 $0.1$，产生图注里记下的收缩因子。）
 
-![Gradient descent on two quadratics $f(\mathbf{x})=\tfrac12\mathbf{x}^\top\mathbf{A}\mathbf{x}$. Left: on a well-conditioned bowl, the iterates head nearly straight to the minimum. Right: in an ill-conditioned valley, a step near the stability ceiling makes the steep mode overshoot and alternate (factor $-0.94$) while the slow axis contracts by only $0.90$ per step.](../img/mdl-opt-gd-bowl-vs-valley.svg)
+![两个二次函数 $f(\mathbf{x})=\tfrac12\mathbf{x}^\top\mathbf{A}\mathbf{x}$ 上的梯度下降。左：在条件良好的碗上，迭代点几乎笔直走向最小值。右：在病态山谷里，靠近稳定性上限的一步使陡模态越过并交替（因子 $-0.94$），而慢轴每步只收缩 $0.90$。](../img/mdl-opt-gd-bowl-vs-valley.svg)
 :label:`fig_mdl-opt-gd-bowl-vs-valley`
 
-Quadratics deserve a complete analysis because every smooth function looks like
-one near a strict minimum. Around a minimizer $\mathbf{x}^\star$ with
-positive-definite Hessian $\mathbf{A}$, the second-order Taylor expansion
-approximates $f$ by
-$f(\mathbf{x}^\star) + \tfrac12 (\mathbf{x}-\mathbf{x}^\star)^\top \mathbf{A}\, (\mathbf{x}-\mathbf{x}^\star)$.
-Shifting the minimizer to the origin and dropping the additive constant leaves
-our model problem:
+二次函数值得完整分析，因为每一个光滑函数在严格极小值附近都看起来像一个二次函数。在带正定海森矩阵 $\mathbf{A}$ 的极小化点 $\mathbf{x}^\star$ 周围，二阶泰勒展开用 $f(\mathbf{x}^\star) + \tfrac12 (\mathbf{x}-\mathbf{x}^\star)^\top \mathbf{A}\, (\mathbf{x}-\mathbf{x}^\star)$ 近似 $f$。把极小化点移到原点并丢掉加性常数，留下我们的模型问题：
 
 $$
 \begin{aligned}
@@ -495,59 +267,33 @@ f(\mathbf{x}) &= \tfrac12\, \mathbf{x}^\top \mathbf{A}\, \mathbf{x}, \\
 \end{aligned}
 $$
 
-Its gradient is $\mathbf{A}\mathbf{x}$ and its Hessian is $\mathbf{A}$, so its
-smoothness constant is simply $L = \lambda_{\max}$. The ratio of the largest
-curvature to the smallest,
+它的梯度是 $\mathbf{A}\mathbf{x}$，海森矩阵是 $\mathbf{A}$，因此它的光滑常数就是 $L = \lambda_{\max}$。最大曲率与最小曲率之比
 
 $$
 \kappa = \frac{\lambda_{\max}}{\lambda_{\min}},
 $$
 
-is the **condition number** of the problem. It equals $10$ for our opening bowl
-$\mathrm{diag}(1, 10)$ and $10^3$ for the chapter's running example. Because
-$\mathbf{A}$ is symmetric positive definite, $\kappa$ coincides with the
-singular-value ratio $\kappa(\mathbf{A})$ introduced in
-:numref:`subsec_mdl-condition-number`.
+是问题的**条件数**。对我们开篇的碗 $\mathrm{diag}(1, 10)$ 它等于 $10$，对本章的贯穿例子等于 $10^3$。因为 $\mathbf{A}$ 对称正定，$\kappa$ 与 :numref:`subsec_mdl-condition-number` 引入的奇异值比 $\kappa(\mathbf{A})$ 重合。
 
-### Per-Mode Contraction and the Stability Ceiling
+### 逐模态收缩与稳定性上限（Per-Mode Contraction and the Stability Ceiling）
 
-The zigzagging in :numref:`fig_mdl-opt-gd-bowl-vs-valley` comes directly from
-the step-size ceiling enforced by the steepest direction. To pinpoint that
-ceiling and see how severely it slows down the flat direction, let us solve
-gradient descent on a quadratic exactly—starting, as always, with a single
-variable.
+:numref:`fig_mdl-opt-gd-bowl-vs-valley` 里的之字形直接来自最陡方向所强制的步长上限。要钉住那个上限，并看出它把平坦方向拖慢到何种程度，让我们在二次函数上精确求解梯度下降——一如既往，从一个变量开始。
 
-Take $f(u) = \tfrac{\lambda}{2} u^2$ with $\lambda > 0$. One gradient step
-sends $u_k$ to $u_{k+1} = u_k - \eta\lambda u_k$, so
+取 $f(u) = \tfrac{\lambda}{2} u^2$，$\lambda > 0$。一步梯度把 $u_k$ 送到 $u_{k+1} = u_k - \eta\lambda u_k$，因此
 
 $$
 u_{k+1} = (1 - \eta\lambda)\, u_k, \qquad u_k = (1 - \eta\lambda)^k\, u_0 .
 $$
 
-Every iteration simply multiplies the error by the same scalar factor
-$1 - \eta\lambda$. Convergence occurs if and only if $|1 - \eta\lambda| < 1$,
-meaning $0 < \eta < 2/\lambda$. At the sweet spot $\eta = 1/\lambda$, the
-iterate lands on $0$ in a single step. For $1/\lambda < \eta < 2/\lambda$, the
-factor is negative, so $u_k$ flips sign at every step while shrinking toward
-zero. For $\lambda = 10$, for instance, $\eta = 0.1$ gives factor $0$,
-$\eta = 0.19$ gives $-0.9$, and $\eta = 0.21$ gives $-1.1$, which diverges.
+每一次迭代只是把误差乘以同一个标量因子 $1 - \eta\lambda$。收敛当且仅当 $|1 - \eta\lambda| < 1$，也就是 $0 < \eta < 2/\lambda$。在甜点 $\eta = 1/\lambda$，迭代点一步落到 $0$。对 $1/\lambda < \eta < 2/\lambda$，因子为负，因此 $u_k$ 每一步翻转符号，同时向零收缩。例如对 $\lambda = 10$，$\eta = 0.1$ 给出因子 $0$，$\eta = 0.19$ 给出 $-0.9$，而 $\eta = 0.21$ 给出 $-1.1$，于是发散。
 
-The $d$-dimensional quadratic keeps the exact same structure. Since
-$\nabla f(\mathbf{x}) = \mathbf{A}\mathbf{x}$, the update
-:eqref:`eq_mdl-opt-gd-step` becomes
+$d$ 维二次函数保持完全相同的结构。因为 $\nabla f(\mathbf{x}) = \mathbf{A}\mathbf{x}$，更新 :eqref:`eq_mdl-opt-gd-step` 变成
 
 $$
 \mathbf{x}_{k+1} = (\mathbf{I} - \eta \mathbf{A})\, \mathbf{x}_k .
 $$
 
-Each step applies the same linear operator, so after $k$ steps
-$\mathbf{x}_k = (\mathbf{I} - \eta\mathbf{A})^k\mathbf{x}_0$. Because
-$\mathbf{A}$ is symmetric, it admits an orthonormal basis of eigenvectors
-(:numref:`sec_mdl-eigendecompositions`). Express $\mathbf{x}_k$ in this
-eigenbasis with coordinates $u_i^{(k)}$. The matrix
-$\mathbf{I} - \eta\mathbf{A}$ shares the same eigenvectors with eigenvalues
-$1 - \eta\lambda_i$, so the coordinates decouple completely and evolve
-independently:
+每一步施加同一个线性算子，因此 $k$ 步之后 $\mathbf{x}_k = (\mathbf{I} - \eta\mathbf{A})^k\mathbf{x}_0$。因为 $\mathbf{A}$ 对称，它承认一组标准正交的特征向量基（:numref:`sec_mdl-eigendecompositions`）。在这组特征基里用坐标 $u_i^{(k)}$ 表示 $\mathbf{x}_k$。矩阵 $\mathbf{I} - \eta\mathbf{A}$ 共享同一组特征向量，特征值为 $1 - \eta\lambda_i$，因此坐标完全解耦并独立演化：
 
 $$
 u_i^{(k+1)} = (1 - \eta \lambda_i)\, u_i^{(k)},
@@ -556,26 +302,12 @@ u_i^{(k)} = (1 - \eta \lambda_i)^k\, u_i^{(0)}.
 $$
 :eqlabel:`eq_mdl-opt-per-mode`
 
-Thus, gradient descent on a $d$-dimensional quadratic is nothing more than $d$
-independent copies of the one-variable recursion—one per eigenvalue, or
-**mode**. Two consequences follow immediately from the factors
-$1 - \eta\lambda_i$:
+因此，$d$ 维二次函数上的梯度下降不过是单变量递推的 $d$ 份独立副本——每个特征值一份，或称一个**模态**（mode）。从因子 $1 - \eta\lambda_i$ 立刻得到两条推论：
 
-* **Convergence** requires $|1 - \eta \lambda_i| < 1$ for every mode, which
-  reduces to $0 < \eta < 2/\lambda_{\max} = 2/L$. This threshold is the
-  **stability ceiling**. On quadratics, the bound $2/L$ that the descent lemma
-  guaranteed as sufficient is also strictly necessary. Push $\eta$ past it, and
-  the stiffest mode's factor drops below $-1$: that coordinate oscillates with
-  growing amplitude even while all other modes decay cleanly.
-* **Speed** is governed by the slowest mode. The error norm decays as
-  $\rho(\eta)^k$, where $\rho(\eta) = \max_i |1 - \eta\lambda_i|$ is the
-  **spectral radius** of $\mathbf{I} - \eta\mathbf{A}$—the largest eigenvalue
-  magnitude.
+* **收敛**要求每一个模态都有 $|1 - \eta \lambda_i| < 1$，这归结为 $0 < \eta < 2/\lambda_{\max} = 2/L$。这个阈值就是**稳定性上限**（stability ceiling）。在二次函数上，下降引理保证为充分的界 $2/L$ 也严格必要。把 $\eta$ 推过它，最硬模态的因子就降到 $-1$ 以下：那个坐标以增长的振幅振荡，即便所有其他模态都干净地衰减。
+* **速度**由最慢的模态支配。误差范数按 $\rho(\eta)^k$ 衰减，其中 $\rho(\eta) = \max_i |1 - \eta\lambda_i|$ 是 $\mathbf{I} - \eta\mathbf{A}$ 的**谱半径**（spectral radius）——最大的特征值模。
 
-On $\mathbf{A} = \mathrm{diag}(1, 10)$, the stability ceiling is $\eta = 0.2$.
-Before running the sweep below, predict which step size leaves the smallest
-error after $60$ steps from $(1, 1)$: the cautious $0.02$, the descent-lemma
-favorite $0.1 = 1/L$, or something closer to the ceiling?
+在 $\mathbf{A} = \mathrm{diag}(1, 10)$ 上，稳定性上限是 $\eta = 0.2$。在运行下面的扫描之前，预测从 $(1, 1)$ 出发 $60$ 步之后哪个步长留下最小误差：谨慎的 $0.02$、下降引理偏爱的 $0.1 = 1/L$，还是更靠近上限的某个值？
 
 ```{.python .input #gradient-based-optimization-eta-sweep}
 A = np.diag([1.0, 10.0])                      # eigenvalues 1 and 10, so L = 10
@@ -594,32 +326,13 @@ for eta in [0.02, 0.10, 2 / 11, 0.19, 0.20, 0.21]:
           f'{np.linalg.norm(run_gd(A, x0, eta, 60)[-1]):9.1e}')
 ```
 
-The cautious $\eta = 0.02$ is safe but sluggish ($\rho = 0.98$, leaving an
-error of $0.3$ after $60$ steps). At $\eta = 0.1$, the stiff mode vanishes in a
-single step, yet the slow mode still limits the overall rate to $\rho = 0.9$.
-Interestingly, $\eta = 0.19$ shares that exact same rate $\rho = 0.9$, for the
-opposite reason: now the stiff mode oscillates with factor $-0.9$. Between
-them, $\eta = 2/11 \approx 0.182$ balances both extremes and beats every other
-choice by two orders of magnitude ($\rho = 0.818$, error $8.3 \times 10^{-6}$).
-Right at the ceiling $\eta = 0.2$, the stiff mode has factor $-1$, flipping
-between $\pm 1$ forever so $\|\mathbf{x}_{60}\| = 1.0$. Step just past it to
-$\eta = 0.21$, and sixty iterations inflate the error to $3 \times 10^{2}$.
+谨慎的 $\eta = 0.02$ 安全但迟缓（$\rho = 0.98$， $60$ 步之后留下误差 $0.3$）。在 $\eta = 0.1$，硬模态一步消失，然而慢模态仍把总速率限制在 $\rho = 0.9$。有趣的是，$\eta = 0.19$ 共享完全相同的速率 $\rho = 0.9$，原因相反：现在硬模态以因子 $-0.9$ 振荡。介于二者之间，$\eta = 2/11 \approx 0.182$ 平衡两个极端，并以两个数量级胜过其他每一个选择（$\rho = 0.818$，误差 $8.3 \times 10^{-6}$）。刚好在上限 $\eta = 0.2$，硬模态的因子是 $-1$，永远在 $\pm 1$ 之间翻转，因此 $\|\mathbf{x}_{60}\| = 1.0$。刚迈过它到 $\eta = 0.21$，六十次迭代就把误差放大到 $3 \times 10^{2}$。
 
-### The Optimal Step
+### 最优步（The Optimal Step）
 
-Within the stable range, which fixed step size $\eta$ converges fastest? The
-sweep points directly to the answer: balance the two extreme modes. For any
-fixed $\eta$, the map $\lambda \mapsto |1 - \eta\lambda|$ traces a V-shape with
-its vertex at $\lambda = 1/\eta$. On the interval
-$[\lambda_{\min}, \lambda_{\max}]$, a V-shaped function attains its maximum at
-one of the endpoints, so
-$\rho(\eta) = \max\big(|1 - \eta\lambda_{\min}|,\, |1 - \eta\lambda_{\max}|\big)$.
-Once $\eta$ passes $1/\lambda_{\max}$, increasing it further helps the slow
-mode at $\lambda_{\min}$ while hurting the stiff mode at $\lambda_{\max}$.
+在稳定范围内，哪个固定步长 $\eta$ 收敛最快？扫描直接指向答案：平衡两个极端模态。对任何固定的 $\eta$，映射 $\lambda \mapsto |1 - \eta\lambda|$ 描出一条 V 形，顶点在 $\lambda = 1/\eta$。在区间 $[\lambda_{\min}, \lambda_{\max}]$ 上，V 形函数在某一个端点达到最大值，因此 $\rho(\eta) = \max\big(|1 - \eta\lambda_{\min}|,\, |1 - \eta\lambda_{\max}|\big)$。一旦 $\eta$ 越过 $1/\lambda_{\max}$，再增大它会帮助 $\lambda_{\min}$ 处的慢模态，同时伤害 $\lambda_{\max}$ 处的硬模态。
 
-**Proposition (optimal fixed step on a quadratic).** *For
-$f(\mathbf{x}) = \tfrac12 \mathbf{x}^\top \mathbf{A} \mathbf{x}$, the
-convergence factor $\rho(\eta) = \max_i |1 - \eta\lambda_i|$ is minimized by*
+**命题（二次函数上的最优固定步）。** *对 $f(\mathbf{x}) = \tfrac12 \mathbf{x}^\top \mathbf{A} \mathbf{x}$，收敛因子 $\rho(\eta) = \max_i |1 - \eta\lambda_i|$ 由下式极小化*
 
 $$
 \eta^\star = \frac{2}{\lambda_{\min} + \lambda_{\max}},
@@ -629,120 +342,50 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-optimal-step`
 
-**Proof.** For every $\eta$, we have
-$\rho(\eta) \ge \max(1 - \eta\lambda_{\min},\, \eta\lambda_{\max} - 1)$, and
-the maximum of two numbers is at least any convex combination of them. Choosing
-the weights $\lambda_{\max}/(\lambda_{\min}+\lambda_{\max})$ and
-$\lambda_{\min}/(\lambda_{\min}+\lambda_{\max})$ makes the $\eta$-terms cancel
-cleanly:
+**证明。** 对每一个 $\eta$，我们有 $\rho(\eta) \ge \max(1 - \eta\lambda_{\min},\, \eta\lambda_{\max} - 1)$，而两个数的最大值至少是它们的任何凸组合。选取权重 $\lambda_{\max}/(\lambda_{\min}+\lambda_{\max})$ 与 $\lambda_{\min}/(\lambda_{\min}+\lambda_{\max})$，使 $\eta$ 项干净地相消：
 
 $$
 \rho(\eta) \;\ge\; \frac{\lambda_{\max}(1 - \eta\lambda_{\min}) + \lambda_{\min}(\eta\lambda_{\max} - 1)}{\lambda_{\min} + \lambda_{\max}}
 = \frac{\lambda_{\max} - \lambda_{\min}}{\lambda_{\max} + \lambda_{\min}} = \frac{\kappa - 1}{\kappa + 1}.
 $$
 
-Equality holds only when the two terms agree,
-$1 - \eta\lambda_{\min} = \eta\lambda_{\max} - 1$, which solves to
-$\eta = \eta^\star$. At $\eta^\star$, both endpoints equal
-$(\kappa - 1)/(\kappa + 1)$, and the V-shape keeps every interior eigenvalue
-below that height, so the bound is attained. $\blacksquare$
+等号仅当两项一致时成立，$1 - \eta\lambda_{\min} = \eta\lambda_{\max} - 1$，解得 $\eta = \eta^\star$。在 $\eta^\star$，两个端点都等于 $(\kappa - 1)/(\kappa + 1)$，而 V 形使每一个内部特征值都低于那个高度，因此界被达到。$\blacksquare$
 
-:numref:`fig_mdl-opt-eta-tent` illustrates this proof on
-$\mathrm{diag}(1, 10)$: the optimal V is the one whose two endpoints sit at
-the same height. Here $\eta^\star = 2/11$ and $\rho = 9/11 = 0.818$, so gaining
-six digits takes $\log 10^6/\log(11/9) \approx 69$ steps. On the chapter's
-running example ($\kappa = 1000$), $\rho = 999/1001$, and those same six digits
-demand $6{,}908$ steps.
+:numref:`fig_mdl-opt-eta-tent` 在 $\mathrm{diag}(1, 10)$ 上说明这个证明：最优的 V 是两个端点坐在同一高度的那一个。这里 $\eta^\star = 2/11$ 且 $\rho = 9/11 = 0.818$，因此获得六位数字需要 $\log 10^6/\log(11/9) \approx 69$ 步。在本章的贯穿例子上（$\kappa = 1000$），$\rho = 999/1001$，同样的六位数字需要 $6{,}908$ 步。
 
-![The per-mode contraction factors $|1-\eta\lambda|$ form a V with its vertex at $\lambda = 1/\eta$, and the convergence factor $\rho(\eta)$ is the larger of its values at the extreme eigenvalues $\lambda_{\min} = 1$ and $\lambda_{\max} = 10$. Choosing $\eta = 0.1$ eliminates the stiff mode immediately but leaves the slow mode contracting at $0.9$; the optimal step $\eta^\star = 2/(\lambda_{\min} + \lambda_{\max})$ equalizes both endpoints at $(\kappa-1)/(\kappa+1) = 9/11$. Lowering either endpoint would raise the other.](../img/mdl-opt-eta-tent.svg)
+![逐模态收缩因子 $|1-\eta\lambda|$ 形成一条 V，顶点在 $\lambda = 1/\eta$，收敛因子 $\rho(\eta)$ 是它在极端特征值 $\lambda_{\min} = 1$ 与 $\lambda_{\max} = 10$ 处取值的较大者。选取 $\eta = 0.1$ 立刻消去硬模态，却让慢模态以 $0.9$ 收缩；最优步 $\eta^\star = 2/(\lambda_{\min} + \lambda_{\max})$ 把两个端点都均衡在 $(\kappa-1)/(\kappa+1) = 9/11$。降低任何一个端点都会抬高另一个。](../img/mdl-opt-eta-tent.svg)
 :label:`fig_mdl-opt-eta-tent`
 
-When $\kappa = 1$ (a perfectly round bowl), $\rho = 0$ and a single step lands
-on the minimum. For large $\kappa$, $(\kappa-1)/(\kappa+1) \approx 1 - 2/\kappa$,
-so $\log(1/\rho) \approx 2/\kappa$, and shrinking the error by a factor of
-$\epsilon$ takes roughly $\tfrac{\kappa}{2}\log\tfrac1\epsilon$ iterations:
-**the iteration count of gradient descent grows linearly with the condition
-number**. The bottleneck is easy to see in one sentence: stability forces the
-step to obey the stiffest mode, $\eta \lesssim 2/\lambda_{\max}$, leaving the
-flattest mode to advance by only $\eta\,\lambda_{\min} \approx 2/\kappa$ per
-iteration.
+当 $\kappa = 1$（一只完全圆的碗）时，$\rho = 0$，一步就落到最小值。对大的 $\kappa$，$(\kappa-1)/(\kappa+1) \approx 1 - 2/\kappa$，因此 $\log(1/\rho) \approx 2/\kappa$，把误差缩小 $\epsilon$ 倍大约需要 $\tfrac{\kappa}{2}\log\tfrac1\epsilon$ 次迭代：**梯度下降的迭代次数随条件数线性增长**。瓶颈用一句话就容易看清：稳定性迫使步服从最硬的模态，$\eta \lesssim 2/\lambda_{\max}$，留下最平的模态每次迭代只前进 $\eta\,\lambda_{\min} \approx 2/\kappa$。
 
-At $\eta^\star$, the factor $\rho$ is even stronger than an asymptotic rate. On
-$\mathrm{diag}(1, 10)$, the two per-mode factors are $+9/11$ and $-9/11$ (the
-$\eta = 2/11$ row of the sweep): the slow mode contracts monotonically while
-the stiff mode alternates in sign. Because both coordinates shrink by the same
-magnitude, $\|\mathbf{x}_k\|$ contracts by $(\kappa-1)/(\kappa+1)$ on every
-single step, not just on average.
+在 $\eta^\star$，因子 $\rho$ 甚至比渐近速率更强。在 $\mathrm{diag}(1, 10)$ 上，两个逐模态因子是 $+9/11$ 与 $-9/11$（扫描里 $\eta = 2/11$ 那一行）：慢模态单调收缩，而硬模态符号交替。因为两个坐标按同一幅度收缩，$\|\mathbf{x}_k\|$ 在每一步都按 $(\kappa-1)/(\kappa+1)$ 收缩，而不只是平均如此。
 
-### The Edge of Stability
+### 稳定性边界（The Edge of Stability）
 :label:`subsec_mdl-edge-of-stability`
 
-The stability ceiling suggests a simple recipe for neural networks: compute the
-**sharpness**, the largest Hessian eigenvalue $\lambda_{\max}(\nabla^2 f)$, and
-set $\eta < 2/\lambda_{\max}$. In practice, training a neural network does not
-cooperate, because the Hessian evolves along the trajectory. Under full-batch
-gradient descent, the sharpness typically climbs until it hits roughly
-$2/\eta$ and then hovers right around that threshold; meanwhile, the loss
-decreases over the long run even though it jumps upward on many individual
-steps :cite:`Cohen.Kaur.Li.ea.2021`. :numref:`subsec_gd-edge-of-stability` runs
-this experiment on a small $\tanh$ network and examines it in detail. Here we
-ask a narrower question: how much of this behavior does our quadratic model
-explain?
+稳定性上限暗示神经网络的一条简单配方：计算**锐度**（sharpness），即最大的海森矩阵特征值 $\lambda_{\max}(\nabla^2 f)$，并令 $\eta < 2/\lambda_{\max}$。实践中，训练神经网络并不配合，因为海森矩阵沿轨迹演化。在全批量梯度下降下，锐度通常爬升直到大约碰到 $2/\eta$，然后就在那个阈值附近徘徊；与此同时，尽管损失在许多单个步上向上跳，长期来看它仍在下降 :cite:`Cohen.Kaur.Li.ea.2021`。:numref:`subsec_gd-edge-of-stability` 在一个小的 $\tanh$ 网络上运行这个实验并详细考察它。这里我们问一个更窄的问题：我们的二次模型能解释这一行为的多少？
 
-Roughly half. In the Hessian's eigenbasis, the top mode's multiplier is
-$1 - \eta\lambda_{\max}$, which drops below $-1$ precisely when
-$\lambda_{\max} > 2/\eta$. That coordinate then alternates in sign with growing
-amplitude, explaining how a loss that trends downward overall can spike on
-individual steps. On a fixed quadratic, however, that growth would run away to
-infinity. What pulls the sharpness back down instead lies outside the quadratic
-approximation: the third-order Taylor term, which the quadratic model ignores,
-turns the oscillation into a gradual drift toward flatter regions of lower
-sharpness :cite:`Damian.Nichani.Lee.2023`. Exercise
-:exref:`ex_mdl-gradient-based-optimization-edge-of-stability-momentum` shows
-that adding momentum shifts this stability threshold to $(2 + 2\beta)/\eta$.
+大约一半。在海森矩阵的特征基里，最高模态的乘子是 $1 - \eta\lambda_{\max}$，它恰好在 $\lambda_{\max} > 2/\eta$ 时降到 $-1$ 以下。那个坐标随后以增长的振幅交替符号，解释了总体上向下的损失为何能在单个步上尖峰。然而在固定的二次函数上，那种增长会跑到无穷。把锐度拉回来的东西位于二次近似之外：二次模型忽略的三阶泰勒项，把振荡变成朝更平、锐度更低区域的逐渐漂移 :cite:`Damian.Nichani.Lee.2023`。练习 :exref:`ex_mdl-gradient-based-optimization-edge-of-stability-momentum` 表明，加上动量会把这个稳定性阈值移到 $(2 + 2\beta)/\eta$。
 
-### From Quadratics to Convex Functions
+### 从二次函数到凸函数（From Quadratics to Convex Functions）
 
-What carries over beyond quadratics is the linear dependence on $\kappa$. A
-differentiable function is convex if it lies on or above each of its tangent
-planes, and $\mu$-strongly convex if it clears them by a quadratic margin,
-$f(\mathbf{y}) \ge f(\mathbf{x}) + \nabla f(\mathbf{x})^\top(\mathbf{y} - \mathbf{x}) + \tfrac{\mu}{2}\|\mathbf{y} - \mathbf{x}\|^2$
-for all $\mathbf{x}, \mathbf{y}$; :numref:`sec_mdl-convexity` develops both
-notions. If $f$ is $L$-smooth and $\mu$-strongly convex, then at every point
-it is sandwiched between two quadratics of curvatures $\mu$ and $L$. The ratio $\kappa = L/\mu$
-replaces $\lambda_{\max}/\lambda_{\min}$, and gradient descent with
-$\eta = 1/L$ satisfies
+超出二次函数仍然留下来的，是对 $\kappa$ 的线性依赖。一个可微函数是凸的，如果它落在它的每一张切平面之上或之上方；它是 $\mu$-强凸（$\mu$-strongly convex）的，如果它以二次余量高出它们，$f(\mathbf{y}) \ge f(\mathbf{x}) + \nabla f(\mathbf{x})^\top(\mathbf{y} - \mathbf{x}) + \tfrac{\mu}{2}\|\mathbf{y} - \mathbf{x}\|^2$ 对一切 $\mathbf{x}, \mathbf{y}$ 成立；:numref:`sec_mdl-convexity` 展开这两个概念。若 $f$ 是 $L$-光滑且 $\mu$-强凸的，则在每一点它都被夹在曲率为 $\mu$ 与 $L$ 的两个二次函数之间。比值 $\kappa = L/\mu$ 取代 $\lambda_{\max}/\lambda_{\min}$，并且以 $\eta = 1/L$ 的梯度下降满足
 
 $$
 f(\mathbf{x}_k)-f^\star \le \Big(1-\frac{1}{\kappa}\Big)^k\big(f(\mathbf{x}_0)-f^\star\big),
 $$
 :eqlabel:`eq_mdl-opt-gd-rate-strongly-convex`
 
-which again requires $O(\kappa\log\tfrac1\epsilon)$ iterations. If $f$ is
-smooth and convex without being strongly convex, gradient descent still
-converges to the global optimum, though at the slower sublinear rate $O(1/k)$;
-drop convexity altogether, and only the stationarity bound
-:eqref:`eq_mdl-opt-stationarity-rate` remains. The proofs rely on convexity
-and are developed in :numref:`subsec_mdl-convergence-rates`, which also
-compares these general bounds against the sharper rate attained on quadratics.
+这再次需要 $O(\kappa\log\tfrac1\epsilon)$ 次迭代。若 $f$ 光滑且凸但不是强凸的，梯度下降仍然收敛到全局最优，尽管速率更慢，是次线性的 $O(1/k)$；把凸性完全丢掉，就只剩下驻点界 :eqref:`eq_mdl-opt-stationarity-rate`。证明依赖凸性，并在 :numref:`subsec_mdl-convergence-rates` 中展开，那里也把这些一般界与二次函数上达到的更锐速率作比较。
 
-## Momentum and Acceleration
+## 动量与加速（Momentum and Acceleration）
 :label:`subsec_mdl-momentum-acceleration`
 
-Gradient descent requires $O(\kappa)$ iterations because a single step size
-must simultaneously accommodate the stiffest and flattest modes. Momentum
-keeps the same single gradient evaluation per step, yet changes the update rule
-so that both modes can contract at the same rate.
+梯度下降需要 $O(\kappa)$ 次迭代，因为单独一个步长必须同时迁就最硬与最平的模态。动量每步仍只求一次梯度，却改变更新法则，使两个模态能以同一速率收缩。
 
-### Heavy-Ball Momentum
+### 重球动量（Heavy-Ball Momentum）
 
-The geometry of the valley immediately suggests what to change. Along the steep
-walls, consecutive gradients point in opposite directions (the zigzagging in
-:numref:`fig_mdl-opt-gd-bowl-vs-valley`), so averaging recent gradients cancels
-the oscillation. Along the flat floor, consecutive gradients are small but
-consistently aligned, so accumulating them builds speed. One simple mechanism
-does both: give the iterate a velocity with memory. **Heavy-ball momentum**
-:cite:`Polyak.1964` replaces the plain gradient step with
+山谷的几何立刻暗示该改什么。沿陡壁，相继的梯度指向相反方向（:numref:`fig_mdl-opt-gd-bowl-vs-valley` 里的之字形），因此平均近期梯度会抵消振荡。沿平坦谷底，相继的梯度很小但始终对齐，因此把它们累加起来会积蓄速度。一个简单机制同时做到这两件事：给迭代点一个带记忆的速度。**重球动量**（heavy-ball momentum） :cite:`Polyak.1964` 用下式取代普通梯度步
 
 $$
 \mathbf{v}_{k+1} = \beta\, \mathbf{v}_k - \eta\, \nabla f(\mathbf{x}_k),
@@ -751,85 +394,37 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-heavy-ball`
 
-where $\beta \in [0, 1)$ is the momentum parameter. The velocity $\mathbf{v}_k$
-is an exponentially decaying sum of past gradients. Since
-$\mathbf{v}_k = \mathbf{x}_k - \mathbf{x}_{k-1}$, eliminating $\mathbf{v}$
-gives the equivalent two-step form
+其中 $\beta \in [0, 1)$ 是动量参数。速度 $\mathbf{v}_k$ 是过去梯度的指数衰减和。因为 $\mathbf{v}_k = \mathbf{x}_k - \mathbf{x}_{k-1}$，消去 $\mathbf{v}$ 得到等价的两步形式
 
 $$
 \mathbf{x}_{k+1} = \mathbf{x}_k - \eta\, \nabla f(\mathbf{x}_k) + \beta\,(\mathbf{x}_k - \mathbf{x}_{k-1}).
 $$
 
-Each update takes a gradient step and adds $\beta$ times the previous
-displacement; setting $\beta = 0$ recovers ordinary gradient descent.
+每一次更新走一个梯度步，并加上 $\beta$ 倍的上一次位移；令 $\beta = 0$ 就回到普通梯度下降。
 
-On a quadratic, the modes once again decouple. In a single mode with gradient
-$\lambda u_k$, the two-step update reads
-$u_{k+1} = (1 + \beta - \eta\lambda)\, u_k - \beta\, u_{k-1}$, so each iterate
-depends on its two predecessors. A second-order recurrence of this form is the
-discrete counterpart of a damped harmonic oscillator—a heavy ball rolling in a
-bowl with friction $1 - \beta$—where $\beta$ controls the damping.
+在二次函数上，模态再次解耦。在梯度为 $\lambda u_k$ 的单个模态里，两步更新写成 $u_{k+1} = (1 + \beta - \eta\lambda)\, u_k - \beta\, u_{k-1}$，因此每一个迭代点依赖它的两个前驱。这种形式的二阶递推是阻尼谐振子的离散对应——一只在碗里滚动、摩擦为 $1 - \beta$ 的重球——其中 $\beta$ 控制阻尼。
 
-:numref:`fig_mdl-opt-momentum-damping` displays the three resulting regimes on
-$\mathrm{diag}(1, 10)$, all using gradient descent's optimal step
-$\eta = 2/11$. With too little momentum, the path zigzags much like plain
-gradient descent. With just the right amount, it settles smoothly after a
-single overshoot. With too much momentum, the ball carries excess inertia and
-spirals around the minimum. Next, we attach exact convergence rates to all
-three regimes—and discover that achieving the fastest possible rate also calls
-for a larger step size.
+:numref:`fig_mdl-opt-momentum-damping` 在 $\mathrm{diag}(1, 10)$ 上展示由此得到的三种体制，全部使用梯度下降的最优步 $\eta = 2/11$。动量太小时，路径像普通梯度下降那样之字形。动量刚好时，它在一次越过之后平滑地安定下来。动量太大时，球带着过多惯性，绕着最小值螺旋。接下来，我们给三种体制都附上精确收敛速率——并发现达到可能最快的速率还要求更大的步长。
 
-![Heavy ball on the $\kappa=10$ valley $\tfrac12(x^2+10y^2)$, with all three runs using gradient descent's step $\eta=2/11$. Too little momentum zigzags like gradient descent (the stiff mode's coefficient $1+\beta-\eta\lambda_{\max}$ is negative, giving a negative real root); the critically damped $\beta$ for this step is fastest; too much momentum spirals around the minimum. Reaching the optimal $\sqrt\kappa$ rate of $0.52$ requires the larger step $\eta_{\mathrm{HB}}$ of :eqref:`eq_mdl-opt-hb-tuning`, at which $\beta=0.05$ would diverge.](../img/mdl-opt-momentum-damping.svg)
+![$\kappa=10$ 山谷 $\tfrac12(x^2+10y^2)$ 上的重球，三次运行都使用梯度下降的步 $\eta=2/11$。动量太小会像梯度下降那样之字形（硬模态的系数 $1+\beta-\eta\lambda_{\max}$ 为负，给出负实根）；这个步的临界阻尼 $\beta$ 最快；动量太大会绕最小值螺旋。达到最优 $\sqrt\kappa$ 速率 $0.52$ 需要 :eqref:`eq_mdl-opt-hb-tuning` 的更大步 $\eta_{\mathrm{HB}}$，在那个步上 $\beta=0.05$ 会发散。](../img/mdl-opt-momentum-damping.svg)
 :label:`fig_mdl-opt-momentum-damping`
 
-### The $\sqrt{\kappa}$ Law
+### $\sqrt{\kappa}$ 定律（The $\sqrt{\kappa}$ Law）
 
-We now show that with the right pair $(\eta, \beta)$, every mode contracts at
-the identical rate $(\sqrt\kappa - 1)/(\sqrt\kappa + 1)$. For $\kappa = 10$,
-this optimal pair is $\beta^\star \approx 0.27$ and
-$\eta_{\mathrm{HB}} \approx 0.23$, dropping the contraction factor from
-gradient descent's $0.82$ to $0.52$—reaching six digits in $27$ steps instead
-of $69$. Remarkably, the entire result follows from a single algebraic fact
-about one mode.
+我们现在证明，配上正确的一对 $(\eta, \beta)$，每一个模态都以相同速率 $(\sqrt\kappa - 1)/(\sqrt\kappa + 1)$ 收缩。对 $\kappa = 10$，这一对最优值是 $\beta^\star \approx 0.27$ 与 $\eta_{\mathrm{HB}} \approx 0.23$，把收缩因子从梯度下降的 $0.82$ 降到 $0.52$——用 $27$ 步而不是 $69$ 步达到六位数字。值得注意的是，整个结果来自关于一个模态的单独一条代数事实。
 
-**Proposition (heavy ball contracts every mode at $\sqrt\beta$).** *Let
-$0 < \beta < 1$. On $f(u) = \tfrac{\lambda}{2}u^2$, the heavy-ball iterates
-obey $u_{k+1} = (1 + \beta - \eta\lambda)u_k - \beta u_{k-1}$. Whenever
-$(1 - \sqrt\beta)^2 \le \eta\lambda \le (1 + \sqrt\beta)^2$, both roots of the
-characteristic polynomial have modulus $\sqrt\beta$, and
-$|u_k| \le C\,k\,\beta^{k/2}$ for $k \ge 1$ and a constant $C$ depending on
-$u_0$, $u_1$, and $\eta\lambda$. The linear factor $k$ is needed only at the
-two endpoints, where the root is repeated.*
+**命题（重球以 $\sqrt\beta$ 收缩每一个模态）。** *设 $0 < \beta < 1$。在 $f(u) = \tfrac{\lambda}{2}u^2$ 上，重球迭代点服从 $u_{k+1} = (1 + \beta - \eta\lambda)u_k - \beta u_{k-1}$。只要 $(1 - \sqrt\beta)^2 \le \eta\lambda \le (1 + \sqrt\beta)^2$，特征多项式的两个根的模都是 $\sqrt\beta$，并且对 $k \ge 1$ 有 $|u_k| \le C\,k\,\beta^{k/2}$，其中常数 $C$ 依赖于 $u_0$、$u_1$ 与 $\eta\lambda$。线性因子 $k$ 只在两个端点需要，那里根是重根。*
 
-**Proof.** Substitute the trial solution $u_k = z^k$ into the recurrence and
-divide by $z^{k-1}$ to obtain the characteristic equation
+**证明。** 把试探解 $u_k = z^k$ 代入递推并除以 $z^{k-1}$，得到特征方程
 
 $$
 z^2 - (1 + \beta - \eta\lambda)\, z + \beta = 0.
 $$
 :eqlabel:`eq_mdl-opt-hb-char-poly`
 
-The product of the two roots is $\beta$. They form a complex-conjugate pair
-whenever the discriminant $(1 + \beta - \eta\lambda)^2 - 4\beta$ is negative,
-that is, when $|1 + \beta - \eta\lambda| < 2\sqrt\beta$, which rearranges to
-$(1 - \sqrt\beta)^2 < \eta\lambda < (1 + \sqrt\beta)^2$. Because complex
-conjugates $z, \bar z$ satisfy $|z|^2 = z\bar z = \beta$, both roots have
-modulus $\sqrt\beta$ regardless of $\lambda$, and the general solution
-$u_k = a z^k + b \bar z^k$ satisfies $|u_k| \le (|a| + |b|)\beta^{k/2}$. At
-the two endpoints, the discriminant vanishes and we get a double real root
-$(1 + \beta - \eta\lambda)/2 = \pm\sqrt\beta$. A repeated root $z$ yields the
-general solution $u_k = (a + bk)z^k$, which accounts for the extra factor $k$.
-$\blacksquare$
+两个根的乘积是 $\beta$。每当判别式 $(1 + \beta - \eta\lambda)^2 - 4\beta$ 为负，它们就构成一对复共轭，也就是当 $|1 + \beta - \eta\lambda| < 2\sqrt\beta$，重排为 $(1 - \sqrt\beta)^2 < \eta\lambda < (1 + \sqrt\beta)^2$。因为复共轭 $z, \bar z$ 满足 $|z|^2 = z\bar z = \beta$，两个根的模都是 $\sqrt\beta$，与 $\lambda$ 无关，而通解 $u_k = a z^k + b \bar z^k$ 满足 $|u_k| \le (|a| + |b|)\beta^{k/2}$。在两个端点，判别式消失，我们得到二重实根 $(1 + \beta - \eta\lambda)/2 = \pm\sqrt\beta$。重根 $z$ 给出通解 $u_k = (a + bk)z^k$，这就解释了额外的因子 $k$。$\blacksquare$
 
-**Corollary (the tuning).** Place the two extreme modes right at the endpoints
-of the complex-root interval: $\eta\lambda_{\min} = (1 - \sqrt\beta)^2$ and
-$\eta\lambda_{\max} = (1 + \sqrt\beta)^2$. Every intermediate eigenvalue then
-falls inside the interval, so every single mode has root modulus $\sqrt\beta$.
-Taking square roots gives
-$\sqrt{\eta\lambda_{\max}} - \sqrt{\eta\lambda_{\min}} = 2\sqrt\beta$ and
-$\sqrt{\eta\lambda_{\max}} + \sqrt{\eta\lambda_{\min}} = 2$. Solving the
-second equation for $\eta$ and dividing the first by the second gives
-$\sqrt\beta = (\sqrt\kappa - 1)/(\sqrt\kappa + 1)$. With the tuning
+**推论（调参）。** 把两个极端模态刚好放在复根区间的端点：$\eta\lambda_{\min} = (1 - \sqrt\beta)^2$ 与 $\eta\lambda_{\max} = (1 + \sqrt\beta)^2$。每一个中间特征值于是落在区间之内，因此每一个模态的根的模都是 $\sqrt\beta$。取平方根给出 $\sqrt{\eta\lambda_{\max}} - \sqrt{\eta\lambda_{\min}} = 2\sqrt\beta$ 与 $\sqrt{\eta\lambda_{\max}} + \sqrt{\eta\lambda_{\min}} = 2$。从第二个方程解出 $\eta$，并用第一个除以第二个，得到 $\sqrt\beta = (\sqrt\kappa - 1)/(\sqrt\kappa + 1)$。配上调参
 
 $$
 \eta_{\mathrm{HB}} = \left(\frac{2}{\sqrt{\lambda_{\max}} + \sqrt{\lambda_{\min}}}\right)^{\!2},
@@ -838,7 +433,7 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-hb-tuning`
 
-heavy ball contracts every mode at the rate
+重球以速率
 
 $$
 \rho_{\mathrm{HB}} = \sqrt{\beta^\star} = \frac{\sqrt{\kappa} - 1}{\sqrt{\kappa} + 1}
@@ -846,55 +441,22 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-hb-rate`
 
-Compare this with :eqref:`eq_mdl-opt-optimal-step`: momentum replaces $\kappa$
-with $\sqrt\kappa$, slashing the iteration complexity from
-$O(\kappa \log \tfrac1\epsilon)$ to $O(\sqrt{\kappa} \log \tfrac1\epsilon)$
-:cite:`Polyak.1964`. At finite $k$, the double roots at the two extreme modes
-add a modest logarithmic overhead: the error scales as $k\rho^k$, so with
-$\log(1/\rho) \approx 2/\sqrt\kappa$, reaching accuracy $\epsilon$ solves
-$k \approx \tfrac{\sqrt\kappa}{2}\big(\log\tfrac1\epsilon + \log k\big)$—the
-asymptotic law plus a correction of order $\sqrt\kappa\log\kappa$.
+收缩每一个模态。
 
-:numref:`fig_mdl-opt-hb-eigenvalues` makes this proof visual for $\kappa = 10$.
-On the left, the modulus of the dominant root sits flat at $\sqrt\beta$ across
-the entire complex-root interval. On the right, in the complex plane, every
-mode's root pair lies squarely on the circle of radius
-$\sqrt{\beta^\star} = 0.52$, whereas gradient descent's real multipliers
-stretch out to $\pm 0.82$. By allowing the roots to move off the real axis,
-momentum lets the stiff and flat modes share a single small modulus instead of
-forcing the flat mode to crawl at $1 - 2/\kappa$.
+把这与 :eqref:`eq_mdl-opt-optimal-step` 比较：动量用 $\sqrt\kappa$ 取代 $\kappa$，把迭代复杂度从 $O(\kappa \log \tfrac1\epsilon)$ 砍到 $O(\sqrt{\kappa} \log \tfrac1\epsilon)$ :cite:`Polyak.1964`。在有限的 $k$，两个极端模态处的重根加上一份适度的对数开销：误差按 $k\rho^k$ 缩放，因此由 $\log(1/\rho) \approx 2/\sqrt\kappa$，达到精度 $\epsilon$ 求解 $k \approx \tfrac{\sqrt\kappa}{2}\big(\log\tfrac1\epsilon + \log k\big)$——渐近定律加上 $\sqrt\kappa\log\kappa$ 阶的校正。
 
-The proposition also explains the exact rates of the three trajectories in
-:numref:`fig_mdl-opt-momentum-damping`, where $\eta = 2/11$ places the two
-modes at $\eta\lambda = 0.18$ and $1.82$. At $\beta = 0.85$, both modes lie
-strictly inside the interval: the contraction rate is $\sqrt{0.85} = 0.92$,
-and the complex roots produce the spiraling overshoot. The smallest $\beta$
-whose interval still captures the slow mode,
-$\beta = (1 - \sqrt{2/11})^2 \approx 0.33$, is the fastest choice for this
-step size, achieving rate $0.57$. At $\beta = 0.05$, the interval
-$[0.60, 1.50]$ misses both modes: the slow mode gets a real root $0.81$, while
-the stiff mode gets a negative real root that flips sign on every step—an
-alternation that a continuous-time physical oscillator can never produce.
+:numref:`fig_mdl-opt-hb-eigenvalues` 对 $\kappa = 10$ 把这个证明画出来。左边，主导根的模在整个复根区间上平坦地停在 $\sqrt\beta$。右边，在复平面里，每一个模态的根对都端正地落在半径 $\sqrt{\beta^\star} = 0.52$ 的圆上，而梯度下降的实乘子伸到 $\pm 0.82$。通过允许根离开实轴，动量让硬模态与平模态共享单独一个小的模，而不迫使平模态以 $1 - 2/\kappa$ 爬行。
 
-![Heavy ball at the tuning of :eqref:`eq_mdl-opt-hb-tuning` on the $\kappa=10$ example. (a) For fixed $\beta$, the modulus of the larger root is flat at $\sqrt\beta$ wherever the roots are complex; the optimal tuning places the two extreme modes at the ends of that interval. (b) In the complex plane, every mode's root pair (labeled by its eigenvalue $\lambda$) lies on the circle of radius $\sqrt{\beta^\star}=0.52$, while gradient descent's factors span $[-0.82,0.82]$ on the real axis. The extreme modes are double roots, producing the factor $k$ in the error.](../img/mdl-opt-hb-eigenvalues.svg)
+命题也解释了 :numref:`fig_mdl-opt-momentum-damping` 里三条轨迹的精确速率，那里 $\eta = 2/11$ 把两个模态放在 $\eta\lambda = 0.18$ 与 $1.82$。在 $\beta = 0.85$，两个模态都严格落在区间之内：收缩速率是 $\sqrt{0.85} = 0.92$，复根产生螺旋式越过。区间仍能捕获慢模态的最小 $\beta$，$\beta = (1 - \sqrt{2/11})^2 \approx 0.33$，是这个步长的最快选择，达到速率 $0.57$。在 $\beta = 0.05$，区间 $[0.60, 1.50]$ 两个模态都错过：慢模态得到实根 $0.81$，而硬模态得到负实根，每一步翻转符号——这种交替是连续时间物理振子永远产生不了的。
+
+![在 :eqref:`eq_mdl-opt-hb-tuning` 的调参下、$\kappa=10$ 例子上的重球。(a) 对固定的 $\beta$，较大根的模在根为复数的地方平坦地停在 $\sqrt\beta$；最优调参把两个极端模态放在那个区间的两端。(b) 在复平面里，每一个模态的根对（以其特征值 $\lambda$ 标记）落在半径 $\sqrt{\beta^\star}=0.52$ 的圆上，而梯度下降的因子在实轴上铺满 $[-0.82,0.82]$。极端模态是重根，产生误差里的因子 $k$。](../img/mdl-opt-hb-eigenvalues.svg)
 :label:`fig_mdl-opt-hb-eigenvalues`
 
-Be aware that this $\sqrt\kappa$ theorem holds strictly for quadratics.
-:citet:`Lessard.Recht.Packard.2016` constructed a one-dimensional, smooth,
-strongly convex function on which heavy ball with the tuning
-:eqref:`eq_mdl-opt-hb-tuning` fails to converge from certain initializations,
-trapping the iterates in a stable limit cycle (exercise
-:exref:`ex_mdl-gradient-based-optimization-heavy-ball-limit-cycle`). Thus, the
-widespread use of heavy-ball momentum in deep learning
-:cite:`Sutskever.Martens.Dahl.ea.2013` rests on the local quadratic picture
-and empirical success rather than a global convergence theorem.
+要注意这条 $\sqrt\kappa$ 定理严格只对二次函数成立。:citet:`Lessard.Recht.Packard.2016` 构造了一个一维、光滑、强凸的函数，在其上按 :eqref:`eq_mdl-opt-hb-tuning` 调参的重球从某些初始化出发不能收敛，把迭代点困在一个稳定的极限环里（练习 :exref:`ex_mdl-gradient-based-optimization-heavy-ball-limit-cycle`）。因此，深度学习里重球动量的广泛使用 :cite:`Sutskever.Martens.Dahl.ea.2013` 依赖局部二次图像与经验成功，而不是一条全局收敛定理。
 
-### Nesterov's Look-Ahead
+### Nesterov 的前瞻（Nesterov's Look-Ahead）
 
-One small modification recovers a global guarantee: evaluate the gradient not
-at the current position $\mathbf{x}_k$, but at the look-ahead point
-$\mathbf{x}_k + \beta\,\mathbf{v}_k$ where momentum is about to carry us.
-**Nesterov's accelerated gradient** :cite:`Nesterov.1983` updates via
+一个小改动就能恢复全局保证：不在当前位置 $\mathbf{x}_k$ 求梯度，而在动量即将把我们带到的前瞻点 $\mathbf{x}_k + \beta\,\mathbf{v}_k$ 求梯度。**Nesterov 加速梯度**（Nesterov's accelerated gradient） :cite:`Nesterov.1983` 按
 
 $$
 \mathbf{v}_{k+1} = \beta\, \mathbf{v}_k - \eta\, \nabla f(\mathbf{x}_k + \beta\, \mathbf{v}_k),
@@ -903,58 +465,15 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-nesterov`
 
-That shift in evaluation point is the only difference from heavy ball.
-Intuitively, if momentum is about to carry the iterate past the minimum, the
-gradient at the look-ahead point already points back uphill and applies the
-brakes before the overshoot occurs.
+更新。求值点的这次平移是与重球的唯一差别。直观上，如果动量即将把迭代点带过最小值，前瞻点处的梯度已经指回上坡，并在越过发生之前刹车。
 
-**Proposition (Nesterov on quadratics).** *Let $\kappa = L/\mu$. With
-$\eta = 1/L$ and $\beta = (\sqrt\kappa - 1)/(\sqrt\kappa + 1)$, every mode of a
-quadratic with eigenvalues in $[\mu, L]$ has characteristic roots of modulus
-at most $1 - 1/\sqrt\kappa$, with a double root at the slow mode
-$\lambda = \mu$. Consequently, the error is bounded by
-$C\,k\,(1 - 1/\sqrt\kappa)^k$.*
+**命题（二次函数上的 Nesterov）。** *设 $\kappa = L/\mu$。取 $\eta = 1/L$ 与 $\beta = (\sqrt\kappa - 1)/(\sqrt\kappa + 1)$，特征值落在 $[\mu, L]$ 的二次函数的每一个模态，其特征根的模至多为 $1 - 1/\sqrt\kappa$，并且在慢模态 $\lambda = \mu$ 处有重根。因此误差被 $C\,k\,(1 - 1/\sqrt\kappa)^k$ 所界。*
 
-**Proof.** In a single mode with eigenvalue $\lambda$, write
-$a = 1 - \eta\lambda \in [0, 1 - 1/\kappa]$. The velocity update becomes
-$v_{k+1} = a\beta v_k - \eta\lambda u_k$, giving
-$u_{k+1} = a u_k + a\beta v_k$. Substituting $v_k = u_k - u_{k-1}$ yields the
-recurrence $u_{k+1} = (1 + \beta)a\,u_k - \beta a\,u_{k-1}$, whose
-characteristic polynomial $z^2 - (1 + \beta)a\,z + \beta a$ has discriminant
-$a\,[(1 + \beta)^2 a - 4\beta]$. For our choice of $\beta$,
-$(1 + \beta)^2 = 4\kappa/(\sqrt\kappa + 1)^2$. At the slow mode
-$a = (\kappa - 1)/\kappa$, the bracket evaluates to
-$4(\kappa - 1)/(\sqrt\kappa + 1)^2 - 4\beta = 4\beta - 4\beta = 0$, giving a
-double root at $(1 + \beta)a/2 = (\sqrt\kappa - 1)/\sqrt\kappa = 1 - 1/\sqrt\kappa$.
-Every stiffer mode has a smaller $a$, making the bracket strictly negative and
-producing complex roots (or roots at $0$ when $a = 0$) of modulus
-$\sqrt{\beta a} < \sqrt{\beta(1 - 1/\kappa)} = 1 - 1/\sqrt\kappa$.
-$\blacksquare$
+**证明。** 在特征值为 $\lambda$ 的单个模态里，记 $a = 1 - \eta\lambda \in [0, 1 - 1/\kappa]$。速度更新变成 $v_{k+1} = a\beta v_k - \eta\lambda u_k$，给出 $u_{k+1} = a u_k + a\beta v_k$。代入 $v_k = u_k - u_{k-1}$ 得到递推 $u_{k+1} = (1 + \beta)a\,u_k - \beta a\,u_{k-1}$，其特征多项式 $z^2 - (1 + \beta)a\,z + \beta a$ 的判别式是 $a\,[(1 + \beta)^2 a - 4\beta]$。对我们选取的 $\beta$，$(1 + \beta)^2 = 4\kappa/(\sqrt\kappa + 1)^2$。在慢模态 $a = (\kappa - 1)/\kappa$，方括号算出 $4(\kappa - 1)/(\sqrt\kappa + 1)^2 - 4\beta = 4\beta - 4\beta = 0$，给出重根 $(1 + \beta)a/2 = (\sqrt\kappa - 1)/\sqrt\kappa = 1 - 1/\sqrt\kappa$。每一个更硬的模态有更小的 $a$，使方括号严格为负，产生复根（或当 $a = 0$ 时根为 $0$），模为 $\sqrt{\beta a} < \sqrt{\beta(1 - 1/\kappa)} = 1 - 1/\sqrt\kappa$。$\blacksquare$
 
-On quadratics, Nesterov's contraction factor is $0.684$ for $\kappa = 10$,
-$0.900$ for $\kappa = 100$, and $0.968$ for $\kappa = 1000$—slightly slower
-than heavy ball's $0.519$, $0.818$, and $0.939$, yet preserving the same
-$\sqrt\kappa$ scaling. Crucially, unlike heavy ball, Nesterov's method keeps
-its guarantees beyond quadratics, which we state here without proof
-:cite:`Nesterov.2018`. On every $\mu$-strongly convex, $L$-smooth function,
-Nesterov's update with the same constant $\beta$ satisfies
-$f(\mathbf{x}_k) - f^\star \le C\,(1 - 1/\sqrt\kappa)^k$. (Mind the units:
-this bounds the function gap $f - f^\star$, which scales as the squared
-distance, so its exponent is half the exponent in the quadratic proposition.)
-On smooth convex functions without strong convexity, a schedule
-$\beta_k \to 1$ achieves $f(\mathbf{x}_k) - f^\star = O(1/k^2)$, improving on
-gradient descent's $O(1/k)$. Moreover, this speed cannot be beaten in general:
-no method that builds its iterates solely from past gradients can surpass
-$O(1/k^2)$ or the $\sqrt\kappa$ dependence in the worst case, provided the
-dimension is large relative to the number of iterations
-:cite:`Nemirovski.Yudin.1983`. Exercise
-:exref:`ex_mdl-gradient-based-optimization-first-order-lower-bound` constructs
-the worst-case function that proves this limit.
+在二次函数上，Nesterov 的收缩因子对 $\kappa = 10$ 是 $0.684$，对 $\kappa = 100$ 是 $0.900$，对 $\kappa = 1000$ 是 $0.968$——略慢于重球的 $0.519$、$0.818$ 与 $0.939$，却保持同样的 $\sqrt\kappa$ 缩放。关键是，与重球不同，Nesterov 方法把保证保持到二次函数之外，我们在此不加证明地陈述 :cite:`Nesterov.2018`。在每一个 $\mu$-强凸、$L$-光滑的函数上，带同一常数 $\beta$ 的 Nesterov 更新满足 $f(\mathbf{x}_k) - f^\star \le C\,(1 - 1/\sqrt\kappa)^k$。（注意单位：这界的是函数间隙 $f - f^\star$，它按距离的平方缩放，因此它的指数是二次命题里指数的一半。）在没有强凸性的光滑凸函数上，调度 $\beta_k \to 1$ 达到 $f(\mathbf{x}_k) - f^\star = O(1/k^2)$，改进梯度下降的 $O(1/k)$。而且这种速度一般不能被击败：任何只从过去梯度建造迭代点的方法，都不能在最坏情形下超过 $O(1/k^2)$ 或 $\sqrt\kappa$ 依赖，只要维数相对迭代次数很大 :cite:`Nemirovski.Yudin.1983`。练习 :exref:`ex_mdl-gradient-based-optimization-first-order-lower-bound` 构造证明这个极限的最坏情形函数。
 
-Let us now verify the iteration counts we quoted at the start of the section.
-On $\mathrm{diag}(1, \kappa)$ starting from $(1, 1)$, gaining six digits
-should cost gradient descent roughly $\tfrac{\kappa}{2}\log 10^6 \approx 6.9\,\kappa$
-steps and heavy ball somewhat more than $6.9\sqrt\kappa$.
+现在让我们核对本节开头引用的迭代次数。在 $\mathrm{diag}(1, \kappa)$ 上从 $(1, 1)$ 出发，获得六位数字应当让梯度下降大约花费 $\tfrac{\kappa}{2}\log 10^6 \approx 6.9\,\kappa$ 步，而重球略多于 $6.9\sqrt\kappa$。
 
 ```{.python .input #gradient-based-optimization-momentum}
 def iterations(lam, eta, beta=0.0, lookahead=False, tol=1e-6):
@@ -978,249 +497,87 @@ for kappa in [10.0, 100.0, 1000.0]:
           f'{gd / kappa:7.1f}     {hb / sk:7.1f}')
 ```
 
-The table confirms every prediction. Gradient descent's step count divided by
-$\kappa$ stays pinned at $6.9$, reaching $6{,}908$ iterations at
-$\kappa = 1000$, while heavy ball finishes in just $315$. Notice that heavy
-ball's ratio $k/\sqrt\kappa$ drifts gently upward ($8.5$, $9.3$, $10.0$) because
-each extreme mode has a double root: its $2\times 2$ iteration matrix forms a
-Jordan block, a repeated eigenvalue with only a single eigenvector
-(:numref:`subsec_mdl-jordan`), whose $k$-th power brings in the factor $k$.
-The refined prediction $k \approx \tfrac{\sqrt\kappa}{2}(\log 10^6 + \log k)$
-matches closely ($8.6$, $9.2$, $9.8$), and at $\kappa = 10^4$, heavy ball takes
-$1{,}056$ steps, a ratio of $10.6$ (exercise
-:exref:`ex_mdl-gradient-based-optimization-write-heavy-ball-eqref`).
-Nesterov's $508$ iterations at $\kappa = 1000$ sit cleanly between the two,
-just as its contraction factor $0.968$ versus heavy ball's $0.939$ predicts.
-Because all three methods evaluate only one gradient per step, momentum's
-speedup costs no extra gradient work. Yet $\sqrt\kappa$ is also the limit of
-what gradients alone can achieve: by the first-order lower bound, no method
-built solely from past gradients can beat it in high dimensions. Removing the
-dependence on $\kappa$ altogether requires a step that actually models the
-curvature (:numref:`sec_mdl-curvature-methods`).
+表格确认每一条预言。梯度下降的步数除以 $\kappa$ 钉在 $6.9$，在 $\kappa = 1000$ 达到 $6{,}908$ 次迭代，而重球只用 $315$ 步完成。注意重球的比值 $k/\sqrt\kappa$ 轻轻向上漂移（$8.5$、$9.3$、$10.0$），因为每一个极端模态都有重根：它的 $2\times 2$ 迭代矩阵形成一个若当块（Jordan block），一个只有单独一个特征向量的重特征值（:numref:`subsec_mdl-jordan`），它的 $k$ 次幂带进因子 $k$。精炼预言 $k \approx \tfrac{\sqrt\kappa}{2}(\log 10^6 + \log k)$ 匹配得很近（$8.6$、$9.2$、$9.8$），并且在 $\kappa = 10^4$，重球走 $1{,}056$ 步，比值为 $10.6$（练习 :exref:`ex_mdl-gradient-based-optimization-write-heavy-ball-eqref`）。Nesterov 在 $\kappa = 1000$ 的 $508$ 次迭代干净地坐在二者之间，正如它的收缩因子 $0.968$ 对重球的 $0.939$ 所预言。因为三种方法每步都只求一次梯度，动量的加速不花额外的梯度工作。然而 $\sqrt\kappa$ 也是单靠梯度所能达到的极限：由一阶下界，任何只从过去梯度建造的方法都不能在高维里胜过它。要彻底去掉对 $\kappa$ 的依赖，需要一步真正建模曲率（:numref:`sec_mdl-curvature-methods`）。
 
-## Summary
+## 小结
 
-Smoothness caps how far a gradient step can be trusted: on an $L$-smooth
-objective, descent is guaranteed up to $\eta = 2/L$. On a quadratic, the best
-fixed step contracts the error by $(\kappa - 1)/(\kappa + 1)$ per iteration,
-forcing the step count to grow linearly with the condition number $\kappa$
-because stability is governed by the stiffest mode while progress is governed
-by the flattest. Momentum equalizes every mode at the shared contraction rate
-$\sqrt\beta$, and its tuned factor $(\sqrt\kappa - 1)/(\sqrt\kappa + 1)$ cuts
-the iteration count from $O(\kappa)$ to $O(\sqrt\kappa)$ at no extra gradient
-cost. On neural networks, sharpness rises to the stability ceiling $2/\eta$ of
-the chosen step size, a phenomenon that the quadratic model explains only in
-part. Three questions remain open: what an optimizer can achieve when it models
-curvature directly (:numref:`sec_mdl-curvature-methods`), when a stationary
-point is guaranteed to be a global minimum (:numref:`sec_mdl-convexity`), and
-what changes when gradients are noisy
-(:numref:`sec_mdl-stochastic-gradient-methods`).
+光滑性给梯度步可以信任多远设上限：在 $L$-光滑目标上，下降保证到 $\eta = 2/L$。在二次函数上，最好的固定步每次迭代把误差收缩 $(\kappa - 1)/(\kappa + 1)$，迫使步数随条件数 $\kappa$ 线性增长，因为稳定性由最硬的模态支配，而进展由最平的模态支配。动量把每一个模态均衡在共享收缩速率 $\sqrt\beta$，它调好的因子 $(\sqrt\kappa - 1)/(\sqrt\kappa + 1)$ 在不花额外梯度代价的情况下把迭代次数从 $O(\kappa)$ 砍到 $O(\sqrt\kappa)$。在神经网络上，锐度上升到所选步长的稳定性上限 $2/\eta$，二次模型只部分解释这一现象。三个问题仍然开放：当优化器直接建模曲率时能达到什么（:numref:`sec_mdl-curvature-methods`），驻点何时保证是全局极小值（:numref:`sec_mdl-convexity`），以及梯度带噪声时有什么改变（:numref:`sec_mdl-stochastic-gradient-methods`）。
 
-## Exercises
+## 练习
 
-1. **Preconditioned descent directions.** The proposition of
-   :numref:`subsec_mdl-descent-directions` measures the length of a direction
-   with the Euclidean norm. Choosing a different norm yields a different
-   steepest-descent direction.
-    1. Show that $\mathbf{d} = -\mathbf{P}^{-1}\nabla f(\mathbf{x})$ is a
-       descent direction for every positive definite matrix $\mathbf{P}$.
-    1. Measure length by
-       $\|\mathbf{d}\|_{\mathbf{P}} = \sqrt{\mathbf{d}^\top \mathbf{P}\, \mathbf{d}}$.
-       Show that the minimizer of $\nabla f(\mathbf{x})^\top \mathbf{d}$ over
-       $\|\mathbf{d}\|_{\mathbf{P}} = 1$ is proportional to
-       $-\mathbf{P}^{-1}\nabla f(\mathbf{x})$, and identify the $\mathbf{P}$
-       that recovers Newton's direction
-       $-\big(\nabla^2 f(\mathbf{x})\big)^{-1}\nabla f(\mathbf{x})$, the
-       subject of :numref:`sec_mdl-curvature-methods`. The change of variables
-       $\mathbf{u} = \mathbf{P}^{1/2}\mathbf{d}$ reduces the problem to the
-       Euclidean case.
+1. **预条件下降方向。** :numref:`subsec_mdl-descent-directions` 的命题用欧氏范数度量方向的长度。选择不同的范数会得到不同的最速下降方向。
+    1. 证明对每一个正定矩阵 $\mathbf{P}$，$\mathbf{d} = -\mathbf{P}^{-1}\nabla f(\mathbf{x})$ 是下降方向。
+    1. 用 $\|\mathbf{d}\|_{\mathbf{P}} = \sqrt{\mathbf{d}^\top \mathbf{P}\, \mathbf{d}}$ 度量长度。证明在 $\|\mathbf{d}\|_{\mathbf{P}} = 1$ 上 $\nabla f(\mathbf{x})^\top \mathbf{d}$ 的极小化点与 $-\mathbf{P}^{-1}\nabla f(\mathbf{x})$ 成比例，并指出恢复牛顿方向 $-\big(\nabla^2 f(\mathbf{x})\big)^{-1}\nabla f(\mathbf{x})$ 的那个 $\mathbf{P}$，后者是 :numref:`sec_mdl-curvature-methods` 的主题。换元 $\mathbf{u} = \mathbf{P}^{1/2}\mathbf{d}$ 把问题化到欧氏情形。
    :exlabel:`ex_mdl-gradient-based-optimization-show-that-is-de`
 
-1. [code] **Smoothness constants.** The smoothness constant $L$ of
-   :eqref:`eq_mdl-opt-smoothness` bounds the curvature of $f$, and for a
-   logistic loss it can be computed directly from the data.
-    1. Let $f$ be twice continuously differentiable and $L$-smooth. Show that
-       $\|\nabla^2 f(\mathbf{x})\,\mathbf{v}\| \le L\,\|\mathbf{v}\|$ for all
-       $\mathbf{x}$ and $\mathbf{v}$, and conclude that every Hessian
-       eigenvalue lies in $[-L, L]$. This establishes the converse direction of
-       the equivalence stated after :eqref:`eq_mdl-opt-smoothness`.
-    1. Consider
+1. [code] **光滑常数。** :eqref:`eq_mdl-opt-smoothness` 的光滑常数 $L$ 给 $f$ 的曲率定界，而对逻辑损失它可以直接从数据算出。
+    1. 设 $f$ 二次连续可微并且 $L$-光滑。证明对一切 $\mathbf{x}$ 与 $\mathbf{v}$ 有 $\|\nabla^2 f(\mathbf{x})\,\mathbf{v}\| \le L\,\|\mathbf{v}\|$，并得出每一个海森矩阵特征值都落在 $[-L, L]$。这建立了 :eqref:`eq_mdl-opt-smoothness` 之后所述等价的逆方向。
+    1. 考虑
 
        $$
        f(\mathbf{w}) = \frac1n \sum_{i=1}^n \log\big(1 + \exp(-y_i\, \mathbf{x}_i^\top \mathbf{w})\big) + \frac{\nu}{2}\|\mathbf{w}\|^2
        $$
 
-       with labels $y_i = \pm 1$ and $\nu = 0.1$—the `loss` function that we
-       will use in the data cell of :numref:`subsec_mdl-why-not-newton`, where
-       $\mathbf{x}_i^\top$ is the $i$-th row of
-       $\mathbf{X} \in \mathbb{R}^{n \times d}$ ($n = 200$, $d = 5$, with
-       independent standard Gaussian entries). Show that
-       $L = \lambda_{\max}(\mathbf{X}^\top \mathbf{X})/(4n) + \nu$ is a valid
-       smoothness constant and that the Hessian attains this bound at
-       $\mathbf{w} = \mathbf{0}$.
-    1. Compute this $L$ for a $200 \times 5$ matrix $\mathbf{X}$ of standard
-       Gaussian entries and labels $y_i \in \{\pm 1\}$ drawn with
-       $P(y_i = 1) = 1/(1 + \exp(-\mathbf{x}_i^\top \mathbf{w}_{\mathrm{true}}))$
-       for $\mathbf{w}_{\mathrm{true}} = (1, -2, 1.5, 0, 2)$. It comes out near $0.4$ for
-       every draw; explain why using
-       $\lambda_{\max}(\mathbf{X}^\top\mathbf{X})/n \approx (1 + \sqrt{d/n})^2$
-       for standard Gaussian entries. Count how many steps $\eta = 0.5$ (the
-       reference step) and $\eta = 1/L$ each need from $\mathbf{w} = \mathbf{0}$
-       to reach $\|\nabla f(\mathbf{w})\| \le 10^{-10}$. Which is faster, and
-       does $\eta = 0.5$ stay below $2/L$?
+       标签 $y_i = \pm 1$ 且 $\nu = 0.1$——我们将在 :numref:`subsec_mdl-why-not-newton` 的数据单元格里使用的 `loss` 函数，其中 $\mathbf{x}_i^\top$ 是 $\mathbf{X} \in \mathbb{R}^{n \times d}$ 的第 $i$ 行（$n = 200$，$d = 5$，元素为独立标准高斯）。证明 $L = \lambda_{\max}(\mathbf{X}^\top \mathbf{X})/(4n) + \nu$ 是有效的光滑常数，并且海森矩阵在 $\mathbf{w} = \mathbf{0}$ 处达到这个界。
+    1. 对一个 $200 \times 5$ 的标准高斯矩阵 $\mathbf{X}$ 以及按 $P(y_i = 1) = 1/(1 + \exp(-\mathbf{x}_i^\top \mathbf{w}_{\mathrm{true}}))$ 抽取的标签 $y_i \in \{\pm 1\}$（$\mathbf{w}_{\mathrm{true}} = (1, -2, 1.5, 0, 2)$）计算这个 $L$。每一次抽取它都落在 $0.4$ 附近；用标准高斯元素的 $\lambda_{\max}(\mathbf{X}^\top\mathbf{X})/n \approx (1 + \sqrt{d/n})^2$ 解释为什么。统计 $\eta = 0.5$（参考步）与 $\eta = 1/L$ 各自从 $\mathbf{w} = \mathbf{0}$ 出发达到 $\|\nabla f(\mathbf{w})\| \le 10^{-10}$ 需要多少步。哪一个更快，$\eta = 0.5$ 是否保持在 $2/L$ 之下？
    :exlabel:`ex_mdl-gradient-based-optimization-smoothness-constants`
 
-1. [code] **Clipping on the quartic.** Take $f(x) = \tfrac14 x^4$ and the
-   clipped update $x \leftarrow x - \eta \min(1, c/|g|)\, g$ with
-   $g = x^3$.
-    1. Show that $3x^2 \le 4 + |x|^3$ for all $x$, with equality at
-       $|x| = 2$, so that $f$ satisfies :eqref:`eq_mdl-opt-relaxed-smoothness`
-       with $L_0 = 4$ and $L_1 = 1$. Show also that no $L_0$ works with
-       $L_1 = 0$.
-    1. Run the clipped update from $x_0 = 3$ with $\eta = 0.3$ and $c = 1$,
-       the step at which the unclipped iteration reached
-       $6.5 \times 10^{103}$ in six steps. How many steps are clipped, and
-       how far does each of them move $x$?
-    1. Show that the clipped update decreases $|x|$ at every step, from every
-       starting point $x_0 \neq 0$, whenever $\eta\, c^{2/3} < 2$. Treat the
-       clipped case $|x| > c^{1/3}$ and the unclipped case separately. Why
-       can no fixed step without clipping have this property?
+1. [code] **四次函数上的裁剪。** 取 $f(x) = \tfrac14 x^4$ 以及裁剪更新 $x \leftarrow x - \eta \min(1, c/|g|)\, g$，其中 $g = x^3$。
+    1. 证明对一切 $x$ 有 $3x^2 \le 4 + |x|^3$，等号在 $|x| = 2$ 处成立，因此 $f$ 以 $L_0 = 4$ 与 $L_1 = 1$ 满足 :eqref:`eq_mdl-opt-relaxed-smoothness`。也证明没有任何 $L_0$ 能与 $L_1 = 0$ 一起工作。
+    1. 从 $x_0 = 3$ 以 $\eta = 0.3$ 与 $c = 1$ 运行裁剪更新，也就是未裁剪迭代在六步内达到 $6.5 \times 10^{103}$ 的那个步。有多少步被裁剪，它们每一步把 $x$ 移动多远？
+    1. 证明只要 $\eta\, c^{2/3} < 2$，裁剪更新从每一个起点 $x_0 \neq 0$ 出发，在每一步都减小 $|x|$。分别处理裁剪情形 $|x| > c^{1/3}$ 与未裁剪情形。为什么没有裁剪的固定步不可能有这条性质？
    :exlabel:`ex_mdl-gradient-based-optimization-relaxed-smoothness`
 
-1. **Steepest descent in other norms.** ● Problem
-   :exref:`ex_mdl-gradient-based-optimization-show-that-is-de`b measures length
-   by a norm $\|\cdot\|_{\mathbf{P}}$ induced by an inner product. Norms that
-   do not come from an inner product produce steepest directions of a very
-   different form.
-    1. Find the minimizers of $\nabla f(\mathbf{x})^\top \mathbf{d}$ over
-       $\|\mathbf{d}\|_\infty = 1$ and over $\|\mathbf{d}\|_1 = 1$, together
-       with their minimal slopes, and state when each minimizer is unique.
-    1. Let the parameter be a matrix whose gradient $\mathbf{G}$ has reduced
-       SVD $\mathbf{G} = \mathbf{U}\, \mathrm{diag}(\sigma_i)\, \mathbf{V}^\top$,
-       let the directional slope of $\mathbf{D}$ be
-       $\operatorname{tr}(\mathbf{G}^\top \mathbf{D})$, and measure length by
-       the spectral norm $\|\mathbf{D}\|_2$. Show that the minimal slope over
-       $\|\mathbf{D}\|_2 \le 1$ is $-\sum_i \sigma_i$, attained at
-       $\mathbf{D} = -\mathbf{U} \mathbf{V}^\top$—the polar factor that Muon
-       applies to its momentum matrix (:numref:`sec_muon`). Writing
-       $\operatorname{tr}(\mathbf{G}^\top \mathbf{D}) = \sum_i \sigma_i\, \mathbf{u}_i^\top \mathbf{D}\, \mathbf{v}_i$
-       is a helpful first step. This is the steepest-descent perspective of
-       :citet:`Bernstein.Newhouse.2024`.
+1. **其他范数里的最速下降。** ● 问题 :exref:`ex_mdl-gradient-based-optimization-show-that-is-de`b 用由内积诱导的范数 $\|\cdot\|_{\mathbf{P}}$ 度量长度。不来自内积的范数产生形式很不相同的最速方向。
+    1. 找出在 $\|\mathbf{d}\|_\infty = 1$ 上以及在 $\|\mathbf{d}\|_1 = 1$ 上 $\nabla f(\mathbf{x})^\top \mathbf{d}$ 的极小化点，连同它们的最小斜率，并说明每一个极小化点何时唯一。
+    1. 设参数是一个矩阵，其梯度 $\mathbf{G}$ 有约化 SVD $\mathbf{G} = \mathbf{U}\, \mathrm{diag}(\sigma_i)\, \mathbf{V}^\top$，设 $\mathbf{D}$ 的方向斜率是 $\operatorname{tr}(\mathbf{G}^\top \mathbf{D})$，并用谱范数 $\|\mathbf{D}\|_2$ 度量长度。证明在 $\|\mathbf{D}\|_2 \le 1$ 上的最小斜率是 $-\sum_i \sigma_i$，在 $\mathbf{D} = -\mathbf{U} \mathbf{V}^\top$ 处达到——这就是 Muon 施加到它的动量矩阵上的极因子（:numref:`sec_muon`）。把 $\operatorname{tr}(\mathbf{G}^\top \mathbf{D}) = \sum_i \sigma_i\, \mathbf{u}_i^\top \mathbf{D}\, \mathbf{v}_i$ 写出来是有帮助的第一步。这是 :citet:`Bernstein.Newhouse.2024` 的最速下降视角。
    :exlabel:`ex_mdl-gradient-based-optimization-steepest-other-norms`
 
-1. [code] **Heavy ball: the double root and the factor $k$.** ● Apply heavy
-   ball :eqref:`eq_mdl-opt-heavy-ball` to $f(u) = \tfrac{\lambda}{2} u^2$.
-    1. Write one iteration as a linear map on the state $(u_k, u_{k-1})$ and
-       show that the characteristic polynomial of its $2 \times 2$ matrix
-       is :eqref:`eq_mdl-opt-hb-char-poly`.
-    1. At the tuning :eqref:`eq_mdl-opt-hb-tuning`, the two extreme modes have
-       double eigenvalues $\sqrt{\beta^\star}$ and $-\sqrt{\beta^\star}$. Show
-       that the matrix then has only a single eigenvector, and that the $k$-th
-       power of the Jordan block
-       $\left(\begin{smallmatrix}\rho&1\\0&\rho\end{smallmatrix}\right)$ has
-       entry $k\rho^{k-1}$ above the diagonal.
-    1. With $\|\mathbf{e}_k\| \approx k\rho^k$ and
-       $\log(1/\rho) \approx 2/\sqrt\kappa$, solve
-       $k = \tfrac{\sqrt\kappa}{2}\big(\log\tfrac1\epsilon + \log k\big)$
-       numerically for $\epsilon = 10^{-6}$ and
-       $\kappa \in \{10, 100, 1000\}$, and compare $k/\sqrt\kappa$ with the
-       momentum cell's column $8.5$, $9.3$, $10.0$.
-    1. Run the momentum cell's heavy ball at $\kappa = 10^4$ and compare its
-       step count with your prediction. Explain why the ratio $k/\sqrt\kappa$
-       never settles to a constant as $\kappa$ grows.
+1. [code] **重球：重根与因子 $k$。** ● 把重球 :eqref:`eq_mdl-opt-heavy-ball` 应用到 $f(u) = \tfrac{\lambda}{2} u^2$。
+    1. 把一次迭代写成状态 $(u_k, u_{k-1})$ 上的线性映射，并证明它的 $2 \times 2$ 矩阵的特征多项式是 :eqref:`eq_mdl-opt-hb-char-poly`。
+    1. 在调参 :eqref:`eq_mdl-opt-hb-tuning` 下，两个极端模态有重特征值 $\sqrt{\beta^\star}$ 与 $-\sqrt{\beta^\star}$。证明此时矩阵只有单独一个特征向量，并且若当块 $\left(\begin{smallmatrix}\rho&1\\0&\rho\end{smallmatrix}\right)$ 的 $k$ 次幂在对角线上方有元素 $k\rho^{k-1}$。
+    1. 由 $\|\mathbf{e}_k\| \approx k\rho^k$ 与 $\log(1/\rho) \approx 2/\sqrt\kappa$，对 $\epsilon = 10^{-6}$ 与 $\kappa \in \{10, 100, 1000\}$ 数值求解 $k = \tfrac{\sqrt\kappa}{2}\big(\log\tfrac1\epsilon + \log k\big)$，并把 $k/\sqrt\kappa$ 与动量单元格的列 $8.5$、$9.3$、$10.0$ 比较。
+    1. 在 $\kappa = 10^4$ 运行动量单元格的重球，把它的步数与你的预言比较。解释为什么当 $\kappa$ 增长时比值 $k/\sqrt\kappa$ 从不安定到一个常数。
    :exlabel:`ex_mdl-gradient-based-optimization-write-heavy-ball-eqref`
 
-1. [code] **Heavy ball beyond quadratics.** ●
-   :citet:`Lessard.Recht.Packard.2016` define a one-dimensional function
-   through its gradient:
+1. [code] **超出二次函数的重球。** ● :citet:`Lessard.Recht.Packard.2016` 通过梯度定义一个一维函数：
 
    $$
    \nabla f(x) = \begin{cases} 25x, & x < 1, \\ x + 24, & 1 \le x < 2, \\ 25x - 24, & x \ge 2. \end{cases}
    $$
 
-    1. Show that $f$ is $\mu$-strongly convex with $\mu = 1$ and $L$-smooth
-       with $L = 25$.
-    1. Run heavy ball with the tuning :eqref:`eq_mdl-opt-hb-tuning` for $300$
-       steps from $x_0 = 3.3$ with zero initial velocity, and run Nesterov's
-       method :eqref:`eq_mdl-opt-nesterov` with $\eta = 1/L$ and
-       $\beta = (\sqrt{\kappa} - 1)/(\sqrt{\kappa} + 1)$ from the same start,
-       where $\kappa = L/\mu$. Plot $x_k$ against $k$ for both methods.
-    1. The heavy-ball iterates approach a period-three cycle that visits the
-       piece $x < 1$ twice and the piece $x \ge 2$ once. Express the
-       heavy-ball update across these pieces as a linear system for the three
-       cycle points, solve it, and compare your solution with the simulation.
-    1. Repeat the heavy-ball run from a grid of starting points on $[-6, 6]$
-       and report the fraction that land on the cycle. Every piece of $f$ is a
-       quadratic with curvature in $[\mu, L]$; why does the per-mode analysis
-       behind :eqref:`eq_mdl-opt-hb-rate` fail to apply to $f$?
+    1. 证明 $f$ 是 $\mu$-强凸的，$\mu = 1$，并且是 $L$-光滑的，$L = 25$。
+    1. 从 $x_0 = 3.3$、初始速度为零，按调参 :eqref:`eq_mdl-opt-hb-tuning` 运行重球 $300$ 步，并从同一起点运行 Nesterov 方法 :eqref:`eq_mdl-opt-nesterov`，取 $\eta = 1/L$ 与 $\beta = (\sqrt{\kappa} - 1)/(\sqrt{\kappa} + 1)$，其中 $\kappa = L/\mu$。对两种方法把 $x_k$ 对 $k$ 作图。
+    1. 重球迭代点趋近一个周期为三的循环，它两次访问片段 $x < 1$、一次访问片段 $x \ge 2$。把跨越这些片段的重球更新表示成三个循环点的线性系统，求解它，并把你的解与模拟比较。
+    1. 从 $[-6, 6]$ 上的一组起点网格重复重球运行，并报告落到循环上的比例。$f$ 的每一个片段都是曲率落在 $[\mu, L]$ 的二次函数；为什么 :eqref:`eq_mdl-opt-hb-rate` 背后的逐模态分析不能应用到 $f$？
    :exlabel:`ex_mdl-gradient-based-optimization-heavy-ball-limit-cycle`
 
-1. [code] **A lower bound for first-order methods.** ● This problem derives
-   the $O(1/k^2)$ part of the bound of :citet:`Nemirovski.Yudin.1983` quoted
-   in :numref:`subsec_mdl-momentum-acceleration` (the smooth convex case), following
-   the construction of :citet:`Nesterov.2018`. Here, a first-order method is
-   any algorithm whose iterates satisfy
-   $\mathbf{x}_k \in \mathbf{x}_0 + \mathrm{span}\{\nabla f(\mathbf{x}_0), \ldots, \nabla f(\mathbf{x}_{k-1})\}$;
-   take $\mathbf{x}_0 = \mathbf{0}$. For $p \le d$, let
-   $\mathbf{A}_p \in \mathbb{R}^{d \times d}$ be zero except for its leading
-   $p \times p$ block, which is tridiagonal with $2$ on the diagonal and $-1$
-   on both off-diagonals, and define
+1. [code] **一阶方法的一个下界。** ● 本题导出 :numref:`subsec_mdl-momentum-acceleration` 所引用的 :citet:`Nemirovski.Yudin.1983` 界的 $O(1/k^2)$ 部分（光滑凸情形），沿用 :citet:`Nesterov.2018` 的构造。这里，一阶方法是任何其迭代点满足 $\mathbf{x}_k \in \mathbf{x}_0 + \mathrm{span}\{\nabla f(\mathbf{x}_0), \ldots, \nabla f(\mathbf{x}_{k-1})\}$ 的算法；取 $\mathbf{x}_0 = \mathbf{0}$。对 $p \le d$，设 $\mathbf{A}_p \in \mathbb{R}^{d \times d}$ 除了它的前导 $p \times p$ 块之外为零，该块是三对角的，对角线上为 $2$、两条次对角线上为 $-1$，并定义
 
    $$
    f_p(\mathbf{x}) = \frac{L}{4} \left( \tfrac12\, \mathbf{x}^\top \mathbf{A}_p\, \mathbf{x} - x_1 \right).
    $$
 
-    1. Show that $f_p$ is convex and $L$-smooth.
-    1. Show that if $\mathbf{x}$ is supported on the first $j$ coordinates,
-       then $\nabla f_p(\mathbf{x})$ is supported on the first $j + 1$.
-       Conclude that the $k$-th iterate of every first-order method is
-       supported on the first $k$ coordinates.
-    1. Show that the minimizer of $f_p$ has entries
-       $x_i^\star = 1 - i/(p+1)$ for $i \le p$ and zero beyond, that the
-       minimum value is $-\frac{L}{8}\big(1 - \frac{1}{p+1}\big)$, and that
-       $\|\mathbf{x}^\star\|^2 \le (p+1)/3$.
-    1. Let $2k + 1 \le d$. The functions $f_{2k+1}$ and $f_k$ agree on all
-       vectors supported on the first $k$ coordinates. Use this fact to show
-       that every first-order method applied to $f_{2k+1}$ satisfies, with
-       $\mathbf{x}^\star$ the minimizer of $f_{2k+1}$,
+    1. 证明 $f_p$ 是凸的并且 $L$-光滑。
+    1. 证明若 $\mathbf{x}$ 支撑在前 $j$ 个坐标上，则 $\nabla f_p(\mathbf{x})$ 支撑在前 $j + 1$ 个坐标上。得出每一种一阶方法的第 $k$ 个迭代点都支撑在前 $k$ 个坐标上。
+    1. 证明 $f_p$ 的极小化点对 $i \le p$ 有元素 $x_i^\star = 1 - i/(p+1)$，此后为零，最小值是 $-\frac{L}{8}\big(1 - \frac{1}{p+1}\big)$，并且 $\|\mathbf{x}^\star\|^2 \le (p+1)/3$。
+    1. 设 $2k + 1 \le d$。函数 $f_{2k+1}$ 与 $f_k$ 在支撑于前 $k$ 个坐标的一切向量上一致。用这一事实证明，应用到 $f_{2k+1}$ 的每一种一阶方法都满足（$\mathbf{x}^\star$ 是 $f_{2k+1}$ 的极小化点）
 
        $$
        f_{2k+1}(\mathbf{x}_k) - \min f_{2k+1} \;\ge\; \frac{3L\, \|\mathbf{x}_0 - \mathbf{x}^\star\|^2}{32\,(k+1)^2}.
        $$
 
-       Because the construction requires $d \ge 2k + 1$, the bound governs
-       roughly the first $d/2$ iterations. In fixed dimension, long runs can
-       eventually do better asymptotically, but for neural networks with $d$ in
-       the millions this restriction never bites.
-    1. For $k \in \{5, 10, 25, 50, 100, 200, 400\}$, run $k$ steps of gradient
-       descent with $\eta = 1/L$ and of Nesterov's update
-       :eqref:`eq_mdl-opt-nesterov` with $\eta = 1/L$ and
-       $\beta_j = (j-1)/(j+2)$ at step $j = 1, 2, \ldots$ on $f_{2k+1}$ with
-       $d = 2k + 1$, and divide each suboptimality gap by the lower bound.
-       Which ratio stays bounded as $k$ grows?
+       因为构造要求 $d \ge 2k + 1$，这个界大约支配前 $d/2$ 次迭代。在固定维数里，长运行最终可以在渐近上做得更好，但对 $d$ 以百万计的神经网络，这条限制从不咬人。
+    1. 对 $k \in \{5, 10, 25, 50, 100, 200, 400\}$，在 $f_{2k+1}$（$d = 2k + 1$）上运行 $k$ 步 $\eta = 1/L$ 的梯度下降，以及 $k$ 步 Nesterov 更新 :eqref:`eq_mdl-opt-nesterov`（$\eta = 1/L$，第 $j = 1, 2, \ldots$ 步取 $\beta_j = (j-1)/(j+2)$），并把每一个次优间隙除以下界。哪个比值在 $k$ 增长时保持有界？
    :exlabel:`ex_mdl-gradient-based-optimization-first-order-lower-bound`
 
-1. [code] **Edge of stability with momentum.** ●●
-   :citet:`Cohen.Kaur.Li.ea.2021` report that when momentum is added, the
-   sharpness settles at a threshold different from $2/\eta$.
-    1. Use the iteration matrix from problem
-       :exref:`ex_mdl-gradient-based-optimization-write-heavy-ball-eqref`a to
-       show that heavy ball :eqref:`eq_mdl-opt-heavy-ball` on
-       $f(x) = \tfrac{\lambda}{2} x^2$ with $0 \le \beta < 1$ converges if and
-       only if $0 < \eta\lambda < 2 + 2\beta$. Derive the corresponding
-       stability interval for Nesterov's update :eqref:`eq_mdl-opt-nesterov`.
-    1. Modify the edge-of-stability experiment of
-       :numref:`subsec_gd-edge-of-stability` to train with heavy ball
-       and with Nesterov's update for $\beta \in \{0.25, 0.5\}$, choosing for
-       each run a step size whose predicted threshold lies between $5$ and
-       $12$. Track the sharpness against both $2/\eta$ and your threshold from
-       (a).
-    1. At which threshold does the sharpness settle? What does this imply for
-       choosing $\eta$ from a sharpness measured at initialization when
-       training with momentum?
+1. [code] **带动量的稳定性边界。** ●● :citet:`Cohen.Kaur.Li.ea.2021` 报告，加上动量时，锐度安定在与 $2/\eta$ 不同的阈值。
+    1. 用问题 :exref:`ex_mdl-gradient-based-optimization-write-heavy-ball-eqref`a 的迭代矩阵，证明在 $f(x) = \tfrac{\lambda}{2} x^2$ 上、取 $0 \le \beta < 1$ 的重球 :eqref:`eq_mdl-opt-heavy-ball` 收敛当且仅当 $0 < \eta\lambda < 2 + 2\beta$。导出 Nesterov 更新 :eqref:`eq_mdl-opt-nesterov` 对应的稳定性区间。
+    1. 修改 :numref:`subsec_gd-edge-of-stability` 的稳定性边界实验，用重球与 Nesterov 更新训练，取 $\beta \in \{0.25, 0.5\}$，并为每一次运行选择一个预测阈值落在 $5$ 与 $12$ 之间的步长。对照 $2/\eta$ 与你在 (a) 里的阈值跟踪锐度。
+    1. 锐度安定在哪个阈值？这对用动量训练时、从初始化处测得的锐度来选择 $\eta$ 意味着什么？
    :exlabel:`ex_mdl-gradient-based-optimization-edge-of-stability-momentum`
 
-[Discussions](https://d2l.discourse.group/t/36828)
+[讨论](https://d2l.discourse.group/t/36828)
 
 <!-- slides -->
 
@@ -1228,20 +585,20 @@ what changes when gradients are noisy
 ::: {.cover}
 [Dive into Deep Learning · §35.1]{.kicker}
 
-Gradient Descent and Curvature<br>**steepest descent · L-smoothness · descent lemma · condition number · heavy-ball & Nesterov momentum**
+梯度下降与曲率（Gradient Descent and Curvature）<br>**最速下降 · $L$-光滑 · 下降引理 · 条件数 · 重球与 Nesterov 动量**
 :::
 :::
 
-::: {.slide title="One Downhill Direction, Three Step Lengths"}
-[Motivation]{.kicker}
+::: {.slide title="一个下坡方向，三种步长（One Downhill Direction, Three Step Lengths）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-On $f(x, y) = \tfrac12(x^2 + 10y^2)$ from $\mathbf{x}_0 = (2, 1)$ ($f = 7, \nabla f = (2, 10)$), $-\nabla f$ fixes the direction while $\eta$ sets the step length:
+在 $f(x, y) = \tfrac12(x^2 + 10y^2)$ 上从 $\mathbf{x}_0 = (2, 1)$ 出发（$f = 7, \nabla f = (2, 10)$），$-\nabla f$ 固定方向，而 $\eta$ 设定步长：
 
-- **Too timid ($\eta = 0.01$):** Moves to $(1.98, 0.90)$ with $f = 6.01$—safe but painfully slow.
-- **Just right ($\eta = 0.10 = 1/L$):** Eliminates the steep $y$-mode in one step ($f = 1.62$), while the flat $x$-mode creeps at $0.9\times$ per step.
-- **Too aggressive ($\eta = 0.25 > 2/L$):** Overshoots the steep wall to $(1.50, -1.50)$ ($f = 12.38$) and diverges.
+- **太胆小（$\eta = 0.01$）：** 移到 $(1.98, 0.90)$，$f = 6.01$——安全但慢得令人痛苦。
+- **刚好（$\eta = 0.10 = 1/L$）：** 一步消去陡峭的 $y$ 模态（$f = 1.62$），而平坦的 $x$ 模态每步以 $0.9\times$ 爬行。
+- **太激进（$\eta = 0.25 > 2/L$）：** 越过陡壁到 $(1.50, -1.50)$（$f = 12.38$）并发散。
 :::
 
 ::: {.col .fig .big}
@@ -1250,17 +607,17 @@ On $f(x, y) = \tfrac12(x^2 + 10y^2)$ from $\mathbf{x}_0 = (2, 1)$ ($f = 7, \nabl
 :::
 :::
 
-::: {.slide title="First-Order Taylor Model and Descent Directions"}
-[Steepest Descent]{.kicker}
+::: {.slide title="一阶泰勒模型与下降方向（First-Order Taylor Model and Descent Directions）"}
+[最速下降]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-Expanding $f$ around $\mathbf{x}$ along a unit vector $\|\mathbf{d}\| = 1$ for small $\eta > 0$:
+对小的 $\eta > 0$，把 $f$ 在 $\mathbf{x}$ 附近沿单位向量 $\|\mathbf{d}\| = 1$ 展开：
 
 $$f(\mathbf{x} + \eta\,\mathbf{d}) = f(\mathbf{x}) + \eta\,\nabla f(\mathbf{x})^\top \mathbf{d} + o(\eta)$$
 
-- **Descent half-space:** Any direction with $\nabla f(\mathbf{x})^\top \mathbf{d} < 0$ lowers $f$ for sufficiently small $\eta > 0$.
-- **Cauchy–Schwarz optimality:** $\nabla f(\mathbf{x})^\top \mathbf{d} \ge -\|\nabla f(\mathbf{x})\|$, attained uniquely by $\mathbf{d}^\star = -\nabla f(\mathbf{x}) / \|\nabla f(\mathbf{x})\|$.
+- **下降半空间：** 任何满足 $\nabla f(\mathbf{x})^\top \mathbf{d} < 0$ 的方向，对足够小的 $\eta > 0$ 都降低 $f$。
+- **Cauchy–Schwarz 最优性：** $\nabla f(\mathbf{x})^\top \mathbf{d} \ge -\|\nabla f(\mathbf{x})\|$，由 $\mathbf{d}^\star = -\nabla f(\mathbf{x}) / \|\nabla f(\mathbf{x})\|$ 唯一达到。
 :::
 
 ::: {.col .fig}
@@ -1269,29 +626,29 @@ $$f(\mathbf{x} + \eta\,\mathbf{d}) = f(\mathbf{x}) + \eta\,\nabla f(\mathbf{x})^
 :::
 :::
 
-::: {.slide title="Comparing Directional Slopes Over Finite Steps"}
-[Steepest Descent]{.kicker}
+::: {.slide title="比较有限步上的方向斜率（Comparing Directional Slopes Over Finite Steps）"}
+[最速下降]{.kicker}
 
-On $f(x, y) = \tfrac12(x^2 + 10y^2)$ at $(2, 1)$, the normalized negative gradient is $(-0.196, -0.981)$ with directional slope $-\|\nabla f\| = -10.198$. Over a short step $\eta = 0.01$, actual loss changes track $\eta \nabla f^\top \mathbf{d}$ within $1\%$:
+在 $f(x, y) = \tfrac12(x^2 + 10y^2)$ 的 $(2, 1)$ 处，归一化负梯度是 $(-0.196, -0.981)$，方向斜率 $-\|\nabla f\| = -10.198$。在短步 $\eta = 0.01$ 上，实际损失改变跟踪 $\eta \nabla f^\top \mathbf{d}$ 到 $1\%$ 以内：
 
 @!gradient-based-optimization-steepest-direction
 
 ::: {.d2l-note}
-Differentiability alone guarantees descent only for *infinitesimally* small steps. To certify a finite step size $\eta > 0$, we must bound how rapidly the gradient itself can change along the step.
+仅凭可微性只保证*无穷小*步的下降。要认证有限步长 $\eta > 0$，我们必须给梯度本身沿这一步能变多快定界。
 :::
 :::
 
-::: {.slide title="L-Smoothness and the Global Quadratic Ceiling"}
-[Smoothness]{.kicker}
+::: {.slide title="$L$-光滑与全局二次天花板（L-Smoothness and the Global Quadratic Ceiling）"}
+[光滑性]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-A differentiable function $f$ is **$L$-smooth** if its gradient is $L$-Lipschitz ($\|\nabla f(\mathbf{x}) - \nabla f(\mathbf{y})\| \le L\|\mathbf{x} - \mathbf{y}\|$):
+一个可微函数 $f$ 是 **$L$-光滑**的，如果它的梯度是 $L$-Lipschitz 的（$\|\nabla f(\mathbf{x}) - \nabla f(\mathbf{y})\| \le L\|\mathbf{x} - \mathbf{y}\|$）：
 
 $$f(\mathbf{y}) \le f(\mathbf{x}) + \nabla f(\mathbf{x})^\top(\mathbf{y} - \mathbf{x}) + \tfrac{L}{2}\|\mathbf{y} - \mathbf{x}\|^2$$
 
-- **Hessian test:** For $C^2$ functions, $L$-smoothness holds iff all eigenvalues of $\nabla^2 f(\mathbf{x})$ lie in $[-L, L]$.
-- **Geometric guarantee:** The graph of $f$ never rises above its tangent plane by more than the isotropic parabola $\tfrac{L}{2}\|\mathbf{y} - \mathbf{x}\|^2$.
+- **海森检验：** 对 $C^2$ 函数，$L$-光滑成立当且仅当 $\nabla^2 f(\mathbf{x})$ 的全部特征值落在 $[-L, L]$。
+- **几何保证：** $f$ 的图像绝不会高出它的切平面超过各向同性抛物线 $\tfrac{L}{2}\|\mathbf{y} - \mathbf{x}\|^2$。
 :::
 
 ::: {.col .fig}
@@ -1300,29 +657,29 @@ $$f(\mathbf{y}) \le f(\mathbf{x}) + \nabla f(\mathbf{x})^\top(\mathbf{y} - \math
 :::
 :::
 
-::: {.slide title="The Descent Lemma and the 2/L Step Ceiling"}
-[Smoothness]{.kicker}
+::: {.slide title="下降引理与 $2/L$ 步长上限（The Descent Lemma and the 2/L Step Ceiling）"}
+[光滑性]{.kicker}
 
-Substituting the gradient descent update $\mathbf{x}_{k+1} = \mathbf{x}_k - \eta\,\mathbf{g}_k$ (where $\mathbf{g}_k = \nabla f(\mathbf{x}_k)$) into the quadratic ceiling yields the **descent lemma**:
+把梯度下降更新 $\mathbf{x}_{k+1} = \mathbf{x}_k - \eta\,\mathbf{g}_k$（其中 $\mathbf{g}_k = \nabla f(\mathbf{x}_k)$）代入二次天花板，得到**下降引理**：
 
 $$f(\mathbf{x}_{k+1}) \le f(\mathbf{x}_k) - \eta\,\|\mathbf{g}_k\|^2 + \tfrac{L}{2}\eta^2\|\mathbf{g}_k\|^2 = f(\mathbf{x}_k) - \eta\left(1 - \tfrac{L\eta}{2}\right)\|\mathbf{g}_k\|^2$$
 
-- **Linear gain vs. curvature penalty:** The first-order drop $-\eta\|\mathbf{g}_k\|^2$ dominates for small $\eta$, while the worst-case curvature penalty $+\tfrac{L}{2}\eta^2\|\mathbf{g}_k\|^2$ grows quadratically in $\eta$.
-- **Strict descent window:** The factor $\eta(1 - L\eta/2)$ is strictly positive if and only if $0 < \eta < 2/L$. At $\eta = 2/L$, the linear gain and curvature penalty cancel completely.
-- **Optimal worst-case step:** Minimizing the quadratic ceiling selects $\eta = 1/L$, certifying a per-step decrease of at least $f(\mathbf{x}_{k+1}) \le f(\mathbf{x}_k) - \tfrac{1}{2L}\|\mathbf{g}_k\|^2$.
+- **线性增益对曲率惩罚：** 一阶下降 $-\eta\|\mathbf{g}_k\|^2$ 对小的 $\eta$ 占优，而最坏情形曲率惩罚 $+\tfrac{L}{2}\eta^2\|\mathbf{g}_k\|^2$ 按 $\eta$ 二次增长。
+- **严格下降窗口：** 因子 $\eta(1 - L\eta/2)$ 严格为正当且仅当 $0 < \eta < 2/L$。在 $\eta = 2/L$，线性增益与曲率惩罚完全相消。
+- **最优最坏情形步：** 极小化二次天花板选出 $\eta = 1/L$，认证每步至少下降 $f(\mathbf{x}_{k+1}) \le f(\mathbf{x}_k) - \tfrac{1}{2L}\|\mathbf{g}_k\|^2$。
 :::
 
-::: {.slide title="Visualizing the Quadratic Ceiling Along a Step"}
-[Smoothness]{.kicker}
+::: {.slide title="沿一步可视化二次天花板（Visualizing the Quadratic Ceiling Along a Step）"}
+[光滑性]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-On $f(x,y) = \tfrac12(x^2 + 10y^2)$ from $(2, 1)$, we have $L = 10$ and $\|\mathbf{g}_0\|^2 = 104$:
+在 $f(x,y) = \tfrac12(x^2 + 10y^2)$ 上从 $(2, 1)$ 出发，我们有 $L = 10$ 与 $\|\mathbf{g}_0\|^2 = 104$：
 
 @!mdl-gradient-based-optimization-smoothness-and-the-descent-lemma
 
-- At $\eta = 1/L = 0.1$, the ceiling guarantees $f \le 1.8$ and the step achieves $1.62$.
-- Beyond $2/L = 0.2$, the ceiling exceeds $f(\mathbf{x}_0) = 7$ and at $\eta = 0.25$ the actual loss climbs to $12.375$.
+- 在 $\eta = 1/L = 0.1$，天花板保证 $f \le 1.8$，而这一步达到 $1.62$。
+- 越过 $2/L = 0.2$，天花板超过 $f(\mathbf{x}_0) = 7$，并且在 $\eta = 0.25$ 实际损失爬到 $12.375$。
 :::
 
 ::: {.col .fig}
@@ -1331,32 +688,32 @@ On $f(x,y) = \tfrac12(x^2 + 10y^2)$ from $(2, 1)$, we have $L = 10$ and $\|\math
 :::
 :::
 
-::: {.slide title="Finding Stationary Points Without Convexity"}
-[Nonconvex Guarantees]{.kicker}
+::: {.slide title="没有凸性时寻找驻点（Finding Stationary Points Without Convexity）"}
+[非凸保证]{.kicker}
 
-Even on nonconvex landscapes, the descent lemma alone prevents the gradient norm from staying large indefinitely when $f$ is bounded below by $f_{\mathrm{low}}$:
+即便在非凸地形上，当 $f$ 以 $f_{\mathrm{low}}$ 为下界时，仅凭下降引理就阻止梯度范数无限期保持很大：
 
-- **Telescoping the per-step drops:** At $\eta = 1/L$, rearrange the descent lemma as $\|\mathbf{g}_k\|^2 \le 2L\big(f(\mathbf{x}_k) - f(\mathbf{x}_{k+1})\big)$ and sum over $k = 0, \ldots, K-1$:
+- **把每步下降望远镜求和：** 在 $\eta = 1/L$，把下降引理重排为 $\|\mathbf{g}_k\|^2 \le 2L\big(f(\mathbf{x}_k) - f(\mathbf{x}_{k+1})\big)$，并对 $k = 0, \ldots, K-1$ 求和：
   $$\sum_{k=0}^{K-1} \|\nabla f(\mathbf{x}_k)\|^2 \le 2L\big(f(\mathbf{x}_0) - f(\mathbf{x}_K)\big) \le 2L\big(f(\mathbf{x}_0) - f_{\mathrm{low}}\big)$$
-- **Sublinear stationarity rate:** Because the minimum over $K$ steps is at most the average,
+- **次线性驻点速率：** 因为 $K$ 步上的最小值至多是平均，
   $$\min_{0 \le k < K} \|\nabla f(\mathbf{x}_k)\|^2 \le \frac{2L\big(f(\mathbf{x}_0) - f_{\mathrm{low}}\big)}{K}$$
 
 ::: {.d2l-note}
-Among the first $K$ iterates, at least one has gradient norm $\|\nabla f(\mathbf{x}_k)\| = O(1/\sqrt{K})$, requiring only $L$-smoothness and a lower bound on the objective.
+在前 $K$ 个迭代点里，至少有一个的梯度范数 $\|\nabla f(\mathbf{x}_k)\| = O(1/\sqrt{K})$，只需要 $L$-光滑以及目标的一个下界。
 :::
 :::
 
-::: {.slide title="Why Stationarity Does Not Guarantee a Minimum"}
-[Nonconvex Pitfalls]{.kicker}
+::: {.slide title="为什么驻点不能保证是极小值（Why Stationarity Does Not Guarantee a Minimum）"}
+[非凸陷阱]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-Without convexity, $\nabla f(\mathbf{x}) = \mathbf{0}$ cannot distinguish a minimum from a saddle point:
+没有凸性，$\nabla f(\mathbf{x}) = \mathbf{0}$ 无法区分极小值与鞍点：
 
-- **Saddle trap:** $f(x, y) = \tfrac12 x^2 + \cos y$ is bounded below by $-1$ and is globally $1$-smooth ($\nabla^2 f = \mathrm{diag}(1, -\cos y)$).
-- **One-step halt:** From $(1, 0)$ with $\eta = 1/L = 1$, gradient descent steps directly to $(0, 0)$ where $\nabla f(0, 0) = \mathbf{0}$.
-- **Suboptimal plateau:** GD freezes permanently at the saddle $f(0, 0) = +1$, two units above the global minimum $f(0, \pi) = -1$.
-- **A measure-zero accident:** Only starts on the line $y = 0$ end here; from any small $y_0 \neq 0$, GD escapes to a minimum.
+- **鞍点陷阱：** $f(x, y) = \tfrac12 x^2 + \cos y$ 以 $-1$ 为下界，并且全局 $1$-光滑（$\nabla^2 f = \mathrm{diag}(1, -\cos y)$）。
+- **一步停住：** 从 $(1, 0)$ 以 $\eta = 1/L = 1$ 出发，梯度下降直接走到 $(0, 0)$，那里 $\nabla f(0, 0) = \mathbf{0}$。
+- **次优平台：** GD 永久冻结在鞍点 $f(0, 0) = +1$，高出全局最小值 $f(0, \pi) = -1$ 两个单位。
+- **一次测度为零的偶然：** 只有直线 $y = 0$ 上的起点会停在这里；从任何小的 $y_0 \neq 0$ 出发，GD 逃到一个极小值。
 :::
 
 ::: {.col .fig .big}
@@ -1365,17 +722,17 @@ Without convexity, $\nabla f(\mathbf{x}) = \mathbf{0}$ cannot distinguish a mini
 :::
 :::
 
-::: {.slide title="Backtracking Line Search and the Armijo Rule"}
-[Adaptive Step Sizes]{.kicker}
+::: {.slide title="回溯线搜索与 Armijo 法则（Backtracking Line Search and the Armijo Rule）"}
+[自适应步长]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-When $L$ is unknown or varies locally (e.g., $f(x) = \tfrac14 x^4$), **backtracking line search** halves a trial step $\eta \leftarrow \eta/2$ until the Armijo condition holds ($c \in (0, 1)$):
+当 $L$ 未知或局部变化时（例如 $f(x) = \tfrac14 x^4$），**回溯线搜索**把试探步减半 $\eta \leftarrow \eta/2$，直到 Armijo 条件成立（$c \in (0, 1)$）：
 
 $$f\big(\mathbf{x}_k - \eta\,\nabla f(\mathbf{x}_k)\big) \le f(\mathbf{x}_k) - c\,\eta\,\|\nabla f(\mathbf{x}_k)\|^2$$
 
-- **Sufficient decrease:** Accepts $\eta$ as soon as actual loss reduction reaches fraction $c$ of the linear Taylor drop.
-- **Automatic termination:** Guaranteed to pass once $\eta \le 2(1-c)/L_{\mathrm{loc}}$, returning $\eta \ge \min(\eta_0, (1-c)/L_{\mathrm{loc}})$ without knowing $L_{\mathrm{loc}}$.
+- **充分下降：** 一旦实际损失减少达到线性泰勒下降的比例 $c$，就接受 $\eta$。
+- **自动终止：** 一旦 $\eta \le 2(1-c)/L_{\mathrm{loc}}$ 就保证通过，返回 $\eta \ge \min(\eta_0, (1-c)/L_{\mathrm{loc}})$，无需知道 $L_{\mathrm{loc}}$。
 :::
 
 ::: {.col .fig}
@@ -1384,29 +741,29 @@ $$f\big(\mathbf{x}_k - \eta\,\nabla f(\mathbf{x}_k)\big) \le f(\mathbf{x}_k) - c
 :::
 :::
 
-::: {.slide title="Backtracking vs. Fixed Step on a Quartic Bowl"}
-[Adaptive Step Sizes]{.kicker}
+::: {.slide title="四次碗上回溯对固定步（Backtracking vs. Fixed Step on a Quartic Bowl）"}
+[自适应步长]{.kicker}
 
-On $f(x) = \tfrac14 x^4$ from $x_0 = 3$ with $c = \tfrac12$, the update $x \mapsto x(1 - \eta x^2)$ contracts $|x|$ if and only if $\eta x_0^2 < 2$ ($\eta < 2/9 \approx 0.22$), whereas local curvature at $x_0 = 3$ is $f''(3) = 27$:
+在 $f(x) = \tfrac14 x^4$ 上从 $x_0 = 3$ 出发、取 $c = \tfrac12$，更新 $x \mapsto x(1 - \eta x^2)$ 收缩 $|x|$ 当且仅当 $\eta x_0^2 < 2$（$\eta < 2/9 \approx 0.22$），而 $x_0 = 3$ 处的局部曲率是 $f''(3) = 27$：
 
 @!gradient-based-optimization-backtracking
 
 ::: {.d2l-note .warn}
-A fixed step $\eta = 0.3$ (safe near the origin) explodes to $6.5 \times 10^{103}$ in $6$ steps from $x_0 = 3$. Backtracking starts at $\eta = 0.031 < 1/27$ and automatically doubles $\eta$ as the iterate enters flatter regions near zero.
+固定步 $\eta = 0.3$（在原点附近安全）从 $x_0 = 3$ 出发 $6$ 步爆炸到 $6.5 \times 10^{103}$。回溯从 $\eta = 0.031 < 1/27$ 开始，并在迭代点进入零附近更平的区域时自动把 $\eta$ 加倍。
 :::
 :::
 
-::: {.slide title="The Quadratic Model and the Condition Number"}
-[Quadratic Geometry]{.kicker}
+::: {.slide title="二次模型与条件数（The Quadratic Model and the Condition Number）"}
+[二次几何]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-Near any strict local minimizer $\mathbf{x}^\star$ with positive-definite Hessian $\mathbf{A} = \nabla^2 f(\mathbf{x}^\star) \succ \mathbf{0}$, shifting $\mathbf{x}^\star$ to the origin yields the canonical quadratic model:
+在任何带正定海森矩阵 $\mathbf{A} = \nabla^2 f(\mathbf{x}^\star) \succ \mathbf{0}$ 的严格局部极小化点 $\mathbf{x}^\star$ 附近，把 $\mathbf{x}^\star$ 移到原点得到典范二次模型：
 
 $$f(\mathbf{x}) = \tfrac12\,\mathbf{x}^\top \mathbf{A}\,\mathbf{x}$$
 
-- **Spectrum:** $0 < \lambda_{\min} = \lambda_1 \le \cdots \le \lambda_d = \lambda_{\max} = L$.
-- **Condition number:** $\kappa = \lambda_{\max} / \lambda_{\min} \ge 1$ measures the ratio of steepest to flattest curvature ($\kappa = 10$ on our gentle bowl, $\kappa = 1000$ on the chapter benchmark).
+- **谱：** $0 < \lambda_{\min} = \lambda_1 \le \cdots \le \lambda_d = \lambda_{\max} = L$。
+- **条件数：** $\kappa = \lambda_{\max} / \lambda_{\min} \ge 1$ 度量最陡曲率与最平曲率之比（我们较缓的碗上 $\kappa = 10$，本章基准上 $\kappa = 1000$）。
 :::
 
 ::: {.col .fig}
@@ -1415,40 +772,40 @@ $$f(\mathbf{x}) = \tfrac12\,\mathbf{x}^\top \mathbf{A}\,\mathbf{x}$$
 :::
 :::
 
-::: {.slide title="Spectral Decoupling into Scalar Recursions"}
-[Quadratic Geometry]{.kicker}
+::: {.slide title="谱解耦成标量递推（Spectral Decoupling into Scalar Recursions）"}
+[二次几何]{.kicker}
 
-Because $\nabla f(\mathbf{x}) = \mathbf{A}\mathbf{x}$, gradient descent applies the linear operator $\mathbf{x}_{k+1} = (\mathbf{I} - \eta\mathbf{A})\mathbf{x}_k$. Expanding $\mathbf{x}_k$ in the orthonormal eigenbasis of $\mathbf{A}$ with coordinates $u_i^{(k)}$ decouples the $d$ variables completely:
+因为 $\nabla f(\mathbf{x}) = \mathbf{A}\mathbf{x}$，梯度下降施加线性算子 $\mathbf{x}_{k+1} = (\mathbf{I} - \eta\mathbf{A})\mathbf{x}_k$。在 $\mathbf{A}$ 的标准正交特征基里用坐标 $u_i^{(k)}$ 展开 $\mathbf{x}_k$，把 $d$ 个变量完全解耦：
 
 $$u_i^{(k+1)} = (1 - \eta\lambda_i)\,u_i^{(k)} \implies u_i^{(k)} = (1 - \eta\lambda_i)^k\,u_i^{(0)}$$
 
-- **Exact stability ceiling:** Every mode contracts if and only if $|1 - \eta\lambda_i| < 1$ for all $i$, which requires $0 < \eta < 2/\lambda_{\max} = 2/L$. Thus the descent lemma's sufficient threshold $2/L$ is also *strictly necessary* on quadratics.
-- **Spectral radius governs speed:** The worst-case error norm decays as $\rho(\eta)^k$, where $\rho(\eta) = \max_i |1 - \eta\lambda_i| = \max\big(|1 - \eta\lambda_{\min}|,\, |1 - \eta\lambda_{\max}|\big)$ is determined by the two extreme eigenvalues.
+- **精确稳定性上限：** 每一个模态收缩当且仅当对一切 $i$ 有 $|1 - \eta\lambda_i| < 1$，这要求 $0 < \eta < 2/\lambda_{\max} = 2/L$。因此下降引理的充分阈值 $2/L$ 在二次函数上也*严格必要*。
+- **谱半径支配速度：** 最坏情形误差范数按 $\rho(\eta)^k$ 衰减，其中 $\rho(\eta) = \max_i |1 - \eta\lambda_i| = \max\big(|1 - \eta\lambda_{\min}|,\, |1 - \eta\lambda_{\max}|\big)$ 由两个极端特征值决定。
 :::
 
-::: {.slide title="Sweeping Step Sizes Across the Stability Limit"}
-[Quadratic Geometry]{.kicker}
+::: {.slide title="跨越稳定性极限扫描步长（Sweeping Step Sizes Across the Stability Limit）"}
+[二次几何]{.kicker}
 
-On $\mathbf{A} = \mathrm{diag}(1, 10)$ from $\mathbf{x}_0 = (1, 1)$, the stability ceiling is $2/\lambda_{\max} = 0.20$:
+在 $\mathbf{A} = \mathrm{diag}(1, 10)$ 上从 $\mathbf{x}_0 = (1, 1)$ 出发，稳定性上限是 $2/\lambda_{\max} = 0.20$：
 
 @!gradient-based-optimization-eta-sweep
 
-- At $\eta = 0.10 = 1/L$, the stiff mode vanishes in $1$ step ($1 - 10\eta = 0$), but the slow mode crawls at $1 - \eta = 0.90$.
-- At $\eta = 2/11 \approx 0.182$, both modes contract by $9/11 \approx 0.818$ ($+9/11$ and $-9/11$), cutting the $60$-step error by two orders of magnitude.
+- 在 $\eta = 0.10 = 1/L$，硬模态 $1$ 步消失（$1 - 10\eta = 0$），但慢模态以 $1 - \eta = 0.90$ 爬行。
+- 在 $\eta = 2/11 \approx 0.182$，两个模态都以 $9/11 \approx 0.818$ 收缩（$+9/11$ 与 $-9/11$），把 $60$ 步误差砍掉两个数量级。
 :::
 
-::: {.slide title="The Optimal Fixed Step Balances Extreme Modes"}
-[Quadratic Geometry]{.kicker}
+::: {.slide title="最优固定步平衡极端模态（The Optimal Fixed Step Balances Extreme Modes）"}
+[二次几何]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-Because $\lambda \mapsto |1 - \eta\lambda|$ is V-shaped on $[\lambda_{\min}, \lambda_{\max}]$, $\rho(\eta)$ is minimized by equalizing the contraction magnitudes at the two endpoints:
+因为 $\lambda \mapsto |1 - \eta\lambda|$ 在 $[\lambda_{\min}, \lambda_{\max}]$ 上是 V 形的，$\rho(\eta)$ 通过均衡两个端点的收缩幅度来极小化：
 
 $$1 - \eta^\star\lambda_{\min} = \eta^\star\lambda_{\max} - 1 \implies \eta^\star = \frac{2}{\lambda_{\min} + \lambda_{\max}}$$
 
-- **Optimal contraction rate:**
+- **最优收缩速率：**
   $$\rho(\eta^\star) = \frac{\kappa - 1}{\kappa + 1} \approx 1 - \frac{2}{\kappa}$$
-- **Linear iteration complexity:** Reaching $\|\mathbf{x}_k\| \le \epsilon\|\mathbf{x}_0\|$ takes $k \approx \frac{\kappa}{2}\log\frac{1}{\epsilon}$ steps ($69$ at $\kappa=10$, $6{,}908$ at $\kappa=1000$).
+- **线性迭代复杂度：** 达到 $\|\mathbf{x}_k\| \le \epsilon\|\mathbf{x}_0\|$ 需要 $k \approx \frac{\kappa}{2}\log\frac{1}{\epsilon}$ 步（$\kappa=10$ 时 $69$，$\kappa=1000$ 时 $6{,}908$）。
 :::
 
 ::: {.col .fig}
@@ -1457,14 +814,14 @@ $$1 - \eta^\star\lambda_{\min} = \eta^\star\lambda_{\max} - 1 \implies \eta^\sta
 :::
 :::
 
-::: {.slide title="Neural Network Training at the Edge of Stability"}
-[Deep Learning Dynamics]{.kicker}
+::: {.slide title="稳定性边界上的神经网络训练（Neural Network Training at the Edge of Stability）"}
+[深度学习动态]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Progressive sharpening:** During full-batch GD on deep networks, top Hessian sharpness $\lambda_{\max}(\nabla^2 f(\mathbf{x}_k))$ rises until it hits the stability limit $2/\eta$ and hovers there.
-- **Why loss spikes occur:** Once $\lambda_{\max} > 2/\eta$, the top mode multiplier $1 - \eta\lambda_{\max} < -1$ oscillates with growing amplitude.
-- **Self-stabilization beyond quadratics:** Third-order Taylor terms couple the oscillation to changing curvature, steering the iterate toward flatter regions where $\lambda_{\max} \approx 2/\eta$.
+- **渐进锐化：** 在深度网络的全批量 GD 期间，最高海森锐度 $\lambda_{\max}(\nabla^2 f(\mathbf{x}_k))$ 上升直到碰到稳定性极限 $2/\eta$，并在那里徘徊。
+- **为什么会出现损失尖峰：** 一旦 $\lambda_{\max} > 2/\eta$，最高模态乘子 $1 - \eta\lambda_{\max} < -1$ 以增长的振幅振荡。
+- **超出二次函数的自稳定：** 三阶泰勒项把振荡与变化的曲率耦合起来，把迭代点引向 $\lambda_{\max} \approx 2/\eta$ 的更平区域。
 :::
 
 ::: {.col .fig .big}
@@ -1473,30 +830,30 @@ $$1 - \eta^\star\lambda_{\min} = \eta^\star\lambda_{\max} - 1 \implies \eta^\sta
 :::
 :::
 
-::: {.slide title="How Convexity Upgrades Convergence Guarantees"}
-[Rate Hierarchy]{.kicker}
+::: {.slide title="凸性如何升级收敛保证（How Convexity Upgrades Convergence Guarantees）"}
+[速率层级]{.kicker}
 
-Adding structural assumptions on $f$ upgrades gradient descent ($\eta = 1/L$) from local stationarity to global optimality and geometric convergence:
+给 $f$ 加上结构假设，把梯度下降（$\eta = 1/L$）从局部驻点升级到全局最优与几何收敛：
 
-| Objective Class | Mathematical Assumption | Guaranteed Rate at $\eta = 1/L$ | Steps for Accuracy $\epsilon$ |
+| 目标类别 | 数学假设 | $\eta = 1/L$ 下的保证速率 | 达到精度 $\epsilon$ 的步数 |
 | :--- | :--- | :--- | :--- |
-| **Smooth Nonconvex** | $\nabla f$ is $L$-Lipschitz, $f \ge f_{\mathrm{low}}$ | $\min_{k < K}\|\nabla f(\mathbf{x}_k)\|^2 \le \frac{2L(f_0 - f_{\mathrm{low}})}{K}$ | $O(1/\epsilon^2)$ for $\|\nabla f\| \le \epsilon$ |
-| **Smooth Convex** | $L$-smooth and $\nabla^2 f(\mathbf{x}) \succeq \mathbf{0}$ | $f(\mathbf{x}_k) - f^\star \le \frac{L\|\mathbf{x}_0 - \mathbf{x}^\star\|^2}{2k}$ | $O(1/\epsilon)$ for $f - f^\star \le \epsilon$ |
-| **Strongly Convex** | $\mu\mathbf{I} \preceq \nabla^2 f(\mathbf{x}) \preceq L\mathbf{I}$ ($\kappa = L/\mu$) | $f(\mathbf{x}_k) - f^\star \le (1 - 1/\kappa)^k(f_0 - f^\star)$ | $O(\kappa \log(1/\epsilon))$ |
-| **Quadratic at $\eta^\star$** | $f(\mathbf{x}) = \tfrac12\mathbf{x}^\top\mathbf{A}\mathbf{x}$, $\eta^\star = \frac{2}{\mu + L}$ | $f(\mathbf{x}_k) - f^\star \le \bigl(\frac{\kappa - 1}{\kappa + 1}\bigr)^{2k}(f_0 - f^\star)$ | $\approx \frac{\kappa}{4}\log(1/\epsilon)$ for $f - f^\star$ |
+| **光滑非凸** | $\nabla f$ 是 $L$-Lipschitz，$f \ge f_{\mathrm{low}}$ | $\min_{k < K}\|\nabla f(\mathbf{x}_k)\|^2 \le \frac{2L(f_0 - f_{\mathrm{low}})}{K}$ | 对 $\|\nabla f\| \le \epsilon$ 为 $O(1/\epsilon^2)$ |
+| **光滑凸** | $L$-光滑且 $\nabla^2 f(\mathbf{x}) \succeq \mathbf{0}$ | $f(\mathbf{x}_k) - f^\star \le \frac{L\|\mathbf{x}_0 - \mathbf{x}^\star\|^2}{2k}$ | 对 $f - f^\star \le \epsilon$ 为 $O(1/\epsilon)$ |
+| **强凸** | $\mu\mathbf{I} \preceq \nabla^2 f(\mathbf{x}) \preceq L\mathbf{I}$（$\kappa = L/\mu$） | $f(\mathbf{x}_k) - f^\star \le (1 - 1/\kappa)^k(f_0 - f^\star)$ | $O(\kappa \log(1/\epsilon))$ |
+| **$\eta^\star$ 处的二次函数** | $f(\mathbf{x}) = \tfrac12\mathbf{x}^\top\mathbf{A}\mathbf{x}$，$\eta^\star = \frac{2}{\mu + L}$ | $f(\mathbf{x}_k) - f^\star \le \bigl(\frac{\kappa - 1}{\kappa + 1}\bigr)^{2k}(f_0 - f^\star)$ | 对 $f - f^\star$ 约为 $\frac{\kappa}{4}\log(1/\epsilon)$ |
 :::
 
-::: {.slide title="Heavy-Ball Momentum: Velocity with Memory"}
-[Momentum]{.kicker}
+::: {.slide title="重球动量：带记忆的速度（Heavy-Ball Momentum: Velocity with Memory）"}
+[动量]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-Gradient descent takes $O(\kappa)$ steps because a memoryless step cannot damp steep oscillations without starving flat directions. Polyak's **heavy-ball momentum** maintains an exponentially weighted velocity $\mathbf{v}_k$ and updates $\mathbf{x}_{k+1} = \mathbf{x}_k + \mathbf{v}_{k+1}$:
+梯度下降走 $O(\kappa)$ 步，因为没有记忆的步无法在不饿死平坦方向的情况下阻尼陡峭振荡。Polyak 的**重球动量**维持一个指数加权速度 $\mathbf{v}_k$，并更新 $\mathbf{x}_{k+1} = \mathbf{x}_k + \mathbf{v}_{k+1}$：
 
 $$\mathbf{v}_{k+1} = \beta\,\mathbf{v}_k - \eta\,\nabla f(\mathbf{x}_k)$$
 
-- **Two-step recurrence:** Eliminating $\mathbf{v}_k = \mathbf{x}_k - \mathbf{x}_{k-1}$ gives $\mathbf{x}_{k+1} = \mathbf{x}_k - \eta\nabla f(\mathbf{x}_k) + \beta(\mathbf{x}_k - \mathbf{x}_{k-1})$.
-- **Dual action:** Opposite gradients along steep walls cancel; aligned gradients along the flat floor accumulate speed.
+- **两步递推：** 消去 $\mathbf{v}_k = \mathbf{x}_k - \mathbf{x}_{k-1}$ 得到 $\mathbf{x}_{k+1} = \mathbf{x}_k - \eta\nabla f(\mathbf{x}_k) + \beta(\mathbf{x}_k - \mathbf{x}_{k-1})$。
+- **双重作用：** 沿陡壁相反的梯度相消；沿平坦谷底对齐的梯度积蓄速度。
 :::
 
 ::: {.col .fig}
@@ -1505,31 +862,32 @@ $$\mathbf{v}_{k+1} = \beta\,\mathbf{v}_k - \eta\,\nabla f(\mathbf{x}_k)$$
 :::
 :::
 
-::: {.slide title="Characteristic Polynomial of a Momentum Mode"}
-[Momentum Analysis]{.kicker}
+::: {.slide title="动量模态的特征多项式（Characteristic Polynomial of a Momentum Mode）"}
+[动量分析]{.kicker}
 
-In the eigenbasis of a quadratic $\tfrac12\mathbf{x}^\top\mathbf{A}\mathbf{x}$, each mode $u_k$ with eigenvalue $\lambda$ obeys the second-order linear recurrence $u_{k+1} = (1 + \beta - \eta\lambda)u_k - \beta u_{k-1}$. Substituting $u_k = z^k$ yields the characteristic equation:
+在二次函数 $\tfrac12\mathbf{x}^\top\mathbf{A}\mathbf{x}$ 的特征基里，特征值为 $\lambda$ 的每一个模态 $u_k$ 服从二阶线性递推 $u_{k+1} = (1 + \beta - \eta\lambda)u_k - \beta u_{k-1}$。代入 $u_k = z^k$ 得到特征方程：
 
 $$z^2 - (1 + \beta - \eta\lambda)\,z + \beta = 0$$
 
-- **Complex-conjugate root regime:** The discriminant $(1 + \beta - \eta\lambda)^2 - 4\beta$ is nonpositive whenever:
+- **复共轭根体制：** 判别式 $(1 + \beta - \eta\lambda)^2 - 4\beta$ 非正，每当：
   $$(1 - \sqrt{\beta})^2 \le \eta\lambda \le (1 + \sqrt{\beta})^2$$
-- **Equalized root modulus:** When the roots $z, \bar{z}$ are complex conjugates, their product is the constant term $z\bar{z} = |z|^2 = \beta$, so **both roots have modulus $|z| = \sqrt{\beta}$ regardless of $\lambda$**.
-- **Endpoint double roots:** At the two boundaries $\eta\lambda = (1 \pm \sqrt{\beta})^2$, a repeated real root $z = \pm\sqrt{\beta}$ introduces a linear prefactor $|u_k| \le C\,k\,\beta^{k/2}$.
+- **均衡的根的模：** 当根 $z, \bar{z}$ 是复共轭时，它们的乘积是常数项 $z\bar{z} = |z|^2 = \beta$，因此**两个根的模都是 $|z| = \sqrt{\beta}$，与 $\lambda$ 无关**。
+- **端点重根：** 在两个边界 $\eta\lambda = (1 \pm \sqrt{\beta})^2$，重复实根 $z = \pm\sqrt{\beta}$ 引入线性前因子 $|u_k| \le C\,k\,\beta^{k/2}$。
 :::
 
-::: {.slide title="Optimal Heavy-Ball Tuning and the √κ Law"}
-[Momentum Analysis]{.kicker}
+::: {.slide title="最优重球调参与 √κ 定律（Optimal Heavy-Ball Tuning and the √κ Law）"}
+[动量分析]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-Placing the extreme eigenvalues $\lambda_{\min}$ and $\lambda_{\max}$ right at the endpoints of the complex-root interval, $\eta\lambda_{\min} = (1 - \sqrt{\beta})^2$ and $\eta\lambda_{\max} = (1 + \sqrt{\beta})^2$, forces every mode onto the circle of radius $\sqrt{\beta^\star}$ with step size $\eta_{\mathrm{HB}} = 4 / (\sqrt{\lambda_{\max}} + \sqrt{\lambda_{\min}})^2$:
+把极端特征值 $\lambda_{\min}$ 与 $\lambda_{\max}$ 刚好放在复根区间的端点，$\eta\lambda_{\min} = (1 - \sqrt{\beta})^2$ 与 $\eta\lambda_{\max} = (1 + \sqrt{\beta})^2$，迫使每一个模态落到半径 $\sqrt{\beta^\star}$ 的圆上，步长 $\eta_{\mathrm{HB}} = 4 / (\sqrt{\lambda_{\max}} + \sqrt{\lambda_{\min}})^2$：
 
 $$\beta^\star = \left(\frac{\sqrt{\kappa} - 1}{\sqrt{\kappa} + 1}\right)^{\!2}$$
 
-- **Accelerated contraction rate:** Every mode contracts at rate
+- **加速收缩速率：** 每一个模态以速率
   $$\rho_{\mathrm{HB}} = \sqrt{\beta^\star} = \frac{\sqrt{\kappa} - 1}{\sqrt{\kappa} + 1} \approx 1 - \frac{2}{\sqrt{\kappa}}$$
-- **Speedup:** Iteration complexity drops from $O(\kappa\log\tfrac{1}{\epsilon})$ to $O(\sqrt{\kappa}\log\tfrac{1}{\epsilon})$.
+  收缩。
+- **加速：** 迭代复杂度从 $O(\kappa\log\tfrac{1}{\epsilon})$ 降到 $O(\sqrt{\kappa}\log\tfrac{1}{\epsilon})$。
 :::
 
 ::: {.col .fig}
@@ -1538,17 +896,17 @@ $$\beta^\star = \left(\frac{\sqrt{\kappa} - 1}{\sqrt{\kappa} + 1}\right)^{\!2}$$
 :::
 :::
 
-::: {.slide title="Nesterov Acceleration and Global Guarantees"}
-[Accelerated Methods]{.kicker}
+::: {.slide title="Nesterov 加速与全局保证（Nesterov Acceleration and Global Guarantees）"}
+[加速方法]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-**Nesterov's accelerated gradient** evaluates $\nabla f$ at the look-ahead point $\tilde{\mathbf{x}}_k = \mathbf{x}_k + \beta\mathbf{v}_k$:
+**Nesterov 加速梯度**在前瞻点 $\tilde{\mathbf{x}}_k = \mathbf{x}_k + \beta\mathbf{v}_k$ 求 $\nabla f$：
 
 $$\mathbf{v}_{k+1} = \beta\,\mathbf{v}_k - \eta\,\nabla f(\mathbf{x}_k + \beta\,\mathbf{v}_k)$$
 
-- **Look-ahead braking:** If momentum carries the iterate uphill, $\nabla f(\tilde{\mathbf{x}}_k)$ points backward and brakes *before* overshooting.
-- **Minimax optimal rates:** Achieves $O(\sqrt{\kappa}\log(1/\epsilon))$ globally on all $L$-smooth, $\mu$-strongly convex objectives and $O(1/k^2)$ on smooth convex objectives (matching the Nemirovski–Yudin lower bound).
+- **前瞻刹车：** 如果动量把迭代点带上坡，$\nabla f(\tilde{\mathbf{x}}_k)$ 指向后方，并在越过*之前*刹车。
+- **极小极大最优速率：** 在全部 $L$-光滑、$\mu$-强凸目标上全局达到 $O(\sqrt{\kappa}\log(1/\epsilon))$，在光滑凸目标上达到 $O(1/k^2)$（匹配 Nemirovski–Yudin 下界）。
 :::
 
 ::: {.col .fig}
@@ -1557,40 +915,39 @@ $$\mathbf{v}_{k+1} = \beta\,\mathbf{v}_k - \eta\,\nabla f(\mathbf{x}_k + \beta\,
 :::
 :::
 
-::: {.slide title="Benchmarking Iteration Scaling Across κ"}
-[Empirical Verification]{.kicker}
+::: {.slide title="跨 $\kappa$ 给迭代缩放做基准（Benchmarking Iteration Scaling Across κ）"}
+[经验核验]{.kicker}
 
-Measuring the exact number of iterations required to reach $\|\mathbf{x}_k\| \le 10^{-6}\|\mathbf{x}_0\|$ on $\mathrm{diag}(1, \kappa)$ from $(1, 1)$ confirms the linear $\kappa$ vs. $\sqrt{\kappa}$ scaling laws:
+在 $\mathrm{diag}(1, \kappa)$ 上从 $(1, 1)$ 出发，测量达到 $\|\mathbf{x}_k\| \le 10^{-6}\|\mathbf{x}_0\|$ 所需的精确迭代次数，确认线性 $\kappa$ 对 $\sqrt{\kappa}$ 的缩放定律：
 
 @!gradient-based-optimization-momentum
 
-- **Gradient descent** stays pinned at $k/\kappa \approx 6.9$ ($6{,}908$ steps at $\kappa = 1000$).
-- **Heavy ball** finishes in $315$ steps at $\kappa = 1000$; its ratio $k/\sqrt{\kappa}$ drifts gently ($8.5$ $\to$ $10.0$) due to the Jordan-block double-root prefactor $k\rho_{\mathrm{HB}}^k$, matching $k \approx \frac{\sqrt{\kappa}}{2}(\log 10^6 + \log k)$.
+- **梯度下降**钉在 $k/\kappa \approx 6.9$（$\kappa = 1000$ 时 $6{,}908$ 步）。
+- **重球**在 $\kappa = 1000$ 用 $315$ 步完成；它的比值 $k/\sqrt{\kappa}$ 轻轻漂移（$8.5$ $\to$ $10.0$），因为若当块重根前因子 $k\rho_{\mathrm{HB}}^k$，匹配 $k \approx \frac{\sqrt{\kappa}}{2}(\log 10^6 + \log k)$。
 :::
 
-::: {.slide title="Concept Check: Step Sizes and Momentum Rates"}
-[Concept Check]{.kicker}
+::: {.slide title="概念检查：步长与动量速率（Concept Check: Step Sizes and Momentum Rates）"}
+[概念检查]{.kicker}
 
-Consider the quadratic objective $f(x_1, x_2) = \tfrac12(x_1^2 + 100\,x_2^2)$ with eigenvalues $\lambda_{\min} = 1$, $\lambda_{\max} = 100$ ($\kappa = 100$):
+考虑二次目标 $f(x_1, x_2) = \tfrac12(x_1^2 + 100\,x_2^2)$，特征值 $\lambda_{\min} = 1$，$\lambda_{\max} = 100$（$\kappa = 100$）：
 
-1. What is the maximum stable learning rate for gradient descent, the optimal fixed step $\eta^\star$, and the per-step contraction factor $\rho(\eta^\star)$?
-2. Roughly how many gradient descent steps are needed to shrink $\|\mathbf{x}_k\|$ by $10^{-6}$?
-3. What contraction factor $\rho_{\mathrm{HB}}$ does tuned heavy-ball momentum achieve, and roughly how many steps does it need (including the double-root logarithmic term)?
+1. 梯度下降的最大稳定学习率、最优固定步 $\eta^\star$，以及每步收缩因子 $\rho(\eta^\star)$ 是什么？
+2. 把 $\|\mathbf{x}_k\|$ 缩小 $10^{-6}$ 大约需要多少步梯度下降？
+3. 调好的重球动量达到什么收缩因子 $\rho_{\mathrm{HB}}$，大约需要多少步（包括重根对数项）？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:** **(1)** Stability ceiling: $2/L = 0.02$. Optimal step: $\eta^\star = 2/(1 + 100) = 2/101 \approx 0.0198$. Contraction factor: $\rho(\eta^\star) = 99/101 \approx 0.9802$. **(2)** $\log(10^6)/\log(101/99) \approx \frac{100}{2}\ln(10^6) \approx 691$ steps. **(3)** With $\sqrt{\kappa} = 10$, $\rho_{\mathrm{HB}} = (10 - 1)/(10 + 1) = 9/11 \approx 0.818$. Pure geometric decay predicts $69$ steps, and the double-root factor $k\rho_{\mathrm{HB}}^k$ adds $\frac{\sqrt{\kappa}}{2}\ln k \approx 24$ steps, matching the measured $93$ steps.
+**答案：** **(1)** 稳定性上限：$2/L = 0.02$。最优步：$\eta^\star = 2/(1 + 100) = 2/101 \approx 0.0198$。收缩因子：$\rho(\eta^\star) = 99/101 \approx 0.9802$。**(2)** $\log(10^6)/\log(101/99) \approx \frac{100}{2}\ln(10^6) \approx 691$ 步。**(3)** 由 $\sqrt{\kappa} = 10$，$\rho_{\mathrm{HB}} = (10 - 1)/(10 + 1) = 9/11 \approx 0.818$。纯几何衰减预言 $69$ 步，重根因子 $k\rho_{\mathrm{HB}}^k$ 加上 $\frac{\sqrt{\kappa}}{2}\ln k \approx 24$ 步，匹配测得的 $93$ 步。
 :::
 :::
 
-::: {.slide title="Summary: First-Order Methods and Curvature"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：一阶方法与曲率（Summary: First-Order Methods and Curvature）"}
+[要点]{.kicker}
 
-| Method / Concept | Step Rule / Formula | Contraction / Guarantee | Core Takeaway |
+| 方法 / 概念 | 步法则 / 公式 | 收缩 / 保证 | 核心要点 |
 | :--- | :--- | :--- | :--- |
-| **Descent Lemma** | $\mathbf{x}_{k+1} = \mathbf{x}_k - \eta\mathbf{g}_k$, $0 < \eta < 2/L$ | $\Delta f \le -\eta(1 - L\eta/2)\|\mathbf{g}_k\|^2$ | Steepest curvature $L$ caps the safe step at $2/L$ |
-| **Backtracking (Armijo)** | Halve $\eta$ until $f(\mathbf{x} - \eta\mathbf{g}) \le f(\mathbf{x}) - c\eta\|\mathbf{g}\|^2$ | Finds $\eta \ge \min(\eta_0, (1-c)/L_{\mathrm{loc}})$ | Adapts to local curvature without knowing $L$ |
-| **Optimal Fixed-Step GD** | $\eta^\star = \frac{2}{\lambda_{\min} + \lambda_{\max}}$ | $\rho_{\mathrm{GD}} = \frac{\kappa - 1}{\kappa + 1} \approx 1 - \frac{2}{\kappa}$ | Iteration count scales linearly with $\kappa = L/\mu$ |
-| **Heavy-Ball Momentum** | $\mathbf{v}_{k+1} = \beta^\star\mathbf{v}_k - \eta_{\mathrm{HB}}\mathbf{g}_k$ | $\rho_{\mathrm{HB}} = \frac{\sqrt{\kappa} - 1}{\sqrt{\kappa} + 1} \approx 1 - \frac{2}{\sqrt{\kappa}}$ | Complex roots equalize all modes at modulus $\sqrt{\beta^\star}$ |
-| **Nesterov Look-Ahead** | $\mathbf{v}_{k+1} = \beta\mathbf{v}_k - \frac{1}{L}\nabla f(\mathbf{x}_k + \beta\mathbf{v}_k)$ | $\rho_{\mathrm{NAG}} = 1 - \frac{1}{\sqrt{\kappa}}$ ($O(1/k^2)$ if $\mu=0$) | Achieves optimal $O(\sqrt{\kappa})$ globally beyond quadratics |
+| **下降引理** | $\mathbf{x}_{k+1} = \mathbf{x}_k - \eta\mathbf{g}_k$，$0 < \eta < 2/L$ | $\Delta f \le -\eta(1 - L\eta/2)\|\mathbf{g}_k\|^2$ | 最陡曲率 $L$ 把安全步上限设在 $2/L$ |
+| **回溯（Armijo）** | 把 $\eta$ 减半直到 $f(\mathbf{x} - \eta\mathbf{g}) \le f(\mathbf{x}) - c\eta\|\mathbf{g}\|^2$ | 找到 $\eta \ge \min(\eta_0, (1-c)/L_{\mathrm{loc}})$ | 无需知道 $L$ 就能适应局部曲率 |
+| **最优固定步 GD** | $\eta^\star = \frac{2}{\lambda_{\min} + \lambda_{\max}}$ | $\rho_{\mathrm{GD}} = \frac{\kappa - 1}{\kappa + 1} \approx 1 - \frac{2}{\kappa}$ | 迭代次数随 $\kappa = L/\mu$ 线性缩放 |
+| **重球动量** | $\mathbf{v}_{k+1} = \beta^\star\mathbf{v}_k - \eta_{\mathrm{HB}}\mathbf{g}_k$ | $\rho_{\mathrm{HB}} = \frac{\sqrt{\kappa} - 1}{\sqrt{\kappa} + 1} \approx 1 - \frac{2}{\sqrt{\kappa}}$ | 复根把全部模态均衡在模 $\sqrt{\beta^\star}$ |
+| **Nesterov 前瞻** | $\mathbf{v}_{k+1} = \beta\mathbf{v}_k - \frac{1}{L}\nabla f(\mathbf{x}_k + \beta\mathbf{v}_k)$ | $\rho_{\mathrm{NAG}} = 1 - \frac{1}{\sqrt{\kappa}}$（若 $\mu=0$ 则为 $O(1/k^2)$） | 在二次函数之外全局达到最优 $O(\sqrt{\kappa})$ |
 :::
-

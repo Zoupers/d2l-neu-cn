@@ -1,45 +1,42 @@
-# Codes, Compression, and Perplexity
+# 码、压缩与困惑度（Codes, Compression, and Perplexity）
 :label:`sec_mdl-coding-compression`
 
-In :numref:`sec_mdl-information_theory`, we interpreted entropy and
-cross-entropy as average codeword lengths, suggesting that a model reaching
-a loss of $x$ bits per symbol should be able to compress a text to roughly
-$x$ bits per symbol. Yet we only verified that claim for one convenient
-source whose surprisals happened to be whole numbers of bits; we never
-constructed a code for any other distribution. Until we actually build such
-a code, the connection between log-loss and file size remains an analogy.
-This section closes that gap by asking two questions: can we construct a
-code whose length matches a model's log-loss, and how close do practical
-compressors come to that limit?
+在 :numref:`sec_mdl-information_theory` 里，我们把熵（entropy）与
+交叉熵（cross-entropy）解释成平均码字（codeword）长度，从而暗示：一个把损失（loss）做到每个符号 $x$ 比特（bit）的模型（model），应当能把一段文本压到大约
+每个符号 $x$ 比特。然而我们只对一个方便的
+信源核验过这一断言，它的惊异度（surprisal）碰巧都是整比特；我们从未
+为任何其他分布（distribution）构造过码（code）。在真正造出这样的
+码之前，对数损失（log-loss）与文件大小之间的联系仍只是一个类比。
+本节通过提出两个问题来补上这一缺口：我们能否构造一个
+长度与模型对数损失相匹配的码，以及实用的
+压缩器（compressor）离这一极限有多近？
 
-Everyday compressors already hint at the answer. Take *The Time Machine*,
-the novel from :numref:`sec_text-sequence`, cleaned down to 173,428
-characters over a 27-symbol alphabet (the 26 lowercase letters plus space).
-The general-purpose compressor `zlib`, which replaces repeated strings with
-back-references and then codes symbols individually, stores the text in
-$2.84$ bits per character. By contrast, a tiny counting model that predicts
-each character from the three characters before it, updating its counts as
-it reads, compresses the same text to $2.55$ bits per character. Better
-prediction yields a shorter file, and this section explains why. Once a
-code turns log-loss into file size, a loss such as the $1.2$ nats per
-character from the chapter introduction becomes a concrete storage rate,
-and comparing two models becomes as direct as comparing the lengths of the
-files they produce.
+日常的压缩器已经暗示了答案。取《时间机器》（*The Time Machine*），
+即 :numref:`sec_text-sequence` 里的那部小说，清洗到 173,428
+个字符，字母表（alphabet）只有 27 个符号（26 个小写字母加空格）。
+通用压缩器 `zlib` 用后向引用（back-reference）替换重复字符串，
+再对符号逐个编码，把这段文本存成
+每个字符 $2.84$ 比特（bits per character）。相比之下，一个很小的计数模型根据前面三个字符
+预测每一个字符，边读边更新计数，把同一段文本压到每个字符 $2.55$ 比特。更好的
+预测给出更短的文件，本节解释为什么。一旦
+码把对数损失变成文件大小，章引言里每个字符 $1.2$ 奈特（nat）
+那样的损失就变成具体的存储速率，
+而比较两个模型，也就和比较它们产出的
+文件长度一样直接。
 
-We build toward that result in four steps. First, we ask how short
-codewords can be when a receiver must parse a binary stream with no
-separators between symbols. Second, we measure the penalty of forcing
-every codeword to use a whole number of bits, and we build a stream code
-that avoids paying that penalty on every symbol. Third, we turn to real
-text, where each character depends on the past, to see how short a file can
-possibly get and how the cost of learning a model enters the total length.
-Finally, we connect these code lengths to perplexity, the metric language
-models report on held-out text. Throughout the section we work in bits
-rather than nats because codewords are binary strings; recall that $x$ bits
-equal $x \ln 2$ nats.
+我们分四步逼近这一结果。第一，我们问：当接收方必须解析一条符号之间没有分隔符的二进制流时，
+码字可以短到什么程度。第二，我们度量强迫
+每一个码字使用整比特的代价，并构造一种流码（stream code），
+避免在每一个符号上都付这笔代价。第三，我们转向真实
+文本，那里每一个字符都依赖过去，看一份文件最短能
+到多短，以及学习一个模型的代价如何进入总长度。
+最后，我们把这些码长接到困惑度（perplexity），即语言模型（language model）
+在留出（held-out）文本上报告的指标。本节全程用比特
+而不用奈特，因为码字是二进制串；回想 $x$ 比特
+等于 $x \ln 2$ 奈特。
 
-Alongside the book's standard imports, we need `re` for text preprocessing
-and `zlib` as our baseline compressor.
+除本书的标准导入之外，我们需要 `re` 做文本预处理，
+并以 `zlib` 作为基线（baseline）压缩器。
 
 ```{.python .input #mdl-coding-compression-codes-compression-and-perplexity}
 #@tab mxnet
@@ -85,115 +82,111 @@ import re
 import zlib
 ```
 
-## Symbol Codes
+## 符号码（Symbol Codes）
 
-Let us start with the simplest communication problem. A sender observes a
-stream of symbols drawn independently from a distribution $P$ over $k$
-outcomes and must transmit them as a single binary string with no
-separators between symbols, while the receiver must recover the original
-sequence unambiguously.
+让我们从最简单的通信问题开始。发送方观察到一串
+从 $k$ 个结果上的分布 $P$ 独立抽出的符号，
+必须把它们传成一条符号之间没有分隔符的单一二进制串，
+而接收方必须毫无歧义地恢复原来的
+序列（sequence）。
 
-### Prefix Codes and the Kraft Inequality
+### 前缀码与 Kraft 不等式（Prefix Codes and the Kraft Inequality）
 :label:`subsec_mdl-kraft`
 
-In a symbol code, each outcome $i$ is assigned a binary string, its
-*codeword*, of length $\ell_i$. How can the receiver tell where one codeword
-ends and the next begins without a delimiter? The simplest guarantee is
-that no codeword is a prefix of any other; such a code is called
-*prefix-free*, or simply a *prefix code*. Telephone numbers follow the same
-rule: once the digits you have dialed match a valid number, no longer
-number starts with that same sequence, so the exchange immediately knows
-the number is complete. For four symbols, the code $0, 10, 110, 111$ is
-prefix-free, and the incoming stream `110010111` can be parsed in only one
-way, as `110|0|10|111`.
+在符号码（symbol code）里，每一个结果 $i$ 被赋予一条二进制串，即它的
+*码字*，长度为 $\ell_i$。没有分隔符时，接收方如何知道一个码字
+在哪里结束、下一个从哪里开始？最简单的保证是
+没有任何码字是另一个码字的前缀；这样的码称为
+*无前缀*（prefix-free），或简称*前缀码*（prefix code）。电话号码遵循同一
+规则：一旦你拨出的数字匹配一个有效号码，就没有更长的
+号码以同一串数字开头，因此交换机立刻知道
+号码已经完整。对四个符号，码 $0, 10, 110, 111$ 是
+无前缀的，到来的流 `110010111` 只能以一种方式
+解析，即 `110|0|10|111`。
 
-![The prefix-free code $0, 10, 110, 111$ as a binary tree. Each codeword is the path from the root to a leaf (left edge $0$, right edge $1$), and no codeword passes through another. A leaf at depth $\ell$ claims a fraction $2^{-\ell}$ of the tree; here the four leaves exhaust the entire budget, $2^{-1} + 2^{-2} + 2^{-3} + 2^{-3} = 1$. The symbols $a, b, c, d$ and their probabilities belong to the dyadic source from the previous section.](../img/mdl-it-kraft-tree.svg)
+![无前缀码 $0, 10, 110, 111$ 作为一棵二叉树。每一个码字是从根到一片叶子的路径（左边缘 $0$，右边缘 $1$），并且没有任何码字穿过另一个。深度为 $\ell$ 的叶子占用树的 $2^{-\ell}$ 份额；这里四片叶子耗尽了全部预算，$2^{-1} + 2^{-2} + 2^{-3} + 2^{-3} = 1$。符号 $a, b, c, d$ 及其概率属于上一节的二进（dyadic）信源。](../img/mdl-it-kraft-tree.svg)
 :label:`fig_mdl-kraft-tree`
 
-Visualizing a prefix code as a binary tree (:numref:`fig_mdl-kraft-tree`)
-immediately reveals the constraint on codeword lengths. A codeword of
-length $\ell$ ends at a leaf of depth $\ell$ and rules out every descendant
-below it, claiming a fraction $2^{-\ell}$ of the full tree. Because
-different codewords cannot overlap, the fractions they claim must fit
-inside a single tree, a total budget of $1$, which makes short codewords
-expensive. The lengths $(1, 2, 3, 3)$ in the figure spend
-$\tfrac12 + \tfrac14 + \tfrac18 + \tfrac18 = 1$, using up the entire tree.
-By contrast, four codewords of length $1$ would require a budget of $2$,
-which is impossible since only two binary strings of length $1$ exist. The
-lengths $(1, 2, 4)$ spend $\tfrac12 + \tfrac14 + \tfrac1{16} = 0.8125$ and
-fit comfortably with room to spare, for example as $0, 10, 1100$.
+把前缀码画成一棵二叉树（:numref:`fig_mdl-kraft-tree`），
+立刻揭示对码字长度的约束。长度为
+$\ell$ 的码字停在深度 $\ell$ 的叶子上，并排除它下面的每一个后代，
+占用整棵树的 $2^{-\ell}$ 份额。因为
+不同码字不能重叠，它们占用的份额必须装进
+同一棵树，总预算为 $1$，这使得短码字
+昂贵。图中的长度 $(1, 2, 3, 3)$ 花费
+$\tfrac12 + \tfrac14 + \tfrac18 + \tfrac18 = 1$，用尽了整棵树。
+相比之下，四个长度为 $1$ 的码字需要预算 $2$，
+这是不可能的，因为长度为 $1$ 的二进制串只有两条。
+长度 $(1, 2, 4)$ 花费 $\tfrac12 + \tfrac14 + \tfrac1{16} = 0.8125$，
+装得下还有余量，例如取 $0, 10, 1100$。
 
-The same tree also describes a strategy for the yes/no questions game of
-:numref:`sec_mdl-information_theory`. Each internal node poses a binary
-question, and each codeword records the sequence of answers leading to a
-symbol. Taking $0$ for yes, the code $0, 10, 110, 111$ asks "Is it the
-first symbol?", then "Is it the second?", then "Is it the third?". The
-previous section used $1$ for yes and obtained the mirror image,
-$1, 01, 001, 000$.
+同一棵树也描述了
+:numref:`sec_mdl-information_theory` 里是/否问题游戏的一种策略。每一个内部节点提出一个二元
+问题，每一个码字记录通向某个符号的答案序列。
+取 $0$ 表示是，码 $0, 10, 110, 111$ 先问“是第一个符号吗？”，
+再问“是第二个吗？”，再问“是第三个吗？”。
+上一节用 $1$ 表示是，得到的是镜像
+$1, 01, 001, 000$。
 
-**Proposition (Kraft inequality).** *A prefix-free binary code with
-codeword lengths $\ell_1, \ldots, \ell_k$ exists if and only if*
+**命题（Kraft 不等式（Kraft's inequality））。** *存在码字长度为 $\ell_1, \ldots, \ell_k$ 的无前缀二元码，当且仅当*
 
 $$
 \sum_{i=1}^k 2^{-\ell_i} \leq 1.
 $$
 :eqlabel:`eq_mdl-kraft`
 
-**Proof.** Associate each binary codeword $c$ of length $\ell$ with the
-half-open interval $[0.c,\, 0.c + 2^{-\ell})$, consisting of all real
-numbers in $[0, 1)$ whose binary expansion begins with $c$. For instance,
-the codeword $10$ corresponds to $[0.10_2, 0.11_2) = [\tfrac{1}{2},
-\tfrac{3}{4})$, which has width $2^{-2}$. In
-:numref:`fig_mdl-kraft-tree`, this interval represents the leaf for $b$
-together with the entire subtree removed beneath it. Any two such *dyadic*
-intervals are either nested or disjoint: if $c$ is a prefix of $c'$, every
-number starting with $c'$ also starts with $c$, so the intervals are
-nested; otherwise $c$ and $c'$ disagree at some position within the shorter
-length, so no number can start with both and the intervals are disjoint. A
-prefix-free code therefore corresponds to disjoint intervals inside
-$[0, 1)$, whose total width $\sum_i 2^{-\ell_i}$ can be at most $1$.
+**证明。** 把长度为 $\ell$ 的每一条二元码字 $c$ 与
+半开区间 $[0.c,\, 0.c + 2^{-\ell})$ 对应，该区间由 $[0, 1)$ 中
+二进制展开以 $c$ 开头的全部实数组成。例如，
+码字 $10$ 对应 $[0.10_2, 0.11_2) = [\tfrac{1}{2},
+\tfrac{3}{4})$，宽度为 $2^{-2}$。在
+:numref:`fig_mdl-kraft-tree` 里，这个区间表示 $b$ 的叶子
+连同它下面被去掉的整棵子树。任何两个这样的*二进*（dyadic）
+区间要么嵌套要么不相交：若 $c$ 是 $c'$ 的前缀，则每一个
+以 $c'$ 开头的数也以 $c$ 开头，因此区间
+嵌套；否则 $c$ 与 $c'$ 在较短长度内的某个位置不一致，
+于是没有数能同时以两者开头，区间不相交。因此
+无前缀码对应 $[0, 1)$ 内部互不相交的区间，
+其总宽度 $\sum_i 2^{-\ell_i}$ 至多为 $1$。
 
-Conversely, suppose the lengths satisfy :eqref:`eq_mdl-kraft`. Sort them in
-nondecreasing order, $\ell_1 \leq \cdots \leq \ell_k$, and place intervals
-of width $2^{-\ell_i}$ side by side starting from $0$. The $i$-th interval
-begins at $s_i = \sum_{m < i} 2^{-\ell_m}$ and ends at
-$s_i + 2^{-\ell_i} \leq 1$. Because every preceding length satisfies
-$\ell_m \leq \ell_i$, every term $2^{-\ell_m}$ in $s_i$ is an integer
-multiple of $2^{-\ell_i}$, and hence $s_i$ itself is an integer multiple of
-$2^{-\ell_i}$. The $i$-th interval is therefore the dyadic interval of the
-codeword given by the first $\ell_i$ binary digits of $s_i$. Since these
-intervals are disjoint, the first part of the proof guarantees that no
-codeword is a prefix of another. $\blacksquare$
+反过来，假设长度满足 :eqref:`eq_mdl-kraft`。把它们按
+非降序排列，$\ell_1 \leq \cdots \leq \ell_k$，并从 $0$ 开始把宽度为
+$2^{-\ell_i}$ 的区间并排放置。第 $i$ 个区间
+始于 $s_i = \sum_{m < i} 2^{-\ell_m}$，终于
+$s_i + 2^{-\ell_i} \leq 1$。因为每一个先前的长度都满足
+$\ell_m \leq \ell_i$，$s_i$ 中的每一项 $2^{-\ell_m}$ 都是
+$2^{-\ell_i}$ 的整数倍，因而 $s_i$ 本身也是
+$2^{-\ell_i}$ 的整数倍。因此第 $i$ 个区间就是由 $s_i$ 的前 $\ell_i$ 个二进制位给出的码字的二进区间。由于这些
+区间互不相交，证明的第一部分保证没有
+码字是另一个的前缀。$\blacksquare$
 
-Notably, Kraft's budget is not an artifact of insisting on prefix-free
-codes. A code is called *uniquely decodable* if every concatenation of
-codewords parses in only one way, even if some codewords are prefixes of
-others. McMillan proved that every uniquely decodable code must still
-satisfy :eqref:`eq_mdl-kraft` :cite:`McMillan.1956`
-(Exercise :exref:`ex_mdl-coding-compression-mcmillan`). Thus any set of
-codeword lengths achievable by a uniquely decodable code is already
-achievable by a prefix code, so restricting our attention to prefix codes
-loses nothing.
+值得注意的是，Kraft 的预算并不是坚持无前缀
+码的产物。一个码称为*唯一可译*（uniquely decodable），如果码字的每一种拼接都只能以一种方式解析，即使某些码字是
+另一些的前缀。McMillan 证明，每一个唯一可译码仍须
+满足 :eqref:`eq_mdl-kraft` :cite:`McMillan.1956`
+（习题 :exref:`ex_mdl-coding-compression-mcmillan`）。因此，唯一可译码能达到的任何一组
+码字长度，前缀码已经都能达到，所以把注意力限制在前缀码上
+并不损失什么。
 
-### Shannon Lengths and the Entropy Bound
+### Shannon 长度与熵界（Shannon Lengths and the Entropy Bound）
 
-Knowing the budget, we can now ask which codeword lengths minimize the
-expected length $\mathbb{E}[\ell] = \sum_i p_i \ell_i$. Frequent symbols
-clearly deserve shorter codewords, yet assigning a length-$1$ codeword
-already consumes half of the entire Kraft budget.
+知道了预算，我们现在可以问：哪些码字长度使
+期望长度 $\mathbb{E}[\ell] = \sum_i p_i \ell_i$ 最小。频繁的符号
+显然应当得到更短的码字，然而分配一个长度为 $1$ 的码字
+已经消耗整个 Kraft 预算的一半。
 
-To find the ideal balance, let us temporarily relax the integer constraint
-and treat the lengths $\ell_i$ as real numbers. Leaving budget unspent can
-never help, since shortening any codeword strictly reduces
-$\mathbb{E}[\ell]$, so the optimum must satisfy $\sum_i 2^{-\ell_i} = 1$.
-By Lagrange's method for equality-constrained optimization
-(:numref:`subsec_mdl-lagrange`), the gradient of the objective must be
-proportional to the gradient of the constraint at the minimum. The
-derivative of $\mathbb{E}[\ell]$ with respect to $\ell_i$ is $p_i$, while
-the derivative of $\sum_i 2^{-\ell_i}$ is $-2^{-\ell_i}\ln 2$. Hence
-$2^{-\ell_i} = c\, p_i$ for a single constant $c$ across all $i$. Summing
-both sides over $i$ forces $c = 1$, giving the optimal real lengths and the
-resulting expected length:
+为找到理想的平衡，让我们暂时放松整数约束，
+把长度 $\ell_i$ 当作实数。留下未用的预算
+绝不会有帮助，因为缩短任何一个码字都会严格减小
+$\mathbb{E}[\ell]$，因此最优必须满足 $\sum_i 2^{-\ell_i} = 1$。
+由等式约束优化的拉格朗日方法（Lagrange's method）
+（:numref:`subsec_mdl-lagrange`），在极小值处目标的梯度（gradient）必须
+与约束的梯度成比例。
+$\mathbb{E}[\ell]$ 对 $\ell_i$ 的导数（derivative）是 $p_i$，而
+$\sum_i 2^{-\ell_i}$ 的导数是 $-2^{-\ell_i}\ln 2$。因此对所有 $i$
+有 $2^{-\ell_i} = c\, p_i$，其中 $c$ 是同一个常数。对 $i$ 把两边
+相加迫使 $c = 1$，给出最优实数长度以及
+由此得到的期望长度：
 
 $$
 \ell_i = \log_2 \frac{1}{p_i},
@@ -201,29 +194,28 @@ $$
 \mathbb{E}[\ell] = \sum_i p_i \log_2 \frac{1}{p_i} = H_2(P).
 $$
 
-Each symbol's ideal length is simply its *surprisal* $\log_2(1/p_i)$, the
-self-information of :numref:`sec_mdl-information_theory` measured in
-bits, and the resulting expected length is the binary entropy $H_2(P)$. Of
-course, actual codewords must have integer lengths. For the dyadic source
-$P = (\tfrac12, \tfrac14, \tfrac18, \tfrac18)$, the surprisals $1, 2, 3, 3$
-are already integers, so the code of :numref:`fig_mdl-kraft-tree` achieves
-$\mathbb{E}[\ell] = 1.75$ bits $= H_2(P)$ with zero waste. For
-$P = (0.6, 0.3, 0.1)$, the first of this chapter's running pair of
-distributions, the surprisals are $0.74$, $1.74$, and $3.32$ bits.
-Rounding each up to the next integer produces the *Shannon lengths*
-$1, 2, 4$, the same profile that fit the binary tree with room to spare.
-Its Kraft sum is $0.8125$, and its expected length is
-$\mathbb{E}[\ell] = 0.6 + 0.6 + 0.4 = 1.6$ bits, compared with
-$H_2(P) = 1.295$.
+每个符号的理想长度就是它的*惊异度* $\log_2(1/p_i)$，即
+:numref:`sec_mdl-information_theory` 里以比特度量的
+自信息（self-information），而由此得到的期望长度是二元熵 $H_2(P)$。当然，实际码字必须有整数长度。对二进信源
+$P = (\tfrac12, \tfrac14, \tfrac18, \tfrac18)$，惊异度 $1, 2, 3, 3$
+已经是整数，因此 :numref:`fig_mdl-kraft-tree` 的码以零浪费达到
+$\mathbb{E}[\ell] = 1.75$ 比特 $= H_2(P)$。对
+$P = (0.6, 0.3, 0.1)$，即本章贯穿的一对
+分布中的第一个，惊异度是 $0.74$、$1.74$ 与 $3.32$ 比特。
+把每一个向上取整到下一个整数，得到 *Shannon 长度*
+$1, 2, 4$，也就是装进二叉树还有余量的那组长度。
+它的 Kraft 和是 $0.8125$，期望长度是
+$\mathbb{E}[\ell] = 0.6 + 0.6 + 0.4 = 1.6$ 比特，相比之下
+$H_2(P) = 1.295$。
 
-Even with carefully chosen integer lengths, no prefix code can beat the
-entropy, and Shannon lengths never exceed it by more than one bit. Both
-bounds follow from a single identity from
-:numref:`sec_mdl-information_theory`, the cross-entropy decomposition,
-restated here in bits (where the subscript $2$ and superscript $(2)$ denote
-base-$2$ logarithms). The expected log-loss of a model $Q$ on data drawn
-from $P$ splits into the entropy of $P$ and the Kullback–Leibler
-divergence from $P$ to $Q$:
+即使整数长度选得很仔细，任何前缀码也不能胜过
+熵，而 Shannon 长度超出它从不超过一比特。两个
+界都来自
+:numref:`sec_mdl-information_theory` 里的同一个恒等式，即交叉熵分解，
+这里以比特重述（下标 $2$ 与上标 $(2)$ 表示
+以 $2$ 为底的对数）。模型 $Q$ 在从 $P$ 抽出的数据上的期望对数损失，
+拆成 $P$ 的熵，以及从 $P$ 到 $Q$ 的 Kullback–Leibler
+散度（Kullback–Leibler divergence）：
 
 $$
 \textrm{CE}_2(P, Q) = -\sum_i p_i \log_2 q_i
@@ -232,26 +224,24 @@ $$
 $$
 :eqlabel:`eq_mdl-ce2-decomp`
 
-Here the nonnegativity of the KL divergence is Gibbs' inequality: no model
-can achieve a lower expected log-loss than the true entropy of the source,
-and equality holds only when $Q = P$. For our running pair, $P = (0.6, 0.3,
-0.1)$ and $Q = (0.2, 0.5, 0.3)$, the three quantities are
-$1.867 = 1.295 + 0.571$ bits (up to rounding in the last decimal place).
+这里 KL 散度（KL divergence）的非负性就是 Gibbs 不等式（Gibbs' inequality）：没有任何模型
+能达到比信源真实熵更低的期望对数损失，
+并且等号仅当 $Q = P$ 时成立。对我们贯穿的一对，$P = (0.6, 0.3,
+0.1)$ 与 $Q = (0.2, 0.5, 0.3)$，三个量是
+$1.867 = 1.295 + 0.571$ 比特（最后一位小数的舍入除外）。
 
-**Proposition (entropy bounds the code length).** *Let $P$ be a
-distribution with $p_i > 0$ for all $i$ (symbols of zero probability need
-no codeword). Every prefix-free binary code satisfies
-$\mathbb{E}[\ell] \geq H_2(P)$, with equality if and only if
-$p_i = 2^{-\ell_i}$ for every $i$. Conversely, the* Shannon code *with
-lengths $\ell_i = \lceil \log_2 (1/p_i) \rceil$ is prefix-free and satisfies
-$\mathbb{E}[\ell] < H_2(P) + 1$.*
+**命题（熵界定码长）。** *设 $P$ 是一个分布，对所有 $i$ 有 $p_i > 0$（概率为零的符号不需要码字）。每一个无前缀二元码都满足
+$\mathbb{E}[\ell] \geq H_2(P)$，等号当且仅当对每一个 $i$ 有
+$p_i = 2^{-\ell_i}$。反过来，长度为
+$\ell_i = \lceil \log_2 (1/p_i) \rceil$ 的* Shannon 码*（Shannon code）是无前缀的，并且满足
+$\mathbb{E}[\ell] < H_2(P) + 1$。*
 
-**Proof.** For the lower bound, we compare the code against the probability
-distribution it implicitly defines. Let $Z = \sum_i 2^{-\ell_i}$, which
-satisfies $Z \leq 1$ by the Kraft inequality, and define the normalized
-distribution $q_i = 2^{-\ell_i}/Z$. Solving for $\ell_i$ gives
-$\ell_i = -\log_2 q_i - \log_2 Z$, and taking the expectation under $P$
-yields
+**证明。** 对下界，我们把码与它隐式定义的
+概率分布比较。令 $Z = \sum_i 2^{-\ell_i}$，由
+Kraft 不等式它满足 $Z \leq 1$，并定义归一化
+分布 $q_i = 2^{-\ell_i}/Z$。解出 $\ell_i$ 得到
+$\ell_i = -\log_2 q_i - \log_2 Z$，再在 $P$ 下取期望（expectation）
+得到
 
 $$
 \mathbb{E}[\ell] = \sum_i p_i \ell_i
@@ -261,79 +251,78 @@ $$
 $$
 :eqlabel:`eq_mdl-code-length-decomp`
 
-Both excess terms are nonnegative: $D_{\textrm{KL}}^{(2)}(P \| Q) \geq 0$
-by Gibbs' inequality, and $-\log_2 Z \geq 0$ because $Z \leq 1$. Equality
-requires both to vanish, meaning $Q = P$ and $Z = 1$, or equivalently
-$p_i = 2^{-\ell_i}$ for all $i$. For the upper bound, the Shannon lengths
-satisfy $2^{-\ell_i} \leq p_i$, so $\sum_i 2^{-\ell_i} \leq \sum_i p_i = 1$;
-they therefore pass Kraft's test and define a valid prefix code. Since each
-ceiling adds strictly less than one bit, $\ell_i < \log_2(1/p_i) + 1$, and
-averaging under $P$ gives $\mathbb{E}[\ell] < H_2(P) + 1$. $\blacksquare$
+两个多余项都非负：由 Gibbs 不等式
+$D_{\textrm{KL}}^{(2)}(P \| Q) \geq 0$，并且因为 $Z \leq 1$ 有 $-\log_2 Z \geq 0$。等号
+要求两者都消失，即 $Q = P$ 且 $Z = 1$，或等价地
+对所有 $i$ 有 $p_i = 2^{-\ell_i}$。对上界，Shannon 长度
+满足 $2^{-\ell_i} \leq p_i$，因此 $\sum_i 2^{-\ell_i} \leq \sum_i p_i = 1$；
+它们因而通过 Kraft 检验，并定义一个有效的前缀码。由于每一次
+向上取整增加的严格少于一比特，$\ell_i < \log_2(1/p_i) + 1$，
+再在 $P$ 下平均得到 $\mathbb{E}[\ell] < H_2(P) + 1$。$\blacksquare$
 
-The identity :eqref:`eq_mdl-code-length-decomp` is even more informative
-than the bound it establishes: it shows that a prefix code can waste bits
-in only two ways: by implying a distribution $Q$ that differs from $P$, or
-by leaving part of its Kraft budget unspent ($Z < 1$). For our running
-distribution $P$, the Shannon code wastes $1.6 - 1.295 = 0.305$ bits per
-symbol, of which only $0.005$ bits come from mismatch while $0.300$ bits
-come from unspent budget.
+恒等式 :eqref:`eq_mdl-code-length-decomp` 甚至比它所建立的界
+更有信息：它表明前缀码浪费比特
+只有两种方式：要么隐含一个不同于 $P$ 的分布 $Q$，要么
+留下一部分 Kraft 预算未用（$Z < 1$）。对我们贯穿的
+分布 $P$，Shannon 码每个符号浪费 $1.6 - 1.295 = 0.305$ 比特，
+其中只有 $0.005$ 比特来自失配，而 $0.300$ 比特
+来自未用的预算。
 
-Together, the two halves of the proposition sandwich the optimal expected
-length of any symbol code between $H_2(P)$ and $H_2(P) + 1$ bits. This is
-precisely the bound on the expected number of yes/no questions promised in
-:numref:`sec_mdl-information_theory`. The entropy floor is attained only
-when every probability is an exact power of $\tfrac12$.
+合在一起，命题的两半把任何符号码的最优期望
+长度夹在 $H_2(P)$ 与 $H_2(P) + 1$ 比特之间。这
+正是 :numref:`sec_mdl-information_theory` 里承诺的
+是/否问题期望个数的界。熵地板仅当
+每一个概率都是 $\tfrac12$ 的精确幂时才达到。
 
-How much of that one-bit overhead can a smarter symbol code recover?
-Huffman's algorithm :cite:`Huffman.1952` constructs an optimal prefix code
-by repeatedly merging the two least probable symbols into a single combined
-symbol (Exercise :exref:`ex_mdl-coding-compression-huffman`), and it is the
-symbol coder used inside `zlib`. On our running $P$, Huffman's algorithm
-chooses the lengths $1, 2, 2$ and averages $1.4$ bits, just $0.1$ bits above
-the entropy, eliminating two-thirds of the Shannon code's waste. Yet even an
-optimal symbol code faces an unavoidable wall: no codeword can be shorter
-than $1$ bit, and on a highly skewed source that single-bit floor swallows
-almost the entire savings.
+更聪明的符号码能收回那一比特开销的多少？
+Huffman 编码（Huffman coding）的算法 :cite:`Huffman.1952` 通过反复把两个概率最小的符号合并成一个组合
+符号来构造最优前缀码
+（习题 :exref:`ex_mdl-coding-compression-huffman`），它也是
+`zlib` 内部使用的符号编码器。在我们贯穿的 $P$ 上，Huffman 的算法
+选择长度 $1, 2, 2$，平均 $1.4$ 比特，只比
+熵高 $0.1$ 比特，消除了 Shannon 码浪费的三分之二。然而即使
+最优符号码也面对一道无法回避的墙：没有任何码字能短于
+$1$ 比特，而在高度偏斜的信源上，这一比特地板几乎吞掉
+全部节省。
 
-Consider a source that emits `a` with probability $0.9$ and `b` with
-probability $0.1$. Its entropy is $0.47$ bits per symbol, and each `a`
-carries only $\log_2(1/0.9) = 0.15$ bits of surprisal. Still, every symbol
-code must spend at least one full bit on every `a`, more than six times its
-information content. If `a` occurs with probability $0.999$, the entropy
-drops to $0.011$ bits per symbol, yet any symbol code still spends $1$ bit.
-That "$+1$" penalty is the cost of rounding once per symbol. Coding blocks
-of $n$ symbols at a time amortizes it: treating an $n$-symbol block as a
-single symbol from a larger alphabet rounds up only once per block, driving
-the per-symbol overhead below $1/n$. Even coding *pairs* of `a`/`b` symbols
-with Huffman's algorithm immediately lowers the rate from $1$ bit down to
-$0.645$ bits per original symbol.
+考虑一个以概率 $0.9$ 发出 `a`、以概率 $0.1$ 发出 `b` 的信源。
+它的熵是每个符号 $0.47$ 比特，每一个 `a`
+只携带 $\log_2(1/0.9) = 0.15$ 比特的惊异度。尽管如此，每一个符号
+码都必须在每一个 `a` 上至少花费整整一比特，超过其
+信息含量的六倍。若 `a` 以概率 $0.999$ 出现，熵
+降到每个符号 $0.011$ 比特，然而任何符号码仍花费 $1$ 比特。
+那个“$+1$”代价就是每个符号取整一次的成本。一次编码 $n$ 个符号的块
+把它摊销掉：把一个 $n$ 符号块当作
+更大字母表里的单个符号，每个块只向上取整一次，把
+每个符号的开销压到 $1/n$ 以下。即使只用 Huffman 的算法编码 `a`/`b` 符号的*对*，
+也会立刻把速率从 $1$ 比特降到
+每个原始符号 $0.645$ 比特。
 
-### Mismatched Codes and Cross-Entropy
+### 失配码与交叉熵（Mismatched Codes and Cross-Entropy）
 
-In practice, we rarely know the true data distribution $P$; instead, we
-build our code from a model $Q$. The Shannon code for $Q$ assigns lengths
-$\ell_i = \lceil \log_2 (1/q_i) \rceil$, which requires $q_i > 0$ for every
-symbol that $P$ can emit. When this code is used on data actually generated
-by $P$, its expected length satisfies
+实践中，我们很少知道真实的数据分布 $P$；相反，我们
+从模型 $Q$ 构造码。$Q$ 的 Shannon 码分配长度
+$\ell_i = \lceil \log_2 (1/q_i) \rceil$，这要求对 $P$ 能发出的每一个
+符号都有 $q_i > 0$。当这个码用在实际由 $P$ 生成的数据上时，
+它的期望长度满足
 
 $$
 \textrm{CE}_2(P, Q) \;\leq\; \mathbb{E}_P[\ell] \;<\; \textrm{CE}_2(P, Q) + 1,
 $$
 :eqlabel:`eq_mdl-wrong-code-length`
 
-because $\log_2(1/q_i) \leq \ell_i < \log_2(1/q_i) + 1$ holds for every
-symbol $i$, and averaging under $P$ preserves both inequalities.
-Cross-entropy is therefore the expected length of a code designed for the
-model $Q$, up to a single bit of rounding, and by
-:eqref:`eq_mdl-ce2-decomp` the KL divergence is the exact penalty paid for
-using $Q$ instead of the true distribution $P$.
+因为对每一个符号 $i$ 都有 $\log_2(1/q_i) \leq \ell_i < \log_2(1/q_i) + 1$，
+而在 $P$ 下平均保持两个不等式。
+因此交叉熵就是为模型 $Q$ 设计的码的期望长度，
+相差至多一比特的取整，并且由
+:eqref:`eq_mdl-ce2-decomp`，KL 散度正是用 $Q$ 代替真实分布 $P$ 所付的精确代价。
 
-Let us verify these bounds numerically. The cell below constructs the
-Shannon code for a model `q`, evaluates its expected length under a data
-distribution `p`, and reports the Kraft sum alongside the cross-entropy. We
-test both sources from this section under matched and mismatched codes: the
-dyadic source paired with a uniform model, and our running $P$ paired with
-$Q = (0.2, 0.5, 0.3)$.
+让我们数值核验这些界。下面的单元为模型 `q` 构造
+Shannon 码，在数据分布 `p` 下求它的期望长度，
+并在交叉熵旁边报告 Kraft 和。我们
+在匹配与失配的码下测试本节的两个信源：
+二进信源配均匀模型，以及我们贯穿的 $P$ 配
+$Q = (0.2, 0.5, 0.3)$。
 
 ```{.python .input #information-theory-coding}
 def shannon_lengths(q):
@@ -356,109 +345,109 @@ code_report('P, own', p, p)
 code_report('P, code from Q', p, q)
 ```
 
-The two matched rows reproduce our hand calculations: here `CE2` equals
-the entropy, and the expected lengths are $1.75$ and $1.6$ bits. The
-mismatched rows reveal the cost of using the wrong model. Building a
-Shannon code from $Q$ gives lengths $3, 1, 2$, inadvertently assigning the
-longest codeword to the most frequent symbol of $P$. On data from $P$, it
-averages $2.3$ bits per symbol, landing squarely inside the interval
-$1.867 \leq 2.3 < 2.867$ predicted by :eqref:`eq_mdl-wrong-code-length`.
-The uniform code assigns two bits to every symbol of the dyadic source;
-nothing is rounded, so the lower bound holds with equality, and
-$2.0 = 1.75 + 0.25$ bits splits cleanly into the entropy plus a KL
-divergence of $0.25$ bits. Finally, the Kraft column shows how much budget
-each code leaves unused: none for the dyadic source, $0.1875$ for the
-Shannon code of $P$, and $0.125$ for the code built from $Q$.
+两行匹配的结果复现了我们的手算：这里 `CE2` 等于
+熵，期望长度是 $1.75$ 与 $1.6$ 比特。
+失配的行揭示用错模型的代价。从 $Q$ 构造
+Shannon 码给出长度 $3, 1, 2$，无意中把
+最长的码字分给了 $P$ 最频繁的符号。在来自 $P$ 的数据上，它
+平均每个符号 $2.3$ 比特，正好落在
+:eqref:`eq_mdl-wrong-code-length` 所预言的区间
+$1.867 \leq 2.3 < 2.867$ 之内。
+均匀码给二进信源的每一个符号分配两比特；
+没有任何取整，因此下界以等号成立，并且
+$2.0 = 1.75 + 0.25$ 比特干净地拆成熵加上 $0.25$ 比特的 KL
+散度。最后，Kraft 列显示每一个码留下多少未用预算：
+二进信源为零，$P$ 的 Shannon 码为 $0.1875$，
+从 $Q$ 构造的码为 $0.125$。
 
-Notice one subtlety: the bound :eqref:`eq_mdl-wrong-code-length` applies
-specifically to the Shannon code of $Q$, not to every code one might build
-from $Q$. Huffman's code for $Q$ has lengths $2, 1, 2$, spends the full
-Kraft budget, and averages only $1.2 + 0.3 + 0.2 = 1.7 < 1.867$ bits on
-data from $P$. There is no contradiction: its implied distribution is
-$(\tfrac14, \tfrac12, \tfrac14)$ rather than $Q$, and that dyadic
-distribution happens to sit closer to $P$. As
-:eqref:`eq_mdl-code-length-decomp` showed, a code's excess length depends
-only on the distribution it implies and its unspent budget; $Q$ matters
-only through the codeword lengths it produces.
+注意一处微妙：界 :eqref:`eq_mdl-wrong-code-length` 专门适用于
+$Q$ 的 Shannon 码，而不是从 $Q$ 可能构造的每一个码。
+$Q$ 的 Huffman 码长度为 $2, 1, 2$，用尽全部
+Kraft 预算，并且在来自 $P$ 的数据上平均只有 $1.2 + 0.3 + 0.2 = 1.7 < 1.867$ 比特。
+这并不矛盾：它隐含的分布是
+$(\tfrac14, \tfrac12, \tfrac14)$ 而不是 $Q$，而那个二进
+分布碰巧更靠近 $P$。如
+:eqref:`eq_mdl-code-length-decomp` 所示，一个码的多余长度只取决于
+它隐含的分布及其未用预算；$Q$ 只通过
+它产生的码字长度起作用。
 
-## Stream Codes and Description Length
+## 流码与描述长度（Stream Codes and Description Length）
 
-A symbol code pays a rounding penalty on every symbol. Next we build a code
-that rounds only once per message, connect it directly to a language model,
-and then ask how to account for the cost of describing the model itself.
+符号码在每一个符号上都付一次取整代价。接下来我们构造一种
+每条消息只取整一次的码，把它直接接到语言模型，
+然后问如何把描述模型本身的代价计入。
 
-### Arithmetic Coding
+### 算术编码（Arithmetic Coding）
 :label:`subsec_mdl-arithmetic-coding`
 
-Coding blocks of symbols eliminates the per-symbol rounding loss, but it
-runs straight into a combinatorial wall: a codebook for blocks of $100$
-binary symbols would require $2^{100}$ entries, far too many to store. What
-we really want is the efficiency of a block code without its lookup table: a
-single codeword for the entire message, computed on the fly from the
-message itself. Codes of this kind are called *stream codes*, and
-*arithmetic coding* :cite:`Rissanen.1976,Witten.Neal.Cleary.1987` is the
-classic construction. Rather than looking up a codeword, arithmetic coding
-represents the message as a subinterval of $[0, 1)$.
-:numref:`fig_mdl-arith-intervals` illustrates the idea on the ten-symbol
-message `aaaaaaaaba`, generated by our skewed source with
-$q(\texttt{a}) = 0.9$ and encoded under the true model.
+对符号块编码消除了每个符号的取整损失，但它
+直接撞上一堵组合墙：$100$ 个二元符号的块的码本
+需要 $2^{100}$ 个条目，多到无法存储。我们
+真正想要的是分组码的效率，却不要它的查找表（lookup table）：
+整条消息的单一码字，从消息本身即时算出。
+这类码称为*流码*，而
+*算术编码*（arithmetic coding） :cite:`Rissanen.1976,Witten.Neal.Cleary.1987` 是
+经典构造。算术编码不去查找码字，而是
+把消息表示成 $[0, 1)$ 的一个子区间。
+:numref:`fig_mdl-arith-intervals` 在十条符号的
+消息 `aaaaaaaaba` 上说明这一想法，该消息由我们偏斜的信源生成，
+$q(\texttt{a}) = 0.9$，并在真实模型下编码。
 
-![Arithmetic coding of the message aaaaaaaaba under the model $q(\texttt{a}) = 0.9$. (a) Each symbol narrows the current interval to the subinterval allocated to it by the model; after ten symbols the remaining width is $w = 0.9^9 \cdot 0.1 = 0.0387$, the probability of the message. (b) The final interval is encoded by a dyadic interval lying wholly inside it. Neither dyadic interval of length $2^{-5}$ that overlaps it fits completely inside, whereas the interval of length $2^{-6}$ from $0.390625$ to $0.40625$ does. Its binary address 011001 is the codeword: six bits for a message whose surprisal is $4.69$ bits.](../img/mdl-it-arith-intervals.svg)
+![在模型 $q(\texttt{a}) = 0.9$ 下对消息 aaaaaaaaba 做算术编码。(a) 每一个符号把当前区间收窄到模型分给它的子区间；十个符号之后剩余宽度是 $w = 0.9^9 \cdot 0.1 = 0.0387$，即该消息的概率。(b) 最终区间由完全落在其内部的一个二进区间来编码。与它重叠的两个长度为 $2^{-5}$ 的二进区间都不能完全装进内部，而从 $0.390625$ 到 $0.40625$、长度为 $2^{-6}$ 的区间可以。它的二进制地址 011001 就是码字：一条惊异度为 $4.69$ 比特的消息用了六比特。](../img/mdl-it-arith-intervals.svg)
 :label:`fig_mdl-arith-intervals`
 
-The encoder maintains a current interval, initially $[0, 1)$. To encode the
-next symbol $x_i$, it partitions the current interval into one slice per
-possible symbol, with widths proportional to the model's conditional
-probabilities $q(\cdot \mid x_{<i})$, and keeps only the slice
-corresponding to the symbol that actually occurred. Each step multiplies
-the interval width by the probability of the observed symbol, so after
-processing $x_1, \ldots, x_n$ the final interval has width
+编码器（encoder）维持一个当前区间，初始为 $[0, 1)$。为编码
+下一个符号 $x_i$，它把当前区间划分成每个可能符号一片，
+宽度与模型的条件概率（conditional probability）
+$q(\cdot \mid x_{<i})$ 成比例，并只保留
+实际出现的那个符号对应的一片。每一步把
+区间宽度乘以观测符号的概率，因此处理完
+$x_1, \ldots, x_n$ 之后，最终区间的宽度是
 
 $$
 w = \prod_{i=1}^n q(x_i \mid x_{<i}),
 $$
 
-which is exactly the probability the model assigns to the whole message.
-Because distinct messages of length $n$ land in disjoint intervals, any
-point inside the final interval uniquely identifies the message: a decoder
-that replays the same model checks which slice contains the transmitted
-number, outputs the corresponding symbol, and narrows its own interval in
-lockstep. The decoder also needs to know when to stop, either by knowing $n$
-in advance or by including a dedicated end-of-message symbol, and we set
-that framing cost aside here. All that remains is to specify a point inside
-the final interval in binary, and the dyadic intervals from the Kraft proof
-do this cleanly.
+这恰好是模型赋给整条消息的概率。
+因为长度为 $n$ 的不同消息落在互不相交的区间里，最终区间内部的任何
+一点都唯一标识该消息：一个重放同一模型的解码器（decoder）
+检查传来的数落在哪一片，输出对应的符号，并同步收窄自己的区间。
+解码器还需要知道何时停止，要么预先知道 $n$，
+要么包含一个专门的消息结束符号，我们在这里把
+那笔成帧代价搁置。剩下的只是用二进制指定最终区间内部的一个点，
+而 Kraft 证明里的二进区间
+干净地完成这件事。
 
-Any interval of width $w$ is guaranteed to contain a dyadic interval of
-length $2^{-\ell}$ once we choose $\ell = \lceil \log_2(1/w) \rceil + 1$.
-Why? Because this choice ensures $2^{-\ell} \leq w/2$, so the first
-multiple of $2^{-\ell}$ at or above the interval's left endpoint falls
-within its left half, and the dyadic interval of length $2^{-\ell}$
-starting there cannot overshoot the right endpoint. Panel (b) of
-:numref:`fig_mdl-arith-intervals` shows both cases: the dyadic intervals of
-length $2^{-5}$ protrude past the edges of the final interval, whereas one
-of length $2^{-6}$ fits completely inside. Since
-$\ell < \log_2(1/w) + 2$, the resulting codeword length satisfies
+任何宽度为 $w$ 的区间，一旦我们选取 $\ell = \lceil \log_2(1/w) \rceil + 1$，
+都保证包含一个长度为 $2^{-\ell}$ 的二进区间。
+为什么？因为这一选取保证 $2^{-\ell} \leq w/2$，于是区间左端点处或之上的第一个
+$2^{-\ell}$ 的倍数落在
+它的左半边，而从那里开始、长度为 $2^{-\ell}$ 的二进区间
+不能越过右端点。
+:numref:`fig_mdl-arith-intervals` 的面板 (b) 展示了两种情形：长度为
+$2^{-5}$ 的二进区间伸出最终区间的边缘，而一个
+长度为 $2^{-6}$ 的则完全装进内部。由于
+$\ell < \log_2(1/w) + 2$，由此得到的码字长度满足
 
 $$
 \ell \;<\; \sum_{i=1}^n \log_2 \frac{1}{q(x_i \mid x_{<i})} + 2,
 $$
 :eqlabel:`eq_mdl-arith-bound`
 
-meaning the message is encoded in its total surprisal under the model plus
-at most two extra bits (for a known message length $n$). Rounding now
-happens once for the entire message rather than once per symbol. Moreover,
-codewords for different length-$n$ messages identify dyadic intervals
-inside disjoint message intervals, so by the first half of the Kraft proof
-they form a prefix code over messages. The entropy lower bound therefore
-applies to whole messages just as it did to single symbols: no matter what
-model we choose, the expected code length can never fall below the entropy
-of the message.
+这意味着消息被编码成它在模型下的总惊异度，再加上
+至多两个额外比特（在消息长度 $n$ 已知时）。取整现在
+对整条消息发生一次，而不是每个符号一次。此外，
+不同长度 $n$ 消息的码字标识互不相交的消息区间内部的二进区间，
+因此由 Kraft 证明的前半部分，
+它们构成消息上的前缀码。于是熵下界
+对整条消息同样适用，正如它对单个符号适用：无论我们选择什么
+模型，期望码长都不能落到
+消息的熵以下。
 
-Let us run this interval-narrowing procedure on `aaaaaaaaba` and compare
-its length against the symbol-by-symbol Shannon code. The cell below tracks
-the interval, extracts the binary codeword, verifies that its dyadic
-interval fits inside the final interval, and prints both bit counts.
+让我们在 `aaaaaaaaba` 上运行这一区间收窄过程，并把它的长度
+与逐符号的 Shannon 码比较。下面的单元跟踪
+区间，抽出二进制码字，核验它的二进
+区间装进最终区间，并印出两个比特计数。
 
 ```{.python .input #mdl-information-theory-from-symbol-codes-to-arithmetic-coding}
 msg = 'aaaaaaaaba'                    # nine a's, one b
@@ -482,59 +471,58 @@ print(f'surprisal {surprisal:.2f} bits, codeword {m:0{ell}b} ({ell} bits)')
 print(f'symbol-by-symbol Shannon code: {shannon_bits} bits')
 ```
 
-The final width $0.0387$ matches the product $0.9^9 \cdot 0.1$ as
-expected. The message has $4.69$ bits of surprisal, and arithmetic coding
-stores it in $6$ bits (`011001`), whereas the symbol-by-symbol Shannon code
-needs $13$ bits because it spends a full bit on each of the nine cheap
-`a`'s. Because this particular string has the source's average composition
-(nine `a`'s and one `b`), its surprisal equals $10\, H_2(0.9, 0.1) = 4.69$
-bits; a message with two `b`'s would require more bits.
+最终宽度 $0.0387$ 与乘积 $0.9^9 \cdot 0.1$ 相符，
+正如预期。该消息有 $4.69$ 比特的惊异度，算术编码
+把它存成 $6$ 比特（`011001`），而逐符号的 Shannon 码
+需要 $13$ 比特，因为它在九个便宜的
+`a` 上各花费整整一比特。因为这条特定字符串具有信源的平均组成
+（九个 `a` 与一个 `b`），它的惊异度等于 $10\, H_2(0.9, 0.1) = 4.69$
+比特；含两个 `b` 的消息会需要更多比特。
 
-Naive floating-point narrowing only works for short messages. Since the
-width shrinks by a factor $q$ at every step, after roughly a hundred
-symbols the two endpoints become indistinguishable within the $53$-bit
-significand of a double-precision float
-(Exercise :exref:`ex_mdl-information-theory-exact-arithmetic-coding`).
-Practical arithmetic coders solve this using fixed-width integer arithmetic
-and emit leading bits as soon as both endpoints agree on them, keeping the
-working interval rescaled to full precision
-:cite:`Witten.Neal.Cleary.1987`. With rescaling, a message can be
-arbitrarily long and the two-bit overhead vanishes per symbol: a text of
-$n$ symbols is stored in $n$ times the model's average log-loss in bits.
+朴素的浮点收窄只对短消息有效。由于
+宽度每一步缩小因子 $q$，大约一百个
+符号之后，两个端点在双精度浮点数的 $53$ 比特
+尾数（significand）之内变得无法区分
+（习题 :exref:`ex_mdl-information-theory-exact-arithmetic-coding`）。
+实用的算术编码器用定宽整数算术解决这一点，
+并在两个端点对前导比特达成一致时立刻把它们发出，使
+工作区间始终重缩放回满精度
+:cite:`Witten.Neal.Cleary.1987`。有了重缩放，消息可以
+任意长，并且两比特开销按符号消失：一段 $n$ 个符号的文本
+以 $n$ 倍于模型以比特计的平均对数损失来存储。
 
-### A Language Model as a Compressor
+### 作为压缩器的语言模型（A Language Model as a Compressor）
 :label:`subsec_mdl-lm-compressor`
 
-Nothing in arithmetic coding assumed that symbols are independent. Any
-conditional model $q(\cdot \mid x_{<i})$ can drive the interval narrowing,
-provided encoder and decoder compute the same next-symbol
-probabilities bit for bit in finite precision. Pair an autoregressive
-language model with an arithmetic coder, and you have a lossless
-compressor: given a shared tokenizer, model, and coder, any document
-compresses to its total surprisal under the model plus at most two bits. (A
-practical file format adds minor framing overhead, and if the model itself
-is fixed in advance, both sides must already possess it.)
+算术编码里没有任何地方假定符号独立。任何
+条件模型 $q(\cdot \mid x_{<i})$ 都可以驱动区间收窄，
+只要编码器与解码器在有限精度下逐比特算出相同的下一符号
+概率。把一个自回归（autoregressive）
+语言模型与算术编码器配对，你就得到一个做无损压缩（lossless compression）的压缩器：给定共享的分词器（tokenizer）、模型与编码器，任何文档
+都压成它在模型下的总惊异度加上至多两比特。（
+实用的文件格式会加上少量成帧开销，并且若模型本身
+事先固定，双方必须已经拥有它。）
 
-The simplest model that learns on the fly is a counting model. An
-*adaptive order-$m$ model* predicts each character from the $m$ characters
-immediately preceding it, its *context* $s$, using
+边学边用的最简单模型是计数模型。一个
+*自适应 $m$ 阶模型*（adaptive order-$m$ model）根据紧挨在它前面的 $m$ 个字符预测每一个字符，
+即它的*上下文*（context） $s$，使用
 
 $$
 q(x \mid s) = \frac{c(s, x) + \tfrac12}{c(s) + \tfrac{k}{2}},
 $$
 
-where $c(s, x)$ counts how many times $x$ has followed $s$ so far,
-$c(s) = \sum_x c(s, x)$ is the total count for context $s$, and $k$ is the
-alphabet size. Adding $\tfrac12$ to every count guarantees that no
-character ever receives zero probability (which would cost infinitely many
-bits). Crucially, the model updates its counts *after* coding each
-character. Because the decoder performs the same updates on the
-characters it has already recovered, encoder and decoder stay in lockstep
-and no model parameters ever need to be transmitted.
+其中 $c(s, x)$ 计数到目前为止 $x$ 跟在 $s$ 后面的次数，
+$c(s) = \sum_x c(s, x)$ 是上下文 $s$ 的总计数，$k$ 是
+字母表大小。给每一个计数加上 $\tfrac12$ 保证没有任何
+字符得到零概率（那会花费无穷多
+比特）。关键是，模型在编码每一个字符*之后*更新计数。
+因为解码器对它已经恢复的字符做同样的更新，
+编码器与解码器保持同步，
+并且从不需要传输任何模型参数（parameter）。
 
-Let us test this compressor on *The Time Machine*. The first cell downloads
-and cleans the text down to lowercase letters and spaces, then defines a
-function that computes the adaptive code length in bits per character.
+让我们在《时间机器》上测试这个压缩器。第一个单元下载
+并把文本清洗到小写字母与空格，然后定义一个
+函数，计算自适应码长，单位是每个字符的比特。
 
 ```{.python .input #mdl-coding-compression-a-language-model-as-a-compressor-1}
 fname = d2l.download(d2l.DATA_URL + 'timemachine.txt',
@@ -554,10 +542,10 @@ def adaptive_bits(text, m, k):
     return bits / len(text)
 ```
 
-Next we evaluate contexts of length zero through four and compare them
-against `zlib` at its highest compression level. Longer contexts predict
-better once their counts are populated, yet they also have far more counts
-to learn; the output shows where that tradeoff turns.
+接下来我们评价长度从零到四的上下文，并把它们
+与最高压缩级别的 `zlib` 比较。更长的上下文一旦计数被填满就预测得更好，
+但它们也有多得多的计数
+要学；输出显示这一权衡在哪里翻转。
 
 ```{.python .input #mdl-coding-compression-a-language-model-as-a-compressor-2}
 k, n = len(set(text)), len(text)
@@ -574,51 +562,50 @@ print(f'order 0 minus the letter-frequency entropy: {bits[0] - h_freq:.4f} '
       f'bits/char, {(bits[0] - h_freq) * n:.0f} bits in all')
 ```
 
-Adding context drops the code length from $4.08$ bits per character with no
-context down to $2.55$ bits per character with three characters of context,
-beating `zlib`'s $2.84$. Adding a fourth character, however, reverses the
-gain: the order-$4$ model climbs back up to $2.78$ bits per character. Most
-of its $27^4 \approx 530{,}000$ possible contexts appear too rarely in the
-novel for the model to learn their next-character probabilities, and every
-extra bit spent while those counts warm up goes directly into the file.
+加上上下文把码长从无上下文时的每个字符 $4.08$ 比特
+降到三个字符上下文时的每个字符 $2.55$ 比特，
+胜过 `zlib` 的 $2.84$。然而加上第四个字符会把
+增益逆转：四阶模型回升到每个字符 $2.78$ 比特。它的
+$27^4 \approx 530{,}000$ 个可能上下文中，大多数在小说里出现得太少，
+模型学不到它们的下一字符概率，而那些计数预热期间花费的每一个
+额外比特都直接进入文件。
 
-By contrast, with no context at all there is very little to learn. The
-first line of output reports the entropy of the novel's empirical letter
-frequencies, $4.078$ bits per character, which is the rate a context-free coder would
-achieve if it knew those frequencies in advance. The order-$0$ model starts
-from scratch, and the final line measures the exact cost of learning them:
-just $0.0011$ bits per character, or $183$ bits across the entire book.
-Learning $26$ letter frequencies is cheap; learning half a million contexts
-is not. (We will return to the nats and perplexity columns in
-:numref:`subsec_mdl-perplexity`.)
+相比之下，完全没有上下文时几乎没有什么可学。
+输出的第一行报告小说经验字母频率的熵，
+每个字符 $4.078$ 比特，这是一个无上下文编码器若事先知道那些频率
+所能达到的速率。零阶模型从零开始，
+最后一行度量学习它们的确切代价：
+每个字符仅 $0.0011$ 比特，或整本书 $183$ 比特。
+学习 $26$ 个字母频率很便宜；学习五十万个上下文
+则不然。（我们将在
+:numref:`subsec_mdl-perplexity` 回到奈特与困惑度两列。）
 
-An adaptive model avoids sending parameters, at the cost of predicting
-poorly early in the file while it learns. A pretrained model takes the
-opposite trade-off: it compresses every file well from the very first byte,
-provided its weights have already been shared once.
-:citet:`Deletang.Ruoss.Duquenne.ea.2023` demonstrate this trade-off with a
-70-billion-parameter language model. Driving an arithmetic coder with its
-next-token probabilities compresses ImageNet image patches to $43.4\%$ of
-their raw size (compared with $58.5\%$ for PNG) and LibriSpeech audio to
-$16.4\%$ (compared with $30.3\%$ for FLAC). Those figures exclude the model
-itself: at two bytes per parameter, the weights occupy $140$ GB against
-$1$ GB for each dataset, and once the model size is counted it no longer
-beats the standard codecs.
+自适应模型避免发送参数，代价是在文件开头学习期间预测得差。
+预训练（pretrained）模型采取
+相反的权衡：只要它的权重（weight）已经共享过一次，它从第一个字节起就能很好地压缩每一份文件。
+:citet:`Deletang.Ruoss.Duquenne.ea.2023` 用一个
+700 亿参数的语言模型展示这一权衡。用它的
+下一词元（token）概率驱动算术编码器，把 ImageNet 图像块压到
+原始大小的 $43.4\%$（相比 PNG 的 $58.5\%$），并把 LibriSpeech 音频压到
+$16.4\%$（相比 FLAC 的 $30.3\%$）。那些数字不含模型
+本身：按每个参数两字节计，权重占 $140$ GB，而每个数据集
+占 $1$ GB，一旦计入模型大小，它就不再
+胜过标准编解码器。
 
-### Minimum Description Length
+### 最小描述长度（Minimum Description Length）
 :label:`subsec_mdl-mdl`
 
-In our *The Time Machine* experiment, each adaptive model paid for learning
-its counts as it went. Remove that charge and the ranking flips completely:
-if we first gather counts from the entire novel and then score the same
-novel with those counts, order $4$ beats order $3$, order $5$ beats order
-$4$, and so on, because a larger lookup table can simply memorize the text
-(Exercise :exref:`ex_mdl-information-theory-adaptive-compression`). Judged
-solely by how well it fits the data in hindsight, a richer model never
-loses. Yet a receiver who does not already possess the model must first be
-sent its description. The *minimum description length* (MDL) principle
-resolves this by choosing the model $\mathcal{M}$ that minimizes the total
-code length of the model and the data together:
+在我们的《时间机器》实验里，每一个自适应模型都为边走边学
+计数付了代价。去掉这笔费用，排名完全翻转：
+若我们先从整部小说收集计数，再用那些计数给同一部
+小说打分，四阶胜过三阶，五阶胜过
+四阶，如此下去，因为更大的查找表可以直接记住文本
+（习题 :exref:`ex_mdl-information-theory-adaptive-compression`）。若只按
+事后拟合数据的好坏来评判，更丰富的模型从不
+落败。然而一个尚未拥有该模型的接收方，必须先被
+送来它的描述。*最小描述长度*（minimum description length, MDL）原则
+通过选择使模型与数据合在一起的总
+码长最小的模型 $\mathcal{M}$ 来解决这一点：
 
 $$
 \hat{\mathcal{M}}
@@ -627,91 +614,88 @@ $$
 $$
 :eqlabel:`eq_mdl-mdl`
 
-where $L(\mathcal{M})$ is the number of bits needed to specify the model
-and $L(\mathcal{D}\mid\mathcal{M})$ is the log-loss of the data
-$\mathcal{D}$ under that model, which is its code length in bits by the
-previous subsections. Under MDL, a more elaborate model is preferred only
-if it saves more bits on the data than it costs to describe. In this sense MDL is Occam's razor quantified in bits. Moreover,
-when the model description comes from a prior distribution via
-$L(\mathcal{M}) = -\log_2 P(\mathcal{M})$, minimizing the sum is
-minimizing minus the log prior minus the log likelihood, so MDL coincides
-with maximum a posteriori estimation (:numref:`subsec_mdl-map`).
+其中 $L(\mathcal{M})$ 是指定该模型所需的比特数，
+而 $L(\mathcal{D}\mid\mathcal{M})$ 是数据
+$\mathcal{D}$ 在该模型下的对数损失，由前面的小节，它就是以比特计的码长。在 MDL 下，更精细的模型仅当
+它在数据上节省的比特多于描述它的代价时才被偏好。在这个意义上，MDL 是以比特量化的奥卡姆剃刀（Occam's razor）。此外，
+当模型描述来自一个先验分布，经由
+$L(\mathcal{M}) = -\log_2 P(\mathcal{M})$ 时，最小化该和就是
+最小化负对数先验减去对数似然（log-likelihood），因此 MDL 与
+最大后验估计（maximum a posteriori estimation）重合（:numref:`subsec_mdl-map`）。
 
-A simple coin-flipping example makes both terms concrete. Suppose
-$n = 1{,}000$ flips produce $600$ heads. The fair-coin hypothesis
-$\mathcal{M}_0$ has no parameters to transmit and codes each flip in $1$
-bit, giving $L(\mathcal{D} \mid \mathcal{M}_0) = 1{,}000$ bits. The
-biased-coin hypothesis $\mathcal{M}_1$ must first transmit its bias
-$\theta$, which requires choosing a finite precision. Because the sample
-proportion of heads in $n$ flips fluctuates on the scale of $1/\sqrt{n}$,
-sending digits of $\theta$ finer than $1/\sqrt{n}$ wastes bits describing
-sampling noise
-(Exercise :exref:`ex_mdl-information-theory-two-part-coin`). A grid of
-spacing $1/\sqrt{n}$ on $(0, 1)$ has $\sqrt{n}$ points, so naming the
-closest grid point costs
+一个简单的抛硬币例子把两项都具体化。假设
+$n = 1{,}000$ 次抛掷产生 $600$ 次正面。公平硬币假设
+$\mathcal{M}_0$ 没有参数要传输，并以 $1$ 比特编码每一次抛掷，
+给出 $L(\mathcal{D} \mid \mathcal{M}_0) = 1{,}000$ 比特。
+有偏硬币假设 $\mathcal{M}_1$ 必须先传输它的偏置（bias）
+$\theta$，这需要选择一个有限精度。因为 $n$ 次抛掷中正面的样本比例
+在 $1/\sqrt{n}$ 的尺度上波动，
+发送比 $1/\sqrt{n}$ 更细的 $\theta$ 数字，是在浪费比特去描述
+采样噪声
+（习题 :exref:`ex_mdl-information-theory-two-part-coin`）。$(0, 1)$ 上间距为
+$1/\sqrt{n}$ 的网格有 $\sqrt{n}$ 个点，因此指出
+最近的网格点花费
 $L(\mathcal{M}_1) = \log_2 \sqrt{n} = \tfrac12 \log_2 1{,}000 \approx 5$
-bits. Given $\theta$, the data take
+比特。给定 $\theta$，数据花费
 $L(\mathcal{D} \mid \mathcal{M}_1) \approx 1{,}000\, H_2(0.6, 0.4) = 971$
-bits, for a total of $976 < 1{,}000$ bits. MDL therefore selects the biased
-coin: spending $5$ bits on the parameter saves $29$ bits on the data. Had
-we observed only $520$ heads, the data savings would be just $1.2$
-bits, less than the $5$-bit parameter cost, and MDL would keep the fair coin.
-Charging $\tfrac12 \log_2 n$ bits per real parameter in this fashion is
-known as the *Bayesian information criterion*.
+比特，总计 $976 < 1{,}000$ 比特。因此 MDL 选择有偏
+硬币：在参数上花费 $5$ 比特，在数据上节省 $29$ 比特。倘若
+我们只观察到 $520$ 次正面，数据节省将只有 $1.2$
+比特，少于 $5$ 比特的参数代价，MDL 会保留公平硬币。
+以这种方式对每一个实参数收取 $\tfrac12 \log_2 n$ 比特，
+称为*贝叶斯信息准则*（Bayesian information criterion）。
 
-In fact, our *The Time Machine* experiment was already applying MDL. An
-adaptive code length is a valid complete description of the data, with the
-cost of learning the model folded directly into the bit stream. For the
-order-$0$ model, that learning cost is tiny: charging
-$\tfrac12 \log_2 n \approx 8.7$ bits for each of the $26$ free letter
-frequencies predicts about $226$ bits, reasonably close to the $183$ bits
-we actually observed (the criterion retains only the leading asymptotic
-term). For the order-$4$ model, learning a separate distribution for every
-observed context cost more bits than the fourth character of context saved,
-so the adaptive code length automatically favored order $3$.
+事实上，我们的《时间机器》实验已经在应用 MDL。
+自适应码长是数据的一份有效完整描述，
+学习模型的代价直接折进比特流。对
+零阶模型，那份学习代价很小：对 $26$ 个自由字母
+频率各收取
+$\tfrac12 \log_2 n \approx 8.7$ 比特，预言大约 $226$ 比特，与我们实际观察到的 $183$ 比特
+相当接近（该准则只保留领先的渐近
+项）。对四阶模型，为每一个观察到的上下文学习一个单独分布，
+花费的比特多于第四个上下文字符所节省的，
+因此自适应码长自动偏好三阶。
 
-Notice that a naive parameter count would have missed the mark badly here.
-The order-$4$ model formally has $27^4 \cdot 26 \approx 14$ million free
-frequencies; at $8.7$ bits each, the Bayesian information criterion would
-assess a penalty of $120$ million bits for a novel that takes only $1.4$
-million bits uncompressed at eight bits per character. Parameter-counting
-asymptotics assume far more data than parameters. In reality, most of those
-four-character contexts never appear, and the adaptive code charges nothing
-for them. Whenever a model has more parameters than data, including modern
-neural networks, the adaptive code length is the description length that
-remains meaningful.
+注意，朴素的参数计数在这里会严重偏离。
+四阶模型形式上有 $27^4 \cdot 26 \approx 14$ 百万个自由
+频率；按每个 $8.7$ 比特计，贝叶斯信息准则会
+对一部未压缩、按每个字符八比特只占 $1.4$
+百万比特的小说，评估 $120$ 百万比特的惩罚。参数计数的
+渐近假定数据远多于参数。实际上，那些
+四字符上下文中的大多数从未出现，自适应码对它们不收取任何
+费用。每当一个模型的参数多于数据，包括现代
+神经网络（neural network），自适应码长就是仍然有意义的
+描述长度（description length）。
 
-## Entropy Rate and Typical Sequences
+## 熵率与典型序列（Entropy Rate and Typical Sequences）
 
-Up to now we have taken a model as given and measured the length of its
-code. Now we turn the question around: for a source with memory, how short
-can the code of the *best possible* model be?
+到目前为止，我们把模型当作给定，并度量它的
+码长。现在我们把问题反过来：对一个有记忆的信源，
+*最好可能*模型的码可以短到什么程度？
 
-### The Entropy Rate
+### 熵率（The Entropy Rate）
 :label:`subsec_mdl-entropy-rate`
 
-For independent symbols, the fundamental compression floor is the
-single-symbol entropy. Real text, however, is full of dependence: after `q`
-comes `u`, and after `th` comes `e` or `a` far more often than `z`. To
-analyze sources with memory, suppose the sequence $X_1, X_2, \ldots$ is
-*stationary*, meaning that the joint distribution of any block of symbols
-is unchanged when shifted in time.
+对独立符号，基本的压缩地板是
+单符号熵。然而真实文本充满依赖：`q` 之后
+来 `u`，`th` 之后来 `e` 或 `a` 远比来 `z` 更常见。为
+分析有记忆的信源，假设序列 $X_1, X_2, \ldots$ 是
+*平稳的*（stationary），意思是任何一块符号的联合分布（joint distribution）
+在时间平移下不变。
 
-We draw on the joint and conditional entropies introduced in
-:numref:`subsec_mdl-joint-conditional-entropy`. For the remainder of this
-section, $H$ denotes entropy in bits for random variables, while
-$H_2(p_1, \ldots, p_k)$ continues to denote the binary entropy of an
-explicit probability vector. The joint entropy $H(X_1, \ldots, X_n)$ treats
-an entire $n$-symbol block as a single random variable, while the
-conditional entropy
+我们借助
+:numref:`subsec_mdl-joint-conditional-entropy` 引入的联合熵与条件熵。本节余下部分，
+$H$ 表示随机变量（random variable）以比特计的熵，而
+$H_2(p_1, \ldots, p_k)$ 继续表示一个显式概率向量的二元熵。联合熵 $H(X_1, \ldots, X_n)$ 把
+整个 $n$ 符号块当作单个随机变量，而
+条件熵
 $H(X_n \mid X_{<n}) = \mathbb{E}\big[-\log_2 p(X_n \mid X_{<n})\big]$
-measures the expected log-loss of the best possible next-symbol predictor,
-namely the true source itself. Applying the chain rule
-$H(X, Y) = H(X) + H(Y \mid X)$ repeatedly breaks the block entropy into a
-sum of conditional entropies,
-$H(X_1, \ldots, X_n) = \sum_{i=1}^n H(X_i \mid X_{<i})$. The *entropy rate*
-of the source is the limiting conditional entropy, or equivalently the
-limiting entropy per symbol of long blocks:
+度量最好可能的下一符号预测器的期望对数损失，
+即真实信源本身。反复应用链式法则（chain rule）
+$H(X, Y) = H(X) + H(Y \mid X)$，把块熵拆成
+条件熵之和，
+$H(X_1, \ldots, X_n) = \sum_{i=1}^n H(X_i \mid X_{<i})$。信源的*熵率*（entropy rate）
+是极限条件熵，或等价地，长块每个符号的极限熵：
 
 $$
 H_{\textrm{rate}} = \lim_{n \to \infty} \frac{1}{n} H(X_1, \ldots, X_n)
@@ -719,90 +703,86 @@ H_{\textrm{rate}} = \lim_{n \to \infty} \frac{1}{n} H(X_1, \ldots, X_n)
 $$
 :eqlabel:`eq_mdl-entropy_rate`
 
-Because the block entropy is the sum of $n$ conditional entropies, the
-first expression is the running average of the terms whose limit appears in
-the second. For any stationary source, both limits exist and coincide, and
-$\tfrac1n H(X_1, \ldots, X_n)$ decreases monotonically toward
-$H_{\textrm{rate}}$ :cite:`Cover.Thomas.1999`, facts we take as given. The
-intuition is straightforward: conditioning never increases entropy
-(:numref:`sec_mdl-information_theory`), so each additional symbol of
-context can only reduce next-symbol uncertainty, and the running average of
-a nonincreasing sequence is itself nonincreasing. When symbols are
-independent and identically distributed, both limits reduce immediately to
-$H(X_1)$.
+因为块熵是 $n$ 个条件熵之和，
+第一个表达式是第二个表达式中出现极限的那些项的滑动平均。对任何平稳信源，两个极限都存在且重合，并且
+$\tfrac1n H(X_1, \ldots, X_n)$ 单调下降趋向
+$H_{\textrm{rate}}$ :cite:`Cover.Thomas.1999`，这些事实我们当作已知。
+直觉很直接：取条件从不增加熵
+（:numref:`sec_mdl-information_theory`），因此每多一个符号的
+上下文只能减少下一符号的不确定性，而非增序列的滑动平均
+本身也非增。当符号
+独立同分布（independent and identically distributed, i.i.d.）时，两个极限都立刻化为
+$H(X_1)$。
 
-A two-state Markov chain shows how strongly memory lowers the floor.
-Suppose the chain emits `a` or `b`, staying at its current symbol with
-probability $0.9$ and switching with probability $0.1$. By symmetry, both
-symbols occur equally often, so a single symbol viewed in isolation has
-entropy $H(X_1) = 1$ bit. Given the previous symbol, however, the next
-symbol behaves like a biased coin with probability $0.1$ of switching, so
-$H(X_n \mid X_{n-1}) = H_2(0.9, 0.1) = 0.47$ bits, and looking further back
-adds no new information. Memory alone cuts the fundamental floor from $1$
-bit per symbol down to $0.47$
-(Exercise :exref:`ex_mdl-coding-compression-markov-entropy-rate` analyzes
-the general asymmetric two-state chain).
+一条两状态马尔可夫链（Markov chain）显示记忆能把地板压低多少。
+假设该链发出 `a` 或 `b`，以概率 $0.9$ 停留在当前符号，
+以概率 $0.1$ 切换。由对称性，两个
+符号出现得同样频繁，因此单独看一个符号有
+熵 $H(X_1) = 1$ 比特。然而给定前一个符号，下一个
+符号表现得像一枚切换概率为 $0.1$ 的有偏硬币，因此
+$H(X_n \mid X_{n-1}) = H_2(0.9, 0.1) = 0.47$ 比特，再往回看
+不再增加新信息。单凭记忆就把基本地板从每个符号 $1$
+比特砍到 $0.47$
+（习题 :exref:`ex_mdl-coding-compression-markov-entropy-rate` 分析
+一般的非对称两状态链）。
 
-For any stationary source, no uniquely decodable code can average fewer
-than $H_{\textrm{rate}}$ bits per symbol. Indeed, any code for blocks of
-$n$ symbols is a symbol code over the alphabet of $n$-symbol blocks; by the
-entropy bound (extended to uniquely decodable codes via McMillan's
-theorem), it must spend at least $H(X_1, \ldots, X_n)$ bits per block, and
-monotonicity guarantees $H(X_1, \ldots, X_n) \geq n H_{\textrm{rate}}$.
+对任何平稳信源，任何唯一可译码都不能平均少于
+每个符号 $H_{\textrm{rate}}$ 比特。事实上，任何 $n$ 符号块的码都是
+$n$ 符号块字母表上的符号码；由
+熵界（经 McMillan 定理推广到唯一可译码），
+它必须每个块至少花费 $H(X_1, \ldots, X_n)$ 比特，并且
+单调性保证 $H(X_1, \ldots, X_n) \geq n H_{\textrm{rate}}$。
 
-Just as importantly, this floor is achievable. An arithmetic coder driven
-by the source's true conditional probabilities spends strictly less than
-the message's surprisal plus two bits by :eqref:`eq_mdl-arith-bound`. Since
-the expected surprisal of an $n$-symbol block under its own distribution is
-$H(X_1, \ldots, X_n)$, the coder averages less than
-$\tfrac1n H(X_1, \ldots, X_n) + \tfrac2n$ bits per symbol, which converges
-to $H_{\textrm{rate}}$ as $n$ grows.
+同样重要的是，这一地板可以达到。由信源真实条件概率驱动的算术编码器，
+按 :eqref:`eq_mdl-arith-bound` 花费严格少于
+消息的惊异度加上两比特。由于
+$n$ 符号块在其自身分布下的期望惊异度是
+$H(X_1, \ldots, X_n)$，该编码器平均少于
+每个符号 $\tfrac1n H(X_1, \ldots, X_n) + \tfrac2n$ 比特，当 $n$ 增长时它收敛到
+$H_{\textrm{rate}}$。
 
-In a classic experiment, Shannon asked people to guess the next letter of
-printed English and concluded that its entropy rate lies between roughly
-$0.6$ and $1.3$ bits per character :cite:`Shannon.1951`, far below the
-$\log_2 27 = 4.75$ bits required for uniformly random letters and spaces.
-Notice that any working compressor establishes an *upper* bound on the
-entropy rate: our order-$3$ counting model's $2.55$ bits per character is
-one such upper bound, whereas no compressor can ever prove a lower bound.
-Returning to the chapter introduction, a language model with a loss of
-$1.2$ nats per character achieves $1.73$ bits per character, well below our
-counting model's $2.55$, yet still above the top of Shannon's range.
+在一个经典实验里，Shannon 请人们猜测印刷英语的下一个字母，
+并得出结论：它的熵率大约落在每个字符
+$0.6$ 到 $1.3$ 比特之间 :cite:`Shannon.1951`，远低于
+均匀随机字母与空格所需的
+$\log_2 27 = 4.75$ 比特。
+注意，任何能工作的压缩器都建立熵率的一个*上*界：我们三阶计数模型的每个字符 $2.55$ 比特是
+这样一个上界，而没有任何压缩器能证明一个下界。
+回到章引言，一个每个字符损失 $1.2$ 奈特的语言模型达到每个字符 $1.73$ 比特，远低于我们
+计数模型的 $2.55$，但仍高于 Shannon 范围的顶端。
 
-The best upper bounds today come from large language models. Driving an
-arithmetic coder, the model of :citet:`Deletang.Ruoss.Duquenne.ea.2023`
-compresses Wikipedia text to less than one bit per byte, inside Shannon's
-range. Three caveats apply before we read this as the entropy rate of
-English: the size of the model is not counted, some of the test text may
-have been seen in training, and a byte of Wikipedia markup is not a symbol
-of Shannon's $27$-letter alphabet. Where the true rate lies below these
-bounds, nobody knows.
+今天最好的上界来自大语言模型。驱动一个
+算术编码器，:citet:`Deletang.Ruoss.Duquenne.ea.2023` 的模型
+把 Wikipedia 文本压到每字节不到一比特，落在 Shannon 的
+范围之内。在我们把它读成英语的熵率之前，有三点保留：
+模型大小未被计入，部分测试文本可能
+在训练（training）中见过，并且 Wikipedia 标记的一个字节并不是 Shannon 的 $27$ 字母字母表里的一个符号。真实速率落在这些
+界之下何处，无人知晓。
 
-### Typical Sequences
+### 典型序列（Typical Sequences）
 :label:`subsec_mdl-aep`
 
-So far we have bounded *average* code lengths. What does a single long
-message look like, and how many likely messages actually exist? Answering
-this illuminates entropy from a second angle, as an exponent counting the
-set of likely messages. Nothing in the rest of the section relies on this
-subsection, so you may skip it on a first reading. To keep the numbers
-concrete, consider independent binary symbols that equal $1$ with
-probability $0.3$, in messages of length $n = 200$.
+到目前为止我们界定的是*平均*码长。一条很长的
+消息看起来是什么样，实际存在多少条可能的消息？回答
+这一点从第二个角度照亮熵，把它当作计数可能消息之集的一个指数。本节其余部分没有任何内容依赖这一
+小节，因此第一遍阅读时可以跳过。为使数字
+具体，考虑独立的二元符号，它们以概率 $0.3$ 等于 $1$，
+消息长度为 $n = 200$。
 
-The single most probable message is all zeros, with probability
-$0.7^{200} = 2^{-103}$. A message with $60$ ones, the expected count, has
-probability $0.3^{60}\, 0.7^{140} = 2^{-176.3}$, which equals $2^{-nH}$
-where $H = H_2(0.3, 0.7) = 0.881$ bits; there are
-$\binom{200}{60} = 2^{172.2}$ such messages. Meanwhile, the total number of
-strings peaks at $100$ ones, with $2^{195.9}$ strings, but each one has
-probability $2^{-225}$, so all of them combined carry only $2^{-29}$ of the
-total probability mass. Most messages are unlikely, and the most likely
-message is unrepresentative.
+最可能的单条消息是全零，概率为
+$0.7^{200} = 2^{-103}$。含 $60$ 个一、即期望计数的消息，概率为
+$0.3^{60}\, 0.7^{140} = 2^{-176.3}$，等于 $2^{-nH}$，
+其中 $H = H_2(0.3, 0.7) = 0.881$ 比特；这样的消息有
+$\binom{200}{60} = 2^{172.2}$ 条。与此同时，字符串总数
+在 $100$ 个一时达到峰值，有 $2^{195.9}$ 条字符串，但每一条的
+概率是 $2^{-225}$，因此它们合在一起只携带
+总概率质量的 $2^{-29}$。大多数消息都不太可能，而最可能的
+消息并不具有代表性。
 
-Write $x_{1:n}$ for the sequence $x_1, \ldots, x_n$. Because the symbols
-are independent, the surprisal per symbol is a sample mean of i.i.d. random
-variables, each with expectation $H = H_2(P)$. By the law of large numbers,
-that sample mean converges in probability to its expectation:
+用 $x_{1:n}$ 表示序列 $x_1, \ldots, x_n$。因为符号
+独立，每个符号的惊异度是独立同分布随机变量的样本均值，
+每一个的期望都是 $H = H_2(P)$。由大数定律（law of large numbers），
+该样本均值依概率收敛到它的期望：
 
 $$
 -\frac{1}{n}\log_2 P(X_{1:n})
@@ -811,68 +791,65 @@ $$
 $$
 :eqlabel:`eq_mdl-aep`
 
-For any fixed tolerance $\delta > 0$, a long message therefore has
-surprisal within $n\delta$ of $nH$ bits with probability approaching one.
-This phenomenon is the *asymptotic equipartition property* (AEP), and the
-messages it captures form the *typical set* at tolerance $\delta$:
+因此对任何固定容差 $\delta > 0$，一条长消息的
+惊异度以趋近于一的概率落在 $nH$ 比特的 $n\delta$ 之内。
+这一现象就是*渐近均分性*（asymptotic equipartition property, AEP），它所捕获的
+消息构成容差 $\delta$ 下的*典型集*（typical set）：
 
 $$
 A_\delta = \Big\{x_{1:n} :\ \Big|-\frac1n \log_2 P(x_{1:n}) - H\Big| < \delta\Big\}.
 $$
 :eqlabel:`eq_mdl-typical-set`
 
-**Proposition (AEP).** *Let $X_1, \ldots, X_n$ be independent draws from a
-distribution $P$ on a finite alphabet with binary entropy $H$, and let
-$\delta > 0$. Then: (i) $P(A_\delta) \to 1$ as $n \to \infty$; (ii) every
-$x_{1:n} \in A_\delta$ satisfies
-$2^{-n(H+\delta)} < P(x_{1:n}) < 2^{-n(H-\delta)}$; and (iii)
-$|A_\delta| \leq 2^{n(H+\delta)}$, while
-$|A_\delta| \geq (1-\eta)\,2^{n(H-\delta)}$ whenever
-$P(A_\delta) \geq 1-\eta$.*
+**命题（AEP）。** *设 $X_1, \ldots, X_n$ 是从有限字母表上的分布 $P$ 独立抽出的样本，二元熵为 $H$，并设
+$\delta > 0$。则：(i) 当 $n \to \infty$ 时 $P(A_\delta) \to 1$；(ii) 每一个
+$x_{1:n} \in A_\delta$ 满足
+$2^{-n(H+\delta)} < P(x_{1:n}) < 2^{-n(H-\delta)}$；以及 (iii)
+$|A_\delta| \leq 2^{n(H+\delta)}$，而当
+$P(A_\delta) \geq 1-\eta$ 时
+$|A_\delta| \geq (1-\eta)\,2^{n(H-\delta)}$。*
 
-**Proof.** Part (i) is immediate from :eqref:`eq_mdl-aep`, and part (ii)
-simply exponentiates the defining inequality of $A_\delta$. For part (iii),
-summing the bounds in (ii) over all members of $A_\delta$ yields
-$1 \geq P(A_\delta) > |A_\delta|\, 2^{-n(H+\delta)}$ and
-$1 - \eta \leq P(A_\delta) < |A_\delta|\, 2^{-n(H-\delta)}$, from which
-both size bounds follow directly. $\blacksquare$
+**证明。** 第 (i) 部分由 :eqref:`eq_mdl-aep` 立刻得到，第 (ii) 部分
+只是把 $A_\delta$ 的定义不等式取指数。对第 (iii) 部分，
+把 (ii) 中的界对 $A_\delta$ 的全部成员求和，得到
+$1 \geq P(A_\delta) > |A_\delta|\, 2^{-n(H+\delta)}$ 以及
+$1 - \eta \leq P(A_\delta) < |A_\delta|\, 2^{-n(H-\delta)}$，由此
+两个大小界直接得出。$\blacksquare$
 
-On the exponential scale, then, almost all probability mass concentrates on
-roughly $2^{nH}$ typical sequences, each occurring with probability roughly
-$2^{-nH}$. Keep in mind that "roughly" hides a factor of $2^{\pm n\delta}$,
-which is substantial at finite lengths: for $n = 200$ and $\delta = 0.1$,
-that slack is $2^{20}$.
+因此在指数尺度上，几乎全部概率质量集中在
+大约 $2^{nH}$ 条典型序列（typical sequence）上，每一条以大约
+$2^{-nH}$ 的概率出现。记住“大约”藏着一个因子 $2^{\pm n\delta}$，
+在有限长度上这并不小：对 $n = 200$ 与 $\delta = 0.1$，
+那份松弛是 $2^{20}$。
 
-The AEP leads directly to Shannon's source-coding theorem
-:cite:`Shannon.1948,Cover.Thomas.1999`. To compress, assign each sequence in
-$A_\delta$ a fixed-length index of $\lceil n(H+\delta) \rceil$ bits and
-declare failure on any atypical message. The number of bits spent per
-source symbol is called the *rate* of the code; here the rate is
-$H + \delta$ (up to rounding), and the failure probability
-$P(A_\delta^c) \to 0$. Since $\delta > 0$ can be made arbitrarily small,
-every rate above $H$ is achievable. (Prepending a single flag bit and
-falling back to an uncompressed copy for atypical messages makes the code
-strictly lossless at the same asymptotic rate.) Conversely, any
-fixed-length code of rate $R < H$ has only $2^{nR}$ codewords, so it can
-represent a set $B$ of at most $2^{nR}$ messages. Choosing
-$\delta < H - R$, we find
+AEP 直接引出 Shannon 的信源编码（source coding）定理
+:cite:`Shannon.1948,Cover.Thomas.1999`。为压缩，给
+$A_\delta$ 中的每一条序列分配一个长度为 $\lceil n(H+\delta) \rceil$ 比特的定长索引，
+并对任何非典型消息宣布失败。每个
+信源符号花费的比特数称为码的*速率*（rate）；这里速率是
+$H + \delta$（取整除外），失败概率
+$P(A_\delta^c) \to 0$。由于 $\delta > 0$ 可以取得任意小，
+每一个高于 $H$ 的速率都可达到。（前置一个标志比特，并对非典型消息回退到未压缩副本，使该码在同一渐近速率下严格无损。）反过来，任何
+速率 $R < H$ 的定长码只有 $2^{nR}$ 个码字，因此它最多能
+表示一个至多 $2^{nR}$ 条消息的集合 $B$。选取
+$\delta < H - R$，我们得到
 
 $$
 P(B) \leq P(B \cap A_\delta) + P(A_\delta^c)
 < 2^{nR}\, 2^{-n(H-\delta)} + P(A_\delta^c) \to 0.
 $$
 
-Thus every fixed-length code operating at a rate below $H$ fails with
-probability tending to one. The same theorem holds for stationary ergodic
-sources with $H_{\textrm{rate}}$ in place of $H$, a generalization we grant
-without proof :cite:`Cover.Thomas.1999`.
+因此每一个以低于 $H$ 的速率工作的定长码都以
+趋于一的概率失败。同一定理对平稳遍历（ergodic）
+信源成立，只需把 $H$ 换成 $H_{\textrm{rate}}$，这一推广我们不加证明地承认
+:cite:`Cover.Thomas.1999`。
 
-For our Bernoulli source we can count the typical set *exactly*, since all
-messages with the same number $j$ of ones share the same probability. The
-cell below groups all $2^{200}$ binary strings by $j$, sums the counts and
-probabilities of the groups that satisfy the typicality condition at
-$\delta = 0.1$, and compares the resulting size against the benchmark
-$2^{nH} = 2^{176.3}$.
+对我们的伯努利（Bernoulli）信源，我们可以*精确*计数典型集，因为含相同个数 $j$ 个一的所有
+消息共享同一概率。
+下面的单元按 $j$ 把全部 $2^{200}$ 条二元字符串分组，对满足
+$\delta = 0.1$ 典型性条件的组求和计数与
+概率，并把得到的大小与基准
+$2^{nH} = 2^{176.3}$ 比较。
 
 ```{.python .input #mdl-information-theory-typical-sequences-and-the-source-coding-theorem}
 n, p, delta = 200, 0.3, 0.1
@@ -893,14 +870,14 @@ print(f'bounds: {prob:.3f} * 2^{n * (h - delta):.1f} <= |A| '
       f'<= 2^{n * (h + delta):.1f}')
 ```
 
-The $2^{188.8}$ typical strings, those containing between $44$ and $76$
-ones, make up only one in $2^{11}$ of all binary strings, yet together they
-carry probability $0.989$. Their count exceeds $2^{nH}$ by a factor of
-several thousand because $\delta = 0.1$ admits strings with up to $76$ ones, which are far
-more numerous than those near $60$; still, the size stays comfortably
-within the proposition's bounds of $0.989 \cdot 2^{156.3}$ and
-$2^{196.3}$. Let us plot both the probability and the fraction of strings
-as a function of $j$ to see how cleanly they separate.
+$2^{188.8}$ 条典型字符串，即含 $44$ 到 $76$
+个一的那些，只占全部二元字符串的 $2^{11}$ 分之一，然而它们合在一起
+携带概率 $0.989$。它们的计数超过 $2^{nH}$ 数千倍，
+因为 $\delta = 0.1$ 允许最多 $76$ 个一的字符串，而这些远比
+$60$ 附近的那些更多；尽管如此，大小仍舒适地
+落在命题的界 $0.989 \cdot 2^{156.3}$ 与
+$2^{196.3}$ 之内。让我们把概率与字符串份额都画成 $j$ 的函数，
+看它们分离得有多干净。
 
 ```{.python .input #mdl-coding-compression-typical-sequences-1}
 d2l.plot(j, [log2_prob_j, log2_count - n], 'j (number of ones)', 'log2',
@@ -908,38 +885,38 @@ d2l.plot(j, [log2_prob_j, log2_count - n], 'j (number of ones)', 'log2',
          ylim=[-60, 0])
 ```
 
-The two curves peak far apart. Probability mass peaks at $j = 60$, where
-strings account for only a $2^{-28}$ fraction of all possibilities; the
-count of strings peaks at $j = 100$, where their combined probability is
-just $2^{-29}$. The single most probable string ($j = 0$, all zeros) has
-probability $2^{-103}$ and drops completely off the chart. Typical
-sequences are neither the most probable strings nor the most numerous ones;
-they live in the narrow band where the product of count and individual
-probability is largest.
+两条曲线的峰值相距很远。概率质量在 $j = 60$ 处达到峰值，那里
+字符串只占全部可能性的 $2^{-28}$ 份额；
+字符串计数在 $j = 100$ 处达到峰值，那里它们的合概率
+只有 $2^{-29}$。最可能的单条字符串（$j = 0$，全零）概率为
+$2^{-103}$，完全掉出图外。典型
+序列既不是最可能的字符串，也不是数量最多的那些；
+它们生活在计数与单条
+概率之积最大的那条窄带里。
 
-The typical set is a powerful tool for proofs, though a clumsy practical
-coder. Indexing it directly costs $189$ bits for every typical string, $13$
-bits above $nH = 176.3$, and fails on roughly one message in a hundred. By
-contrast, arithmetic coding with the true model is strictly lossless and
-averages under $nH + 2 = 178.3$ bits by :eqref:`eq_mdl-arith-bound`. What
-the typical set gives us is geometric intuition: a long message almost
-surely reflects the source's true composition, and roughly $2^{nH}$
-messages share that composition.
+典型集是证明的有力工具，尽管作为实用
+编码器很笨拙。直接给它编索引，对每一条典型字符串花费 $189$ 比特，比
+$nH = 176.3$ 多 $13$
+比特，并且大约每一百条消息失败一次。相比之下，用真实模型的算术编码严格无损，
+并且按 :eqref:`eq_mdl-arith-bound` 平均低于 $nH + 2 = 178.3$ 比特。
+典型集给我们的是几何直觉：一条长消息几乎
+必然反映信源的真实组成，并且大约 $2^{nH}$
+条消息共享那一组成。
 
-## Perplexity
+## 困惑度（Perplexity）
 
-In practice, language models rarely report their performance as a file
-size. Instead, they report a single number on held-out text, *perplexity*,
-which is simply the code length of this section expressed in a different
-unit.
+实践中，语言模型很少把性能报告成文件
+大小。相反，它们在留出文本上报告一个数，*困惑度*，
+它不过是本节的码长换了一种
+单位。
 
-### Perplexity as a Branching Factor
+### 作为分支因子的困惑度（Perplexity as a Branching Factor）
 :label:`subsec_mdl-perplexity`
 
-Given a text of $n$ tokens and a model assigning next-token probabilities
-$q(\cdot \mid x_{<i})$, the average log-loss per token in nats and its
-exponential, the *perplexity* :cite:`Jelinek.Mercer.Bahl.ea.1977`, are
-defined as
+给定一段 $n$ 个词元的文本，以及一个赋予下一词元概率
+$q(\cdot \mid x_{<i})$ 的模型，以奈特计的每个词元平均对数损失及其
+指数，即*困惑度* :cite:`Jelinek.Mercer.Bahl.ea.1977`，
+定义为
 
 $$
 \textrm{CE} = -\frac{1}{n}\sum_{i=1}^n \log q(x_i \mid x_{<i}),
@@ -949,41 +926,37 @@ $$
 $$
 :eqlabel:`eq_mdl-perplexity-def`
 
-Written without distribution arguments, $\textrm{CE}$ denotes the model's
-empirical loss on this particular text; its expectation over texts drawn
-from the source is the cross-entropy between source and model. The second
-expression shows that perplexity is the inverse geometric mean of the
-probabilities assigned to the observed tokens. As introduced in
-:numref:`subsec_perplexity`, perplexity has an immediate interpretation as
-an *effective branching factor*: a model that spreads its probability
-uniformly over $k$ tokens at every step has perplexity $k$, whereas a
-perfect predictor on a deterministic sequence has perplexity $1$.
+不写分布自变量时，$\textrm{CE}$ 表示模型
+在这一特定文本上的经验损失；它对从信源抽出的文本的期望
+是信源与模型之间的交叉熵。第二个
+表达式表明，困惑度是分给观测词元的
+概率的几何平均（geometric mean）的倒数。如
+:numref:`subsec_perplexity` 所引入，困惑度有一个直接解释，即
+*有效分支因子*（effective branching factor）：一个每一步都把概率
+均匀铺在 $k$ 个词元上的模型，困惑度为 $k$，而
+确定性序列上的完美预测器困惑度为 $1$。
 
-The *The Time Machine* results in :numref:`subsec_mdl-lm-compressor` make
-this concrete on character-level text. A completely uninformed model would
-guess uniformly among all $27$ symbols, giving a perplexity of $27$.
-Learning letter frequencies alone cuts the perplexity to $16.91$ (roughly
-$17$ equally likely choices per character), and using three characters of
-context brings it down to $5.84$: on average, the model is about as
-uncertain about the next character as you are about the roll of a six-sided
-die. Note that our code computed perplexity as $2$ raised to the bits per
-character, whereas :eqref:`eq_mdl-perplexity-def` uses $e$ raised to the
-nats per character; both yield the same number because
-$\textrm{PPL} = b^{\textrm{CE}_b}$ for any logarithm base $b$
-(Exercise :exref:`ex_mdl-information-theory-show-that-perplexity-does`).
+:numref:`subsec_mdl-lm-compressor` 里《时间机器》的结果
+在字符级文本上把这一点具体化。一个完全不知情的模型会在全部 $27$ 个符号里均匀猜测，给出困惑度 $27$。
+只学习字母频率就把困惑度砍到 $16.91$（大约
+每个字符 $17$ 个等可能选择），而使用三个字符的
+上下文把它降到 $5.84$：平均而言，模型对下一个字符的不确定程度，大约相当于你对一枚六面骰子的一次投掷。注意我们的代码把困惑度算成 $2$ 的每个字符比特次幂，
+而 :eqref:`eq_mdl-perplexity-def` 用 $e$ 的
+每个字符奈特次幂；两者给出同一个数，因为对任何对数底 $b$
+都有 $\textrm{PPL} = b^{\textrm{CE}_b}$
+（习题 :exref:`ex_mdl-information-theory-show-that-perplexity-does`）。
 
-### The Perplexity Floor
+### 困惑度地板（The Perplexity Floor）
 
-Just as code length cannot drop below the entropy rate, perplexity has a
-fundamental floor: for a stationary source, the expected perplexity is at
-least $2^{H_{\textrm{rate}}}$. Because $\textrm{CE}$ is measured in nats
-while $H_{\textrm{rate}}$ in :eqref:`eq_mdl-entropy_rate` is measured in
-bits, a factor of $\ln 2$ converts between the two.
+正如码长不能落到熵率以下，困惑度也有一个
+基本地板：对平稳信源，期望困惑度至少是
+$2^{H_{\textrm{rate}}}$。因为 $\textrm{CE}$ 以奈特度量，
+而 :eqref:`eq_mdl-entropy_rate` 里的 $H_{\textrm{rate}}$ 以
+比特度量，因子 $\ln 2$ 在两者之间转换。
 
-**Proposition (perplexity floor).** *Let $X_1, \ldots, X_n$ be drawn from a
-stationary source, let $q$ be any model, and let $\textrm{CE}$ and
-$\textrm{PPL}$ be the empirical loss and perplexity
-:eqref:`eq_mdl-perplexity-def` on this text under $q$. Then*
+**命题（困惑度地板）。** *设 $X_1, \ldots, X_n$ 从平稳信源抽出，设 $q$ 是任何模型，并设 $\textrm{CE}$ 与
+$\textrm{PPL}$ 是这段文本在 $q$ 下的经验损失与困惑度
+:eqref:`eq_mdl-perplexity-def`。则*
 
 $$
 \mathbb{E}[\textrm{CE}] \geq H_{\textrm{rate}} \ln 2,
@@ -992,291 +965,281 @@ $$
 $$
 :eqlabel:`eq_mdl-ppl-floor`
 
-**Proof.** Fix any prefix $x_{<i}$. The model's expected next-token loss
-given $x_{<i}$ is the cross-entropy between the true conditional
-distribution $p(\cdot \mid x_{<i})$ and $q(\cdot \mid x_{<i})$, which by
-Gibbs' inequality is at least the conditional entropy of the source.
-Averaging over prefixes gives
+**证明。** 固定任何前缀 $x_{<i}$。给定 $x_{<i}$ 时模型的期望下一词元损失
+是真实条件
+分布 $p(\cdot \mid x_{<i})$ 与 $q(\cdot \mid x_{<i})$ 之间的交叉熵，由
+Gibbs 不等式，它至少是信源的条件熵。
+对前缀平均得到
 $\mathbb{E}[-\log q(X_i \mid X_{<i})] \geq \mathbb{E}[-\log p(X_i \mid
-X_{<i})]$. Because the log-probability of a sequence decomposes as
-$\log p(x_{1:n}) = \sum_i \log p(x_i \mid x_{<i})$, summing over $i$ and
-dividing by $n$ yields
+X_{<i})]$。因为序列的对数概率分解为
+$\log p(x_{1:n}) = \sum_i \log p(x_i \mid x_{<i})$，对 $i$ 求和并
+除以 $n$ 得到
 $\mathbb{E}[\textrm{CE}] \geq \tfrac{\ln 2}{n} H(X_1, \ldots, X_n) \geq
-H_{\textrm{rate}} \ln 2$, where the second inequality follows from the
-monotone decrease of the block entropy per symbol. Finally, since $e^x$ is
-convex, Jensen's inequality gives
+H_{\textrm{rate}} \ln 2$，其中第二个不等式来自
+每个符号的块熵单调下降。最后，由于 $e^x$
+凸，Jensen 不等式（Jensen's inequality）给出
 $\mathbb{E}[e^{\textrm{CE}}] \geq e^{\mathbb{E}[\textrm{CE}]}
-\geq 2^{H_{\textrm{rate}}}$. $\blacksquare$
+\geq 2^{H_{\textrm{rate}}}$。$\blacksquare$
 
-In short, no model can be less perplexed on average than the intrinsic
-randomness of the source permits. To get a sense of scale, suppose a text
-had an entropy rate of one bit per character, a value inside Shannon's
-range for English. Then no character-level model could beat an expected
-perplexity of $2$, one fair coin flip per letter, and our order-$3$
-counting model's $5.84$ would sit far above the floor. For real text the
-floor is as uncertain as the entropy rate itself, which we know only
-through upper bounds.
+简言之，没有任何模型能在平均上比信源固有
+随机性所允许的更不困惑。为得到尺度感，假设一段文本
+的熵率是每个字符一比特，这是 Shannon 对英语
+范围之内的一个值。那么任何字符级模型都不能胜过期望
+困惑度 $2$，即每个字母一次公平抛硬币，而我们三阶
+计数模型的 $5.84$ 会远高于地板。对真实文本，
+地板与熵率本身一样不确定，我们只通过
+上界知道它。
 
-Notice carefully that the proposition bounds an *expectation*; the
-perplexity of a single short text can easily dip below the floor. Consider
-again our source that emits `a` with probability $0.9$, whose floor is
-$2^H = 1.38$. Even under the true model, a ten-symbol string scores below
-$1.38$ whenever it contains no `b` at all, which occurs with probability
-$0.9^{10} = 35\%$. Even for a long text from this source, the perplexity
-still falls below $2^H$ nearly half the time, though by a margin that
-vanishes as length grows. More
-generally, for an ergodic source scored by the true model, the perplexity
-of a single long text converges to $2^{H_{\textrm{rate}}}$ as
-$n \to \infty$, a fact we grant.
+仔细注意，命题界定的是一个*期望*；
+单独一段短文本的困惑度很容易跌到地板以下。再次考虑
+我们以概率 $0.9$ 发出 `a` 的信源，其地板是
+$2^H = 1.38$。即使在真实模型下，一条十符号字符串只要完全不含 `b`，
+得分就会低于
+$1.38$，而这以概率
+$0.9^{10} = 35\%$ 发生。即使对来自该信源的一段长文本，困惑度
+仍有近一半时间落到 $2^H$ 以下，尽管差距
+随长度增长而消失。更
+一般地，对由真实模型打分的遍历信源，单独一段长文本的困惑度
+当 $n \to \infty$ 时收敛到 $2^{H_{\textrm{rate}}}$，这一事实我们承认。
 
-### Perplexity across Tokenizers
+### 跨分词器的困惑度（Perplexity across Tokenizers）
 
-Because perplexity is averaged per token, its value depends directly on the
-tokenizer, so two models can be compared by raw perplexity only when they
-share the same tokenizer. :numref:`subsec_bits-per-byte` demonstrates
-this pitfall across three tokenizers and resolves it by dividing total
-surprisal by the number of bytes in the text. In the language of this
-section, that fix simply converts perplexity back into a code length per
-unit of raw text. A text of $n_{\textrm{char}}$ characters split into
-$n_{\textrm{tok}}$ tokens has total code length
-$n_{\textrm{tok}} \log_2 \textrm{PPL}$ bits, giving
+因为困惑度按词元平均，它的值直接依赖
+分词器，因此两个模型只有在共享同一分词器时才能用原始困惑度比较。
+:numref:`subsec_bits-per-byte` 在三种分词器上展示
+这一陷阱，并通过把总
+惊异度除以文本中的字节数来解决它。用本节的语言，
+那一补救只是把困惑度换回
+每单位原始文本的码长。一段 $n_{\textrm{char}}$ 个字符、分成
+$n_{\textrm{tok}}$ 个词元的文本，总码长为
+$n_{\textrm{tok}} \log_2 \textrm{PPL}$ 比特，给出
 
 $$
 \textrm{bpc} = \frac{n_{\textrm{tok}}}{n_{\textrm{char}}}\, \log_2 \textrm{PPL},
 $$
 :eqlabel:`eq_mdl-bpc`
 
-where the denominator depends solely on the text itself. When every
-character is one byte, as in our 27-symbol text, bits per character are
-identical to the bits per byte used in the main text.
+其中分母只依赖文本本身。当每一个
+字符是一个字节时，如我们的 27 符号文本，每字符比特与正文所用的每字节比特（bits per byte）
+相同。
 
-Every quantity in this section, from code length to perplexity, relies on
-one crucial requirement: both encoder and decoder must be able to evaluate
-the model's probability $q(x_i \mid x_{<i})$ for each symbol. When two
-distributions are accessible only through samples, as when comparing a
-generative model's outputs against real data, no such code exists.
-:numref:`sec_mdl-divergences-distances` and
-:numref:`sec_mdl-test-functions-transport` develop ways to compare
-distributions when we have only samples to work with.
+本节的每一个量，从码长到困惑度，都依赖
+一个关键要求：编码器与解码器都必须能对每一个符号求值
+模型概率 $q(x_i \mid x_{<i})$。当两个
+分布只能通过样本（sample）接近时，例如把
+生成模型（generative model）的输出与真实数据比较，就不存在这样的码。
+:numref:`sec_mdl-divergences-distances` 与
+:numref:`sec_mdl-test-functions-transport` 发展了在我们只有样本可用时比较
+分布的方法。
 
-## Summary
+## 小结
 
-A model's log-loss is a file size once we pair it with the right
-code. Any symbol-by-symbol prefix code must round each codeword to a whole
-number of bits, placing its optimal expected length between $H_2(P)$ and
-$H_2(P) + 1$ bits. Arithmetic coding removes that per-symbol penalty by
-rounding only once per message: driven by any next-symbol model, including
-an autoregressive language model, it compresses a sequence into its total
-surprisal plus at most two bits. Under a mismatched model $Q$, the expected
-code length is the cross-entropy $\textrm{CE}_2(P, Q)$, and the KL
-divergence measures the overhead of using $Q$ instead of $P$. On
-*The Time Machine*, an adaptive order-$3$ counting model compresses the
-text to $2.55$ bits per character and beats `zlib`, whereas order $4$ does
-worse because the bits spent learning its rarer contexts outweigh what the
-extra character saves, illustrating the minimum description length principle.
-For stationary sources with memory, no uniquely decodable code averages
-fewer bits per symbol than the entropy rate $H_{\textrm{rate}}$. Finally,
-perplexity is simply this code length exponentiated: it acts as an
-effective branching factor, obeys the expected lower bound
-$2^{H_{\textrm{rate}}}$, and can be compared across different tokenizers
-only after converting back to bits per character or bits per byte.
+一旦配上合适的码，模型的对数损失就是文件大小。任何逐符号的前缀码都必须把每一个码字取整到整
+比特，把它的最优期望长度放在 $H_2(P)$ 与
+$H_2(P) + 1$ 比特之间。算术编码通过每条消息只取整一次，去掉那笔每个符号的代价：由任何下一符号模型驱动，包括
+自回归语言模型，它把一条序列压成其总
+惊异度加上至多两比特。在失配模型 $Q$ 下，期望
+码长是交叉熵 $\textrm{CE}_2(P, Q)$，而 KL
+散度度量用 $Q$ 代替 $P$ 的开销。在
+《时间机器》上，一个自适应三阶计数模型把
+文本压到每个字符 $2.55$ 比特并胜过 `zlib`，而四阶
+更差，因为学习其更稀有上下文所花费的比特超过
+多一个字符所节省的，这说明了最小描述长度原则。
+对有记忆的平稳信源，任何唯一可译码都不能平均
+少于熵率 $H_{\textrm{rate}}$ 的每个符号比特。最后，
+困惑度不过是这一码长取指数：它充当
+有效分支因子，服从期望下界
+$2^{H_{\textrm{rate}}}$，并且只有在换回每字符比特或每字节比特之后，才能跨不同分词器比较。
 
-## Exercises
+## 练习
 
-1. **McMillan's theorem.** A code is uniquely decodable if every
-   concatenation of codewords parses in only one way.
-    1. Show that the code $\{0, 01, 011\}$ is uniquely decodable but not
-       prefix-free, and check that it satisfies the Kraft inequality.
-    1. Prove that every uniquely decodable code satisfies the Kraft
-       inequality :eqref:`eq_mdl-kraft`. Hint: expand
-       $\big(\sum_i 2^{-\ell_i}\big)^m$ as a sum over all strings of $m$
-       codewords of $2^{-(\textrm{total length})}$, and group the strings
-       by their total length $L$, where $m \leq L \leq m \ell_{\max}$.
-       Unique decodability allows at most $2^L$ strings of total length
-       $L$, so the sum is at most $m \ell_{\max}$. Take $m$-th roots and let
-       $m \to \infty$.
+1. **McMillan 定理。** 一个码是唯一可译的，如果码字的每一种
+   拼接都只能以一种方式解析。
+    1. 证明码 $\{0, 01, 011\}$ 是唯一可译的但不是
+       无前缀的，并检查它满足 Kraft 不等式。
+    1. 证明每一个唯一可译码都满足 Kraft
+       不等式 :eqref:`eq_mdl-kraft`。提示：把
+       $\big(\sum_i 2^{-\ell_i}\big)^m$ 展开成对全部 $m$ 个
+       码字的字符串的 $2^{-(\textrm{total length})}$ 之和，并按它们的总长度 $L$ 把字符串
+       分组，其中 $m \leq L \leq m \ell_{\max}$。
+       唯一可译性允许总长度为
+       $L$ 的字符串至多 $2^L$ 条，因此该和至多为 $m \ell_{\max}$。取 $m$ 次根并令
+       $m \to \infty$。
    :exlabel:`ex_mdl-coding-compression-mcmillan`
 
-1. **Huffman codes.** Huffman's algorithm :cite:`Huffman.1952` builds a
-   prefix code by repeatedly merging the two least probable symbols into
-   one symbol of their summed probability, and then assigning $0$ and $1$
-   to the two members of each merge.
-    1. Run it on $P = (0.6, 0.3, 0.1)$ and on $(0.4, 0.3, 0.2, 0.1)$. Report
-       the codeword lengths and the expected length of each code, next to
-       the Shannon code and $H_2$.
-    1. Prove that Huffman's code has the smallest expected length of all
-       prefix codes. First show that in an optimal code $p_i > p_j$ implies
-       $\ell_i \leq \ell_j$, and that the two longest codewords have the
-       same length and can be taken to be siblings in the tree. Then show
-       that merging the two least probable symbols $i, j$ reduces the
-       problem by one symbol with
-       $\mathbb{E}[\ell] = \mathbb{E}[\ell'] + p_i + p_j$, where $\ell'$
-       are the lengths of the merged code. Conclude by induction.
-       Hint: exchange two codewords and compare the expected lengths.
-    1. For the source that emits `a` with probability $0.9$,
-       show that every symbol code spends at least one bit per symbol. Then
-       code *pairs* of symbols as a four-symbol source with Huffman's
-       algorithm and check the text's $0.645$ bits per original symbol. Do
-       the same for triples. How does the slack over the entropy compare
-       with the bound $1/n$ in each case?
-    1. Consider the linear guessing code with lengths
-       $1, 2, \ldots, k-1, k-1$. Sort the probabilities,
-       $p_1 \geq \cdots \geq p_k$, and show that Huffman's algorithm can
-       return these lengths whenever $p_i \geq \sum_{j > i} p_j$ for every
-       $i$, so that linear guessing is then an optimal prefix code. The
-       source $(0.4, 0.3, 0.2, 0.1)$ violates the condition. Is linear
-       guessing optimal for it?
+1. **Huffman 码。** Huffman 编码的算法 :cite:`Huffman.1952` 通过反复把两个概率最小的符号合并成
+   一个概率为它们之和的符号，然后把 $0$ 与 $1$
+   分给每一次合并的两个成员，来构造
+   前缀码。
+    1. 在 $P = (0.6, 0.3, 0.1)$ 与 $(0.4, 0.3, 0.2, 0.1)$ 上运行它。报告
+       每一个码的码字长度与期望长度，并与
+       Shannon 码及 $H_2$ 并列。
+    1. 证明 Huffman 码在所有
+       前缀码中具有最小期望长度。先证明在最优码中 $p_i > p_j$ 蕴含
+       $\ell_i \leq \ell_j$，并且两个最长码字长度
+       相同，并且可以取为树中的兄弟。然后证明
+       合并两个概率最小的符号 $i, j$ 把
+       问题减少一个符号，并且
+       $\mathbb{E}[\ell] = \mathbb{E}[\ell'] + p_i + p_j$，其中 $\ell'$
+       是合并后码的长度。用归纳法得出结论。
+       提示：交换两个码字并比较期望长度。
+    1. 对以概率 $0.9$ 发出 `a` 的信源，
+       证明每一个符号码每个符号至少花费一比特。然后
+       把符号的*对*当作四符号信源，用 Huffman 的
+       算法编码，并核验正文的每个原始符号 $0.645$ 比特。对
+       三元组做同样的事。每一种情形下相对熵的松弛与界 $1/n$ 相比如何？
+    1. 考虑长度为
+       $1, 2, \ldots, k-1, k-1$ 的线性猜测码。把概率排序，
+       $p_1 \geq \cdots \geq p_k$，并证明只要对每一个
+       $i$ 有 $p_i \geq \sum_{j > i} p_j$，Huffman 的算法就能
+       返回这些长度，从而线性猜测此时是最优前缀码。
+       信源 $(0.4, 0.3, 0.2, 0.1)$ 违反该条件。线性
+       猜测对它是否最优？
    :exlabel:`ex_mdl-coding-compression-huffman`
 
-1. [code] **Exact arithmetic coding.** ● The interval narrowing of
-   :numref:`subsec_mdl-arithmetic-coding` stores `lo` and `hi` as
-   floating-point numbers. Draw a message of $n = 1000$ symbols, each of
-   which is `a` with probability $0.9$ and `b` otherwise.
-    1. Run the floating-point narrowing on this message with the model
-       $q(\texttt{a}) = 0.9$. After how many symbols does `hi - lo` first
-       differ from the product of the probabilities by more than $0.1\%$,
-       and after how many does it become zero? Relate both answers to the
-       $53$-bit significand of a double-precision number.
-    1. Repeat the narrowing with exact rationals (`fractions.Fraction`).
-       Name a point of the final interval as the text's cell does, write a
-       decoder that replays the model to recover the message, and compare
-       the code length with the surprisal of the message and with
-       $n H_2(0.9, 0.1)$.
-    1. Encode the same message with the mismatched model
-       $q(\texttt{a}) = 0.7$. Compare the increase in code length with
-       $n D_{\textrm{KL}}^{(2)}(P \| Q)$. Why do the two numbers differ for
-       a single message?
+1. [code] **精确算术编码。** ●
+   :numref:`subsec_mdl-arithmetic-coding` 的区间收窄把 `lo` 与 `hi` 存成
+   浮点数。抽取一条 $n = 1000$ 个符号的消息，每一个
+   以概率 $0.9$ 为 `a`，否则为 `b`。
+    1. 用模型
+       $q(\texttt{a}) = 0.9$ 在这条消息上运行浮点收窄。经过多少个符号后 `hi - lo` 首次
+       与概率之积相差超过 $0.1\%$，
+       又经过多少个符号后它变成零？把两个答案都联系到
+       双精度数的 $53$ 比特尾数。
+    1. 用精确有理数（`fractions.Fraction`）重复收窄。
+       像正文单元那样指出最终区间的一个点，写一个
+       重放模型以恢复消息的解码器，并把
+       码长与消息的惊异度以及
+       $n H_2(0.9, 0.1)$ 比较。
+    1. 用失配模型
+       $q(\texttt{a}) = 0.7$ 编码同一条消息。把码长的增加与
+       $n D_{\textrm{KL}}^{(2)}(P \| Q)$ 比较。为什么这两个数对
+       单条消息会不同？
    :exlabel:`ex_mdl-information-theory-exact-arithmetic-coding`
 
-1. [extended] **Adaptive context-model compression.** ●● The text's
-   `adaptive_bits` is a complete description length in the sense of
-   :eqref:`eq_mdl-mdl`, with the cost of learning the model inside it.
-   By :eqref:`eq_mdl-arith-bound`, an arithmetic coder driven by its
-   predictions spends at most two bits more. :citet:`Blier.Ollivier.2018`
-   use such prequential codes to measure the description length of deep
-   networks.
-    1. Extend the text's experiment to $m = 0, 1, \ldots, 8$. For each $m$,
-       compare the adaptive code length with the per-character
-       cross-entropy of the order-$m$ model whose counts are taken from the
-       entire text, and with `zlib`.
-    1. Explain why the adaptive code length has a minimum over $m$ while
-       the cross-entropy of the fitted model keeps falling. Which order does
-       MDL select? Which term of :eqref:`eq_mdl-mdl` does the cross-entropy
-       of the fitted model leave out?
-    1. Design an adaptive model that combines contexts of several orders,
-       for example by falling back to shorter contexts when a long context
-       has few counts. Report a table of bits per character for every model
-       you tried, together with `zlib`, and a paragraph on the design choice
-       that mattered most.
+1. [extended] **自适应上下文模型压缩。** ●● 正文的
+   `adaptive_bits` 是 :eqref:`eq_mdl-mdl` 意义上的一份完整描述长度，
+   学习模型的代价在它里面。
+   由 :eqref:`eq_mdl-arith-bound`，由它的
+   预测驱动的算术编码器至多多花费两比特。:citet:`Blier.Ollivier.2018`
+   用这类预序贯码（prequential code）来度量深度
+   网络的描述长度。
+    1. 把正文的实验扩展到 $m = 0, 1, \ldots, 8$。对每一个 $m$，
+       把自适应码长与计数取自
+       整段文本的 $m$ 阶模型的每字符
+       交叉熵比较，并与 `zlib` 比较。
+    1. 解释为什么自适应码长对 $m$ 有一个极小值，而
+       拟合模型的交叉熵持续下降。MDL 选择
+       哪一阶？拟合模型的交叉熵漏掉了
+       :eqref:`eq_mdl-mdl` 的哪一项？
+    1. 设计一个组合若干阶上下文的自适应模型，
+       例如当长上下文计数很少时回退到更短的上下文。报告你尝试过的每一个模型的每字符比特表，
+       连同 `zlib`，以及一段关于最要紧的设计选择的文字。
    :exlabel:`ex_mdl-information-theory-adaptive-compression`
 
-1. **Two-part code for a coin.** ● A sequence $\mathcal{D}$ of $n$ coin
-   flips contains $j$ heads, and $\hat\theta = j/n$. Hypothesis
-   $\mathcal{M}_0$ is the fair coin: it has no parameter to describe, and
-   $L(\mathcal{D} \mid \mathcal{M}_0) = n$ bits. Hypothesis
-   $\mathcal{M}_1$ is a coin with bias $\theta$. Its encoder sends the point
-   $\theta_q$ nearest to $\hat\theta$ on a grid of spacing $\Delta$ in
-   $(0, 1)$, which costs $L(\mathcal{M}_1) = \log_2(1/\Delta)$ bits, and the
-   decoder knows $n$ and $\Delta$.
-    1. Use the decomposition :eqref:`eq_mdl-ce2-decomp` to show that
+1. **硬币的两部分码。** ● 一段 $n$ 次硬币
+   抛掷的序列 $\mathcal{D}$ 含 $j$ 次正面，且 $\hat\theta = j/n$。假设
+   $\mathcal{M}_0$ 是公平硬币：它没有参数要描述，并且
+   $L(\mathcal{D} \mid \mathcal{M}_0) = n$ 比特。假设
+   $\mathcal{M}_1$ 是偏置为 $\theta$ 的硬币。它的编码器发送
+   $(0, 1)$ 中间距为 $\Delta$ 的网格上最靠近 $\hat\theta$ 的点
+   $\theta_q$，花费 $L(\mathcal{M}_1) = \log_2(1/\Delta)$ 比特，并且
+   解码器知道 $n$ 与 $\Delta$。
+    1. 用分解 :eqref:`eq_mdl-ce2-decomp` 证明
        $L(\mathcal{D} \mid \mathcal{M}_1) = n H_2(\hat\theta, 1 - \hat\theta)
-       + n D_{\textrm{KL}}^{(2)}(\hat\theta \,\|\, \theta_q)$, where the KL
-       divergence is that of the Bernoulli distributions with these
-       parameters. In nats, this KL divergence is
-       $(\theta_q - \hat\theta)^2 / \big(2\hat\theta(1 - \hat\theta)\big)$
-       to second order. Derive the expansion, and show that the total
-       length :eqref:`eq_mdl-mdl` of $\mathcal{M}_1$ exceeds
-       $n H_2(\hat\theta, 1 - \hat\theta)$ by at most about
+       + n D_{\textrm{KL}}^{(2)}(\hat\theta \,\|\, \theta_q)$，其中 KL
+       散度是这些
+       参数的伯努利分布的 KL 散度。以奈特计，这一 KL 散度到二阶是
+       $(\theta_q - \hat\theta)^2 / \big(2\hat\theta(1 - \hat\theta)\big)$。
+       推导该展开，并证明 $\mathcal{M}_1$ 的总
+       长度 :eqref:`eq_mdl-mdl` 超出
+       $n H_2(\hat\theta, 1 - \hat\theta)$ 至多大约
        $\log_2(1/\Delta) + n\Delta^2 /
-       \big(8\hat\theta(1 - \hat\theta) \ln 2\big)$ bits.
-    1. Which spacing $\Delta$ minimizes this bound? The decoder must know
-       $\Delta$ before it decodes $\theta_q$. Why can the code therefore not
-       use the minimizer? Show that the spacing $\Delta = 1/\sqrt{n}$, which
-       depends on $n$ alone, gives an excess of
-       $\tfrac{1}{2}\log_2 n + O(1)$ bits whenever $\hat\theta$ stays
-       bounded away from $0$ and $1$.
-    1. Take $n = 1000$ and the approximation
+       \big(8\hat\theta(1 - \hat\theta) \ln 2\big)$ 比特。
+    1. 哪个间距 $\Delta$ 使这一界最小？解码器必须在解码 $\theta_q$ 之前知道
+       $\Delta$。为什么该码因此不能
+       使用那个极小点？证明只依赖 $n$ 的间距 $\Delta = 1/\sqrt{n}$，
+       只要 $\hat\theta$ 保持
+       远离 $0$ 与 $1$，就给出
+       $\tfrac{1}{2}\log_2 n + O(1)$ 比特的超出。
+    1. 取 $n = 1000$ 以及近似
        $L(\mathcal{M}_1) + L(\mathcal{D} \mid \mathcal{M}_1) \approx
-       n H_2(\hat\theta, 1 - \hat\theta) + \tfrac{1}{2}\log_2 n$ bits. The
-       text showed that $\mathcal{M}_1$ wins at $j = 600$ by $24$ bits.
-       Which hypothesis wins at $j = 520$? Approximately how far from $n/2$ must $j$ lie for
-       $\mathcal{M}_1$ to win, and how many standard deviations $\sqrt{n}/2$
-       of $j$ under the fair coin is that?
+       n H_2(\hat\theta, 1 - \hat\theta) + \tfrac{1}{2}\log_2 n$ 比特。正文
+       表明 $\mathcal{M}_1$ 在 $j = 600$ 时以 $24$ 比特获胜。
+       在 $j = 520$ 时哪个假设获胜？$j$ 必须离 $n/2$ 大约多远
+       $\mathcal{M}_1$ 才获胜，那相当于公平硬币下 $j$ 的多少个标准差（standard deviation） $\sqrt{n}/2$？
    :exlabel:`ex_mdl-information-theory-two-part-coin`
 
-1. **Entropy rate of a two-state chain.** A chain on $\{\texttt{a},
-   \texttt{b}\}$ moves from `a` to `b` with probability $0.1$ and from `b`
-   to `a` with probability $0.3$, and it starts from its stationary
-   distribution.
-    1. Find the stationary distribution and $H(X_1)$ in bits.
-    1. Show that $H(X_n \mid X_{n-1}) = \sum_s \pi_s H_2(r_s, 1 - r_s)$
-       bits, where $\pi$ is the stationary distribution and $r_s$ is the
-       exit probability of state $s$, and that the entropy rate equals this
-       value. Compute it.
-    1. Show that $\tfrac1n H(X_1, \ldots, X_n) = \tfrac1n\big(H(X_1) +
-       (n-1) H_{\textrm{rate}}\big)$ and that it decreases to
-       $H_{\textrm{rate}}$.
-    1. Consider two limits. With both exit probabilities equal to
-       $\tfrac12$ the chain is i.i.d. and the rate is $1$ bit. With both
-       exit probabilities equal to $r$, the rate tends to $0$ as $r \to 0$,
-       while $H(X_1)$ stays at $1$ bit. What does $H(X_1)$ say about how
-       well the chain compresses?
-    1. [code] Simulate $10^5$ steps of the first chain and code them with
-       the text's `adaptive_bits` at orders $0$, $1$ and $2$. Which orders
-       reach the rate, and what does the order-$0$ length converge to?
+1. **两状态链的熵率。** $\{\texttt{a},
+   \texttt{b}\}$ 上的一条链以概率 $0.1$ 从 `a` 走到 `b`，以概率 $0.3$ 从 `b`
+   走到 `a`，并且它从平稳
+   分布出发。
+    1. 求平稳分布以及以比特计的 $H(X_1)$。
+    1. 证明 $H(X_n \mid X_{n-1}) = \sum_s \pi_s H_2(r_s, 1 - r_s)$
+       比特，其中 $\pi$ 是平稳分布，$r_s$ 是
+       状态 $s$ 的离开概率，并且熵率等于这一
+       值。计算它。
+    1. 证明 $\tfrac1n H(X_1, \ldots, X_n) = \tfrac1n\big(H(X_1) +
+       (n-1) H_{\textrm{rate}}\big)$，并且它下降到
+       $H_{\textrm{rate}}$。
+    1. 考虑两个极限。当两个离开概率都等于
+       $\tfrac12$ 时，该链是独立同分布的，速率为 $1$ 比特。当两个
+       离开概率都等于 $r$ 时，当 $r \to 0$ 时速率趋于 $0$，
+       而 $H(X_1)$ 保持在 $1$ 比特。$H(X_1)$ 对
+       该链压缩得有多好说了什么？
+    1. [code] 模拟第一条链的 $10^5$ 步，并用
+       正文的 `adaptive_bits` 在阶 $0$、$1$ 与 $2$ 上编码它们。哪些阶
+       达到该速率，零阶长度收敛到什么？
    :exlabel:`ex_mdl-coding-compression-markov-entropy-rate`
 
-1. [code] **Typical and high-probability sets.** ● The code of
-   :numref:`subsec_mdl-aep` declares a binary string of length $n = 200$
-   from a Bernoulli source with $p = 0.3$ typical when its surprisal per
-   symbol lies within $\delta = 0.1$ bit of the entropy $H$ in bits. It
-   finds $2^{188.8}$ typical strings, inside the bounds
-   $0.989 \cdot 2^{156.3} \leq |A_\delta| \leq 2^{196.3}$ of the AEP
-   proposition and well above $2^{nH} = 2^{176.3}$.
-    1. Which string is the most probable one? Compute its surprisal per
-       symbol and decide whether it is typical. Why does this string not
-       matter for compression?
-    1. Let $A$ be the typical set and let $B$ be any set of strings with
-       $P(B) \geq 1 - \eta$. Show that
-       $P(A \cap B) \geq 1 - \eta - P(A^c)$, and conclude that
-       $|B| \geq \big(1 - \eta - P(A^c)\big)\, 2^{n(H - \delta)}$.
-    1. The smallest set with probability at least $0.9$ collects strings in
-       order of decreasing probability. Group the strings by their number
-       $j$ of ones, as the code does, and compute $\tfrac{1}{n}\log_2$ of
-       the size of this set for $n = 200$, $1000$, $5000$, and $20000$.
-       Compare it with $H$ and with $\tfrac{1}{n}\log_2 |A_\delta|$ at the
-       same $n$. Which of the two sets grows like $2^{nH}$, and why does
-       the typical set with a fixed $\delta$ not?
+1. [code] **典型集与高概率集。** ●
+   :numref:`subsec_mdl-aep` 的代码把来自伯努利信源、$p = 0.3$、长度为 $n = 200$ 的二元字符串
+   宣布为典型，当它每个符号的惊异度
+   落在以比特计的熵 $H$ 的 $\delta = 0.1$ 比特之内。它
+   找到 $2^{188.8}$ 条典型字符串，落在 AEP
+   命题的界
+   $0.989 \cdot 2^{156.3} \leq |A_\delta| \leq 2^{196.3}$ 之内，并且远高于 $2^{nH} = 2^{176.3}$。
+    1. 哪条字符串最可能？计算它每个符号的惊异度，
+       并判定它是否典型。为什么这条字符串对
+       压缩无关紧要？
+    1. 设 $A$ 是典型集，并设 $B$ 是任何满足
+       $P(B) \geq 1 - \eta$ 的字符串集合。证明
+       $P(A \cap B) \geq 1 - \eta - P(A^c)$，并得出
+       $|B| \geq \big(1 - \eta - P(A^c)\big)\, 2^{n(H - \delta)}$。
+    1. 概率至少为 $0.9$ 的最小集合按概率递减的顺序收集字符串。像代码那样按一的个数
+       $j$ 把字符串分组，并对 $n = 200$、$1000$、$5000$ 与 $20000$ 计算该集合大小的
+       $\tfrac{1}{n}\log_2$。
+       把它与 $H$ 以及同一 $n$ 下的 $\tfrac{1}{n}\log_2 |A_\delta|$ 比较。两个集合中哪一个像 $2^{nH}$ 那样增长，为什么
+       固定 $\delta$ 的典型集不这样？
 
-   *Adapted from David Tse,
-   [EE376A/Stats376A: Information Theory, Homework 2](https://web.stanford.edu/~kedart/ee376a_winter1617/hw2.pdf),
-   Problem 6.*
+   *改编自 David Tse，
+   [EE376A/Stats376A: Information Theory, Homework 2](https://web.stanford.edu/~kedart/ee376a_winter1617/hw2.pdf)，
+   第 6 题。*
    :exlabel:`ex_mdl-information-theory-typical-sets`
 
-1. **Perplexity across tokenizers.** Perplexity is computed per token, so
-   it depends on how a text is split into tokens.
-    1. Show that $b^{\textrm{CE}_b}$ is the same number for every log base
-       $b$, where $\textrm{CE}_b$ is the per-token cross-entropy in
-       base-$b$ units.
-    1. Two language models are evaluated on the same text of $10^6$
-       characters. The tokenizer of model A splits it into
-       $2.5 \times 10^5$ tokens, and A reaches a per-token perplexity of
-       $20$. The tokenizer of model B splits it into $6.7 \times 10^5$
-       tokens, and B reaches a per-token perplexity of $8$. Convert both
-       results to bits per character with :eqref:`eq_mdl-bpc`. Which model
-       predicts the text better?
-    1. Take the entropy rate of the text to be one bit per character, a
-       value inside the range that :citet:`Shannon.1951` estimated for
-       English. By :eqref:`eq_mdl-ppl-floor` the
-       expected per-token perplexity is at least $2^{H}$, where $H$ is the
-       entropy rate per *token* in bits. What is the lowest perplexity any
-       model can reach in expectation with the tokenizer of A, and with
-       that of B? How far is each model from its floor?
-    1. Explain in two sentences why the two perplexities cannot be compared
-       directly while the two values of bits per character can.
+1. **跨分词器的困惑度。** 困惑度按词元计算，因此
+   它依赖文本如何被切成词元。
+    1. 证明对每一个对数底
+       $b$，$b^{\textrm{CE}_b}$ 是同一个数，其中 $\textrm{CE}_b$ 是以
+       $b$ 为底单位的每个词元交叉熵。
+    1. 两个语言模型在同一段 $10^6$
+       个字符的文本上评价。模型 A 的分词器把它切成
+       $2.5 \times 10^5$ 个词元，A 达到每个词元困惑度
+       $20$。模型 B 的分词器把它切成 $6.7 \times 10^5$
+       个词元，B 达到每个词元困惑度 $8$。用 :eqref:`eq_mdl-bpc` 把两个
+       结果都换成每字符比特。哪个模型
+       更好地预测这段文本？
+    1. 取该文本的熵率为每个字符一比特，这是
+       :citet:`Shannon.1951` 对
+       英语估计的范围之内的一个值。由 :eqref:`eq_mdl-ppl-floor`，
+       期望的每个词元困惑度至少是 $2^{H}$，其中 $H$ 是以比特计的每个*词元*熵率。
+       任何模型用 A 的分词器、以及用
+       B 的分词器，期望上能达到的最低困惑度是多少？每一个模型离它的地板有多远？
+    1. 用两句话解释为什么两个困惑度不能
+       直接比较，而两个每字符比特的值可以。
    :exlabel:`ex_mdl-information-theory-show-that-perplexity-does`
 
-[Discussions](https://d2l.discourse.group/t/36865)
+[讨论](https://d2l.discourse.group/t/36865)
 
 <!-- slides -->
 
@@ -1284,17 +1247,17 @@ only after converting back to bits per character or bits per byte.
 ::: {.cover}
 [Dive into Deep Learning · §37.2]{.kicker}
 
-Codes, Compression, and Perplexity<br>**prefix codes · Kraft's inequality · arithmetic coding · MDL · entropy rate · AEP · perplexity**
+码、压缩与困惑度（Codes, Compression, and Perplexity）<br>**前缀码 · Kraft 不等式 · 算术编码 · MDL · 熵率 · AEP · 困惑度**
 :::
 :::
 
-::: {.slide title="Why Does Better Prediction Yield a Shorter File?"}
-[Motivation & Core Question]{.kicker}
+::: {.slide title="为什么更好的预测给出更短的文件？（Why Does Better Prediction Yield a Shorter File?）"}
+[动机与核心问题]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Compressing *The Time Machine* ($173{,}428$ chars, $27$ symbols):** Raw ASCII takes $8.00\text{ bpc}$, fixed 27-symbol code takes $4.75\text{ bpc}$, `zlib -9` takes $2.84\text{ bpc}$, and a tiny adaptive order-3 character model reaches **$2.55\text{ bpc}$**.
-- **Prediction = Compression:** Any causal model $q(x_i \mid x_{<i})$ paired with an arithmetic coder stores $n$ symbols in $-\sum_{i=1}^n \log_2 q(x_i \mid x_{<i}) + 2$ bits.
+- **压缩《时间机器》（$173{,}428$ 个字符，$27$ 个符号）：** 原始 ASCII 占 $8.00\text{ bpc}$，固定的 27 符号码占 $4.75\text{ bpc}$，`zlib -9` 占 $2.84\text{ bpc}$，一个很小的自适应三阶字符模型达到 **$2.55\text{ bpc}$**。
+- **预测 = 压缩：** 任何因果模型 $q(x_i \mid x_{<i})$ 配上算术编码器，把 $n$ 个符号存成 $-\sum_{i=1}^n \log_2 q(x_i \mid x_{<i}) + 2$ 比特。
 :::
 
 ::: {.col .fig .big}
@@ -1303,16 +1266,16 @@ Codes, Compression, and Perplexity<br>**prefix codes · Kraft's inequality · ar
 :::
 :::
 
-::: {.slide title="Prefix-Free Codes and Binary Coding Trees"}
-[Unambiguous Parsing]{.kicker}
+::: {.slide title="无前缀码与二元编码树（Prefix-Free Codes and Binary Coding Trees）"}
+[无歧义解析]{.kicker}
 
-How can a receiver parse a concatenated bitstream without delimiter characters between symbols?
+接收方如何在符号之间没有分隔字符的情况下解析一条拼接的比特流？
 
 ::: {.cols .vc}
 ::: {.col}
-- **Prefix-free guarantee:** A symbol code is *prefix-free* if no codeword is a prefix of any other codeword. The stream `110010111` under $\{0, 10, 110, 111\}$ parses uniquely and instantaneously as `110|0|10|111`.
-- **Binary tree geometry:** Each codeword of length $\ell_i$ sits at a leaf of depth $\ell_i$ and prunes away all descendants below it, consuming a fraction $2^{-\ell_i}$ of the full binary tree.
-- **Exhausting the tree:** Lengths $(1, 2, 3, 3)$ spend $\tfrac12 + \tfrac14 + \tfrac18 + \tfrac18 = 1$, leaving no unused leaves.
+- **无前缀保证：** 一个符号码是*无前缀*的，如果没有任何码字是另一个码字的前缀。流 `110010111` 在 $\{0, 10, 110, 111\}$ 下唯一且瞬时地解析为 `110|0|10|111`。
+- **二叉树几何：** 长度为 $\ell_i$ 的每一个码字坐在深度 $\ell_i$ 的叶子上，并剪掉它下面的全部后代，消耗整棵二叉树的 $2^{-\ell_i}$ 份额。
+- **耗尽这棵树：** 长度 $(1, 2, 3, 3)$ 花费 $\tfrac12 + \tfrac14 + \tfrac18 + \tfrac18 = 1$，不留下未用的叶子。
 :::
 
 ::: {.col .fig}
@@ -1321,17 +1284,17 @@ How can a receiver parse a concatenated bitstream without delimiter characters b
 :::
 :::
 
-::: {.slide title="Kraft's Inequality: The Dyadic Interval Proof"}
-[Existence of Prefix Codes]{.kicker}
+::: {.slide title="Kraft 不等式：二进区间证明（Kraft's Inequality: The Dyadic Interval Proof）"}
+[前缀码的存在性]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-A prefix-free binary code with integer lengths $\ell_1, \ldots, \ell_k$ exists if and only if:
+存在整数长度为 $\ell_1, \ldots, \ell_k$ 的无前缀二元码，当且仅当：
 
 $$\sum_{i=1}^k 2^{-\ell_i} \le 1$$
 
-- **Necessity ($\Rightarrow$):** Codeword $c$ of length $\ell$ maps to the dyadic interval $[0.c, 0.c + 2^{-\ell}) \subset [0, 1)$. Prefix-free $\iff$ disjoint intervals $\implies$ total width $\le 1$.
-- **Sufficiency ($\Leftarrow$):** Sort $\ell_1 \le \cdots \le \ell_k$ and pack widths $2^{-\ell_i}$ left-to-right; each start $s_i$ is an integer multiple of $2^{-\ell_i}$.
+- **必要性（$\Rightarrow$）：** 长度为 $\ell$ 的码字 $c$ 映到二进区间 $[0.c, 0.c + 2^{-\ell}) \subset [0, 1)$。无前缀 $\iff$ 区间不相交 $\implies$ 总宽度 $\le 1$。
+- **充分性（$\Leftarrow$）：** 排序 $\ell_1 \le \cdots \le \ell_k$，并从左到右装填宽度 $2^{-\ell_i}$；每一个起点 $s_i$ 都是 $2^{-\ell_i}$ 的整数倍。
 :::
 
 ::: {.col .fig}
@@ -1340,26 +1303,26 @@ $$\sum_{i=1}^k 2^{-\ell_i} \le 1$$
 :::
 :::
 
-::: {.slide title="Optimal Codeword Lengths Match Surprisal"}
-[Lagrange Multiplier Derivation]{.kicker}
+::: {.slide title="最优码字长度匹配惊异度（Optimal Codeword Lengths Match Surprisal）"}
+[拉格朗日乘子推导]{.kicker}
 
-Given symbol probabilities $P = (p_1, \ldots, p_k)$, which codeword lengths minimize the expected length $\mathbb{E}[\ell] = \sum_{i=1}^k p_i \ell_i$ subject to Kraft's budget $\sum_{i=1}^k 2^{-\ell_i} = 1$?
+给定符号概率 $P = (p_1, \ldots, p_k)$，哪些码字长度在 Kraft 预算 $\sum_{i=1}^k 2^{-\ell_i} = 1$ 下使期望长度 $\mathbb{E}[\ell] = \sum_{i=1}^k p_i \ell_i$ 最小？
 
-- **Continuous relaxation via Lagrange multipliers:** Differentiating the Lagrangian $\sum_i p_i \ell_i + \lambda(\sum_i 2^{-\ell_i} - 1)$ with respect to $\ell_i$ sets $p_i - \lambda (\ln 2) 2^{-\ell_i} = 0$, so $2^{-\ell_i} \propto p_i$. Summing over $i$ forces $2^{-\ell_i} = p_i$:
+- **经由拉格朗日乘子的连续松弛：** 对拉格朗日量 $\sum_i p_i \ell_i + \lambda(\sum_i 2^{-\ell_i} - 1)$ 关于 $\ell_i$ 求导，得到 $p_i - \lambda (\ln 2) 2^{-\ell_i} = 0$，因此 $2^{-\ell_i} \propto p_i$。对 $i$ 求和迫使 $2^{-\ell_i} = p_i$：
   $$\ell_i^* = \log_2 \frac{1}{p_i}, \qquad \mathbb{E}[\ell^*] = \sum_{i=1}^k p_i \log_2 \frac{1}{p_i} = H_2(P)$$
-- **Integer rounding (Shannon code):** Real codewords require integer lengths. Rounding each ideal length up gives the **Shannon lengths** $\ell_i = \lceil \log_2(1/p_i) \rceil$, which automatically satisfy $2^{-\ell_i} \le p_i$ and pass Kraft's test ($\sum_i 2^{-\ell_i} \le \sum_i p_i = 1$).
+- **整数取整（Shannon 码）：** 真实码字需要整数长度。把每一个理想长度向上取整，得到 **Shannon 长度** $\ell_i = \lceil \log_2(1/p_i) \rceil$，它们自动满足 $2^{-\ell_i} \le p_i$ 并通过 Kraft 检验（$\sum_i 2^{-\ell_i} \le \sum_i p_i = 1$）。
 :::
 
-::: {.slide title="The Fundamental Entropy Sandwich for Prefix Codes"}
-[Shannon's Source Coding Bounds]{.kicker}
+::: {.slide title="前缀码的基本熵夹逼（The Fundamental Entropy Sandwich for Prefix Codes）"}
+[Shannon 的信源编码界]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-With spent Kraft budget $Z = \sum_i 2^{-\ell_i} \le 1$ and implied distribution $q_i = 2^{-\ell_i}/Z$, expected length splits into three terms:
+已用 Kraft 预算 $Z = \sum_i 2^{-\ell_i} \le 1$ 与隐含分布 $q_i = 2^{-\ell_i}/Z$ 下，期望长度拆成三项：
 
 $$\mathbb{E}_P[\ell] = H_2(P) + D_{\textrm{KL}}^{(2)}(P \| Q) + (-\log_2 Z) \ge H_2(P)$$
 
-- **Shannon sandwich:** Choosing $\ell_i = \lceil \log_2(1/p_i) \rceil < \log_2(1/p_i) + 1$ guarantees $H_2(P) \le \mathbb{E}_P[\ell] < H_2(P) + 1$.
+- **Shannon 夹逼：** 选取 $\ell_i = \lceil \log_2(1/p_i) \rceil < \log_2(1/p_i) + 1$ 保证 $H_2(P) \le \mathbb{E}_P[\ell] < H_2(P) + 1$。
 :::
 
 ::: {.col .fig}
@@ -1368,13 +1331,13 @@ $$\mathbb{E}_P[\ell] = H_2(P) + D_{\textrm{KL}}^{(2)}(P \| Q) + (-\log_2 Z) \ge 
 :::
 :::
 
-::: {.slide title="Shannon vs. Huffman Codes and the 1-Bit Floor"}
-[Optimal Symbol Codes]{.kicker}
+::: {.slide title="Shannon 码对 Huffman 码与一比特地板（Shannon vs. Huffman Codes and the 1-Bit Floor）"}
+[最优符号码]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Huffman greedy merging:** Repeatedly merges the two rarest symbols so $Z = 1$, cutting expected length on $P = (0.6, 0.3, 0.1)$ from Shannon's $1.60$ bits to $1.40$ bits ($H_2 = 1.295$).
-- **The 1-bit symbol wall:** Because every symbol codeword has $\ell_i \ge 1$, *no symbol code* can beat $1.00$ bit/symbol—even when $P(\texttt{a}) = 0.9$ has $H_2(P) = 0.469$ bits.
+- **Huffman 贪心合并：** 反复合并两个最稀有的符号，使 $Z = 1$，把 $P = (0.6, 0.3, 0.1)$ 上的期望长度从 Shannon 的 $1.60$ 比特砍到 $1.40$ 比特（$H_2 = 1.295$）。
+- **一比特符号墙：** 因为每一个符号码字都有 $\ell_i \ge 1$，*任何符号码*都不能胜过每个符号 $1.00$ 比特——即使 $P(\texttt{a}) = 0.9$ 有 $H_2(P) = 0.469$ 比特。
 :::
 
 ::: {.col .fig .big}
@@ -1383,36 +1346,36 @@ $$\mathbb{E}_P[\ell] = H_2(P) + D_{\textrm{KL}}^{(2)}(P \| Q) + (-\log_2 Z) \ge 
 :::
 :::
 
-::: {.slide title="Mismatched Codes: Cross-Entropy Is File Length"}
-[Coding Under a Model Q]{.kicker}
+::: {.slide title="失配码：交叉熵就是文件长度（Mismatched Codes: Cross-Entropy Is File Length）"}
+[在模型 Q 下编码]{.kicker}
 
-When we build a Shannon code $\ell_i = \lceil \log_2(1/q_i) \rceil$ from a model $Q$ and apply it to data drawn from $P$, its expected code length is sandwiched by the cross-entropy $\textrm{CE}_2(P, Q) = H_2(P) + D_{\textrm{KL}}^{(2)}(P \| Q)$:
+当我们从模型 $Q$ 构造 Shannon 码 $\ell_i = \lceil \log_2(1/q_i) \rceil$，并把它用到来自 $P$ 的数据上时，它的期望码长被交叉熵 $\textrm{CE}_2(P, Q) = H_2(P) + D_{\textrm{KL}}^{(2)}(P \| Q)$ 夹住：
 
 $$\textrm{CE}_2(P, Q) \le \mathbb{E}_P[\ell] < \textrm{CE}_2(P, Q) + 1$$
 
 @!information-theory-coding
 :::
 
-::: {.slide title="Arithmetic Coding: One Interval per Message"}
-[Stream Codes]{.kicker}
+::: {.slide title="算术编码：每条消息一个区间（Arithmetic Coding: One Interval per Message）"}
+[流码]{.kicker}
 
-**Arithmetic coding** achieves block-coding efficiency without a lookup table by mapping an entire $n$-symbol message $x_{1:n}$ on the fly to a subinterval of $[0, 1)$ of width $w = \prod_{i=1}^n q(x_i \mid x_{<i})$:
+**算术编码**通过把整条 $n$ 符号消息 $x_{1:n}$ 即时映到 $[0, 1)$ 中宽度为 $w = \prod_{i=1}^n q(x_i \mid x_{<i})$ 的子区间，在没有查找表的情况下达到分组编码的效率：
 
 ![](../img/mdl-it-arith-intervals.svg){width=100%}
 
-- At step $i$, the encoder subdivides the current interval $[lo, hi)$ in proportion to $q(\cdot \mid x_{<i})$ and retains the slice of the observed symbol $x_i$.
+- 在第 $i$ 步，编码器按 $q(\cdot \mid x_{<i})$ 的比例细分当前区间 $[lo, hi)$，并保留观测符号 $x_i$ 的那一片。
 :::
 
-::: {.slide title="The Two-Bit Overhead Bound of Arithmetic Coding"}
-[Dyadic Interval Selection]{.kicker}
+::: {.slide title="算术编码的两比特开销界（The Two-Bit Overhead Bound of Arithmetic Coding）"}
+[二进区间选取]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-To specify a dyadic interval $[m 2^{-\ell}, (m+1)2^{-\ell})$ wholly inside $[lo, hi)$ of width $w = \prod_{i=1}^n q(x_i \mid x_{<i})$, set $\ell = \lceil\log_2(1/w)\rceil + 1$ ($2^{-\ell} \le w/2$):
+为指定完全落在宽度为 $w = \prod_{i=1}^n q(x_i \mid x_{<i})$ 的 $[lo, hi)$ 内部的一个二进区间 $[m 2^{-\ell}, (m+1)2^{-\ell})$，令 $\ell = \lceil\log_2(1/w)\rceil + 1$（$2^{-\ell} \le w/2$）：
 
 $$\ell < \sum_{i=1}^n \log_2 \frac{1}{q(x_i \mid x_{<i})} + 2\text{ bits}$$
 
-- **Amortized rounding:** Rounding happens *once* for the entire message, so per-symbol overhead $2/n \to 0$ as $n \to \infty$.
+- **摊销取整：** 取整对整条消息发生*一次*，因此每个符号的开销 $2/n \to 0$，当 $n \to \infty$。
 :::
 
 ::: {.col .fig}
@@ -1421,51 +1384,51 @@ $$\ell < \sum_{i=1}^n \log_2 \frac{1}{q(x_i \mid x_{<i})} + 2\text{ bits}$$
 :::
 :::
 
-::: {.slide title="Arithmetic Coding in Code: 6 Bits vs. 13 Bits"}
-[Live Demonstration]{.kicker}
+::: {.slide title="代码中的算术编码：6 比特对 13 比特（Arithmetic Coding in Code: 6 Bits vs. 13 Bits）"}
+[现场演示]{.kicker}
 
-On the 10-symbol message `aaaaaaaaba` ($4.69$ bits surprisal under $q(\texttt{a}) = 0.9$), arithmetic coding outputs the 6-bit codeword `011001`, whereas symbol-by-symbol Shannon coding spends 13 bits:
+在 10 符号消息 `aaaaaaaaba` 上（在 $q(\texttt{a}) = 0.9$ 下惊异度 $4.69$ 比特），算术编码输出 6 比特码字 `011001`，而逐符号的 Shannon 编码花费 13 比特：
 
 @!mdl-information-theory-from-symbol-codes-to-arithmetic-coding
 
 ::: {.d2l-note .warn}
-**Systems Pitfall (53-Bit Float Underflow):** Naive IEEE-754 double precision (`float64`) underflows `hi - lo` to zero after $\sim 100$ symbols. Production coders use fixed-width integer registers and stream out leading bits whenever `lo` and `hi` agree on their top bit.
+**系统陷阱（53 比特浮点下溢）：** 朴素的 IEEE-754 双精度（`float64`）在约 $100$ 个符号之后把 `hi - lo` 下溢到零。生产编码器使用定宽整数寄存器，并在 `lo` 与 `hi` 对最高位达成一致时把前导比特流出。
 :::
 :::
 
-::: {.slide title="Any Autoregressive Language Model Is a Compressor"}
-[Adaptive & Pretrained Models]{.kicker}
+::: {.slide title="任何自回归语言模型都是压缩器（Any Autoregressive Language Model Is a Compressor）"}
+[自适应与预训练模型]{.kicker}
 
-Because arithmetic coding requires only next-symbol probabilities $q(\cdot \mid x_{<i})$, *any* causal predictor (from an n-gram table to a Transformer LLM) becomes a lossless compressor:
+因为算术编码只需要下一符号概率 $q(\cdot \mid x_{<i})$，*任何*因果预测器（从 $n$ 元语法（n-gram）表到 Transformer 大语言模型）都变成无损压缩器：
 
-- **Adaptive order-$m$ counting model:** Predicts character $x_i$ from the preceding $m$-character context $s = x_{i-m:i}$ using add-$\tfrac12$ (Krichevsky–Trofimov) smoothed running counts ($k = 27$):
+- **自适应 $m$ 阶计数模型：** 用加 $\tfrac12$（Krichevsky–Trofimov）平滑的运行计数（$k = 27$），根据前面的 $m$ 字符上下文 $s = x_{i-m:i}$ 预测字符 $x_i$：
   $$q(x \mid s) = \frac{c(s, x) + 1/2}{c(s) + k/2}$$
-- **Zero parameter transmission overhead:** Counts are updated *after* coding each character, so the decoder updates identical counts in lockstep without receiving a header table.
+- **零参数传输开销：** 计数在编码每一个字符*之后*更新，因此解码器同步更新相同的计数，无需接收头表。
 :::
 
-::: {.slide title="Any Autoregressive Language Model Is a Compressor (cont.)"}
-[Adaptive & Pretrained Models]{.kicker}
+::: {.slide title="任何自回归语言模型都是压缩器（续）（Any Autoregressive Language Model Is a Compressor (cont.)）"}
+[自适应与预训练模型]{.kicker}
 
 @mdl-coding-compression-a-language-model-as-a-compressor-1
 :::
 
-::: {.slide title="Compressing The Time Machine: Context Trade-Off"}
-[Empirical Compression Benchmark]{.kicker}
+::: {.slide title="压缩《时间机器》：上下文权衡（Compressing The Time Machine: Context Trade-Off）"}
+[经验压缩基准]{.kicker}
 
-Evaluating adaptive context lengths $m \in \{0, 1, 2, 3, 4\}$ on *The Time Machine* ($173{,}428$ chars) reveals a bias-variance / warmup trade-off:
+在《时间机器》（$173{,}428$ 个字符）上评价自适应上下文长度 $m \in \{0, 1, 2, 3, 4\}$，揭示一种偏差–方差 / 预热权衡：
 
 @!mdl-coding-compression-a-language-model-as-a-compressor-2
 
-- **Why order 3 wins ($2.55$ bpc vs. `zlib` $2.84$ bpc):** Three characters capture English morphemes while occurring often enough to populate counts quickly; order 4 ($27^4 \approx 530{,}000$ contexts) wastes more bits warming up rare contexts than the 4th character saves.
+- **为什么三阶获胜（$2.55$ bpc 对 `zlib` $2.84$ bpc）：** 三个字符捕获英语语素（morpheme），同时出现得足够频繁，能很快填满计数；四阶（$27^4 \approx 530{,}000$ 个上下文）在预热稀有上下文上浪费的比特，多于第四个字符所节省的。
 :::
 
-::: {.slide title="Pretrained LLMs as Universal Compressors"}
-[Parametric vs. Adaptive Trade-Off]{.kicker}
+::: {.slide title="作为通用压缩器的预训练大语言模型（Pretrained LLMs as Universal Compressors）"}
+[参数化对自适应权衡]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Frozen 70B LLM + arithmetic coder (Delétang et al., 2023):** Compresses raw ImageNet patches to **$43.4\%$** (beating PNG's $58.5\%$) and LibriSpeech audio to **$16.4\%$** (beating FLAC's $30.3\%$).
-- **Two-part MDL catch:** If the receiver does not already hold the $140\text{ GB}$ weights ($2$ bytes/param), transmitting the model inflates a $1\text{ GB}$ dataset to $>14{,}000\%$.
+- **冻结的 70B 大语言模型 + 算术编码器（Delétang 等，2023）：** 把原始 ImageNet 块压到 **$43.4\%$**（胜过 PNG 的 $58.5\%$），并把 LibriSpeech 音频压到 **$16.4\%$**（胜过 FLAC 的 $30.3\%$）。
+- **两部分 MDL 的陷阱：** 若接收方尚未持有 $140\text{ GB}$ 权重（每个参数 $2$ 字节），传输模型会把一份 $1\text{ GB}$ 的数据集膨胀到 $>14{,}000\%$。
 :::
 
 ::: {.col .fig .big}
@@ -1474,17 +1437,17 @@ Evaluating adaptive context lengths $m \in \{0, 1, 2, 3, 4\}$ on *The Time Machi
 :::
 :::
 
-::: {.slide title="Minimum Description Length (MDL) and BIC"}
-[Occam's Razor in Bits]{.kicker}
+::: {.slide title="最小描述长度（MDL）与 BIC（Minimum Description Length (MDL) and BIC）"}
+[以比特计的奥卡姆剃刀]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-**Minimum Description Length (MDL)** selects the model $\mathcal{M}$ minimizing total two-part file size:
+**最小描述长度（MDL）**选择使两部分文件总大小最小的模型 $\mathcal{M}$：
 
 $$\hat{\mathcal{M}} = \operatorname{argmin}_{\mathcal{M}}\big[L(\mathcal{M}) + L(\mathcal{D} \mid \mathcal{M})\big]$$
 
-- **BIC rule ($\tfrac12\log_2 n$ bits/param):** Empirical parameter uncertainty scales as $1/\sqrt{n}$, so a $\sqrt{n}$-grid costs $\approx 5$ bits at $n = 1{,}000$.
-- **Adaptive prequential advantage:** Pays only for contexts that actually appear in the text stream.
+- **BIC 规则（每个参数 $\tfrac12\log_2 n$ 比特）：** 经验参数不确定性按 $1/\sqrt{n}$ 缩放，因此在 $n = 1{,}000$ 时 $\sqrt{n}$ 网格花费约 $5$ 比特。
+- **自适应预序优势：** 只为文本流中实际出现的上下文付费。
 :::
 
 ::: {.col .fig}
@@ -1493,24 +1456,24 @@ $$\hat{\mathcal{M}} = \operatorname{argmin}_{\mathcal{M}}\big[L(\mathcal{M}) + L
 :::
 :::
 
-::: {.slide title="Entropy Rate of Stationary Sources with Memory"}
-[Fundamental Limit for Sequences]{.kicker}
+::: {.slide title="有记忆平稳信源的熵率（Entropy Rate of Stationary Sources with Memory）"}
+[序列的基本极限]{.kicker}
 
-For a stationary stochastic process $X_1, X_2, \ldots$ with memory, the fundamental compression floor per symbol is the **entropy rate**:
+对有记忆的平稳随机过程 $X_1, X_2, \ldots$，每个符号的基本压缩地板是**熵率**：
 
 $$H_{\textrm{rate}} = \lim_{n \to \infty} \frac{1}{n} H(X_1, \ldots, X_n) = \lim_{n \to \infty} H(X_n \mid X_{<n})$$
 
-- **Monotone decrease with context:** By the chain rule $H(X_{1:n}) = \sum_{i=1}^n H(X_i \mid X_{<i})$ and the fact that conditioning never increases entropy, $H(X_n \mid X_{<n})$ and its Cesàro average $\frac{1}{n}H(X_{1:n})$ decrease monotonically to $H_{\textrm{rate}}$.
-- **Sticky Markov chain example:** Let $X_n \in \{\texttt{a}, \texttt{b}\}$ stay in its current state with probability $0.9$ and switch with probability $0.1$. By symmetry, the marginal is uniform ($H(X_1) = 1\text{ bit}$), but given $X_{n-1}$ the transition entropy is $H_{\textrm{rate}} = H(X_n \mid X_{n-1}) = H_2(0.9, 0.1) = 0.469\text{ bits/symbol}$.
+- **随上下文单调下降：** 由链式法则 $H(X_{1:n}) = \sum_{i=1}^n H(X_i \mid X_{<i})$ 以及取条件从不增加熵这一事实，$H(X_n \mid X_{<n})$ 及其 Cesàro 平均 $\frac{1}{n}H(X_{1:n})$ 单调下降到 $H_{\textrm{rate}}$。
+- **粘滞马尔可夫链例子：** 设 $X_n \in \{\texttt{a}, \texttt{b}\}$ 以概率 $0.9$ 停留在当前状态，以概率 $0.1$ 切换。由对称性，边缘分布是均匀的（$H(X_1) = 1\text{ bit}$），但给定 $X_{n-1}$，转移熵是 $H_{\textrm{rate}} = H(X_n \mid X_{n-1}) = H_2(0.9, 0.1) = 0.469\text{ bits/symbol}$。
 :::
 
-::: {.slide title="Achieving and Bounding the Entropy Rate"}
-[English Compression Ladder]{.kicker}
+::: {.slide title="达到并界定熵率（Achieving and Bounding the Entropy Rate）"}
+[英语压缩阶梯]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Fundamental floor:** No uniquely decodable block code can average fewer than $H_{\textrm{rate}}$ bits/symbol, while arithmetic coding under the true conditional model achieves $\frac{1}{n}H(X_{1:n}) + \frac{2}{n} \to H_{\textrm{rate}}$.
-- **English progression ($\textrm{PPL} = 2^{\textrm{bpc}}$):** Drops from uniform $4.75\text{ bpc}$ ($\textrm{PPL} = 27$) to unigram $4.08\text{ bpc}$, `zlib` $2.84\text{ bpc}$, order-3 $2.55\text{ bpc}$ ($\textrm{PPL} = 5.84$), neural LM $1.73\text{ bpc}$, and Shannon's human bounds of $0.6\text{–}1.3\text{ bpc}$ ($\textrm{PPL} \approx 1.5\text{–}2.5$).
+- **基本地板：** 任何唯一可译的分组码都不能平均少于每个符号 $H_{\textrm{rate}}$ 比特，而真实条件模型下的算术编码达到 $\frac{1}{n}H(X_{1:n}) + \frac{2}{n} \to H_{\textrm{rate}}$。
+- **英语递进（$\textrm{PPL} = 2^{\textrm{bpc}}$）：** 从均匀的 $4.75\text{ bpc}$（$\textrm{PPL} = 27$）降到一元语法 $4.08\text{ bpc}$、`zlib` $2.84\text{ bpc}$、三阶 $2.55\text{ bpc}$（$\textrm{PPL} = 5.84$）、神经语言模型 $1.73\text{ bpc}$，以及 Shannon 的人类界 $0.6\text{–}1.3\text{ bpc}$（$\textrm{PPL} \approx 1.5\text{–}2.5$）。
 :::
 
 ::: {.col .fig .big}
@@ -1519,36 +1482,36 @@ $$H_{\textrm{rate}} = \lim_{n \to \infty} \frac{1}{n} H(X_1, \ldots, X_n) = \lim
 :::
 :::
 
-::: {.slide title="The Asymptotic Equipartition Property (AEP)"}
-[Typical Sequences]{.kicker}
+::: {.slide title="渐近均分性（AEP）（The Asymptotic Equipartition Property (AEP)）"}
+[典型序列]{.kicker}
 
-For i.i.d. draws $X_1, \ldots, X_n \sim P$ with binary entropy $H = H_2(P)$, the weak law of large numbers implies $-\frac{1}{n}\log_2 P(X_{1:n}) = -\frac{1}{n}\sum_{i=1}^n \log_2 P(X_i) \xrightarrow{P} H$. The **typical set** at tolerance $\delta > 0$ is:
+对独立同分布抽取 $X_1, \ldots, X_n \sim P$，二元熵 $H = H_2(P)$，弱大数定律蕴含 $-\frac{1}{n}\log_2 P(X_{1:n}) = -\frac{1}{n}\sum_{i=1}^n \log_2 P(X_i) \xrightarrow{P} H$。容差 $\delta > 0$ 下的**典型集**是：
 
 $$A_\delta = \left\{x_{1:n} : \left|-\frac{1}{n}\log_2 P(x_{1:n}) - H\right| < \delta\right\}$$
 
-- **1. Concentration ($P(A_\delta) \to 1$):** Almost all probability mass concentrates inside $A_\delta$ as $n \to \infty$.
-- **2. Equipartition of probability:** Every typical sequence $x_{1:n} \in A_\delta$ has probability $2^{-n(H+\delta)} < P(x_{1:n}) < 2^{-n(H-\delta)}$.
-- **3. Exponential cardinality ($|A_\delta| \approx 2^{nH}$):** Summing the probability bounds over $A_\delta$ gives $(1-\eta)2^{n(H-\delta)} \le |A_\delta| \le 2^{n(H+\delta)}$, proving that indexing $A_\delta$ takes $n(H+\delta)$ bits while any fixed-length code of rate $R < H$ fails with probability $\to 1$.
+- **1. 集中（$P(A_\delta) \to 1$）：** 当 $n \to \infty$ 时，几乎全部概率质量集中在 $A_\delta$ 内部。
+- **2. 概率均分：** 每一条典型序列 $x_{1:n} \in A_\delta$ 的概率满足 $2^{-n(H+\delta)} < P(x_{1:n}) < 2^{-n(H-\delta)}$。
+- **3. 指数基数（$|A_\delta| \approx 2^{nH}$）：** 把概率界对 $A_\delta$ 求和，得到 $(1-\eta)2^{n(H-\delta)} \le |A_\delta| \le 2^{n(H+\delta)}$，证明给 $A_\delta$ 编索引花费 $n(H+\delta)$ 比特，而任何速率 $R < H$ 的定长码以概率 $\to 1$ 失败。
 :::
 
-::: {.slide title="Typical Sequences Are Not the Most Probable Ones"}
-[Geometry of the Typical Set]{.kicker}
+::: {.slide title="典型序列并不是最可能的那些（Typical Sequences Are Not the Most Probable Ones）"}
+[典型集的几何]{.kicker}
 
-For $n = 200$ i.i.d. $\textrm{Bernoulli}(0.3)$ bits ($H = 0.881\text{ bits}$, $nH = 176.3\text{ bits}$, $\delta = 0.1$), exact binomial summation counts the typical set ($44 \le j \le 76$ ones):
+对 $n = 200$ 次独立同分布的 $\textrm{Bernoulli}(0.3)$ 比特（$H = 0.881\text{ bits}$，$nH = 176.3\text{ bits}$，$\delta = 0.1$），精确的二项求和计数典型集（$44 \le j \le 76$ 个一）：
 
 @!mdl-information-theory-typical-sequences-and-the-source-coding-theorem
 :::
 
-::: {.slide title="Separating Probability Mass from String Counts"}
-[Visualizing AEP Concentration]{.kicker}
+::: {.slide title="把概率质量与字符串计数分开（Separating Probability Mass from String Counts）"}
+[可视化 AEP 集中]{.kicker}
 
-Why does the typical set live around $j = np = 60$ ones rather than at $j = 0$ or $j = 100$?
+为什么典型集生活在 $j = np = 60$ 个一附近，而不是在 $j = 0$ 或 $j = 100$？
 
 ::: {.cols .vc}
 ::: {.col}
-- **Most probable string ($j = 0$, all zeros):** Has individual probability $0.7^{200} = 2^{-103}$, but there is only $\binom{200}{0} = 1$ such string, so it is completely atypical ($0.515\text{ bits/symbol} \notin H \pm \delta$).
-- **Most numerous strings ($j = 100$ ones):** $\binom{200}{100} = 2^{195.9}$ strings exist, but each has tiny probability $2^{-225}$, totaling $2^{-29}$.
-- **Typical band ($j \approx 60$):** Product $\binom{n}{j} p^j (1-p)^{n-j}$ peaks where $2^{172.2}$ strings each carry $\approx 2^{-176.3}$.
+- **最可能的字符串（$j = 0$，全零）：** 单条概率为 $0.7^{200} = 2^{-103}$，但只有 $\binom{200}{0} = 1$ 条这样的字符串，因此它完全非典型（$0.515\text{ bits/symbol} \notin H \pm \delta$）。
+- **数量最多的字符串（$j = 100$ 个一）：** 存在 $\binom{200}{100} = 2^{195.9}$ 条字符串，但每一条概率极小，为 $2^{-225}$，合计 $2^{-29}$。
+- **典型带（$j \approx 60$）：** 乘积 $\binom{n}{j} p^j (1-p)^{n-j}$ 在 $2^{172.2}$ 条字符串各携带 $\approx 2^{-176.3}$ 处达到峰值。
 :::
 
 ::: {.col .fig}
@@ -1557,43 +1520,43 @@ Why does the typical set live around $j = np = 60$ ones rather than at $j = 0$ o
 :::
 :::
 
-::: {.slide title="Perplexity Is an Exponentiated Code Length"}
-[Language Model Evaluation]{.kicker}
+::: {.slide title="困惑度是取指数后的码长（Perplexity Is an Exponentiated Code Length）"}
+[语言模型评价]{.kicker}
 
-Language models report held-out cross-entropy loss $\textrm{CE} = -\frac{1}{n}\sum_{i=1}^n \log q(x_i \mid x_{<i})$ through its exponential, the **perplexity**:
+语言模型通过留出交叉熵损失 $\textrm{CE} = -\frac{1}{n}\sum_{i=1}^n \log q(x_i \mid x_{<i})$ 的指数，即**困惑度**，来报告：
 
 $$\textrm{PPL} = \exp(\textrm{CE}) = 2^{\textrm{CE}_2} = \left(\prod_{i=1}^n q(x_i \mid x_{<i})\right)^{-1/n}$$
 
-- **Base invariance:** Because $e^{\textrm{CE}} = 2^{\textrm{CE}/\ln 2} = b^{\textrm{CE}_b}$, perplexity is identical regardless of whether loss is computed in nats or bits.
-- **Effective branching factor:** A model that spreads probability uniformly over $k$ plausible next tokens at every step has $\textrm{CE}_2 = \log_2 k$ bits and $\textrm{PPL} = k$; a perfect deterministic predictor has $\textrm{PPL} = 1$.
-- **Interpretability on *The Time Machine*:** Order-3 context reduces next-character uncertainty from $27$ possibilities to an effective branching factor of $5.84$ (roughly a six-sided die roll per character).
+- **底数不变性：** 因为 $e^{\textrm{CE}} = 2^{\textrm{CE}/\ln 2} = b^{\textrm{CE}_b}$，无论损失以奈特还是比特计算，困惑度都相同。
+- **有效分支因子：** 一个每一步都把概率均匀铺在 $k$ 个合理下一词元上的模型，有 $\textrm{CE}_2 = \log_2 k$ 比特且 $\textrm{PPL} = k$；完美的确定性预测器有 $\textrm{PPL} = 1$。
+- **《时间机器》上的可解释性：** 三阶上下文把下一字符的不确定性从 $27$ 种可能降到有效分支因子 $5.84$（大约每个字符一次六面骰子投掷）。
 :::
 
-::: {.slide title="The Expected Perplexity Floor: 2 to the Rate"}
-[Gibbs + Jensen Derivation]{.kicker}
+::: {.slide title="期望困惑度地板：2 的速率次幂（The Expected Perplexity Floor: 2 to the Rate）"}
+[Gibbs + Jensen 推导]{.kicker}
 
-How low can expected perplexity go on sequences drawn from a stationary source with entropy rate $H_{\textrm{rate}}$ bits/token?
+在从熵率为每个词元 $H_{\textrm{rate}}$ 比特的平稳信源抽出的序列上，期望困惑度能低到哪里？
 
 ::: {.d2l-note .rule}
-**Proposition (Perplexity Floor):** For any stationary source $P$ and any autoregressive model $q$, $\mathbb{E}[\textrm{CE}] \ge H_{\textrm{rate}} \ln 2$ and $\mathbb{E}[\textrm{PPL}] = \mathbb{E}[e^{\textrm{CE}}] \ge 2^{H_{\textrm{rate}}}$.
+**命题（困惑度地板）：** 对任何平稳信源 $P$ 与任何自回归模型 $q$，$\mathbb{E}[\textrm{CE}] \ge H_{\textrm{rate}} \ln 2$ 且 $\mathbb{E}[\textrm{PPL}] = \mathbb{E}[e^{\textrm{CE}}] \ge 2^{H_{\textrm{rate}}}$。
 :::
 
-- **Step 1 (Pointwise Gibbs' inequality):** Conditioned on prefix $x_{<i}$, expected model loss is at least the true conditional entropy: $\mathbb{E}[-\log q(X_i \mid X_{<i})] \ge \mathbb{E}[-\log p(X_i \mid X_{<i})]$.
-- **Step 2 (Chain rule & stationarity):** Averaging over $i = 1, \ldots, n$ yields $\mathbb{E}[\textrm{CE}] \ge \frac{\ln 2}{n}H(X_{1:n}) \ge H_{\textrm{rate}} \ln 2$.
-- **Step 3 (Jensen's inequality for convex $e^x$):** $\mathbb{E}[\textrm{PPL}] = \mathbb{E}[e^{\textrm{CE}}] \ge e^{\mathbb{E}[\textrm{CE}]} \ge e^{H_{\textrm{rate}}\ln 2} = 2^{H_{\textrm{rate}}}$. $\blacksquare$
-  *(Caution: The bound applies to the expectation $\mathbb{E}[\textrm{PPL}]$; a single lucky 10-character string of all $\texttt{a}$'s under $P(\texttt{a})=0.9$ scores below $2^H = 1.38$ with probability $0.9^{10} = 35\%$.)*
+- **第 1 步（逐点 Gibbs 不等式）：** 以前缀 $x_{<i}$ 为条件，期望模型损失至少是真实条件熵：$\mathbb{E}[-\log q(X_i \mid X_{<i})] \ge \mathbb{E}[-\log p(X_i \mid X_{<i})]$。
+- **第 2 步（链式法则与平稳性）：** 对 $i = 1, \ldots, n$ 平均得到 $\mathbb{E}[\textrm{CE}] \ge \frac{\ln 2}{n}H(X_{1:n}) \ge H_{\textrm{rate}} \ln 2$。
+- **第 3 步（对凸函数 $e^x$ 的 Jensen 不等式）：** $\mathbb{E}[\textrm{PPL}] = \mathbb{E}[e^{\textrm{CE}}] \ge e^{\mathbb{E}[\textrm{CE}]} \ge e^{H_{\textrm{rate}}\ln 2} = 2^{H_{\textrm{rate}}}$。$\blacksquare$
+  *（注意：该界适用于期望 $\mathbb{E}[\textrm{PPL}]$；在 $P(\texttt{a})=0.9$ 下，一条幸运的全 $\texttt{a}$ 的 10 字符字符串以概率 $0.9^{10} = 35\%$ 得分低于 $2^H = 1.38$。）*
 :::
 
-::: {.slide title="Comparing Perplexity Across Different Tokenizers"}
-[Systems Pitfall: Token Granularity]{.kicker}
+::: {.slide title="跨不同分词器比较困惑度（Comparing Perplexity Across Different Tokenizers）"}
+[系统陷阱：词元粒度]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-Because perplexity is defined *per token*, models with different vocabularies must be compared via **bits per character (bpc)** or **bits per byte (bpb)**:
+因为困惑度按*词元*定义，词表不同的模型必须经由**每字符比特（bits per character, bpc）**或**每字节比特（bits per byte, bpb）**来比较：
 
 $$\textrm{bpc} = \frac{n_{\textrm{tok}}}{n_{\textrm{char}}}\log_2 \textrm{PPL}$$
 
-- **Coarse subwords vs. fine chars ($10^6$ chars):** Model A ($2 \times 10^5$ tokens, $\textrm{PPL} = 32$) achieves **$1.00\text{ bpc}$**, beating Model B ($5 \times 10^5$ tokens, $\textrm{PPL} = 8$, **$1.50\text{ bpc}$**) by $33\%$ despite $4\times$ higher token PPL.
+- **粗子词对细字符（$10^6$ 个字符）：** 模型 A（$2 \times 10^5$ 个词元，$\textrm{PPL} = 32$）达到 **$1.00\text{ bpc}$**，尽管词元困惑度高 $4$ 倍，仍以 $33\%$ 胜过模型 B（$5 \times 10^5$ 个词元，$\textrm{PPL} = 8$，**$1.50\text{ bpc}$**）。
 :::
 
 ::: {.col .fig}
@@ -1602,34 +1565,33 @@ $$\textrm{bpc} = \frac{n_{\textrm{tok}}}{n_{\textrm{char}}}\log_2 \textrm{PPL}$$
 :::
 :::
 
-::: {.slide title="Concept Check: Prefix Codes, AEP, and Perplexity"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：前缀码、AEP 与困惑度（Concept Check: Prefix Codes, AEP, and Perplexity）"}
+[检验你的理解]{.kicker}
 
-Test your grasp of source coding and language model evaluation:
+检验你对信源编码与语言模型评价的掌握：
 
-1. **Shannon vs. Huffman lengths:** For $P = (0.6, 0.3, 0.1)$ ($H_2(P) = 1.295$ bits), what codeword lengths and expected code length does Shannon's rule produce compared to Huffman's algorithm?
-2. **Typical set indexing vs. arithmetic coding:** For $n = 200$ draws of $\textrm{Bernoulli}(0.3)$ ($nH = 176.3$ bits), indexing the $\delta = 0.1$ typical set ($2^{188.8}$ strings) costs $189$ bits. How does arithmetic coding compare in expected length and failure rate?
-3. **Uniform vocabulary baseline:** A freshly initialized LLM assigns uniform probability $1/50{,}000$ to every token in its vocabulary. What are its perplexity and its loss in bits per token and nats per token?
+1. **Shannon 长度对 Huffman 长度：** 对 $P = (0.6, 0.3, 0.1)$（$H_2(P) = 1.295$ 比特），Shannon 规则产生的码字长度与期望码长，与 Huffman 的算法相比如何？
+2. **典型集索引对算术编码：** 对 $n = 200$ 次 $\textrm{Bernoulli}(0.3)$ 抽取（$nH = 176.3$ 比特），给 $\delta = 0.1$ 的典型集（$2^{188.8}$ 条字符串）编索引花费 $189$ 比特。算术编码在期望长度与失败率上如何比较？
+3. **均匀词表基线：** 一个刚初始化的大语言模型给词表中每一个词元分配均匀概率 $1/50{,}000$。它的困惑度，以及以每个词元比特和每个词元奈特计的损失是多少？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. **Symbol codes:** Shannon rounds surprisals $(0.74, 1.74, 3.32)$ up to $(1, 2, 4)$ for $\mathbb{E}[\ell] = 1.60\text{ bits}$ ($Z = 0.8125$). Huffman merges the two rarest symbols to get $(1, 2, 2)$ for $\mathbb{E}[\ell] = 1.40\text{ bits}$ ($Z = 1$).
-2. **AEP vs. arithmetic coding:** Indexing $A_{0.1}$ spends $189\text{ bits}$ ($12.7$ bits above $nH$) and fails on the $1.1\%$ of messages outside $A_{0.1}$; arithmetic coding is strictly lossless on *all* messages and averages under $nH + 2 = 178.3\text{ bits}$.
-3. **Uniform LLM:** $\textrm{PPL} = 50{,}000$ (the branching factor); loss is $\log_2 50{,}000 \approx 15.61\text{ bits/token}$ or $\ln 50{,}000 \approx 10.82\text{ nats/token}$.
+1. **符号码：** Shannon 把惊异度 $(0.74, 1.74, 3.32)$ 向上取整到 $(1, 2, 4)$，得到 $\mathbb{E}[\ell] = 1.60\text{ bits}$（$Z = 0.8125$）。Huffman 合并两个最稀有的符号，得到 $(1, 2, 2)$，以及 $\mathbb{E}[\ell] = 1.40\text{ bits}$（$Z = 1$）。
+2. **AEP 对算术编码：** 给 $A_{0.1}$ 编索引花费 $189\text{ bits}$（比 $nH$ 多 $12.7$ 比特），并在 $A_{0.1}$ 之外的 $1.1\%$ 消息上失败；算术编码对*所有*消息严格无损，并且平均低于 $nH + 2 = 178.3\text{ bits}$。
+3. **均匀大语言模型：** $\textrm{PPL} = 50{,}000$（分支因子）；损失是 $\log_2 50{,}000 \approx 15.61\text{ bits/token}$ 或 $\ln 50{,}000 \approx 10.82\text{ nats/token}$。
 :::
 :::
 
-::: {.slide title="Summary: Source Coding and Compression Metrics"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：信源编码与压缩指标（Summary: Source Coding and Compression Metrics）"}
+[要点]{.kicker}
 
-| Concept / Method | Mathematical Formula / Bound | Per-Symbol Overhead | Deep Learning / Compression Role |
+| 概念 / 方法 | 数学公式 / 界 | 每个符号的开销 | 深度学习 / 压缩中的角色 |
 |:--|:---|:---|:---|
-| **Kraft's Inequality** | $\sum_{i=1}^k 2^{-\ell_i} \le 1$ | Exact tree / dyadic budget | Necessary & sufficient for prefix / uniquely decodable codes |
-| **Shannon Symbol Code** | $\ell_i = \lceil \log_2(1/q_i) \rceil$ | $\textrm{CE}_2(P, Q) \le \mathbb{E}_P[\ell] < \textrm{CE}_2 + 1$ | Links cross-entropy and KL divergence to codeword length |
-| **Arithmetic Coding** | Subinterval of width $w = \prod_i q(x_i \mid x_{<i})$ | $< \frac{2}{n}$ bits/symbol ($\le 2$ bits total) | Turns any autoregressive LLM into a universal compressor |
-| **MDL Principle** | $\min_{\mathcal{M}}[L(\mathcal{M}) + L(\mathcal{D} \mid \mathcal{M})]$ | $\approx \frac{1}{2}\log_2 n$ bits per parameter (BIC) | Penalizes context/parameter overfitting directly in bits |
-| **Entropy Rate** | $H_{\textrm{rate}} = \lim_{n\to\infty} H(X_n \mid X_{<n})$ | Irreducible floor for stationary sequences | Fundamental compression limit of language ($\approx 1$ bpc) |
-| **Perplexity & BPC** | $\textrm{PPL} = e^{\textrm{CE}} = 2^{\textrm{CE}_2}$, $\textrm{bpc} = \frac{n_{\textrm{tok}}}{n_{\textrm{char}}}\log_2 \textrm{PPL}$ | $\mathbb{E}[\textrm{PPL}] \ge 2^{H_{\textrm{rate}}}$ | Evaluates LLMs; $\textrm{bpc}$ normalizes across tokenizers |
+| **Kraft 不等式** | $\sum_{i=1}^k 2^{-\ell_i} \le 1$ | 精确的树 / 二进预算 | 前缀码 / 唯一可译码的必要且充分条件 |
+| **Shannon 符号码** | $\ell_i = \lceil \log_2(1/q_i) \rceil$ | $\textrm{CE}_2(P, Q) \le \mathbb{E}_P[\ell] < \textrm{CE}_2 + 1$ | 把交叉熵与 KL 散度接到码字长度 |
+| **算术编码** | 宽度为 $w = \prod_i q(x_i \mid x_{<i})$ 的子区间 | $< \frac{2}{n}$ 比特/符号（总计 $\le 2$ 比特） | 把任何自回归大语言模型变成通用压缩器 |
+| **MDL 原则** | $\min_{\mathcal{M}}[L(\mathcal{M}) + L(\mathcal{D} \mid \mathcal{M})]$ | 每个参数约 $\frac{1}{2}\log_2 n$ 比特（BIC） | 直接以比特惩罚上下文 / 参数过拟合 |
+| **熵率** | $H_{\textrm{rate}} = \lim_{n\to\infty} H(X_n \mid X_{<n})$ | 平稳序列的不可约地板 | 语言的基本压缩极限（约 $1$ bpc） |
+| **困惑度与 BPC** | $\textrm{PPL} = e^{\textrm{CE}} = 2^{\textrm{CE}_2}$，$\textrm{bpc} = \frac{n_{\textrm{tok}}}{n_{\textrm{char}}}\log_2 \textrm{PPL}$ | $\mathbb{E}[\textrm{PPL}] \ge 2^{H_{\textrm{rate}}}$ | 评价大语言模型；$\textrm{bpc}$ 跨分词器归一化 |
 :::
-

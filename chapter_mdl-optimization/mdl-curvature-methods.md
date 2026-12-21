@@ -1,45 +1,11 @@
-# Curvature Methods: Newton, Quasi-Newton, and Trust Regions
+# 曲率方法：牛顿法、拟牛顿法与信赖域（Curvature Methods: Newton, Quasi-Newton, and Trust Regions）
 :label:`sec_mdl-curvature-methods`
 
-Gradient descent never measures the curvature of the function it minimizes;
-it only endures it. The steepest direction caps the step size, the flattest
-direction then crawls, and the number of iterations grows with the condition
-number $\kappa$, or with $\sqrt\kappa$ once momentum is added
-(:numref:`subsec_mdl-momentum-acceleration`). On our running example
-$\tfrac12(x_1^2 + 1000\,x_2^2)$, that came to $6{,}908$ steps of gradient
-descent, or $315$ with momentum. Yet anyone can solve this problem by
-inspection: divide each coordinate of the gradient by its curvature ($1$ or
-$1000$) and a single step lands directly on the minimum. What can an
-optimizer achieve when it accounts for curvature instead of merely surviving
-it?
+梯度下降（gradient descent）从不测量它所极小化的函数的曲率（curvature）；它只是承受这份曲率。最陡的方向给步长（step size）设上限，最平的方向随后只能爬行，而迭代次数随条件数（condition number） $\kappa$ 增长，加上动量（momentum）之后则随 $\sqrt\kappa$ 增长（:numref:`subsec_mdl-momentum-acceleration`）。在我们的贯穿例子 $\tfrac12(x_1^2 + 1000\,x_2^2)$ 上，这相当于梯度下降的 $6{,}908$ 步，或带动量的 $315$ 步。然而任何人都能一眼解出这个问题：把梯度（gradient）的每一个坐标除以它的曲率（$1$ 或 $1000$），一步就直接落到极小值上。当优化器（optimizer）把曲率计入，而不只是熬过它时，它能做到什么？
 
-The classical answer is Newton's method, which predates gradient descent by
-a century and a half. At each iterate, it fits a quadratic approximation to
-the objective and jumps straight to the minimizer of that quadratic. In this
-section we examine how fast that step converges, what it costs, where it
-breaks down, and how much of its curvature information can be recovered from
-gradients alone when second derivatives are unavailable. Near a minimum,
-Newton's method is remarkably fast; for a neural network, however, forming
-the Hessian is far too expensive, and on nonconvex functions the method is
-drawn to saddle points just as readily as to minima. We then turn to two
-remedies: quasi-Newton methods, which rebuild curvature from successive
-gradient differences, and trust-region methods, which restrict each step to
-a neighborhood where the quadratic model actually agrees with the function.
+经典的答案是牛顿法（Newton's method），它比梯度下降早一个半世纪。在每一个迭代点（iterate）处，它给目标拟合一个二次近似（quadratic approximation），并直接跳到该二次函数的极小化点（minimizer）。本节考察这一步收敛得有多快、代价是什么、在何处失效，以及当二阶导数（second derivative）不可得时，仅凭梯度还能恢复多少曲率信息。在极小值附近，牛顿法快得惊人；然而对一个神经网络（neural network）来说，形成海森矩阵（Hessian）实在太贵，而在非凸（nonconvex）函数上，该方法被鞍点（saddle point）吸引的程度丝毫不亚于被极小值吸引。随后我们转向两种补救：拟牛顿法（quasi-Newton method），它从相继的梯度差重建曲率；以及信赖域（trust-region）方法，它把每一步限制在二次模型确实与函数相符的邻域（neighborhood）里。
 
-For training deep networks, these classical methods are used much less often
-than first-order optimizers, and it is worth being candid about why. A full
-Hessian is too large to form, and minibatch noise spoils curvature estimates
-built from differences of gradients. Even so, the underlying ideas reappear
-throughout deep learning: the per-coordinate scaling of Adam acts as a
-diagonal stand-in for Newton's inverse Hessian
-(:numref:`sec_mdl-adaptive-stochastic-methods`), and the damping added to
-curvature matrices plays the same stabilizing role as a trust region. The
-central result to keep in mind is the quadratic convergence of Newton's
-method :eqref:`eq_mdl-opt-newton-error`; the subsection on quasi-Newton
-methods may be skipped on a first reading. From
-:numref:`sec_mdl-gradient-based-optimization`, we carry over two ingredients:
-the Armijo condition for backtracking line search and the test function
-$\tfrac12 x^2 + \cos y$, whose saddle point stalled gradient descent.
+训练深度网络时，这些经典方法远不如一阶优化器（first-order optimizer）常用，值得坦率说明原因。完整的海森矩阵大到无法形成，而小批量（minibatch）噪声会毁掉由梯度差建成的曲率估计。即便如此，底层想法仍在深度学习（deep learning）各处重现：Adam 的逐坐标缩放充当牛顿法逆海森矩阵的一个对角替身（:numref:`sec_mdl-adaptive-stochastic-methods`），而加到曲率矩阵上的阻尼（damping）扮演与信赖域相同的稳定角色。要记住的核心结果是牛顿法的二次收敛（quadratic convergence） :eqref:`eq_mdl-opt-newton-error`；拟牛顿法那一小节第一次阅读时尽可跳过。从 :numref:`sec_mdl-gradient-based-optimization`，我们沿用两样东西：回溯线搜索（backtracking line search）的 Armijo 条件（Armijo condition），以及测试函数 $\tfrac12 x^2 + \cos y$，它的鞍点曾使梯度下降停滞。
 
 ```{.python .input #mdl-curvature-methods-curvature-methods-newton-quasi-newton-and-trust-regions}
 #@tab mxnet
@@ -80,146 +46,59 @@ import optax
 from d2l import jax as d2l
 ```
 
-## Newton's Method
+## 牛顿法（Newton's Method）
 :label:`subsec_mdl-why-not-newton`
 
-Gradient descent builds a linear approximation to $f$ at the current point.
-Because a linear function has no minimum, the algorithm cannot choose its own
-step length and must rely on an external learning rate. A quadratic
-approximation, by contrast, has a unique minimum whenever it curves upward,
-giving us a step whose length is set automatically by the local geometry.
+梯度下降在当前点给 $f$ 建立一个线性近似（linear approximation）。因为线性函数没有极小值，算法无法自行选择步长，必须依赖外部的学习率（learning rate）。相比之下，二次近似只要向上弯曲，就有唯一的极小值，从而给出一步，其长度由局部几何自动设定。
 
-### The Newton Step
+### 牛顿步（The Newton Step）
 
-Newton's method lets the local curvature determine both the direction and the
-length of the step (:numref:`subsec_gd-newton`). Writing
-$\mathbf{g}_k = \nabla f(\mathbf{x}_k)$, we approximate $f$ near
-$\mathbf{x}_k$ by its second-order Taylor expansion in the displacement
-$\mathbf{p}$:
+牛顿法让局部曲率同时决定步的方向与长度（:numref:`subsec_gd-newton`）。记 $\mathbf{g}_k = \nabla f(\mathbf{x}_k)$，我们在 $\mathbf{x}_k$ 附近用位移（displacement） $\mathbf{p}$ 上的二阶泰勒展开（Taylor expansion）来近似 $f$：
 
 $$
 m_k(\mathbf{p}) = f(\mathbf{x}_k) + \mathbf{g}_k^\top \mathbf{p} + \tfrac12\, \mathbf{p}^\top \nabla^2 f(\mathbf{x}_k)\, \mathbf{p}.
 $$
 :eqlabel:`eq_mdl-opt-newton-model`
 
-When the Hessian $\nabla^2 f(\mathbf{x}_k)$ is positive definite, the model
-$m_k$ is a strictly convex bowl with a unique minimizer, found by setting
-$\nabla m_k(\mathbf{p}) = \mathbf{g}_k + \nabla^2 f(\mathbf{x}_k)\,\mathbf{p} = \mathbf{0}$.
-Solving for $\mathbf{p}$ and moving there gives **Newton's method**:
+当海森矩阵 $\nabla^2 f(\mathbf{x}_k)$ 正定（positive definite）时，模型 $m_k$ 是一只严格凸（strictly convex）的碗，有唯一的极小化点，令 $\nabla m_k(\mathbf{p}) = \mathbf{g}_k + \nabla^2 f(\mathbf{x}_k)\,\mathbf{p} = \mathbf{0}$ 即可找到。对 $\mathbf{p}$ 求解并移到那里，就得到**牛顿法**：
 
 $$
 \mathbf{x}_{k+1} = \mathbf{x}_k - \big(\nabla^2 f(\mathbf{x}_k)\big)^{-1} \nabla f(\mathbf{x}_k).
 $$
 :eqlabel:`eq_mdl-opt-newton-step`
 
-![One Newton step on $f(x) = \tfrac14 x^4 + \tfrac12 x^2$ from $x_k = 1$. The model $m_k$ (dashed) shares the value, slope and curvature of $f$ at $x_k$, and the step $p$ moves to the minimizer of the model, $x_{k+1} = \tfrac12$. The minimizer of $f$ is $x^\star = 0$.](../img/mdl-opt-newton-model.svg)
+![在 $f(x) = \tfrac14 x^4 + \tfrac12 x^2$ 上从 $x_k = 1$ 出发的一步牛顿法。模型 $m_k$（虚线）在 $x_k$ 处与 $f$ 共享值、斜率（slope）与曲率，步 $p$ 移到模型的极小化点 $x_{k+1} = \tfrac12$。$f$ 的极小化点是 $x^\star = 0$。](../img/mdl-opt-newton-model.svg)
 :label:`fig_mdl-opt-newton-model`
 
-:numref:`fig_mdl-opt-newton-model` shows one such step in one dimension.
-Notice that no step size appears in :eqref:`eq_mdl-opt-newton-step`: the
-inverse Hessian rescales each direction according to its curvature. More
-broadly, Newton's direction belongs to the family of preconditioned steps
-$\mathbf{d} = -\mathbf{P}^{-1}\nabla f$ with a positive definite matrix
-$\mathbf{P}$ (here $\mathbf{P} = \nabla^2 f$). Every such direction is a
-descent direction, since
-$\nabla f^\top \mathbf{d} = -\nabla f^\top \mathbf{P}^{-1}\nabla f < 0$.
-In fact, Newton's direction is simply the direction of steepest descent when
-step lengths are measured in the norm induced by the Hessian rather than the
-Euclidean norm (exercise
-:exref:`ex_mdl-gradient-based-optimization-show-that-is-de`).
+:numref:`fig_mdl-opt-newton-model` 在一维上展示了这样的一步。注意 :eqref:`eq_mdl-opt-newton-step` 里并不出现步长：逆海森矩阵按每个方向的曲率重新缩放它。更一般地，牛顿方向属于预条件（preconditioned）步 $\mathbf{d} = -\mathbf{P}^{-1}\nabla f$ 这一族，其中 $\mathbf{P}$ 是正定矩阵（这里 $\mathbf{P} = \nabla^2 f$）。每一个这样的方向都是下降方向（descent direction），因为 $\nabla f^\top \mathbf{d} = -\nabla f^\top \mathbf{P}^{-1}\nabla f < 0$。事实上，当步长按海森矩阵诱导的范数（norm）而不是欧氏范数（Euclidean norm）来度量时，牛顿方向不过就是最速下降（steepest descent）的方向（练习 :exref:`ex_mdl-gradient-based-optimization-show-that-is-de`）。
 
-On a positive definite quadratic $\tfrac12\mathbf{x}^\top\mathbf{A}\mathbf{x}$,
-the Taylor model is exact, so a single Newton step lands immediately on the
-minimizer:
-$\mathbf{x}_1 = \mathbf{x}_0 - \mathbf{A}^{-1}\mathbf{A}\mathbf{x}_0 = \mathbf{0}$,
-regardless of the condition number $\kappa$. The reason goes deeper than
-matrix cancellation. Newton's method is **affine-invariant**, meaning that
-its trajectory does not depend on the choice of coordinates. Under any
-invertible linear change of variables $\mathbf{x} = \mathbf{T}\mathbf{y}$,
-running Newton's method on $f(\mathbf{T}\mathbf{y})$ produces the exact
-images of Newton's iterates for $f$. Gradient descent, by contrast, changes
-its path under every non-orthogonal $\mathbf{T}$, while a scalar multiple of
-an orthogonal matrix merely rescales the effective step size (exercise
-:exref:`ex_mdl-gradient-based-optimization-newton-show-that-any`). Because
-some linear transformation turns any positive definite quadratic into a
-perfect sphere, the condition number cannot affect Newton's method. A long
-valley is, to Newton's method, a round bowl drawn on stretched paper.
+在正定二次函数 $\tfrac12\mathbf{x}^\top\mathbf{A}\mathbf{x}$ 上，泰勒模型是精确的，因此单独一步牛顿法立刻落到极小化点：$\mathbf{x}_1 = \mathbf{x}_0 - \mathbf{A}^{-1}\mathbf{A}\mathbf{x}_0 = \mathbf{0}$，无论条件数 $\kappa$ 是多少。原因比矩阵相消更深。牛顿法是**仿射不变**（affine-invariant）的，意思是它的轨迹不依赖于坐标的选取。在任何可逆线性换元 $\mathbf{x} = \mathbf{T}\mathbf{y}$ 之下，对 $f(\mathbf{T}\mathbf{y})$ 运行牛顿法，产生的恰好是 $f$ 的牛顿迭代点的像。相比之下，梯度下降在每一个非正交的 $\mathbf{T}$ 之下都会改变路径，而正交矩阵（orthogonal matrix）的标量倍数只是重新缩放有效步长（练习 :exref:`ex_mdl-gradient-based-optimization-newton-show-that-any`）。因为某个线性变换能把任何正定二次函数变成一只完美的球，条件数无法影响牛顿法。对牛顿法来说，一条长山谷不过是画在拉伸纸上的一只圆碗。
 
-### Quadratic Convergence
+### 二次收敛（Quadratic Convergence）
 
-For a general non-quadratic objective, the Taylor model is only a local
-approximation, so one step is no longer enough. What survives is remarkable
-speed. Once the iterate enters a neighborhood of a minimizer, Newton's
-method converges much faster than geometrically, and the proof requires
-little more than the fundamental theorem of calculus. Let
-$\mathbf{e}_k = \mathbf{x}_k - \mathbf{x}^\star$ denote the error at
-iteration $k$.
+对一般的非二次目标，泰勒模型只是局部近似，因此一步不再够用。留下来的是惊人的速度。一旦迭代点进入极小化点的一个邻域，牛顿法的收敛就比几何收敛（geometric convergence）快得多，而证明几乎只需要微积分基本定理（fundamental theorem of calculus）。令 $\mathbf{e}_k = \mathbf{x}_k - \mathbf{x}^\star$ 表示第 $k$ 次迭代的误差。
 
-**Proposition (quadratic convergence).** *Let $\nabla f(\mathbf{x}^\star) = \mathbf{0}$,
-and suppose that on a ball around $\mathbf{x}^\star$ the Hessian satisfies
-$\nabla^2 f(\mathbf{x}) \succeq \mu\mathbf{I}$ and
-$\|\nabla^2 f(\mathbf{x}) - \nabla^2 f(\mathbf{y})\| \le L_2\|\mathbf{x} - \mathbf{y}\|$.
-If $\mathbf{x}_k$ lies in the ball, then*
+**命题（二次收敛）。** *设 $\nabla f(\mathbf{x}^\star) = \mathbf{0}$，并设在 $\mathbf{x}^\star$ 周围的一个球上，海森矩阵满足 $\nabla^2 f(\mathbf{x}) \succeq \mu\mathbf{I}$ 以及 $\|\nabla^2 f(\mathbf{x}) - \nabla^2 f(\mathbf{y})\| \le L_2\|\mathbf{x} - \mathbf{y}\|$。若 $\mathbf{x}_k$ 落在该球内，则*
 
 $$
 \|\mathbf{e}_{k+1}\| \;\le\; \frac{L_2}{2\mu}\, \|\mathbf{e}_k\|^2.
 $$
 :eqlabel:`eq_mdl-opt-newton-error`
 
-**Proof.** Abbreviate $\nabla^2 f_k = \nabla^2 f(\mathbf{x}_k)$. Because
-$\nabla f(\mathbf{x}^\star) = \mathbf{0}$, subtracting $\mathbf{x}^\star$
-from the Newton update yields
-$\mathbf{e}_{k+1} = \mathbf{e}_k - (\nabla^2 f_k)^{-1}\mathbf{g}_k = (\nabla^2 f_k)^{-1}\big[\nabla^2 f_k\,\mathbf{e}_k - (\nabla f(\mathbf{x}_k) - \nabla f(\mathbf{x}^\star))\big]$.
-Applying the fundamental theorem of calculus along the line segment from
-$\mathbf{x}^\star$ to $\mathbf{x}_k$ expresses the gradient difference as
-$\int_0^1 \nabla^2 f(\mathbf{x}^\star + t\mathbf{e}_k)\,\mathbf{e}_k\,dt$,
-so the bracketed term becomes
-$\int_0^1 \big[\nabla^2 f_k - \nabla^2 f(\mathbf{x}^\star + t\mathbf{e}_k)\big]\mathbf{e}_k\,dt$.
-Since $\mathbf{x}_k$ and $\mathbf{x}^\star + t\mathbf{e}_k$ are separated by
-$(1 - t)\mathbf{e}_k$, the Lipschitz bound on the Hessian gives this integral
-norm at most
-$\int_0^1 L_2(1 - t)\|\mathbf{e}_k\|^2\,dt = \tfrac{L_2}{2}\|\mathbf{e}_k\|^2$.
-Combining this with $\|(\nabla^2 f_k)^{-1}\| \le 1/\mu$ completes the
-proof. $\blacksquare$
+**证明。** 简记 $\nabla^2 f_k = \nabla^2 f(\mathbf{x}_k)$。因为 $\nabla f(\mathbf{x}^\star) = \mathbf{0}$，从牛顿更新中减去 $\mathbf{x}^\star$ 得到 $\mathbf{e}_{k+1} = \mathbf{e}_k - (\nabla^2 f_k)^{-1}\mathbf{g}_k = (\nabla^2 f_k)^{-1}\big[\nabla^2 f_k\,\mathbf{e}_k - (\nabla f(\mathbf{x}_k) - \nabla f(\mathbf{x}^\star))\big]$。沿从 $\mathbf{x}^\star$ 到 $\mathbf{x}_k$ 的线段应用微积分基本定理，把梯度差表成 $\int_0^1 \nabla^2 f(\mathbf{x}^\star + t\mathbf{e}_k)\,\mathbf{e}_k\,dt$，于是括号里的项变成 $\int_0^1 \big[\nabla^2 f_k - \nabla^2 f(\mathbf{x}^\star + t\mathbf{e}_k)\big]\mathbf{e}_k\,dt$。由于 $\mathbf{x}_k$ 与 $\mathbf{x}^\star + t\mathbf{e}_k$ 相隔 $(1 - t)\mathbf{e}_k$，海森矩阵上的 Lipschitz 界给出这个积分的范数至多为 $\int_0^1 L_2(1 - t)\|\mathbf{e}_k\|^2\,dt = \tfrac{L_2}{2}\|\mathbf{e}_k\|^2$。再结合 $\|(\nabla^2 f_k)^{-1}\| \le 1/\mu$，证明完成。$\blacksquare$
 
-To read what :eqref:`eq_mdl-opt-newton-error` implies, multiply both sides by
-$L_2/(2\mu)$:
-$\tfrac{L_2}{2\mu}\|\mathbf{e}_{k+1}\| \le \big(\tfrac{L_2}{2\mu}\|\mathbf{e}_k\|\big)^2$.
-The scaled error squares at every step. If it starts below $1$, it shrinks
-monotonically and every subsequent iterate remains in the ball. Once it drops
-below $0.1$, it plunges to $10^{-2}$, $10^{-4}$, $10^{-8}$, roughly doubling
-the number of accurate digits at each iteration. Compare that with gradient
-descent on our running example, which needs about $1{,}150$ steps to gain a
-single digit. The catch is written directly into the hypotheses: this
-quadratic rate is strictly local and guarantees nothing until the iterate is
-already close to $\mathbf{x}^\star$.
+要读出 :eqref:`eq_mdl-opt-newton-error` 意味着什么，把两边都乘以 $L_2/(2\mu)$：$\tfrac{L_2}{2\mu}\|\mathbf{e}_{k+1}\| \le \big(\tfrac{L_2}{2\mu}\|\mathbf{e}_k\|\big)^2$。缩放后的误差在每一步都被平方。若它从小于 $1$ 开始，就会单调缩小，并且此后每一个迭代点都留在球内。一旦它降到 $0.1$ 以下，就会跌到 $10^{-2}$、$10^{-4}$、$10^{-8}$，大约每迭代一次就把准确数字的位数翻倍。与此对照，我们贯穿例子上的梯度下降要大约 $1{,}150$ 步才多得一位数字。陷阱直接写在假设里：这个二次速率严格是局部的，在迭代点已经靠近 $\mathbf{x}^\star$ 之前，它什么也不保证。
 
-Far from $\mathbf{x}^\star$, the pure Newton step can overshoot even when
-the Hessian is positive definite. The standard safeguard is **damping**:
-update via $\mathbf{x}_k + \alpha_k\mathbf{p}_k$ along the Newton direction
-$\mathbf{p}_k = -(\nabla^2 f(\mathbf{x}_k))^{-1}\mathbf{g}_k$, choosing
-$\alpha_k \le 1$ by backtracking until the Armijo condition
-$f(\mathbf{x}_k + \alpha\mathbf{p}_k) \le f(\mathbf{x}_k) + c\,\alpha\,\mathbf{g}_k^\top\mathbf{p}_k$
-holds (the general-direction form of the Armijo rule in :numref:`sec_mdl-gradient-based-optimization`). Near a
-minimizer with a positive definite Hessian, the full step $\alpha = 1$
-automatically passes this test whenever $c < \tfrac12$, so damping adds no
-overhead once quadratic convergence kicks in.
+远离 $\mathbf{x}^\star$ 时，即便海森矩阵正定，纯牛顿步也可能越过目标。标准的防护是**阻尼**：沿牛顿方向 $\mathbf{p}_k = -(\nabla^2 f(\mathbf{x}_k))^{-1}\mathbf{g}_k$ 按 $\mathbf{x}_k + \alpha_k\mathbf{p}_k$ 更新，并用回溯选取 $\alpha_k \le 1$，直到 Armijo 条件 $f(\mathbf{x}_k + \alpha\mathbf{p}_k) \le f(\mathbf{x}_k) + c\,\alpha\,\mathbf{g}_k^\top\mathbf{p}_k$ 成立（这是 :numref:`sec_mdl-gradient-based-optimization` 里 Armijo 法则的一般方向形式）。在海森矩阵正定的极小化点附近，只要 $c < \tfrac12$，全步 $\alpha = 1$ 就自动通过这项检验，因此二次收敛一旦启动，阻尼并不增加额外开销。
 
-To test these predictions in code, we use $\ell_2$-regularized logistic
-regression on $n = 200$ synthetic examples in $d = 5$ dimensions,
+为了在代码里检验这些预测，我们使用 $d = 5$ 维、$n = 200$ 个合成样本（synthetic example）上的 $\ell_2$ 正则化（regularization）逻辑回归（logistic regression），
 
 $$
 f(\mathbf{w}) = \frac1n \sum_{i=1}^n \log\big(1 + \exp(-y_i\,\mathbf{x}_i^\top \mathbf{w})\big) + \frac{\nu}{2}\|\mathbf{w}\|^2,
 \qquad \nu = 0.1,
 $$
 
-with binary labels $y_i = \pm 1$ sampled from a logistic model (we write
-$\nu$ for the weight-decay coefficient to reserve $\lambda$ for eigenvalues).
-The setup cell below also computes a reference optimum $\mathbf{w}^\star$
-using $4{,}000$ gradient steps of size $\eta = 0.5$, which is safely below
-$2/L$ because $L = \lambda_{\max}(\mathbf{X}^\top\mathbf{X})/(4n) + \nu$ is
-roughly $0.4$ here (exercise
-:exref:`ex_mdl-gradient-based-optimization-smoothness-constants`).
+二值标签（binary label） $y_i = \pm 1$ 从一个逻辑模型（logistic model）抽样（我们用 $\nu$ 表示权重衰减（weight decay）系数，把 $\lambda$ 留给特征值（eigenvalue））。下面的设置单元还用 $4{,}000$ 步大小为 $\eta = 0.5$ 的梯度步算出一个参考最优（reference optimum） $\mathbf{w}^\star$，它安全地低于 $2/L$，因为这里 $L = \lambda_{\max}(\mathbf{X}^\top\mathbf{X})/(4n) + \nu$ 大约是 $0.4$（练习 :exref:`ex_mdl-gradient-based-optimization-smoothness-constants`）。
 
 ```{.python .input #mdl-gradient-based-optimization-newton-s-method-and-its-computational-cost-1}
 rng = np.random.default_rng()
@@ -240,12 +119,7 @@ for _ in range(4000):                         # full-batch reference optimum
     w_star = w_star - 0.5 * grad_rows(w_star, X, y, nu).mean(axis=0)
 ```
 
-We can now test both predictions directly. On our running quadratic
-$\mathrm{diag}(1, 1000)$, a single Newton step should replace the
-$\log 10^6/\log(1001/999) \approx 6{,}908$ steps required by gradient descent
-at its optimal fixed step size (:numref:`subsec_mdl-momentum-acceleration`).
-On the non-quadratic logistic loss, the exponent of the gradient norm should
-roughly double at every iteration once the local phase begins.
+我们现在可以直接检验两项预测。在我们的贯穿二次函数 $\mathrm{diag}(1, 1000)$ 上，单独一步牛顿法应当取代梯度下降在其最优固定步长下所需的 $\log 10^6/\log(1001/999) \approx 6{,}908$ 步（:numref:`subsec_mdl-momentum-acceleration`）。在非二次的逻辑损失（logistic loss）上，一旦局部阶段开始，梯度范数的指数应当大约每迭代一次就翻倍。
 
 ```{.python .input #gradient-based-optimization-newton}
 A2 = np.diag([1.0, 1000.0])                   # the running example, kappa = 1000
@@ -265,42 +139,15 @@ for it in range(6):
 print(f'max |w - w_star| = {np.abs(w - w_star).max():.1e}')
 ```
 
-Both predictions hold. On the quadratic, a single Newton step drives the
-error to zero, whereas optimal fixed-step gradient descent contracts by only
-$0.998$ per step and requires $6{,}908$ iterations. On the logistic loss, the
-gradient norm starts at a few tenths and drops below $10^{-8}$ by the fifth
-iteration, its exponent roughly doubling once it becomes small. After just
-six iterations, Newton's iterate agrees with the reference optimum to roughly
-$10^{-15}$, matching the precision of the reference itself. Six linear solves
-have accomplished what took $4{,}000$ gradient steps.
+两项预测都成立。在二次函数上，单独一步牛顿法把误差驱到零，而最优固定步长的梯度下降每步只收缩 $0.998$，需要 $6{,}908$ 次迭代。在逻辑损失上，梯度范数从十分之几开始，到第五次迭代降到 $10^{-8}$ 以下，一旦变小，它的指数大约翻倍。仅仅六次迭代之后，牛顿迭代点与参考最优相符到大约 $10^{-15}$，与参考本身的精度相匹配。六次线性求解完成了 $4{,}000$ 步梯度步所做的事。
 
-### The Cost of a Step
+### 一步的代价（The Cost of a Step）
 
-Unfortunately, comparing iteration counts alone flatters Newton's method. The
-Hessian contains $d^2$ entries, and solving the linear system in
-:eqref:`eq_mdl-opt-newton-step` generally requires $O(d^3)$ operations per
-step. For $d = 5$ this cost is negligible, but for a neural network with even
-a modest $10^8$ parameters, the Hessian has $10^{16}$ entries, ruling out
-exact Newton's method before the first step is ever taken
-(:numref:`subsec_gd-newton`). Practical alternatives either approximate the
-Hessian from gradients, as in the quasi-Newton methods below, or use cheap
-diagonal and structured preconditioners
-(:numref:`sec_mdl-adaptive-stochastic-methods`).
+不幸的是，只比较迭代次数会美化牛顿法。海森矩阵含有 $d^2$ 个元素，求解 :eqref:`eq_mdl-opt-newton-step` 里的线性系统一般每步需要 $O(d^3)$ 次运算。对 $d = 5$ 这项代价可以忽略，但对一个即便只有 $10^8$ 个参数（parameter）的神经网络，海森矩阵有 $10^{16}$ 个元素，在第一步迈出之前就排除了精确的牛顿法（:numref:`subsec_gd-newton`）。实用的替代要么像下面的拟牛顿法那样从梯度近似海森矩阵，要么使用廉价的对角与结构化预条件子（preconditioner）（:numref:`sec_mdl-adaptive-stochastic-methods`）。
 
-### Saddle Points
+### 鞍点（Saddle Points）
 
-Computational cost is not the only drawback of Newton's method, nor is it the
-most instructive one. Because the Newton step solves $\nabla m_k = \mathbf{0}$,
-it jumps to the stationary point of the quadratic model whether that point is
-a minimum, a maximum, or a saddle. Return to the function
-$f(x, y) = \tfrac12 x^2 + \cos y$ from
-:numref:`sec_mdl-gradient-based-optimization`, which has a saddle at the
-origin and a minimum of $-1$ at $(0, \pi)$, and start at $(0.5, 0.3)$. Here
-the gradient is $(0.5, -\sin 0.3) = (0.5, -0.296)$, and the Hessian
-$\mathrm{diag}(1, -\cos 0.3) = \mathrm{diag}(1, -0.955)$ is indefinite: the
-surface curves upward along $x$ and downward along $y$. Which way does a
-Newton step move $y$ from this point, compared with a plain gradient step of
-size $\eta = 1$?
+计算代价并不是牛顿法唯一的缺点，也不是最有教益的那个。因为牛顿步求解 $\nabla m_k = \mathbf{0}$，它跳到二次模型的驻点（stationary point），无论该点是极小值、极大值还是鞍点。回到 :numref:`sec_mdl-gradient-based-optimization` 里的函数 $f(x, y) = \tfrac12 x^2 + \cos y$，它在原点有一个鞍点，在 $(0, \pi)$ 有极小值 $-1$，并从 $(0.5, 0.3)$ 出发。这里梯度是 $(0.5, -\sin 0.3) = (0.5, -0.296)$，而海森矩阵 $\mathrm{diag}(1, -\cos 0.3) = \mathrm{diag}(1, -0.955)$ 是不定（indefinite）的：曲面沿 $x$ 向上弯、沿 $y$ 向下弯。与大小为 $\eta = 1$ 的普通梯度步相比，牛顿步会把 $y$ 从这一点移向哪一边？
 
 ```{.python .input #mdl-gradient-based-optimization-newton-s-method-1}
 def f_s(v):
@@ -323,29 +170,15 @@ print('Newton y:', np.array(ys_n[:3]), f'  f = {f_s(x_n):.4f}')
 print('GD     y:', np.array(ys_g).round(4), f'  f = {f_s(x_g):.4f}')
 ```
 
-Newton's first step sends $x$ to $0$ and $y$ to $0.3 - \tan 0.3 = -0.0093$;
-the second sends $y$ to $2.7 \times 10^{-7}$. We are seeing Newton's rapid
-local convergence (here even cubic, since $y - \tan y \approx -y^3/3$), driving
-the iterate straight into the saddle $(0, 0)$ with $f = 1$. Gradient descent
-moves $y$ in the opposite direction, through $0.60$, $1.16$, $2.07$, $2.95$,
-$3.140$, and $3.1416$, reaching the minimum $(0, \pi)$ with $f = -1$. The
-richer model has led to the worse point. Because the curvature along $y$ is
-negative, the stationary point of the quadratic model is a saddle, and
-Newton's method is blind to the difference between a saddle and a minimum.
-A trust region (:numref:`subsec_mdl-trust-region`) fixes this flaw.
+牛顿法的第一步把 $x$ 送到 $0$，把 $y$ 送到 $0.3 - \tan 0.3 = -0.0093$；第二步把 $y$ 送到 $2.7 \times 10^{-7}$。我们看到的是牛顿法快速的局部收敛（这里甚至是三次的，因为 $y - \tan y \approx -y^3/3$），把迭代点径直驱进鞍点 $(0, 0)$，那里 $f = 1$。梯度下降把 $y$ 移向相反方向，经过 $0.60$、$1.16$、$2.07$、$2.95$、$3.140$ 和 $3.1416$，到达极小值 $(0, \pi)$，那里 $f = -1$。更丰富的模型却通向了更差的点。因为沿 $y$ 的曲率为负，二次模型的驻点是鞍点，而牛顿法看不见鞍点与极小值之间的差别。信赖域（:numref:`subsec_mdl-trust-region`）修补了这个缺陷。
 
-## Quasi-Newton Methods
+## 拟牛顿法（Quasi-Newton Methods）
 
-Newton's method requires explicit second derivatives. Can we instead infer
-curvature from the gradients we are already computing? When the gradient
-changes rapidly along a step, the objective must have large curvature in that
-direction. An optimizer that records these changes can gradually assemble a
-model of the Hessian without ever evaluating a second derivative.
+牛顿法需要显式的二阶导数。我们能否改从已经在计算的梯度里推断曲率？当梯度沿一步变化很快时，目标在该方向上必定有很大的曲率。记录这些变化的优化器，可以逐步拼出一份海森矩阵模型，而从不求值二阶导数。
 
-### The Secant Method
+### 割线法（The Secant Method）
 
-In one dimension the idea is immediate: the slope of the chord connecting
-the last two gradients estimates $f''$,
+在一维上这个想法是直接的：连接最后两个梯度的弦的斜率估计 $f''$，
 
 $$
 h_k = \frac{f'(x_k) - f'(x_{k-1})}{x_k - x_{k-1}},
@@ -353,33 +186,14 @@ h_k = \frac{f'(x_k) - f'(x_{k-1})}{x_k - x_{k-1}},
 x_{k+1} = x_k - \frac{f'(x_k)}{h_k}.
 $$
 
-This is the **secant method**, which is simply Newton's step with $f''(x_k)$
-replaced by a finite difference of gradients. Consider $f(x) = e^x - 2x$,
-whose minimizer is $\log 2 \approx 0.6931$, starting from $x_0 = 0$ and
-$x_1 = 1$. The first secant slope is $h_1 = (e - 2) - (1 - 2) = e - 1 \approx 1.718$,
-giving $x_2 = 1 - (e - 2)/1.718 \approx 0.582$. From there the errors shrink
-as $1.1 \times 10^{-1}$, $1.6 \times 10^{-2}$, $9.3 \times 10^{-4}$,
-$7.7 \times 10^{-6}$, and $3.6 \times 10^{-9}$. Each error is roughly half
-the product of the previous two (the factor of one-half comes from
-$f'''/(2f'')$ at the minimizer), so the number of correct digits grows by a
-factor approaching $1.6$ per step. That is slightly slower than Newton's
-factor of $2$, yet each iteration requires only a single gradient evaluation
-and no second derivative. On a one-dimensional quadratic
-$\tfrac{\lambda}{2}x^2$, the secant slope equals $\lambda$ exactly, and the
-step from $x_1$ lands directly on the minimizer.
+这就是**割线法**（secant method），不过是把 $f''(x_k)$ 换成梯度的有限差分（finite difference）的牛顿步。考虑 $f(x) = e^x - 2x$，其极小化点是 $\log 2 \approx 0.6931$，从 $x_0 = 0$ 与 $x_1 = 1$ 出发。第一个割线斜率是 $h_1 = (e - 2) - (1 - 2) = e - 1 \approx 1.718$，给出 $x_2 = 1 - (e - 2)/1.718 \approx 0.582$。从那里起，误差按 $1.1 \times 10^{-1}$、$1.6 \times 10^{-2}$、$9.3 \times 10^{-4}$、$7.7 \times 10^{-6}$ 和 $3.6 \times 10^{-9}$ 缩小。每一个误差大约是前两个误差乘积的一半（这一半的因子来自极小化点处的 $f'''/(2f'')$），因此正确数字的位数每步以趋近 $1.6$ 的因子增长。这比牛顿法的因子 $2$ 略慢，然而每一次迭代只需要一次梯度求值，并且不需要二阶导数。在一维二次函数 $\tfrac{\lambda}{2}x^2$ 上，割线斜率恰好等于 $\lambda$，从 $x_1$ 出发的一步直接落到极小化点。
 
-In $d$ dimensions, the analogous secant condition is a single vector
-equation, which is far from enough to pin down a $d \times d$ matrix: one
-step reveals curvature along one direction only. We need a principled rule to
-fill in the remaining directions.
+在 $d$ 维中，类似的割线条件是单独一个向量方程，远不足以钉住一块 $d \times d$ 矩阵：一步只揭示沿一个方向的曲率。我们需要一条有原则的规则，来填补其余方向。
 
-### BFGS
+### BFGS（BFGS）
 :label:`subsec_mdl-quasi-newton`
 
-A **quasi-Newton** method maintains an approximation $\mathbf{M}_k$ to the
-inverse Hessian and updates it after each step using the observed change in
-the gradient. After moving from $\mathbf{x}_k$ to $\mathbf{x}_{k+1}$, we
-record the secant pair
+一种**拟牛顿**方法维持对逆海森矩阵的一份近似 $\mathbf{M}_k$，并在每一步之后用观测到的梯度变化来更新它。从 $\mathbf{x}_k$ 移到 $\mathbf{x}_{k+1}$ 之后，我们记录割线对（secant pair）
 
 $$
 \mathbf s_k=\mathbf x_{k+1}-\mathbf x_k,
@@ -387,21 +201,14 @@ $$
 \mathbf y_k=\nabla f(\mathbf x_{k+1})-\nabla f(\mathbf x_k).
 $$
 
-On a quadratic $\tfrac12\mathbf{x}^\top\mathbf{A}\mathbf{x}$, the gradient
-difference satisfies $\mathbf{y}_k = \mathbf{A}\mathbf{s}_k$, so the true
-inverse Hessian maps $\mathbf{y}_k$ back to $\mathbf{s}_k$. We require the
-updated approximation $\mathbf{M}_{k+1}$ to obey the same **secant
-equation**:
+在二次函数 $\tfrac12\mathbf{x}^\top\mathbf{A}\mathbf{x}$ 上，梯度差满足 $\mathbf{y}_k = \mathbf{A}\mathbf{s}_k$，因此真正的逆海森矩阵把 $\mathbf{y}_k$ 映回 $\mathbf{s}_k$。我们要求更新后的近似 $\mathbf{M}_{k+1}$ 服从同一条**割线方程**（secant equation）：
 
 $$
 \mathbf{M}_{k+1}\,\mathbf{y}_k = \mathbf{s}_k .
 $$
 :eqlabel:`eq_mdl-opt-secant`
 
-Among all symmetric matrices satisfying :eqref:`eq_mdl-opt-secant`, **BFGS**
-(named after Broyden, Fletcher, Goldfarb, and Shanno) chooses the one closest
-to the previous estimate $\mathbf{M}_k$ in a suitably weighted Frobenius
-norm:
+在满足 :eqref:`eq_mdl-opt-secant` 的全部对称矩阵之中，**BFGS**（以 Broyden、Fletcher、Goldfarb 与 Shanno 命名）选取在一种适当加权的 Frobenius 范数（Frobenius norm）下最接近先前估计 $\mathbf{M}_k$ 的那一块：
 
 $$
 \mathbf{M}_{k+1}
@@ -413,36 +220,11 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-bfgs`
 
-Even without deriving :eqref:`eq_mdl-opt-bfgs`, we can read off how it works
-(dropping the index $k$ on the pair for clarity). The right factor
-$\mathbf{I} - \gamma\mathbf{y}\mathbf{s}^\top$ sends $\mathbf{y}$ to zero,
-because $\gamma\,\mathbf{s}^\top\mathbf{y} = 1$, while leaving every vector
-orthogonal to $\mathbf{s}$ untouched. Thus the first term erases what
-$\mathbf{M}_k$ previously predicted along $\mathbf{y}$, and the second term
-writes in the new observation:
-$\mathbf{M}_{k+1}\mathbf{y} = \gamma\,\mathbf{s}\,(\mathbf{s}^\top\mathbf{y}) = \mathbf{s}$,
-satisfying the secant equation.
+即便不推导 :eqref:`eq_mdl-opt-bfgs`，我们也能读出它如何工作（为清晰起见，去掉这一对上的指标 $k$）。右因子 $\mathbf{I} - \gamma\mathbf{y}\mathbf{s}^\top$ 把 $\mathbf{y}$ 送到零，因为 $\gamma\,\mathbf{s}^\top\mathbf{y} = 1$，同时让每一个与 $\mathbf{s}$ 正交（orthogonal）的向量保持不动。因此第一项抹去 $\mathbf{M}_k$ 先前沿 $\mathbf{y}$ 的预测，第二项写入新的观测：$\mathbf{M}_{k+1}\mathbf{y} = \gamma\,\mathbf{s}\,(\mathbf{s}^\top\mathbf{y}) = \mathbf{s}$，满足割线方程。
 
-Just as importantly, the update preserves positive definiteness, ensuring
-that the next search direction $-\mathbf{M}_{k+1}\nabla f(\mathbf{x}_{k+1})$
-remains a descent direction. For any nonzero vector $\mathbf{z}$, set
-$\mathbf{w} = (\mathbf{I} - \gamma\mathbf{y}\mathbf{s}^\top)\mathbf{z}$, so
-that
-$\mathbf{z}^\top\mathbf{M}_{k+1}\mathbf{z} = \mathbf{w}^\top\mathbf{M}_k\mathbf{w} + \gamma(\mathbf{s}^\top\mathbf{z})^2$.
-When $\mathbf{M}_k \succ 0$ and $\gamma > 0$, both terms are nonnegative and
-cannot vanish simultaneously: $\mathbf{w} = \mathbf{0}$ forces
-$\mathbf{z} = \gamma(\mathbf{s}^\top\mathbf{z})\,\mathbf{y}$, which requires
-$\mathbf{s}^\top\mathbf{z} \neq 0$. The requirement $\gamma > 0$ is the
-**curvature condition** $\mathbf{y}_k^\top\mathbf{s}_k > 0$, meaning that the
-directional slope increased along the step. It holds automatically on any
-strictly convex objective; on general objectives, the line search enforces it
-via a second check known as the Wolfe condition :cite:`Nocedal.Wright.2006`.
+同样重要的是，该更新保持正定性，从而保证下一个搜索方向 $-\mathbf{M}_{k+1}\nabla f(\mathbf{x}_{k+1})$ 仍是下降方向。对任何非零向量 $\mathbf{z}$，令 $\mathbf{w} = (\mathbf{I} - \gamma\mathbf{y}\mathbf{s}^\top)\mathbf{z}$，于是 $\mathbf{z}^\top\mathbf{M}_{k+1}\mathbf{z} = \mathbf{w}^\top\mathbf{M}_k\mathbf{w} + \gamma(\mathbf{s}^\top\mathbf{z})^2$。当 $\mathbf{M}_k \succ 0$ 且 $\gamma > 0$ 时，两项都非负，并且不能同时消失：$\mathbf{w} = \mathbf{0}$ 迫使 $\mathbf{z} = \gamma(\mathbf{s}^\top\mathbf{z})\,\mathbf{y}$，而这要求 $\mathbf{s}^\top\mathbf{z} \neq 0$。要求 $\gamma > 0$ 就是**曲率条件**（curvature condition） $\mathbf{y}_k^\top\mathbf{s}_k > 0$，意思是方向斜率沿这一步增大了。它在任何严格凸目标上自动成立；在一般目标上，线搜索（line search）通过称为 Wolfe 条件（Wolfe condition）的第二项检验来强制它 :cite:`Nocedal.Wright.2006`。
 
-How quickly do secant pairs reconstruct the true curvature? Let us run BFGS
-from $(1, 1)$ on the two-dimensional quadratic $\mathrm{diag}(1, 10)$,
-starting with $\mathbf{M}_0 = \mathbf{I}$ and using the exact line search
-$\alpha = -\mathbf{g}^\top\mathbf{p}/(\mathbf{p}^\top\mathbf{A}\mathbf{p})$,
-and inspect both $\mathbf{x}$ and $\mathbf{M}$ after each step.
+割线对重建真正的曲率有多快？让我们在二维二次函数 $\mathrm{diag}(1, 10)$ 上从 $(1, 1)$ 运行 BFGS，以 $\mathbf{M}_0 = \mathbf{I}$ 开始，并使用精确线搜索（exact line search） $\alpha = -\mathbf{g}^\top\mathbf{p}/(\mathbf{p}^\top\mathbf{A}\mathbf{p})$，在每一步之后检查 $\mathbf{x}$ 与 $\mathbf{M}$。
 
 ```{.python .input #mdl-gradient-based-optimization-bfgs-1}
 def bfgs_update(M, s, y):
@@ -464,48 +246,18 @@ print(f'A^-1 = {np.linalg.inv(A).tolist()},  '
       f'max |M_2 - A^-1| = {np.abs(M - np.linalg.inv(A)).max():.0e}')
 ```
 
-After a single step, $\mathbf{M}_1 \approx \mathrm{diag}(1.009, 0.100)$ is
-already close to $\mathbf{A}^{-1}$ along the steep direction it has just
-probed. After the second step, $\mathbf{M}_2 = \mathbf{A}^{-1}$ up to
-floating-point rounding and $\mathbf{x}_2 = \mathbf{0}$. This two-dimensional
-behavior generalizes cleanly: on any $d$-dimensional positive definite
-quadratic with exact line searches, each secant equation remains satisfied
-after subsequent updates, and the steps are mutually $\mathbf{A}$-conjugate
-($\mathbf{s}_i^\top\mathbf{A}\mathbf{s}_j = 0$ for $i \neq j$). After $d$
-steps, $\mathbf{M}_d\mathbf{A} = \mathbf{I}$ and BFGS reaches the exact
-minimizer (exercise
-:exref:`ex_mdl-gradient-based-optimization-bfgs-quadratic`).
+单独一步之后，$\mathbf{M}_1 \approx \mathrm{diag}(1.009, 0.100)$ 已经在它刚刚探测过的陡方向上接近 $\mathbf{A}^{-1}$。第二步之后，$\mathbf{M}_2 = \mathbf{A}^{-1}$ 精确到浮点舍入，并且 $\mathbf{x}_2 = \mathbf{0}$。这种二维行为干净地推广：在任何带精确线搜索的 $d$ 维正定二次函数上，每一条割线方程在后续更新之后仍然满足，并且各步彼此 $\mathbf{A}$-共轭（$\mathbf{A}$-conjugate）（对 $i \neq j$ 有 $\mathbf{s}_i^\top\mathbf{A}\mathbf{s}_j = 0$）。$d$ 步之后，$\mathbf{M}_d\mathbf{A} = \mathbf{I}$，BFGS 到达精确的极小化点（练习 :exref:`ex_mdl-gradient-based-optimization-bfgs-quadratic`）。
 
-Finite termination, however, holds specifically for quadratics with exact
-line searches and should not be taken as a general guarantee. On non-quadratic
-objectives, line searches are inexact, the true Hessian varies from step to
-step, and stochastic gradients corrupt $\mathbf{y}_k$: the difference between
-two minibatch gradients is often dominated by sampling noise rather than
-curvature. In addition, full BFGS stores a dense $d \times d$ matrix.
-**L-BFGS** avoids that memory cost by retaining only the $m$ most recent
-secant pairs and applying the resulting inverse-Hessian approximation (a
-scaled identity plus a correction of rank at most $2m$) in $O(md)$ time and
-memory :cite:`Liu.Nocedal.1989`. It works very well on deterministic,
-medium-scale problems, though it remains awkward when fresh minibatch noise
-makes gradient differences unreliable.
+然而，有限终止（finite termination）专门对带精确线搜索的二次函数成立，不应被当成一般保证。在非二次目标上，线搜索是不精确的，真正的海森矩阵逐步变化，而随机梯度会污染 $\mathbf{y}_k$：两个小批量梯度之差常常由采样噪声（sampling noise）而不是曲率主导。此外，完整的 BFGS 存储一块稠密（dense）的 $d \times d$ 矩阵。**L-BFGS** 通过只保留最近的 $m$ 个割线对，并在 $O(md)$ 的时间与内存里应用所得的逆海森近似（一块缩放的单位矩阵（identity matrix）加上秩（rank）至多为 $2m$ 的校正），避开那项内存代价 :cite:`Liu.Nocedal.1989`。它在确定性（deterministic）的中等规模问题上工作得很好，尽管当新鲜的小批量噪声使梯度差变得不可靠时，它仍然别扭。
 
-## Trust Regions
+## 信赖域（Trust Regions）
 :label:`subsec_mdl-trust-region`
 
-Newton's method went astray at $(0.5, 0.3)$ because it trusted its local
-quadratic model across the entire space. That model was built from derivatives
-at a single point and accurately reflects $f$ only nearby. A trust-region
-method takes this limitation literally: it keeps the full curvature
-information, including directions of negative curvature, and instead bounds the
-step to a region where the model can be trusted.
+牛顿法在 $(0.5, 0.3)$ 处走偏，是因为它在整个空间上都信任它的局部二次模型。那个模型由单独一点处的导数建成，只在附近准确反映 $f$。信赖域方法把这一限度当真：它保留全部曲率信息，包括负曲率方向，而改为把步限制在模型可以信赖的区域里。
 
-### The Subproblem
+### 子问题（The Subproblem）
 
-At $(0.5, 0.3)$, the quadratic model of $\tfrac12 x^2 + \cos y$ has
-curvature $-0.955$ along $y$. Because it curves downward without bound,
-asking for its unconstrained minimum makes no sense. A **trust-region
-method** instead minimizes the quadratic model inside a ball of radius
-$\Delta_k$, which represents how far we believe the approximation holds:
+在 $(0.5, 0.3)$ 处，$\tfrac12 x^2 + \cos y$ 的二次模型沿 $y$ 的曲率是 $-0.955$。因为它向下弯曲且没有下界，去求它的无约束极小值没有意义。**信赖域方法**改为在半径为 $\Delta_k$ 的球内极小化二次模型，该半径表示我们认为近似成立到多远：
 
 $$
 \min_{\|\mathbf p\|\le\Delta_k}
@@ -515,15 +267,9 @@ $$
 $$
 :eqlabel:`eq_mdl-opt-trust-region`
 
-Here $\mathbf{B}_k$ is either the exact Hessian or a symmetric approximation
-to it. Restricting $\mathbf{p}$ to a closed ball guarantees that a minimizer
-exists even when $\mathbf{B}_k$ has negative eigenvalues, because any
-continuous function achieves a minimum on a compact set. Better still, the
-exact solutions of this constrained problem have a clean characterization.
+这里 $\mathbf{B}_k$ 要么是精确的海森矩阵，要么是对它的对称近似。把 $\mathbf{p}$ 限制在一个闭球（closed ball）上，保证即便 $\mathbf{B}_k$ 有负特征值，极小化点也存在，因为任何连续函数都在紧集（compact set）上取得极小值。更好的是，这个约束问题的精确解有干净的刻画。
 
-**Proposition (solution of the subproblem).** *A step $\mathbf{p}$ with
-$\|\mathbf{p}\| \le \Delta$ solves :eqref:`eq_mdl-opt-trust-region` if and only
-if there is a $\tau \ge 0$ with*
+**命题（子问题的解）。** *满足 $\|\mathbf{p}\| \le \Delta$ 的步 $\mathbf{p}$ 求解 :eqref:`eq_mdl-opt-trust-region`，当且仅当存在 $\tau \ge 0$ 使得*
 
 $$
 (\mathbf{B} + \tau\mathbf{I})\,\mathbf{p} = -\mathbf{g},
@@ -531,31 +277,11 @@ $$
 \qquad \tau\,(\Delta - \|\mathbf{p}\|) = 0.
 $$
 
-This result is Theorem 4.1 of :citet:`Nocedal.Wright.2006`; exercise
-:exref:`ex_mdl-gradient-based-optimization-trust-region-saddle` proves the
-sufficiency of these conditions. Geometrically, the trust region adds a
-uniform shift $\tau$ to every eigenvalue of $\mathbf{B}$, just enough to
-make the shifted quadratic convex. Two cases arise. When $\mathbf{B}$ is
-positive definite and the unconstrained Newton step already lies inside the
-ball, we have $\tau = 0$ and simply take the Newton step. Otherwise the
-solution lies on the boundary $\|\mathbf{p}\| = \Delta$, and $\tau$ is the
-root of the scalar equation
-$\|(\mathbf{B} + \tau\mathbf{I})^{-1}\mathbf{g}\| = \Delta$ over
-$\tau > -\lambda_{\min}(\mathbf{B})$, where the left-hand side decreases
-strictly as $\tau$ grows.
+这一结果是 :citet:`Nocedal.Wright.2006` 的定理 4.1；练习 :exref:`ex_mdl-gradient-based-optimization-trust-region-saddle` 证明这些条件的充分性。几何上，信赖域给 $\mathbf{B}$ 的每一个特征值加上一个均匀移位 $\tau$，刚好足以使移位后的二次函数变凸。出现两种情形。当 $\mathbf{B}$ 正定、并且无约束牛顿步已经落在球内时，我们有 $\tau = 0$，直接取牛顿步。否则解落在边界 $\|\mathbf{p}\| = \Delta$ 上，而 $\tau$ 是标量方程 $\|(\mathbf{B} + \tau\mathbf{I})^{-1}\mathbf{g}\| = \Delta$ 在 $\tau > -\lambda_{\min}(\mathbf{B})$ 上的根，其中左边随 $\tau$ 增大而严格减小。
 
-This scalar equation fails to have a root only in the degenerate *hard case*,
-when $\mathbf{g}$ is orthogonal to the eigenvectors associated with the
-smallest eigenvalue of $\mathbf{B}$ (explored in part d of exercise
-:exref:`ex_mdl-gradient-based-optimization-trust-region-saddle`). As we will
-see in :numref:`sec_mdl-constrained-optimization-duality`, the shift $\tau$
-is simply the Lagrange multiplier enforcing the constraint
-$\tfrac12\|\mathbf{p}\|^2 \le \tfrac12\Delta^2$.
+这条标量方程只有在退化的*困难情形*（hard case）下才没有根：当 $\mathbf{g}$ 与 $\mathbf{B}$ 最小特征值所对应的特征向量（eigenvector）正交时（练习 :exref:`ex_mdl-gradient-based-optimization-trust-region-saddle` 的 d 部分探讨这一点）。正如我们将在 :numref:`sec_mdl-constrained-optimization-duality` 看到的，移位 $\tau$ 不过就是强制约束 $\tfrac12\|\mathbf{p}\|^2 \le \tfrac12\Delta^2$ 的拉格朗日乘子（Lagrange multiplier）。
 
-Between iterations, the radius $\Delta_k$ adapts according to how accurately
-the model predicted the actual drop in $f$. After solving
-:eqref:`eq_mdl-opt-trust-region`, we form the ratio of actual decrease to
-predicted decrease:
+在迭代之间，半径 $\Delta_k$ 按模型预测 $f$ 实际下降的准确程度来调整。求解 :eqref:`eq_mdl-opt-trust-region` 之后，我们形成实际下降与预测下降之比：
 
 $$
 r_k=
@@ -564,35 +290,13 @@ r_k=
 $$
 :eqlabel:`eq_mdl-opt-trust-ratio`
 
-A ratio near $1$ indicates that the quadratic model matched the objective
-well. In the implementation below, we accept the step whenever $r_k > 0.1$.
-Independently, we shrink the radius to $\Delta \leftarrow \Delta/4$ whenever
-$r_k < \tfrac14$, and we double it when $r_k > \tfrac34$ and the step hit
-the boundary $\|\mathbf{p}_k\| = \Delta_k$.
+接近 $1$ 的比值表明二次模型与目标吻合得很好。在下面的实现里，只要 $r_k > 0.1$ 我们就接受这一步。独立地，只要 $r_k < \tfrac14$，我们就把半径缩到 $\Delta \leftarrow \Delta/4$；而当 $r_k > \tfrac34$ 并且这一步碰到边界 $\|\mathbf{p}_k\| = \Delta_k$ 时，我们把它加倍。
 
-### The Trust-Region Step at a Saddle
+### 鞍点处的信赖域步（The Trust-Region Step at a Saddle）
 
-Let us work out one trust-region step at $(0.5, 0.3)$ by hand with
-$\Delta = 0.5$. At this point $\mathbf{g} = (0.5, -0.296)$ and
-$\mathbf{B} = \mathrm{diag}(1, -0.955)$. Making
-$\mathbf{B} + \tau\mathbf{I}$ positive semidefinite requires
-$\tau \ge 0.955$, so $\tau = 0$ is impossible and the step must lie on the
-boundary of the ball. The optimality system gives
-$(1 + \tau)p_1 = -0.5$ and $(\tau - 0.955)p_2 = 0.296$ subject to
-$p_1^2 + p_2^2 = 0.25$, whose solution is $\tau \approx 1.60$ and
-$\mathbf{p} \approx (-0.19, 0.46)$. Moving to $(0.31, 0.76)$ lowers $f$ from
-$1.080$ to $0.771$. Because the model predicted a decrease of $0.316$ and
-the actual decrease is $0.309$, the ratio is $r = 0.98$, so the step is
-accepted and the radius doubles. Crucially, the trust-region step moves
-*away* from the saddle along the negative-curvature direction where the
-model drops, whereas the unconstrained Newton step $(-0.5, -0.31)$ marched
-straight toward it.
+让我们用手在 $(0.5, 0.3)$ 处以 $\Delta = 0.5$ 算出一步信赖域。在这一点 $\mathbf{g} = (0.5, -0.296)$ 且 $\mathbf{B} = \mathrm{diag}(1, -0.955)$。要使 $\mathbf{B} + \tau\mathbf{I}$ 半正定（positive semidefinite），需要 $\tau \ge 0.955$，因此 $\tau = 0$ 不可能，步必须落在球的边界上。最优性系统给出 $(1 + \tau)p_1 = -0.5$ 与 $(\tau - 0.955)p_2 = 0.296$，并受 $p_1^2 + p_2^2 = 0.25$ 约束，其解是 $\tau \approx 1.60$ 与 $\mathbf{p} \approx (-0.19, 0.46)$。移到 $(0.31, 0.76)$ 把 $f$ 从 $1.080$ 降到 $0.771$。因为模型预测下降 $0.316$，而实际下降是 $0.309$，比值是 $r = 0.98$，因此这一步被接受，半径加倍。关键在于，信赖域步沿模型下降的负曲率方向*离开*鞍点，而无约束牛顿步 $(-0.5, -0.31)$ 径直朝它走去。
 
-To see where this subproblem solution leads over several iterations, we first
-implement `tr_step(g, B, Delta)`, which returns the unconstrained Newton step
-when $\mathbf{B} \succ \mathbf{0}$ and $\|\mathbf{B}^{-1}\mathbf{g}\| \le \Delta$,
-and otherwise bisects on $\tau$ until
-$\|(\mathbf{B} + \tau\mathbf{I})^{-1}\mathbf{g}\| = \Delta$:
+要看这个子问题的解在若干次迭代上通向何处，我们先实现 `tr_step(g, B, Delta)`：当 $\mathbf{B} \succ \mathbf{0}$ 且 $\|\mathbf{B}^{-1}\mathbf{g}\| \le \Delta$ 时返回无约束牛顿步，否则对 $\tau$ 做二分（bisection），直到 $\|(\mathbf{B} + \tau\mathbf{I})^{-1}\mathbf{g}\| = \Delta$：
 
 ```{.python .input #mdl-gradient-based-optimization-the-trust-region-step-at-a-saddle-1}
 def tr_step(g, B, Delta):
@@ -609,10 +313,7 @@ def tr_step(g, B, Delta):
     return p, tau
 ```
 
-Starting from $\mathbf{x} = (0.5, 0.3)$ with $\Delta = 0.5$, we now run six
-trust-region iterations on $f_s$, printing the iterate, objective value, step
-norm $\|\mathbf{p}\|$, shift $\tau$, agreement ratio $r$, and radius $\Delta$
-at each step:
+从 $\mathbf{x} = (0.5, 0.3)$、$\Delta = 0.5$ 出发，我们现在在 $f_s$ 上运行六次信赖域迭代，在每一步印出迭代点、目标值、步范数 $\|\mathbf{p}\|$、移位 $\tau$、吻合比（agreement ratio） $r$ 以及半径 $\Delta$：
 
 ```{.python .input #mdl-gradient-based-optimization-the-trust-region-step-at-a-saddle-2}
 x, Delta = np.array([0.5, 0.3]), 0.5
@@ -632,136 +333,42 @@ for k in range(6):
 print(f'final x = ({x[0]:.4f}, {x[1]:.4f}),  f = {f_s(x):.4f}')
 ```
 
-The first row matches our hand calculation. The radius doubles from $0.5$ to
-$1$ and then to $2$, while the third step (with ratio $0.41$) is accepted
-without changing the radius. By the third iterate, $(0.18, 1.75)$, the
-algorithm has entered the basin where the Hessian is positive definite. From
-the next iterate on, the unconstrained Newton step fits inside the trust-region
-ball with $\tau = 0$, so the method seamlessly turns into Newton's method and
-converges quadratically to the minimum $(0, \pi)$ with $f = -1$. Six
-iterations are enough; :numref:`fig_mdl-opt-trust-region-saddle` contrasts
-both trajectories.
+第一行与我们的手算相符。半径从 $0.5$ 加倍到 $1$，再加倍到 $2$，而第三步（比值为 $0.41$）被接受但不改变半径。到第三个迭代点 $(0.18, 1.75)$，算法已经进入海森矩阵正定的吸引盆（basin）。从下一个迭代点起，无约束牛顿步以 $\tau = 0$ 落在信赖域球内，因此该方法无缝地变成牛顿法，并以二次速率收敛到极小值 $(0, \pi)$，那里 $f = -1$。六次迭代就够了；:numref:`fig_mdl-opt-trust-region-saddle` 对照两条轨迹。
 
-![Newton's method and a trust-region method from $(0.5,0.3)$ on $\tfrac12 x^2 + \cos y$, where the Hessian is $\mathrm{diag}(1,-0.96)$. (a) The local quadratic model forms a saddle surface: Newton's step moves to its stationary point, whereas minimizing the model over the ball of radius $\Delta = 0.5$ follows the negative-curvature direction away from the saddle. (b) Newton's method converges quadratically to the saddle $(0,0)$ with $f = 1$, while the trust-region method (shown with its initial radius) reaches the minimum $(0,\pi)$ with $f = -1$ in six steps as its radius expands through $0.5, 1, 2$.](../img/mdl-opt-trust-region-saddle.svg)
+![在 $\tfrac12 x^2 + \cos y$ 上从 $(0.5,0.3)$ 出发的牛顿法与信赖域方法，那里海森矩阵是 $\mathrm{diag}(1,-0.96)$。(a) 局部二次模型形成一张鞍面：牛顿步移到它的驻点，而在半径 $\Delta = 0.5$ 的球上极小化该模型，则沿负曲率方向离开鞍点。(b) 牛顿法以二次速率收敛到鞍点 $(0,0)$，那里 $f = 1$，而信赖域方法（以其初始半径示出）在半径经 $0.5, 1, 2$ 扩张的过程中，六步到达极小值 $(0,\pi)$，那里 $f = -1$。](../img/mdl-opt-trust-region-saddle.svg)
 :label:`fig_mdl-opt-trust-region-saddle`
 
-Solving the trust-region subproblem exactly requires factoring
-$\mathbf{B}_k + \tau\mathbf{I}$ for each trial value of $\tau$. Large-scale
-implementations instead solve it approximately using Hessian--vector
-products, each costing roughly the same as a single gradient evaluation
-(:numref:`sec_mdl-matrix-calculus-autodiff`). Even with that speedup, neither
-BFGS nor trust-region methods replace stochastic gradient descent on large,
-noisy deep learning objectives.
+精确求解信赖域子问题，需要对每一个试探的 $\tau$ 值分解 $\mathbf{B}_k + \tau\mathbf{I}$。大规模实现改为用海森–向量积（Hessian-vector product）近似求解它，每一次的代价大约与一次梯度求值相同（:numref:`sec_mdl-matrix-calculus-autodiff`）。即便有这项加速，BFGS 与信赖域方法都不能在大型、带噪声的深度学习目标上取代随机梯度下降（stochastic gradient descent, SGD）。
 
-The saddle of $\tfrac12 x^2 + \cos y$ has now tripped up two optimizers:
-gradient descent stalled at it from a start on the line $y = 0$, and Newton's
-method ran straight into it from a generic one. A
-trust region escapes, but only by checking each local model against the true
-objective. Yet there is a large class of functions where none of these
-precautions are needed: functions with no saddles, no spurious basins, and
-where every stationary point is a global minimum. Identifying those
-functions is the subject of :numref:`sec_mdl-convexity`.
+$\tfrac12 x^2 + \cos y$ 的鞍点现在已经绊倒了两个优化器：梯度下降从直线 $y = 0$ 上的起点在它那里停滞，牛顿法则从一个一般的起点径直跑进它。信赖域能够逃出，但只靠把每一个局部模型对照真正的目标来检查。然而有一大类函数并不需要这些预防：没有鞍点、没有虚假吸引盆、并且每一个驻点都是全局极小值（global minimum）的函数。识别那些函数是 :numref:`sec_mdl-convexity` 的主题。
 
-## Summary
+## 小结
 
-Newton's method minimizes a local quadratic model of $f$ at each iterate. It
-solves any positive definite quadratic in a single step regardless of the
-condition number, and near a minimizer with a positive definite,
-Lipschitz-continuous Hessian it squares the error at every iteration. That
-speed comes with two obstacles: each step requires $O(d^2)$ memory and
-$O(d^3)$ operations, far beyond what a neural network can afford, and the
-unconstrained step is attracted to saddle points just as strongly as to
-minima. BFGS avoids explicit second derivatives by reconstructing the inverse
-Hessian from past step and gradient differences, recovering it completely in
-$d$ steps on a $d$-dimensional quadratic. Trust-region methods make any
-quadratic model safe to use by confining each step to a ball, comparing the
-predicted and actual decreases in $f$, and expanding or shrinking the ball
-accordingly.
+牛顿法在每一个迭代点极小化 $f$ 的一个局部二次模型。它无论条件数如何，都用一步求解任何正定二次函数；在海森矩阵正定且 Lipschitz 连续（Lipschitz-continuous）的极小化点附近，它在每一次迭代把误差平方。这份速度带着两个障碍：每一步需要 $O(d^2)$ 的内存与 $O(d^3)$ 的运算，远超神经网络所能负担；并且无约束步被鞍点吸引的程度丝毫不亚于被极小值吸引。BFGS 通过从过去的步差与梯度差重建逆海森矩阵，避开显式的二阶导数，并在 $d$ 维二次函数上用 $d$ 步把它完全恢复。信赖域方法通过把每一步限制在一个球内、比较 $f$ 的预测下降与实际下降、并据此扩张或收缩该球，使任何二次模型都可以安全使用。
 
-## Exercises
+## 练习
 
-1. **Reparametrization and preconditioning.** Let $\mathbf{T}$ be an invertible
-   matrix and $h(\mathbf{y}) = f(\mathbf{T}\mathbf{y})$, so that
-   $\mathbf{x} = \mathbf{T}\mathbf{y}$ is a change of coordinates.
-    1. Express $\nabla h$ and $\nabla^2 h$ through the derivatives of $f$.
-       Show that Newton's iterates :eqref:`eq_mdl-opt-newton-step` for $h$,
-       started at $\mathbf{y}_0 = \mathbf{T}^{-1}\mathbf{x}_0$, satisfy
-       $\mathbf{y}_k = \mathbf{T}^{-1}\mathbf{x}_k$, where $\mathbf{x}_k$ are
-       Newton's iterates for $f$.
-    1. Run gradient descent with step $\eta$ on $h$ and map every iterate
-       back by $\mathbf{x}_k = \mathbf{T}\mathbf{y}_k$. Show that the mapped iterates
-       follow $\mathbf{x}_{k+1} = \mathbf{x}_k - \eta\, \mathbf{P}^{-1} \nabla f(\mathbf{x}_k)$
-       for a positive definite matrix $\mathbf{P}$, and find $\mathbf{P}$. By
-       problem :exref:`ex_mdl-gradient-based-optimization-show-that-is-de`b
-       this direction is the steepest one in the norm $\|\cdot\|_{\mathbf{P}}$.
-       What is $\|\mathbf{x}\|_{\mathbf{P}}$ in the coordinates $\mathbf{y}$?
-    1. For $f(\mathbf{x}) = \tfrac12\mathbf{x}^\top \mathbf{A}\,\mathbf{x}$ with
-       $\mathbf{A} = \mathrm{diag}(1, 1000)$, the $\kappa = 1000$ quadratic of the
-       Newton subsection, find a diagonal $\mathbf{T}$ for which gradient
-       descent on $h$ with $\eta = 1$ reaches the minimizer in one step. What
-       does constructing such a $\mathbf{T}$ require for a general positive
-       definite $\mathbf{A}$?
+1. **重参数化与预条件（Reparametrization and preconditioning）。** 设 $\mathbf{T}$ 是可逆矩阵，且 $h(\mathbf{y}) = f(\mathbf{T}\mathbf{y})$，从而 $\mathbf{x} = \mathbf{T}\mathbf{y}$ 是一次坐标变换（change of coordinates）。
+    1. 用 $f$ 的导数表出 $\nabla h$ 与 $\nabla^2 h$。证明：对 $h$ 从 $\mathbf{y}_0 = \mathbf{T}^{-1}\mathbf{x}_0$ 出发的牛顿迭代点 :eqref:`eq_mdl-opt-newton-step` 满足 $\mathbf{y}_k = \mathbf{T}^{-1}\mathbf{x}_k$，其中 $\mathbf{x}_k$ 是对 $f$ 的牛顿迭代点。
+    1. 对 $h$ 以步长 $\eta$ 运行梯度下降，并用 $\mathbf{x}_k = \mathbf{T}\mathbf{y}_k$ 把每一个迭代点映回去。证明映回后的迭代点遵循 $\mathbf{x}_{k+1} = \mathbf{x}_k - \eta\, \mathbf{P}^{-1} \nabla f(\mathbf{x}_k)$，其中 $\mathbf{P}$ 是正定矩阵，并求出 $\mathbf{P}$。由问题 :exref:`ex_mdl-gradient-based-optimization-show-that-is-de`b，这个方向是范数 $\|\cdot\|_{\mathbf{P}}$ 下的最速方向。在坐标 $\mathbf{y}$ 里，$\|\mathbf{x}\|_{\mathbf{P}}$ 是什么？
+    1. 对 $f(\mathbf{x}) = \tfrac12\mathbf{x}^\top \mathbf{A}\,\mathbf{x}$，其中 $\mathbf{A} = \mathrm{diag}(1, 1000)$，即牛顿小节里 $\kappa = 1000$ 的二次函数，找出一个对角的 $\mathbf{T}$，使得对 $h$ 以 $\eta = 1$ 做梯度下降一步到达极小化点。对一般的正定 $\mathbf{A}$，构造这样的 $\mathbf{T}$ 需要什么？
    :exlabel:`ex_mdl-gradient-based-optimization-newton-show-that-any`
 
-1. [code] **BFGS on a quadratic.** ● Let
-   $f(\mathbf{x}) = \tfrac12\mathbf{x}^\top\mathbf{A}\mathbf{x} - \mathbf{b}^\top\mathbf{x}$
-   with $\mathbf{A}$ positive definite, and run BFGS
-   :eqref:`eq_mdl-opt-bfgs` with exact line searches from
-   $\mathbf{M}_0 = \mathbf{I}$.
-    1. Show that an exact line search along $\mathbf{p}_k$ gives
-       $\nabla f(\mathbf{x}_{k+1})^\top\mathbf{p}_k = 0$, and that
-       $\mathbf{y}_k = \mathbf{A}\mathbf{s}_k$.
-    1. Show the hereditary property: if $\mathbf{M}_k\mathbf{y}_j = \mathbf{s}_j$
-       for all $j < k$ and the steps $\mathbf{s}_0, \ldots, \mathbf{s}_{k-1}$,
-       $\mathbf{s}_k$ are $\mathbf{A}$-conjugate, then
-       $\mathbf{M}_{k+1}\mathbf{y}_j = \mathbf{s}_j$ for all $j \le k$. (Hint:
-       $\mathbf{s}_j^\top\mathbf{y}_k = \mathbf{s}_j^\top\mathbf{A}\mathbf{s}_k = 0$
-       for $j < k$.) Conclude that after $d$ linearly independent steps
-       $\mathbf{M}_d\mathbf{A} = \mathbf{I}$.
-    1. Run the BFGS loop of the text in $d = 6$ dimensions, on a randomly
-       rotated quadratic with eigenvalues from $1$ to $1000$. Print
-       $\max_{j \le k}\|\mathbf{M}_{k+1}\mathbf{y}_j - \mathbf{s}_j\|$
-       after each step, and confirm that it stays at rounding level and that
-       $\mathbf{M}_6 = \mathbf{A}^{-1}$. How far from the minimizer is
-       gradient descent at its best fixed step after the same six
-       gradients?
-    1. The symmetric rank-one update
-       $\mathbf{M}_{k+1} = \mathbf{M}_k + \frac{(\mathbf{s} - \mathbf{M}_k\mathbf{y})(\mathbf{s} - \mathbf{M}_k\mathbf{y})^\top}{(\mathbf{s} - \mathbf{M}_k\mathbf{y})^\top\mathbf{y}}$
-       also satisfies the secant equation. Show by a $2 \times 2$ example that
-       it need not stay positive definite even when $\mathbf{y}^\top\mathbf{s} > 0$,
-       and say which of the two checks in the text fails for it.
+1. [code] **二次函数上的 BFGS（BFGS on a quadratic）。** ● 设 $f(\mathbf{x}) = \tfrac12\mathbf{x}^\top\mathbf{A}\mathbf{x} - \mathbf{b}^\top\mathbf{x}$，其中 $\mathbf{A}$ 正定，并从 $\mathbf{M}_0 = \mathbf{I}$ 出发、以精确线搜索运行 BFGS :eqref:`eq_mdl-opt-bfgs`。
+    1. 证明沿 $\mathbf{p}_k$ 的精确线搜索给出 $\nabla f(\mathbf{x}_{k+1})^\top\mathbf{p}_k = 0$，并且 $\mathbf{y}_k = \mathbf{A}\mathbf{s}_k$。
+    1. 证明遗传性质（hereditary property）：若对所有 $j < k$ 有 $\mathbf{M}_k\mathbf{y}_j = \mathbf{s}_j$，并且步 $\mathbf{s}_0, \ldots, \mathbf{s}_{k-1}$、$\mathbf{s}_k$ 是 $\mathbf{A}$-共轭的，则对所有 $j \le k$ 有 $\mathbf{M}_{k+1}\mathbf{y}_j = \mathbf{s}_j$。（提示：对 $j < k$ 有 $\mathbf{s}_j^\top\mathbf{y}_k = \mathbf{s}_j^\top\mathbf{A}\mathbf{s}_k = 0$。）由此得出：在 $d$ 个线性无关（linearly independent）的步之后，$\mathbf{M}_d\mathbf{A} = \mathbf{I}$。
+    1. 在 $d = 6$ 维上运行正文的 BFGS 循环，对象是一块特征值从 $1$ 到 $1000$ 的随机旋转二次函数。在每一步之后印出 $\max_{j \le k}\|\mathbf{M}_{k+1}\mathbf{y}_j - \mathbf{s}_j\|$，确认它停留在舍入水平，并且 $\mathbf{M}_6 = \mathbf{A}^{-1}$。在同样六次梯度之后，处于其最佳固定步长的梯度下降离极小化点有多远？
+    1. 对称秩一更新（symmetric rank-one update） $\mathbf{M}_{k+1} = \mathbf{M}_k + \frac{(\mathbf{s} - \mathbf{M}_k\mathbf{y})(\mathbf{s} - \mathbf{M}_k\mathbf{y})^\top}{(\mathbf{s} - \mathbf{M}_k\mathbf{y})^\top\mathbf{y}}$ 也满足割线方程。用一个 $2 \times 2$ 的例子说明，即便 $\mathbf{y}^\top\mathbf{s} > 0$，它也不必保持正定，并说出正文里的两项检验中哪一项对它失败。
    :exlabel:`ex_mdl-gradient-based-optimization-bfgs-quadratic`
 
-1. [code] **Trust region at a saddle.** ● Consider the model
-   $m(\mathbf{p}) = \mathbf{g}^\top\mathbf{p} + \tfrac12\mathbf{p}^\top\mathbf{B}\mathbf{p}$
-   with $\mathbf{B} = \mathrm{diag}(1, -1)$ and
-   $\mathbf{g} = (\tfrac12, -\tfrac{3}{10})$.
-    1. Show that $m$ is unbounded below on $\mathbb{R}^2$ and that the Newton
-       point $-\mathbf{B}^{-1}\mathbf{g} = (-\tfrac12, -\tfrac{3}{10})$ is a
-       saddle of $m$, not a minimum.
-    1. Prove that the conditions of the subproblem proposition are
-       sufficient: if $(\mathbf{B} + \tau\mathbf{I})\mathbf{p} = -\mathbf{g}$
-       with $\tau \ge 0$, $\mathbf{B} + \tau\mathbf{I} \succeq \mathbf{0}$, and
-       $\tau(\Delta - \|\mathbf{p}\|) = 0$, then every $\|\mathbf{q}\| \le \Delta$
-       satisfies
-       $m(\mathbf{q}) \ge m(\mathbf{p}) + \tfrac{\tau}{2}(\|\mathbf{p}\|^2 - \|\mathbf{q}\|^2) \ge m(\mathbf{p})$.
-       (Hint: expand $m(\mathbf{q}) - m(\mathbf{p})$ around $\mathbf{p}$ and use
-       $\mathbf{g} = -(\mathbf{B} + \tau\mathbf{I})\mathbf{p}$.)
-    1. For $\Delta = \tfrac12$ find $\tau \ge 1$ by bisection on
-       $\|(\mathbf{B} + \tau\mathbf{I})^{-1}\mathbf{g}\| = \Delta$ (the answer
-       is $\tau \approx 1.65$, $\mathbf{p} \approx (-0.19, 0.46)$), and check
-       that the step increases the coordinate with negative curvature while
-       the Newton step decreases it.
-    1. Replace $\mathbf{g}$ by $(\tfrac12, 0)$. Show that
-       $\|(\mathbf{B} + \tau\mathbf{I})^{-1}\mathbf{g}\| = \tfrac12/(1 + \tau) \le \tfrac14$
-       for all $\tau > 1$, so the boundary equation has no solution with
-       $\tau > 1$. Find the minimizers on the ball directly (they have
-       $\tau = 1$ and $p_2 = \pm\sqrt{\Delta^2 - p_1^2}$), and explain in one
-       sentence what the ball does with a direction of negative curvature that
-       the gradient does not see.
+1. [code] **鞍点处的信赖域（Trust region at a saddle）。** ● 考虑模型 $m(\mathbf{p}) = \mathbf{g}^\top\mathbf{p} + \tfrac12\mathbf{p}^\top\mathbf{B}\mathbf{p}$，其中 $\mathbf{B} = \mathrm{diag}(1, -1)$ 且 $\mathbf{g} = (\tfrac12, -\tfrac{3}{10})$。
+    1. 证明 $m$ 在 $\mathbb{R}^2$ 上下方无界，并且牛顿点 $-\mathbf{B}^{-1}\mathbf{g} = (-\tfrac12, -\tfrac{3}{10})$ 是 $m$ 的鞍点，而不是极小值。
+    1. 证明子问题命题的条件是充分的：若 $(\mathbf{B} + \tau\mathbf{I})\mathbf{p} = -\mathbf{g}$，并且 $\tau \ge 0$、$\mathbf{B} + \tau\mathbf{I} \succeq \mathbf{0}$、$\tau(\Delta - \|\mathbf{p}\|) = 0$，则每一个 $\|\mathbf{q}\| \le \Delta$ 都满足 $m(\mathbf{q}) \ge m(\mathbf{p}) + \tfrac{\tau}{2}(\|\mathbf{p}\|^2 - \|\mathbf{q}\|^2) \ge m(\mathbf{p})$。（提示：在 $\mathbf{p}$ 附近展开 $m(\mathbf{q}) - m(\mathbf{p})$，并使用 $\mathbf{g} = -(\mathbf{B} + \tau\mathbf{I})\mathbf{p}$。）
+    1. 对 $\Delta = \tfrac12$，通过对 $\|(\mathbf{B} + \tau\mathbf{I})^{-1}\mathbf{g}\| = \Delta$ 做二分求出 $\tau \ge 1$（答案是 $\tau \approx 1.65$，$\mathbf{p} \approx (-0.19, 0.46)$），并检查这一步增大带负曲率的坐标，而牛顿步减小它。
+    1. 把 $\mathbf{g}$ 换成 $(\tfrac12, 0)$。证明对所有 $\tau > 1$ 有 $\|(\mathbf{B} + \tau\mathbf{I})^{-1}\mathbf{g}\| = \tfrac12/(1 + \tau) \le \tfrac14$，因此边界方程没有满足 $\tau > 1$ 的解。直接求出球上的极小化点（它们有 $\tau = 1$ 与 $p_2 = \pm\sqrt{\Delta^2 - p_1^2}$），并用一句话说明：球对梯度看不见的负曲率方向做了什么。
    :exlabel:`ex_mdl-gradient-based-optimization-trust-region-saddle`
 
-[Discussions](https://d2l.discourse.group/t/36879)
+[讨论](https://d2l.discourse.group/t/36879)
 
 <!-- slides -->
 
@@ -769,20 +376,20 @@ accordingly.
 ::: {.cover}
 [Dive into Deep Learning · §35.2]{.kicker}
 
-Curvature Methods: Newton, Quasi-Newton, and Trust Regions<br>**Newton's step · affine invariance · quadratic convergence · BFGS · trust-region subproblem**
+曲率方法：牛顿法、拟牛顿法与信赖域（Curvature Methods: Newton, Quasi-Newton, and Trust Regions）<br>**牛顿步 · 仿射不变 · 二次收敛 · BFGS · 信赖域子问题**
 :::
 :::
 
-::: {.slide title="Respecting Curvature vs. Modeling Curvature"}
-[Motivation]{.kicker}
+::: {.slide title="尊重曲率与建模曲率（Respecting Curvature vs. Modeling Curvature）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-On $f(\mathbf{x}) = \tfrac12(x_1^2 + 1000\,x_2^2)$ from $(1, 1)$, modeling curvature transforms the iteration count:
+在 $f(\mathbf{x}) = \tfrac12(x_1^2 + 1000\,x_2^2)$ 上从 $(1, 1)$ 出发，建模曲率改变了迭代次数：
 
-- **Gradient Descent ($6{,}908$ steps):** Uses a single scalar ceiling $L = 1000$, so the steep axis caps $\eta < 2/L$ while the flat axis crawls.
-- **Heavy-Ball Momentum ($315$ steps):** Uses $\mu = 1, L = 1000$ to equalize mode decay to $\sqrt{\kappa}$.
-- **Newton's Method ($1$ step):** Uses the full Hessian $\nabla^2 f = \mathrm{diag}(1, 1000)$ to rescale each coordinate by its exact curvature.
+- **梯度下降（$6{,}908$ 步）：** 使用单独一个标量上限 $L = 1000$，因此陡轴把 $\eta$ 限制在 $\eta < 2/L$，而平轴只能爬行。
+- **重球动量（heavy-ball momentum）（$315$ 步）：** 使用 $\mu = 1, L = 1000$，把模态衰减拉齐到 $\sqrt{\kappa}$。
+- **牛顿法（$1$ 步）：** 使用完整的海森矩阵 $\nabla^2 f = \mathrm{diag}(1, 1000)$，按每个坐标的精确曲率重新缩放它。
 :::
 
 ::: {.col .fig .big}
@@ -791,17 +398,17 @@ On $f(\mathbf{x}) = \tfrac12(x_1^2 + 1000\,x_2^2)$ from $(1, 1)$, modeling curva
 :::
 :::
 
-::: {.slide title="The Second-Order Taylor Model and Newton Step"}
-[Newton's Method]{.kicker}
+::: {.slide title="二阶泰勒模型与牛顿步（The Second-Order Taylor Model and Newton Step）"}
+[牛顿法]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-**Newton's method** minimizes the local quadratic Taylor approximation $m_k(\mathbf{p})$ around $\mathbf{x}_k$:
+**牛顿法**在 $\mathbf{x}_k$ 附近极小化局部二次泰勒近似 $m_k(\mathbf{p})$：
 
 $$m_k(\mathbf{p}) = f(\mathbf{x}_k) + \mathbf{g}_k^\top \mathbf{p} + \tfrac12\,\mathbf{p}^\top \nabla^2 f(\mathbf{x}_k)\,\mathbf{p}$$
 
-- **Unique bowl minimum:** When $\nabla^2 f(\mathbf{x}_k) \succ \mathbf{0}$, setting $\nabla m_k(\mathbf{p}) = \mathbf{0}$ yields $\mathbf{x}_{k+1} = \mathbf{x}_k - (\nabla^2 f(\mathbf{x}_k))^{-1}\nabla f(\mathbf{x}_k)$.
-- **Natural unit step:** The inverse Hessian automatically sets both the direction and the physical units of the step ($\eta = 1$).
+- **唯一的碗底极小值：** 当 $\nabla^2 f(\mathbf{x}_k) \succ \mathbf{0}$ 时，令 $\nabla m_k(\mathbf{p}) = \mathbf{0}$ 得到 $\mathbf{x}_{k+1} = \mathbf{x}_k - (\nabla^2 f(\mathbf{x}_k))^{-1}\nabla f(\mathbf{x}_k)$。
+- **自然的单位步：** 逆海森矩阵自动设定步的方向与物理单位（$\eta = 1$）。
 :::
 
 ::: {.col .fig}
@@ -810,16 +417,16 @@ $$m_k(\mathbf{p}) = f(\mathbf{x}_k) + \mathbf{g}_k^\top \mathbf{p} + \tfrac12\,\
 :::
 :::
 
-::: {.slide title="Preconditioned Steepest Descent and Geometry"}
-[Newton's Method]{.kicker}
+::: {.slide title="预条件最速下降与几何（Preconditioned Steepest Descent and Geometry）"}
+[牛顿法]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-For any symmetric positive-definite preconditioner $\mathbf{P} \succ \mathbf{0}$, the step $\mathbf{d} = -\mathbf{P}^{-1}\nabla f(\mathbf{x})$ is steepest descent in the Mahalanobis norm $\|\mathbf{d}\|_{\mathbf{P}} = \sqrt{\mathbf{d}^\top \mathbf{P}\mathbf{d}}$:
+对任何对称正定预条件子 $\mathbf{P} \succ \mathbf{0}$，步 $\mathbf{d} = -\mathbf{P}^{-1}\nabla f(\mathbf{x})$ 是 Mahalanobis 范数（Mahalanobis norm） $\|\mathbf{d}\|_{\mathbf{P}} = \sqrt{\mathbf{d}^\top \mathbf{P}\mathbf{d}}$ 下的最速下降：
 
 $$\nabla f(\mathbf{x})^\top \mathbf{d} = -\nabla f(\mathbf{x})^\top \mathbf{P}^{-1}\nabla f(\mathbf{x}) < 0$$
 
-- **Unifies optimization families:** $\mathbf{P} = \mathbf{I}$ recovers GD; diagonal $\mathbf{P}$ gives AdaGrad/Adam; $\mathbf{P} = \nabla^2 f(\mathbf{x}_k)$ gives Newton's method.
+- **统一各优化家族：** $\mathbf{P} = \mathbf{I}$ 恢复梯度下降；对角的 $\mathbf{P}$ 给出 AdaGrad/Adam；$\mathbf{P} = \nabla^2 f(\mathbf{x}_k)$ 给出牛顿法。
 :::
 
 ::: {.col .fig}
@@ -828,16 +435,16 @@ $$\nabla f(\mathbf{x})^\top \mathbf{d} = -\nabla f(\mathbf{x})^\top \mathbf{P}^{
 :::
 :::
 
-::: {.slide title="Affine Invariance Eliminates the Condition Number"}
-[Newton's Method]{.kicker}
+::: {.slide title="仿射不变消去条件数（Affine Invariance Eliminates the Condition Number）"}
+[牛顿法]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-Under any invertible coordinate change $\mathbf{x} = \mathbf{T}\mathbf{y}$ with $h(\mathbf{y}) = f(\mathbf{T}\mathbf{y})$, the gradient and Hessian transform as $\nabla h = \mathbf{T}^\top \nabla f$ and $\nabla^2 h = \mathbf{T}^\top \nabla^2 f\,\mathbf{T}$, so:
+在任何可逆坐标变换 $\mathbf{x} = \mathbf{T}\mathbf{y}$ 之下，其中 $h(\mathbf{y}) = f(\mathbf{T}\mathbf{y})$，梯度与海森矩阵按 $\nabla h = \mathbf{T}^\top \nabla f$ 与 $\nabla^2 h = \mathbf{T}^\top \nabla^2 f\,\mathbf{T}$ 变换，因此：
 
 $$\mathbf{T}\mathbf{y}_{k+1} = \mathbf{x}_k - \big(\nabla^2 f(\mathbf{x}_k)\big)^{-1}\nabla f(\mathbf{x}_k) = \mathbf{x}_{k+1}$$
 
-- **Complete $\kappa$-invariance:** Because $\mathbf{T} = \mathbf{A}^{-1/2}$ maps any elongated quadratic valley $\tfrac12\mathbf{x}^\top\mathbf{A}\mathbf{x}$ into an isotropic sphere ($\kappa = 1$), Newton's trajectory is completely blind to the condition number.
+- **完全的 $\kappa$ 不变性：** 因为 $\mathbf{T} = \mathbf{A}^{-1/2}$ 把任何拉长的二次山谷 $\tfrac12\mathbf{x}^\top\mathbf{A}\mathbf{x}$ 映成各向同性（isotropic）的球（$\kappa = 1$），牛顿轨迹对条件数完全视而不见。
 :::
 
 ::: {.col .fig}
@@ -846,29 +453,29 @@ $$\mathbf{T}\mathbf{y}_{k+1} = \mathbf{x}_k - \big(\nabla^2 f(\mathbf{x}_k)\big)
 :::
 :::
 
-::: {.slide title="Local Quadratic Convergence: Error Decomposition"}
-[Convergence Proof]{.kicker}
+::: {.slide title="局部二次收敛：误差分解（Local Quadratic Convergence: Error Decomposition）"}
+[收敛证明]{.kicker}
 
-Near a non-quadratic minimizer $\mathbf{x}^\star$ where $\nabla f(\mathbf{x}^\star) = \mathbf{0}$, how rapidly does the error $\mathbf{e}_k = \mathbf{x}_k - \mathbf{x}^\star$ shrink?
+在非二次极小化点 $\mathbf{x}^\star$ 附近，那里 $\nabla f(\mathbf{x}^\star) = \mathbf{0}$，误差 $\mathbf{e}_k = \mathbf{x}_k - \mathbf{x}^\star$ 缩小得有多快？
 
-- **Step 1: Express the new error via the Hessian at $\mathbf{x}_k$:** Subtract $\mathbf{x}^\star$ from the Newton update and factor out $(\nabla^2 f_k)^{-1}$:
+- **第 1 步：用 $\mathbf{x}_k$ 处的海森矩阵表出新误差：** 从牛顿更新中减去 $\mathbf{x}^\star$，并提出 $(\nabla^2 f_k)^{-1}$：
   $$\mathbf{e}_{k+1} = \mathbf{e}_k - (\nabla^2 f_k)^{-1}\mathbf{g}_k = (\nabla^2 f_k)^{-1}\Big[\nabla^2 f_k\,\mathbf{e}_k - \big(\nabla f(\mathbf{x}_k) - \nabla f(\mathbf{x}^\star)\big)\Big]$$
-- **Step 2: Apply the fundamental theorem of calculus:** Write the gradient difference as an integral of the Hessian along the segment $\mathbf{x}^\star + t\mathbf{e}_k$:
+- **第 2 步：应用微积分基本定理：** 把梯度差写成海森矩阵沿线段 $\mathbf{x}^\star + t\mathbf{e}_k$ 的积分：
   $$\nabla f(\mathbf{x}_k) - \nabla f(\mathbf{x}^\star) = \int_0^1 \nabla^2 f(\mathbf{x}^\star + t\mathbf{e}_k)\,\mathbf{e}_k\,dt$$
-- **Step 3: Combine inside the integral:** The bracketed residual is $\int_0^1 \big[\nabla^2 f(\mathbf{x}_k) - \nabla^2 f(\mathbf{x}^\star + t\mathbf{e}_k)\big]\mathbf{e}_k\,dt$.
+- **第 3 步：在积分内部合并：** 括号里的残差是 $\int_0^1 \big[\nabla^2 f(\mathbf{x}_k) - \nabla^2 f(\mathbf{x}^\star + t\mathbf{e}_k)\big]\mathbf{e}_k\,dt$。
 :::
 
-::: {.slide title="Local Quadratic Convergence: Doubling Digits"}
-[Convergence Proof]{.kicker}
+::: {.slide title="局部二次收敛：数字翻倍（Local Quadratic Convergence: Doubling Digits）"}
+[收敛证明]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-When $\nabla^2 f(\mathbf{x}) \succeq \mu\mathbf{I}$ and $\nabla^2 f$ is $L_2$-Lipschitz near $\mathbf{x}^\star$, the integral residual is at most $\tfrac{L_2}{2}\|\mathbf{e}_k\|^2$:
+当 $\nabla^2 f(\mathbf{x}) \succeq \mu\mathbf{I}$ 且 $\nabla^2 f$ 在 $\mathbf{x}^\star$ 附近是 $L_2$-Lipschitz 时，积分残差至多为 $\tfrac{L_2}{2}\|\mathbf{e}_k\|^2$：
 
 $$\|\mathbf{e}_{k+1}\| \le \frac{L_2}{2\mu}\,\|\mathbf{e}_k\|^2$$
 
-- **Doubling accurate digits:** Once the scaled error $\frac{L_2}{2\mu}\|\mathbf{e}_k\| < 10^{-1}$, each Newton step squares the error ($10^{-1} \to 10^{-2} \to 10^{-4} \to 10^{-8} \to 10^{-16}$).
-- **Damped Newton:** Far from $\mathbf{x}^\star$, Armijo backtracking along $\mathbf{p}_k$ ensures descent and automatically accepts $\alpha_k = 1$ near $\mathbf{x}^\star$.
+- **准确数字翻倍：** 一旦缩放误差 $\frac{L_2}{2\mu}\|\mathbf{e}_k\| < 10^{-1}$，每一步牛顿法都把误差平方（$10^{-1} \to 10^{-2} \to 10^{-4} \to 10^{-8} \to 10^{-16}$）。
+- **阻尼牛顿法：** 远离 $\mathbf{x}^\star$ 时，沿 $\mathbf{p}_k$ 的 Armijo 回溯保证下降，并在 $\mathbf{x}^\star$ 附近自动接受 $\alpha_k = 1$。
 :::
 
 ::: {.col .fig}
@@ -877,25 +484,25 @@ $$\|\mathbf{e}_{k+1}\| \le \frac{L_2}{2\mu}\,\|\mathbf{e}_k\|^2$$
 :::
 :::
 
-::: {.slide title="Newton's Method on Valleys and Logistic Loss"}
-[Empirical Verification]{.kicker}
+::: {.slide title="山谷与逻辑损失上的牛顿法（Newton's Method on Valleys and Logistic Loss）"}
+[实证验证]{.kicker}
 
-We test Newton's method on the $\kappa = 1000$ quadratic $\mathrm{diag}(1, 1000)$ and on $\ell_2$-regularized logistic regression ($n = 200$ examples, $d = 5$ weights, $\nu = 0.1$):
+我们在 $\kappa = 1000$ 的二次函数 $\mathrm{diag}(1, 1000)$ 上，以及在 $\ell_2$ 正则化逻辑回归（$n = 200$ 个样本，$d = 5$ 个权重，$\nu = 0.1$）上检验牛顿法：
 
 @!gradient-based-optimization-newton
 
-- On the $\kappa = 1000$ valley, $1$ Newton step replaces $6{,}908$ gradient descent steps.
-- On the non-quadratic logistic loss, $\|\nabla f\|$ squares at each step ($10^{-1}$ $\to$ $10^{-2}$ $\to$ $10^{-3}$ $\to$ $10^{-6}$ $\to$ $10^{-11}$ $\to$ $10^{-17}$), matching $4{,}000$ gradient descent steps in $6$ linear solves.
+- 在 $\kappa = 1000$ 的山谷上，$1$ 步牛顿法取代 $6{,}908$ 步梯度下降。
+- 在非二次的逻辑损失上，$\|\nabla f\|$ 每步被平方（$10^{-1}$ $\to$ $10^{-2}$ $\to$ $10^{-3}$ $\to$ $10^{-6}$ $\to$ $10^{-11}$ $\to$ $10^{-17}$），用 $6$ 次线性求解匹配 $4{,}000$ 步梯度下降。
 :::
 
-::: {.slide title="Why Exact Newton Fails at Deep Learning Scale"}
-[Computational Cost]{.kicker}
+::: {.slide title="精确牛顿法为何在深度学习规模上失败（Why Exact Newton Fails at Deep Learning Scale）"}
+[计算代价]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Quadratic memory & cubic compute:** Storing $\nabla^2 f(\mathbf{x}_k)$ costs $O(d^2)$ memory and solving $(\nabla^2 f_k)\mathbf{p}_k = -\mathbf{g}_k$ costs $O(d^3)$ FLOPs per step.
-- **Scale wall:** Manageable for a $d = 10^4$ linear layer ($400\text{ MB}$), but a $d = 10^8$ ConvNet/ViT requires $40\text{ PB}$ and a $d = 10^{11}$ LLM requires $10^{33}\text{ FLOPs}$.
-- **Remedy:** Low-memory quasi-Newton updates (L-BFGS) and diagonal/Kronecker preconditioners.
+- **二次内存与三次计算：** 存储 $\nabla^2 f(\mathbf{x}_k)$ 花费 $O(d^2)$ 内存，求解 $(\nabla^2 f_k)\mathbf{p}_k = -\mathbf{g}_k$ 每步花费 $O(d^3)$ 次浮点运算（FLOP）。
+- **规模之墙：** 对 $d = 10^4$ 的线性层尚可应付（$400\text{ MB}$），但 $d = 10^8$ 的 ConvNet/ViT 需要 $40\text{ PB}$，$d = 10^{11}$ 的 LLM 需要 $10^{33}\text{ FLOPs}$。
+- **补救：** 低内存拟牛顿更新（L-BFGS）以及对角/Kronecker 预条件子。
 :::
 
 ::: {.col .fig .big}
@@ -904,16 +511,16 @@ We test Newton's method on the $\kappa = 1000$ quadratic $\mathrm{diag}(1, 1000)
 :::
 :::
 
-::: {.slide title="Saddle-Point Attraction on Nonconvex Surfaces"}
-[Nonconvex Pitfalls]{.kicker}
+::: {.slide title="非凸曲面上的鞍点吸引（Saddle-Point Attraction on Nonconvex Surfaces）"}
+[非凸陷阱]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-Because Newton jumps to $\nabla m_k(\mathbf{p}) = \mathbf{0}$, it is attracted to saddles and maxima whenever $\nabla^2 f$ has negative eigenvalues:
+因为牛顿法跳到 $\nabla m_k(\mathbf{p}) = \mathbf{0}$，每当 $\nabla^2 f$ 有负特征值时，它就被鞍点与极大值吸引：
 
 $$y_{k+1} = y_k - \frac{-\sin y_k}{-\cos y_k} = y_k - \tan y_k \approx -\frac{y_k^3}{3}$$
 
-- **Wrong-way step:** On $f(x,y) = \tfrac12 x^2 + \cos y$ at $(0.5, 0.3)$, dividing $-\sin y$ by $f_{yy} = -\cos y < 0$ flips the update sign and pulls Newton uphill into the saddle $(0, 0)$.
+- **走错方向的一步：** 在 $f(x,y) = \tfrac12 x^2 + \cos y$ 上的 $(0.5, 0.3)$ 处，把 $-\sin y$ 除以 $f_{yy} = -\cos y < 0$ 会翻转更新的符号，把牛顿法拉上坡、进入鞍点 $(0, 0)$。
 :::
 
 ::: {.col .fig}
@@ -922,28 +529,28 @@ $$y_{k+1} = y_k - \frac{-\sin y_k}{-\cos y_k} = y_k - \tan y_k \approx -\frac{y_
 :::
 :::
 
-::: {.slide title="Newton vs. Gradient Descent Near a Saddle"}
-[Nonconvex Pitfalls]{.kicker}
+::: {.slide title="鞍点附近的牛顿法与梯度下降（Newton vs. Gradient Descent Near a Saddle）"}
+[非凸陷阱]{.kicker}
 
-Starting both methods at $(0.5, 0.3)$ on $f(x, y) = \tfrac12 x^2 + \cos y$ shows how a richer local model can converge to a worse stationary point:
+两种方法都从 $f(x, y) = \tfrac12 x^2 + \cos y$ 上的 $(0.5, 0.3)$ 出发，说明更丰富的局部模型如何收敛到更差的驻点：
 
 @!mdl-gradient-based-optimization-newton-s-method-1
 
 ::: {.d2l-note .warn}
-Newton's method is pulled into the saddle $(0, 0)$ with $f = 1$ in three steps, whereas gradient descent ($\eta = 1$) follows the negative gradient downhill to the global minimum $(0, \pi)$ with $f = -1$.
+牛顿法三步被拉进鞍点 $(0, 0)$，那里 $f = 1$，而梯度下降（$\eta = 1$）沿负梯度下坡，到达全局极小值 $(0, \pi)$，那里 $f = -1$。
 :::
 :::
 
-::: {.slide title="Inferring Curvature from Gradients: Secant Rule"}
-[Quasi-Newton Methods]{.kicker}
+::: {.slide title="从梯度推断曲率：割线法则（Inferring Curvature from Gradients: Secant Rule）"}
+[拟牛顿法]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-In 1D, the **secant method** estimates $f''(x_k)$ from the last two gradients:
+在一维上，**割线法**从最后两个梯度估计 $f''(x_k)$：
 
 $$h_k = \frac{f'(x_k) - f'(x_{k-1})}{x_k - x_{k-1}}, \qquad x_{k+1} = x_k - \frac{f'(x_k)}{h_k}$$
 
-- **Superlinear convergence:** Errors obey $e_{k+1} \approx C e_k e_{k-1}$, multiplying accurate digits by the golden ratio $\approx 1.618$ per step using only first derivatives.
+- **超线性收敛（superlinear convergence）：** 误差服从 $e_{k+1} \approx C e_k e_{k-1}$，仅用一阶导数，每步把准确数字乘以黄金比（golden ratio） $\approx 1.618$。
 :::
 
 ::: {.col .fig}
@@ -952,30 +559,30 @@ $$h_k = \frac{f'(x_k) - f'(x_{k-1})}{x_k - x_{k-1}}, \qquad x_{k+1} = x_k - \fra
 :::
 :::
 
-::: {.slide title="The Multivariate Secant Equation and BFGS"}
-[Quasi-Newton Methods]{.kicker}
+::: {.slide title="多元割线方程与 BFGS（The Multivariate Secant Equation and BFGS）"}
+[拟牛顿法]{.kicker}
 
-In $d$ dimensions, a **quasi-Newton method** maintains a symmetric positive-definite approximation $\mathbf{M}_k \approx (\nabla^2 f(\mathbf{x}_k))^{-1}$ and updates it from the observed step and gradient difference:
+在 $d$ 维中，一种**拟牛顿方法**维持对称正定近似 $\mathbf{M}_k \approx (\nabla^2 f(\mathbf{x}_k))^{-1}$，并从观测到的步与梯度差来更新它：
 
 $$\mathbf{s}_k = \mathbf{x}_{k+1} - \mathbf{x}_k, \qquad \mathbf{y}_k = \nabla f(\mathbf{x}_{k+1}) - \nabla f(\mathbf{x}_k)$$
 
-- **The secant equation:** On a quadratic $\tfrac12\mathbf{x}^\top\mathbf{A}\mathbf{x}$, $\mathbf{y}_k = \mathbf{A}\mathbf{s}_k$, so we require $\mathbf{M}_{k+1}$ to map $\mathbf{y}_k$ back to $\mathbf{s}_k$:
+- **割线方程：** 在二次函数 $\tfrac12\mathbf{x}^\top\mathbf{A}\mathbf{x}$ 上，$\mathbf{y}_k = \mathbf{A}\mathbf{s}_k$，因此我们要求 $\mathbf{M}_{k+1}$ 把 $\mathbf{y}_k$ 映回 $\mathbf{s}_k$：
   $$\mathbf{M}_{k+1}\,\mathbf{y}_k = \mathbf{s}_k$$
-- **The BFGS update:** Because $d$ equations cannot uniquely determine a $d \times d$ symmetric matrix, **BFGS** selects the symmetric matrix closest to $\mathbf{M}_k$ (in a weighted Frobenius norm) that satisfies $\mathbf{M}_{k+1}\mathbf{y}_k = \mathbf{s}_k$:
+- **BFGS 更新：** 因为 $d$ 个方程不能唯一确定一块 $d \times d$ 对称矩阵，**BFGS** 选取满足 $\mathbf{M}_{k+1}\mathbf{y}_k = \mathbf{s}_k$、并且（在加权 Frobenius 范数下）最接近 $\mathbf{M}_k$ 的对称矩阵：
   $$\mathbf{M}_{k+1} = \big(\mathbf{I} - \gamma_k\mathbf{s}_k\mathbf{y}_k^\top\big)\,\mathbf{M}_k\,\big(\mathbf{I} - \gamma_k\mathbf{y}_k\mathbf{s}_k^\top\big) + \gamma_k\mathbf{s}_k\mathbf{s}_k^\top, \qquad \gamma_k = \frac{1}{\mathbf{y}_k^\top \mathbf{s}_k}$$
 :::
 
-::: {.slide title="How BFGS Preserves Positive Definiteness"}
-[Quasi-Newton Methods]{.kicker}
+::: {.slide title="BFGS 如何保持正定性（How BFGS Preserves Positive Definiteness）"}
+[拟牛顿法]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-With $\mathbf{w} = (\mathbf{I} - \gamma_k\mathbf{y}_k\mathbf{s}_k^\top)\mathbf{z}$ and $\gamma_k = 1/(\mathbf{y}_k^\top\mathbf{s}_k)$, the BFGS quadratic form is:
+取 $\mathbf{w} = (\mathbf{I} - \gamma_k\mathbf{y}_k\mathbf{s}_k^\top)\mathbf{z}$ 与 $\gamma_k = 1/(\mathbf{y}_k^\top\mathbf{s}_k)$，BFGS 二次型是：
 
 $$\mathbf{z}^\top \mathbf{M}_{k+1}\mathbf{z} = \mathbf{w}^\top \mathbf{M}_k\mathbf{w} + \gamma_k(\mathbf{s}_k^\top\mathbf{z})^2$$
 
-- **Erase-and-write:** $(\mathbf{I} - \gamma_k\mathbf{y}_k\mathbf{s}_k^\top)$ zeroes out $\mathbf{y}_k$, and $+\gamma_k\mathbf{s}_k\mathbf{s}_k^\top$ writes in $\mathbf{M}_{k+1}\mathbf{y}_k = \mathbf{s}_k$.
-- **Curvature condition:** Whenever $\mathbf{M}_k \succ \mathbf{0}$ and $\mathbf{y}_k^\top\mathbf{s}_k > 0$ (enforced by Wolfe line search), $\mathbf{M}_{k+1} \succ \mathbf{0}$ is guaranteed.
+- **先抹后写：** $(\mathbf{I} - \gamma_k\mathbf{y}_k\mathbf{s}_k^\top)$ 把 $\mathbf{y}_k$ 置零，而 $+\gamma_k\mathbf{s}_k\mathbf{s}_k^\top$ 写入 $\mathbf{M}_{k+1}\mathbf{y}_k = \mathbf{s}_k$。
+- **曲率条件：** 只要 $\mathbf{M}_k \succ \mathbf{0}$ 且 $\mathbf{y}_k^\top\mathbf{s}_k > 0$（由 Wolfe 线搜索强制），就保证 $\mathbf{M}_{k+1} \succ \mathbf{0}$。
 :::
 
 ::: {.col .fig}
@@ -984,38 +591,38 @@ $$\mathbf{z}^\top \mathbf{M}_{k+1}\mathbf{z} = \mathbf{w}^\top \mathbf{M}_k\math
 :::
 :::
 
-::: {.slide title="BFGS Recovers the Exact Inverse Hessian in d Steps"}
-[Quasi-Newton Methods]{.kicker}
+::: {.slide title="BFGS 在 d 步内恢复精确的逆海森矩阵（BFGS Recovers the Exact Inverse Hessian in d Steps）"}
+[拟牛顿法]{.kicker}
 
-On $\mathbf{A} = \mathrm{diag}(1, 10)$ from $(1, 1)$ with $\mathbf{M}_0 = \mathbf{I}$ and exact line search, BFGS probes the steep direction on step 1 and recovers $\mathbf{A}^{-1} = \mathrm{diag}(1, 0.1)$ exactly on step $d = 2$:
+在 $\mathbf{A} = \mathrm{diag}(1, 10)$ 上从 $(1, 1)$ 出发，以 $\mathbf{M}_0 = \mathbf{I}$ 与精确线搜索，BFGS 在第 1 步探测陡方向，并在第 $d = 2$ 步精确恢复 $\mathbf{A}^{-1} = \mathrm{diag}(1, 0.1)$：
 
 @!mdl-gradient-based-optimization-bfgs-1
 
-- **L-BFGS for large $d$:** Storing a dense $d \times d$ matrix $\mathbf{M}_k$ still costs $O(d^2)$ memory. **L-BFGS** stores only the $m$ most recent pairs $\{(\mathbf{s}_j, \mathbf{y}_j)\}$, applying $\mathbf{M}_k\mathbf{g}_k$ in $O(md)$ time and memory—ideal for deterministic problems, though vulnerable to minibatch noise in $\mathbf{y}_k$.
+- **大 $d$ 时的 L-BFGS：** 存储稠密的 $d \times d$ 矩阵 $\mathbf{M}_k$ 仍花费 $O(d^2)$ 内存。**L-BFGS** 只存储最近的 $m$ 对 $\{(\mathbf{s}_j, \mathbf{y}_j)\}$，在 $O(md)$ 的时间与内存里应用 $\mathbf{M}_k\mathbf{g}_k$——适合确定性问题，尽管对 $\mathbf{y}_k$ 里的小批量噪声脆弱。
 :::
 
-::: {.slide title="Trust-Region Methods: Bounding the Model Radius"}
-[Trust Regions]{.kicker}
+::: {.slide title="信赖域方法：给模型半径定界（Trust-Region Methods: Bounding the Model Radius）"}
+[信赖域]{.kicker}
 
-Newton's method ran into the saddle of $\tfrac12 x^2 + \cos y$ because it trusted its local Taylor approximation across all of $\mathbb{R}^d$. A **trust-region method** keeps the full quadratic model, including directions of negative curvature, while restricting the step $\mathbf{p}$ to a ball of radius $\Delta_k$:
+牛顿法跑进 $\tfrac12 x^2 + \cos y$ 的鞍点，是因为它在整个 $\mathbb{R}^d$ 上都信任局部泰勒近似。**信赖域方法**保留完整的二次模型，包括负曲率方向，同时把步 $\mathbf{p}$ 限制在半径为 $\Delta_k$ 的球内：
 
 $$\min_{\|\mathbf{p}\| \le \Delta_k} m_k(\mathbf{p}) = f(\mathbf{x}_k) + \mathbf{g}_k^\top\mathbf{p} + \tfrac12\,\mathbf{p}^\top\mathbf{B}_k\mathbf{p}$$
 
-- **Always well-posed:** Because the closed ball $\{\mathbf{p} : \|\mathbf{p}\| \le \Delta_k\}$ is compact and $m_k$ is continuous, a global minimizer of the subproblem always exists, even when $\mathbf{B}_k = \nabla^2 f(\mathbf{x}_k)$ is indefinite or negative definite.
-- **Escaping saddles:** Along any eigenvector of $\mathbf{B}_k$ with a negative eigenvalue, the quadratic model curves downward, so minimizing $m_k$ inside the ball automatically pushes $\mathbf{p}$ all the way to the boundary $\|\mathbf{p}\| = \Delta_k$ away from the saddle.
+- **始终适定：** 因为闭球 $\{\mathbf{p} : \|\mathbf{p}\| \le \Delta_k\}$ 是紧的，并且 $m_k$ 连续，子问题的全局极小化点始终存在，即便 $\mathbf{B}_k = \nabla^2 f(\mathbf{x}_k)$ 不定或负定（negative definite）。
+- **逃出鞍点：** 沿 $\mathbf{B}_k$ 任何带负特征值的特征向量，二次模型向下弯曲，因此在球内极小化 $m_k$ 会自动把 $\mathbf{p}$ 一直推到边界 $\|\mathbf{p}\| = \Delta_k$，离开鞍点。
 :::
 
-::: {.slide title="Optimality Conditions for the Trust-Region Ball"}
-[Trust Regions]{.kicker}
+::: {.slide title="信赖域球的最优性条件（Optimality Conditions for the Trust-Region Ball）"}
+[信赖域]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-A vector $\|\mathbf{p}\| \le \Delta$ globally minimizes $m_k(\mathbf{p})$ inside the ball iff there exists $\tau \ge 0$ satisfying:
+向量 $\|\mathbf{p}\| \le \Delta$ 在球内全局极小化 $m_k(\mathbf{p})$，当且仅当存在 $\tau \ge 0$ 满足：
 
 $$(\mathbf{B} + \tau\mathbf{I})\,\mathbf{p} = -\mathbf{g}, \quad \mathbf{B} + \tau\mathbf{I} \succeq \mathbf{0}, \quad \tau(\Delta - \|\mathbf{p}\|) = 0$$
 
-- **Interior ($\tau = 0$):** When $\mathbf{B} \succ \mathbf{0}$ and $\|\mathbf{B}^{-1}\mathbf{g}\| \le \Delta$, take the pure Newton step.
-- **Boundary ($\tau > -\lambda_{\min}(\mathbf{B})$):** Shifts all eigenvalues upward until $\mathbf{B} + \tau\mathbf{I} \succ \mathbf{0}$ and $\|(\mathbf{B} + \tau\mathbf{I})^{-1}\mathbf{g}\| = \Delta$, flipping negative-curvature directions to escape saddles.
+- **内部（$\tau = 0$）：** 当 $\mathbf{B} \succ \mathbf{0}$ 且 $\|\mathbf{B}^{-1}\mathbf{g}\| \le \Delta$ 时，取纯牛顿步。
+- **边界（$\tau > -\lambda_{\min}(\mathbf{B})$）：** 把全部特征值向上移位，直到 $\mathbf{B} + \tau\mathbf{I} \succ \mathbf{0}$ 且 $\|(\mathbf{B} + \tau\mathbf{I})^{-1}\mathbf{g}\| = \Delta$，翻转负曲率方向以逃出鞍点。
 :::
 
 ::: {.col .fig}
@@ -1024,37 +631,37 @@ $$(\mathbf{B} + \tau\mathbf{I})\,\mathbf{p} = -\mathbf{g}, \quad \mathbf{B} + \t
 :::
 :::
 
-::: {.slide title="Escaping a Saddle with a Trust-Region Step"}
-[Trust Regions]{.kicker}
+::: {.slide title="用信赖域步逃出鞍点（Escaping a Saddle with a Trust-Region Step）"}
+[信赖域]{.kicker}
 
-Let us solve the trust-region subproblem by hand at $\mathbf{x}_0 = (0.5, 0.3)$ on $f(x,y) = \tfrac12 x^2 + \cos y$ with radius $\Delta = 0.5$:
+让我们在 $f(x,y) = \tfrac12 x^2 + \cos y$ 上、半径 $\Delta = 0.5$ 时，用手求解 $\mathbf{x}_0 = (0.5, 0.3)$ 处的信赖域子问题：
 
-- **Local derivatives:** $\mathbf{g} = (0.5, -0.296)$ and $\mathbf{B} = \mathrm{diag}(1, -0.955)$.
-- **Positivity threshold:** Requiring $\mathbf{B} + \tau\mathbf{I} = \mathrm{diag}(1 + \tau,\, \tau - 0.955) \succeq \mathbf{0}$ forces $\tau \ge 0.955 > 0$, so the step must lie on the boundary $\|\mathbf{p}\| = 0.5$.
-- **Boundary system:** Solve $(1 + \tau)p_1 = -0.5$ and $(\tau - 0.955)p_2 = 0.296$ subject to $p_1^2 + p_2^2 = 0.25$:
+- **局部导数：** $\mathbf{g} = (0.5, -0.296)$ 且 $\mathbf{B} = \mathrm{diag}(1, -0.955)$。
+- **正性阈值：** 要求 $\mathbf{B} + \tau\mathbf{I} = \mathrm{diag}(1 + \tau,\, \tau - 0.955) \succeq \mathbf{0}$ 迫使 $\tau \ge 0.955 > 0$，因此步必须落在边界 $\|\mathbf{p}\| = 0.5$ 上。
+- **边界系统：** 求解 $(1 + \tau)p_1 = -0.5$ 与 $(\tau - 0.955)p_2 = 0.296$，并受 $p_1^2 + p_2^2 = 0.25$ 约束：
   $$\tau \approx 1.60, \qquad \mathbf{p} \approx (-0.19,\, +0.46), \qquad \mathbf{x}_1 = \mathbf{x}_0 + \mathbf{p} \approx (0.31,\, 0.76)$$
-- **Comparison with Newton:** Unconstrained Newton stepped to $(-0.5, -0.31)$ *toward* the saddle $(0, 0)$, whereas the shifted matrix $(\mathbf{B} + \tau\mathbf{I}) \succ \mathbf{0}$ flips the sign of $p_2$ and steps *away* from the saddle, dropping $f$ from $1.080$ to $0.771$.
+- **与牛顿法对照：** 无约束牛顿法迈到 $(-0.5, -0.31)$，*朝向*鞍点 $(0, 0)$，而移位后的矩阵 $(\mathbf{B} + \tau\mathbf{I}) \succ \mathbf{0}$ 翻转 $p_2$ 的符号，并*离开*鞍点迈步，把 $f$ 从 $1.080$ 降到 $0.771$。
 :::
 
-::: {.slide title="Adaptive Radius Control via Agreement Ratio"}
-[Trust Regions]{.kicker}
+::: {.slide title="经由吻合比的自适应半径控制（Adaptive Radius Control via Agreement Ratio）"}
+[信赖域]{.kicker}
 
-After computing the candidate step $\mathbf{p}_k$, the algorithm compares the actual loss reduction to the reduction predicted by the quadratic model:
+算出候选步 $\mathbf{p}_k$ 之后，算法把实际的损失下降与二次模型预测的下降相比较：
 
 $$r_k = \frac{f(\mathbf{x}_k) - f(\mathbf{x}_k + \mathbf{p}_k)}{m_k(\mathbf{0}) - m_k(\mathbf{p}_k)}$$
 
 @!mdl-gradient-based-optimization-the-trust-region-step-at-a-saddle-2
 
-- When $r_k > 0.75$ on the boundary, $\Delta_k$ doubles ($0.5 \to 1 \to 2$); once the Newton step fits inside the ball ($k \ge 3$), $\tau = 0$ and the method becomes pure Newton, reaching $(0, \pi)$ in $6$ steps.
+- 当边界上 $r_k > 0.75$ 时，$\Delta_k$ 加倍（$0.5 \to 1 \to 2$）；一旦牛顿步落在球内（$k \ge 3$），$\tau = 0$，方法变成纯牛顿法，并在 $6$ 步到达 $(0, \pi)$。
 :::
 
-::: {.slide title="Comparing Trajectories: Newton vs. Trust Region"}
-[Trust Regions]{.kicker}
+::: {.slide title="轨迹对照：牛顿法与信赖域（Comparing Trajectories: Newton vs. Trust Region）"}
+[信赖域]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Panel (a): Local saddle surface:** At $(0.5, 0.3)$, the quadratic model $m_0(\mathbf{p})$ is a hyperbolic saddle. Pure Newton jumps to its stationary point at the origin, while minimizing $m_0$ inside the ball $\|\mathbf{p}\| \le 0.5$ follows the downward-curving $y$-axis.
-- **Panel (b): Global trajectory:** Trust region escapes the indefinite region in two steps, expands $\Delta$, takes pure Newton steps ($\tau = 0$) from the fourth step on, and converges quadratically to the global minimum $(0, \pi)$.
+- **面板 (a)：局部鞍面：** 在 $(0.5, 0.3)$ 处，二次模型 $m_0(\mathbf{p})$ 是一张双曲鞍面。纯牛顿法跳到它在原点的驻点，而在球 $\|\mathbf{p}\| \le 0.5$ 内极小化 $m_0$，则沿向下弯曲的 $y$ 轴前进。
+- **面板 (b)：全局轨迹：** 信赖域两步逃出不定区域，扩张 $\Delta$，从第四步起取纯牛顿步（$\tau = 0$），并以二次速率收敛到全局极小值 $(0, \pi)$。
 :::
 
 ::: {.col .fig}
@@ -1063,28 +670,27 @@ $$r_k = \frac{f(\mathbf{x}_k) - f(\mathbf{x}_k + \mathbf{p}_k)}{m_k(\mathbf{0}) 
 :::
 :::
 
-::: {.slide title="Concept Check: Curvature, Cost, and Damping"}
-[Concept Check]{.kicker}
+::: {.slide title="概念检查：曲率、代价与阻尼（Concept Check: Curvature, Cost, and Damping）"}
+[概念检查]{.kicker}
 
-Test your understanding of second-order and quasi-Newton methods:
+检验你对二阶与拟牛顿方法的理解：
 
-1. Suppose Newton's method has entered its quadratic convergence basin with scaled error $\frac{L_2}{2\mu}\|\mathbf{e}_k\| = 10^{-1}$. How many Newton steps are needed to reach $10^{-8}$, compared with gradient descent at $\kappa = 10^3$?
-2. In a trust-region subproblem with $\mathbf{B} = \mathrm{diag}(1, 4)$, $\mathbf{g} = (1, 4)$, and radius $\Delta = 2$, what are the optimal multiplier $\tau$ and step $\mathbf{p}$?
-3. Why does BFGS require the curvature condition $\mathbf{y}_k^\top \mathbf{s}_k > 0$?
+1. 设牛顿法已经进入其二次收敛吸引盆，缩放误差为 $\frac{L_2}{2\mu}\|\mathbf{e}_k\| = 10^{-1}$。到达 $10^{-8}$ 需要多少步牛顿法，与 $\kappa = 10^3$ 的梯度下降相比如何？
+2. 在信赖域子问题中，若 $\mathbf{B} = \mathrm{diag}(1, 4)$、$\mathbf{g} = (1, 4)$、半径 $\Delta = 2$，最优乘子 $\tau$ 与步 $\mathbf{p}$ 是什么？
+3. 为什么 BFGS 需要曲率条件 $\mathbf{y}_k^\top \mathbf{s}_k > 0$？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:** **(1) 3 Newton steps:** The scaled error squares at each step ($10^{-1}$ $\to$ $10^{-2}$ $\to$ $10^{-4}$ $\to$ $10^{-8}$). Gradient descent at $\kappa = 10^3$ needs $\approx 1{,}150$ steps per digit, or roughly **$8{,}050$ steps** for seven digits. **(2) $\tau = 0$ and $\mathbf{p} = (-1, -1)$:** Here $\mathbf{B} \succ \mathbf{0}$ and the unconstrained Newton step $-\mathbf{B}^{-1}\mathbf{g} = (-1, -1)$ has norm $\sqrt{2} \approx 1.414 < \Delta = 2$, so it fits strictly inside the ball. **(3) To keep $\mathbf{M}_{k+1} \succ \mathbf{0}$:** In the quadratic form $\mathbf{z}^\top\mathbf{M}_{k+1}\mathbf{z} = \mathbf{w}^\top\mathbf{M}_k\mathbf{w} + (\mathbf{s}_k^\top\mathbf{z})^2 / (\mathbf{y}_k^\top\mathbf{s}_k)$, positive definiteness is preserved if and only if $\mathbf{y}_k^\top\mathbf{s}_k > 0$.
+**答案：** **(1) 3 步牛顿法：** 缩放误差每步被平方（$10^{-1}$ $\to$ $10^{-2}$ $\to$ $10^{-4}$ $\to$ $10^{-8}$）。$\kappa = 10^3$ 的梯度下降每位数字需要 $\approx 1{,}150$ 步，七位数字大约 **$8{,}050$ 步**。**(2) $\tau = 0$ 与 $\mathbf{p} = (-1, -1)$：** 这里 $\mathbf{B} \succ \mathbf{0}$，并且无约束牛顿步 $-\mathbf{B}^{-1}\mathbf{g} = (-1, -1)$ 的范数是 $\sqrt{2} \approx 1.414 < \Delta = 2$，因此它严格落在球内。**(3) 为了保持 $\mathbf{M}_{k+1} \succ \mathbf{0}$：** 在二次型 $\mathbf{z}^\top\mathbf{M}_{k+1}\mathbf{z} = \mathbf{w}^\top\mathbf{M}_k\mathbf{w} + (\mathbf{s}_k^\top\mathbf{z})^2 / (\mathbf{y}_k^\top\mathbf{s}_k)$ 里，正定性得以保持，当且仅当 $\mathbf{y}_k^\top\mathbf{s}_k > 0$。
 :::
 :::
 
-::: {.slide title="Summary: Second-Order and Curvature Methods"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：二阶与曲率方法（Summary: Second-Order and Curvature Methods）"}
+[要点]{.kicker}
 
-| Method | Step / Subproblem | Convergence Rate | Per-Step Memory & Compute | Deep Learning Role & Limitation |
+| 方法 | 步 / 子问题 | 收敛速率 | 每步内存与计算 | 深度学习中的角色与限度 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Pure Newton** | $\mathbf{p}_k = -(\nabla^2 f_k)^{-1}\mathbf{g}_k$ | Quadratic ($\|\mathbf{e}_{k+1}\| \le \frac{L_2}{2\mu}\|\mathbf{e}_k\|^2$), affine-invariant | $O(d^2)$ memory, $O(d^3)$ solve | Prohibitive for large $d$; attracted to saddle points |
-| **Damped Newton** | $\mathbf{x}_k + \alpha_k \mathbf{p}_k$ via Armijo line search | Global descent when $\nabla^2 f_k \succ \mathbf{0}$; local quadratic ($\alpha_k = 1$) | $O(d^2)$ memory, $O(d^3)$ solve | Prevents overshooting far from $\mathbf{x}^\star$, still needs $\nabla^2 f_k \succ \mathbf{0}$ |
-| **BFGS / L-BFGS** | Rank-2 update solving $\mathbf{M}_{k+1}\mathbf{y}_k = \mathbf{s}_k$ | Superlinear ($d$ steps on $d$-D quadratic) | BFGS: $O(d^2)$; L-BFGS: $O(md)$ | Standard for deterministic medium-scale fits; sensitive to minibatch noise |
-| **Trust Region** | $\min_{\|\mathbf{p}\| \le \Delta_k} m_k(\mathbf{p})$ $\iff$ $(\mathbf{B}_k + \tau\mathbf{I})\mathbf{p} = -\mathbf{g}_k$ | Escapes negative-curvature saddles; local quadratic | Subproblem solve per step | Motivated spectral damping ($\mathbf{B} + \tau\mathbf{I}$) in second-order preconditioners |
+| **纯牛顿法** | $\mathbf{p}_k = -(\nabla^2 f_k)^{-1}\mathbf{g}_k$ | 二次（$\|\mathbf{e}_{k+1}\| \le \frac{L_2}{2\mu}\|\mathbf{e}_k\|^2$），仿射不变 | $O(d^2)$ 内存，$O(d^3)$ 求解 | 对大 $d$ 不可承受；被鞍点吸引 |
+| **阻尼牛顿法** | 经由 Armijo 线搜索的 $\mathbf{x}_k + \alpha_k \mathbf{p}_k$ | 当 $\nabla^2 f_k \succ \mathbf{0}$ 时全局下降；局部二次（$\alpha_k = 1$） | $O(d^2)$ 内存，$O(d^3)$ 求解 | 防止远离 $\mathbf{x}^\star$ 时越过目标，仍需要 $\nabla^2 f_k \succ \mathbf{0}$ |
+| **BFGS / L-BFGS** | 求解 $\mathbf{M}_{k+1}\mathbf{y}_k = \mathbf{s}_k$ 的秩二更新 | 超线性（$d$ 维二次函数上 $d$ 步） | BFGS：$O(d^2)$；L-BFGS：$O(md)$ | 确定性中等规模拟合的标准方法；对小批量噪声敏感 |
+| **信赖域** | $\min_{\|\mathbf{p}\| \le \Delta_k} m_k(\mathbf{p})$ $\iff$ $(\mathbf{B}_k + \tau\mathbf{I})\mathbf{p} = -\mathbf{g}_k$ | 逃出负曲率鞍点；局部二次 | 每步求解子问题 | 启发了二阶预条件子里的谱阻尼（spectral damping）（$\mathbf{B} + \tau\mathbf{I}$） |
 :::
-

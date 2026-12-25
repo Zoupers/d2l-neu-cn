@@ -1,28 +1,13 @@
-# Memory and Storage Tiers: Library Internals (build-only, unlisted)
+# 内存与存储的层：库内部（仅构建，不列入目录）（Memory and Storage Tiers: Library Internals (build-only, unlisted)）
 
 <!--
-This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
-rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
-scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
-`LIB_ONLY_FILES` (appended after the numbered chapters, after
-`accelerator-design-lib.md`, whose empty registries these entries fill). It
-holds the library code of :numref:`sec_lm_memory_tiers` that the section
-explains in a sentence but does not show (docs/code-guide.md 7.1): the
-section's registry entries, one statement each (the tier table, the box's
-storage sweeps and the campaign log C-T3), its regeneration job and the
-campaign configuration; `HW_OFFLOAD_CONFIG` and the other sweep
-configurations; the machine facts (host memory, GPU count, PCIe link state,
-host bridges); the sweeps behind the page's calls (host links, the four
-cards at once, host DRAM, fio, the object store, the CPU optimizer), the
-offloaded run, the shard read; scratch-file handling and the disk check;
-fits and displays; the driver `regen_storage`. Blocks are tagged
-`%%tab pytorch`.
+本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib`（`tools/build_lib.py`）只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外（接在编号章之后，接在 `accelerator-design-lib.md` 之后，这些条目填满后者的空登记表）。它装着 :numref:`sec_lm_memory_tiers` 用一句话解释却不展示的库代码（docs/code-guide.md 7.1）：本节的登记表项，每项一句（层表、这台机器的存储扫描和活动日志 C-T3）、它的再生成作业和活动配置；`HW_OFFLOAD_CONFIG` 和其他扫描配置；机器事实（主机内存、GPU 数目、PCIe 链路状态、主机桥）；页面调用背后的扫描（主机链路、四张卡同时、主机 DRAM、fio、对象存储、CPU 优化器）、卸载的运行、分片读取；暂存文件处理和磁盘检查；拟合和显示；驱动 `regen_storage`。代码块标了 `%%tab pytorch`。
 -->
 
-<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
+<!-- 不渲染；它设定文档字符串（docstring）的 “Defined in” 后缀。 -->
 :label:`sec_lm_memory_tiers`
 
-## Registries
+## 登记表（Registries）
 
 ```{.python .input #memory-tiers-lib-data-hub}
 %%tab pytorch
@@ -53,20 +38,10 @@ d2l.HW_CONFIG_LOGS[('box-storage', 't3')] = 'node-storage'
 d2l._HW_TIERS['t3'] = 'T3'
 ```
 
-## Configurations
+## 配置（Configurations）
 
-The offloaded run's model is a Qwen3-style configuration of 0.82 billion
-parameters whose tied embedding does not dominate. Its token counts, 1,024
-to 131,072 in factors of 2, bracket the toy's own predicted crossover (the
-compute-only arm trains at about 88 TFLOP/s and the update takes about
-0.35 s on 8 threads: about 6,000 tokens) by about 6x below and 20x above;
-below 4,096 tokens a step is one sequence of that length, above it
-micro-batches of two sequences of 2,048. The optimizer runs on 8 threads
-(`cpu_threads`; it is bound by host memory, so more threads barely speed it
-up) and, in the `offload-32` arm, on 32 (`contention_threads`).
-The fio sweep is the blueprint's (block sizes 4 KiB to 4 MiB, sequential and
-random reads, queue depth 1 and 64) with 10 s runs after a 2 s ramp; the
-object-store probe reads ranges of one registered file of the book's bucket.
+卸载运行的模型是一份 Qwen3 风格、8.2 亿参数的配置，它的绑定嵌入并不占主导。它的词元计数，从 1,024 到 131,072、按 2 的因子，把这个玩具自己预言的交叉（只计算的臂以大约 88 TFLOP/s 训练，更新在 8 个线程上大约要 0.35 s：大约 6,000 个词元）夹在大约低 6 倍和高 20 倍之间；低于 4,096 个词元时，一步是那么长的一条序列，高于它时是两条 2,048 的微批量。优化器跑在 8 个线程上（`cpu_threads`；它受主机内存约束，因此更多线程几乎不加快它），在 `offload-32` 臂上跑在 32 个（`contention_threads`）。
+fio 扫描是蓝图的（块尺寸 4 KiB 到 4 MiB、顺序和随机读取、队列深度 1 和 64），2 s 爬升之后 10 s 的运行；对象存储探测读本书桶里一份已登记文件的范围。
 
 ```{.python .input #memory-tiers-lib-configs}
 %%tab pytorch
@@ -101,17 +76,9 @@ _PCIE_GTS = {3: 8, 4: 16, 5: 32}  # GT/s per lane; 128b/130b encoding
 _HW_DIMMS = {'box': dict(channels=8, kind='DDR4', mt_s=3200, read=True)}
 ```
 
-The box's host memory: EDAC sysfs (no root) shows 8 channels of 2 ranks
-of registered DDR4, 256 GB on one controller, but not the speed the DIMMs
-run at, which `dmidecode` reads with root only. Two ranks or two DIMMs per
-channel can run below the processor's 3200 MT/s, so `read=False` marks a
-speed as assumed. On the box it has been read (`sudo -n dmidecode -t
-memory`, 2026-11-28): eight 32 GB dual-rank registered DDR4 DIMMs
-(A36ASF4G72PZ-3G2J3UI), one per channel, each with a configured memory
-speed of 3200 MT/s. So `read` is True and the datasheet value, 8 x 3200
-MT/s x 8 bytes = 204.8 GB/s, follows from the configured speed.
+这台机器的主机内存：EDAC sysfs（不需要 root）显示 8 通道、每通道 2 列的寄存 DDR4，一个控制器上 256 GB，但不显示 DIMM 所跑的速度，`dmidecode` 只有 root 才能读。每通道两列或两根 DIMM 可以跑在处理器的 3200 MT/s 之下，因此 `read=False` 把一个速度标成假定。在这台机器上它已经被读过（`sudo -n dmidecode -t memory`，2026-11-28）：八根 32 GB 双列寄存 DDR4 DIMM（A36ASF4G72PZ-3G2J3UI），每通道一根，各自配置的内存速度 3200 MT/s。因此 `read` 为 True，规格表值 8 × 3200 MT/s × 8 字节 = 204.8 GB/s，从配置速度得出。
 
-## The Machine
+## 这台机器（The Machine）
 
 ```{.python .input #memory-tiers-lib-machine}
 %%tab pytorch
@@ -277,13 +244,9 @@ def _spread(df, col, i, default=0.0):
     return s[i] if s else default
 ```
 
-## The Tier Table and the Tools' Parsers
+## 层表与工具的解析器（The Tier Table and the Tools' Parsers）
 
-`tier_table` loads the sourced table (`lm-hw-tiers-v1`) and prints it; with
-a campaign log it joins the measured columns, and while the log is pending
-it prints one status line. The three parsers turn each tool's output into
-numbers; `tools/test_lm_hardware.py` checks them on committed samples
-(nvbandwidth and fio from this box, gdsio from NVIDIA's GDS documentation).
+`tier_table` 加载有来源的表（`lm-hw-tiers-v1`）并打印它；有活动日志时它接上测得的列，日志待定时它印出一行状态。三个解析器把每个工具的输出变成数字；`tools/test_lm_hardware.py` 在已提交的样本上检查它们（nvbandwidth 和 fio 来自这台机器，gdsio 来自 NVIDIA 的 GDS 文档）。
 
 ```{.python .input #memory-tiers-lib-tier-table}
 %%tab pytorch
@@ -360,25 +323,10 @@ def parse_gdsio(text):
     return pd.DataFrame(rows)
 ```
 
-## The Host Link
+## 主机链路（The Host Link）
 
-`hw_h2d_bench` times back-to-back copies between two CUDA events; the
-buffers come from `_copy_buffers`. A pinned buffer from `pin_memory` lives in
-4 KiB pages; the `pinned-2M` mode maps an anonymous buffer in 2 MiB
-transparent huge pages (`madvise`, no root needed) and registers it with
-`cudaHostRegister`. This box's IOMMU translates every DMA (`DMA-FQ`), so the
-page size decides how many translations a large copy needs. Filling a host
-buffer leaves its lines dirty in the L3 caches of the cores that wrote them,
-and the copy engine's reads of such lines are served by those caches, slower
-than from DRAM (a just-filled 16 MiB buffer copies at 18 GB/s, the same
-buffer evicted at 26); how much of the buffer stays cached depends on where
-the filling threads ran, so `_copy_buffers` evicts the caches before timing
-(one pinned thread per CPU, so every core complex streams twice its cache),
-and the sweep first checks that two independent evictions give the same
-256 MiB rate within 2%.
-The sweep reads the link's state at rest from sysfs before its first copy
-(no CUDA work, so the read does not wake the link) and under load with
-nvidia-smi.
+`hw_h2d_bench` 在两个 CUDA 事件之间给背靠背的复制计时；缓冲区来自 `_copy_buffers`。来自 `pin_memory` 的锁页缓冲区住在 4 KiB 页里；`pinned-2M` 模式把一块匿名缓冲区映射到 2 MiB 透明大页（`madvise`，不需要 root），并用 `cudaHostRegister` 登记它。这台机器的 IOMMU 翻译每一次 DMA（`DMA-FQ`），因此页尺寸决定一次大复制需要多少次翻译。填一块主机缓冲区，会把它的线在写过它们的核的 L3 缓存里留成脏的，复制引擎对这样的线的读取由那些缓存服务，比从 DRAM 更慢（刚刚填过的 16 MiB 缓冲区以 18 GB/s 复制，同一块被逐出的缓冲区 26）；缓冲区有多少留在缓存里，取决于填充线程跑在哪里，因此 `_copy_buffers` 在计时之前逐出缓存（每个 CPU 一个绑定线程，因此每一个核复合体流过它缓存的两倍），扫描先检查两次独立的逐出给出同样的 256 MiB 速率，到 2% 以内。
+扫描在第一次复制之前从 sysfs 读静止时链路的状态（没有 CUDA 工作，因此这次读取不唤醒链路），并在负载下用 nvidia-smi 读。
 
 ```{.python .input #memory-tiers-lib-host-link}
 %%tab pytorch
@@ -708,13 +656,9 @@ def plot_h2d(h2d, links, pcie_gen=4, lanes=16):
           f"at rest")
 ```
 
-## The Four Cards at Once
+## 四张卡同时（The Four Cards at Once）
 
-All cards copy 256 MiB from their own pinned buffers at the same moment
-(threads released together); the aggregate is the bytes moved over the
-wall time from the first start to the last finish, the median of five
-rounds. `nvbandwidth` measures each card alone with its copy engines, a
-cross-check of the single-card figure.
+全部卡在同一时刻从它们自己的锁页缓冲区复制 256 MiB（线程一起释放）；合计是从第一次开始到最后一次结束的墙上时间里所搬的字节，五轮的中位数。`nvbandwidth` 用每张卡的复制引擎单独测量每一张，作为单卡数字的交叉核对。
 
 ```{.python .input #memory-tiers-lib-concurrent}
 %%tab pytorch
@@ -873,36 +817,11 @@ def hw_h2d_concurrent(config='box'):
                           show=_show_concurrent, live_label='one card')
 ```
 
-## Host Memory
+## 主机内存（Host Memory）
 
-The page measures host memory with a torch bench: STREAM's operations (a
-summing read, a copy, the triad) as tensor operations, bytes counted as
-STREAM counts them. Its numbers are labelled "torch bench": STREAM's kernel
-names (Copy, Triad) belong to numbers of the compiled STREAM binary only:
-STREAM's licence reserves its name for conforming runs of its code. The binary
-(`tools/build_hw_tools.sh ... stream`; `parse_stream` reads its output)
-checked the bench on this box: its Triad matches the bench's triad, so the
-committed numbers stand. Its Copy is higher, because the compiler turns
-the copy loop into `memcpy`, whose non-temporal stores skip the
-write-allocate read.
+页面用 torch 基准测量主机内存：STREAM 的运算（一次求和读取、一次复制、三元组）作为张量运算，字节按 STREAM 的方式计数。它的数字标成 “torch bench”：STREAM 的计算核名字（Copy、Triad）只属于编译过的 STREAM 二进制的数字：STREAM 的许可证把它的名字留给符合其代码的运行。二进制（`tools/build_hw_tools.sh ... stream`；`parse_stream` 读它的输出）在这台机器上核对了这个基准：它的 Triad 与基准的三元组相符，因此已提交的数字成立。它的 Copy 更高，因为编译器把复制循环变成 `memcpy`，其非临时存储跳过写分配读取。
 
-Both CPU benches (this one and the CPU AdamW update of the offloaded step)
-run in a fresh Python process whose OpenMP threads are bound one per core
-(`OMP_PROC_BIND=spread`, `OMP_PLACES=cores`; `_bound_call`; the AdamW bench
-and the offloaded run see the GPU, the triad bench does not), in the
-regeneration and in the live checks alike. With unbound threads the rates
-were bimodal between processes on this box (triad 77-78 or 88-90 GB/s,
-AdamW 0.34 or 0.45-0.57 ns per parameter): where the threads land on the
-processor's core complexes, which share a link to memory and an L3 cache,
-decides the mode; bound threads gave the high mode every time (fix pass,
-entry 1 of the live-check record). `box-storage` v2 (2026-11-28) is the
-first result measured this way; the offloaded run is bound from v3 on, its
-main thread on a core the update's threads do not use (`_offload_bound`). A regeneration also keeps, in the entry
-`spread`, the relative spread (max - min) / median between its processes
-of every dict and scalar result whose live check compares it (host DRAM,
-CPU AdamW), as a table keeps one in `attrs['spread']`; the live checks take
-the larger of it and the within-process noise
-(`regen_storage_prepare`, `_storage_spread`).
+两个 CPU 基准（这一个，以及卸载步的 CPU AdamW 更新）都在一个新的 Python 进程里跑，它的 OpenMP 线程每个核绑定一个（`OMP_PROC_BIND=spread`、`OMP_PLACES=cores`；`_bound_call`；AdamW 基准和卸载的运行看见 GPU，三元组基准看不见），在再生成和现场核对里都一样。线程未绑定时，这台机器上各进程之间的速率是双峰的（三元组 77–78 或 88–90 GB/s，AdamW 每个参数 0.34 或 0.45–0.57 ns）：线程落在处理器的哪些核复合体上——它们共享一条到内存的链路和一份 L3 缓存——决定模式；绑定线程每次都给出高模式（修正遍，现场核对记录的第 1 条）。`box-storage` v2（2026-11-28）是第一次这样测量的结果；卸载的运行从 v3 起绑定，它的主线程在更新的线程不用的一个核上（`_offload_bound`）。再生成还在条目 `spread` 里，为现场核对所比较的每一个字典和标量结果（主机 DRAM、CPU AdamW），保留它各进程之间的相对散布 (max - min) / median，正如一张表在 `attrs['spread']` 里保留一个；现场核对取它和进程内噪声里较大的那个（`regen_storage_prepare`、`_storage_spread`）。
 
 ```{.python .input #memory-tiers-lib-dram}
 %%tab pytorch
@@ -1114,14 +1033,9 @@ def hw_host_mem_bench(threads=(8, 16, 32), nbytes=2**31):
                           live_label='host DRAM')
 ```
 
-## Drives
+## 驱动器（Drives）
 
-fio reads a file of its own in `../data/hw-scratch/` with `O_DIRECT` (no page
-cache) through io_uring (the box has no libaio headers). A sweep writes the
-file once, so every read hits flash, reads it at each block size, pattern
-and queue depth, and deletes it. fio's `disk_util` reports the sectors each
-drive under the file system read, which shows RAID 1 serving reads from
-both mirrors.
+fio 用 `O_DIRECT`（没有页缓存）经 io_uring（这台机器没有 libaio 头文件）读它自己在 `../data/hw-scratch/` 里的一份文件。一次扫描把文件写一次，因此每一次读取都碰到闪存，在每一个块尺寸、模式和队列深度上读它，然后删除它。fio 的 `disk_util` 报告文件系统下每块驱动器所读的扇区，这显示 RAID 1 从两面镜像服务读取。
 
 ```{.python .input #memory-tiers-lib-fio}
 %%tab pytorch
@@ -1286,12 +1200,9 @@ def hw_fio_sweep(config='box'):
                           live_label='fio')
 ```
 
-## The Object Store
+## 对象存储（The Object Store）
 
-Range GETs of one registered file of the book's bucket over the public
-internet. The time to the first byte includes the connection (DNS, TCP,
-TLS), as for a loader that opens each shard afresh; one request before the
-timed ones warms the resolver and the CDN.
+经公共互联网对本书桶里一份已登记文件的范围 GET。到第一个字节的时间包括连接（DNS、TCP、TLS），正如每次重新打开每一个分片的加载器；计时之前的一次请求预热解析器和 CDN。
 
 ```{.python .input #memory-tiers-lib-object}
 %%tab pytorch
@@ -1392,7 +1303,7 @@ def hw_object_store(config='box'):
                           live_label='object store')
 ```
 
-## Tiers, Measured
+## 测过的层（Tiers, Measured）
 
 ```{.python .input #memory-tiers-lib-tiers}
 %%tab pytorch
@@ -1569,16 +1480,9 @@ def shard_rule(links, fio, obj):
     return df
 ```
 
-## The CPU Optimizer
+## CPU 优化器（The CPU Optimizer）
 
-The CPU side of the offloaded step, measured alone: per tensor, the bf16
-gradient (as the GPU sends it) into an fp32 buffer, a fused AdamW step on
-the fp32 master weights and moments, and the updated master weights back to
-bf16 for the trip up. That is 40 bytes of operands per parameter; the
-offloaded run does exactly this. The update is bound by host memory: 8
-threads run it at about 85% of the speed of 32, and the offloaded run uses
-8, because 32 optimizer threads slow the thread that feeds the GPU (the
-`offload-32` arm shows it).
+卸载步的 CPU 一侧，独自测量：对每一个张量，bf16 梯度（正如 GPU 送来的）进入一块 fp32 缓冲区，对 fp32 主权重和矩做一步融合的 AdamW，以及更新后的主权重回到 bf16 以便向上走。那是每个参数 40 字节的操作数；卸载的运行正是这样做。更新受主机内存约束：8 个线程以 32 个速度的大约 85% 跑它，卸载的运行用 8 个，因为 32 个优化器线程拖慢喂 GPU 的那个线程（`offload-32` 臂显示这一点）。
 
 ```{.python .input #memory-tiers-lib-adam}
 %%tab pytorch
@@ -1651,29 +1555,11 @@ def hw_cpu_adam_bench(threads=8, n_params=10**8):
                           live_label='CPU AdamW')
 ```
 
-## The Offloaded Run
+## 卸载的运行（The Offloaded Run）
 
-The toy follows ZeRO-Offload's delayed parameter update. bf16 weights and
-gradients live on the GPU, fp32 master weights and AdamW moments in pinned
-host memory (`_CPUAdam`, two slots of bf16 buffers). A step runs its
-micro-batches with gradient accumulation and `chunked_lm_loss`. On the last
-micro-batch a hook (`register_post_accumulate_grad_hook`) sends each
-finished bf16 gradient down on a side stream into the step's slot and
-queues it for a CPU worker thread; the worker updates that tensor
-(`_CPUAdam.update`) and sends its bf16 weights up on a second side stream
-into the same slot's GPU staging copy. The GPU meanwhile runs the next step
-on the weights it has, so the update of step k has the whole of step k + 1
-to finish; step k + 2 waits for it and copies it in (one-step staleness).
-Each buffer of a slot is reused two steps later, after that wait, so no
-copy overwrites a buffer the worker or an upload still reads.
+这个玩具跟随 ZeRO-Offload 的延迟参数更新。bf16 权重和梯度住在 GPU 上，fp32 主权重和 AdamW 矩住在锁页主机内存里（`_CPUAdam`，两槽 bf16 缓冲区）。一步带梯度累积和 `chunked_lm_loss` 跑它的微批量。在最后一个微批量上，一个钩子（`register_post_accumulate_grad_hook`）把每一个完成的 bf16 梯度在一条旁路流上送下去，进入这一步的槽，并把它排给一个 CPU 工作线程；工作线程更新那个张量（`_CPUAdam.update`），并把它的 bf16 权重在第二条旁路流上送上去，进入同一槽的 GPU 暂存副本。与此同时 GPU 用它所拥有的权重跑下一步，因此第 k 步的更新有整个第 k + 1 步可以完成；第 k + 2 步等它并把它复制进来（一步的陈旧）。一个槽的每一块缓冲区在两步之后、那次等待之后被重用，因此没有复制覆盖工作线程或一次上传仍在读的缓冲区。
 
-Arms, at every token count: `compute` (the same micro-batches, no transfer,
-no update), `offload` (the update on `cpu_threads` threads) and
-`offload-32` (on `contention_threads`); alone, once: `transfer` (2N bytes
-down and 2N up at the same time) and `cpu` (the update of every tensor on
-`cpu_threads`). Each row also holds the GPU's busy time per step (CUDA
-events from the step's first kernel to its last backward) and, offloaded,
-the worker's update time per step.
+臂，在每一个词元计数上：`compute`（同样的微批量，没有传输，没有更新）、`offload`（更新在 `cpu_threads` 个线程上）和 `offload-32`（在 `contention_threads` 上）；独自，一次：`transfer`（同时 $2N$ 字节向下和 $2N$ 向上）和 `cpu`（每一个张量在 `cpu_threads` 上的更新）。每一行还持有 GPU 每步的忙碌时间（从这一步第一个计算核到它最后一次反向的 CUDA 事件），以及卸载时工作线程每步的更新时间。
 
 ```{.python .input #memory-tiers-lib-offload}
 %%tab pytorch
@@ -2106,7 +1992,7 @@ def plot_offload(run):
           f'threads), {busy["offload-32"]:.2f} s ({k})')
 ```
 
-## Shards and the Loader
+## 分片与加载器（Shards and the Loader）
 
 ```{.python .input #memory-tiers-lib-shards}
 %%tab pytorch
@@ -2178,30 +2064,11 @@ def hw_shard_read(shards, tokens=2**26):
                           show=_show_shard, live_label='shards')
 ```
 
-## The Regeneration Driver
+## 再生成驱动（The Regeneration Driver）
 
-`tools/hw_regen.py box-storage` runs this in each of its three processes with
-every card of the box (the four-card measurement) on a quiet box. It makes
-the page's calls on the full configuration, then writes the measured tiers
-as an entry (`tiers`) and as `tiers.json` in the blueprint's schema (read by
-the serving chapters; unmeasured tiers omitted), and one BenchLog record per
-measured point.
+`tools/hw_regen.py box-storage` 在安静的这台机器上，用这台机器的每一张卡（四卡测量），在它的三个进程各自里跑这些。它在完整配置上做页面的调用，然后把测得的层写成一个条目（`tiers`）以及蓝图模式的 `tiers.json`（服务各章读取；未测量的层省略），并为每一个测得点写一条 BenchLog 记录。
 
-Campaign C-T3 (`tools/hw_regen.py box-storage --config t3` on one 8 x A100
-node, through `tools/hw_campaign/node_t3.sh`) runs the same calls with the
-tables of `_HW_NODE_STORAGE['t3']`, which the driver adds to the page's
-tables only when it runs them: the page's notebook then depends on the box's
-tables alone, and packaging a campaign changes no page. The node adds raw
-tool outputs in one process (`raw/` in the tar): nvbandwidth's host copies
-with the CPU and memory bound to each NUMA node, gdsio's reads through
-GPUDirect Storage (`-x 0`) and through a CPU bounce buffer (`-x 2`) on the
-node's scratch drive, and one fio read on the shared file system
-(`D2L_HW_SHARED_FS`); a missing tool or path is recorded in
-`raw/skipped.json`, never fatal. After the processes are combined,
-`regen_storage_finish` parses those files into the entry `node`
-(`_node_storage_entry`: host-copy sums per NUMA node, GPUDirect against the
-bounce buffer, the shared file system, the skips), which
-`show_node_storage` prints from the campaign log.
+活动 C-T3（在一台 8 × A100 节点上 `tools/hw_regen.py box-storage --config t3`，经 `tools/hw_campaign/node_t3.sh`）用 `_HW_NODE_STORAGE['t3']` 的表跑同样的调用，驱动只在跑它们时才把这些表加到页面的表上：于是页面的笔记本只依赖于这台机器的表，打包一次活动不改变任何页面。节点在一个进程里加上原始工具输出（tar 里的 `raw/`）：nvbandwidth 的主机复制，CPU 和内存绑到每一个 NUMA 节点；gdsio 经 GPUDirect Storage（`-x 0`）以及经 CPU 弹跳缓冲区（`-x 2`）在节点暂存驱动器上的读取；以及共享文件系统上的一次 fio 读取（`D2L_HW_SHARED_FS`）；缺失的工具或路径记在 `raw/skipped.json`，从不致命。进程合并之后，`regen_storage_finish` 把那些文件解析进条目 `node`（`_node_storage_entry`：按 NUMA 节点的主机复制合计、GPUDirect 对照弹跳缓冲区、共享文件系统、跳过项），`show_node_storage` 从活动日志打印它。
 
 ```{.python .input #memory-tiers-lib-node}
 %%tab pytorch

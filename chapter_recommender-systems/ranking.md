@@ -1,39 +1,36 @@
-# Personalized Ranking for Recommender Systems
+# 推荐系统的个性化排序（Personalized Ranking for Recommender Systems）
 
-Explicit-rating models learn only from user--item pairs with recorded scores.
-Implicit-feedback data pose a different problem. An observed click or purchase
-is evidence of interaction, but an unobserved pair may represent dislike, lack
-of exposure, or a future interaction. It is therefore safer to call such pairs
-*unobserved items*, not negative examples. A training procedure that samples
-them as negatives is making an explicit modeling assumption.
+显式评分模型只从带有已记录分数的用户–物品对学习。
+隐式反馈（implicit feedback）数据提出一个不同的问题。一次已观测的点击或购买
+是交互的证据，但一个未观测对可能表示不喜欢、缺少
+曝光，或一次未来交互。因此，把这类对称为
+*未观测物品*（unobserved item）比称为负例更安全。把它们采样为负例的训练过程
+正在作出一个显式的建模假定。
 
-Ranking objectives differ in the unit they compare. A **pointwise** objective
-fits one user--item score or label at a time. A **pairwise** objective asks that,
-for a given user, an observed item receive a higher score than a sampled
-unobserved item. A **listwise** objective operates on a candidate list and may
-approximate a ranking metric such as normalized discounted cumulative gain
-(NDCG). Pairwise objectives align directly with local ordering constraints and
-are cheaper than most listwise alternatives, but they do not by themselves
-identify which unobserved items are genuine negatives. This section develops
-the Bayesian personalized ranking (BPR) and hinge objectives.
+排序目标在它们比较的单位上不同。**逐点**（pointwise）目标
+一次拟合一个用户–物品分数或标签。**成对**（pairwise）目标要求，
+对给定用户，一个已观测物品获得比一个采样的
+未观测物品更高的分数。**列表**（listwise）目标在候选列表上操作，并且可能
+近似诸如归一化折损累计增益（normalized discounted cumulative gain, NDCG）这样的排序度量。成对目标直接与局部排序约束对齐，并且
+比大多数列表替代更便宜，但它们本身并不能
+识别哪些未观测物品是真正的负例。本节展开
+贝叶斯个性化排序（Bayesian personalized ranking, BPR）与铰链目标。
 
-## Bayesian Personalized Ranking Loss and its Implementation
+## 贝叶斯个性化排序损失及其实现（Bayesian Personalized Ranking Loss and its Implementation）
 
-Bayesian personalized ranking (BPR)
-:cite:`Rendle.Freudenthaler.Gantner.ea.2009` derives a pairwise objective from a
-maximum-a-posteriori model. A training triple $(u,i,j)$ asserts that user $u$
-prefers observed item $i$ to sampled unobserved item $j$.
+贝叶斯个性化排序（BPR）
+:cite:`Rendle.Freudenthaler.Gantner.ea.2009` 从最大后验（maximum a posteriori）模型导出一个成对目标。训练三元组 $(u,i,j)$ 断言用户 $u$
+偏好已观测物品 $i$ 胜过采样的未观测物品 $j$。
 
-Let $D$ denote the collection of such triples. The posterior factorizes into a
-pairwise likelihood and a parameter prior,
+令 $D$ 表示这类三元组的集合。后验（posterior）分解为
+成对似然与参数先验（prior），
 
 $$
 p(\Theta \mid >_u )  \propto  p(>_u \mid \Theta) p(\Theta)
 $$
 
-Here $\Theta$ contains the recommender parameters and $>_u$ denotes the latent
-ordering for user $u$. With a logistic likelihood for each observed ordering
-constraint, the log posterior is
+这里 $\Theta$ 包含推荐器参数，并且 $>_u$ 表示用户 $u$ 的潜
+排序。对每一个已观测排序约束使用 logistic 似然，对数后验是
 
 $$
 \begin{aligned}
@@ -46,22 +43,22 @@ $$
 $$
 
 
-Here $I_u^+$ is the set of observed positive items, $I$ is the item catalog,
-and $j$ is sampled from $I\setminus I_u^+$. The scores $\hat y_{ui}$ and
-$\hat y_{uj}$ come from any differentiable recommender. We use a zero-mean
-isotropic Gaussian prior with precision $2\lambda_\Theta$, equivalently
-$p(\Theta)\propto\exp(-\lambda_\Theta\|\Theta\|^2)$. If
-$\lambda_\Theta$ instead denoted the prior variance, the regularization
-coefficient would be its inverse, up to a factor of $1/2$.
+这里 $I_u^+$ 是已观测正物品的集合，$I$ 是物品目录，
+并且 $j$ 从 $I\setminus I_u^+$ 采样。分数 $\hat y_{ui}$ 与
+$\hat y_{uj}$ 来自任何可微推荐器。我们使用均值为零、
+各向同性的高斯先验（Gaussian prior），精度为 $2\lambda_\Theta$，等价于
+$p(\Theta)\propto\exp(-\lambda_\Theta\|\Theta\|^2)$。如果
+$\lambda_\Theta$ 改为表示先验方差，正则化
+系数就会是它的倒数，相差因子 $1/2$。
 
-![BPR compares an observed item $i$ with a sampled unobserved item $j$ for the same user $u$. The score difference $\hat y_{ui}-\hat y_{uj}$ enters a logistic pairwise loss; the comparison is a sampling assumption, not an observed dislike of $j$.](../img/rec-ranking.svg)
+![BPR 对同一用户 $u$ 比较已观测物品 $i$ 与采样的未观测物品 $j$。分数差 $\hat y_{ui}-\hat y_{uj}$ 进入 logistic 成对损失；该比较是一种采样假定，而不是对 $j$ 的已观测不喜欢。](../img/rec-ranking.svg)
 
 :begin_tab:`mxnet`
-We will implement the base class `mxnet.gluon.loss.Loss` and override the `forward` method to construct the Bayesian personalized ranking loss. We begin by importing the Loss class and the np module.
+我们将实现基类 `mxnet.gluon.loss.Loss` 并覆盖 `forward` 方法，以构造贝叶斯个性化排序损失。我们从导入 Loss 类与 np 模块开始。
 :end_tab:
 
 :begin_tab:`pytorch`
-We will subclass `nn.Module` and implement the BPR loss in its `forward` method.
+我们将子类化 `nn.Module`，并在其 `forward` 方法中实现 BPR 损失。
 :end_tab:
 
 ```{.python .input #ranking-bayesian-personalized-ranking-loss-and-its-implementation-1  n=5}
@@ -76,7 +73,7 @@ import torch
 from torch import nn
 ```
 
-The implementation of BPR loss is as follows.
+BPR 损失的实现如下。
 
 ```{.python .input #ranking-bayesian-personalized-ranking-loss-and-its-implementation-2  n=2}
 #@tab mxnet
@@ -105,18 +102,17 @@ class BPRLoss(nn.Module):
         return loss
 ```
 
-## Hinge Loss and its Implementation
+## 铰链损失及其实现（Hinge Loss and its Implementation）
 
-The Hinge loss for ranking has a different form from the standard hinge loss that is often used in classifiers such as SVMs.  The loss used for ranking in recommender systems has the following form.
+用于排序的铰链损失（hinge loss）与分类器（例如 SVM）中常用的标准铰链损失形式不同。推荐系统（recommender system）中用于排序的损失具有如下形式。
 
 $$
  \sum_{(u, i, j) \in D} \max( m - \hat{y}_{ui} + \hat{y}_{uj}, 0)
 $$
 
-where $m>0$ is the required score margin. For each sampled triple, the loss is
-zero once the observed item's score exceeds the sampled unobserved item's score
-by at least $m$. As with BPR, this is a constraint induced by the sampling
-procedure, not evidence that the unobserved item is disliked.
+其中 $m>0$ 是所需的分数间隔。对每一个采样三元组，一旦已观测物品的分数至少超过采样未观测物品的分数
+$m$，损失就为零。与 BPR 一样，这是由采样
+过程诱导的约束，而不是未观测物品被不喜欢的证据。
 
 ```{.python .input #ranking-hinge-loss-and-its-implementation  n=3}
 #@tab mxnet
@@ -145,101 +141,97 @@ class HingeLossbRec(nn.Module):
         return loss
 ```
 
-Both losses express the same ordering goal, but they have different gradients.
-BPR is smooth and continues to reward larger score gaps; the hinge loss has a
-fixed margin and zero gradient once that margin is satisfied.
+两种损失表达相同的排序目标，但它们有不同的梯度。
+BPR 是光滑的，并且继续奖励更大的分数间隔；铰链损失有
+固定间隔，并且一旦该间隔被满足，梯度就为零。
 
-## Summary
+## 小结
 
-- Pointwise, pairwise, and listwise objectives compare different units: one
-  item, an ordered pair, or a candidate list.
-- BPR and hinge losses encode pairwise order constraints with different gradient
-  behavior. Neither turns an unobserved item into a verified negative.
+- 逐点、成对与列表目标比较不同的单位：一个
+  物品、一个有序对，或一个候选列表。
+- BPR 与铰链损失用不同的梯度行为编码成对顺序约束。二者都不会把未观测物品变成已核实的负例。
 
-## Exercises
+## 练习
 
-1. Differentiate the BPR and hinge losses with respect to the score difference
-   $d=\hat y_{ui}-\hat y_{uj}$. Compare their gradients as $d\to-\infty$, at
-   $d=0$, and after the hinge margin is satisfied.
-2. `BPRLoss` takes the logarithm of a sigmoid. Evaluate the loss and its
-   gradient with respect to $d$ in 32-bit floats for
-   $d\in\{-10, -50, -90, -100, -120\}$, and find where each stops being
-   finite or correct. Rewrite the loss with the identity
-   $-\ln\sigma(d)=\ln(1+e^{-d})$, evaluated stably as the softplus of $-d$,
-   and check that the two versions agree for moderate $d$.
-3. For one user, let $I^+$ be the observed items and $I^-$ the unobserved
-   ones, and define the AUC as the fraction of pairs
-   $(i,j)\in I^+\times I^-$ with $\hat y_{ui}>\hat y_{uj}$. Show that
-   $\mathbf 1\{d\le 0\}\le-\log_2\sigma(d)$ for every $d$. Conclude that the
-   BPR loss summed over all such pairs and divided by $|I^+|\,|I^-|\ln 2$ is
-   an upper bound on $1-\textrm{AUC}$. For which score differences is the
-   bound tight?
-4. Suppose unobserved items are sampled uniformly or in proportion to item
-   popularity. Write the expectation optimized by each proposal. Which proposal
-   is more likely to sample an exposed but skipped item, and which requires
-   importance weights to estimate the uniform-item objective?
-5. Construct a user history in which a held-out positive is sampled as a
-   training negative. Explain how this label contradiction affects BPR and how
-   a strict train/validation/test protocol can avoid consulting test identities
-   during model fitting.
+1. 对分数差
+   $d=\hat y_{ui}-\hat y_{uj}$ 求 BPR 与铰链损失的导数。比较它们在 $d\to-\infty$、在
+   $d=0$，以及在铰链间隔被满足之后的梯度。
+2. `BPRLoss` 取 sigmoid 的对数。对
+   $d\in\{-10, -50, -90, -100, -120\}$，用 32 位浮点数求值损失及其
+   对 $d$ 的梯度，并找出每一个何时不再
+   有限或正确。用恒等式
+   $-\ln\sigma(d)=\ln(1+e^{-d})$ 重写损失，把它稳定地求值为 $-d$ 的 softplus，
+   并检查两种版本在中等 $d$ 上一致。
+3. 对一位用户，令 $I^+$ 为已观测物品，$I^-$ 为未观测
+   物品，并把 AUC 定义为满足 $\hat y_{ui}>\hat y_{uj}$ 的对
+   $(i,j)\in I^+\times I^-$ 的比例。证明对每一个 $d$ 有
+   $\mathbf 1\{d\le 0\}\le-\log_2\sigma(d)$。由此得出：对所有这类对求和并除以 $|I^+|\,|I^-|\ln 2$ 的
+   BPR 损失是 $1-\textrm{AUC}$ 的上界。对哪些分数差该
+   界是紧的？
+4. 假定未观测物品被均匀采样，或按物品
+   流行度成比例采样。写出每种提议所优化的期望。哪一种提议
+   更可能采样一个已曝光但被跳过的物品，并且哪一种需要
+   重要性权重来估计均匀物品目标？
+5. 构造一条用户历史，其中被扣留的正例被采样为
+   训练负例。解释这一标签矛盾如何影响 BPR，以及
+   严格的训练/验证/测试协议如何能避免在模型拟合期间查阅测试标识。
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/402)
+[讨论](https://d2l.discourse.group/t/402)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/402)
+[讨论](https://d2l.discourse.group/t/402)
 :end_tab:
 
 <!-- slides -->
 
-::: {.slide title="Personalized Ranking"}
-Most real-world recommender data is **implicit** —
-clicks, watches, purchases. There are no explicit ratings,
-and the unobserved (user, item) pairs are a *mix* of
-"didn't like it" and "haven't seen it yet". MSE on a 0/1
-target is wrong.
+::: {.slide title="个性化排序（Personalized Ranking）"}
+大多数真实世界的推荐数据是**隐式**的 ——
+点击、观看、购买。没有显式评分，
+并且未观测的（用户，物品）对是
+“不喜欢”与“尚未看到”的*混合*。对 0/1
+目标的 MSE 是错误的。
 
-Better framing: **personalized ranking** — given an
-observed positive (user, $i$), the model should rank $i$
-*above* sampled unobserved items. Treating every unobserved
-pair as a literal negative target is usually misaligned with
-ranking because exposure is missing-not-at-random.
+更好的表述：**个性化排序** —— 给定一个
+已观测正例（用户，$i$），模型应当把 $i$
+排在采样的未观测物品*之上*。把每一个未观测
+对当作字面上的负目标，通常与
+排序不对齐，因为曝光是非随机缺失的。
 
-Two pairwise losses for this:
+为此有两种成对损失：
 
-- **BPR** (Bayesian Personalized Ranking, Rendle et al. 2009) —
-  log-sigmoid of score margin:
-  $-\log \sigma(\hat r_{ui} - \hat r_{uj})$ for sampled
-  negatives $j$.
-- **Hinge** — max-margin variant:
-  $\max(0, m - (\hat r_{ui} - \hat r_{uj}))$.
+- **BPR**（贝叶斯个性化排序，Rendle 等人，2009）——
+  分数间隔的对数 sigmoid：
+  对采样负例 $j$ 的 $-\log \sigma(\hat r_{ui} - \hat r_{uj})$。
+- **铰链** —— 最大间隔变体：
+  $\max(0, m - (\hat r_{ui} - \hat r_{uj}))$。
 
-Both turn implicit feedback into pairwise comparisons; the
-model learns to put positives above negatives.
+二者都把隐式反馈变成成对比较；
+模型学会把正例放在负例之上。
 :::
 
-::: {.slide title="Training triples"}
-For each user $u$, let $I_u^+$ be observed positives
-(clicked, watched, bought) and sample negatives
-$j \notin I_u^+$ from the item catalog. Training examples are
-triples:
+::: {.slide title="训练三元组（Training triples）"}
+对每位用户 $u$，令 $I_u^+$ 为已观测正例
+（点击、观看、购买），并从物品目录采样负例
+$j \notin I_u^+$。训练样本是
+三元组：
 
 $$D = \{(u,i,j): i\in I_u^+,\, j\notin I_u^+\}.$$
 
-The model never needs an absolute rating target. It only needs
-the score gap
+模型从不需要绝对评分目标。它只需要
+分数间隔
 
 $$\Delta_{uij} = \hat r_{ui} - \hat r_{uj}.$$
 
-Large positive gaps mean the positive item outranks the sampled
-negative. The sampled negative is a training contrast, not proof
-that the user would dislike the item.
+大的正间隔意味着正物品排在采样
+负例之上。采样负例是训练对照，而不是
+用户会不喜欢该物品的证明。
 :::
 
-::: {.slide title="BPR loss"}
-Sampled negatives $j$ per positive $(u, i)$; loss is
-log-sigmoid of the score margin:
+::: {.slide title="BPR 损失（BPR loss）"}
+每个正例 $(u, i)$ 采样负例 $j$；损失是
+分数间隔的对数 sigmoid：
 
 @ranking-bayesian-personalized-ranking-loss-and-its-implementation-1
 
@@ -248,33 +240,31 @@ log-sigmoid of the score margin:
 @ranking-bayesian-personalized-ranking-loss-and-its-implementation-2
 :::
 
-::: {.slide title="Hinge loss"}
-Hard-margin alternative — equivalent to a max-margin
-classifier over score differences:
+::: {.slide title="铰链损失（Hinge loss）"}
+硬间隔替代 —— 等价于分数差上的最大间隔
+分类器：
 
 @ranking-hinge-loss-and-its-implementation
 :::
 
-::: {.slide title="BPR vs hinge"}
-Both losses reward positive margins, but their gradients behave
-differently:
+::: {.slide title="BPR 与铰链（BPR vs hinge）"}
+两种损失都奖励正间隔，但它们的梯度行为
+不同：
 
 $$\ell_\textrm{BPR}(\Delta) = -\log \sigma(\Delta), \qquad
   \ell_\textrm{hinge}(\Delta) = \max(0, m-\Delta).$$
 
-- BPR keeps a smooth, nonzero gradient for every sampled pair.
-- Hinge stops updating once the margin is satisfied.
-- The most important implementation choice is often the negative
-  sampler, not the algebraic form of the loss.
+- BPR 对每一个采样对保持光滑、非零的梯度。
+- 铰链一旦间隔被满足就停止更新。
+- 最重要的实现选择往往是负
+  采样器，而不是损失的代数形式。
 :::
 
-::: {.slide title="Pairwise objectives encode different margin behavior"}
-- Personalized ranking turns implicit feedback into a
-  pairwise comparison task.
-- BPR: log-sigmoid of the (positive - negative) score
-  margin. Soft, differentiable, the most-used choice.
-- Hinge: hard margin; sometimes better with very
-  imbalanced data.
-- Negative sampling is the implementation hammer that
-  makes either loss tractable on large item catalogs.
+::: {.slide title="成对目标编码不同的间隔行为（Pairwise objectives encode different margin behavior）"}
+- 个性化排序把隐式反馈变成
+  成对比较任务。
+- BPR：（正 − 负）分数间隔的对数 sigmoid。柔软、可微，是最常用的选择。
+- 铰链：硬间隔；在非常
+  不平衡的数据上有时更好。
+- 负采样是使任一种损失在大型物品目录上可处理的实现手段。
 :::

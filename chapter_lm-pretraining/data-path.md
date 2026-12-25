@@ -1,40 +1,15 @@
-# The Pretraining Data Path
+# 预训练数据路径（The Pretraining Data Path）
 :label:`sec_lm_data_path`
 
-The GPT of :numref:`sec_gpt` took its data from one file. We read the file
-into a long array, drew random offsets, and cut a window of 128 bytes at
-each. Nobody recorded which windows the run had seen, and nobody needed to:
-the run was over within a minute on one GPU, and had it died we would simply
-have started it again.
+:numref:`sec_gpt` 的 GPT 从一份文件取数据。我们把文件读进一个长数组，抽取随机偏移，并在每一处切出一个 128 字节的窗口。没有人记录这次运行见过哪些窗口，也没有人需要记录：运行在一块 GPU 上不到一分钟就结束了，若它死掉，我们只会重新启动它。
 
-A pretraining run cannot be so casual. Its corpus is a collection of
-documents, about a hundred thousand of them even in the small corpus of this
-chapter, and they range from a paragraph to the length of a short book. The
-run lasts hours or days, so sooner or later it is interrupted and has to
-continue where it stopped. And several GPUs share every batch. What can go
-wrong between the tokens on disk and the batch that a training step sees?
+一次预训练（pretraining）运行不能这样随便。它的语料（corpus）是一批文档（document），即便在本章的小语料里也有大约十万篇，长度从一段话到一本短书。运行持续数小时或数天，因此迟早会被打断，并且必须从停下的地方继续。而且若干块 GPU 共享每一个批量（batch）。从磁盘上的词元（token）到一个训练（training）步所看到的批量之间，可能出什么错？
 
-Rather a lot, it turns out, and almost none of it raises an error. If the
-documents are laid end to end, as we laid the text of that one file, a
-document reads the text of the strangers before it. A restarted run repeats
-some of its data and never reaches some of the windows it was meant to see.
-Each of these runs trains all the same, and each reports a loss.
+结果是相当多，而且几乎没有一件会抛出错误。若文档首尾相接铺开，就像我们铺那一份文件的文本那样，一篇文档会读到它前面那些陌生人的文本。一次重启的运行会重复它的一部分数据，并且永远到不了它本该见到的一些窗口。这些运行照样训练，并且各自报告一个损失（loss）。
 
-The remedy is one requirement, which this section turns into code and into
-tests: *the batch at step $t$ is a function of the files, the seed and $t$,
-and of nothing else.* It must not depend on how often the run was restarted
-or on how many GPUs share the work. The requirement has a second half, which
-concerns what is computed from the batch: neither the model's output for a
-document nor the loss of the step may depend on how the batch was packed or
-divided. A run with both properties can be repeated and resumed, two runs can
-be compared on the same batches, and a batch that does harm can be named by
-its step and removed.
+补救是一条要求，本节把它变成代码和测试：*第 $t$ 步的批量是文件、随机种子（seed）和 $t$ 的函数，此外什么都不依赖。* 它不得依赖于运行被重启了多少次，也不得依赖于有多少块 GPU 分担工作。这条要求还有后一半，关乎从批量算出什么：模型对一篇文档的输出，以及这一步的损失，都不得依赖于批量是怎样打包（pack）或划分的。具备这两条性质的运行可以重复、可以恢复，两次运行可以在同一批批量上比较，而一个造成损害的批量可以用它的步号点名并去掉。
 
-We begin with two of the failures, in cases small enough to print. Then we
-build the path in four parts: the windows that are cut from the token files
-of :numref:`chap_lm_data`, attention within a window, the loss, and the
-stream that delivers the windows and can be stopped at any step. Measurements
-of what all this costs come last.
+我们从两种失败开始，用小到可以打印出来的情形。然后我们分四部分搭起这条路径：从 :numref:`chap_lm_data` 的词元文件切出的窗口、窗口内的注意力（attention）、损失，以及递送窗口、并可在任何一步停下的流（stream）。这一切的代价测量放在最后。
 
 ```{.python .input #data-path-imports}
 %%tab pytorch
@@ -51,28 +26,11 @@ from d2l import torch as d2l
 import collections
 ```
 
-## Two Silent Failures
+## 两种无声的失败（Two Silent Failures）
 
-Documents of unequal length can be put into rows of equal length in two ways.
-*Padding* gives every document a row of its own and fills the rest of the row
-with a pad token. *Packing* writes the documents one after another, each
-closed by an end-of-text token (EOS), and cuts the resulting stream into
-windows of $T$ tokens. Packing wastes no position, and pretraining pipelines
-usually pack. It also puts unrelated documents into one window, where causal
-attention lets each token read everything to its left. A page on beekeeping
-gets to consult the end of a page on tax law.
+长度不等的文档可以用两种方式放进等长的行。*填充*（padding）给每篇文档单独一行，并用填充词元填满该行的其余部分。*打包*（packing）把文档一篇接一篇写下，每篇以一个文本结束符（end-of-text token, EOS）收尾，再把得到的流切成长度为 $T$ 个词元的窗口。打包不浪费任何位置，预训练流水线通常打包。它也把互不相关的文档放进同一个窗口，而因果注意力（causal attention）让每个词元读到它左边的一切。一篇讲养蜂的页面，得以查阅一篇讲税法的页面的结尾。
 
-At inference a document stands alone, so packing makes training differ from
-use. We know the remedy from :numref:`subsec_composing-masks`: a *document
-mask*, which lets a query see a key only if the key is not later than the
-query (the causal rule) and belongs to the same document. The next cell packs
-three documents of 5, 4 and 3 tokens into a window of 12. It prints the mask,
-with queries as rows, keys as columns and a `1` for every allowed pair. Then
-it hands the window to a small, untrained model, the `PackedGPT` that we
-build below, which accepts the document index and the position of every token
-along with the tokens. The cell compares the logits of the second document in
-the window with its logits when it is the model's only input. If the mask
-works, the two agree up to rounding.
+推理（inference）时一篇文档独自站着，因此打包使训练与使用不同。我们从 :numref:`subsec_composing-masks` 知道补救：一个*文档掩码*（document mask），它让一个查询（query）看见一个键（key），仅当该键不晚于该查询（因果规则）并且属于同一篇文档。下一个单元格把长度为 5、4 和 3 个词元的三篇文档打包进一个长度为 12 的窗口。它打印掩码，查询为行、键为列，每一个允许的对标一个 `1`。然后它把窗口交给一个小的、未经训练的模型，即我们在下面构建的 `PackedGPT`，它连同词元一起接受每个词元的文档下标和位置。单元格把窗口里第二篇文档的 logit 与它作为模型唯一输入时的 logit 相比较。若掩码起作用，二者在舍入误差之内一致。
 
 ```{.python .input #data-path-opening-leak}
 %%tab pytorch
@@ -99,26 +57,11 @@ for name, logits in (('masked:  ', masked), ('unmasked:', unmasked)):
           f'{(logits - alone).abs().max():.1e}')
 ```
 
-The mask consists of three triangles, one per document. With it, the logits
-of the second document agree with its logits alone to about $10^{-7}$, the
-rounding error of fp32. Without it they move by about 0.3, in a model that
-has not learned anything yet. This is no rounding matter: a logit that rises
-by 0.3 multiplies the odds of its token by $e^{0.3} \approx 1.35$. The
-document mask is therefore a matter of correctness, and we will test it the
-way correctness is tested, with an equality.
+掩码由三个三角形组成，每篇文档一个。有了它，第二篇文档的 logit 与它独自时的 logit 一致到大约 $10^{-7}$，即 fp32 的舍入误差。没有它，它们移动大约 0.3，而这个模型还什么都没学会。这不是舍入的事：一个升高 0.3 的 logit 把它的词元的赔率乘以 $e^{0.3} \approx 1.35$。因此文档掩码是正确性的问题，我们将用检验正确性的方式来测试它，也就是用一个等式。
 
-The second failure needs no model. A run shuffles its windows with a seeded
-permutation and consumes the permutation batch by batch. At step 40 the
-process dies. The restart script, like many of its kind, draws a new shuffle
-with a new seed and carries on at step 40 of *that* permutation.
+第二种失败不需要模型。一次运行用带种子的置换打乱它的窗口，并按批量消耗这个置换。在第 40 步进程死掉。重启脚本，像许多同类脚本一样，用一个新种子抽出一次新的打乱，并在*那个*置换的第 40 步继续。
 
-The cell plays this through for 10,000 windows in batches of 64 and looks at
-the ten steps after the crash. How many of the batches are those that the
-uninterrupted run would have used, and how many of their 640 windows had the
-run already seen? The second number we can predict. By step 40 the run has
-consumed 2,560 of the 10,000 windows, so every window that a fresh shuffle
-draws has been seen before with a probability of about one quarter. We expect
-some 160 repeats among the 640.
+单元格对 10,000 个窗口、每批 64 个把这件事演一遍，并查看崩溃之后的十步。这些批量里有多少是未中断运行本会使用的，它们的 640 个窗口里又有多少是运行已经见过的？第二个数我们可以预言。到第 40 步，运行已经消耗了 10,000 个窗口中的 2,560 个，因此一次新打乱抽出的每一个窗口，大约有四分之一的概率先前已经见过。我们预期 640 个里大约有 160 个重复。
 
 ```{.python .input #data-path-opening-restart}
 %%tab pytorch
@@ -130,61 +73,32 @@ print(f'stateless cursor: {r.stateless_match} of {r.steps} later batches as '
       f'planned, {r.stateless_seen} repeated')
 ```
 
-Not one of the ten batches is the batch that was planned, and 177 of the 640
-windows are repeats, close to the predicted quarter (Exercise
-:exref:`ex_lm_data_path-restart-count` asks how close). The second line of
-the output belongs to the remedy, a stream that computes each batch from the
-step number: all ten batches are as planned, and nothing is repeated.
+十个批量里没有一个是计划中的批量，640 个窗口里有 177 个是重复，接近预言的四分之一（练习 :exref:`ex_lm_data_path-restart-count` 问它有多接近）。输出的第二行属于补救，即一条从步号计算每个批量的流：十个批量全部如计划，并且没有任何重复。
 
-We can now say what we ask of a data path. :numref:`tab_lm_pdp_exactness`
-distinguishes three levels.
+我们现在可以说我们对一条数据路径要求什么。:numref:`tab_lm_pdp_exactness` 区分三个层次。
 
-:Three levels of exactness for a training run.
+:一次训练运行的三个精确性层次。
 :label:`tab_lm_pdp_exactness`
 
-| Level | Guarantee | Provided by |
+| 层次 | 保证 | 由谁提供 |
 |---|---|---|
-| Same data | the same tokens in the same order on disk | token files with a hash per file (:numref:`subsec_lm_tok_reference`) |
-| Same batches | the batch at step $t$ depends on the files, the seed and $t$ only, and its loss does not depend on how the batch is packed or divided | this section |
-| Same arithmetic | the same bits in every weight after every step | deterministic kernels (:numref:`subsec_deterministic_arithmetic`), at a cost in speed |
+| 相同数据 | 磁盘上相同的词元、相同的顺序 | 每个文件带哈希的词元文件（:numref:`subsec_lm_tok_reference`） |
+| 相同批量 | 第 $t$ 步的批量只依赖于文件、随机种子和 $t$，并且它的损失不依赖于批量如何打包或划分 | 本节 |
+| 相同算术 | 每一步之后每个权重（weight）里相同的比特 | 确定性计算核（deterministic kernel）（:numref:`subsec_deterministic_arithmetic`），以速度为代价 |
 
-The first level was reached in :numref:`chap_lm_data`, and the second is the
-work of this section. The third is more than a data path can give. Seeds fix
-which numbers a run draws, not the order in which a GPU kernel adds them
-(:numref:`sec_repro`), so two runs on identical batches can still differ in
-their last bits. A reproducible dataset does not make a reproducible run.
+第一层已在 :numref:`chap_lm_data` 达到，第二层是本节的工作。第三层超出一条数据路径所能给出的。随机种子固定一次运行抽出哪些数，并不固定一个 GPU 计算核把它们相加的顺序（:numref:`sec_repro`），因此两次在完全相同批量上的运行仍可能在最后几位上不同。一个可复现的数据集（dataset）并不使一次运行可复现。
 
-## Packing with Document Masks
+## 用文档掩码打包（Packing with Document Masks）
 
-Packing takes three decisions: what is read from disk, how a token learns
-which document it belongs to, and how attention is told. We take them in
-this order and then count what packing does to the documents.
+打包要做三个决定：从磁盘读什么，一个词元如何得知它属于哪篇文档，以及如何告诉注意力。我们按这个顺序处理它们，然后数一数打包对文档做了什么。
 
-### The Corpus as Shards
+### 作为分片的语料（The Corpus as Shards）
 
-Nothing is new on disk. The data path reads the token files that
-:numref:`subsec_lm_tok_reference` wrote: every document was tokenized once,
-with the reference tokenizer of 32,768 pieces, and stored as its token ids
-followed by one EOS, which has id 0. A *shard* is one file of consecutive
-documents, a flat array of ids. Beside it lie an index of where each document
-starts and a manifest with a SHA-256 hash of every file. The ids are stored
-as `uint16`, since sixteen bits suffice for this vocabulary. One detail of
-the format is worth remembering: a vocabulary of more than 65,536 pieces
-would wrap around in `uint16` without complaint, which is why the format
-switches to `uint32` there.
+磁盘上没有新东西。数据路径读取 :numref:`subsec_lm_tok_reference` 写下的词元文件：每篇文档被分词一次，使用 32,768 个片段的参考分词器（tokenizer），并存储为它的词元编号加上一个 EOS，其编号为 0。一个*分片*（shard）是一份连续文档的文件，一个扁平的编号数组。旁边放着每篇文档从何处开始的索引，以及一份带有每个文件 SHA-256 哈希的清单（manifest）。编号存成 `uint16`，因为十六位对这个词表（vocabulary）已经够用。格式有一处细节值得记住：超过 65,536 个片段的词表会在 `uint16` 里毫无抱怨地绕回去，这就是格式在那里改用 `uint32` 的原因。
 
-Training never touches text. Extraction, filtering and tokenization were done
-once, and what remains at training time is the copying of integers. Even the
-reading is left to the operating system. The files are opened as a *memory
-map*: the process indexes a file as if it were an array, and the system
-fetches only the pages that are touched. This is why the data path will turn
-out to be cheap. Production pipelines often leave this part to a library such
-as Hugging Face `datasets` in streaming mode or `torchdata`. We write it
-ourselves, because it is short and because every decision in it matters
-below.
+训练从不碰文本。抽取、过滤和分词（tokenization）已经做过一次，训练时剩下的是整数的复制。连读取也交给操作系统。文件以*内存映射*（memory map）打开：进程像索引一个数组那样索引一份文件，系统只取被碰到的那些页。这就是数据路径后来显得便宜的原因。生产流水线常常把这一部分交给库，例如流式模式的 Hugging Face `datasets` 或 `torchdata`。我们自己写它，因为它短，并且因为其中每一个决定在下面都要紧。
 
-The cell loads the training shard and the validation shard and prints their
-sizes.
+单元格加载训练分片和验证分片，并打印它们的大小。
 
 ```{.python .input #data-path-shards}
 %%tab pytorch
@@ -197,38 +111,23 @@ print(f'mean document length: {ell.mean():.0f} tokens '
       f'(median {np.median(ell):.0f})')
 ```
 
-The training set is one shard of 100 million tokens in 95,793 documents. The
-validation set holds 8.4 million tokens of documents that do not occur in
-training. The mean document has 1,044 tokens and the median only 628, so a
-minority of long documents holds a large part of the tokens. We will meet
-this long tail again when we count the documents that a window cuts.
+训练集（training set）是一个分片，一亿个词元、95,793 篇文档。验证集（validation set）持有 840 万个词元，来自训练中不出现的文档。平均文档有 1,044 个词元，中位数只有 628，因此少数长文档持有词元的一大部分。当我们数一个窗口切开的文档时，会再次遇到这条长尾。
 
-### Document Ids and Positions
+### 文档编号与位置（Document Ids and Positions）
 
-The mask must know, for every token of a window, which document the token
-belongs to. The position encoding is told how far into its document the token
-is; whether it needs to be told is a question that we settle below. Both
-quantities can be read off the EOS tokens, once the conventions of
-:numref:`tab_lm_pdp_conventions` are fixed. They look pedantic. Each of them
-prevents a mistake that would never announce itself.
+掩码必须知道，对窗口的每一个词元，该词元属于哪篇文档。位置编码（positional encoding）被告知该词元在其文档里走了多远；它是否需要被告知，是我们在下面解决的问题。这两个量都可以从 EOS 词元读出，一旦 :numref:`tab_lm_pdp_conventions` 的约定定下来。它们看起来吹毛求疵。其中每一条约定都防止一个永远不会自己宣告的错误。
 
-:Conventions for packed windows.
+:打包窗口的约定。
 :label:`tab_lm_pdp_conventions`
 
-| Question | Convention | Reason |
+| 问题 | 约定 | 理由 |
 |---|---|---|
-| Which document owns an EOS? | the document that it ends | the model must learn where documents end, so the EOS is a target like any other token |
-| What is predicted from an EOS? | nothing: the target at that position is ignored | the next token begins an unrelated document, and nothing in view predicts it |
-| Where do positions start? | at 0 at every document start and at the start of every window | a document then has the same positions in a window as alone, which a learned position table needs and RoPE does not (shown below); a document that a window boundary cut continues as a fragment with positions of its own |
-| What if a page contains the name of the EOS token as text? | it is encoded as ordinary text (:numref:`subsec_lm_tok_reference`) | id 0 occurs only where a document ends |
+| 一个 EOS 属于哪篇文档？ | 它所结束的那篇文档 | 模型必须学会文档在何处结束，因此 EOS 像任何其他词元一样是一个目标 |
+| 从 EOS 预测什么？ | 什么都不预测：该位置的目标被忽略 | 下一个词元开始一篇不相关的文档，视野里没有任何东西能预测它 |
+| 位置从何处开始？ | 在每篇文档的开头以及每个窗口的开头从 0 开始 | 于是一篇文档在窗口里与独自时有相同的位置，这是学到的位置表所需要、而 RoPE 不需要的（下面展示）；被窗口边界切开的文档作为一段碎片继续，并有它自己的位置 |
+| 若一页把 EOS 词元的名字当作文本包含进去怎么办？ | 它被编码为普通文本（:numref:`subsec_lm_tok_reference`） | 编号 0 只出现在文档结束的地方 |
 
-`doc_ids_from_eos` computes both quantities in a few vectorized lines. The
-document index of a token is the number of EOS tokens strictly before it: a
-cumulative sum of the EOS indicator, from which the token's own indicator is
-subtracted. A document starts wherever this index differs from that of the
-token to the left. The position of a token is its index in the window minus
-the index at which its document starts, and a running maximum over the start
-indices carries the latest start forward to every token.
+`doc_ids_from_eos` 用几行向量化代码算出这两个量。一个词元的文档下标，是严格位于它之前的 EOS 词元个数：对 EOS 指示量做累积和，再减去该词元自己的指示量。一篇文档从该下标与左边词元不同的地方开始。一个词元的位置，是它在窗口里的下标减去其文档开始处的下标，而对开始下标的一次运行最大值，把最近的开始带到每一个词元。
 
 ```{.python .input #data-path-doc-ids}
 %%tab pytorch
@@ -244,7 +143,7 @@ def doc_ids_from_eos(tokens, eos_id=0):
     return doc_ids.to(tokens.dtype), (t - first).to(tokens.dtype)
 ```
 
-A test window of seven tokens covers the cases that go wrong.
+一个七个词元的测试窗口覆盖会出错的情形。
 
 ```{.python .input #data-path-doc-ids-fixture}
 %%tab pytorch
@@ -253,43 +152,19 @@ print('doc_ids:', doc_ids.tolist())
 print('pos_ids:', pos_ids.tolist())
 ```
 
-The window holds four documents: `5 6 EOS`, then `7 EOS`, then a document
-that consists of its EOS alone, then the beginning of a fourth. Two adjacent
-EOS tokens are the case that off-by-one errors get wrong. Here the empty
-document receives an index of its own and position 0, as it should.
+窗口持有四篇文档：`5 6 EOS`，然后 `7 EOS`，然后一篇只由其 EOS 构成的文档，然后第四篇的开头。两个相邻的 EOS 词元，是差一错误会弄错的情形。这里空文档得到它自己的下标和位置 0，正如它应当的那样。
 
-### Packed Attention
+### 打包注意力（Packed Attention）
 
-With `doc_ids` in hand the mask is one line: query $i$ may see key $j$ if
-both carry the same document index and $j \leq i$.
-:numref:`subsec_composing-masks` built this mask for six tokens. What is new
-is that we need it for every window of a run that lasts hours, so the form
-in which the mask reaches the attention kernel matters. `PackedAttention`
-offers three forms and calls them backends.
+有了 `doc_ids`，掩码就是一行：查询 $i$ 可以看见键 $j$，若二者带有相同的文档下标并且 $j \leq i$。:numref:`subsec_composing-masks` 为六个词元构建了这个掩码。新的是，我们需要它对一次持续数小时的运行的每一个窗口都成立，因此掩码到达注意力计算核（attention kernel）的形式要紧。`PackedAttention` 提供三种形式，并把它们称作后端（backend）。
 
-- `'sdpa'` builds the boolean mask in full, $T \times T$ entries per window,
-  and passes it to scaled dot-product attention. It runs on any device, and
-  the checks on the CPU below use it.
-- `'flex'` passes the rule itself, the function `doc_mask_mod`, to
-  FlexAttention :cite:`Dong.Feng.Guessous.ea.2025`. As
-  :numref:`sec_windowed-linear-attention` showed, FlexAttention evaluates
-  such a rule into a *block mask*, which records which $128 \times 128$
-  tiles of the score matrix contain an allowed pair, and its kernel skips
-  the other tiles.
-- `'math'` computes the scores explicitly. It exists for a later experiment
-  that changes the scores before the softmax, and it can be forgotten until
-  then.
+- `'sdpa'` 完整构建布尔掩码，每个窗口 $T \times T$ 个条目，并把它交给缩放点积注意力（scaled dot-product attention）。它在任何设备（device）上都能跑，下面在 CPU 上的检查使用它。
+- `'flex'` 把规则本身，即函数 `doc_mask_mod`，交给 FlexAttention :cite:`Dong.Feng.Guessous.ea.2025`。如 :numref:`sec_windowed-linear-attention` 所示，FlexAttention 把这样一条规则求值成一个*块掩码*（block mask），它记录得分（score）矩阵的哪些 $128 \times 128$ 瓦片含有一个允许的对，并且它的计算核跳过其他瓦片。
+- `'math'` 显式计算得分。它为后面一个在 softmax 之前改得分的实验而存在，在那之前可以忘掉它。
 
-Of the three, `'flex'` is the one that a training run on a GPU uses. `'sdpa'`
-is there because a mask that is written out in full is easy to check, and a
-rule about correctness should have one form that anybody can inspect.
+三者之中，`'flex'` 是 GPU 上的训练运行所用的那一个。`'sdpa'` 在那里，是因为完整写出的掩码容易检查，而一条关于正确性的规则应当有一种任何人都能检视的形式。
 
-The class inherits everything else from the `Qwen3Attention` of
-:numref:`sec_lm_d2l_checkpoint`, its rotary position encoding (RoPE)
-included. Its one new argument is `ctx`, the pair of `doc_ids` and `pos_ids`,
-and given none the class behaves like its parent. FlexAttention is compiled
-for the shapes that it is given. A pretraining stream delivers the same
-shapes at every step, so this happens once.
+该类从 :numref:`sec_lm_d2l_checkpoint` 的 `Qwen3Attention` 继承其余一切，包括它的旋转位置编码（rotary position embedding, RoPE）。它唯一的新参数是 `ctx`，即 `doc_ids` 与 `pos_ids` 这一对，若不给，该类的行为就像它的父类。FlexAttention 针对给它的形状编译。一条预训练流在每一步递送相同的形状，因此这只发生一次。
 
 ```{.python .input #data-path-packed-attention}
 %%tab pytorch
@@ -332,10 +207,7 @@ class PackedAttention(d2l.Qwen3Attention):
         return self.W_o(Y.transpose(1, 2).flatten(2))
 ```
 
-The model is `Qwen3GPT` with two additions. The positions that enter RoPE are
-the per-document positions `pos_ids`, and the mask is built once per forward
-pass and shared by all blocks. For one check below, the model can replace
-RoPE by a learned table of absolute positions, indexed by `pos_ids`.
+模型是 `Qwen3GPT` 加上两处。进入 RoPE 的位置是按文档的位置 `pos_ids`，掩码在每次前向传播（forward pass）构建一次，并由所有块共享。为了下面的一项检查，模型可以用一张学到的绝对位置表替换 RoPE，由 `pos_ids` 索引。
 
 ```{.python .input #data-path-packed-gpt}
 %%tab pytorch
@@ -380,35 +252,15 @@ class PackedGPT(d2l.Qwen3GPT):
         return (H, W) if return_hidden else F.linear(H, W)
 ```
 
-Now we can test the claim of the first cell properly. Two documents of 5 and
-9 tokens share a window, and we compare each document's logits in the window
-with its logits alone, in five settings: RoPE or a learned table, positions
-that restart at each document or run through the window, mask on or off. One
-entry deserves a prediction. With RoPE and the mask, does it matter whether
-the positions restart? Let us argue it out before we run the cell.
+现在我们可以正经测试第一个单元格的主张。长度为 5 和 9 个词元的两篇文档共享一个窗口，我们在五种设定下，把每篇文档在窗口里的 logit 与它独自时的 logit 相比较：RoPE 或学到的表，位置在每篇文档处重启或贯穿窗口，掩码开或关。有一个条目值得预言。有 RoPE 和掩码时，位置是否重启要紧吗？让我们在跑单元格之前把论证做完。
 
-**Proposition.** *In a model with rotary positions and the document mask,
-every token of a packed window has the same state at every layer as when its
-document is the model's only input, whether or not the positions restart at
-each document.*
+**命题。** *在带有旋转位置和文档掩码的模型里，打包窗口的每一个词元在每一层的状态，都与其文档作为模型唯一输入时相同，无论位置是否在每篇文档处重启。*
 
-**Proof.** We proceed by induction over the layers. At the input the claim
-holds because the embedding depends on the token only, and RoPE adds nothing
-to the embeddings.
+**证明。** 我们对层做归纳。在输入处主张成立，因为嵌入（embedding）只依赖于词元，而 RoPE 不往嵌入上加任何东西。
 
-Suppose now that the claim holds below some block. The block's attention
-gives token $i$ a weighted sum over the keys that the mask allows. These are
-the earlier tokens of its own document, the same keys as when the document is
-alone. The score of a pair depends on the states of $i$ and $j$, which agree
-by assumption, and through RoPE on the difference of the two positions
-(:numref:`subsec_pos-rope`). A difference does not change when both positions
-are shifted by the same amount, so it does not care where the counting began.
-The normalizations and the feed-forward layer act on each token separately.
-Hence the states agree above the block as well. $\blacksquare$
+现在假定主张在某个块之下成立。该块的注意力给词元 $i$ 一个对掩码所允许的键的加权和。这些是它自己文档里更早的词元，与文档独自时相同的键。一对的得分依赖于 $i$ 和 $j$ 的状态——按假设它们一致——并且经由 RoPE 依赖于两个位置之差（:numref:`subsec_pos-rope`）。当两个位置被移动同样的量时，差不变，因此它不在乎计数从何处开始。归一化（normalization）和前馈层（feed-forward layer）各自作用在每个词元上。因此块之上的状态也一致。$\blacksquare$
 
-The proof also shows where a learned table differs. It adds a vector for the
-absolute position to the embedding, so the base case fails unless the
-positions restart.
+证明也表明学到的表在何处不同。它把绝对位置的一个向量加到嵌入上，因此除非位置重启，基始情形就不成立。
 
 ```{.python .input #data-path-packed-equals-alone}
 %%tab pytorch
@@ -444,42 +296,20 @@ assert max(delta[k] for k in exact) <= 1e-5
 assert min(delta['RoPE, unmasked'], delta['learned, no reset']) >= 1e-3
 ```
 
-The output agrees with the argument row by row. With RoPE and the mask, the
-logits equal the alone logits to rounding, with and without the restart.
-Without the mask they move by about 0.3. The learned table passes with the
-restart and fails by about 0.5 without it. The stream delivers per-document
-positions in every case: they cost nothing to compute, and they make one and
-the same batch correct for both kinds of model.
+输出逐行与论证一致。有 RoPE 和掩码时，logit 与独自时的 logit 一致到舍入，无论是否重启。没有掩码时它们移动大约 0.3。学到的表在重启时通过，没有重启时失败大约 0.5。流在每一种情形都递送按文档的位置：计算它们不花什么，并且它们使同一个批量对两类模型都正确。
 
-### Documents Cut by a Window Boundary
+### 被窗口边界切开的文档（Documents Cut by a Window Boundary）
 
-One cost of packing is beyond the reach of the mask. The grid of windows
-knows nothing about documents, so a window boundary falls into the middle of
-most of them. The part of a document after the boundary opens the next window
-as a fragment, and its first tokens are predicted from almost no context,
-although the document had plenty to offer. How many tokens live in documents
-that are cut?
+打包有一项代价是掩码够不着的。窗口的网格对文档一无所知，因此一条窗口边界落进大多数文档的中间。边界之后的那部分文档作为一段碎片打开下一个窗口，它的前几个词元几乎没有上下文（context）可据以预测，尽管文档本来有很多可提供。有多少词元生活在被切开的文档里？
 
-Consider a document of $m$ tokens, its EOS included. It is cut if a boundary
-falls into one of the $m - 1$ gaps between its consecutive tokens, and
-boundaries are $T$ tokens apart. Assume that the place where the document
-starts is uniformly distributed relative to the grid. This looks bold, and we
-will test it. A boundary then falls into one of the gaps with probability
-$(m - 1)/T$, or with certainty once $m - 1 \geq T$. Counting every document
-by its tokens, the share of tokens in cut documents is
+考虑一篇 $m$ 个词元的文档，EOS 算在内。若一条边界落进它连续词元之间的 $m - 1$ 个间隙之一，它就被切开，而边界相隔 $T$ 个词元。假定文档开始的地方相对于网格均匀分布。这看起来大胆，我们会测试它。于是一条边界以概率 $(m - 1)/T$ 落进间隙之一，或者一旦 $m - 1 \geq T$ 就以必然。按词元给每篇文档加权，被切开文档里的词元份额是
 
 $$
 f_{\textrm{cut}}(T) = \frac{\mathbb{E}\left[m \min\left(1, \frac{m - 1}{T}\right)\right]}{\mathbb{E}[m]},
 $$
 :eqlabel:`eq_lm_pdp_cut`
 
-where the expectations run over the documents of the corpus. Long documents
-enter twice, once because they are more likely to be cut and once because
-they hold more tokens. A document of 513 tokens in a window of 1,024 is cut
-half of the time, and a document of 2,000 tokens always. Note that the
-formula needs the histogram of the lengths and nothing else. The cell
-evaluates it for six window lengths, counts the cut documents on the actual
-grid of the training shard, and plots the histogram on a logarithmic axis.
+其中期望（expectation）跑过语料的文档。长文档进入两次，一次因为它们更可能被切开，一次因为它们持有更多词元。在长度为 1,024 的窗口里，一篇 513 个词元的文档有一半时间被切开，一篇 2,000 个词元的文档总是被切开。注意公式只需要长度的直方图（histogram），此外什么都不需要。单元格对六种窗口长度求值，在训练分片的实际网格上数被切开的文档，并在对数轴上画出直方图。
 
 ```{.python .input #data-path-window-cuts}
 %%tab pytorch
@@ -496,51 +326,19 @@ d2l.plot(np.sqrt(edges[:-1] * edges[1:]), [counts],
          'document length (tokens)', 'documents', xscale='log')
 ```
 
-Prediction and count agree to within 0.001 at every length, so the uniform
-start was a safe assumption. At a window of 1,024 tokens, 86% of all tokens
-belong to a document that some boundary cuts. At 4,096 it is still half and
-at 8,192 a third, which is the work of the long tail to the right of the
-histogram's peak near 600 tokens.
+预言与计数在每一种长度上都一致到 0.001 以内，因此均匀开始是一个安全的假定。在 1,024 个词元的窗口上，全部词元的 86% 属于某条边界切开的文档。在 4,096 上仍是一半，在 8,192 上是三分之一，这是直方图峰值（靠近 600 个词元）右侧长尾的工作。
 
-A cut is not an error. Every prediction in a fragment is a valid prediction,
-only from a shorter context. What the number measures is how much of the
-corpus the model never sees in one piece, and at the window lengths of small
-models this is most of it.
+切开不是错误。碎片里的每一次预测都是有效预测，只是来自更短的上下文。这个数度量的是，语料有多少模型从未整篇见过，而在小模型的窗口长度上，这是其中的大部分。
 
-Not every cut is forced, however. A document that is longer than the window
-must be cut somewhere, whatever we do. A document that would have fitted into
-a window is cut only because the grid happened to fall on it, and the tokens
-behind the boundary are then predicted from less context than the window had
-room for. What this costs in loss we do not measure here. The remedy for cuts
-of the second kind is to fit whole documents into windows as parcels are
-fitted into boxes and to cut only those that are longer than a window, at the
-cost of some padding :cite:`Ding.Wang.Paolini.ea.2024` (Exercise
-:exref:`ex_lm_data_path-cuts`). We keep the plain grid. It is the common
-practice, and it makes a window a function of its index alone, which the
-stream below depends on.
+然而并非每一次切开都是被迫的。一篇比窗口更长的文档，无论我们做什么，都必须在某处被切开。一篇本可以装进窗口的文档被切开，只因为网格碰巧落在它上面，而边界后面的词元于是从比窗口本有空间更少的上下文来预测。这在损失上付出什么代价，我们在这里不测量。对第二类切开的补救，是像把包裹装进箱子那样把整篇文档装进窗口，并且只切开那些比窗口更长的，代价是一些填充 :cite:`Ding.Wang.Paolini.ea.2024`（练习 :exref:`ex_lm_data_path-cuts`）。我们保留朴素网格。它是常见做法，并且它使一个窗口只是其下标的函数，下面的流依赖于这一点。
 
-## The Token-Weighted Loss
+## 按词元加权的损失（The Token-Weighted Loss）
 
-The loss in :numref:`sec_gpt` was the mean cross-entropy over all positions
-of a batch. Two things have changed since. Some targets are now ignored, so
-the number of valid targets differs from window to window. And an optimizer
-step no longer sees its batch in one piece: gradient accumulation divides it
-into micro-batches that are processed one after another
-(:numref:`subsec_mp-accumulation`), and several GPUs divide it among
-themselves.
+:numref:`sec_gpt` 里的损失，是一个批量所有位置上的平均交叉熵（cross-entropy）。此后有两件事变了。有些目标现在被忽略，因此有效目标的个数因窗口而异。并且一个优化器（optimizer）步不再整块看到它的批量：梯度累积（gradient accumulation）把它分成依次处理的微批量（micro-batch）（:numref:`subsec_mp-accumulation`），若干块 GPU 再在它们之间划分它。
 
-In our packed windows the pieces of a step differ little in size: a window
-loses one target for every EOS in it, and the mean document has about a
-thousand tokens. But the same loss function will meet pieces whose counts
-differ by large factors, such as padded rows, or rows in which a prompt is
-ignored and only the answer is a target. So we settle the rule now, where it
-costs nothing.
+在我们的打包窗口里，一步的各块大小相差不大：一个窗口为其中每一个 EOS 丢掉一个目标，而平均文档大约有一千个词元。但同一个损失函数（loss function）会遇到计数相差很大倍数的块，例如填充的行，或者提示被忽略、只有答案是目标的行。因此我们现在把规则定下来，在它不花什么的地方。
 
-What the loss of a step should be is not in doubt. It is the sum of the
-losses of all valid targets of the step, divided by their number $n$, so that
-every target has the weight $1/n$ however the step was divided. Suppose that
-micro-batch $k$ has $n_k$ valid targets with mean loss $\bar\ell_k$. The
-*token-weighted loss* is
+一步的损失应当是什么，并无疑问。它是这一步所有有效目标的损失之和，除以它们的个数 $n$，使得无论这一步如何划分，每个目标都有权重 $1/n$。假定微批量 $k$ 有 $n_k$ 个有效目标，平均损失为 $\bar\ell_k$。*按词元加权的损失*（token-weighted loss）是
 
 $$
 \ell = \frac{\sum_k n_k \bar\ell_k}{\sum_k n_k}
@@ -548,45 +346,18 @@ $$
 \quad \textrm{with} \quad \bar n = \mathbb{E}_k[n_k].
 $$
 
-Here $\mathbb{E}_k$ stands for a plain average over the micro-batches of one
-step. Nothing is random: the second form only divides the numerator and the
-denominator by the number of micro-batches, and we will need it in a moment.
+这里 $\mathbb{E}_k$ 表示对一步的微批量做朴素平均。没有任何东西是随机的：第二种形式只是把分子和分母除以微批量的个数，我们马上会需要它。
 
-The convenient alternative lets each micro-batch report its own mean and
-averages the reports, $\tilde\ell = \mathbb{E}_k[\bar\ell_k]$. This is the
-recipe of :numref:`subsec_mp-accumulation`, and it is correct when all
-$n_k$ are equal. How far apart are the two otherwise? The weights
-$w_k = n_k/\bar n$ average to one, and $\ell = \mathbb{E}_k[w_k \bar\ell_k]$.
-The mean of a product is the product of the means plus the covariance, so
+方便的替代让每个微批量报告自己的平均，再对这些报告取平均，$\tilde\ell = \mathbb{E}_k[\bar\ell_k]$。这是 :numref:`subsec_mp-accumulation` 的配方，并且当所有 $n_k$ 相等时它是正确的。否则二者相距多远？权重 $w_k = n_k/\bar n$ 平均为一，并且 $\ell = \mathbb{E}_k[w_k \bar\ell_k]$。乘积的均值是均值的乘积加上协方差（covariance），因此
 
 $$
 \tilde\ell - \ell = -\textrm{Cov}_k\left(\frac{n_k}{\bar n}, \bar\ell_k\right).
 $$
 :eqlabel:`eq_lm_pdp_cov`
 
-The two losses differ by the covariance between the size of a micro-batch and
-its mean loss. They agree when all micro-batches have the same size, or when
-size and loss are uncorrelated over the micro-batches of the step. When the
-small micro-batches are the hard ones, the covariance is negative and the
-mean of means comes out too high. A small case shows by how much. One
-micro-batch has 1,024 targets at a mean loss of 3.0 and another has 300
-targets at 4.0. The token-weighted loss is
-$(1{,}024 \cdot 3.0 + 300 \cdot 4.0)/1{,}324 = 3.23$, and the mean of means
-is 3.50. The mean of means has given each of the 300 tokens 3.4 times the
-weight of each of the 1,024, in the loss and equally in the gradient.
+两个损失相差微批量的大小与其平均损失之间的协方差。当所有微批量大小相同时，或者当大小与损失在这一步的微批量上不相关时，它们一致。当小的微批量是难的那些时，协方差为负，均值的均值就偏高。一个小例子表明偏了多少。一个微批量有 1,024 个目标、平均损失 3.0，另一个有 300 个目标、平均损失 4.0。按词元加权的损失是 $(1{,}024 \cdot 3.0 + 300 \cdot 4.0)/1{,}324 = 3.23$，而均值的均值是 3.50。均值的均值给 300 个词元中的每一个，3.4 倍于 1,024 个中每一个的权重，在损失里如此，在梯度（gradient）里同样如此。
 
-In code, `token_weighted_loss` returns the summed negative log-likelihood and
-the number of valid targets separately and leaves the division to the caller,
-who alone knows the count of the whole step. Targets with the value $-100$
-are ignored. The stream writes this value into the target that *follows*
-every EOS, the first token of the next document, while the EOS itself remains
-a target (:numref:`tab_lm_pdp_conventions`). A data path that masks attention
-and forgets this target asks the model to guess the first word of one web
-page from the last position of another. The other two functions compute the
-same loss in pieces, and we come to them after the check of the weighting.
-They also accept a penalty on the squared log-normalizer of the logits, the
-$z$-loss of :numref:`sec_practice`, which nothing in this section switches
-on.
+在代码里，`token_weighted_loss` 分别返回求和的负对数似然（negative log-likelihood）和有效目标的个数，并把除法留给调用者，只有调用者知道整步的计数。值为 $-100$ 的目标被忽略。流把这个值写进*跟随*每一个 EOS 的目标，即下一篇文档的第一个词元，而 EOS 本身仍是一个目标（:numref:`tab_lm_pdp_conventions`）。一条给注意力加掩码却忘掉这个目标的数据路径，是在要求模型从另一页的最后一个位置猜出这一页的第一个词。另外两个函数分段计算同一个损失，我们在加权检查之后再讲它们。它们也接受对 logit 的平方对数归一化子的惩罚，即 :numref:`sec_practice` 的 $z$ 损失（$z$-loss），本节没有任何东西把它打开。
 
 ```{.python .input #data-path-losses}
 %%tab pytorch
@@ -624,11 +395,7 @@ def chunked_lm_loss(hidden, weight, labels, chunk=8192, z_loss=0.0,
     return nll + z_loss * z, (y != ignore_index).sum()
 ```
 
-The next cell first evaluates the small case. It then checks the general
-statement on eight micro-batches of unequal size with random logits, in fp64
-so that rounding does not blur the comparison. Sums accumulated over the
-micro-batches are compared with a single pass over all tokens, and the mean
-of means with the prediction of :eqref:`eq_lm_pdp_cov`.
+下一个单元格先求值那个小例子。然后它在八个大小不等、带随机 logit 的微批量上检查一般陈述，用 fp64，以免舍入模糊比较。跨微批量累积的和，与对所有词元的一次遍历相比较，均值的均值则与 :eqref:`eq_lm_pdp_cov` 的预言相比较。
 
 ```{.python .input #data-path-token-weighting}
 %%tab pytorch
@@ -655,31 +422,11 @@ assert abs(accumulated - single) <= 1e-6
 assert abs(ell_k.mean() - single + cov) <= 1e-6
 ```
 
-Accumulating the sums and dividing once by the global count reproduces the
-single pass to the last bits of fp64. The mean of means is off by 0.006 nats,
-and the covariance predicts this gap in every printed digit. The gap is small
-here because the logits are random, so that size and loss are related by
-chance only. In the small case, where the short micro-batch was the hard one,
-it was 0.27.
+累积求和并一次除以全局计数，复现一次遍历到 fp64 的最后几位。均值的均值偏了 0.006 奈特（nat），协方差在打印出的每一位上都预言了这一间隙。这里间隙小，因为 logit 是随机的，因此大小与损失只因偶然相关。在小例子里，短的微批量是难的那个，间隙是 0.27。
 
-The second concern is memory. The logits of a micro-batch form a matrix with
-one row per position and one column per piece of the vocabulary. For 8
-windows of 1,024 tokens and 32,768 pieces this is
-$8 \cdot 1{,}024 \cdot 32{,}768 \cdot 4$ bytes, or 1 GiB in fp32. That is
-about 85 times the hidden states of a layer of width 384, the width of the
-small model that we train below, and backpropagation holds several such
-matrices at once.
+第二个关切是内存。一个微批量的 logit 构成一个矩阵，每个位置一行，词表的每个片段一列。对 8 个长度为 1,024 个词元的窗口和 32,768 个片段，这是 $8 \cdot 1{,}024 \cdot 32{,}768 \cdot 4$ 字节，即 fp32 下的 1 GiB。这大约是宽度 384 的一层隐藏状态（hidden state）的 85 倍——那是我们下面训练的小模型的宽度——而反向传播（backpropagation）同时持有若干这样的矩阵。
 
-`chunked_lm_loss` applies activation checkpointing
-(:numref:`subsec_mp-checkpointing`), which stores little in the forward pass
-and recomputes in the backward pass, to the output layer alone. For this
-purpose `PackedGPT` can return its final hidden states and the output matrix
-in place of the logits (`return_hidden=True`). The function computes the
-logits of `chunk` positions at a time, keeps two sums per chunk
-(`lm_loss_terms`) and discards the logits, which the backward pass computes a
-second time. The cell measures the peak memory of both ways at the sizes
-above, counted above the memory of the inputs, and compares the losses and
-the gradients.
+`chunked_lm_loss` 把激活检查点（activation checkpointing）（:numref:`subsec_mp-checkpointing`）——前向传播少存、反向传播重算——只用在输出层上。为此 `PackedGPT` 可以返回它最终的隐藏状态和输出矩阵，以代替 logit（`return_hidden=True`）。该函数一次计算 `chunk` 个位置的 logit，每个块保留两个和（`lm_loss_terms`）并丢掉 logit，反向传播再算第二次。单元格在上面的大小上测量两种做法的峰值内存（peak memory），计在输入的内存之上，并比较损失和梯度。
 
 ```{.python .input #data-path-chunked-memory}
 %%tab pytorch
@@ -711,61 +458,21 @@ else:
           f'{B * T * vocab * 4 / 2**30:.1f} GiB (B·T·V·4 bytes)')
 ```
 
-The full logits need about 3 GiB at the peak and the chunked loss about
-0.7 GiB, for the same loss and the same gradient up to the rounding of fp32.
-The cost is one more pass through the output layer per step. At a window of
-4,096 tokens, every row of a batch adds half a gibibyte per copy of the
-logits, and the chunked loss is what keeps the output layer from setting the
-limit on the batch.
+完整 logit 在峰值大约需要 3 GiB，分块损失大约 0.7 GiB，损失相同，梯度在 fp32 舍入之内相同。代价是每步多走一遍输出层。在 4,096 个词元的窗口上，批量的每一行给 logit 的每一份拷贝再加半个吉字节，而分块损失正是使输出层不再给批量设限的东西。
 
-## A Resumable Stream
+## 可恢复的流（A Resumable Stream）
 
-We return to the run that died at step 40. Its restart failed because the
-order of the run was kept in the wrong place: in a random number generator,
-inside the process that died. The repair is to keep the order nowhere and to
-compute every batch from the step number.
+我们回到在第 40 步死掉的那次运行。它的重启失败，是因为运行的顺序被放在了错误的地方：放在一个随机数生成器里，在那个死掉的进程内部。修理是把顺序哪里都不存，并从步号计算每一个批量。
 
-The construction is simple, almost embarrassingly so. Number the windows of
-the corpus from 0. Window $i$ consists of the tokens from $iT$ to
-$(i + 1)T$, one more than $T$ because the targets are the inputs shifted by
-one. Draw one permutation of the window indices from a generator that is
-seeded with the pair of seed and epoch. When the permutation is used up, the
-epoch advances and a new permutation is drawn.
+构造很简单，几乎简单到令人难堪。把语料的窗口从 0 编号。窗口 $i$ 由从 $iT$ 到 $(i + 1)T$ 的词元组成，比 $T$ 多一个，因为目标是输入错开一位。从一个以随机种子与轮（epoch）这一对为种子的生成器，抽出窗口下标的一次置换。当置换用尽时，轮前进，并抽出一次新的置换。
 
-A step consumes one slice of the permutation. The *global batch* of step $t$,
-the $G$ windows that all GPUs together process in this step, consists of
-entries $tG$ to $(t + 1)G - 1$. If several processes share the work, each has
-a *rank* $r = 0, 1, \ldots$, and the code calls their number the *world
-size*. The process of rank $r$ takes every entry whose place in the slice is
-$r$ modulo the world size. For $G = 4$ and two ranks, step 0 uses the first
-four entries of the permutation: rank 0 receives the first and the third,
-rank 1 the second and the fourth.
+一步消耗置换的一片。第 $t$ 步的*全局批量*（global batch），即所有 GPU 在这一步一起处理的 $G$ 个窗口，由条目 $tG$ 到 $(t + 1)G - 1$ 组成。若若干进程分担工作，每个有一个*秩*（rank）$r = 0, 1, \ldots$，代码把它们的个数称作*世界大小*（world size）。秩为 $r$ 的进程取该片中位置为 $r$ 模世界大小的每一个条目。对 $G = 4$ 和两个秩，第 0 步使用置换的前四个条目：秩 0 收到第一个和第三个，秩 1 收到第二个和第四个。
 
-Nothing in this recipe remembers anything, and so the stream can do three
-things that the restart script could not. It *resumes*: a new process that is
-told how many batches were consumed produces the batches that the old process
-would have produced. It is *elastic*: the global batch of a step does not
-depend on the world size, only its division among the ranks does, so a run
-may continue on one, two or four GPUs and still train on the same windows at
-every step. And it can *skip*. A batch that turns out to do harm, the case
-that :numref:`sec_practice` treats by rewinding to a checkpoint and leaving
-out the offending batches, is removed by its step number. The later steps
-move up by one and nothing else changes.
+这套配方里没有任何东西记住任何东西，因此流能做重启脚本做不到的三件事。它*恢复*（resume）：一个被告知已经消耗了多少批量的新进程，产生旧进程本会产生的批量。它是*弹性的*（elastic）：一步的全局批量不依赖于世界大小，只有它在各秩之间的划分依赖于世界大小，因此一次运行可以在一块、两块或四块 GPU 上继续，并且仍在每一步训练相同的窗口。并且它可以*跳过*（skip）。一个后来发现造成损害的批量——:numref:`sec_practice` 用回退到检查点（checkpoint）并去掉肇事批量来处理的情形——用它的步号去掉。后面的步向前挪一，此外什么都不变。
 
-The state of the stream is one integer, the number of batches consumed.
-`state_dict` saves it together with the seed, the epoch and the list of
-skipped steps. It also saves three values that must not change between saving
-and loading: the window length, the global batch and a *layout hash*,
-computed from the file hashes of the manifest. With another tokenization or
-another window the same step number would name other tokens, and
-`load_state_dict` refuses to continue.
+流的状态是一个整数，即已消耗的批量个数。`state_dict` 把它连同随机种子、轮和跳过的步的列表一起保存。它还保存三个在保存与加载之间不得改变的值：窗口长度、全局批量，以及一个*布局哈希*（layout hash），由清单的文件哈希算出。换一种分词或另一种窗口，同一个步号就会点名别的词元，而 `load_state_dict` 拒绝继续。
 
-The `d2l.DataModule` classes of earlier chapters wrap PyTorch's `DataLoader`,
-which was built for worker processes that decode and augment examples in
-parallel. Its position sits in iterators and generators, one per worker, and
-:numref:`sec_repro` showed how easily workers end up with copies of one
-generator. Token files need no decoding, so `PackedStream` does without
-workers and takes the place of the `DataModule` for pretraining.
+前面各章的 `d2l.DataModule` 类包裹 PyTorch 的 `DataLoader`，后者是为并行解码并增广样例的工作进程而建的。它的位置坐在迭代器和生成器里，每个工作进程一份，而 :numref:`sec_repro` 表明工作进程多么容易最终拿到同一个生成器的拷贝。词元文件不需要解码，因此 `PackedStream` 不用工作进程，并在预训练中取代 `DataModule` 的位置。
 
 ```{.python .input #data-path-packed-stream}
 %%tab pytorch
@@ -814,13 +521,7 @@ class PackedStream:
         self.skipped = tuple(state['skip'])
 ```
 
-The method `batch` is the whole data path in six lines: the slice of the
-permutation, the windows read from the shard, the targets shifted by one with
-$-100$ after every EOS, and the document indices and positions. The next cell
-checks the three promises and the layout hash on the training shard, with
-windows of 1,024 tokens and a global batch of 64. The stream that resumes at
-step 37 was created with the wrong seed, on purpose, and the last check
-offers `load_state_dict` a state that was saved for another window length.
+方法 `batch` 就是整条数据路径的六行：置换的那一片、从分片读出的窗口、错开一位并在每个 EOS 之后写成 $-100$ 的目标，以及文档下标和位置。下一个单元格在训练分片上检查三项承诺和布局哈希，窗口为 1,024 个词元，全局批量为 64。在第 37 步恢复的流是故意用错误种子创建的，最后一项检查把一份为另一种窗口长度保存的状态交给 `load_state_dict`。
 
 ```{.python .input #data-path-resume}
 %%tab pytorch
@@ -853,44 +554,21 @@ except ValueError as e:
 assert identical == 50 and one == two == four and physical == 4
 ```
 
-All of it holds, and holds as an equality. Fifty of fifty batches are
-identical after the resume, where the saved state overrode the wrong seed.
-With one, two and four ranks the run processes the same 640 windows in ten
-steps. The cell compares the ten steps taken together; that every single step
-agrees as well follows from the construction, since the ranks only divide the
-slice of their step. Step 3 of the stream that skips is step 4 of the stream
-that does not, and the wrong layout raises a `ValueError`. On no machine
-should these four lines read otherwise.
+这一切都成立，并且作为等式成立。恢复之后五十个批量里五十个完全相同，保存的状态覆盖了错误的种子。用一个、两个和四个秩，运行在十步里处理同样的 640 个窗口。单元格比较的是十步合在一起；每一步也一致，这一点由构造得出，因为各秩只划分它们那一步的那一片。跳过的流的第 3 步是不跳过的流的第 4 步，错误的布局抛出 `ValueError`。在任何机器上，这四行都不应当读出别的。
 
-### Data Parallelism
+### 数据并行（Data Parallelism）
 
-With several ranks the question of the loss returns. Under distributed data
-parallelism (DDP, :numref:`sec_multi_gpu_concise`) every rank computes the
-gradient of its own loss, and an allreduce, the operation that sums a tensor
-over all ranks and hands every rank the result, averages the gradients. If
-each rank divides its summed loss by its own count of valid targets, the
-averaged gradient belongs to a mean of means over the ranks, and
-:eqref:`eq_lm_pdp_cov` says by how much that is wrong.
+有若干秩时，损失的问题回来了。在分布式数据并行（distributed data parallelism, DDP，:numref:`sec_multi_gpu_concise`）下，每个秩计算它自己损失的梯度，而一次全归约（allreduce）——把一个张量（tensor）在所有秩上求和并把结果交给每一个秩的运算——对梯度取平均。若每个秩用它自己的有效目标计数去除它的求和损失，平均后的梯度属于对各秩的均值的均值，而 :eqref:`eq_lm_pdp_cov` 说出那错了多少。
 
-The repair takes one more allreduce, of a single integer per rank. Before the
-backward pass the ranks add up their counts to the global count $n$. Let
-$s_r$ be the summed loss of rank $r$ and $R$ the number of ranks. Each rank
-backpropagates $R s_r / n$, and the average that DDP takes over the ranks
-gives
+修理再多一次全归约，每个秩一个整数。在反向传播之前，各秩把它们的计数加总成全局计数 $n$。令 $s_r$ 为秩 $r$ 的求和损失，$R$ 为秩的个数。每个秩反向传播 $R s_r / n$，而 DDP 对各秩所取的平均给出
 
 $$
 \frac{1}{R} \sum_{r} \nabla \frac{R\, s_r}{n} = \nabla \frac{\sum_r s_r}{n}.
 $$
 
-The factor $R$ cancels against the average, and what remains is the gradient
-of the token-weighted loss of the whole step.
+因子 $R$ 与平均相消，剩下的是整步按词元加权损失的梯度。
 
-The cell simulates two ranks with 1,000 and 300 valid targets inside one
-process. The inputs of the second rank are shifted, so that the two ranks
-differ systematically in their losses and gradients. Had they been drawn
-alike, the two ways of dividing would differ by chance only, as the mean of
-means did for the random logits above. The cell compares both ways with the
-gradient of a single process that holds all the data.
+单元格在一个进程内模拟两个秩，分别有 1,000 和 300 个有效目标。第二个秩的输入被移动，因此两个秩在损失和梯度上系统性地不同。若它们被抽得一样，两种划分方式只会因偶然不同，就像上面对随机 logit 的均值的均值那样。单元格把两种方式都与持有全部数据的单个进程的梯度相比较。
 
 ```{.python .input #data-path-ddp}
 %%tab pytorch
@@ -922,42 +600,22 @@ assert (glob - single).abs().max() <= 1e-6
 assert (local - single).abs().max() >= 1e-3
 ```
 
-With the global count the averaged gradient equals the single-process
-gradient to rounding. With local counts its largest error is about 0.07,
-seven orders of magnitude above the rounding of the first line. No GPU
-exchanged anything in this cell. The training loop of the next section
-performs the same allreduce between real processes.
+用全局计数时，平均后的梯度与单进程梯度一致到舍入。用局部计数时，它的最大误差大约是 0.07，比第一行的舍入高出七个数量级。这个单元格里没有任何 GPU 交换任何东西。下一节的训练循环在真实进程之间做同样的全归约。
 
-## Measurements
+## 测量（Measurements）
 
-So far nearly every check was an equality or a count, and such checks read
-the same on any machine. Three questions remain that need a stopwatch or a
-training run: what packing gains over padding, what the mask and the stream
-cost, and whether the mask changes the model.
+到目前为止，几乎每一项检查都是一个等式或一个计数，这类检查在任何机器上读出相同。还剩三个问题需要秒表或一次训练运行：打包相对填充得到什么，掩码和流的代价是什么，以及掩码是否改变模型。
 
-### Throughput of Four Pipelines
+### 四条流水线的吞吐量（Throughput of Four Pipelines）
 
-We time training steps of one model under four ways of preparing its input.
-The model is the small preset of :numref:`sec_lm_reference_model`, a decoder
-of width 384 with 25 million parameters that the code calls `t1`, compiled
-and run on one RTX 4090. Every step processes 65,536 positions, either as 64
-windows of 1,024 tokens or as 16 windows of 4,096.
+我们给一个模型在四种准备其输入的方式下的训练步计时。模型是 :numref:`sec_lm_reference_model` 的小型预设，一个宽度 384、有 2,500 万个参数（parameter）的解码器（decoder），代码把它称作 `t1`，编译后在一块 RTX 4090 上运行。每一步处理 65,536 个位置，或者作为 64 个长度为 1,024 个词元的窗口，或者作为 16 个长度为 4,096 的窗口。
 
-- `padded`: one document per row, cut after $T$ tokens, the rest of the row
-  padded;
-- `packed`: packed windows under plain causal attention, the leaking variant
-  of the first cell;
-- `sdpa-mask`: packed windows with the dense boolean mask;
-- `flex-mask`: packed windows with the block mask of FlexAttention.
+- `padded`：每行一篇文档，在 $T$ 个词元之后切开，该行其余部分填充；
+- `packed`：朴素因果注意力下的打包窗口，即第一个单元格的泄漏变体；
+- `sdpa-mask`：带稠密布尔掩码的打包窗口；
+- `flex-mask`：带 FlexAttention 块掩码的打包窗口。
 
-What we count is *useful* tokens per second, that is, valid targets only. A
-padded position costs as much compute as any other and teaches nothing. The
-table gives the median over 50 steps and the interquartile range (IQR), the
-range that holds the middle half of the steps, together with the share of
-padding and the peak memory. We call two pipelines different only if their
-ranges do not overlap. The ranges describe the steps of one session and say
-nothing about a second one, so a difference of a few percent is not a
-finding.
+我们计数的是每秒*有用*词元，也就是只计有效目标。一个填充位置与任何其他位置花费同样多的计算，却什么都不教。表给出 50 步上的中位数和四分位距（interquartile range, IQR），即持有中间一半步的范围，连同填充份额和峰值内存。只有当两条流水线的范围不重叠时，我们才称它们不同。这些范围描述一次会话的步，对第二次会话什么都不说，因此百分之几的差别不是一项发现。
 
 ```{.python .input #data-path-throughput}
 %%tab pytorch
@@ -979,40 +637,15 @@ for r in tp.itertuples():  # tokens/s in thousands: median, quartiles
     print(f'{r.pipeline:<10} {r.T:>5} {row}')
 ```
 
-Consider padding first. At a window of 1,024 tokens, 38% of the positions in
-the padded pipeline are padding, and at 4,096 it is 78%, since a median
-document of some 600 tokens fills little of such a row. Packing therefore
-delivers about 1.6 times the useful tokens per second at the short window and
-more than 4 times at the long one. Padding has a second cost, which the table
-does not show: whatever a document holds beyond its first $T$ tokens is never
-read.
+先看填充。在 1,024 个词元的窗口上，填充流水线里 38% 的位置是填充，在 4,096 上是 78%，因为一篇大约 600 个词元的中位文档填不满这样一行。因此打包在短窗口上递送大约 1.6 倍的每秒有用词元，在长窗口上超过 4 倍。填充还有第二项代价，表没有显示：一篇文档超出其前 $T$ 个词元的任何内容都从未被读到。
 
-Now the mask. The dense boolean mask costs a quarter of the throughput at
-1,024 tokens and more than half at 4,096, and it raises the peak memory from
-about 7 GiB to about 10 and 19 GiB. The memory tells us what kind of work was
-added. For the same number of positions the extra memory is four times
-larger at the long window, which is how a table over all $T^2$ pairs of a
-window grows. The kernels of the `packed` and `flex-mask` pipelines never
-hold such a table (:numref:`sec_attention-at-scale` showed how a fused
-attention kernel avoids it). The block mask costs a few percent at most at
-1,024 tokens, 2% in this run. At 4,096 its range overlaps that of the
-pipeline without a mask, and at both lengths it needs no more memory than no
-mask at all. The mask is nearly free with the right kernel and expensive
-with the wrong one.
+现在看掩码。稠密布尔掩码在 1,024 个词元上花费四分之一的吞吐量，在 4,096 上超过一半，并且它把峰值内存从大约 7 GiB 抬到大约 10 和 19 GiB。内存告诉我们加上的是哪一类工作。对同样数目的位置，长窗口上多出来的内存是四倍大，这正是一张覆盖窗口全部 $T^2$ 个对的表的增长方式。`packed` 和 `flex-mask` 流水线的计算核从不持有这样一张表（:numref:`sec_attention-at-scale` 表明融合的注意力计算核如何避开它）。块掩码在 1,024 个词元上至多花费百分之几，这次运行里是 2%。在 4,096 上它的范围与没有掩码的流水线重叠，并且在两种长度上它都不需要比完全没有掩码更多的内存。掩码在对的计算核下几乎免费，在错的计算核下昂贵。
 
-The advice is short: pack, mask with the block mask on a GPU, and keep the
-dense mask for the CPU and for tests, where its simplicity is what we want.
-Production code also takes a third route and passes the cumulative document
-lengths to an attention kernel for sequences of variable length, such as
-`flash_attn_varlen_func` of the FlashAttention package, which treats the
-documents of a row as separate sequences.
+建议很短：打包，在 GPU 上用块掩码，并把稠密掩码留给 CPU 和测试，那里我们要的正是它的简单。生产代码还走第三条路，把累积的文档长度交给用于变长序列（sequence）的注意力计算核，例如 FlashAttention 包的 `flash_attn_varlen_func`，它把一行里的文档当作分开的序列。
 
-### Data Wait
+### 数据等待（Data Wait）
 
-A GPU that waits for its input is idle at full cost. The time that a step
-spends waiting for its batch is called *data wait*. The cell times the stream
-for batches of 64 windows of 1,024 tokens and sets the result against the
-duration of the `flex-mask` training step from the table above.
+一块等待其输入的 GPU 以全价闲着。一步花在等待其批量上的时间称作*数据等待*（data wait）。单元格给流计时，批量为 64 个长度为 1,024 个词元的窗口，并把结果对照上表 `flex-mask` 训练步的时长。
 
 ```{.python .input #data-path-data-wait}
 %%tab pytorch
@@ -1024,25 +657,11 @@ print(f't1 training step ({tp.gpu.iloc[0]}): {1e3 * t_step:.0f} ms; '
       f'data wait {t_batch / t_step:.1%} of a step')
 ```
 
-The stream needs well under 1% of a step. The digits of this line change from
-run to run, because it is timed live, and the order of magnitude does not.
-Reading integers through a memory map is cheap next to a training step, even
-for a small model, and the stream does it inside the training process,
-without workers. Had the share been large, the place to look would have been
-the reading, since packing itself adds only a few comparisons and two
-cumulative operations per batch.
+流需要远低于一步的 1%。这一行的数字因运行而变，因为它是现场计时的，数量级不变。经由内存映射读取整数，即便对一个小模型，相对一个训练步也便宜，并且流在训练进程内部做这件事，不用工作进程。若份额很大，该看的地方会是读取，因为打包本身每个批量只加几次比较和两次累积运算。
 
-### Training with and without the Mask
+### 有掩码与无掩码的训练（Training with and without the Mask）
 
-Does the mask change the model that training produces? We train the small
-preset six times for 25 million tokens: with and without the mask, for seeds
-0, 1 and 2. The two runs of a seed share their initial weights and, thanks to
-the stream, their batches, so they differ only in what attention may see.
-Both models are validated under the document mask, so that every document is
-read on its own, as it would be at inference. For the three pairs the cell
-reports the mean of the paired differences with a 95% $t$ interval. Its
-multiplier for two degrees of freedom is 4.3, where a large sample would have
-1.96.
+掩码是否改变训练所产生的模型？我们把小型预设训练六次，每次 2,500 万个词元：有掩码和无掩码，随机种子 0、1 和 2。同一种子的两次运行共享它们的初始权重，并且多亏了流，共享它们的批量，因此它们只在注意力可以看见什么上不同。两个模型都在文档掩码下验证，使得每篇文档被独自阅读，正如推理时那样。对这三对，单元格报告配对差的均值，带一个 95% 的 $t$ 区间。它对两个自由度的乘数是 4.3，而大样本会是 1.96。
 
 ```{.python .input #data-path-mask-runs}
 %%tab pytorch
@@ -1058,23 +677,9 @@ print('no conclusion' if abs(mean) <= half else
       f'unmasked {"higher" if mean > 0 else "lower"}: the interval excludes 0')
 ```
 
-All six losses lie near 5.2 nats after so short a run. The three differences
-have both signs, and their interval runs from about $-0.09$ to $+0.12$ nats.
-What the experiment supports is therefore a bound: at 25 million tokens the
-mask changes the validation loss by about a tenth of a nat at most, if it
-changes it at all. Anything smaller is beyond three seeds, and we cannot say
-whether it is there. What the unmasked model does with the strangers in its
-window can be measured more directly.
+这么短的一次运行之后，六个损失都靠近 5.2 奈特。三个差有两种符号，它们的区间从大约 $-0.09$ 到 $+0.12$ 奈特。因此实验所支持的是一个界：在 2,500 万个词元上，掩码至多把验证损失改变大约十分之一奈特，如果它改变的话。任何更小的东西超出三个随机种子，我们不能说它是否在那里。无掩码模型对它窗口里的陌生人做什么，可以更直接地测量。
 
-For a query of an unmasked model, call the attention weight that it places
-on earlier tokens of *other* documents its *leak*. A softmax gives every
-visible key some weight, so the leak is positive in any model whatsoever. The
-useful comparison is with the share that uniform attention over all visible
-keys would put there. The cell plots the leak of every block of the unmasked
-model with seed 0 and draws the uniform share as a dashed line. Both are
-averaged over the queries that can see at least one token of another
-document, over the heads, and over those of 64 validation windows that hold
-more than one document. The intervals are 95% intervals over the windows.
+对无掩码模型的一个查询，把它放在*其他*文档更早词元上的注意力权重称作它的*泄漏*（leak）。softmax 给每一个可见的键一些权重，因此泄漏在任何模型里都为正。有用的比较是与均匀注意力会放在那里的份额，均匀是对所有可见键而言。单元格画出无掩码模型、种子 0 的每一个块的泄漏，并把均匀份额画成虚线。二者都对至少能看见另一篇文档一个词元的查询、对注意力头（attention head）、以及对 64 个验证窗口里持有多于一篇文档的那些取平均。区间是跨窗口的 95% 区间。
 
 ```{.python .input #data-path-leak}
 %%tab pytorch
@@ -1094,168 +699,59 @@ print('leak / uniform share, block 1 to {}: {}'.format(
     len(leak), ' '.join(f'{x:.2f}' for x in leak.leak / uniform)))
 ```
 
-The uniform share is 0.67. This may look high for a corpus whose mean
-document nearly fills a window. But the queries of the first document in a
-window see no other document and are not counted, and for every later query
-all the tokens before the start of its document belong to others. The first
-block attends almost as blindly as uniform attention would and puts about
-nine tenths of the uniform share on other documents. From the second block on
-the leak lies clearly below the line. It falls to about a seventh of the
-uniform share in block 7 and rises somewhat in the last block, which one seed
-cannot explain.
+均匀份额是 0.67。对一个平均文档几乎填满窗口的语料，这可能看起来高。但窗口里第一篇文档的查询看不见其他文档，不被计数，而对每一个更晚的查询，其文档开始之前的所有词元都属于别人。第一个块几乎像均匀注意力那样盲目地注意，并把均匀份额的大约十分之九放在其他文档上。从第二个块起，泄漏清楚地落在线以下。它在第 7 块降到均匀份额的大约七分之一，并在最后一块有所上升，一个随机种子解释不了这一点。
 
-It is tempting to conclude that the model, never told to keep to one
-document, has learned to look away from its neighbors. The plot does not show
-that. The keys of other documents are always the farther ones, and a trained
-model tends to prefer near keys whatever document they belong to, so a leak
-below the line may be nothing but a taste for recent text. What the plot does
-show is that a softmax cannot close its eyes, and the first block hardly
-tries. Even the block that leaks least gives other documents a seventh of the
-uniform share, which is roughly a tenth of the attention of the queries
-counted here. The mask removes all of it in one line. We have one model and
-one seed, so the numbers give a direction and no more.
+很容易得出结论：模型从未被告知要守在一篇文档里，却学会了把目光从邻居移开。图并不显示这一点。其他文档的键总是更远的那些，而一个训练过的模型倾向于偏好近的键，无论它们属于哪篇文档，因此线以下的泄漏可能只不过是对近期文本的口味。图确实显示的是，softmax 不能闭上眼睛，而第一个块几乎不去试。即便泄漏最少的块，也把均匀份额的七分之一给其他文档，这大约是这里所计查询的注意力的十分之一。掩码用一行去掉全部这些。我们有一个模型和一个随机种子，因此这些数给出一个方向，仅此而已。
 
-The data path now does what we asked of it, at under one percent of a step.
-The other ninety-nine belong to the model and its optimizer, which so far we
-have taken on trust.
+数据路径现在做了我们要求它做的事，代价不到一步的百分之一。其余九十九属于模型和它的优化器，到目前为止我们是凭信任收下的。
 
-## Summary
+## 小结
 
-A pretraining run should be able to say which tokens it trained on at every
-step, and we obtained this by making the batch at step $t$ a function of the
-token files, the seed and $t$. Windows on a fixed grid, a seeded permutation
-of their indices and a count of the batches consumed give a stream that
-resumes after an interruption, does not depend on the number of GPUs, and
-can skip a batch by its step. Documents that are packed into one window are
-kept apart by a mask that allows attention within a document only, and with
-it a document's logits equal its logits alone. Rotary positions need no
-restart per document for this, and a learned table does. The loss of a step
-is the sum over all valid targets divided by their global count, across
-micro-batches and ranks, and the mean of means differs from it by a
-covariance between size and loss. Packing delivered from 1.6 to more than 4
-times the useful tokens per second of padding, the document mask was nearly
-free as a block mask and expensive as a dense one, and the stream took under
-1% of a step. Training without the mask changed the validation loss by about
-a tenth of a nat at most, which is all that three seeds at 25 million tokens
-can show, and the unmasked model still put between a seventh and nine tenths
-of the uniform share of its attention on other documents.
+一次预训练运行应当能够说出它在每一步训练了哪些词元，我们通过使第 $t$ 步的批量成为词元文件、随机种子和 $t$ 的函数得到了这一点。固定网格上的窗口、对它们下标的带种子置换，以及对已消耗批量的计数，给出一条在打断之后恢复、不依赖于 GPU 数目、并且可以按步号跳过一个批量的流。打包进同一窗口的文档，由一个只允许文档内注意力的掩码隔开，有了它，一篇文档的 logit 等于它独自时的 logit。旋转位置为此不需要按文档重启，学到的表需要。一步的损失是对所有有效目标求和再除以它们的全局计数，跨微批量和秩，而均值的均值与它相差大小与损失之间的协方差。打包递送了填充的 1.6 倍到超过 4 倍的每秒有用词元，文档掩码作为块掩码几乎免费、作为稠密掩码昂贵，流占用不到一步的 1%。无掩码训练至多把验证损失改变大约十分之一奈特，这是三个随机种子在 2,500 万个词元上所能显示的全部，而无掩码模型仍把均匀份额的七分之一到十分之九的注意力放在其他文档上。
 
-## Exercises
+## 练习
 
-1. **Token weights and sequence weights.**
-    1. Show that the gradient of the token-weighted loss with respect to the
-       logits of one valid target is
-       $(\textrm{softmax}(\mathbf{z}) - \mathbf{e}_y)/n$, where
-       $\mathbf{e}_y$ is the one-hot vector of the target and $n$ the number
-       of valid targets of the step.
-    1. A batch holds two rows, one with 1,000 valid targets and one with 10.
-       A loss function averages within each row first and then over the two
-       rows. By what factor does a token of the short row outweigh a token of
-       the long row in the gradient? Which documents of a corpus does a model
-       trained in this way fit at the expense of which others?
-    1. Show that under DDP the average over the ranks of the gradients of
-       `ddp_loss` is the gradient of the token-weighted loss of the step.
-       Can the counts be allreduced after the backward pass instead? What
-       must each rank backpropagate then, and what must happen to the
-       gradient before clipping and the optimizer step?
+1. **词元权重与序列权重。**
+    1. 证明按词元加权的损失对一个有效目标的 logit 的梯度是 $(\textrm{softmax}(\mathbf{z}) - \mathbf{e}_y)/n$，其中 $\mathbf{e}_y$ 是该目标的独热（one-hot）向量，$n$ 是这一步有效目标的个数。
+    1. 一个批量持有两行，一行有 1,000 个有效目标，一行有 10 个。一个损失函数先在每一行内取平均，再对两行取平均。短行的一个词元在梯度里比长行的一个词元重多少倍？以这种方式训练的模型，以牺牲哪些文档为代价去拟合语料的哪些文档？
+    1. 证明在 DDP 下，各秩对 `ddp_loss` 梯度的平均，是这一步按词元加权损失的梯度。计数能否改在反向传播之后再全归约？那时每个秩必须反向传播什么，并且在裁剪（clipping）和优化器步之前梯度必须发生什么？
    :exlabel:`ex_lm_data_path-weights`
 
-1. **Position restarts.** The proposition of this section showed that RoPE
-   needs no restart of the positions, and its proof that a learned table
-   does.
-    1. Where does the argument fail for the sinusoidal encoding of
-       :numref:`subsec_pos-sinusoidal`, which is added to the embeddings but
-       whose inner products depend on position differences?
-    1. A model with a learned table is trained on packed windows of 1,024
-       tokens without restarts and with the document mask. Which rows of the
-       table has a document of 50 tokens at the end of a window used? What
-       do you expect when this model is given a prompt of 50 tokens at
-       inference?
+1. **位置重启。** 本节的命题表明 RoPE 不需要位置重启，它的证明表明学到的表需要。
+    1. 对 :numref:`subsec_pos-sinusoidal` 的正弦位置编码（sinusoidal encoding），论证在何处失败？它被加到嵌入上，但其内积依赖于位置差。
+    1. 一个带学到的表的模型，在长度为 1,024 个词元的打包窗口上训练，没有重启，并且有文档掩码。窗口末尾一篇 50 个词元的文档用过表的哪些行？当这个模型在推理时被交给一个 50 个词元的提示时，你预期什么？
    :exlabel:`ex_lm_data_path-restart`
 
-1. **Cut documents.**
-    1. Evaluate :eqref:`eq_lm_pdp_cut` at $T = 1{,}024$ for a corpus in which
-       half of the documents have 100 tokens and half have 10,000. Why is the
-       share of tokens in cut documents so much larger than the share of cut
-       documents?
-    1. Suppose that documents are fitted whole into windows and only
-       documents longer than a window are cut. Derive the share of tokens in
-       cut documents under this scheme.
-    1. [code] Evaluate your formula on the document lengths of the training
-       shard (the array `ell` of the cell that counts the cuts) for the six
-       window lengths of the table and compare. Then implement first-fit
-       decreasing on the lengths, with every document longer than $T$ divided
-       into full windows and a remainder, and report the share of padding at
-       $T = 1{,}024$ and $4{,}096$. Is a window still a function of its
-       index?
+1. **被切开的文档。**
+    1. 对一个语料，其中一半文档有 100 个词元、一半有 10,000 个，在 $T = 1{,}024$ 处求值 :eqref:`eq_lm_pdp_cut`。为什么被切开文档里的词元份额，比被切开文档的份额大那么多？
+    1. 假定文档整篇装进窗口，并且只有比窗口更长的文档被切开。在这一方案下推导被切开文档里的词元份额。
+    1. [code] 对表中的六种窗口长度，在训练分片的文档长度上（数切开的那个单元格的数组 `ell`）求值你的公式并比较。然后在长度上实现首次适应递减，把每一篇比 $T$ 更长的文档分成完整窗口和一个余数，并报告 $T = 1{,}024$ 和 $4{,}096$ 处的填充份额。一个窗口是否仍是其下标的函数？
    :exlabel:`ex_lm_data_path-cuts`
 
-1. **The restart, counted.** A run over $M$ windows with batches of $G$
-   crashes at step $c$ and restarts with a fresh permutation.
-    1. Derive the expected number of windows among the next $u$ batches that
-       the run has already seen, and its standard deviation under a binomial
-       approximation. Is the 177 of the cell within two standard deviations
-       of the expectation?
-    1. A second restart script keeps the seed and starts again at step 0.
-       For a run of 50 steps that crashed at step 40, which windows are
-       repeated and which are never seen?
-    1. A third script keeps the seed, draws 40 batches and discards them.
-       Under which conditions does it reproduce the planned batches, and
-       why is it still a fragile design once several ranks or a skipped
-       batch are involved?
+1. **重启，计数。** 一次在 $M$ 个窗口上、批量为 $G$ 的运行在第 $c$ 步崩溃，并用一次新的置换重启。
+    1. 推导接下来 $u$ 个批量里运行已经见过的窗口的期望个数，以及在二项近似下它的标准差（standard deviation）。单元格的 177 是否落在期望的两个标准差之内？
+    1. 第二个重启脚本保留种子并从第 0 步重新开始。对一次在第 40 步崩溃的 50 步运行，哪些窗口被重复，哪些从未被见到？
+    1. 第三个脚本保留种子，抽出 40 个批量并丢掉它们。在什么条件下它复现计划中的批量，并且一旦涉及若干秩或一个被跳过的批量，为什么它仍是一个脆弱的设计？
    :exlabel:`ex_lm_data_path-restart-count`
 
-1. **The tiles of a block mask.** FlexAttention skips every
-   $128 \times 128$ tile of the score matrix in which the mask allows no
-   pair.
-    1. For a window of $T$ tokens that holds documents of equal length $m$,
-       with $128 \ll m \ll T$, estimate the share of the tiles of the causal
-       triangle that contain an allowed pair.
-    1. [code] Build the boolean document mask of the first 64 training
-       windows at $T = 4{,}096$ with `doc_ids_from_eos`, cut it into tiles
-       and measure this share. Compare it with your estimate for the mean
-       document length.
-    1. Does your count help to explain why the `flex-mask` pipeline was as
-       fast as the `packed` pipeline at this window length? What would you
-       measure to make sure?
+1. **块掩码的瓦片。** FlexAttention 跳过得分矩阵中掩码不允许任何对的每一个 $128 \times 128$ 瓦片。
+    1. 对一个长度为 $T$ 个词元、持有等长 $m$ 的文档的窗口，其中 $128 \ll m \ll T$，估计因果三角形的瓦片里含有允许对的份额。
+    1. [code] 用 `doc_ids_from_eos` 构建前 64 个训练窗口在 $T = 4{,}096$ 处的布尔文档掩码，把它切成瓦片并测量这一份额。把它与你对平均文档长度的估计相比较。
+    1. 你的计数是否有助于解释，为什么在这一窗口长度上 `flex-mask` 流水线与 `packed` 流水线一样快？为了确认，你会测量什么？
    :exlabel:`ex_lm_data_path-tiles`
 
-1. **The uniform share.** The leak was compared with the share of attention
-   that uniform attention puts on other documents, averaged over the queries
-   that have at least one such key in view.
-    1. A window holds two documents of equal length. Show that the uniform
-       share tends to $\ln 2 \approx 0.69$ as the documents grow.
-    1. Show that for $D$ documents of equal length it tends to the average of
-       $d \ln(1 + 1/d)$ over $d = 1, \ldots, D - 1$, and evaluate it for
-       $D = 4$.
-    1. The measured share was 0.67 for windows of 1,024 tokens of a corpus
-       whose mean document has about a thousand tokens. Why do windows that
-       hold a single document not lower this number, and what do the windows
-       that hold many short documents do to it?
+1. **均匀份额。** 泄漏是与均匀注意力放在其他文档上的注意力份额相比较的，对至少能看见这样一个键的查询取平均。
+    1. 一个窗口持有两篇等长文档。证明当文档增长时，均匀份额趋于 $\ln 2 \approx 0.69$。
+    1. 证明对 $D$ 篇等长文档，它趋于 $d \ln(1 + 1/d)$ 在 $d = 1, \ldots, D - 1$ 上的平均，并对 $D = 4$ 求值。
+    1. 测得的份额对一个平均文档大约有一千个词元的语料、长度为 1,024 个词元的窗口是 0.67。为什么持有单篇文档的窗口并不降低这个数，而持有许多短文档的窗口对它做什么？
    :exlabel:`ex_lm_data_path-uniform`
 
-1. [code] **A permutation without an array.** `PackedStream` stores a
-   permutation of all window indices, 8 bytes per window. For a corpus of
-   four trillion tokens at $T = 4{,}096$ this is about 8 GB in every
-   process.
-    1. Build a keyed bijection on $\{0, \ldots, M - 1\}$ from a Feistel
-       network on the next power of four, with a keyed hash as its round
-       function, and return to the domain by cycle walking: apply the network
-       again until the result is below $M$. Check that it is a bijection for
-       $M = 10{,}000$ and that two separate processes compute the same order.
-       Why may the round function not be Python's built-in `hash`?
-    1. Replace the permutation in a copy of `PackedStream` by your bijection
-       and repeat the four checks of this section. What is the state of the
-       stream now?
+1. [code] **没有数组的置换。** `PackedStream` 存储全部窗口下标的一次置换，每个窗口 8 字节。对四万亿个词元的语料、在 $T = 4{,}096$ 处，这在每个进程里大约是 8 GB。
+    1. 从下一个四的幂上的 Feistel 网络，构造 $\{0, \ldots, M - 1\}$ 上的一个带密钥双射，用带密钥哈希作为它的轮函数，并用循环行走回到定义域：再次施加网络，直到结果小于 $M$。检查它对 $M = 10{,}000$ 是双射，并且两个分开的进程算出相同的顺序。为什么轮函数不可以是 Python 内置的 `hash`？
+    1. 在 `PackedStream` 的一份拷贝里用你的双射替换置换，并重复本节的四项检查。流的状态现在是什么？
    :exlabel:`ex_lm_data_path-feistel`
 
-1. **A mixture that stays exact.** A stream is to draw every window from one
-   of five sources with fixed probabilities, and the batch at step $t$ is
-   still to be a function of the files, the seed and $t$. Where do you keep
-   the position within each source, and how do you find it at step $t$
-   without replaying the steps before it? Which of the three properties
-   (resume, elasticity, skip) is the hardest to keep?
-   :numref:`sec_lm_continued_pretraining` builds such a stream.
+1. **一条保持精确的混合。** 一条流要从五个来源之一以固定概率抽出每一个窗口，并且第 $t$ 步的批量仍要是文件、随机种子和 $t$ 的函数。你把每个来源内部的位置存在哪里，并且如何在第 $t$ 步找到它，而不重放它之前的步？三项性质（恢复、弹性、跳过）中哪一项最难保持？:numref:`sec_lm_continued_pretraining` 构建这样一条流。
    :exlabel:`ex_lm_data_path-mixture`
 
 <!-- slides -->
@@ -1264,42 +760,36 @@ of the uniform share of its attention on other documents.
 ::: {.cover}
 [Dive into Deep Learning · §21.1]{.kicker}
 
-Every batch a function of the files, the seed and the step<br>**packing · document masks · token-weighted loss · resumable streams · throughput**
+每个批量都是文件、随机种子和步的函数<br>**打包 · 文档掩码 · 按词元加权的损失 · 可恢复的流 · 吞吐量**
 :::
 :::
 
-::: {.slide title="From a One-File Run to a Pretraining Run"}
-[The question]{.kicker}
+::: {.slide title="从一次单文件运行到一次预训练运行"}
+[问题]{.kicker}
 
-A small GPT can cut random windows from one file and never record which. A
-pretraining run cannot be so casual.
+一个小 GPT 可以从一份文件切出随机窗口，并且从不记录是哪些。一次预训练运行不能这样随便。
 
 ::: {.d2l-note .rule}
-The batch at step $t$ is a function of the files, the seed and $t$, and of
-nothing else.
+第 $t$ 步的批量是文件、随机种子和 $t$ 的函数，此外什么都不依赖。
 :::
 
-| | small run | pretraining run |
+| | 小运行 | 预训练运行 |
 |---|---|---|
-| corpus | one file, random offsets | 95,793 documents and 100M tokens; mean length 1,044 tokens, median 628 |
-| interruption | start again | resume at the step where the run stopped |
-| devices | one GPU | several processes divide each batch |
-| failures | visible | silent: every broken variant trains and reports a loss |
+| 语料 | 一份文件，随机偏移 | 95,793 篇文档和 1 亿个词元；平均长度 1,044 个词元，中位数 628 |
+| 打断 | 重新开始 | 在运行停下的那一步恢复 |
+| 设备 | 一块 GPU | 若干进程划分每个批量 |
+| 失败 | 可见 | 无声：每一个坏掉的变体都训练并报告一个损失 |
 :::
 
-::: {.slide title="Failure 1: Packed Documents Read Each Other" layout="tall-output"}
-[Silent failures]{.kicker}
+::: {.slide title="失败 1：打包的文档互相阅读" layout="tall-output"}
+[无声的失败]{.kicker}
 
 ::: {.cols}
 ::: {.col}
-- **Packing** writes documents end to end, each closed by an EOS, and cuts
-  windows of $T$ tokens, so no position is spent on padding.
-- Causal attention then lets a token read every earlier document in its
-  window.
-- The **document mask** allows a pair only if the key is not later and lies
-  in the same document: three triangles for documents of 5, 4 and 3 tokens.
-- Second document of an untrained model: equal to its logits alone with the
-  mask, changed by 0.3 without it.
+- **打包**把文档首尾相接写下，每篇以一个 EOS 收尾，并切出长度为 $T$ 个词元的窗口，因此没有位置花在填充上。
+- 因果注意力于是让一个词元读到它窗口里每一篇更早的文档。
+- **文档掩码**只允许一个对，若键不更晚并且位于同一篇文档：对长度为 5、4 和 3 个词元的文档是三个三角形。
+- 未经训练模型的第二篇文档：有掩码时等于它独自时的 logit，没有掩码时改变 0.3。
 :::
 
 ::: {.col .fig .big}
@@ -1308,140 +798,110 @@ nothing else.
 :::
 :::
 
-::: {.slide title="Failure 2: A Restart That Re-Seeds Its Shuffle"}
-[Silent failures]{.kicker}
+::: {.slide title="失败 2：一次给打乱重新设种子的重启"}
+[无声的失败]{.kicker}
 
-A run over 10,000 windows in batches of 64 dies at step 40. The restart draws
-a new permutation and continues at step 40 of it. By then 2,560 windows are
-used, so about a quarter of the next 640 should be repeats.
+一次在 10,000 个窗口上、批量为 64 的运行在第 40 步死掉。重启抽出一次新的置换，并在它的第 40 步继续。到那时已经用了 2,560 个窗口，因此接下来 640 个里大约四分之一应当是重复。
 
 @data-path-opening-restart
 
 ::: {.d2l-note .warn}
-Neither failure raises an error. The remedy for this one is a stream that
-computes each batch from the step number.
+两种失败都不抛出错误。对这一种的补救，是一条从步号计算每个批量的流。
 :::
 :::
 
-::: {.slide title="Three Levels of Exactness"}
-[The requirement]{.kicker}
+::: {.slide title="三个精确性层次"}
+[要求]{.kicker}
 
-A reproducible dataset does not make a reproducible run: seeds fix which
-numbers are drawn, not the order in which a GPU kernel adds them. A data path
-can deliver the middle level.
+一个可复现的数据集并不使一次运行可复现：随机种子固定抽出哪些数，并不固定一个 GPU 计算核把它们相加的顺序。一条数据路径可以递送中间那一层。
 
-| level | guarantee | provided by |
+| 层次 | 保证 | 由谁提供 |
 |---|---|---|
-| same data | the same tokens in the same order on disk | token files with a hash per file |
-| same batches | the batch at step $t$ after any restart and on any number of GPUs; a loss that does not depend on how the batch is packed or divided | the stream, the mask and the loss of this deck |
-| same arithmetic | the same bits in every weight after every step | deterministic kernels, at a cost in speed |
+| 相同数据 | 磁盘上相同的词元、相同的顺序 | 每个文件带哈希的词元文件 |
+| 相同批量 | 任何重启之后、任意数目 GPU 上第 $t$ 步的批量；一个不依赖于批量如何打包或划分的损失 | 本套幻灯片的流、掩码和损失 |
+| 相同算术 | 每一步之后每个权重里相同的比特 | 确定性计算核，以速度为代价 |
 :::
 
-::: {.slide title="Token Shards: Integers on Disk, No Text in Training"}
-[The corpus]{.kicker}
+::: {.slide title="词元分片：磁盘上的整数，训练中没有文本"}
+[语料]{.kicker}
 
-Every document was tokenized once (32,768 pieces) and stored as its ids plus
-one EOS (id 0): a flat `uint16` array, an index of document offsets and a
-manifest with a SHA-256 hash per file.
+每篇文档被分词一次（32,768 个片段），并存储为它的编号加上一个 EOS（编号 0）：一个扁平的 `uint16` 数组，一份文档偏移的索引，以及一份每个文件带 SHA-256 哈希的清单。
 
 @data-path-shards
 
 ::: {.d2l-note}
-A minority of long documents holds a large part of the tokens. A vocabulary
-above 65,536 pieces would wrap around in `uint16`, so the format switches to
-`uint32` there.
+少数长文档持有词元的一大部分。超过 65,536 个片段的词表会在 `uint16` 里绕回去，因此格式在那里改用 `uint32`。
 :::
 :::
 
-::: {.slide title="Document Ids and Positions from the EOS Tokens"}
-[Packing]{.kicker}
+::: {.slide title="从 EOS 词元得到文档编号与位置"}
+[打包]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **An EOS belongs to the document it ends** and is a target: the model must
-  learn where documents end.
-- **Nothing is predicted from an EOS:** the next token begins an unrelated
-  document, so that target is ignored ($-100$).
-- **Positions restart** at every document start and at the start of a window,
-  where a cut document continues as a fragment.
+- **一个 EOS 属于它所结束的文档**，并且是一个目标：模型必须学会文档在何处结束。
+- **从 EOS 什么都不预测：** 下一个词元开始一篇不相关的文档，因此那个目标被忽略（$-100$）。
+- **位置重启**于每篇文档的开头以及窗口的开头，那里一篇被切开的文档作为碎片继续。
 :::
 
 ::: {.col .fig}
-The window `5 6 EOS 7 EOS EOS 8` (EOS has id 0) holds four documents, the
-third of which is its EOS alone:
+窗口 `5 6 EOS 7 EOS EOS 8`（EOS 的编号为 0）持有四篇文档，其中第三篇只有它的 EOS：
 
 @!data-path-doc-ids-fixture
 
-`doc_ids` counts the EOS tokens strictly before a token, and `pos_ids`
-subtracts the index at which its document starts.
+`doc_ids` 计数严格位于一个词元之前的 EOS 词元，`pos_ids` 减去其文档开始处的下标。
 :::
 :::
 :::
 
-::: {.slide title="Three Ways to Hand the Mask to the Kernel"}
-[Packed attention]{.kicker}
+::: {.slide title="把掩码交给计算核的三种方式"}
+[打包注意力]{.kicker}
 
-The rule is one line. At $T = 4{,}096$ what matters is the form in which the
-attention kernel receives it.
+规则是一行。在 $T = 4{,}096$ 处，要紧的是注意力计算核以何种形式收到它。
 
 @-data-path-packed-attention[5-7]
 
-| backend | what the kernel receives | use |
+| 后端 | 计算核收到什么 | 用途 |
 |---|---|---|
-| `sdpa` | a dense boolean mask, $T \times T$ entries per window | any device; the reference in tests |
-| `flex` | the rule, compiled into a block mask of $128 \times 128$ tiles; tiles without an allowed pair are skipped | training on a GPU |
-| `math` | explicit scores | experiments that change the scores |
+| `sdpa` | 稠密布尔掩码，每个窗口 $T \times T$ 个条目 | 任何设备；测试中的参考 |
+| `flex` | 规则，编译成 $128 \times 128$ 瓦片的块掩码；没有允许对的瓦片被跳过 | GPU 上的训练 |
+| `math` | 显式得分 | 改得分的实验 |
 :::
 
-::: {.slide title="Why Rotary Positions Need No Restart"}
-[Packed equals alone]{.kicker}
+::: {.slide title="为什么旋转位置不需要重启"}
+[打包等于独自]{.kicker}
 
-**Claim.** With the document mask, every token has the same state at every
-layer in the window as when its document is the only input.
+**主张。** 有文档掩码时，每一个词元在窗口里每一层的状态，都与其文档作为唯一输入时相同。
 
-- **Input:** the embedding depends on the token only; RoPE adds nothing to
-  it.
-- **One block up:** the mask allows the earlier keys of the token's own
-  document, the same keys as alone. The scores depend on the two states,
-  equal by induction, and on the position difference $p_i - p_j$.
-- **A shift cancels:** the same offset on $p_i$ and $p_j$ leaves $p_i - p_j$
-  unchanged. Normalization and the feed-forward layer act on each token
-  separately.
+- **输入：** 嵌入只依赖于词元；RoPE 不往它上面加任何东西。
+- **上一块：** 掩码允许该词元自己文档里更早的键，与独自时相同的键。得分依赖于两个状态——由归纳相等——以及位置差 $p_i - p_j$。
+- **一次平移相消：** $p_i$ 和 $p_j$ 上相同的偏移使 $p_i - p_j$ 不变。归一化和前馈层各自作用在每个词元上。
 
 ::: {.d2l-note .rule}
-A learned table adds a vector for the absolute position at the input, so the
-first step fails unless positions restart.
+学到的表在输入处加上绝对位置的一个向量，因此除非位置重启，第一步就不成立。
 :::
 :::
 
-::: {.slide title="Packed Equals Alone, in Five Settings"}
-[Packed equals alone]{.kicker}
+::: {.slide title="五种设定下打包等于独自"}
+[打包等于独自]{.kicker}
 
-Documents of 5 and 9 tokens share a window. Each document's logits are
-compared with its logits alone; the table gives the largest absolute
-difference.
+长度为 5 和 9 个词元的文档共享一个窗口。每篇文档的 logit 与它独自时的 logit 相比较；表给出最大绝对差。
 
 @!data-path-packed-equals-alone
 
 ::: {.d2l-note}
-Equality to fp32 rounding wherever the induction predicts it, 0.3 without the
-mask, and 0.5 for a learned table without the restart. The stream always
-delivers per-document positions, so one batch is correct for both kinds of
-model.
+凡归纳预言之处，都等于 fp32 舍入；没有掩码时 0.3；学到的表没有重启时 0.5。流总是递送按文档的位置，因此一个批量对两类模型都正确。
 :::
 :::
 
-::: {.slide title="Documents Cut by a Window Boundary"}
-[The cost of packing]{.kicker}
+::: {.slide title="被窗口边界切开的文档"}
+[打包的代价]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- The grid of windows ignores documents. After a boundary a document
-  continues as a fragment whose first tokens have almost no context.
-- A document of $m$ tokens has $m - 1$ gaps. With a uniformly distributed
-  start, a boundary falls into one with probability $\min(1, (m-1)/T)$.
-- Weighting documents by their tokens gives the share of tokens in cut
-  documents:
+- 窗口的网格忽略文档。边界之后，一篇文档作为一段碎片继续，它的前几个词元几乎没有上下文。
+- 一篇 $m$ 个词元的文档有 $m - 1$ 个间隙。在均匀分布的开始下，一条边界以概率 $\min(1, (m-1)/T)$ 落进其中一个。
+- 按词元给文档加权，得到被切开文档里的词元份额：
 
 $$f_{\textrm{cut}}(T) = \frac{\mathbb{E}[m \min(1, (m-1)/T)]}{\mathbb{E}[m]}$$
 :::
@@ -1452,18 +912,14 @@ $$f_{\textrm{cut}}(T) = \frac{\mathbb{E}[m \min(1, (m-1)/T)]}{\mathbb{E}[m]}$$
 :::
 :::
 
-::: {.slide title="Predicted and Counted Cut Shares"}
-[The cost of packing]{.kicker}
+::: {.slide title="预言与计数的切开份额"}
+[打包的代价]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- The prediction uses the lengths only; the count uses the true grid of the
-  training shard. They agree to within 0.001.
-- **86%** of all tokens lie in a cut document at $T = 1{,}024$, **half** at
-  4,096 and **a third** at 8,192: the long tail of the histogram.
-- A long document must be cut somewhere; a short one is cut only by the
-  grid. Best-fit packing cuts only documents longer than a window, at the
-  cost of some padding.
+- 预言只用长度；计数用训练分片的真实网格。它们一致到 0.001 以内。
+- 在 $T = 1{,}024$ 处，全部词元的 **86%** 位于被切开的文档里，在 4,096 处是**一半**，在 8,192 处是**三分之一**：直方图的长尾。
+- 长文档必须在某处被切开；短文档只被网格切开。最佳适应打包只切开比窗口更长的文档，代价是一些填充。
 :::
 
 ::: {.col .fig}
@@ -1472,115 +928,86 @@ $$f_{\textrm{cut}}(T) = \frac{\mathbb{E}[m \min(1, (m-1)/T)]}{\mathbb{E}[m]}$$
 :::
 :::
 
-::: {.slide title="Token-Weighted Loss and the Mean of Means"}
-[The loss]{.kicker}
+::: {.slide title="按词元加权的损失与均值的均值"}
+[损失]{.kicker}
 
-Micro-batch $k$ has $n_k$ valid targets with mean loss $\bar\ell_k$;
-$\mathbb{E}_k$ is a plain average over the micro-batches of a step, and
-$\bar n = \mathbb{E}_k[n_k]$.
+微批量 $k$ 有 $n_k$ 个有效目标，平均损失 $\bar\ell_k$；$\mathbb{E}_k$ 是对一步的微批量做朴素平均，$\bar n = \mathbb{E}_k[n_k]$。
 
 $$\ell = \frac{\sum_k n_k \bar\ell_k}{\sum_k n_k} = \frac{\mathbb{E}_k[n_k \bar\ell_k]}{\bar n}, \qquad \tilde\ell = \mathbb{E}_k[\bar\ell_k], \qquad \tilde\ell - \ell = -\textrm{Cov}_k\Bigl(\frac{n_k}{\bar n}, \bar\ell_k\Bigr)$$
 
-- $\ell$ gives every valid target of the step the same weight, however the
-  step is divided; $\tilde\ell$ lets each micro-batch report its own mean.
-- They differ by the covariance of size and loss: zero for equal sizes, and
-  $\tilde\ell$ too high when the small micro-batches are the hard ones.
-- 1,024 targets at 3.0 and 300 at 4.0: $\ell = 3.23$ and $\tilde\ell = 3.50$.
-  Each of the 300 tokens received 3.4 times the weight.
+- $\ell$ 给这一步每一个有效目标相同的权重，无论这一步如何划分；$\tilde\ell$ 让每个微批量报告自己的平均。
+- 它们相差大小与损失的协方差：大小相等时为零，当小的微批量是难的那些时 $\tilde\ell$ 偏高。
+- 1,024 个目标在 3.0，300 个在 4.0：$\ell = 3.23$，$\tilde\ell = 3.50$。300 个词元中的每一个得到了 3.4 倍的权重。
 :::
 
-::: {.slide title="Accumulate Sums, Divide Once by the Global Count"}
-[The loss]{.kicker}
+::: {.slide title="累积求和，一次除以全局计数"}
+[损失]{.kicker}
 
-Eight micro-batches of 300 to 1,024 targets with random logits in fp64:
-accumulated sums against one pass over all tokens, and the mean of means
-against the covariance.
+八个微批量，300 到 1,024 个目标，fp64 下的随机 logit：累积的和对照对所有词元的一次遍历，均值的均值对照协方差。
 
 @!data-path-token-weighting
 
 ::: {.d2l-note .warn}
-Mask the loss as well as attention. The target after an EOS is the first
-token of an unrelated document and is set to $-100$; otherwise the model must
-guess the first word of one page from the last position of another.
+给损失也加掩码，而不只是给注意力。EOS 之后的目标是一篇不相关文档的第一个词元，被设为 $-100$；否则模型必须从另一页的最后一个位置猜出这一页的第一个词。
 :::
 :::
 
-::: {.slide title="Chunking Keeps the Logits out of Peak Memory"}
-[The loss]{.kicker}
+::: {.slide title="分块使 logit 离开峰值内存"}
+[损失]{.kicker}
 
-Logits for 8 windows of 1,024 tokens over 32,768 pieces take
-$8 \cdot 1{,}024 \cdot 32{,}768 \cdot 4$ bytes, or 1 GiB in fp32: about 85
-times the hidden states of a layer of width 384, and backpropagation holds
-several copies.
+8 个长度为 1,024 个词元的窗口、32,768 个片段上的 logit 占 $8 \cdot 1{,}024 \cdot 32{,}768 \cdot 4$ 字节，即 fp32 下的 1 GiB：大约是宽度 384 的一层隐藏状态的 85 倍，而反向传播持有若干份拷贝。
 
 @!data-path-chunked-memory
 
 ::: {.d2l-note}
-`chunked_lm_loss` computes the logits of one chunk of positions at a time,
-keeps two sums and recomputes each chunk in the backward pass. This is
-activation checkpointing for the output layer alone, at the cost of one more
-pass through it.
+`chunked_lm_loss` 一次计算一块位置的 logit，保留两个和，并在反向传播中重算每一块。这是只对输出层的激活检查点，代价是再走一遍它。
 :::
 :::
 
-::: {.slide title="A Stream Whose State Is One Integer"}
-[The resumable stream]{.kicker}
+::: {.slide title="状态是一个整数的流"}
+[可恢复的流]{.kicker}
 
-The batch is computed from the step number, and nothing is remembered between
-steps.
+批量从步号计算，步与步之间什么都不记住。
 
 @-data-path-packed-stream[17-23]
 
 ::: {.d2l-note .rule}
-A permutation of the window indices is seeded by (seed, epoch). Step $t$
-takes entries $tG$ to $(t+1)G - 1$, and rank $r$ every entry whose place in
-that slice is $r$ modulo the number of ranks. The state is one count, saved
-with the seed, the skipped steps and a hash of the file layout.
+窗口下标的置换以（种子，轮）为种子。第 $t$ 步取条目 $tG$ 到 $(t+1)G - 1$，秩 $r$ 取该片中位置为 $r$ 模秩数的每一个条目。状态是一个计数，与种子、跳过的步以及文件布局的哈希一起保存。
 :::
 :::
 
-::: {.slide title="Resume, Elasticity, Skip and the Layout Check"}
-[The resumable stream]{.kicker}
+::: {.slide title="恢复、弹性、跳过与布局检查"}
+[可恢复的流]{.kicker}
 
-- **Resume:** a stream stopped at step 37 is restored into one that was
-  created with the wrong seed, and the state overrides it.
-- **Elasticity:** the global batch of a step does not depend on the number of
-  ranks; only its division among them does.
-- **Skip:** a harmful batch is removed by its step number, and later steps
-  move up by one.
-- **Layout:** a state saved for another window length is refused.
+- **恢复：** 在第 37 步停下的流，被恢复进一条用错误种子创建的流，状态覆盖它。
+- **弹性：** 一步的全局批量不依赖于秩的数目；只有它在它们之间的划分依赖于秩的数目。
+- **跳过：** 一个造成损害的批量用它的步号去掉，后面的步向前挪一。
+- **布局：** 为另一种窗口长度保存的状态被拒绝。
 
 @!data-path-resume
 :::
 
-::: {.slide title="Several Ranks: Allreduce the Count before Backward"}
-[Data parallelism]{.kicker}
+::: {.slide title="若干秩：在反向之前全归约计数"}
+[数据并行]{.kicker}
 
-DDP averages the gradients of the ranks. A rank that divides by its own count
-of valid targets contributes to a mean of means. With $s_r$ the summed loss
-of rank $r$, $R$ ranks and the global count $n = \sum_r n_r$, each rank
-backpropagates $R s_r / n$:
+DDP 对各秩的梯度取平均。一个用它自己的有效目标计数去除的秩，贡献给均值的均值。令 $s_r$ 为秩 $r$ 的求和损失，$R$ 为秩数，全局计数 $n = \sum_r n_r$，每个秩反向传播 $R s_r / n$：
 
 $$\frac{1}{R} \sum_r \nabla \frac{R\, s_r}{n} = \nabla \frac{\sum_r s_r}{n}.$$
 
-The factor $R$ cancels the averaging of DDP; the cost is one allreduce of an
-integer per rank. Two simulated ranks with 1,000 and 300 targets:
+因子 $R$ 抵消 DDP 的平均；代价是每个秩一次整数的全归约。两个模拟秩，分别有 1,000 和 300 个目标：
 
 @!data-path-ddp
 :::
 
-::: {.slide title="Useful Tokens per Second under Four Pipelines"}
-[Measurements]{.kicker}
+::: {.slide title="四条流水线下的每秒有用词元"}
+[测量]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- A decoder of 25M parameters on one RTX 4090, 65,536 positions per step;
-  medians and quartiles over 50 steps.
-- **Padding** wastes 38% of the positions at $T = 1{,}024$ and 78% at 4,096,
-  so packing gives 1.6 and more than 4 times the useful tokens per second.
-- **Dense mask:** a quarter slower at 1,024 and more than half at 4,096.
-- **Block mask:** 2% slower at 1,024 in this run, no measurable cost at
-  4,096.
+- 一块 RTX 4090 上 2,500 万参数的解码器，每步 65,536 个位置；50 步上的中位数和四分位数。
+- **填充**在 $T = 1{,}024$ 处浪费 38% 的位置，在 4,096 处浪费 78%，因此打包给出 1.6 倍和超过 4 倍的每秒有用词元。
+- **稠密掩码：** 在 1,024 处慢四分之一，在 4,096 处慢超过一半。
+- **块掩码：** 这次运行里在 1,024 处慢 2%，在 4,096 处没有可测的代价。
 :::
 
 ::: {.col .fig}
@@ -1589,32 +1016,25 @@ integer per rank. Two simulated ranks with 1,000 and 300 targets:
 :::
 :::
 
-::: {.slide title="The Mask Is Nearly Free with the Right Kernel"}
-[Measurements]{.kicker}
+::: {.slide title="用对的计算核，掩码几乎免费"}
+[测量]{.kicker}
 
 @!data-path-throughput[out=1]
 
 ::: {.d2l-note}
-The dense mask raises the peak memory from about 7 GiB to 10 and 19 GiB, as a
-table over all $T^2$ pairs of a window would. Pack, use the block mask on a
-GPU, and keep the dense mask for tests. The stream itself takes under 1% of a
-step.
+稠密掩码把峰值内存从大约 7 GiB 抬到 10 和 19 GiB，正如一张覆盖窗口全部 $T^2$ 个对的表会做的那样。打包，在 GPU 上用块掩码，并把稠密掩码留给测试。流本身占用不到一步的 1%。
 :::
 :::
 
-::: {.slide title="An Unmasked Model Still Reads Its Neighbors"}
-[Training with and without the mask]{.kicker}
+::: {.slide title="无掩码模型仍在读它的邻居"}
+[有掩码与无掩码的训练]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Three paired seeds at 25M tokens: loss differences of both signs. **No
-  effect above about 0.1 nats**; a smaller one is not resolved.
-- **Leak:** the attention weight on earlier tokens of other documents, for
-  queries that can see one. Uniform attention would put 0.67 there (dashed).
-- Block 1 leaks about nine tenths of the uniform share, block 7 about a
-  seventh. Other documents are the farther keys, so a taste for recent text
-  may explain the drop.
-- A softmax cannot give zero weight; the mask removes the leak in one line.
+- 三个配对随机种子、2,500 万个词元：损失差有两种符号。**没有高于大约 0.1 奈特的效应**；更小的分辨不出来。
+- **泄漏：** 对能看见其他文档的查询，放在其他文档更早词元上的注意力权重。均匀注意力会在那里放 0.67（虚线）。
+- 第 1 块泄漏均匀份额的大约十分之九，第 7 块大约七分之一。其他文档是更远的键，因此对近期文本的口味可能解释这一下降。
+- softmax 不能给出零权重；掩码用一行去掉泄漏。
 :::
 
 ::: {.col .fig}
@@ -1623,33 +1043,28 @@ step.
 :::
 :::
 
-::: {.slide title="Check: Three Quick Calculations"}
-[Check]{.kicker}
+::: {.slide title="检查：三道快速计算"}
+[检查]{.kicker}
 
-1. A document of 513 tokens is packed into windows of 1,024. How likely is it
-   to be cut? And a document of 3,000 tokens?
-2. Two ranks hold 1,000 and 300 valid targets with summed losses $s_0$ and
-   $s_1$. Which loss does each rank backpropagate?
-3. A run on two GPUs dies at step 100 and resumes on four. Which windows does
-   step 100 train on?
+1. 一篇 513 个词元的文档被打包进长度为 1,024 的窗口。它被切开的可能性有多大？一篇 3,000 个词元的文档呢？
+2. 两个秩持有 1,000 和 300 个有效目标，求和损失为 $s_0$ 和 $s_1$。每个秩反向传播哪个损失？
+3. 一次在两块 GPU 上的运行在第 100 步死掉，并在四块上恢复。第 100 步训练哪些窗口？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers.** (1) $512/1{,}024 = 1/2$; with certainty, since $m - 1 \ge T$.
-(2) $2 s_r / 1{,}300$: the summed loss times the number of ranks, over the
-global count. (3) The same $G$ windows as planned; only their division among
-the ranks changes.
+**答案。** (1) $512/1{,}024 = 1/2$；必然，因为 $m - 1 \geq T$。
+(2) $2 s_r / 1{,}300$：求和损失乘以秩数，再除以全局计数。(3) 与计划相同的 $G$ 个窗口；只有它们在各秩之间的划分改变。
 :::
 :::
 
-::: {.slide title="Summary: Each Part of the Path and Its Test"}
-[Takeaways]{.kicker}
+::: {.slide title="小结：路径的每一部分及其测试"}
+[要点]{.kicker}
 
-| part | rule | check | measured |
+| 部分 | 规则 | 检查 | 测得 |
 |---|---|---|---|
-| document mask | same document and not later | packed logits equal alone logits | a few percent at most as a block mask, a quarter to more than half of the throughput as a dense mask |
-| positions | restart at every document | required by a learned table, not by RoPE | 0.5 logit change without it for a learned table |
-| loss | sum over valid targets, divided by the global count | accumulated equals single pass; mean of means is off by $-\textrm{Cov}$ | 3.23 against 3.50 in the two-batch case |
-| chunked loss | logits of one chunk at a time | same loss and gradient | 0.7 GiB in place of 3 GiB |
-| stream | batch computed from files, seed and step | resume, any number of ranks, skip | under 1% of a step |
-| packing | windows on a fixed grid | cut share predicted from the lengths | 1.6 to over 4 times the useful tokens of padding |
+| 文档掩码 | 同一文档并且不更晚 | 打包的 logit 等于独自的 logit | 作为块掩码至多百分之几，作为稠密掩码是吞吐量的四分之一到超过一半 |
+| 位置 | 在每篇文档处重启 | 学到的表需要，RoPE 不需要 | 学到的表没有它时 logit 改变 0.5 |
+| 损失 | 对有效目标求和，除以全局计数 | 累积等于一次遍历；均值的均值偏了 $-\textrm{Cov}$ | 两批量情形里 3.23 对 3.50 |
+| 分块损失 | 一次一块位置的 logit | 相同的损失和梯度 | 0.7 GiB 代替 3 GiB |
+| 流 | 从文件、种子和步计算批量 | 恢复、任意数目的秩、跳过 | 不到一步的 1% |
+| 打包 | 固定网格上的窗口 | 从长度预言切开份额 | 填充的 1.6 倍到超过 4 倍的有用词元 |
 :::

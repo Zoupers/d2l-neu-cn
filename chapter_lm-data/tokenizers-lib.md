@@ -1,38 +1,35 @@
-# Tokenizers at Scale: Library Internals (build-only, unlisted)
+# 大规模分词器：库内部实现（Tokenizers at Scale: Library Internals）（仅构建，不列入目录）
 
 <!--
-This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
-rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
-scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
-`LIB_ONLY_FILES` (appended after the numbered chapters, not early: nothing
-uses these symbols at import time). It holds the library code that
-:numref:`sec_lm_tokenizers` explains in a sentence each but does not show:
+本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为
+笔记本（notebook）来渲染或执行：`make lib`（`tools/build_lib.py`）
+只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由
+`LIB_ONLY_FILES` 把它排除在外（追加在编号章节之后，而不是靠前：
+导入时没有任何代码使用这些符号）。它保存 :numref:`sec_lm_tokenizers`
+各用一句话讲解、却没有展示的库代码：
 
-- the reference tokenizer's special tokens and its loader (`R2_SPECIALS`,
-  `_r2_from_file`);
-- special-string-safe batched encoding for the three tokenizer kinds the
-  shards accept (`_tok_info`, `_doc_token_ids`);
-- the shard writer, the meta table with its fixed column types, and the
-  checked download of one shard file (`_SHARD_EXT`, `FWEDU_META_COLUMNS`,
-  `_ShardWriter`, `_meta_table`, `_fetch_shard_file`);
-- URL normalization for the validation split's deduplication
-  (`normalize_url`);
-- the bytes behind every token id of the four tokenizer kinds the section
-  compares, its byte-fallback ids, and the prefix of a byte-level BPE
-  (`_byte_level_decoder`, `_vocab_bytes`, `_fallback_ids`, `_bpe_prefix`);
-- SentencePiece training through a temporary file and its pieces as a
-  log-probability table (`sp_train`, `_sp_fingerprint`, `_sp_pieces_scores`);
-- the log-space addition of the unigram lattice (`_logaddexp`);
-- vectorized token n-gram hashes for the train-validation overlap
-  (`_rolling_ngram_hashes`).
+- 参考分词器（reference tokenizer）的特殊词元（special token）及其加载器（`R2_SPECIALS`、
+  `_r2_from_file`）；
+- 对分片（shard）所接受的三种分词器（tokenizer）做特殊字符串安全的批量编码（`_tok_info`、`_doc_token_ids`）；
+- 分片写入器、带固定列类型的元数据表，以及单个分片文件的核验下载（`_SHARD_EXT`、`FWEDU_META_COLUMNS`、
+  `_ShardWriter`、`_meta_table`、`_fetch_shard_file`）；
+- 验证划分去重所用的 URL 归一化（normalization）
+  （`normalize_url`）；
+- 本节所比较的四种分词器中，每个词元（token）编号背后的字节、其字节回退（byte fallback）编号，以及字节级 BPE（byte-level BPE）的前缀
+  （`_byte_level_decoder`、`_vocab_bytes`、`_fallback_ids`、`_bpe_prefix`）；
+- 经由临时文件的 SentencePiece 训练，以及把其片段（piece）作为
+  对数概率表（`sp_train`、`_sp_fingerprint`、`_sp_pieces_scores`）；
+- 一元语法（unigram）词格的对数空间加法（`_logaddexp`）；
+- 用于训练–验证重叠的向量化词元 n 元语法（n-gram）哈希
+  （`_rolling_ngram_hashes`）。
 
-Every block is tagged `%%tab pytorch` and imports what it needs beyond the
-library preamble (`tokenizers`, `transformers`, `pyarrow`, `urllib`) inside
-its functions: a module-level import would join the `_preamble` shard and
-move the freshness fingerprint of every notebook in the book.
+每个代码块都标有 `%%tab pytorch`，并在函数内部导入库前言
+（`tokenizers`、`transformers`、`pyarrow`、`urllib`）之外所需的内容：
+模块级导入会并入 `_preamble` 分片，并移动全书每个笔记本的
+新鲜度指纹。
 -->
 
-<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
+<!-- 不渲染；它设定文档字符串的 “Defined in” 后缀。 -->
 :label:`sec_lm_tokenizers`
 
 ```{.python .input #tokenizers-lib-specials}

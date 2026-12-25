@@ -1,43 +1,17 @@
-# Deduplication and Decontamination
+# 去重与去污染（Deduplication and Decontamination）
 :label:`sec_lm_dedup`
 
-<!-- Rights rule P1 (for maintainers): no cell prints text of our own crawl
-extraction (c0, c1, c2). Displayed text is FineWeb's (ODC-By) from the audit
-stream and its same-host documents, or benchmark items under their licences;
-everything else about the crawl is counts, hashes and ids. -->
+<!-- 权利规则 P1（给维护者）：任何单元格都不打印我们自己爬取抽取的文本
+（c0、c1、c2）。展示的文本是 FineWeb 的（ODC-By），来自审计流及其同主机
+文档，或按其许可展示的基准（benchmark）题目；关于这次爬取的其余内容都是计数、哈希与编号。 -->
 
-The filters of :numref:`sec_lm_quality_filtering` judge one page at a time.
-They can tell a manual from an advertisement for love spells, but they cannot
-notice that they have just kept the same manual for the third time. The web is
-full of such repeats. Mirror sites copy whole pages, blogs republish a post
-with a paragraph added, and shop software prints the same notice about card
-payments under thousands of products. A model trained on a corpus with repeats
-reads those texts again and again, and what a model reads often it learns to
-reproduce word for word. The repeats also use compute that new text would have
-used better.
+:numref:`sec_lm_quality_filtering` 的过滤器（filter）一次只评判一个页面。
+它们能把一份手册和一则爱情咒语广告分开，却注意不到自己刚刚第三次留下了同一份手册。网上到处是这样的重复。镜像站点整页复制，博客把一篇帖子加上一段再发一遍，商店软件则在成千上万件商品下面印同一则银行卡支付说明。在带有重复的语料（corpus）上训练的模型（model）会一遍又一遍读到这些文本，而模型读得多的东西，它会学会逐字复现。这些重复还占用了本可以更好地用在新文本上的算力（compute）。
 
-Exact copies are easy to find: hash every document and look for equal hashes.
-The repeats that matter are rarely exact. The cell below prints two posts from
-one music blog in FineWeb's output, the second of which is the first with one
-paragraph added, and their SHA-256 hashes have nothing in common. To catch
-such a pair we need a measure of similarity, and comparing every pair of
-documents is out of reach: the cell times about eight microseconds per pair,
-which is half an hour for the 20,000 documents of our stream and about $10^5$
-years for a billion.
+精确重复（exact duplicate）容易找到：给每份文档（document）做哈希（hash），再查找相等的哈希。
+真正要紧的重复很少是精确的。下面的单元格打印 FineWeb 输出里同一音乐博客的两篇帖子，第二篇是第一篇加上一段，而它们的 SHA-256 哈希毫无共同之处。要抓住这样一对，我们需要一种相似度（similarity）度量，而比较每一对文档则做不到：该单元格测得每对大约八微秒，对我们这条流的 20,000 份文档是半小时，对十亿份则大约是 $10^5$ 年。
 
-The way out goes back to Andrei Broder, who in 1997 needed to find
-near-duplicate pages in the index of the AltaVista search engine. Give every
-document a short *signature* such that two signatures agree in any one
-position with probability equal to the similarity of the documents. Cut the
-signatures into pieces and use the pieces as keys of a hash table, and similar
-documents meet in a bucket without being compared with the rest. How the
-pieces are cut sets a threshold, which we can tune on labelled pairs like that
-of any classifier. This section builds the signature, checks it against its
-derivation and tunes it, then adds two methods that see what document
-signatures cannot: long spans shared by otherwise different documents, and
-documents that say the same thing in other words. It closes on the duplicates
-that matter most, test items that leaked into training data, and on the last
-three stages of the manifest that :numref:`sec_lm_crawl` began.
+出路要回到 Andrei Broder：他在 1997 年需要在 AltaVista 搜索引擎的索引里找出近重复（near-duplicate）页面。给每份文档一个短的*签名*（signature），使得两个签名在任一位置上一致的概率等于这两份文档的相似度。把签名切成片段，用这些片段作为哈希表（hash table）的键，相似的文档就会在同一个桶（bucket）里相遇，而不必与其余文档比较。片段如何切开决定一个阈值（threshold），我们可以像调任何分类器（classifier）那样，在带标签的对上调节它。本节构建这个签名，对照其推导加以核验并加以调节，然后补上两种能看见文档签名看不见的东西的方法：本来不同的文档所共享的长片段，以及用别的话表达同一意思的文档。本节最后落到最要紧的那些重复——泄漏进训练数据的测试题——以及 :numref:`sec_lm_crawl` 开始写下的清单（manifest）的最后三个阶段。
 
 ```{.python .input #dedup-imports}
 %%tab pytorch
@@ -71,17 +45,7 @@ from datasketch import MinHash, MinHashLSH
 from scipy import stats
 ```
 
-Everything in this notebook runs on the CPU, with four worker processes, in a
-few minutes and about 7 GiB of memory. Two inputs were made once on a GPU and
-are read from registered files: the paraphrased test items, written by
-Qwen3.5-4B, and the embeddings of the test items and of windows of FineWeb
-documents, made by Qwen3-Embedding-0.6B. The labelled pairs, the decisions for
-our crawl, the manifest and the section's numbers are registered as well, so
-that a reader's run can be compared with ours. Setting `D2L_RERUN` to names
-from `ARTIFACTS` regenerates those files under new names. `dedup-plants` and
-`dedup-emb` need a GPU, and `dedup-plants` runs alone, or with `dedup-pairs`,
-because the detectors read the plants before the cell that makes them. The
-last cell compares whatever this run computed with the registered results.
+本笔记本（notebook）里的一切都在 CPU 上运行，使用四个工作进程（worker process），几分钟即可完成，大约占用 7 GiB 内存。有两项输入曾在 GPU 上做过一次，并从已登记的文件读取：由 Qwen3.5-4B 写出的释义（paraphrase）测试题，以及由 Qwen3-Embedding-0.6B 做出的测试题嵌入（embedding）和 FineWeb 文档窗口（window）的嵌入。带标签的对、对我们这次爬取的决定、清单以及本节的数字也都已登记，这样读者的一次运行可以与我们的对照。把 `D2L_RERUN` 设为 `ARTIFACTS` 中的名字，会在新名字下重新生成那些文件。`dedup-plants` 和 `dedup-emb` 需要 GPU，而 `dedup-plants` 单独运行，或与 `dedup-pairs` 一起运行，因为检测器（detector）会在写出植入（plant）题的那个单元格之前读取它们。最后一个单元格把本次运行算出的任何结果与已登记的结果比较。
 
 ```{.python .input #dedup-config}
 %%tab pytorch
@@ -130,15 +94,9 @@ say(f'K={K}, TAU={TAU}, seeds {[hex(0xD2 + s) for s in SEEDS]}, '
     f'{", ".join(sorted(RERUN)) or "none"}')
 ```
 
-None of the registered files holds text of our crawl. The labelled pairs are
-stored as document ids and edit parameters, and the cell that reads them
-rebuilds both texts of every pair from FineWeb's stream. The planted test set
-holds benchmark items under their licences, FineWeb ids and character offsets,
-and for every paraphrase the hash of its prompt and the model's revision. The
-embeddings are of FineWeb text and of benchmark items only. The decisions for
-our crawl and the manifest are ids, reason codes, counts and hashes.
+已登记的文件里没有一份持有我们这次爬取的文本。带标签的对存成文档编号和编辑参数，读取它们的单元格从 FineWeb 的流重建每一对的两段文本。植入的测试集（test set）持有按其许可存放的基准题目、FineWeb 编号和字符偏移，并对每一条释义保存其提示（prompt）的哈希以及模型的修订版本。嵌入只来自 FineWeb 文本和基准题目。对我们这次爬取的决定以及清单，则是编号、原因代码、计数和哈希。
 
-<!-- Registered (run step, 2026-11-21): the six keys of the `#@save` block below. The section also reads `lm-data-audit-stream-v1` (with the host_pair rows), `lm-data-emb-qwen3emb-v1`, `lm-c1-docs-v1` and `lm-data-quality-results-v1` (20.2), `lm-c0-docs-v1` and `lm-data-crawl-results-v1` (20.1), and the reference tokenizer `lm-r2-tokenizer-v1` (20.6); GSM8K and ARC-Challenge through chapter 18's keys, MMLU through chapter 18's loader. -->
+<!-- 已登记（运行步骤，2026-11-21）：下面 `#@save` 块的六个键。本节还读取 `lm-data-audit-stream-v1`（含 host_pair 行）、`lm-data-emb-qwen3emb-v1`、`lm-c1-docs-v1` 与 `lm-data-quality-results-v1`（20.2）、`lm-c0-docs-v1` 与 `lm-data-crawl-results-v1`（20.1），以及参考分词器（tokenizer）`lm-r2-tokenizer-v1`（20.6）；GSM8K 与 ARC-Challenge 通过第 18 章的键读取，MMLU 通过第 18 章的加载器读取。 -->
 
 ```{.python .input #dedup-data-hub}
 %%tab pytorch
@@ -181,12 +139,7 @@ say('MMLU test:', d2l.EVAL_TASKS['mmlu'].dataset,
     d2l.EVAL_TASKS['mmlu'].revision[:8], '(chapter 18 loader)')
 ```
 
-The opening cell reads the 20,000 documents of the audit stream of
-:numref:`sec_lm_quality_filtering` and 6,000 more, four pages from each of
-1,500 hosts, so that pages of one site can be compared with each other. It
-finds the most similar pair of same-host pages that are not identical, prints
-the lines in which they differ, and then times the exact comparison of all
-pairs among 1,000 documents.
+开头的单元格读取 :numref:`sec_lm_quality_filtering` 审计流（audit stream）的 20,000 份文档，再加 6,000 份，来自 1,500 个主机（host）、每个主机四页，这样同一站点的页面可以彼此比较。它找出并非完全相同、却最相似的一对同主机页面，打印它们不同的那些行，然后给 1,000 份文档之间所有对的精确比较计时。
 
 ```{.python .input #dedup-opening}
 %%tab pytorch
@@ -243,40 +196,16 @@ R['opening'] = dict(pair=[a, b], J=J_host[top], n_hosts=len(HOSTS),
 del host_sets, sets
 ```
 
-The two pages are 193 and 268 words long, and the only difference is a
-paragraph that the longer one adds about two EPs on Bandcamp. Their hashes
-differ, so an exact method treats them as two documents. The resemblance $J$
-of :numref:`subsec_lm_dedup_jaccard` puts them at 0.70, below the threshold of
-0.8 that we will use, while the share of the shorter page found in the longer
-one is 1.00. Which of these numbers describes "a duplicate" is the first
-decision of the section. The timing is the second fact. A quadratic method
-that costs half an hour on the 20,000 documents of the stream would take about
-$10^5$ years on $10^9$ documents, and no amount of hardware closes a gap of
-that size. The method has to avoid comparing pairs, not compare them faster.
+这两页分别长 193 词和 268 词，唯一的差别是较长的那一页多了一段关于 Bandcamp 上两张 EP 的文字。它们的哈希不同，因此精确方法把它们当作两份文档。:numref:`subsec_lm_dedup_jaccard` 的相似度 $J$ 把它们放在 0.70，低于我们将使用的 0.8 阈值，而较短一页出现在较长一页中的份额是 1.00。这些数字里哪一个描述“一份重复”，是本节的第一个决定。计时是第二个事实。一种在这条流的 20,000 份文档上要花半小时的二次方法，在 $10^9$ 份文档上大约要 $10^5$ 年，再多的硬件也填不平这样大的缺口。方法必须避开比较各对，而不是把各对比较得更快。
 
-## Exact Duplicates
+## 精确重复（Exact Duplicates）
 :label:`subsec_lm_dedup_exact`
 
-A document hash finds copies. We hash the NFC text of every document with
-SHA-256 and keep the first document of each hash. NFC matters here as it did
-in :numref:`sec_lm_crawl`: the same "é" written as one code point or as two
-gives different bytes, and different bytes give different hashes. A collision
-of two different texts under SHA-256 is not a practical concern, so equal
-hashes mean equal texts.
+文档哈希能找出副本。我们用 SHA-256 对每份文档的 NFC 文本做哈希，并保留每个哈希的第一份文档。NFC 在这里要紧，正如它在 :numref:`sec_lm_crawl` 里要紧：同一个“é”写成一个码点（code point）或两个码点会给出不同的字节，而不同的字节给出不同的哈希。两段不同文本在 SHA-256 下碰撞（collision）并不是实际需要担心的事，因此相等的哈希意味着相等的文本。
 
-The same idea applied to lines finds shared parts. Hash every line of at least
-five words and count the documents that contain it. A line that occurs in many
-documents is almost always boilerplate: a cookie notice, a navigation bar, the
-text that blog or shop software prints under every post. Such a line is a span
-problem, not a document problem. The documents that carry it differ, and
-removing them would throw away their content to get rid of one sentence. C4
-handled this at the span level, discarding all but one of every three-sentence
-span that occurred more than once in the corpus :cite:`raffel2020exploring`.
+把同一想法用到行上，就能找出共享的部分。给至少五个词的每一行做哈希，并统计包含它的文档数。出现在许多文档里的一行几乎总是样板文字（boilerplate）：一则 cookie 说明、一条导航栏、博客或商店软件印在每篇帖子下面的文字。这样的一行是片段（span）问题，不是文档问题。携带它的文档彼此不同，删掉它们会为了去掉一句话而丢掉它们的内容。C4 在片段这一层处理了这件事：语料中出现超过一次的每一个三句片段，除一份外全部丢弃 :cite:`raffel2020exploring`。
 
-One pitfall belongs here because it is easy to commit and hard to notice.
-Deduplication must come before the split into training and validation data.
-After the split, copies of one page land on both sides, and the validation
-loss partly measures how well the model remembers its training set.
+有一个陷阱属于这里，因为它容易犯下又难以察觉。去重（deduplication）必须发生在切成训练集（training set）与验证集（validation set）之前。切开之后，同一页的副本会落到两边，验证损失（validation loss）就部分地在度量模型把它的训练集记得有多好。
 
 ```{.python .input #dedup-exact}
 %%tab pytorch
@@ -325,58 +254,27 @@ say(ATTRIBUTION)
 R['exact']['common'] = [len(by_para[p]) for p in common]
 ```
 
-FineWeb's output has no exact copies at all: 26,000 documents, 26,000 distinct
-hashes. Yet 1,482 lines occur in more than one of its documents, and 1,742
-documents, about one in fifteen, contain at least one of them. The most
-frequent is a notice about secure card payments in 36 documents, followed by
-the notices that shop software prints under products and WordPress's "Your
-email address will not be published". Our own crawl after the rules, c1, has
-12 exact copies among its 1,032 documents. Nothing has deduplicated it yet,
-while FineWeb removed copies within its dump before we drew the stream.
+FineWeb 的输出完全没有精确重复：26,000 份文档，26,000 个互不相同的哈希。然而有 1,482 行出现在它的不止一份文档里，并且有 1,742 份文档——大约十五分之一——至少包含其中一行。出现最频繁的是 36 份文档里的一则安全银行卡支付说明，其次是商店软件印在商品下面的说明，以及 WordPress 的 “Your email address will not be published”。我们自己的爬取在规则之后、即 c1，在 1,032 份文档中有 12 份精确重复。还没有任何步骤对它去过重，而 FineWeb 在我们抽取这条流之前，已经在其转储（dump）内部去掉了副本。
 
-## MinHash and Banding
+## MinHash 与分带（MinHash and Banding）
 :label:`subsec_lm_dedup_minhash_banding`
 
-An exact hash answers one question, equal or not. It cannot be a little bit
-equal: change one character and the two digests share nothing. Near-duplicates
-need a similarity and a way to find similar pairs without the comparison of
-all pairs that the opening cell timed. The three subsections below build this.
-We define similarity as the overlap of two sets of word sequences, show that a
-signature of 128 numbers per document estimates it, and cut the signature into
-bands that act as hash keys, so that similar documents meet in a bucket and
-dissimilar ones almost never do.
+精确哈希只回答一个问题：相等还是不相等。它不能“有一点相等”：改一个字符，两份摘要就毫无共同之处。近重复需要一种相似度，以及一种不必做开头单元格所计时的全部对比较就能找出相似对的办法。下面三个小节构建这一点。我们把相似度定义为两个词序列集合的重叠，说明每份文档 128 个数的签名可以估计它，再把签名切成充当哈希键的带，使得相似的文档在一个桶里相遇，而不相似的几乎从不如此。
 
-### Similarity as Set Overlap
+### 作为集合重叠的相似度（Similarity as Set Overlap）
 :label:`subsec_lm_dedup_jaccard`
 
-A document becomes a set by *shingling*: its *shingles* are its runs of $n$
-consecutive words. FineWeb uses $n = 5$
-:cite:`Penedo.Kydlicek.BenAllal.ea.2024`, and so do we. For two documents with
-shingle sets $A$ and $B$, Broder defined two measures of overlap,
+一份文档通过 *瓦片化*（shingling）变成一个集合：它的 *瓦片*（shingle）是它连续 $n$ 个词的片段。FineWeb 使用 $n = 5$
+:cite:`Penedo.Kydlicek.BenAllal.ea.2024`，我们也如此。对两份文档及其瓦片集合 $A$ 与 $B$，Broder 定义了两种重叠度量，
 
 $$
 J(A, B) = \frac{|A \cap B|}{|A \cup B|}, \qquad
 C(A, B) = \frac{|A \cap B|}{|A|}.
 $$
 
-The *resemblance* or Jaccard similarity $J$ is symmetric and equals 1 only for
-equal sets. The *containment* $C$ of $A$ in $B$ asks how much of $A$ is found
-in $B$. The opening pair is the case in which the two disagree. When $A$
-lies inside $B$, the containment is 1 and the resemblance is $|A|/|B|$, so a
-page cut to half its length is a perfect match by $C$ and a poor one by $J$.
-FineWeb and this section use $J$. A truncated copy therefore counts as a
-duplicate only if most of the page survives, which is a choice and should be
-recognised as one. Readers who met the intersection over union of boxes in
-:numref:`sec_anchor` know $J$ already, with areas of pixels in place of counts
-of shingles.
+*相似度*（resemblance）或 Jaccard 相似度（Jaccard similarity）$J$ 是对称的，并且只对相等的集合等于 1。$A$ 在 $B$ 中的*包含度*（containment）$C$ 问的是 $A$ 有多少出现在 $B$ 里。开头那一对正是二者不一致的情形。当 $A$ 落在 $B$ 里面时，包含度是 1，而相似度是 $|A|/|B|$，因此一页被截到一半长度时，按 $C$ 是完美匹配，按 $J$ 则很差。FineWeb 与本节使用 $J$。于是，一份被截断的副本只有在页面的大部分仍在时才算作重复，这是一种选择，应当被认作选择。在 :numref:`sec_anchor` 里见过框的交并比（intersection over union）的读者已经认识 $J$，只是那里用像素面积代替瓦片的计数。
 
-The code follows a fixed specification, so that two implementations can be
-compared bit for bit. Text is normalized to NFC and lowercased, and a word is
-a match of the regular expression `\w+`. A document with fewer than five
-words has no shingles, and later no signature, so it never matches anything.
-Shingles are hashed with blake2b, never with Python's built-in `hash`, which
-is salted afresh in every process: signatures built on it would change from
-run to run, and so would every manifest hash computed from them.
+代码遵循一份固定规范（specification），好让两份实现可以逐位比较。文本规范化为 NFC 并转成小写，一个词是正则表达式（regular expression） `\w+` 的一次匹配。少于五个词的文档没有瓦片，随后也没有签名，因此它从不与任何东西匹配。瓦片用 blake2b 做哈希，从不用 Python 内置的 `hash`，后者在每个进程里都会重新加盐：建立在它上面的签名会随运行而变，由它们算出的每一个清单哈希也会如此。
 
 ```{.python .input #dedup-shingle-def}
 %%tab pytorch
@@ -408,9 +306,7 @@ def containment(a, b):
     return len(a & b) / len(a) if a else 0.0
 ```
 
-How similar are web pages to each other? The cell shingles all 26,000
-documents and computes the exact $J$ of 5,000 random pairs and of 5,000 pairs
-of pages from one host.
+网页彼此有多相似？该单元格给全部 26,000 份文档做瓦片，并计算 5,000 对随机对以及 5,000 对来自同一主机的页面的精确 $J$。
 
 ```{.python .input #dedup-jaccard-hist}
 %%tab pytorch
@@ -451,43 +347,19 @@ R['jaccard'] = dict(median_shingles=np.median(sizes),
 del SH  # 1.8 GiB: the signatures below replace the sets
 ```
 
-A document has a median of 360 shingles, and all the shingle sets together
-take 1.76 GiB as Python sets; signatures of 128 numbers take 25 MiB, about
-seventy times less. Two random pages share no five-word sequence at all, up to
-the 99th percentile. Pages of one site share more, through their templates,
-and the figure shows their tail on the log scale, but even their 99th
-percentile is 0.32, and no pair in either sample reaches 0.8. This is the
-shape the method has to exploit. Almost every pair is far below the threshold,
-and the work worth saving is the work of looking at those pairs at all.
+一份文档的瓦片中位数（median）是 360，全部瓦片集合作为 Python 集合共占 1.76 GiB；128 个数的签名占 25 MiB，大约少七十倍。两页随机页面直到第 99 百分位数（percentile）都不共享任何五词序列。同一站点的页面通过它们的模板共享得更多，图在对数尺度上显示它们的尾部，但即便它们的第 99 百分位也是 0.32，两个样本里都没有一对达到 0.8。这就是方法必须利用的形状。几乎每一对都远低于阈值，值得省下的工作，是根本不去看那些对。
 
-### MinHash
+### MinHash（MinHash）
 :label:`subsec_lm_dedup_minhash`
 
-Let us start with a thought experiment that is too expensive to run. Put all
-possible shingles in a random order $\pi$, and let $h_\pi(A)$ be the shingle
-of $A$ that comes first in this order, the *minimum* of $A$ under $\pi$. Two
-documents agree in this one value with a probability that we can compute.
+让我们从一个贵得跑不起来的思想实验开始。把所有可能的瓦片按随机次序 $\pi$ 排列，并令 $h_\pi(A)$ 为 $A$ 中在此次序下最先出现的那个瓦片，即 $A$ 在 $\pi$ 下的*最小值*（minimum）。两份文档在这一个值上一致的概率，我们可以算出来。
 
-**Proposition.** *For a uniformly random order $\pi$ and non-empty sets $A$
-and $B$, $\Pr[h_\pi(A) = h_\pi(B)] = J(A, B)$.*
+**命题。** *对均匀随机的次序 $\pi$ 以及非空集合 $A$ 与 $B$，$\Pr[h_\pi(A) = h_\pi(B)] = J(A, B)$。*
 
-**Proof.** Let $x^*$ be the element of $A \cup B$ that comes first under
-$\pi$. The order is uniform, so every element of the union is equally likely
-to be $x^*$, and the probability that $x^*$ falls in a subset is the size of
-the subset over the size of the union, as for any uniform choice in
-:numref:`sec_prob`. If $x^*$ lies in $A \cap B$, it is the minimum of both
-sets and the two values agree. If $x^*$ lies in $A$ but not in $B$, it is the
-minimum of $A$, while the minimum of $B$ comes later, so the values differ,
-and the same holds with the roles exchanged. The values therefore agree
-exactly when $x^* \in A \cap B$, which has probability $|A \cap B| / |A \cup
-B|$. $\blacksquare$
+**证明。** 令 $x^*$ 为 $A \cup B$ 中在 $\pi$ 下最先出现的元素。次序是均匀的，因此并集的每个元素都同样可能是 $x^*$，而 $x^*$ 落入一个子集的概率是该子集的大小除以并集的大小，正如 :numref:`sec_prob` 里任何均匀选取那样。若 $x^*$ 落在 $A \cap B$ 中，它就是两个集合的最小值，两个值一致。若 $x^*$ 落在 $A$ 中但不在 $B$ 中，它是 $A$ 的最小值，而 $B$ 的最小值出现得更晚，因此两个值不同；角色对调后同样成立。因此两个值恰好在 $x^* \in A \cap B$ 时一致，其概率为 $|A \cap B| / |A \cup
+B|$。$\blacksquare$
 
-One order gives one coin flip with success probability $J$. A *MinHash
-signature* repeats the experiment with $k$ independent orders and stores the
-$k$ minima. The share of positions in which two signatures agree estimates
-$J$, and since the number of agreeing positions is a binomial count of $k$
-trials (:numref:`sec_prob`), the estimate is unbiased with a variance we can
-write down:
+一次次序给出一次成功概率为 $J$ 的抛硬币。*MinHash 签名*（MinHash signature）用 $k$ 个独立次序重复这一实验，并存储这 $k$ 个最小值。两个签名一致的位置所占份额估计 $J$，又因为一致位置的个数是 $k$ 次试验的二项计数（:numref:`sec_prob`），该估计是无偏的，并且方差可以写下来：
 
 $$
 \hat J = \frac{1}{k}\sum_{i=1}^{k}
@@ -499,33 +371,20 @@ $$
 $$
 :eqlabel:`eq_lm_dedup_minhash`
 
-The remarkable part is what the signature does not depend on. It has $k$
-numbers whether the document has 50 shingles or 50,000, and two signatures
-estimate the similarity without the documents. The estimate is noisy: at $J =
-0.8$ and $k = 128$ the standard deviation is $\sqrt{0.16/128} \approx 0.035$,
-so pairs at 0.75 and at 0.85 are not reliably told apart.
+值得注意的是签名并不依赖什么。无论文档有 50 个瓦片还是 50,000 个，它都有 $k$ 个数，而两个签名无需文档就能估计相似度。估计是有噪声的：在 $J =
+0.8$ 且 $k = 128$ 时，标准差是 $\sqrt{0.16/128} \approx 0.035$，因此位于 0.75 与 0.85 的对并不能被可靠地区分开。
 
-A random order of all possible shingles cannot be stored, so implementations
-use hash functions instead. Each shingle is hashed to a number $x$ below the
-prime $p = 2^{61} - 1$, and position $i$ of the signature is the minimum of
-$(a_i x + c_i) \bmod p$ over the document's shingles. For $a_i \neq 0$ this
-map is a bijection of $\{0, \ldots, p - 1\}$, so it does order the shingles,
-but it is one of about $p^2$ such maps rather than a uniform choice among all
-orders, and the proposition holds only approximately. Whether that matters is
-a question for measurement. The specification fixes every remaining choice:
+所有可能瓦片的随机次序无法存储，因此实现改用哈希函数（hash function）。每个瓦片被哈希成小于素数 $p = 2^{61} - 1$ 的一个数 $x$，签名的位置 $i$ 是对该文档的瓦片取 $(a_i x + c_i) \bmod p$ 的最小值。对 $a_i \neq 0$，这个映射是 $\{0, \ldots, p - 1\}$ 上的双射（bijection），因此它确实给瓦片排了序，但它只是大约 $p^2$ 个这样的映射之一，而不是在所有次序中的均匀选取，命题只近似成立。这是否要紧，是一个要靠测量回答的问题。规范固定了其余每一项选择：
 
-1. NFC, lower case, `\w+` words, shingles of five words joined by one space;
-2. each shingle hashed by blake2b with an 8-byte digest, read as a
-   little-endian integer and reduced modulo $p$;
-3. $(a_i, c_i)$ for $i = 1, \ldots, 128$ drawn from
-   `numpy.random.default_rng(0xD2)` as integers in $[1, p)$;
-4. the product $a_i x$ computed exactly.
+1. NFC、小写、`\w+` 词、由一个空格连接的五个词的瓦片；
+2. 每个瓦片由 blake2b 以 8 字节摘要做哈希，读成小端整数并对 $p$ 取模；
+3. $i = 1, \ldots, 128$ 的 $(a_i, c_i)$ 从
+   `numpy.random.default_rng(0xD2)` 抽取，为 $[1, p)$ 中的整数；
+4. 乘积 $a_i x$ 精确计算。
 
-The last point hides a trap. Both factors are below $2^{61}$, so their product
-needs up to 122 bits, and NumPy's `uint64` arithmetic silently discards
-everything above 64. The library splits the multiplication into 32-bit halves.
+最后一点藏着一个陷阱。两个因子都小于 $2^{61}$，因此它们的乘积最多需要 122 位，而 NumPy 的 `uint64` 算术会静默丢掉 64 位以上的一切。该库把乘法拆成 32 位的两半。
 
-<!-- Figure pending (write step CODE REQUEST): ![…](../img/mdl-lm-data-minhash.svg) :label:`fig_lm_minhash`, generated by tools/gen_mdl_lm_data_figures.py; the prose does not reference it yet. -->
+<!-- 图待补（撰写步骤 CODE REQUEST）：![…](../img/mdl-lm-data-minhash.svg) :label:`fig_lm_minhash`，由 tools/gen_mdl_lm_data_figures.py 生成；正文尚未引用它。 -->
 
 ```{.python .input #dedup-minhash-def}
 %%tab pytorch
@@ -558,14 +417,7 @@ MINHASH_FIXTURE_SHA256 = (  # of their k = 128, seed 0xD2 signatures' bytes
     'b9b07bf416ce76f2b5cf1ae3d12fc617bdfa5bc7e464230c6bca1ada3bda0195')
 ```
 
-We check the estimator on sets whose similarity we choose: for each $J$ from
-0.1 to 0.9, 200 pairs with unions of 200 random words. If the hash family
-behaves like random orders, the mean of $\hat J$ lies within three standard
-errors of $J$ and the variance across pairs is close to $J(1 - J)/k$. The same
-pairs go through datasketch's `MinHash`, an independent implementation.
-Finally, the signatures of five fixed strings, whose hash the library pins,
-are compared position by position with a version of the specification in
-Python integers, which never overflow.
+我们在相似度由我们选定的集合上检查这个估计量：对从 0.1 到 0.9 的每个 $J$，取 200 对、并集为 200 个随机词。若哈希族表现得像随机次序，$\hat J$ 的均值落在 $J$ 的三个标准误（standard error）之内，各对之间的方差接近 $J(1 - J)/k$。同样这些对再经过 datasketch 的 `MinHash`，一份独立实现。最后，五个固定字符串的签名——库钉扎了它们的哈希——与用 Python 整数写出、从不溢出的规范版本逐位置比较。
 
 ```{.python .input #dedup-minhash-check}
 %%tab pytorch
@@ -622,48 +474,31 @@ R['minhash'] = dict(table=D1.to_dict('list'), fixture=fix.hexdigest(),
                     reference_equal=sum(same))
 ```
 
-In every bin the bias is within two standard errors (the largest $|z|$ is
-1.85), and the variance is between 0.88 and 1.16 times its formula. Datasketch
-behaves the same way. The fixture signatures are equal to the integer
-reference in all five strings, and their hash equals the pinned one, so any
-implementation of the specification can test itself against these five. For
-sets of this size, then, the $(a x + c) \bmod p$ family is as good as a random
-order, and the 95% half-width at $J = 0.8$ is $1.96 \sqrt{0.8 \cdot 0.2 / 128}
-= 0.069$, as the formula says.
+在每一个箱里，偏差都在两个标准误之内（最大的 $|z|$ 是
+1.85），方差则在其公式的 0.88 到 1.16 倍之间。Datasketch
+表现相同。固定样例的签名在全部五个字符串上都等于整数参照，它们的哈希也等于钉扎的那个，因此规范的任何实现都可以用这五个字符串自测。于是，对这种大小的集合，$(a x + c) \bmod p$ 族与随机次序一样好，而 $J = 0.8$ 处的 95% 半宽是 $1.96 \sqrt{0.8 \cdot 0.2 / 128}
+= 0.069$，正如公式所说。
 
-### Banding and the S-Curve
+### 分带与 S 曲线（Banding and the S-Curve）
 :label:`subsec_lm_dedup_lsh`
 
-An estimate of $J$ for one pair still leaves us comparing pairs. *Banding*
-turns the signature into a search. Cut the $k = br$ positions of every
-signature into $b$ bands of $r$ positions, and use each band, hashed, as the
-key of a bucket. Two documents become a *candidate pair* if they share a
-bucket in at least one band. For a pair of similarity $s$, one position agrees
-with probability $s$, and the positions come from different hash functions, so
-a whole band agrees with probability $s^r$. All $b$ bands disagree with
-probability $(1 - s^r)^b$, and the pair becomes a candidate with probability
+一对的 $J$ 估计仍让我们在比较各对。*分带*（banding）
+把签名变成一次搜索。把每个签名的 $k = br$ 个位置切成 $b$ 条各含 $r$ 个位置的带，并把每条带哈希后作为桶的键。若两份文档至少在一条带上共享一个桶，它们就成为*候选对*（candidate pair）。对相似度为 $s$ 的一对，一个位置以概率 $s$ 一致，而这些位置来自不同的哈希函数，因此整条带以概率 $s^r$ 一致。全部 $b$ 条带都不一致的概率是 $(1 - s^r)^b$，该对成为候选的概率是
 
 $$
 P(s) = 1 - (1 - s^r)^b.
 $$
 :eqlabel:`eq_lm_dedup_scurve`
 
-For small $s$ the curve is close to $b s^r$, tiny, and for $s$ near 1 it is
-close to 1; in between it rises steeply, which gives it its name, the
-*S-curve*. Its derivative $P'(s) = b r s^{r-1} (1 - s^r)^{b-1}$ is largest
-where $(r - 1)(1 - s^r) = (b - 1) r s^r$, that is at $s^* = ((r - 1)/(br -
-1))^{1/r}$, close to $(1/b)^{1/r}$. More rows per band move the step to the
-right, more bands move it to the left. The smallest case needs four numbers.
-With $b = r = 2$, $P(s) = 1 - (1 - s^2)^2$, which is 0.4375 at $s = 0.5$ and
-0.964 at $s = 0.9$, so a signature of four values already separates these two
-similarities most of the time.
+对小的 $s$，曲线接近 $b s^r$，很小；对接近 1 的 $s$，它接近 1；中间则陡然上升，这给了它名字，*S 曲线*（S-curve）。其导数 $P'(s) = b r s^{r-1} (1 - s^r)^{b-1}$ 在
+$(r - 1)(1 - s^r) = (b - 1) r s^r$ 处最大，也就是在 $s^* = ((r - 1)/(br -
+1))^{1/r}$，接近 $(1/b)^{1/r}$。每带更多行把台阶向右移，更多带把它向左移。最小的情形需要四个数。
+取 $b = r = 2$，$P(s) = 1 - (1 - s^2)^2$，在 $s = 0.5$ 时为 0.4375，在 $s = 0.9$ 时为
+0.964，因此四个值的签名已经在大多数时候把这两种相似度分开。
 
-The budget $k$ is fixed by memory and by the cost of hashing, so the design
-question is how to split it. A natural answer compares the S-curve with the
-ideal step at the threshold $\tau$. The area under the curve left of $\tau$
-counts pairs below the threshold that become candidates, the area above the
-curve right of $\tau$ counts duplicates that are missed, and two weights say
-what each error costs:
+预算 $k$ 由内存和哈希代价固定，因此设计问题是如何切开它。一个自然的答案是把 S 曲线与阈值 $\tau$ 处的理想台阶比较。曲线在 $\tau$ 左侧下方的面积
+计入低于阈值却成为候选的对，曲线在 $\tau$ 右侧上方的面积
+计入被漏掉的重复，两个权重说明每一种错误的代价：
 
 $$
 E(b, r) = w_{\textrm{fp}} \int_0^{\tau} P(s)\, ds
@@ -671,9 +506,8 @@ E(b, r) = w_{\textrm{fp}} \int_0^{\tau} P(s)\, ds
 $$
 :eqlabel:`eq_lm_dedup_br`
 
-`best_br` minimizes $E$ over $r$ with $b = \lfloor k/r \rfloor$, as
-datasketch's `MinHashLSH` does internally. The integral weighs every
-similarity in $[0, 1]$ equally, an assumption that will matter.
+`best_br` 在 $b = \lfloor k/r \rfloor$ 下对 $r$ 最小化 $E$，正如
+datasketch 的 `MinHashLSH` 在内部所做的那样。该积分对 $[0, 1]$ 中的每一种相似度同等加权，这一假定随后会起作用。
 
 ```{.python .input #dedup-lsh-def}
 %%tab pytorch
@@ -808,32 +642,9 @@ R['scurve'] = dict(paper=list(ours), best_br=list(BR), brute=list(best),
                    datasketch=list(DS_BR), best_br_w5=list(BR5))
 ```
 
-FineWeb's setting, 112 positions as 14 bands of 8 rows, gives candidate
-probabilities of 0.56, 0.77, 0.92 and 0.988 at similarities 0.7, 0.75, 0.8 and
-0.85, the four values its paper reports. Its steepest point is at 0.71,
-because FineWeb aimed at pages about 75% similar. The steepest points agree
-with the formula to four decimals. Under equal weights the best split of 128
-positions for $\tau = 0.8$ is $(9, 13)$, found alike by `best_br`, by a
-brute-force search over all $br \leq 128$ and by datasketch. A pair at
-the threshold becomes a candidate with probability 0.40 there, and the
-steepest point lies at 0.84, so this optimum misses more borderline duplicates
-than it admits borderline non-duplicates. Weighting misses five times as
-heavily moves the choice to $(12, 10)$.
+FineWeb 的设置——112 个位置分成 14 条各 8 行的带——在相似度 0.7、0.75、0.8 和 0.85 处给出候选概率 0.56、0.77、0.92 和 0.988，正是其论文报告的四个值。它最陡的点在 0.71，因为 FineWeb 瞄准的是大约 75% 相似的页面。最陡点与公式一致到四位小数。在等权重下，128 个位置对 $\tau = 0.8$ 的最佳切开是 $(9, 13)$，`best_br`、对所有 $br \leq 128$ 的穷举搜索以及 datasketch 都同样找到它。位于阈值的一对在那里以概率 0.40 成为候选，最陡点落在 0.84，因此这个最优会漏掉比它放进的边界非重复更多的边界重复。把漏检的权重加到五倍，选择移到 $(12, 10)$。
 
-To tune $(b, r)$ on data we need pairs with known similarity. The stream
-cannot provide near-duplicates, because FineWeb deduplicated its dump with
-MinHash before we drew from it, so the pairs are made by editing stream
-documents. From 2,000 documents of at least 50 words, the generator makes
-three copies each, every copy by one random edit: words substituted or deleted
-at a rate between 1% and 30%, a block of 20 to 200 words of boilerplate
-inserted, the paragraphs shuffled, or the text truncated to 30% to 90% of its
-words. Then come 3,000 pairs of different pages from one host, which share
-templates, and 3,000 random pairs. The label is the exact $J \geq 0.8$ of the
-final texts. This makes the task a test of the sketch: estimate a known $J$
-well enough to threshold it. Whether $J \geq 0.8$ is the right definition of a
-duplicate is a separate question, which no labelled pair can settle. The pairs
-are split into training and test halves by the SHA-256 of the base document,
-so that the copies of one document stay together.
+要在数据上调节 $(b, r)$，我们需要相似度已知的对。这条流给不出近重复，因为 FineWeb 在我们从中抽取之前已经用 MinHash 对其转储去过重，因此这些对是通过编辑流中的文档做出来的。从 2,000 份至少 50 词的文档出发，生成器各做三份副本，每份副本做一次随机编辑：以 1% 到 30% 的比率替换或删除词，插入一块 20 到 200 词的样板文字，打乱段落，或把文本截断到其词数的 30% 到 90%。然后是 3,000 对来自同一主机的不同页面，它们共享模板，以及 3,000 对随机对。标签是最终文本的精确 $J \geq 0.8$。这使任务成为对草图（sketch）的检验：把已知的 $J$ 估计得足够好，以便对它取阈值。$J \geq 0.8$ 是否是重复的正确定义，是另一个问题，任何带标签的对都无法裁定。这些对按基底文档的 SHA-256 分成训练与测试两半，使得一份文档的副本留在一起。
 
 ```{.python .input #dedup-pairs-def}
 %%tab pytorch
@@ -945,28 +756,14 @@ R['pairs'] = dict(n=len(PAIRS), by_op=PAIRS.op.value_counts().to_dict(),
                   labels=int(PAIRS.label.sum()))
 ```
 
-The rebuilt texts reproduce every stored $J$ exactly. The table shows how
-unevenly the edits move a page across the threshold. Shuffled paragraphs stay
-duplicates most often, because only the shingles that cross a paragraph
-boundary change. Substitutions do surprising damage. Each changed word removes
-up to five shingles, so a substitution rate $q$ leaves a share of about $x =
-(1 - q)^5$ of each document's shingles intact, and then $J = x/(2 - x)$. One
-word in fifty gives $J \approx 0.82$, a duplicate; one word in twenty gives
-$0.63$, not one. Truncation is the case of containment: a copy cut to a share
-$f$ of its words has $J \approx f$, so only copies that keep at least 80% of
-the page are labelled duplicates.
+重建的文本精确复现每一个存下的 $J$。表显示这些编辑把一页推过阈值的方式有多么不均匀。打乱的段落最常仍是重复，因为只有跨越段落边界的那些瓦片会改变。替换造成的损害出人意料。每个被改的词最多去掉五个瓦片，因此替换率 $q$ 使每份文档大约 $x =
+(1 - q)^5$ 份额的瓦片保持完好，于是 $J = x/(2 - x)$。五十个词里改一个给出 $J \approx 0.82$，是一份重复；二十个词里改一个给出
+$0.63$，不是。截断是包含度的情形：一份被截到其词数份额
+$f$ 的副本有 $J \approx f$，因此只有保留页面至少 80% 的副本被标为重复。
 
-The derivation predicts that a pair of exact similarity $J_i$ becomes a
-candidate with probability $P(J_i)$, and the pairs let us test this. We test
-13 settings, the 12 splits of 128 positions with $r$ from 4 to 16 and
-FineWeb's $(14, 8)$ on the first 112 positions, with three hash seeds each. In
-every bin of $J$ of width 0.05, the number of candidates is a sum of
-independent trials with different probabilities, a *Poisson-binomial* count,
-whose exact distribution gives a 95% interval around the expected count
-$\sum_i P(J_i)$. The curve at the bin's centre would not do: at $(9, 13)$ it
-rises from 0.40 to 0.69 between 0.80 and 0.85. A hash that behaves as derived
-leaves about 5% of the (setting, bin, seed) cells outside their intervals, or
-fewer; a flawed one leaves many more.
+推导预言，精确相似度为 $J_i$ 的一对以概率 $P(J_i)$ 成为候选，而这些对让我们可以检验这一点。我们检验
+13 种设置：128 个位置、$r$ 从 4 到 16 的 12 种切开，以及 FineWeb 在前 112 个位置上的 $(14, 8)$，每种三个哈希种子。在宽度为 0.05 的每个 $J$ 箱里，候选个数是概率不同的独立试验之和，即一个*泊松二项*（Poisson-binomial）计数，其精确分布给出期望计数
+$\sum_i P(J_i)$ 周围的 95% 区间。用箱中心处的曲线是不行的：在 $(9, 13)$ 上，它在 0.80 与 0.85 之间从 0.40 升到 0.69。表现如推导所说的哈希，大约让 5% 或更少的（设置、箱、种子）格子落在其区间之外；有缺陷的哈希会留下多得多。
 
 ```{.python .input #dedup-scurve-measure}
 %%tab pytorch
@@ -1054,26 +851,15 @@ R['scurve_measure'] = dict(n_cells=n_cells, n_outside=n_out,
                            table=SC.round(6).to_dict('list'))
 ```
 
-Of the 780 cells with at least 30 pairs, 19 fall outside their interval, 2.4%,
-against an upper bound of 59 at the 0.999 level. Every setting keeps at least
-93% of its cells inside. In the table for $(9, 13)$ the bin from 0.80 to 0.85
-holds 813 pairs and expects 445 candidates, with an interval from 418 to 473,
-and the three seeds give 431, 438 and 429; below 0.5 no pair becomes a
-candidate at all. The figure shows the same agreement against five theoretical
-curves, among them RefinedWeb's 450 bands of 20 rows
-:cite:`penedo2023refinedweb`, and the bucket pipeline makes the same
-decisions as the pair-by-pair test. The intervals treat the pairs of a bin as
-independent, although the three copies of one document share shingles, but
-the margin to the bound is wide. The sketch does what the derivation says.
+在至少有 30 对的 780 个格子中，有 19 个落在其区间之外，即 2.4%，而上界在 0.999 水平上是 59。每一种设置都至少把 93% 的格子留在区间内。在 $(9, 13)$ 的表中，从 0.80 到 0.85 的箱
+持有 813 对，期望 445 个候选，区间从 418 到 473，
+三个种子给出 431、438 和 429；低于 0.5 时没有任何一对成为
+候选。图对照五条理论曲线显示同样的吻合，其中包括 RefinedWeb 的 450 条各 20 行的带
+:cite:`penedo2023refinedweb`，而桶流水线（pipeline）做出与逐对检验相同的决定。这些区间把一个箱里的对当作独立，尽管一份文档的三份副本共享瓦片，但到上界的余量很宽。草图做到了推导所说的事。
 
-Now we choose $(b, r)$ like a hyperparameter. On the training pairs we count
-false positives and false negatives of each setting, averaged over the three
-seeds, and take the setting with the fewest errors when a miss weighs
-$w_{\textrm{fn}} = 1$ and when it weighs 5. On the test pairs we report
-precision, recall and F1, and we compare the chosen setting with its
-neighbours on the grid and with the optimum of :eqref:`eq_lm_dedup_br` by a
-bootstrap that resamples base documents, since a document and its copies move
-together.
+现在我们像对待超参数（hyperparameter）那样选择 $(b, r)$。在训练对上，我们统计每种设置的假阳性（false positive）与假阴性（false negative），对三个种子取平均，并在漏检权重为
+$w_{\textrm{fn}} = 1$ 以及权重为 5 时，取错误最少的设置。在测试对上，我们报告
+精确率（precision）、召回率（recall）与 F1，并把所选设置与网格上的邻居以及 :eqref:`eq_lm_dedup_br` 的最优比较，所用的自助法（bootstrap）对基底文档重采样，因为一份文档及其副本一起移动。
 
 ```{.python .input #dedup-choose}
 %%tab pytorch
@@ -1186,39 +972,23 @@ ax = d2l.plot_intervals(
 _ = ax.legend(loc='center left', bbox_to_anchor=(1.02, 0.5))  # beside
 ```
 
-With $w_{\textrm{fn}} = 1$ the training pairs choose $(11, 11)$, and with
-$w_{\textrm{fn}} = 5$ they choose $(14, 9)$: a heavier weight on misses moves
-the choice to fewer rows per band, as the derivation suggests. On the test
-pairs $(11, 11)$ reaches precision 0.86, recall 0.89 and F1 0.87, ahead of the
-equal-weight optimum $(9, 13)$ by $+0.04$ $[+0.03, +0.05]$ in F1. Its lead
-over its neighbours on the grid is small: against $(12, 10)$ the F1 difference
-is not resolved, although the error count it was chosen for is lower by a
-small resolved margin. FineWeb's $(14, 8)$ has recall 0.99 at precision 0.72
-on our labels, since a curve built for 0.75 counts many pairs between 0.7 and
-0.8 as duplicates.
+在 $w_{\textrm{fn}} = 1$ 时，训练对选择 $(11, 11)$，在
+$w_{\textrm{fn}} = 5$ 时它们选择 $(14, 9)$：对漏检加更重的权重，会把选择移向每带更少的行，正如推导所暗示的。在测试
+对上，$(11, 11)$ 达到精确率 0.86、召回率 0.89 与 F1 0.87，在 F1 上以 $+0.04$ $[+0.03, +0.05]$ 领先等权重最优 $(9, 13)$。它对网格上邻居的领先很小：相对 $(12, 10)$，F1 之差
+未被分辨出来，尽管它当初被选中所依据的错误计数以一个很小但已分辨的幅度更低。FineWeb 的 $(14, 8)$ 在我们的标签上召回率 0.99、精确率 0.72，因为一条为 0.75 建造的曲线会把许多介于 0.7 与
+0.8 之间的对算作重复。
 
-Why do the pairs disagree with :eqref:`eq_lm_dedup_br`? The hashes are not to
-blame; the measurement above showed that. The integral weighs every similarity
-between 0 and 1 equally, and the pairs do not: most negatives sit at $J = 0$,
-where every setting is right, and the copies crowd around the threshold.
-Replace the uniform weight by the pairs' own similarities, so that the
-expected weighted error is $\sum_i [P(J_i)(1 - y_i) + w_{\textrm{fn}}(1 -
-P(J_i))\, y_i]$, and its minimum lies at $(11, 11)$ and at $(14, 9)$,
-the two settings that the hashed decisions chose; the cell asserts it. The
-derivation is right about the curve and wrong about the data. A deployment
-should tune $(b, r)$ on the similarities of the pairs it will actually decide,
-and labelled pairs, even synthetic ones, are the cheapest way to see them.
+为什么这些对与 :eqref:`eq_lm_dedup_br` 不一致？哈希没有过错；上面的测量已经表明这一点。积分对 0 与 1 之间的每一种相似度同等加权，而这些对并非如此：大多数负例坐在 $J = 0$，那里每一种设置都对，而副本挤在阈值周围。
+用这些对自身的相似度替换均匀权重，使得期望加权误差为 $\sum_i [P(J_i)(1 - y_i) + w_{\textrm{fn}}(1 -
+P(J_i))\, y_i]$，其最小值落在 $(11, 11)$ 与 $(14, 9)$，
+正是哈希决定所选的两种设置；该单元格断言了这一点。推导对曲线是对的，对数据是错的。一次部署
+应当在它实际要判定的那些对的相似度上调节 $(b, r)$，而带标签的对，即便是合成的，也是看见它们的最便宜办法。
 
-A threshold that looks right on labelled pairs can still fail at scale. By
-linearity of expectation, the expected number of candidates among $N$
-documents is $\sum_{i < j} P(s_{ij})$, the number of pairs times the mean of
-$P$ over their similarities. Nearly all pairs are dissimilar, so the total is
-decided far below the threshold, by $P(0.3)$ and $P(0.5)$, and every candidate
-from that bulk costs a lookup and a union like a true one. The count can also
-explode through templates. Templated pages share whole bands, so a single
-bucket can collect thousands of documents, and a bucket of $m$ documents
-yields $m(m - 1)/2$ pairs. `lsh_candidates` therefore cuts any bucket above
-`max_bucket` members to a seeded sample and reports every cut.
+在带标签的对上看起来正确的阈值，在规模上仍可能失败。由期望的线性性，在 $N$ 份文档中候选的期望个数是 $\sum_{i < j} P(s_{ij})$，即对的个数乘以 $P$ 在它们相似度上的均值。几乎所有对都不相似，因此总数
+远在阈值之下就被决定，由 $P(0.3)$ 与 $P(0.5)$ 决定，而来自那一大块的每一个候选都像真正的候选一样，要付出一次查找和一次合并。这个计数也可以通过模板爆炸。套用模板的页面共享整条带，因此单个
+桶可以收集成千上万份文档，而有 $m$ 份文档的桶
+产生 $m(m - 1)/2$ 对。因此 `lsh_candidates` 把任何超过
+`max_bucket` 个成员的桶切到一个带种子的样本，并报告每一次切割。
 
 ```{.python .input #dedup-cost}
 %%tab pytorch
@@ -1248,39 +1018,28 @@ for br in (CHOSEN[1], (14, 8), (32, 4)):
                                          cut=len(rep['cut']))
 ```
 
-At $(11, 11)$ a pair of similarity 0.3 becomes a candidate with probability $2
-\times 10^{-5}$, at FineWeb's $(14, 8)$ with about $10^{-3}$, fifty times
-more. For a million documents with 0.1% of their pairs at similarity 0.5, the
-two settings expect about $3 \times 10^6$ and $3 \times 10^7$ candidates. On
-our slice neither setting produces a single candidate, and even the loose
-$(32, 4)$ finds only 104 pairs, about four per thousand documents, with no
-bucket above six members. This is a measurement of an already deduplicated
-corpus, not an estimate for a raw crawl, which is where the giant
-buckets live.
+在 $(11, 11)$ 上，相似度为 0.3 的一对以概率 $2
+\times 10^{-5}$ 成为候选，在 FineWeb 的 $(14, 8)$ 上大约是 $10^{-3}$，多五十倍。对一百万份文档、其中 0.1% 的对相似度为 0.5，
+两种设置分别期望大约 $3 \times 10^6$ 与 $3 \times 10^7$ 个候选。在
+我们的切片上，两种设置都不产生任何一个候选，即便宽松的
+$(32, 4)$ 也只找到 104 对，大约每千份文档四对，没有
+超过六个成员的桶。这是对一份已经去过重的语料的测量，不是对一次原始爬取的估计，巨大的桶正是住在那里。
 
-## From Pairs to a Deduplicated Corpus
+## 从对到去重后的语料（From Pairs to a Deduplicated Corpus）
 :label:`subsec_lm_dedup_cluster`
 
-Candidate pairs are not yet a corpus. Treat them as edges of a graph; the
-*clusters* are its connected components, which `union_find_clusters` computes
-in almost linear time. Clusters are transitive: if A resembles B and B
-resembles C, all three land in one cluster even when A and C are below the
-threshold, as with a chain of revisions of one page. Each cluster keeps one
-document, and which one is a choice. We keep the one with the lowest index, so
-that the result depends neither on the order of the pairs nor on a random
-draw. Keeping the document with the highest quality score or the longest one
-is also reasonable, and whichever rule is used belongs in the manifest. The
-function `near_dedup` wraps shingling, signatures, banding and clusters in one
-call, and :numref:`sec_lm_instruction_data` uses it on instruction data.
+候选对还不是一份语料。把它们当作图的边；*簇*（cluster）是它的连通分量（connected component），`union_find_clusters` 用并查集（union-find）以几乎线性的时间算出它们。簇是传递的：若 A 像 B 且 B
+像 C，三者会落入同一个簇，即便 A 与 C 低于阈值，正如一页的一串修订那样。每个簇保留一份
+文档，保留哪一份是一种选择。我们保留编号最低的那一份，使得结果既不依赖对的次序，也不依赖一次随机
+抽取。保留质量得分最高的文档或最长的那一份
+也合理，无论用哪条规则，它都属于清单。函数 `near_dedup` 把瓦片化、签名、分带和簇包在一次
+调用里，:numref:`sec_lm_instruction_data` 把它用在指令数据（instruction data）上。
 
-Deduplication also needs a scope. FineWeb deduplicates each Common Crawl dump
-on its own :cite:`Penedo.Kydlicek.BenAllal.ea.2024`. Its authors tried
-deduplicating all dumps together and found that it did not improve the models
-trained on the result: in the older dumps, the documents that survived global
-deduplication made worse training data than those it removed. Global
-deduplication sounds stricter and therefore better, and on their evidence it
-is not. Our corpus is one archive range of one dump, so the question returns
-only in the last exercise.
+去重还需要一个范围。FineWeb 对每一次 Common Crawl 转储
+单独去重 :cite:`Penedo.Kydlicek.BenAllal.ea.2024`。其作者试过
+把所有转储放在一起去重，发现这并没有改进在结果上训练的模型：在较旧的转储里，全局去重后幸存的文档，比它去掉的那些更差地充当训练数据。全局
+去重听起来更严因而更好，而按他们的证据，它
+并非如此。我们的语料是一次转储的一个归档范围，因此这个问题只在最后一道练习里回来。
 
 ```{.python .input #dedup-dedup-run}
 %%tab pytorch
@@ -1332,44 +1091,29 @@ R['dedup_run'].update(c1_kept=len(c1_keep), c1_kept_d3=len(c1_keep_d3),
                       c1_largest=[multi[c] for c in largest])
 ```
 
-The slice keeps all 26,000 documents, as expected after FineWeb's own
-deduplication with a looser setting. Our crawl is different. At $(11, 11)$,
-the setting chosen on the training pairs and the one the manifest uses, c1
-keeps 1,014 of its 1,032 documents. Its 13 clusters hold 31 documents; the
-largest is four copies of one page on three hosts, and the next ones are
-copies within one site. The default of `near_dedup` is the equal-weight
-optimum $(9, 13)$, because a library cannot know the reader's pairs, and it
-keeps one document more.
+切片保留全部 26,000 份文档，正如在 FineWeb 自己用更宽松设置去过重之后所预期的。我们的爬取则不同。在 $(11, 11)$——训练对上选出、也是清单所用的设置——c1
+保留其 1,032 份文档中的 1,014 份。它的 13 个簇持有 31 份文档；最大的是同一页在三个主机上的四份副本，接下来的是
+同一站点内的副本。`near_dedup` 的默认是等权重
+最优 $(9, 13)$，因为一个库无法知道读者的对，它
+多保留一份文档。
 
-### Substring Duplicates
+### 子串重复（Substring Duplicates）
 :label:`subsec_lm_dedup_substring`
 
-MinHash compares whole documents, and some duplication lives in parts of them.
-A footer of 60 words shared by two otherwise different pages of a few hundred
-words each adds about 56 shared shingles and leaves $J$ near 0.1. No setting
-of $(b, r)$ will flag such pairs, and none should, because the pages are
-different, yet a model reads a footer on thousands of pages thousands of
-times. Lee and colleagues (2022) found in C4, for example, one sentence of 61
-words that occurred more than 60,000 times. Their *exact-substring*
-deduplication finds every span of at least 50 tokens that occurs more than
-once and removes all copies but one.
+MinHash 比较整份文档，而有些重复活在它们的部分里。
+两页本来不同、各有几百词的页面所共享的 60 词页脚，大约增加 56 个共享瓦片，并把 $J$ 留在 0.1 附近。$(b, r)$ 的任何设置都不会标出这样的对，也不该标出，因为这些页
+是不同的，然而模型会在成千上万页上把一个页脚读成千上万次。Lee 及其同事（2022）例如在 C4 中发现一句 61
+词的句子出现了超过 60,000 次。他们的*精确子串*（exact-substring）
+去重找出每一个至少 50 个词元（token）、出现超过一次的片段，并去掉除一份以外的全部副本。
 
-The tool is a *suffix array*: the starting positions of all suffixes of the
-token sequence, sorted lexicographically. Two occurrences of a span start two
-suffixes that begin with it, so they sort next to each other, and the repeats
-appear as long common prefixes of neighbouring suffixes. The array `lcp`
-stores the length of the prefix that each suffix in sorted order shares with
-the previous one, and every entry of at least 50 marks a span of 50 tokens
-that occurs twice. *Prefix doubling* sorts by the first token, then by the
-first two as a pair of ranks, then by the first four, each round one sort of
-integer pairs, so $\log n$ rounds of $O(n \log n)$ finish the job. Kasai's
-algorithm computes `lcp` in $O(n)$, because the common prefix shrinks by at
-most one from the suffix at $i$ to the one at $i + 1$. The production tool of
-Lee and colleagues is written in Rust and builds the array over the whole
-corpus, with memory that grows with it. Ours runs in NumPy on 2 MiB of the
-slice, tokenized with the reference tokenizer of :numref:`sec_lm_tokenizers`,
-with a unique separator after every document so that no repeat crosses a
-document boundary.
+工具是*后缀数组*（suffix array）：词元序列全部后缀的起始位置，按字典序排序。一个片段的两次出现开启两个
+以它开头的后缀，因此它们会排在彼此旁边，重复
+表现为相邻后缀的长公共前缀（longest common prefix）。数组 `lcp`
+存储排序后每个后缀与前一个共享的前缀长度，每一个至少为 50 的条目都标出一个出现两次的 50 词元片段。*前缀倍增*（prefix doubling）先按第一个词元排序，再按前两个作为秩对排序，再按前四个，每一轮是一次整数对的排序，因此 $\log n$ 轮 $O(n \log n)$ 完成这项工作。Kasai
+算法在 $O(n)$ 内计算 `lcp`，因为从位置 $i$ 的后缀到 $i + 1$ 的后缀，公共前缀最多缩短
+一。Lee 及其同事的生产工具用 Rust 写成，并在整个
+语料上建数组，内存随语料增长。我们的在 NumPy 上对切片的 2 MiB 运行，用 :numref:`sec_lm_tokenizers` 的参考分词器切成词元，并在每份文档后放一个唯一分隔符，使得没有重复跨越
+文档边界。
 
 ```{.python .input #dedup-sa-def}
 %%tab pytorch
@@ -1497,31 +1241,20 @@ R['substring'] = dict(docs=len(sample), tokens=len(seq) - len(doc_ids),
                       touched_minhash=int(in_mh[touched].sum()))
 ```
 
-The sample has 627 documents and about 450,000 tokens, and the arrays take a
-second or two. It contains three maximal repeats of at least 50 tokens,
-covering 0.08% of its tokens: a blog's footer inviting readers to newer posts,
-a function signature from a software manual, and the Fourth Amendment to the
-Constitution of the United States. None of the four documents involved is in a
-MinHash cluster. A sample this small cannot contain the 60,000-fold sentences,
-but it shows the kind, and it shows a trap. Exact-substring deduplication
-would delete the amendment from one of the two pages that quote it, whatever
-that page was about. The same trap returns in decontamination.
+样本有 627 份文档和大约 450,000 个词元，数组花一两秒。它包含三个至少 50 个词元的极大重复，覆盖其词元的 0.08%：一个博客邀请读者阅读更新帖子的页脚、一份软件手册里的函数签名，以及美利坚合众国宪法第四修正案。所涉四份文档没有一份在 MinHash 簇里。这样小的样本装不下那些出现 60,000 次的句子，但它显示了这一类，也显示了一个陷阱。精确子串去重
+会从引用它的两页之一删掉该修正案，无论
+那一页在讲什么。同样的陷阱在去污染里还会回来。
 
-### Semantic Duplicates
+### 语义重复（Semantic Duplicates）
 :label:`subsec_lm_dedup_semantic`
 
-The third relative works in a different space. *SemDeDup* (Abbas and
-colleagues, 2023) embeds every document, clusters the vectors with k-means,
-and within each cluster removes a document whose cosine similarity to another
-member exceeds $1 - \varepsilon$. The clusters do the job that bands do for
-MinHash: they confine comparisons to documents that are already close, so a
-pass costs $O(n^2/k)$ instead of $O(n^2)$ for $k$ clusters. The one difference
-from MinHash is the similarity. Two texts close in embedding space can share
-few words, and this is the point of the method. We use the Qwen3-Embedding
-vectors that :numref:`sec_lm_quality_filtering` registered for the whole
-stream (:numref:`sec_lm_text_embeddings` describes what such vectors encode),
-the k-means of :numref:`sec_lm_retrieval` with 64 clusters, and remove a
-document when an earlier member of its cluster is closer than the threshold.
+第三位亲戚工作在不同的空间里。*SemDeDup*（Abbas 及其
+同事，2023）嵌入每一份文档，用 k 均值（k-means）对向量聚类，
+并在每个簇内去掉与另一成员的余弦相似度（cosine similarity）超过 $1 - \varepsilon$ 的文档。簇做的是带对 MinHash 所做的事：它们把比较限制在已经接近的文档上，因此对 $k$ 个簇，一遍的代价是 $O(n^2/k)$ 而不是 $O(n^2)$。与 MinHash 的唯一差别
+是相似度。两段在嵌入空间里接近的文本可以共享
+很少的词，而这正是该方法的要点。我们使用 :numref:`sec_lm_quality_filtering` 为整条流登记的 Qwen3-Embedding
+向量（:numref:`sec_lm_text_embeddings` 描述这类向量编码什么），
+:numref:`sec_lm_retrieval` 的 k 均值、64 个簇，并在其簇中一个更早的成员比阈值更近时去掉一份文档。
 
 ```{.python .input #dedup-semantic}
 %%tab pytorch
@@ -1566,51 +1299,30 @@ R['semantic'] = dict(SEM.round(6).to_dict('list'), n=len(sub),
                      cos_quantiles=q.round(6).tolist())
 ```
 
-The median cosine of a document to its most similar earlier neighbour is 0.46,
-the 99th percentile 0.70 and the largest 0.94. These numbers belong to this
-embedder, and so must $\varepsilon$: a threshold that removes nothing here
-could remove a great deal under a model whose cosines between unrelated texts
-sit at 0.8, and SemDeDup's values do not transfer to ours. At $\varepsilon =
-0.1$ the method removes one document, a genuine near-duplicate that MinHash
-missed: two pages from one template about signing files, at cosine 0.94 and $J
-= 0.17$, whose wording was varied phrase by phrase. From $\varepsilon = 0.15$
-on it removes something else, different pages on one topic: online gambling,
-essay-writing services, plumbers' advice on frozen pipes, surfing in Ericeira,
-all at $J$ near 0. At $\varepsilon = 0.3$ it removes 181 documents, 0.9% of
-the stream. Whether a second article about frozen pipes should go is a
-question about how much of each topic a corpus should hold. D4 (Tirumala and
-colleagues, 2023) builds on SemDeDup to select documents for diversity, and
-:numref:`sec_lm_data_mixtures` takes up the question of proportions with
-training runs.
+一份文档到其最相似的更早邻居的余弦中位数是 0.46，第 99 百分位是 0.70，最大是 0.94。这些数字属于这个
+嵌入器（embedder），因此 $\varepsilon$ 也必须属于它：在这里什么都不去掉的阈值，在一个不相关文本之间余弦坐在 0.8 的模型下可能去掉很多，而 SemDeDup 的取值并不能迁移到我们这里。在 $\varepsilon =
+0.1$ 时，该方法去掉一份文档，一份 MinHash 漏掉的真正近重复：来自同一模板、关于签署文件的两页，余弦 0.94、$J
+= 0.17$，其措辞被逐短语改过。从 $\varepsilon = 0.15$
+起，它去掉的是别的东西，同一主题上的不同页面：在线赌博、
+论文代写服务、水管工关于冻管的建议、Ericeira 的冲浪，
+全部 $J$ 接近 0。在 $\varepsilon = 0.3$ 时它去掉 181 份文档，即这条流的 0.9%。第二篇关于冻管的文章该不该去掉，是一个关于一份语料对每个主题该持有多少的问题。D4（Tirumala 及其
+同事，2023）建立在 SemDeDup 之上，为多样性选择文档，而
+:numref:`sec_lm_data_mixtures` 用训练运行接过比例的问题。
 
-## Decontamination
+## 去污染（Decontamination）
 :label:`subsec_lm_dedup_decontam`
 
-The duplicates that matter most are not pages copied from each other but test
-items copied into training data. :numref:`subsec_lm_eval_contamination` looked
-at this from the model's side, comparing accuracy on GSM8K problems with
-accuracy on variants of them. Here we look from the data's side:
-*decontamination* removes training text that overlaps evaluation items before
-any model sees it. The authors of GPT-3 :cite:`brown2020language` looked for
-overlapping sequences of 13 words, ignoring case and punctuation, between
-their training data and their test sets and removed overlapping documents from
-training. A bug in the filter left part of the overlap in place, and their
-paper measured its effect rather than retrain. We build the same test as an
-index: every 13-word sequence of every test item, normalized like the shingles
-and hashed, is stored with the item's id, and a document is looked up by its
-own 13-word sequences.
+最要紧的重复不是彼此复制的页面，而是被复制进训练数据的测试题，即污染（contamination）。:numref:`subsec_lm_eval_contamination` 从模型一侧看过这件事，比较 GSM8K 问题上的准确率（accuracy）与其变体上的准确率。这里我们从数据一侧看：
+*去污染*在任何模型看见之前，去掉与评估题目重叠的训练文本。GPT-3 的作者 :cite:`brown2020language` 在其训练数据与测试集之间查找重叠的 13 词序列，忽略大小写与标点，并从训练中去掉重叠的文档。过滤器里的一个缺陷把一部分重叠留在原处，他们的论文测量了它的影响，而没有重新训练。我们把同一检验建成一个
+索引：每道测试题的每一个 13 词序列，按瓦片那样规范化并做哈希，与该题的编号一起存储，一份文档则用它自己的 13 词序列去查找。
 
-The index misses some things by construction. A paraphrase shares no long
-sequence with its source, a translation shares none at all, a problem with
-changed numbers breaks every 13-gram that contains a number, and an item
-shorter than 13 words has no 13-gram to find. To measure what it finds we need
-leaks whose location we know, so we plant them. We draw 100 test items from
-each of GSM8K, ARC-Challenge and MMLU and insert each in three forms into 900
-different documents of the stream: *verbatim* (the question, its lettered
-options and an answer line), *reformatted* by rule (lower case, spacing and
-punctuation changed, options in reverse order with new letters), and
-*paraphrased* by a language model. A further 1,000 documents stay untouched as
-controls. The paraphrases themselves are examined after the two detectors.
+索引按构造会漏掉一些东西。一条释义与其来源不共享长
+序列，一份译文完全不共享，一道改了数字的题会打断每一个含有数字的 13 元语法（13-gram；n 元语法，n-gram），而短于 13 个词的题目没有可找的 13 元语法。要测量它找到什么，我们需要
+知道位置的泄漏，因此我们把它们植入。我们从 GSM8K、ARC-Challenge 与 MMLU 各抽取 100 道测试题，并把每一道以三种形式插入这条流的 900 份不同文档：*原文照录*（verbatim）（问题、带字母的
+选项以及一行答案）、按规则*重排格式*（reformatted）（小写、间距与
+标点改变、选项倒序并换新字母），以及
+由语言模型（language model）*释义*。另有 1,000 份文档保持不动，作为
+对照（control）。释义本身在两个检测器之后再检查。
 
 ```{.python .input #dedup-index-def}
 %%tab pytorch
@@ -1707,51 +1419,34 @@ else:
                          ngram_fp=fp, n_controls=len(ctrl))
 ```
 
-The index holds 633,848 distinct 13-grams of 16,533 test items, and it has
-blind spots before any plant is placed: 102 ARC-Challenge items and 1,589 MMLU
-items are shorter than 13 words even with their answer, and 304 and 4,080 of
-their questions are shorter on their own. No leak of these can be found this
-way. The plants were drawn from items whose question has at least 13 words, so
-that a missed verbatim plant would be a bug.
+索引持有 16,533 道测试题的 633,848 个互不相同的 13 元语法，并且在任何植入之前就有盲点：102 道 ARC-Challenge 题和 1,589 道 MMLU
+题即便算上答案也短于 13 个词，而它们的问题单独算分别有 304 道和 4,080 道更短。这些题的任何泄漏都无法用这种方式找到。植入题是从问题至少有 13 个词的题目中抽取的，因此一份被漏掉的原文照录植入会是一个缺陷。
 
-All 300 verbatim and all 300 reformatted plants are found. The second result
-says less than it seems. The index ignores case, spacing and punctuation, and
-reversing the options keeps each option's words, so the reformatted form is
-found by construction; its recall of 1 shows that the normalization works. The
-paraphrases are a different matter, 0, 2 and 6 of 100. A 13-gram detector
-finds copies and nothing else.
+全部 300 道原文照录和全部 300 道重排格式的植入都被找到。第二个结果
+说的比它看起来的少。索引忽略大小写、间距与标点，而
+把选项倒序仍保留每个选项的词，因此重排格式的形式是
+按构造被找到的；其召回率为 1 表明规范化起了作用。释义
+则是另一回事，100 道中分别是 0、2 和 6。13 元语法检测器
+找得到副本，别的什么也找不到。
 
-One control is flagged. The page quotes "we hold these truths to be self
-evident that all men are created", and so does MMLU item 3828. A rule that
-removes every overlapping document deletes every page that quotes the
-Declaration of Independence or a famous poem, because benchmarks quote them
-too. Before removing a document, look at the span.
+有一份对照被标出。该页引用 “we hold these truths to be self
+evident that all men are created”，MMLU 第 3828 题也如此。一条去掉每一份重叠文档的规则，会删掉每一页引用
+独立宣言（Declaration of Independence）或一首著名诗的页面，因为基准也引用它们。在去掉一份文档之前，先看那个片段。
 
-Why do leaked items and duplicates deserve this effort? Language models
-reproduce text they have seen often. Carlini and colleagues
-:cite:`Carlini.Tramer.Wallace.ea.2021` extracted hundreds of verbatim
-sequences from GPT-2's training data, among them names, phone numbers and
-code, and later work by the same group found that the share of training data a
-model reproduces grows with the model's size, with the number of copies of a
-sequence and with the length of the prompt. Lee and colleagues found that
-models trained on their deduplicated corpora emit memorized text about ten
-times less often. Deduplication is a privacy measure as well as a quality
-measure, and :numref:`sec_lm_safety` measures extraction on a model whose
-training data is known. An overlap, however, is evidence of leakage and not of
-memorization: a model can see an item once and not learn it, and what a leak
-did to a score can only be measured on the model, as in
-:numref:`subsec_lm_eval_contamination`.
+为什么泄漏的题目和重复值得这番功夫？语言模型
+会复现它们经常见过的文本。Carlini 及其同事
+:cite:`Carlini.Tramer.Wallace.ea.2021` 从 GPT-2 的训练数据中抽出了数百段原文照录的
+序列，其中包括姓名、电话号码和
+代码，同一组人后来的工作发现，模型复现的训练数据份额随模型大小、一段序列的副本数以及提示的长度而增长。Lee 及其同事发现，在他们去过重的语料上训练的模型，吐出被记住文本的频率大约低十
+倍。去重既是一项隐私措施，也是一项质量
+措施，而 :numref:`sec_lm_safety` 在一个训练数据已知的模型上测量抽取。然而，重叠是泄漏的证据，不是记忆（memorization）的证据：模型可以见过一道题一次却没有学会它，而一次泄漏
+对得分做了什么，只能在模型上测量，正如
+:numref:`subsec_lm_eval_contamination` 那样。
 
-A paraphrase keeps the meaning of an item, and meaning is what embeddings
-measure. The second detector cuts every document into windows of 128 words
-starting every 64 words, so that a short item is not lost in a long page, and
-scores each window by the cosine of its closest test item; a document's score
-is its best window's. The threshold is the 99th percentile of the 1,000
-controls, a false-positive budget of 1%, and since a threshold fits the
-documents it was set on, the false positives are counted on 1,000 other
-untouched documents. The fair comparison for the paraphrases is the verbatim
-form under the same detector, its ceiling, not a recall of 1. The vectors were
-made once on a GPU; the cell checks 16 of them on the CPU.
+一条释义保留一道题的意思，而意思正是嵌入所
+度量的。第二个检测器把每份文档切成 128 词的窗口，每隔 64 词开始一个，使得一道短题不会在一页长文里丢失，并
+按每个窗口与其最近测试题的余弦给它打分；一份文档的得分
+是其最佳窗口的得分。阈值是 1,000 份对照的第 99 百分位，即 1% 的假阳性预算，又因为阈值拟合的是它被设定时所依据的文档，假阳性在另外 1,000 份未动过的文档上计数。对释义的公平比较，是同一检测器下的原文照录形式——它的天花板——而不是召回率为 1。这些向量曾在 GPU 上做过一次；该单元格在 CPU 上核验其中 16 个。
 
 ```{.python .input #dedup-decontam-emb}
 %%tab pytorch
@@ -1859,33 +1554,23 @@ if not PLANTS_PENDING:
         fp_ci=[fp_lo, fp_hi], n_windows=len(WIN), size=SIZE, stride=STRIDE)
 ```
 
-The held-out controls confirm the budget: 7 of 1,000 are above the threshold.
-The detector finds 0.42 of the paraphrases, about two in five, with an
-interval of $[0.37, 0.48]$, against 0.49 of the verbatim plants and 0.54 of
-the reformatted ones. Paraphrasing costs it little. What limits it is
-dilution, as the split by length shows. About 20 plants per form are too long
-for any window to hold whole, most of them over 100 words; they fill their
-windows, and 95% to 100% of them are found. The other 280 or so have a median
-under 50 words, share their window with about 80 words of the host page, and
-only 38% to 51% are found. Smaller windows would help the short plants and add
-false positives, since every window is another chance to resemble some test
-item by accident. We keep this detector out of the pipeline: at its budget it
-would remove about one innocent document in a hundred to find fewer than half
-of the plants, which makes it a tool for reviewing a corpus rather than for
-filtering one.
+留出的对照确认了预算：1,000 份中有 7 份高于阈值。
+检测器找到释义的 0.42，大约五分之二，区间为 $[0.37, 0.48]$，相对原文照录植入的 0.49 以及重排格式的 0.54。释义几乎没有让它付出代价。限制它的是
+稀释（dilution），按长度切开后可以看出。每种形式大约有 20 道植入太长，任何窗口都装不下整道，其中大多数超过 100 词；它们填满自己的
+窗口，其中 95% 到 100% 被找到。另外大约 280 道的中位数
+低于 50 词，与宿主页面大约 80 个词共享窗口，只有 38% 到 51% 被找到。更小的窗口会帮助短植入并增加
+假阳性，因为每一个窗口都是又一次偶然像上某道测试
+题的机会。我们把这个检测器留在流水线之外：在它的预算下，它
+会去掉大约百分之一的无辜文档，却找到不到一半
+的植入，这使它成为审阅一份语料的工具，而不是过滤一份语料的工具。
 
-The planted set is an artifact of its own. Its 300 items were drawn with a
-fixed seed from items whose question has at least 13 words and whose page form
-has at most 180, and each form was inserted as a line of its own at a sentence
-start of a stream document. Qwen3.5-4B wrote the paraphrases once, with
-thinking off and greedy decoding, and the prompt's hash and the model's
-revision are stored in every row. It takes two prompts. A prompt that mentions
-answer options at all makes this model invent four options for GSM8K problems,
-which have none, so pages with lettered options and pages without get
-different instructions. Detection is by n-grams and embeddings, so no model
-grades its own paraphrases. GSM8K and MMLU are under the MIT licence and
-ARC-Challenge under CC BY-SA 4.0, whose share-alike term is the reason the
-planted items live in a file of their own with its licence stated.
+植入集本身是一件产物。它的 300 道题以固定种子从问题至少有 13 个词、页面形式至多 180 的题目中抽取，每种形式作为单独一行插入流文档的一个句子
+开头。Qwen3.5-4B 把释义写过一次，关闭思考并用贪心解码（greedy decoding），提示的哈希与模型的
+修订版本存在每一行里。它需要两个提示。一个只要提到
+答案选项的提示，就会让这个模型为没有选项的 GSM8K 问题编出四个选项，因此带字母选项的页面与不带的页面得到
+不同的指令。检测靠 n 元语法（n-gram）和嵌入，因此没有模型
+给自己的释义打分。GSM8K 与 MMLU 在 MIT 许可之下，
+ARC-Challenge 在 CC BY-SA 4.0 之下，其相同方式共享条款正是植入题单独放在一个文件里并写明其许可的原因。
 
 ```{.python .input #dedup-plants}
 %%tab pytorch
@@ -1969,44 +1654,28 @@ for _, r in PL0[PL0.item_id == first].iterrows():
 say('\nItem: ARC-Challenge test, allenai/ai2_arc (CC BY-SA 4.0)')
 ```
 
-The three forms of the ARC item show what the paraphraser does: it keeps the
-question and the answer and changes almost every phrase, so that "a cat has a
-kitten with a broken leg" becomes "a feline offspring is born with a fractured
-limb". The check table, printed and never used to filter, says the same for
-all 300: the median 5-gram $J$ between a paraphrase and its verbatim page is
-between 0.01 and 0.06, and no paraphrase is empty, lost its answer line or
-gained options. Two departures remain. In 26 of the 100 GSM8K paraphrases the
-set of digits changed, mostly because numbers were written as words ("two
-dozen"), which leaves the problem the same and hides it from the 13-gram
-index. One MMLU "paraphrase" repeats its item unchanged. Removing such rows
-after seeing the detectors' results would tune the test to the detectors, so
-they stay.
+ARC 题的三种形式显示释义器做了什么：它保留问题和答案，并几乎改掉每一个短语，使得 “a cat has a
+kitten with a broken leg” 变成 “a feline offspring is born with a fractured
+limb”。检查表被打印出来、从不用于过滤，对全部 300 道说的是同一件事：一条释义与其原文照录页面之间的 5 元语法 $J$ 中位数在 0.01 与 0.06 之间，没有一条释义为空、丢掉答案行或
+多出选项。仍有两处偏离。在 100 条 GSM8K 释义中有 26 条的数字集合变了，多半是因为数字被写成了词（“two
+dozen”），这使问题保持不变，却把它藏过了 13 元语法索引。有一条 MMLU “释义”原样重复其题目。在看见检测器的结果之后再去掉这样的行，会把检验调向检测器，因此
+它们留下。
 
-Planted paraphrases are not a hypothetical worry. Yang and colleagues (2023)
-showed that test items rephrased by a language model pass n-gram
-decontamination and that a 13B model trained on them reaches scores on the
-original benchmarks far above its ability. The perturbed variants of
-GSM-Symbolic :cite:`Mirzadeh.Alizadeh.Shahrokhi.ea.2025`, used in
-:numref:`subsec_lm_eval_contamination`, attack the problem from the other end,
-with problems that a model cannot have seen.
+植入的释义不是一种假想的担忧。Yang 及其同事（2023）
+表明，由语言模型改写的测试题能通过 n 元语法去污染，并且在它们上面训练的 13B 模型在原始基准上达到远高于其能力的得分。GSM-Symbolic 的扰动变体 :cite:`Mirzadeh.Alizadeh.Shahrokhi.ea.2025`，用于
+:numref:`subsec_lm_eval_contamination`，从另一端攻击这个问题，使用模型不可能见过的题目。
 
-### The Version-1 Manifest
+### 第 1 版清单（The Version-1 Manifest）
 :label:`subsec_lm_dedup_manifest`
 
-The teaching pipeline ends with three stages on c1. `exact_dedup` keeps the
-first document of each hash of the NFC text, in c0 order. `minhash_dedup`
-clusters the rest at $(11, 11)$, the setting chosen on the training pairs, and
-keeps the lowest index of each cluster. `decontam` removes documents with a
-13-gram of any test item and charges each to the benchmark of its first hit.
-The result is c2. The manifest `lm-corpus-manifest-v1` records all nine stages
-from the archive range of :numref:`sec_lm_crawl` on, with parameters, counts
-and hashes, and every step is deterministic: no salted hash, fixed hash seeds,
-lowest index per cluster, documents in their order. The cell builds c2 twice,
-computing the signatures with one process and with four, and compares the
-manifest hashes. Token counts are of the reference tokenizer; for the first
-stages they are of the c0 text, which is the text after personal data was
-removed. `lm-c2-docs-v1` holds, for every c0 document, whether it is kept, the
-stage that dropped it, the reason and the document it copied, without text.
+教学流水线以 c1 上的三个阶段结束。`exact_dedup` 按 c0 次序保留 NFC 文本每个哈希的第一份文档。`minhash_dedup`
+在 $(11, 11)$——训练对上选出的设置——对其余文档聚类，并
+保留每个簇的最低编号。`decontam` 去掉持有任何测试题的一个 13 元语法的文档，并把每一份记到其第一次命中的基准上。
+结果是 c2。清单 `lm-corpus-manifest-v1` 记录从 :numref:`sec_lm_crawl` 的归档范围起的全部九个阶段，带有参数、计数
+与哈希，并且每一步都是确定性的：没有加盐哈希、固定的哈希种子、
+每个簇最低编号、文档按其次序。该单元格把 c2 建两次，
+一次用一个进程、一次用四个进程计算签名，并比较清单哈希。词元计数来自参考分词器；对最初几个
+阶段，它们是 c0 文本的计数，即去掉个人数据之后的文本。`lm-c2-docs-v1` 对每一份 c0 文档持有它是否被保留、去掉它的阶段、原因以及它所复制的文档，不含文本。
 
 ```{.python .input #dedup-c2}
 %%tab pytorch
@@ -2136,16 +1805,9 @@ R['c2'] = dict(manifest_sha256=MAN.sha256(),
                kept=sum(r['keep'] for r in C2_ROWS))
 ```
 
-The two manifests have the same SHA-256, and so do the registered ones. The
-funnel shows how small deduplication's part is in one archive range: of 1,032
-documents, 12 exact and 6 near-duplicates go, about 0.6% of the tokens, and
-the decontamination stage removes nothing, since our range holds no 13-gram of
-these test sets. It may still hold paraphrases, which the 13-gram index cannot
-see. On a quarter of one archive file a page rarely meets its copy; across a
-whole dump it meets it often, which is why deduplication removes far more at
-the scale of FineWeb. Of 9,731 records, 1,014 documents with 918,627 tokens
-reach the corpus, about one record in ten and a third of the English text that
-extraction produced.
+两份清单有相同的 SHA-256，已登记的那些也如此。漏斗显示，在一个归档范围里去重所占的部分有多小：1,032 份
+文档中，12 份精确重复和 6 份近重复被去掉，大约是词元的 0.6%，而去污染阶段什么也没去掉，因为我们的范围不含这些测试集的任何 13 元语法。它仍可能持有释义，那是 13 元语法索引看不见的。在一份归档文件的四分之一上，一页很少遇见它的副本；在一整次转储上它经常遇见，这就是为什么去重在 FineWeb 的规模上去掉的要多得多。在 9,731 条记录中，1,014 份文档、918,627 个词元
+进入语料，大约十条记录里有一条，以及抽取所产生的英语文本的三分之一。
 
 ```{.python .input #dedup-results}
 %%tab pytorch
@@ -2214,108 +1876,77 @@ say(f'memory: shingle sets {MEM["shingle_sets"] / 2**30:.2f} GiB; peak '
     f'{N_WORKERS} workers')
 ```
 
-Deduplication decides that each text is seen once. It does not decide which
-texts deserve to be seen more than once, or how much of a corpus should be
-code, mathematics or prose. Those are questions about proportions, and
-:numref:`sec_lm_data_mixtures` answers them with training runs.
+去重决定每段文本被看见一次。它并不决定哪些
+文本值得被看见不止一次，也不决定一份语料里该有多少
+代码、数学或散文。那些是关于比例的问题，而
+:numref:`sec_lm_data_mixtures` 用训练运行回答它们。
 
-## Summary
+## 小结
 
-Repeated text wastes compute and raises memorization, repeated test items
-inflate scores, and most repeats on the web are near copies that exact hashes
-miss. MinHash gives every document a signature of $k$ numbers whose positions
-agree with probability equal to the Jaccard similarity of the two shingle
-sets, an unbiased estimate with variance $J(1 - J)/k$, and banding turns
-signatures into hash-table lookups that make a pair a candidate with
-probability $1 - (1 - s^r)^b$. On 12,000 labelled pairs the measured candidate
-rates follow this S-curve for 13 settings and three hash seeds, and the best
-split of 128 positions, $(11, 11)$ with test F1 0.87, differs from the
-uniform-weight optimum only because the pairs' similarities are not uniform.
-Suffix arrays find repeated spans inside different documents, and embeddings
-find rewordings and, at loose thresholds, pages that merely share a topic. A
-13-gram index finds every verbatim and reformatted test item planted in
-FineWeb pages and almost no paraphrase. An embedding detector finds about half
-of the copies and two in five paraphrases, limited by the host text around
-short items. On our crawl the three stages remove 1.7% of the documents and
-leave a manifest whose hash does not depend on the number of workers.
+重复的文本浪费算力并抬高记忆，重复的测试题
+抬高得分，而网上大多数重复是精确哈希会漏掉的近副本（near-copy）。MinHash 给每份文档一个由 $k$ 个数组成的签名，其位置
+以等于两个瓦片集合的 Jaccard 相似度的概率一致，这是一个方差为 $J(1 - J)/k$ 的无偏估计，而分带把
+签名变成哈希表查找，使一对以概率 $1 - (1 - s^r)^b$ 成为候选。在 12,000 对带标签的对上，测得的候选
+比率对 13 种设置和三个哈希种子都跟随这条 S 曲线，而 128 个位置的最佳切开 $(11, 11)$、测试 F1 0.87，与均匀权重最优不同，只因为这些对的相似度并不均匀。
+后缀数组找出不同文档内部的重复片段，嵌入
+找出改写，并在宽松阈值下找出仅仅共享一个主题的页面。一个
+13 元语法索引找出植入 FineWeb 页面的每一道原文照录和重排格式的测试题，几乎找不到任何释义。嵌入检测器找到大约一半
+的副本和五分之二的释义，受短题周围宿主文本的限制。在我们的爬取上，三个阶段去掉 1.7% 的文档，并
+留下一份哈希不依赖工作进程数的清单。
 
-## Exercises
+## 练习
 
-1. **Containment.** A document has 100 five-gram shingles, all of which
-   occur in a document of 1,000 shingles.
-    1. Compute $J$ and the containment of the smaller in the larger. Will
-       MinHash at $\tau = 0.8$ make the pair a candidate?
-    1. Show that the containment can be computed from $J$ and the sizes
-       $|A|$ and $|B|$. Why is an estimate of $C$ from $\hat J$ noisy when
-       $J$ is small, and why would banding not find the pair anyway?
-    1. Should a deduplicator remove the shorter document? Give one case in
-       which it should and one in which it should not.
+1. **包含度。** 一份文档有 100 个五元语法瓦片，它们全部
+   出现在一份有 1,000 个瓦片的文档里。
+    1. 计算 $J$ 以及较小者在较大者中的包含度。MinHash 在 $\tau = 0.8$ 时会把这对做成候选吗？
+    1. 证明包含度可以由 $J$ 以及大小
+       $|A|$ 与 $|B|$ 算出。为什么当 $J$ 很小时，由 $\hat J$ 得到的 $C$ 估计是有噪声的，又为什么分带反正也找不到这对？
+    1. 去重器该不该去掉较短的文档？给出一个它应该去掉的情形，以及一个它不该去掉的情形。
    :exlabel:`ex_lm_dedup-containment`
 
-1. [code] **Short documents and salted hashes.**
-    1. Show that `minhash_signature(shingles(t))` is `None` for every text
-       with fewer than five words, and that `lsh_candidates` never pairs such
-       a document. What should a pipeline do with such documents instead?
-    1. Replace blake2b by Python's built-in `hash` in a copy of the
-       signature function and compute the fixture's signatures in two
-       separate processes. Name two places in this section's pipeline where
-       the result would break something.
+1. [code] **短文档与加盐哈希。**
+    1. 证明对每一个少于五个词的文本，`minhash_signature(shingles(t))` 都是 `None`，并且 `lsh_candidates` 从不把这样一份文档配成对。流水线对这样的文档该改做什么？
+    1. 在签名函数的一份副本里，用 Python 内置的 `hash` 替换 blake2b，并在两个分开的进程里计算固定样例的签名。指出本节流水线中结果会弄坏某样东西的两处。
    :exlabel:`ex_lm_dedup-short-salted`
 
-1. **Candidates from the bulk.** A corpus of $N$ documents has a share
-   $\phi$ of its pairs at similarity $s$ and the rest at similarity 0.
-    1. For $s < \tau$, derive the expected number of false-positive
-       candidates under $b$ bands of $r$ rows.
-    1. Show that $P(s) \leq b s^r$ by the union bound over bands, and that
-       the bound is tight when $b s^r \ll 1$. Use it to evaluate the expected
-       count for $N = 10^8$, $\phi = 10^{-4}$, $s = 0.3$ and $(b, r) =
-       (14, 8)$.
-    1. Keeping $b$ fixed, by what factor does lowering $r$ by one multiply
-       this count? Why is that factor large where the count matters most?
+1. **来自那一大块的候选。** 一份有 $N$ 份文档的语料，其各对中有份额
+   $\phi$ 处于相似度 $s$，其余处于相似度 0。
+    1. 对 $s < \tau$，推导在 $b$ 条各 $r$ 行的带下假阳性候选的期望个数。
+    1. 用对各带的并集界证明 $P(s) \leq b s^r$，并证明当 $b s^r \ll 1$ 时该界是紧的。用它计算 $N = 10^8$、$\phi = 10^{-4}$、$s = 0.3$ 以及 $(b, r) =
+       (14, 8)$ 时的期望计数。
+    1. 保持 $b$ 固定，把 $r$ 降低一会使这个计数乘上什么因子？为什么在计数最要紧的地方这个因子很大？
    :exlabel:`ex_lm_dedup-bulk`
 
-1. **Limits of the S-curve.**
-    1. Write $P(s)$ for $r = 1$ and for $b = 1$, and explain in words what
-       each extreme does.
-    1. Among the splits of 128 positions with $b$ a power of two, which has
-       $(1/b)^{1/r}$ closest to 0.8? Compare its exact steepest point with
-       that of $(9, 13)$ and say which approximation is worse, and why.
+1. **S 曲线的限度。**
+    1. 写出 $r = 1$ 与 $b = 1$ 时的 $P(s)$，并用文字解释每一个极端做什么。
+    1. 在 128 个位置、$b$ 为 2 的幂的切开中，哪一个的
+       $(1/b)^{1/r}$ 最接近 0.8？把它的精确最陡点与 $(9, 13)$ 的比较，并说明哪一个近似更差，以及为什么。
    :exlabel:`ex_lm_dedup-limits`
 
-1. **Shingle size.**
-    1. A copy replaces a share $q$ of the words of a document at random.
-       Derive the approximate $J$ of the pair under $n$-word shingles, and
-       find the largest $q$ at which the pair is still a duplicate at
-       $\tau = 0.8$ for $n = 3$, 5 and 8.
-    1. [code] Before measuring, predict how the test F1 of the best $(b, r)$
-       changes with $n$. Then rebuild the labelled pairs' labels and
-       decisions for $n$ from 3 to 8 and plot F1 against $n$. Is the change
-       a property of the sketch or of the labels?
+1. **瓦片大小。**
+    1. 一份副本随机替换一份文档中份额为 $q$ 的词。
+       在 $n$ 词瓦片下推导这对的近似 $J$，并
+       找出对 $n = 3$、5 和 8，该对在
+       $\tau = 0.8$ 时仍是重复的最大 $q$。
+    1. [code] 在测量之前，预测最佳 $(b, r)$ 的测试 F1
+       如何随 $n$ 变化。然后为 $n$ 从 3 到 8 重建带标签对的标签与
+       决定，并画出 F1 对 $n$。这一变化是草图的性质，还是标签的性质？
    :exlabel:`ex_lm_dedup-shingle-size`
 
-1. [code] **The signature budget.** For $k \in \{64, 128, 256\}$, predict,
-   then measure, the setting chosen on the training pairs, its test F1, and
-   the number of candidate pairs it produces on c1. Report each F1 difference
-   with a bootstrap over base documents. Is doubling $k$ worth its cost in
-   memory and hashing time at $\tau = 0.8$?
+1. [code] **签名预算。** 对 $k \in \{64, 128, 256\}$，先预测、
+   再测量在训练对上选出的设置、它的测试 F1，以及
+   它在 c1 上产生的候选对个数。用对基底文档的自助法报告每一个 F1 之差。在 $\tau = 0.8$ 时，把 $k$ 加倍是否值得它在内存与哈希时间上的代价？
    :exlabel:`ex_lm_dedup-budget`
 
-1. [code] **Changed numbers.** Make a fourth form of the 100 planted GSM8K
-   problems that needs no model: replace every number by a different number
-   of the same magnitude, and keep the wording. Before running, predict the
-   recall of the 13-gram index and of the embedding detector on this form.
-   Measure both with intervals, and explain the 13-gram result from the
-   number of words between the numbers of a typical problem.
+1. [code] **改过的数字。** 为 100 道植入的 GSM8K
+   问题做第四种形式，不需要模型：把每一个数字换成同一数量级的另一个数字，并保留措辞。在运行之前，预测
+   13 元语法索引与嵌入检测器在这种形式上的召回率。
+   用区间测量二者，并从一道典型问题的数字之间有多少个词，解释 13 元语法的结果。
    :exlabel:`ex_lm_dedup-numbers`
 
-1. [extended] **Two snapshots.** Extract documents from the same byte range
-   of the archive files of two Common Crawl dumps a year apart, with the
-   pipeline of :numref:`sec_lm_crawl` and :numref:`sec_lm_quality_filtering`.
-   Deduplicate each dump on its own and both together, and compare the
-   retained tokens, the near-duplicate rate within and across dumps, and the
-   edu scores of the documents that global deduplication removes from the
-   older dump. Does your result agree with FineWeb's argument for per-dump
-   deduplication?
+1. [extended] **两份快照。** 从相隔一年的两次 Common Crawl 转储的归档文件中，用 :numref:`sec_lm_crawl` 与 :numref:`sec_lm_quality_filtering` 的流水线，抽取同一字节范围的文档。
+   对每次转储单独去重，并把二者放在一起去重，比较
+   保留的词元、转储内部与跨转储的近重复率，以及全局去重从较旧转储中去掉的那些文档的教育得分。你的结果是否与 FineWeb 关于按转储去重的论证一致？
    :exlabel:`ex_lm_dedup-snapshots`
 
 <!-- slides -->
@@ -2324,224 +1955,218 @@ leave a manifest whose hash does not depend on the number of workers.
 ::: {.cover}
 [Dive into Deep Learning · §20.3]{.kicker}
 
-Deduplication and Decontamination<br>**exact hashes · MinHash · banding and the S-curve · substrings · embeddings · test-set leakage**
+去重与去污染（Deduplication and Decontamination）<br>**精确哈希 · MinHash · 分带与 S 曲线 · 子串 · 嵌入 · 测试集泄漏**
 :::
 :::
 
-::: {.slide title="One Blog Post Contains Another, and Their Hashes Share Nothing"}
-[The problem]{.kicker}
+::: {.slide title="一篇博客帖子包含另一篇，而它们的哈希毫无共同之处（One Blog Post Contains Another, and Their Hashes Share Nothing）"}
+[问题]{.kicker}
 
-Two posts on one music blog in FineWeb's output: the second is the first plus
-one paragraph.
+FineWeb 输出里同一音乐博客的两篇帖子：第二篇是第一篇加上一段。
 
-| measure | value |
+| 度量 | 值 |
 |---|---|
-| SHA-256 equal | no |
-| Jaccard of 5-word shingles, $J$ | 0.70 |
-| share of the shorter found in the longer, $C$ | 1.00 |
+| SHA-256 相等 | 否 |
+| 5 词瓦片的 Jaccard，$J$ | 0.70 |
+| 较短者出现在较长者中的份额，$C$ | 1.00 |
 
-Exact comparison of all pairs, about 8 µs per pair:
+全部对的精确比较，每对大约 8 µs：
 
-| documents | time |
+| 文档 | 时间 |
 |---|---|
-| 20,000 | half an hour |
-| $10^9$ | about $10^5$ years |
+| 20,000 | 半小时 |
+| $10^9$ | 大约 $10^5$ 年 |
 
 ::: {.d2l-note .warn}
-The method has to avoid comparing pairs, not compare them faster.
+方法必须避开比较各对，而不是把各对比较得更快。
 :::
 :::
 
-::: {.slide title="By the End of This Deck You Can"}
-[Goals]{.kicker}
+::: {.slide title="学完本幻灯片你将能够（By the End of This Deck You Can）"}
+[目标]{.kicker}
 
-- find exact copies and shared lines with hashes;
-- prove that a MinHash position agrees with probability $J$;
-- derive the banding S-curve and choose $(b, r)$ on labelled pairs;
-- explain what suffix arrays and embeddings catch that MinHash cannot;
-- measure what n-gram and embedding decontamination miss, with planted items.
+- 用哈希找出精确重复和共享的行；
+- 证明一个 MinHash 位置以概率 $J$ 一致；
+- 推导分带的 S 曲线，并在带标签的对上选择 $(b, r)$；
+- 解释后缀数组和嵌入抓住了 MinHash 抓不住的什么；
+- 用植入题测量 n 元语法去污染和嵌入去污染漏掉了什么。
 
-**Running example:** 26,000 FineWeb documents (the audit stream plus 6,000
-same-host pages) and c1, our 1,032 crawl documents after the rules.
+**贯穿示例：** 26,000 份 FineWeb 文档（审计流加上 6,000 页同主机页面）以及 c1，即我们这次爬取在规则之后的 1,032 份文档。
 :::
 
-::: {.slide title="Six Steps From a Crawl Record to a Token on Disk"}
-[Where this fits]{.kicker}
+::: {.slide title="从一条爬取记录到磁盘上一个词元的六步（Six Steps From a Crawl Record to a Token on Disk）"}
+[本节位置]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-| step | section |
+| 步骤 | 节 |
 |---|---|
-| get text | Document Extraction from Web Crawls |
-| choose text | Quality Filtering |
-| | **Deduplication and Decontamination** |
-| mix text | Data Mixtures |
-| | Synthetic and Rephrased Data |
-| cut text | Tokenizers at Scale |
+| 取得文本 | 从网页爬取中抽取文档 |
+| 选择文本 | 质量过滤 |
+| | **去重与去污染** |
+| 混合文本 | 数据混合 |
+| | 合成与改写数据 |
+| 切开文本 | 大规模分词器 |
 :::
 
 ::: {.col .narrow}
-- **Here:** c1 → exact → near → decontam → c2, and the version-1 manifest.
-- **Skips:** how often a text *should* be seen.
+- **此处：** c1 → 精确 → 近重复 → 去污染 → c2，以及第 1 版清单。
+- **跳过：** 一段文本*应当*被看见多少次。
 :::
 :::
 :::
 
-::: {.slide title="FineWeb Has No Exact Copies, but One in Fifteen Pages Shares a Line"}
-[Exact duplicates]{.kicker}
+::: {.slide title="FineWeb 没有精确重复，但十五页里有一页共享一行（FineWeb Has No Exact Copies, but One in Fifteen Pages Shares a Line）"}
+[精确重复]{.kicker}
 
-| corpus | documents | exact copies | documents with a shared line |
+| 语料 | 文档 | 精确重复 | 含共享行的文档 |
 |---|---|---|---|
-| FineWeb slice | 26,000 | 0 | 1,742 |
-| c1, our crawl | 1,032 | 12 | 73 |
+| FineWeb 切片 | 26,000 | 0 | 1,742 |
+| c1，我们的爬取 | 1,032 | 12 | 73 |
 
-- Most shared: a card-payment notice (36 pages), shop review notices,
-  "Your email address will not be published".
-- Shared lines are a **span** problem: C4 kept one copy of every repeated
-  three-sentence span.
+- 共享最多的：一则银行卡支付说明（36 页）、商店评论说明、
+  “Your email address will not be published”。
+- 共享的行是**片段**问题：C4 对每一个重复的三句片段保留一份副本。
 
 ::: {.d2l-note .warn}
-Deduplicate **before** the train/validation split, or validation loss
-measures memory.
+在训练/验证切开**之前**去重，否则验证损失度量的是记忆。
 :::
 :::
 
-::: {.slide title="Resemblance and Containment of Shingle Sets"}
-[Similarity as set overlap]{.kicker}
+::: {.slide title="瓦片集合的相似度与包含度（Resemblance and Containment of Shingle Sets）"}
+[作为集合重叠的相似度]{.kicker}
 
-Shingles: runs of 5 words (NFC, lower case, `\w+`).
+瓦片：连续 5 个词（NFC、小写、`\w+`）。
 
 $$J(A,B) = \frac{|A\cap B|}{|A\cup B|}, \qquad C(A,B) = \frac{|A\cap B|}{|A|}$$
 
-- $A \subseteq B$: $C = 1$, $J = |A|/|B|$; a truncation to $f$ has $J \approx f$.
-- Substitution rate $q$ keeps about $x = (1-q)^5$ of the shingles:
-  $J = x/(2-x)$, so 2% gives 0.82 and 5% gives 0.63.
-- Random pages: $J = 0$ up to the 99th percentile; same host: 0.32.
+- $A \subseteq B$：$C = 1$，$J = |A|/|B|$；截到份额 $f$ 时 $J \approx f$。
+- 替换率 $q$ 大约保留 $x = (1-q)^5$ 的瓦片：
+  $J = x/(2-x)$，因此 2% 给出 0.82，5% 给出 0.63。
+- 随机页面：直到第 99 百分位 $J = 0$；同一主机：0.32。
 
 ::: {.d2l-note}
-Hash shingles with blake2b. Python's `hash` is salted per process.
+用 blake2b 给瓦片做哈希。Python 的 `hash` 按进程加盐。
 :::
 :::
 
-::: {.slide title="Check: 100 Shingles Inside a Page of 1,000. A Duplicate?"}
-[Check]{.kicker}
+::: {.slide title="检查：100 个瓦片落在一页 1,000 个瓦片里面。是重复吗？（Check: 100 Shingles Inside a Page of 1,000. A Duplicate?）"}
+[检查]{.kicker}
 
-Every shingle of a short page occurs in a long one. $J$? $C$? Does MinHash
-at $\tau = 0.8$ flag the pair?
+一页短文的每一个瓦片都出现在一页长文里。$J$？$C$？MinHash
+在 $\tau = 0.8$ 时会标出这对吗？
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answer.** $J = 100/1{,}000 = 0.1$, $C = 1$. A pair at $J = 0.1$ is almost
-never a candidate. Containment needs its own test; under $J$, a short copy is
-a different document.
+**答案。** $J = 100/1{,}000 = 0.1$，$C = 1$。位于 $J = 0.1$ 的一对几乎
+从不成为候选。包含度需要它自己的检验；在 $J$ 下，一份短副本是
+另一份文档。
 :::
 :::
 :::
 
-::: {.slide title="One Random Order: Agreement Has Probability J"}
+::: {.slide title="一次随机次序：一致的概率为 J（One Random Order: Agreement Has Probability J）"}
 [MinHash]{.kicker}
 
-$h_\pi(A)$: the shingle of $A$ that comes first in a random order $\pi$.
+$h_\pi(A)$：$A$ 中在随机次序 $\pi$ 下最先出现的瓦片。
 
-Let $x^*$ be the first element of $A \cup B$, uniform over the union.
+令 $x^*$ 为 $A \cup B$ 的第一个元素，在并集上均匀。
 
-- $x^* \in A \cap B$: both minima are $x^*$, they agree.
-- $x^* \in A \setminus B$: $A$'s minimum is $x^*$, $B$'s comes later.
+- $x^* \in A \cap B$：两个最小值都是 $x^*$，它们一致。
+- $x^* \in A \setminus B$：$A$ 的最小值是 $x^*$，$B$ 的出现得更晚。
 
 $$\Pr[h_\pi(A) = h_\pi(B)] = \frac{|A\cap B|}{|A \cup B|} = J$$
 
-$k$ orders: $\hat J$ = share of agreeing positions, a binomial count,
-$\operatorname{Var}\hat J = J(1-J)/k$.
+$k$ 次次序：$\hat J$ = 一致位置的份额，一个二项计数，
+$\operatorname{Var}\hat J = J(1-J)/k$。
 :::
 
-::: {.slide title="128 Numbers per Document, Bit-Exact to a Specification"}
-[The signature]{.kicker}
+::: {.slide title="每份文档 128 个数，与规范逐位精确（128 Numbers per Document, Bit-Exact to a Specification）"}
+[签名]{.kicker}
 
-| step | choice |
+| 步骤 | 选择 |
 |---|---|
-| shingle hash | blake2b, 8 bytes, little-endian, mod $p = 2^{61}-1$ |
-| position $i$ | $\min_x (a_i x + c_i) \bmod p$ |
-| $(a_i, c_i)$ | `default_rng(0xD2)`, integers in $[1, p)$ |
-| product $a_i x$ | exact: 122 bits; NumPy `uint64` overflows silently |
+|瓦片哈希 | blake2b，8 字节，小端，对 $p = 2^{61}-1$ 取模 |
+| 位置 $i$ | $\min_x (a_i x + c_i) \bmod p$ |
+| $(a_i, c_i)$ | `default_rng(0xD2)`，$[1, p)$ 中的整数 |
+| 乘积 $a_i x$ | 精确：122 位；NumPy `uint64` 会静默溢出 |
 
-Checks on 200 pairs per $J$ and on the fixture:
+在每个 $J$ 的 200 对上以及在固定样例上的检查：
 
-- bias within 2 standard errors in every bin; variance 0.88 to 1.16 × formula;
-- 5 of 5 fixture signatures equal to a Python-integer reference.
+- 每个箱的偏差都在 2 个标准误之内；方差为公式的 0.88 到 1.16 倍；
+- 5 个固定样例签名中有 5 个等于一份 Python 整数参照。
 
-95% half-width at $J = 0.8$: $1.96\sqrt{0.16/128} = 0.069$.
+$J = 0.8$ 处的 95% 半宽：$1.96\sqrt{0.16/128} = 0.069$。
 :::
 
-::: {.slide title="Bands Turn the Signature Into Hash-Table Lookups"}
-[Banding]{.kicker}
+::: {.slide title="分带把签名变成哈希表查找（Bands Turn the Signature Into Hash-Table Lookups）"}
+[分带]{.kicker}
 
-$k = br$ positions as $b$ bands of $r$; a shared band bucket makes a candidate.
+$k = br$ 个位置分成 $b$ 条各 $r$ 行的带；共享一个带桶就做成候选。
 
 $$P(s) = 1 - (1 - s^r)^b, \qquad s^* = \Bigl(\frac{r-1}{br-1}\Bigr)^{1/r} \approx \Bigl(\frac{1}{b}\Bigr)^{1/r}$$
 
-| $(b, r)$ | $P(0.5)$ | $P(0.8)$ | $P(0.9)$ | steepest |
+| $(b, r)$ | $P(0.5)$ | $P(0.8)$ | $P(0.9)$ | 最陡 |
 |---|---|---|---|---|
 | $(2, 2)$ | 0.44 | | 0.96 | 0.58 |
-| $(14, 8)$, FineWeb | 0.053 | 0.92 | | 0.71 |
+| $(14, 8)$，FineWeb | 0.053 | 0.92 | | 0.71 |
 | $(9, 13)$ | | 0.40 | | 0.84 |
 
-FineWeb's paper: 0.56, 0.77, 0.92, 0.988 at 0.7 to 0.85. Reproduced.
+FineWeb 的论文：在 0.7 到 0.85 处为 0.56、0.77、0.92、0.988。已复现。
 :::
 
-::: {.slide title="Measured Candidate Rates Follow the Curve"}
-[The S-curve, measured]{.kicker}
+::: {.slide title="测得的候选比率跟随曲线（Measured Candidate Rates Follow the Curve）"}
+[测得的 S 曲线]{.kicker}
 
-12,000 labelled pairs: 6,000 edited copies, 6,000 negatives; label $J \geq 0.8$.
+12,000 对带标签的对：6,000 份编辑过的副本，6,000 个负例；标签 $J \geq 0.8$。
 
-13 settings × 3 hash seeds × 0.05-wide bins of $J$; expected count
-$\sum_i P(J_i)$, exact Poisson-binomial 95% interval.
+13 种设置 × 3 个哈希种子 × 宽度 0.05 的 $J$ 箱；期望计数
+$\sum_i P(J_i)$，精确的泊松二项 95% 区间。
 
-| | value |
+| | 值 |
 |---|---|
-| cells with $n \geq 30$ | 780 |
-| outside their interval | 19 (2.4%) |
-| bound at the 0.999 level | 59 |
-| $(9,13)$, bin 0.80 to 0.85 | expected 445 [418, 473]; seeds 431, 438, 429 |
+| $n \geq 30$ 的格子 | 780 |
+| 落在其区间之外 | 19（2.4%） |
+| 0.999 水平上的上界 | 59 |
+| $(9,13)$，箱 0.80 到 0.85 | 期望 445 [418, 473]；种子 431、438、429 |
 
 ::: {.d2l-note}
-A flawed hash would leave many cells outside.
+有缺陷的哈希会让许多格子落在外面。
 :::
 :::
 
-::: {.slide title="Choosing (b, r) Like a Hyperparameter"}
-[Tuning]{.kicker}
+::: {.slide title="像超参数那样选择 (b, r)（Choosing (b, r) Like a Hyperparameter）"}
+[调节]{.kicker}
 
 $$E(b,r) = w_{\textrm{fp}}\!\int_0^\tau\! P\,ds + w_{\textrm{fn}}\!\int_\tau^1\!(1-P)\,ds \;\Rightarrow\; (9, 13) \textrm{ at } k = 128,\ \tau = 0.8$$
 
-| test pairs | precision | recall | F1 |
+| 测试对 | 精确率 | 召回率 | F1 |
 |---|---|---|---|
-| $(11, 11)$, chosen on train, $w_{\textrm{fn}} = 1$ | 0.86 | 0.89 | **0.87** |
-| $(9, 13)$, minimum of $E$, datasketch | 0.90 | 0.77 | 0.83 |
-| $(14, 8)$, FineWeb, 112 positions | 0.72 | 0.99 | 0.83 |
+| $(11, 11)$，在训练集上选出，$w_{\textrm{fn}} = 1$ | 0.86 | 0.89 | **0.87** |
+| $(9, 13)$，$E$ 的最小值，datasketch | 0.90 | 0.77 | 0.83 |
+| $(14, 8)$，FineWeb，112 个位置 | 0.72 | 0.99 | 0.83 |
 
-$(11, 11) - (9, 13)$: F1 $+0.04$ [+0.03, +0.05]. $w_{\textrm{fn}} = 5$
-chooses $(14, 9)$: fewer rows, as predicted.
+$(11, 11) - (9, 13)$：F1 $+0.04$ [+0.03, +0.05]。$w_{\textrm{fn}} = 5$
+选择 $(14, 9)$：更少的行，正如所预言。
 :::
 
-::: {.slide title="Check: Why Do the Pairs Choose (11, 11), Not (9, 13)?"}
-[Check]{.kicker}
+::: {.slide title="检查：为什么这些对选择 (11, 11)，而不是 (9, 13)？（Check: Why Do the Pairs Choose (11, 11), Not (9, 13)?）"}
+[检查]{.kicker}
 
-The hashes follow the S-curve. So why does the measured optimum differ from
-the minimum of $E$?
+哈希跟随 S 曲线。那么为什么测得的最优与 $E$ 的最小值不同？
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answer.** $E$ weighs every $s \in [0,1]$ equally; the copies crowd near
-$\tau$ and most negatives sit at 0. With the pairs' own $J$ in place of the
-uniform weight, the expected error is least at $(11, 11)$ and, for
-$w_{\textrm{fn}} = 5$, at $(14, 9)$. Right about the curve, wrong about the
-data.
+**答案。** $E$ 对每一个 $s \in [0,1]$ 同等加权；副本挤在
+$\tau$ 附近，大多数负例坐在 0。用这些对自身的 $J$ 代替
+均匀权重，期望误差在 $(11, 11)$ 处最小，并且对
+$w_{\textrm{fn}} = 5$，在 $(14, 9)$ 处最小。对曲线是对的，对数据是错的。
 :::
 :::
 :::
 
-::: {.slide title="The Dissimilar Bulk Decides the Cost"}
-[At scale]{.kicker}
+::: {.slide title="不相似的那一大块决定代价（The Dissimilar Bulk Decides the Cost）"}
+[在规模上]{.kicker}
 
 $$\mathbb{E}[\#\textrm{candidates}] = \sum_{i<j} P(s_{ij})$$
 
@@ -2549,165 +2174,158 @@ $$\mathbb{E}[\#\textrm{candidates}] = \sum_{i<j} P(s_{ij})$$
 |---|---|---|
 | $P(0.3)$ | $2 \times 10^{-5}$ | $9 \times 10^{-4}$ |
 | $P(0.5)$ | 0.005 | 0.053 |
-| $10^6$ documents, 0.1% of pairs at 0.5 | $3 \times 10^6$ | $3 \times 10^7$ |
+| $10^6$ 份文档，0.1% 的对在 0.5 | $3 \times 10^6$ | $3 \times 10^7$ |
 
-- Templated pages fill single buckets: $m$ members give $m(m-1)/2$ pairs;
-  `max_bucket` caps and reports them.
-- Our slice, already deduplicated: 0 candidates at both; 104 at $(32, 4)$.
+- 套用模板的页面填满单个桶：$m$ 个成员给出 $m(m-1)/2$ 对；
+  `max_bucket` 给它们封顶并报告。
+- 我们的切片，已经去过重：两种设置下都是 0 个候选；在 $(32, 4)$ 下是 104。
 :::
 
-::: {.slide title="Pairs Become Clusters; Each Cluster Keeps One Page"}
-[From pairs to a corpus]{.kicker}
+::: {.slide title="对变成簇；每个簇保留一页（Pairs Become Clusters; Each Cluster Keeps One Page）"}
+[从对到语料]{.kicker}
 
-- Union-find over candidate pairs: A~B and B~C join A and C.
-- Keep the **lowest index**: independent of pair order and of any draw.
-- FineWeb deduplicates each dump on its own: globally deduplicated old
-  dumps trained no better.
+- 对候选对做并查集：A~B 且 B~C 会把 A 与 C 连上。
+- 保留**最低编号**：不依赖对的次序，也不依赖任何抽取。
+- FineWeb 对每次转储单独去重：全局去重后的旧
+  转储训练得并不更好。
 
-| c1 at $(11, 11)$ | |
+| c1 在 $(11, 11)$ | |
 |---|---|
-| kept | 1,014 of 1,032 |
-| clusters of two or more | 13 (31 documents) |
-| largest | one page, 4 copies on 3 hosts |
-| `near_dedup` default $(9, 13)$ | 1,015 kept |
+| 保留 | 1,032 中的 1,014 |
+| 两个及以上的簇 | 13（31 份文档） |
+| 最大 | 一页，3 个主机上的 4 份副本 |
+| `near_dedup` 默认 $(9, 13)$ | 保留 1,015 |
 :::
 
-::: {.slide title="Suffix Arrays Find Spans That MinHash Cannot See"}
-[Substring duplicates]{.kicker}
+::: {.slide title="后缀数组找出 MinHash 看不见的片段（Suffix Arrays Find Spans That MinHash Cannot See）"}
+[子串重复]{.kicker}
 
-A 60-word footer on thousands of different pages: $J \approx 0.1$, never a
-candidate, read thousands of times.
+成千上万不同页面上的 60 词页脚：$J \approx 0.1$，从不成为
+候选，却被读了成千上万次。
 
-- Sort all suffixes (prefix doubling, $O(n \log^2 n)$); repeats become long
-  common prefixes of neighbours (Kasai, $O(n)$).
-- Lee et al.: one 61-word sentence over 60,000 times in C4.
+- 给全部后缀排序（前缀倍增，$O(n \log^2 n)$）；重复变成相邻后缀的长
+  公共前缀（Kasai，$O(n)$）。
+- Lee 等人：C4 中一句 61 词的句子超过 60,000 次。
 
-2 MiB of FineWeb, about 450,000 tokens: 3 repeats of 50+ tokens.
+FineWeb 的 2 MiB，大约 450,000 个词元：3 个 50 个以上词元的重复。
 
-| repeat | tokens |
+| 重复 | 词元 |
 |---|---|
-| a blog's "read more recent posts" footer | 74 |
-| the Fourth Amendment | 66 |
-| a function signature from a manual | 50 |
+| 一个博客的 “read more recent posts” 页脚 | 74 |
+| 第四修正案 | 66 |
+| 一份手册里的函数签名 | 50 |
 
 ::: {.d2l-note .warn}
-Keeping one copy of every span also deletes quotations from the pages that
-need them.
+对每一个片段保留一份副本，也会从需要它们的页面上删掉引文。
 :::
 :::
 
-::: {.slide title="Embeddings Find Rewordings, Then Pages on the Same Topic"}
-[Semantic duplicates]{.kicker}
+::: {.slide title="嵌入找出改写，然后找出同一主题上的页面（Embeddings Find Rewordings, Then Pages on the Same Topic）"}
+[语义重复]{.kicker}
 
-SemDeDup: k-means (64 clusters), remove a page whose cosine to an earlier
-member exceeds $1 - \varepsilon$. 20,000 stream pages.
+SemDeDup：k 均值（64 个簇），去掉与一个更早成员的余弦超过 $1 - \varepsilon$ 的页面。20,000 页流页面。
 
-| $\varepsilon$ | removed | what goes |
+| $\varepsilon$ | 去掉 | 去掉的是什么 |
 |---|---|---|
 | 0.05 | 0 | |
-| 0.1 | 1 | a template page, cosine 0.94, $J = 0.17$ |
-| 0.15 to 0.2 | 6 to 27 | gambling, essay mills, frozen pipes ($J \approx 0$) |
-| 0.3 | 181 (0.9%) | FAQs, estate planning |
+| 0.1 | 1 | 一页模板页，余弦 0.94，$J = 0.17$ |
+| 0.15 到 0.2 | 6 到 27 | 赌博、论文作坊、冻管（$J \approx 0$） |
+| 0.3 | 181（0.9%） | 常见问题、遗产规划 |
 
-Cosine to the nearest earlier member: median 0.46, largest 0.94.
+到最近的更早成员的余弦：中位数 0.46，最大 0.94。
 
 ::: {.d2l-note}
-$\varepsilon$ belongs to one embedder; at large $\varepsilon$ this is topic
-balancing, a mixture decision.
+$\varepsilon$ 属于一个嵌入器；在大的 $\varepsilon$ 下，这是主题
+平衡，一项混合决定。
 :::
 :::
 
-::: {.slide title="A 13-Gram Index Finds Copies and Nothing Else"}
-[Decontamination]{.kicker}
+::: {.slide title="13 元语法索引找得到副本，别的什么也找不到（A 13-Gram Index Finds Copies and Nothing Else）"}
+[去污染]{.kicker}
 
-16,533 test items, 633,848 hashed 13-grams. 100 items per benchmark planted
-in three forms into 900 FineWeb pages; 1,000 controls.
+16,533 道测试题，633,848 个哈希过的 13 元语法。每个基准 100 道题以三种形式植入 900 页 FineWeb 页面；1,000 份对照。
 
-| found by 13-grams | GSM8K | ARC | MMLU |
+| 被 13 元语法找到 | GSM8K | ARC | MMLU |
 |---|---|---|---|
-| verbatim | 100 | 100 | 100 |
-| reformatted (case, punctuation, options reversed) | 100 | 100 | 100 |
-| paraphrased by Qwen3.5-4B | 2 | 0 | 6 |
+| 原文照录 | 100 | 100 | 100 |
+| 重排格式（大小写、标点、选项倒序） | 100 | 100 | 100 |
+| 由 Qwen3.5-4B 释义 | 2 | 0 | 6 |
 
-- Reformatted: found **by construction**, since the index ignores
-  these very changes.
-- One control flagged: it quotes the Declaration of Independence, as MMLU
-  item 3828 does. Look at the span.
+- 重排格式：**按构造**被找到，因为索引忽略
+  的正是这些改变。
+- 一份对照被标出：它引用独立宣言，正如 MMLU
+  第 3828 题那样。先看那个片段。
 :::
 
-::: {.slide title="Embeddings Find Paraphrases Nearly as Often as Copies"}
-[A second detector]{.kicker}
+::: {.slide title="嵌入找到释义的频率几乎与找到副本一样（Embeddings Find Paraphrases Nearly as Often as Copies）"}
+[第二个检测器]{.kicker}
 
-128-word windows every 64 words; threshold at the controls' 99th percentile;
-held-out controls above it: 7 of 1,000.
+128 词窗口，每隔 64 词一个；阈值取对照的第 99 百分位；
+留出对照高于它的：1,000 中有 7。
 
-| recall | all plants | long plants (about 20) | short plants (about 280) |
+| 召回率 | 全部植入 | 长植入（大约 20） | 短植入（大约 280） |
 |---|---|---|---|
-| verbatim | 0.49 | 0.95 | 0.46 |
-| reformatted | 0.54 | 0.95 | 0.51 |
-| paraphrased | **0.42** [0.37, 0.48] | 1.00 | 0.38 |
+| 原文照录 | 0.49 | 0.95 | 0.46 |
+| 重排格式 | 0.54 | 0.95 | 0.51 |
+| 释义 | **0.42** [0.37, 0.48] | 1.00 | 0.38 |
 
-Short plants have a median under 50 words.
+短植入的中位数低于 50 词。
 :::
 
-::: {.slide title="Check: Paraphrase Recall 0.42, Verbatim 0.49. What Limits the Detector?"}
-[Check]{.kicker}
+::: {.slide title="检查：释义召回率 0.42，原文照录 0.49。什么限制了检测器？（Check: Paraphrase Recall 0.42, Verbatim 0.49. What Limits the Detector?）"}
+[检查]{.kicker}
 
-The detector finds long plants almost always and short plants about half the
-time, whatever their form.
+检测器几乎总能找到长植入，大约一半时候找到短植入，无论它们是什么形式。
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answer.** Dilution, not paraphrase. A 50-word plant shares its 128-word
-window with about 80 words of the host page, and the window's vector is
-about the host as much as about the item. Smaller windows help and add false
-positives.
+**答案。** 稀释，不是释义。一道 50 词的植入与宿主页面大约 80 个词共享它的 128 词
+窗口，而窗口的向量大约一半关于宿主、一半关于题目。更小的窗口有帮助，并增加假
+阳性。
 :::
 :::
 :::
 
-::: {.slide title="What Every Detector Here Misses"}
-[Limits]{.kicker}
+::: {.slide title="这里每一个检测器都会漏掉什么（What Every Detector Here Misses）"}
+[限度]{.kicker}
 
-| leak | 13-gram index | embeddings |
+| 泄漏 | 13 元语法索引 | 嵌入 |
 |---|---|---|
-| paraphrase | misses | about 2 in 5 |
-| numbers written as words ("two dozen") | breaks nearby 13-grams | |
-| item under 13 words (ARC 102, MMLU 1,589) | cannot match | |
-| translation | misses | |
-| famous quotation | false positive | |
+| 释义 | 漏掉 | 大约五分之二 |
+| 写成词的数字（“two dozen”） | 打断附近的 13 元语法 | |
+| 短于 13 个词的题目（ARC 102，MMLU 1,589） | 无法匹配 | |
+| 译文 | 漏掉 | |
+| 著名引文 | 假阳性 | |
 
-- Overlap is evidence of leakage, not of memorization.
-- Memorization grows with model size, copies and prompt length (Carlini et
-  al.); deduplication cuts memorized output about tenfold (Lee et al.).
+- 重叠是泄漏的证据，不是记忆的证据。
+- 记忆随模型大小、副本数和提示长度增长（Carlini 等人）；去重把被记住的输出大约砍到十分之一（Lee 等人）。
 :::
 
-::: {.slide title="The Version-1 Manifest: Nine Stages, One Hash"}
-[In the pipeline]{.kicker}
+::: {.slide title="第 1 版清单：九个阶段，一个哈希（The Version-1 Manifest: Nine Stages, One Hash）"}
+[在流水线中]{.kicker}
 
-| stage | out | tokens |
+| 阶段 | 输出 | 词元 |
 |---|---|---|
-| extract, of 9,731 records | 9,286 | |
-| lang_id, nfc, pii (c0) | 3,288 | 2,850,469 |
-| heuristics, edu_score (c1) | 1,032 | 923,725 |
+| extract，9,731 条记录中 | 9,286 | |
+| lang_id、nfc、pii（c0） | 3,288 | 2,850,469 |
+| heuristics、edu_score（c1） | 1,032 | 923,725 |
 | exact_dedup | 1,020 | 920,541 |
-| minhash_dedup at $(11, 11)$ | 1,014 | 918,627 |
-| decontam (c2) | 1,014 | 918,627 |
+| minhash_dedup 在 $(11, 11)$ | 1,014 | 918,627 |
+| decontam（c2） | 1,014 | 918,627 |
 
-- Manifest SHA-256 identical with 1 and 4 workers.
-- `lm-c2-docs-v1`: keep, stage, reason and kept copy per c0 id, no text.
+- 清单 SHA-256 在 1 个与 4 个工作进程下相同。
+- `lm-c2-docs-v1`：每个 c0 编号的保留、阶段、原因与所保留的副本，不含文本。
 :::
 
-::: {.slide title="Recap"}
-[Recap]{.kicker}
+::: {.slide title="回顾（Recap）"}
+[回顾]{.kicker}
 
-- Exact hashes: no copies in FineWeb's output, 12 in our crawl; shared lines
-  are spans.
-- MinHash: $\Pr[\textrm{agree}] = J$, variance $J(1-J)/k$; bit-exact checks.
-- Banding: $1 - (1-s^r)^b$; measured rates follow it (19 of 780 cells out).
-- Tune $(b, r)$ on the pairs' own similarities: $(11, 11)$, F1 0.87.
-- Suffix arrays: shared spans; embeddings: rewordings, then topics.
-- 13-grams find copies only; embeddings about 2 in 5, limited by dilution.
+- 精确哈希：FineWeb 的输出里没有副本，我们的爬取里有 12 份；共享的行是片段。
+- MinHash：$\Pr[\textrm{agree}] = J$，方差 $J(1-J)/k$；逐位精确的检查。
+- 分带：$1 - (1-s^r)^b$；测得的比率跟随它（780 个格子中有 19 个在外）。
+- 在这些对自身的相似度上调节 $(b, r)$：$(11, 11)$，F1 0.87。
+- 后缀数组：共享片段；嵌入：改写，然后是主题。
+- 13 元语法只找得到副本；嵌入大约五分之二，受稀释限制。
 
-**Next:** how much of each kind of text a model should see.
+**下一步：** 模型应当看见每一种文本多少。
 :::

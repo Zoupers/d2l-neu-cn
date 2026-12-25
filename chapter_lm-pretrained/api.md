@@ -1,47 +1,17 @@
-# Models behind an API
+# API 之后的模型（Models behind an API）
 :label:`sec_lm_api`
 
 <!-- execution: locked; requires: openrouter -->
 
-Every model in this chapter so far ran on our own GPU. We read its files,
-ran its tensors in the book's code, prompted it, scored it and opened it up.
-None of these models had more than a few billion parameters.
+到目前为止，本章的每一个模型（model）都在我们自己的 GPU 上运行。我们读过它的文件，在本书的代码里运行过它的张量（tensor），给它写过提示（prompt），给它打过分，也把它打开过。这些模型没有一个超过几十亿个参数（parameter）。
 
-The open models that people use most are far larger. DeepSeek-V4.1-Flash,
-whose weights anyone may download, has about three quarters of a trillion
-parameters, more than a server with eight 40 GB GPUs can hold even at four
-bits per weight. Yet anyone with an account can send it a grade-school word
-problem and read the answer a second or two later, for less than a hundredth
-of a cent. The model is then somebody else's service, reached through an
-*application programming interface* (API): we send a request over the
-network and receive text. What can we still measure about a model that we
-cannot hold, and how do we keep those measurements as trustworthy as the
-earlier ones?
+人们用得最多的开放模型要大得多。DeepSeek-V4.1-Flash 的权重（weight）任何人都可以下载，它大约有七千五百亿个参数，即使每个权重只用四位，也超过一台配有八块 40 GB GPU 的服务器所能容纳的。然而，任何有账户的人都可以给它发一道小学文字题，一两秒后读到答案，花费不到百分之一美分。这时模型成了别人的服务，经由*应用程序编程接口*（application programming interface, API）到达：我们通过网络发送请求，并收到文本。对于一个我们拿不到的模型，我们还能测量什么，又如何让这些测量像先前那些一样可信？
 
-A hosted model shows its client three things: a protocol, a price and
-limits. The protocol is the *chat-completions* request, which OpenAI
-introduced with its chat models in 2023 and which nearly every company that
-hosts models, and every local server, has since adopted. The price is
-charged per token, for what we send and for what comes back. The limits are
-of two kinds: a service refuses requests that arrive too fast, and it cannot
-return most of what we read from our own models.
+托管模型（hosted model）向其客户端（client）展示三样东西：协议（protocol）、价格和限度。协议是*聊天补全*（chat-completions）请求，OpenAI 在 2023 年随其聊天模型引入，此后几乎每一家托管模型的公司、以及每一个本地服务器都采用了它。价格按词元（token）收取，既对我们发送的内容收费，也对返回的内容收费。限度有两类：服务会拒绝到达过快的请求，并且它无法返回我们从自己的模型中读到的大部分内容。
 
-A service says little about itself, so whatever we learn about it we must
-time and count from outside. The client becomes the measuring instrument.
-Its first question, how many requests to send at once, is older than the
-computer: telephone engineers developed queueing theory to decide how many
-lines an exchange needs. And since a service changes without notice and
-cannot be run again, each of its numbers needs a date, the name of the
-company that served it, a cost, and a stored copy of the response.
+服务很少谈论自己，因此我们关于它的任何了解，都必须从外部计时和计数。客户端成为测量仪器（measuring instrument）。它的第一个问题——一次该发送多少请求——比计算机更古老：电话工程师发展出排队论（queueing theory），以决定一台交换机需要多少条线路。并且由于服务会不经通知就改变，也无法再次运行，它的每一个数字都需要一个日期、提供服务的公司名称、一项成本，以及一份存储下来的响应副本。
 
-We read the protocol, build the client, and run three numbered
-experiments. Experiment 1 asks how many requests a server can usefully hold
-at once, Experiment 2 which model to use and at what price, and Experiment 3
-whether the same request returns the same reply. They reuse the prompt
-builder of :numref:`sec_lm_prompting`, the answer extractor and the GSM8K
-problems of :numref:`sec_lm_scoring`, and the paired comparison of
-:numref:`sec_lm_eval_suites`. At the end we ask which measurements of this
-chapter can still be made through an API.
+我们阅读协议，构建客户端，并运行三个编号实验。实验 1 问一台服务器一次能有用地容纳多少请求，实验 2 问该用哪个模型、以什么价格，实验 3 问同一请求是否返回同一回复。它们复用 :numref:`sec_lm_prompting` 的提示构建器、:numref:`sec_lm_scoring` 的答案提取器与 GSM8K 题目，以及 :numref:`sec_lm_eval_suites` 的配对比较。最后我们问：本章的哪些测量仍能通过 API 完成。
 
 ```{.python .input #api-imports}
 %%tab pytorch
@@ -74,30 +44,14 @@ from transformers.cli.serving.chat_completion import (
     UNUSED_CHAT_COMPLETION_FIELDS)
 ```
 
-## The Chat-Completions Protocol
+## 聊天补全协议（The Chat-Completions Protocol）
 :label:`subsec_lm_chat_protocol`
 
-### Hosted Models and Their Providers
+### 托管模型及其提供商（Hosted Models and Their Providers）
 
-Open weights are hosted by many companies at once, each of which sells
-access by the token. We call such a company a *provider*. A *router* is a
-service that puts one address and one account in front of many providers and
-forwards each request to one of them. We use the router OpenRouter.
-Providers differ in their prices and in the precision at which they serve
-the same weights, so for each model we *pin* one provider: every request for
-that model is served by the same company.
+开放权重同时由许多公司托管，每一家都按词元出售访问。我们称这样的公司为*提供商*（provider）。*路由器*（router）是一种服务，它把一个地址和一个账户放在许多提供商之前，并把每个请求转发给其中一家。我们使用路由器 OpenRouter。提供商在价格上、以及在服务同一套权重时所采用的精度（precision）上各不相同，因此对每个模型我们*钉扎*（pin）一家提供商：对该模型的每一个请求都由同一家公司服务。
 
-Calling a service costs money, and a service need not answer the same way
-twice. The outputs on this page are therefore a recording. We sent every
-request once, on 13 November 2026, and stored the responses, and the cells
-below replay them without touching the network
-(:numref:`subsec_lm_api_client` shows how). With a key of your own you can
-make your own recording. Most of the next cell configures that machinery,
-and only its four model names matter now. DeepSeek-V4.1-Flash is the model
-that the code and the tables call the *flagship*. Qwen3.8-27B is a much
-smaller open-weight model. The third, gpt-5-nano, is a *closed* model: its
-weights are not published, and it appears in one test only. Qwen3-4B is the
-model that will run behind a server on our own GPU.
+调用服务要花钱，而且服务不必两次都以同样方式作答。因此本页的输出是一次录制（recording）。我们在 2026 年 11 月 13 日把每个请求发送了一次并存储了响应，下面的单元格在不接触网络的情况下回放（replay）它们（:numref:`subsec_lm_api_client` 展示如何做到）。有了你自己的密钥，你可以做自己的录制。下一个单元格的大部分在配置那套机制，现在只有它的四个模型名称要紧。DeepSeek-V4.1-Flash 是代码和表格称为*旗舰*（flagship）的模型。Qwen3.8-27B 是一个小得多的开放权重模型。第三个 gpt-5-nano 是*闭源*（closed）模型：其权重未发布，并且它只出现在一项测试中。Qwen3-4B 是将在我们自己的 GPU 上、在一台服务器后面运行的模型。
 
 ```{.python .input #api-config}
 %%tab pytorch
@@ -140,13 +94,7 @@ print(f'mode {API_MODE}, cost cap {COST_CAP_USD} USD, local server '
       f'{"live" if LOCAL_LIVE else "replayed"}')
 ```
 
-The cell reports that it replays. Two tables come before the first request,
-and the first of them answers a question: what does a router know about its
-providers? It publishes a *listing*, a table with one row for each provider
-of a model. A row gives the context length, the prices and the request
-fields that the provider says it supports, and most rows give the precision
-of the served weights. The next cell prints the rows of our three pinned
-providers from a snapshot that was taken during the recording.
+该单元格报告它在回放。第一个请求之前有两张表，其中第一张回答一个问题：路由器对其提供商知道什么？它发布一份*清单*（listing），一张对一个模型的每一家提供商各有一行的表。一行给出上下文（context）长度、价格，以及提供商声称支持的请求字段，大多数行还给出所服务权重的精度。下一个单元格从录制期间取得的一份快照中，打印我们三家钉扎提供商的行。
 
 ```{.python .input #api-listing}
 %%tab pytorch
@@ -171,27 +119,11 @@ print(f'listing retrieved {LISTING["retrieved"]}; prices in USD per million '
 print(pd.DataFrame(rows).to_string(index=False))
 ```
 
-Prices are in dollars per million tokens, and a generated token costs four
-to nine times as much as a prompt token. The ratio has a reason that we know
-from decoding: the whole prompt passes through the model in one parallel
-step, while every generated token needs a step of its own. The column
-`cached` is a much lower price for prompt tokens at the start of a request
-that repeat the start of an earlier one. The provider has kept the keys and
-values of that prefix, the key-value cache again, and need not compute them
-a second time. The last four columns are claims, which we shall test. All of
-these numbers are dated, since a listing changes without notice.
+价格以每百万词元的美元计，一个生成词元的成本是一个提示词元的四到九倍。这个比率有一个我们从解码（decoding）中知道的原因：整个提示在一次并行步中通过模型，而每一个生成词元都需要它自己的一步。列 `cached` 是对请求开头那些重复先前请求开头的提示词元的低得多的价格。提供商保留了该前缀的键（key）和值（value），又是键值缓存（key–value cache），不必第二次计算它们。最后四列是主张，我们将检验它们。所有这些数字都带日期，因为清单会不经通知就改变。
 
-The suffix `fp8` in the provider column says that both pinned providers
-serve 8-bit weights. For Qwen3.8-27B that is half the precision of the
-release, which is in bf16. The flagship was released at low precision in
-the first place, one part of its weights in 8 bits and the larger part
-in 4.
+提供商列中的后缀 `fp8` 说明两家钉扎提供商都以 8 位权重服务。对 Qwen3.8-27B，那是发布版精度的一半，发布版是 bf16。旗舰一开始就以低精度发布，其权重的一部分是 8 位，更大的一部分是 4 位。
 
-Why not download these models, as before? The next cell multiplies each
-parameter count by 2 bytes (bf16), 1 byte (fp8) and half a byte (4 bits), as
-if all weights of a model had one precision. It reports the highest of the
-three that fits one 24 GB card and servers with eight GPUs of 40 GB or
-80 GB.
+为什么不像以前那样下载这些模型？下一个单元格把每个参数计数分别乘以 2 字节（bf16）、1 字节（fp8）和半字节（4 位），仿佛一个模型的全部权重都是同一种精度。它报告三者中能装进一块 24 GB 卡、以及装进配有八块 40 GB 或 80 GB GPU 的服务器的最高精度。
 
 ```{.python .input #api-weights-arith}
 %%tab pytorch
@@ -211,20 +143,11 @@ for m in (FLAGSHIP, SECOND, LOCAL):
 print(pd.DataFrame(rows).round(1).to_string(index=False))
 ```
 
-At four bits per weight the flagship still needs 382 GB, and its release,
-with part of the weights in eight bits, needs more. Only the server with
-eight 80 GB cards can hold it, and that is before a byte is spent on the
-key-value cache. Qwen3.8-27B is another matter. At four bits it would fit
-our 24 GB card, and we could indeed have run it ourselves. We call it
-through a provider all the same, because Experiment 2 needs a second hosted
-model, at a second company, to compare prices. Qwen3-4B fits the card in
-bf16, which makes it our local model.
+在每个权重四位时，旗舰仍需要 382 GB，而其发布版——部分权重为八位——需要更多。只有配有八块 80 GB 卡的服务器能容纳它，而这还是在为键值缓存花掉一个字节之前。Qwen3.8-27B 则是另一回事。在四位时它会装进我们的 24 GB 卡，我们确实本可以自己运行它。我们仍然通过提供商调用它，因为实验 2 需要第二个托管模型、在第二家公司，以比较价格。Qwen3-4B 以 bf16 装进这块卡，这使它成为我们的本地模型。
 
-### Requests and Responses
+### 请求与响应（Requests and Responses）
 
-A chat-completions request is a JSON object sent by HTTP `POST`. The first
-request of this section reads as follows, apart from two fields that only
-the router understands and to which we shall come.
+聊天补全请求是通过 HTTP `POST` 发送的一个 JSON 对象。本节的第一个请求读起来如下，除了两个只有路由器理解、我们稍后会谈到的字段。
 
 ```json
 {"model": "deepseek/deepseek-v4.1-flash-1017",
@@ -235,26 +158,11 @@ the router understands and to which we shall come.
  "max_tokens": 512}
 ```
 
-The field `messages` holds the conversation as a list of roles and contents,
-the structure that we passed to a chat template in
-:numref:`sec_lm_prompting`. Here the server applies the template, so the
-client never sees the tokens that the model reads. Most other fields set the
-sampler of :numref:`sec_decoding`. The fields `temperature` and `top_p`
-shape the distribution from which a token is drawn, `max_tokens` bounds the
-length of the reply, `stop` lists strings at which the reply ends, and
-`seed` asks for a draw that can be repeated. Newer servers also accept the
-bound on the length under the name `max_completion_tokens`.
+字段 `messages` 把对话保存为角色与内容的列表，也就是我们在 :numref:`sec_lm_prompting` 中传给聊天模板（chat template）的那种结构。这里由服务器应用模板，因此客户端永远看不到模型所读的词元。其余大多数数字段设定 :numref:`sec_decoding` 的采样器（sampler）。字段 `temperature` 和 `top_p` 塑造从中抽取一个词元的分布，`max_tokens` 限定回复的长度，`stop` 列出回复在何处结束的字符串，`seed` 请求一次可以重复的抽取。较新的服务器也以名称 `max_completion_tokens` 接受长度上限。
 
-A few fields request extras. `logprobs` asks for the log-probabilities of
-the generated tokens, `response_format` for output that follows a JSON
-schema, `n` for several alternative replies to one request, and `stream` for
-the reply in pieces, called chunks, as it is generated.
+少数几个字段请求额外内容。`logprobs` 请求生成词元的对数概率（log-probabilities），`response_format` 请求遵循 JSON 模式的输出，`n` 请求对一个请求的若干条备选回复，`stream` 请求在生成过程中以称为块（chunk）的片段返回回复。
 
-The question in this request is the first of our GSM8K test problems, the
-grade-school word problems with a number as the answer that we scored in
-:numref:`sec_lm_scoring`. The client that the next cell creates may spend
-the fraction `share` of the recording's cost cap, and it switches off a
-feature called reasoning, to which we come in a moment.
+这个请求中的问题是我们 GSM8K 测试题的第一道，也就是我们在 :numref:`sec_lm_scoring` 中打过分的、答案为数字的小学文字题。下一个单元格创建的客户端可以花费录制费用上限的份额 `share`，并且它关闭一项称为推理（reasoning）的功能，我们马上会谈到。
 
 ```{.python .input #api-first-call}
 %%tab pytorch
@@ -281,8 +189,7 @@ print(f'{u["cost"]:.6f} USD billed, {d2l.api_cost(u, flagship.price):.6f} '
       f'USD from the listing')
 ```
 
-The cell prints the text of the reply and a few numbers from the response,
-which is again a JSON object. Abridged to the fields that we use, it reads
+该单元格打印回复的文本，以及来自响应的几个数字，响应又是一个 JSON 对象。缩到我们所使用的字段，它读作
 
 ```json
 {"model": "deepseek/deepseek-v4.1-flash-1017",
@@ -294,30 +201,11 @@ which is again a JSON object. Abridged to the fields that we use, it reads
            "cost": 0.000084}}
 ```
 
-The reply sits in a list called `choices`, which has one entry unless the
-request asked for more with `n`. The most important part is the `usage`
-block: 36 prompt tokens, 118 completion tokens and, an addition of this
-router, the cost in dollars. The client cannot check these counts itself. It
-never sees the rendered prompt, and for a closed model it has no tokenizer
-either. With the released tokenizer of an open model we could count our own
-words, and we still would not know what the server wrote around them. The
-`usage` block is therefore the only record of what was processed and the
-basis of the bill, here less than a hundredth of a cent.
+回复位于名为 `choices` 的列表中，除非请求用 `n` 要求更多，否则该列表只有一项。最重要的部分是 `usage` 块：36 个提示词元、118 个补全词元（completion tokens），以及——这是该路由器的一项添加——以美元计的成本。客户端无法自己核对这些计数。它永远看不到渲染后的提示，对闭源模型它也没有分词器（tokenizer）。有了开放模型已发布的分词器，我们可以数自己的词，但我们仍然不知道服务器在它们周围写了什么。因此 `usage` 块是所处理内容的唯一记录，也是账单的依据，这里不到百分之一美分。
 
-The other fields are quickly told. The field `finish_reason` says why
-generation ended: `stop` at the end-of-sequence token, `length` at
-`max_tokens`. The field `model` names the model that served the request, and
-the router adds the provider. A field `system_fingerprint` is meant to
-identify the serving configuration, and it came back empty in every response
-of our recording. The answer, 400, is correct.
+其他字段很快就能说完。字段 `finish_reason` 说明生成为何结束：在序列结束词元处为 `stop`，在 `max_tokens` 处为 `length`。字段 `model` 点名服务该请求的模型，路由器则加上提供商。字段 `system_fingerprint` 本意是标识服务配置，而在我们录制的每一个响应里它都返回为空。答案 400 是正确的。
 
-In :numref:`sec_lm_scoring` we let Qwen3 think before it answered, inside a
-think block that we could read and count. Many hosted models *reason* in the
-same way, and a service treats that text as output: it bills it as
-completion tokens and counts it against `max_tokens`. This sets a trap.
-Qwen3.8-27B reasons unless it is told not to. Of our 100 test problems we
-send it the one with the longest reference solution, with a budget of 64
-tokens, and then again with reasoning switched off and a budget of 1,024.
+在 :numref:`sec_lm_scoring` 中，我们让 Qwen3 在回答之前思考，写在一个我们可以阅读和计数的思考块里。许多托管模型以同样方式*推理*（reason），而服务把那段文本当作输出：它按补全词元计费，并把它计入 `max_tokens`。这设下了一个陷阱。Qwen3.8-27B 除非被告知不要推理，否则就会推理。在我们的 100 道测试题中，我们给它发送参考解答最长的那一道，预算为 64 个词元，然后再发一次，关闭推理并把预算设为 1,024。
 
 ```{.python .input #api-reasoning-trap}
 %%tab pytorch
@@ -344,31 +232,13 @@ assert not u['reasoning_tokens']
 assert answer.finish_reason == 'stop', 'thinking off did not finish either'
 ```
 
-The first reply is empty. All 64 completion tokens were reasoning tokens,
-and the budget ran out before the answer began. The response does return the
-reasoning, 258 characters of it in a field of its own, but no answer. An
-empty reply that ends with `length` and has as many reasoning tokens as
-completion tokens is the signature of this failure. With reasoning off the
-model writes 871 tokens and ends on the correct answer.
+第一条回复是空的。全部 64 个补全词元都是推理词元，预算在答案开始之前就用完了。响应确实返回了推理，在它自己的字段里有 258 个字符，但没有答案。一条以 `length` 结束、且推理词元数等于补全词元数的空回复，就是这种失败的特征。关闭推理后，模型写出 871 个词元，并以正确答案结束。
 
-The cell prints the last line of that reply and not an extracted answer, for
-a reason that is worth knowing. The reply uses `####` for its Markdown
-headings, and the extractor of :numref:`sec_lm_scoring`, which takes the
-first number after the last `####`, would have returned 96,000, a number
-under the last such heading. The extractor expects a format, and this
-request showed the model none.
+该单元格打印那条回复的最后一行，而不是提取出的答案，原因值得知道。回复用 `####` 作为其 Markdown 标题，而 :numref:`sec_lm_scoring` 的提取器取最后一个 `####` 之后的第一个数字，会返回 96,000，即最后一个这类标题下的一个数。提取器期望一种格式，而这个请求没有向模型展示任何格式。
 
-The three numbered experiments of this section all run with reasoning off,
-so that every arm answers in the same mode and every token that we pay for
-is one that we can read. Each of them asserts that no response contains
-reasoning.
+本节的三个编号实验全部在关闭推理的情况下运行，以便每一实验臂（arm）都以同一模式作答，并且我们为之付费的每一个词元都是我们能读到的。每一个实验都断言没有响应包含推理。
 
-Services that reason usually provide a dial as well, on OpenRouter the field
-`reasoning` with an `effort` of `low`, `medium` or `high`. We try it on the
-flagship, with the five of our 100 problems that have the longest reference
-solutions. The fifteen requests go out together through `d2l.chat_batch`, a
-helper that :numref:`subsec_lm_api_client` shows, and the word `await` in
-front of it waits until all of them have returned.
+会推理的服务通常还提供一个旋钮，在 OpenRouter 上是字段 `reasoning`，其 `effort` 为 `low`、`medium` 或 `high`。我们在旗舰上试它，用我们 100 道题中参考解答最长的五道。十五个请求通过 `d2l.chat_batch` 一起发出，这是 :numref:`subsec_lm_api_client` 展示的辅助函数，它前面的词 `await` 等到它们全部返回。
 
 ```{.python .input #api-effort}
 %%tab pytorch
@@ -399,44 +269,15 @@ for i, j in ((0, 1), (1, 2), (0, 2)):  # paired, problem by problem
           f'{(paired[j] > paired[i]).sum()} of 5 problems')
 ```
 
-The dial is a request, and the model decides what to make of it. At `high`
-the flagship spent more reasoning tokens than at either other setting on
-each of the five problems: in the median about one and a half times as many,
-at nearly 40% more cost than `low`. The settings `low` and `medium` could
-not be told apart. Their medians lie within a few tokens of each other, and
-`low` spent more than `medium` on three of the five problems. The response
-has the same fields at every setting, and only the token counts in `usage`
-show what the dial did. Five problems make an anecdote, of course, and the
-cell says nothing about accuracy.
+旋钮是一项请求，模型决定如何对待它。在 `high` 时，旗舰在五道题的每一道上花费的推理词元都多于另外两种设置：中位数大约是一点五倍，成本比 `low` 高出近 40%。设置 `low` 与 `medium` 无法区分。它们的中位数相差几个词元，并且在五道题中的三道上 `low` 花费多于 `medium`。响应在每一种设置下都有相同的字段，只有 `usage` 中的词元计数显示旋钮做了什么。五道题当然只构成一则轶事，该单元格对准确率（accuracy）什么也没说。
 
-### Endpoints and Their Fields
+### 端点及其字段（Endpoints and Their Fields）
 
-Providers, routers and local servers all accept the protocol. An address at
-which a server accepts it is called an *endpoint*. The router's is
-`https://openrouter.ai/api/v1`, its *base URL*, to which the client appends
-a path: `/chat/completions` for a request, `/models` for the list of models
-that the endpoint offers. One client class therefore reaches every model of
-this section, and to move from one endpoint to another it changes two
-strings, the base URL and the model name.
+提供商、路由器和本地服务器都接受该协议。服务器接受它的地址称为*端点*（endpoint）。路由器的端点是 `https://openrouter.ai/api/v1`，即其*基址*（base URL），客户端在其后追加路径：请求用 `/chat/completions`，端点所提供的模型列表用 `/models`。因此一个客户端类就能到达本节的每一个模型，要从一个端点转到另一个，它只改两个字符串：基址和模型名称。
 
-Our local endpoint is `transformers serve`, the server that comes with the
-Transformers library. We start it with *continuous batching*: the server
-does not wait for a batch to finish, and admits a new request into the
-running batch between two decoding steps. It serves Qwen3-4B and not a model
-of the newer Qwen3.5 family that earlier sections used. Transformers'
-continuous batching has no cache for the recurrent layers that Qwen3.5
-mixes with its attention layers (:numref:`sec_lm_hf_models`), and the
-server would run such a model one request at a time. Programs that
-serve models are called serving engines, and :numref:`chap_lm_serving`
-treats them in their own right. Here the server is only an object to
-measure.
+我们的本地端点是 `transformers serve`，随 Transformers 库附带的服务器。我们以*连续批量*（continuous batching）启动它：服务器不等一个批量（batch）结束，而是在两个解码步之间把新请求接纳进正在运行的批量。它服务 Qwen3-4B，而不是先前各节所用的较新 Qwen3.5 家族的模型。Transformers 的连续批量没有缓存，用于 Qwen3.5 与其注意力（attention）层混合的循环层（:numref:`sec_lm_hf_models`），服务器会一次只运行这样一个模型的一个请求。服务模型的程序称为服务引擎（serving engine），:numref:`chap_lm_serving` 专门讨论它们。这里服务器只是一个待测量的对象。
 
-One flag deserves attention now: `--cb-max-memory-percent 0.2` gives the
-server's key-value cache at most a fifth of the card's free memory. Left to
-itself the server would claim most of that memory. A fifth leaves the card
-room to spare, and it has a consequence that we shall meet again. A server
-can decode only as many sequences at once as its cache has room for, so this
-budget bounds the capacity that Experiment 1 will measure.
+有一个标志现在值得注意：`--cb-max-memory-percent 0.2` 把服务器的键值缓存至多给到这块卡空闲内存的五分之一。若放任不管，服务器会占用那块内存的大部分。五分之一给这块卡留下余地，并且它有一个我们还会再遇到的后果。服务器一次能解码的序列数，只能多到其缓存有空间容纳的程度，因此这项预算限定了实验 1 将测量的容量。
 
 ```{.python .input #api-local-start}
 %%tab pytorch
@@ -471,23 +312,11 @@ def local(cache, mode=LOCAL_MODE):
                                default_params=NO_THINK_LOCAL))
 ```
 
-On this page the server does not start: its responses were recorded like
-all the others.
+在本页上服务器并不启动：它的响应像所有其他响应一样被录制了。
 
-That every endpoint accepts a request does not mean that every endpoint does
-the same thing with it. We make the router refuse what it can: we forbid
-fallbacks to other providers and set `require_parameters`, so that a request
-fails unless the pinned provider lists every field in it. That still leaves
-the provider that lists a field and ignores it. The only defense is to test
-each field by its effect.
+每个端点都接受请求，并不意味着每个端点都对它做同样的事。我们让路由器拒绝它能拒绝的：我们禁止回退到其他提供商，并设置 `require_parameters`，使得除非钉扎提供商列出请求中的每一个字段，否则请求失败。这仍然留下那种列出某个字段却忽略它的提供商。唯一的防御是按效果检验每一个字段。
 
-The next cell writes out two such *detection rules*. The field `seed` is
-honoured if two requests with seed 7 return the same text and a third with
-seed 8 returns a different one. The three requests sample at temperature 1
-wherever the endpoint accepts a temperature, because at temperature 0
-nothing is drawn and a seed has nothing to fix. The field `stop=['5']` is
-honoured if a request to count from 1 to 10 returns a 4 and no 5. The rules
-in the library follow the same pattern.
+下一个单元格写出两条这样的*检测规则*（detection rules）。若两个带随机种子（seed）7 的请求返回同一文本，而第三个带随机种子 8 的请求返回不同文本，则字段 `seed` 被遵守。这三个请求在端点接受温度（temperature）之处都以温度 1 采样，因为在温度 0 时什么也不抽取，随机种子没有可固定的东西。若一个从 1 数到 10 的请求返回 4 而不返回 5，则字段 `stop=['5']` 被遵守。库中的规则遵循同一模式。
 
 ```{.python .input #api-probe}
 %%tab pytorch
@@ -528,15 +357,7 @@ if API_MODE != 'replay':  # replay reads the committed table
         rules={'seed': seed_honoured, 'stop': stop_honoured})
 ```
 
-The table of verdicts has one column per endpoint, named by its model:
-`flagship` is DeepSeek-V4.1-Flash at Novita, `Qwen3.8-27B` is served by
-Parasail, `gpt-5-nano` by OpenAI, and `local` is our own server. Three
-verdicts fill most cells. *Rejected* means an error status, *ignored* that
-the request succeeded and the rule failed, and *honoured* that the rule
-held. Two more mark half-answers: *partial*, where the endpoint did part of
-what the field asked, and *inconsistent*, where the response contradicts
-itself. Most rows are named by the field that they send, and we explain the
-others as we come to them.
+裁决表每个端点一列，以模型命名：`flagship` 是 Novita 上的 DeepSeek-V4.1-Flash，`Qwen3.8-27B` 由 Parasail 服务，`gpt-5-nano` 由 OpenAI 服务，`local` 是我们自己的服务器。三种裁决填满大多数单元格。*已拒绝*（rejected）表示错误状态，*已忽略*（ignored）表示请求成功而规则失败，*已遵守*（honoured）表示规则成立。另外两种标记半答案：*部分*（partial），端点做了该字段所要求的一部分；以及*不一致*（inconsistent），响应自相矛盾。大多数行以它们发送的字段命名，其余的我们在遇到时再解释。
 
 ```{.python .input #api-probe-table}
 %%tab pytorch
@@ -561,79 +382,28 @@ LOCAL_BATCHES = batching.status != 'serialized'
 print(f'local server: {batching.status} ({batching.evidence})')
 ```
 
-Read the `seed` row first. All three hosted endpoints list `seed`, and none
-of the three returned the same text for the same seed. The rule cannot tell
-whether a provider dropped the seed or applied it to logits that differ from
-one request to the next, which Experiment 3 will show they do. For a client
-the two come to the same thing.
+先读 `seed` 行。三个托管端点都列出 `seed`，三者都没有对同一随机种子返回同一文本。该规则无法分辨提供商是丢掉了随机种子，还是把它施加到了一次请求到下一次请求会不同的 logit 上，而实验 3 将表明它们确实不同。对客户端来说，二者归结为同一件事。
 
-The flagship's provider lists log-probabilities and returned them for only
-part of the reply. No endpoint returned two choices for `n=2`. The row
-`prompt log-probabilities` sends two fields that are not in the protocol and
-that some servers add, and no endpoint answered them with the
-log-probabilities of a prompt.
+旗舰的提供商列出对数概率，却只为回复的一部分返回了它们。没有端点为 `n=2` 返回两个选择。行 `prompt log-probabilities` 发送两个不在协议中、而某些服务器会添加的字段，没有端点用一条提示的对数概率回答它们。
 
-Now read down the column `local`. Our own server is the least obliging of
-the four: it honours the seed and the thinking switch, and it ignores
-`stop`, `logprobs`, `response_format`, `n=2` and the token cap. Having the
-weights on our own card is no help as long as we speak to them through a
-server that somebody else wrote. What a field does is decided by the program
-that answers.
+现在沿列 `local` 往下读。我们自己的服务器是四者中最不配合的：它遵守随机种子和思考开关，却忽略 `stop`、`logprobs`、`response_format`、`n=2` 和词元上限。只要我们通过别人写的服务器与它们对话，权重在我们自己的卡上并无帮助。一个字段做什么，由作答的程序决定。
 
-The remaining rows need less attention. The row `thinking switch` turns
-reasoning on and off, and `stream usage` asks a streamed reply to end with
-its `usage` block. The row `/v1/models` asks the endpoint to list its
-models. It reads *ignored* for the local server, which builds its list from
-the branches in the Hugging Face cache, where a model that was downloaded at
-a pinned commit, like ours, has none. The server serves a model that it does
-not list. The last row sends four requests at once. It reads *batched* if
-the slowest of them took less than twice as long as a single request, and
-*rate-limited* if the endpoint answered with the status 429, "too many
-requests". Three endpoints batched the four requests. The provider of
-Qwen3.8-27B answered with 429s, and the client retried until every request
-had succeeded.
+其余各行需要较少注意。行 `thinking switch` 打开和关闭推理，`stream usage` 要求流式回复以其 `usage` 块结束。行 `/v1/models` 要求端点列出其模型。它对本地服务器读作*已忽略*，该服务器从其 Hugging Face 缓存中的分支构建列表，而像我们这样在钉扎提交处下载的模型没有分支。服务器服务一个它并不列出的模型。最后一行一次发送四个请求。若其中最慢的一个所用时间不到单个请求的两倍，它读作*已组批*（batched）；若端点以状态 429、“请求过多”作答，它读作*已限流*（rate-limited）。三个端点把四个请求组了批。Qwen3.8-27B 的提供商以 429 作答，客户端重试直到每个请求都成功。
 
-Two columns hold details that a first reading can skip. All three rejections
-in the column of the closed model came from the router. It refused
-`logprobs` and `stop` because the listing of this model lacks both fields
-and we had set `require_parameters`, and it refused the switch that turns
-reasoning off because it marks reasoning as mandatory for this model. The
-*inconsistent* in the same column is stranger. Under a cap of 16 completion
-tokens the `usage` block reported more reasoning tokens than completion
-tokens. Our statement that reasoning tokens are counted inside completion
-tokens is therefore limited to the endpoints of our experiments.
+有两列装着第一次阅读可以跳过的细节。闭源模型那一列中的三次拒绝全部来自路由器。它拒绝 `logprobs` 和 `stop`，因为该模型的清单缺少这两个字段，而我们设置了 `require_parameters`；它拒绝关闭推理的开关，因为它把推理标记为对该模型是强制的。同一列中的*不一致*更奇怪。在 16 个补全词元的上限下，`usage` 块报告的推理词元多于补全词元。因此我们关于推理词元计入补全词元之内的陈述，仅限于我们实验的那些端点。
 
-The last column compares the local server with its own source code, which
-keeps a list of request fields that the server accepts and does not act on.
-The server agrees with that list in all rows but two. It ignores `stop`,
-which is not on the list, and it honours `stream usage` although
-`stream_options` is on it, because it sends `usage` with the last chunk of
-every stream, asked or not. A declaration in the source is a claim, like a
-row in a listing.
+最后一列把本地服务器与它自己的源码相比较，源码保存一份服务器接受却不据以行动的请求字段列表。除两行外，服务器与该列表一致。它忽略 `stop`，而 `stop` 不在列表上；它遵守 `stream usage`，尽管 `stream_options` 在列表上，因为它把 `usage` 随每一条流的最后一块发出，无论是否被要求。源码中的声明是一项主张，就像清单中的一行。
 
-A table like this one is a snapshot of a single day, and it is cheap. The
-two open-weight columns cost less than a cent together. Make one before any
-experiment that relies on a field.
+像这样一张表是单独一天的快照，并且它很便宜。两个开放权重列合起来花费不到一美分。在任何依赖某个字段的实验之前，先做一张。
 
-## A Measuring Client
+## 测量客户端（A Measuring Client）
 :label:`subsec_lm_api_client`
 
-### Records, Replays and Cost
+### 记录、回放与成本（Records, Replays and Cost）
 
-Every call so far went through one class, `d2l.ChatAPI`. Its plumbing is in
-the library, and the methods that carry ideas are shown here. The first idea
-is the record. A response from a service cannot be recomputed, so the client
-appends each one to a file and looks there before it sends anything. The
-lookup key is a hash of the request, and the design lies in what enters it.
+到目前为止的每一次调用都经过一个类 `d2l.ChatAPI`。它的管线在库里，承载想法的方法在这里展示。第一个想法是记录。来自服务的响应无法重新计算，因此客户端把每一个追加到文件，并在发送任何东西之前先到那里查找。查找键是请求的哈希，设计在于什么进入这个哈希。
 
-Every field that can change the response must be in the hash: the host, the
-model, the messages, the sampling and format fields, and the routing fields,
-since a different provider is a different service. If one is missing, the
-cache silently returns a stale answer to a changed question. Nothing secret
-may be in the hash, which excludes the headers with the API key. The key has
-a second reason to stay out: with it, a reader who has another key, or none
-at all, would miss every entry. Nor does the hash hold anything that leaves
-the response unchanged, such as the choice of streaming.
+每一个能改变响应的字段都必须在哈希里：主机、模型、消息、采样与格式字段，以及路由字段，因为不同的提供商就是不同的服务。若缺了一个，缓存就会对一个已改变的问题静默返回过期答案。任何秘密都不得进入哈希，这就排除了带 API 密钥的头部。密钥还有第二个理由留在外面：有了它，持有另一把密钥、或根本没有密钥的读者会错过每一个条目。哈希也不保存任何使响应保持不变的东西，例如是否流式传输的选择。
 
 ```{.python .input #api-request-hash}
 %%tab pytorch
@@ -655,10 +425,7 @@ def request_hash(base_url, model, messages, params, replica=0):
     return hashlib.sha256(blob.encode('utf-8')).hexdigest()
 ```
 
-One part of the key exists only on the client, the number `replica`. Without
-it two identical requests would share one cache entry, and we shall soon
-want twenty answers to one question. Which of the five variations in the
-next cell should change the hash?
+键的一部分只存在于客户端，即数字 `replica`。没有它，两个相同的请求会共享一个缓存条目，而我们很快就会想要一个问题的二十个答案。下一个单元格中的五种变化，哪些应当改变哈希？
 
 ```{.python .input #api-hash-demo}
 %%tab pytorch
@@ -682,22 +449,11 @@ for name, (u, p, replica) in variants.items():
     print(f'{name:18s}', request_hash(u, model, messages, p, replica)[:12])
 ```
 
-Streaming and a different API key leave the hash unchanged. A replica
-number, a seed and a provider each change it.
+流式传输和另一把 API 密钥使哈希保持不变。副本编号、随机种子和提供商各自改变它。
 
-The client uses the cache in one of three modes. In mode `replay` a miss
-raises an error, so a page that replays can never reach the network. Mode
-`record` sends only what is missing, and mode `live` always sends. A replay
-returns one recorded draw from the service. It makes this page reproducible,
-and it does not make the service deterministic, as we shall see.
+客户端以三种模式之一使用缓存。在模式 `replay` 中，未命中会引发错误，因此回放的页面永远无法到达网络。模式 `record` 只发送缺失的内容，模式 `live` 总是发送。一次回放返回从服务录下的一次抽取。它使本页可复现，并且它并不使服务变成确定性的，我们将会看到。
 
-The second idea is that cost is arithmetic on `usage`. A provider charges
-per token at up to three rates, in dollars per million tokens:
-$r_\textrm{in}$ for prompt tokens, $r_\textrm{out}$ for completion tokens,
-and the lower rate $r_\textrm{cache}$ for the prompt tokens of a prefix that
-is still in its *prompt cache* from an earlier request. A response with
-$n_\textrm{in}$ prompt tokens, of which $n_\textrm{cache}$ were cached, and
-$n_\textrm{out}$ completion tokens costs
+第二个想法是成本是对 `usage` 的算术。提供商按词元以至多三种费率收费，单位是每百万词元的美元：提示词元为 $r_\textrm{in}$，补全词元为 $r_\textrm{out}$，以及对仍留在其来自先前请求的*提示缓存*（prompt cache）中的前缀提示词元的较低费率 $r_\textrm{cache}$。一个有 $n_\textrm{in}$ 个提示词元、其中 $n_\textrm{cache}$ 个被缓存、以及 $n_\textrm{out}$ 个补全词元的响应，花费
 
 $$
 \frac{(n_\textrm{in} - n_\textrm{cache})\, r_\textrm{in}
@@ -706,11 +462,7 @@ $$
 $$
 :eqlabel:`eq_lm_api_cost`
 
-dollars. Reasoning tokens need no term of their own, because they are part
-of $n_\textrm{out}$. For the first response of this section, with 36 prompt
-tokens, none of them cached, and 118 completion tokens, Novita's rates of
-0.165 and 0.66 dollars per million tokens give 0.000084 dollars, the amount
-that the router billed.
+美元。推理词元不需要自己的项，因为它们是 $n_\textrm{out}$ 的一部分。对本节的第一个响应，36 个提示词元、其中没有被缓存的、以及 118 个补全词元，Novita 每百万词元 0.165 和 0.66 美元的费率给出 0.000084 美元，即路由器所计的金额。
 
 ```{.python .input #api-price}
 %%tab pytorch
@@ -734,11 +486,7 @@ def api_cost(usage, price):
     return ((p - c) * price.input + c * cached + o * price.output) / price.per
 ```
 
-Round numbers are easier to check by hand. At the same rates, a response
-with 1,000 prompt tokens and 300 completion tokens should cost
-$0.000165 + 0.000198 = 0.000363$ dollars. The next cell checks this. It then
-asks the listing what a second provider, DeepSeek itself, charges for the
-same model at 02:00 and at 12:00 UTC of one Thursday.
+整数更容易用手核对。在同样的费率下，一个有 1,000 个提示词元和 300 个补全词元的响应应当花费 $0.000165 + 0.000198 = 0.000363$ 美元。下一个单元格核对此事。然后它询问清单：第二家提供商，即 DeepSeek 自己，在某个星期四 UTC 的 02:00 和 12:00 对同一模型收取多少。
 
 ```{.python .input #api-cost-example}
 %%tab pytorch
@@ -757,31 +505,15 @@ for hour in (2, 12):  # a Thursday, inside and outside a peak window
           f'{price.output:.3f} out')
 ```
 
-At two in the morning, UTC, DeepSeek's own endpoint lists twice its noon
-price. That hour is ten in the morning in Beijing, and the listing doubles
-the price for the working hours of a Chinese weekday. A cost therefore needs
-the hour of the request as well as the day.
+在 UTC 凌晨两点，DeepSeek 自己的端点列出其正午价格的两倍。那个时刻是北京时间上午十点，清单为中国工作日的工作时段把价格加倍。因此一项成本既需要请求的日期，也需要请求的时刻。
 
-Since the cost of a request can be bounded before it is sent, the client
-also enforces a budget. Before each live call it reserves the worst case,
-one prompt token per byte of the request plus `max_tokens` completion
-tokens, and it refuses to send when the reservation would cross the cap.
+由于请求的成本可以在发送之前被界定，客户端还强制执行预算。在每一次实时调用之前，它预留最坏情形：请求的每个字节一个提示词元，加上 `max_tokens` 个补全词元；当预留会越过上限时，它拒绝发送。
 
-### Retries and Full-Jitter Backoff
+### 重试与全抖动退避（Retries and Full-Jitter Backoff）
 
-A service fails in ways that a local model does not. Connections drop,
-requests time out, and a busy provider answers with the status 429,
-sometimes with a header `Retry-After` that says how long to wait. The client
-should retry these failures, but not a malformed request or a bad key (the
-statuses 400 and 401), which would fail forever. How long should it wait?
+服务会以本地模型不会的方式失败。连接断开，请求超时，繁忙的提供商以状态 429 作答，有时还带一个说明要等多久的头部 `Retry-After`。客户端应当重试这些失败，但不应当重试格式错误的请求或坏密钥（状态 400 和 401），它们会永远失败。它应当等多久？
 
-The standard answer is *exponential backoff*: after the failed attempt $a$,
-counted from 0, wait for the time $d_a = \min(d_{\max}, b\,2^a)$, with a
-base $b$ and a cap $d_{\max}$. Every failure doubles the wait. But consider
-many clients that fail at the same moment. If each of them waits $d_a$,
-they all return together and fail together again. *Full jitter*
-:cite:`Brooker.2015` breaks the tie: each client sleeps for a time drawn
-uniformly from $[0, d_a]$.
+标准答案是*指数退避*（exponential backoff）：在从 0 计数的失败尝试 $a$ 之后，等待时间 $d_a = \min(d_{\max}, b\,2^a)$，其中有基数 $b$ 和上限 $d_{\max}$。每一次失败都使等待加倍。但考虑许多在同一时刻失败的客户端。若它们每一个都等待 $d_a$，它们会一起返回并再次一起失败。*全抖动*（full jitter）:cite:`Brooker.2015` 打破这种同步：每个客户端睡眠一段从 $[0, d_a]$ 均匀抽取的时间。
 
 ```{.python .input #api-backoff}
 %%tab pytorch
@@ -794,34 +526,16 @@ def backoff_delay(attempt, base=1.0, cap=60.0, rng=None, retry_after=None):
     return max(retry_after or 0, rng.uniform(0, min(cap, base * 2**attempt)))
 ```
 
-A uniform draw from $[0, d_a]$ has mean $d_a/2$. Suppose that each attempt
-fails independently with probability $p$. This is the bold assumption of the
-calculation, since a provider that has just rejected a request will probably
-reject the next one as well, and we shall drop it shortly. The client sleeps
-after attempt $a$ only if the attempts $0, \ldots, a$ all failed, which has
-probability $p^{a+1}$. With at most $K$ retries the expected total sleep is
-therefore
+从 $[0, d_a]$ 的均匀抽取均值为 $d_a/2$。假定每次尝试以概率 $p$ 独立失败。这是计算的大胆假设，因为刚刚拒绝过一个请求的提供商很可能也会拒绝下一个，我们很快会丢掉它。客户端仅当尝试 $0, \ldots, a$ 全部失败时才在尝试 $a$ 之后睡眠，其概率为 $p^{a+1}$。在至多 $K$ 次重试下，期望总睡眠因此是
 
 $$
 \mathbb{E}[S] = \sum_{a=0}^{K-1} p^{a+1}\, \frac{d_a}{2}.
 $$
 :eqlabel:`eq_lm_backoff_wait`
 
-Take $b = 1$ s and $d_{\max} = 60$ s. A client that fails six times in a row
-sleeps $(1 + 2 + 4 + 8 + 16 + 32)/2 = 31.5$ s on average, against 63 s
-without jitter. With $p = 0.3$ and $K = 6$ the terms are
-$0.15, 0.09, 0.054, \ldots$, each 0.6 times the one before, and they sum to
-0.3575 s. In words: even when three attempts in ten fail, retrying costs a
-request about a third of a second on average. Backoff is cheap as long as
-failure is the exception.
+取 $b = 1$ s 和 $d_{\max} = 60$ s。连续失败六次的客户端平均睡眠 $(1 + 2 + 4 + 8 + 16 + 32)/2 = 31.5$ s，而无抖动时为 63 s。在 $p = 0.3$ 和 $K = 6$ 时，各项是 $0.15, 0.09, 0.054, \ldots$，每一项是前一项的 0.6 倍，它们的和为 0.3575 s。用话说：即使十次尝试中有三次失败，重试平均也只让一个请求花费大约三分之一秒。只要失败是例外，退避就很便宜。
 
-The method `achat` puts the parts in order: the cache lookup, the cost
-reservation, then the retry loop. It is an `async` function, the first in
-this book. Python suspends such a function at every `await`, here while it
-sleeps or waits for the network, and runs other pending calls in the
-meantime, all in one thread. This is how a single notebook cell keeps
-dozens of requests in flight. A caller writes `await` in front of the call
-to wait for its result, and a notebook cell may do so directly.
+方法 `achat` 把各部分按顺序放好：缓存查找、成本预留，然后是重试循环。它是一个 `async` 函数，本书中的第一个。Python 在每一个 `await` 处挂起这样的函数，这里是在它睡眠或等待网络时，并在此期间运行其他待处理的调用，全部在一个线程里。这就是单个笔记本（notebook）单元格如何让几十个请求保持在途。调用者在调用前写 `await` 以等待其结果，笔记本单元格可以直接这样做。
 
 ```{.python .input #api-achat}
 %%tab pytorch
@@ -865,19 +579,9 @@ async def achat(self, messages, *, replica=0, stream=False, **params):
                         n_retries, n_429, reserved)
 ```
 
-The loop treats a `Retry-After` header as a floor under the jittered sleep,
-and it counts every 429 itself. That takes a precaution. The client sends
-its requests through the OpenAI Python package, which by default retries
-twice on its own and would hide those failures from us, so its retries are
-switched off.
+该循环把 `Retry-After` 头部当作抖动睡眠之下的下限，并且它自己计数每一个 429。这需要一项预防。客户端通过 OpenAI Python 包发送其请求，该包默认会自行重试两次，从而把那些失败藏起来不让我们看见，因此它的重试被关掉。
 
-The function `chat_batch` sends a list of requests with a bound on how many
-are in flight, and it returns the results in the order of the requests. Its
-few lines are the mechanism of all three experiments. The semaphore holds
-`concurrency` permits. A request takes one before it is sent and gives it
-back when its response has arrived, and at that moment the next request
-starts. The call to `asyncio.gather` starts all requests and waits until the
-last of them has returned.
+函数 `chat_batch` 发送一份请求列表，并限定有多少在途，它按请求的顺序返回结果。它的几行是全部三个实验的机制。信号量持有 `concurrency` 个许可。请求在发送前取走一个，并在其响应到达时归还，就在那一刻下一个请求开始。对 `asyncio.gather` 的调用启动全部请求，并等到最后一个返回。
 
 ```{.python .input #api-chat-batch}
 %%tab pytorch
@@ -906,10 +610,7 @@ async def chat_batch(api, requests, *, concurrency=8):
     return results
 ```
 
-We test the retry loop on `d2l.FakeChatServer`, a stand-in inside the
-notebook's process that answers after a fixed service time, a given number
-of requests at a time. Here it is scripted to answer 429 twice before it
-succeeds, and then to answer 401.
+我们在 `d2l.FakeChatServer` 上检验重试循环，它是笔记本进程内部的替身，在固定的服务时间之后作答，一次服务给定数量的请求。这里它被写成先两次回答 429 再成功，然后回答 401。
 
 ```{.python .input #api-retry-mock}
 %%tab pytorch
@@ -933,9 +634,7 @@ print(f'{type(error).__name__} after {fake.n_requests} attempt')
 assert getattr(error, 'status_code', None) == 401 and fake.n_requests == 1
 ```
 
-The first request needed three attempts, and the client counted two 429s.
-The second raised its error after one attempt. Next we check
-:eqref:`eq_lm_backoff_wait` with 200,000 simulated clients.
+第一个请求需要三次尝试，客户端计数了两个 429。第二个在一次尝试之后引发其错误。接下来我们用 200,000 个模拟客户端核对 :eqref:`eq_lm_backoff_wait`。
 
 ```{.python .input #api-backoff-check}
 %%tab pytorch
@@ -953,13 +652,7 @@ print(f'E[S] = {formula:.4f} s; simulated {draws.mean():.4f} '
       f'+- {3 * draws.std() / np.sqrt(len(draws)):.4f} s (3 sigma)')
 ```
 
-The simulation agrees with the formula. Jitter halves the mean sleep, which
-is welcome, but that is not why it exists. The reason shows only when many
-clients fail together. Their failures are then anything but independent, so
-we leave the formula and simulate. In the last simulation 64 clients send at
-the same instant to a server that admits ten requests in any window of one
-second and rejects the rest, once with the fixed waits $d_a$ and once with
-full jitter.
+模拟与公式一致。抖动把平均睡眠减半，这是受欢迎的，但这不是它存在的原因。原因只在许多客户端一起失败时才显现。那时它们的失败绝非独立，因此我们离开公式并做模拟。在最后一次模拟中，64 个客户端在同一瞬间向一台服务器发送，该服务器在任意一秒窗口内接纳十个请求并拒绝其余，一次用固定等待 $d_a$，一次用全抖动。
 
 ```{.python .input #api-retry-storm}
 %%tab pytorch
@@ -994,41 +687,20 @@ fewer = (storms[True][:, 0] < storms[False][:, 0]).sum()
 print(f'full jitter makes fewer attempts on {fewer} of 200 seeds')
 ```
 
-Without jitter the clients return in lockstep. Each wave gets ten of them
-through, and the last four finish after 63 s, the sum of the six waits
-above. With full jitter all clients are done after about 15 s in the median
-run, and after about half a minute in the slowest of 200. The number of
-attempts hardly differs: jitter saves about ten of 238, on nearly every
-seed. What jitter changes is when the retries arrive: spread over the
-interval, they find the windows that synchronized clients leave empty.
+没有抖动时，客户端齐步返回。每一波让其中十个通过，最后四个在 63 s 之后完成，即上面六次等待之和。有全抖动时，在中位运行中全部客户端大约 15 s 后完成，在 200 次中最慢的一次大约半分钟后完成。尝试次数几乎没有差别：抖动大约节省 238 次中的十次，几乎在每一个随机种子上都如此。抖动改变的是重试何时到达：它们散布在区间上，找到同步客户端留下的空窗口。
 
-## Concurrency and Throughput
+## 并发与吞吐（Concurrency and Throughput）
 :label:`subsec_lm_api_concurrency`
 
-### Little's Law for a Closed Loop
+### 闭环的 Little 定律（Little's Law for a Closed Loop）
 
-How many requests should a client keep in flight? One at a time wastes a
-server that batches, and a thousand at once are answered with a stream of
-429s. The answer rests on a result from 1961. *Little's law*
-:cite:`Little.1961` relates three averages of any system in a steady state:
-the number $L$ of requests inside, the rate $X$ at which requests pass
-through, and the time $W$ that a request spends inside. It says that
+客户端应当保持多少请求在途？一次一个会浪费一台会组批的服务器，一次一千个则会得到一串 429。答案建立在 1961 年的一项结果上。*Little 定律*（Little's law）:cite:`Little.1961` 把任何处于稳态的系统的三个平均量联系起来：内部的请求数 $L$、请求通过的速率 $X$，以及一个请求在内部花费的时间 $W$。它说
 
 $$L = X W.$$
 
-A shop that serves two customers a minute, each of whom stays for five
-minutes, holds ten customers on average. The law assumes nothing about how
-requests arrive or how long each one takes.
+一家每分钟服务两位顾客、每位停留五分钟的商店，平均容纳十位顾客。该定律对请求如何到达、或每一个花费多久，不作任何假定。
 
-Our client runs a *closed loop*: it keeps $c$ requests in flight and sends a
-new one the moment one returns, which is what `chat_batch` does with
-`concurrency=c`. Then $L = c$ is not measured but set, and the law ties
-together the two quantities that we do measure, the throughput $X$ in
-requests per second and the latency $W$ in seconds: $XW = c$. A server has
-two regimes. Lightly loaded, it answers each request in its unloaded latency
-$W_0$, so that $X = c/W_0$ grows in proportion to $c$. But a server also has
-a capacity $X_{\max}$, and once the throughput has reached it, the law
-leaves the latency no choice: $W = c/X_{\max}$. Together,
+我们的客户端运行一个*闭环*（closed loop）：它保持 $c$ 个请求在途，并在一个返回的瞬间发送一个新的，这正是 `chat_batch` 在 `concurrency=c` 时所做的。于是 $L = c$ 不是被测量而是被设定，该定律把我们确实测量的两个量连在一起：以每秒请求计的吞吐（throughput）$X$，以及以秒计的延迟（latency）$W$：$XW = c$。服务器有两种状态。负载轻时，它以空载延迟 $W_0$ 回答每个请求，因此 $X = c/W_0$ 与 $c$ 成比例增长。但服务器也有容量 $X_{\max}$，一旦吞吐达到它，该定律就不给延迟留下选择：$W = c/X_{\max}$。合起来，
 
 $$
 X(c) = \min\left(\frac{c}{W_0},\, X_{\max}\right), \qquad
@@ -1036,31 +708,11 @@ W(c) = \max\left(W_0,\, \frac{c}{X_{\max}}\right).
 $$
 :eqlabel:`eq_lm_littles_law`
 
-The two regimes meet at the *knee* $c^* = X_{\max} W_0$. Below the knee,
-more concurrency gives more throughput at the same latency. Beyond it, more
-concurrency gives only more latency. With $W_0 = 2$ s and $X_{\max} = 8$
-requests per second the knee lies at $c^* = 16$. A client that keeps 32
-requests in flight receives the same 8 answers per second and waits 4 s for
-each.
+两种状态在*拐点*（knee）$c^* = X_{\max} W_0$ 相遇。在拐点之下，更多并发（concurrency）在相同延迟下给出更多吞吐。超出它，更多并发只给出更多延迟。在 $W_0 = 2$ s 和 $X_{\max} = 8$ 每秒请求时，拐点位于 $c^* = 16$。保持 32 个请求在途的客户端收到同样的每秒 8 个答案，并为每一个等待 4 s。
 
-To measure $X$ and $W$ we avoid the two ends of a run, where all $c$
-requests start together and where the loop drains. The function
-`closed_loop_stats` uses only the *steady window*, from the $c$-th to the
-$(N - c)$-th of the $N$ completions. For streamed replies it also reports
-the *time to first token*, the delay between sending a request and receiving
-the first token of its reply.
+为测量 $X$ 和 $W$，我们避开一次运行的两端：全部 $c$ 个请求一起开始之处，以及循环排空之处。函数 `closed_loop_stats` 只用*稳态窗口*（steady window），从 $N$ 次完成中的第 $c$ 次到第 $(N - c)$ 次。对流式回复，它还报告*首词元时间*（time to first token），即发送请求与收到其回复第一个词元之间的延迟。
 
-Two further numbers check the measurement and not the server. A first
-reading may take them on trust, since both stay close to 1 in all our runs.
-The first, `little`, is the ratio $XW/c$. We set $L = c$ and the law always
-holds, so only the way we measure can move this ratio away from 1. The
-window may be too short to be steady. Or the latencies vary so much that the
-requests wholly inside the window, the only ones that $W$ averages, are the
-short ones, and the ratio falls below 1. The second number, `sustained`, is
-the mean number of requests in flight divided by $c$. It falls below 1 when
-slots of the loop stand empty, because a request failed or the client was
-slow to send the next one. Check that both are near 1, and then read $X$ and
-$W$.
+另外两个数字检验的是测量而不是服务器。第一次阅读可以信任它们，因为在我们全部运行中二者都接近 1。第一个 `little` 是比率 $XW/c$。我们设定 $L = c$，该定律总是成立，因此只有我们的测量方式能使这个比率离开 1。窗口可能太短而不处于稳态。或者延迟变化如此之大，以至于完全落在窗口内的请求——$W$ 所平均的唯一那些——是短的那些，比率落到 1 以下。第二个数字 `sustained` 是在途请求的平均数除以 $c$。当循环的槽位空着时它落到 1 以下，因为某个请求失败了，或客户端发送下一个时太慢。先检查二者都接近 1，然后再读 $X$ 和 $W$。
 
 ```{.python .input #api-closed-loop}
 %%tab pytorch
@@ -1111,11 +763,7 @@ def closed_loop_stats(results, c):
             'n_window': int(done.sum())}
 ```
 
-We first point the instrument at a server whose answer we know. The fake
-server takes 0.1 s per request and serves 8 at a time, so $X_{\max} = 80$
-requests per second and $c^* = 8$. Up to 8 requests in flight the throughput
-should be about $10c$ per second. At 16 and 32 it should stay at 80, while
-the latency doubles to 0.2 s and again to 0.4 s.
+我们先把仪器对准一台我们知道答案的服务器。假服务器每个请求花费 0.1 s，一次服务 8 个，因此 $X_{\max} = 80$ 每秒请求，且 $c^* = 8$。在至多 8 个请求在途时，吞吐应当大约是每秒 $10c$。在 16 和 32 时它应当停在 80，而延迟加倍到 0.2 s，再加倍到 0.4 s。
 
 ```{.python .input #api-littles-fake}
 %%tab pytorch
@@ -1143,18 +791,11 @@ assert (abs(table[['little', 'sustained']] - 1) < 0.02).all().all(), table
 table.round(3)
 ```
 
-The measured throughput follows :eqref:`eq_lm_littles_law` at every level,
-and both ratios stay within 2% of 1, as the cell asserts. The instrument
-works.
+测得的吞吐在每一个水平上跟随 :eqref:`eq_lm_littles_law`，两个比率都保持在 1 的 2% 以内，正如该单元格所断言。仪器有效。
 
-### The Knee of a Local Server
+### 本地服务器的拐点（The Knee of a Local Server）
 
-Experiment 1 runs the closed loop against Qwen3-4B on our own server, where
-a knee must exist and requests cost nothing. Each request asks a GSM8K
-training question, streams the reply, and stops after 64 tokens. We sweep
-$c$ from 1 to 128 in powers of two with $8c$ requests per level, twice and
-in shuffled order, so that a drift of the server cannot pass for an effect
-of $c$. A helper cell defines one level of the loop and the printed table.
+实验 1 对我们自己服务器上的 Qwen3-4B 运行闭环，那里拐点必须存在，并且请求不花钱。每个请求问一道 GSM8K 训练题，流式返回回复，并在 64 个词元后停止。我们以 2 的幂把 $c$ 从 1 扫到 128，每个水平 $8c$ 个请求，做两次并以打乱的顺序，使得服务器的漂移不能冒充 $c$ 的效应。一个辅助单元格定义循环的一个水平以及打印出的表。
 
 ```{.python .input #api-sweep-helpers}
 %%tab pytorch
@@ -1197,15 +838,7 @@ def show(table):
         print('no 429s, retries or failed requests at any level')
 ```
 
-Besides $X$ and $W$, the table gives the throughput in completion tokens per
-second (`X_tokens`) and the median and the 90th percentile of the time to
-first token. The column `in decode` applies Little's law a second time, to a
-part of the server. A request first waits for its first token and then
-decodes. Requests enter the decoding stage at the rate $X$ and stay in it
-for $W$ minus the time to first token, so the product of the two is the mean
-number of requests that are decoding at once. The table is large. Read one
-pass at a time: follow `X_tokens` down the levels, then `W`, and then the
-three columns `ttft_p50`, `ttft_p90` and `in decode`.
+除 $X$ 和 $W$ 外，该表还给出以每秒补全词元计的吞吐（`X_tokens`），以及首词元时间的中位数和第 90 百分位数。列 `in decode` 第二次应用 Little 定律，针对服务器的一部分。请求先等待其第一个词元，然后解码。请求以速率 $X$ 进入解码阶段，并在其中停留 $W$ 减去首词元时间，因此二者的乘积是同时在解码的请求的平均数。表很大。一次读一遍：先沿各水平往下跟随 `X_tokens`，然后 `W`，然后三列 `ttft_p50`、`ttft_p90` 和 `in decode`。
 
 ```{.python .input #api-sweep-local}
 %%tab pytorch
@@ -1228,43 +861,13 @@ check_little(sweep, 0.05, 0.03)
 show(sweep)
 ```
 
-Alone, a request takes about 2.7 s for its 64 tokens, or 24 tokens per
-second. Up to 16 requests in flight the throughput nearly doubles with every
-doubling of $c$, while the latency creeps up to about 3.1 s. Between 32 and
-64 the curve bends. At 128 the server delivers no more than at 64, about 12
-requests or 750 to 800 tokens per second, at twice the latency. The two
-passes agree closely, and both check ratios stay within a few percent of 1.
-The ratio `little` falls furthest below 1 at $c = 128$, where the requests
-that fit wholly inside the window are the faster ones.
+单独一个请求为其 64 个词元大约花费 2.7 s，即每秒 24 个词元。在至多 16 个请求在途时，吞吐几乎随 $c$ 的每一次加倍而加倍，而延迟缓慢升到大约 3.1 s。在 32 与 64 之间曲线弯曲。在 128 时服务器交付的并不多于 64 时，大约每秒 12 个请求或 750 到 800 个词元，延迟则是两倍。两遍紧密一致，两个检验比率都保持在 1 的几个百分点以内。比率 `little` 在 $c = 128$ 时落到 1 以下最远，那里完全装进窗口的请求是较快的那些。
 
-The columns `ttft_p50`, `ttft_p90` and `in decode` show what happens inside
-the server. At $c = 32$ about 28 requests are decoding at once, and nine in
-ten receive their first token within about half a second: the server takes
-in every request as it arrives. At 64 about 46 are decoding, and the slowest
-tenth of the requests wait more than 3.5 s for a first token. At 128 no more
-are decoding than at 64, and now the median request waits almost 8 s before
-its reply begins. The server admits about 45 sequences into its batch and
-queues the rest.
+列 `ttft_p50`、`ttft_p90` 和 `in decode` 显示服务器内部发生了什么。在 $c = 32$ 时大约 28 个请求同时在解码，十个里有九个在大约半秒内收到第一个词元：服务器在每个请求到达时就接纳它。在 64 时大约 46 个在解码，最慢的十分之一请求等待超过 3.5 s 才得到第一个词元。在 128 时在解码的并不多于 64 时，而现在中位请求在其回复开始之前几乎等待 8 s。服务器大约把 45 条序列接纳进其批量，并把其余的排队。
 
-This is a limit of admission, and it belongs to the server as we started it,
-not to the GPU. By the sizing rule in the Transformers source, a fifth of
-the free memory of our card comes to a cache of fewer than 50 blocks of 256
-tokens, and each of our short requests occupies one block. The GPU itself
-could have taken more. Dividing `in decode` by $X$ gives the time that a
-sequence spends decoding: with 64 requests in flight it receives its 64
-tokens in about 3.7 s, against 2.6 s when it is alone. A batch of 46 slows
-each sequence by less than half, so batching had not stopped helping when
-the cache was full.
+这是接纳的限度，它属于我们启动时的那台服务器，而不属于 GPU。按 Transformers 源码中的定尺规则，我们这块卡空闲内存的五分之一相当于少于 50 个 256 词元的块的缓存，而我们的每个短请求占用一个块。GPU 本身本可以接纳更多。用 `in decode` 除以 $X$ 得到一条序列在解码上花费的时间：在 64 个请求在途时，它大约在 3.7 s 内收到其 64 个词元，而单独时为 2.6 s。46 的批量使每条序列变慢不到一半，因此在缓存满时组批尚未停止带来帮助。
 
-It remains to fit the two parameters of :eqref:`eq_lm_littles_law`. For each
-pass we take $W_0$ as the latency at $c = 1$ and $X_{\max}$ as the largest
-throughput observed. As a check that does not rest on the model we also
-compute the *efficiency* $E(c) = X W_0 / c$, the fraction of the linear
-speedup that level $c$ achieves. We say that a level is past the knee if $E$
-stays below 0.7 from that level on, and we claim a knee only if both passes
-put it at the same level. The threshold is a convention. In the model of
-:eqref:`eq_lm_littles_law` the efficiency is $\min(1, c^*/c)$, so a value
-below 0.7 means a level more than 1.4 times the knee.
+剩下的是拟合 :eqref:`eq_lm_littles_law` 的两个参数。对每一遍，我们取 $W_0$ 为 $c = 1$ 时的延迟，取 $X_{\max}$ 为观察到的最大吞吐。作为一项不依赖该模型的检验，我们还计算*效率*（efficiency）$E(c) = X W_0 / c$，即水平 $c$ 所达到的线性加速的份额。我们说一个水平已过拐点，若从该水平起 $E$ 保持低于 0.7，并且仅当两遍把它放在同一水平时我们才声称有拐点。阈值是一种约定。在 :eqref:`eq_lm_littles_law` 的模型中，效率是 $\min(1, c^*/c)$，因此低于 0.7 的值意味着一个超过拐点 1.4 倍的水平。
 
 ```{.python .input #api-sweep-fit}
 %%tab pytorch
@@ -1305,34 +908,15 @@ d2l.plot([t.c.to_numpy() for t in passes] + [grid],
          fmts=('o', 's', '-'), axes=axes[1])
 ```
 
-Both passes give $W_0 \approx 2.7$ s and $X_{\max} \approx 12.4$ requests
-per second, so the two straight lines of :eqref:`eq_lm_littles_law` meet at
-$c^* \approx 33$. The efficiency rule names $c = 64$, again in both passes.
-The two statements agree: the corner lies just above 32, and 64 is the first
-level of our grid that is clearly past it.
+两遍都给出 $W_0 \approx 2.7$ s 和 $X_{\max} \approx 12.4$ 每秒请求，因此 :eqref:`eq_lm_littles_law` 的两条直线在 $c^* \approx 33$ 相遇。效率规则点名 $c = 64$，再次在两遍中都如此。两种陈述一致：拐角刚好在 32 之上，而 64 是我们网格上第一个明显越过它的水平。
 
-But did the server not decode 45 sequences at once? It did, and 33 and 45
-are one capacity, computed with two different times. The model assumes that
-a request in a full batch is as fast as a request alone. It is not: a
-sequence in the full batch decodes for about 3.7 s, and 12.4 requests per
-second times 3.7 s gives the 46 sequences of the table, where 12.4 times the
-unloaded 2.7 s gave 33. The latency starts to grow long before the cache is
-full.
+但服务器不是同时解码了 45 条序列吗？它确实如此，而 33 和 45 是同一个容量，用两个不同的时间算出。该模型假定满批量中的请求与单独的请求一样快。它并不是：满批量中的一条序列解码大约 3.7 s，每秒 12.4 个请求乘以 3.7 s 给出表中的 46 条序列，而 12.4 乘以空载的 2.7 s 给出 33。延迟在缓存满之前很久就开始增长。
 
-The plot shows the two passes with the fitted curves, the throughput in
-tokens per second on the left and the mean latency on the right. The fit is
-good at both ends and too sharp in the middle: at $c = 32$ the server
-delivers about 550 tokens per second where the model promises more than 750.
-Real servers round the corner.
+图显示两遍以及拟合曲线，左边是以每秒词元计的吞吐，右边是平均延迟。拟合在两端都好，在中间则太尖锐：在 $c = 32$ 时服务器大约交付每秒 550 个词元，而模型许诺超过 750。真实服务器会把拐角磨圆。
 
-What should a client of this server do? Raising $c$ from 32 to 64 still adds
-more than 40% to the throughput, while the mean latency grows from about
-3.6 s to 5.2 s. Beyond 64 nothing is gained but waiting. A client that wants
-throughput keeps about 64 requests in flight, and one that wants short waits
-stays near 32.
+这台服务器的客户端应当做什么？把 $c$ 从 32 升到 64 仍使吞吐增加超过 40%，而平均延迟从大约 3.6 s 增长到 5.2 s。超过 64 之后，除了等待什么也得不到。想要吞吐的客户端大约保持 64 个请求在途，想要短等待的则停在 32 附近。
 
-Does a hosted provider have a knee as well? Surely, but one client will not
-find it. We run three levels of the same loop against the flagship.
+托管提供商也有拐点吗？当然有，但一个客户端找不到它。我们对旗舰运行同一循环的三个水平。
 
 ```{.python .input #api-sweep-hosted}
 %%tab pytorch
@@ -1349,37 +933,16 @@ print(f'X(32) / X(1) = {X_c[32] / X_c[1]:.1f}')
 show(hosted_sweep)
 ```
 
-The throughput at 32 requests in flight is about 30 times that at 1, the
-latency stays at about 1.4 s, and no level drew a 429. The check ratio
-`little` drops to about 0.95 at the two higher levels. Hosted latencies vary
-more than local ones, so the requests wholly inside the window are the
-shorter ones, the effect that we described. We are far below this provider's
-knee, so the 21 requests per second are a lower bound on its capacity and
-nothing more. Most of the 1.4 s is the wait for the first token, about 1 s,
-which is why a time to first token should be reported apart from the latency
-of a whole response. One more caution for anyone who times a stream: chunks
-are not tokens. A provider may pack several tokens into one chunk, so a
-token rate must come from `usage`.
+在 32 个请求在途时的吞吐大约是 1 时的 30 倍，延迟停在大约 1.4 s，并且没有任何水平引出 429。检验比率 `little` 在两个较高水平上降到大约 0.95。托管延迟比本地延迟变化更大，因此完全落在窗口内的请求是较短的那些，也就是我们描述过的效应。我们远低于这家提供商的拐点，因此每秒 21 个请求是其容量的下界，仅此而已。1.4 s 的大部分是等待第一个词元，大约 1 s，这就是为什么首词元时间应当与整个响应的延迟分开报告。对任何给流计时的人还有一项告诫：块不是词元。提供商可能把若干词元装进一个块，因此词元速率必须来自 `usage`。
 
-## Accuracy, Cost and Reproducibility
+## 准确率、成本与可复现性（Accuracy, Cost and Reproducibility）
 :label:`subsec_lm_api_repro`
 
-### Hosted and Local Models on GSM8K
+### GSM8K 上的托管模型与本地模型（Hosted and Local Models on GSM8K）
 
-Experiment 2 asks the question that a user of these services faces: which
-model, at what price? We take the 100 GSM8K test problems of
-:numref:`sec_lm_scoring` and send every model the same request. It opens
-with four worked examples as alternating user and assistant turns, built by
-`d2l.fewshot_prompt` of :numref:`sec_lm_prompting`, followed by the
-question. We decode at temperature 0 with seed 0, at most 512 tokens and
-reasoning off.
+实验 2 提出这些服务的用户所面对的问题：哪个模型，以什么价格？我们取 :numref:`sec_lm_scoring` 的 100 道 GSM8K 测试题，并向每个模型发送同一请求。它以四个已解示例作为交替的用户轮与助手轮开始，由 :numref:`sec_lm_prompting` 的 `d2l.fewshot_prompt` 构建，随后是问题。我们在温度 0、随机种子 0、至多 512 个词元、关闭推理的情况下解码。
 
-Each example ends on a line of the form `#### answer`, the format that
-`d2l.extract_answer` looks for first. Where a reply has no such line, the
-extractor falls back on the last number in it. One model, sent the 100
-requests once, is an *arm* of the experiment. The prompt, the decoding
-settings and the extractor are the same for every arm. What differs is the
-model, and that includes how well it follows the format of its examples.
+每个示例以形如 `#### answer` 的一行结束，这是 `d2l.extract_answer` 首先寻找的格式。若回复没有这样一行，提取器退回到其中的最后一个数字。一个模型、把 100 个请求发送一次，是实验的一个*实验臂*（arm）。提示、解码设置和提取器对每个实验臂都相同。不同的是模型，这包括它在多大程度上遵循其示例的格式。
 
 ```{.python .input #api-gsm8k-setup}
 %%tab pytorch
@@ -1396,11 +959,7 @@ print('thinking off: reasoning.enabled=False (router), '
       'enable_thinking=False (local)')
 ```
 
-There are four arms. The flagship runs twice, as replicas 0 and 1 of
-identical requests. The second run costs little and gives what no single run
-can: the disagreement of a model with itself, the floor below which no
-difference between models means anything. Qwen3.8-27B and the local Qwen3-4B
-complete the set, each arm with eight requests in flight.
+有四个实验臂。旗舰运行两次，作为相同请求的副本 0 和 1。第二次运行花费很少，并给出任何单次运行都给不出的东西：一个模型与自身的分歧，即任何模型之间的差异若低于它就毫无意义的底。Qwen3.8-27B 和本地 Qwen3-4B 补全这一组，每个实验臂有八个请求在途。
 
 ```{.python .input #api-gsm8k-run}
 %%tab pytorch
@@ -1438,31 +997,13 @@ print(gsm.to_string(formatters={
     float_format='{:.2f}'.format))
 ```
 
-The flagship solves 97 of the 100 problems in both replicas, Qwen3.8-27B
-solves 94, and the local Qwen3-4B 83, each with a bootstrap interval several
-points wide. The flagship is also the fastest, at about a second and a half
-per problem in the median.
+旗舰在两次副本中都解出 100 道题中的 97 道，Qwen3.8-27B 解出 94 道，本地 Qwen3-4B 解出 83 道，每一个都带有宽若干个百分点的自助法（bootstrap）区间。旗舰也是最快的，中位数大约每题一秒半。
 
-The reasoning trap taught us to ask how a reply ended before we count it as
-wrong. The table does not say, so we looked in the recorded responses. Three
-hosted replies ran into the limit of 512 tokens and count as errors: one of
-the flagship's first run, on a problem that its second run solved in about
-100 tokens, and two of Qwen3.8-27B's, among them the problem that this model
-solved earlier in this section with a budget of 1,024. These replies ran out
-of budget, which is not the same as wrong arithmetic. Three of them are too
-few to change any verdict below.
+推理陷阱教会我们：在把一条回复计为错误之前，先问它如何结束。表没有说明，因此我们查看了录制的响应。三条托管回复撞上 512 个词元的上限并计为错误：旗舰第一次运行中的一条，在一道其第二次运行大约用 100 个词元解出的题上，以及 Qwen3.8-27B 的两条，其中包括这个模型先前在本节以 1,024 的预算解出的那道。这些回复用完了预算，这与算错不是一回事。它们只有三条，太少，不足以改变下面的任何裁决。
 
-Not every reply copied the format of its examples. Many end on a boxed or a
-bold number, those of the local model most often, and for these the fallback
-of the extractor finds the answer.
+并非每条回复都复制了其示例的格式。许多以框起来的或加粗的数字结束，本地模型的最常如此，对这些回复，提取器的退路找到了答案。
 
-Note the token columns. The same messages are 462 prompt tokens for one
-model and 566 for another, since each has its own tokenizer and template,
-and the replies of one model are nearly twice as long as those of another.
-Tokens cannot be compared across models, and neither can a price per token.
-The quantity to compare is the price of a correct answer: the cost of an
-arm divided by the number of problems that it solved. For the local arm the
-currency is GPU time.
+注意词元列。同样的消息对一个模型是 462 个提示词元，对另一个是 566 个，因为每个都有自己的分词器和模板，并且一个模型的回复几乎是另一个的两倍长。词元不能跨模型比较，每个词元的价格也不能。要比较的量是正确答案的价格：一个实验臂的成本除以它解出的题数。对本地实验臂，货币是 GPU 时间。
 
 ```{.python .input #api-gsm8k-cost}
 %%tab pytorch
@@ -1495,72 +1036,19 @@ print(cost.to_string(na_rep='-', formatters={
     'at list price': '{:.3f}'.format, 'GPU-s per correct': '{:.2f}'.format}))
 ```
 
-A hundred problems cost less than a cent on the flagship and about five
-cents on Qwen3.8-27B. Per correct answer the smaller model is about six
-times as expensive as billed and still almost four times at list prices,
-while the accuracies differ by three points. Part of the gap is the price
-list: Parasail's price for output tokens is more than three times Novita's.
-Part is the model, since Qwen3.8-27B writes longer replies. The rest is a
-discount. Novita billed about three quarters of the flagship's prompt
-tokens, the four examples that open every request, at its cached rate.
-Parasail's row in the listing shows a cached price too, and in our run it
-cached nothing.
+一百道题在旗舰上花费不到一美分，在 Qwen3.8-27B 上大约五美分。按正确答案计，较小的模型按账单大约贵六倍，按标价仍几乎贵四倍，而准确率相差三个百分点。差距的一部分是价目表：Parasail 对输出词元的价格是 Novita 的三倍多。一部分是模型，因为 Qwen3.8-27B 写出更长的回复。其余是折扣。Novita 把旗舰大约四分之三的提示词元——打开每个请求的那四个示例——按其缓存费率计费。清单中 Parasail 的那一行也显示缓存价格，而在我们的运行中它什么也没有缓存。
 
-The size of a model is a poor guide to its price. Here the model with about
-27 times the parameters is the cheaper one per correct answer. One reason
-is its architecture. The flagship is a sparse *mixture of experts*: in
-every layer it holds several hundred expert sub-networks and sends each
-token through a handful of them, so most of its parameters do no work on
-any given token. The parameter count tells a provider how much memory to
-hold, and much less about the computation that a token costs.
+模型的大小对其价格是糟糕的指南。这里参数大约多 27 倍的模型，按正确答案计反而是更便宜的那个。一个原因是它的架构（architecture）。旗舰是稀疏*混合专家*（mixture of experts）：在每一层它持有几百个专家子网络，并把每个词元送过其中一小把，因此它的大多数参数对任何一个给定词元都不做功。参数计数告诉提供商要持有多少内存，而对一个词元所花费的计算则告诉得少得多。
 
-The local model gets its price from the GPU. It needs about 1.3 GPU-seconds
-per correct answer with eight requests in flight, which is 0.37 GPU-hours
-for 1,000 correct answers. In November 2026 an RTX 4090, the 24 GB card that
-we used, rented for 0.30 to 0.50 dollars an hour
-(:numref:`tab_cloud_prices`), so the 1,000 answers cost between 10 and 20
-cents. That is more than the flagship's 9 cents, and it is the price of the
-least accurate of the three models. A small model on a card of our own is
-not automatically the cheap option.
+本地模型的价格来自 GPU。在八个请求在途时，它每个正确答案大约需要 1.3 GPU 秒，即 1,000 个正确答案需要 0.37 GPU 小时。2026 年 11 月，一块 RTX 4090——我们所用的 24 GB 卡——租金为每小时 0.30 到 0.50 美元（:numref:`tab_cloud_prices`），因此那 1,000 个答案花费 10 到 20 美分。这多于旗舰的 9 美分，并且它是三个模型中准确率最低者的价格。我们自己卡上的小模型并不自动是便宜的选项。
 
-Its price depends on how busy we keep the card. With eight requests in
-flight, the server of Experiment 1 delivered less than a quarter of the
-tokens per second that it reached with 64. If this experiment could fill the
-server as well as that one did, the same 1,000 answers would cost 2 to 4
-cents, less than half the flagship's price. This is an estimate and not a
-measurement: we did not run that arm, and the longer prompts of this
-experiment take more of the cache per request. Either way, what a local
-answer costs is decided by how full we keep the server, and here that moves
-the price from well below the flagship's to twice as much. Exercise
-:exref:`ex_lm_api_break_even` derives the rental prices at which the
-comparison turns.
+它的价格取决于我们把这块卡保持得多忙。在八个请求在途时，实验 1 的服务器交付的每秒词元不到它在 64 时所达到的四分之一。若这个实验能像那个实验一样把服务器填满，同样的 1,000 个答案会花费 2 到 4 美分，不到旗舰价格的一半。这是估计而不是测量：我们没有运行那个实验臂，并且这个实验更长的提示每个请求占用更多缓存。无论哪种，一个本地答案花费多少，由我们把服务器保持得多满决定，而在这里那使价格从远低于旗舰的价格变到两倍之多。练习 :exref:`ex_lm_api_break_even` 推导比较发生转折的租金价格。
 
-Are these differences real at 100 problems? Three tools come from
-:numref:`sec_lm_eval_suites`. All arms answered the same problems, so we
-compare two arms problem by problem, and the difference in accuracy gets a
-paired bootstrap interval. The *discordant* problems are those that one arm
-solved and the other did not. The table counts them in the column `b` (only
-the first arm solved the problem) and the column `c` (only the second; this
-`c` is not the concurrency). The minimum detectable effect (`MDE`) is the
-smallest true difference that a sample of this size would detect with 80%
-power.
+这些差异在 100 道题上是真实的吗？三件工具来自 :numref:`sec_lm_eval_suites`。所有实验臂回答了同样的题，因此我们逐题比较两个实验臂，准确率之差得到一个配对自助法区间。*不一致*（discordant）的题是一个实验臂解出而另一个没有解出的那些。表在列 `b`（只有第一个实验臂解出该题）和列 `c`（只有第二个；这个 `c` 不是并发）中计数它们。最小可检测效应（minimum detectable effect, `MDE`）是这种大小的样本以 80% 功效（power）会检测到的最小真实差异。
 
-Two tools are new, and both are needed because the sample is small. With a
-handful of discordant problems no normal approximation can be trusted, so we
-use the exact *McNemar test*. If two arms were equally accurate, each
-discordant problem would fall to either side with probability one half, and
-the test computes the binomial probability of a split at least as uneven as
-the one observed. Moreover, three comparisons on the same 100 problems give
-chance three opportunities. *Holm's method* adjusts for that: it multiplies
-the smallest of the three $p$-values by three and the next by two.
+两件工具是新的，并且二者都需要，因为样本很小。在只有一小把不一致的题时，任何正态近似都不能信任，因此我们使用精确的 *McNemar 检验*（McNemar test）。若两个实验臂同样准确，每一道不一致的题会以二分之一的概率落到任一侧，该检验计算一次至少与所观察到的同样不均匀的分裂的二项概率。此外，在同样的 100 道题上做三次比较，给了偶然三次机会。*Holm 方法*（Holm's method）为此做调整：它把三个 $p$ 值中最小的乘以三，把下一个乘以二。
 
-A difference counts as resolved only if its adjusted $p$-value is below 0.05
-and its interval excludes zero. We ask for both because the test and the
-bootstrap interval are two different approximations, which can disagree on
-so few discordant problems, and we believe a difference only when neither
-objects. The fourth row is the noise floor, replica 0 against replica 1.
-Read `difference`, the interval and the counts `b` and `c` first, and the
-verdict last.
+一个差异仅当其调整后的 $p$ 值低于 0.05 且其区间排除零时才算已分辨。我们要求二者，因为检验和自助法区间是两种不同的近似，在如此少的不一致题上可能不一致，并且我们只在二者都不反对时才相信一个差异。第四行是噪声底（noise floor），副本 0 对照副本 1。先读 `difference`、区间以及计数 `b` 和 `c`，最后读裁决。
 
 ```{.python .input #api-gsm8k-compare}
 %%tab pytorch
@@ -1603,41 +1091,15 @@ print(compare.to_string(index=False, na_rep='', formatters={
     'MDE': '{:.2f}'.format, 'Holm p': '{:.4f}'.format}))
 ```
 
-The two replicas of the flagship differ on two problems, one in each
-direction: identical requests at temperature 0 did not give identical
-outcomes. One of the two is the reply that the limit of 512 tokens cut short
-in the first run. Against this floor, a difference of 0.00 with an interval
-of $[-0.03, 0.03]$, the three points between the flagship and Qwen3.8-27B
-are unresolved. Five discordant problems split four to one, the interval
-$[-0.01, 0.08]$ includes zero, and the minimum detectable effect is about
-six points. In fact no split of five problems could have passed the test,
-since even five to none has a $p$-value of $2/32 \approx 0.06$. We cannot
-say from this experiment which of the two models is more accurate, and the
-comparison rests on the price of a correct answer.
+旗舰的两次副本在两道题上不同，各朝一个方向：温度 0 下的相同请求没有给出相同结果。两道中的一道是第一次运行中被 512 个词元上限截断的那条回复。对照这个底——差异为 0.00、区间为 $[-0.03, 0.03]$——旗舰与 Qwen3.8-27B 之间的三个百分点未分辨。五道不一致的题以四比一分裂，区间 $[-0.01, 0.08]$ 包含零，最小可检测效应大约是六个点。事实上，五道题的任何分裂都不可能通过该检验，因为即使五比零的 $p$ 值也是 $2/32 \approx 0.06$。我们无法从这个实验说出两个模型中哪一个更准确，比较于是落在正确答案的价格上。
 
-Both differences to the local model are resolved, 14 points $[0.07, 0.22]$
-and 11 points $[0.05, 0.18]$. One caution carries over from
-:numref:`subsec_lm_eval_contamination`. GSM8K has been public for years and
-may be in the training data of every one of these models, so the scores
-order the models on these 100 problems and say nothing absolute about their
-arithmetic.
+对本地模型的两个差异都已分辨，14 个点 $[0.07, 0.22]$ 和 11 个点 $[0.05, 0.18]$。一项告诫从 :numref:`subsec_lm_eval_contamination` 延续过来。GSM8K 已经公开多年，可能在这些模型中每一个的训练数据里，因此分数在这 100 道题上给模型排序，对它们的算术什么绝对的话也不说。
 
-### Determinism and Model Identity
+### 确定性与模型身份（Determinism and Model Identity）
 
-The two replicas raise a question that Experiment 3 asks directly. We send
-the same request many times, at temperature 0 and with a fixed seed, and
-count the different replies. The field test found that the flagship's
-provider gives no repeatable draw for a seed. At temperature 0 that should
-not matter, since nothing is drawn: the model emits the token with the
-largest logit. What the experiment asks is whether the largest logit itself
-is stable.
+两次副本提出一个实验 3 直接询问的问题。我们把同一请求发送许多次，在温度 0 并带固定随机种子，并计数不同的回复。字段测试发现旗舰的提供商对一个随机种子不给出可重复的抽取。在温度 0 这本不应要紧，因为什么也不抽取：模型发出 logit 最大的那个词元。实验所问的是最大 logit 本身是否稳定。
 
-The requests are the 4-shot prompts of three problems, those of our 100 with
-the longest reference solutions. Long solutions make long replies, and every
-token of a reply is one more place where two candidates can nearly tie. The
-flagship receives each request 20 times. The local server receives each of
-them five times in sequence with nothing else running, and five more times
-while eight other clients keep it busy.
+请求是三道题的 4 样本提示，即我们 100 道中参考解答最长的那些。长解答做出长回复，而回复的每一个词元都是两个候选可以几乎并列的又一处。旗舰对每个请求收到 20 次。本地服务器对每一个按顺序收到五次、没有别的在运行，再在另外八个客户端使它忙碌时收到五次。
 
 ```{.python .input #api-determinism}
 %%tab pytorch
@@ -1677,9 +1139,7 @@ if LOCAL_LIVE:
     print(f'background: {len(load.failures)} failed requests')
 ```
 
-For each problem and condition the next cell counts the distinct replies,
-the character at which a reply first departs from the most common one, and
-the distinct final answers.
+对每道题和每种条件，下一个单元格计数不同的回复、一条回复首次偏离最常见那条的字符位置，以及不同的最终答案。
 
 ```{.python .input #api-determinism-table}
 %%tab pytorch
@@ -1703,63 +1163,21 @@ print(pd.DataFrame(rows).to_string(index=False, na_rep='-', formatters={
     'diverges at (min)': '{:.0f}'.format, '(median)': '{:g}'.format}))
 ```
 
-Twenty identical requests to the flagship return five to seven different
-texts. They part ways within the first hundred characters, on one problem at
-the very first, and all reach the same final answer.
+对旗舰的二十个相同请求返回五到七条不同文本。它们在前一百个字符内分道，在一道题上就在第一个字符，并且全部到达同一最终答案。
 
-How can a model that draws nothing give different replies? The mechanism is
-the one that moved our own scores with the batch size in
-:numref:`subsec_lm_nondeterminism`. Floating-point addition is not
-associative, so the same sum taken in a different order differs in its last
-bits. A serving engine batches whatever requests happen to be in flight, and
-its kernels choose the order of their reductions by the shape of the batch.
-The logits of our request therefore depend on who else is being served
-:cite:`He.2025`. The smallest change flips a near-tie between two tokens,
-and from that token on the texts diverge. The seed is beside the point.
+一个什么也不抽取的模型怎么会给出不同的回复？机制就是在 :numref:`subsec_lm_nondeterminism` 中随批量大小移动我们自己分数的那个。浮点加法不满足结合律，因此以不同顺序取的同一个和在其最后几位上不同。服务引擎把碰巧在途的任何请求组批，其计算核（kernel）按批量的形状选择其归约的顺序。因此我们请求的 logit 取决于还有谁正在被服务 :cite:`He.2025`。最小的变化会翻转两个词元之间的接近并列，从那个词元起文本就发散。随机种子与此无关。
 
-The surprise is the local server, where we chose the seed and nothing else
-was running: on two of the three problems the five replies are not all equal
-either. No other client changed the batch here. What changed the order of
-the sums is the cache. Continuous batching shares the stored keys and values
-of a common prompt prefix between requests. The first request computes the
-prompt, and the later ones reuse its cached blocks, which is another
-sequence of operations with other last bits. We checked this cause. A field
-of Transformers' `ContinuousBatchingConfig`, which `transformers serve` does
-not expose, switches prefix sharing off, and then the five replies agree.
+令人惊讶的是本地服务器，那里我们选择了随机种子并且没有别的在运行：在三道题中的两道上，五条回复也并不全部相等。这里没有其他客户端改变批量。改变求和顺序的是缓存。连续批量在请求之间共享公共提示前缀的已存储键和值。第一个请求计算提示，后来的请求复用其缓存块，这是另一串运算，带有其他的最后几位。我们核对了这个原因。Transformers 的 `ContinuousBatchingConfig` 有一个字段，`transformers serve` 并不暴露它，它关闭前缀共享，然后五条回复一致。
 
-Under load every reply is different, and now the answers differ too: two
-distinct answers on one problem and three on another. Whether a problem
-counts as solved then depends on what else the server was doing at the time.
-This reaches back to Experiment 2, whose local arm ran with eight requests
-in flight. Its score of 83 is one draw. The gaps of 11 and 14 points to the
-hosted models are far above any floor that we saw, but we measured that
-floor for the flagship only.
+在负载下每一条回复都不同，而现在答案也不同：一道题上两个不同答案，另一道上三个。一道题是否算作解出，于是取决于服务器当时还在做什么。这回溯到实验 2，其本地实验臂以八个请求在途运行。它的分数 83 是一次抽取。对托管模型的 11 和 14 个点的差距远高于我们看到的任何底，但我们只为旗舰测量了那个底。
 
-A seed promises reproducibility only for a sampler and kernels that we
-control, and behind an API we control neither.
-:numref:`sec_lm_deterministic_inference` shows what it takes to make
-inference repeatable. Note also what would not have been evidence. Had all
-60 hosted replies been identical, that would not have shown determinism,
-only that no near-tie happened to flip.
+随机种子只对由我们控制的采样器和计算核许诺可复现性，而在 API 之后我们二者都不控制。:numref:`sec_lm_deterministic_inference` 展示要使推理（inference）可重复需要什么。也请注意什么不会构成证据。若全部 60 条托管回复都相同，那也不会表明确定性，只表明碰巧没有接近的并列被翻转。
 
-A second kind of drift is slower. The string that we send as `model` names
-an entry of a listing, not a set of weights. We used an identifier with a
-date in it, since an undated alias may be pointed at a newer release at any
-time. One set of weights is served by many providers at precisions from 4 to
-16 bits, and by default a router spreads requests over them by price and
-load. An experiment that does not pin its provider may therefore compare a
-model with a differently quantized copy of itself.
+第二种漂移更慢。我们作为 `model` 发送的字符串命名的是清单中的一个条目，而不是一套权重。我们使用了带日期的标识符，因为不带日期的别名随时可能被指向更新的发布版。一套权重由许多提供商以从 4 到 16 位的精度服务，并且默认情况下路由器按价格和负载把请求分散到它们上面。因此不钉扎其提供商的实验，可能把一个模型与它自己的一份量化不同的副本相比较。
 
-Whether a provider serves the weights that it names is a statistical
-question that a client can ask. :citet:`Gao.Liang.Guestrin.2025` compared
-samples from 31 commercial endpoints with samples from the released weights
-by a two-sample test, and for 11 of them the two distributions differed.
-:citet:`Cai.Shi.Zhao.ea.2025` show that such tests are hard to make reliable
-against a provider that wants to hide a substitution. Our client does the
-least that can be done, and records the served model and the provider with
-every response.
+提供商是否服务它所命名的权重，是客户端可以提出的一个统计问题。:citet:`Gao.Liang.Guestrin.2025` 用双样本检验比较了来自 31 个商业端点的样本与来自已发布权重的样本，其中 11 个的两个分布不同。:citet:`Cai.Shi.Zhao.ea.2025` 表明，面对想要隐藏替换的提供商，这样的检验很难做得可靠。我们的客户端做能做的最少的事，并随每一个响应记录所服务的模型和提供商。
 
-That ends the experiments, and the local server is stopped.
+实验到此结束，本地服务器被停止。
 
 ```{.python .input #api-local-stop}
 %%tab pytorch
@@ -1769,9 +1187,7 @@ else:
     print('no local server in replay')
 ```
 
-The last cell adds up the logs of all clients: live calls, retries, 429s and
-dollars per cache, the served model and the provider of every arm, and a
-reconciliation of the bill.
+最后一个单元格把所有客户端的日志加总：每个缓存的实时调用、重试、429 和美元，每个实验臂所服务的模型和提供商，以及对账单的核对。
 
 ```{.python .input #api-manifest}
 %%tab pytorch
@@ -1816,261 +1232,103 @@ print(manifest.drop(columns=['usage cost', 'listing cost']).to_string(
     index=False, formatters={'USD': '{:.6f}'.format}))
 ```
 
-The committed recording, about 740 paid requests, cost about ten cents. The
-cost computed from the listing equals the cost that the router reported, to
-four digits. The router bills by its listing, then, and `d2l.api_cost`
-computes :eqref:`eq_lm_api_cost` as the router does. A provider's own
-invoice is not part of this check. Each arm was served by one provider under
-one model identifier, as the pins demanded.
+已提交的录制约 740 个付费请求，花费大约十美分。从清单算出的成本等于路由器报告的成本，到四位数字。于是路由器按其清单计费，而 `d2l.api_cost` 像路由器那样计算 :eqref:`eq_lm_api_cost`。提供商自己的发票不在这项核对之内。每个实验臂由一家提供商、在一个模型标识符下服务，正如钉扎所要求的。
 
-The remaining numbers are for a reader who audits the recording. The clients
-of this page made 4,950 live calls, most of them to our own server. The
-committed recording holds 5,184, since it also contains the background load
-of Experiment 3 and the field test of the local server. It leaves out the
-test of the closed model. The seven 429s all came from Parasail. The column
-`failed` counts failed attempts and not failed requests: the client retried
-each of the seven, and no request was lost.
+其余数字是给审计录制的读者的。本页的客户端做了 4,950 次实时调用，其中大多数对我们自己的服务器。已提交的录制持有 5,184 次，因为它还包含实验 3 的背景负载以及本地服务器的字段测试。它略去了闭源模型的测试。七个 429 全部来自 Parasail。列 `failed` 计数失败的尝试而不是失败的请求：客户端对七个中的每一个都重试了，没有请求丢失。
 
-## Limits of a Hosted Model
+## 托管模型的限度（Limits of a Hosted Model）
 :label:`subsec_lm_api_lost`
 
-Everything that the three experiments measured came through the protocol.
-Two kinds of limit remain: what we may do with the replies, and what no
-reply contains.
+三个实验所测量的一切都经由协议而来。还剩下两类限度：我们可以对回复做什么，以及任何回复都不包含什么。
 
-### Licenses and Terms of Service
+### 许可证与服务条款（Licenses and Terms of Service）
 
-The first limit is not technical. A prompt that is sent to a service leaves
-our machine, and the reply comes back under somebody's terms. Two documents
-govern every call: the license of the weights, and the terms of service of
-whoever runs them. :numref:`tab_lm_api_terms` records what these documents
-say about the responses that we stored with the book's data.
+第一类限度不是技术性的。发送给服务的提示离开我们的机器，回复则在某人的条款下回来。两份文件管辖每一次调用：权重的许可证，以及运行它们的一方的服务条款。:numref:`tab_lm_api_terms` 记录这些文件对我们随本书数据存储的响应说了什么。
 
-:Licenses and terms of service behind the recorded responses. We read the licenses on 14 November 2026 and the terms of service on 18 November 2026. Terms change; the dates in the table are those printed on the documents.
+:已录制响应背后的许可证与服务条款。我们在 2026 年 11 月 14 日阅读许可证，在 2026 年 11 月 18 日阅读服务条款。条款会变；表中的日期是文件上印出的那些。
 :label:`tab_lm_api_terms`
 
-| Document | What it says | Consequence here |
+| 文件 | 它说了什么 | 此处的后果 |
 |---|---|---|
-| MIT license of the DeepSeek-V4.1-Flash weights | use, copying and redistribution permitted with the notice | responses stored with attribution |
-| Apache-2.0 license of the Qwen3.8-27B and Qwen3-4B weights | use and redistribution permitted with the notice | responses stored with attribution |
-| OpenRouter terms of service (updated 31 August 2026) | inputs are not stored unless the account opts in to prompt logging; the user agrees to the terms that apply to each model, and rights in an output follow those terms | the router adds no rights of its own, so we read the license of each model and the terms of its provider |
-| Novita terms of service (updated 5 August 2026) | by default, customer content is not used to train Novita's models and is not kept once the output is delivered; we found no clause on training with outputs or on publishing measurements | responses stored for replay |
-| Parasail terms of service (dated 10 November 2025) | customer content is not used to train Parasail's models; the customer owns inputs and outputs; content available through the platform may not be used to train or develop machine learning models; performance information about the platform may not be disclosed publicly | responses stored for replay only, never used as training data |
+| DeepSeek-V4.1-Flash 权重的 MIT 许可证 | 允许使用、复制和再分发，须附通知 | 响应在注明出处后存储 |
+| Qwen3.8-27B 与 Qwen3-4B 权重的 Apache-2.0 许可证 | 允许使用和再分发，须附通知 | 响应在注明出处后存储 |
+| OpenRouter 服务条款（2026 年 8 月 31 日更新） | 除非账户选择加入提示日志，否则不存储输入；用户同意适用于每个模型的条款，输出中的权利跟随那些条款 | 路由器不增加自己的权利，因此我们阅读每个模型的许可证及其提供商的条款 |
+| Novita 服务条款（2026 年 8 月 5 日更新） | 默认情况下，客户内容不用于训练 Novita 的模型，并且在输出交付后不再保留；我们没有找到关于用输出训练或关于发布测量的条款 | 响应为回放而存储 |
+| Parasail 服务条款（日期为 2025 年 11 月 10 日） | 客户内容不用于训练 Parasail 的模型；客户拥有输入和输出；通过平台可获得的内容不得用于训练或开发机器学习模型；关于平台的性能信息不得公开披露 | 响应仅为回放而存储，从不作为训练数据使用 |
 
-The table has no row for the closed model, whose replies are not in the
-book's data at all: we kept only the verdicts of the field test.
+表中没有闭源模型的行，其回复根本不在本书的数据里：我们只保留了字段测试的裁决。
 
-The two provider rows differ, and that is the reason to read them. The
-Parasail row shows why the second document matters even when the first is
-permissive. Apache-2.0 would let us train on the outputs of Qwen3.8-27B.
-Whether the service that produced them allows the same is a separate
-question, and the clause in the table suggests that it does not.
+两家提供商的行不同，这就是要读它们的原因。Parasail 那一行表明，即使第一份文件是宽松的，第二份文件为何仍然要紧。Apache-2.0 会允许我们在 Qwen3.8-27B 的输出上训练。产生它们的服务是否允许同样的事是另一个问题，表中的条款暗示它不允许。
 
-The last clause of that row is easy to overlook, and it concerns
-measurements like ours: the customer may not "publicly disclose to any third
-party any performance information or analysis relating to the Platform". The
-latency and the rate limits of a named provider are performance information,
-and this section prints both for Parasail. We read the clause only after the
-recording had been made, which is the wrong order. Our requests reached
-Parasail through the router's account and not through one of our own, and
-how the clause applies to such requests is for the provider to say. Whoever
-plans to publish numbers of this kind should look for such a clause before
-the first request, and ask.
+那一行的最后一条条款容易被忽略，并且它涉及像我们这样的测量：客户不得“向任何第三方公开披露与本平台有关的任何性能信息或分析”。一家具名提供商的延迟和速率限制是性能信息，而本节为 Parasail 打印了二者。我们只在录制完成之后才读到该条款，这是错误的顺序。我们的请求通过路由器的账户而不是我们自己的账户到达 Parasail，该条款如何适用于这样的请求，要由提供商来说。凡计划发布这类数字的人，应当在第一个请求之前寻找这样的条款，并询问。
 
-Later chapters let hosted models write questions and training examples.
-Before any of them does, we read both documents and record the answer with
-the data. And whatever the terms say, a prompt is disclosed to the provider
-the moment it is sent, so we send only public data, here the questions of
-GSM8K.
+后面各章让托管模型写出问题和训练示例。在它们中任何一个这样做之前，我们阅读两份文件，并把答案与数据一起记录。并且无论条款说什么，提示在被发送的那一刻就向提供商披露了，因此我们只发送公开数据，这里是 GSM8K 的问题。
 
-### Quantities the Protocol Withholds
+### 协议扣下的量（Quantities the Protocol Withholds）
 
-The other limits are technical. Let us go back through the chapter and ask,
-method by method, what a client can still obtain. :numref:`fig_lm_api_lost`
-does so for four kinds of endpoint, from weights that run in the book's own
-code to a closed model behind a router.
+其他限度是技术性的。让我们回到本章，逐个方法地问：客户端还能得到什么。:numref:`fig_lm_api_lost` 对四类端点这样做，从在本书自己的代码中运行的权重，到路由器后面的闭源模型。
 
-![What each kind of endpoint gives a client. The rows are the quantities and controls that the methods of this chapter relied on. A filled circle marks what is available, a half circle what depends on the provider or the server, and an open circle what a client does not get.](../img/mdl-lm-pretrained-api-lost.svg)
+![每类端点给客户端什么。各行是本章方法所依赖的量和控制。实心圆标记可用的，半圆标记取决于提供商或服务器的，空心圆标记客户端得不到的。](../img/mdl-lm-pretrained-api-lost.svg)
 :label:`fig_lm_api_lost`
 
-Start with the log-probabilities. The chat-completions protocol has no field
-for the log-probabilities of a prompt. None of the four endpoints that we
-tested returned them, although some servers add such a field of their own.
-Scoring answer options, cloze scoring and bits per byte
-(:numref:`sec_lm_scoring`) all need these log-probabilities, so behind an
-API an evaluation falls back on generating text and extracting an answer, as
-in Experiment 2. Log-probabilities of generated tokens come only where the
-provider returns them, and our field test found one provider that returned
-them for part of a reply.
+从对数概率开始。聊天补全协议没有用于提示对数概率的字段。我们测试的四个端点都没有返回它们，尽管某些服务器会添加它们自己的这样一个字段。给答案选项打分、完形打分（cloze scoring）和每字节比特（bits per byte）（:numref:`sec_lm_scoring`）都需要这些对数概率，因此在 API 之后，评测退回到生成文本并提取答案，如实验 2 那样。生成词元的对数概率只在提供商返回它们之处才有，而我们的字段测试发现有一家提供商只为回复的一部分返回了它们。
 
-Weights and activations are gone, and with them everything of
-:numref:`sec_lm_interpretability`: one cannot patch an activation that one
-cannot read. The prompt is rendered on the server, and the sampler is
-whatever subset of fields the provider honours. The row on seeds and
-batching needs a remark. The protocol does have a `seed` field, and the
-figure still shows an open circle for the hosted models, because no hosted
-endpoint returned a repeatable draw for it. For the batch there is no field
-at all. It is the provider's business, which is why Experiment 3 came out as
-it did.
+权重和激活（activation）没有了，随之而去的是 :numref:`sec_lm_interpretability` 的一切：无法读取的激活就不能打补丁。提示在服务器上渲染，采样器则是提供商所遵守的那些字段的任何子集。关于随机种子和组批的那一行需要一句说明。协议确实有 `seed` 字段，而图对托管模型仍显示空心圆，因为没有托管端点为它返回可重复的抽取。对批量则根本没有字段。它是提供商的事，这就是实验 3 结果如此的原因。
 
-What survives is text, the `usage` block, structured output where the
-provider enforces a schema, and as many samples as one is willing to pay
-for, drawn by repeated requests, since no endpoint honoured `n=2`. That is
-enough for accuracy with error bars, cost, latency and throughput, the
-measurements of this section. It is not enough to check a port layer by
-layer, to score a given continuation, or to test a claim about a mechanism.
+留下来的是文本、`usage` 块、在提供商强制执行模式之处的结构化输出，以及人们愿意为之付费的尽可能多样本，通过重复请求抽取，因为没有端点遵守 `n=2`。这对带误差条（error bar）的准确率、成本、延迟和吞吐——本节的测量——已经足够。它不足以逐层检查一次移植，不足以给一条给定续写打分，也不足以检验关于一种机制的主张。
 
-For those we need the weights, and so the rest of this part works with
-models that we hold. The first thing that we shall ask of them is something
-that no chat endpoint returns at all: a vector for each text, which a system
-that retrieves documents needs. That is the subject of
-:numref:`chap_lm_encoders`.
+对那些我们需要权重，因此本部分其余部分使用我们持有的模型。我们将向它们询问的第一件事，是任何聊天端点都根本不返回的东西：每段文本一个向量（vector），这是检索文档的系统所需要的。那是 :numref:`chap_lm_encoders` 的主题。
 
-## Summary
+## 小结
 
-A hosted model is a service that a client can measure. The chat-completions
-protocol returns text and a `usage` block, and a client that stores every
-response under a hash of everything that can change it makes its
-measurements replayable. Little's law, $XW = c$ in a closed loop, turns two
-timestamps per request into throughput, latency and the knee beyond which
-more concurrency only adds waiting. From `usage` and a dated price follow
-the cost of a response and the price of a correct answer, which separated
-two hosted models that accuracy on 100 problems could not. The service
-itself is not deterministic: identical requests at temperature 0 returned
-different texts from a hosted endpoint and from our own server. The protocol
-has no place for the log-probabilities of a prompt, for activations or for
-weights, so scoring by likelihood, layer-wise checks and interventions
-cannot be done through it.
+托管模型是客户端可以测量的服务。聊天补全协议返回文本和一个 `usage` 块，而把每一个响应存储在能改变它的一切的哈希之下的客户端，使其测量可以回放。Little 定律，闭环中的 $XW = c$，把每个请求的两个时间戳变成吞吐、延迟，以及超出之后更多并发只增加等待的拐点。从 `usage` 和带日期的价格得出一个响应的成本和一个正确答案的价格，后者分开了两个托管模型，而 100 道题上的准确率做不到。服务本身不是确定性的：温度 0 下的相同请求从托管端点和从我们自己的服务器返回了不同文本。协议没有放置提示对数概率、激活或权重的位置，因此按似然打分、逐层检查和干预都不能通过它完成。
 
-## Exercises
+## 练习
 
-1. **A detection rule of your own.** The field test trusted a request field
-   only after a rule had seen its effect.
-    1. Write a detection rule for `max_tokens` in the style of
-       `seed_honoured`. Which request does it send, and which parts of the
-       response does it compare?
-    1. Describe two responses that a careless rule would wrongly call
-       honoured: one from a reply that is short of its own accord, and one
-       like that of the closed model in the field test, whose `usage`
-       reported more reasoning tokens than completion tokens under its cap.
-       Change your rule so that it excludes both.
-    1. Write a rule for `top_p`. Why does it need a control request, as the
-       rule for `seed` needed the request with seed 8?
+1. **你自己的检测规则。** 字段测试只在一条规则看见其效果之后才信任一个请求字段。
+    1. 按 `seed_honoured` 的风格为 `max_tokens` 写一条检测规则。它发送哪个请求，它比较响应的哪些部分？
+    1. 描述两条粗心的规则会错误地称为已遵守的响应：一条来自本身就短的回复，一条像字段测试中闭源模型的那条，其 `usage` 在上限下报告的推理词元多于补全词元。改你的规则，使它排除二者。
+    1. 为 `top_p` 写一条规则。为什么它需要一个对照请求，正如 `seed` 的规则需要带随机种子 8 的那个请求？
 
-1. [code] **The contents of the request hash.** The demonstration in the
-   text settled five changes to a request. Consider three more: the order
-   of the keys in its parameters, `max_tokens`, and the port of the base
-   URL.
-    1. For each change, decide whether the hash must change, and give the
-       reason in one sentence. Verify your answers with `d2l.request_hash`.
-    1. The hash contains the hostname and not the port. Describe an
-       experiment that this choice makes possible, and a situation in which
-       it would return a wrong cache entry.
+1. [code] **请求哈希的内容。** 正文中的演示解决了对请求的五种改变。再考虑三种：其参数中键的顺序、`max_tokens`，以及基址的端口。
+    1. 对每一种改变，决定哈希是否必须改变，并用一句话给出理由。用 `d2l.request_hash` 核实你的答案。
+    1. 哈希包含主机名而不包含端口。描述这一选择使之成为可能的一个实验，以及它会返回错误缓存条目的一种情形。
 
-1. [code] **Equal jitter.** Equal jitter sleeps for
-   $d_a/2 + U$ with $U$ uniform on $[0, d_a/2]$.
-    1. Derive the mean and the variance of this sleep and compare them
-       with those of full jitter. Which schedule spreads clients that
-       failed together more widely?
-    1. Add equal jitter to `retry_storm` and compare the finish time and
-       the number of attempts of the three schedules over 200 seeds.
-       Explain the order of the finish times from the first sub-problem.
+1. [code] **均等抖动。** 均等抖动（equal jitter）睡眠 $d_a/2 + U$，其中 $U$ 在 $[0, d_a/2]$ 上均匀。
+    1. 推导这次睡眠的均值和方差，并把它们与全抖动的相比较。哪一种日程把一起失败的客户端散布得更开？
+    1. 把均等抖动加到 `retry_storm`，并在 200 个随机种子上比较三种日程的完成时间和尝试次数。从第一个子问题解释完成时间的顺序。
 
-1. **The closed loop beyond the knee.** Consider the model of a closed
-   loop in :eqref:`eq_lm_littles_law`.
-    1. Show that the efficiency $E(c) = X W_0 / c$ equals
-       $\min(1, c^*/c)$. At which $c$ does it cross 0.7? With levels at the
-       powers of two and $c^* = 33$, which is the first level whose
-       efficiency is below 0.7?
-    1. Compute $E(32)$ for both passes of Experiment 1 from the printed
-       table. The model predicts a value close to 1. Which of its two
-       assumptions fails below the knee, and which column shows it?
-    1. Our client keeps the number of requests in flight fixed. In an
-       *open loop*, requests arrive at a rate $\lambda$ that does not
-       depend on the server. What does Little's law say about the number
-       of requests inside the server when $\lambda < X_{\max}$? What
-       happens when $\lambda > X_{\max}$, and why can a closed loop never
-       show it?
+1. **拐点之外的闭环。** 考虑 :eqref:`eq_lm_littles_law` 中闭环的模型。
+    1. 证明效率 $E(c) = X W_0 / c$ 等于 $\min(1, c^*/c)$。它在哪个 $c$ 穿过 0.7？在水平为 2 的幂且 $c^* = 33$ 时，效率低于 0.7 的第一个水平是哪个？
+    1. 从打印出的表计算实验 1 两遍的 $E(32)$。模型预测一个接近 1 的值。它的两个假定中哪一个在拐点之下失败，哪一列显示它？
+    1. 我们的客户端把在途请求数保持固定。在*开环*（open loop）中，请求以不依赖于服务器的速率 $\lambda$ 到达。当 $\lambda < X_{\max}$ 时，Little 定律对服务器内部的请求数说什么？当 $\lambda > X_{\max}$ 时会发生什么，为什么闭环永远无法显示它？
 
-1. [code] **Chunks and tokens.** The caches of Experiment 1
-   (`rec.cache('lm-api-sweep-v1', arm)` for the arms `'local'` and
-   `'flagship'`) hold one JSON object per line. Its field `n_chunks` is the
-   number of chunks of the stream, and its field `result` holds `usage`,
-   `t_send`, `t_first_content`, `t_total` and the gaps `itl` between
-   consecutive chunks.
-    1. For each arm, compute the ratio of chunks to completion tokens. What
-       does a chunk hold on each endpoint?
-    1. Compare two estimates of the time per token: the time after the
-       first content token divided by the completion tokens, and the median
-       gap between chunks. Explain the difference on the hosted endpoint
-       from the distribution of the gaps.
+1. [code] **块与词元。** 实验 1 的缓存（对实验臂 `'local'` 和 `'flagship'` 为 `rec.cache('lm-api-sweep-v1', arm)`）每行持有一个 JSON 对象。其字段 `n_chunks` 是流的块数，其字段 `result` 持有 `usage`、`t_send`、`t_first_content`、`t_total` 以及连续块之间的间隔 `itl`。
+    1. 对每个实验臂，计算块与补全词元的比率。在每个端点上，一个块装着什么？
+    1. 比较每个词元时间的两种估计：第一个内容词元之后的时间除以补全词元，以及块之间间隔的中位数。从间隔的分布解释托管端点上的差异。
 
-1. **The price of a local correct answer.** Experiment 2 reports the
-   dollars per 1,000 correct answers of the two hosted models and the
-   GPU-seconds per correct answer of the local model.
-    1. For each hosted model, derive the rental price per GPU-hour below
-       which the local model costs less per correct answer. On which side
-       of these two prices do the 0.30 to 0.50 dollars of the text fall?
-    1. The local figure was measured with eight requests in flight, and
-       the text estimates 2 to 4 cents per 1,000 correct answers for a full
-       server. Derive this estimate from the table of Experiment 1, and
-       state the assumption that it makes about the length of the prompts
-       and the replies. How do the two break-even prices change?
-    1. Name two things that the comparison leaves out, one in favor of
-       the hosted models and one in favor of the local model.
+1. **本地正确答案的价格。** 实验 2 报告两个托管模型每 1,000 个正确答案的美元，以及本地模型每个正确答案的 GPU 秒。
+    1. 对每个托管模型，推导使本地模型每个正确答案花费更少的每 GPU 小时租金价格。正文中的 0.30 到 0.50 美元落在这两个价格的哪一侧？
+    1. 本地数字是在八个请求在途时测量的，正文估计满服务器时每 1,000 个正确答案 2 到 4 美分。从实验 1 的表推导这一估计，并陈述它关于提示和回复长度所做的假定。两个盈亏平衡价格如何改变？
+    1. 点名比较所略去的两件事，一件有利于托管模型，一件有利于本地模型。
    :exlabel:`ex_lm_api_break_even`
 
-1. **The exact McNemar test by hand.** If two arms are equally accurate,
-   each discordant problem falls to either side with probability one half.
-    1. With five discordant problems, compute the two-sided $p$-value of
-       every possible split. Which splits reach $p < 0.05$?
-    1. How many discordant problems must an experiment collect before a
-       split with all of them on one side reaches $p < 0.05$? How many
-       before that split survives Holm's factor of three?
-    1. The flagship and Qwen3.8-27B disagreed on 5 of 100 problems.
-       Explain from the first two parts why a benchmark that both models
-       nearly solve cannot separate them at this size, and say what you
-       would change: the number of problems, or the problems.
+1. **用手做精确 McNemar 检验。** 若两个实验臂同样准确，每一道不一致的题以二分之一的概率落到任一侧。
+    1. 在五道不一致的题时，计算每一种可能分裂的双侧 $p$ 值。哪些分裂达到 $p < 0.05$？
+    1. 实验必须收集多少道不一致的题，全部落在一侧的分裂才达到 $p < 0.05$？多少道之后该分裂才能经受 Holm 的因子三？
+    1. 旗舰与 Qwen3.8-27B 在 100 道题中的 5 道上意见不一。从前两部分解释，为什么两个模型几乎都能解出的基准在这种大小下无法把它们分开，并说出你会改变什么：题的数量，还是题本身。
 
-1. [code] **Replicas needed to see non-determinism.** Use the 20 replies
-   per problem of the flagship in Experiment 3
-   (`rec.cache('lm-api-determinism-v1', 'flagship')`).
-    1. For each problem and for $k = 2, 3, 5, 10$, estimate the probability
-       that $k$ replies drawn without replacement from the 20 are all
-       identical.
-    1. Suppose that each reply of a service equals its most common reply
-       independently with probability $q$, and that all other replies
-       differ from one another. How many identical replies in a row must
-       you observe before you can reject $q \leq 0.9$ at the 5% level? What
-       does this say about a claim of determinism that rests on five
-       repetitions?
+1. [code] **看见非确定性所需的副本。** 使用实验 3 中旗舰每题的 20 条回复（`rec.cache('lm-api-determinism-v1', 'flagship')`）。
+    1. 对每道题以及 $k = 2, 3, 5, 10$，估计从 20 条中无放回抽取的 $k$ 条回复全部相同的概率。
+    1. 假定服务的每条回复以概率 $q$ 独立地等于其最常见回复，并且所有其他回复彼此不同。你必须观察到多少条连续相同的回复，才能在 5% 水平上拒绝 $q \leq 0.9$？这对建立在五次重复上的确定性主张说明什么？
 
-1. [code] **Prompt caching, measured.** This exercise makes live calls
-   that cost about a cent. Build a prefix of about 2,000 tokens that five
-   requests share, and give each request its own short question. Send the
-   five requests to a provider that lists a cached price. Send them again at
-   once with new replica numbers, and a third time five minutes later. The
-   delay tests how long the provider keeps a prefix.
-    1. From `usage`, report the fraction of prompt tokens that were cached
-       in each round.
-    1. Compute the saving with `d2l.api_cost`, and compare it with the
-       cached share of the flagship in Experiment 2. Which requests were
-       billed at the full rate, and why?
+1. [code] **提示缓存，实测。** 本练习做大约花费一美分的实时调用。构建五个请求共享的大约 2,000 个词元的前缀，并给每个请求它自己的短问题。把五个请求发送给列出缓存价格的提供商。立刻用新的副本编号再发送一次，五分钟后再发送第三次。延迟检验提供商把前缀保留多久。
+    1. 从 `usage` 报告每一轮中被缓存的提示词元份额。
+    1. 用 `d2l.api_cost` 计算节省，并与实验 2 中旗舰的缓存份额相比较。哪些请求按全价计费，为什么？
 
-1. [code] **One set of weights at two precisions.** ● This exercise makes
-   live calls that cost about five cents. The listing names providers that
-   serve the flagship's weights in a 4-bit format and others that serve them
-   in an 8-bit format. The release already stores the larger part of the
-   weights in 4 bits, so the two labels describe a smaller difference than
-   they suggest.
-    1. Run Experiment 2 for the flagship through one provider of each kind,
-       with two replicas each, and test the difference in accuracy with the
-       exact McNemar test. Compare it with the replica noise floor of each
-       provider.
-    1. Accuracy on 100 problems is a blunt instrument for this question.
-       Following :citet:`Gao.Liang.Guestrin.2025`, describe a test on the
-       generated texts themselves that could show that two endpoints serve
-       different distributions, and say what it needs as a reference.
+1. [code] **一套权重、两种精度。** ● 本练习做大约花费五美分的实时调用。清单点名以 4 位格式服务旗舰权重的提供商，以及其他以 8 位格式服务它们的提供商。发布版已经把权重的较大部分存成 4 位，因此这两个标签描述的差异小于它们所暗示的。
+    1. 通过每一种各一家提供商，对旗舰运行实验 2，各带两次副本，并用精确 McNemar 检验测试准确率之差。把它与每家提供商的副本噪声底相比较。
+    1. 100 道题上的准确率对这个问题是一件钝器。跟随 :citet:`Gao.Liang.Guestrin.2025`，描述一项针对生成文本本身的检验，它能够表明两个端点服务不同的分布，并说出它需要什么作为参考。
 
 <!-- slides -->
 
@@ -2078,376 +1336,369 @@ cannot be done through it.
 ::: {.cover}
 [Dive into Deep Learning · §18.7]{.kicker}
 
-Models behind an API<br>
-**protocol and usage · a replaying client · cost · retries · Little's law · the price of a correct answer · what a service withholds**
+API 之后的模型<br>
+**协议与用量 · 回放客户端 · 成本 · 重试 · Little 定律 · 正确答案的价格 · 服务扣下什么**
 :::
 :::
 
-::: {.slide title="DeepSeek-V4.1-Flash Needs 382 GB at Four Bits; One Card Has 24 GB"}
-[The problem]{.kicker}
+::: {.slide title="DeepSeek-V4.1-Flash 在四位时需要 382 GB；一块卡只有 24 GB（DeepSeek-V4.1-Flash Needs 382 GB at Four Bits; One Card Has 24 GB）"}
+[问题]{.kicker}
 
-| weights | parameters | bf16 | fp8 | 4 bits | fits |
+| 权重 | 参数 | bf16 | fp8 | 4 位 | 能否装下 |
 |---|---|---|---|---|---|
-| DeepSeek-V4.1-Flash | 763 B | 1,526 GB | 763 GB | 382 GB | 8 × 80 GB only |
-| Qwen3.8-27B | 27.8 B | 56 GB | 28 GB | 14 GB | one 24 GB card at 4 bits |
-| Qwen3-4B | 4.0 B | 8 GB | 4 GB | 2 GB | one 24 GB card in bf16 |
+| DeepSeek-V4.1-Flash | 763 B | 1,526 GB | 763 GB | 382 GB | 仅 8 × 80 GB |
+| Qwen3.8-27B | 27.8 B | 56 GB | 28 GB | 14 GB | 一块 24 GB 卡，4 位 |
+| Qwen3-4B | 4.0 B | 8 GB | 4 GB | 2 GB | 一块 24 GB 卡，bf16 |
 
 ::: {.d2l-note}
-Yet one request to the flagship returns in about 1.5 s for under 0.01 cent.
-The model is a service. **What can a client measure, and what is withheld?**
+然而对旗舰的一次请求大约 1.5 s 返回，花费不到 0.01 美分。
+模型是一项服务。**客户端能测量什么，什么被扣下？**
 :::
 
-[Weights only, at one precision throughout: no key-value cache, no activations. The flagship's release mixes 8 and 4 bits.]{.small}
+[仅权重，全程一种精度：没有键值缓存，没有激活。旗舰的发布版混合 8 位和 4 位。]{.small}
 :::
 
-::: {.slide title="By the End of This Deck You Can"}
-[Goals]{.kicker}
+::: {.slide title="学完这套幻灯片，你将能够（By the End of This Deck You Can）"}
+[目标]{.kicker}
 
-- read a chat-completions request and response, compute the cost of a
-  response from its usage block, and name what the protocol withholds;
-- key a replay cache so that a recorded measurement can be repeated;
-- choose a retry schedule and compute its expected wait;
-- find the capacity and the knee of a server with Little's law;
-- decide whether an accuracy gap is resolved, and price a correct answer.
+- 阅读聊天补全请求和响应，从其用量块计算一个响应的成本，并说出协议扣下什么；
+- 给回放缓存设定键，使一次已录制的测量可以重复；
+- 选择重试日程并计算其期望等待；
+- 用 Little 定律找出服务器的容量和拐点；
+- 决定准确率差距是否已分辨，并给正确答案定价。
 
-**Idea:** a hosted model is a service with a protocol, a price and limits,
-and the client is the measuring instrument. **Running example:**
-DeepSeek-V4.1-Flash and Qwen3.8-27B through a router, Qwen3-4B on one
-RTX 4090, 100 GSM8K problems.
+**想法：**托管模型是带有协议、价格和限度的服务，客户端是测量仪器。**贯穿例子：**
+经路由器的 DeepSeek-V4.1-Flash 与 Qwen3.8-27B，一块 RTX 4090 上的 Qwen3-4B，100 道 GSM8K 题。
 :::
 
-::: {.slide title="The Last Instrument of the Chapter Looks at Models from Outside"}
-[Where this fits]{.kicker}
+::: {.slide title="本章的最后一件仪器从外部观察模型（The Last Instrument of the Chapter Looks at Models from Outside）"}
+[本节位置]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-| movement | sections |
+| 乐章 | 节 |
 |---|---|
-| open a checkpoint | files and configuration; the same tensors in the book's code |
-| measure it | prompts; scoring conventions; error bars and judges |
-| inside and outside | interventions on activations; **models behind an API** |
+| 打开一个检查点 | 文件与配置；本书代码中的同样张量 |
+| 测量它 | 提示；打分约定；误差条与评判者 |
+| 内部与外部 | 对激活的干预；**API 之后的模型** |
 :::
 
 ::: {.col .narrow}
-- **Uses:** the few-shot prompt builder, the GSM8K problems and extractor,
-  paired tests.
-- **Skips:** tool calls, open-loop traffic, serving engines.
+- **用到：**少样本提示构建器、GSM8K 题目与提取器、配对检验。
+- **略去：**工具调用、开环流量、服务引擎。
 :::
 :::
 :::
 
-::: {.slide title="One Model, Many Providers: Pin One and Use a Dated Id"}
-- **Provider:** a company that hosts the weights and sells access per token.
-- **Router:** one address and one account in front of many providers. Its
-  **listing** has a row per provider: prices, supported fields, precision.
-- **Pin:** name one provider and forbid fallbacks.
+::: {.slide title="一个模型，许多提供商：钉扎一家并使用带日期的编号（One Model, Many Providers: Pin One and Use a Dated Id）"}
+- **提供商：**托管权重并按词元出售访问的公司。
+- **路由器：**许多提供商之前的一个地址和一个账户。其
+  **清单**每家提供商一行：价格、支持的字段、精度。
+- **钉扎：**点名一家提供商并禁止回退。
 
-| model, by dated id | pinned provider | in | out | cached in |
+| 模型，按带日期的编号 | 钉扎的提供商 | 输入 | 输出 | 缓存输入 |
 |---|---|---|---|---|
-| DeepSeek-V4.1-Flash-1017, the **flagship** | Novita, fp8 | 0.165 | 0.66 | 0.0033 |
-| Qwen3.8-27B | Parasail, fp8 | 0.24 | 2.20 | 0.05 |
-| gpt-5-nano, closed | OpenAI | 0.05 | 0.40 | 0.005 |
+| DeepSeek-V4.1-Flash-1017，**旗舰** | Novita，fp8 | 0.165 | 0.66 | 0.0033 |
+| Qwen3.8-27B | Parasail，fp8 | 0.24 | 2.20 | 0.05 |
+| gpt-5-nano，闭源 | OpenAI | 0.05 | 0.40 | 0.005 |
 
-[Dollars per million tokens, listing of 13 November 2026. The same weights are served at 4 to 16 bits, and an undated alias can be re-pointed.]{.small}
+[每百万词元的美元，2026 年 11 月 13 日的清单。同一套权重以 4 到 16 位服务，不带日期的别名可以被重新指向。]{.small}
 :::
 
-::: {.slide title="A Request Carries the Messages and the Sampler's Parameters"}
-| field | meaning |
+::: {.slide title="请求携带消息与采样器的参数（A Request Carries the Messages and the Sampler's Parameters）"}
+| 字段 | 含义 |
 |---|---|
-| `messages` | the conversation: a list of roles and contents |
-| `temperature`, `top_p` | scale the logits; keep the most probable tokens |
-| `max_tokens`, `stop` | bound the reply; strings that end it |
-| `seed` | ask for a reproducible draw |
-| `logprobs`, `top_logprobs` | log-probabilities of generated tokens |
-| `response_format` | output that follows a JSON schema |
-| `stream` | the reply in chunks, as generated |
+| `messages` | 对话：角色与内容的列表 |
+| `temperature`、`top_p` | 缩放 logit；保留最可能的词元 |
+| `max_tokens`、`stop` | 限定回复；结束它的字符串 |
+| `seed` | 请求一次可复现的抽取 |
+| `logprobs`、`top_logprobs` | 生成词元的对数概率 |
+| `response_format` | 遵循 JSON 模式的输出 |
+| `stream` | 按生成过程以块返回的回复 |
 
 ::: {.d2l-note}
-**A field is a request.** The provider may honour it, ignore it or reject
-it, and only a test shows which.
+**字段是一项请求。**提供商可能遵守它、忽略它或拒绝
+它，只有测试显示是哪一种。
 :::
 :::
 
-::: {.slide title="A Response Is Text plus a Served Model, a Provider and a Usage Block"}
-One GSM8K word problem to the flagship, question only:
+::: {.slide title="响应是文本加上所服务的模型、提供商和用量块（A Response Is Text plus a Served Model, a Provider and a Usage Block）"}
+一道 GSM8K 文字题发给旗舰，只有问题：
 
-| in the response | value |
+| 响应中 | 值 |
 |---|---|
-| text | a worked solution ending in the correct answer |
-| `finish_reason` | `stop`: the model ended. `length`: it reached `max_tokens` |
-| `usage` | 36 prompt tokens, 118 completion tokens |
-| served model, provider | `deepseek/deepseek-v4.1-flash-1017`, Novita |
-| latency, cost | about 1.5 s, 0.000084 dollars |
+| 文本 | 一份已解解答，以正确答案结束 |
+| `finish_reason` | `stop`：模型结束了。`length`：它到达了 `max_tokens` |
+| `usage` | 36 个提示词元，118 个补全词元 |
+| 所服务的模型、提供商 | `deepseek/deepseek-v4.1-flash-1017`，Novita |
+| 延迟、成本 | 大约 1.5 s，0.000084 美元 |
 
 ::: {.d2l-note}
-The server applies the chat template, so the client never sees tokens:
-**`usage` is the only record of what was processed.**
+服务器应用聊天模板，因此客户端永远看不到词元：
+**`usage` 是所处理内容的唯一记录。**
 :::
 :::
 
-::: {.slide title="Hidden Reasoning Spends the Output Budget"}
-**Reasoning:** text that a model generates for its own use before the
-reply. Qwen3.8-27B reasons by default. One hard problem, sent twice:
+::: {.slide title="隐藏的推理花掉输出预算（Hidden Reasoning Spends the Output Budget）"}
+**推理：**模型在回复之前为自己生成的文本。
+Qwen3.8-27B 默认推理。一道难题，发送两次：
 
-| | content | finish | completion tokens | reasoning tokens |
+| | 内容 | 结束 | 补全词元 | 推理词元 |
 |---|---|---|---|---|
-| reasoning on, `max_tokens=64` | empty | `length` | 64 | 64 |
-| reasoning off, `max_tokens=1024` | correct answer | `stop` | 871 | 0 |
+| 推理开，`max_tokens=64` | 空 | `length` | 64 | 64 |
+| 推理关，`max_tokens=1024` | 正确答案 | `stop` | 871 | 0 |
 
 ::: {.d2l-note .warn}
-Reasoning tokens are billed as completion tokens and counted against
-`max_tokens`. **Empty content + `length` + reasoning = completion** is the
-signature.
+推理词元按补全词元计费，并计入
+`max_tokens`。**空内容 + `length` + 推理 = 补全** 是
+特征。
 :::
 :::
 
-::: {.slide title="A Listed Field Is a Claim; a Detection Rule Tests It"}
-Rule for `seed`: three sampled requests with seeds 7, 7, 8. **Honoured** if
-the first two texts agree and the third differs, **ignored** if not,
-**rejected** on an error status, **partial** if only part was done.
+::: {.slide title="列出的字段是一项主张；检测规则检验它（A Listed Field Is a Claim; a Detection Rule Tests It）"}
+`seed` 的规则：三个采样请求，随机种子 7、7、8。若前两条文本一致且第三条不同则为**已遵守**，否则为
+**已忽略**，错误状态为**已拒绝**，只做了一部分则为**部分**。
 
-| field | flagship | Qwen3.8-27B | closed model | local server |
+| 字段 | 旗舰 | Qwen3.8-27B | 闭源模型 | 本地服务器 |
 |---|---|---|---|---|
-| `seed` | ignored | ignored | ignored | honoured |
-| `logprobs`, top 5 | partial | honoured | rejected | ignored |
-| `stop` | honoured | honoured | rejected | ignored |
-| `n=2` | ignored | ignored | ignored | ignored |
-| prompt log-probabilities | ignored | ignored | ignored | rejected |
+| `seed` | 已忽略 | 已忽略 | 已忽略 | 已遵守 |
+| `logprobs`，前 5 | 部分 | 已遵守 | 已拒绝 | 已忽略 |
+| `stop` | 已遵守 | 已遵守 | 已拒绝 | 已忽略 |
+| `n=2` | 已忽略 | 已忽略 | 已忽略 | 已忽略 |
+| 提示对数概率 | 已忽略 | 已忽略 | 已忽略 | 已拒绝 |
 
-All three hosted endpoints list `seed`; none returned a repeatable draw.
-Our own server ignores more fields than any provider.
+三个托管端点都列出 `seed`；没有一个返回可重复的抽取。
+我们自己的服务器忽略的字段比任何提供商都多。
 
-[Recorded 13 November 2026; one request field per test. The router refused `logprobs` and `stop` for the closed model, whose listing lacks them.]{.small}
+[2026 年 11 月 13 日录制；每次测试一个请求字段。路由器拒绝了闭源模型的 `logprobs` 和 `stop`，其清单缺少它们。]{.small}
 :::
 
-::: {.slide title="Check: An Empty Reply"}
-[Check]{.kicker}
+::: {.slide title="检查：空回复（Check: An Empty Reply）"}
+[检查]{.kicker}
 
-A request with `max_tokens=64` returns empty content and `finish_reason`
-`length`. Its usage: 125 prompt, 64 completion, 64 reasoning tokens. Prices:
-0.24 in, 2.20 out, in dollars per million tokens. What happened, and what
-did it cost?
+带 `max_tokens=64` 的请求返回空内容和 `finish_reason`
+`length`。其用量：125 个提示、64 个补全、64 个推理词元。价格：
+输入 0.24、输出 2.20，以每百万词元的美元计。发生了什么，它
+花费了多少？
 
 ::: {.fragment .fade-up}
-- The whole output budget went to reasoning; the answer never began.
-- Cost: $(125 \times 0.24 + 64 \times 2.20)/10^6 \approx 0.00017$ dollars,
-  of which the output is 0.00014.
+- 整个输出预算都给了推理；答案从未开始。
+- 成本：$(125 \times 0.24 + 64 \times 2.20)/10^6 \approx 0.00017$ 美元，
+  其中输出是 0.00014。
 :::
 :::
 
-::: {.slide title="A Replay Cache Keys on What Changes the Response, Nothing Secret"}
+::: {.slide title="回放缓存以改变响应的东西为键，不含任何秘密（A Replay Cache Keys on What Changes the Response, Nothing Secret）"}
 @!api-hash-demo
 
-Lines 1 to 3 agree: `stream` and the API key are outside the hash. Lines 4
-to 6 each differ.
+第 1 到 3 行一致：`stream` 和 API 密钥在哈希之外。第 4
+到 6 行各自不同。
 
-- In the hash: host, model, messages, sampling and routing fields, and
-  `replica`, a client-side number that tells identical requests apart.
-- Modes: `replay` (a miss is an error), `record` (send what is missing),
-  `live`.
+- 在哈希中：主机、模型、消息、采样与路由字段，以及
+  `replica`，一个区分相同请求的客户端侧数字。
+- 模式：`replay`（未命中是错误）、`record`（发送缺失的）、
+  `live`。
 :::
 
-::: {.slide title="Cost Is Arithmetic on Usage and a Dated Price"}
+::: {.slide title="成本是对用量和带日期价格的算术（Cost Is Arithmetic on Usage and a Dated Price）"}
 $$\textrm{cost} = \frac{(n_\textrm{in} - n_\textrm{cache})\, r_\textrm{in} + n_\textrm{cache}\, r_\textrm{cache} + n_\textrm{out}\, r_\textrm{out}}{10^6}$$
 
-$n$: prompt, cached and completion tokens from `usage`. $r$: dollars per
-million tokens. Reasoning tokens are inside $n_\textrm{out}$.
+$n$：来自 `usage` 的提示、缓存和补全词元。$r$：每
+百万词元的美元。推理词元在 $n_\textrm{out}$ 之内。
 
 @!api-cost-example
 
-Same model, same weekday: twice the listed price at 02:00 UTC, mid-morning
-in Beijing. **A cost needs the hour.**
+同一模型、同一工作日：UTC 02:00 列出价格的两倍，北京的
+上午中段。**成本需要时刻。**
 
-[Whole recording: 5,184 calls, about 0.10 dollars; cost from the listing / cost billed = 1.0000]{.small}
+[整次录制：5,184 次调用，大约 0.10 美元；清单成本 / 计费成本 = 1.0000]{.small}
 :::
 
-::: {.slide title="Full Jitter Sleeps a Uniform Time up to the Exponential Bound"}
-Retry timeouts, 429 (too many requests) and 5xx (server errors). Never
-retry 400 (malformed request) or 401 (bad key): they fail forever.
+::: {.slide title="全抖动睡眠一段直到指数上限的均匀时间（Full Jitter Sleeps a Uniform Time up to the Exponential Bound）"}
+重试超时、429（请求过多）和 5xx（服务器错误）。永不
+重试 400（格式错误的请求）或 401（坏密钥）：它们永远失败。
 
 @-api-backoff
 
-Bound after failed attempt $a$: $d_a = \min(\textrm{cap}, \textrm{base}
-\cdot 2^a)$; mean sleep $d_a/2$. With failure probability $p$ and at most
-$K$ retries, the expected total sleep is
-$\mathbb{E}[S] = \sum_{a=0}^{K-1} p^{a+1} d_a/2$.
+失败尝试 $a$ 之后的上限：$d_a = \min(\textrm{cap}, \textrm{base}
+\cdot 2^a)$；平均睡眠 $d_a/2$。在失败概率 $p$ 和至多
+$K$ 次重试下，期望总睡眠是
+$\mathbb{E}[S] = \sum_{a=0}^{K-1} p^{a+1} d_a/2$。
 
 ::: {.d2l-note}
-Base 1 s, $p = 0.3$, $K = 6$: 0.36 s per request. **Backoff is cheap while
-failure is the exception.**
+基数 1 s，$p = 0.3$，$K = 6$：每个请求 0.36 s。**只要
+失败是例外，退避就很便宜。**
 :::
 :::
 
-::: {.slide title="Jitter Ends a Retry Storm in about 15 s instead of 63 s"}
-64 clients fail together; the server admits 10 requests per second.
+::: {.slide title="抖动使重试风暴在大约 15 s 而不是 63 s 结束（Jitter Ends a Retry Storm in about 15 s instead of 63 s）"}
+64 个客户端一起失败；服务器每秒接纳 10 个请求。
 
 @!api-retry-storm
 
-- Fixed waits: the clients return in lockstep, ten get through per wave.
-- Jitter saves only about ten attempts of 238. What it changes is when the
-  retries arrive.
+- 固定等待：客户端齐步返回，每一波十个通过。
+- 抖动只节省 238 次尝试中的大约十次。它改变的是重试
+  何时到达。
 :::
 
-::: {.slide title="In a Closed Loop, Throughput Grows with Concurrency up to Capacity"}
-- Little's law: requests inside $L$ = throughput $X$ × time inside $W$.
-- Closed loop with $c$ requests in flight: $L = c$, so $XW = c$.
-- Light load: $W = W_0$, so $X = c/W_0$. At capacity: $X = X_{\max}$, so
-  $W = c/X_{\max}$. The two meet at the **knee** $c^*$.
+::: {.slide title="在闭环中，吞吐随并发增长直到容量（In a Closed Loop, Throughput Grows with Concurrency up to Capacity）"}
+- Little 定律：内部请求 $L$ = 吞吐 $X$ × 内部时间 $W$。
+- 有 $c$ 个请求在途的闭环：$L = c$，因此 $XW = c$。
+- 轻负载：$W = W_0$，因此 $X = c/W_0$。在容量处：$X = X_{\max}$，因此
+  $W = c/X_{\max}$。二者在**拐点** $c^*$ 相遇。
 
 $$X(c) = \min\left(\frac{c}{W_0}, X_{\max}\right), \qquad c^* = X_{\max} W_0$$
 
 ::: {.d2l-note .rule}
-$W_0 = 2$ s, $X_{\max} = 8$/s: knee at 16. At $c = 32$: still 8/s, and 4 s
-per request.
+$W_0 = 2$ s，$X_{\max} = 8$/s：拐点在 16。在 $c = 32$：仍是 8/s，每个
+请求 4 s。
 :::
 :::
 
-::: {.slide title="XW / c Checks the Client; X(c) and W(c) Show the Server"}
-Fake server: 0.1 s per request, 8 at a time, so $X_{\max} = 80$/s and
-$c^* = 8$.
+::: {.slide title="XW / c 检验客户端；X(c) 与 W(c) 显示服务器（XW / c Checks the Client; X(c) and W(c) Show the Server）"}
+假服务器：每个请求 0.1 s，一次 8 个，因此 $X_{\max} = 80$/s 且
+$c^* = 8$。
 
 @!api-littles-fake
 
-Steady window: from the $c$-th to the $(N-c)$-th of $N$ completions.
-`little` = $XW/c$ leaves 1 when the window is not steady; `sustained` =
-mean in flight / $c$ falls when slots of the loop stand empty.
+稳态窗口：从 $N$ 次完成中的第 $c$ 次到第 $(N-c)$ 次。
+`little` = $XW/c$ 在窗口不处于稳态时离开 1；`sustained` =
+平均在途 / $c$ 在循环的槽位空着时下降。
 :::
 
-::: {.slide title="Check: Where Is the Knee?"}
-[Check]{.kicker}
+::: {.slide title="检查：拐点在哪里？（Check: Where Is the Knee?）"}
+[检查]{.kicker}
 
-A server answers one request in 2.7 s and at most 12 requests per second.
-Where is its knee? What latency should a client expect with 128 requests in
-flight?
+一台服务器在 2.7 s 内回答一个请求，并且至多每秒 12 个请求。
+它的拐点在哪里？客户端在 128 个请求在途时应预期什么延迟？
 
 ::: {.fragment .fade-up}
-- $c^* = X_{\max} W_0 = 12 \times 2.7 \approx 32$ requests in flight.
-- $W(128) = 128/12 \approx 10.7$ s, at the same 12 requests per second.
+- $c^* = X_{\max} W_0 = 12 \times 2.7 \approx 32$ 个请求在途。
+- $W(128) = 128/12 \approx 10.7$ s，仍是同样的每秒 12 个请求。
 :::
 :::
 
-::: {.slide title="The Lines Meet just above 32 in Flight; Throughput Rises until 64"}
+::: {.slide title="直线在刚好超过 32 个在途时相遇；吞吐升到 64（The Lines Meet just above 32 in Flight; Throughput Rises until 64）"}
 @!api-sweep-fit
 
-Qwen3-4B, one RTX 4090, 64 tokens per reply, two shuffled passes. Knee
-rule: efficiency $E(c) = X W_0 / c$ below 0.7 from that level on. At
-$c = 32$ the fit is too sharp: 550 tokens/s against a promised 750.
+Qwen3-4B，一块 RTX 4090，每条回复 64 个词元，两遍打乱。拐点
+规则：效率 $E(c) = X W_0 / c$ 从该水平起低于 0.7。在
+$c = 32$ 时拟合太尖锐：每秒 550 个词元，对照许诺的 750。
 :::
 
-::: {.slide title="The Server Decodes about 45 Sequences at Once; the Rest Wait"}
-| requests in flight $c$ | 16 | 32 | 64 | 128 |
+::: {.slide title="服务器同时解码大约 45 条序列；其余等待（The Server Decodes about 45 Sequences at Once; the Rest Wait）"}
+| 在途请求 $c$ | 16 | 32 | 64 | 128 |
 |---|---|---|---|---|
-| decoding at once, $X(W - \textrm{TTFT})$ | 15 | 28 | 46 | 42 |
-| median time to first token (TTFT) | 0.15 s | 0.36 s | 0.45 s | 7.8 s |
-| mean latency $W$ | 3.1 s | 3.6 s | 5.2 s | 10.4 s |
-| tokens per second | 330 | 550 | 800 | 750 |
+| 同时解码，$X(W - \textrm{TTFT})$ | 15 | 28 | 46 | 42 |
+| 首词元时间中位数（TTFT） | 0.15 s | 0.36 s | 0.45 s | 7.8 s |
+| 平均延迟 $W$ | 3.1 s | 3.6 s | 5.2 s | 10.4 s |
+| 每秒词元 | 330 | 550 | 800 | 750 |
 
 ::: {.d2l-note}
-32 → 64 in flight: over 40% more throughput. 64 → 128: none, only waiting.
-An admission limit of the server as we started it, with a small cache, **not
-the GPU's capacity**.
+32 → 64 在途：吞吐增加超过 40%。64 → 128：没有，只有等待。
+这是我们启动时那台服务器的接纳限度，缓存很小，**不是
+GPU 的容量**。
 :::
 
-The fit's $c^* \approx 33$ assumes the unloaded 2.7 s. A sequence in the
-full batch decodes for 3.7 s: $12.4/\textrm{s} \times 3.7$ s $= 46$.
+拟合的 $c^* \approx 33$ 假定空载的 2.7 s。满批量中的一条序列
+解码 3.7 s：$12.4/\textrm{s} \times 3.7$ s $= 46$。
 
-Hosted flagship: $X(32)/X(1) \approx 30$ at a flat 1.4 s. One client does
-not find a large provider's knee.
+托管旗舰：$X(32)/X(1) \approx 30$，延迟平坦在 1.4 s。一个客户端
+找不到大型提供商的拐点。
 :::
 
-::: {.slide title="Three Points of Accuracy Are Unresolved at 100 Problems"}
-100 GSM8K test problems, four worked examples in the prompt, temperature 0,
-reasoning off, 8 requests in flight.
+::: {.slide title="三个准确率百分点在 100 道题上未分辨（Three Points of Accuracy Are Unresolved at 100 Problems）"}
+100 道 GSM8K 测试题，提示中四个已解示例，温度 0，
+关闭推理，8 个请求在途。
 
-| arm | accuracy | 95% interval |
+| 实验臂 | 准确率 | 95% 区间 |
 |---|---|---|
-| flagship, run twice (replicas 0 and 1) | 0.97 | 0.93 to 1.00 |
-| Qwen3.8-27B | 0.94 | 0.89 to 0.98 |
-| Qwen3-4B, local | 0.83 | 0.75 to 0.90 |
+| 旗舰，运行两次（副本 0 和 1） | 0.97 | 0.93 到 1.00 |
+| Qwen3.8-27B | 0.94 | 0.89 到 0.98 |
+| Qwen3-4B，本地 | 0.83 | 0.75 到 0.90 |
 
-- **Noise floor:** the two flagship replicas differ on 2 problems.
-- Flagship − Qwen3.8-27B: 0.03, paired interval −0.01 to 0.08. The
-  **discordant** problems, solved by one arm only, split 4 to 1.
-- **Minimum detectable effect** at 100 problems, 80% power: 0.06.
-- Both hosted models − local: resolved (14 and 11 points).
+- **噪声底：**旗舰的两次副本在 2 道题上不同。
+- 旗舰 − Qwen3.8-27B：0.03，配对区间 −0.01 到 0.08。
+  **不一致**的题，只有一个实验臂解出的，以 4 比 1 分裂。
+- 100 道题、80% 功效下的**最小可检测效应**：0.06。
+- 两个托管模型 − 本地：已分辨（14 和 11 个点）。
 
-[Three hosted replies were cut at the limit of 512 tokens and count as wrong.]{.small}
+[三条托管回复在 512 个词元的上限处被截断，并计为错误。]{.small}
 :::
 
-::: {.slide title="The Price of a Correct Answer Differs Four- to Sixfold"}
-| arm | dollars per 1,000 correct | at list price | GPU-s per correct |
+::: {.slide title="正确答案的价格相差四到六倍（The Price of a Correct Answer Differs Four- to Sixfold）"}
+| 实验臂 | 每 1,000 个正确的美元 | 按标价 | 每个正确的 GPU 秒 |
 |---|---|---|---|
-| flagship (763 B parameters) | 0.09 | 0.15 | |
+| 旗舰（763 B 参数） | 0.09 | 0.15 | |
 | Qwen3.8-27B | 0.55 | 0.55 | |
-| Qwen3-4B, local | | | 1.3 |
+| Qwen3-4B，本地 | | | 1.3 |
 
-- Why: output at 0.66 against 2.20 dollars per million tokens; shorter
-  replies; three quarters of the flagship's prompt tokens at the **cached
-  rate**, a discount for a prompt prefix the provider has kept.
-- The model with 27 times the parameters is the cheaper one: a sparse
-  mixture of experts, most of its parameters idle on any one token.
-- Local: 0.37 GPU-hours per 1,000 correct, 10 to 20 cents at 0.30 to 0.50
-  dollars an hour. On a full server about 2 to 4 cents (an estimate).
+- 为何：输出 0.66 对照每百万词元 2.20 美元；更短的
+  回复；旗舰大约四分之三的提示词元按**缓存
+  费率**，对提供商已保留的提示前缀的折扣。
+- 参数多 27 倍的模型是更便宜的那个：稀疏
+  混合专家，其大多数参数对任何一个词元都闲置。
+- 本地：每 1,000 个正确 0.37 GPU 小时，在每小时 0.30 到 0.50
+  美元时为 10 到 20 美分。在满服务器上大约 2 到 4 美分（一项估计）。
 :::
 
-::: {.slide title="Temperature 0 and a Seed Do Not Make a Service Deterministic"}
-Three prompts, each sent many times with identical settings:
+::: {.slide title="温度 0 和随机种子并不使服务成为确定性的（Temperature 0 and a Seed Do Not Make a Service Deterministic）"}
+三条提示，每条以相同设置发送许多次：
 
-| condition | replies per prompt | distinct texts | distinct answers |
+| 条件 | 每条提示的回复 | 不同文本 | 不同答案 |
 |---|---|---|---|
-| flagship, hosted | 20 | 5 to 7 | 1 |
-| local server, nothing else running | 5 | 1 to 2 | 1 |
-| local server, 8 other clients | 5 | 5 | 1 to 3 |
+| 旗舰，托管 | 20 | 5 到 7 | 1 |
+| 本地服务器，没有别的在运行 | 5 | 1 到 2 | 1 |
+| 本地服务器，8 个其他客户端 | 5 | 5 | 1 到 3 |
 
-- Float addition is not associative, and kernels pick their summation order
-  by the shape of the batch. A near-tie between two tokens flips.
-- Local, alone: later requests reuse the cached prompt of the first. Other
-  operations, other last bits.
+- 浮点加法不满足结合律，计算核按批量的形状选择其求和顺序。两个词元之间的接近并列会翻转。
+- 本地、单独：后来的请求复用第一个的已缓存提示。其他
+  运算，其他的最后几位。
 
 ::: {.d2l-note}
-The batch is whoever else is being served. **A seed fixes the sampler, not
-the arithmetic.**
+批量就是还有谁正在被服务。**随机种子固定采样器，而不固定
+算术。**
 :::
 :::
 
-::: {.slide title="An API Withholds What This Chapter's Measurements Need"}
+::: {.slide title="API 扣下本章测量所需要的东西（An API Withholds What This Chapter's Measurements Need）"}
 ![](../img/mdl-lm-pretrained-api-lost.svg){height=390px}
 
-Prompts leave the machine, and two documents govern the replies: the license
-of the weights and the provider's terms of service. One provider's terms
-forbid publishing performance numbers: read both before measuring.
+提示离开机器，两份文件管辖回复：权重的
+许可证和提供商的服务条款。一家提供商的条款
+禁止发布性能数字：测量之前两份都要读。
 :::
 
-::: {.slide title="Check: Which Measurements Survive behind a Closed API?"}
-[Check]{.kicker}
+::: {.slide title="检查：闭源 API 之后哪些测量还在？（Check: Which Measurements Survive behind a Closed API?）"}
+[检查]{.kicker}
 
-Four measurements: bits per byte of a held-out text (its negative
-log-likelihood under the model), accuracy with a paired interval, activation
-patching (overwrite an activation and watch the output), the price of a
-correct answer.
+四项测量：一段留出文本的每字节比特（其在模型下的负
+对数似然）、带配对区间的准确率、激活
+补丁（覆写一个激活并观察输出）、正确答案的
+价格。
 
 ::: {.fragment .fade-up}
-- Bits per byte: no. It needs log-probabilities of a given text.
-- Paired accuracy: yes. Generate, extract, test on paired outcomes.
-- Activation patching: no. It needs activations.
-- Price of a correct answer: yes. Usage times a dated price, divided by
-  the correct answers.
+- 每字节比特：否。它需要给定文本的对数概率。
+- 配对准确率：是。生成、提取、对配对结果做检验。
+- 激活补丁：否。它需要激活。
+- 正确答案的价格：是。用量乘以带日期的价格，再除以
+  正确答案数。
 :::
 :::
 
-::: {.slide title="Wrap-up"}
-[Wrap-up]{.kicker}
+::: {.slide title="收束（Wrap-up）"}
+[收束]{.kicker}
 
-- A response is text plus `usage`; cost is usage times a dated price.
-- A cache keyed on everything that changes a response replays a recording;
-  the service stays non-deterministic (5 to 7 distinct replies of 20).
-- $XW = c$: the local server decodes about 45 sequences at once and peaks
-  near 800 tokens per second at 64 in flight.
-- 0.97 against 0.94 is unresolved; the price of a correct answer differs
-  four- to sixfold.
-- The protocol has no field for prompt log-probabilities, activations or
-  weights.
+- 响应是文本加上 `usage`；成本是用量乘以带日期的价格。
+- 以改变响应的一切为键的缓存回放一次录制；
+  服务仍是非确定性的（20 条中 5 到 7 条不同回复）。
+- $XW = c$：本地服务器同时解码大约 45 条序列，并在 64 个在途时
+  峰值接近每秒 800 个词元。
+- 0.97 对照 0.94 未分辨；正确答案的价格相差
+  四到六倍。
+- 协议没有用于提示对数概率、激活或
+  权重的字段。
 
-**Next:** encoders, which return a vector for each text, something no chat
-endpoint does.
+**下一节：**编码器，它们为每段文本返回一个向量，这是任何聊天
+端点都不做的。
 :::

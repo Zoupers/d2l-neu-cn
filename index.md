@@ -1,5 +1,5 @@
 ---
-pagetitle: "Dive into Deep Learning"
+pagetitle: "动手学深度学习"
 number-sections: false
 toc: false
 page-layout: full
@@ -294,68 +294,68 @@ title-block-style: none
 
 <section class="d2l-hero">
   <div>
-    <h1>Dive into Deep Learning</h1>
-    <p class="edition">Version <span class="d2l-build-date">2026.11.23</span></p>
-    <p class="lede">Master the theory, design, and engineering of deep learning by building it from scratch. Each section weaves together intuition, mathematics, working code, and applications&mdash;and doubles as an interactive notebook you can run, modify, and experiment with directly.</p>
-    <p>By <strong>Alexander&nbsp;J.&nbsp;Smola</strong>. First edition by Aston Zhang, Zachary&nbsp;C. Lipton, Mu&nbsp;Li, and Alexander&nbsp;J. Smola (Cambridge University Press, 2023).</p>
-    <p>Read freely online, download the PDFs, or run the notebooks directly. Choose your framework: <em>Basics</em> and the math appendix support PyTorch, JAX, TensorFlow, and MXNet; <em>Advanced</em> supports PyTorch and JAX; and <em>Language Models</em> will focus on PyTorch.</p>
-    <p class="start"><a href="chapter_introduction/index.html">Start with the Introduction&nbsp;&rarr;</a></p>
+    <h1>动手学深度学习</h1>
+    <p class="edition">Dive into Deep Learning · 版本 <span class="d2l-build-date">2026.11.23</span></p>
+    <p class="lede">通过从零开始构建，掌握深度学习（deep learning）的理论、设计与工程。每一节把直觉、数学、可运行的代码和应用编织在一起&mdash;&mdash;同时也是一份交互式笔记本（notebook），你可以直接运行、修改并动手实验。</p>
+    <p>作者：<strong>Alexander&nbsp;J.&nbsp;Smola</strong>。第一版作者为 Aston Zhang、Zachary&nbsp;C. Lipton、Mu&nbsp;Li 与 Alexander&nbsp;J. Smola（Cambridge University Press，2023）。</p>
+    <p>可免费在线阅读、下载 PDF，或直接运行笔记本。请选择你的框架（framework）：<em>基础</em>（Basics）与数学附录支持 PyTorch、JAX、TensorFlow 和 MXNet；<em>进阶</em>（Advanced）支持 PyTorch 和 JAX；<em>语言模型</em>（Language Models）将以 PyTorch 为主。</p>
+    <p class="start"><a href="chapter_introduction/index.html">从引言（Introduction）开始&nbsp;&rarr;</a></p>
   </div>
   <figure class="d2l-hero-cover">
-    <a href="pdf/Dive-into-Deep-Learning-pytorch.pdf"><img src="static/landing/cover-second-edition.jpg" alt="Dive into Deep Learning, second edition, book cover" width="640" height="794"></a>
-    <figcaption><a href="pdf/Dive-into-Deep-Learning-pytorch.pdf">Download the complete book as a single PDF (PyTorch, 75&nbsp;MB)</a></figcaption>
+    <a href="pdf/Dive-into-Deep-Learning-pytorch.pdf"><img src="static/landing/cover-second-edition.jpg" alt="《动手学深度学习》第二版封面" width="640" height="794"></a>
+    <figcaption><a href="pdf/Dive-into-Deep-Learning-pytorch.pdf">下载全书单册 PDF（PyTorch，75&nbsp;MB）</a></figcaption>
   </figure>
 </section>
 
 <section>
-  <h2>Start with the part you need</h2>
+  <h2>从你需要的部分开始</h2>
   <div class="d2l-parts">
     <article class="d2l-part">
-      <a class="cover" href="pdf/parts/Dive-into-Deep-Learning-basics-pytorch.pdf"><img src="static/landing/parts/basics.webp" alt="Cover of Basics, PDF" width="400" height="505" loading="lazy"></a>
-      <h3><a href="chapter_basics/index.html">Basics</a></h3>
-      <p class="range">Chapters @@chapters:chapter_basics@@ &middot; PyTorch, JAX, TensorFlow, MXNet</p>
-      <p>Begin here if you are new to deep learning. Starting from tensors and automatic differentiation, you will build linear models, multilayer perceptrons, convolutional networks, and sequence models from the ground up.</p>
-      <p class="after">By the end, you will be able to train, debug, and evaluate neural networks on images and text, with a solid grasp of core techniques such as dropout and batch normalization.</p>
-      <p class="links"><a href="chapter_basics/index.html">Read online</a> &middot; <a href="pdf/parts/Dive-into-Deep-Learning-basics-pytorch.pdf">Download the PDF</a></p>
+      <a class="cover" href="pdf/parts/Dive-into-Deep-Learning-basics-pytorch.pdf"><img src="static/landing/parts/basics.webp" alt="《基础》封面，PDF" width="400" height="505" loading="lazy"></a>
+      <h3><a href="chapter_basics/index.html">基础（Basics）</a></h3>
+      <p class="range">第 @@chapters:chapter_basics@@ 章 &middot; PyTorch, JAX, TensorFlow, MXNet</p>
+      <p>若你刚接触深度学习，请从这里开始。从张量（tensor）和自动微分（automatic differentiation）出发，你将从底层构建线性模型（linear model）、多层感知机（multilayer perceptron）、卷积网络（convolutional network）和序列模型（sequence model）。</p>
+      <p class="after">学完之后，你将能够在图像和文本上训练（training）、调试并评估神经网络（neural network），并对暂退法（dropout）和批量归一化（batch normalization）等核心技术有扎实的理解。</p>
+      <p class="links"><a href="chapter_basics/index.html">在线阅读</a> &middot; <a href="pdf/parts/Dive-into-Deep-Learning-basics-pytorch.pdf">下载 PDF</a></p>
     </article>
     <article class="d2l-part">
-      <a class="cover" href="pdf/parts/Dive-into-Deep-Learning-advanced-pytorch.pdf"><img src="static/landing/parts/advanced.webp" alt="Cover of Advanced, PDF" width="400" height="505" loading="lazy"></a>
-      <h3><a href="chapter_advanced/index.html">Advanced</a></h3>
-      <p class="range">Chapters @@chapters:chapter_advanced@@ &middot; PyTorch, JAX</p>
-      <p>Continue here once you are comfortable training neural networks. You will cover modern optimization (all the way to Muon), attention and Transformers, state space models (from Mamba to hybrid architectures), GPU performance and distributed training, reinforcement learning, GANs, and diffusion models.</p>
-      <p class="after">By the end, you will be able to build and train a Transformer, diagnose performance bottlenecks on single or multiple GPUs, and train both RL agents and modern generative models.</p>
-      <p class="links"><a href="chapter_advanced/index.html">Read online</a> &middot; <a href="pdf/parts/Dive-into-Deep-Learning-advanced-pytorch.pdf">Download the PDF</a></p>
+      <a class="cover" href="pdf/parts/Dive-into-Deep-Learning-advanced-pytorch.pdf"><img src="static/landing/parts/advanced.webp" alt="《进阶》封面，PDF" width="400" height="505" loading="lazy"></a>
+      <h3><a href="chapter_advanced/index.html">进阶（Advanced）</a></h3>
+      <p class="range">第 @@chapters:chapter_advanced@@ 章 &middot; PyTorch, JAX</p>
+      <p>当你已经能够熟练训练神经网络后，从这里继续。你将学习现代优化（optimization）（一直到 Muon）、注意力（attention）与 Transformer、状态空间模型（state space model）（从 Mamba 到混合架构（architecture））、GPU 性能与分布式训练（distributed training）、强化学习（reinforcement learning）、生成对抗网络（generative adversarial network, GAN），以及扩散模型（diffusion model）。</p>
+      <p class="after">学完之后，你将能够构建并训练一个 Transformer，诊断单卡或多卡 GPU 上的性能瓶颈，并训练强化学习智能体（agent）与现代生成模型。</p>
+      <p class="links"><a href="chapter_advanced/index.html">在线阅读</a> &middot; <a href="pdf/parts/Dive-into-Deep-Learning-advanced-pytorch.pdf">下载 PDF</a></p>
     </article>
 <!-- @profile staging -->
     <article class="d2l-part">
-      <a class="cover" href="pdf/parts/Dive-into-Deep-Learning-language-models-pytorch.pdf"><img src="static/landing/parts/language-models.webp" alt="Cover of Language Models, PDF" width="400" height="505" loading="lazy"></a>
-      <h3><a href="chapter_language-models/index.html">Language Models</a> <span class="status">In preparation</span></h3>
-      <p class="range">Chapters @@chapters:chapter_language-models@@ &middot; PyTorch</p>
-      <p>Follow the full lifecycle of building a state-of-the-art large language model&mdash;from data curation and pretraining to post-training, systems, and serving.</p>
-      <p class="after">Currently published as chapter outlines&mdash;full chapters coming soon.</p>
-      <p class="links"><a href="chapter_language-models/index.html">Read the outline</a> &middot; <a href="pdf/parts/Dive-into-Deep-Learning-language-models-pytorch.pdf">Download the PDF</a></p>
+      <a class="cover" href="pdf/parts/Dive-into-Deep-Learning-language-models-pytorch.pdf"><img src="static/landing/parts/language-models.webp" alt="《语言模型》封面，PDF" width="400" height="505" loading="lazy"></a>
+      <h3><a href="chapter_language-models/index.html">语言模型（Language Models）</a> <span class="status">撰写中</span></h3>
+      <p class="range">第 @@chapters:chapter_language-models@@ 章 &middot; PyTorch</p>
+      <p>跟随构建最先进大语言模型（large language model）的完整生命周期&mdash;&mdash;从数据整理（data curation）与预训练（pretraining），到后训练（post-training）、系统与服务（serving）。</p>
+      <p class="after">目前以章节大纲形式发布&mdash;&mdash;完整章节即将推出。</p>
+      <p class="links"><a href="chapter_language-models/index.html">阅读大纲</a> &middot; <a href="pdf/parts/Dive-into-Deep-Learning-language-models-pytorch.pdf">下载 PDF</a></p>
     </article>
 <!-- @profile end -->
     <article class="d2l-part">
-      <a class="cover" href="pdf/parts/Dive-into-Deep-Learning-mathematics-for-deep-learning-pytorch.pdf"><img src="static/landing/parts/mathematics-for-deep-learning.webp" alt="Cover of Mathematics for Deep Learning, PDF" width="400" height="505" loading="lazy"></a>
-      <h3><a href="chapter_mathematics-for-deep-learning/index.html">Mathematics for Deep Learning</a></h3>
-      <p class="range">Chapters @@chapters:chapter_mathematics-for-deep-learning@@ &middot; PyTorch, JAX, TensorFlow, MXNet</p>
-      <p>Use it as a quick reference or work through all six chapters: linear algebra, calculus, optimization, probability and statistical learning, information theory, and dynamics.</p>
-      <p class="after">By the end, you will be able to follow every derivation in the main text and read research papers that take this background for granted.</p>
-      <p class="links"><a href="chapter_mathematics-for-deep-learning/index.html">Read online</a> &middot; <a href="pdf/parts/Dive-into-Deep-Learning-mathematics-for-deep-learning-pytorch.pdf">Download the PDF</a></p>
+      <a class="cover" href="pdf/parts/Dive-into-Deep-Learning-mathematics-for-deep-learning-pytorch.pdf"><img src="static/landing/parts/mathematics-for-deep-learning.webp" alt="《深度学习的数学》封面，PDF" width="400" height="505" loading="lazy"></a>
+      <h3><a href="chapter_mathematics-for-deep-learning/index.html">深度学习的数学（Mathematics for Deep Learning）</a></h3>
+      <p class="range">第 @@chapters:chapter_mathematics-for-deep-learning@@ 章 &middot; PyTorch, JAX, TensorFlow, MXNet</p>
+      <p>可把它当作快速查阅，或通读全部六章：线性代数（linear algebra）、微积分（calculus）、优化、概率（probability）与统计学习（statistical learning）、信息论（information theory），以及动力学（dynamics）。</p>
+      <p class="after">学完之后，你将能够跟上正文中的每一处推导，并阅读那些把这些背景当作已知的研究论文。</p>
+      <p class="links"><a href="chapter_mathematics-for-deep-learning/index.html">在线阅读</a> &middot; <a href="pdf/parts/Dive-into-Deep-Learning-mathematics-for-deep-learning-pytorch.pdf">下载 PDF</a></p>
     </article>
   </div>
 <!-- @profile release -->
-  <p class="d2l-also">Three more parts are still in transition. <a href="chapter_language-models/index.html">Language Models</a> (Chapters @@chapters:chapter_language-models@@) holds the first edition&rsquo;s two natural language processing chapters, on pretraining text representations and on applications, while its new chapters are being written. <a href="chapter_image-models/index.html">Image Models</a> (Chapter @@chapters:chapter_image-models@@, carried over from the first edition&rsquo;s computer vision chapter) is slated for a full rewrite and expansion. Meanwhile, the <a href="chapter_attic/index.html">Attic</a> (Chapters @@chapters:chapter_attic@@: Gaussian processes, hyperparameter optimization, and recommender systems) preserves first-edition chapters that have not yet been updated for the second edition.</p>
+  <p class="d2l-also">还有三个部分仍在过渡中。<a href="chapter_language-models/index.html">语言模型</a>（第 @@chapters:chapter_language-models@@ 章）在新章节撰写期间，保留第一版的两章自然语言处理（natural language processing）：一章讲文本表示的预训练，一章讲应用。<a href="chapter_image-models/index.html">图像模型</a>（Image Models）（第 @@chapters:chapter_image-models@@ 章，沿用第一版的计算机视觉（computer vision）一章）计划全面重写并扩充。与此同时，<a href="chapter_attic/index.html">阁楼</a>（Attic）（第 @@chapters:chapter_attic@@ 章：高斯过程（Gaussian process）、超参数优化（hyperparameter optimization）与推荐系统（recommender system））保留尚未为第二版更新的第一版章节。</p>
 <!-- @profile end -->
 <!-- @profile staging -->
-  <p class="d2l-also">Two additional sections are still in transition. <a href="chapter_image-models/index.html">Image Models</a> (Chapter @@chapters:chapter_image-models@@, carried over from the first edition&rsquo;s computer vision chapter) is slated for a full rewrite and expansion. Meanwhile, the <a href="chapter_attic/index.html">Attic</a> (Chapters @@chapters:chapter_attic@@: Gaussian processes, hyperparameter optimization, and recommender systems) preserves first-edition chapters that have not yet been updated for the second edition.</p>
+  <p class="d2l-also">还有两个部分仍在过渡中。<a href="chapter_image-models/index.html">图像模型</a>（Image Models）（第 @@chapters:chapter_image-models@@ 章，沿用第一版的计算机视觉（computer vision）一章）计划全面重写并扩充。与此同时，<a href="chapter_attic/index.html">阁楼</a>（Attic）（第 @@chapters:chapter_attic@@ 章：高斯过程（Gaussian process）、超参数优化（hyperparameter optimization）与推荐系统（recommender system））保留尚未为第二版更新的第一版章节。</p>
 <!-- @profile end -->
 </section>
 
 <section>
-  <h2>Try a section now</h2>
-  <p class="prose">Below is a short example from the softmax regression chapter: the model definition and the four lines that train it on Fashion-MNIST for ten epochs, alongside the resulting training and validation curves (reaching ~83% validation accuracy). Switch frameworks using the tabs&mdash;the site will remember your preference&mdash;or open the notebook in Colab to run and modify it yourself.</p>
+  <h2>现在就试读一节</h2>
+  <p class="prose">下面是 softmax 回归（softmax regression）一章中的一个简短示例：模型（model）定义，以及在 Fashion-MNIST 上训练十轮（epoch）的四行代码，旁边是相应的训练与验证曲线（验证准确率（accuracy）约 83%）。用选项卡切换框架&mdash;&mdash;网站会记住你的选择&mdash;&mdash;或在 Colab 中打开笔记本，自行运行并修改。</p>
 <!-- @sample-begin (auto-generated by tools/render_landing_sample.py from chapter_linear-classification/softmax-regression-scratch.md and outputs/) -->
 <div class="panel-tabset d2l-sample" data-group="framework">
 <ul class="nav nav-tabs" role="tablist">
@@ -390,8 +390,8 @@ trainer <span class="op">=</span> d2l.Trainer(max_epochs<span class="op">=</span
 trainer.fit(model, data)</code></pre></div>
 </div>
 <figure class="d2l-sample-out">
-<img src="static/landing/sample/pytorch-softmax-regression-concise-training-1.svg?v=81dbd5bd11" width="386" height="276" loading="lazy" alt="Training loss, validation loss and validation accuracy per epoch (PyTorch)">
-<figcaption>Training loss, validation loss, and validation accuracy over ten epochs (PyTorch). <a href="chapter_linear-classification/softmax-regression-scratch.html">Read this section</a> &middot; <a href="https://colab.research.google.com/github/smolix/d2l-neu/blob/notebooks/pytorch/chapter_linear-classification/softmax-regression-scratch.ipynb">Open in Colab</a></figcaption>
+<img src="static/landing/sample/pytorch-softmax-regression-concise-training-1.svg?v=81dbd5bd11" width="386" height="276" loading="lazy" alt="每一轮的训练损失、验证损失与验证准确率（PyTorch）">
+<figcaption>十轮中的训练损失、验证损失与验证准确率（PyTorch）。 <a href="chapter_linear-classification/softmax-regression-scratch.html">阅读本节</a> &middot; <a href="https://colab.research.google.com/github/smolix/d2l-neu/blob/notebooks/pytorch/chapter_linear-classification/softmax-regression-scratch.ipynb">在 Colab 中打开</a></figcaption>
 </figure>
 </div>
 </div>
@@ -417,8 +417,8 @@ trainer <span class="op">=</span> d2l.Trainer(max_epochs<span class="op">=</span
 trainer.fit(model, data)</code></pre></div>
 </div>
 <figure class="d2l-sample-out">
-<img src="static/landing/sample/tensorflow-softmax-regression-concise-training-1.svg?v=b9baa39eae" width="386" height="276" loading="lazy" alt="Training loss, validation loss and validation accuracy per epoch (TensorFlow)">
-<figcaption>Training loss, validation loss, and validation accuracy over ten epochs (TensorFlow). <a href="chapter_linear-classification/softmax-regression-scratch.html">Read this section</a> &middot; <a href="https://colab.research.google.com/github/smolix/d2l-neu/blob/notebooks/tensorflow/chapter_linear-classification/softmax-regression-scratch.ipynb">Open in Colab</a></figcaption>
+<img src="static/landing/sample/tensorflow-softmax-regression-concise-training-1.svg?v=b9baa39eae" width="386" height="276" loading="lazy" alt="每一轮的训练损失、验证损失与验证准确率（TensorFlow）">
+<figcaption>十轮中的训练损失、验证损失与验证准确率（TensorFlow）。 <a href="chapter_linear-classification/softmax-regression-scratch.html">阅读本节</a> &middot; <a href="https://colab.research.google.com/github/smolix/d2l-neu/blob/notebooks/tensorflow/chapter_linear-classification/softmax-regression-scratch.ipynb">在 Colab 中打开</a></figcaption>
 </figure>
 </div>
 </div>
@@ -444,8 +444,8 @@ trainer <span class="op">=</span> d2l.Trainer(max_epochs<span class="op">=</span
 trainer.fit(model, data)</code></pre></div>
 </div>
 <figure class="d2l-sample-out">
-<img src="static/landing/sample/jax-softmax-regression-concise-training-1.svg?v=7785b792f0" width="386" height="276" loading="lazy" alt="Training loss, validation loss and validation accuracy per epoch (JAX)">
-<figcaption>Training loss, validation loss, and validation accuracy over ten epochs (JAX). <a href="chapter_linear-classification/softmax-regression-scratch.html">Read this section</a> &middot; <a href="https://colab.research.google.com/github/smolix/d2l-neu/blob/notebooks/jax/chapter_linear-classification/softmax-regression-scratch.ipynb">Open in Colab</a></figcaption>
+<img src="static/landing/sample/jax-softmax-regression-concise-training-1.svg?v=7785b792f0" width="386" height="276" loading="lazy" alt="每一轮的训练损失、验证损失与验证准确率（JAX）">
+<figcaption>十轮中的训练损失、验证损失与验证准确率（JAX）。 <a href="chapter_linear-classification/softmax-regression-scratch.html">阅读本节</a> &middot; <a href="https://colab.research.google.com/github/smolix/d2l-neu/blob/notebooks/jax/chapter_linear-classification/softmax-regression-scratch.ipynb">在 Colab 中打开</a></figcaption>
 </figure>
 </div>
 </div>
@@ -468,88 +468,88 @@ trainer <span class="op">=</span> d2l.Trainer(max_epochs<span class="op">=</span
 trainer.fit(model, data)</code></pre></div>
 </div>
 <figure class="d2l-sample-out">
-<img src="static/landing/sample/mxnet-softmax-regression-concise-training-1.svg?v=200df14e7f" width="386" height="276" loading="lazy" alt="Training loss, validation loss and validation accuracy per epoch (MXNet)">
-<figcaption>Training loss, validation loss, and validation accuracy over ten epochs (MXNet). <a href="chapter_linear-classification/softmax-regression-scratch.html">Read this section</a> &middot; <a href="https://colab.research.google.com/github/smolix/d2l-neu/blob/notebooks/mxnet/chapter_linear-classification/softmax-regression-scratch.ipynb">Open in Colab</a></figcaption>
+<img src="static/landing/sample/mxnet-softmax-regression-concise-training-1.svg?v=200df14e7f" width="386" height="276" loading="lazy" alt="每一轮的训练损失、验证损失与验证准确率（MXNet）">
+<figcaption>十轮中的训练损失、验证损失与验证准确率（MXNet）。 <a href="chapter_linear-classification/softmax-regression-scratch.html">阅读本节</a> &middot; <a href="https://colab.research.google.com/github/smolix/d2l-neu/blob/notebooks/mxnet/chapter_linear-classification/softmax-regression-scratch.ipynb">在 Colab 中打开</a></figcaption>
 </figure>
 </div>
 </div>
 </div>
 </div>
-<p class="d2l-sample-note">Every figure and result in the book comes from its runnable notebooks (221 in PyTorch, 115 in TensorFlow, 188 in JAX, and 121 in MXNet).</p>
+<p class="d2l-sample-note">书中每一幅图和每一项结果都来自可运行的笔记本（PyTorch 221 份、TensorFlow 115 份、JAX 188 份、MXNet 121 份）。</p>
 <!-- @sample-end -->
 </section>
 
 <section>
-  <h2>What you get with the book</h2>
+  <h2>本书附带什么</h2>
   <div class="d2l-features">
     <div class="d2l-feature">
-      <h3>Run every notebook</h3>
-      <p>Launch any section in Colab or Kaggle&mdash;or download it as a Jupyter notebook&mdash;using the links at the top of the page. <a href="chapter_appendix-tools-for-deep-learning/hosted-notebooks.html">See how to run the notebooks</a>.</p>
-      <p>Or download them all in one zip: <a href="notebooks/d2l-pytorch.zip">PyTorch</a> &middot; <a href="notebooks/d2l-jax.zip">JAX</a> &middot; <a href="notebooks/d2l-tensorflow.zip">TensorFlow</a> &middot; <a href="notebooks/d2l-mxnet.zip">MXNet</a></p>
+      <h3>运行每一份笔记本</h3>
+      <p>用页面顶部的链接，在 Colab 或 Kaggle 中启动任意一节&mdash;&mdash;或下载为 Jupyter 笔记本。<a href="chapter_appendix-tools-for-deep-learning/hosted-notebooks.html">了解如何运行笔记本</a>。</p>
+      <p>或一次性下载全部压缩包：<a href="notebooks/d2l-pytorch.zip">PyTorch</a> &middot; <a href="notebooks/d2l-jax.zip">JAX</a> &middot; <a href="notebooks/d2l-tensorflow.zip">TensorFlow</a> &middot; <a href="notebooks/d2l-mxnet.zip">MXNet</a></p>
     </div>
     <div class="d2l-feature">
-      <h3>Present from the slides</h3>
-      <p>Every section of <em>Basics</em>, <em>Advanced</em>, and the math appendix comes with a matching slide deck containing the exact same code and outputs as the book. <a href="slides/index.html">Browse all slide decks</a> and feel free to adapt them for your own courses.</p>
+      <h3>用幻灯片授课</h3>
+      <p><em>基础</em>、<em>进阶</em>与数学附录的每一节都配有一套幻灯片，其中的代码和输出与书中完全相同。<a href="slides/index.html">浏览全部幻灯片</a>，并可按自己的课程加以改编。</p>
     </div>
     <div class="d2l-feature">
-      <h3>Practice what you learned</h3>
-      <p>Every section closes with a range of exercises, from checking mathematical derivations to extending the code with hands-on experiments. <a href="chapter_linear-classification/softmax-regression-scratch.html#exercises">Try the exercises from the softmax regression section above</a>.</p>
+      <h3>练习所学内容</h3>
+      <p>每一节末尾都有一组练习，从核对数学推导，到动手实验、扩展代码。<a href="chapter_linear-classification/softmax-regression-scratch.html#exercises">试试上面 softmax 回归一节的练习</a>。</p>
     </div>
     <div class="d2l-feature">
-      <h3>Ask in the forum</h3>
-      <p>Stuck on a concept or exercise? Every section links at the bottom to its dedicated <a href="https://d2l.discourse.group">Discourse</a> thread, where you can ask questions, compare solutions, or report an error.</p>
+      <h3>在论坛提问</h3>
+      <p>某个概念或练习卡住了？每一节底部都链到专属的 <a href="https://d2l.discourse.group">Discourse</a> 讨论串，你可以提问、对照解答，或报告错误。</p>
     </div>
     <div class="d2l-feature">
-      <h3>Check the math</h3>
-      <p>Whenever the main text references a proof or deeper derivation, you can find the full treatment across the six chapters of <a href="chapter_mathematics-for-deep-learning/index.html">Mathematics for Deep Learning</a>.</p>
+      <h3>核对数学</h3>
+      <p>每当正文引用一处证明或更深入的推导，都可以在 <a href="chapter_mathematics-for-deep-learning/index.html">深度学习的数学</a> 的六章中找到完整论述。</p>
     </div>
     <div class="d2l-feature">
-      <h3>Choose your framework</h3>
-      <p><em>Basics</em> and the math appendix are available in PyTorch, JAX, TensorFlow, and MXNet. <em>Advanced</em> is implemented in PyTorch and JAX&mdash;the two primary frameworks for modern deep learning research&mdash;and <em>Language Models</em> will focus on PyTorch, the standard ecosystem for sharing pretrained models (such as on Hugging Face). <a href="chapter_installation/index.html">Pick a framework tab once</a>, and the rest of the book follows automatically.</p>
+      <h3>选择你的框架</h3>
+      <p><em>基础</em>与数学附录提供 PyTorch、JAX、TensorFlow 和 MXNet 实现。<em>进阶</em>用 PyTorch 和 JAX 实现&mdash;&mdash;这是现代深度学习研究的两个主要框架&mdash;&mdash;<em>语言模型</em>将以 PyTorch 为主，它是分享预训练模型的标准生态（例如 Hugging Face）。<a href="chapter_installation/index.html">选定一次框架选项卡</a>，全书其余部分会自动跟随。</p>
     </div>
   </div>
 </section>
 
 <section>
-  <h2>What&rsquo;s new in the second edition</h2>
+  <h2>第二版有何新内容</h2>
   <div class="d2l-new">
     <div>
-      <h3>New or rebuilt</h3>
+      <h3>新增或重写</h3>
       <ul>
-        <li><strong>Modular multi-part structure:</strong> Now spanning over 3,000 pages, the book is organized into self-contained parts so you can jump straight to what you need&mdash;with <em>Basics</em> designed as a standalone companion for an introductory course.</li>
-        <li><strong>Substantially new <em>Advanced</em> part:</strong> Brings you close to the current frontier across optimization, Transformers, state space models, reinforcement learning, GANs, and diffusion models.</li>
-        <li><strong>Expanded math appendix:</strong> More than doubled in length, adding deeper coverage of optimization, information theory, and the continuous-time dynamics underlying diffusion and flow models.</li>
-        <li><strong>Up-to-date, verified code:</strong> Every notebook runs on current framework releases, and every framework supported in a chapter is verified to reach comparable results on the same benchmark.</li>
-        <li><strong>Community-driven polish:</strong> Pending GitHub issues, pull requests, and forum bug reports have been resolved, and code, prose, experiments, and equations have been audited end to end for consistency.</li>
+        <li><strong>模块化的多部分结构：</strong>全书现已超过 3,000 页，按自成体系的部分组织，你可以直接跳到所需内容&mdash;&mdash;其中<em>基础</em>被设计成一门入门课程的独立配套教材。</li>
+        <li><strong>大幅更新的<em>进阶</em>部分：</strong>带你接近优化、Transformer、状态空间模型、强化学习、生成对抗网络与扩散模型的当前前沿。</li>
+        <li><strong>扩充的数学附录：</strong>篇幅增加一倍以上，加深了优化、信息论，以及扩散模型与流模型（flow model）背后的连续时间动力学。</li>
+        <li><strong>与时俱进、经过核验的代码：</strong>每一份笔记本都能在当前框架版本上运行，并且一章所支持的每个框架，都经过核验，能在同一基准（benchmark）上得到相近的结果。</li>
+        <li><strong>社区推动的打磨：</strong>尚未处理的 GitHub 议题（issue）、拉取请求（pull request）和论坛错误报告均已解决，代码、文字、实验与公式也从头到尾核对过一致性。</li>
       </ul>
     </div>
     <div>
-      <h3>Still in progress</h3>
+      <h3>仍在进行</h3>
       <ul>
 <!-- @profile release -->
-        <li><strong><em>Language Models</em>:</strong> Planned, with full chapters still to be written. Until they are ready, the part holds the first edition&rsquo;s natural language processing chapters.</li>
+        <li><strong><em>语言模型</em>：</strong>已有规划，完整章节仍待撰写。在它们就绪之前，这一部分保留第一版的自然语言处理各章。</li>
 <!-- @profile end -->
 <!-- @profile staging -->
-        <li><strong><em>Language Models</em>:</strong> Planned and outlined, with full chapters still to be written. You can read the outline today&mdash;feedback is warmly welcome.</li>
+        <li><strong><em>语言模型</em>：</strong>已有规划与大纲，完整章节仍待撰写。你今天就可以阅读大纲&mdash;&mdash;欢迎反馈。</li>
 <!-- @profile end -->
-        <li><strong><em>Image Models</em>:</strong> Currently retains the first edition&rsquo;s computer vision chapter; like <em>Language Models</em>, it awaits a full rewrite expanding into modern vision and graphics.</li>
-        <li><strong>Topics outside our current scope:</strong> We do not yet cover other modalities such as audio and speech. A thorough treatment of agents likely warrants a part of its own (though some material will appear in <em>Language Models</em>), and rich areas such as graph and geometric deep learning, semi-supervised learning, and interpretability remain uncovered. Inevitably, the field moves faster than any single book can fully keep pace with.</li>
+        <li><strong><em>图像模型</em>：</strong>目前仍保留第一版的计算机视觉一章；与<em>语言模型</em>一样，它等待全面重写，扩展到现代视觉与图形学（graphics）。</li>
+        <li><strong>当前范围之外的主题：</strong>我们尚未覆盖音频与语音等其他模态（modality）。对智能体做透彻论述，很可能需要单独成一部分（尽管部分材料会出现在<em>语言模型</em>中）；图深度学习（graph deep learning）与几何深度学习（geometric deep learning）、半监督学习（semi-supervised learning）、可解释性（interpretability）等丰富领域也仍未覆盖。这一领域的进展，不可避免地快过任何一本书所能完全跟上的速度。</li>
       </ul>
     </div>
   </div>
-  <p><a href="chapter_preface/index.html">Read the preface to the second edition</a></p>
+  <p><a href="chapter_preface/index.html">阅读第二版前言</a></p>
 </section>
 
 <section>
-  <h2>Teach with the book</h2>
-  <p class="prose">Build an introductory deep learning course around <em>Basics</em>, or pair it with <em>Mathematics for Deep Learning</em> as a companion math text. All slides, notebooks, exercises, and forum resources are free for classroom use. The text is licensed under <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a> (<a href="https://github.com/smolix/d2l-neu/blob/main/LICENSE">LICENSE</a>), and the sample and reference code under a modified MIT license (<a href="https://github.com/smolix/d2l-neu/blob/main/LICENSE-SAMPLECODE">LICENSE-SAMPLECODE</a>).</p>
-  <p class="d2l-stat"><strong>500+</strong> universities in 70+ countries have taught with <em>Dive into Deep Learning</em>. Browse their courses below.</p>
+  <h2>用本书授课</h2>
+  <p class="prose">可以围绕<em>基础</em>开设一门深度学习入门课，或把它与作为配套数学教材的<em>深度学习的数学</em>一起使用。全部幻灯片、笔记本、练习与论坛资源均可免费用于课堂教学。正文以 <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a> 许可发布（<a href="https://github.com/smolix/d2l-neu/blob/main/LICENSE">LICENSE</a>），示例与参考代码则以修改后的 MIT 许可发布（<a href="https://github.com/smolix/d2l-neu/blob/main/LICENSE-SAMPLECODE">LICENSE-SAMPLECODE</a>）。</p>
+  <p class="d2l-stat"><strong>500+</strong> 所大学、遍及 70 多个国家，曾用《动手学深度学习》（<em>Dive into Deep Learning</em>）授课。可在下方浏览他们的课程。</p>
   <figure class="d2l-map">
-    <img src="static/landing/universities-map.webp?v=ac60e98f4b" alt="World map with a dot for each university that has taught with the book" width="1536" height="810" loading="lazy">
-    <figcaption>Universities that have taught with the book (as of November 2026).</figcaption>
+    <img src="static/landing/universities-map.webp?v=ac60e98f4b" alt="世界地图，每个用本书授课的大学标有一个点" width="1536" height="810" loading="lazy">
+    <figcaption>曾用本书授课的大学（截至 2026 年 11 月）。</figcaption>
   </figure>
 <!-- @universities-begin (auto-generated by tools/render_logo_grid.py from tools/universities.json) -->
-      <p class="d2l-uni-confirmed">Featuring 406 universities across 65 countries with linked course pages using the book:</p>
+      <p class="d2l-uni-confirmed">其中 406 所大学、遍及 65 个国家，附有使用本书的课程页面链接：</p>
       <div class="d2l-uni-logos d2l-uni-first">
         <a href="https://www.unibo.it/en/study/course-units-transferable-skills-moocs/course-unit-catalogue/course-unit/2025/455264" title="Università degli Studi di Bologna — 93398 — Architectures for Artificial Intelligence M (2025/26) — Luca Benini (Module 1), Francesco Conti (Module 2)" target="_blank" rel="noopener"><img src="static/landing/universities/Universita-di-Bologna.png?v=e0e4e14275" alt="Università degli Studi di Bologna" width="96" height="96" loading="lazy"></a>
         <a href="https://seng.hkust.edu.hk/sites/default/files/IMCE/UG/Course%20Syllabus/Spring_2022-2023/COMP4211_Spring%2022-23.pdf" title="Hong Kong University of Science and Technology — COMP4211 — Machine Learning — (unknown)" target="_blank" rel="noopener"><img src="static/landing/universities/Hong-Kong-University-of-Science-and-Technology.png?v=1c6b5e8e69" alt="Hong Kong University of Science and Technology" width="96" height="96" loading="lazy"></a>
@@ -649,7 +649,7 @@ trainer.fit(model, data)</code></pre></div>
         <a href="https://psychology.columbia.edu/content/graduate-courses" title="Columbia University — GR6080 Neural Networks — Nikolaus Kriegeskorte" target="_blank" rel="noopener"><img src="static/landing/universities/Columbia-University.png?v=af79f21781" alt="Columbia University" width="96" height="96" loading="lazy"></a>
       </div>
       <details class="d2l-uni-all">
-        <summary>All 474 universities, by country</summary>
+        <summary>全部 474 所大学，按国家排列</summary>
         <h3 class="d2l-uni-country">Algeria <span>1</span></h3>
         <div class="d2l-uni-logos">
           <a href="https://www.esi.dz/" title="Ecole Nationale Superieure dInformatique — Apprentissage Automatique et Profond (Machine Learning &amp; Deep Learning) — École Nationale Supérieure d&#x27;Informatique" target="_blank" rel="noopener"><img src="static/landing/universities/Ecole-Nationale-Superieure-dInformatique.png?v=df3e8e8d04" alt="Ecole Nationale Superieure dInformatique" width="96" height="96" loading="lazy"></a>
@@ -1339,82 +1339,82 @@ trainer.fit(model, data)</code></pre></div>
 </section>
 
 <section>
-  <h2>What readers say about the first edition</h2>
+  <h2>读者对第一版的评价</h2>
   <div class="d2l-quotes">
     <figure class="d2l-quote">
-      <blockquote>Dive into Deep Learning strikes an excellent balance between hands-on learning and in-depth explanation. I&rsquo;ve used it in my deep learning course and recommend it to anyone who wants to develop a thorough and practical understanding of deep learning.</blockquote>
-      <figcaption><strong>Colin Raffel</strong>, Assistant Professor, UNC Chapel Hill</figcaption>
+      <blockquote>《动手学深度学习》在动手实践与深入讲解之间取得了出色的平衡。我在自己的深度学习课程中使用过它，并把它推荐给任何想要对深度学习形成扎实而实用理解的人。</blockquote>
+      <figcaption><strong>Colin Raffel</strong>，助理教授，UNC Chapel Hill</figcaption>
     </figure>
     <figure class="d2l-quote">
-      <blockquote>This is a highly welcome addition to the machine learning literature, with a focus on hands-on experience implemented via the integration of Jupyter notebooks. Students of deep learning should find this invaluable to become proficient in this field.</blockquote>
-      <figcaption><strong>Bernhard Sch&ouml;lkopf</strong>, Director, Max Planck Institute for Intelligent Systems</figcaption>
+      <blockquote>这是机器学习（machine learning）文献中非常受欢迎的新作，重点放在通过整合 Jupyter 笔记本实现的动手体验。学习深度学习的学生会发现，它对掌握这一领域极为宝贵。</blockquote>
+      <figcaption><strong>Bernhard Sch&ouml;lkopf</strong>，所长，Max Planck Institute for Intelligent Systems</figcaption>
     </figure>
     <figure class="d2l-quote">
-      <blockquote>This is a timely, fascinating book, providing with not only a comprehensive overview of deep learning principles but also detailed algorithms with hands-on programming code, and moreover, a state-of-the-art introduction to deep learning in computer vision and natural language processing. Dive into this book if you want to dive into deep learning!</blockquote>
-      <figcaption><strong>Jiawei Han</strong>, Michael Aiken Chair Professor, University of Illinois Urbana-Champaign</figcaption>
+      <blockquote>这是一本及时而引人入胜的书，不仅全面概述深度学习原理，还给出带有动手编程代码的详细算法，并且对计算机视觉与自然语言处理中的深度学习作了最先进的介绍。若你想深入深度学习，就翻开这本书吧！</blockquote>
+      <figcaption><strong>Jiawei Han</strong>，Michael Aiken 讲席教授，University of Illinois Urbana-Champaign</figcaption>
     </figure>
     <figure class="d2l-quote">
-      <blockquote>In less than a decade, the AI revolution has swept from research labs to broad industries to every corner of our daily life. Dive into Deep Learning is an excellent text on deep learning and deserves attention from anyone who wants to learn why deep learning has ignited the AI revolution: the most powerful technology force of our time.</blockquote>
-      <figcaption><strong>Jensen Huang</strong>, Founder and CEO, NVIDIA</figcaption>
+      <blockquote>不到十年，人工智能（AI）革命已从研究实验室席卷到广泛的产业，进入日常生活的每一个角落。《动手学深度学习》是一本出色的深度学习教材，值得任何想弄清深度学习为何点燃这场人工智能革命&mdash;&mdash;我们这个时代最强大的技术力量&mdash;&mdash;的人关注。</blockquote>
+      <figcaption><strong>Jensen Huang</strong>，创始人兼首席执行官，NVIDIA</figcaption>
     </figure>
   </div>
 </section>
 
 <section>
-  <h2>Authors</h2>
-  <p class="prose">Second edition: Alexander J. Smola. First edition: Aston Zhang, Zachary C. Lipton, Mu Li, and Alexander J. Smola.</p>
+  <h2>作者</h2>
+  <p class="prose">第二版：Alexander J. Smola。第一版：Aston Zhang、Zachary C. Lipton、Mu Li 与 Alexander J. Smola。</p>
   <!-- Each affiliation is the text of one .affil span; multiple affiliations are joined with " &middot; ". -->
   <div class="d2l-authors">
     <figure class="d2l-person">
       <img src="static/landing/alex.jpg" alt="Alexander J. Smola" width="96" height="96" loading="lazy">
       <span class="name">Alexander J. Smola</span>
       <span class="affil">Boson AI</span>
-      <span class="role">First and second edition</span>
+      <span class="role">第一版与第二版</span>
     </figure>
     <figure class="d2l-person">
       <img src="static/landing/aston.jpg" alt="Aston Zhang" width="96" height="96" loading="lazy">
       <span class="name">Aston Zhang</span>
       <span class="affil">OpenAI</span>
-      <span class="role">First edition</span>
+      <span class="role">第一版</span>
     </figure>
     <figure class="d2l-person">
       <img src="static/landing/zack.jpg" alt="Zachary C. Lipton" width="96" height="96" loading="lazy">
       <span class="name">Zachary C. Lipton</span>
       <span class="affil">CMU &middot; Abridge</span>
-      <span class="role">First edition</span>
+      <span class="role">第一版</span>
     </figure>
     <figure class="d2l-person">
       <img src="static/landing/mu.jpg" alt="Mu Li" width="96" height="96" loading="lazy">
       <span class="name">Mu Li</span>
       <span class="affil">Boson AI</span>
-      <span class="role">First edition</span>
+      <span class="role">第一版</span>
     </figure>
   </div>
 
-  <h3>Chapter and code contributors</h3>
+  <h3>章节与代码贡献者</h3>
   <ul class="d2l-contribs">
-    <li class="d2l-contrib"><img src="static/landing/rasool.jpg" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="https://sites.google.com/site/rfakoor">Rasool Fakoor</a> <span class="affil">Modal</span><span class="what">Reinforcement learning and diffusion models</span></span></li>
-    <li class="d2l-contrib"><img src="static/landing/brent.jpg" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="https://www.linkedin.com/in/brent-werness-1506471b7/">Brent Werness</a> <span class="affil">Amazon</span><span class="what">Mathematics for Deep Learning</span></span></li>
-    <li class="d2l-contrib"><img src="static/landing/rachel.jpeg" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="https://www.linkedin.com/in/rachelsonghu/">Rachel Hu</a> <span class="affil">Energent.ai</span><span class="what">Mathematics for Deep Learning</span></span></li>
-    <li class="d2l-contrib"><img src="static/landing/pratik.jpg" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="https://pratikac.github.io/">Pratik Chaudhari</a> <span class="affil">University of Pennsylvania</span><span class="what">Reinforcement learning (first edition)</span></span></li>
-    <li class="d2l-contrib"><img src="static/landing/kavosh.jpg" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="https://cs.brown.edu/~kasadiat/">Kavosh Asadi</a> <span class="affil">Meta</span><span class="what">Reinforcement learning (first edition)</span></span></li>
-    <li class="d2l-contrib"><img src="static/landing/andrew.jpg" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="https://cims.nyu.edu/~andrewgw/">Andrew Gordon Wilson</a> <span class="affil">NYU &middot; Perplexity</span><span class="what">Gaussian processes</span></span></li>
-    <li class="d2l-contrib"><img src="static/landing/aaron.jpg" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="https://aaronkl.github.io/">Aaron Klein</a> <span class="affil">ELLIS Institute T&uuml;bingen</span><span class="what">Hyperparameter optimization</span></span></li>
-    <li class="d2l-contrib"><img src="static/landing/matthias.jpg" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="https://mseeger.github.io/">Matthias Seeger</a> <span class="affil">Amazon</span><span class="what">Hyperparameter optimization</span></span></li>
-    <li class="d2l-contrib"><img src="static/landing/cedric.png" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="http://www0.cs.ucl.ac.uk/staff/c.archambeau/">Cedric Archambeau</a> <span class="affil">Helsing</span><span class="what">Hyperparameter optimization</span></span></li>
-    <li class="d2l-contrib"><img src="static/landing/shuai.jpg" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="https://shuaizhang.tech/">Shuai Zhang</a> <span class="affil">Stealth</span><span class="what">Recommender systems; the first edition&rsquo;s PDF style</span></span></li>
-    <li class="d2l-contrib"><img src="static/landing/yi.jpg" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="https://vanzytay.github.io/">Yi Tay</a> <span class="affil">Google DeepMind</span><span class="what">Recommender systems</span></span></li>
-    <li class="d2l-contrib"><img src="static/landing/anirudh.jpg" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="https://github.com/AnirudhDagar">Anirudh Dagar</a> <span class="affil">Amazon</span><span class="what">PyTorch and JAX code (first edition)</span></span></li>
-    <li class="d2l-contrib"><img src="static/landing/yuan.jpg" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="https://terrytangyuan.github.io/about/">Yuan Tang</a> <span class="affil">TensorScale AI</span><span class="what">TensorFlow code (first edition)</span></span></li>
+    <li class="d2l-contrib"><img src="static/landing/rasool.jpg" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="https://sites.google.com/site/rfakoor">Rasool Fakoor</a> <span class="affil">Modal</span><span class="what">强化学习与扩散模型</span></span></li>
+    <li class="d2l-contrib"><img src="static/landing/brent.jpg" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="https://www.linkedin.com/in/brent-werness-1506471b7/">Brent Werness</a> <span class="affil">Amazon</span><span class="what">深度学习的数学</span></span></li>
+    <li class="d2l-contrib"><img src="static/landing/rachel.jpeg" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="https://www.linkedin.com/in/rachelsonghu/">Rachel Hu</a> <span class="affil">Energent.ai</span><span class="what">深度学习的数学</span></span></li>
+    <li class="d2l-contrib"><img src="static/landing/pratik.jpg" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="https://pratikac.github.io/">Pratik Chaudhari</a> <span class="affil">University of Pennsylvania</span><span class="what">强化学习（第一版）</span></span></li>
+    <li class="d2l-contrib"><img src="static/landing/kavosh.jpg" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="https://cs.brown.edu/~kasadiat/">Kavosh Asadi</a> <span class="affil">Meta</span><span class="what">强化学习（第一版）</span></span></li>
+    <li class="d2l-contrib"><img src="static/landing/andrew.jpg" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="https://cims.nyu.edu/~andrewgw/">Andrew Gordon Wilson</a> <span class="affil">NYU &middot; Perplexity</span><span class="what">高斯过程</span></span></li>
+    <li class="d2l-contrib"><img src="static/landing/aaron.jpg" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="https://aaronkl.github.io/">Aaron Klein</a> <span class="affil">ELLIS Institute T&uuml;bingen</span><span class="what">超参数优化</span></span></li>
+    <li class="d2l-contrib"><img src="static/landing/matthias.jpg" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="https://mseeger.github.io/">Matthias Seeger</a> <span class="affil">Amazon</span><span class="what">超参数优化</span></span></li>
+    <li class="d2l-contrib"><img src="static/landing/cedric.png" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="http://www0.cs.ucl.ac.uk/staff/c.archambeau/">Cedric Archambeau</a> <span class="affil">Helsing</span><span class="what">超参数优化</span></span></li>
+    <li class="d2l-contrib"><img src="static/landing/shuai.jpg" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="https://shuaizhang.tech/">Shuai Zhang</a> <span class="affil">Stealth</span><span class="what">推荐系统；第一版的 PDF 样式</span></span></li>
+    <li class="d2l-contrib"><img src="static/landing/yi.jpg" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="https://vanzytay.github.io/">Yi Tay</a> <span class="affil">Google DeepMind</span><span class="what">推荐系统</span></span></li>
+    <li class="d2l-contrib"><img src="static/landing/anirudh.jpg" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="https://github.com/AnirudhDagar">Anirudh Dagar</a> <span class="affil">Amazon</span><span class="what">PyTorch 与 JAX 代码（第一版）</span></span></li>
+    <li class="d2l-contrib"><img src="static/landing/yuan.jpg" alt="" width="40" height="40" loading="lazy"><span><a class="name" href="https://terrytangyuan.github.io/about/">Yuan Tang</a> <span class="affil">TensorScale AI</span><span class="what">TensorFlow 代码（第一版）</span></span></li>
   </ul>
-  <p class="prose muted">The <a href="chapter_preface/index.html#acknowledgments">acknowledgments</a> in the preface recognize the many readers who have improved the book through GitHub and the forum. Spotted an issue or have a suggestion? Join them by posting in <a href="https://d2l.discourse.group">the forum</a>.</p>
+  <p class="prose muted">前言中的<a href="chapter_preface/index.html#acknowledgments">致谢</a>感谢许多通过 GitHub 和论坛改进本书的读者。发现了问题或有建议？欢迎到<a href="https://d2l.discourse.group">论坛</a>发帖，加入他们。</p>
 </section>
 
 <section class="d2l-cite">
-  <h2>Cite the book in your work</h2>
+  <h2>在你的工作中引用本书</h2>
   <div class="d2l-cite-block">
-    <h3>Second edition</h3>
-    <button type="button" class="d2l-copy" aria-label="Copy the second-edition BibTeX entry">Copy</button>
+    <h3>第二版</h3>
+    <button type="button" class="d2l-copy" aria-label="复制第二版的 BibTeX 条目">复制</button>
     <pre><code>@book{smola2026dive,
   title   = {Dive into Deep Learning},
   author  = {Smola, Alexander J.},
@@ -1424,8 +1424,8 @@ trainer.fit(model, data)</code></pre></div>
 }</code></pre>
   </div>
   <div class="d2l-cite-block">
-    <h3>First edition</h3>
-    <button type="button" class="d2l-copy" aria-label="Copy the first-edition BibTeX entry">Copy</button>
+    <h3>第一版</h3>
+    <button type="button" class="d2l-copy" aria-label="复制第一版的 BibTeX 条目">复制</button>
     <pre><code>@book{zhang2023dive,
   title     = {Dive into Deep Learning},
   author    = {Zhang, Aston and Lipton, Zachary C. and Li, Mu and Smola, Alexander J.},
@@ -1450,7 +1450,7 @@ trainer.fit(model, data)</code></pre></div>
   document.querySelectorAll('.d2l-copy').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var text = btn.parentElement.querySelector('pre').innerText;
-      var done = function () { btn.textContent = 'Copied'; setTimeout(function () { btn.textContent = 'Copy'; }, 1500); };
+      var done = function () { btn.textContent = '已复制'; setTimeout(function () { btn.textContent = '复制'; }, 1500); };
       if (navigator.clipboard) { navigator.clipboard.writeText(text).then(done, function () {}); }
     });
   });

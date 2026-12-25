@@ -1,123 +1,120 @@
-# Model Serving
+# 模型服务（Model Serving）
 :label:`sec_model_serving`
 
-The language models in this book generated text in a notebook, one prompt
-at a time, for the person who ran the cell. Suppose instead that a hundred
-colleagues send requests to the same language model whenever they like. If
-the GPU answers them one after another at two seconds each, the last
-colleague waits more than three minutes. What has to change between calling
-a model and serving it?
+本书里的语言模型（language model）在笔记本（notebook）里生成文本，一次一个
+提示（prompt），给运行该单元的人。假定换成一百位
+同事随时向同一个语言模型发送请求。如果
+图形处理器（graphics processing unit, GPU）以每次两秒的速度一个接一个地回答它们，最后一位
+同事要等三分钟以上。在调用
+一个模型（model）与对外服务它之间，必须改变什么？
 
-Serving makes one accelerator work on many requests at once. Generating a
-token reads the weights and the key--value cache from memory
-(:numref:`sec_hardware_buyers`). All requests share the weights, so an
-engine that advances many requests in the same step reads the weights once
-for all of them, provided memory holds the cache of every active request. We
-start with the latency numbers that users notice, survey local and server
-engines as of November 2026, and explain the techniques that make the
-engines fast.
+对外服务（serving）让一块加速器（accelerator）同时处理许多请求。生成一个
+词元（token）要从内存读出权重（weight）和键值缓存（key–value cache, KV cache）
+（:numref:`sec_hardware_buyers`）。全部请求共享权重，因此一个
+在同一步里推进许多请求的引擎，为它们全部只读一次
+权重，只要内存容纳每一个活跃请求的缓存。我们
+从用户会注意到的延迟（latency）数字开始，调查截至 2026 年 11 月的本地和服务器
+引擎，并解释使这些
+引擎变快的技术。
 
-## Workloads and Latency Metrics
+## 工作负载与延迟指标（Workloads and Latency Metrics）
 
-A user of a chat assistant notices two delays: the wait before the first
-word appears, and the pace of the words that follow. The first is the
-**time to first token** (TTFT), counted from the arrival of the request. On
-an idle server it is dominated by *prefill*, which processes all prompt
-tokens in parallel and is bound by compute. The second is the **time per
-output token** (TPOT), dominated by *decode*, which produces one token per
-sequence and step and is bound by memory bandwidth. Throughput, the tokens
-per second summed over all users, trades against both.
+聊天助手的用户会注意到两种延迟：第一个
+词出现之前的等待，以及随后那些词的节奏。第一种是
+**首词元时间**（time to first token, TTFT），从请求到达起计数。在
+空闲服务器上，它由*预填充*（prefill）主导，预填充并行处理全部提示
+词元，并且受计算限制。第二种是**每输出词元时间**（time per
+output token, TPOT），由*解码*（decode）主导，解码每个
+序列每步产生一个词元，并且受内存带宽（memory bandwidth）限制。吞吐（throughput），即对全部用户求和的每秒
+词元数，与两者都做交换。
 
-![Prompt prefill is parallel and often compute-heavy; autoregressive decode advances one token per sequence and stresses memory movement.](../img/tools-prefill-decode.svg)
+![提示预填充是并行的，并且常常计算密集；自回归（autoregressive）解码每个序列推进一个词元，并给内存搬运加压。](../img/tools-prefill-decode.svg)
 :label:`fig_tools_prefill_decode`
 
-Which numbers matter depends on the workload, and the workload picks the
-tool:
+哪些数字要紧取决于工作负载，而工作负载挑选
+工具：
 
-:Serving workloads and example starting points (as of November 2026)
+:对外服务工作负载与示例起点（截至 2026 年 11 月）
 :label:`tab_serving_workloads`
 
-| Workload | Optimize for | Start with |
+| 工作负载 | 优化目标 | 从这里开始 |
 |---|---|---|
-| Personal assistant on your machine | simplicity, privacy | Ollama / LM Studio (llama.cpp), MLX on Macs |
-| Offline batch scoring | throughput per dollar | vLLM offline mode |
-| One application's API | operability | vLLM behind a small authenticated proxy |
-| Multi-user / agentic service | goodput under an SLO | vLLM or SGLang, then NVIDIA Dynamo at scale |
-| Max throughput on fixed NVIDIA fleet | throughput per GPU | TensorRT-LLM |
+| 你机器上的个人助手 | 简单、隐私 | Ollama / LM Studio（llama.cpp），Mac 上的 MLX |
+| 离线批量打分 | 每美元吞吐 | vLLM 离线模式 |
+| 一个应用的 API | 可运维性 | 一个小型已认证代理后面的 vLLM |
+| 多用户 / 代理式服务 | 服务等级目标下的有效吞吐 | vLLM 或 SGLang，规模化时再用 NVIDIA Dynamo |
+| 固定 NVIDIA 机群上的最大吞吐 | 每块 GPU 的吞吐 | TensorRT-LLM |
 
-A service level objective (SLO) sets a latency target, such as a TTFT below
-1 s. *Goodput*, the rate of completed requests that also met their target,
-is the production metric. Overload can raise raw throughput while goodput
-collapses, because requests queue until they miss their targets.
+一项服务等级目标（service level objective, SLO）设定延迟目标，例如 TTFT 低于
+1 s。*有效吞吐*（goodput），即同时达到其目标的已完成请求的速率，
+是生产指标。过载可以抬高原始吞吐，同时有效吞吐
+崩溃，因为请求排队直到它们错过目标。
 
-## Local Serving
+## 本地服务（Local Serving）
 :label:`subsec_model-serving-local`
 
-On a laptop or a workstation with one user, the questions are whether a
-model fits and how fast it answers. Many local inference tools use
-**llama.cpp** and its **GGUF** file format, and community repositories
-commonly publish GGUF conversions of open-weight models. Users often reach
-llama.cpp through a wrapper:
+在一台笔记本电脑或一台只有一位用户的工作站上，问题是一个
+模型放不放得下，以及它回答有多快。许多本地推理（inference）工具使用
+**llama.cpp** 及其 **GGUF** 文件格式，社区仓库
+通常发布开放权重模型的 GGUF 转换。用户常常通过
+一个包装器到达 llama.cpp：
 
-* **Ollama** builds on llama.cpp and, on Apple silicon, also on MLX.
-  `ollama run qwen3:8b` downloads, caches, and serves a model, with an
-  OpenAI-compatible API at `http://localhost:11434/v1`.
-* **LM Studio** offers the same engines behind a graphical interface, with
-  control over how much of the model is offloaded to the GPU.
-* **MLX** is Apple's array framework. Its package `mlx-lm` runs and
-  fine-tunes models on Apple silicon, and the `mlx-community` organization
-  on Hugging Face publishes thousands of converted models.
+* **Ollama** 建立在 llama.cpp 之上，并且在 Apple silicon 上还建立在 MLX 之上。
+  `ollama run qwen3:8b` 下载、缓存并对外服务一个模型，并在
+  `http://localhost:11434/v1` 提供与 OpenAI 兼容的 API。
+* **LM Studio** 在图形界面后面提供同样的引擎，并
+  控制模型有多少被卸载到 GPU。
+* **MLX** 是 Apple 的数组框架（framework）。它的包 `mlx-lm` 在 Apple silicon 上运行并
+  微调（fine-tuning）模型，而 Hugging Face 上的 `mlx-community` 组织
+  发布数千个转换后的模型。
 
-Common GGUF quantizations include `Q4_K_M` (about 4.9 bits per weight),
-`Q5_K_M` (about 5.7), and `Q8_0` (about 8.5). For the 8.2 billion
-parameters of Qwen3-8B, `Q4_K_M` gives $8.2 \times 10^9 \times 4.9 / 8
-\approx 5.0$ GB, close to the 5.2 GB of Ollama's `qwen3:8b` download. The
-4.9 bits were measured on Llama 3.1 8B, and `Q4_K_M` keeps a
-model-dependent share of tensors at higher precision. The cache of a full
-32,768-token context in bf16 adds almost as much again. Higher-bit formats
-usually retain quality better; measure the effect on your own task. Decode
-speed is at most the memory bandwidth divided by the bytes read per token,
-so every extra bit costs speed as well as memory. A common rule is to pick
-the largest model whose quantized weights fit in memory with room for the
-cache, then the highest-bit format that still fits.
+常见的 GGUF 量化（quantization）包括 `Q4_K_M`（每个权重大约 4.9 位）、
+`Q5_K_M`（大约 5.7）和 `Q8_0`（大约 8.5）。对 Qwen3-8B 的 82
+亿参数（parameter），`Q4_K_M` 给出 $8.2 \times 10^9 \times 4.9 / 8
+\approx 5.0$ GB，接近 Ollama 的 `qwen3:8b` 下载的 5.2 GB。这
+4.9 位是在 Llama 3.1 8B 上测得的，而 `Q4_K_M` 把一份
+依赖模型的张量（tensor）份额保持在更高精度。一份完整的
+32,768 词元上下文（context）的 bf16 缓存，几乎再加同样多。更高位的格式
+通常更好地保持质量；在你自己的任务上测量效果。解码
+速度最多是内存带宽除以每个词元读出的字节，
+因此每一个额外的位既花费速度也花费内存。一条常见规则是挑选
+量化权重放得进内存、并且给缓存留出空间的最大模型，然后挑选仍放得下的最高位格式。
 
-## Server Engines
+## 服务器引擎（Server Engines）
 
-### Open-Source and NVIDIA Engines
+### 开源与 NVIDIA 引擎（Open-Source and NVIDIA Engines）
 
-A shared server needs an engine that schedules requests together. For an
-open-source GPU server, **vLLM** provides continuous batching, paged
-KV-cache management, prefix caching, tensor parallelism, quantized-model
-support, and an OpenAI-compatible server in one command:
+一台共享服务器需要一个把请求一起调度的引擎。对一台
+开源 GPU 服务器，**vLLM** 在一条命令里提供连续批处理（continuous batching）、分页
+键值缓存管理、前缀缓存（prefix caching）、张量并行（tensor parallelism）、量化模型
+支持，以及一台与 OpenAI 兼容的服务器：
 
 ```bash
 vllm serve Qwen/Qwen3-8B --max-model-len 32768
 ```
 
-**SGLang** is its closest peer. Its *RadixAttention*
-:cite:`Zheng.Yin.Xie.ea.2024` keeps cached keys and values in a radix tree
-shared across requests, which helps when many requests share long prefixes:
-chat with a system prompt, retrieval over the same documents, or trees of
-agent calls. Both projects evolve quickly and support several accelerator
-backends; benchmark both on your distributions of prompt length and
-concurrency before selecting one.
+**SGLang** 是它最接近的同伴。它的 *RadixAttention*
+:cite:`Zheng.Yin.Xie.ea.2024` 把缓存的键（key）和值（value）保存在一棵跨请求共享的基数树里，这在许多请求共享长前缀时有帮助：
+带系统提示的聊天、对同一批文档的检索，或代理
+调用的树。两个项目都演进很快，并支持若干加速器
+后端；在选定其中一个之前，在你的提示长度和
+并发分布上对两者做基准（benchmark）。
 
-NVIDIA's tools trade portability for hardware-specific optimization.
-**TensorRT-LLM** runs models on PyTorch with NVIDIA-tuned kernels, which can
-improve steady-state throughput at the cost of more setup. **Dynamo**
-coordinates many GPUs and nodes, with vLLM, SGLang, or TensorRT-LLM as
-backends. It runs prefill and decode on separate pools of GPUs and routes
-each request by worker load and by how much of its prefix a worker already
-caches. These tools matter at datacenter scale; on a few GPUs, vLLM or
-SGLang alone is simpler.
+NVIDIA 的工具用可移植性换取针对硬件（hardware）的优化。
+**TensorRT-LLM** 在 PyTorch 上用 NVIDIA 调过的计算核（kernel）运行模型，这可以
+以更多设置为代价改善稳态吞吐。**Dynamo**
+协调许多 GPU 和节点，并以 vLLM、SGLang 或 TensorRT-LLM 作为
+后端。它在分开的 GPU 池上运行预填充和解码，并按工作者负载以及一位工作者已经
+缓存了该请求前缀的多少，来路由每一个请求。这些工具在数据中心规模上要紧；在少数 GPU 上，单独的 vLLM 或
+SGLang 更简单。
 
-### A Common Client API
+### 一套公共客户端 API（A Common Client API）
 :label:`subsec_model-serving-contract`
 
-An application should not need rewriting when it moves from a laptop to a
-server. Many of these tools implement the OpenAI chat-completions API, so
-the same client code targets a local Ollama, your vLLM server, or a
-commercial provider after a change of the base URL and the model name:
+一个应用在从笔记本电脑移到
+服务器时，不应当需要重写。这些工具里有许多实现 OpenAI 聊天补全 API，因此
+同一份客户端代码，在改一下基址 URL 和模型名之后，就可以瞄准本地 Ollama、你的 vLLM 服务器，或一家
+商业提供方：
 
 ```text
 from openai import OpenAI
@@ -131,25 +128,23 @@ response = client.chat.completions.create(
 print(response.choices[0].message.content)
 ```
 
-Servers that accept the same requests can still answer them differently:
-tokenization, sampling defaults, structured-output support, streaming
-behavior, and token accounting all vary. Keep a small conformance test and
-rerun it before swapping engines.
+接受同样请求的服务器仍可能以不同方式回答它们：
+分词（tokenization）、采样默认值、结构化输出支持、流式
+行为，以及词元核算都各不相同。保留一份小的符合性测试，并在更换引擎之前重新运行它。
 
-## Engine Techniques
+## 引擎技术（Engine Techniques）
 
-Four composable techniques explain much of the speed of these engines.
+四种可组合的技术，解释了这些引擎速度的很大一部分。
 
-**Continuous batching.** A static batch waits for its slowest member.
-Continuous batching admits new requests and retires finished ones between
-decode steps, keeping the batch nearly full:
+**连续批处理。** 一个静态批量（batch）等待它最慢的成员。
+连续批处理在解码步之间接纳新请求并退役已完成的请求，使批量几乎保持满：
 
-![Two batch slots serving requests of 5, 2, 7, and 3 output tokens, as in the toy scheduler below. Static batching pads each batch to its longest member; continuous batching refills a finished slot at the next step and finishes in 9 steps instead of 12.](../img/tools-continuous-batching.svg)
+![两个批量槽位服务输出词元数为 5、2、7 和 3 的请求，如下面的玩具调度器。静态批处理把每个批量填充到它最长的成员；连续批处理在下一步补上一个已完成的槽位，并在 9 步而不是 12 步里结束。](../img/tools-continuous-batching.svg)
 :label:`fig_tools_continuous_batching`
 
-The toy scheduler below captures the idea in a few lines.
-Exercise :exref:`ex_model-serving-arrivals` extends it with arrival times and
-a memory budget:
+下面的玩具调度器用几行代码抓住这一想法。
+练习 :exref:`ex_model-serving-arrivals` 用到达时间和
+一份内存预算扩展它：
 
 ```{.python .input #model-serving-scheduler}
 from collections import deque
@@ -166,258 +161,230 @@ while requests or active:
 timeline
 ```
 
-**Paged KV cache.** Each active sequence's key--value cache grows with its
-length. vLLM's PagedAttention :cite:`Kwon.Li.Zhuang.ea.2023` allocates it in
-fixed-size blocks, like virtual memory, and so nearly eliminates the
-fragmentation that once capped batch sizes. Capacity planning follows: GPU
-memory must hold the weights *plus* the cache of every concurrent sequence.
-A model that fits for one request may therefore exceed memory under high
-concurrency.
+**分页键值缓存。** 每一个活跃序列的键值缓存随它的
+长度增长。vLLM 的 PagedAttention :cite:`Kwon.Li.Zhuang.ea.2023` 像虚拟内存一样以
+固定大小的块分配它，从而几乎消除
+曾经给批量大小（batch size）设上限的碎片。容量规划随之而来：GPU
+内存必须容纳权重*加上*每一个并发序列的缓存。
+一个对一次请求放得下的模型，因此可能在高
+并发下超出内存。
 
-**Prefix caching.** When two requests share a tokenized prefix (the same
-system prompt, the same document), its cached keys and values can be
-computed once and reused:
+**前缀缓存。** 当两个请求共享一个已分词的前缀（同一个
+系统提示、同一份文档）时，它缓存的键和值可以
+计算一次并复用：
 
-![A prefix cache reuses KV state only when tokenized prefixes match, then computes each request's unique suffix.](../img/tools-prefix-cache.svg)
+![一份前缀缓存只在已分词前缀匹配时复用键值状态，然后计算每个请求独有的后缀。](../img/tools-prefix-cache.svg)
 :label:`fig_tools_prefix_cache`
 
-Some commercial APIs charge less for cached input tokens, under rules that
-differ by provider. Placing shared, stable content before the variable part
-of a prompt then saves money as well as prefill time.
+一些商业 API 对缓存的输入词元收费更少，规则因
+提供方而异。于是把共享、稳定的内容放在提示的可变部分之前，既节省预填充时间也节省金钱。
 
-**Speculative decoding and quantization.** A small draft model proposes
-several tokens, and the target model verifies them in one parallel pass.
-This speeds up decoding when most proposals are accepted and preserves the
-target distribution. Quantization reduces the bytes read during decode:
-fewer bytes per weight give more tokens per second, until quality degrades
-at the lowest bit widths. Recent NVIDIA tensor cores support FP8 (from the
-Hopper and Ada generations on) and NVFP4 (from Blackwell on), and vLLM and
-SGLang also load 4-bit AWQ weights. GGUF formats play the same role
-locally.
+**投机解码与量化。** 一个小的草稿模型提出
+若干词元，目标模型在一次并行传递里核验它们。
+当大多数提议被接受时，这加快解码，并保持
+目标分布。量化减少解码期间读出的字节：
+每个权重更少的字节给出每秒更多词元，直到质量在
+最低位宽下降级。较新的 NVIDIA 张量核心（tensor core）支持 FP8（从
+Hopper 和 Ada 世代起）和 NVFP4（从 Blackwell 起），而 vLLM 和
+SGLang 也加载 4 位 AWQ 权重。GGUF 格式在本地扮演同样的角色。
 
-## Operations
+## 运维（Operations）
 
-An engine listening on a port still lacks the controls that a shared
-service needs. Put authentication, TLS, and rate limits in a proxy in front
-of the engine, and do not expose the engine's own port. Admission control should reject or queue
-requests *before* memory runs out, not after an out-of-memory error.
-Propagate client cancellations so that abandoned generations stop consuming
-compute. Measure TTFT, TPOT, and end-to-end latency as p50 and p95 under
-realistic arrival patterns, not as averages under a closed loop of clients.
-Avoid logging raw prompts by default. Pin the model, tokenizer,
-quantization, and engine versions together: a faster server that answers
-differently is a different system, so gate rollouts on task quality as well
-as on latency.
+一台在端口上监听的引擎，仍缺少一项共享
+服务所需的控制。把认证、TLS 和速率限制放在引擎前面的代理里，并且不要暴露引擎自己的端口。准入控制应当在内存耗尽*之前*拒绝或排队
+请求，而不是在一次内存不足错误之后。
+传播客户端取消，使被放弃的生成停止消耗
+计算。在现实的到达模式下，以 p50 和 p95 测量 TTFT、TPOT 和端到端延迟，而不是在客户端的闭环下取平均。
+默认避免记录原始提示。把模型、分词器（tokenizer）、
+量化和引擎版本一起钉住：一台回答不同的更快服务器是一个不同的系统，因此上线闸门既看任务质量也
+看延迟。
 
-You can now estimate whether a model and the caches of its users fit on a
-card, and which engine to try first. How a server should admit and order
-requests under load remains open; the simulators of the exercises explore
-it.
+你现在可以估计一个模型及其用户的缓存是否放得进一块
+卡，以及先试哪一个引擎。一台服务器在负载下应当如何接纳和排序
+请求，仍然开放；练习里的模拟器探索
+它。
 
-## Summary
+## 小结
 
-Serving latency splits into compute-bound prefill, which sets the time to first token (TTFT), and bandwidth-bound decode, which sets the time per output token (TPOT); choose engines to match the workload, from Ollama, LM Studio, or MLX locally to vLLM or SGLang for shared services and TensorRT-LLM with Dynamo across large NVIDIA fleets. Quantization in GGUF formats locally and AWQ, FP8, or NVFP4 on servers turns saved weight bytes directly into faster token generation until quality degrades at the lowest bit widths. Modern engines combine continuous batching, paged KV caches, prefix caching, and speculative decoding, while client prompt ordering determines how much prefix state can be reused. Although the OpenAI-compatible chat-completions API keeps client code portable across local and cloud servers, subtle behavioral differences still warrant a small conformance test before switching engines. Finally, memory capacity must hold the model weights alongside every concurrent user's KV cache, and production deployments require admission control, client cancellation propagation, tail-latency monitoring, and co-pinned model and engine versions.
+对外服务延迟分成受计算限制的预填充（它设定首词元时间 TTFT）和受带宽限制的解码（它设定每输出词元时间 TPOT）；选择引擎以匹配工作负载，从本地的 Ollama、LM Studio 或 MLX，到共享服务的 vLLM 或 SGLang，再到大型 NVIDIA 机群上带 Dynamo 的 TensorRT-LLM。本地 GGUF 格式以及服务器上的 AWQ、FP8 或 NVFP4 量化，把节省下来的权重字节直接变成更快的词元生成，直到质量在最低位宽下降级。现代引擎组合连续批处理、分页键值缓存、前缀缓存和投机解码，而客户端提示排序决定有多少前缀状态可以复用。尽管与 OpenAI 兼容的聊天补全 API 使客户端代码在本地和云服务器之间保持可移植，细微的行为差别仍值得在更换引擎之前做一份小的符合性测试。最后，内存容量必须在模型权重旁边容纳每一位并发用户的键值缓存，而生产部署需要准入控制、客户端取消传播、尾延迟监视，以及一起钉住的模型和引擎版本。
 
-## Exercises
+## 练习
 
-1. **Batch size limits.** The command `vllm serve Qwen/Qwen3-8B` serves a
-   model with $L = 36$ layers and $H_\textrm{kv} = 8$ key--value heads of
-   dimension $d_h = 128$, whose bf16 weights occupy $B_w = 16.4$ GB. Its
-   cache is stored in bf16 as well. Serve it on an H100 SXM, whose memory bandwidth is $\beta = 3.35$ TB/s and whose dense
-   bf16 rate is 989 TFLOP/s (:numref:`tab_gpu_specs`).
-   A decode step reads the weights once for the whole batch and the cache
-   of every active sequence. For $b$ sequences that each hold $n$ cached
-   tokens, the step, and hence the time per output token of every
-   sequence, takes about
+1. **批量大小限制。** 命令 `vllm serve Qwen/Qwen3-8B` 对外服务一个
+   有 $L = 36$ 层、$H_\textrm{kv} = 8$ 个维数为 $d_h = 128$ 的键值头的
+   模型，其 bf16 权重占 $B_w = 16.4$ GB。它的
+   缓存也以 bf16 存放。在一块 H100 SXM 上对外服务它，其内存带宽是 $\beta = 3.35$ TB/s，稠密
+   bf16 速率是 989 TFLOP/s（:numref:`tab_gpu_specs`）。
+   一个解码步为整个批量读一次权重，并为每一个活跃序列读一次缓存。对 $b$ 条各自持有 $n$ 个缓存
+   词元的序列，这一步，因而每一条
+   序列的每输出词元时间，大约花费
 
    $$t(b) = \frac{B_w + b\, n\, B_\textrm{kv}}{\beta},$$
 
-   where $B_\textrm{kv}$ is the cache size per token.
-    1. Every layer stores one key and one value vector per key--value head
-       and token, so $B_\textrm{kv} = 2 \cdot L \cdot H_\textrm{kv} \cdot
-       d_h \cdot (\textrm{bytes per element})$ (:numref:`sec_kv-cache`).
-       Compute $B_\textrm{kv}$. Evaluate the TPOT and the throughput
-       $b / t(b)$ at $n = 2048$ for
-       $b \in \{1, 8, 64, 256\}$. Which value does the throughput approach
-       as $b$ grows, and which term of $t(b)$ sets it? Count 2 FLOPs per
-       parameter and token for the 8.2 billion parameters, and check with
-       the bf16 rate that the step at $b = 256$ is still bound by memory
-       traffic.
-    1. An interactive service promises a TPOT of at most 20 ms. What is
-       the largest batch it can run? Which batch would an offline scoring
-       job of :numref:`tab_serving_workloads` choose instead, and why?
-    1. Let the engine use 72 GB of the card for weights and cache, and let
-       the sequences hold 2,048 tokens on average. Before paged caches,
-       servers reserved one contiguous region per request for its maximum
-       length. How many sequences fit when each one reserves the
-       `--max-model-len` of 32,768 tokens? What fraction of the reserved
-       cache then holds token states? :citet:`Kwon.Li.Zhuang.ea.2023`
-       measured 20.4% to 38.2% in such systems. Why is your fraction lower?
-       How many sequences fit when the cache is allocated in blocks of 16
-       tokens? Bound the memory that partly filled blocks waste.
-    1. Which limit sets the batch of the interactive service under each of
-       the two allocation schemes: memory or the TPOT target?
+   其中 $B_\textrm{kv}$ 是每个词元的缓存大小。
+    1. 每一层为每个键值头和每个词元存放一个键向量和一个值向量，因此 $B_\textrm{kv} = 2 \cdot L \cdot H_\textrm{kv} \cdot
+       d_h \cdot (\textrm{bytes per element})$（:numref:`sec_kv-cache`）。
+       计算 $B_\textrm{kv}$。在 $n = 2048$ 时，对
+       $b \in \{1, 8, 64, 256\}$ 评估 TPOT 和吞吐
+       $b / t(b)$。随着 $b$ 增长，吞吐接近哪一个值，$t(b)$ 的哪一项设定它？对 82 亿参数按每个参数每个词元计 2 次浮点运算，并用
+       bf16 速率检查 $b = 256$ 时这一步仍受访存量（memory traffic）限制。
+    1. 一项交互服务承诺 TPOT 最多 20 ms。它能运行的
+       最大批量是多少？:numref:`tab_serving_workloads` 的一份离线打分
+       作业会改为选择哪一个批量，为什么？
+    1. 设引擎把卡的 72 GB 用于权重和缓存，并且
+       序列平均持有 2,048 个词元。在分页缓存之前，
+       服务器为每一次请求按其最大
+       长度预留一块连续区域。当每一条都预留
+       `--max-model-len` 的 32,768 个词元时，能放下多少条序列？那时预留缓存的多大份额
+       持有词元状态？:citet:`Kwon.Li.Zhuang.ea.2023`
+       在这类系统里测得 20.4% 到 38.2%。为什么你的份额更低？
+       当缓存以 16 个词元的块分配时，能放下多少条序列？给部分填满的块浪费的内存一个上界。
+    1. 在两种分配方案各自之下，哪一项限制设定交互服务的批量：内存还是 TPOT 目标？
    :exlabel:`ex_model-serving-batch-limits`
 
-1. [code] **Conformance test.** :numref:`subsec_model-serving-contract`
-   recommends a small conformance test before swapping engines.
-    1. Write a function `conformance(base_url, model)` with the `openai`
-       client of :numref:`subsec_model-serving-contract` that runs four
-       checks and reports which of them pass. Every check also requires a
-       nonempty `content`. First, two identical requests
-       at temperature 0 return the same text. Second, a request with
-       `max_tokens=8` ends with `finish_reason` equal to `"length"` and
-       reports at most 8 completion tokens in `usage`. Third, a request that
-       asks the model to count from 1 to 20 with `stop=["7"]` returns text
-       without the digit 7. Fourth, a streamed request at temperature 0 with
-       `stream_options={"include_usage": True}` yields chunks whose
-       concatenated content and final `usage` equal those of the same
-       request without streaming. Run the test against Ollama with a small
-       model such as `qwen3:0.6b`, which runs on a CPU, and against a second
-       OpenAI-compatible server of your choice. Which checks fail, and why?
-    1. On a vLLM server, the first check passes while the server is idle
-       and fails occasionally while other clients send requests to it. No
-       sampling takes place at temperature 0. Explain the failure.
-    1. Both servers load the same model with the same tokenizer and
-       receive the same messages, yet they report values of
-       `usage.prompt_tokens` that differ by a few tokens. Name two possible
-       causes. Why does such a difference matter to a client beyond
-       billing?
+1. [code] **符合性测试。** :numref:`subsec_model-serving-contract`
+   建议在更换引擎之前做一份小的符合性测试。
+    1. 用
+       :numref:`subsec_model-serving-contract` 的 `openai`
+       客户端写一个函数 `conformance(base_url, model)`，它运行四项
+       检查并报告其中哪些通过。每一项检查还要求
+       非空的 `content`。第一，两次相同的
+       温度 0 请求返回同样的文本。第二，一次带
+       `max_tokens=8` 的请求以等于 `"length"` 的 `finish_reason` 结束，并且
+       在 `usage` 里报告最多 8 个补全词元。第三，一次
+       要求模型从 1 数到 20 并带 `stop=["7"]` 的请求，返回不含数字 7 的文本。第四，一次温度 0、带
+       `stream_options={"include_usage": True}` 的流式请求，产生的块其
+       拼接内容和最终 `usage` 等于同一
+       请求在不流式时的那些。对带一个小
+       模型如 `qwen3:0.6b`（它在 CPU 上运行）的 Ollama，以及对你选择的第二台
+       与 OpenAI 兼容的服务器，运行该测试。哪些检查失败，为什么？
+    1. 在一台 vLLM 服务器上，第一项检查在服务器空闲时通过，
+       并在其他客户端向它发送请求时偶尔失败。温度 0 时
+       并不发生采样。解释这一失败。
+    1. 两台服务器用同样的分词器加载同一个模型，并
+       收到同样的消息，但它们报告的
+       `usage.prompt_tokens` 值相差几个词元。指出两个可能的
+       原因。为什么这样一种差别对客户端在计费之外也要紧？
 
-1. [code] **Prefix cache for an agent.** A coding agent calls a model 30
-   times. The first prompt holds a system prompt and repository context of
-   20,000 tokens. Every later prompt repeats the previous prompt and
-   appends 1,000 tokens: the model's previous answer and a tool result.
-    1. How many prompt tokens must the engine prefill over the 30 calls
-       without prefix caching, and how many with a cache that keeps every
-       earlier prompt? A provider charges a tenth of its input price for
-       cached tokens. What fraction of the uncached input bill remains?
-    1. vLLM caches only full blocks, and it keys each block by a hash of
-       the key of the preceding block and of the block's own token ids.
-       Implement this scheme with blocks of 16 tokens as a function
-       `prefill_tokens(cache, tokens)` that returns the number of tokens to
-       compute and adds the new full blocks to the set `cache`. Simulate the
-       agent with random token ids, and compare the result with your count
-       from the first sub-problem. Why does the key of a block include the
-       key of the preceding block?
-    1. The agent framework writes the current time, to the second, into
-       the first line of the system prompt. Rerun the simulation. Where
-       should the timestamp go instead?
-    1. A retrieval application places three of 50 documents after a shared
-       system prompt, in order of relevance. Two requests retrieve the same
-       three documents in different orders. Which blocks does the second
-       request reuse? Propose an ordering that raises reuse, and state what
-       it gives up.
+1. [code] **给代理用的前缀缓存。** 一个编码代理（coding agent）调用一个模型 30
+   次。第一个提示持有一份系统提示和 20,000 个词元的仓库上下文。每一个后来的提示重复前一个提示并
+   追加 1,000 个词元：模型先前的回答和一次工具结果。
+    1. 在没有前缀缓存时，引擎必须在这 30 次调用上预填充多少提示词元，而在一份保留每一个
+       更早提示的缓存下又是多少？一家提供方对
+       缓存词元收取其输入价格的十分之一。未缓存输入账单还剩下多大份额？
+    1. vLLM 只缓存完整的块，并且它用前一块的键和该块自己的词元编号的哈希，给每一块做键。
+       以块大小 16 个词元实现这一方案，写成函数
+       `prefill_tokens(cache, tokens)`，它返回要
+       计算的词元数，并把新的完整块加到集合 `cache`。用随机词元编号模拟该
+       代理，并把结果与你从第一小题得到的计数比较。为什么一块的键包含
+       前一块的键？
+    1. 代理框架把当前时间写到秒，放进
+       系统提示的第一行。重新运行模拟。时间戳应当改放到哪里？
+    1. 一个检索应用在一份共享
+       系统提示之后，按相关度顺序放置 50 份文档中的三份。两次请求以不同顺序检索到同样的
+       三份文档。第二次
+       请求复用哪些块？提出一种提高复用的排序，并说明
+       它放弃了什么。
 
-1. [code] **Arrivals and a memory budget.** ● Extend the cell that builds
-   `timeline` into a simulator in which time advances in decode steps.
-   Request $i$ arrives at step $a_i$, has a prompt of $P_i$ tokens, and
-   generates $T_i$ tokens, one per step from the step of its admission on.
-   The server runs at most 64 sequences and holds at most 32,768 tokens of
-   cache, and a sequence holds its prompt plus the tokens generated so far.
-   Draw the arrivals from a Poisson process with $\lambda$ requests per
-   step, draw $P_i$ uniformly from 100 to 1,000, and let $T_i$ be one plus
-   an exponential variable with mean 200, rounded down and capped at
-   `max_tokens = 1024`. Measure the time to first token in steps, from the
-   arrival to the first generated token.
-    1. Admit requests first come, first served when the cache can hold the
-       prompt plus `max_tokens`, the most that a request can ever need.
-       Reject an arriving request when 50 requests already wait. For
-       $\lambda \in \{0.05, 0.1, 0.15, 0.2\}$, report the tokens generated
-       per step, the p50 and p95 TTFT, and the rejected fraction.
-    1. Admit a request instead whenever the cache can hold its prompt plus
-       one token. When the active sequences outgrow the cache, preempt the
-       most recently admitted one, free its cache, and put it back at the
-       head of the queue, so that it recomputes its cache on readmission.
-       Repeat the measurements. The simulator charges no time for prefill.
-       Which resource does recomputation spend on a real server, and which
-       would swapping the cache to CPU memory spend instead? How would
-       charging for prefill change your comparison with the first
-       sub-problem?
-    1. Order the queue by the number of remaining tokens, shortest first,
-       and run both admission rules at $\lambda = 0.2$. Compare this order
-       with first come, first served on the p95 TTFT of all requests and on
-       that of the 5% of requests with the longest outputs.
-    1. A server knows `max_tokens` but not $T_i$. What could it order the
-       queue by instead, and how much of the gain of the third sub-problem
-       would you expect it to keep?
+1. [code] **到达与一份内存预算。** ● 把构建
+   `timeline` 的单元扩展成一个模拟器，其中时间以解码步推进。
+   请求 $i$ 在步 $a_i$ 到达，有一份 $P_i$ 个词元的提示，并
+   生成 $T_i$ 个词元，从它被接纳的那一步起每步一个。
+   服务器最多运行 64 条序列，并最多持有 32,768 个词元的
+   缓存，一条序列持有它的提示加上到目前为止生成的词元。
+   从每步 $\lambda$ 个请求的泊松过程抽取到达，从 100 到 1,000 均匀抽取 $P_i$，并让 $T_i$ 等于 1 加上
+   一个均值为 200 的指数变量，向下取整并上限为
+   `max_tokens = 1024`。以步测量首词元时间，从
+   到达到第一个生成的词元。
+    1. 当缓存能容纳
+       提示加上 `max_tokens`（一次请求可能需要的最多）时，按先来先服务接纳请求。
+       当已经有 50 个请求在等待时，拒绝一个到达的请求。对
+       $\lambda \in \{0.05, 0.1, 0.15, 0.2\}$，报告每步生成的
+       词元、p50 和 p95 TTFT，以及被拒绝的份额。
+    1. 改为每当缓存能容纳它的提示加上
+       一个词元时就接纳一个请求。当活跃序列超出缓存时，抢占
+       最近被接纳的那一条，释放它的缓存，并把它放回
+       队列头部，使它在重新被接纳时重算它的缓存。
+       重复这些测量。模拟器不为预填充计时间。
+       在一台真实服务器上，重算花费哪一种资源，而把缓存换到 CPU 内存会改为花费哪一种？给预填充计时会如何改变你与第一
+       小题的比较？
+    1. 按剩余词元数给队列排序，最短的在先，
+       并在 $\lambda = 0.2$ 时运行两种接纳规则。在全部请求的 p95 TTFT 上，以及在
+       输出最长的 5% 请求的 p95 TTFT 上，把这一顺序
+       与先来先服务比较。
+    1. 一台服务器知道 `max_tokens` 但不知道 $T_i$。它可以改为按什么给
+       队列排序，并且你会预期它保留第三小题增益的多少？
    :exlabel:`ex_model-serving-arrivals`
 
-1. **Speculative sampling.** ● In the speculative decoding of
-   :citet:`Leviathan.Kalman.Matias.2023`, a draft model with next-token
-   distribution $q$ proposes a token $x \sim q$, and the target model,
-   with next-token distribution $p$, accepts it with probability
-   $\min(1, p(x) / q(x))$. After a rejection, the token is drawn instead
-   from the residual distribution
+1. **投机采样。** ● 在
+   :citet:`Leviathan.Kalman.Matias.2023` 的投机解码里，一个下一词元
+   分布为 $q$ 的草稿模型提出一个词元 $x \sim q$，而下一词元
+   分布为 $p$ 的目标模型以概率
+   $\min(1, p(x) / q(x))$ 接受它。在一次拒绝之后，该词元改为从残差分布抽出
 
    $$p'(x) = \frac{\max(0, p(x) - q(x))}{\sum_{x'} \max(0, p(x') - q(x'))}.$$
 
-    1. Show that the emitted token is distributed according to $p$, and
-       that the probability of acceptance is
-       $\beta = \sum_x \min(p(x), q(x))$.
-    1. In every round, the draft proposes $\gamma$ tokens one after
-       another, and one pass of the target scores all of them. The target
-       emits the accepted tokens up to the first rejection and then one
-       token of its own, drawn from $p'$ after a rejection or from $p$ when
-       all $\gamma$ tokens were accepted. Let $\alpha$ be the mean of the
-       acceptance probability $\beta$ of the first sub-problem over the
-       positions of a sequence, and assume that every draft token is
-       accepted independently with probability $\alpha$. Show that a round
-       emits $(1 - \alpha^{\gamma + 1}) / (1 - \alpha)$ tokens in
-       expectation. A draft step takes a fraction $c$ of the time of a
-       target step, and the scoring pass takes one target step. Derive the
-       expected speedup over plain decoding, and find the best $\gamma$ for
-       $c = 0.05$ and $\alpha \in \{0.6, 0.8, 0.9\}$.
-    1. The scoring pass takes one target step only while it is bound by
-       memory traffic. A server decodes $b$ sequences together, and each
-       sequence scores $\gamma + 1$ positions per round. Ignore the cache,
-       store the weights in bf16, and count 2 FLOPs per parameter and token.
-       Above which $b$ does the pass become compute-bound on the H100 of
-       exercise :exref:`ex_model-serving-batch-limits` for $\gamma = 4$? What does this imply for
-       speculative decoding on a busy server compared with a single user?
+    1. 证明发出的词元按 $p$ 分布，并且
+       接受概率是
+       $\beta = \sum_x \min(p(x), q(x))$。
+    1. 在每一轮里，草稿一个接一个地提出 $\gamma$ 个
+       词元，目标的一次传递给它们全部打分。目标
+       发出直到第一次拒绝为止被接受的词元，然后发出它自己的一个
+       词元，在一次拒绝之后从 $p'$ 抽出，或在
+       全部 $\gamma$ 个词元都被接受时从 $p$ 抽出。设 $\alpha$ 是第一小题的
+       接受概率 $\beta$ 在一条序列各
+       位置上的均值，并假定每一个草稿词元以概率 $\alpha$ 独立被
+       接受。证明一轮
+       期望发出 $(1 - \alpha^{\gamma + 1}) / (1 - \alpha)$ 个词元。一步草稿花费目标一步时间的份额 $c$，而
+       打分传递花费一步目标。推导相对普通解码的
+       期望加速，并找出
+       $c = 0.05$ 且 $\alpha \in \{0.6, 0.8, 0.9\}$ 时最好的 $\gamma$。
+    1. 打分传递只在它受
+       访存量限制时才花费一步目标。一台服务器一起解码 $b$ 条序列，并且每条
+       序列每轮给 $\gamma + 1$ 个位置打分。忽略缓存，
+       以 bf16 存放权重，并按每个参数每个词元计 2 次浮点运算。
+       对 $\gamma = 4$，在练习
+       :exref:`ex_model-serving-batch-limits` 的 H100 上，这一传递在哪一个 $b$ 以上变成计算受限？这对
+       繁忙服务器上的
+       投机解码相对单一用户意味着什么？
 
-1. [extended] **Goodput under load.** ●● Turn your simulator of exercise
-   :exref:`ex_model-serving-arrivals` into one whose clock runs in seconds
-   instead of decode steps, for
-   Qwen3-8B on the H100 of exercise :exref:`ex_model-serving-batch-limits`
-   with 72 GB for weights and a paged cache. A step processes $p$ prompt
-   tokens and one token for each of $b$ decoding sequences, which together
-   hold $K$ cached tokens. With $N$ parameters, the dense bf16 rate $F$,
-   and the notation of exercise :exref:`ex_model-serving-batch-limits`,
-   the step takes
+1. [extended] **负载下的有效吞吐。** ●● 把练习
+   :exref:`ex_model-serving-arrivals` 的模拟器变成一个时钟以秒而不是解码步运行的模拟器，针对
+   练习 :exref:`ex_model-serving-batch-limits` 的 H100 上的
+   Qwen3-8B，权重和分页缓存共 72 GB。一步处理 $p$ 个提示
+   词元，以及 $b$ 条解码序列各自的一个词元，它们一起
+   持有 $K$ 个缓存词元。用 $N$ 个参数、稠密 bf16 速率 $F$，
+   以及练习 :exref:`ex_model-serving-batch-limits` 的记号，
+   这一步花费
 
    $$t_\textrm{step} = \max\left(\frac{2N(p + b)}{F}, \frac{B_w + K B_\textrm{kv}}{\beta}\right),$$
 
-   which ignores the FLOPs of the attention scores. Requests arrive as a
-   Poisson process at $\lambda$ requests per second, with prompts uniform
-   between 500 and 4,000 tokens, and output lengths of one plus an
-   exponential variable with mean 250, rounded down and capped at 2,048. A
-   request counts toward goodput when its TTFT is at most 1 s and its
-   TPOT, the mean time between its output tokens, is at most 50 ms.
-    1. Prefill every admitted prompt in full within one step. Estimate the
-       saturation rate from $t_\textrm{step}$ before you simulate. Then
-       sweep $\lambda$ from light load to well beyond saturation, and plot
-       the throughput and the goodput in requests per second. At which rate
-       does goodput peak, and how does it compare with your estimate?
-    1. A full prefill of a long prompt delays the next token of every
-       decoding sequence. Implement chunked prefill
-       :cite:`Agrawal.Kedia.Panwar.ea.2024`, which caps the tokens of a
-       step, decode tokens included, at a budget and spreads a prompt over
-       several steps. Repeat the sweep for budgets of 512, 2,048, and 8,192
-       tokens. Which budget maximizes goodput? How does the answer depend
-       on the two SLOs?
-    1. Add admission control that rejects a request as soon as its TTFT
-       target can no longer be met. How does it change goodput beyond
-       saturation? Explain why goodput collapses without it while
-       throughput stays high.
-    1. Let every client abandon its request after 10 s and send it once
-       more. Compare goodput when the server keeps generating abandoned
-       requests and when it cancels them.
-    1. State the largest request rate at which at least 90% of all
-       arriving requests meet both SLOs, counting rejected requests as
-       misses, and the configuration that achieves it.
+   它忽略注意力（attention）得分（score）的浮点运算。请求以每秒 $\lambda$ 个请求的
+   泊松过程到达，提示在 500 到 4,000 个词元之间均匀，输出长度等于 1 加上
+   一个均值为 250 的指数变量，向下取整并上限为 2,048。一次
+   请求计入有效吞吐，当它的 TTFT 最多 1 s，并且它的
+   TPOT，即它的输出词元之间的平均时间，最多 50 ms。
+    1. 在一步之内完整预填充每一个被接纳的提示。在模拟之前，从 $t_\textrm{step}$ 估计
+       饱和速率。然后
+       把 $\lambda$ 从轻负载扫到远超饱和，并画出
+       以每秒请求计的吞吐和有效吞吐。有效吞吐在哪一个速率
+       达到峰值，它与你的估计如何比较？
+    1. 一次长提示的完整预填充，推迟每一条
+       解码序列的下一个词元。实现分块预填充
+       :cite:`Agrawal.Kedia.Panwar.ea.2024`，它把一步的词元，包括解码词元，上限设为一份预算，并把一份提示铺到
+       若干步上。对 512、2,048 和 8,192
+       词元的预算重复扫描。哪一份预算使有效吞吐最大？答案如何依赖于
+       两项 SLO？
+    1. 加上准入控制，一旦它的 TTFT
+       目标不再能被满足，就拒绝一个请求。它如何改变饱和之外的有效吞吐？解释为什么没有它时有效吞吐崩溃，而
+       吞吐保持很高。
+    1. 让每一位客户端在 10 s 之后放弃它的请求，并再发送一次。比较当服务器继续生成被放弃的
+       请求，以及当它取消它们时的有效吞吐。
+    1. 陈述至少 90% 的全部
+       到达请求同时满足两项 SLO 的最大请求速率，把被拒绝的请求计为
+       未命中，以及达到它的配置。
 
-[Discussions](https://d2l.discourse.group/t/36847)
+[讨论](https://d2l.discourse.group/t/36847)
 
 <!-- slides -->
 
@@ -425,17 +392,17 @@ Serving latency splits into compute-bound prefill, which sets the time to first 
 ::: {.cover}
 [Dive into Deep Learning · §39.7]{.kicker}
 
-Model Serving: Prefill vs. Decode, Continuous Batching, PagedAttention, and SLOs<br>**TTFT & TPOT · goodput · GGUF & AWQ/FP8 · vLLM & SGLang · continuous batching · PagedAttention · prefix caching · speculative decoding**
+模型服务：预填充对解码、连续批处理、PagedAttention 与 SLO（Model Serving: Prefill vs. Decode, Continuous Batching, PagedAttention, and SLOs）<br>**TTFT 与 TPOT · 有效吞吐 · GGUF 与 AWQ/FP8 · vLLM 与 SGLang · 连续批处理 · PagedAttention · 前缀缓存 · 投机解码**
 :::
 :::
 
-::: {.slide title="From Single-User Notebooks to Multi-User Serving"}
-[Motivation]{.kicker}
+::: {.slide title="从单用户笔记本到多用户对外服务（From Single-User Notebooks to Multi-User Serving）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Why serial serving collapses:** Running 100 two-second requests one after another makes the 100th user wait **over 3 minutes** while streaming weights 100 separate times ($98\%$ ALU idle).
-- **Why dynamic batching transforms decode:** Advancing $b$ concurrent users together reads the $16.4\text{ GB}$ model weights **once per step** for all $b$ users, multiplying throughput $30\text{--}50\times$.
+- **串行对外服务为何崩溃：** 把 100 个两秒请求一个接一个地运行，使第 100 位用户等待 **超过 3 分钟**，同时把权重流式读取 100 次（$98\%$ ALU 空闲）。
+- **动态批处理为何改变解码：** 一起推进 $b$ 位并发用户，为全部 $b$ 位用户 **每步只读一次** $16.4\text{ GB}$ 模型权重，把吞吐乘以 $30\text{--}50\times$。
 :::
 
 ::: {.col .fig .big}
@@ -444,19 +411,19 @@ Model Serving: Prefill vs. Decode, Continuous Batching, PagedAttention, and SLOs
 :::
 :::
 
-::: {.slide title="Two Phases of Generation: Prefill vs. Decode"}
-[Workload Anatomy]{.kicker}
+::: {.slide title="生成的两个阶段：预填充对解码（Two Phases of Generation: Prefill vs. Decode）"}
+[工作负载解剖]{.kicker}
 
-Every generative request executes two physically distinct computational regimes that map directly to the two latency metrics users feel:
+每一次生成请求都执行两种物理上不同的计算体制，它们直接对应到用户感受到的两项延迟指标：
 
 ::: {.cols .vc}
 ::: {.col}
-- **1. Prompt Prefill $\to$ Time to First Token (TTFT):**
-  - Processes all $p$ prompt tokens in parallel to populate the initial KV cache.
-  - High arithmetic intensity (**compute-bound**); sets the wait before the first word appears.
-- **2. Autoregressive Decode $\to$ Time per Output Token (TPOT):**
-  - Generates one new token per active sequence per step.
-  - Low arithmetic intensity (**memory-bandwidth bound**); sets the streaming reading pace ($\text{tok/s} = 1/\text{TPOT}$).
+- **1. 提示预填充 $\to$ 首词元时间（TTFT）：**
+  - 并行处理全部 $p$ 个提示词元，以填充初始键值缓存。
+  - 高算术强度（arithmetic intensity）（**计算受限**）；设定第一个词出现之前的等待。
+- **2. 自回归解码 $\to$ 每输出词元时间（TPOT）：**
+  - 每步为每一条活跃序列生成一个新词元。
+  - 低算术强度（**内存带宽受限**）；设定流式阅读节奏（$\text{tok/s} = 1/\text{TPOT}$）。
 :::
 
 ::: {.col .fig}
@@ -465,13 +432,13 @@ Every generative request executes two physically distinct computational regimes 
 :::
 :::
 
-::: {.slide title="Latency SLOs, Raw Throughput, and Goodput"}
-[Production Metrics]{.kicker}
+::: {.slide title="延迟 SLO、原始吞吐与有效吞吐（Latency SLOs, Raw Throughput, and Goodput）"}
+[生产指标]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Service Level Objectives (SLOs):** Bound both Time to First Token (e.g., $\text{TTFT} \le 1.0\text{ s}$) and Time per Output Token ($\text{TPOT} \le 50\text{ ms}$, or $\ge 20\text{ tok/s}$ per user).
-- **Goodput vs. Raw Throughput:** Under overload, queue depth explodes so **goodput (SLO-compliant req/s) collapses toward zero** even while raw token/s stays pinned near $100\%$ peak.
+- **服务等级目标（SLO）：** 同时约束首词元时间（例如 $\text{TTFT} \le 1.0\text{ s}$）和每输出词元时间（$\text{TPOT} \le 50\text{ ms}$，或每位用户 $\ge 20\text{ tok/s}$）。
+- **有效吞吐对原始吞吐：** 在过载下，队列深度爆炸，因此 **有效吞吐（符合 SLO 的 req/s）向零崩溃**，即使原始 tok/s 仍钉在接近 $100\%$ 峰值。
 :::
 
 ::: {.col .fig .big}
@@ -480,13 +447,13 @@ Every generative request executes two physically distinct computational regimes 
 :::
 :::
 
-::: {.slide title="Matching the Serving Stack to the Workload (Nov 2026)"}
-[Engine Landscape]{.kicker}
+::: {.slide title="把对外服务栈匹配到工作负载（2026 年 11 月）（Matching the Serving Stack to the Workload (Nov 2026)）"}
+[引擎版图]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Local & Offline Batch:** Use **Ollama / LM Studio** (`llama.cpp` GGUF) or **MLX** for local single-user privacy, and **vLLM offline mode** to maximize tokens/dollar on dataset scoring.
-- **Online APIs & Datacenter Fleets:** Use **vLLM** or **SGLang** (RadixAttention prefix tree) for low-latency multi-user services, and **NVIDIA Dynamo + TensorRT-LLM** for disaggregated multi-node fleets.
+- **本地与离线批量：** 本地单用户隐私用 **Ollama / LM Studio**（`llama.cpp` GGUF）或 **MLX**，数据集打分上最大化每美元词元用 **vLLM 离线模式**。
+- **在线 API 与数据中心机群：** 低延迟多用户服务用 **vLLM** 或 **SGLang**（RadixAttention 前缀树），解耦的多节点机群用 **NVIDIA Dynamo + TensorRT-LLM**。
 :::
 
 ::: {.col .fig .big}
@@ -495,13 +462,13 @@ Every generative request executes two physically distinct computational regimes 
 :::
 :::
 
-::: {.slide title="Local Serving Engines and GGUF Quantization"}
-[Single-User Inference]{.kicker}
+::: {.slide title="本地服务引擎与 GGUF 量化（Local Serving Engines and GGUF Quantization）"}
+[单用户推理]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Qwen3-8B ($8.2\text{B}$) GGUF footprints:** `Q4_K_M` ($\sim 4.9\text{ bits/w}$) takes $\sim 5.2\text{ GB}$, `Q5_K_M` takes $\sim 5.8\text{ GB}$, and `Q8_0` takes $\sim 8.7\text{ GB}$.
-- **Capacity + speed + KV cache:** 4-bit weights nearly double batch-1 decode speed over 8-bit, and leave room on a 16 GB card for a 32K BF16 KV cache ($\sim 4.8\text{ GB}$).
+- **Qwen3-8B（$8.2\text{B}$）GGUF 占用：** `Q4_K_M`（$\sim 4.9\text{ bits/w}$）占 $\sim 5.2\text{ GB}$，`Q5_K_M` 占 $\sim 5.8\text{ GB}$，`Q8_0` 占 $\sim 8.7\text{ GB}$。
+- **容量 + 速度 + 键值缓存：** 4 位权重相对 8 位几乎把批量-1 解码速度加倍，并在一块 16 GB 卡上给 32K BF16 键值缓存（$\sim 4.8\text{ GB}$）留出空间。
 :::
 
 ::: {.col .fig .big}
@@ -510,15 +477,15 @@ Every generative request executes two physically distinct computational regimes 
 :::
 :::
 
-::: {.slide title="Batched Decode Arithmetic and the TPOT Ceiling"}
-[Multi-User Roofline]{.kicker}
+::: {.slide title="批处理解码算术与 TPOT 上限（Batched Decode Arithmetic and the TPOT Ceiling）"}
+[多用户屋顶线]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\text{TPOT}(b) \approx \frac{B_w + b \, n \, B_{\text{kv}}}{\beta}, \qquad \text{Throughput}(b) = \frac{b}{\text{TPOT}(b)}$$
 
-- **Qwen3-8B (BF16) on H100 ($\beta = 3.35\text{ TB/s}$, $n = 2{,}048$):** Scaling $b$ from $1 \to 64$ raises TPOT by only $2.1\times$ ($5.0 \to 10.7\text{ ms}$) while multiplying throughput **$30\times$** ($201 \to 6{,}000\text{ tok/s}$).
-- **SLO & KV ceiling:** A $20\text{ ms}$ TPOT SLO caps batch size at $b_{\max} = 167$ ($8{,}350\text{ tok/s}$), approaching the KV-cache ceiling $\beta/(n B_{\text{kv}}) \approx 11{,}090\text{ tok/s}$.
+- **H100 上的 Qwen3-8B（BF16）（$\beta = 3.35\text{ TB/s}$，$n = 2{,}048$）：** 把 $b$ 从 $1 \to 64$ 缩放，只把 TPOT 抬高 $2.1\times$（$5.0 \to 10.7\text{ ms}$），同时把吞吐乘以 **$30\times$**（$201 \to 6{,}000\text{ tok/s}$）。
+- **SLO 与键值上限：** 一项 $20\text{ ms}$ TPOT SLO 把批量大小上限设在 $b_{\max} = 167$（$8{,}350\text{ tok/s}$），接近键值缓存上限 $\beta/(n B_{\text{kv}}) \approx 11{,}090\text{ tok/s}$。
 :::
 
 ::: {.col .fig}
@@ -527,13 +494,13 @@ $$\text{TPOT}(b) \approx \frac{B_w + b \, n \, B_{\text{kv}}}{\beta}, \qquad \te
 :::
 :::
 
-::: {.slide title="Server Engines: vLLM, SGLang, TensorRT-LLM, Dynamo"}
-[Multi-User Architectures]{.kicker}
+::: {.slide title="服务器引擎：vLLM、SGLang、TensorRT-LLM、Dynamo（Server Engines: vLLM, SGLang, TensorRT-LLM, Dynamo）"}
+[多用户架构]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **vLLM & SGLang:** vLLM standardizes PagedAttention, continuous batching, and OpenAI-compatible serving (`vllm serve`); SGLang's **RadixAttention** stores KV caches in a radix tree for multi-turn agents.
-- **TensorRT-LLM & NVIDIA Dynamo:** TensorRT-LLM compiles hardware-tuned FP8/NVFP4 kernels, while Dynamo disaggregates **prefill and decode onto separate GPU pools** with prefix-aware routing.
+- **vLLM 与 SGLang：** vLLM 标准化 PagedAttention、连续批处理，以及与 OpenAI 兼容的对外服务（`vllm serve`）；SGLang 的 **RadixAttention** 把键值缓存存放在一棵基数树里，供多轮代理使用。
+- **TensorRT-LLM 与 NVIDIA Dynamo：** TensorRT-LLM 编译针对硬件调过的 FP8/NVFP4 计算核，而 Dynamo 把 **预填充和解码解耦到分开的 GPU 池**，并带前缀感知路由。
 :::
 
 ::: {.col .fig .big}
@@ -542,10 +509,10 @@ $$\text{TPOT}(b) \approx \frac{B_w + b \, n \, B_{\text{kv}}}{\beta}, \qquad \te
 :::
 :::
 
-::: {.slide title="The OpenAI API Contract and Conformance Testing"}
-[Portable Client Code]{.kicker}
+::: {.slide title="OpenAI API 契约与符合性测试（The OpenAI API Contract and Conformance Testing）"}
+[可移植的客户端代码]{.kicker}
 
-Because local and server engines implement the OpenAI Chat Completions schema, client applications switch from a laptop Ollama to a cloud vLLM cluster by changing only `base_url` and `model`:
+因为本地和服务器引擎都实现 OpenAI Chat Completions 模式，客户端应用只需改 `base_url` 和 `model`，就能从一台笔记本电脑上的 Ollama 切换到一个云端 vLLM 集群：
 
 ::: {.cols}
 ::: {.col}
@@ -565,25 +532,25 @@ resp = client.chat.completions.create(
 :::
 
 ::: {.col}
-- **Why identical API schemas still diverge in behavior:**
-  - Different chat-template Jinja whitespace/BOS tokens shift `usage.prompt_tokens` and consume context budgets differently.
-  - Streaming usage chunks (`stream_options`), `stop` string truncation, and structured-output grammar engines vary by server.
-  - **Batch-size non-determinism:** Even at `temperature=0`, a busy vLLM server groups requests into varying batch shapes, changing floating-point reduction order enough to flip close argmax ties.
+- **相同的 API 模式为何仍在行为上分叉：**
+  - 不同的聊天模板 Jinja 空白/BOS 词元，会移动 `usage.prompt_tokens`，并以不同方式消耗上下文预算。
+  - 流式用量块（`stream_options`）、`stop` 字符串截断，以及结构化输出语法引擎，因服务器而异。
+  - **批量大小非确定性：** 即使在 `temperature=0` 时，一台繁忙的 vLLM 服务器也会把请求组成变化的批量形状，改变浮点归约顺序，足以翻转接近的 argmax 平局。
 :::
 :::
 :::
 
-::: {.slide title="Continuous Batching: Eliminating Static Padding Waste"}
-[Engine Technique 1]{.kicker}
+::: {.slide title="连续批处理：消除静态填充浪费（Continuous Batching: Eliminating Static Padding Waste）"}
+[引擎技术 1]{.kicker}
 
-Static batching locks $b$ requests together until the longest generation finishes, wasting GPU slots whenever shorter responses finish early:
+静态批处理把 $b$ 个请求锁在一起，直到最长的生成结束，每当较短的回答提前结束时就浪费 GPU 槽位：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Iteration-level scheduling (Continuous Batching):**
-  - At the end of *every single decode step*, the engine checks for sequences that emitted `<eos>` or hit `max_tokens`.
-  - Finished sequences exit immediately, freeing their KV-cache blocks, and waiting requests from the queue enter the batch on the very next step.
-- **Result on requests of `[5, 2, 7, 3]` output tokens across 2 slots:** Continuous batching finishes all four requests in **9 decode steps instead of 12** ($25\%$ fewer steps; slot utilization rises from $71\%$ to $94\%$).
+- **迭代级调度（连续批处理）：**
+  - 在*每一个解码步*结束时，引擎检查发出 `<eos>` 或达到 `max_tokens` 的序列。
+  - 已完成的序列立即退出，释放它们的键值缓存块，队列里等待的请求在紧接着的下一步进入批量。
+- **在 2 个槽位上、输出词元为 `[5, 2, 7, 3]` 的请求上的结果：** 连续批处理在 **9 个解码步而不是 12 步**里完成全部四个请求（少 $25\%$ 的步；槽位利用率从 $71\%$ 升到 $94\%$）。
 :::
 
 ::: {.col .fig}
@@ -592,16 +559,16 @@ Static batching locks $b$ requests together until the longest generation finishe
 :::
 :::
 
-::: {.slide title="Simulating a Continuous Batching Scheduler in Code"}
-[Executable Scheduler]{.kicker}
+::: {.slide title="用代码模拟一个连续批处理调度器（Simulating a Continuous Batching Scheduler in Code）"}
+[可执行调度器]{.kicker}
 
-Ten lines of Python capture the core state machine of an iteration-level continuous batching loop:
+十行 Python 抓住一个迭代级连续批处理循环的核心状态机：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Step-by-step slot refill:**
-  - Step 1 starts `(5, 2)`. After 2 steps, the 2-token request finishes (`(3,)` remaining) and the 7-token request immediately takes slot 2 (`(3, 7)`).
-  - When the first request finishes at step 5, the final 3-token request joins the 7-token one, which has 4 tokens left (`(4, 3)`), leaving only 1 single-occupancy tail step at the very end.
+- **逐步补槽：**
+  - 第 1 步开始 `(5, 2)`。2 步之后，2 词元请求结束（剩下 `(3,)`），7 词元请求立即占用槽位 2（`(3, 7)`）。
+  - 当第一个请求在第 5 步结束时，最后那个 3 词元请求加入 7 词元的那个，后者还剩 4 个词元（`(4, 3)`），只在最末留下 1 个单占用的尾步。
 :::
 
 ::: {.col .fig}
@@ -610,13 +577,13 @@ Ten lines of Python capture the core state machine of an iteration-level continu
 :::
 :::
 
-::: {.slide title="PagedAttention and KV Cache Capacity Planning"}
-[Engine Technique 2]{.kicker}
+::: {.slide title="PagedAttention 与键值缓存容量规划（PagedAttention and KV Cache Capacity Planning）"}
+[引擎技术 2]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Contiguous reservation waste (`max_len=32,768`):** Reserves $4.83\text{ GB/seq}$ out of $55.6\text{ GB}$ free H100 VRAM, fitting only **$b = 11$ sequences** while leaving $93.7\%$ of reserved KV memory empty at $n = 2{,}048$.
-- **PagedAttention (16-token virtual blocks):** Allocates $2.36\text{ MB}$ blocks on demand ($< 0.7\%$ internal waste), expanding concurrent capacity **$16.7\times$ to $b = 184$ sequences** so the $20\text{ ms}$ TPOT SLO ($b = 167$) binds first.
+- **连续预留浪费（`max_len=32,768`）：** 从 $55.6\text{ GB}$ 空闲 H100 显存里预留 $4.83\text{ GB/seq}$，只放下 **$b = 11$ 条序列**，同时在 $n = 2{,}048$ 时让预留键值内存的 $93.7\%$ 空着。
+- **PagedAttention（16 词元虚拟块）：** 按需分配 $2.36\text{ MB}$ 块（内部浪费 $< 0.7\%$），把并发容量扩大 **$16.7\times$ 到 $b = 184$ 条序列**，使 $20\text{ ms}$ TPOT SLO（$b = 167$）先起约束。
 :::
 
 ::: {.col .fig .big}
@@ -625,18 +592,18 @@ Ten lines of Python capture the core state machine of an iteration-level continu
 :::
 :::
 
-::: {.slide title="Prefix Caching and Prompt Engineering for Cache Hits"}
-[Engine Technique 3]{.kicker}
+::: {.slide title="前缀缓存与为缓存命中做的提示工程（Prefix Caching and Prompt Engineering for Cache Hits）"}
+[引擎技术 3]{.kicker}
 
-When requests share an identical leading token sequence (system instructions, few-shot examples, or repository context), **prefix caching** reuses the precomputed KV blocks without re-running prefill:
+当请求共享一段相同的开头词元序列（系统指令、少样本例子，或仓库上下文）时，**前缀缓存**复用预先算好的键值块，而不重新运行预填充：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Chained block hashing:** Each 16-token block is keyed by $\text{hash}(\text{parent\_block\_key}, \text{token\_ids})$ because causal self-attention makes token representations depend on every preceding token.
-- **30-turn coding agent ($20\text{K}$ base context + $1\text{K}$ appended/turn):**
-  - Uncached prefill computes $\sum_{k=0}^{29} (20 + k)\text{K} = \mathbf{1{,}035{,}000\text{ tokens}}$.
-  - Prefix caching computes only $20\text{K} + 29 \times 1\text{K} = \mathbf{49{,}000\text{ tokens}}$ (**$21\times$ less prefill work**).
-- **Prompt design rule:** Never put a per-second timestamp on line 1 of a system prompt—doing so invalidates the hash chain from block 0. Put volatile metadata at the *end* of the prompt.
+- **链式块哈希：** 每一个 16 词元块以 $\text{hash}(\text{parent\_block\_key}, \text{token\_ids})$ 为键，因为因果自注意力（causal self-attention）使词元表示依赖于每一个先前词元。
+- **30 轮编码代理（$20\text{K}$ 基础上下文 + 每轮追加 $1\text{K}$）：**
+  - 未缓存预填充计算 $\sum_{k=0}^{29} (20 + k)\text{K} = \mathbf{1{,}035{,}000\text{ tokens}}$。
+  - 前缀缓存只计算 $20\text{K} + 29 \times 1\text{K} = \mathbf{49{,}000\text{ tokens}}$（**少 $21\times$ 的预填充工作**）。
+- **提示设计规则：** 永远不要把按秒的时间戳放在系统提示的第 1 行——这样做会从块 0 起使哈希链失效。把易变的元数据放在提示的*末尾*。
 :::
 
 ::: {.col .narrow}
@@ -645,15 +612,15 @@ When requests share an identical leading token sequence (system instructions, fe
 :::
 :::
 
-::: {.slide title="Speculative Decoding and Server Quantization"}
-[Engine Technique 4]{.kicker}
+::: {.slide title="投机解码与服务器量化（Speculative Decoding and Server Quantization）"}
+[引擎技术 4]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\mathbb{E}[\text{tokens/round}] = \frac{1 - \alpha^{\gamma + 1}}{1 - \alpha}$$
 
-- **Draft & parallel verify:** A small draft model $q$ (cost $c \ll 1$) proposes $\gamma$ tokens; one target pass $p$ verifies all $\gamma+1$ tokens in parallel, preserving the exact target distribution ($2.80\times$ speedup at $\alpha=0.8, \gamma=4, c=0.05$).
-- **Busy-server caveat:** Parallel verification is free only while memory-bound; on H100 ($I^* \approx 295$), any batch $b > 295/(\gamma+1) = 59$ becomes compute-bound.
+- **草稿与并行核验：** 一个小的草稿模型 $q$（代价 $c \ll 1$）提出 $\gamma$ 个词元；目标的一次传递 $p$ 并行核验全部 $\gamma+1$ 个词元，并保持精确的目标分布（在 $\alpha=0.8, \gamma=4, c=0.05$ 时 **$2.80\times$ 加速**）。
+- **繁忙服务器的告诫：** 并行核验只在受内存限制时才免费；在 H100 上（$I^* \approx 295$），任何批量 $b > 295/(\gamma+1) = 59$ 都变成计算受限。
 :::
 
 ::: {.col .fig}
@@ -662,13 +629,13 @@ $$\mathbb{E}[\text{tokens/round}] = \frac{1 - \alpha^{\gamma + 1}}{1 - \alpha}$$
 :::
 :::
 
-::: {.slide title="Chunked Prefill, Admission Control, and Operations"}
-[Production Reliability]{.kicker}
+::: {.slide title="分块预填充、准入控制与运维（Chunked Prefill, Admission Control, and Operations）"}
+[生产可靠性]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Chunked prefill:** Splits long 16K prompts into fixed step budgets (e.g., $2{,}048$ tokens/step) and piggybacks active decode tokens so prefill bursts never spike TPOT.
-- **Admission, cancellation & co-pinning:** Reject arrivals early when queue depth exceeds the TTFT SLO, abort disconnected HTTP streams, front with a TLS/auth/rate-limit proxy, and co-pin `(model_sha, tokenizer, quant, engine)`.
+- **分块预填充：** 把 16K 的长提示拆成固定的步预算（例如 $2{,}048$ 词元/步），并捎带活跃的解码词元，使预填充突发从不把 TPOT 顶高。
+- **准入、取消与一起钉住：** 当队列深度超过 TTFT SLO 时尽早拒绝到达，中止已断开的 HTTP 流，在前面放一台 TLS/认证/速率限制代理，并一起钉住 `(model_sha, tokenizer, quant, engine)`。
 :::
 
 ::: {.col .fig .big}
@@ -677,43 +644,43 @@ $$\mathbb{E}[\text{tokens/round}] = \frac{1 - \alpha^{\gamma + 1}}{1 - \alpha}$$
 :::
 :::
 
-::: {.slide title="Concept Check: KV Cache, Batching, and Prefix Reuse"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：键值缓存、批处理与前缀复用（Concept Check: KV Cache, Batching, and Prefix Reuse）"}
+[检查你的理解]{.kicker}
 
-Test your serving systems arithmetic on these three scenarios:
+用这三种情景检验你的对外服务系统算术：
 
-1. In a retrieval-augmented generation (RAG) service, a shared 2,000-token system prompt is followed by 3 retrieved documents out of a 50-document corpus. Request 1 retrieves `[Doc A, Doc B, Doc C]` and Request 2 retrieves `[Doc B, Doc A, Doc C]`. Under block-hashed prefix caching, which KV blocks does Request 2 reuse, and how can you raise cache hits?
-2. On our H100 serving Qwen3-8B ($n = 2{,}048$ average context, $72\text{ GB}$ memory budget), the service enforces a $\text{TPOT} \le 20\text{ ms}$ SLO ($b_{\max,\text{SLO}} = 167$). Under contiguous `max_model_len=32768` allocation ($b_{\max,\text{mem}} = 11$) vs. PagedAttention ($b_{\max,\text{mem}} = 184$), which constraint binds the batch size in each case?
-
-::: {.d2l-note .fragment .fade-up}
-**Answers:**
-
-1. Request 2 reuses **only the 2,000-token system prompt**. Because `Doc B` sits at position 2001 instead of `Doc A`, every block hash from token 2001 onward changes. Ordering retrieved documents in a **canonical ID order** (`[Doc A, Doc B, Doc C]`) allows full prefix reuse whenever subsets share leading documents, trading off relevance-order positional bias.
-2. Under **contiguous reservation**, **memory capacity binds first** ($11 \ll 167$, leaving the GPU starved). Under **PagedAttention**, memory holds $184$ sequences, so the **$20\text{ ms}$ TPOT latency SLO binds first** at $b = 167$.
-:::
-:::
-
-::: {.slide title="Concept Check: KV Cache, Batching, and Prefix Reuse (cont.)"}
-[Check Your Understanding]{.kicker}
-
-3. For speculative decoding with draft cost $c = 0.05$, acceptance rate $\alpha = 0.8$, and $\gamma = 4$ draft tokens, what is the expected speedup over standard batch-1 decoding?
+1. 在一项检索增强生成（retrieval-augmented generation, RAG）服务里，一份共享的 2,000 词元系统提示之后，跟着从一个 50 份文档语料里检索出的 3 份文档。请求 1 检索 `[Doc A, Doc B, Doc C]`，请求 2 检索 `[Doc B, Doc A, Doc C]`。在按块哈希的前缀缓存下，请求 2 复用哪些键值块，你如何提高缓存命中？
+2. 在我们对外服务 Qwen3-8B 的 H100 上（$n = 2{,}048$ 平均上下文，$72\text{ GB}$ 内存预算），服务强制一项 $\text{TPOT} \le 20\text{ ms}$ SLO（$b_{\max,\text{SLO}} = 167$）。在连续的 `max_model_len=32768` 分配（$b_{\max,\text{mem}} = 11$）对 PagedAttention（$b_{\max,\text{mem}} = 184$）下，每一种情形里哪一项约束限制批量大小？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answer:**
+**答案：**
 
-3. Expected tokens per round $= (1 - 0.8^5) / (1 - 0.8)$ $= 0.67232 / 0.2 = \mathbf{3.362\text{ tokens}}$ in time $1 + 4(0.05) = \mathbf{1.20\text{ target steps}}$, giving a **$\mathbf{2.80\times}$ speedup**.
+1. 请求 2 **只复用那份 2,000 词元的系统提示**。因为 `Doc B` 坐在位置 2001 而不是 `Doc A`，从词元 2001 起的每一个块哈希都改变。把检索到的文档按 **规范编号顺序**（`[Doc A, Doc B, Doc C]`）排列，使得每当子集共享开头文档时都能完整复用前缀，代价是放弃相关度顺序的位置偏置。
+2. 在 **连续预留** 下，**内存容量先起约束**（$11 \ll 167$，使 GPU 挨饿）。在 **PagedAttention** 下，内存容纳 $184$ 条序列，因此 **$20\text{ ms}$ TPOT 延迟 SLO 先起约束**，在 $b = 167$。
 :::
 :::
 
-::: {.slide title="Summary: Model Serving Systems"}
-[Key Takeaways]{.kicker}
+::: {.slide title="概念检查：键值缓存、批处理与前缀复用（续）（Concept Check: KV Cache, Batching, and Prefix Reuse (cont.)）"}
+[检查你的理解]{.kicker}
 
-| Serving Component | Physical / Algorithmic Principle | Production Engineering Rule |
+3. 对草稿代价 $c = 0.05$、接受率 $\alpha = 0.8$、以及 $\gamma = 4$ 个草稿词元的投机解码，相对标准批量-1 解码的期望加速是多少？
+
+::: {.d2l-note .fragment .fade-up}
+**答案：**
+
+3. 每轮期望词元 $= (1 - 0.8^5) / (1 - 0.8)$ $= 0.67232 / 0.2 = \mathbf{3.362\text{ tokens}}$，花费时间 $1 + 4(0.05) = \mathbf{1.20\text{ target steps}}$，给出 **$\mathbf{2.80\times}$ 加速**。
+:::
+:::
+
+::: {.slide title="小结：模型服务系统（Summary: Model Serving Systems）"}
+[要点]{.kicker}
+
+| 对外服务组件 | 物理 / 算法原理 | 生产工程规则 |
 | :--- | :--- | :--- |
-| **Prefill vs. Decode** | Prefill is parallel & compute-bound (sets TTFT); decode is serial & bandwidth-bound (sets TPOT) | Optimize prefill with tensor cores & prefix caching; optimize decode with batching & quantization |
-| **Batched decode scaling** | $t(b) = (B_w + b \, n \, B_{\text{kv}}) / \beta$ | Batching amortizes weight reads $B_w$ until KV-cache bandwidth $b \, n \, B_{\text{kv}}$ or the TPOT SLO caps $b$ |
-| **Continuous batching** | Retires finished sequences and refills slots at every decode step | Eliminates static padding bubbles and raises GPU slot occupancy |
-| **PagedAttention** | Allocates KV cache in on-demand 16-token virtual blocks | Eliminates $\sim 90\%+$ contiguous reservation waste, expanding concurrent batch capacity $> 10\times$ |
-| **Prefix caching** | Reuses KV blocks across matching chained block hashes | Place static system prompts and canonical context *before* dynamic timestamps or user queries |
-| **Goodput & admission** | Overload inflates queues so goodput collapses while raw throughput stays high | Use chunked prefill, early TTFT-based admission control, and client cancellation propagation |
+| **预填充对解码** | 预填充是并行且计算受限的（设定 TTFT）；解码是串行且带宽受限的（设定 TPOT） | 用张量核心和前缀缓存优化预填充；用批处理和量化优化解码 |
+| **批处理解码缩放** | $t(b) = (B_w + b \, n \, B_{\text{kv}}) / \beta$ | 批处理摊销权重读取 $B_w$，直到键值缓存带宽 $b \, n \, B_{\text{kv}}$ 或 TPOT SLO 给 $b$ 设上限 |
+| **连续批处理** | 在每一个解码步退役已完成序列并补上槽位 | 消除静态填充气泡，并提高 GPU 槽位占用 |
+| **PagedAttention** | 以按需的 16 词元虚拟块分配键值缓存 | 消除 $\sim 90\%+$ 的连续预留浪费，把并发批量容量扩大 $> 10\times$ |
+| **前缀缓存** | 跨匹配的链式块哈希复用键值块 | 把静态系统提示和规范上下文放在动态时间戳或用户查询*之前* |
+| **有效吞吐与准入** | 过载使队列膨胀，有效吞吐崩溃而原始吞吐保持很高 | 使用分块预填充、基于 TTFT 的早期准入控制，以及客户端取消传播 |
 :::

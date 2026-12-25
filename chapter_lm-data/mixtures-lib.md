@@ -1,31 +1,26 @@
-# Data Mixtures: Library Internals (build-only, unlisted)
+# 数据混合：库内部实现（仅构建，不列入）（Data Mixtures: Library Internals (build-only, unlisted)）
 
 <!--
-This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
-rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
-scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
-`LIB_ONLY_FILES` (appended after the numbered chapters, not early: nothing
-uses these symbols at import time). It holds the library code that
-:numref:`sec_lm_data_mixtures` explains in a sentence each but does not
-show: the token pools of 20.4-20.6 (`TokenPool`, `load_pool`), the byte
-length of each token for bits per byte (`token_byte_lengths`), and the
-FineWeb-Edu `sample-10BT` file order of the chapter (`_FWEDU_FILES`), and
-the internals of the proxy runs: the training stream (`_ProxyStream`: which
-window of which pool each sequence reads), the learning-rate schedule
-(`_lr_at`), the optimizer and model of a proxy, its evaluation in bits per
-byte (`_proxy_eval`), checkpoints, the DoReMi step, the run design of a
-campaign (`mix_run_specs`), the pools of a configuration (`mix_pools`), the
-record a run leaves (`campaign_record`), the barycentric coordinates of the
-simplex plot (`barycentric`) and the FLOP count of a run (`proxy_flops`).
-`tools/run_mix_campaign.py` runs a campaign from these pieces.
+本文件不列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）渲染或执行：
+`make lib`（`tools/build_lib.py`）只扫描其中的 `#@save` 块，
+`gen_notebooks.py` 通过 `LIB_ONLY_FILES` 把它排除（接在编号章之后，而不是提前：
+导入时没有任何代码使用这些符号）。它保存 :numref:`sec_lm_data_mixtures`
+各用一句话讲解、但并不展示的库代码：20.4–20.6 的词元池（token pool）（`TokenPool`、`load_pool`），
+每个词元（token）用于每字节比特（bits per byte）的字节长度（`token_byte_lengths`），以及本章
+FineWeb-Edu `sample-10BT` 的文件顺序（`_FWEDU_FILES`），还有
+代理运行（proxy run）的内部实现：训练流（`_ProxyStream`：每条序列（sequence）读取哪个池的哪个窗口）、学习率调度（learning-rate schedule）
+（`_lr_at`）、代理（proxy）的优化器（optimizer）与模型（model）、以每字节比特计的评估
+（`_proxy_eval`）、检查点（checkpoint）、DoReMi 步、一次实验活动（campaign）的运行设计
+（`mix_run_specs`）、一份配置的池（`mix_pools`）、一次运行留下的记录
+（`campaign_record`）、概率单纯形（probability simplex）图的重心坐标（barycentric coordinates）
+（`barycentric`），以及一次运行的浮点运算（FLOP）次数（`proxy_flops`）。
+`tools/run_mix_campaign.py` 用这些部件跑一次实验活动。
 
-Every block is tagged `%%tab pytorch` and imports what it needs beyond the
-library preamble inside its functions: a module-level import would join the
-`_preamble` shard and move the freshness fingerprint of every notebook in the
-book.
+每个块都标有 `%%tab pytorch`，并在函数内部导入库前言之外所需的内容：
+模块级导入会并入 `_preamble` 分片，并移动全书每个笔记本的新鲜度指纹。
 -->
 
-<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
+<!-- 不渲染；它设置文档字符串的 “Defined in” 后缀。 -->
 :label:`sec_lm_data_mixtures`
 
 ```{.python .input #mixtures-lib-files}

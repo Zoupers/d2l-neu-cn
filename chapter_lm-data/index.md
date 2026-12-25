@@ -12,9 +12,9 @@ Data for Language Models”；蓝图 docs/llm/blueprints/ch03_data.md。
 
 很长一段时间里，这类决定靠经验法则做出，也很少公开。最近几年的开放语料（corpus）把流水线（pipeline）连同支撑它的实验一起发表，好让别人能够核验关于数据的选择。本章构建一条单机就能装下的流水线，从一次网页爬取（web crawl）的一条记录，一直做到磁盘上文件里的一个词元。它测量每一步改变了什么，并把每一个决定写进清单（manifest），这样语料就能从哈希（hash）重建、被审计，并在某一页必须删除时得到更正。
 
-本章分三步推进。第一步决定哪些文档存在：它从页面中抽取文本（:numref:`sec_lm_crawl`），过滤文本并审计过滤器删掉了谁的页面（:numref:`sec_lm_quality_filtering`），再去掉近副本（near-copy）和泄漏进来的测试题（:numref:`sec_lm_dedup`）。这些步骤在一份 Common Crawl 归档文件四分之一的文档上测量，每一组都与 FineWeb——一份已发布的语料——从同一条记录留下的文本并排放在一起。第二步决定模型把每一种文本读多少遍，那里的度量是一个模型：小型代理（proxy）运行选出域权重（domain weight）（:numref:`sec_lm_data_mixtures`），并检验由模型改写的文本能否把已经见底的来源拉长（:numref:`sec_lm_synthetic_data`）。第三步把文本切成词元，并写出 :numref:`chap_lm_pretraining` 用来训练本书参考模型的那些文件（:numref:`sec_lm_tokenizers`）。第二步和第三步从已发布的 FineWeb-Edu 出发，它持有的文本要多得多。
+本章分三步推进。第一步决定哪些文档存在：它从页面中抽取文本（:numref:`sec_lm_crawl`），过滤文本并审计过滤器（filter）删掉了谁的页面（:numref:`sec_lm_quality_filtering`），再去掉近副本（near-copy）和泄漏进来的测试题（:numref:`sec_lm_dedup`）。这些步骤在一份 Common Crawl 归档（archive）文件四分之一的文档上测量，每一组都与 FineWeb——一份已发布的语料——从同一条记录留下的文本并排放在一起。第二步决定模型把每一种文本读多少遍，那里的度量是一个模型：小型代理（proxy）运行选出域权重（domain weight）（:numref:`sec_lm_data_mixtures`），并检验由模型改写的文本能否把已经见底的来源拉长（:numref:`sec_lm_synthetic_data`）。第三步把文本切成词元，并写出 :numref:`chap_lm_pretraining` 用来训练本书参考模型的那些文件（:numref:`sec_lm_tokenizers`）。第二步和第三步从已发布的 FineWeb-Edu 出发，它持有的文本要多得多。
 
-把词元文件流式送进训练批量属于下一章，而教会模型遵循指令与偏好的数据属于 :numref:`chap_lm_finetuning` 和 :numref:`chap_lm_rl`。我们假定你知道字节级 BPE（byte-level BPE）（:numref:`sec_text-sequence`），知道为什么每字节比特（bits per byte）能比较使用不同分词器（tokenizer）的模型（:numref:`subsec_lm_bpb`），知道成对比较如何给一个差值加上误差条（:numref:`sec_lm_eval_suites`），以及什么是文本嵌入（text embedding）（:numref:`sec_lm_text_embeddings`）。
+把词元文件流式送进训练批量属于下一章，而教会模型遵循指令与偏好的数据属于 :numref:`chap_lm_finetuning` 和 :numref:`chap_lm_rl`。我们假定你知道字节级 BPE（byte-level BPE）（:numref:`sec_text-sequence`），知道为什么每字节比特（bits per byte）能比较使用不同分词器（tokenizer）的模型（:numref:`subsec_lm_bpb`），知道成对比较如何给一个差值加上误差条（error bar）（:numref:`sec_lm_eval_suites`），以及什么是文本嵌入（text embedding）（:numref:`sec_lm_text_embeddings`）。
 
 那些很长的计算——用一个 270 亿参数（parameter）的模型给页面打标签（label），以及训练几十个小型语言模型——曾在四块 24 GB GPU 上跑过一次，其结果随书发行。每个笔记本（notebook）下载它们，对照自己的配置核验，并重做一小部分；没有 GPU 时，它会跳过需要 GPU 的部分并说明这一点。Common Crawl 并不为它归档的页面授予许可，因此本书只发布字节范围和哈希，笔记本据此重建文档。没有笔记本调用付费服务。
 

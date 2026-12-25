@@ -1,29 +1,27 @@
-# Document Extraction: Library Internals (build-only, unlisted)
+# 文档抽取：库内部实现（Document Extraction: Library Internals）（仅构建，不列入目录）
 
 <!--
-This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
-rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
-scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
-`LIB_ONLY_FILES` (appended after the numbered chapters, not early: nothing
-uses these symbols at import time). It holds the library code that
-:numref:`sec_lm_crawl` explains in a sentence each but does not show:
+本文件不列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本渲染或执行：
+`make lib`（`tools/build_lib.py`）只扫描其中的 `#@save` 块，
+`gen_notebooks.py` 通过 `LIB_ONLY_FILES` 把它排除（接在编号章之后，而不是提前：
+导入时没有任何代码使用这些符号）。它保存 :numref:`sec_lm_crawl`
+各用一句话讲解、但并不展示的库代码：
 
-- the gzip-member reader and the record parser behind `iter_warc`
-  (`_gzip_members`, `_warc_chunks`, `_warc_parse`);
-- the block-checked fetch behind `fetch_warc_range` (`_verified_blocks`,
-  `_fetch_blocks`, `_fetch_whole`, `_sha256_file`) and the pin itself
-  (`_CC_PIN_SOURCE`, `_cc_pin`, `_cc_pin_bytes`), which the section's
-  regeneration `pin` writes;
-- registered domains for cluster bootstraps (`registered_domain`, tldextract
-  with its bundled suffix list, so no network).
+- `iter_warc` 背后的 gzip 成员读取器与记录解析器
+  （`_gzip_members`、`_warc_chunks`、`_warc_parse`）；
+- `fetch_warc_range` 背后的按块核验获取（`_verified_blocks`、
+  `_fetch_blocks`、`_fetch_whole`、`_sha256_file`）以及钉扎（pin）本身
+  （`_CC_PIN_SOURCE`、`_cc_pin`、`_cc_pin_bytes`），由该节的
+  再生成 `pin` 写出；
+- 用于簇自助法（cluster bootstrap）的注册域名（`registered_domain`，tldextract
+  使用其捆绑的后缀列表，因此不访问网络）。
 
-Every block is tagged `%%tab pytorch` and imports what it needs beyond the
-library preamble (`zlib`, `pathlib`, `tldextract`) inside its functions: a
-module-level import would join the `_preamble` shard and move the freshness
-fingerprint of every notebook in the book.
+每个块都标有 `%%tab pytorch`，并在函数内部导入库前言之外所需的内容
+（`zlib`、`pathlib`、`tldextract`）：模块级导入会并入 `_preamble` 分片，
+并移动全书每个笔记本的新鲜度指纹。
 -->
 
-<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
+<!-- 不渲染；它设置文档字符串的 “Defined in” 后缀。 -->
 :label:`sec_lm_crawl`
 
 ```{.python .input #crawl-lib-warc}
@@ -644,10 +642,10 @@ def json_agreement(new, old):
                 missing=sorted(set(a) ^ set(b), key=str))
 ```
 
-<!-- Quality filtering (:numref:`sec_lm_quality_filtering`): the statistics
-behind `heuristic_filters`, the agreement and interval helpers, the batching
-of `edu_label_scores`, the annotation sample and the released classifier.
-The label below sets the "Defined in" suffix of the blocks after it. -->
+<!-- 质量过滤（:numref:`sec_lm_quality_filtering`）：`heuristic_filters`
+背后的统计量、一致性与区间辅助函数、`edu_label_scores` 的分批、
+标注样本以及已发布的分类器。
+下面的标签设定其后各块文档字符串的 “Defined in” 后缀。 -->
 :label:`sec_lm_quality_filtering`
 
 ```{.python .input #crawl-lib-quality-rules}
@@ -1070,13 +1068,11 @@ def c0_documents(manifest='lm-c0-docs-v1', cache_dir=None):
     return docs
 ```
 
-<!-- Deduplication and decontamination (:numref:`sec_lm_dedup`): the
-vectorized MinHash rows behind `minhash_signature` and their parallel
-driver, the perturbations behind `make_dup_pairs` (with the boilerplate
-blocks), the Poisson-binomial interval of the S-curve check, the benchmark
-items, the planted documents and the embedding windows of the
-decontamination detectors. The label below sets the "Defined in" suffix
-of the blocks after it. -->
+<!-- 去重与去污染（:numref:`sec_lm_dedup`）：`minhash_signature`
+背后的向量化 MinHash 行及其并行驱动、`make_dup_pairs` 背后的扰动
+（含样板块）、S 曲线核验的泊松–二项区间、基准题目、植入文档，
+以及去污染检测器的嵌入窗口。下面的标签设定其后各块文档字符串的
+“Defined in” 后缀。 -->
 :label:`sec_lm_dedup`
 
 ```{.python .input #crawl-lib-dedup-minhash}

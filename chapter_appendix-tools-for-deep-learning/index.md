@@ -1,32 +1,13 @@
-# Tools for Deep Learning
+# 深度学习工具（Tools for Deep Learning）
 :label:`chap_appendix_tools`
 
-Most readers first run this book's code on a laptop or in a browser
-tab: open a notebook, run the cells, change the learning rate, and run them
-again. Sooner or later something no longer fits. A model needs more memory
-than the laptop has, a training run would take a week, or an open language
-model downloaded for a weekend project writes three words per second. Each
-of these looks like a question about which product to use. Underneath, the
-same few questions recur: does the job fit in memory, what limits its speed,
-and what will a finished result cost?
+大多数读者第一次运行本书代码，是在笔记本电脑上，或在浏览器标签页里：打开一个笔记本（notebook），运行单元格，改学习率（learning rate），再运行一遍。迟早有什么东西放不下了。模型（model）需要的内存超过笔记本电脑所有，一次训练（training）要跑一周，或者为周末项目下载的开源语言模型（language model）每秒只写出三个词。这些看起来都像是该用哪一种产品的问题。底下反复出现的，仍是同样几个问题：这份工作放得进内存吗，什么限制了它的速度，以及一份完成的结果要花多少钱？
 
-Products change within months, but the answers rest on a few rules that
-last longer. Memory decides what can run at all, so we check that a job
-fits before we make it faster. When a language model generates text, it
-reads every weight it uses from memory once for each new token, so memory
-bandwidth sets the speed of generation. The cheapest machine per hour does
-not give the cheapest experiment if it runs the job more slowly or the job
-fails partway, so we compare the cost of a completed result. And
-a result that cannot be rerun from what was recorded cannot be checked or
-built on, so reproducibility belongs to the workflow from the first cell.
-In :numref:`chap_performance` a program was limited by its arithmetic, by
-its memory bandwidth, or by the overhead of issuing operations. These rules
-apply that model to the decisions of what to run, rent, buy, and deploy.
+产品几个月就会变，但答案建立在少数几条更持久的规则上。内存决定什么能跑起来，因此我们在让一份工作变快之前，先检查它放不放得下。语言模型生成文本时，每生成一个新词元（token），都要从内存里把用到的每一个权重（weight）读一遍，因此内存带宽（memory bandwidth）决定生成速度。按小时最便宜的机器，如果把工作跑得更慢，或工作中途失败，并不会给出最便宜的实验，因此我们比较的是一份完成结果的代价。而不能根据所记录的内容重新跑一遍的结果，既无法核对，也无法在其上继续，因此可复现性（reproducibility）从第一个单元格起就属于工作流。在 :numref:`chap_performance` 里，程序受限于它的算术、它的内存带宽，或发出运算的开销（overhead）。这些规则把那个模型用到决定跑什么、租什么、买什么和部署什么上。
 
-The chapter moves from a single interactive notebook to multi-machine training and production serving. We begin with where code runs day to day: managing Jupyter kernel state and local `uv` environments so results do not depend on hidden execution history (:numref:`sec_interactive_development`), running notebooks with zero local setup on Colab and Kaggle (:numref:`sec_hosted_notebooks`), and pricing rented cloud accelerators by the total cost of a completed result (:numref:`sec_cloud_instances`). Next, we turn to hardware and external artifacts: choosing what to buy from memory capacity, bandwidth, and compute bounds (:numref:`sec_hardware_buyers`), and discovering, evaluating, pinning, and licensing pretrained models and datasets from public hubs (:numref:`sec_software_ecosystem`). Finally, we scale across machines and contributors, partitioning training across multiple accelerators (:numref:`sec_training_systems`), serving concurrent users under latency targets (:numref:`sec_model_serving`), and seeing how this book itself is built and maintained from single-source Markdown files (:numref:`sec_developers_guide`).
+本章从单个交互式笔记本走到多机训练与生产环境中的对外服务（serving）。我们从代码日常在哪里运行讲起：管理 Jupyter 内核（kernel）状态和本地 `uv` 环境，使结果不依赖于隐藏的执行历史（:numref:`sec_interactive_development`）；在 Colab 和 Kaggle 上零本地配置地运行笔记本（:numref:`sec_hosted_notebooks`）；以及按一份完成结果的总成本给租来的云加速器（accelerator）定价（:numref:`sec_cloud_instances`）。接着转向硬件（hardware）与外部产物：根据内存容量、带宽和计算界限选择买什么（:numref:`sec_hardware_buyers`），以及从公共中心发现、评估、钉住并许可预训练（pretraining）模型与数据集（dataset）（:numref:`sec_software_ecosystem`）。最后，我们跨机器和贡献者扩展：把训练划分到多块加速器上（:numref:`sec_training_systems`），在延迟（latency）目标下为并发用户对外服务（:numref:`sec_model_serving`），并看清本书自身如何从单一来源的 Markdown 文件构建和维护（:numref:`sec_developers_guide`）。
 
-Prices, product names, quotas, and library versions change quickly. The
-sections that quote them give the date of each quote; check them before use.
+价格、产品名、配额和库版本变化很快。引用它们的各节会给出每一处引用的日期；使用前请核对。
 
 ```toc
 :maxdepth: 2
@@ -41,39 +22,37 @@ model-serving
 developers-guide
 ```
 
-The generated utility and `d2l` API documents remain searchable HTML
-reference pages. They are not part of the teaching sequence or the PDF
-edition.
+生成的工具函数与 `d2l` API 文档仍是可搜索的 HTML
+参考页。它们不属于教学顺序，也不进入 PDF
+版本。
 
-## Resources and Further Reading {.unnumbered}
+## 资源与进一步阅读（Resources and Further Reading） {.unnumbered}
 
-The resources below accompany the sections of this chapter, from working on
-one machine to training and serving at scale. All are freely accessible
-online.
+下面的资源配合本章各节，从在一台机器上工作，到大规模训练与对外服务。全部都可以在网上免费获得。
 
-**Systems and scaling**
+**系统与缩放**
 
-- [How to Scale Your Model — Austin et al., Google DeepMind (2025)](https://jax-ml.github.io/scaling-book/): an online book on predicting performance before measuring it, covering rooflines, TPU and GPU anatomy, parallelism, and inference arithmetic worked out with numbers for :numref:`sec_hardware_buyers`, :numref:`sec_training_systems`, and :numref:`sec_model_serving`.
-- [The Ultra-Scale Playbook — Hugging Face (2025)](https://huggingface.co/spaces/nanotron/ultrascale-playbook): a guide to training on GPU clusters, based on more than 4,000 measured runs on up to 512 GPUs; it extends :numref:`sec_training_systems` with detailed memory budgets and parallelism trade-offs.
-- [Stanford CS336: Language Modeling from Scratch](https://cs336.stanford.edu/): lectures on YouTube and assignments on GitHub that build a language model end to end, from tokenization through distributed training and inference; a course companion to :numref:`sec_training_systems` and :numref:`sec_model_serving`.
-- [GPU MODE lectures](https://github.com/gpu-mode/lectures): videos, slides, and notebooks from CUDA fundamentals through FlashAttention and quantization, for readers who want to write the kernels whose limits :numref:`sec_hardware_buyers` estimates.
+- [How to Scale Your Model — Austin et al., Google DeepMind (2025)](https://jax-ml.github.io/scaling-book/)：一本在线书，讲如何在测量之前预测性能，覆盖屋顶线（roofline）、TPU 与 GPU 的结构、并行，以及为 :numref:`sec_hardware_buyers`、:numref:`sec_training_systems` 和 :numref:`sec_model_serving` 用数字算出的推理（inference）算术。
+- [The Ultra-Scale Playbook — Hugging Face (2025)](https://huggingface.co/spaces/nanotron/ultrascale-playbook)：一份在 GPU 集群上训练的指南，基于最多 512 块 GPU 上超过 4,000 次实测运行；它用详细的内存预算和并行取舍扩展 :numref:`sec_training_systems`。
+- [Stanford CS336: Language Modeling from Scratch](https://cs336.stanford.edu/)：YouTube 上的讲座和 GitHub 上的作业，端到端（end-to-end）构建一个语言模型，从分词（tokenization）直到分布式训练与推理；是 :numref:`sec_training_systems` 和 :numref:`sec_model_serving` 的课程同伴。
+- [GPU MODE lectures](https://github.com/gpu-mode/lectures)：从 CUDA 基础到 FlashAttention 与量化（quantization）的视频、幻灯片和笔记本，面向想亲手写 :numref:`sec_hardware_buyers` 所估计其界限的那些计算核（kernel）的读者。
 
-**Performance thinking**
+**性能思维**
 
-- [Making Deep Learning Go Brrrr From First Principles — Horace He (2022)](https://horace.io/brrr_intro.html): a short essay that divides a program's time into compute, memory bandwidth, and overhead, the division behind :numref:`sec_hardware_buyers`.
-- [Transformer Inference Arithmetic — kipply (2022)](https://kipp.ly/p/transformer-inference-arithmetic): KV-cache sizes and the bandwidth limit of decoding worked out by hand, the estimates behind :numref:`sec_hardware_buyers` and :numref:`sec_model_serving`.
-- [Accelerating Generative AI with PyTorch II: GPT, Fast — PyTorch team (2023)](https://pytorch.org/blog/accelerating-generative-ai-2/): accompanied by the [gpt-fast](https://github.com/meta-pytorch/gpt-fast) code; an inference speedup of almost 10× built step by step in under 1,000 lines of PyTorch, using compilation, quantization, speculative decoding, and tensor parallelism.
-- [Which GPU for Deep Learning? — Tim Dettmers (2023)](https://timdettmers.com/2023/01/30/which-gpu-for-deep-learning/): last updated in January 2023, so its hardware examples are dated, but its method for choosing a GPU from the workload complements :numref:`sec_hardware_buyers`.
+- [Making Deep Learning Go Brrrr From First Principles — Horace He (2022)](https://horace.io/brrr_intro.html)：一篇短文，把程序的时间分成计算、内存带宽和开销，也就是 :numref:`sec_hardware_buyers` 背后的划分。
+- [Transformer Inference Arithmetic — kipply (2022)](https://kipp.ly/p/transformer-inference-arithmetic)：手算键值缓存（key–value cache, KV cache）大小和解码（decode）的带宽界限，也就是 :numref:`sec_hardware_buyers` 和 :numref:`sec_model_serving` 背后的估计。
+- [Accelerating Generative AI with PyTorch II: GPT, Fast — PyTorch team (2023)](https://pytorch.org/blog/accelerating-generative-ai-2/)：附有 [gpt-fast](https://github.com/meta-pytorch/gpt-fast) 代码；在不到 1,000 行 PyTorch 里逐步搭出接近 $10\times$ 的推理加速，用到编译（compilation）、量化、推测解码（speculative decoding）和张量并行（tensor parallelism）。
+- [Which GPU for Deep Learning? — Tim Dettmers (2023)](https://timdettmers.com/2023/01/30/which-gpu-for-deep-learning/)：最后更新于 2023 年 1 月，因此其中的硬件例子已经过时，但它从工作负载出发选择 GPU 的方法补充了 :numref:`sec_hardware_buyers`。
 
-**Surveys**
+**综述**
 
-- [A Survey on Efficient Inference for Large Language Models — Zhou et al. (2024)](https://arxiv.org/abs/2404.14294): a taxonomy of data-, model-, and system-level inference optimizations, with comparative experiments on representative methods; background for :numref:`sec_model_serving`.
-- [A Survey on Large Language Model Acceleration Based on KV Cache Management — Li et al. (2024)](https://arxiv.org/abs/2412.19442): methods for storing, compressing, and evicting the KV cache that :numref:`sec_model_serving` introduces, with a curated paper list.
+- [A Survey on Efficient Inference for Large Language Models — Zhou et al. (2024)](https://arxiv.org/abs/2404.14294)：对数据级、模型级和系统级推理优化的分类，并对有代表性的方法做了比较实验；是 :numref:`sec_model_serving` 的背景。
+- [A Survey on Large Language Model Acceleration Based on KV Cache Management — Li et al. (2024)](https://arxiv.org/abs/2412.19442)：存储、压缩和逐出 :numref:`sec_model_serving` 所引入的键值缓存的方法，并附有整理过的论文列表。
 
-**Staying current**
+**跟上进展**
 
-- [r/LocalLLaMA](https://www.reddit.com/r/LocalLLaMA/) and the [llama.cpp discussions](https://github.com/ggml-org/llama.cpp/discussions): release reports, quantization results, hardware measurements, and reproduction attempts; :numref:`sec_software_ecosystem` describes how to weigh such sources.
-- [Pro Git — Chacon and Straub](https://git-scm.com/book/en/v2): a free book whose chapters 1–3 and 6 cover the Git and pull-request workflow that :numref:`sec_developers_guide` assumes.
+- [r/LocalLLaMA](https://www.reddit.com/r/LocalLLaMA/) 与 [llama.cpp discussions](https://github.com/ggml-org/llama.cpp/discussions)：发布报告、量化结果、硬件测量和复现尝试；:numref:`sec_software_ecosystem` 说明如何掂量这类来源。
+- [Pro Git — Chacon and Straub](https://git-scm.com/book/en/v2)：一本免费的书，第 1–3 章和第 6 章覆盖 :numref:`sec_developers_guide` 所假定的 Git 与拉取请求（pull request）工作流。
 
 <!-- slides -->
 
@@ -81,18 +60,18 @@ online.
 ::: {.cover}
 [Dive into Deep Learning · §39]{.kicker}
 
-Tools for Deep Learning: From Local Notebooks to Distributed Clusters and Serving<br>**reproducible kernels · hosted runtimes · cloud economics · hardware rooflines · open-weight artifacts · distributed training · inference engines**
+深度学习工具：从本地笔记本到分布式集群与对外服务（Tools for Deep Learning: From Local Notebooks to Distributed Clusters and Serving）<br>**可复现的内核 · 托管运行时 · 云经济学 · 硬件屋顶线 · 开放权重产物 · 分布式训练 · 推理引擎**
 :::
 :::
 
-::: {.slide title="Four Systems Questions Behind Every Tooling Choice"}
-[Motivation]{.kicker}
+::: {.slide title="每一次工具选择背后的四个系统问题（Four Systems Questions Behind Every Tooling Choice）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **1. Does it fit in memory?** Training holds parameters, gradients, optimizer moments ($16N$), and activations in VRAM; OOM stops a run before FLOP/s matters.
-- **2. What bounds throughput?** Training and prompt prefill are compute-bound, whereas batch-1 autoregressive decoding is memory-bandwidth bound.
-- **3. Cost & Reproducibility:** Optimize total cost per completed result (including setup, egress, and spot recovery) and lock environments/SHAs from cell one.
+- **1. 放得进内存吗？** 训练在显存里放下参数（parameter）、梯度（gradient）、优化器（optimizer）矩（$16N$）和激活（activation）；内存不足（OOM）会在 FLOP/s 起作用之前就停掉一次运行。
+- **2. 什么限制吞吐？** 训练和提示预填充（prefill）是计算受限的，而批量大小为 1 的自回归（autoregressive）解码是内存带宽受限的。
+- **3. 代价与可复现性：** 优化每一份完成结果的总成本（包括准备、出站流量和竞价恢复），并从第一个单元格起锁定环境与 SHA。
 :::
 
 ::: {.col .fig .big}
@@ -101,15 +80,15 @@ Tools for Deep Learning: From Local Notebooks to Distributed Clusters and Servin
 :::
 :::
 
-::: {.slide title="Three First-Principles Equations for Systems Sizing"}
-[Quantitative Rules]{.kicker}
+::: {.slide title="系统定容的三条第一性原理方程（Three First-Principles Equations for Systems Sizing）"}
+[定量规则]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$M_{\text{train}} \approx 16 N + M_{\text{act}}, \qquad \text{tok/s} \lesssim \frac{\beta}{B_w + b n B_{\text{kv}}}$$
 
-- **Training state & compute (§{sec_hosted_notebooks}, §{sec_hardware_buyers}, §{sec_training_systems}):** Mixed-precision Adam uses $16\text{ B/param}$ and $C \approx 6ND\text{ FLOPs}$ across $N$ parameters and $D$ tokens.
-- **Decode & checkpoint intervals (§{sec_hosted_notebooks}–§{num:sec_model_serving}):** Batch-1 decode streams $B_w + B_{\text{kv}}$ at bandwidth $\beta$, and Young's law checkpoints every $\tau^* = \sqrt{2\delta M}$.
+- **训练状态与计算（§{sec_hosted_notebooks}、§{sec_hardware_buyers}、§{sec_training_systems}）：** 混合精度（mixed precision）的 Adam 使用 $16\text{ B/param}$，并在 $N$ 个参数和 $D$ 个词元上花费 $C \approx 6ND\text{ FLOPs}$。
+- **解码与检查点（checkpoint）间隔（§{sec_hosted_notebooks}–§{num:sec_model_serving}）：** 批量大小为 1 的解码以带宽 $\beta$ 流过 $B_w + B_{\text{kv}}$，Young 定律每隔 $\tau^* = \sqrt{2\delta M}$ 做一次检查点。
 :::
 
 ::: {.col .fig}
@@ -118,14 +97,14 @@ $$M_{\text{train}} \approx 16 N + M_{\text{act}}, \qquad \text{tok/s} \lesssim \
 :::
 :::
 
-::: {.slide title="Roadmap of Chapter §{num:chap_appendix_tools}: From Laptop to Production"}
-[Chapter Architecture]{.kicker}
+::: {.slide title="第 §{num:chap_appendix_tools} 章路线图：从笔记本电脑到生产（Roadmap of Chapter §{num:chap_appendix_tools}: From Laptop to Production）"}
+[章节架构]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **§{sec_interactive_development}–§{num:sec_cloud_instances} Notebooks, Hosted VMs & Cloud:** Kernel state discipline, `uv` lock files, Colab/Kaggle persistence, and cloud cost per completed result.
-- **§{sec_hardware_buyers}–§{num:sec_software_ecosystem} Hardware & Ecosystem:** Capacity vs. bandwidth rooflines, unified memory for MoE, Arena Elo resolution, and `safetensors`/SHA pinning.
-- **§{sec_training_systems}–§{num:sec_utils} Scaling, Serving & D2L Internals:** DDP/FSDP2, 3D parallelism, continuous batching, PagedAttention, and the D2L single-source build.
+- **§{sec_interactive_development}–§{num:sec_cloud_instances} 笔记本、托管虚拟机与云：** 内核状态纪律、`uv` 锁定文件、Colab/Kaggle 持久化，以及每一份完成结果的云成本。
+- **§{sec_hardware_buyers}–§{num:sec_software_ecosystem} 硬件与生态：** 容量对带宽的屋顶线、面向混合专家（mixture of experts, MoE）的统一内存、Arena Elo 的分辨力，以及 `safetensors`/SHA 钉住。
+- **§{sec_training_systems}–§{num:sec_utils} 扩展、对外服务与 D2L 内部：** DDP/FSDP2、三维并行、连续批处理（continuous batching）、PagedAttention，以及 D2L 的单一来源构建。
 :::
 
 ::: {.col .fig .big}
@@ -134,14 +113,14 @@ $$M_{\text{train}} \approx 16 N + M_{\text{act}}, \qquad \text{tok/s} \lesssim \
 :::
 :::
 
-::: {.slide title="Concrete Worked Benchmarks Across the Chapter"}
-[Pedagogical Thread]{.kicker}
+::: {.slide title="贯穿本章的具体运行基准（Concrete Worked Benchmarks Across the Chapter）"}
+[教学线索]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Reproducible setups & economics (§{sec_interactive_development}–§{num:sec_cloud_instances}):** `uv pip sync`, environment fingerprints, and engineer-inclusive cloud cost models across 4090 / A100 / H100.
-- **Sizing & verification (§{sec_hardware_buyers}–§{num:sec_software_ecosystem}):** 7B training state ($78\text{ GiB}$ full vs. $\sim 4\text{ GiB}$ QLoRA), decode bounds, Bradley-Terry SE ($347/\sqrt{v}$), and frozen manifests.
-- **Distributed training, serving & the build (§{sec_training_systems}–§{num:sec_developers_guide}):** 8-GPU FSDP2 ($22\text{ GiB}$ vs. $95\text{ GiB}$ DDP), continuous batching simulators, and prefix output hashing.
+- **可复现的准备与经济学（§{sec_interactive_development}–§{num:sec_cloud_instances}）：** `uv pip sync`、环境指纹，以及计入工程师时间的云成本模型，覆盖 4090 / A100 / H100。
+- **定容与核验（§{sec_hardware_buyers}–§{num:sec_software_ecosystem}）：** 7B 训练状态（完整 $78\text{ GiB}$ 对 QLoRA 约 $4\text{ GiB}$）、解码界限、Bradley–Terry 标准误（$347/\sqrt{v}$），以及冻结的清单。
+- **分布式训练、对外服务与构建（§{sec_training_systems}–§{num:sec_developers_guide}）：** 8 块 GPU 上的 FSDP2（$22\text{ GiB}$ 对 DDP 的 $95\text{ GiB}$）、连续批处理模拟器，以及前缀输出哈希。
 :::
 
 ::: {.col .fig .big}
@@ -150,22 +129,22 @@ $$M_{\text{train}} \approx 16 N + M_{\text{act}}, \qquad \text{tok/s} \lesssim \
 :::
 :::
 
-::: {.slide title="How to Navigate This Chapter and Stay Current"}
-[Study Guide]{.kicker}
+::: {.slide title="怎样阅读本章并跟上进展（How to Navigate This Chapter and Stay Current）"}
+[学习指南]{.kicker}
 
 ::: {.cols}
 ::: {.col}
-- **Immediate setup (§{sec_interactive_development}–§{num:sec_hosted_notebooks}):** Start here to run the book's notebooks locally with `uv` or on Colab and Kaggle without losing work to ephemeral sessions.
-- **Infrastructure decisions (§{sec_cloud_instances}–§{num:sec_software_ecosystem}):** Read these sections before renting cloud GPUs, building a workstation, or adopting an open-weight checkpoint from Hugging Face.
+- **立刻上手（§{sec_interactive_development}–§{num:sec_hosted_notebooks}）：** 从这里开始，用 `uv` 在本地运行本书笔记本，或在 Colab 和 Kaggle 上运行，而不把工作丢给短暂的会话。
+- **基础设施决策（§{sec_cloud_instances}–§{num:sec_software_ecosystem}）：** 在租用云 GPU、组装工作站，或从 Hugging Face 采用一份开放权重检查点之前，先读这些节。
 :::
 
 ::: {.col}
-- **Scaling and contributing (§{sec_training_systems}–§{num:sec_utils}):** Study §{sec_training_systems}–§{num:sec_model_serving} alongside Chapter §{num:chap_performance} (*Computational Performance*) for multi-GPU training and LLM serving, §{sec_developers_guide} to contribute to D2L, and §{sec_utils} for `d2l` utilities.
-- **Companion references:** Pair this chapter with DeepMind's *How to Scale Your Model*, Hugging Face's *Ultra-Scale Playbook*, and Stanford CS336.
+- **扩展与贡献（§{sec_training_systems}–§{num:sec_utils}）：** 把 §{sec_training_systems}–§{num:sec_model_serving} 与第 §{num:chap_performance} 章（*计算性能*，Computational Performance）一起读，用于多 GPU 训练和大语言模型对外服务；读 §{sec_developers_guide} 以便为 D2L 做贡献；读 §{sec_utils} 查阅 `d2l` 工具函数。
+- **配套参考：** 把本章与 DeepMind 的 *How to Scale Your Model*、Hugging Face 的 *Ultra-Scale Playbook* 以及 Stanford CS336 对照阅读。
 :::
 :::
 
 ::: {.d2l-note}
-**Up next (§{sec_interactive_development} Notebooks):** How the Jupyter kernel execution model works, why hidden state breaks reproducibility, and how to set up deterministic local environments with `uv`.
+**下一节（§{sec_interactive_development} 笔记本（Notebooks））：** Jupyter 内核执行模型如何工作，隐藏状态为何破坏可复现性，以及如何用 `uv` 搭起确定性的本地环境。
 :::
 :::

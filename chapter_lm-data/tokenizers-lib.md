@@ -17,7 +17,7 @@
   （`normalize_url`）；
 - 本节所比较的四种分词器中，每个词元（token）编号背后的字节、其字节回退（byte fallback）编号，以及字节级 BPE（byte-level BPE）的前缀
   （`_byte_level_decoder`、`_vocab_bytes`、`_fallback_ids`、`_bpe_prefix`）；
-- 经由临时文件的 SentencePiece 训练，以及把其片段作为
+- 经由临时文件的 SentencePiece 训练，以及把其片段（piece）作为
   对数概率表（`sp_train`、`_sp_fingerprint`、`_sp_pieces_scores`）；
 - 一元语法（unigram）词格的对数空间加法（`_logaddexp`）；
 - 用于训练–验证重叠的向量化词元 n 元语法（n-gram）哈希

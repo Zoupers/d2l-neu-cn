@@ -1,10 +1,10 @@
-# Neural Collaborative Filtering for Personalized Ranking
+# 用于个性化排序的神经协同过滤（Neural Collaborative Filtering for Personalized Ranking）
 
-Clicks, purchases, and viewing events are easier to record than explicit ratings, but they pose a different statistical problem. An observed event is evidence of interest; an unobserved event may instead reflect a lack of exposure. We therefore seek a score that ranks plausible items for each user, and train it against sampled unobserved items. Neural matrix factorization (NeuMF) :cite:`He.Liao.Zhang.ea.2017` constructs this score from two complementary feature maps: an elementwise interaction, closely related to matrix factorization, and a multilayer network applied to the user and item embeddings.
+点击、购买与观看事件比显式评分更容易记录，但它们提出一个不同的统计问题。一次已观测事件是兴趣的证据；一次未观测事件则可能反映缺少曝光。因此我们寻求一个分数，为每位用户给合理物品（item）排序，并用采样的未观测物品训练它。神经矩阵分解（neural matrix factorization, NeuMF） :cite:`He.Liao.Zhang.ea.2017` 从两个互补的特征映射构造这一分数：一个逐元素交互，与矩阵分解（matrix factorization）密切相关，以及一个应用到用户与物品嵌入（embedding）的多层网络。
 
-## The NeuMF model
+## NeuMF 模型（The NeuMF model）
 
-The generalized matrix factorization (GMF) branch associates user $u$ and item $i$ with vectors $\mathbf{p}_u,\mathbf{q}_i\in\mathbb{R}^k$ and forms
+广义矩阵分解（generalized matrix factorization, GMF）分支把用户 $u$ 与物品 $i$ 关联到向量 $\mathbf{p}_u,\mathbf{q}_i\in\mathbb{R}^k$，并形成
 
 $$
 \begin{aligned}
@@ -12,9 +12,9 @@ $$
 \end{aligned}
 $$
 
-where $\odot$ denotes elementwise multiplication. Unlike the dot product $\mathbf{p}_u^\top\mathbf{q}_i$, this operation retains all $k$ coordinatewise products for the final prediction layer.
+其中 $\odot$ 表示逐元素乘法。与点积 $\mathbf{p}_u^\top\mathbf{q}_i$ 不同，这一运算为最终预测层保留全部 $k$ 个坐标乘积。
 
-The multilayer perceptron (MLP) branch uses separate embeddings $\mathbf{U}_u$ and $\mathbf{V}_i$. Starting from their concatenation, it computes
+多层感知机（multilayer perceptron, MLP）分支使用分开的嵌入 $\mathbf{U}_u$ 与 $\mathbf{V}_i$。从它们的拼接开始，它计算
 
 $$
 \begin{aligned}
@@ -23,19 +23,18 @@ $$
 \end{aligned}
 $$
 
-where $[\cdot;\cdot]$ denotes concatenation and $\alpha_\ell$ is the activation at layer $\ell$. Separate embeddings allow the two branches to represent users and items in coordinate systems suited to their respective computations.
+其中 $[\cdot;\cdot]$ 表示拼接，并且 $\alpha_\ell$ 是第 $\ell$ 层的激活。分开的嵌入允许两个分支在适合各自计算的坐标系中表示用户与物品。
 
-NeuMF concatenates the two feature vectors and applies a learned linear
-readout. Because BPR depends only on score differences, the implementation
-returns the raw score
+NeuMF 拼接两个特征向量，并应用一个学到的线性
+读出。因为 BPR 只依赖于分数差，实现
+返回原始分数
 $$
 s_{ui} = \mathbf{h}^\top[\mathbf{x}_{\mathrm{GMF}};\mathbf{z}^{(L)}].
 $$
-A sigmoid may convert this logit to a pointwise probability in a separately
-calibrated model, but it should not be inserted before the BPR score
-difference.
+sigmoid 可以在一个单独校准的模型中把这一 logit 转换成逐点概率，但它不应被插入到 BPR 分数
+差之前。
 
-![NeuMF combines a GMF branch, which preserves coordinatewise products, with an MLP branch, which transforms concatenated user and item embeddings. A linear readout maps the combined features to an implicit-feedback score.](../img/rec-neumf.svg)
+![NeuMF 把保留坐标乘积的 GMF 分支，与变换拼接后的用户与物品嵌入的 MLP 分支结合起来。线性读出把组合特征映射到隐式反馈分数。](../img/rec-neumf.svg)
 
 ```{.python .input #neumf-the-neumf-model  n=1}
 #@tab mxnet
@@ -68,8 +67,8 @@ import random
 import random
 ```
 
-## Model Implementation
-The following code implements the NeuMF model. It consists of a generalized matrix factorization model and an MLP with different user and item embedding vectors. The structure of the MLP is controlled with the parameter `nums_hiddens`. ReLU is used as the default activation function.
+## 模型实现（Model Implementation）
+下面的代码实现 NeuMF 模型。它由一个广义矩阵分解模型与一个带有不同用户与物品嵌入向量的 MLP 组成。MLP 的结构由参数 `nums_hiddens` 控制。ReLU 被用作默认激活函数。
 
 ```{.python .input #neumf-model-implementation  n=2}
 #@tab mxnet
@@ -131,18 +130,17 @@ class NeuMF(nn.Module):
         return self.prediction_layer(con_res)
 ```
 
-## Customized Dataset with Negative Sampling
+## 带负采样的定制数据集（Customized Dataset with Negative Sampling）
 
-For pairwise ranking, the sampling distribution is part of the objective. The
-following dataset samples uniformly from the complement of each user's observed
-training items. Samples are redrawn on every access, so repeated epochs compare
-an observed item with different unobserved items.
+对成对排序，采样分布是目标的一部分。下面的
+数据集从每位用户已观测训练物品的补集中均匀采样。样本在每次访问时重新抽取，因此重复的轮次把
+一个已观测物品与不同的未观测物品比较。
 
-This compact experiment also removes the held-out positive from the sampling
-pool. That avoids assigning opposite labels to the same item, but it consults
-the identity of the evaluation event during training. A strict final test would
-instead tune this choice on validation users or define a proposal without using
-test labels, then reserve test identities until evaluation.
+这一紧凑实验还从采样
+池中去掉扣留的正例。这避免给同一物品分配相反标签，但它在训练期间查阅
+评估事件的标识。严格的最终测试会
+改为在验证用户上调这一选择，或定义一个不使用
+测试标签的提议，然后把测试标识保留到评估。
 
 ```{.python .input #neumf-customized-dataset-with-negative-sampling  n=3}
 #@tab mxnet
@@ -194,23 +192,23 @@ class PRDataset(torch.utils.data.Dataset):
         return self.users[idx], self.items[idx], neg_items[indices]
 ```
 
-## Evaluation on a Chronological Holdout
+## 按时间扣留上的评估（Evaluation on a Chronological Holdout）
 
-For each user $u$, the final observed item $g_u$ is held out and ranked within an evaluation candidate set $C_u$ that contains $g_u$ and items not observed in the training history. The candidate set is part of the protocol: ranking against every item and ranking against a sampled subset generally produce different values. The hit rate at cutoff $\ell$ is
+对每位用户 $u$，最后一次已观测物品 $g_u$ 被扣留，并在包含 $g_u$ 以及训练历史中未观测物品的评估候选集 $C_u$ 内排序。候选集是协议的一部分：对每一个物品排序与对一个采样子集排序一般会产生不同的值。截止 $\ell$ 处的命中率（hit rate）是
 
 $$
 \operatorname{Hit}@\ell = \frac{1}{|\mathcal{U}|}\sum_{u\in\mathcal{U}}\mathbf{1}\{\operatorname{rank}_u(g_u)\leq\ell\}.
 $$
 
-It records whether the held-out item appears among the first $\ell$ candidates, then averages over users. The corresponding per-user AUC is the fraction of other candidates scored below the held-out item:
+它记录扣留物品是否出现在前 $\ell$ 个候选之中，然后对用户取平均。对应的每位用户 AUC 是其他候选中得分低于扣留物品的比例：
 
 $$
 \operatorname{AUC}=\frac{1}{|\mathcal{U}|}\sum_{u\in\mathcal{U}}\frac{1}{|C_u|-1}\sum_{j\in C_u\setminus\{g_u\}}\mathbf{1}\{\hat y_{u g_u}>\hat y_{uj}\}.
 $$
 
-The formula assigns no credit to ties; a protocol that awards half credit must say so explicitly. Hit rate and AUC answer different questions, and neither corrects for the fact that a held-out click reflects both exposure and preference.
+该公式不对打平给予信用；一个给予一半信用的协议必须明确说明。命中率与 AUC 回答不同的问题，并且二者都不校正扣留点击同时反映曝光与偏好这一事实。
 
-The following function calculates the hit counts and AUC for each user.
+下面的函数计算每位用户的命中计数与 AUC。
 
 ```{.python .input #neumf-evaluator-1  n=4}
 #@tab mxnet
@@ -238,7 +236,7 @@ def hit_and_auc(rankedlist, test_matrix, k):
     return len(hits_k), auc
 ```
 
-Then, the overall Hit rate and AUC are calculated as follows. Note that `evaluate_ranking` rebuilds and `sorted`-ranks each user's candidate scores in a per-user Python loop for clarity; the efficient form would score all users in a batch and select the top items with a single top-k call.
+然后，总体命中率与 AUC 如下计算。注意 `evaluate_ranking` 为清晰起见，在每位用户的 Python 循环中重建并用 `sorted` 给每位用户的候选分数排序；高效形式会在一批中给所有用户打分，并用一次 top-k 调用选择排名靠前的物品。
 
 ```{.python .input #neumf-evaluator-2  n=5}
 #@tab mxnet
@@ -307,9 +305,9 @@ def evaluate_ranking(net, test_input, seq, candidates, num_users, num_items,
     return sum(hit_rate) / len(hit_rate), sum(auc) / len(auc)
 ```
 
-## Training and Evaluating the Model
+## 训练与评估模型（Training and Evaluating the Model）
 
-The training function is defined below. We train the model in the pairwise manner.
+训练函数定义如下。我们以成对方式训练模型。
 
 ```{.python .input #neumf-training-and-evaluating-the-model-1  n=6}
 #@tab mxnet
@@ -385,7 +383,7 @@ def train_ranking(net, train_iter, test_iter, loss, optimizer, test_seq_iter,
           f'on {str(devices)}')
 ```
 
-Now, we can load the MovieLens 100k dataset and train the model. Since there are only ratings in the MovieLens dataset, with some losses of accuracy, we binarize these ratings to zeros and ones. If a user rated an item, we consider the implicit feedback as one, otherwise as zero. The action of rating an item can be treated as a form of providing implicit feedback.  Here, we split the dataset in the `seq-aware` mode where users' latest interacted items are left out for test.
+现在，我们可以加载 MovieLens 100k 数据集（dataset）并训练模型。由于 MovieLens 数据集中只有评分，我们以一些准确率损失为代价，把这些评分二值化为零和一。如果一位用户给一个物品打过分，我们把隐式反馈（implicit feedback）视为一，否则视为零。给一个物品打分的行动可以被当作提供隐式反馈的一种形式。这里，我们以 `seq-aware` 模式划分数据集，其中用户最近交互的物品被留出用于测试。
 
 ```{.python .input #neumf-training-and-evaluating-the-model-2  n=11}
 #@tab mxnet
@@ -419,7 +417,7 @@ train_iter = torch.utils.data.DataLoader(
     True, num_workers=d2l.get_dataloader_workers())
 ```
 
-We then create and initialize the model. We use a three-layer MLP with constant hidden size 10.
+然后我们创建并初始化模型。我们使用隐藏大小恒为 10 的三层 MLP。
 
 ```{.python .input #neumf-training-and-evaluating-the-model-3  n=8}
 #@tab mxnet
@@ -441,7 +439,7 @@ net.apply(init_weights)
 net = net.to(devices[0])
 ```
 
-The following code trains the model.
+下面的代码训练模型。
 
 ```{.python .input #neumf-training-and-evaluating-the-model-4  n=12}
 #@tab mxnet
@@ -463,139 +461,133 @@ train_ranking(net, train_iter, test_iter, loss, optimizer, None, num_users,
               num_items, num_epochs, devices, evaluate_ranking, candidates)
 ```
 
-## Summary
+## 小结
 
-* NeuMF combines coordinatewise latent-factor interactions with nonlinear features computed from concatenated user and item embeddings.
-* The two branches use separate embeddings and are joined only at the prediction layer.
+* NeuMF 把坐标潜因子交互与从拼接的用户与物品嵌入计算出的非线性特征结合起来。
+* 两个分支使用分开的嵌入，并且只在预测层连接。
 
-## Exercises
+## 练习
 
-1. Score every candidate item by its number of training interactions, with
-   the same scores for every user, and evaluate this popularity ranking with
-   `evaluate_ranking` by wrapping it in a module whose forward pass ignores
-   the user. Report its hit rate and AUC next to those of NeuMF. How much of
-   NeuMF's AUC above 0.5 does popularity alone account for?
-1. Show that the GMF branch alone, with readout $\mathbf h$, computes
-   $\mathbf p_u^\top\operatorname{diag}(\mathbf h)\,\mathbf q_i$ and therefore
-   represents exactly the scores of a dot-product model with $k$ factors.
-   Then show that if the MLP branch has no activation functions, its
-   contribution to the score has the form $f(u)+g(i)$, and that $f(u)$
-   cancels from every score difference that BPR uses. What does the MLP
-   branch need in order to model an interaction between user and item?
-1. Train NeuMF with `HingeLossbRec` in place of `BPRLoss`, keeping the other
-   settings, and report the hit rate and AUC. At the end of training, measure
-   the fraction of training triples whose hinge loss is zero, and explain
-   what that fraction means for the gradient the remaining epochs receive.
-1. Train the GMF branch alone, the MLP branch alone, and NeuMF with
-   `num_factors=10` and the optimizer settings above, and report the hit rate
-   and AUC of each. Count the parameters of each model. Which part of NeuMF
-   holds most of its parameters, and does the ablation suggest that the MLP
-   branch adds accuracy?
-1. `evaluate_ranking` ranks the held-out item against all unobserved items.
-   The evaluation of :cite:`He.Liao.Zhang.ea.2017` instead ranks it against
-   100 sampled unobserved items. Implement the sampled protocol and report
-   the hit rate at cutoff 10 under both protocols for NeuMF and for the
-   popularity ranking of the first problem. Does the ordering of the two
-   models change? Explain why a metric computed on sampled candidates need not
-   preserve the ordering of the same metric on the full candidate set.
+1. 用每个候选物品的训练交互次数给它打分，对每位用户使用相同的分数，并通过把它包装进一个前向传播忽略
+   用户的模块，用 `evaluate_ranking` 评估这一流行度排序。把它的命中率与 AUC 与 NeuMF 的一起报告。NeuMF 高于 0.5 的 AUC 中，有多少
+   仅由流行度解释？
+1. 证明单独的 GMF 分支，在读出 $\mathbf h$ 下，计算
+   $\mathbf p_u^\top\operatorname{diag}(\mathbf h)\,\mathbf q_i$，因此
+   恰好表示带 $k$ 个因子的点积模型的分数。
+   然后证明如果 MLP 分支没有激活函数，它对分数的
+   贡献具有形式 $f(u)+g(i)$，并且 $f(u)$
+   从 BPR 使用的每一个分数差中消去。MLP
+   分支需要什么才能对用户与物品之间的交互建模？
+1. 用 `HingeLossbRec` 代替 `BPRLoss` 训练 NeuMF，保持其他
+   设置，并报告命中率与 AUC。在训练结束时，测量
+   铰链损失为零的训练三元组比例，并解释
+   该比例对剩余轮次收到的梯度意味着什么。
+1. 用 `num_factors=10` 与上面的优化器设置，分别训练单独的 GMF 分支、单独的 MLP 分支与 NeuMF，并报告每一个的命中率
+   与 AUC。统计每个模型的参数。NeuMF 的哪一部分
+   持有其大多数参数，并且消融是否表明 MLP
+   分支增加准确率？
+1. `evaluate_ranking` 把扣留物品对所有未观测物品排序。
+   :cite:`He.Liao.Zhang.ea.2017` 的评估改为把它对
+   100 个采样的未观测物品排序。实现采样协议，并在两种协议下报告 NeuMF 以及第一题流行度排序在截止 10 处的
+   命中率。两个模型的次序是否改变？解释为什么在采样候选上计算的度量不必
+   保持同一度量在完整候选集上的次序。
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/403)
+[讨论](https://d2l.discourse.group/t/403)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/403)
+[讨论](https://d2l.discourse.group/t/403)
 :end_tab:
 
 <!-- slides -->
 
-::: {.slide title="Neural Matrix Factorization"}
-**NeuMF** (He et al., 2017) — neural collaborative
-filtering with implicit feedback. Two parallel pathways
-fed into one prediction:
+::: {.slide title="神经矩阵分解（Neural Matrix Factorization）"}
+**NeuMF**（He 等人，2017）—— 带隐式反馈的神经协同
+过滤。两条并行通路
+馈入一次预测：
 
-- **GMF** (Generalized Matrix Factorization) — element-wise
-  product of user and item embeddings. The "linear" pathway.
-- **MLP** — concat of user and item embeddings, fed through
-  a fully connected MLP. The "nonlinear" pathway.
+- **GMF**（广义矩阵分解）—— 用户与物品嵌入的逐元素
+  乘积。“线性”通路。
+- **MLP** —— 用户与物品嵌入的拼接，馈入
+  全连接 MLP。“非线性”通路。
 
-Concatenate the two pathway outputs and project to a
-scalar score. Train with BPR loss + sampled negatives.
+拼接两条通路的输出并投影到
+标量分数。用 BPR 损失 + 采样负例训练。
 
 $$\mathcal{L}_{BPR} = -\sum_{(u,i,j)}
 \log \sigma(\hat y_{ui} - \hat y_{uj}), \quad j \notin I_u^+.$$
 
-This deck pulls together: NeuMF model + a custom dataset
-with negative sampling + leave-one-out ranking evaluator
-(Hit@50, AUC) — the recommender-systems evaluation classic.
+本套幻灯片汇集：NeuMF 模型 + 带负采样的定制数据集 + 留一排序评估器
+（Hit@50、AUC）—— 推荐系统评估的经典。
 :::
 
-::: {.slide title="GMF and MLP provide complementary feature maps"}
-Two embedding tables per side (one for GMF, one for MLP);
-elementwise product on one side, concat→MLP on the other;
-final concat → linear raw score:
+::: {.slide title="GMF 与 MLP 提供互补的特征映射（GMF and MLP provide complementary feature maps）"}
+每一侧两张嵌入表（一张用于 GMF，一张用于 MLP）；
+一侧逐元素乘积，另一侧拼接→MLP；
+最终拼接 → 线性原始分数：
 
-![NeuMF architecture: GMF and MLP pathways are fused before scoring a user-item pair.](../img/rec-neumf.svg)
+![NeuMF 架构：GMF 与 MLP 通路在给用户–物品对打分之前被融合。](../img/rec-neumf.svg)
 :::
 
-::: {.slide title="GMF and MLP feature maps (cont.)"}
-The implementation keeps one embedding table per branch and side:
+::: {.slide title="GMF 与 MLP 特征映射（续）（GMF and MLP feature maps (cont.)）"}
+实现为每个分支与每一侧保留一张嵌入表：
 
 @neumf-model-implementation
 :::
 
-::: {.slide title="Unobserved items are sampled comparisons, not dislikes"}
-Each training instance: a (user, positive item) plus sampled negatives, drawn on the fly by the dataset:
+::: {.slide title="未观测物品是采样比较，而不是不喜欢（Unobserved items are sampled comparisons, not dislikes）"}
+每个训练实例：一个（用户，正物品）加上采样负例，由数据集即时抽取：
 
 @neumf-customized-dataset-with-negative-sampling
 :::
 
-::: {.slide title="Hit@50 and AUC"}
-Standard ranking metrics:
+::: {.slide title="Hit@50 与 AUC（Hit@50 and AUC）"}
+标准排序度量：
 
-- **Hit@50** — does the held-out positive land in the top
-  50 recommendations?
-- **AUC** — is the held-out positive ranked above the
-  unobserved items? This is a pairwise ranking view, not
-  a calibrated-rating metric.
+- **Hit@50** —— 扣留正例是否落入前
+  50 个推荐？
+- **AUC** —— 扣留正例是否排在
+  未观测物品之上？这是成对排序视角，而不是
+  校准评分度量。
 
 $$\textrm{Hit@}K = \mathbf{1}\{\textrm{rank}(i^+) \le K\}.$$
 
 @neumf-evaluator-1
 :::
 
-::: {.slide title="Hit@50 and AUC (cont.)"}
-`evaluate_ranking` ranks the candidate items for each user and averages both metrics:
+::: {.slide title="Hit@50 与 AUC（续）（Hit@50 and AUC (cont.)）"}
+`evaluate_ranking` 给每位用户的候选物品排序，并对两个度量取平均：
 
 @neumf-evaluator-2
 :::
 
-::: {.slide title="Training and evaluation use different candidate roles"}
-BPR loss + Adam: each update raises a positive item's score above a sampled negative's:
+::: {.slide title="训练与评估使用不同的候选角色（Training and evaluation use different candidate roles）"}
+BPR 损失 + Adam：每次更新把正物品的分数抬到采样负例之上：
 
 @neumf-training-and-evaluating-the-model-1
 :::
 
-::: {.slide title="Chronological holdout asks a prospective question"}
-Binarize MovieLens ratings into implicit feedback, then hold out
-each user's latest interaction for leave-one-out ranking:
+::: {.slide title="按时间扣留提出前瞻性问题（Chronological holdout asks a prospective question）"}
+把 MovieLens 评分二值化为隐式反馈，然后扣留
+每位用户最近的交互，用于留一排序：
 
 @neumf-training-and-evaluating-the-model-2
 :::
 
-::: {.slide title="Separate branch embeddings specialize independently"}
-The model uses separate GMF and MLP embeddings. Xavier initialization keeps
-the two branches at comparable initial scales:
+::: {.slide title="分开的分支嵌入独立专门化（Separate branch embeddings specialize independently）"}
+模型使用分开的 GMF 与 MLP 嵌入。Xavier 初始化使
+两个分支处于可比的初始尺度：
 
 @neumf-training-and-evaluating-the-model-3
 :::
 
-::: {.slide title="Metrics depend on the evaluation candidate set"}
+::: {.slide title="度量依赖于评估候选集（Metrics depend on the evaluation candidate set）"}
 ::: {.cols .vc}
 ::: {.col}
-The final printout should be read as ranking quality: higher
-Hit@50 and AUC mean the held-out item is placed above more
-unobserved candidates. They are not rating-prediction metrics:
+最终打印应当被读作排序质量：更高的
+Hit@50 与 AUC 意味着扣留物品被放在更多
+未观测候选之上。它们不是评分预测度量：
 
 @-neumf-training-and-evaluating-the-model-4
 :::
@@ -606,13 +598,12 @@ unobserved candidates. They are not rating-prediction metrics:
 :::
 :::
 
-::: {.slide title="NeuMF learns a score from two interaction maps"}
-- NeuMF = GMF (elementwise product) + MLP (concat) →
-  fused score.
-- Implicit-feedback training with BPR + negative sampling.
-- Hit@50 / AUC match ranking behavior; RMSE is a poor target
-  when zeros mostly mean "unobserved", not explicit dislike.
-- A standard reference for "how to combine MF and an MLP";
-  keep it conceptually separate from CTR architectures such
-  as DeepFM and AutoInt, which score feature-rich impressions.
+::: {.slide title="NeuMF 从两个交互映射学习分数（NeuMF learns a score from two interaction maps）"}
+- NeuMF = GMF（逐元素乘积）+ MLP（拼接）→
+  融合分数。
+- 用 BPR + 负采样进行隐式反馈训练。
+- Hit@50 / AUC 匹配排序行为；当零大多意味着“未观测”、而不是显式不喜欢时，RMSE 是糟糕的目标。
+- “如何组合 MF 与 MLP”的标准参照；
+  在概念上把它与诸如
+  DeepFM 与 AutoInt 这样的 CTR 架构分开，后者给特征丰富的曝光打分。
 :::

@@ -1,13 +1,13 @@
-# Deep Factorization Machines
+# 深度因子分解机（Deep Factorization Machines）
 
-A second-order factorization machine assigns a structured coefficient to each feature pair, but its score contains no interaction involving three or more feature values at once. An MLP applied to all field embeddings can represent such joint dependence, although it does not preserve the FM's explicit pairwise term. DeepFM :cite:`Guo.Tang.Ye.ea.2017` combines these two inductive biases and shares the embedding table between them.
+二阶因子分解机（factorization machine, FM）给每一个特征对分配一个结构化系数，但其分数不包含一次涉及三个或更多特征值的交互。应用到所有字段嵌入（embedding）的 MLP 可以表示这种联合依赖，尽管它并不保留 FM 的显式成对项。DeepFM :cite:`Guo.Tang.Ye.ea.2017` 结合这两种归纳偏置（inductive bias），并在它们之间共享嵌入表。
 
-The distinction is architectural, not a guarantee that one branch learns only “low-order” effects and the other only “high-order” effects. Their learned roles depend on the data, regularization, and optimization.
+这一区分是架构上的，并不保证一个分支只学习“低阶”效应而另一个只学习“高阶”效应。它们学到的角色依赖于数据、正则化与优化。
 
 
-## Model Architectures
+## 模型架构（Model Architectures）
 
-Suppose an example contains one categorical value from each of $f$ fields. A shared lookup table maps those values to embeddings $\mathbf{e}_1,\ldots,\mathbf{e}_f\in\mathbb{R}^k$. The FM branch uses the embeddings in its pairwise inner products. In parallel, the deep branch concatenates them:
+假定一个样本包含来自 $f$ 个字段中每一个的一个类别值。共享查找表把这些值映射到嵌入 $\mathbf{e}_1,\ldots,\mathbf{e}_f\in\mathbb{R}^k$。FM 分支在其成对内积中使用这些嵌入。并行地，深度分支拼接它们：
 
 $$\mathbf{z}^{(0)}=[\mathbf{e}_1;\mathbf{e}_2;\cdots;\mathbf{e}_f]\in\mathbb{R}^{fk}.$$
 
@@ -15,15 +15,15 @@ $$
 \mathbf{z}^{(\ell)}=\alpha_\ell\!\left(\mathbf{W}^{(\ell)}\mathbf{z}^{(\ell-1)}+\mathbf{b}^{(\ell)}\right), \qquad \ell=1,\ldots,L.
 $$
 
-Let $s_{\mathrm{FM}}$ be the FM logit and $s_{\mathrm{DNN}}=\mathbf{a}^\top\mathbf{z}^{(L)}+b$ the deep-branch logit. Their sum determines the click probability:
+令 $s_{\mathrm{FM}}$ 为 FM logit，并且 $s_{\mathrm{DNN}}=\mathbf{a}^\top\mathbf{z}^{(L)}+b$ 为深度分支 logit。它们的和决定点击概率：
 
 $$
 \hat p(y=1\mid\mathbf{x})=\sigma(s_{\mathrm{FM}}+s_{\mathrm{DNN}}).
 $$
 
-![DeepFM uses one field-embedding table in two branches. The FM branch computes linear and pairwise terms; the MLP branch transforms the concatenated embeddings. Adding their logits before the sigmoid produces the click probability.](../img/rec-deepfm.svg)
+![DeepFM 在两个分支中使用一张字段嵌入表。FM 分支计算线性与成对项；MLP 分支变换拼接后的嵌入。在 sigmoid 之前把它们的 logit 相加产生点击概率。](../img/rec-deepfm.svg)
 
-DeepFM is one of several ways to combine explicit interaction terms with learned nonlinear features; another applies nonlinear layers directly to interaction features :cite:`He.Chua.2017`.
+DeepFM 是把显式交互项与学到的非线性特征结合起来的若干方式之一；另一种把非线性层直接应用到交互特征 :cite:`He.Chua.2017`。
 
 ```{.python .input #deepfm-model-architectures  n=2}
 #@tab mxnet
@@ -50,8 +50,8 @@ from d2l import torch as d2l
 import os
 ```
 
-## Implementation of DeepFM
-The implementation of DeepFM is similar to that of FM. We keep the FM part unchanged and use an MLP block with `relu` as the activation function. Dropout is also used to regularize the model. The number of neurons of the MLP can be adjusted with the `mlp_dims` hyperparameter.
+## DeepFM 的实现（Implementation of DeepFM）
+DeepFM 的实现类似于 FM。我们保持 FM 部分不变，并使用以 `relu` 为激活函数的 MLP 块。暂退法（dropout）也被用来正则化模型。MLP 的神经元数目可以用 `mlp_dims` 超参数（hyperparameter）调整。
 
 ```{.python .input #deepfm-implementation-of-deepfm  n=2}
 #@tab mxnet
@@ -111,8 +111,8 @@ class DeepFM(nn.Module):
         return x
 ```
 
-## Training and Evaluating the Model
-The data loading process is the same as that of FM. We set the MLP component of DeepFM to a three-layered dense network with a pyramid structure (30-20-10). All other hyperparameters remain the same as FM.
+## 训练与评估模型（Training and Evaluating the Model）
+数据加载过程与 FM 相同。我们把 DeepFM 的 MLP 分量设为具有金字塔结构（30-20-10）的三层稠密网络。所有其他超参数保持与 FM 相同。
 
 ```{.python .input #deepfm-training-and-evaluating-the-model  n=4}
 #@tab mxnet
@@ -170,109 +170,102 @@ loss = nn.BCEWithLogitsLoss(reduction='none')
 d2l.train_ch13(net, train_iter, test_iter, loss, optimizer, num_epochs, devices)
 ```
 
-On this particular split and optimization setting, the plotted DeepFM run reaches a lower loss sooner than the FM run. This is an illustrative comparison, not evidence that DeepFM dominates FM across datasets or matched hyperparameter searches.
+在这一特定划分与优化设置下，所绘制的 DeepFM 运行比 FM 运行更早达到更低的损失。这是说明性比较，而不是 DeepFM 在各数据集或匹配超参数搜索上支配 FM 的证据。
 
-## Summary
+## 小结
 
-* DeepFM adds the logits of an FM branch and an MLP branch that share field embeddings.
-* The FM supplies explicit pairwise terms; the MLP permits joint nonlinear dependence among all embedded fields.
+* DeepFM 把共享字段嵌入的 FM 分支与 MLP 分支的 logit 相加。
+* FM 提供显式成对项；MLP 允许所有已嵌入字段之间的联合非线性依赖。
 
-## Exercises
+## 练习
 
-1. Write the FM pairwise term
-   $\sum_{a<b}\langle\mathbf e_a,\mathbf e_b\rangle$ as a quadratic form
-   $\mathbf z^{(0)\top}\mathbf A\,\mathbf z^{(0)}$ in the concatenated
-   embeddings and give $\mathbf A$. A ReLU MLP computes a piecewise linear
-   function of $\mathbf z^{(0)}$. Show that the largest error of any such
-   function as an approximation of the pairwise term on the ball of radius
-   $\rho$ grows at least proportionally to $\rho^2$ as $\rho\to\infty$. What
-   does this suggest about adding the explicit FM term to the MLP?
-1. The `FM` run of the previous section uses $k=20$ and a learning rate of
-   0.02, while the DeepFM run uses $k=10$ and 0.01. Rerun both with $k=10$ and
-   a learning rate of 0.01, and add a third model that keeps the linear term
-   and the MLP but drops the pairwise term. Report the lowest test log loss of
-   each across epochs. Does the comparison stated after the training run hold
-   when the settings match?
-1. DeepFM feeds the same embeddings to both branches, while NeuMF gives its
-   two branches separate tables. Modify `DeepFM` so that the MLP has its own
-   embedding table, and report the number of parameters and the lowest test
-   log loss of both versions with the settings above. What does sharing the
-   table constrain?
-1. An embedding row of a feature value that occurs in $n$ training
-   impressions receives a gradient from the data only in minibatches that
-   contain one of them, while every weight of the MLP receives one in every
-   minibatch. With 15,000 training impressions, batches of 2,048, and
-   incomplete final batches dropped, compute the expected number of minibatches per epoch
-   that update the row of a value with $n=4$, the default `min_threshold`.
-   How does the default row of each field, which collects all rare values,
-   differ? Which of the two kinds of parameters benefits more from Adam's
-   per-coordinate step size?
-1. Train DeepFM with `mlp_dims` set to `[30, 20, 10]`, `[100, 100]`, and
-   `[400, 400, 400]`, the setting of :cite:`Guo.Tang.Ye.ea.2017`. For each,
-   report the number of MLP parameters and the training and lowest test log
-   loss. Which setting overfits the 15,000 training impressions, and does a
-   dropout rate of 0.5 change the answer?
+1. 把 FM 成对项
+   $\sum_{a<b}\langle\mathbf e_a,\mathbf e_b\rangle$ 写成拼接
+   嵌入中的二次型
+   $\mathbf z^{(0)\top}\mathbf A\,\mathbf z^{(0)}$，并给出 $\mathbf A$。ReLU MLP 计算 $\mathbf z^{(0)}$ 的分段线性
+   函数。证明任何这样的
+   函数作为半径
+   $\rho$ 的球上成对项的近似，其最大误差在 $\rho\to\infty$ 时至少与 $\rho^2$ 成比例增长。这对
+   把显式 FM 项加到 MLP 上暗示了什么？
+1. 上一节的 `FM` 运行使用 $k=20$ 与学习率
+   0.02，而 DeepFM 运行使用 $k=10$ 与 0.01。用 $k=10$ 与
+   学习率 0.01 重跑二者，并添加第三个模型，它保留线性项
+   与 MLP 但去掉成对项。报告每一个在各轮上的最低测试对数损失。当设置匹配时，训练运行之后所述的比较是否成立？
+1. DeepFM 把相同的嵌入馈给两个分支，而 NeuMF 给其
+   两个分支分开的表。修改 `DeepFM`，使 MLP 有自己的
+   嵌入表，并在上面的设置下报告两个版本的参数数目与最低测试
+   对数损失。共享该
+   表约束了什么？
+1. 出现在 $n$ 次训练
+   曝光中的特征值的嵌入行，只在包含其中之一的小批量中从数据收到梯度，而 MLP 的每一个权重在每一个
+   小批量中都收到一个。在 15,000 次训练曝光、批量 2,048，并且
+   不完整的最后一批被丢弃的情况下，计算每一轮更新 $n=4$（默认 `min_threshold`）的值的那一行的期望小批量数目。
+   每个字段收集所有稀有值的默认行如何
+   不同？两类参数中哪一类从 Adam 的
+   逐坐标步长中受益更多？
+1. 用设为 `[30, 20, 10]`、`[100, 100]` 与
+   `[400, 400, 400]`（:cite:`Guo.Tang.Ye.ea.2017` 的设置）的 `mlp_dims` 训练 DeepFM。对每一个，
+   报告 MLP 参数数目以及训练与最低测试对数
+   损失。哪一种设置过拟合 15,000 次训练曝光，并且 0.5 的暂退率是否改变答案？
 
 :begin_tab:`mxnet`
-[Discussions](https://d2l.discourse.group/t/407)
+[讨论](https://d2l.discourse.group/t/407)
 :end_tab:
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/407)
+[讨论](https://d2l.discourse.group/t/407)
 :end_tab:
 
 <!-- slides -->
 
 ::: {.slide title="DeepFM"}
-**DeepFM** (Guo et al., 2017) — combine a factorization
-machine and a deep MLP, sharing the embedding table.
+**DeepFM**（Guo 等人，2017）—— 把因子分解
+机与深度 MLP 结合起来，共享嵌入表。
 
-- **FM branch** — linear + pairwise bilinear interactions
-  (same as the previous deck).
-- **Deep branch** — concat all field embeddings, feed to
-  an MLP. Captures *high-order* nonlinear interactions
-  that the bilinear FM misses.
+- **FM 分支** —— 线性 + 成对双线性交互
+  （与上一套幻灯片相同）。
+- **深度分支** —— 拼接所有字段嵌入，馈入
+  MLP。捕获双线性 FM 所错过的*高阶*非线性交互。
 
-Final prediction: $\sigma(\hat y_{FM} + \hat y_{Deep})$.
-End-to-end training. This became a widely used template
-for CTR models after 2017: explicit interaction terms plus
-learned nonlinear feature mixing.
+最终预测：$\sigma(\hat y_{FM} + \hat y_{Deep})$。
+端到端训练。这在 2017 年之后成为 CTR 模型广泛使用的模板：显式交互项加上
+学到的非线性特征混合。
 :::
 
-::: {.slide title="Shared embeddings feed two distinct score branches"}
-Shared embeddings feed both the FM head and the deep MLP
-head:
+::: {.slide title="共享嵌入馈入两条不同的分数分支（Shared embeddings feed two distinct score branches）"}
+共享嵌入同时馈入 FM 头与深度 MLP
+头：
 
-![DeepFM architecture: shared field embeddings feed both an FM branch and a deep MLP branch.](../img/rec-deepfm.svg)
+![DeepFM 架构：共享字段嵌入同时馈入 FM 分支与深度 MLP 分支。](../img/rec-deepfm.svg)
 
 $$\hat y = \sigma(\hat y^{(FM)} + \hat y^{(DNN)})$$
 :::
 
-::: {.slide title="The implementation adds logits before the sigmoid"}
+::: {.slide title="实现在 sigmoid 之前把 logit 相加（The implementation adds logits before the sigmoid）"}
 @deepfm-implementation-of-deepfm
 :::
 
-::: {.slide title="A controlled comparison must hold the protocol fixed"}
-Same CTR pipeline as the FM deck — only the model
-changes:
+::: {.slide title="受控比较必须保持协议固定（A controlled comparison must hold the protocol fixed）"}
+与 FM 幻灯片相同的 CTR 流水线 —— 只有模型
+改变：
 
 @-deepfm-training-and-evaluating-the-model
 :::
 
-::: {.slide title="A controlled comparison (cont.)"}
-Loss and accuracy over the training epochs:
+::: {.slide title="受控比较（续）（A controlled comparison (cont.)）"}
+训练各轮上的损失与准确率：
 
 @!deepfm-training-and-evaluating-the-model
 :::
 
-::: {.slide title="Explicit pair terms and an MLP encode different biases"}
-- DeepFM = FM (low-order) + deep MLP (high-order),
-  sharing the same embedding table.
-- Same input format as FM; one extra branch.
-- A member of the wide/deep interaction-model family:
-  explicit low-order terms plus a nonlinear feature mixer
-  and a sigmoid head.
-- Unlike retrieval architectures that score independently
-  encoded users and items, DeepFM fuses all impression
-  features before scoring one candidate.
+::: {.slide title="显式对项与 MLP 编码不同的偏置（Explicit pair terms and an MLP encode different biases）"}
+- DeepFM = FM（低阶）+ 深度 MLP（高阶），
+  共享同一嵌入表。
+- 与 FM 相同的输入格式；多一条分支。
+- 宽/深交互模型家族的一员：
+  显式低阶项加上非线性特征混合器
+  与 sigmoid 头。
+- 不同于对独立
+  编码的用户与物品打分的检索架构，DeepFM 在给一个候选打分之前融合所有曝光
+  特征。
 :::

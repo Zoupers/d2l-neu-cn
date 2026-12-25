@@ -1169,7 +1169,7 @@ $$
 
 这是均匀先验下的后验。取两个标签，$p(\cdot \mid x) = (0.6, 0.4)$ 且 $p(\cdot \mid x_0) = (0.8, 0.2)$。比率是 $(0.75, 2)$，归一化到 $(0.27, 0.73)$。提示如此强烈地偏向第一个标签，以至于它的概率 0.6 是对第二个的证据，预测翻转。
 
-除以先验是 :numref:`subsec_label-shift-correction` 对标签偏移的校正，这里施加到一次预测上，以提示的先验为来源、均匀分布为目标。这个名称不应与 :numref:`sec_classification` 的校准混淆，后者问分类器的置信是否匹配其准确率。`d2l.calibrate_labels` 实现 :eqref:`eq_lm_ctx_calibration`。它平均若干无内容输入的对数概率，我们称所得的标签上分布为*无内容先验*（content-free prior）。
+除以先验是 :numref:`subsec_label-shift-correction` 对标签偏移的校正，这里施加到一次预测上，以提示的先验为来源、均匀分布为目标。这个名称不应与 :numref:`sec_classification` 的校准（calibration）混淆，后者问分类器的置信是否匹配其准确率。`d2l.calibrate_labels` 实现 :eqref:`eq_lm_ctx_calibration`。它平均若干无内容输入的对数概率，我们称所得的标签上分布为*无内容先验*（content-free prior）。
 
 ```{.python .input #prompting-calibrate}
 %%tab pytorch

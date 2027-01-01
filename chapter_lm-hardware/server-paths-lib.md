@@ -1,32 +1,13 @@
-# Data Paths inside a Server: Library Internals (build-only, unlisted)
+# 服务器内部的数据通路：库内部（仅构建，不列入目录）（Data Paths inside a Server: Library Internals (build-only, unlisted)）
 
 <!--
-This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
-rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
-scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
-`LIB_ONLY_FILES` (appended after the numbered chapters, after
-`accelerator-design-lib.md`, whose empty registries these entries fill). It
-holds the library code of :numref:`sec_lm_server_paths` that the section
-explains in a sentence but does not show (docs/code-guide.md 7.1): the
-section's registry entries, one statement each (the link table, the box's
-topology and NCCL sweeps, the campaign logs C-T3 and C-T2pair), its
-regeneration job and the campaign configurations; the captures of the
-machine (`nvidia-smi topo`, `numactl`, `lspci`) and the two published
-samples of other machines; the parsers of `nvidia-smi topo`,
-`p2pBandwidthLatencyTest` and nccl-tests; the link table; the topology
-graph and its displays; the GPU-to-GPU matrix, the concurrent pairs and
-the D2 patterns as concurrent staged copies;
-the NCCL sweeps (nccl-tests, or a torch.distributed fallback through
-torchrun with its own timeout), the NCCL transport digest, the copy-engine
-microbenchmark; the alpha-beta fits per collective, `alpha_beta.json` and
-the box's alpha-beta reader; the driver `regen_p2p`. Blocks are tagged
-`%%tab pytorch`.
+本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib`（`tools/build_lib.py`）只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外（接在编号章之后，接在 `accelerator-design-lib.md` 之后，这些条目填满后者的空登记表）。它装着 :numref:`sec_lm_server_paths` 用一句话解释却不展示的库代码（docs/code-guide.md 7.1）：本节的登记表项，每项一句（链路表、这台机器的拓扑和 NCCL 扫描、活动日志 C-T3 和 C-T2pair）、它的再生成作业和活动配置；这台机器的捕获（`nvidia-smi topo`、`numactl`、`lspci`）以及其他机器的两份已发表样本；`nvidia-smi topo`、`p2pBandwidthLatencyTest` 和 nccl-tests 的解析器；链路表；拓扑图及其显示；GPU 到 GPU 矩阵、同时的对各，以及作为同时中转复制的 D2 模式；NCCL 扫描（nccl-tests，或经 torchrun、带自己超时的 torch.distributed 退路）、NCCL 传输摘要、复制引擎微基准；每一种集合通信的 alpha-beta 拟合、`alpha_beta.json` 和这台机器的 alpha-beta 读取器；驱动 `regen_p2p`。代码块标了 `%%tab pytorch`。
 -->
 
-<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
+<!-- 不渲染；它设定文档字符串（docstring）的 “Defined in” 后缀。 -->
 :label:`sec_lm_server_paths`
 
-## Registries
+## 登记表（Registries）
 
 ```{.python .input #server-paths-lib-data-hub}
 %%tab pytorch
@@ -60,22 +41,9 @@ d2l.HW_CONFIG_LOGS[('box-p2p', 't3')] = 'node-p2p'
 d2l.HW_CONFIG_LOGS[('box-p2p', 't2pair')] = 't2pair-p2p'
 ```
 
-## Configurations
+## 配置（Configurations）
 
-A sweep is one nccl-tests run (8 B to 256 MiB in factors of 2, 5 warm-up
-and 20 timed iterations, `-c 0`) of one operation on one placement of GPUs:
-`pairs` is one pair per relation class of `nvidia-smi topo -m` that the
-machine has (on the box a pair behind one host bridge, `PHB`, and a pair
-across the two bridges, `NODE`), `all` every GPU, an integer the first that
-many GPUs. The box measures all-reduce and all-to-all on every placement,
-all-gather and reduce-scatter on all four cards, and all-reduce again with
-`NCCL_ALGO=Ring`. Campaign C-T3 adds g = 4 and 8, `NCCL_ALGO=Tree` and the
-`NCCL_P2P_DISABLE=1` emulation of a host-staged node; C-T2pair runs the
-bridged pair with and without peer-to-peer and with the copy-engine knob.
-`alpha_below` and `plateau_from` are the two regimes of the fits (alpha
-from the messages up to the first, beta from the messages of the second
-and more): 4 MiB is on the box's plateau, an NVLink pair reaches its own
-only near 256 MiB.
+一次扫描是一次 nccl-tests 运行（8 B 到 256 MiB、按 2 的因子，5 次预热和 20 次计时迭代，`-c 0`），一种运算在一种 GPU 放置上：`pairs` 是这台机器所拥有的 `nvidia-smi topo -m` 每一个关系类的一对（在这台机器上，一座主机桥后面的一对 `PHB`，以及跨两座桥的一对 `NODE`），`all` 是每一张 GPU，整数是前那么多张 GPU。这台机器在每一种放置上测量全归约和全到全，在全部四张卡上测量全收集和归约散射，并用 `NCCL_ALGO=Ring` 再测一次全归约。活动 C-T3 加上 g = 4 和 8、`NCCL_ALGO=Tree`，以及 `NCCL_P2P_DISABLE=1` 对经主机中转节点的仿真；C-T2pair 跑桥接的一对，带和不带对等，以及带复制引擎旋钮。`alpha_below` 和 `plateau_from` 是拟合的两种情形（alpha 来自至多第一个的消息，beta 来自第二个及以上的消息）：4 MiB 在这台机器的平台上，NVLink 一对只在接近 256 MiB 时到达它自己的。
 
 ```{.python .input #server-paths-lib-configs}
 %%tab pytorch
@@ -117,17 +85,9 @@ _HW_P2P = {
 _HW_P2P_TIMEOUTS = dict(p2p_test=300, capture=60, info=120)  # seconds
 ```
 
-## Captures of the Machine
+## 这台机器的捕获（Captures of the Machine）
 
-`hw_capture(name)` runs one read-only command and returns its text (scrubbed
-of the host name and addresses); where the command is missing, it returns
-the box's committed capture and says so in one line. Two further names are
-published samples of other machines, user posts on GitHub issues committed
-with the box result and labelled "published sample, not measured here": an
-8 x A100 SXM node behind NVSwitch (nccl-tests issue 149) and a 5-GPU
-workstation with two NVLink-bridged pairs of A100 80 GB PCIe cards (JAX
-issue 11478), which is not the 8-GPU bridged node of
-`fig_lm_hw_server_graph`.
+`hw_capture(name)` 跑一条只读命令并返回它的文本（去掉主机名和地址）；命令缺失时，它返回这台机器已提交的捕获，并用一行说出这一点。另外两个名字是其他机器的已发表样本，用户在 GitHub issue 上的帖子，随这台机器的结果提交，标成 “published sample, not measured here”：NVSwitch 后面的 8 × A100 SXM 节点（nccl-tests issue 149），以及带两对 NVLink 桥接的 A100 80 GB PCIe 卡的 5 GPU 工作站（JAX issue 11478），它不是 `fig_lm_hw_server_graph` 的 8 GPU 桥接节点。
 
 ```{.python .input #server-paths-lib-captures}
 %%tab pytorch
@@ -205,7 +165,7 @@ def hw_capture(name):
     return stored.get(name, '') if isinstance(stored, dict) else ''
 ```
 
-## Parsers
+## 解析器（Parsers）
 
 ```{.python .input #server-paths-lib-parsers}
 %%tab pytorch
@@ -318,13 +278,9 @@ def parse_nccl_tests(text):
     return df
 ```
 
-## The Link Table
+## 链路表（The Link Table）
 
-`links_table` reads the sourced table (`lm-hw-links-v2`) and computes the
-PCIe rows from lanes, rate and encoding: Gen 3 to 5 carry 128 bits of data
-in every 130 on the wire, Gen 6's FLIT overhead is left out (its row says
-so). Rates per direction; the vendors' NVLink figures are both directions
-together, which the second column keeps.
+`links_table` 读有来源的表（`lm-hw-links-v2`），并从通道、速率和编码计算 PCIe 的行：Gen 3 到 5 在线上每 130 比特里承载 128 比特数据，Gen 6 的 FLIT 开销被留下（它的行这样说）。每个方向的速率；厂商的 NVLink 数字是两个方向合在一起，第二列保留这一点。
 
 ```{.python .input #server-paths-lib-links}
 %%tab pytorch
@@ -355,18 +311,9 @@ def links_table(show=True):
     return df
 ```
 
-## The Topology as a Graph and Its Displays
+## 作为图的拓扑及其显示（The Topology as a Graph and Its Displays）
 
-`topo_graph` turns the matrix into a graph with the PCIe structure that the
-relation codes imply: devices joined by `PIX` or `PXB` hang below one PCIe
-switch, devices joined by `PHB` (or closer) below one host bridge, devices
-joined by `NODE` (or closer) on one CPU socket, named by its NUMA node, and
-`SYS` joins sockets. A GPU pair marked `NV#` is joined by # NVLinks; when
-every pair of GPUs is, the GPUs hang off an NVSwitch fabric instead. Rates
-come from the links table (one PCIe generation for every PCIe edge, the
-named NVLink generation per link); the links inside the CPU (host bridge to
-socket, socket to socket) have no datasheet rate and are left to the
-measurement.
+`topo_graph` 用关系代码所暗示的 PCIe 结构把矩阵变成一张图：由 `PIX` 或 `PXB` 连接的设备挂在一座 PCIe 交换机下面，由 `PHB`（或更近）连接的设备挂在一座主机桥下面，由 `NODE`（或更近）连接的设备在一个 CPU 插槽上，以它的 NUMA 节点命名，`SYS` 连接插槽。标了 `NV#` 的 GPU 对由 # 条 NVLink 连接；当每一对 GPU 都这样时，GPU 改挂在 NVSwitch 织物上。速率来自链路表（每一条 PCIe 边一个 PCIe 代，每条链路所命名的 NVLink 代）；CPU 内部的链路（主机桥到插槽、插槽到插槽）没有规格表速率，留给测量。
 
 ```{.python .input #server-paths-lib-graph}
 %%tab pytorch
@@ -507,20 +454,9 @@ def show_topo(topo, p2p=None, samples=()):
               + '; GPU pairs ' + _pair_counts(s))
 ```
 
-## The GPU-to-GPU Matrix
+## GPU 到 GPU 矩阵（The GPU-to-GPU Matrix）
 
-Each ordered pair of GPUs copies a 256 MiB buffer with `copy_` (the driver
-stages it through host memory, since peer-to-peer is refused) and a 4-byte
-buffer for the latency: wall clock from before the copies until both cards
-have synchronized, the median of five rounds. The concurrent pairs copy at
-the same moment from their own streams (threads released together); their
-aggregate is the bytes moved over the wall time from the first start to
-the last finish. The number of back-to-back copies per round comes from
-one timed warm-up copy (about 50 ms per round on any link). The patterns
-of derivation D2 run the same way (`hw_staged_patterns`): the all-to-all as
-k (k - 1) flows of S / k, the ring all-reduce as k flows of 2 (k - 1) S / k
-in the groups' order. `p2pBandwidthLatencyTest` runs as a cross-check
-where it was built.
+每一对有序的 GPU 用 `copy_` 复制一块 256 MiB 的缓冲区（驱动程序经主机内存中转它，因为对等被拒绝），以及一块 4 字节的缓冲区给延迟：从复制之前到两张卡都已同步的墙上时钟，五轮的中位数。同时的对各在同一时刻从它们自己的流复制（线程一起释放）；它们的合计是从第一次开始到最后一次结束的墙上时间里所搬的字节。每轮背靠背复制的数目来自一次计时的预热复制（任何链路上每轮大约 50 ms）。推导 D2 的模式以同样方式跑（`hw_staged_patterns`）：全到全作为 k (k - 1) 条 S / k 的流，环形全归约作为按组次序的 k 条 2 (k - 1) S / k 的流。`p2pBandwidthLatencyTest` 在它被构建过的地方作为交叉核对跑。
 
 ```{.python .input #server-paths-lib-matrix}
 %%tab pytorch
@@ -817,18 +753,9 @@ def hw_staged_patterns(S=2**28):
                           live_check=_patterns_live, live_label='all-to-all')
 ```
 
-## NCCL Sweeps
+## NCCL 扫描（NCCL Sweeps）
 
-`nccl_sweep` is one measurement: an nccl-tests binary on the chosen GPUs
-(selected by UUID, so the indices are this process's) or, without the
-binary, the same sizes through `torch.distributed` in `torchrun` processes,
-with the same table columns and a timeout of its own. nccl-tests' first
-line names the tool and the NCCL headers it was built against; the library
-it runs is the torch wheel's (`libnccl.so.2` first on the library path).
-NCCL's own account of a run (`NCCL_DEBUG=INFO`) is taken in a separate
-small run, since its lines interleave with the table. The gloo path of the
-`torch.distributed` sweep settles its group before the first size (the
-group's first barrier and 200 calls; `_torchrun_sweep` says why).
+`nccl_sweep` 是一次测量：所选 GPU 上的一个 nccl-tests 二进制（按 UUID 选择，因此下标是这个进程的），或者没有二进制时，经 `torchrun` 进程里的 `torch.distributed` 跑同样的尺寸，带同样的表列和它自己的超时。nccl-tests 的第一行给工具和它所对照构建的 NCCL 头文件起名；它所跑的库是 torch 轮子的（`libnccl.so.2` 在库路径上排第一）。NCCL 自己对一次运行的记述（`NCCL_DEBUG=INFO`）在一次单独的小运行里取，因为它的行与表交错。`torch.distributed` 扫描的 gloo 路径在第一个尺寸之前安定它的组（组的第一次屏障和 200 次调用；`_torchrun_sweep` 说出原因）。
 
 ```{.python .input #server-paths-lib-nccl}
 %%tab pytorch
@@ -1177,24 +1104,9 @@ def plot_nccl(nccl, host_link=None):
              fmts=('-', 'm-', 'g-', 'r-.', 'k--'))
 ```
 
-## Fits per Collective
+## 每一种集合通信的拟合（Fits per Collective）
 
-The sweeps are not alpha-beta shaped on this box: bus bandwidth peaks near
-1 MiB and settles lower, so one line through every size overstates beta by
-up to 20%. `fit_collectives` therefore uses two regimes, as
-`fit_h2d` does for the host link: alpha is the intercept of
-`fit_alpha_beta` on the messages of at most `alpha_below` bytes (the
-collective's fixed cost), beta = phi(op, k) B the median rate of the
-messages of at least `plateau_from` bytes (bus bandwidth's convention, the
-rate each GPU's link carries; phi = `nccl_busbw_factor`). The 95% intervals
-are run-to-run noise: each regeneration process's own two-regime fit
-(`attrs['proc_us']`, which `regen_p2p_finish` keeps with the combined
-sweeps), Student t over the processes, centred on the combined fit; NaN
-with one process. The table also holds `beta_fit` (the slope of one fit
-over every size, for comparison), the half-bandwidth message size
-`n_1/2 = alpha B`, the median relative residual of the two-regime model
-over every size and `alpha_step`, alpha over the ring's number of steps,
-so that `coll_time(op, S, k, alpha_step, beta)` reproduces the model.
+扫描在这台机器上不是 alpha-beta 形状：总线带宽在接近 1 MiB 处达到峰值，然后落得更低，因此穿过每一个尺寸的一条线把 beta 高估至多 20%。因此 `fit_collectives` 用两种情形，正如 `fit_h2d` 对主机链路所做的：alpha 是对至多 `alpha_below` 字节消息的 `fit_alpha_beta` 的截距（集合通信的固定代价），beta = phi(op, k) B 是至少 `plateau_from` 字节消息的中位速率（总线带宽的约定，每张 GPU 的链路所承载的速率；phi = `nccl_busbw_factor`）。95% 区间是运行之间的噪声：每一个再生成进程自己的两情形拟合（`attrs['proc_us']`，`regen_p2p_finish` 与合并的扫描一起保留它），对各进程的 Student t，以合并拟合为中心；一个进程时为 NaN。表还持有 `beta_fit`（穿过每一个尺寸的一次拟合的斜率，供比较）、半带宽消息尺寸 `n_1/2 = alpha B`、两情形模型在每一个尺寸上的中位相对残差，以及 `alpha_step`，alpha 除以环的步数，好让 `coll_time(op, S, k, alpha_step, beta)` 再现这个模型。
 
 ```{.python .input #server-paths-lib-fits}
 %%tab pytorch
@@ -1407,16 +1319,9 @@ def box_alpha_beta(op='all_reduce', g=None, path=None, algo=None):
     return dict(hits[0], alpha=hits[0]['alpha_s'], beta=hits[0]['beta_Bps'])
 ```
 
-## The Copy-Engine Knob
+## 复制引擎旋钮（The Copy-Engine Knob）
 
-The microbenchmark of the workaround (ruling H2): the same 256 MiB
-all-reduce on one pair of GPUs per relation class (on the box a pair
-behind one host bridge and a pair across the bridges), alternating without
-and with `NCCL_SHM_USE_CUDA_MEMCPY=1` (NCCL's shared-memory transport then
-moves the data with the copy engines instead of SM loads and stores across
-PCIe), three times each. The ratio is computed from the two medians when
-shown. It is never set in a training job: at the torch 2.11 pin it
-deadlocks DDP.
+这个变通的微基准（裁定 H2）：每一个关系类的一对 GPU 上同样的 256 MiB 全归约（在这台机器上，一座主机桥后面的一对和跨桥的一对），交替不带和带 `NCCL_SHM_USE_CUDA_MEMCPY=1`（NCCL 的共享内存传输于是用复制引擎搬数据，而不是跨 PCIe 的 SM 加载和存储），各三次。显示时比从两个中位数算出。它从不在训练作业里设定：在 torch 2.11 钉住版本上它让 DDP 死锁。
 
 ```{.python .input #server-paths-lib-copy-engine}
 %%tab pytorch
@@ -1496,17 +1401,9 @@ def copy_engine_effect(nbytes=2**28):
         live_label='both arms')
 ```
 
-## The Regeneration Driver
+## 再生成驱动（The Regeneration Driver）
 
-`tools/hw_regen.py box-p2p` runs `regen_p2p` in each of its three processes
-with every card of the box locked (a quiet box: nothing else on any card;
-the box configuration refuses a subset of the cards). It makes the page's
-calls on the full configuration and keeps the raw outputs; after the
-processes are combined, `regen_p2p_finish` writes the captures as text
-files, keeps every process's sweep times with the combined sweeps (the
-fits' intervals) and writes `alpha_beta.json` from them, each record's
-link read from the placement's relations and peer access (an NVLink
-campaign's records say `nvlink`).
+`tools/hw_regen.py box-p2p` 在它的三个进程各自里跑 `regen_p2p`，这台机器的每一张卡都被锁住（安静的这台机器：任何卡上没有别的；这台机器的配置拒绝卡的子集）。它在完整配置上做页面的调用并保留原始输出；进程合并之后，`regen_p2p_finish` 把捕获写成文本文件，与合并的扫描一起保留每一个进程的扫描时间（拟合的区间），并从它们写出 `alpha_beta.json`，每一条记录的链路由放置的关系和和对等访问读出（NVLink 活动的记录说 `nvlink`）。
 
 ```{.python .input #server-paths-lib-driver}
 %%tab pytorch

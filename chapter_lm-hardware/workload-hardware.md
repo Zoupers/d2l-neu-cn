@@ -1,40 +1,11 @@
-# Training, Prefill and Decode Workloads
+# 训练、预填充与解码工作负载（Training, Prefill and Decode Workloads）
 :label:`sec_lm_workload_hardware`
 
-A language model meets a GPU in three ways. It is trained on it, it reads a
-prompt on it, and it writes on it, one token at a time. We know something
-about each. Training is large matrix products, and so is reading a prompt,
-which :numref:`subsec_hw-two-workloads` called *prefill*: both run on the
-compute roof, at the peak arithmetic rate of the chip. Writing, or *decode*,
-for one user is limited by memory bandwidth, because every token reads every
-weight. Batching helps. A chip has a *ridge point*, the number of FLOPs that
-it can perform in the time it reads one byte, which is 164 for an RTX 4090.
-:numref:`sec_perf_model` applied one weight matrix to a batch of tokens and
-found that the product turns compute-bound between a batch of 128 and one
-of 256, as the ridge point predicts. And :numref:`sec_lm_kernels` has just
-shown how much care a kernel needs to reach the compute roof, and that all
-of the care is in vain for a product with a single row.
+一个语言模型（language model）以三种方式遇见一块图形处理器（graphics processing unit, GPU）。它在上面被训练，它在上面读一段提示（prompt），它在上面写，一次一个词元（token）。我们对每一种都知道一些。训练是大的矩阵乘积，读提示也是，:numref:`subsec_hw-two-workloads` 把它叫做*预填充*（prefill）：两者都跑在计算屋顶上，以芯片的峰值运算速率。为一位用户写，或*解码*（decode），受内存带宽（memory bandwidth）限制，因为每个词元都读每一个权重（weight）。组成批量（batch）有帮助。一块芯片有一个*脊点*（ridge point），即它从内存读出一个字节的时间里能做的浮点运算（FLOP）次数，对 RTX 4090 是 164。:numref:`sec_perf_model` 把一个权重矩阵用到一批词元上，发现乘积在批量 128 和 256 之间变成计算受限（compute-bound），正如脊点所预言。而 :numref:`sec_lm_kernels` 刚刚表明，一个计算核（kernel）要到达计算屋顶需要多少小心，以及对只有一行的乘积，所有这些小心都是白费。
 
-A decoder multiplies one row per user. Is it enough, then, to collect 164
-users and let the card run at its roof? Let us try the plan on Qwen3-8B and
-one RTX 4090 of the box, the server with four such cards on which this
-chapter measures (:numref:`fig_pcie_topology`). The problem is real: with
-one user the arithmetic units have nothing to do for more than 99% of a
-step. The cure fails all the same. With many users the card runs out of
-memory long before the batch reaches the ridge, because every user brings a
-cache that nobody else can share.
+一个解码器（decoder）为每位用户乘一行。那么，收集 164 位用户、让卡跑在它的屋顶上，就够了吗？让我们在 Qwen3-8B 和这台机器（the box）的一张 RTX 4090 上试这个计划——本章测量的那台带四张这种卡的服务器（:numref:`fig_pcie_topology`）。问题是真的：只有一位用户时，算术单元在一步的 99% 以上无事可做。补救办法照样失败。有许多用户时，卡在批量到达脊点之前很久就用尽内存，因为每位用户带来一份别人无法共享的缓存。
 
-The idea of this section is that training, prefill and decode sit on
-different sides of the ridge and fill memory in different ways, so each is
-bound by a different number of the same datasheet. We first write down what
-each workload asks of a chip. Decode then gets most of our attention,
-because it is where the peak rate, the bandwidth and the capacity of a chip
-interact. One formula for the time of a decode step yields the batch at
-which decode would turn compute-bound, the context length beyond which it
-never does, and a straight line that relates what a user sees to what a GPU
-produces. Finally we do for whole workloads what the previous two sections
-did for single operations: we measure them on the box and ask how far a
-model built from a datasheet can be trusted.
+本节的想法是：训练、预填充和解码坐在脊点的不同侧，并以不同方式填满内存，因此各自被同一张规格表（datasheet）的不同数字约束。我们先写下每一项工作负载（workload）向一块芯片要什么。解码随后得到我们大部分注意力，因为峰值速率、带宽和容量在那里相互作用。一个关于解码步时间的公式，给出解码会变成计算受限的批量、超过它就永远不会的上下文（context）长度，以及一条把用户看见的东西与 GPU 产出的东西联系起来的直线。最后我们对整项工作负载做前两节对单项运算所做的事：在这台机器上测量它们，并问一个从规格表建起来的模型（model）可以信到什么程度。
 
 ```{.python .input #workload-hardware-imports}
 %%tab pytorch
@@ -51,12 +22,7 @@ from d2l import torch as d2l
 import pandas as pd
 ```
 
-The first cell takes the configuration of Qwen3-8B from the Hub, without its
-weights, and two rows of the chip table of
-:numref:`sec_lm_accelerator_design`: the RTX 4090 that we measure, and the
-A100 PCIe card with 40 GB that stands beside it as a datasheet. It uses the
-class `ServingModel`, which this section builds step by step. We call it
-once ahead of its derivation, to see where we are heading.
+第一个单元格从 Hub 取 Qwen3-8B 的配置，不取它的权重，以及 :numref:`sec_lm_accelerator_design` 芯片表的两行：我们测量的 RTX 4090，以及作为规格表站在它旁边的 40 GB A100 PCIe 卡。它使用类 `ServingModel`，本节一步一步把它建起来。我们在推导之前先调用它一次，看看我们要去哪里。
 
 ```{.python .input #workload-hardware-opening}
 %%tab pytorch
@@ -75,36 +41,18 @@ print(f'largest batch at L = 8,192 in 90% of {chip.mem_gb:.0f} GB: '
       f'b_max = {m.max_batch(8192)}')
 ```
 
-In bf16 the weights occupy 16.4 GB of the card's 24 GB. By the datasheet, a
-decode step for one user with 2,048 tokens of context takes at least 15.3
-ms, which is 65 tokens per second, and the matrix units are busy for 0.6% of
-it. With 8,192 tokens of context the largest batch that fits is four. The
-chip is nearly idle at batch one and full long before batch 164. Which
-number of the datasheet binds each workload, then?
+在 bf16 下，权重占卡的 24 GB 里的 16.4 GB。按规格表，为一位用户、2,048 个词元上下文的一次解码步至少要 15.3 ms，即每秒 65 个词元，矩阵单元在其中忙碌 0.6%。有 8,192 个词元的上下文时，装得下的最大批量是四。芯片在批量为一时几乎闲着，在批量 164 之前很久就满了。那么，规格表的哪一个数字约束每一项工作负载？
 
-## Requirements of the Three Workloads
+## 三项工作负载的要求（Requirements of the Three Workloads）
 :label:`subsec_lm_hw_cards`
 
-Of each workload we ask three things: how many FLOPs a step needs, how many
-bytes it moves, and how many bytes the chip must hold. Whichever of the
-three meets a limit of the chip first is the number that binds the workload.
-All three are counted from a model's configuration. Parameters follow from
-the shapes of the matrices, and bytes follow from the parameters. This
-subsection does the counting and answers the three questions for prefill and
-training. Decode has the next subsection to itself.
+对每一项工作负载，我们问三件事：一步需要多少次浮点运算，它搬多少字节，以及芯片必须持有多少字节。三者里最先碰到芯片极限的那个，就是约束这项工作负载的数字。三者都从模型的配置数出来。参数（parameter）由矩阵的形状得出，字节由参数得出。本小节做这个计数，并回答预填充和训练的三个问题。解码有下一小节专门给它。
 
-<!-- Figure slot: fig_lm_hw_three_workloads: the requirements of the three workloads (FLOPs per step, bytes moved, bytes held) placed against the ridge -->
+<!-- 图位：fig_lm_hw_three_workloads：三项工作负载的要求（每步浮点运算、搬动的字节、持有的字节）对照脊点放置 -->
 
-### Parameters and Bytes
+### 参数与字节（Parameters and Bytes）
 
-We collect the counts in the class `ServingModel` and add methods to it as
-we need them. An instance holds a configuration and one row of the chip
-table. From the row it takes the peak rate $P$ in FLOP/s, the memory
-bandwidth $\beta$ in bytes per second and the capacity $C$. Of the capacity
-it uses the fraction $\mu = 0.9$, as :numref:`subsec_lm_hw_sweep_floor` did,
-which leaves headroom for activations and for the allocator. The argument
-`calib` will later replace the datasheet's rates by measured ones. The
-remaining arguments are needed only at the very end.
+我们把计数收在类 `ServingModel` 里，并按需要给它加方法。一个实例持有一份配置和芯片表的一行。从这一行它取峰值速率 $P$（FLOP/s）、内存带宽 $\beta$（字节每秒）和容量 $C$。对容量它使用比例 $\mu = 0.9$，正如 :numref:`subsec_lm_hw_sweep_floor` 所做的，给激活（activation）和分配器留出余量。参数 `calib` 稍后会用测得的速率替换规格表的速率。其余参数只在最后才需要。
 
 ```{.python .input #workload-hardware-serving-model}
 %%tab pytorch
@@ -128,15 +76,7 @@ class ServingModel:  #@save
         self.C = n_chips * chip.mem_gb * 1e9 * mem_util  # usable bytes
 ```
 
-First the parameters. Each layer has four attention projections and a gated
-MLP of three matrices. With grouped-query attention the keys and values have
-fewer heads than the queries, 8 against 32 in Qwen3-8B. A mixture of experts
-(:numref:`sec_moe`) replaces the MLP by $E$ smaller ones and a router that
-sends each token to $K$ of them. `n_params` therefore returns two counts:
-every parameter that the model holds, and the parameters that one token
-uses. For a dense model the two agree. The branches for latent attention and
-for shared experts serve an architecture that appears only in the last
-comparison of this section.
+先看参数。每一层有四个注意力（attention）投影和一个由三个矩阵组成的门控多层感知机（multilayer perceptron, MLP）。有分组查询注意力（grouped-query attention）时，键（key）和值（value）的头（head）比查询（query）少，Qwen3-8B 里是 8 对 32。混合专家（mixture of experts）（:numref:`sec_moe`）把 MLP 换成 $E$ 个更小的，以及一个把每个词元送到其中 $K$ 个的路由器（router）。因此 `n_params` 返回两个计数：模型持有的每一个参数，以及一个词元使用的参数。对稠密（dense）模型，两者相符。潜在注意力和共享专家的分支，服务于只在本节最后一次比较里出现的一种架构（architecture）。
 
 ```{.python .input #workload-hardware-n-params}
 %%tab pytorch
@@ -170,28 +110,11 @@ def n_params(self):
             base + n_moe * ((K + S) * 3 * d * f + d * E))
 ```
 
-Next the bytes. Three numbers of a model matter here, and they are easily
-confused: the bytes that the card must hold, the parameters that a token is
-multiplied with, and the bytes that a step reads.
+接着是字节。这里要紧的是模型的三个数字，它们很容易混淆：卡必须持有的字节、一个词元被乘上的参数，以及一步所读的字节。
 
-The card must hold every weight, `weight_bytes`. Qwen3-8B has 8.2 billion
-parameters, which are 16.4 GB in bf16. A token is multiplied with fewer. The
-input embedding is a table lookup, so `n_matmul` subtracts its 0.6 billion
-parameters, and we write $N_\textrm{act}$ for the 7.6 billion that remain.
-`n_body` also leaves out the output head, which a prefill needs for its last
-position only. We write $N_\textrm{body}$ for this count, 6.95 billion for
-Qwen3-8B. The bytes read have the cell after this one to themselves.
+卡必须持有每一个权重，`weight_bytes`。Qwen3-8B 有 82 亿参数，在 bf16 下是 16.4 GB。一个词元被乘上的更少。输入嵌入（embedding）是一次查表，因此 `n_matmul` 减去它的 6 亿参数，我们把剩下的 76 亿写成 $N_\textrm{act}$。`n_body` 还去掉输出头，预填充只在最后一个位置需要它。我们把这个计数写成 $N_\textrm{body}$，对 Qwen3-8B 是 69.5 亿。所读的字节有这之后的单元格专门给它们。
 
-A fourth kind of byte belongs to the context and not to the model. The
-key–value cache holds a key and a value for every layer, key–value head and
-token (:numref:`subsec_kv-cache-memory`):
-$k_\textrm{KV} = 2\, n_\textrm{layers} H_\textrm{kv}\, d_h\, b_\textrm{el}$
-bytes per token for $H_\textrm{kv}$ heads of width $d_h$ at $b_\textrm{el}$
-bytes per number. (That section wrote $L$ for the number of layers. In this
-chapter $L$ is the context length in tokens.) Qwen3-8B has 36 layers and 8
-key–value heads of width 128, so in bf16 one token occupies
-$2 \cdot 36 \cdot 8 \cdot 128 \cdot 2 = 147{,}456$ bytes. This is the 144
-KiB per token of :numref:`subsec_lm_hw_sweep_floor`.
+第四种字节属于上下文，而不属于模型。键值缓存（key–value cache）为每一层、每一个键值头和每一个词元持有一个键和一个值（:numref:`subsec_kv-cache-memory`）：对宽度 $d_h$、每个数 $b_\textrm{el}$ 字节的 $H_\textrm{kv}$ 个头，每个词元 $k_\textrm{KV} = 2\, n_\textrm{layers} H_\textrm{kv}\, d_h\, b_\textrm{el}$ 字节。（那一节把层数写成 $L$。在本章，$L$ 是以词元计的上下文长度。）Qwen3-8B 有 36 层和 8 个宽度 128 的键值头，因此在 bf16 下一个词元占 $2 \cdot 36 \cdot 8 \cdot 128 \cdot 2 = 147{,}456$ 字节。这就是 :numref:`subsec_lm_hw_sweep_floor` 的每个词元 144 KiB。
 
 ```{.python .input #workload-hardware-bytes}
 %%tab pytorch
@@ -223,10 +146,7 @@ def n_body(self):
     return self.n_matmul() - self.cfg.vocab_size * self.cfg.hidden_size
 ```
 
-The third number is the weight bytes that one decode step reads: every
-weight except the embedding table for a dense model, which is 15.1 GB for
-Qwen3-8B, and fewer for a mixture of experts, by an amount that depends on
-the batch. We return to the `coverage` argument when we need it.
+第三个数字是一次解码步所读的权重字节：对稠密模型是除嵌入表以外的每一个权重，对 Qwen3-8B 是 15.1 GB，对混合专家更少，少多少取决于批量。我们在需要时再回到 `coverage` 参数。
 
 ```{.python .input #workload-hardware-three-workloads-three-requirement-cards-1}
 %%tab pytorch
@@ -247,47 +167,26 @@ def read_bytes(self, b, coverage=None):
     return W - n_moe * E * expert_bytes * (1 - frac)
 ```
 
-### Prefill
+### 预填充（Prefill）
 
-Prefill runs a prompt of $n$ tokens through the model once and leaves behind
-a cache and the logits of the last position. Each token is multiplied with
-the matrices of every layer, the head runs once, and attention compares
-every token with all earlier ones. For a model of width $d$ with a
-vocabulary of $V$ tokens and $H$ query heads of width $d_h$, the FLOPs of a
-prefill are
+预填充把一段 $n$ 个词元的提示穿过模型一次，留下一份缓存和最后一个位置的 logit。每个词元与每一层的矩阵相乘，头跑一次，注意力把每个词元与所有更早的相比较。对宽度 $d$、词表（vocabulary）$V$ 个词元、$H$ 个宽度 $d_h$ 的查询头的模型，一次预填充的浮点运算是
 
 $$
 F_\textrm{prefill}(n) \;=\; 2 N_\textrm{body}\, n
 \;+\; 2\, n_\textrm{layers} H d_h\, n^2 \;+\; 2 V d.
 $$
 
-The first term is the matrix products of the layers. The second is
-attention: the scores and the weighted sums of the values cost
-$4 n^2 d_h$ FLOPs per head without a mask, and half of that when a causal
-mask lets a kernel skip the masked half. The third term is the head.
-Dividing by $P$ gives the time, since prefill sits on the compute roof: its
-products have $n$ rows, so they perform about $n$ FLOPs per byte of weights,
-far above the ridge for any prompt beyond a few hundred tokens.
+第一项是各层的矩阵乘积。第二项是注意力：没有掩码（mask）时，得分（score）和对值的加权和每个头要 $4 n^2 d_h$ 次浮点运算，因果掩码（causal mask）让计算核跳过被掩的那一半时则是它的一半。第三项是头。除以 $P$ 得到时间，因为预填充坐在计算屋顶上：它的乘积有 $n$ 行，因此它们对权重的每一字节大约做 $n$ 次浮点运算，对任何超过几百个词元的提示都远在脊点之上。
 
-The quadratic term is the famous one. When does it matter? The two terms
-that depend on $n$ are equal at the *crossover prompt length*
+二次项是著名的那一项。它何时要紧？依赖于 $n$ 的两项在*交叉提示长度*（crossover prompt length）处相等
 
 $$
 n_\times \;=\; \frac{N_\textrm{body}}{n_\textrm{layers} H d_h}.
 $$
 
-A wide model has many matrix parameters for each attention dimension, so its
-crossover comes late. Qwen3-8B has 36 layers and 32 query heads of width
-128, and $6.95 \cdot 10^9 / (36 \cdot 32 \cdot 128)$ is about 47,000 tokens.
-Far below the crossover the time of a prefill grows nearly in proportion to
-the prompt, and what a chip needs for it is FLOP/s. Bandwidth hardly enters.
-This is the reasoning behind accelerators that pair their arithmetic with
-GDDR memory in place of HBM for the compute-bound part of inference.
-NVIDIA's announced Rubin CPX is such a part.
+宽的模型对每一个注意力维度有许多矩阵参数，因此它的交叉来得晚。Qwen3-8B 有 36 层和 32 个宽度 128 的查询头，$6.95 \cdot 10^9 / (36 \cdot 32 \cdot 128)$ 大约是 47,000 个词元。远在交叉之下，一次预填充的时间几乎与提示成正比，芯片为此需要的是 FLOP/s。带宽几乎不进入。这就是那些把算术与 GDDR 内存而不是高带宽显存（high-bandwidth memory, HBM）配对、用于推理（inference）计算受限部分的加速器（accelerator）背后的推理。NVIDIA 已宣布的 Rubin CPX 就是这样一块部件。
 
-`prefill_time` takes the larger of the time of the FLOPs and the time to
-read the weights once and write the cache. The second wins only for prompts
-shorter than about the ridge point, where the products have too few rows.
+`prefill_time` 取浮点运算的时间和把权重读一次并写缓存的时间中较大的那个。第二个只对大约短于脊点的提示获胜，那里乘积的行太少。
 
 ```{.python .input #workload-hardware-prefill}
 %%tab pytorch
@@ -312,56 +211,21 @@ def prefill_crossover(self):
                             * c.head_dim)
 ```
 
-### Training
+### 训练（Training）
 
-Training needs every number of the chip at once, and one that is not on the
-chip.
+训练同时需要芯片的每一个数字，以及一个不在芯片上的数字。
 
-The FLOPs are familiar: about $6N$ per token for $N$ matrix parameters,
-$2N$ in the forward and $4N$ in the backward pass
-(:numref:`sec_scaling-laws`), plus attention. We take the count from
-`flops_per_token` of :numref:`sec_lm_reference_model`, with causal attention
-counted at half, and correct it in two places for what our benchmark runs:
-an untied input embedding is a lookup, and the chunked loss computes the
-forward pass of the head twice.
+浮点运算是熟悉的：对 $N$ 个矩阵参数，每个词元大约 $6N$，前向 $2N$、反向 $4N$（:numref:`sec_scaling-laws`），再加上注意力。我们从 :numref:`sec_lm_reference_model` 的 `flops_per_token` 取这个计数，因果注意力按一半计，并在两处为我们的基准所跑的东西做修正：未绑定的输入嵌入是一次查找，分块损失把头顶的前向传播（forward pass）算了两次。
 
-The state is counted per parameter. Weights, gradients and both moments of
-AdamW in bf16 take 8 bytes. The mixed recipe keeps the weights and gradients
-in bf16 and adds master weights and both moments in fp32, which makes
-$2 + 2 + 4 + 4 + 4 = 16$ bytes per parameter
-:cite:`Rajbhandari.Rasley.Ruwase.ea.2020`. (:numref:`subsec_mp-anatomy`
-counted 18, because its recipe keeps the gradients in fp32 as well.) The two
-are different algorithms. A bf16 weight cannot absorb an update much smaller
-than a hundredth of its own size, and the master copy exists to keep such
-updates (:numref:`sec_numerics`). On top of the state come the activations
-that the forward pass keeps for the backward pass.
+状态按参数计数。权重、梯度（gradient）以及 AdamW 的两个矩，在 bf16 下占 8 字节。混合配方把权重和梯度保持在 bf16，并加上 fp32 的主权重（master weight）和两个矩，于是每个参数 $2 + 2 + 4 + 4 + 4 = 16$ 字节 :cite:`Rajbhandari.Rasley.Ruwase.ea.2020`。（:numref:`subsec_mp-anatomy` 数到 18，因为它的配方也把梯度保持在 fp32。）两者是不同的算法。一个 bf16 权重吸收不了远小于自身百分之一的更新，主副本的存在就是为了留下这样的更新（:numref:`sec_numerics`）。在状态之上，还有前向传播为反向传播（backward pass）留下的激活。
 
-The memory traffic is the part that a count of FLOPs misses. After the
-backward pass the optimizer of the pure recipe reads every weight, gradient
-and moment and writes three of the four back, 14 bytes per parameter. The
-mixed recipe moves 28. The update is elementwise, so it runs at the
-bandwidth $\beta$ and gains nothing from the tensor cores. Our benchmark
-below times the pure recipe, the cheaper of the two.
+访存量（memory traffic）是浮点运算计数漏掉的那一部分。反向传播之后，纯配方的优化器（optimizer）读每一个权重、梯度和矩，并把四者中的三个写回，每个参数 14 字节。混合配方搬 28。更新是逐元素（elementwise）的，因此它以带宽 $\beta$ 运行，从张量核心（tensor core）得不到任何好处。下面我们的基准给纯配方计时，两者里更便宜的那个。
 
-A second stream of bytes is easy to overlook. The loss works on logits in
-fp32, of which Qwen3 has $V = 151{,}936$ per token. The head computes them,
-the backward pass computes them a second time, and the softmax and its
-gradient pass over them again. By our count each logit is read or written
-about ten times. That is some 40 bytes per logit, 6 MB per token and 12 GB
-for a step of 2,048 tokens, three quarters of what the weights of the whole
-model occupy. This is a count and not a measurement. When we timed the loss
-by itself during the build, it moved more bytes than the count says, and the
-fits below change little when the constant is raised. The model keeps the
-count.
+第二股字节流容易被忽略。损失（loss）在 fp32 的 logit 上工作，Qwen3 每个词元有 $V = 151{,}936$ 个。头算出它们，反向传播再算一次，softmax 和它的梯度又从它们上面走过。按我们的计数，每个 logit 大约被读或写十次。那大约是每个 logit 40 字节，每个词元 6 MB，2,048 个词元的一步 12 GB，是整个模型权重所占的四分之三。这是计数，不是测量。我们在构建期间单独给损失计时时，它搬动的字节多于计数所说，下面的拟合在把这个常数抬高时变化很小。模型保留这个计数。
 
-The number that is not on the chip is the network. Once the state is spread
-over several chips, every step also exchanges the gradients, $2N$ bytes in
-bf16, which an all-reduce moves about twice for every replica, over the
-links that the second half of this chapter examines.
+不在芯片上的那个数字是网络。一旦状态摊到几块芯片上，每一步还要交换梯度，bf16 下 $2N$ 字节，全归约（all-reduce）对每一份副本大约搬两次，经过本章后半所考察的那些链路。
 
-`TrainStepModel` adds up the times of a step on one chip: the FLOPs at $P$,
-the traffic of the optimizer and of the loss at $\beta$, and the launches,
-to which we come below.
+`TrainStepModel` 把一块芯片上一步的时间加起来：以 $P$ 计的浮点运算、以 $\beta$ 计的优化器和损失的访存量，以及启动，我们下面会讲到。
 
 ```{.python .input #workload-hardware-train-model}
 %%tab pytorch
@@ -389,12 +253,7 @@ class TrainStepModel:  #@save
                 - 6 * lookup + 2 * head)
 ```
 
-The method `mfu` reports *model FLOPs utilization* (MFU): the FLOPs that the
-count assigns to the tokens processed in a second, divided by the peak rate
-of the chip. Two conventions hide in that sentence. Our numerator counts
-causal attention at half, where the previous chapter's printed MFU counts it
-in full. Our denominator is the bf16 peak of the datasheet, not the rate
-that the card was measured to reach. Whoever quotes an MFU should name both.
+方法 `mfu` 报告*模型浮点运算利用率*（model FLOPs utilization, MFU）：计数赋予一秒内所处理词元的浮点运算，除以芯片的峰值速率。那句话里藏着两个约定。我们的分子把因果注意力按一半计，而上一章印出的 MFU 把它按全部计。我们的分母是规格表的 bf16 峰值，不是卡被测到达到的速率。凡是引述一个 MFU 的人，都应当点明两者。
 
 ```{.python .input #workload-hardware-train-step}
 %%tab pytorch
@@ -415,11 +274,9 @@ def mfu(self, tokens_per_s, s):
                    T=s, causal_half=True)
 ```
 
-### Qwen3-8B on Two Chips
+### 两块芯片上的 Qwen3-8B（Qwen3-8B on Two Chips）
 
-We can now answer the three questions for Qwen3-8B on the two chips. The
-A100 column, like every number for the A100 in this section, is computed
-from a quoted datasheet. Nothing in it was measured.
+现在我们可以回答 Qwen3-8B 在两块芯片上的三个问题。A100 那一列，与本节每一个 A100 的数字一样，是从引述的规格表算出的。里面没有任何东西是测出来的。
 
 ```{.python .input #workload-hardware-cards}
 %%tab pytorch
@@ -441,42 +298,18 @@ for name, c in (('RTX 4090, datasheet', chip),
 d2l.show_table(pd.DataFrame(cards))
 ```
 
-Let us read the table one workload at a time. A training token costs 50
-GFLOP at sequences of 4,096 tokens, and the state is 65.5 GB in pure bf16
-and 131 GB in the mixed recipe. It fits neither card, by a factor of 1.6 at
-best and more than 5 at worst. For training a model of this size, capacity
-is the first number to check, and no amount of FLOP/s makes up for it. This
-is also why our training measurements below keep the full width of the model
-and only a few of its 36 layers.
+让我们一项工作负载一项工作负载地读这张表。一个训练词元在 4,096 个词元的序列上花费 50 GFLOP，状态在纯 bf16 下是 65.5 GB，在混合配方下是 131 GB。它两张卡都装不下，最好也差 1.6 倍，最差超过 5 倍。对训练这么大的模型，容量是首先要核对的数字，再多的 FLOP/s 也补不上。这也是为什么下面我们的训练测量保留模型的全部宽度，只保留它 36 层里的几层。
 
-Prefill holds little beyond the weights and reads them once, and what it
-needs is $P$. The crossover prompt length is the 47,000 tokens that we
-computed by hand, so for a prompt of a few thousand tokens attention adds a
-few percent and the time is nearly proportional to the prompt. A prompt of
-2,048 tokens takes at least 180 ms on the RTX 4090 and 95 ms on the A100, in
-the ratio of their bf16 peaks, 165 and 312 TFLOP/s.
+预填充在权重之外持有得很少，并把它们读一次，它需要的是 $P$。交叉提示长度就是我们手算的那 47,000 个词元，因此对几千个词元的提示，注意力加上几个百分点，时间几乎与提示成正比。一段 2,048 个词元的提示，在 RTX 4090 上至少要 180 ms，在 A100 上至少要 95 ms，比例是它们的 bf16 峰值，165 和 312 TFLOP/s。
 
-Decode at batch one does almost no arithmetic. It holds the weights and 144
-KiB for every token of context, and it reads all of that at every step, so
-its number is $\beta$: at least 15.3 ms against 9.9 ms, in the ratio of the
-two bandwidths. One chip has three datasheet numbers, and each workload
-reads a different one.
+批量为一的解码几乎不做算术。它持有权重，以及上下文每个词元 144 KiB，并且每一步把这些全部读一遍，因此它的数字是 $\beta$：至少 15.3 ms 对 9.9 ms，比例是两个带宽。一块芯片有三个规格表数字，每一项工作负载读不同的一个。
 
-## The Decode Step
+## 解码步（The Decode Step）
 :label:`subsec_lm_hw_decode_step`
 
-Decode has two regimes and a wall, and one formula contains all three. Let
-us derive it from the simplest assumption that could be right: a step takes
-as long as the slower of its arithmetic and its memory traffic.
+解码有两种情形和一道墙，一个公式装着全部三个。让我们从可能正确的最简单假定推出它：一步花的时间，等于它的算术和它的访存量里较慢的那个。
 
-A step serves $b$ sequences, each with $L$ tokens of context, and produces
-one new token for each of them. (We write $b$ for the batch, which
-:numref:`sec_perf_model` called $B$.) The arithmetic is $b$ tokens times the
-matrix parameters, $2 N_\textrm{act}\, b$ FLOPs. The memory traffic is what
-:numref:`subsec_lm_hw_sweep_floor` counted: the weights once, $W$ bytes
-whatever the batch, and for each sequence its own cache of
-$L k_\textrm{KV}$ bytes. And the bytes that are read must also fit, in the
-usable part $\mu C$ of memory:
+一步服务 $b$ 条序列，每条有 $L$ 个词元的上下文，并为它们各自产出一个新词元。（我们把批量写成 $b$，:numref:`sec_perf_model` 把它叫做 $B$。）算术是 $b$ 个词元乘以矩阵参数，$2 N_\textrm{act}\, b$ 次浮点运算。访存量是 :numref:`subsec_lm_hw_sweep_floor` 所数的：权重一次，$W$ 字节，无论批量多大，以及对每一条序列它自己的 $L k_\textrm{KV}$ 字节缓存。并且所读的字节也必须装得下，装在内存可用的那一部分 $\mu C$ 里：
 
 $$
 t(b, L) \;=\; \max\left(\frac{2 N_\textrm{act}\, b}{P},\;
@@ -485,36 +318,13 @@ t(b, L) \;=\; \max\left(\frac{2 N_\textrm{act}\, b}{P},\;
 $$
 :eqlabel:`eq_lm_hw_decode_step`
 
-The first argument of the maximum is the compute regime, the second is the
-bandwidth regime, and the constraint is the wall. One simplification hides
-in the notation. The formula writes $W$ twice, although a step of Qwen3-8B
-reads 15.1 GB and the card holds 16.4 GB. The difference is the embedding
-table of 1.2 GB, and the code keeps the two apart. At $b = 1$ the arithmetic
-is negligible and the formula reduces to the single-stream bound of
-:numref:`subsec_hw-two-workloads`, the bytes per token divided by $\beta$.
-The formula is worth remembering, since later chapters build on it.
-:citet:`Yuan.Shang.Zhou.ea.2024` survey the same roofline view of inference
-across many models and chips.
+最大值的第一个自变量是计算情形，第二个是带宽情形，约束是那道墙。记号里藏着一处简化。公式把 $W$ 写了两次，尽管 Qwen3-8B 的一步读 15.1 GB，卡持有 16.4 GB。差别是 1.2 GB 的嵌入表，代码把两者分开。在 $b = 1$ 时算术可以忽略，公式退化为 :numref:`subsec_hw-two-workloads` 的单流界限，每个词元的字节除以 $\beta$。这个公式值得记住，因为后面各章建在它上面。:citet:`Yuan.Shang.Zhou.ea.2024` 综述了跨许多模型和芯片的同一套推理屋顶线（roofline）看法。
 
-The formula leaves out the arithmetic of attention itself, and it may. Let
-$g$ be the number of query heads that share one key–value head. Each cached
-number meets each of these $g$ heads in one multiplication and one addition,
-so attention performs $2g$ FLOPs for every cached number and
-$2g / b_\textrm{el}$ for every byte of cache that the step reads. For
-Qwen3-8B, with $g = 4$ and two bytes per number, this is 4 FLOPs per byte,
-against a ridge of 164. Attention's time is the time of its reads, which the
-second term already counts.
+公式省掉了注意力本身的算术，而且可以省。设 $g$ 是共享一个键值头的查询头数目。每一个缓存的数与这 $g$ 个头各自在一次乘法和一次加法里相遇，因此注意力对每一个缓存的数做 $2g$ 次浮点运算，对这一步所读缓存的每一字节做 $2g / b_\textrm{el}$ 次。对 Qwen3-8B，$g = 4$、每个数两字节，这是每字节 4 次浮点运算，对照 164 的脊点。注意力的时间就是它读取的时间，第二项已经把它算进去了。
 
-The formula also takes a common phrase apart. "Decode is memory-bound" is
-true, and it means two different things. At a small batch the memory in
-question is the weights, and batching shares them, since one read serves
-every sequence. At a long context it is the caches, and batching shares
-nothing (:numref:`subsec_kv-cache-batching`). The first kind of memory-bound
-decode gets cheaper per token with every user who joins. The second does
-not.
+公式也拆开一句常见的话。“解码是内存受限的”是真的，它意味着两件不同的事。在小批量时，所说的内存是权重，组成批量共享它们，因为一次读取服务每一条序列。在长上下文时，所说的是缓存，组成批量什么也不共享（:numref:`subsec_kv-cache-batching`）。第一种内存受限的解码，每加入一位用户，每个词元就更便宜。第二种不会。
 
-The names `eta_kv` and `launch` in the next cell belong to the calibration
-further down. Until then they are one and zero.
+下一个单元格里的名字 `eta_kv` 和 `launch` 属于更下面的校准。在那之前它们是一和零。
 
 ```{.python .input #workload-hardware-decode-step}
 %%tab pytorch
@@ -541,49 +351,29 @@ def max_batch(self, L):
     return max(0, int(free // (L * self.kv_bytes_per_token())))
 ```
 
-### Batch and Context Limits
+### 批量与上下文极限（Batch and Context Limits）
 
-At which batch does a step turn compute-bound? We set the two arguments of
-the maximum equal and solve for $b$. With the ridge point $R = P / \beta$
-this gives
+在哪个批量上一步变成计算受限？我们令最大值的两个自变量相等，并对 $b$ 求解。用脊点 $R = P / \beta$，这给出
 
 $$
 b^* \;=\; \frac{W}{2 N_\textrm{act} / R \;-\; L k_\textrm{KV}}.
 $$
 :eqlabel:`eq_lm_hw_b_star`
 
-It is instructive to read the denominator as a budget. $2 N_\textrm{act} / R$
-is the number of bytes that memory delivers in the time that the matrix
-units spend on one token. Every sequence in the batch contributes this many
-bytes of reading time and uses $L k_\textrm{KV}$ of them on its own cache.
-What is left over goes toward the weights, and $b^*$ is the number of
-sequences whose leftovers add up to $W$.
+把分母读成一份预算是有教益的。$2 N_\textrm{act} / R$ 是矩阵单元花在一个词元上的时间里，内存交出的字节数。批量里的每一条序列贡献这么多字节的读取时间，并把其中 $L k_\textrm{KV}$ 用在它自己的缓存上。剩下的走向权重，$b^*$ 就是剩下的加起来等于 $W$ 的序列数。
 
-Take no context at all, $L = 0$, and bf16 weights. The step reads two bytes
-for each of the $N_\textrm{act}$ parameters, so $W = 2 N_\textrm{act}$ and
-$b^* = R$. The batch at which decode turns compute-bound is the ridge point,
-counted in sequences. :numref:`sec_perf_model` found this turn for one
-matrix, between a batch of 128 and one of 256, and it now holds for a whole
-model. With enough context, on the other hand, nothing is left over. Beyond
-the critical context
+完全不要上下文，$L = 0$，以及 bf16 权重。这一步对 $N_\textrm{act}$ 个参数各自读两字节，因此 $W = 2 N_\textrm{act}$，$b^* = R$。解码变成计算受限的那个批量，就是以序列计的脊点。:numref:`sec_perf_model` 为一个矩阵找到这个转折，在批量 128 和 256 之间，现在它对整个模型成立。另一方面，有足够上下文时，什么也不剩下。超过临界上下文
 
 $$
 L_\textrm{crit} \;=\; \frac{2 N_\textrm{act}}{R\, k_\textrm{KV}}
 $$
 :eqlabel:`eq_lm_hw_l_crit`
 
-every sequence brings more cache than its arithmetic covers, and no batch,
-however large, makes the step compute-bound.
+每一条序列带来的缓存多于它的算术所能覆盖的，无论批量多大，都不能让这一步变成计算受限。
 
-For Qwen3-8B on the RTX 4090 the case is small enough to compute by hand. A
-step reads 15.1 GB of weights, so the budget is 15.1 GB divided by 164,
-which is 92 MB per sequence, and one token of context uses 144 KiB of it.
-The budget is spent after about 630 tokens.
+对 RTX 4090 上的 Qwen3-8B，情形小到可以手算。一步读 15.1 GB 权重，因此预算是 15.1 GB 除以 164，即每条序列 92 MB，一个词元的上下文用掉其中 144 KiB。预算在大约 630 个词元之后花完。
 
-`L_crit` and `b_star` compute the two quantities, and `max_batch` above gave
-the wall. Since $L_\textrm{crit}$ is inversely proportional to
-$k_\textrm{KV}$, a cache a tenth the size moves it tenfold, which is one of
-the reasons for the cache compression of :numref:`sec_kv-cache-reduction`.
+`L_crit` 和 `b_star` 计算这两个量，上面的 `max_batch` 给出那道墙。因为 $L_\textrm{crit}$ 与 $k_\textrm{KV}$ 成反比，小十分之一的缓存把它移动十倍，这是 :numref:`sec_kv-cache-reduction` 缓存压缩的理由之一。
 
 ```{.python .input #workload-hardware-b-star}
 %%tab pytorch
@@ -601,8 +391,7 @@ def b_star(self, L):
     return self.read_bytes(1) / slack if slack > 0 else math.inf
 ```
 
-The next cell evaluates the limits for Qwen3-8B on both chips and for
-Qwen3-0.6B, a model with 1.2 GB of weights, on the RTX 4090.
+下一个单元格为两块芯片上的 Qwen3-8B，以及 RTX 4090 上权重 1.2 GB 的 Qwen3-0.6B，计算这些极限。
 
 ```{.python .input #workload-hardware-decode-limits}
 %%tab pytorch
@@ -625,57 +414,24 @@ print('from the datasheets (b* infinite: none)')
 d2l.show_table(pd.DataFrame(limits).replace(math.inf, 'none'), digits=0)
 ```
 
-The first row is the ridge point of each chip, and the fourth row repeats
-it: at $L = 0$, $b^*$ equals $R$, as derived. $L_\textrm{crit}$ is 626
-tokens for Qwen3-8B on the RTX 4090 and 512 tokens by the datasheet of the
-A100. The row below counts the embedding table among the multiplied
-parameters, as one does when the parameter count comes from a model card;
-the answer moves by less than a tenth. For Qwen3-0.6B the critical context
-is 63 tokens. The small model has a fourteenth of the weights and more than
-three quarters of the cache per token, 112 KiB, so its budget is spent after
-one paragraph of text.
+第一行是每块芯片的脊点，第四行重复它：在 $L = 0$ 时，$b^*$ 等于 $R$，正如所推。$L_\textrm{crit}$ 对 RTX 4090 上的 Qwen3-8B 是 626 个词元，按 A100 的规格表是 512 个词元。下面一行把嵌入表算进被乘的参数，当参数计数来自模型卡片时人们就是这样做的；答案移动不到十分之一。对 Qwen3-0.6B，临界上下文是 63 个词元。小模型的权重是十四分之一，每个词元的缓存却超过四分之三，112 KiB，因此它的预算在一段文字之后就花完。
 
-Now compare $b^*$ with the wall. At 512 tokens of context the RTX 4090 would
-turn compute-bound at a batch of 898, and it holds 69. At 2,048 tokens no
-such batch exists and the card holds 17. At 8,192 tokens it holds 4. The
-cell asserts that the wall comes first at every context of the table, on
-both chips and for both models. If one result of this section is to be
-remembered, it is this one. At the context lengths that a conversation or a
-document produces, decode never reaches the compute roof. It is bound by
-bandwidth until it is stopped by capacity.
+现在把 $b^*$ 与那道墙相比较。在 512 个词元的上下文时，RTX 4090 会在批量 898 变成计算受限，而它装得下 69。在 2,048 个词元时，这样的批量不存在，卡装得下 17。在 8,192 个词元时，它装得下 4。单元格断言，在表的每一个上下文上、在两块芯片上、对两个模型，墙都先到来。若本节有一个结果要记住，就是这一个。在一次对话或一份文档所产生的上下文长度上，解码永远到不了计算屋顶。它受带宽约束，直到被容量停住。
 
-The result has two conditions, and each is a way out. The formula assumes
-one new token for each sequence in a step. A step that verifies several
-drafted tokens at once does more arithmetic for the same bytes, which a
-later chapter exploits. And it assumes a cache of this size: a smaller cache
-per token moves both $L_\textrm{crit}$ and the wall.
+这个结果有两个条件，每一个都是一条出路。公式假定一步里每条序列一个新词元。一步同时核对若干起草的词元，对同样的字节做更多算术，后面一章会利用这一点。并且它假定这个大小的缓存：每个词元更小的缓存同时移动 $L_\textrm{crit}$ 和那道墙。
 
-### Mixtures of Experts
+### 混合专家（Mixtures of Experts）
 :label:`subsec_lm_hw_moe_bytes`
 
-The three numbers that we kept apart in the first subsection were nearly
-one number for a dense model: 8.2 billion parameters held, 7.6 billion
-multiplied, and two bytes read for each of the latter. A mixture of experts
-pulls them apart, and that is its purpose. All experts must be held, so the
-total parameters set the capacity. A token is multiplied with $K$ experts
-only, so the active parameters set the FLOPs (:numref:`sec_moe`). The bytes
-of a step fall between the two, at a place that depends on the batch,
-because different tokens choose different experts.
+我们在第一小节分开的那三个数字，对稠密模型几乎是一个数字：持有的 82 亿参数、被乘的 76 亿，以及对后者每一个读两字节。混合专家把它们拉开，这正是它的目的。全部专家都必须被持有，因此总参数决定容量。一个词元只与 $K$ 个专家相乘，因此激活参数（active parameters）决定浮点运算（:numref:`sec_moe`）。一步的字节落在两者之间，落在取决于批量的地方，因为不同的词元选择不同的专家。
 
-Let us start from a particularly simple router and check it against a real
-one afterwards. Suppose each of $b$ tokens picks its $K$ experts out of $E$
-uniformly at random and independently of the others. One token misses a
-given expert with probability $1 - K/E$, and all of them miss it with
-probability $(1 - K/E)^b$. The expected number of experts that the step
-reads in a layer is therefore
+让我们从一个特别简单的路由器出发，事后再对照一个真实的来核对。假定 $b$ 个词元各自从 $E$ 个里均匀随机、彼此独立地挑 $K$ 个专家。一个词元错过某个给定专家的概率是 $1 - K/E$，它们全部错过它的概率是 $(1 - K/E)^b$。因此这一步在一层里所读专家的期望数目是
 
 $$
 E \left(1 - (1 - K/E)^b\right).
 $$
 
-Qwen3-30B-A3B has $E = 128$ and $K = 8$. One token touches 8 experts, 11
-tokens touch half of them, and 64 tokens touch all but two. The sparsity
-that makes a single stream fast is used up by a modest batch.
+Qwen3-30B-A3B 有 $E = 128$ 和 $K = 8$。一个词元碰到 8 个专家，11 个词元碰到一半，64 个词元碰到除两个以外的全部。让单条流变快的稀疏性，被一个不大的批量用完了。
 
 ```{.python .input #workload-hardware-moe-coverage}
 %%tab pytorch
@@ -685,17 +441,7 @@ def moe_expert_coverage(E, K, b):  #@save
     return E * (1 - (1 - K / E)**b)
 ```
 
-Real routers are not uniform, so we recorded one. The router of
-Qwen3-30B-A3B, a model of 48 layers, read 1,536 documents from the
-validation split of FineWeb-Edu, the corpus of :numref:`chap_lm_data`, and
-64 windows of the source code among the held-out texts of
-:numref:`sec_lm_scoring`, each cut to 256 tokens. For every sequence and
-layer we keep the eight experts chosen at the last position, the position
-that a decode step computes. The coverage at batch $b$ is the number of
-distinct experts in the union of $b$ sequences drawn at random, averaged
-over the layers; the band in the plot spans 5 to 95% of 200 draws. The model
-has 61 GB of weights and ran split layer by layer over the four cards of the
-box, so the cell loads the recorded result and runs nothing.
+真实的路由器并不均匀，因此我们记录了一个。Qwen3-30B-A3B 的路由器，一个 48 层的模型，读了 FineWeb-Edu 验证划分的 1,536 份文档——:numref:`chap_lm_data` 的语料（corpus）——以及 :numref:`sec_lm_scoring` 留出文本里的 64 个源代码窗口，各自切到 256 个词元。对每一条序列和每一层，我们保留在最后一个位置选中的八个专家，也就是一次解码步所计算的那个位置。批量 $b$ 下的覆盖，是随机抽取的 $b$ 条序列的并集里不同专家的数目，对层取平均；图里的带跨越 200 次抽取的 5% 到 95%。模型有 61 GB 权重，按层切开跑在这台机器的四张卡上，因此单元格加载记录结果，什么也不跑。
 
 ```{.python .input #workload-hardware-moe}
 %%tab pytorch
@@ -703,17 +449,9 @@ cov = d2l.hw_moe_coverage('box')
 d2l.plot_coverage(cov, d2l.moe_expert_coverage)
 ```
 
-The measured router touches fewer experts than the formula at every batch
-above one. A batch of 8 prose sequences touches 0.8 of the uniform count and
-a batch of 8 code sequences 0.65; at 64 the ratios are about 0.7 and 0.6.
-Sequences of one kind of text share experts, code more than prose, and the
-gap does not close at the largest batches that we drew.
+测得的路由器在每一个大于一的批量上，碰到的专家都少于公式。8 条散文序列的批量碰到均匀计数的 0.8，8 条代码序列的批量碰到 0.65；在 64 时比例大约是 0.7 和 0.6。同一种文本的序列共享专家，代码多于散文，这个差距在我们抽取的最大批量上也不闭合。
 
-How many bytes is that? The next cell evaluates `read_bytes` and the step
-time for Qwen3-30B-A3B at 2,048 tokens of context, with the uniform formula
-and with the measured coverage of prose. The times are not measurements.
-They apply the datasheet bandwidth of one RTX 4090 to the bytes read, as if
-the card had room for 61 GB, which it has not.
+那是多少字节？下一个单元格为 Qwen3-30B-A3B、2,048 个词元的上下文，用均匀公式和测得的散文覆盖，计算 `read_bytes` 和步时间。这些时间不是测量。它们把一张 RTX 4090 的规格表带宽用到所读的字节上，仿佛卡装得下 61 GB，而它装不下。
 
 ```{.python .input #workload-hardware-moe-bytes}
 %%tab pytorch
@@ -731,37 +469,14 @@ d2l.show_table(table.rename_axis('b'), headers={
     'uniform_ms': 'ms, uniform', 'measured_ms': 'ms, measured'})
 ```
 
-One stream reads 6.1 GB of the 61 GB. That is less than half of what the
-dense Qwen3-8B reads per token, in a model nearly four times its size, and
-the predicted step is 6.2 ms where the dense model needed 15.3. At a batch
-of 8 the step reads 21 GB where uniform routing would read 26, and at 64 it
-reads 42 GB where the formula says 60, which is nearly everything. There the
-real router saves about a quarter of the step, 55 against 72 ms. A mixture
-of experts thus needs three numbers where a dense model needs one:
-its total parameters for capacity, its active parameters for FLOPs, and its
-coverage at the batch in question for bytes. Exercise
-:exref:`ex_lm_hw_work-moe-limits` derives the limits that follow.
+一条流读 61 GB 里的 6.1 GB。那不到稠密的 Qwen3-8B 每个词元所读的一半，而模型几乎是它的四倍大，预言的一步是 6.2 ms，稠密模型需要 15.3。在批量 8 时，这一步读 21 GB，均匀路由会读 26，在 64 时它读 42 GB，公式说 60，几乎是全部。在那里，真实路由器省下大约四分之一的一步，55 对 72 ms。于是混合专家在稠密模型需要一个数字的地方需要三个：它的总参数对应容量，它的激活参数对应浮点运算，以及它在所问批量上的覆盖对应字节。练习 :exref:`ex_lm_hw_work-moe-limits` 推出随之而来的极限。
 
-## Calibration and Measurement
+## 校准与测量（Calibration and Measurement）
 :label:`subsec_lm_hw_calibrate`
 
-So far every number came from a datasheet and a configuration. Is any of it
-right? We now measure the three workloads on one card of the box and
-compare. The protocol is that of :numref:`subsec_lm_hw_measure`: medians of
-repeated timings taken on the GPU, tables from a recorded run, and under
-each table a live check that repeats a few points on your GPU and from which
-we draw no conclusion.
+到目前为止每一个数字都来自规格表和一份配置。其中有对的吗？现在我们在这台机器的一张卡上测量三项工作负载并比较。规程是 :numref:`subsec_lm_hw_measure` 的：在 GPU 上重复计时的中位数，来自记录运行（recorded run）的表，以及每张表下面的现场核对（live check），它在你的 GPU 上重复几个点，我们不从中得出结论。
 
-The first step replaces the datasheet's $P$ and $\beta$ by what this card
-delivers. `hw_calibrate` reads three numbers from the microbenchmarks of the
-previous two sections. $P_\textrm{eff}$ is the fastest bf16 product in the
-shape sweep of :numref:`subsec_lm_hw_gemm_shapes`. $\beta_\textrm{eff}$ is
-the rate of the largest copy among the bandwidth measurements of
-:numref:`subsec_lm_hw_measure`, with read and write both counted.
-$\alpha_k$ is the fixed cost of one kernel inside a CUDA graph: the
-intercept of the line $t(s) = \alpha + s / \beta$ of
-:numref:`subsec_hw-bytes`, fitted by least squares to the copy times against
-their sizes.
+第一步用这张卡交出的东西替换规格表的 $P$ 和 $\beta$。`hw_calibrate` 从前两节的微基准（microbenchmark）读三个数字。$P_\textrm{eff}$ 是 :numref:`subsec_lm_hw_gemm_shapes` 形状扫描里最快的 bf16 乘积。$\beta_\textrm{eff}$ 是 :numref:`subsec_lm_hw_measure` 带宽测量里最大复制的速率，读写都计入。$\alpha_k$ 是 CUDA 图里一个计算核的固定代价：:numref:`subsec_hw-bytes` 那条线 $t(s) = \alpha + s / \beta$ 的截距，用最小二乘（least squares）对复制时间相对它们的尺寸拟合。
 
 ```{.python .input #workload-hardware-hw-calibrate}
 %%tab pytorch
@@ -788,29 +503,13 @@ calib = d2l.hw_calibrate(log=d2l.hw_box_log('box-microbench'))
 d2l.show_calib(calib, chip, live=d2l.hw_calibrate())
 ```
 
-The best product runs at 172 TFLOP/s, 4% above the datasheet. This is no
-error of measurement. A datasheet peak is a rate at one clock, and during
-the shape sweep the card chose clocks above the datasheet's 2.52 GHz. The
-160 TFLOP/s of :numref:`sec_lm_accelerator_design` belong to another
-product, the one with 8,192 rows and columns. A large copy moves about 920
-GB/s, 91% of the datasheet, and a kernel in a CUDA graph costs 0.8 µs before
-it has moved a byte. (The line about the all-reduce is for the second half
-of the chapter.)
+最好的乘积跑到 172 TFLOP/s，比规格表高 4%。这不是测量误差。规格表峰值是某一个时钟上的速率，形状扫描期间卡选择了高于规格表 2.52 GHz 的时钟。:numref:`sec_lm_accelerator_design` 的 160 TFLOP/s 属于另一次乘积，8,192 行和列的那一次。一次大复制搬大约 920 GB/s，规格表的 91%，CUDA 图里的一个计算核在搬动任何字节之前要 0.8 µs。（关于全归约的那一行是给本章后半的。）
 
-### Three Benchmarks
+### 三个基准（Three Benchmarks）
 
-Each workload gets a benchmark of a dozen lines. All three build the model
-from its configuration with random weights, so nothing is downloaded, and
-all three return a median and a median absolute deviation in milliseconds.
+每一项工作负载得到一个十几行的基准。三者都从配置用随机权重建模型，因此什么也不下载，三者都返回以毫秒计的中位数和中位绝对偏差。
 
-The decode benchmark times one step, in which each of $b$ sequences attends
-with one new token over a cache of $L$ tokens. The cache is preallocated and
-full, so the step reads every cached byte once, and the step is replayed
-from a CUDA graph, so no Python runs between its kernels. One detail
-deserves a warning if you measure your own machine. Given a mask, the
-default attention path of the Transformers library copies each cached key
-and value once for every query head of its group, four times for Qwen3-8B.
-No serving kernel does that, and the harness avoids the path.
+解码基准给一步计时，其中 $b$ 条序列各自用一个新词元，在 $L$ 个词元的缓存上做注意力。缓存预先分配并且是满的，因此这一步把每一个缓存字节读一次，这一步从 CUDA 图重放，因此它的计算核之间没有 Python 在跑。若你测量自己的机器，有一个细节值得警告。给定掩码时，Transformers 库的默认注意力路径，对组里的每一个查询头，把每一个缓存的键和值复制一次，对 Qwen3-8B 是四次。没有服务计算核这样做，这个测试台避开那条路径。
 
 ```{.python .input #workload-hardware-decode-bench}
 %%tab pytorch
@@ -831,11 +530,7 @@ def hw_decode_bench(model, b, L, steps=64):  #@save
     return dict(ms=ms, mad=mad)
 ```
 
-The prefill benchmark runs one prompt of random tokens through the forward
-pass and keeps the logits of the last position only, with `hf_prefill` of
-:numref:`sec_lm_hf_models`. The interval ends when those logits exist. We
-call this quantity the *prefill time*. The time to first token of a service
-is longer, by tokenization and by the time that a request waits in a queue.
+预填充基准把一段随机词元的提示穿过前向传播，只保留最后一个位置的 logit，用 :numref:`sec_lm_hf_models` 的 `hf_prefill`。区间在那些 logit 存在时结束。我们把这个量叫做*预填充时间*（prefill time）。一项服务的首词元时间更长，多出分词（tokenization），以及请求在队列里等待的时间。
 
 ```{.python .input #workload-hardware-prefill-bench}
 %%tab pytorch
@@ -856,14 +551,7 @@ def hw_prefill_bench(model, n, b=1, repeats=5):  #@save
     return dict(ms=ms, mad=mad)
 ```
 
-The training benchmark runs a forward pass, a backward pass and a fused
-AdamW step in pure bf16 on random tokens. The loss is computed chunk by
-chunk with `chunked_lm_loss` of :numref:`sec_lm_data_path`, because the
-logits of 4,096 tokens alone would occupy 1.2 GB in bf16 and twice that in
-fp32. Since the full training state does not fit the card, the Qwen3-8B
-series keeps the full width and one, two or three of the 36 layers. The time
-of a step should then be linear in the number of layers, and we check that
-it is before we extrapolate.
+训练基准在随机词元上跑一次前向传播、一次反向传播和一步融合的 AdamW，纯 bf16。损失用 :numref:`sec_lm_data_path` 的 `chunked_lm_loss` 一块一块地算，因为单是 4,096 个词元的 logit 在 bf16 下就会占 1.2 GB，在 fp32 下是它的两倍。因为完整的训练状态装不进这张卡，Qwen3-8B 这一系列保留全部宽度，以及 36 层里的一层、两层或三层。于是一步的时间应当与层数成线性，我们在外推之前核对它确实如此。
 
 ```{.python .input #workload-hardware-train-bench}
 %%tab pytorch
@@ -887,84 +575,43 @@ def hw_train_bench(model, b, s, repeats=10, warmup=3, chunk=2048):  #@save
     return dict(ms=ms, mad=mad)
 ```
 
-### The Grid and a Control
+### 网格与对照（The Grid and a Control）
 
-The recorded run covers a grid of points: decode of Qwen3-8B at batches from
-1 to 64 and contexts of 512, 2,048 and 8,192 tokens, and decode of
-Qwen3-0.6B; prefill of both models for prompts from 256 to 16,384 tokens;
-training of the truncated Qwen3-8B on one and two sequences of 2,048 tokens,
-and of the whole Qwen3-0.6B. A point whose weights and caches exceed 90% of
-the card, by `max_batch`, is cut and listed.
+记录运行覆盖一张点的网格：Qwen3-8B 在批量 1 到 64、上下文 512、2,048 和 8,192 个词元上的解码，以及 Qwen3-0.6B 的解码；两个模型对 256 到 16,384 个词元提示的预填充；截断的 Qwen3-8B 在一条和两条 2,048 个词元的序列上的训练，以及整个 Qwen3-0.6B。权重和缓存超过卡的 90% 的点，按 `max_batch`，被切掉并列出。
 
 ```{.python .input #workload-hardware-grid}
 %%tab pytorch
 grid = d2l.hw_workload_grid('box')
 ```
 
-The run has 51 points. Six points of the Qwen3-8B grid and one of Qwen3-0.6B
-do not exist because the card is full: this is the wall of the previous
-subsection, met by a benchmark.
+这次运行有 51 个点。Qwen3-8B 网格的六个点和 Qwen3-0.6B 的一个点不存在，因为卡满了：这就是上一小节的那道墙，被一个基准碰上。
 
-The output then turns to launches. In PyTorch's default *eager* execution,
-Python launches every kernel. An eager decode step takes twice as long as
-the replayed graph for Qwen3-8B and seven times as long for Qwen3-0.6B. An
-eager step of a small model measures the CPU.
+输出随后转向启动。在 PyTorch 默认的*即时*（eager）执行里，Python 启动每一个计算核。一次即时解码步，对 Qwen3-8B 是重放图的两倍长，对 Qwen3-0.6B 是七倍长。小模型的一次即时步测量的是 CPU。
 
-Prefill and training we nevertheless run eagerly, as they are run in
-practice. Each of their kernels works on hundreds or thousands of rows, so
-for a large model the launches are a small share of the step. For a small
-model they are not, and the line about the launch floor says how much. A
-copy of each model with the same layers and kernels but a width of 256,
-which the output calls a narrow twin, leaves the GPU almost nothing to do,
-so its time is the time that the CPU needs to launch the kernels. This
-*launch floor* is about 35 ms for a prefill of Qwen3-8B and about 100 ms
-for a training step of Qwen3-0.6B. No prompt, however short, is prefilled
-faster than its floor.
+预填充和训练我们仍然即时地跑，正如实践中所跑的那样。它们的每一个计算核在几百或几千行上工作，因此对大模型，启动是一步的一小份。对小模型则不是，关于启动下限的那一行说出有多少。每个模型的一份副本，层和计算核相同但宽度为 256——输出把它叫做窄孪生——几乎不给 GPU 留下任何事做，因此它的时间就是 CPU 启动这些计算核所需的时间。这个*启动下限*（launch floor）对 Qwen3-8B 的一次预填充大约是 35 ms，对 Qwen3-0.6B 的一个训练步大约是 100 ms。无论多短的提示，都不能比它的下限更快地被预填充。
 
-Do random weights behave like trained ones? The control times Qwen3-8B at
-$b = 1$ and $L = 2{,}048$ three times in a row: with random weights, with
-the released weights from the Hub, and with random weights again. The two
-random arms measure the noise between runs.
+随机权重表现得像训练过的吗？对照连续三次给 Qwen3-8B 在 $b = 1$ 和 $L = 2{,}048$ 下计时：用随机权重，用 Hub 上发布的权重，再用随机权重。两个随机臂测量运行之间的噪声。
 
 ```{.python .input #workload-hardware-real-weights}
 %%tab pytorch
 control = d2l.hw_weight_control('Qwen/Qwen3-8B', b=1, L=2048)
 ```
 
-All three arms take 19.3 ms and run the same 2,189 kernels. The released
-weights differ from the random ones by a few microseconds, less than the
-noise. For a dense model the GPU does not know whether the weights mean
-anything, and this is what permits the chapter to work from configurations.
-A router is the exception, since its choices are what it has learned, which
-is why we recorded a trained one above.
+三个臂都要 19.3 ms，并跑同样的 2,189 个计算核。发布的权重与随机的相差几微秒，小于噪声。对稠密模型，GPU 不知道权重是否有意义，这正是允许本章从配置出发工作的原因。路由器是例外，因为它的选择就是它所学会的，这就是为什么我们在上面记录了一个训练过的。
 
-The control has also produced our first comparison with the datasheet: 19.3
-ms measured, where the opening cell computed a bound of 15.3. Four
-milliseconds, a fifth of the measured step, are unaccounted for. Which
-assumption of the model is responsible?
+对照也产生了我们与规格表的第一次比较：测得 19.3 ms，而开篇单元格算出的界限是 15.3。四毫秒，测得一步的五分之一，没有着落。模型的哪一个假定要负责？
 
-### Four Models of a Step
+### 一步的四个模型（Four Models of a Step）
 :label:`subsec_lm_hw_model_ladder`
 
-We answer with four models, each of which adds one term to the one before,
-and we score every model on points that it has not seen.
+我们用四个模型来回答，每一个都给前一个加上一项，并且我们在每一个模型没有见过的点上给它打分。
 
-- **M0** is the datasheet roofline: the formulas above with the rates of the
-  chip table.
-- **M1** replaces $P$ and $\beta$ by the measured $P_\textrm{eff}$ and
-  $\beta_\textrm{eff}$.
-- **M2** adds the launches, which are measured and not fitted. A decode step
-  in a CUDA graph costs its number of kernels times $\alpha_k$, and an eager
-  step takes at least its launch floor.
-- **M3** adds three fitted factors: $\eta_\textrm{compute}$ scales
-  $P_\textrm{eff}$ for the kernels that a model really runs,
-  $\eta_\textrm{kv}$ scales the rate at which the attention kernel reads the
-  cache, and $\kappa$ scales $\alpha_k$.
+- **M0** 是规格表屋顶线：上面的公式，用芯片表的速率。
+- **M1** 用测得的 $P_\textrm{eff}$ 和 $\beta_\textrm{eff}$ 替换 $P$ 和 $\beta$。
+- **M2** 加上启动，它们是测得的，不是拟合的。CUDA 图里的一次解码步花费它的计算核数乘以 $\alpha_k$，一次即时步至少要它的启动下限。
+- **M3** 加上三个拟合因子：$\eta_\textrm{compute}$ 为模型真正跑的那些计算核缩放 $P_\textrm{eff}$，$\eta_\textrm{kv}$ 缩放注意力计算核读缓存的速率，$\kappa$ 缩放 $\alpha_k$。
 
-The three parameters of M3 are fitted on every third point of the grid, 17
-of the 51. All errors below are errors on the other 34. The method `launch`
-is the term that M2 adds to a step, and `fit_workload_models` then fits and
-scores the four models.
+M3 的三个参数在网格的每第三个点上拟合，51 个里的 17 个。下面所有误差都是另外 34 个点上的误差。方法 `launch` 是 M2 加到一步上的那一项，`fit_workload_models` 随后拟合四个模型并给它们打分。
 
 ```{.python .input #workload-hardware-launch}
 %%tab pytorch
@@ -982,100 +629,31 @@ def launch(self, passes=1):
 fits = d2l.fit_workload_models(grid, calib, chip)
 ```
 
-Each entry of the table is the median and the largest relative error on the
-held-out points. The datasheet roofline misses by a quarter to a third in
-the median and by up to 95%. Now look at the second row. Replacing the
-datasheet's rates by measured ones sounds like the most scientific of the
-three improvements, and it helps one workload of the three. The median error
-of decode falls from 27 to 20%, because decode waits for memory and the card
-copies at 91% of its datasheet. Training does not change, and prefill gets
-slightly worse, since the best product of the card is faster than its
-datasheet and a real prefill is slower. The predictions of a datasheet are
-bounds and err on the fast side, so a measured rate helps only where it is
-lower than the datasheet's.
+表的每一项是留出点上的中位数和最大相对误差。规格表屋顶线在中位数上差四分之一到三分之一，最多差 95%。现在看第二行。用测得的速率替换规格表的速率，听起来是三项改进里最科学的，它只帮三项工作负载里的一项。解码的中位误差从 27% 降到 20%，因为解码在等内存，而卡以规格表的 91% 复制。训练不变，预填充略微变差，因为卡最好的乘积快过它的规格表，而一次真实的预填充更慢。规格表的预测是界限，并且偏向快的一侧，因此测得的速率只在它低于规格表时才有帮助。
 
-The roofline counts FLOPs and bytes. It does not count kernels, and the
-third row shows what the omission costs. With the measured launches the
-largest error falls from between 60 and 95% to between 30 and 40%, and the
-median error of decode falls again, from 20 to 12%. Our batch-one step is a
-good example. Reading 15.1 GB at the measured 920 GB/s takes 1.4 ms longer
-than at the datasheet rate, which is the contribution of M1. The 2,189
-kernels of the step at 0.8 µs each come to 1.8 ms, the contribution of M2.
-Three of the four missing milliseconds are found without fitting anything.
+屋顶线数浮点运算和字节。它不数计算核，第三行显示这个省略的代价。有了测得的启动，最大误差从 60% 到 95% 之间降到 30% 到 40% 之间，解码的中位误差再次下降，从 20% 到 12%。我们批量为一的那一步是一个好例子。以测得的 920 GB/s 读 15.1 GB，比以规格表速率多 1.4 ms，这是 M1 的贡献。这一步的 2,189 个计算核，每个 0.8 µs，合计 1.8 ms，这是 M2 的贡献。缺掉的四毫秒里有三毫秒，不用拟合任何东西就找到了。
 
-M3 brings the median error to 3% for training and decode and 9% for prefill.
-It predicts all 18 held-out points of Qwen3-8B within 15%, and 10 of 11 for
-Qwen3-0.6B. The datasheet model manages none of them. Five more held-out
-points are eager steps of Qwen3-0.6B for which the model's prediction is the
-launch floor itself, as we measured it on the narrow copy. These points test
-the floor and not the model, so the cell counts them separately: four of the
-five are within 15%.
+M3 把中位误差带到训练和解码的 3%、预填充的 9%。它把 Qwen3-8B 全部 18 个留出点预测到 15% 以内，Qwen3-0.6B 的 11 个里有 10 个。规格表模型一个也做不到。另外五个留出点是 Qwen3-0.6B 的即时步，模型对它们的预测就是启动下限本身，正如我们在窄副本上测得的。这些点检验的是下限而不是模型，因此单元格把它们分开计数：五个里有四个在 15% 以内。
 
-The two largest errors that remain both belong to Qwen3-0.6B, and at both
-the model predicts too short a time. The output does not name the points.
-The record of the run does. One is the prefill of 8,192 tokens, predicted
-16% too short. That prompt lies beyond the small model's own crossover
-length, where attention does more arithmetic than the matrix products. The
-other is a training step, one of the five that the model can only bound by
-the launch floor, and the floor is 30% below the measured step. The model
-has no term for traffic that is neither weights nor cache: the activations
-that every layer writes, the elementwise work between the products, and in
-training the activations that are kept and read back. A small model, with
-little arithmetic in each product, is where such an omission shows. We take
-it to be the cause of both misses, although we have not added the term to
-see.
+剩下的两个最大误差都属于 Qwen3-0.6B，并且在两处模型都预测了过短的时间。输出没有点名这些点。运行的记录点了。一个是 8,192 个词元的预填充，预测短了 16%。那段提示落在小模型自己的交叉长度之外，那里注意力做的算术多于矩阵乘积。另一个是一个训练步，模型只能用启动下限来约束的五个之一，而下限比测得的一步低 30%。模型没有一项对应既不是权重也不是缓存的访存量：每一层写出的激活、乘积之间的逐元素工作，以及训练里被留下并读回的激活。小模型，每一次乘积里算术很少，正是这种省略显现的地方。我们认为它是两次失手的原因，尽管我们没有加上这一项去看。
 
-What did the three parameters absorb? The products of a real model, and the
-elementwise work around them, run at about 0.7 of the rate of the best
-product. The attention kernel reads the cache at 0.95 of the copy rate. A
-kernel in a real decode graph costs about twice the 0.8 µs of a bare copy.
-These are properties of this card, this library and these shapes. A model
-with three fitted numbers is a calibration, and we should expect to repeat
-it on another chip and not to carry its numbers there.
+三个参数吸收了什么？真实模型的乘积，以及它们周围的逐元素工作，大约以最好乘积速率的 0.7 运行。注意力计算核以复制速率的 0.95 读缓存。真实解码图里的一个计算核，大约花费一次裸复制那 0.8 µs 的两倍。这些是这张卡、这个库和这些形状的性质。一个带三个拟合数字的模型是一次校准，我们应当预期在另一块芯片上重复它，而不是把它的数字带到那里。
 
-The last lines of the output check the truncated training series. The time
-of a step is a straight line in the number of layers to within 0.4 ms: 22.9
-ms per layer plus 118 ms, for one sequence of 2,048 tokens. The intercept is
-the part of the step that does not depend on the depth, mostly the head and
-the loss, together with the optimizer's pass over the embedding and the
-head, and it is as large as five layers. Extended to 36 layers the line
-gives 0.94 s per step for the full Qwen3-8B. This is an extrapolation from
-three measured depths to a step that no card with 24 GB can run, and M3
-predicts 0.95 s for it. The step would process about 2,200 tokens per
-second. At nearly 50 GFLOP per token this is an MFU of about two thirds, in
-the two conventions named above. With two sequences the step takes about 1.8
-s, a little less than twice as long.
+输出的最后几行核对截断的训练系列。一步的时间是层数的一条直线，到 0.4 ms 以内：对一条 2,048 个词元的序列，每层 22.9 ms 加上 118 ms。截距是一步里不依赖于深度的那一部分，主要是头和损失，连同优化器对嵌入和头的那一遍，它大到相当于五层。延长到 36 层，这条线给出完整 Qwen3-8B 每步 0.94 s。这是从三个测得的深度外推到任何 24 GB 卡都跑不了的一步，M3 为它预测 0.95 s。这一步大约每秒处理 2,200 个词元。在每个词元将近 50 GFLOP 时，这是大约三分之二的 MFU，按上面点明的两个约定。有两条序列时，这一步大约要 1.8 s，略少于两倍长。
 
-## The Throughput-Interactivity Frontier
+## 吞吐量–交互性前沿（The Throughput-Interactivity Frontier）
 :label:`subsec_lm_hw_frontier`
 
-The operator of a decode server controls one number, the batch. Each user
-sees tokens arrive at the rate $u = 1/t$, the *interactivity*, and the GPU
-produces $T_\textrm{gpu} = b/t$ tokens per second, its *throughput*. A
-larger batch raises the second and lowers the first. At what rate is one
-exchanged for the other?
+解码服务器的运营者控制一个数字，批量。每位用户看见词元以速率 $u = 1/t$ 到达，即*交互性*（interactivity），GPU 每秒产出 $T_\textrm{gpu} = b/t$ 个词元，即它的*吞吐量*（throughput）。更大的批量抬高第二个、压低第一个。一个以什么速率换成另一个？
 
-In the bandwidth regime, the only one that we found to matter, a step takes
-$t = (W + b L k_\textrm{KV}) / \beta$. Solving $u = 1/t$ for the batch gives
-$b L k_\textrm{KV} = \beta / u - W$, and multiplying by $u$ we obtain
+在带宽情形——我们发现唯一要紧的那一种——一步要 $t = (W + b L k_\textrm{KV}) / \beta$。对 $u = 1/t$ 解出批量，得到 $b L k_\textrm{KV} = \beta / u - W$，再乘以 $u$，我们得到
 
 $$
 T_\textrm{gpu} \;=\; \frac{\beta - W u}{L k_\textrm{KV}}.
 $$
 :eqlabel:`eq_lm_hw_frontier`
 
-The frontier is a straight line. It reaches $T_\textrm{gpu} = 0$ at
-$u = \beta / W$, the single-stream bound, which no batch exceeds. Its slope
-is $-W / (L k_\textrm{KV})$. For Qwen3-8B at 2,048 tokens of context the
-slope is 50 in magnitude, so a user who accepts one token per second less
-lets the card produce 50 more. The height of the line is proportional to
-$1 / L$: a context four times as long gives a quarter of the throughput at
-the same interactivity. Two things end the line. The compute roof caps it at
-$T_\textrm{gpu} \le P / (2 N_\textrm{act})$, and capacity cuts it at
-$b_\textrm{max}$. The cost of a token is read along the line, since a
-million tokens take $10^6 / T_\textrm{gpu}$ GPU-seconds.
-:citet:`Pope.Douglas.Chowdhery.ea.2023` analyzed the trade between latency
-and cost per token of large models in these terms.
+前沿是一条直线。它在 $u = \beta / W$ 处到达 $T_\textrm{gpu} = 0$，即单流界限，没有任何批量超过它。它的斜率是 $-W / (L k_\textrm{KV})$。对 2,048 个词元上下文的 Qwen3-8B，斜率的大小是 50，因此一位接受每秒少一个词元的用户，让卡多产出 50 个。线的高度与 $1 / L$ 成正比：长四倍的上下文，在同样交互性下给出四分之一的吞吐量。两样东西结束这条线。计算屋顶把它封在 $T_\textrm{gpu} \le P / (2 N_\textrm{act})$，容量在 $b_\textrm{max}$ 处把它切断。一个词元的成本沿着这条线来读，因为一百万个词元要 $10^6 / T_\textrm{gpu}$ 个 GPU 秒。:citet:`Pope.Douglas.Chowdhery.ea.2023` 用这些术语分析了大模型延迟（latency）与每词元成本之间的权衡。
 
 ```{.python .input #workload-hardware-frontier-def}
 %%tab pytorch
@@ -1102,12 +680,7 @@ def gpu_s_per_mtok(self, b, L):
     return 1e6 * self.decode_step(b, L) * self.n_chips / b
 ```
 
-The next cell draws the line for Qwen3-8B on the RTX 4090 under M3 at three
-contexts, each up to its $b_\textrm{max}$, with the interactivity on the
-horizontal axis and the throughput on the vertical one. The measured decode
-points of the grid are the dots. A launch time that is the same at every
-batch acts like additional weight bytes, so the frontier of M3 is still a
-straight line.
+下一个单元格在 M3 下为 RTX 4090 上的 Qwen3-8B 画出这条线，三个上下文，各自到它的 $b_\textrm{max}$，横轴是交互性，纵轴是吞吐量。网格的测得解码点是那些圆点。在每一个批量上都相同的启动时间，作用像额外的权重字节，因此 M3 的前沿仍是一条直线。
 
 ```{.python .input #workload-hardware-frontier}
 %%tab pytorch
@@ -1119,34 +692,15 @@ for L, p in measured.groupby('L'):  # W2: along b, per GPU up, per user down
     assert p.user_tps.is_monotonic_decreasing, L
 ```
 
-Along each series the throughput rises and the interactivity falls with the
-batch, as the cell asserts. The compute roof lies at 8,200 tokens per second
-with the fitted rate, about three times the throughput of the best point
-that the card can hold at 512 tokens, so it caps nothing here. On the ten
-held-out points the step time of the model lies between 7% below and 4%
-above the measurement. That is close. It is not on the line, and the output
-shows where the points leave it.
+沿着每一条系列，吞吐量随批量上升，交互性随批量下降，正如单元格所断言。用拟合速率时，计算屋顶在每秒 8,200 个词元，大约是卡在 512 个词元时装得下的最好点吞吐量的三倍，因此它在这里什么也不封顶。在十个留出点上，模型的步时间落在测量的低 7% 到高 4% 之间。那很接近。它不在线上，输出显示这些点在哪里离开它。
 
-The step from one sequence to two adds between one and a little over two
-milliseconds, about a millisecond more than the cache of the second sequence
-explains. A kernel trace that we took during the build, and that this page
-does not show, gives the cause. At $b = 1$ the library multiplies each
-weight matrix with a vector, in a kernel that reads the weights at the copy
-rate. From $b = 2$ on it switches to a matrix kernel for the tensor cores,
-which splits each product into parts and adds them up afterwards, and which
-reads the same bytes somewhat more slowly. The roofline counts bytes. Which
-kernel reads them is decided by the library.
+从一条序列到两条，加上一到略多于两毫秒，比第二条序列的缓存所能解释的大约多一毫秒。我们在构建期间取过、本页不展示的一份计算核轨迹给出原因。在 $b = 1$ 时，库把每一个权重矩阵与一个向量相乘，用一个以复制速率读权重的计算核。从 $b = 2$ 起，它切换到给张量核心的矩阵计算核，它把每一次乘积拆成若干部分再加起来，并以稍慢一点的速度读同样的字节。屋顶线数字节。哪个计算核读它们，由库决定。
 
-Each further sequence then costs more than the read of its cache: 0.12 ms
-against the model's 0.09 at 512 tokens of context, 0.39 against 0.35 at
-2,048 and 1.49 against 1.39 at 8,192. The excess is largest in relative
-terms at the short context, about 40%, where the measured series bends to
-the left of the line at large batches. We have not measured where it goes.
+随后每多一条序列，代价都多于读它的缓存：在 512 个词元的上下文时 0.12 ms 对照模型的 0.09，在 2,048 时 0.39 对 0.35，在 8,192 时 1.49 对 1.39。超额在相对意义上于短上下文最大，大约 40%，那里测得的系列在大批量时弯到线的左边。我们没有测量它去了哪里。
 
-### Cost along the Line
+### 沿这条线的成本（Cost along the Line）
 
-What does batching do to the cost of a token? The cell evaluates three
-points of the frontier under M3.
+组成批量对一个词元的成本做什么？单元格在 M3 下计算前沿的三个点。
 
 ```{.python .input #workload-hardware-gpu-seconds}
 %%tab pytorch
@@ -1160,54 +714,20 @@ for label, (b, context) in points.items():
     print(f'{label}: {round(cost, -2):,.0f} GPU-seconds per million tokens')
 ```
 
-One interactive user alone on the card costs 20,100 GPU-seconds per million
-tokens, which is five and a half GPU-hours. At the capacity limit of 17
-sequences the same context costs 1,500, a factor of 13, and each stream is
-about a fifth slower. At 512 tokens of context and 64 sequences the cost is
-400. The last section of this chapter turns GPU-seconds into joules and
-dollars.
+卡上独自一位交互用户，每百万词元花费 20,100 个 GPU 秒，即五个半 GPU 小时。在 17 条序列的容量极限上，同样的上下文花费 1,500，13 倍，每一条流大约慢五分之一。在 512 个词元的上下文和 64 条序列时，成本是 400。本章最后一节把 GPU 秒换成焦耳和美元。
 
-## Predictions for Other Chips
+## 对其他芯片的预测（Predictions for Other Chips）
 
-The model was fitted to one card, but its formulas take any row of the chip
-table, and they say which number of a chip each workload presses against.
-Prefill needs $P$ and keeps the arithmetic units busy, while decode leaves
-them idle and needs $\beta$ and $C$. A fleet can therefore give each phase
-its own pool of chips
-:cite:`Patel.Choukse.Zhang.ea.2023,Zhong.Liu.Chen.ea.2024`, an idea to which
-the chapter on serving systems returns.
+模型是对一张卡拟合的，但它的公式接受芯片表的任何一行，它们说出每一项工作负载压在芯片的哪一个数字上。预填充需要 $P$ 并让算术单元忙碌，解码让它们闲着，需要 $\beta$ 和 $C$。因此一个机群可以给每一个阶段它自己的一池芯片 :cite:`Patel.Choukse.Zhang.ea.2023,Zhong.Liu.Chen.ea.2024`，服务系统那一章会回到这个想法。
 
-The frontier adds two statements about decode. The point $u = \beta / W$
-limits what one user can get. On the hardware side only a chip that reads
-its weights faster moves it, which is the case for the SRAM-only parts of
-:numref:`sec_lm_accelerator_design` wherever latency matters more than the
-number of chips. (In software, a step that verifies several drafted tokens
-moves it as well.) At long contexts the line is short, because
-$b_\textrm{max}$ is a handful of sequences. More capacity lengthens it,
-which is the case for parts with very large memory, and so does a smaller
-cache per token (:numref:`sec_kv-cache-reduction`).
+前沿加上关于解码的两句话。点 $u = \beta / W$ 限制一位用户能得到什么。在硬件一侧，只有读自己权重更快的芯片才移动它，这就是 :numref:`sec_lm_accelerator_design` 那些只有 SRAM 的部件的情形，凡是延迟比芯片数目更要紧的地方。（在软件里，一步核对若干起草的词元也移动它。）在长上下文时线很短，因为 $b_\textrm{max}$ 是一小把序列。更多容量把它加长，这就是内存非常大的部件的情形，每个词元更小的缓存也一样（:numref:`sec_kv-cache-reduction`）。
 
-A chip chosen for training, finally, is chosen for its FLOP/s and its
-network links. A dense model that fits one node leaves both largely unused
-in decode. A large mixture of experts served over many nodes does not, since
-its experts exchange tokens over the network at every step
-:cite:`Liu.Feng.Xue.ea.2024`.
+最后，为训练挑选的芯片，是为它的 FLOP/s 和它的网络链路挑选的。装得进一个节点的稠密模型，在解码里让两者大都闲着。跨许多节点服务的大型混合专家则不然，因为它的专家在每一步经网络交换词元 :cite:`Liu.Feng.Xue.ea.2024`。
 
-### A Datasheet Bound and a Public Benchmark
+### 规格表界限与公开基准（A Datasheet Bound and a Public Benchmark）
 :label:`subsec_lm_hw_other_chips`
 
-For a chip that we do not own, `ServingModel` returns a bound from its
-datasheet, with no launches and no fitted factor. How far below such a bound
-does a real serving system run? A public benchmark lets us look.
-[InferenceX](https://github.com/SemiAnalysisAI/InferenceX) of SemiAnalysis
-publishes decode throughput per GPU against interactivity for open models on
-current accelerators. We use a snapshot of its results for DeepSeek-R1-0528,
-a model with the architecture of DeepSeek-V3 :cite:`Liu.Feng.Xue.ea.2024`,
-with 8-bit weights and cache on eight chips, at 45 tokens per second per
-user and a context of about 8,700 tokens. That architecture is a mixture of
-experts with a shared expert and with multi-head latent attention, the
-compressed cache of :numref:`sec_kv-cache-reduction`, and the extra branches
-of `n_params` and `kv_bytes_per_token` exist for it.
+对我们并不拥有的芯片，`ServingModel` 从它的规格表返回一个界限，没有启动，也没有拟合因子。真实的服务系统跑在这样的界限之下多远？一个公开基准让我们看。[InferenceX](https://github.com/SemiAnalysisAI/InferenceX)，SemiAnalysis 的，公布当前加速器上开放模型的每 GPU 解码吞吐量对交互性。我们使用它对 DeepSeek-R1-0528 结果的一份快照，一个有 DeepSeek-V3 架构的模型 :cite:`Liu.Feng.Xue.ea.2024`，在八块芯片上用 8 位权重和缓存，每位用户每秒 45 个词元，上下文大约 8,700 个词元。那个架构是带一个共享专家和多头潜在注意力（multi-head latent attention）的混合专家，即 :numref:`sec_kv-cache-reduction` 的压缩缓存，`n_params` 和 `kv_bytes_per_token` 的额外分支就是为它存在的。
 
 ```{.python .input #workload-hardware-other-chips}
 %%tab pytorch
@@ -1215,35 +735,14 @@ snap = d2l.inferencex_snapshot()
 ranks = d2l.rank_against(snap, specs)
 ```
 
-The snapshot contains two chips of our table at this setting, the H200 and
-the MI355X. Their bounds are 514 and 1,744 tokens per second per GPU, and
-the benchmark measured 85 and 166. The real systems run 6 and 11 times below
-the bound, and we cannot divide the factor between its two sources. The
-bound takes the largest batch that still gives every user 45 tokens per
-second, while the benchmark ran 16 and 32 concurrent requests. And the bound
-knows none of the overheads of a serving system, of which the launches that
-we measured above are only the first.
+快照在这个设定下包含我们表里的两块芯片，H200 和 MI355X。它们的界限是每 GPU 每秒 514 和 1,744 个词元，基准测到 85 和 166。真实系统跑在界限之下 6 倍和 11 倍，我们无法把这个因子在它的两个来源之间划分。界限取仍给每位用户每秒 45 个词元的最大批量，而基准跑了 16 和 32 个并发请求。并且界限不知道服务系统的任何开销，我们上面测得的启动只是其中第一项。
 
-The model does rank the two chips as the benchmark does. That is one pair,
-and the datasheet decides it without any model, since the MI355X leads in
-bandwidth, in capacity and in 8-bit arithmetic alike. A datasheet bound,
-then, is no estimate of a rate, and whether it gives an order we cannot say
-from one pair. Of the other rows, the B200 has a bound and no rank, because
-the snapshot does not contain it at this setting, and the H100 and the RTX
-4090 cannot hold the model on eight chips. The Groq row is weaker than the
-others: it counts the SRAM bandwidth of 3,647 chips and neither their
-arithmetic nor the links between them.
+模型确实像基准那样给两块芯片排序。那是一对，规格表不用任何模型就决定了它，因为 MI355X 在带宽、容量和 8 位算术上都领先。于是，规格表界限不是对速率的估计，它是否给出一个次序，我们无法从一对来说。在其他行里，B200 有界限而没有名次，因为快照在这个设定下不含它，H100 和 RTX 4090 无法在八块芯片上装下这个模型。Groq 那一行比其他的更弱：它数 3,647 块芯片的 SRAM 带宽，既不数它们的算术，也不数它们之间的链路。
 
-### The Grid on an A100
+### A100 上的网格（The Grid on an A100）
 :label:`subsec_lm_hw_workloads_a100`
 
-Everything measured in this section was measured on an RTX 4090. The
-experiments were designed for a data-center card, the A100 PCIe with 40 GB,
-and the cell below is ready to fit the four models to the Qwen3-8B part of
-the grid there, with a training series of two, four and six layers, since
-that card holds more. Its status line says that the run does not exist yet
-(C-T2 is the code of that planned run). Until it does, the A100 column of
-this section remains a datasheet.
+本节测过的一切都是在一张 RTX 4090 上测的。实验是为数据中心卡设计的，40 GB 的 A100 PCIe，下面的单元格已经准备好在那里把四个模型拟合到网格的 Qwen3-8B 部分，训练系列用两层、四层和六层，因为那张卡装得更多。它的状态行说这次运行还不存在（C-T2 是那次计划运行的代码）。在它存在之前，本节的 A100 那一列仍是一张规格表。
 <!-- campaign: lm-hw-a100-workloads-v1 -->
 
 ```{.python .input #workload-hardware-a100-twin}
@@ -1252,182 +751,64 @@ fits_a100 = d2l.fit_workload_models(d2l.hw_campaign_log('a100-workloads'),
                                     chip=a100)
 ```
 
-Here is what we expect, stated so that the run can contradict it. From the
-datasheet: a critical context near 510 tokens; 64 sequences at 2,048 tokens
-of context, so that the two grid points at batches of 32 and 64 that the RTX
-4090 had to cut are measured; a batch-one step of at least 9.9 ms and a
-prefill of 2,048 tokens of at least 95 ms. From the method: a calibrated
-model, with its three factors fitted anew on a third of the A100's points,
-that lands within 15% on the held-out ones, and a datasheet roofline that
-misses by more, because launches do not shrink when a chip gets faster. One
-run of that grid on one A100 PCIe card with 40 GB settles all of it. If the
-calibrated model fails there in the way M0 fails here, the three factors
-were an accident of one card, and calibrating in these four steps is not a
-method.
+下面是我们的预期，写出来是为了让那次运行能够反驳它。从规格表：临界上下文靠近 510 个词元；2,048 个词元上下文时 64 条序列，好让 RTX 4090 不得不切掉的批量 32 和 64 的两个网格点被测到；批量为一的一步至少 9.9 ms，2,048 个词元的预填充至少 95 ms。从方法：一个校准过的模型，它的三个因子在 A100 的三分之一点上重新拟合，在留出点上落到 15% 以内，以及一个差得更多的规格表屋顶线，因为芯片变快时启动并不缩小。在一张 40 GB 的 A100 PCIe 卡上跑一次那张网格，裁定这一切。若校准过的模型在那里以 M0 在这里失败的方式失败，那三个因子就是一张卡的偶然，用这四步来校准就不是一个方法。
 <!-- campaign: lm-hw-a100-workloads-v1 -->
 
-Twice in this section the bytes did not fit. Capacity stopped the decode
-batch long before compute could, and the training state of an 8B model
-exceeded the card several times over. A server has far more memory than its
-GPUs, only slower and farther away. Which bytes may live there without
-stalling the chip is the question of :numref:`sec_lm_memory_tiers`.
+本节有两次字节装不下。容量在计算能够之前很久就停住了解码批量，一个 8B 模型的训练状态超过这张卡好几倍。一台服务器的内存远多于它的 GPU，只是更慢、更远。哪些字节可以住在那里而不让芯片停顿，是 :numref:`sec_lm_memory_tiers` 的问题。
 
-## Summary
+## 小结
 
-Training, prefill and decode use the same chip and are bound by different
-numbers of its datasheet: training by capacity and FLOP/s, prefill by
-FLOP/s, and decode by bandwidth until capacity stops it. The time of a
-decode step is the larger of an arithmetic term and a memory term under a
-capacity constraint, :eqref:`eq_lm_hw_decode_step`. From it follow the batch
-at which decode would turn compute-bound, which at zero context is the ridge
-point, and the critical context, a few hundred tokens for Qwen3-8B, beyond
-which it never does. A mixture of experts separates the bytes held, the
-bytes read and the parameters multiplied, and its bytes per step grow with
-the batch, more slowly for a real router than for uniform routing. Against
-measurements on one RTX 4090 a datasheet roofline misses by a quarter to a
-third in the median; measured rates help only decode, measured launch costs
-help every workload, and three fitted factors bring the median error on
-held-out points to 3% for training and decode and 9% for prefill. In the
-bandwidth regime the throughput per GPU against the tokens per second per
-user is a straight line, along which batching lowers the cost of a token by
-an order of magnitude, and the measured points lie within a few percent of
-it.
+训练、预填充和解码使用同一块芯片，并被它规格表的不同数字约束：训练受容量和 FLOP/s，预填充受 FLOP/s，解码受带宽，直到容量停住它。一次解码步的时间，是算术项和内存项里较大的那个，并受容量约束，:eqref:`eq_lm_hw_decode_step`。由此得出解码会变成计算受限的批量——在零上下文时就是脊点——以及临界上下文，对 Qwen3-8B 是几百个词元，超过它就永远不会。混合专家把持有的字节、所读的字节和被乘的参数分开，它每步的字节随批量增长，对真实路由器比对均匀路由更慢。对照一张 RTX 4090 上的测量，规格表屋顶线在中位数上差四分之一到三分之一；测得的速率只帮解码，测得的启动代价帮每一项工作负载，三个拟合因子把留出点上的中位误差带到训练和解码的 3%、预填充的 9%。在带宽情形里，每 GPU 的吞吐量对每位用户每秒的词元是一条直线，沿着它，组成批量把一个词元的成本降低一个数量级，测得的点落在它的几个百分点以内。
 
-## Exercises
+## 练习
 
-1. **The decode limits of a mixture of experts.** In
-   :eqref:`eq_lm_hw_decode_step`, let the weight bytes that a step reads
-   depend on the batch, $W(b)$.
-    1. Write $W(b)$ under uniform routing for a model with $W_s$ bytes
-       outside its experts and $n_\textrm{moe}$ layers of $E$ experts of
-       $W_e$ bytes each, of which a token uses $K$. What are its values at
-       $b = 1$ and for $b \to \infty$?
-    1. Show that $L_\textrm{crit}$ keeps the form of
-       :eqref:`eq_lm_hw_l_crit` with the active parameters in the
-       numerator. Compute it for Qwen3-30B-A3B on the RTX 4090 with
-       `d2l.ServingModel(cfg_moe, chip)`, compare it with the 626 tokens of
-       Qwen3-8B, and explain the difference from the two models' counts.
-    1. The method `b_star` uses the bytes read at $b = 1$. For a context
-       below $L_\textrm{crit}$, find the batch at which the two terms of
-       :eqref:`eq_lm_hw_decode_step` are equal numerically, once with
-       uniform coverage and once with `cov.coverage`. By what factor is the
-       value of `b_star` too small, and why does the measured router give
-       the smaller $b^*$ of the two? (`cov.coverage` holds its value beyond
-       the largest batch that was drawn, 256 sequences of prose. Say what
-       that assumes about the router.)
+1. **混合专家的解码极限。** 在 :eqref:`eq_lm_hw_decode_step` 里，让一步所读的权重字节依赖于批量，$W(b)$。
+    1. 对一个专家之外有 $W_s$ 字节、有 $n_\textrm{moe}$ 层、每层 $E$ 个各 $W_e$ 字节的专家、一个词元使用其中 $K$ 个的模型，在均匀路由下写出 $W(b)$。它在 $b = 1$ 和 $b \to \infty$ 时的值是多少？
+    1. 证明 $L_\textrm{crit}$ 保持 :eqref:`eq_lm_hw_l_crit` 的形式，分子是激活参数。用 `d2l.ServingModel(cfg_moe, chip)` 为 RTX 4090 上的 Qwen3-30B-A3B 计算它，与 Qwen3-8B 的 626 个词元相比较，并从两个模型的计数解释差别。
+    1. 方法 `b_star` 使用 $b = 1$ 时所读的字节。对低于 $L_\textrm{crit}$ 的上下文，找出 :eqref:`eq_lm_hw_decode_step` 两项数值相等的批量，一次用均匀覆盖，一次用 `cov.coverage`。`b_star` 的值小了多少倍，为什么测得的路由器给出两者里较小的 $b^*$？（`cov.coverage` 在抽取过的最大批量——256 条散文序列——之外保持它的值。说出那对路由器假定了什么。）
    :exlabel:`ex_lm_hw_work-moe-limits`
 
-1. **The crossover prompt length.**
-    1. How does $n_\times$ change when the width of a model doubles while
-       its depth and its attention heads stay the same? Compute
-       $n_\times$ for Qwen3-0.6B with
-       `d2l.ServingModel(cfg_06b, chip).prefill_crossover()`. Which prompt
-       lengths of this section's grid lie beyond it?
-    1. What share of the FLOPs of a prompt of 16,384 tokens is attention,
-       for Qwen3-8B and for Qwen3-0.6B? The fitted factor
-       $\eta_\textrm{compute}$ is one number for both kinds of arithmetic.
-       What do you expect of its predictions for the long prompts of the
-       small model, and what did the text report?
-    1. Below which prompt length is a prefill of Qwen3-8B on the RTX 4090
-       bound by bandwidth in `prefill_time`? Express the answer through
-       the ridge point.
+1. **交叉提示长度。**
+    1. 当模型的宽度加倍、深度和注意力头保持不变时，$n_\times$ 怎样变？用 `d2l.ServingModel(cfg_06b, chip).prefill_crossover()` 为 Qwen3-0.6B 计算 $n_\times$。本节网格的哪些提示长度落在它之外？
+    1. 对 Qwen3-8B 和 Qwen3-0.6B，一段 16,384 个词元的提示的浮点运算里，注意力占多大份额？拟合因子 $\eta_\textrm{compute}$ 对两种算术是一个数字。你对它给小模型长提示的预测有什么预期，正文报告了什么？
+    1. 在哪个提示长度以下，RTX 4090 上 Qwen3-8B 的一次预填充在 `prefill_time` 里受带宽约束？用脊点表达这个答案。
    :exlabel:`ex_lm_hw_work-crossover`
 
-1. **The frontier by hand.** Use the datasheet of the RTX 4090
-   ($\beta = 1{,}008$ GB/s, $\mu C = 21.6$ GB) and, for Qwen3-8B, 16.4 GB
-   of weights held, 15.1 GB read and $k_\textrm{KV} = 144$ KiB.
-    1. At $L = 2{,}048$, compute the point where the line reaches
-       $T_\textrm{gpu} = 0$, its slope, $b_\textrm{max}$, and the
-       interactivity and throughput at $b_\textrm{max}$.
-    1. Compute the GPU-seconds per million tokens at $b = 1$ and at
-       $b_\textrm{max}$. The fitted model printed 20,100 and 1,500. Which
-       terms of M1 to M3 account for the difference?
-    1. Show that a launch time $t_\ell$ that does not depend on the batch
-       leaves the frontier a straight line, and give its new slope and the
-       point where it reaches zero.
-    1. A service promises every user at least $u_0$ tokens per second. Show
-       that the promise and the capacity both limit the bytes of cache,
-       $b L k_\textrm{KV}$, by amounts that do not depend on $L$, so that
-       the same one of them binds at every context. At which $u_0$ do they
-       switch? Give the cheapest operating point at 2,048 and at 8,192
-       tokens of context for $u_0 = 40$ and for $u_0 = 60$.
+1. **手算前沿。** 使用 RTX 4090 的规格表（$\beta = 1{,}008$ GB/s，$\mu C = 21.6$ GB），以及对 Qwen3-8B，持有的 16.4 GB 权重、所读的 15.1 GB，以及 $k_\textrm{KV} = 144$ KiB。
+    1. 在 $L = 2{,}048$ 时，计算线到达 $T_\textrm{gpu} = 0$ 的点、它的斜率、$b_\textrm{max}$，以及在 $b_\textrm{max}$ 处的交互性和吞吐量。
+    1. 计算 $b = 1$ 和 $b_\textrm{max}$ 时每百万词元的 GPU 秒。拟合过的模型印出 20,100 和 1,500。M1 到 M3 的哪些项解释这个差别？
+    1. 证明不依赖于批量的启动时间 $t_\ell$ 让前沿仍是一条直线，并给出它的新斜率和它到达零的点。
+    1. 一项服务承诺每位用户至少每秒 $u_0$ 个词元。证明这个承诺和容量都限制缓存的字节 $b L k_\textrm{KV}$，限制的量不依赖于 $L$，因此在每一个上下文上都是同一个在约束。它们在哪个 $u_0$ 切换？对 $u_0 = 40$ 和 $u_0 = 60$，给出 2,048 和 8,192 个词元上下文时最便宜的运行点。
    :exlabel:`ex_lm_hw_work-frontier`
 
-1. **The full-depth training step.** The truncated series gave 22.9 ms per
-   layer plus 118 ms for one sequence of 2,048 tokens.
-    1. The text estimated the MFU of the extrapolated 36-layer step as
-       about two thirds. Compute it with
-       `d2l.TrainStepModel(cfg_8b, chip).mfu`. Recompute it against
-       $P_\textrm{eff}$, and with causal attention counted in full
-       (`d2l.mfu` takes the convention as an argument). Which of the three
-       would you report, and what would you write next to it?
-    1. The model has 8.2 billion parameters. At the measured copy rate,
-       how long does AdamW's traffic of 14 bytes per parameter take, and
-       how long the loss's 40 bytes per logit? Which share of the 0.94 s
-       is each? Propose one change to the training step that shrinks the
-       larger of the two.
-    1. Repeat the estimate of the step for the mixed recipe, whose
-       optimizer moves 28 bytes per parameter. How many cards of 40 GB
-       would have to share its state at $\mu = 0.9$, before any
-       activations, and which traffic does the step then gain that one
-       card did not have?
+1. **全深度训练步。** 截断系列对一条 2,048 个词元的序列给出每层 22.9 ms 加上 118 ms。
+    1. 正文把外推的 36 层一步的 MFU 估计为大约三分之二。用 `d2l.TrainStepModel(cfg_8b, chip).mfu` 计算它。对照 $P_\textrm{eff}$ 再算一次，并把因果注意力按全部计（`d2l.mfu` 把约定作为参数）。三者里你会报告哪一个，你会在旁边写什么？
+    1. 模型有 82 亿参数。在测得的复制速率下，AdamW 每个参数 14 字节的访存量要多久，损失每个 logit 40 字节的要多久？各自占 0.94 s 的多大份额？提出对训练步的一处改动，缩小两者里较大的那个。
+    1. 对混合配方重复这一步的估计，它的优化器每个参数搬 28 字节。在 $\mu = 0.9$ 下，在任何激活之前，多少张 40 GB 的卡必须共享它的状态，这一步于是获得一张卡所没有的哪些访存量？
    :exlabel:`ex_lm_hw_work-train-step`
 
-1. [code] **The growth of the cache.** Build
-   `d2l.hw_random_model('Qwen/Qwen3-0.6B')` and, for a fixed batch,
-   allocate `d2l.hw_static_cache(model, b, L)` for several $L$ between 512
-   and 8,192.
-    1. Record `torch.cuda.memory_allocated()` after each allocation, fit a
-       line in $L$, and compare its slope with $b\, k_\textrm{KV}$ from
-       `kv_bytes_per_token`.
-    1. Run `d2l.hw_decode_bench` at each $L$ and fit the step time against
-       $L$. What bandwidth does the slope correspond to, and how does it
-       compare with the copy rate of your card?
-    1. What is in the intercept of each of the two fits?
+1. [code] **缓存的增长。** 构建 `d2l.hw_random_model('Qwen/Qwen3-0.6B')`，并对固定批量，为 512 到 8,192 之间的若干 $L$ 分配 `d2l.hw_static_cache(model, b, L)`。
+    1. 在每次分配之后记录 `torch.cuda.memory_allocated()`，对 $L$ 拟合一条线，并把它的斜率与来自 `kv_bytes_per_token` 的 $b\, k_\textrm{KV}$ 相比较。
+    1. 在每个 $L$ 上跑 `d2l.hw_decode_bench`，并对 $L$ 拟合步时间。斜率对应什么带宽，它与你的卡的复制速率相比如何？
+    1. 两个拟合各自的截距里是什么？
    :exlabel:`ex_lm_hw_work-cache-growth`
 
-1. [code] **Eager decode and the launch gap.** For Qwen3-0.6B with random
-   weights at $L = 2{,}048$, time `d2l.hw_eager_decode` and
-   `d2l.hw_decode_bench` at batches of 1, 8 and 32.
-    1. Is the difference between the two constant in the batch? What does
-       your answer say about where the time goes?
-    1. Divide the difference by the number of kernels of a step
-       (`d2l.hf_step_kernels` counts them) and compare the result with the
-       host time per call of :numref:`tab_rules_of_thumb` and with
-       $\alpha_k$.
-    1. From the 2,189 kernels of Qwen3-8B and your host time per call,
-       predict the eager step of Qwen3-8B at batch one, and compare it with
-       the factor of two that the grid printed.
+1. [code] **即时解码与启动差距。** 对随机权重、$L = 2{,}048$ 的 Qwen3-0.6B，在批量 1、8 和 32 上给 `d2l.hw_eager_decode` 和 `d2l.hw_decode_bench` 计时。
+    1. 两者的差别在批量上是常数吗？你的答案对时间去了哪里说明什么？
+    1. 把差别除以一步的计算核数（`d2l.hf_step_kernels` 数它们），并把结果与 :numref:`tab_rules_of_thumb` 的每次调用主机时间以及 $\alpha_k$ 相比较。
+    1. 从 Qwen3-8B 的 2,189 个计算核和你的每次调用主机时间，预测批量为一时 Qwen3-8B 的即时步，并与网格印出的两倍因子相比较。
    :exlabel:`ex_lm_hw_work-eager`
 
-1. [code] **Conventions of a FLOP count.** Run a forward pass of a small
-   causal model under `torch.utils.flop_counter.FlopCounterMode`, once with
-   a short sequence and once with one that is eight times as long.
-    1. Does the counter include the attention scores? Does it halve them
-       for a causal mask? Decide both from how the count grows with the
-       sequence length.
-    1. Compare the count with `d2l.flops_per_token(cfg, T=s)` with and
-       without `causal_half=True`, and with $2N$.
-    1. By how much do the conventions differ for Qwen3-8B at sequences of
-       4,096 and of 32,768 tokens? Write one sentence that would make an
-       MFU you publish reproducible.
+1. [code] **浮点运算计数的约定。** 在 `torch.utils.flop_counter.FlopCounterMode` 下跑一个小的因果模型的前向传播，一次用短序列，一次用长八倍的序列。
+    1. 计数器包含注意力得分吗？它对因果掩码把它们减半吗？从计数如何随序列长度增长来判断两者。
+    1. 把计数与带和不带 `causal_half=True` 的 `d2l.flops_per_token(cfg, T=s)` 相比较，并与 $2N$ 相比较。
+    1. 对 Qwen3-8B，在 4,096 和 32,768 个词元的序列上，这些约定相差多少？写一句能让你发表的 MFU 可复现的话。
    :exlabel:`ex_lm_hw_work-flop-conventions`
 
-1. **A cache a tenth the size.** Build
-   `d2l.ServingModel(cfg_8b, chip, kv_bytes_override=k // 10)` with $k$ the
-   bytes per token of Qwen3-8B.
-    1. Recompute $L_\textrm{crit}$, $b_\textrm{max}$ and the frontier at
-       the three contexts of this section. Which of the three features of
-       the line move: the point where it reaches zero, its slope, or its
-       end?
-    1. At which contexts does $b^*$ now come before $b_\textrm{max}$ on the
-       RTX 4090, so that the compute roof caps the line? What does the cost
-       per million tokens become there?
-    1. A compressed cache has to be expanded before attention can use it,
-       which raises attention's FLOPs per byte read. Extend `decode_terms`
-       by an attention term with an intensity that you choose, and find the
-       intensity at which the term changes your answers to the first two
-       parts.
+1. **小十分之一的缓存。** 用 $k$ 为 Qwen3-8B 每个词元的字节，构建 `d2l.ServingModel(cfg_8b, chip, kv_bytes_override=k // 10)`。
+    1. 在本节的三个上下文上重新计算 $L_\textrm{crit}$、$b_\textrm{max}$ 和前沿。线的三个特征里哪些移动：它到达零的点、它的斜率，还是它的终点？
+    1. 在哪些上下文上，$b^*$ 现在在 RTX 4090 上先于 $b_\textrm{max}$ 到来，从而计算屋顶封住这条线？那里每百万词元的成本变成多少？
+    1. 压缩缓存必须在注意力能用它之前展开，这抬高注意力每读一字节的浮点运算。用你选择的一个强度，给 `decode_terms` 加上一项注意力，并找出使这一项改变你对前两部分答案的那个强度。
    :exlabel:`ex_lm_hw_work-small-cache`
 
 <!-- slides -->
@@ -1436,187 +817,156 @@ it.
 ::: {.cover}
 [Dive into Deep Learning · §22.3]{.kicker}
 
-Training, Prefill and Decode Workloads<br>**requirements · the decode step · compute-bound batch · critical context · expert coverage · calibration · the frontier**
+训练、预填充与解码工作负载<br>**要求 · 解码步 · 计算受限批量 · 临界上下文 · 专家覆盖 · 校准 · 前沿**
 :::
 :::
 
-::: {.slide title="Idle at Batch One, Full Long before the Ridge"}
-[The question]{.kicker}
+::: {.slide title="批量为一时闲着，脊点之前很久就满了"}
+[问题]{.kicker}
 
-An RTX 4090 performs 164 FLOPs in the time it reads one byte, its ridge
-point, and one weight matrix turns compute-bound between a batch of 128 and
-256. Can a decode server collect 164 users and run Qwen3-8B at the compute
-roof?
+一张 RTX 4090 在读一个字节的时间里做 164 次浮点运算，这是它的脊点，一个权重矩阵在批量 128 和 256 之间变成计算受限。解码服务器能收集 164 位用户，并让 Qwen3-8B 跑在计算屋顶上吗？
 
 @!workload-hardware-opening
 
 ::: {.d2l-note}
-With one user the matrix units work for 0.6% of a step. With 8,192 tokens of
-context only four users fit. Which datasheet number binds each workload?
+只有一位用户时，矩阵单元在一步里工作 0.6%。有 8,192 个词元的上下文时，只装得下四位用户。规格表的哪一个数字约束每一项工作负载？
 :::
 :::
 
-::: {.slide title="Three Workloads Read Three Datasheet Numbers"}
-[The idea]{.kicker}
+::: {.slide title="三项工作负载读三个规格表数字"}
+[想法]{.kicker}
 
-Training, prefill and decode sit on different sides of the ridge and fill
-memory in different ways, so each is bound by a different number of one chip.
+训练、预填充和解码坐在脊点的不同侧，并以不同方式填满内存，因此各自被一块芯片的不同数字约束。
 
-| workload | one step | bound by | Qwen3-8B on an RTX 4090 |
+| 工作负载 | 一步 | 受什么约束 | RTX 4090 上的 Qwen3-8B |
 |---|---|---|---|
-| training | $6N$ FLOPs per token; 8 or 16 bytes of state per parameter | capacity $C$, then $P$ | 65.5 GB of state for a 24 GB card |
-| prefill | 2 FLOPs per matrix parameter of the layers, for every prompt token | $P$ | at least 180 ms for 2,048 tokens |
-| decode | reads the weights and every sequence's cache | $\beta$, then $C$ | at least 15.3 ms per token for one user |
+| 训练 | 每个词元 $6N$ 次浮点运算；每个参数 8 或 16 字节状态 | 容量 $C$，然后 $P$ | 24 GB 卡上 65.5 GB 状态 |
+| 预填充 | 对每一个提示词元，各层每个矩阵参数 2 次浮点运算 | $P$ | 2,048 个词元至少 180 ms |
+| 解码 | 读权重和每一条序列的缓存 | $\beta$，然后 $C$ | 一位用户每个词元至少 15.3 ms |
 :::
 
-::: {.slide title="Counts from a Configuration"}
-[Parameters and bytes]{.kicker}
+::: {.slide title="从配置数出来的计数"}
+[参数与字节]{.kicker}
 
-Every requirement is counted from the shapes in a model's configuration. No
-weights are needed.
+每一项要求都从模型配置里的形状数出来。不需要权重。
 
-| count | meaning | Qwen3-8B, bf16 |
+| 计数 | 含义 | Qwen3-8B，bf16 |
 |---|---|---|
-| weights held | every parameter | 8.2 billion, 16.4 GB |
-| $N_\textrm{act}$ | parameters a token is multiplied with: the active ones less the embedding table, which is a lookup | 7.6 billion |
-| $W$ | weight bytes a decode step reads: all but the embedding table | 15.1 GB |
-| $N_\textrm{body}$ | $N_\textrm{act}$ less the output head: the products of a prefill | 6.95 billion |
-| $k_\textrm{KV}$ | $2\, n_\textrm{layers} H_\textrm{kv} d_h b_\textrm{el}$ bytes of cache per token, at $b_\textrm{el}$ bytes per number | 144 KiB |
-| $\mu C$ | usable memory, $\mu = 0.9$ | 21.6 GB of 24 GB |
+| 持有的权重 | 每一个参数 | 82 亿，16.4 GB |
+| $N_\textrm{act}$ | 一个词元被乘上的参数：激活的那些减去嵌入表，嵌入表是一次查找 | 76 亿 |
+| $W$ | 一次解码步所读的权重字节：除嵌入表以外的全部 | 15.1 GB |
+| $N_\textrm{body}$ | $N_\textrm{act}$ 减去输出头：一次预填充的乘积 | 69.5 亿 |
+| $k_\textrm{KV}$ | 每个词元 $2\, n_\textrm{layers} H_\textrm{kv} d_h b_\textrm{el}$ 字节缓存，每个数 $b_\textrm{el}$ 字节 | 144 KiB |
+| $\mu C$ | 可用内存，$\mu = 0.9$ | 24 GB 里的 21.6 GB |
 :::
 
-::: {.slide title="Prefill: a Linear Term and a Late Quadratic One"}
-[Prefill]{.kicker}
+::: {.slide title="预填充：一项线性的和一项来得晚的二次的"}
+[预填充]{.kicker}
 
-A prompt of $n$ tokens passes through the model once:
+一段 $n$ 个词元的提示穿过模型一次：
 
 $$F_\textrm{prefill}(n) = 2 N_\textrm{body}\, n + 2\, n_\textrm{layers} H d_h\, n^2 + 2 V d$$
 
-- **Matrix products, causal attention, the head once.** A causal mask halves
-  the $4 n^2 d_h$ FLOPs per head.
-- **Crossover** at $n_\times = N_\textrm{body} / (n_\textrm{layers} H d_h)$:
-  47,000 tokens for Qwen3-8B. Far below it, time is nearly proportional to
-  the prompt.
-- **About $n$ FLOPs per byte of weights:** prefill sits on the compute roof
-  and needs FLOP/s, not bandwidth.
+- **矩阵乘积、因果注意力、头一次。** 因果掩码把每个头的 $4 n^2 d_h$ 次浮点运算减半。
+- **交叉**在 $n_\times = N_\textrm{body} / (n_\textrm{layers} H d_h)$：对 Qwen3-8B 是 47,000 个词元。远在它之下，时间几乎与提示成正比。
+- **权重每字节约 $n$ 次浮点运算：** 预填充坐在计算屋顶上，需要 FLOP/s，不需要带宽。
 
 ::: {.d2l-note}
-We time the forward pass up to the last position's logits, the prefill
-time. A service's time to first token adds tokenization and queueing.
+我们给前向传播计时，直到最后一个位置的 logit，即预填充时间。一项服务的首词元时间还要加上分词和排队。
 :::
 :::
 
-::: {.slide title="Training: FLOPs, State and Memory Traffic"}
-[Training]{.kicker}
+::: {.slide title="训练：浮点运算、状态与访存量"}
+[训练]{.kicker}
 
-Training needs $P$, $\beta$ and $C$ at once, and the network once the state
-is spread over several chips. Pure bf16 and the mixed recipe are different
-algorithms: a bf16 weight loses updates far below 1% of its size.
+训练同时需要 $P$、$\beta$ 和 $C$，状态摊到几块芯片上之后还需要网络。纯 bf16 和混合配方是不同的算法：一个 bf16 权重会丢掉远低于自身 1% 的更新。
 
-| term | count | Qwen3-8B |
+| 项 | 计数 | Qwen3-8B |
 |---|---|---|
-| FLOPs | $6N$ per token plus attention | 50 GFLOP per token at 4,096 tokens |
-| state, pure bf16 | 8 bytes per parameter | 65.5 GB |
-| state, mixed precision | 16 bytes per parameter: bf16 weights and gradients, fp32 master weights and moments | 131 GB |
-| optimizer traffic, at $\beta$ | 14 or 28 bytes per parameter per step | elementwise: no tensor cores |
-| loss traffic, at $\beta$ | 40 bytes per fp32 logit by count; timed alone, the loss moves more | 6 MB per token, 12 GB per 2,048 tokens |
-| gradients over the network | $2N$ bytes, moved about twice per replica | on several chips only |
+| 浮点运算 | 每个词元 $6N$ 加上注意力 | 4,096 个词元时每个词元 50 GFLOP |
+| 状态，纯 bf16 | 每个参数 8 字节 | 65.5 GB |
+| 状态，混合精度 | 每个参数 16 字节：bf16 权重和梯度，fp32 主权重和矩 | 131 GB |
+| 优化器访存量，以 $\beta$ 计 | 每步每个参数 14 或 28 字节 | 逐元素：没有张量核心 |
+| 损失访存量，以 $\beta$ 计 | 按计数每个 fp32 logit 40 字节；单独计时，损失搬得更多 | 每个词元 6 MB，2,048 个词元 12 GB |
+| 经网络的梯度 | $2N$ 字节，每份副本大约搬两次 | 只在多块芯片上 |
 :::
 
-::: {.slide title="Requirements of Qwen3-8B on Two Chips"}
-[Two datasheets]{.kicker}
+::: {.slide title="两块芯片上 Qwen3-8B 的要求"}
+[两张规格表]{.kicker}
 
-The RTX 4090 is the card we measure. The A100 column is computed from a
-quoted datasheet.
+RTX 4090 是我们测量的卡。A100 那一列从引述的规格表算出。
 
 @!workload-hardware-cards
 
 ::: {.d2l-note}
-The training state fits neither card. Prefill follows the bf16 peaks, 165 and
-312 TFLOP/s. Decode at batch one follows the bandwidths.
+训练状态两张卡都装不下。预填充跟着 bf16 峰值走，165 和 312 TFLOP/s。批量为一的解码跟着带宽走。
 :::
 :::
 
-::: {.slide title="The Decode Step: Slower of Arithmetic and Memory"}
-[The model]{.kicker}
+::: {.slide title="解码步：算术与内存里较慢的那个"}
+[模型]{.kicker}
 
-One step produces one token for each of $b$ sequences with $L$ tokens of
-context:
+一步为 $b$ 条各有 $L$ 个词元上下文的序列各自产出一个词元：
 
 $$t(b, L) = \max\left(\frac{2 N_\textrm{act}\, b}{P},\; \frac{W + b L k_\textrm{KV}}{\beta}\right) \quad\textrm{subject to}\quad W + b L k_\textrm{KV} \le \mu C$$
 
-- **Arithmetic:** $b$ tokens times the matrix parameters.
-- **Memory:** the weights once, $W$ bytes whatever the batch, and each
-  sequence's own cache.
-- **The wall:** what is read must also fit. (The card holds 16.4 GB of
-  weights and a step reads 15.1 GB. The formula writes $W$ for both.)
+- **算术：** $b$ 个词元乘以矩阵参数。
+- **内存：** 权重一次，$W$ 字节，无论批量多大，以及每一条序列自己的缓存。
+- **墙：** 所读的也必须装得下。（卡持有 16.4 GB 权重，一步读 15.1 GB。公式对两者都写成 $W$。）
 
 ::: {.d2l-note .rule}
-At $b = 1$ this is the single-stream bound, bytes per token over $\beta$:
-15.3 ms for Qwen3-8B with 2,048 tokens of context on an RTX 4090.
+在 $b = 1$ 时这就是单流界限，每个词元的字节除以 $\beta$：RTX 4090 上 2,048 个词元上下文的 Qwen3-8B 为 15.3 ms。
 :::
 :::
 
-::: {.slide title="Two Kinds of Memory-Bound Decode"}
-[A pitfall]{.kicker}
+::: {.slide title="两种内存受限的解码"}
+[易错处]{.kicker}
 
-"Decode is memory-bound" is true and means two things. Attention's own
-arithmetic can be left out: each cached number meets the $g$ query heads of
-its group in one multiply-add, $2g / b_\textrm{el}$ FLOPs per byte of cache,
-4 for Qwen3-8B against a ridge of 164.
+“解码是内存受限的”是真的，并且意味着两件事。注意力自己的算术可以省掉：每一个缓存的数与它那一组的 $g$ 个查询头在一次乘加里相遇，每字节缓存 $2g / b_\textrm{el}$ 次浮点运算，对 Qwen3-8B 是 4，对照 164 的脊点。
 
-| | small batch | long context |
+| | 小批量 | 长上下文 |
 |---|---|---|
-| bytes that dominate | the weights, $W$ | the caches, $b L k_\textrm{KV}$ |
-| shared by the batch | yes: one read serves every sequence | no: each sequence reads its own |
-| cost per token when a user joins | falls | stays |
+| 占主导的字节 | 权重，$W$ | 缓存，$b L k_\textrm{KV}$ |
+| 被批量共享 | 是：一次读取服务每一条序列 | 否：每一条序列读自己的 |
+| 加入一位用户时每个词元的成本 | 下降 | 不变 |
 :::
 
-::: {.slide title="The Compute-Bound Batch Is the Ridge in Sequences"}
-[Batch and context limits]{.kicker}
+::: {.slide title="计算受限批量就是以序列计的脊点"}
+[批量与上下文极限]{.kicker}
 
-Set the two terms equal and solve for $b$, with the ridge point $R = P / \beta$:
+令两项相等并对 $b$ 求解，用脊点 $R = P / \beta$：
 
 $$b^* = \frac{W}{2 N_\textrm{act} / R - L k_\textrm{KV}}$$
 
-- $2 N_\textrm{act} / R$ is a budget: the bytes memory delivers while the
-  matrix units work on one token. Each sequence spends $L k_\textrm{KV}$ of it
-  on its cache, and the leftovers of $b^*$ sequences add up to $W$.
-- No context and bf16 weights: $W = 2 N_\textrm{act}$, so $b^* = R$.
-- Nothing is left over beyond the critical context:
+- $2 N_\textrm{act} / R$ 是一份预算：矩阵单元在一个词元上工作时内存交出的字节。每一条序列把它的 $L k_\textrm{KV}$ 花在自己的缓存上，$b^*$ 条序列剩下的加起来等于 $W$。
+- 没有上下文、bf16 权重：$W = 2 N_\textrm{act}$，因此 $b^* = R$。
+- 超过临界上下文，什么也不剩下：
 
 $$L_\textrm{crit} = \frac{2 N_\textrm{act}}{R\, k_\textrm{KV}}$$
 
 ::: {.d2l-note .rule}
-Qwen3-8B on an RTX 4090: 15.1 GB / 164 = 92 MB per sequence, 144 KiB per
-token, so the budget is spent after about 630 tokens.
+RTX 4090 上的 Qwen3-8B：15.1 GB / 164 = 每条序列 92 MB，每个词元 144 KiB，因此预算在大约 630 个词元之后花完。
 :::
 :::
 
-::: {.slide title="Capacity Binds before Compute" layout="tall-output"}
-[Limits from the datasheets]{.kicker}
+::: {.slide title="容量在计算之前约束" layout="tall-output"}
+[来自规格表的极限]{.kicker}
 
 @!workload-hardware-decode-limits
 
 ::: {.d2l-note}
-At 512 tokens the RTX 4090 would turn compute-bound at a batch of 898 and
-holds 69. With one new token per sequence and step, decode is bound by
-bandwidth until it is stopped by capacity.
+在 512 个词元时，RTX 4090 会在批量 898 变成计算受限，而它装得下 69。每条序列每步一个新词元时，解码受带宽约束，直到被容量停住。
 :::
 :::
 
-::: {.slide title="Mixtures of Experts: Bytes Grow with the Batch"}
-[Expert coverage]{.kicker}
+::: {.slide title="混合专家：字节随批量增长"}
+[专家覆盖]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Total parameters set capacity, active ones the FLOPs. The bytes of a step
-  lie between and grow with the batch.
-- Uniform routing of $b$ tokens touches, per layer,
-  $$E\,\bigl(1 - (1 - K/E)^b\bigr)$$
-  experts: half of 128 at $b \approx 11$ for $K = 8$.
-- The router of Qwen3-30B-A3B on real text touches fewer: 0.8 (prose) and
-  0.65 (code) of the uniform count at $b = 8$, about 0.7 and 0.6 at 64.
+- 总参数决定容量，激活的决定浮点运算。一步的字节落在两者之间，并随批量增长。
+- $b$ 个词元的均匀路由，每层碰到 $$E\,\bigl(1 - (1 - K/E)^b\bigr)$$ 个专家：对 $K = 8$，在 $b \approx 11$ 时是 128 的一半。
+- Qwen3-30B-A3B 在真实文本上的路由器碰到得更少：在 $b = 8$ 时是均匀计数的 0.8（散文）和 0.65（代码），在 64 时大约 0.7 和 0.6。
 :::
 
 ::: {.col .fig}
@@ -1625,121 +975,99 @@ bandwidth until it is stopped by capacity.
 :::
 :::
 
-::: {.slide title="Bytes per Step with the Measured Router"}
-[Qwen3-30B-A3B, 61 GB of weights]{.kicker}
+::: {.slide title="用测得路由器的每步字节"}
+[Qwen3-30B-A3B，61 GB 权重]{.kicker}
 
-Bytes read and predicted step time at 2,048 tokens of context, with uniform
-routing and with the measured coverage of prose.
+2,048 个词元上下文时的所读字节和预言步时间，用均匀路由和测得的散文覆盖。
 
 @!workload-hardware-moe-bytes
 
 ::: {.d2l-note}
-One stream reads 6.1 GB, less than half of what the dense Qwen3-8B reads. At
-a batch of 64 a step reads 42 GB where the formula says 60, a quarter of the
-step saved. The times apply one RTX 4090's datasheet bandwidth to these
-bytes. They are not measurements, and the card could not hold the model.
+一条流读 6.1 GB，不到稠密 Qwen3-8B 所读的一半。在批量 64 时，一步读 42 GB，公式说 60，省下四分之一的一步。这些时间把一张 RTX 4090 的规格表带宽用到这些字节上。它们不是测量，这张卡也装不下这个模型。
 :::
 :::
 
-::: {.slide title="Calibration: the Chip as Measured"}
-[From datasheet to measurement]{.kicker}
+::: {.slide title="校准：测出来的芯片"}
+[从规格表到测量]{.kicker}
 
-Three numbers replace the datasheet: the fastest bf16 product, the largest
-copy, and the fixed cost of one kernel inside a CUDA graph.
+三个数字替换规格表：最快的 bf16 乘积、最大的复制，以及 CUDA 图里一个计算核的固定代价。
 
 @!workload-hardware-calibrate
 
 ::: {.d2l-note}
-172 TFLOP/s is above the datasheet because the card raises its clock under
-this load. A datasheet peak is a rate at one clock.
+172 TFLOP/s 高于规格表，因为卡在这种负载下抬高时钟。规格表峰值是某一个时钟上的速率。
 :::
 :::
 
-::: {.slide title="Three Benchmarks and a Control"}
-[The protocol]{.kicker}
+::: {.slide title="三个基准与一个对照"}
+[规程]{.kicker}
 
-- **Decode:** one new token per sequence over a full, preallocated cache;
-  the step is replayed from a CUDA graph, so no Python runs between kernels.
-- **Prefill:** one prompt through the forward pass, last position's logits.
-- **Training:** forward, backward and fused AdamW in pure bf16, with a
-  chunked loss; 1 to 3 of Qwen3-8B's 36 layers, since the state does not fit.
+- **解码：** 每条序列一个新词元，在一份满的、预先分配的缓存上；这一步从 CUDA 图重放，因此计算核之间没有 Python 在跑。
+- **预填充：** 一段提示穿过前向传播，最后一个位置的 logit。
+- **训练：** 前向、反向和融合的 AdamW，纯 bf16，带分块损失；Qwen3-8B 的 36 层里的 1 到 3 层，因为状态装不下。
 
 @!workload-hardware-real-weights
 
 ::: {.d2l-note}
-For a dense model the GPU does not know whether the weights mean anything.
-For timing, a configuration with random weights is enough.
+对稠密模型，GPU 不知道权重是否有意义。对计时，带随机权重的配置就够了。
 :::
 :::
 
-::: {.slide title="The Grid: 51 Points and the Launch Floor" layout="tall-output"}
-[The recorded run]{.kicker}
+::: {.slide title="网格：51 个点与启动下限" layout="tall-output"}
+[记录运行]{.kicker}
 
 @!workload-hardware-grid
 
 ::: {.d2l-note .warn}
-An eager step of a small model measures the CPU: 7 times the graph step for
-Qwen3-0.6B. A model of width 256 with the same kernels gives the launch
-floor, about 35 ms for a prefill of Qwen3-8B.
+小模型的一次即时步测量的是 CPU：对 Qwen3-0.6B 是图步的 7 倍。宽度 256、计算核相同的模型给出启动下限，对 Qwen3-8B 的一次预填充大约 35 ms。
 :::
 :::
 
-::: {.slide title="Four Models of a Step"}
-[Where do four milliseconds go?]{.kicker}
+::: {.slide title="一步的四个模型"}
+[四毫秒去了哪里？]{.kicker}
 
-The batch-one step takes 19.3 ms measured and at least 15.3 ms by the
-datasheet. Each model adds one term, and all are scored on held-out points.
+批量为一的一步测得 19.3 ms，按规格表至少 15.3 ms。每个模型加上一项，全部在留出点上打分。
 
-| model | adds | fitted |
+| 模型 | 加上 | 拟合 |
 |---|---|---|
-| M0 | the datasheet's $P$ and $\beta$ | nothing |
-| M1 | measured rates: 172 TFLOP/s and 921 GB/s | nothing |
-| M2 | launches: kernels times $\alpha_k$ in a graph, the launch floor for eager steps | nothing, measured |
-| M3 | factors on the arithmetic rate ($\eta_\textrm{compute}$), on the rate of cache reads ($\eta_\textrm{kv}$) and on the cost of a kernel ($\kappa$) | 3 parameters on 17 of 51 points |
+| M0 | 规格表的 $P$ 和 $\beta$ | 无 |
+| M1 | 测得的速率：172 TFLOP/s 和 921 GB/s | 无 |
+| M2 | 启动：图里计算核数乘以 $\alpha_k$，即时步用启动下限 | 无，测得 |
+| M3 | 算术速率上的因子（$\eta_\textrm{compute}$）、缓存读取速率上的因子（$\eta_\textrm{kv}$）以及计算核代价上的因子（$\kappa$） | 51 个点里 17 个上的 3 个参数 |
 :::
 
-::: {.slide title="Held-Out Errors: Launches Matter Most" layout="tall-output"}
-[The roofline does not count kernels]{.kicker}
+::: {.slide title="留出误差：启动最要紧" layout="tall-output"}
+[屋顶线不数计算核]{.kicker}
 
 @!workload-hardware-ladder
 
 ::: {.d2l-note}
-Measured rates (M1) help decode only: the card copies at 91% of its
-datasheet, 1.4 ms on the batch-one step. Measured launches (M2) add 1.8 ms,
-2,189 kernels at 0.8 µs. Three of the 4 missing milliseconds, nothing fitted.
+测得的速率（M1）只帮解码：卡以规格表的 91% 复制，批量为一的一步上 1.4 ms。测得的启动（M2）加上 1.8 ms，2,189 个计算核各 0.8 µs。缺掉的 4 毫秒里的三毫秒，什么也没拟合。
 :::
 :::
 
-::: {.slide title="The Frontier Is a Straight Line"}
-[Throughput against interactivity]{.kicker}
+::: {.slide title="前沿是一条直线"}
+[吞吐量对交互性]{.kicker}
 
-Each user sees $u = 1/t$ tokens per second and the GPU produces
-$T_\textrm{gpu} = b/t$. In the bandwidth regime, eliminating the batch gives
+每位用户看见每秒 $u = 1/t$ 个词元，GPU 产出 $T_\textrm{gpu} = b/t$。在带宽情形里，消去批量得到
 
 $$T_\textrm{gpu} = \frac{\beta - W u}{L k_\textrm{KV}}$$
 
-- **Zero at $u = \beta / W$:** the single-stream bound, which no batch exceeds.
-- **Slope $-W / (L k_\textrm{KV})$:** 50 for Qwen3-8B at 2,048 tokens. One
-  token per second less for each user is 50 more for the card.
-- **Height proportional to $1/L$:** four times the context, a quarter of the
-  throughput.
-- **Two ends:** the compute roof $P / (2 N_\textrm{act})$ and the capacity
-  limit $b_\textrm{max}$.
+- **在 $u = \beta / W$ 处为零：** 单流界限，没有任何批量超过它。
+- **斜率 $-W / (L k_\textrm{KV})$：** 对 2,048 个词元的 Qwen3-8B 是 50。每位用户每秒少一个词元，卡就多 50 个。
+- **高度与 $1/L$ 成正比：** 四倍上下文，四分之一吞吐量。
+- **两个终点：** 计算屋顶 $P / (2 N_\textrm{act})$ 和容量极限 $b_\textrm{max}$。
 :::
 
-::: {.slide title="Measured Points near the Line, Not on It"}
-[Qwen3-8B on one RTX 4090]{.kicker}
+::: {.slide title="测得的点靠近这条线，并不在线上"}
+[一张 RTX 4090 上的 Qwen3-8B]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Lines: the calibrated model up to $b_\textrm{max}$. Dots: measured.
-- On 10 held-out points the model's step time is 7% below to 4% above the
-  measurement.
-- From one sequence to two: about 1 ms extra. A kernel trace (not shown)
-  finds the library switching from a vector kernel to a tensor-core matrix
-  kernel.
-- Each further sequence costs 0.12 ms against the model's 0.09 at 512
-  tokens. The cause is not measured.
+- 线：校准过的模型，直到 $b_\textrm{max}$。圆点：测得。
+- 在 10 个留出点上，模型的步时间在测量的低 7% 到高 4% 之间。
+- 从一条序列到两条：大约多 1 ms。一份计算核轨迹（未展示）发现库从向量计算核切换到张量核心矩阵计算核。
+- 随后每多一条序列，在 512 个词元时花费 0.12 ms，对照模型的 0.09。原因没有测量。
 :::
 
 ::: {.col .fig .big}
@@ -1748,95 +1076,82 @@ $$T_\textrm{gpu} = \frac{\beta - W u}{L k_\textrm{KV}}$$
 :::
 :::
 
-::: {.slide title="GPU-Seconds per Million Tokens along the Line"}
-[Cost]{.kicker}
+::: {.slide title="沿这条线的每百万词元 GPU 秒"}
+[成本]{.kicker}
 
-A million tokens take $10^6 / T_\textrm{gpu}$ GPU-seconds.
+一百万个词元要 $10^6 / T_\textrm{gpu}$ 个 GPU 秒。
 
 @!workload-hardware-gpu-seconds
 
 ::: {.d2l-note}
-One user alone costs five and a half GPU-hours per million tokens. Filling
-the card to 17 sequences is 13 times cheaper, and each stream is about a
-fifth slower.
+独自一位用户每百万词元花费五个半 GPU 小时。把卡填到 17 条序列便宜 13 倍，每一条流大约慢五分之一。
 :::
 :::
 
-::: {.slide title="What the Line Says about Hardware"}
-[Four consequences]{.kicker}
+::: {.slide title="这条线对硬件说了什么"}
+[四个后果]{.kicker}
 
-Each feature of the frontier points at one kind of chip.
+前沿的每一个特征指向一类芯片。
 
-| observation | consequence |
+| 观察 | 后果 |
 |---|---|
-| prefill keeps $P$ busy; decode leaves it idle and wants $\beta$ and $C$ | separate pools of chips for prefill and for decode |
-| no batch gives a user more than $\beta / W$ | SRAM-only parts where latency matters more than the number of chips |
-| at long contexts $b_\textrm{max}$ is a handful of sequences | parts with very large memory for long contexts |
-| a training chip is chosen for FLOP/s and network links | decode of a dense model on one node leaves both idle; a mixture of experts spread over many nodes uses the links |
+| 预填充让 $P$ 忙碌；解码让它闲着，要 $\beta$ 和 $C$ | 预填充和解码各自一池芯片 |
+| 没有任何批量给一位用户超过 $\beta / W$ | 延迟比芯片数目更要紧的地方，用只有 SRAM 的部件 |
+| 长上下文时 $b_\textrm{max}$ 是一小把序列 | 长上下文用内存非常大的部件 |
+| 训练芯片为 FLOP/s 和网络链路挑选 | 一个节点上稠密模型的解码让两者闲着；摊到许多节点的混合专家使用链路 |
 :::
 
-::: {.slide title="A Datasheet Bound against a Public Benchmark"}
-[Other chips]{.kicker}
+::: {.slide title="规格表界限对照公开基准"}
+[其他芯片]{.kicker}
 
-InferenceX, DeepSeek-R1-0528, 8-bit weights and cache on eight chips, 45
-tokens per second per user. Real systems run 6 and 11 times below the
-datasheet bound, which takes the largest batch that meets the rate and knows
-no overhead. The order agrees on the one pair both rank, and the datasheet
-alone decides it.
+InferenceX，DeepSeek-R1-0528，八块芯片上的 8 位权重和缓存，每位用户每秒 45 个词元。真实系统跑在规格表界限之下 6 倍和 11 倍，界限取满足该速率的最大批量，并且不知道任何开销。在两者都排序的那一对上，次序相符，单靠规格表就决定了它。
 
-| chip | bound, tokens/s per GPU | InferenceX | rank in both |
+| 芯片 | 界限，每 GPU 词元/秒 | InferenceX | 两者里的名次 |
 |---|---|---|---|
 | MI355X | 1,744 | 166 | 1 |
 | H200 SXM | 514 | 85 | 2 |
-| B200 | 1,577 | not in the snapshot | not ranked |
-| H100 SXM, RTX 4090 | the model does not fit eight chips | | |
+| B200 | 1,577 | 不在快照里 | 未排序 |
+| H100 SXM，RTX 4090 | 模型装不进八块芯片 | | |
 :::
 
-::: {.slide title="Pending: the Grid on an A100 PCIe 40 GB"}
-[A prediction to check]{.kicker}
+::: {.slide title="待定：A100 PCIe 40 GB 上的网格"}
+[一个待核对的预测]{.kicker}
 
-Not run yet. One run of the Qwen3-8B grid on one A100 PCIe 40 GB settles
-every row. Until then the A100 is a datasheet.
+尚未运行。在一张 A100 PCIe 40 GB 上跑一次 Qwen3-8B 网格，裁定每一行。在那之前，A100 是一张规格表。
 
-| quantity | source | prediction |
+| 量 | 来源 | 预测 |
 |---|---|---|
-| critical context | datasheet | about 510 tokens |
-| largest batch at 2,048 tokens | datasheet | 64, where the RTX 4090 holds 17 |
-| batch-one decode step at 2,048 tokens | datasheet | at least 9.9 ms |
-| prefill of 2,048 tokens | datasheet | at least 95 ms |
-| calibrated model, held-out points | the method | within 15% |
-| datasheet roofline, held-out points | the method | misses by more |
+| 临界上下文 | 规格表 | 大约 510 个词元 |
+| 2,048 个词元时的最大批量 | 规格表 | 64，RTX 4090 装得下 17 |
+| 2,048 个词元时批量为一的解码步 | 规格表 | 至少 9.9 ms |
+| 2,048 个词元的预填充 | 规格表 | 至少 95 ms |
+| 校准过的模型，留出点 | 方法 | 15% 以内 |
+| 规格表屋顶线，留出点 | 方法 | 差得更多 |
 :::
 
-::: {.slide title="Check: Limits, Slopes and Experts"}
-[Check]{.kicker}
+::: {.slide title="核对：极限、斜率与专家"}
+[核对]{.kicker}
 
-1. A chip has a ridge point of 300 FLOP/byte. A dense bf16 model has 10
-   billion matrix parameters and 100 KiB of cache per token. What is its
-   critical context?
-2. Qwen3-8B reads 15.1 GB of weights and caches 144 KiB per token. What is
-   the slope of its frontier at 8,192 tokens of context?
-3. A router sends each token to 8 of 128 experts uniformly. How many
-   experts per layer does a batch of 4 touch?
+1. 一块芯片的脊点是 300 FLOP/字节。一个稠密 bf16 模型有 100 亿矩阵参数，每个词元 100 KiB 缓存。它的临界上下文是多少？
+2. Qwen3-8B 读 15.1 GB 权重，每个词元缓存 144 KiB。在 8,192 个词元的上下文时，它的前沿斜率是多少？
+3. 一个路由器把每个词元均匀地送到 128 个专家里的 8 个。批量 4 每层碰到多少个专家？
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answers.** (1) $2 \cdot 10^{10} / (300 \cdot 102{,}400) \approx 650$ tokens.
-(2) $15.1\ \textrm{GB} / (8{,}192 \cdot 144\ \textrm{KiB}) \approx 12.5$.
-(3) $128\,(1 - 0.9375^4) \approx 29$.
+**答案。** (1) $2 \cdot 10^{10} / (300 \cdot 102{,}400) \approx 650$ 个词元。(2) $15.1\ \textrm{GB} / (8{,}192 \cdot 144\ \textrm{KiB}) \approx 12.5$。(3) $128\,(1 - 0.9375^4) \approx 29$。
 :::
 :::
 :::
 
-::: {.slide title="Summary: Three Workloads on One Chip"}
-[Takeaways]{.kicker}
+::: {.slide title="小结：一块芯片上的三项工作负载"}
+[要点]{.kicker}
 
-| question | answer | Qwen3-8B on an RTX 4090 |
+| 问题 | 回答 | RTX 4090 上的 Qwen3-8B |
 |---|---|---|
-| What binds training? | capacity, then FLOP/s | 65.5 or 131 GB of state; 0.94 s per step of 2,048 tokens, extrapolated |
-| What binds prefill? | FLOP/s | attention equals the matrix products at 47,000 tokens |
-| What binds decode? | bandwidth, then capacity | critical context 626 tokens; 17 sequences at 2,048 tokens |
-| What does a mixture of experts change? | bytes grow with the batch | Qwen3-30B-A3B: 6.1 GB at $b = 1$, 42 GB at 64 |
-| How good is a datasheet model? | off by 25 to 35%; 3 to 9% once calibrated | 19.3 ms measured against 15.3 |
-| What does batching trade? | interactivity for throughput, along a line | 20,100 down to 1,500 GPU-seconds per million tokens |
+| 什么约束训练？ | 容量，然后 FLOP/s | 65.5 或 131 GB 状态；2,048 个词元一步 0.94 s，外推 |
+| 什么约束预填充？ | FLOP/s | 注意力在 47,000 个词元时等于矩阵乘积 |
+| 什么约束解码？ | 带宽，然后容量 | 临界上下文 626 个词元；2,048 个词元时 17 条序列 |
+| 混合专家改变什么？ | 字节随批量增长 | Qwen3-30B-A3B：$b = 1$ 时 6.1 GB，64 时 42 GB |
+| 规格表模型有多好？ | 差 25% 到 35%；校准之后 3% 到 9% | 测得 19.3 ms，对照 15.3 |
+| 组成批量交换什么？ | 用交互性换吞吐量，沿着一条线 | 每百万词元从 20,100 降到 1,500 个 GPU 秒 |
 :::

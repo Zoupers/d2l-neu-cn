@@ -1,45 +1,21 @@
-# Accelerator Design: Library Internals (build-only, unlisted)
+# 加速器设计：库内部（仅构建，不列入目录）（Accelerator Design: Library Internals (build-only, unlisted)）
 
 <!--
-This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
-rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
-scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
-`LIB_ONLY_FILES` (appended after the numbered chapters, and listed first of
-chapter 22's lib files so its empty registries exist before the other lib
-files add to them). It holds the measurement plumbing of the whole chapter
-and the parts of :numref:`sec_lm_accelerator_design` that the section explains
-in a sentence but does not show (docs/code-guide.md 7.1):
+本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib`（`tools/build_lib.py`）只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外（接在编号章之后，并且列在第 22 章库文件的第一个，好让它的空登记表在其他库文件往里添加之前就存在）。它装着全章的测量管道，以及 :numref:`sec_lm_accelerator_design` 用一句话解释却不展示的那些部分（docs/code-guide.md 7.1）：
 
-- the chapter's registries, each filled one statement per entry by the
-  section that owns the entry: box regenerations (`HW_ARTIFACTS`, keyed),
-  campaign logs produced elsewhere (`HW_CAMPAIGNS`, keyed), static tables
-  (`HW_STATIC`, keyed), the regeneration jobs (`HW_JOBS`, one shard, read
-  only by `tools/hw_regen.py`), the campaign configurations of a
-  regeneration (`HW_CONFIG_LOGS`, the log a `--config` run writes), the
-  results the author declared pending
-  (`HW_PENDING`), the chapter's new Hub pins (`HW_REVISIONS`) and the
-  configurations built in code (`HW_SHAPES`);
-- the one place that decides between measuring and loading a result
-  (`_hw_result`), the readers of committed results (`hw_box_log`,
-  `hw_campaign_log`, `hw_registered`, `hw_status_line`, `_hw_static`) and
-  their storage format;
-- the measurement environment (`_hw_env`: versions, a hashed host name,
-  GPU UUID prefixes, foreign processes on the cards);
-- the tool runner (`hw_bin`, `hw_run`, with per-call timeouts), the model
-  configurations at their pins (`hw_config`) and the table display
-  (`show_table`);
-- the accelerator-design section's registry entries.
+- 本章的登记表，每一项由拥有该项的那一节用一条语句填入：这台机器的再生成（`HW_ARTIFACTS`，带键）、别处产生的战役日志（`HW_CAMPAIGNS`，带键）、静态表（`HW_STATIC`，带键）、再生成作业（`HW_JOBS`，一个分片（shard），只由 `tools/hw_regen.py` 读取）、一次再生成的战役配置（`HW_CONFIG_LOGS`，`--config` 运行所写的日志）、作者宣布为待定的结果（`HW_PENDING`）、本章新的 Hub 钉扎（`HW_REVISIONS`），以及在代码里构造的配置（`HW_SHAPES`）；
+- 决定测量还是加载一个结果的那一处（`_hw_result`），已提交结果的读取器（`hw_box_log`、`hw_campaign_log`、`hw_registered`、`hw_status_line`、`_hw_static`）以及它们的存储格式；
+- 测量环境（`_hw_env`：版本、哈希过的主机名、GPU UUID 前缀、卡上的外来进程）；
+- 工具运行器（`hw_bin`、`hw_run`，带每次调用的超时）、钉扎处的模型配置（`hw_config`）以及表格显示（`show_table`）；
+- 加速器设计一节的登记表项。
 
-Every block is tagged `%%tab pytorch` and imports what it needs beyond the
-library preamble inside its functions. No function body names an artifact
-key or a short name it does not itself read (the freshness scan follows
-string literals to registry entries).
+每个代码块都标了 `%%tab pytorch`，并在函数内部导入库前言之外所需的东西。没有哪个函数体点名它自己并不读取的工件键或短名（新鲜度扫描顺着字符串字面量找到登记表项）。
 -->
 
-<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
+<!-- 不渲染；它设定文档字符串（docstring）的 “Defined in” 后缀。 -->
 :label:`sec_lm_accelerator_design`
 
-## Registries
+## 登记表（Registries）
 
 ```{.python .input #accelerator-design-lib-registries}
 %%tab pytorch
@@ -68,8 +44,7 @@ HW_REVISIONS = {}  # Hub model id: pinned revision (chapter 22's new pins)
 HW_SHAPES = {}  # name: a model configuration built in code (no download)
 ```
 
-Chapter 22's Hub pins (Apache-2.0, licence field checked 2026-11-25). The
-Qwen3-0.6B, 1.7B and 8B pins are chapter 18's (`HF_REVISIONS`).
+第 22 章的 Hub 钉扎（Apache-2.0，许可证字段于 2026-11-25 核对）。Qwen3-0.6B、1.7B 和 8B 的钉扎是第 18 章的（`HF_REVISIONS`）。
 
 ```{.python .input #accelerator-design-lib-revisions}
 %%tab pytorch
@@ -97,8 +72,7 @@ class HWShape(dict):
         return dict(self)
 ```
 
-The "70B configuration" of the chapter (decision Q17): Qwen3's architecture at
-Llama-3-70B's shape, 70.6B parameters.
+本章的 “70B configuration”（决定 Q17）：Qwen3 的架构配上 Llama-3-70B 的形状，706 亿参数。
 
 ```{.python .input #accelerator-design-lib-shapes}
 %%tab pytorch
@@ -113,13 +87,7 @@ d2l.HW_SHAPES['dense-70b'] = d2l.HWShape(
     torch_dtype='bfloat16')
 ```
 
-DeepSeek-R1-0528, the model of the InferenceX snapshot
-(:numref:`sec_lm_workload_hardware`): the fields of its Hub `config.json` at
-revision `4236a6af538feda4548eca9ab308586007567f52` (MIT) that the serving
-model reads, typed in, so nothing is downloaded. It is a mixture of experts
-with one shared expert and three dense layers first, and multi-head latent
-attention (MLA); 671.0B parameters, 37.6B active, the multi-token prediction
-layer (`num_nextn_predict_layers`) not counted.
+DeepSeek-R1-0528，InferenceX 快照的模型（:numref:`sec_lm_workload_hardware`）：它在修订 `4236a6af538feda4548eca9ab308586007567f52`（MIT）的 Hub `config.json` 里、服务模型所读取的那些字段，是键入的，因此什么也不下载。它是一个混合专家（mixture of experts），先有一个共享专家和三个稠密层，以及多头潜在注意力（multi-head latent attention, MLA）；6,710 亿参数，376 亿激活，多词元预测层（`num_nextn_predict_layers`）不计入。
 
 ```{.python .input #accelerator-design-lib-registries-1}
 %%tab pytorch
@@ -137,8 +105,7 @@ d2l.HW_SHAPES['deepseek-r1-0528'] = d2l.HWShape(
     hidden_act='silu', attention_bias=False, torch_dtype='bfloat16')
 ```
 
-The accelerator-design section's entries: its regeneration, its static table
-and the A100 campaign (C-T2) logs. The `DATA_HUB` entries follow the uploads.
+加速器设计一节的条目：它的再生成、它的静态表，以及 A100 战役（C-T2）的日志。`DATA_HUB` 条目跟在上传之后。
 
 ```{.python .input #accelerator-design-lib-entries}
 %%tab pytorch
@@ -158,9 +125,7 @@ d2l.HW_JOBS['box-microbench'] = (
     'regen_microbench', lambda: dict(config='box'))
 ```
 
-The same driver on the A100 of campaign C-T2 (`tools/hw_regen.py
-box-microbench --config t2`) writes the campaign's log instead of the box
-result.
+同一驱动在战役 C-T2 的 A100 上（`tools/hw_regen.py box-microbench --config t2`）写的是战役的日志，而不是这台机器的结果。
 
 ```{.python .input #accelerator-design-lib-config-logs}
 %%tab pytorch
@@ -168,12 +133,9 @@ result.
 d2l.HW_CONFIG_LOGS[('box-microbench', 't2')] = 'a100-microbench'
 ```
 
-## Storage of Committed Results
+## 已提交结果的存储（Storage of Committed Results）
 
-A regeneration writes each entry of a result as `<entry>.json.gz` in a folder
-named after the next version of its key (`../data/lm/rerun/ch22/<key>/`);
-`tools/hw_regen.py` packs the folder into `<key>.tar` (kind `tar`) or the one
-table into `<key>.jsonl.gz` (kind `jsonl`).
+一次再生成把一个结果的每一项写成 `<entry>.json.gz`，放在以其键的下一版本命名的文件夹里（`../data/lm/rerun/ch22/<key>/`）；`tools/hw_regen.py` 把文件夹打成 `<key>.tar`（种类 `tar`），或把那一张表打成 `<key>.jsonl.gz`（种类 `jsonl`）。
 
 ```{.python .input #accelerator-design-lib-io}
 %%tab pytorch
@@ -326,11 +288,7 @@ def _hw_pack(folder, kind, out):
     return out
 ```
 
-A regeneration runs its driver in three processes, one after the other
-(`tools/hw_regen.py`); the headline of every measured number is the median of
-the per-process medians, and a table keeps the spread between the processes
-(`attrs['spread']`), the run-to-run noise that a gap between two measured
-numbers has to exceed.
+一次再生成在三个进程里依次跑它的驱动（`tools/hw_regen.py`）；每一个测得数字的标题值是各进程中位数的中位数，表则保留进程之间的散布（`attrs['spread']`），也就是两个测得数字之间的差距必须超过的、运行与运行之间的噪声。
 
 ```{.python .input #accelerator-design-lib-combine}
 %%tab pytorch
@@ -381,7 +339,7 @@ def _hw_combine(results):
     return first
 ```
 
-## The Measurement Environment
+## 测量环境（The Measurement Environment）
 
 ```{.python .input #accelerator-design-lib-env}
 %%tab pytorch
@@ -476,7 +434,7 @@ def _gpu_short(name):
     return name
 ```
 
-## Committed Results: Measure or Load
+## 已提交结果：测量或加载（Committed Results: Measure or Load）
 
 ```{.python .input #accelerator-design-lib-results}
 %%tab pytorch
@@ -697,7 +655,7 @@ def hw_registered(name):
     raise KeyError(f'{name} is not a chapter-22 name')
 ```
 
-## Campaign Logs and Static Tables
+## 战役日志与静态表（Campaign Logs and Static Tables）
 
 ```{.python .input #accelerator-design-lib-campaigns}
 %%tab pytorch
@@ -764,7 +722,7 @@ def _hw_static(name):
     return folder
 ```
 
-## Configurations, Tools and Tables
+## 配置、工具与表格（Configurations, Tools and Tables）
 
 ```{.python .input #accelerator-design-lib-config}
 %%tab pytorch
@@ -892,11 +850,9 @@ def show_table(df, digits=None, max_rows=15, headers=None, width=100):
     print(text)
 ```
 
-## The Specification Table
+## 规格表（The Specification Table）
 
-`chip_specs` (on the page) reads the registered table and checks it here: every
-row has its source and retrieval date, and the four chips of the book's
-`tab_gpu_specs` match that table after its rounding.
+`chip_specs`（在页面上）读取已登记的表，并在这里核对它：每一行都有它的来源和读取日期，本书 `tab_gpu_specs` 的四块芯片在该表的舍入之后与之相符。
 
 ```{.python .input #accelerator-design-lib-check-specs}
 %%tab pytorch
@@ -959,7 +915,7 @@ def _check_specs(df):
         assert _book_round(row.scaleup_gbs / 2, book['link']), f'{chip} link'
 ```
 
-The section's static table (transcribed 2026-11-25; `tools/lm_data/hw/chip_specs.csv`).
+本节的静态表（2026-11-25 转录；`tools/lm_data/hw/chip_specs.csv`）。
 
 ```{.python .input #accelerator-design-lib-data-hub}
 %%tab pytorch
@@ -972,7 +928,7 @@ d2l.DATA_HUB['lm-hw-buildbox-microbench-v1'] = (
     '157bc43c133638fe94bc5aeadb1059206f8dd2bd')
 ```
 
-## Timing on One GPU
+## 在一块 GPU 上计时（Timing on One GPU）
 
 ```{.python .input #accelerator-design-lib-timer}
 %%tab pytorch
@@ -1086,7 +1042,7 @@ def _hw_median(samples, key):
     return float(np.median(values)) if values else math.nan
 ```
 
-## The Measurement Environment, Logs and Power Traces
+## 测量环境、日志与功率轨迹（The Measurement Environment, Logs and Power Traces）
 
 ```{.python .input #accelerator-design-lib-gpu-query}
 %%tab pytorch
@@ -1203,14 +1159,9 @@ def _hw_power_trace(hz=10):
                         if v[4].startswith('0x') else None))
 ```
 
-## Two Kernels in Triton: L1/Shared-Memory Bandwidth and the Pointer Chase
+## Triton 里的两个计算核：L1/共享内存带宽与指针追逐（Two Kernels in Triton: L1/Shared-Memory Bandwidth and the Pointer Chase）
 
-The build box's system CUDA toolkit cannot build `load_inline` extensions
-against this torch without a second CUDA runtime (infra toolchain check), so
-both kernels are Triton. Triton has no explicit shared-memory load; on Ada,
-L1 and shared memory are one 128 KB SRAM per SM with the same 128 bytes per
-clock, so the bandwidth kernel re-reads a small, L1-resident block per
-program at a different offset each iteration (no load can be hoisted).
+构建机的系统 CUDA 工具包，若不另带一套 CUDA 运行时，就不能对着这份 torch 构建 `load_inline` 扩展（基础设施工具链检查），因此两个计算核（kernel）都是 Triton。Triton 没有显式的共享内存加载；在 Ada 上，L1 和共享内存是每个 SM 一块 128 KB 的 SRAM，每个时钟同样 128 字节，因此带宽计算核对每个程序反复读取一块驻留在 L1 里的小块，每次迭代用不同的偏移（没有任何加载能被提升出去）。
 
 ```{.python .input #accelerator-design-lib-kernels}
 %%tab pytorch
@@ -1390,7 +1341,7 @@ def hw_latency_bench(sizes):
                       show=_show_latency, live_label='latency')
 ```
 
-## Displays and Live Checks
+## 显示与现场核对（Displays and Live Checks）
 
 ```{.python .input #accelerator-design-lib-display}
 %%tab pytorch
@@ -1828,14 +1779,9 @@ def datasheet_vs_measured(row, *measured):
               f"{_hw_sig(smem['sm_mhz'] / 1000, 3)} GHz")
 ```
 
-## The Benchmark Log and the Two Ladders
+## 基准日志与两条阶梯（The Benchmark Log and the Two Ladders）
 
-Every measured point also goes into a log of records: the command, its
-parameters and results, the raw tool output, the environment, and whether
-another user's process shared the card. The ladders run the page's
-`hw_copy_bench` and `hw_matmul_bench` over working sets and formats, each
-point after a warm-up under a power trace; whether they measure or load the
-committed run is `_hw_result`'s decision.
+每一个测得的点也进入一份记录日志：命令、它的参数和结果、工具的原始输出、环境，以及是否有另一用户的进程共用这张卡。阶梯在工作集和格式上跑页面的 `hw_copy_bench` 和 `hw_matmul_bench`，每个点都在功率轨迹下预热之后；它们是测量还是加载已提交的运行，由 `_hw_result` 决定。
 
 ```{.python .input #accelerator-design-lib-benchlog}
 %%tab pytorch
@@ -1999,22 +1945,9 @@ def hw_fp4_matmul(n=8192, formats=('nvfp4', 'mxfp4'), repeats=20,
     return df
 ```
 
-## The Regeneration Driver
+## 再生成驱动（The Regeneration Driver）
 
-`tools/hw_regen.py box-microbench` calls this in each of its three processes.
-It runs the page's calls on the full configuration, then the kernels
-section's (`_regen_kernels`, in `kernels-lib.md`: entries three-ways,
-shape-sweep, wave, rmsnorm, flash-sweep) and writes the fingerprint, `nvidia-smi topo -m` and one
-BenchLog record per measured point next to the entries. With `--config t2`
-the same calls run on the A100 of campaign C-T2 and write its log. A
-campaign configuration runs only on its hardware (`_HW_CAMPAIGN_GPUS`):
-every visible GPU is one of the configuration's models (an A100 PCIe 40 GB
-for C-T2 and each card of C-T2pair; an A100 40 GB, PCIe or SXM4, on the
-node of C-T3), the number of GPUs is the campaign's (at least one for C-T2,
-exactly two and eight for the pair and the node), and C-T2pair's two cards
-are joined by NVLink (`nvidia-smi topo -m`). C-T4's 16 ranks on two nodes
-are checked by its packer (`tools/hw_campaign/pack_t4.py`) from the GPU
-names nccl-tests prints.
+`tools/hw_regen.py box-microbench` 在它的三个进程里各自调用这里。它在完整配置上跑页面的调用，然后跑计算核一节的（`_regen_kernels`，在 `kernels-lib.md` 里：条目 three-ways、shape-sweep、wave、rmsnorm、flash-sweep），并把指纹、`nvidia-smi topo -m` 以及每个测得的点一条 BenchLog 记录写在条目旁边。带 `--config t2` 时，同样的调用在战役 C-T2 的 A100 上跑，并写它的日志。战役配置只在它的硬件上跑（`_HW_CAMPAIGN_GPUS`）：每一块可见的 GPU 都是该配置的型号之一（C-T2 以及 C-T2pair 的每一张卡是 A100 PCIe 40 GB；C-T3 节点上是 A100 40 GB，PCIe 或 SXM4），GPU 的数目是战役的数目（C-T2 至少一块，成对和节点分别恰好两块和八块），并且 C-T2pair 的两张卡由 NVLink 相连（`nvidia-smi topo -m`）。C-T4 在两个节点上的 16 个秩，由它的打包器（`tools/hw_campaign/pack_t4.py`）根据 nccl-tests 印出的 GPU 名称来核对。
 
 ```{.python .input #accelerator-design-lib-driver}
 %%tab pytorch

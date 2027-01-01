@@ -1,42 +1,15 @@
-# Low-Precision Training
+# 低精度训练（Low-Precision Training）
 :label:`sec_lm_low_precision`
 
-Every run of :numref:`sec_lm_reference_model` computed its matrix products
-in sixteen bits, and we did not give the matter a thought. The recipe was
-that of :numref:`sec_numerics`: the weights are kept in fp32 and the
-products run in bf16, where an operand takes half the bytes and the tensor
-cores multiply at twice the rate (:numref:`sec_memory_precision`).
+:numref:`sec_lm_reference_model` 的每一次运行都在十六位下计算矩阵乘积，我们对此没有多想。配方是 :numref:`sec_numerics` 的那一套：权重（weight）保存在 fp32，乘积在 bf16 下运行，其中一个操作数（operand）占用一半的字节，张量核心（tensor core）以两倍的速率做乘法（:numref:`sec_memory_precision`）。
 
-It is natural to ask whether the width of a number can be halved again, and
-the hardware suggests that it can. The GPUs that trained the reference model
-also multiply eight-bit floating-point numbers, fp8 for short, and their
-datasheet lists twice the bf16 rate for them (:numref:`tab_gpu_specs`). The
-generation after them multiplies four-bit numbers. All of this is recent.
-The two fp8 formats were proposed in 2022
-:cite:`Micikevicius.Stosic.Burgess.ea.2022`, and reports of large models
-pretrained in eight and in four bits followed in 2024 and 2025
-:cite:`Liu.Feng.Xue.ea.2024,Abecassis.Agrusa.Ahn.ea.2025`.
+自然会问，一个数的宽度能否再减半，而硬件暗示它可以。训练参考模型的那些 GPU 也会乘八位浮点数，简称 fp8，它们的数据表为它们列出了 bf16 速率的两倍（:numref:`tab_gpu_specs`）。它们之后的一代会乘四位数。这一切都是新近的。两种 fp8 格式在 2022 年提出 :cite:`Micikevicius.Stosic.Burgess.ea.2022`，关于在八位和四位下预训练（pretraining）的大模型的报告随后在 2024 年和 2025 年出现 :cite:`Liu.Feng.Xue.ea.2024,Abecassis.Agrusa.Ahn.ea.2025`。
 
-Two questions stand between us and that factor of two. An eight-bit number
-has 256 codes and a four-bit number has 16. Can the activations, weights
-and gradients of a transformer be written with so few values without harm
-to the loss? And if they can, how much of the factor arrives at the end of
-a training step, in which the matrix products are one item among several?
+在我们与那两倍之间站着两个问题。一个八位数有 256 个码，一个四位数有 16 个。Transformer 的激活（activation）、权重和梯度（gradient）能否用这么少的值写下来，而不伤害损失（loss）？若能，在一步训练（training）的末尾，矩阵乘积只是若干项之一时，那一倍里有多少真正到达？
 
-Each answer rests on an idea that we have met before. The first is loss
-scaling (:numref:`subsec_loss_scaling`), which multiplied small gradients
-by a constant so that they landed where fp16 has values. A format with
-sixteen values needs such a constant for every tensor that it holds. We
-call it the *scale* of the tensor, and the format is as good as its scale:
-one large entry can stretch the scale so far that the small entries fall
-between zero and the first value of the format. The second is the
-observation behind Amdahl's law (:numref:`sec_multi_gpu`): a faster matrix
-product shortens only the part of the step that is a matrix product.
+每一个答案都建立在我们先前见过的一个想法上。第一个是损失缩放（loss scaling）（:numref:`subsec_loss_scaling`），它把小梯度乘以一个常数，使它们落在 fp16 有值的地方。一个只有十六个值的格式，对它所容纳的每一个张量（tensor）都需要这样一个常数。我们把它称为该张量的*缩放因子*（scale），而格式有多好，取决于它的缩放因子有多好：一个很大的条目可以把缩放因子拉得那么远，使得小条目落在零与格式的第一个值之间。第二个是阿姆达尔定律（Amdahl's law）背后的观察（:numref:`sec_multi_gpu`）：更快的矩阵乘积只缩短这一步里属于矩阵乘积的那一部分。
 
-We begin by rounding a single tensor. We end by training one model in
-sixteen bits, in eight, and in four bits that we have to simulate because
-our GPUs lack them, and by timing it. The format and the datasheet will not
-come out of this equally well.
+我们从舍入单个张量开始。我们以训练一个模型结束：在十六位下、在八位下，以及在四位下——后者我们必须模拟，因为我们的 GPU 没有它们——并给它计时。格式与数据表不会同样好地走出这一节。
 
 ```{.python .input #low-precision-imports}
 %%tab pytorch
@@ -48,16 +21,7 @@ from torch.nn import functional as F
 from d2l import torch as d2l
 ```
 
-Let us look at the problem before we name its parts. The next cell takes the
-input of the feed-forward layer in the middle block of the reference model
-(:numref:`sec_lm_reference_model`) for four validation sequences of 1,024
-tokens. It rounds this tensor into an eight-bit format called E4M3 and into a
-four-bit format called E2M1, each with one scale for the whole tensor and
-again with a scale of its own for every small block of values. The two
-functions that do the rounding are written out later in this section. For
-each case the cell prints the share of non-zero entries that come back as
-zero, and the *normalized mean squared error* (NMSE), the squared error of
-the rounding divided by the squared size of the tensor.
+在给各部分命名之前，让我们先看问题。下一个单元格取参考模型（:numref:`sec_lm_reference_model`）中间块的前馈层（feed-forward layer）的输入，对应四条各 1,024 个词元（token）的验证序列。它把这个张量舍入到一种称为 E4M3 的八位格式，以及一种称为 E2M1 的四位格式，各自先用整个张量一个缩放因子，再用每小块值各自一个缩放因子。做舍入的两个函数在本节稍后写出。对每一种情形，单元格打印回来变成零的非零条目所占的份额，以及*归一化均方误差*（normalized mean squared error, NMSE），即舍入的平方误差除以张量的平方大小。
 
 ```{.python .input #low-precision-opening}
 %%tab pytorch
@@ -82,28 +46,13 @@ for fmt, scale, Q in casts:
     print(f'{fmt:>6} {scale:>15} {zeroed:>7.1%} {nmse:>7.4f}')
 ```
 
-The four-bit rows show the problem. With one scale for the tensor, E2M1
-returns more than half of the entries as zero, and its NMSE is 0.14, a
-seventh. With one scale per block of 16 values, fewer than a tenth of the
-entries are lost and the error is below 1%. Nothing about the format
-changed between these two rows, only the places where its few values were
-put. The eight-bit rows look different. E4M3 loses almost nothing under
-either scale (the share rounds to 0.0%), and its error is below a
-thousandth. Eight bits have range to spare on this tensor, and four bits
-have none.
+四位的那些行显示出问题。用整个张量一个缩放因子时，E2M1 把一半以上的条目变成零返回，其 NMSE 为 0.14，即七分之一。用每 16 个值一块一个缩放因子时，不到十分之一的条目丢失，误差低于 1%。这两行之间格式本身没有改变，改变的只是它那几个值被放到了哪里。八位的那些行看起来不同。E4M3 在两种缩放因子下几乎什么都不丢（份额舍入到 0.0%），其误差低于千分之一。八位在这个张量上有富余的范围，四位则没有。
 
-## Operands and Formats
+## 操作数与格式（Operands and Formats）
 
-### Three GEMMs per Linear Layer
+### 每个线性层三次 GEMM（Three GEMMs per Linear Layer）
 
-Most of the arithmetic of a transformer is done by its linear layers, and a
-linear layer performs three matrix products per training step. The libraries
-that compute such a product call it a *GEMM*, for general matrix
-multiplication, and we adopt the name. For an input $\mathbf{X}$ with one row
-per token and a weight matrix $\mathbf{W}$, the forward pass computes
-$\mathbf{Y} = \mathbf{X}\mathbf{W}^\top$. The backward pass receives the
-gradient of the loss with respect to $\mathbf{Y}$, which we write
-$\textrm{d}\mathbf{Y}$ as the code does, and computes two more products,
+Transformer 的大部分算术由它的线性层完成，而一个线性层在每一步训练里做三次矩阵乘积。计算这种乘积的库把它称为 *GEMM*，即通用矩阵乘（general matrix multiply），我们采用这个名字。对一个每个词元一行的输入 $\mathbf{X}$ 和一个权重矩阵 $\mathbf{W}$，前向传播（forward pass）计算 $\mathbf{Y} = \mathbf{X}\mathbf{W}^\top$。反向传播（backward pass）接收损失关于 $\mathbf{Y}$ 的梯度，我们像代码那样把它写成 $\textrm{d}\mathbf{Y}$，并再计算两次乘积，
 
 $$
 \textrm{d}\mathbf{X} = \textrm{d}\mathbf{Y}\,\mathbf{W}
@@ -111,98 +60,35 @@ $$
 \textrm{d}\mathbf{W} = \textrm{d}\mathbf{Y}^\top\mathbf{X}.
 $$
 
-The first hands the gradient to the layer below, and the second is the
-gradient of the weights. There are three GEMMs, then, and three operands,
-$\mathbf{X}$, $\mathbf{W}$ and $\textrm{d}\mathbf{Y}$, each of which enters
-two of the products. Low-precision training rounds these three operands into
-the narrow format before the products are computed. Such a rounding is
-called a *cast*. The products themselves come back in sixteen bits, and
-everything else in the step stays as it was.
+第一次把梯度交给下面一层，第二次是权重的梯度。于是有三次 GEMM，以及三个操作数，$\mathbf{X}$、$\mathbf{W}$ 和 $\textrm{d}\mathbf{Y}$，每一个都进入其中两次乘积。低精度训练（low-precision training）在计算乘积之前，把这三个操作数舍入到窄格式。这样一次舍入称为一次*转换*（cast）。乘积本身以十六位回来，这一步里的其余一切保持原样。
 
-Which format should each operand get? There are two eight-bit layouts
-(:numref:`sec_hardware`). *E4M3* has four exponent bits and three mantissa
-bits. It offers eight values per power of two over about 18 powers of two,
-and its largest value is 448. *E5M2* has five exponent bits and two mantissa
-bits, hence four values per power of two over about 32 powers of two, up to
-57,344. The first is the precise format and the second the wide one. The
-proposal that introduced them :cite:`Micikevicius.Stosic.Burgess.ea.2022`
-gives E4M3 to $\mathbf{X}$ and $\mathbf{W}$ and E5M2 to
-$\textrm{d}\mathbf{Y}$, on the grounds that the entries of a gradient
-spread over many more orders of magnitude than those of an activation.
-Swapping the two is an easy mistake to make, and Exercise
-:exref:`ex_lm_low_precision-formats` asks what it costs. Not every recipe
-follows this assignment, and we return to it as soon as we have said how a
-scale is chosen.
+每个操作数应当得到哪种格式？有两种八位布局（:numref:`sec_hardware`）。*E4M3* 有四位指数和三位尾数（mantissa）。它在大约 18 个二的幂上每个二的幂提供八个值，其最大值是 448。*E5M2* 有五位指数和两位尾数，因此在大约 32 个二的幂上每个二的幂提供四个值，最大到 57,344。前者是精确格式，后者是宽范围格式。引入它们的提案 :cite:`Micikevicius.Stosic.Burgess.ea.2022` 把 E4M3 给 $\mathbf{X}$ 和 $\mathbf{W}$，把 E5M2 给 $\textrm{d}\mathbf{Y}$，理由是梯度的条目跨越的数量级比激活的条目多得多。把两者对调是一个容易犯的错误，练习 :exref:`ex_lm_low_precision-formats` 问它付出什么代价。并非每一套配方都遵循这一指派，一旦我们说清缩放因子如何选取，就会回到它。
 
-The operands are not the only tensors of a training step.
-:numref:`tab_lm_lowp_where` lists those that are cast and those that are
-not.
+操作数并不是一步训练里仅有的张量。:numref:`tab_lm_lowp_where` 列出被转换的那些和没有被转换的那些。
 
-:Formats of the tensors in fp8 training.
+:fp8 训练中各张量的格式。
 :label:`tab_lm_lowp_where`
 
-| Tensor | Format | Reason |
+| 张量 | 格式 | 理由 |
 |---|---|---|
-| $\mathbf{X}$ and $\mathbf{W}$ of the linear layers in the blocks | E4M3 | precision: eight values per power of two |
-| $\textrm{d}\mathbf{Y}$ of the same layers | E5M2, or E4M3 under the finer scales of the next subsection | range: the entries of a gradient differ by orders of magnitude |
-| the three products $\mathbf{Y}$, $\textrm{d}\mathbf{X}$, $\textrm{d}\mathbf{W}$ | bf16 | only the operands are narrow |
-| embedding, output head, normalization, attention scores and their softmax | bf16 or fp32 | no product with a weight matrix, or found sensitive to rounding |
-| loss | fp32 | as in mixed precision |
-| master weights and the two moments of AdamW | fp32 | each accumulates increments far smaller than one step of a narrow format |
+| 块内线性层的 $\mathbf{X}$ 和 $\mathbf{W}$ | E4M3 | 精度：每个二的幂八个值 |
+| 同一批层的 $\textrm{d}\mathbf{Y}$ | E5M2，或在下一小节更细的缩放因子下用 E4M3 | 范围：梯度的条目相差若干数量级 |
+| 三次乘积 $\mathbf{Y}$、$\textrm{d}\mathbf{X}$、$\textrm{d}\mathbf{W}$ | bf16 | 只有操作数是窄的 |
+| 嵌入（embedding）、输出头、归一化、注意力得分（attention score）及其 softmax | bf16 或 fp32 | 没有与权重矩阵的乘积，或被发现对舍入敏感 |
+| 损失 | fp32 | 与混合精度（mixed precision）相同 |
+| 主权重（master weight）以及 AdamW 的两个矩 | fp32 | 每一项都累加远小于窄格式一步的增量 |
 
-The last two rows are the mixed-precision recipe of
-:numref:`sec_memory_precision` with its 16 bytes per parameter, and
-low-precision training changes nothing there. The fourth row holds the
-operators that the published recipes leave alone
-:cite:`Liu.Feng.Xue.ea.2024,Abecassis.Agrusa.Ahn.ea.2025`, and most of them
-have a reason that fits into a clause. The embedding is a lookup, and
-normalization and the softmax are sums and elementwise operations: none of
-them contains a product that a narrow format could speed up. The output
-head is a product, and a large one, but its result goes straight into the
-loss. For the attention scores the reports offer experience in place of an
-argument: the operators of this row were found sensitive to rounding, and
-several of them cost so little that nothing would be gained by converting
-them.
+最后两行是 :numref:`sec_memory_precision` 的混合精度配方，每个参数 16 字节，低精度训练在那里什么都不改。第四行容纳已发表配方留下不动的那些算子 :cite:`Liu.Feng.Xue.ea.2024,Abecassis.Agrusa.Ahn.ea.2025`，其中大多数有一个能装进一个从句的理由。嵌入是一次查找，归一化和 softmax 是求和与逐元素运算：它们都不含窄格式能加速的乘积。输出头是一次乘积，而且是一次很大的乘积，但它的结果直接进入损失。对于注意力得分，报告用经验代替论证：这一行的算子被发现对舍入敏感，其中若干花费如此之少，转换它们也得不到什么。
 
-One confusion should be cleared away here. A checkpoint that is *stored* in
-eight bits is a compressed file, and a model that computes its forward pass
-in eight bits is a technique for inference. Neither is fp8 training, in
-which the three GEMMs of every step run on eight-bit operands while the
-optimizer keeps updating fp32 weights.
+这里应当先澄清一种混淆。一个以八位*存储*的检查点（checkpoint）是一份压缩文件，一个在八位下计算前向传播的模型是一种推理（inference）技术。两者都不是 fp8 训练，后者是每一步的三次 GEMM 都在八位操作数上运行，而优化器（optimizer）继续更新 fp32 权重。
 
-### Casting to fp8
+### 转换到 fp8（Casting to fp8）
 
-A cast needs a scale, because the values of a format sit at fixed places and
-the data does not. Let $Q$ be the largest value of the format, 448 for E4M3.
-The cast finds the largest magnitude in the tensor, which the code calls
-`amax`, sets the scale to $s = \textrm{amax}/Q$, and rounds $x/s$ to the
-nearest value of the format. Two things can go wrong with an entry. If
-$|x|/s$ exceeds $Q$, the entry *saturates* at $Q$. This cannot happen when
-the scale was computed from the tensor itself, but it can when the scale
-comes from somewhere else. And if $|x|/s$ is below half the smallest positive
-value of the format, the entry *underflows* to zero. For E4M3 that threshold
-is $2^{-10}$, so an entry is lost only if it is some 460,000 times smaller
-than the largest entry of its tensor. This is why the opening's tensor lost
-next to nothing in eight bits.
+一次转换需要一个缩放因子，因为格式的值坐在固定的位置上，而数据并不如此。设 $Q$ 为格式的最大值，E4M3 为 448。转换找出张量中的最大幅度，代码称之为 `amax`，把缩放因子设为 $s = \textrm{amax}/Q$，并把 $x/s$ 舍入到格式的最近值。一个条目可能出两件事。若 $|x|/s$ 超过 $Q$，该条目在 $Q$ 处*饱和*（saturate）。当缩放因子由张量本身算出时这不会发生，但当缩放因子来自别处时可以发生。而若 $|x|/s$ 低于格式最小正值的一半，该条目*下溢*（underflow）到零。对 E4M3，这个阈值是 $2^{-10}$，因此一个条目只有在比其张量最大条目小大约 460,000 倍时才会丢失。这就是开篇的张量在八位下几乎什么都没丢的原因。
 
-Two choices remain. The first is the *granularity* of the scale: one for the
-tensor, one per row, or one per tile. DeepSeek-V3, a large model whose fp8
-training is documented in the open, scales activations in tiles of
-$1 \times 128$ values and weights in blocks of $128 \times 128$
-:cite:`Liu.Feng.Xue.ea.2024`. Granularity also settles the question of
-formats that we left open above. A scale per row or per tile follows the
-data closely and so supplies the range that E4M3 lacks. Recipes with such
-scales give E4M3 to all three operands, and E5M2 for the gradient is found
-where one scale has to serve a whole tensor.
+还剩两个选择。第一个是缩放因子的*粒度*（granularity）：整个张量一个、每行一个，或每块瓦片（tile）一个。DeepSeek-V3，一个其 fp8 训练被公开记录的大模型，把激活按 $1 \times 128$ 个值的瓦片缩放，把权重按 $128 \times 128$ 的块缩放 :cite:`Liu.Feng.Xue.ea.2024`。粒度也了结了我们上面留下的格式问题。每行或每瓦片一个缩放因子紧跟数据，从而提供 E4M3 所缺的范围。带有这种缩放因子的配方把 E4M3 给全部三个操作数，而把 E5M2 给梯度，出现在一个缩放因子必须服务整个张量的地方。
 
-The second choice is when the largest magnitude is measured. *Current
-scaling* measures it on the tensor that is being cast, which costs a pass
-over the tensor before the pass that rounds it. *Delayed scaling* uses the
-largest of the maxima of recent steps, 16 of them in our code. That saves
-the extra pass, at the risk that the tensor has grown in the meantime. The
-function `fp8_quant` implements both choices. Its helper `d2l._fp8_tiles`
-reshapes the tensor into one row per tile, and the conversion `.to(dtype)`
-in the line before the return rounds to the nearest value.
+第二个选择是何时测量最大幅度。*当前缩放*（current scaling）在正在被转换的张量上测量它，这要在舍入它的那一遍之前再扫一遍张量。*延迟缩放*（delayed scaling）使用最近若干步最大值中的最大者，在我们的代码里是 16 步。这省掉额外的一遍，代价是张量在此期间可能已经变大。函数 `fp8_quant` 实现这两种选择。它的辅助函数 `d2l._fp8_tiles` 把张量重排成每块瓦片一行，而返回前一行的转换 `.to(dtype)` 舍入到最近值。
 
 ```{.python .input #low-precision-fp8-quant}
 %%tab pytorch
@@ -228,71 +114,30 @@ def fp8_quant(x, fmt='e4m3', granularity='tensor', scale_mode='current',
     return untile(q), untile(scale)
 ```
 
-## Scaling Granularity and the Block-Scaling Error
+## 缩放粒度与块缩放误差（Scaling Granularity and the Block-Scaling Error）
 
-How much does a scale per block gain, and how small must a block be? For the
-four-bit format the question can be answered on paper, because its grid is
-small enough to write down. The answer also explains both halves of the
-opening's table.
+每块一个缩放因子能得到多少，一块必须小到什么程度？对四位格式，这个问题可以在纸上回答，因为它的网格小到可以写下来。这个答案也解释了开篇表格的两半。
 
-### Error against Block Size
+### 误差对块大小（Error against Block Size）
 
-E2M1 has a sign bit, two exponent bits and one mantissa bit. Its
-non-negative values are
+E2M1 有一位符号、两位指数和一位尾数。它的非负值是
 
 $$0,\ 0.5,\ 1,\ 1.5,\ 2,\ 3,\ 4,\ 6.$$
 
-There is no 5 and no 2.5; the list is complete. The largest value is
-$Q = 6$, and the spacing $\Delta$ between neighbours is 0.5 up to 2, then 1
-up to 4, then 2. A block of values receives the scale
-$s = \max_i |x_i| / Q$, and an entry $x$ of the block lands at $z = |x|/s$
-on the grid. Rounding to the nearest grid value makes an error of at most
-half the spacing at $z$. If we take the error to be uniformly distributed
-over that range, which is reasonable as long as the data is spread over
-many grid values, its mean square is that of a uniform distribution of
-width $s\Delta(z)$:
+没有 5，也没有 2.5；这份清单是完整的。最大值是 $Q = 6$，相邻值之间的间距 $\Delta$ 到 2 为止是 0.5，到 4 为止是 1，然后是 2。一块值得到缩放因子 $s = \max_i |x_i| / Q$，块中的一个条目 $x$ 落在网格上的 $z = |x|/s$。舍入到最近的网格值，误差至多是 $z$ 处间距的一半。若我们把误差当作在该范围内均匀分布，只要数据散布在许多网格值上这就是合理的，它的均方就是宽度为 $s\Delta(z)$ 的均匀分布的均方：
 
 $$\mathbb{E}\bigl[(\hat{x} - x)^2\bigr] \approx \frac{s^2\,\Delta(z)^2}{12}.$$
 :eqlabel:`eq_lm_lowp_uniform`
 
-In words, the error of an entry is set by the spacing of the grid where the
-entry lands, times the scale of its block. The grid has two parts, and they
-behave differently.
+用话说，一个条目的误差由该条目所落之处网格的间距设定，再乘以它那一块的缩放因子。网格有两部分，它们的行为不同。
 
-From $z = 1$ upward the grid is that of a floating-point number with $m$
-mantissa bits, here $m = 1$: between a power of two $2^e$ and the next one,
-the spacing is $\Delta = 2^{-m}\,2^e$. For an entry in that range the ratio
-$\Delta/z$ lies between $2^{-m}/2$, just below the next power of two, and
-$2^{-m}$, at $2^e$ itself. Now $x = sz$, so by :eqref:`eq_lm_lowp_uniform`
-the error is $\Delta^2/(12 z^2)$ times $x^2$, which lies between
-$2^{-2m}/48$ and $2^{-2m}/12$. The scale has cancelled. Every entry is wrong
-by about the same fraction of itself, wherever the scale puts it, and we
-call this the *relative regime*. For E2M1 the fraction of $x^2$ ranges from
-0.005 to 0.021.
+从 $z = 1$ 向上，网格就是一个有 $m$ 位尾数的浮点数的网格，这里 $m = 1$：在一个二的幂 $2^e$ 与下一个之间，间距是 $\Delta = 2^{-m}\,2^e$。对落在该范围内的一个条目，比值 $\Delta/z$ 介于 $2^{-m}/2$（刚好低于下一个二的幂）与 $2^{-m}$（在 $2^e$ 本身）之间。现在 $x = sz$，因此由 :eqref:`eq_lm_lowp_uniform`，误差是 $x^2$ 的 $\Delta^2/(12 z^2)$ 倍，介于 $2^{-2m}/48$ 与 $2^{-2m}/12$ 之间。缩放因子已经消去。每一个条目都大约错了自身的同一分数，无论缩放因子把它放到哪里，我们把这称为*相对区制*（relative regime）。对 E2M1，$x^2$ 的这一分数从 0.005 到 0.021。
 
-Below $z = 1$ the spacing no longer shrinks with the entry. It stays at the
-smallest spacing of the grid, $\Delta_{\min} = 0.5$, and the error is
-$s^2\Delta_{\min}^2/12 = s^2/48$ however small the entry. This is the
-*absolute regime*, and it is the only place where the scale enters. An
-entry far below its scale is charged an error that takes no account of its
-size, and most of what goes wrong with four bits goes wrong here.
+在 $z = 1$ 以下，间距不再随条目缩小。它停在网格的最小间距 $\Delta_{\min} = 0.5$，无论条目多小，误差都是 $s^2\Delta_{\min}^2/12 = s^2/48$。这是*绝对区制*（absolute regime），也是缩放因子唯一进入的地方。一个远低于其缩放因子的条目，被收取一份不考虑其大小的误差，而四位上出错的大部分都出在这里。
 
-The formula can be checked against the opening at once. E4M3 has $m = 3$, so
-its relative regime predicts an NMSE between 0.0003 and 0.0013. The table
-showed 0.0007 and 0.0005. The eight-bit rows were the relative regime and
-nothing else.
+公式可以立刻对照开篇来检查。E4M3 有 $m = 3$，因此它的相对区制预言 NMSE 介于 0.0003 与 0.0013 之间。表格显示 0.0007 和 0.0005。八位的那些行就是相对区制，此外什么都没有。
 
-Now let the block grow. The largest of $K$ Gaussian magnitudes rises slowly
-with $K$: on average it is about 2.1 standard deviations for $K = 16$, 2.8
-for $K = 128$ and 3.4 for $K = 1{,}024$. A larger maximum means a larger
-scale, and a larger scale pushes more of the block into the absolute regime
-and charges it more there. The next cell rounds $2^{20}$ Gaussian values in
-blocks of 8 to 1,024 with `fake_quant_fp4`, the simulator that we write out
-in the next section, here with exact scales. It compares the measured NMSE
-with the model, which charges every entry the error
-:eqref:`eq_lm_lowp_uniform` for the spacing at its place. We expect an
-error of about 1%, inside the range of the relative regime, that rises
-slowly.
+现在让块变大。$K$ 个高斯幅度中的最大者随 $K$ 缓慢上升：平均而言，对 $K = 16$ 大约是 2.1 个标准差，对 $K = 128$ 是 2.8，对 $K = 1{,}024$ 是 3.4。更大的最大值意味着更大的缩放因子，而更大的缩放因子把块的更多部分推进绝对区制，并在那里向它们收取更多。下一个单元格用 `fake_quant_fp4` 把 $2^{20}$ 个高斯值按 8 到 1,024 的块舍入，这是我们在下一节写出的模拟器，这里用精确的缩放因子。它把测得的 NMSE 与模型比较，模型对每一个条目按其位置的间距收取 :eqref:`eq_lm_lowp_uniform` 的误差。我们预期大约 1% 的误差，落在相对区制的范围内，并缓慢上升。
 
 ```{.python .input #low-precision-block-error}
 %%tab pytorch
@@ -320,47 +165,18 @@ d2l.plot(BLOCKS, [measured, modelled], 'block size', 'NMSE',
          figsize=(4.5, 3))
 ```
 
-The error grows from 0.7% for blocks of 8 to 1.3% for blocks of 1,024. It
-does not even double while the block grows 128-fold, so Gaussian data is
-forgiving about the block size. The model is too pessimistic, by 58% for
-the smallest blocks and by 5% for the largest. For small blocks one entry
-is responsible. The block's largest entry is stored exactly, since the
-scale was chosen to put it on 6, whereas the model charges it for the
-widest spacing, $s^2/3$, which is sixteen times the charge of an entry in
-the absolute regime. One entry in 8 makes a difference to the average. One
-in 1,024 does not, and the few percent that remain for large blocks come
-from the top of the grid, between 4 and 6. The Gaussian density falls so
-steeply there that the entries are not spread evenly between the two grid
-values, as the model assumes.
+误差从块大小 8 的 0.7% 增长到块大小 1,024 的 1.3%。块增大 128 倍时它甚至没有翻倍，因此高斯数据对块大小是宽容的。模型过于悲观，对最小的块偏高 58%，对最大的块偏高 5%。对小块，一个条目对此负责。块的最大条目被精确存储，因为缩放因子被选来把它放到 6 上，而模型却向它收取最宽的间距 $s^2/3$，那是绝对区制里一个条目收费的十六倍。8 个里有一个条目，对平均值就有差别。1,024 个里有一个则没有，而大块剩下的那几个百分点来自网格的顶端，在 4 与 6 之间。那里高斯密度下降得如此陡峭，条目并不像模型假定的那样在两个网格值之间均匀散布。
 
-### A Single Outlier
+### 单个离群值（A Single Outlier）
 
-Gaussian blocks are the friendly case. What ruined the four-bit cast of the
-opening was a tensor whose largest entry lay far outside the bulk of the
-others. Transformers are known for such entries: in large language models a
-handful of activations exceed the typical one by several orders of
-magnitude :cite:`Sun.Chen.Kolter.ea.2024`. The smallest instance of the
-problem is a block with one outlier. Let the entries of a block have
-standard deviation $\sigma$, except for one of size $\rho\sigma$. The
-outlier sets the scale, $s = \rho\sigma/Q$. Once $\rho$ is 8 or more,
-almost every other entry lies below $2s$, where the spacing is
-$s\Delta_{\min}$, and by :eqref:`eq_lm_lowp_uniform` each of them has a
-mean squared error of $s^2\Delta_{\min}^2/12$. Divided by their variance
-$\sigma^2$ this is
+高斯块是友好的情形。毁掉开篇四位转换的，是一个最大条目远在其余条目主体之外的张量。Transformer 以这类条目著称：在大语言模型里，少数激活超过典型激活若干数量级 :cite:`Sun.Chen.Kolter.ea.2024`。这个问题的最小实例，是带有一个离群值（outlier）的一块。设一块的条目标准差为 $\sigma$，除了一个大小为 $\rho\sigma$ 的条目。离群值设定缩放因子，$s = \rho\sigma/Q$。一旦 $\rho$ 为 8 或更大，几乎每一个其他条目都落在 $2s$ 以下，那里间距是 $s\Delta_{\min}$，由 :eqref:`eq_lm_lowp_uniform`，它们每一个的均方误差是 $s^2\Delta_{\min}^2/12$。除以它们的方差 $\sigma^2$，这是
 
 $$
 \textrm{NMSE} \approx \frac{\rho^2\,\Delta_{\min}^2}{12\,Q^2} = \frac{\rho^2}{1728}.
 $$
 :eqlabel:`eq_lm_lowp_outlier`
 
-The error of the bystanders grows with the square of the outlier: 0.037 for
-$\rho = 8$ and four times as much for $\rho = 16$. A second effect can be
-predicted as well. An entry is rounded to zero when it lies below half the
-first grid step, $s/4 = \rho\sigma/24$. At $\rho = 24$ this threshold is one
-standard deviation, and about two thirds of all Gaussian values lie within
-one standard deviation of zero. The cell builds 10,000 blocks of 16 with one
-outlier each. It reports the NMSE of the other 15 entries next to
-:eqref:`eq_lm_lowp_outlier`, and the share of them that was rounded to zero.
+旁观者的误差随离群值的平方增长：$\rho = 8$ 时为 0.037，$\rho = 16$ 时是它的四倍。第二个效应也可以预言。当一个条目落在第一个网格步长的一半以下，即 $s/4 = \rho\sigma/24$ 时，它被舍入到零。在 $\rho = 24$ 时这个阈值是一个标准差，而大约三分之二的全部高斯值落在零的一个标准差之内。单元格构建 10,000 块各 16 个值、每块一个离群值。它报告其余 15 个条目的 NMSE，旁边是 :eqref:`eq_lm_lowp_outlier`，以及它们之中被舍入到零的份额。
 
 ```{.python .input #low-precision-outlier}
 %%tab pytorch
@@ -384,58 +200,19 @@ for rho in (8, 16, 24, 32):
     print(f'{rho:>3} {formula:>7.4f} {nmse:>9.4f} {zeroed:>7.0%}')
 ```
 
-Formula and measurement agree to within 2% up to $\rho = 24$. The zeroed
-shares of 26%, 49%, 68% and 82% are the probabilities that a standard normal
-variable lies within $\rho/24$ of zero. At $\rho = 32$ the formula
-overshoots by 8%, because an entry that has been rounded to zero is wrong by
-its own size and by no more, which the uniform model does not know.
-Nothing special happens to the error at $\rho = 24$. Typical entries begin
-to vanish there, and the error keeps growing beyond it, towards 1.
+公式与测量直到 $\rho = 24$ 都相符到 2% 以内。26%、49%、68% 和 82% 的归零份额，是一个标准正态变量落在零的 $\rho/24$ 之内的概率。在 $\rho = 32$ 时公式高出 8%，因为一个已经被舍入到零的条目错的是它自己的大小，不会更多，而这是均匀模型所不知道的。在 $\rho = 24$ 处误差没有发生什么特别的事。典型条目在那里开始消失，误差越过它继续增长，朝向 1。
 
-We can now read the opening's four-bit rows. An NMSE of 0.143 under one
-scale is what :eqref:`eq_lm_lowp_outlier` gives for $\rho \approx 16$: seen
-through a single scale, that activation tensor behaved like one block with
-an outlier of sixteen standard deviations. In blocks of 16 its NMSE was
-0.0087, no worse than that of the Gaussian blocks of 16 in the table above.
-Few blocks contain a large entry, and where one does, it harms its fifteen
-neighbours and nobody else. A block scale does not remove the damage that
-an outlier does. It confines it.
+我们现在可以读开篇的四位行。一个缩放因子下 0.143 的 NMSE，正是 :eqref:`eq_lm_lowp_outlier` 对 $\rho \approx 16$ 给出的：透过单个缩放因子来看，那个激活张量表现得像一块带有十六个标准差离群值的块。在 16 的块里，它的 NMSE 是 0.0087，并不比上表中 16 的高斯块更差。很少有块含有一个大条目，而在含有的地方，它伤害它的十五个邻居，不伤害别人。块缩放因子并不去掉离群值造成的损害。它把损害关起来。
 
-## Four-Bit Formats
+## 四位格式（Four-Bit Formats）
 
-### A Simulator for MXFP4 and NVFP4
+### MXFP4 与 NVFP4 的模拟器（A Simulator for MXFP4 and NVFP4）
 
-Two four-bit formats are in use. Both store E2M1 values with one scale per
-block (:numref:`sec_hardware`), and they differ in the size of the block and
-in the format of the scale. *MXFP4*, from the microscaling formats of the
-Open Compute Project :cite:`Rouhani.Zhao.More.ea.2023`, uses blocks of 32 and
-a scale that is a power of two, stored in eight bits. With the scale shared
-among 32 values, that comes to 4.25 bits per value. *NVFP4* uses blocks of
-16 and a scale in E4M3, under one further fp32 scale for the whole tensor
-that brings the block scales into E4M3's range. That comes to 4.5 bits per
-value.
+有两种四位格式在用。两者都存储带有每块一个缩放因子的 E2M1 值（:numref:`sec_hardware`），它们在块的大小和缩放因子的格式上不同。*MXFP4*，来自开放计算项目的微缩放格式 :cite:`Rouhani.Zhao.More.ea.2023`，使用 32 的块，以及一个是二的幂、以八位存储的缩放因子。缩放因子在 32 个值之间共享，这合起来是每个值 4.25 位。*NVFP4* 使用 16 的块和一个 E4M3 的缩放因子，上面再加一个整个张量的 fp32 缩放因子，把块缩放因子带进 E4M3 的范围。这合起来是每个值 4.5 位。
 
-The format of the scale matters more than one might expect. A power of two
-is the cheapest scale to apply, since it only shifts an exponent, but it is
-a coarse one. The usual rule, which our simulator follows, sets it to
-$2^{\lfloor\log_2 \textrm{amax}\rfloor - 2}$. The formula can be forgotten.
-Its consequence should not be: the largest entry of a block lands anywhere
-between 4 and 8 on a grid that ends at 6, so in some blocks the largest
-entry, of all entries, is clipped. An E4M3 scale has three mantissa bits
-and misses the intended scale by at most one part in sixteen. We measure
-below what the difference costs.
+缩放因子的格式比人们可能预期的更要紧。二的幂是最便宜的缩放因子，因为它只移动指数，但它是粗糙的。通常的规则，也是我们的模拟器所遵循的，把它设为 $2^{\lfloor\log_2 \textrm{amax}\rfloor - 2}$。公式可以忘掉。它的后果不该忘掉：一块的最大条目落在一个止于 6 的网格上 4 与 8 之间的任何地方，因此在某些块里，恰恰是最大条目被裁剪。一个 E4M3 缩放因子有三位尾数，偏离意图中的缩放因子至多十六分之一。我们在下面测量这一差别付出什么。
 
-Our GPUs multiply neither format. What any machine can do is *fake
-quantization*: round a tensor onto the grid of the format and write the
-result back in a wide type. The function `fake_quant_fp4` does this. It
-answers questions about numerics, such as the error of a cast and its effect
-on a loss. It says nothing about speed or memory, and a model trained
-through it is not trained in four bits in any sense that a budget would
-notice. Besides rounding to nearest, the function offers *stochastic
-rounding*, which rounds up with a probability equal to the position of the
-value between its two neighbours on the grid, so that the result is correct
-on average. Why anyone would want noise in a rounding rule will become clear
-two subsections further on.
+我们的 GPU 两种格式都不乘。任何机器都能做的是*伪量化*（fake quantization）：把一个张量舍入到格式的网格上，并把结果以宽类型写回。函数 `fake_quant_fp4` 做这件事。它回答关于数值的问题，例如一次转换的误差及其对损失的影响。它关于速度或内存什么都不说，而一个经由它训练的模型，在任何一份预算会注意到的意义上，都不是在四位下训练的。除了舍入到最近，该函数还提供*随机舍入*（stochastic rounding），它以等于该值在网格上两个邻居之间位置的概率向上舍入，使得结果在平均上正确。为什么有人会想要舍入规则里的噪声，再过两小节就会清楚。
 
 ```{.python .input #low-precision-fake-quant}
 %%tab pytorch
@@ -478,11 +255,7 @@ def block_nmse(x, quantizer, block):
     return float(((quantizer(xb, block) - xb) ** 2).sum() / (xb ** 2).sum())
 ```
 
-Later chapters reuse this simulator, so it should be tested. Values that
-already lie on the grid must come back unchanged, rounding to nearest
-applied twice must equal rounding once, and the mean of many stochastic
-roundings must return the input. The cell checks all three and then
-compares the three kinds of scale on Gaussian blocks of 16.
+后面的章节会复用这个模拟器，因此它应当被测试。已经落在网格上的值必须原样回来，舍入到最近施加两次必须等于舍入一次，而许多次随机舍入的均值必须返回输入。单元格检查这三项，然后在 16 的高斯块上比较三种缩放因子。
 
 ```{.python .input #low-precision-fp4-checks}
 %%tab pytorch
@@ -511,44 +284,13 @@ print(f'NMSE fp32 / E4M3 scale / power-of-two (block 16): '
 print(f'power-of-two vs E4M3: ×{n_pow2 / n_e4m3:.1f}')
 ```
 
-The checks pass, and the mean of 100,000 stochastic roundings is off by a
-small fraction of a percent. An E4M3 scale costs about 2% in error against
-an exact scale, 0.0091 against 0.0089, so eight bits per block are enough
-for the scale. The power-of-two scale makes the error 1.5 times larger. All
-three were measured with blocks of 16, so this is the effect of the scale
-alone, and the larger blocks of MXFP4 come on top of it. In their own
-training runs, the authors of the NVFP4 recipe found that MXFP4 needed
-about a third more tokens to reach the loss of NVFP4
-:cite:`Abecassis.Agrusa.Ahn.ea.2025`.
+检查通过，100,000 次随机舍入的均值偏离一个很小的百分之几。一个 E4M3 缩放因子相对精确缩放因子在误差上大约多付 2%，0.0091 对 0.0089，因此每块八位对缩放因子已经够用。二的幂缩放因子使误差大 1.5 倍。三者都是在 16 的块上测量的，因此这是缩放因子单独的效应，MXFP4 更大的块还要叠加上去。在他们自己的训练运行里，NVFP4 配方的作者发现 MXFP4 需要大约多三分之一的词元才能到达 NVFP4 的损失 :cite:`Abecassis.Agrusa.Ahn.ea.2025`。
 
-### Hadamard Rotation
+### 阿达马旋转（Hadamard Rotation）
 
-If an outlier does the damage, why not remove it before the cast? A rotation
-can. Let $\mathbf{H}$ be an orthogonal matrix, $\mathbf{H}\mathbf{H}^\top =
-\mathbf{I}$. A matrix product does not change when both operands are rotated
-along the dimension that the product sums over, since
-$(\mathbf{A}\mathbf{H})(\mathbf{B}\mathbf{H})^\top =
-\mathbf{A}\mathbf{B}^\top$. And a rotation that mixes all coordinates
-equally spreads one large entry over all of them. The *Hadamard matrix* of
-size $n$, whose entries are all $\pm 1/\sqrt{n}$, is such a rotation, and
-apart from the factor $1/\sqrt{n}$ applying it takes additions and
-subtractions only. It has one weakness. An input that happens to line up
-with one of its rows, a constant vector for instance, is turned into a
-single spike, the opposite of what we want. Flipping the signs of its
-columns at random makes such an accident unlikely, and the result is called
-a *random Hadamard transform*. The NVFP4 recipe applies one of size 16 to
-the two operands of the weight-gradient GEMM, whose sum runs over the
-tokens :cite:`Abecassis.Agrusa.Ahn.ea.2025`.
+若离群值造成损害，为什么不在转换之前把它去掉？一次旋转可以。设 $\mathbf{H}$ 是一个正交矩阵，$\mathbf{H}\mathbf{H}^\top = \mathbf{I}$。当两个操作数都沿乘积所求和的那一维旋转时，矩阵乘积不变，因为 $(\mathbf{A}\mathbf{H})(\mathbf{B}\mathbf{H})^\top = \mathbf{A}\mathbf{B}^\top$。而一次把所有坐标同等混合的旋转，把一个大条目摊到它们全体上。大小为 $n$、条目全是 $\pm 1/\sqrt{n}$ 的*阿达马矩阵*（Hadamard matrix）就是这样一种旋转，并且除了因子 $1/\sqrt{n}$，施加它只需要加法和减法。它有一个弱点。一个碰巧与它的某一行对齐的输入，例如一个常向量，会被变成单个尖峰，与我们想要的相反。随机翻转它各列的符号使这种事故不太可能，结果称为*随机阿达马变换*（random Hadamard transform）。NVFP4 配方对权重梯度 GEMM 的两个操作数施加一个大小为 16 的这种变换，该 GEMM 的求和跑过词元 :cite:`Abecassis.Agrusa.Ahn.ea.2025`。
 
-Let us try the idea on the case that we understand, the block of 16 with one
-outlier of 16 standard deviations. The cell quantizes the block as it is,
-and again after a rotation, which it undoes afterwards. It reports the NMSE
-of the outlier, of the other 15 entries and of the whole block. What should
-we expect? The rotation turns the outlier into sixteen entries of size
-$4\sigma$, to which the rotated small entries add noise of standard
-deviation $\sigma$. No entry is near zero any more, so nothing should be
-rounded to zero. But every entry now sits in the upper half of the grid,
-where the spacing of E2M1 is widest.
+让我们在我们理解的情形上试这个想法：带有一个 16 个标准差离群值的 16 的块。单元格按原样量化这块，并在旋转之后再量化一次，之后再把旋转解开。它报告离群值、其余 15 个条目以及整块的 NMSE。我们应当预期什么？旋转把离群值变成十六个大小为 $4\sigma$ 的条目，旋转后的小条目再给它们加上标准差为 $\sigma$ 的噪声。没有任何条目再靠近零，因此不应当有任何东西被舍入到零。但每一个条目现在都坐在网格的上半部，那里 E2M1 的间距最宽。
 
 ```{.python .input #low-precision-hadamard}
 %%tab pytorch
@@ -572,54 +314,15 @@ for part, cols in (('the outlier', [0]), ('the other 15', slice(1, None)),
           f'{part_nmse(q_rot, cols):>8.4f}')
 ```
 
-The matrix is orthogonal, and the rotation made the block worse. Its NMSE
-rises by about a third, the error on the fifteen small entries rises by a
-quarter, and the outlier, which the block scale had stored exactly, now
-carries an error of its own. The scale per block had already confined the
-outlier to its block. Inside that block the rotation exchanges fifteen
-entries in the finely spaced bottom of the grid for sixteen entries in its
-coarsely spaced top. What it should remove, by the arithmetic above, is the
-zeros, which were half of the small entries of such a block in the previous
-table. The cell does not print that share. Nor does it measure whether an
-error that is spread evenly over a block harms training less than small
-entries that are set to zero again and again.
+矩阵是正交的，而旋转使这块变差。它的 NMSE 上升大约三分之一，十五个小条目上的误差上升四分之一，而块缩放因子原本精确存储的离群值，现在自己也带着一份误差。每块一个缩放因子已经把离群值关在它的块里。在那一块内部，旋转把网格精细间距底部的十五个条目，换成网格粗糙间距顶部的十六个条目。按上面的算术，它应当去掉的是那些零，它们在上一张表里是这样一类块的小条目的一半。单元格没有打印那个份额。它也没有测量均匀摊在一块上的误差，是否比一再被置零的小条目对训练伤害更小。
 
-One block is therefore no evidence for the recipe, and we do not offer it as
-any. The test also leaves out two things that the recipe has: the rotated
-gradient is rounded stochastically there, and what counts in training is
-the error of the product $\textrm{d}\mathbf{W}$, to which both operands
-contribute, not the error of one operand. The evidence for the rotation is
-its authors' ablation. On their model of 12 billion parameters the loss
-becomes worse when the transform is removed from the weight-gradient GEMM.
-On the other two GEMMs the transform degraded a model of 1.2 billion
-parameters, and the authors suspect that it adds rounding error which
-offsets the removal of outliers, the effect that our block shows. They add
-that smaller models, trained on fewer tokens, may not need every part of
-the recipe :cite:`Abecassis.Agrusa.Ahn.ea.2025`. Our four-bit layer
-includes the rotation because the recipe does.
+因此一块并不能作为配方的证据，我们也不把它当作任何证据来提供。这项测试还漏掉配方所拥有的两件事：那里被旋转的梯度是随机舍入的，而训练中算数的是乘积 $\textrm{d}\mathbf{W}$ 的误差，两个操作数都对它有贡献，而不是一个操作数的误差。旋转的证据是其作者的消融（ablation）。在他们 120 亿参数的模型上，当变换从权重梯度 GEMM 去掉时，损失变差。在另外两次 GEMM 上，变换使一个 12 亿参数的模型退化，作者怀疑它加入了抵消去掉离群值的舍入误差，也就是我们这块所显示的效应。他们补充说，在更少词元上训练的更小模型，可能并不需要配方的每一部分 :cite:`Abecassis.Agrusa.Ahn.ea.2025`。我们的四位层包含旋转，因为配方包含它。
 
-### Stochastic Rounding for Gradients
+### 梯度的随机舍入（Stochastic Rounding for Gradients）
 
-Rounding to nearest has a blind spot. We met it in :numref:`sec_numerics`
-as the reason for fp32 master weights: an update smaller than half a grid
-step leaves a value where it was, every time. The master weights are safe
-in fp32, but in four-bit training the blind spot returns one stage
-earlier, in the gradient. A contribution to $\textrm{d}\mathbf{Y}$ that is
-small against the scale of its block is rounded to zero before the
-products are computed, and it is rounded to zero again in every later step
-in which it recurs. The fp32 weights add up faithfully whatever they are
-given, and this contribution they are never given. Rounding to nearest
-makes the same error every time, and equal errors add up.
+舍入到最近有一个盲点。我们在 :numref:`sec_numerics` 里把它当作 fp32 主权重的理由：一次小于半个网格步长的更新，每一次都让一个值留在原处。主权重在 fp32 里是安全的，但在四位训练里，盲点在更早一个阶段回来，在梯度里。对 $\textrm{d}\mathbf{Y}$ 的一份相对其块缩放因子很小的贡献，在乘积被计算之前就被舍入到零，并且在它再次出现的每一个后续步里再次被舍入到零。fp32 权重忠实地把交给它们的一切加起来，而这份贡献它们从未被交给。舍入到最近每一次都犯同样的错，而相等的误差会加起来。
 
-Stochastic rounding exchanges this bias for noise. Since a value that lies
-a fraction $f$ of the way from one grid value to the next is rounded up
-with probability $f$, each rounded value is right on average, the errors of
-different steps largely cancel, and the sum arrives. The cell keeps a running sum
-on the grid and adds 10,000 contributions of 0.2 grid steps to it, rounding
-after every addition, once with each rule. Because the sum is a grid value
-at all times, this is the same as rounding each contribution and adding
-the results without error, which is what fp32 weights do with a rounded
-gradient. The exact sum is 2,000 steps.
+随机舍入用噪声交换这份偏置。由于一个从某个网格值到下一个走了分数 $f$ 的值，以概率 $f$ 向上舍入，每一个被舍入的值在平均上是对的，不同步的误差在很大程度上互相抵消，而总和到达。单元格在网格上保持一个运行总和，并向它加上 10,000 份各 0.2 个网格步长的贡献，每次加法之后舍入，每种规则各做一次。因为总和在所有时刻都是一个网格值，这与把每一份贡献舍入并把结果无误差地相加是同一回事，也就是 fp32 权重对一个被舍入的梯度所做的。精确总和是 2,000 步。
 
 ```{.python .input #low-precision-sr-sum}
 %%tab pytorch
@@ -640,40 +343,15 @@ d2l.plot(list(range(1, N_UPDATES + 1)), [exact, sr, rtn], 'updates',
          fmts=('k:', '-', '--'), figsize=(4.5, 3))
 ```
 
-Rounding to nearest ends where it started, after ten thousand
-contributions. Stochastic rounding arrives within a few steps of 2,000, and
-in the plot its line cannot be told from the exact one. What it adds is
-noise: Exercise :exref:`ex_lm_low_precision-sr` shows that a deviation of
-about 40 steps would have been unremarkable here. This is why the recipe
-rounds gradients stochastically and everything in the forward pass to
-nearest. A gradient is summed over thousands of steps, in which noise
-averages out and a bias does not. The forward pass has no such sum,
-stochastic rounding doubles its squared error on average, and the recipe's
-authors report that training diverges when activations or weights are
-rounded this way :cite:`Abecassis.Agrusa.Ahn.ea.2025`.
+舍入到最近在一万份贡献之后结束在它开始的地方。随机舍入到达距 2,000 几步之内，在图上它的线与精确线无法区分。它加上的是噪声：练习 :exref:`ex_lm_low_precision-sr` 表明，大约 40 步的偏离在这里本不会引人注目。这就是配方对梯度做随机舍入、对前向传播里的一切做舍入到最近的原因。一个梯度在数千步上被求和，其中噪声会平均掉，而偏置不会。前向传播没有这样的求和，随机舍入平均上把它的平方误差加倍，配方的作者报告，当激活或权重以这种方式舍入时训练会发散 :cite:`Abecassis.Agrusa.Ahn.ea.2025`。
 
-## Low-Precision Linear Layers
+## 低精度线性层（Low-Precision Linear Layers）
 
-### The fp8 Layer
+### fp8 层（The fp8 Layer）
 
-We have casts, and we need layers that use them. `Fp8Linear` is an
-`nn.Linear` whose three GEMMs run on fp8 operands. Automatic
-differentiation knows nothing about our casts, so the layer brings its own
-backward pass in a `torch.autograd.Function`, the tool of
-:numref:`sec_custom_layer`. The forward pass casts $\mathbf{X}$ and
-$\mathbf{W}$ to E4M3, multiplies them and keeps the cast operands. The
-backward pass casts $\textrm{d}\mathbf{Y}$ to E5M2 and computes the two
-gradient products. The rounding itself is treated as the identity, which is
-the straight-through estimator of that section.
+我们有了转换，我们需要使用它们的层。`Fp8Linear` 是一个 `nn.Linear`，它的三次 GEMM 在 fp8 操作数上运行。自动微分对我们的转换一无所知，因此该层在一个 `torch.autograd.Function` 里带来自己的反向传播，这是 :numref:`sec_custom_layer` 的工具。前向传播把 $\mathbf{X}$ 和 $\mathbf{W}$ 转换到 E4M3，把它们相乘，并保留被转换的操作数。反向传播把 $\textrm{d}\mathbf{Y}$ 转换到 E5M2，并计算两次梯度乘积。舍入本身被当作恒等，这就是该节的直通估计器（straight-through estimator）。
 
-The products can be computed in two ways, and the distinction runs through
-the rest of this section. *Simulated* means that the fp8 operands are
-converted back to fp32 and multiplied there. This gives the numerics of fp8
-operands on any device, and never a speedup. *Native* means that
-`torch._scaled_mm` hands the eight-bit operands and their scales to the
-tensor cores, on a GPU that has such cores. The method `stats` reports for
-each operand the shares of saturated and of zeroed entries since its last
-call. We will need it at the end.
+乘积可以用两种方式计算，这一区分贯穿本节其余部分。*模拟*（simulated）意味着 fp8 操作数被转换回 fp32 并在那里相乘。这在任何设备上给出 fp8 操作数的数值，并且从不给出加速。*原生*（native）意味着 `torch._scaled_mm` 把八位操作数及其缩放因子交给张量核心，在一块有这种核心的 GPU 上。方法 `stats` 对每个操作数报告自上次调用以来饱和条目和归零条目的份额。我们会在末尾需要它。
 
 ```{.python .input #low-precision-fp8-linear}
 %%tab pytorch
@@ -730,16 +408,7 @@ class Fp8Linear(nn.Linear):
         return table
 ```
 
-The layer can be checked without training anything, and the checks are
-predictions. In the relative regime a cast to E4M3 has an NMSE of about
-$2^{-6}/24$, the middle of the range derived above and the value that the
-opening measured. The forward product has two rounded operands. Their
-errors are independent, so their squared relative errors add, and the
-relative error of the product should be about
-$\sqrt{2 \cdot 2^{-6}/24} = 0.036$. In the two gradient products one operand
-is in E5M2, with two mantissa bits, and the same argument gives
-$\sqrt{(2^{-4} + 2^{-6})/24} = 0.057$. The cell compares the simulated layer
-with `F.linear` and with its gradients in fp32.
+该层可以在不训练任何东西的情况下被检查，而这些检查是预言。在相对区制里，一次到 E4M3 的转换有大约 $2^{-6}/24$ 的 NMSE，这是上面导出范围的中间，也是开篇测到的值。前向乘积有两个被舍入的操作数。它们的误差独立，因此它们的平方相对误差相加，乘积的相对误差应当大约是 $\sqrt{2 \cdot 2^{-6}/24} = 0.036$。在两次梯度乘积里，一个操作数在 E5M2 中，有两位尾数，同样的论证给出 $\sqrt{(2^{-4} + 2^{-6})/24} = 0.057$。单元格把模拟层与 `F.linear` 及其在 fp32 下的梯度比较。
 
 ```{.python .input #low-precision-fp8-checks}
 %%tab pytorch
@@ -759,14 +428,7 @@ print(f'input / weight grad error: {rel(dX, dX_ref):.1e} / '
       f'{rel(dW, dW_ref):.1e}')
 ```
 
-Both predictions hold to within a few percent. Two checks remain. On a GPU
-with fp8 tensor cores, the native product should agree with the simulated
-one up to the rounding of its bf16 output. And a delayed scale should fail
-in the way that we said it would. We feed the cast sixteen tensors with
-entries between $-1$ and 1, which fills its history, and then one with
-entries spread evenly between $-6$ and 6. The scale still believes in a
-maximum of 1, so every entry beyond 1 should saturate, five sixths of the
-tensor.
+两项预言都成立到百分之几以内。还剩两项检查。在一块有 fp8 张量核心的 GPU 上，原生乘积应当与模拟乘积相符，直到其 bf16 输出的舍入。而一个延迟缩放因子应当以我们说过的方式失败。我们给转换喂十六个条目介于 $-1$ 与 1 之间的张量，这填满它的历史，然后喂一个条目在 $-6$ 与 6 之间均匀散布的张量。缩放因子仍然相信最大值是 1，因此每一个超过 1 的条目都应当饱和，即张量的六分之五。
 
 ```{.python .input #low-precision-fp8-native}
 %%tab pytorch
@@ -789,25 +451,11 @@ saturated = float((q.float().abs() == 448).float().mean())
 print(f'delayed scaling after a 6× jump: {saturated:.0%} saturated at 448')
 ```
 
-The native product agrees with the simulation to better than one part in a
-thousand, so what we simulate is what the hardware computes. And five
-entries in six were clipped, without an error or a warning. This is the
-hazard of delayed scaling: when a tensor grows faster than its history the
-cast clips it silently, and the only way to know is to count.
+原生乘积与模拟相符到优于千分之一，因此我们所模拟的就是硬件所计算的。而六个条目里有五个被裁剪，没有错误也没有警告。这就是延迟缩放的危险：当一个张量长得比它的历史更快时，转换无声地裁剪它，而知道这一点的唯一办法是去数。
 
-### The Four-Bit Layer
+### 四位层（The Four-Bit Layer）
 
-The four-bit layer `Fp4Linear` follows the training recipe of the NVFP4
-paper :cite:`Abecassis.Agrusa.Ahn.ea.2025`. In the forward pass
-$\mathbf{X}$ and $\mathbf{W}$ are rounded to nearest, with the weight
-scaled in tiles of $16 \times 16$ entries. The reason for the tiles is that
-the forward product reads $\mathbf{W}$ along its rows and the
-input-gradient product reads it along its columns. With blocks of 16 in one
-direction the two would see two different rounded matrices, and the
-backward pass would differentiate a function that the forward pass never
-computed. In the backward pass the gradients are rounded stochastically,
-and the two operands of the weight-gradient product are rotated by a random
-Hadamard matrix over groups of 16 tokens.
+四位层 `Fp4Linear` 遵循 NVFP4 论文的训练配方 :cite:`Abecassis.Agrusa.Ahn.ea.2025`。在前向传播里，$\mathbf{X}$ 和 $\mathbf{W}$ 被舍入到最近，权重按 $16 \times 16$ 个条目的瓦片缩放。瓦片的理由是，前向乘积沿行读取 $\mathbf{W}$，而输入梯度乘积沿列读取它。若只在一个方向上用 16 的块，两者会看到两个不同的被舍入矩阵，反向传播就会对前向传播从未计算过的函数求导。在反向传播里，梯度被随机舍入，权重梯度乘积的两个操作数在每 16 个词元一组上被一个随机阿达马矩阵旋转。
 
 ```{.python .input #low-precision-fp4-linear}
 %%tab pytorch
@@ -859,95 +507,44 @@ class Fp4Linear(nn.Linear):
         return Y if self.bias is None else Y + self.bias
 ```
 
-`Fp4Linear` has a native path as well. GPUs of the Blackwell generation have
-tensor cores that multiply E2M1 operands, and on such a GPU the layer sends
-them the same rounded operands as four-bit codes with their block scales.
-The next cell asks the library which path this machine takes.
+`Fp4Linear` 也有一条原生路径。Blackwell 一代的 GPU 有乘 E2M1 操作数的张量核心，在这样一块 GPU 上，该层把同样的被舍入操作数作为带有其块缩放因子的四位码交给它们。下一个单元格向库询问这台机器走哪条路径。
 
 ```{.python .input #low-precision-fp8-and-nvfp4-linear-layers-1}
 %%tab pytorch
 print(d2l.fp4_backend(d2l.try_gpu()))
 ```
 
-It is the simulated path, as on every GPU that this chapter ran on. Every
-four-bit number in this section is therefore a statement about numerics. The
-native path has been tested on a CPU with the hardware call replaced by a
-stand-in, where the codes and scales that it hands over reproduce the
-simulator's operands exactly. It has not run on a Blackwell GPU. What should
-happen there can be stated in advance. Each of the three products should
-match the simulated one to a relative difference below $4 \times 10^{-3}$,
-which is bf16 rounding: the simulator rounds its operands to bf16 and the
-hardware does not. And the final loss of a native run should differ from
-that of the simulated run with the same seed by less than the half-width of
-the interval for one more seed that we compute below. Until somebody runs
-both tests on a Blackwell GPU this is a prediction, and we quote no speed
-for four bits. :numref:`tab_lm_lowp_hardware` summarizes what runs where.
+它是模拟路径，正如本章所跑过的每一块 GPU 上那样。因此本节里每一个四位数都是关于数值的陈述。原生路径曾在一块 CPU 上测试，硬件调用被一个替身替换，那里它交出的码和缩放因子精确再现模拟器的操作数。它没有在一块 Blackwell GPU 上跑过。那里应当发生什么可以事先陈述。三次乘积中的每一次都应当与模拟的那一次相符，相对差别低于 $4 \times 10^{-3}$，这是 bf16 舍入：模拟器把它的操作数舍入到 bf16，而硬件不这样做。而一次原生运行的最终损失，应当与同一随机种子（seed）的模拟运行相差小于我们下面计算的再多一个种子的区间半宽。在有人在一块 Blackwell GPU 上跑这两项测试之前，这是一项预言，我们不为四位引用任何速度。:numref:`tab_lm_lowp_hardware` 总结什么在哪里运行。
 
-:Where the formats of this section are multiplied natively. The GPUs of this chapter are of the Ada generation.
+:本节的格式在哪里被原生相乘。本章的 GPU 属于 Ada 一代。
 :label:`tab_lm_lowp_hardware`
 
-| GPU generation | bf16 | fp8 | MXFP4 and NVFP4 |
+| GPU 一代 | bf16 | fp8 | MXFP4 与 NVFP4 |
 |---|---|---|---|
-| Ampere (A100) | native | simulated | simulated |
-| Ada (RTX 40 series) and Hopper (H100) | native | native | simulated |
-| Blackwell (B200, RTX 50 series) | native | native | native; the path is written and has not run |
+| Ampere（A100） | 原生 | 模拟 | 模拟 |
+| Ada（RTX 40 系列）与 Hopper（H100） | 原生 | 原生 | 模拟 |
+| Blackwell（B200，RTX 50 系列） | 原生 | 原生 | 原生；路径已写出，尚未运行 |
 
-## The Cost Model and the Training Runs
+## 代价模型与训练运行（The Cost Model and the Training Runs）
 
-### The GEMM Crossover and Amdahl's Bound
+### GEMM 交叉点与阿姆达尔上界（The GEMM Crossover and Amdahl's Bound）
 
-We turn to the second question. The datasheet lists fp8 products at twice
-the rate of bf16 products, 330 against 165 TFLOP/s on the RTX 4090
-(:numref:`tab_gpu_specs`). A training step is not a GEMM, however, and there
-are two separate reasons why a ratio of peak rates is not a speedup.
+我们转向第二个问题。数据表把 fp8 乘积列为 bf16 乘积速率的两倍，在 RTX 4090 上是 330 对 165 TFLOP/s（:numref:`tab_gpu_specs`）。然而一步训练不是一次 GEMM，峰值速率之比不是加速，有两个分开的理由。
 
-The first reason is the casts. The operands arrive in bf16 and must be cast
-before every product, because activations and gradients are new at every
-step and the weights have just been updated. A cast is no work for the
-tensor cores. It is a pass over memory that reads two bytes per value and
-writes one. In the language of :numref:`sec_perf_model`, fp8 saves time in a
-compute-bound kernel and spends time in bandwidth-bound ones. Let us count
-both for a layer with a weight matrix of $n \times n$ and a step of $M$
-tokens, where $M$ is much larger than $n$.
+第一个理由是转换。操作数以 bf16 到达，必须在每一次乘积之前被转换，因为激活和梯度在每一步都是新的，而权重刚刚被更新。转换对张量核心不是工作。它是一遍扫过内存，每个值读两个字节、写一个字节。用 :numref:`sec_perf_model` 的语言，fp8 在计算受限（compute-bound）的计算核（kernel）里省时间，在带宽受限（bandwidth-bound）的计算核里花时间。让我们对一个权重矩阵为 $n \times n$、一步有 $M$ 个词元的层把两者都数一遍，其中 $M$ 远大于 $n$。
 
-First the time saved. Each of the three GEMMs runs over $M$ tokens and two
-dimensions of size $n$, which takes $2Mn^2$ FLOPs, so the three take
-$6Mn^2$. If bf16 reaches a fraction $\eta$ of its peak rate $P$ and fp8 is
-$r$ times as fast, fp8 saves the time $(6Mn^2/\eta P)(1 - 1/r)$.
+先是省下的时间。三次 GEMM 中的每一次跑过 $M$ 个词元和两个大小为 $n$ 的维度，这要 $2Mn^2$ 次浮点运算（FLOP），因此三次要 $6Mn^2$。若 bf16 达到其峰值速率 $P$ 的分数 $\eta$，而 fp8 快 $r$ 倍，fp8 省下时间 $(6Mn^2/\eta P)(1 - 1/r)$。
 
-Then the time spent. The casts of $\mathbf{X}$ and $\textrm{d}\mathbf{Y}$
-each read $Mn$ values of two bytes and write them in one byte, $6Mn$ bytes
-for the two tensors. The weight adds $3n^2$ bytes, which is little as long
-as $M$ is much larger than $n$, and we drop it. At a memory bandwidth of
-$\beta_{\textrm{mem}}$, the $\beta$ of :numref:`sec_perf_model`, a plain
-pass over these bytes would take $6Mn/\beta_{\textrm{mem}}$. Real casts are
-slower, and we write $\kappa \geq 1$ for the factor by which they are.
+然后是花掉的时间。$\mathbf{X}$ 和 $\textrm{d}\mathbf{Y}$ 的转换各自读 $Mn$ 个两字节的值，并以一个字节写出，两个张量共 $6Mn$ 字节。权重再加 $3n^2$ 字节，只要 $M$ 远大于 $n$ 这就很少，我们把它丢掉。在内存带宽 $\beta_{\textrm{mem}}$，即 :numref:`sec_perf_model` 的 $\beta$ 下，对这些字节的一遍普通扫描要 $6Mn/\beta_{\textrm{mem}}$。真实的转换更慢，我们用 $\kappa \geq 1$ 表示它们慢了多少倍。
 
-fp8 wins when it saves more than it spends. Dividing both times by $6Mn$
-leaves a condition on the width alone:
+当 fp8 省下的多于花掉的时，它获胜。把两个时间都除以 $6Mn$，剩下一个只关乎宽度的条件：
 
 $$n > n^* = \kappa\,\eta\,\frac{P}{\beta_{\textrm{mem}}}\,\frac{r}{r-1}.$$
 :eqlabel:`eq_lm_lowp_crossover`
 
-The number of tokens has cancelled. Each token costs $6n$ bytes of casts and
-$6n^2$ FLOPs of products, so the width of a layer is the arithmetic
-intensity of its casts, in FLOPs per byte. And $P/\beta_{\textrm{mem}}$ is
-the ridge point of :numref:`sec_perf_model`, about 164 FLOPs per byte for
-bf16 on the RTX 4090. With $r = 2$ and $\kappa = \eta = 1$ the crossover
-lies at $n^* \approx 330$: under ideal casts, fp8 would win for every
-layer wider than twice the ridge point. Real casts are less tidy.
-The two backward products need $\mathbf{X}$ and $\textrm{d}\mathbf{Y}$ in a
-second memory layout, and the two transposed copies read and write another
-$4Mn$ bytes, which moves the crossover to $n^* \approx 550\kappa$. As for
-$\kappa$, we have to measure it.
+词元数已经消去。每个词元花费转换的 $6n$ 字节和乘积的 $6n^2$ 次浮点运算，因此一层的宽度就是其转换的算术强度（arithmetic intensity），以每字节浮点运算计。而 $P/\beta_{\textrm{mem}}$ 是 :numref:`sec_perf_model` 的脊点（ridge point），对 RTX 4090 上的 bf16 大约是每字节 164 次浮点运算。取 $r = 2$ 且 $\kappa = \eta = 1$，交叉点位于 $n^* \approx 330$：在理想转换下，fp8 会对每一个宽于脊点两倍的层获胜。真实的转换没有那么整齐。两次反向乘积需要 $\mathbf{X}$ 和 $\textrm{d}\mathbf{Y}$ 处于第二种内存布局，两次转置副本再读写另外 $4Mn$ 字节，这把交叉点移到 $n^* \approx 550\kappa$。至于 $\kappa$，我们必须测量它。
 
-The cell times the training step of one linear layer, the forward product
-and both backward products, for $M = 16{,}384$ tokens, as many as one step
-of the runs below has, and for widths from 512 to 4,096. It does so in bf16,
-in fp8 with the casts that a step needs, and in fp8 with operands that were
-cast beforehand, which is the GEMM alone. The sweep ran in a process of its
-own on a GPU that did nothing else, and the notebook loads its stored
-result.
+单元格给一个线性层的训练步计时，即前向乘积和两次反向乘积，对 $M = 16{,}384$ 个词元——下面那些运行一步就有这么多——以及对从 512 到 4,096 的宽度。它在 bf16 下、在带有一步所需转换的 fp8 下，以及在操作数事先已被转换的 fp8 下这样做，后者就是单独的 GEMM。这次扫描在一块不做别的事的 GPU 上、在它自己的进程里跑过，笔记本加载它存储的结果。
 
 ```{.python .input #low-precision-gemm-sweep}
 %%tab pytorch
@@ -973,50 +570,20 @@ print(f'fp8 without casts / bf16 at n = {n_max:,}: '
 d2l.plot_gemm_sweep(sweep)
 ```
 
-Without the casts, fp8 runs at 1.99 times the rate of bf16 for the widest
-layer. The datasheet tells the truth about the GEMM. With the casts, fp8 is
-slower than bf16 up to $n = 2{,}048$ and faster from $n = 3{,}072$, and at
-$n = 4{,}096$ it is ahead by 16%, where the datasheet had promised a factor
-of two. If we take $\eta = 1$, a crossover between 2,048 and 3,072
-corresponds to a $\kappa$ of four to five in
-:eqref:`eq_lm_lowp_crossover`: the casts and copies of this sweep took four
-to five times as long as their bytes would need at the bandwidth of the
-datasheet. A bf16 product that runs below its peak rate would make $\kappa$
-larger still. Three things contribute, and the sweep does not separate
-them. A cast under current scaling reads its tensor twice, once to find the
-largest magnitude and once to round. A transposed copy does not walk
-through memory in order. And the sweep ran under a workaround for a
-compiler fault, to which we come below, that sends every transposed fp8
-copy through a kernel of its own, so a part of the factor belongs to our
-tools and not to the format.
+没有转换时，fp8 对最宽的层以 bf16 速率的 1.99 倍运行。数据表关于 GEMM 说的是真话。有转换时，fp8 直到 $n = 2{,}048$ 都比 bf16 慢，从 $n = 3{,}072$ 起更快，在 $n = 4{,}096$ 领先 16%，而数据表曾许诺两倍。若我们取 $\eta = 1$，介于 2,048 与 3,072 之间的交叉点对应 :eqref:`eq_lm_lowp_crossover` 里四到五的 $\kappa$：这次扫描的转换和副本，比它们的字节在数据表带宽下所需的时间长了四到五倍。一个跑在峰值速率以下的 bf16 乘积会使 $\kappa$ 更大。有三件事对此有贡献，扫描并不把它们分开。当前缩放下一份转换把它的张量读两次，一次找最大幅度，一次舍入。一份转置副本并不按顺序走过内存。而这次扫描跑在一个编译器故障的变通之下，我们下面会说到，它把每一份转置的 fp8 副本送过它自己的计算核，因此这一因子的一部分属于我们的工具，而不属于格式。
 
-For the model that we are about to train this is unwelcome news. Its linear
-layers have widths of 768, 2,048 and 256, and all of them lie below the
-crossover.
+对我们即将训练的模型，这是不受欢迎的消息。它的线性层宽度是 768、2,048 和 256，它们全都位于交叉点之下。
 
-The second reason would remain even if casts cost nothing. It is Amdahl's
-law, which we met in :numref:`sec_multi_gpu` for GPUs that are added and
-which holds unchanged for bits that are removed. If the GEMMs that are cast
-take a share $\phi$ of the bf16 step, and they become $r$ times faster while
-nothing else changes, the step is faster by the factor
+第二个理由即使转换不花任何代价也仍然成立。它是阿姆达尔定律，我们在 :numref:`sec_multi_gpu` 里为被加上的 GPU 遇见过它，它对被去掉的位原样成立。若被转换的 GEMM 占 bf16 一步的份额 $\phi$，并且它们变快 $r$ 倍而其余一切不变，这一步快了因子
 
 $$\frac{1}{(1 - \phi) + \phi/r}.$$
 :eqlabel:`eq_lm_lowp_amdahl`
 
-For $\phi = 1/2$ and $r = 2$ this is $4/3$, and it reaches $r$ only when the
-step consists of nothing but GEMMs. Casts can only add time, so
-:eqref:`eq_lm_lowp_amdahl` is an upper bound for any $\kappa$. Its inputs
-cannot be read off a datasheet. Nor can $\phi$ be read off a count of FLOPs,
-because the kernels between the products perform few FLOPs and take much
-time. Both must come from the profile of a run.
+对 $\phi = 1/2$ 且 $r = 2$，这是 $4/3$，并且只有当这一步除了 GEMM 什么都没有时它才到达 $r$。转换只能加时间，因此对任何 $\kappa$，:eqref:`eq_lm_lowp_amdahl` 都是一个上界。它的输入不能从数据表读出。$\phi$ 也不能从浮点运算计数读出，因为乘积之间的计算核做很少的浮点运算，却花很多时间。两者都必须来自一次运行的剖析（profile）。
 
-### Five Arms on One Model
+### 一个模型上的五个实验臂（Five Arms on One Model）
 
-The question about the loss needs runs as well, and more than one per
-format: a difference between two runs means nothing until we know how far
-apart two runs end that differ only in their seed
-(:numref:`subsec_lm_ref_noise`). The model for the comparison is a decoder
-of the same family as the reference model, at a preset of its own.
+关于损失的问题也需要运行，而且每种格式不止一次：两次运行之间的差别，在我们知道只在随机种子上不同的两次运行结束时相距多远之前，什么都不意味着（:numref:`subsec_lm_ref_noise`）。用于比较的模型是与参考模型同一家族的解码器（decoder），用它自己的预设（preset）。
 
 ```{.python .input #low-precision-preset}
 %%tab pytorch
@@ -1034,43 +601,17 @@ print(f'WSD: warmup {cfg.warmup}, decay from step {cfg.steps - cfg.decay:,} '
       f'over {cfg.decay}; peak learning rate {cfg.peak_lr:g}')
 ```
 
-The model has 75.5 million parameters in 8 blocks. Its widths are the three
-that the sweep placed below the crossover: 768 for the blocks,
-2,048 inside the feed-forward layers and 256 for the key and value
-projections. All are multiples of 16, which the fp8 kernels require of
-every dimension. The model uses QK-norm
-(:numref:`subsec_lm_ref_instabilities`), so the attention logits are
-bounded in every arm. It is trained on 20 million tokens in the manner of
-the reference run: AdamW with fp32 master weights, a learning rate that
-warms up, stays constant and decays, and a compiled training step.
+该模型有 7,550 万个参数，在 8 个块里。它的宽度是扫描放在交叉点之下的那三个：块的 768、前馈层内部的 2,048，以及键和值投影的 256。它们全都是 16 的倍数，这是 fp8 计算核对每一个维度的要求。该模型使用查询–键归一化（query–key normalization, QK-Norm）（:numref:`subsec_lm_ref_instabilities`），因此注意力 logit 在每一个实验臂（arm）里都有界。它以参考运行的方式在 2,000 万个词元上训练：带 fp32 主权重的 AdamW、一个预热（warmup）、保持恒定并衰减的学习率（learning rate），以及一个编译过的训练步。
 
-As in :numref:`sec_lm_reference_model`, an arm is one of a set of runs that
-differ in a single setting. There are five here.
+如 :numref:`sec_lm_reference_model` 那样，一个实验臂是一组只在一项设定上不同的运行之一。这里有五个。
 
-- `bf16` is the baseline, with four seeds. Nobody trains in fp32 any more,
-  and a speedup against fp32 would be bf16's own.
-- `tensorwise` is the fp8 training of the `torchao` library
-  :cite:`Or.Jain.Vega-Myhre.ea.2025` with one current scale per tensor,
-  E4M3 for $\mathbf{X}$ and $\mathbf{W}$ and E5M2 for
-  $\textrm{d}\mathbf{Y}$, native and inside the compiled step. It has two
-  seeds.
-- `rowwise` is the same library's recipe with one scale per row and E4M3
-  for all three operands, with one seed. Its scales are rounded to powers
-  of two, upward in our convention $s = \textrm{amax}/Q$, so that no entry
-  saturates.
-- `delayed` uses our `Fp8Linear` with delayed scales and records the operand
-  statistics at every tenth step. Its products are native but run outside
-  the compiled step (`eager` in the table), so no speed is shown for it.
-- `nvfp4-mlp` puts the simulated `Fp4Linear` on the three matrices of every
-  feed-forward layer and leaves attention in bf16.
+- `bf16` 是基线（baseline），有四个随机种子。现在没有人再在 fp32 下训练，相对 fp32 的加速会是 bf16 自己的。
+- `tensorwise` 是 `torchao` 库 :cite:`Or.Jain.Vega-Myhre.ea.2025` 的 fp8 训练，每个张量一个当前缩放因子，$\mathbf{X}$ 和 $\mathbf{W}$ 用 E4M3，$\textrm{d}\mathbf{Y}$ 用 E5M2，原生并且在编译过的步之内。它有两个随机种子。
+- `rowwise` 是同一库的配方，每行一个缩放因子，全部三个操作数都用 E4M3，有一个随机种子。它的缩放因子被舍入到二的幂，在我们的约定 $s = \textrm{amax}/Q$ 下向上舍入，使得没有条目饱和。
+- `delayed` 使用我们的 `Fp8Linear`，带延迟缩放因子，并在每第十步记录操作数统计。它的乘积是原生的，但跑在编译过的步之外（表中的 `eager`），因此不为它显示速度。
+- `nvfp4-mlp` 把模拟的 `Fp4Linear` 放在每一个前馈层的三个矩阵上，并把注意力留在 bf16。
 
-The fp8 arms convert every linear layer inside the blocks, the four
-projections of attention and the three matrices of the feed-forward layer.
-The embedding and the output head stay in bf16 in every arm. Throughput is
-the median over steps 200 to 400, after compilation and with the GPU
-synchronized, and IQR is the interquartile range over the same steps. The
-nine runs take about an hour on one GPU, so the notebook loads their stored
-results.
+fp8 实验臂转换块内的每一个线性层，即注意力的四个投影和前馈层的三个矩阵。嵌入和输出头在每一个实验臂里都留在 bf16。吞吐量（throughput）是第 200 到 400 步的中位数，在编译之后并且 GPU 已同步，IQR 是同样这些步上的四分位距。九次运行在一块 GPU 上大约要一小时，因此笔记本加载它们存储的结果。
 
 ```{.python .input #low-precision-arms}
 %%tab pytorch
@@ -1087,26 +628,9 @@ print(runs.table.to_string(index=False, na_rep='—', formatters={
     'GiB': '{:.1f}'.format}))
 ```
 
-The loss column is quickly read. The three fp8 arms end within 0.006 nats
-of bf16, and the four-bit arm ends about 0.04 nats above it. Whether 0.006
-nats is the same loss depends on the seeds, to which we come in a moment.
-The column that divides the throughput by bf16's holds the surprise: fp8
-with one scale per tensor is 7% *slower* than bf16, and with one scale per
-row it is 30% slower. The interquartile ranges are below 1% of the medians,
-so this is not noise in the measurement. Peak memory, the last column, is
-about a tenth lower in these two arms, a saving whose source we did not
-trace. A format whose products run twice as fast has made the step slower.
-Before we blame anything, let us compute what was possible.
+损失那一列很快就能读。三个 fp8 实验臂结束时与 bf16 相差不到 0.006 奈特（nat），四位实验臂结束时大约高出 0.04 奈特。0.006 奈特是否就是同一损失，取决于随机种子，我们马上会说到。把吞吐量除以 bf16 的那一列装着意外：每个张量一个缩放因子的 fp8 比 bf16 *慢* 7%，每行一个缩放因子时慢 30%。四分位距低于中位数的 1%，因此这不是测量里的噪声。峰值内存，即最后一列，在这两个实验臂里大约低十分之一，这一节省的来源我们没有追查。一个乘积跑得快两倍的格式，使这一步变慢了。在我们责怪任何东西之前，让我们算出什么是可能的。
 
-The first bf16 run was profiled for ten steps. The profile sorts the time of
-the kernels into the GEMMs of the linear layers in the blocks, which are the
-ones that fp8 converts, the GEMMs of the output head, and everything else.
-The share $\phi$ is the first of these divided by the whole step. For $r$ we
-take the best case, the sweep's speedup without casts at the shapes of this
-model's layers. The cell prints the bound :eqref:`eq_lm_lowp_amdahl` and
-the profiles of the bf16 step and the `tensorwise` step side by side. Its
-plot shows the validation losses relative to the mean of the bf16 seeds,
-with the range of the four seeds shaded, and the three throughputs.
+第一次 bf16 运行被剖析了十步。剖析把计算核的时间分成块内线性层的 GEMM——这些是 fp8 所转换的——输出头的 GEMM，以及其余一切。份额 $\phi$ 是第一项除以整步。对 $r$ 我们取最好情形，即扫描在这个模型各层形状上、没有转换时的加速。单元格并排打印上界 :eqref:`eq_lm_lowp_amdahl`，以及 bf16 步与 `tensorwise` 步的剖析。它的图显示相对四个 bf16 种子均值的验证损失，四个种子的范围被涂阴影，以及三个吞吐量。
 
 ```{.python .input #low-precision-amdahl}
 %%tab pytorch
@@ -1124,60 +648,19 @@ print(ms[['bf16', 'tensorwise']].rename_axis(
 d2l.plot_lowp_runs(runs, bound)
 ```
 
-The GEMMs that fp8 can reach are one fifth of this model's step. At a width
-of 768 and windows of 1,024 tokens, more than half of the step falls into
-the row of other kernels. The profile does not break this row down. It
-must contain the scores and weighted sums of attention, which are matrix
-products that fp8 does not convert, together with normalization, the
-elementwise operations and the optimizer. The best speedup of the block
-GEMMs at these shapes is 1.86, so by :eqref:`eq_lm_lowp_amdahl` the step
-could have gained 10% at most, with casts that cost nothing. That is the
-ceiling, and the dashed line in the plot.
+fp8 能够触及的 GEMM 是这个模型一步的五分之一。在宽度 768 和 1,024 个词元的窗口下，这一步的一半以上落在其他计算核那一行。剖析并不拆开这一行。它必定包含注意力的得分与加权和——这些是 fp8 并不转换的矩阵乘积——连同归一化、逐元素运算和优化器。块 GEMM 在这些形状上的最好加速是 1.86，因此由 :eqref:`eq_lm_lowp_amdahl`，这一步最多本可以获得 10%，并且转换不花任何代价。那就是天花板，也是图中的虚线。
 
-The table of milliseconds shows what happened below it. The GEMMs in the
-blocks did become faster, from 31 to 17 ms per step, which is nearly the
-whole of what the sweep promised. But the fp8 step also contains 18 ms of
-fp8 copies, 8 ms more in the other kernels, which now include the casts
-that the compiler fuses into them, and 2 ms more on the host. Fourteen
-milliseconds were saved and twenty-eight spent, and a step of 157 ms became
-one of 171 ms.
+毫秒表显示在它下面发生了什么。块里的 GEMM 确实变快了，从每步 31 ms 到 17 ms，几乎是扫描所许诺的全部。但 fp8 步还包含 18 ms 的 fp8 副本、其他计算核里多出的 8 ms——现在其中包括编译器融合进去的转换——以及主机上多出的 2 ms。十四毫秒被省下，二十八毫秒被花掉，157 ms 的一步变成 171 ms 的一步。
 
-The row of fp8 copies needs an explanation, because it is a fault of our
-tools and not a property of the format. The compiler that this book is
-built with (PyTorch 2.11 with Triton 3.6) produces a wrong kernel when it
-fuses an fp8 cast with stores in two memory layouts. Our runs, like the
-sweep above, therefore send every fp8 copy through a kernel of its own, and
-in the training step these copies are the 18 ms. Without them the step
-would take about 153 ms and be level with bf16 to within a few percent,
-which is arithmetic on the table and not a measurement. Even a faultless
-compiler would leave the casts, and above them the ceiling of 10%.
+fp8 副本那一行需要一个解释，因为它是我们工具的故障，而不是格式的性质。本书用来构建的编译器（PyTorch 2.11 带 Triton 3.6）在把一次 fp8 转换与两种内存布局的存储融合时，会产生一个错误的计算核。因此我们的运行，像上面的扫描一样，把每一份 fp8 副本送过它自己的计算核，在训练步里这些副本就是那 18 ms。没有它们，这一步大约要 153 ms，并与 bf16 持平到百分之几以内，这是对表的算术，不是一次测量。即便一个无故障的编译器也会留下转换，并在它们之上留下 10% 的天花板。
 
-The `rowwise` arm fared worse, and for it we can offer a mechanism but no
-measurement. A scale can be taken out of a matrix product only if it is
-constant along the dimension that the product sums over. Each operand
-enters two products that sum over different dimensions, so with one scale
-per row it has to be cast twice, once with scales along each dimension.
-That makes six casts per layer and step where one scale per tensor needs
-three. The profile on this page covers the `tensorwise` arm only, and how
-the 30% divide among casts, copies and products we cannot say.
+`rowwise` 实验臂表现更差，对它我们能提供一个机制，但不能提供一次测量。一个缩放因子只有在它沿乘积所求和的那一维为常数时，才能从矩阵乘积里提出来。每个操作数进入两次沿不同维度求和的乘积，因此每行一个缩放因子时，它必须被转换两次，一次沿每一维带缩放因子。这使每层每步有六次转换，而每个张量一个缩放因子只需要三次。本页的剖析只覆盖 `tensorwise` 实验臂，那 30% 如何在转换、副本和乘积之间划分，我们说不出来。
 
-The throughput gains that have been reported for fp8 belong to much larger
-models; one group measured up to about a third for a model of 7 billion
-parameters on other accelerators :cite:`Fishman.Chmiel.Banner.ea.2024`. The
-advice that follows from our own numbers is to profile before converting.
-If the products that fp8 would replace are a fifth of the step, or the
-layers are narrower than the crossover, the datasheet's factor of two is not
-on offer.
+已报告的 fp8 吞吐量收益属于大得多的模型；一组人在其他加速器上对一个 70 亿参数的模型测到最多大约三分之一 :cite:`Fishman.Chmiel.Banner.ea.2024`。从我们自己的数字得出的建议是，在转换之前先剖析。若 fp8 将要替换的乘积是这一步的五分之一，或者层窄于交叉点，数据表的两倍就不在提供之列。
 
-### Loss and Operand Statistics
+### 损失与操作数统计（Loss and Operand Statistics）
 
-Is the loss of the fp8 arms the loss of bf16? The four bf16 seeds have a
-mean and a standard deviation $\hat\sigma$. If fp8 changed nothing, an fp8
-run would be one more draw from the same distribution, and one more draw
-falls within $t_3\,\hat\sigma\sqrt{1 + 1/4}$ of the mean with a probability
-of 95%. Here $t_3 = 3.18$ is the quantile of Student's distribution for
-three degrees of freedom, and the root adds the uncertainty of a mean of
-four runs to the spread of a single run.
+fp8 实验臂的损失是不是 bf16 的损失？四个 bf16 种子有一个均值和一个标准差 $\hat\sigma$。若 fp8 什么都没改，一次 fp8 运行会是同一分布的又一次抽取，而再一次抽取以 95% 的概率落在均值的 $t_3\,\hat\sigma\sqrt{1 + 1/4}$ 之内。这里 $t_3 = 3.18$ 是三个自由度的学生分布的分位数（quantile），根号把四个运行均值的不确定性加到单次运行的散布上。
 
 ```{.python .input #low-precision-seed-noise}
 %%tab pytorch
@@ -1196,26 +679,9 @@ print(f'tensorwise seeds {", ".join(map(str, tw.index))}: '
                   for v in tw))
 ```
 
-The bf16 seeds scatter with a standard deviation of 0.008 nats, and one more
-seed should end between 4.57 and 4.62. Both `tensorwise` runs do, and so do
-the `rowwise` and `delayed` runs of the arms table. In its loss, fp8
-training of this model cannot be told from another seed of bf16 training.
-This agrees with what is reported at scale: under DeepSeek-V3's recipe the
-loss stayed within 0.25% of the bf16 loss on two models trained for about a
-trillion tokens :cite:`Liu.Feng.Xue.ea.2024`. Note what our test cannot do.
-A quarter of a percent of our loss is 0.01 nats, and four seeds would not
-have noticed a difference of that size. They exclude one about three times
-larger. (The band in the plot above is the range of the four seeds, which
-is narrower than this interval.)
+bf16 种子以 0.008 奈特的标准差散布，再多一个种子应当结束在 4.57 与 4.62 之间。两次 `tensorwise` 运行都如此，实验臂表里的 `rowwise` 和 `delayed` 运行也如此。在其损失上，这个模型的 fp8 训练无法与 bf16 训练的又一个种子区分开。这与大规模所报告的相符：在 DeepSeek-V3 的配方下，在两个训练了大约一万亿个词元的模型上，损失保持在 bf16 损失的 0.25% 以内 :cite:`Liu.Feng.Xue.ea.2024`。注意我们的测试做不到什么。我们损失的四分之一百分点是 0.01 奈特，四个种子不会注意到那么大的差别。它们排除大约大三倍的差别。（上面图中的带子是四个种子的范围，它比这个区间更窄。）
 
-The `delayed` arm lets us compare the two ways of choosing a scale on the
-same tensors. At every tenth step it recorded, for each operand, the share
-of entries that saturated and the share that underflowed under its delayed
-scale, together with the share that would have underflowed under a current
-scale, which cannot saturate. The cell averages these shares over 50 steps
-on either side of the two points at which the schedule changes, the end of
-warmup and the start of the decay. Shares are in parts per million (ppm),
-and the last column divides the delayed underflow by the current one.
+`delayed` 实验臂让我们在同样的张量上比较选取缩放因子的两种方式。在每第十步，它对每个操作数记录在其延迟缩放因子下饱和的条目份额和下溢的条目份额，连同在当前缩放因子下会下溢的份额——当前缩放因子不会饱和。单元格在调度改变的两个点——预热结束和衰减开始——两侧各 50 步上对这些份额取平均。份额以百万分之几（ppm）计，最后一列把延迟下溢除以当前下溢。
 
 ```{.python .input #low-precision-scaling-stats}
 %%tab pytorch
@@ -1235,27 +701,11 @@ for phase, step in phases.items():
 d2l.plot_lowp_stats(runs.stats, marks=(cfg.warmup, cfg.steps - cfg.decay))
 ```
 
-Everything in this table is small. About one entry in a million saturates,
-or fewer, and at most a few hundred in a million underflow. Within that, the
-operands differ. For the weights the two scales give the same underflow,
-since weights change slowly and their history is a good guide. For the
-activations the two scales agree at the end of warmup, and the delayed
-scale loses about an eighth more entries at the start of the decay. For the
-gradient it loses about twice as many at the end of warmup and 1.6 times as
-many at the start of the decay. The construction of the scale suggests the
-reason. The largest of sixteen recent maxima lies above a typical maximum
-whenever the maximum fluctuates from batch to batch, as that of a gradient
-does. The scale is then too large, and more small entries fall below the
-grid.
+这张表里的一切都很小。大约一百万个条目里有一个饱和，或更少，最多一百万个里有几百个下溢。在此之内，操作数有差别。对权重，两种缩放因子给出同样的下溢，因为权重变化缓慢，它们的历史是好的向导。对激活，两种缩放因子在预热结束时一致，延迟缩放因子在衰减开始时大约多丢八分之一的条目。对梯度，它在预热结束时大约多丢一倍，在衰减开始时多丢 1.6 倍。缩放因子的构造暗示了原因。十六个近期最大值中的最大者，每当最大值从一个批量到另一个批量波动时，就位于一个典型最大值之上，梯度的最大值就是如此。缩放因子于是太大，更多小条目落到网格之下。
 
-The plot shows the same order throughout the run, and a short burst of
-saturated activations early in warmup. None of this harmed the run, whose
-loss lies inside the interval. The danger of delayed scaling is the jump
-that we staged above, which this run did not contain, and a run that uses
-delayed scales should log its saturation for that reason.
+图在整次运行中显示同样的次序，以及预热早期饱和激活的一小阵爆发。这一切都没有伤害这次运行，其损失落在区间之内。延迟缩放的危险是我们上面安排的那次跳跃，这次运行并不包含它，而一次使用延迟缩放因子的运行应当为此记录它的饱和。
 
-The four-bit arm remains. The cell expresses its distance from the bf16 mean
-in standard deviations of the seeds, and names the path on which it ran.
+四位实验臂还在。单元格用种子的标准差表达它与 bf16 均值的距离，并点名它跑过的路径。
 
 ```{.python .input #low-precision-nvfp4-gap}
 %%tab pytorch
@@ -1267,193 +717,68 @@ print(f'NVFP4 ({path}, MLP) − bf16 mean: {gap:+.3f} = {gap / sd:.1f} '
       f'seed SDs, {where} the 95% interval')
 ```
 
-The simulated four-bit run ends 0.035 nats above bf16. That is more than
-four standard deviations of the seeds and outside the interval: one more
-bf16 seed would rarely end so high. It is also under 1% of the loss, and it
-is the size of gap that the recipe's authors report. For a model of 12
-billion parameters trained on 10 trillion tokens, their NVFP4 loss stays
-within 1% of an fp8 baseline during the stable phase of the schedule and
-drifts to about 1.5% during the decay, with comparable accuracy on
-downstream tasks. They recover most of the gap by finishing the run in
-higher precision :cite:`Abecassis.Agrusa.Ahn.ea.2025`. The larger models of
-the Nemotron 3 family were pretrained in NVFP4 on native four-bit hardware
-for up to 25 trillion tokens, and in their authors' ablations the loss
-stayed within 1% of bf16 :cite:`Blakeman.Grattafiori.Basant.ea.2025`. A
-later refinement goes back to the widest gap of the grid, the one between 4
-and 6 that our rotated block ran into. It scales some blocks so that their
-largest entry lands on 4, and reports a loss closer to bf16
-:cite:`Cook.Guo.Xiao.ea.2025`.
+模拟的四位运行结束时高出 bf16 0.035 奈特。那是种子标准差的四倍以上，并且在区间之外：再多一个 bf16 种子很少会结束得这么高。它也低于损失的 1%，并且是配方作者所报告的那种差距的大小。对一个在 10 万亿个词元上训练的 120 亿参数模型，他们的 NVFP4 损失在调度的平稳阶段保持在 fp8 基线的 1% 以内，并在衰减期间漂到大约 1.5%，下游任务上的准确率（accuracy）相当。他们通过在更高精度下结束运行，收回了大部分差距 :cite:`Abecassis.Agrusa.Ahn.ea.2025`。Nemotron 3 家族更大的模型在原生四位硬件上以 NVFP4 预训练，最多 25 万亿个词元，在其作者的消融里损失保持在 bf16 的 1% 以内 :cite:`Blakeman.Grattafiori.Basant.ea.2025`。一项后来的改进回到网格最宽的间隙，即我们被旋转的块撞上的 4 与 6 之间的那一个。它缩放某些块，使它们的最大条目落在 4 上，并报告更接近 bf16 的损失 :cite:`Cook.Guo.Xiao.ea.2025`。
 
-:numref:`tab_lm_lowp_recipes` sets the recipes of this section next to those
-of the published runs, whose rows were read from the cited reports. Three
-things are worth seeing in it. The embedding, the output head and
-normalization are left alone by DeepSeek-V3 and by the NVFP4 recipe alike,
-in eight bits as in four. The published four-bit recipes also keep whole
-blocks at one or both ends of the network in bf16, which neither fp8 recipe
-does. And only DeepSeek-V3 guards the sum inside a product, by moving
-partial sums to fp32. DeepSeek-V3 and the NVFP4 paper both state that
-master weights stay in fp32, and DeepSeek-V3 stores the two moments of
-AdamW in bf16.
+:numref:`tab_lm_lowp_recipes` 把本节的配方放在已发表运行的配方旁边，后者的行从被引用的报告读出。其中有三件事值得看见。嵌入、输出头和归一化被 DeepSeek-V3 和 NVFP4 配方同样留下不动，八位如此，四位也如此。已发表的四位配方还把网络一端或两端的整块留在 bf16，两种 fp8 配方都不这样做。并且只有 DeepSeek-V3 守护一次乘积内部的求和，办法是把部分和移到 fp32。DeepSeek-V3 和 NVFP4 论文都陈述主权重留在 fp32，DeepSeek-V3 把 AdamW 的两个矩以 bf16 存储。
 
-:Low-precision training recipes of this section and of three published runs.
+:本节以及三次已发表运行的低精度训练配方。
 :label:`tab_lm_lowp_recipes`
 
-| Recipe | Operands and scales | Rounding and additions | Kept in higher precision |
+| 配方 | 操作数与缩放因子 | 舍入与加法 | 留在更高精度 |
 |---|---|---|---|
-| `tensorwise` (this section) | $\mathbf{X}$, $\mathbf{W}$ in E4M3, $\textrm{d}\mathbf{Y}$ in E5M2; one current scale per tensor | to nearest | embedding, output head, normalization, attention scores |
-| `nvfp4-mlp` (this section, simulated) | NVFP4 in the feed-forward layers: blocks of 16, weights in $16 \times 16$ tiles | to nearest forward, stochastic for gradients; Hadamard rotation of size 16 on the weight-gradient operands | all of the above and the projections of attention |
-| DeepSeek-V3 :cite:`Liu.Feng.Xue.ea.2024` | E4M3 for all operands; current scales per $1 \times 128$ tile of activations and per $128 \times 128$ block of weights | rounding mode not stated; partial sums moved to fp32 every 128 elements | embedding, output head, expert gating, normalization, attention operators |
-| NVFP4 pretraining :cite:`Abecassis.Agrusa.Ahn.ea.2025` | NVFP4 for all operands; weights in $16 \times 16$ tiles | as `nvfp4-mlp` | the first two and the last eight blocks (16% of the linear layers), embedding, output head, normalization, attention scores and softmax |
-| Nemotron 3 :cite:`Blakeman.Grattafiori.Basant.ea.2025` | as the row above, on native four-bit products | as the row above | the last 15% of the network and the projections of attention in bf16; the output projections of its state-space layers in an eight-bit block format |
+| `tensorwise`（本节） | $\mathbf{X}$、$\mathbf{W}$ 用 E4M3，$\textrm{d}\mathbf{Y}$ 用 E5M2；每个张量一个当前缩放因子 | 舍入到最近 | 嵌入、输出头、归一化、注意力得分 |
+| `nvfp4-mlp`（本节，模拟） | 前馈层里的 NVFP4：16 的块，权重在 $16 \times 16$ 瓦片里 | 前向舍入到最近，梯度随机舍入；对权重梯度操作数做大小为 16 的阿达马旋转 | 以上全部，以及注意力的投影 |
+| DeepSeek-V3 :cite:`Liu.Feng.Xue.ea.2024` | 全部操作数用 E4M3；激活按 $1 \times 128$ 瓦片、权重按 $128 \times 128$ 块的当前缩放因子 | 舍入模式未陈述；每 128 个元素把部分和移到 fp32 | 嵌入、输出头、专家门控、归一化、注意力算子 |
+| NVFP4 预训练 :cite:`Abecassis.Agrusa.Ahn.ea.2025` | 全部操作数用 NVFP4；权重在 $16 \times 16$ 瓦片里 | 与 `nvfp4-mlp` 相同 | 前两个和最后八个块（线性层的 16%）、嵌入、输出头、归一化、注意力得分与 softmax |
+| Nemotron 3 :cite:`Blakeman.Grattafiori.Basant.ea.2025` | 与上一行相同，在原生四位乘积上 | 与上一行相同 | 网络最后 15% 以及注意力的投影在 bf16；其状态空间层的输出投影在一种八位块格式里 |
 
-Our own four-bit run has 75 million parameters and 20 million tokens, four
-bits in its feed-forward layers only, and no four-bit hardware. It shows
-that the simulated recipe trains stably and what it costs here. It leaves
-two questions open, and our GPUs cannot close either. One is whether the
-gap in the loss stays below a percent as models grow, as the recipe's
-authors report, or needs their remedy of a final phase in higher precision.
-The other is what four-bit products gain in time, since none ran here, and
-this section has given reasons not to take that number from a datasheet.
-Both are questions about training. Once training is over the weights no
-longer change and can be rounded once, with more care than a training step
-can afford, and :numref:`chap_lm_compression` takes the same formats up
-from there. But training is not always over when a run ends. A finished
-model can be loaded again and trained on new text, and what it then loses
-of what it knew is the next question.
+我们自己的四位运行有 7,500 万个参数和 2,000 万个词元，只在其前馈层里用四位，并且没有四位硬件。它表明模拟配方训练稳定，以及它在这里付出什么。它留下两个问题未决，我们的 GPU 哪一个都关不上。一个是损失上的差距在模型变大时是否保持在百分之一以下，如配方作者所报告，还是需要他们在更高精度下的最后阶段这一补救。另一个是四位乘积在时间上得到什么，因为这里一次都没有跑过，而本节已经给出理由，不要从数据表取那个数。两者都是关于训练的问题。一旦训练结束，权重不再改变，可以被舍入一次，带着一步训练负担不起的更多小心，:numref:`chap_lm_compression` 从那里接过同样的格式。但一次运行结束时，训练并不总是结束。一个完毕的模型可以被再次加载，并在新文本上训练，它那时丢掉它所知道的什么，是下一个问题。
 
-## Summary
+## 小结
 
-Eight-bit and four-bit formats have so few values that the scale which
-places them on the data decides the error. One scale per tensor is enough
-for E4M3 on activations and ruins E2M1, where an outlier of $\rho$ standard
-deviations leaves the rest of its block with a normalized error of
-$\rho^2/1728$; a scale per block of 16 confines that damage to fifteen
-neighbours. Only the operands of the three GEMMs of each linear layer are
-cast, while master weights, optimizer state, the loss, normalization, the
-embedding, the output head and attention scores stay in higher precision.
-With gradients rounded stochastically, so that small contributions survive
-in the sum over steps, simulated NVFP4 in the feed-forward layers cost
-under 1% of the loss, and fp8 training ended with a loss that could not be
-told from another bf16 seed. In speed, fp8 made the step of our model of 75
-million parameters 7% slower: its GEMMs ran 1.8 times faster, but they were
-a fifth of the step, which bounds the gain at 10%, and the casts, together
-with the copies of a compiler workaround, cost more than the products
-saved. A ratio of peak rates becomes a speedup only for layers wider than a
-crossover and for steps that consist mostly of products, and both
-conditions are checked with a profile.
+八位和四位格式的值如此之少，以至于把它们放到数据上的缩放因子决定误差。每个张量一个缩放因子对激活上的 E4M3 已经够用，却毁掉 E2M1，那里一个 $\rho$ 个标准差的离群值使其块的其余部分留下 $\rho^2/1728$ 的归一化误差；每 16 一块的缩放因子把那份损害关在十五个邻居里。只有每个线性层三次 GEMM 的操作数被转换，而主权重、优化器状态、损失、归一化、嵌入、输出头和注意力得分留在更高精度。在梯度被随机舍入、使得小贡献在跨步求和中存活之后，前馈层里模拟的 NVFP4 付出不到损失的 1%，而 fp8 训练结束时的损失无法与又一个 bf16 种子区分开。在速度上，fp8 使我们 7,500 万参数模型的一步慢了 7%：它的 GEMM 跑快了 1.8 倍，但它们是这一步的五分之一，这把收益界在 10%，而转换连同一个编译器变通的副本，花费多于乘积所省下的。峰值速率之比只有对宽于交叉点的层、以及对主要由乘积组成的步，才变成加速，两个条件都用一次剖析来检查。
 
-## Exercises
+## 练习
 
-1. **Block sizes.** For Gaussian values the mean largest magnitude in a
-   block is about $2.1\sigma$ for $K = 16$ and $2.8\sigma$ for $K = 128$.
-    1. Suppose that every entry were in the absolute regime. By what factor
-       would the NMSE of E2M1 grow from $K = 16$ to $K = 128$? Compare with
-       the measured column of the block-size table, and explain the
-       difference with the two regimes.
-    1. For a block of 16 with a maximum of $2.1\sigma$, which share of
-       Gaussian entries lies in the absolute regime, and which share is
-       rounded to zero?
-    1. NVFP4 spends 8 bits on the scale of 16 values. How many bits per value
-       would blocks of 8 and of 128 cost? Use the same table to argue
-       whether the halving from 16 to 8 would be worth its bits.
+1. **块大小。** 对高斯值，一块里平均最大幅度对 $K = 16$ 大约是 $2.1\sigma$，对 $K = 128$ 是 $2.8\sigma$。
+    1. 假定每一个条目都在绝对区制。从 $K = 16$ 到 $K = 128$，E2M1 的 NMSE 会增长多少倍？与块大小表的测量列比较，并用两个区制解释差别。
+    1. 对一块最大值为 $2.1\sigma$ 的 16，高斯条目的哪一份落在绝对区制，哪一份被舍入到零？
+    1. NVFP4 在 16 个值的缩放因子上花费 8 位。8 的块和 128 的块每个值会花费多少位？用同一张表论证，从 16 减半到 8 是否值得它的那些位。
    :exlabel:`ex_lm_low_precision-blocks`
 
-1. **Range and precision.**
-    1. The smallest positive value is $2^{-9}$ for E4M3, $2^{-16}$ for E5M2
-       and 0.5 for E2M1, and an entry underflows when it lies below half of
-       that value. The text found that an E4M3 cast with one scale keeps
-       entries down to 460,000 times below the largest entry of the tensor.
-       Compute this ratio for E5M2 and for E2M1, and express all three in
-       decimal orders of magnitude.
-    1. In one batch the gradient $\textrm{d}\mathbf{Y}$ of a layer has rows
-       whose norms differ by a factor of $10^4$ between tokens. What happens
-       to the small rows in E4M3 and in E5M2 with one scale per tensor? What
-       happens with one scale per row?
-    1. Someone swaps the two formats, E5M2 for $\mathbf{X}$ and
-       $\mathbf{W}$ and E4M3 for $\textrm{d}\mathbf{Y}$. Predict the relative
-       error of the forward product with the argument of this section, and
-       say what the swap risks in the backward pass.
+1. **范围与精度。**
+    1. 最小正值对 E4M3 是 $2^{-9}$，对 E5M2 是 $2^{-16}$，对 E2M1 是 0.5，当一个条目落在该值的一半以下时它下溢。正文发现，带一个缩放因子的 E4M3 转换把条目保持到比张量最大条目低 460,000 倍。对 E5M2 和 E2M1 计算这个比值，并把三者都用十进制数量级表示。
+    1. 在一个批量里，一层的梯度 $\textrm{d}\mathbf{Y}$ 有若干行，其范数在词元之间相差 $10^4$ 倍。在 E4M3 和 E5M2 下、每个张量一个缩放因子时，小行会发生什么？每行一个缩放因子时又会发生什么？
+    1. 有人对调两种格式，把 E5M2 给 $\mathbf{X}$ 和 $\mathbf{W}$，把 E4M3 给 $\textrm{d}\mathbf{Y}$。用本节的论证预言前向乘积的相对误差，并说出这次对调在反向传播里冒什么风险。
    :exlabel:`ex_lm_low_precision-formats`
 
-1. **Stochastic rounding.** A value lies a fraction $f$ of the way between
-   two grid values that are one step apart.
-    1. Show that stochastic rounding has mean error zero and variance
-       $f(1 - f)$, and that rounding to nearest has the squared error
-       $\min(f, 1 - f)^2$. Average both over a uniformly distributed $f$.
-       By what factor does stochastic rounding increase the mean squared
-       error of a single cast?
-    1. The cell of this section added 10,000 contributions with $f = 0.2$.
-       Compute the standard deviation of the stochastic sum. Was the result
-       that the cell printed a typical one?
-    1. Use both results to explain why the NVFP4 recipe rounds gradients
-       stochastically and activations to nearest.
+1. **随机舍入。** 一个值位于两个相距一步的网格值之间，走了分数 $f$。
+    1. 证明随机舍入的平均误差为零、方差为 $f(1 - f)$，并且舍入到最近的平方误差是 $\min(f, 1 - f)^2$。把两者都对均匀分布的 $f$ 取平均。随机舍入使单次转换的均方误差增加多少倍？
+    1. 本节的单元格加上了 10,000 份 $f = 0.2$ 的贡献。计算随机总和的标准差。单元格打印的结果是一个典型结果吗？
+    1. 用两项结果解释为什么 NVFP4 配方对梯度做随机舍入、对激活做舍入到最近。
    :exlabel:`ex_lm_low_precision-sr`
 
-1. **The crossover at other shapes.**
-    1. A layer maps width $k$ to width $n$. Repeat the derivation of
-       :eqref:`eq_lm_lowp_crossover` and show that the harmonic mean
-       $2kn/(k + n)$ takes the place of $n$. Evaluate it for the four shapes
-       of this section's model (768 to 768, 768 to 256, 768 to 2,048 and
-       2,048 to 768), and compare with the measured crossover.
-    1. At inference the weights are cast once and only the forward product
-       runs. Derive the crossover for this case. Is it above or below that of
-       training, without and with the transposed copies?
-    1. The derivation assumed that the GEMM is compute-bound. Why does it
-       fail for $M = 1$, the decoding of one token, and what does a narrow
-       format gain there instead (:numref:`sec_perf_model`)?
+1. **其他形状上的交叉点。**
+    1. 一层把宽度 $k$ 映射到宽度 $n$。重复 :eqref:`eq_lm_lowp_crossover` 的推导，并证明调和平均 $2kn/(k + n)$ 取代 $n$。对本节模型的四种形状（768 到 768、768 到 256、768 到 2,048 以及 2,048 到 768）求它的值，并与测得的交叉点比较。
+    1. 在推理时，权重被转换一次，只有前向乘积运行。推导这种情形的交叉点。在没有和有转置副本时，它是高于还是低于训练的交叉点？
+    1. 推导假定 GEMM 是计算受限的。为什么它对 $M = 1$，即一个词元的解码，失败，窄格式在那里反而得到什么（:numref:`sec_perf_model`）？
    :exlabel:`ex_lm_low_precision-crossover`
 
-1. **Amdahl in reverse.** Use the profile of the bf16 step.
-    1. Suppose that at a fixed number of tokens the time of the GEMMs grows
-       with $d^2$ and the time of everything else with $d$. Which share
-       $\phi$ does a bound of 1.5 need at $r = 1.86$, and at which width is
-       it reached, starting from $\phi = 0.2$ at $d = 768$? Name one row of
-       the profile for which the assumption is doubtful.
-    1. The output head takes 20 ms of the step and was not converted. What
-       would the bound be if it were? Give a reason from this section for
-       leaving it in bf16.
+1. **反向的阿姆达尔。** 使用 bf16 步的剖析。
+    1. 假定在固定词元数下，GEMM 的时间随 $d^2$ 增长，其余一切的时间随 $d$ 增长。在 $r = 1.86$ 时，1.5 的上界需要哪一份份额 $\phi$，从 $d = 768$ 处的 $\phi = 0.2$ 出发，它在哪个宽度到达？点名剖析中对该假定可疑的一行。
+    1. 输出头占用这一步的 20 ms，并且没有被转换。若它被转换，上界会是多少？从本节给出一个把它留在 bf16 的理由。
    :exlabel:`ex_lm_low_precision-amdahl`
 
-1. [code] **Delayed scales after a jump.** Runs on a CPU.
-    1. A delayed scale with a history of maxima near 1 meets a tensor with
-       entries spread evenly between $-a$ and $a$. Predict the saturated
-       share as a function of $a$. The cell of this section measured it for
-       $a = 6$; check your formula with `fp8_quant` for $a = 2$ and
-       $a = 20$.
-    1. After a single large tensor the history holds its maximum for 16
-       calls. Feed the cast one tensor with $a = 100$ and then Gaussian
-       tensors of unit variance. Measure the underflow share in E4M3 and in
-       E5M2 over the next 20 calls, and explain why this half of the hazard
-       is mild in fp8. What would the same history do to E2M1?
-    1. A margin sets the scale to twice the delayed value. What does it
-       cost in E4M3, and why is the same margin not affordable in four bits?
+1. [code] **跳跃之后的延迟缩放因子。** 在 CPU 上运行。
+    1. 一个带有最大值接近 1 的历史的延迟缩放因子，遇见一个条目在 $-a$ 与 $a$ 之间均匀散布的张量。把饱和份额预言为 $a$ 的函数。本节的单元格对 $a = 6$ 测量了它；用 `fp8_quant` 对 $a = 2$ 和 $a = 20$ 检查你的公式。
+    1. 在一个大张量之后，历史把它的最大值保持 16 次调用。给转换喂一个 $a = 100$ 的张量，然后喂单位方差的高斯张量。在接下来 20 次调用上测量 E4M3 和 E5M2 的下溢份额，并解释为什么这一半危险在 fp8 里是温和的。同样的历史会对 E2M1 做什么？
+    1. 一个余量把缩放因子设为延迟值的两倍。它在 E4M3 里付出什么，为什么同样的余量在四位里负担不起？
    :exlabel:`ex_lm_low_precision-delayed`
 
-1. [code] **Blocks and scales in training.** This needs one GPU for about 40
-   minutes. Shorten the preset to 5 million tokens with
-   `d2l.r2_config('fp8', steps=305, decay=46)`. Replace the three
-   feed-forward matrices of every block (`blk.ffn.W_g`, `W_1` and `W_2` for
-   each `blk` in `model.blks`) by an `Fp4Linear` that keeps their weights,
-   with blocks of 16 and of 32 and with scales `'e4m3'` and `'pow2'`, and
-   train each of the four variants with two seeds through `d2l.pretrain`, as
-   :numref:`sec_lm_reference_model` does. Does the order of the final losses
-   follow the order of the NMSE in the simulator's checks? Which of the
-   differences are larger than the difference between your two seeds?
+1. [code] **训练中的块与缩放因子。** 这需要一块 GPU 大约 40 分钟。用 `d2l.r2_config('fp8', steps=305, decay=46)` 把预设缩短到 500 万个词元。把每一个块的三个前馈矩阵（`model.blks` 中每个 `blk` 的 `blk.ffn.W_g`、`W_1` 和 `W_2`）换成一个保留其权重的 `Fp4Linear`，分别用 16 和 32 的块，以及 `'e4m3'` 和 `'pow2'` 的缩放因子，并像 :numref:`sec_lm_reference_model` 那样，经由 `d2l.pretrain` 用两个随机种子训练四个变体中的每一个。最终损失的次序是否跟随模拟器检查里 NMSE 的次序？哪些差别大于你两个种子之间的差别？
    :exlabel:`ex_lm_low_precision-sweep`
 
-1. [code] **An outlier from SwiGLU.** In long fp8 runs, instabilities have
-   been traced to the SwiGLU feed-forward layer, whose hidden activation is
-   a product of two projections of the same input, so that it grows
-   quadratically when the two weight vectors align
-   :cite:`Fishman.Chmiel.Banner.ea.2024`. Build the smallest version: one
-   SwiGLU unit of width 256 with Gaussian inputs, in which a single pair of
-   rows of the two projection matrices is made parallel and scaled up by a
-   factor $c$. For $c$ from 1 to 1,024, measure the NMSE of an E4M3 cast of
-   the product that enters the third matrix, with one scale per tensor and
-   with tiles of $1 \times 128$, and the same for E2M1 with blocks of 16.
-   At which $c$ does each cast begin to lose the ordinary entries, and how
-   do your thresholds compare with the ranges that you computed in Exercise
-   :exref:`ex_lm_low_precision-formats`?
+1. [code] **来自 SwiGLU 的一个离群值。** 在长时间的 fp8 运行里，不稳定性已被追溯到 SwiGLU 前馈层，其隐藏激活是同一输入的两个投影的乘积，因此当两个权重向量对齐时它二次增长 :cite:`Fishman.Chmiel.Banner.ea.2024`。构建最小版本：一个宽度 256、带高斯输入的 SwiGLU 单元，其中两个投影矩阵的单独一对行被做成平行，并按因子 $c$ 放大。对 $c$ 从 1 到 1,024，测量进入第三个矩阵的乘积的一次 E4M3 转换的 NMSE，分别用每个张量一个缩放因子和 $1 \times 128$ 的瓦片，并对带 16 的块的 E2M1 做同样的事。每一次转换在哪个 $c$ 开始丢失普通条目，你的阈值与你在练习 :exref:`ex_lm_low_precision-formats` 里算出的范围如何比较？
    :exlabel:`ex_lm_low_precision-swiglu`
 <!-- slides -->
 
@@ -1461,44 +786,36 @@ conditions are checked with a profile.
 ::: {.cover}
 [Dive into Deep Learning · §21.3]{.kicker}
 
-Eight and four bits in the matrix products of a training step<br>**scales · block-scaling error · four-bit formats · casts and the crossover · Amdahl's bound**
+训练步矩阵乘积里的八位与四位<br>**缩放因子 · 块缩放误差 · 四位格式 · 转换与交叉点 · 阿姆达尔上界**
 :::
 :::
 
-::: {.slide title="Can We Halve the Width of a Number Again?"}
-[The question]{.kicker}
+::: {.slide title="我们能否再把一个数的宽度减半？"}
+[问题]{.kicker}
 
-Training in bf16 with fp32 master weights halves the bytes of every operand
-and doubles the rate of the tensor cores. Narrower formats exist.
+在 bf16 下训练、带 fp32 主权重，把每个操作数的字节减半，并把张量核心的速率加倍。更窄的格式存在。
 
 ::: {.d2l-note .rule}
-Two questions. Can activations, weights and gradients be written with so few
-values without harm to the loss? And how much of the factor of two arrives at
-the end of a training step?
+两个问题。激活、权重和梯度能否用这么少的值写下来，而不伤害损失？以及那两倍里有多少在一步训练的末尾到达？
 :::
 
-| format | codes | values per power of two | largest value | datasheet rate, RTX 4090 |
+| 格式 | 码 | 每个二的幂的值 | 最大值 | 数据表速率，RTX 4090 |
 |---|---|---|---|---|
 | bf16 | 65,536 | 128 | $3.4 \times 10^{38}$ | 165 TFLOP/s |
-| fp8, E4M3 | 256 | 8 | 448 | 330 TFLOP/s |
-| fp8, E5M2 | 256 | 4 | 57,344 | 330 TFLOP/s |
-| four bits, E2M1 | 16 | 2 | 6 | no such tensor cores |
+| fp8，E4M3 | 256 | 8 | 448 | 330 TFLOP/s |
+| fp8，E5M2 | 256 | 4 | 57,344 | 330 TFLOP/s |
+| 四位，E2M1 | 16 | 2 | 6 | 没有这样的张量核心 |
 :::
 
-::: {.slide title="One Scale for a Whole Tensor"}
-[A first look]{.kicker}
+::: {.slide title="整个张量一个缩放因子"}
+[第一眼]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **The tensor:** the input of the feed-forward layer in the middle block of
-  the 138M-parameter reference model, for $4 \times 1{,}024$ tokens.
-- **A cast** divides by a scale and rounds to the format's values. "Zeroed"
-  counts non-zero entries that come back as zero; NMSE is the squared error
-  over the squared size of the tensor.
-- **E2M1, one scale:** more than half of the entries vanish. With a scale
-  per 16 values, fewer than a tenth do, and the error is below 1%.
-- **E4M3** loses almost nothing either way (the share rounds to 0.0%):
-  eight bits have range to spare here, four bits have none.
+- **张量：** 1.38 亿参数参考模型中间块前馈层的输入，对应 $4 \times 1{,}024$ 个词元。
+- **一次转换** 除以一个缩放因子，并舍入到格式的值。“归零”计数回来变成零的非零条目；NMSE 是平方误差除以张量的平方大小。
+- **E2M1，一个缩放因子：** 一半以上的条目消失。用每 16 个值一个缩放因子时，不到十分之一消失，误差低于 1%。
+- **E4M3** 两种方式都几乎什么都不丢（份额舍入到 0.0%）：八位在这里有富余的范围，四位没有。
 :::
 
 ::: {.col .fig}
@@ -1507,97 +824,71 @@ the end of a training step?
 :::
 :::
 
-::: {.slide title="Three GEMMs per Linear Layer, Three Operands"}
-[Operands and formats]{.kicker}
+::: {.slide title="每个线性层三次 GEMM，三个操作数"}
+[操作数与格式]{.kicker}
 
-A linear layer computes one matrix product (GEMM) forward and two backward.
-With $\textrm{d}\mathbf{Y}$ the gradient of the loss with respect to
-$\mathbf{Y}$:
+一个线性层前向计算一次矩阵乘积（GEMM），反向两次。以 $\textrm{d}\mathbf{Y}$ 为损失关于 $\mathbf{Y}$ 的梯度：
 
 $$\mathbf{Y} = \mathbf{X}\mathbf{W}^\top, \qquad \textrm{d}\mathbf{X} = \textrm{d}\mathbf{Y}\,\mathbf{W}, \qquad \textrm{d}\mathbf{W} = \textrm{d}\mathbf{Y}^\top\mathbf{X}$$
 
-- **Three operands**, each in two of the products. Low-precision training
-  rounds (casts) only these; the products return in sixteen bits.
-- **E4M3 for $\mathbf{X}$ and $\mathbf{W}$:** eight values per power of two
-  over about 18 powers of two.
-- **E5M2 for $\textrm{d}\mathbf{Y}$** when there is one scale per tensor:
-  four values per power of two over about 32, because the entries of a
-  gradient differ by orders of magnitude.
-- **Finer scales supply range:** recipes with a scale per row or per block
-  use E4M3 for all three operands.
+- **三个操作数**，每一个进入其中两次乘积。低精度训练只舍入（转换）这些；乘积以十六位返回。
+- **$\mathbf{X}$ 和 $\mathbf{W}$ 用 E4M3：** 在大约 18 个二的幂上每个二的幂八个值。
+- **当每个张量一个缩放因子时，$\textrm{d}\mathbf{Y}$ 用 E5M2：** 在大约 32 个二的幂上每个二的幂四个值，因为梯度的条目相差若干数量级。
+- **更细的缩放因子提供范围：** 带每行或每块一个缩放因子的配方，对全部三个操作数都用 E4M3。
 :::
 
-::: {.slide title="What Is Cast and What Stays in Higher Precision"}
-[Operands and formats]{.kicker}
+::: {.slide title="什么被转换，什么留在更高精度"}
+[操作数与格式]{.kicker}
 
-fp8 *training* means eight-bit operands in the GEMMs of every step. A
-checkpoint stored in eight bits, or an eight-bit forward pass, is something
-else.
+fp8 *训练* 意味着每一步的 GEMM 里的八位操作数。一个以八位存储的检查点，或一次八位前向传播，是另一回事。
 
-| tensor | format | reason |
+| 张量 | 格式 | 理由 |
 |---|---|---|
-| $\mathbf{X}$, $\mathbf{W}$ of the linear layers in the blocks | E4M3 | precision |
-| $\textrm{d}\mathbf{Y}$ of the same layers | E5M2, or E4M3 with fine scales | range |
-| $\mathbf{Y}$, $\textrm{d}\mathbf{X}$, $\textrm{d}\mathbf{W}$ | bf16 | only operands are narrow |
-| embedding, output head, normalization, attention scores | bf16 or fp32 | no weight product, or sensitive to rounding |
-| loss | fp32 | as in mixed precision |
-| master weights, AdamW moments | fp32 | they accumulate increments smaller than a step of a narrow format |
+| 块内线性层的 $\mathbf{X}$、$\mathbf{W}$ | E4M3 | 精度 |
+| 同一批层的 $\textrm{d}\mathbf{Y}$ | E5M2，或带细缩放因子的 E4M3 | 范围 |
+| $\mathbf{Y}$、$\textrm{d}\mathbf{X}$、$\textrm{d}\mathbf{W}$ | bf16 | 只有操作数是窄的 |
+| 嵌入、输出头、归一化、注意力得分 | bf16 或 fp32 | 没有权重乘积，或对舍入敏感 |
+| 损失 | fp32 | 与混合精度相同 |
+| 主权重、AdamW 的矩 | fp32 | 它们累加小于窄格式一步的增量 |
 :::
 
-::: {.slide title="A Cast: Scale, Saturation, Underflow"}
-[Casting to fp8]{.kicker}
+::: {.slide title="一次转换：缩放因子、饱和、下溢"}
+[转换到 fp8]{.kicker}
 
-The scale $s = \textrm{amax}/Q$ puts the largest magnitude of a tile (the
-tensor, a row, $1 \times 128$ or $128 \times 128$ values) on the largest
-value $Q$ of the format, 448 for E4M3.
+缩放因子 $s = \textrm{amax}/Q$ 把一块瓦片（张量、一行、$1 \times 128$ 或 $128 \times 128$ 个值）的最大幅度放到格式的最大值 $Q$ 上，E4M3 为 448。
 
 @-low-precision-fp8-quant[11-19]
 
 ::: {.d2l-note}
-*Current* scaling measures the maximum on the tensor being cast, in an
-extra pass. *Delayed* scaling takes the largest of the last 16 maxima and
-saves the pass; an entry above $Qs$ then **saturates**. An entry
-**underflows** to zero below half the smallest positive value: 460,000
-times below the maximum in E4M3, 24 times in E2M1.
+*当前*缩放在正在被转换的张量上测量最大值，多一遍扫描。*延迟*缩放取最近 16 个最大值中的最大者，并省掉那一遍；一个高于 $Qs$ 的条目于是**饱和**。一个条目在低于最小正值的一半时**下溢**到零：在 E4M3 里比最大值低 460,000 倍，在 E2M1 里低 24 倍。
 :::
 :::
 
-::: {.slide title="The E2M1 Grid Has Two Regimes"}
-[Block-scaling error]{.kicker}
+::: {.slide title="E2M1 网格有两个区制"}
+[块缩放误差]{.kicker}
 
-The non-negative values of E2M1 are $0,\ 0.5,\ 1,\ 1.5,\ 2,\ 3,\ 4,\ 6$,
-with $Q = 6$. A block has the scale $s = \max_i |x_i|/Q$, and an entry lands
-at $z = |x|/s$, where the spacing is $\Delta(z)$. With a rounding error
-uniform over one spacing:
+E2M1 的非负值是 $0,\ 0.5,\ 1,\ 1.5,\ 2,\ 3,\ 4,\ 6$，其中 $Q = 6$。一块有缩放因子 $s = \max_i |x_i|/Q$，一个条目落在 $z = |x|/s$，那里间距是 $\Delta(z)$。舍入误差在一个间距上均匀：
 
 $$\mathbb{E}\bigl[(\hat{x} - x)^2\bigr] \approx \frac{s^2\,\Delta(z)^2}{12}$$
 
-| regime | where | error | depends on the scale |
+| 区制 | 何处 | 误差 | 是否依赖缩放因子 |
 |---|---|---|---|
-| relative | $z \geq 1$: spacing $2^{-m}$ times the power of two below $z$ | between $2^{-2m}/48$ and $2^{-2m}/12$ of $x^2$ | no |
-| absolute | $z < 1$: spacing fixed at $\Delta_{\min} = 0.5$ | $s^2/48$ for every entry | yes |
+| 相对 | $z \geq 1$：间距是 $2^{-m}$ 乘以 $z$ 下面的二的幂 | 介于 $x^2$ 的 $2^{-2m}/48$ 与 $2^{-2m}/12$ 之间 | 否 |
+| 绝对 | $z < 1$：间距固定为 $\Delta_{\min} = 0.5$ | 每个条目 $s^2/48$ | 是 |
 
 ::: {.d2l-note}
-One mantissa bit ($m = 1$) gives 0.005 to 0.021 of $x^2$ in the relative
-regime. For E4M3 ($m = 3$) the range is 0.0003 to 0.0013, and the opening
-measured 0.0007.
+一位尾数（$m = 1$）在相对区制给出 $x^2$ 的 0.005 到 0.021。对 E4M3（$m = 3$），范围是 0.0003 到 0.0013，开篇测到 0.0007。
 :::
 :::
 
-::: {.slide title="Error against Block Size for Gaussian Values"}
-[Block-scaling error]{.kicker}
+::: {.slide title="高斯值的误差对块大小"}
+[块缩放误差]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Larger blocks have larger maxima:** on average 2.1, 2.8 and 3.4
-  standard deviations for $K = 16$, 128 and 1,024. The scale grows, and
-  more entries fall into the absolute regime.
-- **Measured on $2^{20}$ values:** NMSE 0.7% for blocks of 8 and 1.3% for
-  blocks of 1,024. Gaussian data is forgiving about block size.
-- **The model overshoots** by 58% at $K = 8$: the block's largest entry is
-  stored exactly, but is charged the widest spacing, $s^2/3$. The 5% left
-  at $K = 1{,}024$ come from the top of the grid, where Gaussian values are
-  not spread evenly between 4 and 6.
+- **更大的块有更大的最大值：** 对 $K = 16$、128 和 1,024，平均 2.1、2.8 和 3.4 个标准差。缩放因子增长，更多条目落入绝对区制。
+- **在 $2^{20}$ 个值上测量：** 块大小 8 的 NMSE 为 0.7%，块大小 1,024 为 1.3%。高斯数据对块大小是宽容的。
+- **模型偏高** 在 $K = 8$ 时 58%：块的最大条目被精确存储，却被收取最宽的间距 $s^2/3$。$K = 1{,}024$ 时剩下的 5% 来自网格顶端，那里高斯值并不在 4 与 6 之间均匀散布。
 :::
 
 ::: {.col .fig}
@@ -1606,22 +897,17 @@ measured 0.0007.
 :::
 :::
 
-::: {.slide title="A Single Outlier Sets the Scale of Its Block"}
-[Block-scaling error]{.kicker}
+::: {.slide title="单个离群值设定其块的缩放因子"}
+[块缩放误差]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- One entry of $\rho\sigma$ among entries of standard deviation $\sigma$
-  sets $s = \rho\sigma/Q$. The others land where the spacing is
-  $s\Delta_{\min}$, with $\Delta_{\min} = 0.5$:
+- 在标准差为 $\sigma$ 的条目之中，一个 $\rho\sigma$ 的条目设定 $s = \rho\sigma/Q$。其余条目落在间距为 $s\Delta_{\min}$ 的地方，其中 $\Delta_{\min} = 0.5$：
 
 $$\textrm{NMSE} \approx \frac{\rho^2\Delta_{\min}^2}{12\,Q^2} = \frac{\rho^2}{1728}$$
 
-- **Zeroing:** an entry below $s/4 = \rho\sigma/24$ becomes zero. The
-  zeroed shares are the Gaussian probabilities of $|x| < \rho\sigma/24$.
-- **The opening, explained:** an NMSE of 0.143 under one scale corresponds
-  to $\rho \approx 16$. A block scale confines the damage to fifteen
-  neighbours.
+- **归零：** 低于 $s/4 = \rho\sigma/24$ 的条目变成零。归零份额是 $|x| < \rho\sigma/24$ 的高斯概率。
+- **开篇，被解释：** 一个缩放因子下 0.143 的 NMSE 对应 $\rho \approx 16$。块缩放因子把损害关在十五个邻居里。
 :::
 
 ::: {.col .fig}
@@ -1630,40 +916,27 @@ $$\textrm{NMSE} \approx \frac{\rho^2\Delta_{\min}^2}{12\,Q^2} = \frac{\rho^2}{17
 :::
 :::
 
-::: {.slide title="MXFP4 and NVFP4: E2M1 with a Scale per Block"}
-[Four-bit formats]{.kicker}
+::: {.slide title="MXFP4 与 NVFP4：带每块一个缩放因子的 E2M1"}
+[四位格式]{.kicker}
 
-- **MXFP4:** blocks of 32 with a power-of-two scale in 8 bits, 4.25 bits
-  per value. The block maximum lands between 4 and 8 on the grid and is
-  clipped above 6.
-- **NVFP4:** blocks of 16 with an E4M3 scale under one fp32 scale per
-  tensor, 4.5 bits per value. The scale is off by at most one part in
-  sixteen.
-- **Fake quantization:** `fake_quant_fp4` rounds onto the grid and returns
-  a wide type. It measures numerics, never speed or memory.
+- **MXFP4：** 32 的块，带一个以 8 位存储的二的幂缩放因子，每个值 4.25 位。块最大值落在网格上 4 与 8 之间，并在 6 以上被裁剪。
+- **NVFP4：** 16 的块，带一个 E4M3 缩放因子，上面再加每个张量一个 fp32 缩放因子，每个值 4.5 位。缩放因子偏离至多十六分之一。
+- **伪量化：** `fake_quant_fp4` 舍入到网格上并返回宽类型。它测量数值，从不测量速度或内存。
 
-Its checks, and the three kinds of scale on Gaussian blocks of 16:
+它的检查，以及 16 的高斯块上三种缩放因子：
 
 @!low-precision-fp4-checks
 :::
 
-::: {.slide title="Hadamard Rotation Spreads an Outlier"}
-[Four-bit formats]{.kicker}
+::: {.slide title="阿达马旋转摊开一个离群值"}
+[四位格式]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Idea:** for orthogonal $\mathbf{H}$,
-  $(\mathbf{A}\mathbf{H})(\mathbf{B}\mathbf{H})^\top = \mathbf{A}\mathbf{B}^\top$,
-  and a Hadamard matrix (entries $\pm 1/\sqrt{n}$) spreads one large entry
-  over all coordinates.
-- **Test:** a block of 16 with one outlier of $16\sigma$ becomes sixteen
-  entries near $\pm 4\sigma$. None should be zeroed, but all sit in the
-  coarse top of the grid.
-- **Result:** the block's NMSE rises by a third. The block scale had already
-  confined the outlier.
-- **Evidence for the recipe** is its authors' ablation at 12B parameters,
-  on the weight-gradient product only; on the other two products they
-  report harm, at 1.2B.
+- **想法：** 对正交的 $\mathbf{H}$，$(\mathbf{A}\mathbf{H})(\mathbf{B}\mathbf{H})^\top = \mathbf{A}\mathbf{B}^\top$，而一个阿达马矩阵（条目 $\pm 1/\sqrt{n}$）把一个大条目摊到所有坐标上。
+- **测试：** 带一个 $16\sigma$ 离群值的 16 的块，变成十六个靠近 $\pm 4\sigma$ 的条目。不应当有任何一个被归零，但它们全都坐在网格粗糙的顶部。
+- **结果：** 块的 NMSE 上升三分之一。块缩放因子已经把离群值关起来。
+- **配方的证据** 是其作者在 120 亿参数上的消融，只在权重梯度乘积上；在另外两次乘积上他们报告损害，在 12 亿参数上。
 :::
 
 ::: {.col .fig}
@@ -1672,21 +945,15 @@ Its checks, and the three kinds of scale on Gaussian blocks of 16:
 :::
 :::
 
-::: {.slide title="Stochastic Rounding Keeps Small Contributions"}
-[Four-bit formats]{.kicker}
+::: {.slide title="随机舍入保住小贡献"}
+[四位格式]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Blind spot of rounding to nearest:** a gradient entry below half a
-  grid step becomes zero in every step. The fp32 weights never receive it:
-  10,000 contributions of 0.2 steps sum to zero.
-- **Stochastic rounding** rounds up with probability equal to the fraction
-  $f$ between two grid values. Each rounding is right on average, the
-  errors largely cancel, and the sum arrives near 2,000.
-- **Its cost is noise:** variance $f(1-f)$ per rounding. On average over
-  $f$ this is twice the mean squared error of rounding to nearest.
-- **Hence the recipe:** stochastic for gradients, which are summed over
-  steps; to nearest in the forward pass.
+- **舍入到最近的盲点：** 低于半个网格步长的梯度条目在每一步都变成零。fp32 权重从未收到它：10,000 份各 0.2 步的贡献加起来是零。
+- **随机舍入** 以等于两个网格值之间分数 $f$ 的概率向上舍入。每一次舍入在平均上是对的，误差在很大程度上互相抵消，总和到达 2,000 附近。
+- **它的代价是噪声：** 每次舍入方差 $f(1-f)$。对 $f$ 平均，这是舍入到最近均方误差的两倍。
+- **因此配方：** 对梯度做随机舍入，它们在跨步上被求和；在前向传播里舍入到最近。
 :::
 
 ::: {.col .fig}
@@ -1695,101 +962,74 @@ Its checks, and the three kinds of scale on Gaussian blocks of 16:
 :::
 :::
 
-::: {.slide title="fp8 Layers: Predictions before Training"}
-[Linear layers]{.kicker}
+::: {.slide title="fp8 层：训练之前的预言"}
+[线性层]{.kicker}
 
-`Fp8Linear` casts $\mathbf{X}$, $\mathbf{W}$ to E4M3 and
-$\textrm{d}\mathbf{Y}$ to E5M2 in a custom backward pass. An E4M3 cast has
-an NMSE near $2^{-6}/24$, an E5M2 cast near $2^{-4}/24$, and the squared
-relative errors of two independently rounded operands add:
+`Fp8Linear` 在自定义反向传播里把 $\mathbf{X}$、$\mathbf{W}$ 转换到 E4M3，把 $\textrm{d}\mathbf{Y}$ 转换到 E5M2。一次 E4M3 转换的 NMSE 接近 $2^{-6}/24$，一次 E5M2 转换接近 $2^{-4}/24$，两个独立舍入的操作数的平方相对误差相加：
 
 $$\sqrt{2 \cdot 2^{-6}/24} = 0.036 \textrm{ forward}, \qquad \sqrt{(2^{-4} + 2^{-6})/24} = 0.057 \textrm{ for the gradients}$$
 
 @!low-precision-fp8-checks
 
 ::: {.d2l-note}
-Both predictions hold to within a few percent, before any training run.
+两项预言都成立到百分之几以内，在任何训练运行之前。
 :::
 :::
 
-::: {.slide title="Native Products and a Staged Jump"}
-[Linear layers]{.kicker}
+::: {.slide title="原生乘积与一次安排的跳跃"}
+[线性层]{.kicker}
 
-- **Simulated** products multiply the rounded operands in fp32: the
-  numerics of fp8 on any device, and never a speedup.
-- **Native** products run on fp8 tensor cores. They should agree with the
-  simulation up to the rounding of a bf16 output.
-- **A jump:** a delayed scale has seen sixteen tensors with maxima near 1
-  and then meets entries spread evenly between $-6$ and 6. Every entry
-  beyond 1 should saturate, five sixths of the tensor.
+- **模拟**乘积在 fp32 下把被舍入的操作数相乘：任何设备上的 fp8 数值，并且从不给出加速。
+- **原生**乘积在 fp8 张量核心上运行。它们应当与模拟相符，直到一次 bf16 输出的舍入。
+- **一次跳跃：** 一个延迟缩放因子见过十六个最大值接近 1 的张量，然后遇见条目在 $-6$ 与 6 之间均匀散布。每一个超过 1 的条目都应当饱和，即张量的六分之五。
 
 @!low-precision-fp8-native
 
 ::: {.d2l-note .warn}
-The cast clips without an error or a warning. A run with delayed scales
-has to count its saturated entries.
+转换裁剪时没有错误也没有警告。一次带延迟缩放因子的运行必须数它的饱和条目。
 :::
 :::
 
-::: {.slide title="The Four-Bit Layer and Where Formats Run Natively"}
-[Linear layers]{.kicker}
+::: {.slide title="四位层以及格式在哪里原生运行"}
+[线性层]{.kicker}
 
-- **Forward:** $\mathbf{X}$ and $\mathbf{W}$ to nearest; weights in
-  $16 \times 16$ tiles, so that the forward and the input-gradient product
-  read the same rounded matrix.
-- **Backward:** gradients rounded stochastically; a random Hadamard matrix
-  of size 16 over the tokens on both operands of the weight-gradient
-  product.
+- **前向：** $\mathbf{X}$ 和 $\mathbf{W}$ 舍入到最近；权重在 $16 \times 16$ 瓦片里，使得前向乘积与输入梯度乘积读取同一个被舍入矩阵。
+- **反向：** 梯度被随机舍入；权重梯度乘积的两个操作数上，沿词元做一个大小为 16 的随机阿达马矩阵。
 
 ::: {.d2l-note .warn}
-Every four-bit number in this deck is simulated, and no four-bit speed is
-quoted. On Blackwell the layer hands the same rounded operands to the
-tensor cores.
+本套幻灯片里每一个四位数都是模拟的，不为四位引用任何速度。在 Blackwell 上，该层把同样的被舍入操作数交给张量核心。
 :::
 
-| GPU generation | fp8 | MXFP4, NVFP4 |
+| GPU 一代 | fp8 | MXFP4、NVFP4 |
 |---|---|---|
-| Ampere (A100) | simulated | simulated |
-| Ada (RTX 40 series), Hopper (H100) | native | simulated |
-| Blackwell (B200, RTX 50 series) | native | native; path written, not yet run |
+| Ampere（A100） | 模拟 | 模拟 |
+| Ada（RTX 40 系列）、Hopper（H100） | 原生 | 模拟 |
+| Blackwell（B200，RTX 50 系列） | 原生 | 原生；路径已写出，尚未运行 |
 :::
 
-::: {.slide title="The Width of a Layer Is the Intensity of Its Casts"}
-[Cost model]{.kicker}
+::: {.slide title="一层的宽度就是其转换的强度"}
+[代价模型]{.kicker}
 
-A step of $M$ tokens through an $n \times n$ layer, $M \gg n$; bf16 at
-$\eta P$, fp8 $r$ times faster, casts $\kappa$ times slower than a plain
-pass at bandwidth $\beta_{\textrm{mem}}$.
+$M$ 个词元的一步穿过一个 $n \times n$ 的层，$M \gg n$；bf16 在 $\eta P$，fp8 快 $r$ 倍，转换比带宽 $\beta_{\textrm{mem}}$ 下的一遍普通扫描慢 $\kappa$ 倍。
 
-- **Saved** in the three GEMMs: $6Mn^2$ FLOPs, hence the time
-  $(6Mn^2/\eta P)(1 - 1/r)$.
-- **Spent** on casting $\mathbf{X}$ and $\textrm{d}\mathbf{Y}$: $6Mn$
-  bytes (read 2, write 1 per value), hence
-  $\kappa \cdot 6Mn/\beta_{\textrm{mem}}$.
+- **在三次 GEMM 里省下：** $6Mn^2$ 次浮点运算，因此时间 $(6Mn^2/\eta P)(1 - 1/r)$。
+- **在转换 $\mathbf{X}$ 和 $\textrm{d}\mathbf{Y}$ 上花掉：** $6Mn$ 字节（每个值读 2、写 1），因此 $\kappa \cdot 6Mn/\beta_{\textrm{mem}}$。
 
 $$n > n^* = \kappa\,\eta\,\frac{P}{\beta_{\textrm{mem}}}\,\frac{r}{r-1}$$
 
-- $M$ cancels: per token, $6n^2$ FLOPs against $6n$ bytes, so $n$ is the
-  arithmetic intensity of the casts.
-- $P/\beta_{\textrm{mem}} \approx 164$ FLOPs per byte is the ridge point of
-  the RTX 4090: $n^* \approx 330$ for ideal casts, and $550\kappa$ with the
-  two transposed copies of the backward products.
+- $M$ 消去：每个词元，$6n^2$ 次浮点运算对 $6n$ 字节，因此 $n$ 是转换的算术强度。
+- $P/\beta_{\textrm{mem}} \approx 164$ 次每字节浮点运算是 RTX 4090 的脊点：理想转换下 $n^* \approx 330$，带反向乘积的两次转置副本时 $550\kappa$。
 :::
 
-::: {.slide title="The Crossover, Measured"}
-[Cost model]{.kicker}
+::: {.slide title="交叉点，被测量"}
+[代价模型]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **One layer's training step**, $16{,}384 \times n \times n$: bf16, fp8
-  with the casts a step needs, and the fp8 GEMMs alone.
-- **GEMM alone:** 1.99 times bf16 at $n = 4{,}096$. The datasheet is right
-  about the GEMM.
-- **With casts:** slower up to $n = 2{,}048$, faster from 3,072, ahead by
-  16% at 4,096. With $\eta = 1$ this corresponds to a $\kappa$ of 4 to 5,
-  part of which is a compiler workaround in this build.
-- **The model below** has widths 768, 2,048 and 256, all under the
-  crossover.
+- **一层的训练步**，$16{,}384 \times n \times n$：bf16、带一步所需转换的 fp8，以及单独的 fp8 GEMM。
+- **单独的 GEMM：** 在 $n = 4{,}096$ 是 bf16 的 1.99 倍。数据表关于 GEMM 是对的。
+- **有转换：** 直到 $n = 2{,}048$ 更慢，从 3,072 起更快，在 4,096 领先 16%。取 $\eta = 1$，这对应四到五的 $\kappa$，其中一部分是这次构建里的编译器变通。
+- **下面的模型** 宽度为 768、2,048 和 256，全都在交叉点之下。
 :::
 
 ::: {.col .fig}
@@ -1798,133 +1038,101 @@ $$n > n^* = \kappa\,\eta\,\frac{P}{\beta_{\textrm{mem}}}\,\frac{r}{r-1}$$
 :::
 :::
 
-::: {.slide title="Amdahl's Bound from a Profile"}
-[Cost model]{.kicker}
+::: {.slide title="来自剖析的阿姆达尔上界"}
+[代价模型]{.kicker}
 
-If the cast GEMMs take a share $\phi$ of the bf16 step and become $r$ times
-faster while nothing else changes, the step gains at most
-$1/((1-\phi) + \phi/r)$. Both inputs come from a profile:
+若被转换的 GEMM 占 bf16 一步的份额 $\phi$，并且变快 $r$ 倍而其余一切不变，这一步最多获得 $1/((1-\phi) + \phi/r)$。两项输入都来自一次剖析：
 
 @!low-precision-amdahl[out=1]
 
 ::: {.d2l-note}
-The ceiling is 10%, with casts that cost nothing. In fact 14 ms were saved
-in the GEMMs and 28 ms spent: 18 ms of fp8 copies (a workaround for a
-compiler fault in this build), 8 ms more in other kernels (where the
-compiled casts run), 2 ms on the host.
+天花板是 10%，并且转换不花任何代价。事实上 GEMM 里省下 14 ms，花掉 28 ms：18 ms 的 fp8 副本（这次构建里一个编译器故障的变通）、其他计算核里多出的 8 ms（编译过的转换在那里运行）、主机上 2 ms。
 :::
 :::
 
-::: {.slide title="Five Arms on One Model"}
-[Training runs]{.kicker}
+::: {.slide title="一个模型上的五个实验臂"}
+[训练运行]{.kicker}
 
-A decoder of 75.5M parameters (8 blocks, width 768), 20M tokens, the same
-recipe in every arm; throughput is the median over steps 200 to 400 of the
-compiled step.
+一个 7,550 万参数的解码器（8 个块，宽度 768），2,000 万个词元，每一个实验臂同一套配方；吞吐量是编译过的步第 200 到 400 步的中位数。
 
 @!low-precision-arms
 
 ::: {.d2l-note}
-`tensorwise` and `rowwise` are fp8 with one scale per tensor or per row,
-native. `delayed` is `Fp8Linear` with delayed scales, and `nvfp4-mlp` is
-simulated NVFP4 in the feed-forward layers; neither has a comparable speed.
+`tensorwise` 和 `rowwise` 是 fp8，分别每个张量或每行一个缩放因子，原生。`delayed` 是带延迟缩放因子的 `Fp8Linear`，`nvfp4-mlp` 是前馈层里模拟的 NVFP4；两者都没有可比的速度。
 :::
 :::
 
-::: {.slide title="Loss near the Seed Band, Throughput below bf16"}
-[Training runs]{.kicker}
+::: {.slide title="损失靠近种子带，吞吐量低于 bf16"}
+[训练运行]{.kicker}
 
-Left: validation loss minus the mean of the four bf16 seeds, whose range is
-shaded. Right: throughput relative to bf16, with the bound of 1.10 dashed.
+左：验证损失减去四个 bf16 种子的均值，其范围被涂阴影。右：相对 bf16 的吞吐量，1.10 的上界为虚线。
 
 @!low-precision-amdahl[out=2]
 
 ::: {.d2l-note}
-fp8 is 7% slower with one scale per tensor and 30% slower with one per row,
-which needs six casts per layer where a scale per tensor needs three (its
-profile is not shown). The simulated four-bit run leaves the band of the
-seeds and stays above it.
+每个张量一个缩放因子时 fp8 慢 7%，每行一个时慢 30%，后者每层需要六次转换，而每个张量一个缩放因子需要三次（它的剖析未显示）。模拟的四位运行离开种子带，并保持在它之上。
 :::
 :::
 
-::: {.slide title="fp8 against Seed Noise"}
-[Training runs]{.kicker}
+::: {.slide title="fp8 对照种子噪声"}
+[训练运行]{.kicker}
 
-If fp8 changed nothing, an fp8 run would be one more bf16 seed, and one more
-seed lies within $t_3\,\hat\sigma\sqrt{1 + 1/4}$ of the mean of four with
-probability 95% ($t_3 = 3.18$).
+若 fp8 什么都没改，一次 fp8 运行会是又一个 bf16 种子，而再多一个种子以 95% 的概率落在四个均值的 $t_3\,\hat\sigma\sqrt{1 + 1/4}$ 之内（$t_3 = 3.18$）。
 
 @!low-precision-seed-noise
 
 @!low-precision-nvfp4-gap
 
 ::: {.d2l-note}
-Every fp8 run ends inside the interval. Simulated NVFP4 ends outside it,
-under 1% of the loss above bf16, which is the size of gap that its authors
-report at scale. Four seeds cannot see a difference of 0.01 nats.
+每一次 fp8 运行都结束在区间之内。模拟的 NVFP4 结束在区间之外，高出 bf16 不到损失的 1%，这是其作者在大规模所报告的差距大小。四个种子看不见 0.01 奈特的差别。
 :::
 :::
 
-::: {.slide title="Delayed against Current Scaling"}
-[Operand statistics]{.kicker}
+::: {.slide title="延迟缩放对照当前缩放"}
+[操作数统计]{.kicker}
 
-Shares of saturated and of zeroed entries per operand, in parts per million,
-recorded at every tenth step; dotted lines mark the end of warmup and the
-start of the decay.
+每个操作数饱和条目和归零条目的份额，以百万分之几计，在每第十步记录；虚线标记预热结束和衰减开始。
 
 @!low-precision-scaling-stats[out=2]
 
 ::: {.d2l-note}
-Saturation is about one in a million or less. The delayed scale underflows
-as often as the current one for weights, up to an eighth more for
-activations and 1.6 to 2.2 times as often for the gradient, whose maximum
-fluctuates from batch to batch. Harmless here; the danger is a jump, so log
-the saturation.
+饱和大约是百万分之一或更少。延迟缩放因子对权重与当前缩放因子同样频繁地下溢，对激活最多多八分之一，对梯度多 1.6 到 2.2 倍，梯度的最大值从一个批量到另一个批量波动。在这里无害；危险是一次跳跃，因此要记录饱和。
 :::
 :::
 
-::: {.slide title="Published Recipes at Scale"}
-[Recipes]{.kicker}
+::: {.slide title="大规模的已发表配方"}
+[配方]{.kicker}
 
-Reported loss gaps: DeepSeek-V3's fp8 within 0.25% of bf16; NVFP4 below 1%
-of fp8 in the stable phase and about 1.5% in the decay, at 12B parameters
-and 10T tokens.
+报告的损失差距：DeepSeek-V3 的 fp8 在 bf16 的 0.25% 以内；NVFP4 在平稳阶段低于 fp8 的 1%，在衰减中大约 1.5%，在 120 亿参数和 10 万亿个词元上。
 
-| recipe | operands and scales | additions | kept in higher precision |
+| 配方 | 操作数与缩放因子 | 加法 | 留在更高精度 |
 |---|---|---|---|
-| DeepSeek-V3 (fp8) | E4M3 everywhere; $1 \times 128$ tiles for activations, $128 \times 128$ blocks for weights | partial sums to fp32 every 128 elements | embedding, head, expert gating, normalization, attention |
-| NVFP4 pretraining | NVFP4 everywhere; weights in $16 \times 16$ tiles | stochastic rounding of gradients; Hadamard on the weight-gradient operands | first two and last eight blocks, embedding, head, normalization, attention scores |
-| Nemotron 3 | the same, on native four-bit products | the same | last 15% of the network, attention projections |
+| DeepSeek-V3（fp8） | 处处 E4M3；激活 $1 \times 128$ 瓦片，权重 $128 \times 128$ 块 | 每 128 个元素把部分和移到 fp32 | 嵌入、头、专家门控、归一化、注意力 |
+| NVFP4 预训练 | 处处 NVFP4；权重在 $16 \times 16$ 瓦片里 | 梯度随机舍入；对权重梯度操作数做阿达马 | 前两个和最后八个块、嵌入、头、归一化、注意力得分 |
+| Nemotron 3 | 相同，在原生四位乘积上 | 相同 | 网络最后 15%、注意力投影 |
 :::
 
-::: {.slide title="Check: Three Quick Calculations"}
-[Check]{.kicker}
+::: {.slide title="检查：三项快速计算"}
+[检查]{.kicker}
 
-1. A block of 16 holds one entry of $12\sigma$ among Gaussian entries.
-   Estimate the E2M1 error of the other fifteen, and the size below which
-   an entry becomes zero.
-2. In a profile the GEMMs that fp8 would replace take 40% of the step, and
-   fp8 runs them twice as fast. What is the largest possible speedup?
-3. A delayed scale has seen maxima near 1. The next tensor has entries
-   spread evenly between $-4$ and 4. Which share saturates?
+1. 一块 16 在高斯条目之中持有一个 $12\sigma$ 的条目。估计其余十五个的 E2M1 误差，以及一个条目变成零的大小以下。
+2. 在一次剖析里，fp8 将要替换的 GEMM 占这一步的 40%，fp8 使它们跑快两倍。最大可能的加速是多少？
+3. 一个延迟缩放因子见过接近 1 的最大值。下一个张量的条目在 $-4$ 与 4 之间均匀散布。哪一份份额饱和？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers.** (1) $\rho^2/1728 = 144/1728 \approx 0.08$; entries below
-$\rho\sigma/24 = \sigma/2$ become zero. (2) $1/(0.6 + 0.2) = 1.25$, before
-any cast is paid for. (3) Every entry beyond 1 in magnitude: three
-quarters.
+**答案。** (1) $\rho^2/1728 = 144/1728 \approx 0.08$；低于 $\rho\sigma/24 = \sigma/2$ 的条目变成零。(2) $1/(0.6 + 0.2) = 1.25$，在任何转换被支付之前。(3) 幅度超过 1 的每一个条目：四分之三。
 :::
 :::
 
-::: {.slide title="Summary: What Decides Error and Speed"}
-[Takeaways]{.kicker}
+::: {.slide title="小结：什么决定误差与速度"}
+[要点]{.kicker}
 
-| question | rule | measured here |
+| 问题 | 规则 | 这里测到的 |
 |---|---|---|
-| error of a cast | set by the scale: relative regime up to $2^{-2m}/12$, absolute regime $s^2/48$ | E4M3 0.0007; E2M1 0.143 with one scale, 0.009 in blocks of 16 |
-| an outlier of $\rho\sigma$ | NMSE $\rho^2/1728$ on the rest of its block | within 2% up to $\rho = 24$ |
-| gradients in four bits | round stochastically | sum of 10,000 small contributions: 0 to nearest, about 2,000 stochastic |
-| loss in fp8 | E4M3 operands, E5M2 or fine scales for $\textrm{d}\mathbf{Y}$ | inside the interval of four bf16 seeds |
-| loss in NVFP4 | blocks of 16, parts of the model in bf16 | simulated: under 1% above bf16 |
-| speed of fp8 | needs layers wider than $n^*$ and a large GEMM share $\phi$ | faster only from $n = 3{,}072$; $\phi = 0.20$, bound 1.10, measured 0.93 |
+| 一次转换的误差 | 由缩放因子设定：相对区制直到 $2^{-2m}/12$，绝对区制 $s^2/48$ | E4M3 为 0.0007；E2M1 一个缩放因子下 0.143，16 的块里 0.009 |
+| 一个 $\rho\sigma$ 的离群值 | 对其块其余部分 NMSE $\rho^2/1728$ | 直到 $\rho = 24$ 在 2% 以内 |
+| 四位下的梯度 | 随机舍入 | 10,000 份小贡献之和：舍入到最近为 0，随机大约 2,000 |
+| fp8 下的损失 | E4M3 操作数，$\textrm{d}\mathbf{Y}$ 用 E5M2 或细缩放因子 | 在四个 bf16 种子的区间之内 |
+| NVFP4 下的损失 | 16 的块，模型的部分在 bf16 | 模拟：高出 bf16 不到 1% |
+| fp8 的速度 | 需要宽于 $n^*$ 的层，以及大的 GEMM 份额 $\phi$ | 只从 $n = 3{,}072$ 起更快；$\phi = 0.20$，上界 1.10，测到 0.93 |
 :::

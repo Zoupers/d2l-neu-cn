@@ -1,30 +1,11 @@
-# The Reference Pretraining Run
+# 参考预训练运行（The Reference Pretraining Run）
 :label:`sec_lm_reference_model`
 
-With the data path of :numref:`sec_lm_data_path` in place we can start the
-job that it was built for. The job will occupy four GPUs for an evening, and
-nobody will watch it. Tomorrow morning there will be a file with one row of
-numbers per step, and somebody, often not the person who launched the run,
-has to decide from it whether the run went well. What should the log
-contain? What should each of its columns read while the run is healthy? And
-what does the log show when the run is not?
+有了 :numref:`sec_lm_data_path` 的数据路径，我们可以开始它为之而建的那份工作。这份工作会占用四块 GPU 一个晚上，没有人会盯着它。第二天早上会有一份文件，每一步一行数字，而某人——往往不是启动这次运行的人——必须据此判定运行是否顺利。日志（log）应当包含什么？在运行健康时，它的每一列应当读出什么？而当运行不健康时，日志又显示什么？
 
-The idea of this section is that the first two questions can be answered
-before the run starts. The number of parameters, the arithmetic per token,
-the loss at the first step, the size of an AdamW update, the largest score
-that an attention head can produce: each has a value that we can work out on
-paper, and each can then be checked against the run. A column that departs
-from its prediction is the part of a log worth reading, and a departure has a
-mechanism. The recipe itself is not new: its ingredients come from the
-chapters on optimization and on transformers, and we restate each in a
-clause where it is used. What is new is the run as an object of study.
+本节的想法是，前两个问题可以在运行开始之前回答。参数（parameter）的个数、每个词元（token）的算术、第一步的损失（loss）、一次 AdamW 更新的大小、一个注意力头（attention head）所能产生的最大得分（score）：每一项都有一个我们可以在纸上算出的值，然后都可以对照运行来检查。偏离其预言的那一列，是日志里值得读的部分，而一次偏离有一个机制。配方本身并不新：它的配料来自优化（optimization）和 Transformer 两章，我们在用到的地方用一句话重述每一项。新的是把运行本身当作研究对象。
 
-The run trains the *reference model* of this chapter, a decoder with 138
-million parameters. We first build the model and count what it costs. Then
-we train it and read its log, its checkpoints, and a set of smaller runs
-that the end of the chapter will need. Finally we raise the learning rate
-until training fails, because the reference run, as we are about to see,
-gives us no failure to study.
+这次运行训练本章的*参考模型*（reference model），一个有 1.38 亿个参数的解码器（decoder）。我们先构建模型并数清它的代价。然后我们训练它，并阅读它的日志、它的检查点（checkpoint），以及本章末尾会用到的一组更小的运行。最后我们把学习率（learning rate）抬高直到训练（training）失败，因为参考运行，正如我们即将看到的，提供不了可供研究的失败。
 
 ```{.python .input #reference-model-imports}
 %%tab pytorch
@@ -47,13 +28,7 @@ import warnings
 from torch.utils.flop_counter import FlopCounterMode
 ```
 
-Before we explain anything, let us ask the finished log for the worst moment
-of the run: the step whose gradient norm is largest in relation to the
-median of the hundred steps before it. Should that event be mild, less than
-three times the median, the cell turns to a second run that we meet near
-the end of the section: the same model, trained for 500 steps at ten times
-the learning rate. For that run it reports the step at which the loss lies
-furthest above that of the reference run.
+在解释任何事情之前，让我们向完成的日志询问这次运行最糟的一刻：梯度（gradient）范数（norm）相对于它之前一百步的中位数最大的那一步。若那次事件温和，不到中位数的三倍，单元格就转向本节末尾才会遇到的第二次运行：同一个模型，以十倍学习率训练 500 步。对那次运行，它报告损失最远高于参考运行的那一步。
 
 ```{.python .input #reference-model-opening}
 %%tab pytorch
@@ -70,49 +45,19 @@ change = (f'loss non-finite at step {event.nonfinite}' if event.nonfinite
 print(f'{event.source}: {change}')
 ```
 
-The worst event in 6,000 steps is a gradient norm 2.9 times its recent
-median, within the first ten minutes, while the learning rate was still
-warming up. Nothing else happened. A healthy run is boring, and its log
-should be too.
+6,000 步里最糟的事件，是一个梯度范数为其近期中位数 2.9 倍，发生在最初十分钟之内，当时学习率仍在预热（warmup）。此外什么都没有发生。一次健康的运行是无聊的，它的日志也应当如此。
 
-So the cell went to the run at ten times the learning rate. There the
-largest attention logit, the largest score that enters an attention softmax
-anywhere in the model, reads 131, about three times the largest value that
-the reference run ever logs. Now look at the third line: the mean loss of
-the next 200 steps lies 1.8 nats *below* that of the steps before. A reader
-of the loss curve sees a run that trains well, and so far it does. Only the
-logit column shows a regime that the reference run never enters. Whether it
-is harmless we ask in the last part of the section. To ask at all, we need
-a log with more columns than the loss, and we need to know what each should
-read.
+于是单元格去看十倍学习率的那次运行。那里最大的注意力 logit——进入模型任何一处注意力（attention）softmax 的最大得分——读出 131，大约是参考运行曾经记录过的最大值的三倍。现在看第三行：接下来 200 步的平均损失比此前各步低 1.8 奈特（nat）。一个读损失曲线的人看到一次训练得很好的运行，到目前为止它也确实如此。只有 logit 那一列显示出参考运行从未进入的一种状态。它是否无害，我们在本节最后一部分再问。要问得出来，我们需要一份比损失更多列的日志，并且需要知道每一列应当读出什么。
 
-## The Reference Model and Its Cost
+## 参考模型及其代价（The Reference Model and Its Cost）
 
-The first three predictions concern the model alone, before any data has
-passed through it: its size, its arithmetic and its first loss.
+前三项预言只关乎模型本身，在任何数据穿过它之前：它的大小、它的算术，以及它的第一个损失。
 
-### The Configuration
+### 配置（The Configuration）
 
-The reference model is a decoder of the kind that
-:numref:`sec_lm_d2l_checkpoint` ported from a released checkpoint: pre-norm
-blocks with RMSNorm, rotary positions, SwiGLU feed-forward layers, and
-grouped-query attention, in which several query heads share one key head and
-one value head. It has $L = 18$ blocks of width $d = 768$. Each block has
-$H = 12$ query heads of width $d_h = 64$, which share $H_{kv} = 4$ key-value
-heads, and a feed-forward layer of width $f = 2{,}048$. The vocabulary is
-that of the reference tokenizer of :numref:`subsec_lm_tok_reference`,
-$V = 32{,}768$ tokens, and the input embedding and the output layer share one
-matrix. A training window holds $T = 4{,}096$ tokens, which we abbreviate as
-4K. The size is a compromise: large enough that a window of 4K tokens and
-shared key-value heads make sense, and small enough that four GPUs with
-24 GB each can train it in one evening.
+参考模型是 :numref:`sec_lm_d2l_checkpoint` 从一个已发布检查点移植过来的那类解码器：带均方根归一化（root mean square normalization, RMSNorm）的前置归一化（pre-norm）块、旋转位置、SwiGLU 前馈层（feed-forward layer），以及分组查询注意力（grouped-query attention, GQA），其中若干查询头共享一个键头和一个值头。它有 $L = 18$ 个宽度 $d = 768$ 的块。每个块有 $H = 12$ 个宽度 $d_h = 64$ 的查询头，它们共享 $H_{kv} = 4$ 个键值头，以及一个宽度 $f = 2{,}048$ 的前馈层。词表（vocabulary）是 :numref:`subsec_lm_tok_reference` 的参考分词器（tokenizer）的词表，$V = 32{,}768$ 个词元，输入嵌入（embedding）与输出层共享一个矩阵。一个训练窗口持有 $T = 4{,}096$ 个词元，我们把它简写为 4K。这个大小是一种折中：大到 4K 词元的窗口和共享的键值头有意义，又小到四块各 24 GB 的 GPU 能在一个晚上训练它。
 
-A run is more than an architecture, and so its description has two parts in
-the code. `Arch` holds the numbers above. `PretrainConfig` adds everything
-else that determines a run: the batch, the schedule of the learning rate,
-the settings of AdamW, and what the run logs and saves. Most of its fields
-are options of the log and of the checkpoints. They can be skimmed now and
-looked up when a later cell uses one.
+一次运行不只是一个架构（architecture），因此它的描述在代码里有两部分。`Arch` 持有上面那些数。`PretrainConfig` 加上决定一次运行的其余一切：批量（batch）、学习率调度（schedule）、AdamW 的设定，以及运行记录和保存什么。它的大多数字段是日志和检查点的选项。现在可以略读，等到后面某个单元格用到其中一项时再查。
 
 ```{.python .input #reference-model-config}
 %%tab pytorch
@@ -163,10 +108,7 @@ class PretrainConfig:
         return self.global_batch // (self.micro_batch * world)
 ```
 
-The models and runs of this chapter are *presets*, rows in two tables, one
-of shapes and one of schedules. The function `r2_config` builds the
-configuration of a preset, and keyword arguments replace single fields,
-which is how later cells change a learning rate or a seed.
+本章的模型和运行是*预设*（preset），两张表里的行，一张是形状，一张是调度。函数 `r2_config` 构建一个预设的配置，关键字参数替换单个字段，后面的单元格就是这样改学习率或随机种子（seed）的。
 
 ```{.python .input #reference-model-preset-tables}
 %%tab pytorch
@@ -215,38 +157,18 @@ for preset in R2_ARCHS:
           f'{a.T:>5} {B:>12,} {c.steps:>5} {B * c.steps:>13,}')
 ```
 
-Three kinds of rows matter in this section. The first row, `r2`, is the
-reference run: 6,000 steps of 128 windows each, about 3.15 billion (3.15B)
-tokens in all. Wherever a table below prints `r2`, it means the reference
-model. The row `t1` is the *small preset*: a model of 8 blocks and width 384
-on windows of 1,024 tokens, trained on 100 million tokens. It trains in
-minutes on one GPU, so we can afford to train it many times, with several
-seeds and at learning rates that ruin it. The three `ladder` rows are smaller
-models on the reference window; they wait until we have read the reference
-run. The rows `r2_short` and `fp8` are not used in this section.
+本节里有三类行要紧。第一行 `r2` 是参考运行：6,000 步，每步 128 个窗口，总共大约 31.5 亿（3.15B）个词元。下面凡是表里打印 `r2` 的地方，都指参考模型。行 `t1` 是*小型预设*：一个 8 个块、宽度 384 的模型，窗口为 1,024 个词元，在一亿个词元上训练。它在一块 GPU 上几分钟就能训练完，因此我们负担得起把它训练许多次，用若干随机种子，以及会毁掉它的学习率。三行 `ladder` 是参考窗口上的更小模型；它们等到我们读完参考运行再出现。行 `r2_short` 和 `fp8` 本节不用。
 
-### Parameters
+### 参数（Parameters）
 
-How many parameters is that? Counting them term by term is the first
-prediction of the section, and the easiest to check. In each block, the
-query projection and the output projection of attention are matrices of
-size $d \times Hd_h$, and the key and value projections are
-$d \times H_{kv}d_h$. SwiGLU has three matrices of size $d \times f$, and
-each of the two RMSNorms of a block has a gain vector with $d$ entries. No
-layer has a bias. The tied embedding is counted once, and the final RMSNorm
-adds another $d$:
+那是多少个参数？逐项数清它们是本节的第一项预言，也是最容易检查的。在每个块里，注意力的查询投影和输出投影是大小为 $d \times Hd_h$ 的矩阵，键和值投影是 $d \times H_{kv}d_h$。SwiGLU 有三个大小为 $d \times f$ 的矩阵，一个块的两个 RMSNorm 各有一个带 $d$ 个条目的增益向量。没有任何一层有偏置（bias）。绑定的嵌入只计一次，最终的 RMSNorm 再加 $d$：
 
 $$
 N = L\left(2dHd_h + 2dH_{kv}d_h + 3df + 2d\right) + Vd + d.
 $$
 :eqlabel:`eq_lm_ref_params`
 
-With the numbers of the reference model each block holds 6,292,992
-parameters and the embedding 25,165,824. The cell evaluates the formula,
-builds the model on PyTorch's `meta` device, which keeps shapes and
-allocates no memory, and counts. The code calls the count `P`. We write $N$
-and keep $P$ for the peak throughput of a GPU, as
-:numref:`sec_perf_model` does.
+用参考模型的数，每个块持有 6,292,992 个参数，嵌入持有 25,165,824 个。单元格求值公式，在 PyTorch 的 `meta` 设备（device）上构建模型——它保留形状、不分配内存——并计数。代码把这个计数称作 `P`。我们写 $N$，并把 $P$ 留给一块 GPU 的峰值吞吐量，正如 :numref:`sec_perf_model` 所做的。
 
 ```{.python .input #reference-model-param-count}
 %%tab pytorch
@@ -265,57 +187,28 @@ print(f'embedding share: {V * d / P:.1%}')
 print(f'tokens per parameter: {D / P:.1f}')
 ```
 
-The formula and the count agree to the last parameter. The embedding holds
-18.2% of them; with the 50,257 tokens of GPT-2's vocabulary it would hold a
-quarter, which is one reason why a small model is better served by a small
-vocabulary. The run reads 22.7 tokens for every parameter.
+公式与计数一致到最后一个参数。嵌入持有其中的 18.2%；若用 GPT-2 词表的 50,257 个词元，它会持有四分之一，这是小模型更适合小词表的原因之一。这次运行对每一个参数读取 22.7 个词元。
 
-### FLOPs per Token and MFU
+### 每个词元的浮点运算与 MFU（FLOPs per Token and MFU）
 
-The second prediction is the arithmetic. :numref:`sec_scaling-laws` counted
-$6N$ floating-point operations (FLOPs) per token of training: a matrix with
-$n$ weights costs $2n$ operations per token in the forward pass and $4n$ in
-the backward pass. Two refinements make the count exact enough to compare
-with a machine. Only matrices that multiply cost anything, so we replace $N$
-by $N_{\textrm{mm}}$, the parameters of the block matrices and of the output
-layer, which leaves out the gains. And attention computes scores. For each
-token and block, $H$ heads form $T$ inner products of width $d_h$ with the
-keys and then a weighted sum of $T$ values. That is $4Hd_hT$ operations in
-the forward pass and three times as many in training, so the training FLOPs
-per token are
+第二项预言是算术。:numref:`sec_scaling-laws` 数出训练每个词元 $6N$ 次浮点运算（floating-point operation, FLOP）：一个有 $n$ 个权重（weight）的矩阵，在前向传播（forward pass）每个词元花费 $2n$ 次运算，在反向传播（backward pass）花费 $4n$ 次。两处细化使这个计数精确到足以与一台机器比较。只有做乘法的矩阵才花费什么，因此我们把 $N$ 换成 $N_{\textrm{mm}}$，即块矩阵和输出层的参数，把增益排除在外。并且注意力计算得分。对每个词元和每个块，$H$ 个头与键形成 $T$ 个宽度 $d_h$ 的内积，然后是 $T$ 个值的加权和。这在前向传播是 $4Hd_hT$ 次运算，在训练中是其三倍，因此每个词元的训练浮点运算次数是
 
 $$
 F = 6N_{\textrm{mm}} + 12LHd_hT.
 $$
 :eqlabel:`eq_lm_ref_flops`
 
-The embedding matrix shows that parameters and FLOPs are different things.
-It enters $N$ once and $N_{\textrm{mm}}$ once, but for different reasons. As
-the input embedding it is a table lookup and costs no arithmetic. As the
-output layer it is a matrix product with all $V$ rows, the single largest
-product of the model.
+嵌入矩阵表明参数与浮点运算是不同的东西。它进入 $N$ 一次，进入 $N_{\textrm{mm}}$ 一次，但理由不同。作为输入嵌入，它是一次查表，不花费算术。作为输出层，它是与全部 $V$ 行的一次矩阵乘积，是模型里最大的单一乘积。
 
-The second term follows a convention, that of
-:citet:`chowdhery2022palm`: it charges for the full $T \times T$ matrix of
-scores, although a causal model needs only the half below the diagonal. An
-implementation that skips the masked half does less work, and
-`causal_half=True` counts it that way. The choice is not a detail. It
-changes $F$ by more than a fifth for the reference model and by a tenth for
-the small preset, and every utilization figure changes with it. We state our
-convention once, the full matrix, and use the function below everywhere.
+第二项遵循一种约定，即 :citet:`chowdhery2022palm` 的约定：它按完整的 $T \times T$ 得分矩阵收费，尽管一个因果模型只需要对角线以下的一半。跳过被掩码那一半的实现做的工作更少，`causal_half=True` 就是那样计数的。这个选择不是细节。它对参考模型把 $F$ 改变超过五分之一，对小型预设改变十分之一，而每一个利用率数字都随之改变。我们把约定说一次，即完整矩阵，并在各处使用下面的函数。
 
-Dividing the FLOPs that a run performs per second by the most that the
-hardware could perform gives the *model FLOPs utilization* (MFU):
+把一次运行每秒完成的浮点运算次数，除以硬件所能完成的最多，得到*模型浮点运算利用率*（model FLOPs utilization, MFU）：
 
 $$
 \textrm{MFU} = \frac{(\textrm{tokens per second}) \cdot F}{(\textrm{number of GPUs}) \cdot P}.
 $$
 
-Here $P$ is the peak arithmetic throughput of one GPU in the number format
-of the run, the compute roof of :numref:`sec_perf_model`. For an RTX 4090
-that multiplies in bf16 it is 165 TFLOP/s. An MFU of one half says that half
-of the arithmetic that the GPUs could have done went into the products that
-$F$ counts.
+这里 $P$ 是一块 GPU 在这次运行的数字格式下的峰值算术吞吐量，即 :numref:`sec_perf_model` 的计算屋顶。对一块在 bf16 下做乘法的 RTX 4090，它是 165 TFLOP/s。MFU 为一半，是说 GPU 本可以做的算术里有一半进入了 $F$ 所计数的乘积。
 
 ```{.python .input #reference-model-flops}
 %%tab pytorch
@@ -343,9 +236,7 @@ def mfu(tokens_per_s, arch, peak_flops, n_gpus=1, *, T=None,
     return tokens_per_s * F_tok / (peak_flops * n_gpus)
 ```
 
-Is the formula right? PyTorch can count the FLOPs of the operations it
-executes. We run one forward and one backward pass under its counter, again
-on the `meta` device, where nothing is computed.
+公式对吗？PyTorch 可以计数它所执行的运算的浮点运算次数。我们在它的计数器下跑一次前向和一次反向，仍在 `meta` 设备上，那里什么都不计算。
 
 ```{.python .input #reference-model-flops-check}
 %%tab pytorch
@@ -363,38 +254,17 @@ print(f'counted: {F_counted:,.0f}')
 print(f'ratio: {F_counted / F_formula:.3f}')
 ```
 
-The two numbers are identical, 1.51 GFLOP per token, and this is less
-impressive than it looks. PyTorch's counter has formulas only for matrix
-products, attention included, and it charges attention for the full square,
-which is our convention. The agreement therefore says that no term of the
-formula is wrong or missing among the products. It does not say that a step
-costs nothing else: normalizations, the softmax and every elementwise
-operation are counted by neither side. We will meet their cost shortly, as
-part of the distance between the MFU we measure and 1. Note also how the two
-terms compare. At a window of 4K tokens the attention scores are 45% of the
-arithmetic, so the second term is no small correction to $6N$ here.
+两个数完全相同，每个词元 1.51 GFLOP，而这没有看起来那么令人印象深刻。PyTorch 的计数器只对矩阵乘积有公式，注意力也包括在内，并且它按完整的方阵给注意力收费，这正是我们的约定。因此一致只说明公式在乘积之中没有一项是错的或漏掉的。它并不说明一步不花费别的：归一化（normalization）、softmax 以及每一个逐元素（elementwise）运算，两边都不计数。我们很快会遇到它们的代价，作为我们测得的 MFU 与 1 之间距离的一部分。也注意两项如何比较。在 4K 词元的窗口上，注意力得分是算术的 45%，因此第二项在这里对 $6N$ 并不是一个小修正。
 
-### The Loss at Initialization
+### 初始化时的损失（The Loss at Initialization）
 
-The third prediction is the first number that the log will print. At
-initialization the entries of the embedding matrix are independent draws
-from a normal distribution with standard deviation $\sigma = 0.02$. The
-final RMSNorm hands the output layer a vector $\mathbf{h}$ of unit RMS,
-that is, of squared length $d$. The output logit of token $w$ is the inner
-product of $\mathbf{h}$ with row $w$ of the embedding matrix, which is also
-the output layer, so the logits are independent normal variables with
-variance $d\sigma^2$. The loss is the logarithm of the sum of their
-exponentials minus the logit of the target. The logit of the target is zero
-on average, and a sum of $V$ exponentials of normal variables is close to
-$V$ times their mean, $e^{d\sigma^2/2}$. Hence
+第三项预言是日志将打印的第一个数。初始化（initialization）时，嵌入矩阵的条目是从标准差（standard deviation）$\sigma = 0.02$ 的正态分布中独立抽取的。最终的 RMSNorm 把一个单位 RMS 的向量 $\mathbf{h}$ 交给输出层，也就是平方长度为 $d$。词元 $w$ 的输出 logit 是 $\mathbf{h}$ 与嵌入矩阵第 $w$ 行的内积，而嵌入矩阵也是输出层，因此 logit 是方差（variance）为 $d\sigma^2$ 的独立正态变量。损失是它们指数之和的对数减去目标的 logit。目标的 logit 平均为零，而 $V$ 个正态变量的指数之和接近 $V$ 乘以它们的均值，$e^{d\sigma^2/2}$。因此
 
 $$
 \ell_0 \approx \ln V + \frac{d\sigma^2}{2} = 10.40 + 0.15 = 10.55.
 $$
 
-The first term is the loss of a uniform guess over the vocabulary. The
-second says that the model starts slightly worse than uniform, because
-random logits prefer some wrong tokens.
+第一项是在词表上均匀猜测的损失。第二项说模型开始时略差于均匀，因为随机 logit 偏好某些错误词元。
 
 ```{.python .input #reference-model-init-loss}
 %%tab pytorch
@@ -408,37 +278,17 @@ print(f'predicted: {predicted:.2f}')
 print(f'measured: {measured:.2f}')
 ```
 
-The loss measured on four windows is 10.53. This is the cheapest test in the
-section. A new model whose first loss is more than a tenth of a nat away
-from its prediction has a fault in its initialization or in its loss, and
-one forward pass finds it.
+在四个窗口上测得的损失是 10.53。这是本节最便宜的测试。一个新模型若第一个损失离其预言超过十分之一奈特，就在初始化或损失里有故障，一次前向传播就能找到它。
 
-## The Training Loop and Its Log
+## 训练循环及其日志（The Training Loop and Its Log）
 
-The remaining predictions concern the run, and to check them we need the
-loop that trains the model and writes the log. What the loop records is the
-answer to the first of our three questions, so we build it before we read
-what it wrote.
+其余预言关乎运行，要检查它们，我们需要训练模型并写下日志的循环。循环所记录的，正是我们三个问题中第一个的答案，因此我们在阅读它所写下的东西之前先构建它。
 
-### The Schedule and the Parameter Groups
+### 调度与参数组（The Schedule and the Parameter Groups）
 
-The learning rate follows the warmup-stable-decay schedule of
-:numref:`sec_scheduler`. It rises linearly over the first 300 steps, stays
-at its peak of $6 \times 10^{-4}$, and falls linearly to zero over the last
-900. We call the three parts *warmup*, the *stable phase* and the *decay*.
-Nothing in the stable phase depends on how long the run will be, a property
-that we use later to finish one run at several lengths. AdamW applies weight
-decay to the matrices only; the embedding and the gains are exempt
-(:numref:`subsec_adamw-what-not-to-decay`).
+学习率遵循 :numref:`sec_scheduler` 的预热–平稳–衰减（warmup–stable–decay）调度。它在最初 300 步线性上升，停在峰值 $6 \times 10^{-4}$，并在最后 900 步线性降到零。我们把这三部分称作*预热*、*平稳阶段*和*衰减*。平稳阶段里没有任何东西依赖于运行会有多长，我们稍后用这一性质，把一次运行在若干长度上收尾。AdamW 只对矩阵施加权重衰减（weight decay）；嵌入和增益被豁免（:numref:`subsec_adamw-what-not-to-decay`）。
 
-We use AdamW throughout and do not race it against other optimizers. Others
-have done so with more care than a section could. Against a carefully tuned
-AdamW, optimizers that precondition whole matrices, such as Muon
-(:numref:`sec_muon`), reach the same loss about 1.4 times faster for models
-of 0.1 billion parameters, and the advantage shrinks to about 1.1 times at
-1.2 billion :cite:`Wen.Hall.Ma.ea.2025`. A factor of this size is welcome,
-and it changes nothing in what a log should read. An exercise tries Muon on
-the small preset.
+我们全程使用 AdamW，不把它与其他优化器（optimizer）赛跑。别人已经以一节所不能及的仔细做过。对照仔细调过的 AdamW，对整块矩阵做预条件（preconditioning）的优化器，例如 Muon（:numref:`sec_muon`），对 1 亿参数的模型大约快 1.4 倍达到同一损失，而这一优势在 12 亿时缩小到大约 1.1 倍 :cite:`Wen.Hall.Ma.ea.2025`。这样大小的因子是受欢迎的，并且它不改变一份日志应当读出什么。一道练习在小型预设上尝试 Muon。
 
 ```{.python .input #reference-model-wsd}
 %%tab pytorch
@@ -479,32 +329,13 @@ print(f'lr at steps {", ".join(map(str, steps))}: '
       + ', '.join(f'{lr:.2e}' for lr in lrs))
 ```
 
-The 126 matrices of the blocks, with 113 million parameters, are decayed.
-The 38 other tensors, the embedding and 37 gain vectors, are not. The
-learning rate reads as planned at the first step, at the end of warmup, at
-the start and the middle of the decay, and at the last step.
+块的 126 个矩阵，带 1.13 亿个参数，被衰减。另外 38 个张量（tensor），即嵌入和 37 个增益向量，不被衰减。学习率在第一步、预热结束、衰减开始和中间、以及最后一步，都如计划读出。
 
-### One Step
+### 一步（One Step）
 
-A step of the reference run does not fit on one GPU at once. Its 128 windows
-are spread over four GPUs, and each GPU processes its 32 windows as eight
-*micro-batches* of four, accumulating the gradients.
-:numref:`sec_lm_data_path` showed what the accumulated loss must be divided
-by: the number of valid targets of the whole step, over all micro-batches
-and all GPUs. The gradient is then the token-weighted mean and equals that
-of one large batch. The function below receives this count as `n_valid`.
+参考运行的一步不能一次装进一块 GPU。它的 128 个窗口分到四块 GPU 上，每块 GPU 把它的 32 个窗口作为八个各含四个的*微批量*（micro-batch）来处理，并累积梯度。:numref:`sec_lm_data_path` 表明累积的损失必须除以什么：整步的有效目标个数，跨所有微批量和所有 GPU。于是梯度是按词元加权的均值，并且等于一个大批量的梯度。下面的函数把这个计数作为 `n_valid` 接收。
 
-Beyond the accumulation, three things in the step are worth a remark. The
-loss includes the z-loss of :citet:`chowdhery2022palm`, a penalty of
-$10^{-4}(\ln Z)^2$ on the logarithm of the normalizer
-$Z = \sum_w e^{o_w}$ of the output softmax over the logits $o_w$. The
-penalty keeps the output logits from drifting as a whole
-(:numref:`subsec_practice-spikes`), and the step returns the mean of
-$\ln Z$ so that the drift can be watched. The gradient norm is recorded
-*before* clipping: clipping at 1.0 rescales every gradient whose norm
-exceeds 1, and the clipped norm would hide the growth that a reader of the
-log is looking for. And `clip_from` can switch clipping on in the middle of
-a run, which an experiment at the end of the section needs.
+除了累积，这一步里还有三件事值得一提。损失包括 :citet:`chowdhery2022palm` 的 z 损失（$z$-loss），即对输出 softmax 在 logit $o_w$ 上的归一化子 $Z = \sum_w e^{o_w}$ 的对数施加 $10^{-4}(\ln Z)^2$ 的惩罚。这一惩罚阻止输出 logit 整体漂移（:numref:`subsec_practice-spikes`），并且这一步返回 $\ln Z$ 的均值，以便观察漂移。梯度范数在裁剪（clipping）*之前*记录：在 1.0 处裁剪会重新缩放每一个范数超过 1 的梯度，而被裁剪的范数会把日志读者正在寻找的增长藏起来。并且 `clip_from` 可以在一次运行中间打开裁剪，本节末尾的一个实验需要这一点。
 
 ```{.python .input #reference-model-step}
 %%tab pytorch
@@ -537,38 +368,18 @@ def pretrain_step(model, optimizer, micro_batches, cfg, n_valid, step=None):
     return dict(loss=loss, grad_norm=norm, clipped=norm > clip, log_z=log_z)
 ```
 
-### The Loop
+### 循环（The Loop）
 
-The loop sets the learning rate, takes the batch of the step from the
-stream of :numref:`sec_lm_data_path`, calls `pretrain_step` and records a
-row. In that stream the batch of a step depends on the files, the seed and
-the step and on nothing else, so any step of a run can be played again,
-which the last part of the section does many times. Here is what the loop
-records, and how often.
+循环设定学习率，从 :numref:`sec_lm_data_path` 的流取出这一步的批量，调用 `pretrain_step`，并记录一行。在那条流里，一步的批量只依赖于文件、随机种子和步，此外什么都不依赖，因此一次运行的任何一步都可以再演一遍，本节最后一部分会这样做许多次。下面是循环记录什么，以及多久一次。
 
-- Every step: the loss, the gradient norm before clipping, whether the step
-  was clipped, tokens per second and the MFU.
-- Every 50 steps: for each kind of module, the RMS of the update that it
-  has just received.
-- Every 50 steps, and every 10 in the reference run: for each block, the
-  largest attention logit and the mean entropy of the attention weights,
-  which is low when queries attend to few keys, together with the mean
-  $\ln Z$ of the output softmax.
-- Every 250 steps: the validation loss on about two million held-out
-  tokens.
+- 每一步：损失、裁剪前的梯度范数、这一步是否被裁剪、每秒词元数，以及 MFU。
+- 每 50 步：对每一种模块（module），它刚刚收到的更新的 RMS。
+- 每 50 步，参考运行里每 10 步：对每个块，最大注意力 logit 和注意力权重的平均熵（entropy）——当查询只注意少数键时它很低——连同输出 softmax 的平均 $\ln Z$。
+- 每 250 步：大约两百万个留出（held-out）词元上的验证损失（validation loss）。
 
-The attention statistics need a remark. Fast attention kernels return the
-output of attention and never its scores, so the loop computes the scores
-explicitly, on one training sequence per GPU. The monitor therefore sees a
-sample of the batch and can miss the largest logit in it.
+注意力统计需要一提。快速注意力计算核（kernel）返回注意力的输出，从不返回它的得分，因此循环显式计算得分，每块 GPU 一条训练序列。监视器因此看到批量的一个样本，可能错过其中最大的 logit。
 
-The loop also writes two kinds of files. A *checkpoint* holds the weights.
-A full *state* holds the weights, the moments of the optimizer, the step and
-the position in the data, which is everything needed to continue as if
-nothing had happened. From a state, a run can be resumed, replayed, or given
-a different ending. The `hooks` are functions called after every step; later
-cells use them to record batches and to rescale weights. The handling of
-several GPUs and of the files is in the library class `_PretrainRun`.
+循环还写下两类文件。一个*检查点*持有权重。一个完整*状态*持有权重、优化器的矩、步，以及数据中的位置，也就是继续下去仿佛什么都没发生所需的一切。从一个状态，一次运行可以恢复、重放，或被给予一个不同的结尾。`hooks` 是每一步之后调用的函数；后面的单元格用它们记录批量并重新缩放权重。对多块 GPU 和文件的处理在库类 `_PretrainRun` 里。
 
 ```{.python .input #reference-model-pretrain}
 %%tab pytorch
@@ -600,10 +411,7 @@ def pretrain(model, stream, cfg, val_fn=None, hooks=(), resume=None):
     return run.finish()
 ```
 
-Two properties of the loop can be checked in seconds on a toy model with
-two blocks on the CPU. First, accumulation must not change the step: one
-micro-batch of eight windows and four micro-batches of two should give the
-same losses.
+循环的两项性质可以在 CPU 上、一个有两个块的玩具模型上几秒内检查。第一，累积不得改变这一步：一个含八个窗口的微批量，与四个各含两个的微批量，应当给出相同的损失。
 
 ```{.python .input #reference-model-loop-checks}
 %%tab pytorch
@@ -627,13 +435,7 @@ print(f'accumulation 1 vs 4: max |Δ loss| = '
       f'{(full["loss"] - micro4["loss"]).abs().max():.1e}')
 ```
 
-The losses of the two runs differ by $2 \times 10^{-6}$, which is rounding.
-Second, a job that is killed must resume onto the same batches. The classic
-silent failure here is a resumed run whose schedule starts again at step
-zero. Such a run trains, its loss looks plausible, and its learning rate is
-wrong until the end. The cell kills a job right after it has written its
-state at step 20, starts it again, and compares it with a job that was
-never interrupted.
+两次运行的损失相差 $2 \times 10^{-6}$，这是舍入。第二，一个被杀掉的作业必须恢复到相同的批量上。这里经典的无声失败，是一次恢复的运行其调度从第零步重新开始。这样的运行会训练，它的损失看起来合理，而它的学习率直到结束都是错的。单元格在作业于第 20 步写下状态之后立刻杀掉它，再启动它，并与一个从未被打断的作业相比较。
 
 ```{.python .input #reference-model-loop-resume}
 %%tab pytorch
@@ -662,18 +464,12 @@ print(f'resume at step 20: batches {"identical" if same else "differ"}, '
       f'max |Δ loss| = {(full["loss"] - resumed["loss"]).abs().max():.1e}')
 ```
 
-The resumed job sees the same 20 batches and, on the CPU in fp32, reports
-the same losses to the last bit.
+恢复的作业看到同样的 20 个批量，并且在 CPU 上、fp32 下，报告相同的损失直到最后一位。
 
-### Three Seeds of the Small Preset
+### 小型预设的三个随机种子（Three Seeds of the Small Preset）
 :label:`subsec_lm_ref_noise`
 
-Before we read the reference run we need a yardstick. When two runs end
-with losses that differ by 0.02 nats, is that a difference? The answer
-depends on how much two runs differ that are meant to be the same, and the
-only way to find out is to train one configuration several times. We cannot
-afford this for the reference model, so we do it for the small preset: three
-seeds, each with its own initialization and its own order of the data.
+在阅读参考运行之前，我们需要一把尺子。当两次运行以相差 0.02 奈特的损失结束时，那是一个差别吗？答案取决于本应相同的两次运行相差多少，而弄清这一点的唯一办法，是把同一配置训练若干次。对参考模型我们负担不起，因此我们对小型预设这样做：三个随机种子，各自有自己的初始化和自己的数据顺序。
 
 ```{.python .input #reference-model-t1-runs}
 %%tab pytorch
@@ -695,35 +491,15 @@ t1_spread = max(finals) - min(finals)
 print(f'spread (max − min): {t1_spread:.3f}')
 ```
 
-The three runs end within 0.012 nats of each other. This *seed spread*, the
-largest final loss minus the smallest, is the yardstick for the rest of the
-chapter. We call a difference between two runs *resolved* when its 95%
-interval excludes zero (:numref:`subsec_lm_eval_paired`). Where we have no
-interval, a difference counts only if it is several times the seed spread,
-and anything less is noise.
+三次运行结束时彼此相差在 0.012 奈特之内。这个*种子散布*（seed spread），最大最终损失减去最小最终损失，是本章其余部分的尺子。当两次运行之间差别的 95% 区间不含零时，我们称它为*已分辨*（resolved）（:numref:`subsec_lm_eval_paired`）。在我们没有区间的地方，一个差别只有在它是种子散布的若干倍时才算数，任何更小的都是噪声。
 
-The yardstick comes with two caveats. Three runs give a coarse estimate of
-a spread. And we shall hold the reference model, which is more than five
-times as large and reads thirty times as many tokens, to the spread of the
-small one, for no better reason than that we cannot afford to measure its
-own. This is a bold step. The comparisons that rest on it below come out at
-nine times the spread and more, so they would survive a spread several
-times larger.
+这把尺子带着两点保留。三次运行给出散布的一个粗糙估计。并且我们将把参考模型——它大了五倍多，并且读取三十倍的词元——按小模型的散布来要求，没有更好的理由，只因为我们负担不起测量它自己的。这是大胆的一步。下面依赖它的比较落在散布的九倍及以上，因此即便散布大上若干倍，它们也会存活。
 
-The other columns of the table are quickly read. The third expresses the
-loss in bits per byte of text, which does not depend on the tokenizer
-(:numref:`sec_lm_scoring`). The last two say how fast the small model
-trains: about 170,000 tokens per second, at an MFU of 0.19. Four fifths of
-the arithmetic that the GPU offers goes unused. We return to this number as
-soon as we have its counterpart for the reference run.
+表的其余列很快就能读。第三列把损失表示成文本的每字节比特（bits per byte），它不依赖于分词器（:numref:`sec_lm_scoring`）。最后两列说小模型训练有多快：大约每秒 170,000 个词元，MFU 为 0.19。GPU 所提供的算术有五分之四未被使用。一旦我们有了参考运行的对应数字，我们就回到这个数。
 
-### The Reference Run's Log
+### 参考运行的日志（The Reference Run's Log）
 
-Now the run itself. It trained on four RTX 4090 GPUs, with the gradients of
-the four averaged at every step as in :numref:`sec_multi_gpu_concise`. Its
-log ships with the book. The function `launch_pretrain` returns the
-committed log of a run with the given configuration, as it did for the
-three seeds above, and trains only on request.
+现在看运行本身。它在四块 RTX 4090 GPU 上训练，四块的梯度在每一步平均，如同 :numref:`sec_multi_gpu_concise`。它的日志随书发布。函数 `launch_pretrain` 返回给定配置的一次运行的已提交日志，正如它对上面三个随机种子所做的，并且只在请求时才训练。
 
 ```{.python .input #reference-model-reference-run}
 %%tab pytorch
@@ -750,26 +526,11 @@ print(f'largest attention logit at the end: {last.max():.0f} '
 print(f'steps clipped: {main["clipped"].mean():.0%}')
 ```
 
-The run took 3.8 hours and was never restarted. It ends at a validation
-loss of 3.03 nats per token, a little under one bit per byte. The log
-computes this loss on two million held-out tokens. Two later cells score the
-same final checkpoint on other samples of the validation set, one million
-tokens and the whole set, and print 3.031 and 3.015. The third digit belongs
-to the sample and not to the model.
+这次运行花了 3.8 小时，从未重启。它结束于每个词元 3.03 奈特的验证损失，略低于每字节一比特。日志在两百万个留出词元上计算这个损失。后面两个单元格在验证集（validation set）的其他样本上给同一个最终检查点打分，一百万个词元和整个集合，并打印 3.031 和 3.015。第三位属于样本，不属于模型。
 
-The MFU of the run is 0.55: a little more than half of the peak arithmetic
-of four GPUs went into the matrix products and attention scores that $F$
-counts. Compare this with the 0.19 of the small preset. The hardware is the
-same and so is the code. The model differs. A step of the small model
-consists of small matrix products on short windows, which run far below the
-peak of the GPU (:numref:`sec_perf_model`), and a larger part of its time
-goes to the operations that the FLOP count leaves out. MFU is a property of
-a model and a machine together. Quoted for one model, it says little about
-another.
+这次运行的 MFU 是 0.55：四块 GPU 峰值算术的略多于一半，进入了 $F$ 所计数的矩阵乘积和注意力得分。把这与小型预设的 0.19 比较。硬件相同，代码也相同。不同的是模型。小模型的一步由短窗口上的小矩阵乘积组成，它们远低于 GPU 的峰值运行（:numref:`sec_perf_model`），并且它时间的更大一部分花在浮点运算计数所排除的运算上。MFU 是模型与机器合在一起的性质。只对一个模型引用它，对另一个模型几乎说明不了什么。
 
-Only 2% of the steps were clipped, and the largest attention logit at the
-end is 28. The next cell plots the main columns of the log against the
-step. The dashed lines mark the end of warmup and the start of the decay.
+只有 2% 的步被裁剪，结束时最大的注意力 logit 是 28。下一个单元格把日志的主要各列对照步画出。虚线标出预热结束和衰减开始。
 
 ```{.python .input #reference-model-dashboard}
 %%tab pytorch
@@ -778,44 +539,17 @@ d2l.plot_run_log(log, ['loss', 'grad_norm', 'rms', 'max_logit', 'mfu'],
                  marks=boundaries)
 ```
 
-Read the panels from the top. The loss falls from the predicted 10.5 and
-bends down once more when the decay begins. The gradient norm starts near
-10, falls below 1 during warmup, stays flat through the stable phase and
-falls with the learning rate in the decay. It exceeds the clipping
-threshold only in the first few hundred steps, which is where the clipped
-2% lie. The largest attention logit rises during warmup to a little over
-40 and then settles near 30. It does not grow, and we will see later what
-growth looks like. The MFU is a flat line with dips in the second half of
-the stable phase that have no counterpart in any other panel: whatever
-slowed those steps, it was not the model. The middle panel, the size of the
-updates, deserves a subsection of its own.
+从上往下读这些面板。损失从预言的 10.5 下降，并在衰减开始时再弯一次。梯度范数从靠近 10 开始，在预热期间降到 1 以下，在平稳阶段保持平坦，并在衰减中随学习率下降。它只在最初几百步超过裁剪阈值，被裁剪的那 2% 就在那里。最大注意力 logit 在预热期间升到略高于 40，然后安定在 30 附近。它并不增长，我们稍后会看到增长是什么样。MFU 是一条平坦的线，在平稳阶段后半有若干凹陷，任何其他面板都没有对应：无论是什么拖慢了那些步，都不是模型。中间那个面板，更新的大小，值得单独一小节。
 
-### Update Size by Module
+### 按模块的更新大小（Update Size by Module）
 
-How large should an update be? For Adam there is a clean answer in one
-extreme case. Adam divides a running mean of the gradient by the square
-root of a running mean of its square. Suppose that the gradient of a
-coordinate is pure noise: independent from step to step, with mean zero and
-a fixed variance. The denominator is then close to the standard deviation
-of the gradient. The numerator averages past gradients with weights
-$(1-\beta_1)\beta_1^k$, and the variance of such an average is the variance
-of the gradient times
-$(1-\beta_1)^2\sum_k \beta_1^{2k} = (1-\beta_1)/(1+\beta_1)$. Measured in
-units of the learning rate, the update of a coordinate whose gradient is
-noise therefore has the RMS
+一次更新应当多大？对 Adam，在一个极端情形里有一个干净的答案。Adam 把梯度的运行均值除以它的平方的运行均值的平方根。假定一个坐标的梯度是纯噪声：步与步之间独立，均值为零，方差固定。分母于是接近梯度的标准差。分子用权重 $(1-\beta_1)\beta_1^k$ 对过去的梯度取平均，这样一个平均的方差是梯度的方差乘以 $(1-\beta_1)^2\sum_k \beta_1^{2k} = (1-\beta_1)/(1+\beta_1)$。以学习率为单位来度量，一个梯度是噪声的坐标的更新因此有 RMS
 
 $$
 \sqrt{\frac{1-\beta_1}{1+\beta_1}} = 0.229 \quad \textrm{for } \beta_1 = 0.9.
 $$
 
-We call 0.229 the *noise value*. At the other extreme, a gradient that
-stays the same from step to step gives an update of one learning rate
-(:numref:`sec_adam`). The update RMS per unit learning rate thus says how
-much of a module's gradient is consistent from step to step. The loop logs
-it for every kind of module, as the median over the blocks and with the
-weight decay taken out. The cell below compares the stable phase with the
-decay in two units: per unit learning rate, and *absolute*, which means
-multiplied by the learning rate of the phase.
+我们把 0.229 称作*噪声值*（noise value）。在另一个极端，一个步与步之间保持不变的梯度给出一个学习率的更新（:numref:`sec_adam`）。因此每个单位学习率的更新 RMS 说出一个模块的梯度有多少在步与步之间是一致的。循环对每一种模块记录它，作为跨块的中位数，并且去掉了权重衰减。下面的单元格用两种单位比较平稳阶段与衰减：每个单位学习率，以及*绝对*，意思是乘以该阶段的学习率。
 
 ```{.python .input #reference-model-update-size-by-module-1}
 %%tab pytorch
@@ -859,59 +593,17 @@ for m in MODULES:
           f'{absolute[m]:9.2f}')
 ```
 
-Take the stable phase first, the third column of numbers. Every module sits
-a little below the noise value, between 0.83 and 0.94 of it, with one
-exception: the value projection `W_v` at 0.73, whose line is still rising
-in the plot above. Our model cannot produce a ratio below one, since a
-consistent part of the gradient only adds to the update. Which of its
-assumptions fails? One candidate is independence. If successive gradients
-of a coordinate tend to point in opposite directions, as they do when a
-step overshoots along a steep direction, they cancel in the running mean
-and the update falls below the noise value. We have not measured this
-correlation and leave the shortfall open; an exercise works out how large
-it would have to be. The main reading is firm all the same. At a batch of
-half a million tokens, the gradient that AdamW sees in each coordinate is
-almost entirely noise, and the model trains anyway, on the small consistent
-part accumulated over thousands of steps. An update size near 0.23 is what
-an optimizer working as designed shows. A value far from it, in either
-direction, is the departure to explain.
+先看平稳阶段，第三列数字。每个模块都略低于噪声值，在它的 0.83 到 0.94 之间，有一个例外：值投影 `W_v` 在 0.73，它的线在上面的图里仍在上升。我们的模型产生不出低于一的比值，因为梯度的一致部分只会加到更新上。它的哪一条假定失败了？一个候选是独立性。若一个坐标相继的梯度倾向于指向相反方向，正如一步沿陡方向过冲时那样，它们在运行均值里相消，更新就落到噪声值以下。我们没有测量这一相关，并把这一短缺留作开放；一道练习算出它必须有多大。主要的读法仍然是确定的。在半百万词元的批量上，AdamW 在每个坐标里看到的梯度几乎全是噪声，而模型照样训练，靠的是在数千步上累积起来的那一小部分一致。靠近 0.23 的更新大小，是一个按设计工作的优化器所显示的。远离它的值，无论朝哪个方向，都是需要解释的偏离。
 
-The decay needs both units, and they say different things. Per unit
-learning rate the update rises slightly in the decay, by 2 to 19%, and
-stays close to the noise value. The update itself is this number times the
-learning rate. Since the learning rate of the decay is about half the peak
-on average, the absolute update halves, as the last column shows. The run
-slows down in the decay because we slow it down. Its gradients look much as
-they did before.
+衰减需要两种单位，它们说的是不同的事。每个单位学习率，更新在衰减中略有上升，2% 到 19%，并保持靠近噪声值。更新本身是这个数乘以学习率。由于衰减的学习率平均大约是峰值的一半，绝对更新减半，如最后一列所示。运行在衰减中慢下来，因为我们让它慢下来。它的梯度看起来与此前差不多。
 
-One row must not be read like the others. The RMS of the embedding
-averages over all rows of the matrix, including the rows of tokens that do
-not occur in the batch of the step. Those rows receive no gradient and move
-only by what is left in the running means, so the ratio of the embedding
-does not compare noise with signal.
+有一行不得像其他行那样读。嵌入的 RMS 对矩阵的所有行取平均，包括这一步的批量里不出现的词元的行。那些行收不到梯度，只按运行均值里剩下的东西移动，因此嵌入的比值并不把噪声与信号相比较。
 
-### Epsilon Headroom
+### Epsilon 余量（Epsilon Headroom）
 
-Adam's denominator is not quite the root of the second moment. It is
-$\sqrt{\hat v} + \epsilon$, with $\hat v$ the running mean of the squared
-gradient and $\epsilon = 10^{-8}$, a constant that prevents a division by
-zero and that nobody thinks about. Should we? If $\sqrt{\hat v}$ came down
-to the size of $\epsilon$ in many coordinates, their updates would shrink,
-and nothing in the loss curve would announce it. At scale this has
-happened. :citet:`Molybog.Albert.Chen.ea.2023` link loss spikes in models
-of 7 to 546 billion parameters to layers whose gradients have fallen to the
-size of $\epsilon$. :citet:`Wortsman.Liu.Xiao.ea.2024` find the gradient RMS
-of their largest models near $10^{-8}$ and the updates shrinking with it.
-OLMo 2 lowered an $\epsilon$ of $10^{-5}$, the default of some code bases,
-to $10^{-8}$ and saw its gradient norm settle sooner :cite:`OLMo.2025`.
+Adam 的分母并不正好是二阶矩的平方根。它是 $\sqrt{\hat v} + \epsilon$，其中 $\hat v$ 是平方梯度的运行均值，$\epsilon = 10^{-8}$，一个防止除以零、并且没有人去想的常数。我们应当想吗？若 $\sqrt{\hat v}$ 在许多坐标里降到 $\epsilon$ 的大小，它们的更新会缩小，而损失曲线里没有任何东西会宣告这一点。在规模上这已经发生过。:citet:`Molybog.Albert.Chen.ea.2023` 把 70 亿到 5460 亿参数模型里的损失尖峰，与梯度已降到 $\epsilon$ 大小的层联系起来。:citet:`Wortsman.Liu.Xiao.ea.2024` 发现他们最大模型的梯度 RMS 靠近 $10^{-8}$，并且更新随之缩小。OLMo 2 把 $10^{-5}$ 的 $\epsilon$——某些代码库的默认值——降到 $10^{-8}$，并看到它的梯度范数更早安定 :cite:`OLMo.2025`。
 
-The check costs one pass over a saved state of the optimizer: read
-$\sqrt{\hat v}$ of every coordinate and ask how far above $\epsilon$ it
-lies. We do this for two states, the small preset at the end of its stable
-phase and the reference run at the start of its decay. Then we test the
-mechanism with one more run of the small preset, whose $\epsilon$ is set to
-the median $\sqrt{\hat v}$ of its matrices, $5 \times 10^{-5}$, a value
-fixed before the run.
+这项检查花费对优化器一份已保存状态的一次遍历：读出每个坐标的 $\sqrt{\hat v}$，并问它高出 $\epsilon$ 多少。我们对两个状态这样做，小型预设在其平稳阶段结束时，以及参考运行在其衰减开始时。然后我们用小型预设的又一次运行测试这一机制，其 $\epsilon$ 被设为它的矩阵的中位数 $\sqrt{\hat v}$，$5 \times 10^{-5}$，一个在运行之前就固定的值。
 
 ```{.python .input #reference-model-epsilon-headroom}
 %%tab pytorch
@@ -936,48 +628,17 @@ if len(headroom.pair):  # the new eps: the t1 matrices' median, 1 digit
           f'update RMS ÷ lr {new["update_rms"]:.3f}')
 ```
 
-Start with the medians. They lie between $2 \times 10^{-5}$ and $10^{-4}$
-in the small model (`t1`) and between $5 \times 10^{-6}$ and
-$2 \times 10^{-5}$ in the reference model (`r2`), hundreds to thousands of
-times above $10^{-8}$. Only the embedding has coordinates below $10^{-7}$,
-fewer than 1% of them, which are rows of rare tokens. The default is safe
-for both models. An $\epsilon$ of $10^{-5}$ would not have been: most
-coordinates of the reference model's matrices lie below it.
+先看中位数。它们在小模型（`t1`）里位于 $2 \times 10^{-5}$ 与 $10^{-4}$ 之间，在参考模型（`r2`）里位于 $5 \times 10^{-6}$ 与 $2 \times 10^{-5}$ 之间，比 $10^{-8}$ 高出数百到数千倍。只有嵌入有低于 $10^{-7}$ 的坐标，不到其中的 1%，那些是稀有词元的行。默认值对两个模型都安全。$10^{-5}$ 的 $\epsilon$ 就不会：参考模型矩阵的大多数坐标位于它以下。
 
-The last two lines are the test. The run with the default $\epsilon$ is the
-small preset with gradient clipping, taken from a grid of runs that we meet
-in the last part of the section. Its two seeds end at 4.07, within the
-range of the three seeds above. With $\epsilon$ at the median, the update
-per unit learning rate halves, from 0.19 to 0.10, and the validation loss
-rises by 0.15 nats, more than ten times the seed spread. This is a large
-effect produced on purpose, with an $\epsilon$ five thousand times the
-default. It shows the mechanism and is not a tuning result: $\epsilon$ is a
-brake on the coordinates whose gradients are small.
+最后两行是测试。用默认 $\epsilon$ 的那次运行，是带梯度裁剪的小型预设，取自本节最后一部分会遇到的一组运行。它的两个随机种子结束于 4.07，落在上面三个随机种子的范围之内。当 $\epsilon$ 在中位数时，每个单位学习率的更新减半，从 0.19 到 0.10，验证损失上升 0.15 奈特，超过种子散布的十倍。这是故意制造的一个大效应，用的是默认值五千倍的 $\epsilon$。它显示机制，并不是一项调参结果：$\epsilon$ 是对那些梯度很小的坐标的刹车。
 
-The medians of the reference model are several times lower than those of
-the small model, so its margin is smaller. We cannot read a law of model
-size from two states that also differ in the length of training and in the
-phase of the schedule. What we can take away is the readout. For a model or
-a batch much larger than anything in this chapter, look at
-$\sqrt{\hat v}$ before trusting $10^{-8}$.
+参考模型的中位数比小模型低若干倍，因此它的余量更小。我们不能从两个还在训练长度和调度阶段上不同的状态读出一条模型大小的定律。我们能带走的是这个读数。对一个比本章任何东西都大得多的模型或批量，在信任 $10^{-8}$ 之前先看 $\sqrt{\hat v}$。
 
-### Alarms on a Quiet Run
+### 安静运行上的警报（Alarms on a Quiet Run）
 
-The log has several columns that could warn of trouble: the gradient norm,
-the largest attention logit, the loss itself. Which of them warns first is
-a question for a run in trouble, and we take it up in
-:numref:`subsec_lm_ref_instabilities`. A quiet run can answer a more modest
-question, and it should be answered first: how often does an alarm ring
-when nothing is wrong?
+日志有若干列可以警告麻烦：梯度范数、最大注意力 logit、损失本身。哪一列最先警告，是一个给陷入麻烦的运行的问题，我们在 :numref:`subsec_lm_ref_instabilities` 再谈。一次安静的运行可以回答一个更谦逊的问题，并且它应当先被回答：当什么都没出错时，一个警报多久响一次？
 
-An alarm needs a definition of "moves" that treats every series alike. Ours
-compares a series with its own recent trend. A straight line is fitted to
-the 200 steps before a chosen step. The series has *moved* when its mean
-over 20 steps leaves the prediction of that line by more than three
-standard errors, at some point in the 200 steps that follow. Because the
-reference is a line, a curve that keeps falling at its old rate does not
-count as moving. (The function works on medians over blocks of ten steps,
-the interval at which the logit is logged.)
+一个警报需要一个对每一条序列一视同仁的“移动”定义。我们的定义把一条序列与它自己近期的趋势相比较。对选定步之前的 200 步拟合一条直线。当序列在随后 200 步里的某一点，其 20 步均值离开那条线的预言超过三个标准误时，序列就*移动*了。因为参照是一条线，一条仍以其旧速率下降的曲线不算移动。（该函数作用在每十步一块的中位数上，也就是 logit 被记录的间隔。）
 
 ```{.python .input #reference-model-lead-lag}
 %%tab pytorch
@@ -1002,10 +663,7 @@ def moved(x, at, before=200, window=20, horizon=200, k=3, grid=10):
     return int(grid * (out.index[0] + 1)) if len(out) else None
 ```
 
-We apply the test at the three steps of the run where something could have
-happened: the two boundaries of the schedule and the gradient event of the
-opening. As a control we apply it at 20 evenly spaced steps of the stable
-phase at which nothing happens.
+我们在运行中可能发生了什么的三步施加这项测试：调度的两个边界，以及开篇的梯度事件。作为对照，我们在平稳阶段里均匀间隔、什么都没发生的 20 步上施加它。
 
 ```{.python .input #reference-model-lead-lag-table}
 %%tab pytorch
@@ -1038,38 +696,15 @@ print(f'{"20 stable steps (null)":>23} '
       + ' '.join(f'{c:>13}' for c in cells))
 ```
 
-Two of the three events lie in or next to warmup, where every series is
-bending and a straight line is no reference, so the cell declines to read
-them. At the start of the decay no series moves within 200 steps: the
-learning rate falls gradually, and so does everything else. The last row is
-the number we came for. At steps where nothing happens each series rings
-once in 20 tries, about as often as the same test rings on white noise. A
-reader who applies such a test to three columns every few hundred steps
-will therefore see it ring during a healthy run, and should know this
-before believing it during a doubtful one. About the order of the columns
-the table says nothing, since this run had nothing to warn of. To learn
-which monitor reacts to trouble we shall have to make trouble.
+三个事件里有两个位于预热之中或旁边，那里每一条序列都在弯曲，一条直线不是参照，因此单元格拒绝阅读它们。在衰减开始时，没有一条序列在 200 步内移动：学习率逐渐下降，其他一切也如此。最后一行是我们为此而来的数。在什么都没发生的步上，每一条序列在 20 次尝试里响一次，大约与同一测试在白噪声上响的次数一样多。一个每隔几百步对三列施加这样一项测试的读者，因此会在一次健康运行期间看到它响，并且应当在一次可疑运行期间相信它之前知道这一点。关于各列的顺序，表什么都不说，因为这次运行没有什么可警告的。要知道哪个监视器对麻烦作出反应，我们将不得不制造麻烦。
 
-## Checkpoints and the Ladder
+## 检查点与阶梯（Checkpoints and the Ladder）
 
-The log says whether the run trained as predicted. It cannot say what the
-run produced. For that we turn to the weights and states that the run saved
-on its way: we score them, compare neighbours, and use the saved states to
-obtain further finished runs at little cost.
+日志说出运行是否如预言那样训练。它不能说出运行产生了什么。为此我们转向运行沿途保存的权重和状态：我们给它们打分，比较邻居，并用保存的状态以很小的代价得到更多完毕的运行。
 
-### Checkpoint Scores
+### 检查点得分（Checkpoint Scores）
 
-The loss is what we can optimize, not what we want from a language model.
-Eleven checkpoints of the run were therefore scored twice: on the
-validation loss, also expressed in bits per byte, and on five
-multiple-choice tasks with all their items, using the evaluation suite of
-:numref:`sec_lm_eval_suites`. The tasks ask for the plausible continuation
-of a short scene (HellaSwag), answers to school science questions (ARC-Easy
-and SciQ), everyday physical reasoning (PIQA) and the referent of a pronoun
-(Winogrande). They were chosen because a model of this size can be above
-chance on them. On harder tasks such as ARC-Challenge or MMLU a model with
-138 million parameters would sit near chance from the first checkpoint to
-the last, and a column of 25% teaches nothing.
+损失是我们能优化的，并不是我们想从语言模型得到的。因此运行的十一个检查点被打了两次分：在验证损失上，也表示成每字节比特，以及在五项多项选择任务及其全部题目上，使用 :numref:`sec_lm_eval_suites` 的评测套件。这些任务要求一个短场景的合理续写（HellaSwag）、学校科学问题的答案（ARC-Easy 和 SciQ）、日常物理推理（PIQA），以及一个代词的所指（Winogrande）。它们被选中，是因为这种大小的模型可以在它们上面高于随机。在 ARC-Challenge 或 MMLU 这类更难的任务上，一个有 1.38 亿个参数的模型会从第一个检查点到最后一个都靠近随机，而一列 25% 什么都不教。
 
 ```{.python .input #reference-model-checkpoint-evals}
 %%tab pytorch
@@ -1087,29 +722,13 @@ print(f'{"chance":>6} {"":>8} {"":>6} '
       + ' '.join(f'{ev.chance[t]:10.3f}' for t in SUITE))
 ```
 
-Every column but the last improves with training. HellaSwag rises from 26%
-to 31% against a chance level of 25%, ARC-Easy from 34% to 46%, SciQ from
-40% to 69%. Winogrande never moves more than four points from 50%, its
-chance level, so its column is noise, and we say so instead of reading it.
-The plot sets the mean accuracy against the bits per byte. The eleven
-points lie close to one curve, with a scatter of about half a point: on
-this suite and at this size, a lower validation loss is a better model.
-This is convenient and it is not guaranteed, which is why the plot is worth
-making for every new run.
+除最后一列外，每一列都随训练改善。HellaSwag 从 26% 升到 31%，对照 25% 的随机水平；ARC-Easy 从 34% 到 46%；SciQ 从 40% 到 69%。Winogrande 从未离开 50%——它的随机水平——超过四个百分点，因此它的列是噪声，我们如实说出，而不是去读它。图把平均准确率（accuracy）对照每字节比特。十一个点靠近一条曲线，散布大约半个百分点：在这个套件上、在这个大小上，更低的验证损失就是更好的模型。这很方便，并且它并不被保证，这就是为什么对每一次新运行都值得画这张图。
 
-The last rows show what the decay does. Between step 5,100, where the
-decay begins, and step 6,000 the validation loss falls by 0.11 nats, as
-much as in the 2,100 steps before. This is nine times the seed spread of
-the small preset.
+最后几行显示衰减做什么。在第 5,100 步——衰减开始之处——与第 6,000 步之间，验证损失下降 0.11 奈特，与此前 2,100 步一样多。这是小型预设种子散布的九倍。
 
-### Adjacent Checkpoints
+### 相邻检查点（Adjacent Checkpoints）
 
-Is the checkpoint at step 6,000 better on the suite than the one at step
-5,700? Their accuracies differ by fractions of a point, and each is
-measured on a finite set of items. Both checkpoints answer the same items,
-so the right tool is the paired bootstrap of
-:numref:`subsec_lm_eval_paired`, which resamples items and looks at the
-difference of the two scores on each resample.
+第 6,000 步的检查点在套件上是否优于第 5,700 步的那个？它们的准确率相差不到一个百分点，并且每一个都是在有限的题目集合上测量的。两个检查点回答相同的题目，因此正确的工具是 :numref:`subsec_lm_eval_paired` 的配对自助法（paired bootstrap），它对题目重采样，并查看每一次重采样上两个得分之差。
 
 ```{.python .input #reference-model-adjacent}
 %%tab pytorch
@@ -1131,22 +750,11 @@ for a, b in ((5100, 6000), (5700, 6000), (4000, 5100)):
           f'{100 * hi:+.1f} {resolved:>13}')
 ```
 
-The decay as a whole is resolved. From step 5,100 to step 6,000 the suite
-gains 0.9 points, with an interval from 0.2 to 1.6, and the stretch from
-4,000 to 5,100 is resolved as well. The last 300 steps are not: 0.2 points,
-with an interval that contains zero. The loss says that those steps helped,
-and this suite cannot confirm it. Differences of about a point are at the
-limit of what five tasks can see. Readers who compare two checkpoints of
-their own run should expect the same.
+整个衰减是已分辨的。从第 5,100 步到第 6,000 步，套件得到 0.9 个百分点，区间从 0.2 到 1.6，并且从 4,000 到 5,100 的那一段也是已分辨的。最后 300 步不是：0.2 个百分点，区间含零。损失说那些步有帮助，而这个套件不能确认。大约一个百分点的差别，处在五项任务所能看见的极限。比较自己运行的两个检查点的读者，应当预期同样的事。
 
-### Per-Domain Bits per Byte
+### 按领域的每字节比特（Per-Domain Bits per Byte）
 
-One validation loss averages over many kinds of text. The next plot splits
-it. The validation documents of the training corpus are web pages, and we
-group them by the kind of site they came from: Wikipedia, universities
-(`edu`), government (`gov`), other sites under `.org`, and the rest. One
-text is added that is not from the corpus at all: held-out sections of this
-book, the collection that :numref:`subsec_lm_book_corpus` assembled.
+一个验证损失对许多种类的文本取平均。下一张图把它拆开。训练语料的验证文档是网页，我们按它们来自的站点种类分组：Wikipedia、大学（`edu`）、政府（`gov`）、`.org` 下的其他站点，以及其余。还加上一段根本不来自语料的文本：本书的留出章节，即 :numref:`subsec_lm_book_corpus` 所汇编的集合。
 
 ```{.python .input #reference-model-domains}
 %%tab pytorch
@@ -1155,28 +763,13 @@ d2l.plot(domains.index.to_numpy(), domains.to_numpy().T, 'step',
          'bits per byte', legend=list(domains), figsize=(5, 3))
 ```
 
-The five groups of web text lie close together, near one bit per byte at
-the end, and improve in parallel, the decay included. Government pages are
-the easiest of the five and Wikipedia is the hardest. The book costs about
-1.7 bits per byte. It improves throughout as well, but a textbook full of
-formulas and code is unlike the training data and remains much harder to
-predict. The validation loss describes the model on text like its training
-data, and one number for "the" loss of a model hides this.
+五组网页文本靠得很近，结束时靠近每字节一比特，并且平行改善，衰减也包括在内。政府页面是五组里最容易的，Wikipedia 是最难的。这本书花费大约每字节 1.7 比特。它也全程改善，但一本充满公式和代码的教科书不像训练数据，并且仍然难预测得多。验证损失描述模型在像其训练数据那样的文本上，而一个数代表模型“那个”损失会把这一点藏起来。
 
-### The Branch Point, Averaging and Selection Bias
+### 分支点、平均与选择偏置（The Branch Point, Averaging and Selection Bias）
 
-We now use the property of the stable phase noted earlier. At step 5,100
-the run wrote a full state. Up to that step nothing in the run depended on
-its total length, so this state is a *branch point*: a decay of any length
-can be started from it without repeating the 5,100 steps before
-(:numref:`subsec_scheduler-branching`). The run kept two earlier branch
-points as well, at steps 1,275 and 2,550. They will give us shorter
-finished runs at the cost of their decays alone.
+我们现在使用前面记下的平稳阶段的性质。在第 5,100 步，运行写下了一份完整状态。直到那一步，运行里没有任何东西依赖于它的总长度，因此这个状态是一个*分支点*（branch point）：任意长度的衰减都可以从它开始，而不必重复此前的 5,100 步（:numref:`subsec_scheduler-branching`）。运行还保留了两个更早的分支点，在第 1,275 步和第 2,550 步。它们将给我们更短的完毕运行，代价只是它们的衰减。
 
-Is the decay necessary, though? It removes the noise that the last updates
-at a high learning rate leave in the weights, and there is a more direct
-way to do that: average the weights of several checkpoints of the stable
-phase (:numref:`subsec_practice-weight-averaging`). Let us compare the two.
+然而衰减是必要的吗？它去掉高学习率下最后几次更新留在权重里的噪声，而有一种更直接的办法做到这一点：对平稳阶段若干检查点的权重取平均（:numref:`subsec_practice-weight-averaging`）。让我们比较二者。
 
 ```{.python .input #reference-model-averaging}
 %%tab pytorch
@@ -1192,17 +785,9 @@ print(f'average of four stable checkpoints: {loss["average"]:.3f} '
       f'(s5100: {loss[5100]:.3f}; s6000 after decay: {loss[6000]:.3f})')
 ```
 
-Averaging four checkpoints of the stable phase lowers the loss from 3.14 to
-3.08 without a single further step. The decay reaches 3.03. Averaging thus
-recovers about half of what the decay gives. It is a good way to evaluate a
-run that is still in its stable phase, and no replacement for finishing it.
+对平稳阶段四个检查点取平均，把损失从 3.14 降到 3.08，没有再走一步。衰减到达 3.03。因此平均收回衰减所给出的大约一半。它是评估一次仍在平稳阶段的运行的好办法，并不能代替把它收尾。
 
-A last warning concerns the choice of a checkpoint. If we pick the best of
-eleven checkpoints by its score on the suite and then report that score, we
-report the maximum of eleven noisy numbers, which is biased upward. To
-measure the bias we split the items into two random halves, choose the best
-checkpoint on one half and score it on the other, and repeat this 200
-times.
+最后一项警告关乎检查点的选择。若我们按套件上的得分挑出十一个检查点里最好的那个，然后报告那个得分，我们报告的是十一个带噪声数字的最大值，它向上偏。为了测量这一偏置（bias），我们把题目随机分成两半，在一半上选择最好的检查点，在另一半上给它打分，并重复 200 次。
 
 ```{.python .input #reference-model-selection-bias}
 %%tab pytorch
@@ -1222,26 +807,12 @@ print(f'best-of-11 on half the items: {chosen.mean():+.1f} points; on the '
       f'± {(chosen - held).std():.1f} points)')
 ```
 
-The bias is 0.1 points with a spread of 0.3: none that we can measure. The
-table of scores shows why. The checkpoints improve steadily, the best one
-is almost always the last, and choosing it is hardly a choice. Selection
-bias needs candidates that are nearly tied. It will appear on the day we
-compare eleven runs that differ in a hyperparameter of little effect, and
-that is the day to hold out items.
+偏置是 0.1 个百分点，散布 0.3：没有我们能测量的。得分表表明原因。检查点稳步改善，最好的几乎总是最后一个，选择它几乎不算选择。选择偏置需要几乎打平的候选。它会在我们比较十一次在一个效应很小的超参数（hyperparameter）上不同的运行那天出现，而那一天才是该留出题目的日子。
 
-### The Ladder
+### 阶梯（The Ladder）
 :label:`subsec_lm_ref_ladder`
 
-One run gives one point: a model of one size, trained on one number of
-tokens, with one final loss. To say how the loss depends on size and on
-data we need more points, and branch points make them affordable. The
-*ladder* consists of three smaller models of 25, 54 and 88 million
-parameters, trained with the same recipe at half the batch. Each is trained
-on about 20 tokens per parameter, and two decays branched from its stable
-phase finish it at about 10 and 5 tokens per parameter as well. The two
-early branch points of the reference run do the same for the reference
-model. This gives twelve finished points from four runs and eight short
-decays.
+一次运行给出一个点：一个大小的模型，在一个词元数上训练，带一个最终损失。要说出损失如何依赖于大小和数据，我们需要更多的点，而分支点使它们负担得起。*阶梯*（ladder）由三个更小的模型组成，2,500 万、5,400 万和 8,800 万个参数，用同一套配方、一半的批量训练。每一个在大约每个参数 20 个词元上训练，并且从它的平稳阶段分出的两次衰减，也分别在大约每个参数 10 个和 5 个词元上把它收尾。参考运行的两个早期分支点对参考模型做同样的事。这从四次运行和八次短衰减给出十二个完毕的点。
 
 ```{.python .input #reference-model-ladder}
 %%tab pytorch
@@ -1251,14 +822,7 @@ pts = d2l.ladder_evals(ladder, log, tasks=SUITE)
 d2l.plot_ladder_runs(ladder, log)
 ```
 
-The lines are the validation losses of the four runs against the tokens
-read, and the dots are the branched endings. Two things can be read before
-any number. At equal tokens a larger model is not always ahead. Early on,
-the reference model is behind all three smaller ones (its warmup alone
-lasts 157 million tokens), and it is ahead of them only from roughly 600
-million tokens on. And every line ends with a bend downward, the decay. A
-loss taken from the stable phase must therefore never be compared with the
-loss of a finished run.
+这些线是四次运行的验证损失对照所读词元，点是分支出的结尾。在任何数字之前可以读出两件事。在相同词元上，更大的模型并不总是领先。早先，参考模型落后于三个更小的全部（仅它的预热就持续 1.57 亿个词元），并且只从大约 6 亿个词元起才领先于它们。并且每一条线都以向下的一弯结束，那是衰减。因此从平稳阶段取出的损失，绝不能与一次完毕运行的损失相比较。
 
 ```{.python .input #reference-model-ladder-table}
 %%tab pytorch
@@ -1270,68 +834,31 @@ for size, g in done.sort_values(['P', 'tokens']).groupby('size', sort=False):
                                                g['tokens_per_param'])))
 ```
 
-Read the table along a row and down a column. Along a row, doubling the
-tokens lowers the loss by 0.15 to 0.6 nats. Down a column, each step in
-size lowers it by at least 0.13 nats, which is more than ten times the seed
-spread. The twelve points are ordered by size and by budget beyond doubt.
-The points of the reference model lie at slightly more tokens per parameter
-than the others, as the table states, and its last entry, 3.015, is the
-final checkpoint scored on the whole validation set. What the twelve points
-say about the best way to divide a budget between parameters and tokens is
-a question for a fit, and :numref:`sec_lm_budgets` carries it out.
+沿一行、沿一列读这张表。沿一行，把词元加倍把损失降低 0.15 到 0.6 奈特。沿一列，大小的每一步至少把它降低 0.13 奈特，超过种子散布的十倍。十二个点按大小和按预算排序，这一点毫无疑问。参考模型的点位于比其他点略多的每个参数词元处，如表所述，并且它的最后一项 3.015，是在整个验证集上打分的最终检查点。十二个点关于如何在参数与词元之间划分预算的最佳方式说了什么，是一个拟合的问题，:numref:`sec_lm_budgets` 把它做完。
 
-## Instabilities
+## 不稳定性（Instabilities）
 :label:`subsec_lm_ref_instabilities`
 
-So far every column has read as predicted, and the last question of the
-opening is still open: what does a log show when the run is not healthy? To
-see a departure we must produce one. A well-documented failure of a
-transformer at a high learning rate begins in the scores of attention
-:cite:`Wortsman.Liu.Xiao.ea.2024`. (The other instability that these
-authors describe, a drift of the output logits, is what the z-loss
-addresses.) We first show on paper why the scores of attention can grow,
-then list the remedies, and then make runs fail on purpose. A second kind
-of failure, a single bad batch, comes last.
+到目前为止每一列都如预言读出，开篇的最后一个问题仍然开放：当运行不健康时，日志显示什么？要看见一次偏离，我们必须制造一次。Transformer 在高学习率下一种有充分记录的失败，从注意力的得分开始 :cite:`Wortsman.Liu.Xiao.ea.2024`。（这些作者描述的另一种不稳定性，输出 logit 的漂移，是 z 损失所针对的。）我们先在纸上表明注意力的得分为什么会增长，然后列出补救，然后故意让运行失败。第二种失败，一个坏批量，放在最后。
 
-### The Logit Bound and the Conservation Law
+### Logit 界与守恒定律（The Logit Bound and the Conservation Law）
 
-An *attention logit* is a score that enters the softmax of attention. For a
-query at position $i$ and a key at position $j$ of one head it is
+一个*注意力 logit* 是进入注意力 softmax 的一个得分。对一个头里位置 $i$ 的查询和位置 $j$ 的键，它是
 
 $$
 s_{ij} = \frac{\mathbf{x}_i \mathbf{W}_Q \mathbf{W}_K^\top \mathbf{x}_j^\top}{\sqrt{d_h}},
 $$
 
-where the row vectors $\mathbf{x}_i$ and $\mathbf{x}_j$ are the normalized
-inputs of the block and $\mathbf{W}_Q, \mathbf{W}_K \in \mathbb{R}^{d \times d_h}$
-project them to the head. (Rotary positions rotate queries and keys and
-change no length, so we leave them out.) How large can $s_{ij}$ become?
-RMSNorm gives every input a length of at most $g\sqrt{d}$, where $g$ is the
-largest entry of its gain. A matrix stretches a vector by at most its
-largest singular value, the spectral norm $\|\mathbf{W}\|_2$. The
-Cauchy–Schwarz inequality then gives
+其中行向量 $\mathbf{x}_i$ 和 $\mathbf{x}_j$ 是块的归一化输入，$\mathbf{W}_Q, \mathbf{W}_K \in \mathbb{R}^{d \times d_h}$ 把它们投影到该头。（旋转位置旋转查询和键，不改变任何长度，因此我们把它们省去。）$s_{ij}$ 能变得多大？RMSNorm 给每一个输入至多 $g\sqrt{d}$ 的长度，其中 $g$ 是其增益的最大条目。一个矩阵把一个向量至多拉伸它的最大奇异值（singular value），即谱范数（spectral norm）$\|\mathbf{W}\|_2$。Cauchy–Schwarz 不等式于是给出
 
 $$
 |s_{ij}| \le \frac{g^2 d\, \|\mathbf{W}_Q\|_2\, \|\mathbf{W}_K\|_2}{\sqrt{d_h}}.
 $$
 :eqlabel:`eq_lm_ref_logit_bound`
 
-Nothing in the architecture limits an attention logit, then, except the
-size of two weight matrices, and the limit grows with their product. Take a
-small example: for a width of 256, a head of width 64, unit gains and
-spectral norms of 4 and 5, the bound is $256 \cdot 20 / 8 = 640$. (At the
-width of the reference model, 768, the same norms would allow 1,920.) A
-softmax turns a difference of 640 between two logits into a ratio of
-$e^{640}$ between two weights. Long before that, the head attends to a
-single key.
+于是架构里没有任何东西限制一个注意力 logit，除了两个权重矩阵的大小，并且这个界随它们的乘积增长。取一个小例子：对宽度 256、头宽 64、单位增益以及谱范数 4 和 5，界是 $256 \cdot 20 / 8 = 640$。（在参考模型的宽度 768 上，同样的范数会允许 1,920。）softmax 把两个 logit 之间 640 的差变成两个权重之间 $e^{640}$ 的比。远在那之前，这个头就已经只注意一个键。
 
-QK-norm (:numref:`subsec_qk-norm`) removes the dependence on the weights.
-It normalizes every query and every key to unit RMS and multiplies them by
-learned gains $\mathbf{g}_q$ and $\mathbf{g}_k$, so that
-$|s_{ij}| \le \sqrt{d_h}\,\|\mathbf{g}_q\|_\infty \|\mathbf{g}_k\|_\infty$
-however large the projections become. The cell samples $10^5$ pairs of
-random inputs for both cases. For QK-norm it also multiplies the inputs by
-1,000.
+查询–键归一化（query–key normalization, QK-Norm）（:numref:`subsec_qk-norm`）去掉对权重的依赖。它把每一个查询和每一个键归一化到单位 RMS，并乘以学到的增益 $\mathbf{g}_q$ 和 $\mathbf{g}_k$，使得 $|s_{ij}| \le \sqrt{d_h}\,\|\mathbf{g}_q\|_\infty \|\mathbf{g}_k\|_\infty$，无论投影变得多大。单元格对两种情形各抽取 $10^5$ 对随机输入。对 QK-norm，它还把输入乘以 1,000。
 
 ```{.python .input #reference-model-logit-bound}
 %%tab pytorch
@@ -1360,38 +887,17 @@ print(f'with QK-norm, inputs scaled by 1e3: largest |s| '
       f'{score_n.abs().max():.1f} (bound √d_h‖g_q‖∞‖g_k‖∞ = {bound_n:.1f})')
 ```
 
-Both bounds hold, and neither is close. Random inputs reach 42 where 640 is
-allowed. The bound is attained only when a query lies along the direction
-that $\mathbf{W}_Q$ stretches most, a key along the corresponding direction
-of $\mathbf{W}_K$, and the two projections are parallel. Random vectors do
-none of this. Training can do all of it, and it is rewarded for doing so
-whenever a head gains from attending sharply. The bound says what the
-weights permit. Why should the weights grow?
+两个界都成立，并且没有一个接近。随机输入在允许 640 的地方到达 42。只有当一个查询沿着 $\mathbf{W}_Q$ 拉伸最多的方向、一个键沿着 $\mathbf{W}_K$ 的对应方向、并且两个投影平行时，界才被达到。随机向量一样都不做。训练可以全部做到，并且每当一个头从尖锐地注意中获益时，它就因这样做而得到奖励。界说出权重允许什么。权重为什么应当增长？
 
-Consider the smallest case: one query weight $a$ and one key weight $b$,
-so that the logit for unit inputs is $s = ab$. Let
-$G = \partial\ell/\partial s$ be the derivative of the loss with respect to
-the logit. Gradient descent with a very small step, called *gradient flow*,
-changes the two weights at the rates $\dot a = -Gb$ and $\dot b = -Ga$,
-where a dot denotes the rate of change. The squares $a^2$ and $b^2$ then
-both change at the rate $-2Gab$, so their difference $a^2 - b^2$ never
-changes: the two weights can only grow together. The logit itself changes
-at the rate
+考虑最小的情形：一个查询权重 $a$ 和一个键权重 $b$，使得单位输入的 logit 是 $s = ab$。令 $G = \partial\ell/\partial s$ 为损失对 logit 的导数。带非常小步长的梯度下降，称作*梯度流*（gradient flow），以速率 $\dot a = -Gb$ 和 $\dot b = -Ga$ 改变两个权重，其中一点表示变化率。平方 $a^2$ 和 $b^2$ 于是都以速率 $-2Gab$ 改变，因此它们的差 $a^2 - b^2$ 从不改变：两个权重只能一起增长。logit 本身以速率
 
 $$
 \dot s = \dot a\, b + a\, \dot b = -G\,(a^2 + b^2), \qquad a^2 + b^2 \ge 2|s|.
 $$
 
-As long as the loss asks for a larger logit, the logit grows at a rate at
-least proportional to its own size. The larger it already is, the faster
-the same gradient moves it. This is a positive feedback, and it is built
-into every product of two trained matrices.
+改变。只要损失要求更大的 logit，logit 就以至少与其自身大小成正比的速率增长。它已经越大，同一个梯度就把它移动得越快。这是正反馈，并且它内建于每一对训练过的矩阵的乘积。
 
-For matrices the same computation goes through with transposes. Write
-$\mathbf{M} = \mathbf{W}_Q\mathbf{W}_K^\top$ for the product on which the
-logits depend and $\mathbf{G} = \partial\ell/\partial\mathbf{M}$. Then
-$\dot{\mathbf{W}}_Q = -\mathbf{G}\mathbf{W}_K$ and
-$\dot{\mathbf{W}}_K = -\mathbf{G}^\top\mathbf{W}_Q$, and
+对矩阵，同样的计算带着转置走通。把 $\mathbf{M} = \mathbf{W}_Q\mathbf{W}_K^\top$ 写成 logit 所依赖的乘积，并把 $\mathbf{G} = \partial\ell/\partial\mathbf{M}$。于是 $\dot{\mathbf{W}}_Q = -\mathbf{G}\mathbf{W}_K$ 和 $\dot{\mathbf{W}}_K = -\mathbf{G}^\top\mathbf{W}_Q$，并且
 
 $$
 \mathbf{W}_Q^\top\mathbf{W}_Q - \mathbf{W}_K^\top\mathbf{W}_K = \textrm{const},
@@ -1400,17 +906,7 @@ $$
 $$
 :eqlabel:`eq_lm_ref_conservation`
 
-The first equation is a conservation law: whatever training does to the
-size of the query projection, it does to the key projection too. The second
-is the feedback: the product moves at a rate set by
-$\mathbf{W}_Q\mathbf{W}_Q^\top$ and $\mathbf{W}_K\mathbf{W}_K^\top$, which
-grow as the product grows. The derivation assumes plain gradient descent
-with a small step and no weight decay, and we should say what survives
-without these assumptions. Under AdamW the difference is no longer
-conserved exactly, and weight decay pulls both matrices back. The feedback
-remains: the logit is a product of two trained matrices, and the rate at
-which it moves grows with their size. The cell checks the conservation law
-on a small bilinear model, trained by gradient descent for 20,000 steps.
+第一个方程是一条守恒定律：训练对查询投影的大小做什么，它对键投影也做什么。第二个是反馈：乘积以由 $\mathbf{W}_Q\mathbf{W}_Q^\top$ 和 $\mathbf{W}_K\mathbf{W}_K^\top$ 设定的速率移动，而它们随乘积增长而增长。推导假定朴素梯度下降、小步长、没有权重衰减，我们应当说出没有这些假定时什么还存活。在 AdamW 下，差不再被精确守恒，并且权重衰减把两个矩阵都往回拉。反馈仍然在：logit 是两个训练过的矩阵的乘积，并且它移动的速率随它们的大小增长。单元格在一个小的双线性模型上检查守恒定律，用梯度下降训练 20,000 步。
 
 ```{.python .input #reference-model-conservation}
 %%tab pytorch
@@ -1429,46 +925,20 @@ print(f'relative drift of W_Qᵀ W_Q − W_Kᵀ W_K: {drift:.1e} (W_Qᵀ W_Q '
       f'itself moved {moved_q:.0%})')
 ```
 
-The matrix $\mathbf{W}_Q^\top\mathbf{W}_Q$ changes by 68% during training.
-Its difference with $\mathbf{W}_K^\top\mathbf{W}_K$ changes by one part in
-a thousand, the error of taking finite steps.
+矩阵 $\mathbf{W}_Q^\top\mathbf{W}_Q$ 在训练中改变 68%。它与 $\mathbf{W}_K^\top\mathbf{W}_K$ 的差改变千分之一，这是取有限步的误差。
 
-### Monitors and Remedies
+### 监视器与补救（Monitors and Remedies）
 
-Two columns of the log watch this process, and `attn_logit_stats` computes
-both. The largest attention logit of a block is the cause. The *attention
-entropy* is the effect. The entropy of one query's attention weights is
-$\ln n$ when the query attends evenly to $n$ keys and zero when it attends
-to one, and we log its mean over the queries and heads of a block. A mean
-near zero says that the heads of the block have locked on to single keys.
-We say that a run has *collapsed* when the mean entropy of some block falls
-below 0.1 nats, a threshold fixed before any of the runs below.
+日志的两列监视这一过程，`attn_logit_stats` 计算二者。一个块的最大注意力 logit 是原因。*注意力熵*（attention entropy）是效果。一个查询的注意力权重的熵，当查询均匀注意 $n$ 个键时是 $\ln n$，当它只注意一个时是零，我们记录它对一个块的查询和头的均值。靠近零的均值说该块的头已经锁在单个键上。当某个块的平均熵落到 0.1 奈特以下时，我们说一次运行已经*坍塌*（collapsed），这个阈值在下面任何一次运行之前就固定了。
 
-Four remedies are in use, and each changes one thing.
+有四种补救在用，每一种改一件事。
 
-- *QK-norm* bounds the logit by construction, as above. It is part of the
-  architecture and has to be chosen before training.
-- *QK-clip* leaves the architecture alone and repairs the weights. After an
-  optimizer step, every head whose largest logit $S$ exceeds a threshold
-  $\tau$ has its query and key projections multiplied by $\sqrt{\tau/S}$
-  each. This multiplies the logits of the head by $\tau/S$ and returns the
-  largest to $\tau$. Kimi K2, a model with a trillion parameters, was
-  trained in this way with $\tau = 100$, taking $S$ over the whole batch,
-  and its authors report a loss curve without spikes
-  :cite:`Kimi.Team.2025`.
-- *Softcap* replaces every logit $s$ by $c\tanh(s/c)$, so that the softmax
-  never sees more than $c$. The weights remain free to grow.
-- *z-loss* acts on the output softmax and not on attention: it penalizes
-  $(\ln Z)^2$ and stops a drift of the output logits. We keep it at
-  $10^{-4}$ in every run and do not measure its effect here; an exercise
-  does.
+- *QK-norm* 按构造给 logit 设界，如上。它是架构的一部分，必须在训练之前选定。
+- *QK-clip* 不动架构，修理权重。在一次优化器步之后，每一个最大 logit $S$ 超过阈值 $\tau$ 的头，其查询和键投影各乘以 $\sqrt{\tau/S}$。这把该头的 logit 乘以 $\tau/S$，并把最大的那个送回 $\tau$。Kimi K2，一个有一万亿参数的模型，就是这样以 $\tau = 100$ 训练的，在整个批量上取 $S$，其作者报告一条没有尖峰的损失曲线 :cite:`Kimi.Team.2025`。
+- *软上限*（softcap）把每一个 logit $s$ 换成 $c\tanh(s/c)$，使得 softmax 永远看不到超过 $c$。权重仍然可以自由增长。
+- *z 损失*作用在输出 softmax 上，而不是注意力上：它惩罚 $(\ln Z)^2$，并阻止输出 logit 的漂移。我们在每一次运行里把它保持在 $10^{-4}$，并且在这里不测量它的效应；一道练习去做。
 
-When a run has failed in spite of all this, practitioners *rewind*: they
-return to a state from before the failure and skip the batches that
-preceded it (:numref:`subsec_practice-spikes`). We come to bad batches at
-the end of the section. The next cell also holds two functions that are
-used later: one builds a bad batch, and the other condenses a grid of
-learning rates into one number.
+当一次运行尽管有这一切仍然失败时，实践者*回退*（rewind）：他们回到失败之前的一个状态，并跳过此前的批量（:numref:`subsec_practice-spikes`）。我们在本节末尾再谈坏批量。下一个单元格还持有后面会用到的两个函数：一个构建坏批量，另一个把一组学习率浓缩成一个数。
 
 ```{.python .input #reference-model-instability}
 %%tab pytorch
@@ -1536,8 +1006,7 @@ def lr_sensitivity(final_losses, l0):
     return float((x - x.min()).mean())
 ```
 
-A first check concerns softcap with $c = 50$: its values, and its derivative
-far beyond the cap.
+第一项检查关乎 $c = 50$ 的软上限：它的值，以及它在远超上限处的导数。
 
 ```{.python .input #reference-model-softcap-check}
 %%tab pytorch
@@ -1550,18 +1019,9 @@ print(f'softcap(s, 50): max |s| = {capped.abs().max():.2f} over s ∈ [−200, '
       f'200]; gradient at s = 200: {at_200:.1e}')
 ```
 
-The cap holds, and it has a side effect. At a raw logit of 200 the
-derivative of the cap is about one thousandth, so a logit far beyond the
-cap receives almost no gradient through it, and the loss has almost no
-means of pulling it back. Softcap hides a large logit from the softmax. It
-does not shrink it.
+上限成立，并且它有一个副作用。在原始 logit 为 200 时，上限的导数大约是千分之一，因此远超上限的 logit 几乎收不到穿过它的梯度，损失几乎没有办法把它拉回来。软上限把一个大 logit 从 softmax 那里藏起来。它并不缩小它。
 
-QK-clip is a few lines. Grouped-query attention adds one complication: a
-key head serves several query heads, and it can be scaled by one factor
-only. The function takes the largest logit of the group. The head that set
-this maximum returns to $\tau$. The other heads of the group end below
-$\tau$, and a head that was below $\tau$ already has its logits reduced as
-well, although its own query weights are left alone.
+QK-clip 是几行。分组查询注意力加上一处复杂：一个键头服务若干查询头，并且它只能被一个因子缩放。该函数取这一组的最大 logit。设定这个最大值的头回到 $\tau$。这一组的其他头结束于 $\tau$ 以下，并且一个本来就在 $\tau$ 以下的头，其 logit 也被缩小，尽管它自己的查询权重不动。
 
 ```{.python .input #reference-model-qk-clip}
 %%tab pytorch
@@ -1593,10 +1053,7 @@ def qk_clip_(model, stats, tau, alpha=0.5):
     return factors
 ```
 
-The next cell checks the function on a toy model with one block. (With two
-blocks, clipping the first would change the inputs of the second.) After a
-clip, the head that set its key head's maximum should have a largest logit
-of $\tau$, and the query weights of heads below $\tau$ should be untouched.
+下一个单元格在一个有一个块的玩具模型上检查该函数。（有两个块时，裁剪第一个会改变第二个的输入。）一次裁剪之后，设定其键头最大值的头应当有最大 logit $\tau$，并且 $\tau$ 以下的头的查询权重应当未被触动。
 
 ```{.python .input #reference-model-qk-clip-check}
 %%tab pytorch
@@ -1638,43 +1095,19 @@ print(f'second clip: weights move by at most {rounding:.0e} (rounding)')
 print(f'under QK-norm: no layer clipped, {len(caught)} warning')
 ```
 
-A second clip changes nothing beyond rounding, as it should. And under
-QK-norm the function declines to act, with a warning. The normalization
-divides out any factor that a clip multiplies in, so the two remedies do
-not combine, and one has to choose.
+第二次裁剪除舍入外什么都不改，正如它应当的。并且在 QK-norm 下该函数拒绝行动，并带一条警告。归一化把裁剪乘进去的任何因子除掉，因此两种补救不能组合，必须选一个。
 
-### The Stable Learning-Rate Range
+### 稳定学习率范围（The Stable Learning-Rate Range）
 
-Now we make runs fail. The experiment is a grid on the small preset: six
-peak learning rates, from the preset's own $10^{-3}$ upward by factors of
-two to $3.2 \times 10^{-2}$, two seeds, and six *arms*. An arm is one of a
-set of runs that differ in a single setting; the code and its tables say
-`variant`.
+现在我们让运行失败。实验是小型预设上的一个网格：六个峰值学习率，从预设自己的 $10^{-3}$ 向上按二的因子到 $3.2 \times 10^{-2}$，两个随机种子，以及六个*实验臂*（arm）。一个实验臂是一组只在一项设定上不同的运行之一；代码及其表写 `variant`。
 
-- `none`, the baseline, has no bound on the attention logit.
-- `qk_norm`, `qk_clip` and `softcap` (with $c = 50$) are the three remedies
-  for attention.
-- `clip` and `warmup` are baselines with what a practitioner would try
-  first, gradient clipping at 1.0 and a warmup four times as long.
+- `none`，基线（baseline），对注意力 logit 没有界。
+- `qk_norm`、`qk_clip` 和 `softcap`（$c = 50$）是注意力的三种补救。
+- `clip` 和 `warmup` 是带有实践者会先试的东西的基线，即在 1.0 处的梯度裁剪，以及四倍长的预热。
 
-All arms except `clip` train without gradient clipping, and every run uses
-the full schedule of the preset, 1,526 steps. The two seeds differ in
-initialization and in the order of the data. All arms of a seed see the
-same batches, so that arms can be compared in pairs. The threshold of
-QK-clip follows a rule fixed beforehand: the largest logit of a healthy run
-between the end of warmup and step 400, rounded up to a multiple of ten.
-This gives $\tau = 30$.
+除 `clip` 外所有实验臂都不带梯度裁剪训练，并且每一次运行都用预设的完整调度，1,526 步。两个随机种子在初始化和数据顺序上不同。同一种子的所有实验臂看到相同的批量，因此实验臂可以成对比较。QK-clip 的阈值遵循一条事先固定的规则：一次健康运行在预热结束与第 400 步之间的最大 logit，向上取整到十的倍数。这给出 $\tau = 30$。
 
-How should a curve of final loss against learning rate be summarized in one
-number? :citet:`Wortsman.Liu.Xiao.ea.2024` propose the *learning-rate
-sensitivity*: the mean over the rates of the grid of the final loss minus
-the best final loss of the arm, where a loss above the loss at
-initialization counts as that loss. A sensitivity of zero means that every
-rate works equally well. (We cap at $\ln V = 10.40$, a little below the
-10.53 that we measured at initialization; no run of the grid comes near
-either.) As a second point of reference we train a model with no blocks at
-all, an embedding followed by the output layer. This is a bigram model: it
-can learn which token tends to follow which and nothing more.
+一条最终损失对照学习率的曲线，应当如何浓缩成一个数？:citet:`Wortsman.Liu.Xiao.ea.2024` 提出*学习率敏感度*（learning-rate sensitivity）：网格各速率上最终损失减去该实验臂最佳最终损失的均值，其中高于初始化损失的损失算作那个损失。敏感度为零意味着每一个速率同样好。（我们在 $\ln V = 10.40$ 处封顶，略低于我们在初始化时测得的 10.53；网格里没有一次运行靠近二者。）作为第二个参照点，我们训练一个完全没有块的模型，一个嵌入后面接输出层。这是一个二元语法（bigram）模型：它能学会哪个词元倾向于跟随哪个，此外什么都不能。
 
 ```{.python .input #reference-model-stable-lr}
 %%tab pytorch
@@ -1738,30 +1171,11 @@ print(f'zero-layer reference: {inst.zero_layer:.2f}')
 print(f'τ (t1) = {inst.tau}')
 ```
 
-Each row is an arm. Read the sensitivity first. Without a bound on the
-logit it is 1.14 nats: averaged over the grid, the baseline loses more than
-a nat against its own best rate. With QK-norm it is 0.12 and with QK-clip
-0.15. The fourth column says the same for the top rate, where the baseline
-ends 2.9 nats above its best, QK-norm 0.2 and QK-clip 0.3. Softcap has a
-sensitivity of 0.25, but at the top rate it ends about a nat above its
-best.
+每一行是一个实验臂。先读敏感度。没有 logit 界时它是 1.14 奈特：在网格上平均，基线相对它自己的最佳速率损失超过一奈特。有 QK-norm 时它是 0.12，有 QK-clip 时是 0.15。第四列对最高速率说同样的事，那里基线结束时高出其最佳 2.9 奈特，QK-norm 0.2，QK-clip 0.3。软上限的敏感度是 0.25，但在最高速率上它结束时高出其最佳大约一奈特。
 
-Now the last two rows, the baselines with what every recipe contains.
-Gradient clipping leaves the range where it was, at a sensitivity of 1.10.
-A warmup four times as long does a little more: its best rate is
-$4 \times 10^{-3}$ where the baseline's is $10^{-3}$, and its sensitivity
-is 0.90. At the top rate both fail as the baseline does. Neither of them
-bounds the logit, which reaches about a million in all three rows.
+现在看最后两行，带有每一套配方都包含的东西的基线。梯度裁剪让范围停在原处，敏感度为 1.10。四倍长的预热做得稍多：它的最佳速率是 $4 \times 10^{-3}$，而基线的是 $10^{-3}$，它的敏感度是 0.90。在最高速率上二者都像基线那样失败。它们都不给 logit 设界，logit 在三行里都到达大约一百万。
 
-The logit column needs care for two arms. For softcap it is the logit
-before the cap. The softmax sees at most 50 while the product behind it
-reaches $10^5$, which is the objection that the authors of Kimi K2 raise
-against softcap. For QK-clip the value 169 lies above $\tau = 30$ because
-the monitor reads the logit after the optimizer step and before the clip of
-that step, and because monitor and clip each see only one sequence. In the
-three arms without a bound the last column shows how early the growth sets
-in: at the top rate the baseline's logit passes 1,000 by step 50. The next
-cell follows the baseline along the grid.
+logit 那一列对两个实验臂需要小心。对软上限，它是上限之前的 logit。softmax 至多看到 50，而它背后的乘积到达 $10^5$，这正是 Kimi K2 的作者对软上限提出的反对。对 QK-clip，值 169 位于 $\tau = 30$ 以上，因为监视器在优化器步之后、该步裁剪之前读 logit，并且因为监视器和裁剪各自只看到一条序列。在没有界的三个实验臂里，最后一列显示增长开始得有多早：在最高速率上，基线的 logit 到第 50 步就超过 1,000。下一个单元格沿网格跟随基线。
 
 ```{.python .input #reference-model-stable-lr-edge}
 %%tab pytorch
@@ -1795,51 +1209,15 @@ print(f'{"smallest entropy":>21}' + ''.join(
     for v in VARIANTS))
 ```
 
-The table compares the baseline with its QK-norm pair, the run with the
-same seed and the same batches. At the preset's own rate the baseline is
-0.03 nats behind in both seeds. That is little, but it is more than 0.023,
-three times the larger of the two arms' seed differences at this rate,
-which is the test that the column `resolved` applies here in place of an
-interval. At $2 \times 10^{-3}$ and $4 \times 10^{-3}$ the gap is between
-0.05 and 0.14 nats. At $8 \times 10^{-3}$ it jumps to between 0.9 and 1.6
-nats, and at the two highest rates it is 2.3 to 2.8. The usable range of
-the baseline ends near $4 \times 10^{-3}$, four times the preset's rate.
+这张表把基线与它的 QK-norm 配对相比较，即同一种子、相同批量的运行。在预设自己的速率上，基线在两个种子里都落后 0.03 奈特。那很少，但它超过 0.023，即这一速率上两个实验臂种子差中较大者的三倍，这是 `resolved` 那一列在这里代替区间所施加的测试。在 $2 \times 10^{-3}$ 和 $4 \times 10^{-3}$ 上，间隙在 0.05 到 0.14 奈特之间。在 $8 \times 10^{-3}$ 上它跳到 0.9 到 1.6 奈特之间，在两个最高速率上是 2.3 到 2.8。基线可用的范围在 $4 \times 10^{-3}$ 附近结束，是预设速率的四倍。
 
-The column `clip − none` corrects an expectation, and the column next to
-it says how far to trust the correction. Gradient clipping does lower the
-final loss of the baseline. At $2 \times 10^{-3}$, $4 \times 10^{-3}$ and
-$1.6 \times 10^{-2}$ the gain is about 0.1 nats, well above the difference
-between the two seeds. At $8 \times 10^{-3}$ and $3.2 \times 10^{-2}$ the
-seeds differ by nearly as much as the gain or by far more, and we conclude
-nothing. At the lower rates the clip is active almost only in the first
-hundred steps, so what it gains there it gains at the start of training.
-What clipping does not do is prevent the collapse. The first collapsed rate
-of the clipped arm is one step of the grid later, and from there on it
-fails as the baseline does.
+`clip − none` 那一列纠正一个预期，它旁边那一列说出这一纠正可以信任到什么程度。梯度裁剪确实降低基线的最终损失。在 $2 \times 10^{-3}$、$4 \times 10^{-3}$ 和 $1.6 \times 10^{-2}$ 上，增益大约是 0.1 奈特，明显高于两个种子之间的差。在 $8 \times 10^{-3}$ 和 $3.2 \times 10^{-2}$ 上，种子相差几乎与增益一样多或远更多，我们什么都不下结论。在较低速率上，裁剪几乎只在最初一百步活跃，因此它在那里得到的，是在训练开始时得到的。裁剪不做的是防止坍塌。被裁剪实验臂的第一个坍塌速率是网格的下一步，从那里起它像基线那样失败。
 
-The lines below the table describe the failure. Seven of the twelve
-baseline runs collapsed, and all seven end with a finite loss. No run of
-the grid produced a NaN. The model keeps training with attention that has
-stopped attending. Four of the seven end above 6.47, the loss of the bigram
-model, which was trained once at one rate and could only do better if
-tuned. A model whose attention has collapsed can thus be worse than a model
-without attention. This is the reason to log entropies and logits: in its
-loss curve a collapsed run looks like a run that learns slowly.
+表下面的行描述失败。十二次基线运行里有七次坍塌，并且七次全部以有限损失结束。网格里没有一次运行产生 NaN。模型带着已经停止注意的注意力继续训练。七次里有四次结束于 6.47 以上，即二元语法模型的损失，它在一个速率上训练过一次，并且只有调过才会更好。一个注意力已经坍塌的模型，因此可以比一个没有注意力的模型更差。这就是要记录熵和 logit 的原因：在它的损失曲线里，一次坍塌的运行看起来像一次学得很慢的运行。
 
-The last two rows of the output say which arms collapsed. They give, for
-each arm, the first rate at which it did and the smallest entropy that any
-block reached at any step of any of its runs. The baseline and its two
-relatives with clipping and long warmup collapsed at some rate. None of the
-three arms with a remedy for attention did, and QK-clip comes closest to
-the threshold, with 0.105 nats at the top rate.
+输出的最后两行说出哪些实验臂坍塌了。它们对每个实验臂给出它第一次坍塌的速率，以及它任何一次运行的任何一步上任何块所达到的最小熵。基线以及它带裁剪和长预热的两个亲戚，在某个速率上坍塌了。带注意力补救的三个实验臂一个都没有，而 QK-clip 最接近阈值，在最高速率上是 0.105 奈特。
 
-The table also obliges us to an admission. QK-norm is ahead of the
-baseline at every rate that we tested, the preset's own included, and the
-released decoder that our model follows uses it. The reference model was
-trained without QK-norm for a reason that belongs to this chapter and not
-to good practice: with QK-norm there would be no instability to study and
-nothing for QK-clip to do. Readers who train a model in order to use it
-should turn QK-norm on.
+这张表也迫使我们承认一点。QK-norm 在我们测试的每一个速率上都领先于基线，包括预设自己的，并且我们的模型所跟随的已发布解码器使用它。参考模型没有用 QK-norm 训练，理由属于本章而不是良好实践：有了 QK-norm，就不会有不稳定性可供研究，QK-clip 也无事可做。为了使用而训练模型的读者，应当打开 QK-norm。
 
 ```{.python .input #reference-model-stable-lr-plot}
 %%tab pytorch
@@ -1852,44 +1230,20 @@ d2l.plot_lr_grid(arms, {'loss': ('final val loss', inst.zero_layer),
                  VARIANTS, logy=['max_logit'])
 ```
 
-The plot shows the same runs, both seeds as points and a line through
-their mean. Read the panels from right to left. The third shows the entropy
-of the block with the lowest entropy at one step, the end of the stable
-phase, where the table took the smallest of the whole run. It is at or
-near zero for the three arms without a bound from $8 \times 10^{-3}$ on,
-and between 1.6 and 2.7 nats for QK-norm at every rate. In the second, the
-largest logit of those three arms climbs by four orders of magnitude across
-the grid, while that of QK-norm stays between 15 and 32. In the first, the
-loss departs where the entropy reaches zero, with one exception. At
-$8 \times 10^{-3}$ the arm with the long warmup has lost its entropy in
-both seeds, and its loss is level with that of QK-norm all the same. One
-step up the grid it fails like the others. We have no explanation for a
-collapse that costs no loss, and we record it as a warning: a low entropy
-says where to look, and it is not yet a verdict on the run.
+图显示同样的运行，两个种子作为点，一条线穿过它们的均值。从右往左读面板。第三个显示熵最低的那个块在一步上的熵，即平稳阶段结束时，而表取的是整次运行的最小值。对没有界的三个实验臂，从 $8 \times 10^{-3}$ 起它在零或靠近零，而对 QK-norm 在每一个速率上都在 1.6 到 2.7 奈特之间。在第二个里，那三个实验臂的最大 logit 跨网格爬升四个数量级，而 QK-norm 的停在 15 到 32 之间。在第一个里，损失在熵到达零之处偏离，有一个例外。在 $8 \times 10^{-3}$ 上，长预热的实验臂在两个种子里都丢掉了它的熵，而它的损失仍然与 QK-norm 的持平。网格再往上一步，它像其他的那样失败。我们对一次不花费损失的坍塌没有解释，我们把它记作一项警告：低熵说出该往哪里看，并且它还不是对这次运行的判决。
 
-Softcap is instructive in another way. Its raw logit climbs with the
-baseline's, but its entropy never falls below about 0.3 nats, and its loss
-stays within a nat of its best. Most of the damage of a large logit is done
-through the softmax.
+软上限以另一种方式有教益。它的原始 logit 随基线的一起爬升，但它的熵从未落到大约 0.3 奈特以下，并且它的损失保持在其最佳的一奈特之内。一个大 logit 的大部分损害是经由 softmax 造成的。
 
-### Monitors at the Onset of Collapse
+### 坍塌开始时的监视器（Monitors at the Onset of Collapse）
 
-We can now ask the question that the reference log could not answer. Which
-column of a log warns of a collapse, and which of them tells a collapse
-apart from a run that merely learns more slowly? Take the baseline at the
-lowest rate at which it collapsed, $4 \times 10^{-3}$ with seed 0, and its
-QK-norm pair. The cell records the first step at which each of four alarms
-goes off:
+我们现在可以问参考日志回答不了的问题。日志的哪一列警告坍塌，哪一列把坍塌与一次只是学得更慢的运行区分开？取基线在它坍塌的最低速率上，$4 \times 10^{-3}$、种子 0，以及它的 QK-norm 配对。单元格记录四个警报各自第一次响起的步：
 
-- the largest logit exceeds 1,000;
-- the smallest entropy falls below 0.1 nats;
-- the gradient norm, taken relative to the pair's, leaves the range that it
-  had in the 200 steps after warmup;
-- the loss, averaged over 20 steps, lies 0.1 nats above the pair's.
+- 最大 logit 超过 1,000；
+- 最小熵落到 0.1 奈特以下；
+- 梯度范数，相对于配对的，离开它在预热之后 200 步里曾有的范围；
+- 损失，在 20 步上平均，高出配对 0.1 奈特。
 
-All four thresholds were fixed before the runs. The last line of the output
-applies the loss alarm to the two lower rates, at which this seed did not
-collapse.
+四个阈值都在运行之前固定。输出的最后一行把损失警报施加到两个更低的速率上，在那里这个种子没有坍塌。
 
 ```{.python .input #reference-model-who-moves-first-at-t1}
 %%tab pytorch
@@ -1930,56 +1284,17 @@ else:
                     figsize=(5, 5), legend=dict(loc='lower right', ncol=2))
 ```
 
-The loss alarm goes off first, at step 51, and the entropy crosses its
-threshold only 309 steps later. Is the loss then the early warning? Look at
-the last line: the same alarm also goes off at $10^{-3}$ and at
-$2 \times 10^{-3}$, where nothing collapses. It reports that the run with
-QK-norm is ahead, after 46 steps at $2 \times 10^{-3}$ and after 564 at
-$10^{-3}$, and it cannot tell a collapse from an ordinary deficit. An alarm
-that rings in every run is no warning.
+损失警报最先响起，在第 51 步，而熵直到 309 步之后才越过它的阈值。那么损失是早期警告吗？看最后一行：同一个警报也在 $10^{-3}$ 和 $2 \times 10^{-3}$ 上响起，那里什么都不坍塌。它报告带 QK-norm 的运行领先，在 $2 \times 10^{-3}$ 上 46 步之后，在 $10^{-3}$ 上 564 步之后，并且它不能把坍塌与一次普通的落后区分开。一个在每一次运行里都响的警报不是警告。
 
-The other two alarms fail in the opposite way. The logit alarm never rings:
-at this rate the largest logit peaks below 500, and a threshold of 1,000
-was too high for it. The gradient-norm test cannot be applied at all,
-because its reference window, the 200 steps after warmup, begins after the
-run has already changed. By step 90 the entropy is down to about 0.2 nats,
-so the test would compare the run with a version of itself that is already
-on its way to collapse.
+另外两个警报以相反的方式失败。logit 警报从不响：在这一速率上最大 logit 峰值低于 500，而 1,000 的阈值对它太高。梯度范数测试根本无法施加，因为它的参照窗口，预热之后的 200 步，在运行已经改变之后才开始。到第 90 步熵已经降到大约 0.2 奈特，因此这项测试会把运行与一个已经在走向坍塌的自身版本相比较。
 
-What remains is the plot. The entropy of the baseline falls to about 0.2
-nats within the first hundred steps, hovers there, and first dips below 0.1
-at step 360, while its QK-norm pair holds about 2 nats. Its largest logit
-is more than ten times that of the pair for most of the run. The gradient
-norms of the two runs are hard to tell apart, and the loss gap opens in
-healthy runs too. The two columns that mean something are therefore the
-attention entropy and the largest logit, the latter with a threshold that
-suits the model. In which order they cross is of little use at this scale.
+剩下的是图。基线的熵在最初一百步内落到大约 0.2 奈特，在那里徘徊，并在第 360 步首次跌到 0.1 以下，而它的 QK-norm 配对保持大约 2 奈特。它的最大 logit 在运行的大部分时间里是配对的十倍以上。两次运行的梯度范数很难区分，并且损失间隙在健康运行里也会打开。因此有意义的两列是注意力熵和最大 logit，后者带一个适合该模型的阈值。它们以何种顺序越过，在这个规模上用处不大。
 
-Two reservations belong here. This rate is a borderline case: the entropy
-of the second seed stopped just above the threshold, and the loss gap is no
-larger here than at $2 \times 10^{-3}$. One step further up the grid the
-loss fails beyond doubt. And the entropy is specific without being
-infallible. In the baseline, every run that ended 0.9 nats or more behind
-its pair had collapsed, and no run that kept its entropy lost more than
-0.14 nats. But this run and the two runs with the long warmup at
-$8 \times 10^{-3}$ collapsed by our definition and lost little.
+这里有两点保留。这个速率是一个边界情形：第二个种子的熵停在阈值之上一点点，并且这里的损失间隙并不比 $2 \times 10^{-3}$ 上更大。网格再往上一步，损失毫无疑问地失败。并且熵是特异的，但并非不会出错。在基线里，每一次结束时落后其配对 0.9 奈特或更多的运行都坍塌了，并且没有一次保持其熵的运行损失超过 0.14 奈特。但这次运行以及 $8 \times 10^{-3}$ 上两次长预热的运行，按我们的定义坍塌了，并且损失很少。
 
-### The Largest Logit and Model Size
+### 最大 Logit 与模型大小（The Largest Logit and Model Size）
 
-A learning rate is usually tuned on a small model and then used on a large
-one. Is a rate that is safe for the small model safe for the large one?
-:citet:`Wortsman.Liu.Xiao.ea.2024` found that it is not: without a bound on
-the logit, the rate at which their models diverge falls as the models grow.
-We can test this with the shapes at hand. Four models, from the small
-preset to the shape of the reference model, are trained on windows of 1,024
-tokens with the recipe of the grid's baseline, for 300 steps at four rates
-and with two seeds. The statistic is the largest logit at step 300. To
-make the test a prediction, a line of log logit against log size is
-fitted, per rate, to
-the three smaller shapes only. Its prediction for the largest shape, with a
-95% interval, was stored before that shape was trained. Size here means the
-parameters outside the embedding, 12.6 to 113.3 million, since the
-embedding takes no part in attention.
+学习率通常在小模型上调节，然后用在大模型上。对小模型安全的速率，对大模型也安全吗？:citet:`Wortsman.Liu.Xiao.ea.2024` 发现并非如此：没有 logit 界时，他们的模型发散的速率随模型增长而下降。我们可以用手边的形状测试这一点。四个模型，从小型预设到参考模型的形状，在 1,024 个词元的窗口上用网格基线的配方训练，300 步、四个速率、两个随机种子。统计量是第 300 步的最大 logit。为了使测试成为一项预言，对每个速率，把对数 logit 对照对数大小的一条线只拟合到三个更小的形状上。它对最大形状的预言，带一个 95% 区间，在那个形状被训练之前就存下来了。这里的大小指嵌入以外的参数，1,260 万到 1.133 亿，因为嵌入不参与注意力。
 
 ```{.python .input #reference-model-the-largest-logit-and-model-size-1}
 %%tab pytorch
@@ -2048,30 +1363,11 @@ elif held.any():  # the full transfer ran
     d2l.plot_size_transfer(xfer, fit, held=SHAPES[-1])
 ```
 
-At every rate the slope is positive with an interval clear of zero, and
-three of the four slopes are close to 1. At a fixed learning rate and a
-fixed step, the largest attention logit grows about in proportion to the
-size of the model. The held-out shape, drawn with open markers, agrees
-with the fit as far as two seeds can show: its measured logit lies inside
-the predicted interval at all four rates. The intervals are wide, up to an
-order of magnitude from end to end, and the measured value lies below the
-prediction at the three higher rates, so "consistent with the fit" is all
-that we may say. The practical consequence is firm enough. In a model nine
-times as large, the same rate produces a logit several times as large by
-the same step, and about nine times as large where the slope is 1. A rate
-that leaves the attention of a small model alone may not leave that of a
-large model alone, and the monitor that shows it costs one probe every few
-steps.
+在每一个速率上斜率都为正，区间离开零，并且四个斜率里有三个靠近 1。在固定学习率和固定步上，最大注意力 logit 大约与模型大小成比例增长。留出的形状，用空心标记画出，与拟合一致到两个种子所能显示的程度：它测得的 logit 在全部四个速率上都落在预言区间之内。区间很宽，从一端到另一端可达一个数量级，并且测得值在三个较高速率上低于预言，因此“与拟合一致”是我们所能说的全部。实际后果足够确定。在一个大九倍的模型里，同样的速率在同一步产生大若干倍的 logit，并且在斜率为 1 之处大约大九倍。一个让小模型的注意力安然无事的速率，可能不让大模型的注意力安然无事，而显示这一点的监视器每隔几步花费一次探测。
 
-### Ten Times the Learning Rate
+### 十倍学习率（Ten Times the Learning Rate）
 
-Does the reference model itself fail at a high rate? The last experiment
-at full size trains it for 500 steps at $6 \times 10^{-3}$, ten times its
-rate, with the reference recipe otherwise unchanged, gradient clipping
-included. One arm runs as it is and one with QK-clip, whose threshold
-$\tau = 50$ comes from the same rule as before, applied to steps 300 to 500
-of the reference log. The first 500 steps of the reference run are the
-baseline. This is the run that the opening of the section looked at.
+参考模型自己在高速率上会失败吗？全规模上的最后一个实验，以 $6 \times 10^{-3}$ 训练它 500 步，是它速率的十倍，参考配方其余不变，梯度裁剪也包括在内。一个实验臂照原样跑，一个带 QK-clip，其阈值 $\tau = 50$ 来自与此前相同的规则，施加到参考日志的第 300 到 500 步。参考运行的最初 500 步是基线。这就是本节开篇所看的那次运行。
 
 ```{.python .input #reference-model-ten-x}
 %%tab pytorch
@@ -2095,80 +1391,34 @@ for _, r in t2.table.iterrows():
           f'{r["max_logit"]:13.0f} {first:>21}')
 ```
 
-The run does not fail. At ten times the learning rate the largest logit
-grows about tenfold, to about 400 (the row labelled "no cure"), and the
-loss shows none of it. On the contrary, both runs at the high rate are
-*ahead* of the baseline at step 500, at 3.97 and 3.95 against 4.18, as one
-expects of a higher rate early in training. QK-clip holds the logit between
-50 and 70 at a loss within 0.02 nats of the arm without it, so it removes
-the growth at no cost that we can see.
+这次运行并不失败。在十倍学习率上，最大 logit 大约增长十倍，到大约 400（标为 “no cure” 的那一行），而损失对此毫无显示。相反，高速率上的两次运行在第 500 步都*领先*于基线，3.97 和 3.95 对 4.18，正如人们对训练早期更高速率所预期的。QK-clip 把 logit 保持在 50 到 70 之间，损失与没有它的实验臂相差在 0.02 奈特之内，因此它去掉增长，而我们看不到代价。
 
-We should say plainly what this experiment does not show. Five hundred
-steps are not a run, and we do not know what the model without QK-clip
-would have done in the 5,500 steps that remain. The question that the
-opening left open, whether a logit of this size is harmless, is therefore
-not settled at full size. The evidence that logit growth ends in collapse
-is the grid on the small preset. The runs at full size add three things:
-the reference recipe has margin, a logit can grow tenfold under a loss
-curve that looks better than the baseline's, and QK-clip stops the growth.
+我们应当坦白说出这个实验不显示什么。五百步不是一次运行，并且我们不知道没有 QK-clip 的模型在剩下的 5,500 步里会做什么。开篇留下的问题，这样一个大小的 logit 是否无害，因此在全规模上没有解决。logit 增长以坍塌告终的证据，是小型预设上的网格。全规模上的运行加上三件事：参考配方有余量，一个 logit 可以在一条看起来比基线更好的损失曲线下增长十倍，并且 QK-clip 止住增长。
 
-### One Bad Batch under Adam
+### Adam 下的一个坏批量（One Bad Batch under Adam）
 
-The second way for a run to go wrong has nothing to do with attention.
-Suppose that somewhere in three billion tokens there is a batch unlike the
-others, and that its gradient is many times larger than any gradient before
-it. The reference run met no such batch, as we saw: its worst gradient was
-2.9 times the median. Other runs have. What does Adam do with it?
+一次运行出错的第二种方式与注意力无关。假定在三十亿个词元里某处有一个与其他不同的批量，并且它的梯度比此前任何梯度都大许多倍。参考运行没有遇到这样的批量，正如我们所见：它最糟的梯度是中位数的 2.9 倍。其他运行遇到过。Adam 对它做什么？
 
-Let us compute the step. Suppose that the gradient of a coordinate jumps to
-a value far above its history. The running mean of the gradient takes up
-the fraction $1 - \beta_1$ of the new value, the running mean of the square
-takes up the fraction $1 - \beta_2$ of its square, and the history is
-negligible in both. The update is the ratio of the first to the root of
-the second,
+让我们计算这一步。假定一个坐标的梯度跳到一个远高于其历史的值。梯度的运行均值吸收新值的分数 $1 - \beta_1$，平方的运行均值吸收其平方的分数 $1 - \beta_2$，并且历史在二者里都可以忽略。更新是第一个与第二个的平方根之比，
 
 $$
 \frac{1-\beta_1}{\sqrt{1-\beta_2}} \textrm{ learning rates},
 $$
 
-which is 0.45 for $\beta_2 = 0.95$ and 3.2 for $\beta_2 = 0.999$. (At step
-300, where the bias correction of the second moment is still at work, the
-latter is 1.6.) The size of the bad gradient has cancelled. Every
-coordinate moves by a fixed multiple of the learning rate in the direction
-that the bad batch dictates. Compare this with an ordinary step, 0.23
-learning rates in a direction that is mostly noise. Here is the simplest
-reason why language models are trained with $\beta_2 = 0.95$ and not with
-Adam's default of 0.999: with a short memory for the squared gradient, the
-denominator catches up with a sudden gradient within the same step.
+对 $\beta_2 = 0.95$ 是 0.45，对 $\beta_2 = 0.999$ 是 3.2。（在第 300 步，二阶矩的偏差校正（bias correction）仍在工作，后者是 1.6。）坏梯度的大小已经相消。每一个坐标沿坏批量所指定的方向，移动学习率的一个固定倍数。把这与一次普通步比较，0.23 个学习率，方向多半是噪声。这里是语言模型用 $\beta_2 = 0.95$ 而不是 Adam 默认的 0.999 来训练的最简单理由：对平方梯度有短记忆时，分母在同一步内就追上一个突然的梯度。
 
-The experiment replays history. From a saved state of the small preset we
-continue training twice for 150 steps: once with a bad batch substituted at
-one step, and once with the ordinary batch left in its place. Both replays
-see identical data before and after that step, so the difference of their
-losses, the *excess loss*, is the effect of the one batch.
+实验重放历史。从小型预设的一份已保存状态，我们把训练继续两次，每次 150 步：一次在某一步替换进一个坏批量，一次把普通批量留在原处。两次重放在那一步之前和之后看到完全相同的数据，因此它们损失之差，即*超额损失*（excess loss），就是那一个批量的效应。
 
-Four things are varied, as the tuple `ARMS` in the cell lists them:
+四件事被变动，如单元格里的元组 `ARMS` 所列：
 
-- $\beta_2$, 0.95 or 0.999, each on a model that was trained with that
-  value up to the saved state;
-- the state from which the replay starts: step 76 (the end of warmup), step
-  250, or step 1,297 (the end of the stable phase);
-- the kind of bad batch: `random` fills the sequences with uniformly random
-  tokens, and `n-gram` fills them with one phrase of seven tokens repeated
-  to the end of the window, the kind of text that OLMo 2 found in batches
-  that preceded its spikes :cite:`OLMo.2025`;
-- the number of the 64 sequences that are replaced: all of them in a random
-  batch, and 1, 8 or 64 in an n-gram batch.
+- $\beta_2$，0.95 或 0.999，各自用一个直到已保存状态都用那个值训练的模型；
+- 重放从之开始的状态：第 76 步（预热结束）、第 250 步，或第 1,297 步（平稳阶段结束）；
+- 坏批量的种类：`random` 用均匀随机词元填满序列，`n-gram` 用一个七个词元的短语重复到窗口末尾来填满它们，这是 OLMo 2 在其尖峰之前的批量里发现的那类文本 :cite:`OLMo.2025`；
+- 被替换的 64 条序列的个数：随机批量里全部，n 元语法（n-gram）批量里 1、8 或 64。
 
-Six arms are run a second time with gradient clipping at 1.0 from the saved
-state on. All other replays run without clipping, and all run at a constant
-rate of $10^{-3}$.
+六个实验臂从已保存状态起带 1.0 的梯度裁剪再跑一次。所有其他重放不带裁剪运行，并且全部以恒定速率 $10^{-3}$ 运行。
 
-Two limits should be stated before the results. Replays are not exact to
-the bit on this GPU. Two replays of one state with the same batches differ
-by up to 0.0025 nats, the *replay floor*, and an excess below about twice
-that value means nothing. And every row is a single replay, so we read
-directions and round sizes.
+在结果之前应当说出两个极限。重放在这块 GPU 上并不精确到比特。同一状态、相同批量的两次重放相差至多 0.0025 奈特，即*重放地板*（replay floor），低于大约两倍该值的超额什么都不意味。并且每一行是一次重放，因此我们读方向和粗略大小。
 
 ```{.python .input #reference-model-spike}
 %%tab pytorch
@@ -2211,95 +1461,34 @@ if len(spike.table):  # nothing but the label while the result is pending
           f'{spike.floor:.1e}')
 ```
 
-A cell with two numbers reads "without clipping / with clipping". The
-column `norm÷med` is the gradient norm of the bad batch over the median
-norm of the replay with the ordinary batch. The column `steps < 2×floor`
-counts the steps until the excess stays below twice the floor, and `>100`
-means that it did not within the window. Take the numbers without clipping
-first.
+带两个数的单元格读作“无裁剪 / 有裁剪”。`norm÷med` 那一列是坏批量的梯度范数除以带普通批量的重放的中位数范数。`steps < 2×floor` 那一列计数超额保持低于两倍地板之前的步数，`>100` 意味着它在窗口内没有做到。先看无裁剪的数。
 
-A batch of noise is expensive, and more so under a long memory. The random
-batch costs about 0.6 nats at its peak with $\beta_2 = 0.95$ and about 2
-nats with 0.999, where the first step is three and a half times as large.
-In neither case has the loss returned to that of the ordinary replay after
-100 steps. The plot shows the excess falling quickly at first and then
-levelling off far above the floor: a model does not forget one bad step in
-a hundred good ones. An exercise asks where the damage is kept. (The two
-values of $\beta_2$ come from two different training runs, so this compares
-two models and is not a paired difference. Its direction agrees with the
-computation.)
+一批噪声很贵，并且在长记忆下更贵。随机批量在峰值大约花费 0.6 奈特（$\beta_2 = 0.95$）和大约 2 奈特（0.999），那里第一步大三倍半。两种情形里，损失在 100 步之后都没有回到普通重放的损失。图显示超额起初很快下降，然后在远高于地板处持平：一个模型不会在一百个好步里忘掉一个坏步。一道练习问损害存在哪里。（$\beta_2$ 的两个值来自两次不同的训练运行，因此这比较两个模型，并不是配对差。它的方向与计算一致。）
 
-Repeated n-grams cost more the more sequences carry them. One sequence of
-64 cannot be detected: its peak, 0.005 nats, is below twice the floor.
-Eight sequences give a peak of 0.03 and sixty-four a peak of 0.11, and the
-summed excess grows in the same order. A single degenerate document in a
-batch is harmless. A batch full of them is not.
+重复的 n 元语法，携带它们的序列越多就越贵。64 条里的一条无法被检测：它的峰值 0.005 奈特低于两倍地板。八条给出峰值 0.03，六十四条给出峰值 0.11，并且求和超额以同样的顺序增长。一个批量里单独一篇退化文档是无害的。一个装满它们的批量不是。
 
-The state matters as well. The same batch of eight sequences has its
-largest effect on the state at step 250, a smaller one at step 76 and the
-smallest at the end of the stable phase. The last is also the only row in
-which the run recovers within the window, after 23 steps. The early row
-should be read with reserve, since the ordinary batch at its step happened
-to be a gradient event of its own.
+状态也要紧。同样的八条序列批量，在第 250 步的状态上效应最大，在第 76 步较小，在平稳阶段结束时最小。后者也是运行在窗口内恢复的唯一一行，在 23 步之后。早先那一行应当带着保留来读，因为那一步的普通批量碰巧本身就是一次梯度事件。
 
-Now the numbers with clipping. Clipping reduced the summed excess in every
-row that had a real excess, by a factor of two to six at
-$\beta_2 = 0.95$ and by a factor of about sixty for the random batch at
-0.999. For the peak there is a natural prediction: clipping a gradient of
-norm $n > 1$ to norm 1 should cut the damage by the factor $n$. The table
-prints the norm relative to the median and not $n$ itself, so we quote the
-factors from the recorded norms. At $\beta_2 = 0.999$ the prediction holds.
-The gradient of the random batch was scaled down 24-fold and its peak falls
-26-fold, and for the n-gram batch both factors are 1.8. At
-$\beta_2 = 0.95$ it does not hold. The gradient of the random batch was
-scaled down 14-fold and its peak falls fourfold. With sixty-four bad
-sequences the factors are 17 and 1.7, and the peak of the batch with eight
-bad sequences does not fall at all.
+现在看有裁剪的数。裁剪在每一个有真实超额的行里都降低了求和超额，在 $\beta_2 = 0.95$ 上因子为二到六，对 0.999 上的随机批量因子大约六十。对峰值有一个自然的预言：把范数 $n > 1$ 的梯度裁到范数 1，应当把损害按因子 $n$ 切开。表打印的是相对于中位数的范数，而不是 $n$ 本身，因此我们从记录的范数引用因子。在 $\beta_2 = 0.999$ 上预言成立。随机批量的梯度被缩小 24 倍，它的峰值下降 26 倍，而对 n 元语法批量两个因子都是 1.8。在 $\beta_2 = 0.95$ 上它不成立。随机批量的梯度被缩小 14 倍，它的峰值下降四倍。有六十四条坏序列时，因子是 17 和 1.7，并且有八条坏序列的批量的峰值根本不下降。
 
-A likely reason is the computation above. With
-$\beta_2 = 0.95$ a single step puts 5% of the squared bad gradient into the
-second moment, which is enough for the denominator to follow the scale of
-the gradient. The update then hardly depends on that scale, and scaling
-the gradient down changes little. With 0.999 the fraction is 0.1%, the
-denominator lags, and the update is proportional to the gradient that
-clipping shrinks. We offer this as a reading of two or three rows per
-setting; the experiment was not designed to test it.
+一个可能的理由是上面的计算。有 $\beta_2 = 0.95$ 时，单独一步把平方坏梯度的 5% 放进二阶矩，这足以让分母跟随梯度的尺度。更新于是几乎不依赖于那个尺度，把梯度缩小改变很少。有 0.999 时分数是 0.1%，分母滞后，并且更新与裁剪所缩小的梯度成正比。我们把这作为对每种设定两三行的一种读法提供；实验并不是为测试它而设计的。
 
-The gradient norm before clipping, the one that the loop logs, shows every
-bad batch but the smallest. It is more than 30 times the median for random
-tokens and for sixty-four bad sequences, 2.5 to 5 times for eight, and
-nothing unusual for one.
+裁剪前的梯度范数，即循环所记录的那个，显示除最小的以外每一个坏批量。对随机词元和六十四条坏序列，它是中位数的 30 倍以上，对八条是 2.5 到 5 倍，对一条则没有什么异常。
 
-The replays also suggest a procedure, which
-:numref:`tab_lm_inst_diagnosis` summarizes. When a loss departs from what
-it should read, return to a saved state and replay the steps twice, once as
-they were and once with the suspected batch replaced by another. If the
-departure goes when the batch goes, the cause is the data, and the batch is
-skipped. If it returns with ordinary batches, the cause is the state of the
-model, and the remedies of this section apply. And if two replays of the
-same batches differ from each other, the difference is the arithmetic of
-the machine, which sets the floor for everything else. In our replays the
-state changed the size of a spike, which was 13 times the floor from step
-250 and 4 times from step 1,297. It never produced one. The failure that
-needs no bad batch is the collapse that we saw on the grid.
+重放也提示一套程序，:numref:`tab_lm_inst_diagnosis` 把它汇总。当一个损失偏离它应当读出的值时，回到一份已保存状态，把那些步重放两次，一次如它们本来那样，一次把可疑批量换成另一个。若批量走了偏离也走了，原因是数据，并且那个批量被跳过。若它带着普通批量回来，原因是模型的状态，本节的补救适用。并且若相同批量的两次重放彼此不同，差别是机器的算术，它给其他一切设定地板。在我们的重放里，状态改变了一次尖峰的大小，从第 250 步起是地板的 13 倍，从第 1,297 步起是 4 倍。它从未产生一次。不需要坏批量的失败，是我们在网格上看到的坍塌。
 
-:Three causes of a loss that departs from what it should read, how replays tell them apart, and the example measured in this section.
+:损失偏离它应当读出的值的三种原因，重放如何把它们区分开，以及本节所测量的例子。
 :label:`tab_lm_inst_diagnosis`
 
-| Cause | Signature in replays | Measured here |
+| 原因 | 重放中的特征 | 这里测得 |
 |---|---|---|
-| bad data | the departure follows one batch and is absent when another batch takes its place | eight repeated-n-gram sequences in a batch of 64: a peak excess of 4 to 13 times the floor from three states |
-| unstable state | the departure appears with ordinary batches, and a lower rate or a bound on the logit removes it | the baseline of the grid from $4 \times 10^{-3}$ on: an entropy below 0.1 nats with no bad batch, where QK-norm on the same batches does not collapse |
-| numerics | two replays of one state with the same batches differ | up to 0.0025 nats on this GPU |
+| 坏数据 | 偏离跟随一个批量，并且当另一个批量取代它时不出现 | 64 条里八条重复 n 元语法序列：从三个状态起，峰值超额为地板的 4 到 13 倍 |
+| 不稳定状态 | 偏离带着普通批量出现，更低的速率或 logit 界去掉它 | 网格基线从 $4 \times 10^{-3}$ 起：没有坏批量时熵低于 0.1 奈特，而相同批量上的 QK-norm 不坍塌 |
+| 数值 | 同一状态、相同批量的两次重放不同 | 这块 GPU 上至多 0.0025 奈特 |
 
-### The Repeated N-gram Filter
+### 重复 N 元语法过滤器（The Repeated N-gram Filter）
 
-If bad batches are bad data, the cheapest remedy is to remove the data.
-OLMo 2 drops every document that contains 32 or more consecutive
-repetitions of an n-gram of 1 to 13 tokens, and reports fewer spikes as a
-result, though not none :cite:`OLMo.2025`. How many of our training windows
-would such a rule flag? We apply it to the windows of 1,024 tokens of the
-small preset's training set.
+若坏批量是坏数据，最便宜的补救是去掉数据。OLMo 2 丢掉每一篇含有 1 到 13 个词元的 n 元语法连续重复 32 次或更多的文档，并报告因此尖峰更少，尽管并非没有 :cite:`OLMo.2025`。这样一条规则会标出我们训练窗口的多少？我们把它施加到小型预设训练集（training set）的 1,024 个词元窗口上。
 
 ```{.python .input #reference-model-olmo-2-s-repeated-n-gram-rule}
 %%tab pytorch
@@ -2312,168 +1501,66 @@ if k:
           f'{r["repeats"]} times: {r["text"]}')
 ```
 
-Six windows in a hundred thousand, and the example is a row of bullets,
-which is formatting and not a degenerate document. The training set is
-FineWeb-Edu as released, and the pipeline behind it has already applied the
-repetition rules of :numref:`sec_lm_quality_filtering`, which leave this
-rule next to nothing to find. The count also places our replays. With six
-flagged windows in 97,656, a batch of 64 windows contains one of them about
-once in 250 batches, and one bad sequence in a batch is the case that we
-could not even detect. A batch with eight of them belongs to a corpus that
-skipped such filtering.
+十万个窗口里六个，并且例子是一行项目符号，那是排版而不是一篇退化文档。训练集是按发布的 FineWeb-Edu，它背后的流水线已经施加了 :numref:`sec_lm_quality_filtering` 的重复规则，给这条规则留下几乎无可发现。这个计数也给我们的重放定位。在 97,656 个里有六个被标出的窗口，一个 64 个窗口的批量大约每 250 个批量含有其中一个，而一个批量里一条坏序列正是我们甚至无法检测的情形。一个有八条的批量属于一个跳过了这类过滤的语料。
 
-We began with three questions about a log. :numref:`tab_lm_ref_log`
-collects the answers: the columns that the log contained, what each read
-while a run was healthy, and what it read in the failures that we produced.
+我们从关于一份日志的三个问题开始。:numref:`tab_lm_ref_log` 收集答案：日志所含的各列、每一列在运行健康时读出什么，以及它在我们制造的失败里读出什么。
 
-:The columns of the training log, what each read in the healthy runs of this section, and what it read in the failures that were produced on purpose.
+:训练日志的各列、每一列在本节健康运行里读出什么，以及它在故意制造的失败里读出什么。
 :label:`tab_lm_ref_log`
 
-| Column | Healthy run | Failure and its cause |
+| 列 | 健康运行 | 失败及其原因 |
 |---|---|---|
-| loss at the first step | $\ln V + d\sigma^2/2$, here 10.55 | off by more than 0.1: initialization or loss at fault |
-| gradient norm before clipping | falls during warmup, then flat; never more than 3 times its recent median | one step at several to 30 times its median: a bad batch |
-| update RMS per unit learning rate | a little below 0.229 for every matrix | half of that: $\epsilon$ as large as $\sqrt{\hat v}$ |
-| largest attention logit | a few tens, not growing | hundreds and more within a few hundred steps: a rate too high for a model without a bound on the logit |
-| smallest attention entropy | at the preset's rate 1.5 nats or more at the end of the stable phase; with QK-norm above 0.6 at every rate and step | below 0.1 nats: collapsed attention |
-| validation loss | falls, and the decay adds a last 0.1 nats; differences of less than several seed spreads (0.012 nats) are noise | 1 to 3 nats behind the paired run, finite throughout: collapsed attention |
-| MFU | flat, at a value that belongs to this model on this machine | dips that no other column shares: look at the machine |
+| 第一步的损失 | $\ln V + d\sigma^2/2$，这里 10.55 | 偏离超过 0.1：初始化或损失有故障 |
+| 裁剪前的梯度范数 | 预热期间下降，然后平坦；从未超过其近期中位数的 3 倍 | 一步达到中位数的若干倍到 30 倍：一个坏批量 |
+| 每个单位学习率的更新 RMS | 每个矩阵略低于 0.229 | 那的一半：$\epsilon$ 与 $\sqrt{\hat v}$ 一样大 |
+| 最大注意力 logit | 几十，不增长 | 几百步内几百及以上：对没有 logit 界的模型速率太高 |
+| 最小注意力熵 | 在预设速率上，平稳阶段结束时 1.5 奈特或更多；有 QK-norm 时在每一个速率和每一步上都高于 0.6 | 低于 0.1 奈特：坍塌的注意力 |
+| 验证损失 | 下降，衰减再加最后 0.1 奈特；小于若干种子散布（0.012 奈特）的差别是噪声 | 落后配对运行 1 到 3 奈特，全程有限：坍塌的注意力 |
+| MFU | 平坦，在一个属于这个模型在这台机器上的值 | 没有其他列共享的凹陷：看机器 |
 
-One setting was never varied in any run that a GPU trained for this
-section, healthy or collapsed: every matrix product was computed in
-sixteen-bit floating point. The same GPUs also multiply in eight bits, and
-newer ones in four. Whether a run survives that arithmetic, and what it
-gains, is the next question.
+有一项设定在 GPU 为本节训练的任何运行里从未变动，无论健康还是坍塌：每一个矩阵乘积都在十六位浮点下计算。同样的 GPU 也在八位下做乘法，更新的在四位下。一次运行能否在那种算术下存活，以及它得到什么，是下一个问题。
 
-## Summary
+## 小结
 
-A pretraining run is read through its log, and most columns of a log have
-a value that can be computed before the run starts: the parameter count,
-the FLOPs per token and with them the MFU, the loss at initialization, the
-size of an AdamW update when the gradient is noise. Our reference run, a
-decoder with 138M parameters trained on 3.15B tokens, matched each
-prediction and did nothing else of note; its checkpoints, weight averaging
-and the decay were read against the seed spread of a small preset. Without
-a bound on the attention logit the usable range of learning rates is
-narrow. Beyond it attention collapses without a NaN or an error, so that
-the loss shows only a run that learns slowly, while the attention entropy
-and the largest logit show why. QK-norm and QK-clip remove the failure where
-gradient clipping and a longer warmup do not, and since the largest logit
-grows with model size, a rate tuned on a small model has less margin on a
-large one. A single bad batch is a separate failure, against which a short
-memory for the squared gradient, clipping and clean data help.
+一次预训练（pretraining）运行通过它的日志来读，而日志的大多数列有一个可以在运行开始之前算出的值：参数计数、每个词元的浮点运算次数以及随之的 MFU、初始化时的损失、当梯度是噪声时一次 AdamW 更新的大小。我们的参考运行，一个有 1.38 亿个参数、在 31.5 亿个词元上训练的解码器，匹配了每一项预言，此外没有做什么值得注意的；它的检查点、权重平均和衰减，对照一个小型预设的种子散布来读。没有注意力 logit 界时，可用的学习率范围很窄。超出它，注意力在没有 NaN 或错误的情况下坍塌，因此损失只显示一次学得很慢的运行，而注意力熵和最大 logit 显示原因。QK-norm 和 QK-clip 去掉这一失败，而梯度裁剪和更长的预热做不到，并且由于最大 logit 随模型大小增长，在小模型上调好的速率在大模型上余量更少。一个坏批量是一种分开的失败，对平方梯度的短记忆、裁剪和干净数据对它有帮助。
 
-## Exercises
+## 练习
 
-1. **The embedding in two counts.** The tied embedding enters
-   :eqref:`eq_lm_ref_params` as $Vd$ parameters and
-   :eqref:`eq_lm_ref_flops` as $6Vd$ FLOPs per token.
-    1. Explain why the input lookup costs no FLOPs while the output layer
-       costs $2Vd$ in the forward pass and $4Vd$ in the backward pass.
-    1. How do $N$ and $F$ change if the two matrices are untied?
-    1. For the reference model, which share of $F$ is the output layer at
-       $T = 4{,}096$, and which at $T = 1{,}024$? What does this say about
-       the cost of a larger vocabulary for a small model?
+1. **两种计数里的嵌入。** 绑定的嵌入作为 $Vd$ 个参数进入 :eqref:`eq_lm_ref_params`，作为每个词元 $6Vd$ 次浮点运算进入 :eqref:`eq_lm_ref_flops`。
+    1. 解释为什么输入查找不花费浮点运算，而输出层在前向传播花费 $2Vd$、在反向传播花费 $4Vd$。
+    1. 若两个矩阵不再绑定，$N$ 和 $F$ 如何改变？
+    1. 对参考模型，在 $T = 4{,}096$ 处 $F$ 的哪一份是输出层，在 $T = 1{,}024$ 处呢？这对小模型更大词表的代价说明什么？
 
-1. **The share of the decay.** A warmup-stable-decay schedule spends the
-   last fraction $\delta$ of its steps on a linear decay to zero. Ignore
-   the warmup.
-    1. Show that the decay holds the fraction $\delta/(2-\delta)$ of the
-       sum of all learning rates, about 8% for $\delta = 0.15$.
-    1. In the reference run the decay lowered the validation loss by 0.11
-       nats, as much as the 2,100 steps before it. Compare the loss gained
-       per unit of summed learning rate in the two stretches. What does the
-       comparison say about what the decay does?
+1. **衰减的份额。** 一个预热–平稳–衰减调度把其步数的最后分数 $\delta$ 花在线性衰减到零上。忽略预热。
+    1. 证明衰减持有所有学习率之和的分数 $\delta/(2-\delta)$，对 $\delta = 0.15$ 大约 8%。
+    1. 在参考运行里，衰减把验证损失降低 0.11 奈特，与此前 2,100 步一样多。比较两段里每个单位求和学习率所得到的损失。这一比较关于衰减做什么说明什么？
 
-1. **QK-clip on paper.** A head has largest logit $S > \tau$. QK-clip
-   multiplies its query projection by $(\tau/S)^{\alpha}$ and its key
-   projection by $(\tau/S)^{1-\alpha}$.
-    1. Show that every logit of the head is multiplied by $\tau/S$ for any
-       $\alpha$.
-    1. What does the clip do to
-       $\mathbf{W}_Q^\top\mathbf{W}_Q - \mathbf{W}_K^\top\mathbf{W}_K$ of
-       the head? For which $\alpha$ does a head with
-       $\mathbf{W}_Q^\top\mathbf{W}_Q = \mathbf{W}_K^\top\mathbf{W}_K$ keep
-       this property?
-    1. After the clip the largest logit on the monitored sequence is
-       $\tau$. Does :eqref:`eq_lm_ref_logit_bound` now bound the logits of
-       the next batch by $\tau$? Use your answer to explain the value 169
-       in the grid's table.
+1. **纸上的 QK-clip。** 一个头有最大 logit $S > \tau$。QK-clip 把它的查询投影乘以 $(\tau/S)^{\alpha}$，把它的键投影乘以 $(\tau/S)^{1-\alpha}$。
+    1. 证明对该头的每一个 logit，无论 $\alpha$ 如何，都被乘以 $\tau/S$。
+    1. 裁剪对该头的 $\mathbf{W}_Q^\top\mathbf{W}_Q - \mathbf{W}_K^\top\mathbf{W}_K$ 做什么？对哪个 $\alpha$，一个满足 $\mathbf{W}_Q^\top\mathbf{W}_Q = \mathbf{W}_K^\top\mathbf{W}_K$ 的头保持这一性质？
+    1. 裁剪之后，被监视序列上的最大 logit 是 $\tau$。:eqref:`eq_lm_ref_logit_bound` 现在是否把下一个批量的 logit 界在 $\tau$？用你的答案解释网格表里的值 169。
 
-1. **Adam after one large gradient.** Assume that the gradient of a
-   coordinate at step $t$ is so large that the history of both moments is
-   negligible, and that all later gradients are negligible.
-    1. Derive the update $(1-\beta_1)/\sqrt{1-\beta_2}$ in units of the
-       learning rate, and show that the bias correction of the second
-       moment turns the 3.2 of $\beta_2 = 0.999$ into 1.6 at $t = 300$.
-    1. Show that $k$ steps later the update is smaller by the factor
-       $(\beta_1/\sqrt{\beta_2})^k$. After how many steps has it fallen
-       below the noise value 0.229 for $\beta_2 = 0.95$, and for
-       $\beta_2 = 0.999$ at $t = 300$?
-    1. The measured excess loss lasts for more than 100 steps. Where is the
-       damage stored, if not in the state of the optimizer?
+1. **一次大梯度之后的 Adam。** 假定一个坐标在第 $t$ 步的梯度大到两个矩的历史都可以忽略，并且此后所有梯度都可以忽略。
+    1. 以学习率为单位推导更新 $(1-\beta_1)/\sqrt{1-\beta_2}$，并证明二阶矩的偏差校正把 $\beta_2 = 0.999$ 的 3.2 在 $t = 300$ 变成 1.6。
+    1. 证明 $k$ 步之后更新小了因子 $(\beta_1/\sqrt{\beta_2})^k$。对 $\beta_2 = 0.95$，它在多少步之后落到噪声值 0.229 以下，对 $t = 300$ 处的 $\beta_2 = 0.999$ 呢？
+    1. 测得的超额损失持续超过 100 步。若损害不存在优化器的状态里，它存在哪里？
 
-1. **Update sizes away from the noise value.** Take the log of one seed of
-   the small preset (the DataFrame `t1` above, or a run of your own: build
-   the model with `d2l.PackedGPT.from_arch`, the stream with
-   `d2l.PackedStream`, and call `pretrain` as the toy check does).
-    1. Compute the update RMS per unit learning rate of every kind of
-       module during warmup, in the stable phase and in the decay. Which
-       modules are furthest from 0.229, and in which direction?
-    1. In the plot of the reference run the embedding starts near 0.75. A
-       gradient that stays the same from step to step gives an update of
-       one learning rate. Explain why an update size close to 1 is to be
-       expected in the first steps.
-    1. Suppose that the gradients of a coordinate have mean zero, a fixed
-       variance, and a correlation of $\rho^{k}$ between two steps that lie
-       $k$ apart, with $-1 < \rho < 1$. Show that the update RMS is
-       $\sqrt{(1-\beta_1)(1+\beta_1\rho)/((1+\beta_1)(1-\beta_1\rho))}$
-       learning rates. Which $\rho$ would account for the 0.85 of the noise
-       value that the key projection shows, and how could you measure
-       $\rho$ in a run?
+1. **离开噪声值的更新大小。** 取小型预设一个随机种子的日志（上面的 DataFrame `t1`，或你自己的一次运行：用 `d2l.PackedGPT.from_arch` 构建模型，用 `d2l.PackedStream` 构建流，并像玩具检查那样调用 `pretrain`）。
+    1. 计算每一种模块在预热期间、平稳阶段和衰减中每个单位学习率的更新 RMS。哪些模块离 0.229 最远，朝哪个方向？
+    1. 在参考运行的图里，嵌入从靠近 0.75 开始。一个步与步之间保持不变的梯度给出一个学习率的更新。解释为什么在最初几步里，靠近 1 的更新大小是可以预期的。
+    1. 假定一个坐标的梯度均值为零、方差固定，并且相隔 $k$ 步的两步之间相关为 $\rho^{k}$，其中 $-1 < \rho < 1$。证明更新 RMS 是 $\sqrt{(1-\beta_1)(1+\beta_1\rho)/((1+\beta_1)(1-\beta_1\rho))}$ 个学习率。哪个 $\rho$ 可以解释键投影所显示的噪声值的 0.85，并且你如何在一次运行里测量 $\rho$？
 
-1. **Learning rate and the largest logit.** Take the measured column of
-   the size-transfer table.
-    1. By which factor does the largest logit at step 300 grow when the
-       learning rate doubles?
-    1. Suppose that under AdamW every entry of $\mathbf{W}_Q$ and
-       $\mathbf{W}_K$ moves by a fixed multiple of the learning rate per
-       step. Which factor would you expect? Name one effect that could
-       make the measured factor larger.
+1. **学习率与最大 logit。** 取大小迁移表的测得列。
+    1. 当学习率加倍时，第 300 步的最大 logit 增长多少倍？
+    1. 假定在 AdamW 下，$\mathbf{W}_Q$ 和 $\mathbf{W}_K$ 的每一个条目每步移动学习率的一个固定倍数。你会预期哪个因子？点名一个可能使测得因子更大的效应。
 
-1. **Weight decay at a high rate.** PyTorch's AdamW multiplies the weight
-   decay by the learning rate, so the baseline at the top rate of the grid
-   is decayed 32 times as strongly as at the preset's rate. Predict whether
-   this helps or hurts against logit growth, given that decay pulls on
-   $\mathbf{W}_Q$ and $\mathbf{W}_K$. Then train the baseline of the small
-   preset at $3.2 \times 10^{-2}$ without gradient clipping, once with
-   `wd=0.1` and once with `wd=0.1 / 32`, and compare the largest logit, the
-   smallest entropy and the final loss.
+1. **高速率上的权重衰减。** PyTorch 的 AdamW 把权重衰减乘以学习率，因此网格最高速率上的基线被衰减得比预设速率上强 32 倍。鉴于衰减拉 $\mathbf{W}_Q$ 和 $\mathbf{W}_K$，预言这对 logit 增长是帮助还是伤害。然后在 $3.2 \times 10^{-2}$ 上训练小型预设的基线，不带梯度裁剪，一次用 `wd=0.1`，一次用 `wd=0.1 / 32`，并比较最大 logit、最小熵和最终损失。
 
-1. **Four ways to finish a run.** Train the small preset with a full state
-   saved at step 1,297, the end of its stable phase. From this state,
-   finish the run with the preset's decay of 229 steps, with a decay twice
-   as long, with an exponential moving average of the weights over the
-   stable phase (:numref:`subsec_practice-weight-averaging`), and with the
-   average of four checkpoints. Which differences in validation loss are
-   several times the seed spread of 0.012 nats?
+1. **收尾一次运行的四种方式。** 训练小型预设，在第 1,297 步——其平稳阶段结束——保存一份完整状态。从这个状态，用预设的 229 步衰减收尾这次运行，用两倍长的衰减，用平稳阶段上权重的指数移动平均（exponential moving average, EMA）（:numref:`subsec_practice-weight-averaging`），以及用四个检查点的平均。验证损失里哪些差别是种子散布 0.012 奈特的若干倍？
 
-1. **A drift of the output logits.** The step function returns `log_z`,
-   the mean $\ln Z$ of the output softmax. Train the small preset with
-   QK-norm at a peak rate of $8 \times 10^{-3}$ for ten times its steps,
-   once with `z_loss=1e-4` and once with `z_loss=0` (about two hours on one
-   GPU). Ten times the steps are a billion tokens, so take them from the
-   larger token set, `data='4b'`, or accept ten passes over the preset's
-   100 million. Does $\ln Z$ drift apart in the two runs, and does the
-   validation loss show a difference of several seed spreads?
+1. **输出 logit 的漂移。** 步进函数返回 `log_z`，输出 softmax 的平均 $\ln Z$。用 QK-norm、峰值速率 $8 \times 10^{-3}$、十倍于其步数训练小型预设，一次用 `z_loss=1e-4`，一次用 `z_loss=0`（一块 GPU 上大约两小时）。十倍步数是十亿个词元，因此从更大的词元集合取它们，`data='4b'`，或者接受对预设一亿的十遍。$\ln Z$ 在两次运行里是否分开漂移，验证损失是否显示若干种子散布的差别？
 
-1. **Muon on the small preset (open).** Replace AdamW by the Muon
-   optimizer of :numref:`sec_muon` for the matrices of the small preset and
-   tune the learning rate of both optimizers. How many steps does each need
-   to reach the final loss of the AdamW runs in this section? Is the ratio
-   consistent with the factor of 1.4 that
-   :citet:`Wen.Hall.Ma.ea.2025` report for models of 0.1 billion
-   parameters?
+1. **小型预设上的 Muon（开放）。** 对小型预设的矩阵，用 :numref:`sec_muon` 的 Muon 优化器替换 AdamW，并调节两个优化器的学习率。各自需要多少步才能到达本节 AdamW 运行的最终损失？这个比是否与 :citet:`Wen.Hall.Ma.ea.2025` 对 1 亿参数模型所报告的 1.4 倍因子一致？
 
 <!-- slides -->
 
@@ -2481,156 +1568,156 @@ memory for the squared gradient, clipping and clean data help.
 ::: {.cover}
 [Dive into Deep Learning · §21.2]{.kicker}
 
-A run read from its log, one predicted column at a time<br>**predicted log columns · MFU · seed spread · checkpoints and the ladder · attention-logit growth · QK-norm and QK-clip · bad batches**
+从日志读一次运行，一次一列预言<br>**预言的日志列 · MFU · 种子散布 · 检查点与阶梯 · 注意力 logit 增长 · QK-norm 与 QK-clip · 坏批量**
 :::
 :::
 
-::: {.slide title="A Long Run Is Read from Its Log"}
-[The problem]{.kicker}
+::: {.slide title="一次长运行从它的日志来读"}
+[问题]{.kicker}
 
-- A pretraining job occupies four GPUs for an evening and nobody watches it. Next morning a file with one row per step has to say whether the run went well.
-- What should the log contain, what should each column read in a healthy run, and what does it show when the run is not healthy?
+- 一份预训练作业占用四块 GPU 一个晚上，没有人盯着它。第二天早上，一份每步一行的文件必须说出运行是否顺利。
+- 日志应当包含什么，每一列在健康运行里应当读出什么，而当运行不健康时它显示什么？
 
-The worst moment of the reference run, and the same model at ten times the learning rate:
+参考运行最糟的一刻，以及同一个模型在十倍学习率上：
 
 @!reference-model-opening
 
 ::: {.d2l-note .warn}
-At ten times the rate the largest attention logit is three times the reference run's, and the mean loss of the next 200 steps is 1.8 nats lower. The loss curve shows a run that trains well. Only the logit column shows a regime that the reference run never enters.
+在十倍速率上，最大注意力 logit 是参考运行的三倍，接下来 200 步的平均损失低 1.8 奈特。损失曲线显示一次训练得很好的运行。只有 logit 那一列显示出参考运行从未进入的一种状态。
 :::
 :::
 
-::: {.slide title="Every Column of the Log Has a Predicted Value"}
-[The idea]{.kicker}
+::: {.slide title="日志的每一列都有一个预言值"}
+[想法]{.kicker}
 
-A departure from the prediction is the part of a log worth reading, and every departure has a mechanism.
+偏离预言是日志里值得读的部分，并且每一次偏离都有一个机制。
 
-| Column | Predicted on paper | Measured |
+| 列 | 纸上预言 | 测得 |
 |---|---|---|
-| parameters $N$ | 138,440,448 | equal to the last parameter |
-| training FLOPs per token $F$ | 1.51 GFLOP at 4,096 tokens | equal (matrix products) |
-| loss at the first step | $\ln V + d\sigma^2/2 = 10.55$ | 10.53 |
-| update RMS, in learning rates | 0.229 if the gradient is noise | 0.17 to 0.22 |
-| largest attention logit | bounded by two weight norms | about 30, not growing |
+| 参数 $N$ | 138,440,448 | 一致到最后一个参数 |
+| 每个词元的训练浮点运算 $F$ | 在 4,096 个词元上 1.51 GFLOP | 相等（矩阵乘积） |
+| 第一步的损失 | $\ln V + d\sigma^2/2 = 10.55$ | 10.53 |
+| 更新 RMS，以学习率计 | 若梯度是噪声则为 0.229 | 0.17 到 0.22 |
+| 最大注意力 logit | 由两个权重范数设界 | 大约 30，不增长 |
 :::
 
-::: {.slide title="The Reference Model: 18 Blocks, Width 768, 4K Window"}
-[The model]{.kicker}
+::: {.slide title="参考模型：18 个块，宽度 768，4K 窗口"}
+[模型]{.kicker}
 
-- A decoder with RMSNorm, rotary positions, SwiGLU and grouped-query attention: 12 query heads of width 64 share 4 key-value heads; tied embedding of 32,768 tokens.
-- `r2` is the reference run, 3.15B tokens. `t1` is the small preset, which trains in minutes and can be run with many seeds and at rates that ruin it.
+- 带 RMSNorm、旋转位置、SwiGLU 和分组查询注意力的解码器：12 个宽度 64 的查询头共享 4 个键值头；32,768 个词元的绑定嵌入。
+- `r2` 是参考运行，31.5 亿个词元。`t1` 是小型预设，几分钟就能训练完，并且可以用许多随机种子、以及会毁掉它的速率来跑。
 
 @!reference-model-presets
 :::
 
-::: {.slide title="Parameters, Counted Term by Term"}
-[First prediction]{.kicker}
+::: {.slide title="参数，逐项计数"}
+[第一项预言]{.kicker}
 
 $$N = L\left(2dHd_h + 2dH_{kv}d_h + 3df + 2d\right) + Vd + d$$
 
-- Per block: query and output projections ($d \times Hd_h$), key and value projections ($d \times H_{kv}d_h$), three SwiGLU matrices ($d \times f$), two gain vectors. No biases.
-- The tied embedding counts once: 18.2% of the model here, a quarter with GPT-2's 50,257 tokens.
+- 每个块：查询和输出投影（$d \times Hd_h$）、键和值投影（$d \times H_{kv}d_h$）、三个 SwiGLU 矩阵（$d \times f$）、两个增益向量。没有偏置。
+- 绑定的嵌入计一次：这里是模型的 18.2%，用 GPT-2 的 50,257 个词元则是四分之一。
 
 @!reference-model-param-count
 :::
 
-::: {.slide title="FLOPs per Token: Matrices Plus Attention Scores"}
-[Second prediction]{.kicker}
+::: {.slide title="每个词元的浮点运算：矩阵加上注意力得分"}
+[第二项预言]{.kicker}
 
 $$F = 6N_{\textrm{mm}} + 12LHd_hT$$
 
-- $6N_{\textrm{mm}}$: a matrix weight costs 2 FLOPs per token forward and 4 backward. The embedding lookup is free; the output layer is the largest single product.
-- $12LHd_hT$: scores and weighted sums over the full $T \times T$ matrix (the convention of PaLM). Counting the causal half would lower $F$ by more than a fifth.
-- At $T = 4{,}096$ the attention scores are 45% of $F$.
+- $6N_{\textrm{mm}}$：一个矩阵权重每个词元前向花费 2 次浮点运算，反向 4 次。嵌入查找免费；输出层是最大的单一乘积。
+- $12LHd_hT$：完整 $T \times T$ 矩阵上的得分和加权和（PaLM 的约定）。只计因果一半会把 $F$ 降低超过五分之一。
+- 在 $T = 4{,}096$ 处，注意力得分是 $F$ 的 45%。
 
 @!reference-model-flops-check
 :::
 
-::: {.slide title="MFU: the Fraction of Peak Arithmetic a Run Uses"}
-[Utilization]{.kicker}
+::: {.slide title="MFU：一次运行所用峰值算术的分数"}
+[利用率]{.kicker}
 
 $$\textrm{MFU} = \frac{(\textrm{tokens per second}) \cdot F}{(\textrm{number of GPUs}) \cdot P}$$
 
-- $P$ is the peak arithmetic rate of one GPU in the number format of the run: 165 TFLOP/s for an RTX 4090 that multiplies in bf16.
-- Same hardware, same code, two models. Small matrix products on short windows run far below peak, and the operations that $F$ leaves out take a larger share. MFU belongs to a model and a machine together.
+- $P$ 是一块 GPU 在这次运行的数字格式下的峰值算术速率：对一块在 bf16 下做乘法的 RTX 4090 是 165 TFLOP/s。
+- 同样的硬件、同样的代码、两个模型。短窗口上的小矩阵乘积远低于峰值运行，并且 $F$ 所排除的运算占更大份额。MFU 属于模型与机器合在一起。
 
-| Run | Model and window | MFU |
+| 运行 | 模型与窗口 | MFU |
 |---|---|---|
-| small preset, one GPU | 25M parameters, 1,024 tokens | 0.19 |
-| reference run, four GPUs | 138M parameters, 4,096 tokens | 0.55 |
+| 小型预设，一块 GPU | 2,500 万参数，1,024 个词元 | 0.19 |
+| 参考运行，四块 GPU | 1.38 亿参数，4,096 个词元 | 0.55 |
 :::
 
-::: {.slide title="The Loss at Initialization Is ln V + dσ²/2"}
-[Third prediction]{.kicker}
+::: {.slide title="初始化时的损失是 ln V + dσ²/2"}
+[第三项预言]{.kicker}
 
-- The output logits are inner products of a unit-RMS vector ($\|\mathbf{h}\|^2 = d$) with embedding rows drawn from $\mathcal{N}(0, \sigma^2)$: independent normal variables with variance $d\sigma^2$.
-- The log of a sum of $V$ such exponentials is close to $\ln V + d\sigma^2/2$, and the target's logit is zero on average.
-- With $\sigma = 0.02$ and $d = 768$: $10.40 + 0.15 = 10.55$.
+- 输出 logit 是单位 RMS 向量（$\|\mathbf{h}\|^2 = d$）与从 $\mathcal{N}(0, \sigma^2)$ 抽取的嵌入行的内积：方差为 $d\sigma^2$ 的独立正态变量。
+- $V$ 个这样的指数之和的对数接近 $\ln V + d\sigma^2/2$，并且目标的 logit 平均为零。
+- 有 $\sigma = 0.02$ 和 $d = 768$：$10.40 + 0.15 = 10.55$。
 
 @!reference-model-init-loss
 
 ::: {.d2l-note}
-A first loss more than 0.1 nats from its prediction is a fault in the initialization or in the loss. One forward pass finds it.
+第一个损失离其预言超过 0.1 奈特，是初始化或损失里的故障。一次前向传播就能找到它。
 :::
 :::
 
-::: {.slide title="Schedule: Warmup, Stable Phase, Decay"}
-[The recipe]{.kicker}
+::: {.slide title="调度：预热、平稳阶段、衰减"}
+[配方]{.kicker}
 
-300 steps of warmup, a peak of $6 \times 10^{-4}$, and a linear decay over the last 900 of 6,000 steps:
+300 步预热，峰值 $6 \times 10^{-4}$，以及 6,000 步里最后 900 步的线性衰减：
 
 @-reference-model-wsd[2-9]
 
 ::: {.d2l-note}
-AdamW with $\beta_2 = 0.95$ and weight decay on the 126 matrices only, gradient clipping at 1.0, z-loss $10^{-4}(\ln Z)^2$. The stable phase does not depend on the length of the run, so a decay can be branched from any state in it.
+AdamW，$\beta_2 = 0.95$，权重衰减只作用在 126 个矩阵上，梯度裁剪在 1.0，z 损失 $10^{-4}(\ln Z)^2$。平稳阶段不依赖于运行的长度，因此衰减可以从其中任何状态分出。
 :::
 :::
 
-::: {.slide title="What the Loop Logs, and How Often"}
-[The log]{.kicker}
+::: {.slide title="循环记录什么，以及多久一次"}
+[日志]{.kicker}
 
-| Column | Every | Purpose |
+| 列 | 每隔 | 目的 |
 |---|---|---|
-| loss, gradient norm *before* clipping, tokens/s, MFU | step | the clipped norm would hide growth |
-| update RMS per kind of module, in learning rates | 50 steps | noise or signal |
-| largest attention logit and attention entropy per block | 50 steps (10 in `r2`) | cause and effect of a collapse |
-| mean $\ln Z$ of the output softmax | 50 steps (10 in `r2`) | drift of the output logits |
-| validation loss | 250 steps | 2M held-out tokens |
-| checkpoints and full states | chosen steps | resume, replay, branch |
+| 损失、裁剪*之前*的梯度范数、每秒词元、MFU | 步 | 被裁剪的范数会藏起增长 |
+| 每一种模块的更新 RMS，以学习率计 | 50 步 | 噪声或信号 |
+| 每个块的最大注意力 logit 和注意力熵 | 50 步（`r2` 里 10） | 坍塌的原因与效果 |
+| 输出 softmax 的平均 $\ln Z$ | 50 步（`r2` 里 10） | 输出 logit 的漂移 |
+| 验证损失 | 250 步 | 200 万个留出词元 |
+| 检查点与完整状态 | 选定的步 | 恢复、重放、分支 |
 :::
 
-::: {.slide title="Two Checks of the Loop on a Toy Model"}
-[Correctness]{.kicker}
+::: {.slide title="玩具模型上对循环的两项检查"}
+[正确性]{.kicker}
 
-- **Accumulation.** One micro-batch of 8 windows and four of 2 must give the same step: the loss is divided by the step's global count of valid targets.
-- **Resume.** A job killed after writing its state at step 20 must continue on the same batches. A schedule that starts again at step zero is the classic silent failure.
+- **累积。** 一个含 8 个窗口的微批量，与四个各含 2 个的，必须给出同一步：损失除以这一步有效目标的全局计数。
+- **恢复。** 一个在第 20 步写下状态之后被杀掉的作业，必须在相同的批量上继续。一个从第零步重新开始的调度，是经典的无声失败。
 
 @!reference-model-loop-checks
 
 @!reference-model-loop-resume
 :::
 
-::: {.slide title="Three Seeds Give the Yardstick: 0.012 Nats"}
-[Noise]{.kicker}
+::: {.slide title="三个随机种子给出尺子：0.012 奈特"}
+[噪声]{.kicker}
 
-The small preset trained three times, each with its own initialization and data order:
+小型预设训练三次，各自有自己的初始化和数据顺序：
 
 @!reference-model-t1-runs
 
 ::: {.d2l-note .rule}
-A difference is *resolved* when its 95% interval excludes zero. Without an interval, a difference that is not several seed spreads is noise. The larger models are held to this spread too, which is an assumption: their own spread is too expensive to measure.
+当一个差别的 95% 区间不含零时，它是*已分辨*的。没有区间时，不是若干种子散布的差别是噪声。更大的模型也被按这一散布要求，这是一项假定：它们自己的散布太贵，测不起。
 :::
 :::
 
-::: {.slide title="The Reference Run: 3.8 Hours and No Event"}
-[The run]{.kicker}
+::: {.slide title="参考运行：3.8 小时，没有事件"}
+[运行]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- 3.15B tokens on four RTX 4090s without a restart; validation loss 3.03, a little under one bit per byte; MFU 0.55.
-- The gradient norm exceeds the clipping threshold only early: 2% of steps are clipped.
-- The largest attention logit rises to a little over 40 in warmup and settles near 30. It does not grow.
-- The worst event: a gradient norm 2.9 times its recent median, in warmup.
+- 四块 RTX 4090 上 31.5 亿个词元，没有重启；验证损失 3.03，略低于每字节一比特；MFU 0.55。
+- 梯度范数只在早期超过裁剪阈值：2% 的步被裁剪。
+- 最大注意力 logit 在预热中升到略高于 40，然后安定在 30 附近。它并不增长。
+- 最糟的事件：一个梯度范数为其近期中位数 2.9 倍，在预热中。
 :::
 
 ::: {.col .fig}
@@ -2639,59 +1726,59 @@ A difference is *resolved* when its 95% interval excludes zero. Without an inter
 :::
 :::
 
-::: {.slide title="Adam's Update of Pure Noise: 0.229 Learning Rates"}
-[Update size]{.kicker}
+::: {.slide title="Adam 对纯噪声的更新：0.229 个学习率"}
+[更新大小]{.kicker}
 
-- Adam divides a running mean of the gradient by the root of a running mean of its square.
-- If the gradient is noise (independent steps, mean zero), the denominator is its standard deviation, and the running mean has $(1-\beta_1)/(1+\beta_1)$ of its variance:
+- Adam 把梯度的运行均值除以它的平方的运行均值的平方根。
+- 若梯度是噪声（独立的步、均值为零），分母是它的标准差，并且运行均值有其方差的 $(1-\beta_1)/(1+\beta_1)$：
 
 $$\textrm{update RMS} = \sqrt{\frac{1-\beta_1}{1+\beta_1}} = 0.229 \textrm{ learning rates for } \beta_1 = 0.9$$
 
-- A gradient that stays the same from step to step gives 1 learning rate. The measured value says how consistent a module's gradient is from step to step.
+- 一个步与步之间保持不变的梯度给出 1 个学习率。测得值说出一个模块的梯度在步与步之间有多一致。
 :::
 
-::: {.slide title="Every Matrix Sits Just Below the Noise Value" layout="tall-output"}
-[Update size, measured]{.kicker}
+::: {.slide title="每个矩阵都刚好坐在噪声值以下" layout="tall-output"}
+[更新大小，测得]{.kicker}
 
 @!reference-model-update-rms
 
 ::: {.d2l-note}
-Stable phase: 0.83 to 0.94 of the noise value (value projection 0.73, still rising). In the decay the update per learning rate rises by 2 to 19%, and the absolute update halves with the learning rate.
+平稳阶段：噪声值的 0.83 到 0.94（值投影 0.73，仍在上升）。在衰减中，每个学习率的更新上升 2% 到 19%，绝对更新随学习率减半。
 :::
 :::
 
-::: {.slide title="Epsilon Headroom: Read √v Before Trusting 1e-8" layout="tall-output"}
-[Adam's epsilon]{.kicker}
+::: {.slide title="Epsilon 余量：在信任 1e-8 之前先读 √v" layout="tall-output"}
+[Adam 的 epsilon]{.kicker}
 
-Adam divides by $\sqrt{\hat v} + \epsilon$. Where $\sqrt{\hat v}$ comes down to $\epsilon$, updates shrink and the loss curve does not say so.
+Adam 除以 $\sqrt{\hat v} + \epsilon$。在 $\sqrt{\hat v}$ 降到 $\epsilon$ 之处，更新缩小，而损失曲线并不说出这一点。
 
 @!reference-model-epsilon-headroom
 
 ::: {.d2l-note}
-The medians are hundreds to thousands of times $10^{-8}$: safe here. An $\epsilon$ at the median, $5 \times 10^{-5}$, halves the update and costs 0.15 nats, which shows the mechanism at an exaggerated value.
+中位数是 $10^{-8}$ 的数百到数千倍：这里安全。在中位数上的 $\epsilon$，$5 \times 10^{-5}$，把更新减半并花费 0.15 奈特，这在一个被夸大的值上显示机制。
 :::
 :::
 
-::: {.slide title="On a Quiet Run an Alarm Rings Once in 20 Tries"}
-[False alarms]{.kicker}
+::: {.slide title="在安静运行上，一个警报在 20 次尝试里响一次"}
+[假警报]{.kicker}
 
-A series has *moved* when its 20-step mean leaves the line fitted to the 200 steps before by three standard errors. The test is applied at the boundaries of the schedule and at 20 quiet steps of the stable phase:
+当一条序列的 20 步均值离开对之前 200 步拟合的线三个标准误时，它就*移动*了。测试在调度的边界上、以及平稳阶段 20 个安静步上施加：
 
 @!reference-model-lead-lag-table
 
 ::: {.d2l-note}
-At the start of the decay nothing moves. At quiet steps every series rings once in 20 tries, as often as on white noise: know the false-alarm rate of an alarm before believing it. Which column warns first can only be asked of a run in trouble.
+在衰减开始时什么都不移动。在安静步上每一条序列在 20 次尝试里响一次，与在白噪声上一样频繁：在相信一个警报之前，先知道它的假警报率。哪一列最先警告，只能对一次陷入麻烦的运行来问。
 :::
 :::
 
-::: {.slide title="Loss and Accuracy Move Together on This Suite"}
-[Checkpoints]{.kicker}
+::: {.slide title="在这个套件上损失与准确率一起移动"}
+[检查点]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Eleven checkpoints on five multiple-choice tasks with all items: HellaSwag 26% to 31% (chance 25%), ARC-Easy 34% to 46%, SciQ 40% to 69%.
-- Winogrande stays within four points of chance, so its column is noise.
-- The decay, steps 5,100 to 6,000, lowers the validation loss by 0.11 nats: nine times the seed spread.
+- 十一个检查点，五项多项选择任务及其全部题目：HellaSwag 26% 到 31%（随机 25%），ARC-Easy 34% 到 46%，SciQ 40% 到 69%。
+- Winogrande 保持在随机的四个百分点之内，因此它的列是噪声。
+- 衰减，第 5,100 到 6,000 步，把验证损失降低 0.11 奈特：种子散布的九倍。
 :::
 
 ::: {.col .fig}
@@ -2700,42 +1787,42 @@ At the start of the decay nothing moves. At quiet steps every series rings once 
 :::
 :::
 
-::: {.slide title="A Point on the Suite Is at the Limit of Resolution"}
-[Adjacent checkpoints]{.kicker}
+::: {.slide title="套件上的一个百分点处在分辨极限"}
+[相邻检查点]{.kicker}
 
-Is the checkpoint at step 6,000 better on the suite than the one at step 5,700? Both answer the same items, so the difference is tested by a paired bootstrap over items:
+第 6,000 步的检查点在套件上是否优于第 5,700 步的那个？二者回答相同的题目，因此差别由对题目的配对自助法来测试：
 
 @!reference-model-adjacent
 
 ::: {.d2l-note}
-The decay as a whole is resolved, and so is the stretch before it. The last 300 steps are not, although the loss says that they helped. Differences of about a point are at the limit of what five tasks can see.
+整个衰减是已分辨的，它之前的那一段也是。最后 300 步不是，尽管损失说它们有帮助。大约一个百分点的差别，处在五项任务所能看见的极限。
 :::
 :::
 
-::: {.slide title="Averaging Recovers Half of the Decay; No Selection Bias"}
-[Averaging and selection]{.kicker}
+::: {.slide title="平均收回衰减的一半；没有选择偏置"}
+[平均与选择]{.kicker}
 
-- **Averaging** the weights of four stable-phase checkpoints removes part of the noise that a high learning rate leaves in them, without a further step:
+- **平均**平稳阶段四个检查点的权重，去掉高学习率留在它们里面的一部分噪声，没有再走一步：
 
 @!reference-model-averaging
 
-- **Selection.** The best of eleven checkpoints is a maximum of noisy scores. Chosen on half the items and scored on the other half, 200 times:
+- **选择。** 十一个检查点里最好的那个，是带噪声得分的最大值。在一半题目上选择、在另一半上打分，200 次：
 
 @!reference-model-selection-bias
 
 ::: {.d2l-note}
-From 3.14 to 3.08 by averaging, to 3.03 by the decay. No measurable selection bias, because the best checkpoint is almost always the last: bias needs candidates that are nearly tied.
+从 3.14 到 3.08 靠平均，到 3.03 靠衰减。没有可测的选择偏置，因为最好的检查点几乎总是最后一个：偏置需要几乎打平的候选。
 :::
 :::
 
-::: {.slide title="One Validation Loss Hides the Kind of Text"}
-[Per-domain bits per byte]{.kicker}
+::: {.slide title="一个验证损失藏起文本的种类"}
+[按领域的每字节比特]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Validation documents grouped by the kind of site, plus a held-out book that is not from the corpus.
-- The five web groups end near one bit per byte and improve in parallel, the decay included.
-- The book costs about 1.7 bits per byte: text unlike the training data stays much harder.
+- 验证文档按站点种类分组，加上一本不来自语料的留出书。
+- 五组网页结束时靠近每字节一比特，并且平行改善，衰减也包括在内。
+- 这本书花费大约每字节 1.7 比特：不像训练数据的文本仍然难得多。
 :::
 
 ::: {.col .fig}
@@ -2744,15 +1831,15 @@ From 3.14 to 3.08 by averaging, to 3.03 by the decay. No measurable selection bi
 :::
 :::
 
-::: {.slide title="The Ladder: Twelve Finished Points from Four Runs"}
-[Branch points]{.kicker}
+::: {.slide title="阶梯：从四次运行得到十二个完毕的点"}
+[分支点]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- A full state in the stable phase is a *branch point*: a decay of any length can start from it.
-- Three smaller models (25M, 54M, 88M) at about 20 tokens per parameter, with branched decays at 10 and 5; the reference run likewise.
-- Ordered by size and by budget; the smallest gap is 0.13 nats, more than ten times the seed spread.
-- Every line ends with the bend of the decay: never compare a stable-phase loss with a finished one.
+- 平稳阶段里的一份完整状态是一个*分支点*：任意长度的衰减都可以从它开始。
+- 三个更小的模型（2,500 万、5,400 万、8,800 万）在大约每个参数 20 个词元上，带 10 和 5 处的分支衰减；参考运行同样。
+- 按大小和按预算排序；最小间隙是 0.13 奈特，超过种子散布的十倍。
+- 每一条线都以衰减的一弯结束：绝不要把平稳阶段的损失与完毕的损失相比较。
 :::
 
 ::: {.col .fig}
@@ -2761,74 +1848,74 @@ From 3.14 to 3.08 by averaging, to 3.03 by the decay. No measurable selection bi
 :::
 :::
 
-::: {.slide title="Attention Logits Are Bounded Only by Weight Norms"}
-[Instabilities]{.kicker}
+::: {.slide title="注意力 logit 只由权重范数设界"}
+[不稳定性]{.kicker}
 
 $$s_{ij} = \frac{\mathbf{x}_i \mathbf{W}_Q \mathbf{W}_K^\top \mathbf{x}_j^\top}{\sqrt{d_h}}, \qquad |s_{ij}| \le \frac{g^2 d\,\|\mathbf{W}_Q\|_2\,\|\mathbf{W}_K\|_2}{\sqrt{d_h}}$$
 
-- Width 256, head width 64, spectral norms 4 and 5: the bound is 640, and a softmax turns a gap of 640 into a weight ratio of $e^{640}$.
-- QK-norm normalizes queries and keys: $|s_{ij}| \le \sqrt{d_h}\,\|\mathbf{g}_q\|_\infty\|\mathbf{g}_k\|_\infty$, whatever the weights.
+- 宽度 256、头宽 64、谱范数 4 和 5：界是 640，而 softmax 把 640 的间隙变成 $e^{640}$ 的权重比。
+- QK-norm 归一化查询和键：$|s_{ij}| \le \sqrt{d_h}\,\|\mathbf{g}_q\|_\infty\|\mathbf{g}_k\|_\infty$，无论权重如何。
 
 @!reference-model-logit-bound
 :::
 
-::: {.slide title="Query and Key Weights Grow Together"}
-[The mechanism]{.kicker}
+::: {.slide title="查询与键权重一起增长"}
+[机制]{.kicker}
 
-- Smallest case: one query weight $a$, one key weight $b$, logit $s = ab$, and $G = \partial\ell/\partial s$. Gradient flow gives $\dot a = -Gb$ and $\dot b = -Ga$.
-- Both squares change at the rate $-2Gab$, so $a^2 - b^2$ is conserved.
-- $\dot s = -G\,(a^2 + b^2)$ with $a^2 + b^2 \ge 2|s|$: the larger the logit, the faster the same gradient moves it.
-- For matrices, $\mathbf{W}_Q^\top\mathbf{W}_Q - \mathbf{W}_K^\top\mathbf{W}_K$ is conserved under gradient flow. AdamW breaks the law and keeps the feedback.
+- 最小情形：一个查询权重 $a$、一个键权重 $b$、logit $s = ab$，以及 $G = \partial\ell/\partial s$。梯度流给出 $\dot a = -Gb$ 和 $\dot b = -Ga$。
+- 两个平方都以速率 $-2Gab$ 改变，因此 $a^2 - b^2$ 被守恒。
+- $\dot s = -G\,(a^2 + b^2)$，其中 $a^2 + b^2 \ge 2|s|$：logit 越大，同一个梯度把它移动得越快。
+- 对矩阵，$\mathbf{W}_Q^\top\mathbf{W}_Q - \mathbf{W}_K^\top\mathbf{W}_K$ 在梯度流下被守恒。AdamW 打破这条定律，并保留反馈。
 
 @!reference-model-conservation
 :::
 
-::: {.slide title="Four Remedies, and Rewinding When They Fail"}
-[Remedies]{.kicker}
+::: {.slide title="四种补救，以及它们失败时的回退"}
+[补救]{.kicker}
 
-A run has *collapsed* when the mean attention entropy of some block is below 0.1 nats: its heads attend to single keys.
+当某个块的平均注意力熵低于 0.1 奈特时，一次运行已经*坍塌*：它的头注意单个键。
 
-| Remedy | What it changes | Limit |
+| 补救 | 它改变什么 | 极限 |
 |---|---|---|
-| QK-norm | normalizes queries and keys; the logit is bounded by construction | part of the architecture |
-| QK-clip | after a step, scales a head's $\mathbf{W}_Q$ and $\mathbf{W}_K$ by $\sqrt{\tau/S}$ if its largest logit $S > \tau$ | sees a sample; no effect under QK-norm |
-| softcap | $s \mapsto c\tanh(s/c)$ before the softmax | the raw logit grows; no gradient pulls it back |
-| z-loss | penalizes $(\ln Z)^2$ of the output softmax | output logits, not attention |
-| rewind | return to an earlier state and skip batches | after the failure |
+| QK-norm | 归一化查询和键；logit 按构造有界 | 架构的一部分 |
+| QK-clip | 一步之后，若一个头的最大 logit $S > \tau$，把它的 $\mathbf{W}_Q$ 和 $\mathbf{W}_K$ 按 $\sqrt{\tau/S}$ 缩放 | 看到一个样本；在 QK-norm 下无效 |
+| 软上限 | softmax 之前 $s \mapsto c\tanh(s/c)$ | 原始 logit 增长；没有梯度把它拉回来 |
+| z 损失 | 惩罚输出 softmax 的 $(\ln Z)^2$ | 输出 logit，不是注意力 |
+| 回退 | 回到更早的状态并跳过批量 | 失败之后 |
 :::
 
-::: {.slide title="Without a Logit Bound, Collapse Begins near 4e-3"}
-[The grid]{.kicker}
+::: {.slide title="没有 logit 界时，坍塌在 4e-3 附近开始"}
+[网格]{.kicker}
 
-Small preset, full schedule: six rates, two seeds, six arms. Dotted: the loss of a bigram model, which has no blocks (left), and $\tau = 30$ (middle).
+小型预设，完整调度：六个速率、两个随机种子、六个实验臂。虚线：一个没有块的二元语法模型的损失（左），以及 $\tau = 30$（中）。
 
 @!reference-model-stable-lr-plot
 
 ::: {.d2l-note .warn}
-From $8 \times 10^{-3}$ the baseline ends 1 to 3 nats above its QK-norm pair with an entropy of zero, with or without gradient clipping. A warmup four times as long holds out one step of the grid longer and fails from $1.6 \times 10^{-2}$.
+从 $8 \times 10^{-3}$ 起，基线结束时高出其 QK-norm 配对 1 到 3 奈特，熵为零，无论有没有梯度裁剪。四倍长的预热多撑网格的一步，并从 $1.6 \times 10^{-2}$ 起失败。
 :::
 :::
 
-::: {.slide title="Sensitivity: 0.12 with QK-Norm, 1.14 Without"}
-[The grid in numbers]{.kicker}
+::: {.slide title="敏感度：有 QK-norm 为 0.12，没有为 1.14"}
+[网格的数字]{.kicker}
 
-Learning-rate sensitivity: the mean over the grid of the final loss minus the best loss of the arm.
+学习率敏感度：网格上最终损失减去该实验臂最佳损失的均值。
 
 @!reference-model-stable-lr-arms
 
 ::: {.d2l-note .warn}
-Gradient clipping (1.10) does not widen the range, and a warmup four times as long (0.90) widens it by one step of the grid. Neither bounds the logit. QK-norm is ahead at every rate tested; the reference model omits it only so that the instability can be studied.
+梯度裁剪（1.10）并不加宽范围，四倍长的预热（0.90）把它加宽网格的一步。二者都不给 logit 设界。QK-norm 在每一个测试速率上都领先；参考模型省略它，只是为了让不稳定性可以被研究。
 :::
 :::
 
-::: {.slide title="A Collapse Shows in the Loss Only as Slow Learning"}
-[Monitors]{.kicker}
+::: {.slide title="坍塌在损失里只显示为缓慢学习"}
+[监视器]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Seven of twelve baseline runs collapsed. All end with a finite loss, four of them above the bigram model (6.47). No run produced a NaN.
-- The loss lies 0.1 nats above the QK-norm pair from step 51, but the same alarm rings at rates that never collapse.
-- The entropy falls to about 0.2 nats within 100 steps and dips below 0.1 at step 360; the largest logit is more than ten times the pair's. These two columns are specific, though one arm lost its entropy and kept its loss.
+- 十二次基线运行里有七次坍塌。全部以有限损失结束，其中四次高于二元语法模型（6.47）。没有一次运行产生 NaN。
+- 损失从第 51 步起高出 QK-norm 配对 0.1 奈特，但同一个警报在从不坍塌的速率上也响。
+- 熵在 100 步内落到大约 0.2 奈特，并在第 360 步跌到 0.1 以下；最大 logit 是配对的十倍以上。这两列是特异的，尽管有一个实验臂丢掉了它的熵并保住了它的损失。
 :::
 
 ::: {.col .fig}
@@ -2837,15 +1924,15 @@ Gradient clipping (1.10) does not widen the range, and a warmup four times as lo
 :::
 :::
 
-::: {.slide title="The Largest Logit Grows with Model Size"}
-[Size transfer]{.kicker}
+::: {.slide title="最大 logit 随模型大小增长"}
+[大小迁移]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Four shapes with 12.6M to 113.3M parameters outside the embedding; 300 steps, four rates, two seeds.
-- Lines fitted to the three smaller shapes; the prediction for the largest was stored before it ran.
-- Slopes near 1. The held-out logits (open markers) lie inside all four 95% intervals, which are wide.
-- A rate tuned on a small model has less margin on a large one.
+- 四种形状，嵌入以外 1,260 万到 1.133 亿个参数；300 步、四个速率、两个随机种子。
+- 线拟合到三个更小的形状；对最大形状的预言在它运行之前就存下来了。
+- 斜率靠近 1。留出的 logit（空心标记）落在全部四个 95% 区间之内，这些区间很宽。
+- 在小模型上调好的速率，在大模型上余量更少。
 :::
 
 ::: {.col .fig}
@@ -2854,15 +1941,15 @@ Gradient clipping (1.10) does not widen the range, and a warmup four times as lo
 :::
 :::
 
-::: {.slide title="Ten Times the Rate: Logit Tenfold, Loss Ahead"}
-[Reference scale]{.kicker}
+::: {.slide title="十倍速率：logit 十倍，损失领先"}
+[参考规模]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- 500 steps at $6 \times 10^{-3}$ with the reference recipe: no failure.
-- The largest logit grows from 43 to about 400. The loss at step 500 is 3.97, ahead of the baseline's 4.18.
-- QK-clip with $\tau = 50$ holds the logit between 50 and 70 at the same loss.
-- 500 steps are not a run. The evidence for collapse is the grid.
+- 用参考配方、以 $6 \times 10^{-3}$ 训练 500 步：没有失败。
+- 最大 logit 从 43 增长到大约 400。第 500 步的损失是 3.97，领先于基线的 4.18。
+- $\tau = 50$ 的 QK-clip 把 logit 保持在 50 到 70 之间，损失相同。
+- 500 步不是一次运行。坍塌的证据是网格。
 :::
 
 ::: {.col .fig}
@@ -2871,14 +1958,14 @@ Gradient clipping (1.10) does not widen the range, and a warmup four times as lo
 :::
 :::
 
-::: {.slide title="One Bad Batch: Adam's Step Ignores Its Size"}
-[Bad batches]{.kicker}
+::: {.slide title="一个坏批量：Adam 的步忽略它的大小"}
+[坏批量]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- After one gradient far above its history, Adam moves every coordinate by $(1-\beta_1)/\sqrt{1-\beta_2}$ learning rates: 0.45 at $\beta_2 = 0.95$, 3.2 at 0.999. An ordinary step is 0.23.
-- Paired replays from one saved state, with and without the bad batch, give the excess loss. Replay floor: 0.0025 nats.
-- Random tokens cost 0.6 nats at the peak ($\beta_2 = 0.95$) and 2 nats (0.999), and are not healed after 100 steps.
+- 在一个远高于其历史的梯度之后，Adam 把每一个坐标移动 $(1-\beta_1)/\sqrt{1-\beta_2}$ 个学习率：$\beta_2 = 0.95$ 时 0.45，0.999 时 3.2。一次普通步是 0.23。
+- 从一份已保存状态出发的配对重放，有和没有坏批量，给出超额损失。重放地板：0.0025 奈特。
+- 随机词元在峰值花费 0.6 奈特（$\beta_2 = 0.95$）和 2 奈特（0.999），并且 100 步之后没有愈合。
 :::
 
 ::: {.col .fig .big}
@@ -2887,69 +1974,69 @@ Gradient clipping (1.10) does not widen the range, and a warmup four times as lo
 :::
 :::
 
-::: {.slide title="Bad Batches, Measured: Count, β2 and Clipping" layout="tall-output"}
-[Bad batches, measured]{.kicker}
+::: {.slide title="坏批量，测得：个数、β2 与裁剪" layout="tall-output"}
+[坏批量，测得]{.kicker}
 
-Each pair reads "without clipping / with clipping at 1.0".
+每一对读作“无裁剪 / 在 1.0 处裁剪”。
 
 @!reference-model-spike-table
 
 ::: {.d2l-note}
-Repeated n-grams cost more the more sequences carry them; one of 64 cannot be detected. Clipping cuts the summed excess in every real case. Its cut of the peak matches the factor by which the gradient was scaled down at $\beta_2 = 0.999$ and falls short of it at 0.95.
+重复的 n 元语法，携带它们的序列越多就越贵；64 条里的一条无法被检测。裁剪在每一个真实情形里切开求和超额。它对峰值的切开，在 $\beta_2 = 0.999$ 上匹配梯度被缩小的因子，在 0.95 上达不到它。
 :::
 :::
 
-::: {.slide title="Clean Data First, Then Diagnosis by Replay"}
-[Bad batches, in practice]{.kicker}
+::: {.slide title="先干净数据，再靠重放诊断"}
+[坏批量，实践中]{.kicker}
 
-OLMo 2 drops documents with 32 or more repetitions of an n-gram of 1 to 13 tokens. On the training windows of the small preset the rule finds one window in 16,000, so a batch of 64 holds a flagged window about once in 250 batches:
+OLMo 2 丢掉含有 1 到 13 个词元的 n 元语法连续重复 32 次或更多的文档。在小型预设的训练窗口上，这条规则在 16,000 个窗口里找到一个，因此一个 64 个窗口的批量大约每 250 个批量持有一个被标出的窗口：
 
 @!reference-model-olmo-2-s-repeated-n-gram-rule
 
-When a loss departs, replay from a saved state, once as it was and once with the suspected batch replaced:
+当一个损失偏离时，从一份已保存状态重放，一次如它本来那样，一次把可疑批量换掉：
 
-| Cause | Signature in replays | Measured |
+| 原因 | 重放中的特征 | 测得 |
 |---|---|---|
-| bad data | the departure goes when another batch takes its place | 8 n-gram sequences of 64: a peak of 4 to 13 times the floor |
-| unstable state | the departure returns with ordinary batches | the grid's baseline from $4 \times 10^{-3}$: collapse with no bad batch |
-| numerics | two replays of the same batches differ | up to 0.0025 nats on this GPU |
+| 坏数据 | 当另一个批量取代它时偏离走了 | 64 条里 8 条 n 元语法序列：峰值为地板的 4 到 13 倍 |
+| 不稳定状态 | 偏离带着普通批量回来 | 网格基线从 $4 \times 10^{-3}$ 起：没有坏批量的坍塌 |
+| 数值 | 相同批量的两次重放不同 | 这块 GPU 上至多 0.0025 奈特 |
 :::
 
-::: {.slide title="What Each Column Read, Healthy and in Failure"}
-[The log, read]{.kicker}
+::: {.slide title="每一列读出什么，健康时与失败时"}
+[日志，读过]{.kicker}
 
-| Column | Healthy run | Failure and its cause |
+| 列 | 健康运行 | 失败及其原因 |
 |---|---|---|
-| loss at the first step | $\ln V + d\sigma^2/2 = 10.55$ | off by more than 0.1: initialization or loss |
-| gradient norm before clipping | flat after warmup, at most 3 times its recent median | several to 30 times the median at one step: a bad batch |
-| update RMS, in learning rates | a little below 0.229 | half of that: $\epsilon$ as large as $\sqrt{\hat v}$ |
-| largest attention logit | a few tens, not growing | hundreds and more: no bound on the logit at this rate |
-| smallest attention entropy | 1.5 nats or more at the preset's rate | below 0.1 nats: collapsed attention |
-| validation loss | the decay adds a last 0.1 nats | 1 to 3 nats behind its pair, finite throughout: collapse |
-| MFU | flat for one model on one machine | dips that no other column shares: the machine |
+| 第一步的损失 | $\ln V + d\sigma^2/2 = 10.55$ | 偏离超过 0.1：初始化或损失 |
+| 裁剪前的梯度范数 | 预热之后平坦，至多其近期中位数的 3 倍 | 一步达到中位数的若干倍到 30 倍：一个坏批量 |
+| 更新 RMS，以学习率计 | 略低于 0.229 | 那的一半：$\epsilon$ 与 $\sqrt{\hat v}$ 一样大 |
+| 最大注意力 logit | 几十，不增长 | 几百及以上：这一速率上没有 logit 界 |
+| 最小注意力熵 | 在预设速率上 1.5 奈特或更多 | 低于 0.1 奈特：坍塌的注意力 |
+| 验证损失 | 衰减再加最后 0.1 奈特 | 落后其配对 1 到 3 奈特，全程有限：坍塌 |
+| MFU | 对一个模型在一台机器上平坦 | 没有其他列共享的凹陷：机器 |
 :::
 
-::: {.slide title="Check: Three Readings of a Log"}
-[Check]{.kicker}
+::: {.slide title="检查：对一份日志的三种读法"}
+[检查]{.kicker}
 
-1. A new model with $V = 50{,}000$, $d = 1{,}024$ and $\sigma = 0.02$ reports a first loss of 11.9. Is it healthy?
-2. In the stable phase a matrix shows an update RMS of 0.11 learning rates. What do you check?
-3. The loss falls smoothly, and block 7 reads an attention entropy of 0.05 nats. What has happened?
+1. 一个新模型，$V = 50{,}000$、$d = 1{,}024$、$\sigma = 0.02$，报告第一个损失 11.9。它健康吗？
+2. 在平稳阶段，一个矩阵显示更新 RMS 为 0.11 个学习率。你检查什么？
+3. 损失平滑下降，而第 7 块读出注意力熵 0.05 奈特。发生了什么？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers.** (1) No: $\ln V + d\sigma^2/2 = 10.82 + 0.20 = 11.02$, and 11.9 is 0.9 nats off. (2) Half the noise value 0.229: read $\sqrt{\hat v}$ against $\epsilon$. (3) The attention of block 7 has collapsed, and the loss shows it only as slower learning: lower the rate or bound the logit with QK-norm or QK-clip.
+**答案。** (1) 不健康：$\ln V + d\sigma^2/2 = 10.82 + 0.20 = 11.02$，而 11.9 偏离 0.9 奈特。(2) 噪声值 0.229 的一半：对照 $\epsilon$ 读 $\sqrt{\hat v}$。(3) 第 7 块的注意力已经坍塌，损失只把它显示为更慢的学习：降低速率，或用 QK-norm 或 QK-clip 给 logit 设界。
 :::
 :::
 
-::: {.slide title="Summary: Columns, Predictions, Failures"}
-[Takeaways]{.kicker}
+::: {.slide title="小结：列、预言、失败"}
+[要点]{.kicker}
 
-| Question | Answer |
+| 问题 | 答案 |
 |---|---|
-| cost of the model | $N = 138{,}440{,}448$; $F = 6N_{\textrm{mm}} + 12LHd_hT$, 1.51 GFLOP; MFU 0.55 |
-| yardstick for noise | seed spread 0.012 nats; resolved means the interval excludes zero |
-| a healthy log | loss from 10.55; updates near 0.229 learning rates; logit about 30; no event |
-| failure at high rates | logit growth and entropy collapse; in the loss only a run that learns slowly, and no NaN |
-| remedies for attention | QK-norm or QK-clip; gradient clipping and a longer warmup do not bound the logit |
-| one bad batch | $\beta_2 = 0.95$, clipping, the n-gram filter; replays to diagnose |
+| 模型的代价 | $N = 138{,}440{,}448$；$F = 6N_{\textrm{mm}} + 12LHd_hT$，1.51 GFLOP；MFU 0.55 |
+| 噪声的尺子 | 种子散布 0.012 奈特；已分辨意味着区间不含零 |
+| 一份健康的日志 | 损失从 10.55 起；更新靠近 0.229 个学习率；logit 大约 30；没有事件 |
+| 高速率上的失败 | logit 增长和熵坍塌；在损失里只是一次学得很慢的运行，并且没有 NaN |
+| 注意力的补救 | QK-norm 或 QK-clip；梯度裁剪和更长的预热不给 logit 设界 |
+| 一个坏批量 | $\beta_2 = 0.95$、裁剪、n 元语法过滤器；用重放来诊断 |
 :::

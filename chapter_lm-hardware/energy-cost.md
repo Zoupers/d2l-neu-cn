@@ -1,36 +1,13 @@
-# Energy, Power and Cost
+# 能量、功率与成本（Energy, Power and Cost）
 :label:`sec_lm_energy_cost`
 
-Every section of this chapter has ended in a time: the milliseconds of a
-decode step, the microseconds of a message, the seconds of an all-reduce.
-Nobody is billed in milliseconds. A training run ends with an invoice or
-with an electricity meter that has turned, and whoever serves a model has to
-know what a million tokens cost before deciding what to charge for them. So
-what does a token cost, in joules and in dollars, and what on a chip decides
-either number?
+本章每一节都以一个时间结束：一次解码步的毫秒、一条消息的微秒、一次全归约的秒。没有人按毫秒开账单。一次训练运行以一张发票或一块已经转过的电表结束，服务一个模型的人也必须在决定向词元收多少钱之前，知道一百万个词元要花多少。那么一个词元以焦耳和以美元计要花多少，芯片上的什么决定这两个数字？
 
-The conversion is a division, and it is the same division twice. A chip
-draws a certain number of joules per second and costs a certain number of
-dollars per hour, and it does both whether or not it has anything useful to
-do. In the same second or hour it produces some number of tokens. The energy
-of a token is therefore the power of the chip divided by its token rate, and
-the price of a token is the price of a chip-hour divided by the tokens of
-that hour. A chip is paid for by the hour and used by the token.
+换算是一次除法，并且是同一道除法做两遍。一块芯片每秒抽取若干焦耳，每小时花费若干美元，无论它有没有有用的事可做，两者都发生。在同一秒或同一小时里，它产出若干词元。因此一个词元的能量是芯片的功率除以它的词元速率，一个词元的价格是一个芯片小时的价格除以那一小时的词元。芯片按小时付钱，按词元使用。
 
-Consider a card that answers a single user. In
-:numref:`sec_lm_workload_hardware` such a card read all of its weights for
-every token and left its arithmetic units nearly idle. Sixteen users could
-have shared each of those reads. Nothing about the chip would have changed,
-and every token would have cost a fraction of what it did. How busy a chip
-is therefore decides the cost of a token before the choice of chip, its
-clock or its price does.
+考虑一张回答单个用户的卡。在 :numref:`sec_lm_workload_hardware` 里，这样一张卡为每一个词元读它的全部权重，并让它的算术单元几乎闲着。十六位用户本可以共享那些读取中的每一次。芯片的任何东西都不会改变，每一个词元都会花费它当时所花的一小部分。因此芯片有多忙，在芯片的选择、它的时钟或它的价格之前，就决定了一个词元的成本。
 
-The two numerators need study as well. :numref:`subsec_hw-energy` counted
-picojoules per operation and per byte. Here we measure the watts of a whole
-card, find that they depend on its clock, and ask what a power cap and a
-lower clock do to training and to decode. We then measure the joules of a
-token, and at the end we compute its price and the utilization above which
-owning a chip is cheaper than renting one.
+两个分子也需要研究。:numref:`subsec_hw-energy` 数过每次运算和每字节的皮焦耳。这里我们测量一整张卡的瓦数，发现它们取决于它的时钟，并问功率上限和更低的时钟对训练和解码做什么。然后我们测量一个词元的焦耳，最后计算它的价格，以及高于哪一个利用率时，拥有一块芯片比租用一块更便宜。
 
 ```{.python .input #energy-cost-imports}
 %%tab pytorch
@@ -48,66 +25,26 @@ import collections
 import pandas as pd
 ```
 
-## The Power of a Chip
+## 一块芯片的功率（The Power of a Chip）
 :label:`subsec_lm_hw_power`
 
-What does a chip spend its watts on? One part is drawn whether or not
-anything is computed: transistors leak, memory holds its contents and fans
-turn. This is the *static* power $P_s$. We shall treat it as a constant,
-which is a simplification, since leakage itself falls with the voltage. The
-other part is *dynamic*. Every time a gate switches, a charge proportional
-to the supply voltage $V$ moves through that voltage, which takes an energy
-proportional to $V^2$, and gates switch at the rate of the clock $f$.
-Dynamic power is therefore proportional to $V^2 f$. (The voltage regulators
-of a board lose a share of whatever passes through them, which adds to both
-parts.)
+一块芯片把瓦花在什么上？一部分无论是否计算什么都被抽取：晶体管漏电，内存保持它的内容，风扇转动。这是*静态*功率 $P_s$。我们将把它当作常数，这是一种简化，因为漏电本身随电压下降。另一部分是*动态*的。每当一个门开关，与供电电压 $V$ 成正比的电荷穿过那个电压，这花费与 $V^2$ 成正比的能量，并且门以时钟 $f$ 的速率开关。因此动态功率与 $V^2 f$ 成正比。（一块板的电压调节器损失穿过它们的东西的一份，这加到两部分上。）
 
-Voltage and clock are not independent. A circuit switches faster at a higher
-voltage, and to a first approximation the highest clock that it sustains is
-proportional to its voltage. A chip that lowers its clock may thus lower its
-voltage too, which is called *dynamic voltage and frequency scaling*. If the
-voltage follows the clock, the dynamic power grows as the cube of the clock,
-and the power of the chip is
+电压和时钟并不独立。电路在更高电压下开关得更快，作为一阶近似，它能维持的最高时钟与它的电压成正比。因此降低时钟的芯片也可能降低它的电压，这称为*动态电压与频率缩放*（dynamic voltage and frequency scaling）。若电压跟随时钟，动态功率按时钟的立方增长，芯片的功率是
 
 $$
 P(f) \;=\; P_s + k f^3
 $$
 :eqlabel:`eq_lm_hw_power_model`
 
-with a constant $k$ in watts per GHz cubed. The cube is the reason why the
-last few hundred megahertz of a chip cost so many watts. A word on the
-letter: in this section $P$ is a power in watts, as physics and our outputs
-write it, and the peak FLOP rate, which the rest of the chapter calls $P$,
-is written $P_\textrm{peak}$.
-<!-- Figure slot: fig_lm_hw_power_model: static plus cubic dynamic power against the clock, the power limit as a horizontal line, and the work per joule with its maximum at f* -->
+常数 $k$ 以每 GHz 立方的瓦计。立方是一块芯片最后几百兆赫兹要花那么多瓦的原因。关于字母的一句话：在本节里 $P$ 是以瓦计的功率，正如物理和我们的输出所写，本章其余部分称为 $P$ 的峰值 FLOP 速率写成 $P_\textrm{peak}$。
+<!-- 图位：fig_lm_hw_power_model：静态功率加上立方动态功率对照时钟，功率极限作为一条水平线，以及每焦耳的工作及其在 f* 处的最大值 -->
 
-A datasheet does not state what a chip draws. It states a *thermal design
-power* (TDP), the heat that the cooling must be able to carry away, and the
-board enforces a limit with a power limiter that lowers clock and voltage
-when a load would exceed it. Our measurements run on the box, as this
-chapter calls the PCIe server with four RTX 4090 cards on which this book is
-built (:numref:`fig_pcie_topology`). On its cards the limit is a setting:
-450 W by default, movable between 150 and 510 W
-(:numref:`subsec_lm_hw_measure`). What a card draws under a given load is a
-question for a measurement.
+规格表不写一块芯片抽取什么。它写一个*热设计功耗*（thermal design power, TDP），冷却必须能够带走的热，板用一个功率限制器强制一项极限，当负载会超过它时降低时钟和电压。我们的测量在这台机器上跑，本章这样称呼构建本书的那台带四张 RTX 4090 卡的 PCIe 服务器（:numref:`fig_pcie_topology`）。在它的卡上，极限是一项设置：默认 450 W，可在 150 到 510 W 之间移动（:numref:`subsec_lm_hw_measure`）。一张卡在给定负载下抽取什么，是测量的问题。
 
-The card reports its own power through NVML, the library behind
-`nvidia-smi`. On this generation of cards the reading `power.draw` is an
-average over the last second, so we let each workload run for two seconds
-before a window starts, and then sample ten times per second for ten
-seconds. With the power we record the clock of the streaming multiprocessors
-(SMs), the units that execute a kernel (:numref:`subsec_hw-gpu`), and the
-reason, if any, for which the card reduced it. As in the earlier sections,
-the table shows a recorded run on the box, and the last line of the output
-is a live check on your GPU, from which we conclude nothing.
+卡经 NVML 报告它自己的功率，那是 `nvidia-smi` 背后的库。在这一代卡上，读数 `power.draw` 是过去一秒的平均，因此我们让每一项工作负载在窗口开始之前跑两秒，然后每秒采样十次、持续十秒。连同功率，我们记录流式多处理器（SM）的时钟，即执行计算核的那些单元（:numref:`subsec_hw-gpu`），以及卡降低它的原因，若有的话。正如前面各节，表展示这台机器上的一次记录运行，输出的最后一行是你的 GPU 上的现场核对，我们不从中得出结论。
 
-We look at three loads. In the first, a process has opened a CUDA context
-and computes nothing. In the second, Qwen3-0.6B decodes for one user over a
-cache of 512 tokens. The third is the product of two bf16 matrices with
-8,192 rows and columns, the one large operation that reached 97% of the
-datasheet peak in :numref:`sec_lm_accelerator_design`. Before you read the
-output, make a guess: how far below its limit does a card sit while it
-serves one user?
+我们看三种负载。第一种里，一个进程打开了 CUDA 上下文并且什么也不计算。第二种里，Qwen3-0.6B 在 512 个词元的缓存上为一位用户解码。第三种是两个各有 8,192 行和列的 bf16 矩阵的乘积，那是在 :numref:`sec_lm_accelerator_design` 里达到规格表峰值 97% 的那一项大运算。在你读输出之前，先猜一猜：一张卡在服务一位用户时，坐在它的极限之下多远？
 
 ```{.python .input #energy-cost-idle-and-peak}
 %%tab pytorch
@@ -121,41 +58,22 @@ assert peak.sm_mhz < light.sm_mhz  # E1: clocked below the light load
 assert light.power_w < 0.6 * peak.power_w  # E1: decode draws far less
 ```
 
-With a context open and nothing to do, the card draws 64 W. Decoding for one
-user it draws 193 W, less than half of its limit. Only the matrix product
-reaches the limit, at 448 W of 450, seven times the idle draw. A TDP is a
-limit and says little about the draw, and an energy bill computed from it is
-too high for every load but the heaviest.
+上下文打开、无事可做时，卡抽取 64 W。为一位用户解码时它抽取 193 W，不到它极限的一半。只有矩阵乘积到达极限，450 里的 448 W，是空闲抽取的七倍。TDP 是一项极限，对抽取说得很少，从它算出的电费对除最重以外的每一种负载都偏高。
 
-The last two columns show the limiter at work. During the product the card
-reports "SW power cap", the driver's name for the reason its clock was
-reduced, and it runs at 2,505 MHz. Under the light decode load it held 2,760
-MHz. The limiter thus took 255 MHz from the one load that could have used
-them. :numref:`sec_lm_accelerator_design` warned that a rate without its
-clock and its power is half a measurement. The reason is that under a heavy
-load the power limit chooses the clock.
+最后两列显示限制器在工作。乘积期间卡报告 “SW power cap”，驱动程序给它降低时钟的原因所起的名字，并且它跑在 2,505 MHz。在轻的解码负载下它保持 2,760 MHz。限制器于是从本可以使用它们的那一种负载拿走 255 MHz。:numref:`sec_lm_accelerator_design` 警告过，没有时钟和功率的速率是半次测量。原因是在重负载下，功率极限选择时钟。
 
-### The Energy-Optimal Clock
+### 能量最优时钟（The Energy-Optimal Clock）
 :label:`subsec_lm_hw_dvfs`
 
-The limiter lowers the clock to keep the card within a limit. We may ask a
-question that it does not ask: at which clock does a chip do the most work
-per joule?
+限制器降低时钟，好让卡留在一项极限以内。我们可以问一个它不问的问题：在哪一个时钟上，一块芯片每焦耳做最多的工作？
 
-Let us start with the simplest case, a kernel that is compute-bound, so that
-its rate is proportional to the clock. The energy that it spends per unit of
-work is then proportional to
+让我们从最简单的情形开始，一个计算受限的计算核，于是它的速率与时钟成正比。它每单位工作所花的能量于是与
 
 $$
 \frac{P(f)}{f} \;=\; \frac{P_s}{f} + k f^2 .
 $$
 
-The two terms pull in opposite directions. Static power is drawn for as long
-as the work takes, so its share of each operation shrinks as the clock
-rises, which is an argument for hurrying. The dynamic energy of each
-operation grows as the square of the clock, which is an argument for
-patience. Setting the derivative $-P_s / f^2 + 2 k f$ to zero gives the
-clock of least energy,
+成正比。两项朝相反方向拉。静态功率在工作所花的全部时间里被抽取，因此它在每一次运算里的份额随时钟升高而缩小，这是催促的理由。每一次运算的动态能量按时钟的平方增长，这是耐心的理由。令导数 $-P_s / f^2 + 2 k f$ 为零，给出能量最少的时钟，
 
 $$
 f^* \;=\; \left(\frac{P_s}{2k}\right)^{1/3},
@@ -163,30 +81,13 @@ f^* \;=\; \left(\frac{P_s}{2k}\right)^{1/3},
 $$
 :eqlabel:`eq_lm_hw_f_star`
 
-At the energy-optimal clock the dynamic power is half of the static power. A
-chip with a large static draw should run fast, and a chip that leaked
-nothing should crawl.
+在能量最优时钟上，动态功率是静态功率的一半。静态抽取大的芯片应当跑得快，什么也不漏的芯片应当爬行。
 
-A numerical case shows the sizes involved. Its numbers are invented for the
-purpose and are those of no card. Suppose that a chip draws 80 W of static
-power and 300 W in total at its top clock of 1.4 GHz. Then
-$k = 220 / 1.4^3 = 80$ W/GHz$^3$ and $f^* = (80 / 160)^{1/3} = 0.79$ GHz,
-where the chip draws 120 W. It works at 57% of its top rate on 40% of the
-power, which is 1.4 times the work per joule. A job that can wait saves
-almost 30% of its energy.
+一个数值情形显示所涉及的尺寸。它的数字是为此编造的，不属于任何卡。假定一块芯片抽取 80 W 的静态功率，并在它 1.4 GHz 的最高时钟上总共抽取 300 W。那么 $k = 220 / 1.4^3 = 80$ W/GHz$^3$，并且 $f^* = (80 / 160)^{1/3} = 0.79$ GHz，那里芯片抽取 120 W。它以最高速率的 57%、功率的 40% 工作，这是每焦耳工作的 1.4 倍。可以等待的作业节省几乎 30% 的能量。
 
-A step that is not compute-bound changes the argument. If memory bandwidth
-alone bounded a step, its duration would not depend on the clock of the SMs
-at all, and every reduction of that clock would save energy at no cost in
-time, until the clock itself became the bottleneck. Real steps lie between
-the two extremes, and below we shall see where two of ours lie.
+不是计算受限的一步改变这个论证。若单是内存带宽约束一步，它的持续时间将完全不依赖 SM 的时钟，每一次降低那个时钟都会节省能量而不花费时间，直到时钟本身成为瓶颈。真实的步落在两个极端之间，下面我们将看见我们的两步落在哪里。
 
-To test :eqref:`eq_lm_hw_power_model` we need the power of one kernel at
-several clocks. `dvfs_fit` takes such a sweep. The model is linear in its
-two unknowns $P_s$ and $k$, with regressors 1 and $f^3$, so the fit is
-ordinary least squares. The function also returns what the fit will be
-judged against: the clock with the least measured energy per FLOP and the
-clock, if any, at which the measured power curve steepens.
+要检验 :eqref:`eq_lm_hw_power_model`，我们需要一个计算核在若干时钟上的功率。`dvfs_fit` 取这样一次扫描。模型对它的两个未知量 $P_s$ 和 $k$ 是线性的，回归量是 1 和 $f^3$，因此拟合是普通最小二乘。函数还返回拟合将被对照来评判的东西：每 FLOP 测得能量最少的时钟，以及测得功率曲线变陡的时钟，若有的话。
 
 ```{.python .input #energy-cost-dvfs-fit-def}
 %%tab pytorch
@@ -227,15 +128,7 @@ def dvfs_fit(log):  #@save
                    log.attrs.get('source', ''), log.attrs.get('a100'))
 ```
 
-Holding a clock fixed means locking it: `nvidia-smi -lgc f,f` sets the
-lowest and the highest clock that the card may choose to the same value. The
-command needs administrator rights, and a locked clock stays locked until
-somebody resets it, so no cell of this book locks one. The cell below reads
-a recorded sweep of one card of the box. It has nine locks from 600 to 3,000
-MHz in steps of 300 MHz, and at each lock a 10-second window of the matrix
-product, repeated in three processes. Expect a single minimum of the energy
-per FLOP, as derived, and look for how far below the card's usual clock it
-lies.
+把时钟固定意味着锁定它：`nvidia-smi -lgc f,f` 把卡可以选择的最低和最高时钟设成同一个值。命令需要管理员权限，被锁定的时钟一直锁定直到有人重置它，因此本书没有单元格锁定一个。下面的单元格读这台机器一张卡的一次记录扫描。它有从 600 到 3,000 MHz、步长 300 MHz 的九次锁定，每一次锁定上矩阵乘积的一个 10 秒窗口，在三个进程里重复。预期每 FLOP 能量有单一的最小值，正如所推，并看它落在卡平常时钟之下多远。
 
 ```{.python .input #energy-cost-dvfs}
 %%tab pytorch
@@ -247,79 +140,20 @@ knee = abs(fit.f_knee - fit.f_min) < fit.step / 2  # least energy at the knee
 assert near or knee or (fit.edge and fit.f_star <= fit.f_min + fit.step)  # E4
 ```
 
-The fit returns a static power of 168 W and $k = 16.2$ W/GHz$^3$, hence
-$f^* = 1.73$ GHz, where the model draws 252 W. The measurement disagrees.
-The least energy per FLOP is at the 2.10 GHz lock, more than one step of the
-sweep above $f^*$. The model misses, and the plot shows how. Up to 2.1 GHz
-the measured power (circles) rises along a straight line. Above that clock
-it rises 1.8 times as steeply, and we call this bend the *knee* of the power
-curve. The cubic, which has to pass through both parts, lies above the
-lowest point and below those in the middle, and it puts its optimum (the
-dotted line) where the data are still straight.
+拟合返回 168 W 的静态功率和 $k = 16.2$ W/GHz$^3$，因此 $f^* = 1.73$ GHz，那里模型抽取 252 W。测量不同意。每 FLOP 最少能量在 2.10 GHz 的锁定上，比 $f^*$ 高出扫描的一步以上。模型错过了，图显示如何错过。到 2.1 GHz，测得功率（圆点）沿一条直线上升。高于那个时钟它上升得陡 1.8 倍，我们把这个弯称为功率曲线的*拐点*（knee）。必须穿过两部分的立方，落在最低点之上、中间那些点之下，并把它的最优（虚线）放在数据仍然是直的地方。
 
-The cubic law rests on a bold assumption: that the voltage follows the clock
-all the way down. No circuit permits that. Below some voltage a circuit
-stops working, and a chip whose voltage has reached this floor can lower
-only its clock. Its dynamic power is then proportional to $f$, its total
-power is $P_0 + a f$ with two constants $P_0$ and $a$, and its energy per
-unit of work, proportional to $P_0 / f + a$, falls with every increase of
-the clock. On a voltage floor, faster is more efficient. This holds up to
-the clock at which the voltage has to rise, where the cube sets in and the
-energy per unit of work turns upward. The minimum sits at the knee between
-the two regimes. Our power curve has this shape, and its least energy is at
-its knee, as the third line of the output says. We did not measure the
-voltage, however. The voltage floor is a reading that is consistent with the
-power curve, and no more than that.
+立方律建立在一个大胆的假定上：电压一路向下跟随时钟。没有电路允许这一点。低于某个电压，电路停止工作，电压已经到达这个底的芯片只能降低它的时钟。它的动态功率于是与 $f$ 成正比，它的总功率是带两个常数 $P_0$ 和 $a$ 的 $P_0 + a f$，它每单位工作的能量，与 $P_0 / f + a$ 成正比，随时钟的每一次升高而下降。在电压底上，更快更高效。这一点一直成立到电压必须升高的那个时钟，那里立方开始起作用，每单位工作的能量转向上升。最小值坐在两种体制之间的拐点上。我们的功率曲线有这个形状，它的最少能量在它的拐点上，正如输出的第三行所说。然而我们没有测量电压。电压底是一种与功率曲线一致的读法，仅此而已。
 
-The same shape accounts for a number that should have made us uneasy. The
-fit puts the static power at 168 W, and the idle card drew 64 W. This 168 W
-is the value of the cubic at a clock of zero, where nothing was measured. A
-cubic is nearly flat at low clocks, so it arrives there at about the power
-of the lowest locks, whereas a straight line through the lower points keeps
-falling and ends far below. The $P_s$ of the fit is a parameter of the
-loaded card: it holds whatever the card draws under the product that does
-not grow as the cube of the clock. It is no measurement of a card at rest.
+同样的形状解释了一个本应让我们不安的数字。拟合把静态功率放在 168 W，空闲的卡抽取 64 W。这 168 W 是立方在时钟为零处的值，那里什么也没有被测量。立方在低时钟处几乎是平的，因此它到达那里时大约是最低几次锁定的功率，而穿过较低点的一条直线继续下降，结束在远低于那里。拟合的 $P_s$ 是加载的卡的一个参数：它持有卡在乘积下所抽取的、不按时钟立方增长的任何东西。它不是对静止的卡的测量。
 
-Two lines of the output concern the instrument. The locks at 2.70 and 3.00
-GHz both ran at 2.56 GHz, because the product reaches the power limit before
-it reaches either clock. A lock is an upper bound, and a power limit can
-undercut it. And at the lowest lock the card reported 600 MHz while the rate
-of the product was that of about 0.74 GHz, so the fit leaves this lock out.
-A reported clock is a measurement as well, and where it disagreed with the
-arithmetic we believed the arithmetic.
+输出的两行关乎仪器。2.70 和 3.00 GHz 的锁定都跑在 2.56 GHz，因为乘积在到达任一时钟之前就到达功率极限。锁定是一个上界，功率极限可以压过它。并且在最低锁定上，卡报告 600 MHz，而乘积的速率是大约 0.74 GHz 的速率，因此拟合把这次锁定排除在外。报告的时钟也是一次测量，在它与算术不一致的地方，我们相信算术。
 
-How much is at stake? The squares in the plot give the measured work per
-joule. At the 2.10 GHz lock the card does nearly a fifth more work per joule
-than at the top of the sweep, at about four fifths of the rate, and from 1.5
-to 2.4 GHz the curve is almost flat. The invented chip above gained 40%.
-This card is run much closer to its optimum, and its optimum is broad. The
-exact clock matters little. What matters is to know on which side of the
-knee a load runs.
+利害有多大？图里的方块给出测得的每焦耳工作。在 2.10 GHz 的锁定上，卡每焦耳做的工作比扫描顶端几乎多五分之一，速率大约是五分之四，并且从 1.5 到 2.4 GHz 曲线几乎是平的。上面编造的芯片赢了 40%。这张卡跑得离它的最优近得多，它的最优很宽。精确的时钟几乎不要紧。要紧的是知道一种负载跑在拐点的哪一侧。
 
-The last line of the output says that this sweep has not been run on a
-data-center card (C-T2 is the code of that planned run, on one A100 PCIe
-card with 40 GB). Our reading of the curve says what to look for there, and
-it can fail. If a voltage floor lies within the sweep of the A100, its power
-curve will bend as ours did, and its least energy per FLOP will lie at the
-bend, wherever a cubic fit puts $f^*$. If its voltage follows the clock
-throughout, the curve will show no knee, and $f^*$ will lie within one step
-of the measured minimum. A knee with the minimum elsewhere would refute the
-reading, and so would a smooth curve whose minimum the cubic misses by more
-than a step. The sweep on that card has eight locks from 360 to 1,410 MHz,
-150 MHz apart. Until it has been run, nothing in this section is a statement
-about an A100.
+输出的最后一行说这次扫描尚未在数据中心卡上跑过（C-T2 是那次计划运行的代码，在一张 40 GB 的 A100 PCIe 卡上）。我们对曲线的读法说出在那里该找什么，并且它可以失败。若电压底落在 A100 的扫描以内，它的功率曲线将像我们的那样弯曲，它每 FLOP 的最少能量将落在弯处，无论立方拟合把 $f^*$ 放在哪里。若它的电压全程跟随时钟，曲线将没有拐点，$f^*$ 将落在测得最小值的一步以内。最小值在别处的拐点会驳斥这种读法，一条光滑曲线、立方把最小值错过一步以上也会。那张卡上的扫描有从 360 到 1,410 MHz、相隔 150 MHz 的八次锁定。在它被跑过之前，本节没有任何东西是关于 A100 的陈述。
 <!-- campaign: lm-hw-a100-clocksweep-v1 -->
 
-The sweep itself is a short function, and we show it because the order of
-its steps is the method: lock, measure, and restore the default clocks in a
-`finally` clause, whatever happened in between. A clock left locked by a
-script that crashed is a poor present for the next user of the machine. The
-helper `hw_smi_card` wraps `nvidia-smi` for one card and checks, before it
-locks, that no other user's process runs there. The helpers behind
-`_sweep_rows`, which take the windows, keep watching: if such a process
-appears while the clock is locked, the clock is reset at once and the window
-is measured again later. Where the driver refuses the lock, the function
-raises a `PermissionError` and changes nothing.
+扫描本身是一个短函数，我们展示它，因为它各步的次序就是方法：锁定、测量，并在 `finally` 子句里恢复默认时钟，无论中间发生了什么。被崩溃的脚本留下锁定的时钟，是给机器下一位用户的一份糟糕礼物。辅助函数 `hw_smi_card` 为一张卡包装 `nvidia-smi`，并在锁定之前检查那里没有其他用户的进程在跑。`_sweep_rows` 背后取窗口的辅助函数继续监视：若这样一个进程在时钟被锁定时出现，时钟立刻被重置，窗口稍后重新测量。在驱动程序拒绝锁定的地方，函数抛出 `PermissionError` 并且什么也不改。
 
 ```{.python .input #energy-cost-clock-sweep-def}
 %%tab pytorch
@@ -340,64 +174,27 @@ def hw_clock_sweep(clocks, workloads, device=0):  #@save
     return pd.DataFrame(rows)
 ```
 
-### Clock Locks and Power Caps
+### 时钟锁定与功率上限（Clock Locks and Power Caps）
 :label:`subsec_lm_hw_caps`
 
-There are two ways to make a card draw less. A *clock lock* fixes the clock,
-as in the sweep. A *power cap* lowers the power limit, with
-`nvidia-smi -pl`, and leaves the choice of clock to the limiter. Do the two
-cost the same? The sweep ran two more workloads to find out. One is a
-training step of 8,192 tokens on the reference model of
-:numref:`sec_lm_reference_model`, a decoder with 138 million parameters. The
-other is the decode step of Qwen3-0.6B for a single user that we met in the
-first table.
+有两种办法让一张卡抽取更少。*时钟锁定*（clock lock）固定时钟，正如扫描里那样。*功率上限*（power cap）用 `nvidia-smi -pl` 降低功率极限，并把时钟的选择留给限制器。两者花费相同吗？扫描又跑了两项工作负载来弄清。一项是 :numref:`sec_lm_reference_model` 参考模型上 8,192 个词元的训练步，一个有 1.38 亿参数的解码器。另一项是我们在第一张表里遇见的、Qwen3-0.6B 为单个用户的解码步。
 
-What should a lock do to them? The derivation said that a step that memory
-bandwidth alone bounds would not notice the clock, and the decode step is
-our candidate. It is not a pure read of weights, however. Reading the 1.2 GB
-of weights of Qwen3-0.6B takes about 1.3 ms at the copy rate of this card,
-about 920 GB/s (:numref:`sec_lm_workload_hardware`), and the steps of so
-small a model consist largely of many small kernels besides. We should
-therefore not expect the decode step to ignore the clock. At most it may
-mind the clock less than training does.
+锁定应当对它们做什么？推导说单是内存带宽约束的一步不会注意时钟，解码步是我们的候选。然而它不是对权重的一次纯读取。读取 Qwen3-0.6B 的 1.2 GB 权重，以这张卡的复制速率大约 920 GB/s，要大约 1.3 ms（:numref:`sec_lm_workload_hardware`），并且这么小的模型的步主要由许多小计算核组成。因此我们不应当预期解码步忽略时钟。至多它可能比训练更少在意时钟。
 
-The first table lists the locks from the top down. For each workload it
-gives the time of a step and its ratio "x" to the time at the default
-clocks, together with a noise level. A ratio that differs from one by less
-than the noise means nothing.
+第一张表从上到下列出锁定。对每一项工作负载，它给出一步的时间以及它相对默认时钟时间的比 “x”，连同一个噪声水平。与一相差少于噪声的比什么也不意味。
 
 ```{.python .input #energy-cost-clock-effect}
 %%tab pytorch
 effect = d2l.clock_effect(sweep, caps=False)  # against the default clocks
 ```
 
-Every lowered lock slows both workloads, and by nearly the same factor: 1.02
-and 1.03 at 2,700 MHz, 1.17 and 1.19 at 2,100 MHz, 2.1 and 2.0 at 900 MHz.
-(The last row of the table, the 600 MHz lock, is the one that the card
-misreported. It ran at about 740 MHz.)
+每一次降低的锁定都让两项工作负载变慢，并且几乎以同样的因子：2,700 MHz 上 1.02 和 1.03，2,100 MHz 上 1.17 和 1.19，900 MHz 上 2.1 和 2.0。（表的最后一行，600 MHz 的锁定，是卡误报的那一次。它跑在大约 740 MHz。）
 
-Neither step follows the clock all the way. At 900 MHz, a third of the clock
-that either load runs at by default, both take about twice as long and not
-three times as long. A good part of each step waits for something other than
-the SMs.
+两步都没有一路跟随时钟。在 900 MHz，任一负载默认所跑时钟的三分之一，两者都大约要两倍那么久而不是三倍。每一步的相当一部分在等 SM 以外的东西。
 
-The decode step, for its part, slows as much as the training step, and not
-less. It takes 3.4 ms at the default clocks, so the read of its weights is
-less than two fifths of it, and that share does not set it apart: the two
-steps evidently contain about the same share of work that follows the
-clock. The sweep thus has no step that memory bandwidth alone bounds, and
-that half of the derivation is not tested by it. Qwen3-8B at batch one would
-be a fair test, since reading its weights is most of its step. We expect a
-moderate lock to slow it much less than it slows training, down to the clock
-below which the SMs can no longer keep the memory busy, and an exercise
-invites readers who may lock clocks to check.
+就解码步而言，它变慢得与训练步一样多，而不是更少。它在默认时钟上要 3.4 ms，因此它权重的读取不到它的五分之二，那一份并不把它区分开：两步显然含有大约同样份额的跟随时钟的工作。因此扫描没有单是内存带宽约束的一步，推导的那一半没有被它检验。批量为一的 Qwen3-8B 会是一次公平的检验，因为读取它的权重是它那一步的大部分。我们预期一次适度的锁定让它变慢得远少于让训练变慢，直到 SM 再也无法让内存忙碌的那个时钟以下，一道练习邀请可以锁定时钟的读者去核对。
 
-The second table repeats the comparison under power caps, with the clocks
-left to the card. If a cap is only a limit, a load that draws less than the
-cap should not notice it. The ratios are taken against the table's own first
-row, the default limit of 450 W as measured together with the caps, because
-between two sessions of the sweep the step time of one setting drifted by a
-few tenths of a percent, which is more than the noise of the decode step.
+第二张表在功率上限下重复比较，时钟留给卡。若上限只是一项极限，抽取少于上限的负载不应当注意到它。比相对表自己的第一行来取，即与上限一起测得的 450 W 默认极限，因为在扫描的两个会话之间，一种设置的步时间漂移了千分之几，多于解码步的噪声。
 
 ```{.python .input #energy-cost-cap-effect}
 %%tab pytorch
@@ -407,61 +204,25 @@ row = caps.set_index('cap W').loc[floor] if floor else None
 assert floor is None or row['train x'] - 1 > row['train noise']  # E5
 ```
 
-Down to a cap of 225 W the decode step does not change. It draws about 190
-W, and a limit above the draw has nothing to limit. At 150 W it slows by 6%.
-The training step, which draws 357 W without a cap, is untouched at 375 W,
-takes 4% longer at 300 W and 21% longer at 225 W, and twice as long at 150
-W. A cap is a limit and a lock is a setting. A cap slows only the workloads
-that reach it, while a lock slowed both of ours. Consider a machine that
-trains at night and serves by day. A lock at 2,100 MHz and a cap of 225 W
-cost its training step about the same, a sixth to a fifth more time. The
-lock makes the decode step of the day a fifth longer as well, and the cap
-leaves it as it was.
+直到 225 W 的上限，解码步都不改变。它抽取大约 190 W，高于抽取的极限没有什么可限制。在 150 W 它变慢 6%。训练步在没有上限时抽取 357 W，在 375 W 不受触动，在 300 W 多花 4% 的时间，在 225 W 多花 21%，在 150 W 要两倍那么久。上限是一项极限，锁定是一项设置。上限只让到达它的工作负载变慢，而锁定让我们的两项都变慢。考虑一台夜里训练、白天服务的机器。2,100 MHz 的锁定和 225 W 的上限让它的训练步花费大约相同，多六分之一到五分之一的时间。锁定还让白天的解码步长五分之一，上限让它保持原样。
 
-The table also contains the energy of a training step, if we multiply the
-power by the time. At the default limit a step draws 357 W for 160 ms, which
-is 57 J. At 300 W it takes 49 J, a seventh less, for 4% more time. At 225 W
-it draws 223 W for 194 ms, 43 J: a quarter less energy for a fifth more
-time. The limiter holds the card near 1.9 GHz there, close to the knee that
-the matrix product found. At 150 W a step takes 48 J, more than at 225 W,
-since the clock has fallen far below the knee and the static power is drawn
-for twice as long. The energy of a real training step has its minimum in the
-middle, as that of the matrix product did. Zeus
-:cite:`You.Chung.Chowdhury.2023` measures this trade of energy against time
-for whole training jobs and tunes the power limit, together with the batch
-size, automatically.
+表也含有一个训练步的能量，若我们把功率乘以时间。在默认极限上，一步抽取 357 W、持续 160 ms，这是 57 J。在 300 W 它要 49 J，少七分之一，时间多 4%。在 225 W 它抽取 223 W、持续 194 ms，43 J：能量少四分之一，时间多五分之一。限制器在那里把卡保持在接近 1.9 GHz，靠近矩阵乘积所找到的拐点。在 150 W 一步要 48 J，多于 225 W，因为时钟已经落到拐点以下很远，静态功率被抽取两倍那么久。真实训练步的能量最小值在中间，正如矩阵乘积的那样。Zeus :cite:`You.Chung.Chowdhury.2023` 为整次训练作业测量这种能量对时间的权衡，并自动调功率极限，连同批量大小。
 
-So what should one do? If the constraint is a power budget, cap the card. A
-cap touches only the loads that reach it: our card kept its speed for a
-single user down to half the default limit, and its training step gave up 4%
-of its speed for the first 150 W. A serving card is not always so light a
-load, though. Prefill is compute-bound and a large batch draws more than a
-single user does, so both may meet a cap that one user never feels.
+那么应当做什么？若约束是功率预算，给卡加上限。上限只触及到达它的负载：我们的卡为单个用户保持速度直到默认极限的一半，它的训练步为最初的 150 W 交出 4% 的速度。不过服务的卡并不总是这么轻的负载。预填充是计算受限的，大批量抽取的多于单个用户，因此两者都可能遇见单个用户从未感到的上限。
 
-For energy the answer is less tidy. A cap saves energy on the loads that
-reach it and on no others, since a load that draws less than the cap keeps
-its full draw. A lock lowers the draw of every load, the light ones
-included, and whether it lowers their energy depends on whether the draw
-falls faster than the step slows. For the training step it does, as the
-table of locks shows once power and time are multiplied. For the decode step
-the table cannot say, since it does not print the power of that step, and we
-leave the question to the reader who may lock clocks.
+对能量，答案不那么整齐。上限在到达它的负载上节省能量，在其他负载上不节省，因为抽取少于上限的负载保持它的全部抽取。锁定降低每一种负载的抽取，包括轻的那些，它是否降低它们的能量，取决于抽取是否下降得比步变慢更快。对训练步它是这样，正如锁定表在功率和时间相乘之后所显示。对解码步表不能说，因为它不印那一步的功率，我们把问题留给可以锁定时钟的读者。
 
-## Energy per Token
+## 每词元的能量（Energy per Token）
 :label:`subsec_lm_hw_energy_token`
 
-We now divide. The energy of a token is the mean power $\bar P$ of a card
-over a window, divided by its token rate $T_\textrm{gpu}$, the tokens per
-second that the card produces:
+现在我们做除法。一个词元的能量是一张卡在一个窗口上的平均功率 $\bar P$，除以它的词元速率 $T_\textrm{gpu}$，即卡每秒产出的词元：
 
 $$
 E_\textrm{tok} \;=\; \frac{\bar P}{T_\textrm{gpu}} .
 $$
 :eqlabel:`eq_lm_hw_energy_token`
 
-In practice we integrate the trace of the power over the window and divide
-by the tokens produced in it, which is what the following function does with
-the trapezoid rule.
+实践中我们把功率轨迹在窗口上积分，并除以其中产出的词元，这正是下面的函数用梯形法则所做的。
 
 ```{.python .input #energy-cost-energy-per-token-def}
 %%tab pytorch
@@ -474,21 +235,11 @@ def energy_per_token(power_trace, tokens):  #@save
     return float(np.sum((P[1:] + P[:-1]) / 2 * np.diff(t))) / tokens
 ```
 
-A trace of ten samples per second, each of them an average over one second,
-invites some doubt. The card offers a second opinion. It keeps a counter of
-all the energy that it has drawn, in millijoules, and we read this counter
-at both ends of every window. The cells below assert that the two
-measurements agree.
+每秒十个样本、每一个都是一秒平均的轨迹，招来一些怀疑。卡提供第二种意见。它保持一个它已经抽取的全部能量的计数器，以毫焦耳计，我们在每一个窗口的两端读这个计数器。下面的单元格断言两次测量一致。
 
-### Energy of a Decoded Token
+### 一个解码词元的能量（Energy of a Decoded Token）
 
-We begin with decode, where the division has most to say. Recall the step
-model of :numref:`sec_lm_workload_hardware`. A step serves $b$ sequences
-with $L$ tokens of context each. It reads the $W$ bytes of the weights once,
-and for every sequence a cache of $L k_\textrm{KV}$ bytes, where
-$k_\textrm{KV}$ is the size of the cache per token. When the memory
-bandwidth $\beta$ bounds the step, it lasts
-$(W + b L k_\textrm{KV}) / \beta$ and yields $b$ tokens, so that
+我们从解码开始，那里除法最有话说。回想 :numref:`sec_lm_workload_hardware` 的步模型。一步服务 $b$ 条序列，每条有 $L$ 个词元的上下文。它读一次权重的 $W$ 字节，并对每一条序列读 $L k_\textrm{KV}$ 字节的缓存，其中 $k_\textrm{KV}$ 是每个词元的缓存大小。当内存带宽 $\beta$ 约束这一步时，它持续 $(W + b L k_\textrm{KV}) / \beta$ 并产出 $b$ 个词元，于是
 
 $$
 E_\textrm{tok} \;=\; \frac{\bar P}{\beta}
@@ -496,25 +247,9 @@ E_\textrm{tok} \;=\; \frac{\bar P}{\beta}
 $$
 :eqlabel:`eq_lm_hw_decode_energy`
 
-The sequences of a batch share one read of the weights, and the first term
-falls as $1/b$. Each sequence reads its own cache, and the second term is a
-floor that no batch lowers. The two are equal at
-$b = W / (L k_\textrm{KV})$, which we call the *crossover batch*. (The
-output prints it as a knee. We keep that word for the bend of the power
-curve.) For Qwen3-0.6B, with 1.19 GB of weights and 114,688 bytes of cache
-per token, the crossover batch lies near 20 sequences at 512 tokens of
-context and near 5 at 2,048.
+一个批量的序列共享对权重的一次读取，第一项按 $1/b$ 下降。每一条序列读它自己的缓存，第二项是没有批量能降低的底。两者在 $b = W / (L k_\textrm{KV})$ 处相等，我们称它为*交叉批量*（crossover batch）。（输出把它印成 knee。我们把那个词留给功率曲线的弯。）对 Qwen3-0.6B，权重 1.19 GB、每个词元缓存 114,688 字节，交叉批量在 512 个词元上下文时靠近 20 条序列，在 2,048 时靠近 5。
 
-The cell measures the curve. It runs Qwen3-0.6B with random weights, which
-take a GPU as long as trained ones (:numref:`sec_lm_workload_hardware`), at
-batches from 1 to 128 and at both contexts. Each point is a five-second
-window of steps replayed from a CUDA graph, so that no Python runs between
-the kernels. One point is missing: 128 sequences of 2,048 tokens would need
-30 GB of cache on a card with 24 GB. What should the curve look like on the
-logarithmic axes of the plot? The formula is a sum, so its slope lies
-between $-1$ and 0 everywhere: expect it steep to the left of each crossover
-batch and shallow to its right. Expect also that the power changes far less
-than the rate.
+单元格测量这条曲线。它用随机权重跑 Qwen3-0.6B，随机权重占用 GPU 的时间与训练过的一样长（:numref:`sec_lm_workload_hardware`），批量从 1 到 128，两种上下文。每一个点是从 CUDA 图重放的五秒步窗口，因此计算核之间没有 Python 在跑。缺一个点：128 条各 2,048 个词元的序列在 24 GB 的卡上需要 30 GB 缓存。曲线在图的对数轴上应当是什么样子？公式是一个和，因此它的斜率处处在 $-1$ 和 0 之间：预期它在每一个交叉批量左边陡、右边浅。也预期功率的变化远小于速率。
 
 ```{.python .input #energy-cost-decode-energy}
 %%tab pytorch
@@ -535,63 +270,24 @@ assert g.tokens_per_s[64] / g.tokens_per_s[1] > 10  # E2: tokens/s x10+
 assert np.allclose(e.j_per_token_counter, e.j_per_token, rtol=0.05)
 ```
 
-At 512 tokens of context a token takes 0.67 J for a single user and 0.036 J
-in a batch of 64, a nineteenth. The token rate rose 27-fold while the power
-rose from 190 to 270 W, a factor of 1.4. Of all results in this section this
-one matters most, and it has nothing to do with the choice of chip. The same
-card, the same model and the same settings differ by more than an order of
-magnitude in joules per token, depending only on how many users share a
-step. For a sense of scale, a million tokens at batch one take 0.67 MJ,
-enough to bring two liters of water from 20 °C to the boil. In a batch of 64
-the same million tokens warm the water by four degrees.
+在 512 个词元的上下文，一个词元对单个用户要 0.67 J，在批量 64 要 0.036 J，十九分之一。词元速率上升 27 倍，功率从 190 升到 270 W，因子 1.4。本节所有结果里这一个最要紧，并且它与芯片的选择毫无关系。同一张卡、同一个模型、同样的设置，仅取决于多少用户共享一步，每词元焦耳相差一个数量级以上。为了尺度感，批量为一的一百万个词元要 0.67 MJ，足以把两升水从 20 °C 烧开。在批量 64，同样的一百万个词元把水加热四度。
 
-The slopes are close to those of the formula. Averaged over the measured
-batches on either side of a crossover batch, :eqref:`eq_lm_hw_decode_energy`
-gives exponents of $-0.7$ to $-0.8$ to the left and of about $-0.2$ to the
-right. We measure $-0.84$ at 512 tokens and $-0.82$ at 2,048 to the left,
-and $-0.32$ and $-0.22$ to the right. In the plot the dotted lines mark the
-two crossover batches and the dashed curves the power. The longer context
-flattens earlier and at a higher level, since each of its sequences reads
-four times the cache.
+斜率接近公式的那些。在交叉批量两侧的测得批量上平均，:eqref:`eq_lm_hw_decode_energy` 给出左边 $-0.7$ 到 $-0.8$、右边大约 $-0.2$ 的指数。我们在 512 个词元测到左边 $-0.84$、在 2,048 测到 $-0.82$，右边 $-0.32$ 和 $-0.22$。图里虚线标出两个交叉批量，点划线是功率。更长的上下文更早、并在更高的水平上变平，因为它的每一条序列读四倍的缓存。
 
-The level is another matter. At batch one the formula accounts for about two
-fifths of the measured 0.67 J, because the step of this small model is more
-than a read of its weights, as we saw under the locks. A fixed cost per
-step, whatever its origin, is shared among the batch as the weights are, and
-so the shape survives. Note also what did not happen. The curve does not
-flatten because the arithmetic units fill up. For this small model that
-could occur only below about 60 tokens of context (the critical context of
-:numref:`sec_lm_workload_hardware`), so at our contexts its decode never
-becomes bound by arithmetic, at any batch.
+水平是另一回事。在批量为一，公式解释测得的 0.67 J 的大约五分之二，因为这个小模型的步多于对它权重的一次读取，正如我们在锁定下所看见的。每步的固定代价，无论来源如何，像权重那样在批量里被分担，因此形状存活下来。也注意没有发生什么。曲线变平不是因为算术单元填满了。对这个小模型，那只可能在大约 60 个词元上下文以下发生（:numref:`sec_lm_workload_hardware` 的临界上下文），因此在我们的上下文，它的解码在任何批量都不会变成受算术约束。
 
-### Energy of a Training Token
+### 一个训练词元的能量（Energy of a Training Token）
 
-Training has no batch-one problem. A training step is made as large as
-memory allows, and the question is which part of the chip's peak rate it
-uses. Let a model need $F_\textrm{tok}$ FLOPs per token, about $6N$ for $N$
-matrix parameters plus a term for attention (:numref:`sec_scaling-laws`). A
-card that achieves the fraction MFU of its peak rate $P_\textrm{peak}$, the
-*model FLOPs utilization* of :numref:`sec_lm_workload_hardware`, trains
-$\textrm{MFU} \cdot P_\textrm{peak} / F_\textrm{tok}$ tokens per second, and
-by :eqref:`eq_lm_hw_energy_token`
+训练没有批量为一的问题。训练步被做成内存所允许的那么大，问题是它使用芯片峰值速率的哪一部分。设一个模型每个词元需要 $F_\textrm{tok}$ 次 FLOP，对 $N$ 个矩阵参数大约 $6N$，加上注意力的一项（:numref:`sec_scaling-laws`）。达到其峰值速率 $P_\textrm{peak}$ 的 MFU 份额的卡，即 :numref:`sec_lm_workload_hardware` 的*模型浮点运算利用率*，每秒训练 $\textrm{MFU} \cdot P_\textrm{peak} / F_\textrm{tok}$ 个词元，并且由 :eqref:`eq_lm_hw_energy_token`
 
 $$
 E_\textrm{tok} \;=\; \frac{\bar P\, F_\textrm{tok}}
 {\textrm{MFU} \cdot P_\textrm{peak}} .
 $$
 
-For a given model and chip, the mean power and the MFU are all that a job
-can change.
+对给定的模型和芯片，平均功率和 MFU 是一项作业所能改变的全部。
 
-Does a real training step reach the power limit, as the matrix product did,
-and does the size of a step change the energy of a token? The cell trains
-the reference model, with random weights, on one card. It computes in bf16
-and runs its step eagerly, on micro-batches of two sequences of 4,096
-tokens: once with a single micro-batch per step, which is 8,192 tokens, and
-once with four, which is 32,768. The MFU in the table counts causal
-attention at half and refers to the datasheet peak of 165 TFLOP/s. The
-previous chapter prints its MFU with the full attention term, so the two
-must not be compared without conversion.
+真实的训练步到达功率极限吗，正如矩阵乘积所做的，并且一步的大小改变一个词元的能量吗？单元格在一张卡上训练参考模型，用随机权重。它以 bf16 计算，并即时跑它的步，微批量为两条各 4,096 个词元的序列：一次每步一个微批量，即 8,192 个词元，一次四个，即 32,768。表里的 MFU 把因果注意力按一半计，并参照 165 TFLOP/s 的规格表峰值。上一章用完整的注意力项印出它的 MFU，因此两者不经换算不得比较。
 
 ```{.python .input #energy-cost-train-energy}
 %%tab pytorch
@@ -601,100 +297,33 @@ assert np.allclose(tr.j_per_token_counter, tr.power_w / tr.tokens_per_s,
                    rtol=0.05)  # E3: the counter's J/token is W / (tokens/s)
 ```
 
-The answer to both questions is no. The card trains about 51,000 tokens per
-second at about 365 W, which is 7 mJ per token, however the step is
-accumulated, at an MFU of 0.36. A million training tokens of this model take
-7 kJ, about two watt-hours. The draw is well below the limit of 450 W. A
-real training step is not one large matrix product, and this one never meets
-the limiter, which is why a cap of 375 W changed nothing in the table of
-caps. The energy counter agrees with the trace to within 0.1%, so the
-one-second averaging of the reading does no harm over a steady window.
+两个问题的答案都是否。卡每秒训练大约 51,000 个词元，大约 365 W，这是每词元 7 mJ，无论步如何累加，MFU 为 0.36。这个模型的一百万个训练词元要 7 kJ，大约两瓦时。抽取远低于 450 W 的极限。真实的训练步不是一次大矩阵乘积，这一步从未遇见限制器，这就是为什么 375 W 的上限在上限表里什么也没有改变。能量计数器与轨迹一致到 0.1% 以内，因此读数的一秒平均在平稳窗口上无害。
 
-It is instructive to convert these numbers into joules per FLOP. At 365 W
-and 0.36 of 165 TFLOP/s, the whole board, memory and fans included, spends
-about 6 pJ on each useful FLOP. The matrix product at the limit, 448 W for
-roughly the 160 TFLOP/s measured in :numref:`sec_lm_accelerator_design`,
-comes to about 3 pJ. The energy ladder of :numref:`fig_energy_ladder` listed
-3.7 pJ for a single fp32 multiplication in a 45 nm process. A whole board
-now spends on a FLOP about what one bare multiplier spent then. The training
-step spends twice that, because it draws four fifths of the power and
-delivers little more than a third of the FLOPs.
+把这些数字换算成每 FLOP 的焦耳是有教益的。在 365 W 和 165 TFLOP/s 的 0.36，整块板，包括内存和风扇，在每一次有用的 FLOP 上花费大约 6 pJ。极限上的矩阵乘积，448 W 对应 :numref:`sec_lm_accelerator_design` 测得的大约 160 TFLOP/s，大约是 3 pJ。:numref:`fig_energy_ladder` 的能量阶梯为 45 nm 工艺里的一次 fp32 乘法列出 3.7 pJ。一整块板现在在一次 FLOP 上花费的，大约是当时一个裸乘法器所花费的。训练步花费那一倍，因为它抽取五分之四的功率，却只交出略多于三分之一的 FLOP。
 
-### Power beyond the Chip
+### 芯片以外的功率（Power beyond the Chip）
 
-A watt delivered to a chip is more than a watt at the meter. Cooling and
-power conversion take their share, and the ratio of the total power of a
-facility to the power of its computing equipment is called its *power usage
-effectiveness* (PUE) :cite:`Barroso.Holzle.Ranganathan.2019`. Our price
-table below assumes 1.54, the average of an industry survey, so an energy
-bill is the energy of the computing equipment times about one and a half.
+送到芯片的一瓦多于电表上的一瓦。冷却和功率变换拿走它们的一份，设施总功率对它计算设备功率的比称为它的*电能使用效率*（power usage effectiveness, PUE） :cite:`Barroso.Holzle.Ranganathan.2019`。下面我们的价格表假定 1.54，一项行业调查的平均，因此电费是计算设备的能量乘以大约一倍半。
 
-A second effect exists only at scale. Synchronous training makes every chip
-of a job do the same thing at the same time. All compute, then all wait for
-a collective (:numref:`sec_lm_collectives`), and now and then all stop for a
-checkpoint. A waiting chip draws far less than a computing one: our card
-moved between 64 and 448 W. When tens of thousands of chips move together,
-the draw of a whole site swings in the rhythm of the training step. The
-report on Llama 3 names this among the operational difficulties of its
-training :cite:`Grattafiori.Dubey.Jauhri.ea.2024`. A utility likes it even
-less, because the rhythm can fall on a frequency to which the equipment of
-the grid is sensitive, and damage it
-:cite:`Choukse.Warrier.Heath.ea.2025`. Each remedy gives something up.
-Software can keep waiting chips busy with filler work, which wastes energy.
-A GPU can be told to hold a floor under its draw and to change its draw only
-gradually, which wastes energy as well. Storage in the rack can absorb the
-swing, which takes hardware.
+第二种效应只在规模上存在。同步训练让一项作业的每一块芯片在同一时刻做同样的事。全部计算，然后全部等待一次集合通信（:numref:`sec_lm_collectives`），并且不时全部为一次检查点停下。等待的芯片抽取远少于计算的芯片：我们的卡在 64 和 448 W 之间移动。当数万块芯片一起移动时，整个站点的抽取按训练步的节奏摆动。关于 Llama 3 的报告把这一点列在它训练的运行困难之中 :cite:`Grattafiori.Dubey.Jauhri.ea.2024`。电力公司更不喜欢它，因为节奏可能落在电网设备敏感的频率上，并损坏它 :cite:`Choukse.Warrier.Heath.ea.2025`。每一种补救都放弃一些东西。软件可以用填充工作让等待的芯片忙碌，这浪费能量。可以告诉 GPU 在它的抽取下保持一个底，并且只逐渐改变它的抽取，这也浪费能量。机架里的储能可以吸收摆动，这需要硬件。
 
-A related waste goes by the name of *energy bloat*
-:cite:`Chung.Gu.Jang.ea.2024`. A step lasts as long as its slowest chain of
-computations, which is called its critical path. A stage of a pipeline that
-finishes early does nothing but wait, and so do the
-other chips of a job while one of them straggles. Such a computation could
-have run at a lower clock and arrived just in time, with less energy and no
-loss of time. The clock lock that served so poorly as one setting for a
-whole machine has its use here, applied to the computations that have slack.
+一种相关的浪费以*能量膨胀*（energy bloat）这个名字出现 :cite:`Chung.Gu.Jang.ea.2024`。一步持续得和它最慢的计算链一样久，那条链称为它的关键路径。流水线里早完成的阶段除了等待什么也不做，一项作业的其他芯片在其中一块拖后腿时也一样。这样的计算本可以在更低的时钟上跑并刚好及时到达，能量更少、时间没有损失。作为整台机器的一项设置表现如此糟糕的时钟锁定，在这里有它的用处，用在有松弛的那些计算上。
 
-Emissions, finally, are energy times the carbon intensity of the electricity
-that supplied it. This intensity differs by a factor of five to ten between
-places, even within one country
-:cite:`Patterson.Gonzalez.Le.ea.2021`, and it changes with the hour as well.
-Where and when a job runs can therefore matter more for its emissions than
-how efficiently it runs.
+最后，排放是能量乘以供给它的电的碳强度。这种强度在地方之间相差五到十倍，即使在一个国家之内 :cite:`Patterson.Gonzalez.Le.ea.2021`，并且它也随小时变化。因此一项作业在哪里、何时运行，对它的排放可能比对它跑得多高效更要紧。
 
-## Cost per Token
+## 每词元的成本（Cost per Token）
 :label:`subsec_lm_hw_cost`
 
-The price of a token is the same division with dollars in the numerator, and
-the numerator needs prices. Prices are the most perishable numbers in this
-book. We therefore keep every dollar figure out of the text and in a table,
-in which each row is either a *quote*, read from a page on a given day, or
-an *assumption*, and the cell prints the age of each row in days. By the
-time you read this the quotes will be stale. Replace them and run the
-section again, since the formulas will not have aged. How the rental market
-works is described in :numref:`sec_cloud_instances`, with a snapshot of
-prices by provider in :numref:`tab_cloud_prices`, and what to consider when
-buying a machine in :numref:`sec_hardware_buyers`.
+一个词元的价格是同样的除法，分子里是美元，分子需要价格。价格是本书里最易腐烂的数字。因此我们把每一个美元数字留在正文之外、放进一张表，其中每一行要么是*报价*（quote），在某一天从一页读来，要么是*假定*（assumption），单元格印出每一行以天计的年龄。到你读到这里时，报价将已经过时。替换它们并再跑本节，因为公式不会变老。租赁市场如何运作在 :numref:`sec_cloud_instances` 描述，按供应商的价格快照在 :numref:`tab_cloud_prices`，购买机器时要考虑什么在 :numref:`sec_hardware_buyers`。
 
 ```{.python .input #energy-cost-prices}
 %%tab pytorch
 prices = d2l.hw_prices()
 ```
 
-A rent is the median over the providers whose number stands in parentheses.
-The rent of the RTX 4090 is that of a marketplace, on which owners of
-consumer cards offer them by the hour. Five rows are assumptions: the price
-of a four-card server like the box, the cost of operating a chip in such a
-box and in a data center, the PUE, and the life over which a purchase is
-written off, 35,040 hours or four years. Whatever we conclude from an
-assumption is conditional on it, and we say so each time.
+租金是括号里数字所属那些供应商的中位数。RTX 4090 的租金是一个市场的，消费级卡的所有者在上面按小时出租它们。五行是假定：像这台机器这样的四卡服务器的价格、在这样一台机器里和在数据中心里运营一块芯片的成本、PUE，以及一次购买被摊销的寿命，35,040 小时或四年。我们从一项假定得出的任何结论都以它为条件，我们每一次都这样说。
 
-Now the division. A GPU-second costs $c_s$ dollars, the price of a GPU-hour
-divided by 3,600. In that second a chip trains
-$\textrm{MFU} \cdot P_\textrm{peak} / F_\textrm{tok}$ tokens, provided that
-every second advances the model. On a large cluster not every second does.
-Checkpoints, restarts and work that is repeated after a failure take their
-share, and the fraction of the paid wall time that advances the model is
-called the *goodput* $g$. A million tokens therefore cost
+现在是除法。一个 GPU 秒花费 $c_s$ 美元，一个 GPU 小时的价格除以 3,600。在那一秒里，一块芯片训练 $\textrm{MFU} \cdot P_\textrm{peak} / F_\textrm{tok}$ 个词元，只要每一秒都推进模型。在大集群上不是每一秒都推进。检查点、重启以及故障之后被重复的工作拿走它们的一份，付费墙钟时间里推进模型的那一份称为*有效吞吐*（goodput）$g$。因此一百万个词元花费
 
 $$
 c_\textrm{train} \;=\; 10^6\, \frac{c_s\, F_\textrm{tok}}
@@ -702,22 +331,14 @@ c_\textrm{train} \;=\; 10^6\, \frac{c_s\, F_\textrm{tok}}
 $$
 :eqlabel:`eq_lm_hw_cost_train`
 
-Serving needs no count of FLOPs, since :numref:`sec_lm_workload_hardware`
-measured token rates directly. Let a GPU produce $T_\textrm{gpu}$ tokens per
-second at its operating point, and let it serve during a fraction $u$ of the
-hours that are paid for, its *utilization*. Note the change of meaning: in
-:numref:`subsec_lm_hw_frontier` $u$ was the rate at which one user sees
-tokens, and from here on it is the utilization, as the code and the outputs
-of this section write it. Then
+服务不需要 FLOP 计数，因为 :numref:`sec_lm_workload_hardware` 直接测量了词元速率。设一张 GPU 在它的工作点每秒产出 $T_\textrm{gpu}$ 个词元，并设它在付费小时的 $u$ 份额里服务，它的*利用率*（utilization）。注意含义的改变：在 :numref:`subsec_lm_hw_frontier` 里 $u$ 是一位用户看见词元的速率，从这里起它是利用率，正如本节的代码和输出所写。那么
 
 $$
 c_\textrm{serve} \;=\; 10^6\, \frac{c_s}{T_\textrm{gpu}\, u} .
 $$
 :eqlabel:`eq_lm_hw_cost_serve`
 
-MFU, $g$ and $u$ each measure a share of what was paid for that did useful
-work: of the arithmetic, of the wall time and of the hours. The price of a
-token is inversely proportional to each of them.
+MFU、$g$ 和 $u$ 各自测量所付代价里做了有用工作的一份：算术的、墙钟时间的、小时的。一个词元的价格与它们每一个成反比。
 
 ```{.python .input #energy-cost-cost-defs}
 %%tab pytorch
@@ -736,13 +357,9 @@ def cost_per_mtok_serve(price_gpu_h, tps_per_gpu, utilization=1.0):  #@save
     return 1e6 * price_gpu_h / 3600 / (tps_per_gpu * utilization)
 ```
 
-### Cost of Training
+### 训练的成本（Cost of Training）
 
-Let us check :eqref:`eq_lm_hw_cost_train` against arithmetic that we know.
-:numref:`sec_scaling-laws` estimated a training run at $6ND$ FLOPs for a
-model with $N$ parameters and $D$ tokens. With $F_\textrm{tok} = 6N$, a
-goodput of one and a price of one unit per GPU-hour, the formula counts
-GPU-hours.
+让我们用我们知道的算术核对 :eqref:`eq_lm_hw_cost_train`。:numref:`sec_scaling-laws` 把一次训练运行估计为 $6ND$ 次 FLOP，对有 $N$ 个参数和 $D$ 个词元的模型。取 $F_\textrm{tok} = 6N$、有效吞吐为一、价格为每 GPU 小时一个单位，公式数的是 GPU 小时。
 
 ```{.python .input #energy-cost-six-nd}
 %%tab pytorch
@@ -751,16 +368,9 @@ gpu_h = d2l.cost_per_mtok_train(1.0, 6 * N, P_h100, 0.4) * D / 1e6  # $1/h
 print(f'6 N D at N = 1e9, D = 1e12, MFU 0.4, H100: {gpu_h:,.0f} GPU-hours')
 ```
 
-A model with a billion parameters, trained on a trillion tokens at an MFU of
-0.4, takes about 4,200 hours of an H100, whose quoted bf16 peak is 989
-TFLOP/s. That is one card for half a year, or a hundred cards for less than
-two days. It is a good habit to compute the GPU-hours first and the dollars
-second. The hours follow from the model and the chip, and the dollars from a
-price that changes every month.
+有十亿参数的模型，在一万亿个词元上以 0.4 的 MFU 训练，大约要一张 H100 的 4,200 小时，它被引述的 bf16 峰值是 989 TFLOP/s。那是一张卡半年，或一百张卡不到两天。先算 GPU 小时、再算美元是一个好习惯。小时从模型和芯片得出，美元从一个每月都变的价格得出。
 
-The next table applies the formula to two models. Each chip enters at the
-median of its rents and each MFU with its source, and the goodput is a
-stated 0.9. Read the source column before the dollar column.
+下一张表把公式用到两个模型。每一块芯片以它租金的中位数进入，每一个 MFU 带着它的来源，有效吞吐是陈述的 0.9。先读来源列，再读美元列。
 <!-- campaign: lm-mfu-table-v1 -->
 
 ```{.python .input #energy-cost-train-cost}
@@ -777,53 +387,15 @@ d2l.show_table(mfu.drop(columns='T'), digits={'mfu': 2}, width=79)
 print(f'goodput g = {g:.2f} ({g_source})')
 ```
 
-The five rows are of three kinds, and they do not merit the same trust. The
-first row is measured: the reference model on the four cards of the box,
-with the MFU of the previous chapter's run converted to the convention of
-this section. Its 0.43 is higher than the 0.36 of the single card above.
-This does not mean that four cards are more efficient than one, since more
-cards add communication and nothing that speeds a card up. The two runs
-differ in their step: the single card ran it eagerly on micro-batches of
-two, whereas the previous chapter's run compiles its step and uses
-micro-batches of four, the largest that fit a card. We did not separate the
-two effects. What the pair of numbers does show is that an MFU belongs to a
-step configuration as much as to a model and a chip.
+五行属于三类，它们不配得到同样的信任。第一行是测得的：这台机器四张卡上的参考模型，上一章运行的 MFU 换算到本节的约定。它的 0.43 高于上面单卡的 0.36。这并不意味四张卡比一张更高效，因为更多卡加上通信，没有什么让一张卡变快。两次运行在它们的步上不同：单卡即时跑它，微批量为二，而上一章的运行编译它的步，并用微批量为四，一张卡装得下的最大。我们没有把两个效应分开。这一对数所显示的是，一个 MFU 既属于一步的配置，也属于一个模型和一块芯片。
 
-The second row cannot be had at any price, because the training state of
-Qwen3-8B does not fit a card with 24 GB. Its MFU of 0.71 comes from the
-truncated models of :numref:`sec_lm_workload_hardware`, extended to the full
-depth for a step of two sequences. (For a step of one sequence that section
-estimated about two thirds. The larger step takes a little less time per
-token.) The 0.71 is an upper bound, since a single card spends nothing on
-communication. The row shows what the arithmetic of a consumer card would
-cost if memory were no object: about a quarter of what the row of the H100
-shows. The row is no offer, since the run cannot happen. It tells us what
-one rents with a data-center chip, namely the memory that holds the training
-state and the links that divide it among chips. Its arithmetic alone could
-be had for less.
+第二行无论什么价格都得不到，因为 Qwen3-8B 的训练状态装不进 24 GB 的卡。它 0.71 的 MFU 来自 :numref:`sec_lm_workload_hardware` 的截断模型，对两条序列的一步延伸到完整深度。（对一条序列的一步，那一节估计大约三分之二。更大的步每个词元花的时间略少。）0.71 是一个上界，因为单张卡在通信上什么也不花。这一行显示，若内存不成问题，消费级卡的算术会花费什么：大约是 H100 那一行所示的四分之一。这一行不是报价，因为那次运行不能发生。它告诉我们用数据中心芯片租到的是什么，即持有训练状态的内存，以及把它分到各芯片上的链路。单是它的算术可以更便宜地得到。
 
-The last three rows are conditional. No data-center chip was measured for
-this book, and the MFU of these rows is a stated 0.4, about what the report
-on Llama 3 gives for its training on H100s
-:cite:`Grattafiori.Dubey.Jauhri.ea.2024`. Under this assumption, and
-everything in these rows depends on it, the chip with the highest rent has
-the lowest cost per token. From the A100 to the B200 the rent grows about
-threefold and the peak rate sevenfold, and the cost of a token falls to less
-than half. Chips should be compared by the price of the FLOPs that they
-deliver, and not by their price per hour. Whether a B200 reaches the MFU of
-an A100 on the same model is another matter, and :numref:`sec_lm_networks`
-gave a reason for doubt: a faster chip makes its own links look slower.
+最后三行是有条件的。本书没有测量任何数据中心芯片，这些行的 MFU 是陈述的 0.4，大约是 Llama 3 的报告为它在 H100 上的训练所给的 :cite:`Grattafiori.Dubey.Jauhri.ea.2024`。在这项假定下，这些行里的一切都依赖它，租金最高的芯片每词元成本最低。从 A100 到 B200，租金大约增长三倍，峰值速率七倍，一个词元的成本落到不到一半。芯片应当按它们交出的 FLOP 的价格来比较，而不是按它们每小时的价格。B200 在同一模型上是否达到 A100 的 MFU 是另一回事，:numref:`sec_lm_networks` 给了一个怀疑的理由：更快的芯片让它自己的链路看起来更慢。
 
-### Cost of Serving
+### 服务的成本（Cost of Serving）
 
-For serving we take three points of the frontier that
-:numref:`subsec_lm_hw_frontier` measured for Qwen3-8B on one card of the box
-at 2,048 tokens of context: batches of 1, 4 and 16. There the cost of a
-million tokens was a number of GPU-seconds, and a rent turns it into
-dollars. The card enters at its marketplace rent and at a utilization of one
-half, which is our assumption. Prefill is billed separately, per token of
-prompt, from the measured time to prefill a prompt of 2,048 tokens. Expect
-the batch to act on the price as it acted on the energy.
+对服务，我们取 :numref:`subsec_lm_hw_frontier` 为这台机器一张卡上、2,048 个词元上下文的 Qwen3-8B 所测前沿的三个点：批量 1、4 和 16。那里一百万个词元的成本是若干 GPU 秒，租金把它变成美元。卡以它的市场租金进入，利用率为一半，这是我们的假定。预填充另行计费，按提示的词元，从预填充一条 2,048 个词元提示的测得时间。预期批量对价格的作用，正如它对能量的作用。
 
 ```{.python .input #energy-cost-serve-cost}
 %%tab pytorch
@@ -842,46 +414,17 @@ print(f'prefill of {n:,}-token prompts: ${C_prefill:.3f} per M tokens, '
       f'${(1 - h) * C_prefill:.3f} at {h:.0%} cache hits')
 ```
 
-From batch 1 to batch 16 the price of a generated token falls to about a
-twelfth, while each user's stream slows from 52 to 38 tokens per second, by
-about a quarter. (These are measured points. The fitted line of
-:numref:`subsec_lm_hw_frontier`, which lies a few percent off them at either
-end, put the slowdown at a fifth.) This is the energy result again, now in
-dollars, and the advice is the same: fill the batch as far as the promised
-latency allows. On this card memory ends the descent before latency does,
-since 17 such sequences fill its 24 GB
-(:numref:`sec_lm_workload_hardware`). The sixteen users of our opening were
-nearly all that it could hold.
+从批量 1 到批量 16，一个生成词元的价格落到大约十二分之一，而每一位用户的流从每秒 52 个词元慢到 38，大约四分之一。（这些是测得点。:numref:`subsec_lm_hw_frontier` 的拟合线，在两端偏离它们几个百分点，把变慢放在五分之一。）这又是能量的结果，现在以美元计，建议也相同：在承诺的延迟所允许的范围内填满批量。在这张卡上，内存在延迟之前结束下降，因为 17 条这样的序列填满它的 24 GB（:numref:`sec_lm_workload_hardware`）。我们开篇的十六位用户几乎是它所能容纳的全部。
 
-The utilization enters as bluntly as the batch does. A GPU that serves
-during half of its paid hours doubles the price of every token, and a fleet
-that is sized for the peak of the day stands idle for much of the night.
+利用率进入得和批量一样直白。在付费小时的一半里服务的 GPU，把每一个词元的价格加倍，按白天峰值来定规模的机群在夜里大部分时间闲着。
 
-The last line prices the prompt. A token of prompt costs less than a
-hundredth of a generated token at batch one and about a fifteenth of one at
-batch 16, because prefill is compute-bound and takes its 2,048 tokens
-through the weights in a single pass. This asymmetry is one reason why
-providers list separate prices for input and for output tokens. A prefix
-that is found in a cache need not be prefilled at all, so a cache that holds
-the prefix of every second prompt, the hit rate `h` of the cell, removes
-half of the prefill cost. We count the loading of a cached prefix as costing
-nothing here. That is nearly true of a cache that waits in host memory:
-:numref:`subsec_lm_hw_kv_reuse` found that it loads more than ten times
-faster than the prefill runs.
+最后一行给提示定价。一个提示词元的成本，在批量为一时不到一个生成词元的百分之一，在批量 16 时大约十五分之一，因为预填充是计算受限的，并在一次通过里把 2,048 个词元送过权重。这种不对称是供应商为输入词元和输出词元列出分开价格的一个原因。在缓存里找到的前缀根本不必预填充，因此持有每隔一条提示的前缀的缓存，单元格的命中率 `h`，去掉一半的预填充成本。我们在这里把加载缓存前缀算作不花成本。对在主机内存里等待的缓存，这几乎是真的：:numref:`subsec_lm_hw_kv_reuse` 发现它加载得比预填充跑得快十倍以上。
 
-The same division prices any design. :numref:`sec_lm_accelerator_design`
-described chips that hold the weights of a model in their own SRAM, spread
-over $N_c$ chips through which a token passes in turn, and counted
-$N_c\, t_\textrm{stage}$ chip-seconds per token for them. Multiplied by the
-price of a chip-second this is the cost of a token, provided that every one
-of the $N_c$ chips always has a token to work on. An exercise works out what
-an idle pipeline costs.
+同样的除法给任何设计定价。:numref:`sec_lm_accelerator_design` 描述了把模型权重持有在自己 SRAM 里的芯片，铺在 $N_c$ 块芯片上，一个词元依次穿过它们，并为它们数了每词元 $N_c\, t_\textrm{stage}$ 个芯片秒。乘以一个芯片秒的价格，这就是一个词元的成本，只要 $N_c$ 块芯片每一块总有一个词元可做。一道练习算出空闲流水线要花多少。
 
-### Owning and Renting
+### 自有与租用（Owning and Renting）
 
-Should one buy the chip? An owned chip costs money in every hour of its
-life, used or not: its purchase price spread over its life, its electricity
-at the meter, and its operation. Per hour this is
+应当买这块芯片吗？自有的芯片在它寿命的每一个小时都花钱，用或不用：它的购买价格摊在寿命上，电表上的电，以及它的运营。每小时这是
 
 $$
 h_\textrm{own} \;=\; \frac{\textrm{purchase price}}{\textrm{life}}
@@ -889,16 +432,14 @@ h_\textrm{own} \;=\; \frac{\textrm{purchase price}}{\textrm{life}}
 \;+\; \textrm{operations} .
 $$
 
-A rented chip costs its rent $r$ in every hour in which it is used, and
-nothing otherwise. If the owned chip is used during a fraction $u$ of its
-hours, an hour of work on it costs $h_\textrm{own} / u$. Owning is the
-cheaper choice when this is less than $r$, which is the case above the
-*break-even utilization*
+租用的芯片在它被使用的每一个小时花费它的租金 $r$，否则什么也不花。若自有的芯片在它小时的 $u$ 份额里被使用，在它上面一小时工作花费 $h_\textrm{own} / u$。当这小于 $r$ 时，自有是更便宜的选择，那是在*盈亏平衡利用率*（break-even utilization）
 
 $$
 u^* \;=\; \frac{h_\textrm{own}}{r} .
 $$
 :eqlabel:`eq_lm_hw_break_even`
+
+以上。
 
 ```{.python .input #energy-cost-owned-def}
 %%tab pytorch
@@ -914,21 +455,9 @@ def owned_vs_rented(capex, life_h, power_kw, pue, elec_per_kwh, ops_per_h,
     return dict(owned_per_used_h=h_own, u_star=h_own / rent_per_h)
 ```
 
-The cell evaluates $u^*$ for two chips. One is a card of the box, at a
-quarter of the assumed price of a four-card server, against its marketplace
-rent. The other is an H100, at a quoted purchase price per GPU, which is the
-midpoint of a wide range, against the median of its on-demand rents. The
-calculation is deliberately simple, and three of its simplifications should
-be named. It charges the rated power in every hour, used or not, although an
-idle card draws a fraction of it, as our first table showed. It leaves out
-the power of the host, whose processors, memory and fans draw a good part of
-that of a server, and for the H100 the price of the host as well. And it
-knows neither a resale value nor a cost of capital.
+单元格为两块芯片求 $u^*$ 的值。一块是这台机器的一张卡，按四卡服务器假定价格的四分之一，对照它的市场租金。另一块是一张 H100，按被引述的每 GPU 购买价格，那是一个宽范围的中点，对照它按需租金的中位数。计算故意简单，它的三处简化应当被点名。它在每一个小时都按额定功率收费，用或不用，尽管空闲的卡抽取它的一小部分，正如我们的第一张表所显示。它漏掉主机的功率，主机的处理器、内存和风扇抽取一台服务器功率的相当一部分，对 H100 还漏掉主机的价格。并且它既不知道转售价值，也不知道资本成本。
 
-To see how far the answer can be trusted, the cell moves the inputs by up to
-30%. The interval comes from 10,000 draws in which all seven inputs vary
-independently and uniformly. The plot, called a tornado plot for its shape,
-moves one input at a time, and its hatched bars are assumptions.
+要看答案能被信任到多远，单元格把输入移动至多 30%。区间来自 10,000 次抽取，其中全部七个输入独立且均匀地变化。图因其形状被称为龙卷风图，一次移动一个输入，它的阴影条是假定。
 
 ```{.python .input #energy-cost-owned-rented}
 %%tab pytorch
@@ -940,215 +469,81 @@ for name, x in inputs.items():
 d2l.plot_tornado(inputs, rel=0.3)
 ```
 
-An H100 bought at the table's price breaks even at a utilization of 0.24,
-with 90% of the draws between 0.17 and 0.37. A card of the box breaks even
-at 0.69, and its interval runs from 0.48 to 1.05. A value above one means
-that owning never pays, however busy the card is. The two results have one
-cause. By our rows the marketplace rents out an RTX 4090 at about one and a
-half times what an owned hour of it costs, and on-demand providers rent out
-an H100 at about four times. At marketplace rents a consumer card may not be
-worth owning for its arithmetic alone, whereas a data-center card that is
-busy for more than two fifths of its hours is cheaper to own than to rent on
-demand, if the assumptions hold.
+按表的价格买来的 H100 在利用率 0.24 盈亏平衡，90% 的抽取在 0.17 和 0.37 之间。这台机器的一张卡在 0.69 盈亏平衡，它的区间从 0.48 到 1.05。大于一的值意味无论卡有多忙，自有从不划算。两个结果有一个原因。按我们的行，市场以大约自有一小时成本的一倍半出租 RTX 4090，按需供应商以大约四倍出租 H100。在市场租金上，消费级卡单为它的算术可能不值得自有，而在小时的五分之二以上忙碌的数据中心卡，若假定成立，自有比按需租用更便宜。
 
-In both plots the rent leads. This is a property of the formula and tells us
-nothing about the data: $u^*$ is inversely proportional to $r$, whereas each
-of the other inputs moves only its own share of $h_\textrm{own}$. The order
-of the remaining bars is data. For the card of the box the three inputs of
-the electricity bill come next, ahead of the purchase. For the H100 the life
-and the purchase price come next, and the electricity comes last. A consumer
-card is cheap to buy and costly to feed, and for a data-center card it is
-the other way round.
+在两张图里租金都领先。这是公式的一项性质，对数据什么也不告诉我们：$u^*$ 与 $r$ 成反比，而其他每一个输入只移动 $h_\textrm{own}$ 里它自己的那一份。其余条的次序是数据。对这台机器的卡，电费的三个输入接着来，在购买之前。对 H100，寿命和购买价格接着来，电最后。消费级卡买起来便宜、喂起来贵，对数据中心卡则相反。
 
-Several of the wide bars are hatched. The life of four years and, for the
-box, the price of the server and a PUE that was surveyed in data centers are
-assumptions, and a reader who knows better values should use them. One input
-is missing from the plot because it is yours: the utilization itself.
-Estimate how many hours of a week your chip would work before you buy it,
-and then distrust the estimate. Most of us are optimists about our own
-utilization.
+若干宽条是阴影的。四年的寿命，以及对这台机器，服务器的价格和在数据中心调查的 PUE，是假定，知道更好数值的读者应当使用它们。有一个输入从图里缺席，因为它是你的：利用率本身。在你买它之前，估计你的芯片一周会工作多少小时，然后不信任这个估计。我们大多数人对自己的利用率是乐观的。
 
-A cost calculator can go wrong in two ways. It can divide the wrong
-quantities, dollars per hour by FLOPs, say, where FLOPs per second were
-meant. Or it can be off by a factor that carries no unit, and calculators of
-this kind tend to fail by a factor of 3,600 or of a million, in the
-conversion of hours or of tokens. A check of units catches the first kind of
-mistake and not the second. The library runs the three functions once on
-arguments that carry their units and prints what comes out.
+成本计算器可能以两种方式出错。它可能除错了量，比如说每小时美元除以 FLOP，而本意是每秒 FLOP。或者它可能差一个不带单位的因子，这类计算器往往差 3,600 或一百万的因子，在小时或词元的换算里。单位检查抓住第一种错误，抓不住第二种。库在带单位的参数上把三个函数各跑一次，并印出结果。
 
 ```{.python .input #energy-cost-units}
 %%tab pytorch
 d2l.check_cost_units()
 ```
 
-The units are those that the formulas claim: dollars per token, which the
-functions multiply by a million, dollars per hour, and a pure number for
-$u^*$. For the factors without a unit the better test is a number that can
-be checked by hand, such as the count of GPU-hours above.
+单位是公式所声称的那些：每词元美元，函数把它乘以一百万，每小时美元，以及 $u^*$ 的一个纯数。对不带单位的因子，更好的检验是一个可以手算核对的数，例如上面的 GPU 小时计数。
 
-Every dollar figure for a data-center chip in this section stands on two
-numbers that we did not measure: the MFU that a model reaches when its work
-is divided among many chips, and the fraction of the wall time that advances
-it. On a single card the first is measured in a minute and the second is
-close to one. What becomes of both when thousands of chips must agree on
-every step is the subject of :numref:`chap_lm_parallelism`.
+本节每一个数据中心芯片的美元数字，都站在我们没有测量的两个数字上：模型的工作被分到许多芯片上时所达到的 MFU，以及推进它的墙钟时间份额。在单张卡上，第一个在一分钟内被测量，第二个接近一。当数千块芯片必须在每一步上一致时，两者变成什么样，是 :numref:`chap_lm_parallelism` 的主题。
 
-## Summary
+## 小结
 
-The energy of a token is the power of a chip divided by its token rate, and
-its price is the price of a chip-hour divided by the tokens of that hour, so
-how busy a chip is sets both before the choice of chip does. What a card
-draws depends on its load, and under a heavy load the power limit chooses
-the clock. On our card the least energy per FLOP lay at the knee of the
-power curve and not where a cubic model put it. A power cap slows only the
-loads that reach it and saves energy only on those, whereas a clock lock
-slowed both of our loads, decode included. Batching matters most: between
-batches of 1 and 64 the energy of a decoded token fell to a nineteenth.
-Owning is cheaper than renting above the utilization $h_\textrm{own} / r$,
-which by our dated rows is low for an H100 at on-demand rents and high and
-uncertain for a consumer card. Every dollar figure for a data-center chip
-rests on an assumed MFU and an assumed goodput.
+一个词元的能量是芯片的功率除以它的词元速率，它的价格是一个芯片小时的价格除以那一小时的词元，因此芯片有多忙，在芯片的选择之前就设定两者。一张卡抽取什么取决于它的负载，在重负载下功率极限选择时钟。在我们的卡上，每 FLOP 最少能量落在功率曲线的拐点，而不是立方模型所放的地方。功率上限只让到达它的负载变慢，并且只在那些负载上节省能量，而时钟锁定让我们的两项负载都变慢，包括解码。组成批量最要紧：在批量 1 和 64 之间，一个解码词元的能量落到十九分之一。自有在利用率 $h_\textrm{own} / r$ 以上比租用更便宜，按我们带日期的行，对按需租金的 H100 这很低，对消费级卡这很高且不确定。每一个数据中心芯片的美元数字都建立在假定的 MFU 和假定的有效吞吐上。
 
-## Exercises
+## 练习
 
-1. **A pipeline of SRAM chips.** :numref:`sec_lm_accelerator_design` laid a
-   model out on $N_c$ SRAM-only chips, through which a token passes in turn
-   and spends a time $t_\textrm{stage}$ in each. Let every chip draw $p$
-   watts whether or not it holds a token, and let a chip-second cost $c$
-   dollars.
-    1. With a single user, one token is in the pipeline at any time. Derive
-       the energy and the price of a token.
-    1. With a full pipeline every chip holds a token. Derive both again. By
-       which factor do the two cases differ?
-    1. Qwen3-8B occupied 90 such chips. How many concurrent streams does the
-       design need to come within a factor of two of its best energy per
-       token? Compare this with the 17 sequences of Qwen3-8B that fill an
-       RTX 4090 at 2,048 tokens of context. Which of the two designs depends
-       more on being busy?
+1. **SRAM 芯片的流水线。** :numref:`sec_lm_accelerator_design` 把一个模型铺在 $N_c$ 块只有 SRAM 的芯片上，一个词元依次穿过它们，并在每一块里花费时间 $t_\textrm{stage}$。设每一块芯片无论是否持有词元都抽取 $p$ 瓦，一个芯片秒花费 $c$ 美元。
+    1. 单个用户时，任何时刻流水线里有一个词元。推出一个词元的能量和价格。
+    1. 流水线满时每一块芯片持有一个词元。再推出两者。两种情形相差哪一个因子？
+    1. Qwen3-8B 占用 90 块这样的芯片。设计需要多少条并发流，才能进入它最好每词元能量的两倍因子以内？把这与在 2,048 个词元上下文填满一张 RTX 4090 的 Qwen3-8B 的 17 条序列相比较。两种设计里哪一种更依赖忙碌？
    :exlabel:`ex_lm_hw_energy-sram`
 
-1. **Electricity against purchase.**
-    1. Derive the price of electricity at which the energy that a chip draws
-       at its rated power over its life costs as much as the chip itself.
-       Count the energy at the meter, that is, multiplied by the PUE.
-    1. Evaluate this price for the two chips of the tornado plot from the
-       inputs that `d2l.owned_inputs(prices, specs)` returns. For which of
-       them does the electricity row of the price table lie above it? Relate
-       your answer to the order of the bars in the two plots.
-    1. The calculation charges the rated power in every hour. Repeat it for
-       a card of the box that decodes for one user all its life, with the
-       power from the first table of this section. How does its break-even
-       utilization change?
+1. **电对购买。**
+    1. 推出电价，使一块芯片在其寿命里以额定功率抽取的能量，花费与芯片本身一样多。按电表计能量，也就是乘以 PUE。
+    1. 从 `d2l.owned_inputs(prices, specs)` 返回的输入，为龙卷风图的两块芯片求这个价格。对它们之中的哪一块，价格表的电那一行落在它之上？把你的答案与两张图里条的次序联系起来。
+    1. 计算在每一个小时都按额定功率收费。对这台机器一张终生为一位用户解码的卡，用本节第一张表的功率，再算一遍。它的盈亏平衡利用率如何改变？
    :exlabel:`ex_lm_hw_energy-lifetime`
 
-1. **Power laws with a linear term.**
-    1. Let $P(f) = P_s + a f + k f^3$. Show that the clock of least energy
-       per unit of compute-bound work is still that of
-       :eqref:`eq_lm_hw_f_star`, and say in words why the linear term cannot
-       move it.
-    1. Let the voltage be constant below a clock $f_v$, so that
-       $P(f) = P_0 + a f$ there, and let the power follow $P_s + k f^3$
-       above $f_v$. Under which condition on $P_s$, $k$ and $f_v$ is the
-       least energy per unit of work at $f_v$?
-    1. A step spends a time $t_m$ that does not depend on the clock and a
-       time $w / f$ that does. Write its energy under
-       :eqref:`eq_lm_hw_power_model` and show that its energy-optimal clock
-       lies below $f^*$. Where does the optimum go as $w \to 0$, and what
-       stops a real chip from following it there?
+1. **带线性项的幂律。**
+    1. 设 $P(f) = P_s + a f + k f^3$。证明每单位计算受限工作能量最少的时钟仍是 :eqref:`eq_lm_hw_f_star` 的那个，并用文字说出为什么线性项不能移动它。
+    1. 设电压在时钟 $f_v$ 以下恒定，于是那里 $P(f) = P_0 + a f$，并设功率在 $f_v$ 以上跟随 $P_s + k f^3$。在 $P_s$、$k$ 和 $f_v$ 的什么条件下，每单位工作的最少能量在 $f_v$？
+    1. 一步花费不依赖时钟的时间 $t_m$，以及依赖时钟的时间 $w / f$。在 :eqref:`eq_lm_hw_power_model` 下写出它的能量，并证明它的能量最优时钟落在 $f^*$ 以下。当 $w \to 0$ 时最优去哪里，什么阻止真实芯片跟随它到那里？
    :exlabel:`ex_lm_hw_energy-linear-term`
 
-1. [code] **Your card at rest and at its limit.** Sample the power, the SM
-   clock and the clock-event reasons of your GPU ten times per second with
-   `nvidia-smi --query-gpu=power.draw,clocks.sm,clocks_event_reasons.active --format=csv -lms 100`,
-   first while a process holds an open CUDA context and then while it
-   multiplies two bf16 matrices with 8,192 rows and columns in a loop.
-    1. Compare both draws with the power limit that `nvidia-smi -q -d POWER`
-       reports. Does the product reach the limit, and which reason does the
-       card give?
-    1. Does your card report an average or an instantaneous power? Query
-       `power.draw.instant` beside `power.draw` during the first second of
-       the product to find out.
-    1. Turn your samples into the list that `d2l.energy_per_token` expects,
-       compute the energy per FLOP of the product, and compare it with the 3
-       pJ of our card.
+1. [code] **你的卡在静止时和在极限上。** 用 `nvidia-smi --query-gpu=power.draw,clocks.sm,clocks_event_reasons.active --format=csv -lms 100`，每秒十次采样你的 GPU 的功率、SM 时钟和时钟事件原因，先在一个进程持有打开的 CUDA 上下文时，然后在它循环乘两个各有 8,192 行和列的 bf16 矩阵时。
+    1. 把两种抽取与 `nvidia-smi -q -d POWER` 所报告的功率极限相比较。乘积到达极限吗，卡给出哪一个原因？
+    1. 你的卡报告平均功率还是瞬时功率？在乘积的第一秒里，在 `power.draw` 旁边查询 `power.draw.instant` 来弄清。
+    1. 把你的样本变成 `d2l.energy_per_token` 所期望的列表，计算乘积每 FLOP 的能量，并与我们卡的 3 pJ 相比较。
    :exlabel:`ex_lm_hw_energy-own-card`
 
-1. **Energy from the two tables.** For every row of the table of locks and
-   of the table of caps, multiply the power of the training step by its
-   time.
-    1. At which lock and at which cap is the energy of a step least? Do the
-       two minima agree in their clock and in their energy?
-    1. A job rents the card by the hour and pays for its electricity in
-       addition. Write the cost of a training step as a function of the
-       rent, the price of electricity, the PUE, the power and the time. With
-       the rows of the price table, does a cap of 225 W lower or raise the
-       cost of a step? At which ratio of the hourly electricity cost to the
-       rent does the answer change?
-    1. Answer the previous part for the owner of the card, for whom the
-       hour is paid whether the card works or not.
+1. **从两张表得到的能量。** 对锁定表和上限表的每一行，把训练步的功率乘以它的时间。
+    1. 在哪一次锁定和哪一个上限上，一步的能量最少？两个最小值在它们的时钟和它们的能量上一致吗？
+    1. 一项作业按小时租卡，并另外付电费。把一个训练步的成本写成租金、电价、PUE、功率和时间的函数。用价格表的行，225 W 的上限降低还是升高一步的成本？在每小时电费对租金的哪一个比上，答案改变？
+    1. 对卡的所有者回答上一部分，对他来说无论卡工作与否，这一小时都已付过。
    :exlabel:`ex_lm_hw_energy-tables`
 
-1. [code] **The power swing of a synchronous loop.** Write a loop that
-   alternates 100 ms of training steps with 100 ms of sleep, the sleep
-   standing in for the wait on a collective, and sample the power 100 times
-   per second with `-lms 10`. The sensor may update less often than you
-   sample it; report the rate that you observe.
-    1. What is the amplitude of the swing in `power.draw.instant`, and how
-       much of it does the one-second average `power.draw` show?
-    1. Fill the sleep with a matrix product whose result is thrown away.
-       Which share of the sleep must the filler work occupy to keep the
-       swing below 50 W, and by how much does it raise the energy per
-       training token?
-    1. A site runs 10,000 such cards in step. State the swing of the site
-       for your loop with and without the filler work. What would storage in
-       the rack have to know about the job in order to absorb the swing
-       instead?
+1. [code] **同步循环的功率摆动。** 写一个循环，交替 100 ms 的训练步和 100 ms 的睡眠，睡眠代表对集合通信的等待，并用 `-lms 10` 每秒采样功率 100 次。传感器更新可能比你采样它更少；报告你观察到的速率。
+    1. `power.draw.instant` 里摆动的幅度是多少，一秒平均 `power.draw` 显示其中多少？
+    1. 用一次结果被丢掉的矩阵乘积填满睡眠。填充工作必须占据睡眠的哪一份，才能把摆动保持在 50 W 以下，它把每个训练词元的能量抬高多少？
+    1. 一个站点同步跑 10,000 张这样的卡。对你的循环，带和不带填充工作，陈述站点的摆动。机架里的储能要知道关于这项作业的什么，才能改为吸收摆动？
    :exlabel:`ex_lm_hw_energy-swing`
 
-1. **MFU, FLOPs and conventions.**
-    1. Show that $c_\textrm{train}$ depends on the model only through its
-       measured token rate when the MFU and $F_\textrm{tok}$ are computed
-       with the same count of FLOPs. Why does
-       :eqref:`eq_lm_hw_cost_train` go through the MFU at all?
-    1. An MFU that was computed with the full attention term is inserted
-       into :eqref:`eq_lm_hw_cost_train` together with an $F_\textrm{tok}$
-       that counts causal attention at half. For the reference model `R` of
-       this section, compute `d2l.flops_per_token(R, T=R.T)` with and
-       without `causal_half=True` and state the factor by which the cost
-       comes out wrong.
-    1. Check the units of both cost formulas by hand. Then name a mistake in
-       a cost calculator that a check of units such as
-       `d2l.check_cost_units()` cannot catch.
+1. **MFU、FLOP 与约定。**
+    1. 证明当 MFU 和 $F_\textrm{tok}$ 用同样的 FLOP 计数来算时，$c_\textrm{train}$ 只经它的测得词元速率依赖模型。为什么 :eqref:`eq_lm_hw_cost_train` 到底要经过 MFU？
+    1. 用完整注意力项算出的 MFU，与把因果注意力按一半计的 $F_\textrm{tok}$ 一起代入 :eqref:`eq_lm_hw_cost_train`。对本节的参考模型 `R`，计算带和不带 `causal_half=True` 的 `d2l.flops_per_token(R, T=R.T)`，并陈述成本错出的因子。
+    1. 用手核对两个成本公式的单位。然后点名成本计算器里一种像 `d2l.check_cost_units()` 这样的单位检查抓不住的错误。
    :exlabel:`ex_lm_hw_energy-conventions`
 
-1. **The price of a request.** A request has $n$ tokens of prompt, of which
-   a fraction $q$ is found in a prefix cache, and generates $m$ tokens.
-    1. Write its price at batch $b$ from the serving table and the prefill
-       line of this section.
-    1. At batch 16 and without a cache, at which ratio $n / m$ does the
-       prompt cost as much as the answer? What does a hit rate of 0.9 do to
-       this ratio?
-    1. An agent sends 50 requests in one session, each with the whole
-       history as its prompt and a short answer. Which of the two prices
-       dominates its bill, and which measure of this section lowers the bill
-       most?
+1. **一次请求的价格。** 一次请求有 $n$ 个提示词元，其中份额 $q$ 在前缀缓存里被找到，并生成 $m$ 个词元。
+    1. 从本节的服务表和预填充行，写出它在批量 $b$ 的价格。
+    1. 在批量 16 且没有缓存时，在哪一个比 $n / m$ 上提示花费与回答一样多？命中率 0.9 对这个比做什么？
+    1. 一个智能体在一次会话里发送 50 次请求，每一次以全部历史作为提示，并给出短回答。两种价格里哪一种主导它的账单，本节的哪一项措施最能降低账单？
    :exlabel:`ex_lm_hw_energy-request`
 
-1. [code] **A sweep of your own.** This exercise needs the right to lock
-   clocks on a card that nobody else uses.
-    1. Run `d2l.hw_clock_sweep` with the workload `'matmul-8192'` over the
-       clocks that your card supports, fit the result with `d2l.dvfs_fit`
-       and plot it with `d2l.plot_dvfs`. Does the power curve of your card
-       have a knee, and is the least energy per FLOP at the knee or at
-       $f^*$?
-    1. At three of the locks, time a decode step for one user of the largest
-       model whose weights fit your card, and record its power. By how much
-       does it slow, compared with the matrix product? Does the result agree
-       with our expectation for a step that is mostly a read of the weights?
-       Does the lock lower the energy of a decoded token, which no cap above
-       the draw of this step can do?
-    1. From your measurements, choose a power cap for a card that trains at
-       night and serves single users by day, and justify it.
+1. [code] **你自己的扫描。** 这道练习需要在一张没有别人使用的卡上锁定时钟的权利。
+    1. 用工作负载 `'matmul-8192'`，在你的卡所支持的时钟上跑 `d2l.hw_clock_sweep`，用 `d2l.dvfs_fit` 拟合结果，并用 `d2l.plot_dvfs` 画它。你的卡的功率曲线有拐点吗，每 FLOP 最少能量在拐点还是在 $f^*$？
+    1. 在三次锁定上，为权重装得进你的卡的最大模型，给一位用户的解码步计时，并记录它的功率。与矩阵乘积相比，它变慢多少？结果与我们对主要是读取权重的一步的预期一致吗？锁定降低一个解码词元的能量吗，这是高于这一步抽取的任何上限都做不到的？
+    1. 从你的测量，为夜里训练、白天服务单个用户的卡选择一个功率上限，并说明理由。
    :exlabel:`ex_lm_hw_energy-sweep`
 
 <!-- slides -->
@@ -1157,89 +552,69 @@ rests on an assumed MFU and an assumed goodput.
 ::: {.cover}
 [Dive into Deep Learning · §22.8]{.kicker}
 
-Energy, Power and Cost<br>**static and dynamic power · the energy-optimal clock · caps and locks · joules per token · dollars per token · owning or renting**
+能量、功率与成本<br>**静态与动态功率 · 能量最优时钟 · 上限与锁定 · 每词元焦耳 · 每词元美元 · 自有或租用**
 :::
 :::
 
-::: {.slide title="A Chip Is Paid by the Hour and Used by the Token"}
-[The question]{.kicker}
+::: {.slide title="芯片按小时付钱，按词元使用"}
+[问题]{.kicker}
 
-Every result so far was a time, and nobody is billed in milliseconds. A chip
-draws its watts and costs its dollars whether or not it has work, so one
-division gives both costs of a token, and utilization sets both.
+到目前为止每一个结果都是一个时间，没有人按毫秒开账单。芯片无论有没有工作都抽取它的瓦、花费它的美元，因此一次除法给出一个词元的两种成本，利用率设定两者。
 
-| cost of a token | numerator | denominator | what a job can change |
+| 一个词元的成本 | 分子 | 分母 | 作业能改变什么 |
 |---|---|---|---|
-| energy, J | power of the chip, W | tokens per second | clock, power limit, batch, MFU |
-| price | price of a chip-hour | tokens per hour | batch, MFU, goodput, utilization |
+| 能量，J | 芯片的功率，W | 每秒词元 | 时钟、功率极限、批量、MFU |
+| 价格 | 一个芯片小时的价格 | 每小时词元 | 批量、MFU、有效吞吐、利用率 |
 :::
 
-::: {.slide title="Static and Dynamic Power"}
-[The power of a chip]{.kicker}
+::: {.slide title="静态与动态功率"}
+[一块芯片的功率]{.kicker}
 
-- **Static power $P_s$:** leakage, memory and fans, drawn whether or not
-  anything is computed. Treated as a constant here.
-- **Dynamic power:** a switching gate moves a charge proportional to the
-  voltage $V$ through that voltage, at the rate of the clock $f$, so it is
-  proportional to $V^2 f$.
-- **Voltage and frequency scaling:** a lower clock permits a lower voltage.
-  If the voltage follows the clock, power grows as the cube:
+- **静态功率 $P_s$：** 漏电、内存和风扇，无论是否计算什么都被抽取。这里当作常数。
+- **动态功率：** 开关的门把与电压 $V$ 成正比的电荷穿过那个电压，以时钟 $f$ 的速率，因此它与 $V^2 f$ 成正比。
+- **电压与频率缩放：** 更低的时钟允许更低的电压。若电压跟随时钟，功率按立方增长：
 
 $$P(f) = P_s + k f^3$$
 
 ::: {.d2l-note .warn}
-A datasheet's TDP is a cooling budget and a limit. A power limiter lowers
-clock and voltage when a load would exceed it. What a load draws has to be
-measured.
+规格表的 TDP 是冷却预算和一项极限。当负载会超过它时，功率限制器降低时钟和电压。一种负载抽取什么必须被测量。
 :::
 :::
 
-::: {.slide title="One Card at Rest, at Work and at Its Limit"}
-[Measured: 10 s windows, power read at 10 Hz]{.kicker}
+::: {.slide title="一张卡在静止、工作和极限上"}
+[测得：10 s 窗口，功率以 10 Hz 读取]{.kicker}
 
-An open context, Qwen3-0.6B decoding for one user, and a bf16 product of two
-8,192 by 8,192 matrices, on one RTX 4090 with a limit of 450 W.
+打开的上下文、Qwen3-0.6B 为一位用户解码，以及两个 8,192 乘 8,192 矩阵的 bf16 乘积，在一张极限 450 W 的 RTX 4090 上。
 
 @!energy-cost-idle-and-peak
 
 ::: {.d2l-note}
-Decoding for one user draws less than half the limit. Only the product
-reaches it, and there the limiter ("SW power cap") holds the clock 255 MHz
-below that of the light load: under a heavy load the power limit chooses the
-clock.
+为一位用户解码抽取不到极限的一半。只有乘积到达它，那里限制器（“SW power cap”）把时钟保持在轻负载时钟之下 255 MHz：在重负载下功率极限选择时钟。
 :::
 :::
 
-::: {.slide title="The Energy-Optimal Clock"}
-[Derivation for a compute-bound kernel]{.kicker}
+::: {.slide title="能量最优时钟"}
+[对计算受限计算核的推导]{.kicker}
 
-- **Rate** proportional to the clock, so the energy per unit of work is
-  proportional to $P(f) / f = P_s / f + k f^2$.
-- **Static share** $P_s / f$ falls as the clock rises: an operation that
-  finishes sooner carries less of the static power.
-- **Dynamic share** $k f^2$ grows with the clock.
+- **速率**与时钟成正比，因此每单位工作的能量与 $P(f) / f = P_s / f + k f^2$ 成正比。
+- **静态份额** $P_s / f$ 随时钟升高而下降：更早完成的运算携带更少的静态功率。
+- **动态份额** $k f^2$ 随时钟增长。
 
 $$f^* = \left(\frac{P_s}{2k}\right)^{1/3}, \qquad P(f^*) = \tfrac{3}{2} P_s$$
 
 ::: {.d2l-note .rule}
-At $f^*$ the dynamic power is half the static power. Invented example: 80 W
-static and 300 W at 1.4 GHz give $f^* = 0.79$ GHz and 1.4 times the work per
-joule, at 57% of the rate.
+在 $f^*$ 动态功率是静态功率的一半。编造的例子：静态 80 W、1.4 GHz 上 300 W，给出 $f^* = 0.79$ GHz 和每焦耳工作的 1.4 倍，速率为 57%。
 :::
 :::
 
-::: {.slide title="A Sweep of Locked Clocks on One Card"}
-[Measured: nine locks from 600 to 3,000 MHz, a bf16 matrix product]{.kicker}
+::: {.slide title="一张卡上锁定时钟的扫描"}
+[测得：从 600 到 3,000 MHz 的九次锁定，一次 bf16 矩阵乘积]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Fit:** $P_s = 168$ W and $k = 16.2$ W/GHz$^3$, so $f^* = 1.73$ GHz
-  (dotted). This $P_s$ belongs to the loaded card: at rest it draws 64 W.
-- **Measured:** the least energy per FLOP (star) is at the 2.10 GHz lock,
-  more than one step above $f^*$.
-- **Shape:** the power is a straight line up to 2.1 GHz and 1.8 times as
-  steep above. The minimum sits at this knee, and the curve of work per
-  joule is nearly flat around it.
+- **拟合：** $P_s = 168$ W、$k = 16.2$ W/GHz$^3$，因此 $f^* = 1.73$ GHz（虚线）。这个 $P_s$ 属于加载的卡：静止时它抽取 64 W。
+- **测得：** 每 FLOP 最少能量（星）在 2.10 GHz 的锁定上，比 $f^*$ 高出一步以上。
+- **形状：** 功率到 2.1 GHz 是一条直线，以上陡 1.8 倍。最小值坐在这个拐点上，每焦耳工作的曲线在它周围几乎是平的。
 :::
 
 ::: {.col .fig}
@@ -1248,102 +623,85 @@ joule, at 57% of the rate.
 :::
 :::
 
-::: {.slide title="A Voltage Floor Puts the Minimum at the Knee"}
-[A reading of the power curve; the voltage was not measured]{.kicker}
+::: {.slide title="电压底把最小值放在拐点上"}
+[对功率曲线的一种读法；电压没有被测量]{.kicker}
 
-The cubic law assumes that the voltage follows the clock all the way down.
-Below some voltage a circuit stops working, and then only the clock can fall.
+立方律假定电压一路向下跟随时钟。低于某个电压，电路停止工作，那时只有时钟可以下降。
 
-| regime | power | energy per unit of work | consequence |
+| 体制 | 功率 | 每单位工作的能量 | 后果 |
 |---|---|---|---|
-| voltage at its floor | $P_0 + a f$ | $P_0 / f + a$, falling with $f$ | faster is more efficient |
-| voltage rising with the clock | $P_s + k f^3$ | $P_s / f + k f^2$, rising beyond $f^*$ | slower is more efficient |
-| the knee between the two | bends upward | least | run a compute-bound load here |
+| 电压在它的底 | $P_0 + a f$ | $P_0 / f + a$，随 $f$ 下降 | 更快更高效 |
+| 电压随时钟升高 | $P_s + k f^3$ | $P_s / f + k f^2$，在 $f^*$ 以外上升 | 更慢更高效 |
+| 两者之间的拐点 | 向上弯曲 | 最少 | 在这里跑计算受限的负载 |
 :::
 
-::: {.slide title="The Instrument Needs Checking Too"}
-[What the sweep printed]{.kicker}
+::: {.slide title="仪器也需要核对"}
+[扫描印出了什么]{.kicker}
 
 @!energy-cost-dvfs[out=1]
 
 ::: {.d2l-note .warn}
-The two highest locks ran at 2.56 GHz, since the power limit undercuts a
-lock. At the lowest lock the card reported 600 MHz and computed at the rate
-of 0.74 GHz. On an A100 the sweep is not run yet. We expect its least energy
-at the knee of its power curve, or, if the curve has no knee, within one
-step of $f^*$ (150 MHz there).
+两次最高锁定跑在 2.56 GHz，因为功率极限压过锁定。在最低锁定上，卡报告 600 MHz，并以 0.74 GHz 的速率计算。在 A100 上扫描尚未跑过。我们预期它的最少能量在它功率曲线的拐点，或者，若曲线没有拐点，在 $f^*$ 的一步以内（那里 150 MHz）。
 :::
 :::
 
-::: {.slide title="A Clock Lock Slows Training and Decode Alike" layout="code"}
-[Measured: step time against the default clocks]{.kicker}
+::: {.slide title="时钟锁定让训练和解码同样变慢" layout="code"}
+[测得：步时间对照默认时钟]{.kicker}
 
-A training step of the 138M reference model and a decode step of Qwen3-0.6B
-for one user, at each lock.
+1.38 亿参数参考模型的一个训练步，以及 Qwen3-0.6B 为一位用户的一个解码步，在每一次锁定上。
 
 @!energy-cost-clock-effect
 
 ::: {.d2l-note}
-At a third of the clock both take about twice as long. This decode step is
-3.4 ms, of which the read of the weights is about 1.3 ms: it is not purely
-bandwidth-bound, and the sweep has no load that is. For one that is, such as
-Qwen3-8B for one user, we expect a moderate lock to cost much less.
+在时钟的三分之一，两者都大约要两倍那么久。这个解码步是 3.4 ms，其中权重的读取大约 1.3 ms：它不是纯粹带宽受限的，扫描也没有这样的负载。对这样的负载，例如一位用户的 Qwen3-8B，我们预期一次适度的锁定花费少得多。
 :::
 :::
 
-::: {.slide title="A Power Cap Slows Only the Load That Reaches It"}
-[Measured: caps at the default clocks, against the 450 W row]{.kicker}
+::: {.slide title="功率上限只让到达它的负载变慢"}
+[测得：默认时钟上的上限，对照 450 W 那一行]{.kicker}
 
 @!energy-cost-cap-effect
 
 ::: {.d2l-note .rule}
-A cap is a limit and a lock is a setting. Decode for one user draws about
-190 W and is unchanged down to a cap of 225 W. Training draws 357 W and takes
-4% longer at 300 W and 21% longer at 225 W.
+上限是一项极限，锁定是一项设置。为一位用户解码抽取大约 190 W，直到 225 W 的上限都不变。训练抽取 357 W，在 300 W 多花 4% 的时间，在 225 W 多花 21%。
 :::
 :::
 
-::: {.slide title="Energy of a Training Step under a Cap"}
-[Power times time, from the table of caps]{.kicker}
+::: {.slide title="上限下一个训练步的能量"}
+[功率乘时间，来自上限表]{.kicker}
 
-The energy has its minimum in the middle. At 225 W the limiter holds the
-card near 1.9 GHz, close to the knee. For a power budget, cap the card. A
-cap saves energy only on the loads that reach it.
+能量的最小值在中间。在 225 W，限制器把卡保持在接近 1.9 GHz，靠近拐点。对功率预算，给卡加上限。上限只在到达它的负载上节省能量。
 
-| cap | power | step | energy per step | against 450 W |
+| 上限 | 功率 | 步 | 每步能量 | 对照 450 W |
 |---|---|---|---|---|
-| 450 W (default) | 357 W | 160 ms | 57 J | |
-| 300 W | 297 W | 166 ms | 49 J | 14% less, 4% slower |
-| 225 W | 223 W | 194 ms | 43 J | 24% less, 21% slower |
-| 150 W | 151 W | 321 ms | 48 J | 15% less, twice as slow |
+| 450 W（默认） | 357 W | 160 ms | 57 J | |
+| 300 W | 297 W | 166 ms | 49 J | 少 14%，慢 4% |
+| 225 W | 223 W | 194 ms | 43 J | 少 24%，慢 21% |
+| 150 W | 151 W | 321 ms | 48 J | 少 15%，慢一倍 |
 :::
 
-::: {.slide title="Energy per Token: Power over Token Rate"}
-[Definition and measurement]{.kicker}
+::: {.slide title="每词元能量：功率除以词元速率"}
+[定义与测量]{.kicker}
 
 $$E_\textrm{tok} = \frac{\bar P}{T_\textrm{gpu}}$$
 
 @-energy-cost-energy-per-token-def
 
 ::: {.d2l-note}
-The trace is integrated over a window and divided by the tokens produced in
-it. The card's own energy counter, read at both ends of every window, is a
-second opinion: the two agree within 0.1% on a training step.
+轨迹在一个窗口上被积分，并除以其中产出的词元。卡自己的能量计数器，在每一个窗口两端读取，是第二种意见：两者在一个训练步上一致到 0.1% 以内。
 :::
 :::
 
-::: {.slide title="Decode: A Batch Shares One Read of the Weights"}
-[Qwen3-0.6B on one RTX 4090, contexts of 512 and 2,048 tokens]{.kicker}
+::: {.slide title="解码：一个批量共享对权重的一次读取"}
+[一张 RTX 4090 上的 Qwen3-0.6B，512 和 2,048 个词元的上下文]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$E_\textrm{tok} = \frac{\bar P}{\beta}\left(\frac{W}{b} + L k_\textrm{KV}\right)$$
 
-- **Shared term** $W / b$: the weights are read once per step.
-- **Floor** $L k_\textrm{KV}$: every sequence reads its own cache.
-- **Crossover batch** $b = W / (L k_\textrm{KV})$, where the two terms are
-  equal: about 20 sequences at 512 tokens and 5 at 2,048 (dotted; "knee" in
-  the output). The power (dashed) rises far less than the rate.
+- **共享项** $W / b$：权重每步读一次。
+- **底** $L k_\textrm{KV}$：每一条序列读它自己的缓存。
+- **交叉批量** $b = W / (L k_\textrm{KV})$，两项相等处：512 个词元时大约 20 条序列，2,048 时 5（虚线；输出里的 “knee”）。功率（点划线）上升得远少于速率。
 :::
 
 ::: {.col .fig}
@@ -1352,105 +710,91 @@ $$E_\textrm{tok} = \frac{\bar P}{\beta}\left(\frac{W}{b} + L k_\textrm{KV}\right
 :::
 :::
 
-::: {.slide title="Decode in Numbers: A Nineteenth of the Joules"}
-[Measured]{.kicker}
+::: {.slide title="数字里的解码：焦耳的十九分之一"}
+[测得]{.kicker}
 
 @!energy-cost-decode-energy[out=1]
 
 ::: {.d2l-note}
-From batch 1 to 64 the rate rises 27-fold and the power 1.4-fold. A million
-tokens at batch one take 0.67 MJ, which boils two liters of water; at batch
-64 they warm it by four degrees. Same card, same model, same settings.
+从批量 1 到 64，速率上升 27 倍，功率 1.4 倍。批量为一的一百万个词元要 0.67 MJ，这烧开两升水；在批量 64 它们把水加热四度。同一张卡、同一个模型、同样的设置。
 :::
 :::
 
-::: {.slide title="Training: 7 mJ per Token at an MFU of 0.36"}
-[The reference model, 138M parameters, on one card]{.kicker}
+::: {.slide title="训练：MFU 0.36 时每词元 7 mJ"}
+[参考模型，1.38 亿参数，一张卡上]{.kicker}
 
 $$E_\textrm{tok} = \frac{\bar P\, F_\textrm{tok}}{\textrm{MFU} \cdot P_\textrm{peak}}$$
 
 @!energy-cost-train-energy
 
 ::: {.d2l-note}
-About 365 W, well below the limit: a real step is not one large product.
-The board spends about 6 pJ per useful FLOP, against about 3 pJ for the
-matrix product at the limit.
+大约 365 W，远低于极限：真实的一步不是一次大乘积。板在每一次有用 FLOP 上花费大约 6 pJ，对照极限上矩阵乘积的大约 3 pJ。
 :::
 :::
 
-::: {.slide title="Power beyond the Chip"}
-[From the card to the building]{.kicker}
+::: {.slide title="芯片以外的功率"}
+[从卡到楼]{.kicker}
 
-| effect | what happens | consequence or remedy |
+| 效应 | 发生什么 | 后果或补救 |
 |---|---|---|
-| PUE | cooling and power conversion draw on top of the computing equipment | the bill is its energy times about 1.5 (assumed 1.54) |
-| power swing | all chips compute, then all wait for a collective | filler work, a floor on GPU draw, storage in the rack |
-| energy bloat | computations off the critical path finish early and wait | run them at a lower clock, at no cost in time |
-| carbon | energy times the carbon intensity of the grid | where and when a job runs matters |
+| PUE | 冷却和功率变换在计算设备之上抽取 | 账单是它的能量乘以大约 1.5（假定 1.54） |
+| 功率摆动 | 全部芯片计算，然后全部等待一次集合通信 | 填充工作、GPU 抽取的底、机架里的储能 |
+| 能量膨胀 | 关键路径以外的计算早完成并等待 | 以更低时钟跑它们，时间没有损失 |
+| 碳 | 能量乘以电网的碳强度 | 作业在哪里、何时运行要紧 |
 :::
 
-::: {.slide title="Dollars per Million Tokens"}
-[The same division with a price in the numerator]{.kicker}
+::: {.slide title="每百万词元的美元"}
+[分子里带价格的同样除法]{.kicker}
 
-- **A GPU-second** costs $c_s$, the price of a GPU-hour over 3,600.
-- **Goodput $g$:** the fraction of paid wall time that advances the model.
-- **Utilization $u$:** the fraction of paid hours in which a GPU serves.
+- **一个 GPU 秒**花费 $c_s$，一个 GPU 小时的价格除以 3,600。
+- **有效吞吐 $g$：** 付费墙钟时间里推进模型的那一份。
+- **利用率 $u$：** 付费小时里 GPU 服务的那一份。
 
 $$c_\textrm{train} = 10^6\, \frac{c_s\, F_\textrm{tok}}{\textrm{MFU} \cdot g \cdot P_\textrm{peak}}, \qquad c_\textrm{serve} = 10^6\, \frac{c_s}{T_\textrm{gpu}\, u}$$
 
 ::: {.d2l-note .rule}
-MFU, $g$ and $u$ each measure a share of what was paid for that did useful
-work: of the arithmetic, of the wall time, of the hours. Check with
-$F_\textrm{tok} = 6N$: a billion parameters and a trillion tokens at an MFU
-of 0.4 take about 4,200 H100-hours.
+MFU、$g$ 和 $u$ 各自测量所付代价里做了有用工作的一份：算术的、墙钟时间的、小时的。用 $F_\textrm{tok} = 6N$ 核对：十亿参数和一万亿词元、MFU 0.4，大约要 4,200 个 H100 小时。
 :::
 :::
 
-::: {.slide title="A Dated Price Table" layout="tall-output"}
-[Quotes and assumptions, each with its age in days]{.kicker}
+::: {.slide title="带日期的价格表" layout="tall-output"}
+[报价与假定，各自带以天计的年龄]{.kicker}
 
-No price is quoted outside this table. Replace the rows and run again.
+这张表以外不引述任何价格。替换各行并再跑。
 
 @!energy-cost-prices
 :::
 
-::: {.slide title="Training Cost Is Conditional on MFU and Goodput"}
-[Computed from the price table]{.kicker}
+::: {.slide title="训练成本以 MFU 和有效吞吐为条件"}
+[从价格表算出]{.kicker}
 
 @!energy-cost-train-cost
 
 ::: {.d2l-note .warn}
-Row 1 is measured, with a compiled step (the eager step on one card reached
-0.36). Row 2 cannot be run: the state of Qwen3-8B does not fit 24 GB. Rows 3
-to 5 assume an MFU of 0.4; under it the chip with the highest rent has the
-lowest cost per token (rent 3 times, peak rate 7 times).
+第 1 行是测得的，带编译的步（一张卡上的即时步达到 0.36）。第 2 行不能跑：Qwen3-8B 的状态装不进 24 GB。第 3 到 5 行假定 MFU 0.4；在它之下，租金最高的芯片每词元成本最低（租金 3 倍，峰值速率 7 倍）。
 :::
 :::
 
-::: {.slide title="Serving Cost along the Frontier"}
-[Qwen3-8B on one RTX 4090, 2,048 tokens of context, utilization 0.5]{.kicker}
+::: {.slide title="沿前沿的服务成本"}
+[一张 RTX 4090 上的 Qwen3-8B，2,048 个词元上下文，利用率 0.5]{.kicker}
 
 @!energy-cost-serve-cost
 
 ::: {.d2l-note}
-From batch 1 to 16 a generated token costs a twelfth and each stream slows
-by a quarter. A prompt token costs less than a hundredth of a generated one
-at batch one, and a cache hit removes it altogether.
+从批量 1 到 16，一个生成词元花费十二分之一，每一条流变慢四分之一。一个提示词元在批量为一时花费不到一个生成词元的百分之一，缓存命中把它整个去掉。
 :::
 :::
 
-::: {.slide title="Owning or Renting: Break-Even Utilization"}
-[Inputs moved by 30%, one at a time]{.kicker}
+::: {.slide title="自有或租用：盈亏平衡利用率"}
+[输入移动 30%，一次一个]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$u^* = \frac{h_\textrm{own}}{r}$$
 
-- **$h_\textrm{own}$:** purchase over life, plus electricity at the meter,
-  plus operations, per hour, used or not.
-- **$r$:** the rent of a used hour. Owning is cheaper above $u^*$.
-- **Rent leads** both plots by construction. The order of the other bars is
-  data. Hatched bars are assumptions.
+- **$h_\textrm{own}$：** 购买除以寿命，加上电表上的电，加上运营，每小时，用或不用。
+- **$r$：** 一个使用小时的租金。自有在 $u^*$ 以上更便宜。
+- **租金领先**两张图，由构造如此。其他条的次序是数据。阴影条是假定。
 :::
 
 ::: {.col .fig}
@@ -1459,49 +803,46 @@ $$u^* = \frac{h_\textrm{own}}{r}$$
 :::
 :::
 
-::: {.slide title="Cheap to Buy or Cheap to Run"}
-[Break-even utilization with its interval over 10,000 draws]{.kicker}
+::: {.slide title="买起来便宜或跑起来便宜"}
+[带 10,000 次抽取区间的盈亏平衡利用率]{.kicker}
 
 @!energy-cost-owned-rented[out=1]
 
-| | RTX 4090 of the box | H100 SXM |
+| | 这台机器的 RTX 4090 | H100 SXM |
 |---|---|---|
-| rent over the cost of an owned hour | about 1.5 (marketplace) | about 4 (on demand) |
-| widest bars after the rent | PUE, power, electricity | life, purchase price |
-| reading | cheap to buy, costly to run: owning may never pay | costly to buy, cheap to run: owning pays if busy two fifths of the time |
-| rests on | assumed server price, PUE, life | assumed life, operations and PUE |
+| 租金对自有一小时的成本 | 大约 1.5（市场） | 大约 4（按需） |
+| 租金之后最宽的条 | PUE、功率、电 | 寿命、购买价格 |
+| 读法 | 买起来便宜、跑起来贵：自有可能从不划算 | 买起来贵、跑起来便宜：若五分之二的时间忙碌，自有划算 |
+| 建立在 | 假定的服务器价格、PUE、寿命 | 假定的寿命、运营和 PUE |
 :::
 
-::: {.slide title="Check: Clocks, Joules and Break-Even"}
-[Check]{.kicker}
+::: {.slide title="核对：时钟、焦耳与盈亏平衡"}
+[核对]{.kicker}
 
-1. A chip draws 100 W of static power and 500 W at 2 GHz under the cubic
-   model. Find $f^*$, the power there, and the gain in work per joule.
-2. A card draws 250 W while it decodes 5,000 tokens per second in a batch.
-   What does a million tokens take, in joules and in watt-hours?
-3. An owned hour costs a quarter of the rent. Above which utilization is
-   owning cheaper, and where does it move when the rent halves?
+1. 一块芯片在立方模型下抽取 100 W 的静态功率，并在 2 GHz 抽取 500 W。求 $f^*$、那里的功率，以及每焦耳工作的增益。
+2. 一张卡在批量里每秒解码 5,000 个词元时抽取 250 W。一百万个词元要多少，以焦耳和以瓦时计？
+3. 一个自有小时花费租金的四分之一。高于哪一个利用率自有更便宜，租金减半时它移到哪里？
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answers.** (1) $k = 400 / 8 = 50$ W/GHz$^3$, $f^* = 1$ GHz, 150 W, and
-$(1/150) / (2/500) \approx 1.7$ times the work per joule.
-(2) 0.05 J per token: 50 kJ, about 14 Wh.
-(3) $u^* = 0.25$, and 0.5 at half the rent.
+**答案。** (1) $k = 400 / 8 = 50$ W/GHz$^3$，$f^* = 1$ GHz，150 W，以及
+$(1/150) / (2/500) \approx 1.7$ 倍的每焦耳工作。
+(2) 每词元 0.05 J：50 kJ，大约 14 Wh。
+(3) $u^* = 0.25$，租金一半时 0.5。
 :::
 :::
 :::
 
-::: {.slide title="Summary: What a Token Costs"}
-[Takeaways]{.kicker}
+::: {.slide title="小结：一个词元要花多少"}
+[要点]{.kicker}
 
-| question | answer | in numbers |
+| 问题 | 回答 | 数字 |
 |---|---|---|
-| What does a card draw? | between idle and its limit, by load | 64 W, 193 W, 448 W of 450 W |
-| Where is the least energy per FLOP? | on our card, at the knee of the power curve | 2.10 GHz; the cubic says 1.73 GHz |
-| Cap or lock? | a cap slows only loads that reach it; a lock slowed both of ours | decode unchanged to 225 W, training 21% slower |
-| What sets joules per decoded token? | the batch | 0.67 J at batch 1, 0.036 J at batch 64 |
-| What sets joules per training token? | power over MFU | 7 mJ at an MFU of 0.36 |
-| What sets the price of a token? | chip-hour price over tokens per hour | a twelfth from batch 1 to 16 |
-| When does owning pay? | above $u^* = h_\textrm{own} / r$ | 0.24 for an H100, 0.69 for an RTX 4090 |
+| 一张卡抽取什么？ | 在空闲和它的极限之间，按负载 | 64 W、193 W、450 W 里的 448 W |
+| 每 FLOP 最少能量在哪里？ | 在我们的卡上，在功率曲线的拐点 | 2.10 GHz；立方说 1.73 GHz |
+| 上限还是锁定？ | 上限只让到达它的负载变慢；锁定让我们的两项都变慢 | 解码直到 225 W 不变，训练慢 21% |
+| 什么设定每个解码词元的焦耳？ | 批量 | 批量 1 时 0.67 J，批量 64 时 0.036 J |
+| 什么设定每个训练词元的焦耳？ | 功率除以 MFU | MFU 0.36 时 7 mJ |
+| 什么设定一个词元的价格？ | 芯片小时价格除以每小时词元 | 从批量 1 到 16 十二分之一 |
+| 自有何时划算？ | 高于 $u^* = h_\textrm{own} / r$ | H100 为 0.24，RTX 4090 为 0.69 |
 :::

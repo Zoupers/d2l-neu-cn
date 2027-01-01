@@ -1,33 +1,13 @@
-# Scale-Up Domains and Scale-Out Networks: Library Internals (build-only, unlisted)
+# 纵向扩展域与横向扩展网络：库内部（仅构建，不列入目录）（Scale-Up Domains and Scale-Out Networks: Library Internals (build-only, unlisted)）
 
 <!--
-This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
-rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
-scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
-`LIB_ONLY_FILES` (appended after the numbered chapters, after
-`accelerator-design-lib.md`, whose empty registries these entries fill). It
-holds the library code of :numref:`sec_lm_networks` that the section explains
-in a sentence but does not show (docs/code-guide.md 7.1): the section's
-registry entries, one statement each (the systems table, the box's loopback
-sweeps and the campaign log C-T4; `DATA_HUB` holds the systems table, the
-box-net entry follows its upload), its regeneration job and configuration;
-the systems table loader `systems_table` with its short column names
-`SYSTEMS_SHORT`; the loopback sweeps (`loopback_sweep`: a TCP ping-pong
-between two processes, gloo on CPU processes, NCCL forced onto its socket
-transport over loopback) with their live checks and NCCL's transport
-record; the quoted latencies (with sources), `link_betas` and
-`transport_ladder`; the fat tree's max-flow check; the perftest parser and
-fit of the two-node campaign; the calculator's helpers (`state_per_chip`,
-`expert_flop_share`, `stated_rates`) and the displays of the axis ratios
-and the layout calculator (`show_ratios`, `show_layout_fit`,
-`show_epsilon`, `plot_layout_fit`); the driver `regen_net`. Blocks are
-tagged `%%tab pytorch`.
+本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib`（`tools/build_lib.py`）只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外（接在编号章之后，接在 `accelerator-design-lib.md` 之后，这些条目填满后者的空登记表）。它装着 :numref:`sec_lm_networks` 用一句话解释却不展示的库代码（docs/code-guide.md 7.1）：本节的登记表项，每项一句（系统表、这台机器的环回扫描以及活动日志 C-T4；`DATA_HUB` 持有系统表，box-net 条目跟随它的上传），它的再生成作业和配置；系统表加载器 `systems_table` 及其短列名 `SYSTEMS_SHORT`；环回扫描（`loopback_sweep`：两个进程之间的 TCP 乒乓、CPU 进程上的 gloo、被强制到环回上套接字传输的 NCCL）连同它们的现场核对以及 NCCL 的传输记录；引述的延迟（带来源）、`link_betas` 和 `transport_ladder`；胖树的最大流核对；两节点活动的 perftest 解析器和拟合；计算器的辅助函数（`state_per_chip`、`expert_flop_share`、`stated_rates`）以及轴比和布局计算器的显示（`show_ratios`、`show_layout_fit`、`show_epsilon`、`plot_layout_fit`）；驱动 `regen_net`。代码块标了 `%%tab pytorch`。
 -->
 
-<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
+<!-- 不渲染；它设定文档字符串（docstring）的 “Defined in” 后缀。 -->
 :label:`sec_lm_networks`
 
-## Registries
+## 登记表（Registries）
 
 ```{.python .input #networks-lib-data-hub}
 %%tab pytorch
@@ -57,18 +37,9 @@ d2l.HW_JOBS['box-net'] = (
     'regen_net', lambda: dict(config='box'))
 ```
 
-## The Systems Table
+## 系统表（The Systems Table）
 
-`systems_table` reads the sourced table (`tools/lm_data/hw/systems.json`,
-transcribed 2026-11-25; every row names its page, and numbers that only the
-MLSS PDF supplies are marked "as reported"). Vendors quote scale-up bandwidth
-per chip with both directions added; the loader halves it (`up_gbs_dir`),
-except on a torus, where a collective along one axis uses that axis's two
-links. The box's row is measured: its rate is the all-reduce bus bandwidth on
-all four cards from :numref:`sec_lm_server_paths`'s committed
-`alpha_beta.json`. `has_scaleout` tells "no scale-out network" (the box, the
-one measured row: a single machine with no peer) from "rate not stated"
-(NaN in `scaleout_gbs_per_chip` on a system that has one).
+`systems_table` 读取有来源的表（`tools/lm_data/hw/systems.json`，转录于 2026-11-25；每一行点名它的页面，只有 MLSS PDF 提供的数字标成 “as reported”）。厂商按芯片引述纵向扩展带宽，并把两个方向加在一起；加载器把它减半（`up_gbs_dir`），环面除外，那里沿一条轴的集合通信使用该轴的两条链路。这台机器那一行是测得的：它的速率是 :numref:`sec_lm_server_paths` 已提交的 `alpha_beta.json` 里全部四张卡上的全归约总线带宽。`has_scaleout` 区分 “没有横向扩展网络”（这台机器，唯一测得的一行：一台没有对等方的机器）与 “速率未陈述”（在有横向扩展网络的系统上，`scaleout_gbs_per_chip` 为 NaN）。
 
 ```{.python .input #networks-lib-systems}
 %%tab pytorch
@@ -99,27 +70,9 @@ def systems_table():
     return df
 ```
 
-## Loopback Sweeps
+## 环回扫描（Loopback Sweeps）
 
-The software floor of the box (the section's "not a datacenter network"):
-`loopback_sweep(backend='tcp')` times a ping-pong between two processes over
-a loopback TCP socket (`TCP_NODELAY`; the echo process returns each message
-whole), the operating system's own path with no collective library; its
-fit gives the round trip of the small messages and beta per direction
-(twice the message over the round trip at the large sizes).
-`loopback_sweep(backend='gloo', ...)` times `all_reduce` of float32 CPU
-tensors in 2 and 4 processes over TCP on the loopback interface (the
-torch.distributed sweep of :numref:`sec_lm_server_paths` through torchrun,
-`CUDA_VISIBLE_DEVICES` empty); `backend='nccl'` runs nccl-tests'
-`all_reduce_perf` on the first two cards with the environment that forces
-NCCL onto its socket transport, and records the transport NCCL reports. The
-result is the same long table as `nccl_sweeps` (`op, g, path, algo, env`
-and nccl-tests' columns, `path='loopback'`), so `fit_collectives` fits it:
-alpha from the messages up to 64 KiB, beta from those of 4 MiB and more.
-The CPU-only sweeps (tcp, gloo) record the CPU model, and their live check
-compares on the same CPU model with or without a GPU; NCCL's needs two
-GPUs. A live check re-runs the committed 2-rank sweep (its sizes,
-iterations and warm-up, in one launch) and compares three of its sizes.
+这台机器的软件下限（本节的 “不是数据中心网络”）：`loopback_sweep(backend='tcp')` 给两个进程之间经环回 TCP 套接字的乒乓计时（`TCP_NODELAY`；回声进程把每一条消息整条返回），那是操作系统自己的路径，没有集合通信库；它的拟合给出小消息的往返，以及每个方向的 beta（大尺寸上消息的两倍除以往返）。`loopback_sweep(backend='gloo', ...)` 给 2 个和 4 个进程里 float32 CPU 张量的 `all_reduce` 计时，经环回接口上的 TCP（:numref:`sec_lm_server_paths` 经 torchrun 的 torch.distributed 扫描，`CUDA_VISIBLE_DEVICES` 为空）；`backend='nccl'` 在前两张卡上跑 nccl-tests 的 `all_reduce_perf`，带把 NCCL 强制到它的套接字传输的环境，并记录 NCCL 报告的传输。结果是与 `nccl_sweeps` 相同的长表（`op, g, path, algo, env` 以及 nccl-tests 的列，`path='loopback'`），因此 `fit_collectives` 拟合它：alpha 来自至多 64 KiB 的消息，beta 来自 4 MiB 及以上的。仅 CPU 的扫描（tcp、gloo）记录 CPU 型号，它们的现场核对在同一 CPU 型号上比较，有或没有 GPU 都可以；NCCL 的需要两张 GPU。一次现场核对重新跑已提交的 2 秩扫描（它的尺寸、迭代和预热，一次启动），并比较其中三个尺寸。
 
 ```{.python .input #networks-lib-configs}
 %%tab pytorch
@@ -502,13 +455,9 @@ def loopback_sweep(backend='gloo', ranks=(2, 4), env='', max_bytes=2**24):
     return r
 ```
 
-## Quoted Latencies and the Transport Ladder
+## 引述的延迟与传输阶梯（Quoted Latencies and the Transport Ladder）
 
-The two quoted rows the measured floor is set against: an RDMA write round
-trip between two NICs and one NVLink hop, both from the latency ladder of the
-MLSS efficiency lecture (slide 33), with the bandwidth of one NDR port (400
-Gb/s, NVIDIA's InfiniBand adapter pages) and of NVLink 3 per direction (the
-A100 datasheet, as in the links table).
+测得下限所对照的两行引述：两张网卡之间一次 RDMA 写的往返，以及一跳 NVLink，两者都来自 MLSS 效率讲座的延迟阶梯（第 33 张幻灯片），连同一个 NDR 端口的带宽（400 Gb/s，NVIDIA 的 InfiniBand 适配器页面）以及 NVLink 3 每个方向的带宽（A100 规格表，正如链路表）。
 
 ```{.python .input #networks-lib-ladder}
 %%tab pytorch
@@ -577,7 +526,7 @@ def transport_ladder(tcp, floor, sock, box, quoted):
     return df
 ```
 
-## The Fat Tree's Cut
+## 胖树的切口（The Fat Tree's Cut）
 
 ```{.python .input #networks-lib-flow}
 %%tab pytorch
@@ -600,15 +549,9 @@ def cross_leaf_flow(ft, beta):
     return nx.maximum_flow_value(G, 'source', 'sink')
 ```
 
-## The Two-Node Campaign (C-T4)
+## 两节点活动（C-T4）（The Two-Node Campaign (C-T4)）
 
-`parse_perftest` reads the result table of perftest's `ib_write_bw` (with
-`--report_gbits`) and `ib_write_lat`; the tests check it on a hand-written
-sample of that format (labelled as such), since the box has no RDMA device.
-`fit_perftest` turns the campaign's files (one bandwidth and one latency file
-per rail) into one alpha-beta row per rail: alpha the median typical one-way
-latency of the smallest messages, beta the median average bandwidth of the
-messages of 1 MiB and more.
+`parse_perftest` 读取 perftest 的 `ib_write_bw`（带 `--report_gbits`）和 `ib_write_lat` 的结果表；测试在该格式的一份手写样本上核对它（并如此标明），因为这台机器没有 RDMA 设备。`fit_perftest` 把活动的文件（每条导轨一份带宽文件和一份延迟文件）变成每条导轨一行 alpha-beta：alpha 是最小消息典型单向延迟的中位数，beta 是 1 MiB 及以上消息平均带宽的中位数。
 
 ```{.python .input #networks-lib-perftest}
 %%tab pytorch
@@ -675,20 +618,9 @@ def fit_perftest(log, small=64, large=2**20):
     return out
 ```
 
-## Displays of the Ratios and the Layout Calculator
+## 比与布局计算器的显示（Displays of the Ratios and the Layout Calculator）
 
-`state_per_chip` is the memory side of `layout_fit`: the 16 bytes per
-parameter of mixed-precision training (`TrainStepModel.state['mixed16']`),
-the dense part sharded over tensor and pipeline parallelism, the experts
-also over expert parallelism; activations are not counted. It also gives the
-parameters a chip holds (`n_held`): times t p and over the matmul parameters
-the compute counts (L N_layer), the data-parallel correction of `layout_fit`
-(gradient bytes follow the held parameters, FLOPs the active matmuls).
-`expert_flop_share` is the share of a layer's FLOPs that the experts do,
-against which D1 measures the expert-parallel ratio.
-`stated_rates` keeps the systems whose bf16 rate and link rates are stated
-(the plan's rule for a TPU slice, applied to every system) and names the
-others in one line.
+`state_per_chip` 是 `layout_fit` 的内存一侧：混合精度训练每个参数的 16 字节（`TrainStepModel.state['mixed16']`），稠密部分分片到张量并行和流水线并行上，专家还分片到专家并行上；激活不被计数。它也给出一块芯片所持有的参数（`n_held`）：乘以 t p，再除以计算所数的矩阵乘积参数（L N_layer），即 `layout_fit` 的数据并行修正（梯度字节跟随所持有的参数，FLOP 跟随活动的矩阵乘积）。`expert_flop_share` 是一层的 FLOP 里专家所做的那一份，D1 对照它测量专家并行的比。`stated_rates` 留下 bf16 速率和链路速率都被陈述的系统（计划对一个 TPU 切片的规则，应用到每一个系统），并在一行里点名其余的。
 
 ```{.python .input #networks-lib-displays}
 %%tab pytorch
@@ -832,13 +764,9 @@ def plot_layout_fit(fits):
               bbox_to_anchor=(1.02, 0.5))
 ```
 
-## Driver
+## 驱动（Driver）
 
-`regen_net` is the regeneration of box-net: the TCP ping-pong and the gloo
-sweeps (CPU) and the NCCL socket sweep on the first two cards, with both
-cards' locks held and no other job on the host (`tools/hw_regen.py box-net`
-under `gpu_run.sh 0,1`, three processes). `regen_net_finish` keeps every process's times with the
-combined sweeps, from which `fit_collectives` draws its intervals.
+`regen_net` 是 box-net 的再生成：TCP 乒乓和 gloo 扫描（CPU），以及前两张卡上的 NCCL 套接字扫描，两张卡的锁都被持有，主机上没有其他作业（`tools/hw_regen.py box-net` 在 `gpu_run.sh 0,1` 下，三个进程）。`regen_net_finish` 把每一个进程的时间与合并的扫描一起保留，`fit_collectives` 从中抽取它的区间。
 
 ```{.python .input #networks-lib-driver}
 %%tab pytorch

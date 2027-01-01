@@ -1,46 +1,24 @@
-# Energy, Power and Cost: Library Internals (build-only, unlisted)
+# 能量、功率与成本：库内部（仅构建，不列入目录）（Energy, Power and Cost: Library Internals (build-only, unlisted)）
 
 <!--
-This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
-rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
-scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
-`LIB_ONLY_FILES` (appended after the numbered chapters, after
-`accelerator-design-lib.md`, whose empty registries these entries fill). It
-holds the library code of :numref:`sec_lm_energy_cost` that the section
-explains in a sentence but does not show (docs/code-guide.md 7.1):
+本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib`（`tools/build_lib.py`）只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外（接在编号章之后，接在 `accelerator-design-lib.md` 之后，这些条目填满后者的空登记表）。它装着 :numref:`sec_lm_energy_cost` 用一句话解释却不展示的库代码（docs/code-guide.md 7.1）：
 
-- the section's registry entries, one statement each (the price table, the
-  box's power traces, the box's clock sweep, the A100 sweep's campaign
-  configuration and chapter 23's measurements) and its regeneration jobs;
-- the workloads a power trace runs (idle, CUDA-graph decode, a bf16 matrix
-  product, a training step of the reference architecture) and the traced
-  window (`_power_window`);
-- the three measurements (`power_profile`, `decode_energy`,
-  `train_energy`), each one `_hw_result('box-power', ...)` call with its
-  display and live check;
-- the clock sweep's configurations, its guards (`_clock_guard`, the 1 Hz
-  `_ClockWatchdog`), the guarded `nvidia-smi` (`hw_smi_card`), the windows
-  (`_sweep_rows`), the power-cap arm (`_cap_sweep`, off in every
-  configuration), E4's edge rule (`_clock_edge`) and the readers and
-  displays (`hw_clock_sweep_log`, `plot_dvfs`, `clock_effect`, `cap_effect`);
-- the price table (`hw_prices`, `rent_per_hour`), the MFU and goodput
-  readers (`training_mfu`, `training_goodput`), the serving points
-  (`frontier_points`, `prefill_seconds`), the owned-versus-rented inputs,
-  interval and tornado (`owned_inputs`, `u_star_interval`, `tornado_order`,
-  `plot_tornado`) and the dimensional check (`check_cost_units`);
-- the regeneration drivers `regen_power` and `hw_clock_regen` (which only
-  `tools/hw_clock_sweep.sh` runs).
+- 本节的登记表项，每项一句（价格表、这台机器的功率轨迹、这台机器的时钟扫描、A100 扫描的活动配置以及第 23 章的测量）以及它的再生成作业；
+- 功率轨迹所跑的工作负载（空闲、CUDA 图解码、一次 bf16 矩阵乘积、参考架构的一个训练步）以及被追踪的窗口（`_power_window`）；
+- 三项测量（`power_profile`、`decode_energy`、`train_energy`），每一项是一次 `_hw_result('box-power', ...)` 调用，带它的显示和现场核对；
+- 时钟扫描的配置、它的守卫（`_clock_guard`、1 Hz 的 `_ClockWatchdog`）、受守卫的 `nvidia-smi`（`hw_smi_card`）、窗口（`_sweep_rows`）、功率上限臂（`_cap_sweep`，在每一种配置里都关闭）、E4 的边缘规则（`_clock_edge`）以及读取器和显示（`hw_clock_sweep_log`、`plot_dvfs`、`clock_effect`、`cap_effect`）；
+- 价格表（`hw_prices`、`rent_per_hour`）、MFU 和有效吞吐读取器（`training_mfu`、`training_goodput`）、服务点（`frontier_points`、`prefill_seconds`）、自有对租用的输入、区间和龙卷风图（`owned_inputs`、`u_star_interval`、`tornado_order`、`plot_tornado`）以及量纲检查（`check_cost_units`）；
+- 再生成驱动 `regen_power` 和 `hw_clock_regen`（只有 `tools/hw_clock_sweep.sh` 跑后者）。
 
-Blocks are tagged `%%tab pytorch`.
+代码块标了 `%%tab pytorch`。
 -->
 
-<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
+<!-- 不渲染；它设定文档字符串（docstring）的 “Defined in” 后缀。 -->
 :label:`sec_lm_energy_cost`
 
-## Registries
+## 登记表（Registries）
 
-The price table (`tools/lm_data/hw/prices.csv`, transcribed 2026-11-25 from
-the providers' pages, each row with its source and date).
+价格表（`tools/lm_data/hw/prices.csv`，2026-11-25 从供应商页面转录，每一行带它的来源和日期）。
 
 ```{.python .input #energy-cost-lib-data-hub}
 %%tab pytorch
@@ -78,18 +56,9 @@ d2l.HW_JOBS['box-clocksweep'] = (
 d2l.HW_CONFIG_LOGS[('box-clocksweep', 't2')] = 'a100-clocksweep'
 ```
 
-## Workloads under a Power Trace
+## 功率轨迹下的工作负载（Workloads under a Power Trace）
 
-A traced window runs one workload over and over: a warm-up of `warm_s`
-seconds first (NVML's `power.draw` on Ada is an average over the last
-second, so the window starts on the load it measures), then `seconds` (or
-`steps`) under a 10 Hz trace (`BenchLog.power_trace`, the sampler of
-:numref:`sec_lm_accelerator_design`), each step synchronized. The window's
-rate is work per second of the loop; its energy per unit of work is the
-trace's integral divided by the work done over the trace's span
-(`energy_per_token`, on the page). NVML's clock-event reasons are kept per
-reason as the fraction of samples that carry it, so the three processes of a
-regeneration combine them as numbers.
+一个被追踪的窗口一遍又一遍跑一项工作负载：先是 `warm_s` 秒的预热（Ada 上 NVML 的 `power.draw` 是过去一秒的平均，因此窗口从它所测量的负载上开始），然后是 `seconds`（或 `steps`），在 10 Hz 轨迹下（`BenchLog.power_trace`，:numref:`sec_lm_accelerator_design` 的采样器），每一步同步。窗口的速率是循环每秒的工作；它每单位工作的能量是轨迹的积分除以轨迹跨度上所做的工作（页面上的 `energy_per_token`）。NVML 的时钟事件原因按原因保存为携带它的样本份额，因此一次再生成的三个进程把它们作为数字合并。
 
 ```{.python .input #energy-cost-lib-loads}
 %%tab pytorch
@@ -292,7 +261,7 @@ def _split_traces(rows, key):
 
 ```
 
-## Power at Rest and at the Roof
+## 静止时与屋顶上的功率（Power at Rest and at the Roof）
 
 ```{.python .input #energy-cost-lib-profile}
 %%tab pytorch
@@ -369,7 +338,7 @@ def power_profile(workloads=('idle', 'decode-b1', 'matmul-8192'),
         live_label='matrix product, 3 s')
 ```
 
-## Energy per Decode Token
+## 每个解码词元的能量（Energy per Decode Token）
 
 ```{.python .input #energy-cost-lib-decode}
 %%tab pytorch
@@ -495,7 +464,7 @@ def decode_energy(cfg, batches, L, seconds=None):
         live_label='J/token at b = 1, 64')
 ```
 
-## Energy per Training Token
+## 每个训练词元的能量（Energy per Training Token）
 
 ```{.python .input #energy-cost-lib-train}
 %%tab pytorch
@@ -568,58 +537,20 @@ def train_energy(arch, tokens_per_step, micro_batch, seconds=10):
         live_label='training steps, 3 s')
 ```
 
-## The Clock Sweep
+## 时钟扫描（The Clock Sweep）
 
-The regeneration `box-clocksweep` locks one card's SM clock at each swept
-setting (`nvidia-smi -lgc f,f`, ruling H1 of 2026-11-25), runs each workload
-in a traced window and resets the clock (`-rgc`). Only
-`tools/hw_clock_sweep.sh` runs it: under `gpu_run.sh` (the card's GPU lock,
-no other user's process at the start), with `D2L_HW_SUDO=1`, so that `_HWSmi`
-prefixes `sudo -n` to the clock commands, and with bash traps that reset the
-card on any exit. The page's `hw_clock_sweep` shows the method (lock,
-measure, `finally` reset); the guards live here:
+再生成 `box-clocksweep` 在每一个被扫的设置上锁定一张卡的 SM 时钟（`nvidia-smi -lgc f,f`，2026-11-25 的裁定 H1），在被追踪的窗口里跑每一项工作负载，并重置时钟（`-rgc`）。只有 `tools/hw_clock_sweep.sh` 跑它：在 `gpu_run.sh` 下（卡的 GPU 锁，开始时没有其他用户的进程），带 `D2L_HW_SUDO=1`，好让 `_HWSmi` 给时钟命令加上 `sudo -n` 前缀，并带在任何退出时重置卡的 bash 陷阱。页面的 `hw_clock_sweep` 展示方法（锁定、测量、`finally` 重置）；守卫住在这里：
 
-- `_clock_guard`, before every lock and at each window's start and end: any
-  compute process on the card but this one resets the card at once, the
-  window is discarded, and the sweep waits in 60 s polls (at most 2 h, then
-  fails with the card reset) and re-locks before it resumes;
-- `_ClockWatchdog`, a thread that checks the card's compute processes once a
-  second while the clock is locked: a foreign one resets the card within a
-  second and flags the window, which `_sweep_rows` discards (H1: no other
-  user's process runs at a locked clock for more than about a second); the
-  two share one lock, so they never run `nvidia-smi` at the same time;
-- `_sweep_rows` raises when the driver refused the setting, and discards a
-  window whose SM clock ran more than 30 MHz above its lock (a lock that did
-  not take: a locked card never runs above it, a power-capped one runs
-  below), applies the lock again and measures it again; a dry run, which
-  locks nothing, raises there, so it never yields lock rows;
-- `hw_clock_regen` turns SIGTERM, SIGHUP and SIGINT into `sys.exit`, so a
-  plain kill still runs every `finally` reset; the wrapper's traps and one
-  `-rgc` after the job cover a `kill -9`.
+- `_clock_guard`，在每一次锁定之前以及每一个窗口的开始和结束：卡上除本进程以外的任何计算进程立刻重置卡，窗口被丢掉，扫描以 60 s 的轮询等待（至多 2 h，然后在卡被重置的情况下失败），并在恢复之前重新锁定；
+- `_ClockWatchdog`，一个在时钟被锁定时每秒检查一次卡的计算进程的线程：外来进程在一秒内重置卡并给窗口打上标记，`_sweep_rows` 丢掉它（H1：其他用户的进程在锁定时钟上跑不超过大约一秒）；两者共享一把锁，因此它们从不在同一时刻跑 `nvidia-smi`；
+- `_sweep_rows` 在驱动程序拒绝设置时抛出，并丢掉 SM 时钟跑到锁定之上超过 30 MHz 的窗口（没有生效的锁定：被锁定的卡从不跑到它之上，被功率上限的卡跑在它之下），再次应用锁定并再次测量；不锁定任何东西的干跑在那里抛出，因此它从不产出锁定行；
+- `hw_clock_regen` 把 SIGTERM、SIGHUP 和 SIGINT 变成 `sys.exit`，因此一次普通的 kill 仍跑每一个 `finally` 重置；包装脚本的陷阱以及作业之后的一次 `-rgc` 覆盖 `kill -9`。
 
-The power-cap arm (`_cap_sweep`, `nvidia-smi -pl`) runs only when a
-configuration's `caps` is not empty. The author allowed `-pl` on
-2026-11-28 under H1's rules (inside a job holding the card's lock, no
-other user's process on the card, the default limit restored on exit and
-at once when a foreign process appears), so the box configuration caps
-the card at 150, 225, 300, 375 and 450 W (the default) at the default
-clocks (`lm-hw-buildbox-clocksweep-v2`); the smoke and the A100
-configurations have none. With the arm on, `_HWSmi` carries the default
-limit and every reset restores it too.
+功率上限臂（`_cap_sweep`，`nvidia-smi -pl`）只在一种配置的 `caps` 非空时跑。作者在 2026-11-28 按 H1 的规则允许了 `-pl`（在持有卡的锁的作业内部，卡上没有其他用户的进程，退出时恢复默认极限，外来进程出现时立刻恢复），因此这台机器的配置在默认时钟上把卡上限设为 150、225、300、375 和 450 W（默认）（`lm-hw-buildbox-clocksweep-v2`）；冒烟和 A100 配置没有。臂打开时，`_HWSmi` 带着默认极限，每一次重置也恢复它。
 
-E4's edge rule is pre-registered: if the matrix product's least energy per
-FLOP is at the lowest lock, the same job sweeps one step lower (`edge`); the
-first process decides, the others follow it, so the three processes' tables
-combine row by row.
+E4 的边缘规则是预先登记的：若矩阵乘积每 FLOP 的最少能量在最低锁定上，同一作业再向下扫一步（`edge`）；第一个进程决定，其他进程跟随它，因此三个进程的表按行合并。
 
-Two rules added after the committed sweep (F4 review, 2026-11-26), both
-fixed before the page's asserts use them: a lock whose compute-bound rate per
-reported GHz lies more than 5% from the other locks' median ran at a clock
-other than the one reported (`_misreported_locks`; on the box the 600 MHz
-lock, which a cycle-timed spin puts at 732-744 MHz), so the fit leaves it
-out; and E4's restatement names the knee of the power curve (`_power_knee`:
-the lowest clock where the slope to the next point exceeds 1.5x the median
-slope below it, with two or more slopes below).
+两条规则在已提交的扫描之后加上（F4 审阅，2026-11-26），两者都在页面的断言使用它们之前固定：计算受限速率按报告的 GHz 偏离其他锁定中位数超过 5% 的锁定，跑在不同于所报告的时钟上（`_misreported_locks`；在这台机器上是 600 MHz 的锁定，一次按周期计时的空转把它放在 732–744 MHz），因此拟合把它排除在外；并且 E4 的重述点名功率曲线的拐点（`_power_knee`：到下一点的斜率超过它下面中位斜率 1.5 倍的最低时钟，下面有两个或更多斜率）。
 
 ```{.python .input #energy-cost-lib-sweep}
 %%tab pytorch
@@ -1273,15 +1204,9 @@ def cap_effect(log, train='train-8192', decode='decode-b1'):
     return caps
 ```
 
-## Prices
+## 价格（Prices）
 
-`hw_prices` reads the dated price table and shows the rows the calculators
-use: the rents by chip (median of the quotes, their number in parentheses),
-the purchase prices and the owned-hardware assumptions, with each row's age
-in days (marked above 90 days: a quote that old is refreshed before it is
-quoted). The table's extra columns `chip` and `note` (beyond the plan's six)
-name the `chip_specs` row a price belongs to and what exactly the page
-listed.
+`hw_prices` 读带日期的价格表，并显示计算器所用的行：按芯片的租金（报价的中位数，括号里是它们的数目）、购买价格和自有硬件的假定，带每一行以天计的年龄（超过 90 天标记：那么旧的报价在被引述之前被刷新）。表的额外列 `chip` 和 `note`（超出计划的六列）点名一个价格所属的 `chip_specs` 行，以及页面究竟列出了什么。
 
 ```{.python .input #energy-cost-lib-prices}
 %%tab pytorch
@@ -1349,7 +1274,7 @@ def hw_prices():
     return prices
 ```
 
-## MFU and Goodput for the Cost of Training
+## 训练成本的 MFU 与有效吞吐（MFU and Goodput for the Cost of Training）
 
 ```{.python .input #energy-cost-lib-mfu}
 %%tab pytorch
@@ -1436,7 +1361,7 @@ def training_goodput(stated=0.9):
     return stated, 'stated; chapter 23 measures it'
 ```
 
-## Serving Points
+## 服务点（Serving Points）
 
 ```{.python .input #energy-cost-lib-serve}
 %%tab pytorch
@@ -1458,7 +1383,7 @@ def prefill_seconds(grid, model_id, n):
     return float(d.ms.iloc[0]) / 1e3
 ```
 
-## Owned against Rented
+## 自有对租用（Owned against Rented）
 
 ```{.python .input #energy-cost-lib-owned}
 %%tab pytorch
@@ -1545,14 +1470,9 @@ def plot_tornado(inputs, rel=0.3):
     fig.tight_layout()
 ```
 
-## Units
+## 单位（Units）
 
-A dimensional check of the three cost functions: each argument becomes a
-quantity that carries the exponents of its units (an hour counts as a time,
-a kilowatt-hour as an energy), the functions run on them unchanged, and the
-results must come out as dollars per token (the functions scale it by
-10^6), dollars per time and a pure number. A sum of two quantities of
-different units raises.
+三个成本函数的量纲检查：每一个参数变成一个携带其单位指数的量（一小时算作时间，一千瓦时算作能量），函数在它们上面不加改变地跑，结果必须出来是每词元美元（函数把它乘以 10^6）、每时间美元和一个纯数。两个不同单位的量之和会抛出。
 
 ```{.python .input #energy-cost-lib-units}
 %%tab pytorch
@@ -1604,11 +1524,9 @@ def check_cost_units():
     print('units: USD per token (x 1e6) and per hour; u* a pure number')
 ```
 
-## The Regeneration Driver
+## 再生成驱动（The Regeneration Driver）
 
-`tools/hw_regen.py box-power` calls this in each of its three processes on
-one whole card: the page's three measurements on their full configuration,
-each window also a BenchLog record (its trace stays in the entries' attrs).
+`tools/hw_regen.py box-power` 在它的三个进程各自里、在一整张卡上调用这个：页面的三项测量在它们的完整配置上，每一个窗口也是一条 BenchLog 记录（它的轨迹留在条目的 attrs 里）。
 
 ```{.python .input #energy-cost-lib-driver}
 %%tab pytorch
@@ -1636,18 +1554,9 @@ def regen_power(config='box'):
                 log.record(cmd, {k: rec[k] for k in keys}, rec)
 ```
 
-## The Clock-Sweep Driver
+## 时钟扫描驱动（The Clock-Sweep Driver）
 
-`tools/hw_clock_sweep.sh <gpu>` runs `tools/hw_regen.py box-clocksweep` (three
-processes, about 30 min on one card) with `D2L_HW_SUDO=1`; each process calls
-`hw_clock_regen`, which writes one entry, `sweep`: the default-clock rows,
-then one row per lock and workload (and per cap, if the arm is on), with the
-record of every `nvidia-smi` setting and of every foreign process the guards
-saw in its attrs. Before the three entries are combined,
-`hw_clock_regen_prepare` moves each process's record into `attrs['procs']`
-and sums each row's discarded windows. `--config smoke` (one lock) writes
-only under `--out` and is never packed, nor is a dry run
-(`D2L_HW_DRYRUN=1`); `--config t2` is campaign C-T2's A100 sweep.
+`tools/hw_clock_sweep.sh <gpu>` 跑 `tools/hw_regen.py box-clocksweep`（三个进程，一张卡上大约 30 min），带 `D2L_HW_SUDO=1`；每一个进程调用 `hw_clock_regen`，它写出一个条目 `sweep`：默认时钟行，然后每一次锁定和每一项工作负载一行（以及每一个上限，若臂打开），每一次 `nvidia-smi` 设置的记录以及守卫看见的每一个外来进程在它的 attrs 里。在三个条目被合并之前，`hw_clock_regen_prepare` 把每一个进程的记录移进 `attrs['procs']`，并合计每一行被丢掉的窗口。`--config smoke`（一次锁定）只写在 `--out` 下面，从不被打包，干跑（`D2L_HW_DRYRUN=1`）也不；`--config t2` 是活动 C-T2 的 A100 扫描。
 
 ```{.python .input #energy-cost-lib-the-clock-sweep-driver}
 %%tab pytorch

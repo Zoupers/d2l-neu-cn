@@ -1,13 +1,7 @@
-# Prompting and In-Context Learning
+# 提示与上下文学习（Prompting and In-Context Learning）
 :label:`sec_lm_prompting`
 
-Anyone who has used a chat assistant knows the routine: we type a question and
-read the answer. A model of the kind that we loaded in
-:numref:`sec_lm_hf_models` and rebuilt in :numref:`sec_lm_d2l_checkpoint`
-offers less. It takes tokens and returns probabilities for the next one.
-Suppose that we want it to name the topic of a news headline. What does the
-model see when we ask, and how much of its answer is decided by the text that
-we put around the question?
+凡是用过聊天助手的人都熟悉这套流程：我们键入一个问题，再读答案。我们在 :numref:`sec_lm_hf_models` 加载、并在 :numref:`sec_lm_d2l_checkpoint` 重建的那种模型（model）提供的更少。它接收词元（token），并返回下一个词元的概率。假定我们要它说出一条新闻标题的主题。当我们提问时，模型看见什么，它的答案有多少由我们放在问题周围的文本决定？
 
 ```{.python .input #prompting-imports}
 %%tab pytorch
@@ -37,15 +31,7 @@ from sklearn.preprocessing import StandardScaler
 from transformers import AutoTokenizer
 ```
 
-We work with two checkpoints of one architecture. Qwen3-1.7B-Base is a *base*
-model, trained only to predict the next token. Qwen3-1.7B is its *post-trained*
-sibling, trained further to hold conversations and to follow instructions, and
-we call it the *instruct* model. The task comes from AG News
-:cite:`Zhang.Zhao.LeCun.2015`, news items in four classes: World, Sports,
-Business and Sci/Tech. The dataset is released for non-commercial use only, so
-every headline printed in this section is invented. Of the names in the setup
-cell only four matter now: a headline `QUERY`, four solved headlines `DEMOS`,
-their format `FMT` and a plain question `ASK`.
+我们使用同一架构的两个检查点（checkpoint）。Qwen3-1.7B-Base 是一个*基座*（base）模型，只被训练来预测下一个词元。Qwen3-1.7B 是它的*后训练*（post-trained）兄弟，被进一步训练来进行对话并遵循指令，我们称它为*指令*（instruct）模型。任务来自 AG News :cite:`Zhang.Zhao.LeCun.2015`，四类新闻条目：World、Sports、Business 和 Sci/Tech。该数据集仅以非商业用途发布，因此本节印出的每一条标题都是虚构的。设置单元格里的名称中，现在只有四个要紧：一条标题 `QUERY`、四条已解答的标题 `DEMOS`、它们的格式 `FMT`，以及一个朴素问题 `ASK`。
 
 ```{.python .input #prompting-setup}
 %%tab pytorch
@@ -76,8 +62,7 @@ def print_table(rows, digits=3):  # a list of dicts, or a DataFrame
         index=False, na_rep='', float_format=f'{{:.{digits}f}}'.format))
 ```
 
-`d2l.load_hf` (:numref:`sec_lm_hf_models`) loads each model at its pinned
-revision.
+`d2l.load_hf`（:numref:`sec_lm_hf_models`）在其钉扎的修订（revision）处加载每个模型。
 
 ```{.python .input #prompting-load-models}
 %%tab pytorch
@@ -91,10 +76,7 @@ if SMALL:
           'so the outputs below differ from those quoted in the text.')
 ```
 
-Both models have 1.72 billion parameters. We ask the base model twice with the
-greedy `d2l.generate` of :numref:`sec_lm_d2l_checkpoint`: with the question as
-one would type it, and with the four solved headlines in front of ours,
-arranged by `d2l.fewshot_prompt` (:numref:`subsec_lm_formats`).
+两个模型都有 17.2 亿个参数。我们用 :numref:`sec_lm_d2l_checkpoint` 的贪心 `d2l.generate` 向基座模型问两次：一次用人们会键入的问题，一次在我们的标题前面放上四条已解答的标题，由 `d2l.fewshot_prompt` 排列（:numref:`subsec_lm_formats`）。
 
 ```{.python .input #prompting-opening-generate}
 %%tab pytorch
@@ -104,51 +86,20 @@ for prompt in (ASK.format(x=QUERY),
     print(f'{prompt}<continuation>{reply.text!r}\n')
 ```
 
-Asked plainly, the base model does not answer. It continues the text, with a
-sentence that restates the headline. With four solved examples in front, its
-continuation begins with the word Sports, and then, having no reason to stop,
-it writes another headline of its own and the next `Topic:`. The model did the
-same thing both times: it continued a pattern of tokens. The solved examples
-changed the pattern.
+被朴素地提问时，基座模型并不回答。它续写文本，用一句重述标题的话。前面放上四个已解答例子时，它的续写以单词 Sports 开始，然后，由于没有理由停下，它写出另一条自己的标题和下一个 `Topic:`。模型两次做的是同一件事：它续写了一种词元模式。已解答的例子改变了那种模式。
 
-This observation became a new way of using language models.
-:citet:`brown2020language` showed with GPT-3 that a model pretrained on enough
-text performs a task it was never trained for when a few solved examples,
-called *demonstrations*, precede the query. No weight changes. Acquiring a task
-from the context is called *in-context learning* (ICL). A prompt with $k$
-demonstrations is a *$k$-shot* prompt, and one with none is *zero-shot*.
+这一观察成为使用语言模型的一种新方式。:citet:`brown2020language` 用 GPT-3 表明，在足够多文本上预训练的模型，当几个已解答例子——称为*演示*（demonstration）——位于查询（query）之前时，会完成一项它从未被训练过的任务。没有任何权重改变。从上下文获得一项任务，称为*上下文学习*（in-context learning, ICL）。带 $k$ 个演示的提示（prompt）是 *$k$ 样本*（$k$-shot）提示，一个也没有的是*零样本*（zero-shot）。
 
-Every score in the rest of this part is measured through a prompt, so the
-5-shot accuracy on a model card belongs to a model and a prompt together. If
-one line of instruction moves it by several points, a comparison of two models
-must hold the prompt fixed, or it compares prompts. This section measures how
-much the prompt decides. It is more than one would like.
+本部分其余各处的每一个分数都经由一条提示来测量，因此模型卡上的 5 样本准确率属于一个模型和一条提示合在一起。若一行指令把它移动几个百分点，两个模型的比较就必须把提示固定，否则它比较的是提示。本节测量提示决定了多少。它比人们愿意接受的更多。
 
-The section is long, because one experiment has to answer many questions. Six
-of them are worth keeping in mind. What does the model receive, and how do we
-read a label from it? What do demonstrations teach first? What can one line of
-instruction do to a score, or four tokens at the end of a prompt? Do the order
-and the labels of the demonstrations matter? When the examples and the meaning
-of the label words disagree, which wins? And when does a prompt beat a
-classifier that was fit to the same labeled examples? The cells that build the
-experiment are reference material, and we say where they can be skimmed.
+本节很长，因为一项实验必须回答许多问题。其中六个值得记住。模型接收什么，我们如何从它读出一个标签（label）？演示首先教会什么？一行指令、或提示末尾的四个词元，能对一个分数做什么？演示的顺序和标签要紧吗？当例子与标签词的含义不一致时，哪一方获胜？以及何时一条提示胜过一个在同样带标签例子上拟合的分类器？构建实验的单元格是参考材料，我们会说明它们可以在何处略读。
 
-## Prompts as Token Sequences
+## 作为词元序列的提示（Prompts as Token Sequences）
 
-### Chat Templates
+### 聊天模板（Chat Templates）
 :label:`subsec_lm_templates`
 
-The base model continued whatever text it was given. An assistant has to know
-more: who said what, and where its own reply begins. The instruct model was
-therefore trained on conversations, lists of messages that each have a text and
-a *role*: `system` for framing instructions, `user`, or `assistant`. Yet the
-model still reads one sequence of tokens. The translation is done by the *chat
-template*, a short program in the Jinja template language that ships with the
-tokenizer files (:numref:`sec_lm_hf_models`) and turns a list of messages into
-one string. We render a conversation with an instruction, one solved headline
-and our query, and print the string again token by token. Tokens in brackets
-are *added tokens*: strings that the tokenizer keeps whole, each with an id of
-its own, and that mark structure.
+基座模型续写给它的任何文本。一个助手必须知道更多：谁说了什么，以及它自己的回复从哪里开始。因此指令模型是在对话上训练的，对话是消息的列表，每条消息有一段文本和一个*角色*（role）：用于框定指令的 `system`、`user` 或 `assistant`。然而模型仍然读取一条词元序列。翻译由*聊天模板*（chat template）完成，它是随附在分词器（tokenizer）文件里的一段 Jinja 模板语言短程序（:numref:`sec_lm_hf_models`），把消息列表变成一个字符串。我们渲染一段带一条指令、一条已解答标题和我们查询的对话，并再次逐词元打印该字符串。括号里的词元是*附加词元*（added token）：分词器保持完整的字符串，各自有自己的编号，并标记结构。
 
 ```{.python .input #prompting-chat-template}
 %%tab pytorch
@@ -173,28 +124,14 @@ for i in tok_i(chat_text, add_special_tokens=False)['input_ids']:
 print(textwrap.fill(' '.join(line), 79))
 ```
 
-Each message is wrapped in `<|im_start|>` and `<|im_end|>`, and its role is
-spelled in ordinary tokens: `system` is token 8948, `user` 872 and `assistant`
-77091. The ids can be forgotten. What should stay is that a role is an ordinary
-word after a marker, and that the string does not end with the last message.
+每条消息被包在 `<|im_start|>` 和 `<|im_end|>` 里，其角色用普通词元拼写：`system` 是词元 8948，`user` 是 872，`assistant` 是 77091。编号可以忘掉。应当留下的是：角色是标记之后的一个普通单词，并且字符串并不以最后一条消息结束。
 
-The argument `add_generation_prompt=True` appends `<|im_start|>assistant` and a
-newline, the *generation prefix*: the beginning of the reply, written for the
-model so that its next token starts an answer. Qwen3's post-trained models may
-precede an answer with reasoning enclosed in `<think>` and `</think>`, called
-*thinking*. The argument `enable_thinking=False` appends an empty block of that
-kind after the prefix, four more tokens that tell the model that its thinking
-is already over (:numref:`fig_lm_chat_template`). Of the added tokens printed
-here, only the two markers of a message are *special tokens* in the sense of
-`skip_special_tokens=True`. The think tokens stay in a decoded reply.
+参数 `add_generation_prompt=True` 追加 `<|im_start|>assistant` 和一个换行，即*生成前缀*（generation prefix）：为模型写好的回复开头，使它的下一个词元开始一个答案。Qwen3 的后训练模型可以在答案之前加上用 `<think>` 和 `</think>` 围起的推理，称为*思考*（thinking）。参数 `enable_thinking=False` 在前缀之后追加一个该类的空块，又四个词元，告诉模型它的思考已经结束（:numref:`fig_lm_chat_template`）。这里打印的附加词元中，只有消息的两个标记是 `skip_special_tokens=True` 意义上的*特殊词元*（special token）。思考词元留在解码后的回复里。
 
-![A prompt as the model sees it. Added tokens are purple: the two special tokens that wrap each message, and the two that delimit the think block. Each role is spelled in ordinary tokens (black). The generation prefix opens the reply with three tokens, and `enable_thinking=False` adds an empty think block of four. The answer begins at the next position, which is where we will read a label. In a rendered conversation it follows the line break after the think block (top). In plain text it follows a colon (bottom), and the same word is another token.](../img/mdl-lm-pretrained-chat-template.svg)
+![模型所看见的一条提示。附加词元为紫色：包裹每条消息的两个特殊词元，以及界定思考块的两个。每个角色用普通词元拼写（黑色）。生成前缀用三个词元打开回复，`enable_thinking=False` 再加上一个四个词元的空思考块。答案从下一个位置开始，那是我们将读取标签的地方。在渲染后的对话里，它跟在思考块之后的换行后面（上）。在纯文本里，它跟在冒号后面（下），同一个单词是另一个词元。](../img/mdl-lm-pretrained-chat-template.svg)
 :label:`fig_lm_chat_template`
 
-When `enable_thinking` is not given, the template decides. The next cell
-renders one user message with the templates of our two checkpoints and of two
-models of the Qwen3.5 family, and prints what follows `<|im_start|>assistant`
-and its newline.
+当未给出 `enable_thinking` 时，由模板决定。下一个单元格用我们两个检查点以及 Qwen3.5 家族两个模型的模板渲染一条用户消息，并打印 `<|im_start|>assistant` 及其换行之后的内容。
 
 ```{.python .input #prompting-template-tails}
 %%tab pytorch
@@ -216,55 +153,25 @@ print(f'tail after the user turn: {PREFIX!r}, then')
 print_table(rows)
 ```
 
-With the argument unset, the template of Qwen3-1.7B stops after the newline and
-leaves it to the model to open a think block. The template of Qwen3.5-4B opens
-the block, and that of Qwen3.5-2B closes it, so that model answers at once.
-Two models of one family differ in their default, which is why
-:numref:`sec_lm_hf_models` made it a rule to pass `enable_thinking`
-explicitly.
+参数未设置时，Qwen3-1.7B 的模板在换行之后停下，把打开思考块留给模型。Qwen3.5-4B 的模板打开该块，Qwen3.5-2B 的模板关闭它，因此那个模型立刻回答。同一家族的两个模型在默认值上不同，这就是 :numref:`sec_lm_hf_models` 把显式传入 `enable_thinking` 定为规则的原因。
 
-Note the second row. Qwen3-1.7B-Base ships a version of its post-trained
-sibling's template, with the same thinking switch, so rendering a conversation
-for the base model raises no error, and the last column says that it thinks by
-default. That column describes the file, not the model. A base model was never
-taught to think, and we will measure in :numref:`subsec_lm_template_match` what
-a think block does to it.
+注意第二行。Qwen3-1.7B-Base 随附其兄弟后训练模板的一个版本，带同样的思考开关，因此为基座模型渲染一段对话不会报错，最后一列说它默认思考。那一列描述的是文件，不是模型。基座模型从未被教过思考，我们将在 :numref:`subsec_lm_template_match` 测量一个思考块对它做什么。
 
-### Reading a Label from the Next Token
+### 从下一个词元读取标签（Reading a Label from the Next Token）
 :label:`subsec_lm_label_reader`
 
-For a classification task we do not need the model to write anything. Its
-forward pass already assigns a probability to every possible next token, and we
-can ask how that probability is divided among the label words. One forward pass
-then yields a number for every label, where a generated reply yields one word,
-and perhaps not one of ours. Let $x$ be the input to classify, a headline
-placed in some prompt, and let $t_y$ be the first token of the word for label
-$y$ as it would follow that prompt. With $z_t$ the logit of token $t$ at the
-position after the prompt, we define
+对一项分类任务，我们不需要模型写出任何东西。它的前向传播已经给每一个可能的下一个词元分配了概率，我们可以问那个概率如何在标签词之间划分。一次前向传播于是为每个标签给出一个数，而一条生成的回复给出一个词，并且也许不是我们的词之一。设 $x$ 是要分类的输入，即放在某条提示里的一条标题，并设 $t_y$ 是标签 $y$ 的词在那条提示之后会出现的第一个词元。以 $z_t$ 为提示之后那个位置上词元 $t$ 的 logit，我们定义
 
 $$
 p(y \mid x) = \frac{\exp(z_{t_y})}{\sum_{y'} \exp(z_{t_{y'}})},
 $$
 :eqlabel:`eq_lm_label_reader`
 
-where the sum runs over the labels only. This is the softmax of
-:numref:`sec_softmax`, restricted to as many tokens as there are labels, and
-the predicted label is its largest entry. We call $p(\cdot \mid x)$ the
-*read-out* of the prompt. The language model has become a classifier whose
-output layer consists of four rows of its own.
+其中求和只跑遍标签。这是 :numref:`sec_softmax` 的 softmax，限制在与标签一样多的词元上，预测标签是它最大的那一项。我们称 $p(\cdot \mid x)$ 为该提示的*读出*（read-out）。语言模型已经变成一个分类器，其输出层由它自己的四行构成。
 
-One read-out we know without computing it. For the 4-shot prompt of the
-opening, greedy decoding wrote Sports, so the token for Sports had the largest
-logit of the whole vocabulary, and with it the largest of the four.
+有一个读出我们不必计算就知道。对开篇的 4 样本提示，贪心解码写出了 Sports，因此 Sports 的词元在整个词表里有最大的 logit，从而也是四个之中最大的。
 
-`d2l.label_logprobs` computes $\log p(y \mid x)$ for a batch of prompts. Three
-of its lines carry the idea: the last hidden state `h` of each prompt, the
-rows `W.weight[lab]` of the output layer that belong to the label tokens, and
-the `log_softmax` of their products. The rest is batching, with prompts padded
-on the left so that every row ends where its prompt ends. Which token stands
-for a label is decided by `d2l.label_token_ids`, to which we come below. Note
-that the function computes the label logits itself, in fp32, where it could
-have asked the model for them. The check after the cell shows why.
+`d2l.label_logprobs` 为一批提示计算 $\log p(y \mid x)$。它的三行装着想法：每条提示的最后一个隐藏状态 `h`、输出层中属于标签词元的行 `W.weight[lab]`，以及它们乘积的 `log_softmax`。其余是组批，提示在左侧填充，使每一行在其提示结束之处结束。哪个词元代表一个标签，由 `d2l.label_token_ids` 决定，我们下面会讲到。注意该函数自己计算标签 logit，在 fp32 里，而它本可以向模型索取它们。单元格之后的检验表明原因。
 
 ```{.python .input #prompting-label-logprobs}
 %%tab pytorch
@@ -320,12 +227,7 @@ def label_logprobs(model, tokenizer, prompts, label_words, *, batch_size=8,
     return out
 ```
 
-Every later number passes through this function, so we check it on four 4-shot
-prompts. The cell compares it with the full softmax over the whole vocabulary,
-computed in fp32 from the same hidden state and renormalized over the labels,
-and then with the same quantity from the model's own bf16 logits. It goes on
-to compare one padded batch with scoring the prompts one at a time, and ends
-by printing the read-out that we have just predicted.
+后面每一个数都经过这个函数，因此我们在四条 4 样本提示上检验它。单元格把它与整个词表上的完整 softmax 相比较，后者从同一隐藏状态以 fp32 计算并在标签上重新归一化，然后与来自模型自己 bf16 logit 的同一量相比较。它接着比较一个填充批量与一次一条提示地打分，并以打印我们刚刚预测的读出结束。
 
 ```{.python .input #prompting-reader-check}
 %%tab pytorch
@@ -358,37 +260,13 @@ print(f'4-shot read-out for {QUERY!r}:\n  ' + ', '.join(
     f'{w} {p:.3f}' for w, p in zip(NATURAL, one[0].exp().tolist())))
 ```
 
-The first comparison agrees to within $10^{-5}$ nats. On paper the two are one
-computation, so this confirms only that the function picks the right rows at
-the right position. The second comparison is the interesting one. The model's
-own logits are off by about a tenth of a nat. They are bf16 numbers with eight
-significant bits, so logits between 16 and 64 lie on a grid with a spacing of
-1/8 to 1/4. On such a grid two close labels tie, and a tie goes to whichever
-label we happened to list first. Four products in fp32 remove the grid.
+第一项比较一致到 $10^{-5}$ 奈特以内。纸面上二者是同一次计算，因此这只确认函数在正确位置挑出了正确的行。第二项比较才是有趣的。模型自己的 logit 大约偏离十分之一奈特。它们是带八位有效位的 bf16 数，因此 16 到 64 之间的 logit 落在间距为 1/8 到 1/4 的网格上。在这样的网格上，两个接近的标签并列，而并列归于我们碰巧先列出的那个标签。fp32 里的四个乘积去掉了网格。
 
-Batching moves the result by as much, up to 0.14 nats here, and changes no
-prediction. That part we cannot remove: the hidden state itself is computed in
-bf16, and the shape of a batch changes how a matrix product is rounded, as
-:numref:`sec_lm_d2l_checkpoint` found. It is also the lesser evil, since this
-noise favors no label, whereas every tie on the grid goes to the label listed
-first. A tenth of a nat is the noise floor of every log-probability in this
-section.
+组批把结果移动同样多，这里最多 0.14 奈特，并且不改变任何预测。那一部分我们去不掉：隐藏状态本身以 bf16 计算，而批量的形状改变矩阵乘积如何舍入，正如 :numref:`sec_lm_d2l_checkpoint` 所发现的。它也是较小的恶，因为这种噪声不偏向任何标签，而网格上的每一次并列都归于先列出的标签。十分之一奈特是本节每一个对数概率的噪声底（noise floor）。
 
-The last line holds no surprise, which is the point of it. Behind four solved
-headlines the read-out gives Sports all but a thousandth of the probability.
+最后一行没有意外，而这正是它的要点。在四条已解答标题之后，读出把除千分之一以外的全部概率给了 Sports。
 
-The definition :eqref:`eq_lm_label_reader` hides one quantity. The full softmax
-gives the four label tokens together some share of the probability, and we call
-that share the *label mass*. The read-out divides by it and so no longer shows
-it. If the label mass is 0.9, the read-out is close to what the model would
-write. If it is 0.001, the model is about to write something else, and the
-read-out tells us only which of the four words it prefers to the other three.
-Such a preference can be well informed, and we will meet one that is right two
-times in three. It is still no answer. A renormalized distribution sums to one
-however little probability it started from, so the label mass belongs beside
-every read-out whose meaning depends on it. We print it for single prompts
-here, and :numref:`subsec_lm_label_mass` collects it for the tables of
-accuracy.
+定义 :eqref:`eq_lm_label_reader` 藏起了一个量。完整 softmax 把四个标签词元合在一起的某一份额概率给它们，我们称那一份额为*标签质量*（label mass）。读出除以它，因此不再显示它。若标签质量是 0.9，读出接近模型会写出的东西。若它是 0.001，模型即将写出别的东西，读出只告诉我们它在四个词里更偏好哪一个胜过另外三个。这样一种偏好可以很有根据，我们会遇到一个三次里对两次的。它仍然不是答案。重新归一化的分布无论起初概率多么小都加起来为 1，因此标签质量应当放在每一个其含义依赖于它的读出旁边。我们在这里为单条提示打印它，:numref:`subsec_lm_label_mass` 为准确率表收集它。
 
 ```{.python .input #prompting-label-mass-fn}
 %%tab pytorch
@@ -405,16 +283,7 @@ def label_mass(model, tokenizer, texts, ids):
     return np.array(mass)
 ```
 
-Which token is $t_y$? Tokens of this vocabulary carry their leading space: in
-`Topic: Sports` the word is one token, and the space is part of it. A newline
-is a token of its own, and the word after it has no space. So the answer
-depends on what precedes the label, and this is the difference between the two
-halves of :numref:`fig_lm_chat_template`. `d2l.label_token_ids` appends each
-label word to the prompt, after a space, or directly if the prompt already
-ends in whitespace, and returns the first new token. It raises an error where
-a silent score would be wrong: when the last token of the prompt merges with
-the label, when two labels share a first token, and when a label has several
-tokens.
+哪个词元是 $t_y$？这个词表的词元带着它们的前导空格：在 `Topic: Sports` 里，那个词是一个词元，空格是它的一部分。换行是它自己的一个词元，它后面的词没有空格。因此答案依赖于标签前面是什么，而这就是 :numref:`fig_lm_chat_template` 两半之间的差别。`d2l.label_token_ids` 把每个标签词追加到提示上，在一个空格之后，或者若提示已经以空白结束则直接追加，并返回第一个新词元。在一次静默的分数会出错之处，它报错：当提示的最后一个词元与标签合并时，当两个标签共用第一个词元时，以及当一个标签有多个词元时。
 
 ```{.python .input #prompting-label-tokens}
 %%tab pytorch
@@ -442,36 +311,11 @@ for texts, words in ((spaced, NATURAL),
         print(textwrap.fill(f'ValueError: {e}', 79))
 ```
 
-After the colon the label is the token for Sports with its space (13180), and
-after the line break that ends the rendered conversation it is the token
-without one (40979). No id is shared, so label tokens looked up for one kind of
-prompt are wrong for the other. What if we type the space ourselves and read at
-the bare words? The labels then receive a mass of 0.000, because in ordinary
-text that space is part of the next word's token, and the model does not expect
-a bare word after it. A stray space at the end of a prompt is invisible on the
-screen and leaves the labels with no probability at all, which is why
-`d2l.label_logprobs` refuses such a prompt. It also refuses the dataset's own
-class name `Sci/Tech`, which is three tokens, and this is why our fourth label
-word is `Tech`.
+冒号之后，标签是带空格的 Sports 词元（13180），而在结束渲染对话的换行之后，它是不带空格的词元（40979）。没有编号被共用，因此为一种提示查出的标签词元对另一种是错的。若我们自己键入空格并在裸词处读取呢？标签于是得到质量 0.000，因为在普通文本里那个空格是下一个词的词元的一部分，模型并不预期它后面是一个裸词。提示末尾一个多余的空格在屏幕上看不见，却使标签完全没有概率，这就是 `d2l.label_logprobs` 拒绝这样一条提示的原因。它也拒绝数据集自己的类名 `Sci/Tech`，那是三个词元，这就是我们的第四个标签词是 `Tech` 的原因。
 
-Averaged over these four 4-shot prompts, the labels hold about a third of the
-probability after `Topic:`. The average describes none of them. For the cup
-final the labels hold 0.89, and for the trade treaty, the oil price and the
-quantum chip between 0.11 and 0.16. Nothing obliges the model to use our word
-for a topic: a trade treaty can be filed under Politics as well as under
-World. Exercise :exref:`ex_lm_prompting-mass` asks which tokens hold the rest.
+在这四条 4 样本提示上平均，标签在 `Topic:` 之后大约持有三分之一的概率。这个平均并不描述其中任何一条。对杯赛决赛，标签持有 0.89，对贸易条约、油价和量子芯片则在 0.11 到 0.16 之间。没有任何东西迫使模型使用我们给主题的词：一条贸易条约既可以归入 Politics，也可以归入 World。练习 :exref:`ex_lm_prompting-mass` 问其余概率由哪些词元持有。
 
-When is a read-out the model's answer? We have just seen a case that works.
-Behind four demonstrations the read-out of the cup final is Sports, the labels
-hold 0.89 of the probability, and Sports is what the model wrote in the
-opening. :numref:`subsec_lm_num_demos` measures such prompts on 200 headlines.
-We now take a hard case on purpose: a zero-shot prompt, our cup-final headline
-after a line that names the four labels. The next cell prints the read-out of
-this prompt and its label mass for four pairings of model and prompt. The
-instruct model receives the prompt through its chat template and as plain
-text, the base model through the template with the empty think block and with
-the template's default ending. In the code, `chat_multi` is the layout of
-:numref:`subsec_lm_formats` that makes chat messages of a prompt.
+何时一个读出是模型的答案？我们刚刚看见一个行得通的情形。在四个演示之后，杯赛决赛的读出是 Sports，标签持有 0.89 的概率，并且 Sports 正是模型在开篇写出的。:numref:`subsec_lm_num_demos` 在 200 条标题上测量这样的提示。我们现在故意取一个难例：一条零样本提示，我们的杯赛决赛标题跟在点名四个标签的一行之后。下一个单元格打印这条提示的读出及其标签质量，针对模型和提示的四种配对。指令模型经由其聊天模板以及作为纯文本接收提示，基座模型经由带空思考块的模板以及模板的默认结尾。在代码里，`chat_multi` 是 :numref:`subsec_lm_formats` 把一条提示做成聊天消息的布局。
 
 ```{.python .input #prompting-template-mismatch}
 %%tab pytorch
@@ -493,15 +337,7 @@ table = pd.DataFrame(rows, index=NATURAL + ['label mass']).T
 print(table.to_string(float_format='{:.3f}'.format))
 ```
 
-Four pairings give four distributions for one headline, and none favors
-Sports. They fail for two different reasons. The rows of the base model rest
-on a label mass of 0.000 and of about 0.02, so they show at best a preference
-among words that the model will not write. The instruct model is the surprise.
-Its label mass is about 0.4 with the template and almost 1 in plain text, it
-has been told the four labels, and it gives World a probability of nearly one
-for a headline about a cup final. Anyone who has used a chat model will
-distrust this number. Is it the model's answer, or a fault of our read-out? We
-let the model write, with and without the instruction line.
+四种配对对一条标题给出四个分布，没有一个偏向 Sports。它们因两个不同原因失败。基座模型的行建立在标签质量 0.000 和大约 0.02 之上，因此它们至多显示模型不会写出的词之间的一种偏好。指令模型才是意外。它的标签质量带模板大约是 0.4，在纯文本里几乎是 1，它被告知了四个标签，却对一条关于杯赛决赛的标题给 World 几乎为 1 的概率。凡是用过聊天模型的人都会不信任这个数。它是模型的答案，还是我们读出的一个缺陷？我们让模型写，带和不带指令行。
 
 ```{.python .input #prompting-instruct-replies}
 %%tab pytorch
@@ -515,31 +351,16 @@ for system in (SYSTEM, None):
         print(f'  {h:40} -> {r.text!r}')
 ```
 
-The read-out reported the model faithfully. With the instruction line the
-replies name World for three of the four headlines, wrongly for the cup final
-and for the oil price. For the quantum chip the reply names the right topic,
-but it begins with markdown, which a read-out of label words cannot see.
-Without the line the model replies in sentences and names no label. So where
-the labels hold a good share of the probability, the read-out names the label
-that the model writes, with or without decoration around it, and here it is
-the wrong one.
+读出忠实地报告了模型。带指令行时，回复对四条标题中的三条点名 World，对杯赛决赛和油价都是错的。对量子芯片，回复点名了正确主题，但它以 markdown 开始，标签词的读出看不见这一点。没有那一行时，模型用句子回复，并不点名任何标签。因此凡是标签持有可观份额概率之处，读出点名模型写出的那个标签，无论周围有没有装饰，而这里它是错的。
 
-We return to this stubborn World in :numref:`subsec_lm_label_mass`, where it
-turns out to be the work of our own sentence. For now we keep two questions
-apart. Whether a read-out is the model's answer, the label mass tells us.
-Whether the answer is right, only the true labels can tell.
+我们在 :numref:`subsec_lm_label_mass` 回到这个顽固的 World，那里它原来是我们自己那句话的作品。眼下我们把两个问题分开。一个读出是否是模型的答案，标签质量告诉我们。答案是否正确，只有真实标签能告诉我们。
 
-## Few-Shot Prompting
+## 少样本提示（Few-Shot Prompting）
 
-### Demonstrations and Layouts
+### 演示与布局（Demonstrations and Layouts）
 :label:`subsec_lm_formats`
 
-A few-shot prompt has to put the demonstrations and the query somewhere.
-`d2l.fewshot_prompt` takes demonstrations as pairs $(x, y)$ of input and label,
-and a query, and arranges them in one of four *layouts*. Two layouts return a
-string, and two return messages for a chat template to render. (The argument
-for the layout is called `template`. In the text we keep that word for the chat
-template of a model.)
+一条少样本提示必须把演示和查询放在某处。`d2l.fewshot_prompt` 把演示取作输入和标签的对 $(x, y)$，以及一条查询，并把它们排成四种*布局*（layout）之一。两种布局返回一个字符串，两种返回供聊天模板渲染的消息。（布局的参数叫做 `template`。在正文里我们把那个词留给模型的聊天模板。）
 
 ```{.python .input #prompting-fewshot-prompt}
 %%tab pytorch
@@ -590,8 +411,7 @@ def fewshot_prompt(demos, query, template='plain', *, fmt=None,
     return text if system is None else system + '\n\n' + text
 ```
 
-Here are two demonstrations and our query in the four layouts, the chat ones
-as the template of the instruct model renders them.
+下面是两个演示和我们的查询在四种布局里，聊天的那些按指令模型的模板渲染。
 
 ```{.python .input #prompting-formats}
 %%tab pytorch
@@ -610,81 +430,36 @@ for name, prompt in layouts.items():
     print(f'--- {name}\n{prompt}')
 ```
 
-The `plain` layout repeats a *format string*, here `Headline: {x}\nTopic: {y}`,
-and ends after the label field of the query, without a trailing space. The
-`qa` layout does the same with `Q:` and `A:`. Of the two chat layouts,
-`chat_multi` makes every demonstration a user turn followed by an assistant
-turn, and `chat_single` puts the plain text into one user message. An optional
-`system` line carries an instruction, as in the third prompt.
+`plain` 布局重复一个*格式字符串*（format string），这里是 `Headline: {x}\nTopic: {y}`，并在查询的标签字段之后结束，没有尾随空格。`qa` 布局用 `Q:` 和 `A:` 做同样的事。两种聊天布局中，`chat_multi` 把每个演示做成一个用户回合后接一个助手回合，`chat_single` 把纯文本放进一条用户消息。可选的 `system` 行携带一条指令，如第三条提示。
 
-The four prompts hold the same examples and differ in almost every token
-around them. In this cell `chat_multi` also has no field names. It differs in
-one more respect that is easy to miss: a demonstrated answer follows
-`assistant` and a newline directly, while the answer to the query will follow
-the empty think block. Details of this kind matter.
-:citet:`Sclar.Choi.Tsvetkov.ea.2024` found that separators, spacing and
-casing, choices that nobody would defend as meaningful, move few-shot accuracy
-by many points. From here on, the *plain* layout is the format string above
-and the *chat* layout is `chat_multi` with thinking off. The other two layouts
-are raw material for Exercise :exref:`ex_lm_prompting-layout`.
+四条提示持有同样的例子，却在它们周围几乎每一个词元上都不同。在这个单元格里 `chat_multi` 也没有字段名。它还在另一处容易忽略的方面不同：演示的答案直接跟在 `assistant` 和一个换行之后，而查询的答案将跟在空思考块之后。这类细节要紧。:citet:`Sclar.Choi.Tsvetkov.ea.2024` 发现分隔符、间距和大小写——没有人会辩护为有意义的选择——把少样本准确率移动许多个百分点。从这里起，*plain* 布局是上面的格式字符串，*chat* 布局是思考关闭的 `chat_multi`。另外两种布局是练习 :exref:`ex_lm_prompting-layout` 的原材料。
 
-### A Grid of Paired Conditions
+### 成对条件的网格（A Grid of Paired Conditions）
 :label:`subsec_lm_grid`
 
-To find out what in a prompt matters we need many prompts that differ in one
-respect at a time, all scored on the same test items. We build such a
-collection once, the *grid*, and read every later result from it. A *condition*
-is one setting of the factors in :numref:`tab_lm_prompt_grid`. The reference
-condition, for either model, has eight correctly labeled demonstrations in the
-plain layout and no instruction line.
+要弄清提示里什么要紧，我们需要许多一次只在一个方面不同的提示，全部在同样的测试条目上打分。我们构建一次这样的集合，即*网格*（grid），并从它读取后面每一个结果。一个*条件*（condition）是 :numref:`tab_lm_prompt_grid` 中各因子的一种设置。参考条件，对任一模型，在 plain 布局里有八个正确标注的演示，并且没有指令行。
 
-:The factors of the grid, each varied for both models from the reference condition. The chat layout carries the instruction line `SYSTEM` unless the line is the factor.
+:网格的因子，每一个都从参考条件对两个模型变化。聊天布局携带指令行 `SYSTEM`，除非那一行本身是因子。
 :label:`tab_lm_prompt_grid`
 
-| factor | values | varied at |
+| 因子 | 取值 | 在何处变化 |
 |:--|:--|:--|
-| number of demonstrations $k$ | 0, 1, 2, 4, 8, 16; also 32 and 64 for the base model | plain layout; chat layout of the instruct model |
-| layout | plain, chat, chat without the think block (base model) | $k = 8$ |
-| instruction line | none; `SYSTEM`: "Name the topic of each news headline: World, Sports, Business or Tech."; the same with the labels reversed | plain layout at $k = 0$; chat layout of the instruct model at $k = 0, 1, 4, 8$ |
-| order of the demonstrations | four orders of the same eight | $k = 8$ |
-| labels of the demonstrations | a fraction $\rho$ of them wrong; all of them relabeled consistently | $k = 8$ |
-| label words | natural; abstract (`foo`, `bar`, `baz`, `zip`) | every setting of the labels |
+| 演示数 $k$ | 0、1、2、4、8、16；基座模型还有 32 和 64 | plain 布局；指令模型的 chat 布局 |
+| 布局 | plain、chat、没有思考块的 chat（基座模型） | $k = 8$ |
+| 指令行 | 无；`SYSTEM`：“Name the topic of each news headline: World, Sports, Business or Tech.”；标签顺序颠倒的同一句 | plain 布局在 $k = 0$；指令模型的 chat 布局在 $k = 0, 1, 4, 8$ |
+| 演示的顺序 | 同样八个的四种顺序 | $k = 8$ |
+| 演示的标签 | 其中份额 $\rho$ 错误；全部被一致地重新标注 | $k = 8$ |
+| 标签词 | 自然；抽象（`foo`、`bar`、`baz`、`zip`） | 标签的每一种设置 |
 
-Two design decisions matter for every table that follows. The first is the
-*draw*. Which demonstrations a prompt contains is a matter of chance, so every
-condition with demonstrations is built five times, from five random choices of
-demonstrations that we call draws. The second is that every condition is
-scored on the same 200 test items, 50 headlines of each class.
+有两项设计决定对后面每一张表都要紧。第一项是*抽取*（draw）。一条提示包含哪些演示是偶然的事，因此每一个带演示的条件被构建五次，来自我们称为抽取的五次演示随机选择。第二项是每一个条件都在同样的 200 个测试条目上打分，每类 50 条标题。
 
-Why the same items? With 200 items, an accuracy near one half has a 95%
-interval of about $\pm 7$ points, since $1.96 \sqrt{0.25/200} \approx 0.07$,
-which is wider than most effects we are after. Two conditions that share their
-items can be compared item by item, and only the items on which they differ
-contribute noise (:numref:`subsec_mdl-paired-comparisons`). Where two
-conditions agree on most items this is a large gain: the comparison of 16
-demonstrations with eight will come with an interval of $\pm 2$ points. Where
-many items change, as from no demonstrations to four, the interval remains
-about $\pm 5$ points.
+为什么是同样的条目？有 200 个条目时，接近一半的准确率有大约 $\pm 7$ 个百分点的 95% 区间，因为 $1.96 \sqrt{0.25/200} \approx 0.07$，这比我们要找的大多数效应更宽。共享条目的两个条件可以逐条比较，只有它们不同的那些条目贡献噪声（:numref:`subsec_mdl-paired-comparisons`）。凡是两个条件在大多数条目上一致之处，这是很大的增益：16 个演示与八个的比较将带有 $\pm 2$ 个百分点的区间。凡是许多条目改变之处，例如从没有演示到四个，区间仍大约是 $\pm 5$ 个百分点。
 
-How large must a difference be, then, before we believe it? For each
-comparison we compute the mean difference per item with a 95% bootstrap
-interval, obtained by resampling the items (:numref:`subsec_mdl-bootstrap`),
-and we count in how many of the five draws the difference has the sign of the
-mean. We read a difference as an effect only if its interval excludes zero and
-at least four draws agree. The rule is necessary and not sufficient. Its
-interval resamples the items and keeps the five draws, so it says what other
-test items would give with these demonstrations. About other demonstrations it
-says nothing, and five draws are few. Effects of twenty points and more leave
-no doubt. An effect of five or ten points that passes the rule may still
-belong to our five draws, and we will meet one that passes and supports no
-conclusion.
+那么一个差别必须多大，我们才相信它？对每一次比较，我们计算每条的平均差以及一个 95% 自助法（bootstrap）区间，通过对条目重采样得到（:numref:`subsec_mdl-bootstrap`），并数出五次抽取中有多少次差别具有均值的符号。仅当其区间排除零并且至少四次抽取一致时，我们才把一个差别读作效应。这条规则必要但不充分。它的区间重采样条目并保持五次抽取，因此它说的是其他测试条目在这些演示下会给出什么。关于其他演示它什么也不说，而五次抽取很少。二十个百分点及以上的效应不容置疑。一个五或十个百分点、通过该规则的效应，仍可能属于我们的五次抽取，我们会遇到一个通过却不支持任何结论的。
 
-#### Construction of the Grid
+#### 网格的构建（Construction of the Grid）
 
-The cells from here to the end of the subsection build, score and store the
-grid. They are reference material and can be skimmed on a first reading. The
-results begin in :numref:`subsec_lm_num_demos`. The first cell registers the
-dataset and the stored grid.
+从这里到本小节末尾的单元格构建、打分并存储网格。它们是参考材料，第一次阅读可以略读。结果从 :numref:`subsec_lm_num_demos` 开始。第一个单元格注册数据集和已存储的网格。
 
 ```{.python .input #prompting-data-hub}
 %%tab pytorch
@@ -702,12 +477,7 @@ d2l.DATA_HUB['lm-fewshot-grid-v2'] = (
     '0c2a1c87635bbfcdca9cedb479723901b3d5cbd5')
 ```
 
-We use the title of each news item alone. The titles carry leftover escape
-codes, which `d2l.clean_ag_news` resolves. A second defect matters more: some
-training titles repeat a test title, up to case, punctuation, spacing or a
-trailing source tag such as `(AP)`. A demonstration that repeats a test item
-hands the model its answer, so we compare titles by a key that ignores all
-four.
+我们只用每条新闻的标题。标题带着残留的转义码，`d2l.clean_ag_news` 把它们解析掉。第二个缺陷更要紧：有些训练标题重复一条测试标题，直到大小写、标点、间距或诸如 `(AP)` 的尾随来源标记。一条重复测试条目的演示把答案交给模型，因此我们用一个忽略全部四者的键来比较标题。
 
 ```{.python .input #prompting-data-clean}
 %%tab pytorch
@@ -722,9 +492,7 @@ def dedup_key(title):  # no source tag such as '(AP)', no punctuation
     return ' '.join(title.split())
 ```
 
-The test items are the first 50 test titles of each class. Demonstrations come
-from the training titles whose key matches no test title. The cell also counts
-the titles that each cleanup rule changed.
+测试条目是每类的前 50 条测试标题。演示来自其键不匹配任何测试标题的训练标题。单元格还计数每条清理规则改变了的标题。
 
 ```{.python .input #prompting-data}
 %%tab pytorch
@@ -748,14 +516,7 @@ print(pd.DataFrame({'train': changed_train, 'test': changed_test}).T
       .to_string())
 ```
 
-About 1,900 of the 120,000 training titles duplicate a test title and leave the
-pool. Each of the five draws is a list of 64 blocks with one title of every
-class in random order, and the $k$-shot prompt uses the first $k$ titles. The
-prompts of a draw are therefore nested, and when $k$ is a multiple of four
-they are balanced: every class appears equally often. The cell also fixes the
-reorderings and the wrong labels for :numref:`subsec_lm_order` and
-:numref:`subsec_lm_label_correctness`. Every random choice comes from a seed
-written in the cell, and no seed was picked after looking at a result.
+120,000 条训练标题中大约 1,900 条重复一条测试标题并离开池。五次抽取中的每一次是 64 个块的列表，每类一条标题、顺序随机，$k$ 样本提示使用前 $k$ 条标题。因此一次抽取的提示是嵌套的，并且当 $k$ 是四的倍数时它们是平衡的：每一类出现同样多次。单元格还为 :numref:`subsec_lm_order` 和 :numref:`subsec_lm_label_correctness` 固定重排和错误标签。每一次随机选择都来自写在单元格里的种子，没有种子是在看过结果之后挑选的。
 
 ```{.python .input #prompting-draws}
 %%tab pytorch
@@ -781,10 +542,7 @@ SIGMA = {s: np.array(DERANGEMENTS[np.random.default_rng(2000 + s)
          for s in DRAWS}
 ```
 
-The function `conditions` writes :numref:`tab_lm_prompt_grid` out as a list of
-dictionaries that override fields of the reference `COND`. The fields `rho`
-and `derange` are the two ways of changing labels, `chat_default` is the chat
-layout without the think block, and `instr` numbers the instruction lines.
+函数 `conditions` 把 :numref:`tab_lm_prompt_grid` 写成一份字典列表，覆盖参考 `COND` 的字段。字段 `rho` 和 `derange` 是改变标签的两种方式，`chat_default` 是没有思考块的 chat 布局，`instr` 给指令行编号。
 
 ```{.python .input #prompting-grid-def}
 %%tab pytorch
@@ -824,8 +582,7 @@ def conditions():
     return out
 ```
 
-The function `demos` returns the demonstrations of a condition, and
-`build_prompts` its prompts.
+函数 `demos` 返回一个条件的演示，`build_prompts` 返回它的提示。
 
 ```{.python .input #prompting-grid-prompts}
 %%tab pytorch
@@ -862,9 +619,7 @@ def build_prompts(cond, titles):
                                system=system) for x in titles]
 ```
 
-Besides the 200 test titles, every condition is scored on three inputs without
-content, `N/A`, the empty string and `[MASK]`, which
-:numref:`subsec_lm_calibration` will need.
+除了 200 条测试标题，每一个条件还在三个没有内容的输入上打分，`N/A`、空字符串和 `[MASK]`，:numref:`subsec_lm_calibration` 将需要它们。
 
 ```{.python .input #prompting-grid-size}
 %%tab pytorch
@@ -886,9 +641,7 @@ for model, tokenizer in zip(MODELS, (tok, tok_i)):
 assert [sum(c['model'] == m for c in GRID) for m in MODELS] == [118, 156]
 ```
 
-The grid has 274 pairs of condition and draw and about ten million prompt
-tokens. Scoring a condition yields one row per item, with the four label
-log-probabilities and the prediction.
+网格有 274 对条件和抽取，以及大约一千万个提示词元。给一个条件打分对每个条目产生一行，带四个标签对数概率和预测。
 
 ```{.python .input #prompting-grid-score}
 %%tab pytorch
@@ -921,12 +674,7 @@ def matched(new, old, exp):  # rows of both files, keyed by condition, item
                                      suffixes=('', '_old'))
 ```
 
-For three conditions of the base model we also let the model write: the plain
-question of the opening, and the plain layout without demonstrations and with
-four. A greedy reply of eight tokens counts as a label if its first non-empty
-line, stripped of surrounding whitespace and punctuation and compared without
-regard to case, is one of the four label words. We fixed this rule before we
-saw a reply.
+对基座模型的三个条件，我们还让模型写：开篇的朴素问题，以及没有演示和带四个演示的 plain 布局。一条八个词元的贪心回复，若其第一个非空行在去掉周围空白和标点并忽略大小写之后比较，是四个标签词之一，就算作一个标签。我们在看见任何回复之前固定了这条规则。
 
 ```{.python .input #prompting-grid-gen}
 %%tab pytorch
@@ -946,10 +694,7 @@ def generations(cond):  # greedy, 8 tokens, the test items only
             for i, p in zip(ITEMS, (answer(g.text) for g in out))]
 ```
 
-Scoring ten million tokens takes several minutes on one GPU. A normal run of
-the notebook therefore downloads the stored grid and checks it against the
-live model by scoring one condition again. With the environment variable
-`D2L_RERUN=1` the cell recomputes all of it.
+给一千万个词元打分在一块 GPU 上要几分钟。因此笔记本的一次正常运行下载已存储的网格，并通过再次给一个条件打分，对照活模型检查它。环境变量 `D2L_RERUN=1` 时，单元格重新计算全部。
 
 ```{.python .input #prompting-grid-run}
 %%tab pytorch
@@ -997,9 +742,7 @@ else:
                 print(f'  item {i}: margin {a:.3f} live, {b:.3f} registered')
 ```
 
-All 200 predictions of the re-scored condition equal the stored ones, so
-scoring is repeatable. Three helpers read a condition back as an array with
-one row per draw and one column per item.
+被重新打分的条件的全部 200 个预测都等于已存储的，因此打分可以重复。三个辅助函数把一个条件读回成一个数组，每次抽取一行，每个条目一列。
 
 ```{.python .input #prompting-grid-select}
 %%tab pytorch
@@ -1023,13 +766,7 @@ def correct(**cond):  # 1.0 where the prediction is the gold label
     return (pred(**cond) == GOLD).astype(float)
 ```
 
-The last cell implements the rule for reading a difference. The function
-`paired_ci` computes the mean difference per item and its bootstrap interval,
-the central 95% of the means of 2,000 resamples of the items. It is a stand-in
-for `d2l.paired_bootstrap`, which :numref:`sec_lm_eval_suites` develops
-properly. The function `compare` adds the number of draws in which the
-difference has the sign of the mean, and `order_null` belongs to the
-experiment on order.
+最后一个单元格实现读取差别的规则。函数 `paired_ci` 计算每条的平均差及其自助法区间，即条目 2,000 次重采样均值的中央 95%。它是 `d2l.paired_bootstrap` 的替身，后者由 :numref:`sec_lm_eval_suites` 正经展开。函数 `compare` 加上差别具有均值符号的抽取次数，`order_null` 属于关于顺序的实验。
 
 ```{.python .input #prompting-paired-ci}
 %%tab pytorch
@@ -1065,26 +802,12 @@ def show(r):  # a difference with its interval, as one string
     return s if r['draws'] == 'n/a' else f"{s} in {r['draws']} draws"
 ```
 
-### Number of Demonstrations
+### 演示的数目（Number of Demonstrations）
 :label:`subsec_lm_num_demos`
 
-How much do demonstrations help, and how many does it take? The first table
-gives accuracy against $k$ for three curves: the base model in the plain
-layout, the instruct model in the chat layout with the `SYSTEM` line, and the
-instruct model in the plain layout. The last plot of the section draws them.
-In this table and in all later ones, `diff` is the difference in accuracy from
-the reference of the row, here $k = 0$ of the same curve. The columns `lo` and
-`hi` are the ends of its interval, and `draws` counts the draws that agree
-with its sign. Beyond eight demonstrations the last column compares with
-$k = 8$ as well. Under the table the cell prints one row draw by draw, the
-instruct model in the plain layout at $k = 4$, for a reason that will become
-clear. The second table reads the free generations of the base model, where a
-reply counts as a label if its first line is one of the four label words.
+演示帮助多少，需要多少个？第一张表给出准确率对照 $k$，三条曲线：plain 布局里的基座模型、带 `SYSTEM` 行的 chat 布局里的指令模型，以及 plain 布局里的指令模型。本节最后一张图画出它们。在这张表和后面所有表里，`diff` 是相对该行参考的准确率差，这里是同一条曲线的 $k = 0$。列 `lo` 和 `hi` 是其区间的两端，`draws` 计数与其符号一致的抽取。超过八个演示时，最后一列也与 $k = 8$ 比较。表下单元格逐次抽取打印一行，plain 布局里 $k = 4$ 的指令模型，原因随后会清楚。第二张表读取基座模型的自由生成，那里若回复的第一行是四个标签词之一，就算作一个标签。
 
-The tables are long, and we say before each which rows to read first: here,
-those at $k = 4$ and $k = 8$ of each curve. In the text we quote accuracies as
-the tables print them, differences and their intervals in points, which are
-hundredths of accuracy, and shares of predictions in percent.
+表很长，我们在每张之前说明先读哪些行：这里是每条曲线在 $k = 4$ 和 $k = 8$ 的那些。正文里我们按表打印的方式引用准确率，差别及其区间以百分点计，即准确率的百分之一，预测的份额以百分比计。
 
 ```{.python .input #prompting-k-table}
 %%tab pytorch
@@ -1124,54 +847,18 @@ for what, f in (('valid label', lambda p: (p >= 0) * 1.0),
 print_table(rows)
 ```
 
-For the base model, four demonstrations raise accuracy from 0.65 to 0.76. The
-gain of about ten points has an interval from 6 to 15 and appears in all five
-draws. A single demonstration does not help. From four to 32 demonstrations
-the curve moves by less than the width of its intervals. At 64 it lies 4.5
-points above its value at eight, with an interval from 1 to 8 in four draws of
-five, so we cannot call the curve saturated.
+对基座模型，四个演示把准确率从 0.65 提到 0.76。大约十个百分点的增益有从 6 到 15 的区间，并在全部五次抽取里出现。单个演示没有帮助。从四个到 32 个演示，曲线移动小于其区间的宽度。在 64 时它比八个时的值高 4.5 个百分点，区间从 1 到 8，五次抽取中有四次，因此我们不能称曲线已经饱和。
 
-Ten points is a modest gain for the change that the opening showed, and the
-second table explains why. In free generation the zero-shot base model writes
-a label word in at most 1 reply of 200. With four demonstrations 83% of its
-replies are a label word, and exact-match accuracy, the share of replies that
-are the right label, rises from nothing to 0.655, with an interval from 0.60
-to 0.71. The read-out asks which of four words the model prefers, and the
-zero-shot model already prefers the right one in two cases of three. This is
-the well-informed preference that we announced: a later table will show that
-the four words together hold less than 2% of the zero-shot model's
-probability. Generation asks whether the model names a label at all. What the
-demonstrations teach first is the form of the answer.
+十个百分点对开篇所示的那种改变是不大的增益，第二张表解释原因。在自由生成里，零样本基座模型在 200 条回复中至多 1 条写出一个标签词。有四个演示时，它 83% 的回复是一个标签词，精确匹配准确率——回复是正确标签的份额——从无升到 0.655，区间从 0.60 到 0.71。读出问模型在四个词里偏好哪一个，而零样本模型已经在三次里有两次偏好正确的那个。这就是我们宣布过的有根据的偏好：后面一张表将显示，四个词合在一起持有零样本模型不到 2% 的概率。生成问模型是否根本点名一个标签。演示首先教会的是答案的形式。
 
-The instruct model is less tidy. In the plain layout it starts about where the
-base model does, and its row at $k = 4$ deserves a second look, because the
-mean does not move. The two lines under the table say why. Four of the five
-draws score between 0.73 and 0.765, a gain of five points and more over the
-0.68 without demonstrations. Draw 0 scores 0.39. With its four demonstrations
-the model calls 123 headlines World and 77 Tech, and not one Sports or
-Business, and a prompt that predicts two labels of four cannot score above one
-half. A mean over five draws can be the work of one of them. The same draw
-supplies most of the 11 points by which the gain of the instruct model falls
-short of the base model's, in the last line before the second table. In the
-other four draws the shortfall is about five points. At eight demonstrations
-the gain is 9 points, with an interval from 3 to 15, in all five draws.
-Exercise :exref:`ex_lm_prompting-draws` follows the unlucky draw from one
-demonstration to sixteen.
+指令模型不那么整齐。在 plain 布局里它大约从基座模型所在之处开始，它在 $k = 4$ 的行值得再看一眼，因为均值没有移动。表下的两行说明原因。五次抽取中有四次得分在 0.73 和 0.765 之间，比没有演示的 0.68 高出五个百分点及以上。抽取 0 得分 0.39。带着它的四个演示，模型把 123 条标题叫做 World、77 条叫做 Tech，没有一条 Sports 或 Business，而一条只预测四个标签中两个的提示不可能得分超过一半。五次抽取上的均值可以是其中一次的作品。同一次抽取提供了指令模型的增益比基座模型少的那 11 个百分点中的大部分，在第二张表之前的最后一行。在另外四次抽取里，短缺大约是五个百分点。在八个演示时，增益是 9 个百分点，区间从 3 到 15，在全部五次抽取里。练习 :exref:`ex_lm_prompting-draws` 从一次演示到十六次跟随那次不幸的抽取。
 
-In the chat layout the instruct model starts at 0.275, which is the World
-answer of :numref:`subsec_lm_label_reader` at the scale of the test set. One
-demonstration lifts it to 0.67, and the curve then stays between 0.66 and 0.71.
-This curve differs from the other two in two respects at once: its prompts
-pass through the chat template, and they carry the instruction line. We take
-the two apart next.
+在 chat 布局里，指令模型从 0.275 开始，那是 :numref:`subsec_lm_label_reader` 的 World 答案在测试集尺度上的样子。一个演示把它抬到 0.67，曲线随后停留在 0.66 和 0.71 之间。这条曲线同时在两个方面与另外两条不同：它的提示经过聊天模板，并且它们携带指令行。我们接下来把二者拆开。
 
-### Templates and Instructions
+### 模板与指令（Templates and Instructions）
 :label:`subsec_lm_template_match`
 
-The next table compares each row with the plain layout at the same $k$,
-without an instruction. For the base model it includes the chat layout with
-the default ending of the template, which has no think block. Read the two
-chat rows of the base model first.
+下一张表把每一行与同样 $k$、没有指令的 plain 布局相比较。对基座模型，它包括带模板默认结尾、没有思考块的 chat 布局。先读基座模型的两行 chat。
 
 ```{.python .input #prompting-format-table}
 %%tab pytorch
@@ -1191,54 +878,17 @@ for model in MODELS:
 print_table(rows)
 ```
 
-Does the chat template hurt the base model? As we render it, with the empty
-think block, it certainly does. The base model scores 0.26 with eight
-demonstrations, the accuracy of guessing. The label mass had warned us: in
-:numref:`subsec_lm_label_reader` the same ending left the labels with 0.000 of
-the probability. Without the think block the base model scores 0.77. That is
-level with plain text, since the difference of 3 points has an interval from
-$-1$ to 6. This row changes two things at once, the template and the
-instruction line that the chat prompt carries, and together they do no harm.
+聊天模板伤害基座模型吗？按我们渲染它的方式，带空思考块，它确实伤害。基座模型在八个演示下得分 0.26，即猜测的准确率。标签质量已经警告过我们：在 :numref:`subsec_lm_label_reader` 里，同样的结尾使标签持有 0.000 的概率。没有思考块时，基座模型得分 0.77。那与纯文本持平，因为 3 个百分点的差别有从 $-1$ 到 6 的区间。这一行同时改变两件事，模板以及 chat 提示所携带的指令行，合在一起它们没有造成伤害。
 
-So the base model handles the chat layout. What it cannot handle is the four
-tokens `<think>\n\n</think>\n\n`. To its post-trained sibling they say that
-thinking is over. To a model that was never taught to think they say nothing,
-and they stand directly before the answer. Four tokens at the end of a prompt
-of well over a hundred take the base model from 0.77 to chance.
+因此基座模型能处理 chat 布局。它处理不了的是四个词元 `<think>\n\n</think>\n\n`。对它的后训练兄弟，它们说思考已经结束。对一个从未被教过思考的模型，它们什么也不说，并且它们直接站在答案之前。一条远超一百个词元的提示末尾的四个词元，把基座模型从 0.77 带到机会水平。
 
-Note where the four tokens came from: we followed the rule of
-:numref:`sec_lm_hf_models`, always to pass `enable_thinking`, which was made
-for post-trained models. A base model is best prompted in plain text, and a
-template deserves no trust merely because it renders without an error.
+注意这四个词元从哪里来：我们遵循了 :numref:`sec_lm_hf_models` 的规则，总是传入 `enable_thinking`，那是为后训练模型制定的。基座模型最好用纯文本提示，一个模板并不因为渲染不报错就值得信任。
 
-Does a line that names the labels help? The two rows at $k = 0$ in the plain
-layout give opposite answers. For the base model the line, without any
-demonstration, is worth 10.5 points, with an interval from 5 to 16. It brings
-the model to about 0.75, as much as eight demonstrations. For the instruct
-model the same line takes accuracy from 0.68 to 0.31, and in the chat layout
-the model scores 0.275.
+一行点名标签的话有帮助吗？plain 布局里 $k = 0$ 的两行给出相反的答案。对基座模型，那一行在没有任何演示时值 10.5 个百分点，区间从 5 到 16。它把模型带到大约 0.75，与八个演示一样多。对指令模型，同一行把准确率从 0.68 带到 0.31，在 chat 布局里模型得分 0.275。
 
-Does the chat layout hurt the instruct model? Its row at $k = 8$ lies ten
-points below plain text, in all five draws and with an interval that excludes
-zero, so the difference passes our rule. This is the case that we announced:
-the row supports no conclusion about the layout. It changes two things at
-once, and the second is under suspicion, for the chat prompt carries the line
-that has just misled this model. The next table will show World taking 42% of
-its predictions even behind eight demonstrations. Nor do five draws settle the
-rest. At four demonstrations the difference has the other sign, because of the
-one plain prompt that collapsed, and neither our interval nor a resampling of
-the five draws can know how often the next draw collapses (Exercise
-:exref:`ex_lm_prompting-draws`). A conclusion needs more draws, and a
-comparison that changes one thing.
+chat 布局伤害指令模型吗？它在 $k = 8$ 的行比纯文本低十个百分点，在全部五次抽取里，并且区间排除零，因此差别通过我们的规则。这就是我们宣布过的情形：该行不支持关于布局的任何结论。它同时改变两件事，第二件受到怀疑，因为 chat 提示携带刚刚误导这个模型的那一行。下一张表将显示，即使在八个演示之后，World 仍拿走其预测的 42%。五次抽取也不能了结其余。在四个演示时差别具有另一个符号，因为那一条崩溃的 plain 提示，我们的区间和对五次抽取的重采样都不能知道下一次抽取多么经常崩溃（练习 :exref:`ex_lm_prompting-draws`）。一个结论需要更多抽取，以及一次只改变一件事的比较。
 
-Does the order of the labels in the line matter? The zero-shot rows hold for
-one particular line, so we vary it, at first only a little: no line, `SYSTEM`,
-and `SYSTEM` with its labels reversed. The first table follows the instruct
-model in the chat layout over $k$ and adds the most frequently predicted label
-and its share of the predictions, which is 0.25 for a predictor without
-preference. The second applies the three lines to both models in the plain
-layout at $k = 0$. Read the rows at $k = 0$ first, and leave the block without
-a line aside for the moment.
+那一行里标签的顺序要紧吗？零样本行对一条特定的行成立，因此我们改变它，起初只改一点：没有行、`SYSTEM`，以及标签颠倒的 `SYSTEM`。第一张表跟随 chat 布局里的指令模型随 $k$ 变化，并加上最常被预测的标签及其在预测中的份额，对一个没有偏好的预测器那是 0.25。第二张把三行施加到 plain 布局、$k = 0$ 的两个模型上。先读 $k = 0$ 的行，暂时把没有行的那一块放在一边。
 
 ```{.python .input #prompting-instruction-lines}
 %%tab pytorch
@@ -1269,31 +919,14 @@ print('\nplain layout, k = 0; each line against none')
 print_table(pd.DataFrame(rows).drop(columns='draws'))
 ```
 
-Reversing a list of four words changes what the zero-shot instruct model does.
-World takes 97.5% of its predictions with one line and 73% with the other, in
-which it is named last, and accuracy is 0.275 and 0.37. The gain from four
-demonstrations is accordingly 44 points with one line and 27 with the other. A
-statement such as "four demonstrations add 40 points" means nothing without
-the line it was measured with. Demonstrations weaken the pull of the line and
-do not remove it: with eight of them World still takes 42% and 47% of the
-predictions, where a quarter of the items are World.
+颠倒四个词的列表改变零样本指令模型所做的事。World 在一行里拿走其预测的 97.5%，在另一行里拿走 73%，在后一行里它被最后点名，准确率是 0.275 和 0.37。四个演示带来的增益相应地在一行里是 44 个百分点，在另一行里是 27。诸如“四个演示增加 40 个百分点”的陈述，若不带上测量它时所用的那一行，就什么也不意味。演示削弱那一行的拉力，并不去掉它：有八个演示时，World 仍拿走预测的 42% 和 47%，而条目中有四分之一是 World。
 
-In the plain layout the base model gains 10.5 points with `SYSTEM`, while its
-gain of 5 points with the reversed list is not established, since the interval
-runs from 0 to 10. The instruct model loses 37 and 19.5 points. The same
-sentence helps one checkpoint and harms its sibling.
+在 plain 布局里，基座模型带 `SYSTEM` 增益 10.5 个百分点，而带颠倒列表的 5 个百分点增益未被确立，因为区间从 0 到 10。指令模型失去 37 和 19.5 个百分点。同一句话帮助一个检查点，伤害它的兄弟。
 
-### Answers and Preferences
+### 答案与偏好（Answers and Preferences）
 :label:`subsec_lm_label_mass`
 
-Which of the accuracies that we have quoted are a model's answers? Zero-shot
-read-outs have served as baselines throughout, and one block of the last table
-has gone without comment, the chat layout without any line, whose accuracies
-look respectable. The next table computes the label mass over the 200 test
-items for the read-outs we have used. For prompts with demonstrations it uses
-draw 0 only and prints their accuracy in a column of its own,
-`accuracy (draw 0)`, so those entries differ from the five-draw means above.
-Read the three rows without an instruction and without demonstrations first.
+我们引用过的准确率中，哪些是模型的答案？零样本读出一直充当基线，最后一张表有一块一直没有评论，即没有任何行的 chat 布局，其准确率看起来体面。下一张表对我们用过的读出，在 200 个测试条目上计算标签质量。对带演示的提示，它只用抽取 0，并在单独一列 `accuracy (draw 0)` 打印它们的准确率，因此那些条目与上面五次抽取的均值不同。先读没有指令、没有演示的三行。
 
 ```{.python .input #prompting-label-mass}
 %%tab pytorch
@@ -1324,51 +957,17 @@ for model, layout, k, instr in MASS:  # (model, layout, k, line)
 print_table(rows)
 ```
 
-Without an instruction line and without demonstrations, the four labels hold
-between 0 and 2% of the model's probability. The zero-shot accuracies of 0.65
-and 0.68 that have served as baselines are therefore preferences among words
-that the model was not going to write. They are sound measurements of a
-preference, and a gain over them is a gain of the read-out. They must not be
-taken for the accuracy of a model that answers.
+没有指令行、没有演示时，四个标签持有模型概率的 0 到 2%。因此充当基线的 0.65 和 0.68 零样本准确率，是模型本来不会写出的词之间的偏好。它们是对一种偏好的可靠测量，相对它们的增益是读出的增益。它们不得被当作一个作答模型的准确率。
 
-The instruct model in the chat layout without a line is the extreme case. Its
-label mass stays below 1% even with eight demonstrations, so every point of
-that curve is a preference. Such a curve shows how a preference shifts as
-demonstrations are added. It says nothing about what the model would answer,
-which is why we have not read it.
+没有任何行的 chat 布局里的指令模型是极端情形。即使有八个演示，它的标签质量仍低于 1%，因此那条曲线的每一个点都是一种偏好。这样一条曲线显示偏好如何随演示的加入而移动。它关于模型会回答什么什么也不说，这就是我们没有读它的原因。
 
-For the base model either source of information moves the mass onto the labels:
-0.84 with the line alone, and 0.64 with four demonstrations alone. (The third
-of :numref:`subsec_lm_label_reader` was an average over four invented
-headlines, and this is an average over the 200 test items.)
+对基座模型，两种信息来源中的任一种都把质量移到标签上：仅有那一行时 0.84，仅有四个演示时 0.64。（:numref:`subsec_lm_label_reader` 的三分之一是四条虚构标题上的平均，这里是 200 个测试条目上的平均。）
 
-The rows that teach most are those of the instruct model at $k = 0$ with a
-line. Their mass lies between 0.55 and 0.7, so these read-outs are, more often
-than not, what the model would write. At 0.275 to 0.37 they are far less
-accurate than the preference of 0.68 that the same model showed in plain text
-without the line. Here the answer is worse than the preference. The label mass
-says whether a read-out is the model's answer. It does not say that the answer
-is good. Both have to be measured: the mass beside every read-out, and the
-accuracy again once a line or demonstrations have raised the mass.
+教得最多的行是指令模型在 $k = 0$ 带一行的那些。它们的质量在 0.55 和 0.7 之间，因此这些读出多半是模型会写出的。在 0.275 到 0.37，它们远不如同一模型在没有那一行的纯文本里显示的 0.68 偏好准确。这里答案比偏好更差。标签质量说一个读出是否是模型的答案。它并不说答案是好的。二者都必须测量：每一个读出旁边的质量，以及一旦一行或演示抬高质量之后再次测量的准确率。
 
-Why World? We can say what the cause is not. It is not our read-out, since the
-model writes World when it generates. It is not the place of the word in the
-list, since World keeps most of the predictions when it is named last. It is
-not the chat template, since the plain layout shows the same preference. Two
-things remain, and we chose both of them: the sentence itself, and the switch
-that kept the model from thinking before it answers.
+为什么是 World？我们可以说出原因不是什么。不是我们的读出，因为模型生成时写出 World。不是那个词在列表里的位置，因为 World 在被最后点名时仍保持大部分预测。不是聊天模板，因为 plain 布局显示同样的偏好。剩下两件事，并且二者都是我们选的：那句话本身，以及使模型在回答之前不能思考的开关。
 
-The next cell tries both on the instruct model in the chat layout, without
-demonstrations. It words the line in three more ways: as a question, as a
-request to classify the headline into one of four topics, and as that request
-followed by "Answer with the topic only." Every version names the four labels
-in the same order, and the label is read from the next token as before. The
-three new sentences are the only ones that we tried, and the table shows each
-of them. Then the cell returns to the line that failed, switches thinking on
-and lets the model write up to 1,024 tokens. The label is taken from what
-follows the think block, by the rule for generated replies of
-:numref:`subsec_lm_grid`: the first line must be one of the four label words.
-Each row is compared with `SYSTEM`, thinking off, on the same 200 items.
+下一个单元格在 chat 布局、没有演示的指令模型上尝试二者。它用另外三种方式措辞那一行：作为问题，作为把标题分类到四个主题之一的请求，以及作为该请求后接 “Answer with the topic only.”。每个版本以同样顺序点名四个标签，标签仍从下一个词元读取。三个新句子是我们试过的仅有的句子，表显示其中每一个。然后单元格回到失败的那一行，打开思考，并让模型最多写 1,024 个词元。标签从思考块之后的内容取出，按 :numref:`subsec_lm_grid` 对生成回复的规则：第一行必须是四个标签词之一。每一行与思考关闭的 `SYSTEM` 在同样的 200 个条目上比较。
 
 ```{.python .input #prompting-world-wordings}
 %%tab pytorch
@@ -1414,62 +1013,24 @@ gc.collect()
 torch.cuda.empty_cache()
 ```
 
-The collapse needs both: this sentence, and a model that is not allowed to
-think. Put as a question, the line does no better. It scores 0.31, with World
-in 85.5% of the predictions, and the difference of 3.5 points has an interval
-that includes zero. Told to classify, the same model scores 0.605, and 0.635
-when it is also asked for the topic only. These are 33 and 36 points above our
-line, and neither interval reaches below 25. The largest change needs no new
-sentence at all. With thinking on, the line that failed scores 0.70, about 42
-points more, and no label is preferred any longer: the most frequent one takes
-little more than a quarter of the replies that name a label. The 0.70 is a
-lower bound, since about one reply in six names no label by our rule and
-counts as wrong.
+崩溃需要二者：这句话，以及一个不被允许思考的模型。作为问题提出时，那一行并不更好。它得分 0.31，World 占预测的 85.5%，3.5 个百分点的差别有一个包含零的区间。被告知去分类时，同一模型得分 0.605，并且当它还被要求只给主题时得分 0.635。这些比我们的行高 33 和 36 个百分点，两个区间都不伸到 25 以下。最大的改变根本不需要新句子。打开思考时，失败的那一行得分 0.70，大约多 42 个百分点，并且不再有标签被偏好：最频繁的那个在点名标签的回复里只拿走略多于四分之一。0.70 是一个下界，因为大约六条回复里有一条按我们的规则不点名标签，并算作错误。
 
-So the practice of telling a chat model its labels stands. It works when the
-line states the task as a classification, and it works when the model may
-reason before it answers. What failed was one sentence, read by a model that
-had to commit itself with its next token. Why "Name the topic" and "Which
-topic" send this checkpoint to World while "Classify" does not, four sentences
-cannot tell us.
+因此告诉聊天模型其标签的做法站得住。当那一行把任务陈述为分类时它有效，当模型可以在回答之前推理时它也有效。失败的是一句话，被一个必须用下一个词元作出承诺的模型读到。为什么 “Name the topic” 和 “Which topic” 把这个检查点送到 World，而 “Classify” 不这样，四句话不能告诉我们。
 
-The repair is not complete, and it is not free. Under both lines that say
-"Classify", World still takes 44.5% of the predictions, nearly twice its share
-of the items. And accuracies of 0.6 to 0.64 lie in the range of the
-preferences that this model showed without any line, 0.575 in the chat layout
-and 0.68 in plain text. Thinking costs a median of nearly 300 generated tokens
-for each headline, where the read-out generates none. Note also that the cell
-prints no label mass for the new lines, so by our own rule we do not yet know
-whether their read-outs are the model's answers (Exercise
-:exref:`ex_lm_prompting-wording`).
+修补并不完整，并且并不免费。在两句说 “Classify” 的行下，World 仍拿走预测的 44.5%，几乎是其条目份额的两倍。而 0.6 到 0.64 的准确率落在这个模型在没有任何行时显示的偏好范围内，chat 布局 0.575，纯文本 0.68。思考对每条标题花费中位数接近 300 个生成词元，而读出不生成任何词元。还要注意单元格不为新的行打印标签质量，因此按我们自己的规则，我们还不知道它们的读出是否是模型的答案（练习 :exref:`ex_lm_prompting-wording`）。
 
-Of four sentences that any of us might have written, two failed. Whoever
-writes a system line should measure what it does.
+在我们任何人都可能写出的四句话里，两句失败了。凡是写系统行的人，都应当测量它做什么。
 
-## Sensitivity to the Demonstrations
+## 对演示的敏感性（Sensitivity to the Demonstrations）
 
-The experiments on order and on labels return to the reference condition for
-both models: eight demonstrations in the plain layout, without an instruction
-line, where the base model scores 0.75 and the instruct model 0.77.
+关于顺序和关于标签的实验回到两个模型的参考条件：plain 布局里八个演示，没有指令行，那里基座模型得分 0.75，指令模型 0.77。
 
-### Order
+### 顺序（Order）
 :label:`subsec_lm_order`
 
-The eight demonstrations of a prompt have to come in some order, and nothing
-about the task says which. For each draw we score the same eight in four
-orders. The cell reports the accuracy of each order, the *flip rate*, which is
-the fraction of test items whose predicted label differs between two orders,
-and the standard deviation of accuracy over the four orders.
+一条提示的八个演示必须以某种顺序到来，而任务关于哪一种什么也不说。对每一次抽取，我们给同样的八个以四种顺序打分。单元格报告每种顺序的准确率、*翻转率*（flip rate）——预测标签在两种顺序之间不同的测试条目份额——以及准确率在四种顺序上的标准差。
 
-Is that standard deviation more than chance? Scoring the same prompts twice
-changes no prediction, so the chance in question is of another kind. The order
-might change single predictions, some for the better and some for the worse,
-without any order being better than another, and the four accuracies of a draw
-would then still differ a little. The function `order_null` simulates this null
-hypothesis. It shuffles each item's four outcomes among the orders, which keeps
-the item's difficulty and removes any systematic difference between orders. The
-$p$-value is the fraction of 2,000 shuffles whose standard deviation is at
-least the observed one. Read the row `pooled` of each model first.
+那个标准差比偶然更多吗？把同样的提示打分两次不改变任何预测，因此所说的偶然是另一种。顺序可能改变单个预测，有的变好有的变坏，而没有任何一种顺序比另一种更好，一次抽取的四个准确率于是仍会略有不同。函数 `order_null` 模拟这个零假设。它把每个条目的四个结果在顺序之间打乱，这保持条目的难度并去掉顺序之间任何系统差别。$p$ 值是 2,000 次打乱中标准差至少为所观察值的份额。先读每个模型的 `pooled` 行。
 
 ```{.python .input #prompting-order}
 %%tab pytorch
@@ -1492,25 +1053,11 @@ for model in MODELS:
           f'; SD over draws, order 0: {acc[:, 0].std(ddof=1):.3f}')
 ```
 
-The order changes about one prediction in eight, 13% for the base model and 12%
-for the instruct model. Accuracy moves less, because flips in the two
-directions cancel: its standard deviation over orders is 3.3 and 2.3 points.
-That is more than shuffling produces when pooled over the draws ($p < 0.001$
-and $p = 0.004$), so within a draw some orders are better than others. The
-draws differ a great deal, though. In draw 3 the base model ranges from 0.655
-to 0.78 over four orders of the same eight examples, while in draw 2 its orders
-cannot be told apart.
+顺序大约改变八个预测中的一个，基座模型 13%，指令模型 12%。准确率移动更少，因为两个方向的翻转抵消：它在顺序上的标准差是 3.3 和 2.3 个百分点。那比在抽取上汇总时打乱所产生的更多（$p < 0.001$ 和 $p = 0.004$），因此在一次抽取之内，有些顺序比另一些更好。不过抽取之间差别很大。在抽取 3 里，基座模型在同样八个例子的四种顺序上从 0.655 到 0.78，而在抽取 2 里它的顺序无法区分。
 
-Each block ends with the standard deviation over draws in one fixed order, 5.6
-points for the base model and 2.2 for the instruct model. This is the spread
-that the intervals of our tables leave out. Five draws are too few to say
-whether order or the choice of demonstrations matters more, and Exercise
-:exref:`ex_lm_prompting-order-draws` settles it with twenty of each.
+每一块以一种固定顺序下抽取上的标准差结束，基座模型 5.6 个百分点，指令模型 2.2。这是我们表的区间所漏掉的散布。五次抽取太少，不足以说顺序还是演示的选择更要紧，练习 :exref:`ex_lm_prompting-order-draws` 用各二十次来了结它。
 
-:citet:`Lu.Bartolo.Moore.ea.2022` documented this sensitivity, and
-:citet:`Zhao.Wallace.Feng.ea.2021` traced part of it to *recency*: the labels
-of the last demonstrations pull the prediction towards themselves (Exercise
-:exref:`ex_lm_prompting-recency`). The plot shows all forty accuracies.
+:citet:`Lu.Bartolo.Moore.ea.2022` 记录了这种敏感性，:citet:`Zhao.Wallace.Feng.ea.2021` 把它的一部分追溯到*近因*（recency）：最后几个演示的标签把预测拉向它们自己（练习 :exref:`ex_lm_prompting-recency`）。图显示全部四十个准确率。
 
 ```{.python .input #prompting-order-plot}
 %%tab pytorch
@@ -1525,42 +1072,18 @@ for i, m in enumerate(MODELS):  # draw means, then the model's mean
     ax.axhline(ORDER_ACC[m].mean(), color=f'C{i}', linestyle='--', lw=0.8)
 ```
 
-Each column of dots is one draw in its four orders, with a bar at their mean,
-and the dashed lines are the means of the two models. The spread within a
-column is due to order alone. A few-shot accuracy that is quoted without
-further detail is one of these dots.
+每一列点是一次抽取的四种顺序，均值处有一条横杠，虚线是两个模型的均值。一列之内的散布只由于顺序。一个没有进一步细节就被引用的少样本准确率，是这些点中的一个。
 
-### Label Correctness and Label Words
+### 标签正确性与标签词（Label Correctness and Label Words）
 :label:`subsec_lm_label_correctness`
 
-Do the demonstrations teach the model which label goes with which input? If
-so, wrong labels should do damage. :citet:`Min.Lyu.Holtzman.ea.2022` reported
-that random labels barely hurt, and concluded that demonstrations mainly
-convey the format, the set of labels and the kind of input.
-:citet:`Wei.Wei.Tay.ea.2023` found that it depends on the size of the model:
-large models follow labels that contradict the meaning of the label words, and
-small ones do not. We run both tests at $k = 8$.
+演示是否教会模型哪个标签配哪个输入？若是，错误标签应当造成损害。:citet:`Min.Lyu.Holtzman.ea.2022` 报告随机标签几乎不伤害，并得出结论：演示主要传达格式、标签集合和输入的种类。:citet:`Wei.Wei.Tay.ea.2023` 发现这依赖于模型的大小：大模型跟随与标签词含义矛盾的标签，小模型不跟随。我们在 $k = 8$ 运行两项检验。
 
-In the first, a fraction $\rho$ of the eight labels is replaced by wrong ones;
-at $\rho = 0.75$ one label in four is right, as with random labels. In the
-second, every label $y$ is replaced by $\sigma(y)$, where $\sigma$ is a
-permutation of the four classes that leaves none in place. The demonstrations
-are then perfectly consistent, and they consistently contradict the words:
-every sports headline is called, say, Business. We score the predictions
-against the true labels $y$ and against the demonstrated mapping $\sigma(y)$.
+在第一项里，八个标签中份额 $\rho$ 被换成错误的；在 $\rho = 0.75$ 时四个标签里有一个正确，正如随机标签。在第二项里，每个标签 $y$ 被换成 $\sigma(y)$，其中 $\sigma$ 是四个类的一个置换，不把任何一个留在原处。演示于是完全一致，并且它们一致地与词矛盾：每一条体育标题都被叫做，比如说，Business。我们对照真实标签 $y$ 以及对照演示的映射 $\sigma(y)$ 给预测打分。
 
-Both tests run with the natural label words and with the abstract words `foo`,
-`bar`, `baz` and `zip`. With abstract words the model can learn only from the
-pairing of inputs and labels, and a consistent relabeling merely renames the
-classes. Accuracy against $\sigma(y)$ should then equal the accuracy at
-$\rho = 0$, which gives us a control.
+两项检验都用自然标签词和抽象词 `foo`、`bar`、`baz`、`zip` 运行。用抽象词时，模型只能从输入和标签的配对学习，一致的重新标注只是给类改名。对照 $\sigma(y)$ 的准确率于是应当等于 $\rho = 0$ 时的准确率，这给我们一个对照。
 
-The cell prints the accuracies and, below them, differences with their
-intervals, of which we quote only some. Two notes help in reading the output.
-It calls the consistent relabeling `deranged`, after the name of a permutation
-that leaves nothing in place, a derangement. And in the first two rows of each
-model in the lower table, the column `diff` holds an accuracy with its
-interval.
+单元格打印准确率，并在其下打印带区间的差别，我们只引用其中一些。两条说明有助于读输出。它把一致的重新标注叫做 `deranged`，取自一个不把任何东西留在原处的置换的名称，即错排（derangement）。并且在下表每个模型的前两行里，列 `diff` 持有一个带区间的准确率。
 
 ```{.python .input #prompting-labels}
 %%tab pytorch
@@ -1603,40 +1126,13 @@ print()
 print_table(effects)
 ```
 
-With natural words, accuracy falls as labels are corrupted. The base model goes
-from 0.75 with correct labels to 0.63 at $\rho = 0.75$ and to 0.45 when every
-label is wrong, a drop of 30 points in all. The instruct model drops by 22. So
-the labels are read.
+用自然词时，准确率随标签被损坏而下降。基座模型从正确标签的 0.75 到 $\rho = 0.75$ 的 0.63，再到每个标签都错时的 0.45，总共下降 30 个百分点。指令模型下降 22。因此标签被读了。
 
-How does this square with Min et al.? Our numbers support one half of their
-account. The set of labels does carry much of the benefit: one line that named
-the labels gave the base model, without a single demonstration, the ten points
-that eight correct demonstrations gave it
-(:numref:`subsec_lm_template_match`). But wrong labels are not harmless here.
-With three labels in four wrong, as with random labels, eight demonstrations
-are no better than none: against $k = 0$ the difference is $-2$ points for the
-base model and $-4.5$ for the instruct model, with intervals that include
-zero. Such demonstrations still display the label words and the form of the
-answer. If that display is worth the ten points that the line gave, the wrong
-labels cost about as much, and the two cancel.
+这如何与 Min 等人相符？我们的数字支持他们说法的一半。标签集合确实携带大部分好处：一行点名标签的话，在没有单个演示时，给了基座模型八个正确演示所给的那十个百分点（:numref:`subsec_lm_template_match`）。但错误标签在这里并非无害。四个标签里三个错，正如随机标签，八个演示并不比没有更好：对照 $k = 0$，差别对基座模型是 $-2$ 个百分点，对指令模型是 $-4.5$，区间包含零。这样的演示仍然展示标签词和答案的形式。若那种展示值那一行所给的十个百分点，错误标签大约付出同样多，二者抵消。
 
-With abstract words the models learn almost nothing. Eight correct
-demonstrations yield 0.31 and 0.335, a few points above the 0.25 of guessing.
-This is the most direct evidence in the section on how much these models learn
-from the pairing of inputs and labels alone: from eight examples, hardly
-anything. The control agrees, although so close to guessing it had little room
-to do otherwise: scoring the relabeled prompts against $\sigma(y)$ changes
-accuracy by 1 point and by 0, with intervals from $-3$ to 5 and from $-5$ to
-5.5.
+用抽象词时，模型几乎什么也学不到。八个正确演示给出 0.31 和 0.335，比猜测的 0.25 高几个百分点。这是本节关于这些模型仅从输入和标签的配对学到多少的最直接证据：从八个例子，几乎什么也没有。对照一致，尽管离猜测如此近，它几乎没有余地做别的：对照 $\sigma(y)$ 给重新标注的提示打分，把准确率改变 1 个百分点和 0，区间从 $-3$ 到 5 以及从 $-5$ 到 5.5。
 
-The consistent relabeling with natural words gives one of the clearest results
-of the section. When eight demonstrations agree that sports is called
-Business, the models still give the true label for about half of the items
-(0.51 and 0.52) and follow the demonstrated mapping for about 15%, less often
-than a random guess would. At 1.7 billion parameters the meaning of a label
-word mostly outweighs eight consistent examples to the contrary, as Wei et al.
-found for small models. In the plot, open markers show the relabeled prompts
-scored against $\sigma(y)$.
+用自然词的一致重新标注给出本节最清楚的结果之一。当八个演示一致认为体育被叫做 Business 时，模型仍对大约一半条目给出真实标签（0.51 和 0.52），并对大约 15% 跟随演示的映射，比随机猜测更少。在 17 亿个参数下，一个标签词的含义大多压过八个一致的相反例子，正如 Wei 等人对小模型所发现的。图中，空心标记显示对照 $\sigma(y)$ 打分的重新标注提示。
 
 ```{.python .input #prompting-labels-plot}
 %%tab pytorch
@@ -1653,53 +1149,27 @@ for i, (m, w) in enumerate(keys):  # derangement, scored against sigma(y)
             color=f'C{i // 2}', markersize=8)
 ```
 
-Circles are natural words and squares are abstract words, and the dotted line
-is the accuracy of guessing. The open circles lie below it. It would be a
-stretch to say that these models learned the task from the demonstrations.
-They were told which task it was.
+圆是自然词，方是抽象词，点线是猜测的准确率。空心圆落在它下面。说这些模型从演示学会了任务，会言过其实。它们被告知了那是哪一项任务。
 
-### Contextual Calibration
+### 上下文校准（Contextual Calibration）
 :label:`subsec_lm_calibration`
 
-A prompt can favor a label before the query is read. A single demonstration
-shows one label and no other, late demonstrations weigh more than early ones,
-and some label words are simply more frequent.
-:citet:`Zhao.Wallace.Feng.ea.2021` proposed to measure this preference and
-remove it.
+一条提示可以在查询被读之前就偏向一个标签。单个演示显示一个标签而不显示别的，晚到的演示比早到的更重，有些标签词只是更频繁。:citet:`Zhao.Wallace.Feng.ea.2021` 提出测量这种偏好并去掉它。
 
-The idea takes three lines. Suppose the read-out behaves like a posterior that
-combines evidence from the headline $x$ with a prior $\pi(y)$ that the rest of
-the prompt induces,
+想法用三行。假定读出表现得像一个后验，把来自标题 $x$ 的证据与提示其余部分所诱导的先验 $\pi(y)$ 结合起来，
 
 $$\log p(y \mid x) = \log q(x \mid y) + \log \pi(y) - \log Z(x),$$
 
-where $q(x \mid y)$ measures how well the headline fits label $y$, and $Z(x)$
-normalizes. Now replace the headline by an input $x_0$ without content, such as
-`N/A`. If such an input fits every label equally well, $q(x_0 \mid y) = c$, the
-read-out returns the prior,
-$\log p(y \mid x_0) = \log \pi(y) + \textrm{const}$. This is the bold step of
-the argument, and we will test it. Subtracting the prior from the first
-equation leaves
+其中 $q(x \mid y)$ 测量标题与标签 $y$ 吻合得多好，$Z(x)$ 归一化。现在用一个没有内容的输入 $x_0$ 替换标题，例如 `N/A`。若这样一个输入与每个标签吻合得同样好，$q(x_0 \mid y) = c$，读出返回先验，$\log p(y \mid x_0) = \log \pi(y) + \textrm{const}$。这是论证的大胆一步，我们将检验它。从第一个方程减去先验留下
 
 $$
 \log p_\textrm{cal}(y \mid x) = \log p(y \mid x) - \log p(y \mid x_0) + \textrm{const},
 $$
 :eqlabel:`eq_lm_ctx_calibration`
 
-which is the posterior under a uniform prior. Take two labels with
-$p(\cdot \mid x) = (0.6, 0.4)$ and $p(\cdot \mid x_0) = (0.8, 0.2)$. The ratios
-are $(0.75, 2)$, which normalize to $(0.27, 0.73)$. The prompt favored the
-first label so strongly that a probability of 0.6 for it is evidence for the
-second, and the prediction flips.
+这是均匀先验下的后验。取两个标签，$p(\cdot \mid x) = (0.6, 0.4)$ 且 $p(\cdot \mid x_0) = (0.8, 0.2)$。比率是 $(0.75, 2)$，归一化到 $(0.27, 0.73)$。提示如此强烈地偏向第一个标签，以至于它的概率 0.6 是对第二个的证据，预测翻转。
 
-Dividing by the prior is the correction for label shift of
-:numref:`subsec_label-shift-correction`, applied here to a prediction, with
-the prior of the prompt as the source and a uniform target. The name should
-not be confused with the calibration of :numref:`sec_classification`, which
-asks whether the confidence of a classifier matches its accuracy.
-`d2l.calibrate_labels` implements :eqref:`eq_lm_ctx_calibration`. It averages
-the log-probabilities of several content-free inputs, and we call the
-resulting distribution over the labels the *content-free prior*.
+除以先验是 :numref:`subsec_label-shift-correction` 对标签偏移的校正，这里施加到一次预测上，以提示的先验为来源、均匀分布为目标。这个名称不应与 :numref:`sec_classification` 的校准（calibration）混淆，后者问分类器的置信是否匹配其准确率。`d2l.calibrate_labels` 实现 :eqref:`eq_lm_ctx_calibration`。它平均若干无内容输入的对数概率，我们称所得的标签上分布为*无内容先验*（content-free prior）。
 
 ```{.python .input #prompting-calibrate}
 %%tab pytorch
@@ -1720,10 +1190,7 @@ def calibrate_labels(logprobs, content_free_logprobs):
                              dim=-1)
 ```
 
-We apply it to both models in the plain layout at $k = 0$, 1 and 4, with
-`N/A`, the empty string and `[MASK]` in place of the headline. The first table
-gives accuracy before and after, and the second the share of the most
-frequently predicted label, which is 0.25 for balanced predictions.
+我们把它施加到 plain 布局、$k = 0$、1 和 4 的两个模型上，用 `N/A`、空字符串和 `[MASK]` 代替标题。第一张表给出前后的准确率，第二张给出最常被预测标签的份额，对平衡的预测那是 0.25。
 
 ```{.python .input #prompting-calibrate-grid}
 %%tab pytorch
@@ -1758,22 +1225,9 @@ print('\nshare of the most-predicted label, before and after calibration')
 print_table(share_rows)
 ```
 
-A single demonstration makes the predictions lopsided. One label takes 52% of
-the predictions of the base model and 44% of those of the instruct model, and
-calibration brings both to about a third, in each of our five draws. Without
-demonstrations there was no comparable imbalance to remove. At $k = 4$
-calibration does the opposite for the instruct model: the share of its
-favorite label rises from 36% to 42%, with an interval for the change from 2
-to 9 points, in four draws of five. A correction can add a preference as well
-as remove one.
+单个演示使预测一边倒。一个标签拿走基座模型预测的 52% 和指令模型的 44%，校准把二者都带到大约三分之一，在我们五次抽取的每一次里。没有演示时，没有可比较的不平衡可去掉。在 $k = 4$，校准对指令模型做相反的事：其最爱标签的份额从 36% 升到 42%，变化的区间从 2 到 9 个百分点，五次抽取中有四次。一次校正既可以加上一种偏好，也可以去掉一种。
 
-Balance is not accuracy. Only one row of the first table passes our rule, the
-instruct model at $k = 1$, with a gain of 3 points, an interval from 0.5 to 6
-and four draws of five in agreement. The larger average gain of the base model
-has the same sign in only two draws. The next table looks at $k = 1$ draw by
-draw: the label of the single demonstration, the probability that the
-content-free prior gives it, and the share of the predictions that go to it
-before and after calibration.
+平衡不是准确率。第一张表只有一行通过我们的规则，指令模型在 $k = 1$，增益 3 个百分点，区间从 0.5 到 6，五次抽取中有四次一致。基座模型更大的平均增益只在两次抽取里有同样符号。下一张表逐次抽取看 $k = 1$：单个演示的标签、无内容先验给它的概率，以及校准前后落到它上面的预测份额。
 
 ```{.python .input #prompting-calibrate-draws}
 %%tab pytorch
@@ -1794,41 +1248,18 @@ print('k = 1, by draw; share: of the predictions, the demonstrated label')
 print_table(rows)
 ```
 
-Before calibration the demonstrated label attracts 41 to 65% of the
-predictions. The content-free prior gives that label a probability between 0.74
-and 0.98 in nine of the ten rows, and subtracting it overcorrects. For the base
-model the demonstrated label ends with 7 to 17% of the predictions, less than
-its fair quarter, in every draw. Here the bold step fails: the content-free
-input is not neutral. A model with nothing to read copies the one label it has
-seen more readily than it does when a real headline stands in front of it. So
-$q(x_0 \mid y)$ favors the demonstrated label, the prior that we subtract is
-too strong, and Exercise :exref:`ex_lm_prompting-calibration` works out what
-follows.
+校准之前，被演示的标签吸引 41% 到 65% 的预测。无内容先验在十行中的九行给那个标签 0.74 到 0.98 的概率，减去它会过度校正。对基座模型，被演示的标签在每一次抽取里以预测的 7% 到 17% 结束，少于它公平的四分之一。这里大胆的一步失败了：无内容输入并不中立。一个没有东西可读的模型，比一条真实标题站在它前面时更乐意复制它见过的那一个标签。因此 $q(x_0 \mid y)$ 偏向被演示的标签，我们减去的先验太强，练习 :exref:`ex_lm_prompting-calibration` 算出随之而来的结果。
 
-Contextual calibration is therefore a correction for a visibly lopsided
-prompt, to be checked by the share of the predicted labels before and after.
-Balanced demonstrations remove the cause, which is better.
+因此上下文校准是对一条明显一边倒的提示的校正，要用前后预测标签的份额来检查。平衡的演示去掉原因，那更好。
 
-## In-Context Learning and Weight Updates
+## 上下文学习与权重更新（In-Context Learning and Weight Updates）
 
-### Copying in Context
+### 上下文中的复制（Copying in Context）
 :label:`subsec_lm_icl_copying`
 
-What does a model do when it uses its context? One mechanism is familiar. In
-:numref:`sec_what-attention-computes` a two-block model completed random
-patterns that it had never seen. Its *induction head* attends to the token
-that followed the previous occurrence of the current token and copies it
-(:numref:`subsec_unseen-patterns`), and such heads form in large language
-models too (:numref:`subsec_induction-larger-models`). We look for their
-signature in the released model with the test used there, a sequence of random
-tokens that is repeated once.
+模型使用其上下文时做什么？有一种机制是熟悉的。在 :numref:`sec_what-attention-computes` 里，一个两块模型完成了它从未见过的随机模式。它的*归纳头*（induction head）注意当前词元上一次出现之后的那个词元并复制它（:numref:`subsec_unseen-patterns`），这样的头也在大型语言模型里形成（:numref:`subsec_induction-larger-models`）。我们用那里所用的检验，在已发布模型里寻找它们的签名：一条被重复一次的随机词元序列。
 
-We know what to expect. Whatever a model predicts, its expected cross-entropy
-on a target drawn uniformly from $V$ tokens is at least the entropy of the
-target, $\log V$. With the $V = 151{,}643$ ordinary tokens of this vocabulary,
-no model can average less than 11.93 nats on the first copy, and a model that
-expects text will be above that. On the second copy, a model that copies
-should be close to zero.
+我们知道该预期什么。无论模型预测什么，它对从 $V$ 个词元均匀抽出的目标的期望交叉熵至少是目标的熵 $\log V$。用这个词表的 $V = 151{,}643$ 个普通词元，没有模型能在第一份副本上平均低于 11.93 奈特，预期文本的模型会在那之上。在第二份副本上，会复制的模型应当接近零。
 
 ```{.python .input #prompting-induction}
 %%tab pytorch
@@ -1852,38 +1283,16 @@ for name, v in (('first copy', first), ('second copy', second)):
           f'{v.std():.2f})')
 ```
 
-The first copy costs 14.25 nats per token, above the bound as expected, and
-the second 0.33 nats, a geometric-mean probability of about 0.7 for the right
-token out of 151,643. Nothing but the context can tell the model what comes
-next.
+第一份副本每个词元花费 14.25 奈特，如预期在界之上，第二份 0.33 奈特，正确词元在 151,643 个里的几何平均概率大约 0.7。除了上下文，没有什么能告诉模型接下来是什么。
 
-Among the levels of evidence in :numref:`tab_induction-evidence` this is the
-weakest, behavioral evidence: it shows that the model copies, and it names no
-component that does the copying. Exercise
-:exref:`ex_lm_interp_induction` in :numref:`sec_lm_interpretability` looks for
-the heads. We have already seen the same behavior inside a task, when the
-label of a single demonstration took 41 to 65% of the predictions.
+在 :numref:`tab_induction-evidence` 的证据层次中，这是最弱的，行为证据：它显示模型复制，并不点名做复制的部件。:numref:`sec_lm_interpretability` 的练习 :exref:`ex_lm_interp_induction` 寻找那些头。我们已经在一项任务内部看见同样的行为，当单个演示的标签拿走预测的 41% 到 65% 时。
 
-Classifying a new headline asks for more than copying, since the right label
-must be chosen among those in the context. Whether a pretrained language model
-does this by something like a step of gradient descent on the demonstrations,
-which a single linear attention head can compute (Exercise
-:exref:`ex_what-attention-computes-in-context-regression` of
-:numref:`sec_what-attention-computes`), is disputed
-:cite:`Oswald.Niklasson.Randazzo.ea.2023,Shen.Mishra.Khashabi.2024`. We leave
-the mechanism open and compare procedures instead: the same labeled examples go
-to in-context learning and to an explicit weight update, and we see which
-predicts better.
+给一条新标题分类要求的比复制更多，因为正确标签必须在上下文里的那些之中被选出。预训练语言模型是否通过某种类似在演示上做一步梯度下降来做到这一点——单个线性注意力（linear attention）头可以计算它（:numref:`sec_what-attention-computes` 的练习 :exref:`ex_what-attention-computes-in-context-regression`）——是有争议的 :cite:`Oswald.Niklasson.Randazzo.ea.2023,Shen.Mishra.Khashabi.2024`。我们把机制留作开放，改去比较程序：同样的带标签例子交给上下文学习和一次显式权重更新，我们看哪一个预测得更好。
 
-### A Probe on Frozen Features
+### 冻结特征上的探针（A Probe on Frozen Features）
 :label:`subsec_lm_icl_vs_probe`
 
-The simplest weight update that uses a pretrained model leaves the model
-alone. A *probe* is a linear classifier fit to features that a frozen model
-computes. Ours is deliberately plain. Its features are the last hidden states
-of the base model for a headline with no prompt around it, averaged over the
-tokens and standardized. To these it fits a logistic regression with an L2
-penalty. Neither the layer nor the penalty is tuned.
+使用预训练模型的最简单权重更新让模型不动。*探针*（probe）是拟合到冻结模型所计算特征上的线性分类器。我们的故意朴素。其特征是基座模型对一条周围没有提示的标题的最后隐藏状态，在词元上平均并标准化。在这些特征上它拟合带 L2 惩罚的逻辑回归。层和惩罚都不调。
 
 ```{.python .input #prompting-probe-def}
 %%tab pytorch
@@ -1912,9 +1321,7 @@ def probe_accuracy(X_train, y_train, X_test, y_test):
     return (logp.argmax(1) == y_test).mean(), logp
 ```
 
-The stored grid holds the predictions of the probe for every draw at 4 to 64
-examples, the same titles that served as demonstrations, and at 256. One fit
-is repeated live.
+已存储的网格持有探针在 4 到 64 个例子、以及 256 个例子上每一次抽取的预测，那些例子就是充当演示的同样标题。一次拟合被现场重复。
 
 ```{.python .input #prompting-probe}
 %%tab pytorch
@@ -1951,10 +1358,7 @@ else:
           '(the registered 1.7B run; without a GPU the probe is not fit)')
 ```
 
-With the 16 demonstrations of draw 0 the probe reaches 0.565 and reproduces
-its stored predictions. The plot puts the probe beside the three in-context
-curves, and the table after it compares the in-context accuracy of the base
-model with the probe at equal numbers of labeled examples.
+用抽取 0 的 16 个演示，探针达到 0.565 并复现其已存储的预测。图把探针放在三条上下文曲线旁边，其后的表在相等数目的带标签例子上比较基座模型的上下文准确率与探针。
 
 ```{.python .input #prompting-icl-vs-probe-plot}
 %%tab pytorch
@@ -1991,30 +1395,11 @@ print(f'probe at 256: '
       f'{correct(exp="probe", layout="none", k=256).mean():.3f}')
 ```
 
-The lines are means over the five draws, and the bands show the range over
-draws for the in-context curve of the base model and for the probe. The
-leftmost point of the instruct model's chat curve is the zero-shot read-out
-that depends on the instruction line. In-context learning is ahead of this
-probe at every size we can compare, in all five draws. Its lead is 36.5 points
-at four examples and 17 at 16. At 32 and at 64 it is still 7 points, with
-intervals from about 2 to 11. The gap narrows and does not close. With 256
-examples the probe arrives at 0.76, the accuracy that the prompt had with four
-to eight. A tuned probe on better features would presumably be closer, and we
-have not tried one.
+线是五次抽取上的均值，带显示基座模型的上下文曲线和探针在抽取上的范围。指令模型 chat 曲线最左的点是依赖于指令行的零样本读出。在我们能比较的每一种大小上，上下文学习都领先这个探针，在全部五次抽取里。它的领先在四个例子时是 36.5 个百分点，在 16 时是 17。在 32 和 64 时仍是 7 个百分点，区间大约从 2 到 11。差距收窄，并不合拢。有 256 个例子时，探针到达 0.76，即提示在四到八个时已有的准确率。更好特征上调过的探针大概会更近，我们没有试过。
 
-The reason for the gap is not hard to see. The prompt starts from what the
-model knows about the word Sports. The probe starts from nothing and must find
-four directions in about two thousand dimensions from a handful of points. At
-the other end, long-context models keep improving for hundreds or thousands of
-demonstrations :cite:`Agarwal.Singh.Zhang.ea.2024`, a regime that our 64 only
-touch.
+差距的原因不难看见。提示从模型关于单词 Sports 所知的东西出发。探针从无出发，必须从一把点在大约两千维里找到四个方向。在另一端，长上下文模型在数百或数千个演示上继续改进 :cite:`Agarwal.Singh.Zhang.ea.2024`，我们的 64 只碰到那种体制。
 
-The comparison is at equal labeled data, and the costs are far from equal. A
-demonstration is processed again with every query, whereas the examples of the
-probe are processed once, when it is fit. The last cell counts the prompt
-tokens per query and the memory that they take in the key--value cache of
-:numref:`sec_kv-cache`, which stores a key and a value per token for each of 8
-key--value heads in each of 28 layers.
+比较是在相等的带标签数据上，代价远不相等。一个演示随每一次查询被再次处理，而探针的例子在拟合时被处理一次。最后一个单元格计数每次查询的提示词元，以及它们在 :numref:`sec_kv-cache` 的键值缓存（key–value cache, KV cache）里所占的内存，该缓存为 28 层中每一层的 8 个键值头各存每个词元的一个键和一个值。
 
 ```{.python .input #prompting-cost}
 %%tab pytorch
@@ -2035,213 +1420,74 @@ print(f'probe: {probe_tokens:.1f} tokens per query; KV cache {kv_bytes:,} '
 print_table(table, digits=1)
 ```
 
-A headline has 10 tokens, and that is all the forward pass of the probe reads.
-A 16-shot prompt has about 290 tokens, 30 times as many, and occupies 34 MB of
-cache; at 64 shots it has over a thousand tokens and 133 MB. This is the cost
-on a server that computes every prompt from scratch. The demonstrations are a
-prefix shared by all queries, so a server can compute their keys and values
-once, after which a query costs about its own tokens (Exercise
-:exref:`ex_lm_prompting-prefix-cache`).
+一条标题有 10 个词元，那就是探针的前向传播所读的全部。一条 16 样本提示有大约 290 个词元，是 30 倍，并占用 34 MB 缓存；在 64 样本时它有一千多个词元和 133 MB。这是在一台从头计算每一条提示的服务器上的代价。演示是所有查询共享的前缀，因此服务器可以计算一次它们的键和值，此后一次查询大约只花费它自己的词元（练习 :exref:`ex_lm_prompting-prefix-cache`）。
 
-Conditioning on demonstrations changes no weight and is repeated with every
-query. A probe changes the weights of a small classifier and leaves the model
-as it is. Fine-tuning changes the model itself. For a handful of labeled
-examples and a few queries the prompt is the right tool, by a wide margin. For
-a fixed task with hundreds of labeled examples and many queries, a fitted
-classifier reaches the accuracy of the 8-shot prompt and is far cheaper to
-run.
+以演示为条件不改变任何权重，并随每一次查询重复。探针改变一个小分类器的权重，让模型保持原样。微调改变模型本身。对一把带标签例子和几次查询，提示是正确的工具，而且差距很大。对一项有数百个带标签例子和许多查询的固定任务，拟合的分类器达到 8 样本提示的准确率，并且运行便宜得多。
 
-### The Scope of a Few-Shot Score
+### 少样本分数的范围（The Scope of a Few-Shot Score）
 
-What, then, does a few-shot score measure? The number that comes out belongs
-to everything that went in: the checkpoint, the template and its thinking
-switch, the instruction line, the demonstrations, their number and order, the
-label words, and the way the answer is read. A report should state all of
-them, average over draws and orders, and compare models only under the same
-prompt. We have varied all of these but the last. Apart from two comparisons
-with generated replies, every number in this section came from one next token,
-restricted to four words that we knew in advance, with the model's thinking
-switched off. Most tasks have no answers of that kind: their options are whole
-sentences, or the answer is generated, or the model is meant to reason before
-it replies. The one time that we let a model reason, its accuracy rose from
-0.275 to 0.70. How the way of reading an answer changes a score is the
-question of :numref:`sec_lm_scoring`.
+那么，一个少样本分数测量什么？出来的数属于进去的一切：检查点、模板及其思考开关、指令行、演示、它们的数目和顺序、标签词，以及读取答案的方式。一份报告应当陈述全部这些，在抽取和顺序上平均，并且只在同样的提示下比较模型。除了最后一项，我们改变了全部这些。除了与生成回复的两次比较，本节每一个数都来自一个下一个词元，限制在我们事先知道的四个词上，模型的思考关闭。大多数任务没有那种答案：它们的选项是整句，或者答案被生成，或者模型被指望在回复之前推理。我们让模型推理的那一次，它的准确率从 0.275 升到 0.70。读取答案的方式如何改变一个分数，是 :numref:`sec_lm_scoring` 的问题。
 
-## Summary
+## 小结
 
-A prompt reaches the model as token ids, and for a chat model the template
-chooses them, down to the four tokens that switch thinking off. A label can be
-read from the next token by restricting the softmax to the label words, and
-the label mass says whether that read-out is the model's answer or only its
-preference among words it would not write. On two checkpoints of 1.7
-billion parameters, four tokens of an empty think block took the base model
-from 0.77 to chance, and one instruction line was worth eight demonstrations to
-one checkpoint and misled its sibling. The sibling recovered once the line
-said "Classify", or once it was allowed to think. The demonstrations taught
-the form of the answer first, changed one prediction in eight through their
-order alone, and mostly failed to overrule the meaning of the label words. At
-equal labeled data, in-context learning beat a plain linear probe up to 64
-examples, at many times the tokens per query.
+一条提示作为词元编号到达模型，对聊天模型，模板选择它们，直到关掉思考的那四个词元。可以通过把 softmax 限制在标签词上来从下一个词元读取标签，标签质量说那个读出是模型的答案，还是只是它在本来不会写出的词之间的偏好。在两个 17 亿参数的检查点上，空思考块的四个词元把基座模型从 0.77 带到机会水平，一行指令对一个检查点值八个演示，并误导它的兄弟。兄弟一旦那一行说 “Classify”，或一旦被允许思考，就恢复了。演示首先教会答案的形式，仅凭顺序就改变八个预测中的一个，并且大多未能推翻标签词的含义。在相等的带标签数据上，上下文学习在最多 64 个例子上胜过一个朴素线性探针，代价是每次查询多许多倍的词元。
 
-## Exercises
+## 练习
 
-1. **Sample size for a paired difference.** Two conditions are scored on
-   the same $n$ items. Their predictions differ in correctness on 15% of
-   the items, and their accuracies differ by 3 points.
-    1. Show that the standard error of the paired difference is close to
-       $\sqrt{0.15/n}$, and find the $n$ at which the 95% half-width
-       $1.96 \sqrt{0.15/n}$ equals the difference of 3 points.
-    1. If the two conditions were scored on different items, each
-       accuracy near one half, how many items per condition would the
-       same half-width take?
-    1. Compute the paired half-width for the 200 items of this section and
-       compare it with the intervals in the tables. How large must an
-       effect of order or of layout be before 200 items can establish it?
+1. **成对差别的样本量。** 两个条件在同样的 $n$ 个条目上打分。它们的预测在 15% 的条目上正确性不同，它们的准确率相差 3 个百分点。
+    1. 证明成对差别的标准误（standard error）接近 $\sqrt{0.15/n}$，并求出 95% 半宽 $1.96 \sqrt{0.15/n}$ 等于 3 个百分点差别时的 $n$。
+    1. 若两个条件在不同条目上打分，每个准确率接近一半，同样的半宽对每个条件需要多少条目？
+    1. 计算本节 200 个条目的成对半宽，并与表中的区间相比较。顺序或布局的效应必须多大，200 个条目才能确立它？
 
-1. **Contextual calibration, examined.** Assume
-   $\log p(y \mid x) = \log q(x \mid y) + \log \pi(y) - \log Z(x)$.
-    1. Write the constant in :eqref:`eq_lm_ctx_calibration` as a sum over
-       the labels. Does it depend on $x$, and can it change a prediction?
-    1. Suppose the content-free input carries evidence,
-       $q(x_0 \mid y) = c(y)$. Show that the calibrated distribution
-       keeps a bias $-\log c(y)$. Which rows of the draw-by-draw table of
-       :numref:`subsec_lm_calibration` look like such a bias?
-    1. Calibration adds one constant per class to the logits. Show that
-       it cannot correct an item on which the evidence term
-       $q(x \mid y)$ itself ranks a wrong label first.
-    1. `d2l.calibrate_labels` averages log-probabilities over the
-       content-free inputs, while :citet:`Zhao.Wallace.Feng.ea.2021`
-       average probabilities. Construct two content-free distributions
-       over two labels for which the two averages lead to different
-       predictions for $p(\cdot \mid x) = (0.6, 0.4)$. Which average is
-       dominated by one confident content-free input?
+1. **上下文校准，加以检视。** 假定
+   $\log p(y \mid x) = \log q(x \mid y) + \log \pi(y) - \log Z(x)$。
+    1. 把 :eqref:`eq_lm_ctx_calibration` 中的常数写成对标签的求和。它依赖于 $x$ 吗，它能改变一次预测吗？
+    1. 假定无内容输入携带证据，$q(x_0 \mid y) = c(y)$。证明校准后的分布保留偏置 $-\log c(y)$。:numref:`subsec_lm_calibration` 逐次抽取表的哪些行看起来像这样一种偏置？
+    1. 校准给 logit 加上每类一个常数。证明它不能校正一个证据项 $q(x \mid y)$ 本身把错误标签排在第一的条目。
+    1. `d2l.calibrate_labels` 在无内容输入上平均对数概率，而 :citet:`Zhao.Wallace.Feng.ea.2021` 平均概率。构造两个标签上的两个无内容分布，使两种平均对 $p(\cdot \mid x) = (0.6, 0.4)$ 导致不同的预测。哪一种平均被一个自信的无内容输入主导？
    :exlabel:`ex_lm_prompting-calibration`
 
-1. [code] **Draw by draw.** The tables of this section average over five
-   draws. All parts run on the stored grid, without a GPU.
-    1. In :numref:`subsec_lm_num_demos`, draw 0 of the instruct model
-       predicted two labels of four at $k = 4$. The prompts of a draw
-       are nested, so follow this draw in the plain layout from $k = 1$
-       to $k = 16$, and tabulate its accuracy and its predicted labels.
-       At which $k$ does the first label disappear, and at which $k$ has
-       the prompt recovered? The base model reads the same
-       demonstrations. Does it stumble at the same $k$?
-    1. For both models in the plain layout, compute the gain from
-       $k = 0$ to $k = 4$ separately for each draw. Recompute the
-       difference of the two gains, with its paired interval, without
-       draw 0. How much of the mean difference of $-0.11$ was the work
-       of this one draw?
-    1. The intervals of `compare` resample items and keep the five draws
-       fixed. Write a bootstrap that first resamples the draws with
-       replacement and then the items. Apply it to the comparison of the
-       chat layout with the plain layout for the instruct model at
-       $k = 8$ (:numref:`subsec_lm_template_match`), and to the same
-       comparison at $k = 4$, where one plain prompt collapsed. At which
-       $k$ does the interval now span zero? At $k = 8$ it still excludes
-       zero. Why does that not show that plain text is the better layout
-       for this model?
+1. [code] **逐次抽取。** 本节的表在五次抽取上平均。全部部分在已存储的网格上运行，不需要 GPU。
+    1. 在 :numref:`subsec_lm_num_demos` 里，指令模型的抽取 0 在 $k = 4$ 预测了四个标签中的两个。一次抽取的提示是嵌套的，因此在 plain 布局里从 $k = 1$ 到 $k = 16$ 跟随这次抽取，并列出它的准确率和它预测的标签。在哪个 $k$ 第一个标签消失，在哪个 $k$ 提示已经恢复？基座模型读同样的演示。它在同样的 $k$ 绊倒吗？
+    1. 对 plain 布局里的两个模型，分别对每次抽取计算从 $k = 0$ 到 $k = 4$ 的增益。在没有抽取 0 的情况下，重新计算两个增益的差及其成对区间。$-0.11$ 的平均差有多少是这一次抽取的作品？
+    1. `compare` 的区间重采样条目并保持五次抽取固定。写一个自助法，先有放回地重采样抽取，再重采样条目。把它施加到指令模型在 $k = 8$ 时 chat 布局与 plain 布局的比较（:numref:`subsec_lm_template_match`），以及 $k = 4$ 时的同一比较，那里一条 plain 提示崩溃了。现在区间在哪个 $k$ 跨过零？在 $k = 8$ 它仍排除零。为什么那并不表明纯文本对这个模型是更好的布局？
    :exlabel:`ex_lm_prompting-draws`
 
-1. [code] **Where the mass goes.** The label mass says how much of the
-   probability the labels hold. It does not say what holds the rest.
-    1. For the four 4-shot prompts of :numref:`subsec_lm_label_reader`,
-       the labels hold 0.89 of the probability after the cup final and
-       at most 0.16 after the other three headlines. Print the ten most
-       probable next tokens of the base model after `Topic:` for each
-       prompt. Which tokens hold the probability that the four labels
-       lack? Would other label words have collected more?
-    1. Print the same list for the instruct model in the chat layout,
-       for the four headlines without demonstrations, with the `SYSTEM`
-       line and without it. How do the replies begin that do not begin
-       with a label?
-    1. Add the four demonstrations as assistant turns and leave the line
-       out. In :numref:`subsec_lm_label_mass` the label mass of such
-       prompts was below 1%. What does the model begin to write? Leave
-       the empty think block out of the end of the prompt and compare.
+1. [code] **质量去了哪里。** 标签质量说标签持有多少概率。它并不说其余由什么持有。
+    1. 对 :numref:`subsec_lm_label_reader` 的四条 4 样本提示，标签在杯赛决赛之后持有 0.89 的概率，在另外三条标题之后至多 0.16。对每条提示，打印基座模型在 `Topic:` 之后十个最可能的下一个词元。哪些词元持有四个标签所缺的概率？其他标签词会收集到更多吗？
+    1. 对 chat 布局里的指令模型，为没有演示的四条标题打印同样的列表，带 `SYSTEM` 行和不带。不以标签开始的回复如何开始？
+    1. 把四个演示作为助手回合加上，并去掉那一行。在 :numref:`subsec_lm_label_mass` 里，这样的提示的标签质量低于 1%。模型开始写什么？从提示末尾去掉空思考块并比较。
    :exlabel:`ex_lm_prompting-mass`
 
-1. [code] **The wording of the line.** ● The cell that rewords the
-   instruction line in :numref:`subsec_lm_label_mass` leaves three
-   questions open. It deletes the instruct model when it is done, so
-   work before that point.
-    1. Compute the label mass over the 200 test items for each of the
-       four wordings, as the table of label masses does for `SYSTEM`.
-       Which of the read-outs are the model's answers?
-    1. Reverse the order of the labels in the line that says
-       "Classify". With `SYSTEM`, reversing them took the share of
-       World from 97.5% to 73%. What happens to its share of 44.5%, and
-       to accuracy? Give paired intervals.
-    1. With thinking on, about one reply in six names no label by the
-       rule. Read these replies. What do they write in place of a
-       label word, and how many would a more lenient rule count as
-       right? Why must such a rule be fixed before the replies are read?
+1. [code] **那一行的措辞。** ● :numref:`subsec_lm_label_mass` 里改写指令行的单元格留下三个未决问题。它做完时删除指令模型，因此在那一点之前工作。
+    1. 对四种措辞中的每一种，在 200 个测试条目上计算标签质量，正如标签质量表对 `SYSTEM` 所做的。哪些读出是模型的答案？
+    1. 颠倒说 “Classify” 的那一行里标签的顺序。用 `SYSTEM` 时，颠倒它们把 World 的份额从 97.5% 带到 73%。它 44.5% 的份额以及准确率发生什么？给出成对区间。
+    1. 打开思考时，大约六条回复里有一条按规则不点名标签。读这些回复。它们用什么代替标签词，一条更宽松的规则会把多少算作正确？为什么这样一条规则必须在读回复之前固定？
    :exlabel:`ex_lm_prompting-wording`
 
-1. [code] **Copying, position by position.** The experiment of
-   :numref:`subsec_lm_icl_copying` averages the loss over each copy and
-   leaves out the first token of the second copy.
-    1. Why can no model predict that token?
-    1. Plot the mean loss against the position for all 127 predicted
-       tokens. How many tokens into the second copy does the loss fall
-       below 1 nat, and why not at once?
-    1. Append a third copy. Is it cheaper than the second? Repeat with
-       sequences of 8 and of 256 tokens, and describe how the cost of the
-       second copy depends on the length of the pattern.
+1. [code] **逐位置的复制。** :numref:`subsec_lm_icl_copying` 的实验在每份副本上平均损失，并漏掉第二份副本的第一个词元。
+    1. 为什么没有模型能预测那个词元？
+    1. 对全部 127 个被预测词元，画出平均损失对照位置。进入第二份副本多少个词元之后损失落到 1 奈特以下，为什么不是立刻？
+    1. 追加第三份副本。它比第二份更便宜吗？用长度为 8 和 256 个词元的序列重复，并描述第二份副本的代价如何依赖于模式的长度。
 
-1. [code] **Prefix caching.** ● The demonstrations of a few-shot prompt
-   are a prefix shared by all queries.
-    1. For the 16-shot plain prompts of draw 0, check that the token ids
-       of every prompt begin with the token ids of the shared prefix. At
-       which character must the prefix end for this to hold?
-    1. Run the base model once over the prefix with `use_cache=True`,
-       keep the returned `past_key_values`, expand them to the batch
-       size, and compute the label log-probabilities of the 200 test
-       items from the cached prefix. Check that the predictions equal
-       those of `d2l.label_logprobs` and that the log-probabilities
-       differ by no more than batching did in the check
-       of :numref:`subsec_lm_label_reader`.
-    1. Time both paths with `d2l.Benchmark`, and compare the speedup
-       with the ratio of the prompt tokens at $k = 16$ and at $k = 0$ in
-       the last table of the section. What limits the speedup?
+1. [code] **前缀缓存。** ● 少样本提示的演示是所有查询共享的前缀。
+    1. 对抽取 0 的 16 样本 plain 提示，检查每一条提示的词元编号都以共享前缀的词元编号开始。前缀必须在哪个字符结束，这一点才成立？
+    1. 用 `use_cache=True` 让基座模型在前缀上运行一次，保留返回的 `past_key_values`，把它们扩展到批量大小，并从缓存的前缀计算 200 个测试条目的标签对数概率。检查预测等于 `d2l.label_logprobs` 的那些，并且对数概率相差不超过 :numref:`subsec_lm_label_reader` 的检验里组批所造成的。
+    1. 用 `d2l.Benchmark` 给两条路径计时，并把加速与本节最后一张表里 $k = 16$ 和 $k = 0$ 的提示词元之比相比较。什么限制了加速？
    :exlabel:`ex_lm_prompting-prefix-cache`
 
-1. [code] **Recency.** ● For each draw and each class $c$, reorder the
-   eight demonstrations so that the two of class $c$ come last, and score
-   the 200 test items and the three content-free inputs with the base
-   model in the plain layout.
-    1. By how much does the share of predictions for class $c$ exceed its
-       share when the two demonstrations of class $c$ come first? Give a
-       paired interval.
-    1. Apply `d2l.calibrate_labels`. Does the excess disappear, and does
-       accuracy change? Is recency a prior in the sense of
-       :eqref:`eq_lm_ctx_calibration`?
+1. [code] **近因。** ● 对每一次抽取和每一类 $c$，重排八个演示使类 $c$ 的两个排在最后，并用 plain 布局里的基座模型给 200 个测试条目和三个无内容输入打分。
+    1. 当类 $c$ 的两个演示排在最后时，对类 $c$ 的预测份额比它们排在最前时超出多少？给出成对区间。
+    1. 施加 `d2l.calibrate_labels`。超出消失了吗，准确率改变了吗？近因是 :eqref:`eq_lm_ctx_calibration` 意义上的先验吗？
    :exlabel:`ex_lm_prompting-recency`
 
-1. [code] **Order against draws.** ●● A reported 8-shot accuracy is one
-   draw in one order. For the base model in the plain layout, score 20
-   draws of eight demonstrations, each in 20 random orders, on the 200
-   test items.
-    1. Estimate the variance of accuracy between draws and the variance
-       between the orders of one draw, each with a bootstrap interval
-       over draws and orders, after subtracting the part that item
-       sampling alone contributes to each.
-    1. Which of the two is larger? How many draws and orders should a
-       report average over so that the standard error of its mean
-       accuracy from these two sources is below one point?
-    1. Repeat the permutation test of :numref:`subsec_lm_order` for each
-       of the 20 draws. In what fraction of draws is $p$ below 0.05?
+1. [code] **顺序对照抽取。** ●● 一个被报告的 8 样本准确率是一次抽取的一种顺序。对 plain 布局里的基座模型，给 20 次八个演示的抽取打分，每一次以 20 种随机顺序，在 200 个测试条目上。
+    1. 估计抽取之间准确率的方差，以及一次抽取的顺序之间的方差，各自带一个在抽取和顺序上的自助法区间，在减去仅条目抽样对各自贡献的那一部分之后。
+    1. 二者哪一个更大？一份报告应当在多少次抽取和顺序上平均，使它的平均准确率来自这两个来源的标准误低于一个百分点？
+    1. 对 20 次抽取中的每一次重复 :numref:`subsec_lm_order` 的置换检验。在多大份额的抽取里 $p$ 低于 0.05？
    :exlabel:`ex_lm_prompting-order-draws`
 
-1. [extended] **A better prompt for the base model.** ●● The base model
-   scores 0.75 with eight demonstrations in the plain layout. Design a
-   prompt that beats it by a margin that fresh draws confirm. You may
-   change the layout (`qa` and `chat_single` of
-   :numref:`subsec_lm_formats` are places to start), the format string,
-   the instruction line, the label words and the order, but not the
-   demonstrations. Develop the prompt on draws 0 to 4 and report it on
-   five draws that you did not look at before, and say why that
-   separation is needed. Report accuracy with paired intervals, the
-   label mass, and the prompt tokens per query of each prompt.
+1. [extended] **基座模型的一条更好提示。** ●● 基座模型在 plain 布局里用八个演示得分 0.75。设计一条以新鲜抽取确认的幅度胜过它的提示。你可以改变布局（:numref:`subsec_lm_formats` 的 `qa` 和 `chat_single` 是可以开始的地方）、格式字符串、指令行、标签词和顺序，但不能改变演示。在抽取 0 到 4 上开发提示，并在你事先没有看过的五次抽取上报告它，并说明为什么需要那种分离。报告带成对区间的准确率、标签质量，以及每条提示每次查询的提示词元。
    :exlabel:`ex_lm_prompting-layout`
 
 <!-- slides -->
@@ -2250,334 +1496,279 @@ examples, at many times the tokens per query.
 ::: {.cover}
 [Dive into Deep Learning · §18.3]{.kicker}
 
-Prompting and In-Context Learning<br>**chat templates · reading a label · demonstrations · order and labels · calibration · probes**
+提示与上下文学习<br>**聊天模板 · 读取标签 · 演示 · 顺序与标签 · 校准 · 探针**
 :::
 :::
 
-::: {.slide title="Four Solved Examples Change What a Base Model Writes"}
-[The problem]{.kicker}
+::: {.slide title="四个已解答例子改变基座模型写出什么（Four Solved Examples Change What a Base Model Writes）"}
+[问题]{.kicker}
 
-Qwen3-1.7B-Base is a **base model**: trained only to predict the next token.
+Qwen3-1.7B-Base 是一个**基座模型**：只被训练来预测下一个词元。
 
-| prompt | the base model continues with |
+| 提示 | 基座模型续写为 |
 |---|---|
 | `What is the topic of this news headline?` `Local team wins cup final` | `The topic of this news headline is a local team winning a` |
-| four solved headlines, then `Headline: Local team wins cup final` `Topic:` | `Sports`, then another headline of its own |
+| 四条已解答标题，然后 `Headline: Local team wins cup final` `Topic:` | `Sports`，然后另一条它自己的标题 |
 
-- Solved examples in a prompt are **demonstrations**. Acquiring a task from
-  them, with no weight change, is **in-context learning (ICL)**.
-- On 200 test headlines, 1 reply is a label word without demonstrations.
-  With four, 83% are, and 65.5% are right.
+- 提示里的已解答例子是**演示**。从它们获得一项任务、没有任何权重改变，是**上下文学习（ICL）**。
+- 在 200 条测试标题上，没有演示时 1 条回复是标签词。有四个时，83% 是，65.5% 正确。
 
 ::: {.d2l-note .warn}
-The model continues a pattern of tokens. How much of a score does the
-pattern decide?
+模型续写一种词元模式。一个分数有多少由那种模式决定？
 :::
 :::
 
-::: {.slide title="By the End of This Deck You Can"}
-[Goals]{.kicker}
+::: {.slide title="学完这套幻灯片，你将能够（By the End of This Deck You Can）"}
+[目标]{.kicker}
 
-- read a chat template as the token ids a model receives;
-- read a label from one next token, and check the label mass behind it;
-- design a paired few-shot experiment and read its intervals;
-- say what the number, order and labels of demonstrations and one line of
-  instruction do to accuracy;
-- correct a prompt's label prior, and compare a prompt with a probe at
-  equal labeled data.
+- 把聊天模板读作模型接收的词元编号；
+- 从一个下一个词元读取标签，并检查它背后的标签质量；
+- 设计一项成对的少样本实验并读取其区间；
+- 说出演示的数目、顺序和标签以及一行指令对准确率做什么；
+- 校正一条提示的标签先验，并在相等的带标签数据上把提示与探针相比较。
 
-**Running example:** the headline "Local team wins cup final", four topics
-(World, Sports, Business, Tech), 200 AG News titles, and two checkpoints of
-1.72 billion parameters. Qwen3-1.7B-Base (**base**) was trained only to
-predict the next token. Qwen3-1.7B (**instruct**) was trained further on
-conversations and instructions.
+**贯穿例子：**标题 “Local team wins cup final”、四个主题（World、Sports、Business、Tech）、200 条 AG News 标题，以及两个 17.2 亿参数的检查点。Qwen3-1.7B-Base（**基座**）只被训练来预测下一个词元。Qwen3-1.7B（**指令**）在对话和指令上被进一步训练。
 :::
 
-::: {.slide title="The Prompt Is the First Thing a Score Depends On"}
-[Where this fits]{.kicker}
+::: {.slide title="提示是分数首先依赖的东西（The Prompt Is the First Thing a Score Depends On）"}
+[本节位置]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-| movement | section |
+| 乐章 | 节 |
 |---|---|
-| open a checkpoint | Pretrained Models with Hugging Face |
-| | A Released Checkpoint in the Book's Own Code |
-| measure it | **Prompting and In-Context Learning** |
-| | Scoring Language Models |
-| | Evaluation Suites, Judges and Error Bars |
-| inside and outside | Interpretability |
-| | Models behind an API |
+| 打开一个检查点 | 用 Hugging Face 使用预训练模型 |
+| | 用本书自己的代码运行已发布检查点 |
+| 测量它 | **提示与上下文学习** |
+| | 给语言模型打分 |
+| | 评测套件、评判者与误差条 |
+| 内部与外部 | 可解释性 |
+| | API 之后的模型 |
 :::
 
 ::: {.col .narrow}
-- **Uses:** a pinned loader and a greedy generator for released
-  checkpoints.
-- **Skips:** answers of several tokens, reasoning before the answer,
-  fine-tuning.
+- **用到：**已发布检查点的钉扎加载器和贪心生成器。
+- **略去：**多个词元的答案、回答之前的推理、微调。
 :::
 :::
 :::
 
-::: {.slide title="A Chat Model Reads Token Ids, and the Template Chooses Them"}
-[Prompts as token sequences]{.kicker}
+::: {.slide title="聊天模型读取词元编号，模板选择它们（A Chat Model Reads Token Ids, and the Template Chooses Them）"}
+[作为词元序列的提示]{.kicker}
 
 ![](../img/mdl-lm-pretrained-chat-template.svg){width=100%}
 
-The **chat template**, a program shipped with the tokenizer, turns messages
-with roles into tokens and opens the reply with the **generation prefix**
-`<|im_start|>assistant\n`. **Thinking** is reasoning in a think block before
-the answer; `enable_thinking=False` writes an empty one.
+**聊天模板**是随分词器附带的一段程序，把带角色的消息变成词元，并用**生成前缀** `<|im_start|>assistant\n` 打开回复。**思考**是答案之前思考块里的推理；`enable_thinking=False` 写出一个空的。
 :::
 
-::: {.slide title="The Default Thinking State Belongs to Each Template File"}
-What follows `<|im_start|>assistant\n` when `enable_thinking` is not given,
-for our two checkpoints and two models of the Qwen3.5 family:
+::: {.slide title="默认思考状态属于每个模板文件（The Default Thinking State Belongs to Each Template File）"}
+当未给出 `enable_thinking` 时，`<|im_start|>assistant\n` 之后是什么，对我们的两个检查点以及 Qwen3.5 家族的两个模型：
 
-| template of | continues with | thinks by default |
+| 模板属于 | 续写为 | 默认思考 |
 |---|---|---|
-| Qwen3-1.7B | nothing | yes |
-| Qwen3-1.7B-Base | nothing | yes |
-| Qwen3.5-2B | `<think>\n\n</think>\n\n` | no |
-| Qwen3.5-4B | `<think>\n` | yes |
+| Qwen3-1.7B | 无 | 是 |
+| Qwen3-1.7B-Base | 无 | 是 |
+| Qwen3.5-2B | `<think>\n\n</think>\n\n` | 否 |
+| Qwen3.5-4B | `<think>\n` | 是 |
 
-With `enable_thinking=False` all four end in the empty block.
+用 `enable_thinking=False` 时，四个都以空块结束。
 
 ::: {.d2l-note .rule}
-Pass `enable_thinking` explicitly. The base model ships a version of its
-sibling's template: the column describes the file, not a model that was
-never taught to think.
+显式传入 `enable_thinking`。基座模型随附其兄弟模板的一个版本：那一列描述文件，而不是一个从未被教过思考的模型。
 :::
 :::
 
-::: {.slide title="A Language Model Becomes a Classifier by Reading One Next Token"}
-[Reading a label]{.kicker}
+::: {.slide title="语言模型通过读取一个下一个词元变成分类器（A Language Model Becomes a Classifier by Reading One Next Token）"}
+[读取标签]{.kicker}
 
 $$p(y \mid x) = \frac{\exp(z_{t_y})}{\sum_{y'} \exp(z_{t_{y'}})}$$
 
-- $x$: the headline, inside a prompt. $t_y$: first token of the word for
-  label $y$. $z_t$: logit of token $t$ at the next position. The sum runs
-  over the labels. This is the **read-out**.
-- **Label mass:** the probability that the full softmax gives to the label
-  tokens together. The formula divides it out.
-- Four solved headlines, then the cup final: Sports 0.999, on a label mass
-  of 0.89.
+- $x$：提示里的标题。$t_y$：标签 $y$ 的词的第一个词元。$z_t$：下一个位置上词元 $t$ 的 logit。求和跑遍标签。这就是**读出**。
+- **标签质量：**完整 softmax 给标签词元合在一起的概率。公式把它除掉。
+- 四条已解答标题，然后杯赛决赛：Sports 0.999，标签质量 0.89。
 
 ::: {.d2l-note}
-A renormalized distribution sums to one however little probability it
-started from.
+重新归一化的分布无论起初概率多么小都加起来为 1。
 :::
 :::
 
-::: {.slide title="One Label Word Is Two Different Tokens"}
-| word | id after `Topic:` | id after a newline |
+::: {.slide title="一个标签词是两个不同的词元（One Label Word Is Two Different Tokens）"}
+| 词 | `Topic:` 之后的编号 | 换行之后的编号 |
 |---|---|---|
 | World | 4337 | 10134 |
 | Sports | 13180 | 40979 |
 | Business | 8025 | 22727 |
 | Tech | 17374 | 34097 |
 
-- A token carries its leading space: no id is shared between the two kinds
-  of prompt.
-- Prompt ends in `Topic:`: label mass 0.89 for the cup final, 0.11 to
-  0.16 for three other headlines. We type the space ourselves: 0.000.
-- The dataset's class name `Sci/Tech` is three tokens, so the label word
-  is `Tech`.
+- 词元带着它的前导空格：两种提示之间没有编号被共用。
+- 提示以 `Topic:` 结束：杯赛决赛的标签质量 0.89，另外三条标题 0.11 到 0.16。我们自己键入空格：0.000。
+- 数据集的类名 `Sci/Tech` 是三个词元，因此标签词是 `Tech`。
 :::
 
-::: {.slide title="Check: Which of These Read-Outs Is the Model's Answer?"}
-[Check]{.kicker}
+::: {.slide title="检查：这些读出中哪一个是模型的答案？（Check: Which of These Read-Outs Is the Model's Answer?）"}
+[检查]{.kicker}
 
-One prompt without demonstrations: a line that names the four labels,
-then "Local team wins cup final".
+一条没有演示的提示：一行点名四个标签，然后 “Local team wins cup final”。
 
 @!prompting-template-mismatch
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answer.** Only the instruct rows. The base rows rest on a label mass of
-0.000 and 0.02: a preference among words the model will not write. The
-instruct model's greedy reply names `World`: the answer is its own, and wrong.
+**答案。**只有指令模型的行。基座行建立在标签质量 0.000 和 0.02 之上：模型不会写出的词之间的一种偏好。指令模型的贪心回复点名 `World`：答案是它自己的，并且是错的。
 :::
 :::
 :::
 
-::: {.slide title="One Set of Demonstrations Has Four Layouts"}
-[Few-shot prompting]{.kicker}
+::: {.slide title="一组演示有四种布局（One Set of Demonstrations Has Four Layouts）"}
+[少样本提示]{.kicker}
 
-| layout | a demonstration | the prompt ends with |
+| 布局 | 一个演示 | 提示以什么结束 |
 |---|---|---|
 | `plain` | `Headline: …` `Topic: Sports` | `Topic:` |
 | `qa` | `Q: …` `A: Sports` | `A:` |
-| `chat_multi` | a user turn, then an assistant turn `Sports` | the generation prefix and think block |
-| `chat_single` | the plain text, in one user message | the generation prefix and think block |
+| `chat_multi` | 一个用户回合，然后一个助手回合 `Sports` | 生成前缀和思考块 |
+| `chat_single` | 纯文本，在一条用户消息里 | 生成前缀和思考块 |
 
-- $k$ demonstrations make a $k$-shot prompt. With none it is zero-shot.
-- In `chat_multi` the answer to the query follows the empty think block,
-  and the demonstrated answers do not.
-- Separators, spacing and casing move accuracy by many points (Sclar et
-  al., 2024).
-- Below, **plain** is `plain` and **chat** is `chat_multi`, thinking off.
+- $k$ 个演示做成一条 $k$ 样本提示。一个也没有时是零样本。
+- 在 `chat_multi` 里，查询的答案跟在空思考块之后，演示的答案并不。
+- 分隔符、间距和大小写把准确率移动许多个百分点（Sclar 等人，2024）。
+- 下面，**plain** 是 `plain`，**chat** 是 `chat_multi`，思考关闭。
 :::
 
-::: {.slide title="Every Comparison Is Paired: Same 200 Items, Five Draws"}
-[The experiment]{.kicker}
+::: {.slide title="每一次比较都是成对的：同样的 200 个条目，五次抽取（Every Comparison Is Paired: Same 200 Items, Five Draws）"}
+[实验]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-| factor | values |
+| 因子 | 取值 |
 |---|---|
-| model | base, instruct |
-| layout | plain, chat, chat without think block |
-| demonstrations $k$ | 0, 1, 2, 4, 8, 16, 32, 64 |
-| instruction line | none, labels named, labels reversed |
-| order | 4 orders of the same 8 |
-| labels | fraction wrong; relabeled; natural or abstract words |
+| 模型 | 基座、指令 |
+| 布局 | plain、chat、没有思考块的 chat |
+| 演示 $k$ | 0、1、2、4、8、16、32、64 |
+| 指令行 | 无、点名标签、标签颠倒 |
+| 顺序 | 同样 8 个的 4 种顺序 |
+| 标签 | 错误份额；重新标注；自然或抽象词 |
 :::
 
 ::: {.col .narrow}
-- 200 AG News test titles, 50 per class.
-- A **draw**: one random choice of demonstrations. 5 draws.
-- Unpaired interval at 200 items: $\pm 7$ points. Paired, only the items
-  on which two prompts differ add noise.
+- 200 条 AG News 测试标题，每类 50 条。
+- 一次**抽取**：演示的一次随机选择。5 次抽取。
+- 200 个条目上的非成对区间：$\pm 7$ 个百分点。成对时，只有两条提示不同的那些条目增加噪声。
 :::
 :::
 
 ::: {.d2l-note .rule}
-An effect: the 95% bootstrap interval of the paired difference excludes 0
-and 4 of 5 draws agree in sign. The interval resamples items, not draws.
+一个效应：成对差别的 95% 自助法区间排除 0，并且 5 次抽取中有 4 次符号一致。区间重采样条目，不重采样抽取。
 :::
 :::
 
-::: {.slide title="Demonstrations Teach the Form of the Answer First"}
-[Number of demonstrations]{.kicker}
+::: {.slide title="演示首先教会答案的形式（Demonstrations Teach the Form of the Answer First）"}
+[演示的数目]{.kicker}
 
-| base model, plain layout | $k = 0$ | $k = 4$ | $k = 8$ | $k = 64$ |
+| 基座模型，plain 布局 | $k = 0$ | $k = 4$ | $k = 8$ | $k = 64$ |
 |---|---|---|---|---|
-| read-out over four labels, accuracy | 0.65 | 0.76 | 0.75 | 0.79 |
-| generation, reply is a label word | 0.005 | 0.83 | | |
-| generation, exact match | 0.005 | 0.655 | | |
+| 四个标签上的读出，准确率 | 0.65 | 0.76 | 0.75 | 0.79 |
+| 生成，回复是标签词 | 0.005 | 0.83 | | |
+| 生成，精确匹配 | 0.005 | 0.655 | | |
 
-- Read-out, 0 to 4: +0.11, interval 0.06 to 0.15. 64 over 8: +0.045,
-  interval 0.01 to 0.08.
-- The read-out asks which label the model prefers. Generation asks whether
-  it names a label at all.
-- At $k = 0$ the four labels hold under 2% of the probability.
+- 读出，0 到 4：+0.11，区间 0.06 到 0.15。64 相对 8：+0.045，区间 0.01 到 0.08。
+- 读出问模型偏好哪个标签。生成问它是否根本点名一个标签。
+- 在 $k = 0$，四个标签持有不到 2% 的概率。
 
 ::: {.d2l-note}
-Four demonstrations: about 10 points for the read-out, and from almost no
-label words to about two right replies in three.
+四个演示：读出大约 10 个百分点，并且从几乎没有标签词到大约三条回复里两条正确。
 :::
 :::
 
-::: {.slide title="Four Tokens of an Empty Think Block Drop the Base Model to Chance"}
-[Templates]{.kicker}
+::: {.slide title="空思考块的四个词元把基座模型降到机会水平（Four Tokens of an Empty Think Block Drop the Base Model to Chance）"}
+[模板]{.kicker}
 
-Base model, 8 demonstrations:
+基座模型，8 个演示：
 
-| prompt | accuracy |
+| 提示 | 准确率 |
 |---|---|
-| plain text | 0.75 |
-| chat template, empty think block | 0.26 |
-| chat template, default ending | 0.77 |
+| 纯文本 | 0.75 |
+| 聊天模板，空思考块 | 0.26 |
+| 聊天模板，默认结尾 | 0.77 |
 
-- 0.26 is guessing among four labels.
-- Without the block the template costs nothing: +0.03 against plain text,
-  interval $-0.01$ to 0.06.
-- The base model reads the chat layout. It was never taught what
-  `<think>\n\n</think>\n\n` means: prompt it in plain text.
+- 0.26 是在四个标签中猜测。
+- 没有该块时，模板不花费什么：对照纯文本 +0.03，区间 $-0.01$ 到 0.06。
+- 基座模型读 chat 布局。它从未被教过 `<think>\n\n</think>\n\n` 意味什么：用纯文本提示它。
 :::
 
-::: {.slide title="One Instruction Line Helps the Base Model and Misleads Its Sibling"}
-[Instructions]{.kicker}
+::: {.slide title="一行指令帮助基座模型并误导它的兄弟（One Instruction Line Helps the Base Model and Misleads Its Sibling）"}
+[指令]{.kicker}
 
-No demonstrations, plain layout, accuracy of the read-out:
+没有演示，plain 布局，读出的准确率：
 
-| instruction line | base | instruct |
+| 指令行 | 基座 | 指令 |
 |---|---|---|
-| none | 0.65 | 0.68 |
+| 无 | 0.65 | 0.68 |
 | "Name the topic of each news headline: World, Sports, Business or Tech." | 0.755 | 0.31 |
-| the same, labels reversed | 0.70 | 0.485 |
+| 同一句，标签颠倒 | 0.70 | 0.485 |
 
-- Base: the line alone equals 8 demonstrations (0.747).
-- Instruct, chat layout: 0.275 or 0.37 by label order. `World` is 97.5% or
-  73% of its predictions.
-- Why `World`? Not the read-out (the model writes it), not the place in
-  the list, not the template. That leaves the sentence, and thinking.
+- 基座：仅那一行等于 8 个演示（0.747）。
+- 指令，chat 布局：按标签顺序 0.275 或 0.37。`World` 是其预测的 97.5% 或 73%。
+- 为什么是 `World`？不是读出（模型写出它），不是列表里的位置，不是模板。剩下那句话，以及思考。
 :::
 
-::: {.slide title="Reworded or Allowed to Think, the Instruct Model Classifies Again"}
-Instruct model, chat layout, no demonstrations; "…" stands for "World,
-Sports, Business or Tech".
+::: {.slide title="改写或被允许思考后，指令模型再次分类（Reworded or Allowed to Think, the Instruct Model Classifies Again）"}
+指令模型，chat 布局，没有演示；“…” 代表 “World, Sports, Business or Tech”。
 
-| instruction line | thinking | accuracy | most predicted |
+| 指令行 | 思考 | 准确率 | 最常预测 |
 |-----------------------------------------------|-------|-------|------------|
-| "Name the topic of each news headline: …" | off | 0.275 | World, 97.5% |
-| "Which topic does this news headline belong to: …?" | off | 0.31 | World, 85.5% |
-| "Classify the news headline into one of four topics: …" | off | 0.605 | World, 44.5% |
-| the same, then "Answer with the topic only." | off | 0.635 | World, 44.5% |
-| "Name the topic of each news headline: …" | on | 0.70 | Business, 27% |
+| "Name the topic of each news headline: …" | 关 | 0.275 | World, 97.5% |
+| "Which topic does this news headline belong to: …?" | 关 | 0.31 | World, 85.5% |
+| "Classify the news headline into one of four topics: …" | 关 | 0.605 | World, 44.5% |
+| 同一句，然后 "Answer with the topic only." | 关 | 0.635 | World, 44.5% |
+| "Name the topic of each news headline: …" | 开 | 0.70 | Business, 27% |
 
-- Off: the label is the next token. On: the first line of the reply after
-  the think block.
-- "Classify": +33 and +36 points. Thinking: +42, at a median of nearly
-  300 generated tokens.
+- 关：标签是下一个词元。开：思考块之后回复的第一行。
+- “Classify”：+33 和 +36 个百分点。思考：+42，中位数接近 300 个生成词元。
 
 ::: {.d2l-note .rule}
-Telling a chat model its labels works. One sentence broke it: measure
-what a system line does.
+告诉聊天模型其标签有效。一句话把它弄坏了：测量系统行做什么。
 :::
 :::
 
-::: {.slide title="Label Mass Says Whose Answer a Read-Out Is, Not Whether It Is Right"}
-No demonstrations, plain layout: mean label mass over the 200 titles, and
-accuracy of the read-out.
+::: {.slide title="标签质量说读出是谁的答案，不说它是否正确（Label Mass Says Whose Answer a Read-Out Is, Not Whether It Is Right）"}
+没有演示，plain 布局：200 条标题上的平均标签质量，以及读出的准确率。
 
-| instruction line | base: mass | accuracy | instruct: mass | accuracy |
+| 指令行 | 基座：质量 | 准确率 | 指令：质量 | 准确率 |
 |---|---|---|---|---|
-| none | 0.016 | 0.65 | 0.008 | 0.68 |
-| labels named | 0.84 | 0.755 | 0.685 | 0.31 |
+| 无 | 0.016 | 0.65 | 0.008 | 0.68 |
+| 点名标签 | 0.84 | 0.755 | 0.685 | 0.31 |
 
-- Low mass: a preference among words the model will not write. It can be
-  well informed.
-- High mass: the model's answer. For the instruct model it is the worse
-  of the two.
-- Instruct, chat layout, no line: mass below 0.01 even with 8
-  demonstrations. With the line and 4 demonstrations: 0.99 (one draw each).
+- 低质量：模型不会写出的词之间的一种偏好。它可以很有根据。
+- 高质量：模型的答案。对指令模型，它是二者中更差的。
+- 指令，chat 布局，没有行：即使有 8 个演示，质量也低于 0.01。带那一行和 4 个演示：0.99（各一次抽取）。
 
 ::: {.d2l-note .rule}
-Print the label mass beside a read-out. After raising it, measure accuracy
-again.
+在读出旁边打印标签质量。抬高它之后，再次测量准确率。
 :::
 :::
 
-::: {.slide title="Check: How Many Items for a Half-Width of 3 Points?"}
-[Check]{.kicker}
+::: {.slide title="检查：半宽 3 个百分点需要多少条目？（Check: How Many Items for a Half-Width of 3 Points?）"}
+[检查]{.kicker}
 
-Two prompts differ in correctness on 15% of the items and by 3 points in
-accuracy. How many items give a 95% half-width of 3 points when both
-prompts are scored on the same items? And on different items?
+两条提示在 15% 的条目上正确性不同，准确率相差 3 个百分点。当两条提示在同样条目上打分时，多少条目给出 3 个百分点的 95% 半宽？在不同条目上呢？
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answer.** Paired: $1.96\sqrt{0.15/n} = 0.03$ gives $n \approx 640$.
-Unpaired, accuracies near one half: $1.96\sqrt{0.5/n} = 0.03$ gives
-$n \approx 2{,}100$ for each prompt. With 200 paired items the half-width
-is 5 points.
+**答案。**成对：$1.96\sqrt{0.15/n} = 0.03$ 给出 $n \approx 640$。非成对，准确率接近一半：$1.96\sqrt{0.5/n} = 0.03$ 对每条提示给出 $n \approx 2{,}100$。有 200 个成对条目时，半宽是 5 个百分点。
 :::
 :::
 :::
 
-::: {.slide title="Order Alone Changes One Prediction in Eight"}
-[Sensitivity to the demonstrations]{.kicker}
+::: {.slide title="仅顺序就改变八个预测中的一个（Order Alone Changes One Prediction in Eight）"}
+[对演示的敏感性]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- The same 8 demonstrations in 4 orders, for 5 draws (columns of dots).
-- Predictions that flip between two orders: 13% (base), 12% (instruct).
-  Scoring the same prompts twice flips none.
-- Standard deviation of accuracy over orders: 0.033 and 0.023, more than
-  if no order were better (outcomes shuffled among orders, $p \le 0.004$).
-- One draw of the base model: 0.655 to 0.78.
+- 同样的 8 个演示以 4 种顺序，5 次抽取（点的列）。
+- 在两种顺序之间翻转的预测：13%（基座），12%（指令）。把同样的提示打分两次，一个也不翻转。
+- 准确率在顺序上的标准差：0.033 和 0.023，比没有任何顺序更好时更多（结果在顺序之间打乱，$p \le 0.004$）。
+- 基座模型的一次抽取：0.655 到 0.78。
 :::
 
 ::: {.col .fig}
@@ -2586,87 +1777,74 @@ is 5 points.
 :::
 :::
 
-::: {.slide title="Wrong Labels Cost Accuracy, but Word Meaning Beats Eight Examples"}
+::: {.slide title="错误标签付出准确率，但词义胜过八个例子（Wrong Labels Cost Accuracy, but Word Meaning Beats Eight Examples）"}
 ::: {.cols .vc}
 ::: {.col .fig .big}
 @!prompting-labels-plot
 :::
 
 ::: {.col}
-- Natural words, every label wrong: $-0.30$ (base), $-0.22$ (instruct).
-- Three labels in four wrong: the gain of 8 demonstrations is gone. Min et
-  al. (2022) found that random labels barely hurt.
-- Abstract words such as `foo`: 0.31 and 0.335 at best. Guessing: 0.25.
-- Each label swapped for a fixed other one (open circles): true label in
-  half of the items, demonstrated label in 0.16 (base), 0.14 (instruct).
+- 自然词，每个标签都错：$-0.30$（基座），$-0.22$（指令）。
+- 四个标签里三个错：8 个演示的增益消失了。Min 等人（2022）发现随机标签几乎不伤害。
+- 诸如 `foo` 的抽象词：最好 0.31 和 0.335。猜测：0.25。
+- 每个标签换成一个固定的另一个（空心圆）：一半条目是真实标签，演示标签在 0.16（基座）、0.14（指令）。
 :::
 :::
 :::
 
-::: {.slide title="Contextual Calibration Divides Out the Label Prior of the Prompt"}
-[Calibration]{.kicker}
+::: {.slide title="上下文校准除掉提示的标签先验（Contextual Calibration Divides Out the Label Prior of the Prompt）"}
+[校准]{.kicker}
 
-Read-out as evidence $q$ from the headline $x$ times a prior $\pi$ induced
-by the rest of the prompt, with normalizer $Z$:
+读出作为来自标题 $x$ 的证据 $q$ 乘以提示其余部分所诱导的先验 $\pi$，带归一化因子 $Z$：
 
 $$\log p(y \mid x) = \log q(x \mid y) + \log \pi(y) - \log Z(x)$$
 
-Assume that a content-free input $x_0$ such as `N/A` returns the prior (the
-next slide tests this). Subtract it:
+假定诸如 `N/A` 的无内容输入 $x_0$ 返回先验（下一张幻灯片检验这一点）。减去它：
 
 $$\log p_\textrm{cal}(y \mid x) = \log p(y \mid x) - \log p(y \mid x_0) + \textrm{const}$$
 
 ::: {.d2l-note}
-$p(\cdot \mid x) = (0.6, 0.4)$ and $p(\cdot \mid x_0) = (0.8, 0.2)$ give
-ratios $(0.75, 2)$ and calibrated $(0.27, 0.73)$. The prediction flips
-(Zhao et al., 2021).
+$p(\cdot \mid x) = (0.6, 0.4)$ 且 $p(\cdot \mid x_0) = (0.8, 0.2)$ 给出比率 $(0.75, 2)$ 和校准后的 $(0.27, 0.73)$。预测翻转（Zhao 等人，2021）。
 :::
 :::
 
-::: {.slide title="Calibration Balances a One-Shot Prompt; Accuracy May Not Follow"}
-One demonstration, plain layout:
+::: {.slide title="校准平衡一条单样本提示；准确率未必跟随（Calibration Balances a One-Shot Prompt; Accuracy May Not Follow）"}
+一个演示，plain 布局：
 
-| | base | instruct |
+| | 基座 | 指令 |
 |---|---|---|
-| share of the most predicted label, before | 0.52 | 0.44 |
-| after calibration | 0.35 | 0.33 |
-| accuracy, before | 0.64 | 0.70 |
-| after calibration | 0.71 | 0.73 |
-| draws in which accuracy rises | 2 of 5 | 4 of 5 |
+| 最常预测标签的份额，之前 | 0.52 | 0.44 |
+| 校准之后 | 0.35 | 0.33 |
+| 准确率，之前 | 0.64 | 0.70 |
+| 校准之后 | 0.71 | 0.73 |
+| 准确率上升的抽取 | 5 中的 2 | 5 中的 4 |
 
-- In 9 of 10 draws the content-free prior gives the demonstrated label
-  0.74 to 0.98: more than its pull on real headlines.
-- Calibration overcorrects: that label falls to 7 to 17% of the base
-  model's predictions.
+- 在 10 次抽取中的 9 次，无内容先验给被演示的标签 0.74 到 0.98：多于它对真实标题的拉力。
+- 校准过度校正：那个标签落到基座模型预测的 7% 到 17%。
 
 ::: {.d2l-note .rule}
-Balanced demonstrations remove the cause.
+平衡的演示去掉原因。
 :::
 :::
 
-::: {.slide title="A Released Model Copies a Repeated Random Sequence"}
-[In-context learning]{.kicker}
+::: {.slide title="已发布模型复制一条被重复的随机序列（A Released Model Copies a Repeated Random Sequence）"}
+[上下文学习]{.kicker}
 
-32 sequences of 64 uniformly random tokens, each repeated once, through
-the base model:
+32 条 64 个均匀随机词元的序列，每条重复一次，穿过基座模型：
 
 @!prompting-induction
 
-- First copy: no model can average below $\log V = 11.93$ nats for
-  $V = 151{,}643$ equally likely tokens.
-- Second copy: 0.33 nats, a geometric-mean probability of about 0.7 for
-  the right token.
-- The same behavior in the task: one demonstration's label takes 41 to
-  65% of the predictions.
+- 第一份副本：对 $V = 151{,}643$ 个等可能词元，没有模型能平均低于 $\log V = 11.93$ 奈特。
+- 第二份副本：0.33 奈特，正确词元的几何平均概率大约 0.7。
+- 任务里的同样行为：一个演示的标签拿走预测的 41% 到 65%。
 
 ::: {.d2l-note}
-Behavioral evidence: the model copies from its context. No component is
-identified.
+行为证据：模型从其上下文复制。没有部件被识别。
 :::
 :::
 
-::: {.slide title="The Prompt Beats a Plain Probe at Every Size up to 64 Examples"}
-[Prompt or probe]{.kicker}
+::: {.slide title="提示在最多 64 个例子的每一种大小上都胜过朴素探针（The Prompt Beats a Plain Probe at Every Size up to 64 Examples）"}
+[提示或探针]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col .fig}
@@ -2674,67 +1852,50 @@ identified.
 :::
 
 ::: {.col}
-- **Probe**: a linear classifier on the frozen base model's mean hidden
-  state for the headline alone.
-- Lines: means of 5 draws. Bands: their range.
-- Prompt (blue) minus probe (red): 0.365 at 4 examples, 0.17 at 16, 0.07
-  at 64 (interval 0.03 to 0.11).
-- At 256 examples the probe reaches 0.76, as the 8-shot prompt does.
+- **探针**：冻结基座模型对单独标题的平均隐藏状态上的线性分类器。
+- 线：5 次抽取的均值。带：它们的范围。
+- 提示（蓝）减去探针（红）：4 个例子时 0.365，16 时 0.17，64 时 0.07（区间 0.03 到 0.11）。
+- 在 256 个例子时探针达到 0.76，正如 8 样本提示。
 :::
 :::
 
 ::: {.d2l-note}
-The prompt starts from what the model knows about the word Sports. The
-probe starts from nothing.
+提示从模型关于单词 Sports 所知的东西出发。探针从无出发。
 :::
 :::
 
-::: {.slide title="A 16-Shot Prompt Costs 30 Times the Tokens of a Probe"}
-The probe reads the headline alone, 10 tokens. The prompt reads its $k$
-demonstrations again with every query.
+::: {.slide title="一条 16 样本提示花费探针 30 倍的词元（A 16-Shot Prompt Costs 30 Times the Tokens of a Probe）"}
+探针只读标题，10 个词元。提示随每一次查询再次读取它的 $k$ 个演示。
 
-| $k$ labeled titles | prompt tokens per query | against the probe's 10 | KV cache |
+| $k$ 条带标签标题 | 每次查询的提示词元 | 对照探针的 10 | 键值缓存 |
 |---|---|---|---|
 | 0 | 15 | 1.5 | 1.8 MB |
 | 4 | 90 | 9 | 10 MB |
 | 16 | 293 | 29 | 34 MB |
 | 64 | 1,163 | 117 | 133 MB |
 
-- Cache per token: keys and values of 8 heads of width 128 in 28 layers,
-  $2 \cdot 28 \cdot 8 \cdot 128$ numbers of 2 bytes.
-- The demonstrations are a prefix shared by all queries. Cached once, a
-  query costs about its own tokens.
+- 每个词元的缓存：28 层中 8 个宽度 128 的头的键和值，$2 \cdot 28 \cdot 8 \cdot 128$ 个 2 字节的数。
+- 演示是所有查询共享的前缀。缓存一次之后，一次查询大约只花费它自己的词元。
 :::
 
-::: {.slide title="Check: Prompt or Probe?"}
-[Check]{.kicker}
+::: {.slide title="检查：提示还是探针？（Check: Prompt or Probe?）"}
+[检查]{.kicker}
 
-Case A: 12 labeled headlines and 50 queries. Case B: 2,000 labeled
-headlines and a million queries a day. Which method for each?
+情形 A：12 条带标签标题和 50 次查询。情形 B：2,000 条带标签标题和每天一百万次查询。每一种用哪种方法？
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answer.** A: the prompt. At 16 examples the probe trails by 17 points,
-and 50 queries make the longer prompt cheap. B: a fitted classifier. With
-256 examples the probe already matches the 8-shot prompt, and it reads 10
-tokens per query, not hundreds.
+**答案。**A：提示。在 16 个例子时探针落后 17 个百分点，50 次查询使更长的提示便宜。B：拟合的分类器。有 256 个例子时探针已经匹配 8 样本提示，并且它每次查询读 10 个词元，而不是数百个。
 :::
 :::
 :::
 
-::: {.slide title="Wrap-up"}
-- A prompt is token ids. The template chooses them, and four tokens of an
-  empty think block took the base model from 0.77 to 0.26.
-- A label read from one next token needs the right label token and a
-  label mass. With little mass it is a preference, not an answer.
-- Four demonstrations: +10 points in the read-out, 0 to 0.655 exact match
-  in generation. One instruction line: +10 points for the base model,
-  $-37$ for the instruct model, until the line says "Classify" or the
-  model may think.
-- Order flips one prediction in eight. Word meaning beats eight
-  consistent examples. Calibration balances a one-shot prompt.
-- The prompt beats a plain probe up to 64 labeled examples, at 30 times
-  the tokens for 16 shots.
+::: {.slide title="收束（Wrap-up）"}
+- 一条提示是词元编号。模板选择它们，空思考块的四个词元把基座模型从 0.77 带到 0.26。
+- 从一个下一个词元读取的标签需要正确的标签词元和标签质量。质量很少时，它是偏好，不是答案。
+- 四个演示：读出 +10 个百分点，生成里精确匹配从 0 到 0.655。一行指令：基座模型 +10 个百分点，指令模型 $-37$，直到那一行说 “Classify” 或模型可以思考。
+- 顺序翻转八个预测中的一个。词义胜过八个一致的例子。校准平衡一条单样本提示。
+- 提示在最多 64 个带标签例子上胜过朴素探针，16 样本时词元是 30 倍。
 
-**Next:** the same models under different ways of reading an answer.
+**下一节：**同样的模型，在读取答案的不同方式下。
 :::

@@ -1,60 +1,23 @@
-# The Reference Pretraining Run: Library Internals (build-only, unlisted)
+# 参考预训练运行：库内部（仅构建，不列入目录）（The Reference Pretraining Run: Library Internals (build-only, unlisted)）
 
 <!--
-This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
-rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
-scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
-`LIB_ONLY_FILES` (appended after the numbered chapters). It holds the code
-:numref:`sec_lm_reference_model` explains in a sentence each but does not
-show (docs/code-guide.md 7.1):
+本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib`（`tools/build_lib.py`）只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外（接在编号章节之后）。它收录 :numref:`sec_lm_reference_model` 各用一句话解释、但不展示的代码（docs/code-guide.md 7.1）：
 
-- 21.2's registry entries (`PRETRAIN_ARTIFACTS`, `PRETRAIN_JOBS`; the
-  `DATA_HUB` entries follow the uploads);
-- the checkpoint schedules of the presets (`_preset_saves`), the field
-  reader behind `flops_per_token`, the peak FLOP/s of the build GPU;
-- `_PretrainRun`, everything `pretrain` does besides the step: device and
-  DDP, compilation, AdamW, micro-batches and the global valid count, timing
-  and MFU, update-RMS and attention-logit probes, validation, bf16
-  checkpoints, full states (save, rolling retention, resume), branches and
-  the log; the job launcher behind `launch_pretrain` and the D1 throughput
-  probe;
-- the readers of committed checkpoints (`load_reference_model`,
-  `load_reference_models`) and the Llama-format conversion for the
-  lm-evaluation-harness cross-check;
-- the drivers behind the page's one-line calls: the opening's
-  `gradient_event`, the plot helpers (`plot_run_log`, `plot_traces`,
-  `plot_lr_grid`, `plot_ladder_runs`), the checkpoint evaluations, the
-  instability arms (the T1 grid on the full t1 schedule: six variants, one
-  regeneration each, the zero-layer reference, each finished arm kept under
-  `data/lm/rerun/ch21/inst-t1/` so that a restarted job resumes), the
-  size transfer of the largest logit (`size_transfer`: its pilot gate, the
-  prediction registered before the held-out shape runs, its plot), one
-  bad batch under Adam (`spike_replay`: states per beta2, paired skip
-  replays, clip twins, the replay floor, its plot) and OLMo 2's repeated
-  n-gram rule on the training windows (`repeated_ngram_flags`), and
-  Adam's epsilon headroom (`adam_eps_headroom`: sqrt(v) per group from
-  the two committed states, then one t1 run with eps at the t1 median,
-  paired with the grid's clip cell, its eps registered before it runs).
-  The z-loss pilot (claim 26) failed its gate on 2026-11-27; its code was
-  removed (git history; the record is in the fix pass's gates) and a
-  longer z-loss run is an exercise.
-  While the reference run is pending, each shows the T1
-  configuration under a printed label (the T1 run keeps checkpoints at the
-  reference run's fractions of training for this).
+- 21.2 的登记表条目（`PRETRAIN_ARTIFACTS`、`PRETRAIN_JOBS`；`DATA_HUB` 条目跟随上传）；
+- 预设的检查点（checkpoint）调度（`_preset_saves`）、`flops_per_token` 背后的字段读取器、构建 GPU 的峰值 FLOP/s；
+- `_PretrainRun`，`pretrain` 在一步之外所做的一切：设备（device）与 DDP、编译、AdamW、微批量（micro-batch）与全局有效计数、计时与 MFU、更新 RMS 与注意力 logit 探测、验证、bf16 检查点、完整状态（保存、滚动保留、恢复）、分支与日志；`launch_pretrain` 背后的作业启动器，以及 D1 吞吐量探测；
+- 已提交检查点的读取器（`load_reference_model`、`load_reference_models`），以及为 lm-evaluation-harness 交叉核对所做的 Llama 格式转换；
+- 页面上一行调用背后的驱动：开篇的 `gradient_event`、绘图辅助函数（`plot_run_log`、`plot_traces`、`plot_lr_grid`、`plot_ladder_runs`）、检查点评测、不稳定性实验臂（完整 t1 调度上的 T1 网格：六个变体，每个一次重新生成，零层参照，每个完毕的实验臂保存在 `data/lm/rerun/ch21/inst-t1/` 下，以便重启的作业恢复）、最大 logit 的大小迁移（`size_transfer`：它的试点门、在留出形状运行之前登记的预言、它的图）、Adam 下的一个坏批量（`spike_replay`：每个 beta2 的状态、配对跳过重放、裁剪孪生、重放地板、它的图）、训练窗口上 OLMo 2 的重复 n 元语法规则（`repeated_ngram_flags`），以及 Adam 的 epsilon 余量（`adam_eps_headroom`：从两份已提交状态得到每组的 sqrt(v)，然后一次 eps 在 t1 中位数上的 t1 运行，与网格的 clip 单元格配对，其 eps 在运行之前登记）。
+  z 损失试点（主张 26）在 2026-11-27 未过门；其代码已删除（git 历史；记录在修复轮的门里），更长的 z 损失运行是一道练习。
+  在参考运行待定时，每一项都在打印出的标签下显示 T1 配置（T1 运行为此在参考运行训练分数处保留检查点）。
 -->
 
-<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
+<!-- 不渲染；它设定文档字符串（docstring）的 "Defined in" 后缀。 -->
 :label:`sec_lm_reference_model`
 
-## Registries
+## 登记表（Registries）
 
-The hosted inputs and results (d2l-data R2), one entry per upload: the
-t1 runs' log (three seeds) with seed 0's eleven bf16 checkpoints and its
-plateau state (the stand-ins while the reference run is pending). The
-per-domain validation texts (built by `tools/build_pretraining_data.py
---stage domains`) are FineWeb-Edu file 012 by URL host, about 2M R2 tokens
-per domain (FineWeb-Edu: ODC-By 1.0, Hugging Face), and the book's held-out
-sections (CC BY-SA 4.0).
+托管输入与结果（d2l-data R2），每次上传一条：t1 运行的日志（三个随机种子），连同种子 0 的十一个 bf16 检查点及其平台状态（参考运行待定时的替身）。按领域的验证文本（由 `tools/build_pretraining_data.py --stage domains` 构建）是按 URL 主机划分的 FineWeb-Edu 文件 012，每个领域大约 200 万个 R2 词元（FineWeb-Edu：ODC-By 1.0，Hugging Face），以及本书的留出章节（CC BY-SA 4.0）。
 
 ```{.python .input #reference-model-lib-hub}
 %%tab pytorch
@@ -253,7 +216,7 @@ d2l.PRETRAIN_JOBS['eps-headroom'] = (
     'adam_eps_headroom', lambda: dict(lr=1e-3))
 ```
 
-## Presets, Fields and Peaks
+## 预设、字段与峰值（Presets, Fields and Peaks）
 
 ```{.python .input #reference-model-lib-presets}
 %%tab pytorch
@@ -356,7 +319,7 @@ def _train_shards(cfg):
     raise ValueError(f'unknown data {cfg.data!r}')
 ```
 
-## The Run Behind `pretrain`
+## `pretrain` 背后的运行（The Run Behind `pretrain`）
 
 ```{.python .input #reference-model-lib-run}
 %%tab pytorch
@@ -716,7 +679,7 @@ def _val_fn(cfg, batch_size=None, inference=True):
     return val
 ```
 
-## Probes of the Attention Logits
+## 注意力 Logit 的探测（Probes of the Attention Logits）
 
 ```{.python .input #reference-model-lib-probes}
 %%tab pytorch
@@ -775,7 +738,7 @@ def _chunked_logit_stats(q, k, ctx, chunk=512, softcap=None):
     return mx, ent / (B * T)
 ```
 
-## Jobs: `launch_pretrain` and the Throughput Probe
+## 作业：`launch_pretrain` 与吞吐量探测（Jobs: `launch_pretrain` and the Throughput Probe）
 
 ```{.python .input #reference-model-lib-launch}
 %%tab pytorch
@@ -973,7 +936,7 @@ def _probe_io(cfg, tmp, device):
                 ckpt_bf16_s=t_bf16, state_s=t_state)
 ```
 
-## Reading Committed Checkpoints
+## 读取已提交检查点（Reading Committed Checkpoints）
 
 ```{.python .input #reference-model-lib-load}
 %%tab pytorch
@@ -1100,12 +1063,9 @@ def packed_to_hf(model):
     return hf.to(next(model.parameters()).dtype).eval()
 ```
 
-## The Section's Measurements
+## 本节的测量（The Section's Measurements）
 
-Validation loss and bits per byte, the run-log dashboard, the checkpoint
-evaluations (E1), the instability arms and the spike protocol: the drivers
-behind the page's one-line calls. Each decides between computing and
-loading through `d2l._pretrain_result` (`data-path-lib.md`).
+验证损失（validation loss）与每字节比特（bits per byte）、运行日志仪表盘、检查点评测（E1）、不稳定性实验臂与尖峰协议：页面上一行调用背后的驱动。各自经由 `d2l._pretrain_result`（`data-path-lib.md`）在计算与加载之间做决定。
 
 ```{.python .input #reference-model-lib-val-bpb}
 %%tab pytorch

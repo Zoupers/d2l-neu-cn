@@ -1,42 +1,13 @@
-# Score Matching and Diffusion Models
+# 得分匹配与扩散模型（Score Matching and Diffusion Models）
 :label:`sec_mdl-score-matching-diffusion-flow`
 
-We know how to turn Gaussian noise into data: integrate the reverse-time SDE
-or the probability-flow ODE. Both ask for one thing in return, the score
-$\nabla\log p_t$ of the noised data at every point they visit. For the
-two-mode mixture of the previous section a formula supplied it. Images come
-with samples and no formula. Here the samples are 4,096 draws from that
-mixture, standing in for a training set of images. We have to learn a field
-that we cannot evaluate at even a single point.
+我们知道怎样把高斯噪声变成数据：积分逆向时间随机微分方程（reverse-time SDE），或积分概率流常微分方程（probability-flow ODE）。二者都只要一样东西作为回报，即它们访问的每一点上含噪数据的得分（score）$\nabla\log p_t$。对上一节的双模态混合，一个公式提供了它。图像带来样本，却没有公式。这里的样本是从那个混合抽出的 $4{,}096$ 次，代替一个图像训练集（training set）。我们必须学习一个场，而我们甚至不能在单独一点上求值它。
 
-Fitting a density by maximum likelihood and differentiating it does not help,
-because a flexible density, the exponential of a network's output, needs a
-normalizing constant, an integral over all of space. Aapo Hyvärinen observed
-in 2005 that the score needs no normalizer, and that an integration by parts
-removes the unknown data score from the objective :cite:`Hyvarinen.2005`.
-Pascal Vincent noticed something simpler still :cite:`Vincent.2011`. The
-score of noised data is the average, over the clean points that could have
-produced a noisy point, of the direction back to the clean point. That
-direction is known for every training pair, so ordinary least squares learns
-the score from samples alone.
+用最大似然（maximum likelihood）拟合密度再对它求导帮不上忙，因为一个灵活的密度——网络输出的指数——需要一个归一化常数（normalizing constant），即对整个空间的积分。Aapo Hyvärinen 在 2005 年观察到，得分不需要归一化子，并且一次分部积分（integration by parts）把未知的数据得分从目标里去掉 :cite:`Hyvarinen.2005`。Pascal Vincent 注意到更简单的一件事 :cite:`Vincent.2011`。含噪数据的得分，是对可能产生一个含噪点的干净点取平均后、指向那个干净点的方向。那个方向对每一个训练对都已知，因此普通最小二乘（least squares）只凭样本就能学到得分。
 
-Diffusion models are trained this way: their standard loss, "predict the
-noise you added", is this regression with a particular weighting. Their two
-best-known samplers, DDPM and DDIM, bring no new equations either: each
-discretizes one we already have. A one-dimensional Gaussian turns each claim
-into a number we can check by hand before the mixture tests it.
+扩散模型（diffusion model）就是这样训练的：它们的标准损失（loss）——“预测你加上的噪声”——就是这一回归，带有一种特定的加权。它们两个最知名的采样器（sampler），DDPM 与 DDIM，也不带来新方程：每一个都离散化我们已经有的一个方程。一维高斯把每一条断言变成一个我们可以在混合检验它之前用手核对的数。
 
-No network is trained in this section. We learn the score at one noise level
-by least squares, with a model small enough to be solved exactly. The
-samplers are then analyzed on the exact score of the mixture, so that each
-error we measure is the sampler's own: first at a single noise level, which
-turns out not to be enough, then at all levels at once. Once, near the end,
-a sampler runs on scores fitted by least squares at every level. Networks
-and their errors are the business of :numref:`chap_diffusion`, which builds
-on three results from here: Vincent's theorem, the identification of DDPM
-with the variance-preserving SDE of :numref:`sec_mdl-sdes`, and that of DDIM
-with Euler's method. The proof of Hyvärinen's identity and the subsection on
-guidance can be skipped on a first reading.
+本节不训练任何网络。我们用最小二乘在一个噪声水平（noise level）上学得分，所用模型小到可以精确求解。然后在混合的精确得分上分析采样器，使得我们测量的每一个误差都是采样器自己的：先在单个噪声水平上，结果证明这不够，然后在所有水平上同时。有一次，靠近末尾，一个采样器跑在每一水平上由最小二乘拟合的得分上。网络及其误差是 :numref:`chap_diffusion` 的事，那一章建立在这里的三个结果上：Vincent 定理，DDPM 与 :numref:`sec_mdl-sdes` 的方差保持（variance-preserving）随机微分方程的等同，以及 DDIM 与 Euler 法的等同。Hyvärinen 恒等式的证明以及关于引导（guidance）的小节，第一遍阅读可以跳过。
 
 ```{.python .input #score-matching-diffusion-flow-imports}
 #@tab mxnet
@@ -77,32 +48,23 @@ import optax
 from d2l import jax as d2l
 ```
 
-## Learning the Score
+## 学习得分（Learning the Score）
 :label:`sec_mdl-score-matching`
 
-We want a vector field $\mathbf{s}_{\boldsymbol{\theta}}$, in practice a
-network with $d$ inputs and $d$ outputs, that approximates the score of the
-data, and we can only draw samples. The first task is an objective that
-compares the model with the true field and that we can evaluate from
-samples.
+我们想要一个向量场（vector field）$\mathbf{s}_{\boldsymbol{\theta}}$，实践中是一个有 $d$ 个输入与 $d$ 个输出的网络，它逼近数据的得分，而我们只能抽取样本。第一项任务是一个把模型与真实场比较、并且我们能从样本求值的目标。
 
-### A Normalizer-Free Objective
+### 无需归一化子的目标（A Normalizer-Free Objective）
 
-A neural network defines a density most flexibly through an energy: an
-*energy-based model* is
-$p_{\boldsymbol{\theta}}(\mathbf{x}) = e^{-E_{\boldsymbol{\theta}}(\mathbf{x})}/Z_{\boldsymbol{\theta}}$
-with a network $E_{\boldsymbol{\theta}}$ and the normalizer
+神经网络最灵活地通过能量定义密度：*基于能量的模型*（energy-based model）是
+$p_{\boldsymbol{\theta}}(\mathbf{x}) = e^{-E_{\boldsymbol{\theta}}(\mathbf{x})}/Z_{\boldsymbol{\theta}}$，
+带有网络 $E_{\boldsymbol{\theta}}$ 与归一化子
 $Z_{\boldsymbol{\theta}} = \int e^{-E_{\boldsymbol{\theta}}(\mathbf{x})}\, d\mathbf{x}$
-:cite:`LeCun.Chopra.Hadsell.ea.2006`. Maximum likelihood needs
-$\nabla_{\boldsymbol{\theta}} \log Z_{\boldsymbol{\theta}}$, a
-$d$-dimensional integral that changes with every update of
-$\boldsymbol{\theta}$. The score in $\mathbf{x}$ does not see it:
-$Z_{\boldsymbol{\theta}}$ is a constant in $\mathbf{x}$, so
-$\nabla_{\mathbf{x}} \log p_{\boldsymbol{\theta}} = -\nabla_{\mathbf{x}} E_{\boldsymbol{\theta}}$.
+:cite:`LeCun.Chopra.Hadsell.ea.2006`。最大似然需要
+$\nabla_{\boldsymbol{\theta}} \log Z_{\boldsymbol{\theta}}$，一个随 $\boldsymbol{\theta}$ 每一次更新而改变的 $d$ 维积分。关于 $\mathbf{x}$ 的得分看不见它：
+$Z_{\boldsymbol{\theta}}$ 关于 $\mathbf{x}$ 是常数，因此
+$\nabla_{\mathbf{x}} \log p_{\boldsymbol{\theta}} = -\nabla_{\mathbf{x}} E_{\boldsymbol{\theta}}$。
 
-So we compare fields instead of densities. With $\nabla\log p$ the score of
-the data, the **explicit score-matching** objective is the mean squared distance
-between the two fields, weighted by where the data are:
+因此我们比较场而不是密度。以 $\nabla\log p$ 为数据的得分，**显式得分匹配**（explicit score matching）目标是两个场之间的均方距离，按数据所在之处加权：
 
 $$
 J_{\mathrm{ESM}}(\boldsymbol{\theta})
@@ -111,20 +73,9 @@ J_{\mathrm{ESM}}(\boldsymbol{\theta})
 $$
 :eqlabel:`eq_mdl-esm-objective`
 
-It is zero exactly when the model field equals the data score wherever the
-data have mass. When $\mathbf{s}_{\boldsymbol{\theta}}$ is the score of a
-density $q$, this is the Fisher divergence of
-:numref:`sec_mdl-fisher-divergence`, which also discusses what such a
-divergence can and cannot see. Here $\mathbf{s}_{\boldsymbol{\theta}}$ may
-be any vector field, because a network with $d$ outputs need not be the
-gradient of anything. The objective has removed the normalizer, but it still
-contains $\nabla \log p$, the one field we do not know. Hyvärinen's
-integration by parts removes it.
+它恰好在模型场等于数据有质量之处的数据得分时为零。当 $\mathbf{s}_{\boldsymbol{\theta}}$ 是密度 $q$ 的得分时，这就是 :numref:`sec_mdl-fisher-divergence` 的费舍尔散度（Fisher divergence），那里也讨论这样的散度能看见什么、不能看见什么。这里 $\mathbf{s}_{\boldsymbol{\theta}}$ 可以是任何向量场，因为有 $d$ 个输出的网络不必是任何东西的梯度。目标已经去掉归一化子，但它仍含有 $\nabla \log p$，那个我们不知道的场。Hyvärinen 的分部积分把它去掉。
 
-**Proposition (Hyvärinen's identity).** *Let $p$ be a smooth positive density
-and $\mathbf{s}_{\boldsymbol{\theta}}$ a smooth vector field, with
-$p(\mathbf{x})\, \mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}) \to \mathbf{0}$
-as $\|\mathbf{x}\| \to \infty$ and all the expectations below finite. Then*
+**命题（Hyvärinen 恒等式）。** *设 $p$ 是光滑正密度，$\mathbf{s}_{\boldsymbol{\theta}}$ 是光滑向量场，并且当 $\|\mathbf{x}\| \to \infty$ 时 $p(\mathbf{x})\, \mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}) \to \mathbf{0}$，下面所有期望有限。则*
 
 $$
 J_{\mathrm{ESM}}(\boldsymbol{\theta})
@@ -134,15 +85,9 @@ J_{\mathrm{ESM}}(\boldsymbol{\theta})
 $$
 :eqlabel:`eq_mdl-hyvarinen`
 
-*where $\nabla \cdot \mathbf{s}_{\boldsymbol{\theta}} = \sum_i \partial s_i / \partial x_i$
-is the divergence and $C = \tfrac12\mathbb{E}_p\|\nabla\log p\|^2$ does not
-depend on $\boldsymbol{\theta}$.*
+*其中 $\nabla \cdot \mathbf{s}_{\boldsymbol{\theta}} = \sum_i \partial s_i / \partial x_i$ 是散度（divergence），并且 $C = \tfrac12\mathbb{E}_p\|\nabla\log p\|^2$ 不依赖于 $\boldsymbol{\theta}$。*
 
-**Proof.** Expand the square in :eqref:`eq_mdl-esm-objective`. The term
-$\tfrac12 \mathbb{E}\|\nabla \log p\|^2$ is the constant $C$, the term
-$\tfrac12 \mathbb{E}\|\mathbf{s}_{\boldsymbol{\theta}}\|^2$ appears unchanged
-in :eqref:`eq_mdl-hyvarinen`, and it remains to transform the cross term. In
-one dimension,
+**证明。** 展开 :eqref:`eq_mdl-esm-objective` 中的平方。项 $\tfrac12 \mathbb{E}\|\nabla \log p\|^2$ 是常数 $C$，项 $\tfrac12 \mathbb{E}\|\mathbf{s}_{\boldsymbol{\theta}}\|^2$ 原样出现在 :eqref:`eq_mdl-hyvarinen` 中，剩下的是变换交叉项。在一维，
 
 $$
 -\mathbb{E}_{x \sim p}\left[ s_{\boldsymbol{\theta}}(x)\, (\log p)'(x) \right]
@@ -150,40 +95,13 @@ $$
 = -\int s_{\boldsymbol{\theta}}(x)\, p'(x)\, dx,
 $$
 
-and integrating by parts with the boundary term
-$\left[ s_{\boldsymbol{\theta}} \, p \right]_{-\infty}^{\infty} = 0$ leaves
-$+\int s_{\boldsymbol{\theta}}'(x)\, p(x)\, dx = \mathbb{E}_p[s_{\boldsymbol{\theta}}']$.
-This is Stein's identity
-$\mathbb{E}_p[s_{\boldsymbol{\theta}}' + s_{\boldsymbol{\theta}}\, (\log p)'] = 0$
-of :numref:`sec_mdl-stein-discrepancy`: the derivative has moved from the
-unknown density onto the model. In $d$ dimensions, apply the same step to each
-coordinate $i$, with $s_i$ in place of $s_{\boldsymbol{\theta}}$ and
-$\partial_i p$ in place of $p'$, integrating over $x_i$ first; Fubini's
-theorem allows this under the stated integrability. Summed over $i$, the
-cross term becomes
-$\mathbb{E}_p[\sum_i \partial_i s_i] = \mathbb{E}_p[\nabla \cdot \mathbf{s}_{\boldsymbol{\theta}}]$.
-$\blacksquare$
+并且用边界项 $\left[ s_{\boldsymbol{\theta}} \, p \right]_{-\infty}^{\infty} = 0$ 分部积分，留下 $+\int s_{\boldsymbol{\theta}}'(x)\, p(x)\, dx = \mathbb{E}_p[s_{\boldsymbol{\theta}}']$。这是 :numref:`sec_mdl-stein-discrepancy` 的 Stein 恒等式 $\mathbb{E}_p[s_{\boldsymbol{\theta}}' + s_{\boldsymbol{\theta}}\, (\log p)'] = 0$：导数已经从未知密度移到模型上。在 $d$ 维，对每一个坐标 $i$ 应用同一步，用 $s_i$ 代替 $s_{\boldsymbol{\theta}}$、用 $\partial_i p$ 代替 $p'$，先对 $x_i$ 积分；Fubini 定理在所述可积性下允许这样做。对 $i$ 求和，交叉项变成 $\mathbb{E}_p[\sum_i \partial_i s_i] = \mathbb{E}_p[\nabla \cdot \mathbf{s}_{\boldsymbol{\theta}}]$。$\blacksquare$
 
-Every term on the right of :eqref:`eq_mdl-hyvarinen` is an expectation under
-$p$ of something we can evaluate for a given model, so a sample average
-estimates it, with no $Z_{\boldsymbol{\theta}}$ and no $\nabla \log p$. The
-right-hand side is called **implicit score matching**.
+:eqref:`eq_mdl-hyvarinen` 右边的每一项都是 $p$ 下某个我们对给定模型可以求值的量的期望，因此样本平均估计它，没有 $Z_{\boldsymbol{\theta}}$，也没有 $\nabla \log p$。右边叫做**隐式得分匹配**（implicit score matching）。
 
-A Gaussian shows that the identity works. Let the data be
-$x \sim \mathcal{N}(0, v)$, whose score is $-x/v$, and take the
-one-parameter model $s_w(x) = -x/w$. Then
-$\tfrac12 s_w^2 + s_w' = x^2/(2w^2) - 1/w$, so the implicit objective is
-$J(w) = v/(2w^2) - 1/w$. Its derivative $-v/w^3 + 1/w^2$ vanishes at $w = v$:
-the objective never saw the data score and still returns the variance. The
-constant agrees as well. At the minimum $J(v) = -1/(2v)$, and
-$C = \tfrac12\mathbb{E}[x^2/v^2] = 1/(2v)$, so the explicit objective is
-$J(v) + C = 0$ there, as it must be when the model matches the data.
+一个高斯表明恒等式有效。设数据为 $x \sim \mathcal{N}(0, v)$，其得分是 $-x/v$，并取单参数模型 $s_w(x) = -x/w$。则 $\tfrac12 s_w^2 + s_w' = x^2/(2w^2) - 1/w$，因此隐式目标是 $J(w) = v/(2w^2) - 1/w$。它的导数 $-v/w^3 + 1/w^2$ 在 $w = v$ 处消失：目标从未看见数据得分，仍返回方差。常数也一致。在极小值处 $J(v) = -1/(2v)$，并且 $C = \tfrac12\mathbb{E}[x^2/v^2] = 1/(2v)$，因此显式目标在那里是 $J(v) + C = 0$，正如模型匹配数据时必须的那样。
 
-In practice the expectation is a sample average. Let us replace $v$ in
-$J$ by the mean of $x^2$ over 10,000 draws from $\mathcal{N}(0, 2)$ and
-minimize over a grid of $w$. The minimizer is then that sample mean, whose
-standard error is $v\sqrt{2/10^4} \approx 0.03$, so we should see $2$ give
-or take a few hundredths.
+实践中期望是样本平均。让我们把 $J$ 中的 $v$ 换成从 $\mathcal{N}(0, 2)$ 的 $10{,}000$ 次抽取上 $x^2$ 的均值，并在 $w$ 的网格上极小化。极小化点于是是那个样本均值，其标准误差是 $v\sqrt{2/10^4} \approx 0.03$，因此我们应当看见 $2$，上下差百分之几。
 
 ```{.python .input #mdl-score-matching-diffusion-flow-a-normalizer-free-objective}
 rng = np.random.default_rng()
@@ -194,30 +112,14 @@ J_ism = (x**2).mean() / (2 * w**2) - 1 / w    # E[s_w^2 / 2 + s_w']
 print(f'implicit score matching picks w = {w[J_ism.argmin()]:.2f}  (v = {v})')
 ```
 
-We do. The two terms of :eqref:`eq_mdl-hyvarinen` pull against each
-other, and the Gaussian shows how. The divergence term $-1/w$ rewards a
-field that points inward at the samples, a sink where the data are, and
-rewards it more the steeper the sink. The squared norm $x^2/(2w^2)$ stops the
-field from growing without bound. The balance sits at the true variance.
+我们确实看见了。:eqref:`eq_mdl-hyvarinen` 的两项互相拉扯，而高斯显示怎样。散度项 $-1/w$ 奖励一个在样本处指向内侧的场，即数据所在之处的一个汇，并且汇越陡奖励越多。平方范数 $x^2/(2w^2)$ 阻止场无界增长。平衡坐在真实方差处。
 
-Implicit score matching has two limits. The proof needs the boundary term to
-vanish. For data on a bounded interval it does not, and the implicit
-objective then picks the wrong field. The second
-limit is cost. The divergence is the trace of the Jacobian,
-$\nabla \cdot \mathbf{s}_{\boldsymbol{\theta}} = \operatorname{tr}\, (\partial \mathbf{s}_{\boldsymbol{\theta}} / \partial \mathbf{x})$.
-Computing it exactly takes one reverse-mode pass per row of the Jacobian, $d$
-passes in all, and $d$ is in the millions for images. Hutchinson's estimator
-(:numref:`sec_mdl-continuous-normalizing-flows`) replaces the trace by one
-vector-Jacobian product per random direction, but it adds variance.
-Denoising score matching avoids the trace altogether.
+隐式得分匹配有两个极限。证明需要边界项消失。对有界区间上的数据它不消失，隐式目标于是挑出错误的场。第二个极限是代价。散度是雅可比矩阵（Jacobian）的迹（trace），$\nabla \cdot \mathbf{s}_{\boldsymbol{\theta}} = \operatorname{tr}\, (\partial \mathbf{s}_{\boldsymbol{\theta}} / \partial \mathbf{x})$。精确计算它，雅可比矩阵每一行需要一次反向模式传播，总共 $d$ 次，而对图像 $d$ 以百万计。Hutchinson 估计器（Hutchinson's estimator）（:numref:`sec_mdl-continuous-normalizing-flows`）用每个随机方向一次向量–雅可比积（vector–Jacobian product）替换迹，但它加上方差。去噪得分匹配完全避开迹。
 
-### Denoising Score Matching
+### 去噪得分匹配（Denoising Score Matching）
 :label:`sec_mdl-denoising-score-matching`
 
-We want an objective without the trace, and we want the score where a sampler
-will need it, which includes points near but not on the data. Matching the
-score of *noised* data meets both requirements. Perturb each sample with
-Gaussian noise of scale $\sigma$:
+我们想要一个没有迹的目标，并且我们想要采样器将需要它的地方的得分，其中包括靠近数据但不在数据上的点。匹配*含噪*数据的得分同时满足这两项要求。用尺度 $\sigma$ 的高斯噪声扰动每一个样本：
 
 $$
 \begin{aligned}
@@ -227,11 +129,7 @@ p_\sigma(\tilde{\mathbf{x}} \mid \mathbf{x}) &= \mathcal{N}(\tilde{\mathbf{x}};\
 \end{aligned}
 $$
 
-The noised marginal
-$p_\sigma(\tilde{\mathbf{x}}) = \int p_\sigma(\tilde{\mathbf{x}} \mid \mathbf{x})\, p(\mathbf{x})\, d\mathbf{x}$
-is the data density blurred by a Gaussian, and it approaches $p$ as $\sigma$
-shrinks. Its score is as unknown as the data score. The score of the
-*conditional*, however, follows from the logarithm of a Gaussian density:
+含噪边缘 $p_\sigma(\tilde{\mathbf{x}}) = \int p_\sigma(\tilde{\mathbf{x}} \mid \mathbf{x})\, p(\mathbf{x})\, d\mathbf{x}$ 是被高斯模糊的数据密度，并且当 $\sigma$ 收缩时它趋近 $p$。它的得分与数据得分一样未知。然而*条件*的得分由高斯密度的对数得出：
 
 $$
 \nabla_{\tilde{\mathbf{x}}} \log p_\sigma(\tilde{\mathbf{x}} \mid \mathbf{x})
@@ -240,9 +138,7 @@ $$
 $$
 :eqlabel:`eq_mdl-dsm-target`
 
-This vector points from the noisy observation back to the clean sample that
-produced it, and we know it for every pair we generate. **Denoising score
-matching** (DSM) uses it as a regression target:
+这个向量从含噪观测指向产生它的干净样本，并且对我们生成的每一对它都已知。**去噪得分匹配**（denoising score matching, DSM）用它作为回归目标：
 
 $$
 \begin{aligned}
@@ -254,17 +150,9 @@ J_{\mathrm{DSM}}(\boldsymbol{\theta})
 $$
 :eqlabel:`eq_mdl-dsm-loss`
 
-The loss asks the network to predict, from the noisy point alone, the
-direction back to a clean point that it cannot see. The target depends on the
-clean point, while the score we want depends only on the noisy one. Least
-squares connects the two, because it fits the target's conditional mean. The
-following lemma states that fact. It is elementary, and this section and the
-next both rest on it; the next applies it to a velocity.
+损失要求网络只从含噪点预测回到一个它看不见的干净点的方向。目标依赖于干净点，而我们想要的得分只依赖于含噪点。最小二乘把二者连起来，因为它拟合目标的条件均值。下面的引理陈述这一事实。它是初等的，本节与下一节都建立在它之上；下一节把它用到速度上。
 
-**Lemma (regression to the conditional mean).** *Let $(X, Y)$ be jointly
-distributed with $\mathbb{E}\|Y\|^2 < \infty$, and let
-$\mathbf{m}(X) = \mathbb{E}[Y \mid X]$. Then for every measurable
-$\mathbf{v}$ with $\mathbb{E}\|\mathbf{v}(X)\|^2 < \infty$,*
+**引理（向条件均值的回归）。** *设 $(X, Y)$ 联合分布且 $\mathbb{E}\|Y\|^2 < \infty$，并设 $\mathbf{m}(X) = \mathbb{E}[Y \mid X]$。则对每一个满足 $\mathbb{E}\|\mathbf{v}(X)\|^2 < \infty$ 的可测 $\mathbf{v}$，*
 
 $$
 \mathbb{E} \left\| \mathbf{v}(X) - Y \right\|^2
@@ -273,23 +161,11 @@ $$
 $$
 :eqlabel:`eq_mdl-regression-lemma`
 
-*The second term does not involve $\mathbf{v}$: minimizing a least-squares
-loss against the noisy target $Y$ is the same problem as minimizing it
-against the conditional mean $\mathbf{m}(X)$, up to an additive constant.*
+*第二项不涉及 $\mathbf{v}$：对照含噪目标 $Y$ 极小化最小二乘损失，与对照条件均值 $\mathbf{m}(X)$ 极小化它是同一问题，只差一个加性常数。*
 
-**Proof.** Insert $\pm\mathbf{m}(X)$ and expand. The cross term is
-$2\, \mathbb{E}\left[ (\mathbf{v}(X) - \mathbf{m}(X))^\top (\mathbf{m}(X) - Y) \right]$.
-By the tower rule $\mathbb{E}[Z] = \mathbb{E}[\mathbb{E}[Z \mid X]]$
-(:numref:`sec_mdl-joint-distributions`) we may first average over $Y$ with $X$
-fixed, and $\mathbb{E}[\mathbf{m}(X) - Y \mid X] = \mathbf{0}$ makes the cross
-term vanish. $\blacksquare$
+**证明。** 插入 $\pm\mathbf{m}(X)$ 并展开。交叉项是 $2\, \mathbb{E}\left[ (\mathbf{v}(X) - \mathbf{m}(X))^\top (\mathbf{m}(X) - Y) \right]$。由塔式法则（tower rule）$\mathbb{E}[Z] = \mathbb{E}[\mathbb{E}[Z \mid X]]$（:numref:`sec_mdl-joint-distributions`），我们可以先在 $X$ 固定时对 $Y$ 取平均，而 $\mathbb{E}[\mathbf{m}(X) - Y \mid X] = \mathbf{0}$ 使交叉项消失。$\blacksquare$
 
-**Proposition (Vincent's theorem).** *Let the noising kernel
-$p_\sigma(\tilde{\mathbf{x}} \mid \mathbf{x})$ be differentiable in
-$\tilde{\mathbf{x}}$, with gradient and integral over $\mathbf{x}$
-interchangeable (both hold for the Gaussian kernel), and let the DSM target
-and $\mathbf{s}_{\boldsymbol{\theta}}(\tilde{\mathbf{x}})$ have finite second
-moments. Then*
+**命题（Vincent 定理）。** *设加噪核 $p_\sigma(\tilde{\mathbf{x}} \mid \mathbf{x})$ 关于 $\tilde{\mathbf{x}}$ 可微，并且梯度与对 $\mathbf{x}$ 的积分可交换（对高斯核二者都成立），并设 DSM 目标与 $\mathbf{s}_{\boldsymbol{\theta}}(\tilde{\mathbf{x}})$ 有有限二阶矩。则*
 
 $$
 J_{\mathrm{DSM}}(\boldsymbol{\theta})
@@ -297,17 +173,9 @@ J_{\mathrm{DSM}}(\boldsymbol{\theta})
 \left[\, \left\| \mathbf{s}_{\boldsymbol{\theta}}(\tilde{\mathbf{x}}) - \nabla \log p_\sigma(\tilde{\mathbf{x}}) \right\|^2 \right] + C,
 $$
 
-*with $C$ independent of $\boldsymbol{\theta}$. The right-hand side is the
-explicit objective :eqref:`eq_mdl-esm-objective` for $p_\sigma$, so denoising
-and explicit score matching on the noised data have the same minimizers and
-the same gradients.*
+*其中 $C$ 不依赖于 $\boldsymbol{\theta}$。右边是 $p_\sigma$ 的显式目标 :eqref:`eq_mdl-esm-objective`，因此含噪数据上的去噪与显式得分匹配有相同的极小化点与相同的梯度。*
 
-**Proof.** Apply the lemma with $X = \tilde{\mathbf{x}}$ and
-$Y = \nabla_{\tilde{\mathbf{x}}} \log p_\sigma(\tilde{\mathbf{x}} \mid \mathbf{x})$.
-It remains to identify the conditional mean of $Y$, and the identification
-is the content of the theorem: *the marginal score is the posterior mean of
-the conditional scores*. Writing the posterior $p(\mathbf{x} \mid \tilde{\mathbf{x}})$ by
-Bayes' rule and then exchanging gradient and integral,
+**证明。** 用 $X = \tilde{\mathbf{x}}$ 与 $Y = \nabla_{\tilde{\mathbf{x}}} \log p_\sigma(\tilde{\mathbf{x}} \mid \mathbf{x})$ 应用引理。剩下的是识别 $Y$ 的条件均值，而这一识别就是定理的内容：*边缘得分是条件得分的后验均值*。用贝叶斯法则写出后验 $p(\mathbf{x} \mid \tilde{\mathbf{x}})$，再交换梯度与积分，
 
 $$
 \begin{aligned}
@@ -321,44 +189,15 @@ $$
 
 $\blacksquare$
 
-The proof used no property of the Gaussian beyond differentiability, and
-none of the data distribution: for a finite training set the integral is a
-sum, and the theorem returns the score of the blurred training set. That has
-a sobering consequence. A network that reached the minimum at every noise
-level, and a sampler that followed its score without error, would return the
-training points and nothing else (Exercise
-:exref:`ex_mdl-score-matching-diffusion-flow-bayes-risk-floor` takes the
-limit $\sigma\to0$). A model that produces new samples therefore owes them
-to a regression that stops short of its minimum, not to the objective;
-:numref:`sec_diffusion-further-reading` lists what is known about when it
-does. Gaussian
-noise is chosen because its conditional score :eqref:`eq_mdl-dsm-target` is
-the noise itself, scaled by $-1/\sigma$. Predicting the score and predicting
-the noise $\boldsymbol{\epsilon}$ are therefore the same task, and a network
-$\boldsymbol{\epsilon}_{\boldsymbol{\theta}}$ that predicts the noise defines
-the score model $\mathbf{s}_{\boldsymbol{\theta}} = -\boldsymbol{\epsilon}_{\boldsymbol{\theta}}/\sigma$.
-This *noise-prediction* form is the one diffusion models use.
+证明除可微性外没有用到高斯的任何性质，也没有用到数据分布的任何性质：对有限训练集，积分是求和，定理返回模糊后训练集的得分。这有一个令人清醒的后果。一个在每一个噪声水平都到达极小值的网络，以及一个无误差跟随其得分的采样器，会返回训练点而别无其他（练习 :exref:`ex_mdl-score-matching-diffusion-flow-bayes-risk-floor` 取极限 $\sigma\to0$）。因此一个产生新样本的模型把它们归功于停在其极小值之前的回归，而不是归功于目标；:numref:`sec_diffusion-further-reading` 列出关于它何时如此的已知结果。选择高斯噪声，是因为它的条件得分 :eqref:`eq_mdl-dsm-target` 就是噪声本身，乘以 $-1/\sigma$。因此预测得分与预测噪声 $\boldsymbol{\epsilon}$ 是同一任务，而预测噪声的网络 $\boldsymbol{\epsilon}_{\boldsymbol{\theta}}$ 定义得分模型 $\mathbf{s}_{\boldsymbol{\theta}} = -\boldsymbol{\epsilon}_{\boldsymbol{\theta}}/\sigma$。这一*噪声预测*（noise-prediction）形式是扩散模型所用的形式。
 
-**Example: the Gaussian.** Let the data be $x \sim \mathcal{N}(0, v)$
-again, noised at level $\sigma$. The noised marginal is
-$p_\sigma = \mathcal{N}(0, v + \sigma^2)$, with score
-$-\tilde x/(v + \sigma^2)$. Bayes' rule for two Gaussians gives the posterior
-of the clean point,
+**例子：高斯。** 设数据再次为 $x \sim \mathcal{N}(0, v)$，在水平 $\sigma$ 加噪。含噪边缘是 $p_\sigma = \mathcal{N}(0, v + \sigma^2)$，得分为 $-\tilde x/(v + \sigma^2)$。两个高斯的贝叶斯法则给出干净点的后验，
 
 $$
 x \mid \tilde x \;\sim\; \mathcal{N}\Big(\frac{v}{v + \sigma^2}\,\tilde x,\ \frac{v \sigma^2}{v + \sigma^2}\Big),
 $$
 
-a shrinkage of the noisy point toward the data mean, with a spread that does
-not depend on $\tilde x$. Every claim of this subsection becomes a formula.
-The conditional mean of the target $Y = (x - \tilde x)/\sigma^2$ is
-$\big(\tfrac{v}{v + \sigma^2} - 1\big)\tilde x/\sigma^2 = -\tilde x/(v + \sigma^2)$,
-the marginal score, as Vincent's theorem says. The best possible mean squared
-error, the second term of :eqref:`eq_mdl-regression-lemma`, is the posterior
-variance of the target, $\textrm{Var}(x \mid \tilde x)/\sigma^4 = \tfrac{1}{\sigma^2} - \tfrac{1}{v + \sigma^2}$.
-With $v = 1$ and $\sigma = 0.5$ the floor is $4 - 0.8 = 3.2$, and the posterior
-mean of the clean point is $0.8\,\tilde x$. A Monte Carlo run on 100,000
-pairs checks both numbers.
+即含噪点朝数据均值的一次收缩，其散布不依赖于 $\tilde x$。本小节的每一条断言都变成一个公式。目标 $Y = (x - \tilde x)/\sigma^2$ 的条件均值是 $\big(\tfrac{v}{v + \sigma^2} - 1\big)\tilde x/\sigma^2 = -\tilde x/(v + \sigma^2)$，即边缘得分，正如 Vincent 定理所说。最好可能的均方误差，即 :eqref:`eq_mdl-regression-lemma` 的第二项，是目标的后验方差，$\textrm{Var}(x \mid \tilde x)/\sigma^4 = \tfrac{1}{\sigma^2} - \tfrac{1}{v + \sigma^2}$。取 $v = 1$ 与 $\sigma = 0.5$，地板是 $4 - 0.8 = 3.2$，干净点的后验均值是 $0.8\,\tilde x$。在 $100{,}000$ 对上的一次蒙特卡洛（Monte Carlo）运行核对这两个数。
 
 ```{.python .input #mdl-score-matching-diffusion-flow-denoising-score-matching}
 x, eps = rng.standard_normal((2, 100000))             # v = 1
@@ -368,41 +207,21 @@ print(f'mean squared error of the conditional mean -xt/1.25: {((y + xt / 1.25)**
 print(f'least-squares slope of x on xt: {(xt * x).mean() / (xt**2).mean():.3f}  (0.8)')
 ```
 
-The best regression function has mean squared error $3.2$ on the targets,
-not $0$, because many clean points explain one noisy point and the regression
-can only return their average. Here a loss of $3.2$ is a perfect fit, and a
-loss of zero is impossible. The slope $0.80$ is the shrinkage factor
-$v/(v+\sigma^2)$. Neither observation is special to the Gaussian.
+最好的回归函数在目标上有均方误差 $3.2$，而不是 $0$，因为许多干净点解释一个含噪点，而回归只能返回它们的平均。这里损失 $3.2$ 是完美拟合，损失为零不可能。斜率 $0.80$ 是收缩因子 $v/(v+\sigma^2)$。两项观察都不是高斯特有的。
 
-The slope is an instance of *Tweedie's formula*, which Robbins published
-and credited to Tweedie :cite:`Robbins.1956,Efron.2011`.
-Rearranging Vincent's identity
-$\mathbb{E}[(\mathbf{x} - \tilde{\mathbf{x}})/\sigma^2 \mid \tilde{\mathbf{x}}] = \nabla \log p_\sigma(\tilde{\mathbf{x}})$
-gives
+斜率是 *Tweedie 公式*（Tweedie's formula）的一个实例，Robbins 发表它并把它归功于 Tweedie :cite:`Robbins.1956,Efron.2011`。重排 Vincent 恒等式 $\mathbb{E}[(\mathbf{x} - \tilde{\mathbf{x}})/\sigma^2 \mid \tilde{\mathbf{x}}] = \nabla \log p_\sigma(\tilde{\mathbf{x}})$ 给出
 
 $$
 \mathbb{E}[\mathbf{x} \mid \tilde{\mathbf{x}}] = \tilde{\mathbf{x}} + \sigma^2\, \nabla \log p_\sigma(\tilde{\mathbf{x}}).
 $$
 :eqlabel:`eq_mdl-tweedie`
 
-The best denoiser under squared error moves the noisy point one step of size
-$\sigma^2$ up the score of the noised data (:numref:`fig_mdl-dyn-tweedie`).
-For the Gaussian it reads
-$\tilde x - \sigma^2 \tilde x/(v + \sigma^2) = 0.8\,\tilde x$, the slope
-just measured.
+平方误差下最好的去噪器把含噪点沿含噪数据的得分向上移动大小为 $\sigma^2$ 的一步（:numref:`fig_mdl-dyn-tweedie`）。对高斯它读作 $\tilde x - \sigma^2 \tilde x/(v + \sigma^2) = 0.8\,\tilde x$，即刚才测到的斜率。
 
-![Tweedie's formula for the mixture $\tfrac12\mathcal{N}(-2, 0.5^2) + \tfrac12\mathcal{N}(2, 0.5^2)$ noised at $\sigma = 0.5$. A noisy observation $\tilde{x}$ lies in the low-density valley of the noised density $p_\sigma$. The posterior of the clean point is bimodal but asymmetric, and the step $\tilde{x} + \sigma^2 \nabla \log p_\sigma(\tilde{x})$ lands on its mean $\hat{x}_0 = \mathbb{E}[x \mid \tilde{x}]$, the optimal denoiser.](../img/mdl-dyn-tweedie.svg)
+![混合 $\tfrac12\mathcal{N}(-2, 0.5^2) + \tfrac12\mathcal{N}(2, 0.5^2)$ 在 $\sigma = 0.5$ 加噪后的 Tweedie 公式。含噪观测 $\tilde{x}$ 位于含噪密度 $p_\sigma$ 的低密度谷里。干净点的后验是双模态但不对称的，而一步 $\tilde{x} + \sigma^2 \nabla \log p_\sigma(\tilde{x})$ 落在它的均值 $\hat{x}_0 = \mathbb{E}[x \mid \tilde{x}]$ 上，即最优去噪器。](../img/mdl-dyn-tweedie.svg)
 :label:`fig_mdl-dyn-tweedie`
 
-The floor is general as well. At the optimum the mean squared error
-$2J_{\mathrm{DSM}}$ equals $\mathbb{E}\|Y - \mathbf{m}(X)\|^2$, the average
-posterior variance of the target and the *Bayes risk* of the regression. To
-compute it, apply the lemma :eqref:`eq_mdl-regression-lemma` to the field
-$\mathbf{v} = \mathbf{0}$, which gives
-$\mathbb{E}\|Y\|^2 = \mathbb{E}\|\mathbf{m}(X)\|^2 + \mathbb{E}\|Y - \mathbf{m}(X)\|^2$.
-The target $Y = -\boldsymbol{\epsilon}/\sigma$ has
-$\mathbb{E}\|Y\|^2 = d/\sigma^2$ in $d$ dimensions, and its conditional mean
-is the score, so
+地板也是一般的。在最优处，均方误差 $2J_{\mathrm{DSM}}$ 等于 $\mathbb{E}\|Y - \mathbf{m}(X)\|^2$，即目标的平均后验方差，也是回归的*贝叶斯风险*（Bayes risk）。要计算它，把引理 :eqref:`eq_mdl-regression-lemma` 用到场 $\mathbf{v} = \mathbf{0}$，给出 $\mathbb{E}\|Y\|^2 = \mathbb{E}\|\mathbf{m}(X)\|^2 + \mathbb{E}\|Y - \mathbf{m}(X)\|^2$。目标 $Y = -\boldsymbol{\epsilon}/\sigma$ 在 $d$ 维有 $\mathbb{E}\|Y\|^2 = d/\sigma^2$，并且它的条件均值是得分，因此
 
 $$
 \mathbb{E}\left\| Y - \nabla \log p_\sigma(\tilde{\mathbf{x}}) \right\|^2
@@ -410,25 +229,13 @@ $$
 $$
 :eqlabel:`eq_mdl-dsm-floor`
 
-For the Gaussian this is $\tfrac{1}{\sigma^2} - \tfrac{1}{v + \sigma^2}$
-again. An observed loss also contains the fit's own error, so it should be
-compared with this floor, not with zero.
+对高斯这再次是 $\tfrac{1}{\sigma^2} - \tfrac{1}{v + \sigma^2}$。观察到的损失还含有拟合自己的误差，因此应当对照这一地板而不是对照零来评判。
 
-The floor also says what goes wrong at a very small noise level. For data
-with a smooth density it grows like $d/\sigma^2$ as $\sigma \to 0$. The
-target $-\boldsymbol{\epsilon}/\sigma$ becomes large, while the score it
-averages to keeps a finite mean square. A single small noise level therefore
-gives a poorly conditioned regression, whose targets are mostly noise.
+地板也说出在很小噪声水平上出了什么问题。对有光滑密度的数据，当 $\sigma \to 0$ 时它像 $d/\sigma^2$ 那样增长。目标 $-\boldsymbol{\epsilon}/\sigma$ 变得很大，而它平均到的得分保持有限均方。因此单个小噪声水平给出条件性很差的回归，其目标大多是噪声。
 
-Tweedie's formula says where the best denoiser sends a noisy point.
-Differentiating it once more says how fast that answer changes with the
-noisy point, and this turns out to limit how sharply a noised density can
-curve. We need the bound only once, in the last subsection, where a sampler
-is steered toward a class, but the proof takes a few lines here, while the
-posterior is in front of us.
+Tweedie 公式说出最好的去噪器把含噪点送到哪里。再对它求导一次，说出那个答案随含噪点改变有多快，而这原来限制含噪密度能弯曲得多锐。我们只需要这个界一次，在最后一小节，那里采样器被导向一个类别，但证明在这里只要几行，而后验就在我们面前。
 
-**Proposition (curvature of a noised density).** *For any data distribution
-and any $\sigma > 0$,*
+**命题（含噪密度的曲率）。** *对任何数据分布与任何 $\sigma > 0$，*
 
 $$
 \nabla^2 \log p_\sigma(\tilde{\mathbf{x}})
@@ -436,65 +243,30 @@ $$
 $$
 :eqlabel:`eq_mdl-noised-curvature`
 
-*so no eigenvalue of $-\nabla^2 \log p_\sigma$ exceeds $1/\sigma^2$.*
+*因此 $-\nabla^2 \log p_\sigma$ 的任何特征值（eigenvalue）都不超过 $1/\sigma^2$。*
 
-**Proof.** By Tweedie's formula :eqref:`eq_mdl-tweedie`,
-$\nabla \log p_\sigma(\tilde{\mathbf{x}}) = (\mathbb{E}[\mathbf{x} \mid \tilde{\mathbf{x}}] - \tilde{\mathbf{x}})/\sigma^2$,
-so it remains to differentiate the posterior mean
-$\mathbb{E}[\mathbf{x} \mid \tilde{\mathbf{x}}] = \int \mathbf{x}\, p(\mathbf{x} \mid \tilde{\mathbf{x}})\, d\mathbf{x}$.
-The posterior depends on $\tilde{\mathbf{x}}$ through Bayes' rule, which
-gives
-$\nabla_{\tilde{\mathbf{x}}} \log p(\mathbf{x} \mid \tilde{\mathbf{x}}) = \nabla_{\tilde{\mathbf{x}}} \log p_\sigma(\tilde{\mathbf{x}} \mid \mathbf{x}) - \nabla \log p_\sigma(\tilde{\mathbf{x}}) = (\mathbf{x} - \mathbb{E}[\mathbf{x} \mid \tilde{\mathbf{x}}])/\sigma^2$.
-Differentiating under the integral with
-$\nabla p = p\, \nabla \log p$, the Jacobian of the posterior mean is
+**证明。** 由 Tweedie 公式 :eqref:`eq_mdl-tweedie`，$\nabla \log p_\sigma(\tilde{\mathbf{x}}) = (\mathbb{E}[\mathbf{x} \mid \tilde{\mathbf{x}}] - \tilde{\mathbf{x}})/\sigma^2$，因此剩下的是对后验均值 $\mathbb{E}[\mathbf{x} \mid \tilde{\mathbf{x}}] = \int \mathbf{x}\, p(\mathbf{x} \mid \tilde{\mathbf{x}})\, d\mathbf{x}$ 求导。后验通过贝叶斯法则依赖于 $\tilde{\mathbf{x}}$，这给出 $\nabla_{\tilde{\mathbf{x}}} \log p(\mathbf{x} \mid \tilde{\mathbf{x}}) = \nabla_{\tilde{\mathbf{x}}} \log p_\sigma(\tilde{\mathbf{x}} \mid \mathbf{x}) - \nabla \log p_\sigma(\tilde{\mathbf{x}}) = (\mathbf{x} - \mathbb{E}[\mathbf{x} \mid \tilde{\mathbf{x}}])/\sigma^2$。用 $\nabla p = p\, \nabla \log p$ 在积分号下求导，后验均值的雅可比矩阵是
 
 $$
 \int \mathbf{x}\, \frac{(\mathbf{x} - \mathbb{E}[\mathbf{x} \mid \tilde{\mathbf{x}}])^\top}{\sigma^2}\, p(\mathbf{x} \mid \tilde{\mathbf{x}})\, d\mathbf{x}
 = \frac{1}{\sigma^2}\, \textrm{Cov}\left[ \mathbf{x} \mid \tilde{\mathbf{x}} \right].
 $$
 
-Subtracting the Jacobian $\mathbf{I}$ of $\tilde{\mathbf{x}}$ and dividing
-by $\sigma^2$ gives :eqref:`eq_mdl-noised-curvature`. A covariance is
-positive semidefinite, which gives the bound. $\blacksquare$
+减去 $\tilde{\mathbf{x}}$ 的雅可比矩阵 $\mathbf{I}$ 并除以 $\sigma^2$，给出 :eqref:`eq_mdl-noised-curvature`。协方差是半正定（positive semidefinite）的，这给出界。$\blacksquare$
 
-A noised density cannot curve more sharply than its own noise: none of its
-peaks is narrower than the Gaussian that blurred it. For Gaussian data the
-right-hand side of :eqref:`eq_mdl-noised-curvature` is
-$-\tfrac{1}{\sigma^2} + \tfrac{v}{\sigma^2 (v + \sigma^2)} = -\tfrac{1}{v + \sigma^2}$,
-the curvature of $\log \mathcal{N}(0, v + \sigma^2)$, as it should be.
+含噪密度不能比它自己的噪声弯曲得更锐：它的任何峰都不比模糊它的高斯更窄。对高斯数据，:eqref:`eq_mdl-noised-curvature` 的右边是 $-\tfrac{1}{\sigma^2} + \tfrac{v}{\sigma^2 (v + \sigma^2)} = -\tfrac{1}{v + \sigma^2}$，即 $\log \mathcal{N}(0, v + \sigma^2)$ 的曲率，正如应当的那样。
 
-### A Least-Squares Score in One Dimension
+### 一维中的最小二乘得分（A Least-Squares Score in One Dimension）
 
-The Gaussian has a linear score, which a one-parameter model can represent.
-Does least squares on noisy pairs also recover a curved score? The data are
-the mixture of the previous section,
-$p = \tfrac12 \mathcal{N}(-2, 0.5^2) + \tfrac12 \mathcal{N}(2, 0.5^2)$,
-noised at $\sigma = 0.5$. Noising adds $\sigma^2$ to each component's
-variance, so $p_\sigma$ is again a mixture, with component variance
-$0.25 + 0.25 = 0.5$. As derived in :numref:`sec_mdl-score-function`, a symmetric mixture
-with means $\pm\mu$ and common component variance $v$ has the score
-$(\mu \tanh(\mu x/v) - x)/v$. With $\mu = 2$ and $v = 0.5$ the target curve is
+高斯有线性得分，单参数模型可以表示它。含噪对上的最小二乘也能恢复弯曲的得分吗？数据是上一节的混合，$p = \tfrac12 \mathcal{N}(-2, 0.5^2) + \tfrac12 \mathcal{N}(2, 0.5^2)$，在 $\sigma = 0.5$ 加噪。加噪给每一个分量的方差加上 $\sigma^2$，因此 $p_\sigma$ 再次是混合，分量方差为 $0.25 + 0.25 = 0.5$。如 :numref:`sec_mdl-score-function` 所导出，均值为 $\pm\mu$、共同分量方差为 $v$ 的对称混合有得分 $(\mu \tanh(\mu x/v) - x)/v$。取 $\mu = 2$ 与 $v = 0.5$，目标曲线是
 
 $$
 \nabla \log p_\sigma(\tilde x) = 4 \tanh(4 \tilde x) - 2 \tilde x .
 $$
 
-Near each mode it is close to $-(\tilde x \mp 2)/0.5$, the linear score of
-a single component. Between the modes it rises from about $-2.9$ at
-$\tilde x = -0.45$ to $+2.9$ at $\tilde x = 0.45$, pushing points out of the
-valley.
+在每一个模态附近它接近 $-(\tilde x \mp 2)/0.5$，即单个分量的线性得分。在模态之间它从 $\tilde x = -0.45$ 处的约 $-2.9$ 升到 $\tilde x = 0.45$ 处的 $+2.9$，把点推出谷。
 
-The model is not a network. It is a linear combination of 17 fixed
-features, sixteen Gaussian bumps of width $0.6$ centered on $[-4.5, 4.5]$
-plus the identity $x$. We choose it because fitting the DSM loss
-:eqref:`eq_mdl-dsm-loss` is then ordinary least squares on the pairs
-$(\tilde x, -\epsilon/\sigma)$, which `np.linalg.lstsq` solves exactly: any
-gap between the fit and the score is sampling error, with no optimizer to
-blame. Noise costs nothing to draw, so each of the 4,096 clean points is
-noised four times. We fit the model on these 16,384 pairs, compare it with
-the analytic score, and evaluate both far outside the data, at $x = 8$. The
-printed mean squared errors are $2J_{\mathrm{DSM}}$, the quantity the
-regression lemma splits.
+模型不是网络。它是 $17$ 个固定特征的线性组合，十六个宽度 $0.6$、中心在 $[-4.5, 4.5]$ 上的高斯凸起，加上恒等 $x$。我们选择它，因为拟合 DSM 损失 :eqref:`eq_mdl-dsm-loss` 于是是对 $(\tilde x, -\epsilon/\sigma)$ 的普通最小二乘，`np.linalg.lstsq` 精确求解它：拟合与得分之间的任何间隙都是采样误差，没有优化器可怪。抽取噪声不花代价，因此 $4{,}096$ 个干净点每一个被加噪四次。我们在这 $16{,}384$ 对上拟合模型，把它与解析得分比较，并在远离数据之外、在 $x = 8$ 处求值二者。打印的均方误差是 $2J_{\mathrm{DSM}}$，即回归引理所拆开的那个量。
 
 ```{.python .input #score-matching-diffusion-flow-dsm-train}
 n, sigma = 4096, 0.5
@@ -528,29 +300,9 @@ d2l.plot([xt[:600], grid, grid], [y[:600], 4 * np.tanh(4 * grid) - 2 * grid, s_h
          legend=['pairs', 'score of p_sigma', 'least-squares fit'], figsize=(5.5, 3))
 ```
 
-The plot shows all that the regression sees: a cloud of targets
-$-\epsilon/\sigma$ that spreads over several units at every $\tilde x$.
-Through the cloud runs its conditional mean, the score of $p_\sigma$, and the
-least-squares fit lies on it. The printout follows the regression lemma. The
-population floor :eqref:`eq_mdl-dsm-floor`, here
-$\tfrac{1}{\sigma^2} - \mathbb{E}_{p_\sigma}(\nabla\log p_\sigma)^2$
-computed by quadrature, is $2.11$. It is the mean squared vertical spread of
-the cloud around the curve. The fit and the exact score both print a mean
-squared error within a tenth of this floor, and they agree with each other
-to about a hundredth. Neither need land on $2.11$, because each is an
-average over one sample of pairs, and such an average moves from one sample
-to the next. What separates the fit from the score is the *excess risk*, the
-first term of the lemma. It is around $0.01$, under one percent of the
-floor.
+图显示回归所看见的全部：一团目标 $-\epsilon/\sigma$ 的云，在每一个 $\tilde x$ 上散布若干个单位。穿过云的是它的条件均值，即 $p_\sigma$ 的得分，而最小二乘拟合落在它上面。打印结果跟随回归引理。总体地板 :eqref:`eq_mdl-dsm-floor`，这里是用求积算出的 $\tfrac{1}{\sigma^2} - \mathbb{E}_{p_\sigma}(\nabla\log p_\sigma)^2$，是 $2.11$。它是云绕曲线的均方竖直散布。拟合与精确得分都打印出在这一地板十分之一以内的均方误差，并且它们彼此吻合到约百分之一。二者都不必落在 $2.11$ 上，因为每一个都是对一对样本的平均，而这样的平均从一个样本到下一个会移动。把拟合与得分分开的是*超额风险*（excess risk），引理的第一项。它大约是 $0.01$，不到地板的百分之一。
 
-The last number shows the limit of the method. No noisy pair lands beyond
-$|\tilde x| \approx 5$, so at $x = 8$ the fit is whatever the basis
-extrapolates to. The printed value may fall near the exact $-12$ or far from
-it, and one fit cannot tell us which to expect. Let us therefore repeat the
-experiment twenty times, each time with fresh data and fresh noise. We
-record the exact score's mean squared error, to see how far one sample moves
-it, and the fit at two points: at $x = 1$, on the flank of the right mode,
-where pairs are plentiful, and at $x = 8$, where there are none.
+最后一个数显示方法的极限。没有含噪对落在 $|\tilde x| \approx 5$ 之外，因此在 $x = 8$ 拟合是基外推到的任何值。打印值可能靠近精确的 $-12$，也可能远离它，而一次拟合不能告诉我们该期望哪一种。因此让我们把实验重复二十次，每一次用新鲜数据与新鲜噪声。我们记录精确得分的均方误差，看一个样本把它移动多远，以及拟合在两点的值：在 $x = 1$，右边模态的侧翼，那里对很多；以及在 $x = 8$，那里没有对。
 
 ```{.python .input #mdl-score-matching-diffusion-flow-a-least-squares-score-in-one-dimension-1}
 runs = [noisy_pairs(n, rng) for _ in range(20)]                 # 20 fresh draws of data and noise
@@ -563,107 +315,49 @@ for q in (1.0, 8.0):
           f'(exact score {4 * np.tanh(4 * q) - 2 * q:+.1f})')
 ```
 
-Over the twenty draws the exact score's mean squared error has a standard
-deviation of $0.03$ to $0.05$. One sample of pairs therefore gives the floor
-to a few hundredths and no better (Exercise
-:exref:`ex_mdl-score-matching-diffusion-flow-bayes-risk-floor` obtains the
-same figure from a single sample). At $x = 1$ the twenty fits stay within
-about two tenths of the exact score $+2.0$. At $x = 8$ they are spread over
-tens of units and take both signs: in some draws the fitted score is
-positive and points away from the data. The regression has no opinion about
-a place where it saw no pairs, and it returns a number there all the same.
-Least squares constrains the fit only where pairs fall, so a sampler that
-starts far from the data meets an arbitrary field there.
+在二十次抽取上，精确得分的均方误差有标准差 $0.03$ 到 $0.05$。因此一对样本把地板给到百分之几，不能更好（练习 :exref:`ex_mdl-score-matching-diffusion-flow-bayes-risk-floor` 从单个样本得到同一数字）。在 $x = 1$，二十次拟合都停在精确得分 $+2.0$ 的约两成以内。在 $x = 8$ 它们散布在几十个单位上并取两种符号：在某些抽取里拟合得分是正的，指向离开数据。回归对它没有看见对的地方没有意见，却仍在那里返回一个数。最小二乘只在对落下的地方约束拟合，因此从远离数据处出发的采样器在那里遇见任意场。
 
-## Sampling with a Score
+## 用得分采样（Sampling with a Score）
 :label:`sec_mdl-langevin-sampling`
 
-The samplers of the previous section need the score at every noise level of
-a forward process. With the score at one level only, or the exact score of
-$p$ itself, we can still draw samples, by a method that needs no forward
-process at all. It carries the name of Paul Langevin, who in 1908 described
-a particle in a fluid by a force plus random kicks.
+上一节的采样器需要前向过程每一个噪声水平上的得分。只有一个水平上的得分，或 $p$ 本身的精确得分，我们仍能抽取样本，用一种完全不需要前向过程的方法。它带着 Paul Langevin 的名字，他在 1908 年用一个力加上随机踢描述流体中的粒子。
 
-### Langevin Dynamics
+### Langevin 动力学（Langevin Dynamics）
 
-Picture a particle that drifts uphill on the log-density and is jostled by
-noise. The drift pulls it toward high density, and the noise keeps it from
-collapsing onto a mode. **Langevin dynamics** is the SDE
+想象一个粒子沿对数密度向上漂移，并被噪声推搡。漂移把它拉向高密度，噪声阻止它坍塌到一个模态上。**Langevin 动力学**（Langevin dynamics）是随机微分方程
 
 $$
 d\mathbf{X} = \tfrac{1}{2} \nabla \log p(\mathbf{X})\, dt + d\mathbf{W},
 $$
 :eqlabel:`eq_mdl-langevin`
 
-whose drift is half the score and whose noise is a standard Brownian motion
-$\mathbf{W}$. The claim is that $p$ is its stationary law.
+其漂移是得分的一半，其噪声是标准布朗运动（Brownian motion）$\mathbf{W}$。断言是 $p$ 是它的平稳律（stationary law）。
 
-For the Gaussian $p = \mathcal{N}(0, v)$, with score $-x/v$, we already
-know this. Then :eqref:`eq_mdl-langevin` reads
-$dX = -\tfrac{X}{2v}\, dt + dW$, an Ornstein–Uhlenbeck process. An OU
-process $dX = -\theta X\, dt + g\, dW$ has the stationary law
-$\mathcal{N}(0, g^2/(2\theta))$ (:numref:`sec_mdl-ornstein-uhlenbeck`), and
-here $\theta = 1/(2v)$ and $g = 1$ give the variance $v$. The proposition
-extends this to smooth targets whose score grows at most linearly.
+对高斯 $p = \mathcal{N}(0, v)$，得分为 $-x/v$，我们已经知道这一点。则 :eqref:`eq_mdl-langevin` 读作 $dX = -\tfrac{X}{2v}\, dt + dW$，一个 Ornstein–Uhlenbeck 过程。OU 过程 $dX = -\theta X\, dt + g\, dW$ 有平稳律 $\mathcal{N}(0, g^2/(2\theta))$（:numref:`sec_mdl-ornstein-uhlenbeck`），而这里 $\theta = 1/(2v)$ 与 $g = 1$ 给出方差 $v$。命题把这一点推广到得分至多线性增长的光滑目标。
 
-**Proposition (stationarity).** *Let $p$ be a smooth positive density whose
-score $\nabla \log p$ is locally Lipschitz and grows at most linearly, so
-that :eqref:`eq_mdl-langevin` has a unique solution that does not explode and
-its Fokker–Planck equation has a unique solution for each initial density.
-If $\mathbf{X}_0 \sim p$, then $\mathbf{X}_t \sim p$ for all $t \ge 0$.*
+**命题（平稳性）。** *设 $p$ 是光滑正密度，其得分 $\nabla \log p$ 局部 Lipschitz 并且至多线性增长，因此 :eqref:`eq_mdl-langevin` 有唯一不爆炸的解，并且它的 Fokker–Planck 方程对每一个初始密度有唯一解。若 $\mathbf{X}_0 \sim p$，则对所有 $t \ge 0$ 有 $\mathbf{X}_t \sim p$。*
 
-**Proof.** For an SDE $d\mathbf{X} = \mathbf{b}\, dt + d\mathbf{W}$ with unit
-diffusion, the density $q_t$ of $\mathbf{X}_t$ solves the Fokker–Planck
-equation
-$\partial_t q = -\nabla \cdot (q\, \mathbf{b}) + \tfrac12 \Delta q$
-(:numref:`sec_mdl-fokker-planck`). Substitute $\mathbf{b} = \tfrac12 \nabla \log p$
-and $q = p$, and use $p\, \nabla \log p = \nabla p$:
+**证明。** 对带单位扩散的随机微分方程 $d\mathbf{X} = \mathbf{b}\, dt + d\mathbf{W}$，$\mathbf{X}_t$ 的密度 $q_t$ 求解 Fokker–Planck 方程 $\partial_t q = -\nabla \cdot (q\, \mathbf{b}) + \tfrac12 \Delta q$（:numref:`sec_mdl-fokker-planck`）。代入 $\mathbf{b} = \tfrac12 \nabla \log p$ 与 $q = p$，并用 $p\, \nabla \log p = \nabla p$：
 
 $$
 -\nabla \cdot \left( \tfrac{1}{2}\, p\, \nabla \log p \right) + \tfrac{1}{2} \Delta p
 = -\tfrac{1}{2} \nabla \cdot (\nabla p) + \tfrac{1}{2} \Delta p = 0.
 $$
 
-So $q_t \equiv p$ solves the equation with the initial density $p$.
-Uniqueness turns "$p$ solves the equation" into "the law of $\mathbf{X}_t$ is
-$p$". $\blacksquare$
+因此 $q_t \equiv p$ 以初始密度 $p$ 求解方程。唯一性把“$p$ 求解方程”变成“$\mathbf{X}_t$ 的律是 $p$”。$\blacksquare$
 
-The drift transports mass up the log-density at exactly the rate at which
-the noise spreads it out. Stationarity says nothing yet about a chain
-started elsewhere, and a sampler always starts elsewhere. For targets like
-those of the proposition, smooth and positive with a score that grows at
-most linearly, the law of $\mathbf{X}_t$ does converge to $p$ from every
-starting point :cite:`Roberts.Tweedie.1996`. We do not prove it. How long
-the convergence takes is another matter, and the experiment below measures
-it.
+漂移以噪声把它摊开的恰好同一速率，把质量沿对数密度向上输运。平稳性还没有说出从别处出发的链，而采样器总是从别处出发。对命题那样的目标——光滑且为正、得分至多线性增长——$\mathbf{X}_t$ 的律确实从每一个起点收敛到 $p$ :cite:`Roberts.Tweedie.1996`。我们不证明它。收敛要多久是另一回事，下面的实验测量它。
 
-To sample, we discretize. The Euler–Maruyama step of
-:eqref:`eq_mdl-langevin` with step $h$ is the **Langevin sampler**
+要采样，我们离散化。:eqref:`eq_mdl-langevin` 步长为 $h$ 的 Euler–Maruyama 步是 **Langevin 采样器**（Langevin sampler）
 
 $$
 \mathbf{x} \leftarrow \mathbf{x} + \tfrac{h}{2}\, \mathbf{s}(\mathbf{x}) + \sqrt{h}\, \boldsymbol{\xi},
 \qquad \boldsymbol{\xi} \sim \mathcal{N}(\mathbf{0}, \mathbf{I}),
 $$
 
-which needs only a score $\mathbf{s}$, exact or learned. The discretized
-chain does not inherit the stationarity of the SDE. For the Gaussian the
-step is the linear recursion
-$x \leftarrow (1 - \tfrac{h}{2v})\, x + \sqrt{h}\, \xi$, whose stationary
-variance $V$ solves $V = (1 - \tfrac{h}{2v})^2 V + h$. Hence
-$V = v/(1 - h/(4v))$, and the sampler overstates the variance by about $h/4$
-(Exercise :exref:`ex_mdl-score-matching-diffusion-flow-langevin-stationarity`
-measures this).
+它只需要一个得分 $\mathbf{s}$，精确的或学到的。离散化后的链并不继承随机微分方程的平稳性。对高斯，这一步是线性递归 $x \leftarrow (1 - \tfrac{h}{2v})\, x + \sqrt{h}\, \xi$，其平稳方差 $V$ 求解 $V = (1 - \tfrac{h}{2v})^2 V + h$。因此 $V = v/(1 - h/(4v))$，采样器把方差高估约 $h/4$（练习 :exref:`ex_mdl-score-matching-diffusion-flow-langevin-stationarity` 测量这一点）。
 
-A Gaussian has one mode, and one mode hides the difficulty. Let us give the
-sampler the lopsided mixture of :numref:`sec_mdl-time-reversal`,
-$p = 0.8\, \mathcal{N}(-2, 0.5^2) + 0.2\, \mathcal{N}(2, 0.5^2)$, and let us
-give it the exact score of $p$, not a fit, so that whatever goes wrong is
-the sampler's doing. A fifth of the mass of $p$ lies right of zero, and
-$\mathbb{E}X^2 = 4 + 0.25 = 4.25$ whatever the weights. We run 10,000 chains
-for 2,000 steps of size $h = 0.01$, three times: from a broad start
-$\mathcal{N}(0, 3^2)$, from the left mean, and from the right mean. Before
-reading the output, guess what fraction of the broad start ends right of
-zero, and how many chains started in one mode end in the other.
+高斯有一个模态，而一个模态藏起困难。让我们给采样器 :numref:`sec_mdl-time-reversal` 的不对称混合 $p = 0.8\, \mathcal{N}(-2, 0.5^2) + 0.2\, \mathcal{N}(2, 0.5^2)$，并给它 $p$ 的精确得分，而不是拟合，使得无论出什么错都是采样器所为。$p$ 的五分之一质量位于零的右边，并且无论权重如何 $\mathbb{E}X^2 = 4 + 0.25 = 4.25$。我们跑 $10{,}000$ 条链，每条 $2{,}000$ 步、大小 $h = 0.01$，三次：从宽起点 $\mathcal{N}(0, 3^2)$，从左边均值，以及从右边均值。在读输出之前，猜宽起点有多大比例结束在零的右边，以及从一个模态出发的链有多少结束在另一个模态。
 
 ```{.python .input #score-matching-diffusion-flow-langevin}
 def langevin(q, h, steps, var=0.25, ws=(0.8, 0.2)):   # var: component variance of p
@@ -680,93 +374,32 @@ for start, w in ((-2.0, 0.8), (2.0, 0.2)):              # every chain in one mod
           f'{(np.sign(q) != np.sign(start)).mean():.3f} end on the other side')
 ```
 
-Of the 10,000 chains started in the heavy mode, about one in two hundred
-has ended on the other side. Of those started in the light mode, about one
-in forty or fifty has. In the valley the density is tiny and the drift points back to
-the mode the chain came from. Crossing needs a rare run of noise in one
-direction, and the waiting time grows exponentially with the height of the
-barrier in $-\log p$.
+在重模态出发的 $10{,}000$ 条链中，大约两百分之一结束在另一边。在轻模态出发的那些中，大约四十分之一或五十分之一。在谷里密度很小，漂移指回链所来的模态。穿越需要一串朝一个方向的稀有噪声，并且等待时间随 $-\log p$ 中势垒的高度指数增长。
 
-The two fractions differ, as they should. In equilibrium as much mass flows
-from left to right as from right to left, so the light mode, with a quarter
-of the heavy mode's mass, must give up its chains four times as readily. The
-sampler has its rates in about the right ratio. They are far too small. A
-system with two states forgets its initial proportions at the sum of its two
-rates, and the two printed fractions add up to about $0.03$ per run. An
-error in the proportions therefore shrinks by a factor $e$ only every
-$2{,}000/0.03 \approx 67{,}000$ steps, more than thirty times the length of
-our run.
+两个比例不同，正如应当的那样。在平衡中，从左到右流动的质量与从右到左一样多，因此轻模态——质量是重模态的四分之一——必须以四倍的容易程度交出它的链。采样器的速率比例大致对。它们远远太小。有两个状态的系统以其两个速率之和忘记初始比例，而打印的两个比例加起来每次运行约 $0.03$。因此比例中的误差只有每 $2{,}000/0.03 \approx 67{,}000$ 步才缩小因子 $e$，是我们运行长度的三十多倍。
 
-This changes how the first line must be read. The second moment matches
-$4.25$ to within a few hundredths, the sampling error of 10,000 chains (the
-step-size bias $h/4 \approx 0.0025$ is far below it). Each chain has
-equilibrated inside the mode it fell into. But almost half of the chains end
-right of zero, where $p$ has a fifth of its mass. The start is symmetric,
-each chain slides into the mode on its side of the valley, and hardly any
-leaves. The proportions are those of the start, not of $p$
-(:numref:`sec_diffusion-denoising` measures the same blindness with a
-learned score on three modes).
+这改变了第一行必须怎样读。二阶矩与 $4.25$ 吻合到百分之几以内，即 $10{,}000$ 条链的采样误差（步长偏差 $h/4 \approx 0.0025$ 远在它之下）。每一条链已经在它落入的模态内达到平衡。但几乎一半的链结束在零的右边，那里 $p$ 只有五分之一的质量。起点是对称的，每一条链滑进谷它那一侧的模态，几乎没有离开。比例是起点的比例，而不是 $p$ 的（:numref:`sec_diffusion-denoising` 用学到的得分在三个模态上测量同样的盲目）。
 
-The time a chain needs to forget where it started is its *mixing time*.
-Slow mixing is a property of the SDE itself, so a smaller step does not cure
-it. A smaller step removes only the discretization bias.
+一条链忘记它从哪里出发所需的时间是它的*混合时间*（mixing time）。慢混合是随机微分方程本身的性质，因此更小的步治不好它。更小的步只去掉离散化偏差。
 
-### Limits of a Single Noise Level
+### 单个噪声水平的极限（Limits of a Single Noise Level）
 
-A score at one noise level has now failed in three ways. Where no noisy pair
-landed, the learned score is arbitrary. With the correct score, Langevin
-dynamics hardly ever crosses the valley between the modes. And its samples
-have the proportions of its start: almost half of the mass in a mode that
-holds a fifth. The third failure is not the sampler's alone. Where a mixture
-of well-separated modes has mass, its score is almost that of the nearest
-mode, whatever the weights (:numref:`sec_mdl-fisher-divergence`): at low
-noise the score hardly records the proportions.
+一个噪声水平上的得分现在已经以三种方式失败。在没有含噪对落下的地方，学到的得分是任意的。即使用正确的得分，Langevin 动力学也几乎从不穿越模态之间的谷。并且它的样本有起点的比例：几乎一半的质量在一个只持有五分之一的模态里。第三种失败不只是采样器的。在分离良好的模态混合有质量的地方，它的得分几乎是最近模态的得分，无论权重如何（:numref:`sec_mdl-fisher-divergence`）：在低噪声，得分几乎不记录比例。
 
-The reverse sampler of :numref:`sec_mdl-time-reversal` met the same lopsided
-mixture from an equally symmetric start and returned four fifths of the mass
-to the left. It had what Langevin dynamics lacks, the score at every noise
-level. Its proportions were settled at intermediate noise, where the two
-components still overlap and their pulls already differ, so that the weights
-decide where a particle goes.
+:numref:`sec_mdl-time-reversal` 的逆向采样器从同样对称的起点遇见同一个不对称混合，并把五分之四的质量送回左边。它有 Langevin 动力学所缺的东西，每一个噪声水平上的得分。它的比例在中间噪声被决定，那里两个分量仍重叠并且它们的拉力已经不同，因此权重决定粒子去哪里。
 
-A decreasing sequence of noise levels addresses all three limits. At a
-large $\sigma$ the noised density has no valley, and the noisy pairs cover
-the whole region a sampler visits. For the symmetric mixture, $p_\sigma$ has
-component variance $0.25 + \sigma^2$ and is unimodal once its component
-standard deviation reaches the distance $2$ from the center to each mean
-(Exercise :exref:`ex_mdl-fokker-planck-probability-flow-mode-merging` of the
-previous section), that is, for $\sigma \ge 1.94$. Unequal weights close the
-valley sooner. As $\sigma$ shrinks the detail returns, and a sampler that
-has already spread its mass across both modes only needs to refine it.
+一列递减的噪声水平同时处理这三种极限。在大的 $\sigma$，含噪密度没有谷，并且含噪对覆盖采样器访问的整个区域。对对称混合，$p_\sigma$ 有分量方差 $0.25 + \sigma^2$，并且一旦它的分量标准差达到从中心到每一个均值的距离 $2$ 就成为单模态（上一节的练习 :exref:`ex_mdl-fokker-planck-probability-flow-mode-merging`），即对 $\sigma \ge 1.94$。不相等的权重更早关上谷。当 $\sigma$ 收缩时细节回来，而已经把质量摊到两个模态上的采样器只需要细化它。
 
-*Annealed Langevin dynamics* :cite:`song2019generative` runs the sampler
-down such a sequence, each level with its own score. Exercise
-:exref:`ex_mdl-score-matching-diffusion-flow-annealing` frees chains from a
-single mode this way, and :numref:`sec_diffusion-gaussian-paths` shows that
-such a sequence recovers unequal weights. Levels chosen one by one leave two
-questions open: how to space them, and how to move from one to the next. A
-forward process settles both. It supplies a continuum of noise levels, and
-its reverse is the sampler.
+*退火 Langevin 动力学*（annealed Langevin dynamics）:cite:`song2019generative` 沿这样一列水平跑采样器，每一个水平有它自己的得分。练习 :exref:`ex_mdl-score-matching-diffusion-flow-annealing` 用这种方式把链从一个模态里解放出来，并且 :numref:`sec_diffusion-gaussian-paths` 表明这样一列水平恢复不相等的权重。一个一个选出的水平留下两个问题：怎样间隔它们，以及怎样从一个移到下一个。前向过程同时解决二者。它提供噪声水平的连续统，而它的逆向就是采样器。
 
-## Scores Across Noise Levels
+## 跨噪声水平的得分（Scores Across Noise Levels）
 :label:`sec_mdl-score-based-generative-modeling`
 
-From here on the model is one field
-$\mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}, t)$ that takes the noise level
-as a second input and is trained at every level at once, by the loss of the
-next subsection. The samplers are the two we started from, the reverse-time
-SDE of :numref:`sec_mdl-time-reversal` and the probability-flow ODE of
-:numref:`sec_mdl-probability-flow-ode`.
+从这里起，模型是一个场 $\mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}, t)$，它把噪声水平作为第二个输入，并用下一小节的损失在每一个水平上同时训练。采样器是我们从一开始的那两个，:numref:`sec_mdl-time-reversal` 的逆向时间随机微分方程，以及 :numref:`sec_mdl-probability-flow-ode` 的概率流常微分方程。
 
-### Forward Processes and the Noise-Conditional Loss
+### 前向过程与噪声条件损失（Forward Processes and the Noise-Conditional Loss）
 
-DSM needs the conditional law of the noised point given the clean one, and it
-needs that law to be Gaussian so that the target is explicit. Every SDE
-whose drift is linear in $\mathbf{x}$ and whose noise amplitude does not
-depend on $\mathbf{x}$ has Gaussian transition kernels, as
-:numref:`sec_mdl-ornstein-uhlenbeck` showed for the OU process. The two standard
-forward processes of :numref:`sec_mdl-sdes` are of this kind, and their
-kernels can be written once for both as
+DSM 需要给定干净点时含噪点的条件律，并且它需要那个律是高斯，以便目标是显式的。每一个漂移关于 $\mathbf{x}$ 线性、噪声幅度不依赖于 $\mathbf{x}$ 的随机微分方程都有高斯转移核，正如 :numref:`sec_mdl-ornstein-uhlenbeck` 对 OU 过程所示。:numref:`sec_mdl-sdes` 的两个标准前向过程属于这一类，并且它们的核可以对二者一次写成
 
 $$
 p_t(\mathbf{x}_t \mid \mathbf{x}_0) = \mathcal{N}(\alpha_t \mathbf{x}_0,\ \sigma_t^2 \mathbf{I}),
@@ -774,32 +407,20 @@ p_t(\mathbf{x}_t \mid \mathbf{x}_0) = \mathcal{N}(\alpha_t \mathbf{x}_0,\ \sigma
 \mathbf{x}_t = \alpha_t \mathbf{x}_0 + \sigma_t \boldsymbol{\epsilon}.
 $$
 
-The coefficient $\alpha_t$ shrinks the signal and $\sigma_t$ scales the
-noise. The two processes differ only in these two numbers.
+系数 $\alpha_t$ 收缩信号，$\sigma_t$ 缩放噪声。两个过程只在这两个数上不同。
 
-* The **variance-exploding (VE)** SDE
-  $d\mathbf{X} = \sqrt{\tfrac{d}{dt}\sigma^2(t)}\; d\mathbf{W}$, with
-  $\sigma^2(t)$ increasing and $\sigma(0) = 0$, adds noise without shrinking
-  the data: $\alpha_t = 1$ and $\sigma_t = \sigma(t)$. It is the continuous
-  version of the sequence of noise levels that annealed Langevin dynamics
-  descends.
-* The **variance-preserving (VP)** SDE is an Ornstein–Uhlenbeck process with
-  a time-dependent rate,
+* **方差爆炸**（variance-exploding, VE）随机微分方程 $d\mathbf{X} = \sqrt{\tfrac{d}{dt}\sigma^2(t)}\; d\mathbf{W}$，其中 $\sigma^2(t)$ 递增且 $\sigma(0) = 0$，加上噪声而不收缩数据：$\alpha_t = 1$ 且 $\sigma_t = \sigma(t)$。它是退火 Langevin 动力学所下降的那列噪声水平的连续版本。
+* **方差保持**（variance-preserving, VP）随机微分方程是速率随时间变化的 Ornstein–Uhlenbeck 过程，
 
   $$
   d\mathbf{X} = -\tfrac12 \beta(t)\, \mathbf{X}\, dt + \sqrt{\beta(t)}\; d\mathbf{W},
   $$
 
-  with $\alpha_t = e^{-\frac12 \int_0^t \beta(r)\, dr}$ and
-  $\sigma_t^2 = 1 - \alpha_t^2$, so that unit-variance data keep unit
-  variance at every $t$ (:numref:`sec_mdl-sdes`).
+  其中 $\alpha_t = e^{-\frac12 \int_0^t \beta(r)\, dr}$ 且 $\sigma_t^2 = 1 - \alpha_t^2$，因此单位方差数据在每一个 $t$ 保持单位方差（:numref:`sec_mdl-sdes`）。
 
-The rest of the section works with the VP process. The VE process returns
-once, as the coordinates in which DDIM turns out to be simple.
+本节其余部分用 VP 过程。VE 过程回来一次，作为 DDIM 原来很简单的那些坐标。
 
-With a Gaussian kernel at every $t$, the conditional score is
-$-\boldsymbol{\epsilon}/\sigma_t$, and DSM applies at each level. Averaging
-over levels with a weight $w(t) > 0$ gives the **noise-conditional DSM loss**
+在每一个 $t$ 都有高斯核时，条件得分是 $-\boldsymbol{\epsilon}/\sigma_t$，并且 DSM 在每一个水平上适用。用权重 $w(t) > 0$ 对水平取平均，给出**噪声条件 DSM 损失**（noise-conditional DSM loss）
 
 $$
 \mathcal{L}(\boldsymbol{\theta})
@@ -809,44 +430,15 @@ $$
 $$
 :eqlabel:`eq_mdl-ncsm-loss`
 
-with $t$ drawn uniformly from the training range. Each draw of
-$(t, \mathbf{x}_0, \boldsymbol{\epsilon})$ is one regression pair. This loss
-is what the rest of the section uses. The choice of the weight, to which we
-turn now, is a detail on a first reading.
+其中 $t$ 从训练范围均匀抽取。每一次抽取 $(t, \mathbf{x}_0, \boldsymbol{\epsilon})$ 是一对回归。本节其余部分用这一损失。权重的选择——我们现在转向它——在第一遍阅读上是细节。
 
-The weight decides which levels the network serves best, not what it learns.
-For any positive $w$ the population minimizer is
-$\mathbf{s}(\cdot, t) = \nabla \log p_t$ at every $t$, by Vincent's theorem at
-each level, provided the network can represent it. What the weight changes
-is the size of each level's contribution. By :eqref:`eq_mdl-dsm-floor` the
-floor at level $t$ is $d/\sigma_t^2 - \mathbb{E}\|\nabla \log p_t\|^2$,
-which grows like $d/\sigma_t^2$ at small $\sigma_t$. An unweighted loss is
-therefore dominated by its least noisy levels.
+权重决定网络把哪些水平服务得最好，而不是它学到什么。对任何正的 $w$，总体极小化点在每一个 $t$ 都是 $\mathbf{s}(\cdot, t) = \nabla \log p_t$，由每一个水平上的 Vincent 定理，只要网络能表示它。权重改变的是每一个水平贡献的大小。由 :eqref:`eq_mdl-dsm-floor`，水平 $t$ 的地板是 $d/\sigma_t^2 - \mathbb{E}\|\nabla \log p_t\|^2$，它在小 $\sigma_t$ 时像 $d/\sigma_t^2$ 那样增长。因此未加权损失被它最不吵的水平主导。
 
-Two weights are standard. The discrete-time model of the next subsection
-uses $w(t) = \sigma_t^2$, which cancels this growth, so that every level
-contributes a loss of the same order.
+两种权重是标准的。下一小节的离散时间模型用 $w(t) = \sigma_t^2$，它抵消这一增长，因此每一个水平贡献同一阶的损失。
 
-The *likelihood weighting* $w = g^2$, the squared diffusion coefficient of
-the forward SDE, is the weight under which the score error controls a
-likelihood. The squared error of the score under this weight, integrated
-over the levels, bounds the KL divergence from the data to the model that
-the reverse-time SDE defines, apart from a term for the mismatch between
-$p_T$ and the Gaussian the sampler starts from (Exercise
-:exref:`ex_mdl-score-matching-diffusion-flow-likelihood-bound`). The loss
-we can compute contains the floor on top of this error, and under the
-likelihood weighting the floor is troublesome. For the VP process
-$g^2 = \beta$, and the weighted floor grows like $d/t$ as $t \to 0$, so its
-integral down to $t = 0$ is infinite. Training therefore starts at a small
-time $\varepsilon > 0$ (Exercise
-:exref:`ex_mdl-score-matching-diffusion-flow-weightings`).
+*似然加权*（likelihood weighting）$w = g^2$，即前向随机微分方程的扩散系数的平方，是得分误差控制似然的那种权重。这一权重下得分的平方误差，对水平积分，给从数据到逆向时间随机微分方程所定义模型的 KL 散度（KL divergence）定界，除了 $p_T$ 与采样器起步的高斯之间失配的一项（练习 :exref:`ex_mdl-score-matching-diffusion-flow-likelihood-bound`）。我们能计算的损失在这一误差之上还含有地板，而在似然加权下地板是麻烦的。对 VP 过程 $g^2 = \beta$，并且当 $t \to 0$ 时加权地板像 $d/t$ 那样增长，因此它积到 $t = 0$ 是无穷。训练因此从一个小时间 $\varepsilon > 0$ 开始（练习 :exref:`ex_mdl-score-matching-diffusion-flow-weightings`）。
 
-Generation needs nothing new. The two samplers run with the learned field in
-place of the exact score. For a forward SDE
-$d\mathbf{X} = \mathbf{f}(\mathbf{X}, t)\, dt + g(t)\, d\mathbf{W}$ on
-$[0, T]$, we start from the Gaussian that approximates $p_T$ and integrate
-either the reverse-time SDE (:numref:`sec_mdl-time-reversal`) or the
-probability-flow ODE (:numref:`sec_mdl-probability-flow-ode`) from $t = T$ down to $0$:
+生成不需要新东西。两个采样器用学到的场代替精确得分来跑。对 $[0, T]$ 上的前向随机微分方程 $d\mathbf{X} = \mathbf{f}(\mathbf{X}, t)\, dt + g(t)\, d\mathbf{W}$，我们从逼近 $p_T$ 的高斯出发，并把逆向时间随机微分方程（:numref:`sec_mdl-time-reversal`）或概率流常微分方程（:numref:`sec_mdl-probability-flow-ode`）从 $t = T$ 积到 $0$：
 
 $$
 d\mathbf{X} = \big[\mathbf{f} - g^2\, \mathbf{s}_{\boldsymbol{\theta}}(\mathbf{X}, t)\big]\, dt + g\, d\bar{\mathbf{W}},
@@ -855,26 +447,17 @@ d\mathbf{X} = \big[\mathbf{f} - g^2\, \mathbf{s}_{\boldsymbol{\theta}}(\mathbf{X
 $$
 :eqlabel:`eq_mdl-score-samplers`
 
-where $\bar{\mathbf{W}}$ is a Brownian motion running backward in time. For
-VP, $\mathbf{f} = -\tfrac12 \beta \mathbf{x}$ and $g^2 = \beta$.
+其中 $\bar{\mathbf{W}}$ 是时间向后跑的布朗运动。对 VP，$\mathbf{f} = -\tfrac12 \beta \mathbf{x}$ 且 $g^2 = \beta$。
 
-A generative model is thus a triple: a forward process, a learned score, and
-a sampler. :numref:`fig_mdl-dyn-noising-denoising` shows the three at work
-in two dimensions, the companion of the forward and reverse densities of
-:numref:`fig_mdl-dyn-forward-reverse`.
+因此生成模型是一个三元组：前向过程、学到的得分，以及采样器。:numref:`fig_mdl-dyn-noising-denoising` 在二维显示三者在工作，是 :numref:`fig_mdl-dyn-forward-reverse` 前向与逆向密度的同伴。
 
-![A two-moons distribution under the VP forward process at $t/T = 0$, $0.02$, and $1$ (top row, left to right), approaching an isotropic Gaussian. The bottom row traverses the same marginals in reverse, right to left; short arrows show the direction of the exact score $\nabla\log p_t$ of the noised data. At high noise the score is the pull toward the origin; at low noise it points toward the data.](../img/mdl-dyn-noising-denoising.svg)
+![VP 前向过程下的双月（two-moons）分布，在 $t/T = 0$、$0.02$ 与 $1$（顶行，从左到右），趋近各向同性高斯。底行以相反次序走过同样的边缘，从右到左；短箭头显示含噪数据精确得分 $\nabla\log p_t$ 的方向。在高噪声，得分是朝原点的拉力；在低噪声，它指向数据。](../img/mdl-dyn-noising-denoising.svg)
 :label:`fig_mdl-dyn-noising-denoising`
 
-### DDPM and the Variance-Preserving SDE
+### DDPM 与方差保持随机微分方程（DDPM and the Variance-Preserving SDE）
 :label:`sec_mdl-ddpm-discretized-sde`
 
-The Denoising Diffusion Probabilistic Model (DDPM)
-:cite:`ho2020denoising` is written in discrete time and looks at first like
-a separate construction. It has three parts, a noising chain, a loss and a
-sampler, and each turns out to be something we already have. The chain is a
-Markov chain of $N = 1000$ noising steps with a schedule
-$\beta_1, \ldots, \beta_N \in (0, 1)$,
+去噪扩散概率模型（Denoising Diffusion Probabilistic Model, DDPM）:cite:`ho2020denoising` 用离散时间写成，乍看像一个单独的构造。它有三部分，一条加噪链、一个损失与一个采样器，并且每一部分原来都是我们已经有的东西。链是 $N = 1000$ 步加噪的马尔可夫链（Markov chain），调度（schedule）为 $\beta_1, \ldots, \beta_N \in (0, 1)$，
 
 $$
 \mathbf{x}_t = \sqrt{1 - \beta_t}\; \mathbf{x}_{t-1} + \sqrt{\beta_t}\; \boldsymbol{\epsilon}_t,
@@ -882,33 +465,11 @@ $$
 $$
 :eqlabel:`eq_mdl-ddpm-forward`
 
-which shrinks the state slightly and adds a little noise at each step. In
-this subsection and the next, $t$ counts levels, $t = 0, 1, \ldots, N$, and
-level $t$ stands for the time $t\, \Delta$ of the SDE, with $\Delta = T/N$.
+它每一步把状态稍微收缩并加上一点噪声。在本小节与下一小节，$t$ 计数水平，$t = 0, 1, \ldots, N$，并且水平 $t$ 代表随机微分方程的时刻 $t\, \Delta$，其中 $\Delta = T/N$。
 
-How is the chain related to the VP-SDE? With
-$\beta_t = \beta((t-1)\Delta)\, \Delta$ the step agrees to first order in
-$\beta_t$ with the Euler–Maruyama step
-$(1 - \tfrac12 \beta_t)\, \mathbf{x}_{t-1} + \sqrt{\beta_t}\, \boldsymbol{\epsilon}_t$
-of the VP-SDE. More is true, and :numref:`sec_mdl-euler-maruyama` showed it
-for a constant rate: the step is an *exact* transition of the VP process,
-over an interval of almost the same length. Between any two times the VP kernel has the form we wrote from
-time $0$, with the integral of $\beta$ taken between those times. Take an
-interval on which $\int \beta(r)\, dr = -\log(1 - \beta_t)$. The mean
-coefficient of its kernel is $e^{-\frac12 \int \beta} = \sqrt{1 - \beta_t}$
-and the variance is $1 - (1 - \beta_t) = \beta_t$, the law of
-:eqref:`eq_mdl-ddpm-forward` given $\mathbf{x}_{t-1}$. For the largest step
-of the standard schedule, $\beta_t = 0.02$, such an interval has
-$\int \beta = 0.0202$ instead of $0.02$. The DDPM chain is therefore the VP
-process observed at discrete times, and the law of $\mathbf{x}_t$ given
-$\mathbf{x}_0$ is a VP kernel from time $0$. This is the result of the
-subsection to remember; the DDPM training loss follows from it in two lines.
-In DDPM's own notation the marginal can also be verified directly on the
-chain, without the SDE.
+链与 VP 随机微分方程怎样相关？取 $\beta_t = \beta((t-1)\Delta)\, \Delta$，这一步在 $\beta_t$ 的一阶上与 VP 随机微分方程的 Euler–Maruyama 步 $(1 - \tfrac12 \beta_t)\, \mathbf{x}_{t-1} + \sqrt{\beta_t}\, \boldsymbol{\epsilon}_t$ 一致。还有更多，并且 :numref:`sec_mdl-euler-maruyama` 对常数速率表明了它：这一步是 VP 过程在几乎同样长度区间上的*精确*转移。在任何两个时刻之间，VP 核有我们从时刻 $0$ 写下的形式，只是 $\beta$ 的积分取在那些时刻之间。取一个区间，其上 $\int \beta(r)\, dr = -\log(1 - \beta_t)$。它的核的均值系数是 $e^{-\frac12 \int \beta} = \sqrt{1 - \beta_t}$，方差是 $1 - (1 - \beta_t) = \beta_t$，即给定 $\mathbf{x}_{t-1}$ 时 :eqref:`eq_mdl-ddpm-forward` 的律。对标准调度的最大步 $\beta_t = 0.02$，这样一个区间有 $\int \beta = 0.0202$ 而不是 $0.02$。因此 DDPM 链是在离散时刻观察的 VP 过程，并且给定 $\mathbf{x}_0$ 时 $\mathbf{x}_t$ 的律是从时刻 $0$ 的 VP 核。这是本小节要记住的结果；DDPM 训练损失从它两行得出。用 DDPM 自己的记号，边缘也可以不经过随机微分方程、直接在链上核对。
 
-**Proposition (the $\bar{\alpha}$-marginal).** *Let
-$\bar{\alpha}_t = \prod_{s=1}^{t} (1 - \beta_s)$. Then conditionally on
-$\mathbf{x}_0$,*
+**命题（$\bar{\alpha}$ 边缘）。** *设 $\bar{\alpha}_t = \prod_{s=1}^{t} (1 - \beta_s)$。则在 $\mathbf{x}_0$ 条件下，*
 
 $$
 \mathbf{x}_t = \sqrt{\bar{\alpha}_t}\; \mathbf{x}_0 + \sqrt{1 - \bar{\alpha}_t}\; \boldsymbol{\epsilon},
@@ -916,9 +477,7 @@ $$
 $$
 :eqlabel:`eq_mdl-ddpm-marginal`
 
-**Proof.** Induction on $t$; the case $t = 0$ holds with $\bar\alpha_0 = 1$.
-Assume :eqref:`eq_mdl-ddpm-marginal` at $t - 1$ and substitute it into
-:eqref:`eq_mdl-ddpm-forward`:
+**证明。** 对 $t$ 归纳；$t = 0$ 的情形在 $\bar\alpha_0 = 1$ 时成立。假定 :eqref:`eq_mdl-ddpm-marginal` 在 $t - 1$ 成立，并把它代入 :eqref:`eq_mdl-ddpm-forward`：
 
 $$
 \mathbf{x}_t
@@ -927,62 +486,27 @@ $$
 + \sqrt{\beta_t}\; \boldsymbol{\epsilon}_t,
 $$
 
-with $\boldsymbol{\epsilon}'$ and $\boldsymbol{\epsilon}_t$ independent
-standard Gaussians. A sum of independent Gaussians is Gaussian with the sum
-of the variances,
-$(1 - \beta_t)(1 - \bar{\alpha}_{t-1}) + \beta_t = 1 - (1 - \beta_t)\bar{\alpha}_{t-1} = 1 - \bar{\alpha}_t$,
-and $(1 - \beta_t)\bar{\alpha}_{t-1} = \bar{\alpha}_t$. $\blacksquare$
+其中 $\boldsymbol{\epsilon}'$ 与 $\boldsymbol{\epsilon}_t$ 是独立的标准高斯。独立高斯之和是高斯，方差相加，$(1 - \beta_t)(1 - \bar{\alpha}_{t-1}) + \beta_t = 1 - (1 - \beta_t)\bar{\alpha}_{t-1} = 1 - \bar{\alpha}_t$，并且 $(1 - \beta_t)\bar{\alpha}_{t-1} = \bar{\alpha}_t$。$\blacksquare$
 
-In the kernel notation of the previous subsection, DDPM has
-$\alpha_t = \sqrt{\bar{\alpha}_t}$ and $\sigma_t = \sqrt{1 - \bar{\alpha}_t}$.
-Training therefore never simulates the chain. It jumps to any level in one
-step by :eqref:`eq_mdl-ddpm-marginal`, and because the kernel is Gaussian,
-DSM applies directly: the conditional score is
-$-\boldsymbol{\epsilon}/\sigma_t$. Parameterize the score model through a
-noise-prediction network,
-$\mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}_t, t) = -\boldsymbol{\epsilon}_{\boldsymbol{\theta}}(\mathbf{x}_t, t) / \sigma_t$.
-Then
+用上一小节的核记号，DDPM 有 $\alpha_t = \sqrt{\bar{\alpha}_t}$ 与 $\sigma_t = \sqrt{1 - \bar{\alpha}_t}$。因此训练从不模拟链。它用 :eqref:`eq_mdl-ddpm-marginal` 一步跳到任何水平，并且因为核是高斯，DSM 直接适用：条件得分是 $-\boldsymbol{\epsilon}/\sigma_t$。通过噪声预测网络参数化得分模型，$\mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}_t, t) = -\boldsymbol{\epsilon}_{\boldsymbol{\theta}}(\mathbf{x}_t, t) / \sigma_t$。则
 
 $$
 \left\| \mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}_t, t) + \frac{\boldsymbol{\epsilon}}{\sigma_t} \right\|^2
 = \frac{1}{\sigma_t^2} \left\| \boldsymbol{\epsilon} - \boldsymbol{\epsilon}_{\boldsymbol{\theta}}(\mathbf{x}_t, t) \right\|^2,
 $$
 
-so the DDPM *simple loss*
-$\tfrac12\mathbb{E}_{t, \mathbf{x}_0, \boldsymbol{\epsilon}} \| \boldsymbol{\epsilon} - \boldsymbol{\epsilon}_{\boldsymbol{\theta}}(\mathbf{x}_t, t) \|^2$
-is the noise-conditional DSM loss :eqref:`eq_mdl-ncsm-loss` with weight
-$w(t) = \sigma_t^2 = 1 - \bar{\alpha}_t$. "Predict the noise you added" is
-denoising score matching with a weight that cancels the $1/\sigma_t^2$
-growth of the floor: every level contributes a loss of order $d$. (A warning
-for readers of :cite:`ho2020denoising`: the paper writes $\alpha_t$ for
-$1 - \beta_t$, where our $\alpha_t$ is the signal coefficient
-$\sqrt{\bar\alpha_t}$, and its simple loss lacks our factor $\tfrac12$.)
+因此 DDPM *简单损失*（simple loss）$\tfrac12\mathbb{E}_{t, \mathbf{x}_0, \boldsymbol{\epsilon}} \| \boldsymbol{\epsilon} - \boldsymbol{\epsilon}_{\boldsymbol{\theta}}(\mathbf{x}_t, t) \|^2$ 是权重 $w(t) = \sigma_t^2 = 1 - \bar{\alpha}_t$ 的噪声条件 DSM 损失 :eqref:`eq_mdl-ncsm-loss`。“预测你加上的噪声”就是去噪得分匹配，带有抵消地板 $1/\sigma_t^2$ 增长的权重：每一个水平贡献阶为 $d$ 的损失。（对 :cite:`ho2020denoising` 的读者的警告：论文把 $\alpha_t$ 写成 $1 - \beta_t$，而我们的 $\alpha_t$ 是信号系数 $\sqrt{\bar\alpha_t}$，并且它的简单损失缺少我们的因子 $\tfrac12$。）
 
-The third part is the sampler. *Ancestral sampling* steps through the levels
-from $N$ down to $1$,
+第三部分是采样器。*祖先采样*（ancestral sampling）从 $N$ 下到 $1$ 走过水平，
 
 $$
 \mathbf{x}_{t-1} = \frac{\mathbf{x}_t + \beta_t\, \mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}_t, t)}{\sqrt{1 - \beta_t}} + \sqrt{\beta_t}\; \boldsymbol{\xi},
 \qquad \boldsymbol{\xi} \sim \mathcal{N}(\mathbf{0}, \mathbf{I}),
 $$
 
-without the noise in the last step. To first order in $\beta_t$ this is
-$\mathbf{x}_t + \tfrac12 \beta_t \mathbf{x}_t + \beta_t \mathbf{s}_{\boldsymbol{\theta}} + \sqrt{\beta_t}\, \boldsymbol{\xi}$,
-the Euler–Maruyama step of the reverse SDE in :eqref:`eq_mdl-score-samplers`
-for the VP process. The model was first derived by a different route
-:cite:`sohl2015deep,ho2020denoising`, as a bound on the log-likelihood of a
-latent-variable model, the route that :numref:`sec_diffusion-design-space`
-follows; it yields the same regression with a different weight on each
-level.
+最后一步不加噪声。在 $\beta_t$ 的一阶上这是 $\mathbf{x}_t + \tfrac12 \beta_t \mathbf{x}_t + \beta_t \mathbf{s}_{\boldsymbol{\theta}} + \sqrt{\beta_t}\, \boldsymbol{\xi}$，即 VP 过程 :eqref:`eq_mdl-score-samplers` 中逆向随机微分方程的 Euler–Maruyama 步。模型最初由另一条路线导出 :cite:`sohl2015deep,ho2020denoising`，作为潜变量（latent variable）模型对数似然的一个界，即 :numref:`sec_diffusion-design-space` 所走的路线；它给出同一回归，只是每一个水平上的权重不同。
 
-The samplers below use the standard schedule, linear in $\beta_t$ from
-$10^{-4}$ to $0.02$ over $N = 1000$ levels. The VP process is built for data
-of unit variance, so from here on the mixture is *standardized*: divided by
-$\sqrt{4.25}$, with modes at $\pm 2/\sqrt{4.25} = \pm 0.970$ and component
-standard deviation $0.243$. Before any sampling, let us look at the schedule
-itself. We print $\bar\alpha_t$ at three levels and, at the first and the
-last level, the ratio $\sqrt{(1 - \bar\alpha_t)/\bar\alpha_t}$ of noise to
-signal, which the next subsection uses as its time variable.
+下面的采样器用标准调度，$\beta_t$ 在 $N = 1000$ 个水平上从 $10^{-4}$ 线性到 $0.02$。VP 过程是为单位方差数据建造的，因此从这里起混合被*标准化*（standardized）：除以 $\sqrt{4.25}$，模态在 $\pm 2/\sqrt{4.25} = \pm 0.970$，分量标准差 $0.243$。在任何采样之前，让我们看调度本身。我们在三个水平上打印 $\bar\alpha_t$，并且在第一个与最后一个水平上打印噪声对信号之比 $\sqrt{(1 - \bar\alpha_t)/\bar\alpha_t}$，下一小节用它作为时间变量。
 
 ```{.python .input #score-matching-diffusion-flow-ddpm-marginal}
 N = 1000
@@ -993,39 +517,23 @@ print(f'alpha_bar at t = 10, 100, 1000: {alpha_bar[9]:.3f}, {alpha_bar[99]:.3f},
       f'{alpha_bar[-1]:.0e}; sigma_bar from {sigma_bar[0]:.2f} to {sigma_bar[-1]:.0f}')
 ```
 
-The signal fades slowly at first and completely in the end. At $t = 100$,
-$\bar{\alpha} = 0.897$ and the noised law is still bimodal, with modes at
-$\pm\sqrt{0.897} \cdot 0.970 = \pm 0.92$ and component standard deviation
-$\sqrt{0.897 \cdot 0.243^2 + 0.103} = 0.39$. At $t = N$,
-$\bar\alpha_N \approx 4 \times 10^{-5}$, and the sample is a standard
-Gaussian whatever the data were. From the first level to the last the ratio
-of noise to signal grows from $0.01$ to $157$, by four orders of magnitude.
+信号起初慢慢消退，最后完全消退。在 $t = 100$，$\bar{\alpha} = 0.897$，含噪律仍是双模态的，模态在 $\pm\sqrt{0.897} \cdot 0.970 = \pm 0.92$，分量标准差 $\sqrt{0.897 \cdot 0.243^2 + 0.103} = 0.39$。在 $t = N$，$\bar\alpha_N \approx 4 \times 10^{-5}$，样本是标准高斯，无论数据是什么。从第一个水平到最后一个，噪声对信号之比从 $0.01$ 长到 $157$，四个数量级。
 
-## Deterministic Sampling and Guidance
+## 确定性采样与引导（Deterministic Sampling and Guidance）
 :label:`sec_mdl-ddim-guidance`
 
-Ancestral sampling calls the network once per level, $N = 1000$ times per
-sample. Can the same network produce samples with far fewer calls? DDIM
-does it, and the reason is a fact about ODE solvers. We prove it on exact
-scores, then run DDIM once on fitted ones, and finally ask what a sampler
-follows when it is steered toward a class.
+祖先采样每个水平调用网络一次，每个样本 $N = 1000$ 次。同一个网络能用少得多的调用产生样本吗？DDIM 做到了，原因是关于常微分方程求解器的一个事实。我们在精确得分上证明它，然后在拟合得分上跑一次 DDIM，最后问当采样器被导向一个类别时它跟随什么。
 
-### Denoising Diffusion Implicit Models
+### 去噪扩散隐式模型（Denoising Diffusion Implicit Models）
 
-The probability-flow ODE is deterministic and smooth, so a coarse grid of
-levels should suffice to integrate it. Denoising diffusion implicit models
-(DDIM) :cite:`Song.Meng.Ermon.2020` realize this with an update that reuses
-the trained noise-prediction network and skips levels. At level $t$, the
-network's noise estimate gives a guess of the clean sample by inverting the
-marginal :eqref:`eq_mdl-ddpm-marginal`,
+概率流常微分方程是确定性且光滑的，因此水平的粗网格应当足以积分它。去噪扩散隐式模型（denoising diffusion implicit models, DDIM）:cite:`Song.Meng.Ermon.2020` 用一个复用训练好的噪声预测网络并跳过水平的更新实现这一点。在水平 $t$，网络的噪声估计通过反演边缘 :eqref:`eq_mdl-ddpm-marginal` 给出干净样本的猜测，
 
 $$
 \hat{\mathbf{x}}_0
 = \frac{\mathbf{x}_t - \sqrt{1 - \bar{\alpha}_t}\; \boldsymbol{\epsilon}_{\boldsymbol{\theta}}(\mathbf{x}_t, t)}{\sqrt{\bar{\alpha}_t}}.
 $$
 
-To move to any earlier level $t' < t$, DDIM rebuilds the sample from this
-guess and the *same* noise estimate, with the coefficients of level $t'$:
+要移到任何更早的水平 $t' < t$，DDIM 用这一猜测与*同一*噪声估计、以及水平 $t'$ 的系数重建样本：
 
 $$
 \mathbf{x}_{t'}
@@ -1034,89 +542,32 @@ $$
 $$
 :eqlabel:`eq_mdl-ddim-update`
 
-The update is deterministic: no fresh noise enters. Read literally, it moves
-a sample along the forward curve
-$\sqrt{\bar\alpha_t}\,\mathbf{x}_0 + \sqrt{1 - \bar\alpha_t}\,\boldsymbol{\epsilon}$
-of the pair $(\hat{\mathbf{x}}_0, \boldsymbol{\epsilon}_{\boldsymbol{\theta}})$.
-But a network trained by least squares returns the conditional mean
-$\mathbb{E}[\boldsymbol{\epsilon} \mid \mathbf{x}_t]$, not the noise that
-produced this sample, and the estimate changes from level to level. What,
-then, does DDIM integrate, and how large an error does a long stride make?
+更新是确定性的：没有新鲜噪声进入。按字面读，它把样本沿对 $(\hat{\mathbf{x}}_0, \boldsymbol{\epsilon}_{\boldsymbol{\theta}})$ 的前向曲线 $\sqrt{\bar\alpha_t}\,\mathbf{x}_0 + \sqrt{1 - \bar\alpha_t}\,\boldsymbol{\epsilon}$ 移动。但由最小二乘训练的网络返回条件均值 $\mathbb{E}[\boldsymbol{\epsilon} \mid \mathbf{x}_t]$，而不是产生这个样本的噪声，并且估计从一个水平到下一个会变。那么 DDIM 积分什么，长跨步又造成多大误差？
 
-A change of coordinates answers both questions. Divide by
-$\sqrt{\bar\alpha_t}$. The rescaled point
-$\bar{\mathbf{x}}_t = \mathbf{x}_t/\sqrt{\bar{\alpha}_t}$ equals
-$\mathbf{x}_0 + \bar\sigma_t \boldsymbol{\epsilon}$ with
-$\bar\sigma_t = \sqrt{(1 - \bar{\alpha}_t)/\bar{\alpha}_t}$, the ratio of
-noise to signal that we printed with the schedule. In these coordinates the
-VP process is a VE process, clean data plus noise of scale $\bar\sigma$,
-which grows from $0.01$ at the first level to $157$ at the last. The schedule only
-decides which values of $\bar\sigma$ the grid visits. On
-$\bar{\mathbf{x}}_t$ and $\bar\sigma_t$ the bar marks the rescaled point and
-its noise level; the bar on $\bar\alpha_t$ is DDPM's and means something
-else.
+坐标变换回答这两个问题。除以 $\sqrt{\bar\alpha_t}$。重缩放后的点 $\bar{\mathbf{x}}_t = \mathbf{x}_t/\sqrt{\bar{\alpha}_t}$ 等于 $\mathbf{x}_0 + \bar\sigma_t \boldsymbol{\epsilon}$，其中 $\bar\sigma_t = \sqrt{(1 - \bar{\alpha}_t)/\bar{\alpha}_t}$，即我们与调度一起打印的噪声对信号之比。在这些坐标里，VP 过程是 VE 过程，干净数据加上尺度 $\bar\sigma$ 的噪声，从第一个水平的 $0.01$ 长到最后一个的 $157$。调度只决定网格访问哪些 $\bar\sigma$ 值。在 $\bar{\mathbf{x}}_t$ 与 $\bar\sigma_t$ 上，横杠标记重缩放后的点及其噪声水平；$\bar\alpha_t$ 上的横杠是 DDPM 的，意思不同。
 
-**Proposition (DDIM is Euler's method).** *In the coordinates
-$(\bar\sigma, \bar{\mathbf{x}})$ the DDIM update
-:eqref:`eq_mdl-ddim-update` reads*
+**命题（DDIM 是 Euler 法）。** *在坐标 $(\bar\sigma, \bar{\mathbf{x}})$ 中，DDIM 更新 :eqref:`eq_mdl-ddim-update` 读作*
 
 $$
 \bar{\mathbf{x}}_{t'} = \bar{\mathbf{x}}_t + (\bar\sigma_{t'} - \bar\sigma_t)\, \boldsymbol{\epsilon}_{\boldsymbol{\theta}}(\mathbf{x}_t, t),
 $$
 :eqlabel:`eq_mdl-ddim-euler`
 
-*one Euler step of the ODE
-$d\bar{\mathbf{x}}/d\bar\sigma = \boldsymbol{\epsilon}_{\boldsymbol{\theta}}$.
-If $\boldsymbol{\epsilon}_{\boldsymbol{\theta}}$ is the exact noise prediction
-$\hat{\boldsymbol{\epsilon}}(\mathbf{x}_t, t) = \mathbb{E}[\boldsymbol{\epsilon} \mid \mathbf{x}_t]$,
-this ODE is the probability-flow ODE of the VP process, written in the
-coordinates $(\bar\sigma, \bar{\mathbf{x}})$.*
+*即常微分方程 $d\bar{\mathbf{x}}/d\bar\sigma = \boldsymbol{\epsilon}_{\boldsymbol{\theta}}$ 的一步 Euler 步。若 $\boldsymbol{\epsilon}_{\boldsymbol{\theta}}$ 是精确噪声预测 $\hat{\boldsymbol{\epsilon}}(\mathbf{x}_t, t) = \mathbb{E}[\boldsymbol{\epsilon} \mid \mathbf{x}_t]$，这一常微分方程就是 VP 过程的概率流常微分方程，写在坐标 $(\bar\sigma, \bar{\mathbf{x}})$ 中。*
 
-**Proof.** Step (i) is algebra; the substance is in (ii) and (iii), which
-show that the probability-flow ODE takes this form in the new coordinates.
-In (ii), $t$ is the continuous time of the SDE.
+**证明。** 步骤 (i) 是代数；实质在 (ii) 与 (iii)，它们表明概率流常微分方程在新坐标中取这一形式。在 (ii) 中，$t$ 是随机微分方程的连续时间。
 
-(i) Divide :eqref:`eq_mdl-ddim-update` by $\sqrt{\bar\alpha_{t'}}$ and
-substitute $\hat{\mathbf{x}}_0 = \bar{\mathbf{x}}_t - \bar\sigma_t \boldsymbol{\epsilon}_{\boldsymbol{\theta}}$:
-$\bar{\mathbf{x}}_{t'} = \hat{\mathbf{x}}_0 + \bar\sigma_{t'}\boldsymbol{\epsilon}_{\boldsymbol{\theta}} = \bar{\mathbf{x}}_t + (\bar\sigma_{t'} - \bar\sigma_t)\boldsymbol{\epsilon}_{\boldsymbol{\theta}}$.
+(i) 把 :eqref:`eq_mdl-ddim-update` 除以 $\sqrt{\bar\alpha_{t'}}$，并代入 $\hat{\mathbf{x}}_0 = \bar{\mathbf{x}}_t - \bar\sigma_t \boldsymbol{\epsilon}_{\boldsymbol{\theta}}$：$\bar{\mathbf{x}}_{t'} = \hat{\mathbf{x}}_0 + \bar\sigma_{t'}\boldsymbol{\epsilon}_{\boldsymbol{\theta}} = \bar{\mathbf{x}}_t + (\bar\sigma_{t'} - \bar\sigma_t)\boldsymbol{\epsilon}_{\boldsymbol{\theta}}$。
 
-(ii) Change variables in the VP probability-flow ODE
-$d\mathbf{x}/dt = -\tfrac12\beta\mathbf{x} - \tfrac12\beta\nabla_{\mathbf{x}}\log p_t$
-of :eqref:`eq_mdl-score-samplers`, with $\alpha_t = \sqrt{\bar\alpha(t)}$ and
-$\bar\alpha(t) = e^{-\int_0^t\beta}$. Let $\bar p_t$ be the density of
-$\bar{\mathbf{x}}_t$; then $\nabla_{\mathbf{x}}\log p_t = \nabla_{\bar{\mathbf{x}}}\log\bar p_t/\sqrt{\bar\alpha}$.
-Since $d\sqrt{\bar\alpha}/dt = -\tfrac12\beta\sqrt{\bar\alpha}$, the shrinkage
-terms cancel and
-$d\bar{\mathbf{x}}/dt = -\tfrac{\beta}{2\bar\alpha}\nabla\log\bar p_t$.
-Since $\bar\sigma^2 = 1/\bar\alpha - 1$, we have
-$d\bar\sigma/dt = \beta/(2\bar\alpha\bar\sigma)$, and dividing gives
-$d\bar{\mathbf{x}}/d\bar\sigma = -\bar\sigma\, \nabla \log \bar p(\bar{\mathbf{x}})$.
+(ii) 在 VP 概率流常微分方程 $d\mathbf{x}/dt = -\tfrac12\beta\mathbf{x} - \tfrac12\beta\nabla_{\mathbf{x}}\log p_t$（:eqref:`eq_mdl-score-samplers`）中换元，其中 $\alpha_t = \sqrt{\bar\alpha(t)}$ 且 $\bar\alpha(t) = e^{-\int_0^t\beta}$。设 $\bar p_t$ 是 $\bar{\mathbf{x}}_t$ 的密度；则 $\nabla_{\mathbf{x}}\log p_t = \nabla_{\bar{\mathbf{x}}}\log\bar p_t/\sqrt{\bar\alpha}$。由于 $d\sqrt{\bar\alpha}/dt = -\tfrac12\beta\sqrt{\bar\alpha}$，收缩项相消，并且 $d\bar{\mathbf{x}}/dt = -\tfrac{\beta}{2\bar\alpha}\nabla\log\bar p_t$。由于 $\bar\sigma^2 = 1/\bar\alpha - 1$，我们有 $d\bar\sigma/dt = \beta/(2\bar\alpha\bar\sigma)$，相除给出 $d\bar{\mathbf{x}}/d\bar\sigma = -\bar\sigma\, \nabla \log \bar p(\bar{\mathbf{x}})$。
 
-(iii) Tweedie's formula for the kernel
-$\mathcal{N}(\mathbf{x}_0, \bar\sigma^2\mathbf{I})$ reads
-$\mathbb{E}[\mathbf{x}_0 \mid \bar{\mathbf{x}}] = \bar{\mathbf{x}} + \bar\sigma^2\nabla\log\bar p$,
-so $\mathbb{E}[\boldsymbol{\epsilon} \mid \bar{\mathbf{x}}] = (\bar{\mathbf{x}} - \mathbb{E}[\mathbf{x}_0\mid\bar{\mathbf{x}}])/\bar\sigma = -\bar\sigma\nabla\log\bar p$,
-the right-hand side of (ii). Conditioning on $\bar{\mathbf{x}}_t$ is the same
-as conditioning on $\mathbf{x}_t$. $\blacksquare$
+(iii) 核 $\mathcal{N}(\mathbf{x}_0, \bar\sigma^2\mathbf{I})$ 的 Tweedie 公式读作 $\mathbb{E}[\mathbf{x}_0 \mid \bar{\mathbf{x}}] = \bar{\mathbf{x}} + \bar\sigma^2\nabla\log\bar p$，因此 $\mathbb{E}[\boldsymbol{\epsilon} \mid \bar{\mathbf{x}}] = (\bar{\mathbf{x}} - \mathbb{E}[\mathbf{x}_0\mid\bar{\mathbf{x}}])/\bar\sigma = -\bar\sigma\nabla\log\bar p$，即 (ii) 的右边。以 $\bar{\mathbf{x}}_t$ 为条件与以 $\mathbf{x}_t$ 为条件相同。$\blacksquare$
 
-DDIM is therefore a first-order solver for the probability-flow ODE, in a
-clock in which the noise level is the time. Its error is Euler's error: a
-stride holds $\boldsymbol{\epsilon}_{\boldsymbol{\theta}}$ fixed while the
-exact $\hat{\boldsymbol{\epsilon}}$ changes along the trajectory. Two
-corollaries mark the extremes of this error.
+因此 DDIM 是概率流常微分方程的一阶求解器，在噪声水平就是时间的时钟里。它的误差是 Euler 的误差：一个跨步把 $\boldsymbol{\epsilon}_{\boldsymbol{\theta}}$ 保持固定，而精确的 $\hat{\boldsymbol{\epsilon}}$ 沿轨迹改变。两个推论标出这一误差的两端。
 
-**Corollary (a point mass is integrated without error).** *If the data are a
-single point $\mathbf{x}_0$, every DDIM stride with the exact
-$\hat{\boldsymbol{\epsilon}}$ lands on the probability-flow trajectory,
-whatever its length.* Here $\hat{\boldsymbol{\epsilon}} = (\bar{\mathbf{x}} - \mathbf{x}_0)/\bar\sigma$,
-and along a solution of $d\bar{\mathbf{x}}/d\bar\sigma = (\bar{\mathbf{x}} - \mathbf{x}_0)/\bar\sigma$
-the ratio $(\bar{\mathbf{x}} - \mathbf{x}_0)/\bar\sigma$ is constant. An
-Euler step for a constant right-hand side is exact.
+**推论（点质量被无误差积分）。** *若数据是单个点 $\mathbf{x}_0$，每一个用精确 $\hat{\boldsymbol{\epsilon}}$ 的 DDIM 跨步都落在概率流轨迹上，无论它有多长。* 这里 $\hat{\boldsymbol{\epsilon}} = (\bar{\mathbf{x}} - \mathbf{x}_0)/\bar\sigma$，并且沿 $d\bar{\mathbf{x}}/d\bar\sigma = (\bar{\mathbf{x}} - \mathbf{x}_0)/\bar\sigma$ 的解，比值 $(\bar{\mathbf{x}} - \mathbf{x}_0)/\bar\sigma$ 是常数。对常数右边的 Euler 步是精确的。
 
-**Corollary (Gaussian data shrink).** *For data
-$\mathbf{x}_0 \sim \mathcal{N}(\mathbf{0}, \mathbf{I})$ the exact flow is the
-identity, but one DDIM stride with the exact noise prediction multiplies every
-sample by*
+**推论（高斯数据收缩）。** *对数据 $\mathbf{x}_0 \sim \mathcal{N}(\mathbf{0}, \mathbf{I})$，精确流是恒等，但用精确噪声预测的一次 DDIM 跨步把每一个样本乘以*
 
 $$
 \sqrt{\bar\alpha_t \bar\alpha_{t'}} + \sqrt{(1 - \bar\alpha_t)(1 - \bar\alpha_{t'})}
@@ -1124,34 +575,9 @@ $$
 \qquad \bar\alpha_t = \cos^2\phi_t,
 $$
 
-*which is below $1$ for every stride of positive length.* The VP process
-leaves such data as they are: the marginal is
-$\mathcal{N}(\mathbf{0}, \mathbf{I})$ at every level, the score is
-$-\mathbf{x}$, and the probability-flow drift
-$-\tfrac12 \beta \mathbf{x} - \tfrac12 \beta (-\mathbf{x})$ vanishes, so no
-sample of the exact flow moves. By Tweedie,
-$\hat{\boldsymbol{\epsilon}}(\mathbf{x}_t, t) = \sqrt{1 - \bar\alpha_t}\, \mathbf{x}_t$,
-and substituting into :eqref:`eq_mdl-ddim-update` gives the factor. Writing
-$\bar\alpha_t = \cos^2\phi_t$ turns it into the cosine of the angle advanced.
-In the bar coordinates the exact solution is
-$\bar{\mathbf{x}} \propto \sqrt{1 + \bar\sigma^2}$, so
-$\hat{\boldsymbol{\epsilon}} = \bar\sigma\bar{\mathbf{x}}/(1 + \bar\sigma^2)$
-changes along it. Holding it fixed across a stride removes too much signal,
-by the factor above.
+*它对每一个正长度的跨步都低于 $1$。* VP 过程让这样的数据保持原样：边缘在每一个水平都是 $\mathcal{N}(\mathbf{0}, \mathbf{I})$，得分是 $-\mathbf{x}$，并且概率流漂移 $-\tfrac12 \beta \mathbf{x} - \tfrac12 \beta (-\mathbf{x})$ 消失，因此精确流的样本都不动。由 Tweedie，$\hat{\boldsymbol{\epsilon}}(\mathbf{x}_t, t) = \sqrt{1 - \bar\alpha_t}\, \mathbf{x}_t$，代入 :eqref:`eq_mdl-ddim-update` 给出那个因子。写 $\bar\alpha_t = \cos^2\phi_t$ 把它变成所推进角度的余弦。在横杠坐标里，精确解是 $\bar{\mathbf{x}} \propto \sqrt{1 + \bar\sigma^2}$，因此 $\hat{\boldsymbol{\epsilon}} = \bar\sigma\bar{\mathbf{x}}/(1 + \bar\sigma^2)$ 沿它改变。跨一个跨步把它保持固定，会按上面的因子去掉太多信号。
 
-The corollary gives the factor of one stride. Over a sampling run the
-factors multiply, and we compute the product for 10, 50 and 999 equally
-spaced strides of the DDPM schedule; 999 strides step through its 1,000
-levels one at a time. How much of this error survives on data that are not
-Gaussian? To see, DDIM runs on the standardized mixture with
-its exact noise prediction
-$\hat{\epsilon} = -\sqrt{1 - \bar\alpha_t}\, \nabla \log p_t$, where the
-noised law at level $t$ has modes $\pm\sqrt{\bar\alpha_t}\, m$ and component
-variance $\bar\alpha_t v_0 + 1 - \bar\alpha_t$, with $m = 0.970$ and
-$v_0 = 0.243^2$ the clean values. We compare 10 and 50 strides with 999
-from the same initial draws in two ways: by the mean distance between paired
-endpoints, and by the Kolmogorov–Smirnov (KS) statistic of the two samples,
-the largest gap between their empirical distribution functions.
+推论给出一个跨步的因子。在一次采样运行上因子相乘，我们对 DDPM 调度的 $10$、$50$ 与 $999$ 个等间隔跨步计算乘积；$999$ 个跨步一次一个地走过它的 $1{,}000$ 个水平。这一误差在非高斯数据上还剩多少？为了看见，DDIM 在标准化混合上用它的精确噪声预测 $\hat{\epsilon} = -\sqrt{1 - \bar\alpha_t}\, \nabla \log p_t$ 运行，其中水平 $t$ 的含噪律有模态 $\pm\sqrt{\bar\alpha_t}\, m$ 与分量方差 $\bar\alpha_t v_0 + 1 - \bar\alpha_t$，干净值为 $m = 0.970$ 与 $v_0 = 0.243^2$。我们从同样的初始抽取，用两种方式把 $10$ 与 $50$ 个跨步与 $999$ 比较：配对终点之间的平均距离，以及两个样本的 Kolmogorov–Smirnov（KS）统计量，即它们经验分布函数之间的最大间隙。
 
 ```{.python .input #mdl-score-matching-diffusion-flow-ddim-trading-noise-for-speed}
 m, v0 = 2 / np.sqrt(4.25), 0.25 / 4.25                  # standardized: modes +-m, variance v0
@@ -1183,47 +609,18 @@ for K in (10, 50):
           f'KS {ks(x_K, x_ref):.3f}')
 ```
 
-Ten strides shrink unit-variance Gaussian data by the factor $0.832$, fifty
-by $0.964$, and 999 by $0.998$. These factors are deterministic and
-measure the Euler error alone, since the noise prediction is exact. Five
-times as many strides cut the shortfall from $0.17$ to $0.04$, as a
-first-order method should. The mixture behaves the same way. Ten strides
-land on average $0.08$ from the 999-stride result, on a scale where the
-modes sit at $\pm 0.97$, and the KS statistic is $0.08$ as well. Fifty
-strides reduce both numbers to about $0.02$.
-:numref:`fig_mdl-dyn-ddim-strides` draws both experiments.
+十个跨步把单位方差高斯数据收缩因子 $0.832$，五十个收缩 $0.964$，$999$ 个收缩 $0.998$。这些因子是确定性的，并且只测量 Euler 误差，因为噪声预测是精确的。五倍多的跨步把亏空从 $0.17$ 降到 $0.04$，正如一阶方法应当的那样。混合的行为相同。十个跨步平均落在离 $999$ 跨步结果 $0.08$ 处，在模态坐在 $\pm 0.97$ 的尺度上，并且 KS 统计量也是 $0.08$。五十个跨步把两个数都降到约 $0.02$。:numref:`fig_mdl-dyn-ddim-strides` 画出两个实验。
 
-![(a) Each forward pair $(x_0,\epsilon)$ of the standardized mixture owns one curve; the blue pair crossed the valley. From the same noise end, DDIM with the exact noise prediction follows the probability-flow ODE (10 strides, dots; 999 strides, one per level, dashed) into the other mode: it never sees the sample's own curve. (b) For unit-variance Gaussian data the exact flow is the identity (dashed); ten DDIM strides with the exact noise prediction shrink every sample by $0.83$, the Euler error of the Gaussian corollary.](../img/mdl-dyn-ddim-strides.svg)
+![(a) 标准化混合的每一个前向对 $(x_0,\epsilon)$ 拥有一条曲线；蓝色对穿越了谷。从同一噪声端出发，用精确噪声预测的 DDIM 跟随概率流常微分方程（$10$ 个跨步，点；$999$ 个跨步，每个水平一个，虚线）进入另一个模态：它从未看见样本自己的曲线。(b) 对单位方差高斯数据，精确流是恒等（虚线）；用精确噪声预测的十个 DDIM 跨步把每一个样本收缩 $0.83$，即高斯推论的 Euler 误差。](../img/mdl-dyn-ddim-strides.svg)
 :label:`fig_mdl-dyn-ddim-strides`
 
-Panel (a) answers the literal reading of the update. The sample travels
-along the probability-flow trajectory through its noise end, not along the
-forward curve that produced it. DDIM is the deterministic end of the family
-of reverse processes (:numref:`sec_mdl-time-reversal`), whose members
-reinject a chosen amount of noise and share the single-time marginals of the
-forward process, so one trained network serves them all.
-:numref:`sec_diffusion-samplers` chooses among them.
+面板 (a) 回答对更新的字面读法。样本沿穿过它噪声端的概率流轨迹旅行，而不是沿产生它的前向曲线。DDIM 是逆向过程族（:numref:`sec_mdl-time-reversal`）的确定性一端，其成员重新注入选定数量的噪声，并共享前向过程的单时刻边缘，因此一个训练好的网络服务于它们全部。:numref:`sec_diffusion-samplers` 在它们之间选择。
 
-### DDIM on Fitted Scores
+### 拟合得分上的 DDIM（DDIM on Fitted Scores）
 
-Every sampler so far was handed the exact score. We now learn one and sample
-with it, on the data that defeated Langevin dynamics: the two standardized
-modes at $-m$ and $+m$, reweighted so that the left one holds $0.8$ of the
-mass and the right one $0.2$.
+到目前为止每一个采样器都被交给精确得分。我们现在学习一个并用它采样，在击败 Langevin 动力学的数据上：标准化后位于 $-m$ 与 $+m$ 的两个模态，重新加权使得左边那个持有 $0.8$ 的质量，右边那个持有 $0.2$。
 
-The model is the one that worked at a single level, the 17 fixed features,
-now fitted separately at each of the 50 levels that a 50-stride DDIM run
-visits. At each level we noise 4,096 clean draws four times and regress the
-noise $\epsilon$ on the features of the noisy point, evaluated at
-$\sqrt{4.25}\, x_t$ so that the bumps cover the standardized data as they
-covered the original. A small weight decay
-(:numref:`sec_weight_decay`) handles the bumps that no pair reaches at a
-given level: least squares would leave their weights arbitrary, as it left
-the fit at $x = 8$, and the penalty sets them to zero. DDIM then runs twice
-from the noise of the previous cell, on the exact noise prediction of the
-lopsided mixture and on the fitted one. If regression at every level learns
-what a single level could not, both rows will show a light mode of mass
-$0.2$.
+模型是在单个水平上有效的那一个，$17$ 个固定特征，现在在 $50$ 跨步 DDIM 运行所访问的 $50$ 个水平上分别拟合。在每一个水平上，我们把 $4{,}096$ 次干净抽取加噪四次，并把噪声 $\epsilon$ 对含噪点的特征回归，在 $\sqrt{4.25}\, x_t$ 处求值，使得凸起覆盖标准化数据，正如它们覆盖原来的数据。小的权重衰减（weight decay）（:numref:`sec_weight_decay`）处理在给定水平上没有对到达的凸起：最小二乘会让它们的权重任意，正如它让 $x = 8$ 处的拟合任意，而惩罚把它们设为零。DDIM 然后从上一个单元格的噪声出发跑两次，一次用倾斜混合的精确噪声预测，一次用拟合的。若每一个水平上的回归学到单个水平学不到的东西，两行都会显示质量为 $0.2$ 的轻模态。
 
 ```{.python .input #mdl-score-matching-diffusion-flow-denoising-diffusion-implicit-models-1}
 ws = (0.8, 0.2)                                         # the right mode is the light one
@@ -1246,47 +643,17 @@ print(f'truth: light mode 0.2, means {-m:+.2f} {m:+.2f}, widths {np.sqrt(v0):.3f
       f'KS between the clouds {ks(x_exact, x_fit):.2f}')
 ```
 
-They do. Both rows put a fifth of the samples in the light mode, to within
-a hundredth or two, where Langevin dynamics with the exact score of one
-level left almost half. The fitted sampler never saw a density, a score or
-the number $0.2$. It saw noisy points and the noise that made them.
+它们确实如此。两行都把五分之一的样本放进轻模态，到百分之一或二以内，而用一个水平精确得分的 Langevin 动力学留下几乎一半。拟合采样器从未看见密度、得分或数 $0.2$。它看见含噪点以及造成它们的噪声。
 
-The two rows start from the same noise, so what they share is the sampler's
-error and what separates them is the fit's. They share a light mode a few
-hundredths short of $0.97$ and a heavy mode that is slightly too narrow,
-about $0.23$ against $0.243$. With the exact noise prediction the only error
-is Euler's, so this is the error of fifty strides. It has the size the
-Gaussian corollary led us to expect, a shrinkage of a few percent, where
-fifty strides multiplied Gaussian data by $0.964$. The fit adds one visible
-error of its own, a light mode of width $0.25$ to $0.28$ where the exact row
-has about $0.24$. The two modes differ in nothing but their share of the data, so the
-excess comes from there. Least squares spends its 17 weights where the pairs
-are, and only a fifth of the pairs fall in the light mode. The KS statistics
-agree. Either row is a few hundredths from fresh draws of the data, and the
-two rows are no further from each other.
+两行从同一噪声出发，因此它们共享的是采样器的误差，分开它们的是拟合的误差。它们共享一个比 $0.97$ 短百分之几的轻模态，以及一个略窄的重模态，约 $0.23$ 对照 $0.243$。用精确噪声预测时唯一的误差是 Euler 的，因此这是五十个跨步的误差。它有高斯推论让我们期望的大小，百分之几的收缩，那里五十个跨步把高斯数据乘以 $0.964$。拟合加上它自己的一个可见误差，宽度 $0.25$ 到 $0.28$ 的轻模态，而精确行约有 $0.24$。两个模态除了它们在数据中的份额别无不同，因此超额来自那里。最小二乘把它的 $17$ 个权重花在对所在之处，而只有五分之一的对落在轻模态。KS 统计量一致。任一行离数据的新鲜抽取只有百分之几，并且两行彼此也不更远。
 
-A diffusion model does not fit each level separately. Its network takes the
-level as an input and shares its weights across levels (Exercise
-:exref:`ex_mdl-score-matching-diffusion-flow-learned-noise`). The
-regression, the sampler and the two kinds of error stay the same.
+扩散模型并不分别拟合每一个水平。它的网络把水平作为输入，并跨水平共享权重（练习 :exref:`ex_mdl-score-matching-diffusion-flow-learned-noise`）。回归、采样器与两种误差保持相同。
 
-### Guidance with Bayes' Rule
+### 用贝叶斯法则做引导（Guidance with Bayes' Rule）
 
-A sampler for $p$ returns samples of every kind that $p$ contains. Often we
-want one kind only: images of one class, or images that fit a caption.
-*Guidance* steers a sampler toward a class $y$ by changing the score it
-follows.
-:numref:`sec_diffusion-images` builds guided samplers and measures them on
-images. Here we keep the two facts that the mixture lets us check by hand:
-guidance is Bayes' rule on scores, and with a scale above one the sampler
-follows densities that no noised data could have.
+对 $p$ 的采样器返回 $p$ 所含每一种样本。我们常常只要一种：一个类别的图像，或符合一段说明的图像。*引导*（guidance）通过改变采样器所跟随的得分，把它导向类别 $y$。:numref:`sec_diffusion-images` 建造引导采样器并在图像上测量它们。这里我们保留混合让我们用手核对的两个事实：引导是得分上的贝叶斯法则，并且尺度大于一时，采样器跟随任何含噪数据都不可能有的密度。
 
-On the standardized mixture with equal weights, let $y$ be "the right mode",
-so that we want samples from the class $\mathcal{N}(m, v_0)$ alone, with
-$m = 0.970$ and $v_0 = 0.243^2$. Bayes' rule at noise level $t$,
-$p_t(\mathbf{x} \mid y) \propto p_t(\mathbf{x})\, p_t(y \mid \mathbf{x})$,
-becomes additive for scores, because the evidence $p(y)$ does not depend on
-$\mathbf{x}$:
+在权重相等的标准化混合上，设 $y$ 为“右边模态”，因此我们只要来自类别 $\mathcal{N}(m, v_0)$ 的样本，其中 $m = 0.970$ 且 $v_0 = 0.243^2$。噪声水平 $t$ 上的贝叶斯法则 $p_t(\mathbf{x} \mid y) \propto p_t(\mathbf{x})\, p_t(y \mid \mathbf{x})$ 对得分变成可加的，因为证据 $p(y)$ 不依赖于 $\mathbf{x}$：
 
 $$
 \nabla_{\mathbf{x}} \log p_t(\mathbf{x} \mid y)
@@ -1295,12 +662,7 @@ $$
 $$
 :eqlabel:`eq_mdl-guidance-bayes`
 
-The conditional score is the unconditional score plus the gradient of a
-classifier's log-probability, and every sampler of this section runs
-unchanged with it. **Classifier guidance** :cite:`Dhariwal.Nichol.2021`
-takes the second term from a classifier
-$p_{\boldsymbol{\phi}}(y \mid \mathbf{x}, t)$ of noisy inputs and scales it
-by a **guidance scale** $\gamma$:
+条件得分是无条件得分加上分类器对数概率的梯度，并且本节每一个采样器用它都不变地跑。**分类器引导**（classifier guidance）:cite:`Dhariwal.Nichol.2021` 从含噪输入的分类器 $p_{\boldsymbol{\phi}}(y \mid \mathbf{x}, t)$ 取第二项，并用**引导尺度**（guidance scale）$\gamma$ 缩放它：
 
 $$
 \begin{aligned}
@@ -1311,15 +673,7 @@ $$
 \end{aligned}
 $$
 
-With $\gamma = 1$ this is Bayes' rule. With $\gamma > 1$ the guided field is
-the score of a *tilted* density that raises the classifier's probability to
-a power. **Classifier-free guidance (CFG)** :cite:`Ho.Salimans.2022` reads
-:eqref:`eq_mdl-guidance-bayes` from right to left,
-$\nabla \log p_t(y \mid \mathbf{x}) = \nabla \log p_t(\mathbf{x} \mid y) - \nabla \log p_t(\mathbf{x})$,
-and so needs no classifier, only a conditional and an unconditional score
-model $\mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}, t, y)$ and
-$\mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}, t, \varnothing)$, which one
-network can supply (:numref:`subsec_diffusion-images-guided`):
+取 $\gamma = 1$，这是贝叶斯法则。取 $\gamma > 1$，引导场是一个*倾斜*（tilted）密度的得分，它把分类器的概率升到一个幂。**无分类器引导**（classifier-free guidance, CFG）:cite:`Ho.Salimans.2022` 从右到左读 :eqref:`eq_mdl-guidance-bayes`，$\nabla \log p_t(y \mid \mathbf{x}) = \nabla \log p_t(\mathbf{x} \mid y) - \nabla \log p_t(\mathbf{x})$，因此不需要分类器，只要一个条件得分模型与一个无条件得分模型 $\mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}, t, y)$ 与 $\mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}, t, \varnothing)$，一个网络就能提供（:numref:`subsec_diffusion-images-guided`）：
 
 $$
 \tilde{\mathbf{s}}(\mathbf{x}, t)
@@ -1329,32 +683,11 @@ $$
 $$
 :eqlabel:`eq_mdl-cfg`
 
-equivalently $(1 - \gamma)\, \mathbf{s}_\varnothing + \gamma\, \mathbf{s}_y$,
-which for $\gamma > 1$ extrapolates past the conditional score.
+等价地 $(1 - \gamma)\, \mathbf{s}_\varnothing + \gamma\, \mathbf{s}_y$，它对 $\gamma > 1$ 外推过条件得分。
 
-One fact limits the interpretation of $\gamma > 1$. The tilted density
-$\tilde p_t$ is in general not the noised marginal of *any* clean
-distribution. The marginal $p_t$ is the law of
-$\sqrt{\bar\alpha_t}\, \mathbf{x}_0$ noised at scale $\sigma_t$, so by the
-curvature bound :eqref:`eq_mdl-noised-curvature` no eigenvalue of
-$-\nabla^2 \log p_t$ exceeds $1/\sigma_t^2$, whatever the data. Raising the
-classifier to the power $\gamma$ adds curvature, most of it midway between
-the classes. For the mixture the bound fails there once
-$\gamma > 1 + v_0 v_t/(\sigma_t^2 m^2)$, where
-$v_t = \bar\alpha_t v_0 + \sigma_t^2$ is the variance of a noised class
-(Exercise :exref:`ex_mdl-score-matching-diffusion-flow-guided-marginals`).
-This threshold is $1.0625$ at the noisiest levels and $1.09$ at $t = 100$.
-At $\gamma = 3$ the bound holds only at about ten of the thousand levels,
-the least noisy ones, and at $\gamma = 10$ at fewer still.
+一个事实限制 $\gamma > 1$ 的解释。倾斜密度 $\tilde p_t$ 一般不是*任何*干净分布的含噪边缘。边缘 $p_t$ 是 $\sqrt{\bar\alpha_t}\, \mathbf{x}_0$ 在尺度 $\sigma_t$ 加噪后的律，因此由曲率界 :eqref:`eq_mdl-noised-curvature`，无论数据如何，$-\nabla^2 \log p_t$ 的任何特征值都不超过 $1/\sigma_t^2$。把分类器升到幂 $\gamma$ 加上曲率，大部分在类别之间的中途。对混合，一旦 $\gamma > 1 + v_0 v_t/(\sigma_t^2 m^2)$，界在那里失败，其中 $v_t = \bar\alpha_t v_0 + \sigma_t^2$ 是含噪类别的方差（练习 :exref:`ex_mdl-score-matching-diffusion-flow-guided-marginals`）。这一阈值在最吵的水平上是 $1.0625$，在 $t = 100$ 是 $1.09$。在 $\gamma = 3$，界只在一千个水平中约十个上成立，即最不吵的那些，并且在 $\gamma = 10$ 更少。
 
-Why should we care? If the tilted densities were the noised marginals of one
-clean distribution, a reverse chain run on their scores would end on that
-distribution, as it did for $p$. They are not, so nothing tells us in
-advance where a guided chain ends. Let us look. We run the ancestral chain
-of :numref:`sec_mdl-ddpm-discretized-sde` on exact scores, the unconditional
-score of the mixture and the class-conditional score, that of the single
-Gaussian $\mathcal{N}(\sqrt{\bar\alpha_t}\, m,\ v_t)$, combined by
-:eqref:`eq_mdl-cfg` at $\gamma \in \{1, 3, 10\}$.
+我们为什么应当在意？若倾斜密度是某一个干净分布的含噪边缘，跑在它们得分上的逆向链会结束在那个分布上，正如它对 $p$ 所做的。它们不是，因此没有什么事先告诉我们引导链结束在哪里。让我们看。我们在精确得分上跑 :numref:`sec_mdl-ddpm-discretized-sde` 的祖先链，混合的无条件得分与类别条件得分——单个高斯 $\mathcal{N}(\sqrt{\bar\alpha_t}\, m,\ v_t)$ 的得分——由 :eqref:`eq_mdl-cfg` 在 $\gamma \in \{1, 3, 10\}$ 组合。
 
 ```{.python .input #mdl-score-matching-diffusion-flow-guidance-steering-with-bayes-rule}
 def cfg_sample(gamma, n=8000):                          # ancestral chain with the guided score
@@ -1375,278 +708,78 @@ for gamma in (1.0, 3.0, 10.0):
 print(f'exact conditional: mean {m:.3f}, std {np.sqrt(v0):.3f}')
 ```
 
-At $\gamma = 1$ the chain reproduces the class: all the mass lies right of
-zero, where the unconditional mixture puts only half of it, and the mean and
-standard deviation are within about $0.01$ of the exact $0.970$ and $0.243$.
-At $\gamma = 3$ and $10$ there is no mass left to move between modes, so the
-guidance moves the mode itself, to about $1.03$ and then to between $1.07$
-and $1.08$, away from the class boundary. The width hardly changes and
-stays within about $5\%$ of $0.24$.
+在 $\gamma = 1$，链再现类别：全部质量位于零的右边，而无条件混合只把一半放在那里，并且均值与标准差在精确的 $0.970$ 与 $0.243$ 的约 $0.01$ 以内。在 $\gamma = 3$ 与 $10$，没有质量可在模态之间移动，因此引导移动模态本身，先到约 $1.03$，然后到 $1.07$ 与 $1.08$ 之间，离开类别边界。宽度几乎不变，并且停在 $0.24$ 的约 $5\%$ 以内。
 
-This is where the broken bound shows. At the clean level the classes are
-eight standard deviations apart and the classifier is certain, so the tilted
-density there is the class itself, with mean $0.970$ for every $\gamma$. A
-chain that followed the marginals of one forward process would end on it.
-At $\gamma = 3$ and $10$ ours ends about $0.06$ and $0.1$ to its right,
-because the densities whose scores it follows do not belong to one process.
-The shift is produced at intermediate levels, where the noised classes
-overlap (Exercise
-:exref:`ex_mdl-score-matching-diffusion-flow-guidance-levels`). Guidance
-with $\gamma > 1$ thus moves samples away from the other class, beyond where
-the class itself sits. A class with a single Gaussian mode has little
-diversity to lose; on images the loss is measurable
-(:numref:`subsec_diffusion-images-guided`).
+这就是被打破的界显现之处。在干净水平，类别相隔八个标准差，分类器是确定的，因此那里的倾斜密度就是类别本身，对每一个 $\gamma$ 均值都是 $0.970$。跟随一个前向过程边缘的链会结束在它上面。在 $\gamma = 3$ 与 $10$，我们的链结束在它右边约 $0.06$ 与 $0.1$，因为它所跟随得分的密度不属于一个过程。移位在中间水平产生，那里含噪类别重叠（练习 :exref:`ex_mdl-score-matching-diffusion-flow-guidance-levels`）。因此 $\gamma > 1$ 的引导把样本移离另一个类别，超出类别本身所坐之处。只有单个高斯模态的类别几乎没有多样性可失；在图像上损失是可测量的（:numref:`subsec_diffusion-images-guided`）。
 
-Guided or not, every sampler of this section evaluates the score many times,
-because its paths curve. The Gaussian corollary showed that even the
-simplest data bend them in DDIM's clock. We took the forward process for its
-Gaussian kernels and never asked whether its paths are easy to follow. Which
-paths from noise to data are straight?
+无论是否引导，本节每一个采样器都多次求值得分，因为它的路径弯曲。高斯推论表明，即使最简单的数据也在 DDIM 的时钟里把它们弯曲。我们为高斯核选取前向过程，从未问它的路径是否容易跟随。从噪声到数据，哪些路径是直的？
 
-## Summary
+## 小结（Summary）
 
-A score needs no normalizing constant, and for noised data it is the
-conditional mean of a target we know for every training pair,
-$-\boldsymbol{\epsilon}/\sigma$. Least squares on noisy pairs therefore
-learns it from samples alone, and its loss ends at the posterior-variance
-floor, not at zero. One noise level is not enough: far from the data the fit
-is arbitrary, and Langevin dynamics keeps the proportions of its start, with
-almost half of its samples in a mode that holds a fifth. With scores at
-every level of a forward process, the two best-known samplers discretize
-equations we already had. DDPM is the variance-preserving SDE observed at
-discrete times, with denoising score matching weighted by $\sigma_t^2$ as
-its loss. DDIM is Euler's method for the probability-flow ODE in the
-coordinates $(\bar\sigma, \bar{\mathbf{x}})$, exact for a point mass and too
-contractive for Gaussian data. Run on scores fitted by least squares at
-every level, DDIM returned the weights $0.8$ and $0.2$ that a single level
-could not. Guidance is Bayes' rule on scores, and for $\gamma > 1$ it
-follows densities that curve more sharply than any noised density can.
+得分不需要归一化常数，并且对含噪数据它是我们对每一个训练对都知道的目标 $-\boldsymbol{\epsilon}/\sigma$ 的条件均值。因此含噪对上的最小二乘只凭样本就能学到它，并且它的损失结束在后验方差地板，而不是零。一个噪声水平不够：远离数据处拟合是任意的，并且 Langevin 动力学保持起点的比例，几乎一半的样本在一个只持有五分之一的模态里。有了前向过程每一个水平上的得分，两个最知名的采样器离散化我们已经有的方程。DDPM 是在离散时刻观察的方差保持随机微分方程，以其损失为用 $\sigma_t^2$ 加权的去噪得分匹配。DDIM 是坐标 $(\bar\sigma, \bar{\mathbf{x}})$ 中概率流常微分方程的 Euler 法，对点质量精确，对高斯数据收缩过多。在每一个水平上由最小二乘拟合的得分上运行，DDIM 返回单个水平做不到的权重 $0.8$ 与 $0.2$。引导是得分上的贝叶斯法则，并且对 $\gamma > 1$ 它跟随比任何含噪密度所能弯曲得更锐的密度。
 
-## Exercises
+## 练习
 
-1. [code] **Langevin discretization bias.** For the Gaussian target
-   $p = \mathcal{N}(0, v)$, the Langevin sampler of :eqref:`eq_mdl-langevin`
-   with step $h$ is the linear recursion
-   $x \leftarrow (1 - \tfrac{h}{2v})\, x + \sqrt{h}\, \xi$.
-    1. Find the step sizes for which the recursion has a stationary
-       distribution, compute its variance, and expand the bias to first order
-       in $h$.
-    1. Treat each mode of the mixture in the cell that defines `langevin`
-       as a separate Gaussian with
-       $v = 0.25$, and predict the stationary $\mathbb{E}[X^2]$ at
-       $h \in \{0.01, 0.1, 0.25, 0.5\}$. Compare each predicted bias with the
-       Monte Carlo standard error of an estimate from 10,000 chains. Then run
-       `langevin` for 2,000 steps at each of these step sizes from the
-       initial points `rng.normal(0.0, 3.0, 10000)` of `warm`. From which
-       step size on does the experiment resolve the bias?
-    1. The Metropolis-adjusted Langevin algorithm :cite:`Roberts.Tweedie.1996`
-       removes the bias with an accept–reject test that needs the density
-       ratio $p(\mathbf{x}') / p(\mathbf{x})$. Why can a sampler that has only
-       a trained score network $\mathbf{s}_{\boldsymbol{\theta}}$ not apply
-       this test directly?
+1. [code] **Langevin 离散化偏差。** 对高斯目标 $p = \mathcal{N}(0, v)$，:eqref:`eq_mdl-langevin` 步长为 $h$ 的 Langevin 采样器是线性递归 $x \leftarrow (1 - \tfrac{h}{2v})\, x + \sqrt{h}\, \xi$。
+    1. 找出使递归有平稳分布的步长，计算它的方差，并把偏差展开到 $h$ 的一阶。
+    1. 把定义 `langevin` 的单元格里混合的每一个模态当作单独的高斯，取 $v = 0.25$，并预测 $h \in \{0.01, 0.1, 0.25, 0.5\}$ 时的平稳 $\mathbb{E}[X^2]$。把每一个预测偏差与从 $10{,}000$ 条链得到的估计的蒙特卡洛标准误差比较。然后从 `warm` 的初始点 `rng.normal(0.0, 3.0, 10000)` 出发，在这些步长的每一个上跑 `langevin` $2{,}000$ 步。从哪一个步长起实验能分辨偏差？
+    1. Metropolis 调整的 Langevin 算法 :cite:`Roberts.Tweedie.1996` 用需要密度比 $p(\mathbf{x}') / p(\mathbf{x})$ 的接受–拒绝检验去掉偏差。为什么只有训练好的得分网络 $\mathbf{s}_{\boldsymbol{\theta}}$ 的采样器不能直接应用这一检验？
    :exlabel:`ex_mdl-score-matching-diffusion-flow-langevin-stationarity`
 
-1. [code] **Annealing out of one mode.** In the cell that defines
-   `langevin`, chains started in one mode of
-   $0.8\, \mathcal{N}(-2, 0.5^2) + 0.2\, \mathcal{N}(2, 0.5^2)$ stay there,
-   and the broad start leaves almost half of the mass on the right. Annealed
-   Langevin dynamics first runs the sampler on smoothed densities $p_\sigma$,
-   here the mixture with component variance $0.25 + \sigma^2$, for the
-   decreasing sequence of noise levels $\sigma = 2, 1, 0.5, 0.25, 0.1, 0$.
-    1. With equal weights, $p_\sigma$ has no valley for $\sigma \ge 1.94$, as
-       the text found. With the weights $0.8$ and $0.2$ the valley closes
-       sooner. Count the sign changes of `mixture_score` with
-       `ws=(0.8, 0.2)` on a fine grid to find the smallest $\sigma$ without
-       a valley. Which levels of the sequence have no valley?
-    1. Run $300$ steps of `langevin` at each level of the sequence, passing
-       the component variance $0.25 + \sigma^2$ as `var`, for 10,000 chains
-       started at $-2$ and again for 10,000 chains started at $+2$. Do this
-       once with the fixed step $h = 0.01$ and once with
-       $h = 0.04\, (0.25 + \sigma^2)$, which equals $0.01$ at $\sigma = 0$.
-       Report the fraction of chains with $X > 0$ at the end of each of the
-       four runs. Which step rule forgets the start? Its fraction comes close
-       to the target $0.2$ without reaching it. Compute the mass of
-       $p_\sigma$ to the right of zero at each level, and say at which level
-       the proportions were fixed.
-    1. :citet:`song2019generative` scale the step size of each level with
-       $\sigma^2$. Use the contraction factor of the linear recursion in
-       Exercise :exref:`ex_mdl-score-matching-diffusion-flow-langevin-stationarity`
-       to explain why the fixed step fails at the large noise levels.
+1. [code] **从一个模态退火出来。** 在定义 `langevin` 的单元格里，从 $0.8\, \mathcal{N}(-2, 0.5^2) + 0.2\, \mathcal{N}(2, 0.5^2)$ 的一个模态出发的链停在那里，并且宽起点把几乎一半的质量留在右边。退火 Langevin 动力学先在平滑密度 $p_\sigma$ 上跑采样器，这里是分量方差 $0.25 + \sigma^2$ 的混合，对递减的噪声水平序列 $\sigma = 2, 1, 0.5, 0.25, 0.1, 0$。
+    1. 权重相等时，对 $\sigma \ge 1.94$，$p_\sigma$ 没有谷，正如正文所发现。权重为 $0.8$ 与 $0.2$ 时谷更早关上。在细网格上数 `mixture_score` 取 `ws=(0.8, 0.2)` 的变号，找出没有谷的最小 $\sigma$。序列的哪些水平没有谷？
+    1. 在序列的每一个水平上跑 `langevin` $300$ 步，把分量方差 $0.25 + \sigma^2$ 作为 `var` 传入，对从 $-2$ 出发的 $10{,}000$ 条链，再对从 $+2$ 出发的 $10{,}000$ 条链。用固定步长 $h = 0.01$ 做一次，再用 $h = 0.04\, (0.25 + \sigma^2)$ 做一次，后者在 $\sigma = 0$ 时等于 $0.01$。报告四次运行每一次结束时 $X > 0$ 的链的比例。哪一种步规则忘记起点？它的比例接近目标 $0.2$ 而不到达它。计算每一个水平上 $p_\sigma$ 在零右边的质量，并说出比例在哪一个水平上被固定。
+    1. :citet:`song2019generative` 用 $\sigma^2$ 缩放每一个水平的步长。用练习 :exref:`ex_mdl-score-matching-diffusion-flow-langevin-stationarity` 中线性递归的收缩因子，解释为什么固定步长在大噪声水平上失败。
    :exlabel:`ex_mdl-score-matching-diffusion-flow-annealing`
 
-1. [code] **The Bayes-risk floor.** ● The cell that fits `w_ls` prints the
-   mean squared error of the fit and of the exact score, both averages over
-   the same 16,384 noisy pairs, and the population floor by quadrature.
-    1. The text obtains the floor :eqref:`eq_mdl-dsm-floor`, the Bayes risk
-       of the regression, from the lemma with $\mathbf{v} = \mathbf{0}$. Use
-       Tweedie's formula :eqref:`eq_mdl-tweedie` to show that it also equals
-       $\mathbb{E}\, \operatorname{tr} \textrm{Cov}[\mathbf{x} \mid \tilde{\mathbf{x}}] / \sigma^4$,
-       and check that the two expressions agree for
-       $\mathbf{x} \sim \mathcal{N}(\mathbf{0}, v \mathbf{I})$. What does the
-       floor do as $\sigma \to 0$ for data with a smooth density, and what
-       for a training set of $n$ distinct points? What does the optimal
-       denoiser of the training set return in that limit?
-    1. The printed exact-score average is not the floor. Compute its standard
-       error twice: from the 16,384 per-pair squared errors as if they were
-       independent, and from the 4,096 averages over the four noisy copies
-       of each clean point. Why do the two differ, and which one agrees with
-       `errs.std()`, the standard deviation over twenty fresh draws that
-       the text prints? Is the printed value consistent with the population
-       floor? Then explain why the fit and the exact score, evaluated on the
-       same pairs, differ from each other by far less than this standard
-       error.
+1. [code] **贝叶斯风险地板。** ● 拟合 `w_ls` 的单元格打印拟合与精确得分的均方误差，二者都是对同样 $16{,}384$ 个含噪对的平均，以及用求积得到的总体地板。
+    1. 正文从引理取 $\mathbf{v} = \mathbf{0}$ 得到地板 :eqref:`eq_mdl-dsm-floor`，即回归的贝叶斯风险。用 Tweedie 公式 :eqref:`eq_mdl-tweedie` 表明它也等于 $\mathbb{E}\, \operatorname{tr} \textrm{Cov}[\mathbf{x} \mid \tilde{\mathbf{x}}] / \sigma^4$，并核对两个表达式对 $\mathbf{x} \sim \mathcal{N}(\mathbf{0}, v \mathbf{I})$ 一致。对有光滑密度的数据，当 $\sigma \to 0$ 时地板做什么，对 $n$ 个不同点的训练集又做什么？在那个极限里，训练集的最优去噪器返回什么？
+    1. 打印的精确得分平均不是地板。把它的标准误差计算两次：从 $16{,}384$ 个逐对平方误差，仿佛它们独立，以及从每一个干净点四个含噪副本上的 $4{,}096$ 个平均。为什么二者不同，哪一个与正文打印的二十次新鲜抽取上的标准差 `errs.std()` 一致？打印值与总体地板一致吗？然后解释为什么在同样对上求值的拟合与精确得分，彼此相差远小于这一标准误差。
    :exlabel:`ex_mdl-score-matching-diffusion-flow-bayes-risk-floor`
 
-1. **Weightings across noise levels.** ● Consider the VP-SDE with the linear
-   schedule $\beta(t) = \beta_{\min} + t\, (\beta_{\max} - \beta_{\min})$ on
-   $[0, 1]$, with $\beta_{\min} = 0.1$ and $\beta_{\max} = 20$, so that
-   $\bar{\alpha}(t) = \exp\big(-\beta_{\min} t - \tfrac12 (\beta_{\max} - \beta_{\min}) t^2\big)$
-   and $\sigma_t^2 = 1 - \bar{\alpha}(t)$. Let the data in $\mathbb{R}^d$
-   have a smooth density, and assume that $\mathbb{E} \| \nabla \log p_t \|^2$
-   stays bounded as $t \to 0$. Write $R(t)$ for the Bayes risk of the
-   noise-conditional DSM loss :eqref:`eq_mdl-ncsm-loss` at level $t$, the
-   floor :eqref:`eq_mdl-dsm-floor` with $\sigma_t$ in place of $\sigma$.
-    1. Show that $R(t) \approx d / (\beta_{\min} t)$ as $t \to 0$.
-    1. Find the behavior of $w(t)\, R(t)$ as $t \to 0$ for $w = 1$, for
-       the DDPM weighting $w = \sigma_t^2$, and for the likelihood weighting
-       $w = g^2 = \beta(t)$. For which weightings is
-       $\int_0^1 w(t)\, R(t)\, dt$ finite, and which noise levels does
-       each weighting emphasize?
-    1. Training draws $t$ uniformly from $[\varepsilon, 1]$. For the likelihood
-       weighting, show that the second moment of $w(t)\, R(t)$ under this
-       draw grows like $1/\varepsilon$.
-       :citet:`Song.Durkan.Murray.ea.2021` (Section 5.1) instead draw $t$ from
-       the density proportional to $\beta(t) / \sigma_t^2$ on
-       $[\varepsilon, 1]$ and multiply the DSM term at the drawn level by
-       $c\, \sigma_t^2$, with the constant
-       $c = \tfrac{1}{1 - \varepsilon} \int_\varepsilon^1 \beta(r) / \sigma_r^2\, dr$.
-       Show that this estimate is unbiased for the likelihood-weighted loss
-       and that its value at the optimum, $c\, \sigma_t^2\, R(t)$, stays
-       bounded as $t \to 0$.
+1. **跨噪声水平的加权。** ● 考虑 $[0, 1]$ 上带线性调度 $\beta(t) = \beta_{\min} + t\, (\beta_{\max} - \beta_{\min})$ 的 VP 随机微分方程，其中 $\beta_{\min} = 0.1$ 且 $\beta_{\max} = 20$，因此 $\bar{\alpha}(t) = \exp\big(-\beta_{\min} t - \tfrac12 (\beta_{\max} - \beta_{\min}) t^2\big)$ 且 $\sigma_t^2 = 1 - \bar{\alpha}(t)$。设 $\mathbb{R}^d$ 中的数据有光滑密度，并假定当 $t \to 0$ 时 $\mathbb{E} \| \nabla \log p_t \|^2$ 保持有界。用 $R(t)$ 表示水平 $t$ 上噪声条件 DSM 损失 :eqref:`eq_mdl-ncsm-loss` 的贝叶斯风险，即把 $\sigma$ 换成 $\sigma_t$ 的地板 :eqref:`eq_mdl-dsm-floor`。
+    1. 表明当 $t \to 0$ 时 $R(t) \approx d / (\beta_{\min} t)$。
+    1. 找出 $w = 1$、DDPM 加权 $w = \sigma_t^2$ 以及似然加权 $w = g^2 = \beta(t)$ 时，$w(t)\, R(t)$ 当 $t \to 0$ 的行为。对哪些加权 $\int_0^1 w(t)\, R(t)\, dt$ 有限，并且每一种加权强调哪些噪声水平？
+    1. 训练从 $[\varepsilon, 1]$ 均匀抽取 $t$。对似然加权，表明在这一抽取下 $w(t)\, R(t)$ 的二阶矩像 $1/\varepsilon$ 那样增长。:citet:`Song.Durkan.Murray.ea.2021`（第 5.1 节）改为从 $[\varepsilon, 1]$ 上与 $\beta(t) / \sigma_t^2$ 成正比的密度抽取 $t$，并把所抽水平上的 DSM 项乘以 $c\, \sigma_t^2$，常数 $c = \tfrac{1}{1 - \varepsilon} \int_\varepsilon^1 \beta(r) / \sigma_r^2\, dr$。表明这一估计对似然加权损失无偏，并且它在最优处的值 $c\, \sigma_t^2\, R(t)$ 当 $t \to 0$ 时保持有界。
    :exlabel:`ex_mdl-score-matching-diffusion-flow-weightings`
 
-1. [code] **Guidance by noise level.** ● In the cell that defines
-   `cfg_sample`, raising $\gamma$ from $1$ to $10$ moves the mean of the
-   guided samples from about $0.97$ to between $1.07$ and $1.08$.
-    1. The text claims that at the clean level the tilted density is the
-       class itself. Check it. At the last level of the chain, $t = 0$ in
-       `cfg_sample`, the class posterior of the right mode is a logistic
-       function of $x$. Write it, and compute by quadrature the mean of the
-       tilted density proportional to $p_t(x)\, p_t(y \mid x)^{\gamma}$ at
-       that level for $\gamma \in \{1, 3, 10\}$. How far is each mean from
-       $m$, and how far are the printed means?
-    1. Modify `cfg_sample` so that it uses $\gamma = 10$ only on the steps
-       $t \ge 500$, only on $200 \le t < 500$, or only on $t < 200$, and
-       $\gamma = 1$ on the others. Which band of noise levels produces the
-       shift? Relate the answer to the separation
-       $\sqrt{\bar{\alpha}_t}\, m / \sqrt{v_t}$ of the two noised classes,
-       where $m$ and $v_0$ are the variables `m` and `v0`, and
-       $v_t = \bar{\alpha}_t\, v_0 + 1 - \bar{\alpha}_t$ is the noised
-       component variance, the variable `v` of `cfg_sample`.
-    1. :citet:`Kynkaanniemi.Aittala.Karras.ea.2024` find on image models that
-       guidance is harmful at high noise levels, largely unnecessary at low
-       noise levels, and beneficial in between. Which parts of this pattern
-       does the one-dimensional example reproduce, and which can it not
-       exhibit?
+1. [code] **按噪声水平的引导。** ● 在定义 `cfg_sample` 的单元格里，把 $\gamma$ 从 $1$ 升到 $10$，把引导样本的均值从约 $0.97$ 移到 $1.07$ 与 $1.08$ 之间。
+    1. 正文声称在干净水平，倾斜密度就是类别本身。核对它。在链的最后一个水平，`cfg_sample` 中的 $t = 0$，右边模态的类别后验是 $x$ 的逻辑斯谛函数。写出它，并用求积计算那个水平上与 $p_t(x)\, p_t(y \mid x)^{\gamma}$ 成正比的倾斜密度的均值，对 $\gamma \in \{1, 3, 10\}$。每一个均值离 $m$ 多远，打印的均值又离多远？
+    1. 修改 `cfg_sample`，使它只在步 $t \ge 500$ 上、只在 $200 \le t < 500$ 上、或只在 $t < 200$ 上用 $\gamma = 10$，而在其他步上用 $\gamma = 1$。哪一带噪声水平产生移位？把答案与两个含噪类别的分离 $\sqrt{\bar{\alpha}_t}\, m / \sqrt{v_t}$ 联系起来，其中 $m$ 与 $v_0$ 是变量 `m` 与 `v0`，并且 $v_t = \bar{\alpha}_t\, v_0 + 1 - \bar{\alpha}_t$ 是含噪分量方差，即 `cfg_sample` 的变量 `v`。
+    1. :citet:`Kynkaanniemi.Aittala.Karras.ea.2024` 在图像模型上发现，引导在高噪声水平有害，在低噪声水平大体不必要，在中间有益。一维例子再现这一模式的哪些部分，又不能展现哪些？
    :exlabel:`ex_mdl-score-matching-diffusion-flow-guidance-levels`
 
-1. **Guided densities and noised marginals.** ● The guided field
-   :eqref:`eq_mdl-cfg` with $\gamma > 1$ is the score of the tilted density
-   $\tilde{p}_t(\mathbf{x}) \propto p_t(\mathbf{x})\, p_t(y \mid \mathbf{x})^{\gamma}$.
-   Call a density a noised marginal at level $t$ if it is the law of
-   $\sqrt{\bar{\alpha}_t}\, \mathbf{x}_0 + \sigma_t \boldsymbol{\epsilon}$,
-   with $\sigma_t^2 = 1 - \bar{\alpha}_t$, for some clean distribution of
-   $\mathbf{x}_0$.
-    1. Apply :eqref:`eq_mdl-noised-curvature` to the clean variable
-       $\sqrt{\bar{\alpha}_t}\, \mathbf{x}_0$ to show that a noised marginal
-       $p_t$ has
+1. **引导密度与含噪边缘。** ● 取 $\gamma > 1$ 的引导场 :eqref:`eq_mdl-cfg` 是倾斜密度 $\tilde{p}_t(\mathbf{x}) \propto p_t(\mathbf{x})\, p_t(y \mid \mathbf{x})^{\gamma}$ 的得分。若一个密度是对 $\mathbf{x}_0$ 的某个干净分布、$\sqrt{\bar{\alpha}_t}\, \mathbf{x}_0 + \sigma_t \boldsymbol{\epsilon}$ 的律，其中 $\sigma_t^2 = 1 - \bar{\alpha}_t$，则称它为水平 $t$ 的含噪边缘。
+    1. 把 :eqref:`eq_mdl-noised-curvature` 用到干净变量 $\sqrt{\bar{\alpha}_t}\, \mathbf{x}_0$，表明含噪边缘 $p_t$ 有
 
        $$\nabla^2 \log p_t(\mathbf{x}) = -\frac{\mathbf{I}}{\sigma_t^2} + \frac{\bar{\alpha}_t}{\sigma_t^4} \textrm{Cov}\left[ \mathbf{x}_0 \mid \mathbf{x}_t = \mathbf{x} \right].$$
 
-       Conclude that no eigenvalue of $-\nabla^2 \log p_t$ exceeds
-       $1 / \sigma_t^2$, whatever the clean distribution.
-    1. In `cfg_sample`, the two noised classes are
-       $\mathcal{N}(\pm \sqrt{\bar{\alpha}_t}\, m, v_t)$, where $m$ and $v_0$
-       are the variables `m` and `v0`, and
-       $v_t = \bar{\alpha}_t\, v_0 + \sigma_t^2$ is the noised component
-       variance. The label $y$ names the right class. Show that
-       $-(\log \tilde{p}_t)''(x) = 1/v_t + (\gamma - 1)\, a_t^2\, \varsigma(a_t x)\, (1 - \varsigma(a_t x))$,
-       where $a_t = 2 \sqrt{\bar{\alpha}_t}\, m / v_t$ and
-       $\varsigma(u) = 1 / (1 + e^{-u})$ is the logistic function.
-    1. Find the smallest $\gamma$ for which $\tilde{p}_t$ violates the bound of
-       (a) at some $x$. Evaluate it at the levels $t = 0$, $100$, and $500$ of
-       `alpha_bar`, and find its limit as $t \to N$. What do the values say
-       about the densities that the chain of `cfg_sample` follows at
-       $\gamma = 3$?
+       得出结论：无论干净分布如何，$-\nabla^2 \log p_t$ 的任何特征值都不超过 $1 / \sigma_t^2$。
+    1. 在 `cfg_sample` 中，两个含噪类别是 $\mathcal{N}(\pm \sqrt{\bar{\alpha}_t}\, m, v_t)$，其中 $m$ 与 $v_0$ 是变量 `m` 与 `v0`，并且 $v_t = \bar{\alpha}_t\, v_0 + \sigma_t^2$ 是含噪分量方差。标签 $y$ 命名右边类别。表明 $-(\log \tilde{p}_t)''(x) = 1/v_t + (\gamma - 1)\, a_t^2\, \varsigma(a_t x)\, (1 - \varsigma(a_t x))$，其中 $a_t = 2 \sqrt{\bar{\alpha}_t}\, m / v_t$ 且 $\varsigma(u) = 1 / (1 + e^{-u})$ 是逻辑斯谛函数。
+    1. 找出使 $\tilde{p}_t$ 在某个 $x$ 违反 (a) 的界的最小 $\gamma$。在 `alpha_bar` 的水平 $t = 0$、$100$ 与 $500$ 求值它，并找出当 $t \to N$ 时它的极限。这些值对 `cfg_sample` 的链在 $\gamma = 3$ 时所跟随的密度说出什么？
    :exlabel:`ex_mdl-score-matching-diffusion-flow-guided-marginals`
 
-1. **Score error and likelihood.** ●● With the likelihood weighting
-   $w = g^2$, the population score loss bounds the Kullback–Leibler
-   divergence from the data to the model, by Theorem 1 of
-   :citet:`Song.Durkan.Murray.ea.2021`. The paper proves the bound with path
-   measures; this problem derives it from the Fokker–Planck equation of
-   :numref:`sec_mdl-fokker-planck`, following
-   :citet:`Lu.Zheng.Bao.ea.2022`, who take this route for the SDE (their
-   Proposition C.1) and for the probability-flow ODE (their Theorem 3.1).
-   Let the forward SDE
-   $d\mathbf{x} = \mathbf{f}(\mathbf{x}, t)\, dt + g(t)\, d\mathbf{W}$ have
-   marginals $p_t$ on $[0, T]$. In reverse time $\bar t = T - t$, the exact
-   reversal and the model are
+1. **得分误差与似然。** ●● 取似然加权 $w = g^2$，总体得分损失给从数据到模型的 Kullback–Leibler 散度定界，由 :citet:`Song.Durkan.Murray.ea.2021` 的定理 1。论文用路径测度证明这个界；本问题从 :numref:`sec_mdl-fokker-planck` 的 Fokker–Planck 方程导出它，跟随 :citet:`Lu.Zheng.Bao.ea.2022`，他们对随机微分方程（他们的命题 C.1）与概率流常微分方程（他们的定理 3.1）走这条路线。设前向随机微分方程 $d\mathbf{x} = \mathbf{f}(\mathbf{x}, t)\, dt + g(t)\, d\mathbf{W}$ 在 $[0, T]$ 上有边缘 $p_t$。在逆向时间 $\bar t = T - t$，精确反演与模型是
 
    $$\begin{aligned}d\mathbf{x} &= \left[ -\mathbf{f} + g^2\, \nabla \log p_t \right] d\bar t + g\, d\mathbf{B}_{\bar t}, \\ d\mathbf{x} &= \left[ -\mathbf{f} + g^2\, \mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}, t) \right] d\bar t + g\, d\mathbf{B}_{\bar t},\end{aligned}$$
 
-   evaluated at $t = T - \bar t$. The first has marginals $p_t$; the second,
-   started from a prior $\pi$ at $\bar t = 0$, has marginals $q_t$. Assume that
-   all densities are smooth and positive and decay fast enough for every
-   integration by parts.
-    1. Write both Fokker–Planck equations in $\bar t$ in the form
-       $\partial_{\bar t} \rho = -\nabla \cdot (\rho\, \mathbf{u})$, and identify
-       the velocities $\mathbf{u}_p$ and $\mathbf{u}_q$.
-    1. Show that
-       $\frac{d}{d\bar t} D_{\textrm{KL}}(p_t \,\|\, q_t) = \mathbb{E}_{p_t}\left[ (\mathbf{u}_p - \mathbf{u}_q)^\top \nabla \log (p_t / q_t) \right]$.
-    1. Bound the right-hand side by
-       $\tfrac12 g^2\, \mathbb{E}_{p_t} \| \mathbf{s}_{\boldsymbol{\theta}} - \nabla \log p_t \|^2$,
-       integrate over $\bar t$, and obtain
+   在 $t = T - \bar t$ 求值。第一个有边缘 $p_t$；第二个从 $\bar t = 0$ 的先验 $\pi$ 出发，有边缘 $q_t$。假定所有密度光滑且为正，并且衰减得足够快，使得每一次分部积分都成立。
+    1. 把两个 Fokker–Planck 方程在 $\bar t$ 中写成 $\partial_{\bar t} \rho = -\nabla \cdot (\rho\, \mathbf{u})$ 的形式，并识别速度 $\mathbf{u}_p$ 与 $\mathbf{u}_q$。
+    1. 表明 $\frac{d}{d\bar t} D_{\textrm{KL}}(p_t \,\|\, q_t) = \mathbb{E}_{p_t}\left[ (\mathbf{u}_p - \mathbf{u}_q)^\top \nabla \log (p_t / q_t) \right]$。
+    1. 用 $\tfrac12 g^2\, \mathbb{E}_{p_t} \| \mathbf{s}_{\boldsymbol{\theta}} - \nabla \log p_t \|^2$ 给右边定界，对 $\bar t$ 积分，并得到
 
        $$\begin{aligned}D_{\textrm{KL}}(p_0 \,\|\, q_0) &\le D_{\textrm{KL}}(p_T \,\|\, \pi) \\ &\quad + \frac12 \int_0^T g(t)^2\, \mathbb{E}_{p_t} \left\| \mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}, t) - \nabla \log p_t(\mathbf{x}) \right\|^2 dt.\end{aligned}$$
 
-       Under which condition on $q_t$ is the bound of the derivative tight?
-    1. Repeat (a) and (b) for the probability-flow ODE with
-       $\mathbf{s}_{\boldsymbol{\theta}}$ in place of the score. Which term
-       that made (c) possible is missing, and why does the score loss alone no
-       longer bound $D_{\textrm{KL}}(p_0 \,\|\, q_0)$?
+       在 $q_t$ 的什么条件下，导数的界是紧的？
+    1. 对用 $\mathbf{s}_{\boldsymbol{\theta}}$ 代替得分的概率流常微分方程重复 (a) 与 (b)。使 (c) 成为可能的哪一项缺失，并且为什么单凭得分损失不再给 $D_{\textrm{KL}}(p_0 \,\|\, q_0)$ 定界？
    :exlabel:`ex_mdl-score-matching-diffusion-flow-likelihood-bound`
 
-1. [extended] **Learned noise prediction.** ●● The cell that defines
-   `fit_eps` learns the noise prediction with 17 fixed features and a
-   separate fit at each of $50$ levels. A diffusion model has one network for
-   all levels. Build it for the same data, the draws `draw(size)` of the
-   lopsided standardized mixture, under the DDPM schedule `beta` and
-   `alpha_bar`.
-    1. In the framework of your tab, train a noise-prediction network
-       $\epsilon_{\boldsymbol{\theta}}(x_t, t)$ with input $(x_t, t/1000)$ and
-       two hidden layers of $64$ tanh units, with Adam at learning rate
-       $3\times10^{-3}$ for 4,000 steps on batches of $256$ fresh draws, on
-       the simple loss with $t$ uniform over the 1,000 levels. Compute its
-       root-mean-square error against the exact noise prediction
-       `eps_hat(xt, a, ws)` on samples of $p_t$ at several levels $t$, and do
-       the same for the fitted features of the text at the levels they were
-       fitted for. Where is each error largest?
-    1. Sample with `ddim` from the noise `z` at $K = 10$ and $K = 50$, and
-       with the ancestral step of :numref:`sec_mdl-ddpm-discretized-sde`,
-       the loop of `cfg_sample` with the network's score in place of the
-       guided one. Compare each set of samples with `x_exact`, `x_fit` and
-       `x_true` by the mass of the light mode, the widths of the two modes,
-       and `ks`. Which sampler is most sensitive to the error of (a), and at
-       which step of that sampler does the error enter?
-    1. Retrain with the per-level weights that correspond to $w = 1$ and to
-       the likelihood weighting $w = \beta$, that is, with the noise loss at
-       level $t$ multiplied by $w(t) / (1 - \bar{\alpha}_t)$, and repeat (a)
-       and (b). Exercise :exref:`ex_mdl-score-matching-diffusion-flow-weightings`
-       predicts which levels each weighting serves: do the errors agree?
+1. [extended] **学到的噪声预测。** ●● 定义 `fit_eps` 的单元格用 $17$ 个固定特征以及 $50$ 个水平上各自的拟合来学习噪声预测。扩散模型对所有水平有一个网络。对同样的数据，即倾斜标准化混合的抽取 `draw(size)`，在 DDPM 调度 `beta` 与 `alpha_bar` 下建造它。
+    1. 在你的标签页框架里，训练噪声预测网络 $\epsilon_{\boldsymbol{\theta}}(x_t, t)$，输入 $(x_t, t/1000)$，两个隐藏层各 $64$ 个 tanh 单元，用 Adam、学习率 $3\times10^{-3}$、$4{,}000$ 步、批量 $256$ 次新鲜抽取，在 $t$ 对 $1{,}000$ 个水平均匀的简单损失上。在若干水平 $t$ 上 $p_t$ 的样本上，计算它对照精确噪声预测 `eps_hat(xt, a, ws)` 的均方根误差，并对正文在它们被拟合的水平上的拟合特征做同样的事。每一个误差在哪里最大？
+    1. 用 `ddim` 从噪声 `z` 在 $K = 10$ 与 $K = 50$ 采样，并用 :numref:`sec_mdl-ddpm-discretized-sde` 的祖先步采样，即 `cfg_sample` 的循环，用网络的得分代替引导得分。用轻模态的质量、两个模态的宽度以及 `ks`，把每一组样本与 `x_exact`、`x_fit` 与 `x_true` 比较。哪一个采样器对 (a) 的误差最敏感，并且误差在那个采样器的哪一步进入？
+    1. 用对应于 $w = 1$ 与似然加权 $w = \beta$ 的逐水平权重重新训练，即把水平 $t$ 的噪声损失乘以 $w(t) / (1 - \bar{\alpha}_t)$，并重复 (a) 与 (b)。练习 :exref:`ex_mdl-score-matching-diffusion-flow-weightings` 预测每一种加权服务哪些水平：误差一致吗？
 
-   The deliverable is a table of the statistics of (b) for each weighting and
-   sampler, together with a plot of the error of (a) against $t$.
+   交付物是每一种加权与采样器在 (b) 的统计量表，以及 (a) 的误差对 $t$ 的图。
    :exlabel:`ex_mdl-score-matching-diffusion-flow-learned-noise`
 
 [Discussions](https://d2l.discourse.group/t/36840)
@@ -1657,50 +790,50 @@ follows densities that curve more sharply than any noised density can.
 ::: {.cover}
 [Dive into Deep Learning · §38.6]{.kicker}
 
-Denoising Score Matching and Score-Based Diffusion Models<br>**Hyvärinen & Vincent theorems · Tweedie's formula · Langevin mixing · DDPM & DDIM · classifier-free guidance**
+去噪得分匹配与基于得分的扩散模型（Denoising Score Matching and Score-Based Diffusion Models）<br>**Hyvärinen 与 Vincent 定理 · Tweedie 公式 · Langevin 混合 · DDPM 与 DDIM · 无分类器引导**
 :::
 :::
 
-::: {.slide title="How Can We Learn a Score Field We Cannot Evaluate?"}
-[Motivation]{.kicker}
+::: {.slide title="我们怎样学习一个不能求值的得分场？（How Can We Learn a Score Field We Cannot Evaluate?）"}
+[动机]{.kicker}
 
-Both generative reverse processes, Anderson's reverse-time SDE and the probability-flow ODE, require only one unknown quantity: the score $\nabla_{\mathbf{x}}\log p_t(\mathbf{x})$ of the noised data distribution.
+两个生成逆向过程，Anderson 的逆向时间随机微分方程与概率流常微分方程，都只需要一个未知量：含噪数据分布的得分 $\nabla_{\mathbf{x}}\log p_t(\mathbf{x})$。
 
-- **Why Maximum Likelihood Stalls on Energy-Based Models:** Parameterizing a flexible density $p_{\boldsymbol{\theta}}(\mathbf{x}) = \frac{e^{-E_{\boldsymbol{\theta}}(\mathbf{x})}}{Z_{\boldsymbol{\theta}}}$ requires the normalizing constant $Z_{\boldsymbol{\theta}} = \int_{\mathbb{R}^d} e^{-E_{\boldsymbol{\theta}}(\mathbf{x})}\,d\mathbf{x}$, which is intractable in high dimensions.
-- **Scores Eliminate the Normalizer:** Differentiating $\log p_{\boldsymbol{\theta}}(\mathbf{x})$ with respect to the **state $\mathbf{x}$** makes $\log Z_{\boldsymbol{\theta}}$ vanish:
+- **最大似然为什么在基于能量的模型上停滞：** 参数化灵活密度 $p_{\boldsymbol{\theta}}(\mathbf{x}) = \frac{e^{-E_{\boldsymbol{\theta}}(\mathbf{x})}}{Z_{\boldsymbol{\theta}}}$ 需要归一化常数 $Z_{\boldsymbol{\theta}} = \int_{\mathbb{R}^d} e^{-E_{\boldsymbol{\theta}}(\mathbf{x})}\,d\mathbf{x}$，它在高维不可处理。
+- **得分消去归一化子：** 关于**状态 $\mathbf{x}$** 对 $\log p_{\boldsymbol{\theta}}(\mathbf{x})$ 求导，使 $\log Z_{\boldsymbol{\theta}}$ 消失：
   $$\mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}) = \nabla_{\mathbf{x}}\log p_{\boldsymbol{\theta}}(\mathbf{x}) = -\nabla_{\mathbf{x}}E_{\boldsymbol{\theta}}(\mathbf{x})$$
-- **The Training Paradox:** We want to minimize the **Explicit Score Matching (ESM)** objective $J_{\text{ESM}}(\boldsymbol{\theta}) = \frac{1}{2}\mathbb{E}_{\mathbf{x}\sim p}\big[\|\mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}) - \nabla\log p(\mathbf{x})\|^2\big]$, but we only have $n = 4{,}096$ data samples $\mathbf{x}_i \sim p$ and cannot evaluate $\nabla\log p(\mathbf{x}_i)$ at even a single point.
+- **训练悖论：** 我们想极小化**显式得分匹配**（Explicit Score Matching, ESM）目标 $J_{\text{ESM}}(\boldsymbol{\theta}) = \frac{1}{2}\mathbb{E}_{\mathbf{x}\sim p}\big[\|\mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}) - \nabla\log p(\mathbf{x})\|^2\big]$，但我们只有 $n = 4{,}096$ 个数据样本 $\mathbf{x}_i \sim p$，并且甚至不能在单独一点上求值 $\nabla\log p(\mathbf{x}_i)$。
 :::
 
-::: {.slide title="Implicit Score Matching: Integration by Parts"}
-[Hyvärinen's Identity (2005)]{.kicker}
+::: {.slide title="隐式得分匹配：分部积分（Implicit Score Matching: Integration by Parts）"}
+[Hyvärinen 恒等式（2005）]{.kicker}
 
-Expanding the square in $J_{\text{ESM}}(\boldsymbol{\theta})$ and integrating the cross term $-\int \mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}) \cdot (\nabla\log p(\mathbf{x}))\,p(\mathbf{x})\,d\mathbf{x} = -\int \mathbf{s}_{\boldsymbol{\theta}} \cdot \nabla p\,d\mathbf{x}$ by parts moves the derivative off the unknown data density $p$ and onto the network $\mathbf{s}_{\boldsymbol{\theta}}$:
+展开 $J_{\text{ESM}}(\boldsymbol{\theta})$ 中的平方，并对交叉项 $-\int \mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}) \cdot (\nabla\log p(\mathbf{x}))\,p(\mathbf{x})\,d\mathbf{x} = -\int \mathbf{s}_{\boldsymbol{\theta}} \cdot \nabla p\,d\mathbf{x}$ 分部积分，把导数从未知数据密度 $p$ 移到网络 $\mathbf{s}_{\boldsymbol{\theta}}$ 上：
 
 $$J_{\text{ESM}}(\boldsymbol{\theta}) = \mathbb{E}_{\mathbf{x} \sim p}\!\left[\frac{1}{2}\|\mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x})\|^2 + \nabla \cdot \mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x})\right] + C, \qquad C = \frac{1}{2}\mathbb{E}_p\|\nabla\log p(\mathbf{x})\|^2$$
 
-- **Geometric Mechanism:** Minimizing $\nabla \cdot \mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}) < 0$ creates an inward **sink** ($\nabla\cdot\mathbf{s}_{\boldsymbol{\theta}}$ negative) at the observed data samples, while the quadratic penalty $\frac{1}{2}\|\mathbf{s}_{\boldsymbol{\theta}}\|^2$ prevents the sink from growing infinitely steep.
-- **The Computational Bottleneck:** Evaluating the divergence $\nabla \cdot \mathbf{s}_{\boldsymbol{\theta}} = \operatorname{tr}(\partial\mathbf{s}_{\boldsymbol{\theta}}/\partial\mathbf{x})$ requires $d$ backward passes per training example (millions of passes per image).
+- **几何机制：** 极小化 $\nabla \cdot \mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}) < 0$ 在观察到的数据样本处造成向内的**汇**（$\nabla\cdot\mathbf{s}_{\boldsymbol{\theta}}$ 为负），而二次惩罚 $\frac{1}{2}\|\mathbf{s}_{\boldsymbol{\theta}}\|^2$ 阻止汇变得无限陡。
+- **计算瓶颈：** 求值散度 $\nabla \cdot \mathbf{s}_{\boldsymbol{\theta}} = \operatorname{tr}(\partial\mathbf{s}_{\boldsymbol{\theta}}/\partial\mathbf{x})$ 对每一个训练例子需要 $d$ 次反向传播（每张图像数百万次）。
 :::
 
-::: {.slide title="Verifying Implicit Score Matching on a 1D Gaussian"}
-[Sanity Check]{.kicker}
+::: {.slide title="在一维高斯上核对隐式得分匹配（Verifying Implicit Score Matching on a 1D Gaussian）"}
+[健全核对]{.kicker}
 
-For data $x \sim \mathcal{N}(0, v)$ and linear score model $s_w(x) = -x/w$, the implicit objective is $J(w) = \mathbb{E}[\frac{1}{2}s_w^2 + s_w'] = \frac{v}{2w^2} - \frac{1}{w}$, whose derivative $-\frac{v}{w^3} + \frac{1}{w^2} = 0$ recovers $w = v$ from samples alone:
+对数据 $x \sim \mathcal{N}(0, v)$ 与线性得分模型 $s_w(x) = -x/w$，隐式目标是 $J(w) = \mathbb{E}[\frac{1}{2}s_w^2 + s_w'] = \frac{v}{2w^2} - \frac{1}{w}$，其导数 $-\frac{v}{w^3} + \frac{1}{w^2} = 0$ 只凭样本恢复 $w = v$：
 
 @!mdl-score-matching-diffusion-flow-a-normalizer-free-objective
 :::
 
-::: {.slide title="The Regression Lemma: Least Squares Fits E[Y | X]"}
-[Foundational Identity]{.kicker}
+::: {.slide title="回归引理：最小二乘拟合 E[Y | X]（The Regression Lemma: Least Squares Fits E[Y | X]）"}
+[基础恒等式]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-For any pair $(X, Y)$ with conditional expectation $\mathbf{m}(X) = \mathbb{E}[Y \mid X]$, the tower rule eliminates the cross term:
+对任何带条件期望 $\mathbf{m}(X) = \mathbb{E}[Y \mid X]$ 的对 $(X, Y)$，塔式法则消去交叉项：
 
 $$\mathbb{E}\!\left[\|\mathbf{v}(X) - Y\|^2\right] = \mathbb{E}\!\left[\|\mathbf{v}(X) - \mathbf{m}(X)\|^2\right] + \mathbb{E}\!\left[\|Y - \mathbf{m}(X)\|^2\right]$$
 
-- **Trace-free consequence:** Regressing $\mathbf{v}(X)$ onto a noisy per-sample target $Y$ has the **exact same gradients and minimizer** as regressing onto the intractable conditional mean $\mathbf{m}(X) = \mathbb{E}[Y \mid X]$.
+- **无迹后果：** 把 $\mathbf{v}(X)$ 回归到含噪的逐样本目标 $Y$，与回归到不可处理的条件均值 $\mathbf{m}(X) = \mathbb{E}[Y \mid X]$，有**完全相同的梯度与极小化点**。
 :::
 
 ::: {.col .fig}
@@ -1709,31 +842,31 @@ $$\mathbb{E}\!\left[\|\mathbf{v}(X) - Y\|^2\right] = \mathbb{E}\!\left[\|\mathbf
 :::
 :::
 
-::: {.slide title="Denoising Score Matching and Vincent's Theorem"}
-[Trace-Free Score Learning]{.kicker}
+::: {.slide title="去噪得分匹配与 Vincent 定理（Denoising Score Matching and Vincent's Theorem）"}
+[无迹得分学习]{.kicker}
 
-Perturb each clean sample $\mathbf{x} \sim p$ with Gaussian noise of scale $\sigma$: $\tilde{\mathbf{x}} = \mathbf{x} + \sigma\boldsymbol{\epsilon}$ ($\boldsymbol{\epsilon} \sim \mathcal{N}(\mathbf{0}, \mathbf{I})$), so $p_\sigma(\tilde{\mathbf{x}} \mid \mathbf{x}) = \mathcal{N}(\tilde{\mathbf{x}}; \mathbf{x}, \sigma^2\mathbf{I})$. While the marginal score $\nabla\log p_\sigma(\tilde{\mathbf{x}})$ is unknown, the **conditional score** is known in closed form for every training pair:
+用尺度 $\sigma$ 的高斯噪声扰动每一个干净样本 $\mathbf{x} \sim p$：$\tilde{\mathbf{x}} = \mathbf{x} + \sigma\boldsymbol{\epsilon}$（$\boldsymbol{\epsilon} \sim \mathcal{N}(\mathbf{0}, \mathbf{I})$），因此 $p_\sigma(\tilde{\mathbf{x}} \mid \mathbf{x}) = \mathcal{N}(\tilde{\mathbf{x}}; \mathbf{x}, \sigma^2\mathbf{I})$。边缘得分 $\nabla\log p_\sigma(\tilde{\mathbf{x}})$ 未知，而**条件得分**对每一个训练对都以闭式已知：
 
 $$\nabla_{\tilde{\mathbf{x}}}\log p_\sigma(\tilde{\mathbf{x}} \mid \mathbf{x}) = \frac{\mathbf{x} - \tilde{\mathbf{x}}}{\sigma^2} = -\frac{\boldsymbol{\epsilon}}{\sigma}$$
 
-- **Vincent's Identity (Marginal Score = Posterior Mean of Conditional Scores):** By Bayes' rule,
+- **Vincent 恒等式（边缘得分 = 条件得分的后验均值）：** 由贝叶斯法则，
   $$\mathbb{E}\!\left[\nabla_{\tilde{\mathbf{x}}}\log p_\sigma(\tilde{\mathbf{x}} \mid \mathbf{x}) \,\middle|\, \tilde{\mathbf{x}}\right] = \int \frac{\nabla_{\tilde{\mathbf{x}}}p_\sigma(\tilde{\mathbf{x}} \mid \mathbf{x})}{p_\sigma(\tilde{\mathbf{x}} \mid \mathbf{x})}\frac{p_\sigma(\tilde{\mathbf{x}} \mid \mathbf{x})p(\mathbf{x})}{p_\sigma(\tilde{\mathbf{x}})}\,d\mathbf{x} = \frac{\nabla_{\tilde{\mathbf{x}}}\int p_\sigma(\tilde{\mathbf{x}} \mid \mathbf{x})p(\mathbf{x})\,d\mathbf{x}}{p_\sigma(\tilde{\mathbf{x}})} = \nabla_{\tilde{\mathbf{x}}}\log p_\sigma(\tilde{\mathbf{x}})$$
-- **Theorem (Vincent, 2011):** By the Regression Lemma, the **Denoising Score Matching (DSM)** loss
+- **定理（Vincent, 2011）：** 由回归引理，**去噪得分匹配**（Denoising Score Matching, DSM）损失
   $$J_{\text{DSM}}(\boldsymbol{\theta}) = \frac{1}{2}\mathbb{E}_{\mathbf{x}, \boldsymbol{\epsilon}}\!\left[\left\|\mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x} + \sigma\boldsymbol{\epsilon}) + \frac{\boldsymbol{\epsilon}}{\sigma}\right\|^2\right] = \frac{1}{2}\mathbb{E}_{\tilde{\mathbf{x}} \sim p_\sigma}\!\left[\left\|\mathbf{s}_{\boldsymbol{\theta}}(\tilde{\mathbf{x}}) - \nabla\log p_\sigma(\tilde{\mathbf{x}})\right\|^2\right] + C$$
-  learns $\nabla\log p_\sigma$ by ordinary least squares with **zero Jacobian traces**.
+  用普通最小二乘学习 $\nabla\log p_\sigma$，**雅可比迹为零**。
 :::
 
-::: {.slide title="Tweedie's Formula and the Non-Zero DSM Loss Floor"}
-[Optimal Denoising]{.kicker}
+::: {.slide title="Tweedie 公式与非零 DSM 损失地板（Tweedie's Formula and the Non-Zero DSM Loss Floor）"}
+[最优去噪]{.kicker}
 
-Rearranging Vincent's identity $\nabla\log p_\sigma(\tilde{\mathbf{x}}) = \mathbb{E}\!\left[\frac{\mathbf{x} - \tilde{\mathbf{x}}}{\sigma^2} \,\middle|\, \tilde{\mathbf{x}}\right]$ gives **Tweedie's formula** for the MMSE clean-point estimator $\hat{\mathbf{x}}_0(\tilde{\mathbf{x}}) = \mathbb{E}[\mathbf{x} \mid \tilde{\mathbf{x}}]$:
+重排 Vincent 恒等式 $\nabla\log p_\sigma(\tilde{\mathbf{x}}) = \mathbb{E}\!\left[\frac{\mathbf{x} - \tilde{\mathbf{x}}}{\sigma^2} \,\middle|\, \tilde{\mathbf{x}}\right]$，给出 MMSE 干净点估计 $\hat{\mathbf{x}}_0(\tilde{\mathbf{x}}) = \mathbb{E}[\mathbf{x} \mid \tilde{\mathbf{x}}]$ 的 **Tweedie 公式**：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Tweedie's Formula:**
+- **Tweedie 公式：**
   $$\mathbb{E}[\mathbf{x} \mid \tilde{\mathbf{x}}] = \tilde{\mathbf{x}} + \sigma^2\,\nabla_{\tilde{\mathbf{x}}}\log p_\sigma(\tilde{\mathbf{x}})$$
-- **Noise Prediction ($\boldsymbol{\epsilon}_{\boldsymbol{\theta}}$):** Parameterizing $\mathbf{s}_{\boldsymbol{\theta}}(\tilde{\mathbf{x}}) = -\boldsymbol{\epsilon}_{\boldsymbol{\theta}}(\tilde{\mathbf{x}})/\sigma$ makes score matching identical to predicting the added noise $\boldsymbol{\epsilon}$.
-- **Irreducible DSM Loss Floor ($2J_{\text{DSM}}^\star$):** Setting $\mathbf{v} = \mathbf{0}$ in the Regression Lemma gives:
+- **噪声预测（$\boldsymbol{\epsilon}_{\boldsymbol{\theta}}$）：** 参数化 $\mathbf{s}_{\boldsymbol{\theta}}(\tilde{\mathbf{x}}) = -\boldsymbol{\epsilon}_{\boldsymbol{\theta}}(\tilde{\mathbf{x}})/\sigma$，使得分匹配与预测所加噪声 $\boldsymbol{\epsilon}$ 相同。
+- **不可约 DSM 损失地板（$2J_{\text{DSM}}^\star$）：** 在回归引理中取 $\mathbf{v} = \mathbf{0}$ 给出：
   $$\mathbb{E}\!\left[\left\|-\frac{\boldsymbol{\epsilon}}{\sigma} - \nabla\log p_\sigma(\tilde{\mathbf{x}})\right\|^2\right] = \frac{d}{\sigma^2} - \mathbb{E}_{p_\sigma}\|\nabla\log p_\sigma\|^2$$
 :::
 
@@ -1743,80 +876,80 @@ Rearranging Vincent's identity $\nabla\log p_\sigma(\tilde{\mathbf{x}}) = \mathb
 :::
 :::
 
-::: {.slide title="Verifying the DSM Floor and Curvature Bound"}
-[Gaussian Check & Curvature]{.kicker}
+::: {.slide title="核对 DSM 地板与曲率界（Verifying the DSM Floor and Curvature Bound）"}
+[高斯核对与曲率]{.kicker}
 
-For Gaussian data $x \sim \mathcal{N}(0, v)$ with $v = 1$ and noise $\sigma = 0.5$, the noised marginal is $p_\sigma = \mathcal{N}(0, 1.25)$, Tweedie's optimal denoiser shrinks by $\frac{v}{v+\sigma^2}\tilde{x} = 0.8\,\tilde{x}$, and the irreducible MSE floor is $\frac{1}{\sigma^2} - \frac{1}{v+\sigma^2} = 4 - 0.8 = 3.2 > 0$:
+对高斯数据 $x \sim \mathcal{N}(0, v)$，取 $v = 1$ 与噪声 $\sigma = 0.5$，含噪边缘是 $p_\sigma = \mathcal{N}(0, 1.25)$，Tweedie 的最优去噪器按 $\frac{v}{v+\sigma^2}\tilde{x} = 0.8\,\tilde{x}$ 收缩，并且不可约 MSE 地板是 $\frac{1}{\sigma^2} - \frac{1}{v+\sigma^2} = 4 - 0.8 = 3.2 > 0$：
 
 @!mdl-score-matching-diffusion-flow-denoising-score-matching
 
 ::: {.d2l-note .rule}
-**Curvature Bound of Any Noised Density:** Differentiating Tweedie's formula once more with respect to $\tilde{\mathbf{x}}$ proves:
+**任何含噪密度的曲率界：** 再对 $\tilde{\mathbf{x}}$ 求 Tweedie 公式一次导数证明：
 $$\nabla^2\log p_\sigma(\tilde{\mathbf{x}}) = -\frac{\mathbf{I}}{\sigma^2} + \frac{1}{\sigma^4}\operatorname{Cov}[\mathbf{x} \mid \tilde{\mathbf{x}}] \quad \Longrightarrow \quad -\nabla^2\log p_\sigma(\tilde{\mathbf{x}}) \preceq \frac{1}{\sigma^2}\mathbf{I}$$
-No peak of a $\sigma$-blurred density can ever curve more sharply than the Gaussian kernel $\mathcal{N}(\mathbf{0}, \sigma^2\mathbf{I})$ that blurred it.
+$\sigma$ 模糊密度的任何峰都不能比模糊它的高斯核 $\mathcal{N}(\mathbf{0}, \sigma^2\mathbf{I})$ 弯曲得更锐。
 :::
 :::
 
-::: {.slide title="Fitting a Curved Bimodal Score by Least Squares"}
-[1D Mixture Experiment]{.kicker}
+::: {.slide title="用最小二乘拟合弯曲的双模态得分（Fitting a Curved Bimodal Score by Least Squares）"}
+[一维混合实验]{.kicker}
 
-On $4{,}096$ draws from $p = \frac{1}{2}\mathcal{N}(-2, 0.5^2) + \frac{1}{2}\mathcal{N}(2, 0.5^2)$ noised four times each at $\sigma = 0.5$ ($16{,}384$ pairs), fitting 17 fixed basis functions by `np.linalg.lstsq` against $y = -\epsilon/\sigma$ recovers the exact score $4\tanh(4\tilde{x}) - 2\tilde{x}$:
+在从 $p = \frac{1}{2}\mathcal{N}(-2, 0.5^2) + \frac{1}{2}\mathcal{N}(2, 0.5^2)$ 抽出的 $4{,}096$ 次、每一次在 $\sigma = 0.5$ 加噪四次（$16{,}384$ 对）上，用 `np.linalg.lstsq` 对照 $y = -\epsilon/\sigma$ 拟合 $17$ 个固定基函数，恢复精确得分 $4\tanh(4\tilde{x}) - 2\tilde{x}$：
 
 @!score-matching-diffusion-flow-dsm-train
 :::
 
-::: {.slide title="Fitting a Curved Bimodal Score by Least Squares (cont.)"}
-[1D Mixture Experiment]{.kicker}
+::: {.slide title="用最小二乘拟合弯曲的双模态得分（续）（Fitting a Curved Bimodal Score by Least Squares (cont.)）"}
+[一维混合实验]{.kicker}
 
 ::: {.d2l-note}
-Although the cloud of targets $-\epsilon/\sigma$ scatters vertically with variance $\approx 2.11$ (the population floor), its conditional mean is the exact score curve, and the least-squares fit achieves an excess risk of only $0.01$.
+尽管目标 $-\epsilon/\sigma$ 的云竖直散布、方差 $\approx 2.11$（总体地板），它的条件均值是精确得分曲线，并且最小二乘拟合达到的超额风险只有 $0.01$。
 :::
 :::
 
-::: {.slide title="Extrapolation Hazard Where No Training Pairs Land"}
-[Out-of-Support Variance]{.kicker}
+::: {.slide title="没有训练对落下之处的外推危险（Extrapolation Hazard Where No Training Pairs Land）"}
+[支撑外方差]{.kicker}
 
-Repeating the least-squares fit across 20 independent draws of data and noise reveals a fundamental limitation of single-level score matching:
+在数据与噪声的 $20$ 次独立抽取上重复最小二乘拟合，揭示单水平得分匹配的一个根本限制：
 
 @!mdl-score-matching-diffusion-flow-a-least-squares-score-in-one-dimension-1
 
-- **Accurate Inside the Support ($x = 1$):** Where noisy pairs are plentiful, all 20 fits stay within $\pm 0.2$ of the true score $+2.0$.
-- **Arbitrary in the Far Tails ($x = 8$):** Because no training pair lands beyond $|\tilde{x}| \approx 5$, the regression loss exercises zero control at $x = 8$—the fitted score swings wildly across tens of units and even flips sign (pointing *away* from the data).
+- **支撑内准确（$x = 1$）：** 在含噪对很多的地方，全部 $20$ 次拟合都停在真实得分 $+2.0$ 的 $\pm 0.2$ 以内。
+- **远尾处任意（$x = 8$）：** 因为没有训练对落在 $|\tilde{x}| \approx 5$ 之外，回归损失在 $x = 8$ 施加零控制——拟合得分在几十个单位上剧烈摆动，甚至变号（指向*离开*数据）。
 :::
 
-::: {.slide title="Sampling With One Score: Langevin Dynamics"}
-[MCMC via the Score]{.kicker}
+::: {.slide title="用一个得分采样：Langevin 动力学（Sampling With One Score: Langevin Dynamics）"}
+[经由得分的 MCMC]{.kicker}
 
-Given a score field $\nabla\log p(\mathbf{x})$ at a single noise level, **Langevin dynamics** climbs the log-density while injecting unit Brownian noise to prevent collapse onto a mode:
+给定单个噪声水平上的得分场 $\nabla\log p(\mathbf{x})$，**Langevin 动力学**攀登对数密度，同时注入单位布朗噪声以防止坍塌到一个模态上：
 
 $$d\mathbf{X}_t = \frac{1}{2}\nabla\log p(\mathbf{X}_t)\,dt + d\mathbf{W}_t \;\xrightarrow{\text{Euler–Maruyama, step } h}\; \mathbf{x}_{k+1} = \mathbf{x}_k + \frac{h}{2}\mathbf{s}(\mathbf{x}_k) + \sqrt{h}\,\boldsymbol{\xi}_k$$
 
-- **Proposition ($p$ Is the Stationary Distribution):** Substituting drift $\mathbf{b} = \frac{1}{2}\nabla\log p$, unit diffusion $g = 1$, and $q_t = p$ into the Fokker–Planck equation gives:
+- **命题（$p$ 是平稳分布）：** 把漂移 $\mathbf{b} = \frac{1}{2}\nabla\log p$、单位扩散 $g = 1$ 与 $q_t = p$ 代入 Fokker–Planck 方程给出：
   $$\partial_t q_t = -\nabla \cdot \left(\frac{1}{2}p\,\nabla\log p\right) + \frac{1}{2}\Delta p = -\frac{1}{2}\nabla\cdot(\nabla p) + \frac{1}{2}\Delta p = 0$$
-- **Step-Size Variance Bias:** On $p = \mathcal{N}(0, v)$, the discrete recursion $x_{k+1} = (1 - \frac{h}{2v})x_k + \sqrt{h}\xi_k$ has stationary variance $V = \frac{v}{1 - h/(4v)} \approx v + \frac{h}{4}$, overstating the true variance by $O(h)$.
+- **步长方差偏差：** 在 $p = \mathcal{N}(0, v)$ 上，离散递归 $x_{k+1} = (1 - \frac{h}{2v})x_k + \sqrt{h}\xi_k$ 有平稳方差 $V = \frac{v}{1 - h/(4v)} \approx v + \frac{h}{4}$，把真实方差高估 $O(h)$。
 :::
 
-::: {.slide title="Why Single-Level Langevin Fails on Multimodal Data"}
-[The Mode-Mixing Bottleneck]{.kicker}
+::: {.slide title="单水平 Langevin 为什么在多模态数据上失败（Why Single-Level Langevin Fails on Multimodal Data）"}
+[模态混合瓶颈]{.kicker}
 
-What happens when we run $10{,}000$ Langevin chains for $2{,}000$ steps ($h = 0.01$) using the **exact score** of the lopsided mixture $p = 0.8\,\mathcal{N}(-2, 0.5^2) + 0.2\,\mathcal{N}(2, 0.5^2)$?
+当我们用倾斜混合 $p = 0.8\,\mathcal{N}(-2, 0.5^2) + 0.2\,\mathcal{N}(2, 0.5^2)$ 的**精确得分**，跑 $10{,}000$ 条 Langevin 链、$2{,}000$ 步（$h = 0.01$）时，会发生什么？
 
 @!score-matching-diffusion-flow-langevin
 
-- **Exponential Valley Trapping:** Crossing the low-density valley around $x = 0$ against the restoring pull requires an exponentially rare sequence of noise kicks ($0.5\%$ transition rate out of the heavy mode, $2$–$2.5\%$ out of the light mode; mixing relaxation takes $\sim 67{,}000$ steps).
-- **Wrong Mode Proportions ($0.48$ vs. $0.20$):** Chains started from symmetric $\mathcal{N}(0, 3^2)$ simply slide into the nearest mode and stay trapped, preserving the $50/50$ proportions of the initialization instead of the $80/20$ data weights.
+- **指数谷陷阱：** 逆着回复拉力穿越 $x = 0$ 附近的低密度谷，需要一串指数稀有的噪声踢（离开重模态的转移率 $0.5\%$，离开轻模态 $2$–$2.5\%$；混合弛豫要约 $67{,}000$ 步）。
+- **错误的模态比例（$0.48$ 对 $0.20$）：** 从对称 $\mathcal{N}(0, 3^2)$ 出发的链只是滑进最近的模态并被困住，保持初始化的 $50/50$ 比例，而不是数据的 $80/20$ 权重。
 :::
 
-::: {.slide title="How Multi-Scale Noise Solves All Three Failures"}
-[Noise-Conditional Score Matching]{.kicker}
+::: {.slide title="多尺度噪声怎样解决全部三种失败（How Multi-Scale Noise Solves All Three Failures）"}
+[噪声条件得分匹配]{.kicker}
 
-Training a single time-conditioned score network $\mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}_t, t)$ across a continuum of Gaussian noising levels $\mathbf{x}_t = \alpha_t\mathbf{x}_0 + \sigma_t\boldsymbol{\epsilon}$ cures all three defects of single-level score matching:
+跨高斯加噪水平 $\mathbf{x}_t = \alpha_t\mathbf{x}_0 + \sigma_t\boldsymbol{\epsilon}$ 的连续统训练单个以时间为条件的得分网络 $\mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}_t, t)$，治愈单水平得分匹配的全部三种缺陷：
 
 ::: {.cols .vc}
 ::: {.col}
-1. **No Empty Regions at High Noise:** At large $\sigma_t$, the noised density fills the entire space where the sampler starts.
-2. **No Valley Barrier ($\sigma \ge 1.94$):** Once component variance $0.25 + \sigma^2 \ge \mu^2 = 4$, the bimodal valley disappears into a single unimodal bell curve.
-3. **Correct Mode Proportions:** As noise decreases during reverse sampling, the score's watershed at intermediate $\sigma_t$ allocates particles in exact proportion to the mixture weights $(0.8, 0.2)$.
+1. **高噪声处没有空区域：** 在大的 $\sigma_t$，含噪密度填满采样器起步的整个空间。
+2. **没有谷势垒（$\sigma \ge 1.94$）：** 一旦分量方差 $0.25 + \sigma^2 \ge \mu^2 = 4$，双模态谷消失成一条单模态钟形曲线。
+3. **正确的模态比例：** 当逆向采样中噪声下降时，中间 $\sigma_t$ 上得分的分水岭按混合权重 $(0.8, 0.2)$ 的精确比例分配粒子。
 :::
 
 ::: {.col .fig}
@@ -1825,16 +958,16 @@ Training a single time-conditioned score network $\mathbf{s}_{\boldsymbol{\theta
 :::
 :::
 
-::: {.slide title="The Noise-Conditional DSM Loss and Level Weightings"}
-[Training Across All Levels]{.kicker}
+::: {.slide title="噪声条件 DSM 损失与水平加权（The Noise-Conditional DSM Loss and Level Weightings）"}
+[跨所有水平训练]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-Averaging the DSM loss over noise levels $t \sim \mathcal{U}[\varepsilon, T]$ with weight schedule $w(t) > 0$:
+用权重调度 $w(t) > 0$，对噪声水平 $t \sim \mathcal{U}[\varepsilon, T]$ 平均 DSM 损失：
 
 $$\mathcal{L}(\boldsymbol{\theta}) = \frac{1}{2}\mathbb{E}_{t}\!\left[w(t)\,\mathbb{E}_{\mathbf{x}_0, \boldsymbol{\epsilon}}\!\left[\left\|\mathbf{s}_{\boldsymbol{\theta}}(\alpha_t\mathbf{x}_0 + \sigma_t\boldsymbol{\epsilon}, t) + \frac{\boldsymbol{\epsilon}}{\sigma_t}\right\|^2\right]\right]$$
 
-- **Three weight schedules:** Unweighted $w(t) = 1$ explodes as $d/\sigma_t^2$; **DDPM Simple** $w(t) = \sigma_t^2$ equalizes the floor to $d = O(1)$ across all levels ($\tfrac12\|\boldsymbol{\epsilon} - \boldsymbol{\epsilon}_{\boldsymbol{\theta}}\|^2$); **Likelihood** $w(t) = g(t)^2$ bounds reverse-SDE KL.
+- **三种权重调度：** 未加权 $w(t) = 1$ 像 $d/\sigma_t^2$ 那样爆炸；**DDPM 简单** $w(t) = \sigma_t^2$ 把地板在所有水平上均等为 $d = O(1)$（$\tfrac12\|\boldsymbol{\epsilon} - \boldsymbol{\epsilon}_{\boldsymbol{\theta}}\|^2$）；**似然** $w(t) = g(t)^2$ 给逆向随机微分方程的 KL 定界。
 :::
 
 ::: {.col .fig}
@@ -1843,41 +976,41 @@ $$\mathcal{L}(\boldsymbol{\theta}) = \frac{1}{2}\mathbb{E}_{t}\!\left[w(t)\,\mat
 :::
 :::
 
-::: {.slide title="DDPM Is the Variance-Preserving SDE in Discrete Time"}
-[Connecting Discrete & Continuous]{.kicker}
+::: {.slide title="DDPM 是离散时间的方差保持随机微分方程（DDPM Is the Variance-Preserving SDE in Discrete Time）"}
+[连接离散与连续]{.kicker}
 
-The **Denoising Diffusion Probabilistic Model (DDPM)** runs an $N = 1000$-step Markov chain with schedule $\beta_1, \ldots, \beta_N \in [10^{-4}, 0.02]$:
+**去噪扩散概率模型（DDPM）** 跑一条 $N = 1000$ 步的马尔可夫链，调度 $\beta_1, \ldots, \beta_N \in [10^{-4}, 0.02]$：
 
 $$\mathbf{x}_t = \sqrt{1 - \beta_t}\,\mathbf{x}_{t-1} + \sqrt{\beta_t}\,\boldsymbol{\epsilon}_t \quad \Longrightarrow \quad \mathbf{x}_t = \sqrt{\bar{\alpha}_t}\,\mathbf{x}_0 + \sqrt{1 - \bar{\alpha}_t}\,\boldsymbol{\epsilon}, \qquad \bar{\alpha}_t = \prod_{s=1}^t (1 - \beta_s)$$
 
 @!score-matching-diffusion-flow-ddpm-marginal
 
-- **Exact VP-SDE Transition:** Each DDPM step is an *exact* transition of the VP-SDE $d\mathbf{X} = -\frac{1}{2}\beta(s)\mathbf{X}\,ds + \sqrt{\beta(s)}\,d\mathbf{W}$ over an interval with $\int \beta(s)\,ds = -\log(1 - \beta_t) \approx \beta_t$.
-- **Jump to Any Level in One Draw:** Training never simulates the 1,000-step chain—it samples $\mathbf{x}_t$ directly from $\mathbf{x}_0$ in $O(1)$ time as noise-to-signal $\bar{\sigma}_t = \sqrt{(1-\bar{\alpha}_t)/\bar{\alpha}_t}$ grows from $0.01$ to $157$.
+- **精确 VP 随机微分方程转移：** 每一个 DDPM 步是 VP 随机微分方程 $d\mathbf{X} = -\frac{1}{2}\beta(s)\mathbf{X}\,ds + \sqrt{\beta(s)}\,d\mathbf{W}$ 在区间 $\int \beta(s)\,ds = -\log(1 - \beta_t) \approx \beta_t$ 上的*精确*转移。
+- **一次抽取跳到任何水平：** 训练从不模拟 $1{,}000$ 步链——它在 $O(1)$ 时间从 $\mathbf{x}_0$ 直接采样 $\mathbf{x}_t$，噪声对信号 $\bar{\sigma}_t = \sqrt{(1-\bar{\alpha}_t)/\bar{\alpha}_t}$ 从 $0.01$ 长到 $157$。
 :::
 
-::: {.slide title="DDPM Simple Loss and Ancestral Reverse-SDE Sampler"}
-[Noise Prediction & Sampling]{.kicker}
+::: {.slide title="DDPM 简单损失与祖先逆向随机微分方程采样器（DDPM Simple Loss and Ancestral Reverse-SDE Sampler）"}
+[噪声预测与采样]{.kicker}
 
-Parameterizing the score model via a noise-prediction network $\mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}_t, t) = -\boldsymbol{\epsilon}_{\boldsymbol{\theta}}(\mathbf{x}_t, t) / \sigma_t$ ($\sigma_t = \sqrt{1 - \bar{\alpha}_t}$) unifies DDPM training and sampling with score-based SDEs:
+通过噪声预测网络参数化得分模型 $\mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}_t, t) = -\boldsymbol{\epsilon}_{\boldsymbol{\theta}}(\mathbf{x}_t, t) / \sigma_t$（$\sigma_t = \sqrt{1 - \bar{\alpha}_t}$），把 DDPM 训练与采样同基于得分的随机微分方程统一起来：
 
-- **DDPM "Predict the Noise" Loss:** Substituting $\mathbf{s}_{\boldsymbol{\theta}} = -\boldsymbol{\epsilon}_{\boldsymbol{\theta}}/\sigma_t$ into the noise-conditional DSM loss with weight $w(t) = \sigma_t^2 = 1 - \bar{\alpha}_t$ cancels the $1/\sigma_t^2$ factor:
+- **DDPM“预测噪声”损失：** 把 $\mathbf{s}_{\boldsymbol{\theta}} = -\boldsymbol{\epsilon}_{\boldsymbol{\theta}}/\sigma_t$ 代入权重 $w(t) = \sigma_t^2 = 1 - \bar{\alpha}_t$ 的噪声条件 DSM 损失，抵消 $1/\sigma_t^2$ 因子：
   $$\frac{1}{2}\sigma_t^2\left\|\mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}_t, t) + \frac{\boldsymbol{\epsilon}}{\sigma_t}\right\|^2 = \frac{1}{2}\left\|\boldsymbol{\epsilon} - \boldsymbol{\epsilon}_{\boldsymbol{\theta}}(\mathbf{x}_t, t)\right\|^2$$
-- **Ancestral Sampling as Reverse Euler–Maruyama:** Stepping from $t = N$ down to $1$ via
+- **作为逆向 Euler–Maruyama 的祖先采样：** 从 $t = N$ 下到 $1$，经由
   $$\mathbf{x}_{t-1} = \frac{\mathbf{x}_t + \beta_t\,\mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}_t, t)}{\sqrt{1 - \beta_t}} + \sqrt{\beta_t}\,\boldsymbol{\xi}_t \approx \mathbf{x}_t + \left(\frac{1}{2}\beta_t\mathbf{x}_t + \beta_t\mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}_t, t)\right) + \sqrt{\beta_t}\,\boldsymbol{\xi}_t$$
-  is to first order in $\beta_t$ the Euler–Maruyama discretization of Anderson's reverse VP-SDE ($1{,}000$ network evaluations per generated sample).
+  在 $\beta_t$ 的一阶上是 Anderson 逆向 VP 随机微分方程的 Euler–Maruyama 离散化（每个生成样本 $1{,}000$ 次网络求值）。
 :::
 
-::: {.slide title="DDIM: Fast Deterministic Sampling as Forward Euler"}
-[Skipping Levels via the PF-ODE]{.kicker}
+::: {.slide title="DDIM：作为前向 Euler 的快速确定性采样（DDIM: Fast Deterministic Sampling as Forward Euler）"}
+[经由概率流常微分方程跳过水平]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-**DDIM** predicts $\hat{\mathbf{x}}_0 = (\mathbf{x}_t - \sqrt{1-\bar{\alpha}_t}\boldsymbol{\epsilon}_{\boldsymbol{\theta}})/\sqrt{\bar{\alpha}_t}$ and jumps directly to an earlier level $t' < t$. In rescaled coordinates $\bar{\mathbf{x}}_t = \mathbf{x}_t/\sqrt{\bar{\alpha}_t}$ and $\bar{\sigma}_t = \sqrt{(1-\bar{\alpha}_t)/\bar{\alpha}_t}$:
+**DDIM** 预测 $\hat{\mathbf{x}}_0 = (\mathbf{x}_t - \sqrt{1-\bar{\alpha}_t}\boldsymbol{\epsilon}_{\boldsymbol{\theta}})/\sqrt{\bar{\alpha}_t}$，并直接跳到更早的水平 $t' < t$。在重缩放坐标 $\bar{\mathbf{x}}_t = \mathbf{x}_t/\sqrt{\bar{\alpha}_t}$ 与 $\bar{\sigma}_t = \sqrt{(1-\bar{\alpha}_t)/\bar{\alpha}_t}$ 中：
 
 $$\bar{\mathbf{x}}_{t'} = \bar{\mathbf{x}}_t + (\bar{\sigma}_{t'} - \bar{\sigma}_t)\,\boldsymbol{\epsilon}_{\boldsymbol{\theta}}(\mathbf{x}_t, t)$$
 
-- **Exact forward-Euler step:** DDIM is 1st-order forward Euler on the VP probability-flow ODE $\frac{d\bar{\mathbf{x}}}{d\bar{\sigma}} = \mathbb{E}[\boldsymbol{\epsilon} \mid \mathbf{x}_t]$, enabling 20–50 deterministic strides.
+- **精确前向 Euler 步：** DDIM 是 VP 概率流常微分方程 $\frac{d\bar{\mathbf{x}}}{d\bar{\sigma}} = \mathbb{E}[\boldsymbol{\epsilon} \mid \mathbf{x}_t]$ 上的一阶前向 Euler，使 $20$–$50$ 个确定性跨步成为可能。
 :::
 
 ::: {.col .fig}
@@ -1886,17 +1019,17 @@ $$\bar{\mathbf{x}}_{t'} = \bar{\mathbf{x}}_t + (\bar{\sigma}_{t'} - \bar{\sigma}
 :::
 :::
 
-::: {.slide title="DDIM Stride Error: Point Masses vs. Gaussian Shrinkage"}
-[Analyzing DDIM Truncation Error]{.kicker}
+::: {.slide title="DDIM 跨步误差：点质量对高斯收缩（DDIM Stride Error: Point Masses vs. Gaussian Shrinkage）"}
+[分析 DDIM 截断误差]{.kicker}
 
-Because DDIM is a first-order Euler solver in the $\bar{\sigma}$ clock, its stride error depends on how much $\hat{\boldsymbol{\epsilon}}(\mathbf{x}_t, t) = \mathbb{E}[\boldsymbol{\epsilon} \mid \mathbf{x}_t]$ curves along the probability-flow trajectory:
+因为 DDIM 是 $\bar{\sigma}$ 时钟里的一阶 Euler 求解器，它的跨步误差取决于 $\hat{\boldsymbol{\epsilon}}(\mathbf{x}_t, t) = \mathbb{E}[\boldsymbol{\epsilon} \mid \mathbf{x}_t]$ 沿概率流轨迹弯曲多少：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Exact on a Single Point Mass:** When $p_0 = \delta_{\mathbf{x}_0}$, $\hat{\boldsymbol{\epsilon}} = (\bar{\mathbf{x}} - \mathbf{x}_0)/\bar{\sigma}$ is constant along the exact ray, so **one DDIM stride of any length is exact**.
-- **Contractive on $\mathcal{N}(\mathbf{0}, \mathbf{I})$ Data:** The exact flow is the identity, but holding $\hat{\boldsymbol{\epsilon}} = \sqrt{1-\bar{\alpha}_t}\mathbf{x}_t$ fixed across a stride shrinks every sample by:
+- **在单个点质量上精确：** 当 $p_0 = \delta_{\mathbf{x}_0}$ 时，$\hat{\boldsymbol{\epsilon}} = (\bar{\mathbf{x}} - \mathbf{x}_0)/\bar{\sigma}$ 沿精确射线是常数，因此**任何长度的一次 DDIM 跨步都精确**。
+- **在 $\mathcal{N}(\mathbf{0}, \mathbf{I})$ 数据上收缩：** 精确流是恒等，但跨一个跨步把 $\hat{\boldsymbol{\epsilon}} = \sqrt{1-\bar{\alpha}_t}\mathbf{x}_t$ 保持固定，把每一个样本收缩：
   $$\sqrt{\bar{\alpha}_t\bar{\alpha}_{t'}} + \sqrt{(1-\bar{\alpha}_t)(1-\bar{\alpha}_{t'})} = \cos(\phi_t - \phi_{t'}) < 1$$
-  where $\bar{\alpha}_t = \cos^2\phi_t$ ($0.832\times$ over 10 strides, $0.964\times$ over 50 strides).
+  其中 $\bar{\alpha}_t = \cos^2\phi_t$（$10$ 个跨步 $0.832\times$，$50$ 个跨步 $0.964\times$）。
 :::
 
 ::: {.col .fig}
@@ -1905,38 +1038,38 @@ Because DDIM is a first-order Euler solver in the $\bar{\sigma}$ clock, its stri
 :::
 :::
 
-::: {.slide title="Measuring DDIM Stride Contraction and Convergence"}
-[10 vs. 50 vs. 999 Strides]{.kicker}
+::: {.slide title="测量 DDIM 跨步收缩与收敛（Measuring DDIM Stride Contraction and Convergence）"}
+[$10$ 对 $50$ 对 $999$ 个跨步]{.kicker}
 
-Comparing 10, 50, and 999 (one per level) equally spaced DDIM strides with the exact noise prediction $\hat{\epsilon} = -\sqrt{1-\bar{\alpha}_t}\nabla\log p_t$ on $\mathcal{N}(0, 1)$ data and on the standardized bimodal mixture:
+在 $\mathcal{N}(0, 1)$ 数据与标准化双模态混合上，用精确噪声预测 $\hat{\epsilon} = -\sqrt{1-\bar{\alpha}_t}\nabla\log p_t$，比较 $10$、$50$ 与 $999$（每个水平一个）个等间隔 DDIM 跨步：
 
 @!mdl-score-matching-diffusion-flow-ddim-trading-noise-for-speed
 
-- **First-Order Euler Convergence:** Increasing from $10$ to $50$ strides ($5\times$ finer step) cuts the Gaussian shrinkage error by $4.7\times$ ($1 - 0.832 = 0.168 \to 1 - 0.964 = 0.036$) and cuts the mixture endpoint gap from about $0.08$ to about $0.015$.
+- **一阶 Euler 收敛：** 从 $10$ 增到 $50$ 个跨步（$5\times$ 更细的步）把高斯收缩误差削减 $4.7\times$（$1 - 0.832 = 0.168 \to 1 - 0.964 = 0.036$），并把混合终点间隙从约 $0.08$ 降到约 $0.015$。
 :::
 
-::: {.slide title="DDIM on Least-Squares Scores Recovers Mode Weights"}
-[End-to-End Multi-Level Learning]{.kicker}
+::: {.slide title="最小二乘得分上的 DDIM 恢复模态权重（DDIM on Least-Squares Scores Recovers Mode Weights）"}
+[端到端多水平学习]{.kicker}
 
-Fitting our 17-feature linear model by ridge least squares at each of the $50$ noise levels visited by a 50-stride DDIM sampler on the lopsided $0.8 / 0.2$ mixture:
+在倾斜 $0.8 / 0.2$ 混合上，对 $50$ 跨步 DDIM 采样器访问的 $50$ 个噪声水平的每一个，用岭最小二乘拟合我们的 $17$ 特征线性模型：
 
 @!mdl-score-matching-diffusion-flow-denoising-diffusion-implicit-models-1
 
 ::: {.d2l-note .rule}
-**Multi-Level Regression Solves Mode Weighting:** Where single-level Langevin with the *exact* score left $48\%$ of samples in the light mode, 50-stride DDIM on *least-squares fitted* scores recovers the true $20\%$ light-mode mass to within a hundredth or two and matches the exact-score DDIM trajectory to a KS distance of a few hundredths.
+**多水平回归解决模态加权：** 在单水平 Langevin 用*精确*得分把 $48\%$ 的样本留在轻模态之处，$50$ 跨步 DDIM 在*最小二乘拟合*得分上把真实的 $20\%$ 轻模态质量恢复到百分之一或二以内，并以百分之几的 KS 距离匹配精确得分 DDIM 轨迹。
 :::
 :::
 
-::: {.slide title="Classifier and Classifier-Free Guidance via Bayes' Rule"}
-[Conditional Steering]{.kicker}
+::: {.slide title="经由贝叶斯法则的分类器与无分类器引导（Classifier and Classifier-Free Guidance via Bayes' Rule）"}
+[条件导向]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-By Bayes' rule, $\nabla\log p_t(y \mid \mathbf{x}) = \mathbf{s}_y - \mathbf{s}_\varnothing$. **Classifier-Free Guidance (CFG)** amplifies this class difference by guidance scale $\gamma \ge 1$:
+由贝叶斯法则，$\nabla\log p_t(y \mid \mathbf{x}) = \mathbf{s}_y - \mathbf{s}_\varnothing$。**无分类器引导**（Classifier-Free Guidance, CFG）用引导尺度 $\gamma \ge 1$ 放大这一类别差：
 
 $$\tilde{\mathbf{s}}_{\boldsymbol{\theta}}(\mathbf{x}, t, y) = \mathbf{s}_\varnothing + \gamma\big(\mathbf{s}_y - \mathbf{s}_\varnothing\big) = (1 - \gamma)\mathbf{s}_\varnothing + \gamma\mathbf{s}_y$$
 
-- **Broken curvature bound ($\gamma > 1$):** Once $\gamma$ is large, $-\nabla^2\log\tilde{p}_t$ exceeds the universal $1/\sigma_t^2$ bound of any true noised density, sharpening and shifting the terminal mode outward.
+- **被打破的曲率界（$\gamma > 1$）：** 一旦 $\gamma$ 很大，$-\nabla^2\log\tilde{p}_t$ 超过任何真实含噪密度的普遍 $1/\sigma_t^2$ 界，把终点模态锐化并向外移位。
 :::
 
 ::: {.col .fig}
@@ -1945,46 +1078,45 @@ $$\tilde{\mathbf{s}}_{\boldsymbol{\theta}}(\mathbf{x}, t, y) = \mathbf{s}_\varno
 :::
 :::
 
-::: {.slide title="Measuring Mode Shift Under High Guidance Scales"}
-[Guidance Experiment]{.kicker}
+::: {.slide title="测量高引导尺度下的模态移位（Measuring Mode Shift Under High Guidance Scales）"}
+[引导实验]{.kicker}
 
-Running the 1,000-step ancestral reverse chain toward the right mode ($y = \mathcal{N}(+0.970, 0.243^2)$) across guidance scales $\gamma \in \{1, 3, 10\}$:
+朝右边模态（$y = \mathcal{N}(+0.970, 0.243^2)$）跑 $1{,}000$ 步祖先逆向链，跨引导尺度 $\gamma \in \{1, 3, 10\}$：
 
 @!mdl-score-matching-diffusion-flow-guidance-steering-with-bayes-rule
 
 ::: {.d2l-note}
-At $\gamma = 1$ (exact Bayes' rule), the chain recovers the exact class mean $0.970$ and standard deviation $0.243$. At $\gamma = 3$ and $\gamma = 10$, linear extrapolation pushes samples *away* from the opposing left mode, shifting the terminal mean outward to $1.03$ and $1.08$.
+在 $\gamma = 1$（精确贝叶斯法则），链恢复精确类别均值 $0.970$ 与标准差 $0.243$。在 $\gamma = 3$ 与 $\gamma = 10$，线性外推把样本推*离*相对的左边模态，把终点均值向外移到 $1.03$ 与 $1.08$。
 :::
 :::
 
-::: {.slide title="Concept Check: Score Matching, DDIM, and Guidance"}
-[Concept Check]{.kicker}
+::: {.slide title="概念检查：得分匹配、DDIM 与引导（Concept Check: Score Matching, DDIM, and Guidance）"}
+[概念检查]{.kicker}
 
-Test your understanding of score matching and diffusion samplers:
+检验你对得分匹配与扩散采样器的理解：
 
-1. **Non-Zero DSM Loss:** You train a high-capacity score network on $d = 100$-dimensional data at noise level $\sigma = 0.1$, and the DSM loss $2J_{\text{DSM}}$ plateaus near $9{,}800$. Does this large loss indicate underfitting?
-2. **Tweedie's Denoiser:** Given a noisy observation $\tilde{\mathbf{x}}$ at noise scale $\sigma = 0.5$ where the learned score evaluates to $\mathbf{s}_{\boldsymbol{\theta}}(\tilde{\mathbf{x}}) = (+4, -2)$, what is the MMSE estimate $\hat{\mathbf{x}}_0 = \mathbb{E}[\mathbf{x}_0 \mid \tilde{\mathbf{x}}]$?
-3. **CFG Linear Combination:** In Classifier-Free Guidance with scale $\gamma = 7.5$, what weights are placed on the conditional score $\mathbf{s}_y$ and the unconditional score $\mathbf{s}_\varnothing$?
+1. **非零 DSM 损失：** 你在 $d = 100$ 维数据、噪声水平 $\sigma = 0.1$ 上训练高容量得分网络，并且 DSM 损失 $2J_{\text{DSM}}$ 在 $9{,}800$ 附近走平。这一大损失表明欠拟合吗？
+2. **Tweedie 去噪器：** 给定噪声尺度 $\sigma = 0.5$ 的含噪观测 $\tilde{\mathbf{x}}$，那里学到的得分求值为 $\mathbf{s}_{\boldsymbol{\theta}}(\tilde{\mathbf{x}}) = (+4, -2)$，MMSE 估计 $\hat{\mathbf{x}}_0 = \mathbb{E}[\mathbf{x}_0 \mid \tilde{\mathbf{x}}]$ 是什么？
+3. **CFG 线性组合：** 在引导尺度 $\gamma = 7.5$ 的无分类器引导中，条件得分 $\mathbf{s}_y$ 与无条件得分 $\mathbf{s}_\varnothing$ 上放什么权重？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. **No.** By the Regression Lemma, the irreducible Bayes-risk floor is $\frac{d}{\sigma^2} - \mathbb{E}\|\nabla\log p_\sigma\|^2 = \frac{100}{0.01} - \mathbb{E}\|\nabla\log p_\sigma\|^2 = 10{,}000 - \mathbb{E}\|\nabla\log p_\sigma\|^2$. A loss of $9{,}800$ can be a globally optimal fit.
-2. By Tweedie's formula, $\hat{\mathbf{x}}_0 = \tilde{\mathbf{x}} + \sigma^2 \mathbf{s}_{\boldsymbol{\theta}}(\tilde{\mathbf{x}}) = \tilde{\mathbf{x}} + 0.25\,(4, -2) = \tilde{\mathbf{x}} + (1, -0.5)$.
-3. $\tilde{\mathbf{s}} = (1 - \gamma)\mathbf{s}_\varnothing + \gamma\mathbf{s}_y = -6.5\,\mathbf{s}_\varnothing + 7.5\,\mathbf{s}_y$ (a linear extrapolation beyond $\mathbf{s}_y$ away from $\mathbf{s}_\varnothing$).
+1. **不是。** 由回归引理，不可约贝叶斯风险地板是 $\frac{d}{\sigma^2} - \mathbb{E}\|\nabla\log p_\sigma\|^2 = \frac{100}{0.01} - \mathbb{E}\|\nabla\log p_\sigma\|^2 = 10{,}000 - \mathbb{E}\|\nabla\log p_\sigma\|^2$。损失 $9{,}800$ 可以是全局最优拟合。
+2. 由 Tweedie 公式，$\hat{\mathbf{x}}_0 = \tilde{\mathbf{x}} + \sigma^2 \mathbf{s}_{\boldsymbol{\theta}}(\tilde{\mathbf{x}}) = \tilde{\mathbf{x}} + 0.25\,(4, -2) = \tilde{\mathbf{x}} + (1, -0.5)$。
+3. $\tilde{\mathbf{s}} = (1 - \gamma)\mathbf{s}_\varnothing + \gamma\mathbf{s}_y = -6.5\,\mathbf{s}_\varnothing + 7.5\,\mathbf{s}_y$（越过 $\mathbf{s}_y$、离开 $\mathbf{s}_\varnothing$ 的线性外推）。
 :::
 :::
 
-::: {.slide title="Summary: Score Matching and Diffusion Samplers"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：得分匹配与扩散采样器（Summary: Score Matching and Diffusion Samplers）"}
+[要点]{.kicker}
 
-| Method / Theorem | Mathematical Formula | Role & Practical Characteristics |
+| 方法 / 定理 | 数学公式 | 角色与实践特征 |
 | :--- | :--- | :--- |
-| **Hyvärinen's Identity (ISM)** | $\mathbb{E}_p\big[\frac{1}{2}\|\mathbf{s}_{\boldsymbol{\theta}}\|^2 + \nabla\cdot\mathbf{s}_{\boldsymbol{\theta}}\big] + C$ | Removes unknown $\nabla\log p$, but costs $O(d)$ backward passes for $\nabla\cdot\mathbf{s}_{\boldsymbol{\theta}}$ |
-| **Vincent's Theorem (DSM)** | $\frac{1}{2}\mathbb{E}_{\mathbf{x}_0, \boldsymbol{\epsilon}}\big\|\mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}_t, t) + \boldsymbol{\epsilon}/\sigma_t\big\|^2$ | Trace-free regression onto $-\boldsymbol{\epsilon}/\sigma_t$; optimal floor is $\frac{d}{\sigma_t^2} - \mathbb{E}\|\nabla\log p_t\|^2$ |
-| **Tweedie's Formula** | $\mathbb{E}[\mathbf{x}_0 \mid \tilde{\mathbf{x}}] = \tilde{\mathbf{x}} + \sigma^2\nabla\log p_\sigma(\tilde{\mathbf{x}})$ | Converts any score or noise predictor into the MMSE clean-point denoiser |
-| **DDPM Forward & Loss** | $\mathbf{x}_t = \sqrt{\bar{\alpha}_t}\mathbf{x}_0 + \sqrt{1-\bar{\alpha}_t}\boldsymbol{\epsilon}$, $w(t) = \sigma_t^2$ | Exact discrete VP-SDE transitions; $\sigma_t^2$ weight cancels the $1/\sigma_t^2$ floor |
-| **DDIM Deterministic Stride** | $\bar{\mathbf{x}}_{t'} = \bar{\mathbf{x}}_t + (\bar{\sigma}_{t'} - \bar{\sigma}_t)\boldsymbol{\epsilon}_{\boldsymbol{\theta}}(\mathbf{x}_t, t)$ | Forward Euler on the VP probability-flow ODE in $(\bar{\sigma}, \bar{\mathbf{x}})$ coordinates |
-| **Classifier-Free Guidance** | $\tilde{\mathbf{s}} = (1 - \gamma)\mathbf{s}_\varnothing + \gamma\mathbf{s}_y$ | Amplifies class direction via Bayes' rule; $\gamma > 1$ breaks the $1/\sigma_t^2$ curvature bound |
+| **Hyvärinen 恒等式（ISM）** | $\mathbb{E}_p\big[\frac{1}{2}\|\mathbf{s}_{\boldsymbol{\theta}}\|^2 + \nabla\cdot\mathbf{s}_{\boldsymbol{\theta}}\big] + C$ | 去掉未知的 $\nabla\log p$，但 $\nabla\cdot\mathbf{s}_{\boldsymbol{\theta}}$ 花费 $O(d)$ 次反向传播 |
+| **Vincent 定理（DSM）** | $\frac{1}{2}\mathbb{E}_{\mathbf{x}_0, \boldsymbol{\epsilon}}\big\|\mathbf{s}_{\boldsymbol{\theta}}(\mathbf{x}_t, t) + \boldsymbol{\epsilon}/\sigma_t\big\|^2$ | 对 $-\boldsymbol{\epsilon}/\sigma_t$ 的无迹回归；最优地板是 $\frac{d}{\sigma_t^2} - \mathbb{E}\|\nabla\log p_t\|^2$ |
+| **Tweedie 公式** | $\mathbb{E}[\mathbf{x}_0 \mid \tilde{\mathbf{x}}] = \tilde{\mathbf{x}} + \sigma^2\nabla\log p_\sigma(\tilde{\mathbf{x}})$ | 把任何得分或噪声预测器变成 MMSE 干净点去噪器 |
+| **DDPM 前向与损失** | $\mathbf{x}_t = \sqrt{\bar{\alpha}_t}\mathbf{x}_0 + \sqrt{1-\bar{\alpha}_t}\boldsymbol{\epsilon}$，$w(t) = \sigma_t^2$ | 精确离散 VP 随机微分方程转移；$\sigma_t^2$ 权重抵消 $1/\sigma_t^2$ 地板 |
+| **DDIM 确定性跨步** | $\bar{\mathbf{x}}_{t'} = \bar{\mathbf{x}}_t + (\bar{\sigma}_{t'} - \bar{\sigma}_t)\boldsymbol{\epsilon}_{\boldsymbol{\theta}}(\mathbf{x}_t, t)$ | 坐标 $(\bar{\sigma}, \bar{\mathbf{x}})$ 中 VP 概率流常微分方程上的前向 Euler |
+| **无分类器引导** | $\tilde{\mathbf{s}} = (1 - \gamma)\mathbf{s}_\varnothing + \gamma\mathbf{s}_y$ | 经由贝叶斯法则放大类别方向；$\gamma > 1$ 打破 $1/\sigma_t^2$ 曲率界 |
 :::
-

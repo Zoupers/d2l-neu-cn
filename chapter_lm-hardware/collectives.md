@@ -1,32 +1,11 @@
-# Collective Communication at Scale
+# 大规模集合通信（Collective Communication at Scale）
 :label:`sec_lm_collectives`
 
-Whenever our four GPUs exchanged gradients, we called one function,
-`all_reduce`, and imagined one algorithm behind it, the ring of
-:numref:`subsec_mg-ring`. In :numref:`sec_lm_server_paths` we went a step
-further and summarized the whole call by two fitted numbers, a latency and a
-bandwidth: a fixed time for small messages and a rate for large ones. The
-two numbers served us well. A good fit makes it easy to forget that
-somebody decided what was being fitted.
+每当我们的四张 GPU 交换梯度（gradient），我们就调用一个函数 `all_reduce`，并想象它背后只有一种算法（algorithm），即 :numref:`subsec_mg-ring` 的环。在 :numref:`sec_lm_server_paths` 里我们又进一步，用两个拟合出来的数概括整次调用：一个延迟（latency）和一个带宽（bandwidth），小消息的固定时间，大消息的速率。这两个数对我们很有用。一次好的拟合容易让人忘记：有人决定了被拟合的是什么。
 
-That somebody is the library. NCCL, which carries out the all-reduces of
-PyTorch on GPUs, knows several algorithms for the operation and several ways
-of handing a block of bytes from one GPU to the next. It chooses among them
-anew for every call, by the size of the message and the wiring of the
-machine. A postal service treats a postcard and a shipping container
-differently for the same reason: what is dispatched quickest is seldom what
-moves the most per hour. We never saw the choice, because it was always made
-for us. Which alternatives does the library have, and does it choose well?
-On four GPUs not much depends on the answer. On a thousand, as we shall
-compute, the choice decides whether a small all-reduce takes a fraction of a
-millisecond or twenty milliseconds, and a training step may issue such a
-call for every layer.
+那个“有人”就是库。NCCL 在 GPU 上执行 PyTorch 的全归约（all-reduce），它为这项运算知道若干种算法，也知道把一块字节从一张 GPU 交给下一张的若干种办法。它对每一次调用重新选择，依据是消息的尺寸和机器的布线。邮政服务对一张明信片和一个集装箱区别对待，理由相同：派得最快的，很少是每小时搬得最多的。我们从未看见这次选择，因为它总是替我们做好了。库有哪些备选，它选得好吗？在四张 GPU 上，答案几乎无关紧要。在一千张上，正如我们将要计算的，这个选择决定一次小的全归约要花不到一毫秒还是二十毫秒，而一个训练步可能为每一层发出这样一次调用。
 
-We need no cluster to see that the question is a real one. Two observations
-come from *the box*, as this chapter calls the machine this book is built
-on, four RTX 4090 cards in one PCIe server (:numref:`fig_pcie_topology`).
-The next cell prints them from a recorded run that we take apart later in
-this section.
+我们不需要集群就能看见这个问题是真实的。两个观察来自*这台机器*（the box），本章这样称呼构建本书的那台机器：一台 PCIe 服务器里的四张 RTX 4090 卡（:numref:`fig_pcie_topology`）。下一个单元格从一次记录运行里印出它们，本节稍后会拆开那次运行。
 
 ```{.python .input #collectives-imports}
 %%tab pytorch
@@ -54,56 +33,18 @@ ab = d2l.box_alpha_beta()  # sec_lm_server_paths' all-reduce on all cards
 d2l.coll_symptoms(d2l.hw_box_log('box-coll'), ab)
 ```
 
-The first line concerns a message of 128 KiB. Left to itself, NCCL ran it
-with a combination that we write Ring/LL, and needed 99 µs. Forced to use
-another combination, Ring/Simple, it needed 82. (LL stands for low latency;
-we meet both protocols below.) The second line gives two bus bandwidths for
-Ring/Simple, in the convention of :numref:`subsec_lm_hw_box_collectives`
-under which a ring all-reduce reads as the rate of one link. NCCL assumes 24
-GB/s when it decides. The line that :numref:`sec_lm_server_paths` fitted to
-large messages, for which NCCL runs Ring/Simple, has 2.4. So the library
-chooses, its choice is not always the fastest, and it decides from a
-description of our machine that is wrong by a factor of ten. Whether the
-choice was really the slower one will need more care than one pair of
-timings, as we shall see. The question stands in any case.
+第一行关于一条 128 KiB 的消息。NCCL 自行其是时，用我们写成 Ring/LL 的组合跑它，需要 99 µs。被强制使用另一种组合 Ring/Simple 时，它需要 82。（LL 代表低延迟（low latency）；两种协议我们都在下面遇见。）第二行按 :numref:`subsec_lm_hw_box_collectives` 的约定，给出 Ring/Simple 的两个总线带宽（bus bandwidth），在那种约定下一次环形全归约读起来就是一条链路的速率。NCCL 做决定时假定 24 GB/s。:numref:`sec_lm_server_paths` 拟合到大消息的那条线——NCCL 对那些消息跑 Ring/Simple——是 2.4。因此库在选择，它的选择并不总是最快的，并且它根据一份错了十倍的机器描述来决定。那次选择是否真的是更慢的那一个，需要比一对计时更多的小心，正如我们将会看见。无论如何，问题仍然成立。
 
-Our tool is a count. The time of a collective is a number of steps times
-the latency of one step, plus the bytes that its busiest link has to carry
-divided by the rate of that link. An *algorithm* fixes the steps and the
-bytes. A *protocol*, the convention by which one GPU learns that the bytes
-of another have arrived, fixes the latency of a step and takes a share of
-the rate. The library keeps a table of both and picks the pair with the
-smallest predicted time. We count steps and bytes for four algorithms, look
-at the protocols and at what a collective occupies on a GPU, and then test
-NCCL's choice on the box. :numref:`sec_lm_networks` computed its ratios of
-communication to computation for a ring that runs at the rate of its links.
-Here we find out what a library runs instead.
+我们的工具是一次计数。一次集合通信（collective）的时间，是步数乘以一步的延迟，加上它最忙的链路必须承载的字节，除以那条链路的速率。一种*算法*固定步数和字节。一种*协议*（protocol），即一张 GPU 得知另一张的字节已经到达的约定，固定一步的延迟，并拿走速率的一份。库保存两者的一张表，并挑出预测时间最小的那一对。我们对四种算法数步数和字节，看协议以及一次集合通信在一张 GPU 上占用什么，然后在这台机器上检验 NCCL 的选择。:numref:`sec_lm_networks` 为一个以链路速率运行的环，计算了它的通信对计算的比值。这里我们弄清一个库实际跑的是什么。
 
-## Algorithms
+## 算法（Algorithms）
 :label:`subsec_lm_hw_coll_algos`
 
-To compare algorithms we need a few letters. A *rank* is one participant of
-a collective, for us one GPU together with the process that drives it. We
-write $G$ for the number of ranks. It is the $k$ of
-:numref:`sec_lm_server_paths`, renamed because a cluster needs two more
-counts: $n$ *nodes*, as its servers are called, with $g$ GPUs each, so that
-$G = ng$. As before, every rank contributes a message of $S$ bytes, and a
-link carries $\beta$ bytes per second in each direction. The latency
-$\alpha$ needs a word of care. From here on it is the latency of a single
-step from one rank to the next. The latency that a fit reports for a whole
-call, as in :numref:`sec_lm_server_paths`, contains one such $\alpha$ for
-every step of the algorithm.
+要比较算法，我们需要几个字母。一个*秩*（rank）是集合通信的一个参与者，对我们来说是一张 GPU 连同驱动它的进程。我们用 $G$ 表示秩的数目。它就是 :numref:`sec_lm_server_paths` 的 $k$，改名是因为集群还需要另外两个计数：$n$ 个*节点*（node），集群这样称呼它的服务器，每个节点 $g$ 张 GPU，于是 $G = ng$。和以前一样，每一个秩贡献一条 $S$ 字节的消息，一条链路每个方向每秒承载 $\beta$ 字节。延迟 $\alpha$ 需要一句小心。从这里起，它是从一个秩到下一个秩的单步延迟。一次拟合为一整次调用报告的延迟，正如 :numref:`sec_lm_server_paths` 所做的，对算法的每一步各含一个这样的 $\alpha$。
 
-The method is the same for every algorithm. We count the steps that have to
-follow one another, because each of them costs one $\alpha$. And we count
-the bytes that the busiest rank sends, because they all pass through one
-link of rate $\beta$. The rest of this subsection is this count, done four
-times.
+方法对每一种算法都相同。我们数必须前后相接的步，因为每一步花费一个 $\alpha$。我们也数最忙的秩所发送的字节，因为它们全部经过一条速率 $\beta$ 的链路。本小节其余部分就是这次计数，做四遍。
 
-The ring we counted in :numref:`subsec_mg-ring`, and with a latency in
-:numref:`subsec_lm_hw_box_collectives`. It runs a reduce-scatter and an
-all-gather of $G - 1$ steps each, and in every step each rank passes $S/G$
-bytes to its neighbor. Hence
+我们在 :numref:`subsec_mg-ring` 数过环，并在 :numref:`subsec_lm_hw_box_collectives` 带上延迟数过它。它跑一次归约散射（reduce-scatter）和一次全收集（all-gather），各 $G - 1$ 步，每一步每一个秩把 $S/G$ 字节传给它的邻居。因此
 
 $$
 T_\textrm{ring} = 2(G-1)\Bigl(\alpha + \frac{S}{G\beta}\Bigr)
@@ -111,59 +52,25 @@ T_\textrm{ring} = 2(G-1)\Bigl(\alpha + \frac{S}{G\beta}\Bigr)
 $$
 :eqlabel:`eq_lm_hw_ring_time`
 
-The second term is as small as it can be when the GPUs do the adding
-themselves :cite:`Patarasuk.Yuan.2009`: no rank sends more than $2S$ bytes,
-however many ranks there are. The first term is the trouble. On four GPUs
-the ring has six steps. On 1,024 GPUs it has 2,046, and at 10 µs per step
-the first 20 ms pass whatever the size of the message.
+当 GPU 自己做加法时，第二项已经小到不能再小 :cite:`Patarasuk.Yuan.2009`：无论有多少秩，没有一个秩发送多于 $2S$ 字节。第一项才是麻烦。在四张 GPU 上，环有六步。在 1,024 张 GPU 上它有 2,046 步，每步 10 µs 时，无论消息多大，最初的 20 ms 都会过去。
 
-A tree has fewer steps. Arrange the ranks as a binary tree. The leaves send
-their data to their parents, every parent adds what it receives to its own
-data and sends the result upward, and the root ends up with the sum, which
-then travels down the same edges. If a leaf is $d$ hops from the root, the
-round trip takes $2d$ steps, and $d$ is about $\log_2 G$: 20 steps for 1,024
-ranks, where the ring had 2,046. The bytes are another matter. If every rank
-waits for a whole message before it sends anything, each hop carries all $S$
-bytes, one hop after the other, and the transfer takes $2d\,S/\beta$. This
-was the tree of :numref:`subsec_lm_hw_box_collectives`. Two refinements
-repair it :cite:`Sanders.Speck.Traff.2009`, and NCCL has used both since its
-version 2.4.
+一棵树的步更少。把秩排成一棵二叉树。叶把它的数据送给它的父节点，每一个父节点把收到的加到自己的数据上并把结果向上送，根最后持有和，和再沿同样的边向下走。若一片叶离根 $d$ 跳，往返要 $2d$ 步，而 $d$ 大约是 $\log_2 G$：1,024 个秩要 20 步，环那里是 2,046。字节是另一回事。若每一个秩在发送任何东西之前都等一整条消息，每一跳承载全部 $S$ 字节，一跳接一跳，传输要 $2d\,S/\beta$。这就是 :numref:`subsec_lm_hw_box_collectives` 的树。两处改进把它修好 :cite:`Sanders.Speck.Traff.2009`，NCCL 从它的 2.4 版起两者都用过。
 
-The first is *pipelining*. The message is cut into small chunks, and a rank
-forwards a chunk as soon as it has added it. All levels of the tree are then
-at work at the same time, and the transfer is as long as the busiest rank
-needs, whatever the depth. Which rank is the busiest? A rank with two
-children. On the way up it receives $S$ bytes from each child and sends $S$
-to its parent. On the way down it receives $S$ and sends $S$ to each child.
-That makes $3S$ bytes in each direction of its link. A leaf sends $S$ and
-receives $S$. About half of the ranks of a binary tree are leaves, and their
-links stand idle two thirds of the time.
+第一处是*流水线*（pipelining）。消息被切成小块，一个秩一旦加完一块就转发它。树的所有层于是同时在工作，传输的长度就是最忙的秩所需要的，无论深度如何。哪一个秩最忙？有两个孩子的秩。上行时它从每个孩子接收 $S$ 字节，并向它的父节点发送 $S$。下行时它接收 $S$，并向每个孩子发送 $S$。这使它链路的每个方向有 $3S$ 字节。一片叶发送 $S$ 并接收 $S$。二叉树大约一半的秩是叶，它们的链路有三分之二的时间闲着。
 
-The second refinement puts the idle links to work. Build a second tree in
-which the roles are exchanged, so that every leaf of the first tree is an
-inner rank of the second, and send one half of the message through each. A
-rank then moves $\tfrac{3}{2}S$ bytes as an inner rank of one tree and
-$\tfrac{1}{2}S$ as a leaf of the other, $2S$ in each direction, and
+第二处改进让闲着的链路工作。建第二棵树，角色对调，使第一棵树的每一片叶成为第二棵的内部秩，并把消息的一半经每一棵送出。一个秩于是作为一棵树的内部秩搬动 $\tfrac{3}{2}S$ 字节，作为另一棵的叶搬动 $\tfrac{1}{2}S$，每个方向 $2S$，并且
 
 $$
 T_\textrm{tree} = 2d\,\alpha + \frac{2S}{\beta}.
 $$
 :eqlabel:`eq_lm_hw_tree_time`
 
-This is the *double binary tree*. Compare the two formulas. Per byte the
-tree is slightly worse than the ring, by the factor $G/(G-1)$. In latency it
-is better by the factor $(G-1)/d$, and that factor is large.
+这就是*双二叉树*（double binary tree）。比较两个公式。按字节，树比环稍差，差因子 $G/(G-1)$。在延迟上它好因子 $(G-1)/d$，而那个因子很大。
 
-One detail of NCCL's trees matters for $d$. Inside a node NCCL does not
-branch. The $g$ GPUs of a node form a chain, and only the ends of the chains
-are joined into a binary tree across the nodes. A leaf is then
-$d = (g - 1) + \lceil \log_2 n \rceil$ hops from the root.
-`tree_allreduce_time` computes $d$ in this way, with one latency for the
-hops inside a node and another for the hops between nodes.
+NCCL 的树有一个细节对 $d$ 要紧。在一个节点内部 NCCL 不分叉。一个节点的 $g$ 张 GPU 形成一条链，只有链的两端被接到跨节点的二叉树里。一片叶于是离根 $d = (g - 1) + \lceil \log_2 n \rceil$ 跳。`tree_allreduce_time` 以这种方式计算 $d$，节点内部的跳用一个延迟，节点之间的跳用另一个。
 
-<!-- Figure slot: fig_lm_hw_ring_tree: a ring of 8 ranks next to NCCL's two
-binary trees on 8 ranks; each tree carries one half of the message, and
-every rank is a leaf in one tree and an inner rank in the other. -->
+<!-- 图位：fig_lm_hw_ring_tree：8 个秩的环，旁边是 NCCL 在 8 个秩上的两棵
+二叉树；每棵树承载消息的一半，每一个秩在一棵树里是叶、在另一棵里是内部秩。 -->
 
 ```{.python .input #collectives-closed-forms-def}
 %%tab pytorch
@@ -186,48 +93,26 @@ def tree_allreduce_time(S, n, g, a_in, a_out, beta, pipelined=True):  #@save
     return 2 * (latency + (g - 1 + up) * S / beta)
 ```
 
-### Ring against Tree
+### 环对树（Ring against Tree）
 :label:`subsec_lm_hw_ring_tree`
 
-Which of the two is faster depends on the size of the message, and we can
-say where they change places. Subtract :eqref:`eq_lm_hw_tree_time` from
-:eqref:`eq_lm_hw_ring_time`:
+两者之中哪一个更快，取决于消息的尺寸，我们可以说出它们在哪里换位。从 :eqref:`eq_lm_hw_ring_time` 减去 :eqref:`eq_lm_hw_tree_time`：
 
 $$
 T_\textrm{ring} - T_\textrm{tree}
 = 2\alpha\,(G - 1 - d) - \frac{2S}{G\beta}.
 $$
 
-The tree saves $2(G - 1 - d)$ steps, and the ring saves one part in $G$ of
-the bytes. The difference vanishes at
+树节省 $2(G - 1 - d)$ 步，环节省字节的 $G$ 分之一。差在
 
 $$
 S^* = G\,\alpha\beta\,(G - 1 - d),
 $$
 :eqlabel:`eq_lm_hw_ring_tree`
 
-and the tree is the faster algorithm for every message smaller than $S^*$.
-It is instructive to read the three factors one by one. The product
-$\alpha\beta$ is the half-bandwidth size of
-:numref:`subsec_lm_hw_measure_links`, the size of a message that spends as
-long on a link as the latency of a step. The factor $G - 1 - d$ counts the
-steps saved. The factor $G$ appears because the ring saves only one part in
-$G$ of the bytes, so that a message has to be $G$ times larger before this
-saving makes up for the extra steps. Together the factors grow about as
-$G^2$: a cluster of twice the size has its crossover at four times the
-message.
+处消失，并且对每一条小于 $S^*$ 的消息，树是更快的算法。把三个因子逐个读一遍是有教益的。乘积 $\alpha\beta$ 是 :numref:`subsec_lm_hw_measure_links` 的半带宽尺寸，即一条消息在链路上所花时间等于一步延迟的那个尺寸。因子 $G - 1 - d$ 数节省的步。因子 $G$ 出现，是因为环只节省字节的 $G$ 分之一，因此一条消息必须大 $G$ 倍，这份节省才抵得上多出来的步。三个因子合起来大约按 $G^2$ 增长：规模加倍的集群，其交叉点在四倍的消息处。
 
-Let us put in numbers for 16 ranks behind NICs of 200 Gb/s, that is,
-$\beta = 25$ GB/s, with $\alpha = 10$ µs, so that $\alpha\beta$ is 250 kB.
-If every rank sits in a node of its own, the tree is binary with $d = 4$,
-and $S^* = 16 \times 250\ \textrm{kB} \times 11 = 44$ MB. On two nodes of
-eight GPUs NCCL's tree has $d = 7 + 1 = 8$, and $S^*$ falls to
-$16 \times 250\ \textrm{kB} \times 7 = 28$ MB. In both cases we give every
-hop the same rate and the same latency, inside a node and between nodes.
-For the rate this does little harm, since both algorithms have to wait for
-their slowest hops, which are the NICs. For the latency it is an
-idealization, to which the exercises return. The cell computes both sizes
-and asserts that the two time functions agree there.
+让我们为 16 个秩、后面是 200 Gb/s 的网卡（NIC）代入数字，即 $\beta = 25$ GB/s，以及 $\alpha = 10$ µs，于是 $\alpha\beta$ 是 250 kB。若每一个秩坐在自己的节点里，树是二叉的，$d = 4$，并且 $S^* = 16 \times 250\ \textrm{kB} \times 11 = 44$ MB。在两个各八张 GPU 的节点上，NCCL 的树有 $d = 7 + 1 = 8$，$S^*$ 落到 $16 \times 250\ \textrm{kB} \times 7 = 28$ MB。两种情形里，我们给每一跳同样的速率和同样的延迟，节点内部和节点之间都一样。对速率这几乎无害，因为两种算法都必须等它们最慢的跳，也就是网卡。对延迟这是一种理想化，练习会回到它。单元格计算两个尺寸，并断言两个时间函数在那里一致。
 
 ```{.python .input #collectives-closed-forms}
 %%tab pytorch
@@ -242,40 +127,14 @@ for n_nodes, g in ((16, 1), (2, 8)):  # one rank per node; two nodes of 8
           f'tree = {t * 1e3:.2f} ms there)')
 ```
 
-On 16 ranks the two algorithms change places at a few tens of megabytes,
-where either of them takes two to four milliseconds. Below that size the
-tree is faster, above it the ring. Since $S^*$ grows with the square of the
-number of ranks, the territory of the ring shrinks quickly as a cluster
-grows (exercise :exref:`ex_lm_hw_coll-crossover`). For 1,024 ranks in nodes
-of eight the same count gives $d = 14$ and an $S^*$ of about 260 GB, and
-hardly any call of a training step sends a message of that size. It was for
-such clusters that NCCL acquired its trees. The ring is an algorithm for few
-ranks and large messages.
+在 16 个秩上，两种算法在几十兆字节处换位，那里无论哪一种都要两到四毫秒。低于那个尺寸树更快，高于它环更快。因为 $S^*$ 随秩数的平方增长，随着集群变大，环的领地迅速缩小（练习 :exref:`ex_lm_hw_coll-crossover`）。对 1,024 个秩、节点各八张，同样的计数给出 $d = 14$ 以及大约 260 GB 的 $S^*$，而一个训练步几乎没有一次调用发送那么大的消息。正是为这样的集群，NCCL 才获得了它的树。环是给少数秩和大消息的算法。
 
-### Hierarchical and In-Network Reduction
+### 层次归约与网内归约（Hierarchical and In-Network Reduction）
 :label:`subsec_lm_hw_coll_hier`
 
-Both formulas contain a single $\beta$. A cluster has two
-(:numref:`sec_lm_networks`): the links inside a node, NVLink where there is
-one, and the NICs between the nodes, which are an order of magnitude slower.
-What does a ring do with two kinds of link? A ring is a convoy. In every
-step all ranks pass a segment to their neighbors at once, and the step is
-over when the slowest of them has finished. In a ring through two nodes of
-eight GPUs, fourteen of the sixteen edges stay inside a node and two cross
-from one node to the other. The two set the pace for all sixteen, and the
-fast links wait.
+两个公式都只含一个 $\beta$。一个集群有两个（:numref:`sec_lm_networks`）：节点内部的链路，有 NVLink 的地方就是它，以及节点之间的网卡，慢一个数量级。环拿两种链路怎么办？环是一支车队。每一步所有秩同时把一段传给邻居，最慢的那个做完时这一步才结束。在穿过两个各八张 GPU 的节点的环里，十六条边里有十四条留在一个节点内部，两条从一个节点跨到另一个。这两条为全部十六条定步调，快链路在等。
 
-The *hierarchical all-reduce* avoids this by doing in three stages what the
-ring does in one. First, the GPUs of each node run a reduce-scatter among
-themselves, over the fast links. Afterwards GPU $i$ of a node holds the
-node's sum for slice $i$ of the message, which is $S/g$ bytes. Second, the
-GPUs with the number $i$ in all nodes all-reduce their slices with one
-another. On a server built for training every GPU has a NIC of its own, and
-NIC $i$ of every node is attached to the same switches, which together are
-called rail $i$ (:numref:`subsec_lm_hw_fat_tree`). The $g$ all-reduces of
-the second stage therefore run side by side, each on its own rail. Third, an
-all-gather inside each node distributes the finished slices. If the middle
-stage is a ring over the $n$ nodes, the three stages take
+*层次全归约*（hierarchical all-reduce）避开这一点：环一步做完的事，它分三个阶段做。首先，每个节点的 GPU 在它们自己之间、经快链路跑一次归约散射。之后，一个节点的 GPU $i$ 持有该节点对消息第 $i$ 片的和，那是 $S/g$ 字节。其次，所有节点里编号为 $i$ 的 GPU 彼此全归约它们的片。在为训练而建的服务器上，每一张 GPU 有自己的网卡，每个节点的网卡 $i$ 接到同样的交换机上，这些交换机合起来称为*导轨* $i$（rail）（:numref:`subsec_lm_hw_fat_tree`）。因此第二阶段的 $g$ 次全归约并排运行，每一次在自己的导轨上。第三，每个节点内部的一次全收集把完成的片分发出去。若中间阶段是跨 $n$ 个节点的环，三个阶段要
 
 $$
 T_\textrm{hier} =
@@ -284,59 +143,26 @@ T_\textrm{hier} =
 $$
 :eqlabel:`eq_lm_hw_hier_time`
 
-with one latency and one rate for the links inside a node and another pair
-for the NICs. The slow network now carries a message of $S/g$ per NIC, where
-the ring pushed segments of the whole message through a single one. Each
-node adds up before it sends.
+节点内部的链路有一个延迟和一个速率，网卡有另一对。慢网络现在每张网卡承载 $S/g$ 的消息，而环把整条消息的段推过单独一张。每个节点在发送之前先加起来。
 
-How much is gained? Take the case that flatters the idea most: no latency,
-and links inside the node so fast that the first term vanishes. A ring that
-leaves every node through one NIC takes $2(G-1)S/(G\beta_\textrm{out})$, and
-the ratio of the two times is
+增益有多大？取最抬举这个想法的情形：没有延迟，并且节点内部的链路快到第一项消失。经一张网卡离开每个节点的环要 $2(G-1)S/(G\beta_\textrm{out})$，两个时间的比是
 
 $$
 \frac{T_\textrm{ring}}{T_\textrm{hier}}
 = \frac{2(G-1)/G}{2(n-1)/(g\,n)} = \frac{G-1}{n-1}.
 $$
 
-For two nodes of eight this is 15, and as the number of nodes grows it falls
-toward $g$. Two effects are multiplied in it. The $g$ NICs of a node work in
-parallel, which accounts for a factor of $g$. And fewer bytes cross, because
-a node sends its sum once, where the ring passes partial sums back and
-forth. On two nodes the eight NICs together carry $S$ bytes in each
-direction, against $\tfrac{15}{8}S$ through the one NIC of the ring. If a
-node has a single NIC, its $g$ slices have to queue for it, and the first
-effect is lost. `hier_allreduce_time` has an argument `rails` for this
-case.
+对两个各八张的节点这是 15，随着节点数增长它落到 $g$。里面乘了两个效应。一个节点的 $g$ 张网卡并行工作，这解释因子 $g$。并且越过的字节更少，因为一个节点把它的和只送一次，而环把部分和来回传。在两个节点上，八张网卡合起来每个方向承载 $S$ 字节，对照环的那一张网卡上的 $\tfrac{15}{8}S$。若一个节点只有一张网卡，它的 $g$ 片必须排队等它，第一个效应就丢了。`hier_allreduce_time` 为这种情形有一个参数 `rails`。
 
-A fair objection: can a ring not use all eight NICs as well? It can. A
-library may run $g$ copies of the ring side by side, each on one $g$-th of
-the message and each in another order of the ranks, so that every copy
-crosses between the nodes on a NIC of its own. NCCL does this, and we meet
-the copies below under the name of channels. The first effect then belongs
-to the ring as well. What the hierarchical all-reduce keeps is the second
-effect, the $\tfrac{15}{8}$ of our two nodes, which tends to 1 as nodes are
-added, and its smaller number of steps. The ratio $(G-1)/(n-1)$ is the gain
-over a ring that is held to one NIC per node, and no more than that.
+一个公平的反对：环难道不能也用全部八张网卡吗？能。一个库可以并排跑环的 $g$ 份拷贝，每一份在消息的 $g$ 分之一上，并且每一份用秩的另一种次序，使每一份经自己的网卡在节点之间越过。NCCL 就是这样做的，我们在下面以通道（channel）这个名字遇见这些拷贝。第一个效应于是也属于环。层次全归约保住的是第二个效应，我们两个节点的 $\tfrac{15}{8}$，它随节点增加趋于 1，以及它更少的步数。比 $(G-1)/(n-1)$ 是相对一个被限制为每节点一张网卡的环的增益，仅此而已。
 
-The last algorithm changes the rules. The bandwidth term of the ring is
-optimal as long as only GPUs can add. A switch that adds does better. Every
-GPU sends its $S$ bytes to the switch once, the switches add the streams as
-they pass through and return the sum, and the whole operation takes
+最后一种算法改了规则。只要只有 GPU 能相加，环的带宽项就是最优的。会相加的交换机做得更好。每一张 GPU 把它的 $S$ 字节向交换机送一次，交换机在流经过时把它们加起来并返回和，整个运算要
 
 $$
 T_\textrm{net} = \alpha + \frac{S}{\beta}.
 $$
 
-InfiniBand switches offer this under the name SHARP
-:cite:`Graham.Bureddy.Lui.ea.2016`, and recent generations of NVSwitch offer
-it inside a server or a rack, where NCCL calls the algorithm NVLS. The bytes
-on the link of a GPU fall from $2(G-1)S/G$ to $S$, almost by half. This has
-an amusing consequence for benchmarks. Bus bandwidth multiplies $S/t$ by
-$2(G-1)/G$, so that a ring reads as the rate of its links
-(:numref:`subsec_lm_hw_box_collectives`). Applied to a reduction in the
-network, the same factor reports nearly twice the rate of the links. Nothing
-is wrong with such a number except the belief that it measures a link.
+InfiniBand 交换机以 SHARP 这个名字提供这一点 :cite:`Graham.Bureddy.Lui.ea.2016`，NVSwitch 的近几代在一台服务器或一个机架内部提供它，NCCL 在那里把这种算法称为 NVLS。一张 GPU 链路上的字节从 $2(G-1)S/G$ 落到 $S$，几乎减半。这对基准有一个有趣的后果。总线带宽把 $S/t$ 乘以 $2(G-1)/G$，使环读起来就是它链路的速率（:numref:`subsec_lm_hw_box_collectives`）。把同样的因子用到网内归约上，会报告几乎两倍于链路的速率。这样一个数字没有错，错的只是相信它在测量一条链路。
 
 ```{.python .input #collectives-hier-forms-def}
 %%tab pytorch
@@ -356,11 +182,7 @@ def sharp_allreduce_time(S, alpha, beta):  #@save
     return alpha + S / beta
 ```
 
-The next cell evaluates the three formulas for one all-reduce of 1 GB on two
-nodes of eight GPUs. The NIC and the latency are those of the previous
-example. Inside a node we assume the 300 GB/s per direction of NVLink 3,
-quoted from the links table of :numref:`sec_lm_server_paths`. All of the
-numbers below are computed, and none of them is measured.
+下一个单元格为两个各八张 GPU 的节点上一次 1 GB 的全归约，求三个公式的值。网卡和延迟是上一个例子的。节点内部我们假定 NVLink 3 每个方向 300 GB/s，从 :numref:`sec_lm_server_paths` 的链路表引述。下面所有数字都是算出的，没有一个是测得的。
 
 ```{.python .input #collectives-hier-forms}
 %%tab pytorch
@@ -385,62 +207,18 @@ print(f'in-network: {t_net * 1e3:.0f} ms (flat ring {flat * 1e3:.0f} ms), '
       f'busbw {busbw / 1e9:.0f} GB/s on {beta / 1e9:.0f} GB/s links')
 ```
 
-The ring through one NIC per node needs 75 ms. The hierarchical all-reduce
-needs 11 ms when every GPU has its own NIC, which is 6.8 times less, and 46
-ms when the node has a single one, 1.6 times less. The 6.8 falls short of
-the ideal 15 because the stages inside the nodes are not instantaneous:
-they take about half of the 11 ms. The cell also prints the ideal ratio
-$(G-1)/(n-1)$ for 2, 8 and 64 nodes, on its way from 15 to $g = 8$. And the
-ring in eight copies, one per NIC, of our objection? The cell does not print
-it. By the same count it needs about 10 ms, no more than the hierarchical
-all-reduce. On two nodes, what the hierarchical all-reduce saves on the NICs
-it loses again in its stages inside the nodes.
+经每节点一张网卡的环需要 75 ms。层次全归约在每一张 GPU 有自己的网卡时需要 11 ms，少 6.8 倍，在节点只有一张时需要 46 ms，少 1.6 倍。6.8 达不到理想的 15，因为节点内部的阶段不是瞬时的：它们大约占 11 ms 的一半。单元格还为 2、8 和 64 个节点印出理想比 $(G-1)/(n-1)$，从 15 走向 $g = 8$。至于我们反对意见里的八份拷贝、每张网卡一份的环？单元格没有印它。按同样的计数它大约需要 10 ms，不多于层次全归约。在两个节点上，层次全归约在网卡上省下的，又在节点内部的阶段里丢掉。
 
-The reduction in the network takes 40 ms, at a bus bandwidth of 47 GB/s on
-links of 25. Look at the 40 ms once more. It is nearly four times the 11 ms
-of the hierarchical all-reduce. Has the algorithm that needs special
-switches lost to one that needs none? In this comparison it has, and the
-reason is instructive. Our formula lets every GPU push its whole message
-through its NIC. A switch that adds halves the bytes on a NIC. Adding
-inside the node first divides them by $g$. Clusters therefore do both: the
-GPUs of a node add first, and the switches add what the nodes send. NCCL's
-algorithms for SHARP, which it calls CollNet, work in this way.
+网内归约要 40 ms，在 25 的链路上总线带宽为 47 GB/s。再看一次那 40 ms。它几乎是层次全归约 11 ms 的四倍。需要特殊交换机的算法，输给了不需要任何特殊交换机的算法吗？在这次比较里它输了，理由是有教益的。我们的公式让每一张 GPU 把它的整条消息推过它的网卡。会相加的交换机把一张网卡上的字节减半。先在节点内部相加，把它们除以 $g$。因此集群两者都做：一个节点的 GPU 先加，交换机再加节点送出的东西。NCCL 为 SHARP 准备的算法，它称为 CollNet，就是这样工作的。
 
-One collective remains, the all-to-all of expert parallelism
-(:numref:`subsec_lm_hw_bisection`), and between nodes it meets the rails in
-an awkward way. A fraction $g/G$ of what a GPU sends stays in its own node.
-The rest leaves through its NIC. But GPU $i$ of one node and GPU $j$ of
-another are attached to different rails, so a message between them has to
-change rails somewhere. It can do so in the upper level of the network,
-where the rails meet. Since version 2.12 NCCL prefers the route that
-:numref:`subsec_lm_hw_fat_tree` described for rail-only networks, and calls
-it PXN: the sender first hands the bytes over NVLink to GPU $j$ of its own
-node, whose NIC is on the right rail, and the message then stays on one
-rail. The detour through a neighbor is the shorter way. On either route a
-NIC carries $(1 - g/G)\,S$ bytes in each direction, which on a large cluster
-is nearly the whole message, and `d2l.a2a_inter_node_time` turns this count
-into a time. With the ring and the hierarchical forms above, it is what
-:numref:`chap_lm_parallelism` uses to compute the communication time of
-each parallel axis.
+还剩一种集合通信，专家并行（expert parallelism）的全到全（all-to-all）（:numref:`subsec_lm_hw_bisection`），在节点之间它以一种别扭的方式遇见导轨。一张 GPU 所发送的 $g/G$ 留在它自己的节点里。其余经它的网卡离开。但是一个节点的 GPU $i$ 和另一个节点的 GPU $j$ 接到不同的导轨上，因此它们之间的消息必须在某处换导轨。它可以在网络的上层换，那里导轨相遇。从 2.12 版起，NCCL 偏好 :numref:`subsec_lm_hw_fat_tree` 为仅导轨网络所描述的那条路，并称它为 PXN：发送者先经 NVLink 把字节交给它自己节点的 GPU $j$，那张 GPU 的网卡在正确的导轨上，消息于是留在一条导轨上。绕道邻居是更短的路。无论走哪条路，一张网卡每个方向承载 $(1 - g/G)\,S$ 字节，在大集群上这几乎是整条消息，`d2l.a2a_inter_node_time` 把这个计数变成时间。连同上面的环和层次形式，它就是 :numref:`chap_lm_parallelism` 用来计算每一条并行轴的通信时间的东西。
 
-### Simulation of the Closed Forms
+### 闭式的仿真（Simulation of the Closed Forms）
 :label:`subsec_lm_hw_coll_sim`
 
-The formulas rest on counting, and counting assumes things: that latency and
-transfer simply add, that the busiest rank is never kept waiting, that the
-chunks of two trees do not get in each other's way. Before we let the
-formulas decide anything, we check them against a simulation that assumes
-none of this and moves every message individually. The check concerns our
-arithmetic. It says nothing about any hardware.
+公式建立在计数上，计数假定了一些事：延迟和传输只是相加，最忙的秩从不被晾着等，两棵树的块互不挡路。在让公式决定任何事之前，我们用一次仿真核对它们，那次仿真什么都不假定，并逐条搬动每一条消息。这次核对关乎我们的算术。它对任何硬件什么也不说。
 
-The simulation needs the trees themselves. NCCL derives its first tree from
-the binary digits of the rank. On eight ranks, rank 0 is the root, rank 4 is
-its only child, ranks 2 and 6 are the children of rank 4, and the odd ranks
-are the leaves, three hops from the root. The second tree is the mirror
-image, with rank $7 - r$ in the place of rank $r$, so that the even ranks
-become the leaves. For an odd number of ranks the second tree is shifted by
-one rank instead. `double_binary_tree` returns both trees as maps from a
-rank to its parent.
+仿真需要树本身。NCCL 从秩的二进制位推出它的第一棵树。在八个秩上，秩 0 是根，秩 4 是它唯一的孩子，秩 2 和 6 是秩 4 的孩子，奇数秩是叶，离根三跳。第二棵树是镜像，秩 $7 - r$ 占据秩 $r$ 的位置，于是偶数秩成为叶。对奇数个秩，第二棵树改移一个秩。`double_binary_tree` 把两棵树都作为从秩到其父节点的映射返回。
 
 ```{.python .input #collectives-trees-def}
 %%tab pytorch
@@ -462,15 +240,7 @@ def double_binary_tree(G):  #@save
     return tree(lambda p: p), tree(second)
 ```
 
-The rules of the simulator are few. All ranks hang off one ideal switch.
-Every rank has one port for sending and one for receiving, each of rate
-$\beta$. A message occupies the port of its sender and the port of its
-receiver for the same time, its bytes divided by $\beta$, and arrives
-$\alpha$ later. A port serves one message at a time, the lowest chunk first.
-The ring moves one segment of $S/G$ bytes per rank and step, as the formula
-counts it. The tree cuts each half of the message into chunks and sends
-every chunk from the leaves up one of the two trees and from the root down
-again.
+仿真器的规则很少。所有秩挂在一座理想交换机上。每一个秩有一个发送端口和一个接收端口，各自速率 $\beta$。一条消息占用它发送者的端口和它接收者的端口同样长的时间，即它的字节除以 $\beta$，并在 $\alpha$ 之后到达。一个端口一次服务一条消息，最低的块优先。环按公式所数的，每秩每步搬一段 $S/G$ 字节。树把消息的每一半切成块，并把每一块从叶沿两棵树之一向上送，再从根向下送回来。
 
 ```{.python .input #collectives-simulator-def}
 %%tab pytorch
@@ -540,14 +310,7 @@ def sim_collective(topo, algo, S, chunks):  #@save
     return end
 ```
 
-A formula of two terms is most likely to fail where the terms are equal, so
-we test there and far away on either side. We take 4 to 32 ranks, each in a
-node of its own, so that the trees are binary and $d = \lceil \log_2 G
-\rceil$. For the tree the two terms are equal at the *balance size*
-$S_b = d\,\alpha\beta$, which lies between 0.5 and 1.25 MB here. The cell
-simulates ring and tree at $0.01\,S_b$, at $S_b$ and at $100\,S_b$, with
-1,000 chunks per half, and tabulates by how many percent the simulated time
-deviates from the formula.
+两项的公式最可能在两项相等处失败，因此我们在那里以及两侧远处检验。我们取 4 到 32 个秩，每个在自己的节点里，于是树是二叉的，$d = \lceil \log_2 G \rceil$。对树，两项在*平衡尺寸*（balance size）$S_b = d\,\alpha\beta$ 处相等，这里它落在 0.5 到 1.25 MB 之间。单元格在 $0.01\,S_b$、$S_b$ 和 $100\,S_b$ 处仿真环和树，每一半 1,000 块，并列表给出仿真时间偏离公式多少个百分点。
 
 ```{.python .input #collectives-simulator}
 %%tab pytorch
@@ -573,219 +336,84 @@ assert (err[[cols[0], cols[-1]]].abs() < 1).all().all()  # C1: far from S_b
 assert (err[cols] < 1).all().all()  # C1: less than 1% above the closed form
 ```
 
-The ring agrees with :eqref:`eq_lm_hw_ring_time` to the last digit, as it
-must: the simulator performs the very steps that the formula counts. The
-tree agrees to within half a percent wherever one of its two terms
-dominates. At the balance size it does not agree. There the simulated tree
-is faster than :eqref:`eq_lm_hw_tree_time`, by a quarter on 4 ranks and by
-8, 12 and 5 percent on 8, 16 and 32. It is never slower by more than 0.3%.
+环与 :eqref:`eq_lm_hw_ring_time` 一致到最后一位，正如它必须的：仿真器执行的正是公式所数的那些步。树在它两项之一占主导的任何地方，一致到半个百分点以内。在平衡尺寸处它不一致。那里仿真的树比 :eqref:`eq_lm_hw_tree_time` 更快，在 4 个秩上快四分之一，在 8、16 和 32 上快 8%、12% 和 5%。它从未慢过 0.3% 以上。
 
-We can at least say between which limits the time has to lie. No
-all-reduce on these trees is faster than the larger of the two terms: the
-busiest port has $2S$ bytes to move, and some chunk has to climb $d$ hops
-and come down again. The formula charges the sum of the two terms, as if
-none of the latency could pass while the busiest port is still at work. The
-larger term and the sum differ by a factor of two when the terms are equal
-and by next to nothing when one of them dominates, and this is the pattern
-of the table. Where between the two limits the simulated
-time falls does not change in any regular way with the number of ranks, and
-this part we have not worked out. For the use we make of the formula the
-result is reassuring: it is accurate where one term dominates, and in
-between it errs on the pessimistic side. The number of chunks matters as
-well, and exercise :exref:`ex_lm_hw_coll-chunks` takes it up.
+我们至少可以说出时间必须落在哪两个极限之间。这些树上没有一次全归约快过两项中较大的那一项：最忙的端口有 $2S$ 字节要搬，并且某一块必须爬 $d$ 跳再下来。公式收取两项之和，仿佛在最忙的端口仍在工作时，延迟一点也不能过去。两项相等时，较大项与和相差两倍，一项占主导时几乎没有差别，这就是表的模式。仿真时间落在两个极限之间的何处，并不随秩数以任何规则的方式改变，这一部分我们没有算出来。对我们使用公式的目的，结果是令人放心的：在一项占主导处它是准确的，在中间它错在悲观一侧。块的数目也要紧，练习 :exref:`ex_lm_hw_coll-chunks` 接过它。
 
-## Protocols
+## 协议（Protocols）
 :label:`subsec_lm_hw_protocols`
 
-An algorithm says which rank sends what to whom. It does not say how the
-receiving rank learns that the bytes have come, and this is less trivial
-than it sounds. Two GPUs communicate through a buffer that one of them
-writes and the other reads, and nothing interrupts the reader when the
-writer is done. The reader's threads have to keep looking. If they read too
-early, they add stale bytes to the sum, and no error message will say so. A
-protocol is the convention that tells the reader when the buffer is safe to
-read. NCCL has three :cite:`Hu.Shen.Bonato.ea.2025`.
+一种算法说出哪一个秩向谁发送什么。它不说出接收的秩如何得知字节已经到来，而这比听起来更不平凡。两张 GPU 经一块缓冲区通信，一张写、另一张读，写者做完时没有任何东西打断读者。读者的线程必须一直看。若它们读得太早，就把过期的字节加进和里，并且没有错误消息会说出来。协议就是告诉读者缓冲区何时可以安全读取的约定。NCCL 有三种 :cite:`Hu.Shen.Bonato.ea.2025`。
 
-*Simple* sends the data and the signal separately. The sender writes a large
-block and afterwards advances a counter, which the receiver watches. In
-between it has to make sure that the block is visible before the counter is,
-by a memory fence, an instruction that waits until all earlier writes have
-completed. Nothing but data crosses the link, so Simple runs at the full
-rate of the path. The fence and the size of the blocks make it the protocol
-with the highest latency per step.
+*Simple* 把数据和信号分开送。发送者写一大块，然后推进一个计数器，接收者盯着它。中间它必须确保块在计数器之前可见，靠一次内存屏障（memory fence），一条等到所有更早的写都已完成的指令。除数据以外没有别的越过链路，因此 Simple 以路径的满速率运行。屏障和块的尺寸使它成为每步延迟最高的协议。
 
-*LL*, for low latency, sends the data and the signal together. The buffer is
-divided into lines of 8 bytes, of which 4 hold data and 4 hold a flag, and a
-line is written by a single store. The receiver reads a line and sees from
-the flag whether it is the line it has been waiting for. LL needs no fence
-and no counter, and its latency is the lowest of the three. But half of
-everything that crosses the link is flags, so LL reaches half of the rate at
-best.
+*LL*，低延迟，把数据和信号一起送。缓冲区被分成 8 字节的行，其中 4 字节持有数据、4 字节持有一个标志，一行由单次存储写出。接收者读一行，从标志看出它是不是一直在等的那一行。LL 不需要屏障也不需要计数器，它的延迟是三种里最低的。但是越过链路的一切有一半是标志，因此 LL 至多达到速率的一半。
 
-*LL128* does the same with lines of 128 bytes, 120 of data and 8 of flag.
-This promises a low latency at fifteen sixteenths of the full rate, and one
-may wonder why the other two protocols exist. The catch is the single store.
-A line of 128 bytes has to arrive whole and in order, which NVLink
-guarantees and PCIe does not. NCCL therefore enables LL128 only where the
-GPUs are joined by NVLink. :numref:`tab_lm_hw_protocols` puts the three side
-by side.
+*LL128* 用 128 字节的行做同样的事，120 字节数据、8 字节标志。这许诺低延迟以及满速率的十六分之十五，人们可能奇怪另外两种协议为什么存在。陷阱是那一次存储。128 字节的一行必须整行、按序到达，NVLink 保证这一点，PCIe 不保证。因此 NCCL 只在 GPU 由 NVLink 相连的地方启用 LL128。:numref:`tab_lm_hw_protocols` 把三种并排放在一起。
 
-:NCCL's three protocols: what crosses the link, how much of it is data, and where NCCL enables the protocol.
+:NCCL 的三种协议：什么越过链路，其中多少是数据，以及 NCCL 在哪里启用该协议。
 :label:`tab_lm_hw_protocols`
 
-| protocol | unit on the link | data in a unit | latency of a step | enabled |
+| 协议 | 链路上的单位 | 一个单位里的数据 | 一步的延迟 | 启用处 |
 |---|---|---|---|---|
-| Simple | a block, then a counter | all of it | highest | everywhere |
-| LL | a line of 8 bytes | 4 bytes, one half | lowest | everywhere |
-| LL128 | a line of 128 bytes | 120 bytes, 15/16 | low | where the links are NVLink |
+| Simple | 一块，然后一个计数器 | 全部 | 最高 | 处处 |
+| LL | 8 字节的一行 | 4 字节，一半 | 最低 | 处处 |
+| LL128 | 128 字节的一行 | 120 字节，15/16 | 低 | 链路是 NVLink 的地方 |
 
-Small messages should therefore travel by LL and large ones by Simple, with
-LL128 between them where it is allowed. The latency of a step, moreover,
-belongs to the protocol as much as to the link, so that an $\alpha$ is the
-property of a pair of algorithm and protocol. We write such a pair as
-Ring/LL or Tree/Simple. The single latency that
-:numref:`sec_lm_server_paths` fitted to each collective described whichever
-pairs the library happened to choose along the sweep.
+因此小消息应当走 LL，大消息走 Simple，在允许的地方 LL128 夹在它们之间。此外，一步的延迟既属于协议也属于链路，因此一个 $\alpha$ 是算法与协议这一对的性质。我们把这样的一对写成 Ring/LL 或 Tree/Simple。:numref:`sec_lm_server_paths` 为每一种集合通信拟合的那一个延迟，描述的是库沿扫描碰巧选中的那些对。
 
-A warning is in order. The environment variable `NCCL_PROTO` forces a
-protocol on any machine, LL128 included, and NCCL's documentation states
-that enabling LL128 where the hardware does not support it can corrupt data.
-Further below we force it on the box all the same, because a measurement may
-take risks that a training job may not. We mark its curves as disabled, and
-we never count it as a choice. An all-reduce that is fast and sometimes
-wrong is of no use to anybody.
+一句警告是应当的。环境变量 `NCCL_PROTO` 在任何机器上强制一种协议，包括 LL128，NCCL 的文档写明，在硬件不支持的地方启用 LL128 可能损坏数据。再往下我们仍在这台机器上强制它，因为一次测量可以冒训练作业不能冒的风险。我们把它的曲线标成已禁用，并且从不把它算作一次选择。一次又快又有时出错的全归约，对谁都没有用。
 
-<!-- Figure slot: fig_lm_hw_protocols: the bytes on the link under Simple (a
-block of data, a fence, a counter), LL (8-byte lines of 4 data and 4 flag
-bytes) and LL128 (128-byte lines of 120 data and 8 flag bytes). -->
+<!-- 图位：fig_lm_hw_protocols：Simple 下链路上的字节（一块数据、一次屏障、一个计数器）、LL（8 字节的行，4 字节数据、4 字节标志）以及 LL128（128 字节的行，120 字节数据、8 字节标志）。 -->
 
-## Channels and SMs
+## 通道与 SM（Channels and SMs）
 :label:`subsec_lm_hw_channels`
 
-So far a collective was traffic on links. On the GPU it is a program. When
-PyTorch calls `all_reduce`, NCCL launches a kernel on every GPU, and the
-kernel runs on the SMs, the streaming multiprocessors that also run every
-matrix product (:numref:`subsec_hw-gpu`). Its threads load numbers from the
-tensor and from the buffer of the incoming link, add them, and store the
-result into the buffer of the outgoing link. We have met this kernel
-already. On the box, its copies through a shared buffer in host memory, and
-not the PCIe links, hold NCCL to a few GB/s
-(:numref:`subsec_lm_hw_box_collectives`).
+到目前为止，一次集合通信是链路上的流量。在 GPU 上它是一个程序。当 PyTorch 调用 `all_reduce` 时，NCCL 在每一张 GPU 上启动一个计算核（kernel），计算核跑在 SM 上，即也跑每一次矩阵乘积的那些流式多处理器（streaming multiprocessor）（:numref:`subsec_hw-gpu`）。它的线程从张量（tensor）和入站链路的缓冲区加载数，把它们相加，并把结果存进出站链路的缓冲区。我们已经遇见过这个计算核。在这台机器上，把它经主机内存里一块共享缓冲区的复制、而不是 PCIe 链路，把 NCCL 限制在几个 GB/s（:numref:`subsec_lm_hw_box_collectives`）。
 
-One ring or one pair of trees does not keep a fast link busy, and it cannot
-make use of several NICs. NCCL therefore runs several copies of an algorithm
-side by side. Each copy is a *channel*. A channel has its own order of the
-ring or its own trees, its own slice of the message, its own buffers, and
-its own block of threads on the GPU. These are the copies of the ring that
-we held against the hierarchical all-reduce. More channels move more bytes
-per second. They also take SMs and memory bandwidth away from whatever else
-the GPU is doing, which during training is the backward pass. We saw the
-effect in :numref:`sec_multi_gpu_concise`, where the computation slowed down
-while an all-reduce ran beside it, and it is the reason why
-:numref:`chap_lm_parallelism` cannot treat communication that overlaps with
-computation as free. NCCL is accordingly sparing with channels: a small
-message gets few of them, and only a large one gets them all.
+一个环或一对树不能让一条快链路忙碌，也不能利用若干张网卡。因此 NCCL 并排跑一种算法的若干份拷贝。每一份拷贝是一条*通道*。一条通道有它自己的环次序或它自己的树、它自己的消息片、它自己的缓冲区，以及 GPU 上它自己的一块线程。这些就是我们用来对照层次全归约的那些环的拷贝。更多通道每秒搬更多字节。它们也从 GPU 正在做的其他事那里拿走 SM 和内存带宽，训练期间那就是反向传播（backward pass）。我们在 :numref:`sec_multi_gpu_concise` 看见过这个效应，那里一次全归约在旁边跑时计算变慢了，这也是为什么 :numref:`chap_lm_parallelism` 不能把与计算重叠的通信当作免费。NCCL 因此对通道很节省：小消息得到很少几条，只有大消息得到全部。
 
-How many channels are there, in which order do they visit the ranks, and
-over which transport? NCCL says so itself when the environment variable
-`NCCL_DEBUG=INFO` is set. Its log is long. `nccl_info` runs a short sweep of
-all-reduces with the variable set and condenses the log to a few lines. The
-cell runs on your machine and describes your machine. The output below is
-that of the box.
+有多少条通道，它们按什么次序访问秩，经哪一种传输？环境变量 `NCCL_DEBUG=INFO` 被设定时，NCCL 自己说出来。它的日志很长。`nccl_info` 在该变量被设定时跑一次短的全归约扫描，并把日志浓缩成几行。单元格在你的机器上跑，描述你的机器。下面的输出是这台机器的。
 
 ```{.python .input #collectives-debug-header}
 %%tab pytorch
 info = d2l.nccl_info(gpus=tuple(range(min(n, 4))))  # NCCL_DEBUG=INFO, digested
 ```
 
-Take the lines in turn. The transport between the ranks is `SHM`, a shared
-buffer in host memory, as :numref:`sec_lm_server_paths` found. There are
-four channels, and each runs its ring in the order 0, 1, 2, 3. The tree of
-the first channel is the chain 3, 2, 1, 0: inside one node, as we said,
-NCCL's tree does not branch. This limits what the box can show. With
-$d = G - 1 = 3$ the tree has as many steps as the ring,
-:eqref:`eq_lm_hw_ring_tree` gives $S^* = 0$, and the crossover of ring and
-tree cannot appear on a single node.
+依次读各行。秩之间的传输是 `SHM`，主机内存里的一块共享缓冲区，正如 :numref:`sec_lm_server_paths` 所发现的。有四条通道，每一条按次序 0、1、2、3 跑它的环。第一条通道的树是链 3、2、1、0：正如我们说过的，在一个节点内部，NCCL 的树不分叉。这限制了这台机器能展示什么。$d = G - 1 = 3$ 时，树的步数与环一样多，:eqref:`eq_lm_hw_ring_tree` 给出 $S^* = 0$，环与树的交叉点不能在单个节点上出现。
 
-Then comes NCCL's own model of the machine, a latency and a bandwidth for
-every pair that it is prepared to use. The output calls it the tuner's
-model, a name that we explain in a moment. `nccl_info` converts the
-bandwidths to bus bandwidths, so that they compare with our fits. Read the
-model against what we know. The LL128 pairs are disabled, as they should be
-on a machine without NVLink. Ring/LL is credited with half the bandwidth of
-Ring/Simple, 12 against 24 GB/s, and with less than a third of its latency,
-which is the account of the two protocols that we have just given. And the
-tree pairs are credited with far less bandwidth than the ring pairs, 4.3
-against 12 GB/s under LL and 16.5 against 24 under Simple, at latencies of
-the same order. If one works through the table, no message size remains at
-which a tree comes out first. Accordingly NCCL ran rings throughout the
-sweep: Ring/LL up to 128 KiB and Ring/Simple from 512 KiB. The sizes of this
-sweep are a factor of four apart, so the change lies somewhere between the
-two.
+然后是 NCCL 自己的机器模型，为它准备使用的每一对给出一个延迟和一个带宽。输出称它为调谐器（tuner）的模型，这个名字我们稍后解释。`nccl_info` 把带宽换算成总线带宽，好让它们与我们的拟合相比较。对照我们已知的来读这个模型。LL128 对被禁用，正如在没有 NVLink 的机器上应当如此。Ring/LL 被记为 Ring/Simple 带宽的一半，12 对 24 GB/s，以及不到它延迟的三分之一，这正是我们刚才给出的两种协议的记述。树对被记为远少于环对的带宽，LL 下 4.3 对 12 GB/s，Simple 下 16.5 对 24，延迟同一数量级。若把表走一遍，没有任何消息尺寸还让一棵树排第一。相应地，NCCL 在整次扫描里跑环：到 128 KiB 是 Ring/LL，从 512 KiB 起是 Ring/Simple。这次扫描的尺寸相差四倍，因此变化落在两者之间的某处。
 
-## The Tuner
+## 调谐器（The Tuner）
 :label:`subsec_lm_hw_tuner`
 
-We can now say how NCCL chooses. When a process group is created, NCCL
-explores the machine: the PCIe tree, the NVLinks and the NICs of
-:numref:`sec_lm_server_paths`. It searches for the rings and trees with the
-best links, and from what it finds it fills in the table that we have just
-read, for the all-reduce and for every other collective. Then, at every
-call, it computes
+我们现在可以说出 NCCL 如何选择。进程组被创建时，NCCL 探查机器：:numref:`sec_lm_server_paths` 的 PCIe 树、NVLink 和网卡。它寻找链路最好的环和树，并从它找到的东西填进我们刚才读过的那张表，为全归约以及每一种其他集合通信。然后，在每一次调用时，它计算
 
 $$
 t = \textrm{latency} + \frac{\textrm{size}}{\textrm{bandwidth}}
 $$
 
-for each enabled pair and takes the pair with the smallest $t$. This part of
-NCCL is called the *tuner*. Its formula is the line of
-:numref:`subsec_lm_hw_measure_links` once more, used this time to decide and
-not to describe.
+对每一个已启用的对，并取 $t$ 最小的那一对。NCCL 的这一部分称为*调谐器*。它的公式又是 :numref:`subsec_lm_hw_measure_links` 的那条线，这一次用来决定而不是描述。
 
-Let us redo one of its decisions by hand. The formula wants bandwidths in
-bytes of message per second, which are the bus bandwidths of the log divided
-by $2(G-1)/G = 1.5$: 8 GB/s for Ring/LL and 16 GB/s for Ring/Simple. The two
-predicted times are equal at
+让我们用手重做它的一次决定。公式要的是以每秒消息字节计的带宽，那是日志的总线带宽除以 $2(G-1)/G = 1.5$：Ring/LL 为 8 GB/s，Ring/Simple 为 16 GB/s。两个预测时间在
 
 $$
 S = \frac{(43 - 13)\ \mu\textrm{s}}
 {1/(8\ \textrm{GB/s}) - 1/(16\ \textrm{GB/s})} = 480\ \textrm{kB},
 $$
 
-or about 470 KiB, between the 128 and the 512 KiB at which we saw the choice
-change.
+处相等，或大约 470 KiB，介于我们看见选择改变的 128 和 512 KiB 之间。
 
-Where do the entries of the table come from? NCCL times nothing when it
-starts. It computes every entry from constants that describe classes of
-links and the three protocols. The table is a model of the machine, and our
-opening cell showed how far a model can be from a machine: 24 GB/s assumed,
-2.4 delivered. Does the choice suffer?
+表的条目从哪里来？NCCL 启动时什么也不计时。它从描述各类链路和三种协议的常数计算每一个条目。表是机器的一个模型，我们的开篇单元格显示一个模型可以离一台机器有多远：假定 24 GB/s，交出 2.4。选择因此受损吗？
 
-### Forced Pairs
+### 强制的对（Forced Pairs）
 :label:`subsec_lm_hw_forced_pairs`
 
-There is a direct way to find out. The environment variables `NCCL_ALGO` and
-`NCCL_PROTO` take the decision away from the tuner and force one pair for
-all sizes. We run the all-reduce on the four cards of the box from 8 bytes
-to 256 MiB in factors of two, once as NCCL chooses and once for each of the
-six pairs of Ring or Tree with LL, LL128 or Simple. If the tuner is right,
-the default is nowhere slower than the best forced pair.
+有一种直接的办法弄清。环境变量 `NCCL_ALGO` 和 `NCCL_PROTO` 把决定从调谐器拿走，并对所有尺寸强制一对。我们在这台机器的四张卡上，从 8 字节到 256 MiB、按二的因子跑全归约，一次按 NCCL 的选择，一次对 Ring 或 Tree 与 LL、LL128 或 Simple 的六对各自。若调谐器是对的，默认在任何地方都不慢于最好的强制对。
 
-Forcing can go wrong in ways that a timing does not show. NCCL may refuse a
-pair, hang, return wrong sums, or silently run another pair than the one
-requested. Every pair is therefore first run once with the log switched on
-and with a check of its results, and a pair that fails is dropped and named
-in the output. On the box all six pass. For the two LL128 pairs this proves
-little, given the warning above, and the plot draws them dashed and labels
-them "off".
+强制可能以计时显示不出的方式出错。NCCL 可能拒绝一对、挂起、返回错误的和，或悄悄跑另一对而不是被请求的那一对。因此每一对先在日志打开、并核对其结果的情况下跑一次，失败的对被丢掉并在输出里点名。在这台机器上六对全部通过。对两对 LL128，鉴于上面的警告，这证明得很少，图把它们画成虚线并标成 “off”。
 
-As everywhere in this chapter, the cell shows a recorded run, the median of
-three separate processes, and repeats a few points on your machine as a live
-check (:numref:`subsec_lm_hw_measure`). The plot shows the time of every
-forced pair divided by the time of the default. The default is thus the bold
-line at 1, and a curve below 1 is a pair that was faster. The dotted
-vertical line marks the size at which forced Ring/Simple overtakes forced
-Ring/LL.
+正如本章各处，单元格展示一次记录运行，三次独立进程的中位数，并在你的机器上重复几个点作为现场核对（:numref:`subsec_lm_hw_measure`）。图显示每一个强制对的时间除以默认的时间。默认因此是 1 处的粗线，低于 1 的曲线是更快的一对。竖直虚线标出强制的 Ring/Simple 超过强制的 Ring/LL 的尺寸。
 
 ```{.python .input #collectives-forced-pairs}
 %%tab pytorch
@@ -795,44 +423,13 @@ units = d2l.protocol_order(pairs)  # Ring/LL at 8 B, Ring/Simple at 256 MiB
 assert (units > -3).all()  # C2: neither size clearly the other way round
 ```
 
-The plot has three regions. On the left, below a few kilobytes, no forced
-pair comes near the default. All of them take 1.3 to 1.6 times as long,
-including Ring/LL, the very pair that the default uses there. This should
-not happen: a Ring/LL that was forced and a Ring/LL that was chosen ought to
-be the same program. Either forcing changes more than the pair, or small
-messages on this machine take one of two times from one process to the next
-and the default drew the shorter one. We have not traced which, and until it
-is traced, a curve away from 1 is no verdict on the tuner. On the right,
-from a few tens of megabytes, all pairs lie within a tenth of the default:
-for large messages on this machine neither the algorithm nor the protocol
-matters. The differences are in the middle, between a few kilobytes and a
-few megabytes. There the curves step up and down, and one pair, Tree/Simple,
-needs more than three times as long as the default near 1 MiB.
+图有三个区域。左边，低于几千字节，没有强制对接近默认。它们全部要 1.3 到 1.6 倍那么久，包括 Ring/LL，正是默认在那里使用的那一对。这不应当发生：被强制的 Ring/LL 和被选中的 Ring/LL 应当是同一个程序。要么强制改变的多于这一对，要么这台机器上的小消息从一个进程到下一个取两个时间之一，而默认抽到了较短的那个。我们没有追查是哪一个，在追查之前，离开 1 的曲线不是对调谐器的判决。右边，从几十兆字节起，所有对都落在默认的十分之一以内：对这台机器上的大消息，算法和协议都不要紧。差别在中间，几千字节到几兆字节之间。那里曲线上下台阶，有一对 Tree/Simple 在接近 1 MiB 处需要默认的三倍以上。
 
-The live check, the first line of the output, does not reassure. One of its
-nine points differs from the recorded run by 42%. This is a difference
-between two runs of the same configuration, and it is as large as the gap
-on the left of the plot. Timings of this kind move from one session to the
-next. Every comparison below is therefore made within the recorded session
-and in units of that session's own noise.
+现场核对，输出的第一行，并不令人安心。它九个点里有一个与记录运行相差 42%。这是同一配置两次运行之间的差别，并且与图左边的差距一样大。这类计时从一个会话走到下一个。因此下面每一次比较都在记录会话内部、并以该会话自己的噪声为单位来做。
 
-The other two lines test what the protocols led us to expect, LL ahead for
-the smallest message and Simple for the largest. A gap between two pairs is
-measured in *noise units*. One unit is the larger of the two pairs' median
-absolute deviations over the three processes, and at least 2% of the faster
-time. A gap of fewer than three units we call noise. (For the verdict on
-the tuner we shall have to enlarge the unit.) At 8 bytes Ring/LL needs 36 µs
-and Ring/Simple 38. At 256 MiB Ring/Simple needs 169 ms and Ring/LL 174.
-Both gaps have the expected sign, and both are within noise. On the box the
-two protocols differ in the middle of the plot and hardly at all at its
-ends.
+另外两行检验协议让我们预期的：最小消息 LL 领先，最大消息 Simple 领先。两对之间的差距用*噪声单位*（noise unit）来量。一个单位是两对在三次进程上的中位绝对偏差里较大的那个，并且至少是较快时间的 2%。少于三个单位的差距我们称为噪声。（为了对调谐器下判决，我们将不得不把单位放大。）在 8 字节，Ring/LL 需要 36 µs，Ring/Simple 需要 38。在 256 MiB，Ring/Simple 需要 169 ms，Ring/LL 需要 174。两个差距都有预期的符号，并且都在噪声以内。在这台机器上，两种协议在图的中间有差别，在两端几乎没有。
 
-To put numbers on the pairs, we fit each of them as
-:numref:`subsec_lm_hw_box_collectives` did: a latency $\alpha$ of the whole
-call from the messages of up to 64 KiB, and $\beta$, as a bus bandwidth,
-from those of 4 MiB and more, with 95% intervals over the three processes.
-Two fits predict where two pairs change places, in the same way as the two
-rows of the tuner's table did. Ring/Simple should overtake Ring/LL at
+要给这些对放上数字，我们按 :numref:`subsec_lm_hw_box_collectives` 的做法拟合每一对：从至多 64 KiB 的消息得到整次调用的延迟 $\alpha$，从 4 MiB 及以上的消息得到作为总线带宽的 $\beta$，带三次进程上的 95% 区间。两次拟合预测两对在哪里换位，方式与调谐器表的两行相同。Ring/Simple 应当在
 
 $$
 S_\times = \frac{\alpha_\textrm{Simple} - \alpha_\textrm{LL}}
@@ -840,9 +437,7 @@ S_\times = \frac{\alpha_\textrm{Simple} - \alpha_\textrm{LL}}
 \qquad \phi = \frac{2(G-1)}{G}.
 $$
 
-The numerator is the latency that Simple loses on every call, and the
-denominator is the time per byte that it gains. The cell prints the fits,
-this prediction, and the measured crossover that the dotted line marks.
+处超过 Ring/LL。分子是 Simple 在每一次调用上输掉的延迟，分母是它每字节赢得的时间。单元格印出拟合、这个预测，以及虚线所标的测得交叉点。
 
 ```{.python .input #collectives-fit-pairs}
 %%tab pytorch
@@ -850,108 +445,29 @@ fits = d2l.fit_pairs(pairs)
 d2l.show_pair_fits(fits)
 ```
 
-Look at the bandwidths first. Every pair, whatever its algorithm and its
-protocol, settles between 2.1 and 2.5 GB/s. NCCL's table gave LL half the
-bandwidth of Simple. Measured, the two ring pairs have 2.31 and 2.34 GB/s,
-and their intervals overlap. This is the finding of
-:numref:`sec_lm_server_paths` once more. There the kernel's copies through
-the shared buffer in host memory set the rate of the default. The equal
-plateaus suggest that the same copies set the rate of every pair, and that
-the overhead of a protocol disappears behind them. The latencies are closer
-together than the table's as well. The forced pairs have 31 to 39 µs, and
-Ring/LL is about 5 µs ahead of Ring/Simple where the table promised 30. The
-default has a lower latency than any forced pair, which is the left region
-of the plot in one number.
+先看带宽。每一对，无论它的算法和协议，都落在 2.1 到 2.5 GB/s 之间。NCCL 的表给 LL 一半于 Simple 的带宽。测得时，两对环有 2.31 和 2.34 GB/s，它们的区间重叠。这又是 :numref:`sec_lm_server_paths` 的发现。那里计算核经主机内存里共享缓冲区的复制设定了默认的速率。相等的平台暗示同样的复制设定每一对的速率，并且一种协议的开销消失在它们后面。延迟也比表的更靠近。强制对有 31 到 39 µs，Ring/LL 比 Ring/Simple 领先大约 5 µs，而表许诺 30。默认的延迟低于任何强制对，这就是图左边区域的一个数字。
 
-Now the crossover. Measured, Ring/Simple overtakes Ring/LL at 87 KiB. The
-fits predict 600 KiB, seven times too much. The reason is in the formula.
-Its numerator is a difference of 5 µs between two latencies, and its
-denominator is the difference between two inverse bandwidths that agree to
-about one percent. Worse, the interval of Ring/LL's bandwidth, 2.21 to 2.42
-GB/s, contains that of Ring/Simple, so the data do not even determine the
-sign of the denominator. By these fits the two lines might cross almost
-anywhere, or nowhere (exercise :exref:`ex_lm_hw_coll-fits`). The last line
-of the output shows the same weakness from another side. Between 16 KiB and
-1 MiB each fit misses its own measurements by tens of percent, by up to 78%
-for Ring/LL, while the two fitted lines differ from each other by 11% at
-most. The fits err by more than they differ.
+现在是交叉点。测得时，Ring/Simple 在 87 KiB 超过 Ring/LL。拟合预测 600 KiB，多了七倍。原因在公式里。它的分子是两个延迟之间 5 µs 的差，它的分母是两个互为倒数的带宽之间的差，而那两个带宽一致到大约百分之一。更糟的是，Ring/LL 带宽的区间 2.21 到 2.42 GB/s 包含 Ring/Simple 的，因此数据甚至不能决定分母的符号。按这些拟合，两条线可能几乎在任何地方相交，或哪里也不相交。输出的最后一行从另一侧显示同样的弱点。在 16 KiB 和 1 MiB 之间，每一次拟合偏离它自己的测量几十个百分点，Ring/LL 最多 78%，而两条拟合线彼此最多相差 11%。拟合错得比它们彼此相差的更多。
 
-The fitted line of one pair is a good summary of that pair: it gives its
-latency and its plateau. The difference of two nearly equal lines is not a
-good summary of anything. A model can describe each of two pairs well at
-both ends of the sweep and still be unable to say where one overtakes the
-other. Where the two pairs change places on the box is settled by the steps
-of the curves in the middle of the plot, and a straight line has no steps.
+一对的拟合线是那一对的好概括：它给出它的延迟和它的平台。两条几乎相等的线之差不是任何东西的好概括。一个模型可以在扫描两端都把两对各自描述得很好，却仍然说不出一对在哪里超过另一对。两对在这台机器上何处换位，由图中间曲线的台阶裁定，而一条直线没有台阶。
 
-We return to the question: is the default right? The left region of the plot
-told us how the test has to be set up. We compare forced runs with forced
-runs. At every size the forced copy of the pair that NCCL chose there meets
-the best other forced pair among those that the tuner enables. The noise
-unit grows accordingly. It is now the largest of three quantities: the
-median absolute deviations of the two times, 2% of the time, and the *cost
-of forcing* at that size, by which we mean the difference between the
-default and the forced copy of its own choice. The name claims more than we
-know, since the difference may belong to the process and not to the
-forcing. As a yardstick it serves in either case.
+我们回到那个问题：默认是对的吗？图的左边区域告诉我们检验必须怎样布置。我们把强制运行与强制运行相比较。在每一个尺寸，NCCL 在那里所选那一对的强制拷贝，遇见调谐器所启用的那些里最好的另一个强制对。噪声单位相应地增大。它现在是三个量里最大的：两个时间的中位绝对偏差、时间的 2%，以及该尺寸上的*强制代价*（cost of forcing），我们指默认与它自己选择的强制拷贝之间的差。这个名字声称的多于我们所知，因为差可能属于进程而不属于强制。作为尺子，无论哪种情形它都管用。
 
 ```{.python .input #collectives-tuner-verdict}
 %%tab pytorch
 regret = d2l.tuner_regret(pairs)
 ```
 
-Forcing NCCL's own choice costs 7% in the median and 49% at 64 bytes, which
-is the left region of the plot once more. With the unit enlarged by this
-cost, no enabled pair beats NCCL's choice by more than three noise units at
-24 of the 26 sizes. Of the two exceptions the output names the one with the
-largest gap, and it is the size of our opening cell. At 128 KiB, with both
-pairs forced, Ring/Simple is 15% faster than Ring/LL, about seven noise
-units. The last line of the output explains the miss. NCCL's table changes
-from Ring/LL to Ring/Simple at 470 KiB, as we computed by hand. The forced
-pairs change places at 87 KiB. Between the two sizes the tuner stays with LL
-although Simple has already overtaken it, and 128 KiB lies in between.
+强制 NCCL 自己的选择，中位数花费 7%，在 64 字节处花费 49%，这又是图的左边区域。单位被这项代价放大之后，在 26 个尺寸里的 24 个上，没有已启用的对以多于三个噪声单位胜过 NCCL 的选择。两个例外里，输出点名差距最大的那一个，它就是我们开篇单元格的尺寸。在 128 KiB，两对都被强制时，Ring/Simple 比 Ring/LL 快 15%，大约七个噪声单位。输出的最后一行解释这次失手。NCCL 的表在 470 KiB 从 Ring/LL 换到 Ring/Simple，正如我们手算的。强制对在 87 KiB 换位。在两个尺寸之间，调谐器留在 LL，尽管 Simple 已经超过它，而 128 KiB 落在中间。
 
-How should we judge the tuner? It is a table, the table is a model, and for
-a machine that stages every byte through host memory the model is poor: its
-bandwidths are too high by factors of two to ten. And yet the largest miss
-that our test can resolve is 15%, at a size between the true crossover and
-the assumed one. The reason is that a decision needs less than a
-prediction. The tuner only has to rank the pairs, and a wrong table ranks
-them wrongly only between the true crossover and the assumed one. This is
-what the fits taught us, seen from the other side. Near a crossover two
-times are nearly equal, and no model ranks them reliably: the fits, which
-describe each pair well, misplaced the crossover by a factor of seven. Far
-from a crossover a ranking survives large errors. On the box there is a
-second, less flattering reason: the pairs differ so little that few wrong
-choices could do much harm. The tuner was wrong about every bandwidth in its
-table and right about 24 of 26 decisions.
+我们应当怎样评判调谐器？它是一张表，表是一个模型，对一台把每一个字节都经主机内存中转的机器，这个模型很差：它的带宽高了两到十倍。然而我们的检验能分辨的最大失手是 15%，在真正的交叉点与假定的交叉点之间的一个尺寸上。原因是一次决定需要的少于一次预测。调谐器只须给这些对排序，一张错的表只在真正的交叉点与假定的交叉点之间把它们排错。这就是拟合从另一侧教给我们的。在交叉点附近两个时间几乎相等，没有模型能可靠地给它们排序：那些把每一对都描述得很好的拟合，把交叉点放错了七倍。远离交叉点时，一次排序经得起大误差。在这台机器上还有第二个、不那么光彩的原因：这些对相差如此之小，少数错误选择也做不成多少伤害。调谐器对它表里的每一个带宽都错了，对 26 次决定里的 24 次都对了。
 
-What follows for practice? Leave the choice to NCCL. `NCCL_ALGO` and
-`NCCL_PROTO` are instruments for experiments like this one: a pair that is
-forced for all sizes is the wrong pair for some of them, and on the box the
-forced runs of small messages were slower for a reason that we could not
-trace. A sweep like ours is worth its time in one situation, when a job
-sends messages of one size over and over, as tensor parallelism does with
-its activations, on a machine that is not of the kind the table was written
-for. The sweep shows whether that size falls between an assumed crossover
-and a true one. And before you blame NCCL for a slow collective, read its
-log. The transport, the channels and the table say what NCCL believes about
-the machine, and a wrong belief is easier to find there than in a timing.
+对实践随之而来的是什么？把选择留给 NCCL。`NCCL_ALGO` 和 `NCCL_PROTO` 是像这一次这样的实验的仪器：对所有尺寸都被强制的一对，对其中一些尺寸是错的一对，并且在这台机器上，小消息的强制运行更慢，原因我们未能追查。像我们这样的扫描，在一种情形下值得它的时间：一项作业一遍又一遍发送同一尺寸的消息，正如张量并行（tensor parallelism）对它的激活所做的，并且机器不是表为之写成的那种。扫描显示那个尺寸是否落在假定的交叉点与真正的交叉点之间。并且在你为一次慢的集合通信责怪 NCCL 之前，读它的日志。传输、通道和表说出 NCCL 对机器相信什么，错误的信念在那里比在一次计时里更容易找到。
 
-## The Hierarchical All-Reduce by Hand
+## 用手写层次全归约（The Hierarchical All-Reduce by Hand）
 :label:`subsec_lm_hw_hier_by_hand`
 
-The hierarchical all-reduce in the form in which we derived it, with a ring
-on every rail between the nodes, is not among the values of `NCCL_ALGO`.
-(CollNet is, but it needs switches that add.) Our form can be written in a
-dozen lines, because `torch.distributed` offers its three stages as
-functions. We need two kinds of process group: one for the ranks of a node,
-`intra_group`, and one for the ranks that share a rail, `inter_group`.
-`reduce_scatter_tensor` leaves each rank with its slice of the node's sum,
-`all_reduce` on the second group adds the slices across the nodes, and
-`all_gather_into_tensor` puts the message together again. The two groups
-need not use the same library. If the second one uses gloo, the library that
-PyTorch uses for collectives on CPU tensors, the slice crosses through a
-copy in pinned host memory.
+我们推出的那种形式的层次全归约，节点之间每一条导轨上一个环，不在 `NCCL_ALGO` 的取值里。（CollNet 在，但它需要会相加的交换机。）我们的形式可以写成十几行，因为 `torch.distributed` 把它的三个阶段作为函数提供。我们需要两种进程组：一种给一个节点的秩，`intra_group`，一种给共享一条导轨的秩，`inter_group`。`reduce_scatter_tensor` 让每一个秩留下该节点之和的它那一片，第二组上的 `all_reduce` 把片跨节点加起来，`all_gather_into_tensor` 再把消息拼回去。两组不必使用同一个库。若第二组使用 gloo，即 PyTorch 对 CPU 张量的集合通信所用的库，片经锁页主机内存里的一次复制越过。
 
 ```{.python .input #collectives-hier-code}
 %%tab pytorch
@@ -977,21 +493,7 @@ def hier_allreduce(tensor, intra_group, inter_group):  #@save
     return tensor
 ```
 
-The box has no second node, so we pretend. GPUs 0 and 1 form one "node" and
-GPUs 2 and 3 another, each pair behind its own host bridge, with NCCL inside
-the pairs. Between the pairs, from GPU 0 to GPU 2 and from GPU 1 to GPU 3,
-the slices travel by gloo over the loopback interface, the network path of
-the operating system that has no card behind it, one "rail" per GPU. These
-are the gloo groups that :numref:`subsec_lm_hw_software_floor` timed, and
-what was said there holds here: this emulates a slow network, and it is not
-a data-center network. The table has five rows at two sizes. Two of them are
-baselines: a flat all-reduce over gloo on all four ranks, in which every
-link is slow, and a flat all-reduce over NCCL. The third is our three-stage
-function. The last two, for orientation, are an all-reduce inside the pairs
-and one between the pairs, each alone. The model columns are
-:eqref:`eq_lm_hw_ring_time` and :eqref:`eq_lm_hw_hier_time`, with the fits
-of NCCL from :numref:`subsec_lm_hw_box_collectives` and those of gloo from
-:numref:`subsec_lm_hw_software_floor`.
+这台机器没有第二个节点，因此我们假装。GPU 0 和 1 形成一个“节点”，GPU 2 和 3 形成另一个，每一对在自己的主机桥后面，对内部用 NCCL。对与对之间，从 GPU 0 到 GPU 2、从 GPU 1 到 GPU 3，片经环回接口上的 gloo 旅行，那是操作系统没有卡在后面的网络路径，每张 GPU 一条“导轨”。这些就是 :numref:`subsec_lm_hw_software_floor` 计过时的那些 gloo 组，那里说过的在这里成立：这仿真一张慢网络，它不是数据中心网络。表在两个尺寸上有五行。其中两行是基线：全部四个秩上经 gloo 的平坦全归约，其中每一条链路都慢，以及经 NCCL 的平坦全归约。第三行是我们的三阶段函数。最后两行，为了定向，是对内部的一次全归约和对之间的一次，各自单独。模型列是 :eqref:`eq_lm_hw_ring_time` 和 :eqref:`eq_lm_hw_hier_time`，用 :numref:`subsec_lm_hw_box_collectives` 的 NCCL 拟合和 :numref:`subsec_lm_hw_software_floor` 的 gloo 拟合。
 
 ```{.python .input #collectives-hier-run}
 %%tab pytorch
@@ -1003,37 +505,14 @@ if not np.isnan(predicted):  # NaN without the two earlier sections' fits
     assert abs(gain / predicted - 1) < 0.2  # C4: the closed form predicts it
 ```
 
-Three calls give the right sums. The last line of the output compares the
-result with the sum of all ranks' inputs, computed on the CPU, and the two
-agree up to rounding. And adding inside the pairs before crossing the slow
-path helps about as much as the count says: at 256 MiB our function is 1.4
-times faster than the flat all-reduce over gloo, where the formulas predict
-1.6. It is slower than the flat all-reduce over NCCL. This is no surprise,
-since that one never takes the slow path at all.
+三次调用给出正确的和。输出的最后一行把结果与所有秩输入之和相比较，和在 CPU 上算出，两者在舍入以内一致。并且在越过慢路径之前先在对内部相加，帮助的程度大约就是计数所说的：在 256 MiB，我们的函数比经 gloo 的平坦全归约快 1.4 倍，公式预测 1.6。它慢于经 NCCL 的平坦全归约。这并不意外，因为那一个从不走慢路径。
 
-Two limits of the experiment should be stated. Our slow network is slow in
-the wrong way. The output compares the two transports: NCCL's path through
-host memory has 1.7 times the bandwidth of gloo and one thirty-fourth of
-its latency, whereas a NIC differs from NVLink chiefly in bandwidth, by a
-factor of twelve in our example. What we timed is therefore not the effect
-of rails. And the model misses one row badly, the stage between the pairs,
-which takes 122 ms where the formula says 66. The formula leaves out the
-copies between the GPU and pinned host memory that our gloo stage makes.
-Whether they account for the gap we have not measured.
+实验的两个极限应当说出来。我们的慢网络慢得方式不对。输出比较两种传输：NCCL 经主机内存的路径有 gloo 带宽的 1.7 倍，以及它延迟的三十四分之一，而一张网卡与 NVLink 的差别主要在带宽，在我们的例子里差十二倍。因此我们所计时的不是导轨的效应。并且模型严重错过一行，对之间的阶段，它要 122 ms，公式说 66。公式漏掉了我们的 gloo 阶段在 GPU 与锁页主机内存之间所做的复制。它们是否解释这个差距，我们没有测量。
 
-### Predictions for Two Nodes
+### 对两个节点的预测（Predictions for Two Nodes）
 :label:`subsec_lm_hw_coll_two_nodes`
 
-Three things in this section are beyond the box. A tree deeper than a chain
-needs several nodes. The effect of rails needs a NIC for every GPU.
-Reduction in the network needs switches that reduce. The run that
-:numref:`subsec_lm_hw_two_nodes` waits for, on two nodes of eight A100 GPUs
-each, with one NIC per GPU that reads and writes GPU memory directly (RDMA),
-will also serve this section. It repeats the forced pairs on 16 ranks, and
-it compares our `hier_allreduce` with NCCL's default, once with all NICs and
-once with NCCL restricted to one NIC per node by the variable `NCCL_IB_HCA`.
-The cell below is ready for the log, and until then it prints one status
-line.
+本节有三件事超出这台机器。深于一条链的树需要若干节点。导轨的效应需要每一张 GPU 一张网卡。网内归约需要会归约的交换机。:numref:`subsec_lm_hw_two_nodes` 所等待的那次运行，在两个各八张 A100 GPU 的节点上，每张 GPU 一张直接读写 GPU 内存的网卡（RDMA），也将服务本节。它在 16 个秩上重复强制对，并把我们的 `hier_allreduce` 与 NCCL 的默认相比较，一次用全部网卡，一次用变量 `NCCL_IB_HCA` 把 NCCL 限制为每节点一张网卡。下面的单元格已为日志准备好，在那之前它印出一行状态。
 <!-- campaign: lm-hw-cluster-nccl-v1 -->
 
 ```{.python .input #collectives-cluster-twin}
@@ -1041,199 +520,75 @@ line.
 d2l.show_pair_fits(d2l.fit_pairs(d2l.hw_campaign_log('cluster-nccl')))
 ```
 
-We commit to three predictions now, so that the run can contradict us.
+我们现在承诺三项预测，好让那次运行可以反驳我们。
 
-First, forced Ring and forced Tree change places within a factor of two of
-the $S^*$ of :eqref:`eq_lm_hw_ring_tree` with $G = 16$ and $d = 8$. The
-formula wants the latency of one step and the rate of one link, and a fit
-of a whole call delivers neither. For $\alpha$ we shall take the fitted
-latency of forced Ring divided by its $2(G-1) = 30$ steps, and for $\beta$
-the rate of one rail, which :numref:`subsec_lm_hw_two_nodes` measures in the
-same run. With the values of our example $S^*$ is 28 MB. If a hop inside a
-node costs much less than a hop between nodes, it rises toward 56 MB
-(exercise :exref:`ex_lm_hw_coll-crossover`). A crossover between 14 and 56
-MB therefore confirms the count. No crossover at all, or one at a few
-hundred kilobytes, would mean that the steps or the bytes are not what we
-assumed. NCCL's log, which prints its trees, would then be the place to
-look.
+第一，强制的 Ring 和强制的 Tree 在 :eqref:`eq_lm_hw_ring_tree` 的 $S^*$ 的两倍因子以内换位，取 $G = 16$ 和 $d = 8$。公式要一步的延迟和一条链路的速率，一整次调用的拟合两者都不交出。对 $\alpha$，我们将取强制 Ring 的拟合延迟除以它的 $2(G-1) = 30$ 步，对 $\beta$ 取一条导轨的速率，:numref:`subsec_lm_hw_two_nodes` 在同一次运行里测量它。用我们例子的值，$S^*$ 是 28 MB。若节点内部的一跳比节点之间的一跳便宜得多，它升向 56 MB（练习 :exref:`ex_lm_hw_coll-crossover`）。因此 14 到 56 MB 之间的交叉点确认这次计数。完全没有交叉点，或在几百千字节处有一个，将意味着步或字节不是我们所假定的。NCCL 的日志印出它的树，那时将是该去看的地方。
 
-Second, with all eight NICs of a node in use, our three calls take about as
-long as NCCL's default at large sizes. NCCL's channels already spread over
-the NICs, and by our count a ring in eight copies is then as fast as the
-hierarchical all-reduce. Little is left for us to gain.
+第二，一个节点的八张网卡全部在用时，我们的三次调用在大尺寸上大约与 NCCL 的默认一样久。NCCL 的通道已经铺到各张网卡上，按我们的计数，八份拷贝的环那时与层次全归约一样快。留给我们可赢的很少。
 
-Third, with one NIC per node the advantage of the hierarchical all-reduce
-over a flat ring shrinks from the factor of about 7 of our example to less
-than 2. If NCCL's default on one NIC is such a ring, our function beats it
-by about that margin. If it does not, the log will show which algorithm the
-default ran in the ring's place. A word of caution goes with this third
-experiment. A node that is restricted to one NIC is also a common accident,
-caused by a wrong value of `NCCL_IB_HCA` or by a NIC that is down, and it
-looks like a slow network. Read the transport lines of the log before you
-believe a slow result.
+第三，每节点一张网卡时，层次全归约相对平坦环的优势，从我们例子大约 7 的因子缩到小于 2。若 NCCL 在一张网卡上的默认是这样一个环，我们的函数大约以那个幅度胜过它。若不是，日志将显示默认在环的位置跑了哪一种算法。随这第三个实验附一句小心。被限制为一张网卡的节点也是一种常见事故，由 `NCCL_IB_HCA` 的错误取值或一张宕掉的网卡造成，它看起来像一张慢网络。在你相信一个慢结果之前，读日志的传输行。
 
-Until that run exists, the crossover of ring and tree and the effect of
-rails remain counts. With the collective across nodes we have reached the
-last operation that this chapter had to time, and like every operation
-before it we measured it in seconds. Electricity and hardware are paid for
-in other units. :numref:`sec_lm_energy_cost` converts the seconds into
-joules and into money.
+在那次运行存在之前，环与树的交叉点和导轨的效应仍然是计数。有了跨节点的集合通信，我们到达本章必须计时的最后一项运算，并且像它之前的每一项运算一样，我们以秒测量它。电和硬件用别的单位付钱。:numref:`sec_lm_energy_cost` 把秒换算成焦耳和钱。
 
-## Summary
+## 小结
 
-The time of a collective is the number of its sequential steps times the
-latency of a step, plus the bytes on its busiest link divided by the rate of
-that link. A ring sends the fewest bytes, $2(G-1)S/G$ per rank, but needs
-$2(G-1)$ steps. A double binary tree sends $2S$ in $2d$ steps, with $d$
-about $\log_2 G$, and is the faster of the two below
-$S^* = G\alpha\beta(G-1-d)$. In our example this is 28 to 44 MB for 16
-ranks, and for a thousand ranks it exceeds nearly every message that a
-training step sends. Between nodes a hierarchical all-reduce adds up inside
-each node first and then all-reduces a slice of $S/g$ on each NIC. Against
-a ring that has one NIC per node it is up to $(G-1)/(n-1)$ times faster.
-Against a ring that runs in $g$ copies on all NICs it keeps only its
-smaller count of bytes and steps. A switch that adds brings the bandwidth
-term down to $S/\beta$. A
-protocol sets the latency of a step and the share of the rate that carries
-data, and a collective is a kernel whose channels occupy SMs. NCCL picks
-algorithm and protocol from a table that models the machine. On the box the
-bandwidths of the table are too high by factors of two to ten, and the
-choice is nevertheless within noise of the best forced pair at 24 of 26
-sizes; the largest miss is 15%, at 128 KiB. Far from a crossover a ranking
-survives large errors, and near one it survives none. The crossover of ring
-and tree and the effect of rails are predictions that a run on two nodes
-will settle.
+一次集合通信的时间，是它顺序步的数目乘以一步的延迟，加上它最忙链路上的字节除以那条链路的速率。环发送最少的字节，每秩 $2(G-1)S/G$，但需要 $2(G-1)$ 步。双二叉树在 $2d$ 步里发送 $2S$，$d$ 大约是 $\log_2 G$，并且在 $S^* = G\alpha\beta(G-1-d)$ 以下是两者里更快的。在我们的例子里，对 16 个秩这是 28 到 44 MB，对一千个秩它超过一个训练步所发送的几乎每一条消息。节点之间，层次全归约先在每个节点内部加起来，然后在每张网卡上全归约一片 $S/g$。相对每节点一张网卡的环，它最多快 $(G-1)/(n-1)$ 倍。相对在全部网卡上以 $g$ 份拷贝运行的环，它只保住更小的字节和步数。会相加的交换机把带宽项降到 $S/\beta$。协议设定一步的延迟以及承载数据的那一份速率，一次集合通信是一个计算核，它的通道占用 SM。NCCL 从一张给机器建模的表里挑算法和协议。在这台机器上，表的带宽高了两到十倍，选择仍在 26 个尺寸里的 24 个上落在最好强制对的噪声以内；最大失手是 15%，在 128 KiB。远离交叉点时，一次排序经得起大误差，靠近时它经不起任何误差。环与树的交叉点和导轨的效应，是两个节点上的一次运行将裁定的预测。
 
-## Exercises
+## 练习
 
-1. **Two trees.** A pipelined binary tree carries a message of $S$ bytes
-   from the leaves to the root and back.
-    1. How many bytes does a rank with two children send, and how many does
-       it receive? Answer the same for a leaf, and for the root of NCCL's
-       tree, which has a single child.
-    1. Two trees carry $S/2$ each, and every leaf of one is an inner rank of
-       the other. Show that no rank sends more than $2S$ bytes. In the two
-       trees that `double_binary_tree(8)` returns, which ranks send less?
-    1. No algorithm in which the GPUs do the adding themselves can send
-       fewer than $2(G-1)S/G$ bytes per rank
-       :cite:`Patarasuk.Yuan.2009`. How much could a third refinement of
-       the tree still gain on 8 ranks, and on 1,024?
+1. **两棵树。** 一棵流水线化的二叉树把一条 $S$ 字节的消息从叶送到根再送回来。
+    1. 有两个孩子的秩发送多少字节，接收多少？对一片叶，以及对 NCCL 的树的根——它只有一个孩子——回答同样的问题。
+    1. 两棵树各承载 $S/2$，一棵的每一片叶是另一棵的内部秩。证明没有一个秩发送多于 $2S$ 字节。在 `double_binary_tree(8)` 返回的两棵树里，哪些秩发送得更少？
+    1. GPU 自己做加法的任何算法，每秩不能发送少于 $2(G-1)S/G$ 字节 :cite:`Patarasuk.Yuan.2009`。树的第三处改进在 8 个秩上、以及在 1,024 个秩上，还能再赢多少？
    :exlabel:`ex_lm_hw_coll-two-trees`
 
-1. **The crossover on larger clusters.** Take nodes of eight GPUs with
-   $\alpha = 10$ µs and $\beta = 25$ GB/s, as in the text.
-    1. Compute $S^*$ of :eqref:`eq_lm_hw_ring_tree` for 2, 4 and 16 nodes,
-       with NCCL's $d = (g-1) + \lceil \log_2 n \rceil$.
-    1. The gradient of a model with $N$ parameters has $4N$ bytes in fp32.
-       On each of the three clusters, from which $N$ on is the ring the
-       faster algorithm for an all-reduce of the whole gradient?
-    1. The text used one $\alpha$ for all hops. Let a hop inside a node
-       cost $\alpha_\textrm{in}$ and a hop between nodes
-       $\alpha_\textrm{out} > \alpha_\textrm{in}$. Every step of a ring
-       waits for its slowest hop. Rederive $S^*$. Does a small
-       $\alpha_\textrm{in}$ favor the ring or the tree?
+1. **更大集群上的交叉点。** 取各八张 GPU 的节点，$\alpha = 10$ µs、$\beta = 25$ GB/s，正如正文。
+    1. 对 2、4 和 16 个节点，用 NCCL 的 $d = (g-1) + \lceil \log_2 n \rceil$，计算 :eqref:`eq_lm_hw_ring_tree` 的 $S^*$。
+    1. 有 $N$ 个参数的模型，其梯度在 fp32 下有 $4N$ 字节。在三个集群各自上，从哪一个 $N$ 起，环是整份梯度的全归约里更快的算法？
+    1. 正文对所有跳用一个 $\alpha$。设节点内部的一跳花费 $\alpha_\textrm{in}$，节点之间的一跳花费 $\alpha_\textrm{out} > \alpha_\textrm{in}$。环的每一步等它最慢的跳。重新推出 $S^*$。小的 $\alpha_\textrm{in}$ 有利于环还是树？
    :exlabel:`ex_lm_hw_coll-crossover`
 
-1. **Reduction in the network.** Every GPU has one link of rate $\beta$ per
-   direction to a network of switches.
-    1. Argue that no all-reduce can take less than $S/\beta$, whatever the
-       switches do.
-    1. What bus bandwidth does a benchmark report for an all-reduce that
-       reaches this bound on $G$ ranks, and what is its limit for large $G$?
-    1. A cluster of 16 ranks with links of 25 GB/s reports a bus bandwidth
-       of 47 GB/s for the all-reduce and of 24 GB/s for the all-gather.
-       Which algorithm ran the all-reduce? Why can a switch that adds not
-       help an all-gather?
+1. **网内归约。** 每一张 GPU 有一条每个方向速率 $\beta$ 的链路，接到一个交换机网络。
+    1. 论证无论交换机做什么，没有一次全归约能少于 $S/\beta$。
+    1. 一次达到这个界的全归约，在 $G$ 个秩上，基准报告什么总线带宽，对大的 $G$ 它的极限是什么？
+    1. 一个 16 个秩、链路 25 GB/s 的集群，为全归约报告 47 GB/s 的总线带宽，为全收集报告 24 GB/s。哪一种算法跑了全归约？为什么会相加的交换机不能帮助全收集？
    :exlabel:`ex_lm_hw_coll-in-network`
 
-1. **Rails.** Consider the hierarchical all-reduce on $n$ nodes of $g$ GPUs
-   with no latency and with links inside a node that are much faster than
-   the NICs.
-    1. Show that each NIC carries $2(n-1)S/(ng)$ bytes per direction, and
-       derive the ratio $(G-1)/(n-1)$ to a ring through one NIC per node.
-    1. Suppose that a node has a single NIC. Derive the ratio for this
-       case and evaluate it for two nodes of eight. The cell of the text
-       printed 1.6 for this configuration. What accounts for the
-       difference?
-    1. Now give every GPU its NIC back, and let the ring use all of them
-       too, in $g$ copies of $S/g$ bytes that cross between the nodes on
-       different NICs. Show that the ratio is the same as in the previous
-       part, and find its limit for many nodes. What remains of the
-       advantage of the hierarchical all-reduce on a large cluster?
-    1. Now put the latency back. Count the sequential steps of the ring,
-       of NCCL's tree and of the hierarchical all-reduce with a ring as its
-       middle stage, on 2 nodes of 8 and on 16 nodes of 8. How would you
-       change the middle stage for the larger cluster?
+1. **导轨。** 考虑 $n$ 个各 $g$ 张 GPU 的节点上的层次全归约，没有延迟，并且节点内部的链路远快于网卡。
+    1. 证明每张网卡每个方向承载 $2(n-1)S/(ng)$ 字节，并推出相对经每节点一张网卡的环的比 $(G-1)/(n-1)$。
+    1. 假定一个节点只有一张网卡。推出这种情形的比，并对两个各八张的节点求它的值。正文的单元格为这种配置印出 1.6。什么解释这个差别？
+    1. 现在把网卡还给每一张 GPU，并让环也使用全部网卡，以 $S/g$ 字节的 $g$ 份拷贝、在不同网卡上跨节点越过。证明比与上一部分相同，并找出它对许多节点的极限。在大集群上，层次全归约的优势还剩下什么？
+    1. 现在把延迟放回去。数环、NCCL 的树，以及以环为中间阶段的层次全归约的顺序步，在 2 个各 8 张的节点上和在 16 个各 8 张的节点上。对更大的集群，你会怎样改中间阶段？
    :exlabel:`ex_lm_hw_coll-rails`
 
-1. **A crossover from two fits.** Use the table of fits of the text: for
-   Ring/LL, $\alpha = 33$ µs and $\beta = 2.31$ GB/s with the interval 2.21
-   to 2.42; for Ring/Simple, $\alpha = 38$ µs and $\beta = 2.34$ GB/s.
-    1. Reproduce the predicted crossover of about 600 KiB from the formula
-       for $S_\times$, with $\phi = 1.5$.
-    1. Evaluate the prediction with Ring/LL's $\beta$ at either end of its
-       interval. What can the fits say about the crossover?
-    1. Propose a way of locating the crossover that does not pass through
-       $\alpha$ and $\beta$, and say which noise limits it. How would you
-       arrange the runs so that slow drifts of the machine cancel?
+1. **从两次拟合得到的交叉点。** 用正文的拟合表：对 Ring/LL，$\alpha = 33$ µs、$\beta = 2.31$ GB/s，区间 2.21 到 2.42；对 Ring/Simple，$\alpha = 38$ µs、$\beta = 2.34$ GB/s。
+    1. 用 $S_\times$ 的公式、$\phi = 1.5$，再现大约 600 KiB 的预测交叉点。
+    1. 用 Ring/LL 的 $\beta$ 在其区间两端各自求预测的值。拟合能对交叉点说什么？
+    1. 提出一种不经过 $\alpha$ 和 $\beta$ 来定位交叉点的办法，并说出哪一种噪声限制它。你会怎样安排运行，使机器的缓慢漂移互相抵消？
    :exlabel:`ex_lm_hw_coll-fits`
 
-1. [code] **Chunks.** Run `sim_collective` for the tree on 16 ranks at
-   $S = 100\,S_b$, with 10, 100 and 1,000 chunks per half.
-    1. How does the deviation from :eqref:`eq_lm_hw_tree_time` depend on the
-       number of chunks?
-    1. A chunk can be forwarded only after it has arrived completely.
-       Estimate the time this adds on a path of $d$ hops with $C$ chunks per
-       half, and compare the estimate with your three runs.
-    1. In a real library a chunk is not free: each needs its own flag or its
-       own update of a counter. Which of NCCL's protocols has the smallest
-       unit, and what does your estimate suggest about why that protocol
-       suits small messages?
+1. [code] **块。** 对 16 个秩上的树，在 $S = 100\,S_b$ 处跑 `sim_collective`，每一半用 10、100 和 1,000 块。
+    1. 相对 :eqref:`eq_lm_hw_tree_time` 的偏离如何依赖块的数目？
+    1. 一块只有在它完全到达之后才能被转发。估计这在一条 $d$ 跳、每一半 $C$ 块的路径上加上的时间，并把估计与你的三次运行相比较。
+    1. 在真实的库里，一块不是免费的：每一块需要它自己的标志，或对计数器的它自己的更新。NCCL 的哪一种协议有最小的单位，你的估计对那种协议为什么适合小消息暗示了什么？
    :exlabel:`ex_lm_hw_coll-chunks`
 
-1. [code] **Channels.** The variables `NCCL_MIN_CTAS` and `NCCL_MAX_CTAS`
-   bound the number of channels. Each channel runs as one block of threads,
-   which CUDA calls a CTA, and versions of NCCL before 2.17 called the two
-   variables `NCCL_MIN_NCHANNELS` and `NCCL_MAX_NCHANNELS`. They are read
-   when a process group is created.
-    1. On a machine whose bandwidth is limited by the copies of NCCL's
-       kernels, as on the box, should more channels speed up an all-reduce
-       of 256 MiB? Should they speed up one of 4 KiB? Write down your
-       predictions and your reasons.
-    1. Time both all-reduces on all of your GPUs with the number of
-       channels fixed at 1, 2, 4 and 8, and compare with your predictions.
-    1. Run `d2l.nccl_info` and compute from its table the size at which the
-       tuner changes from its pair for small messages to its pair for large
-       ones. Does the choice that the log reports change there?
+1. [code] **通道。** 变量 `NCCL_MIN_CTAS` 和 `NCCL_MAX_CTAS` 限制通道的数目。每一条通道作为一个线程块运行，CUDA 称它为 CTA，2.17 之前的 NCCL 版本把这两个变量称为 `NCCL_MIN_NCHANNELS` 和 `NCCL_MAX_NCHANNELS`。它们在进程组被创建时被读取。
+    1. 在一台带宽受 NCCL 计算核的复制限制的机器上，正如这台机器，更多通道应当加快一次 256 MiB 的全归约吗？应当加快一次 4 KiB 的吗？写下你的预测和你的理由。
+    1. 在你的全部 GPU 上，把通道数固定为 1、2、4 和 8，给两次全归约计时，并与你的预测相比较。
+    1. 跑 `d2l.nccl_info`，从它的表计算调谐器从它给小消息的对换到它给大消息的对的尺寸。日志所报告的选择在那里改变吗？
    :exlabel:`ex_lm_hw_coll-channels`
 
-1. [code] **A collective beside a computation.** On two GPUs, let one
-   process group run all-reduces of 64 MiB in a loop, started with
-   `async_op=True`, while the same processes multiply two matrices of
-   $4{,}096 \times 4{,}096$ numbers in bf16 in a second loop.
-    1. Measure the rate of each loop alone and of both together. Which of
-       the two slows down more?
-    1. Repeat with the number of channels fixed at 1 and at 4 (see the
-       previous exercise). What does a channel take from the matrix
-       product?
-    1. What does the result imply for a training step that hides its
-       all-reduces behind the backward pass?
+1. [code] **计算旁边的一次集合通信。** 在两张 GPU 上，让一个进程组在循环里跑 64 MiB 的全归约，以 `async_op=True` 启动，同时同样的进程在第二个循环里以 bf16 乘两个 $4{,}096 \times 4{,}096$ 个数的矩阵。
+    1. 测量每个循环单独的速率，以及两者一起的速率。两者之中哪一个变慢得更多？
+    1. 把通道数固定为 1 和 4（见上一题）再重复。一条通道从矩阵乘积拿走什么？
+    1. 这个结果对一个把全归约藏在反向传播后面的训练步意味着什么？
    :exlabel:`ex_lm_hw_coll-overlap`
 
-1. **An all-reduce for a single NIC.** This exercise is open. A cluster has
-   nodes of eight GPUs with fast links inside a node and one NIC per node.
-    1. With `hier_allreduce` the eight slices of a node queue for the NIC.
-       Design an all-reduce in which the node first reduces to as few bytes
-       as possible, count its steps and the bytes through the NIC, and
-       compare both with a flat ring and with `hier_allreduce` on one
-       rail.
-    1. Write your design with `torch.distributed` and check it against a
-       sum on the CPU, as the text did. On a single machine you can test
-       its correctness with gloo groups. What can such a test say about
-       its speed, and what can it not say?
-    1. This part needs such a cluster. Compare your design with NCCL's
-       default there, and read in NCCL's log which algorithm the default
-       ran.
+1. **给单张网卡的全归约。** 这道练习是开放的。一个集群有各八张 GPU 的节点，节点内部有快链路，每节点一张网卡。
+    1. 用 `hier_allreduce` 时，一个节点的八片排队等网卡。设计一种全归约，其中节点先归约到尽可能少的字节，数它的步和经网卡的字节，并把两者与平坦环以及一条导轨上的 `hier_allreduce` 相比较。
+    1. 用 `torch.distributed` 写出你的设计，并对照 CPU 上的一个和核对它，正如正文所做的。在单台机器上你可以用 gloo 组检验它的正确性。这样一种检验能对它的速度说什么，不能说什么？
+    1. 这一部分需要这样一个集群。在那里把你的设计与 NCCL 的默认相比较，并在 NCCL 的日志里读默认跑了哪一种算法。
    :exlabel:`ex_lm_hw_coll-one-nic`
 
 <!-- slides -->
@@ -1242,275 +597,219 @@ will settle.
 ::: {.cover}
 [Dive into Deep Learning · §22.7]{.kicker}
 
-Collective Communication at Scale<br>**ring and double binary tree · hierarchical and in-network reduction · protocols · channels · NCCL's tuner**
+大规模集合通信<br>**环与双二叉树 · 层次归约与网内归约 · 协议 · 通道 · NCCL 的调谐器**
 :::
 :::
 
-::: {.slide title="One Call, Several Ways to Run It"}
-[The question]{.kicker}
+::: {.slide title="一次调用，若干种跑法"}
+[问题]{.kicker}
 
-`all_reduce` is one call. Behind it NCCL picks an algorithm (Ring, Tree) and
-a protocol (LL, Simple) anew for every message, by its size and by the
-wiring of the machine. Two observations on *the box*, four RTX 4090 cards
-in one PCIe server:
+`all_reduce` 是一次调用。在它背后，NCCL 对每一条消息重新挑一种算法（Ring、Tree）和一种协议（LL、Simple），依据是它的尺寸和机器的布线。*这台机器*上的两个观察，一台 PCIe 服务器里的四张 RTX 4090 卡：
 
 @!collectives-opening
 
 ::: {.d2l-note}
-Bus bandwidth ("busbw") scales size over time so that a ring reads as the
-rate of one link. The library chooses, its choice is not always the
-fastest, and its description of the machine is wrong by a factor of ten.
-Which alternatives does it have, and does it choose well?
+总线带宽（“busbw”）把尺寸除以时间，使环读起来就是一条链路的速率。库在选择，它的选择并不总是最快的，它对机器的描述错了十倍。它有哪些备选，它选得好吗？
 :::
 :::
 
-::: {.slide title="Counting Steps and Bytes"}
-[The method]{.kicker}
+::: {.slide title="数步数和字节"}
+[方法]{.kicker}
 
-Time of a collective = sequential steps $\times$ latency $\alpha$ of a step
-$+$ bytes on the busiest link $/$ rate $\beta$ of that link. $G$ ranks are
-$n$ nodes of $g$ GPUs, and every rank contributes $S$ bytes.
+一次集合通信的时间 = 顺序步 $\times$ 一步的延迟 $\alpha$
+$+$ 最忙链路上的字节 $/$ 那条链路的速率 $\beta$。$G$ 个秩是 $n$ 个各 $g$ 张 GPU 的节点，每一个秩贡献 $S$ 字节。
 
-| algorithm | sequential steps | bytes on the busiest link | suits |
+| 算法 | 顺序步 | 最忙链路上的字节 | 适合 |
 |---|---|---|---|
-| ring | $2(G-1)$ | $2(G-1)S/G$ | few ranks, large messages |
-| double binary tree | $2d$, with $d \approx \log_2 G$ | $2S$ | many ranks, small messages |
-| hierarchical | $2(g-1) + 2(n-1)$ | $2(n-1)S/(ng)$ per NIC, $2(g-1)S/g$ in the node | nodes with fast links inside |
-| in the network | 1 | $S$ | switches that can add |
+| 环 | $2(G-1)$ | $2(G-1)S/G$ | 少数秩、大消息 |
+| 双二叉树 | $2d$，$d \approx \log_2 G$ | $2S$ | 许多秩、小消息 |
+| 层次 | $2(g-1) + 2(n-1)$ | 每张网卡 $2(n-1)S/(ng)$，节点内 $2(g-1)S/g$ | 内部有快链路的节点 |
+| 网内 | 1 | $S$ | 会相加的交换机 |
 :::
 
-::: {.slide title="The Ring: Fewest Bytes, Most Steps"}
-[Algorithm 1]{.kicker}
+::: {.slide title="环：最少的字节，最多的步"}
+[算法 1]{.kicker}
 
-Reduce-scatter and all-gather, $G-1$ steps each, and $S/G$ bytes per rank
-in every step:
+归约散射和全收集，各 $G-1$ 步，每一步每秩 $S/G$ 字节：
 
 $$T_\textrm{ring} = 2(G-1)\,\alpha + \frac{2(G-1)}{G}\,\frac{S}{\beta}$$
 
-- **Bytes:** no rank sends more than $2S$, however many ranks there are.
-  When the GPUs do the adding themselves, no algorithm sends fewer.
-- **Steps:** 6 on four GPUs and 2,046 on 1,024 GPUs. At 10 µs per step the
-  first 20 ms pass whatever the size of the message.
+- **字节：** 无论有多少秩，没有一个秩发送多于 $2S$。当 GPU 自己做加法时，没有算法发送得更少。
+- **步：** 四张 GPU 上 6 步，1,024 张 GPU 上 2,046 步。每步 10 µs 时，无论消息多大，最初的 20 ms 都会过去。
 
 ::: {.d2l-note .rule}
-The ring's bandwidth term is optimal and its latency term grows with the
-number of ranks.
+环的带宽项是最优的，它的延迟项随秩数增长。
 :::
 :::
 
-::: {.slide title="From One Tree to Two"}
-[Algorithm 2]{.kicker}
+::: {.slide title="从一棵树到两棵"}
+[算法 2]{.kicker}
 
-- **A plain tree** reduces up and broadcasts down in $2d$ steps, but every
-  hop carries the whole message: $2d\,S/\beta$.
-- **Pipelining** forwards the message in chunks. The busiest rank, one with
-  two children, moves $3S$ bytes per direction, and a leaf only $S$.
-- **A second tree** exchanges the roles, and each tree carries one half:
-  $\tfrac{3}{2}S + \tfrac{1}{2}S = 2S$ per rank.
+- **一棵朴素的树**在 $2d$ 步里向上归约、向下广播，但每一跳承载整条消息：$2d\,S/\beta$。
+- **流水线**按块转发消息。最忙的秩，有两个孩子的那个，每个方向搬 $3S$ 字节，一片叶只搬 $S$。
+- **第二棵树**对调角色，每棵树承载一半：每秩 $\tfrac{3}{2}S + \tfrac{1}{2}S = 2S$。
 
 $$T_\textrm{tree} = 2d\,\alpha + \frac{2S}{\beta}$$
 
 ::: {.d2l-note .rule}
-NCCL's tree is a chain inside a node and binary across nodes:
-$d = (g-1) + \lceil \log_2 n \rceil$.
+NCCL 的树在节点内部是一条链，跨节点是二叉的：
+$d = (g-1) + \lceil \log_2 n \rceil$。
 :::
 :::
 
-::: {.slide title="NCCL's Two Trees on Eight Ranks"}
-[A concrete case]{.kicker}
+::: {.slide title="八个秩上 NCCL 的两棵树"}
+[一个具体情形]{.kicker}
 
-The second tree is the mirror image of the first, with rank $7 - r$ in the
-place of rank $r$. Every leaf of one tree is an inner rank of the other, so
-no link idles.
+第二棵树是第一棵的镜像，秩 $7 - r$ 占据秩 $r$ 的位置。一棵树的每一片叶是另一棵的内部秩，因此没有链路闲着。
 
-| rank | in the first tree | in the second tree |
+| 秩 | 在第一棵树里 | 在第二棵树里 |
 |---|---|---|
-| 0 | root | leaf below 1 |
-| 4 | only child of 0 | leaf below 5 |
-| 2 and 6 | children of 4 | leaves below 1 and 5 |
-| 1 and 5 | leaves below 2 and 6 | children of 3 |
-| 3 | leaf below 2 | only child of 7 |
-| 7 | leaf below 6 | root |
+| 0 | 根 | 1 下面的叶 |
+| 4 | 0 唯一的孩子 | 5 下面的叶 |
+| 2 和 6 | 4 的孩子 | 1 和 5 下面的叶 |
+| 1 和 5 | 2 和 6 下面的叶 | 3 的孩子 |
+| 3 | 2 下面的叶 | 7 唯一的孩子 |
+| 7 | 6 下面的叶 | 根 |
 :::
 
-::: {.slide title="Ring or Tree: the Crossover"}
-[Derivation]{.kicker}
+::: {.slide title="环还是树：交叉点"}
+[推导]{.kicker}
 
-$T_\textrm{ring} - T_\textrm{tree} = 2\alpha\,(G-1-d) - 2S/(G\beta)$: the
-tree saves steps, the ring saves one part in $G$ of the bytes. The tree is
-faster below
+$T_\textrm{ring} - T_\textrm{tree} = 2\alpha\,(G-1-d) - 2S/(G\beta)$：
+树节省步，环节省字节的 $G$ 分之一。树在
 
 $$S^* = G\,\alpha\beta\,(G-1-d)$$
 
-- $\alpha\beta$ is the message whose bytes take as long as its latency, and
-  $G-1-d$ counts the steps saved in each direction.
-- $S^*$ grows about as $G^2$: about 260 GB for 1,024 ranks in nodes of
-  eight. For 16 ranks, 10 µs and 25 GB/s:
+以下更快。
+
+- $\alpha\beta$ 是其字节所花时间等于其延迟的那条消息，$G-1-d$ 数每个方向节省的步。
+- $S^*$ 大约按 $G^2$ 增长：1,024 个秩、节点各八张，大约 260 GB。对 16 个秩、10 µs 和 25 GB/s：
 
 @!collectives-closed-forms
 :::
 
-::: {.slide title="A Ring Is a Convoy"}
-[Two kinds of link]{.kicker}
+::: {.slide title="环是一支车队"}
+[两种链路]{.kicker}
 
-Every step of a ring waits for its slowest edge. On two nodes of eight
-GPUs, 14 edges run inside a node and 2 through NICs, and the two set the
-pace. The hierarchical all-reduce has three stages:
+环的每一步等它最慢的边。在两个各八张 GPU 的节点上，14 条边在节点内部跑，2 条经网卡，这两条定步调。层次全归约有三个阶段：
 
-1. reduce-scatter inside each node, over the fast links;
-2. an all-reduce of slice $i$, $S/g$ bytes, among the GPUs with number $i$
-   of all nodes, each on its own NIC and rail;
-3. all-gather inside each node.
+1. 每个节点内部、经快链路的归约散射；
+2. 所有节点里编号为 $i$ 的 GPU 之间，对片 $i$、$S/g$ 字节的全归约，每一次在自己的网卡和导轨上；
+3. 每个节点内部的全收集。
 
 $$T_\textrm{hier} = 2(g-1)\Bigl(\alpha_\textrm{in} + \frac{S}{g\,\beta_\textrm{in}}\Bigr) + 2(n-1)\Bigl(\alpha_\textrm{out} + \frac{S}{g\,n\,\beta_\textrm{out}}\Bigr)$$
 :::
 
-::: {.slide title="Rails, and Adding before Sending"}
-[The hierarchical all-reduce in numbers]{.kicker}
+::: {.slide title="导轨，以及发送之前先相加"}
+[数字里的层次全归约]{.kicker}
 
-One all-reduce of 1 GB on two nodes of eight GPUs: NICs of 25 GB/s, 10 µs
-per step, and inside a node the quoted 300 GB/s of NVLink 3. Computed, not
-measured.
+两个各八张 GPU 的节点上一次 1 GB 的全归约：25 GB/s 的网卡、每步 10 µs，节点内部是引述的 NVLink 3 的 300 GB/s。算出的，不是测得的。
 
 @!collectives-hier-forms
 
 ::: {.d2l-note}
-Without latency and with instant links in the node the gain is
-$(G-1)/(n-1)$: the $g$ NICs work in parallel, and a node sends its sum
-once, $S$ over eight NICs against $\tfrac{15}{8}S$ through the ring's one.
-A ring in $g$ copies, one per NIC, has the first factor too.
+没有延迟、并且节点内链路瞬时，增益是
+$(G-1)/(n-1)$：$g$ 张网卡并行工作，一个节点把它的和只送一次，八张网卡上 $S$，对照环的那一张上的 $\tfrac{15}{8}S$。$g$ 份拷贝、每张网卡一份的环，也有第一个因子。
 :::
 :::
 
-::: {.slide title="Reduction in the Network"}
-[Algorithm 4]{.kicker}
+::: {.slide title="网内归约"}
+[算法 4]{.kicker}
 
-- The ring is optimal only as long as GPUs alone can add. A switch that
-  adds does better: every GPU sends its $S$ bytes once and receives the
-  sum once. InfiniBand switches offer this as SHARP, and NVSwitch as the
-  algorithm that NCCL calls NVLS.
-- Alone it loses to the hierarchical all-reduce of the previous slide, 40
-  ms against 11: a switch that adds halves the bytes on a NIC, and adding
-  inside the node divides them by $g$. Clusters do both (NCCL's CollNet).
+- 只要只有 GPU 能相加，环才是最优的。会相加的交换机做得更好：每一张 GPU 把它的 $S$ 字节送一次，并接收和一次。InfiniBand 交换机以 SHARP 提供这一点，NVSwitch 以 NCCL 称为 NVLS 的算法提供。
+- 单独它输给上一张幻灯片的层次全归约，40 ms 对 11：会相加的交换机把一张网卡上的字节减半，节点内部的相加把它们除以 $g$。集群两者都做（NCCL 的 CollNet）。
 
 $$T_\textrm{net} = \alpha + \frac{S}{\beta}$$
 
 ::: {.d2l-note .warn}
-Bus bandwidth multiplies $S/t$ by $2(G-1)/G$ so that a ring reads as the
-rate of its links. For a reduction in the network it would report 47 GB/s
-on links of 25: correct, and not a measurement of a link.
+总线带宽把 $S/t$ 乘以 $2(G-1)/G$，使环读起来就是它链路的速率。对网内归约，它会在 25 的链路上报告 47 GB/s：正确，并且不是对一条链路的测量。
 :::
 :::
 
-::: {.slide title="The All-to-All Meets the Rails"}
-[A detour that is shorter]{.kicker}
+::: {.slide title="全到全遇见导轨"}
+[一条更短的绕路]{.kicker}
 
-- In an all-to-all across nodes, the share $g/G$ of a GPU's bytes stays in
-  its node and the rest leaves through its NIC.
-- GPU $i$ of one node and GPU $j$ of another sit on different rails, so
-  their message has to change rails somewhere.
-- **In the network:** in the upper level of switches, where the rails
-  meet.
-- **In the node (PXN):** the sender hands the bytes over NVLink to GPU $j$
-  of its own node, whose NIC is on the right rail. The message then stays
-  on one rail.
+- 跨节点的全到全里，一张 GPU 字节的 $g/G$ 留在它的节点里，其余经它的网卡离开。
+- 一个节点的 GPU $i$ 和另一个节点的 GPU $j$ 坐在不同的导轨上，因此它们的消息必须在某处换导轨。
+- **在网络里：** 在交换机的上层，那里导轨相遇。
+- **在节点里（PXN）：** 发送者经 NVLink 把字节交给它自己节点的 GPU $j$，那张 GPU 的网卡在正确的导轨上。消息于是留在一条导轨上。
 :::
 
-::: {.slide title="Checking the Formulas by Simulation" layout="tall-output"}
-[Message by message]{.kicker}
+::: {.slide title="用仿真核对公式" layout="tall-output"}
+[逐条消息]{.kicker}
 
-One ideal switch, a sending and a receiving port of rate $\beta$ per rank,
-$\alpha$ per message, 1,000 chunks per half. Sizes around the tree's
-balance size $S_b = d\,\alpha\beta$; deviation from the formula in percent.
+一座理想交换机，每秩一个发送端口和一个接收端口，速率 $\beta$，每条消息 $\alpha$，每一半 1,000 块。尺寸围绕树的平衡尺寸 $S_b = d\,\alpha\beta$；相对公式的偏离以百分计。
 
 @!collectives-simulator
 
 ::: {.d2l-note}
-The formulas hold where one term dominates. No run is faster than the
-larger term, and the formula charges the sum of both. They differ most at
-the balance size, where the tree is up to a quarter faster than its formula.
+公式在一项占主导处成立。没有一次运行快过较大的那一项，公式收取两项之和。它们在平衡尺寸处相差最多，那里树比它的公式最多快四分之一。
 :::
 :::
 
-::: {.slide title="Protocols: How a Receiver Knows"}
-[Three conventions]{.kicker}
+::: {.slide title="协议：接收者如何知道"}
+[三种约定]{.kicker}
 
-A receiver polls a buffer that the sender writes, and nothing tells it when
-the bytes are complete. A protocol does. It sets the latency of a step, so
-$\alpha$ belongs to a pair such as Ring/LL.
+接收者轮询发送者所写的一块缓冲区，没有任何东西告诉它字节何时完整。协议做这件事。它设定一步的延迟，因此
+$\alpha$ 属于像 Ring/LL 这样的一对。
 
 ::: {.d2l-note .warn}
-`NCCL_PROTO` can force LL128 where NCCL disables it. That can corrupt data.
+`NCCL_PROTO` 可以在 NCCL 禁用 LL128 的地方强制它。那可能损坏数据。
 :::
 
-| protocol | unit on the link | data in a unit | latency | enabled |
+| 协议 | 链路上的单位 | 一个单位里的数据 | 延迟 | 启用处 |
 |---|---|---|---|---|
-| Simple | a block, then a counter after a fence | all of it | highest | everywhere |
-| LL | a line of 8 bytes, one store | 4 bytes, one half | lowest | everywhere |
-| LL128 | a line of 128 bytes, one store | 120 bytes, 15/16 | low | only over NVLink |
+| Simple | 一块，屏障之后一个计数器 | 全部 | 最高 | 处处 |
+| LL | 8 字节的一行，一次存储 | 4 字节，一半 | 最低 | 处处 |
+| LL128 | 128 字节的一行，一次存储 | 120 字节，15/16 | 低 | 仅经 NVLink |
 :::
 
-::: {.slide title="A Collective Is a Kernel"}
-[Channels and SMs]{.kicker}
+::: {.slide title="集合通信是一个计算核"}
+[通道与 SM]{.kicker}
 
-- NCCL launches a kernel on every GPU. Its threads run on the SMs: they
-  load from the tensor and the incoming buffer, add, and store into the
-  outgoing buffer.
-- A **channel** is one copy of the algorithm, with its own ring order or
-  trees, its own slice of the message, its own buffers and its own block of
-  threads. Several channels are how one ring uses several NICs.
-- More channels move more bytes per second and leave fewer SMs and less
-  memory bandwidth for the backward pass. Small messages get few channels.
+- NCCL 在每一张 GPU 上启动一个计算核。它的线程跑在 SM 上：它们从张量和入站缓冲区加载，相加，并存进出站缓冲区。
+- 一条**通道**是算法的一份拷贝，有它自己的环次序或树、它自己的消息片、它自己的缓冲区和它自己的一块线程。若干条通道是一个环使用若干张网卡的方式。
+- 更多通道每秒搬更多字节，并给反向传播留下更少的 SM 和更少的内存带宽。小消息得到很少几条通道。
 
 ::: {.d2l-note .warn}
-Communication that overlaps with computation is therefore not free.
+因此与计算重叠的通信不是免费的。
 :::
 :::
 
-::: {.slide title="NCCL's Own Account of the Box" layout="tall-output"}
-[NCCL_DEBUG=INFO, condensed]{.kicker}
+::: {.slide title="NCCL 自己对这台机器的记述" layout="tall-output"}
+[NCCL_DEBUG=INFO，浓缩]{.kicker}
 
 @!collectives-debug-header
 
 ::: {.d2l-note}
-A shared buffer in host memory as transport; a tree that is a chain inside
-one node, so $d = G-1$ and $S^* = 0$ there; LL128 disabled without NVLink;
-Ring/LL credited with half the bandwidth of Ring/Simple.
+主机内存里一块共享缓冲区作为传输；在一个节点内部是一条链的树，因此那里 $d = G-1$、$S^* = 0$；没有 NVLink 时 LL128 被禁用；Ring/LL 被记为 Ring/Simple 带宽的一半。
 :::
 :::
 
-::: {.slide title="The Tuner Is a Table"}
-[How NCCL chooses]{.kicker}
+::: {.slide title="调谐器是一张表"}
+[NCCL 如何选择]{.kicker}
 
-- When a process group is created, NCCL explores the PCIe tree, the
-  NVLinks and the NICs, and fills in a latency and a bandwidth for every
-  pair of algorithm and protocol. It times nothing: the entries come from
-  constants per class of link and per protocol.
-- At every call it takes the pair with the smallest
-  latency $+$ size $/$ bandwidth.
-- **By hand:** Ring/LL at 13 µs and 8 GB/s, Ring/Simple at 43 µs and 16
-  GB/s, in bytes of message per second. They cross at
-  $30\ \mu\textrm{s} \times 16\ \textrm{GB/s} = 480$ kB.
+- 进程组被创建时，NCCL 探查 PCIe 树、NVLink 和网卡，并为算法与协议的每一对填进一个延迟和一个带宽。它什么也不计时：条目来自每类链路和每种协议的常数。
+- 每一次调用时，它取延迟 $+$ 尺寸 $/$ 带宽最小的那一对。
+- **手算：** Ring/LL 在 13 µs 和 8 GB/s，Ring/Simple 在 43 µs 和 16
+  GB/s，以每秒消息字节计。它们在
+  $30\ \mu\textrm{s} \times 16\ \textrm{GB/s} = 480$ kB 处相交。
 
 ::: {.d2l-note .warn}
-The table is a model: 24 GB/s of bus bandwidth assumed for Ring/Simple, 2.4
-delivered.
+表是一个模型：为 Ring/Simple 假定 24 GB/s 的总线带宽，交出 2.4。
 :::
 :::
 
-::: {.slide title="Forcing Every Pair"}
-[Testing the tuner]{.kicker}
+::: {.slide title="强制每一对"}
+[检验调谐器]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- `NCCL_ALGO` and `NCCL_PROTO` force a pair. Four cards, 8 bytes to 256
-  MiB, time relative to the default.
-- **Left:** every forced pair takes 1.3 to 1.6 times as long, even the
-  pair the default uses. Whether forcing or the process causes this is not
-  traced.
-- **Right:** all pairs within a tenth of the default.
-- **Middle:** the pairs differ. Dashed curves are LL128, which NCCL
-  disables here.
+- `NCCL_ALGO` 和 `NCCL_PROTO` 强制一对。四张卡，8 字节到 256
+  MiB，时间相对默认。
+- **左边：** 每一个强制对要 1.3 到 1.6 倍那么久，连默认所用的那一对也是。强制还是进程造成这一点，没有被追查。
+- **右边：** 所有对都在默认的十分之一以内。
+- **中间：** 这些对有差别。虚线是 LL128，NCCL 在这里禁用它。
 :::
 
 ::: {.col .fig .big}
@@ -1519,106 +818,92 @@ delivered.
 :::
 :::
 
-::: {.slide title="One Latency and One Rate per Pair" layout="tall-output"}
-[Fits]{.kicker}
+::: {.slide title="每一对一个延迟和一个速率" layout="tall-output"}
+[拟合]{.kicker}
 
 @!collectives-fit-pairs
 
 ::: {.d2l-note}
-Every pair settles at 2.1 to 2.5 GB/s: the path limits, not the protocol.
-The crossover is at 87 KiB, and the fits predict 600. The difference of two
-nearly equal lines predicts nothing.
+每一对落在 2.1 到 2.5 GB/s：限制的是路径，不是协议。交叉点在 87 KiB，拟合预测 600。两条几乎相等的线之差什么也不预测。
 :::
 :::
 
-::: {.slide title="Is the Default Right?"}
-[The verdict]{.kicker}
+::: {.slide title="默认是对的吗？"}
+[判决]{.kicker}
 
-Forced against forced: the copy of NCCL's own choice against the best other
-enabled pair, in units of noise (deviation between runs, cost of forcing,
-at least 2%).
+强制对强制：NCCL 自己选择的拷贝，对照最好的另一个已启用对，以噪声为单位（运行之间的偏差、强制的代价、至少 2%）。
 
 @!collectives-tuner-verdict
 
 ::: {.d2l-note}
-The tuner was wrong about every bandwidth in its table and right about 24
-of 26 decisions. Far from a crossover a ranking survives large errors, and
-near one it survives none: the table errs only between the true crossover
-and the assumed one.
+调谐器对它表里的每一个带宽都错了，对 26 次决定里的 24 次都对了。远离交叉点时，一次排序经得起大误差，靠近时它经不起任何误差：表只在真正的交叉点与假定的交叉点之间出错。
 :::
 :::
 
-::: {.slide title="The Hierarchical All-Reduce in Three Calls"}
+::: {.slide title="三次调用里的层次全归约"}
 [torch.distributed]{.kicker}
 
-Two kinds of process group: the ranks of one node, and the ranks that share
-a rail.
+两种进程组：一个节点的秩，以及共享一条导轨的秩。
 
 @-collectives-hier-code[9-20]
 
 ::: {.d2l-note}
-The groups may use different libraries. A CUDA tensor crosses a gloo group
-through a copy in pinned host memory.
+组可以使用不同的库。CUDA 张量经锁页主机内存里的一次复制越过一个 gloo 组。
 :::
 :::
 
-::: {.slide title="Two Emulated Nodes on the Box" layout="tall-output"}
-[What one machine can show]{.kicker}
+::: {.slide title="这台机器上两个仿真的节点" layout="tall-output"}
+[一台机器能展示什么]{.kicker}
 
-Pairs of cards as nodes with NCCL inside, gloo over loopback between them.
-Not a data-center network.
+卡的对作为节点，内部用 NCCL，对之间经环回用 gloo。不是数据中心网络。
 
 @!collectives-hier-run
 
 ::: {.d2l-note .warn}
-Correct sums, 1.4 times faster than all-gloo (1.6 by the formulas), slower
-than plain NCCL, which never takes the slow path. Gloo is slower chiefly by
-latency: this is not the effect of rails.
+正确的和，比全 gloo 快 1.4 倍（公式 1.6），慢于朴素 NCCL，后者从不走慢路径。Gloo 主要因延迟而更慢：这不是导轨的效应。
 :::
 :::
 
-::: {.slide title="Pending: Two Nodes with RDMA"}
-[Predictions to check]{.kicker}
+::: {.slide title="待定：带 RDMA 的两个节点"}
+[待检验的预测]{.kicker}
 
-Not run yet: two nodes of eight A100 GPUs with one RDMA NIC per GPU. No
-number of the box stands in for theirs.
+尚未运行：两个各八张 A100 GPU 的节点，每张 GPU 一张 RDMA 网卡。这台机器的任何数字都不能代替它们的。
 
-| quantity | prediction | what would contradict it |
+| 量 | 预测 | 什么会反驳它 |
 |---|---|---|
-| crossover of forced Ring and forced Tree on 16 ranks | within a factor of two of $S^*$, with $\alpha$ = Ring's fitted latency over its 30 steps and $\beta$ = the rate of one rail; 28 MB for the example values, toward 56 MB if hops inside a node are much quicker | no crossover, or one at a few hundred kB |
-| three calls against the default, all NICs | about equal at large sizes: NCCL's channels already use all NICs | a clear gap either way |
-| hierarchical against a flat ring, one NIC per node | the gain falls from about 7 to under 2 | no drop: read in the log what the default ran |
+| 16 个秩上强制 Ring 与强制 Tree 的交叉点 | 在 $S^*$ 的两倍因子以内，$\alpha$ = Ring 的拟合延迟除以它的 30 步，$\beta$ = 一条导轨的速率；例子的值 28 MB，若节点内部的跳快得多则走向 56 MB | 没有交叉点，或在几百 kB 处有一个 |
+| 三次调用对照默认，全部网卡 | 大尺寸上大约相等：NCCL 的通道已经使用全部网卡 | 无论哪边有清楚的差距 |
+| 层次对照平坦环，每节点一张网卡 | 增益从大约 7 落到 2 以下 | 没有下降：在日志里读默认跑了什么 |
 :::
 
-::: {.slide title="Check: Steps, Tables and Bus Bandwidth"}
-[Check]{.kicker}
+::: {.slide title="核对：步、表与总线带宽"}
+[核对]{.kicker}
 
-1. 64 ranks in 8 nodes of 8, with $\alpha = 10$ µs and $\beta = 25$ GB/s.
-   What is $d$ for NCCL's tree, and what is $S^*$?
-2. A tuner's table credits pair A with 10 µs and 5 GB/s and pair B with 40
-   µs and 20 GB/s. At which message size does it change from A to B?
-3. On 16 ranks with links of 25 GB/s a benchmark reports a bus bandwidth
-   of 47 GB/s for the all-reduce. Is the benchmark broken?
+1. 64 个秩，8 个各 8 张的节点，$\alpha = 10$ µs、$\beta = 25$ GB/s。
+   NCCL 的树的 $d$ 是多少，$S^*$ 是多少？
+2. 一张调谐器的表给对 A 记 10 µs 和 5 GB/s，给对 B 记 40
+   µs 和 20 GB/s。它在哪一个消息尺寸从 A 换到 B？
+3. 在 16 个秩、链路 25 GB/s 上，基准为全归约报告 47 GB/s 的总线带宽。基准坏了吗？
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answers.** (1) $d = 7 + 3 = 10$ and
-$S^* = 64 \times 250\ \textrm{kB} \times 53 = 848$ MB.
-(2) $30\ \mu\textrm{s} / (1/5 - 1/20)\ \textrm{s/GB} = 200$ kB.
-(3) No: a reduction in the network reports $\tfrac{15}{8} \times 25$ GB/s.
+**答案。** (1) $d = 7 + 3 = 10$，
+$S^* = 64 \times 250\ \textrm{kB} \times 53 = 848$ MB。
+(2) $30\ \mu\textrm{s} / (1/5 - 1/20)\ \textrm{s/GB} = 200$ kB。
+(3) 没有：网内归约报告 $\tfrac{15}{8} \times 25$ GB/s。
 :::
 :::
 :::
 
-::: {.slide title="Summary: Algorithm, Protocol and Tuner"}
-[Takeaways]{.kicker}
+::: {.slide title="小结：算法、协议与调谐器"}
+[要点]{.kicker}
 
-| question | answer | numbers |
+| 问题 | 回答 | 数字 |
 |---|---|---|
-| What sets the time of a collective? | steps times latency, plus bytes on the busiest link over its rate | ring: $2(G-1)$ steps; tree: $2d$ |
-| Ring or tree? | the tree below $S^* = G\alpha\beta(G-1-d)$ | 28 to 44 MB for 16 ranks (example) |
-| Two kinds of link? | add inside the node, then all-reduce a slice of $S/g$ per NIC | up to $(G-1)/(n-1)$ over a ring through one NIC |
-| What does a protocol set? | the latency of a step and the share of data | LL one half, LL128 15/16, Simple all |
-| How does NCCL choose? | the minimum over a table that models the machine | the table changes at 470 KiB, the pairs at 87 |
-| Is its choice right on the box? | within noise at 24 of 26 sizes | largest miss 15%, at 128 KiB |
+| 什么设定一次集合通信的时间？ | 步乘延迟，加上最忙链路上的字节除以它的速率 | 环：$2(G-1)$ 步；树：$2d$ |
+| 环还是树？ | 在 $S^* = G\alpha\beta(G-1-d)$ 以下是树 | 16 个秩 28 到 44 MB（例子） |
+| 两种链路？ | 先在节点内部相加，然后每张网卡全归约一片 $S/g$ | 相对经一张网卡的环最多 $(G-1)/(n-1)$ |
+| 协议设定什么？ | 一步的延迟和数据的那一份 | LL 一半，LL128 15/16，Simple 全部 |
+| NCCL 如何选择？ | 在一张给机器建模的表上取最小 | 表在 470 KiB 改变，这些对在 87 |
+| 它在这台机器上的选择对吗？ | 26 个尺寸里 24 个在噪声以内 | 最大失手 15%，在 128 KiB |
 :::

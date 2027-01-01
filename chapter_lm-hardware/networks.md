@@ -1,25 +1,9 @@
-# Scale-Up Domains and Scale-Out Networks
+# 纵向扩展域与横向扩展网络（Scale-Up Domains and Scale-Out Networks）
 :label:`sec_lm_networks`
 
-Every measurement that we have taken in this chapter was taken inside one
-machine: the box, as this chapter calls the four RTX 4090 cards in one PCIe
-server on which this book is built (:numref:`fig_pcie_topology`). The
-previous section drew such a machine as a graph and closed with a rule of
-thumb: the way of splitting a model that talks most should get the fastest
-links. A large model outgrows any single server, however, and the links that
-leave a server are of another kind than the links within it. How much slower
-are they? And how much does each way of splitting a model talk?
+本章到目前为止所做的每一次测量，都在一台机器内部完成：*这台机器*（the box），本章这样称呼构建本书的那台 PCIe 服务器里的四张 RTX 4090 卡（:numref:`fig_pcie_topology`）。上一节把这样一台机器画成一张图，并以一条经验法则结束：交谈最多的那种拆分模型的方式，应当得到最快的链路（link）。然而大模型会超出任何单台服务器，离开服务器的链路与服务器内部的链路不是一类。它们慢多少？每一种拆分模型的方式交谈多少？
 
-Let us see how quickly a model outgrows a server. Take a dense model with 70
-billion parameters and ask only where its training state would live.
-Mixed-precision training holds 16 bytes per
-parameter (:numref:`sec_lm_workload_hardware`): weights and gradients in
-bf16, a master copy of the weights in fp32, and the two moments of Adam in
-fp32. A common training server of the A100 generation has eight cards with
-40 GB each. As part of a cluster such a server is called a *node*. The cell
-below counts the nodes that the state needs, and compares what one card can
-send to its neighbors inside the node with what it can send to the world
-outside.
+让我们看一个模型多快超出一台服务器。取一个有 700 亿参数的稠密模型，只问它的训练状态会住在哪里。混合精度（mixed-precision）训练每个参数持有 16 字节（:numref:`sec_lm_workload_hardware`）：bf16 的权重和梯度（gradient）、fp32 的权重主副本，以及 Adam 在 fp32 下的两个矩。A100 一代常见的训练服务器有八张各 40 GB 的卡。作为集群的一部分，这样一台服务器称为*节点*（node）。下面的单元格数状态所需要的节点，并把一张卡能送到节点内部邻居的东西，与它能送到外面世界的东西相比较。
 
 ```{.python .input #networks-imports}
 %%tab pytorch
@@ -53,233 +37,71 @@ print(f'NVLink / NIC per direction: {node.up_gbs_dir:.0f} / '
       f'{node.up_gbs_dir / node.scaleout_gbs_per_chip:.0f}x')
 ```
 
-The state alone comes to 1.13 TB. Three nodes cannot hold it, so the job
-occupies four before it has stored a single activation. Inside a node the
-cards exchange data over NVLink at 300 GB/s in each direction. The way out
-of the node is one network card per GPU that carries 25 GB/s, a twelfth of
-that. However we split the model, some of its traffic has to leave the node.
+单是状态就到 1.13 TB。三个节点装不下它，因此这项作业在存下任何一个激活（activation）之前就占用四个。节点内部，卡经 NVLink 每个方向以 300 GB/s 交换数据。离开节点的路是每张 GPU 一张网卡，承载 25 GB/s，是那个的十二分之一。无论我们怎样拆分模型，它的一部分流量都必须离开节点。
 
-A cluster, then, has two networks. One moves hundreds of gigabytes per
-second between the chips of a small group, the other tens of gigabytes per
-second between the groups. The idea of this section is that the border
-between the two decides the layout of a training job. Each way of splitting
-a model over chips (:numref:`subsec_mg-splitting`) exchanges a countable
-number of bytes for every FLOP it computes, and that number says on which
-side of the border the split can live. We describe each network by the few
-numbers that matter, ask what a single machine can measure of one, and then
-count what each way of splitting a model sends.
+于是一个集群有两张网络。一张在一小群芯片之间每秒搬动数百吉字节，另一张在各群之间每秒搬动数十吉字节。本节的想法是：两者之间的边界决定一项训练作业的布局（layout）。每一种把模型分到芯片上的方式（:numref:`subsec_mg-splitting`），对它计算的每一次浮点运算（FLOP）交换可数的字节，那个数字说出拆分可以住在边界的哪一侧。我们用要紧的少数几个数字描述每一张网络，问单台机器能测量其中一张的什么，然后数每一种拆分模型的方式发送什么。
 
-## Scale-Up Domains
+## 纵向扩展域（Scale-Up Domains）
 :label:`subsec_lm_hw_scaleup`
 
-A *scale-up domain* is a set of chips in which every chip reaches every
-other over dedicated links of hundreds of gigabytes per second, without
-passing through a network card. The name records how such a system grows:
-up, by making one machine larger. For years the machine was the node of the
-opening, eight GPUs on one board joined by NVLink
-switches (:numref:`subsec_hw-interconnects` quoted NVLink's rates). Recent
-systems extend the domain from a board to a rack and beyond.
+一个*纵向扩展域*（scale-up domain）是一组芯片，其中每一块芯片经每秒数百吉字节的专用链路到达每一块其他芯片，不经过网卡（NIC）。这个名字记录这样的系统如何增长：向上，把一台机器做得更大。多年来那台机器就是开篇的节点，一块板上由 NVLink 交换机连起来的八张 GPU（:numref:`subsec_hw-interconnects` 引述了 NVLink 的速率）。近来的系统把域从一块板扩展到一个机架以及更远。
 
-For the purposes of this section three numbers describe a domain: how many
-chips it joins, how many bytes per second one chip can send to the others,
-and how much memory the chips hold together. The first says how many chips
-of a split can sit on fast links. The second is the link rate in every
-formula below. The third says which models fit without leaving the domain.
-Everything else on a vendor's page can be forgotten for now.
+就本节的目的，三个数字描述一个域：它连接多少块芯片，一块芯片每秒能向其他芯片发送多少字节，以及芯片合起来持有多少内存。第一个说出一次拆分的多少块芯片可以坐在快链路上。第二个是下面每一个公式里的链路速率。第三个说出哪些模型装得下而不离开域。厂商页面上的其他一切，暂时都可以忘掉。
 
-The second number needs care. Vendors add both directions of a
-link (:numref:`sec_lm_server_paths`), as if the capacity of a road were its
-northbound and its southbound traffic combined, while a chip that sends a
-gradient to its neighbor uses one direction. All rates in this section are
-therefore per direction, and where a source gives the sum we halve it.
+第二个数字需要小心。厂商把一条链路的两个方向加在一起（:numref:`sec_lm_server_paths`），仿佛一条路的容量是它北向和南向交通的合计，而向邻居发送梯度的芯片只用一个方向。因此本节所有速率都是每个方向的，凡是来源给出和的地方，我们把它减半。
 
-`systems_table` loads a table with one row per system, transcribed in
-November 2026 from the vendor's page that the row names. Every row is quoted
-except the last, the box, which is measured. The first three columns are our
-three numbers. The fourth, the rate of the network cards of one chip,
-belongs to the next subsection, and the power of a node or rack to the last
-section of this chapter.
+`systems_table` 加载一张每个系统一行的表，2026 年 11 月从该行点名的厂商页面转录。除最后一行这台机器是测得的以外，每一行都是引述的。前三列是我们的三个数字。第四列，一块芯片的网卡速率，属于下一小节，一个节点或机架的功率属于本章最后一节。
 
 ```{.python .input #networks-systems}
 %%tab pytorch
 d2l.show_table(systems[list(d2l.SYSTEMS_SHORT)], headers=d2l.SYSTEMS_SHORT)
 ```
 
-Read the table for two trends and not row by row. The first is in the nodes
-of eight chips. From the A100 node of the opening to the HGX H100 and the
-HGX B200 the rate per direction went from 300 to 450 to 900 GB/s and the
-memory of a domain from 0.32 to 0.64 to 1.44 TB, while the domain stayed at
-eight chips. (A server can hold eight cards and still be a smaller domain:
-the A100 cards with PCIe connectors in the second row are joined in pairs by
-NVLink bridges, which makes domains of two.)
+读这张表是为了两个趋势，而不是逐行。第一个在八块芯片的节点里。从开篇的 A100 节点到 HGX H100 和 HGX B200，每个方向的速率从 300 到 450 到 900 GB/s，一个域的内存从 0.32 到 0.64 到 1.44 TB，而域停在八块芯片。（一台服务器可以持有八张卡却仍是更小的域：第二行带 PCIe 连接器的 A100 卡由 NVLink 桥成对连接，做成两个的域。）
 
-The second trend is the rack. The two NVL72 racks put 72 GPUs on one fabric
-of NVLink switches, at the rate of the node or above it. AMD's Helios joins
-72 accelerators by UALink, an open standard for such links, carried over
-Ethernet switches, and the Trn3 UltraServer of AWS joins up to 144 chips
-through a switch of its own. The domain grew ninefold and its links did not
-get slower. The 1.13 TB of training state that needed four A100 nodes would
-occupy less than a tenth of the 13.4 TB of a GB200 NVL72, and no byte of
-that job would have to cross a network card.
+第二个趋势是机架。两个 NVL72 机架把 72 张 GPU 放在一张 NVLink 交换机织物上，速率等于或高于节点。AMD 的 Helios 用 UALink 连接 72 块加速器，那是这类链路的开放标准，经以太网交换机承载，AWS 的 Trn3 UltraServer 经它自己的交换机连接至多 144 块芯片。域增长了九倍，它的链路没有变慢。需要四个 A100 节点的 1.13 TB 训练状态，会占用一台 GB200 NVL72 的 13.4 TB 的不到十分之一，那项作业没有一个字节必须越过网卡。
 
-A blank cell means that the source does not state the number, and we did not
-guess one. The page of the Trn3 UltraServer gives no rate for its
-interconnect. AMD states a single figure for a whole Helios rack, 260 TB/s,
-which we divided by its 72 chips and halved like the NVLink figures. The row
-of UALink 1.0 is the specification itself, which allows 1,024 accelerators
-in a domain, and not a machine.
+空白单元格意味来源没有陈述那个数字，我们没有猜一个。Trn3 UltraServer 的页面没有给出它互连的速率。AMD 为一整台 Helios 机架陈述一个数字，260 TB/s，我们把它除以它的 72 块芯片，并像 NVLink 数字那样减半。UALink 1.0 那一行是规格本身，它允许一个域里 1,024 块加速器，不是一台机器。
 
-The TPU pod is built differently. No packet switch stands between its
-chips. Every chip has six links to its neighbors in a three-dimensional
-torus, which is assembled from cubes of $4 \times 4 \times 4$ chips. Optical
-circuit switches, which connect whole fibers and route no packets, join the
-cubes into a pod :cite:`Jouppi.Kurian.Li.ea.2023`. The generation in the
-table reaches 9,216 chips. A torus makes a very large domain out of short
-links, but most pairs of chips are not neighbors, and a message between
-distant chips passes through the chips in between.
+TPU pod 建得不同。它的芯片之间没有分组交换机。每一块芯片有六条链路到它在三维环面（torus）里的邻居，环面由 $4 \times 4 \times 4$ 芯片的立方体组装而成。光路交换机连接整根光纤、不路由分组，把立方体连成一个 pod :cite:`Jouppi.Kurian.Li.ea.2023`。表里的那一代到达 9,216 块芯片。环面用短链路做成一个很大的域，但大多数芯片对不是邻居，远处芯片之间的消息穿过中间的芯片。
 
-What, then, is the rate of a chip in a torus? A group of chips that lies
-along one axis reaches its neighbors over the two links of that axis, and
-this is the 200 GB/s of the table. A group that spans two or three axes uses
-their links at once. The number in the table is thus a convention, and a
-cautious one. We shall meet its consequences.
+那么，环面里一块芯片的速率是什么？沿一条轴躺着的一组芯片，经那条轴的两条链路到达它的邻居，这就是表里的 200 GB/s。跨越两条或三条轴的一组同时使用它们的链路。因此表里的数字是一种约定，并且是谨慎的一种。我们会遇见它的后果。
 
-The box closes the table with about 2.4 GB/s, which is the rate of a
-software path and not of a wire. It is the bus bandwidth of NCCL's
-all-reduce on all four cards, the rate per card at which the collective
-moves its bytes, measured in :numref:`sec_lm_server_paths`, where every byte
-between two cards is staged through host memory. It lies two orders of
-magnitude below the slowest NVLink of the table, and the calculator at the
-end of this section treats it like any other row.
+这台机器以大约 2.4 GB/s 结束这张表，那是软件路径的速率，不是线的。它是 NCCL 在全部四张卡上全归约（all-reduce）的总线带宽（bus bandwidth），集合通信（collective）每张卡搬动它的字节的速率，在 :numref:`sec_lm_server_paths` 测得，那里两张卡之间的每一个字节都经主机内存中转。它比表里最慢的 NVLink 低两个数量级，本节末尾的计算器把它当作任何其他行来对待。
 
-## Scale-Out Networks
+## 横向扩展网络（Scale-Out Networks）
 :label:`subsec_lm_hw_scaleout`
 
-Past the edge of a domain a system grows *out*: more nodes of the same kind,
-joined by network cards (NICs), cables and switches. This is the *scale-out
-network*. Training nodes carry one NIC per GPU. On the A100 node each is a
-port of 200 Gb/s, the 25 GB/s of the table. The H100 and B200 generation
-doubled the port to 400 Gb/s, and the newest racks carry several times that
-per chip. Compare the scale-out column of the table with the scale-up
-column. In every row that states both, a chip sends between 6 and 18 times
-faster into its domain than out of it.
+越过一个域的边缘，系统*向外*增长：更多同类节点，由网卡、线缆和交换机连起来。这就是*横向扩展网络*（scale-out network）。训练节点每张 GPU 带一张网卡。在 A100 节点上，每一张是 200 Gb/s 的端口，表里的 25 GB/s。H100 和 B200 一代把端口加倍到 400 Gb/s，最新的机架每块芯片承载那一倍的若干倍。把表的横向扩展列与纵向扩展列相比较。在陈述两者的每一行里，一块芯片向它的域内发送，比向域外快 6 到 18 倍。
 
-A fast port is of little use if every message has to pass through the
-operating system. The technique that avoids this is *remote direct memory
-access* (RDMA), which :numref:`subsec_lm_hw_p2p` met as a permission for a
-network card to read the memory of a GPU. The card of the sender places the
-bytes directly into the memory of the receiving process, and the kernel of
-neither machine handles them. RDMA is defined by what it removes, and what
-it removes can be measured on a single machine, as we shall see shortly.
+若每一条消息都必须经过操作系统，快端口用处不大。避开这一点的技术是*远程直接内存访问*（remote direct memory access, RDMA），:numref:`subsec_lm_hw_p2p` 把它遇见为网卡读取 GPU 内存的一项许可。发送者的卡把字节直接放进接收进程的内存，两台机器的内核都不处理它们。RDMA 由它去掉的东西来定义，它去掉的东西可以在单台机器上测量，正如我们稍后将看见。
 
-Two kinds of network offer RDMA. InfiniBand was built for supercomputers. A
-sender on an InfiniBand link transmits only when the receiver has announced
-free buffer space, so the network never drops a packet for lack of room.
-InfiniBand gives its generations letters: HDR is the port of 200 Gb/s on the
-A100 node and NDR the one of 400 Gb/s, and both names appear in the outputs
-below. RoCE, RDMA over Converged Ethernet, runs the same transport over
-Ethernet, which does drop packets when a buffer overflows and has to be
-configured so that it does not. For the practitioner the difference shows
-up there: a first bandwidth test on RoCE that fails or crawls is more often
-a matter of settings than of a broken cable.
+两类网络提供 RDMA。InfiniBand 为超级计算机而建。InfiniBand 链路上的发送者只在接收者宣布有空闲缓冲空间时才发送，因此网络从不因没有地方而丢掉一个分组。InfiniBand 给它的各代字母：HDR 是 A100 节点上 200 Gb/s 的端口，NDR 是 400 Gb/s 的那一个，两个名字都出现在下面的输出里。RoCE，即融合以太网上的 RDMA，在以太网上跑同样的传输，以太网在缓冲区溢出时会丢掉分组，必须被配置成它不这样做。对实践者，差别在那里显现：RoCE 上第一次失败或爬行的带宽（bandwidth）测试，更常常是设置的问题，而不是坏线缆。
 
-What does one message between two nodes cost? Follow $S$ bytes from a GPU in
-one node to a GPU in another. They pass through software and a NIC at each
-end, through every switch on the path and along the cables, and the bytes
-themselves need $S / \beta$ to pass a port of bandwidth $\beta$. The cable
-is the term to forget: light in a fiber needs 5 ns per meter, so thirty
-meters of cable cost 150 ns. The term $S / \beta$ is the one to remember for
-large messages. A mebibyte at 25 GB/s takes 42 µs, and a gradient is many
-thousands of mebibytes. Software, NICs and switches add up to a fixed cost
-that decides small messages. This is the line $\alpha + S / \beta$
-that :numref:`sec_lm_server_paths` fitted to the links of a server, with the
-latency $\alpha$ taken apart into its sources.
+两个节点之间的一条消息要花多少？跟随 $S$ 字节从一个节点的 GPU 到另一个节点的 GPU。它们穿过两端的软件和网卡，穿过路径上的每一座交换机，并沿线缆，字节本身需要 $S / \beta$ 才能通过带宽 $\beta$ 的端口。线缆是该忘掉的那一项：光纤里的光每米需要 5 ns，因此三十米线缆花费 150 ns。$S / \beta$ 这一项是大消息该记住的。在 25 GB/s 上，一兆字节（mebibyte）要 42 µs，一份梯度是许多千个兆字节。软件、网卡和交换机加起来是一项固定代价，它决定小消息。这就是 :numref:`sec_lm_server_paths` 拟合到一台服务器链路的那条线 $\alpha + S / \beta$，延迟（latency）$\alpha$ 被拆成它的来源。
 
-### Fat Trees
+### 胖树（Fat Trees）
 :label:`subsec_lm_hw_fat_tree`
 
-How are thousands of NICs wired together? A switch has a fixed number of
-ports, its *radix*, and one switch of radix $r$ joins $r$ endpoints. To join
-more we need several switches, and we want two things from their
-arrangement: a short path between any two endpoints, and enough parallel
-paths that the upper part of the network is no narrower than the lower. Let
-us build the smallest arrangement that has both.
+数千张网卡如何布线？一座交换机有固定数目的端口，它的*基数*（radix），基数 $r$ 的一座交换机连接 $r$ 个端点。要连接更多，我们需要若干座交换机，我们从它们的布置要两样东西：任何两个端点之间的短路径，以及足够多的并行路径，使网络的上部不比下部更窄。让我们建造同时有两者的最小布置。
 
-Take two kinds of switch, all of radix $r$. *Leaf* switches hold the
-endpoints, and *spine* switches join the leaves. A leaf divides its ports
-into $r_\downarrow$ that face down to endpoints and $r_\uparrow$ that face
-up, one to each spine. There are thus $r_\uparrow$ spines. Every spine
-spends one port on each leaf, so there are $r$ leaves and $r\, r_\downarrow$
-endpoints. If a leaf has as many ports up as down,
-$r_\uparrow = r_\downarrow = r/2$, then every byte that enters it from below
-can leave it above, and the network joins $r^2/2$ endpoints with
-$r + r/2 = 3r/2$ switches. For $r = 64$ these are 2,048 endpoints on 96
-switches. Two endpoints on the same leaf are one switch apart. Two on
-different leaves are three switches apart and have $r/2$ paths to choose
-from, one through each spine.
+取两类交换机，全部基数 $r$。*叶*（leaf）交换机持有端点，*脊*（spine）交换机连接叶。一片叶把它的端口分成 $r_\downarrow$ 个朝下到端点，以及 $r_\uparrow$ 个朝上，每一个到一座脊。因此有 $r_\uparrow$ 座脊。每一座脊在每一片叶上花一个端口，因此有 $r$ 片叶和 $r\, r_\downarrow$ 个端点。若一片叶朝上的端口与朝下的一样多，$r_\uparrow = r_\downarrow = r/2$，那么从下面进入它的每一个字节都可以从上面离开，网络用 $r + r/2 = 3r/2$ 座交换机连接 $r^2/2$ 个端点。对 $r = 64$，这是 96 座交换机上的 2,048 个端点。同一片叶上的两个端点相隔一座交换机。不同叶上的两个相隔三座交换机，并有 $r/2$ 条路径可选，每一座脊一条。
 
-This is a *fat tree* :cite:`Leiserson.1985`: a tree whose branches grow
-thicker toward the root, as those of a real tree do, so that the top is no
-bottleneck. Built from identical
-switches :cite:`Al-Fares.Loukissas.Vahdat.2008`, it gets its thick branches
-from many thin uplinks in parallel. A third tier of switches repeats the
-step and reaches $r^3/4$ endpoints with $5r^2/4$ switches, which is 65,536
-and 5,120 at radix 64.
+这就是*胖树*（fat tree） :cite:`Leiserson.1985`：枝向根变粗的树，正如真树那样，使顶端不是瓶颈。由相同的交换机建成 :cite:`Al-Fares.Loukissas.Vahdat.2008`，它的粗枝来自许多并行的细上行链路（uplink）。第三层交换机重复这一步，用 $5r^2/4$ 座交换机到达 $r^3/4$ 个端点，在基数 64 时是 65,536 和 5,120。
 
-Uplinks are the expensive part, since each one occupies a port of a spine
-and a long cable. A designer who wants more endpoints per switch gives a
-leaf more ports down than up. The ratio $o = r_\downarrow / r_\uparrow$ is
-the *oversubscription* of the leaf. The saving has a cost that is easy to
-state. When all $r_\downarrow$ endpoints of one leaf send to other leaves at
-once, they share $r_\uparrow$ uplinks, and each endpoint gets
-$\beta\, r_\uparrow / r_\downarrow = \beta / o$ of its port's $\beta$.
-Traffic between two endpoints of the same leaf never touches an uplink and
-keeps the full rate. Oversubscription is therefore invisible to a job whose
-nodes share a leaf, and it takes effect the moment a job spans two. It is
-worth asking the scheduler where one's nodes are.
+上行链路是昂贵的部分，因为每一条占用一座脊的一个端口和一根长线缆。想要每座交换机更多端点的设计者，给一片叶朝下的端口多于朝上的。比 $o = r_\downarrow / r_\uparrow$ 是叶的*超额订阅*（oversubscription）。节省有一项容易陈述的代价。当一片叶的全部 $r_\downarrow$ 个端点同时向其他叶发送时，它们共享 $r_\uparrow$ 条上行链路，每一个端点得到它端口的 $\beta$ 的 $\beta\, r_\uparrow / r_\downarrow = \beta / o$。同一片叶两个端点之间的流量从不触及上行链路，并保持满速率。因此超额订阅对节点共享一片叶的作业是看不见的，作业跨越两片叶的那一刻它就生效。值得问调度器自己的节点在哪里。
 
-Oversubscription is the designed way of losing bandwidth between leaves.
-There is an undesigned one as well, and one paragraph has to do here for a
-topic that fills conferences. The traffic of a training job consists of few
-flows, each of them large, and all of them start at the same moment, when a
-step reaches its collective. A leaf that assigns each flow to one of its
-uplinks by a hash balances well the thousands of small flows that Ethernet
-networks were tuned for. With a handful of large ones, two may land on the
-same uplink while the uplink beside it idles. The published accounts of
-large training
-clusters :cite:`Gangidi.Miao.Zheng.ea.2024,Qian.Xi.Cao.ea.2024,Jiang.Lin.Zhong.ea.2024,Grattafiori.Dubey.Jauhri.ea.2024`
-are in good part about this: how to route few large flows over many paths,
-and what to do when queues build up all the same. For our purposes their
-subject shows up as a $\beta$ between leaves that falls below the rate of
-the port, and varies from run to run, whenever a job shares uplinks with its
-neighbors.
+超额订阅是叶之间失去带宽的有设计的方式。还有一种没有设计的，一段话在这里必须对付一个填满会议的题目。训练作业的流量由少数流组成，每一条都很大，并且全部在同一时刻开始，当一步到达它的集合通信时。按哈希把每一条流分到它的一条上行链路的叶，很好地平衡以太网网络为之调过的数千条小流。只有一把大流时，两条可能落在同一条上行链路上，旁边的上行链路闲着。大型训练集群的已发表记述 :cite:`Gangidi.Miao.Zheng.ea.2024,Qian.Xi.Cao.ea.2024,Jiang.Lin.Zhong.ea.2024,Grattafiori.Dubey.Jauhri.ea.2024` 很大一部分是关于这一点：如何把少数大流路由到许多路径上，以及队列仍然堆积时做什么。就我们的目的，它们的题目显现为叶之间的一个 $\beta$，低于端口的速率，并且从一次运行到下一次变化，每当一项作业与它的邻居共享上行链路时。
 
-Training clusters add one idea to the construction, and it comes from the
-node having eight NICs. The eight are not plugged into the same leaf. Nodes
-are wired in *groups* that share a set of eight leaves, and NIC $i$ of every
-node in a group goes to leaf $i$ of the group. All NICs with the same index,
-together with their switches, form a *rail*. GPU 3 of one node then reaches
-GPU 3 of every other node of its group through a single switch, and a
-collective that pairs GPUs of equal index inside a group never touches an
-uplink. Neither oversubscription nor a collision of flows can reach it.
-Rails change none of the counts above: the endpoints are NICs, and the
-number of nodes is the number of endpoints divided by eight.
+训练集群给这个构造加上一个想法，它来自节点有八张网卡。八张没有插进同一片叶。节点按*组*布线，组共享一套八片叶，一组里每一个节点的网卡 $i$ 去该组的叶 $i$。同样编号的全部网卡，连同它们的交换机，形成一条*导轨*（rail）。一个节点的 GPU 3 于是经单独一座交换机到达它组里每一个其他节点的 GPU 3，在一组内部配对相同编号 GPU 的集合通信从不触及上行链路。超额订阅和流的碰撞都到不了它。导轨不改变上面的任何计数：端点是网卡，节点数是端点数除以八。
 
-One can go a step further and leave out the connections between different
-rails altogether. A message from GPU 3 of one node to GPU 5 of another then
-first moves to GPU 5 of its own node over NVLink and travels on rail 5 from
-there. Such a *rail-only* network lets the scale-up domain do part of its
-switching and saves a large part of the
-switches :cite:`Wang.Ghobadi.Shakeri.ea.2023`. Here the two networks are
-designed as one.
+还可以再进一步，把不同导轨之间的连接全部省掉。一个节点的 GPU 3 到另一个节点的 GPU 5 的消息，于是先经 NVLink 移到它自己节点的 GPU 5，再从那里在导轨 5 上旅行。这样一种*仅导轨*（rail-only）网络让纵向扩展域做它的一部分交换，并省下交换机的一大部分 :cite:`Wang.Ghobadi.Shakeri.ea.2023`。这里两张网络被设计成一张。
 
-<!-- Figure slot: fig_lm_hw_two_networks: a rack of scale-up domains whose NICs join, rail by rail, the leaf switches of a leaf-spine network -->
+<!-- 图位：fig_lm_hw_two_networks：一架纵向扩展域的机架，其网卡按导轨接到叶–脊网络的叶交换机 -->
 
-<!-- Figure slot: fig_lm_hw_fat_tree: a two-tier fat tree without and with oversubscription, and a rail-only variant without links between rails -->
+<!-- 图位：fig_lm_hw_fat_tree：没有和有超额订阅的两层胖树，以及没有导轨之间链路的仅导轨变体 -->
 
-`fat_tree` builds such a network as a graph, with endpoints and switches as
-vertices and cables as edges, and counts what it has built. Its branch for
-three tiers is used in an exercise.
+`fat_tree` 把这样一张网络建成一张图，端点和交换机作为顶点、线缆作为边，并数它所建成的东西。它的三层分支用在一道练习里。
 
 ```{.python .input #networks-fat-tree-def}
 %%tab pytorch
@@ -313,12 +135,7 @@ def fat_tree(radix, tiers, oversub=1.0, rails=1):  #@save
                 edge_switches=edge, attach=attach)
 ```
 
-The next cell checks the two counts and the bandwidth across leaves. The
-check of the bandwidth does not use the formula. `cross_leaf_flow` computes
-the maximum flow from the endpoints of one leaf to all the others when every
-cable carries $\beta$ in each direction. We take $r = 64$, ports of 400 Gb/s
-and eight rails, and expect 2,048 endpoints with a full $\beta$ each, and
-half of $\beta$ at $o = 2$.
+下一个单元格核对两个计数以及跨叶的带宽。带宽的核对不用公式。`cross_leaf_flow` 在每一根线缆每个方向承载 $\beta$ 时，计算从一片叶的端点到所有其他端点的最大流。我们取 $r = 64$、400 Gb/s 的端口和八条导轨，预期 2,048 个端点各自有满的 $\beta$，以及 $o = 2$ 时 $\beta$ 的一半。
 
 ```{.python .input #networks-fat-tree}
 %%tab pytorch
@@ -335,47 +152,16 @@ for o in (1.0, 2.0):
         assert (ft['endpoints'], ft['switches']) == (r**2 // 2, 3 * r // 2)
 ```
 
-Without oversubscription the cell counts 2,048 endpoints, which are 256
-nodes with eight NICs each, on 96 switches, and the maximum flow gives every
-endpoint its full $\beta$ across leaves. At $o = 2$ a leaf has 42 ports down
-and 21 up; the output prints $r_\uparrow / r_\downarrow$ as `u/d`. The
-network then joins 2,688 endpoints with 85 switches, a third more endpoints
-on eleven switches fewer, and each endpoint gets half of $\beta$ when its
-whole leaf sends across. Both agreements are exact, and they had to be: the
-cell checks our counting, not nature. The topology of a network can be
-verified on paper. The latency of a message cannot.
+没有超额订阅时，单元格数出 2,048 个端点，即 256 个各八张网卡的节点，在 96 座交换机上，最大流给每一个端点跨叶它的满 $\beta$。在 $o = 2$，一片叶有 42 个朝下端口和 21 个朝上；输出把 $r_\uparrow / r_\downarrow$ 印成 `u/d`。网络于是用 85 座交换机连接 2,688 个端点，端点多三分之一、交换机少十一座，当它的整片叶向外发送时，每一个端点得到 $\beta$ 的一半。两处一致都是精确的，它们必须如此：单元格核对我们的计数，不是自然。网络的拓扑可以在纸上核实。一条消息的延迟不能。
 
-### The Software Floor
+### 软件下限（The Software Floor）
 :label:`subsec_lm_hw_software_floor`
 
-A measurement of a scale-out link needs two nodes, and the box is one. What
-a single machine can measure is the software through which a message passes
-before it reaches a wire. This is worth doing for two reasons. The cost of
-that software is a floor under the latency $\alpha$ that no cable and no
-switch can lower. And it shows what RDMA is for. Nothing in this subsection
-is a measurement of a data-center network.
+横向扩展链路的测量需要两个节点，这台机器是一个。单台机器能测量的，是一条消息在到达线之前所穿过的软件。这样做值得，有两个理由。那个软件的代价是延迟 $\alpha$ 下面的一个底，没有线缆和交换机可以降低它。并且它显示 RDMA 是为了什么。本小节没有任何东西是对数据中心网络的测量。
 
-We time three things, each on top of the one before. The first is the
-operating system's path with no library on top: two Python processes pass a
-message back and forth over a TCP socket on the loopback interface, which is
-the kernel's network path with no card behind it. The second is gloo, the
-collective library that PyTorch uses for tensors on CPUs, running an
-all-reduce among two and among four processes, its *ranks*, over the same
-loopback path. The third is NCCL on two cards of the box. Left alone, NCCL
-uses shared memory there (:numref:`sec_lm_server_paths`). The four
-environment variables in the call further below switch off its peer-to-peer,
-shared-memory and InfiniBand transports and bind its sockets to the loopback
-interface.
+我们给三样东西计时，每一件叠在前一件之上。第一件是操作系统没有库在上面的路径：两个 Python 进程在环回接口上经 TCP 套接字来回传一条消息，那是内核没有卡在后面的网络路径。第二件是 gloo，PyTorch 对 CPU 上张量所用的集合通信库，在两个和四个进程、它的*秩*（rank）之间，经同样的环回路径跑一次全归约。第三件是这台机器两张卡上的 NCCL。自行其是时，NCCL 在那里使用共享内存（:numref:`sec_lm_server_paths`）。再往下调用里的四个环境变量关掉它的对等、共享内存和 InfiniBand 传输，并把它的套接字绑到环回接口。
 
-Every sweep runs over message sizes and is fitted as
-in :numref:`sec_lm_server_paths`: the latency $\alpha$ from the messages of
-up to 64 KiB, the bandwidth $\beta$ from those of 4 MiB and more. As
-everywhere in this chapter, a cell shows a recorded run on the box and
-repeats a few points on your machine as a live check, which tells you
-whether your machine resembles ours (:numref:`subsec_lm_hw_measure`). The
-brackets are 95% intervals over the three processes of the recorded run. For
-a round trip through the kernel without a wire, tens of microseconds would
-be a fair guess. What the libraries add is the open question.
+每一次扫描在消息尺寸上跑，并按 :numref:`sec_lm_server_paths` 拟合：延迟 $\alpha$ 来自至多 64 KiB 的消息，带宽 $\beta$ 来自 4 MiB 及以上的。正如本章各处，单元格展示这台机器上的一次记录运行，并在你的机器上重复几个点作为现场核对，它告诉你你的机器是否像我们的（:numref:`subsec_lm_hw_measure`）。括号是记录运行三个进程上的 95% 区间。对经内核、没有线的一次往返，几十微秒会是一个公平的猜测。库加上什么，是开放的问题。
 
 ```{.python .input #networks-gloo-floor}
 %%tab pytorch
@@ -383,18 +169,9 @@ tcp = d2l.loopback_sweep(backend='tcp', ranks=(2,), max_bytes=2**24)
 floor = d2l.loopback_sweep(backend='gloo', ranks=(2, 4), max_bytes=2**24)
 ```
 
-The kernel's path, driven from Python, takes about 40 µs for a round trip,
-20 µs for each direction. The gloo all-reduce takes 340 µs on two ranks and
-1.1 ms on four. A ring all-reduce on $k$ ranks runs $2(k-1)$ steps one after
-the other (:numref:`subsec_mg-ring`), two steps on two ranks and six on
-four, so gloo spends 170 to 190 µs per step. Its latency grows with the
-number of steps, and each step costs eight to nine times what the kernel
-needs to pass a message one way. The larger part of gloo's latency is gloo.
+内核的路径，从 Python 驱动，一次往返大约要 40 µs，每个方向 20 µs。gloo 的全归约在两个秩上要 340 µs，在四个上要 1.1 ms。$k$ 个秩上的环形全归约前后相接跑 $2(k-1)$ 步（:numref:`subsec_mg-ring`），两个秩上两步、四个上六步，因此 gloo 每步花费 170 到 190 µs。它的延迟随步数增长，每一步花费内核单向传一条消息所需的八到九倍。gloo 延迟的较大部分是 gloo。
 
-One warning for readers who repeat this on their own machine. Our harness
-pins every gloo rank to a physical core of its own. Left to the placement of
-the operating system, the same sweep on the box gave about twice these
-latencies. Pin first, then measure.
+给在自己机器上重复这一点的读者一句警告。我们的测量程序把每一个 gloo 秩钉到它自己的一个物理核上。留给操作系统的放置，这台机器上同样的扫描给出大约两倍这些延迟。先钉，再测量。
 
 ```{.python .input #networks-nccl-socket}
 %%tab pytorch
@@ -404,18 +181,9 @@ sock = d2l.loopback_sweep(
         'NCCL_SOCKET_IFNAME=lo')
 ```
 
-NCCL needs about 120 µs for an all-reduce over sockets on two cards, 60 µs
-per step. Its $\beta$ of 1.6 GB/s is that of NCCL's default socket settings,
-which we did not tune, since the subject here is $\alpha$.
+NCCL 在两张卡上经套接字的一次全归约大约需要 120 µs，每步 60 µs。它 1.6 GB/s 的 $\beta$ 是 NCCL 默认套接字设置的，我们没有调它，因为这里的题目是 $\alpha$。
 
-Let us put the transports side by side. `transport_ladder` adds the box's
-shared-memory path from :numref:`sec_lm_server_paths` and two quoted rows:
-the round trip of an RDMA write on an InfiniBand port of 400 Gb/s, and one
-hop over NVLink. The latencies of the first column are not all of one kind,
-and the column `alpha of` says what each one is: a whole all-reduce, a round
-trip, or a single hop. The column `per msg` puts them on one scale, the time
-of one message in one direction, which is an all-reduce's $\alpha$ divided
-by its ring steps, or half a round trip.
+让我们把传输并排放在一起。`transport_ladder` 加上 :numref:`sec_lm_server_paths` 这台机器的共享内存路径，以及两行引述：400 Gb/s InfiniBand 端口上一次 RDMA 写的往返，以及经 NVLink 的一跳。第一列的延迟并不全是一类，列 `alpha of` 说出每一个是什么：一整次全归约、一次往返，或单独一跳。列 `per msg` 把它们放在一个尺度上，一条消息一个方向的时间，那是一次全归约的 $\alpha$ 除以它的环步数，或往返的一半。
 
 ```{.python .input #networks-floor-compare}
 %%tab pytorch
@@ -426,68 +194,28 @@ rdma = quoted.set_index('transport').alpha_us['RDMA, one NDR port']
 assert (ladder[ladder.source == 'measured'].alpha_us > rdma).all()  # N2
 ```
 
-The column `per msg` has three entries that we have not met. One NVLink hop
-is quoted at 1.5 µs and one RDMA message at 2.5 µs, and NCCL's shared-memory
-path on the box needs 5.5 µs per step, about 30 µs for an all-reduce on four
-cards. The other rows are the ones that we have just read. Every transport
-that we measured is slower than the quoted RDMA figure, although none of
-them had a wire to cross.
+列 `per msg` 有三项我们尚未遇见。一跳 NVLink 被引述为 1.5 µs，一条 RDMA 消息 2.5 µs，这台机器上 NCCL 的共享内存路径每步需要 5.5 µs，四张卡上一次全归约大约 30 µs。其他行是我们刚刚读过的那些。我们测量的每一种传输都慢于引述的 RDMA 数字，尽管它们没有一条有线要越过。
 
-The kernel's path costs about eight times as much as an RDMA message. This
-is the case for RDMA in two rows of a table: its gain is the software that
-it removes. A collective library, for its part, adds a cost per step of its
-own, which can exceed that of the transport several times over. The latency
-of a bare RDMA write, which is what a network test reports, is therefore not
-the latency of a collective. The measured bandwidths, between 1.4 and 5.2
-GB/s, are rates of copying within one machine and say nothing about a wire.
-The quoted rows show what a wire carries. As for the latencies, a hundred
-microseconds are nothing to a gradient of gigabytes and a great deal to the
-activations of a single token.
+内核的路径花费大约是一条 RDMA 消息的八倍。这就是表里两行里 RDMA 的理由：它的增益是它去掉的软件。就集合通信库而言，它加上每步它自己的代价，可以超过传输的若干倍。一次裸 RDMA 写的延迟，网络测试所报告的，因此不是一次集合通信的延迟。测得的带宽，在 1.4 到 5.2 GB/s 之间，是一台机器内部复制的速率，对线什么也不说。引述的行显示线承载什么。至于延迟，一百微秒对吉字节的梯度什么也不是，对单个词元的激活却很多。
 
-## Placement of the Parallel Axes
+## 并行轴的放置（Placement of the Parallel Axes）
 :label:`subsec_lm_hw_layout`
 
-We can now return to the question of the opening. A model is split over
-chips along several *axes*, and a large job uses several at once. Data
-parallelism copies the model to $k$ groups of chips, gives each a share of
-the batch and sums the gradients once per step. Pipeline parallelism cuts
-the stack of layers into $p$ stages on different chips. Tensor parallelism
-splits every weight matrix over $t$ chips (:numref:`subsec_mg-splitting`).
-Expert parallelism, for a mixture of experts (:numref:`sec_moe`), places the
-experts on $e$ chips and sends every token to the chips that hold its
-experts. The numbers $t$, $e$, $p$ and $k$ are the *degrees* of the axes.
+我们现在可以回到开篇的问题。一个模型沿若干*轴*（axis）分到芯片上，大作业同时使用若干条。数据并行（data parallelism）把模型复制到 $k$ 组芯片，给每一组批量（batch）的一份，并每步把梯度加一次。流水线并行（pipeline parallelism）把层的堆切成 $p$ 个阶段，在不同芯片上。张量并行（tensor parallelism）把每一个权重矩阵分到 $t$ 块芯片上（:numref:`subsec_mg-splitting`）。专家并行（expert parallelism），对混合专家（mixture of experts）（:numref:`sec_moe`），把专家放在 $e$ 块芯片上，并把每一个词元（token）送到持有它的专家的那些芯片。数字 $t$、$e$、$p$ 和 $k$ 是各轴的*度数*（degree）。
 
-Every axis exchanges bytes, and every axis could in principle use either
-network. To decide, we compute one number for each axis and link,
-the *communication-to-compute ratio* $\rho$: the time that a chip spends
-sending, divided by the time that it spends on arithmetic. At $\rho = 0.1$,
-a step in which nothing overlaps takes 10% longer than its arithmetic.
+每一条轴都交换字节，每一条轴原则上都可以使用任何一张网络。要决定，我们为每一条轴和每一条链路计算一个数字，*通信对计算比*（communication-to-compute ratio）$\rho$：一块芯片花在发送上的时间，除以它花在算术上的时间。在 $\rho = 0.1$，什么也不重叠的一步比它的算术长 10%。
 
-### Tensor Parallelism on a Link
+### 一条链路上的张量并行（Tensor Parallelism on a Link）
 
-We start with tensor parallelism. It is the easiest axis to count, and one
-of the two that talk inside every layer.
+我们从张量并行开始。它是最容易计数的轴，也是在每一层内部交谈的两条之一。
 
-Under tensor parallelism of degree $t$, each of $t$ chips holds a slice of
-every weight matrix of a layer and computes its part of the layer's output
-for every token. The parts must be added before the next layer can use them.
-This takes one all-reduce after the attention block and one after the MLP in
-the forward pass, and two more in the backward
-pass :cite:`Shoeybi.Patwary.Puri.ea.2019`. The count has five steps.
+在度数 $t$ 的张量并行下，$t$ 块芯片各自持有一层每一个权重矩阵的一片，并对每一个词元计算该层输出的它那一部分。各部分必须在下一层能使用它们之前被加起来。这在前向传播里注意力块之后要一次全归约、MLP 之后一次，反向传播里再两次 :cite:`Shoeybi.Patwary.Puri.ea.2019`。计数有五步。
 
-1. *The message.* For one token, the output of a layer has $d$ elements,
-   where $d$ is the width of the model, of $b_\textrm{el}$ bytes each.
-1. *The bytes sent.* In a ring all-reduce every chip sends $2(t-1)/t$ times
-   the message (:numref:`subsec_mg-ring`). Four all-reduces send
-   $8\,\frac{t-1}{t}\, d\, b_\textrm{el}$ bytes per chip, token and layer.
-1. *The time to send them.* A link that carries $\beta$ bytes per second in
-   one direction needs these bytes divided by $\beta$.
-1. *The arithmetic.* Training costs 6 FLOPs per token for every parameter of
-   a weight matrix (:numref:`sec_scaling-laws`). A layer with
-   $N_\textrm{layer}$ such parameters costs $6 N_\textrm{layer}$ FLOPs per
-   token. Each chip does $1/t$ of them, at the rate $P_\textrm{eff}$ that it
-   achieves in training.
-1. *The ratio.* We divide the time of step 3 by the time of step 4:
+1. *消息。* 对一个词元，一层的输出有 $d$ 个元素，其中 $d$ 是模型的宽度，每个 $b_\textrm{el}$ 字节。
+1. *发送的字节。* 在环形全归约里，每一块芯片发送消息的 $2(t-1)/t$ 倍（:numref:`subsec_mg-ring`）。四次全归约每芯片、每词元、每层发送 $8\,\frac{t-1}{t}\, d\, b_\textrm{el}$ 字节。
+1. *发送它们的时间。* 一个方向承载 $\beta$ 字节每秒的链路，需要这些字节除以 $\beta$。
+1. *算术。* 训练对权重矩阵的每一个参数，每个词元花费 6 次 FLOP（:numref:`sec_scaling-laws`）。有 $N_\textrm{layer}$ 个这样参数的一层，每个词元花费 $6 N_\textrm{layer}$ 次 FLOP。每一块芯片做其中的 $1/t$，以它在训练中达到的速率 $P_\textrm{eff}$。
+1. *比。* 我们把第 3 步的时间除以第 4 步的时间：
 
 $$
 \rho_\textrm{tp} \;=\; \frac{8\,\frac{t-1}{t}\, d\, b_\textrm{el} \,/\, \beta}{6 N_\textrm{layer} \,/\, (t\, P_\textrm{eff})}
@@ -496,84 +224,27 @@ $$
 $$
 :eqlabel:`eq_lm_hw_rho_tp`
 
-The number of tokens has cancelled: no batch size makes tensor parallelism
-cheaper. Three factors are left. The first, $t - 1$, grows with the degree,
-because every added chip shrinks each chip's share of the arithmetic while
-the bytes that it sends stay nearly the same. The second compares the bytes
-of an activation with the parameters of a layer. Since $N_\textrm{layer}$
-grows as $d^2$, this factor falls as $1/d$: a wide model is easier to split
-than a narrow one. The third, $R_\textrm{link}$, is the ridge point
-$P / \beta$ of :numref:`sec_perf_model`, there written $I^*$, with a link in
-the place of the memory. It counts the FLOPs that the chip could have done
-while the link moved one byte. :numref:`subsec_lm_hw_offload` computed it
-for the link between a GPU and host memory, where it decided which state
-may leave the card. Here it decides which chips may share a matrix.
+词元数已经消掉：没有批量大小使张量并行更便宜。剩下三个因子。第一个，$t - 1$，随度数增长，因为每一块加上的芯片缩小每一块芯片算术的份额，而它发送的字节几乎保持不变。第二个把一个激活的字节与一层的参数相比较。因为 $N_\textrm{layer}$ 按 $d^2$ 增长，这个因子按 $1/d$ 下降：宽模型比窄模型更容易拆。第三个，$R_\textrm{link}$，是 :numref:`sec_perf_model` 的脊点（ridge point）$P / \beta$，那里写成 $I^*$，链路代替内存。它数链路搬动一个字节时芯片本可以做的 FLOP。:numref:`subsec_lm_hw_offload` 为 GPU 与主机内存之间的链路计算过它，那里它决定哪些状态可以离开卡。这里它决定哪些芯片可以共享一个矩阵。
 
-Before we put in numbers, a word on $P_\textrm{eff}$. It is the rate that
-the chip achieves over a training step and not the peak of its datasheet,
-because a chip that computes more slowly leaves its links more time.
-(:numref:`subsec_lm_hw_calibrate` used the same letter for the best single
-product of a measured card. The average over a step is lower.) For a
-cluster that we have not run we do not know it. We assume 0.4 of the dense
-bf16 peak throughout. Such a fraction is a model FLOPs utilization (MFU),
-and 0.4 is about what the report on Llama 3 gives for its largest
-runs :cite:`Grattafiori.Dubey.Jauhri.ea.2024`. At the peak itself every
-ratio of this section would be 2.5 times higher.
+在我们代入数字之前，关于 $P_\textrm{eff}$ 的一句话。它是芯片在一个训练步上达到的速率，不是它规格表的峰值，因为算得更慢的芯片给它的链路更多时间。（:numref:`subsec_lm_hw_calibrate` 对一张测得卡最好的单次乘积用过同一个字母。一个步上的平均更低。）对我们没有跑过的集群，我们不知道它。我们全程假定稠密 bf16 峰值的 0.4。这样一个份额是模型浮点运算利用率（model FLOPs utilization, MFU），0.4 大约是 Llama 3 的报告为它最大的运行所给的 :cite:`Grattafiori.Dubey.Jauhri.ea.2024`。在峰值本身，本节每一个比都会高 2.5 倍。
 
-Now the smallest case. One layer of Qwen3-8B has $d = 4{,}096$ and
-$N_\textrm{layer} = 193$ million parameters, 42 million in its attention
-projections and 151 million in its MLP, and its activations are in bf16, so
-$b_\textrm{el} = 2$. An A100 at 0.4 of its 312 TFLOP/s delivers just under
-125 TFLOP/s, and NVLink carries 300 GB/s per direction, so
-$R_\textrm{link} = 416$ FLOP per byte. For $t = 8$,
+现在是最小的情形。Qwen3-8B 的一层有 $d = 4{,}096$ 和 $N_\textrm{layer} = 1.93$ 亿参数，注意力投影里 4,200 万、MLP 里 1.51 亿，它的激活是 bf16，因此 $b_\textrm{el} = 2$。一张 A100 在它 312 TFLOP/s 的 0.4 交出略低于 125 TFLOP/s，NVLink 每个方向承载 300 GB/s，因此 $R_\textrm{link} = 416$ FLOP 每字节。对 $t = 8$，
 
 $$
 \rho_\textrm{tp} \;=\; \frac{4}{3} \cdot 7 \cdot \frac{4{,}096 \cdot 2}{1.93 \cdot 10^{8}} \cdot 416 \;\approx\; 0.16.
 $$
 
-Eight A100s that share every matrix over NVLink spend a sixth as much time
-sending as computing. The same eight chips in eight different nodes would
-talk through NICs that are 12 times slower, and the ratio would be 2: two
-seconds of waiting for every second of arithmetic.
+经 NVLink 共享每一个矩阵的八张 A100，花在发送上的时间是花在计算上的六分之一。同样八块芯片在八个不同节点里，会经慢 12 倍的网卡交谈，比会是 2：每秒算术两秒等待。
 
-One term is missing from this count: the latency $\alpha$ that we took such
-trouble to measure on the box. In training it may be dropped. The
-message of an all-reduce is the activation of every token that the chips
-have in hand, and a single sequence of 4,096 tokens of this model already
-makes 32 MiB. A port of 25 GB/s needs more than a millisecond to pass them
-and NVLink a twelfth of that, against quoted latencies of a few microseconds
-per message. In decoding it is the other way round. A step sends the
-activations of a few tokens, some kilobytes. The term $S / \beta$ vanishes,
-and the software floor is all that is left. That no batch size makes tensor
-parallelism cheaper is thus a statement about bytes: once the latency
-counts, a small batch makes it more expensive.
+这个计数缺一项：我们在这台机器上费那么大劲测量的延迟 $\alpha$。在训练里它可以丢掉。一次全归约的消息是芯片手里每一个词元的激活，这个模型一条 4,096 个词元的序列已经做成 32 MiB。25 GB/s 的端口需要多于一毫秒才能通过它们，NVLink 要那一时间的十二分之一，对照每条消息几微秒的引述延迟。在解码里正好相反。一步发送几个词元的激活，若干千字节。$S / \beta$ 这一项消失，软件下限是剩下的全部。没有批量大小使张量并行更便宜，因此是关于字节的一句话：一旦延迟算数，小批量使它更贵。
 
-### The Other Three Axes
+### 另外三条轴（The Other Three Axes）
 
-The other three ratios follow in the same way, and a sentence or two each
-will do here; an exercise asks for the details.
+另外三个比以同样方式得出，这里各一两句就够；一道练习要细节。
 
-Expert parallelism of degree $e$ sends each token to its experts and
-collects the results, forward and backward. These are four all-to-all
-exchanges per layer, in which every chip sends a different piece to every
-other (:numref:`tab_collectives`). A token travels as $d\, b_\textrm{el}$
-bytes to each of its $K$ experts, and a fraction $1 - 1/e$ of the experts
-sit on another chip. The arithmetic to set against these bytes is that of
-the experts. An expert of inner width $d_\textrm{ff}$ has
-$3\, d\, d_\textrm{ff}$ parameters, and at six FLOPs for each parameter of
-each of the $K$ experts a token costs $18\, K d\, d_\textrm{ff}$ FLOPs. The
-count gives every chip the full rate of its link during an all-to-all, which
-is true of a switch and not of a tree or a torus
-(:numref:`sec_lm_server_paths`).
+度数 $e$ 的专家并行把每一个词元送到它的专家并收集结果，前向和反向。这些是每一层四次全到全（all-to-all）交换，其中每一块芯片向每一块其他芯片发送不同的一片（:numref:`tab_collectives`）。一个词元作为 $d\, b_\textrm{el}$ 字节旅行到它的 $K$ 个专家各自，专家的 $1 - 1/e$ 份额坐在另一块芯片上。要对照这些字节的算术是专家的。内宽 $d_\textrm{ff}$ 的专家有 $3\, d\, d_\textrm{ff}$ 个参数，对 $K$ 个专家各自的每一个参数六次 FLOP，一个词元花费 $18\, K d\, d_\textrm{ff}$ 次 FLOP。计数在全到全期间给每一块芯片它链路的满速率，这对交换机为真，对树或环面不为真（:numref:`sec_lm_server_paths`）。
 
-Pipeline parallelism sends a token's activation to the next stage in the
-forward pass and a gradient of the same size to the previous stage in the
-backward pass, $2 d\, b_\textrm{el}$ bytes against the $6 N_\textrm{stage}$
-FLOPs of the parameters of one stage. Data parallelism sends the gradient of
-all $N$ parameters around a ring once per step, $2\,\frac{k-1}{k}\, N b_g$
-bytes at $b_g$ bytes per element, against $6 N n_\textrm{tok}$ FLOPs for the
-$n_\textrm{tok}$ tokens that one replica processes in a step. Dividing as
-before,
+流水线并行在前向传播里把一个词元的激活送到下一阶段，在反向传播里把同样大小的梯度送到上一阶段，$2 d\, b_\textrm{el}$ 字节，对照一个阶段参数的 $6 N_\textrm{stage}$ 次 FLOP。数据并行每步把全部 $N$ 个参数的梯度绕环送一次，$b_g$ 字节每元素时 $2\,\frac{k-1}{k}\, N b_g$ 字节，对照一个副本在一步里处理的 $n_\textrm{tok}$ 个词元的 $6 N n_\textrm{tok}$ 次 FLOP。像以前那样相除，
 
 $$
 \begin{aligned}
@@ -584,21 +255,9 @@ $$
 $$
 :eqlabel:`eq_lm_hw_rho_axes`
 
-The formulas differ in what divides the bytes. Tensor and expert parallelism
-exchange activations inside every layer, and the bytes of a token stand
-against the arithmetic of one layer, or of one expert. Pipeline parallelism
-exchanges the same activation once per stage, against all the layers of the
-stage. Data parallelism speaks once per step, and its bytes stand against
-every token of the step, so it is the only axis that a larger batch makes
-cheaper. In the ratio of expert parallelism the width $d$ and the number $K$
-of experts per token have cancelled. What remains is the inner width of an
-expert: a narrow expert does little arithmetic for each byte that it
-receives.
+公式在除字节的东西上不同。张量并行和专家并行在每一层内部交换激活，一个词元的字节对照一层、或一个专家的算术。流水线并行每个阶段交换同样的激活一次，对照该阶段的全部层。数据并行每步说一次，它的字节对照该步的每一个词元，因此它是更大批量使它更便宜的唯一一条轴。在专家并行的比里，宽度 $d$ 和每个词元的专家数 $K$ 已经消掉。剩下的是专家的内宽：窄专家对它接收的每一个字节做很少算术。
 
-`layer_params` counts $N_\textrm{layer}$ from a configuration: the attention
-projections and the MLP or, for a mixture of experts, the $K$ experts that a
-token uses. `axis_ratio` holds the four formulas. In the code, `b` is
-$b_\textrm{el}$ and `T` is $n_\textrm{tok}$.
+`layer_params` 从一份配置数 $N_\textrm{layer}$：注意力投影和 MLP，或者对混合专家，一个词元所用的 $K$ 个专家。`axis_ratio` 持有四个公式。在代码里，`b` 是 $b_\textrm{el}$，`T` 是 $n_\textrm{tok}$。
 
 ```{.python .input #networks-axis-ratio-def}
 %%tab pytorch
@@ -627,14 +286,7 @@ def axis_ratio(axis, cfg, link_ridge, b, t, e, n_stage, b_g, T, k):  #@save
     return rho[axis]()
 ```
 
-We evaluate the ratios for a job that one can picture. Qwen3-8B trains on a
-global batch of 1,024 sequences of 4,096 tokens, split over $k = 8$
-replicas, with $p = 4$ pipeline stages and tensor parallelism of degree 8
-or 2. The expert row belongs to Qwen3-30B-A3B, whose experts have an inner
-width of 768, at $e = 8$. Activations and gradients are in bf16. The three
-columns are three links: NVLink inside an A100 node, a NIC of that node, and
-the path between the cards of the box. All three columns use the same chip,
-an A100 at 125 TFLOP/s, so that they differ in the link alone.
+我们对一项可以想象的作业求这些比。Qwen3-8B 在 1,024 条各 4,096 个词元的全局批量上训练，分到 $k = 8$ 个副本，带 $p = 4$ 个流水线阶段，以及度数 8 或 2 的张量并行。专家那一行属于 Qwen3-30B-A3B，它的专家内宽 768，在 $e = 8$。激活和梯度是 bf16。三列是三条链路：A100 节点内部的 NVLink、该节点的一张网卡，以及这台机器卡之间的路径。三列都用同一块芯片，125 TFLOP/s 的 A100，因此它们只在链路上不同。
 
 ```{.python .input #networks-axis-ratios}
 %%tab pytorch
@@ -662,79 +314,27 @@ print('overlap f multiplies a ratio by 1 - f')
 assert (rho.loc['pp4 (8B)'] < rho.loc['tp8 (8B)']).all()  # D1's ordering
 ```
 
-The top left entry is the 0.16 that we computed by hand. The first column as
-a whole shows two classes of axis. Tensor parallelism of degree 8 and expert
-parallelism stand near 0.2 even on NVLink. Pipeline and data parallelism
-stay below a thousandth. The axes do not differ by a little, and that is
-what makes it possible to place them at all.
+左上角的项是我们手算的 0.16。第一列整体显示两类轴。度数 8 的张量并行和专家并行即使在 NVLink 上也靠近 0.2。流水线并行和数据并行停在千分之一以下。各轴相差的不是一点，这正是使放置它们成为可能的东西。
 
-Each step to the right multiplies a row by the ratio of two bandwidths.
-Across the NIC, tensor parallelism of degree 8 stands at 2.0 and expert
-parallelism at 2.5, and even the smallest degree of tensor parallelism, two
-chips, costs 0.28. There is no cheap way to run tensor parallelism across
-this NIC. Pipeline and data parallelism remain below one percent. On the
-link of the box nothing is cheap. Tensor parallelism at 21 is out of the
-question, and even pipeline and data parallelism would cost 8% and 6% behind
-a chip as fast as an A100.
+向右每一步把一行乘以两个带宽的比。跨过网卡，度数 8 的张量并行站在 2.0，专家并行在 2.5，即使张量并行最小的度数、两块芯片，也花费 0.28。没有便宜的办法跨过这张网卡跑张量并行。流水线并行和数据并行仍然低于百分之一。在这台机器的链路上没有什么是便宜的。张量并行在 21 是不可能的，即使流水线并行和数据并行，在像 A100 那样快的芯片后面，也会花费 8% 和 6%。
 
-The last lines of the output name what the formulas ignore. Attention's own
-arithmetic adds 7% to the FLOPs at this sequence length, and communication
-that overlaps with arithmetic counts only for the part that does not. Both
-corrections lower the ratios, so with respect to them the table errs on the
-high side.
+输出的最后几行点名公式忽略的东西。注意力自己的算术在这个序列长度上给 FLOP 加上 7%，与算术重叠的通信只对不重叠的那一部分计数。两处修正都降低这些比，因此就它们而言，表错在偏高一侧。
 
-The expert row needs a comment. An expert of width 768 does so little
-arithmetic per token that expert parallelism of degree 8 is chattier than
-tensor parallelism of the same degree. By the formula, experts twice as wide
-would halve its ratio, and so would activations that travel in a format of
-one byte.
+专家那一行需要一句评论。宽度 768 的专家每个词元做的算术如此之少，度数 8 的专家并行比同样度数的张量并行更爱交谈。按公式，宽一倍的专家会把它的比减半，以一字节格式旅行的激活也会。
 
-### The Layout Calculator
+### 布局计算器（The Layout Calculator）
 
-:numref:`sec_lm_server_paths` reached a rule from how often each collective
-runs: tensor parallelism inside a node, data parallelism across nodes.
-Practitioners have long followed it :cite:`Narayanan.Shoeybi.Casper.ea.2021`,
-and the table has now put numbers on it. What the rule does not say is which
-degree, and on which system. A domain may hold 8 chips, or 72, or 9,216, and
-the chips behind the links differ in speed several times over. A calculator
-turns the ratios into verdicts for whole systems.
+:numref:`sec_lm_server_paths` 从每一种集合通信跑得多频繁到达一条规则：张量并行在节点内部，数据并行跨节点。实践者早已遵循它 :cite:`Narayanan.Shoeybi.Casper.ea.2021`，表现在给它放上了数字。规则没有说的是哪一个度数，以及在哪一个系统上。一个域可以持有 8 块芯片，或 72，或 9,216，链路后面的芯片速度相差若干倍。计算器把这些比变成对整个系统的判决。
 
-A *layout* gives each axis a degree. The axes nest: $t$ chips share the
-matrices, $e$ such groups share the experts, and $p$ such groups form a
-pipeline. The $k$ replicas of data parallelism are counted differently. Each
-of the $e$ groups that share the experts works on its own part of the batch.
-It is a replica of everything but the experts, and it is counted among the
-$k$. A job therefore holds $t\,p\,k$ chips, and the `ep8 pp4 dp256` that we
-shall meet below describes 1,024 of them, not 8,192.
+一个*布局*给每一条轴一个度数。各轴嵌套：$t$ 块芯片共享矩阵，$e$ 个这样的组共享专家，$p$ 个这样的组形成一条流水线。数据并行的 $k$ 个副本以不同方式计数。共享专家的 $e$ 个组各自在批量自己的那一部分上工作。它是除专家以外一切的一个副本，它被计入 $k$。因此一项作业持有 $t\,p\,k$ 块芯片，我们下面将遇见的 `ep8 pp4 dp256` 描述其中 1,024 块，不是 8,192。
 
-An axis runs on the scale-up link if all the chips that it spans fit in one
-domain, and on the scale-out network otherwise. It *fits* if its ratio,
-after overlap, is at most a threshold $\epsilon$, for which we take 0.15.
+若一条轴所跨越的全部芯片装进一个域，它跑在纵向扩展链路上，否则跑在横向扩展网络上。若它的比在重叠之后至多是阈值 $\epsilon$，它*适合*，我们取 0.15。
 
-Overlap is the fraction $f$ of an axis's communication that proceeds while
-the chip computes, and the ratio that counts is $\rho\,(1 - f)$. The
-calculator assumes $f = 0$ for tensor parallelism, whose next matrix product
-has to wait for the sum, 0.5 for expert parallelism, and 0.9 for pipeline
-and data parallelism, whose messages can travel while other layers or other
-batches are computed. These four values are assumptions in a dictionary, not
-measurements, and they are the boldest assumptions of this section: two of
-the verdicts below turn on them. A later chapter replaces them, and the
-first-order ratios with them, by a cost model that is composed from measured
-parts.
+重叠是一条轴的通信在芯片计算时进行的份额 $f$，算数的比是 $\rho\,(1 - f)$。计算器对张量并行假定 $f = 0$，它的下一次矩阵乘积必须等和，对专家并行 0.5，对流水线并行和数据并行 0.9，它们的消息可以在其他层或其他批量被计算时旅行。这四个值是字典里的假定，不是测量，它们是本节最大胆的假定：下面两项判决取决于它们。后面一章用从测得部件组成的成本模型替换它们，以及一阶的比。
 
-The calculator refines the data-parallel ratio in one place. The formula
-cancelled $N$ on the understanding that the gradient which a chip sends is
-as large as the parameters which its tokens use. That is not quite so. A
-chip also holds the embeddings, and in a mixture of experts it holds every
-expert while a token uses a few. The calculator therefore multiplies
-$\rho_\textrm{dp}$ by the parameters that a chip holds, divided by the
-parameters that a token uses. From the configurations this quotient is about
-1.2 for Qwen3-8B and about 11 for Qwen3-30B-A3B, or about 1.9 when expert
-parallelism of degree 8 spreads the experts over eight chips.
+计算器在一处细化数据并行的比。公式消掉 $N$，理解是一块芯片发送的梯度与它的词元所用的参数一样大。那并不完全如此。一块芯片还持有嵌入，在混合专家里它持有每一个专家，而一个词元只用少数几个。因此计算器把 $\rho_\textrm{dp}$ 乘以一块芯片所持有的参数，除以一个词元所用的参数。从配置，这个商对 Qwen3-8B 大约是 1.2，对 Qwen3-30B-A3B 大约是 11，或者当度数 8 的专家并行把专家铺到八块芯片上时大约 1.9。
 
-Besides the ratios, the calculator reports the memory that a layout needs
-per chip: the 16 bytes of training state per parameter, divided among the
-chips of the tensor, pipeline and expert axes. Activations are not counted.
+除了这些比，计算器报告一个布局每块芯片所需要的内存：每个参数训练状态的 16 字节，分到张量、流水线和专家轴的芯片上。激活不被计数。
 
 ```{.python .input #networks-layout-def}
 %%tab pytorch
@@ -774,12 +374,7 @@ def layout_fit(cfg, system, layout, tokens_per_step, p_eff=None, eps=0.15,
     return fit
 ```
 
-`layout_for` proposes the layout that we then test. Inside a domain it takes
-tensor parallelism for the dense model and expert parallelism for the
-mixture of experts, each at the largest power of two, up to 8, whose ratio
-fits. It adds four pipeline stages and gives the rest of a job of 1,024
-chips to data parallelism. A system without a scale-out network, which here
-is the box, runs the job on the chips it has.
+`layout_for` 提出我们随后检验的布局。在一个域内部，它对稠密模型取张量并行，对混合专家取专家并行，各自取最大的二的幂，至多 8，其比适合。它加上四个流水线阶段，并把 1,024 块芯片的一项作业的其余部分给数据并行。没有横向扩展网络的系统，这里是这台机器，在它拥有的芯片上跑这项作业。
 
 ```{.python .input #networks-layout-for}
 %%tab pytorch
@@ -807,14 +402,7 @@ def layout_for(cfg, system, degrees, job_chips, tokens_per_step, **kw):  #@save
     return place(t, e)
 ```
 
-We ask for seven systems and the two models. The first line of the output
-names the systems that the calculator leaves out, and why: neither Helios
-nor the Trn3 UltraServer states a bf16 rate, and the second states no link
-rates either. In the table, a cell lists the axes that land on the scale-up
-link (`up`) or on the scale-out network (`out`) with their degrees, so `tp4`
-is tensor parallelism over four chips, and an axis in parentheses exceeds
-$\epsilon$. The columns headed `GB` give the training state per chip. Below
-the table the cell draws a plot, to which we come once the table is read.
+我们要七个系统和两个模型。输出的第一行点名计算器排除的系统，以及为什么：Helios 和 Trn3 UltraServer 都不陈述 bf16 速率，第二个也不陈述链路速率。在表里，一个单元格列出落在纵向扩展链路（`up`）或横向扩展网络（`out`）上的轴及其度数，因此 `tp4` 是跨四块芯片的张量并行，括号里的轴超过 $\epsilon$。标题为 `GB` 的列给出每块芯片的训练状态。表下面单元格画一张图，表读完之后我们再来。
 
 ```{.python .input #networks-layout-fit}
 %%tab pytorch
@@ -834,104 +422,29 @@ d2l.plot_layout_fit(fits)
 d2l.show_layout_fit(fits)
 ```
 
-Start with Qwen3-8B. On every system with switched scale-up links, tensor
-parallelism lands inside the domain, at degree 4 on the A100 node and at
-degree 2 on the two B200 systems, and data parallelism goes across the NICs,
-over 64 or 128 replicas. Degree 8 on the A100 node is the 0.16 of our hand
-count, which misses $\epsilon$ by a hair. Pipeline parallelism goes wherever
-there is room. Two chips times four stages are eight chips, the whole of an
-HGX B200 and a ninth of an NVL72, so on the B200 systems the pipeline stays
-inside the domain. Four chips times four stages exceed the eight chips of
-the A100 node, and its pipeline crosses the NICs, where it costs next to
-nothing.
+从 Qwen3-8B 开始。在每一个带交换纵向扩展链路的系统上，张量并行落在域内部，A100 节点上度数 4，两个 B200 系统上度数 2，数据并行跨过网卡，经 64 或 128 个副本。A100 节点上度数 8 是我们手算的 0.16，差一点点错过 $\epsilon$。流水线并行去有空间的任何地方。两块芯片乘四个阶段是八块芯片，一整台 HGX B200 和一台 NVL72 的九分之一，因此在 B200 系统上流水线留在域内部。四块芯片乘四个阶段超过 A100 节点的八块芯片，它的流水线跨过网卡，那里它几乎不花什么。
 
-The degrees hold a surprise. The links of the B200 are three times as fast
-as those of the A100, and yet the B200 is granted the smaller degree. The
-reason is the ridge. The B200 is faster than the A100 by more than its links
-are, so its link ridge is higher, about 1,000 FLOP per byte against 416, and
-every ratio grows with the ridge. A faster chip makes its own links look
-slower.
+度数藏着一个意外。B200 的链路比 A100 的快三倍，然而 B200 被授予更小的度数。原因是脊。B200 比 A100 快的程度多于它的链路，因此它的链路脊更高，大约每字节 1,000 次 FLOP 对照 416，每一个比随脊增长。更快的芯片让它自己的链路看起来更慢。
 
-The NVL72 gets the same layout as the node of eight B200s. Its domain is
-nine times as large, and no verdict for this model has changed, because the
-degree of tensor parallelism is limited by the ridge of the link and not by
-the size of the domain. What the larger domain provides is room for the
-larger groups of a larger model, which an exercise explores.
+NVL72 得到与八张 B200 的节点同样的布局。它的域大九倍，对这个模型没有一项判决改变，因为张量并行的度数受链路的脊限制，不受域的大小限制。更大的域提供的是更大模型更大组的空间，一道练习探索这一点。
 
-The TPU pod holds the whole job in one domain, and nothing has to cross a
-NIC. But the calculator grants it no tensor parallelism at all. One axis of
-the torus carries 200 GB/s behind a fast chip, which makes a ridge more than
-ten times that of the A100 node, and degree 2 comes to about a quarter where
-0.15 was allowed.
+TPU pod 把整项作业持有在一个域里，没有什么必须跨过网卡。但是计算器完全不授予它张量并行。环面的一条轴在一块快芯片后面承载 200 GB/s，这做成比 A100 节点高十倍以上的脊，度数 2 到大约四分之一，而允许的是 0.15。
 
-This verdict says less about pods than about our conventions, and practice
-shows it. PaLM was trained inside TPU pods with its weight matrices split
-twelve ways :cite:`chowdhery2022palm`. Three things separate such a run from
-our count. Qwen3-8B is a narrow model, and the factor $1/d$ penalizes it. A
-group of chips that spans two axes of the torus has twice the links that our
-table grants it. And the compiler for these machines cuts a collective and
-the matrix product that depends on it into pieces, so that the traffic
-travels while the product is under way :cite:`Wang.Wei.Sabne.ea.2022`, where
-we assumed that none of it does. The ratio is a count and it stands. The
-verdict rests on two conventions of ours, and on a torus both are too
-cautious.
+这项判决对 pod 说得比对我们的约定更少，实践显示这一点。PaLM 在 TPU pod 内部训练，它的权重矩阵被拆成十二路 :cite:`chowdhery2022palm`。三件事把这样一次运行与我们的计数分开。Qwen3-8B 是窄模型，因子 $1/d$ 惩罚它。跨越环面两条轴的一组芯片，有我们的表授予它的两倍链路。并且这些机器的编译器把一次集合通信和依赖它的矩阵乘积切成片，使流量在乘积进行时旅行 :cite:`Wang.Wei.Sabne.ea.2022`，而我们假定它一点也不。比是一次计数，它站得住。判决建立在我们的两项约定上，在环面上两者都太谨慎。
 
-For the mixture of experts, expert parallelism takes the place of tensor
-parallelism inside the domain: degree 8 on the A100 node, degree 2 on the
-node of B200s, and none on the NVL72. The last two differ by very little.
-The vendor rates the GPUs of the rack about a tenth above those of the node,
-behind the same links, so the 0.14 of degree 2 on the node becomes 0.16 on
-the rack, on the other side of $\epsilon$. This is the faster chip that
-makes its links look slower once more, at the margin, and nobody should plan
-a rack by it.
+对混合专家，专家并行在域内部取代张量并行：A100 节点上度数 8，B200 节点上度数 2，NVL72 上没有。后两者相差很少。厂商把机架的 GPU 额定为比节点的高大约十分之一，在同样的链路后面，因此节点上度数 2 的 0.14 在机架上变成 0.16，在 $\epsilon$ 的另一侧。这又是更快的芯片让它的链路看起来更慢，在边缘上，没有人应当按它规划一个机架。
 
-A rack of 72 GPUs on one fabric is built to spread experts widely. Whether
-it can do so depends on the overlap, for which we assumed one half, and a
-schedule can be built for more. The team behind DeepSeek-V3 spread its
-experts over eight nodes, across the NICs :cite:`Liu.Feng.Xue.ea.2024`. Its
-report puts the ratio of communication to computation there at about one,
-the same order as the 2.5 that our table of ratios shows across a NIC, and
-describes a schedule that was designed to hide all of this traffic behind
-arithmetic. So the count is of the right order, and the overlap is whatever
-a schedule achieves. We assumed a half and did not measure it.
+一张织物上 72 张 GPU 的机架，是为把专家铺得很宽而建的。它能否这样做取决于重叠，我们假定一半，并且可以为更多而建一个调度。DeepSeek-V3 背后的团队把他们的专家铺到八个节点上，跨过网卡 :cite:`Liu.Feng.Xue.ea.2024`。他们的报告把那里通信对计算的比放在大约一，与我们的比表跨过网卡所示的 2.5 同一数量级，并描述一个被设计成把所有这些流量藏在算术后面的调度。因此计数是正确的数量级，重叠是一个调度所达到的任何东西。我们假定一半，没有测量它。
 
-The less expected result is in the parentheses. Data parallelism, the quiet
-axis of the dense model, exceeds $\epsilon$ for the mixture of experts on
-both B200 systems and on the TPU pod. One cause is that the gradient of a
-mixture of experts covers all of its parameters, while the arithmetic of a
-token covers the few experts that it uses, which is the factor of up to 11
-above. The other is that 256 replicas leave each of them four sequences per
-step. The remedy can be read off $\rho_\textrm{dp}$: more tokens per replica
-and step, from a larger batch or from fewer replicas. Data parallelism is
-the quiet axis only as long as each replica has enough to compute between
-two exchanges.
+较不预期的结果在括号里。数据并行，稠密模型的安静轴，对混合专家在两个 B200 系统和 TPU pod 上都超过 $\epsilon$。一个原因是混合专家的梯度覆盖它的全部参数，而一个词元的算术覆盖它所用的少数专家，那就是上面至多 11 的因子。另一个是 256 个副本给每一个每步留下四条序列。补救可以从 $\rho_\textrm{dp}$ 读出：每个副本每步更多词元，来自更大的批量或更少的副本。数据并行只在每一个副本在两次交换之间有足够东西可算时，才是安静的轴。
 
-The box is the last row. The calculator makes a pipeline of its four cards,
-since tensor parallelism is out of the question on its link. The line below
-the table says why this does not help: the 131 GB of training state of
-Qwen3-8B come to 33 GB per card on four cards of 24 GB. A layout has to pass
-two tests, and the ratios are only one of them.
+这台机器是最后一行。计算器把它的四张卡做成一条流水线，因为张量并行在它的链路上是不可能的。表下面的一行说出为什么这没有帮助：Qwen3-8B 的 131 GB 训练状态，在四张 24 GB 的卡上每卡到 33 GB。一个布局必须通过两项检验，这些比只是其中之一。
 
-In the plot the same verdicts appear as geometry. Every axis of every layout
-is a point. Its horizontal position is the ridge of the link that it lands
-on, and its height is the ratio after overlap. The color names the axis and
-the marker the system. A filled marker lies on the scale-up link, an open
-one on the scale-out network. The points of tensor and expert parallelism
-lie within a factor of three below the dashed line, as they must wherever
-`layout_for` tried the next degree and it failed. The points of the
-pipelines lie far below it, and those of data parallelism climb with the
-ridge until, for the mixture of experts, they cross the line. For a fixed
-layout a ratio is proportional to the ridge of its link, so a faster chip
-behind the same link moves each of its points to the right and upward by the
-same factor.
+在图里，同样的判决作为几何出现。每一个布局的每一条轴是一个点。它的水平位置是它所落链路的脊，它的高度是重叠之后的比。颜色点名轴，标记点名系统。实心标记落在纵向扩展链路上，空心的在横向扩展网络上。张量并行和专家并行的点落在虚线以下三倍因子以内，正如在 `layout_for` 试过下一个度数并且它失败的任何地方它们必须如此。流水线的点落在它下面很远，数据并行的点随脊爬升，直到对混合专家它们越过这条线。对固定的布局，一个比与它链路的脊成正比，因此同样链路后面更快的芯片把它的每一个点向右并向上移动同样的因子。
 
-### The Threshold
+### 阈值（The Threshold）
 
-How much do these verdicts owe to the threshold? An $\epsilon$ of 0.15 says
-that we accept a step up to 15% longer than its arithmetic, and nothing
-forces that number on us. The next cell reads the axes of the same layouts
-against a stricter and a looser threshold and lists every verdict that
-changes.
+这些判决欠阈值多少？$\epsilon$ 为 0.15 说我们接受比它的算术长至多 15% 的一步，没有什么把那个数字强加给我们。下一个单元格对照更严和更松的阈值读同样布局的轴，并列出改变的每一项判决。
 
 ```{.python .input #networks-epsilon}
 %%tab pytorch
@@ -941,52 +454,17 @@ flips = [x for f in fits for x in f.ratio.dropna()
 assert flips  # N4: the boundary moves with epsilon
 ```
 
-At $\epsilon = 0.05$ five verdicts change, and they are the five placements
-of tensor and expert parallelism, whose ratios lie between 0.057 and 0.14.
-At $\epsilon = 0.3$ one changes: data parallelism for the mixture of experts
-on the TPU pod, at 0.21, now passes. No verdict on a pipeline moves, and
-none on data parallelism for the dense model.
+在 $\epsilon = 0.05$，五项判决改变，它们是张量并行和专家并行的五个放置，它们的比落在 0.057 和 0.14 之间。在 $\epsilon = 0.3$，一项改变：TPU pod 上混合专家的数据并行，在 0.21，现在通过。没有一项流水线判决移动，稠密模型的数据并行也没有。
 
-Look once more at the verdict that the looser threshold changed. Its 0.21 is
-what an overlap of 0.9 leaves of a ratio of 2.1, and here the rule
-$\rho\,(1 - f)$ overreaches. A chip that sends for two seconds and computes
-for one does not finish its step in less than two, whatever the schedule. A
-fixed overlap is a fair model of small ratios only. A ratio above one can
-shed at most the one second of arithmetic that there is to hide behind.
+再看一次更松阈值所改变的那项判决。它的 0.21 是重叠 0.9 从 2.1 的比留下的，这里规则 $\rho\,(1 - f)$ 越界了。发送两秒、计算一秒的芯片，无论调度如何，都不能在少于两秒里完成它的步。固定重叠只是小比的公平模型。大于一的比至多能甩掉可以藏在后面的那一秒算术。
 
-The cell also has a blind spot. It re-reads the axes that the layouts
-contain, and a degree that `layout_for` refused is in no layout. Three
-refusals lay close to the line: tensor parallelism of degree 8 on the A100
-node at 0.16, expert parallelism of degree 2 on the NVL72 at 0.16, and
-tensor parallelism of degree 2 on the TPU pod at about a quarter. A
-calculator with $\epsilon = 0.3$ would have granted all three.
+单元格也有一个盲点。它重读布局所含的轴，`layout_for` 拒绝的度数不在任何布局里。三次拒绝靠近这条线：A100 节点上度数 8 的张量并行在 0.16，NVL72 上度数 2 的专家并行在 0.16，以及 TPU pod 上度数 2 的张量并行在大约四分之一。$\epsilon = 0.3$ 的计算器会授予全部三个。
 
-So the calculator speaks with two degrees of confidence. It is firm at the
-two ends. A pipeline passes everywhere, by more than an order of magnitude.
-Tensor parallelism of degree 8 across a NIC stands at 2.0, and we have just
-seen that no schedule hides a ratio of two. Between the ends, the degree of
-tensor or expert parallelism inside a domain is a decision at the margin. It
-moves with $\epsilon$, with the assumed overlap, with the assumed MFU of 0.4
-and, as the NVL72 showed, with a tenth in a datasheet. The ratios are
-counts, and we stand by them. How far to push an axis whose count lies near
-the line is a question for a measurement.
+因此计算器以两种置信度说话。它在两端是坚定的。流水线处处通过，超过一个数量级。跨过网卡的度数 8 张量并行站在 2.0，我们刚刚看见没有调度藏得住二的比。在两端之间，域内部张量或专家并行的度数是边缘上的决定。它随 $\epsilon$、随假定的重叠、随假定的 MFU 0.4，以及正如 NVL72 所显示的，随规格表里的十分之一而移动。这些比是计数，我们为它们站台。把计数靠近这条线的轴推多远，是测量的问题。
 
-### Training across Data Centers
+### 跨数据中心的训练（Training across Data Centers）
 
-One link is slower still than a NIC: the line between two buildings, or two
-cities. Data parallelism survived the NIC because it speaks once per step.
-Training across data centers, sometimes called *scale-across*, survives a
-long-distance line by speaking less often than that. In DiLoCo each site
-trains on its own for $H$ steps. Then the sites exchange how far their
-parameters have moved, a pseudo-gradient, which an outer optimizer averages
-and applies :cite:`Douillard.Feng.Rusu.ea.2023`. Streaming DiLoCo
-synchronizes the parameters a part at a time and lets the exchange overlap
-with the inner steps that follow :cite:`Douillard.Donchev.Rush.ea.2025`.
-Whether the exchange stays hidden is a matter of counting: the line must
-carry the $N b_g$ bytes of one synchronization within the time of $H$ steps.
-The cell evaluates this for the 8.2 billion parameters of Qwen3-8B in bf16,
-a synchronization every 100 steps, and steps of two seconds, which is our
-assumption for such a run.
+有一条链路比网卡还慢：两栋楼、或两座城市之间的线。数据并行活过了网卡，因为它每步说一次。跨数据中心的训练，有时称为*跨域扩展*（scale-across），靠说得比那更少来活过长距离线。在 DiLoCo 里，每个站点独自训练 $H$ 步。然后各站点交换它们的参数移动了多远，一个伪梯度（pseudo-gradient），外层优化器平均并应用它 :cite:`Douillard.Feng.Rusu.ea.2023`。Streaming DiLoCo 一次同步参数的一部分，并让交换与随后的内层步重叠 :cite:`Douillard.Donchev.Rush.ea.2025`。交换是否保持隐藏是计数的问题：线必须在 $H$ 步的时间里承载一次同步的 $N b_g$ 字节。单元格对 Qwen3-8B 的 82 亿参数、bf16、每 100 步一次同步、以及两秒的步求这个值，两秒是我们对这样一次运行的假定。
 
 ```{.python .input #networks-diloco}
 %%tab pytorch
@@ -1003,25 +481,12 @@ print(f'WAN rate that hides a bf16 sync every 100 steps: '
       f'{wan * 8 / 1e9:.2f} Gb/s ({wan / 1e6:.0f} MB/s)')
 ```
 
-The line has to carry 0.66 Gb/s, about a three-hundredth of one NIC port of
-the A100 node. An exchange at every step would need a hundred times as much,
-66 Gb/s, day and night, over a line between two cities. With a hundred steps
-between two exchanges, bandwidth is not what stands in the way of training
-across sites. Whether a model that takes a hundred solitary steps between
-two exchanges learns as well as one trained in step is a question about
-optimization, and the two papers are the place to look for the answer.
+线必须承载 0.66 Gb/s，大约是 A100 节点一张网卡端口的三百分之一。每一步一次交换会需要一百倍那么多，66 Gb/s，日夜不停，越过两座城市之间的线。两次交换之间有一百步时，带宽不是跨站点训练挡路的东西。两次交换之间走一百步独自训练的模型，是否学得和同步训练的一样好，是关于优化的问题，两篇论文是去找答案的地方。
 
-## RDMA between Two Nodes
+## 两个节点之间的 RDMA（RDMA between Two Nodes）
 :label:`subsec_lm_hw_two_nodes`
 
-Two numbers of this section are still quotations: the bandwidth of one rail
-and the latency of an RDMA write. To measure them takes two nodes, and the
-box is one. The experiment is designed and waits for two nodes of eight A100
-cards each, with one RDMA NIC per GPU. On each of the eight rails in turn,
-the standard tools `ib_write_bw` and `ib_write_lat` time RDMA writes of 2
-bytes to 8 MiB from one node to the other, and `fit_perftest` then fits
-$\alpha$ and $\beta$ for each rail. Today the cell prints one status line
-(C-T4 is the code of that planned run).
+本节仍有两个数字是引述：一条导轨的带宽，以及一次 RDMA 写的延迟。要测量它们需要两个节点，这台机器是一个。实验已经设计好，等待两个各八张 A100 卡的节点，每张 GPU 一张 RDMA 网卡。在八条导轨依次各自上，标准工具 `ib_write_bw` 和 `ib_write_lat` 给从一个节点到另一个的 2 字节到 8 MiB 的 RDMA 写计时，然后 `fit_perftest` 为每一条导轨拟合 $\alpha$ 和 $\beta$。今天单元格印出一行状态（C-T4 是那次计划运行的代码）。
 <!-- campaign: lm-hw-cluster-nccl-v1 -->
 
 ```{.python .input #networks-cluster-twin}
@@ -1029,189 +494,78 @@ $\alpha$ and $\beta$ for each rail. Today the cell prints one status line
 d2l.show_fits(d2l.fit_perftest(d2l.hw_campaign_log('cluster-nccl')))
 ```
 
-What do we expect of the run? Two things, and each of them can be refuted.
-The bandwidth of a rail lies within 20% of the rate of its port, so at least
-20 GB/s on a port of 200 Gb/s. A bandwidth well below that would send us
-first to the configuration of the NICs and to the neighbors on the
-switches, and we would repeat the run at another time of day before we
-believed it. The latency of a small write, which `ib_write_lat` reports for
-one direction, lies an order of magnitude below the 20 µs that one direction
-of the kernel's path took on the box with no wire at all, near the quoted
-2.5 µs. A latency of tens of microseconds would mean that the kernel is
-still in the path. Until the log exists, the 25 GB/s and the 5 µs of a round
-trip are quotations.
+我们对这次运行预期什么？两件事，每一件都可以被反驳。一条导轨的带宽落在它端口速率的 20% 以内，因此在 200 Gb/s 的端口上至少 20 GB/s。远低于那个的带宽会先把我们送到网卡的配置和交换机上的邻居，我们会在一天的另一个时刻重复这次运行，然后才相信它。一次小写的延迟，`ib_write_lat` 对一个方向报告的，比这台机器上内核路径一个方向、完全没有线时所花的 20 µs 低一个数量级，靠近引述的 2.5 µs。几十微秒的延迟会意味内核仍在路径上。在日志存在之前，25 GB/s 和一次往返的 5 µs 是引述。
 
-One question this test cannot answer, since it runs the rails one after
-another: do eight rails at once deliver eight times what one rail does? The
-same two nodes will answer it with an all-reduce on all rails and on one,
-and that comparison belongs to the next section.
+这个测试不能回答一个问题，因为它依次跑导轨：八条导轨同时是否交出一条导轨的八倍？同样两个节点将用全部导轨上和一条导轨上的一次全归约回答它，那个比较属于下一节。
 <!-- campaign: lm-hw-cluster-nccl-v1 -->
 
-Even with both parameters measured, one assumption of this section would
-remain. Every ratio took for granted that a collective moves its bytes
-around a ring at the rate of the link, and that its latency does not matter.
-The hardware promises neither. A library chooses an algorithm and a protocol
-for every message, by the size of the message and by a table of what it
-believes the links can do. Whether it chooses well is the subject
-of :numref:`sec_lm_collectives`.
+即使两个参数都被测量，本节仍会剩下一项假定。每一个比都理所当然地认为，集合通信以链路的速率绕环搬动它的字节，并且它的延迟不要紧。硬件两者都不许诺。库对每一条消息选择一种算法和一种协议，依据消息的尺寸，以及一张它相信链路能做什么的表。它是否选得好，是 :numref:`sec_lm_collectives` 的主题。
 
-## Summary
+## 小结
 
-A cluster has two networks: inside a scale-up domain a chip sends hundreds
-of gigabytes per second to the other chips, and out of the domain it sends
-through a network card, 6 to 18 times more slowly in the systems of our
-table. A domain is described by its number of chips, its rate per chip and
-direction, for which vendors' figures must be halved, and its memory. The
-scale-out network is a fat tree of identical switches, which joins $r^2/2$
-endpoints in two tiers and leaves each endpoint $\beta / o$ across leaves
-under an oversubscription of $o$. Software sets a floor under its latency:
-on one machine a message costs about 20 µs through the kernel and up to 190
-µs through a collective library, against a quoted 2.5 µs for RDMA. Every
-parallel axis has a communication-to-compute ratio that is proportional to
-the ridge $P_\textrm{eff} / \beta$ of its link: tensor and expert
-parallelism, near 0.2 on NVLink in our examples, belong inside a domain,
-while pipeline and data parallelism, below a thousandth there, can cross the
-NICs. The ratios are counts. The degree that fits inside a domain depends in
-addition on an assumed threshold, overlap and utilization, and a faster chip
-behind the same link is granted a smaller one.
+一个集群有两张网络：在纵向扩展域内部，一块芯片向其他芯片每秒发送数百吉字节，离开域时它经网卡发送，在我们表的系统里慢 6 到 18 倍。一个域由它的芯片数、它每芯片每方向的速率（厂商的数字必须减半）以及它的内存来描述。横向扩展网络是相同交换机的胖树，两层连接 $r^2/2$ 个端点，并在超额订阅 $o$ 下给每一个端点跨叶 $\beta / o$。软件给它的延迟设一个底：在一台机器上，一条消息经内核大约花费 20 µs，经集合通信库至多 190 µs，对照 RDMA 引述的 2.5 µs。每一条并行轴有一个与它链路的脊 $P_\textrm{eff} / \beta$ 成正比的通信对计算比：张量并行和专家并行，在我们的例子里 NVLink 上靠近 0.2，属于域内部，而流水线并行和数据并行，那里低于千分之一，可以跨过网卡。这些比是计数。装进一个域的度数另外取决于假定的阈值、重叠和利用率，同样链路后面更快的芯片被授予更小的度数。
 
-## Exercises
+## 练习
 
-1. **The other three ratios.**
-    1. Derive $\rho_\textrm{ep}$, $\rho_\textrm{pp}$ and $\rho_\textrm{dp}$
-       of :eqref:`eq_lm_hw_rho_axes` from the bytes and FLOPs that the text
-       names. Where do $K$ and $d$ cancel in $\rho_\textrm{ep}$?
-    1. Write $N_\textrm{layer} = c\, d^2$, compute $c$ for Qwen3-8B, and
-       express $\rho_\textrm{tp}$ through $c$ and $d$. A model with the same
-       $c$ is twice as wide. Which degree of tensor parallelism gives it the
-       ratio that Qwen3-8B has at degree 8?
-    1. Sharded training (:numref:`sec_sharding`) runs two all-gathers and
-       one reduce-scatter over the parameters in every step, 1.5 times the
-       bytes of data parallelism. Write its ratio. To which of the two
-       classes of axis in the table does it belong, and does it stay there
-       when a replica processes a single sequence of 4,096 tokens per step?
+1. **另外三个比。**
+    1. 从正文点名的字节和 FLOP，推出 :eqref:`eq_lm_hw_rho_axes` 的 $\rho_\textrm{ep}$、$\rho_\textrm{pp}$ 和 $\rho_\textrm{dp}$。$K$ 和 $d$ 在 $\rho_\textrm{ep}$ 里何处消掉？
+    1. 写 $N_\textrm{layer} = c\, d^2$，对 Qwen3-8B 计算 $c$，并用 $c$ 和 $d$ 表达 $\rho_\textrm{tp}$。有同样 $c$ 的模型宽一倍。哪一个张量并行度数给它 Qwen3-8B 在度数 8 所拥有的比？
+    1. 分片训练（:numref:`sec_sharding`）每步对参数跑两次全收集和一次归约散射，数据并行字节的 1.5 倍。写出它的比。它属于表里两类轴的哪一类，当一个副本每步处理一条 4,096 个词元的序列时，它还留在那里吗？
    :exlabel:`ex_lm_hw_net-ratios`
 
-1. **Both directions.** `d2l.systems_table()` keeps the rate as quoted
-   (`scaleup_gbs_per_chip`), a flag that says whether it adds both
-   directions (`scaleup_dir`), and the page it came from (`source_url`).
-    1. For three rows of your choice, open the page and decide whether the
-       stated rate adds both directions. Do you agree with the flag?
-    1. Recompute $\rho_\textrm{tp}$ of Qwen3-8B at $t = 8$ on NVLink with
-       600 GB/s in place of 300 GB/s. Which degree would `layout_for` then
-       choose on the A100 node, and how much training state per chip would
-       the table print?
-    1. On the torus row the loader takes the two links of one axis. Which
-       rate would you use for an all-reduce among four chips in a line along
-       one axis, and which for an all-to-all among the 64 chips of a cube?
-       Give your reasoning; there is more than one defensible answer.
+1. **两个方向。** `d2l.systems_table()` 保存按引述的速率（`scaleup_gbs_per_chip`）、一个说出它是否把两个方向加在一起的标志（`scaleup_dir`），以及它来自的页面（`source_url`）。
+    1. 对你选择的三行，打开页面并决定所陈述的速率是否把两个方向加在一起。你同意那个标志吗？
+    1. 用 600 GB/s 代替 300 GB/s，重新计算 NVLink 上 $t = 8$ 的 Qwen3-8B 的 $\rho_\textrm{tp}$。`layout_for` 那时会在 A100 节点上选择哪一个度数，表会印出每块芯片多少训练状态？
+    1. 在环面那一行，加载器取一条轴的两条链路。对沿一条轴成一线的四块芯片之间的全归约，你会用哪一个速率，对一个立方体的 64 块芯片之间的全到全用哪一个？给出你的推理；可辩护的答案不止一个。
    :exlabel:`ex_lm_hw_net-directions`
 
-1. **Fat trees of three tiers.**
-    1. Derive the $r^3/4$ endpoints and $5r^2/4$ switches of a three-tier
-       fat tree without oversubscription, and check both with
-       `fat_tree(radix=8, tiers=3)`.
-    1. A cluster has 384 nodes with eight NICs each. Why can two tiers of
-       switches of radix 64 not join them without oversubscription? What is
-       the smallest oversubscription at which two tiers suffice, and what
-       bandwidth does it leave an endpoint across leaves?
-    1. In a two-tier network of radix 64 with eight rails and no
-       oversubscription, how many nodes share a group? Which pairs of GPUs
-       in a group are one switch apart, and which path does a rail-only
-       network give the other pairs?
+1. **三层的胖树。**
+    1. 推出没有超额订阅的三层胖树的 $r^3/4$ 个端点和 $5r^2/4$ 座交换机，并用 `fat_tree(radix=8, tiers=3)` 核对两者。
+    1. 一个集群有 384 个各八张网卡的节点。为什么基数 64 的两层交换机不能在没有超额订阅的情况下连接它们？两层够用的最小超额订阅是多少，它给一个端点留下跨叶多少带宽？
+    1. 在基数 64、八条导轨、没有超额订阅的两层网络里，多少个节点共享一组？一组里哪些 GPU 对相隔一座交换机，仅导轨网络给其他对哪一条路径？
    :exlabel:`ex_lm_hw_net-three-tiers`
 
-1. **A job on two leaves.** A data-parallel job occupies every down port of
-   two leaves with oversubscription $o$, and no other job uses their
-   uplinks.
-    1. The ring of its all-reduce visits all endpoints of one leaf and then
-       all of the other. How many of its hops use an uplink? At which $o$
-       does the job lose bandwidth?
-    1. The ring alternates between the two leaves instead. What rate does
-       each hop get, and at which $o$ has the job lost half of its
-       bandwidth?
-    1. The job runs an all-to-all in place of the ring. Which fraction of
-       its traffic crosses the leaves, and at which $o$ has it lost half of
-       its bandwidth?
-    1. Which two questions would you ask a scheduler before you blame the
-       network for a slow job?
+1. **两片叶上的一项作业。** 一项数据并行作业占用超额订阅 $o$ 的两片叶的每一个朝下端口，没有其他作业使用它们的上行链路。
+    1. 它的全归约的环先访问一片叶的全部端点，然后另一片的全部。它的多少跳使用上行链路？在哪一个 $o$ 作业失去带宽？
+    1. 环改为在两片叶之间交替。每一跳得到什么速率，在哪一个 $o$ 作业已经失去它带宽的一半？
+    1. 作业跑全到全代替环。它的流量的哪一份跨过叶，在哪一个 $o$ 它已经失去它带宽的一半？
+    1. 在你为一项慢作业责怪网络之前，你会问调度器哪两个问题？
    :exlabel:`ex_lm_hw_net-two-leaves`
 
-1. [code] **One rack for a large mixture of experts.** Load the
-   configuration of Qwen3-235B-A22B with
-   `d2l.hw_config('Qwen/Qwen3-235B-A22B')`; no weights are needed.
-    1. Compute its training state at 16 bytes per parameter. Does it fit the
-       memory of one GB200 NVL72?
-    1. Call `layout_fit` on the row `systems.loc['GB200 NVL72']` with
-       `mfu=0.4` for every layout of powers of two with $t\, e\, p \le 72$
-       and $k = 1$, at a number of tokens per step that you choose. List the
-       layouts in which every axis fits, with their memory per chip.
-    1. Which of the two tests fails first as the degrees shrink, the ratio
-       or the memory of a chip (`hbm_gb_per_chip`)? How do your answers
-       change at $\epsilon = 0.3$?
+1. [code] **给大型混合专家的一个机架。** 用 `d2l.hw_config('Qwen/Qwen3-235B-A22B')` 加载 Qwen3-235B-A22B 的配置；不需要权重。
+    1. 按每个参数 16 字节计算它的训练状态。它装得进一台 GB200 NVL72 的内存吗？
+    1. 在行 `systems.loc['GB200 NVL72']` 上，对 $t\, e\, p \le 72$ 且 $k = 1$ 的每一个二的幂布局，以 `mfu=0.4` 调用 `layout_fit`，每步词元数由你选择。列出每一条轴都适合的布局，带它们每块芯片的内存。
+    1. 随着度数缩小，两项检验里哪一项先失败，比还是一块芯片的内存（`hbm_gb_per_chip`）？在 $\epsilon = 0.3$，你的答案如何改变？
    :exlabel:`ex_lm_hw_net-nvl72`
 
-1. **Overlap and its limit.** A chip computes for one second per step, and
-   one of its axes sends for $\rho$ seconds.
-    1. How long is the step under the best possible schedule? Which overlap
-       $f$ in $\rho\,(1 - f)$ does this schedule correspond to, as a
-       function of $\rho$?
-    1. Which entries of the table of ratios can no schedule bring under
-       $\epsilon = 0.15$?
-    1. The report on DeepSeek-V3 gives a ratio of about one for its expert
-       parallelism across nodes. What does the first part say about a
-       schedule that hides all of it, and what happens to that schedule when
-       the experts become half as wide?
+1. **重叠及其极限。** 一块芯片每步计算一秒，它的一条轴发送 $\rho$ 秒。
+    1. 在最好可能的调度下，这一步有多长？$\rho\,(1 - f)$ 里的哪一个重叠 $f$ 对应这个调度，作为 $\rho$ 的函数？
+    1. 比表的哪些项，没有调度能把它们带到 $\epsilon = 0.15$ 以下？
+    1. 关于 DeepSeek-V3 的报告为它跨节点的专家并行给出大约一的比。第一部分对一个把所有这些都藏起来的调度说了什么，当专家变成一半宽时，那个调度发生什么？
    :exlabel:`ex_lm_hw_net-overlap`
 
-1. **A line between two sites.** Steps take two seconds, as in the text.
-    1. Two sites are joined by a line of 1 Gb/s. How often can they
-       synchronize Qwen3-8B in bf16 without waiting for the line, and how
-       often the 70-billion-parameter model of the opening?
-    1. Streaming DiLoCo sends its pseudo-gradients in 4 bits per parameter.
-       What does this change in the previous part? Which term of our count
-       changes when the exchange overlaps with the inner steps that follow?
-    1. The two sites are 3,000 km of fiber apart. What does the cable add
-       to one exchange, at the 5 ns per meter of this section? For which of
-       the four axes would the cable no longer be the term to forget?
+1. **两个站点之间的一条线。** 步要两秒，正如正文。
+    1. 两个站点由一条 1 Gb/s 的线连接。它们可以多频繁地同步 bf16 的 Qwen3-8B 而不等这条线，开篇 700 亿参数的模型又多频繁？
+    1. Streaming DiLoCo 以每个参数 4 比特发送它的伪梯度。这对上一部分改变什么？当交换与随后的内层步重叠时，我们计数的哪一项改变？
+    1. 两个站点相隔 3,000 km 光纤。按本节每米 5 ns，线缆给一次交换加上什么？对四条轴中的哪一条，线缆不再是该忘掉的那一项？
    :exlabel:`ex_lm_hw_net-wan`
 
-1. [code] **The software floor of your machine.** Write a ping-pong between
-   two processes over a TCP socket on the loopback interface, with
-   `TCP_NODELAY` set, for message sizes from 64 bytes to 16 MiB.
-    1. Fit $\alpha$ from the messages of up to 64 KiB and $\beta$ from those
-       of 4 MiB and more, and compare both with the first row of the
-       transport table.
-    1. Repeat the measurement with both processes pinned to one logical CPU,
-       to the two logical CPUs of one physical core, and to two physical
-       cores. Which of the two parameters moves, and why?
-    1. Send every message as two writes, a header of 4 bytes and then the
-       payload, once with and once without `TCP_NODELAY`. Explain what you
-       see for small messages.
+1. [code] **你的机器的软件下限。** 写两个进程之间经环回接口上 TCP 套接字的乒乓，设定 `TCP_NODELAY`，消息尺寸从 64 字节到 16 MiB。
+    1. 从至多 64 KiB 的消息拟合 $\alpha$，从 4 MiB 及以上的拟合 $\beta$，并把两者与传输表的第一行相比较。
+    1. 把两个进程钉到一个逻辑 CPU、一个物理核的两个逻辑 CPU，以及两个物理核，再重复测量。两个参数里哪一个移动，为什么？
+    1. 把每一条消息作为两次写发送，4 字节的头然后是载荷，一次带 `TCP_NODELAY`、一次不带。解释你对小消息看见什么。
    :exlabel:`ex_lm_hw_net-floor`
 
-1. **A system with a missing rate.** Helios states a scale-up rate, 1,810
-   GB/s per chip and direction in our table, and no bf16 rate.
-    1. For Qwen3-8B with no overlap and $\epsilon = 0.15$, compute the
-       largest $P_\textrm{eff}$ at which tensor parallelism of degree 8, 4
-       and 2 fits on these links.
-    1. The HGX B200 was granted degree 2 at a link ridge of about 1,000 FLOP
-       per byte. At which $P_\textrm{eff}$ would Helios have this ridge?
-    1. The row of UALink 1.0 has 1,024 chips per domain and no rates. Choose
-       a rate per chip and direction and a chip, add the row to a copy of
-       the table, and run the calculator on it. Which of your two choices
-       decides the verdicts?
+1. **缺一个速率的系统。** Helios 陈述纵向扩展速率，我们表里每芯片每方向 1,810 GB/s，没有 bf16 速率。
+    1. 对没有重叠、$\epsilon = 0.15$ 的 Qwen3-8B，计算度数 8、4 和 2 的张量并行在这些链路上适合的最大 $P_\textrm{eff}$。
+    1. HGX B200 在大约每字节 1,000 次 FLOP 的链路脊上被授予度数 2。Helios 在哪一个 $P_\textrm{eff}$ 会有这个脊？
+    1. UALink 1.0 那一行每个域有 1,024 块芯片，没有速率。选择一个每芯片每方向的速率和一块芯片，把这一行加到表的一份拷贝上，并在它上面跑计算器。你的两个选择里哪一个决定判决？
    :exlabel:`ex_lm_hw_net-missing-rate`
 
-1. **All rails against one rail.** A node has eight NICs of 25 GB/s. A
-   bandwidth test between two such nodes reaches 23 GB/s on one rail.
-    1. Name three resources that eight rails running at once share and that
-       one rail has to itself, inside the node and outside it.
-    1. For each of them, describe a measurement that would show whether it
-       limits the eight rails.
-    1. [needs two nodes with RDMA] Run `ib_write_bw --report_gbits` on one
-       rail and on all rails at once, at 64 KiB and at 8 MiB, read the logs
-       with `d2l.parse_perftest`, and attribute the difference.
+1. **全部导轨对一条导轨。** 一个节点有八张 25 GB/s 的网卡。两个这样的节点之间的带宽测试在一条导轨上到达 23 GB/s。
+    1. 点名八条导轨同时跑时所共享、而一条导轨独自拥有的三项资源，节点内部和外部。
+    1. 对它们各自，描述一次会显示它是否限制八条导轨的测量。
+    1. [needs two nodes with RDMA] 在一条导轨上以及全部导轨同时，在 64 KiB 和 8 MiB 跑 `ib_write_bw --report_gbits`，用 `d2l.parse_perftest` 读日志，并归因差别。
    :exlabel:`ex_lm_hw_net-rails`
 
 <!-- slides -->
@@ -1220,306 +574,239 @@ behind the same link is granted a smaller one.
 ::: {.cover}
 [Dive into Deep Learning · §22.6]{.kicker}
 
-Scale-Up Domains and Scale-Out Networks<br>**two networks · three numbers per domain · fat trees · the software floor · communication-to-compute ratios · layouts**
+纵向扩展域与横向扩展网络<br>**两张网络 · 每个域三个数字 · 胖树 · 软件下限 · 通信对计算比 · 布局**
 :::
 :::
 
-::: {.slide title="A 70B Training State Leaves the Node"}
-[The question]{.kicker}
+::: {.slide title="700 亿参数的训练状态离开节点"}
+[问题]{.kicker}
 
-A dense model of 70 billion parameters holds 16 bytes per parameter in
-mixed-precision training. Where does that state live?
+700 亿参数的稠密模型在混合精度训练里每个参数持有 16 字节。那个状态住在哪里？
 
 @!networks-opening
 
 ::: {.d2l-note}
-Four nodes of eight A100 40 GB are needed before any activation is stored,
-and the way out of a node is 12 times slower than the way across it. Which
-traffic may take the slow way?
+在存下任何激活之前就需要四个各八张 A100 40 GB 的节点，离开节点的路比穿过它的路慢 12 倍。哪些流量可以走慢路？
 :::
 :::
 
-::: {.slide title="Two Networks and the Border between Them"}
-[The idea]{.kicker}
+::: {.slide title="两张网络以及它们之间的边界"}
+[想法]{.kicker}
 
-Each way of splitting a model exchanges a countable number of bytes per FLOP.
-That number says on which side of the border the split can live.
+每一种拆分模型的方式，对每一次 FLOP 交换可数的字节。那个数字说出拆分可以住在边界的哪一侧。
 
-| | scale-up domain | scale-out network |
+| | 纵向扩展域 | 横向扩展网络 |
 |---|---|---|
-| joins | the chips of one node, rack or pod | the domains |
-| built from | dedicated links and switches, or a torus | one NIC per GPU, cables, a fat tree of switches |
-| rate per chip and direction | hundreds of GB/s | tens of GB/s |
-| grows by | a larger machine | more machines |
-| A100 node | NVLink, 300 GB/s | InfiniBand, 25 GB/s |
+| 连接 | 一个节点、机架或 pod 的芯片 | 各域 |
+| 由什么建成 | 专用链路和交换机，或环面 | 每张 GPU 一张网卡、线缆、交换机的胖树 |
+| 每芯片每方向的速率 | 数百 GB/s | 数十 GB/s |
+| 如何增长 | 更大的机器 | 更多机器 |
+| A100 节点 | NVLink，300 GB/s | InfiniBand，25 GB/s |
 :::
 
-::: {.slide title="Three Numbers Describe a Domain"}
-[Scale-up domains]{.kicker}
+::: {.slide title="三个数字描述一个域"}
+[纵向扩展域]{.kicker}
 
-- **Chips per domain:** how many chips of a split can sit on fast links.
-  Eight on a board, 72 or 144 in a rack, thousands in a torus.
-- **Rate per chip and direction:** the $\beta$ of every formula that follows.
-- **Memory of the domain:** which models fit without leaving it. The 1.13 TB
-  that took four A100 nodes is less than a tenth of one GB200 NVL72.
+- **每个域的芯片：** 一次拆分的多少块芯片可以坐在快链路上。一块板上八块，机架里 72 或 144，环面里数千。
+- **每芯片每方向的速率：** 随后每一个公式的 $\beta$。
+- **域的内存：** 哪些模型装得下而不离开它。占用四个 A100 节点的 1.13 TB，不到一台 GB200 NVL72 的十分之一。
 
 ::: {.d2l-note .warn}
-Vendors add both directions. The A100's 600 GB/s of NVLink is 300 GB/s out
-and 300 GB/s in, and a chip that sends uses one direction. Quoted sums are
-halved here.
+厂商把两个方向加在一起。A100 的 NVLink 600 GB/s 是出去 300 GB/s、进来 300 GB/s，发送的芯片用一个方向。引述的和在这里被减半。
 :::
 :::
 
-::: {.slide title="Systems per Chip and Direction" layout="tall-output"}
-[Quoted rows; the last one measured]{.kicker}
+::: {.slide title="每芯片每方向的系统" layout="tall-output"}
+[引述的行；最后一行测得]{.kicker}
 
-Blank cells are numbers that the source does not state. A torus row counts
-the two links of one axis.
+空白单元格是来源没有陈述的数字。环面那一行数一条轴的两条链路。
 
 @!networks-systems
 
 ::: {.d2l-note}
-From the A100 to the B200 node the rate tripled and the domain stayed at
-eight chips. Racks extend it to 72 and 144 chips, a TPU pod to thousands,
-over links that only neighbors share.
+从 A100 到 B200 节点，速率变成三倍，域停在八块芯片。机架把它扩展到 72 和 144 块芯片，TPU pod 到数千，经只有邻居共享的链路。
 :::
 :::
 
-::: {.slide title="Scale-Out: One NIC per GPU, and RDMA"}
-[Scale-out networks]{.kicker}
+::: {.slide title="横向扩展：每张 GPU 一张网卡，以及 RDMA"}
+[横向扩展网络]{.kicker}
 
-- **One NIC per GPU:** 200 Gb/s (25 GB/s) on the A100 node, 400 Gb/s on H100
-  and B200 nodes. A chip sends 6 to 18 times faster into its domain than out
-  of it.
-- **RDMA:** the sender's card writes into the memory of the receiving
-  process, and the kernel of neither machine handles the bytes. Its gain is
-  the software that it removes.
-- **InfiniBand:** a sender transmits only against announced buffer space, so
-  no packet is dropped for lack of room. HDR is its generation of 200 Gb/s,
-  NDR the one of 400 Gb/s.
-- **RoCE:** the same transport over Ethernet, which drops packets when a
-  buffer overflows and must be configured so that it does not.
+- **每张 GPU 一张网卡：** A100 节点上 200 Gb/s（25 GB/s），H100 和 B200 节点上 400 Gb/s。一块芯片向它的域内发送，比向域外快 6 到 18 倍。
+- **RDMA：** 发送者的卡写进接收进程的内存，两台机器的内核都不处理字节。它的增益是它去掉的软件。
+- **InfiniBand：** 发送者只对照宣布的缓冲空间发送，因此没有分组因没有地方而被丢掉。HDR 是它 200 Gb/s 的一代，NDR 是 400 Gb/s 的那一代。
+- **RoCE：** 以太网上的同样传输，缓冲区溢出时丢掉分组，必须被配置成它不这样做。
 :::
 
-::: {.slide title="The Cost of One Message between Nodes"}
-[Latency budget]{.kicker}
+::: {.slide title="节点之间一条消息的代价"}
+[延迟预算]{.kicker}
 
-Follow $S$ bytes from a GPU in one node to a GPU in another. The line
-$\alpha + S / \beta$ of a link, with $\alpha$ taken apart:
+跟随 $S$ 字节从一个节点的 GPU 到另一个节点的 GPU。一条链路的线 $\alpha + S / \beta$，其中 $\alpha$ 被拆开：
 
-| term | size | decides |
+| 项 | 大小 | 决定 |
 |---|---|---|
-| software and NIC at both ends | fixed | small messages |
-| switches on the path | fixed per hop | small messages |
-| cable | 5 ns per meter: 150 ns for 30 m | nothing |
-| the bytes, $S / \beta$ | 42 µs per MiB at 25 GB/s | gradients |
+| 两端的软件和网卡 | 固定 | 小消息 |
+| 路径上的交换机 | 每跳固定 | 小消息 |
+| 线缆 | 每米 5 ns：30 m 为 150 ns | 什么也不决定 |
+| 字节，$S / \beta$ | 25 GB/s 上每 MiB 42 µs | 梯度 |
 :::
 
-::: {.slide title="A Fat Tree from Identical Switches"}
-[Topology]{.kicker}
+::: {.slide title="由相同交换机建成的胖树"}
+[拓扑]{.kicker}
 
-- A leaf of radix $r$ holds endpoints on $r_\downarrow$ ports and reaches
-  every spine with one of its $r_\uparrow$ uplinks.
-- There are $r_\uparrow$ spines, and the $r$ ports of a spine allow $r$
-  leaves: $r\, r_\downarrow$ endpoints.
-- With $r_\uparrow = r_\downarrow = r/2$ no leaf is a bottleneck:
-  $r^2/2$ endpoints on $3r/2$ switches. Radix 64 gives 2,048 endpoints on 96
-  switches, any two at most three switches apart.
-- A third tier reaches $r^3/4$ endpoints on $5r^2/4$ switches.
+- 基数 $r$ 的叶在 $r_\downarrow$ 个端口上持有端点，并用它 $r_\uparrow$ 条上行链路之一到达每一座脊。
+- 有 $r_\uparrow$ 座脊，一座脊的 $r$ 个端口允许 $r$ 片叶：$r\, r_\downarrow$ 个端点。
+- $r_\uparrow = r_\downarrow = r/2$ 时没有叶是瓶颈：$3r/2$ 座交换机上 $r^2/2$ 个端点。基数 64 给出 96 座交换机上 2,048 个端点，任何两个至多相隔三座交换机。
+- 第三层到达 $5r^2/4$ 座交换机上 $r^3/4$ 个端点。
 
 ::: {.d2l-note .rule}
-Oversubscription $o = r_\downarrow / r_\uparrow$ puts more endpoints on a
-switch. When a whole leaf sends to other leaves, each endpoint gets
-$\beta / o$. Traffic inside a leaf keeps $\beta$.
+超额订阅 $o = r_\downarrow / r_\uparrow$ 把更多端点放到一座交换机上。当整片叶向其他叶发送时，每一个端点得到 $\beta / o$。叶内部的流量保持 $\beta$。
 :::
 :::
 
-::: {.slide title="Rails: NIC i of Every Node on Leaf i"}
-[Training clusters]{.kicker}
+::: {.slide title="导轨：每一个节点的网卡 i 在叶 i 上"}
+[训练集群]{.kicker}
 
-A node has eight NICs, and they do not share a leaf. A *group* of nodes
-shares eight leaves, one per *rail*:
+一个节点有八张网卡，它们不共享一片叶。一组节点共享八片叶，每条*导轨*一片：
 
-| | leaf 0 | leaf 1 | ... | leaf 7 |
+| | 叶 0 | 叶 1 | ... | 叶 7 |
 |---|---|---|---|---|
-| node A | NIC 0 | NIC 1 | ... | NIC 7 |
-| node B | NIC 0 | NIC 1 | ... | NIC 7 |
+| 节点 A | 网卡 0 | 网卡 1 | ... | 网卡 7 |
+| 节点 B | 网卡 0 | 网卡 1 | ... | 网卡 7 |
 
-- GPU 3 of every node in the group is one switch from GPU 3 of every other.
-  A collective that pairs equal indices uses no uplink.
-- Uplinks are where bandwidth is lost: by oversubscription, and when a hash
-  puts two large flows on the same uplink.
-- **Rail-only:** no links between rails. GPU 3 reaches GPU 5 of another node
-  through its own GPU 5: NVLink first, then rail 5.
+- 组里每一个节点的 GPU 3 离每一个其他节点的 GPU 3 一座交换机。配对相同编号的集合通信不用上行链路。
+- 上行链路是带宽失去的地方：靠超额订阅，以及当哈希把两条大流放到同一条上行链路上时。
+- **仅导轨：** 导轨之间没有链路。GPU 3 经它自己的 GPU 5 到达另一个节点的 GPU 5：先 NVLink，然后导轨 5。
 :::
 
-::: {.slide title="Counts and Cross-Leaf Bandwidth, Checked"}
-[By construction]{.kicker}
+::: {.slide title="计数与跨叶带宽，已核对"}
+[由构造]{.kicker}
 
-The network is built as a graph, switch by switch. The bandwidth across
-leaves is a maximum flow over that graph, not the formula.
+网络被建成一张图，一座交换机一座交换机。跨叶的带宽是那张图上的最大流，不是公式。
 
 @!networks-fat-tree
 
 ::: {.d2l-note}
-At $o = 2$: a third more endpoints on eleven fewer switches, and half the
-bandwidth across leaves. A job inside one leaf never notices, so ask the
-scheduler where the nodes are.
+在 $o = 2$：端点多三分之一、交换机少十一座，跨叶带宽一半。一片叶内部的作业从不注意，因此问调度器节点在哪里。
 :::
 :::
 
-::: {.slide title="What One Machine Can Measure of a Network"}
-[The software floor]{.kicker}
+::: {.slide title="一台机器能对一张网络测量什么"}
+[软件下限]{.kicker}
 
-- **No wire:** the box is one node. It can time the software that a message
-  passes before it reaches a wire, a cost that no cable or switch lowers.
-- **The kernel:** a TCP ping-pong between two Python processes on the
-  loopback interface.
-- **gloo:** PyTorch's collective library for CPU tensors; an all-reduce on 2
-  and 4 ranks over loopback TCP.
-- **NCCL over sockets:** its shared-memory, peer-to-peer and InfiniBand
-  transports switched off.
+- **没有线：** 这台机器是一个节点。它可以给一条消息在到达线之前所穿过的软件计时，那是没有线缆或交换机可以降低的代价。
+- **内核：** 两个 Python 进程在环回接口上的 TCP 乒乓。
+- **gloo：** PyTorch 对 CPU 张量的集合通信库；2 和 4 个秩上经环回 TCP 的全归约。
+- **经套接字的 NCCL：** 它的共享内存、对等和 InfiniBand 传输被关掉。
 
 ::: {.d2l-note .warn}
-None of this is a data-center network. Pin every rank to a physical core of
-its own before measuring: unpinned, gloo's latency on the box was about
-twice as high.
+这些都不是数据中心网络。测量之前把每一个秩钉到它自己的物理核上：未钉时，这台机器上 gloo 的延迟大约高一倍。
 :::
 :::
 
-::: {.slide title="A Ladder of Transports"}
-[Measured on the box; two rows quoted]{.kicker}
+::: {.slide title="传输的阶梯"}
+[在这台机器上测得；两行引述]{.kicker}
 
-The column `per msg` puts every latency on one scale, one message in one
-direction: an all-reduce's $\alpha$ over its ring steps, or half a round trip.
+列 `per msg` 把每一个延迟放在一个尺度上，一条消息一个方向：一次全归约的 $\alpha$ 除以它的环步数，或往返的一半。
 
 @!networks-floor-compare
 
 ::: {.d2l-note}
-Per message: RDMA 2.5 µs (quoted), the kernel about 20 µs, a step of gloo 170
-to 190 µs. RDMA's gain is the software that it removes, and a collective
-library can cost more per step than its transport.
+每条消息：RDMA 2.5 µs（引述），内核大约 20 µs，gloo 的一步 170 到 190 µs。RDMA 的增益是它去掉的软件，集合通信库每步可以比它的传输花费更多。
 :::
 :::
 
-::: {.slide title="Communication over Compute: Tensor Parallelism"}
-[The derivation]{.kicker}
+::: {.slide title="通信对计算：张量并行"}
+[推导]{.kicker}
 
-$\rho$ is the time a chip spends sending over the time it spends on
-arithmetic. At $\rho = 0.1$ a step with no overlap takes 10% longer.
+$\rho$ 是一块芯片花在发送上的时间除以它花在算术上的时间。在 $\rho = 0.1$，没有重叠的一步长 10%。
 
-- **Message:** $d\, b_\textrm{el}$ bytes per token, one layer output of
-  width $d$.
-- **Bytes sent:** four ring all-reduces per layer, each $2(t-1)/t$ messages
-  per chip.
-- **Arithmetic:** $6 N_\textrm{layer}$ FLOPs per token and layer, $1/t$ of
-  them per chip, at the achieved rate $P_\textrm{eff}$.
+- **消息：** 每个词元 $d\, b_\textrm{el}$ 字节，宽度 $d$ 的一层输出。
+- **发送的字节：** 每层四次环形全归约，每次每芯片 $2(t-1)/t$ 条消息。
+- **算术：** 每个词元每层 $6 N_\textrm{layer}$ 次 FLOP，每芯片其中的 $1/t$，以达到的速率 $P_\textrm{eff}$。
 
 $$\rho_\textrm{tp} = \frac{4}{3}\,(t-1)\,\frac{d\, b_\textrm{el}}{N_\textrm{layer}}\, R_\textrm{link}, \qquad R_\textrm{link} = \frac{P_\textrm{eff}}{\beta}$$
 
 ::: {.d2l-note .rule}
-The tokens cancel: no batch size makes tensor parallelism cheaper.
-$R_\textrm{link}$ is a ridge point with a link in the place of the memory:
-the FLOPs a chip could do while the link moves one byte.
+词元消掉：没有批量大小使张量并行更便宜。$R_\textrm{link}$ 是链路代替内存的脊点：链路搬动一个字节时芯片本可以做的 FLOP。
 :::
 :::
 
-::: {.slide title="The Smallest Case: Qwen3-8B on Eight A100s"}
-[Numbers]{.kicker}
+::: {.slide title="最小情形：八张 A100 上的 Qwen3-8B"}
+[数字]{.kicker}
 
-Over NVLink the chips send for a sixth of the time they compute. Across the
-NICs they would wait two seconds for every second of arithmetic.
+经 NVLink，芯片发送的时间是它们计算的六分之一。跨过网卡，它们会为每秒算术等待两秒。
 
-| quantity | value |
+| 量 | 值 |
 |---|---|
-| width $d$ and bytes per element | 4,096 and 2 (bf16) |
-| matrix parameters of one layer, $N_\textrm{layer}$ | 193 million |
-| achieved rate $P_\textrm{eff}$ | 0.4 of the peak of 312 TFLOP/s (an assumed MFU) |
-| NVLink per direction | 300 GB/s, so $R_\textrm{link} = 416$ FLOP/byte |
-| $\rho_\textrm{tp}$ at $t = 8$ on NVLink | 0.16 |
-| the same across NICs, 12 times slower | 2.0 |
+| 宽度 $d$ 和每元素字节 | 4,096 和 2（bf16） |
+| 一层的矩阵参数，$N_\textrm{layer}$ | 1.93 亿 |
+| 达到的速率 $P_\textrm{eff}$ | 312 TFLOP/s 峰值的 0.4（假定的 MFU） |
+| NVLink 每个方向 | 300 GB/s，因此 $R_\textrm{link} = 416$ FLOP/字节 |
+| NVLink 上 $t = 8$ 的 $\rho_\textrm{tp}$ | 0.16 |
+| 跨过网卡的同样情形，慢 12 倍 | 2.0 |
 
 ::: {.d2l-note}
-The count drops the latency. In training a message is megabytes (one
-sequence: 32 MiB), and the bytes decide. In decoding it is kilobytes, and
-the software floor decides.
+计数丢掉延迟。在训练里一条消息是兆字节（一条序列：32 MiB），字节决定。在解码里它是千字节，软件下限决定。
 :::
 :::
 
-::: {.slide title="Four Axes, Four Ratios"}
-[What divides the bytes]{.kicker}
+::: {.slide title="四条轴，四个比"}
+[什么除字节]{.kicker}
 
-Only data parallelism gets cheaper with a larger batch. Every ratio is this
-factor times $R_\textrm{link}$:
+只有数据并行随更大批量变得更便宜。每一个比是这个因子乘以 $R_\textrm{link}$：
 
-| axis | exchanges | against | factor |
+| 轴 | 交换 | 对照 | 因子 |
 |---|---|---|---|
-| tensor, degree $t$ | 4 all-reduces of activations per layer | one layer's FLOPs | $\frac{4}{3}(t-1)\, d\, b_\textrm{el} / N_\textrm{layer}$ |
-| expert, degree $e$ | 4 all-to-alls of activations per layer | the experts' FLOPs | $2 b_\textrm{el} (1 - 1/e) / (9 d_\textrm{ff})$ |
-| pipeline, $p$ stages | an activation forward, a gradient back | one stage's FLOPs | $d\, b_\textrm{el} / (3 N_\textrm{stage})$ |
-| data, $k$ replicas | the gradient, once per step | all tokens of a step | $b_g (k-1) / (3 k\, n_\textrm{tok})$ |
+| 张量，度数 $t$ | 每层 4 次激活的全归约 | 一层的 FLOP | $\frac{4}{3}(t-1)\, d\, b_\textrm{el} / N_\textrm{layer}$ |
+| 专家，度数 $e$ | 每层 4 次激活的全到全 | 专家的 FLOP | $2 b_\textrm{el} (1 - 1/e) / (9 d_\textrm{ff})$ |
+| 流水线，$p$ 个阶段 | 激活向前，梯度向后 | 一个阶段的 FLOP | $d\, b_\textrm{el} / (3 N_\textrm{stage})$ |
+| 数据，$k$ 个副本 | 梯度，每步一次 | 一步的全部词元 | $b_g (k-1) / (3 k\, n_\textrm{tok})$ |
 :::
 
-::: {.slide title="Ratios on Three Links"}
-[Qwen3-8B and Qwen3-30B-A3B behind one A100]{.kicker}
+::: {.slide title="三条链路上的比"}
+[一张 A100 后面的 Qwen3-8B 和 Qwen3-30B-A3B]{.kicker}
 
 @!networks-axis-ratios
 
 ::: {.d2l-note}
-Two classes of axis: near 0.2 on NVLink (tensor at degree 8, expert) and
-below a thousandth (pipeline, data). Across the NIC even two-way tensor
-parallelism costs 0.28.
+两类轴：NVLink 上靠近 0.2（度数 8 的张量、专家），以及低于千分之一（流水线、数据）。跨过网卡，即使两路张量并行也花费 0.28。
 :::
 :::
 
-::: {.slide title="The Layout Calculator"}
-[Rules and assumptions]{.kicker}
+::: {.slide title="布局计算器"}
+[规则与假定]{.kicker}
 
-- **Layout:** degrees $(t, e, p, k)$: tensor groups inside expert groups
-  inside pipelines. Expert groups count among the $k$ replicas, so a job
-  holds $t\,p\,k$ chips.
-- **Landing:** an axis uses the scale-up link if the chips it spans fit in
-  one domain, and the scale-out network otherwise.
-- **Fit:** $\rho\,(1 - f) \le \epsilon = 0.15$, with an overlap $f$ of 0 for
-  tensor, 0.5 for expert, 0.9 for pipeline and data parallelism.
-- **Placement:** the largest power-of-two tensor or expert degree that fits,
-  four stages, data parallelism over the rest of 1,024 chips.
-- **Memory:** 16 bytes of training state per parameter, divided over the
-  tensor, pipeline and expert axes.
+- **布局：** 度数 $(t, e, p, k)$：张量组在专家组内部，专家组在流水线内部。专家组计入 $k$ 个副本，因此一项作业持有 $t\,p\,k$ 块芯片。
+- **落地：** 若一条轴所跨越的芯片装进一个域，它用纵向扩展链路，否则用横向扩展网络。
+- **适合：** $\rho\,(1 - f) \le \epsilon = 0.15$，重叠 $f$ 对张量为 0，对专家为 0.5，对流水线和数据并行为 0.9。
+- **放置：** 适合的最大二的幂张量或专家度数，四个阶段，数据并行覆盖 1,024 块芯片的其余部分。
+- **内存：** 每个参数训练状态的 16 字节，分到张量、流水线和专家轴上。
 
 ::: {.d2l-note .warn}
-The threshold, the overlaps and the MFU of 0.4 (the achieved share of the
-peak rate) are assumptions, not measurements.
+阈值、重叠和 MFU 0.4（达到的峰值速率份额）是假定，不是测量。
 :::
 :::
 
-::: {.slide title="Verdicts on Five Systems"}
-[Computed]{.kicker}
+::: {.slide title="五个系统上的判决"}
+[算出]{.kicker}
 
-A cell lists the axes on the scale-up link (`up`) and on the scale-out
-network (`out`) with their degrees. `GB` is the training state per chip.
+一个单元格列出纵向扩展链路（`up`）和横向扩展网络（`out`）上的轴及其度数。`GB` 是每块芯片的训练状态。
 
 @!networks-layout-fit[out=1]
 
 ::: {.d2l-note}
-Tensor parallelism lands inside the domain at the degree that fits: 4 on the
-A100 node, 2 behind the faster B200. In parentheses, over $\epsilon$: data
-parallelism for the mixture of experts at four sequences per replica.
-`ep8 pp4 dp256` is 1,024 chips: expert groups count among the replicas.
+张量并行以适合的度数落在域内部：A100 节点上 4，更快的 B200 后面 2。括号里，超过 $\epsilon$：混合专家的数据并行，每个副本四条序列。`ep8 pp4 dp256` 是 1,024 块芯片：专家组计入副本。
 :::
 :::
 
-::: {.slide title="A Faster Chip Makes Its Links Look Slower"}
-[Every axis at the ridge of its link]{.kicker}
+::: {.slide title="更快的芯片让它的链路看起来更慢"}
+[每一条轴在它链路的脊上]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Each point is one axis of one layout: the ridge of its link across, its
-  ratio after overlap upward.
-- Tensor and expert points lie within a factor of three below $\epsilon$
-  wherever the next degree was tried and failed. Pipelines lie far below.
-- For a fixed layout a ratio is proportional to the ridge, so a faster chip
-  moves its points right and up.
+- 每一个点是一个布局的一条轴：横向是它链路的脊，向上是重叠之后的比。
+- 张量点和专家点落在 $\epsilon$ 以下三倍因子以内，凡是下一个度数被试过并且失败的地方。流水线落在下面很远。
+- 对固定的布局，一个比与脊成正比，因此更快的芯片把它的点向右并向上移动。
 :::
 
 ::: {.col .fig}
@@ -1528,108 +815,89 @@ parallelism for the mixture of experts at four sequences per replica.
 :::
 :::
 
-::: {.slide title="The Threshold Is a Choice"}
-[Sensitivity]{.kicker}
+::: {.slide title="阈值是一种选择"}
+[敏感性]{.kicker}
 
-The same layouts, read against a stricter and a looser threshold:
+同样的布局，对照更严和更松的阈值来读：
 
 @!networks-epsilon
 
 ::: {.d2l-note}
-All five tensor and expert placements fall at $\epsilon = 0.05$, and no
-pipeline verdict moves. The change at 0.3 is the overlap rule overreaching:
-0.21 is a tenth of a ratio of 2.1. The cell cannot loosen a refusal. Three
-were close and would pass at 0.3: tensor degree 8 on the A100 node (0.16),
-expert degree 2 on the NVL72 (0.16), tensor degree 2 on the TPU pod (about
-0.25).
+全部五个张量和专家放置在 $\epsilon = 0.05$ 落下，没有一项流水线判决移动。0.3 处的改变是重叠规则越界：0.21 是 2.1 的比的十分之一。单元格不能放松一次拒绝。三次靠近，在 0.3 会通过：A100 节点上张量度数 8（0.16），NVL72 上专家度数 2（0.16），TPU pod 上张量度数 2（大约 0.25）。
 :::
 :::
 
-::: {.slide title="Two Verdicts That Practice Contradicts"}
-[Where the assumptions fail]{.kicker}
+::: {.slide title="实践反驳的两项判决"}
+[假定失败的地方]{.kicker}
 
-The ratios are counts and stand. A verdict is only as good as the overlap
-and the link rate that were assumed for it.
+这些比是计数，站得住。一项判决只和为它假定的重叠和链路速率一样好。
 
-| verdict | practice | assumption at fault |
+| 判决 | 实践 | 出错的假定 |
 |---|---|---|
-| no tensor parallelism on a TPU pod | PaLM: weight matrices split 12 ways inside a pod | one torus axis of links; overlap 0, while the compiler overlaps a collective with its matrix product |
-| no expert parallelism on the NVL72 | DeepSeek-V3: experts over 8 nodes at a ratio near 1, hidden by its schedule | overlap 0.5; the verdict flips on a tenth in the rated speed |
+| TPU pod 上没有张量并行 | PaLM：pod 内部权重矩阵拆成 12 路 | 环面一条轴的链路；重叠 0，而编译器把集合通信与它的矩阵乘积重叠 |
+| NVL72 上没有专家并行 | DeepSeek-V3：专家跨 8 个节点，比靠近 1，被它的调度藏起来 | 重叠 0.5；判决在额定速度的十分之一上翻转 |
 
 ::: {.d2l-note .rule}
-Only a ratio well above one is beyond rescue: a chip that sends for two
-seconds and computes for one does not finish its step in less than two.
+只有远大于一的比才无法挽救：发送两秒、计算一秒的芯片，不能在少于两秒里完成它的步。
 :::
 :::
 
-::: {.slide title="Training across Data Centers"}
-[Scale-across]{.kicker}
+::: {.slide title="跨数据中心的训练"}
+[跨域扩展]{.kicker}
 
-- **DiLoCo:** each site takes $H$ steps alone, then the sites exchange how
-  far their parameters moved, and an outer optimizer applies the average.
-- **Streaming DiLoCo:** parts of the parameters in turn, overlapping with
-  the inner steps that follow.
-- **Hidden if** the line carries $N b_g$ bytes within the time of $H$ steps.
+- **DiLoCo：** 每个站点独自走 $H$ 步，然后各站点交换它们的参数移动了多远，外层优化器应用平均。
+- **Streaming DiLoCo：** 参数的各部分依次，与随后的内层步重叠。
+- **若线在 $H$ 步的时间里承载 $N b_g$ 字节，则隐藏。**
 
 @!networks-diloco
 
 ::: {.d2l-note}
-About a three-hundredth of one 200 Gb/s port, for steps of two seconds
-(assumed); an exchange at every step would need 66 Gb/s. Bandwidth is not
-the obstacle. Whether 100 solitary steps train as well is a question of
-optimization.
+大约是一张 200 Gb/s 端口的三百分之一，对两秒的步（假定）；每一步一次交换会需要 66 Gb/s。带宽不是障碍。100 步独自训练是否同样好，是优化的问题。
 :::
 :::
 
-::: {.slide title="Pending: RDMA between Two A100 Nodes"}
-[A prediction to check]{.kicker}
+::: {.slide title="待定：两个 A100 节点之间的 RDMA"}
+[待检验的预测]{.kicker}
 
-Not run yet. Two nodes of eight A100s with one RDMA NIC per GPU settle both
-rows: RDMA writes of 2 bytes to 8 MiB on each rail in turn. Until then the
-25 GB/s and the 5 µs of a round trip are quotations.
+尚未运行。两个各八张 A100 的节点、每张 GPU 一张 RDMA 网卡，裁定两行：每一条导轨依次上 2 字节到 8 MiB 的 RDMA 写。在那之前，25 GB/s 和一次往返的 5 µs 是引述。
 
-| quantity | prediction | what would contradict it |
+| 量 | 预测 | 什么会反驳它 |
 |---|---|---|
-| bandwidth of one rail | within 20% of the port: at least 20 GB/s | far less, after NIC configuration and neighbors are ruled out |
-| latency of a small RDMA write, one way | an order of magnitude below the kernel's 20 µs, near 2.5 µs | tens of microseconds: the kernel is still in the path |
+| 一条导轨的带宽 | 端口的 20% 以内：至少 20 GB/s | 远更少，在网卡配置和邻居被排除之后 |
+| 一次小 RDMA 写的延迟，单向 | 比内核的 20 µs 低一个数量级，靠近 2.5 µs | 几十微秒：内核仍在路径上 |
 
 ::: {.d2l-note}
-Whether eight rails at once deliver eight times one rail, this test cannot
-say. The same nodes answer it with an all-reduce on all rails and on one.
+八条导轨同时是否交出一条导轨的八倍，这个测试不能说。同样的节点用全部导轨上和一条导轨上的一次全归约回答它。
 :::
 :::
 
-::: {.slide title="Check: Ridges, Trees and Lines"}
-[Check]{.kicker}
+::: {.slide title="核对：脊、树与线"}
+[核对]{.kicker}
 
-1. A chip achieves 500 TFLOP/s behind links of 250 GB/s per direction. What
-   is the ridge of the link, and what is $\rho_\textrm{tp}$ of Qwen3-8B at
-   $t = 2$?
-2. Switches have 32 ports. How many endpoints does a two-tier fat tree join
-   without oversubscription, and on how many switches?
-3. A line carries 1 Gb/s. How often can two sites exchange a bf16 copy of a
-   model with 10 billion parameters without waiting for the line?
+1. 一块芯片在每个方向 250 GB/s 的链路后面达到 500 TFLOP/s。链路的脊是多少，Qwen3-8B 在 $t = 2$ 的 $\rho_\textrm{tp}$ 是多少？
+2. 交换机有 32 个端口。没有超额订阅的两层胖树连接多少个端点，在多少座交换机上？
+3. 一条线承载 1 Gb/s。两个站点可以多频繁地交换有 100 亿参数的模型的一份 bf16 拷贝，而不等这条线？
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answers.** (1) 2,000 FLOP/byte;
-$\frac{4}{3} \cdot 1 \cdot \frac{8{,}192}{1.93 \cdot 10^{8}} \cdot 2{,}000 \approx 0.11$.
-(2) $32^2 / 2 = 512$ endpoints on $48$ switches.
-(3) 20 GB are 160 Gb: every 160 s.
+**答案。** (1) 2,000 FLOP/字节；
+$\frac{4}{3} \cdot 1 \cdot \frac{8{,}192}{1.93 \cdot 10^{8}} \cdot 2{,}000 \approx 0.11$。
+(2) $32^2 / 2 = 512$ 个端点，在 $48$ 座交换机上。
+(3) 20 GB 是 160 Gb：每 160 s。
 :::
 :::
 :::
 
-::: {.slide title="Summary: Two Networks and Four Axes"}
-[Takeaways]{.kicker}
+::: {.slide title="小结：两张网络与四条轴"}
+[要点]{.kicker}
 
-| question | answer | in numbers |
+| 问题 | 回答 | 数字 |
 |---|---|---|
-| What describes a domain? | chips, rate per chip and direction, memory | A100 node: 8 chips, 300 GB/s, 0.32 TB |
-| How much slower is the way out? | one NIC per GPU | 6 to 18 times; 12 on the A100 node |
-| How large is a fat tree? | $r^2/2$ endpoints in two tiers, $\beta / o$ across leaves | 2,048 endpoints at radix 64 |
-| What does software cost? | a floor under the latency | per message: kernel 20 µs, gloo up to 190 µs, RDMA 2.5 µs (quoted) |
-| Which axes stay inside a domain? | tensor and expert parallelism | 0.16 and 0.21 on NVLink; 2.0 and 2.5 across a NIC |
-| Which axes may cross? | pipeline and data parallelism | below 0.001 on NVLink, below 0.01 across a NIC |
-| What moves the boundary? | threshold, overlap, MFU and the speed of the chip | degree 4 on the A100 node, 2 behind a B200 |
+| 什么描述一个域？ | 芯片、每芯片每方向的速率、内存 | A100 节点：8 块芯片、300 GB/s、0.32 TB |
+| 出去的路慢多少？ | 每张 GPU 一张网卡 | 6 到 18 倍；A100 节点上 12 |
+| 胖树有多大？ | 两层 $r^2/2$ 个端点，跨叶 $\beta / o$ | 基数 64 时 2,048 个端点 |
+| 软件花费什么？ | 延迟下面的一个底 | 每条消息：内核 20 µs，gloo 至多 190 µs，RDMA 2.5 µs（引述） |
+| 哪些轴留在域内部？ | 张量并行和专家并行 | NVLink 上 0.16 和 0.21；跨过网卡 2.0 和 2.5 |
+| 哪些轴可以跨越？ | 流水线并行和数据并行 | NVLink 上低于 0.001，跨过网卡低于 0.01 |
+| 什么移动边界？ | 阈值、重叠、MFU 和芯片的速度 | A100 节点上度数 4，B200 后面 2 |
 :::

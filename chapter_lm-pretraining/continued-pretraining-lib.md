@@ -1,74 +1,26 @@
-# Continued Pretraining: Library Internals (build-only, unlisted)
+# 继续预训练：库内部（仅构建，不列入目录）（Continued Pretraining: Library Internals (build-only, unlisted)）
 
 <!--
-This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is
-never rendered or executed as a notebook: `make lib` only scans it for
-`#@save` blocks, and `gen_notebooks.py` excludes it via `LIB_ONLY_FILES`.
-It holds the library code of :numref:`sec_lm_continued_pretraining`
-that the section explains in a sentence but does not show
-(docs/code-guide.md 7.1):
+本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib` 只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外。它收录 :numref:`sec_lm_continued_pretraining` 各用一句话解释、但不展示的库代码（docs/code-guide.md 7.1）：
 
-- the section's registries: committed results (`PRETRAIN_ARTIFACTS`) and
-  the long regeneration jobs (`PRETRAIN_JOBS`), each the page's call
-  written a second time;
-- the bookkeeping of `MixStream` (its state, iteration and window reads);
-- the data: the book's train and held-out sections (`book_split`), the
-  token shards of the two tiers (`cpt_data`; T1: the hosted R2-tokenized
-  shards; T2: the local Qwen-tokenized shards, whose summary is the hosted
-  manifest);
-- per-document losses (`_doc_nll`), the evaluation sets and the suite;
-- GSM8K in two formats (`score_gsm8k`: 8-shot completion and a ChatML
-  turn with thinking) on a Transformers copy of an arm's weights;
-- the arm driver `cpt_arms` (one resumable job folder per arm, the
-  re-warmed schedule, fresh or restored AdamW moments, the evaluation
-  grid, the equal-domain-token evaluation, the merge of the arms with the
-  base's numbers), the D2 probe and the arms' plots;
-- the frontier test behind the replay claim (`frontier_excess`: the
-  replay arm against the chord between two no-replay arms) and the
-  early general-loss gaps behind the cold-restart claims (`early_gaps`);
-- the SmolLM3 trajectory (`smollm3_trajectory`: the cloze suite, bits per
-  byte with no prefix token on four domains, calibration and GSM8K in two
-  formats per checkpoint; the conditional MATH-500 and GSM-Symbolic
-  rungs), the page's live GSM8K check (`smollm3_gsm8k`), the changes
-  between stages (`stage_deltas`, `answer_deltas`), the calibration table,
-  the MATH-500 table (`answer_table`) and the two plots.
+- 本节的登记表：已提交结果（`PRETRAIN_ARTIFACTS`）以及长时间重新生成作业（`PRETRAIN_JOBS`），每一项都是页面调用再写一遍；
+- `MixStream` 的簿记（它的状态、迭代和窗口读取）；
+- 数据：书的训练章节与留出章节（`book_split`）、两个层级的词元分片（`cpt_data`；T1：托管的 R2 分词分片；T2：本地的 Qwen 分词分片，其摘要是托管的清单）；
+- 按文档的损失（`_doc_nll`）、评测集和套件；
+- 两种格式下的 GSM8K（`score_gsm8k`：8-shot 补全，以及带思考的一轮 ChatML），在一个实验臂权重的 Transformers 副本上；
+- 实验臂驱动 `cpt_arms`（每个实验臂一个可恢复的作业文件夹、重新预热的调度、新鲜或恢复的 AdamW 矩、评测网格、等领域词元评测、把实验臂与基座数字合并），D2 探测以及实验臂的图；
+- 回放主张背后的前沿测试（`frontier_excess`：回放实验臂对照两个无回放实验臂之间的弦），以及冷重启主张背后的早期通用损失间隙（`early_gaps`）；
+- SmolLM3 轨迹（`smollm3_trajectory`：完形填空套件、四个领域上无前缀词元的每字节比特、每个检查点的校准以及两种格式下的 GSM8K；有条件的 MATH-500 和 GSM-Symbolic 梯级）、页面的现场 GSM8K 检查（`smollm3_gsm8k`）、阶段之间的变化（`stage_deltas`、`answer_deltas`）、校准表、MATH-500 表（`answer_table`）以及两张图。
 
-Every block is tagged `%%tab pytorch` and imports what it needs beyond the
-library preamble inside its functions (`transformers`, `huggingface_hub`,
-`fcntl`, `subprocess`, `unicodedata`).
+每个代码块都标注 `%%tab pytorch`，并在其函数内部导入库前言之外所需的东西（`transformers`、`huggingface_hub`、`fcntl`、`subprocess`、`unicodedata`）。
 -->
 
-<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
+<!-- 不渲染；它设定文档字符串（docstring）的 "Defined in" 后缀。 -->
 :label:`sec_lm_continued_pretraining`
 
-## Registries
+## 登记表（Registries）
 
-The hosted inputs (d2l-data R2): the summary of the Qwen-tokenized T2
-data (the shards themselves are rebuilt by
-`tools/build_pretraining_data.py --stage cpt-qwen-traces`, never hosted)
-and the R2-tokenized T1 slices. The reasoning-trace corpus keeps complete
-traces only (`lm-cpt-qwen-manifest-v4`, `lm-traces-12m-v2`,
-`lm-traces-val-v2`, uploaded 2026-11-28: the author ruled out the traces
-cut at the dataset's generation cap, which never close their thinking
-block; they replaced manifest-v3 and the v1 tars of 2026-11-27, which kept
-every ending) and replaced the peS2o one (`lm-cpt-qwen-manifest-v1`,
-`lm-pes2o-12m-v1`, `lm-pes2o-val-v1`, uploaded 2026-11-25). Their
-registrations, and those of the peS2o results (`lm-cpt-runs-v1`,
-`lm-cpt-t1-v1`) and of `lm-cpt-t1-v2` (trained on the all-endings tars),
-went when the trace-corpus results (`lm-cpt-runs-v2`, `lm-cpt-t1-v3`) were
-registered on 2026-11-29; the pruning tool lists the objects once no
-branch names them. The T2 arms train on recipe 2
-(`lm-cpt-qwen-manifest-v6`, uploaded 2026-12-09): complete OpenThoughts3
-traces of at most 8,192 tokens mixed with short solutions that Qwen3-8B
-wrote for GSM8K, MATH and AQuA-RAT problems and that reach the known
-answer (`lm-cpt-short-qwen3-8b-v1`), with recipe 1's held-out set. It
-replaced `lm-cpt-qwen-manifest-v5` (2026-11-30, short NuminaMath-CoT
-solutions), whose registration went. Manifest-v4 (recipe 1) stays registered:
-the builder's check compares the rebuilt replay, general and domain
-validation shards and the held-out ids with its layout hashes (replay
-and general validation equal manifest-v1's), and the T1 slices are
-recipe 1's.
-`lm-fwedu-replay-12m-v1` serves both, and 21.5's T1 replay.
+托管输入（d2l-data R2）：Qwen 分词的 T2 数据的摘要（分片本身由 `tools/build_pretraining_data.py --stage cpt-qwen-traces` 重建，从不托管），以及 R2 分词的 T1 切片。推理轨迹语料只保留完整轨迹（`lm-cpt-qwen-manifest-v4`、`lm-traces-12m-v2`、`lm-traces-val-v2`，2026-11-28 上传：作者排除了在数据集生成上限处被截断、从不关闭其思考块的轨迹；它们取代了 manifest-v3 以及 2026-11-27 的 v1 tar，后者保留每一种结尾），并取代了 peS2o 那一套（`lm-cpt-qwen-manifest-v1`、`lm-pes2o-12m-v1`、`lm-pes2o-val-v1`，2026-11-25 上传）。它们的登记，以及 peS2o 结果（`lm-cpt-runs-v1`、`lm-cpt-t1-v1`）和 `lm-cpt-t1-v2`（在保留全部结尾的 tar 上训练）的登记，在轨迹语料结果（`lm-cpt-runs-v2`、`lm-cpt-t1-v3`）于 2026-11-29 登记时去掉了；一旦没有分支点名这些对象，修剪工具就把它们列出。T2 实验臂在配方 2 上训练（`lm-cpt-qwen-manifest-v6`，2026-12-09 上传）：至多 8,192 个词元的完整 OpenThoughts3 轨迹，与 Qwen3-8B 为 GSM8K、MATH 和 AQuA-RAT 问题所写、并且到达已知答案的短解答混合（`lm-cpt-short-qwen3-8b-v1`），带配方 1 的留出集。它取代了 `lm-cpt-qwen-manifest-v5`（2026-11-30，NuminaMath-CoT 的短解答），后者的登记去掉了。Manifest-v4（配方 1）保持登记：构建器的检查把重建的回放、通用和领域验证分片以及留出 id，与它的布局哈希比较（回放和通用验证等于 manifest-v1 的），T1 切片是配方 1 的。`lm-fwedu-replay-12m-v1` 服务两者，以及 21.5 的 T1 回放。
 
 ```{.python .input #continued-pretraining-lib-hub}
 %%tab pytorch
@@ -102,21 +54,7 @@ d2l.DATA_HUB['lm-traces-val-v2'] = (
     'fb99121aa3cc15c9f96012d082f830adb5fdd6fe')
 ```
 
-The section's results. A regeneration run shows a result it has not
-computed yet as pending (with the T1 arms as the stand-in for the Qwen
-arms) instead of failing. The arms' results on the trace corpus are
-`lm-cpt-runs-v4` (recipe 2 on manifest-v6, uploaded 2026-12-10; it
-replaced `lm-cpt-runs-v3`, the arms trained on manifest-v5, and
-`lm-cpt-runs-v2`, trained on recipe 1, whose registrations went)
-and `lm-cpt-t1-v3` (their stored configurations name the
-data they trained on, so a result from another corpus is refused; a test
-checks that no artifact name points at a replaced key). The SmolLM3
-trajectory is
-`lm-smollm3-trajectory-v3` (bits per byte with no prefix token, the
-trace domain, calibration, GSM8K and MATH-500 with sampled chat replies;
-it replaced the greedy `lm-smollm3-trajectory-v2`, whose registration
-went); `lm-smollm3-trajectory-v1` stays
-registered because version 2 copies its per-item cloze scores.
+本节的结果。一次重新生成运行把尚未算出的结果显示为待定（用 T1 实验臂作为 Qwen 实验臂的替身），而不是失败。实验臂在轨迹语料上的结果是 `lm-cpt-runs-v4`（manifest-v6 上的配方 2，2026-12-10 上传；它取代了 `lm-cpt-runs-v3`，即在 manifest-v5 上训练的实验臂，以及 `lm-cpt-runs-v2`，在配方 1 上训练，它们的登记去掉了）和 `lm-cpt-t1-v3`（它们存储的配置点名它们所训练的数据，因此来自另一语料的结果被拒绝；一项测试检查没有产物名指向一个被替换的键）。SmolLM3 轨迹是 `lm-smollm3-trajectory-v3`（无前缀词元的每字节比特、轨迹领域、校准、带抽样聊天回复的 GSM8K 和 MATH-500；它取代了贪心的 `lm-smollm3-trajectory-v2`，后者的登记去掉了）；`lm-smollm3-trajectory-v1` 保持登记，因为版本 2 复制它的按题目完形填空得分。
 
 ```{.python .input #continued-pretraining-lib-artifacts}
 %%tab pytorch
@@ -135,16 +73,7 @@ d2l.PRETRAIN_ARTIFACTS['smollm3-trajectory'] = (
     'lm-smollm3-trajectory-v3', 'json-table')
 ```
 
-The Hub inputs of the trace corpus's training selection (recipe 2, author
-ruling 2026-11-29): all 120 parquet files of OpenThoughts3-1.2M (its
-complete traces of at most 8,192 tokens). The short solutions (author
-ruling 2026-12-09, replacing NuminaMath-CoT's) are not read from the Hub:
-`tools/gen_cpt_short.py` generates them with Qwen3-8B on the GSM8K, MATH
-and AQuA-RAT training problems and collects the correct ones into one
-file, the hosted `lm-cpt-short-qwen3-8b-v1`, which the builder reads (its
-pins and the cards' licences are the builder's `SHORT_PINS`). Recipe 1's
-every-tenth subset (`PRETRAIN_SOURCE_FILES['openthoughts3']`, in the data
-path's registry) still defines the held-out set and the T1 stand-in.
+轨迹语料训练选取的 Hub 输入（配方 2，作者裁定 2026-11-29）：OpenThoughts3-1.2M 的全部 120 个 parquet 文件（其至多 8,192 个词元的完整轨迹）。短解答（作者裁定 2026-12-09，取代 NuminaMath-CoT 的）不从 Hub 读取：`tools/gen_cpt_short.py` 用 Qwen3-8B 在 GSM8K、MATH 和 AQuA-RAT 训练问题上生成它们，并把正确的收集进一份文件，即托管的 `lm-cpt-short-qwen3-8b-v1`，构建器读取它（它的钉扎以及卡片的许可是构建器的 `SHORT_PINS`）。配方 1 的每隔十取一的子集（数据路径登记表里的 `PRETRAIN_SOURCE_FILES['openthoughts3']`）仍然定义留出集和 T1 替身。
 
 ```{.python .input #continued-pretraining-lib-sources}
 %%tab pytorch
@@ -159,11 +88,7 @@ d2l.DATA_HUB['lm-cpt-short-qwen3-8b-v1-notices'] = (  # licence notices
     '6ddc361c607d47240c46509860eca584f1a75741')
 ```
 
-The long jobs that `tools/lm_regen.py` runs (one card each): the four Qwen
-arms, their evaluation and merge (`cpt-qwen-evals`: the full evaluation
-sets, the suite and GSM8K in two formats for the base and every arm), the
-six SmolLM3 checkpoints and the MATH-500 rung's three, and the T1 arms
-(which also run as a notebook regeneration, about 75 minutes).
+`tools/lm_regen.py` 所跑的长时间作业（各一块卡）：四个 Qwen 实验臂、它们的评测与合并（`cpt-qwen-evals`：基座和每一个实验臂的完整评测集、套件以及两种格式下的 GSM8K）、六个 SmolLM3 检查点以及 MATH-500 梯级的三个，以及 T1 实验臂（它们也作为笔记本重新生成来跑，大约 75 分钟）。
 
 ```{.python .input #continued-pretraining-lib-jobs}
 %%tab pytorch
@@ -197,13 +122,9 @@ d2l.PRETRAIN_JOBS['smollm3-math-5'] = ('smollm3_trajectory',
                                        lambda: d2l._smollm3_call())
 ```
 
-## The Page's Calls
+## 页面的调用（The Page's Calls）
 
-The configurations the page passes (the load check compares them with the
-committed runs), the arm names of the Qwen regenerations, and the suite.
-At T1, `cold-plateau` starts from the plateau state's weights with fresh
-moments at the branch's rate and schedule, so it differs from `branch`
-only in the moments (`moments='fresh'`).
+页面传入的配置（加载检查把它们与已提交运行比较）、Qwen 重新生成的实验臂名字，以及套件。在 T1，`cold-plateau` 从平台状态的权重出发，带新鲜的矩，在分支的速率和调度下，因此它与 `branch` 只在矩上不同（`moments='fresh'`）。
 
 ```{.python .input #continued-pretraining-lib-calls}
 %%tab pytorch
@@ -248,14 +169,9 @@ def cpt_qwen_runs():
     return cpt_arms(**_cpt_qwen_call())
 ```
 
-## Mixed Streams: State and Window Reads
+## 混合流：状态与窗口读取（Mixed Streams: State and Window Reads）
 
-`MixStream` (on the page) keeps its cursors as a table computed from the
-seed alone; its state is the seed, the step and the layout of its streams,
-so a resumed run rebuilds the same cursors. Stream k's j-th window is
-entry j of its per-epoch permutation of all its windows (the permutation
-`PackedStream` itself uses), so the windows a stream gives a mixture come
-in the same order whatever the mixture's weights.
+`MixStream`（在页面上）把它的游标保持为一张只由种子算出的表；它的状态是种子、步号以及其流的布局，因此一次恢复的运行重建同样的游标。流 k 的第 j 个窗口是它对全部窗口的按轮置换的第 j 项（`PackedStream` 自己所用的置换），因此一条流交给混合的窗口以同样的次序到来，无论混合的权重如何。
 
 ```{.python .input #continued-pretraining-lib-mix}
 %%tab pytorch
@@ -322,48 +238,11 @@ def load_state_dict(self, state):
     self.seed, self.step = state['seed'], state['step']
 ```
 
-## The Data
+## 数据（The Data）
 
-The domain stream is reasoning in ChatML under Qwen3's tokenizer at T2, one
-document per conversation, each document's id the sha1 of its ChatML text.
-Its training selection (recipe 2, author ruling 2026-11-29) mixes long and
-short reasoning by tokens: 60% complete OpenThoughts3-1.2M traces of at
-most 8,192 tokens, in id order, and 40% short worked solutions (author
-ruling 2026-12-09: generated by Qwen3-8B in non-thinking mode on the GSM8K,
-MATH and AQuA-RAT training problems and kept only when the answer matches
-the reference; they replaced NuminaMath-CoT's) wrapped in the traces'
-format (the solution in a think block, then its boxed answer), distinct
-problems first; small students learn short chains
-better than long ones and learn to stop from them (Li et al. 2025,
-arXiv:2502.12143). The held-out set and the T1 stand-in are recipe 1's,
-from a pinned tenth of OpenThoughts3's files
-(`PRETRAIN_SOURCE_FILES['openthoughts3']`; plain `User: …\nAssistant: …`
-text under the reference tokenizer at T1); its `split.json` and
-`heldout.jsonl.gz` live in `cpt-qwen-traces-v1` (`--stage
-cpt-qwen-heldout`, a prerequisite of the T2 build). Replay is FineWeb-Edu
-file 005; the evaluation sets are held-out traces (500 conversations whose
-questions no training document asks; `val_domain` is their first 2.2M
-tokens of whole conversations), FineWeb-Edu's validation shard and the
-held-out book sections (the book is never trained). T1 reads the hosted
-R2-tokenized shards (or, before their upload, the builder's local output);
-T2 reads the local Qwen-tokenized shards (`uint32`, never hosted), built by
-`tools/build_pretraining_data.py --stage cpt-qwen-traces` the first time a
-regeneration needs them (it downloads about 30 GB of parquet). Most of
-OpenThoughts3's traces stop at its generation cap; both selections keep
-complete ones only (`</think>` present, below the length cap), and the
-manifest counts each split's documents and tokens by ending (all complete)
-and each mix component's documents dropped by each rule. The book is
-evaluation only: its held-out sections (`shards['val_book']`) are built
-from the book corpus on first use under either tokenizer (seconds;
-deterministic), and its train sections are not in the shards at all.
+领域流是 T2 下 Qwen3 分词器的 ChatML 推理，每段对话一篇文档，每篇文档的 id 是其 ChatML 文本的 sha1。它的训练选取（配方 2，作者裁定 2026-11-29）按词元混合长短推理：60% 是至多 8,192 个词元的完整 OpenThoughts3-1.2M 轨迹，按 id 次序，40% 是短演算解答（作者裁定 2026-12-09：由 Qwen3-8B 在非思考模式下于 GSM8K、MATH 和 AQuA-RAT 训练问题上生成，只有在答案与参考一致时才保留；它们取代了 NuminaMath-CoT 的），包装成轨迹的格式（解答在思考块里，然后是其框起来的答案），不同的问题优先；小的学生从短链比从长链学得更好，并从它们学会停下（Li 等，2025，arXiv:2502.12143）。留出集和 T1 替身是配方 1 的，来自 OpenThoughts3 文件的一个钉扎的十分之一（`PRETRAIN_SOURCE_FILES['openthoughts3']`；T1 下参考分词器的纯文本 `User: …\nAssistant: …`）；它的 `split.json` 和 `heldout.jsonl.gz` 位于 `cpt-qwen-traces-v1`（`--stage cpt-qwen-heldout`，T2 构建的一项前提）。回放是 FineWeb-Edu 文件 005；评测集是留出轨迹（500 段其问题没有任何训练文档问过的对话；`val_domain` 是它们整段对话的前 220 万个词元）、FineWeb-Edu 的验证分片，以及留出的书章节（书从不被训练）。T1 读取托管的 R2 分词分片（或在它们上传之前，构建器的本地输出）；T2 读取本地的 Qwen 分词分片（`uint32`，从不托管），由 `tools/build_pretraining_data.py --stage cpt-qwen-traces` 在一次重新生成第一次需要它们时构建（它下载大约 30 GB 的 parquet）。OpenThoughts3 的大多数轨迹停在其生成上限；两种选取都只保留完整的（存在 `</think>`，低于长度上限），清单按结尾计数每个划分的文档和词元（全部完整），以及每个混合成分被每条规则丢掉的文档。书只用于评测：它的留出章节（`shards['val_book']`）在任一处分词器下第一次使用时从书语料构建（数秒；确定的），它的训练章节根本不在分片里。
 
-The data enter each arm's job identity and each result's stored
-configuration (`_cpt_data_id`): at T2 the committed manifest's layout
-hashes of the four token streams (the local shards are checked against
-them), at T1 the sha1 of the hosted tars. A folder or result from another
-corpus is therefore refused, never reused. The book's sections are left
-out of the identity: the book's text changes between builds, and it is
-never trained.
+数据进入每个实验臂的作业身份以及每个结果存储的配置（`_cpt_data_id`）：在 T2 是已提交清单对四条词元流的布局哈希（本地分片对照它们检查），在 T1 是托管 tar 的 sha1。因此来自另一语料的文件夹或结果被拒绝，从不复用。书的章节被排除在身份之外：书的文本在构建之间会变，并且它从不被训练。
 
 ```{.python .input #continued-pretraining-lib-data}
 %%tab pytorch
@@ -647,13 +526,9 @@ def _cpt_data_id(tier):
     return {k: out[k] for k in keys}
 ```
 
-## Losses per Document and the Suite
+## 按文档的损失与套件（Losses per Document and the Suite）
 
-The evaluation reads the first `tokens` tokens of an evaluation set in
-windows of the training length with document masks, as training does, and
-adds each target's NLL to the document it belongs to (a document's EOS
-belongs to it). A set's token-weighted loss is the sum of its documents'
-NLL over the sum of their scored tokens.
+评测像训练那样，在训练长度的窗口里、带文档掩码，读取一个评测集的前 `tokens` 个词元，并把每个目标的 NLL 加到它所属于的文档上（一篇文档的 EOS 属于它）。一个集的按词元加权损失，是其文档 NLL 之和除以其被打分词元之和。
 
 ```{.python .input #continued-pretraining-lib-losses}
 %%tab pytorch
@@ -764,76 +639,10 @@ def _suite_items(suite, model, tokenizer):
     return res.per_item[['task', 'item_id', 'score']].reset_index(drop=True)
 ```
 
-## GSM8K in Two Formats
-What the arms gained on a test set: 500 GSM8K test items (the seeded subset
-chapter 18's tasks draw, seed 0), in two formats. The completion format is
-chapter 18's `gsm8k_cot` task (eight written chains of thought, 256 new tokens,
-stopped at the next `Q:`, the document end or a ChatML or think marker, the
-end-of-turn stops of the standard harnesses: lm-evaluation-harness's gsm8k-cot
-stops at `Q:`, `</s>` and `<|im_end|>`), the format of a base model.
-The chat format is one
-ChatML user turn and the assistant's generation prompt, with no system turn and
-no prefilled `<think>`: the format of the reasoning traces the arms train on. A
-chat reply gets 16,384 new tokens and is sampled with Qwen3's thinking-mode
-settings (temperature 0.6, top-p 0.95, top-k 20; one sample per item, seeded by
-the item's id, `_gsm8k_seed`); the completion format and the forced answers
-below decode greedily. Greedy chat replies loop: in run 3's pilots every greedy
-reply of arms A and C repeated a passage verbatim until the budget, from about
-the 600th token on, at 4,096 and 16,384 tokens alike (investigate/gsm8k16k;
-author ruling 2026-11-29). Arm A has learned where a trace closes
-(teacher-forced on held-out traces, it puts `</think>` first at its true place
-in 16 of 16); arm C, at a tenth of the learning rate, has not (0 of 16). A chat
-reply's answer is the content of the last `\boxed{}` after its last `</think>`,
-else the number `extract_answer` finds there (the whole reply when it opened no
-think block). A reply cut at the budget has no answer, and neither has a reply
-that opened a think block and ended it with `<|im_end|>` before closing it:
-that is the pre-registered score. A second readout forces an answer from those
-replies (budget forcing, Muennighoff et al. 2025, s1): the reply so far, a
-`</think>` if a think block is open, and the cue `The final answer is
-$\boxed{`, continued greedily for at most 32 tokens up to the closing brace.
-Replies that answered on their own keep their score; the forced score puts a
-number on every item at a cost of 32 tokens per cut reply, and the cut share
-stays its own column (F21 review finding 1: traces averaging 15K tokens teach
-thinking past 4,096, so the pre-registered score alone may measure thinking
-length, not skill). Per item the table keeps the score, the forced score,
-whether the reply was cut at the budget, whether it opened and closed a think
-block, whether a completion reply ended at a ChatML or think marker (an arm
-trained on wrapped traces can close an 8-shot answer with the wrap's tail,
-`</think>` and `<|im_end|>`; the reply has ended there, so generation stops at
-the marker and the text before it is scored), and the number of new tokens.
-The model's own file also keeps each reply's text, the
-extracted answer, the forced continuation and its answer, so the replies can be
-read and re-scored without generating them again; the merged artifact holds
-only the columns above. Each model keeps one file per format
-(`gsm8k-completion.json.gz`, `gsm8k-chat.json.gz`) under that format's own
-settings (`_cpt_gsm8k_settings(format)`: items, budget, decoding, batch sizes
-and the format's scorer version in `_GSM8K_SCORER`, raised whenever that
-format's answer or stop rules change), so a file scored under older rules is
-refused, not reused, and a change to one format leaves the other's file
-valid: the base's chat file (19.6 GPU-hours at 16,384 sampled tokens) outlived
-run 4's completion stops.
+## 两种格式下的 GSM8K（GSM8K in Two Formats）
+实验臂在一个测试集上得到了什么：500 道 GSM8K 测试题（第 18 章任务所抽取的带种子子集，种子 0），两种格式。补全格式是第 18 章的 `gsm8k_cot` 任务（八条写出的思维链，256 个新词元，在下一个 `Q:`、文档结束或一个 ChatML 或思考标记处停止，即标准评测框架的轮结束停止：lm-evaluation-harness 的 gsm8k-cot 在 `Q:`、`</s>` 和 `<|im_end|>` 处停止），这是基座模型的格式。聊天格式是一轮 ChatML 用户轮加上助手的生成提示，没有系统轮，也没有预填的 `<think>`：实验臂所训练的推理轨迹的格式。一条聊天回复得到 16,384 个新词元，并用 Qwen3 的思考模式设定抽样（温度 0.6、top-p 0.95、top-k 20；每题一个样本，由题目的 id 播种，`_gsm8k_seed`）；补全格式以及下面的强制答案贪心解码。贪心的聊天回复会循环：在第 3 次运行的试点里，实验臂 A 和 C 的每一条贪心回复都从大约第 600 个词元起逐字重复一段，直到预算，在 4,096 和 16,384 个词元下都如此（investigate/gsm8k16k；作者裁定 2026-11-29）。实验臂 A 已经学会一条轨迹在哪里关闭（在留出轨迹上教师强制时，它在 16 条里有 16 条把 `</think>` 首先放在其真实位置）；实验臂 C，在十分之一的学习率下，没有学会（16 条里 0 条）。一条聊天回复的答案是其最后一个 `</think>` 之后最后一个 `\boxed{}` 的内容，否则是 `extract_answer` 在那里找到的数（当它没有打开思考块时是整条回复）。一条在预算处被截断的回复没有答案，一条打开了思考块并在关闭它之前用 `<|im_end|>` 结束的回复也没有：那就是预先登记的得分。第二种读出从那些回复强制给出一个答案（预算强制，Muennighoff 等，2025，s1）：到目前为止的回复、若思考块开着则一个 `</think>`，以及提示 `The final answer is $\boxed{`，贪心继续最多 32 个词元直到关闭的花括号。自己答出的回复保持它们的得分；强制得分以每条被截断回复 32 个词元的代价给每一题一个数，被截断份额保持它自己的列（F21 审查发现 1：平均 15K 个词元的轨迹教会超过 4,096 的思考，因此单靠预先登记的得分可能测量的是思考长度，而不是技能）。按题目，表保持得分、强制得分、回复是否在预算处被截断、它是否打开并关闭了一个思考块、一条补全回复是否在一个 ChatML 或思考标记处结束（一个在包装轨迹上训练的实验臂可以用包装的尾巴 `</think>` 和 `<|im_end|>` 关闭一个 8-shot 答案；回复已经在那里结束，因此生成在标记处停止，对其之前的文本打分），以及新词元数。模型自己的文件还保持每条回复的文本、抽出的答案、强制续写及其答案，因此回复可以被阅读并重新打分，而不必再生成；合并后的产物只持有上面那些列。每个模型每种格式保持一份文件（`gsm8k-completion.json.gz`、`gsm8k-chat.json.gz`），在该格式自己的设定下（`_cpt_gsm8k_settings(format)`：题目、预算、解码、批量大小，以及 `_GSM8K_SCORER` 里该格式的打分器版本，每当该格式的答案或停止规则改变时升高），因此一份在更旧规则下打分的文件被拒绝，不被复用，对一种格式的改动留下另一种格式的文件有效：基座的聊天文件（在 16,384 个抽样词元下 19.6 GPU 小时）比第 4 次运行的补全停止活得更久。
 
-Generation runs on a Transformers Qwen3 model, which batches prompts of
-different lengths (left padding), with an arm's weights mapped back from the
-book's layout (`_qwen3_hf_state` inverts `map_qwen3_state_dict`). Qwen3-0.6B's
-key-value cache costs 28 layers x 8 heads x 128 x 2 x 2 B = 112 KiB per
-position, about 14 GiB at 8 chat replies of 16,384 + 300 positions; measured,
-batch 8 peaks at 16.3 GiB allocated (run 3's pilots). The forced answers
-prefill prompts of up to 16,700 tokens and run 2 at a time: at 8, the prefill's
-4 GiB padding mask (8 x 16.4K x 16.4K) did not fit beside the 19 GiB in use on
-a 24 GiB card. Decoding with left padding in bf16 is not batch-invariant, so
-the batch sizes are part of each cached file's settings. One model's two
-formats take up to about 20 hours on a 4090 when every chat reply runs to the
-budget (run 3's pilots: 144 seconds per item at 16,384), so the five models can
-be scored side by side on separate cards: each process fills its model's cache
-files (`_cpt_gsm8k_all(cfgs, arms=())` for the base, `arms=[arm], base=False`
-for one arm, which needs no base file), and `cpt-qwen-evals` reads them back.
-A model whose replies run to the budget can also be split across cards by
-item (`shard=(i, k)`): the shards start at multiples of 32 items, so every
-completion and chat batch holds the items it holds in one run, and the
-forced answers of all shards run afterwards in one pass (`gsm8k_force`), so
-their pairs are one run's too; with the same batches the rounding is the
-same, so the merged file equals one run's up to nondeterministic GPU kernels.
+生成在一个 Transformers Qwen3 模型上运行，它把不同长度的提示组成批量（左填充），实验臂的权重从本书的布局映射回来（`_qwen3_hf_state` 反转 `map_qwen3_state_dict`）。Qwen3-0.6B 的键值缓存每个位置花费 28 层 × 8 头 × 128 × 2 × 2 B = 112 KiB，在 8 条 16,384 + 300 个位置的聊天回复下大约 14 GiB；测得批量 8 峰值分配 16.3 GiB（第 3 次运行的试点）。强制答案预填充最多 16,700 个词元的提示，一次跑 2 条：在 8 时，预填充的 4 GiB 填充掩码（8 × 16.4K × 16.4K）在一块 24 GiB 的卡上，旁边已经用了 19 GiB，放不下。bf16 下带左填充的解码不是批量不变的，因此批量大小是每份缓存文件设定的一部分。一个模型的两种格式，当每一条聊天回复都跑到预算时，在一块 4090 上最多大约 20 小时（第 3 次运行的试点：16,384 下每题 144 秒），因此五个模型可以在分开的卡上并排打分：每个进程填满其模型的缓存文件（基座用 `_cpt_gsm8k_all(cfgs, arms=())`，一个实验臂用 `arms=[arm], base=False`，它不需要基座文件），`cpt-qwen-evals` 把它们读回来。一个回复跑到预算的模型也可以按题目分到各卡（`shard=(i, k)`）：分片从 32 的倍数的题目开始，因此每一个补全和聊天批量持有它在一次运行里所持有的题目，所有分片的强制答案随后在一遍里运行（`gsm8k_force`），因此它们的配对也是一次运行的；在同样的批量下舍入相同，因此合并后的文件等于一次运行的，直到非确定的 GPU 计算核。
 ```{.python .input #continued-pretraining-lib-gsm8k}
 %%tab pytorch
 #@save
@@ -1372,33 +1181,11 @@ def _gsm8k_leak_table(gsm, min_items=10):
                                        '8-shot Δ not leaked'])
 ```
 
-## The Arms
+## 实验臂（The Arms）
 
-Each arm trains in its own job folder under `../data/lm/rerun/ch21/cpt/`
-with `_PretrainRun` (the state, logging and resume machinery of
-`d2l.pretrain`): full states every 50 steps (deleted once the arm is done)
-and the final weights in bf16. The step is `pretrain_step` on one GPU with
-the loss chunk of a 151,936-token vocabulary (2,048 positions, so a chunk's
-fp32 logits stay at 1.2 GB); the schedule is linear warmup, then a cosine
-to `final_frac` of the peak (or, for the plateau branch, a linear decay to
-zero). Interim evaluations (0.5M tokens per set, losses only) run at
-step 0 (the training model before its first update, the baseline of the
-re-warm bump), every three steps for the first 30 steps (the bump), then
-every 15 (T2) or 5 (T1) steps. Arm A also runs the suite at step 15; the arms without
-replay at the replay arm's peak get a full evaluation at the step where
-they have seen as many domain tokens as the replay arm sees in its whole
-run (equal-token accounting). The merge evaluates the base and every arm's
-final weights on the full evaluation sets and the suite.
+每个实验臂在 `../data/lm/rerun/ch21/cpt/` 下它自己的作业文件夹里训练，用 `_PretrainRun`（`d2l.pretrain` 的状态、日志和恢复机制）：每 50 步一份完整状态（实验臂完毕后删除），以及 bf16 下的最终权重。这一步是一块 GPU 上的 `pretrain_step`，带 151,936 词元词表的损失分块（2,048 个位置，因此一块的 fp32 logit 保持在 1.2 GB）；调度是线性预热，然后余弦衰减到峰值的 `final_frac`（或者，对平台分支，线性衰减到零）。中期评测（每个集 50 万个词元，只有损失）在第 0 步运行（第一次更新之前的训练模型，重新预热隆起的基线），最初 30 步每三步一次（隆起），然后每 15 步（T2）或 5 步（T1）一次。实验臂 A 还在第 15 步跑套件；在回放实验臂峰值速率下、没有回放的实验臂，在它们已经见过与回放实验臂整次运行所见一样多领域词元的那一步，得到一次完整评测（等词元核算）。合并在完整评测集和套件上评测基座以及每个实验臂的最终权重。
 
-A job folder is named by tier and arm only, so it records what it was
-trained from: `arm.json` (written when the arm starts) and `DONE` hold the
-arm's configuration and the identity of its starting point (Qwen's pinned
-revision, or the T1 preset with its checkpoint and plateau state), and a
-folder trained from anything else is refused rather than reused. A T2 arm
-keeps up to three full states of about 7 GB while it trains, so it starts
-only with `_CPT_MIN_FREE_GB` free on the data disk: its own three states,
-the third state of one arm already running, and a margin (arms run at most
-two at a time on the 4090 box, whose data disk has under 100 GB free).
+一个作业文件夹只按层级和实验臂命名，因此它记录它是从什么训练出来的：`arm.json`（实验臂开始时写入）和 `DONE` 持有实验臂的配置及其起点的身份（Qwen 的钉扎修订，或带其检查点和平台状态的 T1 预设），从任何其他东西训练出来的文件夹被拒绝而不是复用。一个 T2 实验臂在训练时最多保持三份大约 7 GB 的完整状态，因此它只在数据盘上有 `_CPT_MIN_FREE_GB` 空闲时才开始：它自己的三份状态、一个已经在跑的实验臂的第三份状态，以及一份余量（在 4090 机器上实验臂最多同时跑两个，其数据盘空闲不到 100 GB）。
 
 ```{.python .input #continued-pretraining-lib-arms}
 %%tab pytorch
@@ -1899,7 +1686,7 @@ def cpt_probe(micro_batches=(1, 2), steps=15, warmup=3):
     return pd.DataFrame(rows)
 ```
 
-## Plots and the Frontier Test
+## 图与前沿测试（Plots and the Frontier Test）
 
 ```{.python .input #continued-pretraining-lib-plots}
 %%tab pytorch
@@ -2051,118 +1838,28 @@ def early_gaps(runs, pairs, seeds, within=40):
     return pd.DataFrame(rows, columns=['comparison', 'gap', 'step'])
 ```
 
-## The SmolLM3 Trajectory
+## SmolLM3 的轨迹（The SmolLM3 Trajectory）
 
-Six base-model checkpoints of `HuggingFaceTB/SmolLM3-3B-checkpoints` (the
-ends of the three pretraining stages, the two long-context stages and the
-mid-training checkpoint), each read with four instruments. Token counts:
-steps times the global batch of the stage configurations
-(`smollm3-configs`: 192 replicas of 3 sequences of 4,096 tokens, 2,359,296
-tokens per step; the long-context stages keep 2,359,296 tokens per step
-over 20,000 steps each); mid-training adds the blog's 140B tokens.
+`HuggingFaceTB/SmolLM3-3B-checkpoints` 的六个基座模型检查点（三个预训练阶段的末尾、两个长上下文阶段，以及中期训练（mid-training）检查点），每一个用四件仪器来读。词元计数：步数乘以阶段配置的全局批量（`smollm3-configs`：192 个副本，每个 3 条 4,096 个词元的序列，每步 2,359,296 个词元；长上下文阶段各在 20,000 步上保持每步 2,359,296 个词元）；中期训练加上博客的 1,400 亿个词元。
 
-- **Cloze suite** (the six tasks, MMLU on a seeded 2,000-item subset): the
-  per-item scores of `lm-smollm3-trajectory-v1`, scored at the same pins
-  with the same suite (version 2 changes neither), are copied; without
-  that artifact, or once a pin differs from the one version 1 scored
-  (`_SMOLLM3_V1_PINS`) or its MMLU subset is not `_SMOLLM3_CLOZE`'s, the
-  suite is scored afresh.
-- **Bits per byte with no prefix token** on 500 FineWeb-Edu validation
-  documents, 500 peS2o validation documents, every held-out book section
-  and the 500 held-out reasoning-trace conversations (`traces (seen)`:
-  OpenThoughts3-1.2M, which SmolLM3's reasoning stage trained on, rendered
-  with `chatml`, one window of the first 2,048 tokens each). SmolLM3
-  trained with document masks and no BOS, so a document starts at
-  position 0 and its first token, which has no context, goes unscored (and
-  any next tokens up to the end of its character), as do the bytes it
-  spells (`_scored_doc`). Version 1 put `<|begin_of_text|>` before each
-  document instead, which the base checkpoints never saw in that place:
-  it costs mid-training's first token 26.5 nats on average and inflates
-  its book number by about 5% (S/investigate/smollm3/report.md, section
-  3). Long documents are read in windows of 2,048 tokens advancing by
-  1,024, each target scored once (`bits_per_byte`'s windows).
-- **Calibration**, from the same forward passes: per document the loss at
-  softmax temperatures `_SMOLLM3_TEMPS` (the logits divided by T), the
-  entropy of the T = 1 distribution and the number of targets that are
-  its top-1 token (`_logit_stats`).
-- **GSM8K in two formats** (`score_gsm8k`): the 500 items and both
-  formats of the Qwen arms (8-shot completion, budget 256; one ChatML user
-  turn with thinking, budget 4,096, the answer after `</think>`, a cut
-  reply or a think block never closed counts as no answer), with the
-  arms' decoding (chat replies sampled at temperature 0.6, top-p 0.95,
-  top-k 20, one per item from its own seed; the 8-shot format greedy;
-  author ruling 2026-12-09, after greedy chat replies of the Qwen arms
-  were found to loop) and the forced-answer readout.
-  The prompt is the same for all six
-  checkpoints: the mid-training tokenizer's chat template is plain ChatML,
-  which is `gsm8k_chat_prompt`, and the base checkpoints ship none.
-  `<|end_of_text|>` ends a completion (as do `Q:` and the chat markers,
-  as for the arms). Chat replies run 32 at a time:
-  SmolLM3-3B's key-value cache is 36 layers x 4 heads x 128 x 2 x 2 B =
-  72 KiB per position, about 10 GiB at 32 replies of 4,096 + 300
-  positions, next to 5.8 GiB of weights (launch with
-  `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`, F21 review).
+- **完形填空套件**（六个任务，MMLU 在一个带种子的 2,000 题子集上）：`lm-smollm3-trajectory-v1` 的按题目得分被复制，它们是在同样的钉扎、用同样的套件打的（版本 2 两者都不改）；没有那份产物时，或一旦某个钉扎与版本 1 所打分的不同（`_SMOLLM3_V1_PINS`），或其 MMLU 子集不是 `_SMOLLM3_CLOZE` 的，套件就重新打分。
+- **无前缀词元的每字节比特**，在 500 篇 FineWeb-Edu 验证文档、500 篇 peS2o 验证文档、每一个留出的书章节，以及 500 段留出的推理轨迹对话上（`traces (seen)`：OpenThoughts3-1.2M，SmolLM3 的推理阶段在其上训练，用 `chatml` 渲染，每段一个前 2,048 个词元的窗口）。SmolLM3 用文档掩码、没有 BOS 来训练，因此一篇文档从位置 0 开始，其第一个词元没有上下文，不计分（以及直到其字符末尾的任何后续词元），它所拼出的字节也不计分（`_scored_doc`）。版本 1 则在每篇文档前放 `<|begin_of_text|>`，基座检查点从未在那个位置见过它：它使中期训练的第一个词元平均花费 26.5 奈特（nat），并把它的书上数字抬高大约 5%（S/investigate/smollm3/report.md，第 3 节）。长文档以 2,048 个词元的窗口读取，每次前进 1,024，每个目标只打一次分（`bits_per_byte` 的窗口）。
+- **校准**，来自同样的前向传播：每篇文档在 softmax 温度 `_SMOLLM3_TEMPS` 下的损失（logit 除以 T）、T = 1 分布的熵，以及作为其 top-1 词元的目标个数（`_logit_stats`）。
+- **两种格式下的 GSM8K**（`score_gsm8k`）：Qwen 实验臂的 500 道题和两种格式（8-shot 补全，预算 256；一轮带思考的 ChatML 用户轮，预算 4,096，答案在 `</think>` 之后，一条被截断的回复或一个从未关闭的思考块算作没有答案），带实验臂的解码（聊天回复在温度 0.6、top-p 0.95、top-k 20 下抽样，每题从其自己的种子抽一条；8-shot 格式贪心；作者裁定 2026-12-09，在发现 Qwen 实验臂的贪心聊天回复会循环之后）以及强制答案读出。
+  提示对全部六个检查点相同：中期训练分词器的聊天模板是普通 ChatML，也就是 `gsm8k_chat_prompt`，而基座检查点不带任何模板。
+  `<|end_of_text|>` 结束一次补全（`Q:` 和聊天标记也如此，与实验臂一样）。聊天回复一次跑 32 条：
+  SmolLM3-3B 的键值缓存是 36 层 × 4 头 × 128 × 2 × 2 B =
+  每个位置 72 KiB，在 32 条 4,096 + 300 个位置的回复下大约 10 GiB，旁边还有 5.8 GiB 的权重（用
+  `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` 启动，F21 审查）。
 
-Two tokenizers serve all six checkpoints, so every checkpoint scores the
-same token ids: LC 64K's for the bits per byte and the cloze suite (it
-reads `<code>` as text, which the base checkpoints saw), mid-training's
-for generation (it decodes mid-training's own `<code>` tokens). The six
-branches' tokenizers have the same vocabulary and the same ChatML and
-think tokens; mid-training turns two reserved ids into `<code>` and
-`</code>`.
+两个分词器服务全部六个检查点，因此每一个检查点都对同样的词元 id 打分：每字节比特和完形填空套件用 LC 64K 的（它把 `<code>` 读作文本，基座检查点见过这种写法），生成用中期训练的（它解码中期训练自己的 `<code>` 词元）。六个分支的分词器有同样的词表以及同样的 ChatML 和思考词元；中期训练把两个保留 id 变成 `<code>` 和
+`</code>`。
 
-One regeneration per checkpoint (`smollm3-0` to `-5`, about 85 minutes
-each on a 4090: 16 GiB allocated at most, about 21 GiB reserved),
-merged when all six exist. Each keeps its bits-per-byte rows and its
-GSM8K replies (with their text, so they can be read and re-scored) in
-`../data/lm/rerun/ch21/smollm3/<checkpoint>/`, so an interrupted job
-resumes; the merged artifact holds no text. The bits-per-byte cache and
-each part record the scoring version (`_BPB_SCORER`) and the identity of
-the texts read (`_bpb_texts_id`: per domain their number and the SHA-1
-of their NFC forms), so a cache or part of other texts or rules is
-refused, and the merge checks every part against the texts it reads.
-The table's `forced` column is the chat accuracy with forced answers
-and `cut` the share of chat replies stopped at the budget; a cut reply
-scores 0 in `chat`, so `chat / (1 - cut)` is the accuracy of the
-replies that were not cut. A gate on the first 100 GSM8K items decides
-the conditional rungs (S/fix/gates/smollm3_gate.py, plan F26). The
-harder MATH-500 rung runs if LC 64K or mid-training scores above 85%
-under ChatML or the two within 5 points. On greedy chat replies it did
-not fire (84% and 63%; commit `d78128bd6` removed its code); on run 4's
-sampled replies (author ruling 2026-12-09) it fires (LC 64K 73%,
-mid-training 70%), so `smollm3-math-2`, `-4` and `-5`, parts of the same
-merge, score MATH-500's numeric subset (`math500_items`, 376 problems)
-in both formats for stage 3, LC 64K and mid-training: the 4-shot Minerva
-prompt, greedy, 1,024 new tokens, stopped at `Problem:`, the document end
-or a chat marker; the chat turn sampled as GSM8K's (seeds from
-`_math500_seed`, a namespace of their own), 8,192 new tokens, 16 replies
-at a time (16 x 8,492 positions of 72 KiB, about 9 GiB of cache); forced
-answers greedy, read from a box closed by `}$`. A prediction loses `\$`,
-`\%`, a degree sign or a trailing `\text{}` unit before it is compared
-as a fraction (`math_prediction_value`; references stay strict). Each
-checkpoint's replies are cached under the settings and `_MATH_SCORER`
-(`math500.json.gz`), reported per checkpoint by `answer_table` and as
-paired changes S3 → LC64K and LC64K → mid by `answer_deltas`.
-`smollm3-symbolic`, a part of the same merge
-once its name is in `PRETRAIN_RERUN_NAMES` (with `PRETRAIN_JOBS` and
-`_RERUN_ARTIFACT` entries like `smollm3-0`'s), runs only if the full
-GSM8K shows a chat gain of mid-training over LC 64K whose interval
-excludes 0; it scores GSM-Symbolic (`gsm_symbolic_items`; chapter 18's
-`gsm-symbolic-test`, CC BY-NC-ND 4.0: read at run time, no text kept in
-the artifact) for LC 64K and mid-training, read by `symbolic_check`
-(both chat gains of mid-training over LC 64K with paired intervals).
-`cloze_task_deltas` gives the per-task cloze changes the page shows
-only as thin lines. `smollm3_gsm8k` is the page's live check: two
-checkpoints on the first n of the 500 items, both formats, no forced
-answers, the committed decoding and batch sizes. The page takes n = 32,
-one batch per checkpoint and format, exactly the committed run's first
-batch: decoding in bf16 depends on which replies share a batch, sampled
-(each item's seed fixes its random numbers, not its logits) or greedy
-(measured with greedy decoding in the fix pass on mid-training: the first 32 items at batch 32 gave the
-committed replies, 32 of 32; the first 25 at batch 25 changed every reply
-and 7 of the 25 chat scores, 16 correct to 11), and one chat batch runs about 5 minutes
-because mid-training's replies run to the 4,096-token budget, so two
-batches per checkpoint would take the normal run past 15 minutes.
+每个检查点一次重新生成（`smollm3-0` 到 `-5`，在一块 4090 上各大约 85 分钟：最多分配 16 GiB，大约预留 21 GiB），六个都存在时合并。每一个把它的每字节比特行和它的 GSM8K 回复（连同其文本，以便可以阅读并重新打分）保存在
+`../data/lm/rerun/ch21/smollm3/<checkpoint>/`，因此被打断的作业可以恢复；合并后的产物不含文本。每字节比特缓存和每一部分都记录打分版本（`_BPB_SCORER`）以及所读文本的身份（`_bpb_texts_id`：每个领域的篇数及其 NFC 形式的 SHA-1），因此其他文本或其他规则的缓存或部分被拒绝，合并对照它所读的文本检查每一部分。
+表的 `forced` 列是带强制答案的聊天准确率，`cut` 是在预算处停下的聊天回复份额；一条被截断的回复在 `chat` 里得 0，因此 `chat / (1 - cut)` 是未被截断回复的准确率。对前 100 道 GSM8K 题的一道门决定有条件的梯级（S/fix/gates/smollm3_gate.py，计划 F26）。更难的 MATH-500 梯级在 LC 64K 或中期训练于 ChatML 下得分高于 85%、或二者相差不到 5 个百分点时运行。在贪心聊天回复上它没有触发（84% 和 63%；提交 `d78128bd6` 去掉了它的代码）；在第 4 次运行的抽样回复上（作者裁定 2026-12-09）它触发（LC 64K 73%，中期训练 70%），因此 `smollm3-math-2`、`-4` 和 `-5`，同一次合并的部分，为阶段 3、LC 64K 和中期训练在两种格式下给 MATH-500 的数值子集（`math500_items`，376 道题）打分：4-shot Minerva 提示，贪心，1,024 个新词元，在 `Problem:`、文档结束或一个聊天标记处停止；聊天轮按 GSM8K 的方式抽样（种子来自 `_math500_seed`，它们自己的命名空间），8,192 个新词元，一次 16 条回复（16 × 8,492 个位置、每个 72 KiB，大约 9 GiB 的缓存）；强制答案贪心，从由 `}$` 关闭的框里读取。一条预测在作为分数比较之前丢掉 `\$`、`\%`、一个度数符号或一个末尾的 `\text{}` 单位（`math_prediction_value`；参考保持严格）。每个检查点的回复在设定和 `_MATH_SCORER` 之下缓存（`math500.json.gz`），由 `answer_table` 按检查点报告，并由 `answer_deltas` 作为配对变化 S3 → LC64K 和 LC64K → mid 报告。
+`smollm3-symbolic`，同一次合并的一部分，一旦其名字进入 `PRETRAIN_RERUN_NAMES`（带有像 `smollm3-0` 那样的 `PRETRAIN_JOBS` 和 `_RERUN_ARTIFACT` 条目），只在完整 GSM8K 显示中期训练相对 LC 64K 的聊天增益、其区间排除 0 时运行；它为 LC 64K 和中期训练给 GSM-Symbolic 打分（`gsm_symbolic_items`；第 18 章的 `gsm-symbolic-test`，CC BY-NC-ND 4.0：运行时读取，产物里不保留文本），由 `symbolic_check` 读取（中期训练相对 LC 64K 的两项聊天增益，带配对区间）。
+`cloze_task_deltas` 给出页面只作为细线显示的按任务完形填空变化。`smollm3_gsm8k` 是页面的现场检查：两个检查点在 500 道题的前 n 道上，两种格式，没有强制答案，已提交的解码和批量大小。页面取 n = 32，每个检查点和每种格式一个批量，恰好是已提交运行的第一个批量：bf16 下的解码依赖于哪些回复共享一个批量，无论抽样（每题的种子固定其随机数，不固定其 logit）还是贪心（在中期训练的修复轮里用贪心解码测量：批量 32 的前 32 道题给出已提交的回复，32 条里 32 条；批量 25 的前 25 道题改变了每一条回复以及 25 个聊天得分里的 7 个，从 16 道正确变成 11 道），并且一个聊天批量大约跑 5 分钟，因为中期训练的回复跑到 4,096 个词元的预算，因此每个检查点两个批量会使正常运行超过 15 分钟。
 
 ```{.python .input #continued-pretraining-lib-smollm3}
 %%tab pytorch

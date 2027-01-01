@@ -1,36 +1,22 @@
-# Low-Precision Training: Library Internals (build-only, unlisted)
+# 低精度训练：库内部（仅构建，不列入目录）（Low-Precision Training: Library Internals (build-only, unlisted)）
 
 <!--
-This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is
-never rendered or executed as a notebook: `make lib` only scans it for
-`#@save` blocks, and `gen_notebooks.py` excludes it via `LIB_ONLY_FILES`.
-It holds the library code of :numref:`sec_lm_low_precision`
-that the section explains in a sentence but does not show
-(docs/code-guide.md 7.1):
+本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib` 只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外。它收录 :numref:`sec_lm_low_precision` 各用一句话解释、但不展示的库代码（docs/code-guide.md 7.1）：
 
-- 21.3's registry entries (`PRETRAIN_ARTIFACTS`, `PRETRAIN_JOBS`; the
-  `DATA_HUB` entries follow the uploads);
-- the tile layouts behind `fp8_quant`'s granularities, the operand
-  statistics behind `Fp8Linear.stats()`, the GEMM and layout helpers of
-  `Fp8Linear` and `Fp4Linear`, the Hadamard matrix;
-- the native FP4 path on Blackwell (`has_fp4_cores`, `fp4_backend`, the
-  E2M1 packing, the blocked scale layout, the probe GEMM, `_fp4_mm`, the
-  native-against-simulated GEMM check) and its campaign `lowp-blackwell`
-  (`lowp_blackwell`);
-- the opening's activation capture (`mlp_input`);
-- the Inductor workaround for fp8 copies (`_lowp_compile_settings`);
-- the GEMM sweep (`fp8_gemm_sweep`) and the six-arm driver (`lowp_arms`:
-  model conversion, torchao's float8 recipes behind a guarded import,
-  profiling, operand statistics, one file per run so that a regeneration
-  resumes) with their plots.
+- 21.3 的登记表条目（`PRETRAIN_ARTIFACTS`、`PRETRAIN_JOBS`；`DATA_HUB` 条目跟随上传）；
+- `fp8_quant` 各粒度背后的瓦片（tile）布局、`Fp8Linear.stats()` 背后的操作数统计、`Fp8Linear` 与 `Fp4Linear` 的 GEMM 与布局辅助函数、阿达马矩阵；
+- Blackwell 上的原生 FP4 路径（`has_fp4_cores`、`fp4_backend`、E2M1 打包、分块缩放布局、探测 GEMM、`_fp4_mm`、原生对照模拟的 GEMM 检查）及其战役 `lowp-blackwell`（`lowp_blackwell`）；
+- 开篇的激活捕获（`mlp_input`）；
+- fp8 副本的 Inductor 变通（`_lowp_compile_settings`）；
+- GEMM 扫描（`fp8_gemm_sweep`）以及六实验臂驱动（`lowp_arms`：模型转换、守卫导入背后的 torchao float8 配方、剖析、操作数统计、每次运行一份文件以便重新生成恢复）及其图。
 -->
 
-<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
+<!-- 不渲染；它设定文档字符串（docstring）的 "Defined in" 后缀。 -->
 :label:`sec_lm_low_precision`
 
-## Registries
+## 登记表（Registries）
 
-The hosted results (d2l-data R2), one entry per upload.
+托管结果（d2l-data R2），每次上传一条。
 
 ```{.python .input #low-precision-lib-hub}
 %%tab pytorch
@@ -54,8 +40,7 @@ d2l.PRETRAIN_ARTIFACTS['lowp-blackwell'] = (  # campaign 21.3-lowp-blackwell
     'lm-lowp-blackwell-v1', 'json-table')      # (tools/lm_campaigns.yaml)
 ```
 
-The jobs of `tools/lm_regen.py`: the page's two computing calls written a
-second time (the load check compares them with the committed runs).
+`tools/lm_regen.py` 的作业：页面上两次计算调用再写一遍（加载检查把它们与已提交运行比较）。
 
 ```{.python .input #low-precision-lib-jobs}
 %%tab pytorch
@@ -73,12 +58,7 @@ d2l.PRETRAIN_JOBS['lowp-runs'] = ('lowp_arms', lambda: dict(
           'nvfp4-mlp': ('nvfp4-mlp', (0,))}))
 ```
 
-The Blackwell campaign (not run on the build box, which has no FP4
-tensor cores): the card's backend line, native against simulated FP4 on
-one batch of the MLP's GEMM shapes (`_fp4_gemm_check`), and the
-`nvfp4-mlp` arm with native and with simulated FP4 GEMMs, 400 steps of
-the `fp8` preset, against four bf16 seeds for the noise scale (claim 13
-of the section).
+Blackwell 战役（不在构建机器上运行，那里没有 FP4 张量核心（tensor core））：该卡的后端（backend）一行、在 MLP 的 GEMM 形状的一个批量上原生对照模拟的 FP4（`_fp4_gemm_check`），以及带原生和带模拟 FP4 GEMM 的 `nvfp4-mlp` 实验臂（arm），`fp8` 预设（preset）的 400 步，对照四个 bf16 随机种子（seed）以得到噪声尺度（本节的主张 13）。
 
 ```{.python .input #low-precision-lib-registries-1}
 %%tab pytorch
@@ -90,7 +70,7 @@ d2l.PRETRAIN_JOBS['lowp-blackwell'] = ('lowp_blackwell', lambda: dict(
           'nvfp4-native': ('nvfp4-mlp-native', (0,))}))
 ```
 
-## Formats, Tiles and Operand Statistics
+## 格式、瓦片与操作数统计（Formats, Tiles and Operand Statistics）
 
 ```{.python .input #low-precision-lib-tiles}
 %%tab pytorch
@@ -180,10 +160,7 @@ def _fp8_stats_table(records):
                         columns=_FP8_STAT_COLUMNS)
 ```
 
-`Fp8Linear` and `Fp4Linear` multiply through these helpers: a simulated
-product dequantizes and multiplies in fp32 (autocast off); a native one
-calls `torch._scaled_mm`, which wants the first operand row-major and the
-second column-major, tensor scales, and dimensions divisible by 16.
+`Fp8Linear` 和 `Fp4Linear` 经由这些辅助函数做乘法：一次模拟乘积反量化并在 fp32 下相乘（关闭 autocast）；一次原生乘积调用 `torch._scaled_mm`，它要求第一个操作数行主序、第二个列主序、张量缩放因子，以及能被 16 整除的维度。
 
 ```{.python .input #low-precision-lib-gemm}
 %%tab pytorch
@@ -277,23 +254,9 @@ def _fp4_weight(W, block, block2d, dim=-1, scale='e4m3'):
         1, 2).reshape(N, K)
 ```
 
-## Native FP4 on Blackwell
+## Blackwell 上的原生 FP4（Native FP4 on Blackwell）
 
-Blackwell's tensor cores multiply E2M1 operands with block scales: NVFP4
-(an E4M3 scale per 16 values along the reduction dimension, under an fp32
-tensor scale) and MXFP4 (an E8M0 scale per 32). `Fp4Linear` keeps the
-simulator's quantization (round to nearest, stochastic rounding, the
-Hadamard rotation: all in software) and, on such a card, hands the same
-operands to the hardware as codes and scales instead of multiplying the
-dequantized values in fp32. The 16 x 16 weight tiles become 1 x 16 blocks
-by repeating each tile's scale over its 16 rows. Whether a card qualifies
-is decided once per device and format: its compute capability, the calls
-the installed torch offers, and one probe GEMM against the simulator; any
-failure leaves the simulator in place with a one-line reason
-(`fp4_backend`). The build box (RTX 4090, compute capability 8.9) has no
-FP4 tensor cores: there, the tests in `tools/test_lm_low_precision.py`
-check the hardware operands on the CPU with the capability mocked and the
-GEMM stubbed.
+Blackwell 的张量核心乘带块缩放因子的 E2M1 操作数：NVFP4（沿归约维每 16 个值一个 E4M3 缩放因子，上面再加一个 fp32 张量缩放因子）和 MXFP4（每 32 个一个 E8M0 缩放因子）。`Fp4Linear` 保留模拟器的量化（quantization）（舍入到最近、随机舍入（stochastic rounding）、阿达马旋转：全都在软件里），并在这样一块卡上，把同样的操作数作为码和缩放因子交给硬件，而不是在 fp32 下把反量化后的值相乘。$16 \times 16$ 的权重瓦片通过把每块瓦片的缩放因子在其 16 行上重复，变成 $1 \times 16$ 的块。一块卡是否合格，对每个设备和每种格式判定一次：它的计算能力、已安装 torch 提供的调用，以及一次对照模拟器的探测 GEMM；任何失败都留下模拟器，并带一行理由（`fp4_backend`）。构建机器（RTX 4090，计算能力 8.9）没有 FP4 张量核心：在那里，`tools/test_lm_low_precision.py` 里的测试在 CPU 上检查硬件操作数，计算能力被模拟，GEMM 被桩替换。
 
 ```{.python .input #low-precision-lib-native-fp4-on-blackwell}
 %%tab pytorch
@@ -564,7 +527,7 @@ def _fp4_gemm_check(shapes, device, seed=0):
                                        'bound'])
 ```
 
-## The Opening's Activations
+## 开篇的激活（The Opening's Activations）
 
 ```{.python .input #low-precision-lib-capture}
 %%tab pytorch
@@ -600,22 +563,9 @@ def mlp_input(model, block, n_seqs=4, T=1024):
     return seen['x'].float().flatten(0, -2).cpu()
 ```
 
-## A Compiler Workaround for fp8 Copies
+## fp8 副本的编译器变通（A Compiler Workaround for fp8 Copies）
 
-With torch 2.11.0 and Triton 3.6.0 on an RTX 4090, a Triton kernel that
-casts a tile to fp8 and stores it in two layouts (the row-major copy and
-the transposed copy a backward GEMM reads) writes about a quarter of the
-transposed copy wrong: torch.compile fuses torchao's casts into exactly
-such kernels, and the first compiled step of the tensorwise recipe has
-millions of non-finite weight gradients (eager torchao is fine; a plain
-Triton kernel with the two stores reproduces it, int8 and fp16 do not).
-Inside the arms and the sweep, an Inductor pass therefore moves every fp8
-copy (`aten.clone` of an fp8 tensor) into an opaque operator that runs
-PyTorch's own copy kernel. Before any run, `_fp8_compile_check` compares
-a compiled torchao layer pair with the eager one for every torchao recipe
-of the arms, and `_train_gemms_check` the sweep's compiled casts and GEMMs
-with the eager ones. The copies cost time of their own; the arms' profile
-reports it as a row.
+在 RTX 4090 上使用 torch 2.11.0 和 Triton 3.6.0 时，一个把瓦片转换到 fp8 并以两种布局存储它的 Triton 计算核（kernel）（行主序副本，以及反向 GEMM 所读取的转置副本）会把转置副本大约四分之一写错：torch.compile 把 torchao 的转换融合进恰恰这样的计算核，tensorwise 配方的第一个编译步有数百万个非有限的权重梯度（即时执行（eager execution）的 torchao 没问题；带两次存储的普通 Triton 计算核会再现它，int8 和 fp16 不会）。因此在实验臂和扫描内部，一遍 Inductor 把每一份 fp8 副本（一个 fp8 张量的 `aten.clone`）移进一个不透明算子，它运行 PyTorch 自己的复制计算核。在任何运行之前，`_fp8_compile_check` 对实验臂的每一套 torchao 配方，把一对编译过的 torchao 层与即时执行的那一对比较，`_train_gemms_check` 把扫描的编译转换和 GEMM 与即时执行的那些比较。副本自己花费时间；实验臂的剖析（profile）把它作为一行报告。
 
 ```{.python .input #low-precision-lib-workaround}
 %%tab pytorch
@@ -707,15 +657,9 @@ def _check_close(got, ref, tol, what):
     return errs
 ```
 
-## The GEMM Sweep
+## GEMM 扫描（The GEMM Sweep）
 
-Each shape is timed as one linear layer's training step: the forward
-product and its two backward products, in bf16, in fp8 with the casts a
-training step pays (current tensor scales, the operands cast once plus the
-transposed copies the backward products read; compiled, so the casts fuse
-as torchao's do), and in fp8 with operands cast beforehand (the GEMMs
-alone). The median of three repeats of `d2l.Benchmark` (10 warm-up calls,
-50 timed) on a card no other job shares.
+每一种形状都作为一个线性层的训练步来计时：前向乘积及其两次反向乘积，在 bf16 下、在带有一步训练所支付转换的 fp8 下（当前张量缩放因子，操作数转换一次，加上反向乘积所读取的转置副本；已编译，因此转换像 torchao 的那样融合），以及在操作数事先已被转换的 fp8 下（单独的 GEMM）。在一块没有其他作业共享的卡上，`d2l.Benchmark` 三次重复的中位数（10 次预热调用，50 次计时）。
 
 ```{.python .input #low-precision-lib-sweep}
 %%tab pytorch
@@ -820,17 +764,9 @@ def plot_gemm_sweep(sweep, peaks=(165, 330)):
     d2l.set_log_ticks(ax.xaxis)
 ```
 
-## The Six Arms
+## 六个实验臂（The Six Arms）
 
-`lowp_arms` trains the `fp8` preset once per arm and seed. Each run's
-result goes to a file of its own under the campaign folder, checked against
-its configuration on reuse, so an interrupted regeneration resumes with the
-next run. The torchao arms convert every block linear whose dimensions are
-multiples of 16 (the tied head is not an `nn.Linear`); the from-scratch arms
-swap the block linears for `Fp8Linear`, or the MLP's for `Fp4Linear`, which
-run eagerly inside the compiled model (they keep amax histories and record
-statistics, which a compiled graph would not), so their speed is not
-claimed.
+`lowp_arms` 对每个实验臂和每个随机种子训练一次 `fp8` 预设。每次运行的结果进入战役文件夹下它自己的一份文件，复用时对照其配置检查，因此一次被打断的重新生成从下一次运行恢复。torchao 实验臂转换每一个维度是 16 的倍数的块线性层（绑定的头不是 `nn.Linear`）；从零实现的实验臂把块线性层换成 `Fp8Linear`，或把 MLP 的换成 `Fp4Linear`，它们在编译过的模型内部即时运行（它们保持 amax 历史并记录统计，编译过的图不会这样做），因此不为它们宣称速度。
 
 ```{.python .input #low-precision-lib-arms}
 %%tab pytorch

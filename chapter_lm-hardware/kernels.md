@@ -1,38 +1,11 @@
-# Kernels, Tiles and Fusion
+# 计算核、瓦片与融合（Kernels, Tiles and Fusion）
 :label:`sec_lm_kernels`
 
-The fastest code in this book so far was written by somebody else. In
-:numref:`sec_attention-at-scale` we derived the blockwise online softmax,
-wrote it as a Python loop over chunks of keys, and then timed the
-framework's fused FlashAttention kernel against our loop without opening it.
-In :numref:`sec_compilation` we watched a compiler merge a chain of
-elementwise operations into one kernel, and read that tiled kernels such as
-FlashAttention are still written by hand. The previous section gave us a
-reason to look inside at last. One large matrix product, it found, runs at
-97% of the rate on the card's datasheet. Attention is two matrix products
-with a softmax between them. Does it keep the 97%? And what does code that
-keeps it look like?
+本书到目前为止最快的代码是别人写的。在 :numref:`sec_attention-at-scale` 里，我们推出了分块的在线 softmax（online softmax），把它写成对键（key）的分块做 Python 循环，然后给框架（framework）的融合 FlashAttention 计算核（kernel）计时，对照我们的循环，却没有打开它。在 :numref:`sec_compilation` 里，我们看着编译器（compiler）把一串逐元素（elementwise）运算并成一个计算核，并读到像 FlashAttention 这样的分块计算核仍然是手写的。上一节给了我们终于往里看的理由。它发现，一次很大的矩阵乘积跑到卡的规格表（datasheet）速率的 97%。注意力（attention）是两次矩阵乘积，中间夹着一个 softmax。它保住那 97% 吗？保住它的代码长什么样？
 
-Let us take one attention layer of the reference model of
-:numref:`sec_lm_reference_model`, a decoder with 138 million parameters, on
-sequences of 4,096 tokens, and compute it three ways: with our loop, with
-the same loop handed to `torch.compile`, and with the library's fused
-kernel. All three perform the same arithmetic and return the same numbers up
-to rounding. They do not take the same time. The slowest takes about 75
-times as long as the fastest. The fastest chip in the chip table of the
-previous section, NVIDIA's Rubin GPU, is 24 times faster than our consumer
-card in 16-bit arithmetic. Three programs on one card differ by three times
-as much as those two chips.
+让我们取 :numref:`sec_lm_reference_model` 参考模型的一层注意力——一个有 1.38 亿参数（parameter）的解码器（decoder）——在 4,096 个词元（token）的序列上，用三种方式计算它：用我们的循环，用交给 `torch.compile` 的同一个循环，以及用库的融合计算核。三者做同样的算术，并在舍入以内返回同样的数。它们花的时间并不相同。最慢的大约是最快的 75 倍。上一节芯片表里最快的芯片，NVIDIA 的 Rubin GPU，在 16 位算术上比我们的消费级卡快 24 倍。一张卡上的三个程序，相差的倍数是那两块芯片的三倍。
 
-The idea that explains the difference is the *tile*. A fast kernel cuts its
-operands into tiles small enough to sit in the chip's own memory, and its
-speed is set by how much arithmetic each byte takes part in between entering
-that memory and leaving it. We compute this quantity for a tile of a matrix
-product, where it takes two lines. Then we write two kernels in Triton
-:cite:`Tillet.Kung.Cox.2019`, a language for kernels embedded in Python:
-a normalization layer to learn the language, and the attention kernel
-itself, which we race against the library's. At the end we ask how much of
-this a compiler does for us.
+解释这个差别的想法是*瓦片*（tile）。一个快的计算核把它的操作数切成小到能坐进芯片自己内存里的瓦片，它的速度由每一个字节从进入那块内存到离开之间参与多少算术来决定。我们对矩阵乘积的一块瓦片计算这个量，那里只要两行。然后我们用 Triton :cite:`Tillet.Kung.Cox.2019`——一种嵌在 Python 里的计算核语言——写出两个计算核：一个归一化（normalization）层用来学这门语言，以及注意力计算核本身，我们让它与库的计算核对赛。最后我们问，这些里有多少是编译器替我们做的。
 
 ```{.python .input #kernels-imports}
 %%tab pytorch
@@ -51,20 +24,12 @@ import triton
 import triton.language as tl
 ```
 
-## Three Versions of Attention
+## 注意力的三种写法（Three Versions of Attention）
 :label:`subsec_lm_hw_three_ways`
 
-We need two attention shapes. The reference model has 18 layers of width
-768. Each layer has 12 query heads of dimension 64, and every three of them
-share one of 4 key–value heads. This is the grouped-query attention of
-:numref:`sec_kv-cache-reduction`, and we give the model a batch of 8
-sequences.
+我们需要两种注意力形状。参考模型有 18 层，宽度 768。每一层有 12 个维度 64 的查询（query）头（head），每三个共享 4 个键值（key–value）头中的一个。这就是 :numref:`sec_kv-cache-reduction` 的分组查询注意力（grouped-query attention），我们给模型一个 8 条序列的批量（batch）。
 
-Qwen3-8B, the open model of the previous section, has 32 query heads and 8
-key–value heads of dimension 128, and one sequence of it is enough to keep a
-card busy. Both shapes run at 4,096 tokens. `attention_shapes` prints them.
-Its last two columns count the keys and values of one key–value head, in
-bytes and as a fraction of the L2 cache of the GPU the cell runs on.
+Qwen3-8B，上一节的开放模型，有 32 个查询头和 8 个维度 128 的键值头，它的一条序列就足以让一张卡忙碌。两种形状都在 4,096 个词元上跑。`attention_shapes` 把它们印出来。它最后两列数一个键值头的键和值（value），以字节计，以及占该单元格所运行 GPU 的 L2 缓存的比例。
 
 ```{.python .input #kernels-shapes}
 %%tab pytorch
@@ -77,15 +42,9 @@ d2l.attention_shapes(shapes, seq,
                      l2_bytes=torch.cuda.get_device_properties(0).L2_cache_size)
 ```
 
-One head's keys and values occupy 1 MiB for the reference model and 2 MiB
-for Qwen3-8B, a few percent of the 72 MiB cache.
+一个头的键和值，对参考模型占 1 MiB，对 Qwen3-8B 占 2 MiB，是 72 MiB 缓存的几个百分点。
 
-Now recall the online softmax of :numref:`sec_attention-at-scale`. For each
-query it keeps three running statistics: the largest score seen so far, $m$,
-the sum $s$ of the exponentials $e^{a_j - m}$ of the scores, and the sum
-$\mathbf{o}$ of the values weighted by them. When a new block of scores
-$a_j$ arrives with its values $\mathbf{v}_j$, the maximum may rise, and what
-has been accumulated is rescaled:
+现在回想 :numref:`sec_attention-at-scale` 的在线 softmax。对每一个查询，它保持三个运行中的统计量：到目前为止见到的最大得分（score）$m$，得分的指数 $e^{a_j - m}$ 之和 $s$，以及由它们加权的值之和 $\mathbf{o}$。当一块新的得分 $a_j$ 连同它的值 $\mathbf{v}_j$ 到来时，最大值可能升高，已经累加的东西就被重新缩放：
 
 $$
 \begin{aligned}
@@ -95,17 +54,9 @@ s' &= s\, e^{m - m'} + \sum\nolimits_j e^{a_j - m'}, \\
 \end{aligned}
 $$
 
-After the last block, $\mathbf{o} / s$ is the output of attention for this
-query, and no row of the score matrix was ever needed whole. Every version
-of attention in this section runs this recurrence. They differ only in where
-the scores live while it runs.
+最后一块之后，$\mathbf{o} / s$ 就是这个查询的注意力输出，得分矩阵的任何一行都从未需要完整出现。本节注意力的每一种写法都跑这个循环。它们只在循环运行时得分住在哪里上不同。
 
-Our first version is the `chunked_attention` of :numref:`subsec_attn-chunked`,
-extended to a batch and to grouped heads. It walks through the keys in
-chunks of 512. The query heads that share a key–value head are stacked as
-rows against it, so no key is copied. The two products of each chunk run in
-bf16 on the tensor cores, and the scores and the three statistics are kept
-in fp32.
+我们的第一种写法是 :numref:`subsec_attn-chunked` 的 `chunked_attention`，扩展到批量和分组的头。它以 512 个键为一块走过键。共享一个键值头的查询头被叠成对着它的行，因此没有键被复制。每一块的两次乘积在张量核心（tensor core）上以 bf16 运行，得分和三个统计量保持在 fp32。
 
 ```{.python .input #kernels-chunked-attention}
 %%tab pytorch
@@ -136,26 +87,11 @@ def chunked_causal_attention(q, k, v, chunk=512):  #@save
     return (O / s).to(q.dtype).view(B, H, N, d)
 ```
 
-Now the race. `time_attention` times each version on the reference shape and
-counts the kernels that one call launches. The library's kernel is reached
-through `F.scaled_dot_product_attention`, which the tables abbreviate as
-SDPA, and `sdpa_causal` makes sure that it is the FlashAttention kernel that
-answers and not a fallback.
+现在对赛。`time_attention` 在参考形状上给每一种写法计时，并数一次调用启动多少个计算核。库的计算核经由 `F.scaled_dot_product_attention` 到达，表里缩写为 SDPA，`sdpa_causal` 确保回答的是 FlashAttention 计算核，而不是回退实现。
 
-The rate counts *useful* FLOPs. For a sequence of $L$ tokens and heads of
-dimension $d_h$, the two products of a full score matrix cost $4 L^2 d_h$
-FLOPs per head, and a causal query needs only the half below the diagonal,
-so we credit $2 L^2 d_h$ per head and sequence (the footnote of the table
-writes $N$ for $L$). A version that computes masked scores and throws them
-away gets no credit for them. For 8 sequences and 12 heads of dimension 64,
-one call does $2 \cdot 8 \cdot 12 \cdot 4{,}096^2 \cdot 64$ FLOPs of useful
-work, about 206 GFLOP, so a call that took 1 ms would run at 206 TFLOP/s.
-Every rate in this section can be checked in this way.
+速率数的是*有用的*浮点运算（FLOP）。对一条 $L$ 个词元的序列和维度 $d_h$ 的头，完整得分矩阵的两次乘积每个头要 $4 L^2 d_h$ 次浮点运算，而因果查询只需要对角线以下的那一半，因此我们对每个头、每条序列记 $2 L^2 d_h$（表的脚注把 $L$ 写成 $N$）。算出被掩码（mask）的得分再丢掉的写法，不为它们得分。对 8 条序列和 12 个维度 64 的头，一次调用做 $2 \cdot 8 \cdot 12 \cdot 4{,}096^2 \cdot 64$ 次有用的浮点运算，大约 206 GFLOP，因此一次花 1 ms 的调用会跑到 206 TFLOP/s。本节每一个速率都可以这样核对。
 
-As everywhere in this chapter, the table is a recorded run on one RTX 4090
-of the machine this book is built on, and the last line repeats two of the
-timings on your GPU as a live check (:numref:`subsec_lm_hw_measure`
-describes the protocol).
+与本章各处一样，表是本书所依托的那台机器上一张 RTX 4090 的记录运行（recorded run），最后一行在你的 GPU 上重复其中两次计时，作为现场核对（live check）（:numref:`subsec_lm_hw_measure` 描述规程）。
 
 ```{.python .input #kernels-three-ways}
 %%tab pytorch
@@ -166,123 +102,46 @@ ways = d2l.time_attention({
     'SDPA': d2l.sdpa_causal}, q, k, v)
 ```
 
-The loop takes about 105 ms, the compiled loop 18 ms and the library's
-kernel 1.4 ms: a factor of about 75 between the first and the last, for the
-same arithmetic on the same card. In useful FLOPs the three run at about 2,
-11 and 146 TFLOP/s, where the datasheet says 165. The last column shows what
-changed. The loop launches 167 kernels per call, the compiled loop 19, and
-the library one.
+循环大约要 105 ms，编译后的循环 18 ms，库的计算核 1.4 ms：第一和最后之间大约 75 倍，同一张卡上同样的算术。以有用的浮点运算计，三者大约跑到 2、11 和 146 TFLOP/s，而规格表说 165。最后一列显示变了什么。循环每次调用启动 167 个计算核，编译后的循环 19 个，库一个。
 
-It is tempting to blame the launches. They are the smaller part: at the 10
-to 100 µs of host time that :numref:`subsec_hw-bytes` reported for an eager
-operation, 167 launches account for at most a sixth of the 105 ms. The
-larger part is what each of those kernels does with memory. One chunk of
-scores for this batch has $8 \cdot 4 \cdot 12{,}288 \cdot 512$ entries,
-which is 0.8 GB in fp32, and nearly every kernel of the loop body reads such
-an array from the card's memory, writes one, or does both. Counting the
-passes (exercise :exref:`ex_lm_hw_kernels-traffic`) gives about 11 GB per
-chunk and 90 GB per call. At the 950 GB/s that the previous section measured
-for this card, moving 90 GB takes 95 ms. The loop is, in effect, a program
-for moving scores that does some arithmetic on the side.
+很容易把责任推给启动。它们是较小的那一部分：按 :numref:`subsec_hw-bytes` 为一次即时（eager）运算报告的 10 到 100 µs 主机（host）时间，167 次启动至多解释 105 ms 的六分之一。更大的那一部分是那些计算核各自对内存做了什么。这个批量的一块得分有 $8 \cdot 4 \cdot 12{,}288 \cdot 512$ 个元素，在 fp32 下是 0.8 GB，循环体里几乎每一个计算核都从卡的内存读这样一个数组、写一个，或两者都做。数一数遍数（练习 :exref:`ex_lm_hw_kernels-traffic`），每块大约 11 GB，每次调用 90 GB。按上一节为这张卡测得的 950 GB/s，搬 90 GB 要 95 ms。这个循环实际上是一个搬得分的程序，顺带做一点算术。
 
-This was the diagnosis of :numref:`sec_attention-at-scale`: chunking bounds
-the memory that the loop allocates and leaves its traffic unchanged. The
-fused kernel computes the same scores and sends none of them to memory. How
-does it arrange that? Can we write such a kernel ourselves? And if we can,
-what keeps it at 146 TFLOP/s on a card whose datasheet says 165?
+这就是 :numref:`sec_attention-at-scale` 的诊断：分块给循环分配的内存封了顶，却不改变它的访存量（memory traffic）。融合计算核算出同样的得分，却一个也不送到内存。它怎样做到这一点？我们能自己写出这样的计算核吗？若能，是什么让它在一张规格表写着 165 的卡上停在 146 TFLOP/s？
 
-## Tiles and Reuse
+## 瓦片与复用（Tiles and Reuse）
 :label:`subsec_lm_hw_tiles`
 
-A GPU kernel is one function that many independent *programs* execute at the
-same time. (CUDA calls them thread blocks.) Recall from
-:numref:`subsec_hw-gpu` that the RTX 4090 has 128 SMs, that an SM runs
-threads in warps of 32, and that its tensor cores multiply small tiles of
-numbers in one instruction. A program is a handful of warps on one SM. It
-owns one piece of the output, a tile, and it does three things. It loads the
-operands that its tile needs from memory into the registers of the SM,
-often by way of *shared memory*, the scratch space of an SM that a kernel
-manages itself. It computes. And it stores the tile. Between the load and
-the store the numbers are on the chip, and arithmetic on them moves no
-bytes. This makes the tile the unit of reuse: the more arithmetic a program
-does with each number it has loaded, the less the kernel depends on the
-bandwidth of memory.
+一个 GPU 计算核是许多独立的*程序*（program）同时执行的一个函数。（CUDA 把它们叫做线程块。）从 :numref:`subsec_hw-gpu` 回想：RTX 4090 有 128 个流式多处理器（streaming multiprocessor, SM），一个 SM 以 32 个为一组的线程束（warp）跑线程，它的张量核心在一条指令里乘小块数字瓦片。一个程序是一个 SM 上的一小把线程束。它拥有输出的一块，即一块瓦片，并做三件事。它把瓦片所需的操作数从内存装进 SM 的寄存器，常常经由*共享内存*（shared memory），即计算核自己管理的 SM 暂存空间。它计算。然后它存下瓦片。在装入和存出之间，数字在芯片上，对它们做算术不搬任何字节。这使瓦片成为复用的单位：一个程序用它装入的每一个数做的算术越多，计算核对内存带宽（bandwidth）的依赖就越少。
 
-How many programs an SM can hold at once is called its *occupancy*, and the
-limit is on-chip memory. An SM has a register file of 256 KiB, which is
-65,536 registers of 32 bits, and a thread may use at most 255 of them. A
-program of eight warps whose threads use all they may takes
-$8 \cdot 32 \cdot 255 = 65{,}280$ registers and has the SM to itself. A
-program of four warps that needs half as many registers per thread leaves
-room for three more. Shared memory is a second limit of the same kind. The
-previous section met it as part of the 128 KB of SRAM that an SM of this
-card divides between shared memory and its L1 cache, and the programs on an
-SM have to split it. Small programs keep an SM busy while some of them wait
-for memory. Large programs hold large tiles.
+一个 SM 一次能装下多少个程序，叫做它的*占用率*（occupancy），极限是片上内存。一个 SM 有 256 KiB 的寄存器文件，即 65,536 个 32 位寄存器，一个线程至多可以用其中 255 个。一个八个线程束的程序，若线程用满它们可以用的全部，就要 $8 \cdot 32 \cdot 255 = 65{,}280$ 个寄存器，并独占这个 SM。一个四个线程束、每个线程只需一半寄存器的程序，给另外三个留出空间。共享内存是同类的第二道极限。上一节把它当作这张卡一个 SM 在共享内存和它的 L1 缓存之间划分的那 128 KB SRAM 的一部分遇见过，一个 SM 上的程序必须把它分开。小程序在其中一些等内存时让 SM 忙碌。大程序持有大瓦片。
 
-A kernel usually has more tiles than the chip can run at once. The programs
-are then dealt to the SMs in rounds, which are called *waves*. If the last
-wave is nearly empty, most of the chip idles while it runs, and a kernel
-with one tile too many takes as long as a kernel with a whole wave more.
+一个计算核通常有比芯片一次能跑的更多的瓦片。程序于是一轮一轮地发给 SM，这些轮叫做*波*（wave）。若最后一波几乎是空的，它跑的时候芯片大部分闲着，多一块瓦片的计算核，花的时间和多一整波的计算核一样长。
 
-The launch, finally, has a fixed cost: a few microseconds on the device and
-tens of microseconds of host time in an eager framework. A fused kernel
-incurs it once. We have just seen that for large tensors this is the lesser
-saving, and that the greater one is the traffic between kernels, which
-fusion removes.
+最后，启动有固定代价：设备（device）上几微秒，即时框架里几十微秒的主机时间。融合计算核只付一次。我们刚看到，对大张量（tensor）这是较小的节省，更大的节省是计算核之间的访存量，融合把它去掉。
 
-### The Roof Condition for a Tile
+### 一块瓦片的屋顶条件（The Roof Condition for a Tile）
 :label:`subsec_lm_hw_tile_roof`
 
-How large must a tile be? General kernels are difficult to reason about, so
-let us start from the simplest one, the product
-$\mathbf{C} = \mathbf{A}\mathbf{B}$ of an $M \times K$ matrix with a
-$K \times N$ matrix. Attention will need one change to it.
+一块瓦片必须多大？一般的计算核很难推理，因此让我们从最简单的一个开始，一个 $M \times K$ 矩阵与一个 $K \times N$ 矩阵的乘积 $\mathbf{C} = \mathbf{A}\mathbf{B}$。注意力需要对它做一处改动。
 
-A program owns a $T_m \times T_n$ tile of $\mathbf{C}$. The tile depends on
-$T_m$ rows of $\mathbf{A}$ and $T_n$ columns of $\mathbf{B}$, each of length
-$K$, and the program does not load them whole. It walks along $K$ in slabs
-of depth $T_k$: it loads a $T_m \times T_k$ piece of $\mathbf{A}$ and a
-$T_k \times T_n$ piece of $\mathbf{B}$, multiplies them on the tensor cores,
-and adds the result to $T_m T_n$ accumulators that never leave the
-registers. Let $b_\textrm{el}$ be the bytes per element of the operands, 2
-for bf16 (the code calls it `b`). One slab loads
-$b_\textrm{el} T_k (T_m + T_n)$ bytes and performs $2 T_m T_n T_k$ FLOPs, so
-the intensity of the tile, in FLOPs per byte loaded, is
+一个程序拥有 $\mathbf{C}$ 的一块 $T_m \times T_n$ 瓦片。这块瓦片依赖于 $\mathbf{A}$ 的 $T_m$ 行和 $\mathbf{B}$ 的 $T_n$ 列，每一条长度都是 $K$，程序并不把它们整段装入。它以深度 $T_k$ 的板沿着 $K$ 走：装入 $\mathbf{A}$ 的一块 $T_m \times T_k$ 和 $\mathbf{B}$ 的一块 $T_k \times T_n$，在张量核心上把它们乘起来，并把结果加到从不离开寄存器的 $T_m T_n$ 个累加器上。设 $b_\textrm{el}$ 是操作数每个元素的字节数，bf16 为 2（代码把它叫做 `b`）。一块板装入 $b_\textrm{el} T_k (T_m + T_n)$ 字节，并做 $2 T_m T_n T_k$ 次浮点运算，因此瓦片的强度，以每装入一字节的浮点运算计，是
 
 $$
 I(T_m, T_n) \;=\; \frac{2\, T_m T_n}{b_\textrm{el}\,(T_m + T_n)},
 $$
 
-and for a square tile of side $T$ it is $T / b_\textrm{el}$. The depth of
-the slab has cancelled, so how finely a kernel slices $K$ does not enter.
-The formula has a familiar shape. :numref:`sec_perf_model` found that the
-intensity of a whole matrix product is governed by the smallest of its
-dimensions. A tile is a small matrix product, and it obeys the same rule
-with the sides of the tile in place of those of the matrix: every number
-that enters the registers meets $T$ partners there.
+对边长 $T$ 的正方形瓦片则是 $T / b_\textrm{el}$。板的深度消掉了，因此计算核把 $K$ 切得多细并不进入。这个公式有一个熟悉的形状。:numref:`sec_perf_model` 发现，整个矩阵乘积的强度由它最小的那个维度支配。一块瓦片是一个小的矩阵乘积，它服从同一条规则，只是把矩阵的边换成瓦片的边：进入寄存器的每一个数，在那里遇见 $T$ 个伙伴。
 
-The tensor cores stay busy only if the bytes arrive fast enough. The measure
-is the *ridge point* of the chip (:numref:`subsec_lm_hw_ratios`), the
-arithmetic that it can do in the time it reads one byte: $R = P / \beta$ for
-a peak rate $P$ and a memory bandwidth $\beta$. A tile that is fed from DRAM
-keeps the tensor cores busy if its intensity reaches $R$, which for a square
-tile requires
+只有字节来得够快，张量核心才保持忙碌。度量是芯片的*脊点*（ridge point）（:numref:`subsec_lm_hw_ratios`），即它从内存读出一个字节的时间里能做的算术：对峰值速率 $P$ 和内存带宽 $\beta$，$R = P / \beta$。从 DRAM 喂进来的瓦片，若强度达到 $R$，就让张量核心忙碌，对正方形瓦片这要求
 
 $$
 T \;\ge\; b_\textrm{el} R.
 $$
 :eqlabel:`eq_lm_hw_tile_roof`
 
-The $T^2$ accumulators of the tile are kept in fp32, at 4 bytes each, so
-they occupy $4 T^2 \ge 4\, b_\textrm{el}^2 R^2$ bytes. This second
-inequality is the one to remember. The on-chip memory that a tile needs
-grows with the *square* of the ridge point. A chip generation that adds
-arithmetic faster than bandwidth asks its kernels for quadratically more
-room.
+瓦片的 $T^2$ 个累加器保持在 fp32，每个 4 字节，因此它们占 $4 T^2 \ge 4\, b_\textrm{el}^2 R^2$ 字节。这第二个不等式才是要记住的。一块瓦片所需的片上内存随脊点的*平方*增长。一代芯片若增加算术快过增加带宽，就向它的计算核要二次方更多的空间。
 
-`tile_intensity` and `tile_roof` evaluate the two formulas, the second for
-rows of the chip table of the previous section.
+`tile_intensity` 和 `tile_roof` 计算这两个公式，后者针对上一节芯片表的各行。
 
 ```{.python .input #kernels-tile-roof-def}
 %%tab pytorch
@@ -302,10 +161,7 @@ def tile_roof(rows, b=2, rf_kib=256):  #@save
                          'rf_kib': rf_kib})
 ```
 
-We print the intensity of four square bf16 tiles, and then the tile that
-:eqref:`eq_lm_hw_tile_roof` demands on two chips: the RTX 4090 that we
-measure, and the A100 whose datasheet we have quoted. (The table heads this
-column "T >= bR", with $b$ for $b_\textrm{el}$.)
+我们印出四块正方形 bf16 瓦片的强度，然后印出 :eqref:`eq_lm_hw_tile_roof` 在两块芯片上要求的瓦片：我们测量的 RTX 4090，以及我们引述过规格表的 A100。（表把这一列标成 “T >= bR”，用 $b$ 表示 $b_\textrm{el}$。）
 
 ```{.python .input #kernels-tile-roof}
 %%tab pytorch
@@ -318,62 +174,22 @@ d2l.show_table(d2l.tile_roof(specs.loc[['RTX 4090', 'A100 PCIe 40 GB']]),
                    'rf_kib': 'register KiB/SM'})
 ```
 
-A 128 × 128 tile does 64 FLOPs with every byte it loads. By its datasheet
-the ridge of the RTX 4090 is at 164 FLOP/byte, so a tile that the card's
-memory could keep busy would need a side of 328, and its accumulators would
-occupy 420 KiB. An SM has 256 KiB of registers for everything. On the A100
-the tile would be 402 wide with 631 KiB of accumulators. On neither chip
-does a single tile reach the roof from DRAM.
+一块 128 × 128 的瓦片，每装入一个字节做 64 次浮点运算。按规格表，RTX 4090 的脊点在 164 FLOP/字节，因此一块能被卡的内存喂饱的瓦片需要边长 328，它的累加器会占 420 KiB。一个 SM 总共只有 256 KiB 寄存器。在 A100 上，瓦片会是 402 宽，累加器 631 KiB。在两块芯片上，单块瓦片都不能从 DRAM 到达屋顶。
 
-And yet products do run at the roof: the previous section measured one at
-97% of it. Something faster than DRAM must be feeding the tiles, and the
-previous section found that too. The L2 cache serves working sets of a few
-tens of MiB about five times as fast as DRAM. Against that rate the ridge
-sits at a fifth of 164, about 33 FLOP/byte, and a tile of 128 clears it with
-room to spare.
+然而乘积确实跑在屋顶上：上一节测到一次达到它的 97%。必须有比 DRAM 更快的东西在喂这些瓦片，上一节也找到了。L2 缓存以大约 DRAM 五倍的速度服务几十 MiB 的工作集（working set）。对照那个速率，脊点坐在 164 的五分之一，大约 33 FLOP/字节，一块 128 的瓦片绰绰有余地越过它。
 
-The cache can do this because tiles share their operands. Two tiles side by
-side in a row of $\mathbf{C}$ need the same rows of $\mathbf{A}$, and two
-tiles in a column need the same columns of $\mathbf{B}$. If the cache holds
-a slab from its first use to its last, DRAM supplies every operand byte
-once, which is the count behind the intensity of the whole product, and the
-reads of the individual tiles are served by the cache.
+缓存能做到这一点，是因为瓦片共享它们的操作数。$\mathbf{C}$ 一行里并排的两块瓦片需要 $\mathbf{A}$ 的同样那些行，一列里的两块瓦片需要 $\mathbf{B}$ 的同样那些列。若缓存从一块板的第一次使用一直持有到最后一次，DRAM 就把每一个操作数字节供给一次，这正是整个乘积强度背后的计数，而各块瓦片的读取由缓存服务。
 
-There is a condition hidden in this "if". A cache keeps what was used
-recently. The tiles that share a slab must therefore run at about the same
-time, and what the programs of one wave read must fit into the cache
-together. Kernels arrange this by the order in which they number their
-programs: the matrix product in Triton's own tutorial renumbers its
-programs in groups for no other reason.
+这个 “若” 里藏着一个条件。缓存保留最近用过的东西。因此共享一块板的瓦片必须大约同时跑，一波程序所读的东西必须一起装进缓存。计算核靠给程序编号的顺序来安排这一点：Triton 自己教程里的矩阵乘积，没有别的理由就把程序按组重新编号。
 
-A fast kernel therefore lives on two levels of reuse. The registers must
-hold a tile that is large enough for the rate of the L2, and the L2 must
-hold what the tiles that run together share. On this chip the first
-condition is easy to meet. The second depends on the sizes of the operands
-and on the order of the programs, and it is the one to check for every new
-kernel. Below we test the argument with a kernel whose tile we control. At
-128 × 128, DRAM alone could feed it at 64 FLOP/byte times the 0.95 TB/s that
-the previous section measured for this card's memory, which is 61 TFLOP/s.
+因此一个快的计算核活在两级复用上。寄存器必须持有一块对 L2 的速率来说足够大的瓦片，L2 必须持有一起跑的那些瓦片所共享的东西。在这块芯片上，第一个条件容易满足。第二个取决于操作数的大小和程序的顺序，对每一个新计算核都要核对。下面我们用一个瓦片由我们控制的计算核来检验这个论证。在 128 × 128 时，单靠 DRAM 可以按 64 FLOP/字节乘以上一节为这张卡内存测得的 0.95 TB/s 来喂它，也就是 61 TFLOP/s。
 
-<!-- Figure slot: fig_lm_hw_tile_reuse: one output tile of a matrix
-product, the two operand slabs it loads at each step along K, and the bytes
-loaded against the FLOPs performed. -->
+<!-- 图位：fig_lm_hw_tile_reuse：矩阵乘积的一块输出瓦片、它在沿 K 的每一步装入的两块操作数板，以及装入的字节对所做的浮点运算。 -->
 
-### The Shapes a Transformer Multiplies
+### Transformer 所乘的形状（The Shapes a Transformer Multiplies）
 :label:`subsec_lm_hw_gemm_shapes`
 
-Which products does a language model ask a kernel library for? A decoder
-layer multiplies its activations with four weight matrices: the projection
-to queries, keys and values, which implementations fuse into one product;
-the output projection of attention; the two input matrices of the gated
-feed-forward layer, also fused and called gate-up below; and its output
-matrix, called down. The model ends with the product by the output
-embedding, the head. In the notation of the outputs, each of them multiplies
-an $M \times K$ matrix of activations with a $K \times N$ weight matrix,
-where $M$ is the number of tokens in the step. The attention scores are
-products too, though not with weights, and we treat them later.
-`gemm_shapes` lists the five products of a model with their FLOPs. (GEMM is
-the traditional name of the library routine for a general matrix product.)
+一个语言模型（language model）向计算核库要哪些乘积？一个解码器层把它的激活（activation）与四个权重（weight）矩阵相乘：到查询、键和值的投影，实现里融成一次乘积；注意力的输出投影；门控前馈层的两个输入矩阵，也融合，下面叫做 gate-up；以及它的输出矩阵，叫做 down。模型以与输出嵌入（embedding）的乘积结束，即头。用输出的记号，它们每一个都把一个 $M \times K$ 的激活矩阵与一个 $K \times N$ 的权重矩阵相乘，其中 $M$ 是这一步的词元数。注意力得分也是乘积，不过不是与权重，我们稍后处理它们。`gemm_shapes` 列出一个模型的五个乘积及其浮点运算。（GEMM 是通用矩阵乘积那个库例程的传统名字。）
 
 ```{.python .input #kernels-gemm-shapes-def}
 %%tab pytorch
@@ -390,10 +206,7 @@ def gemm_shapes(cfg, tokens):  #@save
         for name, n, k, c in products])
 ```
 
-The next cell prints the products of both models together with the intensity
-of the whole product, $2MNK / (b_\textrm{el}(MK + KN + MN))$, at two values
-of $M$. One row is the decoding of one token for one user. With 4,096 rows
-the model trains on a sequence of that length, or reads a prompt.
+下一个单元格印出两个模型的乘积，连同整个乘积的强度 $2MNK / (b_\textrm{el}(MK + KN + MN))$，取两个 $M$ 值。一行是为一位用户解码（decoding）一个词元。有 4,096 行时，模型在那样长度的序列上训练（training），或读一段提示（prompt）。
 
 ```{.python .input #kernels-gemm-shapes}
 %%tab pytorch
@@ -409,24 +222,9 @@ d2l.show_table(table[['N', 'K', 'gflop', 1, seq]], digits={1: 1, seq: 0},
 print(f'* all layers (the head once), M = {seq:,} tokens')
 ```
 
-At 4,096 rows every product lies far above the ridge of 164: from 350 to 630
-FLOP/byte for the reference model, and from about 1,400 to 2,000 for
-Qwen3-8B, whose matrices are wider. At one row every product stands at 1.0.
-No kernel can change that. A tile cannot have more rows than the product, so
-with $M = 1$ each weight that is loaded takes part in one multiplication and
-one addition, and is gone. This column is the reason why decoding and
-training behave like two different machines. The FLOP column says where the
-weight products do their arithmetic: the two products of the feed-forward
-layer carry about 60% of it in the reference model and about 70% in
-Qwen3-8B. (The attention scores, which the table leaves out, are not small
-at this length. In useful FLOPs they cost the reference model as much as its
-gate-up product.)
+在 4,096 行时，每一个乘积都远在 164 的脊点之上：参考模型从 350 到 630 FLOP/字节，Qwen3-8B 大约从 1,400 到 2,000，它的矩阵更宽。在一行时，每一个乘积都停在 1.0。没有计算核能改变这一点。一块瓦片不能有比乘积更多的行，因此 $M = 1$ 时，装入的每一个权重参与一次乘法和一次加法，然后就走了。这一列就是解码和训练表现得像两台不同机器的原因。FLOP 那一列说出权重乘积在哪里做算术：前馈层的两次乘积在参考模型里大约承担 60%，在 Qwen3-8B 里大约 70%。（表省略的注意力得分，在这个长度上并不小。以有用的浮点运算计，它们让参考模型付出的代价与它的 gate-up 乘积一样多。）
 
-Do the products above the ridge run at the roof? The previous section timed
-one cubic product. `hw_shape_sweep` times each of the five products of
-Qwen3-8B for $M$ between 512 and 16,384 rows, with the benchmark of
-:numref:`sec_lm_accelerator_design`, and the plot draws the achieved rate
-against $M$ with the datasheet peak as a dashed line.
+脊点以上的乘积跑在屋顶上吗？上一节给一次立方乘积计了时。`hw_shape_sweep` 用 :numref:`sec_lm_accelerator_design` 的基准，给 Qwen3-8B 的五个乘积在 $M$ 从 512 到 16,384 行之间各自计时，图把达到的速率对 $M$ 画出，规格表峰值画成虚线。
 
 ```{.python .input #kernels-shape-sweep}
 %%tab pytorch
@@ -435,52 +233,17 @@ d2l.plot_shape_sweep(sweep, specs,
                      reference=d2l.hw_campaign_log('a100-microbench'))
 ```
 
-The median of the sweep is 166 TFLOP/s against the 165 of the datasheet:
-the typical product of a real model runs at the roof. Points above the
-dashed line are no error. The datasheet assumes a clock of 2.52 GHz, and
-during the sweep the card chose clocks between 2.49 and 2.79 GHz, as the
-last line but one reports.
+这次扫描的中位数是 166 TFLOP/s，对照规格表的 165：真实模型的典型乘积跑在屋顶上。虚线以上的点不是错误。规格表假定 2.52 GHz 的时钟，扫描期间卡选择了 2.49 到 2.79 GHz 之间的时钟，倒数第二行报告了这一点。
 
-One point is far off. The head product at 4,096 rows runs at 109 TFLOP/s, a
-third below the median. This is not noise, since it repeats, and the kernel
-names in the output point to the cause. The products are executed by cuBLAS,
-NVIDIA's library of matrix routines, which chooses one of many precompiled
-kernels for every shape. At 2,048 rows it picks a 128 × 128 tile in a
-variant whose name carries `stages_32x1`. At 4,096 rows it picks the same
-tile in a variant whose name lacks that part. The library is closed, so the
-names are all we have, and we could not run the other variant at this shape
-to see whether it would have been faster. What the names and the rates do
-say is that the library picks a kernel for each shape, and that at this
-shape its pick runs a third slower than its picks at the neighboring sizes.
-The advice that follows is short: measure the shapes your model runs, at the
-token counts at which it runs them, and do not conclude from a cubic
-product. The last line of the output says that the same sweep has not been
-run on an A100 (C-T2 is the code of that planned run). The end of the
-section says what we expect of that chip.
+有一个点远远偏离。4,096 行上的头乘积跑到 109 TFLOP/s，比中位数低三分之一。这不是噪声，因为它会重复，输出里的计算核名字指向原因。这些乘积由 cuBLAS 执行，NVIDIA 的矩阵例程库，它对每一种形状从许多预编译计算核里选一个。在 2,048 行时它挑一块 128 × 128 瓦片，变体名字带着 `stages_32x1`。在 4,096 行时它挑同样的瓦片，变体名字缺少那一部分。库是封闭的，因此名字是我们仅有的东西，我们没能在这个形状上跑另一个变体，看它是否会更快。名字和速率确实说出的是：库为每一种形状挑一个计算核，而在这个形状上它的挑选比邻近尺寸上的挑选慢三分之一。随之而来的建议很短：测量你的模型所跑的形状，在它跑它们的词元数上，不要从一次立方乘积下结论。输出的最后一行说，同样的扫描还没有在 A100 上跑过（C-T2 是那次计划运行的代码）。本节末尾说出我们对那块芯片的预期。
 <!-- campaign: lm-hw-a100-microbench-v1 -->
 
-### Wave Quantization
+### 波量化（Wave Quantization）
 :label:`subsec_lm_hw_waves`
 
-A library hides a second effect, the wave. Take a product with
-$M = K = 4{,}096$ and let the number of columns $N$ grow in steps of 64. A
-kernel with one fixed 128 × 128 tile has $32 \lceil N / 128 \rceil$ tiles.
-If each of the 128 SMs runs one tile at a time, a wave is 128 tiles, which
-is four columns of tiles, or 512 columns of the matrix. In general a wave
-covers $n_\textrm{SM} T_m T_n / M$ columns. Just past each multiple of 512 a
-new wave begins with a quarter of the SMs at work and the others idle, so
-the rate should drop there and then climb back: a saw-tooth with a period of
-512 columns, deepest where the waves are few.
+库还藏着第二个效应，波。取一个 $M = K = 4{,}096$ 的乘积，让列数 $N$ 以 64 为步增长。一个固定 128 × 128 瓦片的计算核有 $32 \lceil N / 128 \rceil$ 块瓦片。若 128 个 SM 各自一次跑一块瓦片，一波就是 128 块瓦片，也就是四列瓦片，或矩阵的 512 列。一般地，一波覆盖 $n_\textrm{SM} T_m T_n / M$ 列。刚过 512 的每一个倍数，新的一波以四分之一的 SM 在干活、其余闲着开始，因此速率应当在那里掉下去再爬回来：周期 512 列的锯齿，在波很少的地方最深。
 
-We test this with two kernels. One is cuBLAS. The other is
-`d2l.tile_matmul`, a matrix product with one fixed 128 × 128 tile on eight
-warps, which the library of this book writes in a dozen lines of Triton, the
-language that we take up below. It is also the kernel that we promised to
-hold against the 61 TFLOP/s that DRAM could feed. That an SM runs one of its
-programs at a time is an assumption, though not a bold one. A program of
-this kernel keeps up to three pairs of operand slabs in shared memory, each
-pair 32 KiB in bf16, and an SM has 128 KB of SRAM for shared memory and L1
-cache together. A second program would find no room.
+我们用两个计算核检验这一点。一个是 cuBLAS。另一个是 `d2l.tile_matmul`，一个固定 128 × 128 瓦片、八个线程束的矩阵乘积，本书的库用十几行 Triton 写出，就是我们下面要接手的那门语言。它也是我们答应拿去对照 DRAM 能喂的那 61 TFLOP/s 的计算核。一个 SM 一次跑它的一个程序，是一个假定，但并不大胆。这个计算核的一个程序在共享内存里保持至多三对操作数板，bf16 下每一对 32 KiB，而一个 SM 的共享内存和 L1 缓存合计有 128 KB SRAM。第二个程序会找不到空间。
 
 ```{.python .input #kernels-sawtooth}
 %%tab pytorch
@@ -488,71 +251,28 @@ wave = d2l.hw_wave_sweep(M=4096, K=4096, N=range(1024, 8193, 64))
 d2l.plot_wave(wave)
 ```
 
-The fixed tile produces the saw-tooth, between 115 and 163 TFLOP/s, and the
-measured period is 512 columns, as predicted, which confirms one program per
-SM. The teeth are deepest at the left of the plot, where two or three waves
-make up the product, and shallow at the right, where there are sixteen.
-cuBLAS stays between 159 and 178 TFLOP/s over the whole range, and its
-kernel names show three tiles across it: 128 × 128, 128 × 64 and 64 × 128. A
-choice of tile for each shape is how a library can avoid a nearly empty last
-wave. Wave quantization is real, then, and a kernel written by hand feels
-all of it, because it has one tile unless its author provides more.
+固定瓦片产生锯齿，在 115 到 163 TFLOP/s 之间，测得的周期是 512 列，与预测相符，这确认每个 SM 一个程序。齿在图的左边最深，那里两三波构成这个乘积，在右边变浅，那里有十六波。cuBLAS 在整个范围里停在 159 到 178 TFLOP/s，它的计算核名字显示三种瓦片：128 × 128、128 × 64 和 64 × 128。为每一种形状选择瓦片，是库避开几乎空的最后一波的办法。于是波量化是真的，手写的计算核感受它的全部，因为它只有一种瓦片，除非作者提供更多。
 
-The top of each tooth settles the argument about the two levels of reuse.
-There the kernel runs at 163 TFLOP/s with a tile that DRAM could feed at 61.
-The other bytes come from the L2, and we can say which. Suppose that the
-chip works through the launch grid in order, which CUDA does not promise. A
-wave of this kernel is then four columns of tiles. Its programs read all of
-$\mathbf{A}$, which is 32 MiB, and 4 MiB of $\mathbf{B}$, and together that
-fits into the cache of 72 MiB. $\mathbf{A}$ stays there from wave to wave,
-and each slab of $\mathbf{B}$ comes from DRAM once.
+每一颗齿的顶端了结关于两级复用的论证。在那里，计算核以 163 TFLOP/s 运行，而 DRAM 只能以 61 喂那块瓦片。其余的字节来自 L2，我们可以说出是哪些。假定芯片按启动网格的顺序处理，CUDA 并不保证这一点。这个计算核的一波于是是四列瓦片。它的程序读全部 $\mathbf{A}$，即 32 MiB，以及 $\mathbf{B}$ 的 4 MiB，合起来装进 72 MiB 的缓存。$\mathbf{A}$ 从一波到下一波留在那里，而 $\mathbf{B}$ 的每一块板从 DRAM 来一次。
 
-## Kernels in Triton
+## Triton 里的计算核（Kernels in Triton）
 :label:`subsec_lm_hw_triton`
 
-We now write kernels ourselves. In Triton the tile is the unit of
-programming. We write the code of one program; its variables are tiles of
-numbers that live in registers; the compiler distributes every tile over the
-threads of the program and emits the instructions for the tensor cores.
-Triton ships with PyTorch, whose own compiler generates Triton code for the
-kernels it fuses (:numref:`sec_compilation`). Six notions are enough to read
-every kernel in this chapter.
+现在我们自己写计算核。在 Triton 里，瓦片是编程的单位。我们写一个程序的代码；它的变量是住在寄存器里的数字瓦片；编译器把每一块瓦片分到程序的线程上，并发出给张量核心的指令。Triton 随 PyTorch 一起发布，PyTorch 自己的编译器为它融合的计算核生成 Triton 代码（:numref:`sec_compilation`）。六个概念足以读懂本章的每一个计算核。
 
-- **Program.** A kernel is launched on a grid of programs,
-  `kernel[grid](...)`. `tl.program_id` tells a program its place in the
-  grid, and with it which tile is its own.
-- **Tile.** `tl.load` reads a whole tile from memory into registers, and
-  `tl.store` writes one back. The shape of a tile is fixed when the kernel
-  is compiled, which is why sizes are declared as `tl.constexpr`. A mask
-  covers the elements that would lie beyond the end of an array.
-- **Block pointer.** The addresses of a tile can be written as pointer
-  arithmetic, a base plus a tile of offsets. For two-dimensional arrays
-  there is a shorter form: `tl.make_block_ptr` describes a window of fixed
-  shape into the array, and `tl.advance` slides the window.
-- **Product.** `tl.dot` multiplies two tiles on the tensor cores.
-- **Warp.** `num_warps` sets how many warps, and hence how many threads,
-  share the tiles of one program.
-- **Stage.** `num_stages` sets how many tiles of a loop the compiler keeps
-  in flight, so that the next tiles are on their way from memory while the
-  current ones are multiplied.
+- **程序。** 一个计算核在程序网格上启动，`kernel[grid](...)`。`tl.program_id` 告诉一个程序它在网格里的位置，从而告诉它哪一块瓦片是自己的。
+- **瓦片。** `tl.load` 把一整块瓦片从内存读进寄存器，`tl.store` 把一块写回去。瓦片的形状在计算核编译时固定，这就是尺寸被声明为 `tl.constexpr` 的原因。掩码盖住会落在数组末尾之外的元素。
+- **块指针。** 一块瓦片的地址可以写成指针算术，一个基址加上一块偏移瓦片。对二维数组有更短的形式：`tl.make_block_ptr` 描述数组里一个固定形状的窗口，`tl.advance` 滑动这个窗口。
+- **乘积。** `tl.dot` 在张量核心上乘两块瓦片。
+- **线程束。** `num_warps` 设定多少个线程束、从而多少个线程，共享一个程序的瓦片。
+- **阶段。** `num_stages` 设定编译器让一个循环的多少块瓦片在途，好让下一块瓦片在当前这些被乘的时候已经从内存上路。
 
-The last two are not part of a kernel's code. They are passed when the
-kernel is launched, and one kernel can be compiled for any combination of
-them. Triton can also choose for us: the decorator `triton.autotune` takes a
-list of configurations, times each of them at the first call and keeps the
-fastest. We shall search by hand instead, because the configurations that
-lose are the instructive ones.
+最后两个不是计算核代码的一部分。它们在计算核启动时传入，一个计算核可以为它们的任意组合编译。Triton 也可以替我们选：装饰器 `triton.autotune` 接受一份配置列表，在第一次调用时给每一种计时，并保留最快的。我们改为手搜，因为输掉的那些配置才是有教益的。
 
-### An RMSNorm Kernel
+### 一个 RMSNorm 计算核（An RMSNorm Kernel）
 :label:`subsec_lm_hw_rmsnorm`
 
-Our first kernel is RMSNorm, the normalization of
-:numref:`sec_transformer-block`: every row $\mathbf{x}$ of $d$ numbers is
-divided by the root of its mean square and multiplied by a vector of gains,
-$\mathbf{y} = \boldsymbol{\gamma} \odot \mathbf{x} / \sqrt{\operatorname{mean}(\mathbf{x}^2) + \epsilon}$.
-It is the simplest kernel that still has something to fuse, a reduction over
-the row followed by an elementwise operation that uses its result. One
-program takes one row.
+我们的第一个计算核是 RMSNorm，:numref:`sec_transformer-block` 的归一化：每一行 $d$ 个数的 $\mathbf{x}$ 除以它均方的根，再乘以一个增益向量，$\mathbf{y} = \boldsymbol{\gamma} \odot \mathbf{x} / \sqrt{\operatorname{mean}(\mathbf{x}^2) + \epsilon}$。它是仍然有东西可融合的最简单计算核：对行的一次归约，随后是使用其结果的一次逐元素运算。一个程序取一行。
 
 ```{.python .input #kernels-rmsnorm-kernel}
 %%tab pytorch
@@ -577,18 +297,9 @@ def triton_rmsnorm(x, weight, eps=1e-6):  #@save
     return Y.view_as(x)
 ```
 
-Read the kernel from the top. The program asks which row is its own.
-`X + row * d + cols` is a tile of addresses, one for each element of the
-row, and `tl.load` fetches them all. `BLOCK` is the length of the row
-rounded up to a power of two, and the mask blanks the surplus. From there to
-the `tl.store`, the row is in registers: the sum of squares, the reciprocal
-root and the scaling touch no memory. The kernel reads $\mathbf{x}$ once and
-writes $\mathbf{y}$ once, and the computation cannot be done with fewer
-bytes. The launcher below the kernel starts one program per row.
+从上往下读这个计算核。程序问哪一行是自己的。`X + row * d + cols` 是一块地址瓦片，行的每一个元素一个，`tl.load` 把它们全部取来。`BLOCK` 是行长向上取到 2 的幂，掩码把多余的抹掉。从那里到 `tl.store`，行在寄存器里：平方和、倒数根和缩放都不碰内存。计算核把 $\mathbf{x}$ 读一次，把 $\mathbf{y}$ 写一次，这个计算不能用更少的字节完成。计算核下面的启动器每行启动一个程序。
 
-For comparison we need the same computation as one writes it in PyTorch,
-where every operation is a kernel of its own that reads an array and writes
-one.
+为了比较，我们需要同样的计算，按人们在 PyTorch 里写的样子，那里每一个运算都是自己的一个计算核，读一个数组、写一个。
 
 ```{.python .input #kernels-rmsnorm-formula}
 %%tab pytorch
@@ -597,18 +308,7 @@ def rms_norm_formula(x, weight, eps=1e-6):  #@save
     return x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + eps) * weight
 ```
 
-We check the kernel against PyTorch's `F.rms_norm` on the activations of 8
-sequences of 4,096 tokens at width 4,096, an array of 512 MiB in fp32. Then
-we time four versions: our kernel, the formula, the formula under
-`torch.compile`, and `F.rms_norm` itself, which is a fused kernel written by
-the developers of PyTorch. The rate divides the bytes that have to move, one
-read and one write of the array, by the time, and the table compares it with
-the 950 GB/s at which the previous section read this card's memory. Before
-looking, count the passes of the formula over an array of this size: the
-square reads and writes one, the mean reads one, and each of the two
-multiplications reads and writes one. That makes seven passes where two are
-needed, so the formula should take about 3.5 times as long as a fused
-kernel.
+我们在 8 条各 4,096 个词元、宽度 4,096 的激活上，对照 PyTorch 的 `F.rms_norm` 核对这个计算核，那是 fp32 下 512 MiB 的数组。然后我们给四种写法计时：我们的计算核、公式、`torch.compile` 下的公式，以及 `F.rms_norm` 本身，那是 PyTorch 开发者写的融合计算核。速率把必须搬动的字节——数组的一次读和一次写——除以时间，表把它与上一节读取这张卡内存的 950 GB/s 相比较。在看之前，数一数公式对这么大的数组走几遍：平方读一次写一次，均值读一次，两次乘法各自读一次写一次。这就成了七遍，而需要的是两遍，因此公式应当比融合计算核大约慢 3.5 倍。
 
 ```{.python .input #kernels-rmsnorm-check}
 %%tab pytorch
@@ -624,71 +324,20 @@ norms = d2l.time_fns({
     x, w, nbytes=2 * x.nbytes)
 ```
 
-The kernel agrees with PyTorch's to $2 \cdot 10^{-6}$. It moves 906 GB/s,
-95% of what the card's memory delivers. For a kernel that has to read and
-write every byte, this is the roof. The formula launches six kernels and
-takes 3.4 times as long, close to the 3.5 that we counted. Now look at the
-third row. The compiled formula is one kernel and runs at 902 GB/s, the same
-rate as ours within noise. For a chain of elementwise operations around one
-reduction, the compiler writes the kernel that we wrote. We wrote ours to
-learn the language, and nobody should write this one again. The last row is
-a surprise. PyTorch's own fused kernel reaches 660 GB/s, about 70% of the
-read rate, well below both. We have not measured why. The first thing to
-check would be whether it passes over the array a third time.
+计算核与 PyTorch 的相符到 $2 \cdot 10^{-6}$。它搬动 906 GB/s，是卡的内存所交出的 95%。对一个必须读写每一个字节的计算核，这就是屋顶。公式启动六个计算核，花 3.4 倍的时间，接近我们数出的 3.5。现在看第三行。编译后的公式是一个计算核，跑到 902 GB/s，在噪声以内与我们的速率相同。对围绕一次归约的一串逐元素运算，编译器写出我们写过的那个计算核。我们写自己的是为了学这门语言，谁也不该再写这一个。最后一行是一个意外。PyTorch 自己的融合计算核达到 660 GB/s，大约是读取速率的 70%，明显低于两者。我们没有测量为什么。首先要核对的，会是它是否对数组走了第三遍。
 
-### A Fused Attention Kernel
+### 一个融合注意力计算核（A Fused Attention Kernel）
 :label:`subsec_lm_hw_flash_kernel`
 
-For attention the compiler will not write the kernel, as the last part of
-this section shows, so here the work is worth doing. The design is that of
-FlashAttention-2 :cite:`Dao.2024`, and it needs one change to the tiled
-matrix product. There, the accumulators of a program stayed in registers
-while slabs of both operands passed through. Here, a program owns a tile of
-queries, `block_q` consecutive rows of one head. It keeps in registers the
-queries themselves and the three running statistics of the online softmax
-for its rows, and tiles of `block_k` keys and values pass through. For each
-of them the program computes a tile of scores with `tl.dot`, updates the
-maximum and the sum, turns the scores into weights, and adds the weights
-times the tile of values to the accumulator with a second `tl.dot`. A score
-exists only in a register, and only until the next tile of keys arrives.
-When the keys are exhausted, the program divides the accumulator by the sum,
-stores its tile of the output, and ends.
+对注意力，编译器不会写出这个计算核，本节最后一部分会表明这一点，因此这里的工作值得做。设计是 FlashAttention-2 的 :cite:`Dao.2024`，它需要对分块矩阵乘积做一处改动。在那里，一个程序的累加器留在寄存器里，两个操作数的板从旁边经过。在这里，一个程序拥有查询的一块瓦片，即一个头的 `block_q` 个连续行。它在寄存器里保持查询本身，以及它那些行的在线 softmax 的三个运行统计量，`block_k` 个键和值的瓦片从旁边经过。对其中每一块，程序用 `tl.dot` 算出一块得分瓦片，更新最大值与和，把得分变成权重，并用第二次 `tl.dot` 把权重乘以值的瓦片加到累加器上。一个得分只存在于寄存器里，并且只存在到下一块键瓦片到来。键用尽时，程序把累加器除以和，存下它的输出瓦片，然后结束。
 
-The order of the two loops is what this design changed. The first
-FlashAttention :cite:`Dao.Fu.Ermon.ea.2022` put the loop over the tiles of
-keys outside and the loop over the tiles of queries inside, so the partial
-output and the statistics of a query tile went to memory and came back once
-for every tile of keys. :citet:`Dao.2024` exchanged the two loops. A query
-tile then belongs to one program from start to finish, its statistics stay
-in registers, and the query tiles of one head run in parallel on different
-SMs with nothing to tell each other. The division by $s$ is also postponed
-to the end. By its author's measurement, the result reaches 50 to 73% of the
-peak rate of an A100.
+两个循环的顺序是这个设计所改变的。第一个 FlashAttention :cite:`Dao.Fu.Ermon.ea.2022` 把对键瓦片的循环放在外面，把对查询瓦片的循环放在里面，因此一块查询瓦片的部分输出和统计量，对每一块键瓦片都要去内存再回来一次。:citet:`Dao.2024` 交换了这两个循环。一块查询瓦片于是从头到尾属于一个程序，它的统计量留在寄存器里，一个头的查询瓦片在不同的 SM 上并行运行，彼此无话可说。除以 $s$ 也推迟到最后。按作者的测量，结果达到 A100 峰值速率的 50% 到 73%。
 
-Four details complete the kernel. First, the grid has two axes, the query
-tiles along the sequence and the pairs of sequence and head. Programs never
-talk to each other, since every query row is finished by the program that
-owns it. Second, causal masking sorts the tiles of keys into three kinds.
-Tiles that end before the first query of the program need no mask. Tiles
-that cross the diagonal are masked element by element. Tiles that begin
-after the last query of the program are never loaded, and this *causal
-skip* saves half of the work. The kernel has one loop for each of the first
-two kinds. Both call the same helper, `_attend`, and a compile-time constant
-switches the mask, so that the loop without a mask contains no trace of one.
-Third, grouped heads cost one line: query head $h$ reads the keys and values
-of head $\lfloor h / g \rfloor$ when $g$ query heads share a key–value head.
-Fourth, the exponentials are computed as powers of two, with the factor
-$\log_2 e$ folded into the scale of the scores. The exponential of the
-hardware computes powers of two, so this saves one multiplication per score.
+四个细节完成这个计算核。第一，网格有两个轴，沿序列的查询瓦片，以及序列与头的对。程序从不彼此交谈，因为每一行查询都由拥有它的那个程序完成。第二，因果掩码（causal mask）把键瓦片分成三类。在程序的第一个查询之前结束的瓦片不需要掩码。跨过对角线的瓦片逐元素加掩码。在程序的最后一个查询之后开始的瓦片从不装入，这个*因果跳过*（causal skip）省掉一半工作。计算核对前两类各有一个循环。两者调用同一个辅助函数 `_attend`，一个编译期常量切换掩码，好让没有掩码的循环里不含任何掩码的痕迹。第三，分组的头只花一行：当 $g$ 个查询头共享一个键值头时，查询头 $h$ 读头 $\lfloor h / g \rfloor$ 的键和值。第四，指数按 2 的幂来算，因子 $\log_2 e$ 折进得分的尺度。硬件的指数计算的是 2 的幂，因此这每个得分省掉一次乘法。
 
-The next cell is long. A kernel is read as a whole, the way one reads a
-proof, and cutting it into three cells would hide the two loops that are its
-point. Read `_attend` against the recurrence at the start of the section:
-`m`, `s` and `acc` are $m$, $s$ and $\mathbf{o}$.
+下一个单元格很长。一个计算核要当作整体来读，就像读一个证明，把它切成三个单元格会藏起作为它要点的那两个循环。对照本节开头的循环来读 `_attend`：`m`、`s` 和 `acc` 就是 $m$、$s$ 和 $\mathbf{o}$。
 
-<!-- Figure slot: fig_lm_hw_flash_tiles: a query tile sweeping the tiles of
-keys and values with the running maximum, sum and accumulator in registers;
-the tiles beyond the diagonal, which the causal skip never loads, shaded. -->
+<!-- 图位：fig_lm_hw_flash_tiles：一块查询瓦片扫过键和值的瓦片，运行中的最大值、和与累加器在寄存器里；对角线以外、因果跳过从不装入的那些瓦片加了阴影。 -->
 
 ```{.python .input #kernels-flash-kernel}
 %%tab pytorch
@@ -768,15 +417,9 @@ def flash_attention_triton(q, k, v, causal=True, block_q=128,  #@save
     return o
 ```
 
-The launcher at the end sets up the grid and passes the tile sizes together
-with `num_warps` and `num_stages`. The kernel has no dropout and no backward
-pass; exercise :exref:`ex_lm_hw_kernels-backward` takes up the latter.
+末尾的启动器布置网格，并把瓦片尺寸连同 `num_warps` 和 `num_stages` 一起传入。这个计算核没有暂退法（dropout），也没有反向传播（backward pass）；练习 :exref:`ex_lm_hw_kernels-backward` 接手后者。
 
-Is the kernel right? We compare it with attention computed in fp32 from the
-full score matrix. A bitwise comparison with the library's kernel would be
-the wrong test, because both multiply in bf16 and add in different orders,
-and our own order changes with the tile size. `attention_error` reports the
-largest error relative to the largest output, and we accept 2%.
+计算核对吗？我们把它与从完整得分矩阵以 fp32 算出的注意力相比较。与库的计算核做逐位比较会是错误的检验，因为两者都在 bf16 里乘、以不同顺序加，而我们自己的顺序随瓦片尺寸改变。`attention_error` 报告相对最大输出的最大误差，我们接受 2%。
 
 ```{.python .input #kernels-flash-check}
 %%tab pytorch
@@ -784,52 +427,23 @@ for name, shape in shapes.items():
     d2l.attention_error(d2l.flash_attention_triton, shape, seq, name=name)
 ```
 
-At both shapes the error is about $2 \cdot 10^{-3}$ of the largest output, a
-tenth of what we allowed, and the size one expects of products in a format
-with eight significant bits.
+在两种形状上，误差大约是最大输出的 $2 \cdot 10^{-3}$，是我们允许的十分之一，也是八位有效位格式里乘积所预期的大小。
 
-Before we time the kernel, let us predict where it stands against the roof.
-Take a sequence of $L$ tokens and query tiles of $T_q$ rows. Every query
-tile reads all the keys and values of its head once, so the kernel reads
-them $L / T_q$ times over. That is $(L / T_q) \cdot 2 L d_h b_\textrm{el}$
-bytes for the $4 L^2 d_h$ FLOPs of the two products, and the intensity
-against DRAM is
+在给计算核计时之前，让我们预测它相对屋顶站在哪里。取一条 $L$ 个词元的序列和 $T_q$ 行的查询瓦片。每一块查询瓦片把它那个头的全部键和值读一次，因此计算核把它们读 $L / T_q$ 遍。对两次乘积的 $4 L^2 d_h$ 次浮点运算，那是 $(L / T_q) \cdot 2 L d_h b_\textrm{el}$ 字节，对照 DRAM 的强度是
 
 $$
 \frac{4 L^2 d_h}{(L / T_q)\; 2 L d_h\, b_\textrm{el}}
 \;=\; \frac{2\, T_q}{b_\textrm{el}}.
 $$
 
-The sequence length, the head dimension and the size of the key tile have
-all dropped out, and the causal skip halves the FLOPs and the bytes alike.
-This is the one change to the tile formula that we announced. In a matrix
-product both operands stream past the accumulators, and a square tile of
-side $T$ reaches $T / b_\textrm{el}$. Here the queries are loaded once and
-stay. Only keys and values stream, and every byte of them meets all $T_q$
-rows of the tile, which gives twice the intensity for the same side.
+序列长度、头维度和键瓦片的大小全都消掉了，因果跳过把浮点运算和字节同样减半。这就是我们宣布过的、对瓦片公式的那一处改动。在矩阵乘积里，两个操作数都从累加器旁边流过，边长 $T$ 的正方形瓦片达到 $T / b_\textrm{el}$。在这里，查询装入一次并留下。只有键和值在流，它们的每一个字节遇见瓦片的全部 $T_q$ 行，这使同样的边长得到两倍的强度。
 
-For 128-row tiles in bf16 that is 128 FLOP/byte, still below the ridge of
-164. If every re-read came from DRAM, the roofline would hold the kernel to
-$128 \times 0.95$ TB/s, about 122 TFLOP/s, and with 64-row tiles to 61. Now
-recall the first table of the section. One head's keys and values are 1 or 2
-MiB. They enter the cache from DRAM once, and every query tile that attends
-to this head reads them from there: 32 tiles of 128 rows for each of the
-three or four query heads that share it. The condition that we met for the
-matrix product, that the L2 holds what the tiles that run together share,
-is satisfied whatever the order of the programs. All the keys and values of
-one call, 32 MiB for the reference batch and 16 MiB for Qwen3-8B, are
-smaller than the cache. (Exercise :exref:`ex_lm_hw_kernels-long-context`
-takes up a case where they are not.) The kernel should therefore run near
-the compute roof, and the height of its tile should matter little.
+对 bf16 下 128 行的瓦片，那是 128 FLOP/字节，仍低于 164 的脊点。若每一次重读都来自 DRAM，屋顶线（roofline）会把计算核限制在 $128 \times 0.95$ TB/s，大约 122 TFLOP/s，64 行瓦片则限制在 61。现在回想本节的第一张表。一个头的键和值是 1 或 2 MiB。它们从 DRAM 进入缓存一次，每一个注意这个头的查询瓦片都从那里读它们：共享它的三个或四个查询头，各自 32 块 128 行的瓦片。我们为矩阵乘积遇见的那个条件——L2 持有一起跑的瓦片所共享的东西——无论程序顺序如何都满足。一次调用的全部键和值，参考批量 32 MiB，Qwen3-8B 16 MiB，都小于缓存。（练习 :exref:`ex_lm_hw_kernels-long-context` 接手它们并非如此的情形。）因此计算核应当跑在计算屋顶附近，它的瓦片高度应当几乎不要紧。
 
-### Tile Size, Warps and the Library Kernel
+### 瓦片尺寸、线程束与库计算核（Tile Size, Warps and the Library Kernel）
 :label:`subsec_lm_hw_kernel_sweep`
 
-`flash_sweep` times the kernel for query tiles of 64 and 128 rows, key tiles
-of 32, 64 and 128 rows and 4 or 8 warps, twelve configurations at each
-shape, against the library's kernel and the compiled loop of the opening.
-The table keeps the three fastest configurations and the slowest one for
-each shape.
+`flash_sweep` 给计算核计时：查询瓦片 64 和 128 行，键瓦片 32、64 和 128 行，4 或 8 个线程束，每种形状十二种配置，对照库的计算核和开篇的编译循环。表为每一种形状保留三种最快的配置和最慢的一种。
 
 ```{.python .input #kernels-flash-sweep}
 %%tab pytorch
@@ -837,201 +451,53 @@ flash = d2l.flash_sweep(shapes, seq, block_q=(64, 128), block_k=(32, 64, 128),
                         num_warps=(4, 8))
 ```
 
-This is the result of the section. At the reference shape our best
-configuration runs at 148 TFLOP/s and the library's kernel at 146: fewer
-than sixty lines of Triton match the kernel that ships with PyTorch. The two
-percentage points between them are no victory. They are within the noise of
-the sweep, and the best of twelve timings is flattered by its selection when
-it is held against a single one. At the shape of Qwen3-8B the best
-configuration reaches 133 against 144, a little over nine tenths. The
-compiled loop is seven to thirteen times slower than the library's kernel.
-And the prediction held: with 64-row tiles, which DRAM could feed at 61
-TFLOP/s, the kernel runs at 146. The keys and values are coming from the L2.
+这就是本节的结果。在参考形状上，我们最好的配置跑到 148 TFLOP/s，库的计算核 146：不到六十行 Triton 就赶上随 PyTorch 发布的计算核。它们之间的两个百分点不是胜利。它们在扫描的噪声以内，十二次计时里最好的一次，拿去对照单独一次时，会被它的挑选所美化。在 Qwen3-8B 的形状上，最好的配置达到 133，对照 144，略高于十分之九。编译循环比库的计算核慢七到十三倍。预测也成立：用 64 行瓦片——DRAM 能以 61 TFLOP/s 喂它们——计算核跑到 146。键和值正从 L2 来。
 
-So does attention keep the 97%? It does not. In useful FLOPs the library's
-kernel runs a little under nine tenths of the datasheet rate at both shapes,
-at 146 and 144 of 165 TFLOP/s, and ours does the same at the reference
-shape, while plain products came within a few percent of that rate. Where
-does the tenth go? One part we can compute. The tiles on the diagonal
-produce scores that the mask then discards, and the useful count gives no
-credit for them; for 128-row tiles at this length they are 3% of the
-arithmetic. The rest we have not taken apart. The likeliest part is the
-softmax: between the two products of every pair of tiles a program takes
-maxima, exponentials and sums on the ordinary arithmetic units, and within
-one warp these instructions do not overlap with its products. The causal
-skip and the recurrence add two costs of their own. The programs differ
-greatly in length, since the first query tile reads 128 keys and the last
-all 4,096, and every step rescales the whole accumulator.
+那么注意力保住那 97% 吗？没有。以有用的浮点运算计，库的计算核在两种形状上都跑到规格表速率的略低于十分之九，165 TFLOP/s 里的 146 和 144，我们的在参考形状上也一样，而普通乘积落到那个速率的几个百分点以内。那十分之一去了哪里？有一部分我们能算。对角线上的瓦片产生随后被掩码丢掉的得分，有用计数不为它们记分；对这个长度上的 128 行瓦片，它们是算术的 3%。其余的我们没有拆开。最可能的一部分是 softmax：在每一对瓦片的两次乘积之间，一个程序在普通运算单元上取最大值、指数与和，在一个线程束里这些指令并不与它的乘积重叠。因果跳过和那个循环各自再添两项代价。程序的长度相差很大，因为第一块查询瓦片读 128 个键，最后一块读全部 4,096 个，而每一步都重新缩放整个累加器。
 
-The table also carries a warning. The slowest configurations run at less
-than half the speed of the fastest, and they are not exotic: a 64-row tile
-on 8 warps. So the sizes need to be understood, and the compiler gives us
-the means. For every compiled configuration Triton records how many
-registers a thread uses, and how many 32-bit words it had to *spill*. A
-spilled value is one for which no register was left; the thread keeps it in
-memory and loads it back when it is needed. `triton_spills` prints both
-numbers next to the measured rates, with "ref" for the reference shape, "8B"
-for Qwen3-8B and "w4" for 4 warps.
+表还带着一个警告。最慢的配置跑到最快的一半以下，而且它们并不古怪：一块 64 行瓦片配 8 个线程束。因此尺寸需要被理解，编译器给了我们手段。对每一种编译过的配置，Triton 记录一个线程用多少寄存器，以及它不得不*溢出*（spill）多少个 32 位字。溢出的值是没有寄存器剩下的那个；线程把它放在内存里，需要时再装回来。`triton_spills` 把这两个数印在测得的速率旁边，用 “ref” 表示参考形状，“8B” 表示 Qwen3-8B，“w4” 表示 4 个线程束。
 
 ```{.python .input #kernels-spill}
 %%tab pytorch
 d2l.triton_spills(d2l.flash_attention_triton, flash)
 ```
 
-A tile has to fit its threads, as it has to fit its SM. Where the register
-count stands at 255, a thread has used all that it may have, and the
-arithmetic of :eqref:`eq_lm_hw_tile_roof` returns in miniature. At head
-dimension 128, the accumulator of a 128-row query tile holds 16,384 fp32
-numbers and the scores of a 128 × 128 tile as many again. Together they take
-128 KiB, half of the register file of an SM, before any operand is counted.
-Four warps are 128 threads, so each thread would have to hold 256 of these
-numbers in its 255 registers. The compiler spills 248 words per thread, and
-the configuration runs at 75 TFLOP/s. On 8 warps the same tile is spread
-over twice as many threads, spills 22 words, and is the fastest
-configuration of its column at 133.
+一块瓦片必须装进它的线程，正如它必须装进它的 SM。寄存器计数停在 255 的地方，一个线程已经用满它可以用的全部，:eqref:`eq_lm_hw_tile_roof` 的算术以缩小的形式回来。在头维度 128 时，一块 128 行查询瓦片的累加器持有 16,384 个 fp32 数，一块 128 × 128 瓦片的得分又是同样多。合起来它们占 128 KiB，一个 SM 寄存器文件的一半，还没算任何操作数。四个线程束是 128 个线程，因此每个线程得在它的 255 个寄存器里持有这些数中的 256 个。编译器每个线程溢出 248 个字，这个配置跑到 75 TFLOP/s。在 8 个线程束上，同样的瓦片摊到两倍的线程上，溢出 22 个字，并以 133 成为它那一列最快的配置。
 
-A few spilled words are harmless and a hundred are not, as far as this table
-can tell. Among the configurations with 128-row query tiles, those that
-spill between 1 and 99 words run at 98 to 100% of the best one at both
-shapes, and the best ones themselves spill 10 and 22 words. Those that spill
-100 words or more run at 84% of the best at the reference shape and at 57 to
-80% for Qwen3-8B. The rule runs in one direction only. A configuration
-without a spill is not thereby fast: at the reference shape the 128-row
-tiles on 8 warps spill nothing and run at 84 and 87% of the best. The
-configurations also differ in tile and warps as well as in spills, so the
-percentages do not isolate the effect of a spill. They are a rule of thumb
-for reading the compiler's report.
+就这张表所能说明的，几个溢出的字无害，一百个则不然。在 128 行查询瓦片的配置里，溢出 1 到 99 个字的那些，在两种形状上都跑到最好那个的 98% 到 100%，而最好的那些自己溢出 10 和 22 个字。溢出 100 个字或更多的那些，在参考形状上跑到最好的 84%，对 Qwen3-8B 跑到 57% 到 80%。这条规则只朝一个方向走。没有溢出的配置并不因此就快：在参考形状上，8 个线程束上的 128 行瓦片什么也不溢出，却跑到最好的 84% 和 87%。这些配置在瓦片和线程束上也不同，不只在溢出上，因此这些百分比并不孤立溢出的效应。它们是读编译器报告的经验法则。
 
-The height of the query tile matters little at the reference shape, as the
-byte count said it would once the keys and values sit in the L2. Five of the
-six configurations on 4 warps lie within 3% of each other, from 64 × 32 to
-128 × 64. A reader who expects a taller query tile to be faster until the
-registers run out will not find that here.
+查询瓦片的高度在参考形状上几乎不要紧，正如字节计数所说，一旦键和值坐在 L2 里就会如此。4 个线程束上的六种配置里有五种彼此在 3% 以内，从 64 × 32 到 128 × 64。指望更高的查询瓦片更快、直到寄存器耗尽的读者，在这里找不到这一点。
 
-The table also holds results that we cannot explain, and we list them in one
-place so that nobody takes them for understood. The strongest effect of the
-whole table is among them: at the reference shape a 64-row tile on 8 warps
-runs at about half the speed of the same tile on 4, without a single spill,
-and for Qwen3-8B only the smallest tile is halved. The spill-free 128-row
-tiles on 8 warps that we have just met lose an eighth to a sixth at the
-reference shape, and the compiler's report shows no reason. At head
-dimension 128 the taller tile is the better one wherever it does not spill
-heavily, for example 132 against 116 TFLOP/s for a key tile of 32 on 4
-warps, although the byte count gives it no advantage. And the kernel that
-matches the library's at the reference shape stops at nine tenths of it at
-head dimension 128, where every 128-row configuration has its threads at 255
-registers. Registers and spills are not the whole account of a kernel's
-speed. What the table supports as advice is modest: give a 64-row tile 4
-warps, give a 128-row tile at head dimension 128 its 8, and run the sweep
-before trusting either rule on another chip.
+表里还有我们解释不了的结果，我们把它们列在一处，免得有人把它们当作已经理解。全表最强的效应就在其中：在参考形状上，8 个线程束上的 64 行瓦片跑到同样瓦片配 4 个线程束的大约一半速度，一个溢出也没有，而对 Qwen3-8B 只有最小的瓦片被减半。我们刚遇见的、8 个线程束上无溢出的 128 行瓦片，在参考形状上损失八分之一到六分之一，编译器的报告没有显示原因。在头维度 128 时，只要不严重溢出，更高的瓦片就是更好的那个，例如键瓦片 32、4 个线程束时 132 对 116 TFLOP/s，尽管字节计数并不给它优势。而在参考形状上赶上库的那个计算核，在头维度 128 时停在它的十分之九，那里每一种 128 行配置的线程都在 255 个寄存器上。寄存器和溢出并不是计算核速度的全部记述。表作为建议所支持的是谦逊的：给 64 行瓦片 4 个线程束，给头维度 128 的 128 行瓦片它的 8 个，并在另一块芯片上相信任何一条规则之前先跑扫描。
 
-## Limits of the Compiler
+## 编译器的极限（Limits of the Compiler）
 :label:`subsec_lm_hw_compiler_limits`
 
-We began with a compiled loop that was nearly six times faster than the
-eager one and thirteen times slower than a fused kernel. What did the
-compiler do, and why did it stop there? `inductor_kernels` runs the compiled
-loop under the profiler and lists the kernels that one call launches.
-Inductor, the part of `torch.compile` that generates kernels
-:cite:`Ansel.Yang.He.ea.2024`, names each of its kernels after the
-operations it fused, so the names are a record of its decisions.
+我们从一个比即时循环快将近六倍、比融合计算核慢十三倍的编译循环开始。编译器做了什么，为什么停在那里？`inductor_kernels` 在性能分析器下跑编译循环，并列出一次调用启动的计算核。Inductor，`torch.compile` 里生成计算核的那一部分 :cite:`Ansel.Yang.He.ea.2024`，按它融合的运算给每一个计算核命名，因此名字是它那些决定的记录。
 
 ```{.python .input #kernels-inductor-kernels}
 %%tab pytorch
 d2l.inductor_kernels(torch.compile(d2l.chunked_causal_attention), q, k, v)
 ```
 
-Of 167 launches, 19 remain. Sixteen are matrix products from the library,
-one for the scores and one for the weighted values of each of the eight
-chunks. The other three are kernels that Inductor generated, and between
-them they hold the softmax arithmetic of all eight chunks: the mask, the
-maxima, the exponentials, the sums and the rescaling. This is fusion as
-:numref:`sec_compilation` described it, and it removes most of the traffic
-of the eager loop. But look at what it implies. A reduction kernel that
-serves eight chunks needs the scores of all eight at once. The compiled
-program therefore computes all the scores first, 3.2 GB of them in bf16 at
-this shape, then the softmax, then the eight products with the values. The
-compiler has undone the chunking. The score matrix that the online softmax
-was invented to avoid is back in memory, whole.
+167 次启动里，剩下 19 次。十六次是库的矩阵乘积，八块里每一块一次给得分、一次给加权的值。另外三次是 Inductor 生成的计算核，它们合起来装着全部八块的 softmax 算术：掩码、最大值、指数、和以及重新缩放。这就是 :numref:`sec_compilation` 所描述的融合，它去掉即时循环的大部分访存量。但看它意味着什么。一个服务八块的归约计算核，需要八块的得分同时在。因此编译后的程序先算出全部得分，在这个形状上 bf16 下 3.2 GB，然后 softmax，然后与值的八次乘积。编译器撤销了分块。在线 softmax 被发明出来就是为了避开的那张得分矩阵，又完整地回到内存里。
 
-The reason lies in what a compiler of this kind can see. It fuses operations
-that are elementwise or reductions, because for those one pass over the data
-is known to suffice. A matrix product it hands to the library, as a closed
-box with tiles of its own. To arrive at our kernel, it would have to open
-two such boxes and tile them anew around the softmax between them, so that a
-tile of scores is produced, consumed and forgotten inside one program. That
-is a different algorithm, and it took its inventors a paper to find
-:cite:`Dao.Fu.Ermon.ea.2022`. The option `mode='max-autotune'` does not
-change this. It tries several tiles for each single product and leaves the
-chain of products as it is (exercise :exref:`ex_lm_hw_kernels-autotune`).
+原因在于这类编译器能看见什么。它融合逐元素或归约的运算，因为对那些运算，已知对数据走一遍就够。矩阵乘积它交给库，当作一个有自己瓦片的封闭盒子。要到达我们的计算核，它得打开两个这样的盒子，并围绕它们之间的 softmax 重新分块，好让一块得分瓦片在一个程序里被产生、被消费、被忘掉。那是另一种算法，它的发明者花了一篇论文才找到 :cite:`Dao.Fu.Ermon.ea.2022`。选项 `mode='max-autotune'` 并不改变这一点。它为每一次单独的乘积尝试若干瓦片，并让乘积链保持原样（练习 :exref:`ex_lm_hw_kernels-autotune`）。
 
-The division of labor is therefore clear. Chains of elementwise operations
-and reductions belong to the compiler, which matched our RMSNorm kernel. A
-kernel is worth writing by hand where a large intermediate result lies
-between two matrix products and the algorithm allows it to be consumed tile
-by tile.
+因此分工是清楚的。逐元素运算和归约的链属于编译器，它赶上了我们的 RMSNorm 计算核。当一个很大的中间结果躺在两次矩阵乘积之间、并且算法允许它被一块一块地消费时，手写一个计算核才值得。
 
-Our kernel is a forward pass for a chip of 2022, and two lines of work go
-beyond it. FlashAttention-3 :cite:`Shah.Bikshandi.Zhang.ea.2024` adapts the
-same schedule to a faster chip. The ridge of the H100 lies at 295 FLOP/byte,
-nearly twice ours, and by its authors' measurement FlashAttention-2 uses
-only about 35% of that chip. The H100 has a unit that copies tiles from
-memory into shared memory on its own, the Tensor Memory Accelerator. The new
-kernel specializes its warps: some only issue such copies and the others
-only compute, so that loading and arithmetic overlap, and the softmax of one
-tile runs while the tensor cores multiply the next. The softmax, the
-likeliest cause of the gap that we could not close, is hidden behind the
-products. The paper reports up to 75% of the peak rate of the H100. Neither
-the RTX 4090 nor the A100 has the copy unit, so this kernel stays prose
-here.
+我们的计算核是给 2022 年芯片的一次前向传播（forward pass），有两条工作线越过它。FlashAttention-3 :cite:`Shah.Bikshandi.Zhang.ea.2024` 把同样的调度适配到更快的芯片。H100 的脊点在 295 FLOP/字节，将近我们的两倍，按作者的测量，FlashAttention-2 只用到那块芯片的大约 35%。H100 有一个自己把瓦片从内存复制进共享内存的单元，张量内存加速器（Tensor Memory Accelerator）。新的计算核把它的线程束专门化：一些只发出这样的复制，另一些只计算，好让加载和算术重叠，一块瓦片的 softmax 在张量核心乘下一块时运行。softmax，我们没能合上的那个差距的最可能原因，被藏在乘积后面。论文报告最高达到 H100 峰值速率的 75%。RTX 4090 和 A100 都没有这个复制单元，因此这个计算核在这里仍是文字。
 
-The other line carries the idea to the rest of a training step, and the
-clearest case is the loss. The head product writes one logit for every token
-and every entry of the vocabulary. For 4,096 tokens of Qwen3-8B that is
-$4{,}096 \times 151{,}936$ numbers, 2.5 GB in fp32, which the cross-entropy
-then reads back several times. A fused implementation computes the logits
-for a chunk of tokens, takes from them the loss and the gradient, and
-discards them, so that the matrix of logits never exists as a whole. Liger
-Kernel :cite:`Hsu.Dai.Kothapalli.ea.2024` is a collection of Triton kernels
-for training that contains this cross-entropy and fused versions of RMSNorm
-and of the rotary position encoding. In each of them a large intermediate
-result is consumed where it is produced.
+另一条线把这个想法带到训练步的其余部分，最清楚的情形是损失（loss）。头乘积为每一个词元和词表（vocabulary）的每一项写出一个 logit。对 Qwen3-8B 的 4,096 个词元，那是 $4{,}096 \times 151{,}936$ 个数，fp32 下 2.5 GB，交叉熵（cross-entropy）随后把它们读回若干次。融合实现为一块词元算出 logit，从它们取出损失和梯度（gradient），然后丢掉它们，好让 logit 矩阵从不作为整体存在。Liger Kernel :cite:`Hsu.Dai.Kothapalli.ea.2024` 是一套用于训练的 Triton 计算核，里面有这个交叉熵，以及 RMSNorm 和旋转位置编码（rotary position embedding）的融合版本。在它们每一个里，一个很大的中间结果在被产生的地方被消费。
 
-## The Same Kernels on an A100
+## A100 上的同样计算核（The Same Kernels on an A100）
 :label:`subsec_lm_hw_kernels_a100`
 
-Everything measured in this section was measured on one RTX 4090. The A100
-PCIe 40 GB of the previous section has 108 SMs instead of 128, an L2 cache
-of 40 MB, a little more than half of ours, a higher ridge point of 201
-FLOP/byte, and the same 256 KiB of registers in each SM. The measurements of
-this section have not been repeated on it, and the cell below prints one
-status line in place of a table. One thing we know about that chip without a
-run. Its roof tile of 402, with 631 KiB of accumulators, fits the registers
-even less than ours does, so its kernels depend on its L2 as ours do. That
-is arithmetic on a datasheet, and it has three consequences that a run can
-contradict.
+本节测过的一切都是在一张 RTX 4090 上测的。上一节的 A100 PCIe 40 GB 有 108 个 SM 而不是 128，40 MB 的 L2 缓存，略多于我们的一半，更高的脊点 201 FLOP/字节，以及每个 SM 同样的 256 KiB 寄存器。本节的测量还没有在它上面重复，下面的单元格印出一行状态，代替一张表。关于那块芯片，有一件事我们不用跑就知道。它那块边长 402、累加器 631 KiB 的屋顶瓦片，比我们的更装不进寄存器，因此它的计算核像我们的一样依赖它的 L2。那是规格表上的算术，它有三个一次运行可以反驳的后果。
 
-The fixed 128 × 128 tile, which DRAM alone could feed at $64 \times 1.555$
-TB/s, about 100 TFLOP/s, should run well above that rate. If it does not,
-the L2 of the A100 is not doing for this kernel what ours does. The
-saw-tooth of the same kernel should have teeth 384 or 512 columns apart and
-432 columns apart on average, which is $108 \cdot 128 \cdot 128 / 4{,}096$.
-The spacing is uneven because the tiles come 32 at a time, one column of
-tiles for every 128 columns of the matrix, while a wave takes 108 of them,
-so that a new wave begins after three or four columns of tiles. On our card
-a wave is four columns of tiles, and the period is a clean 512. An average
-of 864 columns would mean that an SM of the A100 holds two of these
-programs. Finally, one head's keys and values, 1 or 2 MiB, are about 5% of
-that L2 at most, so we expect our attention kernel near the library's
-again. The bar that we set before any run is wider: within a factor of two
-of the library's kernel at both shapes, and at least ten times faster than
-the eager loop. A ratio outside these bounds would send us back to the
-kernel. We make no prediction for the dip of the head product at 4,096 rows.
-It belongs to one library's choice for one shape on one chip.
+固定的 128 × 128 瓦片，单靠 DRAM 可以按 $64 \times 1.555$ TB/s、大约 100 TFLOP/s 来喂，应当跑到远高于那个速率。若不是，A100 的 L2 就没有为这个计算核做我们的 L2 所做的事。同一计算核的锯齿，齿应当相距 384 或 512 列，平均相距 432 列，即 $108 \cdot 128 \cdot 128 / 4{,}096$。间距不均匀，是因为瓦片一次来 32 块，矩阵每 128 列一列瓦片，而一波取其中 108 块，因此新的一波在三列或四列瓦片之后开始。在我们的卡上，一波是四列瓦片，周期是干净的 512。平均 864 列会意味着 A100 的一个 SM 持有两个这样的程序。最后，一个头的键和值，1 或 2 MiB，至多大约是那块 L2 的 5%，因此我们预期我们的注意力计算核再次靠近库的。我们在任何运行之前设定的门槛更宽：在两种形状上都在库的计算核的两倍以内，并且至少比即时循环快十倍。落在这些界限之外的比值会让我们回到计算核。我们对 4,096 行上头乘积的那个凹陷不做预测。它属于一个库对一块芯片上一种形状的选择。
 
-The measurements of this section, repeated on one A100 PCIe 40 GB, settle
-all three. Until then the numbers of this section are those of an RTX 4090
-and of no other chip.
+本节的测量，在一张 A100 PCIe 40 GB 上重复，裁定全部三点。在那之前，本节的数字是一张 RTX 4090 的，不是任何其他芯片的。
 <!-- campaign: lm-hw-a100-microbench-v1 -->
 
 ```{.python .input #kernels-a100-twin}
@@ -1039,167 +505,62 @@ and of no other chip.
 d2l.flash_sweep_table(d2l.hw_campaign_log('a100-microbench'))
 ```
 
-An A100 will change the numbers of this section. It will not change what
-they rest on: every product here had thousands of rows, and with thousands
-of rows the roof is within reach, for a library's matrix routines on most
-shapes and for sixty lines of Triton on attention, which no matrix routine
-covers. Take the rows away and all of it is gone. A decode step multiplies
-every weight matrix with one row for each user. For one user that is 1 FLOP
-per byte, and for 64 users it is about 64: the only reuse in a decode step
-is the reuse across users, and no tile, cache or compiler can add reuse that
-the workload does not contain. What sets the speed then is the subject of
-the next section, and the kernels that serve decoding, which
-:numref:`sec_lm_decode_kernels` writes in the vocabulary of this section,
-start from that fact.
+一块 A100 会改变本节的数字。它不会改变它们所立的东西：这里每一个乘积都有成千上万行，有成千上万行时屋顶就在够得着的地方，对库的矩阵例程在大多数形状上如此，对注意力上六十行 Triton 也如此，而没有任何矩阵例程覆盖注意力。把行拿走，这一切就都没了。一次解码步把每一个权重矩阵与每位用户的一行相乘。对一位用户，那是每字节 1 次浮点运算，对 64 位用户大约是 64：一次解码步里唯一的复用是跨用户的复用，没有任何瓦片、缓存或编译器能加上工作负载（workload）里并不包含的复用。那时决定速度的是什么，是下一节的主题，而服务解码的那些计算核——:numref:`sec_lm_decode_kernels` 用本节的词汇写出它们——从那个事实出发。
 
-## Summary
+## 小结
 
-A kernel is a schedule of tiles through the memory hierarchy, and its speed
-is set by how many FLOPs each byte takes part in while it is on the chip:
-$T / b_\textrm{el}$ for a square tile of a matrix product. A tile that DRAM
-alone could keep busy needs a side of $b_\textrm{el} R$ and accumulators
-that grow with the square of the ridge point, more than the registers of an
-SM hold on the RTX 4090 and on the A100. Kernels reach the roof because the
-L2 cache keeps what the tiles that run together share: a fixed 128 × 128
-tile runs at up to 163 TFLOP/s where DRAM could feed it at 61, and at 115
-when its last wave is nearly empty. In Triton, fewer than sixty lines that
-keep a tile of queries and the statistics of the online softmax in registers
-match PyTorch's FlashAttention kernel at the reference shape and reach nine
-tenths of it at the shape of Qwen3-8B. Attention does not keep the 97% of a
-plain product: the library's kernel runs a little under nine tenths of the
-datasheet rate, which at the reference shape is still about 75 times faster
-than the same algorithm as a loop of framework operations. A compiler fuses
-elementwise chains and reductions as well as we do by hand, it does not tile
-a chain of matrix products across a softmax, and neither we nor the compiler
-can help a product with one row.
+一个计算核是瓦片穿过内存层次的一份调度，它的速度由每一个字节在芯片上时参与多少次浮点运算来决定：对矩阵乘积的正方形瓦片是 $T / b_\textrm{el}$。一块单靠 DRAM 就能喂饱的瓦片，需要边长 $b_\textrm{el} R$，以及随脊点平方增长的累加器，多于 RTX 4090 和 A100 上一个 SM 的寄存器所能装下的。计算核到达屋顶，是因为 L2 缓存保留一起跑的瓦片所共享的东西：一块固定的 128 × 128 瓦片在 DRAM 只能以 61 喂它的地方跑到最高 163 TFLOP/s，在最后一波几乎空时跑到 115。在 Triton 里，不到六十行把一块查询瓦片和在线 softmax 的统计量留在寄存器里，在参考形状上赶上 PyTorch 的 FlashAttention 计算核，在 Qwen3-8B 的形状上达到它的十分之九。注意力并不保住普通乘积的那 97%：库的计算核跑到规格表速率的略低于十分之九，在参考形状上仍比作为框架运算循环的同一算法快大约 75 倍。编译器融合逐元素链和归约，做得和我们手写一样好，它并不把一串矩阵乘积跨过一个 softmax 来分块，而无论我们还是编译器，都帮不了只有一行的乘积。
 
-## Exercises
+## 练习
 
-1. **The traffic of the loop.** Take the reference shape of this section,
-   with 8 sequences, 4 key–value heads, 12,288 stacked query rows and chunks
-   of 512 keys.
-    1. List the operations in the loop body of `chunked_causal_attention`
-       that read or write an array with one entry per score of a chunk, and
-       the bytes each of them moves (such an array has 0.4 GB in bf16 and
-       0.8 GB in fp32). Confirm the 11 GB per chunk quoted in the text.
-    1. Predict the time of one call at 950 GB/s and compare it with the
-       measured 105 ms. Which operations did your count leave out, and are
-       they large enough to explain the difference?
-    1. Repeat the count for the compiled loop, using the list of kernels
-       that `inductor_kernels` printed: each array of scores or weights is
-       now written once and read once or twice. Compare your prediction
-       with the measured 18 ms.
+1. **循环的访存量。** 取本节的参考形状，8 条序列、4 个键值头、12,288 行叠起来的查询，以及 512 个键的块。
+    1. 列出 `chunked_causal_attention` 循环体里读写一块得分各有一个元素的数组的那些运算，以及它们各自搬动的字节（这样一个数组在 bf16 下有 0.4 GB，在 fp32 下有 0.8 GB）。确认正文引述的每块 11 GB。
+    1. 在 950 GB/s 下预测一次调用的时间，并与测得的 105 ms 相比较。你的计数漏掉了哪些运算，它们大到足以解释这个差别吗？
+    1. 用 `inductor_kernels` 印出的计算核列表，对编译循环重复这个计数：每一个得分或权重的数组现在写一次、读一次或两次。把你的预测与测得的 18 ms 相比较。
    :exlabel:`ex_lm_hw_kernels-traffic`
 
-1. **Shapes of a tile.**
-    1. Show that among all tiles with a given number of accumulators
-       $T_m T_n$, the square one has the largest intensity.
-    1. The compiled loop ran one of its products with a library tile of
-       256 × 128. What is its intensity in bf16, and at which rate could
-       DRAM feed it on the RTX 4090?
-    1. Operands of 8 bits have $b_\textrm{el} = 1$, and the previous
-       section measured the 8-bit peak rate at twice the bf16 rate. Show
-       that the tile demanded by :eqref:`eq_lm_hw_tile_roof` has the same
-       side and the same accumulators as for bf16. Explain in one sentence
-       why a narrower format does not make the roof easier to reach.
+1. **一块瓦片的形状。**
+    1. 证明在累加器数目 $T_m T_n$ 给定的所有瓦片里，正方形的强度最大。
+    1. 编译循环用库的一块 256 × 128 瓦片跑了它的一次乘积。它在 bf16 下的强度是多少，在 RTX 4090 上 DRAM 能以什么速率喂它？
+    1. 8 位的操作数有 $b_\textrm{el} = 1$，上一节测得 8 位峰值速率是 bf16 速率的两倍。证明 :eqref:`eq_lm_hw_tile_roof` 所要求的瓦片，边长和累加器都与 bf16 相同。用一句话解释，为什么更窄的格式并不让屋顶更容易到达。
    :exlabel:`ex_lm_hw_kernels-tile-shapes`
 
-1. **Keys and values at a long context.** Consider Qwen3-8B on one sequence
-   of 32,768 tokens with the kernel of this section and 128-row query tiles.
-    1. How often does the kernel read the keys and values of a head, and
-       what is its intensity against DRAM?
-    1. How many bytes are the keys and values of one head, and those of all
-       8 key–value heads? Compare both with the 72 MiB of the L2.
-    1. [code] Suppose that programs start in the order of the launch grid,
-       so that the query tiles of one head come before those of the next.
-       Explain why this order matters for the conclusion you draw from the
-       previous part. Then time the kernel at 4,096 and at
-       32,768 tokens with `d2l.attention_inputs` and `d2l.Benchmark`, and
-       compare the two rates in useful FLOPs.
+1. **长上下文下的键和值。** 考虑 Qwen3-8B 在一条 32,768 个词元的序列上，用本节的计算核和 128 行查询瓦片。
+    1. 计算核把一个头的键和值读多少次，它对照 DRAM 的强度是多少？
+    1. 一个头的键和值有多少字节，全部 8 个键值头的呢？把两者都与 L2 的 72 MiB 相比较。
+    1. [code] 假定程序按启动网格的顺序开始，因此一个头的查询瓦片在下一个头的之前。解释为什么这个顺序对你从上一部分得出的结论要紧。然后用 `d2l.attention_inputs` 和 `d2l.Benchmark` 在 4,096 和 32,768 个词元上给计算核计时，并以有用的浮点运算比较两个速率。
    :exlabel:`ex_lm_hw_kernels-long-context`
 
-1. [code] **One tile too many.** Let $n_\textrm{SM}$ be the number of SMs of
-   your GPU (128 on an RTX 4090, 108 on an A100).
-    1. `d2l.tile_matmul` uses a tile of 128 × 128. For $K = 4{,}096$ and
-       $N = 128$, how many tiles and how many waves does a product with
-       $M = 128\, n_\textrm{SM}$ rows have? And one with 128 rows more?
-    1. Predict the ratio of the two times, then measure it with
-       `d2l.Benchmark`.
-    1. Run the larger product with `tile=(128, 64)`. How many tiles are
-       there now, and what do you measure? State what a kernel with a
-       choice of tiles should do at this shape.
-    1. In the wave experiment of this section, every 128 columns of
-       $\mathbf{B}$ add 32 tiles. For a chip with 108 SMs that holds one
-       program per SM, at which numbers of columns does a new wave begin?
-       Show that the teeth of the saw-tooth are 384 or 512 columns apart
-       and 432 apart on average. Which of the first five is the deepest?
+1. [code] **多一块瓦片。** 设 $n_\textrm{SM}$ 是你的 GPU 的 SM 数（RTX 4090 上 128，A100 上 108）。
+    1. `d2l.tile_matmul` 使用 128 × 128 的瓦片。对 $K = 4{,}096$ 和 $N = 128$，一个有 $M = 128\, n_\textrm{SM}$ 行的乘积有多少块瓦片、多少波？再多 128 行的那个呢？
+    1. 预测两个时间的比值，然后用 `d2l.Benchmark` 测量它。
+    1. 用 `tile=(128, 64)` 跑更大的那个乘积。现在有多少块瓦片，你测到什么？说出一个有瓦片选择的计算核在这个形状上应当做什么。
+    1. 在本节的波实验里，$\mathbf{B}$ 的每 128 列加上 32 块瓦片。对一块有 108 个 SM、每个 SM 持有一个程序的芯片，在哪些列数上新的一波开始？证明锯齿的齿相距 384 或 512 列，平均相距 432。前五个里哪一个最深？
    :exlabel:`ex_lm_hw_kernels-wave`
 
-1. **Occupancy of the attention kernel.** Use the register counts of the
-   spill table at the reference shape.
-    1. How many programs of the configuration 64 × 32 on 4 warps fit into
-       the 65,536 registers of an SM? How many of the configuration
-       128 × 128 on 8 warps?
-    1. How many programs does the launch grid have for each of the two
-       configurations at the reference shape, and how many waves do they
-       make?
-    1. With the causal skip, the program of query tile $i$ (counted from
-       zero) reads the keys of the first $i + 1$ query tiles. What is the
-       ratio of the longest program to the average one? Explain why wave
-       quantization matters less for this kernel than for the fixed tile of
-       a matrix product.
+1. **注意力计算核的占用率。** 使用参考形状上溢出表的寄存器计数。
+    1. 配置 64 × 32、4 个线程束的多少个程序装得进一个 SM 的 65,536 个寄存器？配置 128 × 128、8 个线程束的呢？
+    1. 在参考形状上，两种配置各自的启动网格有多少个程序，它们构成多少波？
+    1. 有因果跳过时，查询瓦片 $i$（从零计）的程序读前 $i + 1$ 块查询瓦片的键。最长的程序对平均程序的比值是多少？解释为什么波量化对这个计算核比对矩阵乘积的固定瓦片更不要紧。
    :exlabel:`ex_lm_hw_kernels-occupancy`
 
-1. **The backward pass.** :numref:`sec_attention-at-scale` noted that
-   FlashAttention stores only the log-normalizer $m + \log s$ of every query
-   and recomputes the scores during backpropagation.
-    1. Given the gradient with respect to the output, write the gradients
-       with respect to $\mathbf{V}$, the scores, $\mathbf{Q}$ and
-       $\mathbf{K}$ for one pair of a query tile and a key tile. Count the
-       matrix products, including the one that recomputes the scores, and
-       predict the ratio of backward to forward time.
-    1. Which of these gradients are accumulated over query tiles, and which
-       over key tiles? What does this mean for the rule that every program
-       finishes its own tile, and how many kernels does a backward pass
-       need?
-    1. [code] The fused-attention tutorial of the Triton documentation
-       contains a backward pass. Its kernels expect as many key–value
-       heads as query heads, so expand the keys and values of the
-       reference shape first (`repeat_interleave(3, dim=1)`). Time the
-       forward and the backward kernel and compare the ratio with your
-       prediction.
+1. **反向传播。** :numref:`sec_attention-at-scale` 指出，FlashAttention 只存每一个查询的对数归一化因子 $m + \log s$，并在反向传播期间重计算得分。
+    1. 给定对输出的梯度，写出对 $\mathbf{V}$、得分、$\mathbf{Q}$ 和 $\mathbf{K}$ 的梯度，针对一块查询瓦片和一块键瓦片的一对。数矩阵乘积，包括重计算得分的那一次，并预测反向对前向时间的比值。
+    1. 这些梯度里哪些在查询瓦片上累加，哪些在键瓦片上累加？这对“每个程序完成自己的瓦片”这条规则意味着什么，一次反向传播需要多少个计算核？
+    1. [code] Triton 文档的融合注意力教程包含一次反向传播。它的计算核期望键值头与查询头一样多，因此先展开参考形状的键和值（`repeat_interleave(3, dim=1)`）。给前向和反向计算核计时，并把比值与你的预测相比较。
    :exlabel:`ex_lm_hw_kernels-backward`
 
-1. [code] **Autotuning the compiled loop.** Compile
-   `d2l.chunked_causal_attention` with `mode='max-autotune'`.
-    1. Time it at the reference shape and list its kernels with
-       `d2l.inductor_kernels`. Which lines of the list have changed, and
-       which have not?
-    1. Explain why no choice of tiles for a single matrix product can
-       remove the 3.2 GB of scores that the compiled loop keeps in memory.
-    1. Reduce the chunk to 64 keys and measure the time and the peak
-       memory (`d2l.peak_memory`) of the eager and of the compiled loop.
-       What changes for each of them, and why?
+1. [code] **给编译循环做自动调优。** 用 `mode='max-autotune'` 编译 `d2l.chunked_causal_attention`。
+    1. 在参考形状上给它计时，并用 `d2l.inductor_kernels` 列出它的计算核。列表里哪些行变了，哪些没有？
+    1. 解释为什么对单独一次矩阵乘积的任何瓦片选择，都不能去掉编译循环留在内存里的那 3.2 GB 得分。
+    1. 把块减到 64 个键，测量即时循环和编译循环的时间以及峰值内存（`d2l.peak_memory`）。对它们各自改变了什么，为什么？
    :exlabel:`ex_lm_hw_kernels-autotune`
 
-1. **A norm fused into a projection.** A decoder layer applies RMSNorm and
-   then the projection to queries, keys and values. Fusing the two saves one
-   write of the normalized activations and one read.
-    1. For 4,096 tokens of Qwen3-8B in bf16, compute the bytes that fusion
-       saves and the time they take at 950 GB/s. Compare with the time of
-       the projection at 160 TFLOP/s. How large can the gain be?
-    1. Repeat the computation for one token. Which bytes dominate the step
-       now?
-    1. The norm of a row is a sum over all $K$ columns, while a tile of the
-       product walks along $K$ in slabs. Describe a fused kernel that is
-       correct. Must a program compute the norms of its rows before its
-       first slab, or can it gather them during the walk and apply them at
-       the end? (The gains multiply columns and the norms divide rows.) In
-       either design, how often is the norm of one row computed across the
-       tiles of that row, and from which level of memory are its bytes
-       served?
-    1. [code] Write the kernel, starting from the kernel behind
-       `d2l.tile_matmul`, and measure it against the two separate kernels.
+1. **融合进投影的归一化。** 一个解码器层先做 RMSNorm，再做对查询、键和值的投影。把两者融合，省掉归一化后激活的一次写和一次读。
+    1. 对 Qwen3-8B 在 bf16 下的 4,096 个词元，计算融合省下的字节，以及它们在 950 GB/s 下所花的时间。与投影在 160 TFLOP/s 下的时间相比较。收益能有多大？
+    1. 对一个词元重复这个计算。现在哪些字节支配这一步？
+    1. 一行的范数是对全部 $K$ 列的求和，而乘积的一块瓦片以板沿着 $K$ 走。描述一个正确的融合计算核。一个程序必须在它的第一块板之前算出它那些行的范数，还是可以在行走期间收集它们并在最后施加？（增益乘列，范数除行。）在任一种设计里，一行的范数在该行的瓦片之间被计算多少次，它的字节从内存的哪一级被服务？
+    1. [code] 写出这个计算核，从 `d2l.tile_matmul` 背后的计算核出发，并对照两个分开的计算核测量它。
    :exlabel:`ex_lm_hw_kernels-fused-norm`
 
 <!-- slides -->
@@ -1208,132 +569,107 @@ can help a product with one row.
 ::: {.cover}
 [Dive into Deep Learning · §22.2]{.kicker}
 
-Kernels, Tiles and Fusion<br>**tiles and reuse · the roof condition · wave quantization · Triton · a fused attention kernel · limits of the compiler**
+计算核、瓦片与融合<br>**瓦片与复用 · 屋顶条件 · 波量化 · Triton · 融合注意力计算核 · 编译器的极限**
 :::
 :::
 
-::: {.slide title="One Attention Layer, Three Ways: a Factor of 75"}
-[The question]{.kicker}
+::: {.slide title="一层注意力，三种写法：75 倍"}
+[问题]{.kicker}
 
-Attention of the reference model (12 query heads, 4 key–value heads, head
-dimension 64) on 8 sequences of 4,096 tokens. The arithmetic is the same in
-all three rows. Rates count useful FLOPs: only scores below the diagonal get
-credit.
+参考模型的注意力（12 个查询头、4 个键值头、头维度 64），在 8 条各 4,096 个词元的序列上。三行的算术相同。速率数有用的浮点运算：只有对角线以下的得分得分。
 
 @!kernels-three-ways
 
 ::: {.d2l-note}
-A loop of framework operations, the same loop compiled, and SDPA: PyTorch's
-`scaled_dot_product_attention`, a fused kernel. What does the fused kernel
-do differently, and can we write it?
+一串框架运算的循环、编译后的同一循环，以及 SDPA：PyTorch 的 `scaled_dot_product_attention`，一个融合计算核。融合计算核做了什么不同的事，我们能写出它吗？
 :::
 :::
 
-::: {.slide title="The Eager Loop Is a Program for Moving Scores"}
-[Where the 105 ms go]{.kicker}
+::: {.slide title="即时循环是一个搬得分的程序"}
+[105 ms 去了哪里]{.kicker}
 
-- One chunk of scores has $8 \cdot 4 \cdot 12{,}288 \cdot 512$ entries:
-  0.8 GB in fp32. The loop body passes over such arrays until about 11 GB
-  per chunk and 90 GB per call have moved.
-- The card reads its memory at 950 GB/s, so 90 GB take 95 ms. Launching 167
-  kernels accounts for at most a sixth of the time.
+- 一块得分有 $8 \cdot 4 \cdot 12{,}288 \cdot 512$ 个元素：fp32 下 0.8 GB。循环体对这样的数组走来走去，直到每块大约 11 GB、每次调用 90 GB 被搬走。
+- 卡以 950 GB/s 读它的内存，因此 90 GB 要 95 ms。启动 167 个计算核至多解释时间的六分之一。
 
-| version | kernels per call | where a score lives | ms |
+| 写法 | 每次调用的计算核 | 一个得分住在哪里 | ms |
 |---|---|---|---|
-| eager loop | 167 | in DRAM, read and written by kernel after kernel | 105 |
-| compiled loop | 19 | in DRAM, all chunks at once (3.2 GB in bf16) | 18 |
-| fused kernel | 1 | in a register, until the next tile of keys arrives | 1.4 |
+| 即时循环 | 167 | 在 DRAM 里，被一个又一个计算核读写 | 105 |
+| 编译循环 | 19 | 在 DRAM 里，全部块同时在（bf16 下 3.2 GB） | 18 |
+| 融合计算核 | 1 | 在寄存器里，直到下一块键瓦片到来 | 1.4 |
 :::
 
-::: {.slide title="A Kernel Is Many Programs, Each Owning a Tile"}
-[Vocabulary]{.kicker}
+::: {.slide title="一个计算核是许多程序，每个拥有一块瓦片"}
+[词汇]{.kicker}
 
-Between its load and its store a program's numbers are on the chip, and
-arithmetic on them moves no bytes. The tile is the unit of reuse.
+在装入和存出之间，一个程序的数字在芯片上，对它们做算术不搬任何字节。瓦片是复用的单位。
 
-| term | meaning | on the RTX 4090 |
+| 术语 | 含义 | 在 RTX 4090 上 |
 |---|---|---|
-| program | one instance of the kernel, a few warps on one SM (a thread block in CUDA) | 128 SMs, 32 threads per warp |
-| tile | the piece of the output a program owns; its operands pass through registers | tensor cores multiply tiles |
-| occupancy | programs an SM holds at once, limited by its registers and shared memory | 65,536 registers per SM, at most 255 per thread |
-| wave | one round of programs dealt to the SMs | a nearly empty last wave idles most SMs |
-| launch | fixed cost of starting a kernel | microseconds on the device, tens in eager mode |
+| 程序 | 计算核的一个实例，一个 SM 上的几个线程束（CUDA 里的线程块） | 128 个 SM，每个线程束 32 个线程 |
+| 瓦片 | 一个程序拥有的那块输出；它的操作数经过寄存器 | 张量核心乘瓦片 |
+| 占用率 | 一个 SM 一次持有的程序，受它的寄存器和共享内存限制 | 每个 SM 65,536 个寄存器，每个线程至多 255 |
+| 波 | 发给 SM 的一轮程序 | 几乎空的最后一波让大多数 SM 闲着 |
+| 启动 | 开始一个计算核的固定代价 | 设备上微秒，即时模式下几十微秒 |
 :::
 
-::: {.slide title="Tile Intensity: FLOPs per Byte Loaded"}
-[The derivation]{.kicker}
+::: {.slide title="瓦片强度：每装入一字节的浮点运算"}
+[推导]{.kicker}
 
-A program owns a $T_m \times T_n$ tile of $\mathbf{C} = \mathbf{A}\mathbf{B}$
-and walks along $K$ in slabs of depth $T_k$.
+一个程序拥有 $\mathbf{C} = \mathbf{A}\mathbf{B}$ 的一块 $T_m \times T_n$ 瓦片，并以深度 $T_k$ 的板沿着 $K$ 走。
 
-- One slab loads $b_\textrm{el} T_k (T_m + T_n)$ bytes and performs
-  $2 T_m T_n T_k$ FLOPs, with $b_\textrm{el}$ bytes per element:
+- 一块板装入 $b_\textrm{el} T_k (T_m + T_n)$ 字节，并做 $2 T_m T_n T_k$ 次浮点运算，$b_\textrm{el}$ 是每个元素的字节数：
 
 $$I(T_m, T_n) = \frac{2\, T_m T_n}{b_\textrm{el}\,(T_m + T_n)}, \qquad I = \frac{T}{b_\textrm{el}} \ \textrm{for a square tile}$$
 
-- The slab depth cancels. A tile is a small matrix product: every number
-  loaded meets $T$ partners.
-- The ridge point $R = P / \beta$, peak rate over memory bandwidth, is the
-  arithmetic a chip can do while it reads one byte. To reach it from DRAM, a
-  square tile needs $T \ge b_\textrm{el} R$ and
-  $4 T^2 \ge 4 b_\textrm{el}^2 R^2$ bytes of fp32 accumulators.
+- 板的深度消掉。一块瓦片是一个小的矩阵乘积：装入的每一个数遇见 $T$ 个伙伴。
+- 脊点 $R = P / \beta$，峰值速率除以内存带宽，是芯片读一个字节时能做的算术。要从 DRAM 到达它，正方形瓦片需要 $T \ge b_\textrm{el} R$，以及 $4 T^2 \ge 4 b_\textrm{el}^2 R^2$ 字节的 fp32 累加器。
 
 ::: {.d2l-note .rule}
-The on-chip memory a tile needs grows with the square of the ridge point.
+一块瓦片所需的片上内存随脊点的平方增长。
 :::
 :::
 
-::: {.slide title="No Single Tile Reaches the Roof from DRAM"}
-[The roof condition in numbers]{.kicker}
+::: {.slide title="没有单块瓦片能从 DRAM 到达屋顶"}
+[用数字写的屋顶条件]{.kicker}
 
-Intensity of square bf16 tiles, and the tile each chip would need (the
-header writes $b$ for $b_\textrm{el}$):
+正方形 bf16 瓦片的强度，以及每块芯片会需要的瓦片（表头用 $b$ 表示 $b_\textrm{el}$）：
 
 @!kernels-tile-roof
 
 ::: {.d2l-note .warn}
-RTX 4090: a side of 328 with 420 KiB of accumulators. A100: 402 with
-631 KiB. An SM has 256 KiB of registers for everything.
+RTX 4090：边长 328，累加器 420 KiB。A100：402，631 KiB。一个 SM 总共只有 256 KiB 寄存器。
 :::
 :::
 
-::: {.slide title="Two Levels of Reuse: Registers and the L2 Cache"}
-[Why products still run at the roof]{.kicker}
+::: {.slide title="两级复用：寄存器与 L2 缓存"}
+[为什么乘积仍跑在屋顶上]{.kicker}
 
-- Neighboring tiles share operand slabs. If the L2 holds a slab from its
-  first use to its last, DRAM supplies every operand byte once.
-- A cache keeps what was used recently: the tiles that share a slab must run
-  at about the same time, and what one wave reads must fit into the L2.
-- The registers must hold a tile large enough for the rate of the L2, and
-  the L2 must hold what the tiles that run together share. Check the second
-  for every kernel.
+- 相邻的瓦片共享操作数板。若 L2 从一块板的第一次使用一直持有到最后一次，DRAM 就把每一个操作数字节供给一次。
+- 缓存保留最近用过的东西：共享一块板的瓦片必须大约同时跑，一波所读的必须装进 L2。
+- 寄存器必须持有一块对 L2 的速率来说足够大的瓦片，L2 必须持有一起跑的瓦片所共享的东西。对每一个计算核核对第二个。
 
-| a 128 × 128 bf16 tile (64 FLOP/byte) fed from | rate of the source | ridge against it | bound |
+| 一块 128 × 128 的 bf16 瓦片（64 FLOP/字节）由谁来喂 | 来源的速率 | 对照它的脊点 | 界限 |
 |---|---|---|---|
-| DRAM | 0.95 TB/s measured (1.01 on the datasheet) | 164 FLOP/byte, by the datasheet | 61 TFLOP/s |
-| L2 cache, 72 MiB | about 5 times DRAM | about 33 FLOP/byte | the compute roof |
+| DRAM | 测得 0.95 TB/s（规格表 1.01） | 164 FLOP/字节，按规格表 | 61 TFLOP/s |
+| L2 缓存，72 MiB | 大约 DRAM 的 5 倍 | 大约 33 FLOP/字节 | 计算屋顶 |
 :::
 
-::: {.slide title="Weight Products: 1 FLOP per Byte at One Row" layout="tall-output"}
-[The shapes a transformer multiplies]{.kicker}
+::: {.slide title="权重乘积：一行时每字节 1 次浮点运算" layout="tall-output"}
+[Transformer 所乘的形状]{.kicker}
 
-Each weight product multiplies $M$ rows of activations with a $K \times N$
-matrix. Intensity at one row (decoding) and at 4,096 rows (training, prefill):
+每一次权重乘积把 $M$ 行激活与一个 $K \times N$ 矩阵相乘。一行时（解码）和 4,096 行时（训练、预填充）的强度：
 
 @!kernels-gemm-shapes
 :::
 
-::: {.slide title="Measure the Shapes the Model Runs"}
-[Shape sweep on one RTX 4090]{.kicker}
+::: {.slide title="测量模型所跑的形状"}
+[一张 RTX 4090 上的形状扫描]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- Five products of Qwen3-8B at 512 to 16,384 rows: median 166 TFLOP/s,
-  datasheet 165.
-- Points above the dashed line: the card ran at up to 2.79 GHz, and the
-  datasheet assumes 2.52 GHz.
-- The head product at 4,096 rows runs at 109 TFLOP/s, a third lower: cuBLAS
-  picks another variant of its 128 × 128 kernel for this shape.
+- Qwen3-8B 的五个乘积，512 到 16,384 行：中位数 166 TFLOP/s，规格表 165。
+- 虚线以上的点：卡跑到最高 2.79 GHz，规格表假定 2.52 GHz。
+- 4,096 行上的头乘积跑到 109 TFLOP/s，低三分之一：cuBLAS 为这个形状挑了它 128 × 128 计算核的另一个变体。
 :::
 
 ::: {.col .fig .big}
@@ -1342,18 +678,15 @@ matrix. Intensity at one row (decoding) and at 4,096 rows (training, prefill):
 :::
 :::
 
-::: {.slide title="Wave Quantization: a Saw-Tooth of 512 Columns"}
-[Tiles against SMs]{.kicker}
+::: {.slide title="波量化：512 列的锯齿"}
+[瓦片对 SM]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- $M = K = 4{,}096$ with a fixed 128 × 128 tile: $32 \lceil N / 128 \rceil$
-  tiles, 128 of them per wave.
-- A wave covers $n_\textrm{SM} T_m T_n / M = 512$ columns. Measured period:
-  512 columns.
-- Fixed tile: 115 to 163 TFLOP/s. cuBLAS: 159 to 178, with three tiles
-  across the range.
-- 163 TFLOP/s from a tile that DRAM could feed at 61: the L2 at work.
+- $M = K = 4{,}096$，固定 128 × 128 瓦片：$32 \lceil N / 128 \rceil$ 块瓦片，每波 128 块。
+- 一波覆盖 $n_\textrm{SM} T_m T_n / M = 512$ 列。测得周期：512 列。
+- 固定瓦片：115 到 163 TFLOP/s。cuBLAS：159 到 178，整个范围里三种瓦片。
+- 一块 DRAM 只能以 61 喂的瓦片跑到 163 TFLOP/s：L2 在干活。
 :::
 
 ::: {.col .fig .big}
@@ -1362,219 +695,180 @@ matrix. Intensity at one row (decoding) and at 4,096 rows (training, prefill):
 :::
 :::
 
-::: {.slide title="Triton: Code for One Program, Tiles as Variables"}
-[The language]{.kicker}
+::: {.slide title="Triton：一个程序的代码，瓦片作为变量"}
+[这门语言]{.kicker}
 
-The compiler spreads every tile over the threads of the program.
-`triton.autotune` can choose `num_warps` and `num_stages` by timing a list of
-configurations.
+编译器把每一块瓦片摊到程序的线程上。`triton.autotune` 可以通过给一份配置列表计时来选择 `num_warps` 和 `num_stages`。
 
-| notion | in Triton | meaning |
+| 概念 | 在 Triton 里 | 含义 |
 |---|---|---|
-| program | `kernel[grid](...)`, `tl.program_id` | a place in the launch grid, hence the tile it owns |
-| tile | `tl.load`, `tl.store`, `tl.constexpr` | a block of fixed shape moved between memory and registers |
-| block pointer | `tl.make_block_ptr`, `tl.advance` | a window that slides over a two-dimensional array |
-| product | `tl.dot` | a product of two tiles on the tensor cores |
-| warp | `num_warps` | the threads that share the tiles of one program |
-| stage | `num_stages` | tiles of a loop kept in flight ahead of the arithmetic |
+| 程序 | `kernel[grid](...)`，`tl.program_id` | 启动网格里的一个位置，从而是它拥有的瓦片 |
+| 瓦片 | `tl.load`、`tl.store`、`tl.constexpr` | 在内存和寄存器之间搬动的固定形状块 |
+| 块指针 | `tl.make_block_ptr`、`tl.advance` | 在二维数组上滑动的窗口 |
+| 乘积 | `tl.dot` | 张量核心上两块瓦片的乘积 |
+| 线程束 | `num_warps` | 共享一个程序瓦片的那些线程 |
+| 阶段 | `num_stages` | 在算术之前保持在途的循环瓦片 |
 :::
 
-::: {.slide title="First Kernel: RMSNorm in One Read and One Write"}
-[One program per row]{.kicker}
+::: {.slide title="第一个计算核：一次读、一次写的 RMSNorm"}
+[每行一个程序]{.kicker}
 
-Each row is divided by the root of its mean square and multiplied by gains:
-a reduction over the row, then an elementwise operation that uses it.
+每一行除以它均方的根，再乘以增益：对行的一次归约，然后是使用它的一次逐元素运算。
 
 @-kernels-rmsnorm-kernel[1-10]
 
 ::: {.d2l-note}
-Between `tl.load` and `tl.store` the row is in registers. The kernel reads
-$\mathbf{x}$ once and writes $\mathbf{y}$ once.
+在 `tl.load` 和 `tl.store` 之间，行在寄存器里。计算核把 $\mathbf{x}$ 读一次，把 $\mathbf{y}$ 写一次。
 :::
 :::
 
-::: {.slide title="The Compiler Writes This Kernel as Well as We Do"}
-[RMSNorm timed]{.kicker}
+::: {.slide title="编译器写出这个计算核，做得和我们一样好"}
+[给 RMSNorm 计时]{.kicker}
 
-512 MiB of fp32 activations. The rate is one read plus one write of the
-array over the time, against the 950 GB/s at which the card reads its memory.
+512 MiB 的 fp32 激活。速率是数组的一次读加一次写除以时间，对照卡读它内存的 950 GB/s。
 
 @!kernels-rmsnorm-check
 
 ::: {.d2l-note}
-The formula makes 7 passes where 2 are needed and takes 3.4 times as long.
-Compiled, it matches our kernel. PyTorch's own `F.rms_norm` reaches only 70%
-of the read rate, an open question.
+公式在需要 2 遍的地方走了 7 遍，花 3.4 倍的时间。编译之后，它赶上我们的计算核。PyTorch 自己的 `F.rms_norm` 只达到读取速率的 70%，一个未决问题。
 :::
 :::
 
-::: {.slide title="Fused Attention: One Program per Query Tile"}
-[The design of FlashAttention-2]{.kicker}
+::: {.slide title="融合注意力：每块查询瓦片一个程序"}
+[FlashAttention-2 的设计]{.kicker}
 
-- A program owns `block_q` query rows of one head. It keeps the queries and
-  the statistics $m$, $s$ and $\mathbf{o}$ of its rows in registers.
-- Tiles of `block_k` keys and values pass through: scores by `tl.dot`, the
-  update of $m$ and $s$, weights, and a second `tl.dot` into $\mathbf{o}$.
-- A score lives in a register until the next tile of keys arrives. At the
-  end the program divides by $s$ once and stores its tile of the output.
-- Programs never communicate. With grouped heads, query head $h$ reads
-  key–value head $\lfloor h / g \rfloor$.
+- 一个程序拥有一个头的 `block_q` 行查询。它在寄存器里保持查询以及它那些行的统计量 $m$、$s$ 和 $\mathbf{o}$。
+- `block_k` 个键和值的瓦片从旁边经过：用 `tl.dot` 算得分，更新 $m$ 和 $s$，得到权重，再用第二次 `tl.dot` 加进 $\mathbf{o}$。
+- 一个得分住在寄存器里，直到下一块键瓦片到来。最后程序除以 $s$ 一次，并存储它的输出瓦片。
+- 程序从不通信。有分组的头时，查询头 $h$ 读键值头 $\lfloor h / g \rfloor$。
 
 ::: {.d2l-note .rule}
-Online softmax: $m' = \max(m, \max_j a_j)$, $s' = s\,e^{m - m'} + \sum_j e^{a_j - m'}$,
-$\mathbf{o}' = \mathbf{o}\,e^{m - m'} + \sum_j e^{a_j - m'}\mathbf{v}_j$. The output is $\mathbf{o} / s$.
+在线 softmax：$m' = \max(m, \max_j a_j)$，$s' = s\,e^{m - m'} + \sum_j e^{a_j - m'}$，$\mathbf{o}' = \mathbf{o}\,e^{m - m'} + \sum_j e^{a_j - m'}\mathbf{v}_j$。输出是 $\mathbf{o} / s$。
 :::
 :::
 
-::: {.slide title="One Key–Value Tile of the Online Softmax"}
-[The inner step]{.kicker}
+::: {.slide title="在线 softmax 的一块键值瓦片"}
+[内层一步]{.kicker}
 
-Scores in units of $\log_2$, so that `exp2` replaces the exponential; `m`,
-`s` and `acc` are $m$, $s$ and $\mathbf{o}$.
+得分以 $\log_2$ 为单位，好让 `exp2` 代替指数；`m`、`s` 和 `acc` 就是 $m$、$s$ 和 $\mathbf{o}$。
 
 @-kernels-flash-kernel[5-18]
 :::
 
-::: {.slide title="Two Loops: Unmasked Tiles, Then the Diagonal"}
-[The causal skip]{.kicker}
+::: {.slide title="两个循环：未加掩码的瓦片，然后是对角线"}
+[因果跳过]{.kicker}
 
-Key tiles before the first query need no mask, and `MASK` is a compile-time
-constant, so the first loop contains no mask code. Tiles on the diagonal are
-masked. Tiles after the last query are never loaded: half of the work.
+第一个查询之前的键瓦片不需要掩码，`MASK` 是编译期常量，因此第一个循环不含掩码代码。对角线上的瓦片加掩码。最后一个查询之后的瓦片从不装入：一半的工作。
 
 @-kernels-flash-kernel[40-54]
 :::
 
-::: {.slide title="Why It Runs near the Roof: K and V Stay in L2"}
-[The bytes the kernel moves]{.kicker}
+::: {.slide title="为什么它跑在屋顶附近：K 和 V 留在 L2"}
+[计算核搬动的字节]{.kicker}
 
-Every query tile of $T_q$ rows reads all keys and values of its head, so
-they are read $L / T_q$ times for a sequence of $L$ tokens:
+$T_q$ 行的每一块查询瓦片读它那个头的全部键和值，因此对一条 $L$ 个词元的序列，它们被读 $L / T_q$ 次：
 
 $$\frac{4 L^2 d_h}{(L / T_q)\; 2 L d_h\, b_\textrm{el}} = \frac{2\, T_q}{b_\textrm{el}}$$
 
-- 128 FLOP/byte at 128 rows in bf16, below the ridge of 164. From DRAM
-  alone: at most 122 TFLOP/s, and 61 with 64-row tiles.
-- One head's keys and values are a few percent of the L2, so the re-reads
-  come from the cache.
+- bf16 下 128 行时 128 FLOP/字节，低于 164 的脊点。单靠 DRAM：至多 122 TFLOP/s，64 行瓦片则 61。
+- 一个头的键和值是 L2 的几个百分点，因此重读来自缓存。
 
 @!kernels-shapes
 :::
 
-::: {.slide title="Under Sixty Lines of Triton Match the Library Kernel"}
-[The result]{.kicker}
+::: {.slide title="不到六十行 Triton 赶上库计算核"}
+[结果]{.kicker}
 
-Twelve configurations per shape against PyTorch's FlashAttention kernel
-(SDPA), in useful causal TFLOP/s on one RTX 4090. The error against an fp32
-reference is about $2 \cdot 10^{-3}$ of the largest output.
+每种形状十二种配置，对照 PyTorch 的 FlashAttention 计算核（SDPA），在一张 RTX 4090 上以有用的因果 TFLOP/s 计。对照 fp32 参照的误差大约是最大输出的 $2 \cdot 10^{-3}$。
 
-| shape | configuration (`block_q` × `block_k`) | TFLOP/s | of SDPA |
+| 形状 | 配置（`block_q` × `block_k`） | TFLOP/s | 占 SDPA |
 |---|---|---|---|
-| reference | 128 × 64, 4 warps (fastest) | 148 | about 100% |
-| reference | 64 × 64, 8 warps (slowest) | 68 | under half |
-| reference | compiled loop | 11 | 8% |
-| Qwen3-8B | 128 × 128, 8 warps (fastest) | 133 | about 90% |
-| Qwen3-8B | 64 × 32, 8 warps (slowest) | 64 | under half |
-| Qwen3-8B | compiled loop | 21 | 14% |
+| 参考 | 128 × 64，4 个线程束（最快） | 148 | 大约 100% |
+| 参考 | 64 × 64，8 个线程束（最慢） | 68 | 不到一半 |
+| 参考 | 编译循环 | 11 | 8% |
+| Qwen3-8B | 128 × 128，8 个线程束（最快） | 133 | 大约 90% |
+| Qwen3-8B | 64 × 32，8 个线程束（最慢） | 64 | 不到一半 |
+| Qwen3-8B | 编译循环 | 21 | 14% |
 
 ::: {.d2l-note}
-The library's kernel runs at 146 and 144 of the datasheet's 165 TFLOP/s:
-attention keeps a little under nine tenths, not the 97% of a plain product.
+库的计算核跑到规格表 165 TFLOP/s 里的 146 和 144：注意力保住略低于十分之九，而不是普通乘积的 97%。
 :::
 :::
 
-::: {.slide title="Registers: a Tile Must Fit Its Threads"}
-[Reading the compiler's report]{.kicker}
+::: {.slide title="寄存器：一块瓦片必须装进它的线程"}
+[读编译器的报告]{.kicker}
 
-- At $d_h = 128$, the accumulator and the scores of a 128 × 128 tile are
-  32,768 fp32 numbers: 256 per thread on 4 warps, and a thread has 255
-  registers.
-- 128-row tiles with 1 to 99 spilled words: 98 to 100% of the best. With
-  100 or more: 57 to 84%.
-- No spill is no guarantee: a 64-row tile on 8 warps can run at half speed
-  without one.
+- 在 $d_h = 128$ 时，一块 128 × 128 瓦片的累加器和得分是 32,768 个 fp32 数：4 个线程束上每个线程 256 个，而一个线程有 255 个寄存器。
+- 128 行瓦片、溢出 1 到 99 个字：最好的 98% 到 100%。100 或更多：57% 到 84%。
+- 没有溢出不是保证：8 个线程束上的 64 行瓦片可以在没有溢出时跑到一半速度。
 
-| Qwen3-8B: tile, warps | TFLOP/s | registers per thread | spilled words |
+| Qwen3-8B：瓦片、线程束 | TFLOP/s | 每线程寄存器 | 溢出的字 |
 |---|---|---|---|
-| 128 × 128, 8 warps | 133 | 255 | 22 |
-| 128 × 32, 8 warps | 129 | 255 | 0 |
-| 128 × 64, 4 warps | 107 | 255 | 108 |
-| 128 × 128, 4 warps | 75 | 255 | 248 |
-| 64 × 32, 4 warps | 116 | 203 | 0 |
-| 64 × 32, 8 warps | 64 | 174 | 0 |
+| 128 × 128，8 个线程束 | 133 | 255 | 22 |
+| 128 × 32，8 个线程束 | 129 | 255 | 0 |
+| 128 × 64，4 个线程束 | 107 | 255 | 108 |
+| 128 × 128，4 个线程束 | 75 | 255 | 248 |
+| 64 × 32，4 个线程束 | 116 | 203 | 0 |
+| 64 × 32，8 个线程束 | 64 | 174 | 0 |
 :::
 
-::: {.slide title="Where the Compiler Stops"}
-[The compiled loop, kernel by kernel]{.kicker}
+::: {.slide title="编译器停在哪里"}
+[编译循环，一个计算核一个计算核]{.kicker}
 
 @!kernels-inductor-kernels
 
-- Three generated kernels hold the softmax arithmetic of all eight chunks,
-  so all scores exist at once: 3.2 GB in bf16. The chunking is undone.
-- Fusing elementwise chains and reductions is the compiler's work. Tiling
-  two products anew around a softmax is a different algorithm.
-- `max-autotune` tries tiles for single products and leaves the chain as it
-  is.
+- 三个生成的计算核装着全部八块的 softmax 算术，因此全部得分同时存在：bf16 下 3.2 GB。分块被撤销了。
+- 融合逐元素链和归约是编译器的工作。围绕一个 softmax 把两次乘积重新分块，是另一种算法。
+- `max-autotune` 为单独的乘积尝试瓦片，并让链保持原样。
 :::
 
-::: {.slide title="Beyond Our Forward Kernel"}
-[What each design changes]{.kicker}
+::: {.slide title="越过我们的前向计算核"}
+[每种设计改变什么]{.kicker}
 
-| design | what it changes |
+| 设计 | 它改变什么 |
 |---|---|
-| FlashAttention | key tiles in the outer loop: a query tile's output and statistics go to memory for every key tile |
-| FlashAttention-2 | query tiles in the outer loop, one program each; one division by $s$. Its author reports 50 to 73% of the peak of an A100 |
-| FlashAttention-3 | warps that only load or only compute, so the softmax overlaps the products; needs the H100's Tensor Memory Accelerator. Its authors report up to 75% of the H100's peak, against about 35% for FlashAttention-2 |
-| fused training kernels | a cross-entropy over chunks of tokens that never holds all logits: 2.5 GB in fp32 for 4,096 tokens of Qwen3-8B |
+| FlashAttention | 键瓦片在外层循环：一块查询瓦片的输出和统计量，对每一块键瓦片都去内存 |
+| FlashAttention-2 | 查询瓦片在外层循环，每块一个程序；除以 $s$ 一次。其作者报告 A100 峰值的 50% 到 73% |
+| FlashAttention-3 | 只加载或只计算的线程束，好让 softmax 与乘积重叠；需要 H100 的张量内存加速器。其作者报告最高 H100 峰值的 75%，对照 FlashAttention-2 的大约 35% |
+| 融合的训练计算核 | 对词元块做交叉熵，从不持有全部 logit：Qwen3-8B 的 4,096 个词元在 fp32 下 2.5 GB |
 :::
 
-::: {.slide title="Pending: the Same Kernels on an A100 PCIe 40 GB"}
-[Predictions to check]{.kicker}
+::: {.slide title="待定：A100 PCIe 40 GB 上的同样计算核"}
+[待核对的预测]{.kicker}
 
-Not run yet. The measurements repeated on one A100 PCIe 40 GB (108 SMs,
-40 MB of L2, ridge point 201 FLOP/byte) settle every row, and no RTX 4090
-number stands in for an A100's. Known without a run: its roof tile has a
-side of 402 and 631 KiB of accumulators, so its kernels depend on the L2.
+尚未运行。在一张 A100 PCIe 40 GB（108 个 SM、40 MB 的 L2、脊点 201 FLOP/字节）上重复这些测量，裁定每一行，RTX 4090 的任何数字都不能代替 A100 的。不用跑就知道的：它的屋顶瓦片边长 402，累加器 631 KiB，因此它的计算核依赖 L2。
 
-| quantity | prediction | what would contradict it |
+| 量 | 预测 | 什么会反驳它 |
 |---|---|---|
-| fixed 128 × 128 tile | well above the 100 TFLOP/s that DRAM can feed ($64 \times 1.555$ TB/s) | a rate near 100: the L2 does not serve the tiles |
-| saw-tooth | teeth 384 or 512 columns apart, 432 on average | an average of 864: two programs per SM |
-| attention kernel | near the library's kernel; the bar is a factor of 2 at both shapes and 10 times the eager loop | a ratio outside the bar |
+| 固定 128 × 128 瓦片 | 远高于 DRAM 能喂的 100 TFLOP/s（$64 \times 1.555$ TB/s） | 靠近 100 的速率：L2 没有服务这些瓦片 |
+| 锯齿 | 齿相距 384 或 512 列，平均 432 | 平均 864：每个 SM 两个程序 |
+| 注意力计算核 | 靠近库的计算核；门槛是两种形状上都在 2 倍以内，并且是即时循环的 10 倍 | 落在门槛之外的比值 |
 :::
 
-::: {.slide title="Check: Tiles, Waves and Re-Reads"}
-[Check]{.kicker}
+::: {.slide title="核对：瓦片、波与重读"}
+[核对]{.kicker}
 
-1. A square bf16 tile has a side of 256. How many FLOPs does it perform per
-   byte loaded, and at which rate can DRAM at 0.95 TB/s feed it?
-2. A chip has 108 SMs, each holding one program with a 128 × 128 tile. How
-   many columns of a product with 4,096 rows does one wave cover on average,
-   and why are the teeth of its saw-tooth unevenly spaced?
-3. Attention at 16,384 tokens with 128-row query tiles and head dimension
-   128 in bf16: how often are the keys and values of a head read, and how
-   many bytes are they?
+1. 一块正方形 bf16 瓦片边长 256。它每装入一字节做多少次浮点运算，0.95 TB/s 的 DRAM 能以什么速率喂它？
+2. 一块芯片有 108 个 SM，每个持有一个带 128 × 128 瓦片的程序。一个有 4,096 行的乘积，一波平均覆盖多少列，为什么它的锯齿齿距不均匀？
+3. 16,384 个词元、128 行查询瓦片、头维度 128、bf16 下的注意力：一个头的键和值被读多少次，它们有多少字节？
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answers.** (1) 128 FLOP/byte, about 122 TFLOP/s. (2)
-$108 \cdot 128 \cdot 128 / 4{,}096 = 432$ columns; tiles come 32 per 128
-columns, so a wave begins after 3 or 4 columns of tiles, 384 or 512 columns.
-(3) 128 times; $16{,}384 \cdot 128 \cdot 2 \cdot 2$ bytes, which is 8 MiB.
+**答案。** (1) 128 FLOP/字节，大约 122 TFLOP/s。(2) $108 \cdot 128 \cdot 128 / 4{,}096 = 432$ 列；瓦片每 128 列来 32 块，因此一波在 3 或 4 列瓦片之后开始，384 或 512 列。(3) 128 次；$16{,}384 \cdot 128 \cdot 2 \cdot 2$ 字节，即 8 MiB。
 :::
 :::
 :::
 
-::: {.slide title="Summary: What Puts a Kernel at the Roof"}
-[Takeaways]{.kicker}
+::: {.slide title="小结：什么把一个计算核放到屋顶上"}
+[要点]{.kicker}
 
-| question | answer | numbers on the RTX 4090 |
+| 问题 | 回答 | RTX 4090 上的数字 |
 |---|---|---|
-| What sets the speed of a kernel? | the FLOPs a byte takes part in while on the chip | 128 × 128 bf16 tile: 64 FLOP/byte |
-| Can one tile reach the roof from DRAM? | no: its accumulators grow as the ridge squared | side 328, 420 KiB against 256 KiB of registers |
-| What closes the gap? | the L2 holds what the tiles that run together share | 163 TFLOP/s where DRAM feeds 61 |
-| What does a fixed tile cost? | idle SMs in the last wave | a saw-tooth of 512 columns, 115 to 163 TFLOP/s |
-| Can we write the attention kernel? | yes, in under sixty lines of Triton | about 100% and 90% of the library's kernel, itself at 146 of 165 TFLOP/s |
-| What does the compiler do? | it fuses elementwise chains and reductions, not products across a softmax | RMSNorm: equal to ours; attention: 8 to 14% |
-| When does none of this help? | at one row | every weight product at 1 FLOP/byte |
+| 什么决定一个计算核的速度？ | 一个字节在芯片上时参与的浮点运算 | 128 × 128 的 bf16 瓦片：64 FLOP/字节 |
+| 单块瓦片能从 DRAM 到达屋顶吗？ | 不能：它的累加器随脊点的平方增长 | 边长 328，420 KiB，对照 256 KiB 寄存器 |
+| 什么合上这个差距？ | L2 持有一起跑的瓦片所共享的东西 | DRAM 喂 61 的地方 163 TFLOP/s |
+| 固定瓦片的代价是什么？ | 最后一波里闲着的 SM | 512 列的锯齿，115 到 163 TFLOP/s |
+| 我们能写出注意力计算核吗？ | 能，不到六十行 Triton | 大约库计算核的 100% 和 90%，库本身在 165 TFLOP/s 里的 146 |
+| 编译器做什么？ | 它融合逐元素链和归约，不融合跨过 softmax 的乘积 | RMSNorm：与我们的相等；注意力：8% 到 14% |
+| 这一切何时都帮不上？ | 在一行时 | 每一个权重乘积都在 1 FLOP/字节 |
 :::

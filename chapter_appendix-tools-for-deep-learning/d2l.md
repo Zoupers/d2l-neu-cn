@@ -1,14 +1,12 @@
-# The `d2l` API Reference
+# `d2l` API 参考（The `d2l` API Reference）
 :label:`sec_d2l`
 
-This section lists the classes and functions in the `d2l` package
-alphabetically and links each entry to its definition and explanation in the
-book.
-The generated modules are also available in this book's
-[GitHub repository](https://github.com/smolix/d2l-neu/tree/main/d2l).
+本节按字母顺序列出 `d2l` 包中的类和函数，并把每一项链接到它在书中的定义与说明。
+生成的模块也可以在本书的
+[GitHub 仓库](https://github.com/smolix/d2l-neu/tree/main/d2l)中找到。
 
-## Classes
+## 类（Classes）
 
-## Functions
+## 函数（Functions）
 
-[Discussions](https://d2l.discourse.group/t/36850)
+[讨论](https://d2l.discourse.group/t/36850)

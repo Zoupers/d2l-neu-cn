@@ -1,33 +1,15 @@
-# Training, Prefill and Decode Workloads: Library Internals (build-only, unlisted)
+# 训练、预填充与解码工作负载：库内部（仅构建，不列入目录）（Training, Prefill and Decode Workloads: Library Internals (build-only, unlisted)）
 
 <!--
-This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
-rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
-scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
-`LIB_ONLY_FILES` (appended after the numbered chapters, after
-`accelerator-design-lib.md`, whose empty registries these entries fill). It
-holds the library code of :numref:`sec_lm_workload_hardware` that the section
-explains in a sentence but does not show (docs/code-guide.md 7.1): the
-section's registry entries, one statement each (the box's workload grid and
-MoE coverage, the InferenceX snapshot and the campaign logs C-T2 and
-C-T2pair; the `DATA_HUB` entries follow the uploads) and its regeneration
-jobs; `HW_WORKLOAD_CONFIGS`; the benchmark models (random weights from a
-pinned configuration, the real-weights control, the static cache and the
-attention function the harness binds); the calibration helpers; the grid
-runner with its capacity cut, live checks and displays; the model fits
-(M0-M3) and the frontier plot; the MoE router recording, its inputs and
-the coverage plot; the InferenceX reader and the ranking; the two
-regeneration drivers. Blocks are tagged `%%tab pytorch`.
+本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib`（`tools/build_lib.py`）只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外（接在编号章之后，接在 `accelerator-design-lib.md` 之后，这些条目填满后者的空登记表）。它装着 :numref:`sec_lm_workload_hardware` 用一句话解释却不展示的库代码（docs/code-guide.md 7.1）：本节的登记表项，每项一句（这台机器的工作负载网格和混合专家覆盖、InferenceX 快照，以及活动日志 C-T2 和 C-T2pair；`DATA_HUB` 条目跟在上传之后）及其再生成作业；`HW_WORKLOAD_CONFIGS`；基准模型（来自钉住配置的随机权重、真实权重对照、静态缓存，以及测试台绑定的注意力函数）；校准辅助函数；带容量切掉、现场核对和显示的网格运行器；模型拟合（M0–M3）和前沿图；混合专家路由器记录、它的输入和覆盖图；InferenceX 读取器和排序；两个再生成驱动。代码块标了 `%%tab pytorch`。
 -->
 
-<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
+<!-- 不渲染；它设定文档字符串（docstring）的 “Defined in” 后缀。 -->
 :label:`sec_lm_workload_hardware`
 
-## Registries
+## 登记表（Registries）
 
-Both box results are multi-part (`tar`): the workload grid of each
-configuration and the weight-value controls; the coverage table with the
-recorded router choices.
+两份这台机器的结果都是多部分的（`tar`）：每一份配置的工作负载网格和权重取值对照；带所记录路由器选择的覆盖表。
 
 ```{.python .input #workload-hardware-lib-entries}
 %%tab pytorch
@@ -42,7 +24,7 @@ d2l.HW_CAMPAIGNS['t2pair-moe'] = (
     'two A100 40 GB with an NVLink bridge')
 ```
 
-The box results, committed with the book (tools/hw_regen.py writes them).
+这台机器的结果，随书提交（tools/hw_regen.py 写出它们）。
 
 ```{.python .input #workload-hardware-lib-data-hub}
 %%tab pytorch
@@ -67,8 +49,7 @@ d2l.HW_JOBS['box-moe'] = (
     'regen_moe', lambda: dict(config='box'))
 ```
 
-The same drivers on the campaigns' hardware write the campaign logs (C-T2pair
-is a new tier: two A100s with an NVLink bridge).
+同样的驱动在活动硬件上写出活动日志（C-T2pair 是一个新档位：两张带 NVLink 桥的 A100）。
 
 ```{.python .input #workload-hardware-lib-config-logs}
 %%tab pytorch
@@ -78,19 +59,7 @@ d2l.HW_CONFIG_LOGS[('box-moe', 't2pair')] = 't2pair-moe'
 d2l._HW_TIERS['t2pair'] = 'T2pair'
 ```
 
-`ServingModel` and `TrainStepModel` read a configuration by its Transformers
-names; chapter 21's `Arch` (the reference model's `PretrainConfig.arch`)
-uses short names, so it is renamed on the way in. A DeepSeek-V3
-configuration (DeepSeek-R1, `HW_SHAPES['deepseek-r1-0528']`) names its
-experts differently: `n_routed_experts`, the first `first_k_dense_replace`
-layers dense, every `moe_layer_freq`-th layer after them a mixture of
-experts; it gains the Qwen3-MoE names `experts` reads. Its attention is
-MLA: queries, keys and values come out of low-rank latents
-(`_hw_mla_params` counts them), the cache holds one latent of
-`kv_lora_rank` values and one rotary key of `qk_rope_head_dim` values per
-token and layer, and `head_dim` becomes the mean width of its two attention
-products (192-wide scores, 128-wide values), so that prefill counts their
-FLOPs.
+`ServingModel` 和 `TrainStepModel` 按 Transformers 的名字读一份配置；第 21 章的 `Arch`（参照模型的 `PretrainConfig.arch`）使用短名字，因此在读入时改名。一份 DeepSeek-V3 配置（DeepSeek-R1，`HW_SHAPES['deepseek-r1-0528']`）给它的专家起了不同的名字：`n_routed_experts`，前 `first_k_dense_replace` 层是稠密的，其后每第 `moe_layer_freq` 层是一个混合专家；它获得 `experts` 所读的 Qwen3-MoE 名字。它的注意力是 MLA：查询、键和值从低秩潜变量出来（`_hw_mla_params` 数它们），缓存为每个词元和每一层持有一份 `kv_lora_rank` 个值的潜变量和一份 `qk_rope_head_dim` 个值的旋转键，`head_dim` 变成它两次注意力乘积的平均宽度（192 宽的得分，128 宽的值），好让预填充数它们的浮点运算。
 
 ```{.python .input #workload-hardware-lib-arch-config}
 %%tab pytorch
@@ -136,22 +105,10 @@ def _hw_cfg(cfg):
         max_position_embeddings=cfg.T)
 ```
 
-## Configurations
+## 配置（Configurations）
 
-`box` runs on one RTX 4090 (Qwen3-8B itself), `t1` is a reader's 16 GB GPU
-(its capacity cut at 0.9 x 16 GB), `t2` the A100 PCIe 40 GB of campaign C-T2.
-Decode series are (model, batches, contexts, series); `cross` marks the four
-Qwen3-0.6B points that chapter 21's decode table times with the book's own
-model. Training rows are (model, layers kept or None for all, step shapes
-(b, s): b sequences of s tokens). Qwen3-0.6B trains on one sequence of 512 to
-2,048 tokens: pure bf16 AdamW holds 4.8 GB of state and 2,048 tokens of its 28
-layers' activations about 6 GB more (13 GiB at the peak, with the loss
-chunk), so 4,096 tokens would pass 20 GiB. The MoE series: Qwen3-30B-A3B's
-router on `n_prose` FineWeb-Edu validation documents and `n_code` windows of
-the held-out code text, `n_tokens` each, coverage by `draws` resamples per
-batch. The eager Qwen3-8B series stops at b = 4: at b = 8 its one-pass prefill
-of 16,384 tokens and the copy of the cache each repeat starts from peak at
-22 GiB.
+`box` 在一张 RTX 4090 上跑（Qwen3-8B 本身），`t1` 是读者的 16 GB GPU（容量按 0.9 × 16 GB 切掉），`t2` 是活动 C-T2 的 A100 PCIe 40 GB。
+解码系列是 (模型, 批量, 上下文, 系列)；`cross` 标出第 21 章解码表用本书自己的模型计时的四个 Qwen3-0.6B 点。训练行是 (模型, 保留的层或 None 表示全部, 步形状 (b, s)：b 条各 s 个词元的序列)。Qwen3-0.6B 在一条 512 到 2,048 个词元的序列上训练：纯 bf16 的 AdamW 持有 4.8 GB 状态，它 28 层的 2,048 个词元的激活再大约 6 GB（峰值 13 GiB，带损失块），因此 4,096 个词元会超过 20 GiB。混合专家系列：Qwen3-30B-A3B 的路由器在 `n_prose` 份 FineWeb-Edu 验证文档和 `n_code` 个留出代码文本窗口上，各自 `n_tokens`，覆盖按每个批量 `draws` 次重抽样。即时的 Qwen3-8B 系列停在 b = 4：在 b = 8 时，它 16,384 个词元的一遍预填充，以及每次重复所从出发的缓存副本，峰值都到 22 GiB。
 
 ```{.python .input #workload-hardware-lib-configs}
 %%tab pytorch
@@ -200,7 +157,7 @@ HW_WORKLOAD_CONFIGS = {
     't2pair': dict(chip='A100 PCIe 40 GB', mem_gb=None, moe=_HW_MOE)}
 ```
 
-## Rates, Models and the Static Cache
+## 速率、模型与静态缓存（Rates, Models and the Static Cache）
 
 ```{.python .input #workload-hardware-lib-rates}
 %%tab pytorch
@@ -273,14 +230,7 @@ def _hw_model_config(model_id, n_layers=None):
     return _HW_CONFIGS[key]
 ```
 
-The attention function the benchmarks bind. A decode step of the harness has
-one query token per sequence and a cache whose every slot is in use, so the
-mask Transformers builds is all true; with a mask, Transformers' SDPA path
-copies each KV head once per query head of its group before attending
-(four copies for Qwen3-8B), which a serving kernel never does. Without the
-mask SDPA attends through its grouped-query path and reads each cached byte
-once. A prompt (more than one query token) goes to Transformers' SDPA
-unchanged.
+基准所绑定的注意力函数。测试台的一次解码步每条序列有一个查询词元，以及一份每一个槽都在用的缓存，因此 Transformers 建的掩码全为真；有掩码时，Transformers 的 SDPA 路径在做注意力之前，对组里的每一个查询头把每一个键值头复制一次（对 Qwen3-8B 是四次复制），服务计算核从不这样做。没有掩码时，SDPA 走它的分组查询路径，并把每一个缓存字节读一次。一段提示（多于一个查询词元）原样交给 Transformers 的 SDPA。
 
 ```{.python .input #workload-hardware-lib-attention}
 %%tab pytorch
@@ -437,12 +387,10 @@ def _decode_kernels(model, b=1, L=2048):
         return _graph_kernels(step)
 ```
 
-## Calibration
+## 校准（Calibration）
 
-`hw_calibrate` (on the page) reads three tables of `box-microbench`: the copy
-ladder, the bf16 products of the shape sweep and the format ladder.
-`_calib_tables` picks its inputs out of them; measured now, the same tables
-come from a short sweep.
+`hw_calibrate`（在页面上）读 `box-microbench` 的三张表：复制阶梯、形状扫描的 bf16 乘积，以及格式阶梯。
+`_calib_tables` 从它们里面挑出它的输入；现在测量时，同样的表来自一次短扫描。
 
 ```{.python .input #workload-hardware-lib-calibrate}
 %%tab pytorch
@@ -530,7 +478,7 @@ def show_calib(calib, chip, live=None):
             f'{p[0]} {_hw_sig(p[2])} {u}' for p, u in zip(pts, units)))
 ```
 
-## The Workload Grid
+## 工作负载网格（The Workload Grid）
 
 ```{.python .input #workload-hardware-lib-grid}
 %%tab pytorch
@@ -680,11 +628,7 @@ def _show_grid(grid):
                             + ', '.join(parts), 79, subsequent_indent='  '))
 ```
 
-The live check repeats four committed points on the reader's GPU: a decode,
-a prefill and a training point of the first model, and a decode point of the
-second, among the points whose committed peak memory fits this card with
-1 GiB to spare (on a 16 GB card: Qwen3-0.6B's points). Random weights only:
-nothing is downloaded.
+现场核对在读者的 GPU 上重复四个已提交的点：第一个模型的一个解码点、一个预填充点和一个训练点，以及第二个模型的一个解码点，取自己提交峰值内存装得进这张卡并留出 1 GiB 的那些点（在 16 GB 卡上：Qwen3-0.6B 的点）。只用随机权重：什么也不下载。
 
 ```{.python .input #workload-hardware-lib-grid-live}
 %%tab pytorch
@@ -750,7 +694,7 @@ def hw_workload_grid(config='box'):
         live_label='workloads')
 ```
 
-## The Weight-Value Control
+## 权重取值对照（The Weight-Value Control）
 
 ```{.python .input #workload-hardware-lib-control}
 %%tab pytorch
@@ -825,18 +769,10 @@ def hw_weight_control(model_id, b, L):
         live_label='weights')
 ```
 
-## A Ladder of Models
+## 模型的阶梯（A Ladder of Models）
 
-M0 is the datasheet; M1 the calibration (`P_eff`, `beta_eff`); M2 adds the
-launch terms, both measured, none fitted: in a CUDA graph (decode) the kernels
-of one step (counted from its graph, scaled to the layers a point keeps) times
-`alpha_k`; an eager step (prefill, training) takes at least its launch floor,
-the time of the same step on a narrow twin of the model (same layers and
-kernels; width 256, one KV head with its query group, head size 32), which
-is the CPU's time to launch the kernels. M3
-fits `eta_compute`, `eta_kv` and `kappa` on the calibration subset (every
-third measured point, in grid order) by least squares on log ratios, so
-relative errors count alike.
+M0 是规格表；M1 是校准（`P_eff`、`beta_eff`）；M2 加上启动项，两者都是测得的，没有拟合：在 CUDA 图里（解码），一步的计算核（从它的图数出，缩放到一个点所保留的层）乘以 `alpha_k`；一次即时步（预填充、训练）至少要它的启动下限，即同一步在模型的窄孪生上的时间（层和计算核相同；宽度 256，一个键值头连同它的查询组，头尺寸 32），那是 CPU 启动这些计算核的时间。M3
+在校准子集上（按网格顺序每第三个测得点）用对数比上的最小二乘拟合 `eta_compute`、`eta_kv` 和 `kappa`，因此相对误差同等计入。
 
 ```{.python .input #workload-hardware-lib-fit}
 %%tab pytorch
@@ -1000,7 +936,7 @@ def _show_depth(points, chip, calibs):
         print('\n'.join(lines))
 ```
 
-## The Frontier Plot
+## 前沿图（The Frontier Plot）
 
 ```{.python .input #workload-hardware-lib-frontier}
 %%tab pytorch
@@ -1080,19 +1016,9 @@ def plot_frontier(frontier, model, measured=None, fits=None):
     return pts
 ```
 
-## Expert Coverage of a Mixture of Experts
+## 混合专家的专家覆盖（Expert Coverage of a Mixture of Experts）
 
-The regeneration records Qwen3-30B-A3B's routing on real text: the model is
-split layer by layer over the box's four cards (`device_map='auto'`),
-sequences of exactly `n_tokens` tokens go through the model body (no LM
-head) in micro-batches, and a forward hook on each layer's router keeps the
-top-K experts of every sequence's last position. Inputs: the first
-FineWeb-Edu validation documents (ODC-By) with at least `n_tokens` tokens
-under both the reference tokenizer and Qwen3's (decoded exactly by the
-byte-level reference tokenizer, re-tokenized by Qwen3's), and disjoint
-windows of the held-out code text of :numref:`sec_lm_scoring` (whose files
-carry their own licences in that artifact). Coverage at batch b is computed
-afterwards by resampling b sequences without replacement.
+再生成记录 Qwen3-30B-A3B 在真实文本上的路由：模型按层切开摊到这台机器的四张卡上（`device_map='auto'`），恰好 `n_tokens` 个词元的序列以微批量穿过模型主体（没有语言模型头），每一层路由器上的一个前向钩子保留每一条序列最后一个位置的前 K 个专家。输入：在参照分词器和 Qwen3 的分词器下都至少有 `n_tokens` 个词元的前若干份 FineWeb-Edu 验证文档（ODC-By）（由字节级参照分词器精确解码，再由 Qwen3 的分词器重新分词），以及 :numref:`sec_lm_scoring` 留出代码文本的不相交窗口（那些文件在该工件里带着各自的许可证）。批量 b 下的覆盖事后通过对 b 条序列做不放回重抽样来计算。
 
 ```{.python .input #workload-hardware-lib-moe}
 %%tab pytorch
@@ -1256,36 +1182,25 @@ def plot_coverage(cov, formula):
             print(f'measured / uniform at b = {b}: ' + ', '.join(parts))
 ```
 
-## Other Chips and the InferenceX Snapshot
+## 其他芯片与 InferenceX 快照（Other Chips and the InferenceX Snapshot）
 
-The snapshot (static table `hw-inferencex-snapshot`) is a tar of `snapshot.csv`
-(columns `model, hw, framework, precision, kv_precision, spec_decoding, isl,
+快照（静态表 `hw-inferencex-snapshot`）是一份 `snapshot.csv` 的 tar
+（列 `model, hw, framework, precision, kv_precision, spec_decoding, isl,
 osl, conc, tp, ep, dp_attention, tps_per_gpu, tps_per_user,
-total_tps_per_gpu, image, run_id, commit, retrieved`), the upstream `LICENSE`
-and `NOTICE.md`. Its rows are one model, which `_HW_IX_MODELS` maps to a
-configuration in `HW_SHAPES` (DeepSeek-R1-0528: `deepseek-r1-0528`; a model
-not in the table raises, and so do rows of two models). `tps_per_gpu` is
-InferenceX's output (decode) tokens/s per GPU, what `ServingModel` predicts;
-`total_tps_per_gpu` adds the prompt tokens. Rows with speculative decoding
-(`spec_decoding` other than `none`, such as multi-token prediction) are
-dropped, since the serving model has none. Precision is read per row, for
-the weights (`precision`) and for the KV cache (`kv_precision`, required: an
-empty one raises rather than taking the weights' format); a format
-`ServingModel` does not model (fp4, nvfp4, mxfp4, int4, auto) raises; chips
-absent from the snapshot get the (weights, KV) pair most of its chips ran
-(ties to the wider) and are predicted, not ranked. An MLA configuration at
-tensor-parallel degree tp holds its cache tp times (each chip serves some of
-the heads, and every head reads the whole latent). Rows with data-parallel
-attention (`dp_attention` true, the sequences split over the chips) are
-not compared: every chip then holds all attention weights, which
-`ServingModel` does not model. `spec_decoding` and (for an MLA model)
-`dp_attention` must be given on every row; the rows must share one ISL and
-OSL; the interactivity point is the median over the chips of the table.
-While no snapshot is registered, the reader returns a pending `Snapshot`
-(false) with the setting the predictions use then: the dense 70B shape, FP8,
-50 tokens/s per user, a 2,048-token context.
+total_tps_per_gpu, image, run_id, commit, retrieved`）、上游的 `LICENSE`
+和 `NOTICE.md`。它的行是一个模型，`_HW_IX_MODELS` 把它映射到 `HW_SHAPES` 里的一份配置（DeepSeek-R1-0528：`deepseek-r1-0528`；不在表里的模型会引发错误，两个模型的行也一样）。`tps_per_gpu` 是
+InferenceX 的输出（解码）每 GPU 词元/秒，也就是 `ServingModel` 所预言的；
+`total_tps_per_gpu` 加上提示词元。带推测解码的行
+（`spec_decoding` 不是 `none`，例如多词元预测）被丢掉，因为服务模型没有推测解码。精度按行读取，对权重（`precision`）和对键值缓存（`kv_precision`，必需：空的会引发错误，而不取权重的格式）；`ServingModel` 不建模的格式（fp4、nvfp4、mxfp4、int4、auto）会引发错误；快照里没有的芯片得到它大多数芯片所跑的（权重, 键值）对
+（平局取更宽的）并被预言，不被排序。张量并行度 tp 下的一份 MLA 配置把它的缓存持有 tp 次（每块芯片服务一部分头，每一个头读整份潜变量）。带数据并行注意力的行（`dp_attention` 为真，序列拆到各芯片上）
+不被比较：那时每块芯片持有全部注意力权重，`ServingModel` 不建模这一点。`spec_decoding` 以及（对 MLA 模型）
+`dp_attention` 必须在每一行给出；各行必须共享同一个 ISL 和
+OSL；交互性点是表里各芯片上的中位数。
+在没有登记快照时，读取器返回一个待定的 `Snapshot`
+（假），带着那时预测所用的设定：稠密 70B 形状、FP8、
+每位用户每秒 50 个词元、2,048 个词元的上下文。
 
-<!-- Placeholder (prose): fix F8 item (ii): the snapshot is DeepSeek-R1-0528 (InferenceX's official sweeps, FP8 without speculative decoding, ISL/OSL 8192/1024, H200 and MI355X); built and packed, registered once uploaded (see the W6 placeholder of workload-hardware.md). -->
+<!-- 占位（正文）：修正 F8 第 (ii) 项：快照是 DeepSeek-R1-0528（InferenceX 的官方扫描，FP8 无推测解码，ISL/OSL 8192/1024，H200 和 MI355X）；已构建并打包，上传后登记（见 workload-hardware.md 的 W6 占位）。 -->
 
 ```{.python .input #workload-hardware-lib-inferencex}
 %%tab pytorch
@@ -1547,13 +1462,10 @@ def rank_against(snap, specs, chips=('H100 SXM', 'H200 SXM', 'B200', 'MI355X',
     return t
 ```
 
-## The Regeneration Drivers
+## 再生成驱动（The Regeneration Drivers）
 
-`tools/hw_regen.py box-workloads` (one whole card) runs the page's grid on
-the full configuration, then the reader's `t1` configuration on the same card
-and the two weight-value controls, and logs every point in a BenchLog.
-`tools/hw_regen.py box-moe --processes 1` (all four cards; routing is a
-count, not a timing, so one process) records the router.
+`tools/hw_regen.py box-workloads`（一整张卡）在完整配置上跑页面的网格，然后在同一张卡上跑读者的 `t1` 配置和两个权重取值对照，并把每一个点记进一份 BenchLog。
+`tools/hw_regen.py box-moe --processes 1`（全部四张卡；路由是计数，不是计时，因此一个进程）记录路由器。
 
 ```{.python .input #workload-hardware-lib-drivers}
 %%tab pytorch

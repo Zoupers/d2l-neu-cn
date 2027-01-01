@@ -1,37 +1,15 @@
-# Kernels, Tiles and Fusion: Library Internals (build-only, unlisted)
+# 计算核、瓦片与融合：库内部（仅构建，不列入目录）（Kernels, Tiles and Fusion: Library Internals (build-only, unlisted)）
 
 <!--
-This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
-rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
-scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
-`LIB_ONLY_FILES`. It is in `LIB_ONLY_EARLY_FILES` (emitted before the
-numbered chapters): the Triton kernels of :numref:`sec_lm_kernels` are shown
-on the page unchanged, with `@triton.jit` and `tl.constexpr` evaluated when
-`d2l.torch` is imported, so `triton` and `tl` must be bound first. On a
-machine without Triton (macOS) both are bound to an inert stand-in: the
-kernels are defined, and launching one raises
-`RuntimeError('Triton is not installed')`. It holds no registry entry: the
-section's measurements are entries of 22.1's `box-microbench` result.
+本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib`（`tools/build_lib.py`）只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外。它在 `LIB_ONLY_EARLY_FILES` 里（在编号章之前发出）：:numref:`sec_lm_kernels` 的 Triton 计算核（kernel）在页面上原样展示，`@triton.jit` 和 `tl.constexpr` 在导入 `d2l.torch` 时求值，因此必须先绑定 `triton` 和 `tl`。在没有 Triton 的机器上（macOS），两者都绑定到一个不起作用的替身：计算核被定义，启动其中一个会引发 `RuntimeError('Triton is not installed')`。它不含登记表项：本节的测量是 22.1 的 `box-microbench` 结果里的条目。
 
-It also holds what :numref:`sec_lm_kernels` explains in a sentence but does
-not show (docs/code-guide.md 7.1): the SDPA flash wrapper (`sdpa_causal`), the
-configuration reader the page calls (`arch_dims`, chapter 21's `_arch_fields`
-under a public name), the attention inputs, shapes and FP32 reference
-(`attention_inputs`, `attention_shapes`, `attention_error`, `check_close`),
-the timed sweeps whose committed result the page reads (`time_attention`,
-`time_fns`, `hw_shape_sweep`, `hw_wave_sweep`, `flash_sweep`; each one
-`_hw_result` call with entry `three-ways`, `rmsnorm`, `shape-sweep`, `wave` or
-`flash-sweep`), the compiled-kernel readers (`triton_spills` with
-its summary line `_spill_summary`, `inductor_kernels`), the displays and live checks, and `_regen_kernels`, the
-section's part of the `box-microbench` regeneration. Blocks are tagged
-`%%tab pytorch`; they run only when called, so they may use names defined
-later in `d2l.torch`.
+它也装着 :numref:`sec_lm_kernels` 用一句话解释却不展示的东西（docs/code-guide.md 7.1）：SDPA 的 flash 包装（`sdpa_causal`）、页面调用的配置读取器（`arch_dims`，第 21 章的 `_arch_fields` 换了一个公开名字）、注意力的输入、形状和 FP32 参照（`attention_inputs`、`attention_shapes`、`attention_error`、`check_close`）、页面读取其已提交结果的计时扫描（`time_attention`、`time_fns`、`hw_shape_sweep`、`hw_wave_sweep`、`flash_sweep`；每一次都是一次 `_hw_result` 调用，条目为 `three-ways`、`rmsnorm`、`shape-sweep`、`wave` 或 `flash-sweep`）、编译后计算核的读取器（`triton_spills` 及其摘要行 `_spill_summary`、`inductor_kernels`）、显示与现场核对，以及 `_regen_kernels`，即本节在 `box-microbench` 再生成里的那一部分。代码块标了 `%%tab pytorch`；它们只在被调用时运行，因此可以使用稍后在 `d2l.torch` 里定义的名字。
 -->
 
-<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
+<!-- 不渲染；它设定文档字符串（docstring）的 “Defined in” 后缀。 -->
 :label:`sec_lm_kernels`
 
-## The Triton Binding
+## Triton 绑定（The Triton Binding）
 
 ```{.python .input #kernels-lib-no-triton}
 %%tab pytorch
@@ -79,13 +57,9 @@ triton = _triton_modules()[0]
 tl = _triton_modules()[1]
 ```
 
-## Attention Inputs, Shapes and the Library Kernel
+## 注意力输入、形状与库计算核（Attention Inputs, Shapes and the Library Kernel）
 
-The page's attention shapes are `{name: (configuration, batch)}`, the
-configuration an `Arch` or a Transformers config. SDPA runs only its flash
-backend: a shape that backend refuses raises instead of falling back to the
-math kernel, so "within 2x of the library kernel" always compares against the
-flash kernel.
+页面的注意力形状是 `{name: (configuration, batch)}`，配置是一个 `Arch` 或一个 Transformers 配置。SDPA 只跑它的 flash 后端：那个后端拒绝的形状会引发错误，而不是回退到数学计算核，因此 “within 2x of the library kernel” 总是对照 flash 计算核来比。
 
 ```{.python .input #kernels-lib-inputs}
 %%tab pytorch
@@ -188,7 +162,7 @@ def attention_error(fn, shape, seq, name='', band=2e-2, chunk=1024,
         raise AssertionError(f'{name}: relative error {err / peak:.3g}')
 ```
 
-## Timing Arms and Reading Kernel Names
+## 计时臂与读取计算核名字（Timing Arms and Reading Kernel Names）
 
 ```{.python .input #kernels-lib-arms}
 %%tab pytorch
@@ -302,7 +276,7 @@ def _arms_live(r, same, arms, args, names, col, unit):
     return _hw_agreement(pts, same, unit)
 ```
 
-## Attention Three Ways and the RMSNorm Kernels
+## 注意力的三种写法与 RMSNorm 计算核（Attention Three Ways and the RMSNorm Kernels）
 
 ```{.python .input #kernels-lib-time}
 %%tab pytorch
@@ -392,7 +366,7 @@ def time_fns(fns, *args, nbytes, repeats=20, entry='rmsnorm'):
         live_label='RMSNorm')
 ```
 
-## The Shape Sweep and the Saw-Tooth
+## 形状扫描与锯齿（The Shape Sweep and the Saw-Tooth）
 
 ```{.python .input #kernels-lib-shapes}
 %%tab pytorch
@@ -680,7 +654,7 @@ def plot_wave(wave):
              'N (columns)', 'TFLOP/s (BF16)', legend=arms, figsize=(4.5, 2.5))
 ```
 
-## The Flash Sweep and the Compiled Kernels
+## Flash 扫描与编译后的计算核（The Flash Sweep and the Compiled Kernels）
 
 ```{.python .input #kernels-lib-flash}
 %%tab pytorch
@@ -957,10 +931,9 @@ def inductor_kernels(fn, *args):
         print(f'{c:3d} x {text}')
 ```
 
-## The Section's Part of the Regeneration
+## 本节在再生成里的那一部分（The Section's Part of the Regeneration）
 
-`regen_microbench` (22.1's driver of `box-microbench`) calls this after its
-own entries: the page's calls on the full configuration.
+`regen_microbench`（22.1 的 `box-microbench` 驱动）在它自己的条目之后调用这里：页面在完整配置上的调用。
 
 ```{.python .input #kernels-lib-regen}
 %%tab pytorch

@@ -3,13 +3,12 @@
 tab.interact_select('mxnet', 'pytorch', 'tensorflow', 'jax')
 ```
 
-# Utility Functions and Classes
+# 实用函数与类（Utility Functions and Classes）
 :label:`sec_utils`
 
-This section contains the implementations of utility functions and classes
-used in this book. A cell marked `#@save` is copied into the `d2l` package,
-so that any section can call its functions as `d2l.plot`, `d2l.set_figsize`,
-and so on.
+本节包含本书所用实用函数（utility function）和类（class）的实现。标了 `#@save` 的单元会被复制进 `d2l` 包，
+使得任何一节都可以把其中的函数当作 `d2l.plot`、`d2l.set_figsize`
+等等来调用。
 
 ```{.python .input #utils-utility-functions-and-classes-1}
 %%tab mxnet
@@ -70,7 +69,7 @@ from matplotlib import ticker
 from matplotlib_inline import backend_inline
 ```
 
-## Hyperparameter Utilities
+## 超参数实用工具（Hyperparameter Utilities）
 
 ```{.python .input #utils-utility-functions-and-classes-2}
 @d2l.add_to_class(d2l.HyperParameters)  #@save
@@ -85,13 +84,13 @@ def save_hyperparameters(self, ignore=None):
         setattr(self, k, v)
 ```
 
-## Progress and Plotting
+## 进度与绘图（Progress and Plotting）
 
-Most plots in this book come from `d2l.plot`, which draws one or more curves
-in one set of axes. The first cell sets the format and size of a figure
-(`use_svg_display`, `set_figsize`) and the labels, ranges, and scales of its
-axes (`set_axes`). On a logarithmic axis, `set_log_ticks` labels all major
-ticks in one format.
+本书里的大多数图来自 `d2l.plot`，它在一组坐标轴里画出一条或多条
+曲线。第一个单元设置图的格式和大小
+（`use_svg_display`、`set_figsize`），以及它的
+坐标轴的标签、范围和尺度（`set_axes`）。在对数坐标轴上，`set_log_ticks` 用一种格式给全部主
+刻度加标签。
 
 ```{.python .input #calculus-visualization-utilities-1}
 def use_svg_display():  #@save
@@ -139,8 +138,8 @@ def set_axes(axes, xlabel, ylabel, xlim, ylim, xscale, yscale, legend,
     axes.grid()
 ```
 
-Most of the code of `plot` brings its inputs into the form of a list of
-curves.
+`plot` 的大部分代码把它的输入变成一份曲线
+列表。
 
 ```{.python .input #calculus-visualization-utilities-4}
 #@save
@@ -176,14 +175,13 @@ def plot(X, Y=None, xlabel=None, ylabel=None, legend=None, xlim=None,
              legend_loc)
 ```
 
-The `ProgressBoard` of :numref:`sec_oo-design` draws on the calling thread.
-`show` renders all curves into a new figure and replaces the previous frame
-of the same board in the notebook output. In the headless book build only the
-final call renders, so an executed notebook records one figure per board.
-Losses go on the left axis and accuracies on a second axis on the right, in
-which case the legend moves above the plot so that it covers neither set of
-curves. Validation points, and any curve that has a single point, are marked
-with dots, so that a one-epoch run is still visible.
+:numref:`sec_oo-design` 的 `ProgressBoard` 在调用线程上绘图。
+`show` 把全部曲线渲染进一张新图，并在笔记本（notebook）输出里替换同一块板的上一帧。在无头的书构建里只有
+最后一次调用会渲染，因此一份已执行的笔记本为每块板记录一张图。
+损失画在左轴上，准确率（accuracy）画在右边的第二条轴上，在
+这种情形下图例移到图的上方，使它既不盖住这一组
+曲线也不盖住那一组。验证点，以及任何只有一个点的曲线，都用
+圆点标出，使得一次一轮的运行仍然看得见。
 
 ```{.python .input #utils-utility-functions-and-classes-3  n=22}
 #@save
@@ -235,11 +233,10 @@ def _plot(self, ax):
 ```
 
 :begin_tab:`pytorch, jax`
-`show_trace_2d` draws the iterates of a two-dimensional update rule, as
-`d2l.train_2d` of :numref:`sec_gd` returns them, over the contour lines of
-the objective `f`. The window covers the start $(-5, -2)$ and the minimum
-at the origin, and widens to fit the trace. Both axes share one scale
-unless the trace has diverged along one of them.
+`show_trace_2d` 画出一条二维更新规则的迭代点，正如
+:numref:`sec_gd` 的 `d2l.train_2d` 返回它们那样，叠在目标 `f` 的等高线上。窗口覆盖起点 $(-5, -2)$ 和
+原点处的最小值，并加宽以容纳轨迹。两条轴共享一个尺度，
+除非轨迹沿其中一条发散了。
 :end_tab:
 
 ```{.python .input #utils-progress-and-plotting-1}
@@ -264,19 +261,18 @@ def show_trace_2d(f, results):  #@save
 ```
 
 :begin_tab:`pytorch`
-`plot_intervals` draws estimates with their intervals, such as accuracies
-with bootstrap bars. `series` maps a label to three sequences as long as `x`:
-the estimates and the lower and upper ends of their intervals; a `nan` leaves
-a point out. With `kind='errorbar'` each estimate is a marker with a bar,
-and the series sit side by side at each `x` so that no bar hides another;
-with `kind='band'` each series is a line with a shaded band. `x` holds
-numbers or category names. `reference` draws a dashed horizontal line, such
-as chance accuracy or zero, and `xscale` takes `'linear'`, `'log'` or
-`'log2'`. Series $i$ is drawn in color `Ci`, and the function returns the
-axes, so that a caller can add matching lines. `marks` adds more points to
-the series, such as a second estimator: it maps a name to a matplotlib
-format (`'--'`, `'D'`) and, per series label, the points `(xs, ys)`, drawn
-in the series' color and listed once in the legend, in black.
+`plot_intervals` 画出带区间的估计，例如带自助法（bootstrap）误差条的准确率。`series` 把一个标签映射到三条与 `x` 一样长的序列：
+估计以及它们区间的下端和上端；一个 `nan` 会
+略去一个点。在 `kind='errorbar'` 下，每一个估计是带误差条的标记，
+并且各条序列在每一个 `x` 处并排，使没有一条误差条遮住另一条；
+在 `kind='band'` 下，每一条序列是一条带阴影带的线。`x` 持有
+数字或类别名。`reference` 画一条虚线水平线，例如
+机会准确率或零，而 `xscale` 取 `'linear'`、`'log'` 或
+`'log2'`。序列 $i$ 用颜色 `Ci` 绘制，并且该函数返回
+坐标轴，使调用者可以加上匹配的线。`marks` 给
+序列加上更多点，例如第二个估计量：它把一个名字映射到一种 matplotlib
+格式（`'--'`、`'D'`），并且对每个序列标签给出点 `(xs, ys)`，用
+该序列的颜色绘制，并在图例里以黑色列出一次。
 :end_tab:
 
 ```{.python .input #utils-plot-intervals}
@@ -338,7 +334,7 @@ def plot_intervals(x, series, xlabel, ylabel, *, kind='errorbar',
     return axes
 ```
 
-## Reinforcement Learning Utilities
+## 强化学习实用工具（Reinforcement Learning Utilities）
 
 ```{.python .input #utils-utility-functions-and-classes-18}
 %%tab pytorch, jax
@@ -470,11 +466,11 @@ def on_grid(runs, grid, col, smooth=1):  #@save
 ```
 
 :begin_tab:`pytorch, jax`
-`run_seeds` runs a training generator once per seed and stacks the curves it yields into one array of shape (seed, step, ...), the input `plot_curves` expects. Off-policy agents report once per episode, and seeds finish different numbers of episodes; `on_grid` puts such per-episode records on a common grid of environment steps, so that they too can be stacked and plotted.
+`run_seeds` 对每个随机种子（seed）运行一次训练生成器，并把它产出的曲线堆成一个形状为（种子，步，...）的数组，也就是 `plot_curves` 期望的输入。离策略（off-policy）智能体每回合报告一次，并且各种子完成的回合数不同；`on_grid` 把这类按回合的记录放到一张共同的环境步网格上，使它们也能被堆叠和绘制。
 :end_tab:
 
 :begin_tab:`jax`
-The JAX implementations of the reinforcement-learning agents act one state at a time and update on batches whose length changes from one batch to the next. Compiled code is keyed on the structure of the network, the shapes of its inputs and the optimizer, so three helpers keep the number of compilations small. `forward_np` compiles one forward pass per network structure and reads the network's current parameters at each call, so optimizer steps need no recompilation. `_pad` and `_bucket` pad a batch to the next power of two (at least 64 rows), so a compiled update is reused across batches of different lengths; `padded` pads several arrays of one batch together and adds a mask that marks the real rows, so that an update can leave the padding out of its means. `shared_adam` keeps one `optax.adam` per learning rate, so agents created with the same learning rate share their compiled updates, and `plain_sgd` does the same for plain SGD, which some experiments use in place of Adam.
+强化学习智能体的 JAX 实现一次对一个状态（state）行动，并在长度从一批到下一批会变化的批量（batch）上更新。编译后的代码以网络的结构、它的输入形状和优化器（optimizer）为键，因此三个辅助函数把编译次数保持得很少。`forward_np` 对每一种网络结构编译一次前向传播（forward pass），并在每次调用时读取网络当前的参数（parameter），因此优化器步不需要重新编译。`_pad` 和 `_bucket` 把一个批量填充到下一个 2 的幂（至少 64 行），使得一次编译好的更新可以在不同长度的批量之间复用；`padded` 把同一批量的若干数组一起填充，并加上一个标出真实各行的掩码（mask），使得一次更新可以把它的均值里的填充排除在外。`shared_adam` 对每一个学习率（learning rate）保留一个 `optax.adam`，因此用同一学习率创建的智能体共享它们编译好的更新，而 `plain_sgd` 对普通 SGD 做同样的事，一些实验用它代替 Adam。
 :end_tab:
 
 ```{.python .input #utils-reinforcement-learning-utilities-1}
@@ -547,11 +543,11 @@ def plain_sgd(net, lr):  #@save
                          wrt=nnx.Param)
 ```
 
-## Feature Networks for Image Scores
+## 用于图像得分的特征网络（Feature Networks for Image Scores）
 :label:`subsec_utils_feature_cnn`
 
 :begin_tab:`pytorch, jax`
-The generative chapters score images in the features of a small CIFAR-10 classifier (:numref:`sec_dcgan`). `load_cifar10_arrays` returns the CIFAR-10 training and test images, scaled to $[-1, 1]$, with their labels. `FeatureCNN` is a classifier of three convolution blocks, each with batch normalization, ReLU and $2 \times 2$ max pooling, followed by global average pooling and a linear head; its `features` method returns the pooled features, and its `resolution` argument sets the size to which it first resizes its inputs, low-pass filtering them when it shrinks them. `train_feature_cnn` trains it with Adam under a one-cycle learning-rate schedule on random horizontal flips and, optionally, random shifts.
+生成模型各章在一个小型 CIFAR-10 分类器（classifier）的特征里给图像打分（:numref:`sec_dcgan`）。`load_cifar10_arrays` 返回缩放到 $[-1, 1]$ 的 CIFAR-10 训练和测试图像，以及它们的标签。`FeatureCNN` 是一个由三个卷积块构成的分类器，每一块带批量归一化（batch normalization）、ReLU 和 $2 \times 2$ 最大汇聚，随后是全局平均汇聚和一个线性头；它的 `features` 方法返回汇聚后的特征，它的 `resolution` 参数设定它首先把输入缩放到的大小，并在缩小它们时做低通滤波。`train_feature_cnn` 用 Adam、在一轮周期学习率调度下，于随机水平翻转以及可选的随机平移上训练它。
 :end_tab:
 
 ```{.python .input #utils-feature-networks-for-image-scores}
@@ -723,9 +719,9 @@ def train_feature_cnn(cnn, X, y, num_epochs=15, max_lr=0.003,
     cnn.eval()
 ```
 
-## Training Utilities
+## 训练实用工具（Training Utilities）
 
-The following legacy helper functions are retained for backward compatibility:
+下列遗留辅助函数为向后兼容而保留：
 
 ```{.python .input #utils-utility-functions-and-classes-8}
 %%tab mxnet
@@ -1151,14 +1147,13 @@ def show_images(imgs, num_rows, num_cols, titles=None, scale=1.5,  #@save
     return axes
 ```
 
-`show_heatmaps` draws matrices as grids of colored cells, one panel per
-matrix. Its argument has the shape (rows of panels, columns of panels,
-height, width). By default all panels share one color scale and one
-colorbar; `cbar='each'` gives every panel its own scale and colorbar, and
-`cbar=False` draws none. Ticks mark integer rows and columns, and
-`xticklabels` and `yticklabels` name them, e.g., by token. It displays the
-confusion matrix of :numref:`sec_softmax_scratch` and the attention weights
-of :numref:`chap_attention`.
+`show_heatmaps` 把矩阵画成彩色格子的网格，每个矩阵一块面板。它的参数形状是（面板行数、面板列数、
+高度、宽度）。默认全部面板共享一个颜色尺度和一条
+色条；`cbar='each'` 给每一块面板自己的尺度和色条，而
+`cbar=False` 一条也不画。刻度标出整数行和列，而
+`xticklabels` 和 `yticklabels` 给它们命名，例如按词元（token）。它显示
+:numref:`sec_softmax_scratch` 的混淆矩阵，以及
+:numref:`chap_attention` 的注意力（attention）权重（weight）。
 
 ```{.python .input #utils-training-utilities-1}
 def show_heatmaps(matrices, xlabel, ylabel, titles=None,  #@save
@@ -1440,7 +1435,7 @@ def grad_clipping(grads, theta):  #@save
     return new_grad
 ```
 
-## Sequence and Attention Utilities
+## 序列与注意力实用工具（Sequence and Attention Utilities）
 
 ```{.python .input #utils-utility-functions-and-classes-16}
 %%tab pytorch, mxnet, tensorflow
@@ -1795,19 +1790,19 @@ def predict_seq2seq(net, src_sentence, src_vocab, tgt_vocab, num_steps,
     return ' '.join(tgt_vocab.to_tokens(tf.reshape(output_seq, shape = -1).numpy().tolist())), attention_weight_seq
 ```
 
-### Embedding Gradients for Small Vocabularies
+### 小词表的嵌入梯度（Embedding Gradients for Small Vocabularies）
 :label:`subsec_utils_embed`
 
 :begin_tab:`jax`
-The gradient of an embedding lookup adds the gradient at each position to
-the row of that position's token, and XLA performs these additions with
-atomic operations. In a minibatch of text, thousands of positions hold the
-same few frequent tokens, such as the bytes of a space and of `e`. Their
-additions to the same row wait for one another, and on a GPU the sum can
-take tens of times as long as for random tokens. For vocabularies of up to
-1,024 tokens, `Embed` computes the same sum as one matrix product of the
-one-hot rows of the tokens with the gradients. It is otherwise an
-`nnx.Embed`, and the JAX models of the book use it for their token tables.
+一次嵌入（embedding）查找的梯度（gradient），把每个位置的梯度加到
+该位置词元的那一行上，而 XLA 用
+原子操作执行这些加法。在一个文本小批量（minibatch）里，成千上万个位置持有
+同样少数几个频繁词元，例如空格和 `e` 的字节。它们
+对同一行的加法彼此等待，并且在一块图形处理器（graphics processing unit, GPU）上，这一求和可能
+比随机词元花费数十倍的时间。对最多
+1,024 个词元的词表（vocabulary），`Embed` 把同一求和算成词元的
+独热行与梯度的一次矩阵乘积。除此之外它就是一个
+`nnx.Embed`，并且本书的 JAX 模型用它作为它们的词元表。
 :end_tab:
 
 ```{.python .input #utils-embedding-gradients-for-small-vocabularies}
@@ -1839,22 +1834,20 @@ class Embed(nnx.Embed):  #@save
         return embedding_rows(table, X).astype(self.dtype or table.dtype)
 ```
 
-## A Note on Framework Coverage
+## 关于框架覆盖的说明（A Note on Framework Coverage）
 
-The legacy helpers in this section (`train_ch6`,
-`train_seq2seq`, `predict_seq2seq`, `MaskedSoftmaxCELoss`) are kept for
-parity with the original D2L implementation, which predates the unified
-`d2l.Trainer` class introduced in this edition. They are not provided for
-JAX. If you are reading the JAX tab,
-the corresponding chapters use `d2l.Trainer.fit(model, data)` end-to-end;
-the corresponding per-batch logic is implemented in
-`Trainer.fit_epoch` and the `@d2l.add_to_class` extensions defined
-alongside it. `evaluate_accuracy` exists in all four frameworks: PyTorch
-and JAX define `evaluate_accuracy(model, batches)` in
-:numref:`sec_test_models`, and the MXNet and TensorFlow tabs retain the
-legacy `evaluate_accuracy(net, data_iter)` above.
+本节的遗留辅助函数（`train_ch6`、
+`train_seq2seq`、`predict_seq2seq`、`MaskedSoftmaxCELoss`）为与原始 D2L 实现保持一致而保留，那一实现早于本版引入的统一
+`d2l.Trainer` 类。它们不为
+JAX 提供。如果你正在阅读 JAX 标签，
+对应章节端到端使用 `d2l.Trainer.fit(model, data)`；
+对应的按批量逻辑实现在
+`Trainer.fit_epoch` 以及与它一起定义的 `@d2l.add_to_class` 扩展里。`evaluate_accuracy` 存在于全部四个框架（framework）里：PyTorch
+和 JAX 在
+:numref:`sec_test_models` 里定义 `evaluate_accuracy(model, batches)`，而 MXNet 和 TensorFlow 标签保留上面的
+遗留 `evaluate_accuracy(net, data_iter)`。
 
-[Discussions](https://d2l.discourse.group/t/36849)
+[讨论](https://d2l.discourse.group/t/36849)
 
 <!-- slides -->
 
@@ -1862,18 +1855,18 @@ legacy `evaluate_accuracy(net, data_iter)` above.
 ::: {.cover}
 [Dive into Deep Learning · §39.9]{.kicker}
 
-Utility Functions and Classes: The Internal Plumbing of the `d2l` Package<br>**HyperParameters · plot & ProgressBoard · uncertainty bands · RL seed aggregation & JAX JIT bucketing · FeatureCNN · custom_vjp Embed**
+实用函数与类：`d2l` 包的内部管道（Utility Functions and Classes: The Internal Plumbing of the `d2l` Package）<br>**HyperParameters · plot 与 ProgressBoard · 不确定度带 · 强化学习种子聚合与 JAX JIT 分桶 · FeatureCNN · custom_vjp Embed**
 :::
 :::
 
-::: {.slide title="Why the d2l Library Exists and How It Is Built"}
-[Motivation]{.kicker}
+::: {.slide title="d2l 库为何存在以及它如何构建（Why the d2l Library Exists and How It Is Built）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Zero hidden magic:** Every helper in `d2l` (`plot`, `ProgressBoard`, `Trainer`, `FeatureCNN`, `Embed`) is defined in an executable notebook cell marked with `#@save`.
-- **Automatic extraction (`make lib`):** Generates `d2l/torch.py`, `d2l/jax.py`, `d2l/tensorflow.py`, and `d2l/mxnet.py` directly from chapter sources.
-- **Active vs. legacy helpers:** §{sec_utils} houses core PyTorch/JAX plotting, RL, and vision utilities alongside legacy MXNet/TF loops (`train_ch6`).
+- **零隐藏魔法：** `d2l` 里的每一个辅助函数（`plot`、`ProgressBoard`、`Trainer`、`FeatureCNN`、`Embed`）都定义在一个标了 `#@save` 的可执行笔记本单元里。
+- **自动抽取（`make lib`）：** 直接从章节源生成 `d2l/torch.py`、`d2l/jax.py`、`d2l/tensorflow.py` 和 `d2l/mxnet.py`。
+- **现行对遗留辅助函数：** §{sec_utils} 容纳核心的 PyTorch/JAX 绘图、强化学习和视觉实用工具，以及遗留的 MXNet/TF 循环（`train_ch6`）。
 :::
 
 ::: {.col .fig .big}
@@ -1882,17 +1875,17 @@ Utility Functions and Classes: The Internal Plumbing of the `d2l` Package<br>**H
 :::
 :::
 
-::: {.slide title="Automatic Constructor Introspection: HyperParameters"}
-[Base Class Mechanics]{.kicker}
+::: {.slide title="自动构造函数内省：HyperParameters（Automatic Constructor Introspection: HyperParameters）"}
+[基类机制]{.kicker}
 
-Every `d2l.Module`, `d2l.DataModule`, and `d2l.Trainer` inherits from `d2l.HyperParameters` so subclasses can bind constructor arguments without repetitive `self.x = x` boilerplate:
+每一个 `d2l.Module`、`d2l.DataModule` 和 `d2l.Trainer` 都继承自 `d2l.HyperParameters`，使子类可以绑定构造函数参数，而不必重复写 `self.x = x` 样板：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Stack-frame inspection (`inspect.currentframe().f_back`):**
-  - Reads the caller's `__init__` local variable dictionary via `inspect.getargvalues(frame)`.
-  - Filters out `'self'`, private names starting with `'_'`, and any names listed in `ignore`.
-  - Stores the clean dictionary in `self.hparams` and binds each key as an instance attribute via `setattr(self, k, v)`.
+- **栈帧检查（`inspect.currentframe().f_back`）：**
+  - 经由 `inspect.getargvalues(frame)` 读取调用者 `__init__` 的局部变量字典。
+  - 滤掉 `'self'`、以 `'_'` 开头的私有名字，以及 `ignore` 里列出的任何名字。
+  - 把干净的字典存放在 `self.hparams` 里，并经由 `setattr(self, k, v)` 把每一个键绑定为实例属性。
 :::
 
 ::: {.col .fig}
@@ -1901,13 +1894,13 @@ Every `d2l.Module`, `d2l.DataModule`, and `d2l.Trainer` inherits from `d2l.Hyper
 :::
 :::
 
-::: {.slide title="Publication Plotting: d2l.plot and Log-Axis Formatting"}
-[Visualization Primitives]{.kicker}
+::: {.slide title="出版级绘图：d2l.plot 与对数轴格式（Publication Plotting: d2l.plot and Log-Axis Formatting）"}
+[可视化原语]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Flexible curve normalization (`d2l.plot`):** Broadcasts a shared `X` across multiple `Y` curves, infers index x-axes when `Y is None`, and auto-extends the 4 default line formats across `C0`–`C9` for 5+ curves.
-- **Narrow-range log ticks (`set_log_ticks`):** Places major ticks at **$1, 2, 5$ per decade** whenever $\text{hi} < 100 \cdot \text{lo}$ so narrow log axes never collapse to a single tick label.
+- **灵活的曲线规范化（`d2l.plot`）：** 把共享的 `X` 广播到多条 `Y` 曲线上，在 `Y is None` 时推断下标横轴，并为 5 条以上曲线把 4 种默认线型自动扩展到 `C0`–`C9`。
+- **窄范围对数刻度（`set_log_ticks`）：** 每当 $\text{hi} < 100 \cdot \text{lo}$ 时，把主刻度放在**每个十倍程的 $1, 2, 5$**，使窄对数轴从不塌成单一刻度标签。
 :::
 
 ::: {.col .fig .big}
@@ -1916,13 +1909,13 @@ Every `d2l.Module`, `d2l.DataModule`, and `d2l.Trainer` inherits from `d2l.Hyper
 :::
 :::
 
-::: {.slide title="Live Streaming Curves: ProgressBoard.show and _plot"}
-[Training Telemetry]{.kicker}
+::: {.slide title="实时流式曲线：ProgressBoard.show 与 _plot（Live Streaming Curves: ProgressBoard.show and _plot）"}
+[训练遥测]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Dual-axis loss & accuracy (`_plot`):** Plots losses on the left axis (`ax`) and any series ending in `'acc'` on a secondary right axis (`ax.twinx()`) with a shared top legend.
-- **Single-point markers & build gating (`show`):** Draws `marker='o'` on 1-point or `val_*` series, and skips intermediate redraws when `D2L_NB_CAPTURE=1` so book builds store only the final frame.
+- **双轴损失与准确率（`_plot`）：** 把损失画在左轴（`ax`）上，并把任何以 `'acc'` 结尾的序列画在第二条右轴（`ax.twinx()`）上，共用顶部图例。
+- **单点标记与构建闸门（`show`）：** 在 1 个点或 `val_*` 序列上画 `marker='o'`，并在 `D2L_NB_CAPTURE=1` 时跳过中间重绘，使书构建只存放最后一帧。
 :::
 
 ::: {.col .fig .big}
@@ -1931,13 +1924,13 @@ Every `d2l.Module`, `d2l.DataModule`, and `d2l.Trainer` inherits from `d2l.Hyper
 :::
 :::
 
-::: {.slide title="2D Optimization Trajectories and Image/Heatmap Grids" only="pytorch,jax"}
-[Spatial Visualization]{.kicker}
+::: {.slide title="二维优化轨迹与图像/热图网格（2D Optimization Trajectories and Image/Heatmap Grids）" only="pytorch,jax"}
+[空间可视化]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **`show_trace_2d(f, results)`:** Evaluates `f` on an auto-widened $100 \times 100$ contour grid with equal aspect ratio (`set_aspect('equal')`) so gradients appear orthogonal to level sets.
-- **`show_images` & `show_heatmaps`:** Converts tensors via `d2l.numpy`, and locks 4D heatmap grids `(rows, cols, H, W)` to a **shared `Normalize(min, max)` color scale** and single colorbar (`cbar=True`).
+- **`show_trace_2d(f, results)`：** 在自动加宽的 $100 \times 100$ 等高网格上评估 `f`，并使用相等纵横比（`set_aspect('equal')`），使梯度看起来与等值线正交。
+- **`show_images` 与 `show_heatmaps`：** 经由 `d2l.numpy` 转换张量（tensor），并把四维热图网格 `(rows, cols, H, W)` 锁定到一个**共享的 `Normalize(min, max)` 颜色尺度**和一条色条（`cbar=True`）。
 :::
 
 ::: {.col .fig .big}
@@ -1946,13 +1939,13 @@ Every `d2l.Module`, `d2l.DataModule`, and `d2l.Trainer` inherits from `d2l.Hyper
 :::
 :::
 
-::: {.slide title="Statistical Uncertainty Plots: plot_intervals" only="pytorch"}
-[Confidence Bars & Bands]{.kicker}
+::: {.slide title="统计不确定度图：plot_intervals（Statistical Uncertainty Plots: plot_intervals）" only="pytorch"}
+[置信误差条与带]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Containment check & two modes (`kind`):** Asserts $\text{lo} \le \text{mean} \le \text{hi}$; renders translucent `fill_between` envelopes (`kind='band'`) or horizontally offset error bars in linear/log space (`kind='errorbar'`).
-- **Baselines & secondary estimators:** Supports dashed `reference` lines, auto-rotated categorical x-labels, and secondary `marks` overlays.
+- **包含检查与两种模式（`kind`）：** 断言 $\text{lo} \le \text{mean} \le \text{hi}$；渲染半透明的 `fill_between` 包络（`kind='band'`），或在线性/对数空间里水平错开的误差条（`kind='errorbar'`）。
+- **基线与次要估计量：** 支持虚线 `reference` 线、自动旋转的类别横轴标签，以及次要的 `marks` 叠加。
 :::
 
 ::: {.col .fig .big}
@@ -1961,13 +1954,13 @@ Every `d2l.Module`, `d2l.DataModule`, and `d2l.Trainer` inherits from `d2l.Hyper
 :::
 :::
 
-::: {.slide title="RL Visualization and Multi-Seed Aggregation" only="pytorch,jax"}
-[RL Chapter Utilities]{.kicker}
+::: {.slide title="强化学习可视化与多种子聚合（RL Visualization and Multi-Seed Aggregation）" only="pytorch,jax"}
+[强化学习章实用工具]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Multi-seed pipeline (`run_seeds` $\to$ `on_grid` $\to$ `plot_curves`):** Executes $K$ seeded runs, interpolates variable-length episodes onto a common step grid with causal smoothing, and plots the **seed median** with **IQR (25–75%)** or **min–max** bands.
-- **Distributions & gridworlds:** `plot_hist` overlays return histograms and `show_grid` renders $V(s)$ heatmaps with greedy $\pi(s)$ action arrows.
+- **多种子流水线（`run_seeds` $\to$ `on_grid` $\to$ `plot_curves`）：** 执行 $K$ 次设种子的运行，把变长回合插值到一张共同的步网格上并做因果平滑，并画出带 **IQR（25–75%）** 或 **最小–最大** 带的**种子中位数**。
+- **分布与网格世界：** `plot_hist` 叠加回报直方图，`show_grid` 渲染带贪心 $\pi(s)$ 动作箭头的 $V(s)$ 热图。
 :::
 
 ::: {.col .fig .big}
@@ -1976,15 +1969,15 @@ Every `d2l.Module`, `d2l.DataModule`, and `d2l.Trainer` inherits from `d2l.Hyper
 :::
 :::
 
-::: {.slide title="Avoiding XLA Recompilation Storms in JAX RL" only="jax"}
-[JAX JIT Engineering]{.kicker}
+::: {.slide title="避免 JAX 强化学习里的 XLA 重新编译风暴（Avoiding XLA Recompilation Storms in JAX RL）" only="jax"}
+[JAX JIT 工程]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\text{bucket}(n) = 2^{\max(6, \lceil \log_2 n \rceil)}$$
 
-- **Zero-recompilation NumPy inference (`forward_np`):** Splits `nnx.Module` into `(graph, tree)` once and reads live `get_raw_value()` leaves on each step.
-- **Power-of-two batch bucketing (`_bucket`, `padded`):** Zero-pads variable episode batches to $\{64, 128, 256, 512, 1024\}$ with a binary float32 `mask`, so **at most 5 XLA kernels** serve all batch lengths $1\dots 1{,}024$.
+- **零重新编译的 NumPy 推理（`forward_np`）：** 把 `nnx.Module` 拆成 `(graph, tree)` 一次，并在每一步读取实时的 `get_raw_value()` 叶。
+- **2 的幂批量分桶（`_bucket`、`padded`）：** 把变长回合批量零填充到 $\{64, 128, 256, 512, 1024\}$，并带一个二元 float32 `mask`，使**最多 5 个 XLA 计算核（kernel）**服务全部批量长度 $1\dots 1{,}024$。
 :::
 
 ::: {.col .fig}
@@ -1993,13 +1986,13 @@ $$\text{bucket}(n) = 2^{\max(6, \lceil \log_2 n \rceil)}$$
 :::
 :::
 
-::: {.slide title="FeatureCNN: Perceptual Image Scoring on CIFAR-10" only="pytorch,jax"}
-[Generative Model Evaluation]{.kicker}
+::: {.slide title="FeatureCNN：CIFAR-10 上的感知图像打分（FeatureCNN: Perceptual Image Scoring on CIFAR-10）" only="pytorch,jax"}
+[生成模型评估]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Verified GPU dataset (`load_cifar10_arrays`):** Verifies SHA-1 checksums, scales pixels to $[-1, 1]$, and places CIFAR-10 directly on the GPU in the framework's native image layout.
-- **128-D perceptual features (`FeatureCNN`):** Resizes inputs to $32 \times 32$ across 3 Conv-BN-ReLU-MaxPool blocks ($[32, 64, 128]$) and trains for 15 epochs with One-Cycle Adam using isolated local PRNG streams.
+- **核验过的 GPU 数据集（`load_cifar10_arrays`）：** 核验 SHA-1 校验和，把像素缩放到 $[-1, 1]$，并以框架的原生图像布局把 CIFAR-10 直接放到 GPU 上。
+- **128 维感知特征（`FeatureCNN`）：** 跨 3 个 Conv-BN-ReLU-MaxPool 块（$[32, 64, 128]$）把输入缩放到 $32 \times 32$，并用隔离的本地 PRNG 流、以一轮周期 Adam 训练 15 轮。
 :::
 
 ::: {.col .fig .big}
@@ -2008,15 +2001,15 @@ $$\text{bucket}(n) = 2^{\max(6, \lceil \log_2 n \rceil)}$$
 :::
 :::
 
-::: {.slide title="Custom VJP Embedding Gradients for Small Vocabularies" only="jax"}
-[GPU Kernel Contention Fix]{.kicker}
+::: {.slide title="小词表的自定义 VJP 嵌入梯度（Custom VJP Embedding Gradients for Small Vocabularies）" only="jax"}
+[GPU 计算核争用修复]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$\nabla_{\text{table}} \mathcal{L} = \text{einsum}(\texttt{'...v,...d->vd'}, \mathbf{O}, \nabla Y)$$
 
-- **The atomic scatter-add bottleneck:** In byte/character models ($V \le 1{,}024$), thousands of `' '` or `'e'` tokens contend atomically for the same embedding row during `backward()`, slowing gradients $10\text{--}50\times$.
-- **One-hot GEMM custom VJP (`d2l.Embed`):** For $V \le 1{,}024$, replaces atomic scatter-adds with a parallel dense Tensor Core contraction (`einsum`), falling back to `nnx.Embed` when $V > 1{,}024$.
+- **原子散射加法瓶颈：** 在字节/字符模型里（$V \le 1{,}024$），成千上万个 `' '` 或 `'e'` 词元在 `backward()` 期间原子地争用同一嵌入行，使梯度慢 $10\text{--}50\times$。
+- **独热 GEMM 自定义 VJP（`d2l.Embed`）：** 对 $V \le 1{,}024$，用并行的稠密张量核心（tensor core）收缩（`einsum`）替换原子散射加法，并在 $V > 1{,}024$ 时回退到 `nnx.Embed`。
 :::
 
 ::: {.col .fig}
@@ -2025,13 +2018,13 @@ $$\nabla_{\text{table}} \mathcal{L} = \text{einsum}(\texttt{'...v,...d->vd'}, \m
 :::
 :::
 
-::: {.slide title="Data Caching, Sequence Masking, and Legacy Parity"}
-[I/O & Framework Coverage]{.kicker}
+::: {.slide title="数据缓存、序列掩码与遗留一致性（Data Caching, Sequence Masking, and Legacy Parity）"}
+[I/O 与框架覆盖]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Atomic SHA-1 dataset cache (`download_extract`):** Streams downloads to `tempfile.mkstemp`, verifies 1 MB SHA-1 chunks against `DATA_HUB`, swaps atomically via `os.replace`, and writes a `.extracted` marker.
-- **Masking & legacy loops:** `sequence_mask` and `MaskedSoftmaxCELoss` zero out padded tokens, while legacy helpers (`train_ch6`, `train_seq2seq`) preserve compatibility for older MXNet/TF tabs.
+- **原子 SHA-1 数据集缓存（`download_extract`）：** 把下载流式写到 `tempfile.mkstemp`，对照 `DATA_HUB` 核验 1 MB 的 SHA-1 块，经由 `os.replace` 原子交换，并写入一个 `.extracted` 标记。
+- **掩码与遗留循环：** `sequence_mask` 和 `MaskedSoftmaxCELoss` 把填充词元置零，而遗留辅助函数（`train_ch6`、`train_seq2seq`）为较老的 MXNet/TF 标签保持兼容。
 :::
 
 ::: {.col .fig .big}
@@ -2040,48 +2033,48 @@ $$\nabla_{\text{table}} \mathcal{L} = \text{einsum}(\texttt{'...v,...d->vd'}, \m
 :::
 :::
 
-::: {.slide title="Concept Check: d2l Utility Internals" only="jax"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：d2l 实用工具内部（Concept Check: d2l Utility Internals）" only="jax"}
+[检查你的理解]{.kicker}
 
-Test your understanding of the systems and numerical tricks inside `d2l`:
+用这三道题检验你对 `d2l` 内部系统与数值技巧的理解：
 
-1. In `d2l.ProgressBoard.show()`, why does the method check `os.environ.get('D2L_NB_CAPTURE') == '1'` and skip rendering whenever `final=False`?
-2. In JAX reinforcement learning, an agent calls `d2l.padded(states, actions, rewards)` on three consecutive episode batches of lengths $n = 19$, $n = 47$, and $n = 58$. How many distinct padded array shapes are produced, and why must the returned `mask` be passed into the loss function?
-3. Why does `d2l.Embed` switch from the one-hot matrix product back to standard scatter-add `nnx.Embed` when the vocabulary size exceeds $1{,}024$?
+1. 在 `d2l.ProgressBoard.show()` 里，该方法为何检查 `os.environ.get('D2L_NB_CAPTURE') == '1'`，并在 `final=False` 时跳过渲染？
+2. 在 JAX 强化学习里，一个智能体对三个连续的、长度为 $n = 19$、$n = 47$ 和 $n = 58$ 的回合批量调用 `d2l.padded(states, actions, rewards)`。产生了多少种不同的填充数组形状，并且返回的 `mask` 为何必须传入损失函数？
+3. 当词表大小超过 $1{,}024$ 时，`d2l.Embed` 为何从独热矩阵乘积切回标准的散射加法 `nnx.Embed`？
 :::
 
-::: {.slide title="Concept Check: d2l Utility Internals (cont.)" only="jax"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：d2l 实用工具内部（续）（Concept Check: d2l Utility Internals (cont.)）" only="jax"}
+[检查你的理解]{.kicker}
 
 ::: {.d2l-note}
-**Answers:**
+**答案：**
 
-1. During interactive notebook runs, `show(final=False)` updates the live SVG figure after every few minibatches. During the automated book build (`D2L_NB_CAPTURE=1`), skipping intermediate redraws avoids running matplotlib hundreds of times per epoch and ensures the saved notebook output stores only **one clean final figure per board**.
-2. **Only 1 shape (`size = 64`).** Because `_bucket(n) = 1 << max(6, (n - 1).bit_length())` rounds every $n \in [1, 64]$ to $64$, XLA compiles the update step **only once**. The binary `mask` (1 for real rows $0 \dots n-1$, 0 for padded rows $n \dots 63$) ensures the zero-padded dummy rows do not corrupt the batch mean or TD loss.
-3. Materializing a one-hot tensor $\mathbf{O}$ of shape `(B, T, V)` costs $O(BTV)$ memory and $O(BTVd)$ FLOPs: cheap at $V = 256\text{--}1024$ (where atomic contention is worst), but prohibitive at $V = 32{,}000\text{--}128{,}000$ (where token frequencies are also more dispersed across rows).
+1. 在交互笔记本运行期间，`show(final=False)` 每隔几个小批量更新一次实时 SVG 图。在自动书构建期间（`D2L_NB_CAPTURE=1`），跳过中间重绘避免每轮运行 matplotlib 数百次，并确保保存的笔记本输出只存放**每块板一张干净的最终图**。
+2. **只有 1 种形状（`size = 64`）。** 因为 `_bucket(n) = 1 << max(6, (n - 1).bit_length())` 把每一个 $n \in [1, 64]$ 都取整到 $64$，XLA **只编译一次**更新步。二元 `mask`（真实各行 $0 \dots n-1$ 为 1，填充各行 $n \dots 63$ 为 0）确保零填充的虚行不会污染批量均值或 TD 损失。
+3. 物化一个形状为 `(B, T, V)` 的独热张量 $\mathbf{O}$，花费 $O(BTV)$ 内存和 $O(BTVd)$ 次浮点运算：在 $V = 256\text{--}1024$ 时便宜（那里原子争用最严重），但在 $V = 32{,}000\text{--}128{,}000$ 时不可承受（那里词元频率也更分散到各行）。
 :::
 :::
 
-::: {.slide title="Concept Check: d2l Utility Internals" except="jax"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：d2l 实用工具内部（Concept Check: d2l Utility Internals）" except="jax"}
+[检查你的理解]{.kicker}
 
-Test your understanding of the systems and numerical tricks inside `d2l`:
+检验你对 `d2l` 内部系统与数值技巧的理解：
 
-In `d2l.ProgressBoard.show()`, why does the method check `os.environ.get('D2L_NB_CAPTURE') == '1'` and skip rendering whenever `final=False`?
+在 `d2l.ProgressBoard.show()` 里，该方法为何检查 `os.environ.get('D2L_NB_CAPTURE') == '1'`，并在 `final=False` 时跳过渲染？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answer:** During interactive notebook runs, `show(final=False)` updates the live SVG figure after every few minibatches. During the automated book build (`D2L_NB_CAPTURE=1`), skipping intermediate redraws avoids running matplotlib hundreds of times per epoch and ensures the saved notebook output stores only **one clean final figure per board**.
+**答案：** 在交互笔记本运行期间，`show(final=False)` 每隔几个小批量更新一次实时 SVG 图。在自动书构建期间（`D2L_NB_CAPTURE=1`），跳过中间重绘避免每轮运行 matplotlib 数百次，并确保保存的笔记本输出只存放**每块板一张干净的最终图**。
 :::
 :::
 
-::: {.slide title="Summary: Core Utilities in Section §{num:sec_utils}"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：§{num:sec_utils} 节的核心实用工具（Summary: Core Utilities）"}
+[要点]{.kicker}
 
-| Category | Key Symbols (`d2l.*`) | Primary Engineering Mechanism |
+| 类别 | 关键符号（`d2l.*`） | 主要工程机制 |
 | :--- | :--- | :--- |
-| **Introspection** | `HyperParameters.save_hyperparameters` | Inspects caller stack frame `f_back` to bind `__init__` args into `self.hparams` |
-| **Plotting & Axes** | `plot`, `set_axes`, `set_log_ticks`, `ProgressBoard` | SVG output, $1,2,5$ narrow-decade log ticks, dual-axis loss/acc layout, build-time frame gating |
-| **Spatial & Intervals** | `show_trace_2d`, `show_images`, `show_heatmaps`, `plot_intervals` | Shared heatmap color norms, adaptive contour grids, side-by-side log/linear error bars & bands |
-| **RL & JAX JIT** | `run_seeds`, `on_grid`, `plot_curves`, `show_grid`, `forward_np`, `padded` | Multi-seed median/IQR bands, gridworld policy arrows, power-of-two batch bucketing for XLA reuse |
-| **Vision & NLP** | `FeatureCNN`, `Embed`, `sequence_mask`, `download_extract` | CIFAR-10 perceptual features, `@jax.custom_vjp` one-hot embedding backward, atomic SHA-1 cache |
+| **内省** | `HyperParameters.save_hyperparameters` | 检查调用者栈帧 `f_back`，把 `__init__` 参数绑定进 `self.hparams` |
+| **绘图与坐标轴** | `plot`、`set_axes`、`set_log_ticks`、`ProgressBoard` | SVG 输出、$1,2,5$ 窄十倍程对数刻度、双轴损失/准确率布局、构建时帧闸门 |
+| **空间与区间** | `show_trace_2d`、`show_images`、`show_heatmaps`、`plot_intervals` | 共享热图颜色范数、自适应等高网格、并排的对数/线性误差条与带 |
+| **强化学习与 JAX JIT** | `run_seeds`、`on_grid`、`plot_curves`、`show_grid`、`forward_np`、`padded` | 多种子中位数/IQR 带、网格世界策略箭头、为 XLA 复用的 2 的幂批量分桶 |
+| **视觉与 NLP** | `FeatureCNN`、`Embed`、`sequence_mask`、`download_extract` | CIFAR-10 感知特征、`@jax.custom_vjp` 独热嵌入反向、原子 SHA-1 缓存 |
 :::

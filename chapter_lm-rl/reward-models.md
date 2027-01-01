@@ -1,42 +1,41 @@
-# Reward Models
+# 奖励模型（Reward Models）
 :label:`sec_lm_reward_models`
 
-<!-- Author brief, copied verbatim from the Language Models part plan
-(docs/llm/language_models_part_plan.md, "8.1 Reward Models · T2").
-Blueprint: docs/llm/blueprints/ch08_rl.md section 8.1.
-The plan is a specification, not book text; this comment is replaced
-when the section is written.
+<!-- 作者简报，逐字复制自语言模型部分计划
+（docs/llm/language_models_part_plan.md，“8.1 Reward Models · T2”）。
+蓝图：docs/llm/blueprints/ch08_rl.md section 8.1。
+计划是规格说明，不是书的正文；本节写完后，这条注释会被替换。
 
-**Idea:** A reward model is a classifier of comparisons on a language-model backbone, and what it rewards must be measured, not assumed.
-**Opening:** The reader fitted a Bradley-Terry reward from comparisons on a gridworld in `sec_regularized`, where the reward was a table. Here a scalar head on the last token of a 0.6B model must generalize from 10,000 comparisons of chatbot answers, and a first cell shows that a predictor that only reads the response length already gets a majority of the public pairs right. The open question is what the trained head rewards beyond length, and how to find out.
-**Teaches:**
-- The reward head on the last non-pad token, the pairwise logistic loss $-\log \sigma(r_w - r_l)$ with an optional margin and a centering penalty, and preference data as prompt-grouped pairs with a licence and a labeller (human for HH-RLHF, model for UltraFeedback).
-- The agreement ceiling: labels with flip probability $\varepsilon$ cap held-out accuracy at $\varepsilon + (1 - 2\varepsilon)\,\mathbb{E}[\sigma(|\Delta^*|)]$, so 70% accuracy can be the noise ceiling, not a weak model.
-- Shift invariance (a reward plus any function of the prompt gives the same loss) and calibration (reliability diagram, expected calibration error) as the two properties the loss does and does not fix.
-- Length and format correlation measured within prompt, and perturbation probes (filler paragraph, markdown, flattery, truncated last sentence, wrong number, agree-with-the-user) as counterfactual tests of what moves the score.
-- The best-of-n curve as the first use of a reward model: n samples from the policy, the highest-scoring one kept, quality read by an independent judge.
-**Derivation:** The gradient of the pairwise loss is $-(1 - \sigma(\Delta))(\nabla r_w - \nabla r_l)$ with $\Delta = r_w - r_l$: a push on the margin whose strength vanishes as the pair is already ordered; convexity in $\Delta$ follows from the second derivative $\sigma(\Delta)\sigma(-\Delta)$. Smallest case: best-of-2 with a reward that orders a pair correctly with probability $p$ keeps the better response with probability $p$ against $1/2$ for a random pick, and the noise ceiling at $\varepsilon = 0.2$ and $|\Delta^*| \in \{0, 1, 2\}$ evaluates to 0.50, 0.64 and 0.73. The notebook checks the gradient against autograd in float64 to `1e-10` and the ceiling against a simulated fit with $N = 2 \cdot 10^5$ pairs within three standard errors.
-**Notebook:**
-1. Question: how accurate is a 0.6B reward model on held-out comparisons, how much of its score is length, and how far does best-of-n move an independent judge?
-2. Model and data: `d2l.RewardModel` on the 7.2 SFT checkpoint; UltraFeedback binarized `train_prefs` filtered to 512 tokens (T2: full fine-tuning, 1 epoch, learning rate from a grid on 2,000 development pairs; T1: LoRA r=16, 4,000 pairs, learning rate 2e-4); HH-RLHF `helpful-base` as the second, human-labelled set for transfer.
-3. Check: held-out pairwise accuracy with a bootstrap interval against the length-only baseline, reliability diagram and expected calibration error over 15 bins, the within-prompt rank correlation of reward with log length, the flip rate of each perturbation.
-4. Claim that survives noise: the trained head beats the length-only predictor on its own test set outside the interval, and transfers worse to the human-labelled set; the magnitude and the direction of the length correlation are reported, not interpreted as a ranking of reward models.
-5. Best-of-n cell on a committed artifact: samples from the SFT policy at $n \in \{1, 2, 4, 8, 16, 32, 64\}$ scored by the head, the chosen answers judged against $n = 1$ by the Qwen3.8-27B judge in both orders.
-6. Reused: `d2l.add_lora`, `d2l.lora_disabled`, `d2l.paired_bootstrap`, `d2l.judge_pairwise`; the reduced T1 configuration is the LoRA head on 4,000 pairs and 500 test pairs per set.
-**Figures:** `fig_lm_rm_head` (the head on a pair's last token, both responses sharing the prompt); `fig_lm_rm_acc_vs_bon` (plot: judged win rate of best-of-n against $n$, with the analytic KL $\log n - (n - 1)/n$ on a second axis); `fig_lm_rm_length` (plot: accuracy by bin of the log length ratio).
-**Restate / forward:** `sec_regularized` (`eq_bradley_terry`: a comparison is a logistic function of a reward difference, and the reward is identified only up to a per-prompt shift); 7.2's template and mask (the reward reads a response rendered exactly as the policy will produce it). Forward: 8.6 (the same head, optimized against, exploited).
-**Exercises:** 6 to 8. Derive: the margin gradient and the unidentifiable per-prompt shift; the agreement ceiling for a given flip rate. Measure: annotator agreement against held-out accuracy on the human-labelled set; the flip rate of a new perturbation. Open: a length-debiased head (matched-length pairs or a covariance penalty) and what it costs in accuracy.
-**Writer notes:**
-- The head reads the hidden state at the last non-pad token; with left padding this is the last column, with right padding it is per-row, and reading position minus one under left padding is the classic silent bug. Masks come from template offsets (`d2l.render_chat`), never from string search; assert that prompt ids plus response ids equal the full templated ids.
-- Split by prompt, not by pair: HH-RLHF is multi-turn and prompt-level leakage inflates accuracy. Ties count as wrong (strict comparison). Train one epoch; a second epoch overfits the pair set (report, do not tune away).
-- Reference implementation: `transformers` `AutoModelForSequenceClassification(num_labels=1)` for the head (equal outputs within twice the measured bf16 padded-versus-alone difference) and TRL's `RewardTrainer` on the same 4,000 pairs (first 20 losses and final accuracy compared); `d2l.token_logprobs` checked against `-F.cross_entropy` on four sequences including a left-padded one, `atol=1e-3` in bf16 and `1e-5` in fp32; `d2l.lora_disabled` must give bitwise-equal outputs to the base model (B is zero at start).
-- `d2l.token_logprobs` chunks the log-softmax over the 151,936-token vocabulary; without `torch.compile` the chunked path is 1.5 to 2 times slower (to be measured) and that is accepted.
-- Do not re-teach: `eq_bradley_terry` and the identifiability argument (`sec_regularized`); the bootstrap (`sec_mdl-statistics`); pairing (`subsec_mdl-paired-comparisons`).
-- Blueprint detail: ch08 §8.1 holds the three derivations with their numeric checks, the perturbation list, the 40-item sycophancy probe `data/rm_probe.jsonl`, and the figures. The judge is the part's Qwen3.8-27B; the Skywork reward models appear only as an optional second referee in an exercise (one-family rule).
-- Hardware: T2 full fine-tuning at 16 bytes per parameter is about 9.5 GB before activations; T1 fits with LoRA and micro-batch 4 with accumulation.
-- Data table: UltraFeedback's licence note and its GPT-4 labelling are stated in it (`tab_lm_rm_data` carries source, size, mean length and chosen-longer rate).
-**Sources:**
-- Papers: [Training language models to follow instructions with human feedback](https://arxiv.org/abs/2203.02155) (the pipeline: demonstrations, comparisons, reward learning, policy optimization); [RewardBench](https://arxiv.org/abs/2403.13787) (what held-out reward accuracy by category does and does not predict); [Scaling Laws for Reward Model Overoptimization](https://arxiv.org/abs/2210.10760) (why the reward's accuracy is not its usefulness, the preview of 8.6); [Length-Controlled AlpacaEval](https://arxiv.org/abs/2404.04475) (the length-controlled comparison used in the exercises).
-- Code and documentation: [TRL reward modelling](https://huggingface.co/docs/trl/reward_trainer) (the library oracle for the head and loss); [UltraFeedback binarized](https://huggingface.co/datasets/HuggingFaceH4/ultrafeedback_binarized) (the model-labelled pair set); [Anthropic HH-RLHF](https://huggingface.co/datasets/Anthropic/hh-rlhf) (the human-labelled pair set and its collection caveats).
-- Courses, tutorials and blogs: [RLHF Book, reward models](https://rlhfbook.com/) (vocabulary and the training recipe); [Illustrating RLHF](https://huggingface.co/blog/rlhf) (where the reward model sits in the pipeline).
+**想法：** 奖励模型（reward model）是语言模型（language model）骨干（backbone）上的比较分类器，它奖励什么必须测量，不能假定。
+**开篇：** 读者在 `sec_regularized` 的网格世界（gridworld）上从比较拟合过 Bradley–Terry 奖励，那里奖励是一张表。这里，0.6B 模型（model）最后一个词元（token）上的标量头必须从 10,000 次聊天机器人回答的比较中泛化（generalization），而第一个单元表明：只读回答长度的预测器已经能把公开对的大多数判对。悬而未决的问题是：训练后的头在长度之外还奖励什么，以及如何查明。
+**要教的内容：**
+- 最后一个非填充词元上的奖励头，成对逻辑损失（loss）$-\log \sigma(r_w - r_l)$，带可选间隔与中心化惩罚，以及作为按提示分组、带许可证与标注者的偏好数据（HH-RLHF 为人，UltraFeedback 为模型）。
+- 一致上限：翻转概率为 $\varepsilon$ 的标签把留出准确率（accuracy）封顶在 $\varepsilon + (1 - 2\varepsilon)\,\mathbb{E}[\sigma(|\Delta^*|)]$，因此 70% 准确率可以是噪声上限，而不是弱模型。
+- 移位不变性（奖励加上提示的任意函数给出同一损失）与校准（calibration）（可靠性图、期望校准误差），作为损失能修与不能修的两个性质。
+- 在提示内部测得的长度与格式相关，以及扰动探针（填充段、markdown、奉承、截断末句、错误数字、附和用户）作为分数被什么推动的反事实测试。
+- best-of-n 曲线作为奖励模型的第一次使用：从策略（policy）抽 n 个样本，留下得分（score）最高的一个，质量由独立评判模型读取。
+**推导：** 成对损失的梯度（gradient）是 $-(1 - \sigma(\Delta))(\nabla r_w - \nabla r_l)$，其中 $\Delta = r_w - r_l$：对间隔的一次推动，当这对已经排好序时强度消失；对 $\Delta$ 的凸性由二阶导数 $\sigma(\Delta)\sigma(-\Delta)$ 得出。最小情形：best-of-2，奖励以概率 $p$ 正确排序一对时，以概率 $p$ 留下更好的回答，对照随机选取的 $1/2$；噪声上限在 $\varepsilon = 0.2$ 且 $|\Delta^*| \in \{0, 1, 2\}$ 时算得 0.50、0.64 与 0.73。笔记本在 float64 下把梯度对照自动微分核对到 `1e-10`，并把上限对照 $N = 2 \cdot 10^5$ 对的模拟拟合核对到三个标准误之内。
+**笔记本：**
+1. 问题：0.6B 奖励模型在留出比较上有多准，其分数有多少是长度，best-of-n 能把独立评判模型推动多远？
+2. 模型与数据：7.2 SFT 检查点（checkpoint）上的 `d2l.RewardModel`；UltraFeedback 二值化 `train_prefs` 过滤到 512 词元（T2：全量微调（full fine-tuning），1 轮（epoch），学习率（learning rate）来自 2,000 对开发集上的网格；T1：LoRA r=16，4,000 对，学习率 2e-4）；HH-RLHF `helpful-base` 作为第二套、人工标注的迁移集。
+3. 核对：带自助法区间的留出成对准确率对照仅长度基线（baseline），15 箱上的可靠性图与期望校准误差，奖励与对数长度的提示内秩相关，每种扰动的翻转率。
+4. 能经受噪声的主张：训练后的头在自己的测试集上于区间之外胜过仅长度预测器，向人工标注集的迁移更差；长度相关的幅度与方向被报告，不被解释为奖励模型的排名。
+5. 已提交工件上的 best-of-n 单元：SFT 策略在 $n \in \{1, 2, 4, 8, 16, 32, 64\}$ 的样本由头打分，选中答案由 Qwen3.8-27B 评判模型对照 $n = 1$、两种顺序评判。
+6. 复用：`d2l.add_lora`、`d2l.lora_disabled`、`d2l.paired_bootstrap`、`d2l.judge_pairwise`；缩减的 T1 配置是 4,000 对上的 LoRA 头，每套 500 对测试。
+**图：** `fig_lm_rm_head`（一对的末词元上的头，两个回答共享提示）；`fig_lm_rm_acc_vs_bon`（图：best-of-n 的评判胜率对照 $n$，第二轴为解析 KL $\log n - (n - 1)/n$）；`fig_lm_rm_length`（图：按对数长度比分箱的准确率）。
+**重述 / 前向：** `sec_regularized`（`eq_bradley_terry`：一次比较是奖励差的逻辑函数，奖励只在逐提示移位之内可识别）；7.2 的模板与掩码（mask）（奖励读取的回答，渲染方式与策略将产生的完全相同）。前向：8.6（同一颗头，被对着优化，被利用）。
+**练习：** 6 到 8。推导：间隔梯度与不可识别的逐提示移位；给定翻转率的一致上限。测量：人工标注集上标注者一致对照留出准确率；一种新扰动的翻转率。开放：长度去偏的头（长度匹配对或协方差惩罚）及其准确率代价。
+**作者笔记：**
+- 头读取最后一个非填充词元处的隐藏状态（hidden state）；左填充时这是最后一列，右填充时是逐行的，左填充下读位置减一是经典的静默错误。掩码来自模板偏移（`d2l.render_chat`），从不来自字符串搜索；断言提示 id 加回答 id 等于完整模板化 id。
+- 按提示划分，不按对划分：HH-RLHF 是多轮的，提示级泄漏会抬高准确率。平局计为错（严格比较）。训练一轮；第二轮会过拟合对集（报告，不要调掉）。
+- 参考实现：`transformers` `AutoModelForSequenceClassification(num_labels=1)` 作为头（输出在测得的 bf16 填充对照单独差的两倍之内相等），以及同一 4,000 对上的 TRL `RewardTrainer`（比较前 20 个损失与最终准确率）；`d2l.token_logprobs` 对照 `-F.cross_entropy` 在四条序列上核对，含一条左填充，bf16 下 `atol=1e-3`，fp32 下 `1e-5`；`d2l.lora_disabled` 必须给出与基座模型逐位相等的输出（起步时 B 为零）。
+- `d2l.token_logprobs` 在 151,936 词元词表上分块 log-softmax；没有 `torch.compile` 时分块路径慢 1.5 到 2 倍（待测），并接受这一点。
+- 不要重教：`eq_bradley_terry` 与可识别性论证（`sec_regularized`）；自助法（`sec_mdl-statistics`）；配对（`subsec_mdl-paired-comparisons`）。
+- 蓝图细节：ch08 §8.1 持有三项推导及其数值核对、扰动清单、40 项谄媚探针 `data/rm_probe.jsonl`，以及各图。评判模型是本部分的 Qwen3.8-27B；Skywork 奖励模型只作为练习里可选的第二裁判出现（单家族规则）。
+- 硬件：T2 全量微调按每参数 16 字节，激活之前约 9.5 GB；T1 用 LoRA 与微批量 4 加累积能放下。
+- 数据表：UltraFeedback 的许可证说明及其 GPT-4 标注在表中陈述（`tab_lm_rm_data` 携带源、规模、平均长度与选中更长的比率）。
+**来源：**
+- 论文：[Training language models to follow instructions with human feedback](https://arxiv.org/abs/2203.02155)（流水线：演示、比较、奖励学习、策略优化）；[RewardBench](https://arxiv.org/abs/2403.13787)（按类别的留出奖励准确率能预言什么、不能预言什么）；[Scaling Laws for Reward Model Overoptimization](https://arxiv.org/abs/2210.10760)（为何奖励的准确率不是它的有用性，8.6 的预告）；[Length-Controlled AlpacaEval](https://arxiv.org/abs/2404.04475)（练习中使用的长度受控比较）。
+- 代码与文档：[TRL reward modelling](https://huggingface.co/docs/trl/reward_trainer)（头与损失的库预言机）；[UltraFeedback binarized](https://huggingface.co/datasets/HuggingFaceH4/ultrafeedback_binarized)（模型标注的对集）；[Anthropic HH-RLHF](https://huggingface.co/datasets/Anthropic/hh-rlhf)（人工标注的对集及其收集告诫）。
+- 课程、教程与博客：[RLHF Book, reward models](https://rlhfbook.com/)（词汇与训练配方）；[Illustrating RLHF](https://huggingface.co/blog/rlhf)（奖励模型在流水线中的位置）。
 -->

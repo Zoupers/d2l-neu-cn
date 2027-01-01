@@ -1,31 +1,29 @@
-# Interpretability Plumbing (build-only, unlisted)
+# 可解释性脚手架（仅构建，不列入目录）（Interpretability Plumbing (build-only, unlisted)）
 
 <!--
-This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
-rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
-scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
-`LIB_ONLY_FILES` (appended after the numbered chapters, not early: nothing
-uses these symbols at import time). It holds the library code that
-:numref:`sec_lm_interpretability` explains in a sentence and does not show:
-the argument checks of `d2l.intervene` (`_intervene_site`,
-`_intervene_args`); the range reads of parquet files on the Hub and the
-document walk that resolves each data subset once (`lm_hub_rows`,
-`lm_walk_docs`, `lm_round_robin`); the Universal Dependencies reader and the
-word-level features of the probe (`read_conllu`, `lm_word_features`,
-`type_tag_baseline`); the cluster bootstrap and its formatting
-(`cluster_resample`, `percentile_ci`, `fmt_ci`), the detection statistics of
-the label test (`detection_stats`) and the CSV and text forms of the
-patching tables (`long_csv`, `block_runs`); the regeneration bookkeeping
-(`lm_write_zip`, `cache_stream`, `lm_save_sae`, `lm_load_sae`); the stream
-and feature reads (`lm_stream`, `sae_fire_rate`, `sae_acts`); and the
-steering measurements (`char_fraction`, `lm_doc_ce`, `frontier_envelope`,
-`frontier_area`, `cost_of_half`). Every block is tagged `%%tab pytorch` and
-imports modules outside the library preamble inside its functions: a
-module-level import would join the `_preamble` shard and move the freshness
-fingerprint of every notebook in the book.
+本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为
+笔记本（notebook）来渲染或执行。`make lib`（`tools/build_lib.py`）
+只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由
+`LIB_ONLY_FILES` 把它排除在外（追加在编号章节之后，而不是更早：
+导入时没有任何东西用到这些符号）。它保存
+:numref:`sec_lm_interpretability` 用一句话解释、但并不展示的库代码：
+`d2l.intervene` 的参数检查（`_intervene_site`、
+`_intervene_args`）；Hub 上 parquet 文件的区间读取，以及把每个数据子集
+只解析一次的文档遍历（`lm_hub_rows`、`lm_walk_docs`、`lm_round_robin`）；
+Universal Dependencies 读取器与探针的词级特征
+（`read_conllu`、`lm_word_features`、`type_tag_baseline`）；聚类自助法（bootstrap）
+及其格式化（`cluster_resample`、`percentile_ci`、`fmt_ci`）、标签（label）检验的
+检测统计量（`detection_stats`），以及补丁（patching）表的 CSV 与文本形式
+（`long_csv`、`block_runs`）；重新生成的记账
+（`lm_write_zip`、`cache_stream`、`lm_save_sae`、`lm_load_sae`）；流与特征读取
+（`lm_stream`、`sae_fire_rate`、`sae_acts`）；以及转向（steering）测量
+（`char_fraction`、`lm_doc_ce`、`frontier_envelope`、`frontier_area`、
+`cost_of_half`）。每个代码块都标有 `%%tab pytorch`，并在函数内部导入
+库前言之外的模块：模块级导入会并入 `_preamble` 分片，并改变全书每一个
+笔记本的新鲜度指纹。
 -->
 
-<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
+<!-- 不渲染；它设置文档字符串的 “Defined in” 后缀。 -->
 :label:`sec_lm_interpretability`
 
 ```{.python .input #interpretability-lib-intervene}

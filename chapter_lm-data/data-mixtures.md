@@ -1,42 +1,14 @@
-# Data Mixtures
+# 数据混合（Data Mixtures）
 :label:`sec_lm_data_mixtures`
 
-<!-- For maintainers. Plan: docs/llm/language_models_part_plan.md, "3.4 Data
-Mixtures"; blueprint docs/llm/blueprints/ch03_data.md, section 3.4. Rights:
-the code pool (CodeParrot files under per-file licences) is built locally and
-never hosted; only its meta and per-file attribution are registered. Every
-prose sentence that quotes a T1 number says "at T1 scale" or names T1, and
-its paragraph carries the mark "campaign: lm-mix-runs-t2-v1", so the step
-that registers the T2 run set finds and rewrites it. -->
+<!-- 给维护者。计划：docs/llm/language_models_part_plan.md，“3.4 Data
+Mixtures”；蓝图 docs/llm/blueprints/ch03_data.md，第 3.4 节。权利：
+代码池（CodeParrot 文件，各带逐文件许可）在本地构建，从不托管；只登记其元数据与逐文件署名。每一句引用 T1 数字的正文都写“在 T1 规模”或点名 T1，且其所在段落带有标记 “campaign: lm-mix-runs-t2-v1”，以便登记 T2 运行集的那一步找到并改写它。 -->
 
-The previous three sections decided which documents to keep. A model is not
-trained on a set of documents, though, but on a stream of them, and someone
-has to decide how often each kind of text appears in that stream. Suppose we
-want the model of the next chapter to write prose, Python and the occasional
-proof. How much of its training budget should go to web pages, how much to
-code and how much to mathematics? Released models state their answers to the
-percent. By its dataset card, the pretraining mixture of Olmo 3 is 76% web
-text, 14% scientific PDFs, 7% code and 2.6% mathematical web pages
-:cite:`OLMo3.2025`. Nobody derives such numbers. They are hyperparameters,
-like a learning rate, with one difference that makes them expensive: every
-candidate needs a pretraining run of its own.
+前三节决定了保留哪些文档（document）。然而，模型（model）并不是在一组文档上训练（training）的，而是在它们的一条流（stream）上训练的，总得有人决定每一种文本在这条流里出现得多频繁。假定我们希望下一章的模型会写散文、Python，以及偶尔一段证明。它的训练预算里，多少该给网页，多少该给代码，多少该给数学？已发布的模型把答案报到百分位。按其数据集卡片（dataset card），Olmo 3 的预训练（pretraining）混合（mixture）是 76% 网页文本、14% 科学 PDF、7% 代码和 2.6% 数学网页
+:cite:`OLMo3.2025`。没有人推导出这样的数字。它们是超参数（hyperparameter），就像学习率（learning rate）一样，只有一处不同使它们昂贵：每一个候选（candidate）都需要一次自己的预训练运行。
 
-The way out is the one :numref:`sec_scaling-laws` took for model size and
-data: study small models and hope that they predict large ones. RegMix (Liu
-and colleagues, 2024) and the data mixing laws of Ye and colleagues (2024)
-make the hope into a method. Train many small *proxy* models on randomly
-chosen mixtures, fit a function from the mixture weights to the loss on each
-domain, and minimize that function. Two worries come with the method. A
-mixture that looks best after a short run might be overtaken later, its loss
-curve crossing that of another; and a mixture that suits a model of five
-million parameters might not suit one a hundred times larger. This section
-builds the method for three domains, web text, Python and mathematics. It
-measures the noise that any fitted function has to beat and compares the
-mixture it selects with uniform weights and with the weights of DoReMi, a
-method that optimizes a different objective. The first worry is put to the
-training runs, the second to a model four times larger. Temperature sampling across languages,
-the value of repeated data and annealing at the end of training come along
-the way, because each changes how a mixture should be read.
+出路就是 :numref:`sec_scaling-laws` 对模型规模与数据所走的那条：研究小模型，并希望它们能预测大模型。RegMix（Liu 及其同事，2024）以及 Ye 及其同事（2024）的数据混合定律（data mixing laws），把这一希望变成了一种方法。在随机选出的混合上训练许多小型*代理*（proxy）模型，拟合一个从混合权重（mixture weight）到每个域（domain）上损失（loss）的函数，再最小化该函数。这种方法带着两层担忧。短运行之后看起来最好的混合，稍后可能被超过，其损失曲线与另一条交叉；适合五百万参数（parameter）模型的混合，未必适合大一百倍的模型。本节为三个域——网页文本、Python 与数学——构建这一方法。它测量任何拟合函数都必须胜过的噪声（noise），并把选出的混合与均匀的域权重（domain weight）、以及 DoReMi 的权重相比较；DoReMi 优化的是另一个目标。第一层担忧交给训练运行，第二层交给一个大四倍的模型。跨语言的温度采样（temperature sampling）、重复（repetition）数据的价值，以及训练结束时的退火（annealing），都会顺路出现，因为它们各自改变应当如何解读一种混合。
 
 ```{.python .input #data-mixtures-imports}
 %%tab pytorch
@@ -47,6 +19,7 @@ from torch import nn
 from torch.nn import functional as F
 from d2l import torch as d2l
 ```
+
 
 ```{.python .input #data-mixtures-extras}
 %%tab pytorch
@@ -67,17 +40,8 @@ import yaml
 from scipy import optimize, spatial, stats
 ```
 
-Everything here is computed for three domains, `web`, `code` and `math`, and
-judged against two target distributions over them that are fixed in
-`MIX_TARGETS` before any run. `t_avg` weighs the domains equally. `t_dep`,
-$(0.7, 0.15, 0.15)$, stands for a deployment that reads mostly web text with
-some code and mathematics. It is an illustration, fixed in advance because a
-target chosen after the results can make almost any mixture look best. One
-launcher, `tools/run_mix_campaign.py`, makes all training runs of the section
-and stores them in a registered run set. A normal build reads that file and
-needs a GPU only for a short live check. Setting `D2L_RERUN=mix-t1` retrains all 65 runs on the
-GPUs named in `CUDA_VISIBLE_DEVICES`, which takes about twenty minutes on
-four RTX 4090s, and writes the result under a new name.
+
+这里的一切都针对三个域 `web`、`code` 与 `math` 计算，并对照它们之上、在任何运行之前就固定在 `MIX_TARGETS` 里的两个目标分布（target distribution）来评判。`t_avg` 给各域同等权重。`t_dep`，$(0.7, 0.15, 0.15)$，代表一种主要阅读网页文本、并带一些代码与数学的部署（deployment）。它只是一个示例，事先固定，因为在看到结果之后再选目标，几乎能让任何混合看起来最好。一个启动器（launcher）`tools/run_mix_campaign.py` 做出本节的全部训练运行，并把它们存进一个已登记的运行集（run set）。正常构建（normal build）读取该文件，只在一次短的现场检查（live check）时需要 GPU。设置 `D2L_RERUN=mix-t1` 会在 `CUDA_VISIBLE_DEVICES` 所点名的 GPU 上重训全部 65 次运行，在四块 RTX 4090 上大约二十分钟，并把结果写到一个新名字下。
 
 ```{.python .input #data-mixtures-config}
 %%tab pytorch
@@ -110,6 +74,7 @@ say(f'configuration {CONFIG}' + ('' if T2 else ' (the T2 campaign logs are '
     'not yet committed)'), '| regenerating:', ', '.join(sorted(RERUN))
     or 'none')
 ```
+
 
 ```{.python .input #data-mixtures-data-hub}
 %%tab pytorch
@@ -173,42 +138,15 @@ for name, keys in (('this section', MIX_KEYS), ('upstream', UPSTREAM)):
         ', '.join(k for k in keys if k not in d2l.DATA_HUB) or 'none')
 ```
 
-## Mixture Weights as Hyperparameters
+
+## 作为超参数的混合权重（Mixture Weights as Hyperparameters）
 :label:`subsec_lm_mix_weights`
 
-A *mixture* over $m$ domains is a vector of weights $\mathbf{w}$ on the
-simplex, $w_i \geq 0$ and $\sum_i w_i = 1$. Each training sequence is drawn
-from domain $i$ with probability $w_i$; our sampler allocates the sequences so
-that every domain stays within one sequence of its share at every step, which
-removes the sampling noise of the shares themselves. Write $b_i(\mathbf{w})$
-for the loss on held-out text of domain $i$ of a model trained on mixture
-$\mathbf{w}$. We will judge mixtures by two objectives: the average
-$\frac{1}{m}\sum_i b_i(\mathbf{w})$, which is the target-weighted loss
-$\sum_i t_i b_i(\mathbf{w})$ with $\mathbf{t}$ set to `t_avg`, and the same
-sum with $\mathbf{t}$ set to `t_dep`.
+$m$ 个域上的一个*混合*，是概率单纯形（probability simplex）上的权重向量 $\mathbf{w}$，$w_i \geq 0$ 且 $\sum_i w_i = 1$。每条训练序列（sequence）以概率 $w_i$ 从域 $i$ 抽取；我们的采样器（sampler）分配这些序列，使每个域在每一步都与其份额相差不超过一条序列，从而去掉份额本身的采样噪声。记 $b_i(\mathbf{w})$ 为在混合 $\mathbf{w}$ 上训练的模型、在域 $i$ 的留出（held-out）文本上的损失。我们将用两个目标来评判混合：平均 $\frac{1}{m}\sum_i b_i(\mathbf{w})$，也就是把 $\mathbf{t}$ 设为 `t_avg` 的目标加权损失 $\sum_i t_i b_i(\mathbf{w})$，以及把 $\mathbf{t}$ 设为 `t_dep` 的同一求和。
 
-The losses must be comparable across domains, and losses per token are not.
-A token of web prose stands for about 4.5 bytes of text under our tokenizer
-and a token of Python for about 2.4, so a model can have a lower loss per
-token on code and still predict code worse. We therefore report *bits per
-byte*, as in :numref:`subsec_lm_bpb`: the summed negative
-log-likelihood in nats, divided by $\ln 2$ times the number of UTF-8 bytes
-the scored tokens stand for (`bpb_from_nll`). Bits per byte do not depend on
-the tokenizer, so a gain measured in them is a gain in prediction and not in
-segmentation. To credit a difference in loss to the mixture, everything else
-must be held fixed: the tokenizer, the model, the number of training tokens,
-the learning-rate schedule and its peak, the evaluation sets and the seed
-that orders the data.
+损失必须能跨域比较，而按词元（token）计的损失并不能。在我们的分词器（tokenizer）下，一个网页散文词元大约代表 4.5 字节文本，一个 Python 词元大约代表 2.4 字节，因此一个模型可以在代码上有更低的每词元损失，却仍然把代码预测得更差。因此我们报告*每字节比特*（bits per byte），如 :numref:`subsec_lm_bpb`：以奈特（nat）计的负对数似然（negative log-likelihood）之和，除以 $\ln 2$ 乘以被计分词元所代表的 UTF-8 字节数（`bpb_from_nll`）。每字节比特不依赖于分词器，因此用它们测到的增益是预测上的增益，而不是切分（segmentation）上的增益。要把损失上的差别记到混合头上，其余一切都必须固定：分词器、模型、训练词元数、学习率调度（learning-rate schedule）及其峰值（peak）、评估集（evaluation set），以及给数据排序的随机种子（seed）。
 
-The study comes in two tiers of the same code, fixed in `MIX_CONFIGS` before
-any run. T1 trains proxies of 4.6 million parameters for $2^{24}$ tokens per
-run and fits on one consumer GPU. T2 trains proxies of 20.3 million
-parameters for $2^{27}$ tokens per run, eight times the tokens on a model four
-times larger, and is packaged as a campaign for a larger machine. Every
-number quoted in the text comes from the T1 runs, and each such sentence
-says so. A test of the T2 design at half its tokens, run on four RTX
-4090s, appears only in :numref:`subsec_lm_mix_transfer`, as a first look at
-a larger proxy. The full T2 campaign has not been run.
+这项研究用同一套代码的两档（tier），在任何运行之前固定在 `MIX_CONFIGS` 里。T1 训练 460 万参数的代理，每次运行 $2^{24}$ 个词元，并装得进一块消费级 GPU。T2 训练 2030 万参数的代理，每次运行 $2^{27}$ 个词元，在大四倍的模型上用八倍词元，并打包成给更大机器的一次实验活动（campaign）。正文引用的每一个数字都来自 T1 运行，每一句这样的话都会写明。T2 设计在一半词元上、于四块 RTX 4090 上跑过的一次测试，只出现在 :numref:`subsec_lm_mix_transfer`，作为对更大代理的第一眼。完整的 T2 实验活动尚未运行。
 <!-- campaign: lm-mix-runs-t2-v1 -->
 
 ```{.python .input #data-mixtures-configs}
@@ -267,14 +205,8 @@ MIX_CONFIGS = {  # the study's two tiers, fixed before any run
         compile=True, doremi=dict(eta=1.0, smooth=1e-3))}
 ```
 
-The web domain is FineWeb-Edu as released, the corpus whose recipe
-:numref:`sec_lm_quality_filtering` rebuilt. Its filter is the released
-classifier, trained on the labels of Llama-3-70B and cut at a rounded score of
-3, which keeps about twice as much text as the cut on Qwen3.8-27B's stricter
-scale in that section. The chapter splits
-it into 256 buckets by a hash of each document's id, so the bucket of a
-document depends on nothing but its id, and every section that uses the
-corpus agrees on which document lies where.
+
+网页域是按发布原样的 FineWeb-Edu，也就是 :numref:`sec_lm_quality_filtering` 重建了其配方（recipe）的那份语料（corpus）。它的过滤器（filter）是已发布的分类器（classifier），在 Llama-3-70B 的标签（label）上训练，并在四舍五入得分（score）3 处切开，留下的文本大约是该节里按 Qwen3.8-27B 更严尺度切开时的两倍。本章按每篇文档 id 的哈希（hash）把它分成 256 个桶（bucket），因此一篇文档落在哪个桶只取决于它的 id，使用该语料的每一节都对哪篇文档在哪里达成一致。
 
 ```{.python .input #data-mixtures-bucket-def}
 %%tab pytorch
@@ -293,22 +225,8 @@ FWEDU_BUCKETS = {  # bucket ranges of the chapter's FineWeb-Edu splits
     'train': range(9, 256)}     # the reference model's training shards
 ```
 
-The three pools follow. Web text comes from buckets 1 to 7, with bucket 8 as
-its validation set. Code is Python from CodeParrot's cleaned GitHub files,
-kept only where a file's own licence is permissive (MIT, Apache 2.0, BSD or
-ISC). These files carry individual licences, so the book hosts only their
-metadata and per-file attribution, and `tools/build_mix_pools.py` builds the
-pool on the reader's machine. Mathematics is FineMath at its highest quality
-level (4 and above), web pages about mathematics selected by a classifier
-much like that of :numref:`sec_lm_quality_filtering`. Every pool is
-tokenized with the reference tokenizer that :numref:`sec_lm_tokenizers`
-trains, and every pool holds at least one run's full budget of tokens, so
-even a run on a single domain reads each token once. Code is split into pool
-and validation by repository and path, FineWeb-Edu by document id, so forks
-and near-duplicates can land on both sides of the split; CodeParrot is
-deduplicated exactly but not fuzzily. At the model sizes of this section and
-a single epoch the effect is too small to matter, but a production pipeline
-would split after the near-duplicate stage of :numref:`sec_lm_dedup`.
+
+三个词元池（token pool）如下。网页文本来自桶 1 到 7，桶 8 作为其验证集（validation set）。代码是 CodeParrot 清理过的 GitHub Python 文件，只保留文件自身许可宽松的那些（MIT、Apache 2.0、BSD 或 ISC）。这些文件各带许可（licence），因此本书只托管它们的元数据（metadata）与逐文件署名（attribution），并由 `tools/build_mix_pools.py` 在读者的机器上构建该池。数学是 FineMath 的最高质量档（4 及以上），由一个很像 :numref:`sec_lm_quality_filtering` 的分类器选出的、关于数学的网页。每个池都用 :numref:`sec_lm_tokenizers` 所训练的参考分词器（reference tokenizer）来分词（tokenization），并且每个池至少持有一次运行的全部词元预算，因此即便只在单一域上的运行，每个词元也只读一次。代码按仓库与路径分成池与验证集，FineWeb-Edu 按文档 id 划分，因此分叉与近重复（near-duplicate）可能落到划分的两侧；CodeParrot 做了精确去重（deduplication），但没有做模糊去重。在本节的模型规模与单轮（epoch）下，这一效应小到可以不管，但生产流水线（pipeline）会在 :numref:`sec_lm_dedup` 的近重复阶段之后再划分。
 
 ```{.python .input #data-mixtures-pools}
 %%tab pytorch
@@ -348,20 +266,13 @@ say('bucket rule: the first 1,000 web documents of the pool lie in '
     'buckets 1-7, those of the validation set (up to 1,000) in bucket 8')
 ```
 
-Bytes per token differ by almost a factor of two between web text and code,
-which is why the losses below are always per byte. The pools also differ in
-documents: 20 million tokens are about 19,000 web pages, 12,000 mathematics
-pages or 4,800 Python files, so the same weight yields very different numbers
-of distinct documents in each domain.
 
-### Temperature Sampling and Repetition
+网页文本与代码之间，每词元字节数几乎相差一倍，因此下面的损失一律按字节计。各池在文档数上也不同：两千万词元大约是 19,000 个网页、12,000 个数学页或 4,800 个 Python 文件，因此同一权重在每个域里给出的互异文档数差别很大。
+
+### 温度采样与重复（Temperature Sampling and Repetition）
 :label:`subsec_lm_mix_temperature`
 
-Before training anything, it is worth asking what a mixture costs in data.
-When the sources differ greatly in size, as languages do, sampling in
-proportion to size starves the small ones, and sampling uniformly reads the
-small ones over and over. *Temperature sampling* interpolates between the
-two. Source $i$ with $n_i$ documents (or tokens) is sampled with probability
+在训练任何东西之前，值得先问一种混合在数据上要付出什么。当来源在规模上相差很大，就像语言那样，按规模成比例采样会饿死小来源，而均匀采样则会一遍又一遍地读小来源。*温度采样*在二者之间插值（interpolation）。有 $n_i$ 篇文档（或词元）的来源 $i$ 以如下概率被采样
 
 $$
 p_i = \frac{n_i^{\alpha}}{\sum_j n_j^{\alpha}},
@@ -370,33 +281,17 @@ e_i = \frac{p_i D}{n_i} = \frac{D\, n_i^{\alpha - 1}}{\sum_j n_j^{\alpha}},
 $$
 :eqlabel:`eq_lm_mix_epochs`
 
-where $D$ is the number drawn in all and $e_i$ the number of epochs of source
-$i$. At $\alpha = 1$ the sampling is proportional and every source is read
-equally often, $e_i = D / \sum_j n_j$. At $\alpha = 0$ it is uniform. For any
-$\alpha < 1$ the factor $n_i^{\alpha - 1}$ decreases with $n_i$, so the
-smallest sources are repeated most. Multilingual BERT sampled languages with
-$\alpha = 0.7$, and XLM-R and mT5 with $\alpha = 0.3$.
+其中 $D$ 是总共抽取的数目，$e_i$ 是来源 $i$ 的轮数。在 $\alpha = 1$ 时采样是成比例的，每个来源被读的次数相同，$e_i = D / \sum_j n_j$。在 $\alpha = 0$ 时是均匀的。对任何 $\alpha < 1$，因子 $n_i^{\alpha - 1}$ 随 $n_i$ 减小，因此最小的来源被重复得最多。多语言 BERT 以 $\alpha = 0.7$ 采样语言，XLM-R 与 mT5 以 $\alpha = 0.3$。
 
-Repeated tokens are worth less than fresh ones. Muennighoff and colleagues trained models on data
-repeated for many epochs and found that up to about four epochs
-of repetition change the loss little compared with fresh data, while beyond
-that the value of each further pass decays
-:cite:`Muennighoff.Rush.Barak.ea.2023`. They summarized the effect in an
-*effective* number of tokens. For $U$ unique tokens read for $E$ epochs, with
-$R = E - 1$ repetitions,
+重复的词元不如新鲜的词元值钱。Muennighoff 及其同事在重复许多轮的数据上训练模型，发现最多大约四轮的重复相对新鲜数据几乎不改变损失，而超过之后，每一遍的价值都会衰减
+:cite:`Muennighoff.Rush.Barak.ea.2023`。他们把这一效应用*有效*（effective）词元数来概括。对读了 $E$ 轮的 $U$ 个独特词元（unique token），重复次数 $R = E - 1$，
 
 $$
 D' = U + U R^* \bigl(1 - e^{-R/R^*}\bigr),
 $$
 :eqlabel:`eq_lm_mix_effective`
 
-with a fitted constant $R^* \approx 15.4$. For small $R$ the exponential is
-close to $1 - R/R^*$ and $D' \approx U(1 + R) = UE$: repeats count as fresh
-tokens. For $R \gg R^*$ the value saturates at $U(1 + R^*)$, and further
-epochs add nothing. The form is the integral of $dD'/dR = U e^{-R/R^*}$, an
-assumption that each repeat is worth a little less than the previous one; the
-paper fits it, it does not derive it. Three short functions implement these
-formulas and the sampler of random mixtures that the proxy runs will need.
+拟合常数（fitted constant）$R^* \approx 15.4$。对小的 $R$，指数接近 $1 - R/R^*$，且 $D' \approx U(1 + R) = UE$：重复按新鲜词元计数。对 $R \gg R^*$，价值饱和（saturation）在 $U(1 + R^*)$，再多的轮次什么也不增加。这一形式是 $dD'/dR = U e^{-R/R^*}$ 的积分（integral），即假定每一次重复都比前一次略不值钱；论文拟合了它，并没有推导它。三个短函数实现这些公式，以及代理运行（proxy run）将需要的随机混合采样器。
 
 ```{.python .input #data-mixtures-mix-defs}
 %%tab pytorch
@@ -436,13 +331,8 @@ def sample_mixtures(n, domains, concentration, seed, max_weight=0.9,
     return np.array(out)
 ```
 
-The first check uses three toy sources of 1,000, 100 and 10 documents, where
-:eqref:`eq_lm_mix_epochs` can be compared with a simulated sampler. Then we
-apply the formula to ten real languages: the nine FineWeb-2 languages that
-:numref:`sec_lm_tokenizers` uses, with document counts read from the dataset
-on 2026-10-28, and English from FineWeb, the English corpus that FineWeb-2
-extends, read on 2026-11-16. The budget is $10^{10}$ documents, about a third
-of all ten together.
+
+第一次检查用三个玩具来源，分别有 1,000、100 和 10 篇文档，那里可以把 :eqref:`eq_lm_mix_epochs` 与一个模拟采样器相比较。然后我们把公式用到十种真实语言上：:numref:`sec_lm_tokenizers` 所用的九种 FineWeb-2 语言，文档计数于 2026-10-28 从数据集读出，以及来自 FineWeb 的英语——FineWeb-2 所扩展的英语语料——于 2026-11-16 读出。预算是 $10^{10}$ 篇文档，大约是十种加在一起的三分之一。
 
 ```{.python .input #data-mixtures-temperature}
 %%tab pytorch
@@ -484,19 +374,10 @@ legend = d2l.plt.gca().legend(list(FW_ROWS), loc='center left',
                               bbox_to_anchor=(1, 0.5))
 ```
 
-The formula and the simulation agree, and the smallest toy source is read
-about 1,400 times. The real languages show the same effect at scale. In
-proportion to size, English takes 92% of the samples and every language is
-read a third of a time. At $\alpha = 0.3$ English falls to about a third,
-Swahili, with 1.2 million documents, rises from 0.004% to 1.7% of the
-samples, and is read 143 times. Five of the ten languages pass four epochs
-at $\alpha = 0.3$; at $\alpha = 0.7$ only Swahili does. Temperature sampling
-does not create data. It decides how often the small languages are repeated,
-and the next cell says what such repetition is worth.
 
-For the effective-data law we take $U = 10^9$ unique tokens and evaluate four
-epochs, the saturation, and the point at which counting repeats as fresh
-tokens overstates their value by 10%.
+公式与模拟相符，最小的玩具来源被读了大约 1,400 次。真实语言在规模上显示出同样的效应。按规模成比例时，英语拿走 92% 的样本，每种语言都被读三分之一遍。在 $\alpha = 0.3$ 时英语降到大约三分之一，有 120 万篇文档的斯瓦希里语从样本的 0.004% 升到 1.7%，并被读 143 次。十种语言里有五种在 $\alpha = 0.3$ 时超过四轮；在 $\alpha = 0.7$ 时只有斯瓦希里语如此。温度采样并不创造数据。它决定小语言被重复得多频繁，下一格说明这样的重复值多少。
+
+对有效数据定律（effective-data law），我们取 $U = 10^9$ 个独特词元，并评估四轮、饱和，以及把重复按新鲜词元计数会把其价值高估 10% 的那一点。
 
 ```{.python .input #data-mixtures-repetition}
 %%tab pytorch
@@ -511,47 +392,18 @@ say(f"D'(4 epochs) / (4U) = {four:.3f}; D'(R = 1000) / (U (1 + R*)) = "
     f'(R = {E_10 - 1:.2f})')
 ```
 
-Four epochs keep about 93% of their nominal value, and the simple product
-$UE$ is off by 10% only at about 4.8 epochs, which is why "up to four epochs
-is almost free" is a fair summary of the law. The saturation is severe,
-though. Swahili read 143 times is worth $U(1 + 15.4)$, about 11% of what 143
-fresh copies would be, so temperature sampling at $\alpha = 0.3$ spends most
-of Swahili's share on tokens that teach almost nothing. UniMax (Chung and
-colleagues, 2023) draws the consequence and caps the epochs of each language
-instead of choosing a temperature. In our three domains no pool is ever read
-more than once, by construction, so repetition plays no part in the
-experiments below; it returns in :numref:`sec_lm_synthetic_data`, where
-rephrasing a small source is a way to make unique tokens out of repeated
-ones.
 
-## Proxy Runs and Regression
+四轮保住其名义价值的大约 93%，简单乘积 $UE$ 只在大约 4.8 轮时才偏差 10%，因此“最多四轮几乎免费”是对该定律的公允概括。不过饱和是严重的。被读 143 次的斯瓦希里语值 $U(1 + 15.4)$，大约是 143 份新鲜副本的 11%，因此 $\alpha = 0.3$ 的温度采样把斯瓦希里语份额的大部分花在几乎教不了什么的词元上。UniMax（Chung 及其同事，2023）据此得出结论，改为给每种语言的轮数设上限，而不是选择一个温度。在我们的三个域里，按构造没有任何池被读超过一次，因此重复在下面的实验里不起作用；它在 :numref:`sec_lm_synthetic_data` 回来，那里改写一个小来源，是从重复词元做出独特词元的一种办法。
+
+## 代理运行与回归（Proxy Runs and Regression）
 :label:`subsec_lm_mix_regmix`
 
-RegMix turns the choice of weights into a regression problem in five steps.
-Draw many mixtures at random from the simplex. Train a small proxy model on
-each, with everything else held fixed. Measure the loss of each proxy on each
-domain. Fit a function from the weights to these losses. Minimize the fitted
-target loss and train the minimizing mixture. RegMix fitted gradient-boosted
-trees to 512 proxies of one million parameters, then trained a model of one
-billion parameters, a thousand times larger, on the chosen mixture. Our
-version is much smaller, and checks each step against the noise of the
-proxies themselves.
+RegMix 用五步把权重的选择变成一个回归（regression）问题。从单纯形上随机抽取许多混合。在每一种上训练一个小型代理模型（proxy model），其余一切固定。测量每个代理在每个域上的损失。拟合一个从权重到这些损失的函数。最小化拟合出的目标损失，并训练那个最小化的混合。RegMix 把梯度提升（gradient boosting）树拟合到 512 个一百万参数的代理上，然后在选出的混合上训练一个十亿参数、大一千倍的模型。我们的版本小得多，并用代理自身的噪声核验每一步。
 
-### The Proxy Model
+### 代理模型（The Proxy Model）
 :label:`subsec_lm_mix_proxy`
 
-A proxy is the book's `d2l.GPT` with the reference tokenizer's vocabulary of
-32,768, trained by AdamW with a warmup and a decaying learning rate as in
-:numref:`sec_scheduler`. `train_proxy_lm` takes the pools, the weights and a
-token budget, and its data stream depends only on the triple (seed, weights,
-tokens). The pools are cut into windows of `seq_len + 1` tokens, each domain's
-windows are read in a fresh random order per epoch, and the allocation of
-sequences to domains follows the weights as above. A list of `stages` switches
-to other weights at given fractions of the run, which is how the annealed arm
-below is trained. Losses come back as summed negative log-likelihoods and
-byte counts per domain, so they convert to bits per byte with
-`bpb_from_nll`, and the function refuses a budget that would read any pool
-more than `max_epochs` times instead of silently repeating tokens.
+代理是本书的 `d2l.GPT`，词表（vocabulary）为参考分词器的 32,768，由 AdamW 训练，带预热（warmup）与衰减的学习率，如 :numref:`sec_scheduler`。`train_proxy_lm` 接收池、权重与词元预算，其数据流只依赖于三元组（随机种子、权重、词元）。池被切成 `seq_len + 1` 个词元的窗口（window），每个域的窗口在每一轮按新的随机顺序读取，序列到域的分配按上面的权重进行。一份 `stages` 列表在运行的给定分数处切换到其他权重，下面的退火实验臂（arm）就是这样训练的。损失以每个域的负对数似然之和与字节计数返回，因此可用 `bpb_from_nll` 换成每字节比特；若某个预算会把任何一个池读超过 `max_epochs` 次，该函数会拒绝，而不是悄悄重复词元。
 
 ```{.python .input #data-mixtures-proxy-defs}
 %%tab pytorch
@@ -637,14 +489,8 @@ def train_proxy_lm(pools, weights, tokens, cfg, seed=0, eval_sets=None,
     return out
 ```
 
-Before any GPU run, four properties are checked on the CPU in 32-bit floating
-point with a two-block model of width 32. The stream must be a function of
-(seed, weights, tokens). The allocation must keep every domain within one
-sequence of its share. A model that gives every token probability $1/32{,}768$
-scores exactly 15 bits per token, so its bits per byte must be 15 divided by
-the bytes per token. And the parameter counts of both tiers must match the
-arithmetic of :numref:`sec_scaling-laws`, $V d + 12 L d^2$ for vocabulary $V$,
-width $d$ and $L$ blocks.
+
+在任何 GPU 运行之前，四条性质在 CPU 上以 32 位浮点（32-bit float）、用宽度 32 的两块模型来检查。数据流必须是（随机种子、权重、词元）的函数。分配必须让每个域与其份额相差不超过一条序列。一个给每个词元概率 $1/32{,}768$ 的模型，恰好得每词元 15 比特，因此其每字节比特必须是 15 除以每词元字节数。两档的参数计数必须符合 :numref:`sec_scaling-laws` 的算术，$V d + 12 L d^2$，其中词表 $V$、宽度 $d$、$L$ 个块。
 
 ```{.python .input #data-mixtures-proxy-checks}
 %%tab pytorch
@@ -690,32 +536,13 @@ TIER = (f'{CONFIG.upper()}: {N[CONFIG] / 1e6:.1f}M-parameter proxies, '
 say('this page reads', TIER)
 ```
 
-All four hold. The parameter counts say something about the proxies
-themselves: nine tenths of the T1 proxy, 4.2 of its 4.6 million parameters,
-is the embedding table, and its two transformer blocks hold about 400,000.
-The T2 proxy is half embedding. A T1 proxy is close to a model of which token
-follows which, with a little context on top, and what it prefers is evidence
-about mixtures only for models that learn the same things first. We will
-return to this when we ask what transfers.
 
-### The Run Design
+四条都成立。参数计数也说明了代理自身的一些事：T1 代理的十分之九，其 460 万参数中的 420 万，是嵌入（embedding）表，它的两个 Transformer 块（Transformer block）大约持有 400,000。T2 代理有一半是嵌入。一个 T1 代理接近于一个“哪个词元跟在哪个词元后面”的模型，上面再加一点上下文（context），它所偏好的东西，只对那些先学会同样事情的模型，才构成关于混合的证据。当我们追问什么能够迁移（transfer）时，会回到这一点。
+
+### 运行设计（The Run Design）
 :label:`subsec_lm_mix_design`
 
-The design draws the training mixtures from two Dirichlet distributions: six
-with concentration 1, uniform on the simplex, and six with concentration 0.3,
-which puts most of its mass near the edges where one weight is small. Three
-fixed mixtures near the corners, $(0.8, 0.1, 0.1)$ and its permutations, are
-added. Without them no training mixture would put more than about two thirds
-on web text, and `t_dep`'s region would be reached only by extrapolation; a
-design sampled only from the interior of the simplex cannot say much about
-its edges. Four held-out mixtures are drawn from Dirichlet(1) with another
-seed and never used for fitting. The rest of the runs measure the noise,
-the arms and two checks. There are three seeds of each pure-domain run, four
-more seeds of the uniform mixture on the schedule of the training runs, and
-three seeds each for the arms of :numref:`subsec_lm_mix_choose` and the
-annealing arms of :numref:`subsec_lm_mix_anneal`. The checks train three
-mixtures at half the chosen learning rate and the uniform mixture on two
-schedules at four times the tokens. No weight exceeds 0.9.
+该设计从两个 Dirichlet 分布抽取训练混合：六个浓度（concentration）1，在单纯形上均匀；六个浓度 0.3，把大部分质量放在某一权重很小的边附近。再加入三个靠近角点（corner）的固定混合，$(0.8, 0.1, 0.1)$ 及其置换（permutation）。没有它们，没有任何训练混合会把超过大约三分之二放在网页文本上，`t_dep` 的区域只能靠外推（extrapolation）到达；只从单纯形内部采样的设计，对其边缘说不了多少。四个留出混合用另一个随机种子从 Dirichlet(1) 抽取，从不用于拟合。其余运行测量噪声、实验臂与两项检查。每个纯域运行有三个随机种子，训练运行调度上的均匀混合再加四个随机种子，:numref:`subsec_lm_mix_choose` 的实验臂与 :numref:`subsec_lm_mix_anneal` 的退火实验臂各三个随机种子。检查在所选学习率的一半上训练三种混合，并在四倍词元上用两种调度训练均匀混合。没有任何权重超过 0.9。
 
 ```{.python .input #data-mixtures-design}
 %%tab pytorch
@@ -738,22 +565,10 @@ arms = collections.Counter(s['arm'] for s in SPECS)
 say(f'{len(SPECS)} runs: ' + ', '.join(f'{n} {a}' for a, n in arms.items()))
 ```
 
-The two held-out draws `held 0` and `held 1` came out almost equal by chance,
-both with about 5% code, so the four held-out mixtures cover three distinct
-points; any rank statistic over them is a description, not a test.
 
-One regeneration writes the whole run set. The launcher first chooses the
-peak learning rate on the uniform mixture from four values at half the run's
-tokens. It then trains the runs in dependency order on all visible GPUs, fits
-the regression and chooses the selected mixture by code, trains DoReMi's
-weights, and finally the arms that need them. The registered run set is the
-second version of the design. It keeps the 38 runs of the first version that
-the second still contains, unchanged, and adds the 27 runs of the extra seeds,
-the annealing arms and the checks, trained afterwards with the same code on
-the same cards; a launcher pointed at a directory of finished runs trains
-only the missing ones. A normal build reads the registered result, and the
-cell asserts that it is the design above, trained on these pools with this
-tokenizer.
+两次留出抽取 `held 0` 与 `held 1` 碰巧几乎相等，都大约有 5% 代码，因此四个留出混合覆盖三个不同的点；其上的任何秩统计量（rank statistic）都是描述，而不是检验。
+
+一次重新生成写出整个运行集。启动器先在均匀混合上、用运行词元的一半，从四个值里选出峰值学习率（peak learning rate）。然后它在所有可见 GPU 上按依赖顺序训练这些运行，拟合回归并用代码选出选定混合，训练 DoReMi 的权重，最后训练需要它们的实验臂。已登记的运行集是该设计的第二版。它原样保留第一版中第二版仍包含的 38 次运行，并加上额外随机种子、退火实验臂与检查的 27 次运行，事后用同一套代码在同一批卡上训练；指向已完成运行目录的启动器只训练缺失的那些。正常构建读取已登记的结果，该格断言它就是上面的设计，在这些池上用这个分词器训练。
 
 ```{.python .input #data-mixtures-regen}
 %%tab pytorch
@@ -804,17 +619,11 @@ say(TAG, f'{len(REC)} runs from {os.path.basename(RUNS_PATH)}; peak '
                              RUNS['lr_choice']['mean_bpb'].items()) + ')')
 ```
 
-At T1 scale the learning-rate choice is clear and interior: a peak of
-$2 \times 10^{-3}$ beats its neighbours $10^{-3}$ and $4 \times 10^{-3}$ by
-0.2 and 0.09 bits per byte on the uniform mixture. It is chosen once and used
-for every run. Tuning it per mixture would be tempting, since each mixture
-has its own best rate, but then a difference in loss would credit the mixture
-with what the rate did.
+
+在 T1 规模，学习率的选择清楚且落在内部：峰值 $2 \times 10^{-3}$ 在均匀混合上分别以 0.2 与 0.09 每字节比特胜过邻居 $10^{-3}$ 与 $4 \times 10^{-3}$。它只选一次，并用于每一次运行。按混合去调它会很诱人，因为每种混合有自己的最佳速率，但那样一来，损失上的差别就会把速率所做的事记到混合头上。
 <!-- campaign: lm-mix-runs-t2-v1 -->
 
-The registered file could, in principle, be anything. The next cell retrains
-the first sixteen steps of the pure-web run on this machine and compares its
-losses with the logged ones.
+已登记的文件原则上可以是任何东西。下一格在这台机器上重训纯网页运行的前十六步，并把它的损失与记录下来的相比较。
 
 ```{.python .input #data-mixtures-live-check}
 %%tab pytorch
@@ -833,12 +642,8 @@ else:
         'the regeneration above trained the same run')
 ```
 
-The same regeneration also ran a short smoke test of the T2 configuration on
-one RTX 4090: 100 steps with and without `torch.compile`, a checkpoint, a
-killed process and a resume. It measures what the T2 campaign will cost.
-*Model FLOP utilization* (MFU) is the share of the card's peak arithmetic
-rate that the training step achieves, counting $6ND$ FLOP for $N$
-parameters and $D$ tokens as in :numref:`sec_scaling-laws`.
+
+同一次重新生成还在一块 RTX 4090 上对 T2 配置跑了一次短的冒烟测试（smoke test）：有无 `torch.compile` 的 100 步、一次检查点（checkpoint）、一次被杀掉的进程以及一次恢复（resume）。它测量 T2 实验活动将花费什么。*模型浮点运算利用率*（model FLOP utilization, MFU）是训练步达到的、占该卡峰值算术速率的份额，按 :numref:`sec_scaling-laws` 对 $N$ 个参数与 $D$ 个词元计 $6ND$ 次浮点运算（FLOP）。
 
 ```{.python .input #data-mixtures-smoke}
 %%tab pytorch
@@ -860,24 +665,10 @@ else:
     assert SMOKE['resume_bf16_ok']  # 0.01 nats, deterministic kernels
 ```
 
-The T2 proxy reaches about 30% MFU when compiled, peaks at 8.4 GiB, and
-resumes from a checkpoint without any difference in loss. Two fresh runs of
-the same 100 steps differ by up to 0.03 nats, because the fastest bf16
-kernels on this card do not add in a fixed order; regenerated runs are
-therefore close to the registered ones, not identical. The whole T2 design,
-49 runs and about $10^{18}$ FLOP, comes to about 3 A100-hours at the measured
-utilization, or a little over five hours on one RTX 4090.
 
-Now the first worry of the opening. If the ranking of mixtures changed during
-training, a short run could not be trusted to choose. For each of the 105
-pairs of training mixtures we compare their `t_dep` bits per byte at a quarter
-of the run and at its end. A pair counts as crossing only if both gaps
-exceed the noise of a difference between two runs, $2\sqrt{2}$ seed standard
-deviations. The training runs share one data-order seed, so this bound is
-conservative. The cell plots the pair with the largest crossing, or, if none
-qualifies, the pair with the largest early gap. It then prints the bits per
-byte of the three pure-domain proxies on every domain, and the losses of the
-uniform mixture per token and per byte.
+T2 代理在编译（compile）后达到大约 30% MFU，峰值 8.4 GiB，并从检查点恢复而损失没有任何差别。同一 100 步的两次新鲜运行最多相差 0.03 奈特，因为这块卡上最快的 bf16 计算核（kernel）并不按固定顺序相加；因此重新生成的运行接近已登记的那些，而不是完全相同。整个 T2 设计，49 次运行、大约 $10^{18}$ 次浮点运算，在测得的利用率下大约合 3 个 A100 小时，或在一块 RTX 4090 上略多于五个小时。
+
+现在回到开篇的第一层担忧。若混合的排名在训练中改变，就不能信任短运行来做选择。对 105 对训练混合中的每一对，我们比较它们在运行四分之一处与结束时的 `t_dep` 每字节比特。只有当两处差距都超过两次运行之差的噪声，即 $2\sqrt{2}$ 个随机种子标准差（standard deviation）时，一对才算交叉。训练运行共享同一个数据顺序（data order）随机种子，因此这一界是保守的。该格画出交叉最大的那一对，若没有一对合格，则画出早期差距最大的那一对。然后它打印三个纯域代理在每个域上的每字节比特，以及均匀混合按词元与按字节的损失。
 
 ```{.python .input #data-mixtures-opening-plot}
 %%tab pytorch
@@ -932,52 +723,23 @@ say(pd.DataFrame({d: dict(
     bits_per_byte=u[d]['bpb']) for d in DOMAINS}).round(3).to_string())
 ```
 
-At T1 scale the worry does not materialize: about one pair in ten swaps
-places between a quarter of the run and its end, and none by more than the
-noise. The plotted pair is 0.15 bits per byte apart at both points. Early
-rankings predict late ones here, which is what makes proxy runs usable at
-all; it does not yet say that small models predict large ones.
 
-The pure-domain matrix shows why mixing is a real choice. At T1 scale each
-proxy is best on its own domain, and the costs off the diagonal are large and
-asymmetric. The web proxy scores 5.2 bits per byte on Python and the code
-proxy 2.6 on web text, while the mathematics proxy reaches 2.15 on web text,
-much nearer the web proxy's 2.05. FineMath is a collection of web pages
-written in English prose about mathematics, so much of what it teaches
-carries over to web text. The last table makes the earlier warning concrete. Per token, code
-looks like the easiest domain, 5.1 bits against 8.7 for web text; per byte it
-is the harder one, 2.1 against 1.9, because a token of Python stands for less
-text.
+在 T1 规模，这一担忧并未出现：大约十对里有一对在运行四分之一处与结束时交换位置，没有一对超过噪声。所画的那一对在两点都相差 0.15 每字节比特。这里早期排名预测晚期排名，这正是代理运行之所以可用；它还没有说小模型能预测大模型。
+
+纯域矩阵说明混合为何是真正的选择。在 T1 规模，每个代理在自己的域上最好，对角线之外的代价又大又不对称。网页代理在 Python 上得 5.2 每字节比特，代码代理在网页文本上得 2.6，而数学代理在网页文本上达到 2.15，远更接近网页代理的 2.05。FineMath 是一组用英语散文写数学的网页，因此它所教的许多东西能带到网页文本上。最后一张表把先前的警告落到实处。按词元，代码看起来是最容易的域，5.1 比特对网页文本的 8.7；按字节它更难，2.1 对 1.9，因为一个 Python 词元代表更少的文本。
 <!-- campaign: lm-mix-runs-t2-v1 -->
 
-### Regression and Its Noise Floor
+### 回归及其噪声底（Regression and Its Noise Floor）
 :label:`subsec_lm_mix_floor`
 
-Three regressions map the weights to the per-domain bits per byte. *Ridge*
-regression is linear in the weights. Since the three weights sum to one, the
-three of them and an intercept are collinear, so ridge uses two free weights
-and an intercept. *Gradient boosting*, an ensemble of shallow trees, is
-RegMix's learner. The third is the *exponential mixing law* of Ye and
-colleagues, one curve per domain $i$:
+三种回归把权重映射到按域的每字节比特。*岭回归*（ridge regression）对权重是线性的。由于三个权重之和为一，它们三个与一个截距（intercept）共线，因此岭回归使用两个自由权重与一个截距。*梯度提升*，浅树的集成（ensemble），是 RegMix 的学习器（learner）。第三种是 Ye 及其同事的*指数混合定律*（exponential mixing law），每个域 $i$ 一条曲线：
 
 $$
 b_i(\mathbf{w}) = c_i + k_i \exp\Bigl(\sum_j t_{ij} w_j\Bigr),
 $$
 :eqlabel:`eq_lm_mix_law`
 
-with five parameters per domain, fitted by least squares
-from several random starts. A negative $t_{ii}$ lets the loss on domain $i$
-fall as its own weight rises and level off at $c_i$; the cross terms
-$t_{ij}$ say how much the other domains help or hurt. `choose_mixture`
-minimizes a fitted target loss over 5,000 random mixtures, polishes the best
-one by Nelder-Mead with the weights written as a softmax, and stays inside the
-convex hull of the training mixtures, where the regression was fitted. The
-mixing law was fixed as the selecting regression before any run, for a reason
-that has nothing to do with accuracy. A model linear in $\mathbf{w}$, like
-ridge, predicts a target loss that is linear in $\mathbf{w}$, and a linear
-function on a polytope has its minimum at a vertex. Ridge can only ever
-choose a corner of the region it is given. The law's exponentials can place
-the optimum inside.
+每个域五个参数，从若干随机起点用最小二乘（least squares）拟合。负的 $t_{ii}$ 让域 $i$ 上的损失随其自身权重上升而下降，并在 $c_i$ 处走平；交叉项（cross term）$t_{ij}$ 说明其他域帮了多少或伤了多少。`choose_mixture` 在 5,000 个随机混合上最小化拟合出的目标损失，用 Nelder-Mead 把最好的一个打磨，权重写成 softmax，并停留在训练混合的凸包（convex hull）之内，也就是回归被拟合的地方。混合定律（mixing law）在任何运行之前就被固定为做选择的回归，理由与准确率（accuracy）无关。像岭回归这样对 $\mathbf{w}$ 线性的模型，预测出的目标损失也对 $\mathbf{w}$ 线性，而多面体（polytope）上的线性函数在顶点（vertex）取到最小值。岭回归永远只能选择所给区域的一个角点。该定律的指数可以把最优放在内部。
 
 ```{.python .input #data-mixtures-reg-defs}
 %%tab pytorch
@@ -1061,18 +823,8 @@ def choose_mixture(f, target, n_grid=5000, seed=0, max_weight=0.9,
     return G[vals.argmin()], float(vals.min())
 ```
 
-How well can any regression do? Each measured loss carries noise of standard
-deviation $\sigma$ from the data order, and the held-out loss we compare a
-prediction with is just as noisy. No predictor, however good, can therefore
-reach a root-mean-square error below $\sigma$ against a held-out run. A
-fitted predictor also carries the noise of the runs it was fitted to. Take a
-model linear in $p$ parameters, fitted by least squares to $n$ runs with
-design matrix $\mathbf{X}$. Its prediction at a new point $\mathbf{x}$ is
-$\hat y = \mathbf{x}^\top \hat{\boldsymbol\beta}$ with
-$\hat{\boldsymbol\beta} - \boldsymbol\beta = (\mathbf{X}^\top
-\mathbf{X})^{-1} \mathbf{X}^\top \boldsymbol\epsilon$, and the new
-observation is $y = \mathbf{x}^\top \boldsymbol\beta + \epsilon'$ with
-independent noise. The two error terms are independent, so
+
+任何回归能做到多好？每一个测得的损失都带着来自数据顺序、标准差为 $\sigma$ 的噪声，我们用来对照预测的留出损失也同样嘈杂。因此无论预测器（predictor）多好，相对一次留出运行，都不能达到低于 $\sigma$ 的均方根误差（root-mean-square error）。拟合出的预测器还带着它所拟合的那些运行的噪声。取一个对 $p$ 个参数线性的模型，用最小二乘拟合到 $n$ 次运行，设计矩阵（design matrix）为 $\mathbf{X}$。它在新点 $\mathbf{x}$ 的预测是 $\hat y = \mathbf{x}^\top \hat{\boldsymbol\beta}$，且 $\hat{\boldsymbol\beta} - \boldsymbol\beta = (\mathbf{X}^\top \mathbf{X})^{-1} \mathbf{X}^\top \boldsymbol\epsilon$，新观测是 $y = \mathbf{x}^\top \boldsymbol\beta + \epsilon'$，噪声独立。两项误差独立，因此
 
 $$
 \mathbb{E}\bigl[(\hat y - y)^2\bigr]
@@ -1084,31 +836,9 @@ $$
 $$
 :eqlabel:`eq_lm_mix_floor`
 
-The second identity is the trace of the hat matrix
-$\mathbf{X}(\mathbf{X}^\top \mathbf{X})^{-1}\mathbf{X}^\top$, which is $p$.
-A correctly specified least-squares model with $p$ parameters therefore
-reaches a root-mean-square error of $\sigma\sqrt{1 + p/n}$ on average over
-the design points. We call this level, with the $p = 3$ of a model linear in
-two free weights and an intercept, the *noise floor*. It is a yardstick, not
-a bound. The bound is $\sigma$, and a correct model with fewer fitted
-parameters comes closer to it; the mixing law has five parameters per domain
-and gradient boosting many more. A regression far above the floor is wrong
-about the shape of the function. The cell checks :eqref:`eq_lm_mix_floor` by
-simulation, estimates $\sigma$ from the four extra seeds of the uniform
-mixture on the training runs' schedule, fits the three regressions on the
-training runs and judges them only on the held-out ones.
+第二个恒等式是帽矩阵（hat matrix）$\mathbf{X}(\mathbf{X}^\top \mathbf{X})^{-1}\mathbf{X}^\top$ 的迹（trace），等于 $p$。因此一个设定正确、有 $p$ 个参数的最小二乘模型，在设计点上平均达到均方根误差 $\sigma\sqrt{1 + p/n}$。我们把这一水平，连同对两个自由权重与一个截距线性的模型的 $p = 3$，称为*噪声底*（noise floor）。它是一把尺子，不是一条界。界是 $\sigma$，拟合参数更少的正确模型更接近它；混合定律每个域有五个参数，梯度提升更多。远高于噪声底的回归，是对函数形状搞错了。该格用模拟核验 :eqref:`eq_lm_mix_floor`，从训练运行调度上均匀混合的四个额外随机种子估计 $\sigma$，在训练运行上拟合三种回归，并只在留出运行上评判它们。
 
-Two design facts qualify the comparison. Every training and held-out run uses
-the same data-order seed, so part of the noise is shared and the floor
-estimated from independent seeds is an upper bound on the noise the held-out
-errors face. And the same validation sets choose the learning rate, fit the
-regression and score the held-out mixtures: "held out" means held-out
-mixtures, not held-out text. Those choices have few degrees of freedom, a
-learning rate and two free weights, so the bias they introduce is small, but
-it is not zero. Panel (a) of the figure plots predicted against measured bits
-per byte for each domain with the identity line and a band of two floors;
-panel (b) places every run on the simplex, coloured by its `t_dep` loss, with
-the selected mixture as a star.
+有两项设计事实限定这一比较。每一次训练与留出运行都使用同一个数据顺序随机种子，因此一部分噪声是共享的，从独立随机种子估出的噪声底，是留出误差所面对噪声的上界（upper bound）。同一套验证集选择学习率、拟合回归并给留出混合打分：“留出”指的是留出混合，而不是留出文本。这些选择的自由度（degrees of freedom）很少，一个学习率与两个自由权重，因此它们引入的偏差（bias）很小，但不是零。图的面板 (a) 对每个域画出预测对测得的每字节比特，带恒等线（identity line）与两倍噪声底的带；面板 (b) 把每一次运行放在单纯形上，按其 `t_dep` 损失着色，选定混合为一颗星。
 
 ```{.python .input #data-mixtures-regression}
 %%tab pytorch
@@ -1196,34 +926,14 @@ bar = fig.colorbar(dots, ax=ax2, label='t_dep bits per byte', shrink=0.8)
 fig.tight_layout()
 ```
 
-The simulation matches the formula to within a few tenths of a percent. On
-the real runs, at T1 scale, the floor is about 0.01 bits per byte. Its
-$\sigma$ rests on four runs, so it is known only roughly: the 95% interval,
-which counts the seeds and not the three correlated domains of each run as
-the independent measurements, runs from about 0.006 to 0.04. Over the three
-domains no regression reaches the floor, and on code none comes near it;
-only on web text, where every loss is close to every other, do the mixing
-law and gradient boosting fall below it. Gradient boosting comes closest with a held-out error of about
-0.03, ridge has about 0.06, and the mixing law about 0.07. The law's error is
-almost all in one domain: on web text it predicts to a few thousandths, on
-code it misses by about 0.12. Code's loss falls steeply as its weight rises
-from zero, the web proxy scores 5.2 bits per byte on Python, and two of the
-held-out mixtures sit at 5% code, the region where a single exponential
-has the hardest time following it. The method's limit at this scale is therefore the shape of
-the law, not the number of runs, since more runs lower the floor but not the
-bias. A good fit to the training mixtures would have said nothing about
-this: the law has five parameters per domain for fifteen training runs,
-and gradient boosting can match its training points almost exactly.
+
+模拟与公式相符到百分之零点几以内。在真实运行上，在 T1 规模，噪声底大约是 0.01 每字节比特。它的 $\sigma$ 建立在四次运行上，因此只是粗略已知：95% 区间把随机种子、而不是每次运行的三个相关域，当作独立测量，大约从 0.006 到 0.04。在三个域上没有任何回归达到噪声底，在代码上没有一个接近；只有在网页文本上，那里每一个损失都彼此接近，混合定律与梯度提升才落到它下面。梯度提升最接近，留出误差（held-out error）大约 0.03，岭回归大约 0.06，混合定律大约 0.07。该定律的误差几乎全在一个域：在网页文本上它预测到千分之几，在代码上它偏差大约 0.12。代码的损失在其权重从零上升时陡降，网页代理在 Python 上得 5.2 每字节比特，两个留出混合停在 5% 代码，正是单条指数最难跟上的区域。因此这一方法在这一规模上的限度是定律的形状，而不是运行次数，因为更多运行降低噪声底，却不降低偏差。对训练混合的良好拟合对此什么也说明不了：该定律对十五次训练运行每个域有五个参数，梯度提升几乎可以精确匹配其训练点。
 <!-- campaign: lm-mix-runs-t2-v1 -->
 
-## Choosing a Mixture
+## 选择一种混合（Choosing a Mixture）
 :label:`subsec_lm_mix_choose`
 
-With a fitted function in hand, the choice is an optimization. The cell
-minimizes each regression's prediction of the `t_dep` loss, and the mixing
-law's also for `t_avg` and without the bound to the training hull. It then
-refits the law on 200 bootstrap resamples of the training runs to see how
-firmly the data determine the chosen weights.
+手里有了拟合函数，选择就是一次优化。该格最小化每一种回归对 `t_dep` 损失的预测，并对混合定律再做 `t_avg`、以及去掉训练凸包约束的版本。然后它在训练运行的 200 次自助法（bootstrap）重抽样（resample）上重新拟合该定律，看数据把所选权重确定到什么程度。
 
 ```{.python .input #data-mixtures-choose}
 %%tab pytorch
@@ -1259,30 +969,11 @@ say(f'{C["select"]} on {B} bootstrap resamples of the training runs: '
         DOMAINS, *np.percentile(bw, [2.5, 97.5], axis=0))))
 ```
 
-The selected mixture at T1 scale is the result of this section that a reader
-would least expect. For a target that puts 70% of its weight on web text, the
-mixing law chooses about a third of each domain, $(0.34, 0.31, 0.35)$. In
-the fitted law the web loss barely moves with the web weight, while the
-losses on code and mathematics fall steeply with their own weights, so the
-optimizer moves tokens from web text to code and mathematics; the next cell
-looks at the runs behind that flat curve. The choice is a statement about
-these proxies, not advice for a web-heavy deployment, and
-:numref:`subsec_lm_mix_transfer` finds that a larger proxy moves it toward
-web text. Without the hull bound the law picks the same point, so it is not
-pressed against the edge of its data. Ridge, as promised, picks a corner, the
-fixed mixture $(0.1, 0.8, 0.1)$; gradient boosting picks
-$(0.24, 0.55, 0.22)$. For `t_avg` the law shifts weight from web text to
-mathematics, $(0.20, 0.36, 0.43)$. The bootstrap is sobering: across
-resamples each weight moves over a range of about 0.15, web from 0.25 to
-0.38, code from 0.24 to 0.43. The runs determine a neighbourhood, not a
-point.
+
+在 T1 规模选出的混合，是本节里读者最不会料到的结果。对一个把 70% 权重放在网页文本上的目标，混合定律选择每个域大约三分之一，$(0.34, 0.31, 0.35)$。在拟合出的定律里，网页损失几乎不随网页权重移动，而代码与数学上的损失随其自身权重陡降，因此优化器（optimizer）把词元从网页文本移到代码与数学；下一格查看那条平坦曲线背后的运行。这一选择是关于这些代理的陈述，不是给偏重网页的部署的建议，:numref:`subsec_lm_mix_transfer` 发现更大的代理会把它移向网页文本。没有凸包约束时该定律选出同一点，因此它并没有被压在其数据的边缘。岭回归如所承诺，选出一个角点，固定混合 $(0.1, 0.8, 0.1)$；梯度提升选出 $(0.24, 0.55, 0.22)$。对 `t_avg`，该定律把权重从网页文本移到数学，$(0.20, 0.36, 0.43)$。自助法令人清醒：跨重抽样，每个权重在大约 0.15 的范围内移动，网页从 0.25 到 0.38，代码从 0.24 到 0.43。这些运行确定的是一个邻域（neighborhood），而不是一个点。
 <!-- campaign: lm-mix-runs-t2-v1 -->
 
-The flat web curve deserves a look of its own, because the pure-web run
-scored worse on web text than several mixtures with less of it, which more
-web tokens should not do. The cell prints the web loss of every run on the
-training schedule against its web weight, the seed spread of the pure-domain
-runs, and three mixtures at the chosen peak rate and at half of it.
+平坦的网页曲线值得单独看一眼，因为纯网页运行在网页文本上的得分，比几种网页更少的混合还差，而更多网页词元本不该如此。该格打印训练调度上每一次运行的网页损失对其网页权重、纯域运行的随机种子散布，以及三种混合在所选峰值速率（peak rate）与其一半处的结果。
 
 ```{.python .input #data-mixtures-web-weight}
 %%tab pytorch
@@ -1319,40 +1010,16 @@ for name, w in chk['mixtures'].items():
     say(f'  {name:8s} {tuple(round(x, 3) for x in w)}  ' + '; '.join(parts))
 ```
 
-Among the mixtures, the web loss at T1 scale is nearly flat: from 20% to 85%
-web text it moves from about 2.00 to about 1.98 bits per byte, while a run
-with less than 20% web text can lose half a bit. The pure-web runs do not
-continue the curve. Their mean, about 2.03, is worse than that of the
-mixtures with 60% to 85% web text, and their three seeds spread from 2.00 to
-2.05, a seed standard deviation of about 0.025 against 0.004 for the uniform
-mixture on the same text; the pure code and mathematics runs are just as
-unsteady on their own domains. At half the peak rate the pure-web runs are
-steadier and within about one of their seed deviations of the 80%-web
-mixture (2.04 against 2.03), while the uniform mixture falls behind them
-(2.07). The rate that the design chose on the uniform mixture is thus too
-high for a proxy that reads a single domain, and the drop at pure web text
-comes from it, not from the other domains teaching web text better than web
-text does. The selection does not rest on these runs: the regression is
-fitted on the fifteen training mixtures, none of which is a single domain.
+
+在这些混合当中，在 T1 规模网页损失几乎是平的：从 20% 到 85% 网页文本，它从大约 2.00 移到大约 1.98 每字节比特，而网页文本少于 20% 的运行可以丢掉半个比特。纯网页运行并不延续这条曲线。它们的均值大约 2.03，比 60% 到 85% 网页文本的混合更差，三个随机种子从 2.00 散到 2.05，随机种子标准差大约 0.025，而同一文本上均匀混合是 0.004；纯代码与纯数学运行在自己的域上同样不稳。在峰值速率的一半处，纯网页运行更稳，并落在 80% 网页混合的大约一个随机种子偏差之内（2.04 对 2.03），而均匀混合落在它们后面（2.07）。因此该设计在均匀混合上选出的速率，对只读单一域的代理来说太高，纯网页文本处的下降来自它，而不是来自其他域把网页文本教得比网页文本自己更好。选择并不建立在这些运行上：回归是在十五个训练混合上拟合的，其中没有一个是单一域。
 <!-- campaign: lm-mix-runs-t2-v1 -->
 
-Had we picked the regression after seeing the held-out errors, we would have
-picked gradient boosting and a code-heavy mixture. The rule that the selecting
-regression and the target are fixed in advance is what keeps two regressions,
-two targets and a hull bound from becoming a menu.
+若我们在看到留出误差之后再挑回归，就会挑梯度提升与一种偏重代码的混合。做选择的回归与目标事先固定这一规则，正是防止两种回归、两个目标与一个凸包约束变成一份菜单的东西。
 
 ### DoReMi
 :label:`subsec_lm_mix_doremi`
 
-DoReMi (Xie and colleagues, 2023) chooses the weights without a regression,
-and with one difference in what it optimizes. It trains a reference model on
-a default mixture. It then trains a proxy whose loss weights
-$\boldsymbol\alpha$ over domains are adjusted during training to maximize the
-proxy's *excess* loss over the reference, so that the proxy works hardest on
-the domains where it lags the reference most. This is a minimax game,
-$\min_\theta \max_{\boldsymbol\alpha \in \Delta} \sum_i \alpha_i
-(\ell_i(\theta) - \ell_{\textrm{ref},i})$, and the step on the weights has a
-closed form. With $g_{t,i}$ the excess loss of domain $i$ at step $t$,
+DoReMi（Xie 及其同事，2023）不用回归来选择权重，并且在所优化的东西上有一处不同。它在默认混合上训练一个参考模型（reference model）。然后它训练一个代理，其在域上的损失权重 $\boldsymbol\alpha$ 在训练中被调整，以最大化代理相对参考的*超出*（excess）损失，从而使代理在它落后参考最多的域上最用力。这是一场极小极大（minimax）博弈（game），$\min_\theta \max_{\boldsymbol\alpha \in \Delta} \sum_i \alpha_i (\ell_i(\theta) - \ell_{\textrm{ref},i})$，权重上的那一步有闭式（closed form）。以 $g_{t,i}$ 为域 $i$ 在第 $t$ 步的超出损失，
 
 $$
 \boldsymbol\alpha_{t+1}
@@ -1365,16 +1032,7 @@ $$
 $$
 :eqlabel:`eq_lm_mix_doremi`
 
-which follows from setting the derivative of the Lagrangian to zero: the
-stationarity condition gives $\log(\alpha_i / \alpha_{t,i}) = \eta g_i$ plus a
-constant, and normalization fixes the constant. The weights are then mixed
-with a little of the uniform distribution and averaged over all steps, and
-the average is the mixture that a larger model is trained on. The excess loss
-is clipped at zero per token, against the reference model's loss on the same
-tokens of the same batch, before it is averaged over a domain. The paper used
-a proxy of 280 million parameters to set the weights of a model of 8 billion
-on the Pile. Our miniature follows it with the T1 proxy, taking the
-final checkpoint of the first uniform-mixture arm as the reference.
+这由把拉格朗日函数（Lagrangian）的导数设为零得到：驻点（stationary point）条件给出 $\log(\alpha_i / \alpha_{t,i}) = \eta g_i$ 加上一个常数，归一化（normalization）固定该常数。然后权重与均匀分布（uniform distribution）的一点点混合，并对所有步取平均，该平均就是更大模型所训练的混合。超出损失在按域平均之前，相对参考模型在同一批量（batch）的同一词元上的损失，按词元在零处截断（clipping）。论文用一个 2.8 亿参数的代理，在 Pile 上为一个 80 亿参数的模型设定权重。我们的缩微版（miniature）用 T1 代理跟随它，把第一个均匀混合实验臂的最终检查点当作参考。
 
 ```{.python .input #data-mixtures-doremi-def}
 %%tab pytorch
@@ -1414,11 +1072,8 @@ def doremi_weights(ref_model, proxy_model, domain_batches, steps, cfg,
     return np.mean([t['alpha'] for t in trace], 0), trace
 ```
 
-The cell checks the closed-form step against a numerical maximization and
-runs the game on a toy with three quadratic losses whose saddle point is
-known. It builds a batch on which clipping the mean excess loss of a domain
-would give no signal at all while clipping per token does. It then prints
-the weights of the registered run.
+
+该格把闭式步与数值最大化相比较，并在一个已知鞍点（saddle point）的、三个二次损失的玩具上运行这场博弈。它构造一个批量，在其上截断一个域的平均超出损失会完全没有信号，而按词元截断则有。然后它打印已登记运行的权重。
 
 ```{.python .input #data-mixtures-doremi}
 %%tab pytorch
@@ -1467,33 +1122,14 @@ say(TAG, 'DoReMi weights (step average):', dict(zip(
     for s in steps})
 ```
 
-The step and the toy agree with their derivations. The clipping check shows
-why the order matters: on the random batch the domain's mean excess loss is
-zero, so clipping it gives nothing, while the per-token clip keeps the 0.05
-nats by which the proxy is worse on some tokens. At T1 scale DoReMi raises
-code and lowers web text, $(0.17, 0.47, 0.36)$. The trajectory behind that
-average swings: code holds three quarters of the weight a quarter of the way
-in and a quarter of it halfway. With 256 steps the average of so restless a
-sequence is a noisy estimate; the paper's runs are many thousands of steps
-long. Note also what DoReMi is built for. Its game, :eqref:`eq_lm_mix_doremi`,
-weighs the domains on which the proxy lags the reference most; it targets
-neither `t_dep` nor the average loss, so there is no reason to expect its
-mixture to win on either target.
+
+这一步与玩具都与其推导相符。截断检查说明顺序为何要紧：在随机批量上，该域的平均超出损失为零，因此截断它什么也得不到，而按词元的截断保住代理在某些词元上更差的那 0.05 奈特。在 T1 规模，DoReMi 抬高代码并压低网页文本，$(0.17, 0.47, 0.36)$。该平均背后的轨迹在摆动：代码在四分之一处持有四分之三的权重，在一半处持有四分之一。只有 256 步时，如此不安分的序列的平均是一个嘈杂估计；论文的运行有许多千步之长。也请注意 DoReMi 是为什么而建的。它的博弈 :eqref:`eq_lm_mix_doremi` 给代理落后参考最多的域加权；它既不针对 `t_dep`，也不针对平均损失，因此没有理由指望它的混合在任一目标上获胜。
 <!-- campaign: lm-mix-runs-t2-v1 -->
 
-### Four Arms Compared
+### 四个实验臂的比较（Four Arms Compared）
 :label:`subsec_lm_mix_arms`
 
-Three mixtures are now trained with three data-order seeds each: uniform,
-the regression's choice for `t_dep` and DoReMi's weights. All three use the
-stable-then-decay schedule with the same peak, so that
-only the data differ, and each arm's seed $s$ is compared with the uniform
-arm's seed $s$, which saw its data in the same order. With three seeds no
-bootstrap interval means much, so the rule is blunt: an arm differs from
-uniform only if all three paired differences share a sign and their mean
-exceeds two seed standard deviations of the uniform arm. The arms use a
-different schedule from the training runs, so their losses are compared with
-each other, never with the regression's predictions.
+现在用各三个数据顺序随机种子训练三种混合：均匀、回归为 `t_dep` 选出的，以及 DoReMi 的权重。三者都用同一峰值的平稳后衰减（stable-then-decay）调度，从而只有数据不同，并且每个实验臂的随机种子 $s$ 与均匀实验臂的随机种子 $s$ 比较，后者以相同顺序看见其数据。只有三个随机种子时，任何自助法区间都说明不了多少，因此规则是直截了当的：只有当三个成对差（paired difference）同号、且其均值超过均匀实验臂的两个随机种子标准差时，一个实验臂才算与均匀不同。这些实验臂使用与训练运行不同的调度，因此它们的损失只彼此比较，从不与回归的预测比较。
 
 ```{.python .input #data-mixtures-arms}
 %%tab pytorch
@@ -1535,41 +1171,14 @@ band = ax.axhspan(T['uniform'].mean() - 2 * sig_t,
                   T['uniform'].mean() + 2 * sig_t, color='0.85', zorder=0)
 ```
 
-At T1 scale the regression's arm is ahead of uniform in all three seeds, by
-about 0.007 bits per byte on `t_dep`, which is within the noise; that is no
-surprise, since the selected mixture is nearly uniform. DoReMi's arm is
-behind on `t_dep` by about 0.01 to 0.02. The rule calls that real, but with
-little margin, and regenerating the run set moves single runs by up to about
-0.02 bits per byte, so we read it as "worse on `t_dep` by about 0.01, at the
-edge of the noise". The per-domain table explains the sign. DoReMi's extra
-code weight lowered the code loss by about 0.1 bits per byte and raised the
-web loss by about 0.05, and `t_dep` weighs web text by 0.7. On the average target the
-same arm is better than uniform by about 0.025. One method, two targets, two
-verdicts: a mixture is good only for a stated objective, and DoReMi's
-objective is neither of ours.
+
+在 T1 规模，回归的实验臂在三个随机种子上都领先均匀，在 `t_dep` 上大约 0.007 每字节比特，落在噪声之内；这并不奇怪，因为选定混合接近均匀。DoReMi 的实验臂在 `t_dep` 上落后大约 0.01 到 0.02。规则称其为真实，但余量很小，重新生成运行集会把单次运行移动最多大约 0.02 每字节比特，因此我们把它读成“在 `t_dep` 上差大约 0.01，处在噪声边缘”。按域的表解释了符号。DoReMi 额外的代码权重把代码损失降低大约 0.1 每字节比特，并把网页损失抬高大约 0.05，而 `t_dep` 以 0.7 给网页文本加权。在平均目标上，同一实验臂比均匀好大约 0.025。一种方法，两个目标，两种裁决：一种混合只对一个说出来的目标才算好，而 DoReMi 的目标不是我们的任何一个。
 <!-- campaign: lm-mix-runs-t2-v1 -->
 
-## Annealing and Curricula
+## 退火与课程（Annealing and Curricula）
 :label:`subsec_lm_mix_anneal`
 
-A different question is whether it matters when in training a mixture is
-read. Under the stable-then-decay schedule of
-:numref:`sec_scheduler` the learning rate stays at its peak for most of
-training and then falls to a small value over the last fifth of the steps.
-A model fits most closely what it reads while its learning rate falls, which
-suggests saving the best data for the end. This is *annealing*, and it is
-now standard. SmolLM2's last stage, the final 10% of its 11 trillion tokens,
-raises mathematics to 14% and code to 24% of the mixture, using FineMath and
-educational code that were held back until then to make them count most.
-Our miniature is the *anneal* arm: the uniform mixture for 80% of the tokens,
-then the decay on the mathematics corner $(0.1, 0.1, 0.8)$. A *recency* arm
-does the same but returns to the uniform mixture for the last tenth of the
-steps, which asks whether the gain lasts once training continues on general
-data. Both are paired seed by seed with the uniform arm. The cell plots the
-per-domain curves with the stage boundaries marked and prints the change of
-each domain's loss during the decay, arm minus uniform. It also compares the
-two schedules on the uniform mixture at the run length of T1 and at four
-times the steps.
+另一个问题是，一种混合在训练中何时被读是否要紧。在 :numref:`sec_scheduler` 的平稳后衰减调度下，学习率在训练的大部分时间停在峰值，然后在最后五分之一的步上降到一个小值。模型最贴合它在学习率下降时所读的东西，这提示把最好的数据留到最后。这就是*退火*，如今已是标准做法。SmolLM2 的最后阶段，其 11 万亿词元的最后 10%，把数学抬到混合的 14%、代码抬到 24%，使用直到那时才放出的 FineMath 与教育代码（educational code），好让它们最算数。我们的缩微版是*退火*实验臂：80% 的词元用均匀混合，然后在数学角点 $(0.1, 0.1, 0.8)$ 上衰减。一个*近因*（recency）实验臂做同样的事，但在最后十分之一的步回到均匀混合，这问的是一旦训练在一般数据上继续，增益是否还在。二者都按随机种子与均匀实验臂成对。该格画出按域的曲线并标出阶段边界，并打印衰减期间每个域损失的变化，实验臂减去均匀。它还在 T1 的运行长度与四倍步数上，比较均匀混合上的两种调度。
 
 ```{.python .input #data-mixtures-staged}
 %%tab pytorch
@@ -1624,103 +1233,30 @@ if 'horizon-cos-s0' in REC:  # the schedules at two horizons, uniform mixture
             f'({len(wsd_)} seeds), gap {cos_.mean() - wsd_.mean():.4f}')
 ```
 
-At T1 scale the decay does what the recipe expects, in all three seeds.
-Reading mathematics while the learning rate falls lowers the mathematics loss
-by about 0.04 bits per byte against the uniform arm and raises the web and
-code losses by about 0.02 and 0.07: the model fits most closely what it reads
-last. The recency arm keeps about two thirds of the mathematics gain after a
-tenth of the steps on uniform data and gives back about half of the cost on
-web text and code. Part of an annealing gain, at this scale about a third,
-is thus recency in the plainest sense, and it fades as soon as the data
-change. The schedule itself matters too. At the same peak rate, the uniform
-mixture under stable-then-decay ends about 0.1 bits per byte below cosine on
-`t_dep` after 256 steps and about 0.05 below after four times the steps; the
-gap shrinks with the length of the run, which is why the arms, all on one
-schedule, are compared only with each other.
+
+在 T1 规模，衰减在三个随机种子上都做出配方所预期的事。在学习率下降时读数学，相对均匀实验臂把数学损失降低大约 0.04 每字节比特，并把网页与代码损失分别抬高大约 0.02 与 0.07：模型最贴合它最后读到的东西。近因实验臂在十分之一的步回到均匀数据之后，保住大约三分之二的数学增益，并吐回网页文本与代码上大约一半的代价。因此退火增益的一部分，在这一规模大约三分之一，就是最朴素意义上的近因，并且数据一变它就消退。调度本身也要紧。在同一峰值速率下，均匀混合在平稳后衰减下，256 步之后在 `t_dep` 上比余弦（cosine）低大约 0.1 每字节比特，四倍步数之后低大约 0.05；差距随运行长度缩小，这就是为什么这些实验臂——全都在一种调度上——只彼此比较。
 <!-- campaign: lm-mix-runs-t2-v1 -->
 
-### Annealing Gains and Recency
+### 退火收益与近因（Annealing Gains and Recency）
 :label:`subsec_lm_mix_recency`
 
-The harder question is what an annealing gain means. If the decay is run on
-mathematics and question-answer pairs, scores on mathematics and
-question-answering benchmarks rise, and they rise fast. Some of that rise can
-be *recency*: the model has adapted to the format and vocabulary of what it
-read last, not acquired a skill it lacked, and a gain of that kind fades when
-training continues on other data. Two checks separate the cases. One measures
-the loss on held-out data of the annealed domain that does not resemble any
-benchmark; the other continues training on the general mixture after the
-anneal and asks whether the gain survives; the recency arm above is the
-second check in miniature, and at T1 scale a third of its mathematics gain
-did not survive. Blakeney and colleagues (2024)
-proposed upsampling domains at the end of training as a cheap way to test
-which data help, and the method is valuable because it is fast. It should
-not be read as a measure of what a model can do after the anneal is over.
-Decontamination, as in :numref:`sec_lm_dedup`, matters doubly here,
-since annealing data are often written to look like test items.
+更难的问题是退火增益意味着什么。若衰减在数学与问答对上运行，数学与问答（question answering）基准（benchmark）上的分数会上升，而且上升得很快。那一上升的一部分可以是*近因*：模型适应了它最后所读内容的格式（format）与词表，而不是获得了一种它原先没有的技能（skill），这类增益在训练于其他数据上继续时会消退。两项检查把这两种情形分开。一项测量退火域上、不像任何基准的留出数据的损失；另一项在退火之后于一般混合上继续训练，并问增益是否还在；上面的近因实验臂就是第二项检查的缩微版，在 T1 规模其数学增益的三分之一没有保住。Blakeney 及其同事（2024）提出在训练结束时对域做上采样（upsampling），作为检验哪些数据有帮助的廉价办法，该方法因其快而有价值。它不应被读成退火结束之后模型能做什么的度量。去污染（decontamination），如 :numref:`sec_lm_dedup`，在这里加倍要紧，因为退火数据常常被写成看起来像测试题。
 
-### Curricula of Two Released Models
+### 两个已发布模型的课程（Curricula of Two Released Models）
 :label:`subsec_lm_mix_cases`
 
-Olmo 3 documents its data in unusual detail, and it reads best as a case
-study of everything above rather than as a recipe to copy
-:cite:`OLMo3.2025`. Its pool, Dolma 3, holds 9.3 trillion tokens, almost all
-of it Common Crawl (8.1 trillion), with 970 billion tokens of scientific PDFs
-converted to text, 137 billion of educational code, 34 billion of FineMath,
-21 billion of arXiv and 4 billion of Wikipedia. The pretraining mixture takes
-5.9 trillion tokens from it. By the two dataset cards' counts, Common Crawl is
-subsampled to a little over half of its pool, while code is read about three
-times, arXiv about two and a half times and FineMath about four and a half
-times. The small, valuable sources are thus upsampled into the range where
-:eqref:`eq_lm_mix_effective` starts to discount repetition, and the report
-states that it avoids repeating any domain more than a few times. The weights
-come from our method at a larger scale. A swarm of proxies of 30 million
-parameters, five times as many as there are domains, is trained for 3
-billion tokens each, a hundred tokens per parameter, on mixtures drawn from
-a Dirichlet distribution centred on the natural proportions. A separate
-regression per evaluation task predicts its bits per byte, and the mixture
-minimizes the average prediction under the repetition constraint. After
-pretraining comes a mid-training stage of 100 billion tokens, the Dolmino
-mixture. It combines the highest-quality pretraining data with mathematics,
-code, question answering, instruction following and reasoning traces, the
-annealing of the previous paragraphs at scale. Candidate data for it are
-tested by short anneals of 10 billion tokens, half candidate, half web.
-:numref:`sec_lm_continued_pretraining` takes up that stage.
+Olmo 3 以少见的细节记录其数据，把它读成对上面一切的案例研究（case study），比把它当作可照抄的配方更好
+:cite:`OLMo3.2025`。它的池 Dolma 3 持有 9.3 万亿词元，几乎全是 Common Crawl（8.1 万亿），另有 9700 亿转成文本的科学 PDF、1370 亿教育代码、340 亿 FineMath、210 亿 arXiv 与 40 亿 Wikipedia。预训练混合从中取 5.9 万亿词元。按两份数据集卡片的计数，Common Crawl 被下采样（subsampling）到其池的略多于一半，而代码被读大约三次，arXiv 大约两次半，FineMath 大约四次半。因此小而有价值的来源被上采样进 :eqref:`eq_lm_mix_effective` 开始给重复打折的范围，报告写明它避免把任何一个域重复超过几次。权重来自我们的方法在更大规模上。一群 3000 万参数的代理，数量是域数的五倍，各自训练 30 亿词元，每参数一百个词元（tokens per parameter），混合从以自然比例（natural proportions）为中心的 Dirichlet 分布抽取。每个评估任务（evaluation task）各有一个回归预测其每字节比特，混合在重复约束（repeat constraint）下最小化平均预测。预训练之后是 1000 亿词元的中期训练（mid-training）阶段，即 Dolmino 混合。它把最高质量的预训练数据与数学、代码、问答、指令遵循（instruction following）与推理轨迹（reasoning traces）合在一起，也就是前面几段的退火在规模上的样子。其候选数据用 100 亿词元的短退火来测试，一半候选、一半网页。:numref:`sec_lm_continued_pretraining` 接手那一阶段。
 
-SmolLM2 shows the other common pattern, a curriculum of four stages with
-fixed weights inside each. The first 6 trillion tokens are web text and at
-most 10% code, with no mathematics at all because the mathematics corpora
-were too small to last; later stages add mathematics and educational code;
-and the decay stage holds the highest-quality sets. Neither report claims
-that its proportions are optimal for the final model: Olmo 3's are what its
-proxies preferred under a repetition constraint, and SmolLM2's were revised
-between stages from evaluations of the large run itself.
+SmolLM2 展示另一种常见模式，四个阶段的课程（curriculum），每个阶段内部权重固定。前 6 万亿词元是网页文本与至多 10% 代码，完全没有数学，因为数学语料太小撑不下去；后来的阶段加入数学与教育代码；衰减阶段持有最高质量的集合。两份报告都不声称其比例对最终模型最优：Olmo 3 的是其代理在重复约束下所偏好的，SmolLM2 的则根据大型运行自身的评估在阶段之间修订。
 
-## Transfer Across Scale
+## 跨规模迁移（Transfer Across Scale）
 :label:`subsec_lm_mix_transfer`
 
-Everything so far was decided by models of 4.6 million parameters. Three
-things limit how far such a decision carries. The first is the number of
-tokens per parameter. The T1 proxies see about 4 tokens per parameter and the
-T2 proxies about 7, against the roughly 20 of compute-optimal training
-:cite:`hoffmann2022training` and 100 for the Olmo 3 swarm. An under-trained
-model has learned the easy statistics of every domain and few of the hard
-ones. The second is the model itself: a proxy whose parameters
-are mostly an embedding table learns which tokens follow which, and a model
-that learns long-range structure may value code and mathematics quite
-differently. The third is the tokenizer: the weights are shares of sequences
-of tokens, and since bytes per token differ by domain, the same weights under
-another tokenizer put a different share of text from each domain into the
-run. RegMix chose for a model a thousand times larger than its proxies and
-checked the choice against 64 other mixtures trained at the large size;
-DoReMi transferred over a factor of 30. Without such a check a proxy's
-ranking is a hypothesis about the large model, not a measurement of it.
+到目前为止的一切都由 460 万参数的模型决定。有三件事限制这样的决定能走多远。第一是每参数词元数。T1 代理大约看见每参数 4 个词元，T2 代理大约 7 个，对照计算最优（compute-optimal）训练的大约 20
+:cite:`hoffmann2022training`，以及 Olmo 3 那群代理的 100。训练不足（under-trained）的模型已经学会每个域的容易统计，却很少学会难的那些。第二是模型本身：参数大多是一张嵌入表的代理，学会哪个词元跟在哪个词元后面，而学会长程结构（long-range structure）的模型，可能对代码与数学给出相当不同的估价。第三是分词器：权重是词元序列的份额，而由于每词元字节数因域而异，同一权重在另一套分词器下，会把每个域不同份额的文本放进运行。RegMix 为一个比其代理大一千倍的模型做了选择，并用在大规模上训练的另外 64 种混合核验该选择；DoReMi 在 30 倍的因子上迁移。没有这样的核验，代理的排名是关于大模型的一个假设，而不是对它的测量。
 
-The T2 configuration is the next step of that check, packaged in
-`tools/lm_campaigns.yaml`: the same design with 16 Dirichlet training
-mixtures and 8 held-out ones, at 20.3 million parameters and $2^{27}$ tokens
-per run. The launcher runs it on as many GPUs as it is given, checkpoints
-every run, stops itself after a time limit and resumes where it stopped.
+T2 配置是那一核验的下一步，打包在 `tools/lm_campaigns.yaml` 里：同一设计，16 个 Dirichlet 训练混合与 8 个留出混合，2030 万参数，每次运行 $2^{27}$ 个词元。启动器在给它的任意多块 GPU 上运行它，给每一次运行做检查点，在时限（time limit）之后自行停止，并从停下的地方恢复。
 
 ```{.python .input #data-mixtures-t2-package}
 %%tab pytorch
@@ -1746,12 +1282,8 @@ say('writes:', ', '.join([c2['runs_key']] + sorted(set(c2['keys'].values()))
                          + [c2['code_meta']]))
 ```
 
-A first reading of transfer is already possible. The T2 design was run at
-half its tokens, $2^{26}$ per run, on four RTX 4090s, which took 46 minutes;
-it is a test of the T2 code path and a first look at a larger proxy, not the
-T2 result. The 22 mixtures that both scales trained, the pure-domain runs and
-the shared design draws, can be ranked at both sizes, and the regression, the
-choice and the arms can be repeated at the larger one.
+
+对迁移的第一次解读已经可能。T2 设计在一半词元、$2^{26}$ 每次运行上、于四块 RTX 4090 上跑过，用了 46 分钟；它是对 T2 代码路径的测试，以及对更大代理的第一眼，而不是 T2 的结果。两个规模都训练过的 22 种混合——纯域运行与共享的设计抽取——可以在两个规模上排名，回归、选择与实验臂可以在更大的那个上重复。
 
 ```{.python .input #data-mixtures-t2-test}
 %%tab pytorch
@@ -1808,134 +1340,48 @@ say(f'  uniform per domain {wsd2["uniform"].mean(0).round(4).tolist()};'
     ' cosine schedule ' + str(cos2.mean(0).round(4).tolist()))
 ```
 
-The rankings agree only in part. Over the 22 shared mixtures the rank
-correlation of the `t_dep` losses between T1 and the half-length T2 test is
-0.70, and only one of the three best mixtures at T1 scale is among the three
-best in the test. The learning-rate choice moves from $2 \times 10^{-3}$ to
-$10^{-3}$, as expected for a wider model. The mixing law's held-out error is
-still about 0.07 on code and 0.05 on mathematics, against a floor of about
-0.02. Its choice for `t_dep` moves toward web text, to
-$(0.44, 0.27, 0.30)$. That is a shift of about 0.1 in the web weight, about
-the width of the T1 bootstrap range, and here the regression's arm beats
-uniform beyond the noise, by about 0.01 bits per byte in all three seeds.
-DoReMi's weights move most, to $(0.29, 0.30, 0.41)$, and its arm, like the
-test's staged arm (which decays on the selected mixture), is within the noise
-of uniform. So the small proxies located the
-neighbourhood of a good mixture and did not fix the point: a model four
-times larger prefers more web text, and at that size its own choice beats
-uniform. Whether the trend continues to a model a hundred times larger, the
-size at which mixtures are actually chosen, only a run at that size can
-answer.
+
+排名只部分相符。在 22 种共享混合上，T1 与半长 T2 测试之间 `t_dep` 损失的秩相关（rank correlation）是 0.70，在 T1 规模最好的三种混合里只有一种进入测试里最好的三种。学习率的选择从 $2 \times 10^{-3}$ 移到 $10^{-3}$，对更宽的模型这是预期之中。混合定律的留出误差在代码上仍大约 0.07、在数学上大约 0.05，对照大约 0.02 的噪声底。它对 `t_dep` 的选择移向网页文本，到 $(0.44, 0.27, 0.30)$。那是网页权重大约 0.1 的移动，大约是 T1 自助法范围的宽度，并且这里回归的实验臂在噪声之外胜过均匀，三个随机种子上都大约 0.01 每字节比特。DoReMi 的权重移动最大，到 $(0.29, 0.30, 0.41)$，其实验臂与测试的分阶段实验臂（它在选定混合上衰减）一样，落在均匀的噪声之内。因此小型代理定位了一个好混合的邻域，却没有固定那个点：大四倍的模型偏好更多网页文本，并且在那个规模上它自己的选择胜过均匀。这一趋势是否延续到大一百倍的模型——混合实际被选择的那个规模——只有在那个规模上的一次运行才能回答。
 <!-- campaign: lm-mix-runs-t2-v1 -->
 
-## Summary
+## 小结
 
-A data mixture is a hyperparameter whose every trial costs a pretraining
-run, so it is chosen with small proxy models: train proxies on random
-mixtures, fit a function from weights to per-domain bits per byte, and
-minimize a target loss fixed in advance. Bits per byte, not bits per token,
-make the domains comparable. No fitted function predicts a new run better
-than that run's noise $\sigma$, and a correct least-squares fit reaches
-$\sigma\sqrt{1 + p/n}$. At T1 scale, early rankings of mixtures predicted
-late ones, and no regression reached the floor of about 0.01 bits per byte;
-the exponential mixing law failed on code. Its choice for a web-heavy target
-was close to uniform, because among the mixtures the web loss barely moved
-with the web weight; the pure-web proxy fell off that curve only because the
-shared learning rate was too high for a single domain. DoReMi's objective moved weight to code and lost slightly on that
-target. In a test of a model four times larger, at half its planned tokens,
-the ranking of mixtures agreed only in part (rank correlation 0.7), and the
-chosen weights moved toward web text and beat uniform. Annealing on
-mathematics lowered the mathematics loss, and a third of that gain faded when
-training returned to general data. Proxies locate a
-region of good mixtures rather than a point. Temperature sampling changes
-the mixture over sources and is limited by the value of repeated data, which
-saturates after a few epochs. Annealing changes it over time, and its gains
-may be capability or recency.
+数据混合是一种超参数，每一次试验都要付出一次预训练运行，因此用小型代理模型来选择：在随机混合上训练代理，拟合一个从权重到按域每字节比特的函数，并最小化事先固定的目标损失。使各域可比较的是每字节比特，而不是每词元比特。没有任何拟合函数能比新运行自身的噪声 $\sigma$ 更好地预测该运行，设定正确的最小二乘拟合达到 $\sigma\sqrt{1 + p/n}$。在 T1 规模，混合的早期排名预测了晚期排名，没有任何回归达到大约 0.01 每字节比特的噪声底；指数混合定律在代码上失败。它对偏重网页的目标的选择接近均匀，因为在这些混合当中网页损失几乎不随网页权重移动；纯网页代理掉出那条曲线，只是因为共享学习率对单一域太高。DoReMi 的目标把权重移向代码，并在那个目标上略输。在一个大四倍的模型、以其计划词元的一半所做的测试里，混合的排名只部分相符（秩相关 0.7），所选权重移向网页文本并胜过均匀。在数学上退火降低了数学损失，当训练回到一般数据时，该增益的三分之一消退。代理定位的是好混合的一个区域，而不是一个点。温度采样改变来源上的混合，并受重复数据价值的限制，后者在几轮之后饱和。退火随时间改变混合，其增益可能是能力，也可能是近因。
 <!-- campaign: lm-mix-runs-t2-v1 -->
 
-## Exercises
+## 练习
 
-1. **Repetition in a budget.** A run of 100 billion tokens gives weight 0.2
-   to a source of 2 billion unique tokens.
-    1. How many epochs of the source does the run read? Using
-       :eqref:`eq_lm_mix_effective`, how many effective tokens does the
-       source contribute, and what share of its 20 billion nominal tokens is
-       that? Confirm with `d2l.effective_tokens`.
-    1. Find the weight above which the source's nominal tokens overstate its
-       effective tokens by more than 10%. How does the answer change with the
-       size of the run?
-    1. The law has a single fitted constant. Name one property of a source,
-       for example of a code corpus against a web crawl, that you would
-       expect to change $R^*$, and say in which direction.
+1. **预算中的重复。** 一次 1000 亿词元的运行，把权重 0.2 给一个有 20 亿独特词元的来源。
+    1. 该运行读了该来源多少轮？用 :eqref:`eq_lm_mix_effective`，该来源贡献多少有效词元，这占其 200 亿名义词元的多大份额？用 `d2l.effective_tokens` 确认。
+    1. 找出该来源的名义词元将其有效词元高估超过 10% 的那个权重。答案如何随运行规模改变？
+    1. 该定律只有一个拟合常数。举出来源的一个性质，例如代码语料相对网页爬取（web crawl），你预期它会改变 $R^*$，并说明朝哪个方向。
    :exlabel:`ex_lm_mix-repetition`
 
-1. **The temperature for a target share.** Three languages have $n_1 = 1000$,
-   $n_2 = 100$ and $n_3 = 10$ documents.
-    1. For two languages, derive in closed form the $\alpha$ that gives the
-       smaller one a share $s$ of the samples. When does no
-       $\alpha \in [0, 1]$ work?
-    1. For the three languages, find numerically the $\alpha$ that gives the
-       smallest a share of 10%, and the number of epochs it is then read at
-       $D = 10^5$. Show that the share of the smallest language is monotone
-       in $\alpha$, so the answer is unique.
+1. **为目标份额选温度。** 三种语言分别有 $n_1 = 1000$、$n_2 = 100$ 与 $n_3 = 10$ 篇文档。
+    1. 对两种语言，以闭式推导出使较小者获得样本份额 $s$ 的 $\alpha$。何时没有任何 $\alpha \in [0, 1]$ 可行？
+    1. 对这三种语言，数值求出给最小者 10% 份额的 $\alpha$，以及在 $D = 10^5$ 时它被读的轮数。证明最小语言的份额对 $\alpha$ 单调（monotone），因此答案唯一。
    :exlabel:`ex_lm_mix-temperature`
 
-1. **What DoReMi's step does.** Use the update :eqref:`eq_lm_mix_doremi`
-   before smoothing.
-    1. Show that $\alpha_{t+1,i} \geq \alpha_{t,i}$ exactly when
-       $g_{t,i} \geq \frac{1}{\eta} \log \sum_j \alpha_{t,j} e^{\eta g_{t,j}}$,
-       and that this threshold lies above the weighted mean
-       $\sum_j \alpha_{t,j} g_{t,j}$ by Jensen's inequality. Conclude that a
-       domain whose excess loss is at or below the weighted mean never gains
-       weight.
-    1. Which weights are fixed points of the update? Why is the average of
-       the iterates, rather than the last iterate, the natural output of the
-       game?
-    1. Because the excess loss is clipped at zero per token, a domain on
-       which the proxy is better than the reference on average can still have
-       $g_{t,i} > 0$. Construct a batch with this property and say whether the
-       behaviour is desirable.
+1. **DoReMi 的那一步做什么。** 使用平滑之前的更新 :eqref:`eq_lm_mix_doremi`。
+    1. 证明 $\alpha_{t+1,i} \geq \alpha_{t,i}$ 恰好当 $g_{t,i} \geq \frac{1}{\eta} \log \sum_j \alpha_{t,j} e^{\eta g_{t,j}}$，并且由 Jensen 不等式（Jensen's inequality），这一阈值高于加权平均 $\sum_j \alpha_{t,j} g_{t,j}$。由此得出：超出损失等于或低于加权平均的域，从不获得权重。
+    1. 哪些权重是该更新的不动点（fixed point）？为什么该博弈的自然输出是迭代点（iterate）的平均，而不是最后一次迭代点？
+    1. 因为超出损失按词元在零处截断，一个代理平均优于参考的域仍可能有 $g_{t,i} > 0$。构造一个具有这一性质的批量，并说明该行为是否可取。
    :exlabel:`ex_lm_mix-doremi`
 
-1. **Why ridge picks corners.**
-    1. Show that a predicted target loss that is linear in $\mathbf{w}$ has
-       its minimum over a polytope at a vertex. Which vertex of the hull of
-       the training mixtures does ridge choose for `t_dep`, and why that one?
-    1. [code] Count, over the 200 bootstrap resamples, how often ridge,
-       gradient boosting and the mixing law choose a point within 0.05 of the
-       hull boundary. What does the count say about using each of them to
-       select?
+1. **岭回归为何选角点。**
+    1. 证明对 $\mathbf{w}$ 线性的预测目标损失，在多面体上的最小值在顶点。对 `t_dep`，岭回归选择训练混合凸包的哪个顶点，为什么是那一个？
+    1. [code] 在 200 次自助法重抽样上，统计岭回归、梯度提升与混合定律各有多少次选出距凸包边界 0.05 以内的点。这一计数对用它们各自做选择说明了什么？
    :exlabel:`ex_lm_mix-corners`
 
-1. [code] **A law for code.** Plot the measured code loss of the training
-   runs against the code weight. Propose a law that follows the steep drop
-   near zero weight, for example
-   $c + k (w_{\textrm{code}} + \epsilon)^{-\beta}$ for the code domain with the
-   other domains' weights as a linear correction, and fit it on the same
-   training runs. Compare its held-out error per domain with the mixing law's
-   and with the floor. Does its choice for `t_dep` move?
+1. [code] **一条给代码的定律。** 画出训练运行测得的代码损失对代码权重。提出一条能跟上零权重附近陡降的定律，例如代码域的 $c + k (w_{\textrm{code}} + \epsilon)^{-\beta}$，并以其他域的权重作线性修正，在同一批训练运行上拟合它。把它按域的留出误差与混合定律的以及噪声底相比较。它对 `t_dep` 的选择会移动吗？
    :exlabel:`ex_lm_mix-code-law`
 
-1. [code] **Annealing on code.** Train the anneal and recency arms with the
-   decay on the code corner $(0.1, 0.8, 0.1)$ instead of the mathematics one,
-   three seeds, paired with the uniform arm.
-    1. Before running, predict the change of the code and web losses during
-       the decay, using the mathematics result of the annealing section
-       (:numref:`subsec_lm_mix_anneal`).
-    1. Measure both, and the share of the code gain that the recency arm
-       keeps. Then continue each annealed model and its uniform partner for
-       another 20% of the tokens on the uniform mixture at a low constant
-       learning rate. How much of the gain survives now? What does the
-       answer say about recency?
+1. [code] **在代码上退火。** 训练退火与近因实验臂，衰减改在代码角点 $(0.1, 0.8, 0.1)$ 上而不是数学角点，三个随机种子，与均匀实验臂成对。
+    1. 在运行之前，用退火一节（:numref:`subsec_lm_mix_anneal`）的数学结果，预测衰减期间代码与网页损失的变化。
+    1. 测量二者，以及近因实验臂保住的代码增益份额。然后让每个退火模型及其均匀搭档，在均匀混合上以低的恒定学习率再继续 20% 的词元。现在增益还剩多少？这一答案对近因说明了什么？
    :exlabel:`ex_lm_mix-anneal`
 
-1. [code] **Does the ranking transfer?** Train the T1 design with the T2
-   proxy shape at T1's $2^{24}$ tokens per run on one GPU (about 40 minutes
-   on an RTX 4090). Before running, predict whether the rank correlation of
-   the `t_dep` losses with T1 will be closer to 1 or to the 0.70 of the
-   half-length T2 test, which changes model size and tokens at once. Measure
-   it, compare the selected weights at the two sizes, and say which of the
-   two changes moves the selection more.
+1. [code] **排名会迁移吗？** 用 T2 代理形状、在 T1 的每次运行 $2^{24}$ 个词元上，于一块 GPU 训练 T1 设计（在 RTX 4090 上大约 40 分钟）。在运行之前，预测 `t_dep` 损失与 T1 的秩相关会更接近 1，还是更接近半长 T2 测试的 0.70——后者同时改变了模型规模与词元。测量它，比较两个规模上选出的权重，并说明两项改变中哪一项把选择移动得更多。
    :exlabel:`ex_lm_mix-transfer`
 
 <!-- slides -->
@@ -1944,367 +1390,336 @@ may be capability or recency.
 ::: {.cover}
 [Dive into Deep Learning · §20.4]{.kicker}
 
-Data Mixtures<br>**domain weights · temperature and repetition · proxy regression · DoReMi · annealing · transfer**
+数据混合（Data Mixtures）<br>**域权重 · 温度与重复 · 代理回归 · DoReMi · 退火 · 迁移**
 :::
 :::
 
-::: {.slide title="Every Candidate Mixture Costs a Pretraining Run"}
-[The problem]{.kicker}
+::: {.slide title="每一种候选混合都要付出一次预训练运行（Every Candidate Mixture Costs a Pretraining Run）"}
+[问题]{.kicker}
 
-Olmo 3's pretraining mixture, from its dataset card:
+Olmo 3 的预训练混合，来自其数据集卡片：
 
-| source | share |
+| 来源 | 份额 |
 |---|---|
-| web (Common Crawl) | 76% |
-| scientific PDFs | 14% |
-| code | 7% |
-| mathematics web pages | 2.6% |
+| 网页（Common Crawl） | 76% |
+| 科学 PDF | 14% |
+| 代码 | 7% |
+| 数学网页 | 2.6% |
 
-Nobody derives these numbers, and nobody can afford to try every candidate
-at full scale.
+没有人推导这些数字，也没有人负担得起在全规模上尝试每一个候选。
 
 ::: {.d2l-note .warn}
-Domain weights are hyperparameters. Fit them on small proxy runs.
+域权重是超参数。在小型代理运行上拟合它们。
 :::
 :::
 
-::: {.slide title="By the End of This Deck You Can"}
-[Goals]{.kicker}
+::: {.slide title="学完本组幻灯片你将能够（By the End of This Deck You Can）"}
+[目标]{.kicker}
 
-- compare losses across domains in bits per byte;
-- compute what temperature sampling repeats and what repeats are worth;
-- fit a regression from weights to loss and know its noise floor;
-- choose a mixture for a fixed target, and say what DoReMi optimizes instead;
-- judge whether a proxy's choice transfers.
+- 用每字节比特跨域比较损失；
+- 计算温度采样重复了什么，以及重复值多少；
+- 拟合从权重到损失的回归，并知道其噪声底；
+- 为固定目标选择一种混合，并说出 DoReMi 优化的是什么；
+- 判断代理的选择是否迁移。
 
-**Running example:** 65 runs of a 4.6M-parameter GPT, $2^{24}$ tokens each,
-on web text (FineWeb-Edu), Python (CodeParrot, permissive licences) and
-mathematics (FineMath).
+**贯穿示例：** 一个 460 万参数 GPT 的 65 次运行，每次 $2^{24}$ 个词元，在网页文本（FineWeb-Edu）、Python（CodeParrot，宽松许可）与数学（FineMath）上。
 :::
 
-::: {.slide title="Mixing Comes After Choosing and Before Cutting"}
-[Where this fits]{.kicker}
+::: {.slide title="混合发生在选择之后、切开之前（Mixing Comes After Choosing and Before Cutting）"}
+[本节位置]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-| step | section |
+| 步骤 | 节 |
 |---|---|
-| get text | Document Extraction from Web Crawls |
-| choose text | Quality Filtering |
-| | Deduplication and Decontamination |
-| mix text | **Data Mixtures** |
-| | Synthetic and Rephrased Data |
-| cut text | Tokenizers at Scale |
+| 取得文本 | 从网页爬取中抽取文档 |
+| 选择文本 | 质量过滤 |
+| | 去重与去污染 |
+| 混合文本 | **数据混合** |
+| | 合成与改写数据 |
+| 切开文本 | 大规模分词器 |
 :::
 
 ::: {.col .narrow}
-- **Here:** how often each kind of text is read.
-- **Skips:** mid-training stages of released models.
+- **此处：** 每一种文本被读得多频繁。
+- **跳过：** 已发布模型的中期训练阶段。
 :::
 :::
 :::
 
-::: {.slide title="Per Token, Code Looks Easiest; per Byte, It Is Hardest"}
-[Comparable losses]{.kicker}
+::: {.slide title="按词元，代码看起来最容易；按字节，它最难（Per Token, Code Looks Easiest; per Byte, It Is Hardest）"}
+[可比较的损失]{.kicker}
 
-The uniform mixture, one proxy:
+均匀混合，一个代理：
 
-| | web | code | math |
+| | 网页 | 代码 | 数学 |
 |---|---|---|---|
-| bytes per token | 4.56 | 2.42 | 3.00 |
-| bits per token | 8.73 | 5.13 | 6.63 |
-| bits per byte | 1.92 | 2.12 | 2.21 |
+| 每词元字节 | 4.56 | 2.42 | 3.00 |
+| 每词元比特 | 8.73 | 5.13 | 6.63 |
+| 每字节比特 | 1.92 | 2.12 | 2.21 |
 
 $$\textrm{bpb} = \frac{\sum \textrm{NLL (nats)}}{\ln 2 \cdot \#\textrm{UTF-8 bytes}}$$
 
 ::: {.d2l-note}
-Bits per byte do not depend on the tokenizer. Hold fixed: tokenizer, model,
-tokens, schedule, evaluation sets, data order.
+每字节比特不依赖于分词器。固定：分词器、模型、词元、调度、评估集、数据顺序。
 :::
 :::
 
-::: {.slide title="Temperature Sampling Repeats the Smallest Sources Most"}
-[Many sources]{.kicker}
+::: {.slide title="温度采样把最小的来源重复得最多（Temperature Sampling Repeats the Smallest Sources Most）"}
+[多种来源]{.kicker}
 
-$p_i \propto n_i^{\alpha}$; epochs $e_i = p_i D / n_i \propto n_i^{\alpha - 1}$.
+$p_i \propto n_i^{\alpha}$；轮数 $e_i = p_i D / n_i \propto n_i^{\alpha - 1}$。
 
-Ten languages, $10^{10}$ documents drawn:
+十种语言，抽取 $10^{10}$ 篇文档：
 
-| language | documents | share, $\alpha = 1$ | share, $\alpha = 0.3$ | epochs, $\alpha = 0.3$ |
+| 语言 | 文档 | 份额，$\alpha = 1$ | 份额，$\alpha = 0.3$ | 轮数，$\alpha = 0.3$ |
 |---|---|---|---|---|
-| English | 25.9B | 0.915 | 0.345 | 0.13 |
-| Hindi | 22M | 0.0008 | 0.042 | 18.7 |
-| Swahili | 1.2M | 0.00004 | 0.017 | 143 |
+| 英语 | 25.9B | 0.915 | 0.345 | 0.13 |
+| 印地语 | 22M | 0.0008 | 0.042 | 18.7 |
+| 斯瓦希里语 | 1.2M | 0.00004 | 0.017 | 143 |
 
 ::: {.d2l-note}
-$\alpha = 0.7$ (multilingual BERT), $0.3$ (XLM-R, mT5). Sampling does not
-create data; it chooses what is repeated.
+$\alpha = 0.7$（多语言 BERT），$0.3$（XLM-R、mT5）。采样并不创造数据；它选择重复什么。
 :::
 :::
 
-::: {.slide title="Repeats Are Almost Free up to Four Epochs, Then Saturate"}
-[Repetition]{.kicker}
+::: {.slide title="重复在最多四轮几乎免费，然后饱和（Repeats Are Almost Free up to Four Epochs, Then Saturate）"}
+[重复]{.kicker}
 
-$U$ unique tokens, $E$ epochs, $R = E - 1$ repeats:
+$U$ 个独特词元，$E$ 轮，$R = E - 1$ 次重复：
 
 $$D' = U + U R^* \bigl(1 - e^{-R/R^*}\bigr), \qquad R^* \approx 15.4$$
 
-| epochs | $D' / (UE)$ |
+| 轮数 | $D' / (UE)$ |
 |---|---|
 | 4 | 0.93 |
 | 4.8 | 0.91 |
 | $\infty$ | $D' \to 16.4\, U$ |
 
 ::: {.d2l-note}
-Small $R$: $D' \approx UE$. Large $R$: further epochs add nothing
-(Muennighoff et al.'s fit).
+小的 $R$：$D' \approx UE$。大的 $R$：再多的轮次什么也不增加
+（Muennighoff 等人的拟合）。
 :::
 :::
 
-::: {.slide title="Check: Swahili Read 143 Times. Worth How Many Fresh Copies?"}
-[Check]{.kicker}
+::: {.slide title="核对：斯瓦希里语被读 143 次。值多少份新鲜副本？（Check: Swahili Read 143 Times. Worth How Many Fresh Copies?）"}
+[核对]{.kicker}
 
-Use $D' = U + U R^* (1 - e^{-R/R^*})$ with $R^* = 15.4$ and $R = 142$.
+用 $D' = U + U R^* (1 - e^{-R/R^*})$，取 $R^* = 15.4$ 与 $R = 142$。
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answer.** $e^{-142/15.4} \approx 10^{-4}$, so $D' \approx 16.4\,U$: about
-11% of 143 fresh copies. Most of Swahili's share at $\alpha = 0.3$ is wasted;
-UniMax caps the epochs per language instead.
+**答案。** $e^{-142/15.4} \approx 10^{-4}$，因此 $D' \approx 16.4\,U$：大约是 143 份新鲜副本的 11%。在 $\alpha = 0.3$ 时斯瓦希里语份额的大部分被浪费；UniMax 改为给每种语言的轮数设上限。
 :::
 :::
 :::
 
-::: {.slide title="RegMix: Sample Mixtures, Train Proxies, Fit, Minimize"}
-[The method]{.kicker}
+::: {.slide title="RegMix：采样混合、训练代理、拟合、最小化（RegMix: Sample Mixtures, Train Proxies, Fit, Minimize）"}
+[方法]{.kicker}
 
-| runs | mixtures | purpose |
+| 运行 | 混合 | 用途 |
 |---|---|---|
-| 15 training | 6 Dirichlet(1), 6 Dirichlet(0.3), 3 corners | fit |
-| 4 held out | Dirichlet(1), another seed | judge the fit |
-| 9 pure, 7 uniform | one domain; seeds | matrix; noise |
-| 3 × 3 seeds | uniform, selected, DoReMi | arms |
-| 2 × 3 seeds | anneal on math, then back to uniform | annealing |
-| 9 + 4 | half the rate; 4× the steps | checks |
+| 15 次训练 | 6 个 Dirichlet(1)，6 个 Dirichlet(0.3)，3 个角点 | 拟合 |
+| 4 次留出 | Dirichlet(1)，另一个随机种子 | 评判拟合 |
+| 9 次纯域，7 次均匀 | 一个域；随机种子 | 矩阵；噪声 |
+| 3 × 3 个随机种子 | 均匀、选定、DoReMi | 实验臂 |
+| 2 × 3 个随机种子 | 在数学上退火，再回到均匀 | 退火 |
+| 9 + 4 | 一半速率；4 倍步数 | 检查 |
 
-- Peak learning rate chosen once on uniform: $2 \times 10^{-3}$ (interior of
-  four values), never per mixture.
-- Targets fixed first: $t_{\textrm{avg}} = (\tfrac13, \tfrac13, \tfrac13)$,
-  $t_{\textrm{dep}} = (0.7, 0.15, 0.15)$ over (web, code, math).
+- 峰值学习率在均匀上只选一次：$2 \times 10^{-3}$（四个值的内部），从不按混合选。
+- 目标事先固定：$t_{\textrm{avg}} = (\tfrac13, \tfrac13, \tfrac13)$，
+  $t_{\textrm{dep}} = (0.7, 0.15, 0.15)$，在（网页、代码、数学）上。
 :::
 
-::: {.slide title="Each Proxy Is Best on Its Own Domain"}
-[Why mixing is a choice]{.kicker}
+::: {.slide title="每个代理在自己的域上最好（Each Proxy Is Best on Its Own Domain）"}
+[混合为何是一种选择]{.kicker}
 
-Bits per byte of the pure-domain proxies:
+纯域代理的每字节比特：
 
-| trained on | web | code | math |
+| 训练于 | 网页 | 代码 | 数学 |
 |---|---|---|---|
-| web | **2.05** | 5.23 | 3.31 |
-| code | 2.57 | **2.02** | 3.06 |
-| math | 2.15 | 3.46 | **2.24** |
+| 网页 | **2.05** | 5.23 | 3.31 |
+| 代码 | 2.57 | **2.02** | 3.06 |
+| 数学 | 2.15 | 3.46 | **2.24** |
 
 ::: {.d2l-note}
-Off-diagonal costs are large and asymmetric. FineMath is English prose about
-mathematics: on web text its proxy is much nearer the web proxy than the
-code proxy is.
+对角线之外的代价又大又不对称。FineMath 是关于数学的英语散文：在网页文本上，其代理远比代码代理更接近网页代理。
 :::
 :::
 
-::: {.slide title="Early Rankings Predict Late Ones in 105 Pairs"}
-[Do curves cross?]{.kicker}
+::: {.slide title="105 对中早期排名预测晚期排名（Early Rankings Predict Late Ones in 105 Pairs）"}
+[曲线会交叉吗？]{.kicker}
 
-For every pair of the 15 training mixtures, compare the $t_{\textrm{dep}}$
-loss at 25% of the run and at its end.
+对 15 个训练混合的每一对，比较运行 25% 处与结束时的 $t_{\textrm{dep}}$ 损失。
 
-| | pairs |
+| | 对数 |
 |---|---|
-| all pairs | 105 |
-| order swaps | 10 |
-| swaps beyond $2\sqrt2$ seed SDs at both points | 0 |
+| 全部对 | 105 |
+| 顺序交换 | 10 |
+| 两点都超过 $2\sqrt2$ 个随机种子标准差的交换 | 0 |
 
 ::: {.d2l-note}
-At this scale a short run ranks mixtures as a full one does. Whether a small
-model ranks them as a large one does is another question.
+在这一规模，短运行给混合的排名与完整运行一样。小模型是否像大模型那样给它们排名，是另一个问题。
 :::
 :::
 
-::: {.slide title="A Correct Least-Squares Fit Reaches σ√(1 + p/n)"}
-[The noise floor]{.kicker}
+::: {.slide title="设定正确的最小二乘拟合达到 σ√(1 + p/n)（A Correct Least-Squares Fit Reaches σ√(1 + p/n)）"}
+[噪声底]{.kicker}
 
-No predictor beats $\sigma$, the noise of the held-out run itself.
-Least squares, $n$ runs, $p$ parameters, correct model:
+没有预测器能胜过 $\sigma$，即留出运行自身的噪声。
+最小二乘，$n$ 次运行，$p$ 个参数，正确模型：
 
 $$\mathbb{E}\bigl[(\hat y - y)^2\bigr] = \sigma^2 \bigl(1 + \mathbf{x}^\top (\mathbf{X}^\top \mathbf{X})^{-1} \mathbf{x}\bigr)$$
 
-Average over the design: $\operatorname{tr}$ of the hat matrix is $p$, so
-$\sigma^2 (1 + p/n)$.
+在设计上平均：帽矩阵的 $\operatorname{tr}$ 是 $p$，因此
+$\sigma^2 (1 + p/n)$。
 
-- Floor with $p = 3$: about 0.01 bits per byte; a yardstick, not a bound.
-- $\sigma$ rests on four seeds of the uniform mixture, so it is rough.
-- Simulation: 4.79e-4 against 4.78e-4 predicted.
+- $p = 3$ 的噪声底：大约 0.01 每字节比特；一把尺子，不是一条界。
+- $\sigma$ 建立在均匀混合的四个随机种子上，因此是粗略的。
+- 模拟：4.79e-4 对预测的 4.78e-4。
 :::
 
-::: {.slide title="On Held-Out Mixtures, Every Regression Misses the Floor on Code"}
-[Three regressions]{.kicker}
+::: {.slide title="在留出混合上，每一种回归都在代码上错过噪声底（On Held-Out Mixtures, Every Regression Misses the Floor on Code）"}
+[三种回归]{.kicker}
 
-Mixing law: $b_i(\mathbf w) = c_i + k_i \exp\bigl(\sum_j t_{ij} w_j\bigr)$.
+混合定律：$b_i(\mathbf w) = c_i + k_i \exp\bigl(\sum_j t_{ij} w_j\bigr)$。
 
-| held-out RMSE (bpb) | web | code | math |
+| 留出 RMSE（bpb） | 网页 | 代码 | 数学 |
 |---|---|---|---|
-| ridge | 0.03 | 0.06 | 0.07 |
-| gradient boosting | 0.01 | 0.03 | 0.05 |
-| mixing law | 0.003 | 0.12 | 0.04 |
-| floor | 0.01 | 0.01 | 0.01 |
+| 岭回归 | 0.03 | 0.06 | 0.07 |
+| 梯度提升 | 0.01 | 0.03 | 0.05 |
+| 混合定律 | 0.003 | 0.12 | 0.04 |
+| 噪声底 | 0.01 | 0.01 | 0.01 |
 
 ::: {.d2l-note .warn}
-The law fails on code, whose loss drops steeply near zero code weight. More
-runs lower the floor, not the bias.
+该定律在代码上失败，其损失在代码权重接近零时陡降。更多运行降低噪声底，而不是偏差。
 :::
 :::
 
-::: {.slide title="A 70%-Web Target Selects About One Third Web"}
-[Choosing]{.kicker}
+::: {.slide title="70% 网页的目标选出大约三分之一网页（A 70%-Web Target Selects About One Third Web）"}
+[选择]{.kicker}
 
-Minimize the fitted $t_{\textrm{dep}}$ loss inside the hull of the training
-mixtures:
+在训练混合的凸包内最小化拟合出的 $t_{\textrm{dep}}$ 损失：
 
-| regression | (web, code, math) |
+| 回归 | （网页、代码、数学） |
 |---|---|
-| mixing law (fixed in advance) | (0.34, 0.31, 0.35) |
-| ridge | (0.10, 0.80, 0.10), a corner |
-| gradient boosting | (0.24, 0.55, 0.22) |
+| 混合定律（事先固定） | (0.34, 0.31, 0.35) |
+| 岭回归 | (0.10, 0.80, 0.10)，一个角点 |
+| 梯度提升 | (0.24, 0.55, 0.22) |
 
-200 bootstrap refits: web 0.25 to 0.38, code 0.24 to 0.43.
+200 次自助法重拟合：网页 0.25 到 0.38，代码 0.24 到 0.43。
 
 ::: {.d2l-note}
-In the fitted law, web loss barely moves with web weight; code and math fall
-with theirs. The runs fix a neighbourhood, not a point.
+在拟合出的定律里，网页损失几乎不随网页权重移动；代码与数学随其自身权重下降。这些运行固定的是一个邻域，而不是一个点。
 :::
 :::
 
-::: {.slide title="Check: Why Does Ridge Always Choose a Corner?"}
-[Check]{.kicker}
+::: {.slide title="核对：岭回归为何总是选择一个角点？（Check: Why Does Ridge Always Choose a Corner?）"}
+[核对]{.kicker}
 
-Ridge predicts each $b_i$ as linear in $\mathbf w$. The choice minimizes
-$\sum_i t_i b_i(\mathbf w)$ over the hull of the training mixtures.
+岭回归把每个 $b_i$ 预测为对 $\mathbf w$ 线性。选择在训练混合的凸包上最小化
+$\sum_i t_i b_i(\mathbf w)$。
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answer.** A sum of linear functions is linear, and a linear function on a
-polytope is minimized at a vertex. Ridge can never select an interior
-mixture; the mixing law's exponentials can.
+**答案。** 线性函数之和仍是线性的，多面体上的线性函数在顶点取到最小值。岭回归永远选不出内部混合；混合定律的指数可以。
 :::
 :::
 :::
 
-::: {.slide title="DoReMi Maximizes the Worst Excess Loss, Not Your Target"}
-[A different objective]{.kicker}
+::: {.slide title="DoReMi 最大化最坏的超出损失，而不是你的目标（DoReMi Maximizes the Worst Excess Loss, Not Your Target）"}
+[不同的目标]{.kicker}
 
-$\min_\theta \max_{\boldsymbol\alpha \in \Delta} \sum_i \alpha_i (\ell_i(\theta) - \ell_{\textrm{ref},i})$;
-excess $g_i$ clipped at 0 per token.
+$\min_\theta \max_{\boldsymbol\alpha \in \Delta} \sum_i \alpha_i (\ell_i(\theta) - \ell_{\textrm{ref},i})$；
+超出 $g_i$ 按词元在 0 处截断。
 
 $$\alpha_{t+1,i} = \frac{\alpha_{t,i}\, e^{\eta g_{t,i}}}{\sum_j \alpha_{t,j}\, e^{\eta g_{t,j}}}$$
 
-| | web | code | math |
+| | 网页 | 代码 | 数学 |
 |---|---|---|---|
-| weight at step 65 | 0.03 | 0.75 | 0.22 |
-| weight at step 129 | 0.15 | 0.25 | 0.60 |
-| average over 256 steps | 0.17 | 0.47 | 0.36 |
+| 第 65 步的权重 | 0.03 | 0.75 | 0.22 |
+| 第 129 步的权重 | 0.15 | 0.25 | 0.60 |
+| 256 步上的平均 | 0.17 | 0.47 | 0.36 |
 :::
 
-::: {.slide title="Three Arms: One Method, Two Targets, Two Verdicts"}
-[Arms]{.kicker}
+::: {.slide title="三个实验臂：一种方法，两个目标，两种裁决（Three Arms: One Method, Two Targets, Two Verdicts）"}
+[实验臂]{.kicker}
 
-Three seeds each, paired with uniform; real only if all three differences
-share a sign and the mean exceeds $2\sigma_{\textrm{seed}}$ (about 0.01).
+各三个随机种子，与均匀成对；只有当三个差同号且均值超过 $2\sigma_{\textrm{seed}}$（大约 0.01）时才算真实。
 
-| arm minus uniform | $t_{\textrm{dep}}$ | $t_{\textrm{avg}}$ | code |
+| 实验臂减去均匀 | $t_{\textrm{dep}}$ | $t_{\textrm{avg}}$ | 代码 |
 |---|---|---|---|
-| regression's choice | about −0.007 | about −0.008 | 0.00 |
-| DoReMi | about +0.015 | about −0.025 | −0.10 |
+| 回归的选择 | 大约 −0.007 | 大约 −0.008 | 0.00 |
+| DoReMi | 大约 +0.015 | 大约 −0.025 | −0.10 |
 
 ::: {.d2l-note}
-DoReMi lowers code loss and raises web loss: worse on the web-heavy target,
-at the edge of the noise; better on the average.
+DoReMi 降低代码损失并抬高网页损失：在偏重网页的目标上更差，处在噪声边缘；在平均上更好。
 :::
 :::
 
-::: {.slide title="Annealing Reads the Best Data While the Learning Rate Falls"}
-[Annealing]{.kicker}
+::: {.slide title="退火在学习率下降时读最好的数据（Annealing Reads the Best Data While the Learning Rate Falls）"}
+[退火]{.kicker}
 
-- Stable-then-decay: peak rate for 80% of the steps, decay in the last 20%.
-- SmolLM2's last 10% of 11T tokens: 14% math, 24% code, held back until then.
-- Our anneal arm decays on $(0.1, 0.1, 0.8)$: math −0.04 bpb, web +0.02,
-  code +0.07 against uniform, all 3 seeds.
-- Back to uniform for the last 10% of the steps: two thirds of the math gain
-  remain.
+- 平稳后衰减：80% 的步用峰值速率，最后 20% 衰减。
+- SmolLM2 在 11T 词元的最后 10%：14% 数学、24% 代码，直到那时才放出。
+- 我们的退火实验臂在 $(0.1, 0.1, 0.8)$ 上衰减：相对均匀，数学 −0.04 bpb，网页 +0.02，代码 +0.07，三个随机种子都如此。
+- 最后 10% 的步回到均匀：数学增益的三分之二仍在。
 
 ::: {.d2l-note .warn}
-Benchmark gains may be recency. Check held-out loss of the domain, then train
-on and see whether the gain survives.
+基准上的增益可能是近因。检查该域的留出损失，然后继续训练，看增益是否还在。
 :::
 :::
 
-::: {.slide title="Olmo 3 Runs the Same Method With Larger Proxies"}
-[A released mixture]{.kicker}
+::: {.slide title="Olmo 3 用更大的代理跑同一方法（Olmo 3 Runs the Same Method With Larger Proxies）"}
+[一份已发布的混合]{.kicker}
 
-| source | pool (tokens) | mix (tokens) | epochs |
+| 来源 | 池（词元） | 混合（词元） | 轮数 |
 |---|---|---|---|
 | Common Crawl | 8.14T | 4.51T | 0.55 |
-| code (Stack-Edu) | 137B | 409B | 3.0 |
+| 代码（Stack-Edu） | 137B | 409B | 3.0 |
 | arXiv | 21.4B | 50.9B | 2.4 |
 | FineMath 3+ | 34.1B | 151B | 4.4 |
 
-- Weights from a swarm of 30M-parameter proxies, 3B tokens each, Dirichlet
-  mixtures, one regression per task.
-- Then 100B tokens of mid-training on the best data plus task data.
+- 权重来自一群 3000 万参数的代理，各自 30 亿词元，Dirichlet 混合，每个任务一个回归。
+- 然后是 1000 亿词元的中期训练，用最好的数据加上任务数据。
 :::
 
-::: {.slide title="Check: Nine Tenths of the Proxy Is Its Embedding Table"}
-[Check]{.kicker}
+::: {.slide title="核对：代理的十分之九是其嵌入表（Check: Nine Tenths of the Proxy Is Its Embedding Table）"}
+[核对]{.kicker}
 
-4.2M of the 4.6M parameters are embeddings; it sees about 4 tokens per
-parameter, against about 20 for compute-optimal training. What can its
-ranking of mixtures tell you about a 1B model?
+460 万参数中有 420 万是嵌入；它大约看见每参数 4 个词元，对照计算最优训练的大约 20。它对混合的排名，能告诉你关于一个 10 亿参数模型的什么？
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answer.** A hypothesis, not a measurement. It has learned which tokens
-follow which, not long-range structure; a larger model may value code and
-math differently. RegMix checked its choice against 64 mixtures trained at
-the large size.
+**答案。** 一个假设，而不是一次测量。它学会了哪个词元跟在哪个词元后面，而不是长程结构；更大的模型可能对代码与数学给出不同估价。RegMix 用在大规模上训练的 64 种混合核验了其选择。
 :::
 :::
 :::
 
-::: {.slide title="Four Times Larger: Rank Correlation 0.70, the Choice Moves to Web"}
-[Transfer]{.kicker}
+::: {.slide title="大四倍：秩相关 0.70，选择移向网页（Four Times Larger: Rank Correlation 0.70, the Choice Moves to Web）"}
+[迁移]{.kicker}
 
-A test at half the T2 tokens: 20.3M parameters, $2^{26}$ tokens, 46 minutes
-on four RTX 4090s. The full T2 campaign ($2^{27}$ tokens) has not been run.
+在一半 T2 词元上的测试：2030 万参数，$2^{26}$ 个词元，四块 RTX 4090 上 46 分钟。完整的 T2 实验活动（$2^{27}$ 个词元）尚未运行。
 
-| | 4.6M proxy | 20.3M proxy |
+| | 460 万代理 | 2030 万代理 |
 |---|---|---|
-| peak learning rate | $2 \times 10^{-3}$ | $10^{-3}$ |
-| selected for $t_{\textrm{dep}}$ | (0.34, 0.31, 0.35) | (0.44, 0.27, 0.30) |
-| selected minus uniform | within noise | about −0.01, all 3 seeds |
-| DoReMi weights | (0.17, 0.47, 0.36) | (0.29, 0.30, 0.41) |
+| 峰值学习率 | $2 \times 10^{-3}$ | $10^{-3}$ |
+| 为 $t_{\textrm{dep}}$ 选定 | (0.34, 0.31, 0.35) | (0.44, 0.27, 0.30) |
+| 选定减去均匀 | 噪声之内 | 大约 −0.01，三个随机种子都如此 |
+| DoReMi 权重 | (0.17, 0.47, 0.36) | (0.29, 0.30, 0.41) |
 
-Rank correlation of 22 shared mixtures: 0.70.
+22 种共享混合的秩相关：0.70。
 :::
 
-::: {.slide title="Recap"}
-[Recap]{.kicker}
+::: {.slide title="回顾（Recap）"}
+[回顾]{.kicker}
 
-- Compare domains in bits per byte; code is 5.1 bits per token but 2.1 per
-  byte.
-- Temperature $\alpha = 0.3$ reads Swahili 143 times, worth 11% of fresh data.
-- Early rankings predict late ones: 0 of 105 pairs cross beyond the noise.
-- Floor of a correct fit about 0.01 bpb; best regression 0.03, mixing law
-  0.07 (code).
-- Web-heavy target selects about one third web; DoReMi moves weight to code.
-- At 4× the size: rank correlation 0.70, the choice moves to web and wins.
+- 用每字节比特比较各域；代码是每词元 5.1 比特，但每字节 2.1。
+- 温度 $\alpha = 0.3$ 把斯瓦希里语读 143 次，值新鲜数据的 11%。
+- 早期排名预测晚期排名：105 对中 0 对在噪声之外交叉。
+- 正确拟合的噪声底大约 0.01 bpb；最好的回归 0.03，混合定律 0.07（代码）。
+- 偏重网页的目标选出大约三分之一网页；DoReMi 把权重移向代码。
+- 在 4 倍规模：秩相关 0.70，选择移向网页并获胜。
 
-**Next:** making unique tokens for domains that are too small.
+**下一步：** 为太小的域做出独特词元。
 :::

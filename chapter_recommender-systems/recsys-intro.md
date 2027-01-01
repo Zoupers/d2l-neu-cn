@@ -1,106 +1,98 @@
-# Overview of Recommender Systems
+# 推荐系统概述（Overview of Recommender Systems）
 
 
 
-A recommender observes a sparse set of interactions between users and items and
-uses them to rank items that have not yet been observed. Here an *item* may be a
-movie, article, song, product, or advertisement. The system does not observe a
-user's preferences directly; it sees only actions produced jointly by
-preference, exposure, interface design, and circumstance.
+推荐器观测用户与物品之间一组稀疏的交互，
+并用它们给尚未被观测的物品排序。这里的*物品*（item）可以是
+电影、文章、歌曲、商品或广告。系统并不直接观测
+用户的偏好；它只看到由偏好、曝光、界面设计与情境共同产生的行动。
 
-User, item, and optional context information enter a scoring model. The scores
-order a candidate set, and subsequent interactions become later observations.
-This feedback loop distinguishes recommendation from an ordinary supervised
-dataset whose examples are sampled independently of the model.
+用户、物品以及可选的上下文信息进入一个打分模型。分数
+给候选集排序，随后的交互成为更晚的观测。
+这一反馈回路把推荐与普通的监督
+数据集（dataset）区分开来：后者的样本独立于模型抽样。
 
-![A recommendation cycle. Observed user--item interactions and optional features determine scores for a candidate set. The highest-ranked items are displayed; subsequent interactions provide new, selectively observed data.](../img/rec-intro.svg)
+![推荐循环。已观测的用户–物品交互与可选特征决定候选集的分数。排名最高的物品被展示；随后的交互提供新的、被选择性观测的数据。](../img/rec-intro.svg)
 
 
-## Collaborative Filtering
+## 协同过滤（Collaborative Filtering）
 
-Collaborative filtering (CF) predicts from the pattern of interactions across users and items. The name arose in the Tapestry system :cite:`Goldberg.Nichols.Oki.ea.1992`, where people helped one another filter messages. In its modern statistical sense, no direct collaboration is required: two users inform one another's predictions because their observed interactions have a related pattern.
+协同过滤（collaborative filtering, CF）根据跨用户与物品的交互模式作出预测。这一名称起源于 Tapestry 系统 :cite:`Goldberg.Nichols.Oki.ea.1992`，当时人们互相帮助过滤消息。在其现代统计意义上，并不需要直接协作：两个用户之所以能互相提供预测信息，是因为他们被观测到的交互具有相关的模式。
 
-Memory-based methods compare users or items through their overlapping interactions :cite:`Sarwar.Karypis.Konstan.ea.2001`. Their estimates are easy to inspect, but sparse overlap makes the similarities noisy. Model-based methods instead fit a parameterized score, such as the latent-factor model developed later in this chapter :cite:`Su.Khoshgoftaar.2009`. These categories describe how a method uses interaction data; they do not by themselves determine the training objective or evaluation protocol.
+基于记忆的方法通过重叠的交互比较用户或物品 :cite:`Sarwar.Karypis.Konstan.ea.2001`。它们的估计容易检查，但稀疏的重叠会使相似度带有噪声。基于模型的方法则拟合一个参数化分数，例如本章稍后展开的潜因子（latent-factor）模型 :cite:`Su.Khoshgoftaar.2009`。这些类别描述一种方法如何使用交互数据；它们本身并不决定训练目标或评估协议。
 
-The available variables define a second, independent distinction:
+可用变量定义了第二个、彼此独立的区分：
 
-| Input to the score | Common name | Information available for a new item |
+| 分数的输入 | 常用名称 | 对新物品可用的信息 |
 |:--|:--|:--|
-| User--item interactions only | Collaborative filtering | None until the item receives interactions |
-| Item or user attributes | Content-based recommendation | Attributes may support a cold-start score |
-| Interaction-time variables such as device, location, or time | Context-aware recommendation | A score can vary with the current setting |
+| 仅用户–物品交互 | 协同过滤 | 在该物品获得交互之前没有 |
+| 物品或用户属性 | 基于内容的推荐（content-based recommendation） | 属性可以支持冷启动分数 |
+| 交互时刻的变量，如设备、位置或时间 | 上下文感知推荐（context-aware recommendation） | 分数可以随当前情境变化 |
 
 
 
 
-## Explicit Feedback and Implicit Feedback
+## 显式反馈与隐式反馈（Explicit Feedback and Implicit Feedback）
 
-*Explicit feedback* records a value that a user deliberately supplies, such as
-a star rating or a like/dislike response. It provides a direct label for the
-displayed item, but only for users and items that receive a response.
+*显式反馈*（explicit feedback）记录用户有意给出的值，例如
+星级评分或喜欢/不喜欢的回应。它为被展示的物品提供直接标签（label），
+但只覆盖那些得到回应的用户与物品。
 
-*Implicit feedback* records behavior such as an impression, click, purchase,
-or completed view :cite:`Hu.Koren.Volinsky.2008`. Such events are plentiful,
-but their interpretation depends on exposure and context. A view may reflect
-interest, accidental playback, or limited alternatives; absence of a view may
-mean that the item was never displayed. Consequently, implicit-feedback models
-must state how they sample or weight unobserved pairs.
-
-
-
-## Recommendation Tasks
-
-The target determines the task. *Rating prediction* estimates a recorded
-explicit score. *Top-$n$ recommendation* ranks a candidate set from implicit
-events. *Next-item recommendation* conditions that ranking on an ordered
-history :cite:`Quadrana.Cremonesi.Jannach.2018`. *Click-through-rate
-prediction* estimates the click probability of a displayed impression from
-user, item, and contextual fields.
-
-These tasks also differ in what identifiers are available at evaluation time.
-Warm-start evaluation includes users and items seen during training. A
-*cold-start* protocol withholds users, items, or both and therefore requires
-attributes or another mechanism that can score unseen identifiers
-:cite:`Schein.Popescul.Ungar.ea.2002`.
+*隐式反馈*（implicit feedback）记录诸如展示、点击、购买
+或完成观看等行为 :cite:`Hu.Koren.Volinsky.2008`。这类事件数量很多，
+但其解释依赖于曝光与上下文。一次观看可能反映
+兴趣、偶然播放或有限的备选；没有观看
+可能意味着该物品从未被展示。因此，隐式反馈模型
+必须说明它们如何对未观测对进行采样或加权。
 
 
 
-## Summary
+## 推荐任务（Recommendation Tasks）
 
-* Recommendation ranks a candidate set from selectively observed interactions;
-  search instead begins with an explicit query.
-* Explicit ratings, implicit events, item attributes, and context provide
-  different evidence and require different observation assumptions.
-* Rating prediction, candidate ranking, next-item prediction, CTR prediction,
-  and cold-start evaluation are distinct tasks rather than interchangeable
-  measures of one model.
+目标决定任务。*评分预测*（rating prediction）估计一条被记录的
+显式分数。*Top-$n$ 推荐*（top-$n$ recommendation）根据隐式
+事件给候选集排序。*下一项推荐*（next-item recommendation）把该排序条件化在有序
+历史上 :cite:`Quadrana.Cremonesi.Jannach.2018`。*点击率*
+（click-through rate）*预测*根据用户、物品与上下文字段，估计一次被展示的曝光被点击的概率。
 
-## Exercises
+这些任务在评估时可用的标识符上也不同。
+暖启动（warm-start）评估包含训练期间见过的用户与物品。
+*冷启动*（cold-start）协议扣留用户、物品或两者，因此需要
+属性或另一种能为未见标识符打分的机制
+:cite:`Schein.Popescul.Ungar.ea.2002`。
 
-1. A memory-based method scores the similarity of items $i$ and $j$ by the
-   cosine of their rating vectors restricted to the users who rated both.
-   Show that two items with a single common rater have similarity 1 whenever
-   ratings are positive. Suppose item 1 has similarity 1 with item 2 through
-   one common rater and similarity 0.8 with item 3 through 20 common raters.
-   With the shrunk similarity $\frac{n}{n+\beta}s$, where $n$ is the number
-   of common raters, find the values of $\beta$ for which item 3 ranks above
-   item 2.
-2. Construct two histories with the same interacted items but different order.
-   Which chapter models assign them identical scores, and which can distinguish
-   them?
-3. Give an example in which an unobserved item is a false negative. How would
-   uniform negative sampling change the expected training objective?
-4. Design separate warm-start and item-cold-start splits. Which input fields
-   are required to produce a score in each split?
-5. A system has three items with appeal $a=(0.5, 0.4, 0.6)$: a displayed item
-   is clicked with probability equal to its appeal. In each round it displays
-   the two items with the most recorded clicks. Items 1 and 2 start with one
-   click each and item 3 with none. Show that item 3 is never displayed and
-   that its count stays zero, although it has the highest appeal. Now let the
-   system show item 3 in the second slot with probability $\varepsilon$ in
-   each round. Compute the expected number of rounds until item 3 is first
-   displayed and until it is first clicked. Explain why a model evaluated
-   offline on the logs of the first system cannot learn that item 3 is the
-   best item.
 
-[Discussions](https://d2l.discourse.group/t/398)
+
+## 小结
+
+* 推荐根据被选择性观测的交互给候选集排序；
+  搜索则从显式查询开始。
+* 显式评分、隐式事件、物品属性与上下文提供
+  不同的证据，并需要不同的观测假定。
+* 评分预测、候选排序、下一项预测、点击率预测
+  与冷启动评估是彼此不同的任务，而不是同一个模型可以互换的度量。
+
+## 练习
+
+1. 一种基于记忆的方法，用物品 $i$ 与 $j$ 的评分向量在同时给两者打过分的用户上的限制，取其余弦来给相似度打分。
+   证明：当评分均为正时，只有一位共同评分者的两个物品相似度为 1。
+   假设物品 1 通过一位共同评分者与物品 2 的相似度为 1，并通过 20 位共同评分者与物品 3 的相似度为 0.8。
+   使用收缩相似度 $\frac{n}{n+\beta}s$，其中 $n$ 是
+   共同评分者的数目，求使物品 3 排在
+   物品 2 之上的 $\beta$ 取值。
+2. 构造两条交互物品相同但顺序不同的历史。
+   本章哪些模型给它们相同的分数，哪些能区分
+   它们？
+3. 给出一个未观测物品是假阴性的例子。均匀负采样（negative sampling）会如何改变期望训练目标？
+4. 分别设计暖启动与物品冷启动划分。每种划分要产生一个分数，需要哪些输入字段？
+5. 一个系统有三个物品，吸引力为 $a=(0.5, 0.4, 0.6)$：被展示的物品
+   以等于其吸引力的概率被点击。每一轮它展示
+   已记录点击最多的两个物品。物品 1 与 2 各以一次
+   点击开始，物品 3 以零次开始。证明物品 3 从未被展示，
+   并且其计数保持为零，尽管它具有最高吸引力。现在让
+   系统在每一轮以概率 $\varepsilon$ 把物品 3 放在第二个槽位展示。计算直到物品 3 首次
+   被展示、以及直到它首次被点击的期望轮数。解释为什么一个在第一个系统的日志上
+   离线评估的模型，无法学到物品 3 是
+   最好的物品。
+
+[讨论](https://d2l.discourse.group/t/398)

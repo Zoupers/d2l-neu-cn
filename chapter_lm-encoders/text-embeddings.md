@@ -1,35 +1,13 @@
-# Text Embeddings from Contrastive Training
+# 来自对比训练的文本嵌入（Text Embeddings from Contrastive Training）
 :label:`sec_lm_text_embeddings`
 
-In :numref:`sec_lm_bert` we fine-tuned an encoder one task at a time: a
-small head on top of its token vectors, trained on thousands of labeled
-examples, decided whether one sentence entails another. Search asks for
-something else. Suppose a reader of this book wants to know how the book's
-old `load_array` helper decides whether to shuffle its data. Somewhere among
-the thousands of passages of the book is the paragraph that says so, and no
-label set describes that question, or the next one. What we want is one
-vector per text, computed once for every passage and once for every
-question, such that the passage that answers a question lies closest to it.
+在 :numref:`sec_lm_bert` 里，我们一次一项任务地微调（fine-tune）一个编码器（encoder）：在它的词元（token）向量之上加一个小头，在数千个带标签例子上训练，判断一句是否蕴涵另一句。搜索要的是别的东西。假定本书的一位读者想知道，书里旧的 `load_array` 辅助函数如何决定要不要打乱数据。在书的数千个段落（passage）里某处，有写出此事的那一段，而没有任何标签集描述这个问题，或下一个问题。我们想要的是每段文本一个向量，对每个段落算一次、对每个问题算一次，使得回答某个问题的段落离它最近。
 
-ModernBERT, the encoder of :numref:`sec_lm_bert`, returns one vector of 768
-numbers for every token. It was pretrained to fill in hidden tokens, and
-nothing in that objective asks for a vector of a whole text. The obvious way
-to get one anyway is to average the token vectors. Make a guess before
-reading on: if we average the vectors of every passage of the book and of a
-question about it, how often will the ten nearest passages include one that
-answers the question?
+ModernBERT，即 :numref:`sec_lm_bert` 的编码器，对每个词元返回一个 768 个数的向量。它被预训练来填被隐藏的词元，而那个目标里没有任何东西要求一整段文本的向量。无论如何要得到一个，显而易见的办法是把词元向量平均。往下读之前先猜一猜：若我们把书的每个段落、以及关于它的一个问题的向量都平均，十个最近的段落里有多经常会包含一个回答该问题的段落？
 
-The answer will be discouraging, and the repair has a history.
-:citet:`Reimers.Gurevych.2019` found that averaged BERT vectors judged the similarity
-of two sentences worse than averaged GloVe word vectors
-(:numref:`sec_lm_word_embeddings`), and that training the encoder on pairs
-of related sentences fixed this. Their successors settled on a contrastive
-loss: show the encoder a question, its answer and a batch of other
-passages, and ask it to pick out the answer. We first find out why the
-averaged vectors fail, then work out what arrangement of vectors the
-contrastive loss asks for, and finally train an embedder on 20,000 pairs
-that have nothing to do with this book and set it against a released
-embedder trained on far more.
+答案会令人沮丧，而修补有一段历史。
+:citet:`Reimers.Gurevych.2019` 发现，平均后的 BERT 向量判断两句的相似度，比平均后的 GloVe 词向量更差
+（:numref:`sec_lm_word_embeddings`），而在相关句子对上训练编码器修好了这一点。他们的后继者选定了一种对比损失（contrastive loss）：给编码器看一个问题、它的答案和一批其他段落，并要它挑出答案。我们先弄清平均向量为何失败，再弄清对比损失要的是怎样一种向量排布，最后在 20,000 个与本书无关的对上训练一个嵌入器（embedder），并拿它与一个在多得多的数据上训练的已发布嵌入器对照。
 
 ```{.python .input #text-embeddings-imports}
 %%tab pytorch
@@ -55,15 +33,7 @@ from sentence_transformers.sentence_transformer.losses import (
     MultipleNegativesRankingLoss)
 ```
 
-Besides the raw encoder, two models appear, each fixed to one revision:
-Qwen3-Embedding-0.6B, a released embedder, and Qwen3-Reranker-0.6B, which
-reads a question and a passage together. Training this section's models
-takes about 13 minutes on one RTX 4090; a normal build downloads the
-checkpoints and their training records instead. Without a GPU the notebook
-searches only the passages of the documents the questions ask about, an
-easier problem; the text quotes the GPU run. This cell and the two after it
-are setup and can be skimmed: names such as the Matryoshka prefixes and the
-audit buckets are explained where they are used.
+除原始编码器外，还出现两个模型，各自固定到一次修订：Qwen3-Embedding-0.6B，一个已发布的嵌入器，以及 Qwen3-Reranker-0.6B，它把问题和段落一起读。训练本节的模型在一块 RTX 4090 上大约 13 分钟；一次正常构建改为下载检查点及其训练记录。没有 GPU 时，笔记本只搜索问题所问文档的段落，这是一个更容易的问题；正文引用 GPU 那次运行。本单元以及其后两个单元是设置，可以略读：诸如 Matryoshka 前缀和审计分桶之类的名字，会在用到它们的地方解释。
 
 ```{.python .input #text-embeddings-config}
 %%tab pytorch
@@ -150,22 +120,14 @@ d2l.DATA_HUB['lm-enc-modernbert-embed-mrl-v1'] = (  # Matryoshka, bf16
     '17b1215b6d2e2ba5d8e7ef78621afe0894718095')
 ```
 
-## Pooled Encoder States as Text Vectors
+## 作为文本向量的池化编码器状态（Pooled Encoder States as Text Vectors）
 :label:`subsec_lm_emb_pooling`
 
-Before any training we need a rule that turns the token vectors of a text
-into one vector, and a way to measure how well such vectors retrieve.
+在任何训练之前，我们需要一条规则，把一段文本的词元向量变成一个向量，以及一种衡量这类向量检索得好不好的办法。
 
-### Pooling and Normalization
+### 池化与归一化（Pooling and Normalization）
 
-Three ways of turning token vectors into one are common. *CLS pooling* takes
-the vector at the first position, where BERT-style tokenizers place a special
-token `[CLS]`; BERT trained that position with a sentence-pair task.
-*Mean pooling* averages the vectors of all real tokens. *Last-token
-pooling* takes the vector of the final token, the natural choice for a
-decoder, whose causal attention lets only the last position see the whole
-text. `pool_hidden` finds the real tokens through the attention mask, so it
-works whether a batch is padded on the right or on the left.
+把词元向量变成一个向量，常见有三种办法。*CLS 池化*（CLS pooling）取第一个位置的向量，BERT 风格的分词器在那里放一个特殊词元（special token）`[CLS]`；BERT 用句子对任务训练了那个位置。*均值池化*（mean pooling）平均所有真实词元的向量。*末词元池化*（last-token pooling）取最后一个词元的向量，这是解码器的自然选择，其因果注意力只让最后一个位置看见整段文本。`pool_hidden` 通过注意力掩码（attention mask）找出真实词元，因此无论一批在右侧还是左侧填充都能工作。
 
 ```{.python .input #text-embeddings-pool-def}
 %%tab pytorch
@@ -186,13 +148,7 @@ def pool_hidden(hidden, attention_mask, mode):
     raise ValueError(f'unknown pooling {mode!r}')
 ```
 
-Every pooled vector is then scaled to unit length, so that the dot product
-of two vectors is the cosine of their angle. Without this, a passage whose
-vector happens to be long ranks high for every question. `embed_texts`
-encodes texts in batches of similar length and returns the vectors in input
-order. A text longer than `max_len` tokens is cut, and the function prints
-how many were cut: a passage whose answer lies past the cut can no longer
-be found, and nothing later would notice.
+每个池化后的向量随后被缩放到单位长度，使得两个向量的点积就是它们夹角的余弦。没有这一步，一个向量碰巧很长的段落会对每个问题都排得很高。`embed_texts` 按相近长度分批编码文本，并按输入次序返回向量。长于 `max_len` 个词元的文本会被截断，函数会打印截了多少：答案落在截断之后的段落再也找不到，而后面没有任何东西会注意到。
 
 ```{.python .input #text-embeddings-embed-def}
 %%tab pytorch
@@ -231,36 +187,11 @@ def embed_texts(model, tokenizer, texts, pooling='mean', batch_size=64,
     return out
 ```
 
-### Raw Vectors on the Book
+### 书上的原始向量（Raw Vectors on the Book）
 
-Our collection is this book itself, without the Language Models part, cut
-along its section boundaries into passages of at most 512 tokens of the
-Qwen3 tokenizer. :numref:`sec_lm_retrieval` describes the cutting, and it
-builds the word-counting ranker, BM25, that serves us as a floor.
-The questions come from the book's question set, which is split by document
-into train, dev and test like any benchmark and also holds questions the
-book cannot answer. We use the answerable dev questions. Language models
-drafted and checked them; no person did (:numref:`sec_lm_rag` says how),
-and each was drafted from one stretch of text, its *gold span*. A passage
-counts as *relevant* to a question if at least half of the gold span lies
-in it, or at least half of the passage lies in the gold span; another span
-judged to answer the question counts the same way. Questions about one
-document are not independent, so our intervals resample documents, as in
-:numref:`sec_lm_eval_suites`.
+我们的集合就是本书本身，去掉语言模型部分，沿节边界切成至多 512 个 Qwen3 分词器词元的段落。:numref:`sec_lm_retrieval` 描述这种切法，并构建词计数排序器 BM25，它充当我们的下限。问题来自本书的问题集，它像任何基准一样按文档分成训练、开发和测试，也持有书无法回答的问题。我们使用可回答的开发问题。起草并核对它们的是语言模型，不是人（:numref:`sec_lm_rag` 说明如何做），并且每个问题都从一段文本起草，即它的*金标准片段*（gold span）。若金标准片段至少有一半落在一个段落里，或该段落至少有一半落在金标准片段里，该段落就算对该问题*相关*（relevant）；另一段被判定为回答该问题的片段以同样方式计数。关于同一文档的问题并不独立，因此我们的区间重采样文档，与 :numref:`sec_lm_eval_suites` 一样。
 
-Our main measure is *Recall@k*. A question scores 1 if at least one
-relevant passage is among the first $k$ retrieved and 0 otherwise, so the
-average over questions is the share of questions whose answer reaches a
-reader of the top $k$. Two further measures look at the order. *MRR@10*
-scores a question by the reciprocal of the rank of its first relevant
-passage, and 0 if none is among the first ten. *nDCG@10* lets a relevant
-passage at rank $r$ count $1/\log_2(r + 1)$. It divides the sum over the
-first ten ranks by its value for the best possible order, so it is 1 when
-the relevant passages come first. Take a question whose only relevant
-passage is ranked third: it scores Recall@1 $= 0$, Recall@10 $= 1$,
-MRR@10 $= 1/3$ and nDCG@10 $= 1/\log_2 4 = 0.5$. Recall@10 asks whether the
-answer arrives at all, the other two whether it arrives early. That matters
-as soon as whoever reads the results stops after the first few.
+我们的主要度量是*召回率@k*（Recall@k）。若至少有一个相关段落出现在最先检索到的 $k$ 个之中，该问题得 1，否则得 0，因此对问题的平均就是答案到达前 $k$ 名读者的问题份额。另两个度量看次序。*MRR@10* 用其第一个相关段落排名的倒数给问题打分，若前十名里没有则为 0。*nDCG@10* 让排名 $r$ 的相关段落计 $1/\log_2(r + 1)$。它把前十个排名上的和除以最佳可能次序下的值，因此当相关段落排在最前时它为 1。取一个唯一相关段落排在第三的问题：它得 Recall@1 $= 0$，Recall@10 $= 1$，MRR@10 $= 1/3$，nDCG@10 $= 1/\log_2 4 = 0.5$。Recall@10 问答案是否到来，另外两个问它是否来得早。一旦读结果的人在前几名之后就停下，这就要紧。
 
 ```{.python .input #text-embeddings-metrics-def}
 %%tab pytorch
@@ -289,9 +220,7 @@ def retrieval_metrics(ranked_ids, gold_ids, ks=(1, 5, 10, 100)):
     return {k: np.array(v) for k, v in out.items()}
 ```
 
-The next cell loads the corpus and the questions and ranks the passages
-with BM25, which counts the question's words in each passage, weights rare
-words up and involves no training.
+下一个单元加载语料库和问题，并用 BM25 给段落排序。BM25 在每个段落里数问题的词，把罕见词的权重抬高，并且不涉及训练。
 
 ```{.python .input #text-embeddings-book}
 %%tab pytorch
@@ -323,21 +252,9 @@ if SMALL:
           'the numbers in the text come from the GPU run over all chunks')
 ```
 
-The book has 5,324 passages, and the 220 questions ask about 32 of its
-documents. BM25 finds a relevant passage among its first ten for 96% of the
-questions. That floor is high, and the reason lies in our questions more
-than in BM25. A language model drafted each question while reading the
-passage that answers it, and it borrowed the passage's rare words:
-`load_array`, "unified memory". BM25 rewards exactly such words. A user who
-has never seen the passage tends to ask in other words and would give BM25
-less to hold on to. This sets the scale for the rest of the chapter: on
-these questions any method has little room above counting words, and a
-technique that gains nothing here may simply have had nowhere to go.
+书有 5,324 个段落，220 个问题问到其中 32 份文档。BM25 对 96% 的问题在前十名里找到一个相关段落。这个下限很高，原因更多在我们的问题，而不是在 BM25。语言模型在阅读回答它的段落时起草每个问题，并借用了段落的罕见词：`load_array`、“unified memory”。BM25 奖励的正是这类词。从未见过该段落的用户往往用别的话来问，会给 BM25 更少可抓住的东西。这为本章其余部分定下尺度：在这些问题上，任何方法在数词之上都几乎没有空间，而一种在这里毫无增益的技术，可能只是无处可去。
 
-Now the raw encoder, with CLS and mean pooling. Each question is matched
-with the ten passages of highest cosine. For the first three questions we
-print the heading of the best passage and of the relevant one; the second
-is our `load_array` question.
+现在看原始编码器，用 CLS 池化和均值池化。每个问题与余弦最高的十个段落匹配。对前三个问题，我们打印最佳段落和相关段落的标题；第二个是我们的 `load_array` 问题。
 
 ```{.python .input #text-embeddings-opening}
 %%tab pytorch
@@ -376,55 +293,24 @@ del encoder
 d2l.lm_free()
 ```
 
-So the answer to the opening guess is 6%: mean pooling puts a relevant
-passage among the first ten for 6% of the questions, against BM25's 96%.
-For scale, ten passages drawn at random would contain a relevant one for
-about $10 \times 1.35 / 5{,}324 \approx 0.25\%$ of the questions. The
-average is about 25 times better than chance and still of little use. Our
-`load_array` question lands on the book's page of utility functions, one
-heading above the passage on training utilities that answers it. The
-question on saturating attention lands on the introduction of the attention
-chapter, not on the subsection about score variance and the $1/\sqrt{d}$
-factor. The question about unified-memory machines, which the chapter on
-tools answers, lands on the opening of a section on attention. All three
-top passages open a page or a section, and the three are not exceptions.
-BM25 sends the 220 questions to 210 different first passages; the averaged
-vectors send them to only 73, so a few broad passages collect the first
-rank of many questions that have little in common. At best the vectors know
-roughly where in the book a text lives; at worst, as for the unified-memory
-question, not even that. They know little about what it says. No passage
-reached the cap of 1,024 ModernBERT tokens at which we encode passages (the
-model accepts 8,192), so truncation is not the cause.
+因此开篇那一猜的答案是 6%：均值池化对 6% 的问题把一个相关段落放进前十，对照 BM25 的 96%。作为尺度，随机抽出的十个段落大约会对 $10 \times 1.35 / 5{,}324 \approx 0.25\%$ 的问题包含一个相关段落。平均大约比偶然好 25 倍，仍然几乎没有用处。我们的 `load_array` 问题落在书的实用函数页上，比回答它的训练实用函数段落高一个标题。关于饱和注意力的问题落在注意力章的引言，而不是关于得分方差和 $1/\sqrt{d}$ 因子的小节。关于统一内存机器的问题，由工具章回答，落在一节关于注意力的开头。三个最高段落都打开一页或一节，而这三者并非例外。BM25 把 220 个问题送到 210 个不同的第一段落；平均向量只把它们送到 73 个，因此少数宽泛段落收集了许多几乎没有共同点的问题的第一名。最好时，向量大致知道一段文本住在书的哪里；最坏时，如统一内存那个问题，连这一点也不知道。它们对文本说了什么所知甚少。没有任何段落达到我们编码段落时的 1,024 个 ModernBERT 词元上限（模型接受 8,192），因此截断不是原因。
 
-### Anisotropy
+### 各向异性（Anisotropy）
 
-A first clue is how similar the raw vectors are to each other. Call the mean
-cosine between the vectors of distinct texts the *anisotropy* of a set of
-vectors: near 0 when their directions show no preference, 1 when all point
-the same way. For unit vectors $\mathbf{z}_1, \ldots, \mathbf{z}_n$, expand
-the squared length of their sum:
+第一条线索是原始向量彼此有多相似。把不同文本的向量之间的平均余弦称为一组向量的*各向异性*（anisotropy）：当它们的方向没有偏好时接近 0，当全部指向同一方向时为 1。对单位向量 $\mathbf{z}_1, \ldots, \mathbf{z}_n$，展开它们之和的平方长度：
 
 $$
 \Big\|\sum_{i=1}^n \mathbf{z}_i\Big\|^2 = \sum_{i=1}^n \|\mathbf{z}_i\|^2 + \sum_{i \neq j} \mathbf{z}_i^\top \mathbf{z}_j = n + n(n-1)\,\bar c,
 $$
 
-where $\bar c$ is the mean cosine over the $n(n-1)$ ordered pairs. Solving
-for $\bar c$, with $\bar{\mathbf{z}}$ the mean vector,
+其中 $\bar c$ 是 $n(n-1)$ 个有序对上的平均余弦。解出 $\bar c$，并以 $\bar{\mathbf{z}}$ 为平均向量，
 
 $$
 \bar c = \frac{n \|\bar{\mathbf{z}}\|^2 - 1}{n - 1} \approx \|\bar{\mathbf{z}}\|^2.
 $$
 :eqlabel:`eq_lm_anisotropy`
 
-Thus the mean cosine is the squared length of the mean vector, up to a term
-of order $1/n$. Vectors that point in many directions cancel in their mean;
-vectors that share a direction have a mean almost as long as each of them.
-If the vectors do share a direction, there is an obvious repair: subtract
-the mean passage vector from questions and passages alike before
-normalizing. The opening cell already computed this *centered* variant, so
-that we can measure it alongside the others. The next cell also defines
-`align_uniform`, for two quantities we meet in
-:numref:`subsec_lm_emb_align_uniform`.
+因此平均余弦就是平均向量的平方长度，差一个 $1/n$ 阶的项。指向许多方向的向量在其平均里抵消；共享一个方向的向量，其平均几乎与它们每一个一样长。若向量确实共享一个方向，就有一个显而易见的修补：在归一化之前，从问题和段落里同样减去平均段落向量。开篇单元已经算出这个*中心化*（centered）变体，以便我们能与其他变体一起测量它。下一个单元还定义 `align_uniform`，用于我们在 :numref:`subsec_lm_emb_align_uniform` 遇到的两个量。
 
 ```{.python .input #text-embeddings-geometry-def}
 %%tab pytorch
@@ -457,9 +343,7 @@ def align_uniform(Zx, Zy, t=2.0, Zu=None):
     return float(((Zx - Zy) ** 2).sum(-1).mean()), float(uniformity)
 ```
 
-We measure anisotropy on 2,000 random passages for CLS pooling, mean
-pooling and centered mean pooling, and check :eqref:`eq_lm_anisotropy` in
-float64.
+我们在 2,000 个随机段落上，对 CLS 池化、均值池化和中心化均值池化测量各向异性，并在 float64 下核对 :eqref:`eq_lm_anisotropy`。
 
 ```{.python .input #text-embeddings-anisotropy}
 %%tab pytorch
@@ -480,63 +364,25 @@ print(f'mean cosine over all {n * (n - 1) // 2:,} pairs {exact:.6f}, from '
 assert abs(exact - identity) < 1e-9
 ```
 
-The table settles CLS pooling first: not one of the 220 questions finds a
-relevant passage, no better than chance. The masked-token loss
-scores only the positions it hid, and the corruption rule of
-:numref:`sec_lm_bert` never hides a special token such as `[CLS]`.
-ModernBERT has no sentence-pair task either. Nothing in its pretraining
-ever asked the final vector at the first position to describe the text.
+这张表先了结 CLS 池化：220 个问题里没有一个找到相关段落，不比偶然更好。掩码词元损失只给它隐藏的位置打分，而 :numref:`sec_lm_bert` 的破坏规则从不隐藏 `[CLS]` 这样的特殊词元。ModernBERT 也没有句子对任务。它的预训练里没有任何东西曾要求第一个位置的最终向量去描述文本。
 
-Mean pooling fails for a reason that is less obvious. Raw passage vectors
-share one direction: the mean cosine between two unrelated passages is 0.95
-with CLS pooling and 0.94 with mean pooling (the formula reproduces it to
-six digits). The mean vector therefore has length about
-$\sqrt{0.94} \approx 0.97$, and every passage vector lies in a narrow cone
-around it. :citet:`Ethayarajh.2019` found a similar cone in the token
-vectors of the upper layers of BERT and GPT-2, and
-:citet:`Li.Zhou.He.ea.2020` traced its shape to word frequency: in the raw
-space, how common the words of a text are moves its vector more than what
-the text means. A cone this narrow is a tempting explanation of the
-failure. Centering puts it to the test.
+均值池化失败的原因不那么显而易见。原始段落向量共享一个方向：两个无关段落之间的平均余弦，CLS 池化为 0.95，均值池化为 0.94（公式把它再现到六位数字）。因此平均向量的长度约为 $\sqrt{0.94} \approx 0.97$，每个段落向量都落在它周围一个狭窄的锥里。:citet:`Ethayarajh.2019` 在 BERT 和 GPT-2 上层的词元向量里发现了类似的锥，而 :citet:`Li.Zhou.He.ea.2020` 把它的形状追溯到词频：在原始空间里，一段文本的词有多常见，比文本的意思更能移动它的向量。这么窄的锥是对失败的一种诱人解释。中心化把它放到检验之下。
 
-Centering removes the cone: anisotropy drops to 0.001, and Recall@10 stays
-at 0.05. So the shared direction is not what hurts retrieval, however
-striking it looks. What remains after centering is still an average of token
-states trained to predict hidden tokens, and the opening showed what such an
-average knows: roughly where in the book a text lives. Nothing in
-pretraining asked a question to lie near the passage that answers it. That
-relation has to be taught, with pairs of texts that belong together. The
-shared direction will return, as something the training has to shrink.
+中心化去掉了锥：各向异性降到 0.001，而 Recall@10 仍停在 0.05。因此共享方向并不是伤害检索的东西，无论它看起来多么醒目。中心化之后剩下的，仍是被训练来预测隐藏词元的词元状态的平均，而开篇已经展示这样一种平均知道什么：大致一段文本住在书的哪里。预训练里没有任何东西要求一个问题靠近回答它的段落。那种关系必须被教出来，用属于一起的文本对。共享方向还会回来，作为训练必须缩小的东西。
 
-## Contrastive Training
+## 对比训练（Contrastive Training）
 :label:`subsec_lm_emb_contrastive`
 
-Suppose we have pairs of texts that belong together, a question and the
-passage that answers it. A question's vector should then be closer to its
-own passage than to any other. Take a batch of $B$ pairs, encode the
-questions as unit vectors $\mathbf{q}_1, \ldots, \mathbf{q}_B$ and the
-passages as unit vectors $\mathbf{d}_1, \ldots, \mathbf{d}_B$, with
-$\mathbf{d}_i$ the passage of question $i$, and score every question against
-every passage by the cosine $c_{ij} = \mathbf{q}_i^\top \mathbf{d}_j$. A
-softmax over the $B$ passages is asked to point at the right one:
+假定我们有属于一起的文本对，一个问题和回答它的段落。那么一个问题的向量应当离它自己的段落比离任何其他段落更近。取一批 $B$ 个对，把问题编码为单位向量 $\mathbf{q}_1, \ldots, \mathbf{q}_B$，把段落编码为单位向量 $\mathbf{d}_1, \ldots, \mathbf{d}_B$，其中 $\mathbf{d}_i$ 是问题 $i$ 的段落，并用余弦 $c_{ij} = \mathbf{q}_i^\top \mathbf{d}_j$ 给每个问题对照每个段落打分。对 $B$ 个段落的 softmax 被要求指向正确的那一个：
 
 $$
 \ell = -\frac{1}{B} \sum_{i=1}^{B} \log \frac{\exp(c_{ii}/\tau)}{\sum_{j=1}^{B} \exp(c_{ij}/\tau)}.
 $$
 :eqlabel:`eq_lm_infonce`
 
-There is nothing new in this loss: it is a cross-entropy whose classes are
-the passages of the batch. The other $B - 1$ passages are the *negatives* of
-question $i$, and they cost nothing: their vectors were computed anyway, for
-their own questions. The *temperature* $\tau$ divides the cosines; at
-$\tau = 0.05$ a cosine difference of 0.1 becomes a logit difference of 2.
+这个损失里没有新东西：它是一个交叉熵，其类别是该批的段落。另外 $B - 1$ 个段落是问题 $i$ 的*负例*（negatives），并且它们不花钱：它们的向量本来就会为它们自己的问题算出来。*温度*（temperature）$\tau$ 去除余弦；在 $\tau = 0.05$ 时，0.1 的余弦差变成 2 的 logit 差。
 
-The loss is InfoNCE :cite:`Oord.Li.Vinyals.2018`. The mathematics appendix
-proves that it bounds the mutual information $I$ between question and
-passage from below, $I \geq \log B - \ell$, a bound that never exceeds
-$\log B$ (:numref:`sec_mdl-infonce`). With 64 candidates the loss can
-certify at most $\log 64 \approx 4.16$ nats, however good the model; a
-larger batch raises the ceiling.
+这个损失是 InfoNCE :cite:`Oord.Li.Vinyals.2018`。数学附录证明它从下方界住问题与段落之间的互信息（mutual information）$I$，$I \geq \log B - \ell$，这个界从不超过 $\log B$（:numref:`sec_mdl-infonce`）。有 64 个候选时，无论模型多好，损失最多只能认证 $\log 64 \approx 4.16$ 纳特；更大的批量抬高天花板。
 
 ```{.python .input #text-embeddings-infonce-def}
 %%tab pytorch
@@ -556,23 +402,14 @@ def info_nce_loss(q, d, tau=0.05, hard_neg=None, symmetric=False):
     return loss, (S.argmax(1) == labels).float().mean()
 ```
 
-Which negatives does the loss work on? Write $p_{ij}$ for the softmax
-weight of passage $j$ for question $i$, and $\delta_{ij}$ for 1 if $i = j$
-and 0 otherwise. Differentiating :eqref:`eq_lm_infonce` with respect to one
-cosine gives
+损失作用在哪些负例上？把 $p_{ij}$ 写成问题 $i$ 对段落 $j$ 的 softmax 权重，把 $\delta_{ij}$ 写成 $i = j$ 时为 1、否则为 0。对 :eqref:`eq_lm_infonce` 关于一个余弦求导得到
 
 $$
 \frac{\partial \ell}{\partial c_{ij}} = \frac{p_{ij} - \delta_{ij}}{\tau B}, \qquad p_{ij} = \frac{\exp(c_{ij}/\tau)}{\sum_{k=1}^{B} \exp(c_{ik}/\tau)},
 $$
 :eqlabel:`eq_lm_infonce_grad`
 
-the softmax-minus-target of every cross-entropy, scaled by $1/(\tau B)$. A
-step raises $c_{ii}$ with weight $1 - p_{ii}$ and lowers each $c_{ij}$ with
-weight $p_{ij}$; the weights of a row sum to one, so the push on the
-negatives adds up to the pull on the positive. The push is far from even:
-two negatives whose cosines differ by $\Delta$ receive weights in the ratio
-$e^{\Delta/\tau}$. The cell checks the gradient against automatic
-differentiation and prints that ratio.
+即每个交叉熵的 softmax 减目标，再乘以 $1/(\tau B)$。一步以权重 $1 - p_{ii}$ 抬高 $c_{ii}$，并以权重 $p_{ij}$ 压低每个 $c_{ij}$；一行的权重加起来为一，因此对负例的推加起来等于对正例的拉。这种推远非均匀：余弦相差 $\Delta$ 的两个负例，收到的权重之比为 $e^{\Delta/\tau}$。该单元对照自动微分核对梯度，并打印那个比值。
 
 ```{.python .input #text-embeddings-infonce-grad}
 %%tab pytorch
@@ -593,73 +430,35 @@ print(pd.DataFrame({'score gap': [0.1, 0.3], f'weight ratio at tau={TAU}':
                     np.exp(np.array([0.1, 0.3]) / TAU)}).round(1))
 ```
 
-Automatic differentiation agrees with the formula to $10^{-16}$. At
-$\tau = 0.05$, a negative 0.1 closer to the question than another receives
-7.4 times its push, and one 0.3 closer receives 403 times. A low temperature
-puts nearly all of its gradient on the few negatives that look most like
-the answer, the *hard negatives*. That helps when they are true negatives
-and hurts when they are not. The same weights say when a batch stops
-teaching: once the right passage takes almost all of the softmax,
-$1 - p_{ii}$ and every $p_{ij}$ are near zero, and random negatives
-contribute almost nothing.
+自动微分与公式相符到 $10^{-16}$。在 $\tau = 0.05$ 时，一个比另一个更靠近问题 0.1 的负例收到 7.4 倍的推，更靠近 0.3 的收到 403 倍。低温度几乎把全部梯度放在看起来最像答案的少数负例上，即*难负例*（hard negatives）。当它们是真正的负例时这有帮助，当它们不是时这有害。同样的权重说明一批何时停止教学：一旦正确段落几乎拿走全部 softmax，$1 - p_{ii}$ 和每个 $p_{ij}$ 都接近零，随机负例几乎不再贡献什么。
 
-### Alignment and Uniformity
+### 对齐与均匀性（Alignment and Uniformity）
 :label:`subsec_lm_emb_align_uniform`
 
-What arrangement of vectors does the loss want? The gradient answers this
-for one batch at a time, which is too local to picture. :citet:`Wang.Isola.2020`
-answered it for the whole data by letting the batch grow. This is the
-hardest step of the section, and everything we later measure about the
-geometry of trained embedders refers back to it. Subtract $\log B$ from the
-loss of one question and move the $B$ inside the logarithm:
+损失要的是怎样一种向量排布？梯度一次一批地回答这个问题，这对图画来说太局部。:citet:`Wang.Isola.2020` 通过让批量增长，对全部数据回答了它。这是本节最难的一步，而我们后来关于已训练嵌入器几何所测量的一切都回指它。从一个问题的损失里减去 $\log B$，并把 $B$ 移进对数：
 
 $$
 \ell_i - \log B = -\frac{c_{ii}}{\tau} + \log \frac{1}{B} \sum_{j=1}^{B} e^{c_{ij}/\tau}.
 $$
 
-As $B$ grows, with the passages drawn from the data, the average tends to
-$\mathbb{E}_{\mathbf{d}}\, e^{\mathbf{q}_i^\top \mathbf{d}/\tau}$; the
-positive is one term of $B$, and its share vanishes. For unit vectors,
-$\mathbf{q}^\top \mathbf{d} = 1 - \tfrac{1}{2}\|\mathbf{q} - \mathbf{d}\|^2$.
-Substituting this in both terms, the constants $-1/\tau$ and $+1/\tau$
-cancel, and averaging over questions gives
+随着 $B$ 增长，段落从数据中抽出，平均趋向 $\mathbb{E}_{\mathbf{d}}\, e^{\mathbf{q}_i^\top \mathbf{d}/\tau}$；正例是 $B$ 中的一项，它的份额消失。对单位向量，$\mathbf{q}^\top \mathbf{d} = 1 - \tfrac{1}{2}\|\mathbf{q} - \mathbf{d}\|^2$。把这一点代入两项，常数 $-1/\tau$ 和 $+1/\tau$ 抵消，再对问题平均得到
 
 $$
 \lim_{B \to \infty} \big(\ell - \log B\big) = \frac{1}{2\tau}\, \mathbb{E}\big[\|\mathbf{q} - \mathbf{d}^+\|^2\big] + \mathbb{E}_{\mathbf{q}} \Big[\log \mathbb{E}_{\mathbf{d}}\, e^{-\|\mathbf{q} - \mathbf{d}\|^2/(2\tau)}\Big],
 $$
 :eqlabel:`eq_lm_align_uniform`
 
-where $\mathbf{d}^+$ is the passage of question $\mathbf{q}$. The first term,
-the *alignment*, is the mean squared distance within positive pairs. The
-second, the *uniformity*, is the logarithm of a Gaussian kernel averaged
-over all passages, small when the passages keep their distance from every
-question. In the large-batch limit the loss has only these two terms: one
-pulls pairs together, the other pushes all vectors apart.
+其中 $\mathbf{d}^+$ 是问题 $\mathbf{q}$ 的段落。第一项，*对齐*（alignment），是正例对内部的均方距离。第二项，*均匀性*（uniformity），是对全部段落平均的一个高斯核的对数，当段落与每个问题都保持距离时它很小。在大批量极限里，损失只剩这两项：一项把对拉到一起，另一项把所有向量推开。
 
-The loss's uniformity term compares questions with passages. To compare
-embedders by their passages alone, Wang and Isola measure the same kernel
-on two independent passages $\mathbf{z}$ and $\mathbf{z}'$,
+损失的均匀性项比较问题与段落。要只按段落比较嵌入器，Wang 和 Isola 在两个独立段落 $\mathbf{z}$ 和 $\mathbf{z}'$ 上测量同一个核，
 
 $$
 \mathcal{U}_t = \log \mathbb{E}\, e^{-t\|\mathbf{z} - \mathbf{z}'\|^2},
 $$
 
-which also falls as the vectors spread out. The loss's own kernel has
-$t = 1/(2\tau) = 10$; we use their $t = 2$, so that our numbers compare
-with theirs. `align_uniform` computes the alignment and $\mathcal{U}_2$,
-over distinct pairs of passages.
+它也随向量散开而下降。损失自己的核有 $t = 1/(2\tau) = 10$；我们用他们的 $t = 2$，以便我们的数字能与他们的比较。`align_uniform` 在不同段落对上计算对齐和 $\mathcal{U}_2$。
 
-Let us start with the smallest case that shows the tension between the
-two terms. Place four unit vectors on a circle, points 1 and 2 forming one
-positive pair and points 3 and 4 the other. Each point acts as a question
-whose passage is its partner, so the batch has four rows, and each question
-also meets itself among the passages, as the passage of its partner. A
-square, with the points at 0°, 90°, 180° and 270°, spreads them as far as
-possible but puts each point a quarter turn from its partner. Collapsing
-all four onto one point aligns them perfectly. A third configuration puts
-each pair on one spot and the two spots on opposite sides. Which does
-InfoNCE prefer? The four points are the whole data, so this batch computes
-the right side of :eqref:`eq_lm_align_uniform` with no approximation.
+让我们从展示两项之间张力的最小情形开始。把四个单位向量放在圆上，点 1 和 2 构成一个正例对，点 3 和 4 构成另一个。每个点充当一个问题，其段落是它的搭档，因此该批有四行，并且每个问题也在段落里遇见自己，作为其搭档的段落。一个正方形，点在 0°、90°、180° 和 270°，把它们散得尽可能远，但把每个点放在离其搭档四分之一圈处。把四个都坍缩到一个点上，使它们完美对齐。第三种配置把每一对放在一个点上，并把两个点放在相对两侧。InfoNCE 偏好哪一种？这四个点就是全部数据，因此这一批在没有近似的情况下计算 :eqref:`eq_lm_align_uniform` 的右边。
 
 ```{.python .input #text-embeddings-uniformity}
 %%tab pytorch
@@ -679,58 +478,22 @@ print('InfoNCE - log 4 in the last two columns, at two temperatures')
 print(pd.DataFrame(rows).round(3).to_string(index=False))
 ```
 
-The square has the best uniformity, $\mathcal{U}_2 = -4.4$, and the worst
-alignment, 2.0, and InfoNCE punishes it hard. Each question finds itself
-among the negatives at cosine 1 and its partner at cosine 0. At
-$\tau = 0.05$ that is a logit gap of 20, and a loss 18.6 nats above
-$\log 4$. The collapse gives perfect alignment and the loss of a blind
-guess, $\log 4$. Two coincident pairs on opposite sides win at both
-temperatures. Each question then finds two passages at its own spot, its
-partner and itself, so the softmax can at best split evenly between them: a
-loss of about $\log 2$, which is $\log 2$ below $\log 4$. The temperature
-sets how many nats a bad arrangement costs: at $\tau = 0.5$ the square
-costs 0.87 nats instead of 18.6.
+正方形有最好的均匀性，$\mathcal{U}_2 = -4.4$，以及最差的对齐，2.0，而 InfoNCE 重重惩罚它。每个问题在余弦 1 处找到自己作为负例，并在余弦 0 处找到搭档。在 $\tau = 0.05$ 时那是 20 的 logit 间隙，以及比 $\log 4$ 高 18.6 纳特的损失。坍缩给出完美对齐，以及一次盲目猜测的损失，$\log 4$。相对两侧上两对重合的配置在两个温度下都赢。每个问题于是在自己的点上找到两个段落，它的搭档和它自己，因此 softmax 至多能在它们之间均匀分开：损失约为 $\log 2$，比 $\log 4$ 低 $\log 2$。温度设定一种坏排布要花多少纳特：在 $\tau = 0.5$ 时，正方形花 0.87 纳特而不是 18.6。
 
-The collapse is the extreme of anisotropy, and the loss rejects it. More
-generally, a shared direction caps how far uniformity can fall, and the
-proof takes one line.
+坍缩是各向异性的极端，而损失拒绝它。更一般地，一个共享方向给均匀性能下降多远设了上限，而证明只要一行。
 
-**Proposition.** *For unit vectors drawn from one distribution, with
-anisotropy $a$ (the mean cosine between two independent draws), the
-uniformity $\mathcal{U}_t$ is at least $-2t(1 - a)$ for every $t > 0$.*
+**命题。** *对从同一分布抽出的单位向量，各向异性为 $a$（两次独立抽取之间的平均余弦），对每个 $t > 0$，均匀性 $\mathcal{U}_t$ 至少为 $-2t(1 - a)$。*
 
-**Proof.** The logarithm is concave, so $\log \mathbb{E}\, e^{X} \geq
-\mathbb{E}\, X$ by Jensen's inequality. Take $X = -t\|\mathbf{z} -
-\mathbf{z}'\|^2 = -t(2 - 2\mathbf{z}^\top \mathbf{z}')$, whose expectation
-is $-2t(1 - a)$. $\blacksquare$
+**证明。** 对数是凹的，因此由 Jensen 不等式，$\log \mathbb{E}\, e^{X} \geq \mathbb{E}\, X$。取 $X = -t\|\mathbf{z} - \mathbf{z}'\|^2 = -t(2 - 2\mathbf{z}^\top \mathbf{z}')$，其期望是 $-2t(1 - a)$。$\blacksquare$
 
-The uniformity $\mathcal{U}_t$ is never above 0, its worst value, and while
-$a$ is near 1 it cannot go far below 0 either. The same argument applies to
-the term of :eqref:`eq_lm_align_uniform`, with the mean cosine between
-questions and passages in place of $a$. Training that lowers the term
-must lower that mean cosine, and since alignment holds each question near
-its passage, this means shortening the mean vector: contrastive training
-reduces anisotropy because it cannot do its job otherwise. The converse fails, as centering showed; that is what
-the alignment term is for.
+均匀性 $\mathcal{U}_t$ 从不超过 0，即它的最差值，而当 $a$ 接近 1 时它也不能远低于 0。同样的论证适用于 :eqref:`eq_lm_align_uniform` 的那一项，用问题与段落之间的平均余弦代替 $a$。降低该项的训练必须降低那个平均余弦，而由于对齐把每个问题保持在其段落附近，这意味着缩短平均向量：对比训练降低各向异性，因为它否则做不成自己的工作。逆命题不成立，正如中心化所显示的；那正是对齐项的用处。
 
-### Training on Question-Answer Pairs
+### 在问答对上训练（Training on Question-Answer Pairs）
 :label:`subsec_lm_emb_train`
 
-The book's questions are what we test on, so we train on pairs from
-elsewhere and measure transfer. `train_embedder` minimizes
-:eqref:`eq_lm_infonce` over batches of question-passage pairs with
-mean-pooled vectors. Questions get the prefix `query: ` and passages
-`passage: `, the convention of the E5 embedders :cite:`Wang.Yang.Huang.ea.2022`, which
-lets one encoder treat the two sides differently. AdamW with warmup and
-linear decay, clipping at norm 1 and bf16 complete the recipe. None of this
-is particular to embedders, and the details can be read off the code.
+书的问题是我们用来测试的，因此我们在别处的对上训练并测量迁移。`train_embedder` 在问答段落对的批量上，用均值池化向量最小化 :eqref:`eq_lm_infonce`。问题得到前缀 `query: `，段落得到 `passage: `，这是 E5 嵌入器的约定 :cite:`Wang.Yang.Huang.ea.2022`，它让一个编码器能区别对待两侧。带预热和线性衰减的 AdamW、范数 1 处的裁剪以及 bf16 补全这份配方。这些都不是嵌入器特有的，细节可以从代码里读出。
 
-Duplicates are the exception, and they need care. If two pairs in a batch
-share a passage, that passage is the positive of one question and a negative
-of the other, and the loss pushes the second question away from its own
-answer. Such a passage is a *false negative*. `no_duplicate_batches`
-prevents them within the training pairs: a pair that would repeat a question
-or a passage already in the batch waits for a later batch.
+重复是例外，并且需要小心。若一批里两个对共享一个段落，那个段落是一个问题的正例，又是另一个问题的负例，损失就会把第二个问题推离它自己的答案。这样一个段落是*假负例*（false negative）。`no_duplicate_batches` 在训练对内部防止它们：一个会重复批里已有问题或段落的对，等到后面的批。
 
 ```{.python .input #text-embeddings-train-def}
 %%tab pytorch
@@ -836,14 +599,7 @@ def train_embedder(model, tokenizer, pairs, *, pooling='mean', tau=0.05,
                           if cuda else float('nan')))
 ```
 
-The pairs come from Natural Questions :cite:`Kwiatkowski.Palomaki.Redfield.ea.2019`: questions
-that people typed into a search engine, each with a Wikipedia passage that
-answers it. We train on 20,000 pairs chosen by one seeded permutation. To
-choose the learning rate we hold out 300 later pairs whose question and
-passage occur nowhere in training, so that the rate that best memorizes
-training passages gains nothing. For each held-out question we rank 5,000
-unseen passages and score MRR@10, which here is the reciprocal of the rank
-of the question's own passage.
+这些对来自 Natural Questions :cite:`Kwiatkowski.Palomaki.Redfield.ea.2019`：人们键入搜索引擎的问题，每个配一段回答它的维基百科段落。我们在由一次带种子的排列选出的 20,000 个对上训练。为选择学习率，我们留出 300 个更晚的对，其问题和段落在训练里任何地方都不出现，使得最能记住训练段落的那个速率得不到任何好处。对每个留出问题，我们给 5,000 个未见过的段落排序并打 MRR@10 分，这里它就是该问题自己段落排名的倒数。
 
 ```{.python .input #text-embeddings-nq}
 %%tab pytorch
@@ -867,9 +623,7 @@ print(f'{len(nq):,} pairs, {nq.answer.nunique():,} distinct passages\n'
       f'ranked among {len(CANDS):,} unseen passages')
 ```
 
-Of the 20,000 training pairs, 3,236 share their passage with another pair,
-the duplicates the sampler keeps apart. The next cell holds helpers for
-encoding, ranking, scoring, mining and checkpoints.
+在 20,000 个训练对里，3,236 个与另一个对共享段落，即采样器保持分开的那些重复。下一个单元持有编码、排序、打分、挖掘和检查点的辅助函数。
 
 ```{.python .input #text-embeddings-run-defs}
 %%tab pytorch
@@ -948,11 +702,7 @@ def load_ckpt(path):
     return model.eval()
 ```
 
-The training run first tries three learning rates, all with seed 3, which
-no reported model uses, so that the reported models are not winners of a
-selection, and scores them on the held-out pairs. It then trains the chosen
-rate with seeds 0, 1 and 2, which shows how much Recall@10 moves from
-training noise alone, and saves the seed-0 model.
+训练运行先试三个学习率，全部用种子 3，没有任何报告的模型使用它，使得报告的模型不是一次选择的赢家，并在留出对上给它们打分。然后它用种子 0、1 和 2 训练选定的速率，这显示 Recall@10 仅因训练噪声会移动多少，并保存种子 0 的模型。
 
 ```{.python .input #text-embeddings-train}
 %%tab pytorch
@@ -990,28 +740,12 @@ if 'emb-train' in RERUN:
         d2l.lm_free()
 ```
 
-### Hard Negatives and False Negatives
+### 难负例与假负例（Hard Negatives and False Negatives）
 :label:`subsec_lm_emb_hardneg`
 
-A random passage from Wikipedia is rarely about the subject of a given
-question, and by :eqref:`eq_lm_infonce_grad` such easy negatives receive
-almost no gradient. The hard negatives, passages that the current model
-ranks high for a question although they are not its passage, are the ones
-the gradient works on. Why not supply them on purpose? Finding them by
-searching with the model itself is called *mining*. We mine
-with the seed-0 model: for each training question it ranks the distinct
-training passages, its own left out, and one hard negative is drawn
-uniformly from ranks 11 to 50.
+从维基百科随机抽出的段落很少关于某个给定问题的主题，而由 :eqref:`eq_lm_infonce_grad`，这类容易的负例几乎得不到梯度。难负例，即当前模型为一个问题排得很高、却不是它的段落的那些段落，才是梯度作用其上的那些。为何不有意提供它们？用模型自己搜索来找到它们称为*挖掘*（mining）。我们用种子 0 模型挖掘：对每个训练问题，它给不同的训练段落排序，自己的除外，并从排名 11 到 50 均匀抽出一个难负例。
 
-Why not from the top? A passage ranked first is often a correct answer that
-happens not to be the labeled one, and training against it pushes the
-question away from an answer. We measure how often. For 500 training
-questions we take one mined passage from each of four rank buckets and ask
-Qwen3-Reranker-0.6B whether the passage answers the question. The reranker
-is a cross-encoder in the sense of :numref:`sec_lm_bert`: it reads
-question and passage together and answers yes or no. A probability of yes
-above 0.5 marks a passage as probably relevant. These labels come from a
-model, not from people.
+为何不从顶部抽？排在第一的段落常常是一个碰巧不是带标签那个的正确答案，而对照它训练会把问题推离一个答案。我们测量这有多经常。对 500 个训练问题，我们从四个排名桶各取一个挖出的段落，并问 Qwen3-Reranker-0.6B 该段落是否回答该问题。重排序器（reranker）是 :numref:`sec_lm_bert` 意义上的交叉编码器（cross-encoder）：它把问题和段落一起读，并回答是或否。是的概率高于 0.5 就把一个段落标为大概相关。这些标签来自模型，不是来自人。
 
 ```{.python .input #text-embeddings-mine}
 %%tab pytorch
@@ -1034,11 +768,7 @@ if 'emb-train' in RERUN:
     d2l.lm_free()
 ```
 
-Two variants follow at the chosen rate, seed 0. One adds the mined negative
-as one more candidate per question, so that every question sees 128
-passages. The other, the *Matryoshka* model, trains for vectors that can be
-shortened, with a loss defined in :numref:`subsec_lm_emb_compress`, and is
-saved.
+在选定速率、种子 0 下接着有两个变体。一个把挖出的负例作为每个问题的又一个候选加上，使得每个问题看见 128 个段落。另一个，即 *Matryoshka* 模型，训练可缩短的向量，损失定义在 :numref:`subsec_lm_emb_compress`，并被保存。
 
 ```{.python .input #text-embeddings-train-variants}
 %%tab pytorch
@@ -1056,9 +786,7 @@ if 'emb-train' in RERUN:
     print(f'regenerated in {OUT["minutes"]:.1f} min; {d2l.lm_peak()}')
 ```
 
-The next cell reads what the training run recorded: first the
-learning-rate check and a summary of each run, then the audit, with
-intervals over the held-out and the audited questions.
+下一个单元读取训练运行所记录的东西：先是学习率核对和每次运行的摘要，然后是审计，以及对留出问题和被审计问题的区间。
 
 ```{.python .input #text-embeddings-train-read}
 %%tab pytorch
@@ -1089,77 +817,37 @@ print('falls from bucket to bucket:', bool(np.all(np.diff(
     relevant.mean(0)) <= 0)))
 ```
 
-The learning rate $10^{-4}$, the largest we tried, won with MRR@10 of 0.87
-on the held-out pairs. $3 \times 10^{-5}$ came within noise of it and
-$10^{-5}$ did not, so the optimum is flat at the top of the grid. One epoch,
-313 steps, takes about a minute on one RTX 4090. The loss falls from about
-3.2 nats over the first ten steps to 0.05 over the last ten. Is the model
-memorizing? Memorization cannot explain it: each pair is seen once, and the
-held-out pairs, whose texts never occur in training, score 0.87. The model
-simply picks the right passage among 64 almost every time, so by the
-gradient weights above, random negatives had little left to teach by the
-end of the epoch.
+学习率 $10^{-4}$，我们试过的最大者，以留出对上 0.87 的 MRR@10 获胜。$3 \times 10^{-5}$ 在噪声之内接近它，而 $10^{-5}$ 没有，因此最优在网格顶部是平坦的。一轮，313 步，在一块 RTX 4090 上大约一分钟。损失从前十步的约 3.2 纳特降到后十步的 0.05。模型是在记忆吗？记忆解释不了它：每个对只见一次，而文本从不出现在训练里的留出对得 0.87。模型几乎每次都在 64 个里挑出正确段落，因此按上面的梯度权重，随机负例到一轮结束时几乎没有剩下可教的。
 
-The audit shows why the top ranks are left alone. Among mined passages at
-ranks 1 to 5, the reranker calls 30% probably relevant: by its judgment
-nearly a third of the "negatives" there are answers. The share falls with
-every bucket, to 10%, 2% and under 1%, so mining from ranks 11 to 50 keeps
-false negatives, by the reranker's labels, to one or two percent.
+审计显示为何顶部排名被放过。在排名 1 到 5 的挖出段落里，重排序器称 30% 大概相关：按它的判断，那里近三分之一的“负例”是答案。份额随每个桶下降，到 10%、2% 和低于 1%，因此从排名 11 到 50 挖掘，按重排序器的标签，把假负例保持在百分之一或二。
 
-So far no model has seen a question about the book. Whether the trained
-encoder retrieves anything there, and whether the mined negative helps, is
-the subject of the next part, where both meet the book's questions beside a
-released embedder.
+到目前为止，没有任何模型见过关于本书的问题。已训练的编码器在那里能否检索到什么，以及挖出的负例是否有帮助，是下一部分的主题，那里二者与一个已发布嵌入器一起遇见书的问题。
 
-## Trained and Released Embedders on the Book
+## 书上已训练与已发布的嵌入器（Trained and Released Embedders on the Book）
 :label:`subsec_lm_emb_llm`
 
-Our encoder has seen 20,000 pairs about Wikipedia, once. Before it meets
-the book's questions, let us look at the competition it will face there.
+我们的编码器见过 20,000 个关于维基百科的对，一次。在它遇见书的问题之前，让我们看看它将在那里面对的竞争。
 
-### Released Embedders
+### 已发布的嵌入器（Released Embedders）
 
-Released embedders are trained on far more, in stages. E5
-:cite:`Wang.Yang.Huang.ea.2022` first trains on weak
-pairs gathered from the web, such as titles with their articles, then on
-smaller labeled sets with mined hard negatives. Qwen3-Embedding
-:cite:`Zhang.Li.Long.ea.2025` had a larger Qwen3 model write its weak pairs, then
-trained on labeled and filtered synthetic pairs with hard negatives, and
-finally merged several of its checkpoints. RocketQA :cite:`Qu.Ding.Liu.ea.2021`
-introduced the step our audit imitates: a cross-encoder filters the mined
-negatives, so that false negatives are dropped rather than pushed away.
+已发布的嵌入器在多得多的数据上、分阶段训练。E5
+:cite:`Wang.Yang.Huang.ea.2022` 先在从网上收集的弱对上训练，例如标题与其文章，再在带挖出难负例的较小带标签集上训练。Qwen3-Embedding
+:cite:`Zhang.Li.Long.ea.2025` 让一个更大的 Qwen3 模型写出它的弱对，然后在带标签且过滤过的合成对上连同难负例训练，最后合并它的若干检查点。RocketQA :cite:`Qu.Ding.Liu.ea.2021`
+引入了我们的审计所模仿的那一步：一个交叉编码器过滤挖出的负例，使得假负例被丢掉而不是被推开。
 
-Qwen3-Embedding-0.6B starts from a pretrained decoder of the Qwen3 family
-and keeps its causal attention. Three conventions follow, and a model used
-against any of them loads and runs without complaint. The wrong pooling or
-padding reads the state of the wrong token. The wording of the instruction
-changes what the query vector encodes, in a direction that has to be
-measured.
+Qwen3-Embedding-0.6B 从一个 Qwen3 家族的预训练解码器出发，并保留其因果注意力。随之而来三条约定，而一个违背其中任何一条使用的模型会加载并运行而不抱怨。错误的池化或填充会读到错误词元的状态。指令的措辞改变查询向量编码什么，朝一个必须被测量的方向。
 
-- **Last-token pooling.** Under causal attention only the last position has
-  seen the whole text.
-- **Left padding.** Short texts are padded on the left, so the last position
-  of every row holds a real token.
-- **An instruction on the query side.** A question enters as
-  `Instruct: {task}\nQuery:{query}`. Passages are encoded without it, so one
-  passage index serves many tasks. The task is free text. The model card's
-  default, `Given a web search query, retrieve relevant passages that
-  answer the query`, is the one this chapter uses. The wording we first
-  wrote for the book, `Given a question about the book, retrieve passages
-  that answer it`, is measured against it below.
+- **末词元池化。** 在因果注意力下，只有最后一个位置看见了整段文本。
+- **左填充。** 短文本在左侧填充，使得每一行的最后一个位置持有一个真实词元。
+- **查询侧的一条指令。** 一个问题以 `Instruct: {task}\nQuery:{query}` 进入。段落在没有它的情况下编码，因此一个段落索引服务于许多任务。任务是自由文本。模型卡的默认值，`Given a web search query, retrieve relevant passages that answer the query`，是本章所用的那一条。我们起初为书写的措辞，`Given a question about the book, retrieve passages that answer it`，在下面与它对照测量。
 
-Last-token pooling is not the only way out of causal attention. Some
-recipes remove the causal mask instead and fine-tune the decoder with
-attention in both directions, so that every position sees the whole text
-:cite:`BehnamGhader.Adlakha.Mosbach.ea.2024,Lee.Roy.Xu.ea.2025`;
-:numref:`sec_lm_encoders_fr` says what each recipe changes.
+末词元池化不是走出因果注意力的唯一办法。有些配方改为去掉因果掩码，并用双向注意力微调解码器，使得每个位置看见整段文本
+:cite:`BehnamGhader.Adlakha.Mosbach.ea.2024,Lee.Roy.Xu.ea.2025`；
+:numref:`sec_lm_encoders_fr` 说明每种配方改了什么。
 
-### Comparison on the Book
+### 在书上比较（Comparison on the Book）
 
-Now all models answer the same 220 questions. How far do 20,000 pairs about
-Wikipedia carry toward a book about deep learning? The cell also checks
-that the two saved checkpoints reproduce the rankings recorded at training
-time.
+现在所有模型回答同样的 220 个问题。20,000 个关于维基百科的对，能把我们带到一本关于深度学习的书有多远？该单元还核对两个保存的检查点再现训练时记录的排序。
 
 ```{.python .input #text-embeddings-ladder}
 %%tab pytorch
@@ -1205,27 +893,11 @@ for name in ('contrastive seed 0', 'Matryoshka'):  # live against stored
     assert SMALL or agree >= 0.98, f'{name}: checkpoint and results differ'
 ```
 
-Most of the way. Contrastive training turns the encoder into a retriever:
-Recall@10 rises from 0.06 to 0.76 for seed 0, the three seeds span 0.73 to
-0.78, and anisotropy falls from 0.94 to 0.52, as the proposition says it
-must. The first ranks spread out as well: the 220 questions now land on 188
-different first passages, against 73 before training. The model still
-trails BM25, and by more in the order of its results than in what it finds: its nDCG@10 is about 0.52, BM25's 0.82, with
-intervals far apart. The saved checkpoints reproduce the recorded
-Recall@10 for at least 99.5% of the questions, although bf16 rounding lets
-near-tied passages swap places.
+走了大部分路。对比训练把编码器变成检索器（retriever）：种子 0 的 Recall@10 从 0.06 升到 0.76，三个种子跨越 0.73 到 0.78，各向异性从 0.94 降到 0.52，正如命题所说它必须如此。第一名也散开了：220 个问题现在落在 188 个不同的第一段落上，对照训练前的 73。模型仍落后于 BM25，并且在结果次序上比在它找到什么上落后更多：它的 nDCG@10 约为 0.52，BM25 为 0.82，区间相距很远。保存的检查点对至少 99.5% 的问题再现记录的 Recall@10，尽管 bf16 舍入让近乎平局的段落交换位置。
 
-Qwen3-Embedding finds a relevant passage among its first ten for 98% of the
-questions or more, in each of the three ways we pose the query. At the first
-rank it is no better than BM25: Recall@1 is 0.76 for BM25, against about
-0.70 for Qwen3-Embedding without an instruction or with the model card's
-task, and 0.67 with ours.
+Qwen3-Embedding 对 98% 或更多的问题，在我们提出查询的三种方式各自下，都在前十名里找到一个相关段落。在第一名上它并不比 BM25 更好：BM25 的 Recall@1 为 0.76，对照没有指令或带模型卡任务的 Qwen3-Embedding 约 0.70，以及带我们那条的 0.67。
 
-The next cell computes paired differences on the same questions, with
-intervals that resample documents, and marks whether each exceeds the range
-of the three seeds. A second table compares Qwen3-Embedding with BM25, and
-the three forms of the query with each other, on one measure of finding and
-two of order.
+下一个单元在同样问题上计算成对差，区间重采样文档，并标明每个差是否超过三个种子的范围。第二张表在一个寻找度量和两个次序度量上，比较 Qwen3-Embedding 与 BM25，以及查询的三种形式彼此比较。
 
 ```{.python .input #text-embeddings-ladder-compare}
 %%tab pytorch
@@ -1274,81 +946,23 @@ gain = D[(D['from'] == best_raw) & (D['to'] == 'contrastive seed 0')].iloc[0]
 assert SMALL or gain.low > 0, 'no gain from contrastive training: a bug'
 ```
 
-Contrastive training on 20,000 pairs that never mention the book lifts
-Recall@10 by 70 points over raw mean pooling, more than fifteen times the
-seed range of 4.5 points. This is the result of the section. Nothing in a
-pretrained encoder says which passage a question should be near, and a
-minute of contrastive training on someone else's questions puts it there.
+在 20,000 个从不提及本书的对上做对比训练，把 Recall@10 相对原始均值池化抬高 70 个点，超过种子范围 4.5 个点的十五倍。这是本节的结果。预训练编码器里没有任何东西说一个问题应当靠近哪个段落，而在别人的问题上做一分钟对比训练就把它放到那里。
 
-The released embedder adds about 20 points more, and that gap bundles
-several causes. Qwen3-Embedding has a larger backbone, pretrained on far
-more text. It saw far more training pairs, many of them written by a
-language model. And it may have read this book, which has been on the web
-for years. The run cannot separate these causes, and the last one makes the
-0.99 optimistic by an amount we cannot measure. ModernBERT's pretraining
-text :cite:`Warner.Chaffin.Clavie.ea.2024` may have included the book too,
-but the raw encoder's 0.06 shows that such exposure alone retrieves
-nothing; the 0.76 measures what generic pairs transfer.
+已发布的嵌入器再加约 20 个点，而那个差距捆在一起若干原因。Qwen3-Embedding 有更大的骨干，在多得多的文本上预训练。它见过多得多的训练对，其中许多由语言模型写出。并且它可能读过本书，本书已在网上多年。这次运行分不开这些原因，而最后一条使 0.99 乐观了一个我们无法测量的量。ModernBERT 的预训练文本 :cite:`Warner.Chaffin.Clavie.ea.2024` 也可能包含本书，但原始编码器的 0.06 显示，仅有这种暴露检索不到任何东西；0.76 测量的是通用对迁移了什么。
 
-The mined hard negative raised every measure in its one run: Recall@10 by
-about 3 points, with an interval that reaches zero, and the other measures
-by 3 to 5. That is the direction the gradient weights predict, but one run
-against a seed spread of 4.5 points does not establish it. The comparison
-has a second weakness. The variant gives each question 128 candidates
-instead of 64, so even a clear gain could come from more negatives rather
-than harder ones. Settling the question takes several seeds of the variant
-and a control with one random extra negative per question; we have not run
-them.
+挖出的难负例在它那一次运行里抬高了每个度量：Recall@10 约 3 个点，区间触及零，其他度量 3 到 5。那是梯度权重所预测的方向，但一次运行对照 4.5 个点的种子散布并不能确立它。比较还有第二个弱点。该变体给每个问题 128 个候选而不是 64，因此即便一次清楚的增益也可能来自更多负例，而不是更难的负例。要了结这个问题，需要该变体的若干种子，以及每个问题一个随机额外负例的对照；我们没有跑它们。
 
-Finally, the instruction we first wrote for the book made Qwen3-Embedding
-worse. Every measure of order came out lower with it: MRR@10 by about 0.03,
-with an interval that excludes zero, Recall@1 by 3 points and nDCG@10 by 2.
-Recall@10 moved by $-0.014$, an interval that reaches zero. This runs
-against the model card, which reports gains of 1% to 5% from instructions
-and recommends writing one for the task at hand. When a measurement
-contradicts a technique this well established, the first suspect is our
-own setup.
+最后，我们起初为书写的指令使 Qwen3-Embedding 变差。每个次序度量都随它变低：MRR@10 约 0.03，区间不含零，Recall@1 低 3 个点，nDCG@10 低 2。Recall@10 移动了 $-0.014$，区间触及零。这与模型卡相反，模型卡报告指令带来 1% 到 5% 的增益，并建议为手头任务写一条。当一次测量与一种如此确立的技术矛盾时，第一个嫌疑是我们自己的设置。
 
-Is the fault in instructions as such, or in ours? The format is the card's,
-as the library check below confirms, and the last two rows of the second
-table answer the question. The card's own task, a sentence about web search
-queries in the same format, is level with no instruction on all three
-measures, every interval containing zero, and ahead of our wording by 0.033
-in MRR@10, an interval from 0.012 to 0.053. The fault lies in our wording.
-A sentence that describes the task well to a human reader pushed relevant
-passages down the model's ranking, and only a measurement against no
-instruction showed it. The card's task brings no
-gain here either; on questions that copy their passages' rare words there
-may be little left for an instruction to add.
+过错在指令本身，还是在我们的指令？格式是模型卡的，如下面的库核对所确认，而第二张表的最后两行回答这个问题。模型卡自己的任务，同一格式里一句关于网页搜索查询的话，在三个度量上都与没有指令持平，每个区间都含零，并在 MRR@10 上领先我们的措辞 0.033，区间从 0.012 到 0.053。过错在我们的措辞。一句对人类读者把任务描述得很好的话，把相关段落在模型排序里往下推，而只有对照没有指令的一次测量才显示出来。模型卡的任务在这里也不带来增益；在抄写其段落罕见词的问题上，指令可能几乎没有可加的。
 
-The rest of the chapter therefore uses the card's task, which the library
-stores as `d2l.BOOK_TASK`. We take it because it is the card's default, not
-because it came out ahead here: a wording picked on these questions would
-carry their noise into every later measurement on them. A wording of one's
-own is a parameter like any other, and it has to be chosen on questions
-other than those it is evaluated on; Exercise :exref:`ex_lm_emb-instruction`
-does this with the training questions.
+因此本章其余部分使用模型卡的任务，库把它存为 `d2l.BOOK_TASK`。我们取它是因为它是模型卡的默认值，而不是因为它在这里领先：在这些问题上选出的措辞，会把它们的噪声带进后来对它们的每一次测量。自己的措辞是像任何其他参数一样的参数，并且必须在不同于用来评估它的那些问题上选择；练习 :exref:`ex_lm_emb-instruction` 用训练问题做这件事。
 
-The second table also settles the comparison with BM25. Without an
-instruction, Qwen3-Embedding finds a relevant passage within ten for about
-4 points more of the questions than BM25, an interval from 1 to 6 points,
-and the two cannot be told apart at the first rank or by MRR@10. With the
-card's task the picture is the same: about 3 points more within ten, an
-interval from 0.5 to 6 points, and no difference at the first rank that the
-intervals resolve. With our first wording, BM25 put a relevant passage
-first more often: by 9 points of Recall@1 and by 0.065 in MRR@10, both
-intervals excluding zero. On questions that repeat the rare words of their
-passages, counting those words remains a strong way to pick the top
-passage.
+第二张表也了结与 BM25 的比较。没有指令时，Qwen3-Embedding 在十名之内找到相关段落的问题份额比 BM25 多约 4 个点，区间从 1 到 6 个点，而二者在第一名或按 MRR@10 都无法区分。带模型卡任务时图景相同：十名之内多约 3 个点，区间从 0.5 到 6 个点，并且第一名上没有区间能分辨的差别。带我们起初的措辞时，BM25 更经常把相关段落放在第一：Recall@1 多 9 个点，MRR@10 多 0.065，两个区间都不含零。在重复其段落罕见词的问题上，数那些词仍是挑出顶部段落的一种强办法。
 
-### Geometry after Training
+### 训练之后的几何（Geometry after Training）
 
-Does training change the geometry as :eqref:`eq_lm_align_uniform` predicts?
-We measure alignment on all pairs of a dev question and one of its relevant
-passages, and $\mathcal{U}_2$ on the 2,000 sampled passages. The plot
-projects the passage vectors onto the two directions along which they
-extend furthest, found by an SVD without subtracting the mean, so that a
-shared direction stays visible as a long mean vector (the star).
+训练是否如 :eqref:`eq_lm_align_uniform` 所预测的那样改变几何？我们在一个开发问题和它的一个相关段落的所有对上测量对齐，并在 2,000 个抽样段落上测量 $\mathcal{U}_2$。图把段落向量投影到它们延伸最远的两个方向上，由一次不减均值的 SVD 找到，使得共享方向仍作为一根长的平均向量（那颗星）可见。
 
 ```{.python .input #text-embeddings-alignment}
 %%tab pytorch
@@ -1376,83 +990,40 @@ for ax, name in zip(axes, ('raw mean', 'contrastive seed 0')):
     ax.set_aspect('equal')
 ```
 
-Training moved pairs apart: the alignment, the mean squared distance within
-pairs, grows from 0.19 for raw mean pooling to 0.60. That seems to
-contradict the pull of the alignment term, until we compare it with how far
-apart passages lie in general. For unit vectors
-$\|\mathbf{z} - \mathbf{z}'\|^2 = 2 - 2\,\mathbf{z}^\top \mathbf{z}'$, so
-two random passages lie at mean squared distance $2 - 2a$, with $a$ the
-anisotropy. The table sets the two distances side by side
-(:numref:`tab_lm_emb_distances`).
+训练把对推开了：对齐，即对内部的均方距离，从原始均值池化的 0.19 长到 0.60。这似乎与对齐项的拉矛盾，直到我们把它与段落一般相距多远比较。对单位向量，$\|\mathbf{z} - \mathbf{z}'\|^2 = 2 - 2\,\mathbf{z}^\top \mathbf{z}'$，因此两个随机段落的均方距离为 $2 - 2a$，其中 $a$ 是各向异性。表把两个距离并排放置（:numref:`tab_lm_emb_distances`）。
 
-:Mean squared distance between a question and its relevant passage (the alignment) and between two random passages ($2 - 2a$), and their ratio.
+:问题与其相关段落之间的均方距离（对齐）与两个随机段落之间的均方距离（$2 - 2a$），以及它们的比值。
 :label:`tab_lm_emb_distances`
 
-| model | question to its passage | two random passages | ratio |
+| 模型 | 问题到其段落 | 两个随机段落 | 比值 |
 |---|---|---|---|
-| raw mean pooling | 0.19 | $2 - 2 \times 0.940 = 0.12$ | 0.6 |
-| contrastive, seed 0 | 0.60 | $2 - 2 \times 0.522 \approx 0.96$ | 1.6 |
-| Qwen3-Embedding, card's task | 0.61 | $2 - 2 \times 0.283 \approx 1.43$ | 2.4 |
+| 原始均值池化 | 0.19 | $2 - 2 \times 0.940 = 0.12$ | 0.6 |
+| 对比，种子 0 | 0.60 | $2 - 2 \times 0.522 \approx 0.96$ | 1.6 |
+| Qwen3-Embedding，模型卡任务 | 0.61 | $2 - 2 \times 0.283 \approx 1.43$ | 2.4 |
 
-Before training, a question lies farther from its own passage than two
-random passages lie from each other. Training moved everything apart, and
-unrelated passages much more than pairs: after training, two random passages
-lie 1.6 times as far apart as a question and its passage, and 2.4 times for
-Qwen3-Embedding. Retrieval depends on this ratio. The values of
-$\mathcal{U}_2$, $-0.23$, $-1.82$ and $-2.78$, lie just above the bounds
-$-4(1 - a)$ of the proposition, $-0.24$, $-1.91$ and $-2.87$: in all three
-spaces the shared direction limits the spread. In the plot the raw vectors
-form a thin arc around a mean vector of length 0.97, the trained ones a much
-wider cap around a mean of length about $\sqrt{0.52} \approx 0.72$. Training
-has shortened the mean vector without removing it.
+训练之前，一个问题离它自己的段落，比两个随机段落彼此相距更远。训练把一切都推开了，并且无关段落比对比推开得多得多：训练之后，两个随机段落的距离是一个问题与其段落的 1.6 倍，对 Qwen3-Embedding 是 2.4 倍。检索依赖这个比值。$\mathcal{U}_2$ 的值 $-0.23$、$-1.82$ 和 $-2.78$，刚好在命题的界 $-4(1 - a)$ 之上，即 $-0.24$、$-1.91$ 和 $-2.87$：在三个空间里，共享方向都限制了散布。在图里，原始向量绕一根长度 0.97 的平均向量形成一条细弧，训练后的向量绕一根长度约 $\sqrt{0.52} \approx 0.72$ 的平均形成宽得多的帽。训练缩短了平均向量，但没有去掉它。
 
-## Smaller Vectors
+## 更小的向量（Smaller Vectors）
 :label:`subsec_lm_emb_compress`
 
-So far each passage vector of Qwen3-Embedding has been 1,024 numbers. In
-float32 that is 4 KB per passage (our stored copy uses float16, half that),
-and for the book about 22 MB, which no machine notices. An index of $10^8$ web passages would need about 400 GB,
-and an exact search reads all of it for every question. How much of the
-0.99 survives with fewer bytes? We can keep fewer coordinates, or fewer
-bits per coordinate.
+到目前为止，Qwen3-Embedding 的每个段落向量都是 1,024 个数。在 float32 下那是每个段落 4 KB（我们存储的副本用 float16，一半），对本书约 22 MB，任何机器都注意不到。一个 $10^8$ 个网页段落的索引大约需要 400 GB，而一次精确搜索对每个问题都读完全部。少一些字节时，0.99 还能留下多少？我们可以保留更少的坐标，或每个坐标更少的比特。
 
-### Truncation and Quantization
+### 截断与量化（Truncation and Quantization）
 
-*Truncation* keeps the first $k$ coordinates and rescales them to unit
-length. In a model trained with the plain loss the first coordinates are no
-more important than the others. *Matryoshka representation learning*
-:cite:`Kusupati.Bhatt.Rege.ea.2022` makes them so by averaging the loss over prefixes,
+*截断*（truncation）保留前 $k$ 个坐标并把它们重新缩放到单位长度。在用普通损失训练的模型里，前几个坐标并不比其他坐标更重要。*Matryoshka 表示学习*（Matryoshka representation learning）
+:cite:`Kusupati.Bhatt.Rege.ea.2022` 通过对前缀平均损失使它们如此，
 
 $$
 \ell_{\textrm{MRL}} = \frac{1}{|\mathcal{K}|} \sum_{k \in \mathcal{K}} \ell^{(k)},
 $$
 
-with $\ell^{(k)}$ the loss :eqref:`eq_lm_infonce` on the first $k$
-coordinates, renormalized, and $\mathcal{K}$ a set of widths. Each prefix
-must then be an embedding on its own, as each doll of a Russian nesting set
-is a complete doll. Our Matryoshka model was trained with
-$\mathcal{K} = \{768, 512, 256, 128, 64\}$. Qwen3-Embedding supports such
-prefixes: its model card allows any width from 32 to 1,024 coordinates.
+其中 $\ell^{(k)}$ 是在前 $k$ 个坐标上、重新归一化后的损失 :eqref:`eq_lm_infonce`，$\mathcal{K}$ 是一组宽度。每个前缀于是必须自己就是一个嵌入，正如一套俄罗斯套娃里的每个娃娃都是一个完整的娃娃。我们的 Matryoshka 模型用 $\mathcal{K} = \{768, 512, 256, 128, 64\}$ 训练。Qwen3-Embedding 支持这类前缀：它的模型卡允许从 32 到 1,024 个坐标的任何宽度。
 
-*Quantization* keeps all coordinates at lower precision. The simplest form,
-int8, stores each coordinate in one byte, with one scale per coordinate
-taken from the largest value in the corpus, a quarter of the float32 bytes.
+*量化*（quantization）以更低精度保留全部坐标。最简单的形式 int8，把每个坐标存在一个字节里，每个坐标一个尺度，取自语料库里的最大值，是 float32 字节的四分之一。
 
-Binary vectors go further and keep only the sign of each coordinate, one
-bit. Two of them are compared by their *Hamming distance*, the number of
-differing bits: one XOR and one population count per machine word. Why
-should signs preserve similarity? For a random direction $\mathbf{r}$, the
-signs of $\mathbf{r}^\top \mathbf{a}$ and $\mathbf{r}^\top \mathbf{b}$
-differ with probability $\theta/\pi$, where $\theta$ is the angle between
-$\mathbf{a}$ and $\mathbf{b}$ :cite:`Charikar.2002`. An embedder's coordinates
-are not random directions, so the formula is not exact, but the sign
-agreement still falls as the angle grows.
+二值向量走得更远，只保留每个坐标的符号，一个比特。两个这样的向量用它们的*汉明距离*（Hamming distance）比较，即不同比特的数目：每个机器字一次 XOR 和一次人口计数。为何符号应当保持相似度？对一个随机方向 $\mathbf{r}$，$\mathbf{r}^\top \mathbf{a}$ 与 $\mathbf{r}^\top \mathbf{b}$ 的符号以概率 $\theta/\pi$ 不同，其中 $\theta$ 是 $\mathbf{a}$ 与 $\mathbf{b}$ 之间的夹角 :cite:`Charikar.2002`。嵌入器的坐标不是随机方向，因此公式并不精确，但符号一致仍随夹角增大而下降。
 
-Hamming distance discards magnitude: a coordinate where the query is nearly
-0 counts as much as its largest one. *Rescoring* repairs this on the query
-side. It takes the top 100 passages by Hamming distance and reorders them by
-the dot product of the float query with the passages' signs, so the
-passages stay at one bit per coordinate.
+汉明距离丢掉幅度：查询几乎为 0 的一个坐标，与它最大的那个一样计数。*重打分*（rescoring）在查询侧修补这一点。它取汉明距离下的前 100 个段落，并按 float 查询与段落符号的点积重新排序，因此段落仍保持每个坐标一个比特。
 
 ```{.python .input #text-embeddings-compress-def}
 %%tab pytorch
@@ -1479,10 +1050,7 @@ def hamming_scores(Qbits, Dbits):
     return out
 ```
 
-The cell measures Recall@10 against bytes per vector for the plain
-contrastive model, the Matryoshka model and Qwen3-Embedding. Binary scores
-tie often; ties are put in seeded random order rather than in corpus order,
-which would favor passages early in the book.
+该单元对普通对比模型、Matryoshka 模型和 Qwen3-Embedding，测量 Recall@10 对照每个向量的字节数。二值得分经常平局；平局按带种子的随机次序放置，而不是按语料库次序，后者会偏爱书里靠前的段落。
 
 ```{.python .input #text-embeddings-compress}
 %%tab pytorch
@@ -1530,24 +1098,9 @@ d2l.plot([t.bytes.tolist() for t in lines + points],
 d2l.plt.gca().legend(labels, loc='upper left', bbox_to_anchor=(1, 1));
 ```
 
-For Qwen3-Embedding, int8 costs nothing we can see: Recall@10 stays at 0.99
-at a quarter of the bytes. Binary vectors keep 0.96, and 0.98 with
-rescoring, at 1/32 of the bytes. Truncation costs more: 0.92 at 128 of
-1,024 coordinates, 0.88 at 64, and below that recall collapses, to 0.68 at
-32 coordinates, the smallest width the model card allows, and 0.36 at 16,
-below it. Compare two formats of
-the same size. The signs of all 1,024 coordinates fill 128 bytes, and so do
-32 coordinates in float32; the first keeps 0.96, the second 0.68. At equal
-bytes, many coarse coordinates rank far better than a few precise ones.
-That is the fact to remember from this subsection; the formats themselves
-are details to look up when needed.
+对 Qwen3-Embedding，int8 没有我们能看见的代价：Recall@10 在四分之一字节下仍停在 0.99。二值向量保持 0.96，加重打分保持 0.98，在 1/32 的字节下。截断代价更大：1,024 个坐标里取 128 个时 0.92，取 64 个时 0.88，再往下召回率崩掉，在 32 个坐标时 0.68，这是模型卡允许的最小宽度，在 16 个时 0.36，低于它。比较同样大小的两种格式。全部 1,024 个坐标的符号填满 128 字节，float32 下 32 个坐标也是；前者保持 0.96，后者 0.68。在相等字节下，许多粗糙坐标的排序远好于少数精确坐标。这是本小节要记住的事实；格式本身是需要时再查的细节。
 
-Our two models lose more to truncation. From full width to 128 coordinates
-the plain model falls from 0.76 to 0.69 and the Matryoshka model from 0.74
-to 0.66; at 32 coordinates both are near 0.4, at 16 near 0.15. Which of the
-differences between the two are real? Both are single seeds, so a
-difference is read against the seed range of the full-width models as well
-as against its interval.
+我们的两个模型因截断损失更多。从全宽到 128 个坐标，普通模型从 0.76 降到 0.69，Matryoshka 模型从 0.74 降到 0.66；在 32 个坐标时二者都接近 0.4，在 16 个时接近 0.15。二者之间哪些差别是真的？二者都是单一种子，因此一个差别既要对照全宽模型的种子范围来读，也要对照它自己的区间来读。
 
 ```{.python .input #text-embeddings-compress-compare}
 %%tab pytorch
@@ -1567,23 +1120,9 @@ print(f'seed range of Recall@10 at full width (a proxy for the training '
       f'noise\n  at smaller widths): {seed_range:.3f}')
 ```
 
-Binary vectors with rescoring cost Qwen3-Embedding and the Matryoshka model
-1 to 2 points, with intervals that reach zero, and the plain model about 4
-points, an interval that excludes zero. These are two formats of one set of
-trained weights on the same questions, so training noise plays no part, and
-the paired interval alone decides. The seed range matters only when two
-separately trained models are compared, as next. Even at 128 bytes per passage, Qwen3-Embedding stays far ahead of
-our model at full precision.
+带重打分的二值向量使 Qwen3-Embedding 和 Matryoshka 模型损失 1 到 2 个点，区间触及零，并使普通模型损失约 4 个点，区间不含零。这些是同一组已训练权重在同样问题上的两种格式，因此训练噪声不起作用，仅成对区间就决定。种子范围只在比较两个分别训练的模型时才要紧，如下面那样。即便每个段落 128 字节，Qwen3-Embedding 仍远领先于我们全精度的模型。
 
-The Matryoshka model, however, is not ahead at any width. The differences
-run from $-0.03$ at 128 coordinates to $+0.02$ at 16, every interval
-contains zero, and every difference lies within the seed range. This should
-make us suspicious. :citet:`Kusupati.Bhatt.Rege.ea.2022` found the advantage
-to grow as the prefix shrinks, and when an accepted method fails to show
-its effect, the code is the first suspect. The test is to ask both models
-the kind of question they were trained on: the 300 held-out pairs of
-Natural Questions, each question searched among the 5,000 passages that no
-training batch contained, at the same widths.
+然而 Matryoshka 模型在任何宽度上都不领先。差别从 128 个坐标时的 $-0.03$ 到 16 个时的 $+0.02$，每个区间都含零，并且每个差别都落在种子范围之内。这应当使我们起疑。:citet:`Kusupati.Bhatt.Rege.ea.2022` 发现优势随前缀缩短而增长，而当一种被接受的方法未能显示其效应时，代码是第一个嫌疑。检验是向两个模型问它们被训练过的那种问题：Natural Questions 的 300 个留出对，每个问题在任何训练批都不包含的 5,000 个段落里搜索，在同样宽度上。
 
 ```{.python .input #text-embeddings-compress-nq}
 %%tab pytorch
@@ -1616,21 +1155,9 @@ print(f'NQ, {len(HELD)} held-out questions among {len(CANDS):,} passages: '
 print(NQ_C.round(3).to_string(index=False))
 ```
 
-There the loss does what its paper reports. Down to 64 coordinates the two
-models are level. At 32 coordinates the Matryoshka model keeps a Recall@10
-of 0.83 against 0.76, and at 16 it keeps 0.62 against 0.51: gains of about
-8 and 11 points, with intervals that exclude zero, below even the shortest
-prefix it was trained on. The code is not at fault. On the book the same
-comparison gave $-0.01$ and $+0.02$, with intervals that exclude gains of
-that size. The loss works on the distribution it was trained on, and on
-this book its advantage did not carry over.
+在那里损失做了它的论文所报告的事。直到 64 个坐标，两个模型持平。在 32 个坐标时，Matryoshka 模型保持 0.83 的 Recall@10，对照 0.76，在 16 个时保持 0.62，对照 0.51：增益约 8 和 11 个点，区间不含零，甚至低于它训练过的最短前缀。代码没有过错。在书上，同样的比较给出 $-0.01$ 和 $+0.02$，区间排除那种大小的增益。损失在它被训练的分布上起作用，而在本书上它的优势没有迁移过来。
 
-Why not? The two settings differ in several ways, and the easiest to test
-is length. Training cut every Natural Questions passage to 160 tokens,
-while the book's passages, cut at 512 tokens of the Qwen3 tokenizer, are
-encoded whole. Perhaps a short prefix never learned to summarize a long
-text. The next cell cuts the book's passages to their first 160 tokens and
-compares the two checkpoints again.
+为何没有？两种设置在若干方面不同，最容易检验的是长度。训练把每个 Natural Questions 段落截到 160 个词元，而书的段落，按 Qwen3 分词器的 512 个词元切开，被整段编码。也许一个短前缀从未学会概括一段长文本。下一个单元把书的段落截到它们的前 160 个词元，并再次比较两个检查点。
 
 ```{.python .input #text-embeddings-compress-160}
 %%tab pytorch
@@ -1658,34 +1185,16 @@ print(f'the book, passages cut to {MAX_LEN["nq_passage"]} tokens: Recall@10')
 print(C160.round(3).to_string(index=False))
 ```
 
-The cut reaches 4,824 of the 5,324 passages and costs both models recall
-at full width, since some answers lie past the first 160 tokens. The gap we
-were looking for does not appear. At 32 and 16 coordinates the Matryoshka
-model is ahead by about 2 points, with intervals that contain zero and stop
-short of the 8 and 11 points it gained on Natural Questions. Length is ruled
-out. What remains is the material itself: questions about deep learning
-that share rare words with their passages, against the general-knowledge
-questions of Natural Questions. Which part of that difference matters we do
-not know; Exercise :exref:`ex_lm_emb-matryoshka` proposes the next test.
+这次截断触及 5,324 个段落中的 4,824 个，并使两个模型在全宽下都损失召回率，因为有些答案落在前 160 个词元之后。我们在找的那个差距没有出现。在 32 和 16 个坐标时，Matryoshka 模型领先约 2 个点，区间含零，并且达不到它在 Natural Questions 上获得的 8 和 11 个点。长度被排除。剩下的是材料本身：与其段落共享罕见词的深度学习问题，对照 Natural Questions 的常识问题。那个差别的哪一部分要紧我们不知道；练习 :exref:`ex_lm_emb-matryoshka` 提出下一个检验。
 
-In practice, then: down to 64 of its 768 coordinates, a plain contrastive
-model truncates as well as a Matryoshka one in both settings. Below that, Matryoshka training is what keeps recall
-on data like its training data, and whether it helps on other data has to
-be measured on one's own questions.
+因此在实践中：直到其 768 个坐标中的 64 个，普通对比模型在两种设置里都与 Matryoshka 模型一样能截断。再往下，Matryoshka 训练才是在像其训练数据那样的数据上保持召回率的东西，而它在其他数据上是否有帮助，必须在自己的问题上测量。
 
-## Using a Released Embedder
+## 使用已发布的嵌入器（Using a Released Embedder）
 :label:`subsec_lm_emb_practice`
 
-### A Library Check
+### 一次库核对（A Library Check）
 
-In practice a released embedder is loaded through a library such as
-sentence-transformers, which reads its pooling, normalization and prompts
-from files in its repository; the padding side we pass ourselves, as the
-model card asks. Does it do what we
-derived? The cell checks the repository's query prompt and pooling, encodes
-16 passages and 4 questions both ways, and compares the library's
-contrastive loss, `MultipleNegativesRankingLoss` at scale $1/\tau$, with
-`info_nce_loss`.
+在实践中，已发布的嵌入器通过诸如 sentence-transformers 这样的库加载，它从其仓库里的文件读取池化、归一化和提示；填充侧我们自己传入，如模型卡所要求。它是否做了我们推导的事？该单元核对仓库的查询提示和池化，用两种方式编码 16 个段落和 4 个问题，并把库的对比损失 `MultipleNegativesRankingLoss`（尺度 $1/\tau$）与 `info_nce_loss` 比较。
 
 ```{.python .input #text-embeddings-production}
 %%tab pytorch
@@ -1718,194 +1227,73 @@ del st, emb
 d2l.lm_free()
 ```
 
-The two encodings agree to a cosine of at least 0.998, the difference bf16
-arithmetic leaves, and the library's loss equals :eqref:`eq_lm_infonce` to
-$7 \times 10^{-6}$. The library reads the conventions from the repository,
-and the method underneath is the one derived above. What the library cannot
-check is whether the task written into the instruction suits the model;
-that, as we saw, has to be measured.
+两种编码相符到余弦至少 0.998，即 bf16 算术留下的差别，而库的损失等于 :eqref:`eq_lm_infonce`，差 $7 \times 10^{-6}$。库从仓库读取约定，底下的方法就是上面推导的那一个。库无法核对的是写进指令的任务是否适合该模型；那一点，如我们所见，必须被测量。
 
-### Choosing an Embedder
+### 选择嵌入器（Choosing an Embedder）
 
-Released embedders are ranked on MTEB, the Massive Text Embedding Benchmark
-:cite:`Muennighoff.Tazi.Magne.ea.2023`, which averages scores over many tasks and
-languages. An average over tasks says little about one domain: a model can
-rise by clustering news well, and the training data of some models overlaps
-the benchmark's. The reliable way to choose is the one this section
-followed: a few hundred questions about your own documents, a word-counting
-floor, and paired differences with intervals that resample documents. If
-you can, have the questions written by people who have not just read the
-answer; otherwise, as here, the floor comes out high. On the book this
-procedure does not crown a single winner. The released embedder finds
-slightly more answers, and BM25 puts the answer first at least as often. The
-case for the embedder rests on questions phrased in other words than their
-passages, which this set hardly contains. So we keep both: a released
-embedder, in int8 or as binary vectors with rescoring when memory is short,
-with BM25 beside it. Training on pairs from the domain is the next step
-only when such a set shows a gap, and then the training questions must come
-from other documents than the evaluation questions.
+已发布的嵌入器在 MTEB，即大规模文本嵌入基准（Massive Text Embedding Benchmark）
+:cite:`Muennighoff.Tazi.Magne.ea.2023` 上排序，它对许多任务和语言的得分取平均。对任务的平均对一个领域几乎说明不了什么：一个模型可以靠把新闻聚得好而上升，并且有些模型的训练数据与基准重叠。可靠的选择办法就是本节所遵循的：关于你自己文档的几百个问题，一个词计数下限，以及区间重采样文档的成对差。若你能做到，让没有刚刚读过答案的人来写问题；否则，如这里，下限会出来很高。在本书上，这个程序并不加冕单一赢家。已发布的嵌入器找到略多的答案，而 BM25 至少同样经常把答案放在第一。支持嵌入器的理由落在用不同于其段落的话来表述的问题上，而这套问题几乎不含这类问题。因此我们两者都保留：一个已发布的嵌入器，内存紧时用 int8 或带重打分的二值向量，旁边放 BM25。只有当这样一集显示出差距时，在该领域的对上训练才是下一步，而那时训练问题必须来自不同于评估问题的文档。
 
-Contrastive training makes vectors that a scan can compare. It does not make
-the scan cheap, and a question that turns on an exact identifier can still
-be missed by every vector of this section. :numref:`sec_lm_retrieval` builds
-the index that serves these vectors and the word index that catches what
-they miss.
+对比训练做出扫描可以比较的向量。它并不使扫描变便宜，而一个取决于精确标识符的问题，仍可能被本节的每个向量漏掉。:numref:`sec_lm_retrieval` 构建服务于这些向量的索引，以及抓住它们漏掉之物的词索引。
 
-## Summary
+## 小结
 
-Search needs one vector per text, and averaging the token vectors of a
-pretrained encoder does not supply a useful one. On the book's questions
-the average found a relevant passage among the first ten for 6% of them,
-where counting words found one for 96%. The averaged vectors share one
-direction, but removing it does not help, because pretraining never asked a
-question to lie near its answer. Contrastive training asks exactly that, by
-making each question pick its passage out of a batch; in the large-batch
-limit the loss pulls pairs together and pushes all vectors apart, which
-forces the shared direction to shrink. A minute of such training on generic
-pairs lifted Recall@10 by 70 points, and a released embedder went further
-and kept nearly all of its recall at one bit per coordinate. Mined
-negatives must come from below the top ranks, where a reranker judged
-nearly a third of them to be answers. Every other choice, from the wording
-of an instruction to the width of a vector, had to be measured on our own
-questions. The instruction we first wrote lowered the first ranks, while the
-model card's own wording cost nothing and is the one the chapter uses.
-Matryoshka training kept its advantage on its own data but not on the book.
+搜索需要每段文本一个向量，而平均一个预训练编码器的词元向量并不能提供一个有用的。在书的问题上，平均对 6% 的问题在前十名里找到一个相关段落，而数词对 96% 找到一个。平均向量共享一个方向，但去掉它没有帮助，因为预训练从未要求一个问题靠近它的答案。对比训练恰好要求这一点，办法是让每个问题从一批里挑出它的段落；在大批量极限里，损失把对拉到一起并把所有向量推开，这迫使共享方向缩小。在通用对上这样一分钟的训练把 Recall@10 抬高 70 个点，而一个已发布的嵌入器走得更远，并在每个坐标一个比特时几乎保持全部召回率。挖出的负例必须来自顶部排名之下，那里一个重排序器判定近三分之一是答案。其他每一个选择，从一条指令的措辞到一个向量的宽度，都必须在我们自己的问题上测量。我们起初写的指令降低了第一名，而模型卡自己的措辞没有代价，并且是本章所用的那一条。Matryoshka 训练在它自己的数据上保持了优势，但在本书上没有。
 
-## Exercises
+## 练习
 
-1. **The certified information.** A model trained with batches of 256
-   pairs reports an InfoNCE loss of 0.1 nats.
-    1. How much mutual information between question and passage does this
-       loss certify, and what is the most any loss could certify at this
-       batch size?
-    1. Our training ended at about 0.05 nats with batches of 64. What do the
-       two certificates say about which model is better, and why can a loss
-       near 0 not rank models trained with different batch sizes?
+1. **被认证的信息。** 一个用 256 个对的批量训练的模型报告 InfoNCE 损失为 0.1 纳特。
+    1. 这个损失认证了问题与段落之间多少互信息，而在这个批量大小下任何损失最多能认证多少？
+    1. 我们的训练在批量 64 时结束于约 0.05 纳特。这两个认证对哪个模型更好说了什么，以及为何接近 0 的损失不能给用不同批量大小训练的模型排序？
    :exlabel:`ex_lm_emb-certified`
 
-1. **Uniformity from the denominator.** Derive :eqref:`eq_lm_align_uniform`
-   with care.
-    1. For a finite batch whose negatives are drawn independently from the
-       passages, show that the expectation over batches of
-       $\log \frac{1}{B - 1}\sum_{j \neq i} e^{c_{ij}/\tau}$ is at most
-       $\log \mathbb{E}_{\mathbf{d}}\, e^{\mathbf{q}_i^\top \mathbf{d}/\tau}$.
-       Which way does the positive's own term push the finite-batch value?
-       Does a small batch overstate or understate the uniformity term?
-    1. Show that the uniformity of :eqref:`eq_lm_align_uniform`, with the
-       logarithm inside the expectation over questions, is at most the
-       version with the logarithm outside, at the same kernel width, when
-       both expectations run over independent draws (a point may be drawn
-       twice).
-    1. Evaluate both versions at $t = 1/(2\tau)$ for the three four-point
-       configurations of :numref:`subsec_lm_emb_align_uniform`, and check
-       the two InfoNCE columns of the table. Explain why `align_uniform`, which
-       averages over distinct pairs only, gives a value no higher than
-       either for these configurations, in which every point sees the same
-       distances. Construct a set of points for which it is higher than the
-       version with the logarithm inside.
+1. **来自分母的均匀性。** 仔细推导 :eqref:`eq_lm_align_uniform`。
+    1. 对一个有限批量，其负例从段落中独立抽出，证明对批量的期望 $\log \frac{1}{B - 1}\sum_{j \neq i} e^{c_{ij}/\tau}$ 至多为 $\log \mathbb{E}_{\mathbf{d}}\, e^{\mathbf{q}_i^\top \mathbf{d}/\tau}$。正例自己的项把有限批量的值推向哪一边？小批量高估还是低估均匀性项？
+    1. 证明 :eqref:`eq_lm_align_uniform` 的均匀性，对数在对问题的期望之内，至多等于对数在外面的版本，在同一核宽度下，当两个期望都跑在独立抽取上时（一个点可能被抽两次）。
+    1. 对 :numref:`subsec_lm_emb_align_uniform` 的三种四点配置，在 $t = 1/(2\tau)$ 处计算两个版本，并核对表的两列 InfoNCE。解释为何 `align_uniform`，它只对不同对平均，对这些配置给出的值不高于任一版本，在这些配置里每个点看见同样的距离。构造一组点，使它对对数在里面的版本更高。
    :exlabel:`ex_lm_emb-uniformity`
 
-1. [code] **Temperature.** ● Train the contrastive model at
-   $\tau \in \{0.02, 0.05, 0.1, 0.2\}$ with $B = 64$ and the chosen learning
-   rate, with seeds 0, 1 and 2 each, and report Recall@10 on the dev
-   questions with paired, document-clustered intervals against
-   $\tau = 0.05$.
-    1. Describe the shape of Recall@10 against $\tau$, and explain it
-       with the weight ratio $e^{\Delta/\tau}$ of the negatives
-       (:eqref:`eq_lm_infonce_grad`). What does a very low temperature do to
-       the gradient of a false negative?
-    1. Which differences exceed the seed range?
+1. [code] **温度。** ● 在 $\tau \in \{0.02, 0.05, 0.1, 0.2\}$、$B = 64$ 和选定学习率下训练对比模型，每个用种子 0、1 和 2，并报告开发问题上的 Recall@10，带对照 $\tau = 0.05$ 的成对、按文档聚类的区间。
+    1. 描述 Recall@10 对照 $\tau$ 的形状，并用负例的权重比 $e^{\Delta/\tau}$ 解释它（:eqref:`eq_lm_infonce_grad`）。很低的温度对一个假负例的梯度做什么？
+    1. 哪些差别超过种子范围？
    :exlabel:`ex_lm_emb-temperature`
 
-1. [code] **Last-token pooling and padding.** Encode three questions of
-   different lengths with Qwen3-Embedding, padded on the right.
-    1. Take the hidden state at the last position of each row, as code that
-       ignores the mask would, and show that for the two shorter questions
-       it is the state of a padding token. Compare with
-       `d2l.pool_hidden(..., 'last')`.
-    1. Encode all dev questions this way and report the change in
-       Recall@10 against the correct pooling, with its interval.
-    1. Qwen3's padding token is the same `<|endoftext|>` that the tokenizer
-       appends to every text. Why does the state at a padding position still
-       differ from the state at the real end of the text, and why might the
-       damage be smaller than you expected?
+1. [code] **末词元池化与填充。** 用 Qwen3-Embedding 编码三个不同长度的问题，在右侧填充。
+    1. 取每一行最后一个位置的隐藏状态，如同忽略掩码的代码会做的那样，并证明对两个较短的问题，它是一个填充词元的状态。与 `d2l.pool_hidden(..., 'last')` 比较。
+    1. 用这种方式编码全部开发问题，并报告相对正确池化的 Recall@10 变化及其区间。
+    1. Qwen3 的填充词元就是分词器附加到每段文本的同一个 `<|endoftext|>`。为何填充位置上的状态仍与文本真实结尾处的状态不同，以及为何损害可能比你预期的更小？
    :exlabel:`ex_lm_emb-padding`
 
-1. [code] **Choosing an instruction.** ● The instruction we first wrote
-   lowered Qwen3-Embedding's order measures on the dev questions, and the
-   model card's default task left them level with no instruction.
-    1. Take 200 answerable questions from `d2l.book_qa('train')` and search
-       the whole book for each. Compare MRR@10 without an instruction, with
-       our first task (`OUR_TASK` of the setup cell), with the model
-       card's default task (`CARD_TASK`, the chapter's `d2l.BOOK_TASK`)
-       and with two wordings of your own,
-       using paired, document-clustered intervals.
-    1. Choose the best wording on these training questions alone, then
-       evaluate it once on the dev questions. Does its advantage survive?
-       Why would a wording chosen on the dev questions overstate it?
+1. [code] **选择一条指令。** ● 我们起初写的指令降低了 Qwen3-Embedding 在开发问题上的次序度量，而模型卡的默认任务使它们与没有指令持平。
+    1. 从 `d2l.book_qa('train')` 取 200 个可回答问题，并对每个搜索全书。比较没有指令、带我们起初的任务（设置单元的 `OUR_TASK`）、带模型卡的默认任务（`CARD_TASK`，即本章的 `d2l.BOOK_TASK`）以及带你自己的两种措辞时的 MRR@10，使用成对、按文档聚类的区间。
+    1. 只在这些训练问题上选择最好的措辞，然后在开发问题上评估它一次。它的优势是否还在？为何在开发问题上选出的措辞会高估它？
    :exlabel:`ex_lm_emb-instruction`
 
-1. **The symmetric loss.** The symmetric variant of
-   :eqref:`eq_lm_infonce` averages the loss of questions choosing among
-   passages and of passages choosing among questions.
-    1. Derive $\partial \ell / \partial c_{ij}$ for the symmetric loss.
-    1. Let passage $j$ answer question $i$ as well as $\mathbf{d}_i$ does,
-       so that $c_{ij} = c_{ii}$. With what weight is $c_{ij}$ pushed down,
-       in each direction, and how does that weight change as $\tau$ falls?
+1. **对称损失。** :eqref:`eq_lm_infonce` 的对称变体，平均问题在段落中选择的损失，以及段落在问题中选择的损失。
+    1. 推导对称损失的 $\partial \ell / \partial c_{ij}$。
+    1. 令段落 $j$ 回答问题 $i$，与 $\mathbf{d}_i$ 一样好，使得 $c_{ij} = c_{ii}$。$c_{ij}$ 在每个方向上以什么权重被压低，并且那个权重如何随 $\tau$ 下降而变化？
    :exlabel:`ex_lm_emb-symmetric`
 
-1. [code] **Why Matryoshka training did not carry over.** On held-out
-   Natural Questions pairs the Matryoshka model kept about 8 and 11 points
-   more Recall@10 than the truncated plain model at 32 and 16 coordinates;
-   on the book it kept none, even with the book's passages cut to the 160
-   tokens of training.
-    1. The questions differ: the book's share rare words with their
-       passages. Propose a measurement on the stored checkpoints that tests
-       whether this explains the missing gain, and run it. The rewritten
-       questions of Exercise :exref:`ex_lm_emb-other-words` are one
-       starting point.
-    1. Cutting the passages to 160 tokens cost both models recall at full
-       width. Find the dev questions that lose their relevant passage to
-       the cut, and check whether the gold span of each lies past the first
-       160 tokens of that passage.
-    1. Add 32 and 16 to the training prefixes $\mathcal{K}$ and train again.
-       What changes on Natural Questions at those widths, and on the book?
+1. [code] **为何 Matryoshka 训练没有迁移过来。** 在留出的 Natural Questions 对上，Matryoshka 模型在 32 和 16 个坐标时比截断的普通模型多保持约 8 和 11 个点的 Recall@10；在书上它一点也没有保持，即便书的段落被截到训练的 160 个词元。
+    1. 问题不同：书的问题与其段落共享罕见词。提出一次对存储检查点的测量，检验这是否解释缺失的增益，并运行它。练习 :exref:`ex_lm_emb-other-words` 改写后的问题是一个起点。
+    1. 把段落截到 160 个词元使两个模型在全宽下都损失召回率。找出因这次截断而失去其相关段落的开发问题，并核对每个的金标准片段是否落在该段落的前 160 个词元之后。
+    1. 把 32 和 16 加进训练前缀 $\mathcal{K}$ 并再次训练。在那些宽度上 Natural Questions 改变了什么，书上又改变了什么？
    :exlabel:`ex_lm_emb-matryoshka`
 
-1. [extended] **Adapting to the book.** ●● Fine-tune the seed-0 contrastive
-   model on pairs of a question from `d2l.book_qa('train')` and one of its
-   relevant passages, with hard negatives mined only from passages of
-   `train` documents.
-    1. Report the gain in Recall@10 on the dev questions with a paired,
-       document-clustered interval, against the seed range of three
-       fine-tuning runs.
-    1. Explain what would leak into the dev score if the negatives were
-       mined from all passages of the book, and measure whether it does.
-    1. Does the adapted model close the gap to Qwen3-Embedding?
+1. [extended] **适应本书。** ●● 在来自 `d2l.book_qa('train')` 的一个问题与它的一个相关段落的对上，微调种子 0 的对比模型，难负例只从 `train` 文档的段落里挖掘。
+    1. 报告开发问题上 Recall@10 的增益，带成对、按文档聚类的区间，对照三次微调运行的种子范围。
+    1. 解释若负例从全书所有段落挖掘，什么会泄漏进开发得分，并测量它是否泄漏。
+    1. 适应后的模型是否缩小了与 Qwen3-Embedding 的差距？
    :exlabel:`ex_lm_emb-adapt`
 
-1. [code] **Questions in other words.** Our questions borrow the rare words
-   of their passages. Rewrite 40 dev questions so that they ask the same
-   thing in other words, replacing every identifier and technical term that
-   also occurs in the relevant passage by a description, by hand or with
-   the local generator of :numref:`sec_lm_rag`.
-    1. Compare BM25 and Qwen3-Embedding on the original and the rewritten
-       questions by Recall@10 and Recall@1, with paired, document-clustered
-       intervals. How much of BM25's 0.96 survives, and does its standing
-       at the first rank?
-    1. Which kinds of question lose most, and which method suffers more?
+1. [code] **用其他话问的问题。** 我们的问题借用其段落的罕见词。改写 40 个开发问题，使它们用其他话问同一件事，把也出现在相关段落里的每个标识符和技术术语换成一段描述，用手或用 :numref:`sec_lm_rag` 的本地生成器。
+    1. 按 Recall@10 和 Recall@1，用成对、按文档聚类的区间，在原始问题和改写问题上比较 BM25 与 Qwen3-Embedding。BM25 的 0.96 还留下多少，它在第一名上的地位是否还在？
+    1. 哪类问题损失最多，哪种方法更受苦？
    :exlabel:`ex_lm_emb-other-words`
 
-1. [code] **Checking the reranker's labels.** The audit's labels come from
-   Qwen3-Reranker-0.6B, not from people. Mine again with the stored seed-0
-   checkpoint, draw 30 training questions, and take one passage from ranks
-   1 to 5 for each.
-    1. Label each passage by hand, relevant or not, before looking at the
-       reranker's probability of yes. Report your agreement with its label
-       (probability above 0.5), with an interval.
-    1. Which kinds of passage does the reranker call answers that you would
-       not, or the reverse? How would your labels change the choice of
-       ranks 11 to 50?
+1. [code] **核对重排序器的标签。** 审计的标签来自 Qwen3-Reranker-0.6B，不是来自人。用存储的种子 0 检查点再次挖掘，抽出 30 个训练问题，并对每个从排名 1 到 5 取一个段落。
+    1. 在看重排序器的“是”概率之前，用手把每个段落标为相关或不相关。报告你与它的标签（概率高于 0.5）的一致率，带区间。
+    1. 重排序器把哪类段落称为答案而你不会，或反过来？你的标签会如何改变对排名 11 到 50 的选择？
    :exlabel:`ex_lm_emb-audit-labels`
 
 <!-- slides -->
@@ -1914,461 +1302,387 @@ Matryoshka training kept its advantage on its own data but not on the book.
 ::: {.cover}
 [Dive into Deep Learning · §19.3]{.kicker}
 
-Text Embeddings from Contrastive Training<br>**pooling · anisotropy · InfoNCE · alignment and uniformity · hard negatives · decoder embedders · smaller vectors**
+来自对比训练的文本嵌入<br>**池化 · 各向异性 · InfoNCE · 对齐与均匀性 · 难负例 · 解码器嵌入器 · 更小的向量**
 :::
 :::
 
-::: {.slide title="Averaged Encoder Vectors Find the Answer for 6% of Book Questions"}
-[The problem]{.kicker}
+::: {.slide title="平均后的编码器向量对 6% 的书问题找到答案（Averaged Encoder Vectors Find the Answer for 6% of Book Questions）"}
+[问题]{.kicker}
 
-Search the book's 5,324 passages with 220 questions. Is a relevant passage
-among the ten nearest?
+用 220 个问题搜索书的 5,324 个段落。相关段落是否在十个最近的之中？
 
-| ranking | training for retrieval | Recall@10 |
+| 排序 | 为检索而训练 | Recall@10 |
 |---|---|---|
-| BM25: count the question's words | none | 0.96 |
-| ModernBERT, mean of its token vectors | none | 0.06 |
+| BM25：数问题的词 | 无 | 0.96 |
+| ModernBERT，其词元向量的均值 | 无 | 0.06 |
 
-"How does the book's `load_array` helper decide whether to shuffle?"
-Averaged vectors land on the page of utility functions, one heading above
-the answer. The 220 questions share 73 different first passages; under
-BM25, 210.
+“书的 `load_array` 辅助函数如何决定要不要打乱？”
+平均向量落在实用函数页上，比答案高一个标题。220 个问题共享 73 个不同的第一段落；在 BM25 下，210 个。
 
 ::: {.d2l-note .warn}
-An encoder gives one vector per token. Nothing trained it to give one
-vector per text.
+编码器每个词元给一个向量。没有任何东西训练它每段文本给一个向量。
 :::
 :::
 
-::: {.slide title="By the End of This Deck You Can"}
-[Goals]{.kicker}
+::: {.slide title="到本幻灯片结束时你能够（By the End of This Deck You Can）"}
+[目标]{.kicker}
 
-- pool token vectors into one unit vector per text;
-- measure how strongly a set of vectors shares one direction;
-- derive the gradient of the contrastive loss and its limit for large
-  batches;
-- train an embedder on question-passage pairs and audit mined negatives;
-- choose a released embedder and a storage format by measurement.
+- 把词元向量池化成每段文本一个单位向量；
+- 测量一组向量共享一个方向有多强；
+- 推导对比损失的梯度及其大批量极限；
+- 在问答段落对上训练嵌入器并审计挖出的负例；
+- 通过测量选择已发布的嵌入器和存储格式。
 
-**Running example:** this book as 5,324 passages; 220 questions about 32
-of its documents, drafted from the passages by a language model; BM25
-(word counting) as the floor; the `load_array` question.
+**贯穿例子：** 本书作为 5,324 个段落；关于其中 32 份文档的 220 个问题，由语言模型从段落起草；BM25（词计数）作为下限；`load_array` 问题。
 :::
 
-::: {.slide title="One Vector per Text Is What Search Needs"}
-[Where this fits]{.kicker}
+::: {.slide title="搜索需要的是每段文本一个向量（One Vector per Text Is What Search Needs）"}
+[此处何在]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-| movement | section |
+| 推进 | 节 |
 |---|---|
-| vectors | Word Embeddings |
-| | Pretrained Encoders |
-| | **Text Embeddings from Contrastive Training** |
-| finding | Sparse, Dense and Approximate Retrieval |
-| using | Retrieval-Augmented Generation |
-| | Failures and Fixes in RAG |
+| 向量 | 词嵌入 |
+| | 预训练编码器 |
+| | **来自对比训练的文本嵌入** |
+| 寻找 | 稀疏、稠密与近似检索 |
+| 使用 | 检索增强生成 |
+| | RAG 中的失败与修复 |
 :::
 
 ::: {.col .narrow}
-- **Uses:** ModernBERT (one vector per token), cross-entropy, mutual
-  information.
-- **Skips:** indexes for large corpora, encoder pretraining.
+- **用到：** ModernBERT（每个词元一个向量）、交叉熵、互信息。
+- **略过：** 大语料库的索引、编码器预训练。
 :::
 :::
 :::
 
-::: {.slide title="Three Ways to Pool, and Always Normalize"}
-[Pooling]{.kicker}
+::: {.slide title="三种池化方式，并且始终归一化（Three Ways to Pool, and Always Normalize）"}
+[池化]{.kicker}
 
-| pooling | reads | natural for |
+| 池化 | 读取 | 自然适用于 |
 |---|---|---|
-| CLS | the first position | encoders with a sentence-level task |
-| mean | the average over real tokens | encoders |
-| last token | the final real token | decoders: only it saw the whole text |
+| CLS | 第一个位置 | 带句子级任务的编码器 |
+| 均值 | 真实词元上的平均 | 编码器 |
+| 末词元 | 最后一个真实词元 | 解码器：只有它看见整段文本 |
 
-- The attention mask marks padding, so left and right padding both work.
-- Scale to unit length: the dot product becomes the cosine. Unnormalized,
-  long vectors rank high for every query.
-- Raw ModernBERT with CLS pooling: Recall@10 = 0. Its masked-token loss
-  never scores the first position.
+- 注意力掩码标出填充，因此左填充和右填充都能工作。
+- 缩放到单位长度：点积变成余弦。未归一化时，长向量对每个查询都排得很高。
+- 原始 ModernBERT 用 CLS 池化：Recall@10 = 0。它的掩码词元损失从不给第一个位置打分。
 :::
 
-::: {.slide title="Raw Vectors Share One Direction: Mean Cosine 0.94"}
-[Anisotropy]{.kicker}
+::: {.slide title="原始向量共享一个方向：平均余弦 0.94（Raw Vectors Share One Direction: Mean Cosine 0.94）"}
+[各向异性]{.kicker}
 
-Anisotropy: the mean cosine $\bar c$ of distinct pairs. For unit vectors
-$\mathbf{z}_1, \ldots, \mathbf{z}_n$ with mean $\bar{\mathbf{z}}$,
-$\|\sum_i \mathbf{z}_i\|^2 = n + n(n-1)\,\bar c$, so
+各向异性：不同对的平均余弦 $\bar c$。对单位向量 $\mathbf{z}_1, \ldots, \mathbf{z}_n$，均值为 $\bar{\mathbf{z}}$，$\|\sum_i \mathbf{z}_i\|^2 = n + n(n-1)\,\bar c$，因此
 
 $$\bar c = \frac{n\|\bar{\mathbf{z}}\|^2 - 1}{n - 1} \approx \|\bar{\mathbf{z}}\|^2.$$
 
-| pooling, 2,000 book passages | anisotropy | Recall@10 |
+| 池化，2,000 个书段落 | 各向异性 | Recall@10 |
 |---|---|---|
 | CLS | 0.95 | 0.00 |
-| mean | 0.94 | 0.06 |
-| mean, centered | 0.00 | 0.05 |
+| 均值 | 0.94 | 0.06 |
+| 均值，中心化 | 0.00 | 0.05 |
 
 ::: {.d2l-note}
-Centering, subtracting the mean vector, removes the shared direction and
-leaves Recall@10 at 0.05: the shared direction is not the cause.
+中心化，减去平均向量，去掉共享方向，并让 Recall@10 停在 0.05：共享方向不是原因。
 :::
 :::
 
-::: {.slide title="Check: A Mean Cosine of 0.94. How Far Is a Passage from the Mean Direction?"}
-[Check]{.kicker}
+::: {.slide title="核对：平均余弦 0.94。一个段落离平均方向有多远？（Check: A Mean Cosine of 0.94. How Far Is a Passage from the Mean Direction?）"}
+[核对]{.kicker}
 
-2,000 unit vectors of raw passages, mean cosine 0.94 between distinct
-pairs. What is the angle between a typical vector and the mean direction?
+2,000 个原始段落的单位向量，不同对之间平均余弦 0.94。一个典型向量与平均方向之间的夹角是多少？
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answer.** The mean of $\mathbf{z}_i^\top \bar{\mathbf{z}}/\|\bar{\mathbf{z}}\|$
-is $\|\bar{\mathbf{z}}\| \approx \sqrt{0.94} \approx 0.97$, the cosine of
-about 14 degrees: a typical angle. The passages fill a narrow cone.
+**答案。** $\mathbf{z}_i^\top \bar{\mathbf{z}}/\|\bar{\mathbf{z}}\|$ 的均值是 $\|\bar{\mathbf{z}}\| \approx \sqrt{0.94} \approx 0.97$，约 14 度的余弦：一个典型夹角。段落填满一个狭窄的锥。
 :::
 :::
 :::
 
-::: {.slide title="The Other Passages of the Batch Are the Negatives"}
+::: {.slide title="批里的其他段落就是负例（The Other Passages of the Batch Are the Negatives）"}
 [InfoNCE]{.kicker}
 
-$B$ pairs, unit vectors $\mathbf{q}_i$ (question) and $\mathbf{d}_i$ (its
-passage), cosines $c_{ij} = \mathbf{q}_i^\top \mathbf{d}_j$, temperature
-$\tau$:
+$B$ 个对，单位向量 $\mathbf{q}_i$（问题）和 $\mathbf{d}_i$（其段落），余弦 $c_{ij} = \mathbf{q}_i^\top \mathbf{d}_j$，温度 $\tau$：
 
 $$\ell = -\frac{1}{B} \sum_{i=1}^{B} \log \frac{e^{c_{ii}/\tau}}{\sum_{j=1}^{B} e^{c_{ij}/\tau}}$$
 
-- A $B$-way cross-entropy: $B - 1$ negatives per question, already encoded.
-- Mutual information $I$ of question and passage: $I \geq \log B - \ell$,
-  a bound never above $\log B$. At $B = 64$, 4.16 nats.
+- 一个 $B$ 路交叉熵：每个问题 $B - 1$ 个负例，已经编码。
+- 问题与段落的互信息 $I$：$I \geq \log B - \ell$，一个从不超过 $\log B$ 的界。在 $B = 64$ 时，4.16 纳特。
 
 ::: {.d2l-note}
-The number of candidates, $B$, caps what the loss can certify: $\log B$.
+候选数目 $B$ 给损失能认证的东西设上限：$\log B$。
 :::
 :::
 
-::: {.slide title="A Negative 0.3 Closer Gets 403 Times the Push"}
-[Gradient]{.kicker}
+::: {.slide title="更靠近 0.3 的负例得到 403 倍的推（A Negative 0.3 Closer Gets 403 Times the Push）"}
+[梯度]{.kicker}
 
 $$\frac{\partial \ell}{\partial c_{ij}} = \frac{p_{ij} - \delta_{ij}}{\tau B}, \qquad p_{ij} = \mathrm{softmax}_j(c_{ij}/\tau), \qquad \delta_{ij} = [i = j]$$
 
-- Pull on the positive: $1 - p_{ii}$. Total push on the negatives: the same.
-- Two negatives $\Delta$ apart in cosine: weight ratio $e^{\Delta/\tau}$.
-- $p_{ii} \to 1$: every weight vanishes, and easy batches stop teaching.
+- 对正例的拉：$1 - p_{ii}$。对负例的总推：相同。
+- 余弦相差 $\Delta$ 的两个负例：权重比 $e^{\Delta/\tau}$。
+- $p_{ii} \to 1$：每个权重消失，容易的批停止教学。
 
 @!text-embeddings-infonce-grad
 
 ::: {.d2l-note .warn}
-A low temperature puts its gradient on the hardest negatives, true or
-false.
+低温度把梯度放在最难的负例上，无论真假。
 :::
 :::
 
-::: {.slide title="As the Batch Grows, InfoNCE Becomes Alignment Plus Uniformity"}
-[Derivation]{.kicker}
+::: {.slide title="随着批量增长，InfoNCE 变成对齐加均匀性（As the Batch Grows, InfoNCE Becomes Alignment Plus Uniformity）"}
+[推导]{.kicker}
 
 I. $\ell_i - \log B = -c_{ii}/\tau + \log \frac{1}{B}\sum_j e^{c_{ij}/\tau}$
 
-II. $B \to \infty$: the average becomes $\mathbb{E}_{\mathbf{d}}\, e^{\mathbf{q}_i^\top \mathbf{d}/\tau}$
+II. $B \to \infty$：平均变成 $\mathbb{E}_{\mathbf{d}}\, e^{\mathbf{q}_i^\top \mathbf{d}/\tau}$
 
-III. Unit vectors: $\mathbf{q}^\top \mathbf{d} = 1 - \tfrac12 \|\mathbf{q} - \mathbf{d}\|^2$; the $1/\tau$ cancel:
+III. 单位向量：$\mathbf{q}^\top \mathbf{d} = 1 - \tfrac12 \|\mathbf{q} - \mathbf{d}\|^2$；$1/\tau$ 抵消：
 
 $$\ell - \log B \to \underbrace{\frac{1}{2\tau}\mathbb{E}\|\mathbf{q} - \mathbf{d}^+\|^2}_{\text{alignment}} + \underbrace{\mathbb{E}_{\mathbf{q}} \log \mathbb{E}_{\mathbf{d}}\, e^{-\|\mathbf{q} - \mathbf{d}\|^2/(2\tau)}}_{\text{uniformity}}$$
 
 ::: {.d2l-note}
-Only two terms remain: one pulls pairs together, one pushes all vectors
-apart.
+只剩两项：一项把对拉到一起，一项把所有向量推开。
 :::
 
-*Source: Wang and Isola (2020).*
+*来源：Wang and Isola (2020)。*
 :::
 
-::: {.slide title="Four Points: Two Coincident Pairs on Opposite Sides Win"}
-[The smallest case]{.kicker}
+::: {.slide title="四个点：相对两侧上两对重合获胜（Four Points: Two Coincident Pairs on Opposite Sides Win）"}
+[最小情形]{.kicker}
 
-Pairs (1, 2) and (3, 4) on the unit circle; each point is a question whose
-passage is its partner, so it also meets itself among the passages.
+单位圆上的对 (1, 2) 和 (3, 4)；每个点是一个问题，其段落是它的搭档，因此它也在段落里遇见自己。
 
-| arrangement | alignment | $\mathcal{U}_2$ | InfoNCE $- \log 4$, $\tau = 0.05$ | $\tau = 0.5$ |
+| 排布 | 对齐 | $\mathcal{U}_2$ | InfoNCE $- \log 4$，$\tau = 0.05$ | $\tau = 0.5$ |
 |---|---|---|---|---|
-| square: 0°, 90°, 180°, 270° | 2.0 | $-4.4$ | 18.6 | 0.87 |
-| pairs coincide: 0°, 0°, 180°, 180° | 0.0 | $-1.1$ | $-0.69$ | $-0.68$ |
-| all at 0° | 0.0 | 0.0 | 0.0 | 0.0 |
+| 正方形：0°、90°、180°、270° | 2.0 | $-4.4$ | 18.6 | 0.87 |
+| 对重合：0°、0°、180°、180° | 0.0 | $-1.1$ | $-0.69$ | $-0.68$ |
+| 全部在 0° | 0.0 | 0.0 | 0.0 | 0.0 |
 
 ::: {.d2l-note}
-Square: itself at cosine 1, partner at 0, a logit gap of 20. Coincident
-pairs: partner and itself tie, a loss of $\log 2$.
+正方形：自己在余弦 1，搭档在 0，logit 间隙 20。重合的对：搭档与自己平局，损失 $\log 2$。
 :::
 :::
 
-::: {.slide title="Uniformity Cannot Improve While the Vectors Share a Direction"}
-[Proposition]{.kicker}
+::: {.slide title="向量共享一个方向时均匀性无法改善（Uniformity Cannot Improve While the Vectors Share a Direction）"}
+[命题]{.kicker}
 
-Measured on passages alone (Wang and Isola), for independent passages
-$\mathbf{z}, \mathbf{z}'$: $\mathcal{U}_t = \log \mathbb{E}\, e^{-t\|\mathbf{z} - \mathbf{z}'\|^2}$.
-The loss's own term has $t = 1/(2\tau)$; we measure at $t = 2$.
+只在段落上测量（Wang and Isola），对独立段落 $\mathbf{z}, \mathbf{z}'$：$\mathcal{U}_t = \log \mathbb{E}\, e^{-t\|\mathbf{z} - \mathbf{z}'\|^2}$。损失自己的项有 $t = 1/(2\tau)$；我们在 $t = 2$ 测量。
 
-Jensen, $\log \mathbb{E} e^X \geq \mathbb{E} X$, with anisotropy $a$:
+Jensen，$\log \mathbb{E} e^X \geq \mathbb{E} X$，各向异性为 $a$：
 
 $$\mathcal{U}_t \;\geq\; -2t\,(1 - a)$$
 
-Raw mean pooling: $a = 0.94$, so $\mathcal{U}_2 \geq -0.24$; measured
-$-0.23$.
+原始均值池化：$a = 0.94$，因此 $\mathcal{U}_2 \geq -0.24$；测得 $-0.23$。
 
 ::: {.d2l-note}
-To spread the vectors, training must shorten the mean vector.
+要把向量散开，训练必须缩短平均向量。
 :::
 :::
 
-::: {.slide title="20,000 Wikipedia Pairs, One Epoch, One Minute"}
-[Training]{.kicker}
+::: {.slide title="20,000 个维基百科对，一轮，一分钟（20,000 Wikipedia Pairs, One Epoch, One Minute）"}
+[训练]{.kicker}
 
-- Natural Questions: search questions with Wikipedia passages; the book
-  measures transfer.
-- `query: ` / `passage: ` prefixes, mean pooling, $B = 64$, $\tau = 0.05$.
-- Learning rate $10^{-4}$, chosen on 300 held-out pairs.
-- No batch holds a text twice: it would be a negative of its own question.
-- 313 steps, about 60 s on one RTX 4090; seeds 0, 1, 2.
+- Natural Questions：带维基百科段落的搜索问题；本书测量迁移。
+- `query: ` / `passage: ` 前缀，均值池化，$B = 64$，$\tau = 0.05$。
+- 学习率 $10^{-4}$，在 300 个留出对上选定。
+- 没有任何批把一段文本持有两次：它会成为它自己问题的负例。
+- 313 步，一块 RTX 4090 上约 60 s；种子 0、1、2。
 
-Loss: 3.2 nats (first ten steps) to 0.05 (last ten).
+损失：3.2 纳特（前十步）到 0.05（后十步）。
 :::
 
-::: {.slide title="Check: What Does a Final Loss of 0.05 Nats at B = 64 Certify?"}
-[Check]{.kicker}
+::: {.slide title="核对：B = 64 时最终损失 0.05 纳特认证什么？（Check: What Does a Final Loss of 0.05 Nats at B = 64 Certify?）"}
+[核对]{.kicker}
 
-The bound: $I \geq \log B - \ell$.
+界：$I \geq \log B - \ell$。
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answer.** $\log 64 - 0.05 \approx 4.11$ nats, of at most 4.16. The model
-picks its passage among 64 nearly every time, so $p_{ii} \approx 1$ and the
-gradient weights vanish. Harder negatives or larger batches give it more to
-learn from; whether that helps must be measured.
+**答案。** $\log 64 - 0.05 \approx 4.11$ 纳特，最多 4.16。模型几乎每次都在 64 个里挑出它的段落，因此 $p_{ii} \approx 1$，梯度权重消失。更难的负例或更大的批量给它更多可学的；那是否有帮助必须被测量。
 :::
 :::
 :::
 
-::: {.slide title="A Third of the Top-5 Mined Negatives Answer the Question"}
-[Hard negatives]{.kicker}
+::: {.slide title="前 5 名挖出负例中有三分之一回答该问题（A Third of the Top-5 Mined Negatives Answer the Question）"}
+[难负例]{.kicker}
 
-Hard negatives: passages the model ranks high that are not the labeled
-answer. Mined by the seed-0 model; 500 questions, one passage per bucket,
-judged by Qwen3-Reranker-0.6B, which reads question and passage together
-(a model, not people):
+难负例：模型排得很高、却不是带标签答案的段落。由种子 0 模型挖掘；500 个问题，每个桶一个段落，由 Qwen3-Reranker-0.6B 判定，它把问题和段落一起读（一个模型，不是人）：
 
-| mined ranks | probably relevant |
+| 挖出的排名 | 大概相关 |
 |---|---|
-| 1 to 5 | 30% |
-| 6 to 10 | 10% |
-| 11 to 30 | 2% |
-| 31 to 50 | under 1% |
+| 1 到 5 | 30% |
+| 6 到 10 | 10% |
+| 11 到 30 | 2% |
+| 31 到 50 | 低于 1% |
 
-Adding one negative from ranks 11 to 50: +0.03 Recall@10 in one run,
-interval reaching 0, and 128 candidates instead of 64. Not yet shown to
-help.
+加上一个来自排名 11 到 50 的负例：一次运行里 Recall@10 +0.03，区间触及 0，并且 128 个候选而不是 64。尚未显示有帮助。
 
 ::: {.d2l-note .rule}
-Mine below the top ranks, audit with a model that reads question and
-passage together, and compare gains with the seed range.
+在顶部排名之下挖掘，用一个把问题和段落一起读的模型审计，并把增益与种子范围比较。
 :::
 :::
 
-::: {.slide title="A Decoder Embedder Reads Its Vector at the Last Token"}
+::: {.slide title="解码器嵌入器在最后一个词元处读取其向量（A Decoder Embedder Reads Its Vector at the Last Token）"}
 [Qwen3-Embedding-0.6B]{.kicker}
 
-- A Qwen3 decoder with causal attention, trained on far more pairs: weak
-  pairs written by a larger Qwen3 model, then labeled pairs with hard
-  negatives, then a merge of checkpoints.
-- **Last-token pooling**, **left padding**: every row ends in a real token.
-- **Query instruction**: `Instruct: {task}\nQuery:{query}`; passages bare.
-  The task is free text.
+- 带因果注意力的 Qwen3 解码器，在多得多的对上训练：由更大的 Qwen3 模型写出的弱对，然后带难负例的带标签对，然后检查点的合并。
+- **末词元池化**，**左填充**：每一行以一个真实词元结束。
+- **查询指令**：`Instruct: {task}\nQuery:{query}`；段落裸着。任务是自由文本。
 
 ::: {.d2l-note .warn}
-A wrong convention raises no error. Pooling and padding errors read the
-wrong token; the instruction's effect must be measured.
+错误的约定不引发错误。池化和填充错误读到错误的词元；指令的效应必须被测量。
 :::
 :::
 
-::: {.slide title="Check: Right Padding, Last Position. What Does the Vector Read?"}
-[Check]{.kicker}
+::: {.slide title="核对：右填充，最后一个位置。向量读到什么？（Check: Right Padding, Last Position. What Does the Vector Read?）"}
+[核对]{.kicker}
 
-A batch of three questions, padded on the right; the code takes the
-hidden state at position $T - 1$ of every row.
+一批三个问题，在右侧填充；代码取每一行位置 $T - 1$ 的隐藏状态。
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answer.** For every question shorter than the longest, the state of a
-padding token. Index the last real token through the attention mask, or
-pad on the left.
+**答案。** 对每个短于最长者的问题，一个填充词元的状态。通过注意力掩码索引最后一个真实词元，或在左侧填充。
 :::
 :::
 :::
 
-::: {.slide title="Contrastive Training Adds 70 Points; a Released Embedder About 20 More"}
-[Results on the book]{.kicker}
+::: {.slide title="对比训练加 70 个点；已发布嵌入器再加约 20（Contrastive Training Adds 70 Points; a Released Embedder About 20 More）"}
+[书上的结果]{.kicker}
 
-| model | Recall@1 | Recall@10 | nDCG@10 | anisotropy |
+| 模型 | Recall@1 | Recall@10 | nDCG@10 | 各向异性 |
 |---|---|---|---|---|
 | BM25 | 0.76 | 0.96 | 0.82 | |
-| raw mean pooling | 0.04 | 0.06 | 0.04 | 0.94 |
-| contrastive, 3 seeds | 0.36 to 0.41 | 0.73 to 0.78 | 0.50 to 0.53 | 0.52 (seed 0) |
-| contrastive + 1 hard negative | 0.42 | 0.80 | 0.56 | |
-| Qwen3-Embedding, card's task | 0.70 | 0.99 | 0.81 | 0.28 |
+| 原始均值池化 | 0.04 | 0.06 | 0.04 | 0.94 |
+| 对比，3 个种子 | 0.36 到 0.41 | 0.73 到 0.78 | 0.50 到 0.53 | 0.52（种子 0） |
+| 对比 + 1 个难负例 | 0.42 | 0.80 | 0.56 | |
+| Qwen3-Embedding，模型卡任务 | 0.70 | 0.99 | 0.81 | 0.28 |
 
-Paired: raw $\to$ contrastive +0.70 Recall@10, 15 times the seed spread;
-contrastive $\to$ Qwen3-Embedding +0.23.
+成对：原始 $\to$ 对比 Recall@10 +0.70，种子散布的 15 倍；对比 $\to$ Qwen3-Embedding +0.23。
 
 ::: {.d2l-note .warn}
-The questions borrow their passages' rare words: no embedder here beats
-BM25 at rank 1. Qwen3-Embedding may also have read this book on the web.
+问题借用其段落的罕见词：这里没有任何嵌入器在第 1 名胜过 BM25。Qwen3-Embedding 也可能在网上读过本书。
 :::
 :::
 
-::: {.slide title="Our Instruction Lowers the First Ranks; the Card's Costs Nothing"}
-[Instructions]{.kicker}
+::: {.slide title="我们的指令降低第一名；模型卡的没有代价（Our Instruction Lowers the First Ranks; the Card's Costs Nothing）"}
+[指令]{.kicker}
 
-Qwen3-Embedding, 220 book questions. Change against no instruction, paired,
-intervals over documents. Our task: questions about the book; the card's:
-web search queries.
+Qwen3-Embedding，220 个书问题。相对没有指令的变化，成对，区间跨文档。我们的任务：关于本书的问题；模型卡的：网页搜索查询。
 
-| task in the instruction | Recall@1 | MRR@10 | Recall@10 |
+| 指令里的任务 | Recall@1 | MRR@10 | Recall@10 |
 |---|---|---|---|
-| our task | $-0.032$ [$-0.068$, 0.000] | $-0.026$ [$-0.048$, $-0.004$] | $-0.014$ [$-0.028$, 0.000] |
-| the card's task | +0.005 [$-0.025$, +0.034] | +0.007 [$-0.012$, +0.027] | $-0.005$ [$-0.015$, 0.000] |
+| 我们的任务 | $-0.032$ [$-0.068$, 0.000] | $-0.026$ [$-0.048$, $-0.004$] | $-0.014$ [$-0.028$, 0.000] |
+| 模型卡的任务 | +0.005 [$-0.025$, +0.034] | +0.007 [$-0.012$, +0.027] | $-0.005$ [$-0.015$, 0.000] |
 
-The card reports +1 to 5% from instructions. Here neither wording gains:
-ours lowers the first ranks, and the card's task leads it by 0.033 MRR@10
-[0.012, 0.053]. The chapter uses the card's task from here on
-(`d2l.BOOK_TASK`).
+模型卡报告指令带来 +1 到 5%。这里两种措辞都不增益：我们的降低第一名，而模型卡的任务在 MRR@10 上领先它 0.033 [0.012, 0.053]。本章从此使用模型卡的任务（`d2l.BOOK_TASK`）。
 
 ::: {.d2l-note .rule}
-Start from the card's wording and test any other against no instruction.
-A wording is a parameter: choose it on training questions, never on the
-questions you report.
+从模型卡的措辞出发，并把任何其他措辞对照没有指令来测试。措辞是一个参数：在训练问题上选择它，绝不要在你报告的那些问题上。
 :::
 :::
 
-::: {.slide title="Training Spreads Random Passages Apart Faster Than Pairs"}
-[Geometry]{.kicker}
+::: {.slide title="训练把随机段落推开得比对更快（Training Spreads Random Passages Apart Faster Than Pairs）"}
+[几何]{.kicker}
 
-For unit vectors with anisotropy $a$, two random passages lie at mean
-squared distance $2 - 2a$. Alignment: the mean squared distance from a
-question to its passage.
+对各向异性为 $a$ 的单位向量，两个随机段落的均方距离为 $2 - 2a$。对齐：一个问题到其段落的均方距离。
 
-| model | question to its passage | two random passages | ratio |
+| 模型 | 问题到其段落 | 两个随机段落 | 比值 |
 |---|---|---|---|
-| raw mean pooling | 0.19 | 0.12 | 0.6 |
-| contrastive, seed 0 | 0.60 | 0.96 | 1.6 |
+| 原始均值池化 | 0.19 | 0.12 | 0.6 |
+| 对比，种子 0 | 0.60 | 0.96 | 1.6 |
 | Qwen3-Embedding | 0.61 | 1.43 | 2.4 |
 
 ::: {.d2l-note}
-Training moved pairs apart too, but unrelated passages much more.
-Retrieval depends on the ratio.
+训练也把对推开了，但无关段落推开得多得多。检索依赖这个比值。
 :::
 :::
 
-::: {.slide title="Int8 Loses Nothing Measurable; 1,024 Signs Beat 32 Floats"}
-[Smaller vectors]{.kicker}
+::: {.slide title="Int8 没有可测损失；1,024 个符号胜过 32 个浮点数（Int8 Loses Nothing Measurable; 1,024 Signs Beat 32 Floats）"}
+[更小的向量]{.kicker}
 
-| Qwen3-Embedding stored as | bytes | Recall@10 | GB per $10^8$ |
+| Qwen3-Embedding 存储为 | 字节 | Recall@10 | 每 $10^8$ 的 GB |
 |---|---|---|---|
-| float32, 1,024 coordinates | 4,096 | 0.99 | 410 |
-| int8, 1,024 | 1,024 | 0.99 | 102 |
-| float32, first 128 | 512 | 0.92 | 51 |
-| float32, first 32 | 128 | 0.68 | 12.8 |
-| binary + rescoring, 1,024 | 128 | 0.98 | 12.8 |
+| float32，1,024 个坐标 | 4,096 | 0.99 | 410 |
+| int8，1,024 | 1,024 | 0.99 | 102 |
+| float32，前 128 | 512 | 0.92 | 51 |
+| float32，前 32 | 128 | 0.68 | 12.8 |
+| 二值 + 重打分，1,024 | 128 | 0.98 | 12.8 |
 
 ::: {.d2l-note}
-At equal bytes, many coarse coordinates rank far better than a few precise
-ones.
+在相等字节下，许多粗糙坐标的排序远好于少数精确坐标。
 :::
 :::
 
-::: {.slide title="Signs Estimate Angles; Rescoring Restores the Query's Magnitudes"}
-[Binary vectors]{.kicker}
+::: {.slide title="符号估计夹角；重打分恢复查询的幅度（Signs Estimate Angles; Rescoring Restores the Query's Magnitudes）"}
+[二值向量]{.kicker}
 
-- Random direction $\mathbf{r}$: $P(\mathrm{sign}\,\mathbf{r}^\top\mathbf{a} \neq \mathrm{sign}\,\mathbf{r}^\top\mathbf{b}) = \theta/\pi$.
-- Hamming distance: XOR and population count. It ignores magnitude.
-- Rescoring: top 100 by Hamming, reordered by float query $\cdot$ passage
-  signs. Passages stay at one bit.
+- 随机方向 $\mathbf{r}$：$P(\mathrm{sign}\,\mathbf{r}^\top\mathbf{a} \neq \mathrm{sign}\,\mathbf{r}^\top\mathbf{b}) = \theta/\pi$。
+- 汉明距离：XOR 和人口计数。它忽略幅度。
+- 重打分：按汉明取前 100，按 float 查询 $\cdot$ 段落符号重新排序。段落保持一个比特。
 
-| model | float | binary + rescoring |
+| 模型 | float | 二值 + 重打分 |
 |---|---|---|
-| contrastive, plain | 0.76 | 0.72 |
-| contrastive, Matryoshka | 0.74 | 0.72 |
+| 对比，普通 | 0.76 | 0.72 |
+| 对比，Matryoshka | 0.74 | 0.72 |
 | Qwen3-Embedding | 0.99 | 0.98 |
 
 ::: {.d2l-note}
-A loss of about 1 to 4 points at 1/32 of the bytes.
+在 1/32 的字节下损失约 1 到 4 个点。
 :::
 :::
 
-::: {.slide title="Matryoshka Training Helps Where It Was Trained, Not on the Book"}
-[Truncation]{.kicker}
+::: {.slide title="Matryoshka 训练在它被训练的地方有帮助，在本书上没有（Matryoshka Training Helps Where It Was Trained, Not on the Book）"}
+[截断]{.kicker}
 
-$\ell_{\textrm{MRL}}$: the mean of InfoNCE on the first $k$ coordinates,
-renormalized, over $k \in \{768, 512, 256, 128, 64\}$.
+$\ell_{\textrm{MRL}}$：在前 $k$ 个坐标上、重新归一化后的 InfoNCE 的均值，对 $k \in \{768, 512, 256, 128, 64\}$。
 
-| first $k$ of 768 | NQ, plain | NQ, Matryoshka | book, plain | book, Matryoshka |
+| 768 中的前 $k$ 个 | NQ，普通 | NQ，Matryoshka | 书，普通 | 书，Matryoshka |
 |---|---|---|---|---|
 | 64 | 0.91 | 0.92 | 0.60 | 0.58 |
 | 32 | 0.76 | 0.83 | 0.41 | 0.40 |
 | 16 | 0.51 | 0.62 | 0.14 | 0.16 |
 
 ::: {.d2l-note}
-On held-out Natural Questions: +8 and +11 points at 32 and 16, intervals
-excluding 0. On the book: within noise, even with its passages cut to the
-160 tokens of training. Length is not the cause.
+在留出的 Natural Questions 上：32 和 16 时 +8 和 +11 个点，区间不含 0。在书上：在噪声之内，即便其段落被截到训练的 160 个词元。长度不是原因。
 :::
 :::
 
-::: {.slide title="A Leaderboard Average Does Not Choose Your Embedder"}
-[Choosing]{.kicker}
+::: {.slide title="排行榜平均并不选择你的嵌入器（A Leaderboard Average Does Not Choose Your Embedder）"}
+[选择]{.kicker}
 
-- MTEB averages many tasks and languages; one domain is a small part.
-- Build your own: a few hundred questions about your documents, ideally
-  written by people who have not just read the answer, and a BM25 floor.
-- Compare with paired differences, intervals over documents, and the seed
-  range.
-- On the book the embedder finds more within ten (+0.04 Recall@10 without
-  an instruction, +0.03 with the card's task; intervals exclude 0). At rank
-  1 the two are level, and BM25 leads once our first wording is added. Keep
-  both, the embedder in int8 or binary + rescoring.
+- MTEB 对许多任务和语言取平均；一个领域是一小部分。
+- 自己构建：关于你的文档的几百个问题，最好由没有刚刚读过答案的人写出，以及一个 BM25 下限。
+- 用成对差、跨文档的区间和种子范围来比较。
+- 在书上，嵌入器在十名之内找到更多（没有指令时 Recall@10 +0.04，带模型卡任务时 +0.03；区间不含 0）。在第 1 名二者持平，而一旦加上我们起初的措辞，BM25 领先。两者都保留，嵌入器用 int8 或二值 + 重打分。
 
 ::: {.d2l-note .rule}
-A library loads a model's pooling and prompts. Check them against the card.
+库加载模型的池化和提示。对照模型卡核对它们。
 :::
 :::
 
-::: {.slide title="Check: A Hundred Million Passages as 1,024-Bit Vectors. How Many GB?"}
-[Check]{.kicker}
+::: {.slide title="核对：一亿个段落作为 1,024 比特向量。多少 GB？（Check: A Hundred Million Passages as 1,024-Bit Vectors. How Many GB?）"}
+[核对]{.kicker}
 
-Qwen3-Embedding, binary: one bit per coordinate, $10^8$ passages.
+Qwen3-Embedding，二值：每个坐标一个比特，$10^8$ 个段落。
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answer.** 1,024 bits are 128 bytes, and $128 \times 10^8$ bytes are
-12.8 GB, against 410 GB in float32. With rescoring, Recall@10 stays at
-0.98 of 0.99.
+**答案。** 1,024 比特是 128 字节，而 $128 \times 10^8$ 字节是 12.8 GB，对照 float32 下的 410 GB。带重打分时，Recall@10 保持在 0.99 中的 0.98。
 :::
 :::
 :::
 
-::: {.slide title="Recap"}
-[Recap]{.kicker}
+::: {.slide title="收束（Recap）"}
+[收束]{.kicker}
 
-- Raw mean pooling: Recall@10 0.06; BM25 0.96. Mean cosine 0.94 =
-  squared length of the mean vector; removing it does not help.
-- InfoNCE: $B - 1$ free negatives, a $\log B$ ceiling, gradient weights
-  $e^{\Delta/\tau}$; large-batch limit = alignment + uniformity.
-- 20,000 pairs, one minute: +0.70 Recall@10. A reranker calls 30% of the
-  top-5 mined passages answers: mine below them.
-- Qwen3-Embedding: 0.99, possibly having read the book; 0.98 at 128 bytes.
-  Our first instruction wording cost MRR@10 0.03; the card's cost nothing,
-  and the chapter uses it.
+- 原始均值池化：Recall@10 0.06；BM25 0.96。平均余弦 0.94 = 平均向量的平方长度；去掉它没有帮助。
+- InfoNCE：$B - 1$ 个免费负例，$\log B$ 天花板，梯度权重 $e^{\Delta/\tau}$；大批量极限 = 对齐 + 均匀性。
+- 20,000 个对，一分钟：Recall@10 +0.70。重排序器称前 5 名挖出段落的 30% 是答案：在它们之下挖掘。
+- Qwen3-Embedding：0.99，可能读过本书；128 字节时 0.98。我们起初的指令措辞使 MRR@10 损失 0.03；模型卡的没有代价，本章使用它。
 
-**Next:** a flat scan is one matrix product for 5,324 passages. Millions of
-passages, and questions about exact identifiers, need an index and a word
-index beside it.
+**下一节：** 对 5,324 个段落，一次平坦扫描就是一次矩阵乘积。数百万个段落，以及关于精确标识符的问题，需要一个索引和旁边的一个词索引。
 :::

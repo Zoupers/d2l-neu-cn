@@ -1,27 +1,26 @@
-# API Client Scaffolding (build-only, unlisted)
+# API 客户端脚手架（仅构建，不列入目录）（API Client Scaffolding (build-only, unlisted)）
 
 <!--
-This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
-rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
-scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
-`LIB_ONLY_FILES` (appended after the numbered chapters, not early: nothing
-uses these symbols at import time). It holds the scaffolding of
-:numref:`sec_lm_api` that the section does not show: the record
-`ChatResult`, the errors `ReplayMiss` and `CostCapExceeded`, the parameter
-merge, response parsing and `Retry-After` helpers, the `ChatAPI` class body
-(the section shows its `async def achat`, merged in by
-`@d2l.add_to_class`), `listing_endpoint`, `price_from_listing`,
-`openrouter_api`, `LocalChatServer`, `FakeChatServer`, and the recording
-plumbing the section only calls: `APIRecording` (cache folders, the listing
-snapshot, cost shares), the calls-log totals and manifests, the key scan,
-the field probe (`probe_endpoint`, `record_field_probe`) and
-`BackgroundLoad`. Every block is tagged
-`%%tab pytorch`; `openai`, `httpx`, `asyncio` and the other modules outside
-the library preamble are imported inside the functions that use them, so
-`import d2l.torch` works without them.
+本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为
+笔记本（notebook）来渲染或执行。`make lib`（`tools/build_lib.py`）
+只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由
+`LIB_ONLY_FILES` 把它排除在外（追加在编号章节之后，而不是更早：
+导入时没有任何东西用到这些符号）。它保存
+:numref:`sec_lm_api` 并不展示的脚手架：记录
+`ChatResult`、错误 `ReplayMiss` 与 `CostCapExceeded`、参数
+合并、响应解析与 `Retry-After` 辅助函数、`ChatAPI` 类体
+（本节展示它的 `async def achat`，由 `@d2l.add_to_class` 并入）、
+`listing_endpoint`、`price_from_listing`、
+`openrouter_api`、`LocalChatServer`、`FakeChatServer`，以及本节只调用的
+记录脚手架：`APIRecording`（缓存文件夹、清单快照、成本份额）、
+调用日志合计与清单、密钥扫描、字段探测
+（`probe_endpoint`、`record_field_probe`）以及 `BackgroundLoad`。每个代码块都标有
+`%%tab pytorch`；`openai`、`httpx`、`asyncio` 以及其他位于库前言之外的模块，
+都在使用它们的函数内部导入，因此
+`import d2l.torch` 在没有它们时也能工作。
 -->
 
-<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
+<!-- 不渲染；它设置文档字符串的 “Defined in” 后缀。 -->
 :label:`sec_lm_api`
 
 ```{.python .input #api-lib-records}

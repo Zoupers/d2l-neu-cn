@@ -698,7 +698,7 @@
 | self-supervised learning | 自监督学习（self-supervised learning） |
 | labeling | 标注（labeling） |
 | upstream | 上游（upstream） |
-| dictionary | 词表（dictionary）；与 vocabulary 同一译法，不要写成「词典」 |
+| dictionary | 词表（dictionary）；与 vocabulary 同一译法，不要写成「词典」。稀疏自编码器或词典学习里的 dictionary 除外，那里写作词典（dictionary） |
 | feature vector | 特征向量（feature vector） |
 | conditional probability | 条件概率（conditional probability） |
 | conditional independence | 条件独立（conditional independence） |
@@ -1149,3 +1149,65 @@
 | Fano's inequality | Fano 不等式（Fano's inequality） |
 | information bottleneck | 信息瓶颈（information bottleneck） |
 | InfoNCE | InfoNCE（不译） |
+
+## 动力学（第 26 章）
+
+得分、流匹配、整流流沿用扩散模型章。Fokker–Planck 里把密度抹平写成输运；最优传输仍写作传输。
+
+| 英文 | 中文 |
+|---|---|
+| Fokker–Planck equation | Fokker–Planck 方程（Fokker–Planck equation） |
+| probability flow | 概率流（probability flow） |
+| drift | 漂移（drift） |
+| transport（Fokker–Planck 的密度输运） | 输运（transport） |
+| optimal transport | 最优传输（optimal transport） |
+| score matching | 得分匹配（score matching） |
+| denoising score matching | 去噪得分匹配（denoising score matching） |
+| conditional flow matching | 条件流匹配（conditional flow matching） |
+| marginal velocity | 边缘速度（marginal velocity） |
+| stochastic interpolant | 随机插值（stochastic interpolant） |
+| neural ODE | 神经常微分方程（neural ODE） |
+
+## 工具、阁楼与附录专题
+
+| 英文 | 中文 |
+|---|---|
+| serving | 对外服务（serving） |
+| Gaussian process | 高斯过程（Gaussian process） |
+| hyperparameter optimization | 超参数优化（hyperparameter optimization） |
+| random search | 随机搜索（random search） |
+| successive halving | 逐次减半（successive halving） |
+| recommender system | 推荐系统（recommender system） |
+| matrix factorization | 矩阵分解（matrix factorization） |
+| implicit feedback | 隐式反馈（implicit feedback） |
+| factorization machine | 因子分解机（factorization machine） |
+
+## 语言模型部分
+
+评测里的 score 写作分数（score），不要和注意力或扩散里的得分混用。oracle 在数据、检索与预训练章写作神谕（oracle）；并行章的数值对照写作预言机（oracle）。all-to-all 写作全到全（all-to-all）。
+
+| 英文 | 中文 |
+|---|---|
+| retrieval-augmented generation, RAG | 检索增强生成（retrieval-augmented generation, RAG） |
+| retriever / reranker | 检索器（retriever）/ 重排序器（reranker） |
+| evaluation harness | 评测框架（evaluation harness） |
+| judge | 评判者（judge） |
+| contamination | 污染（contamination） |
+| mechanistic interpretability | 机制可解释性（mechanistic interpretability） |
+| logit lens | logit 透镜（logit lens） |
+| dictionary（稀疏自编码器） | 词典（dictionary） |
+| sparse autoencoder, SAE | 稀疏自编码器（sparse autoencoder, SAE） |
+| continued pretraining | 继续预训练（continued pretraining） |
+| long-context training | 长上下文训练（long-context training） |
+| training budget | 训练预算（training budget） |
+| collective communication | 集合通信（collective communication） |
+| all-reduce / all-to-all | 全归约（all-reduce）/ 全到全（all-to-all） |
+| scale-up / scale-out | 纵向扩展（scale-up）/ 横向扩展（scale-out） |
+| drafter | 草稿模型（drafter） |
+| speculative decoding | 推测解码（speculative decoding） |
+| continuous batching | 连续批处理（continuous batching） |
+| paged KV | 分页键值（paged KV） |
+| prefix caching | 前缀缓存（prefix caching） |
+| tensor / pipeline / expert parallelism | 张量并行 / 流水线并行 / 专家并行 |
+| multi-head latent attention, MLA | 多头潜在注意力（multi-head latent attention, MLA） |
+| learned sparse attention | 学到的稀疏注意力（learned sparse attention） |

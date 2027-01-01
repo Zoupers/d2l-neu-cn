@@ -1,7 +1,11 @@
 # 检索增强生成（Retrieval-Augmented Generation）
 :label:`sec_lm_rag`
 
-<!-- 评判模型校准（2026-11-24 已解决，按 Alex）：4 比特评判模型在两套集合上都报告。labels-v2（100 个 Qwen3.5-9B 答案，约 $1.83 的 OpenRouter 调用）只因 κ 未通过接受规则（3 个共识判错的答案，全部被放过），正文按测得结果报告；在更早的集合上（labels-v1，其校准一半）评判模型通过该规则。细节：ch19/AUTHOR_DECISIONS.md。 -->
+<!-- Judge calibration (resolved 2026-11-24, per Alex): the 4-bit judge is reported on
+both sets. labels-v2 (100 Qwen3.5-9B answers, about $1.83 of OpenRouter calls) fails
+the acceptance rule only through κ (3 consensus-wrong answers, all passed), and the
+text reports it as measured; on the earlier set (labels-v1, its calibration half)
+the judge passes the rule. Details: ch19/AUTHOR_DECISIONS.md. -->
 
 在 :numref:`sec_lm_retrieval` 里，我们建了一个检索器，它对关于本书的几乎每个问题都能找到回答它的段落。然而没有人提问是为了收到一份排序列表。显而易见的下一步是把段落交给一个语言模型，并读它的答案。因此让我们把检索器接到一个生成器 Qwen3.5-9B 上，并问它：放在普通 Python 列表里、而不是 `nn.Sequential` 里的 PyTorch 模块会怎样。回答的段落排在第一回来，它的最后一句写着 “Modules in a plain list stay unregistered, without any warning.” 模型写出四句流畅的关于注册的话，引用第二和第三个段落，并漏掉第一个段落所加上的那一个事实：不会发出任何警告。因此段落就在那里，在顶部。是模型跳过了它，还是它所引用的段落把它引向别处？若该段落排在第十并被排除在提示之外，答案读起来可能完全一样。我们如何区分这些情形？
 

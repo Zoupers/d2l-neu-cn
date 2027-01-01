@@ -1,34 +1,38 @@
 # 打分：分词脚手架与测量结果（仅构建，不列入目录）（Scoring: Tokenization Plumbing and Measured Results (build-only, unlisted)）
 
 <!--
-本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为
-笔记本（notebook）来渲染或执行。`make lib`（`tools/build_lib.py`）
-只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由
-`LIB_ONLY_FILES` 把它排除在外（追加在编号章节之后，而不是更早：
-导入时没有任何东西用到这些符号）。它保存
-:numref:`sec_lm_scoring` 使用并用一句话解释、但并不展示的库代码：
+This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
+rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
+scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
+`LIB_ONLY_FILES` (appended after the numbered chapters, not early: nothing
+uses these symbols at import time). It holds the library code that
+:numref:`sec_lm_scoring` uses and explains in a sentence but does not
+show:
 
-- `score_choices` 与 `bits_per_byte` 背后的分词（tokenization）：
-  `_lm_encode`（任意分词器（tokenizer），不加特殊词元（special token））、`_lm_boundary_id`（文档边界词元）、
-  `_lm_max_len` 与 `_lm_ctx_len`（模型（model）的输入上限）、
-  `_lm_continuations`（提示（prompt）与选项分开分词、空白移动、合并警告、左侧截断）以及
-  `_lm_components`（每一对的 `ScoreComponents`）；
-- 本节模型从不走到的分支：`_lm_cont_logits`（模型自己的 logit，
-  用于带软上限的 Transformers 头或一个 d2l GPT）以及
-  `_lm_unscored_head`（没有边界词元的分词器）；
-- `run_python_tests` 的 POSIX 部分：`_run_limits`（在子进程中设置的 CPU 时间与
-  地址空间上限）以及 `_kill_session`（子进程及其启动的每一个进程）；
-- 本章测量结果的脚手架：`download_keyed`（每个 `DATA_HUB` 键一个文件夹）、
-  `lm_rerun`（`D2L_RERUN` 开关）、`lm_registered`、
-  `lm_artifact` 与 `lm_save_rerun`（已注册文件对照本次运行重新生成的文件）、
-  `read_jsonl`、`write_jsonl`、`lm_free` 与 `lm_peak`。
+- the tokenization behind `score_choices` and `bits_per_byte`:
+  `_lm_encode` (any tokenizer, no special tokens), `_lm_boundary_id` (the
+  document-boundary token), `_lm_max_len` and `_lm_ctx_len` (the model's
+  input limit), `_lm_continuations` (prompt and choice tokenized apart,
+  the whitespace move, the merge warning, the left cut) and
+  `_lm_components` (the `ScoreComponents` of every pair);
+- the branches the section's models never take: `_lm_cont_logits` (the
+  model's own logits, for a soft-capped Transformers head or a d2l GPT)
+  and `_lm_unscored_head` (a tokenizer without a boundary token);
+- the POSIX parts of `run_python_tests`: `_run_limits` (CPU-time and
+  address-space limits set in the child) and `_kill_session` (the child
+  and every process it started);
+- the chapter's measured-result plumbing: `download_keyed` (one folder per
+  `DATA_HUB` key), `lm_rerun` (the `D2L_RERUN` switch), `lm_registered`,
+  `lm_artifact` and `lm_save_rerun` (registered files against this run's
+  regenerated ones), `read_jsonl`, `write_jsonl`, `lm_free` and `lm_peak`.
 
-每个代码块都标有 `%%tab pytorch`，并在函数内部导入库前言之外所需的内容
-（`transformers`、`warnings`、`gc`、`signal`）：
-模块级导入会并入 `_preamble` 分片，并改变全书每一个笔记本的新鲜度指纹。
+Every block is tagged `%%tab pytorch` and imports what it needs beyond the
+library preamble (`transformers`, `warnings`, `gc`, `signal`) inside its functions:
+a module-level import would join the `_preamble` shard and move the
+freshness fingerprint of every notebook in the book.
 -->
 
-<!-- 不渲染；它设置文档字符串的 “Defined in” 后缀。 -->
+<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
 :label:`sec_lm_scoring`
 
 ```{.python .input #scoring-lib-tokens}

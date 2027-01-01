@@ -1,9 +1,13 @@
 # 数据混合（Data Mixtures）
 :label:`sec_lm_data_mixtures`
 
-<!-- 给维护者。计划：docs/llm/language_models_part_plan.md，“3.4 Data
-Mixtures”；蓝图 docs/llm/blueprints/ch03_data.md，第 3.4 节。权利：
-代码池（CodeParrot 文件，各带逐文件许可）在本地构建，从不托管；只登记其元数据与逐文件署名。每一句引用 T1 数字的正文都写“在 T1 规模”或点名 T1，且其所在段落带有标记 “campaign: lm-mix-runs-t2-v1”，以便登记 T2 运行集的那一步找到并改写它。 -->
+<!-- For maintainers. Plan: docs/llm/language_models_part_plan.md, "3.4 Data
+Mixtures"; blueprint docs/llm/blueprints/ch03_data.md, section 3.4. Rights:
+the code pool (CodeParrot files under per-file licences) is built locally and
+never hosted; only its meta and per-file attribution are registered. Every
+prose sentence that quotes a T1 number says "at T1 scale" or names T1, and
+its paragraph carries the mark "campaign: lm-mix-runs-t2-v1", so the step
+that registers the T2 run set finds and rewrites it. -->
 
 前三节决定了保留哪些文档（document）。然而，模型（model）并不是在一组文档上训练（training）的，而是在它们的一条流（stream）上训练的，总得有人决定每一种文本在这条流里出现得多频繁。假定我们希望下一章的模型会写散文、Python，以及偶尔一段证明。它的训练预算里，多少该给网页，多少该给代码，多少该给数学？已发布的模型把答案报到百分位。按其数据集卡片（dataset card），Olmo 3 的预训练（pretraining）混合（mixture）是 76% 网页文本、14% 科学 PDF、7% 代码和 2.6% 数学网页
 :cite:`OLMo3.2025`。没有人推导出这样的数字。它们是超参数（hyperparameter），就像学习率（learning rate）一样，只有一处不同使它们昂贵：每一个候选（candidate）都需要一次自己的预训练运行。

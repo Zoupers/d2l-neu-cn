@@ -69,8 +69,9 @@ $$
 
 NCCL 的树有一个细节对 $d$ 要紧。在一个节点内部 NCCL 不分叉。一个节点的 $g$ 张 GPU 形成一条链，只有链的两端被接到跨节点的二叉树里。一片叶于是离根 $d = (g - 1) + \lceil \log_2 n \rceil$ 跳。`tree_allreduce_time` 以这种方式计算 $d$，节点内部的跳用一个延迟，节点之间的跳用另一个。
 
-<!-- 图位：fig_lm_hw_ring_tree：8 个秩的环，旁边是 NCCL 在 8 个秩上的两棵
-二叉树；每棵树承载消息的一半，每一个秩在一棵树里是叶、在另一棵里是内部秩。 -->
+<!-- Figure slot: fig_lm_hw_ring_tree: a ring of 8 ranks next to NCCL's two
+binary trees on 8 ranks; each tree carries one half of the message, and
+every rank is a leaf in one tree and an inner rank in the other. -->
 
 ```{.python .input #collectives-closed-forms-def}
 %%tab pytorch
@@ -364,7 +365,9 @@ assert (err[cols] < 1).all().all()  # C1: less than 1% above the closed form
 
 一句警告是应当的。环境变量 `NCCL_PROTO` 在任何机器上强制一种协议，包括 LL128，NCCL 的文档写明，在硬件不支持的地方启用 LL128 可能损坏数据。再往下我们仍在这台机器上强制它，因为一次测量可以冒训练作业不能冒的风险。我们把它的曲线标成已禁用，并且从不把它算作一次选择。一次又快又有时出错的全归约，对谁都没有用。
 
-<!-- 图位：fig_lm_hw_protocols：Simple 下链路上的字节（一块数据、一次屏障、一个计数器）、LL（8 字节的行，4 字节数据、4 字节标志）以及 LL128（128 字节的行，120 字节数据、8 字节标志）。 -->
+<!-- Figure slot: fig_lm_hw_protocols: the bytes on the link under Simple (a
+block of data, a fence, a counter), LL (8-byte lines of 4 data and 4 flag
+bytes) and LL128 (128-byte lines of 120 data and 8 flag bytes). -->
 
 ## 通道与 SM（Channels and SMs）
 :label:`subsec_lm_hw_channels`

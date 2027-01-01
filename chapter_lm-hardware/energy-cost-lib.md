@@ -1,19 +1,40 @@
 # 能量、功率与成本：库内部（仅构建，不列入目录）（Energy, Power and Cost: Library Internals (build-only, unlisted)）
 
 <!--
-本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib`（`tools/build_lib.py`）只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外（接在编号章之后，接在 `accelerator-design-lib.md` 之后，这些条目填满后者的空登记表）。它装着 :numref:`sec_lm_energy_cost` 用一句话解释却不展示的库代码（docs/code-guide.md 7.1）：
+This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
+rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
+scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
+`LIB_ONLY_FILES` (appended after the numbered chapters, after
+`accelerator-design-lib.md`, whose empty registries these entries fill). It
+holds the library code of :numref:`sec_lm_energy_cost` that the section
+explains in a sentence but does not show (docs/code-guide.md 7.1):
 
-- 本节的登记表项，每项一句（价格表、这台机器的功率轨迹、这台机器的时钟扫描、A100 扫描的活动配置以及第 23 章的测量）以及它的再生成作业；
-- 功率轨迹所跑的工作负载（空闲、CUDA 图解码、一次 bf16 矩阵乘积、参考架构的一个训练步）以及被追踪的窗口（`_power_window`）；
-- 三项测量（`power_profile`、`decode_energy`、`train_energy`），每一项是一次 `_hw_result('box-power', ...)` 调用，带它的显示和现场核对；
-- 时钟扫描的配置、它的守卫（`_clock_guard`、1 Hz 的 `_ClockWatchdog`）、受守卫的 `nvidia-smi`（`hw_smi_card`）、窗口（`_sweep_rows`）、功率上限臂（`_cap_sweep`，在每一种配置里都关闭）、E4 的边缘规则（`_clock_edge`）以及读取器和显示（`hw_clock_sweep_log`、`plot_dvfs`、`clock_effect`、`cap_effect`）；
-- 价格表（`hw_prices`、`rent_per_hour`）、MFU 和有效吞吐读取器（`training_mfu`、`training_goodput`）、服务点（`frontier_points`、`prefill_seconds`）、自有对租用的输入、区间和龙卷风图（`owned_inputs`、`u_star_interval`、`tornado_order`、`plot_tornado`）以及量纲检查（`check_cost_units`）；
-- 再生成驱动 `regen_power` 和 `hw_clock_regen`（只有 `tools/hw_clock_sweep.sh` 跑后者）。
+- the section's registry entries, one statement each (the price table, the
+  box's power traces, the box's clock sweep, the A100 sweep's campaign
+  configuration and chapter 23's measurements) and its regeneration jobs;
+- the workloads a power trace runs (idle, CUDA-graph decode, a bf16 matrix
+  product, a training step of the reference architecture) and the traced
+  window (`_power_window`);
+- the three measurements (`power_profile`, `decode_energy`,
+  `train_energy`), each one `_hw_result('box-power', ...)` call with its
+  display and live check;
+- the clock sweep's configurations, its guards (`_clock_guard`, the 1 Hz
+  `_ClockWatchdog`), the guarded `nvidia-smi` (`hw_smi_card`), the windows
+  (`_sweep_rows`), the power-cap arm (`_cap_sweep`, off in every
+  configuration), E4's edge rule (`_clock_edge`) and the readers and
+  displays (`hw_clock_sweep_log`, `plot_dvfs`, `clock_effect`, `cap_effect`);
+- the price table (`hw_prices`, `rent_per_hour`), the MFU and goodput
+  readers (`training_mfu`, `training_goodput`), the serving points
+  (`frontier_points`, `prefill_seconds`), the owned-versus-rented inputs,
+  interval and tornado (`owned_inputs`, `u_star_interval`, `tornado_order`,
+  `plot_tornado`) and the dimensional check (`check_cost_units`);
+- the regeneration drivers `regen_power` and `hw_clock_regen` (which only
+  `tools/hw_clock_sweep.sh` runs).
 
-代码块标了 `%%tab pytorch`。
+Blocks are tagged `%%tab pytorch`.
 -->
 
-<!-- 不渲染；它设定文档字符串（docstring）的 “Defined in” 后缀。 -->
+<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
 :label:`sec_lm_energy_cost`
 
 ## 登记表（Registries）

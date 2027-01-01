@@ -1,29 +1,30 @@
 # 评测套件注册表（仅构建，不列入目录）（Evaluation Suite Registry (build-only, unlisted)）
 
 <!--
-本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为
-笔记本（notebook）来渲染或执行。`make lib`（`tools/build_lib.py`）
-只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由
-`LIB_ONLY_FILES` 把它排除在外（追加在编号章节之后，而不是更早：
-导入时没有任何东西用到这些符号）。它保存
-:numref:`sec_lm_eval_suites` 用一句话解释、但并不展示的库代码：
-数据集（dataset）适配器 `d2l.EVAL_ADAPTERS`、任务注册表
-`d2l.EVAL_TASKS`（连同 lm-evaluation-harness 的 `gsm8k_cot` 所写演示
-`d2l.GSM8K_COT_DEMOS`）、冻结的套件清单
-`d2l.EVAL_SUITES`、行加载器 `_eval_load_rows`、任务规范化器
-`_eval_canonical`、条目渲染器 `_eval_items`、运行缓存
-辅助函数 `_eval_model_id` 与 `_eval_cache_*`、`d2l.EvalSuite` 与
-`d2l.EvalResult` 的清单及保存/加载方法、本节并不运行的任务种类
-（`_eval_score_more`）、`EvalResult.macro`、`judge_pairwise` 的
-组批与 fp32 读出（`_judge_cut`、`_judge_logodds`），以及本章辅助函数
-`lm_save_table`：它写出重新生成的表，并对照它所替换的已注册版本进行检查
-（`_lm_frozen_key`、`_lm_read_table`）。每个代码块都标有
-`%%tab pytorch`，并在函数内部导入第三方模块。
-条目编号是字符串：数据集自带编号时用它自己的编号（ARC、
-HumanEval、MMLU-Pro），否则用钉扎文件中的行下标。
+This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
+rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
+scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
+`LIB_ONLY_FILES` (appended after the numbered chapters, not early: nothing
+uses these symbols at import time). It holds the library code that
+:numref:`sec_lm_eval_suites` explains in one sentence and does not show:
+the dataset adapters `d2l.EVAL_ADAPTERS`, the task registry
+`d2l.EVAL_TASKS` (with the written demonstrations `d2l.GSM8K_COT_DEMOS`
+of lm-evaluation-harness's `gsm8k_cot`), the frozen suite manifests
+`d2l.EVAL_SUITES`, the row loader `_eval_load_rows`, the task normalizer
+`_eval_canonical`, the item renderer `_eval_items`, the run-cache
+helpers `_eval_model_id` and `_eval_cache_*`, the manifest and
+save/load methods of `d2l.EvalSuite` and `d2l.EvalResult`, the task kinds
+the section does not run (`_eval_score_more`), `EvalResult.macro`, the
+batching and fp32 read-out of `judge_pairwise` (`_judge_cut`,
+`_judge_logodds`), and the chapter helper `lm_save_table` that writes a
+regenerated table and checks it against the registered version it
+replaces (`_lm_frozen_key`, `_lm_read_table`). Every block is
+tagged `%%tab pytorch` and imports third-party modules inside its
+functions. Item ids are strings: a dataset's own id where it has one (ARC,
+HumanEval, MMLU-Pro), else the row index in the pinned file.
 -->
 
-<!-- 不渲染；它设置文档字符串的 “Defined in” 后缀。 -->
+<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
 :label:`sec_lm_eval_suites`
 
 ```{.python .input #eval-suites-lib-load}

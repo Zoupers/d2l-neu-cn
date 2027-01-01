@@ -1,16 +1,16 @@
 # 合成与改写数据（Synthetic and Rephrased Data）
 :label:`sec_lm_synthetic_data`
 
-<!-- 给维护者。计划：docs/llm/language_models_part_plan.md，“3.5
-Synthetic and Rephrased Data”；蓝图 docs/llm/blueprints/ch03_data.md，
-第 3.5 节。权利：改写语料是 FineWeb-Edu 文本（ODC-By），
-由 Apache-2.0 模型改写，并以带署名的文本形式发行；
-Nemotron-CC-v2（NVIDIA Data Agreement for Model Training）只引用，从不
-随书发行。每一句引用实验臂（arm）结果的正文都写“在 T1 规模
-（8.1M 参数的代理，2^24 个词元）”（作者裁定：20.5 在 T1 做代理
-比较）。评判模型开启思考且没有思考预算
-（作者裁定 R3，2026-11-20）；留给作者：max_tokens 12,000
-使 60 条回复中有 4 条没有结论。 -->
+<!-- For maintainers. Plan: docs/llm/language_models_part_plan.md, "3.5
+Synthetic and Rephrased Data"; blueprint docs/llm/blueprints/ch03_data.md,
+section 3.5. Rights: the rephrased corpus is FineWeb-Edu text (ODC-By)
+rewritten by an Apache-2.0 model and ships as text with its attribution;
+Nemotron-CC-v2 (NVIDIA Data Agreement for Model Training) is cited, never
+shipped. Every prose sentence that quotes an arm result says "at T1 scale
+(8.1M-parameter proxies, 2^24 tokens)" (author ruling: 20.5 runs its proxy
+comparison at T1). The judge runs with thinking on and no thinking budget
+(author ruling R3, 2026-11-20); open for the author: max_tokens 12,000
+leaves 4 of 60 replies without a verdict. -->
 
 前面各节把网页给出的文本当作原料，决定留下什么、如何去掉副本，以及每一种文本读多少遍。到 :numref:`sec_lm_data_mixtures` 结束时，供给已经见底：一个被读许多遍的小来源，远不如同样大小的许多新鲜来源。语言模型（language model）给出一条几年前听起来还会显得古怪的出路。它可以写出更多文本。
 

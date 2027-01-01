@@ -1,10 +1,30 @@
 # 纵向扩展域与横向扩展网络：库内部（仅构建，不列入目录）（Scale-Up Domains and Scale-Out Networks: Library Internals (build-only, unlisted)）
 
 <!--
-本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib`（`tools/build_lib.py`）只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外（接在编号章之后，接在 `accelerator-design-lib.md` 之后，这些条目填满后者的空登记表）。它装着 :numref:`sec_lm_networks` 用一句话解释却不展示的库代码（docs/code-guide.md 7.1）：本节的登记表项，每项一句（系统表、这台机器的环回扫描以及活动日志 C-T4；`DATA_HUB` 持有系统表，box-net 条目跟随它的上传），它的再生成作业和配置；系统表加载器 `systems_table` 及其短列名 `SYSTEMS_SHORT`；环回扫描（`loopback_sweep`：两个进程之间的 TCP 乒乓、CPU 进程上的 gloo、被强制到环回上套接字传输的 NCCL）连同它们的现场核对以及 NCCL 的传输记录；引述的延迟（带来源）、`link_betas` 和 `transport_ladder`；胖树的最大流核对；两节点活动的 perftest 解析器和拟合；计算器的辅助函数（`state_per_chip`、`expert_flop_share`、`stated_rates`）以及轴比和布局计算器的显示（`show_ratios`、`show_layout_fit`、`show_epsilon`、`plot_layout_fit`）；驱动 `regen_net`。代码块标了 `%%tab pytorch`。
+This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
+rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
+scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
+`LIB_ONLY_FILES` (appended after the numbered chapters, after
+`accelerator-design-lib.md`, whose empty registries these entries fill). It
+holds the library code of :numref:`sec_lm_networks` that the section explains
+in a sentence but does not show (docs/code-guide.md 7.1): the section's
+registry entries, one statement each (the systems table, the box's loopback
+sweeps and the campaign log C-T4; `DATA_HUB` holds the systems table, the
+box-net entry follows its upload), its regeneration job and configuration;
+the systems table loader `systems_table` with its short column names
+`SYSTEMS_SHORT`; the loopback sweeps (`loopback_sweep`: a TCP ping-pong
+between two processes, gloo on CPU processes, NCCL forced onto its socket
+transport over loopback) with their live checks and NCCL's transport
+record; the quoted latencies (with sources), `link_betas` and
+`transport_ladder`; the fat tree's max-flow check; the perftest parser and
+fit of the two-node campaign; the calculator's helpers (`state_per_chip`,
+`expert_flop_share`, `stated_rates`) and the displays of the axis ratios
+and the layout calculator (`show_ratios`, `show_layout_fit`,
+`show_epsilon`, `plot_layout_fit`); the driver `regen_net`. Blocks are
+tagged `%%tab pytorch`.
 -->
 
-<!-- 不渲染；它设定文档字符串（docstring）的 “Defined in” 后缀。 -->
+<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
 :label:`sec_lm_networks`
 
 ## 登记表（Registries）

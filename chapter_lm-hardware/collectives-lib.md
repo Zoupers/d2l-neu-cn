@@ -1,10 +1,29 @@
 # 大规模集合通信：库内部（仅构建，不列入目录）（Collective Communication at Scale: Library Internals (build-only, unlisted)）
 
 <!--
-本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib`（`tools/build_lib.py`）只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外（接在编号章之后，接在 `accelerator-design-lib.md` 之后，这些条目填满后者的空登记表）。它装着 :numref:`sec_lm_collectives` 用一句话解释却不展示的库代码（docs/code-guide.md 7.1）：本节的登记表项，每项一句（这台机器的强制算法和协议扫描；22.7 也读 22.6 登记的 C-T4 日志；`DATA_HUB` 条目跟随上传）以及它的再生成作业；配置；仿真器的拓扑及其断言行（`sim_summary`）；全到全的闭式（`a2a_inter_node_time`，给第 23 章）；NCCL 自己对一次运行的记述（`nccl_info`）；带丢掉原因的强制对扫描（`nccl_algo_proto_sweeps`）、它们的图和拟合（`plot_algo_crossover`、`fit_pairs`）；调谐器核对（`tuner_regret`）；开篇的两个症状（`coll_symptoms`）；层次基准及其 torchrun 脚本（`hier_vs_flat`）；以及驱动 `regen_coll` 连同它的钩子 `regen_coll_prepare` 和 `regen_coll_finish`。代码块标了 `%%tab pytorch`。
+This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
+rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
+scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
+`LIB_ONLY_FILES` (appended after the numbered chapters, after
+`accelerator-design-lib.md`, whose empty registries these entries fill). It
+holds the library code of :numref:`sec_lm_collectives` that the section
+explains in a sentence but does not show (docs/code-guide.md 7.1): the
+section's registry entries, one statement each (the box's forced algorithm
+and protocol sweeps; 22.7 also reads the C-T4 log registered by 22.6; the
+`DATA_HUB` entry follows the upload) and its regeneration job; the
+configurations; the simulator's topology and its claim line
+(`sim_summary`); the all-to-all's closed form
+(`a2a_inter_node_time`, for chapter 23); NCCL's own account of a run
+(`nccl_info`); the forced-pair sweeps with their drop reasons
+(`nccl_algo_proto_sweeps`), their plot and fits (`plot_algo_crossover`,
+`fit_pairs`); the tuner check (`tuner_regret`); the opening's two symptoms
+(`coll_symptoms`); the hierarchical benchmark and its torchrun script
+(`hier_vs_flat`); and the driver `regen_coll` with its hooks
+`regen_coll_prepare` and `regen_coll_finish`. Blocks are tagged
+`%%tab pytorch`.
 -->
 
-<!-- 不渲染；它设定文档字符串（docstring）的 “Defined in” 后缀。 -->
+<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
 :label:`sec_lm_collectives`
 
 ## 登记表（Registries）

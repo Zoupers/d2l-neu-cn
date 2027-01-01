@@ -1,30 +1,31 @@
 # 预训练模型：计算核与测量脚手架（仅构建，不列入目录）（Pretrained Models: Kernels and Measurement Harness (build-only, unlisted)）
 
 <!--
-本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为
-笔记本（notebook）来渲染或执行。`make lib`（`tools/build_lib.py`）
-只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由
-`LIB_ONLY_FILES` 把它排除在外（追加在编号章节之后，而不是更早：
-导入时没有任何东西用到这些符号）。它保存
-:numref:`sec_lm_hf_models` 用一句话解释、但并不展示的库代码：
+This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
+rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
+scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
+`LIB_ONLY_FILES` (appended after the numbered chapters, not early: nothing
+uses these symbols at import time). It holds the library code that
+:numref:`sec_lm_hf_models` explains in a sentence and does not show:
 
-- `d2l.load_hf` 所施加的计算核（kernel）路由：`bind_hf_kernels`（按设备（device）
-  和数据类型（dtype）路由 Transformers 的 Gated DeltaNet 函数，并注册
-  `flex_sdpa` 注意力（attention））、`hf_attention`（一份配置在某个设备上得到哪种注意力）、
-  `hf_kernels`（已加载模型实际运行的代码）以及
-  `reference_kernels`（在 Transformers 的参考代码上运行模型），连同
-  它们的私有辅助函数和 `_TEXT_KEY_MAPPING`；
-- 本节测量所用的计时、剖析与容量脚手架：
-  `hf_prefill`、`hf_decode_ms`、`hf_step_kernels`、`hf_capacity`、
-  `hf_measure`、`hf_profile_steps`、`hf_compare_kernels`、两个表格
-  视图 `hf_memory_table` 与 `hf_time_table`，以及 `show_kernels`。
+- the kernel routing that `d2l.load_hf` applies: `bind_hf_kernels` (route
+  Transformers' Gated DeltaNet functions by device and dtype, register the
+  `flex_sdpa` attention), `hf_attention` (which attention a configuration
+  gets on a device), `hf_kernels` (what a loaded model runs) and
+  `reference_kernels` (run a model on Transformers' reference code), with
+  their private helpers and `_TEXT_KEY_MAPPING`;
+- the timing, profiling and capacity harness of the section's measurements:
+  `hf_prefill`, `hf_decode_ms`, `hf_step_kernels`, `hf_capacity`,
+  `hf_measure`, `hf_profile_steps`, `hf_compare_kernels`, the two table
+  views `hf_memory_table` and `hf_time_table`, and `show_kernels`.
 
-每个代码块都标有 `%%tab pytorch`，并在函数内部导入第三方模块
-（`transformers`、`pandas`）。脚手架经由 `d2l` 调用本节展示过的函数
-（`cache_bytes`、`bytes_read`、`config_memory`）。
+Every block is tagged `%%tab pytorch` and imports third-party modules
+(`transformers`, `pandas`) inside its functions. The harness calls the
+section's shown functions through `d2l` (`cache_bytes`, `bytes_read`,
+`config_memory`).
 -->
 
-<!-- 不渲染；它设置文档字符串的 “Defined in” 后缀。 -->
+<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
 :label:`sec_lm_hf_models`
 
 ```{.python .input #hf-models-lib-routing}

@@ -48,7 +48,7 @@ print(f'largest batch at L = 8,192 in 90% of {chip.mem_gb:.0f} GB: '
 
 对每一项工作负载，我们问三件事：一步需要多少次浮点运算，它搬多少字节，以及芯片必须持有多少字节。三者里最先碰到芯片极限的那个，就是约束这项工作负载的数字。三者都从模型的配置数出来。参数（parameter）由矩阵的形状得出，字节由参数得出。本小节做这个计数，并回答预填充和训练的三个问题。解码有下一小节专门给它。
 
-<!-- 图位：fig_lm_hw_three_workloads：三项工作负载的要求（每步浮点运算、搬动的字节、持有的字节）对照脊点放置 -->
+<!-- Figure slot: fig_lm_hw_three_workloads: the requirements of the three workloads (FLOPs per step, bytes moved, bytes held) placed against the ridge -->
 
 ### 参数与字节（Parameters and Bytes）
 

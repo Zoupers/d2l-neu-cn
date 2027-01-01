@@ -275,7 +275,7 @@ rule = d2l.shard_rule(links, fio, obj)
 
 “每步一次”和“若一步够长”还不是一条规则。本节下一部分把它们变成一条。
 
-<!-- 图位：fig_lm_hw_state_placement：表里每一种状态（权重、梯度、优化器状态、激活、键值缓存、数据集、检查点）画在它默认所住的层上，以及卸载条件所允许的最低一层上。 -->
+<!-- Figure slot: fig_lm_hw_state_placement: each kind of state of the table (weights, gradients, optimizer state, activations, KV cache, dataset, checkpoints) drawn on the tier where it lives by default and on the lowest tier that the offload condition allows. -->
 
 ## 卸载条件（The Offload Condition）
 :label:`subsec_lm_hw_offload`
@@ -487,7 +487,7 @@ assert read['drive_bps'] > 1000 * need  # three orders of magnitude
 
 上面的一切都是在一台带消费级卡、一个 CPU 插槽和两块驱动器的机器上测量的。计划在一台数据中心服务器上做第二次运行：八张 40 GB 的 A100 卡、两个 CPU 插槽、一个共享文件系统，以及 GPUDirect Storage，一条驱动器把字节交进 GPU 内存、不在主机内存停留的路径。那次运行还不存在。单元格已经准备好它的日志，今天它印出一行，说这次运行还没有做成。
 <!-- campaign: lm-hw-node-storage-v1 -->
-<!-- 日志登记之后：它的条目 `node` 持有按 NUMA 的主机复制合计、GPUDirect Storage 对照弹跳缓冲区、共享文件系统以及跳过项；单元格随后还调用 `d2l.show_node_storage(log)`，下面的预测被它的行替换。 -->
+<!-- When the log is registered: its entry `node` holds the per-NUMA host-copy sums, GPUDirect Storage against the bounce buffer, the shared file system and the skips; the cell then also calls `d2l.show_node_storage(log)`, and the predictions below are replaced by its lines. -->
 
 ```{.python .input #memory-tiers-node-twin}
 %%tab pytorch

@@ -7,5 +7,9 @@
 ::: {.content-visible when-profile="staging"}
 这一部分讲解现代语言模型如何构建、如何在多台机器上扩展、如何适配、对齐、延伸到工具与多步任务、压缩并对外服务，以及当前的架构如何离开*进阶*部分里搭起来的 Transformer。它从*进阶*停下的地方开始。
 
-<!-- 本部分的引言仍待撰写：250 到 400 词，路线用问题来写（docs/llm/language_models_part_plan.md，“Changes outside this part”）。上面两句就是计划里的 “Goal”，照原文放在这里。这一部分的各章仍是骨架，每个文件把该节的计划条目作为隐藏的作者简报。 -->
+<!-- Part introduction still to be written: 250 to 400 words with the route as
+questions (docs/llm/language_models_part_plan.md, "Changes outside this part").
+The two sentences above are the plan's "Goal", verbatim. The chapters of this
+part are skeletons whose files carry the plan entry for each section as an
+author brief. -->
 :::

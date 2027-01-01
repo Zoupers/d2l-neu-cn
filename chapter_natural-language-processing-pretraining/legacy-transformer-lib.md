@@ -1,12 +1,25 @@
 # 旧版 Transformer 库（仅构建，不列入目录）（Legacy Transformer Library (build-only, unlisted)）
 
 <!--
-本文件没有列入 `_quarto.yml`，也从不作为笔记本（notebook）来渲染或执行：`make lib`（`tools/build_lib.py`）只扫描其中的 `#@save` 代码块（`LIB_ONLY_FILES`）。它收录本目录以及 `chapter_natural-language-processing-applications/` 的第一版各章，从后来被改写或退役的那些节里仍然需要的内容：
+This file is not listed in `_quarto.yml` and is never rendered or executed
+as a notebook: `make lib` (`tools/build_lib.py`) only scans it for `#@save`
+blocks (`LIB_ONLY_FILES`). It carries what the first-edition chapters of this
+directory and `chapter_natural-language-processing-applications/` need from
+sections that have since been rewritten or retired:
 
-* 按 2017 年的样子冻结下来的 Transformer 编码器（encoder）：后置层归一化（post-LN）、ReLU，以及原来的函数签名（signature）。`bert.md` 里的 `BERTEncoder` 在全部四种框架（framework）上都建立在它之上，并带有它所使用的 TensorFlow 与 MXNet 注意力原语（primitive）。PyTorch 和 JAX 的 `MultiHeadAttention`、`DotProductAttention` 与 `masked_softmax` 则是 `chapter_attention/` 里的那一套；
-* `show_list_len_pair_hist`，已退役的机器翻译（machine translation）一节的长度直方图（histogram），由 `word-embedding-dataset.md` 使用。
+* the frozen 2017-era Transformer encoder (post-LN, ReLU, original
+  signatures) that `BERTEncoder` in `bert.md` builds on, in all four
+  frameworks, with the TensorFlow and MXNet attention primitives it uses
+  (the PyTorch and JAX `MultiHeadAttention`, `DotProductAttention` and
+  `masked_softmax` are the ones of `chapter_attention/`);
+* `show_list_len_pair_hist`, the length histogram of the retired
+  machine-translation section, used by `word-embedding-dataset.md`.
 
-这些代码块就是 `chapter_recurrent-modern/legacy-attention-lib.md` 里的那些，以及截至 283347adc（2026-11-14）的 `chapter_natural-language-processing-pretraining/seq2seq.md` 里的那些。在新的部分替换这些章之前，它们填着发布版（release）图书的语言模型槽位（`tools/book_profile.py`）；替换时把本文件一起删掉。
+The blocks are those of `chapter_recurrent-modern/legacy-attention-lib.md`
+and `chapter_natural-language-processing-pretraining/seq2seq.md` as of
+283347adc (2026-11-14). These chapters fill the Language Models slot of the
+release book (tools/book_profile.py) until the new part replaces them; delete
+this file with them.
 -->
 
 **`masked_softmax`（仅 tensorflow、mxnet；PyTorch/JAX 版本是

@@ -97,9 +97,9 @@ TPU pod 建得不同。它的芯片之间没有分组交换机。每一块芯片
 
 还可以再进一步，把不同导轨之间的连接全部省掉。一个节点的 GPU 3 到另一个节点的 GPU 5 的消息，于是先经 NVLink 移到它自己节点的 GPU 5，再从那里在导轨 5 上旅行。这样一种*仅导轨*（rail-only）网络让纵向扩展域做它的一部分交换，并省下交换机的一大部分 :cite:`Wang.Ghobadi.Shakeri.ea.2023`。这里两张网络被设计成一张。
 
-<!-- 图位：fig_lm_hw_two_networks：一架纵向扩展域的机架，其网卡按导轨接到叶–脊网络的叶交换机 -->
+<!-- Figure slot: fig_lm_hw_two_networks: a rack of scale-up domains whose NICs join, rail by rail, the leaf switches of a leaf-spine network -->
 
-<!-- 图位：fig_lm_hw_fat_tree：没有和有超额订阅的两层胖树，以及没有导轨之间链路的仅导轨变体 -->
+<!-- Figure slot: fig_lm_hw_fat_tree: a two-tier fat tree without and with oversubscription, and a rail-only variant without links between rails -->
 
 `fat_tree` 把这样一张网络建成一张图，端点和交换机作为顶点、线缆作为边，并数它所建成的东西。它的三层分支用在一道练习里。
 

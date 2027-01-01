@@ -89,7 +89,11 @@ d2l.show_edges(g)
 
 两台样本机器给出别的图。在八 GPU 服务器里，每一张 GPU 有一条每个方向 300 GB/s 的边到交换机，它的 GPU 的图是一颗星。中心的交换机被建成一对之间的流量不拖慢另一对，这使它成为最容易推理的机器，不是最便宜去建的。工作站有两条那种速率的边，每一对桥接的卡内部一条。它的 GPU 的其余每一对经 PCIe 交换机通信，它的第五张 GPU 坐在远处的 NUMA 节点上，离另外四张 `SYS` 那么远。以四对桥接的八张 PCIe 卡出售的服务器，把同样的想法贯彻到底；工作站是它更小、更不规则的一个实例。
 
-<!-- 图位：fig_lm_hw_server_graph：一台八 GPU 的 A100 服务器两种画法并排：SXM 模块作为围绕 NVSwitch 的星，以及四对 NVLink 桥接的 PCIe 卡挂在 PCIe 交换机和两个插槽下面；边用链路表每个方向的速率标注（从规格表画出，不是从五 GPU 工作站样本）。 -->
+<!-- Figure slot: fig_lm_hw_server_graph: an eight-GPU A100 server drawn
+both ways, side by side: SXM modules as a star around NVSwitch, and PCIe
+cards in four NVLink-bridged pairs below PCIe switches and two sockets;
+edges labeled with the per-direction rates of the links table (drawn from
+the datasheets, not from the five-GPU workstation sample). -->
 
 ### 对等、复制引擎与 NUMA（Peer-to-Peer, Copy Engines and NUMA）
 :label:`subsec_lm_hw_p2p`
@@ -369,7 +373,9 @@ print(f'NCCL all-to-all / all-reduce busbw at {S / 2**20:.0f} MiB: '
 
 推导也说出哪一种训练需要哪一种机器。数据并行每步跑一次梯度的全归约。环可以服务它，环越过任何切口两次，因此数据并行容忍一棵树、一对桥，甚至一张网卡。在*专家并行*（expert parallelism）下，混合专家的专家住在不同的 GPU 上，每一个词元的激活走到持有它的专家的那张 GPU 再回来：每一个这样的层里两次全到全，一次出去、一次回来（:numref:`tab_collectives`）。它们跨机器中部的流量随 GPU 数目增长，只有带满对分带宽的交换机才以链路的速率承载它。
 
-<!-- 图位：fig_lm_hw_bisection：交叉开关旁边是两组的两级树，上面写着环形全归约下和全到全下上行链路的负载（$2(k-1)S/k$ 对照 $kS/4$，在 $k = 8$）。 -->
+<!-- Figure slot: fig_lm_hw_bisection: a crossbar next to a two-level tree
+of two groups, with the load of the uplink under a ring all-reduce and
+under an all-to-all written on it (2(k-1)S/k against kS/4, at k = 8). -->
 
 ## 放置与更快的服务器（Placement and Faster Servers）
 :label:`subsec_lm_hw_paths_placement`

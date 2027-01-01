@@ -38,7 +38,7 @@ $$
 :eqlabel:`eq_lm_hw_power_model`
 
 常数 $k$ 以每 GHz 立方的瓦计。立方是一块芯片最后几百兆赫兹要花那么多瓦的原因。关于字母的一句话：在本节里 $P$ 是以瓦计的功率，正如物理和我们的输出所写，本章其余部分称为 $P$ 的峰值 FLOP 速率写成 $P_\textrm{peak}$。
-<!-- 图位：fig_lm_hw_power_model：静态功率加上立方动态功率对照时钟，功率极限作为一条水平线，以及每焦耳的工作及其在 f* 处的最大值 -->
+<!-- Figure slot: fig_lm_hw_power_model: static plus cubic dynamic power against the clock, the power limit as a horizontal line, and the work per joule with its maximum at f* -->
 
 规格表不写一块芯片抽取什么。它写一个*热设计功耗*（thermal design power, TDP），冷却必须能够带走的热，板用一个功率限制器强制一项极限，当负载会超过它时降低时钟和电压。我们的测量在这台机器上跑，本章这样称呼构建本书的那台带四张 RTX 4090 卡的 PCIe 服务器（:numref:`fig_pcie_topology`）。在它的卡上，极限是一项设置：默认 450 W，可在 150 到 510 W 之间移动（:numref:`subsec_lm_hw_measure`）。一张卡在给定负载下抽取什么，是测量的问题。
 

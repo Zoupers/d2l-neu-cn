@@ -1,21 +1,49 @@
 # 预训练数据路径：库内部（仅构建，不列入目录）（The Pretraining Data Path: Library Internals (build-only, unlisted)）
 
 <!--
-本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib`（`tools/build_lib.py`）只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外（接在编号章节之后，而不是提前：导入时没有任何东西使用这些符号）。它收录 :numref:`sec_lm_data_path` 各用一句话解释、但不展示的库代码（docs/code-guide.md 7.1）：
+This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
+rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
+scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
+`LIB_ONLY_FILES` (appended after the numbered chapters, not early: nothing
+uses these symbols at import time). It holds the library code that
+:numref:`sec_lm_data_path` explains in a sentence each but does not show
+(docs/code-guide.md 7.1):
 
-- 本章的登记表：Hub 钉扎（`PRETRAIN_SOURCES`，以及构建器从一个钉扎数据集（dataset）读取的文件，`PRETRAIN_SOURCE_FILES`）、已提交结果（`PRETRAIN_ARTIFACTS`，每个名字一条语句；一张带键的登记表，因此一件新的或改了版本的产物只把读取它的笔记本标成过期（stale））、长时间重新生成作业（`PRETRAIN_JOBS`）、重新生成名字（`PRETRAIN_RERUN_NAMES`），以及声明为待定的战役（`PRETRAIN_PENDING`）；
-- 在计算与加载一份结果之间做决定的那一处（`_pretrain_result`、`_pretrain_merged`）、`load_artifact`，以及 `_quiet`，本章每一次取回都在它下面运行；
-- `reference_shards`（20.6 的 FineWeb-Edu 分片（shard），安静地取回）和 `chunked_lm_loss_and_nll`（带有 `pretrain_step` 所记录的 NLL 的损失（loss））；
-- `PackedAttention`/`PackedGPT` 的注意力（attention）内部：由按文档位置得到的 RoPE 表、后端（backend）选择（以及参数检查）、布尔文档掩码（document mask）与 FlexAttention 文档掩码、显式得分（score）注意力、模型的配置以及它所采用的 Qwen3 形状；以及后面各节使用的方法（`set_rope`、`forward_cached`、`config`、`from_arch`、`adopt`），由 `make lib` 合并进类（class）；
-- `PackedStream` 内部（布局哈希（layout hash）、跳过映射、置换切片、窗口读取、`physical_index`、`skip`）；
-- 开篇的朴素重启对照（`reseeded_restart_overlap`）；
-- 与 21.2 共享的 DDP 辅助函数，以及小样本 t 区间；
-- 本节两项测量背后的驱动，`packing_throughput`（在一块 GPU 上给四条输入流水线计时）和 `packing_comparison`（有掩码对照无掩码的训练（training）、三个配对随机种子（seed），以及无掩码模型的注意力泄漏（leak）），各自在其重新生成名字下计算，否则加载其已提交结果。
+- the chapter's registries: Hub pins (`PRETRAIN_SOURCES`, and the files a
+  builder reads of a pinned dataset, `PRETRAIN_SOURCE_FILES`), committed results
+  (`PRETRAIN_ARTIFACTS`, one statement per name; a keyed registry, so a new
+  or re-versioned artifact stales only the notebooks that read it), the
+  long regeneration jobs (`PRETRAIN_JOBS`), the regeneration names
+  (`PRETRAIN_RERUN_NAMES`) and the campaigns declared pending
+  (`PRETRAIN_PENDING`);
+- the one place that decides between computing and loading a result
+  (`_pretrain_result`, `_pretrain_merged`), `load_artifact`, and `_quiet`,
+  under which every fetch of the chapter runs;
+- `reference_shards` (the FineWeb-Edu shards of 20.6, fetched quietly) and
+  `chunked_lm_loss_and_nll` (the loss with the NLL that `pretrain_step`
+  logs);
+- the attention internals of `PackedAttention`/`PackedGPT`: RoPE tables from
+  per-document positions, the backend choice (and the argument checks), the
+  boolean and FlexAttention document masks, explicit-score attention, the
+  model's configuration and the Qwen3 shape it adopts; and the methods later
+  sections use (`set_rope`, `forward_cached`, `config`, `from_arch`,
+  `adopt`), merged into the classes by `make lib`;
+- `PackedStream` internals (layout hash, skip map, permutation slice, window
+  reads, `physical_index`, `skip`);
+- the naive-restart contrast of the opening (`reseeded_restart_overlap`);
+- the DDP helpers shared with 21.2 and the small-sample t interval;
+- the drivers behind the section's two measurements, `packing_throughput`
+  (four input pipelines timed on one GPU) and `packing_comparison`
+  (masked against unmasked training, three paired seeds, and the attention
+  leak of the unmasked model), each computing under its regeneration name
+  and otherwise loading its committed result.
 
-每个代码块都标注 `%%tab pytorch`，并在其函数内部导入库前言之外所需的东西（`torch.distributed`、FlexAttention、`pyarrow`、`safetensors`、`scipy`）。
+Every block is tagged `%%tab pytorch` and imports what it needs beyond the
+library preamble inside its functions (`torch.distributed`, FlexAttention,
+`pyarrow`, `safetensors`, `scipy`).
 -->
 
-<!-- 不渲染；它设定文档字符串（docstring）的 "Defined in" 后缀。 -->
+<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
 :label:`sec_lm_data_path`
 
 ## 登记表（Registries）

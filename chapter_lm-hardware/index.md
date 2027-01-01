@@ -1,11 +1,11 @@
 # 训练与推理的硬件（Hardware for Training and Inference）
 :label:`chap_lm_hardware`
 
-<!-- 给维护者。计划：docs/llm/language_models_part_plan.md，“Chapter 5
-Hardware for Training and Inference”；蓝图
-docs/llm/blueprints/ch05_hardware.md。计划里本章的 Further Reading 条目是
-“none”，因此本章没有进一步阅读的笔记本。
-计划中的作业 A6a 已推迟，此处不予引用。 -->
+<!-- For maintainers. Plan: docs/llm/language_models_part_plan.md, "Chapter 5
+Hardware for Training and Inference"; blueprint
+docs/llm/blueprints/ch05_hardware.md. The plan's Further Reading entry for
+this chapter is "none", so the chapter has no further-reading notebook.
+Assignment A6a of the plan is deferred and is not referenced. -->
 
 我们已经在四块图形处理器（graphics processing unit, GPU）上训练了一个语言模型（language model），并给它将要生成的词元（token）定了价（:numref:`chap_lm_pretraining`）。这两个数字都属于一台机器：参考模型在我们自己服务器的四张消费级卡上训练，而 :numref:`sec_lm_budgets` 在其中一张卡上给生成的一个词元计了时。假定一位同事给我们一周时间，用一台带八块数据中心 GPU 的服务器。这次运行会更早结束吗？一个词元会更便宜吗？一个大十倍的模型在那里究竟跑得起来吗？我们测过的任何东西都回答不了这类问题。我们给一张卡计了时，却没有问它为什么给出那些数字。
 

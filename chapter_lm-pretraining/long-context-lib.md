@@ -1,18 +1,45 @@
 # 长上下文：库内部（仅构建，不列入目录）（Long Context: Library Internals (build-only, unlisted)）
 
 <!--
-本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib` 只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外。它收录 :numref:`sec_lm_long_context` 各用一句话解释、但不展示的库代码（docs/code-guide.md 7.1）：
+This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is
+never rendered or executed as a notebook: `make lib` only scans it for
+`#@save` blocks, and `gen_notebooks.py` excludes it via `LIB_ONLY_FILES`.
+It holds the library code of :numref:`sec_lm_long_context`
+that the section explains in a sentence but does not show
+(docs/code-guide.md 7.1):
 
-- 本节的登记表：已提交结果（`PRETRAIN_ARTIFACTS`）、长时间重新生成作业（`PRETRAIN_JOBS`），每一个都是页面上的调用再写一遍；
-- 数据（`long_data`、`test_books`）：长的一半（PG-19 的书和长 peS2o 论文）、短回放（replay），以及 100 本完整的留出（held-out）测试书，每一次评测都从它们以带随机种子（seed）的随机偏移切出窗口；
-- 页面上 `needle_windows` 背后的针（needle）探针：词池（`needle_pools`）、插入点、打分器（`needle_recall`：一次预填充（prefill），然后每个键（key）的两个词元（token）的查询（query）在缓存的窗口上）、神谕复制器、试点的诊断（`needle_diagnostics`）、间隔的倍频程箱（`recall_by_gap`），以及与第一次构建的键值模板的格式比较（多词元值的缓存候选打分器）；
-- 损失（loss）测量：完整窗口与滑动窗口的逐目标损失、对照所给上下文（context）的损失、重复间隔、稀有词元集合、按窗口重采样的区间、meta 设备（device）上的浮点运算（FLOP）计数；
-- 评测：零样本（zero-shot）（`lc_zeroshot`）、参考模型（reference model）Qwen3-0.6B-Base（`lc_reference`）、格式表与预训练（pretraining）期间的触及距离（reach）（`lc_probe_runs`），以及实验臂（arm）驱动（`lc_arms`：每个实验臂和随机种子一个可恢复的作业文件夹、长度阶段、周期性针评测、每个模型一次最终评测并保存在其作业文件夹里，使得一个层级的模型可以在分开的卡上评测，以及合并）、第一次构建的内存探针（`lc_memory_probe`）、本节的图，以及页面调用的显示（`show_lc_*`：先是结果的标签，然后是一张按正文所引用精度的表）。
+- the section's registries: committed results (`PRETRAIN_ARTIFACTS`),
+  the long regeneration jobs (`PRETRAIN_JOBS`), each the page's call
+  written a second time;
+- the data (`long_data`, `test_books`): the long half (PG-19 books and long
+  peS2o papers), the short replay and the 100 held-out test books, whole,
+  from which every evaluation cuts windows at seeded random offsets;
+- the needle probe behind the page's `needle_windows`: the word pools
+  (`needle_pools`), the insertion points, the scorer (`needle_recall`: one
+  prefill, then each key's two-token query on the cached window), the
+  oracle copier, the pilot's diagnostics (`needle_diagnostics`), the octave
+  bins of gap (`recall_by_gap`), and the format comparison with the
+  key-value template of the first build (cached candidate scorer for
+  multi-token values);
+- the loss measurements: per-target losses of whole and sliding windows,
+  loss against the context given, repeat gaps, the rare-token set,
+  window-resampled intervals, the FLOP count on the meta device;
+- the evaluations: zero-shot (`lc_zeroshot`), the reference model
+  Qwen3-0.6B-Base (`lc_reference`), the format table and reach during
+  pretraining (`lc_probe_runs`), and the arm driver (`lc_arms`: one
+  resumable job folder per arm and seed, the length stages, the periodic
+  needle evaluation, one final evaluation per model kept in its job folder
+  so that the models of a tier can be evaluated on separate cards, and the
+  merge), the memory probe of the first build (`lc_memory_probe`), the
+  section's plots, and the displays the page calls (`show_lc_*`: the
+  result's label first, then a table at the precision the prose quotes).
 
-每个代码块都标注 `%%tab pytorch`，并在其函数内部导入库前言之外所需的东西（`copy`、`hashlib`、`itertools`、`tempfile`、`transformers`、`torch.utils.flop_counter`）。
+Every block is tagged `%%tab pytorch` and imports what it needs beyond the
+library preamble inside its functions (`copy`, `hashlib`, `itertools`,
+`tempfile`, `transformers`, `torch.utils.flop_counter`).
 -->
 
-<!-- 不渲染；它设定文档字符串（docstring）的 "Defined in" 后缀。 -->
+<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
 :label:`sec_lm_long_context`
 
 ## 登记表（Registries）

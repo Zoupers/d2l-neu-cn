@@ -1,10 +1,29 @@
 # 服务器内部的数据通路：库内部（仅构建，不列入目录）（Data Paths inside a Server: Library Internals (build-only, unlisted)）
 
 <!--
-本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib`（`tools/build_lib.py`）只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外（接在编号章之后，接在 `accelerator-design-lib.md` 之后，这些条目填满后者的空登记表）。它装着 :numref:`sec_lm_server_paths` 用一句话解释却不展示的库代码（docs/code-guide.md 7.1）：本节的登记表项，每项一句（链路表、这台机器的拓扑和 NCCL 扫描、活动日志 C-T3 和 C-T2pair）、它的再生成作业和活动配置；这台机器的捕获（`nvidia-smi topo`、`numactl`、`lspci`）以及其他机器的两份已发表样本；`nvidia-smi topo`、`p2pBandwidthLatencyTest` 和 nccl-tests 的解析器；链路表；拓扑图及其显示；GPU 到 GPU 矩阵、同时的对各，以及作为同时中转复制的 D2 模式；NCCL 扫描（nccl-tests，或经 torchrun、带自己超时的 torch.distributed 退路）、NCCL 传输摘要、复制引擎微基准；每一种集合通信的 alpha-beta 拟合、`alpha_beta.json` 和这台机器的 alpha-beta 读取器；驱动 `regen_p2p`。代码块标了 `%%tab pytorch`。
+This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
+rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
+scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
+`LIB_ONLY_FILES` (appended after the numbered chapters, after
+`accelerator-design-lib.md`, whose empty registries these entries fill). It
+holds the library code of :numref:`sec_lm_server_paths` that the section
+explains in a sentence but does not show (docs/code-guide.md 7.1): the
+section's registry entries, one statement each (the link table, the box's
+topology and NCCL sweeps, the campaign logs C-T3 and C-T2pair), its
+regeneration job and the campaign configurations; the captures of the
+machine (`nvidia-smi topo`, `numactl`, `lspci`) and the two published
+samples of other machines; the parsers of `nvidia-smi topo`,
+`p2pBandwidthLatencyTest` and nccl-tests; the link table; the topology
+graph and its displays; the GPU-to-GPU matrix, the concurrent pairs and
+the D2 patterns as concurrent staged copies;
+the NCCL sweeps (nccl-tests, or a torch.distributed fallback through
+torchrun with its own timeout), the NCCL transport digest, the copy-engine
+microbenchmark; the alpha-beta fits per collective, `alpha_beta.json` and
+the box's alpha-beta reader; the driver `regen_p2p`. Blocks are tagged
+`%%tab pytorch`.
 -->
 
-<!-- 不渲染；它设定文档字符串（docstring）的 “Defined in” 后缀。 -->
+<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
 :label:`sec_lm_server_paths`
 
 ## 登记表（Registries）

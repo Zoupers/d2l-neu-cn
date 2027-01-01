@@ -1,20 +1,14 @@
-# HyperParameters Base Class (build-only, unlisted)
+# HyperParameters 基类（仅构建，不列入目录）（HyperParameters Base Class (build-only, unlisted)）
 
 <!--
-This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
-rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
-scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
-`LIB_ONLY_FILES`. It is in `LIB_ONLY_EARLY_FILES`, so the class is emitted
-before the numbered chapters: `Module`, `DataModule`, `Trainer`, and `SGD`
-in :numref:`sec_oo-design` inherit from `d2l.HyperParameters` at import
-time. The book does not show this class (review finding OO-2: no stub
-shown only to be replaced). Its one method, `save_hyperparameters`, is
-taught and saved in `chapter_appendix-tools-for-deep-learning/utils.md`
-with `@d2l.add_to_class(d2l.HyperParameters)`, which `build_lib.py` merges
-into this class body.
+本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib`（`tools/build_lib.py`）只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由
+`LIB_ONLY_FILES` 把它排除在外。它在 `LIB_ONLY_EARLY_FILES` 里，因此这个类会在带编号的各章之前发出：`Module`、`DataModule`、`Trainer` 和 `SGD`
+在 :numref:`sec_oo-design` 里于导入时继承 `d2l.HyperParameters`。本书并不展示这个类（审稿发现 OO-2：不要只为随后被替换而展示一个桩）。它唯一的方法 `save_hyperparameters`，
+在 `chapter_appendix-tools-for-deep-learning/utils.md` 里讲授并保存，
+带有 `@d2l.add_to_class(d2l.HyperParameters)`，`build_lib.py` 会把它合并进这个类体。
 -->
 
-<!-- Not rendered; it sets the "Defined in" suffix of the class docstring. -->
+<!-- 不渲染；它设定类文档字符串（docstring）里 “Defined in” 的后缀。 -->
 :label:`sec_utils`
 
 ```{.python .input}

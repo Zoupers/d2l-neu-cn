@@ -1,64 +1,28 @@
-# Notebooks
+# 笔记本（Notebooks）
 :label:`sec_interactive_development`
 
-Every section you have read so far placed code next to its prose, with the
-output of each code cell printed below it. While reading, you may have wanted
-to change one of those cells: try a smaller learning rate, a wider layer, or
-half of the training data, and see what happens. The book is written for
-this. Each section is a Jupyter notebook, a single document that holds prose,
-mathematics, code, and results, and that you can edit and run one cell at a
-time.
+到目前为止你读过的每一节，都把代码放在它的说明旁边，每个代码单元格的输出印在它下面。阅读时，你也许想改其中一个单元格：试一个更小的学习率（learning rate）、一层更宽的层（layer），或一半的训练（training）数据，看看会发生什么。本书就是为此而写的。每一节都是一个 Jupyter 笔记本（notebook）：一份同时容纳说明、数学、代码和结果的文档，你可以编辑它，并一次运行一个单元格。
 
-Running cells one at a time raises a question that a script never raises:
-which code produced the result on the screen? A notebook remembers everything you
-have run, in the order you ran it, and that order need not match the page. A
-notebook can therefore show a result that nobody, its author included, can
-reproduce after a restart. The remedy is to restart the notebook and run it
-from the top before trusting or sharing a result.
+一次运行一个单元格，会提出脚本从来不会提出的问题：屏幕上的结果是哪一段代码产生的？笔记本记住你运行过的一切，按你运行的顺序，而这个顺序不必与页面一致。因此笔记本可以显示出一个结果，重启之后没有人——包括它的作者——能够复现。补救办法是：在信任或分享一个结果之前，重启笔记本并从顶部运行。
 
-Below we explain where a notebook keeps its state and how to check it, set up
-the book's notebooks on your own machine, and work with them from an editor
-and on a remote GPU. If you would rather not install anything,
-:numref:`sec_hosted_notebooks` runs the same notebooks free of charge on
-Colab or Kaggle. If you need more hardware than your laptop offers, see
-:numref:`sec_cloud_instances`.
+下面我们说明笔记本把状态（state）存在哪里、如何检查它，在你自己的机器上搭起本书的笔记本，并从编辑器里、以及在远程图形处理器（graphics processing unit, GPU）上使用它们。如果你宁可什么都不装，:numref:`sec_hosted_notebooks` 会在 Colab 或 Kaggle 上免费运行同样的笔记本。如果你需要的硬件（hardware）超过笔记本电脑所能提供的，见 :numref:`sec_cloud_instances`。
 
-## The Notebook Execution Model
+## 笔记本执行模型（The Notebook Execution Model）
 
-A plain Python script re-runs from the top every time, so a slow step, such as
-loading and preprocessing a dataset, repeats on every experiment. A notebook
-keeps a live Python process (the *kernel*) between executions: load the data
-once, then iterate on the model as often as you like while the data stays in
-memory. Inline plots and interleaved explanations make this execution model useful
-for both teaching and research.
+普通的 Python 脚本每次都从顶部重新运行，因此一个慢步骤，例如加载并预处理数据集（dataset），会在每一次实验里重复。笔记本在两次执行之间保留一个活着的 Python 进程（*内核*，kernel）：数据加载一次，然后你可以随心所欲地迭代模型（model），而数据一直留在内存里。内联图和穿插的说明，使这种执行模型对教学和研究都有用。
 
-The same memory also outlives the code that filled it: a variable keeps its
-value after you edit or delete the cell that assigned it. We therefore need to
-know where this *state* lives and how long it lasts.
+同一份内存也会比填满它的代码活得更久：你编辑或删除给某个变量赋值的单元格之后，那个变量仍保持它的值。因此我们需要知道这份*状态*住在哪里，以及它持续多久。
 
-### The Document and the Kernel
+### 文档与内核（The Document and the Kernel）
 
-A notebook has two parts. The *document* stores cells and saved
-outputs: it is what you read, share, and commit. The *kernel* holds the live
-state: imported modules, variables, random-number generators, open files,
-compiled programs, and accelerator memory. The document orders cells top to
-bottom; the kernel only knows the order in which you *executed* them.
-Confusing these two orders causes many notebook bugs.
+笔记本有两部分。*文档*存放单元格和已保存的输出：它是你阅读、分享和提交的东西。*内核*持有活着的状态：已导入的模块、变量、随机数生成器、打开的文件、编译过的程序，以及加速器（accelerator）内存。文档把单元格从上到下排列；内核只知道你*执行*它们的顺序。把这两种顺序混在一起，会造成许多笔记本缺陷。
 
-![The document orders cells top to bottom; the kernel accumulates state in execution order. Restart and run all replays document order (the only order a reader can reproduce) and exposes the mismatch.](../img/tools-kernel-state.svg)
+![文档把单元格从上到下排列；内核按执行顺序累积状态。重启并全部运行会按文档顺序重放（读者唯一能复现的顺序），并暴露二者的不一致。](../img/tools-kernel-state.svg)
 :label:`fig_tools_kernel_state`
 
-:numref:`fig_tools_kernel_state` shows the classic failure. During an
-editing session you executed a data-loading cell first, then wrote a
-model-definition cell *above* it, and everything worked because the kernel
-already held `data`. The document now tells a story that never happened. A
-reader who runs the cells in the order shown, or you tomorrow after a
-restart, hits a `NameError`.
+:numref:`fig_tools_kernel_state` 展示了经典的失败。在一次编辑会话里，你先执行了加载数据的单元格，然后在它*上方*写了一个定义模型的单元格，一切都正常，因为内核里已经有 `data`。文档现在讲述了一个从未发生过的故事。按所示顺序运行单元格的读者，或明天重启之后的你，会撞上 `NameError`。
 
-The execution counters (`In [3]`, `In [1]`, …) number the cell executions
-since the kernel started; they are historical clues, not a dependency
-graph. The following pair of cells demonstrates benign, document-ordered
-state: the second cell works only because the first ran.
+执行计数器（`In [3]`、`In [1]`、……）给内核启动以来的单元格执行编号；它们是历史线索，不是依赖图。下面这一对单元格演示无害的、按文档顺序的状态：第二个单元格之所以能工作，只是因为第一个已经运行过。
 
 ```{.python .input #interactive-development-hidden-state-a}
 import numpy as np
@@ -71,30 +35,17 @@ samples = rng.normal(size=5)
 float(samples.mean())
 ```
 
-That dependency is fine, because it follows the reading order. A cell that
-depends on an assignment *below* it, or on a cell you have since deleted, is
-not. Keep cells small, keep function definitions separate from experiments,
-and pass data explicitly rather than mutating globals across many cells.
+这种依赖没有问题，因为它顺着阅读顺序。一个单元格若依赖于它*下面*的赋值，或依赖于你后来删掉的单元格，就不是这样。让单元格保持短小，把函数定义与实验分开，并显式传递数据，而不是跨许多单元格去改全局变量。
 
-### Restart and Run All
+### 重启并全部运行（Restart and Run All）
 
-**Restart kernel and run all cells** discards the kernel's accumulated state
-and replays the document from a blank slate, in reading order. It catches
-hidden kernel state and order dependencies before a notebook is
-shared. Run it before saving, sharing, or committing a notebook.
-The book's build applies the same test: it executes every notebook from top
-to bottom in a fresh kernel, and the outputs on the website come from those
-runs.
+**重启内核并运行全部单元格**会丢掉内核累积的状态，并从一张白纸按阅读顺序重放文档。它在笔记本被分享之前抓住隐藏的内核状态和顺序依赖。在保存、分享或提交笔记本之前运行它。本书的构建施加同样的检验：它在一个全新的内核里从上到下执行每一个笔记本，网站上的输出来自那些运行。
 
-## Running the Book Locally
+## 在本地运行本书（Running the Book Locally）
 
-### Setting Up
+### 准备（Setting Up）
 
-Numerical results and even APIs change between package versions, so the
-book pins its environments. The notebook archive for each framework, described
-in :numref:`chap_installation`, contains the notebooks, the `d2l` package, and
-`uv` lock files for a CPU and a GPU environment. From the extracted directory,
-create the environment once and launch JupyterLab in it:
+数值结果甚至 API 都会随包版本变化，因此本书钉住它的环境。每一种框架（framework）的笔记本归档，见 :numref:`chap_installation`，包含笔记本、`d2l` 包，以及 CPU 和 GPU 环境的 `uv` 锁定文件。从解压后的目录出发，创建一次环境，并在其中启动 JupyterLab：
 
 ```bash
 uv venv --python 3.12
@@ -102,19 +53,13 @@ uv pip sync pylock.cpu.toml
 uv run --no-sync jupyter lab
 ```
 
-On Linux with an NVIDIA GPU, synchronize `pylock.gpu.toml` instead. The
-`--no-sync` option keeps uv from altering the environment that the lock
-selected. A clone of the [GitHub repository](https://github.com/smolix/d2l-neu)
-builds its environments with `make` instead (as we will set up in
-:numref:`sec_developers_guide`).
+在带 NVIDIA GPU 的 Linux 上，改为同步 `pylock.gpu.toml`。`--no-sync` 选项阻止 uv 改动锁定文件所选中的环境。[GitHub 仓库](https://github.com/smolix/d2l-neu)的一份克隆改用 `make` 构建它的环境（我们将在 :numref:`sec_developers_guide` 里这样准备）。
 
-The *kernel* selected inside a notebook must belong to the environment where
-the packages were installed. A Jupyter server can see many kernels; its own
-Python process does not determine which one executes your notebook.
+笔记本里选中的*内核*必须属于安装了那些包的环境。一个 Jupyter 服务器可以看见许多内核；它自己的 Python 进程并不决定哪一个执行你的笔记本。
 
-### A Quick Sanity Check
+### 一次快速健全性检查（A Quick Sanity Check）
 
-Before changing code, record a compact identity check:
+在改代码之前，记录一次紧凑的身份检查：
 
 ```{.python .input #interactive-development-identity}
 import os
@@ -128,77 +73,46 @@ import sys
 }
 ```
 
-This catches two common setup mistakes in one cell: a kernel from
-the wrong environment (`sys.executable` points somewhere unexpected) and a
-notebook opened from a directory where relative data paths no longer resolve.
-The cell abbreviates the home directory to `~` and prints only the last
-component of the working directory, so that its saved output reveals no
-personal path.
+这一个单元格抓住两种常见的准备错误：来自错误环境的内核（`sys.executable` 指向意外的地方），以及从相对数据路径已经解析不到的目录打开的笔记本。该单元格把主目录缩写成 `~`，并且只打印工作目录的最后一段，因此它保存的输出不会泄露个人路径。
 
-## Working in an Editor
+## 在编辑器里工作（Working in an Editor）
 
 ### JupyterLab
 
-[JupyterLab](https://jupyterlab.readthedocs.io/) combines a file browser,
-notebook editor, terminals, a text editor, debugger support, and a view of
-running kernels. The essentials are stable even as the interface evolves:
+[JupyterLab](https://jupyterlab.readthedocs.io/) 把文件浏览器、笔记本编辑器、终端、文本编辑器、调试器支持，以及正在运行的内核视图合在一起。即使界面在演进，要点仍然稳定：
 
-* Run a cell with `Shift+Enter`; use a terminal tab for `uv`, Git, and
-  inspecting files.
-* Select the kernel by environment name, then verify `sys.executable`.
-* Interrupt a long computation before restarting. Restarting releases Python
-  state and, normally, the accelerator memory owned by that process.
-* Use **Restart Kernel and Run All Cells** before saving a result for others.
-* Inspect the **Running** panel and stop kernels you no longer use: closing
-  a browser tab does not stop its kernel, and an orphaned kernel
-  can hold gigabytes of GPU memory.
+* 用 `Shift+Enter` 运行一个单元格；用终端标签页处理 `uv`、Git 和查看文件。
+* 按环境名选择内核，然后核对 `sys.executable`。
+* 重启之前先中断长时间的计算。重启会释放 Python 状态，并且通常也会释放该进程拥有的加速器内存。
+* 在把结果保存给别人之前，使用**重启内核并运行全部单元格**。
+* 查看**正在运行**面板，并停掉你不再使用的内核：关掉浏览器标签页并不会停掉它的内核，一个被遗弃的内核可以占住数吉字节的 GPU 内存。
 
 ### VS Code
 
 [Visual Studio Code](https://code.visualstudio.com/docs/datascience/jupyter-notebooks)
-edits and runs `.ipynb` files with kernel selection, a variable inspector,
-cell-level debugging, and notebook-aware diffs. Open the extracted directory
-as a folder, choose the interpreter of the environment created above, and
-select that interpreter as the notebook kernel.
+编辑并运行 `.ipynb` 文件，带有内核选择、变量检查器、单元格级调试，以及感知笔记本的差异比较。把解压后的目录作为文件夹打开，选择上面所创建环境的解释器，并把该解释器选为笔记本内核。
 
-When a notebook grows into a project, VS Code can navigate definitions, run
-tests, format code, and review Git diffs. Keep testable logic in `.py` modules
-and use the notebook for explanation and experiment records. This
-repository also includes a VS Code extension for the book's
-authoring workflow (switching framework views, previewing slides, and syncing
-edits back to the source), described in :numref:`sec_developers_guide`.
+当笔记本长成一个项目时，VS Code 可以跳转到定义、运行测试、格式化代码，并审阅 Git 差异。把可测试的逻辑放在 `.py` 模块里，把笔记本用于说明和实验记录。本仓库还包含一个用于本书撰写工作流的 VS Code 扩展（切换框架视图、预览幻灯片，以及把编辑同步回源文件），见 :numref:`sec_developers_guide`。
 
-### Debugging and Timing
+### 调试与计时（Debugging and Timing）
 
-An exception ends the cell but not the kernel, which keeps the traceback
-along with every variable. Running `%debug` in the next cell therefore opens a
-debugger in the frame where the exception was raised. Use the notebook debugger when the
-kernel supports it, or move a small failing call into a module and debug it
-in a terminal. Resist broad `try/except` blocks that print "failed": they
-discard the exception type and location that diagnosis needs. For quick
-measurements, IPython's magics are built in:
+异常会结束单元格，但不会结束内核，内核会连同每一个变量一起保留回溯。因此在下一个单元格里运行 `%debug`，会在抛出异常的那一帧打开调试器。当内核支持时使用笔记本调试器，或者把一个很小的失败调用挪进模块，在终端里调试。抵制打印 “failed” 的宽泛 `try/except` 块：它们丢掉诊断所需的异常类型和位置。对于快速测量，IPython 的魔法命令是内置的：
 
 ```{.python .input #interactive-development-timing}
 values = np.arange(100_000, dtype=np.float64)
 %timeit values @ values
 ```
 
-One caveat when timing accelerators: GPU operations are asynchronous, so a
-host-side timer may measure only the dispatch of work, not its completion.
-Synchronize explicitly (or use the framework's benchmarking utilities), warm
-up compiled kernels first, and record the shapes, precision, device, and
-library versions alongside the number.
+给加速器计时时有一条告诫：GPU 运算是异步的，因此主机（host）一侧的计时器可能只测到工作的派发，而不是它的完成。显式同步（或使用框架的基准测试工具），先预热已编译的计算核（kernel），并把形状（shape）、精度（precision）、设备（device）和库版本与那个数字一起记下。
 
-## Remote Machines
+## 远程机器（Remote Machines）
 
-Your editor, the notebook server, the kernel, and the accelerator need not
-be on the same machine. A common setup runs JupyterLab next to the GPU while
-you edit from a laptop.
+你的编辑器、笔记本服务器、内核和加速器不必在同一台机器上。一种常见安排是 JupyterLab 跑在 GPU 旁边，而你从笔记本电脑上编辑。
 
-![A local editor reaches a remote Jupyter server and kernel through an SSH tunnel; the accelerator stays attached to the remote kernel.](../img/tools-remote-layers.svg)
+![本地编辑器经 SSH 隧道到达远程 Jupyter 服务器和内核；加速器仍附着在远程内核上。](../img/tools-remote-layers.svg)
 :label:`fig_tools_remote_layers`
 
-Bind the remote server to loopback and forward it over SSH:
+把远程服务器绑到回环地址，并经 SSH 转发：
 
 ```bash
 # Remote machine
@@ -210,158 +124,119 @@ uv run --no-sync jupyter lab --no-browser --ip 127.0.0.1 --port 8888
 ssh -N -L 8888:127.0.0.1:8888 myserver
 ```
 
-Then open the tokenized `http://127.0.0.1:8888/...` URL locally. Never bind
-an unauthenticated Jupyter server to all network interfaces: anyone who can
-reach the port can execute code as you. The SSH tunnel provides encryption
-and access control; Jupyter's token remains a useful second boundary.
+然后在本地打开带令牌的 `http://127.0.0.1:8888/...` URL。永远不要把未经认证的 Jupyter 服务器绑到所有网络接口：任何能碰到该端口的人都可以以你的身份执行代码。SSH 隧道提供加密和访问控制；Jupyter 的令牌仍是一道有用的第二边界。
 
-VS Code's Remote SSH installs a small server-side
-component so the editor UI runs locally while terminals, extensions, files,
-and kernels all live on the remote machine. Confirm the status bar shows
-**SSH** before selecting the Python environment, since a local kernel cannot use
-the remote GPU. In either setup, treat remote compute as disposable: commit code and copy
-checkpoints to durable storage before
-it is rebooted, preempted, or deleted (:numref:`sec_cloud_instances`).
+VS Code 的 Remote SSH 会安装一个很小的服务器端组件，使编辑器界面在本地运行，而终端、扩展、文件和内核都住在远程机器上。在选择 Python 环境之前，确认状态栏显示 **SSH**，因为本地内核用不到远程 GPU。无论哪一种安排，都把远程算力当作可丢弃的：在它被重启、被抢占或被删除之前，提交代码并把检查点（checkpoint）复制到持久存储（:numref:`sec_cloud_instances`）。
 
-Before sharing or committing a notebook, perform a final reproducibility and
-privacy check:
-restart and run all; check that setup does not rely on personal paths or
-unrecorded downloads; remove secrets and private data from outputs; keep the
-outputs that teach or verify something and delete noisy progress logs; and
-note the environment and hardware needed to interpret any measurement.
+在分享或提交笔记本之前，做最后一次可复现性（reproducibility）与隐私检查：
+重启并全部运行；检查准备过程不依赖个人路径或未记录的下载；从输出里去掉密钥和私人数据；保留那些讲授或核验了某件事的输出，删掉嘈杂的进度日志；并记下解释任何测量所需的环境和硬件。
 
-## Summary
+## 小结
 
-Notebooks interleave prose, code, and results while keeping expensive state in memory across experiments, so they reward active editing rather than passive reading. Because the saved document and the live kernel record state in different orders, restarting the kernel and running all cells from the top is the essential check that they agree. To keep local runs reproducible, launch JupyterLab inside the environment synchronized from the book's `uv` lock files and verify the active kernel via `sys.executable`. JupyterLab brings notebooks, terminals, and kernel management into one browser workspace, while VS Code adds module navigation, testing, diffs, and remote development as a project grows. When working on a remote accelerator, connect through an SSH tunnel or VS Code Remote SSH rather than exposing an unauthenticated notebook server to the network.
+笔记本把说明、代码和结果穿插在一起，同时在实验之间把昂贵的状态留在内存里，因此它们奖励主动编辑，而不是被动阅读。因为保存的文档和活着的内核按不同顺序记录状态，重启内核并从顶部运行全部单元格，是确认二者一致的必要检查。为了让本地运行可复现，在从本书 `uv` 锁定文件同步出来的环境里启动 JupyterLab，并经由 `sys.executable` 核对当前内核。JupyterLab 把笔记本、终端和内核管理放进同一个浏览器工作区，而 VS Code 在项目长大时加上模块导航、测试、差异比较和远程开发。在远程加速器上工作时，经 SSH 隧道或 VS Code Remote SSH 连接，而不要把未经认证的笔记本服务器暴露到网络上。
 
-## Exercises
+## 练习
 
-1. [code] **Out-of-order execution.** Reproduce the failure of
-   :numref:`fig_tools_kernel_state` in a new notebook: run a cell that
-   defines `data`, insert a cell above it that uses `data`, and run the new
-   cell. Restart and run all then stops with a `NameError`.
-    1. Construct a pair of cells whose out-of-order execution changes a value
-       instead of raising an error, for example a learning rate that a cell
-       further down sets again before you rerun the training cell. What does
-       restart and run all report for this notebook? Which of the two
-       failures is more dangerous, and why?
-    1. A saved notebook shows the execution counters $1, 2, \ldots, n$ on its
-       $n$ code cells in document order. What does this guarantee about how
-       its outputs were produced? :citet:`Pimentel.Murta.Braganholo.ea.2019`
-       distinguish three kinds of hidden state: a re-executed cell, a cell
-       edited after it ran, and a removed cell. Which of them can such a
-       notebook still contain? A kernel restart resets the counter to $1$;
-       take restarts into account.
-    1. Another notebook shows the counters $3, 8, 9$ on its three code
-       cells. What do the gaps tell you about executions that the document
-       no longer shows? Do they prove that the outputs depend on hidden
-       state?
+1. [code] **乱序执行。** 在一个新笔记本里复现
+   :numref:`fig_tools_kernel_state` 的失败：运行一个定义 `data` 的单元格，在它上方插入一个使用 `data` 的单元格，并运行这个新单元格。随后重启并全部运行会停在 `NameError`。
+    1. 构造一对单元格，使乱序执行改变一个值而不是抛出错误，例如一个学习率，被更下面的单元格在你重新运行训练单元格之前又设了一次。重启并全部运行对这份笔记本报告什么？两种失败里哪一种更危险，为什么？
+    1. 一份保存的笔记本在它的
+       $n$ 个代码单元格上按文档顺序显示执行计数器 $1, 2, \ldots, n$。这对它的输出是怎样产生的保证了什么？:citet:`Pimentel.Murta.Braganholo.ea.2019`
+       区分三种隐藏状态：被重新执行的单元格、运行之后被编辑的单元格，以及被删除的单元格。这样一份笔记本仍可能含有其中哪些？内核重启会把计数器重置为 $1$；把重启考虑进去。
+    1. 另一份笔记本在它的三个代码
+       单元格上显示计数器 $3, 8, 9$。这些空隙告诉你文档不再显示的那些执行的什么？它们是否证明输出依赖于隐藏
+       状态？
    :exlabel:`ex_interactive-development-out-of-order`
 
-1. **Limits of a clean run.** Restart and run all replays the
-   document in a fresh kernel, but on the same machine. Consider five
-   notebooks that pass this test on their author's machine:
-   (i) a cell loads `features.npy` if the file exists and otherwise
-   computes it, the computing branch contains a bug, and `features.npy` is
-   not in the repository;
-   (ii) a package was installed from a cell that has since been deleted;
-   (iii) a cell reads `/home/alice/data/train.csv`;
-   (iv) a cell reads an environment variable that is set in the shell that
-   launched JupyterLab;
-   (v) a paragraph quotes an accuracy that a cell computes with an unseeded
-   random generator.
-    1. For each notebook, describe what a reader who downloads it
-       experiences.
-    1. Suppose the notebook is instead executed top to bottom on a fresh
-       machine, in a new environment built from the lock file, from a fresh
-       clone of the repository. Which of the five failures does this
-       catch? For the failures that remain, name a check that catches them.
+1. **一次干净运行的限度。** 重启并全部运行会在一个全新的内核里重放
+   文档，但仍在同一台机器上。考虑五份
+   在作者机器上通过这项检验的笔记本：
+   (i) 一个单元格在 `features.npy` 存在时加载它，否则
+   计算它，计算分支含有缺陷，而 `features.npy`
+   不在仓库里；
+   (ii) 一个包是从后来被删除的单元格安装的；
+   (iii) 一个单元格读取 `/home/alice/data/train.csv`；
+   (iv) 一个单元格读取在启动 JupyterLab 的 shell 里设置的环境变量；
+   (v) 一段文字引用一个单元格用未设随机种子（seed）的
+   随机生成器算出的准确率（accuracy）。
+    1. 对每一份笔记本，描述下载它的读者
+       会经历什么。
+    1. 假定笔记本改为在一台全新
+       机器上、在从锁定文件构建的新环境里、从仓库的一份全新
+       克隆出发，从上到下执行。这抓住五种失败里的哪些？对仍然留下的失败，指出一种能抓住它们的检查。
 
-1. [code] **Use-before-define detector.** ● Restart and run all finds an
-   out-of-order dependency only by executing the notebook. A static check
-   reads the document without running it.
-    1. Write a function that reads a `.ipynb` file and reports every name
-       that a code cell reads, that no earlier cell and no built-in binds,
-       but that a later cell binds. Convert magics such as `%timeit` into
-       Python with `IPython.core.inputtransformer2.TransformerManager`
-       before you parse a cell with `ast`. Test the function on the notebook
-       of exercise :exref:`ex_interactive-development-out-of-order`.
-    1. The body of a function runs when the function is called, not when it
-       is defined. Construct a notebook on which your detector raises a
-       false alarm for this reason, and one on which it misses a real
-       failure. Fix the false alarm.
-    1. Add two warnings: a name that a cell binds again after an earlier
-       cell has read it, and a cell that reads and rebinds the same name
-       (such as `pixels = pixels / 255`). Which failure of exercise
-       :exref:`ex_interactive-development-out-of-order`a and of repeated
-       in-place cell execution does each warning target?
-       Can either warning tell a harmless case from a harmful one?
+1. [code] **先用后定义检测器。** ● 重启并全部运行只靠执行笔记本，才能发现
+   乱序依赖。静态检查
+   在不运行文档的情况下读取它。
+    1. 写一个函数，读取 `.ipynb` 文件，并报告每一个被某个代码单元格读取、
+       却没有被更早的单元格或内建绑定、
+       而被更晚的单元格绑定的名字。在用 `ast` 解析单元格之前，用 `IPython.core.inputtransformer2.TransformerManager`
+       把 `%timeit` 这类魔法命令转换成
+       Python。在练习 :exref:`ex_interactive-development-out-of-order` 的笔记本上测试该函数。
+    1. 函数体在函数被调用时运行，而不是在它
+       被定义时。构造一份笔记本，使你的检测器因此发出
+       误报，再构造一份使它漏掉一次真正的
+       失败。修好误报。
+    1. 加上两条警告：一个名字在更早的
+       单元格读取它之后又被某个单元格再次绑定，以及一个单元格读取并重新绑定同一个名字
+       （例如 `pixels = pixels / 255`）。每一条警告针对练习
+       :exref:`ex_interactive-development-out-of-order`a 以及反复
+       就地执行单元格的哪一种失败？
+       任一条警告能否区分无害情形与有害情形？
    :exlabel:`ex_interactive-development-use-before-define`
 
-1. [code] **Worker processes.** ● Python's `multiprocessing` starts workers
-   by one of three methods: `fork` copies the parent process, `spawn` starts
-   each worker in a fresh interpreter, and `forkserver` forks each worker
-   from a server process that was itself started fresh. Under every method,
-   a pool sends each task, including the function to call, to its workers
-   with `pickle`. Data loaders with worker processes rely on the same
-   mechanism.
-    1. Define `square(i)` returning `i * i` in a notebook cell. In another
-       cell, run `p.map(square, range(4))` inside
-       `with multiprocessing.get_context(method).Pool(2) as p:` for every
-       method that your system offers. If a cell does not return, interrupt
-       the kernel. What happens for each method, and where do the error
-       messages appear?
-    1. Explain the behavior from what `pickle` stores for a function and
-       from the module in which a notebook defines its functions.
-    1. Python 3.12, which the book's environments use, starts workers with
-       `fork` on Linux and with `spawn` on macOS and Windows. Python 3.14
-       changed the default on Linux to `forkserver`. Restructure the notebook
-       so that the pool works under every start method.
+1. [code] **工作进程。** ● Python 的 `multiprocessing` 用三种方法之一启动工作进程（worker）：`fork` 复制父进程，`spawn` 在一个全新的解释器里启动
+   每一个工作进程，`forkserver` 从一个本身也是全新启动的服务器进程里分叉出每一个工作进程。在每一种方法下，
+   进程池都用 `pickle` 把每一项任务，包括要调用的函数，发给它的工作进程。带工作进程的数据加载器（data loader）依赖同一
+   机制。
+    1. 在一个笔记本单元格里定义返回 `i * i` 的 `square(i)`。在另一个
+       单元格里，对你的系统提供的每一种方法，在
+       `with multiprocessing.get_context(method).Pool(2) as p:` 里运行 `p.map(square, range(4))`。如果某个单元格不返回，就中断
+       内核。每一种方法发生了什么，错误
+       消息出现在哪里？
+    1. 从 `pickle` 为一个函数存储了什么，以及从笔记本在哪个模块里定义它的函数，解释这种行为。
+    1. 本书环境所用的 Python 3.12，在 Linux 上用
+       `fork` 启动工作进程，在 macOS 和 Windows 上用 `spawn`。Python 3.14
+       把 Linux 上的默认改成了 `forkserver`。重组笔记本，
+       使进程池在每一种启动方法下都能工作。
 
-1. [code] **Asynchronous accelerator timing.** ● Consider the product of two
-   $8192 \times 8192$ matrices in a 16-bit format on a GPU: bf16 where the
-   GPU supports it, and fp16 on the T4 and P100 of the free Colab and Kaggle
-   tiers (as we will set up in :numref:`sec_hosted_notebooks`), which have no
-   bf16 units. Use one
-   of these free GPUs if your machine has none.
-    1. Compute the time the product needs at the dense throughput that your
-       GPU's datasheet lists for this format, or, for an RTX 4090, at its
-       entry of :numref:`tab_gpu_specs`.
-    1. Time one call with `time.perf_counter()`, once with and once without
-       a device synchronization before the timer stops. In both
-       measurements, synchronize before the timer starts and exclude the
-       first call. Which measurement is consistent with (a)? What throughput
-       would the other imply?
-    1. Time the first call on its own and explain why it differs from later
-       calls.
-    1. Time the unsynchronized product with `%timeit`, which runs it many
-       times in a row. Where does the result fall relative to the two
-       measurements of (b), and why?
+1. [code] **异步加速器计时。** ● 考虑在 GPU 上以 16 位格式做两个
+   $8192 \times 8192$ 矩阵的乘积：GPU 支持时用 bf16，在免费 Colab 和 Kaggle
+   档位的 T4 和 P100 上用 fp16（我们将在 :numref:`sec_hosted_notebooks` 里这样准备），它们没有
+   bf16 单元。如果你的机器没有 GPU，就用这些免费 GPU 之一。
+    1. 按你的
+       GPU 数据表为这种格式列出的稠密吞吐，或对 RTX 4090 按
+       :numref:`tab_gpu_specs` 里它的条目，计算该乘积所需的时间。
+    1. 用 `time.perf_counter()` 给一次调用计时，一次在计时器停止之前做设备同步，一次不做。两次
+       测量都在计时器开始之前同步，并排除
+       第一次调用。哪一次测量与 (a) 一致？另一次会暗示怎样的吞吐？
+    1. 单独给第一次调用计时，并解释它为什么与后来的
+       调用不同。
+    1. 用 `%timeit` 给未同步的乘积计时，它会连续运行许多
+       次。结果落在 (b) 的两次
+       测量的什么位置，为什么？
 
-1. **A shared GPU server.** ● Several users of one remote server each
-   start JupyterLab with
-   `uv run --no-sync jupyter lab --no-browser --ip 127.0.0.1 --port 8888` and connect
-   from their laptops with `ssh -N -L 8888:127.0.0.1:8888 myserver`.
-    1. Who can connect to a server that listens on `127.0.0.1` of that
-       machine? What protects your kernel from them? Find where your
-       running server records its token on disk, and which users can read
-       that file.
-    1. Your server holds port 8888 when a second user runs the same
-       command. Jupyter then tries up to 50 other ports nearby by
-       default. Where does the second user's tunnel lead, and what does that
-       user see in the browser? How does the second user find the port on
-       which their own server listens?
-    1. On your laptop, a local JupyterLab that you use already listens on
-       port 8888 when you open the tunnel. By default `ssh` only warns when
-       it cannot bind the local port, and keeps running. What does the
-       browser at `http://127.0.0.1:8888` reach? The cell
-       `#interactive-development-identity` prints `~` for the home directory
-       on the laptop and on the server alike. Which check tells the two
-       machines apart?
-    1. Write a connection procedure that turns each collision of (b) and (c)
-       into an error you notice.
+1. **一台共享的 GPU 服务器。** ● 一台远程服务器的若干用户各自
+   用
+   `uv run --no-sync jupyter lab --no-browser --ip 127.0.0.1 --port 8888` 启动 JupyterLab，并用 `ssh -N -L 8888:127.0.0.1:8888 myserver`
+   从他们的笔记本电脑连接。
+    1. 谁能连接到一台在那台
+       机器的 `127.0.0.1` 上监听的服务器？什么保护你的内核不受他们影响？找出你
+       正在运行的服务器把令牌记在磁盘上的何处，以及哪些用户能读
+       那个文件。
+    1. 当第二位用户运行同一条
+       命令时，你的服务器占着端口 8888。Jupyter 随后默认会尝试附近最多 50 个其他端口。第二位用户的隧道通向哪里，那位
+       用户在浏览器里看到什么？第二位用户如何找到自己的服务器所监听的端口？
+    1. 在你的笔记本电脑上，你已经在用的本地 JupyterLab 在你打开隧道时已经在
+       端口 8888 上监听。默认情况下，`ssh` 在
+       无法绑定本地端口时只发出警告，并继续运行。`http://127.0.0.1:8888` 上的
+       浏览器到达哪里？单元格
+       `#interactive-development-identity` 在笔记本电脑和服务器上都为主目录打印 `~`。哪一项检查能把两台
+       机器区分开？
+    1. 写一套连接手续，把 (b) 和 (c) 的每一次冲突
+       变成你能注意到的错误。
 
-[Discussions](https://d2l.discourse.group/t/36841)
+[讨论](https://d2l.discourse.group/t/36841)
 
 <!-- slides -->
 
@@ -369,18 +244,18 @@ Notebooks interleave prose, code, and results while keeping expensive state in m
 ::: {.cover}
 [Dive into Deep Learning · §39.1]{.kicker}
 
-Notebooks: Local Interactive Development, Kernel State, and Remote GPUs<br>**document vs. kernel · out-of-order state · restart & run all · uv lock files · debugging & timing · SSH tunneling**
+笔记本：本地交互开发、内核状态与远程 GPU（Notebooks: Local Interactive Development, Kernel State, and Remote GPUs）<br>**文档对内核 · 乱序状态 · 重启并全部运行 · uv 锁定文件 · 调试与计时 · SSH 隧道**
 :::
 :::
 
-::: {.slide title="Why Interactive Notebooks Create a New Failure Mode"}
-[Motivation]{.kicker}
+::: {.slide title="交互式笔记本为何造成一种新的失败模式（Why Interactive Notebooks Create a New Failure Mode）"}
+[动机]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Why interactive state is powerful:** Keep a multi-gigabyte dataset resident in RAM or VRAM while iterating on model layers and plots cell by cell.
-- **Why persistent state is hazardous:** Variable bindings outlive the cells that created them—editing or deleting a cell does not erase its side effects from memory.
-- **Core discipline:** Explore interactively cell by cell, but always verify by replaying the entire document from a fresh kernel in reading order.
+- **交互状态为何有力：** 在内存或显存里留住一份数吉字节的数据集，同时按单元格迭代模型的层和图。
+- **持久状态为何危险：** 变量绑定比创建它们的单元格活得更久——编辑或删除一个单元格，并不会从内存里擦掉它的副作用。
+- **核心纪律：** 按单元格交互地探索，但始终通过从全新内核按阅读顺序重放整份文档来核验。
 :::
 
 ::: {.col .fig .big}
@@ -389,16 +264,16 @@ Notebooks: Local Interactive Development, Kernel State, and Remote GPUs<br>**doc
 :::
 :::
 
-::: {.slide title="The Document vs. the Kernel: Two Different Orders"}
-[The Execution Model]{.kicker}
+::: {.slide title="文档对内核：两种不同的顺序（The Document vs. the Kernel: Two Different Orders）"}
+[执行模型]{.kicker}
 
-A notebook consists of two distinct components whose state can diverge during an editing session:
+笔记本由两个不同的组件构成，它们的状态可以在一次编辑会话里分叉：
 
 ::: {.cols .vc}
 ::: {.col}
-- **The Document (`.ipynb` / `.md`):** Stores prose, code cells, and saved outputs ordered **top to bottom**—this is what you read, share, and commit to Git.
-- **The Kernel (live process):** Holds imported modules, tensors, PRNG states, open files, and GPU allocations ordered by **execution history** (`In [1]`, `In [2]`, $\dots$).
-- **Classic out-of-order bug:** Running a data loader first and later inserting a model cell *above* it succeeds in the live kernel (where `data` already exists) but fails with `NameError` on a fresh top-to-bottom run.
+- **文档（`.ipynb` / `.md`）：** 存放说明、代码单元格和已保存的输出，按**从上到下**排列——这是你阅读、分享并提交到 Git 的东西。
+- **内核（活着的进程）：** 持有已导入的模块、张量（tensor）、伪随机数生成器（PRNG）状态、打开的文件和 GPU 分配，按**执行历史**排列（`In [1]`、`In [2]`、$\dots$）。
+- **经典的乱序缺陷：** 先运行数据加载器、后来在它*上方*插入模型单元格，在活着的内核里会成功（那里已经有 `data`），但在一次全新的从上到下运行里会以 `NameError` 失败。
 :::
 
 ::: {.col .fig}
@@ -407,16 +282,16 @@ A notebook consists of two distinct components whose state can diverge during an
 :::
 :::
 
-::: {.slide title="Document-Ordered State and Execution Counters"}
-[State Dependencies]{.kicker}
+::: {.slide title="按文档顺序的状态与执行计数器（Document-Ordered State and Execution Counters）"}
+[状态依赖]{.kicker}
 
-Cross-cell state is benign when dependencies flow strictly downward in reading order:
+跨单元格的状态，在依赖严格沿阅读顺序向下流动时是无害的：
 
 ::: {.cols}
 ::: {.col}
-- **Downward dataflow:** The first cell seeds a NumPy generator and binds `samples`; the second cell computes `float(samples.mean())`.
-- **Execution counters (`In [k]`):** Record the sequence number since kernel startup—they are historical breadcrumbs, not a dependency graph.
-- **Defensive cell structure:** Keep cells focused, separate pure function definitions from stateful experiment invocations, and pass tensors explicitly rather than mutating globals across cells.
+- **向下的数据流：** 第一个单元格给 NumPy 生成器设种子并绑定 `samples`；第二个单元格计算 `float(samples.mean())`。
+- **执行计数器（`In [k]`）：** 记录内核启动以来的序号——它们是历史面包屑，不是依赖图。
+- **防御性的单元格结构：** 让单元格聚焦，把纯函数定义与带状态的实验调用分开，并显式传递张量，而不是跨单元格改全局变量。
 :::
 
 ::: {.col}
@@ -427,14 +302,14 @@ Cross-cell state is benign when dependencies flow strictly downward in reading o
 :::
 :::
 
-::: {.slide title="Three Categories of Hidden Kernel State"}
-[Reproducibility Hazards]{.kicker}
+::: {.slide title="隐藏内核状态的三类（Three Categories of Hidden Kernel State）"}
+[可复现性隐患]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **1. Out-of-order / re-executed cells:** Running a lower cell (`lr = 1e-4`) and re-running an upper training cell causes silent numerical drift on a fresh top-to-bottom replay (`lr = 1e-2`).
-- **2. In-place self-mutation:** Re-running `pixels = pixels / 255` twice scales data by $1/255^2$ interactively vs. $1/255$ on a clean run.
-- **3. Deleted or edited-after-run cells:** Leaves stale variables in RAM (`NameError` on replay) or displayed code that no longer matches its saved output.
+- **1. 乱序 / 重新执行的单元格：** 运行更下面的单元格（`lr = 1e-4`）再重新运行上面的训练单元格，会在一次全新的从上到下重放里造成无声的数值漂移（`lr = 1e-2`）。
+- **2. 就地自我改写：** 把 `pixels = pixels / 255` 运行两次，交互时把数据缩放 $1/255^2$，干净运行时则是 $1/255$。
+- **3. 被删除或运行后被编辑的单元格：** 在内存里留下过期变量（重放时 `NameError`），或显示出与已保存输出不再相符的代码。
 :::
 
 ::: {.col .fig .big}
@@ -443,13 +318,13 @@ Cross-cell state is benign when dependencies flow strictly downward in reading o
 :::
 :::
 
-::: {.slide title="The Golden Rule: Restart Kernel and Run All Cells"}
-[Verification]{.kicker}
+::: {.slide title="黄金规则：重启内核并运行全部单元格（The Golden Rule: Restart Kernel and Run All Cells）"}
+[核验]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **What Restart & Run All catches:** Terminates the Python process, frees all RAM/VRAM, and catches use-before-define `NameError`s, double in-place mutations, and stale un-executed edits.
-- **What still escapes a local clean run:** Uncommitted local cache files (`features.npy`), hard-coded personal paths (`/home/alice/...`), and unseeded random generators.
+- **重启并全部运行抓住什么：** 终止 Python 进程，释放全部内存/显存，并抓住先用后定义的 `NameError`、两次就地改写，以及尚未执行的过期编辑。
+- **一次本地干净运行仍会漏掉什么：** 未提交的本地缓存文件（`features.npy`）、写死的个人路径（`/home/alice/...`），以及未设种子的随机生成器。
 :::
 
 ::: {.col .fig .big}
@@ -458,14 +333,14 @@ Cross-cell state is benign when dependencies flow strictly downward in reading o
 :::
 :::
 
-::: {.slide title="Deterministic Local Environments with uv Lock Files"}
-[Local Setup]{.kicker}
+::: {.slide title="用 uv 锁定文件得到确定性的本地环境（Deterministic Local Environments with uv Lock Files）"}
+[本地准备]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Exact lock sync (`uv pip sync pylock.*.toml`):** Installs pinned dependencies and removes stray packages that could shadow imports.
-- **Locked launch (`uv run --no-sync jupyter lab`):** Starts JupyterLab without re-resolving or altering the locked `.venv`.
-- **Server vs. kernel:** Always verify the notebook's selected kernel actually points to `.venv/bin/python`.
+- **精确的锁定同步（`uv pip sync pylock.*.toml`）：** 安装钉住的依赖，并去掉可能遮蔽导入的多余包。
+- **锁定启动（`uv run --no-sync jupyter lab`）：** 启动 JupyterLab，而不重新解析或改动已锁定的 `.venv`。
+- **服务器对内核：** 始终核验笔记本所选的内核确实指向 `.venv/bin/python`。
 :::
 
 ::: {.col .fig .big}
@@ -474,16 +349,16 @@ Cross-cell state is benign when dependencies flow strictly downward in reading o
 :::
 :::
 
-::: {.slide title="Kernel Identity and Working Directory Sanity Check"}
-[Environment Audit]{.kicker}
+::: {.slide title="内核身份与工作目录健全性检查（Kernel Identity and Working Directory Sanity Check）"}
+[环境审计]{.kicker}
 
-Before running experiments or debugging import errors, execute a compact identity check at the top of the notebook:
+在运行实验或调试导入错误之前，在笔记本顶部执行一次紧凑的身份检查：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Verifying `sys.executable`:** Confirms that the active notebook kernel actually points to the Python interpreter inside your locked virtual environment rather than a global system Python.
-- **Verifying `os.getcwd()`:** Confirms the working directory so relative dataset paths (`../data`) resolve properly.
-- **Privacy-safe output:** Replacing the home path with `~` and printing `os.path.basename` avoids leaking personal usernames into committed notebook outputs.
+- **核验 `sys.executable`：** 确认当前笔记本内核确实指向锁定虚拟环境里的 Python 解释器，而不是全局的系统 Python。
+- **核验 `os.getcwd()`：** 确认工作目录，使相对数据集路径（`../data`）能正确解析。
+- **隐私安全的输出：** 把主目录路径换成 `~` 并打印 `os.path.basename`，避免把个人用户名泄漏进已提交的笔记本输出。
 :::
 
 ::: {.col .fig}
@@ -492,14 +367,14 @@ Before running experiments or debugging import errors, execute a compact identit
 :::
 :::
 
-::: {.slide title="Working Effectively in JupyterLab"}
-[Editor Workflow]{.kicker}
+::: {.slide title="在 JupyterLab 里有效工作（Working Effectively in JupyterLab）"}
+[编辑器工作流]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Interrupt (`I, I`) vs. Restart (`0, 0`):** Interrupt stops a hung loop while preserving the stack trace for inspection; Restart wipes Python state and frees GPU VRAM.
-- **Beware of orphaned GPU kernels:** Closing a browser tab **does not kill its kernel process**—a single forgotten notebook tab can hold 10–20 GB of VRAM indefinitely.
-- **Running panel audit:** Shut down idle kernels explicitly in the **Running Terminals and Kernels** sidebar.
+- **中断（`I, I`）对重启（`0, 0`）：** 中断会停掉卡住的循环，同时保留栈回溯以便检查；重启会抹掉 Python 状态并释放 GPU 显存。
+- **当心被遗弃的 GPU 内核：** 关掉浏览器标签页**并不会杀掉它的内核进程**——一个被遗忘的笔记本标签页可以无限期占住 10–20 GB 显存。
+- **正在运行面板审计：** 在**正在运行的终端和内核**侧栏里显式关掉空闲内核。
 :::
 
 ::: {.col .fig .big}
@@ -508,13 +383,13 @@ Before running experiments or debugging import errors, execute a compact identit
 :::
 :::
 
-::: {.slide title="Scaling from Notebooks to Modules in VS Code"}
-[Project Architecture]{.kicker}
+::: {.slide title="在 VS Code 里从笔记本扩展到模块（Scaling from Notebooks to Modules in VS Code）"}
+[项目架构]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Separate reusable logic from narrative:** Move tested data loaders, model classes, and losses into `.py` modules while keeping the notebook for narrative, plots, and ablations.
-- **Why `.py` modules fix `DataLoader(num_workers > 0)`:** Worker processes under `spawn` (macOS/Windows) and `forkserver` (Python 3.14+ Linux) import functions by module path and fail on notebook `__main__` definitions.
+- **把可复用逻辑与叙述分开：** 把经过测试的数据加载器、模型类和损失（loss）挪进 `.py` 模块，笔记本留给叙述、图和消融（ablation）。
+- **`.py` 模块为何修好 `DataLoader(num_workers > 0)`：** 在 `spawn`（macOS/Windows）和 `forkserver`（Python 3.14+ Linux）下，工作进程按模块路径导入函数，并在笔记本 `__main__` 定义上失败。
 :::
 
 ::: {.col .fig .big}
@@ -523,14 +398,14 @@ Before running experiments or debugging import errors, execute a compact identit
 :::
 :::
 
-::: {.slide title="Post-Mortem Debugging with %debug" only="pytorch"}
-[Diagnosing Failures]{.kicker}
+::: {.slide title="用 %debug 做事后调试（Post-Mortem Debugging with %debug）" only="pytorch"}
+[诊断失败]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Instant post-mortem inspection:** When a cell raises an exception, running `%debug` in the next cell opens `ipdb` right inside the failed stack frame with all local tensors still in memory.
-- **Visual breakpoints:** Set line breakpoints directly inside JupyterLab or VS Code cells to step through tensor shapes and `NaN`s.
-- **Avoid broad `try / except`:** Catching and printing `"failed"` destroys the stack frame needed by `%debug`.
+- **即时的事后检查：** 当某个单元格抛出异常时，在下一个单元格里运行 `%debug`，会在失败的栈帧里打开 `ipdb`，所有局部张量仍在内存里。
+- **可视化断点：** 直接在 JupyterLab 或 VS Code 单元格里设置行断点，逐步查看张量形状和 `NaN`。
+- **避免宽泛的 `try / except`：** 抓住并打印 `"failed"` 会毁掉 `%debug` 所需的栈帧。
 :::
 
 ::: {.col .fig .big}
@@ -539,14 +414,14 @@ Before running experiments or debugging import errors, execute a compact identit
 :::
 :::
 
-::: {.slide title="Post-Mortem Debugging with %debug" only="jax"}
-[Diagnosing Failures]{.kicker}
+::: {.slide title="用 %debug 做事后调试（Post-Mortem Debugging with %debug）" only="jax"}
+[诊断失败]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Instant post-mortem inspection:** When a cell raises an exception, running `%debug` in the next cell opens `ipdb` right inside the failed stack frame with all local tensors still in memory.
-- **Visual breakpoints:** Set line breakpoints directly inside JupyterLab or VS Code cells to step through tensor shapes and `NaN`s.
-- **Avoid broad `try / except`:** Catching and printing `"failed"` destroys the stack frame needed by `%debug`.
+- **即时的事后检查：** 当某个单元格抛出异常时，在下一个单元格里运行 `%debug`，会在失败的栈帧里打开 `ipdb`，所有局部张量仍在内存里。
+- **可视化断点：** 直接在 JupyterLab 或 VS Code 单元格里设置行断点，逐步查看张量形状和 `NaN`。
+- **避免宽泛的 `try / except`：** 抓住并打印 `"failed"` 会毁掉 `%debug` 所需的栈帧。
 :::
 
 ::: {.col .fig .big}
@@ -555,14 +430,14 @@ Before running experiments or debugging import errors, execute a compact identit
 :::
 :::
 
-::: {.slide title="Post-Mortem Debugging with %debug" only="tensorflow"}
-[Diagnosing Failures]{.kicker}
+::: {.slide title="用 %debug 做事后调试（Post-Mortem Debugging with %debug）" only="tensorflow"}
+[诊断失败]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Instant post-mortem inspection:** When a cell raises an exception, running `%debug` in the next cell opens `ipdb` right inside the failed stack frame with all local tensors still in memory.
-- **Visual breakpoints:** Set line breakpoints directly inside JupyterLab or VS Code cells to step through tensor shapes and `NaN`s.
-- **Avoid broad `try / except`:** Catching and printing `"failed"` destroys the stack frame needed by `%debug`.
+- **即时的事后检查：** 当某个单元格抛出异常时，在下一个单元格里运行 `%debug`，会在失败的栈帧里打开 `ipdb`，所有局部张量仍在内存里。
+- **可视化断点：** 直接在 JupyterLab 或 VS Code 单元格里设置行断点，逐步查看张量形状和 `NaN`。
+- **避免宽泛的 `try / except`：** 抓住并打印 `"failed"` 会毁掉 `%debug` 所需的栈帧。
 :::
 
 ::: {.col .fig .big}
@@ -571,14 +446,14 @@ Before running experiments or debugging import errors, execute a compact identit
 :::
 :::
 
-::: {.slide title="Post-Mortem Debugging with %debug" only="mxnet"}
-[Diagnosing Failures]{.kicker}
+::: {.slide title="用 %debug 做事后调试（Post-Mortem Debugging with %debug）" only="mxnet"}
+[诊断失败]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Instant post-mortem inspection:** When a cell raises an exception, running `%debug` in the next cell opens `ipdb` right inside the failed stack frame with all local tensors still in memory.
-- **Visual breakpoints:** Set line breakpoints directly inside JupyterLab or VS Code cells to step through tensor shapes and `NaN`s.
-- **Avoid broad `try / except`:** Catching and printing `"failed"` destroys the stack frame needed by `%debug`.
+- **即时的事后检查：** 当某个单元格抛出异常时，在下一个单元格里运行 `%debug`，会在失败的栈帧里打开 `ipdb`，所有局部张量仍在内存里。
+- **可视化断点：** 直接在 JupyterLab 或 VS Code 单元格里设置行断点，逐步查看张量形状和 `NaN`。
+- **避免宽泛的 `try / except`：** 抓住并打印 `"failed"` 会毁掉 `%debug` 所需的栈帧。
 :::
 
 ::: {.col .fig .big}
@@ -587,19 +462,19 @@ Before running experiments or debugging import errors, execute a compact identit
 :::
 :::
 
-::: {.slide title="Microbenchmarking with %timeit and Async GPU Traps"}
-[Performance Measurement]{.kicker}
+::: {.slide title="用 %timeit 做微基准测试与异步 GPU 陷阱（Microbenchmarking with %timeit and Async GPU Traps）"}
+[性能测量]{.kicker}
 
-IPython's `%timeit` magic automatically runs warmups and multiple loops to measure fast host operations reliably:
+IPython 的 `%timeit` 魔法命令会自动做预热和多次循环，以便可靠地测量快速的主机运算：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Host vs. accelerator timing:** On CPU arrays (`values @ values`), `%timeit` measures actual arithmetic completion time.
-- **The asynchronous GPU dispatch trap:** CUDA and XLA kernel launches return control to Python *immediately* after queuing work on the device stream.
-- **Three rules for GPU timing:**
-  1. Warm up first to exclude JIT/CUDA compilation.
-  2. Synchronize explicitly (`torch.cuda.synchronize()` or `.block_until_ready()`) before stopping the timer.
-  3. Record tensor shapes, dtype, device name, and library versions with every benchmark.
+- **主机对加速器计时：** 在 CPU 数组上（`values @ values`），`%timeit` 测量实际的算术完成时间。
+- **异步 GPU 派发陷阱：** CUDA 和 XLA 计算核启动在把工作排进设备流之后，会*立刻*把控制权交回 Python。
+- **GPU 计时的三条规则：**
+  1. 先预热，以排除即时编译（just-in-time compilation, JIT）/CUDA 编译。
+  2. 在停止计时器之前显式同步（`torch.cuda.synchronize()` 或 `.block_until_ready()`）。
+  3. 每一次基准测试都记下张量形状、数据类型（dtype）、设备名和库版本。
 :::
 
 ::: {.col .fig}
@@ -608,15 +483,15 @@ IPython's `%timeit` magic automatically runs warmups and multiple loops to measu
 :::
 :::
 
-::: {.slide title="Remote GPU Development Across Process Layers"}
-[Remote Architecture]{.kicker}
+::: {.slide title="跨进程层的远程 GPU 开发（Remote GPU Development Across Process Layers）"}
+[远程架构]{.kicker}
 
-Your browser or editor UI, the Jupyter server, the Python kernel, and the GPU need not reside on the same physical machine:
+你的浏览器或编辑器界面、Jupyter 服务器、Python 内核和 GPU 不必住在同一台物理机器上：
 
 ::: {.cols .vc}
 ::: {.col}
-- **Decoupled architecture:** A lightweight laptop runs the browser UI or VS Code client while the notebook server and kernel execute directly on a remote workstation or cloud VM attached to the GPU.
-- **Where code actually runs:** Tensors and GPU memory belong to the **remote kernel process**. In VS Code Remote SSH, always verify the status bar shows **SSH** before selecting the Python interpreter—a local laptop kernel cannot see the remote GPU.
+- **解耦的架构：** 一台轻量笔记本电脑运行浏览器界面或 VS Code 客户端，而笔记本服务器和内核直接在附着 GPU 的远程工作站或云虚拟机上执行。
+- **代码实际在哪里运行：** 张量和 GPU 内存属于**远程内核进程**。在 VS Code Remote SSH 里，选择 Python 解释器之前始终核验状态栏显示 **SSH**——笔记本电脑上的本地内核看不见远程 GPU。
 :::
 
 ::: {.col .fig}
@@ -625,13 +500,13 @@ Your browser or editor UI, the Jupyter server, the Python kernel, and the GPU ne
 :::
 :::
 
-::: {.slide title="Secure Remote Access via SSH Port Forwarding"}
-[Network & Multi-User Safety]{.kicker}
+::: {.slide title="经 SSH 端口转发的安全远程访问（Secure Remote Access via SSH Port Forwarding）"}
+[网络与多用户安全]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Never bind `--ip 0.0.0.0`:** Anyone reaching an exposed Jupyter port can run arbitrary shell commands as you; always bind `--ip 127.0.0.1` and tunnel over SSH (`ssh -N -L`).
-- **Remote & local port collisions:** On shared servers, port `8888` may already belong to a colleague (token mismatch) or your own laptop's local server; use a distinct port and `-o ExitOnForwardFailure=yes`.
+- **永远不要绑定 `--ip 0.0.0.0`：** 任何碰到暴露的 Jupyter 端口的人都可以以你的身份运行任意 shell 命令；始终绑定 `--ip 127.0.0.1` 并经 SSH 建隧道（`ssh -N -L`）。
+- **远程与本地端口冲突：** 在共享服务器上，端口 `8888` 可能已经属于同事（令牌不匹配）或你自己笔记本电脑上的本地服务器；使用一个不同的端口和 `-o ExitOnForwardFailure=yes`。
 :::
 
 ::: {.col .fig .big}
@@ -640,32 +515,32 @@ Your browser or editor UI, the Jupyter server, the Python kernel, and the GPU ne
 :::
 :::
 
-::: {.slide title="Concept Check: Kernel State and Remote Timing"}
-[Check Your Understanding]{.kicker}
+::: {.slide title="概念检查：内核状态与远程计时（Concept Check: Kernel State and Remote Timing）"}
+[检查你的理解]{.kicker}
 
-Work through these three diagnostic questions:
+做完这三道诊断题：
 
-1. A saved 3-cell notebook displays execution counters `In [3]`, `In [8]`, `In [9]`. Does this prove the outputs are irreproducible, and would counters `In [1]`, `In [2]`, `In [3]` guarantee reproducibility?
-2. You time an $8192 \times 8192$ BF16 matrix multiplication on an RTX 4090 with `time.perf_counter()` without device synchronization and observe $25\,\mu\text{s}$. Why is this physically impossible?
-3. Before committing a finished notebook to Git, what five checks belong on your pre-share checklist?
+1. 一份保存的 3 单元格笔记本显示执行计数器 `In [3]`、`In [8]`、`In [9]`。这是否证明输出不可复现？计数器 `In [1]`、`In [2]`、`In [3]` 是否保证可复现？
+2. 你在 RTX 4090 上用 `time.perf_counter()`、不做设备同步，给一次 $8192 \times 8192$ 的 BF16 矩阵乘计时，观察到 $25\,\mu\text{s}$。为什么这在物理上不可能？
+3. 在把一份完成的笔记本提交到 Git 之前，你的分享前清单上应有哪五项检查？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers:**
+**答案：**
 
-1. Gaps (`3, 8, 9`) show cells were re-run or deleted, which *warns* of possible hidden state but doesn't prove outputs are wrong; conversely, `1, 2, 3` **still does not guarantee reproducibility** if a cell was edited *after* it ran. Only a fresh **Restart and Run All** verifies agreement.
-2. An $8192^3$ matmul requires $2 \times 8192^3 \approx 1.1 \times 10^{12}\text{ FLOPs}$. At $25\,\mu\text{s}$, that would imply $44{,}000\text{ TFLOP/s}$ ($\sim 270\times$ the 4090's bf16 peak of $165\text{ TFLOP/s}$)—you measured **host-side CUDA kernel launch overhead**, not GPU execution.
-3. (i) Restart & run all; (ii) no personal paths/unrecorded downloads; (iii) scrub secrets/tokens from outputs; (iv) trim noisy progress logs; (v) record environment and hardware specs.
+1. 空隙（`3, 8, 9`）表明单元格被重新运行或删除，这*警告*可能存在隐藏状态，但并不证明输出是错的；反过来，`1, 2, 3` **仍然不保证可复现**，如果某个单元格在运行*之后*被编辑过。只有一次全新的**重启并全部运行**才能核验二者一致。
+2. 一次 $8192^3$ 的矩阵乘需要 $2 \times 8192^3 \approx 1.1 \times 10^{12}\text{ FLOPs}$。在 $25\,\mu\text{s}$ 里，那会暗示 $44{,}000\text{ TFLOP/s}$（约为 4090 的 bf16 峰值 $165\text{ TFLOP/s}$ 的 $\sim 270\times$）——你测到的是**主机一侧的 CUDA 计算核启动开销**，不是 GPU 执行。
+3. (i) 重启并全部运行；(ii) 没有个人路径/未记录的下载；(iii) 从输出里擦掉密钥/令牌；(iv) 修剪嘈杂的进度日志；(v) 记录环境和硬件规格。
 :::
 :::
 
-::: {.slide title="Summary: Reproducible Interactive Development"}
-[Key Takeaways]{.kicker}
+::: {.slide title="小结：可复现的交互开发（Summary: Reproducible Interactive Development）"}
+[要点]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Reproducibility & Environment:** Always run **Restart Kernel and Run All Cells**, lock dependencies with `uv pip sync`, and verify `sys.executable` in cell 1.
-- **Resource & Timing Discipline:** Shut down orphaned GPU kernels in JupyterLab's **Running** panel, and synchronize GPU streams before stopping benchmark timers.
-- **Remote Safety:** Bind Jupyter to `127.0.0.1` and tunnel via SSH with `ExitOnForwardFailure=yes` or VS Code Remote SSH.
+- **可复现性与环境：** 始终运行**重启内核并运行全部单元格**，用 `uv pip sync` 锁定依赖，并在第 1 个单元格里核验 `sys.executable`。
+- **资源与计时纪律：** 在 JupyterLab 的**正在运行**面板里关掉被遗弃的 GPU 内核，并在停止基准测试计时器之前同步 GPU 流。
+- **远程安全：** 把 Jupyter 绑到 `127.0.0.1`，并用带 `ExitOnForwardFailure=yes` 的 SSH 或 VS Code Remote SSH 建隧道。
 :::
 
 ::: {.col .fig .big}

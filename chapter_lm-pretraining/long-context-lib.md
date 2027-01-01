@@ -1,58 +1,23 @@
-# Long Context: Library Internals (build-only, unlisted)
+# 长上下文：库内部（仅构建，不列入目录）（Long Context: Library Internals (build-only, unlisted)）
 
 <!--
-This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is
-never rendered or executed as a notebook: `make lib` only scans it for
-`#@save` blocks, and `gen_notebooks.py` excludes it via `LIB_ONLY_FILES`.
-It holds the library code of :numref:`sec_lm_long_context`
-that the section explains in a sentence but does not show
-(docs/code-guide.md 7.1):
+本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib` 只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外。它收录 :numref:`sec_lm_long_context` 各用一句话解释、但不展示的库代码（docs/code-guide.md 7.1）：
 
-- the section's registries: committed results (`PRETRAIN_ARTIFACTS`),
-  the long regeneration jobs (`PRETRAIN_JOBS`), each the page's call
-  written a second time;
-- the data (`long_data`, `test_books`): the long half (PG-19 books and long
-  peS2o papers), the short replay and the 100 held-out test books, whole,
-  from which every evaluation cuts windows at seeded random offsets;
-- the needle probe behind the page's `needle_windows`: the word pools
-  (`needle_pools`), the insertion points, the scorer (`needle_recall`: one
-  prefill, then each key's two-token query on the cached window), the
-  oracle copier, the pilot's diagnostics (`needle_diagnostics`), the octave
-  bins of gap (`recall_by_gap`), and the format comparison with the
-  key-value template of the first build (cached candidate scorer for
-  multi-token values);
-- the loss measurements: per-target losses of whole and sliding windows,
-  loss against the context given, repeat gaps, the rare-token set,
-  window-resampled intervals, the FLOP count on the meta device;
-- the evaluations: zero-shot (`lc_zeroshot`), the reference model
-  Qwen3-0.6B-Base (`lc_reference`), the format table and reach during
-  pretraining (`lc_probe_runs`), and the arm driver (`lc_arms`: one
-  resumable job folder per arm and seed, the length stages, the periodic
-  needle evaluation, one final evaluation per model kept in its job folder
-  so that the models of a tier can be evaluated on separate cards, and the
-  merge), the memory probe of the first build (`lc_memory_probe`), the
-  section's plots, and the displays the page calls (`show_lc_*`: the
-  result's label first, then a table at the precision the prose quotes).
+- 本节的登记表：已提交结果（`PRETRAIN_ARTIFACTS`）、长时间重新生成作业（`PRETRAIN_JOBS`），每一个都是页面上的调用再写一遍；
+- 数据（`long_data`、`test_books`）：长的一半（PG-19 的书和长 peS2o 论文）、短回放（replay），以及 100 本完整的留出（held-out）测试书，每一次评测都从它们以带随机种子（seed）的随机偏移切出窗口；
+- 页面上 `needle_windows` 背后的针（needle）探针：词池（`needle_pools`）、插入点、打分器（`needle_recall`：一次预填充（prefill），然后每个键（key）的两个词元（token）的查询（query）在缓存的窗口上）、神谕复制器、试点的诊断（`needle_diagnostics`）、间隔的倍频程箱（`recall_by_gap`），以及与第一次构建的键值模板的格式比较（多词元值的缓存候选打分器）；
+- 损失（loss）测量：完整窗口与滑动窗口的逐目标损失、对照所给上下文（context）的损失、重复间隔、稀有词元集合、按窗口重采样的区间、meta 设备（device）上的浮点运算（FLOP）计数；
+- 评测：零样本（zero-shot）（`lc_zeroshot`）、参考模型（reference model）Qwen3-0.6B-Base（`lc_reference`）、格式表与预训练（pretraining）期间的触及距离（reach）（`lc_probe_runs`），以及实验臂（arm）驱动（`lc_arms`：每个实验臂和随机种子一个可恢复的作业文件夹、长度阶段、周期性针评测、每个模型一次最终评测并保存在其作业文件夹里，使得一个层级的模型可以在分开的卡上评测，以及合并）、第一次构建的内存探针（`lc_memory_probe`）、本节的图，以及页面调用的显示（`show_lc_*`：先是结果的标签，然后是一张按正文所引用精度的表）。
 
-Every block is tagged `%%tab pytorch` and imports what it needs beyond the
-library preamble inside its functions (`copy`, `hashlib`, `itertools`,
-`tempfile`, `transformers`, `torch.utils.flop_counter`).
+每个代码块都标注 `%%tab pytorch`，并在其函数内部导入库前言之外所需的东西（`copy`、`hashlib`、`itertools`、`tempfile`、`transformers`、`torch.utils.flop_counter`）。
 -->
 
-<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
+<!-- 不渲染；它设定文档字符串（docstring）的 "Defined in" 后缀。 -->
 :label:`sec_lm_long_context`
 
-## Registries
+## 登记表（Registries）
 
-The hosted inputs (d2l-data R2): the long half (PG-19 train books and long
-peS2o papers, uploaded 2026-11-25) and the 100 PG-19 test books, whole
-(`lm-pg19-test-v2`, uploaded 2026-11-28; `-v1` held the first 16,385
-tokens of 64 books, too short for windows at random offsets), both
-R2-tokenized shard sets built by `tools/build_pretraining_data.py --stage
-lc-long` and `--stage pg19-test` (PG-19: Apache-2.0, public-domain texts;
-peS2o: ODC-By 1.0; the attribution is in each manifest). The `-v1` result
-keys of the first build stay registered until the pruning tool lists them;
-no page reads them.
+托管输入（d2l-data R2）：长的一半（PG-19 训练书和长 peS2o 论文，2026-11-25 上传）以及 100 本完整的 PG-19 测试书（`lm-pg19-test-v2`，2026-11-28 上传；`-v1` 持有 64 本书的前 16,385 个词元，对随机偏移上的窗口太短），二者都是由 `tools/build_pretraining_data.py --stage lc-long` 和 `--stage pg19-test` 构建的 R2 分词分片（shard）集（PG-19：Apache-2.0，公有领域文本；peS2o：ODC-By 1.0；署名在每一份清单里）。第一次构建的 `-v1` 结果键在修剪工具列出它们之前保持登记；没有页面读取它们。
 
 ```{.python .input #long-context-lib-hub}
 %%tab pytorch
@@ -98,13 +63,7 @@ d2l.DATA_HUB['lm-r2-16k-yarn-v2'] = (
     '3fe54a910ddbf4326dda3132096862bdeacff51a')
 ```
 
-The section's results and inputs. The evaluations of the needle probe are
-new keys (`lm-lc-probe-v1`, `lm-lc-t1-v2`, `lm-lc-evals-v3`: run 3
-retrained the seven T2 arms with the periodic evaluation, so every T2 arm
-has a reach timeline, and `lm-r2-16k-{pi,yarn}-v2` are its seed-0
-weights); a
-regeneration run shows a result it has not computed yet as pending (the T2
-cells with the T1 arms as their stand-in) instead of failing.
+本节的结果与输入。针探针的评测是新键（`lm-lc-probe-v1`、`lm-lc-t1-v2`、`lm-lc-evals-v3`：第 3 次运行用周期性评测重新训练了七个 T2 实验臂，因此每一个 T2 实验臂都有一条触及距离时间线，并且 `lm-r2-16k-{pi,yarn}-v2` 是它的随机种子 0 权重）；一次重新生成运行把尚未算出的结果显示为待定（T2 单元格以 T1 实验臂为替身），而不是失败。
 
 ```{.python .input #long-context-lib-artifacts}
 %%tab pytorch
@@ -125,13 +84,7 @@ d2l.PRETRAIN_ARTIFACTS['pg19-test'] = (
     'lm-pg19-test-v2', 'shards')
 ```
 
-The long jobs that `tools/lm_regen.py` runs (one card each): the zero-shot
-evaluation, the reference model, the format table with reach during
-pretraining, the T2 arms (seed 0 and the progressive arm are the first
-build's runs, read from their finished job folders), their final
-evaluation and merge (`--only t2-<arm>-s<seed>` or `--only t2-base`
-evaluates one model, so the models can run on separate cards), and the T1
-arms (also a notebook regeneration).
+`tools/lm_regen.py` 所跑的长作业（各一块卡）：零样本评测、参考模型、带预训练期间触及距离的格式表、T2 实验臂（随机种子 0 和渐进实验臂是第一次构建的运行，从其完毕的作业文件夹读取）、它们的最终评测与合并（`--only t2-<arm>-s<seed>` 或 `--only t2-base` 评测一个模型，因此模型可以在分开的卡上运行），以及 T1 实验臂（也是一次笔记本重新生成）。
 
 ```{.python .input #long-context-lib-jobs}
 %%tab pytorch
@@ -153,14 +106,9 @@ d2l.PRETRAIN_JOBS['lc-t2-yarn-s2'] = ('lc_arms', lambda: d2l._lc_t2_call())
 d2l.PRETRAIN_JOBS['lc-t2-evals'] = ('lc_arms', lambda: d2l._lc_t2_call())
 ```
 
-## The Page's Calls
+## 页面的调用（The Page's Calls）
 
-The configurations the page passes (the load check compares them with the
-committed runs), the regeneration name of each T2 arm and seed, the suite,
-and the evaluation of each tier: the trained length of the base, the
-extended length, needle windows per length in the final, zero-shot and
-periodic evaluations, the loss windows, and the contexts of the
-loss-against-context curve.
+页面传入的配置（加载检查把它们与已提交运行比较）、每个 T2 实验臂和随机种子的重新生成名字、套件（suite），以及每个层级的评测：基线（baseline）的训练长度、扩展后的长度、最终、零样本和周期性评测里每个长度的针窗口、损失窗口，以及损失对照上下文曲线的那些上下文。
 
 ```{.python .input #long-context-lib-calls}
 %%tab pytorch
@@ -263,25 +211,11 @@ def _lc_t1_call():
                 seq_len=4096, batch_tokens=65_536)
 ```
 
-## The Data
+## 数据（The Data）
 
-The long half is the hosted `lm-lc-long-60m-v1` (PG-19 train books in file
-order, then peS2o papers of at least 8,192 tokens; T1 reads its first
-shard, PG-19 books only), the short replay FineWeb-Edu shard
-`train-00032` of the 4B set (never consumed by the reference run; T1:
-`lm-fwedu-replay-12m-v1`), and the 100 PG-19 test books, whole. The long
-peS2o papers come from the validation file `validation-00001-of-00002`
-(s2orc/valid) and serve here as training data; nothing in this section
-evaluates on peS2o, and the held-out peS2o of continued pretraining is the
-other validation file (s2ag/valid), so no evaluation text is trained on.
+长的一半是托管的 `lm-lc-long-60m-v1`（按文件顺序的 PG-19 训练书，然后是至少 8,192 个词元的 peS2o 论文；T1 读取其第一个分片，只有 PG-19 的书），短回放是 4B 集合的 FineWeb-Edu 分片 `train-00032`（参考运行从未消耗；T1：`lm-fwedu-replay-12m-v1`），以及 100 本完整的 PG-19 测试书。长 peS2o 论文来自验证文件 `validation-00001-of-00002`（s2orc/valid），在这里充当训练数据；本节没有任何东西在 peS2o 上评测，继续预训练（continued pretraining）的留出 peS2o 是另一个验证文件（s2ag/valid），因此没有评测文本被训练。
 
-`test_books` cuts window `i` from a book (cycling over the books long
-enough) at an offset drawn from a generator of its own, seeded by
-`(seed, T, i)`: the first 16 of 64 windows are the same 16 windows, so the
-periodic evaluations of an arm and the final one share books, and every
-model of one tokenizer sees the same text. A model with another tokenizer
-(the reference model) reads the books decoded from the R2 tokens and
-encoded with its own tokenizer, at its own offsets.
+`test_books` 从一本书切出窗口 `i`（在足够长的书上循环），偏移从一个它自己的生成器抽取，由 `(seed, T, i)` 设定随机种子：64 个窗口里的前 16 个是同样的 16 个窗口，因此一个实验臂的周期性评测与最终评测共享书，并且一个分词器（tokenizer）的每一个模型看见同样的文本。带有另一个分词器的模型（参考模型）读取从 R2 词元解码、并用它自己的分词器编码的书，在它自己的偏移上。
 
 ```{.python .input #long-context-lib-data}
 %%tab pytorch
@@ -418,32 +352,9 @@ def _val_windows(T, tokens=None):
     return torch.from_numpy(W), s.eos_id
 ```
 
-## The Needle Probe
+## 针探针（The Needle Probe）
 
-The word pools (`needle_pools`) start from the reference tokenizer's
-single-token words: tokens that decode to a space and 4 to 9 lowercase
-letters, ranked 200 to 8,000 by their counts in the first 2^24 tokens of
-the 100M shard. Even-ranked words are keys and must be one token on their
-own (a key follows a line break, in a needle line and in the query);
-odd-ranked words are values and must be one token with their leading
-space. The same word list serves every tokenizer, filtered by that
-tokenizer's tokens. `_needle_slots` draws the gaps log-uniform in
-(32, L - 64], sorted so that the farthest needle comes first, snaps each
-needle to the nearest line end of the window's text, and redraws until the
-needles are at least 16 text tokens apart. The scorer `needle_recall`
-prefills a window once (2,048 tokens at a time) and then runs each query's
-two tokens on the cached window, writing them into the same two cache
-slots every time, so no query sees another and the cache is never copied.
-The diagnostics are the pilot's three checks of a miss (the oracle copier;
-every pool word one token in the form the window uses; no key or value in
-its window's text) and the uniqueness of each answer. The per-bin Wilson
-intervals of `recall_by_gap` (and so the reach) treat the queries as
-independent, which they are not quite: the eight queries of a window share
-its text, and the windows come from 100 books (several per book at random
-offsets, which can overlap at 16K). Differences of recall
-(`recall_paired` for the same queries of two models or checkpoints,
-`recall_unpaired` for queries of different windows) resample whole
-windows instead.
+词池（`needle_pools`）从参考分词器的单词元词出发：解码成一个空格和 4 到 9 个小写字母的词元，按其在 1 亿词元分片的前 2^24 个词元里的计数排名 200 到 8,000。偶数排名的词是键，并且必须独自就是一个词元（一个键跟在一处换行之后，在针行里和在查询里）；奇数排名的词是值（value），并且必须连同其前导空格是一个词元。同一份词列表服务每一个分词器，由该分词器的词元过滤。`_needle_slots` 在 (32, L - 64] 里按对数均匀抽取间隔，排序使得最远的针先来，把每一根针贴到窗口文本最近的行尾，并重抽直到针至少相隔 16 个文本词元。打分器 `needle_recall` 把一个窗口预填充一次（每次 2,048 个词元），然后在缓存的窗口上跑每个查询的两个词元，每次把它们写进同样的两个缓存槽，因此没有查询看见另一个，缓存也从不被复制。诊断是试点对一次未命中的三项检查（神谕复制器；每一个池词在窗口使用的形式下是一个词元；其窗口文本里没有键或值）以及每个答案的唯一性。`recall_by_gap` 的逐箱 Wilson 区间（因而触及距离）把查询当作独立，其实并不完全如此：一个窗口的八个查询共享其文本，并且窗口来自 100 本书（每本书若干个随机偏移，在 16K 上可能重叠）。回忆（recall）的差（`recall_paired` 用于两个模型或检查点（checkpoint）的同一批查询，`recall_unpaired` 用于不同窗口的查询）改为重采样整个窗口。
 
 ```{.python .input #long-context-lib-needles}
 %%tab pytorch
@@ -700,22 +611,9 @@ def recall_unpaired(a, b, n_boot=2000, seed=0):
     return float(point[0] - point[1]), float(lo), float(hi)
 ```
 
-## The Format Comparison
+## 格式比较（The Format Comparison）
 
-The format table compares, on the same book windows of 1,024 tokens with
-eight lines each (the queried line at mid depth of the text, the others at
-random token positions), the key-value template of the first build
-(`The value of <adjective> <noun> is <five digits>.`, queried by
-`The value of <key> is`, candidates the eight values of several tokens
-each) with the one-hop line `<key> <value>` of `needle_pools` words,
-queried by `\n<key>`. Both are scored by summed log-probability of each
-candidate with one prefill of the window (`_choice_ll`, the cache repeated
-for the candidates); the oracle copies the tokens after the last earlier
-occurrence of the query. Item i of the two formats is the same window: the
-book, the offset, the lines' relative positions and the candidate order are
-drawn from one generator for both formats, and only the lines from a
-second, per-format one (the template's longer lines leave a shorter prefix
-of the same text). The table's difference is therefore paired by item.
+格式表在同样的 1,024 个词元的书窗口上比较，每个窗口八行（被查询的那一行在文本的中等深度，其余在随机词元位置），第一次构建的键值模板（`The value of <adjective> <noun> is <five digits>.`，由 `The value of <key> is` 查询，候选是八个各长达若干词元的值）与 `needle_pools` 词的一跳行 `<key> <value>`，由 `\n<key>` 查询。二者都用窗口的一次预填充，按每个候选的对数概率之和打分（`_choice_ll`，缓存为候选重复）；神谕复制查询的最近一次更早出现之后的词元。两种格式的题目 i 是同一个窗口：书、偏移、各行的相对位置和候选顺序从同一个生成器为两种格式抽取，只有各行来自第二个、按格式的生成器（模板更长的行留下同一文本更短的前缀）。因此表的差按题目配对。
 
 ```{.python .input #long-context-lib-format}
 %%tab pytorch
@@ -841,17 +739,9 @@ def _choice_ll(model, ctx, conts, chunk=2048):
             for j, c in enumerate(conts)]
 ```
 
-## Losses of Windows, Gaps and Intervals
+## 窗口、间隔与区间的损失（Losses of Windows, Gaps and Intervals）
 
-Per-target losses of whole windows (`window_nlls`) and of a sliding short
-context (`sliding_nlls`), the gap back to each token's previous
-occurrence (`repeat_gaps`), the set of rare tokens the long-context gain
-is measured on (`_rare_ids`: beyond rank 2,000 in the unigram counts of
-the first 2^25 tokens of the 100M shard, decoding to at least three
-letters), and intervals that resample whole windows (`window_ci`). The
-loss against the context given scores the same targets (the second half
-of each window) with a sliding context of c tokens (each target sees c / 2
-to c tokens back), computed on the part of the window those targets need.
+完整窗口的逐目标损失（`window_nlls`）和滑动短上下文的逐目标损失（`sliding_nlls`）、回到每个词元先前出现的间隔（`repeat_gaps`）、长上下文增益（long-context gain）所测量的稀有词元集合（`_rare_ids`：在 1 亿词元分片前 2^25 个词元的一元语法（unigram）计数里排名超过 2,000，解码成至少三个字母），以及重采样整个窗口的区间（`window_ci`）。对照所给上下文的损失，用 c 个词元的滑动上下文给同样的目标（每个窗口的后一半）打分（每个目标看见往回 c / 2 到 c 个词元），在那些目标所需的窗口部分上计算。
 
 ```{.python .input #long-context-lib-losses}
 %%tab pytorch
@@ -994,12 +884,9 @@ def _rare_ids(rank=2000, min_letters=3, tokens=2 ** 25):
     return _rare_ids.ids
 ```
 
-## Two Models for the Gain Check
+## 增益检查用的两个模型（Two Models for the Gain Check）
 
-The page checks `long_context_gain` on a synthetic repeat with two models
-that need no training: an induction head as a model (it predicts the token
-that followed the previous occurrence of the current token) and a model
-that ignores its context altogether.
+页面在一次合成重复上用两个不需要训练的模型检查 `long_context_gain`：作为模型的一个归纳头（induction head）（它预言当前词元先前那次出现之后跟随的词元），以及一个完全忽略其上下文的模型。
 
 ```{.python .input #long-context-lib-oracles}
 %%tab pytorch
@@ -1034,7 +921,7 @@ class UnigramModel(nn.Module):
         return torch.zeros(*X.shape, self.vocab_size, device=X.device)
 ```
 
-## The FLOP Check and Transformers' YaRN
+## FLOP 检查与 Transformers 的 YaRN（The FLOP Check and Transformers' YaRN）
 
 ```{.python .input #long-context-lib-rule}
 %%tab pytorch
@@ -1067,18 +954,9 @@ def transformers_yarn(d_head, base=10000.0, s=4.0, L=4096, truncate=False):
     return inv.float(), float(factor)
 ```
 
-## One Model's Evaluation
+## 一个模型的评测（One Model's Evaluation）
 
-`_lc_eval` evaluates one model: on loss windows of T + 1 tokens, the loss
-per position bucket of the trained length, the loss of the second half
-against the context given (each tier's contexts and the whole window,
-with the bytes of those targets for bits per byte), and the long-context
-gain against a sliding context of 256 tokens in the octave bins of gap
-from 256 (the needle's axis); the needle probe at each length; on request
-the val loss at the trained length (per window, for paired differences)
-and the suite. It returns per-window, per-query and per-item rows; the
-summaries and intervals are computed from them, pooling seeds by window
-or query.
+`_lc_eval` 评测一个模型：在 T + 1 个词元的损失窗口上，训练长度每个位置桶的损失、后一半对照所给上下文的损失（每个层级的上下文以及整个窗口，带有那些目标的字节以便每字节比特（bits per byte）），以及对照 256 个词元滑动上下文的长上下文增益，在从 256 起的间隔倍频程箱里（针的轴）；每个长度上的针探针；按请求，训练长度上的验证损失（validation loss）（按窗口，以便配对差）以及套件。它返回按窗口、按查询和按题目的行；概括和区间从它们计算，按窗口或查询汇集随机种子。
 
 ```{.python .input #long-context-lib-eval}
 %%tab pytorch
@@ -1243,26 +1121,9 @@ def _lc_set_scheme(model, scheme, s, trained, mscale=None):
     return model
 ```
 
-## Zero-Shot and the Reference Model
+## 零样本与参考模型（Zero-Shot and the Reference Model）
 
-`lc_zeroshot` evaluates the base model under each scheme without training
-(250 needle windows at each length, 64 loss windows at the longest). The
-regeneration `lc-zeroshot` writes its result as a part of
-`lm-lc-evals-v3`, which the T2 merge folds in; a normal run reads it from
-the committed evaluations (checking the page's configuration against the
-stored one; a part's configuration also holds the evaluation sizes and the
-weights' identity, so a part computed at other sizes is refused), and while
-those are pending shows the T1 zero-shot table that `lc-t1` computes on the
-t1 checkpoint. `lc_reference` does the same for
-Qwen3-0.6B-Base (loaded with `load_qwen3` and wrapped by `PackedGPT.adopt`;
-its own tokenizer, pools and offsets; no gain, which needs the reference
-tokenizer's rare tokens). Every scheme is scored on the same loss and
-needle windows, so `show_lc_zeroshot`'s scheme differences (YaRN minus PI
-and minus NTK, claim 4: the loss in the first bucket and near recall,
-gaps in (32, 512]) are paired by window and by query. The reference's
-chunked 16K prefill allocates about 8 GiB but fragments the caching
-allocator to about 21 GiB reserved (pilot F31), so its job holds a whole
-card and runs with `expandable_segments`.
+`lc_zeroshot` 在每一种方案下不训练地评测基线模型（每个长度 250 个针窗口，最长长度上 64 个损失窗口）。重新生成 `lc-zeroshot` 把它的结果写成 `lm-lc-evals-v3` 的一部分，T2 合并把它折进去；一次正常运行从已提交评测读取它（把页面的配置对照存储的配置检查；一部分的配置还持有评测大小和权重的身份，因此在其他大小上算出的一部分被拒绝），并且在那些待定时显示 `lc-t1` 在 t1 检查点上算出的 T1 零样本表。`lc_reference` 对 Qwen3-0.6B-Base 做同样的事（用 `load_qwen3` 加载并由 `PackedGPT.adopt` 包装；它自己的分词器、池和偏移；没有增益，增益需要参考分词器的稀有词元）。每一种方案都在同样的损失窗口和针窗口上打分，因此 `show_lc_zeroshot` 的方案差（YaRN 减去 PI 以及减去 NTK，主张 4：第一个桶里的损失以及近回忆，间隔在 (32, 512]）按窗口和按查询配对。参考模型分块的 16K 预填充分配大约 8 GiB，但把缓存分配器碎片化到大约 21 GiB 预留（试点 F31），因此它的作业占用整块卡，并以 `expandable_segments` 运行。
 
 ```{.python .input #long-context-lib-zeroshot}
 %%tab pytorch
@@ -1487,20 +1348,9 @@ def _lc_part_for_merge(part, call, compute, as_tuple):
     return compute(**call), config
 ```
 
-## The Format Table and Reach during Pretraining
+## 格式表与预训练期间的触及距离（The Format Table and Reach during Pretraining）
 
-`lc_probe_runs` scores the format comparison (the oracle, the t1 and r2
-final checkpoints and the reference model; 200 items of 1,024 tokens) and
-the needle probe at the trained length of the committed checkpoints of
-both runs (t1 at 1K, r2 at 4K; 500 windows each, the same windows for
-every checkpoint of a run). Every checkpoint is read from its registered
-key (`lm-r2t1-s<step>-v1`, `lm-r2-s<step>-v1`, sha1-checked on download),
-never from a job folder or a local next version, so the regeneration
-needs nothing that is not hosted; the keys and their sha1 are part of the
-stored configuration, so a committed result made from other weights fails
-the load check. The oracle copier must score 100% on each model's items
-in both formats (Qwen3's are in its own tokens) before that model is
-scored.
+`lc_probe_runs` 给格式比较打分（神谕、t1 和 r2 的最终检查点以及参考模型；200 道 1,024 个词元的题目），并在两次运行已提交检查点的训练长度上给针探针打分（t1 在 1K，r2 在 4K；各 500 个窗口，一次运行的每一个检查点用同样的窗口）。每一个检查点从其登记键读取（`lm-r2t1-s<step>-v1`、`lm-r2-s<step>-v1`，下载时做 sha1 检查），从不从作业文件夹或本地的下一版本读取，因此重新生成不需要任何未托管的东西；键及其 sha1 是存储配置的一部分，因此由其他权重做成的已提交结果会在加载检查上失败。神谕复制器必须在每个模型的题目上、在两种格式里都得 100%（Qwen3 的在它自己的词元里），然后才给该模型打分。
 
 ```{.python .input #long-context-lib-probe}
 %%tab pytorch
@@ -1610,38 +1460,11 @@ def lc_probe_runs(t1_steps, r2_steps):
     return d2l._as_tuple(LcProbe, res, _LC_PROBE_COLUMNS)
 ```
 
-## The Arms
+## 实验臂（The Arms）
 
-Each arm and seed trains in its own job folder under
-`../data/lm/rerun/ch21/lc/` with `_PretrainRun` (the state, logging and
-resume machinery of `d2l.pretrain`; full states every 50 steps, deleted
-once the arm is done; the final weights in bf16 with the scheme, scale and
-attention scale in their configuration). The step is `pretrain_step` on
-one GPU (fp32 master weights, bf16 autocast, fresh AdamW moments); the
-schedule is warmup, constant, and a linear decay to zero over the final
-`decay_frac` of the steps. The data are the long half and the replay,
-mixed by `mix_streams` in the shares `long_share` and `1 - long_share`
-with the arm's seed (the same windows for every arm of a seed). A stage
-with a shorter window cuts every window of the mixture into equal pieces
-with their own document ids and positions (the same tokens per step and
-one compiled shape), and the RoPE scale changes at the stage boundary,
-which a resumed run derives from its step.
+每个实验臂和随机种子在 `../data/lm/rerun/ch21/lc/` 下它自己的作业文件夹里用 `_PretrainRun` 训练（`d2l.pretrain` 的状态、日志和恢复机制；每 50 步完整状态，实验臂完毕后删除；最终权重在 bf16，方案、缩放和注意力缩放在其配置里）。这一步是一块 GPU 上的 `pretrain_step`（fp32 主权重（master weight）、bf16 自动转换（autocast）、新的 AdamW 矩）；调度是预热（warmup）、恒定，以及在最后 `decay_frac` 的步上线性衰减到零。数据是长的一半和回放，由 `mix_streams` 按份额 `long_share` 和 `1 - long_share` 用实验臂的随机种子混合（一个随机种子的每一个实验臂用同样的窗口）。一个更短窗口的阶段把混合的每一个窗口切成相等的片段，带有它们自己的文档编号和位置（每步同样的词元以及一种编译形状），并且旋转位置编码（rotary position embedding, RoPE）的缩放在阶段边界改变，一次恢复的运行从其步数导出这一点。
 
-At T2, every 64 steps (and before the first update) a bf16 copy of the
-model is evaluated: 50 needle windows at the arm's length, the loss by
-position bucket and the gain on 16 test windows (the first 16 of the
-final evaluation's 64). The evaluation draws no number from the training
-generators and reads nothing from the stream (its windows have generators
-of their own), so an arm trains the same with and without it; the flag
-`evaluate` is therefore not part of an arm's identity, and a T2 arm of
-seed 1 or 2 refuses to train if its configuration differs from seed 0's
-(the first build's finished arm) in anything but the seed. Seed 0 and the
-progressive arm were trained before this evaluation existed: their
-folders hold the old timeline, which is not read. T1 arms train without
-it. The final evaluation of each model (the base and every arm) is kept in
-`evals.json.gz` in its job folder under the evaluation settings and the
-weights' id, so that `lc-t2-evals --only <folder>` can evaluate the models
-on separate cards and the merge reads them back.
+在 T2，每 64 步（以及第一次更新之前）评测模型的一份 bf16 副本：实验臂长度上的 50 个针窗口、按位置桶的损失，以及 16 个测试窗口上的增益（最终评测 64 个里的前 16 个）。评测不从训练生成器抽取任何数，也不从流读取任何东西（它的窗口有它们自己的生成器），因此一个实验臂有它和没有它训练得相同；标志 `evaluate` 因此不是实验臂身份的一部分，并且随机种子 1 或 2 的一个 T2 实验臂，若其配置与随机种子 0 的（第一次构建完毕的实验臂）在除随机种子以外的任何地方不同，就拒绝训练。随机种子 0 和渐进实验臂在这项评测存在之前就训练了：它们的文件夹持有旧的时间线，不被读取。T1 实验臂训练时没有它。每个模型（基线和每一个实验臂）的最终评测保存在其作业文件夹里的 `evals.json.gz`，在评测设定和权重的编号之下，使得 `lc-t2-evals --only <folder>` 可以在分开的卡上评测模型，合并再把它们读回来。
 
 ```{.python .input #long-context-lib-arms}
 %%tab pytorch
@@ -2029,14 +1852,9 @@ def _lc_eval_one(cfgs, only):
     return _lc_model_eval(tier, names[only])
 ```
 
-## The Merge
+## 合并（The Merge）
 
-The merge reads every model's final evaluation (computing the missing
-ones), the zero-shot part and, at T2, the reference part, and computes the
-tables the page shows. Zero-shot models are named `<scheme>, zero-shot`.
-The base row of the table is the zero-shot PI model at the arms' length
-with the base's own val loss; the reference model's row has recall only
-(its losses are in its own tokens).
+合并读取每个模型的最终评测（计算缺失的那些）、零样本部分，以及在 T2 上的参考部分，并计算页面所显示的表。零样本模型被命名为 `<scheme>, zero-shot`。表的基线行是实验臂长度上的零样本 PI 模型，带有基线自己的验证损失；参考模型的行只有回忆（它的损失在它自己的词元里）。
 
 ```{.python .input #long-context-lib-merge}
 %%tab pytorch
@@ -2251,18 +2069,9 @@ def lc_memory_probe(micro_batches=(1, 2), steps=10, warmup=3):
     return pd.DataFrame(rows)
 ```
 
-## Plots and the Scheme Difference
+## 图与方案差（Plots and the Scheme Difference）
 
-`scheme_difference` pairs YaRN with PI by seed (the seed fixes the data
-order) and gives each measure two intervals. Every seed is scored on the
-same evaluation windows and queries, so the t interval over the seeds
-measures only how much training seeds vary on those windows; the second
-interval resamples whole windows with the seeds held fixed, the same draw
-for every seed. In the first build's three T1 seeds the per-seed loss
-differences agree to within 0.0005 nats, while resampling the 64 windows
-moves their mean by about 0.005. The page prints, per measure, the wider
-of the two (the one containing zero if only one does), named after its
-source.
+`scheme_difference` 按随机种子把 YaRN 与 PI 配对（随机种子固定数据顺序），并给每一项测量两个区间。每个随机种子都在同样的评测窗口和查询上打分，因此跨随机种子的 t 区间只测量训练随机种子在那些窗口上变化多少；第二个区间在随机种子保持固定时重采样整个窗口，对每一个随机种子是同一次抽取。在第一次构建的三个 T1 随机种子里，逐种子损失差一致到 0.0005 奈特（nat）之内，而重采样 64 个窗口使其均值移动大约 0.005。页面按测量打印二者中较宽的那个（若只有一个包含零，则打印那一个），并以其来源命名。
 
 ```{.python .input #long-context-lib-plots}
 %%tab pytorch
@@ -2496,18 +2305,9 @@ def _lc_wider(d, name):
     return (*w, 'windows') if w[2] - w[1] > t[2] - t[1] else (*t, 'seeds')
 ```
 
-## What the Page Prints
+## 页面打印什么（What the Page Prints）
 
-Every display of a T2 result prints the result's label first, so the T1
-stand-in (`T2 run pending; showing the T1 configuration`) never passes for
-the 16K run, and prints one `[... pending]` line instead of an empty table.
-The numbers carry the precision the prose quotes: losses at three
-decimals (two in the zero-shot table), recall at two (500 windows give a
-Wilson half-width of about 0.04 per octave bin), lengths in tokens.
-`lc_first_steps` compares the periodic evaluations (the first 16 test
-windows) with the unscaled base's loss on the same windows (the zero-shot
-`none` model), since the mean of 16 windows differs from that of 64 by
-about the margin itself.
+T2 结果的每一次显示都先打印结果的标签，因此 T1 替身（`T2 run pending; showing the T1 configuration`）从不冒充 16K 运行，并打印一行 `[... pending]` 而不是一张空表。数字带着正文所引用的精度：损失三位小数（零样本表里两位），回忆两位（500 个窗口给出每个倍频程箱大约 0.04 的 Wilson 半宽），长度以词元计。`lc_first_steps` 把周期性评测（前 16 个测试窗口）与未缩放基线在同样窗口上的损失（零样本 `none` 模型）相比较，因为 16 个窗口的均值与 64 个的相差大约就是余量本身。
 
 ```{.python .input #long-context-lib-show}
 %%tab pytorch

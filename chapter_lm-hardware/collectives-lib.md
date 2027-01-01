@@ -1,32 +1,13 @@
-# Collective Communication at Scale: Library Internals (build-only, unlisted)
+# 大规模集合通信：库内部（仅构建，不列入目录）（Collective Communication at Scale: Library Internals (build-only, unlisted)）
 
 <!--
-This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
-rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
-scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
-`LIB_ONLY_FILES` (appended after the numbered chapters, after
-`accelerator-design-lib.md`, whose empty registries these entries fill). It
-holds the library code of :numref:`sec_lm_collectives` that the section
-explains in a sentence but does not show (docs/code-guide.md 7.1): the
-section's registry entries, one statement each (the box's forced algorithm
-and protocol sweeps; 22.7 also reads the C-T4 log registered by 22.6; the
-`DATA_HUB` entry follows the upload) and its regeneration job; the
-configurations; the simulator's topology and its claim line
-(`sim_summary`); the all-to-all's closed form
-(`a2a_inter_node_time`, for chapter 23); NCCL's own account of a run
-(`nccl_info`); the forced-pair sweeps with their drop reasons
-(`nccl_algo_proto_sweeps`), their plot and fits (`plot_algo_crossover`,
-`fit_pairs`); the tuner check (`tuner_regret`); the opening's two symptoms
-(`coll_symptoms`); the hierarchical benchmark and its torchrun script
-(`hier_vs_flat`); and the driver `regen_coll` with its hooks
-`regen_coll_prepare` and `regen_coll_finish`. Blocks are tagged
-`%%tab pytorch`.
+本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib`（`tools/build_lib.py`）只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外（接在编号章之后，接在 `accelerator-design-lib.md` 之后，这些条目填满后者的空登记表）。它装着 :numref:`sec_lm_collectives` 用一句话解释却不展示的库代码（docs/code-guide.md 7.1）：本节的登记表项，每项一句（这台机器的强制算法和协议扫描；22.7 也读 22.6 登记的 C-T4 日志；`DATA_HUB` 条目跟随上传）以及它的再生成作业；配置；仿真器的拓扑及其断言行（`sim_summary`）；全到全的闭式（`a2a_inter_node_time`，给第 23 章）；NCCL 自己对一次运行的记述（`nccl_info`）；带丢掉原因的强制对扫描（`nccl_algo_proto_sweeps`）、它们的图和拟合（`plot_algo_crossover`、`fit_pairs`）；调谐器核对（`tuner_regret`）；开篇的两个症状（`coll_symptoms`）；层次基准及其 torchrun 脚本（`hier_vs_flat`）；以及驱动 `regen_coll` 连同它的钩子 `regen_coll_prepare` 和 `regen_coll_finish`。代码块标了 `%%tab pytorch`。
 -->
 
-<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
+<!-- 不渲染；它设定文档字符串（docstring）的 “Defined in” 后缀。 -->
 :label:`sec_lm_collectives`
 
-## Registries
+## 登记表（Registries）
 
 ```{.python .input #collectives-lib-entries}
 %%tab pytorch
@@ -34,7 +15,7 @@ configurations; the simulator's topology and its claim line
 d2l.HW_ARTIFACTS['box-coll'] = ('lm-hw-buildbox-coll-v2', 'tar')
 ```
 
-The box result, committed with the book (tools/hw_regen.py writes it).
+这台机器的结果，随书提交（tools/hw_regen.py 写出它）。
 
 ```{.python .input #collectives-lib-data-hub}
 %%tab pytorch
@@ -51,22 +32,9 @@ d2l.HW_JOBS['box-coll'] = (
     'regen_coll', lambda: dict(config='box'))
 ```
 
-## Configurations
+## 配置（Configurations）
 
-The box configuration is the page's calls on the full box: all-reduce on all
-four cards from 8 B to 256 MiB in factors of 2 (5 warm-up and 20 timed
-iterations), once with NCCL's own choice and once for every forced pair of
-`NCCL_ALGO` in {Ring, Tree} and `NCCL_PROTO` in {LL, LL128, Simple}, each
-with a timeout; the hierarchical benchmark on the 2 x 2 split (the NCCL pairs
-0-1 and 2-3, each behind one host bridge on the box, the gloo pairs 0-2 and
-1-3 across the bridges) at 1 MiB to 256 MiB. The live checks re-time three
-pairs (compared at 256 B, 16 MiB and 256 MiB, sizes on flat parts of the
-curves, away from the steps where NCCL changes its channel count) and one
-hierarchical size. Campaign C-T4 (two 8 x A100 nodes with
-RDMA, shared with :numref:`sec_lm_networks`) runs the same pairs plus NVLS
-and CollNet where the fabric has them, on 16 ranks to 4 GiB; it needs a
-multi-node launcher (one rank per GPU under `srun` or `mpirun`), so its
-configuration is here and its launch is the campaign package's.
+这台机器的配置是页面在完整这台机器上的调用：全部四张卡上从 8 B 到 256 MiB、按 2 的因子的全归约（5 次预热和 20 次计时迭代），一次用 NCCL 自己的选择，一次对 `NCCL_ALGO` 取 {Ring, Tree}、`NCCL_PROTO` 取 {LL, LL128, Simple} 的每一个强制对，各自带超时；2 x 2 划分上的层次基准（NCCL 对 0-1 和 2-3，在这台机器上各自在一座主机桥后面，gloo 对 0-2 和 1-3 跨桥），从 1 MiB 到 256 MiB。现场核对重新给三对计时（在 256 B、16 MiB 和 256 MiB 比较，尺寸落在曲线的平坦部分，离开 NCCL 改变通道数的那些台阶）以及一个层次尺寸。活动 C-T4（两个 8 x A100 节点，带 RDMA，与 :numref:`sec_lm_networks` 共用）跑同样的对，加上织物有它们的地方的 NVLS 和 CollNet，在 16 个秩上到 4 GiB；它需要多节点启动器（`srun` 或 `mpirun` 下每张 GPU 一个秩），因此它的配置在这里，它的启动属于活动包。
 
 ```{.python .input #collectives-lib-configs}
 %%tab pytorch
@@ -100,7 +68,7 @@ def _pair_name(algo, proto):
     return 'default' if algo == 'default' else f'{algo}/{proto}'
 ```
 
-## The Simulator's Topology
+## 仿真器的拓扑（The Simulator's Topology）
 
 ```{.python .input #collectives-lib-topology}
 %%tab pytorch
@@ -140,12 +108,9 @@ def sim_summary(err):
     _say(text)
 ```
 
-## The All-to-All across Nodes
+## 跨节点的全到全（The All-to-All across Nodes）
 
-The section's text derives the cross-node all-to-all in a sentence (a share
-g / G of each GPU's bytes stays in its node, the rest crosses its NIC, PXN
-first moves a byte to the GPU on the destination's rail); this page computes
-nothing with it, chapter 23 composes it with the other time functions.
+本节正文用一句话推出跨节点的全到全（每张 GPU 字节的 g / G 留在它的节点里，其余越过它的网卡，PXN 先把一个字节移到目的地导轨上的那张 GPU）；本页不用它计算任何东西，第 23 章把它与其他时间函数组合。
 
 ```{.python .input #collectives-lib-a2a}
 %%tab pytorch
@@ -161,15 +126,9 @@ def a2a_inter_node_time(S, n, g, a_out, b_out, a_in, b_in):
     return max(inside, across)
 ```
 
-## NCCL's Account of a Run
+## NCCL 对一次运行的记述（NCCL's Account of a Run）
 
-`NCCL_DEBUG=INFO` makes NCCL describe a communicator as it builds it: its
-version, the transport between each pair of ranks, the channels (each with
-its own ring order and tree), and, with the `TUNING` subsystem, the tuner's
-table of latency and bandwidth per (algorithm, protocol) and the pair it
-picks for each call. The lines go to a file (`NCCL_DEBUG_FILE`), never into
-the benchmark's table; `_parse_info` digests them, `_show_info` prints the
-digest in at most eight lines.
+`NCCL_DEBUG=INFO` 让 NCCL 在构建通信子时描述它：它的版本、每一对秩之间的传输、通道（每一条有它自己的环次序和树），以及在 `TUNING` 子系统下，调谐器按（算法，协议）的延迟和带宽表，以及它为每一次调用所挑的对。这些行进入一个文件（`NCCL_DEBUG_FILE`），从不进入基准的表；`_parse_info` 消化它们，`_show_info` 以至多八行印出摘要。
 
 ```{.python .input #collectives-lib-info}
 %%tab pytorch
@@ -390,24 +349,9 @@ def nccl_info(gpus=(0, 1, 2, 3)):
     return d
 ```
 
-## Forced Pairs
+## 强制对（Forced Pairs）
 
-A forced pair is the all-reduce sweep with `NCCL_ALGO` and `NCCL_PROTO` set.
-NCCL may refuse a pair (an error), hang, return wrong results or quietly run
-another pair, so each pair first runs a short check with `NCCL_DEBUG=INFO`
-and nccl-tests' result check (`-c 1`, one iteration per size, factor 2):
-a refusal, a timeout, a wrong result, an INFO choice other than the forced
-pair, or no INFO choice at all drops the pair with its reason ('refused',
-'timed out', 'wrong results', 'ignored: ran Ring/Simple', 'unverified').
-The check is one iteration: it shows that a pair runs and reports itself,
-not that it is safe; whether NCCL's tuner enables a pair is a separate fact,
-its table, kept in `attrs['tuner']` from the default's check run. Then the
-timed sweep runs without INFO (its lines would cost host time inside the
-timed loop). The long table has every pair at every size (NaN times for a
-dropped pair), the pair in `algo` (`'default'`, `'Ring/LL'`, ...), its
-protocol in `proto`, the drop reason in `status` (empty for a kept pair)
-and what NCCL reported choosing at each size in `used`, so that
-`fit_collectives` fits any one pair.
+一个强制对是设定了 `NCCL_ALGO` 和 `NCCL_PROTO` 的全归约扫描。NCCL 可能拒绝一对（一个错误）、挂起、返回错误结果或悄悄跑另一对，因此每一对先用 `NCCL_DEBUG=INFO` 和 nccl-tests 的结果核对跑一次短检查（`-c 1`，每个尺寸一次迭代，因子 2）：拒绝、超时、错误结果、不同于强制对的 INFO 选择，或根本没有 INFO 选择，都会带着原因丢掉这一对（'refused'、'timed out'、'wrong results'、'ignored: ran Ring/Simple'、'unverified'）。检查是一次迭代：它显示一对能跑并报告自己，不显示它是安全的；NCCL 的调谐器是否启用一对是另一件事实，它的表，从默认的检查运行保存在 `attrs['tuner']`。然后计时扫描在没有 INFO 的情况下跑（它的行会在计时循环内部花费主机时间）。长表在每一个尺寸上有每一对（丢掉的对时间为 NaN），对在 `algo`（`'default'`、`'Ring/LL'`、……），它的协议在 `proto`，丢掉原因在 `status`（留下的对为空），以及 NCCL 在每一个尺寸报告所选的在 `used`，好让 `fit_collectives` 拟合任何一对。
 
 ```{.python .input #collectives-lib-pairs}
 %%tab pytorch
@@ -578,7 +522,7 @@ def nccl_algo_proto_sweeps(config='box'):
     return r
 ```
 
-## The Crossover Plot, the Fits and the Tuner
+## 交叉点图、拟合与调谐器（The Crossover Plot, the Fits and the Tuner）
 
 ```{.python .input #collectives-lib-tuner}
 %%tab pytorch
@@ -930,24 +874,9 @@ def coll_symptoms(log, ab, k=3):
               f"busbw; the measured line: {ab['beta'] / 1e9:.1f} GB/s")
 ```
 
-## The Hierarchical Benchmark
+## 层次基准（The Hierarchical Benchmark）
 
-`hier_vs_flat` runs a `torchrun` script in four processes, one GPU each: the
-world group on NCCL, the intra groups (pairs 0-1 and 2-3) on NCCL, the inter
-groups (pairs 0-2 and 1-3) and a second world group on gloo over the
-loopback interface. At each size it times, as the median of per-iteration
-maxima over the ranks, the flat all-reduce on the gloo world (the CUDA
-tensor through a pinned host copy, as the page's `hier_allreduce` does for
-its gloo stage), the flat all-reduce on the NCCL world, the page's
-`hier_allreduce` (its source is written next to the script, so the benchmark
-runs the page's function), and its two stages alone: the NCCL pairs on S
-bytes and the gloo pairs on S / 2. It checks `hier_allreduce` once against
-a CPU sum of every rank's input (`rtol=1e-5`). The same script in `cpu` mode
-runs four gloo processes on the CPU (every group gloo), the check alone: the
-T1 path on a machine without four GPUs, labelled not a datacenter network.
-The predictions use the committed fits of the two earlier sections: the NCCL
-pair and the four-card all-reduce of :numref:`sec_lm_server_paths`, the
-gloo loopback fits of :numref:`sec_lm_networks`.
+`hier_vs_flat` 在四个进程里跑一个 `torchrun` 脚本，每个进程一张 GPU：NCCL 上的世界组，NCCL 上的组内组（对 0-1 和 2-3），以及 gloo 上经环回接口的组间组（对 0-2 和 1-3）和第二个世界组。在每一个尺寸，它把每一次迭代上各秩最大值的中位数作为时间，给 gloo 世界上的平坦全归约（CUDA 张量经锁页主机复制，正如页面的 `hier_allreduce` 对它的 gloo 阶段所做的）、NCCL 世界上的平坦全归约、页面的 `hier_allreduce`（它的源写在脚本旁边，因此基准跑页面的函数），以及它单独的两个阶段：NCCL 对在 S 字节上，gloo 对在 S / 2 上。它对照每一个秩输入的 CPU 和核对一次 `hier_allreduce`（`rtol=1e-5`）。同一个脚本在 `cpu` 模式下在 CPU 上跑四个 gloo 进程（每一个组都是 gloo），只做核对：没有四张 GPU 的机器上的 T1 路径，标为不是数据中心网络。预测使用前两节已提交的拟合：:numref:`sec_lm_server_paths` 的 NCCL 对和四卡全归约，以及 :numref:`sec_lm_networks` 的 gloo 环回拟合。
 
 ```{.python .input #collectives-lib-hier}
 %%tab pytorch
@@ -1230,21 +1159,9 @@ def hier_vs_flat(config='box'):
     return r
 ```
 
-## The Regeneration Driver
+## 再生成驱动（The Regeneration Driver）
 
-`regen_coll` is the regeneration of box-coll: NCCL's INFO digest, the forced
-pairs and the hierarchical benchmark, on all four cards of a quiet box
-(`tools/hw_regen.py box-coll` under `gpu_run.sh 0,1,2,3`, three processes).
-Before the processes are combined, `regen_coll_prepare` makes their
-forced-pair tables agree: a pair dropped in any process is dropped in all
-(with the reason and in how many processes), and the pair NCCL reported at
-a size is the one most processes saw, so that one flaky pair does not abort
-the combination. `regen_coll_finish` keeps every process's times with the
-combined tables
-(`attrs['proc_us']`, from which `fit_collectives` and `tuner_regret` draw
-their noise) and writes `alpha_beta.json`: one record per kept pair in the
-schema of :numref:`sec_lm_server_paths` with `algo` and `proto` filled
-(`None` for NCCL's default, the row chapter 23 reads).
+`regen_coll` 是 box-coll 的再生成：NCCL 的 INFO 摘要、强制对和层次基准，在安静这台机器的全部四张卡上（`tools/hw_regen.py box-coll` 在 `gpu_run.sh 0,1,2,3` 下，三个进程）。在进程被合并之前，`regen_coll_prepare` 让它们的强制对表一致：在任何一个进程里被丢掉的对在全部进程里被丢掉（带着原因以及在多少个进程里），并且 NCCL 在一个尺寸报告的对是多数进程看见的那一个，好让一个不稳定的对不中止合并。`regen_coll_finish` 把每一个进程的时间与合并的表一起保留（`attrs['proc_us']`，`fit_collectives` 和 `tuner_regret` 从中抽取它们的噪声），并写出 `alpha_beta.json`：每一个留下的对一条记录，用 :numref:`sec_lm_server_paths` 的模式，填上 `algo` 和 `proto`（NCCL 的默认为 `None`，第 23 章所读的那一行）。
 
 ```{.python .input #collectives-lib-driver}
 %%tab pytorch

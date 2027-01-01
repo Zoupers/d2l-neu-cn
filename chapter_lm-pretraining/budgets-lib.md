@@ -1,25 +1,20 @@
-# Budgets: Library Internals (build-only, unlisted)
+# 预算：库内部（仅构建，不列入目录）（Budgets: Library Internals (build-only, unlisted)）
 
 <!--
-This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is
-never rendered or executed as a notebook: `make lib` only scans it for
-`#@save` blocks, and `gen_notebooks.py` excludes it via `LIB_ONLY_FILES`.
-It holds the library code of :numref:`sec_lm_budgets`
-that the section explains in a sentence but does not show
-(docs/code-guide.md 7.1): 21.6's committed result and its regeneration
-job, the ladder's points (or the labelled simulated ladder while the
-ladder campaign is pending), the training rate read from a run's log, and
-the decode-rate harness behind `d2l.decode_rates` (with the anatomy of a
-batch-1 step: copy bandwidth, per-kernel fixed cost, kernel census, the
-compiled step and a dedicated decoder).
+本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib` 只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外。
+它收录 :numref:`sec_lm_budgets`
+各用一句话解释、但不展示的库代码
+（docs/code-guide.md 7.1）：21.6 的已提交结果及其重新生成
+作业、阶梯（ladder）的点（或在阶梯战役待定时带标签的模拟阶梯）、从一次运行的日志（log）读出的训练速率，以及
+`d2l.decode_rates` 背后的解码速率测量装置（连同批量 1 的一步的解剖：复制带宽、每个计算核（kernel）的固定成本、计算核清点、编译后的一步，以及一个专用解码器（decoder））。
 -->
 
-<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
+<!-- 不渲染；它设定文档字符串（docstring）的 "Defined in" 后缀。 -->
 :label:`sec_lm_budgets`
 
-## Registries
+## 登记表（Registries）
 
-The hosted results (d2l-data R2), one entry per upload.
+托管结果（d2l-data R2），每次上传一条。
 
 ```{.python .input #budgets-lib-hub}
 %%tab pytorch
@@ -29,15 +24,13 @@ d2l.DATA_HUB['lm-decode-rates-v3'] = (
     '3f73ed4d9837d80471fc09e7adf69561e68f0bbd')
 ```
 
-The decode rates are measured on one whole RTX 4090 by
-`python tools/lm_regen.py decode-rates` (under the GPU-lock helper, no
-other process on the card, default clocks; about an hour once the Qwen3
-weights are cached: the compiled stack's autotuning and four vLLM engine
-starts take most of it). Version 3 (fix pass) adds the anatomy of a
-batch-1 step to version 1's rates; version 2 timed the compiled stack on
-the stacked cache (`_per_layer_cache` says why that was slow) and is never
-registered. `lm-decode-rates-v1` was registered until version 3 was; the
-pruning tool lists both.
+解码速率在一整块 RTX 4090 上由
+`python tools/lm_regen.py decode-rates` 测量（在 GPU 锁辅助程序之下，卡上没有
+其他进程，默认时钟；Qwen3
+权重被缓存之后大约一小时：编译栈的自动调优和四次 vLLM 引擎
+启动占去其中大部分）。版本 3（修复轮）把批量 1 的一步的解剖加到版本 1 的速率上；版本 2 在堆叠缓存上给编译栈计时（`_per_layer_cache` 说明那为什么慢），并且从不
+登记。`lm-decode-rates-v1` 在版本 3 被登记之前一直登记着；
+修剪工具把两者都列出。
 
 ```{.python .input #budgets-lib-artifacts}
 %%tab pytorch
@@ -59,14 +52,13 @@ def _decode_call():
 d2l.PRETRAIN_JOBS['decode-rates'] = ('decode_rates', lambda: _decode_call())
 ```
 
-## The Ladder's Points
+## 阶梯的点（The Ladder's Points）
 
-The fit of the section reads the twelve finished points of 21.2's ladder
-(four sizes at three budgets) and, for its sensitivity check, the plateau
-points (the branches' undecayed starting states). While the ladder campaign
-is pending, a simulated ladder stands in: the same twelve (N, D) points
-with the losses of Hoffmann et al.'s fit plus Gaussian noise of the t1
-runs' seed spread, labelled as such; no exponent is claimed from it.
+本节的拟合读取 21.2 阶梯的十二个完毕点
+（四个大小、三个预算），并且为其敏感性检查读取平台点（plateau points）（分支的未衰减起始状态）。在阶梯战役
+待定时，一条模拟阶梯作为替身：同样十二个 $(N, D)$ 点，
+带 Hoffmann 等人拟合的损失，加上 t1
+运行种子散布的高斯噪声，并如此标注；不从它宣称任何指数。
 
 ```{.python .input #budgets-lib-ladder}
 %%tab pytorch
@@ -167,13 +159,12 @@ def show_ladder_label(points):
     return d2l._label_of(points) == SIMULATED_LADDER
 ```
 
-## The Training Rate
+## 训练速率（The Training Rate）
 
-GPU-seconds per training token come from the reference run's log (or its
-labelled stand-in, the t1 runs): the median over steps of the GPUs in use
-divided by the global tokens per second. Scaling that rate to other sizes
-in proportion to N keeps the measured MFU fixed. With no log committed, an
-MFU of 0.40 is assumed on the 6N count and said so.
+每个训练词元（token）的 GPU 秒来自参考运行的日志（或其
+带标签的替身，即 t1 运行）：所用 GPU 在各步上的中位数
+除以全局每秒词元。把该速率按与 $N$ 成比例缩放到其他大小，保持测得的 MFU 固定。没有已提交日志时，在 $6N$ 计数上假定
+MFU 为 0.40，并如此说明。
 
 ```{.python .input #budgets-lib-training-rate}
 %%tab pytorch
@@ -202,65 +193,45 @@ def training_rate(log):
         f'training log pending; MFU {ASSUMED_MFU:.2f} assumed'))
 ```
 
-## The Decode-Rate Harness
+## 解码速率测量装置（The Decode-Rate Harness）
 
-`decode_rates` measures greedy decode on one GPU: for every model and batch
-a key-value cache of `ctx + new_tokens` positions whose first `ctx` hold
-random keys and values (the time of a step does not depend on them), then
-`new_tokens` steps that each write one position and attend to the cache up
-to it. One step is a static-shape function (the position is a device
-tensor; the attention reads the whole buffer, the unwritten slots masked,
-as two batched products with the query heads grouped by key-value head,
-so the cache is read once), so it is
-captured once as a CUDA graph and replayed, which removes the per-kernel
-launch cost that eager decode of a small model pays on every step. Each
-repeat restarts at position `ctx` and rewrites the same cache slots, which
-is equivalent to a fresh copy of the prefilled cache. Median and quartiles
-of milliseconds per step over three timed repeats after one warm-up; peak
-memory from `torch.cuda.max_memory_reserved`; a configuration whose
-estimate or peak exceeds `DECODE_LIMIT_GIB` is infeasible. For the Qwen3
-rows, `d2l.hf_decode_ms` on the Hugging Face model at batch 1 is recorded
-for reference (not printed): the Hugging Face eager rate, which the
-harness must beat, or the run stops. The page compares the rates with the
-roofline of the bytes a step reads, the whole buffer of `ctx + new_tokens`
-slots.
+`decode_rates` 在一块 GPU 上测量贪心解码（greedy decode）：对每一个模型和批量（batch），
+一份 `ctx + new_tokens` 个位置的键值缓存（key–value cache, KV cache），其前 `ctx` 个持有
+随机的键（key）和值（value）（一步的时间不依赖于它们），然后
+`new_tokens` 步，每一步写入一个位置并注意到直到该位置的缓存。一步是一个静态形状函数（位置是一个设备（device）
+张量（tensor）；注意力（attention）读取整个缓冲区（buffer），未写入的槽被掩码（mask），
+作为两次批量乘积，查询（query）头按键值头分组，
+因此缓存只读一次），因此它被
+记录一次为 CUDA 图（CUDA graph）并重放，这去掉小模型的即时（eager）解码在每一步都要付的每个计算核启动成本。每一次
+重复在位置 `ctx` 重新开始并重写同样的缓存槽，这
+等价于预填充（prefill）缓存的一份新鲜副本。三次计时重复（一次预热（warmup）之后）上每步毫秒的中位数和四分位数；峰值
+内存来自 `torch.cuda.max_memory_reserved`；估计或峰值超过 `DECODE_LIMIT_GIB` 的配置不可行。对 Qwen3
+各行，Hugging Face 模型在批量 1 上的 `d2l.hf_decode_ms` 被记录
+以供参照（不打印）：Hugging Face 的即时速率，测量装置必须超过它，否则运行停止。页面把速率与
+一步所读字节的屋顶线（roofline）比较，即 `ctx + new_tokens`
+个槽的整个缓冲区。
 
-The same run measures the anatomy of a batch-1 step (fix pass, ruling
-"teach the difference"), in three parts:
+同一次运行测量批量 1 的一步的解剖（修复轮，裁定
+“讲授差别”），分三部分：
 
-- **The card's two constants**, before any model is loaded (`_decode_box`):
-  - the bandwidth a kernel can reach: a device-to-device copy of a 2 GiB
-    buffer, timed with CUDA events, 20 times. A copy reads the buffer and
-    writes it, so it moves twice the buffer's bytes (`_copy_gbs`); dividing
-    the buffer alone would halve the bandwidth;
-  - the fixed cost of one kernel in a CUDA graph: a graph of 1,000
-    one-element additions, replayed 20 times, per kernel.
-- **Per model, at batch 1:**
-  - the kernel census of one eager step: GPU operations (kernels, device
-    copies, memsets) counted in a `torch.profiler` trace (`_kernel_census`);
-  - the same step through `torch.compile` (mode
-    `max-autotune-no-cudagraphs`: fused element-wise kernels, autotuned
-    GEMMs), its census, and its time when captured as a CUDA graph, timed
-    as the eager step.
-- **A dedicated decoder:** vLLM in its own environment (`D2L_VLLM` names
-  its `vllm` executable; never installed into the framework environments),
-  run as a subprocess, one engine start per model, with CUDA graphs on and
-  greedy sampling. The reference model (random weights, as above) is
-  exported with `packed_to_hf` to a temporary folder that is deleted
-  afterwards; the Qwen3 models load at their pinned revisions from the
-  local Hub cache. One step costs the time of a `1 + new_tokens`-token
-  generation less that of a one-token generation from the same random
-  prompt of `ctx` tokens, divided by `new_tokens` (median and quartiles of
-  three repeats after one warm-up). The driver also records the mode the
-  engine core resolved (its CUDA-graph mode, async scheduling on or off),
-  kept with the row and written to the run's log with vLLM's own lines
-  about graphs and compilation. A regeneration checks the environment
-  before it measures anything: it stops unless `D2L_VLLM` names vLLM
-  `VLLM_PIN`, or is `none` (then every row says `not measured`). Each
-  engine runs in a process group of its own, killed whole when the driver
-  ends or times out (the engine core is a child process that would keep
-  its GPU memory); a model whose export, engine or result fails costs its
-  own row only, which says `not measured` and why.
+- **这块卡的两个常数**，在任何模型被加载之前（`_decode_box`）：
+  - 一个计算核能达到的带宽：一块 2 GiB
+    缓冲区的设备到设备复制，用 CUDA 事件计时，20 次。一次复制读缓冲区并
+    写下它，因此它搬动缓冲区字节的两倍（`_copy_gbs`）；只除以
+    缓冲区会使带宽减半；
+  - CUDA 图里一个计算核的固定成本：一张 1,000 次
+    单元素加法的图，重放 20 次，按每个计算核。
+- **每个模型，在批量 1：**
+  - 一步即时步的计算核清点：GPU 运算（计算核、设备
+    复制、memset）在一份 `torch.profiler` 轨迹里计数（`_kernel_census`）；
+  - 同一步经由 `torch.compile`（模式
+    `max-autotune-no-cudagraphs`：融合的逐元素（elementwise）计算核、自动调优的
+    GEMM），其清点，以及它被捕获为 CUDA 图时的时间，计时
+    方式与即时步相同。
+- **一个专用解码器：** vLLM 在它自己的环境里（`D2L_VLLM` 点名
+  其 `vllm` 可执行文件；从不安装进框架（framework）环境），
+  作为子进程运行，每个模型启动一次引擎，CUDA 图开启并且
+  贪心采样。参考模型（随机权重，如上）用 `packed_to_hf` 导出到一个临时文件夹，事后删除；Qwen3 模型从其钉扎修订从本地 Hub 缓存加载。一步的成本是一次 `1 + new_tokens` 个词元的生成的时间，减去从同一段 `ctx` 个词元的随机提示（prompt）做一次单词语生成的时间，再除以 `new_tokens`（三次重复、一次预热之后的中位数和四分位数）。驱动还记录引擎核心所解析的模式（其 CUDA 图模式，异步调度开或关），与该行一起保存，并连同 vLLM 自己关于图和编译的那些行写入运行的日志。一次重新生成在测量任何东西之前检查环境：除非 `D2L_VLLM` 点名 vLLM `VLLM_PIN`，或为 `none`（那时每一行都说 `not measured`），否则它停止。每一个引擎在它自己的进程组里运行，当驱动结束或超时时整组被杀掉（引擎核心是一个子进程，它会保住其 GPU 内存）；导出、引擎或结果失败的模型只损失它自己的那一行，该行说 `not measured` 以及原因。
 
 ```{.python .input #budgets-lib-decode}
 %%tab pytorch
@@ -891,11 +862,9 @@ def copy_bandwidth(box, datasheet):
     return datasheet if math.isnan(g) else g * 1e9
 ```
 
-## Displays
+## 显示（Displays）
 
-The lifetime-cost and ratio-band plots, the decode table and plot, the
-anatomy tables and plot of a batch-1 step, and the ladder-fit plot of the
-page: formatting only; the page computes every number they show.
+页面的终身成本图和比值带子图、解码表和图、批量 1 的一步的解剖表和图，以及阶梯拟合图：只做格式化；页面计算它们所显示的每一个数。
 
 ```{.python .input #budgets-lib-displays}
 %%tab pytorch

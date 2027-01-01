@@ -1,54 +1,54 @@
-# Introduction to Gaussian Processes
+# 高斯过程入门（Introduction to Gaussian Processes）
 
-In many cases, machine learning amounts to estimating parameters from data. These parameters are often numerous and relatively uninterpretable --- such as the weights of a neural network. Gaussian processes, by contrast, provide a mechanism for directly reasoning about the high-level properties of functions that could fit our data. For example, we may have a sense of whether these functions are quickly varying, periodic, involve conditional independencies, or translation invariance. Gaussian processes enable us to easily incorporate these properties into our model, by directly specifying a Gaussian distribution over the function values that could fit our data. 
+在许多情况下，机器学习（machine learning）归结为从数据估计参数（parameter）。这些参数往往数量众多、相对难以解释——例如神经网络（neural network）的权重（weight）。相比之下，高斯过程（Gaussian process）提供一种机制，可以直接推理那些可能拟合我们数据的函数的高层性质。例如，我们可能对函数是否快速变化、是否周期、是否涉及条件独立（conditional independence），或是否具有平移不变性（translation invariance）有所感觉。高斯过程使我们能够通过直接指定一个覆盖可能拟合数据的函数值的高斯分布（Gaussian distribution），轻松把这些性质纳入模型（model）。
 
-Let's get a feel for how Gaussian processes operate, by starting with some examples.
+让我们从一些例子开始，感受高斯过程如何运作。
 
-Suppose we observe the following dataset, of regression targets (outputs), $y$, indexed by inputs, $x$. As an example, the targets could be changes in carbon dioxide concentrations, and the inputs could be the times at which these targets have been recorded. What are some features of the data? How quickly does it seem to vary? Do we have data points collected at regular intervals, or are there missing inputs? How would you imagine filling in the missing regions, or forecasting up until $x=25$?
+假设我们观测到如下数据集（dataset），回归目标（输出）$y$ 由输入 $x$ 索引。作为例子，目标可以是二氧化碳浓度的变化，输入可以是这些目标被记录的时刻。数据有哪些特征？它看起来变化有多快？数据点是按规则间隔采集的，还是存在缺失输入？你会如何想象填补缺失区域，或一直预测到 $x=25$？
 
-![Observed data.](../img/gp-observed-data.svg)
+![观测数据。](../img/gp-observed-data.svg)
 
-In order to fit the data with a Gaussian process, we start by specifying a prior distribution over what types of functions we might believe to be reasonable. Here we show several sample functions from a Gaussian process. Does this prior look reasonable? Note here we are not looking for functions that fit our dataset, but instead for specifying reasonable high-level properties of the solutions, such as how quickly they vary with inputs. Note that we will see code for reproducing all of the plots in this notebook, in the next notebooks on priors and inference.
+要用高斯过程拟合数据，我们先指定一个先验分布（prior distribution），描述我们认为哪些类型的函数是合理的。这里我们展示从高斯过程抽出的若干样本函数。这个先验看起来合理吗？注意，这里我们并不是在寻找拟合数据集的函数，而是在指定解的合理高层性质，例如它们随输入变化有多快。注意，我们将在下一节关于先验与推断的笔记本（notebook）中看到复现本笔记本全部图的代码。
 
-![Sample prior functions that we may want to represent with our model.](../img/gp-sample-prior-functions.svg)
+![我们可能希望用模型表示的样本先验函数。](../img/gp-sample-prior-functions.svg)
 
-Once we condition on data, we can use this prior to infer a posterior distribution over functions that could fit the data. Here we show sample posterior functions.
+一旦以数据为条件，我们就可以用这个先验推断可能拟合数据的函数上的后验分布（posterior distribution）。这里我们展示样本后验函数。
 
-![Sample posterior functions, once we have observed the data.](../img/gp-sample-posterior-functions.svg)
+![在观测到数据之后的样本后验函数。](../img/gp-sample-posterior-functions.svg)
 
-We see that each of these functions is entirely consistent with our data, perfectly running through each observation. In order to use these posterior samples to make predictions, we can average the values of every possible sample function from the posterior, to create the curve below, in thick blue. Note that we do not actually have to take an infinite number of samples to compute this expectation; as we will see later, we can compute the expectation in closed form. 
+我们看到，这些函数中的每一个都与我们的数据完全一致，精确穿过每一个观测。要用这些后验样本作出预测，我们可以对后验中每一个可能的样本函数取值求平均，得到下面这条粗蓝曲线。注意，我们实际上不必抽取无穷多个样本来计算这个期望（expectation）；正如稍后将看到的，我们可以用闭式（closed form）计算该期望。
 
-![Posterior samples, alongside posterior mean, which can be used for point predictions, in blue.](../img/gp-posterior-samples.svg)
+![后验样本，以及可用于点预测的后验均值，以蓝色显示。](../img/gp-posterior-samples.svg)
 
-We may also want a representation of uncertainty, so we know how confident we should be in our predictions. Intuitively, we should have more uncertainty where there is more variability in the sample posterior functions, as this tells us there are many more possible values the true function could take. This type of uncertainty is called _epistemic uncertainty_, which is the _reducible uncertainty_ associated with lack of information. As we acquire more data, this type of uncertainty disappears, as there will be increasingly fewer solutions consistent with what we observe. Like with the posterior mean, we can compute the posterior variance (the variability of these functions in the posterior) in closed form. With shade, we show two times the posterior standard deviation on either side of the mean, creating a _credible interval_ that has a 95% probability of containing the true value of the function for any input $x$.
+我们也可能需要不确定性的表示，以便知道对预测应当有多自信。直观上，在样本后验函数变化更大的地方，我们应当有更大的不确定性，因为这表明真实函数可能取的值更多。这类不确定性称为*认知不确定性*（epistemic uncertainty），它是与信息缺乏相关的*可约不确定性*（reducible uncertainty）。随着我们获得更多数据，这类不确定性会消失，因为与观测一致的解会越来越少。与后验均值一样，我们可以用闭式计算后验方差（posterior variance）（这些函数在后验中的变化程度）。我们用阴影在均值两侧画出两倍后验标准差，形成一个*可信区间*（credible interval），它对任意输入 $x$ 都以 $95\%$ 的概率包含函数的真实值。
 
-![Posterior samples, including 95% credible set.](../img/gp-posterior-samples-95.svg)
+![后验样本，包括 $95\%$ 可信集。](../img/gp-posterior-samples-95.svg)
 
-The plot looks somewhat cleaner if we remove the posterior samples, simply visualizing the data, posterior mean, and 95% credible set. Notice how the uncertainty grows away from the data, a property of epistemic uncertainty. 
+如果我们去掉后验样本，只可视化数据、后验均值与 $95\%$ 可信集，图看起来会更干净一些。注意不确定性如何在远离数据处增长，这是认知不确定性的性质。
 
-![Point predictions, and credible set.](../img/gp-point-predictions.svg)
+![点预测与可信集。](../img/gp-point-predictions.svg)
 
-The properties of the Gaussian process that we used to fit the data are strongly controlled by what's called a _covariance function_, also known as a _kernel_. The covariance function we used is called the _RBF (Radial Basis Function) kernel_, which has the form
+我们用来拟合数据的高斯过程性质，强烈受所谓*协方差函数*（covariance function）控制，也称*核*（kernel）。我们所用的协方差函数称为 *RBF（径向基函数，Radial Basis Function）核*，其形式为
 $$ k_{\textrm{RBF}}(x,x') = \textrm{Cov}(f(x),f(x')) = a^2 \exp\left(-\frac{1}{2\ell^2}||x-x'||^2\right) $$
 
-The _hyperparameters_ of this kernel are interpretable. The _amplitude_ parameter $a$ controls the vertical scale over which the function is varying, and the _length-scale_ parameter
+该核的*超参数*（hyperparameter）是可解释的。*振幅*（amplitude）参数 $a$ 控制函数变化的垂直尺度，而*长度尺度*（length-scale）参数
 $\ell$
-controls the rate of variation (the wiggliness) of the function. Larger $a$ means larger function values, and larger 
-$\ell$ 
-means more slowly varying functions. Let's see what happens to our sample prior and posterior functions as we vary $a$ and 
-$\ell$. 
+控制函数的变化速率（起伏程度）。更大的 $a$ 意味着更大的函数值，更大的
+$\ell$
+意味着变化更慢的函数。让我们看看当我们改变 $a$ 与
+$\ell$ 时，样本先验与后验函数会发生什么。
 
-The _length-scale_ has a particularly pronounced effect on the predictions and uncertainty of a GP. At 
+*长度尺度*对高斯过程的预测与不确定性有特别显著的影响。在
 $||x-x'|| = \ell$
-, the covariance between a pair of function values is $a^2\exp(-0.5)$. At larger distances than 
+处，一对函数值之间的协方差（covariance）为 $a^2\exp(-0.5)$。在大于
 $\ell$
-, the values of the function values become nearly uncorrelated. This means that if we want to make a prediction at a point $x_*$, then function values with inputs $x$ such that 
+的距离上，函数值变得几乎不相关。这意味着，如果我们想在点 $x_*$ 作出预测，那么满足
 $||x-x'||>\ell$
-will not have a strong effect on our predictions. 
+的输入 $x$ 上的函数值，对我们的预测不会有很强影响。
 
-Let's see how changing the lengthscale affects sample prior and posterior functions, and credible sets. The above fits use a length-scale of $2$. Let's now consider 
+让我们看看改变长度尺度如何影响样本先验与后验函数以及可信集。上面的拟合使用长度尺度 $2$。现在考虑
 $\ell = 0.1, 0.5, 2, 5, 10$
-. A length-scale of $0.1$ is very small relative to the range of the input domain we are considering, $25$. For example, the values of the function at $x=5$ and $x=10$ will have essentially no correlation at such a length-scale. On the other hand, for a length-scale of $10$, the function values at these inputs will be highly correlated. Note that the vertical scale changes in the following figures.
+。长度尺度 $0.1$ 相对于我们所考虑的输入域范围 $25$ 非常小。例如，在这样的长度尺度下，$x=5$ 与 $x=10$ 处的函数值几乎没有相关。另一方面，对长度尺度 $10$，这些输入处的函数值将高度相关。注意，下列图中的垂直尺度会变化。
 
 
 ![priorpoint1](../img/gp-priorpoint1.svg)
@@ -63,9 +63,9 @@ $\ell = 0.1, 0.5, 2, 5, 10$
 ![prior5](../img/gp-prior5.svg)
 ![post5](../img/gp-post5.svg)
 
-Notice as the length-scale increases the 'wiggliness' of the functions decrease, and our uncertainty decreases. If the length-scale is small, the uncertainty will quickly increase as we move away from the data, as the datapoints become less informative about the function values. 
+注意，随着长度尺度增大，函数的“起伏”减小，我们的不确定性也减小。如果长度尺度很小，当我们离开数据时不确定性会迅速增大，因为数据点对函数值的信息量变少。
 
-Now, let's vary the amplitude parameter, holding the length-scale fixed at $2$. Note the vertical scale is held fixed for the prior samples, and varies for the posterior samples, so you can clearly see both the increasing scale of the function, and the fits to the data.
+现在，让我们在把长度尺度固定为 $2$ 的同时改变振幅参数。注意，先验样本的垂直尺度保持固定，而后验样本的垂直尺度会变化，这样你可以同时清楚看到函数尺度的增大以及对数据的拟合。
 
 
 ![priorap1](../img/gp-priorap1.svg)
@@ -77,36 +77,36 @@ Now, let's vary the amplitude parameter, holding the length-scale fixed at $2$. 
 ![priora8](../img/gp-priora8.svg)
 ![posta8](../img/gp-posta8.svg)
 
-We see the amplitude parameter affects the scale of the function, but not the rate of variation. At this point, we also have the sense that the generalization performance of our procedure will depend on having reasonable values for these hyperparameters. Values of $\ell=2$ and $a=1$ appeared to provide reasonable fits, while some of the other values did not. Fortunately, there is a robust and automatic way to specify these hyperparameters, using what is called the _marginal likelihood_, which we will return to in the notebook on inference. 
+我们看到振幅参数影响函数的尺度，但不影响变化速率。到这一点，我们也有了这样的感觉：我们程序的泛化（generalization）性能将依赖于这些超参数取合理的值。$\ell=2$ 与 $a=1$ 看起来给出了合理的拟合，而其他一些取值则不然。幸运的是，有一种稳健且自动的方式来指定这些超参数，即所谓*边缘似然*（marginal likelihood），我们将在推断笔记本中回到它。
 
-So what is a GP, really? As we started, a GP simply says that any collection of function values 
-$f(x_1),\dots,f(x_n)$, 
-indexed by any collection of inputs 
-$x_1,\dots,x_n$ 
-has a joint multivariate Gaussian distribution. The mean vector $\mu$ of this distribution is given by a _mean function_, which is typically taken to be a constant or zero. The covariance matrix of this distribution is given by the _kernel_ evaluated at all pairs of the inputs $x$. 
+那么，高斯过程究竟是什么？正如我们一开始所说，高斯过程只是说：任意一组函数值
+$f(x_1),\dots,f(x_n)$，
+由任意一组输入
+$x_1,\dots,x_n$
+索引，都具有联合多元高斯分布（joint multivariate Gaussian distribution）。该分布的均值向量 $\mu$ 由*均值函数*（mean function）给出，通常取为常数或零。该分布的协方差矩阵（covariance matrix）由在所有输入 $x$ 对上求值的*核*给出。
 
 $$\begin{bmatrix}f(x) \\f(x_1) \\ \vdots \\ f(x_n) \end{bmatrix}\sim \mathcal{N}\left(\mu, \begin{bmatrix}k(x,x) & k(x, x_1) & \dots & k(x,x_n) \\ k(x_1,x) & k(x_1,x_1) & \dots & k(x_1,x_n) \\ \vdots & \vdots & \ddots & \vdots \\ k(x_n, x) & k(x_n, x_1) & \dots & k(x_n,x_n) \end{bmatrix}\right)$$
 :eqlabel:`eq_gp_prior`
 
-Equation :eqref:`eq_gp_prior` specifies a GP prior. We can compute the conditional distribution of $f(x)$ for any $x$ given $f(x_1), \dots, f(x_n)$, the function values we have observed. This conditional distribution is called the _posterior_, and it is what we use to make predictions.
+方程 :eqref:`eq_gp_prior` 指定了一个高斯过程先验。对任意 $x$，给定我们已观测到的函数值 $f(x_1), \dots, f(x_n)$，我们可以计算 $f(x)$ 的条件分布。这个条件分布称为*后验*（posterior），也是我们用来作出预测的对象。
 
-In particular, 
+特别地，
 
 $$f(x) | f(x_1), \dots, f(x_n) \sim \mathcal{N}(m,s^2)$$ 
 
-where
+其中
 
 $$m = k(x,x_{1:n}) k(x_{1:n},x_{1:n})^{-1} f(x_{1:n})$$ 
 
 $$s^2 = k(x,x) - k(x,x_{1:n})k(x_{1:n},x_{1:n})^{-1}k(x,x_{1:n})$$ 
 
-where $k(x,x_{1:n})$ is a $1 \times n$ vector formed by evaluating $k(x,x_{i})$ for $i=1,\dots,n$ and $k(x_{1:n},x_{1:n})$ is an $n \times n$ matrix formed by evaluating $k(x_i,x_j)$ for $i,j = 1,\dots,n$. $m$ is what we can use as a point predictor for any $x$, and $s^2$ is what we use for uncertainty: if we want to create an interval with a 95% probability that $f(x)$ is in the interval, we would use $m \pm 2s$. The predictive means and uncertainties for all the above figures were created using these equations. The observed data points were given by 
+其中 $k(x,x_{1:n})$ 是通过对 $i=1,\dots,n$ 求值 $k(x,x_{i})$ 形成的 $1 \times n$ 向量，$k(x_{1:n},x_{1:n})$ 是通过对 $i,j = 1,\dots,n$ 求值 $k(x_i,x_j)$ 形成的 $n \times n$ 矩阵。$m$ 是我们可以用作任意 $x$ 的点预测器的量，$s^2$ 是我们用于不确定性的量：如果我们想构造一个以 $95\%$ 概率包含 $f(x)$ 的区间，就会使用 $m \pm 2s$。上面所有图的预测均值与不确定性都是用这些方程产生的。观测数据点由
 $f(x_1), \dots, f(x_n)$
-and chose a fine-grained set of $x$ points to make predictions.
+给出，并选取一组细粒度的 $x$ 点来作出预测。
 
-Let's suppose we observe a single datapoint, $f(x_1)$, and we want to determine the value of $f(x)$ at some $x$. Because $f(x)$ is described by a Gaussian process, we know the joint distribution over 
-$(f(x), f(x_1))$ 
-is Gaussian: 
+假设我们观测到单个数据点 $f(x_1)$，并想确定某个 $x$ 处 $f(x)$ 的值。因为 $f(x)$ 由高斯过程描述，我们知道
+$(f(x), f(x_1))$
+上的联合分布是高斯的：
 
 $$
 \begin{bmatrix}
@@ -122,67 +122,65 @@ k(x_1,x) & k(x_1,x_1)
 \right)
 $$
 
-The off-diagonal expression $k(x,x_1) = k(x_1,x)$ 
-tells us how correlated the function values will be --- how strongly determined $f(x)$
-will be from $f(x_1)$. 
-We have seen already that if we use a large length-scale, relative to the distance between $x$ and $x_1$, 
-$||x-x_1||$, then the function values will be highly correlated. We can visualize the process of determining $f(x)$ from $f(x_1)$ both in the space of functions, and in the joint distribution over $f(x_1), f(x)$. Let's initially consider an $x$ such that $k(x,x_1) = 0.9$, and $k(x,x)=1$, meaning that the value of $f(x)$ is moderately correlated with the value of $f(x_1)$. In the joint distribution, the contours of constant probability will be relatively narrow ellipses.
+非对角表达式 $k(x,x_1) = k(x_1,x)$
+告诉我们函数值将有多相关——$f(x)$
+将在多大程度上由 $f(x_1)$ 决定。
+我们已经看到，如果我们使用相对于 $x$ 与 $x_1$ 之间距离
+$||x-x_1||$ 较大的长度尺度，那么函数值将高度相关。我们可以同时在函数空间以及 $f(x_1), f(x)$ 的联合分布中，可视化由 $f(x_1)$ 确定 $f(x)$ 的过程。先考虑一个使 $k(x,x_1) = 0.9$ 且 $k(x,x)=1$ 的 $x$，这意味着 $f(x)$ 的值与 $f(x_1)$ 的值中等相关。在联合分布中，等概率等高线将是相对狭窄的椭圆。
 
-Suppose we observe $f(x_1) = 1.2$. 
-To condition on this value of $f(x_1)$, 
-we can draw a horizontal line at $1.2$ on our plot of the density, and see that the value of $f(x)$ 
-is mostly constrained to $[0.64,1.52]$. We have also drawn this plot in function space, showing the observed
-point $f(x_1)$ in orange, and 1 standard deviation of the Gaussian process predictive distribution for $f(x)$ 
-in blue, about the mean value of $1.08$.
+假设我们观测到 $f(x_1) = 1.2$。
+要以 $f(x_1)$ 的这一值为条件，
+我们可以在密度图上于 $1.2$ 处画一条水平线，并看到 $f(x)$ 的值
+主要被约束在 $[0.64,1.52]$。我们也在函数空间画出了这张图，用橙色显示观测
+点 $f(x_1)$，并用蓝色显示高斯过程对 $f(x)$ 的预测分布在均值 $1.08$ 附近的 $1$ 个标准差。
 
-![Contours of constant probability of a bivariate Gaussian density over $f(x_1)$ and $f(x)$ with $k(x,x_1) = 0.9$.](https://user-images.githubusercontent.com/6753639/206867364-b4707db5-0c2e-4ae4-a412-8292bca4d08d.svg)
-![Gaussian process predictive distribution in function space at $f(x)$, with $k(x,x_1) = 0.9$.](https://user-images.githubusercontent.com/6753639/206867367-3815720c-93c8-4b4b-80e7-296db1d3553b.svg)
+![在 $k(x,x_1) = 0.9$ 时，$f(x_1)$ 与 $f(x)$ 上二元高斯密度的等概率等高线。](https://user-images.githubusercontent.com/6753639/206867364-b4707db5-0c2e-4ae4-a412-8292bca4d08d.svg)
+![在 $k(x,x_1) = 0.9$ 时，函数空间中 $f(x)$ 处的高斯过程预测分布。](https://user-images.githubusercontent.com/6753639/206867367-3815720c-93c8-4b4b-80e7-296db1d3553b.svg)
 
-Now suppose we have a stronger correlation, $k(x,x_1) = 0.95$. 
-Now the ellipses have narrowed further, and the value of $f(x)$ 
-is even more strongly determined by $f(x_1)$. Drawing a horizontal line at $1.2$, we see the contours for $f(x)$
-support values mostly within $[0.83, 1.45]$. Again, we also show the plot in function space, with one standard 
-deviation about the mean predictive value of $1.14$.
+现在假设我们有更强的相关，$k(x,x_1) = 0.95$。
+现在椭圆进一步变窄，$f(x)$ 的值
+甚至更强地由 $f(x_1)$ 决定。在 $1.2$ 处画一条水平线，我们看到 $f(x)$ 的等高线
+主要支持 $[0.83, 1.45]$ 内的值。同样，我们也在函数空间展示该图，在预测均值 $1.14$ 附近画出一个标准差。
 
-![Contours of constant probability of a bivariate Gaussian density over $f(x_1)$ and $f(x)$ with $k(x,x_1) = 0.95$.](https://user-images.githubusercontent.com/6753639/206867797-20e42783-31de-4c50-8103-e9441ba6d0a9.svg)
-![Gaussian process predictive distribution in function space at $f(x)$, with $k(x,x_1)$ = 0.95.](https://user-images.githubusercontent.com/6753639/206867800-d9fc7add-649d-492c-8848-cab07c8fb83e.svg)
+![在 $k(x,x_1) = 0.95$ 时，$f(x_1)$ 与 $f(x)$ 上二元高斯密度的等概率等高线。](https://user-images.githubusercontent.com/6753639/206867797-20e42783-31de-4c50-8103-e9441ba6d0a9.svg)
+![在 $k(x,x_1)$ = 0.95 时，函数空间中 $f(x)$ 处的高斯过程预测分布。](https://user-images.githubusercontent.com/6753639/206867800-d9fc7add-649d-492c-8848-cab07c8fb83e.svg)
 
-We see that the posterior mean predictor of our Gaussian process is closer to $1.2$, because there is now a stronger correlation. We also see that our uncertainty (the error bars) have somewhat decreased. Despite the strong correlation between these function values, our uncertainty is still rightly quite large, because we have only observed a single data point! 
+我们看到，高斯过程的后验均值预测器更接近 $1.2$，因为现在相关更强。我们也看到不确定性（误差条）有所减小。尽管这些函数值之间相关很强，我们的不确定性仍然理所应当地相当大，因为我们只观测到一个数据点！
 
-This procedure can give us a posterior on $f(x)$ for any $x$, for any number of points we have observed. Suppose we observe $f(x_1), f(x_2), f(x_3)$. We now visualize the posterior for $f(x)$ at a particular $x=x'$ in function space. The exact distribution for $f(x)$ is given by the above equations. $f(x)$ is Gaussian distributed, with mean 
+这一过程可以为任意 $x$、以及我们已观测到的任意数量的点，给出 $f(x)$ 上的后验。假设我们观测到 $f(x_1), f(x_2), f(x_3)$。我们现在在函数空间中可视化某个特定 $x=x'$ 处 $f(x)$ 的后验。$f(x)$ 的精确分布由上面的方程给出。$f(x)$ 服从高斯分布，均值为
 
 $$m = k(x,x_{1:3}) k(x_{1:3},x_{1:3})^{-1} f(x_{1:3})$$
 
-and variance 
+方差为
 
 $$s^2 = k(x,x) - k(x,x_{1:3})k(x_{1:3},x_{1:3})^{-1}k(x,x_{1:3})$$
 
-In this introductory notebook, we have been considering _noise free_ observations. As we will see, it is easy to include observation noise. If we assume that the data are generated from a latent noise free function $f(x)$ plus iid Gaussian noise 
+在这本入门笔记本中，我们一直考虑*无噪声*（noise free）观测。正如我们将看到的，纳入观测噪声很容易。如果我们假定数据由潜在的无噪声函数 $f(x)$ 加上独立同分布（i.i.d.）高斯噪声
 $\epsilon(x) \sim \mathcal{N}(0,\sigma^2)$
-with variance $\sigma^2$, then our covariance function simply becomes 
-$k(x_i,x_j) \to k(x_i,x_j) + \delta_{ij}\sigma^2$,
-where $\delta_{ij} = 1$ if $i=j$ and $0$ otherwise.
+生成，方差为 $\sigma^2$，那么我们的协方差函数就简单地变成
+$k(x_i,x_j) \to k(x_i,x_j) + \delta_{ij}\sigma^2$，
+其中若 $i=j$ 则 $\delta_{ij} = 1$，否则为 $0$。
 
-We have already started getting some intuition about how we can use a Gaussian process to specify a prior and posterior over solutions, and how the kernel function affects the properties of these solutions. In the following notebooks, we will precisely show how to specify a Gaussian process prior, introduce and derive various kernel functions, and then go through the mechanics of how to automatically learn kernel hyperparameters, and form a Gaussian process posterior to make predictions. While it takes time and practice to get used to concepts such as a "distributions over functions", the actual mechanics of finding the GP predictive equations is actually quite simple --- making it easy to get practice to form an intuitive understanding of these concepts.
+我们已经开始对如何用高斯过程指定解上的先验与后验、以及核函数如何影响这些解的性质，有了一些直觉。在随后的笔记本中，我们将精确说明如何指定高斯过程先验，介绍并推导各种核函数，然后走过如何自动学习核超参数、并形成高斯过程后验以作出预测的机制。虽然习惯“函数上的分布”这类概念需要时间与练习，找到高斯过程预测方程的实际机制其实相当简单——这使得通过练习形成对这些概念的直观理解变得容易。
 
-## Summary
+## 小结
 
-In typical machine learning, we specify a function with some free parameters (such as a neural network and its weights), and we focus on estimating those parameters, which may not be interpretable. With a Gaussian process, we instead reason about distributions over functions directly, which enables us to reason about the high-level properties of the solutions. These properties are controlled by a covariance function (kernel), which often has a few highly interpretable hyperparameters. These hyperparameters include the _length-scale_, which controls how rapidly (how wiggly) the functions are. Another hyperparameter is the amplitude, which controls the vertical scale over which our functions are varying. 
-Representing many different functions that can fit the data, and combining them all together into a predictive distribution, is a distinctive feature of Bayesian methods. Because there is a greater amount of variability between possible solutions far away from the data, our uncertainty intuitively grows as we move from the data. 
+在典型的机器学习中，我们指定一个带有一些自由参数的函数（例如神经网络及其权重），并聚焦于估计那些可能难以解释的参数。有了高斯过程，我们转而直接推理函数上的分布，这使我们能够推理解决的高层性质。这些性质由协方差函数（核）控制，它往往只有少数高度可解释的超参数。这些超参数包括*长度尺度*，它控制函数变化有多快（有多起伏）。另一个超参数是振幅，它控制函数变化的垂直尺度。
+表示许多不同的、能够拟合数据的函数，并把它们全部组合成一个预测分布，是贝叶斯方法（Bayesian method）的一个独特特征。因为远离数据处可能解之间的变化更大，当我们离开数据时，不确定性会直观地增长。
 
 
-A Gaussian process represents a distribution over functions by specifying a multivariate normal (Gaussian) distribution over all possible function values. It is possible to easily manipulate Gaussian distributions to find the distribution of one function value based on the values of any set of other values. In other words, if we observe a set of points, then we can condition on these points and infer a distribution over what the value of the function might look like at any other input. How we model the correlations between these points is determined by the covariance function and is what defines the generalization properties of the Gaussian process. While it takes time to get used to Gaussian processes, they are easy to work with, have many applications, and help us understand and develop other model classes, like neural networks.
+高斯过程通过在所有可能的函数值上指定一个多元正态（高斯）分布，来表示函数上的分布。可以轻松操作高斯分布，以根据任意一组其他值，找到某一个函数值的分布。换句话说，如果我们观测到一组点，就可以以这些点为条件，推断函数在任意其他输入处可能取何值的分布。我们如何对这些点之间的相关建模，由协方差函数决定，而这正是定义高斯过程泛化性质的东西。虽然习惯高斯过程需要时间，它们易于使用，有许多应用，并帮助我们理解与发展其他模型类别，例如神经网络。
 
-## Exercises
+## 练习
 
-1. What is the difference between epistemic uncertainty versus observation uncertainty?
-2. Besides rate of variation and amplitude, what other properties of functions might we want to consider, and what would be real-world examples of functions that have those properties?
-3. The RBF covariance function we considered says that covariances (and correlations) between observations decrease with their distance in the input space (times, spatial locations, etc.). Is this a reasonable assumption? Why or why not?
-4. Is a sum of two Gaussian variables Gaussian? Is a product of two Gaussian variables Gaussian? If (a,b) have a joint Gaussian distribution, is a|b (a given b) Gaussian? Is a Gaussian?
-5. Repeat the exercise where we observe a data point at $f(x_1) = 1.2$, but now suppose we additionally observe $f(x_2) = 1.4$. Let $k(x,x_1) = 0.9$, and $k(x,x_2) = 0.8$. Will we be more or less certain about the value of $f(x)$, than when we had only observed $f(x_1)$? What is the mean and 95\% credible set for our value of $f(x)$ now? 
-6. Do you think increasing our estimate of observation noise would increase or decrease our estimate of the length-scale of the ground truth function?
-7. As we move away from the data, suppose the uncertainty in our predictive distribution increases to a point, then stops increasing. Why might that happen?
+1. 认知不确定性与观测不确定性有何区别？
+2. 除了变化速率与振幅，我们还可能想考虑函数的哪些其他性质，具有这些性质的函数的现实世界例子是什么？
+3. 我们所考虑的 RBF 协方差函数说，观测之间的协方差（以及相关）随它们在输入空间（时间、空间位置等）中的距离而减小。这是一个合理的假定吗？为什么或为什么不？
+4. 两个高斯变量之和是高斯的吗？两个高斯变量之积是高斯的吗？如果 $(a,b)$ 具有联合高斯分布，$a|b$（给定 $b$ 的 $a$）是高斯的吗？$a$ 是高斯的吗？
+5. 重复我们在 $f(x_1) = 1.2$ 处观测到一个数据点的练习，但现在假设我们还观测到 $f(x_2) = 1.4$。令 $k(x,x_1) = 0.9$，且 $k(x,x_2) = 0.8$。与只观测到 $f(x_1)$ 时相比，我们对 $f(x)$ 的值会更确定还是更不确定？现在 $f(x)$ 的均值与 $95\%$ 可信集是什么？
+6. 你认为增大我们对观测噪声的估计，会增大还是减小我们对真实函数长度尺度的估计？
+7. 当我们离开数据时，假设预测分布中的不确定性增大到某一点，然后停止增大。为什么会发生这种情况？
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/12115)
+[讨论](https://d2l.discourse.group/t/12115)
 :end_tab:

@@ -3,23 +3,22 @@
 tab.interact_select('pytorch', 'tensorflow', 'jax')
 ```
 
-# Hyperparameter Optimization API
+# 超参数优化 API（Hyperparameter Optimization API）
 :label:`sec_api_hpo`
 
-Before we dive into the methodology, we will first discuss a basic code
-structure that allows us to efficiently implement various HPO algorithms. In
-general, all HPO algorithms considered here need to implement two decision
-making primitives, *searching* and *scheduling*. First, they need to sample new
-hyperparameter configurations, which often involves some kind of search over the
-configuration space. Second, for each configuration, an HPO algorithm needs to
-schedule its evaluation and decide how many resources to allocate for it. Once
-we start to evaluate a configuration, we will refer to it as a *trial*. We map
-these decisions to two classes, `HPOSearcher` and `HPOScheduler`. On top of that,
-we also provide a `HPOTuner` class that executes the optimization process.
+在深入方法论之前，我们先讨论一种基本代码
+结构，它使我们能够高效实现各种 HPO 算法。一般而言，这里考虑的所有 HPO 算法都需要实现两个决策
+原语：*搜索*（searching）与*调度*（scheduling）。第一，它们需要采样新的
+超参数（hyperparameter）配置，这常常涉及在
+配置空间（configuration space）上的某种搜索。第二，对每个配置，HPO 算法需要
+调度其求值，并决定为它分配多少资源。一旦
+我们开始求值一个配置，我们就称它为一次*试验*（trial）。我们把
+这些决策映射到两个类，`HPOSearcher` 与 `HPOScheduler`。在此之上，
+我们还提供一个 `HPOTuner` 类来执行优化过程。
 
-This concept of scheduler and searcher is also implemented in popular HPO
-libraries, such as Syne Tune :cite:`salinas-automl22`, Ray Tune
-:cite:`liaw-arxiv18` or Optuna :cite:`akiba-sigkdd19`.
+调度器与搜索器这一概念也在流行的 HPO
+库中实现，例如 Syne Tune :cite:`salinas-automl22`、Ray Tune
+:cite:`liaw-arxiv18` 或 Optuna :cite:`akiba-sigkdd19`。
 
 ```{.python .input #hyperopt-api-hyperparameter-optimization-api  n=2}
 %%tab pytorch
@@ -56,17 +55,17 @@ import time
 from scipy import stats
 ```
 
-## Searcher
+## 搜索器（Searcher）
 
-Below we define a base class for searchers, which provides a new candidate
-configuration through the `sample_configuration` function. A simple way to
-implement this function would be to sample configurations uniformly at random,
-as we did for random search in :numref:`sec_what_is_hpo`. More sophisticated
-algorithms, such as Bayesian optimization, will make these
-decisions based on the performance of previous trials. As a result, these
-algorithms are able to sample more promising candidates over time. We add the
-`update` function in order to update the history of previous trials, which can
-then be exploited to improve our sampling distribution.
+下面我们定义搜索器的基类，它通过
+`sample_configuration` 函数提供一个新的候选
+配置。实现该函数的一种简单方式，是均匀随机地采样配置，
+正如我们在 :numref:`sec_what_is_hpo` 中对随机搜索（random search）所做的那样。更复杂的
+算法，例如贝叶斯优化（Bayesian optimization），将根据先前试验的性能作出这些
+决策。因此，这些
+算法能够随时间采样更有希望的候选。我们加入
+`update` 函数，以便更新先前试验的历史，随后可以
+利用它来改进我们的采样分布。
 
 ```{.python .input #hyperopt-api-searcher-1  n=3}
 %%tab pytorch, tensorflow, jax
@@ -78,10 +77,9 @@ class HPOSearcher(d2l.HyperParameters):  #@save
         pass
 ```
 
-The following code shows how to implement our random search optimizer from the
-previous section in this API. As a slight extension, we allow the user to
-prescribe the first configuration to be evaluated via `initial_config`, while
-subsequent ones are drawn at random.
+下面的代码展示如何在这一 API 中实现上一节的随机搜索优化器。作为一点扩展，我们允许用户
+通过 `initial_config` 指定第一个要评估的配置，而
+随后的配置则随机抽取。
 
 ```{.python .input #hyperopt-api-searcher-2  n=4}
 %%tab pytorch, tensorflow, jax
@@ -101,16 +99,15 @@ class RandomSearcher(HPOSearcher):  #@save
         return result
 ```
 
-## Scheduler
+## 调度器（Scheduler）
 
-Beyond sampling configurations for new trials, we also need to decide when and
-for how long to run a trial. In practice, all these decisions are done by the
-`HPOScheduler`, which delegates the choice of new configurations to a
-`HPOSearcher`. The `suggest` method is called whenever some resource for training
-becomes available. Apart from invoking `sample_configuration` of a searcher, it
-may also decide upon parameters like `max_epochs` (i.e., how long to train the
-model for). The `update` method is called whenever a trial returns a new
-observation.
+除了为新试验采样配置之外，我们还需要决定何时以及
+运行一次试验多久。在实践中，所有这些决策都由
+`HPOScheduler` 作出，它把新配置的选择委托给
+`HPOSearcher`。每当有训练资源
+可用时，就会调用 `suggest` 方法。除了调用搜索器的 `sample_configuration` 之外，它
+还可以决定诸如 `max_epochs` 这样的参数（即模型训练多久）。每当一次试验返回新的
+观测时，就会调用 `update` 方法。
 
 ```{.python .input #hyperopt-api-scheduler-1  n=5}
 %%tab pytorch, tensorflow, jax
@@ -122,9 +119,9 @@ class HPOScheduler(d2l.HyperParameters):  #@save
         raise NotImplementedError
 ```
 
-To implement random search, but also other HPO algorithms, we only need a basic
-scheduler that schedules a new configuration every time new resources become
-available.
+要实现随机搜索，以及其他 HPO 算法，我们只需要一个基本
+调度器，它在每次有新资源
+可用时调度一个新配置。
 
 ```{.python .input #hyperopt-api-scheduler-2  n=6}
 %%tab pytorch, tensorflow, jax
@@ -139,13 +136,13 @@ class BasicScheduler(HPOScheduler):  #@save
         self.searcher.update(config, error, additional_info=info)
 ```
 
-## Tuner
+## 调优器（Tuner）
 
-Finally, we need a component that runs the scheduler/searcher and does some
-book-keeping of the results. The following code implements a sequential
-execution of the HPO trials that evaluates one training job after the next and
-will serve as a basic example. We will later use *Syne Tune* for more scalable
-distributed HPO cases.
+最后，我们需要一个组件来运行调度器/搜索器，并对
+结果做一些簿记。下面的代码实现 HPO 试验的顺序
+执行，一次评估一个训练作业，
+并将作为一个基本例子。我们稍后将使用 *Syne Tune* 处理更可扩展的
+分布式 HPO 情形。
 
 ```{.python .input #hyperopt-api-tuner  n=7}
 %%tab pytorch
@@ -216,17 +213,16 @@ class HPOTuner(d2l.HyperParameters):  #@save
             print(f"    error = {error:.4f}, runtime = {runtime:.1f} s")
 ```
 
-## Bookkeeping the Performance of HPO Algorithms
+## 对 HPO 算法性能做簿记（Bookkeeping the Performance of HPO Algorithms）
 
-With any HPO algorithm, we are mostly interested in the best performing
-configuration (called *incumbent*) and its validation error after a given 
-wall-clock time. This is why we track `runtime` per iteration, which includes
-both the time to run an evaluation (call of `objective`) and the time to
-make a decision (call of `scheduler.suggest`). In the sequel, we will plot
-`cumulative_runtime` against `incumbent_trajectory` in  order to visualize the
-*any-time performance* of the HPO algorithm defined in  terms of `scheduler`
-(and `searcher`). This allows us to quantify not only how well the configuration
-found by an optimizer works, but also how quickly an optimizer is able to find it.
+对任何 HPO 算法，我们最感兴趣的是给定
+墙钟时间（wall-clock time）之后表现最好的
+配置（称为*当前最优配置*（incumbent））及其验证误差。这就是为什么我们按迭代跟踪 `runtime`，它包括
+运行一次求值的时间（调用 `objective`）以及
+作出决策的时间（调用 `scheduler.suggest`）。随后，我们将绘制
+`cumulative_runtime` 对 `incumbent_trajectory`，以可视化由 `scheduler`
+（以及 `searcher`）定义的 HPO 算法的*任意时刻性能*（any-time performance）。这使我们不仅能量化优化器找到的配置
+工作得有多好，还能量化优化器找到它有多快。
 
 ```{.python .input #hyperopt-api-bookkeeping-the-performance-of-hpo-algorithms  n=8}
 %%tab pytorch, tensorflow, jax
@@ -245,12 +241,12 @@ def bookkeeping(self, config: dict, error: float, runtime: float):
     self.cumulative_runtime.append(self.current_runtime)
 ```
 
-## Example: Optimizing the Hyperparameters of a Convolutional Neural Network
+## 例子：优化卷积神经网络的超参数（Example: Optimizing the Hyperparameters of a Convolutional Neural Network）
 
-We now use our new implementation of random search to optimize the
-*batch size* and *learning rate* of the `LeNet` convolutional neural network
-from :numref:`sec_lenet`. We begin by defining the objective function, which
-will once more be validation error.
+我们现在用新的随机搜索实现，来优化
+:numref:`sec_lenet` 中 `LeNet` 卷积神经网络（convolutional neural network）的
+*批量大小*（batch size）与*学习率*（learning rate）。我们先定义目标函数，它
+将再次是验证误差。
 
 ```{.python .input #hyperopt-api-example-optimizing-the-hyperparameters-of-a-convolutional-neural-network-1  n=9}
 %%tab pytorch
@@ -286,9 +282,9 @@ def hpo_objective_lenet(learning_rate, batch_size, max_epochs=10):  #@save
     return validation_error
 ```
 
-We also need to define the configuration space. The first configuration to
-be evaluated is a common default for SGD, a learning rate of 0.1 and
-minibatches of 128.
+我们还需要定义配置空间。第一个要
+评估的配置是 SGD 的一个常见默认值，学习率为 0.1，
+小批量（minibatch）为 128。
 
 ```{.python .input #hyperopt-api-example-optimizing-the-hyperparameters-of-a-convolutional-neural-network-2  n=10}
 config_space = {
@@ -301,7 +297,7 @@ initial_config = {
 }
 ```
 
-Now we can start our random search:
+现在我们可以开始随机搜索：
 
 ```{.python .input #hyperopt-api-example-optimizing-the-hyperparameters-of-a-convolutional-neural-network-3}
 searcher = RandomSearcher(config_space, initial_config=initial_config)
@@ -310,8 +306,8 @@ tuner = HPOTuner(scheduler=scheduler, objective=hpo_objective_lenet)
 tuner.run(number_of_trials=5)
 ```
 
-Below we plot the optimization trajectory of the incumbent to get the any-time
-performance of random search:
+下面我们绘制当前最优配置的优化轨迹，以得到随机搜索的任意时刻
+性能：
 
 ```{.python .input #hyperopt-api-example-optimizing-the-hyperparameters-of-a-convolutional-neural-network-4  n=11}
 board = d2l.ProgressBoard(xlabel="time", ylabel="error")
@@ -322,95 +318,94 @@ for time_stamp, error in zip(
 board.show()
 ```
 
-## Comparing HPO Algorithms
+## 比较 HPO 算法（Comparing HPO Algorithms）
 
-Just as with training algorithms or model architectures, it is important to
-understand how to best compare different HPO algorithms. Each HPO run depends
-on two major sources of randomness: the random effects of the training process,
-such as random weight initialization or mini-batch ordering, and the intrinsic
-randomness of the HPO algorithm itself, such as the random sampling of random
-search. Hence, when comparing different algorithms, it is crucial to run each
-experiment several times and report statistics, such as mean or median, across
-a population of multiple repetitions of an algorithm based on different seeds
-of the random number generator.
+正如训练算法或模型架构一样，理解如何最好地比较不同 HPO 算法很重要。每次 HPO 运行依赖于
+两个主要随机性来源：训练过程的随机效应，
+例如随机权重初始化或小批量顺序，以及 HPO 算法本身的内在
+随机性，例如随机
+搜索的随机采样。因此，在比较不同算法时，关键是把每个
+实验运行若干次，并报告统计量，例如基于随机数发生器不同种子（seed）的算法多次重复
+总体上的均值或中位数。
 
-To illustrate this, we compare random search (see :numref:`sec_rs`) and Bayesian
-optimization :cite:`snoek-nips12` on tuning the hyperparameters of a feed-forward
-neural network. Each algorithm was evaluated
-$50$ times with a different random seed. The solid line indicates the average
-performance of the incumbent across these $50$ repetitions and the dashed line
-the standard deviation. We can see that random search and Bayesian optimization
-perform roughly the same up to ~1000 seconds, but Bayesian optimization can
-make use of the past observation to identify better configurations and thus
-quickly outperforms random search afterwards.
+为说明这一点，我们比较随机搜索（见 :numref:`sec_rs`）与贝叶斯
+优化 :cite:`snoek-nips12`，用于调一个前馈
+神经网络的超参数。每个算法用不同的随机种子
+评估了
+$50$ 次。实线表示这 $50$ 次重复上当前最优配置的平均
+性能，虚线
+表示标准差。我们可以看到，随机搜索与贝叶斯优化
+在大约 1000 秒之前表现大致相同，但贝叶斯优化可以
+利用过去的观测来识别更好的配置，因此
+此后迅速超过随机搜索。
 
 
-![Example any-time performance plot to compare two algorithms A and B.](../img/example_anytime_performance.svg)
+![用于比较两种算法 A 与 B 的示例任意时刻性能图。](../img/example_anytime_performance.svg)
 :label:`fig_example_anytime_performance`
 
-## Summary
+## 小结
 
-This section laid out a simple, yet flexible interface to implement various HPO
-algorithms that we will look at in this chapter. Similar interfaces can be found
-in popular open-source HPO frameworks. We also looked at how we can compare HPO
-algorithms, and potential pitfalls one needs to be aware of. 
+本节给出了一个简单而灵活的接口，用于实现本章将考察的各种 HPO
+算法。类似接口可以在
+流行的开源 HPO 框架中找到。我们还考察了如何比较 HPO
+算法，以及需要留意的潜在陷阱。
 
-## Exercises
+## 练习
 
-1. The goal of this exercise is to implement the objective function for a slightly more challenging HPO problem, and to run more realistic experiments. We will use the two hidden layer MLP `DropoutMLP` implemented in :numref:`sec_dropout`.
-    1. Code up the objective function, which should depend on all hyperparameters of the model and `batch_size`. Use `max_epochs=50`. GPUs do not help here, so `num_gpus=0`. Hint: Modify `hpo_objective_lenet`.
-    2. Choose a sensible search space, where `num_hiddens_1`, `num_hiddens_2` are integers in $[8, 1024]$, and dropout values lie in $[0, 0.95]$, while `batch_size` lies in $[16, 384]$. Provide code for `config_space`, using sensible distributions from `scipy.stats`.
-    3. Run random search on this example with `number_of_trials=20` and plot the results. Make sure to first evaluate the default configuration of :numref:`sec_dropout`, which is `initial_config = {'num_hiddens_1': 256, 'num_hiddens_2': 256, 'dropout_1': 0.5, 'dropout_2': 0.5, 'lr': 0.1, 'batch_size': 256}`.
-2. In this exercise, you will implement a new searcher (subclass of `HPOSearcher`) which makes decisions based on past data. It depends on parameters `probab_local`, `num_init_random`. Its `sample_configuration` method works as follows. For the first `num_init_random` calls, do the same as `RandomSearcher.sample_configuration`. Otherwise, with probability `1 - probab_local`, do the same as `RandomSearcher.sample_configuration`. Otherwise, pick the configuration which attained the smallest validation error so far, select one of its hyperparameters at random, and sample its value randomly like in `RandomSearcher.sample_configuration`, but leave all other values the same. Return this configuration, which is identical to the best configuration so far, except in this one hyperparameter.
-    1. Code up this new `LocalSearcher`. Hint: Your searcher requires `config_space` as argument at construction. Feel free to use a member of type `RandomSearcher`. You will also have to implement the `update` method.
-    2. Re-run the experiment from the previous exercise, but using your new searcher instead of `RandomSearcher`. Experiment with different values for `probab_local`, `num_init_random`. However, note that a proper comparison between different HPO methods requires repeating experiments several times, and ideally considering a number of benchmark tasks.
-3. `HPOTuner` passes a configuration to `objective` and receives a single validation error once training has finished. Consider the *median stopping rule*: stop a trial after epoch $r$ if its validation error at epoch $r$ is larger than the median of the errors that earlier trials had at epoch $r$.
-    1. Which decisions in this rule belong to the searcher and which to the scheduler?
-    2. Explain why the rule cannot be implemented with `HPOTuner`, `HPOScheduler` and `hpo_objective_lenet` as written. List the changes to the interface that would make it possible: what the objective must report and when, which method of the scheduler the tuner must call and when, and how the tuner learns that a trial is to be stopped.
-    3. A stopped trial never reports an error at `max_epochs`. Should `bookkeeping` allow such a trial to become the incumbent? Sketch two learning curves for which the answer matters.
-4. `HPOTuner` records the runtime of every trial in `tuner.records`. Run the LeNet example for 10 trials with `functools.partial(hpo_objective_lenet, max_epochs=3)` as the objective.
-    1. Plot the runtime of each trial against its batch size $B$, fit $\textrm{runtime} \approx a + b/B$ by least squares, and report $a$ and $b$. Which parts of a trial do the two terms account for? Why can the first trial be an outlier?
-    2. :numref:`fig_example_anytime_performance` measures cost in wall-clock time rather than in number of trials. Suppose two searchers find configurations of the same quality, but one of them prefers small batch sizes. How do their any-time curves differ? When is wall-clock time the better measure of cost for comparing searchers, and when is the number of trials?
-5. The section asks for repeated runs with different random seeds before HPO algorithms are compared. To keep the runs short, use `functools.partial(hpo_objective_lenet, max_epochs=3)` as the objective.
-    1. Run random search with `HPOTuner` three times for 5 trials each, seeding NumPy's global random number generator, which `scipy.stats` uses for sampling, differently each time. The three runs record their incumbent errors at different values of `cumulative_runtime`. Write a function that evaluates each `incumbent_trajectory` as a step function on a common grid of times and returns the mean and the standard deviation across runs, and plot both as in :numref:`fig_example_anytime_performance`.
-    2. The spread across runs has two sources: the configurations that the searcher samples and the randomness of training. Design an experiment with the same code that measures the second source alone, run it, and report which of the two sources dominates the spread of the final incumbent error.
-    3. Let $\sigma$ be the standard deviation of the final incumbent error that you measured. How many runs per algorithm are needed before a difference of 0.005 between the mean final errors of two algorithms is twice the standard error of that difference?
+1. 本练习的目标是为一个稍难的 HPO 问题实现目标函数，并运行更现实的实验。我们将使用 :numref:`sec_dropout` 中实现的两隐藏层 MLP `DropoutMLP`。
+    1. 编写目标函数，它应当依赖于模型的全部超参数以及 `batch_size`。使用 `max_epochs=50`。GPU 在这里没有帮助，因此 `num_gpus=0`。提示：修改 `hpo_objective_lenet`。
+    2. 选择一个合理的搜索空间，其中 `num_hiddens_1`、`num_hiddens_2` 是 $[8, 1024]$ 中的整数，暂退法取值落在 $[0, 0.95]$，而 `batch_size` 落在 $[16, 384]$。用 `scipy.stats` 中合理的分布提供 `config_space` 的代码。
+    3. 在该例子上以 `number_of_trials=20` 运行随机搜索并绘制结果。务必先评估 :numref:`sec_dropout` 的默认配置，即 `initial_config = {'num_hiddens_1': 256, 'num_hiddens_2': 256, 'dropout_1': 0.5, 'dropout_2': 0.5, 'lr': 0.1, 'batch_size': 256}`。
+2. 在本练习中，你将实现一个新的搜索器（`HPOSearcher` 的子类），它根据过去的数据作出决策。它依赖于参数 `probab_local`、`num_init_random`。其 `sample_configuration` 方法工作如下。对前 `num_init_random` 次调用，做与 `RandomSearcher.sample_configuration` 相同的事。否则，以概率 `1 - probab_local`，做与 `RandomSearcher.sample_configuration` 相同的事。否则，挑选迄今达到最小验证误差的配置，随机选择它的一个超参数，并像 `RandomSearcher.sample_configuration` 那样随机采样其值，但保持所有其他值不变。返回这个配置，它与迄今最佳配置相同，只在这一个超参数上不同。
+    1. 编写这个新的 `LocalSearcher`。提示：你的搜索器在构造时需要 `config_space` 作为参数。你可以自由使用类型为 `RandomSearcher` 的成员。你还将必须实现 `update` 方法。
+    2. 重跑上一练习的实验，但使用你的新搜索器而不是 `RandomSearcher`。试验 `probab_local`、`num_init_random` 的不同取值。然而请注意，不同 HPO 方法之间的恰当比较需要把实验重复若干次，并且理想情况下考虑若干基准任务。
+3. `HPOTuner` 把一个配置传给 `objective`，并在训练结束后收到单个验证误差。考虑*中位数停止规则*（median stopping rule）：如果一次试验在第 $r$ 轮的验证误差大于更早试验在第 $r$ 轮误差的中位数，就在第 $r$ 轮之后停止该试验。
+    1. 该规则中哪些决策属于搜索器，哪些属于调度器？
+    2. 解释为什么该规则不能用现有写法的 `HPOTuner`、`HPOScheduler` 与 `hpo_objective_lenet` 实现。列出使它成为可能所需的接口改动：目标必须报告什么以及何时报告，调优器必须调用调度器的哪个方法以及何时调用，以及调优器如何得知一次试验将被停止。
+    3. 被停止的试验从不在 `max_epochs` 报告误差。`bookkeeping` 是否应当允许这样的试验成为当前最优配置？画出两条使答案要紧的学习曲线。
+4. `HPOTuner` 在 `tuner.records` 中记录每次试验的运行时间。以 `functools.partial(hpo_objective_lenet, max_epochs=3)` 作为目标，把 LeNet 例子运行 10 次试验。
+    1. 绘制每次试验的运行时间对其批量大小 $B$，用最小二乘拟合 $\textrm{runtime} \approx a + b/B$，并报告 $a$ 与 $b$。这两项分别对应一次试验的哪些部分？为什么第一次试验可能是离群点？
+    2. :numref:`fig_example_anytime_performance` 用墙钟时间而不是试验次数度量代价。假设两个搜索器找到质量相同的配置，但其中一个偏好小批量大小。它们的任意时刻曲线如何不同？何时墙钟时间是比较搜索器代价的更好度量，何时是试验次数？
+5. 本节要求在比较 HPO 算法之前，用不同随机种子重复运行。为使运行保持简短，使用 `functools.partial(hpo_objective_lenet, max_epochs=3)` 作为目标。
+    1. 用 `HPOTuner` 把随机搜索运行三次，每次 5 次试验，每次以不同方式为 NumPy 的全局随机数发生器设定种子，`scipy.stats` 用它来采样。三次运行在不同的 `cumulative_runtime` 值上记录其当前最优误差。写一个函数，把每条 `incumbent_trajectory` 作为阶跃函数在公共时间网格上求值，并返回跨运行的均值与标准差，并像 :numref:`fig_example_anytime_performance` 那样把二者都画出来。
+    2. 跨运行的散布有两个来源：搜索器采样的配置，以及训练的随机性。用同一代码设计一个只度量第二个来源的实验，运行它，并报告这两个来源中哪一个主导最终当前最优误差的散布。
+    3. 令 $\sigma$ 为你测得的最终当前最优误差的标准差。在两种算法的平均最终误差之差 0.005 达到该差的标准误的两倍之前，每种算法需要多少次运行？
 
 
 :begin_tab:`pytorch`
-[Discussions](https://d2l.discourse.group/t/12092)
+[讨论](https://d2l.discourse.group/t/12092)
 :end_tab:
 
 :begin_tab:`tensorflow`
-[Discussions](https://d2l.discourse.group/t/12092)
+[讨论](https://d2l.discourse.group/t/12092)
 :end_tab:
 
 :begin_tab:`jax`
-[Discussions](https://d2l.discourse.group/t/12092)
+[讨论](https://d2l.discourse.group/t/12092)
 :end_tab:
 
 <!-- slides -->
 
-::: {.slide title="The HPO API Pattern"}
-HPO algorithms have a common structure. The next two decks
-will swap out pieces (parallel scheduling, multi-fidelity).
-This deck factors out the common skeleton:
+::: {.slide title="HPO API 模式（The HPO API Pattern）"}
+HPO 算法有共同结构。接下来的两套幻灯片
+将替换部件（并行调度、多保真度）。
+这套幻灯片抽出共同骨架：
 
-- **Searcher** — proposes the next configuration. Random,
-  Bayesian, evolutionary, …
-- **Scheduler** — decides which trials to run, when to
-  stop them, how to allocate compute. Async, Hyperband,
-  ASHA, …
-- **Tuner** — runs the loop: ask searcher, ask scheduler,
-  evaluate, log.
+- **搜索器** — 提出下一个配置。随机、
+  贝叶斯、进化，……
+- **调度器** — 决定运行哪些试验、何时
+  停止它们、如何分配计算。异步、Hyperband、
+  ASHA，……
+- **调优器** — 运行循环：询问搜索器，询问调度器，
+  求值，记录。
 
-Same shape every modern HPO library uses (Optuna,
-SyneTune, Vizier, Ray Tune).
+每个现代 HPO 库都使用同样的形状（Optuna、
+SyneTune、Vizier、Ray Tune）。
 
 @hyperopt-api-hyperparameter-optimization-api
 :::
 
-::: {.slide title="Searcher base class and a concrete RandomSearcher"}
+::: {.slide title="搜索器基类与一个具体的 RandomSearcher（Searcher base class and a concrete RandomSearcher）"}
 @hyperopt-api-searcher-1
 
 . . .
@@ -418,33 +413,32 @@ SyneTune, Vizier, Ray Tune).
 @hyperopt-api-searcher-2
 :::
 
-::: {.slide title="Scheduler base class"}
+::: {.slide title="调度器基类（Scheduler base class）"}
 @hyperopt-api-scheduler-1
 
 . . .
 
-Concrete sequential / FIFO scheduler:
+具体的顺序 / FIFO 调度器：
 
 @hyperopt-api-scheduler-2
 :::
 
-::: {.slide title="Tuner"}
-Combines searcher + scheduler + objective into a single
-loop:
+::: {.slide title="调优器（Tuner）"}
+把搜索器 + 调度器 + 目标组合成一个
+循环：
 
 @hyperopt-api-tuner
 :::
 
-::: {.slide title="Bookkeeping"}
-Track wall-clock time and best-seen objective so we can
-plot any-time performance later:
+::: {.slide title="簿记（Bookkeeping）"}
+跟踪墙钟时间与迄今见过的最佳目标，以便我们稍后
+绘制任意时刻性能：
 
 @hyperopt-api-bookkeeping-the-performance-of-hpo-algorithms
 :::
 
-::: {.slide title="Tuning a CNN"}
-Run the abstraction on a real model — a small CNN on
-Fashion-MNIST. Search over learning rate and batch size:
+::: {.slide title="调一个 CNN（Tuning a CNN）"}
+在真实模型上运行该抽象——Fashion-MNIST 上的一个小 CNN。搜索学习率与批量大小：
 
 @hyperopt-api-example-optimizing-the-hyperparameters-of-a-convolutional-neural-network-1
 
@@ -453,45 +447,44 @@ Fashion-MNIST. Search over learning rate and batch size:
 @hyperopt-api-example-optimizing-the-hyperparameters-of-a-convolutional-neural-network-2
 :::
 
-::: {.slide title="Run: five random-search trials"}
-Plug the random searcher into the basic scheduler and let the tuner
-run five trials of the LeNet objective:
+::: {.slide title="运行：五次随机搜索试验（Run: five random-search trials）"}
+把随机搜索器插入基本调度器，并让调优器
+运行 LeNet 目标的五次试验：
 
 @-hyperopt-api-example-optimizing-the-hyperparameters-of-a-convolutional-neural-network-3
 
-The next slide shows what the run prints: each trial's sampled
-configuration, its validation error and its runtime.
+下一张幻灯片展示该运行打印的内容：每次试验采样的
+配置、其验证误差及其运行时间。
 :::
 
-::: {.slide title="Run (cont.): the trial log"}
+::: {.slide title="运行（续）：试验日志（Run (cont.): the trial log）"}
 ::: {.cols .vc}
 ::: {.col}
 @!hyperopt-api-example-optimizing-the-hyperparameters-of-a-convolutional-neural-network-3
 :::
 
 ::: {.col .narrow}
-- The plot shows the training curves of the **last** trial.
-- The log lists each trial's sampled configuration, its validation error and its runtime.
+- 图显示**最后一次**试验的训练曲线。
+- 日志列出每次试验采样的配置、其验证误差及其运行时间。
 :::
 :::
 :::
 
-::: {.slide title="Results: the incumbent curve"}
-The incumbent curve reports the best validation error found so far
-as the tuner spends more wall-clock time. Downward steps mean a new
-configuration beat the previous best; flat regions mean the search
-is still evaluating but has not improved the incumbent.
+::: {.slide title="结果：当前最优曲线（Results: the incumbent curve）"}
+当前最优曲线报告随着调优器花费更多墙钟时间，迄今找到的最佳验证误差。向下的台阶意味着一个新
+配置击败了先前的最佳者；平坦区域意味着搜索
+仍在求值，但尚未改进当前最优配置。
 
 @hyperopt-api-example-optimizing-the-hyperparameters-of-a-convolutional-neural-network-4
 :::
 
-::: {.slide title="Recap"}
-- HPO library skeleton: searcher + scheduler + tuner.
-- The next decks plug in:
-  - **Async random search** — parallel workers without
-    waiting.
-  - **Successive halving / ASHA** — early-stopping bad
-    trials based on partial training curves.
-- Compare algorithms on **any-time performance** plots:
-  best-seen-vs-wall-clock-time, not just final accuracy.
+::: {.slide title="回顾（Recap）"}
+- HPO 库骨架：搜索器 + 调度器 + 调优器。
+- 接下来的幻灯片接入：
+  - **异步随机搜索** — 并行工作进程无需
+    等待。
+  - **逐次减半 / ASHA** — 根据部分训练曲线
+    早停糟糕试验。
+- 在**任意时刻性能**图上比较算法：
+  迄今最佳对墙钟时间，而不仅仅是最终准确率。
 :::

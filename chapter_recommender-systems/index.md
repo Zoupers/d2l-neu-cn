@@ -1,40 +1,37 @@
-# Recommender Systems
+# 推荐系统（Recommender Systems）
 :label:`chap_recsys`
 
 
-**Shuai Zhang** (*Amazon*), **Aston Zhang** (*Amazon*), and **Yi Tay** (*Google*)
+**Shuai Zhang**（*Amazon*），**Aston Zhang**（*Amazon*），以及 **Yi Tay**（*Google*）
 
-A catalog may contain millions of items, while any one user will inspect only a
-small fraction of them. A recommender system uses the interactions that have
-been observed---ratings, clicks, purchases, or viewing histories---to score or
-rank the remaining candidates for that user. Unlike search, which begins with
-an explicit query, recommendation must infer a useful ranking from partial and
-selectively observed behavior.
+一个目录可能包含数百万个物品，而任何一个用户只会查看其中很小一部分。
+推荐系统（recommender system）利用已经观测到的交互——评分、点击、购买或观看历史——
+为该用户给其余候选打分或排序。与从显式查询开始的搜索不同，
+推荐必须从部分且被选择性观测的行为中推断出有用的排序。
 
-This setting creates two recurring difficulties. First, an unobserved
-user--item pair is not an observed dislike: the user may never have encountered
-the item. Second, the evaluation protocol determines the question being asked.
-A random interaction split measures a warm-start interpolation problem, whereas
-a chronological split asks whether past behavior predicts a later choice.
+这一设定带来两个反复出现的困难。第一，一对未被观测的用户–物品
+并不是一次被观测到的不喜欢：用户可能从未遇到过该物品。
+第二，评估协议决定了所问的问题。
+随机交互划分度量的是暖启动（warm-start）插值问题，而
+按时间顺序的划分则询问过去行为能否预测稍后的选择。
 
-The chapter develops three families of tasks. Rating models predict explicit
-scores; ranking models learn from implicit interactions; and feature-rich
-models predict events such as clicks from user, item, and contextual fields.
-The progression from matrix factorization to AutoRec, NeuMF, Caser,
-factorization machines, and DeepFM shows how the input data and objective---not
-the presence of a neural network alone---determine what a model can learn.
+本章展开三类任务。评分模型预测显式分数；排序模型从隐式交互中学习；
+特征丰富的模型则从用户、物品与上下文字段预测点击等事件。
+从矩阵分解（matrix factorization）到 AutoRec、NeuMF、Caser、
+因子分解机（factorization machine）与 DeepFM 的推进表明：
+决定一个模型能学到什么的，是输入数据与目标——
+而不仅仅是是否出现了神经网络（neural network）。
 
-The models can be compared by the evidence supplied to them and the question
-used for evaluation:
+这些模型可以按供给它们的证据、以及用于评估的问题来比较：
 
-| Model | Input | Training objective | Assumption about unobserved pairs | Evaluation used here |
+| 模型 | 输入 | 训练目标 | 对未观测对的假定 | 此处使用的评估 |
 |:--|:--|:--|:--|:--|
-| MF | Explicit ratings | Masked squared error | Omitted from the loss | RMSE on a random warm-start holdout |
-| AutoRec | Partially observed rating vectors | Masked reconstruction error | Omitted from the loss | RMSE on the same holdout |
-| NeuMF | User, observed item, sampled item | BPR pairwise loss | Sampled unobserved items act as comparisons | Hit rate and AUC on a chronological holdout |
-| Caser | Ordered recent items and user ID | BPR pairwise loss | Same sampling assumption as NeuMF | Next-item ranking after chronological holdout |
-| FM | Categorical impression fields | Binary log loss | Every row is an observed impression with a click label | Held-out log loss |
-| DeepFM | The same impression fields | Binary log loss | The same labeled-impression assumption as FM | Held-out log loss |
+| MF | 显式评分 | 掩码平方误差 | 从损失中省略 | 随机暖启动留出集上的 RMSE |
+| AutoRec | 部分观测的评分向量 | 掩码重建误差 | 从损失中省略 | 同一留出集上的 RMSE |
+| NeuMF | 用户、已观测物品、采样物品 | BPR 成对损失 | 采样的未观测物品充当比较 | 按时间留出集上的命中率与 AUC |
+| Caser | 有序的近期物品与用户 ID | BPR 成对损失 | 与 NeuMF 相同的采样假定 | 按时间留出后的下一项排序 |
+| FM | 类别型展示字段 | 二元对数损失 | 每一行都是带点击标签的已观测展示 | 留出对数损失 |
+| DeepFM | 相同的展示字段 | 二元对数损失 | 与 FM 相同的带标签展示假定 | 留出对数损失 |
 
 ```toc
 :maxdepth: 2

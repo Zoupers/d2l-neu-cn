@@ -1,39 +1,13 @@
-# Training Budgets beyond the Compute Optimum
+# 超过计算最优点的训练预算（Training Budgets beyond the Compute Optimum）
 :label:`sec_lm_budgets`
 
-Every section of this chapter has taken two numbers for granted. The
-reference model has 138 million parameters, and it was trained on 3.15
-billion tokens. We never asked where the two numbers came from, or whether a
-model of half the size that reads twice the tokens, at the same expense,
-would have served us better.
+本章每一节都把两个数当作理所当然。参考模型有 1.38 亿个参数（parameter），并且它是在 31.5 亿个词元（token）上训练的。我们从未问过这两个数从何而来，也从未问过：一个大小减半、却读两倍词元、花费相同的模型，是否会对我们更好。
 
-:numref:`sec_scaling-laws` gave a rule for this choice. The loss of a
-language model falls as a power law in its parameters and in its training
-tokens, and for a fixed amount of training compute the lowest loss is
-reached with roughly twenty tokens per parameter. The same section noted
-that the small models which people release and run were trained on
-hundreds or thousands of tokens per parameter, and it gave the reason in a
-sentence. A model is paid for twice, once when it is trained and again for
-every token that it generates, and the rule counts the first bill only.
-The second bill grows with the size of the model and with the number of
-tokens that its users will ask for. When that number is large, a smaller
-model that was trained for longer reaches the same loss at a lower total
-cost.
+:numref:`sec_scaling-laws` 为这一选择给出了一条规则。一个语言模型（language model）的损失（loss），随其参数及其训练词元按幂律（power law）下降；而对固定数量的训练计算（training compute），最低损失大约在每个参数二十个词元处达到。同一节指出，人们发布并运行的小模型，是在每个参数数百或数千个词元上训练的，并用一句话给出了原因。一个模型被支付两次：一次在它被训练时，再一次为它生成的每一个词元；而这条规则只计入第一张账单。第二张账单随模型的大小、以及其用户将索取的词元数而增长。当那个数很大时，一个训练得更久的更小模型，以更低的总成本达到同样的损失。
 
-How much smaller should the model be, and how far can the answer be
-trusted? Both questions were left open. In this section we write the two
-bills into one objective and solve it. That is the easy part, and it takes
-one line of calculus.
+模型应当小多少，这个答案又能被信任到什么程度？两个问题都被留下未决。本节我们把两张账单写进一个目标并求解它。那是容易的部分，它只需要一行微积分（calculus）。
 
-The answer is only as good as three things that enter it, and the rest of
-the section examines them in turn. A generated token does not cost what a
-count of arithmetic operations suggests, so we measure its cost on a GPU.
-Training for longer needs more text, and text that is read again is worth
-less each time. And the law has constants, which belong to the corpus and
-the tokenizer on which they were fitted. We have twelve finished runs from
-:numref:`subsec_lm_ref_ladder`, so we fit the law to them and ask how much
-twelve runs can tell us. It turns out to be less than one would hope, and
-knowing how much less is the most useful result of the section.
+这个答案只与进入它的三件事一样好，本节其余部分依次考察它们。一个生成的词元并不花费算术运算计数所暗示的那么多，因此我们在一块 GPU 上测量它的成本。训练更久需要更多文本，而被再次阅读的文本每次都更不值钱。并且这条定律有常数，它们属于拟合它们的语料（corpus）和分词器（tokenizer）。我们有来自 :numref:`subsec_lm_ref_ladder` 的十二次完毕运行，因此我们把定律拟合到它们，并问十二次运行能告诉我们多少。结果比人们所希望的更少，而知道少了多少，是本节最有用的结果。
 
 ```{.python .input #budgets-imports}
 %%tab pytorch
@@ -51,33 +25,19 @@ import pandas as pd
 from scipy import optimize, special
 ```
 
-## The Compute-Optimal Rule and Released Models
+## 计算最优规则与已发布模型（The Compute-Optimal Rule and Released Models）
 
-Let us begin with the rule and with our own model.
-:numref:`sec_scaling-laws` wrote the validation loss of a model with $N$
-parameters that was trained on $D$ tokens as
+让我们从这条规则、以及我们自己的模型开始。
+:numref:`sec_scaling-laws` 把一个有 $N$ 个参数、在 $D$ 个词元上训练的模型的验证损失（validation loss）写成
 
 $$
 \mathcal{L}(N, D) = L_\infty + \frac{A}{N^\alpha} + \frac{B}{D^\beta}.
 $$
 :eqlabel:`eq_lm_bud_law`
 
-The first term is a floor that no model reaches. The second is what a model
-loses for being of finite size, and the third is what it loses for having
-read a finite amount of text. The form is due to
-:citet:`hoffmann2022training` and is called the Chinchilla law, after the
-model that they trained by it. Training costs about $6N$ floating-point
-operations (FLOPs) per token, so a budget of $C$ FLOPs admits every pair
-with $6ND = C$, and :numref:`sec_scaling-laws` gave the pair with the lowest
-loss in closed form. Two sets of constants are in use, those published by
-Hoffmann et al. and a later refit of the same runs by
-:citet:`Besiroglu.Erdil.Barnett.ea.2024`. The next cell evaluates the closed
-form under both at the compute of the reference run and sets the result
-beside what we trained. In the code and in its printed fits the floor
-$L_\infty$ is called `E`, and the reference model goes by the name of its
-preset, `r2`. The last line of the output is the model that
-:numref:`sec_scaling-laws` singled out, Llama 3 8B
-:cite:`Grattafiori.Dubey.Jauhri.ea.2024`.
+第一项是一个没有任何模型达到的下限（floor）。第二项是模型因大小有限而失去的，第三项是它因只读过有限数量的文本而失去的。这一形式出自
+:citet:`hoffmann2022training`，并按其训练所用的模型称为 Chinchilla 定律。训练每个词元大约花费 $6N$ 次浮点运算（floating-point operations, FLOPs），因此一份 $C$ 次浮点运算的预算接纳每一个满足 $6ND = C$ 的对，而 :numref:`sec_scaling-laws` 以闭式（closed form）给出了损失最低的那一对。有两套常数在使用：Hoffmann 等人发表的那些，以及 :citet:`Besiroglu.Erdil.Barnett.ea.2024` 对同一批运行的一次较晚的重新拟合（refit）。下一个单元格在参考运行的计算量下，用两套常数分别求闭式，并把结果放在我们所训练的旁边。在代码及其打印出的拟合里，下限 $L_\infty$ 称为 `E`，参考模型以其预设（preset）的名字 `r2` 出现。输出的最后一行是 :numref:`sec_scaling-laws` 单独点出的那个模型，Llama 3 8B
+:cite:`Grattafiori.Dubey.Jauhri.ea.2024`。
 
 ```{.python .input #budgets-opening}
 %%tab pytorch
@@ -107,132 +67,70 @@ print(f'Llama 3 8B: ≈ {D_llama / 1e12:.0f}T tokens / {N_llama / 1e9:.1f}B '
       f'≈ {D_llama / N_llama:,.0f} per parameter')
 ```
 
-The reference model sits where the rule puts it. At its compute both fits
-ask for a model of 124 to 132 million parameters with 25 to 28 tokens per
-parameter, and we trained 138 million parameters on 22.7 tokens each. By
-the rule there was nothing to gain from another split. Llama 3 8B is a
-different matter. With about 15 trillion tokens for 8 billion parameters it
-stands at almost 1,900 tokens per parameter, close to a hundred times the
-rule's twenty. It is not an exception, as :numref:`tab_lm_bud_released`
-shows.
+参考模型坐在规则把它放的地方。在它的计算量下，两套拟合都要求一个 1.24 亿到 1.32 亿个参数、每个参数 25 到 28 个词元的模型，而我们在每个参数 22.7 个词元上训练了 1.38 亿个参数。按这条规则，换一种划分并没有什么可赚。Llama 3 8B 则是另一回事。以大约 15 万亿个词元对 80 亿个参数，它站在每个参数几乎 1,900 个词元处，接近规则的二十的一百倍。它并不是例外，如 :numref:`tab_lm_bud_released` 所示。
 
-:Training budgets of released models, from their reports and model cards, sorted by tokens per parameter. The report on Qwen3 states one token count for all sizes of the family.
+:已发布模型的训练预算（training budget），来自它们的报告和模型卡（model cards），按每个参数的词元数排序。Qwen3 的报告对该家族的所有大小给出同一个词元计数。
 :label:`tab_lm_bud_released`
 
-| Model | Parameters $N$ | Training tokens $D$ | $D/N$ |
+| 模型 | 参数 $N$ | 训练词元 $D$ | $D/N$ |
 |---|---|---|---|
 | Chinchilla :cite:`hoffmann2022training` | 70B | 1.4T | 20 |
-| reference model (this chapter) | 138M | 3.15B | 23 |
+| 参考模型（本章） | 138M | 3.15B | 23 |
 | Llama 3 405B :cite:`Grattafiori.Dubey.Jauhri.ea.2024` | 405B | 15.6T | 39 |
 | OLMo 2 7B :cite:`OLMo.2025` | 7B | 4T | 570 |
 | Llama 3 8B | 8B | 15T | 1,900 |
 | SmolLM2 :cite:`BenAllal.Lozhkov.Bakouch.ea.2025` | 1.7B | 11T | 6,500 |
 | Qwen3-0.6B :cite:`Yang.Li.Yang.ea.2025` | 0.6B | 36T | 60,000 |
 
-The two largest models of the table keep close to the rule. Below ten
-billion parameters every model was trained on hundreds or thousands of
-tokens per parameter, and the smallest on tens of thousands. One laboratory
-trained Llama 3 405B at 39 tokens per parameter and Llama 3 8B at 1,900, in
-the same year. Training compute alone cannot explain the second number. A
-small model is small because somebody intends to run it often, and that
-intention has to enter the calculation.
+表中两个最大的模型紧贴这条规则。在一百亿个参数以下，每一个模型都是在每个参数数百或数千个词元上训练的，最小的那个则是数万。同一家实验室在同一年，把 Llama 3 405B 训练在每个参数 39 个词元，把 Llama 3 8B 训练在 1,900。单凭训练计算解释不了第二个数。一个小模型之所以小，是因为有人打算经常运行它，而这一意图必须进入计算。
 
-## The Lifetime Objective and Its Optimum
+## 终身目标及其最优点（The Lifetime Objective and Its Optimum）
 
-### The First-Order Condition
+### 一阶条件（The First-Order Condition）
 
-Suppose that a model, once trained, will generate $D_{\textrm{inf}}$ tokens
-over its life. We call this number the *demand*. A generated token costs a
-forward pass, $2N$ FLOPs, where a training token costs $6N$ for the forward
-and the backward pass together. (A token that the model reads as part of a
-prompt costs the same forward pass and may be counted as demand.) The
-lifetime cost of the model in FLOPs is therefore
+假定一个模型一旦训练完毕，将在其一生中生成 $D_{\textrm{inf}}$ 个词元。我们把这个数称为*需求*（demand）。一个生成的词元花费一次前向传播（forward pass），$2N$ 次浮点运算；而一个训练词元为前向与反向传播（backward pass）合计花费 $6N$。（模型作为提示（prompt）的一部分读入的词元，花费同样的一次前向传播，并且可以计为需求。）因此模型以浮点运算计的终身成本是
 
 $$
 C_{\textrm{life}}(N, D) = N\,(6D + 2D_{\textrm{inf}}).
 $$
 :eqlabel:`eq_lm_bud_cost`
 
-This is the objective that :citet:`Sardana.Portes.Doubov.ea.2024` proposed.
-A second change comes with it. The rule of :numref:`sec_scaling-laws` fixed
-the compute and asked for the lowest loss. A model that is built to be used
-has a quality to reach, so we now fix the loss at a target $\ell$ and ask
-for the lowest cost. The candidates are the pairs $(N, D)$ on the contour
-$\mathcal{L}(N, D) = \ell$ of :eqref:`eq_lm_bud_law`. To move along the
-contour it helps to name the two losses,
+这就是 :citet:`Sardana.Portes.Doubov.ea.2024` 提出的目标。随之而来还有第二处改动。:numref:`sec_scaling-laws` 的规则固定计算量并要求最低损失。一个被造出来使用的模型有一个要达到的质量，因此我们现在把损失固定在目标 $\ell$，并要求最低成本。候选者是 :eqref:`eq_lm_bud_law` 的等高线（contour）$\mathcal{L}(N, D) = \ell$ 上的那些对 $(N, D)$。要沿等高线移动，给两个损失起名字会有帮助，
 
 $$
 \Delta_N = \frac{A}{N^\alpha}, \qquad \Delta_D = \frac{B}{D^\beta},
 \qquad \Delta_N + \Delta_D = \ell - L_\infty.
 $$
 
-The contour fixes their sum. A smaller model has a larger $\Delta_N$ and
-must make up for it with more tokens, that is, with a smaller $\Delta_D$.
+等高线固定它们的和。一个更小的模型有更大的 $\Delta_N$，并且必须用更多词元来弥补，也就是用更小的 $\Delta_D$。
 
-Where on the contour is the cost lowest? It is easiest to think in
-percentages. With 1% more parameters the power law $A/N^\alpha$ falls by
-$\alpha$ percent, so the loss falls by $0.01\,\alpha\Delta_N$. Likewise 1%
-more tokens lower the loss by $0.01\,\beta\Delta_D$. Now the costs of the
-two steps. Both bills in :eqref:`eq_lm_bud_cost` are proportional to $N$,
-so 1% more parameters cost 1% more, whatever the demand. Tokens enter the
-training bill alone, so 1% more tokens raise the lifetime cost by only
-$s$ percent, where $s = 6D / (6D + 2D_{\textrm{inf}})$ is the share of
-training in the lifetime cost. At the optimum the last percent of cost must
-lower the loss by the same amount wherever it is spent. Otherwise we could
-move cost from one side to the other and reach the target for less. Hence
-$\alpha\Delta_N = \beta\Delta_D / s$, or
+等高线上何处成本最低？用百分比来想最容易。参数多 1% 时，幂律 $A/N^\alpha$ 下降 $\alpha$ 个百分点，因此损失下降 $0.01\,\alpha\Delta_N$。同样，词元多 1% 使损失下降 $0.01\,\beta\Delta_D$。现在看这两步的成本。:eqref:`eq_lm_bud_cost` 里的两张账单都与 $N$ 成比例，因此参数多 1% 就多花费 1%，无论需求如何。词元只进入训练账单，因此词元多 1% 只使终身成本上升 $s$ 个百分点，其中 $s = 6D / (6D + 2D_{\textrm{inf}})$ 是训练在终身成本中所占的份额。在最优点，最后那百分之一的成本，无论花在哪一边，都必须使损失下降同样多。否则我们就可以把成本从一边移到另一边，并以更少的代价达到目标。因此
+$\alpha\Delta_N = \beta\Delta_D / s$，或
 
 $$
 \alpha\,\Delta_N = \beta\,\Delta_D \left(1 + \frac{D_{\textrm{inf}}}{3D}\right).
 $$
 :eqlabel:`eq_lm_bud_foc`
 
-The bracket is the lifetime cost divided by the training cost. Without
-demand it equals one, and the condition is the balance
-$\alpha\Delta_N = \beta\Delta_D$ of the training optimum, which is the
-closed form of :numref:`sec_scaling-laws` in another guise. With demand the
-bracket exceeds one, so $\Delta_N$ must be larger in relation to
-$\Delta_D$: the optimal model is smaller, concedes more loss to its size,
-and recovers it with tokens. This is the whole effect, and everything else
-in this section is a question of how large it is. (Exercise
-:exref:`ex_scaling-laws-training-for-inference` of
-:numref:`sec_scaling-laws` reaches the same condition with a Lagrange
-multiplier.)
+括号是终身成本除以训练成本。没有需求时它等于一，条件就是训练最优点的平衡
+$\alpha\Delta_N = \beta\Delta_D$，也就是 :numref:`sec_scaling-laws` 闭式的另一种面貌。有需求时括号超过一，因此 $\Delta_N$ 相对于 $\Delta_D$ 必须更大：最优模型更小，向其大小让出更多损失，并用词元把它收回。这就是全部效应，本节其余一切都是这个效应有多大的问题。（:numref:`sec_scaling-laws` 的练习 :exref:`ex_scaling-laws-training-for-inference` 用拉格朗日乘子（Lagrange multiplier）到达同一条件。）
 
-The condition has one solution, and we can say where it lies. Let $N$ grow
-along the contour. The left side falls with $\Delta_N$. On the right,
-$\Delta_D$ rises and $D$ falls, so the right side rises. The two sides
-cross once. The crossing lies above the smallest model that can reach the
-target at all,
+该条件有一个解，并且我们可以说出它落在哪里。让 $N$ 沿等高线增长。左边随 $\Delta_N$ 下降。在右边，$\Delta_D$ 上升而 $D$ 下降，因此右边上升。两边相交一次。交点位于那个还能达到目标的最小模型之上，
 
 $$
 N_{\min} = \left(\frac{A}{\ell - L_\infty}\right)^{1/\alpha},
 $$
 
-for which $\Delta_N$ uses up the whole allowance and $\Delta_D$ must be
-zero. Such a model needs infinitely many tokens. A larger demand raises the
-right side for every $N$ and moves the crossing to the left, toward
-$N_{\min}$ and never past it. Think of $N_{\min}$ as a wall: no amount of
-text makes a smaller model reach the target.
+对它而言 $\Delta_N$ 用尽全部额度，而 $\Delta_D$ 必须为零。这样一个模型需要无穷多个词元。更大的需求对每一个 $N$ 都抬高右边，并把交点向左移，朝向 $N_{\min}$，并且从不越过它。把 $N_{\min}$ 想成一堵墙：再多的文本也不能让一个更小的模型达到目标。
 
-Let us work one case by hand. Hoffmann et al. published $L_\infty = 1.69$,
-$A = 406.4$, $B = 410.7$, $\alpha = 0.34$ and $\beta = 0.28$. For a target
-of $\ell = 2.0$ nats there are 0.31 nats to divide. Without demand the
-balance $\alpha\Delta_N = \beta\Delta_D$ assigns to $\Delta_N$ the share
-$\beta/(\alpha + \beta)$ of this allowance, so that
-$\Delta_N = 0.31 \cdot 0.28 / 0.62 = 0.14$ and $\Delta_D = 0.17$. The term
-with the larger exponent takes the smaller share, since each percent of
-cost removes more of it. Inverting the two power laws gives
-$N = (406.4/0.14)^{1/0.34} \approx 15.3$ billion parameters and
-$D = (410.7/0.17)^{1/0.28} \approx 1.2$ trillion tokens, or 79 tokens per
-parameter. The wall stands at
-$N_{\min} = (406.4/0.31)^{1/0.34} \approx 1.5$ billion parameters.
+让我们手算一个情形。Hoffmann 等人发表了 $L_\infty = 1.69$、$A = 406.4$、$B = 410.7$、$\alpha = 0.34$ 和 $\beta = 0.28$。对目标 $\ell = 2.0$ 奈特（nat），有 0.31 奈特可以划分。没有需求时，平衡 $\alpha\Delta_N = \beta\Delta_D$ 把这份额度的份额 $\beta/(\alpha + \beta)$ 分给 $\Delta_N$，于是
+$\Delta_N = 0.31 \cdot 0.28 / 0.62 = 0.14$ 且 $\Delta_D = 0.17$。指数更大的那一项拿走更小的份额，因为成本的每一个百分点从它那里去掉更多。把两个幂律反演得到
+$N = (406.4/0.14)^{1/0.34} \approx 153$ 亿个参数，以及
+$D = (410.7/0.17)^{1/0.28} \approx 1.2$ 万亿个词元，或每个参数 79 个词元。墙站在
+$N_{\min} = (406.4/0.31)^{1/0.34} \approx 15$ 亿个参数。
 
-With demand there is no closed form, since $D$ now enters the bracket of
-:eqref:`eq_lm_bud_foc` as well, and we solve for $\log N$ numerically. In
-the code below, `a` and `b` are $\Delta_N$ and $\Delta_D$, and
-`solve_optimum` looks for the sign change of the condition between the
-wall and a point far enough to its right.
+有需求时没有闭式，因为 $D$ 现在也进入 :eqref:`eq_lm_bud_foc` 的括号，我们数值地求解 $\log N$。在下面的代码里，`a` 和 `b` 是 $\Delta_N$ 和 $\Delta_D$，而
+`solve_optimum` 在墙与其右侧足够远的一点之间，寻找该条件的变号。
 
 ```{.python .input #budgets-solve-optimum}
 %%tab pytorch
@@ -270,11 +168,7 @@ def solve_optimum(loss, D_inf, *fit):
     return N, contour_tokens(N, loss, *fit)
 ```
 
-The next cell solves the condition under both fits for three demands: none,
-$10^{12}$ generated tokens, which is about as many as the training-optimal
-model reads in training, and $10^{13}$. It also makes two checks. Without
-demand the root must agree with the closed form, and over a grid of demands
-from $10^9$ to $10^{15}$ tokens the optimal size must fall.
+下一个单元格在两套拟合下，对三种需求求解该条件：没有需求、$10^{12}$ 个生成词元——大约与训练最优模型在训练中所读的一样多——以及 $10^{13}$。它还做两项检查。没有需求时，根必须与闭式一致；并且在从 $10^9$ 到 $10^{15}$ 个词元的需求网格上，最优大小必须下降。
 
 ```{.python .input #budgets-optimum-checks}
 %%tab pytorch
@@ -298,44 +192,20 @@ print(f'closed form at D_inf = 0: relative error {err:.1e}; '
 assert err < 1e-8 and falls
 ```
 
-The first row is our hand calculation. Under Hoffmann's constants a demand
-of $10^{12}$ tokens lowers the optimal size from 15.3 to 11.5 billion
-parameters, and $10^{13}$ tokens lower it to 6.5 billion, while the tokens
-per parameter rise from 79 to 143 to 600. Is the smaller model worth its
-longer training? Compare the last column with what the training-optimal
-model would cost at the same demand. At $10^{13}$ tokens the model of 15.3
-billion parameters has a training bill of $1.1 \times 10^{23}$ FLOPs and an
-inference bill of
-$2 \cdot 15.3 \times 10^{9} \cdot 10^{13} \approx 3.1 \times 10^{23}$,
-together $4.2 \times 10^{23}$. The lifetime optimum costs
-$2.8 \times 10^{23}$. It spends over a third more on training and saves
-more than half of the inference bill.
+第一行是我们的手算。在 Hoffmann 的常数下，$10^{12}$ 个词元的需求把最优大小从 153 亿降到 115 亿个参数，$10^{13}$ 个词元把它降到 65 亿，而每个参数的词元数从 79 升到 143 再到 600。更小的模型是否值得它更长的训练？把最后一列，与训练最优模型在同一需求下会花费的相比较。在 $10^{13}$ 个词元处，153 亿参数的模型有一张 $1.1 \times 10^{23}$ 次浮点运算的训练账单，以及一张
+$2 \cdot 15.3 \times 10^{9} \cdot 10^{13} \approx 3.1 \times 10^{23}$
+的推理（inference）账单，合计 $4.2 \times 10^{23}$。终身最优点花费
+$2.8 \times 10^{23}$。它在训练上多花超过三分之一，并省下推理账单的一半以上。
 
-Under the refit of Besiroglu et al. the direction is the same and the level
-is not. Its optimal models are three times as large and read a quarter of
-the tokens per parameter, at every demand in the table.
+在 Besiroglu 等人的重新拟合下，方向相同而水平不同。它的最优模型大三倍，并且在表中每一个需求下，每个参数读四分之一的词元。
 
-A reader who was promised twenty tokens per parameter may stop at the 79 of
-the first row. Under Hoffmann's own constants the twenty is not a constant
-at all. Their two exponents differ, and this lets the optimal ratio drift
-upward with the budget: it was 28 at the compute of our reference model and
-is 79 at a budget some forty thousand times larger. The exponents of the
-refit are nearly equal, and its ratio stays near twenty at every budget.
+一个被许诺每个参数二十个词元的读者，可能在第一行的 79 处停住。在 Hoffmann 自己的常数下，二十根本不是一个常数。他们的两个指数不同，这让最优比值随预算向上漂移：在我们参考模型的计算量处它是 28，而在大约大四万倍的预算处它是 79。重新拟合的指数几乎相等，其比值在每一个预算处都停在二十附近。
 
-Neither set of constants describes our model, or any model that the reader
-is likely to train. Both were fitted to the same runs of one family of
-models on one corpus with one tokenizer. What carries over is the
-structure: demand moves the optimum along the contour toward the wall, at a
-rate that the exponents set. The numbers of the table illustrate this
-structure. They are not properties of real models and should not be quoted
-as such.
+两套常数都不描述我们的模型，也不描述读者很可能去训练的任何模型。两者都拟合到同一家族模型、在一份语料、用一个分词器的同一批运行。能够带走的是结构：需求把最优点沿等高线推向墙，速率由指数设定。表中的数字说明这一结构。它们不是真实模型的性质，也不应当被当作那样来引用。
 
-### Cost against Model Size
+### 成本对照模型大小（Cost against Model Size）
 
-How sharp is the optimum? The question matters because nobody knows the
-demand for a model before it is released. The next cell draws the lifetime
-cost of every model on the contour for four demands, from a little above
-the wall to about twenty billion parameters.
+最优点有多尖锐？这个问题要紧，因为没有人在模型发布之前知道对它的需求。下一个单元格画出等高线上每一个模型在四种需求下的终身成本，从略高于墙到大约 200 亿个参数。
 
 ```{.python .input #budgets-lifetime-cost}
 %%tab pytorch
@@ -354,51 +224,18 @@ crosses = [(n, lifetime_cost(n, d, D_even)) for n, d in (optima[0],
 d2l.plot_lifetime_cost(Ns, costs, dots, crosses)
 ```
 
-Each curve shows the lifetime cost of the models that reach a loss of 2.0
-under Hoffmann's constants, and the dot marks its minimum. Two things can be
-read from the shape. The first is that the minima are shallow and lopsided.
-On the left all four curves rise steeply and together toward the wall at
-1.5 billion parameters, where the training bill grows without bound
-whatever the demand. On the right they rise slowly. At a demand of
-$10^{13}$ tokens a model of twice the optimal size costs about a third more
-over its life, and a model of half the optimal size costs nearly twice as
-much. An error toward the larger model is cheap. An error toward the wall is
-not.
+每一条曲线显示在 Hoffmann 的常数下达到损失 2.0 的那些模型的终身成本，圆点标出其最小值。从形状可以读出两件事。第一，最小值是浅的、并且不对称。在左边，四条曲线都陡峭地、并且一起朝 15 亿个参数处的墙上升，那里无论需求如何，训练账单都无界增长。在右边它们缓慢上升。在 $10^{13}$ 个词元的需求下，一个大小为最优两倍的模型一生大约多花费三分之一，而一个大小为最优一半的模型几乎花费两倍。朝更大模型的误差是便宜的。朝墙的误差则不是。
 
-The second is that a small demand changes nothing. The curve for $10^{11}$
-tokens can hardly be told from the curve for none. Demand begins to matter
-when the inference bill is comparable with the training bill. Since a
-generated token costs a third of a training token, this happens when the
-model generates a few times as many tokens as it has read.
+第二，小需求什么都不改变。$10^{11}$ 个词元的曲线几乎无法与没有需求的曲线区分开。当推理账单与训练账单可比时，需求开始要紧。由于一个生成的词元花费一个训练词元的三分之一，这发生在模型生成的词元是它所读的若干倍时。
 
-The dotted curve answers a question that a planner will ask: from which
-demand on is the longer training recovered? Take two finished designs, the
-training optimum of 15.3 billion parameters and the optimum for $10^{13}$
-tokens, which has 6.5 billion parameters and reads three times the tokens.
-The smaller model costs more to train and less per generated token, so at
-some demand the two cost the same over their lives. This is the
-*break-even demand*, and the dotted curve is drawn for it, with the two
-designs marked by crosses at equal height. Here it is about
-$2.3 \times 10^{12}$ tokens, roughly twice what the larger model read in
-training. Below it the smaller model does not recover its extra training.
+虚线曲线回答规划者会问的一个问题：从哪一个需求起，更长的训练被收回？取两个完毕的设计：153 亿参数的训练最优点，以及 $10^{13}$ 个词元的最优点，它有 65 亿个参数并读三倍的词元。更小的模型训练更贵、每个生成词元更便宜，因此在某个需求处，二者一生花费相同。这就是*盈亏平衡需求*（break-even demand），虚线曲线就是为它画的，两个设计以等高的十字标出。这里它大约是
+$2.3 \times 10^{12}$ 个词元，大约是更大模型在训练中所读的两倍。低于它，更小的模型收不回它额外的训练。
 
-One caution belongs here. We have treated the demand as a property of the
-task, the same for every model that reaches the loss. A smaller model may
-need a longer prompt or more tokens of reasoning for the same task, and
-this raises the very demand that made it attractive. Training moves the
-demand as well: in :numref:`sec_lm_continued_pretraining` one stage of
-training on reasoning traces tripled the length of a model's median reply
-to the same problems.
+这里有一条告诫。我们把需求当作任务的一个性质，对每一个达到该损失的模型都相同。一个更小的模型可能对同一任务需要更长的提示或更多推理词元，而这抬高了恰恰使它有吸引力的那个需求。训练也会移动需求：在 :numref:`sec_lm_continued_pretraining` 里，在推理轨迹（reasoning traces）上训练的一个阶段，把模型对同一批问题的中位回复长度变成了三倍。
 
-### Disagreement between the Two Fits
+### 两套拟合之间的分歧（Disagreement between the Two Fits）
 
-We have two sets of constants, and they give different answers. How
-different, measured against the decision we are trying to make? The next
-cell computes the optimal tokens per parameter for demands from $10^9$ to
-$10^{14}$ under both fits. A planner can err in two ways: about the
-constants, and about the demand. The cell compares the two errors. At each
-demand it sets the gap between the two fits beside the change that a
-tenfold larger demand would make under either fit.
+我们有两套常数，它们给出不同的答案。对照我们试图做出的决定来测量，它们有多不同？下一个单元格在两套拟合下，计算从 $10^9$ 到 $10^{14}$ 的需求的最优每个参数词元数。规划者可以在两方面出错：关于常数，以及关于需求。单元格比较这两种误差。在每一个需求处，它把两套拟合之间的间隙，放在任一拟合下需求大十倍所会造成的变化旁边。
 
 ```{.python .input #budgets-ratio-band}
 %%tab pytorch
@@ -422,44 +259,17 @@ else:
 d2l.plot_ratio_band(demand, ratio)
 ```
 
-The two curves run side by side: at every demand the fits differ by a
-factor of about four. Up to about $7 \times 10^{11}$ generated tokens,
-misjudging the demand by a factor of ten moves the optimal ratio by less
-than the choice between the two fits does. In that range it is worth less
-to know how much the model will be used than to know which constants are
-right. Beyond it the demand takes over. From $10^{12}$ to $10^{13}$ tokens
-the optimal ratio grows fourfold under either fit, while the factor of four
-between the fits stays where it was.
+两条曲线并肩而行：在每一个需求处，两套拟合相差大约四倍。直到大约 $7 \times 10^{11}$ 个生成词元，把需求误判十倍，使最优比值移动的幅度，小于在两套拟合之间做选择。在那个范围内，知道模型将被使用多少，不如知道哪一套常数是对的更值钱。超过它，需求接手。从 $10^{12}$ 到 $10^{13}$ 个词元，最优比值在任一拟合下都增长四倍，而两套拟合之间的四倍因子停在原处。
 
-For this reason the section names no optimal ratio. When two designs
-compare one way under one fit and the other way under the other, the
-comparison is undecided, and it is better to say so. Remember also that
-the two fits are readings of the same experiment. A new corpus or a new
-tokenizer may differ from both by more than they differ from each other,
-which is why we will fit our own runs before the section ends. First,
-however, the FLOP count itself deserves a second look.
+因此本节不点名任何最优比值。当两个设计在一套拟合下以一种方式比较、在另一套下以另一种方式比较时，比较是未决的，并且最好如实说出来。也要记住，两套拟合是对同一实验的读数。一份新语料或一个新分词器，可能与两者都相差多于它们彼此之间的相差，这就是为什么我们会在本节结束之前拟合自己的运行。不过首先，浮点运算计数本身值得再看一眼。
 
-## Measured Inference Cost
+## 测得的推理成本（Measured Inference Cost）
 
-The objective :eqref:`eq_lm_bud_cost` prices a generated token at a third
-of a training token, because it counts FLOPs. GPU time, however, is billed
-by the second, and a second of decoding performs far fewer FLOPs than a
-second of training. :numref:`subsec_kv-cache-prefill-decode` gave the
-reason: a step that produces one token per sequence reads every weight of
-the model from memory in order to do a small amount of arithmetic with it.
+目标 :eqref:`eq_lm_bud_cost` 把一个生成词元的价格定为一个训练词元的三分之一，因为它计数浮点运算。然而 GPU 时间按秒计费，而一秒解码（decode）所完成的浮点运算，远少于一秒训练。:numref:`subsec_kv-cache-prefill-decode` 给出了原因：一步若为每条序列产生一个词元，就要从内存读出模型的每一个权重（weight），以便用它做少量算术。
 
-### A Decode Roofline
+### 一条解码屋顶线（A Decode Roofline）
 
-Let us count the bytes and the operations of one decoding step for a batch
-of $b$ sequences, each with $T$ tokens in its key-value cache. The step
-reads all $N$ weights once, at $w$ bytes each, whatever the batch. It reads
-the cache of every sequence, at $k$ bytes per cached token for the keys and
-values of all blocks. And it performs $2N$ FLOPs per sequence. Let
-$\beta_{\textrm{mem}}$ be the memory bandwidth in bytes per second. This is
-the $\beta$ of :numref:`sec_perf_model`, which needs a subscript here
-because $\beta$ is taken by the exponent of the law. Let $P$ be the peak
-arithmetic rate in FLOPs per second. Then the step cannot take less than
-the larger of two times, one for the bytes and one for the arithmetic,
+让我们数一步解码对 $b$ 条序列的字节和运算，每条序列在其键值缓存（key–value cache, KV cache）里有 $T$ 个词元。这一步把全部 $N$ 个权重读一次，每个 $w$ 字节，无论批量（batch）如何。它读每一条序列的缓存，每个缓存词元 $k$ 字节，对应全部块的键和值。并且它对每条序列做 $2N$ 次浮点运算。设 $\beta_{\textrm{mem}}$ 为以每秒字节计的内存带宽（memory bandwidth）。这是 :numref:`sec_perf_model` 的 $\beta$，这里需要一个下标，因为 $\beta$ 已被定律的指数占用。设 $P$ 为以每秒浮点运算计的峰值算术速率。那么这一步所花的时间不能少于两个时间中较大的那个，一个给字节，一个给算术，
 
 $$
 t_{\textrm{mem}} = \frac{Nw + bTk}{\beta_{\textrm{mem}}},
@@ -467,32 +277,19 @@ t_{\textrm{mem}} = \frac{Nw + bTk}{\beta_{\textrm{mem}}},
 t_{\textrm{cmp}} = \frac{2Nb}{P},
 $$
 
-and since it produces $b$ tokens, the rate of decoding is at most
+并且由于它产生 $b$ 个词元，解码速率至多是
 
 $$
 r_{\textrm{dec}} = \frac{b}{\max(t_{\textrm{mem}},\, t_{\textrm{cmp}})}
 $$
 :eqlabel:`eq_lm_bud_roofline`
 
-tokens per second. This is the roofline of :numref:`sec_perf_model` for a
-decoding step, and it adds the arithmetic to the bound of
-:numref:`subsec_kv-cache-batching`.
+每秒词元。这是 :numref:`sec_perf_model` 对一步解码的屋顶线（roofline），并且它把算术加到 :numref:`subsec_kv-cache-batching` 的界上。
 
-Which of the two times is larger? Leave the cache aside for a moment. In
-bf16 a weight has $w = 2$ bytes, so a step at batch $b$ performs $2Nb$
-FLOPs on $2N$ bytes, which is $b$ FLOPs per byte. The RTX 4090 offers
-$P = 165$ TFLOP/s in bf16 and, by its datasheet, 1,008 GB/s of bandwidth
-(:numref:`tab_gpu_specs`), so it can perform 164 FLOPs in the time that one
-byte takes to arrive. At batch 1 the GPU does one operation for every byte
-that it reads, and it could have done 164. Decoding at small batch is bound
-by memory, and the cache only makes it more so.
+两个时间中哪一个更大？暂时把缓存放在一边。在 bf16 下一个权重有 $w = 2$ 字节，因此批量 $b$ 的一步在 $2N$ 字节上做 $2Nb$ 次浮点运算，也就是每字节 $b$ 次浮点运算。RTX 4090 在 bf16 下提供 $P = 165$ TFLOP/s，并且按其数据表（datasheet）提供 1,008 GB/s 的带宽（:numref:`tab_gpu_specs`），因此它能在一个字节到达所需的时间里完成 164 次浮点运算。在批量 1 时，GPU 对它读的每一个字节做一次运算，而它本可以做 164 次。小批量解码受内存限制，而缓存只会使之更甚。
 
-As for the cache, the reference model has 18 blocks with 4 key-value heads
-of width 64. Keys and values at two bytes per number make
-$k = 2 \cdot 18 \cdot 4 \cdot 64 \cdot 2 = 18{,}432$ bytes per cached
-token, so a context of 1,024 tokens adds 19 MB to 277 MB of weights. The
-cell computes the bound at batch 1 for the reference model and for three
-released models of the Qwen3 family, of 0.6, 1.7 and 4 billion parameters.
+至于缓存，参考模型有 18 个块，每个块有 4 个宽度 64 的键值头。键和值每个数两字节，得到每个缓存词元
+$k = 2 \cdot 18 \cdot 4 \cdot 64 \cdot 2 = 18{,}432$ 字节，因此 1,024 个词元的上下文（context）给 277 MB 的权重再加上 19 MB。单元格对参考模型以及 Qwen3 家族的三个已发布模型——0.6、1.7 和 40 亿个参数——计算批量 1 时的界。
 
 ```{.python .input #budgets-decode-roofline}
 %%tab pytorch
@@ -518,36 +315,15 @@ print('roofline at batch 1, context 1,024 (tok/s): ' + ', '.join(
     f'{m.split("/")[-1]} {r:,.0f}' for m, r in zip(MODELS, roof)))
 ```
 
-By this bound the reference model could decode about 3,400 tokens per
-second for a single sequence, and the 4B model 123. At batch 1 the bound is
-little more than the bandwidth divided by the bytes of the weights: thirty
-times the weights give about a thirtieth of the rate. So far this is
-arithmetic. A roofline is a bound and not a prediction, and the next
-question is how close a real decoder comes to it.
+按这条界，参考模型对单条序列大约可以每秒解码 3,400 个词元，4B 模型 123。在批量 1 时，这条界几乎就是带宽除以权重的字节：三十倍的权重给出大约三十分之一的速率。到目前为止这是算术。屋顶线是一条界而不是一个预言，下一个问题是一个真实的解码器（decoder）能靠近它多少。
 
-### Measured Decode Rates
+### 测得的解码速率（Measured Decode Rates）
 
-The function `d2l.decode_rates` returns measurements that were made once,
-on one RTX 4090 with nothing else running on it, and that are distributed
-with the book. For each model and for batches of 1, 8, 32 and 128
-sequences, a cache of 1,024 positions is filled with random keys and
-values, and 128 further tokens are decoded. The time of a step does not
-depend on what the cache contains. The time of the 128 steps is divided by
-128, and the table reports the median of three repeats.
+函数 `d2l.decode_rates` 返回曾经做过的测量：在一块 RTX 4090 上、其上没有别的东西在跑，并且随书发布。对每一个模型，以及对 1、8、32 和 128 条序列的批量，一份 1,024 个位置的缓存被填入随机的键和值，然后再解码 128 个词元。一步的时间不依赖于缓存里装着什么。128 步的时间除以 128，表报告三次重复的中位数。
 
-The step is a plain PyTorch function written for this measurement, and the
-output calls it *eager*. The word here means that the operations are those
-of the model as written, none of them fused by a compiler. It does not
-mean that Python launches them one by one: the step is recorded once as a
-CUDA graph and replayed, so that the host does not launch every kernel
-separately (:numref:`subsec_comp-overhead`).
+这一步是为本测量写下的一个普通 PyTorch 函数，输出称之为*即时*（eager）。这里这个词的意思是，运算就是按写下的模型的那些，没有一个被编译器融合。它并不意味着 Python 把它们一个一个启动：这一步被记录一次为 CUDA 图（CUDA graph）并重放，因此主机（host）并不分别启动每一个计算核（kernel）（:numref:`subsec_comp-overhead`）。
 
-The table prints tokens per second, and its last column divides the rate
-at batch 1 by the roofline. This roofline differs from the previous cell's
-in two details. A step of the measurement reads the whole cache buffer of
-$1{,}024 + 128$ positions. And the bandwidth is the 918 GB/s that a large
-copy reaches on this card, which we measure in the next subsection, in
-place of the datasheet's number.
+表打印每秒词元，其最后一列把批量 1 的速率除以屋顶线。这条屋顶线与上一个单元格的在两处细节上不同。测量的一步读取 $1{,}024 + 128$ 个位置的整个缓存缓冲区（buffer）。并且带宽是这块卡上一次大复制所达到的 918 GB/s，我们在下一小节测量它，用来代替数据表的数。
 
 ```{.python .input #budgets-decode-rates}
 %%tab pytorch
@@ -565,74 +341,29 @@ d2l.show_decode_table(rates)
 d2l.plot_decode(rates)
 ```
 
-Read the last column first. At batch 1 the reference model reaches a
-quarter of its roofline, and the 4B model four fifths. The bound is missed,
-and it is missed by the most for the smallest model. We devote the next
-subsection to this gap.
+先读最后一列。在批量 1 时，参考模型达到其屋顶线的四分之一，4B 模型达到五分之四。界被错过了，并且对最小的模型错过得最多。我们把下一小节献给这个间隙。
 
-Then read along a row. Eight sequences decode about six times as many
-tokens per second as one. The weights are read once for the whole batch, so
-the largest part of a step is shared. Batching is not free, however. A step
-at batch 8 takes 1.2 to 1.5 times as long as a step at batch 1, because
-eight caches are read where one was read before. The byte count of
-:eqref:`eq_lm_bud_roofline` predicts 1.15 to 1.7. And the gain wears off:
-from batch 32 to batch 128 the reference model gains a factor of 1.7 for
-four times the sequences. At batch 128 its step reads 2.7 GB of cache and
-0.28 GB of weights. A model that was small when we counted its parameters
-is no longer small when we count what its users make it remember. This is
-why the number of parameters alone is a poor measure of serving cost.
+然后沿一行读。八条序列每秒解码的词元大约是一条的六倍。权重为整个批量只读一次，因此一步的最大部分是共享的。然而批处理（batching）并不免费。批量 8 的一步花费批量 1 的一步的 1.2 到 1.5 倍，因为先前读一份缓存的地方现在读八份。:eqref:`eq_lm_bud_roofline` 的字节计数预言 1.15 到 1.7。并且增益会消退：从批量 32 到批量 128，参考模型以四倍的序列得到 1.7 倍。在批量 128 时，它的一步读取 2.7 GB 的缓存和 0.28 GB 的权重。一个在我们数它的参数时还小的模型，在我们数它的用户让它记住什么时就不再小了。这就是为什么单凭参数个数是服务成本的一个糟糕度量。
 
-The dash in the last row is a limit of another kind. The 4B model with 128
-caches does not fit into the 24 GB of the card. Capacity decides which
-batches exist, and bandwidth decides how fast they run. In the plot the
-dashed rooflines bend over as the cache grows, and the measured curves of
-the three smaller models close in on them. The longer a step takes, the
-less its fixed costs matter, and these fixed costs are our next subject.
+最后一行的破折号是另一种限度。带 128 份缓存的 4B 模型装不进这块卡的 24 GB。容量决定哪些批量存在，带宽决定它们跑得多快。在图里，虚线屋顶线随缓存增长而弯下来，三个较小模型的测得曲线向它们靠拢。一步花得越久，其固定成本就越不要紧，而这些固定成本是我们的下一个题目。
 
-### Anatomy of a Batch-1 Step
+### 批量 1 的一步的解剖（Anatomy of a Batch-1 Step）
 
-Why does a step at batch 1 take up to four times as long as its bytes
-require? A bound that is missed by a factor of four for one model and by a
-quarter for another is of little use until we know what it leaves out. It
-leaves out two things, and both can be measured.
+为什么批量 1 的一步所花的时间，可达其字节所要求的四倍？一条对一个模型错过四倍、对另一个错过四分之一的界，在我们知道它漏掉了什么之前用处不大。它漏掉两件事，并且两者都可以测量。
 
-The first is the bandwidth itself. The 1,008 GB/s of the datasheet is what
-the memory interface can deliver. To see what a kernel obtains, we copy a
-buffer of 2 GiB from one place in the memory of the GPU to another. A copy
-reads every byte and writes it, so it moves twice the size of the buffer.
+第一是带宽本身。数据表的 1,008 GB/s 是内存接口所能交付的。要看一个计算核得到什么，我们把一块 2 GiB 的缓冲区从 GPU 内存的一处复制到另一处。一次复制读每一个字节并写下它，因此它搬动缓冲区大小的两倍。
 
-The second is that a step consists of many operations, a sequence of
-several hundred to more than a thousand kernels: matrix products,
-normalizations, additions, the rotations of the position encoding, the
-copies that write into the cache. :numref:`sec_perf_model` showed that an
-operation launched from Python costs some ten microseconds before it does
-any work, and
-:numref:`subsec_comp-overhead` that a CUDA graph removes the part of this
-that the host contributes. Something remains, because every kernel must
-still start, run and finish on the GPU. We measure the remainder with a
-CUDA graph of 1,000 kernels, each of which adds two numbers. Let $c$ be this
-cost per kernel and $n_k$ the number of kernels in a step, counted in a
-profiler trace. A step at batch 1 should then take about
+第二是一步由许多运算组成，一串从几百到一千多个计算核：矩阵乘积、归一化（normalization）、加法、位置编码（positional encoding）的旋转、写入缓存的复制。:numref:`sec_perf_model` 表明，从 Python 启动的一次运算，在做任何工作之前大约花费十微秒，并且
+:numref:`subsec_comp-overhead` 表明，CUDA 图去掉其中由主机贡献的那一部分。仍有东西剩下，因为每一个计算核仍必须在 GPU 上启动、运行并结束。我们用一张 1,000 个计算核的 CUDA 图测量剩下的部分，每一个计算核把两个数相加。设 $c$ 为每个计算核的这一成本，$n_k$ 为一步里计算核的个数，在一份剖析器（profiler）轨迹里计数。那么批量 1 的一步应当大约花费
 
 $$
 t_{\textrm{step}} \approx \frac{Nw + Tk}{\beta_{\textrm{mem}}} + n_k\,c,
 $$
 :eqlabel:`eq_lm_bud_step`
 
-with the measured bandwidth for $\beta_{\textrm{mem}}$. The first term
-grows with the size of the model. The second grows with the number of its
-operations, that is, with its depth and not with its width.
+其中 $\beta_{\textrm{mem}}$ 用测得的带宽。第一项随模型大小增长。第二项随其运算个数增长，也就是随其深度而不是随其宽度。
 
-The cell prints the two constants of the card and two tables. The first
-table sets the two terms beside the measured step. The second runs the same
-step in three ways. *Eager* is the measurement of the previous cell.
-*Compiled* passes the step through `torch.compile`, which fuses chains of
-element-wise operations into single kernels (:numref:`sec_compilation`),
-before the graph is recorded. *Dedicated* is a serving engine written for
-decoding. We use vLLM :cite:`Kwon.Li.Zhuang.ea.2023`, the engine that ran
-the judge model in :numref:`sec_lm_rag`, in the version that the output
-names. It stands here as one example of its kind, and the column is not a
-ranking of engines.
+单元格打印这块卡的两个常数和两张表。第一张表把两项放在测得的一步旁边。第二张表以三种方式跑同一步。*即时*是上一个单元格的测量。*编译*在图被记录之前，把这一步交给 `torch.compile`，它把逐元素（elementwise）运算的链融合成单个计算核（:numref:`sec_compilation`）。*专用*是一个为解码写下的服务引擎。我们使用 vLLM :cite:`Kwon.Li.Zhuang.ea.2023`，也就是在 :numref:`sec_lm_rag` 里跑评判模型的那个引擎，版本以输出所点名的为准。它在这里作为其种类的一个例子，这一列并不是引擎的排名。
 
 ```{.python .input #budgets-anatomy-of-a-batch-1-step}
 %%tab pytorch
@@ -653,96 +384,28 @@ d2l.show_decode_anatomy(anatomy, box, BW)
 d2l.plot_decode_anatomy(anatomy)
 ```
 
-A large copy reaches 918 GB/s, 91% of the datasheet, and the quartiles of
-its twenty repeats round to the same number. This is the bandwidth that
-belongs in the roofline, and the previous table already used it. A kernel
-in a CUDA graph costs 0.85 microseconds even when it has almost nothing to
-do. That is less than a tenth of a launch from Python, and it is not zero.
+一次大复制达到 918 GB/s，即数据表的 91%，其二十次重复的四分位数舍入到同一个数。这就是属于屋顶线的带宽，上一张表已经用了它。CUDA 图里的一个计算核即使几乎无事可做，也花费 0.85 微秒。那不到从 Python 启动的十分之一，并且它不是零。
 
-Now the first table. The reference model has 277 MB of weights and launches
-770 kernels per step. Reading its bytes takes 0.32 ms, and starting its
-kernels takes 0.66 ms. The step spends twice as long on getting kernels
-under way as on the memory traffic that the roofline counts. For the 4B
-model the weights have grown thirtyfold and the kernels have merely
-doubled, so the bytes take 8.9 ms and the kernels 1.35 ms. Along the table
-the share of the fixed cost in the measured step falls from about a half to
-about an eighth. This is why the smallest model misses its roofline by the
-most: a narrower model does not launch fewer kernels. The four models have
-18, 28, 28 and 36 blocks, and each launches about 44 kernels per block,
-whatever its width.
+现在看第一张表。参考模型有 277 MB 的权重，每步启动 770 个计算核。读它的字节花费 0.32 ms，启动它的计算核花费 0.66 ms。这一步花在让计算核上路的时间，是花在屋顶线所计数的访存量（memory traffic）上的两倍。对 4B 模型，权重增长了三十倍而计算核仅仅翻倍，因此字节花费 8.9 ms、计算核 1.35 ms。沿表往下，固定成本在测得一步中的份额从大约一半降到大约八分之一。这就是为什么最小的模型错过其屋顶线最多：一个更窄的模型并不启动更少的计算核。四个模型有 18、28、28 和 36 个块，并且每一个无论宽度如何，每块大约启动 44 个计算核。
 
-When are the two terms equal? When the bytes of the weights take as long
-as the kernels. For a thousand kernels that is
-$0.85\,\textrm{ms} \times 918\,\textrm{GB/s} \approx 780$ MB, or 390
-million parameters in bf16. Below roughly 400 million parameters a batch-1
-decoding step on this card consists mostly of kernels starting.
+两项何时相等？当权重的字节花费与计算核一样久。对一千个计算核，那是
+$0.85\,\textrm{ms} \times 918\,\textrm{GB/s} \approx 780$ MB，或 bf16 下 3.90 亿个参数。在大约 4 亿个参数以下，这块卡上批量 1 的一步解码主要由计算核启动组成。
 
-The two terms do not explain everything. Their sum lies within 15% of the
-measured step for the two larger models and falls short by about a quarter
-for the two smaller ones, by 0.4 ms for the reference model and 0.7 ms for
-Qwen3-0.6B. Divided by the number of kernels, the shortfall is close to
-half a microsecond per kernel in every row. It is as if a kernel that does
-real work cost more to start and to finish than one that adds two numbers.
-That is a guess. The two larger models would show the same shortfall if
-their kernels read the weights at less than the bandwidth of a copy, and
-we have not measured where this time goes.
+两项并不能解释一切。它们的和对两个较大模型落在测得一步的 15% 以内，对两个较小模型则短缺大约四分之一：参考模型 0.4 ms，Qwen3-0.6B 0.7 ms。除以计算核个数，短缺在每一行都接近每个计算核半微秒。仿佛一个做真实工作的计算核，启动和结束的花费多于一个把两个数相加的。那是一个猜测。若它们的计算核以低于一次复制的带宽读取权重，两个较大模型也会显示出同样的短缺，而我们没有测量这段时间去了哪里。
 
-The second table shows what can be done. Compilation cuts the number of
-kernels to about a third, and the step becomes shorter by half for the
-reference model and by a sixth for the 4B model. The compiled step of the
-4B model takes 9.4 ms against 8.9 ms for its bytes alone. At this size a
-decoder that fuses its kernels runs within a few percent of the bandwidth
-bound, and whatever is left to gain must come from moving fewer bytes.
+第二张表显示可以做什么。编译把计算核个数砍到大约三分之一，这一步对参考模型缩短一半，对 4B 模型缩短六分之一。4B 模型编译后的一步花费 9.4 ms，对照其字节单独的 8.9 ms。在这个大小上，一个融合其计算核的解码器跑在带宽界的几个百分点之内，而剩下还能赚的，必须来自搬动更少的字节。
 
-The dedicated engine is faster than the eager step for the three Qwen3
-models, by a third for the smallest and a seventh for the largest. For the
-two larger ones it matches the compiled step to within a few percent. For
-the reference model it is slower than our plain eager step, 1.42 against
-1.34 ms. A serving engine does work on the host at every step, such as
-scheduling requests and sampling tokens. A likely reason is that this work,
-invisible beside the 9 ms of a 4B model, is no longer small beside 0.3 ms
-of weights. We did not measure it separately.
+专用引擎对三个 Qwen3 模型比即时步更快：最小的快三分之一，最大的快七分之一。对两个较大的，它与编译步相符到几个百分点以内。对参考模型，它比我们普通的即时步更慢，1.42 对照 1.34 ms。一个服务引擎在每一步都在主机上做工作，例如调度请求和采样词元。一个可能的原因是，这项工作在 4B 模型的 9 ms 旁边看不见，在 0.3 ms 的权重旁边就不再小了。我们没有单独测量它。
 
-In the plot each bar stacks the two terms as shares of the eager step, and
-the markers show the three measured steps. What should one choose? For a
-model of a few hundred million parameters that decodes one sequence at a
-time, the kernels matter more than the bytes, and the step should be
-compiled. For a model of several billion parameters the step is its bytes.
-There the options are a larger batch and weights that take fewer bytes.
+在图里，每一根条把两项作为即时步的份额堆叠，标记显示三次测得的步。应当选什么？对一个几亿参数、一次解码一条序列的模型，计算核比字节更要紧，这一步应当被编译。对一个几十亿参数的模型，这一步就是它的字节。那里的选项是更大的批量，以及占用更少字节的权重。
 
-For the budget the anatomy carries a warning. The lifetime objective
-charges a generated token in proportion to $N$, so that a model of half
-the size generates at half the cost. At batch 1 and below a few hundred
-million parameters this is not what the card does. A narrower model
-launches as many kernels, and its step is hardly shorter. In that regime
-the objective promises a saving from small models that the GPU does not
-deliver.
+对预算而言，解剖带着一条警告。终身目标按与 $N$ 成比例给一个生成词元收费，因此一个大小减半的模型以一半的成本生成。在批量 1、并且在几亿个参数以下，这并不是这块卡所做的。一个更窄的模型启动同样多的计算核，其一步几乎并不更短。在那个区制（regime）里，目标许诺从小模型得到的节省，GPU 并不交付。
 
-### The Optimum in GPU-Seconds
+### GPU 秒下的最优点（The Optimum in GPU-Seconds）
 
-We can now state both bills in one unit, seconds of an RTX 4090, and solve
-the problem again. For training we take the measured throughput of the
-reference run, whose model FLOPs utilization (MFU) was 0.55
-(:numref:`sec_lm_reference_model`). We assume that a model of another size
-trains at the same utilization, so that its seconds per token are
-proportional to $N$. For decoding we assume that the model is served at
-batch 32 and not at batch 1. A demand that is large enough to matter comes
-from many users at once, and a server collects their requests into
-batches. Here we cannot use the measurements directly, because the optima
-lie between 5 and 15 billion parameters and the largest model that we
-could measure on this card has 4 billion. We therefore use the roofline
-:eqref:`eq_lm_bud_roofline` at batch 32, with the cache of the 4B model,
-as a formula for the dependence on $N$, and multiply it by the fraction
-$\eta$ of this roofline that the 4B model reached. What is left of the
-kernel costs at this batch is contained in $\eta$. (A power law through
-the four measured rates would do worse. It would continue the slope of the
-small models, whose steps at batch 32 are mostly cache, into a range where
-the steps are mostly weights.)
+我们现在可以用一种单位说出两张账单：一块 RTX 4090 的秒，并再次求解这个问题。对训练，我们取参考运行测得的吞吐量（throughput），其模型浮点运算利用率（model FLOPs utilization, MFU）为 0.55（:numref:`sec_lm_reference_model`）。我们假定另一个大小的模型以同样的利用率训练，因此其每个词元的秒数与 $N$ 成比例。对解码，我们假定模型在批量 32 而不是批量 1 下被服务。大到要紧的需求来自许多同时的用户，而一台服务器把他们的请求收集成批量。这里我们不能直接使用测量，因为最优点落在 50 亿到 150 亿个参数之间，而我们能在这块卡上测量的最大模型有 40 亿。因此我们在批量 32 下使用屋顶线 :eqref:`eq_lm_bud_roofline`，带 4B 模型的缓存，作为对 $N$ 的依赖的一个公式，并把它乘以 4B 模型所达到的这条屋顶线的分数 $\eta$。在这个批量下计算核成本所剩下的，包含在 $\eta$ 里。（穿过四个测得速率的一条幂律会更差。它会把小模型的斜率——它们在批量 32 的步主要是缓存——延续进一个步主要是权重的范围。）
 
-Both assumptions are bold. A model of ten billion parameters cannot be
-trained on one card with 24 GB of memory at any useful speed, and we price
-it as if it could. The calculation is made in the currency of this card,
-not on it.
+两个假定都是大胆的。一个一百亿参数的模型，不能在一块 24 GB 内存的卡上以任何有用的速度训练，而我们给它定价，仿佛它可以。计算是用这块卡的货币做的，而不是在这块卡上做的。
 
 ```{.python .input #budgets-measured-optimum}
 %%tab pytorch
@@ -780,77 +443,27 @@ print(f'training at MFU {train.mfu:.2f}; decode at batch 32: roofline × '
          else '1 (rates pending)'))
 ```
 
-The last line explains the table. Training ran at 0.55 of the peak
-arithmetic of the card. Decoding at batch 32 reached 0.77 of its roofline
-for the 4B model, and that roofline is a bound of memory: 1,684 tokens per
-second at $2N$ FLOPs each are about 14 TFLOP/s, less than a tenth of the
-peak.
+最后一行解释这张表。训练跑在这块卡峰值算术的 0.55。批量 32 的解码对 4B 模型达到其屋顶线的 0.77，而那条屋顶线是内存的一条界：每秒 1,684 个词元、每个 $2N$ 次浮点运算，大约是 14 TFLOP/s，不到峰值的十分之一。
 
-What does this do to the two prices? Take the 4B model. A generated token
-costs 1/1,684 of a second, or 0.6 ms. The reference run needed 3.8 hours on
-four cards for 3.15 billion tokens (:numref:`sec_lm_reference_model`),
-which is about 17 microseconds of GPU time per token. The 4B model is 29
-times as large, so at the same utilization one of its training tokens
-would take about 0.5 ms. In seconds of this card a generated token thus
-costs about as much as a training token, where the FLOP count said a
-third.
+这对两个价格做什么？取 4B 模型。一个生成词元花费一秒的 1/1,684，或 0.6 ms。参考运行在四块卡上为 31.5 亿个词元需要 3.8 小时（:numref:`sec_lm_reference_model`），也就是每个词元大约 17 微秒的 GPU 时间。4B 模型大 29 倍，因此在同样的利用率下，它的一个训练词元大约要 0.5 ms。以这块卡的秒计，一个生成词元因此大约花费与一个训练词元一样多，而浮点运算计数说的是三分之一。
 
-The optimum moves accordingly, and by less than one might now expect. At
-$10^{12}$ and $10^{13}$ generated tokens the optimal model is about a sixth
-and a fifth smaller than under the FLOP count. At $10^{11}$ tokens the two
-agree to within 4%, since so small a demand hardly moved the optimum in the
-first place. Why is the shift so modest, when the weight of a generated
-token has tripled? For two reasons. A part of the decoding time does not
-shrink with the model. At batch 32 the step of the 4B model reads about
-5 GB of cache beside 8 GB of weights, and the calculation charges the same
-cache to a model of any size. Only the part of the price that grows with
-$N$ can move the optimum, and this part is about 0.7 of a training token:
-twice the third of the FLOP count, not three times. And the optimum
-responds gently to demand in any case. We saw above that a tenfold demand
-shrinks the optimal model by less than half.
+最优点随之移动，并且比人们现在可能预期的更少。在 $10^{12}$ 和 $10^{13}$ 个生成词元处，最优模型比浮点运算计数下大约小六分之一和五分之一。在 $10^{11}$ 个词元处，两者相符到 4% 以内，因为这么小的需求一开始就几乎没有移动最优点。当一个生成词元的权重已经变成三倍时，移动为何如此温和？有两个原因。解码时间的一部分并不随模型缩小。在批量 32 时，4B 模型的一步在 8 GB 权重旁边读取大约 5 GB 的缓存，而计算把同样的缓存记到任何大小的模型上。只有随 $N$ 增长的那一部分价格才能移动最优点，而这一部分大约是一个训练词元的 0.7：浮点运算计数那个三分之一的两倍，而不是三倍。并且最优点无论如何都对需求反应温和。我们在上面看到，十倍的需求使最优模型缩小不到一半。
 
-The demand of this calculation counts generated tokens only. A prompt is
-processed in one pass over all its positions, which is bound by arithmetic
-as training is (:numref:`subsec_kv-cache-prefill-decode`). Its tokens
-should therefore stay close to the third of a training token that the FLOP
-count gave them. We did not measure a prefill here.
+这次计算的需求只计数生成的词元。一段提示在其全部位置上的一遍里被处理，这与训练一样受算术限制（:numref:`subsec_kv-cache-prefill-decode`）。因此它的词元应当靠近浮点运算计数给它们的那个训练词元的三分之一。我们在这里没有测量一次预填充（prefill）。
 
-The direction of the shift is general. Decoding is bound by memory where
-training is mostly arithmetic, so a count of seconds moves the optimum
-further toward small models than a count of FLOPs does. The size of the
-shift belongs to this card, this batch, this context and this decoder. On
-another accelerator the bandwidth, the peak and their ratio are different,
-and a large model is spread over several devices. What the rates depend on
-is the subject of :numref:`chap_lm_hardware`.
+移动的方向是普遍的。解码受内存限制，而训练主要是算术，因此秒的计数把最优点推向小模型，比浮点运算的计数推得更远。移动的大小属于这块卡、这个批量、这个上下文和这个解码器。在另一块加速器上，带宽、峰值及其比值都不同，并且一个大模型被摊到若干设备（device）上。速率依赖于什么，是 :numref:`chap_lm_hardware` 的题目。
 
-## Repeated Data
+## 重复数据（Repeated Data）
 
-Every optimum of this section asks for more tokens than the rule did: 600
-per parameter in place of 79 in the worked case under Hoffmann's constants,
-and thousands in :numref:`tab_lm_bud_released`. Where do they come from?
-Good text is finite (:numref:`chap_lm_data`), and a run that needs more
-tokens than it has must read some of them again.
-:numref:`subsec_lm_mix_temperature` introduced the estimate of
-:citet:`Muennighoff.Rush.Barak.ea.2023` for what a repeated token is worth.
-If $U$ unique tokens are read for $E$ epochs, that is, with $R = E - 1$
-repetitions, the model learns about as much as from
+本节的每一个最优点都比规则要求更多词元：在 Hoffmann 常数下的手算情形里，每个参数 600 代替 79，以及 :numref:`tab_lm_bud_released` 里的数千。它们从哪里来？好文本是有限的（:numref:`chap_lm_data`），一次需要比它拥有的更多词元的运行，必须把其中一些再读一遍。
+:numref:`subsec_lm_mix_temperature` 引入了 :citet:`Muennighoff.Rush.Barak.ea.2023` 对一个重复词元值多少的估计。若 $U$ 个不重复词元被读 $E$ 轮（epoch），也就是带 $R = E - 1$ 次重复，模型学到的大约与从
 
 $$
 D' = U + U R^* \left(1 - e^{-R/R^*}\right)
 $$
 :eqlabel:`eq_lm_bud_effective`
 
-fresh tokens, where $R^* \approx 15.4$ is a constant that the authors
-fitted to their runs. (The $E$ of this subsection counts epochs, as in
-:numref:`subsec_lm_mix_temperature`. It is not the `E` of the code, which
-is the floor $L_\infty$.) The form is a summary of experiments and has no
-derivation. Its derivative is what a planner needs. One more epoch at
-epoch $E$ adds $dD'/dE = U e^{-(E-1)/R^*}$ effective tokens, so the worth
-of an epoch, measured in epochs of fresh text, decays exponentially on a
-scale of $R^*$ epochs. The cell checks `d2l.effective_tokens`, the function
-of :numref:`subsec_lm_mix_temperature`, in two ways: one epoch must be
-worth $U$, and the derivative must agree with finite differences. Then it
-evaluates the derivative at the 4th, the 16th and the 40th epoch.
+个新鲜词元学到的一样多，其中 $R^* \approx 15.4$ 是作者拟合到其运行的一个常数。（本小节的 $E$ 计数轮，如 :numref:`subsec_lm_mix_temperature`。它不是代码里的 `E`，后者是下限 $L_\infty$。）这一形式是实验的一份摘要，没有推导。其导数是规划者所需要的。在第 $E$ 轮再多一轮，加上 $dD'/dE = U e^{-(E-1)/R^*}$ 个有效词元，因此一轮的价值，以新鲜文本的轮来测量，在 $R^*$ 轮的尺度上指数衰减。单元格以两种方式检查 `d2l.effective_tokens`，即 :numref:`subsec_lm_mix_temperature` 的函数：一轮必须值 $U$，并且导数必须与有限差分（finite differences）一致。然后它在第 4、第 16 和第 40 轮求导数。
 
 ```{.python .input #budgets-repeated-data}
 %%tab pytorch
@@ -873,54 +486,19 @@ d2l.plot(epochs, [epochs * U, eff(epochs), np.full_like(epochs,
          fmts=('k:', '-', 'k--'), ylim=(0, 25), figsize=(4.5, 3))
 ```
 
-The fourth epoch is still worth 0.82 of a fresh one. The sixteenth is worth
-0.38 and the fortieth 0.08, a twelfth of a fresh epoch. The value keeps
-falling, so from the fortieth epoch on it takes about 26 further passes to
-learn as much as from one epoch of new text, and all the passes that could
-ever follow are worth 1.2 epochs together. In the plot the effective tokens
-leave the dotted line of fresh data early and flatten under the dashed
-limit $U(1 + R^*) = 16.4\,U$. However often a corpus is read, it is never
-worth more than 16.4 corpora of its size read once. The approach to the
-limit is expensive, too: the worth of ten epochs of fresh text takes 14.5
-epochs of repeated text.
+第四轮仍值新鲜一轮的 0.82。第十六轮值 0.38，第四十轮值 0.08，即新鲜一轮的十二分之一。价值继续下降，因此从第四十轮起，大约需要再走 26 遍，才能学到与一轮新文本一样多，而此后可能跟随的全部遍数合计值 1.2 轮。在图里，有效词元很早就离开新鲜数据的点线，并在虚线极限 $U(1 + R^*) = 16.4\,U$ 之下变平。无论一份语料被读多少次，它从不值多于 16.4 份其大小、各读一次的语料。接近极限也很贵：十轮新鲜文本的价值，要 14.5 轮重复文本。
 
-When does this bite? Suppose that a budget like the largest of
-:numref:`tab_lm_bud_released`, 36 trillion tokens, had to be drawn from a
-pool of 9 trillion, about the size of the pool described in
-:numref:`subsec_lm_mix_cases`. (The pairing is ours: the budget is one
-model's and the pool another's.) That is four epochs, and by
-:eqref:`eq_lm_bud_effective` they are worth 3.7 epochs of fresh text. A
-loss of some 7% will cost no planner any sleep. The warning concerns runs
-that go into tens of epochs, and those are the runs of people with little
-text.
+这何时会咬人？假定一份像 :numref:`tab_lm_bud_released` 里最大的那样的预算，36 万亿个词元，必须从 9 万亿的池里抽取，大约是 :numref:`subsec_lm_mix_cases` 所描述的池的大小。（配对是我们的：预算是一个模型的，池是另一个的。）那是四轮，并且按 :eqref:`eq_lm_bud_effective` 它们值 3.7 轮新鲜文本。大约 7% 的损失不会让任何规划者失眠。警告关乎进入几十轮的那些运行，而那些是文本很少的人的运行。
 
-For the budget this means that the $D$ of the contour counts effective
-tokens, while the training bill counts the tokens that are processed, $UE$.
-With enough fresh text the two agree, and nothing in this section changes.
-When text is short, each further reduction of $\Delta_D$ costs more than
-the law says, and below $\Delta_D = B\,(16.4\,U)^{-\beta}$ it cannot be had
-at any cost. The wall moves to the right, and the optimum moves back toward
-larger models. Exercise :exref:`ex_lm_budgets-repeated` works this out.
+对预算而言，这意味着等高线的 $D$ 计数有效词元，而训练账单计数被处理的词元 $UE$。有足够新鲜文本时两者一致，本节没有任何东西改变。当文本短缺时，$\Delta_D$ 的每一次进一步降低都比定律所说的更贵，并且在 $\Delta_D = B\,(16.4\,U)^{-\beta}$ 以下，无论花费多少都得不到。墙向右移，最优点向更大的模型移回。练习 :exref:`ex_lm_budgets-repeated` 把这一点算出来。
 
-## Fitting the Law on the Ladder
+## 在阶梯上拟合定律（Fitting the Law on the Ladder）
 
-All optima so far were computed with constants that somebody else fitted to
-other models, on another corpus, with another tokenizer, and the two
-published sets disagree by a factor of four. Whoever plans a real run fits
-the law to small runs of their own and extrapolates. We are in a position
-to try this. :numref:`subsec_lm_ref_ladder` left us the *ladder*: three
-smaller models of 25, 54 and 88 million parameters, trained with the recipe
-of the reference model at half its batch, and the reference model itself.
-Each of the four is finished at about 5, 10 and 20 tokens per parameter.
-The two shorter budgets were finished by a decay of the learning rate that
-branches from the stable phase of the run, the stretch of constant
-learning rate between warmup and decay. Can twelve runs tell us the
-constants?
+到目前为止的每一个最优点，都是用别人拟合到其他模型、在另一份语料、用另一个分词器的常数算出来的，并且两套已发表的集合相差四倍。凡是规划一次真实运行的人，都把定律拟合到他们自己的小运行并外推。我们有条件试一试。:numref:`subsec_lm_ref_ladder` 给我们留下了*阶梯*（ladder）：三个更小的模型，2,500 万、5,400 万和 8,800 万个参数，用参考模型的配方、以其一半的批量训练，以及参考模型本身。四个里的每一个都在大约每个参数 5、10 和 20 个词元处完毕。两个更短的预算，是由从运行的平稳阶段分支出的一次学习率（learning rate）衰减完毕的，平稳阶段是预热（warmup）与衰减之间学习率恒定的那一段。十二次运行能告诉我们常数吗？
 
-### The Ladder's Points
+### 阶梯的点（The Ladder's Points）
 
-The cell lists the twelve points. Each is a finished run, with its learning
-rate decayed to zero, and all are evaluated on the same held-out tokens.
+单元格列出十二个点。每一个都是一次完毕的运行，其学习率衰减到零，并且全部在同一批留出（held-out）词元上评估。
 
 ```{.python .input #budgets-ladder-points}
 %%tab pytorch
@@ -932,28 +510,11 @@ for r in fin.itertuples():
           f'{r.tokens_per_param:5.1f} {r.val_loss:8.3f}')
 ```
 
-The sizes span a factor of 5.5, from 25 to 138 million parameters, and the
-tokens a factor of 25, from 0.13 to 3.15 billion. The losses run from 4.6
-down to 3.0 nats. With twelve points and five constants ($L_\infty$, $A$,
-$B$, $\alpha$ and $\beta$) seven degrees of freedom remain. The two spans
-will matter below. Note also what $N$ counts here: all parameters, the tied
-embedding included. The embedding is 18% of the reference model and half of
-the smallest model of the ladder, and an exercise asks what this does to
-the fit.
+大小跨越 5.5 倍，从 2,500 万到 1.38 亿个参数，词元跨越 25 倍，从 1.3 亿到 31.5 亿。损失从 4.6 降到 3.0 奈特。有十二个点和五个常数（$L_\infty$、$A$、$B$、$\alpha$ 和 $\beta$），还剩七个自由度（degrees of freedom）。两个跨度在下面会要紧。也要注意这里 $N$ 计数什么：全部参数，包括绑定嵌入（tied embedding）。嵌入是参考模型的 18%，并且是阶梯最小模型的一半，一道练习问这对拟合做什么。
 
-### Fitting the Chinchilla Form
+### 拟合 Chinchilla 形式（Fitting the Chinchilla Form）
 
-We follow the procedure of Hoffmann et al. The law is fitted to the
-logarithm of the loss, where the right side of :eqref:`eq_lm_bud_law`
-becomes the logarithm of a sum of three exponentials. The residuals enter
-through a Huber loss, which is quadratic for residuals below a threshold,
-here $10^{-3}$, and linear beyond it, so that a single bad point cannot
-steer the fit. Our residuals will turn out to be more than ten times the
-threshold, so for us the fit minimizes absolute deviations for the most
-part. The objective has flat directions and several local minima. It is
-therefore minimized by L-BFGS :cite:`Liu.Nocedal.1989` from many starting
-points, and the best result is kept. The first cell defines the law and the
-objective with its gradient, and the second the search.
+我们遵循 Hoffmann 等人的程序。定律被拟合到损失的对数，那里 :eqref:`eq_lm_bud_law` 的右边变成三个指数之和的对数。残差（residual）经由 Huber 损失进入，它对低于阈值的残差是二次的，这里是 $10^{-3}$，超过它则是线性的，因此一个坏点不能左右拟合。我们的残差将证明超过阈值的十倍，因此对我们而言，拟合主要最小化绝对偏差。目标有平坦方向和若干局部极小值。因此它由 L-BFGS :cite:`Liu.Nocedal.1989` 从许多起点最小化，并保留最好的结果。第一个单元格定义定律以及带其梯度（gradient）的目标，第二个定义搜索。
 
 ```{.python .input #budgets-fitting-the-chinchilla-form-1}
 %%tab pytorch
@@ -1003,19 +564,7 @@ def fit_law(N, D, L, init=None, seed=0):
     return (*np.exp(fit.x[:3]), *fit.x[3:])
 ```
 
-One detail of `fit_law` is easy to miss, and the rest of the section
-depends on it. The objective is tiny. A point whose residual is 0.01 in the
-logarithm contributes about $10^{-5}$ to it, and all twelve points together
-about $10^{-4}$. SciPy's L-BFGS routine stops when no component of the
-gradient exceeds $10^{-5}$, or when a step lowers the objective by less
-than about $2 \times 10^{-9}$. Neither threshold shrinks with an objective
-that is itself so small. With its default settings the routine therefore
-declares convergence early, while the fit is still close to its starting
-point, and the result depends on where it started. The settings in `TOL`
-tighten both rules by many orders of magnitude. The main fit then evaluates
-the objective at the 4,500 starting points of Hoffmann et al.'s grid and
-refines the eight best. We shall meet the stopping rules again when the
-fit is repeated many times.
+`fit_law` 有一个容易漏掉的细节，本节其余部分依赖于它。目标很小。一个在对数里残差为 0.01 的点，对它贡献大约 $10^{-5}$，十二个点合计大约 $10^{-4}$。SciPy 的 L-BFGS 例程在梯度的任何分量都不超过 $10^{-5}$ 时停止，或在一步使目标下降少于大约 $2 \times 10^{-9}$ 时停止。两个阈值都不随一个本身如此之小的目标而缩小。因此用其默认设定，例程过早宣布收敛，而拟合仍靠近其起点，结果依赖于它从哪里开始。`TOL` 里的设定把两条规则收紧许多个数量级。主拟合随后在 Hoffmann 等人网格的 4,500 个起点上求目标，并精炼最好的八个。当拟合被重复许多次时，我们会再次遇到停止规则。
 
 ```{.python .input #budgets-fitting-the-chinchilla-form-2}
 %%tab pytorch
@@ -1029,42 +578,15 @@ print('E = {:.2f}, A = {:.3g}, B = {:.3g}, α = {:.2f}, β = {:.2f}'.format(
 print(f'residual RMS: {rms:.4f} nats ({dof} degrees of freedom)')
 ```
 
-The fit puts the floor at 2.89 nats and both exponents near 0.8, more than
-twice the published values. Before we make anything of this, look at the
-residual and at the floor. The residual is 0.05 nats, several times the
-seed spread of 0.012 nats that the small preset showed in
-:numref:`subsec_lm_ref_noise`. The points do not scatter about the fitted
-surface by chance alone. Over this range they do not quite have its shape.
-Most of the misfit sits in two points, the shortest and the longest budget
-of the reference model, which is also the one size that was trained at
-twice the batch of the others.
+拟合把下限放在 2.89 奈特，两个指数都靠近 0.8，超过已发表值的两倍。在我们据此做出任何事情之前，看残差和下限。残差是 0.05 奈特，是小型预设在 :numref:`subsec_lm_ref_noise` 里显示出的 0.012 奈特的种子散布的若干倍。这些点并不只因偶然围绕拟合曲面散布。在这个范围上，它们并不完全具有它的形状。失配的大部分坐在两个点上：参考模型最短和最长的预算，它也是唯一以其他模型两倍批量训练的那个大小。
 
-And a floor of 2.89 lies only 0.125 nats below the best model of the ladder.
-It says that no model, however large and however long it is trained, could
-improve on our 138 million parameters by more than an eighth of a nat. That
-is hard to believe. The last step of the ladder alone, from 88 to 138
-million parameters at about twenty tokens each, lowered the loss by 0.15
-nats. With so high a floor the remaining losses are small, and the
-exponents must be steep to produce them. A lower floor with gentler
-exponents might describe the twelve points almost as well. Whether it would
-is a question that we can put to the procedure itself.
+并且 2.89 的下限只比阶梯最好的模型低 0.125 奈特。它说没有任何模型，无论多大、无论训练多久，能把我们 1.38 亿个参数改进超过八分之一奈特。这很难相信。仅阶梯的最后一步，从 8,800 万到 1.38 亿个参数、各大约二十个词元，就把损失降低了 0.15 奈特。有这么高的下限，剩下的损失很小，指数必须很陡才能产生它们。一个更低的下限配更缓的指数，也许几乎同样好地描述这十二个点。是否如此，是我们可以向程序本身提出的一个问题。
 
-### Recovery of Known Exponents
+### 已知指数的恢复（Recovery of Known Exponents）
 
-Suppose that the law held exactly, with the constants we have just fitted,
-and that our runs differed from it by noise of 0.05 nats and nothing else.
-Would the procedure find the exponents again? This is a question about the
-procedure and about the design, that is, about which sizes and budgets
-were run. It can be answered without training anything. The cell simulates
-200 ladders at the same twelve pairs $(N, D)$, with Gaussian noise of the
-size of the residual, and refits each. A refit does not repeat the search
-over the grid. It starts from the fitted constants and from seven random
-perturbations of them, and refines the best two.
+假定定律精确成立，带我们刚刚拟合的常数，并且我们的运行与它只相差 0.05 奈特的噪声、此外别无其他。程序会再次找到指数吗？这是一个关于程序和关于设计的问题，也就是关于跑了哪些大小和预算。它可以在不训练任何东西的情况下回答。单元格在同样十二个对 $(N, D)$ 上模拟 200 条阶梯，带残差大小的高斯噪声，并重新拟合每一条。一次重新拟合并不重复网格上的搜索。它从拟合常数及其七次随机扰动出发，并精炼最好的两个。
 
-This is where the stopping rules matter most. All refits start in the
-same place. If they stopped early they would all stay near it, and their
-spread, which is our measure of uncertainty, would come out far too small.
-An optimizer that stops early manufactures confidence.
+停止规则在这里最要紧。所有重新拟合都从同一处开始。若它们过早停止，它们都会停在附近，而它们的散布——我们的不确定性度量——会显得远小于实际。一个过早停止的优化器（optimizer）制造信心。
 
 ```{.python .input #budgets-recovery}
 %%tab pytorch
@@ -1079,32 +601,13 @@ for j, name in enumerate(('α', 'β')):
           f'90% range [{lo:.2f}, {hi:.2f}]{pinned}')
 ```
 
-In the median the refits return what was put in: 0.74 for $\alpha$ and
-0.84 for $\beta$, against 0.74 and 0.82. This is no great feat, since
-every refit started at the true constants. And we have one ladder, which
-is one draw, and the draws are far apart. Nine in ten of the recovered
-values of $\alpha$ lie between 0.04 and 2.44, a factor of sixty. The token
-exponent $\beta$ is held between 0.63 and 1.04, which is better and still
-a range of 0.4. The cell reports both as not pinned, by its rule that a
-90% range should be no wider than 0.3.
+在中位数上，重新拟合返回放进去的东西：$\alpha$ 为 0.74，$\beta$ 为 0.84，对照 0.74 和 0.82。这算不上什么壮举，因为每一次重新拟合都从真实常数出发。并且我们有一条阶梯，那是一次抽取，而各次抽取相距很远。十次里有九次，$\alpha$ 的恢复值落在 0.04 与 2.44 之间，六十倍。词元指数 $\beta$ 被保持在 0.63 与 1.04 之间，这更好，仍是 0.4 的范围。单元格按它的规则——90% 范围不应宽于 0.3——把两者都报告为未钉住。
 
-The difference between the two exponents has a plain cause. The tokens of
-the ladder vary by a factor of 25, and every size is seen at three budgets.
-The sizes vary by a factor of 5.5. Over so short a range a constant plus a
-power law is nearly a straight line in $\log N$. A line has two parameters,
-and the law spends three on it: the floor $L_\infty$, the constant $A$ and
-the exponent $\alpha$. They can be traded against each other with little
-change in the fit. Note how generous the test was. The law was true by
-construction, the noise was Gaussian, every refit started from the true
-constants, and the exponent could still not be recovered.
+两个指数之间的差别有一个朴素的原因。阶梯的词元变化 25 倍，并且每一个大小都在三个预算上被看到。大小变化 5.5 倍。在这么短的范围上，一个常数加一条幂律，在 $\log N$ 里几乎是一条直线。一条直线有两个参数，而定律在它上面花三个：下限 $L_\infty$、常数 $A$ 和指数 $\alpha$。它们可以彼此交换，拟合几乎不变。注意这项测试有多慷慨。定律按构造为真，噪声是高斯的，每一次重新拟合都从真实常数出发，而指数仍然无法被恢复。
 
-### Intervals for the Exponents
+### 指数的区间（Intervals for the Exponents）
 
-The simulation assumed that the law is right. The bootstrap
-:cite:`Efron.1979` does not: it resamples the measured points. We keep the
-four sizes and draw, within each size, three of its three budgets with
-replacement. This is done 1,000 times, with a refit each time, and the
-2.5th and 97.5th percentiles of the fitted exponents form a 95% interval.
+模拟假定定律是对的。自助法（bootstrap）:cite:`Efron.1979` 并不如此：它对测得的点重采样。我们保持四个大小，并在每个大小之内，有放回地抽出其三个预算中的三个。这做 1,000 次，每次重新拟合，拟合指数的第 2.5 和第 97.5 百分位数构成一个 95% 区间。
 
 ```{.python .input #budgets-intervals}
 %%tab pytorch
@@ -1131,27 +634,11 @@ else:
         for n, k in inside.items()))
 ```
 
-The bootstrap agrees with the simulation about $\alpha$, whose interval
-runs from 0.05 to 2.45, and it is less sure about $\beta$, from 0.18 to
-0.99. The last line of the output states that the published exponents lie
-inside both intervals. It would be easy to report this as agreement with
-Chinchilla, and it would be wrong. The interval for $\alpha$ also contains
-0.1 and 2. An interval that contains almost everything confirms nothing:
-our ladder is compatible with the published exponents because it is
-compatible with nearly any exponents.
+自助法在 $\alpha$ 上与模拟一致，其区间从 0.05 到 2.45，并且它对 $\beta$ 更不确定，从 0.18 到 0.99。输出的最后一行说，已发表的指数落在两个区间之内。很容易把这报告为与 Chinchilla 一致，而那会是错的。$\alpha$ 的区间也包含 0.1 和 2。一个几乎包含一切的区间什么都不确认：我们的阶梯与已发表指数相容，因为它与几乎任何指数都相容。
 
-### A Withheld Point
+### 一个留出的点（A Withheld Point）
 
-If the fit cannot tell us its exponents, can it at least predict a loss?
-The proper test is a run that the fit has not seen, and the hardest choice
-among ours is the corner of the ladder: the reference model at its full
-budget, the largest model with the most tokens. We withhold it, fit the
-other eleven points with a full search, and predict the twelfth. The
-interval comes from the bootstrap resamples that happened not to contain
-the point, each with noise of the size of the residual added to its
-prediction. It is less clean than the prediction: those refits started
-from the fit to all twelve points, and so the interval is not quite blind
-to the point that it is meant to cover.
+若拟合不能告诉我们它的指数，它至少能预言一个损失吗？恰当的测试是一次拟合没有见过的运行，而我们之中最难的选择是阶梯的角落：参考模型在其完整预算上，最大的模型带最多的词元。我们把它留出，用一次完整搜索拟合另外十一个点，并预言第十二个。区间来自碰巧不含该点的自助法重采样，每一次都给其预言加上残差大小的噪声。它不如预言干净：那些重新拟合从对全部十二个点的拟合出发，因此区间对它本应覆盖的那个点并不完全盲目。
 
 ```{.python .input #budgets-withheld}
 %%tab pytorch
@@ -1169,48 +656,16 @@ print(f'predicted {pred:.3f} [{lo:.3f}, {hi:.3f}], measured {L[w]:.3f} '
 d2l.plot_ladder_fit(fin, lambda n, d: law(n, d, *p_w), w, (pred, lo, hi))
 ```
 
-The prediction is 3.10 nats, the measurement 3.015, and the interval from
-2.96 to 3.25 contains it. So the fit errs by 0.08 nats, on the pessimistic
-side, for a run with nearly twice the tokens of any run that it saw. The
-same fit could not tell an exponent of 0.1 from an exponent of 2. Both
-statements hold at once, and the trade-off between floor, constant and
-exponent is the reason. Many combinations of the three describe almost the
-same surface over the region of the data. They agree about losses there
-and nearby, and they disagree about the constants. A scaling law fitted to
-a small ladder is a fair predictor of losses and a poor witness to its own
-constants.
+预言是 3.10 奈特，测量是 3.015，从 2.96 到 3.25 的区间包含它。因此拟合误差 0.08 奈特，偏悲观，对一次词元几乎是它所见任何运行两倍的运行。同一拟合分不清指数 0.1 与指数 2。两个陈述同时成立，下限、常数与指数之间的权衡是原因。三者的许多组合，在数据区域上描述几乎同一张曲面。它们在那里以及附近对损失一致，对常数则不一致。拟合到一条小阶梯的缩放定律（scaling law），是损失的一个尚可的预测器，却是其自身常数的一个糟糕证人。
 
-We should not make too much of the prediction either. Its interval is
-0.14 nats wide on either side, which is the difference between the two
-largest sizes of the ladder. And in the plot the fitted curves of the
-three larger sizes lie within about a tenth of a nat of each other at the
-right edge. The fit expects little from further size, and the withheld run
-did better than that. The fit to all twelve points expects no more. We
-noted that it misses this very point, and it does so by nearly as much. A
-fit that minimizes absolute deviations does not bend toward a single
-point, whether it sees the point or not.
+我们也不应当把预言看得太重。其区间在每一侧宽 0.14 奈特，那是阶梯两个最大大小之间的差别。并且在图里，三个较大大小的拟合曲线，在右边缘彼此落在大约十分之一奈特之内。拟合对进一步的大小期望很少，而留出的运行做得比那更好。对全部十二个点的拟合并不期望更多。我们注意到它错过恰恰这个点，并且它错过的幅度几乎一样。一个最小化绝对偏差的拟合，无论看见该点与否，都不会朝单个点弯曲。
 
-### Plateau Points
+### 平台点（Plateau Points）
 
-One more check concerns the points that may enter a fit at all. Each decay
-of the ladder was branched from a state in the stable phase of its run,
-where the learning rate was still at its peak. There are eight such states,
-two for each size, and the output calls them *plateau points*. It is
-tempting to use them: twenty points in place of twelve, at no cost. But a
-model whose learning rate has not decayed is not a finished model. In the
-reference run the decay alone lowered the loss by about 0.11 nats
-(:numref:`sec_lm_reference_model`), nine times the seed spread.
+还有一项检查关乎哪些点可以进入拟合。阶梯的每一次衰减，都从该运行平稳阶段里的一个状态分支出来，那里学习率仍在其峰值。有八个这样的状态，每个大小两个，输出称之为*平台点*（plateau points）。使用它们很诱人：二十个点代替十二个，并且没有成本。但是一个学习率尚未衰减的模型不是一个完毕的模型。在参考运行里，仅衰减就把损失降低大约 0.11 奈特（:numref:`sec_lm_reference_model`），是种子散布的九倍。
 
-The warning is an old one. :citet:`kaplan2020scaling` read the losses of
-their short budgets off the intermediate checkpoints of one long schedule,
-and Hoffmann et al. pointed out that such losses are too high and make
-data look less useful than it is (:numref:`sec_scaling-laws`). Later
-reanalyses attribute most of the disagreement between the two studies to
-other causes, among them whether the embedding was counted and how the
-small models were tuned
-:cite:`Pearce.Song.2024,Porian.Wortsman.Jitsev.ea.2024`. That an
-unfinished point is biased is not in dispute. The cell adds the eight
-states to the fit.
+警告是旧的。:citet:`kaplan2020scaling` 从一套长调度的中间检查点（checkpoint）读取其短预算的损失，Hoffmann 等人指出这样的损失太高，并使数据看起来不如它实际上那么有用（:numref:`sec_scaling-laws`）。后来的再分析把两项研究之间分歧的大部分归因于其他原因，其中包括嵌入是否被计数，以及小模型如何被调
+:cite:`Pearce.Song.2024,Porian.Wortsman.Jitsev.ea.2024`。一个未完毕的点有偏，这一点并无争议。单元格把八个状态加进拟合。
 
 ```{.python .input #budgets-plateau}
 %%tab pytorch
@@ -1229,26 +684,11 @@ else:
           f'({shift[1] / sd[1]:+.1f} SDs)')
 ```
 
-With the plateau points $\alpha$ moves from 0.74 to 2.45 and $\beta$ from
-0.82 to 0.63. Neither move settles anything. The new $\alpha$ is the upper
-end of the bootstrap interval that we computed without the plateau points,
-and the new $\beta$ lies well inside its interval. The output counts 2.1
-standard deviations for $\alpha$, but for an interval as lopsided as this
-one a standard deviation is a poor yardstick. A ladder that cannot name
-its exponents cannot show a bias in them either. The case against the
-plateau points is the direct one: 0.11 nats between an unfinished model
-and a finished one, which is more than twice the residual of the fit. A
-point enters a scaling fit as a finished run or not at all.
+有了平台点，$\alpha$ 从 0.74 移到 2.45，$\beta$ 从 0.82 移到 0.63。两次移动都不了结任何事。新的 $\alpha$ 是我们在没有平台点时算出的自助法区间的上端，新的 $\beta$ 落在其区间之内很远处。输出对 $\alpha$ 计数 2.1 个标准差，但对一个像这样不对称的区间，标准差是一把糟糕的尺子。一条不能点名其指数的阶梯，也不能在它们之中显示偏置。反对平台点的理由是直接的：一个未完毕模型与一个完毕模型之间的 0.11 奈特，超过拟合残差的两倍。一个点作为一次完毕的运行进入缩放拟合，否则根本不进入。
 
-### The Lifetime Optimum under the Ladder's Fit
+### 阶梯拟合下的终身最优点（The Lifetime Optimum under the Ladder's Fit）
 
-We end where the section began, with the lifetime optimum, now under
-constants of our own. The target is the loss that the ladder reached, 3.015
-nats. The demands are none, $10^{11}$ and $10^{12}$ tokens, which are large
-for a model that read $3 \times 10^9$ tokens in training. Each bootstrap
-fit is solved as well, where it can be. A resampled fit whose floor lies
-above the target, or whose wall is astronomically far away, has no usable
-optimum, and the cell counts the others.
+我们在本节开始的地方结束，以终身最优点，现在用我们自己的常数。目标是阶梯所达到的损失，3.015 奈特。需求是没有、$10^{11}$ 和 $10^{12}$ 个词元，对一个在训练中读了 $3 \times 10^9$ 个词元的模型而言很大。每一个自助法拟合在能够求解时也被求解。一个下限高于目标、或墙远到天文数字的重采样拟合，没有可用的最优点，单元格计数其余的。
 
 ```{.python .input #budgets-ladder-optimum}
 %%tab pytorch
@@ -1277,159 +717,66 @@ if len(usable) < len(boot):
     print(f'({len(usable)} of {len(boot)} resamples reach the target loss)')
 ```
 
-Under the fit the optimal model shrinks from 258 to 151 to 123 million
-parameters as the demand grows, and the optimal ratio rises from 23 to 100
-to 348 tokens per parameter. The direction is as it must be. We showed
-above that the optimal size falls with the demand for any positive
-exponents, so it does in each of the 946 usable fits. The ladder adds
-nothing to this statement and takes nothing away from it. What we wanted
-from the ladder is the level, and here the intervals speak plainly. Without
-demand the optimal ratio lies between about 5 and 400. At $10^{12}$ tokens
-it lies between about 200 and 11,000. Every row spans a factor of more
-than forty.
+在该拟合下，最优模型随需求增长从 2.58 亿缩到 1.51 亿再到 1.23 亿个参数，最优比值从每个参数 23 个词元升到 100 再到 348。方向如其所必须。我们在上面表明，对任何正指数，最优大小随需求下降，因此在 946 个可用拟合的每一个里都如此。阶梯对这一陈述既不增加也不减少。我们想从阶梯得到的是水平，而这里区间说得很明白。没有需求时，最优比值落在大约 5 与 400 之间。在 $10^{12}$ 个词元处，它落在大约 200 与 11,000 之间。每一行都跨越超过四十倍。
 
-The first row needs a warning. It says that the cheapest route to a loss of
-3.015 is a model of 258 million parameters with 23 tokens each, which is
-5.9 billion tokens and $9 \times 10^{18}$ FLOPs. The reference run reached
-this loss with 138 million parameters and 3.15 billion tokens, for
-$2.6 \times 10^{18}$ FLOPs, less than a third of the alleged optimum. In
-the loss the fit is not far off, for its residual is 0.05 nats. But the
-target lies 0.125 nats above the fitted floor, and 0.05 nats is 40% of that
-distance. Close to its floor, a law of this form turns hundredths of a nat
-into factors of compute. No verdict on the size of the reference model
-follows from this row, and its interval, from 22 to 412 million parameters,
-says the same.
+第一行需要一条警告。它说到达损失 3.015 的最便宜路线，是一个 2.58 亿个参数、每个 23 个词元的模型，也就是 59 亿个词元和 $9 \times 10^{18}$ 次浮点运算。参考运行以 1.38 亿个参数和 31.5 亿个词元达到这个损失，花费 $2.6 \times 10^{18}$ 次浮点运算，不到所谓最优点的三分之一。在损失上拟合并不远，因为其残差是 0.05 奈特。但目标位于拟合下限之上 0.125 奈特，而 0.05 奈特是那段距离的 40%。靠近其下限时，这种形式的定律把百分之一奈特变成计算的倍数。从这一行得不出关于参考模型大小的任何判定，其从 2,200 万到 4.12 亿个参数的区间也说同样的话。
 
-What, then, can a small ladder decide? It can check that the form of the
-law describes its runs to a few hundredths of a nat, and it can predict the
-loss of a run nearby. It cannot name the constants, and so it cannot name
-the optimal ratio. For that the runs must span far more than a factor of
-five in size. Hoffmann et al. trained more than 400 models over a range of
-more than two hundred in size, and two readings of their runs still differ
-by a factor of four.
+那么，一条小阶梯能决定什么？它可以检查定律的形式以其运行描述到百分之几奈特，并且它可以预言附近一次运行的损失。它不能点名常数，因此它不能点名最优比值。为此，运行必须在大小上跨越远多于五倍。Hoffmann 等人在超过两百倍的大小范围上训练了超过 400 个模型，而对他们运行的两次读数仍相差四倍。
 
-## Summary
+## 小结
 
-A model is paid for twice, in training and for every token that it
-generates. When both bills are counted, the cheapest model that reaches a
-given loss is smaller and reads more tokens per parameter than the training
-rule prescribes, and the first-order condition
-$\alpha\Delta_N = \beta\Delta_D\,(1 + D_{\textrm{inf}}/3D)$ says by how
-much. The minimum is shallow, with a wall on the side of small models, and
-the two published sets of constants disagree about its tokens per
-parameter by a factor of four. Decoding is bound by memory: in seconds of
-our GPU a generated token cost about as much as a training token, not a
-third of one, which moved the optimum a further sixth to a fifth toward
-small models. Repeated text loses value with every epoch and is never worth
-more than about sixteen corpora of fresh text. Fitted to our twelve runs,
-the law predicted a withheld loss to 0.08 nats and left its exponents
-undetermined: a small ladder can check the form of a scaling law, and it
-cannot supply the constants.
+一个模型被支付两次：在训练中，以及为它生成的每一个词元。当两张账单都被计入时，达到给定损失的最便宜模型更小，并且每个参数读的词元多于训练规则所规定的，而一阶条件
+$\alpha\Delta_N = \beta\Delta_D\,(1 + D_{\textrm{inf}}/3D)$ 说出多多少。最小值是浅的，在小模型一侧有一堵墙，并且两套已发表的常数对其每个参数的词元数相差四倍。解码受内存限制：以我们 GPU 的秒计，一个生成词元大约花费与一个训练词元一样多，而不是三分之一，这把最优点进一步朝小模型移动了六分之一到五分之一。重复文本随每一轮失去价值，并且从不值多于大约十六份新鲜文本的语料。拟合到我们的十二次运行，定律把一个留出的损失预言到 0.08 奈特，并让其指数未定：一条小阶梯可以检查缩放定律的形式，并且它不能提供常数。
 
-## Exercises
+## 练习
 
-1. **The break-even demand.** Two finished models reach the same loss, a
-   larger one with $(N_c, D_c)$ and a smaller one with $(N_s, D_s)$, where
-   $N_s < N_c$ and $N_sD_s > N_cD_c$.
-    1. Show that their lifetime costs :eqref:`eq_lm_bud_cost` are equal at
-       the demand $D_{\textrm{even}} = 3\,(N_sD_s - N_cD_c)/(N_c - N_s)$.
-    1. Evaluate it for the first and the third row of the table of optima
-       and compare with the value in the legend of the plot.
-    1. Explain without calculation why the break-even demand of the
-       training optimum and the optimum for a demand $D_{\textrm{inf}}$
-       must be smaller than $D_{\textrm{inf}}$.
+1. **盈亏平衡需求。** 两个完毕的模型达到同一损失，一个较大的带 $(N_c, D_c)$，一个较小的带 $(N_s, D_s)$，其中
+   $N_s < N_c$ 且 $N_sD_s > N_cD_c$。
+    1. 证明它们的终身成本 :eqref:`eq_lm_bud_cost` 在需求 $D_{\textrm{even}} = 3\,(N_sD_s - N_cD_c)/(N_c - N_s)$ 处相等。
+    1. 对最优点表的第一行和第三行求它的值，并与图例中的值比较。
+    1. 不用计算解释，为什么训练最优点与需求 $D_{\textrm{inf}}$ 的最优点的盈亏平衡需求必须小于 $D_{\textrm{inf}}$。
    :exlabel:`ex_lm_budgets-break-even`
 
-1. **The demand that justifies a model.** Solve :eqref:`eq_lm_bud_foc` for
-   the demand: a model with $(N, D)$ is lifetime-optimal for its own loss
-   at $D_{\textrm{inf}} = 3D\,(\alpha\Delta_N/(\beta\Delta_D) - 1)$.
-    1. Evaluate this for Llama 3 8B, with 8 billion parameters and 15
-       trillion tokens, under both sets of constants in `FITS`. How many
-       times its training tokens would the model have to generate?
-    1. What does the formula return for a model that is larger than the
-       training optimum for its loss, and what does that mean?
-    1. The two answers of the first part differ by a factor of almost
-       three. Relate this to the band between the two fits.
+1. **证明一个模型合理的需求。** 对需求求解 :eqref:`eq_lm_bud_foc`：一个带 $(N, D)$ 的模型，对其自身损失在 $D_{\textrm{inf}} = 3D\,(\alpha\Delta_N/(\beta\Delta_D) - 1)$ 处是终身最优的。
+    1. 对 Llama 3 8B，带 80 亿个参数和 15 万亿个词元，在 `FITS` 的两套常数下求它的值。该模型必须生成其训练词元的多少倍？
+    1. 对一个大于其损失的训练最优点的模型，公式返回什么，那意味着什么？
+    1. 第一部分的两个答案相差几乎三倍。把这一点与两套拟合之间的带子联系起来。
    :exlabel:`ex_lm_budgets-llama`
 
-1. **Budgets under repeated data.** A corpus holds $U$ unique tokens. A
-   run reads it for $E \ge 1$ epochs, so it processes $UE$ tokens at
-   $6N$ FLOPs each and learns as from the $D'(E)$ fresh
-   tokens of :eqref:`eq_lm_bud_effective`.
-    1. Repeat the argument that led to :eqref:`eq_lm_bud_foc` with $E$ in
-       place of $D$. Show that the condition becomes
-       $\alpha\Delta_N = \beta\Delta_D\,(1 + D_{\textrm{inf}}/(3UE))\,\rho(E)$
-       with $\rho(E) = UE\,e^{-(E-1)/R^*}/D'(E)$, and that
-       $\rho(1) = 1$ and $\rho$ decreases in $E$.
-    1. In which direction does $\rho < 1$ move the optimal size, and why?
-    1. Show that the wall moves to
-       $N_{\min} = (A/(\ell - L_\infty - B\,(U(1 + R^*))^{-\beta}))^{1/\alpha}$.
-       For Hoffmann's constants and $\ell = 2.0$, how many unique tokens
-       are needed for the target to be reachable at all?
+1. **重复数据下的预算。** 一份语料持有 $U$ 个不重复词元。一次运行把它读 $E \ge 1$ 轮，因此它处理 $UE$ 个词元，每个 $6N$ 次浮点运算，并且学到的如同从 :eqref:`eq_lm_bud_effective` 的 $D'(E)$ 个新鲜词元。
+    1. 用 $E$ 代替 $D$，重复导致 :eqref:`eq_lm_bud_foc` 的论证。证明条件变成
+       $\alpha\Delta_N = \beta\Delta_D\,(1 + D_{\textrm{inf}}/(3UE))\,\rho(E)$，
+       其中 $\rho(E) = UE\,e^{-(E-1)/R^*}/D'(E)$，并且
+       $\rho(1) = 1$ 且 $\rho$ 随 $E$ 递减。
+    1. $\rho < 1$ 把最优大小朝哪个方向移动，为什么？
+    1. 证明墙移到
+       $N_{\min} = (A/(\ell - L_\infty - B\,(U(1 + R^*))^{-\beta}))^{1/\alpha}$。
+       对 Hoffmann 的常数和 $\ell = 2.0$，目标要能被达到，需要多少不重复词元？
    :exlabel:`ex_lm_budgets-repeated`
 
-1. **One point fewer.** Refit the ladder twelve times, each time without
-   one of its points, starting each refit with `init=params`.
-    1. Which point moves $\alpha$ the most, and which $\beta$? Are they the
-       points you expected?
-    1. Compare the range of the twelve values of $\alpha$ with its
-       bootstrap interval. Why is the leave-one-out range narrower?
-    1. $N$ counts all parameters, and the tied embedding holds $Vd$ of
-       them, half of the smallest model. Refit with the parameters outside
-       the embedding in place of $N$ (the widths and the vocabulary are in
-       `d2l.r2_config(size).arch`). How do the floor and $\alpha$ change?
-       Which count would you use to extrapolate to a model of several
-       billion parameters, and why?
-    1. Suppose that you could afford one more run. Use the recovery
-       simulation to decide between a fourth budget for the reference
-       model and a model of 300 million parameters at one budget: add the
-       candidate point to the twelve pairs $(N, D)$, simulate, and compare
-       the 90% ranges of $\alpha$.
+1. **少一个点。** 把阶梯重新拟合十二次，每次去掉其中一个点，每次重新拟合以 `init=params` 开始。
+    1. 哪一个点使 $\alpha$ 移动最多，哪一个使 $\beta$？它们是你预期的那些点吗？
+    1. 把 $\alpha$ 的十二个值的范围与其自助法区间比较。为什么留一范围更窄？
+    1. $N$ 计数全部参数，绑定嵌入持有其中的 $Vd$，即最小模型的一半。用嵌入之外的参数代替 $N$ 重新拟合（宽度和词表（vocabulary）在 `d2l.r2_config(size).arch` 里）。下限和 $\alpha$ 如何改变？你会用哪一种计数外推到一个几十亿参数的模型，为什么？
+    1. 假定你还能负担一次运行。用恢复模拟在参考模型的第四个预算、与一个 3 亿参数、一个预算的模型之间做决定：把候选点加到十二个对 $(N, D)$，模拟，并比较 $\alpha$ 的 90% 范围。
 
-1. **A premature stop.** Rebind `TOL = dict(maxiter=5000)`, so that
-   SciPy's default stopping rules apply, and run the recovery cell again
-   without refitting `params`.
-    1. How wide are the 90% ranges of the two exponents now? Compare them
-       with the ranges in the text.
-    1. The simulated ladders are the same as before. Why are the ranges
-       narrower, and which of the two results should you believe?
-    1. A paper reports a scaling exponent with a narrow bootstrap interval.
-       Which details of the fit would you ask for before you believe the
-       interval?
+1. **一次过早的停止。** 重新绑定 `TOL = dict(maxiter=5000)`，使 SciPy 的默认停止规则适用，并在不重新拟合 `params` 的情况下再次运行恢复单元格。
+    1. 现在两个指数的 90% 范围有多宽？把它们与正文中的范围比较。
+    1. 模拟的阶梯与先前相同。为什么范围更窄，两个结果中你应当相信哪一个？
+    1. 一篇论文报告一个带狭窄自助法区间的缩放指数。在你相信该区间之前，你会询问拟合的哪些细节？
 
-1. **The optimum under other prices.** The optimum in GPU-seconds used an
-   MFU of 0.55, a serving batch of 32 and $\eta = 0.77$.
-    1. Recompute the three ratios of the table for an MFU of 0.3 (rebind
-       `train = train._replace(seconds=train.seconds * 0.55 / 0.3)`) and,
-       separately, for $\eta = 0.5$. Which of the two matters more, and
-       why do they act in opposite directions?
-    1. Replace the batch of 32 by 1 and by 128 in `decode_seconds`. Explain
-       the direction of the change with the two terms of $t_{\textrm{mem}}$.
-    1. The text states that below about 400 million parameters a batch-1
-       step consists mostly of kernels starting. Is this still true of the
-       compiled step? Use the second table of the anatomy cell, and say
-       what the answer means for the reference model.
+1. **其他价格下的最优点。** GPU 秒下的最优点使用了 0.55 的 MFU、32 的服务批量和 $\eta = 0.77$。
+    1. 对 0.3 的 MFU 重新计算表的三个比值（重新绑定 `train = train._replace(seconds=train.seconds * 0.55 / 0.3)`），并分别对 $\eta = 0.5$。两者中哪一个更要紧，为什么它们朝相反方向起作用？
+    1. 在 `decode_seconds` 里把 32 的批量换成 1 和 128。用 $t_{\textrm{mem}}$ 的两项解释变化的方向。
+    1. 正文说，在大约 4 亿个参数以下，批量 1 的一步主要由计算核启动组成。这对编译后的一步仍然成立吗？使用解剖单元格的第二张表，并说出答案对参考模型意味着什么。
 
-1. **Active and total parameters.** In a mixture-of-experts model each
-   token passes through a small part of the feed-forward weights, so the
-   model has $N_{\textrm{total}}$ parameters, of which
-   $N_{\textrm{active}}$ take part in the computation for one token.
-    1. Which of the two counts enters the training bill, which the
-       inference bill in FLOPs, and which the term $Nw$ of the decode
-       roofline :eqref:`eq_lm_bud_roofline` at batch 1 and at batch 128?
-    1. Why can the law :eqref:`eq_lm_bud_law`, fitted to dense models, not
-       be applied by inserting either count for $N$? Which runs would you
-       need in order to fit a law for such models?
+1. **激活参数与总参数。** 在一个混合专家（mixture of experts, MoE）模型里，每个词元穿过前馈权重的一小部分，因此模型有 $N_{\textrm{total}}$ 个参数，其中 $N_{\textrm{active}}$ 参与一个词元的计算。
+    1. 两种计数中哪一种进入训练账单，哪一种进入以浮点运算计的推理账单，哪一种进入批量 1 和批量 128 时解码屋顶线 :eqref:`eq_lm_bud_roofline` 的项 $Nw$？
+    1. 为什么拟合到稠密（dense）模型的定律 :eqref:`eq_lm_bud_law`，不能通过把任一种计数代入 $N$ 来应用？要为这类模型拟合一条定律，你需要哪些运行？
 
-1. **A second ladder.** :numref:`subsec_scaling-laws-five-sizes` printed
-   the losses of five model sizes at three budgets on WikiText-103, and
-   Exercise :exref:`ex_scaling-laws-fit-grid` of that section asked for a
-   fit.
-    1. Fit the fifteen points with `fit_law` and compute bootstrap
-       intervals for $\alpha$ and $\beta$ as in this section.
-    1. Give three reasons why these exponents cannot be compared with those
-       of the ladder, even where the intervals overlap. Consider what each
-       of the two fits measured, and how.
+1. **第二条阶梯。** :numref:`subsec_scaling-laws-five-sizes` 打印了 WikiText-103 上五种模型大小在三个预算下的损失，该节的练习 :exref:`ex_scaling-laws-fit-grid` 要求一次拟合。
+    1. 用 `fit_law` 拟合十五个点，并如本节那样计算 $\alpha$ 和 $\beta$ 的自助法区间。
+    1. 给出三个理由，说明为什么这些指数不能与阶梯的那些比较，即使区间重叠。考虑两次拟合各自测量了什么，以及如何测量。
 
 <!-- slides -->
 
@@ -1437,38 +784,33 @@ cannot supply the constants.
 ::: {.cover}
 [Dive into Deep Learning · §21.6]{.kicker}
 
-A model is paid for twice: in training and for every token it generates<br>**lifetime objective · first-order condition · decode roofline · kernel fixed cost · repeated data · fitting a scaling law**
+一个模型被支付两次：在训练中，以及为它生成的每一个词元<br>**终身目标 · 一阶条件 · 解码屋顶线 · 计算核固定成本 · 重复数据 · 拟合缩放定律**
 :::
 :::
 
-::: {.slide title="Is the Reference Model Where the Rule Puts It?"}
-[The question]{.kicker}
+::: {.slide title="参考模型在规则把它放的地方吗？"}
+[问题]{.kicker}
 
-The loss of a model with $N$ parameters trained on $D$ tokens follows a
-floor plus two power laws. At a fixed training compute of $6ND$ FLOPs the
-lowest loss is reached near twenty tokens per parameter.
+一个有 $N$ 个参数、在 $D$ 个词元上训练的模型的损失，遵循一个下限加两条幂律。在固定的 $6ND$ 次浮点运算的训练计算下，最低损失在每个参数大约二十个词元附近达到。
 
 $$\mathcal{L}(N, D) = L_\infty + \frac{A}{N^\alpha} + \frac{B}{D^\beta}$$
 
 @!budgets-opening
 
 ::: {.d2l-note}
-Under two published sets of constants the rule asks for 124M to 132M
-parameters at the compute of the reference run. We trained 138M. A released
-model of 8B parameters stands at almost 1,900 tokens per parameter.
+在两套已发表常数下，规则在参考运行的计算量处要求 124M 到 132M 个参数。我们训练了 138M。一个 8B 参数的已发布模型站在每个参数几乎 1,900 个词元处。
 :::
 :::
 
-::: {.slide title="Released Small Models Ignore the Rule"}
-[The question]{.kicker}
+::: {.slide title="已发布的小模型无视规则"}
+[问题]{.kicker}
 
-Budgets from reports and model cards, sorted by tokens per parameter. The
-Qwen3 report states one token count for all sizes of the family.
+来自报告和模型卡的预算，按每个参数的词元数排序。Qwen3 报告对该家族的所有大小给出同一个词元计数。
 
-| Model | Parameters $N$ | Training tokens $D$ | $D/N$ |
+| 模型 | 参数 $N$ | 训练词元 $D$ | $D/N$ |
 |---|---|---|---|
 | Chinchilla | 70B | 1.4T | 20 |
-| reference model | 138M | 3.15B | 23 |
+| 参考模型 | 138M | 3.15B | 23 |
 | Llama 3 405B | 405B | 15.6T | 39 |
 | OLMo 2 7B | 7B | 4T | 570 |
 | Llama 3 8B | 8B | 15T | 1,900 |
@@ -1476,95 +818,70 @@ Qwen3 report states one token count for all sizes of the family.
 | Qwen3-0.6B | 0.6B | 36T | 60,000 |
 :::
 
-::: {.slide title="A Model Is Paid for Twice"}
-[The lifetime objective]{.kicker}
+::: {.slide title="一个模型被支付两次"}
+[终身目标]{.kicker}
 
-A model that will generate $D_{\textrm{inf}}$ tokens, the **demand**, pays
-$6N$ FLOPs per training token and $2N$ per generated token:
+一个将生成 $D_{\textrm{inf}}$ 个词元——即**需求**——的模型，每个训练词元支付 $6N$ 次浮点运算，每个生成词元支付 $2N$：
 
 $$C_{\textrm{life}}(N, D) = N\,(6D + 2D_{\textrm{inf}})$$
 
-- **New problem:** fix the loss at a target $\ell$ and minimize the cost.
-  The candidates lie on the contour $\mathcal{L}(N, D) = \ell$.
-- **Two losses with a fixed sum:** $\Delta_N = A/N^\alpha$ for finite size
-  and $\Delta_D = B/D^\beta$ for finite data, with
-  $\Delta_N + \Delta_D = \ell - L_\infty$.
-- **Trade along the contour:** a smaller model concedes more loss to its
-  size and must recover it with more tokens.
+- **新问题：** 把损失固定在目标 $\ell$ 并最小化成本。候选者落在等高线 $\mathcal{L}(N, D) = \ell$ 上。
+- **两个和固定的损失：** 有限大小的 $\Delta_N = A/N^\alpha$，以及有限数据的 $\Delta_D = B/D^\beta$，并且 $\Delta_N + \Delta_D = \ell - L_\infty$。
+- **沿等高线权衡：** 一个更小的模型向其大小让出更多损失，并且必须用更多词元把它收回。
 
 ::: {.d2l-note .rule}
-Both bills are proportional to $N$. Tokens enter the training bill alone.
+两张账单都与 $N$ 成比例。词元只进入训练账单。
 :::
 :::
 
-::: {.slide title="The First-Order Condition in Percentages"}
-[The lifetime objective]{.kicker}
+::: {.slide title="用百分比写的一阶条件"}
+[终身目标]{.kicker}
 
-- **Gain of 1% more parameters:** the loss falls by $0.01\,\alpha\Delta_N$,
-  and the lifetime cost rises by 1%.
-- **Gain of 1% more tokens:** the loss falls by $0.01\,\beta\Delta_D$, and
-  the cost rises by only $s$ percent, where
-  $s = 6D/(6D + 2D_{\textrm{inf}})$ is the share of training in the cost.
-- **Optimum:** the last percent of cost lowers the loss equally on both
-  sides, $\alpha\Delta_N = \beta\Delta_D/s$:
+- **参数多 1% 的收益：** 损失下降 $0.01\,\alpha\Delta_N$，终身成本上升 1%。
+- **词元多 1% 的收益：** 损失下降 $0.01\,\beta\Delta_D$，成本只上升 $s$ 个百分点，其中 $s = 6D/(6D + 2D_{\textrm{inf}})$ 是训练在成本中的份额。
+- **最优点：** 最后那百分之一的成本在两边使损失下降同样多，$\alpha\Delta_N = \beta\Delta_D/s$：
 
 $$\alpha\,\Delta_N = \beta\,\Delta_D\left(1 + \frac{D_{\textrm{inf}}}{3D}\right)$$
 
 ::: {.d2l-note .rule}
-The bracket is lifetime cost over training cost. Without demand it is 1 and
-the condition is the balance of the training optimum. With demand the
-optimal model is smaller and reads more tokens.
+括号是终身成本除以训练成本。没有需求时它是 1，条件就是训练最优点的平衡。有需求时最优模型更小，并读更多词元。
 :::
 :::
 
-::: {.slide title="One Root, to the Right of a Wall"}
-[The lifetime objective]{.kicker}
+::: {.slide title="一个根，在一堵墙的右侧"}
+[终身目标]{.kicker}
 
-- **Uniqueness:** as $N$ grows along the contour the left side falls and
-  the right side rises, so they cross once.
-- **The wall:** $N_{\min} = (A/(\ell - L_\infty))^{1/\alpha}$ reaches the
-  target only with infinitely many tokens. More demand moves the root
-  toward the wall and never past it.
-- **By hand** (Hoffmann et al.: $L_\infty = 1.69$, $A = 406.4$,
-  $B = 410.7$, $\alpha = 0.34$, $\beta = 0.28$; target $\ell = 2.0$, no
-  demand): 0.31 nats split as $\Delta_N = 0.14$ and $\Delta_D = 0.17$.
+- **唯一性：** 当 $N$ 沿等高线增长时左边下降、右边上升，因此它们相交一次。
+- **墙：** $N_{\min} = (A/(\ell - L_\infty))^{1/\alpha}$ 只有用无穷多个词元才达到目标。更多需求把根推向墙，并且从不越过它。
+- **手算**（Hoffmann 等人：$L_\infty = 1.69$，$A = 406.4$，$B = 410.7$，$\alpha = 0.34$，$\beta = 0.28$；目标 $\ell = 2.0$，无需求）：0.31 奈特分成 $\Delta_N = 0.14$ 和 $\Delta_D = 0.17$。
 
 $$N = \Bigl(\tfrac{406.4}{0.14}\Bigr)^{1/0.34} \approx 15.3\textrm{B}, \qquad D = \Bigl(\tfrac{410.7}{0.17}\Bigr)^{1/0.28} \approx 1.2\textrm{T}$$
 
 ::: {.d2l-note}
-The wall stands at $(406.4/0.31)^{1/0.34} \approx 1.5$B parameters. With
-demand, $D$ appears on both sides and the root is found numerically.
+墙站在 $(406.4/0.31)^{1/0.34} \approx 1.5$B 个参数。有需求时，$D$ 出现在两边，根被数值地找到。
 :::
 :::
 
-::: {.slide title="Demand Shrinks the Optimal Model"}
-[The lifetime objective]{.kicker}
+::: {.slide title="需求缩小最优模型"}
+[终身目标]{.kicker}
 
-Target loss 2.0 nats; demands of none, $10^{12}$ and $10^{13}$ generated
-tokens; two published sets of constants.
+目标损失 2.0 奈特；需求为没有、$10^{12}$ 和 $10^{13}$ 个生成词元；两套已发表常数。
 
 @!budgets-optimum-checks
 
 ::: {.d2l-note}
-At $10^{13}$ tokens the training-optimal 15.3B model would cost
-$4.2 \times 10^{23}$ FLOPs over its life, the optimum $2.8 \times 10^{23}$.
-The constants belong to another corpus and tokenizer: the table shows the
-structure, never a property of real models.
+在 $10^{13}$ 个词元处，训练最优的 15.3B 模型一生会花费 $4.2 \times 10^{23}$ 次浮点运算，最优点 $2.8 \times 10^{23}$。常数属于另一份语料和分词器：表显示结构，从不显示真实模型的性质。
 :::
 :::
 
-::: {.slide title="A Shallow Minimum with a Wall on One Side"}
-[The lifetime objective]{.kicker}
+::: {.slide title="一侧有墙的浅最小值"}
+[终身目标]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Lopsided:** at $10^{13}$ tokens, twice the optimal size costs about a
-  third more, half the optimal size nearly twice as much.
-- **Small demand is invisible:** $10^{11}$ tokens hardly move the curve.
-  Demand counts once the model generates a few times what it read.
-- **Break-even** (dotted, crosses): the 6.5B design recovers its longer
-  training against the 15.3B design from about $2.3 \times 10^{12}$
-  generated tokens on.
+- **不对称：** 在 $10^{13}$ 个词元处，最优大小的两倍大约多花费三分之一，最优大小的一半几乎花费两倍。
+- **小需求看不见：** $10^{11}$ 个词元几乎不移动曲线。一旦模型生成它所读的若干倍，需求才算数。
+- **盈亏平衡**（虚线，十字）：6.5B 的设计从大约 $2.3 \times 10^{12}$ 个生成词元起，对照 15.3B 的设计收回其更长的训练。
 :::
 
 ::: {.col .fig .big}
@@ -1573,17 +890,14 @@ structure, never a property of real models.
 :::
 :::
 
-::: {.slide title="Two Fits, a Factor of Four Apart"}
-[The lifetime objective]{.kicker}
+::: {.slide title="两套拟合，相距四倍"}
+[终身目标]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- The two published fits are readings of the same runs and differ by a
-  factor of about four in the optimal ratio at every demand.
-- Up to about $7 \times 10^{11}$ generated tokens, a tenfold error in the
-  demand moves the optimal ratio by less than the choice of fit does.
-- No single optimal ratio can be named. A comparison of two designs that
-  flips between the fits is undecided.
+- 两套已发表拟合是对同一批运行的读数，并且在每一个需求处，最优比值相差大约四倍。
+- 直到大约 $7 \times 10^{11}$ 个生成词元，需求的十倍误差使最优比值移动的幅度，小于拟合的选择。
+- 不能点名单一最优比值。两个设计的比较若在拟合之间翻转，就是未决的。
 :::
 
 ::: {.col .fig .big}
@@ -1592,50 +906,39 @@ structure, never a property of real models.
 :::
 :::
 
-::: {.slide title="A Decode Step Is Bound by Memory"}
-[Measured inference cost]{.kicker}
+::: {.slide title="一步解码受内存限制"}
+[测得的推理成本]{.kicker}
 
-A step for $b$ sequences with $T$ cached tokens reads $N$ weights of $w$
-bytes once and $k$ cache bytes per token, and performs $2N$ FLOPs per
-sequence.
+对 $b$ 条序列、各有 $T$ 个缓存词元的一步，把 $N$ 个各 $w$ 字节的权重读一次，每个词元读 $k$ 个缓存字节，并对每条序列做 $2N$ 次浮点运算。
 
 $$r_{\textrm{dec}} = \frac{b}{\max(t_{\textrm{mem}},\, t_{\textrm{cmp}})}, \qquad t_{\textrm{mem}} = \frac{Nw + bTk}{\beta_{\textrm{mem}}}, \qquad t_{\textrm{cmp}} = \frac{2Nb}{P}$$
 
-- **Intensity:** in bf16 a step at batch $b$ does $b$ FLOPs per weight
-  byte. An RTX 4090 (165 TFLOP/s, 1,008 GB/s) can do 164 per byte.
-- **Cache:** 18 blocks, 4 key-value heads of width 64, keys and values at 2
-  bytes: $k = 18{,}432$ bytes per cached token.
+- **强度：** 在 bf16 下，批量 $b$ 的一步每个权重字节做 $b$ 次浮点运算。一块 RTX 4090（165 TFLOP/s，1,008 GB/s）每字节能做 164 次。
+- **缓存：** 18 个块，4 个宽度 64 的键值头，键和值各 2 字节：$k = 18{,}432$ 字节每个缓存词元。
 
 @!budgets-decode-roofline
 :::
 
-::: {.slide title="Measured Rates against the Roofline"}
-[Measured inference cost]{.kicker}
+::: {.slide title="测得速率对照屋顶线"}
+[测得的推理成本]{.kicker}
 
-One RTX 4090; 1,024 cached tokens, 128 decoded; the step is plain PyTorch
-without fusion ("eager"), replayed as a CUDA graph; `r2` is the reference
-model. Roofline at the 918 GB/s that a large copy reaches.
+一块 RTX 4090；1,024 个缓存词元，解码 128 个；这一步是没有融合的普通 PyTorch（“即时”），作为 CUDA 图重放；`r2` 是参考模型。屋顶线取一次大复制所达到的 918 GB/s。
 
 @!budgets-decode-rates[out=1]
 
 ::: {.d2l-note .warn}
-A roofline is a bound, not a prediction. At batch 1 the reference model
-reaches a quarter of it and the 4B model four fifths. The 4B model with 128
-caches does not fit into 24 GB.
+屋顶线是一条界，不是一个预言。在批量 1 时，参考模型达到它的四分之一，4B 模型达到五分之四。带 128 份缓存的 4B 模型装不进 24 GB。
 :::
 :::
 
-::: {.slide title="Batching Shares the Weights, Not the Cache"}
-[Measured inference cost]{.kicker}
+::: {.slide title="批处理共享权重，不共享缓存"}
+[测得的推理成本]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Shared weights:** eight sequences decode about six times the tokens
-  per second of one.
-- **Not free:** a step at batch 8 takes 1.2 to 1.5 times a step at batch 1,
-  since eight caches are read; the byte count predicts 1.15 to 1.7.
-- **Saturation:** at batch 128 the reference model reads 2.7 GB of cache
-  and 0.28 GB of weights per step. Parameters are not serving cost.
+- **共享权重：** 八条序列每秒解码的词元大约是一条的六倍。
+- **并不免费：** 批量 8 的一步花费批量 1 的一步的 1.2 到 1.5 倍，因为读八份缓存；字节计数预言 1.15 到 1.7。
+- **饱和：** 在批量 128 时，参考模型每步读取 2.7 GB 的缓存和 0.28 GB 的权重。参数不是服务成本。
 :::
 
 ::: {.col .fig .big}
@@ -1644,19 +947,16 @@ caches does not fit into 24 GB.
 :::
 :::
 
-::: {.slide title="Anatomy of a Batch-1 Step: Bytes plus Kernels"}
-[Measured inference cost]{.kicker}
+::: {.slide title="批量 1 的一步的解剖：字节加计算核"}
+[测得的推理成本]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
 $$t_{\textrm{step}} \approx \frac{Nw + Tk}{\beta_{\textrm{mem}}} + n_k\,c$$
 
-- **Bandwidth** $\beta_{\textrm{mem}}$: what a copy of 2 GiB reaches,
-  counting bytes read and written.
-- **Fixed cost** $c$ per kernel: from a CUDA graph of 1,000 kernels that
-  each add two numbers.
-- **Kernels** $n_k$ per step grow with depth, about 44 per block, and not
-  with width.
+- **带宽** $\beta_{\textrm{mem}}$：一次 2 GiB 复制所达到的，计入读和写的字节。
+- **固定成本** $c$ 每个计算核：来自一张 1,000 个计算核的 CUDA 图，每一个把两个数相加。
+- **计算核** $n_k$ 每步随深度增长，每块大约 44 个，而不随宽度。
 :::
 
 ::: {.col .fig}
@@ -1665,57 +965,44 @@ $$t_{\textrm{step}} \approx \frac{Nw + Tk}{\beta_{\textrm{mem}}} + n_k\,c$$
 :::
 :::
 
-::: {.slide title="Kernel Starts Dominate Small Models at Batch 1" layout="tall-output"}
-[Measured inference cost]{.kicker}
+::: {.slide title="批量 1 时计算核启动主导小模型" layout="tall-output"}
+[测得的推理成本]{.kicker}
 
-Times in ms; `kernels` counts the GPU operations of one step; dedicated is
-a serving engine, one example of its kind.
+时间以 ms 计；`kernels` 计数一步的 GPU 运算；专用是一个服务引擎，其种类的一个例子。
 
 @!budgets-anatomy-of-a-batch-1-step[out=1]
 
 ::: {.d2l-note}
-The fixed cost is half of the reference model's step and an eighth of the
-4B model's. Below about 400M parameters a batch-1 step is mostly kernels
-starting. Compiling fuses kernels to a third; at 4B the compiled step is
-within about 5% of its bytes.
+固定成本是参考模型一步的一半，是 4B 模型的八分之一。在大约 400M 个参数以下，批量 1 的一步主要是计算核启动。编译把计算核融合到三分之一；在 4B 时，编译后的一步落在其字节的大约 5% 以内。
 :::
 :::
 
-::: {.slide title="The Optimum in GPU-Seconds"}
-[Measured inference cost]{.kicker}
+::: {.slide title="GPU 秒下的最优点"}
+[测得的推理成本]{.kicker}
 
-Both bills in seconds of one RTX 4090: training at the reference run's
-utilization, scaled in proportion to $N$; decoding at batch 32, as a busy
-server would, from the roofline times the fraction $\eta$ that the 4B
-model reached.
+两张账单都以一块 RTX 4090 的秒计：训练取参考运行的利用率，按与 $N$ 成比例缩放；解码在批量 32，如一台忙碌的服务器会做的，取屋顶线乘以 4B 模型所达到的分数 $\eta$。
 
 @!budgets-measured-optimum
 
 ::: {.d2l-note}
-For the 4B model a generated token takes 0.6 ms and a training token at
-the reference run's utilization about 0.5 ms: about equal, where the FLOP
-count said a third. Only the part that grows with $N$ moves the optimum,
-about 0.7 of a training token, so the optimal model is a sixth to a fifth
-smaller at $10^{12}$ and $10^{13}$ tokens. The size of the shift belongs to
-this card and batch.
+对 4B 模型，一个生成词元花费 0.6 ms，一个训练词元在参考运行的利用率下大约 0.5 ms：大约相等，而浮点运算计数说的是三分之一。只有随 $N$ 增长的那一部分移动最优点，大约是一个训练词元的 0.7，因此在 $10^{12}$ 和 $10^{13}$ 个词元处最优模型小六分之一到五分之一。移动的大小属于这块卡和这个批量。
 :::
 :::
 
-::: {.slide title="Repeated Text Loses Value with Every Epoch"}
-[Repeated data]{.kicker}
+::: {.slide title="重复文本随每一轮失去价值"}
+[重复数据]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-$U$ unique tokens read for $E$ epochs, $R = E - 1$, are worth
+$U$ 个不重复词元被读 $E$ 轮，$R = E - 1$，值
 
 $$D' = U + UR^*\bigl(1 - e^{-R/R^*}\bigr)$$
 
-fresh tokens, with a fitted $R^* \approx 15.4$.
+个新鲜词元，带拟合的 $R^* \approx 15.4$。
 
-- **Marginal epoch:** $e^{-(E-1)/R^*}$ of a fresh one, which is 0.82 at
-  the 4th epoch, 0.38 at the 16th and 0.08 at the 40th.
-- **Limit:** $16.4\,U$, however many passes.
-- **Budget:** the contour counts $D'$, the training bill counts $UE$.
+- **边际轮：** 新鲜一轮的 $e^{-(E-1)/R^*}$，在第 4 轮是 0.82，第 16 轮是 0.38，第 40 轮是 0.08。
+- **极限：** $16.4\,U$，无论多少遍。
+- **预算：** 等高线计数 $D'$，训练账单计数 $UE$。
 :::
 
 ::: {.col .fig}
@@ -1724,59 +1011,43 @@ fresh tokens, with a fitted $R^* \approx 15.4$.
 :::
 :::
 
-::: {.slide title="Fitting the Law to Twelve Runs"}
-[Fitting the ladder]{.kicker}
+::: {.slide title="把定律拟合到十二次运行"}
+[拟合阶梯]{.kicker}
 
-Four sizes from 25M to 138M parameters, each finished at about 5, 10 and 20
-tokens per parameter: twelve points, five constants, seven degrees of
-freedom.
+四个大小从 25M 到 138M 个参数，每一个在大约每个参数 5、10 和 20 个词元处完毕：十二个点，五个常数，七个自由度。
 
-- **Procedure of Hoffmann et al.:** fit $\log\mathcal{L}$ with a Huber
-  loss; evaluate a grid of 4,500 starts and refine the eight best with
-  L-BFGS.
-- **Pitfall:** the objective is about $10^{-4}$, and SciPy's default
-  stopping thresholds do not shrink with it. Refits that stop near their
-  common start make every interval too narrow.
+- **Hoffmann 等人的程序：** 用 Huber 损失拟合 $\log\mathcal{L}$；求 4,500 个起点的网格，并用 L-BFGS 精炼最好的八个。
+- **陷阱：** 目标大约是 $10^{-4}$，SciPy 的默认停止阈值并不随它缩小。停在其共同起点附近的重新拟合，使每一个区间都太窄。
 
 @!budgets-fitting-the-chinchilla-form-2
 
 ::: {.d2l-note .warn}
-A floor of 2.89 nats, 0.125 below our best model, is hard to believe: the
-last step in size alone gained 0.15 nats. The residual is several times
-the seed spread of 0.012 nats.
+2.89 奈特的下限，比我们最好的模型低 0.125，很难相信：仅大小的最后一步就得到 0.15 奈特。残差是 0.012 奈特的种子散布的若干倍。
 :::
 :::
 
-::: {.slide title="Twelve Points Cannot Pin the Exponents"}
-[Fitting the ladder]{.kicker}
+::: {.slide title="十二个点钉不住指数"}
+[拟合阶梯]{.kicker}
 
-200 simulated ladders from the fitted law with noise of the residual, then
-1,000 bootstrap resamples of the measured budgets within each size.
+从拟合定律加上残差大小的噪声得到 200 条模拟阶梯，然后对每个大小之内测得预算做 1,000 次自助法重采样。
 
 @!budgets-recovery
 
 @!budgets-intervals
 
 ::: {.d2l-note .warn}
-Sizes span a factor of 5.5: a floor plus a power law is nearly a line in
-$\log N$, with three constants for two degrees of freedom. An interval that
-contains almost everything confirms nothing.
+大小跨越 5.5 倍：一个下限加一条幂律在 $\log N$ 里几乎是一条直线，三个常数对两个自由度。一个几乎包含一切的区间什么都不确认。
 :::
 :::
 
-::: {.slide title="A Fair Predictor, a Poor Witness"}
-[Fitting the ladder]{.kicker}
+::: {.slide title="尚可的预测器，糟糕的证人"}
+[拟合阶梯]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **Withheld:** the reference model at its full budget; the other eleven
-  points are fitted with a full search.
-- **Result:** predicted 3.10 nats, measured 3.015, an error of 0.08. The
-  interval of 2.96 to 3.25 comes from refits that started at the
-  twelve-point fit.
-- **Reading:** many combinations of floor, constant and exponent describe
-  the same surface near the data. They agree about losses and disagree
-  about constants.
+- **留出：** 参考模型在其完整预算上；另外十一个点用一次完整搜索拟合。
+- **结果：** 预言 3.10 奈特，测量 3.015，误差 0.08。从 2.96 到 3.25 的区间来自从十二点拟合出发的重新拟合。
+- **读法：** 下限、常数和指数的许多组合，在数据附近描述同一张曲面。它们对损失一致，对常数不一致。
 :::
 
 ::: {.col .fig .big}
@@ -1785,70 +1056,54 @@ contains almost everything confirms nothing.
 :::
 :::
 
-::: {.slide title="Unfinished Runs Do Not Enter a Fit"}
-[Pitfall]{.kicker}
+::: {.slide title="未完毕的运行不进入拟合"}
+[陷阱]{.kicker}
 
-Each short budget was finished by a decay of the learning rate that
-branches from the stable phase. The eight branch states are **plateau
-points**: more data for the fit, at no cost.
+每一个短预算都由从平稳阶段分支出的一次学习率衰减完毕。八个分支状态是**平台点**：拟合的更多数据，没有成本。
 
 @!budgets-plateau
 
 ::: {.d2l-note .warn}
-A model whose learning rate has not decayed is not finished: in the
-reference run the decay alone was worth about 0.11 nats, nine times the
-seed spread. The exponents move, but only within intervals that were
-already too wide to show a bias. The 0.11 nats are the case against
-plateau points.
+一个学习率尚未衰减的模型不是完毕的：在参考运行里，仅衰减就值大约 0.11 奈特，是种子散布的九倍。指数移动，但只在已经宽到显示不出偏置的区间之内。0.11 奈特是反对平台点的理由。
 :::
 :::
 
-::: {.slide title="The Ladder's Lifetime Optimum"}
-[Fitting the ladder]{.kicker}
+::: {.slide title="阶梯的终身最优点"}
+[拟合阶梯]{.kicker}
 
-Target: the loss that the ladder reached, 3.015 nats. Ranges from the
-bootstrap fits that reach it.
+目标：阶梯所达到的损失，3.015 奈特。范围来自达到它的自助法拟合。
 
 @!budgets-ladder-optimum
 
 ::: {.d2l-note .warn}
-The direction holds for any positive exponents, so the ladder adds nothing
-to it. The level spans a factor of more than forty in every row. Near its
-floor the law turns hundredths of a nat into factors of compute: no verdict
-on the reference model's size follows.
+方向对任何正指数都成立，因此阶梯对它什么都不增加。水平在每一行都跨越超过四十倍。靠近其下限时，定律把百分之一奈特变成计算的倍数：得不出关于参考模型大小的任何判定。
 :::
 :::
 
-::: {.slide title="Concept Check"}
-[Check]{.kicker}
+::: {.slide title="概念检查"}
+[检查]{.kicker}
 
-1. Under Hoffmann's constants a loss of 2.0 leaves 0.31 nats above the
-   floor. Without demand, how are they divided, and why?
-2. Reading 277 MB of weights at 918 GB/s takes 0.30 ms. Why does the
-   reference model's batch-1 step take 1.34 ms?
-3. After 40 epochs over a corpus, how many further epochs teach as much
-   as one epoch of fresh text?
+1. 在 Hoffmann 的常数下，损失 2.0 在下限之上留下 0.31 奈特。没有需求时，它们如何划分，为什么？
+2. 以 918 GB/s 读取 277 MB 的权重花费 0.30 ms。为什么参考模型批量 1 的一步花费 1.34 ms？
+3. 在一份语料上走完 40 轮之后，还要多少轮才能教到与一轮新鲜文本一样多？
 
 ::: {.d2l-note .fragment .fade-up}
-1. $\alpha\Delta_N = \beta\Delta_D$ gives $\Delta_N = 0.31 \cdot 0.28/0.62 = 0.14$
-   and $\Delta_D = 0.17$: the larger exponent takes the smaller share.
-2. 770 kernels at 0.85 µs add 0.66 ms, and the step takes about half a
-   microsecond more per kernel than this count explains.
-3. About 26. The 40th epoch is worth $e^{-39/15.4} = 0.08$ and the value
-   keeps falling: all later epochs together are worth 1.2.
+1. $\alpha\Delta_N = \beta\Delta_D$ 给出 $\Delta_N = 0.31 \cdot 0.28/0.62 = 0.14$ 和 $\Delta_D = 0.17$：更大的指数拿走更小的份额。
+2. 770 个计算核各 0.85 µs 加上 0.66 ms，并且这一步每个计算核大约还多半微秒，是这一计数所解释不了的。
+3. 大约 26。第 40 轮值 $e^{-39/15.4} = 0.08$，价值继续下降：此后全部轮合计值 1.2。
 :::
 :::
 
-::: {.slide title="Summary: What Enters a Training Budget"}
-[Summary]{.kicker}
+::: {.slide title="小结：什么进入一份训练预算"}
+[小结]{.kicker}
 
-| Quantity | Form | What we found |
+| 量 | 形式 | 我们发现了什么 |
 |---|---|---|
-| lifetime cost | $N(6D + 2D_{\textrm{inf}})$ at a target loss | smaller model, more tokens per parameter |
-| optimum | $\alpha\Delta_N = \beta\Delta_D(1 + D_{\textrm{inf}}/3D)$ | shallow minimum, wall at $N_{\min}$ |
-| published constants | two fits of the same runs | optimal ratio differs fourfold |
-| decode step, batch 1 | bytes over bandwidth plus $n_k c$ | a quarter to four fifths of the roofline |
-| GPU-seconds, batch 32 | measured MFU and decode rate | optimum a sixth to a fifth smaller |
-| repeated data | $D' \le 16.4\,U$ | 40th epoch worth 0.08 |
-| twelve-point fit | five constants | loss predicted, exponents not pinned |
+| 终身成本 | 在目标损失处 $N(6D + 2D_{\textrm{inf}})$ | 更小的模型，每个参数更多词元 |
+| 最优点 | $\alpha\Delta_N = \beta\Delta_D(1 + D_{\textrm{inf}}/3D)$ | 浅最小值，墙在 $N_{\min}$ |
+| 已发表常数 | 同一批运行的两套拟合 | 最优比值相差四倍 |
+| 解码步，批量 1 | 字节除以带宽加 $n_k c$ | 屋顶线的四分之一到五分之四 |
+| GPU 秒，批量 32 | 测得的 MFU 和解码速率 | 最优点小六分之一到五分之一 |
+| 重复数据 | $D' \le 16.4\,U$ | 第 40 轮值 0.08 |
+| 十二点拟合 | 五个常数 | 损失被预言，指数未被钉住 |
 :::

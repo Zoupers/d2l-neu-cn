@@ -1,51 +1,51 @@
-# Tokenizers at Scale
+# 大规模分词器（Tokenizers at Scale）
 :label:`sec_lm_tokenizers`
 
-<!-- For maintainers. Plan: docs/llm/language_models_part_plan.md, "3.6
-Tokenizers at Scale"; blueprint docs/llm/blueprints/ch03_data.md, section
-3.6. The reference tokenizer and the shard format (tab_lm_tok_shard_format)
-are one-way doors that the next chapter reads; chapter spec part 1.6 is
-normative. Rights: Belebele (CC BY-SA 4.0) is downloaded from its pinned
-commit and never re-hosted; the slice and the shards are FineWeb-2 and
-FineWeb-Edu text (ODC-By). Every sentence that quotes a small-LM or
-extension result says that it is at T1 scale. Extension recipe: author
-ruling R4 (2026-11-20); open for the author: the body-rate rule (the
-largest rate at which the control stays within 1% of its start) was chosen
-after the probe's grid. fig_lm_unigram_viterbi waits for its generator. -->
+<!-- 给维护者。计划：docs/llm/language_models_part_plan.md，“3.6
+大规模分词器”；蓝图 docs/llm/blueprints/ch03_data.md，第
+3.6 节。参考分词器（reference tokenizer）与分片（shard）格式（tab_lm_tok_shard_format）
+是下一章要读取的单向门（one-way door）；章规格第 1.6 部分具有
+规范效力。权利：Belebele（CC BY-SA 4.0）从其钉扎的
+提交下载，从不重新托管；切片（slice）与分片是 FineWeb-2 与
+FineWeb-Edu 文本（ODC-By）。凡引用小型语言模型或
+扩展实验结果的句子，都说明它处于 T1 规模（T1 scale）。扩展配方：作者
+裁定 R4（2026-11-20）；对作者仍开放：主体学习率（body rate）规则（对照（control）
+保持在其起点 1% 以内的最大速率）是在
+探针网格之后选定的。fig_lm_unigram_viterbi 等待其生成器。 -->
 
-Every model in this part reads text through a tokenizer, and so far we have
-taken the tokenizer as given. :numref:`sec_text-sequence` built one, a
-byte-level BPE, and noticed in passing that it treats languages unequally:
-GPT-2's tokenizer spent about seven tokens on a Greek word where an English
-word needed one. That looked like a curiosity of an old tokenizer. It is
-more than that, because a language model counts everything in tokens. A
-language that needs three times the tokens for the same text costs three
-times the compute to train on and to serve, and fits a third as much into
-the context window. Below, the same passages in ten languages go through
-four released tokenizers, and under all but the newest of them the Hindi
-version of a passage needs several times the tokens of the English one.
+本部分的每一个模型都通过分词器（tokenizer）读取文本，而到目前为止我们一直
+把分词器当作给定的。:numref:`sec_text-sequence` 构建了一个，即
+字节级 BPE（byte-level BPE），并顺带注意到它对各语言并不平等：
+GPT-2 的分词器在一个希腊语词上花费大约七个词元（token），而一个英语
+词只需一个。那看起来像是旧分词器的一件趣事。它
+不止于此，因为语言模型（language model）以词元计数一切。一种
+对同一文本需要三倍词元的语言，训练与服务的计算（compute）也要三倍，
+并且只能把三分之一的内容放进
+上下文窗口（context window）。下面，十种语言中的同一批段落经过
+四个已发布的分词器，而除最新的那个以外，印地语
+版本的一段话需要英语版本数倍的词元。
 
-Recall how that tokenizer works. Byte-level BPE starts from the 256 byte
-values, so that any string can be encoded, and repeatedly merges the most
-frequent adjacent pair of symbols into a new symbol until the vocabulary is
-full :cite:`Sennrich.Haddow.Birch.2015,Radford.Wu.Child.ea.2019`. A regular
-expression first cuts the text into words, numbers and punctuation, so that
-no merge crosses those boundaries, and a few special tokens such as
-`<|endoftext|>` are reserved outside the merges.
-:numref:`subsec_fertility-digits-glitch` measured what this does to
-different scripts and to numbers.
+回想那个分词器如何工作。字节级 BPE 从 256 个字节
+值出发，因而任何字符串都能被编码（encode），并反复把最
+频繁的相邻符号对合并（merge）成一个新符号，直到词表（vocabulary）
+填满 :cite:`Sennrich.Haddow.Birch.2015,Radford.Wu.Child.ea.2019`。正则
+表达式（regular expression）先把文本切成词、数字和标点，使
+任何合并都不跨越这些边界，而少数特殊词元（special token）如
+`<|endoftext|>` 则保留在合并之外。
+:numref:`subsec_fertility-digits-glitch` 测量了这对
+不同文字（script）和数字做了什么。
 
-This section asks four questions that the builders of a model must answer
-before its first training step. Is merging the only way to build a
-vocabulary? It is not: the unigram model gives every piece a probability
-and segments text by maximizing it. What does the text a tokenizer is
-trained on do to each language? How large should the vocabulary be? The
-answer is a question of compute, with a short derivation. And can a trained
-model's vocabulary be changed afterwards? At the end we freeze the
-tokenizer that the rest of this part uses and write the token files that
-the next chapter trains on. A tokenizer is the one component of a language
-model that cannot be changed cheaply once a model has been trained on it,
-so these choices deserve more thought than they usually get.
+本节提出模型构建者必须在
+第一次训练步骤之前回答的四个问题。合并是构建
+词表的唯一方式吗？不是：一元语法模型（unigram model）给每个片段（piece）一个概率
+并通过对它最大化来切分（segment）文本。分词器所
+训练的文本对每种语言做了什么？词表应当多大？
+答案是一个计算问题，并附有一段简短推导。以及，已训练
+模型的词表事后能否更改？最后我们冻结
+本部分其余内容所用的分词器，并写出
+下一章用来训练的词元文件。分词器是语言模型的
+一个组件，一旦模型在其上训练过，就不能廉价地更改，
+因此这些选择值得比通常得到的更多思考。
 
 ```{.python .input #tokenizers-imports}
 %%tab pytorch
@@ -81,12 +81,12 @@ from scipy.interpolate import PchipInterpolator
 from torch.utils.checkpoint import checkpoint
 ```
 
-Most of this section runs on a CPU. Two experiments need a GPU: six small
-language models that compare tokenizers, and eight runs that extend the
-vocabulary of a released model. A normal build reads their registered
-results, checks that they match this build's tokenizers, text and
-configuration, and repeats part of each. Both are small, at what this
-chapter calls T1 scale, and the cell below prints what that means.
+本节的大部分在 CPU 上运行。有两个实验需要 GPU：六个比较
+分词器的小型语言模型，以及八次扩展已发布模型
+词表的运行。一次正常构建（build）读取它们已登记（registered）的
+结果，检查它们是否与本次构建的分词器、文本和
+配置（configuration）相符，并重做其中的一部分。两者都很小，处于本章
+所称的 T1 规模，下面的单元打印出那意味着什么。
 
 ```{.python .input #tokenizers-config}
 %%tab pytorch
@@ -139,15 +139,15 @@ say(f'GPU={GPU}, SMALL={SMALL}, regenerating:',
     ', '.join(sorted(RERUN)) or 'none')
 ```
 
-The parallel passages are those of the Belebele reading-comprehension
-benchmark (CC BY-SA 4.0), downloaded from a pinned commit and never
-re-hosted. The ten-language slice is FineWeb-2 text for nine languages and
-FineWeb-Edu text for English :cite:`Penedo.Kydlicek.BenAllal.ea.2024`, both
-ODC-By: about 4.5 MB of training text per language with a tenth held out,
-plus 30,500 Hindi documents for the extension experiment. The reference
-tokenizer and its shards were built once by `tools/build_r2_shards.py`;
-this notebook reads and checks them. The results of both GPU experiments
-sit in one registered file, `lm-data-tok-results-v1`.
+平行段落来自 Belebele 阅读理解（reading-comprehension）
+基准（benchmark）（CC BY-SA 4.0），从钉扎的提交下载，从不
+重新托管。十语言切片对九种语言是 FineWeb-2 文本，对英语是
+FineWeb-Edu 文本 :cite:`Penedo.Kydlicek.BenAllal.ea.2024`，两者都是
+ODC-By：每种语言约 4.5 MB 训练文本，其中十分之一留出（held out），
+外加扩展实验用的 30,500 篇印地语文档。参考
+分词器及其分片曾由 `tools/build_r2_shards.py` 构建一次；
+本笔记本（notebook）读取并核验它们。两个 GPU 实验的结果
+放在一个已登记文件 `lm-data-tok-results-v1` 里。
 
 ```{.python .input #tokenizers-data-hub}
 %%tab pytorch
@@ -264,17 +264,16 @@ print(pd.DataFrame({
 print('Hindi extension documents:', HINDI.part.value_counts().to_dict())
 ```
 
-:numref:`subsec_fertility-digits-glitch` measured a tokenizer's *fertility*
-as tokens per word. Words are a poor unit across languages: Thai and
-Chinese put no spaces between them, and a German compound is a single
-word. Parallel text lets us do without them. Petrov and colleagues (2023)
-define the *tokenization premium* of a language as the number of tokens
-its version of a set of passages needs, divided by the number the English
-version needs. The passages say the same thing, so a premium of 2 means
-twice the compute and twice the context for the same content.
-`fertility_table` also reports bytes per token and the share of tokens
-that are single bytes of a multi-byte character. Such a token means that
-the tokenizer had no piece for the character at all and spelled it out.
+:numref:`subsec_fertility-digits-glitch` 把分词器的*词元膨胀率*（fertility）
+测成每个词的词元数。词作为跨语言的单位很差：泰语和
+汉语在词之间不加空格，而一个德语复合词是单个
+词。平行文本让我们可以不用词。Petrov 及其同事（2023）
+把一种语言的*分词溢价*（tokenization premium）定义为：它在一组段落上的版本所需的词元数，
+除以英语版本所需的数目。这些段落说的是同一件事，因此溢价为 2 意味着
+对同一内容要两倍的计算和两倍的上下文。
+`fertility_table` 还报告每词元字节数，以及那些是多字节字符的
+单个字节的词元所占份额。这样一个词元意味着
+分词器对该字符根本没有片段，只好把它拼写出来。
 
 ```{.python .input #tokenizers-fertility-def}
 %%tab pytorch
@@ -306,12 +305,11 @@ def fertility_table(encoders, parallel, ref='eng_Latn'):
     return df
 ```
 
-We compare four released tokenizers: GPT-2's (2019) and `o200k_base`
-(OpenAI's tokenizer of 2024), both through `tiktoken`, and those of Qwen3
-and Qwen3.5, the model family this part of the book uses, loaded from
-pinned revisions. The text is Belebele's 488 distinct passages in each of
-the ten languages. (Belebele calls simplified Chinese `zho_Hans`;
-FineWeb-2 calls it `cmn_Hani`.)
+我们比较四个已发布的分词器：GPT-2 的（2019）和 `o200k_base`
+（OpenAI 2024 年的分词器），二者都经由 `tiktoken`，以及 Qwen3
+与 Qwen3.5 的——本书这一部分所用的模型家族——从
+钉扎的修订版加载。文本是 Belebele 在十种语言中每一种的 488 段互不相同的段落。（Belebele 把简体中文称作 `zho_Hans`；
+FineWeb-2 把它称作 `cmn_Hani`。）
 
 ```{.python .input #tokenizers-opening}
 %%tab pytorch
@@ -359,66 +357,60 @@ say(f"Hindi premium: Qwen3 {PREM['Qwen3', 'hin_Deva']:.1f}, "
     f"Qwen3.5 {PREM['Qwen3.5', 'hin_Deva']:.1f}")
 ```
 
-GPT-2's tokenizer needs more than seven times English's tokens for Hindi
-and nine times for Thai, and almost half of its Hindi tokens are lone
-bytes. Qwen3's tokenizer, three times larger, brings Thai down to 2.6 but
-leaves Hindi at 4.5, and a quarter of its Hindi tokens are still pieces of
-a character. Qwen3.5's tokenizer halves the Hindi premium again, to 2.0.
-Notice that Qwen3.5 reads *more* bytes per Hindi token (6.1) than per
-English token (4.8) and still needs twice as many tokens. The reason is
-the encoding: a Devanagari character takes three bytes in UTF-8 and a
-Latin letter one, so the Hindi version of the passages is about 2.6 times
-as long in bytes as the English. Part of every premium belongs to UTF-8,
-and no tokenizer removes it without pieces of many bytes.
+GPT-2 的分词器对印地语需要英语七倍以上的词元，
+对泰语需要九倍，而且它将近一半的印地语词元是孤立
+字节。Qwen3 的分词器大了三倍，把泰语降到 2.6，却
+让印地语停在 4.5，并且它四分之一的印地语词元仍是一个字符的
+片段。Qwen3.5 的分词器再次把印地语溢价减半，降到 2.0。
+注意 Qwen3.5 每个印地语词元读到的字节*更多*（6.1），多于每个
+英语词元（4.8），却仍需要两倍的词元。原因在于
+编码：一个天城文（Devanagari）字符在 UTF-8 中占三个字节，而一个
+拉丁字母占一个，因此这些段落的印地语版本按字节计大约是英语的 2.6 倍长。每一份溢价都有一部分属于 UTF-8，
+而任何分词器若不使用多字节片段，都无法去掉它。
 
-## The Unigram Model
+## 一元语法模型（The Unigram Model）
 :label:`subsec_lm_tok_unigram`
 
-BPE builds its vocabulary by a sequence of decisions: merge the most
-frequent pair, then the next most frequent, and so on. Encoding replays
-these decisions in the order they were made, so the segmentation of a word
-is whatever the merge order produces. Nothing ever compares two
-segmentations of the same word and asks which one is better. The *unigram
-model* of Kudo (2018) asks exactly that. It gives each piece $x$ of
-the vocabulary a probability $p(x)$, treats the pieces of a segmentation as
-independent draws, and prefers the most probable segmentation. Training
-chooses the vocabulary and the probabilities to make the corpus likely.
+BPE 通过一连串决定来构建词表：合并最
+频繁的一对，然后是下一个最频繁的，如此下去。编码按做出这些决定的顺序重放
+它们，因此一个词的切分就是合并顺序所产生的结果。从来没有什么去比较同一个词的两种
+切分并问哪一种更好。Kudo（2018）的*一元语法模型*
+恰好问这个问题。它给词表的每个片段 $x$
+一个概率 $p(x)$，把一次切分的片段当作
+独立抽取，并偏好最可能的切分。训练
+选择词表和概率，使语料（corpus）变得可能。
 
-Let us make this precise. A segmentation $\mathbf{s} = (x_1, \ldots, x_k)$
-of a word $w$ has probability $P(\mathbf{s}) = \prod_{m=1}^k p(x_m)$, and
-the word has probability $P(w) = \sum_{\mathbf{s}} P(\mathbf{s})$, summed
-over all its segmentations. There can be exponentially many, but they have
-a simple structure. Write the word's characters at positions $0$ to $n$
-and draw an edge from $i$ to $j$ whenever the substring $w_{i:j}$ is a
-piece. This is the word's *lattice*. Every path from $0$ to $n$ is a
-segmentation, and its probability is the product of the edge
-probabilities along it. For the word *sports* (written `▁sports`, with
-SentencePiece's mark of a word start) the lattice of a trained vocabulary
-contains the paths `▁s|port|s` and `▁sp|ort|s`, among others.
+让我们把这一点写精确。词 $w$ 的一次切分 $\mathbf{s} = (x_1, \ldots, x_k)$
+具有概率 $P(\mathbf{s}) = \prod_{m=1}^k p(x_m)$，而
+该词的概率是 $P(w) = \sum_{\mathbf{s}} P(\mathbf{s})$，对它的全部切分求和。切分可以有指数多个，但它们有
+简单的结构。把词的字符写在位置 $0$ 到 $n$，
+并且每当子串 $w_{i:j}$ 是一个片段时，就从 $i$ 到 $j$ 画一条边。这就是该词的*词格*（lattice）。从 $0$ 到 $n$ 的每条路径都是一次
+切分，其概率是沿途各边概率的乘积。对词 *sports*（写成 `▁sports`，带有
+SentencePiece 的词首标记），一个已训练词表的词格
+包含路径 `▁s|port|s` 和 `▁sp|ort|s` 等。
 
-Sums over all paths of a lattice are computed by dynamic programming. The
-forward sum $f_j$ collects the probability of every path from $0$ to $j$,
-and the backward sum $g_i$ that of every path from $i$ to $n$:
+词格上所有路径的求和由动态规划（dynamic programming）计算。
+前向和 $f_j$ 收集从 $0$ 到 $j$ 的每条路径的概率，
+后向和 $g_i$ 收集从 $i$ 到 $n$ 的每条路径的概率：
 
 $$
 f_0 = 1, \quad f_j = \sum_{i < j} f_i\, p(w_{i:j}), \qquad
 g_n = 1, \quad g_i = \sum_{j > i} p(w_{i:j})\, g_j,
 $$
 
-where a term is zero when $w_{i:j}$ is not a piece. Then $P(w) = f_n$, and
-the probability that a segmentation of $w$ uses the edge from $i$ to $j$
-is the share of all paths through it, $f_i\, p(w_{i:j})\, g_j / P(w)$.
+其中当 $w_{i:j}$ 不是片段时该项为零。于是 $P(w) = f_n$，而
+$w$ 的一次切分使用从 $i$ 到 $j$ 这条边的概率
+是经过它的全部路径所占的份额，$f_i\, p(w_{i:j})\, g_j / P(w)$。
 
-Training maximizes the log-likelihood of a corpus in which word $w$ occurs
-$c_w$ times, $\sum_w c_w \log P(w)$. The segmentations are hidden, so we
-use expectation-maximization. The E-step computes the expected number of
-times $N_x$ that piece $x$ is used, summing the edge probabilities over
-every edge labelled $x$ in every word. The M-step chooses new probabilities
-that maximize $\sum_x N_x \log p(x)$ subject to $\sum_x p(x) = 1$. With a
-Lagrange multiplier $\lambda$, setting the derivative of
-$\sum_x N_x \log p(x) - \lambda (\sum_x p(x) - 1)$ to zero gives
-$N_x / p(x) = \lambda$, so the probabilities are the expected counts,
-normalized:
+训练最大化一份语料的对数似然（log-likelihood），其中词 $w$ 出现
+$c_w$ 次，即 $\sum_w c_w \log P(w)$。切分是隐藏的，因此我们
+使用期望最大化（expectation-maximization）。E 步计算片段 $x$ 被使用的期望次数
+$N_x$，把每个词中标为 $x$ 的每条边上的边概率加起来。M 步选择新的概率，
+使 $\sum_x N_x \log p(x)$ 在 $\sum_x p(x) = 1$ 的约束下最大。借助
+拉格朗日乘子（Lagrange multiplier）$\lambda$，令
+$\sum_x N_x \log p(x) - \lambda (\sum_x p(x) - 1)$ 的导数为零，得到
+$N_x / p(x) = \lambda$，因此概率就是期望计数，
+再归一化：
 
 $$
 N_x = \sum_w c_w \sum_{(i, j):\, w_{i:j} = x}
@@ -428,33 +420,29 @@ p_{\textrm{new}}(x) = \frac{N_x}{\sum_y N_y}.
 $$
 :eqlabel:`eq_lm_tok_em`
 
-In words, each piece gets the probability of being used, averaged over all
-the ways the corpus could have been cut. Each round of EM never lowers the
-likelihood; the exercises ask you to show it.
+用话说，每个片段得到被使用的概率，并对语料本可以被切开的所有方式取平均。每一轮 EM 从不降低
+似然；练习要求你证明这一点。
 
-Three more operations complete the model. *Viterbi segmentation* replaces
-the sum in the forward recursion by a maximum and remembers which edge won,
-which gives the most probable path in time proportional to the word's
-length times the longest piece; this is `d2l.viterbi_segment`. *Pruning*
-shrinks the vocabulary, which EM alone never does. Training starts from
-every character and the 100,000 most frequent substrings, runs two rounds
-of EM, and then removes the pieces whose removal costs the least
-likelihood: a piece's loss is how often the Viterbi segmentations use it
-times how much less probable its best segmentation without it is. Keeping
-80% per round until the target size is reached, with every single
-character kept so that each word stays segmentable, is the procedure of
-`d2l.UnigramTokenizer`. Finally, because the model is probabilistic, it can
-*sample* segmentations, drawing $\mathbf{s}$ with probability proportional
-to $P(\mathbf{s})^{\beta}$ by running the forward recursion on
-$p(x)^{\beta}$ and then drawing edges backwards from $n$. At $\beta = 0$
-all segmentations are equally likely, and as $\beta \to \infty$ the sample
-becomes the Viterbi path. Kudo trained translation models on a fresh
-sample each time a sentence was read, so that the model sees many
-segmentations of each word and cannot rely on any one of them. He called
-this *subword regularization*. (The code calls $\beta$ `alpha`, Kudo's
-name for it.)
+还有三个操作完成该模型。*维特比切分*（Viterbi segmentation）把
+前向递推中的求和换成最大值，并记住哪条边胜出，
+从而在与词长乘以最长片段成正比的时间内给出最可能路径；这就是 `d2l.viterbi_segment`。*剪枝*（pruning）
+缩小词表，而单靠 EM 从不这样做。训练从
+每个字符以及 100,000 个最频繁子串出发，运行两轮
+EM，然后去掉那些去掉后损失似然最少的片段：一个片段的损失，是维特比切分使用它的频繁程度，
+乘以去掉它之后其最佳切分变得不那么可能的程度。每轮保留
+80%，直到达到目标大小，并保留每一个单
+字符以使每个词仍可切分，这就是
+`d2l.UnigramTokenizer` 的步骤。最后，因为该模型是概率的，它可以
+*采样*切分：以与 $P(\mathbf{s})^{\beta}$ 成正比的概率抽取 $\mathbf{s}$，办法是在
+$p(x)^{\beta}$ 上运行前向递推，然后从 $n$ 向后抽边。在 $\beta = 0$
+时所有切分同等可能，而当 $\beta \to \infty$ 时样本
+变成维特比路径。Kudo 在每次读到一个句子时都用一次新的
+样本来训练翻译模型，使模型看到每个词的许多
+切分，而不能依赖其中任何一种。他称此为
+*子词正则化*（subword regularization）。（代码把 $\beta$ 称作 `alpha`，即 Kudo
+给它的名字。）
 
-<!-- Figure pending (write step CODE REQUEST): ![The segmentation lattice of one word: positions are nodes, pieces are edges labelled with their log-probabilities, and the Viterbi path is highlighted.](../img/mdl-lm-data-unigram-viterbi.svg) :label:`fig_lm_unigram_viterbi`, generated by tools/gen_mdl_lm_data_figures.py; the prose describes the lattice in words until it exists. -->
+<!-- 图待补（撰写步骤 CODE REQUEST）：![一个词的切分词格：位置是节点，片段是标有其对数概率的边，维特比路径被突出显示。](../img/mdl-lm-data-unigram-viterbi.svg) :label:`fig_lm_unigram_viterbi`，由 tools/gen_mdl_lm_data_figures.py 生成；在它存在之前，正文用文字描述词格。 -->
 
 ```{.python .input #tokenizers-viterbi-def}
 %%tab pytorch
@@ -617,12 +605,12 @@ class UnigramTokenizer:
             '▁' + w, self.pieces, self.max_len, alpha, rng)]
 ```
 
-Every step of this derivation can be checked by brute force on short
-strings over the alphabet $\{a, b, c\}$, where all segmentations can be
-listed. The cell compares the forward sum and the expected counts with
-their values over the enumerated segmentations, Viterbi with the best
-enumerated segmentation, each round of EM with the previous one, and the
-frequencies of sampled segmentations with their probabilities.
+这一推导的每一步都可以在字母表 $\{a, b, c\}$ 上的短
+字符串上用穷举（brute force）核验，那里所有切分都可以
+列出。该单元把前向和与期望计数，同
+枚举切分上的值相比较，把维特比与最佳
+枚举切分相比较，把每一轮 EM 与前一轮相比较，并把
+采样切分的频率与它们的概率相比较。
 
 ```{.python .input #tokenizers-em-checks}
 %%tab pytorch
@@ -691,22 +679,14 @@ say(f'{len(segs)} segmentations of {s!r}: sampled frequencies within '
     f'{z:.1f} standard errors of their posteriors')
 ```
 
-Forward-backward agrees with enumeration to rounding error, the
-log-likelihood rises at every round of EM, and 10,000 samples of the seven
-segmentations of `abcabc` land within 2.4 standard errors of their
-probabilities. Four of the 200 random strings have two best segmentations
-of equal probability; Viterbi then takes the one with fewer pieces.
+前向–后向（forward-backward）与枚举一致到舍入误差，
+对数似然在每一轮 EM 都上升，而对 `abcabc` 的七种
+切分所做的 10,000 次采样落在其概率的 2.4 个标准误之内。200 个随机字符串中有四个具有两个概率相等的最佳切分；
+维特比于是取片段更少的那一个。
 
-Now a real vocabulary. We train `UnigramTokenizer` to 4,096 pieces on
-1 MB of English from the slice, and the unigram trainer of SentencePiece,
-the production implementation (Kudo and Richardson, 2018), on the same
-text. Then we load SentencePiece's pieces and scores into our
-`viterbi_segment` and ask whether it reproduces SentencePiece's
-segmentation of 1,000 held-out lines. SentencePiece marks a word start
-with ▁ (U+2581) attached to the following piece and spells a character
-that has no piece by its UTF-8 bytes (`byte_fallback`); `sp_viterbi`
-imitates both. The cell also lists words whose two best segmentations are
-close and samples five segmentations of one sentence at $\beta = 0.2$.
+现在来看一个真实词表。我们在切片中的 1 MB 英语上把 `UnigramTokenizer` 训练到 4,096 个片段，并在同一文本上训练 SentencePiece 的一元语法训练器——生产实现（Kudo 与 Richardson，2018）。然后我们把 SentencePiece 的片段和得分（score）装入我们的
+`viterbi_segment`，并问它是否复现 SentencePiece 对 1,000 行留出文本的切分。SentencePiece 用附在随后片段上的 ▁（U+2581）标记词首，并用其 UTF-8 字节拼写没有片段的字符，即字节回退（byte fallback，`byte_fallback`）；`sp_viterbi`
+模仿这两者。该单元还列出两种最佳切分接近的词，并在 $\beta = 0.2$ 时对一个句子采样五种切分。
 
 ```{.python .input #tokenizers-unigram-train}
 %%tab pytorch
@@ -780,32 +760,27 @@ for seed in range(5):
     say(f'sample {seed}:', ' '.join(uni.encode_sample(sentence, 0.2, seed)))
 ```
 
-Our pure-Python trainer needs about a minute where SentencePiece's C++
-needs a second or two, but the model is the same: Viterbi on
-SentencePiece's pieces and scores reproduces every one of its 1,000
-segmentations. The two trainers agree on three quarters of their pieces
-(3,067 of 4,096). They seed and prune differently, and the pieces they
-disagree on are rare ones whose fate was close. The word list shows what a
-probabilistic lexicon has that a merge table lacks. For *sports* the two
-best paths are `▁s|port|s` and `▁sp|ort|s`, with log-probabilities $-18.5$
-and $-19.3$ nats, so the first is $e^{0.8} \approx 2.2$ times as probable as
-the second. At $\beta = 0.2$ the ratio shrinks to $e^{0.16} \approx 1.17$,
-nearly a coin toss. That is why the sampled segmentations of the sentence,
-a held-out FineWeb-Edu line (ODC-By), look so ragged: *three* stays whole
-in three samples and falls apart in the other two, and even *Since* is
-spelled out once. A model trained on such samples has to recognize a word
-however it is cut.
+我们的纯 Python 训练器大约需要一分钟，而 SentencePiece 的 C++
+需要一两秒，但模型是同一个：在
+SentencePiece 的片段和得分上做维特比，复现了它全部 1,000 次
+切分。两个训练器在四分之三的片段上一致
+（4,096 个中的 3,067 个）。它们的播种与剪枝方式不同，而它们
+意见不一的片段是那些命运本就接近的罕见片段。词表列出了
+概率词典有、而合并表（merge table）没有的东西。对 *sports*，两条
+最佳路径是 `▁s|port|s` 和 `▁sp|ort|s`，对数概率分别为 $-18.5$
+和 $-19.3$ 奈特（nat），因此第一条的可能性是第二条的 $e^{0.8} \approx 2.2$ 倍。在 $\beta = 0.2$ 时该比值缩小到 $e^{0.16} \approx 1.17$，
+几乎是抛硬币。这就是为什么该句子——一行留出的 FineWeb-Edu（ODC-By）——的采样切分看起来如此参差：*three* 在三次样本中保持完整，
+在另外两次中散开，甚至 *Since* 也被
+拼写出来一次。在这样的样本上训练的模型必须认出一个词，
+无论它被怎样切开。
 
-Two defaults of SentencePiece change the text a model sees, and neither
-says so. Its default normalization, `nmt_nfkc`, applies Unicode's
-compatibility folding: ligatures become letters, superscripts become
-digits, full-width forms become ASCII. That is convenient for machine
-translation and wrong for a pretraining corpus, in which $x^2$ and x2 are
-different things. The notebook normalizes every text to NFC itself, which
-only composes accents with their letters, and tells SentencePiece to leave
-the text alone. The second default, `character_coverage` of 0.9995, leaves
-out of the vocabulary the rarest characters that together make up 0.05% of
-the training text; byte fallback then spells them in bytes.
+SentencePiece 的两个默认值会改变模型看到的文本，而两者都
+没有说明这一点。它的默认归一化（normalization）`nmt_nfkc` 施加 Unicode 的
+兼容性折叠（compatibility folding）：连字（ligature）变成字母，上标变成
+数字，全角形式变成 ASCII。这对机器翻译（machine translation）方便，对预训练（pretraining）语料则是错的，因为其中 $x^2$ 与 x2 是
+不同的东西。笔记本自己把每段文本归一化到 NFC（Unicode 正规形式 C），这
+只把重音与其字母组合起来，并告诉 SentencePiece 不要动
+文本。第二个默认值，字符覆盖率（character coverage）`character_coverage` 为 0.9995，把合计占训练文本 0.05% 的最罕见字符排除在词表之外；字节回退随后用字节拼写它们。
 
 ```{.python .input #tokenizers-sp-pitfalls}
 %%tab pytorch
@@ -828,53 +803,44 @@ for cov in (0.9995, 1.0):
 say(pd.DataFrame(rows).T.round(4).rename_axis('character_coverage'))
 ```
 
-Four of the five probe strings change under `nmt_nfkc`; only *café*,
-already composed, survives. On Japanese, full coverage keeps 2,707 single
-characters as pieces and the default 2,523. The default spells more of the
-Belebele text in bytes (1.35% of tokens against 0.96%) and yet needs 0.8%
-fewer tokens in all, because the 184 slots freed from rare characters go
-to longer pieces of common text. That is what coverage below 1 is for, and
-it is a choice to make on purpose.
+五个探测字符串中有四个在 `nmt_nfkc` 下改变；只有已经组合好的 *café*
+幸存。在日语上，完全覆盖把 2,707 个单
+字符保留为片段，而默认值保留 2,523 个。默认值把更多
+Belebele 文本拼成字节（词元的 1.35%，对照 0.96%），却总共少用 0.8%
+的词元，因为从罕见字符腾出的 184 个槽位给了
+常见文本的更长片段。这就是覆盖率低于 1 的用途，并且
+它是一个应当有意做出的选择。
 
-The unigram model and BPE produce the same kind of object, a list of
-pieces, and both encode a word as a sequence of pieces. They differ in the
-rule that chooses the sequence. BPE replays its merges in the order it
-learned them. The unigram model picks the most probable segmentation and
-can sample others. In the rest of this section the more consequential
-differences are not between these two algorithms but between what any
-tokenizer does to different languages.
+一元语法模型与 BPE 产生同一种对象，即一份片段列表，并且二者都把一个词编码成一串片段。它们的差别在于
+选择该序列的规则。BPE 按学到的顺序重放其合并。一元语法模型挑选最可能的切分，
+并且可以采样其他切分。在本节其余部分，更有后果的
+差别不在这两种算法之间，而在任何
+分词器对不同语言所做的事情之间。
 
-## The Tokenization Premium
+## 分词溢价（The Tokenization Premium）
 :label:`subsec_lm_tok_premium`
 
-A tokenizer is a compressor fitted to its training text. Frequent strings
-become single pieces, and rare strings are spelled from smaller ones. A
-language that is rare in that text therefore gets few pieces and many
-tokens. Released tokenizers are usually trained on a sample of the model's
-pretraining data, in which English dominates, so the premium of the
-opening is partly a choice of training text. We can test this directly
-with the temperature weighting of :numref:`subsec_lm_mix_temperature`,
-which samples a source with $n_i$ documents in proportion to $n_i^\alpha$:
-at $\alpha = 1$ in proportion to size, at $\alpha = 0$ uniformly. We train
-three byte-level BPEs of 16,384 pieces on the ten-language slice, with the
-languages weighted at $\alpha = 1$, $0.3$ and $0$ according to FineWeb-2's
-document counts. FineWeb-2 has no English, so English is given German's
-count, so that at $\alpha = 1$ it weighs as one large European language
-among others. (:numref:`sec_lm_data_mixtures` uses FineWeb's English count
-instead, about fifty times German's, which at $\alpha = 1$ would hand
-English about nine tenths of the tokenizer's text.) The most heavily
-weighted language contributes all of its 4.5 MB of training text and the
-others proportionally less.
+分词器是拟合其训练文本的压缩器（compressor）。频繁字符串
+变成单个片段，罕见字符串则由更小的片段拼出。因此在该文本中罕见的语言得到很少的片段和许多
+词元。已发布的分词器通常在模型预训练数据的一个样本上训练，其中英语占主导，因此开篇的溢价
+部分是训练文本的选择。我们可以用
+:numref:`subsec_lm_mix_temperature` 的温度加权（temperature weighting）直接检验这一点：
+它按与 $n_i^\alpha$ 成正比的方式，从有 $n_i$ 篇文档的来源采样：
+在 $\alpha = 1$ 时与规模成正比，在 $\alpha = 0$ 时均匀。我们在十语言切片上训练
+三个各有 16,384 个片段的字节级 BPE，语言按 FineWeb-2 的
+文档计数以 $\alpha = 1$、$0.3$ 和 $0$ 加权。FineWeb-2 没有英语，因此给英语德语的
+计数，使它在 $\alpha = 1$ 时像其他大型欧洲语言之一那样加权。（:numref:`sec_lm_data_mixtures` 改用 FineWeb 的英语计数，
+大约是德语的五十倍，这在 $\alpha = 1$ 时会把
+分词器文本的大约十分之九交给英语。）权重最大的
+语言贡献其全部 4.5 MB 训练文本，其他语言
+按比例更少。
 
-These three tokenizers, and the reference tokenizer later in the section,
-are built with the Hugging Face `tokenizers` library, which assembles a
-tokenizer from four parts: a normalizer (here NFC), a pre-tokenizer (the
-split rule, then a map from bytes to printable symbols), a model (BPE) and
-a decoder that undoes the byte map. The split rule, `R2_SPLIT_REGEX`, is
-Qwen3's. It matches contractions, runs of letters with at most one leading
-non-letter, single digits, runs of punctuation, newlines and whitespace.
-`train_hf_bpe` builds this pipeline for any vocabulary size and list of
-special tokens, which take the first ids.
+这三个分词器，以及本节稍后的参考分词器，
+用 Hugging Face 的 `tokenizers` 库构建，它从四个部分组装一个
+分词器：归一化器（normalizer）（这里是 NFC）、预分词器（pre-tokenizer）（切分规则，然后是从字节到可打印符号的映射）、模型（BPE）以及
+撤销字节映射的解码器（decoder）。切分规则 `R2_SPLIT_REGEX` 是
+Qwen3 的。它匹配缩约词（contraction）、至多带一个前导非字母的字母串、单个数字、标点串、换行和空白（whitespace）。
+`train_hf_bpe` 为任意词表大小和特殊词元列表构建这条流水线（pipeline），特殊词元取得最前面的编号。
 
 ```{.python .input #tokenizers-bpe-def}
 %%tab pytorch
@@ -963,64 +929,56 @@ for l in ('swh_Latn', 'hin_Deva', 'tha_Thai'):  # C3: the smallest corpora
          ' (not monotone in alpha)'))
 ```
 
-Lowering $\alpha$ moves pieces to the small languages. At $\alpha = 1$
-Hindi gets 0.8% of the weight and the tokenizer has 93 pieces in
-Devanagari script; at $\alpha = 0$ Hindi gets a tenth of the text, the
-tokenizer has 574 Devanagari pieces, and Hindi's premium falls from 2.42 to
-1.77. Swahili, the smallest of the ten corpora, falls from 1.88 to 1.04,
-almost English's cost. The pieces come from somewhere. The vocabulary
-has a fixed size, so Russian rises from 1.30 to 1.42 as its Cyrillic
-pieces drop from 2,597 to 1,269, and Chinese from 0.95 to 0.99. Weighting
-divides a fixed vocabulary among languages, and every division favours
-someone.
+降低 $\alpha$ 把片段移向小语言。在 $\alpha = 1$ 时
+印地语得到 0.8% 的权重，分词器有 93 个天城文
+片段；在 $\alpha = 0$ 时印地语得到十分之一的文本，
+分词器有 574 个天城文片段，印地语的溢价从 2.42 降到
+1.77。斯瓦希里语是十份语料中最小的，从 1.88 降到 1.04，
+几乎是英语的代价。这些片段来自某处。词表
+大小固定，因此俄语从 1.30 升到 1.42，其西里尔文（Cyrillic）
+片段从 2,597 降到 1,269，汉语从 0.95 升到 0.99。加权
+把固定词表在各语言之间划分，而每一次划分都偏向
+某一方。
 
-Even at $\alpha = 0$ Hindi keeps a premium of 1.77, and part of the reason
-lies before BPE. In the split rule, `\p{L}+` matches letters, but Unicode
-classes the vowel signs and the virama of Devanagari as combining marks,
-not letters. The rule therefore cuts हिन्दी (*Hindi*) into ह|िन|्द|ी
-before BPE sees it, and no merge can cross those cuts. The reference
-tokenizer shares this rule, which is harmless for the English model of the
-next chapter and would not be for a Hindi one. Our implementation of the
-English quality rules in :numref:`sec_lm_quality_filtering` had the same
-flaw: its word pattern, Python's `\w`, also skips the vowel signs, so it
-cut every Hindi word into fragments and removed every Hindi document. A
-word pattern that keeps the marks with their letters, `[\p{L}\p{M}]+`,
-avoids both cuts.
+即便在 $\alpha = 0$，印地语仍保持 1.77 的溢价，部分原因
+在 BPE 之前。在切分规则中，`\p{L}+` 匹配字母，但 Unicode
+把天城文的元音符号和 virama 归为组合标记（combining mark），
+而不是字母。因此该规则在 BPE 看到 हिन्दी（*Hindi*）之前就把它切成 ह|िन|्द|ी，
+而任何合并都不能跨越这些切口。参考
+分词器共用这条规则，这对下一章的英语模型无害，
+对印地语模型则不然。我们在 :numref:`sec_lm_quality_filtering` 中对英语质量规则的实现有同样的
+缺陷：它的词模式，Python 的 `\w`，也跳过元音符号，因此它
+把每个印地语词切成碎片并去掉了每一篇印地语文档。一个
+把标记与其字母留在一起的词模式 `[\p{L}\p{M}]+`
+避免这两种切口。
 
-### Bits per Byte and the Choice of Algorithm
+### 每字节比特与算法选择（Bits per Byte and the Choice of Algorithm）
 :label:`subsec_lm_tok_bpb`
 
-Fewer tokens answer only half of the question. A tokenizer that packs more
-text into each token makes each prediction harder, and a model could lose
-per token what it saves in tokens. To compare tokenizers, we need a
-measure of how well a model predicts the text that does not depend on how
-the text was cut. Perplexity per token is not such a measure, because
-longer tokens carry more surprise each. :numref:`subsec_lm_bpb` and the
-mixtures of :numref:`sec_lm_data_mixtures` used *bits per byte* instead: the
-total surprisal of a text in bits divided by its length in UTF-8 bytes. If $L$ is the mean loss per token in nats and
-$\bar b$ the mean number of bytes per token, then
+更少的词元只回答了问题的一半。一个把更多
+文本装进每个词元的分词器使每次预测更难，而模型可能在每个词元上失去它在词元数上节省的东西。要比较分词器，我们需要一种
+度量模型预测文本有多好、且不依赖于文本如何被切开的量。每词元困惑度（perplexity）不是这样的度量，因为
+更长的词元各自携带更多惊异。:numref:`subsec_lm_bpb` 以及
+:numref:`sec_lm_data_mixtures` 的混合改用*每字节比特*（bits per byte）：一段文本以比特计的总惊异度（surprisal）除以其 UTF-8 字节长度。若 $L$ 是以奈特计的每词元平均损失，
+$\bar b$ 是每词元平均字节数，则
 
 $$
 \textrm{bpb} = \frac{L}{\bar b \ln 2},
 $$
 :eqlabel:`eq_lm_tok_bpb`
 
-so a tokenizer with twice the bytes per token is allowed twice the loss
-per token. This is the bits per character of the coding appendix
-(:numref:`subsec_mdl-perplexity`) with bytes in place of characters. Two
-cautions come with it. Bytes must be
-counted on the same normalized text for every tokenizer, because a text
-before and after NFC can differ in length. And bits per byte compares
-models on one language: a byte is a whole English letter but a third of a
-Devanagari character, whose first two bytes are almost always the same.
+因此每词元字节数翻倍的分词器被允许每词元损失也翻倍。这就是编码附录
+（:numref:`subsec_mdl-perplexity`）的每字符比特，只是用字节代替字符。随之而来有两条
+告诫。对每个分词器，字节必须
+在同一份归一化文本上计数，因为 NFC 前后的文本
+长度可以不同。并且每字节比特是在一种语言上比较
+模型：一个字节是整个英语字母，却只是天城文
+字符的三分之一，而该字符的前两个字节几乎总是相同。
 
-The experiment holds everything fixed except the tokenizer. Three
-tokenizers of 16,384 pieces are trained on the same 45 MB of ten-language
-text: SentencePiece's unigram model, SentencePiece's BPE, and the
-byte-level BPE trained at $\alpha = 0$ above. One small `d2l.GPT` per
-tokenizer and seed then trains for one epoch over that text and is scored
-per language. The models are small and the text is short, so everything
-here holds at T1 scale and no further.
+实验固定除分词器以外的一切。三个各有 16,384 个片段的
+分词器在同样的 45 MB 十语言文本上训练：SentencePiece 的一元语法模型、SentencePiece 的 BPE，以及上面在 $\alpha = 0$ 训练的
+字节级 BPE。然后每个分词器和每个随机种子（seed）各有一个小型 `d2l.GPT`，在该文本上训练一轮（epoch），并按语言打分。模型很小，文本很短，因此这里的一切
+只在 T1 规模成立，不再更远。
 
 ```{.python .input #tokenizers-small-lms-def}
 %%tab pytorch
@@ -1094,10 +1052,9 @@ def train_small_lm(pool, seed, lr, stop_tokens=None):
     return out, model, cfg
 ```
 
-First the three tokenizers. The cell trains the two SentencePiece models,
-encodes the 45.7 MB of training text and the evaluation texts with all
-three, and records fingerprints of the tokenizers, with which a normal
-build checks that its tokenizers are those the registered runs used.
+先看三个分词器。该单元训练两个 SentencePiece 模型，
+用全部三个编码 45.7 MB 训练文本和评估文本，并记录分词器的指纹（fingerprint），正常
+构建据此检查其分词器就是已登记运行所用的那些。
 
 ```{.python .input #tokenizers-small-lms-data}
 %%tab pytorch
@@ -1124,16 +1081,13 @@ say(f'{sum(len(t.encode()) for t in LM_TEXT) / 1e6:.1f} MB of training '
     'text:', ', '.join(f'{k} {len(p):,} tokens' for k, p in POOLS.items()))
 ```
 
-The three tokenizers cut the same bytes into nearly the same number of
-tokens, within about 1% of each other. Each tokenizer gets one small model
-per seed, for two seeds, trained for one epoch over its own tokens of the
-same text, so the six models read the same bytes but not the same number of
-steps (368 to 373 steps of 32,768 tokens). The recipe and the learning
-rate are those of the T1 runs of :numref:`sec_lm_data_mixtures`. Each model
-is scored on the held-out tenth of every language and on the Belebele
-passages. A normal build reads the registered runs, checks that they used
-this build's tokenizers, text and configuration, and retrains the first
-$2^{19}$ tokens of one run to compare its losses with the registered log.
+三个分词器把同样的字节切成几乎相同数目的
+词元，彼此相差约 1%。每个分词器每个随机种子得到一个小型模型，
+共两个随机种子，在同一文本自己的词元上训练一轮，因此六个模型读到同样的字节，但步数并不相同（32,768 个词元的 368 到 373 步）。配方与学习率（learning rate）是 :numref:`sec_lm_data_mixtures` 的 T1 运行所用的那些。每个模型
+在每种语言留出的十分之一以及 Belebele
+段落上打分。一次正常构建读取已登记的运行，检查它们使用了
+本次构建的分词器、文本和配置，并重训一次运行的前
+$2^{19}$ 个词元，把它的损失与已登记日志比较。
 
 ```{.python .input #tokenizers-small-lms}
 %%tab pytorch
@@ -1190,14 +1144,14 @@ if GPU and 'tok-lm' not in RERUN:  # live check: the start of one run
     d2l.lm_free()
 ```
 
-The retrained start of the run matches the registered log well within the
-tolerance of 0.02 nats.
+重训的运行起点与已登记日志相符，远在
+0.02 奈特的容差之内。
 
-Before comparing languages, a check of the measure itself. On 100
-held-out documents the cell computes bits per byte in three ways: from
-the mean loss per token and the bytes per token, as in
-:eqref:`eq_lm_tok_bpb`; as the summed loss over the summed bytes; and as
-the byte-weighted average of per-document values.
+在比较语言之前，先检查度量本身。在 100
+篇留出文档上，该单元用三种方式计算每字节比特：由
+每词元平均损失和每词元字节数，如
+:eqref:`eq_lm_tok_bpb`；作为总损失除以总字节；以及作为
+按文档取值的字节加权平均。
 
 ```{.python .input #tokenizers-bpb-identity}
 %%tab pytorch
@@ -1223,21 +1177,17 @@ say(f'100 held-out documents, seed 0 {TIER_LM}')
 say(pd.DataFrame(rows).T.round(4))
 ```
 
-The three agree exactly, as they must. The table also shows the pitfall.
-Perplexity puts the three tokenizers at 214, 218 and 243, a spread of
-more than 10%, while bits per byte puts them at 1.94, 1.94 and 1.98, and
-the first two even trade places between the two measures. Per-token
-perplexity compares models that share a tokenizer and nothing else.
+三者完全一致，正如它们必须如此。该表也显示出陷阱。
+困惑度把三个分词器放在 214、218 和 243，跨度
+超过 10%，而每字节比特把它们放在 1.94、1.94 和 1.98，并且
+前两个甚至在两种度量之间互换位置。每词元
+困惑度比较的是共用一个分词器的模型，此外别无其他。
 
-Now the languages. The plot places each
-language at its premium under each tokenizer and at the bits per byte of
-the small models on its Belebele passages, with a gray line joining the
-three tokenizers of one language. The tables add the range over the two
-seeds, which is the noise against which differences are read: a
-difference smaller than the larger of two seed ranges is not interpreted.
-The average over languages is compared between tokenizers with the paired
-bootstrap of :numref:`sec_lm_eval_suites`, which resamples the 488
-passages.
+现在看语言。该图把每种
+语言放在它在每个分词器下的溢价，以及小型模型在其 Belebele 段落上的每字节比特处，并用一条灰线连接
+一种语言的三个分词器。表格加上两个随机种子上的范围，那是解读差异时所对照的噪声：小于两个随机种子范围中较大者的差异不予解释。
+语言上的平均在分词器之间用 :numref:`sec_lm_eval_suites` 的成对自助法（paired bootstrap）比较，它对 488
+段段落重采样。
 
 ```{.python .input #tokenizers-bpb-premium}
 %%tab pytorch
@@ -1304,71 +1254,55 @@ for l in LANGS:
                            fontsize=8)
 ```
 
-At T1 scale the algorithm matters little. Unigram against BPE at the same
-vocabulary size changes a language's bits per byte by at most 3.6%
-(Thai), and their averages over languages differ by 0.002 bits per byte,
-with an interval that barely excludes zero. Both SentencePiece models are
-better than the byte-level BPE by about 0.02 bits per byte. In the plot
-the lines are short. The premium, by contrast, varies a lot between
-languages under every tokenizer: the most expensive language needs 1.5 to
-1.8 times the tokens of the cheapest. Seven of the ten languages show a
-unigram-BPE difference larger than their seed range, but these
-differences are small, they go both ways, and two seeds cannot rank
-tokenizers language by language. Bostrom and Durrett (2020) found the
-unigram model better than BPE for pretraining BERT-sized models in English
-and Japanese; our small models can neither confirm nor refute that at
-their scale.
+在 T1 规模，算法几乎无关紧要。在相同
+词表大小下，一元语法相对 BPE 至多把一种语言的每字节比特改变 3.6%
+（泰语），而它们在语言上的平均相差 0.002 每字节比特，
+区间几乎不排除零。两个 SentencePiece 模型都
+比字节级 BPE 好大约 0.02 每字节比特。在图中
+那些线很短。相比之下，溢价在每个分词器下都在语言之间变化很大：最贵的语言需要最便宜语言 1.5 到
+1.8 倍的词元。十种语言中有七种显示出大于其随机种子范围的一元语法–BPE 差异，但这些
+差异很小，方向两边都有，并且两个随机种子无法按语言给分词器排序。Bostrom 与 Durrett（2020）发现
+一元语法模型在英语和日语上预训练 BERT 规模的模型时优于 BPE；我们的小模型在其规模上既不能确认也不能否定这一点。
 
-One large tokenizer effect stands out: the byte-level BPE gives Hindi a
-premium of 1.77, against 1.32 for SentencePiece's BPE, and also the worst
-Hindi bits per byte of the three (1.30 against 1.21, beyond the seed
-range). This is the split rule again. SentencePiece does not cut inside a
-word of one script, while the byte-level BPE inherits the cuts at every
-vowel sign. So a tokenizer decides how many tokens a language costs far
-more than how well a model predicts it, at least at this scale, and its
-pre-tokenization rule can matter more than its algorithm. The vertical
-order of the languages, finally, says little: Chinese sits near 3 bits
-per byte and Hindi near 1.2 because their scripts spend their bytes
-differently, not because one is harder to model.
+有一个很大的分词器效应很突出：字节级 BPE 给印地语
+1.77 的溢价，而 SentencePiece 的 BPE 为 1.32，并且三者中印地语每字节比特也最差（1.30 对 1.21，超出随机种子
+范围）。这又是切分规则。SentencePiece 不在一种文字的词内部切开，而字节级 BPE 继承了每个
+元音符号处的切口。因此分词器决定一种语言花费多少词元，远多于决定模型预测它有多好，至少在这一规模如此，而其
+预分词（pre-tokenization）规则可以比其算法更要紧。最后，语言的纵向
+次序说明得很少：汉语靠近每字节 3 比特，印地语靠近 1.2，因为它们的文字花费字节的方式
+不同，而不是因为一种比另一种更难建模。
 
-## Vocabulary Size and Pre-Tokenization
+## 词表大小与预分词（Vocabulary Size and Pre-Tokenization）
 :label:`subsec_lm_tok_vocab`
 
-Every tokenizer so far had a vocabulary size chosen by habit: 16,384 here,
-50,257 for GPT-2, 151,669 for Qwen3. Is there a better reason for a
-number? The vocabulary enters a model twice. It sets the size of the
-embedding matrix, $V$ rows of width $d$, which with tied embeddings is
-also the output layer that computes a logit for every piece at every
-position. And through the tokenizer it sets how many tokens a text
-becomes. A larger $V$ makes every token more expensive and the text
-shorter. That trade-off can be written down.
+到目前为止每个分词器的词表大小都是按习惯选定的：这里 16,384，
+GPT-2 为 50,257，Qwen3 为 151,669。有没有更好的理由来选一个
+数目？词表两次进入模型。它设定
+嵌入矩阵（embedding matrix）的大小，$V$ 行、宽度 $d$，在绑定嵌入（tied embeddings）时
+它也是输出层，在每个位置为每个片段计算一个 logit。并且通过分词器，它设定一段文本变成多少词元。更大的 $V$ 使每个词元更贵，文本
+更短。这一权衡可以写下来。
 
-Training a transformer with $N$ parameters costs about $6N$ floating-point
-operations per token, two for each parameter in the forward pass and four
-in the backward pass. Let $A$ be the parameters outside the vocabulary
-matrix. With tied embeddings the vocabulary adds $Vd$ parameters, used
-once per position by the output layer (the input lookup costs nothing).
-A token covers $\bar b(V)$ bytes on average, so the compute per byte of
-text is
+训练一个有 $N$ 个参数（parameter）的 Transformer，每个词元大约花费 $6N$ 次浮点运算（floating-point operation），前向传播（forward pass）中每个参数两次，反向传播（backward pass）中四次。令 $A$ 为词表
+矩阵之外的参数。在绑定嵌入下，词表增加 $Vd$ 个参数，由输出层
+每个位置使用一次（输入查找不花费计算）。
+一个词元平均覆盖 $\bar b(V)$ 个字节，因此每字节文本的计算是
 
 $$
 C(V) = \frac{6\,(A + Vd)}{\bar b(V)}.
 $$
 
-To find the best $V$, take logarithms and differentiate with respect to
-$\log V$:
+要找到最好的 $V$，取对数并对
+$\log V$ 求导：
 
 $$
 \frac{d \log C}{d \log V} = \frac{Vd}{A + Vd}
 - \frac{d \log \bar b}{d \log V}.
 $$
 
-The first term is the *softmax share* $s(V)$, the fraction of parameters
-in the vocabulary matrix. The second is the *elasticity of compression*
-$\varepsilon(V)$: by how many percent the bytes per token grow when the
-vocabulary grows by one percent. The derivative is zero where the two are
-equal, and if $\varepsilon$ is roughly constant near that point we can
-solve for $V$:
+第一项是 *softmax 份额*（softmax share）$s(V)$，即词表矩阵中参数的比例。第二项是*压缩弹性*（elasticity of compression）
+$\varepsilon(V)$：当词表增长百分之一时，每词元字节增长百分之多少。导数在二者
+相等处为零，并且若 $\varepsilon$ 在该点附近大致恒定，我们就可以
+解出 $V$：
 
 $$
 \varepsilon(V^*) = s(V^*) = \frac{V^* d}{A + V^* d},
@@ -1377,32 +1311,22 @@ V^* = \frac{\varepsilon}{1 - \varepsilon} \cdot \frac{A}{d}.
 $$
 :eqlabel:`eq_lm_tok_vstar`
 
-In words, growing the vocabulary is worth it as long as the fraction of
-tokens it saves exceeds the fraction of compute it adds. Since
-compression gains shrink as the vocabulary grows, $\varepsilon$ falls with
-$V$ while $s$ rises, and the crossing is a minimum. For a model with 24
-blocks of width $d = 1{,}024$, so $A = 12 \cdot 24 \cdot 1024^2 \approx
-302$ million, and $\varepsilon = 0.1$, the formula gives $V^* = 32{,}768$.
-Two consequences are visible without numbers: a larger model (larger $A$)
-deserves a larger vocabulary, and so does text that keeps compressing as
-pieces are added (larger $\varepsilon$), such as many languages at once.
+用话说，只要词表节省的词元比例超过它增加的计算比例，增大词表就是值得的。由于
+压缩收益随词表增长而缩小，$\varepsilon$ 随
+$V$ 下降而 $s$ 上升，交叉处是一个最小值。对一个有 24
+个块、宽度 $d = 1{,}024$ 的模型，于是 $A = 12 \cdot 24 \cdot 1024^2 \approx
+302$ 百万，并且 $\varepsilon = 0.1$，公式给出 $V^* = 32{,}768$。
+有两个后果无需数字就能看见：更大的模型（更大的 $A$）
+配得上更大的词表，随着片段增加仍能继续压缩的文本（更大的 $\varepsilon$）也是如此，例如同时有许多语言。
 
-Tao and colleagues (2024) reach the same direction with a model that
-also lets the vocabulary change the loss, which ours holds fixed. They
-estimate, for instance, that Llama 2 70B would have been better served by
-at least 216,000 pieces than by its 32,000. Our model is the compute half
-of their argument, and it is enough to see where released vocabularies
-sit.
+Tao 及其同事（2024）用一个还允许词表改变损失的模型达到同一方向，而我们的模型把损失固定。他们
+例如估计，Llama 2 70B 若至少有 216,000 个片段，会比它的 32,000 个服务得更好。我们的模型是他们论证的计算那一半，并且足以看出已发布词表
+所处的位置。
 
-To measure $\bar b(V)$ we use a property of BPE: merges are learned in
-order, so the first $V$ ids of a trained vocabulary, with the merges that
-made them, are exactly the tokenizer that training would have produced had
-it stopped at $V$. One BPE of 65,536 pieces therefore gives $\bar b$ at
-every smaller size. We train one on English FineWeb-Edu documents and one
-on the ten-language slice, measure bytes per token on held-out text at
-seven sizes, and fit a smooth increasing curve to $\log \bar b$ against
-$\log V$; its slope is the elasticity. A synthetic curve with
-$\bar b = cV^{0.1}$ checks the code against the formula.
+为测量 $\bar b(V)$，我们使用 BPE 的一个性质：合并按
+顺序学到，因此已训练词表的前 $V$ 个编号，连同造成它们的合并，恰好就是训练若在 $V$ 处停止本会得到的分词器。因此一个 65,536 个片段的 BPE 给出每个更小尺寸上的 $\bar b$。我们在英语 FineWeb-Edu 文档上训练一个，在十语言切片上训练一个，在七个尺寸的留出文本上测量每词元字节，并把一条光滑递增曲线拟合到 $\log \bar b$ 对
+$\log V$；其斜率就是弹性。一条
+$\bar b = cV^{0.1}$ 的合成曲线对照公式检查代码。
 
 ```{.python .input #tokenizers-vocab}
 %%tab pytorch
@@ -1472,23 +1396,21 @@ for k in BIG:  # the measured minimum and the elasticity crossing
                                    'no V in the grid'))
 ```
 
-For English the elasticity falls from 0.24 at 1,024 pieces to 0.04 at
-65,536, while the softmax share at $d = 1{,}024$ rises from 0.3% to 18%.
-They cross near 27,000 pieces, which is also where the cost curve has its
-minimum (the two numbers agree because both come from one fitted curve).
-Ten-language text keeps compressing for longer, with an elasticity of 0.16
-at 32,768 pieces against English's 0.07, and its optimum moves to about
-51,000 pieces. The synthetic check recovers the formula's 32,768. The
-right panel of the plot shows how flat the minimum is: a vocabulary half
-or twice the optimal size costs only a few percent more compute per byte.
-Any round number near the optimum will do; the cost model does not pin
-the vocabulary down to better than a factor of two.
+对英语，弹性从 1,024 个片段时的 0.24 降到
+65,536 时的 0.04，而 $d = 1{,}024$ 时的 softmax 份额从 0.3% 升到 18%。
+它们在大约 27,000 个片段附近交叉，这也是代价曲线有其
+最小值的地方（两个数字一致，因为二者都来自同一条拟合曲线）。
+十语言文本继续压缩得更久，在 32,768 个片段时弹性为 0.16，对照英语的 0.07，其最优移到大约
+51,000 个片段。合成检查找回公式的 32,768。图的
+右面板显示最小值有多平坦：词表为最优大小的一半
+或两倍，每字节计算只多花费百分之几。
+最优附近的任何整数都可以；代价模型并不能把
+词表钉到优于两倍因子的精度。
 
-Where do released tokenizers sit? For each one we measure bytes per token
-on the same English held-out text and compute, from the model's own
-configuration and without loading weights, the share of its parameters in
-the vocabulary matrix. The reference tokenizer is placed at the width of
-the next chapter's reference model, $d = 768$.
+已发布的分词器处在哪里？对每一个，我们在同一份英语留出文本上测量每词元字节，并从模型自己的
+配置、在不加载权重的情况下，计算其参数在
+词表矩阵中的份额。参考分词器被放在
+下一章参考模型的宽度上，$d = 768$。
 
 ```{.python .input #tokenizers-vocab-released}
 %%tab pytorch
@@ -1549,41 +1471,34 @@ for ax, n in zip(axes, (3, 2)):
 fig.tight_layout()
 ```
 
-On English all five tokenizers cover between 4.4 and 4.7 bytes per token,
-although their vocabularies range from 32,768 to 248,320 pieces. Beyond a
-few tens of thousands of pieces, English is compressed nearly as far as it
-goes. The small released models spend a quarter to a third of their
-parameters on the vocabulary matrix (GPT-2 small 31%, Qwen3-0.6B 26%,
-Qwen3.5-0.8B 34%), and the reference model 18%. By the cost model these
-small models have more vocabulary than English needs. Their vocabularies
-were not chosen for them alone, however: one tokenizer serves a whole
-family of model sizes up to hundreds of billions of parameters, and many
-languages, and :eqref:`eq_lm_tok_vstar` says that both push $V$ up. The
-reference tokenizer, measured on the training shard later in this section,
-needs only 1% more tokens than GPT-2's on English prose with a matrix 35%
-smaller.
+在英语上，五个分词器都覆盖每词元 4.4 到 4.7 个字节，
+尽管它们的词表从 32,768 到 248,320 个片段不等。超过
+几万个片段之后，英语几乎被压缩到了尽头。已发布的小模型把四分之一到三分之一的
+参数花在词表矩阵上（GPT-2 small 31%，Qwen3-0.6B 26%，
+Qwen3.5-0.8B 34%），参考模型为 18%。按代价模型，这些
+小模型的词表多于英语所需。然而它们的词表
+并不是只为它们选定的：一个分词器服务于整个
+模型家族，规模直到数千亿参数，以及许多
+语言，而 :eqref:`eq_lm_tok_vstar` 说这两者都把 $V$ 推高。参考分词器在本节稍后的训练分片上测量，
+在英语散文上只需比 GPT-2 多 1% 的词元，而矩阵小 35%。
 
-A few practical rules come from costs the model leaves out. Round $V$ up
-to a multiple of 64 or 128 so that the output layer's matrix multiply fits
-the GPU's tiles; Qwen3's tokenizer has 151,669 ids and its matrix 151,936
-rows. Reserve ids for special tokens that a later stage will need, so that
-adding a chat or tool token does not mean resizing the model. And tie the
-input and output embeddings in small models, which halves the vocabulary's
-parameters.
+有几条实用规则来自模型未计入的代价。把 $V$ 向上取整
+到 64 或 128 的倍数，使输出层的矩阵乘法适合
+GPU 的分块；Qwen3 的分词器有 151,669 个编号，其矩阵有 151,936
+行。为稍后阶段会需要的特殊词元预留编号，使
+增加一个对话或工具词元并不意味着调整模型大小。并且在小模型中绑定
+输入与输出嵌入，这把词表的
+参数减半。
 
-### Numbers, Whitespace and Code
+### 数字、空白与代码（Numbers, Whitespace and Code）
 :label:`subsec_lm_tok_digits`
 
-Before any merge is learned, the pre-tokenization rule has already decided
-much of how a tokenizer treats numbers and code.
-:numref:`subsec_fertility-digits-glitch` showed GPT-2 cutting 12345678
-wherever BPE had found frequent fragments and `o200k_base` cutting runs of
-digits into groups of at most three. Qwen3, Qwen3.5 and the reference
-tokenizer go further and make every digit its own token. For code, what
-matters is whitespace. An indented line starts with a run of spaces, and a
-tokenizer with no piece for long runs spends a token on every space or two.
-We measure both, on a passage full of numbers and on the first 2,000 lines
-of the book's own library, `d2l/torch.py`.
+在学到任何合并之前，预分词规则已经决定了
+分词器如何对待数字和代码的很大一部分。
+:numref:`subsec_fertility-digits-glitch` 展示了 GPT-2 在 BPE 找到频繁碎片的地方切开 12345678，以及 `o200k_base` 把数字串切成至多三个一组。Qwen3、Qwen3.5 和参考
+分词器走得更远，让每个数字成为自己的词元。对代码，要紧的是空白。缩进行以一串空格开始，而
+没有长串片段的分词器会在每一个或每两个空格上花费一个词元。
+我们测量这两者，一段充满数字的文字，以及本书自己的库 `d2l/torch.py` 的前 2,000 行。
 
 ```{.python .input #tokenizers-digits-code}
 %%tab pytorch
@@ -1616,48 +1531,35 @@ for k, tok in TOKENIZERS.items():
 say(pd.DataFrame(rows).T.round(2))
 ```
 
-The three rules cut 12345678 in three ways. Single digits are the only rule
-under which every number is cut the same way, digit by digit, so that the
-model sees place value in the same form everywhere. They cost about twice
-as many tokens on the numeric passage as GPT-2's or `o200k_base`'s
-groups. On code, `o200k_base` and the Qwen tokenizers have pieces for
-whitespace runs of up to 128 bytes and need about 11 tokens per line of
-the library. GPT-2's has none and needs 19. The reference tokenizer, whose
-longest whitespace piece is two spaces, needs 17.6, about 65% more than
-Qwen3's. It was trained on educational web prose, where long runs of
-spaces are rare. A model trained on it will read code expensively, and
-only a change of vocabulary can fix that, which is the subject of the next
-part of this section.
+三条规则以三种方式切开 12345678。单个数字是唯一使每个数字都以同样方式、逐位切开的规则，从而使
+模型处处以同一形式看到位值（place value）。它们在数字段落上大约花费 GPT-2 或 `o200k_base`
+分组的两倍词元。在代码上，`o200k_base` 和 Qwen 分词器有长达 128 字节的
+空白串片段，库的每一行大约需要 11 个词元。GPT-2 的没有，需要 19。参考分词器最长的空白片段是两个空格，需要 17.6，大约比
+Qwen3 多 65%。它是在教育类网页散文上训练的，那里长串
+空格很少。在它上面训练的模型读代码会很贵，并且
+只有改变词表才能修好这一点，而这正是本节下一部分的主题。
 
-## Extending a Trained Vocabulary
+## 扩展已训练的词表（Extending a Trained Vocabulary）
 :label:`subsec_lm_tok_extend`
 
-Suppose a trained model's tokenizer fragments a language you care about.
-Qwen3-0.6B-Base is an example: its tokenizer needs 4.5 times English's
-tokens for Hindi, while that of its successor Qwen3.5 needs 2.0. Part of
-Qwen3.5's improvement is a larger vocabulary, and part is a split rule that
-keeps combining marks with their letters. Training a new model with a
-better tokenizer is out of reach for most of us. Can we add pieces to the
-old one instead?
+假定一个已训练模型的分词器把你关心的一种语言切碎。
+Qwen3-0.6B-Base 就是例子：它的分词器对印地语需要英语 4.5 倍的
+词元，而其继任者 Qwen3.5 的需要 2.0。Qwen3.5 的改进一部分是更大的词表，一部分是把组合标记与其字母留在一起的切分规则。用更好的分词器训练一个新模型，对大多数人来说够不着。我们能否改为给旧的那个添加片段？
 
-Adding pieces to a tokenizer is easy. The hard question is what to put in
-their rows of the embedding matrix, which in Qwen3-0.6B are shared between
-input and output. :numref:`sec_lm_word_embeddings` showed that training
-places the row of a token near the rows of tokens used in similar
-contexts. An initialization decides where in that space a new row starts.
-We compare three simple choices. *Random* rows are drawn from the model's
-own initializer. *Mean* rows are the mean of all old rows plus noise of 1%
-of their standard deviation, so that no two rows are equal. The
-*decomposition* uses the old tokenizer: it splits each new piece into old
-pieces, and the new row is the mean of their rows. WECHSEL
-(Minixhofer and colleagues, 2022) and FOCUS (Dobler and de Melo, 2023)
-place a new row more carefully, as a weighted average of the rows of old
-pieces that are similar to it according to auxiliary word embeddings; we
-describe them and do not implement them. `extend_vocab` implements the
-three choices for a Transformers model and tokenizer. It resizes the input
-matrix and, if the embeddings are untied, the output matrix too, and it
-updates `config.vocab_size`. Forgetting either of the last two is a common
-bug that produces no error until the first new id is used.
+给分词器添加片段很容易。难的问题是往嵌入矩阵的那些行里放什么，而在 Qwen3-0.6B 中这些行在
+输入与输出之间共享。:numref:`sec_lm_word_embeddings` 表明，训练
+把一个词元的行放在相似上下文中所用词元的行附近。初始化（initialization）决定新行在该空间中从哪里开始。
+我们比较三种简单选择。*随机*行从模型
+自己的初始化器抽取。*均值*行是所有旧行的均值，加上其标准差 1% 的噪声，使没有两行相等。
+*分解*（decomposition）使用旧分词器：它把每个新片段拆成旧
+片段，新行是它们各行的均值。WECHSEL
+（Minixhofer 及其同事，2022）与 FOCUS（Dobler 与 de Melo，2023）
+更仔细地放置新行，作为按辅助词嵌入与它相似的旧片段各行的加权平均；我们
+描述它们而不实现它们。`extend_vocab` 为 Transformers 模型和分词器实现这
+三种选择。它调整输入
+矩阵的大小，并且若嵌入未绑定，也调整输出矩阵，并
+更新 `config.vocab_size`。忘掉后两者中的任何一个是常见
+错误，直到第一个新编号被使用之前都不产生错误。
 
 ```{.python .input #tokenizers-extend-def}
 %%tab pytorch
@@ -1702,16 +1604,14 @@ def extend_vocab(model, tokenizer, new_pieces, init='random', seed=0):
     return model, tokenizer
 ```
 
-The new pieces come from a byte-level BPE of 8,192 pieces trained on
-30,000 Hindi documents. Its split rule keeps letters and their combining
-marks together and never puts a space inside a piece. This matters for
-English. The new pieces are added as *added tokens*, which the tokenizer
-matches before its own segmentation, so a new piece that contained an
-ASCII character would change how some English text is cut. We keep the
-pieces that hold at least two Devanagari characters and no ASCII byte and
-that are not already in Qwen3's vocabulary, and add the first 4,096 of
-them in merge order. The cell then checks that 1,000 lines of English get
-the same ids as before.
+新片段来自一个在 30,000 篇印地语文档上训练的、有 8,192 个片段的字节级 BPE。它的切分规则把字母与其组合
+标记留在一起，并且从不把空格放进片段内部。这对
+英语很要紧。新片段作为*追加词元*（added token）加入，分词器
+在自己的切分之前匹配它们，因此一个含有
+ASCII 字符的新片段会改变某些英语文本被切开的方式。我们保留
+至少含两个天城文字符、不含 ASCII 字节、并且
+尚不在 Qwen3 词表中的片段，并按合并顺序加入其中的前 4,096 个。该单元随后检查 1,000 行英语得到
+与从前相同的编号。
 
 ```{.python .input #tokenizers-extend-build}
 %%tab pytorch
@@ -1752,31 +1652,29 @@ for name, tok in (('Qwen3', QWEN), ('Qwen3 + Hindi', EXT_TOK),
 say('new pieces:', ' '.join(NEW[:12]), '...', ' '.join(NEW[-6:]))
 ```
 
-Of the Hindi BPE's 7,154 pieces with at least two Devanagari characters,
-7,153 are new to Qwen3. The first ones are endings and particles such as
-के, है and में; the last ones are whole words such as हिमाचल (Himachal).
-English is cut exactly as before. The extended tokenizer reads 5.28 bytes
-of Hindi per token against 2.79 before, close to Qwen3.5's 6.13, so Hindi
-needs about half the tokens it did. That is the whole benefit the
-tokenizer can deliver, and it is not yet a benefit to the model. Whether
-the model can use the new tokens depends on their rows.
+在印地语 BPE 至少含两个天城文字符的 7,154 个片段中，
+7,153 个对 Qwen3 是新的。最先的那些是词尾和助词，例如
+के、है 和 में；最后的那些是整词，例如 हिमाचल（Himachal）。
+英语被切得与从前完全一样。扩展后的分词器每个词元读到 5.28 个印地语字节，对照从前的 2.79，接近 Qwen3.5 的 6.13，因此印地语
+大约只需要从前一半的词元。这就是分词器
+所能交付的全部好处，并且它还不是对模型的好处。模型能否使用新词元，取决于它们的行。
 
-### Initialization at Step Zero
+### 第零步的初始化（Initialization at Step Zero）
 :label:`subsec_lm_tok_step0`
 
-Before any training, three measurements show what an initialization did.
-The first is the probability the new tokens receive on English text, where
-none of them should appear. If it is large, the new rows have hijacked the
-softmax, and the model has become worse at English before training starts.
-The second is the probability they receive on Hindi text, where about half
-of the next tokens are new ones. The third is bits per byte on held-out
-Hindi documents, on Belebele's Hindi passages and on English documents.
-Bits per byte is the right measure here because the extended and the
-original tokenizers cut Hindi differently. English ids are unchanged, so
-only the softmax's normalizer, which now sums over the new rows as well,
-can move English. The cell also checks an identity of the decomposition.
-With tied embeddings, the output row of a new token is the mean of its
-pieces' rows, so its logit is the mean of their logits.
+在任何训练之前，三项测量显示一次初始化做了什么。
+第一项是新词元在英语文本上得到的概率，那里
+它们都不该出现。若它很大，新行就劫持了
+softmax，模型在训练开始之前就已经在英语上变差。
+第二项是它们在印地语文本上得到的概率，那里大约一半
+的下一个词元是新的。第三项是留出
+印地语文档、Belebele 的印地语段落以及英语文档上的每字节比特。
+每字节比特在这里是正确的度量，因为扩展后的与
+原来的分词器以不同方式切开印地语。英语编号不变，因此
+只有 softmax 的归一化器——它现在也对新增行求和——
+能移动英语。该单元还检查分解的一个恒等式。
+在绑定嵌入下，新词元的输出行是其
+片段各行的均值，因此它的 logit 是它们 logit 的均值。
 
 ```{.python .input #tokenizers-extend-step0-def}
 %%tab pytorch
@@ -1834,10 +1732,10 @@ def decomp_check(model, tok, n=64):
     return worst
 ```
 
-The four arms are the unextended model with its own tokenizer, the
-*control*, and the three initializations (seed 0). All four read the same
-500 Hindi documents, 488 Belebele passages and 200 English validation
-documents, in bf16.
+四个实验臂（arm）是带自己分词器的未扩展模型，即
+*对照*，以及三种初始化（随机种子 0）。四个都读取同样的
+500 篇印地语文档、488 段 Belebele 段落和 200 篇英语验证
+文档，以 bf16 进行。
 
 ```{.python .input #tokenizers-extend-step0}
 %%tab pytorch
@@ -1880,59 +1778,54 @@ for init in ('mean', 'decomp'):  # C5 at step 0, over passages
         < STEP0['random']['new_mass'] else 'NOT below', "random's")
 ```
 
-No initialization disturbs English. English bits per byte is 0.8225 in all
-four arms, and averaged over any English document the new tokens receive
-at most 0.07% of the probability. On Hindi the arms differ sharply. The
-decomposition gives the new tokens 73% of the probability on Hindi text
-and reaches 1.48 bits per byte. Random rows receive 0.2% and reach 2.39.
-Mean rows receive almost nothing and reach 2.89, worse than random by
-0.52 bits per byte on the Belebele passages (a 95% interval over
-passages of 0.52 to 0.53). The control, reading Hindi through Qwen3's
-fragmenting tokenizer, is at 0.62.
+没有任何初始化扰动英语。英语每字节比特在全部
+四个实验臂中都是 0.8225，并且在任何英语文档上平均，新词元至多得到
+0.07% 的概率。在印地语上各实验臂差别很大。
+分解在印地语文本上给新词元 73% 的概率，
+并达到 1.48 每字节比特。随机行得到 0.2%，达到 2.39。
+均值行几乎什么也得不到，达到 2.89，在 Belebele 段落上比随机差
+0.52 每字节比特（段落上的 95% 区间为
+0.52 到 0.53）。对照通过 Qwen3 切碎的分词器读取印地语，
+处于 0.62。
 
-Why is the mean worse than random? Every mean row is the same vector up
-to 1% noise, so every new token receives the same logit at every
-position, the average of the old logits. The new tokens can win no
-probability, and as inputs they cannot be told apart. The mean
-initialization is recommended for a different purpose (Hewitt, 2021, and
-the default of Transformers' `resize_token_embeddings`): it keeps new rows
-from hijacking the softmax, and that it does here. It does nothing for the
-new tokens themselves. The decomposition starts better because a new
-token's logit is the mean of its pieces' logits (the identity holds to
-bf16 rounding), which is high exactly where the pieces are likely, that
-is, on Hindi. Still, 1.48 bits per byte is far from the control's 0.62.
-The model has never read the new tokens as inputs, and their rows are only
-a guess.
+为什么均值比随机更差？每一行均值都是同一个向量，只差
+1% 的噪声，因此每个新词元在每个位置都得到同一个 logit，即旧 logit 的平均。新词元赢不到
+概率，并且作为输入它们无法被区分。均值
+初始化是为另一个目的推荐的（Hewitt，2021，以及
+Transformers 的 `resize_token_embeddings` 的默认值）：它防止新行
+劫持 softmax，而它在这里做到了这一点。它对
+新词元本身什么也不做。分解起步更好，因为新
+词元的 logit 是其片段 logit 的均值（该恒等式成立到
+bf16 舍入），而这恰好在片段很可能出现的地方很高，
+也就是在印地语上。尽管如此，1.48 每字节比特仍远离对照的 0.62。
+模型从未把新词元当作输入读过，它们的行只是
+一个猜测。
 
-### Continued Training
+### 继续训练（Continued Training）
 :label:`subsec_lm_tok_ext_train`
 
-Training on Hindi decides whether the new rows can be learned. Each
-extended arm and the control train for 150 steps of 8 sequences of 1,024
-tokens, in two phases, the usual recipe for vocabulary extension. For the
-first 50 steps only the new rows train, at a high learning rate of
-$3 \times 10^{-3}$, while the rest of the model, including the old rows of
-the shared matrix, is frozen; the control has no new rows, so it waits.
-Then every parameter trains for 100 steps at a low rate of $10^{-5}$. Each
-phase warms up over 10 steps and decays along a cosine, with AdamW.
+在印地语上训练决定新行能否被学会。每个
+扩展实验臂和对照都训练 150 步，每步 8 条长度为 1,024
+词元的序列，分两个阶段，这是词表扩展的通常配方。在
+前 50 步只有新行训练，学习率很高，为
+$3 \times 10^{-3}$，而模型其余部分，包括共享矩阵的旧行，被冻结；对照没有新行，因此它等待。
+然后每个参数以 $10^{-5}$ 的低速率训练 100 步。每个
+阶段在 10 步上预热（warmup），并沿余弦衰减，使用 AdamW。
 
-The low body rate follows from what a released base model is. It ends
-pretraining with its learning rate decayed to nearly zero, and raising the
-rate again, on small batches of 8,192 tokens, can move it away from where
-it ended. A control that got worse in this way would flatter the extended
-arms, so the body rate is the largest at which the control, which has
-nothing new to learn, stays where it started on Hindi and on English. The
-rate of the first phase is the one at which the new rows reached the
-lowest Hindi loss. Both were chosen on Hindi documents that are neither in
-the training pool nor in the evaluation set, so no reported number was
-tuned on them.
+低的主体学习率（body rate）来自已发布基座模型是什么。它在
+预训练结束时学习率已衰减到接近零，而再次提高
+速率，在 8,192 个词元的小批量上，可能把它从结束处移开。一个因此变差的对照会让扩展
+实验臂显得更好，因此主体学习率是对照——它
+没有新东西可学——在印地语和英语上仍停在起点的最大速率。第一阶段的
+速率是新行达到
+最低印地语损失的那个。两者都是在既不在
+训练池也不在评估集中的印地语文档上选定的，因此没有报告的数字是在它们上面调出来的。
 
-All arms read the same documents. An extended arm needs fewer tokens for
-them, so in 150 steps it reads more Hindi text than the control does. The
-weights are in fp32 with bf16 arithmetic. Gradient checkpointing and a
-loss computed in chunks of 1,024 positions keep the
-$8{,}192 \times 155{,}765$ matrix of logits from ever existing at once, and
-a run fits in about 14 GB of one GPU.
+所有实验臂读取同样的文档。扩展实验臂对它们需要更少的词元，因此在 150 步里它读到的印地语文本比对照更多。
+权重以 fp32 存放，以 bf16 运算。梯度检查点（gradient checkpointing）以及
+按 1,024 个位置分块计算的损失，使
+$8{,}192 \times 155{,}765$ 的 logit 矩阵从不一次存在，并且
+一次运行装进一块 GPU 的大约 14 GB。
 
 ```{.python .input #tokenizers-extend-train-def}
 %%tab pytorch
@@ -2041,11 +1934,10 @@ def train_ext(arm, seed, docs):
     return out
 ```
 
-The eight runs, four arms with two data-order seeds each, are read from
-the registered results unless regenerated. Hindi bits per byte is measured
-along training on 100 held-out documents in fp32, so its values at step 0
-differ slightly from the table above; English is measured on the 200
-English documents before and after training.
+八次运行，四个实验臂各有两个数据顺序随机种子，除非重新生成，否则从
+已登记结果读取。印地语每字节比特沿训练在 100 篇留出文档上以 fp32 测量，因此它在第 0 步的值
+与上表略有不同；英语在训练前后于 200
+篇英语文档上测量。
 
 ```{.python .input #tokenizers-extend-train}
 %%tab pytorch
@@ -2093,41 +1985,36 @@ d2l.plot_intervals(steps, {a: (c.mean(0), c.min(0), c.max(0))
                                           for a, c in curves.items()})})
 ```
 
-The control stays flat, from 0.627 to 0.626 bits per byte, so the recipe
-does what it was chosen for. The extended arms improve quickly in the
-first phase, and the gaps between initializations shrink from between
-0.5 and 1.4 bits per byte at step 0 to at most 0.2 at step 150. The decomposition
-stays best throughout and ends at 0.85. The mean overtakes random within
-25 steps and ends at 0.92 against 1.03. A plausible reason is that random
-rows are small vectors in a region the model never visited, while the
-mean rows, once training pulls them apart, start among the old ones.
-English barely moves, from 0.822 to at most 0.832.
+对照保持平坦，从 0.627 到 0.626 每字节比特，因此该配方
+做了它被选来做的事。扩展实验臂在
+第一阶段迅速改进，初始化之间的差距从第 0 步的
+0.5 到 1.4 每字节比特缩小到第 150 步至多 0.2。分解
+始终最好，结束于 0.85。均值在
+25 步内超过随机，结束于 0.92，对照 1.03。一个说得通的理由是，随机
+行是模型从未到过的区域里的小向量，而
+均值行一旦训练把它们拉开，就从旧行之间起步。
+英语几乎不动，从 0.822 到至多 0.832。
 
-No extended arm reaches the control, however. After 150 steps, 1.2
-million tokens, the best is still about 0.2 bits per byte above it. At
-this budget the extension halves the number of tokens Hindi needs and
-loses a fifth of a bit per byte in prediction. Published extensions
-continue training on far more text, often billions of tokens, and how
-long the extended model needs to catch up is something 150 steps cannot
-tell. The number of new tokens is not the benefit. The benefit is fewer
-tokens per byte, and it reaches the model only after the model has
-learned to use them.
+然而没有一个扩展实验臂达到对照。在 150 步、1.2
+百万词元之后，最好的仍高出大约 0.2 每字节比特。在
+这一预算下，扩展把印地语所需词元减半，并在预测上失去五分之一比特每字节。已发表的扩展
+在多得多的文本上继续训练，常常是数十亿词元，而扩展后的模型需要多久才能赶上，是 150 步无法
+说明的。新词元的数目并不是好处。好处是每字节更少的
+词元，并且它只有在模型学会使用它们之后才到达模型。
 
-### Byte Patches
+### 字节补丁（Byte Patches）
 :label:`subsec_lm_tok_patches`
 
-Every tokenizer in this section makes a compression decision once, before
-the model sees any data, and the extension experiment showed how hard that
-decision is to revisit. The Byte Latent Transformer (Pagnoni and
-colleagues, 2024) moves the decision into the model. A small byte-level
-model predicts the next byte, and a new *patch* starts wherever its
-prediction becomes uncertain, so predictable stretches become long
-patches and surprising ones short. The toy below imitates only the
-boundary rule, with a character trigram model trained on Hindi text: a
-patch ends where the entropy of the next character jumps. It compares
-patch lengths with token lengths, both in UTF-8 bytes because a
-byte-level token can be part of a character. It says nothing about how
-well a model would learn from such patches.
+本节的每一个分词器都在模型看到任何数据之前，一次性做出压缩决定，而扩展实验表明这一
+决定有多难再改。Byte Latent Transformer（Pagnoni 及其
+同事，2024）把决定移进模型。一个小型字节级
+模型预测下一个字节，并且每当其
+预测变得不确定时就开始一个新的*补丁*（patch），因此可预测的段落成为长
+补丁，令人惊讶的成为短补丁。下面的玩具只模仿
+边界规则，用一个在印地语文本上训练的字符三元语法（trigram）模型：当下一字符的熵（entropy）跳升时，补丁结束。它比较
+补丁长度与词元长度，二者都以 UTF-8 字节计，因为
+字节级词元可以是字符的一部分。它并不说明
+模型从这样的补丁能学得多好。
 
 ```{.python .input #tokenizers-patches}
 %%tab pytorch
@@ -2153,61 +2040,50 @@ say(pd.DataFrame({'entropy patches': pd.Series(patches).describe(),
                      for k, v in toks.items()}}).round(2))
 ```
 
-On one paragraph of 1,092 bytes, the entropy rule makes 134 patches of
-8.15 bytes on average, against 2.94 bytes for Qwen3's tokens and 2.53 for
-the reference tokenizer's, which was trained on English. That Qwen3.5's
-tokenizer happens to make exactly 134 tokens of the paragraph is a
-coincidence. Even a trigram model with a hand-set threshold produces units
-as long as Qwen3.5's tokens. Whether a
-learned version matches tokenized models at equal compute, as BLT's
-authors report, is a claim we cite here and do not test.
+在一段 1,092 字节的段落上，熵规则做出 134 个平均
+8.15 字节的补丁，对照 Qwen3 词元的 2.94 字节，以及
+在英语上训练的参考分词器的 2.53 字节。Qwen3.5 的
+分词器碰巧把该段落做成恰好 134 个词元，这是
+巧合。即便一个带手设阈值的三元语法模型，也能产生与 Qwen3.5 词元一样长的单位。一个
+学到的版本是否在同等计算下匹敌经过分词的模型，如 BLT 的
+作者所报告，是我们在此引用而不检验的主张。
 
-## The Reference Tokenizer and Its Shards
+## 参考分词器及其分片（The Reference Tokenizer and Its Shards）
 :label:`subsec_lm_tok_reference`
 
-Every model trained in the rest of this part reads text through one
-tokenizer, and the next chapter reads that text from token files written
-once. Changing either later would mean retraining every model built on
-them, so we fix both here, in :numref:`tab_lm_tok_shard_format`, and test
-them. The reference tokenizer is a byte-level BPE, so that any string can
-be encoded without an unknown token. It has 32,768 pieces, a power of two
-in the flat part of the English cost curve. It normalizes to NFC and
-nothing more, uses Qwen3's split rule with single digits, and reserves the
-first 32 ids for special tokens. Only `<|endoftext|>`, id 0, occurs in
-pretraining, at the end of every document. There is no
-beginning-of-sequence token: the end of one document is the context in
-which the next one begins. The tokenizer was trained on the first 80,000
-documents of the shuffled training stream, which shares no document with
-the validation set. The alternative we rejected, GPT-2's tokenizer, would
-have given the reference model an embedding matrix 53% larger, numbers cut
-by frequency and no better handling of whitespace.
+本部分其余内容中训练的每一个模型都通过一个
+分词器读取文本，而下一章从只写一次的词元文件读取该文本。事后更改其中任何一个都意味着重训建立在它们之上的每一个模型，因此我们在这里、在 :numref:`tab_lm_tok_shard_format` 中固定二者，并检验
+它们。参考分词器是字节级 BPE，因此任何字符串都能
+在没有未知词元（unknown token）的情况下被编码。它有 32,768 个片段，是英语代价曲线平坦部分中的一个 2 的幂。它归一化到 NFC，
+仅此而已，使用带单个数字的 Qwen3 切分规则，并把最前面的 32 个编号留给特殊词元。只有 `<|endoftext|>`，编号 0，出现在
+预训练中，位于每篇文档的末尾。没有
+序列开始（beginning-of-sequence，BOS）词元：一篇文档的结束就是下一篇开始所处的上下文。该分词器在打乱后的训练流的前 80,000
+篇文档上训练，这些文档与验证集没有共同文档。我们拒绝的替代方案，GPT-2 的分词器，会
+给参考模型一个大 53% 的嵌入矩阵、按频率切开的数字，以及对空白并不更好的处理。
 
-One rule is easy to get wrong: special-token strings inside a document are
-text. A web page about tokenizers may contain the characters
-`<|endoftext|>`. If the tokenizer matched them as the special id, the
-document would end in the middle, and the model would learn that the
-string ends documents. Released tokenizers differ here; Qwen3's, for
-instance, matches added tokens such as `<think>` inside ordinary text.
+有一条规则容易弄错：文档内部的特殊词元字符串是
+文本。一篇关于分词器的网页可能包含字符
+`<|endoftext|>`。若分词器把它们匹配为特殊编号，
+文档会在中间结束，模型会学到该
+字符串结束文档。已发布的分词器在这里不同；例如 Qwen3 的
+会在普通文本内部匹配诸如 `<think>` 的追加词元。
 
-:The reference tokenizer and its shards (normative; the next chapter reads them).
+:参考分词器及其分片（规范性；下一章读取它们）。
 :label:`tab_lm_tok_shard_format`
 
-| Field | Value |
+| 字段 | 值 |
 |---|---|
-| Tokenizer | byte-level BPE, 32,768 pieces, NFC, single digits, no BOS |
-| Special ids | 0 end of text (the EOS after every document), 1 padding, 2 and 3 chat-turn delimiters, 4-31 reserved |
-| `.bin` | little-endian ids, `uint16` for at most 65,536 ids, else `uint32` |
-| `.idx` | `uint32` offsets, one per document plus the token count; document $i$ is ids `offsets[i]` to `offsets[i+1]`, its closing EOS included |
-| `.meta.parquet` | `doc_id`, `n_tokens`, then `url`, `dump`, `bucket`, `edu_score`, `int_score`, `gpt2_tokens`, `src_file`, `src_row` |
-| `manifest.json` | `d2l-corpus/1`: sources, stages, tokenizer hash, format, splits |
+| 分词器 | 字节级 BPE，32,768 个片段，NFC，单个数字，无 BOS |
+| 特殊编号 | 0 文本结束（end of sequence，EOS；每篇文档之后），1 填充（padding），2 与 3 对话轮次分隔符，4–31 保留 |
+| `.bin` | 小端（little-endian）编号，至多 65,536 个编号时为 `uint16`，否则为 `uint32` |
+| `.idx` | `uint32` 偏移（offset），每篇文档一个再加上词元计数；文档 $i$ 是编号 `offsets[i]` 到 `offsets[i+1]`，包含其收尾 EOS |
+| `.meta.parquet` | `doc_id`、`n_tokens`，然后是 `url`、`dump`、`bucket`、`edu_score`、`int_score`、`gpt2_tokens`、`src_file`、`src_row` |
+| `manifest.json` | `d2l-corpus/1`：来源、阶段、分词器哈希（hash）、格式、划分 |
 
-`r2_tokenizer` downloads the committed `tokenizer.json`, checks its SHA-256
-against the value recorded in the library, and wraps it for Transformers
-with EOS id 0, padding id 1, no BOS, and special strings in text encoded as
-text. The wrapper is a `PreTrainedTokenizerFast`, which Transformers 5
-reports as `TokenizersBackend`. The hash check guards against a quiet
-failure: a checkpoint paired with a different tokenizer file of the same
-size runs without any error and produces nonsense.
+`r2_tokenizer` 下载已提交的 `tokenizer.json`，对照库中记录的值检查其 SHA-256，并为 Transformers 包装它，
+EOS 编号为 0，填充编号为 1，无 BOS，并且文本中的特殊字符串按文本编码。包装器是 `PreTrainedTokenizerFast`，Transformers 5
+把它报告为 `TokenizersBackend`。哈希检查防范一种安静的
+失败：一个检查点（checkpoint）若配上大小相同但不同的分词器文件，会在没有任何错误的情况下运行并产生胡话。
 
 ```{.python .input #tokenizers-r2-tok-def}
 %%tab pytorch
@@ -2229,10 +2105,9 @@ def r2_tokenizer(raw=False):
                              raw=raw, sha256=d2l.R2_TOKENIZER_SHA256)
 ```
 
-Can the tokenizer be rebuilt from its recorded inputs? The cell checks the
-wrapper's contract, decodes the first 80,000 documents of the training
-shard, trains `train_hf_bpe` on them with the reference special tokens,
-hashes the result, and round-trips text through the tokenizer.
+分词器能否从其记录的输入重建？该单元检查
+包装器的约定，解码训练分片的前 80,000 篇文档，用参考特殊词元在它们上面训练 `train_hf_bpe`，
+对结果做哈希，并让文本经分词器往返。
 
 ```{.python .input #tokenizers-r2-retrain}
 %%tab pytorch
@@ -2275,27 +2150,24 @@ say(f'round trips: {len(texts):,} validation texts and '
 del DOCS, retrained
 ```
 
-Retraining on 378 million characters reproduces the committed file byte
-for byte, so the tokenizer is a function of recorded data and code rather
-than of one lucky run. The sentence that mentions all four special tokens
-encodes to 46 ordinary tokens, none below id 32, and decodes back
-unchanged. On the training documents the reference tokenizer needs 1.010
-tokens for every token of GPT-2's.
+在 3.78 亿个字符上重训，逐字节复现已提交的文件，因此分词器是记录下来的数据和代码的函数，而不是
+某一次幸运运行的函数。提到全部四个特殊词元的句子
+编码成 46 个普通词元，没有一个低于编号 32，并解码回
+原样。在训练文档上，参考分词器对 GPT-2 的每一个词元需要 1.010 个词元。
 
-Token files fix how the tokens are stored. `write_shards` turns each
-document into its ids followed by one EOS and appends documents to a shard
-until it holds at least `shard_tokens` tokens. It closes a shard only at a
-document boundary, so no document spans two shards. Each shard is three
-files: `.bin` with the raw little-endian ids, as `uint16` when every id
-fits into 16 bits and as `uint32` otherwise; `.idx` with the offset of
-every document, so that the range from one offset to the next is the
-document with its closing EOS; and `.meta.parquet` with one row per
-document for audits.
-A `manifest.json` records the sources, the processing stages, the
-tokenizer's hash and the format. `TokenShards` reads them through memory
-maps. It finds documents by global index and token ranges by global
-position, across shard boundaries, and its `verify` recomputes every hash
-and checks that EOS ends every document and occurs nowhere else.
+词元文件固定词元如何存储。`write_shards` 把每篇
+文档变成其编号后接一个 EOS，并把文档追加到一个分片，
+直到它至少持有 `shard_tokens` 个词元。它只在
+文档边界关闭分片，因此没有文档跨越两个分片。每个分片是三个
+文件：`.bin` 存放原始小端编号，当每个编号
+装进 16 位时为 `uint16`，否则为 `uint32`；`.idx` 存放每篇
+文档的偏移，使从一个偏移到下一个的范围就是
+带其收尾 EOS 的文档；以及 `.meta.parquet`，每篇
+文档一行，供审计。
+`manifest.json` 记录来源、处理阶段、
+分词器的哈希和格式。`TokenShards` 通过内存映射（memory map）读取它们。它按全局索引找到文档，按全局
+位置找到词元范围，跨越分片边界，而其 `verify` 重算每一个哈希，
+并检查 EOS 结束每篇文档且不出现在别处。
 
 ```{.python .input #tokenizers-shards-def}
 %%tab pytorch
@@ -2515,13 +2387,13 @@ def fwedu_shards(which='100m', fetch=True, max_tokens=None):
                            fetch=fetch, max_tokens=max_tokens)
 ```
 
-The checks below write 2,000 validation documents and the special-token
-sentence into a temporary set of small shards, read everything back and
-test the invariants. They write the same documents with Qwen3's
-tokenizer, whose ids need 32 bits, the path the next chapter takes for
-Qwen3, and they verify the registered shards. The resume cursor matters
-for training: `locate(i)` gives the shard and offset of document $i$, and
-iteration started there continues where an interrupted run stopped.
+下面的检查把 2,000 篇验证文档和特殊词元
+句子写入一组临时的小分片，把一切读回并
+检验不变量（invariant）。它们用 Qwen3 的
+分词器写入同样的文档，其编号需要 32 位，这是下一章对
+Qwen3 所走的路径，并且它们核验已登记的分片。续跑游标（resume cursor）对
+训练很要紧：`locate(i)` 给出文档 $i$ 的分片和偏移，并且
+从那里开始的迭代会从一次被中断的运行停下的地方继续。
 
 ```{.python .input #tokenizers-shards-demo}
 %%tab pytorch
@@ -2568,21 +2440,16 @@ for name, ts in (('train', SHARDS), ('val', VAL)):
 say(json.dumps(SHARDS.manifest['format']))
 ```
 
-Every invariant holds. The 2,001 documents become 2,029,682 tokens in 5
-shards, and the fixture ends in its text and then EOS 151643 under Qwen3.
-The registered training shard holds 100,000,084 tokens of 95,793
-documents and the validation set 8,390,187 tokens, just over $2^{23}$,
-both as `uint16` and both verified.
+每个不变量都成立。2,001 篇文档变成 5 个分片中的 2,029,682 个词元，并且在 Qwen3 下该固定样例以其文本然后 EOS 151643 结束。
+已登记的训练分片持有 95,793 篇
+文档的 100,000,084 个词元，验证集持有 8,390,187 个词元，刚超过 $2^{23}$，
+二者都是 `uint16`，并且都已核验。
 
-One check remains, and it is easy to skip. FineWeb-Edu is deduplicated
-within each crawl dump but not across dumps, so the same page can sit in
-validation under one dump and in training under another, and a validation
-loss would then partly measure memorization. The builder's `val_dedup`
-stage dropped validation documents that repeat a training document's text
-or URL. What is left can be measured with the exact n-gram matching on
-token ids of :numref:`sec_lm_dedup`: hash every window of 50 tokens in
-validation and in the training shard, and confirm each match of hashes on
-the ids themselves.
+还剩一项检查，并且很容易跳过。FineWeb-Edu 在每次爬取转储（crawl dump）内部去重，但不跨转储，因此同一页面可以在一个转储下位于
+验证集，在另一个转储下位于训练集，而验证
+损失于是会部分测量记忆。构建器的 `val_dedup`
+阶段去掉了重复训练文档文本
+或 URL 的验证文档。剩下的可以用 :numref:`sec_lm_dedup` 在词元编号上的精确 n 元语法（n-gram）匹配来测量：对验证集和训练分片中每一个 50 个词元的窗口做哈希，并在编号本身上确认每一次哈希匹配。
 
 ```{.python .input #tokenizers-leakage}
 %%tab pytorch
@@ -2637,20 +2504,19 @@ if f_docs > 0.05:
         ' above before reading this as boilerplate')
 ```
 
-Of 14,277 validation candidates, 658 repeated a training document's text
-and 164 its URL. After their removal, 211 of the 8,341 validation documents
-(2.5%) still share a span of 50 tokens with the first training shard,
-covering about a third of a percent of all validation tokens. The shared
-spans, printed above as FineWeb-Edu text (ODC-By), are boilerplate: a
-licence notice that appears in four documents,
-the interface text of a presentation website, the reuse notice of an
-article-metrics service. That residue is expected and small. It was
-measured against one training shard of forty, and the whole training set
-would find more of the same kind.
+在 14,277 个验证候选中，658 个重复了训练文档的文本，
+164 个重复了其 URL。去掉它们之后，8,341 篇验证文档中仍有 211 篇
+（2.5%）与第一个训练分片共享一段 50 个词元的跨度，
+覆盖全部验证词元的大约千分之三。这些共享
+跨度，上面以 FineWeb-Edu 文本（ODC-By）打印，是样板文本（boilerplate）：一条出现在四篇文档中的
+许可声明、一个演示网站的界面文本、一项
+文章指标服务的再利用声明。这一残留是预期之中且很小的。它是
+对照四十个训练分片中的一个测量的，而整个训练集
+会找到更多同类内容。
 
-The chapter's work ends in a manifest. It records what the next chapter
-reads, with its hash, its sources and processing stages, and the sizes of
-the four artifacts.
+本章的工作结束于一份清单（manifest）。它记录下一章
+所读取的内容，连同其哈希、其来源和处理阶段，以及
+四个产物的大小。
 
 ```{.python .input #tokenizers-chapter-manifest}
 %%tab pytorch
@@ -2682,12 +2548,10 @@ for key in R2_KEYS:
     say(line)
 ```
 
-The source is FineWeb-Edu's sample of 10 billion tokens at a pinned
-revision: 5.8 million documents, split by bucket into validation and
-training and shuffled. The forty training shards of $10^8$ tokens each
-hold 4.0 billion tokens, 8 GB of ids, downloaded shard by shard when they
-are first read. The last cell compares a normal build with the registered
-results.
+来源是 FineWeb-Edu 在钉扎修订版上的 100 亿词元样本：580 万篇文档，按桶（bucket）分成验证与
+训练并打乱。四十个各 $10^8$ 个词元的训练分片
+持有 40 亿个词元、8 GB 编号，在首次读取时逐个分片下载。最后一个单元把一次正常构建与已登记
+结果比较。
 
 ```{.python .input #tokenizers-results}
 %%tab pytorch
@@ -2714,124 +2578,104 @@ else:
         assert max(diff.values()) < 0.01
 ```
 
-These shards are what :numref:`sec_lm_data_path` streams into the
-training of the reference model. The tokenizer they were cut with is now
-frozen, with its strengths on English prose and its costs on Hindi and on
-code, and the extension experiment showed how slowly a trained model
-adapts to a new vocabulary. Whether a model should cut its text into
-tokens before reading it at all is a question this part leaves open.
+这些分片就是 :numref:`sec_lm_data_path` 流式送入
+参考模型训练的东西。切开它们所用的分词器现在
+已冻结，带着它在英语散文上的长处以及在印地语和
+代码上的代价，而扩展实验表明一个已训练模型适应新词表有多慢。模型是否应当在读取文本之前就把它切成
+词元，是本部分留下未决的问题。
 
-## Summary
+## 小结
 
-A tokenizer is a compressor fitted to its training text: English-centred
-tokenizers need several times English's tokens for Hindi and Thai, and
-giving small languages more weight in that text moves pieces to them. The
-unigram model replaces BPE's merge order by piece probabilities that EM
-estimates from forward-backward counts, with pruning; it segments by
-Viterbi and can sample segmentations for subword regularization.
-Tokenizers are compared in bits per byte, never in perplexity, and at T1
-scale unigram against BPE moved a language's bits per byte by a few
-percent, far less than token counts vary between languages. Compute per
-byte is lowest where the elasticity of compression equals the vocabulary's
-share of parameters, which favours larger vocabularies for larger models
-and for multilingual text. Pieces can be added to a trained model, and a
-decomposition initialization starts far ahead of random or mean rows, but
-at T1 scale no extended model reached the unextended one within 150 steps.
-The reference tokenizer (byte-level BPE, 32,768 pieces, EOS 0, no BOS) is
-reproducible from its recorded inputs, and its verified shards are what
-the next chapter trains on.
+分词器是拟合其训练文本的压缩器：以英语为中心的
+分词器对印地语和泰语需要英语数倍的词元，而
+在该文本中给小语言更多权重会把片段移向它们。一元语法模型用 EM
+从前向–后向计数估计的片段概率，替换 BPE 的合并顺序，并带有剪枝；它用
+维特比切分，并且可以为子词正则化采样切分。
+分词器以每字节比特比较，从不以困惑度比较，并且在 T1
+规模，一元语法相对 BPE 把一种语言的每字节比特移动了百分之几，远小于词元计数在语言之间的变化。每字节计算
+在压缩弹性等于词表所占参数份额处最低，这有利于更大模型
+以及多语言文本使用更大词表。片段可以加到已训练模型上，并且
+分解初始化远领先于随机行或均值行，但
+在 T1 规模，没有扩展模型在 150 步内达到未扩展模型。
+参考分词器（字节级 BPE，32,768 个片段，EOS 0，无 BOS）可从其记录的输入复现，而其经过核验的分片就是
+下一章用来训练的东西。
 
-## Exercises
+## 练习
 
-1. **Same bits per byte, different perplexities.** Two models reach the
-   same bits per byte on a text. Model A reports a perplexity of 20 per
-   token and model B one of 40. Using :eqref:`eq_lm_tok_bpb`, which
-   tokenizer covers more bytes per token, and by what factor? Check the
-   relation against the table of the three small models in the
-   subsection :numref:`subsec_lm_tok_bpb`.
+1. **相同的每字节比特，不同的困惑度。** 两个模型在一段文本上达到
+   相同的每字节比特。模型 A 报告每词元困惑度为 20，
+   模型 B 为 40。用 :eqref:`eq_lm_tok_bpb`，哪一个
+   分词器每词元覆盖更多字节，相差多少倍？对照
+   小节 :numref:`subsec_lm_tok_bpb` 中三个小模型的表检查该
+   关系。
    :exlabel:`ex_lm_tok-bpb`
 
-1. **Resuming from a cursor.** Using `d2l.fwedu_shards('val')`, pick 100
-   random document indices $i$. For each, check that `locate(i)` returns a
-   cursor from which `iter_docs(start=i)` yields document $i$ first, with
-   the same ids as `doc(i)`. Then check, without calling `verify`, that
-   id 0 occurs in the validation shard exactly at the positions
-   `offsets(k)[1:] - 1`. Which property of `write_shards` would each check
-   catch if it broke?
+1. **从游标续跑。** 使用 `d2l.fwedu_shards('val')`，选取 100
+   个随机文档索引 $i$。对每一个，检查 `locate(i)` 返回一个
+   游标，从它出发 `iter_docs(start=i)` 首先给出文档 $i$，并且
+   编号与 `doc(i)` 相同。然后在不调用 `verify` 的情况下检查，
+   编号 0 恰好出现在验证分片的位置
+   `offsets(k)[1:] - 1`。若 `write_shards` 的哪一条性质坏了，每一项检查
+   会抓住它？
    :exlabel:`ex_lm_tok-cursor`
 
-1. **The vocabulary of a larger model.** A model has
-   $A = 7 \times 10^9$ non-embedding parameters, width $d = 4{,}096$ and
-   tied embeddings, and its tokenizer's elasticity of compression is about
-   0.08 near the optimum.
-    1. Use :eqref:`eq_lm_tok_vstar` to find $V^*$. How much compute per
-       byte would a vocabulary of 32,000 cost relative to $V^*$, if
-       $\varepsilon$ stays at 0.08 between the two?
-    1. Suppose instead that the cost that matters is memory, the number
-       of parameters, and that the embeddings are untied, so the
-       vocabulary contributes $2Vd$. Redo the derivation. How does $V^*$
-       change?
+1. **更大模型的词表。** 一个模型有
+   $A = 7 \times 10^9$ 个非嵌入参数，宽度 $d = 4{,}096$，并且
+   嵌入绑定，其分词器的压缩弹性在最优附近约为
+   0.08。
+    1. 用 :eqref:`eq_lm_tok_vstar` 求 $V^*$。若
+       $\varepsilon$ 在二者之间保持 0.08，词表为 32,000 相对 $V^*$ 会多花费多少每字节计算？
+    1. 改为假定要紧的代价是内存，即参数的数目，并且嵌入未绑定，因此
+       词表贡献 $2Vd$。重做推导。$V^*$
+       如何变化？
    :exlabel:`ex_lm_tok-vstar`
 
-1. **EM never lowers the likelihood.** Show that a round of
-   :eqref:`eq_lm_tok_em` never decreases $\sum_w c_w \log P(w)$. Write
-   $\log P(w)$ as $\log \sum_{\mathbf{s}} q(\mathbf{s}) P(\mathbf{s}) /
-   q(\mathbf{s})$ with $q$ the posterior over segmentations under the old
-   probabilities, apply Jensen's inequality, and show that the M-step
-   maximizes the resulting lower bound, which equals the old
-   log-likelihood at the old probabilities. Where does the argument use
-   the fact that every segmentation is a product of piece probabilities?
+1. **EM 从不降低似然。** 证明
+   :eqref:`eq_lm_tok_em` 的一轮从不减小 $\sum_w c_w \log P(w)$。把
+   $\log P(w)$ 写成 $\log \sum_{\mathbf{s}} q(\mathbf{s}) P(\mathbf{s}) /
+   q(\mathbf{s})$，其中 $q$ 是旧
+   概率下切分上的后验（posterior），应用 Jensen 不等式（Jensen's inequality），并证明 M 步
+   最大化所得下界，而该下界在旧概率处等于旧的
+   对数似然。论证在哪里用到了
+   每一次切分都是片段概率之积这一事实？
    :exlabel:`ex_lm_tok-em`
 
-1. [code] **The split rule and Hindi.** Change `R2_SPLIT_REGEX` so that a
-   run of letters keeps its combining marks (`[\p{L}\p{M}]+` in place of
-   `\p{L}+`), retrain the byte-level BPE at $\alpha = 0$, and measure the
-   premium of every language on Belebele. How much of the gap between the
-   byte-level BPE's Hindi premium (1.77) and SentencePiece BPE's (1.32)
-   does the split rule explain? Which other languages move, and why?
+1. [code] **切分规则与印地语。** 更改 `R2_SPLIT_REGEX`，使一
+   串字母保留其组合标记（用 `[\p{L}\p{M}]+` 代替
+   `\p{L}+`），在 $\alpha = 0$ 重训字节级 BPE，并在 Belebele 上测量
+   每种语言的溢价。字节级 BPE 的印地语溢价（1.77）与 SentencePiece BPE 的（1.32）之间的差距，
+   切分规则解释了多少？还有哪些语言移动，为什么？
    :exlabel:`ex_lm_tok-split`
 
-1. [code] **Digits and arithmetic.** Count how the numbers of a passage of
-   your own are cut by GPT-2's tokenizer, `o200k_base` and the reference
-   tokenizer: how many distinct segmentations do numbers of the same
-   length receive? Then score 200 additions of two three-digit numbers
-   with `d2l.score_choices` on Qwen3-0.6B-Base, choosing between the true
-   sum and three sums that differ from it in one digit, once with the
-   numbers written normally and once with spaces between their digits.
-   Qwen3 cuts digits singly either way: what changes in its input, and
-   does the accuracy change? What would you predict for a model whose
-   tokenizer cuts 12345678 as `123|45|678`?
+1. [code] **数字与算术。** 统计你自己一段文字中的数字如何被 GPT-2 的分词器、`o200k_base` 和参考
+   分词器切开：同样长度的数字得到多少种不同的切分？然后用 `d2l.score_choices` 在 Qwen3-0.6B-Base 上给 200 道两个三位数的加法打分，在真
+   和与三个只在一位数字上与它不同的和之间选择，一次按通常方式书写数字，一次在其数字之间加空格。
+   Qwen3 无论哪种方式都把数字单个切开：它的输入改变了什么，
+   准确率（accuracy）是否改变？对一个把 12345678 切成 `123|45|678` 的模型，你会预测什么？
    :exlabel:`ex_lm_tok-digits`
 
-1. [code] **How many new pieces?** Repeat the extension with 1,024, 4,096
-   and 8,192 new Hindi pieces, all with the decomposition initialization
-   and the two-phase recipe. Before running, predict the Hindi bytes per
-   token, the Hindi bits per byte after 150 steps and the English bits per
-   byte for each. Do more pieces always help within this budget? (A GPU
-   with about 16 GB, roughly 15 minutes.)
+1. [code] **多少个新片段？** 用 1,024、4,096
+   和 8,192 个新的印地语片段重复扩展，全部使用分解初始化和
+   两阶段配方。在运行之前，预测每一种的印地语每词元字节、150 步之后的印地语每字节比特以及英语每字节比特。在这一预算内，更多片段是否总是有帮助？（一块大约 16 GB 的 GPU，大约 15 分钟。）
    :exlabel:`ex_lm_tok-npieces`
 
-1. [code] **One phase or two.** Replace the two-phase recipe by a single
-   phase in which every parameter trains for 150 steps at $10^{-4}$, a
-   rate usual for fine-tuning, with the same warmup and cosine decay. Run
-   the control and the decomposition arm and record Hindi and English
-   bits per byte every 10 steps. Before running, predict what happens to
-   the control, which has nothing new to learn. Then compare the gap
-   between the decomposition arm and the control at step 150 under both
-   recipes. Which recipe makes the extension look better, and which
-   comparison would you trust? (A GPU with about 16 GB, roughly 10
-   minutes.)
+1. [code] **一个阶段还是两个。** 把两阶段配方换成单一
+   阶段，其中每个参数以 $10^{-4}$ 训练 150 步，这是
+   微调（fine-tuning）常用的速率，并使用同样的预热和余弦衰减。运行
+   对照和分解实验臂，并每 10 步记录印地语和英语
+   每字节比特。在运行之前，预测对照会发生什么，它没有新东西可学。然后比较两种配方下第 150 步分解实验臂与对照之间的差距。哪一种配方使扩展看起来更好，你会信任哪一种
+   比较？（一块大约 16 GB 的 GPU，大约 10
+   分钟。）
    :exlabel:`ex_lm_tok-onephase`
 
-1. **Extension by merges.** The extension of
-   :numref:`subsec_lm_tok_extend` appends whole pieces as added tokens,
-   which the tokenizer matches before its own segmentation. Instead, add
-   the Hindi BPE's merges to Qwen3's merge table, so that the extended
-   tokenizer is a BPE in which every new piece is built by merges. What
-   must be true of the new merges' order and of the split rule for this to
-   work? Compare how the two extended tokenizers cut text that mixes Hindi
-   and English, such as a Hindi sentence with an English product name, and
-   say which behaviour you would want.
+1. **用合并来扩展。**
+   :numref:`subsec_lm_tok_extend` 的扩展把整个片段作为追加词元附加，
+   分词器在自己的切分之前匹配它们。改为把
+   印地语 BPE 的合并加到 Qwen3 的合并表，使扩展后的
+   分词器成为一个每个新片段都由合并建成的 BPE。新合并的顺序以及切分规则必须满足什么，这才能
+   工作？比较两个扩展后的分词器如何切开混合印地语
+   与英语的文本，例如带有英语产品名的印地语句子，并
+   说明你想要哪一种行为。
    :exlabel:`ex_lm_tok-merges`
 
 <!-- slides -->
@@ -2840,351 +2684,344 @@ the next chapter trains on.
 ::: {.cover}
 [Dive into Deep Learning · §20.6]{.kicker}
 
-Tokenizers at Scale<br>**unigram model · premium · bits per byte · vocabulary size · extension · shards**
+大规模分词器（Tokenizers at Scale）<br>**一元语法模型 · 溢价 · 每字节比特 · 词表大小 · 扩展 · 分片**
 :::
 :::
 
-::: {.slide title="The Same Passage Costs Hindi 7.4× English's Tokens Under GPT-2"}
-[The problem]{.kicker}
+::: {.slide title="在 GPT-2 下，同一段落让印地语花费英语 7.4 倍的词元（The Same Passage Costs Hindi 7.4× English's Tokens Under GPT-2）"}
+[问题]{.kicker}
 
-Tokens for 488 Belebele passages, relative to English (the *premium*):
+488 段 Belebele 段落的词元，相对英语（即*溢价*）：
 
-| language | GPT-2 | Qwen3 | Qwen3.5 | o200k_base |
+| 语言 | GPT-2 | Qwen3 | Qwen3.5 | o200k_base |
 |---|---|---|---|---|
-| German | 2.14 | 1.56 | 1.31 | 1.31 |
-| Hindi | 7.43 | 4.45 | 2.01 | 1.56 |
-| Thai | 9.00 | 2.57 | 1.21 | 1.95 |
-| Chinese | 3.20 | 1.06 | 0.95 | 1.28 |
+| 德语 | 2.14 | 1.56 | 1.31 | 1.31 |
+| 印地语 | 7.43 | 4.45 | 2.01 | 1.56 |
+| 泰语 | 9.00 | 2.57 | 1.21 | 1.95 |
+| 汉语 | 3.20 | 1.06 | 0.95 | 1.28 |
 
 ::: {.d2l-note .warn}
-A premium of 2 means twice the compute and half the context for the same
-content.
+溢价为 2 意味着对同一内容要两倍的计算和一半的上下文。
 :::
 :::
 
-::: {.slide title="By the End of This Deck You Can"}
-[Goals]{.kicker}
+::: {.slide title="学完本组幻灯片你将能够（By the End of This Deck You Can）"}
+[目标]{.kicker}
 
-- train a unigram tokenizer: forward-backward, EM, pruning, Viterbi;
-- measure the premium and compare tokenizers in bits per byte;
-- derive the vocabulary size that minimizes compute per byte;
-- add pieces to a trained model and check the initialization at step 0;
-- state the reference tokenizer and the shard format.
+- 训练一元语法分词器：前向–后向、EM、剪枝、维特比；
+- 测量溢价，并以每字节比特比较分词器；
+- 推导使每字节计算最小的词表大小；
+- 给已训练模型添加片段，并在第 0 步检查初始化；
+- 陈述参考分词器与分片格式。
 
-**Running example:** Belebele (488 parallel passages, 10 languages), a
-FineWeb-2 slice of 4.5 MB per language, Qwen3-0.6B-Base.
+**贯穿示例：** Belebele（488 段平行段落，10 种语言）、每种语言 4.5 MB 的 FineWeb-2 切片、Qwen3-0.6B-Base。
 :::
 
-::: {.slide title="Cutting Text Is the Last Step Before Training"}
-[Where this fits]{.kicker}
+::: {.slide title="切开文本是训练前的最后一步（Cutting Text Is the Last Step Before Training）"}
+[本节位置]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-| step | section |
+| 步骤 | 节 |
 |---|---|
-| get text | Document Extraction from Web Crawls |
-| choose text | Quality Filtering |
-| | Deduplication and Decontamination |
-| mix text | Data Mixtures |
-| make text | Synthetic and Rephrased Data |
-| cut text | **Tokenizers at Scale** |
+| 取得文本 | 从网页爬取中抽取文档 |
+| 选择文本 | 质量过滤 |
+| | 去重与去污染 |
+| 混合文本 | 数据混合 |
+| 生成文本 | 合成与改写数据 |
+| 切开文本 | **大规模分词器** |
 :::
 
 ::: {.col .narrow}
-- **Here:** vocabularies, their cost, and the token files of the next
-  chapter.
-- **Skips:** the BPE merge rule (already built), tokenizer-free models.
+- **此处：** 词表、其代价，以及下一章的词元文件。
+- **跳过：** BPE 合并规则（已经构建）、无分词器模型。
 :::
 :::
 :::
 
-::: {.slide title="The Unigram Model Scores Segmentations; BPE Replays Merges"}
-[The unigram model]{.kicker}
+::: {.slide title="一元语法模型给切分打分；BPE 重放合并（The Unigram Model Scores Segmentations; BPE Replays Merges）"}
+[一元语法模型]{.kicker}
 
-Pieces $x$ with probabilities $p(x)$; a word $w$ has segmentations
-$\mathbf{s} = (x_1, \ldots, x_k)$:
+片段 $x$ 带有概率 $p(x)$；词 $w$ 有切分
+$\mathbf{s} = (x_1, \ldots, x_k)$：
 
 $$P(\mathbf{s}) = \prod_{m} p(x_m), \qquad P(w) = \sum_{\mathbf{s}} P(\mathbf{s})$$
 
-**Lattice:** positions $0..n$ are nodes, an edge $i \to j$ for every piece
-$w_{i:j}$; a path is a segmentation.
+**词格：** 位置 $0..n$ 是节点，对每个片段
+$w_{i:j}$ 有一条边 $i \to j$；一条路径就是一次切分。
 
-| path for `▁sports` | log-probability |
+| `▁sports` 的路径 | 对数概率 |
 |---|---|
 | `▁s` · `port` · `s` | −18.5 |
 | `▁sp` · `ort` · `s` | −19.3 |
 :::
 
-::: {.slide title="Forward-Backward Gives Expected Counts; EM Renormalizes Them"}
-[Training]{.kicker}
+::: {.slide title="前向–后向给出期望计数；EM 再归一化它们（Forward-Backward Gives Expected Counts; EM Renormalizes Them）"}
+[训练]{.kicker}
 
 $$f_j = \sum_{i<j} f_i\, p(w_{i:j}), \qquad g_i = \sum_{j>i} p(w_{i:j})\, g_j, \qquad P(w) = f_n$$
 
 $$N_x = \sum_w c_w \sum_{w_{i:j} = x} \frac{f_i\, p(w_{i:j})\, g_j}{P(w)}, \qquad p_{\textrm{new}}(x) = \frac{N_x}{\sum_y N_y}$$
 
-- E-step: expected uses of each piece; M-step: Lagrange gives counts / total.
-- Prune: drop pieces whose removal costs the least likelihood, keep 80% per round.
-- Viterbi: replace $\sum$ by $\max$.
+- E 步：每个片段的期望使用次数；M 步：拉格朗日给出计数 / 总和。
+- 剪枝：去掉那些去掉后损失似然最少的片段，每轮保留 80%。
+- 维特比：把 $\sum$ 换成 $\max$。
 :::
 
-::: {.slide title="Every Step Checks Against Brute Force"}
-[Checks]{.kicker}
+::: {.slide title="每一步都对照穷举检查（Every Step Checks Against Brute Force）"}
+[检查]{.kicker}
 
-| check | result |
+| 检查 | 结果 |
 |---|---|
-| forward-backward vs all segmentations (200 strings) | equal to $10^{-14}$ |
-| EM log-likelihood, 6 rounds | rises every round |
-| our Viterbi on SentencePiece's pieces, 1,000 lines | 1,000 identical |
-| our trainer vs SentencePiece, 4,096 pieces | 75% shared |
+| 前向–后向对照全部切分（200 个字符串） | 相等到 $10^{-14}$ |
+| EM 对数似然，6 轮 | 每轮上升 |
+| 我们的维特比在 SentencePiece 的片段上，1,000 行 | 1,000 行相同 |
+| 我们的训练器对照 SentencePiece，4,096 个片段 | 75% 共享 |
 
 ::: {.d2l-note .warn}
-SentencePiece's default `nmt_nfkc` rewrites text: x² → x2, ﬁ → fi,
-ＡＢＣ → ABC. Normalize to NFC yourself and pass `identity`.
+SentencePiece 的默认 `nmt_nfkc` 改写文本：x² → x2，ﬁ → fi，
+ＡＢＣ → ABC。自己归一化到 NFC 并传入 `identity`。
 :::
 :::
 
-::: {.slide title="Sampling Segmentations Makes Words Look Different Each Time"}
-[Subword regularization]{.kicker}
+::: {.slide title="采样切分使词每次看起来都不同（Sampling Segmentations Makes Words Look Different Each Time）"}
+[子词正则化]{.kicker}
 
-Draw $\mathbf{s}$ with probability $\propto P(\mathbf{s})^{\beta}$:
-$\beta = 0$ uniform, $\beta \to \infty$ Viterbi.
+以概率 $\propto P(\mathbf{s})^{\beta}$ 抽取 $\mathbf{s}$：
+$\beta = 0$ 均匀，$\beta \to \infty$ 维特比。
 
-| | segmentation (a FineWeb-Edu line, ODC-By) |
+| | 切分（一行 FineWeb-Edu，ODC-By） |
 |---|---|
-| Viterbi | `▁computer ▁scientists ▁have ▁release d ▁over ▁three` |
-| sample | `▁ com p u ter ▁scientists ▁have ▁ r e l e a s ed ▁ over ▁three` |
-| sample | `▁computer ▁scientists ▁have ▁release d ▁over ▁t h r e e` |
+| 维特比 | `▁computer ▁scientists ▁have ▁release d ▁over ▁three` |
+| 样本 | `▁ com p u ter ▁scientists ▁have ▁ r e l e a s ed ▁ over ▁three` |
+| 样本 | `▁computer ▁scientists ▁have ▁release d ▁over ▁t h r e e` |
 
 ::: {.d2l-note}
-Train on a fresh sample each time a sentence is read: the model must
-recognize a word however it is cut.
+每次读到一个句子都在一次新样本上训练：模型必须
+认出一个词，无论它被怎样切开。
 :::
 :::
 
-::: {.slide title="Check: How Often Does β = 0.2 Prefer ▁s·port·s?"}
-[Check]{.kicker}
+::: {.slide title="检查：β = 0.2 有多经常偏好 ▁s·port·s？（Check: How Often Does β = 0.2 Prefer ▁s·port·s?）"}
+[检查]{.kicker}
 
-`▁s|port|s` has log-probability −18.5, `▁sp|ort|s` −19.3. Viterbi always
-picks the first. At $\beta = 0.2$, how much more often is it sampled than
-the second?
+`▁s|port|s` 的对数概率为 −18.5，`▁sp|ort|s` 为 −19.3。维特比总是
+挑选第一条。在 $\beta = 0.2$ 时，它被采样的次数比
+第二条多多少？
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answer.** The ratio of probabilities is $e^{0.8} \approx 2.2$; raised to
-$\beta = 0.2$ it is $e^{0.16} \approx 1.17$. Nearly a coin toss, which is
-why samples at 0.2 look so ragged.
+**答案。** 概率之比为 $e^{0.8} \approx 2.2$；升到
+$\beta = 0.2$ 次幂后为 $e^{0.16} \approx 1.17$。几乎是抛硬币，这就是
+为什么 0.2 处的样本看起来如此参差。
 :::
 :::
 :::
 
-::: {.slide title="A Tokenizer's Training Text Decides Each Language's Premium"}
-[Language weighting]{.kicker}
+::: {.slide title="分词器的训练文本决定每种语言的溢价（A Tokenizer's Training Text Decides Each Language's Premium）"}
+[语言加权]{.kicker}
 
-Byte-level BPE, 16,384 pieces, languages weighted $\propto n_i^{\alpha}$
-by FineWeb-2 document count $n_i$ (English: German's count):
+字节级 BPE，16,384 个片段，语言按 FineWeb-2 文档计数 $n_i$ 以 $\propto n_i^{\alpha}$ 加权（英语：德语的计数）：
 
 | | $\alpha = 1$ | $\alpha = 0.3$ | $\alpha = 0$ |
 |---|---|---|---|
-| Devanagari pieces | 93 | 399 | 574 |
-| premium Hindi | 2.42 | 1.91 | 1.77 |
-| premium Swahili | 1.88 | 1.34 | 1.04 |
-| premium Russian | 1.30 | 1.38 | 1.42 |
+| 天城文片段 | 93 | 399 | 574 |
+| 印地语溢价 | 2.42 | 1.91 | 1.77 |
+| 斯瓦希里语溢价 | 1.88 | 1.34 | 1.04 |
+| 俄语溢价 | 1.30 | 1.38 | 1.42 |
 
 ::: {.d2l-note}
-A fixed vocabulary is divided among languages. The split rule `\p{L}+`
-also cuts हिन्दी into ह·िन·्द·ी before any merge.
+固定词表在各语言之间划分。切分规则 `\p{L}+`
+还在任何合并之前把 हिन्दी 切成 ह·िन·्द·ी。
 :::
 :::
 
-::: {.slide title="Compare Tokenizers in Bits per Byte, Never in Perplexity"}
-[The fair measure]{.kicker}
+::: {.slide title="以每字节比特比较分词器，从不以困惑度（Compare Tokenizers in Bits per Byte, Never in Perplexity）"}
+[公平的度量]{.kicker}
 
-$L$: loss per token (nats), $\bar b$: bytes per token.
+$L$：每词元损失（奈特），$\bar b$：每词元字节。
 
 $$\textrm{bpb} = \frac{L}{\bar b \ln 2}$$
 
-Small LMs on the same 45 MB, 100 held-out documents:
+在同样 45 MB 上的小型语言模型，100 篇留出文档：
 
-| tokenizer | perplexity | bytes/token | bpb |
+| 分词器 | 困惑度 | 字节/词元 | 每字节比特 |
 |---|---|---|---|
-| SP unigram | 214 | 3.99 | 1.94 |
+| SP 一元语法 | 214 | 3.99 | 1.94 |
 | SP BPE | 218 | 4.01 | 1.94 |
-| HF byte-level BPE | 243 | 4.00 | 1.98 |
+| HF 字节级 BPE | 243 | 4.00 | 1.98 |
 :::
 
-::: {.slide title="Unigram vs BPE Moves a Language's Bits per Byte by at Most 3.6%"}
-[Results at T1 scale: 7.3M-parameter LMs, one epoch over 45 MB]{.kicker}
+::: {.slide title="一元语法相对 BPE 至多把一种语言的每字节比特移动 3.6%（Unigram vs BPE Moves a Language's Bits per Byte by at Most 3.6%）"}
+[T1 规模的结果：7.3M 参数语言模型，在 45 MB 上训练一轮]{.kicker}
 
-| | result |
+| | 结果 |
 |---|---|
-| unigram − BPE, average of 10 languages | +0.002 bpb [0.000, 0.004] |
-| SentencePiece − byte-level BPE | about −0.02 bpb |
-| largest unigram/BPE effect, one language | 3.6% of its bpb (Thai) |
-| premium spread across languages, one tokenizer | 1.5× to 1.8× |
-| Hindi premium, byte-level vs SentencePiece BPE | 1.77 vs 1.32 |
+| 一元语法 − BPE，10 种语言的平均 | +0.002 每字节比特 [0.000, 0.004] |
+| SentencePiece − 字节级 BPE | 大约 −0.02 每字节比特 |
+| 最大的一元语法/BPE 效应，一种语言 | 其每字节比特的 3.6%（泰语） |
+| 一种分词器下语言之间的溢价跨度 | 1.5× 到 1.8× |
+| 印地语溢价，字节级对照 SentencePiece BPE | 1.77 对 1.32 |
 
 ::: {.d2l-note}
-At this scale a tokenizer decides how many tokens a language costs far
-more than how well it is predicted.
+在这一规模，分词器决定一种语言花费多少词元，远多于决定它被预测得有多好。
 :::
 :::
 
-::: {.slide title="The Best Vocabulary Equates Compression Gain and Softmax Share"}
-[Vocabulary size]{.kicker}
+::: {.slide title="最佳词表使压缩收益与 softmax 份额相等（The Best Vocabulary Equates Compression Gain and Softmax Share）"}
+[词表大小]{.kicker}
 
-$A$: non-embedding parameters, $d$: width, tied embeddings.
+$A$：非嵌入参数，$d$：宽度，绑定嵌入。
 
-$$C(V) = \frac{6\,(A + Vd)}{\bar b(V)} \ \text{FLOP per byte}$$
+$$C(V) = \frac{6\,(A + Vd)}{\bar b(V)} \ \text{每字节浮点运算}$$
 
 $$\frac{d \log C}{d \log V} = \underbrace{\frac{Vd}{A + Vd}}_{s(V)} - \underbrace{\frac{d \log \bar b}{d \log V}}_{\varepsilon(V)} = 0 \;\Rightarrow\; \boxed{V^* = \frac{\varepsilon}{1-\varepsilon}\cdot\frac{A}{d}}$$
 
-Larger models and multilingual text (larger $\varepsilon$) want larger
-vocabularies.
+更大的模型和多语言文本（更大的 $\varepsilon$）需要更大的
+词表。
 :::
 
-::: {.slide title="Measured: English Wants About 27K Pieces, Ten Languages About 51K"}
-[Measured on held-out text]{.kicker}
+::: {.slide title="测量：英语大约需要 27K 个片段，十种语言大约 51K（Measured: English Wants About 27K Pieces, Ten Languages About 51K）"}
+[在留出文本上测量]{.kicker}
 
-One BPE of 65,536 pieces cut to its first $V$ ids; $s(V)$ at $d = 1{,}024$,
-$A \approx 302$M.
+一个 65,536 个片段的 BPE 切到其前 $V$ 个编号；$s(V)$ 在 $d = 1{,}024$，
+$A \approx 302$M。
 
-| $V$ | bytes/token, English | $\varepsilon$, English | $\varepsilon$, 10 languages | $s(V)$ |
+| $V$ | 字节/词元，英语 | $\varepsilon$，英语 | $\varepsilon$，10 种语言 | $s(V)$ |
 |---|---|---|---|---|
 | 4,096 | 3.30 | 0.19 | 0.22 | 0.014 |
 | 16,384 | 4.09 | 0.11 | 0.18 | 0.053 |
 | 32,768 | 4.36 | 0.07 | 0.16 | 0.100 |
 | 65,536 | 4.53 | 0.04 | 0.14 | 0.182 |
 
-Released small models put 26% to 34% of their parameters in the
-vocabulary matrix; one tokenizer serves a whole model family.
+已发布的小模型把 26% 到 34% 的参数放在
+词表矩阵中；一个分词器服务于整个模型家族。
 :::
 
-::: {.slide title="Check: Where Is the Optimum?"}
-[Check]{.kicker}
+::: {.slide title="检查：最优在哪里？（Check: Where Is the Optimum?）"}
+[检查]{.kicker}
 
-A 24-block model with $d = 1{,}024$, so $A = 12 \cdot 24 \cdot 1024^2$, and
-a constant elasticity $\varepsilon = 0.1$. What is $V^*$?
+一个 24 块的模型，$d = 1{,}024$，于是 $A = 12 \cdot 24 \cdot 1024^2$，并且
+弹性恒为 $\varepsilon = 0.1$。$V^*$ 是多少？
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answer.** $A/d = 294{,}912$, and $V^* = \tfrac{0.1}{0.9} \cdot 294{,}912
-= 32{,}768$. The minimum is flat: half or twice that size costs only a
-few percent more.
+**答案。** $A/d = 294{,}912$，并且 $V^* = \tfrac{0.1}{0.9} \cdot 294{,}912
+= 32{,}768$。最小值是平坦的：一半或两倍该大小只多花费
+百分之几。
 :::
 :::
 :::
 
-::: {.slide title="Digit and Whitespace Rules Are Decided Before Any Merge"}
-[Numbers and code]{.kicker}
+::: {.slide title="数字与空白规则在任何合并之前就已决定（Digit and Whitespace Rules Are Decided Before Any Merge）"}
+[数字与代码]{.kicker}
 
-| tokenizer | `12345678` | digits/token | code tokens/line |
+| 分词器 | `12345678` | 数字/词元 | 代码词元/行 |
 |---|---|---|---|
 | GPT-2 | 123·45·678 | 2.12 | 19.25 |
 | o200k_base | 123·456·78 | 2.07 | 10.63 |
 | Qwen3 | 1·2·3·4·5·6·7·8 | 1.00 | 10.67 |
-| reference | 1·2·3·4·5·6·7·8 | 1.00 | 17.64 |
+| 参考 | 1·2·3·4·5·6·7·8 | 1.00 | 17.64 |
 
 ::: {.d2l-note}
-The reference tokenizer's longest whitespace piece is two spaces: it reads
-Python 65% more expensively than Qwen3's.
+参考分词器最长的空白片段是两个空格：它读
+Python 比 Qwen3 的贵 65%。
 :::
 :::
 
-::: {.slide title="4,096 Hindi Pieces Halve Qwen3's Hindi Tokens"}
-[Extending a vocabulary]{.kicker}
+::: {.slide title="4,096 个印地语片段把 Qwen3 的印地语词元减半（4,096 Hindi Pieces Halve Qwen3's Hindi Tokens）"}
+[扩展词表]{.kicker}
 
-| tokenizer | Hindi bytes per token |
+| 分词器 | 印地语每词元字节 |
 |---|---|
 | Qwen3 | 2.79 |
-| Qwen3 + 4,096 Hindi pieces | 5.28 |
+| Qwen3 + 4,096 个印地语片段 | 5.28 |
 | Qwen3.5 | 6.13 |
 
-New rows of the shared embedding matrix:
+共享嵌入矩阵的新行：
 
-- **random:** the model's initializer;
-- **mean:** mean of old rows + 1% noise;
-- **decomp:** mean of the rows of the old pieces it splits into.
+- **随机：** 模型的初始化器；
+- **均值：** 旧行的均值 + 1% 噪声；
+- **分解：** 它拆成的旧片段各行的均值。
 
-No ASCII in new pieces: 1,000 English lines keep their ids.
+新片段中无 ASCII：1,000 行英语保持其编号。
 :::
 
-::: {.slide title="Decomposition Starts Far Ahead; Mean Rows Start Behind Random"}
-[Step 0, before training]{.kicker}
+::: {.slide title="分解起步遥遥领先；均值行起步落后于随机（Decomposition Starts Far Ahead; Mean Rows Start Behind Random）"}
+[第 0 步，训练之前]{.kicker}
 
-| arm | new-token mass, Hindi | Hindi bpb | English bpb |
+| 实验臂 | 新词元质量，印地语 | 印地语每字节比特 | 英语每字节比特 |
 |---|---|---|---|
-| control (no new pieces) | | 0.62 | 0.8225 |
-| random | 0.2% | 2.39 | 0.8225 |
-| mean | 0.01% | 2.89 | 0.8225 |
-| decomp | 73% | 1.48 | 0.8225 |
+| 对照（无新片段） | | 0.62 | 0.8225 |
+| 随机 | 0.2% | 2.39 | 0.8225 |
+| 均值 | 0.01% | 2.89 | 0.8225 |
+| 分解 | 73% | 1.48 | 0.8225 |
 
 ::: {.d2l-note}
-Identical mean rows share one logit: no hijacked softmax, but no mass for
-the new tokens either. Decomp's logit is the mean of its pieces' logits.
+相同的均值行共享一个 logit：没有被劫持的 softmax，但也没有给
+新词元的质量。分解的 logit 是其片段 logit 的均值。
 :::
 :::
 
-::: {.slide title="After 150 Steps the Arms Converge, but None Reaches the Control"}
-[T1 scale: Qwen3-0.6B-Base, 150 steps × 8 × 1,024 tokens]{.kicker}
+::: {.slide title="150 步之后各实验臂收敛，但没有一个达到对照（After 150 Steps the Arms Converge, but None Reaches the Control）"}
+[T1 规模：Qwen3-0.6B-Base，150 步 × 8 × 1,024 词元]{.kicker}
 
-Phase 1 (50 steps): new rows only, lr $3\times10^{-3}$. Phase 2 (100 steps):
-all, lr $10^{-5}$.
+阶段 1（50 步）：仅新行，学习率 $3\times10^{-3}$。阶段 2（100 步）：
+全部，学习率 $10^{-5}$。
 
-| Hindi bpb | step 0 | 50 | 150 |
+| 印地语每字节比特 | 第 0 步 | 50 | 150 |
 |---|---|---|---|
-| control | 0.63 | 0.63 | 0.63 |
-| random | 2.38 | 1.25 | 1.03 |
-| mean | 2.88 | 1.03 | 0.92 |
-| decomp | 1.49 | 0.96 | 0.85 |
+| 对照 | 0.63 | 0.63 | 0.63 |
+| 随机 | 2.38 | 1.25 | 1.03 |
+| 均值 | 2.88 | 1.03 | 0.92 |
+| 分解 | 1.49 | 0.96 | 0.85 |
 
 ::: {.d2l-note .warn}
-At 1.2M tokens the extension halves Hindi's tokens but is still 0.2 bpb
-behind. The body rate is set so that the control, with nothing new to
-learn, stays flat.
+在 1.2M 词元时，扩展把印地语的词元减半，但仍落后 0.2 每字节比特。主体学习率被设定为使对照——没有新东西可
+学——保持平坦。
 :::
 :::
 
-::: {.slide title="The Reference Tokenizer and Its Shards Are Frozen Here"}
-[One-way doors]{.kicker}
+::: {.slide title="参考分词器及其分片在此冻结（The Reference Tokenizer and Its Shards Are Frozen Here）"}
+[单向门]{.kicker}
 
-| field | value |
+| 字段 | 值 |
 |---|---|
-| tokenizer | byte-level BPE, 32,768 pieces, NFC, single digits |
-| special ids | 0 end of text (after every document), 1 pad, 2-3 chat, 4-31 reserved; no BOS |
-| `.bin` / `.idx` | little-endian ids (`uint16` up to 65,536) / `uint32` offsets; a document's range includes its EOS |
-| check | retraining on 80,000 documents reproduces the SHA-256 |
-| data | 4.0B FineWeb-Edu tokens in 40 shards; validation $2^{23}$ tokens |
+| 分词器 | 字节级 BPE，32,768 个片段，NFC，单个数字 |
+| 特殊编号 | 0 文本结束（每篇文档之后），1 填充，2–3 对话，4–31 保留；无 BOS |
+| `.bin` / `.idx` | 小端编号（至多 65,536 时为 `uint16`）/ `uint32` 偏移；一篇文档的范围包含其 EOS |
+| 检查 | 在 80,000 篇文档上重训复现 SHA-256 |
+| 数据 | 40 个分片中的 40 亿 FineWeb-Edu 词元；验证 $2^{23}$ 个词元 |
 
-2.5% of validation documents share a 50-token span with a training shard:
-boilerplate.
+2.5% 的验证文档与一个训练分片共享一段 50 词元跨度：
+样板文本。
 :::
 
-::: {.slide title="Check: What If a Web Page Contains the End-of-Text String?"}
-[Check]{.kicker}
+::: {.slide title="检查：若网页包含文本结束字符串会怎样？（Check: What If a Web Page Contains the End-of-Text String?）"}
+[检查]{.kicker}
 
-A web page about tokenizers contains the end-of-text string,
-&lt;|endoftext|&gt;, as text. What goes wrong if the tokenizer encodes it
-as id 0?
+一篇关于分词器的网页把文本结束字符串
+&lt;|endoftext|&gt; 当作文本包含在内。若分词器把它编码为编号 0，会出什么问题？
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answer.** The document ends in the middle, the shard's EOS invariant
-breaks, and the model learns that the string ends documents. The reference
-tokenizer encodes it as ordinary tokens, all with ids ≥ 32.
+**答案。** 文档在中间结束，分片的 EOS 不变量
+被破坏，模型学到该字符串结束文档。参考
+分词器把它编码为普通词元，全部编号 ≥ 32。
 :::
 :::
 :::
 
-::: {.slide title="Recap"}
-[Recap]{.kicker}
+::: {.slide title="回顾（Recap）"}
+[回顾]{.kicker}
 
-- Premium for Hindi: 7.4 (GPT-2), 4.5 (Qwen3), 2.0 (Qwen3.5).
-- Unigram: EM on forward-backward counts, Viterbi, sampling; 1,000 of 1,000
-  lines match SentencePiece.
-- Weighting $\alpha$: 1 → 0 cuts Hindi's premium 2.42 → 1.77.
-- Bits per byte, not perplexity; unigram vs BPE ≤ 3.6% at T1 scale.
-- $V^*$ where $\varepsilon = s$: about 27K for English, 51K for ten languages.
-- Extension: tokens halved, still 0.2 bpb behind after 150 steps.
+- 印地语溢价：7.4（GPT-2），4.5（Qwen3），2.0（Qwen3.5）。
+- 一元语法：前向–后向计数上的 EM、维特比、采样；1,000 行中有 1,000
+  行与 SentencePiece 一致。
+- 加权 $\alpha$：1 → 0 把印地语溢价从 2.42 降到 1.77。
+- 每字节比特，不是困惑度；T1 规模下一元语法相对 BPE ≤ 3.6%。
+- $V^*$ 在 $\varepsilon = s$ 处：英语大约 27K，十种语言大约 51K。
+- 扩展：词元减半，150 步后仍落后 0.2 每字节比特。
 
-**Next:** streaming these shards into pretraining.
+**下一步：** 把这些分片流式送入预训练。
 :::

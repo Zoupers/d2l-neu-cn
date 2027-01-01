@@ -1,45 +1,22 @@
-# Synthetic and Rephrased Data
+# 合成与改写数据（Synthetic and Rephrased Data）
 :label:`sec_lm_synthetic_data`
 
-<!-- For maintainers. Plan: docs/llm/language_models_part_plan.md, "3.5
-Synthetic and Rephrased Data"; blueprint docs/llm/blueprints/ch03_data.md,
-section 3.5. Rights: the rephrased corpus is FineWeb-Edu text (ODC-By)
-rewritten by an Apache-2.0 model and ships as text with its attribution;
-Nemotron-CC-v2 (NVIDIA Data Agreement for Model Training) is cited, never
-shipped. Every prose sentence that quotes an arm result says "at T1 scale
-(8.1M-parameter proxies, 2^24 tokens)" (author ruling: 20.5 runs its proxy
-comparison at T1). The judge runs with thinking on and no thinking budget
-(author ruling R3, 2026-11-20); open for the author: max_tokens 12,000
-leaves 4 of 60 replies without a verdict. -->
+<!-- 给维护者。计划：docs/llm/language_models_part_plan.md，“3.5
+Synthetic and Rephrased Data”；蓝图 docs/llm/blueprints/ch03_data.md，
+第 3.5 节。权利：改写语料是 FineWeb-Edu 文本（ODC-By），
+由 Apache-2.0 模型改写，并以带署名的文本形式发行；
+Nemotron-CC-v2（NVIDIA Data Agreement for Model Training）只引用，从不
+随书发行。每一句引用实验臂（arm）结果的正文都写“在 T1 规模
+（8.1M 参数的代理，2^24 个词元）”（作者裁定：20.5 在 T1 做代理
+比较）。评判模型开启思考且没有思考预算
+（作者裁定 R3，2026-11-20）；留给作者：max_tokens 12,000
+使 60 条回复中有 4 条没有结论。 -->
 
-The previous sections took text as the web offers it and decided what to
-keep, how to remove its copies and how often to read each kind. At the end
-of :numref:`sec_lm_data_mixtures` the supply ran short: a small source read
-many times is worth far less than as many fresh sources of the same size.
-A language model offers a way out that would have sounded odd a few years
-ago. It can write more text.
+前面各节把网页给出的文本当作原料，决定留下什么、如何去掉副本，以及每一种文本读多少遍。到 :numref:`sec_lm_data_mixtures` 结束时，供给已经见底：一个被读许多遍的小来源，远不如同样大小的许多新鲜来源。语言模型（language model）给出一条几年前听起来还会显得古怪的出路。它可以写出更多文本。
 
-Here is the smallest version of the idea, which we run later in this
-section. A model of two billion parameters reads a paragraph from an
-educational web page about a mouthwash for oral pain and rewrites it in the
-style of an encyclopedia. The rewrite is cleaner than its source, it keeps
-every fact, and it costs the model a few seconds. If one paragraph can be
-rewritten, so can a million, and a pretraining run could read each source
-once as written and once rephrased instead of twice as written. Maini and
-colleagues (2024) did this with the C4 web crawl and report that their
-models reached the same perplexity about three times faster. Whole crawls
-have since been rewritten the same way.
+下面是这个想法的最小版本，本节稍后会运行它。一个二十亿参数（parameter）的模型（model）读到一篇教育网页上关于口腔止痛漱口水的段落，并把它改写成百科全书的风格。改写比来源更干净，保留了每一条事实，而模型只花了几秒。如果一段可以改写，一百万段也可以，一次预训练（pretraining）运行就可以把每个来源按原文读一遍、再按改写读一遍，而不是把原文读两遍。Maini 及其同事（2024）用 C4 网页爬取（web crawl）做了这件事，并报告他们的模型大约快三倍就达到了同样的困惑度（perplexity）。此后，整份爬取也按同样方式被改写过。
 
-Generated text has costs, and they are hard to see in any single example. A
-rewrite can change a number or add a claim and still read perfectly well.
-Samples from one prompt resemble each other far more than documents written
-by different people. And a model that learns from a model's text learns the
-generator's habits along with its content. This section measures these
-costs. It builds a rephrasing pipeline and checks what comes out, then
-trains small models on an equal budget of real text, rewritten text and
-mixtures of the two, and evaluates each on both kinds of text. Two questions
-close it: what happens when models learn from models generation after
-generation, and who may train on generated text at all.
+生成文本（generated text）有代价，而且这些代价很难在任何一个单独例子里看出来。一次改写可以改掉一个数字或加上一条主张，读起来却仍然完全通顺。同一条提示（prompt）的多个样本，彼此相似的程度远高于不同的人写出的文档。而一个从模型文本中学习的模型，会连同内容一起学会生成器（generator）的习惯。本节测量这些代价。它构建一条改写（rephrase）流水线（pipeline）并检查产出，然后在同等预算（equal budget）的真实文本、改写数据（rephrased data）以及二者混合上训练小模型，并在两种文本上分别评估。两个问题收束本节：当模型一代接一代地向模型学习时会发生什么，以及究竟谁可以在生成文本上训练。
 
 ```{.python .input #synthetic-data-imports}
 %%tab pytorch
@@ -71,16 +48,7 @@ import pandas as pd
 from scipy import sparse
 ```
 
-The rewrites shown in the text, about 150 of them, are generated live by
-Qwen3.5-2B in bf16 on a GPU in a few minutes. Everything larger was computed once and registered: a
-corpus of 4.7 million tokens of source chunks with their rewrites, the
-verdicts of a judge model on sixty of them, and the fifteen training runs of
-the comparison. A normal build reads these files and repeats the start of
-one training run as a check; setting `D2L_RERUN` to a name in `ARTIFACTS`
-regenerates that file instead. The runs use the wider proxies of
-:numref:`sec_lm_data_mixtures` at that section's smaller scale, T1, so every
-result of the comparison is stated at T1 scale (8.1M-parameter proxies,
-$2^{24}$ tokens).
+正文中展示的改写，大约 150 条，由 Qwen3.5-2B 以 bf16 在一块 GPU 上现场生成，只需几分钟。更大的一切都曾计算一次并登记：一份 470 万词元（token）的来源块及其改写组成的语料（corpus）、一个评判模型（judge）对其中六十条的结论，以及比较中的十五次训练运行。正常构建读取这些文件，并重复一次训练运行的开头作为核验；把 `D2L_RERUN` 设为 `ARTIFACTS` 中的一个名字，则会改为重新生成该文件。这些运行使用 :numref:`sec_lm_data_mixtures` 的更宽代理（proxy），规模取该节较小的 T1，因此比较的每一个结果都陈述在 T1 规模（8.1M 参数的代理，$2^{24}$ 个词元）。
 
 ```{.python .input #synthetic-data-config}
 %%tab pytorch
@@ -140,11 +108,7 @@ for m, rev in PINS.items():
     say(f'  {m}@{rev[:8]}')
 ```
 
-Two files are registered. The corpus is FineWeb-Edu text (ODC-By) rewritten
-by an Apache-2.0 model, so it ships as text with the attribution that ODC-By
-asks for, and every printed example carries it. The results file holds
-the judge's verdicts, the logs of the fifteen runs and three Cosmopedia
-rows.
+登记了两个文件。语料是 FineWeb-Edu 文本（ODC-By），由一个 Apache-2.0 模型改写，因此它以文本形式随书发行，并带上 ODC-By 所要求的署名（attribution），每一个打印出来的例子都带着它。结果文件持有评判模型的结论、十五次运行的日志，以及三行 Cosmopedia。
 
 ```{.python .input #synthetic-data-data-hub}
 %%tab pytorch
@@ -178,91 +142,25 @@ if RES_KEY in d2l.DATA_HUB:
         RESULTS = json.load(f)
 ```
 
-## Kinds of Synthetic Data
+## 合成数据的种类（Kinds of Synthetic Data）
 :label:`subsec_lm_synth_kinds`
 
-Text written by a model enters training in four ways. A model can write new
-documents from a seed, such as a topic, an outline or a web page: a textbook
-chapter, a story, an exercise with its solution. It can rewrite existing
-documents, as in that example. It can write demonstrations for post-training, the
-requests and answers that teach a pretrained model to follow instructions.
-And it can label data: the educational scores of
-:numref:`sec_lm_quality_filtering` were assigned by Qwen3.8-27B, so the
-classifier of that section learned from synthetic labels. This section
-treats the first two kinds as pretraining data.
+由模型写出的文本以四种方式进入训练。模型可以从一个种子（seed）写出新文档，例如一个主题、一份提纲或一个网页：一章教科书、一个故事、一道带解答的练习。它可以改写已有文档，就像那个例子。它可以为后训练（post-training）写出示范（demonstration），也就是教会一个预训练模型遵循指令的那些请求与回答。它还可以给数据打标签（label）：:numref:`sec_lm_quality_filtering` 的教育得分是由 Qwen3.8-27B 给出的，因此该节的分类器（classifier）是从合成数据（synthetic data）的标签中学到的。本节把前两种当作预训练数据来处理。
 
-The two differ in what they can add. A rewrite that does its job changes the
-form of a text but not its content, since the facts are those of the source.
-A generation from a seed can add content, which is both its promise and its
-risk, because the content comes from the generator's memory, errors
-included.
+二者的差别在于它们能添加什么。一次尽职的改写改变文本的形式，却不改变其内容，因为事实就是来源的那些事实。从种子出发的一次生成可以添加内容，这既是它的许诺，也是它的风险，因为内容来自生成器的记忆，错误也包括在内。
 
-Fluency proves nothing here; a fluent paragraph can carry a wrong number.
-Generated data must be judged by its effect: how much a model trained with it
-improves on held-out data, compared with a model trained without it at the
-same cost. The best-known demonstration that generated text can help is
-phi-1 (Gunasekar and colleagues, 2023), a code model of 1.3 billion
-parameters trained on about 6 billion tokens of filtered web code and about 1
-billion tokens of textbooks and exercises written by GPT-3.5. It reached
-50.6% pass@1 on HumanEval, a strong score for its size. The result is real
-and also narrow. It concerns short Python functions of the kind HumanEval
-tests, the paper itself examines whether its generated exercises
-resemble the benchmark, and it does not show that generated textbooks teach
-a general language model more per token than good real text does. That
-question needs a controlled comparison at equal cost, which we run below on
-a small scale.
+流畅（fluency）在这里证明不了什么；一段流畅的文字可以带着一个错误的数字。生成数据必须按其效果来评判：用它训练的模型在留出（held-out）数据上改进了多少，与在同等代价下不用它训练的模型相比。生成文本能够有帮助的最著名演示是 phi-1（Gunasekar 及其同事，2023），一个 13 亿参数的代码模型，在大约 60 亿词元的过滤（filter）网页代码、以及大约 10 亿词元由 GPT-3.5 写出的教科书与练习上训练。它在 HumanEval 上达到 50.6% 的 pass@1，就其规模而言是一个很强的分数。这个结果是真实的，也是狭窄的。它涉及 HumanEval 所测试的那种短 Python 函数，论文本身也考察了它生成的练习是否像基准（benchmark），并且它并没有表明生成的教科书对一个通用语言模型而言，每个词元教给的东西多于好的真实文本。那个问题需要在同等代价下做受控比较，我们在下面以小规模运行它。
 
-## Rephrasing the Web
+## 改写网页（Rephrasing the Web）
 :label:`subsec_lm_synth_rephrase`
 
-Maini and colleagues (2024) call their recipe WRAP, for web rephrase
-augmented pretraining. An off-the-shelf instruction-tuned model rewrites
-chunks of web text in a few styles, among them "like Wikipedia" and as
-questions and answers, and the language model trains on real and rephrased
-text in equal parts. On C4, a crawl with plenty of noise left in it, they
-report pretraining about three times faster, and at equal compute a
-perplexity more than 10% lower on average over subsets of the Pile. They
-explain the gain in two parts: the rewrites are cleaner than the web, and
-their styles are closer to the text that evaluations use. The second part
-makes a prediction that we can test, and we return to it when we evaluate.
+Maini 及其同事（2024）把他们的配方称为 WRAP，即网页改写增广预训练（web rephrase augmented pretraining）。一个现成的指令微调（instruction-tuned）模型以几种风格改写网页文本块，其中包括“像 Wikipedia 那样”以及问答形式，语言模型则在真实文本与改写文本各半上训练。在 C4——一份仍留有大量噪声的爬取——上，他们报告预训练大约快三倍，并且在同等算力下，在 Pile 的若干子集上困惑度平均低 10% 以上。他们把增益解释为两部分：改写比网页更干净，并且它们的风格更接近评估所用的文本。第二部分给出一个我们可以检验的预测，我们在评估时再回到它。
 
-Rephrasing has since reached the scale of whole crawls. Nemotron-CC (Su and
-colleagues, 2024) sorts Common Crawl with quality classifiers, rewrites
-low-quality documents into cleaner text and turns high-quality ones into
-question-answer pairs and other forms. Its current release, Nemotron-CC-v2,
-adds crawls from 2024 and 2025, and by its dataset card about 2.5 trillion of
-its tokens were written by Mistral-NeMo-12B-Instruct and Qwen3-30B-A3B; the
-card also lists DeepSeek and other Qwen models among its generators. It is
-released under the NVIDIA Data Agreement for Model Training, so this book
-cites it and ships none of it. FinePhrase (Niklaus and colleagues, 2026)
-rewrites FineWeb-Edu, the source we use, into 486 billion tokens of FAQs,
-tutorials, tables and mathematical word problems, generated by
-SmolLM2-1.7B-Instruct and released under ODC-By. Its authors compare
-prompts, generators and sources over more than a trillion generated tokens.
-They find that generators larger than about a billion parameters add nothing
-and report generation costs up to thirty times lower than earlier synthetic
-datasets. That finding is why a rephraser of two billion parameters is a
-reasonable choice here and not only a cheap one.
+此后，改写已经达到整份爬取的规模。Nemotron-CC（Su 及其同事，2024）用质量分类器给 Common Crawl 排序，把低质量文档改写成更干净的文本，并把高质量文档变成问答对以及其他形式。它当前的发行版 Nemotron-CC-v2 加入了 2024 年与 2025 年的爬取，按其数据集卡片（dataset card），大约 2.5 万亿词元由 Mistral-NeMo-12B-Instruct 与 Qwen3-30B-A3B 写出；卡片还把 DeepSeek 以及其他 Qwen 模型列在其生成器之中。它按 NVIDIA Data Agreement for Model Training 发布，因此本书引用它，并不随书发行其中任何内容。FinePhrase（Niklaus 及其同事，2026）把 FineWeb-Edu——我们所用来源——改写成 4860 亿词元的常见问题、教程、表格与数学应用题，由 SmolLM2-1.7B-Instruct 生成，并按 ODC-By 发布。其作者在超过一万亿生成词元上比较了提示、生成器与来源。他们发现，大于大约十亿参数的生成器并不带来额外收益，并报告生成代价比先前的合成数据集（synthetic dataset）低至三十分之一。正是这一发现，使得一个二十亿参数的改写器（rephraser）在这里是合理的选择，而不只是便宜的选择。
 
-Our pipeline is the same in miniature.
-Rephrasing has four steps: cut a document into chunks, wrap each chunk in a
-prompt, generate, and filter the replies. The two prompts follow two of the
-styles of Maini and colleagues, an encyclopedia passage and a conversation of
-questions and answers. Both end with the same instruction, to preserve every
-fact, name and number and to add nothing. Both also forbid Markdown. Small
-instruction-tuned models like to answer with bold headings and bullet lists,
-and an encyclopedia article has neither.
+我们的流水线是同一件事的缩微版。改写有四步：把文档切成块（chunk），把每一块包进一条提示，生成，再过滤回复。两条提示遵循 Maini 及其同事的两种风格：一段百科全书文字，以及一段问答对话。二者都以同一条指令结束：保留每一条事实、名称与数字，并且不添加任何东西。二者也都禁止 Markdown。小型指令微调模型喜欢用粗体标题和项目列表来回答，而一篇百科全书文章两者都没有。
 
-Chunks hold at most 400 tokens and end where a sentence ends, so the model
-rewrites a passage it can keep in view and never half a sentence.
-`rephrase_docs` sends batches of prompts of similar length through
-Transformers' `generate` and records for each reply whether the model ended
-its turn or ran out of tokens. A reply that ran out stops mid-sentence and is
-dropped. One more detail matters for a Qwen model. Its chat template, not its
-weights, decides whether the model first reasons in a `<think>` block
-(:numref:`sec_lm_hf_models`). Reasoning text has no place in a pretraining
-corpus, so the template is called with `enable_thinking=False`, and the
-function asserts that no reply contains a thinking tag.
+块最多持有 400 个词元，并在句子结束处结束，因此模型改写的是它能一眼看住的一段文字，并且从不改写半句。`rephrase_docs` 把长度相近的提示批量（batch）送过 Transformers 的 `generate`，并为每条回复记录模型是结束了这一轮，还是词元用尽。一条词元用尽的回复停在句子中间，会被丢掉。还有一个细节对 Qwen 模型很重要。决定模型是否先在 `<think>` 块中思考的，是它的聊天模板（chat template），而不是它的权重（weight）（:numref:`sec_lm_hf_models`）。思考（thinking）文本在预训练语料中没有位置，因此调用模板时使用 `enable_thinking=False`，并且函数断言没有任何回复含有思考标记。
 
 ```{.python .input #synthetic-data-rephrase-defs}
 %%tab pytorch
@@ -425,17 +323,7 @@ def rephrase_docs(chunks, style, model_id='Qwen/Qwen3.5-2B',
     return rows
 ```
 
-How can we tell a good rewrite from a bad one without reading it? Three
-numbers are cheap. The *copy rate* is the Jaccard similarity of the two
-texts' sets of character 5-grams: 1 for a copy, near 0 for a text that shares
-no phrasing with its source. A copy adds nothing, so a high copy rate is a
-warning. *Number fidelity* is the share of the source's digit strings that
-reappear in the rewrite, a crude test of whether the facts survived. The
-*length ratio* divides the length of the rewrite by that of the source, in
-characters, and catches replies that were cut short or padded. For the
-diversity of a set of texts we count the share of distinct word 4-grams
-among all their 4-grams: 1 when no four-word phrase repeats, small when the
-texts say the same thing in the same words.
+我们怎样在不阅读的情况下分辨一次好的改写与一次坏的改写？有三个数字很便宜。*复制率*（copy rate）是两段文本字符 5 元语法（character 5-gram）集合的 Jaccard 相似度（Jaccard similarity）：对一份副本为 1，对一段与来源几乎不共享措辞的文本接近 0。一份副本什么也没添加，因此高复制率是一个警告。*数字保真度*（number fidelity）是来源的数字串在改写中再次出现的份额，这是对事实是否幸存的一个粗测。*长度比*（length ratio）用改写的长度除以来源的长度，按字符计，并抓住被截短或被填充的回复。对一组文本的多样性（diversity），我们统计它们全部 4 元语法中互异词 4 元语法的份额：当没有任何四词短语重复时为 1，当这些文本用同样的词说同样的事时则很小。
 
 ```{.python .input #synthetic-data-metric-defs}
 %%tab pytorch
@@ -461,14 +349,7 @@ def distinct_n(texts, n=4):
     return len(set(grams)) / len(grams) if grams else 0.0
 ```
 
-Now the example of the opening. The source is the first chunk of the
-training split S1 with at least three numbers and at most 200 tokens. The
-splits are cut from the FineWeb-Edu web pool of
-:numref:`sec_lm_data_mixtures`: S1 and S2 hold $2^{21}$ tokens of chunks
-each for training, and a third split holds $2^{19}$ tokens of chunks from
-the pool's separate validation documents. After one rewrite we sample the
-same prompt nine more times at temperature 0.7, the setting of every rewrite
-in this section.
+现在看开篇的例子。来源是训练划分 S1 中第一个至少含三个数字、且至多 200 个词元的块。划分从 :numref:`sec_lm_data_mixtures` 的 FineWeb-Edu 网页池切出：S1 与 S2 各持有 $2^{21}$ 个词元的块用于训练（training），第三个划分持有该池单独验证（validation）文档中的 $2^{19}$ 个词元的块。一次改写之后，我们在温度（temperature）0.7 下把同一条提示再采样九次，这是本节每一次改写的设置。
 
 ```{.python .input #synthetic-data-opening}
 %%tab pytorch
@@ -555,23 +436,11 @@ for s in SAMPLES[:3]:
 say(ATTRIBUTION)
 ```
 
-The rewrite is what one hopes for. It keeps the fourfold effectiveness, the
-48 of 50 patients and the sixteen complaints about the taste, and it reads
-more like an encyclopedia than its source does. Yet its number fidelity is
-0.67, because the model wrote "approximately 30 minutes" as "approximately
-thirty minutes" and a check on digit strings counts that as a lost number.
-The cheap check is wrong here, in the harmless direction. We will meet
-rewrites where it is wrong in the other one.
+这次改写正是人们所希望的。它保留了四倍有效、50 名患者中的 48 名，以及对味道的十六条抱怨，并且读起来比来源更像一篇百科全书。然而它的数字保真度是 0.67，因为模型把 “approximately 30 minutes” 写成了 “approximately thirty minutes”，而对数字串的检查把这算作丢失了一个数字。便宜的检查在这里错了，而且错在无害的方向。我们还会遇到它在另一个方向上出错的改写。
 
-The nine samples show the second cost. They differ in a word here and there,
-but the three printed open with the same ten words, and fewer than half of
-the nine samples' 4-grams are distinct. Temperature 0.7 gives the model
-enough freedom to vary a word and not enough to vary a text. An
-instruction-tuned model has one preferred answer to a prompt, and sampling
-explores the neighbourhood of that answer.
+九个样本显示出第二种代价。它们在这里或那里差一个词，但打印出来的三条都以同样的十个词开头，并且九个样本的 4 元语法中互异的不到一半。温度 0.7 给了模型足够的自由去改一个词，却不够去改一篇文本。一个指令微调模型对一条提示有一个偏好回答，而采样探索的是那个回答的邻域。
 
-Before generating at scale, we check the chunker on twenty documents of the
-pool.
+在大规模生成之前，我们在池中的二十份文档上检查分块器（chunker）。
 
 ```{.python .input #synthetic-data-chunk-check}
 %%tab pytorch
@@ -592,18 +461,9 @@ say(f'20 pool documents (seed 0) -> {len(lengths)} chunks, each the '
     'inside an over-long sentence, or a sentence that fit exactly)')
 ```
 
-Every document is recovered exactly from its chunks, so chunking loses
-nothing, and the median chunk holds 382 of the 400 tokens allowed.
+每一份文档都能从其块中精确恢复，因此分块什么也没丢掉，而中位块持有所允许的 400 个词元中的 382 个。
 
-Now sixty chunks of S1 are rewritten in each style, in batches of 32 with up
-to 512 new tokens. Two rules decide which replies are kept: a reply that ran
-out of tokens is dropped, and so is one whose length ratio lies outside
-$[0.5, 1.5]$, which catches refusals, replies cut short and padded ones. Copy
-rate and number fidelity only flag a reply. They are reported and not used
-to select, because we have just seen number fidelity misjudge a good rewrite,
-and a corpus selected by a misjudging metric inherits its errors. Every
-threshold is a parameter of the pipeline, recorded in its manifest, not a
-claim about what makes a good rewrite.
+现在把 S1 的六十个块按每种风格改写，批量大小为 32，最多 512 个新词元。两条规则决定哪些回复被留下：词元用尽的回复被丢掉，长度比落在 $[0.5, 1.5]$ 之外的回复也被丢掉，这抓住拒绝、被截短的回复以及被填充的回复。复制率与数字保真度只给回复打旗标（flag）。它们被报告出来，并不用于挑选，因为我们刚刚看到数字保真度误判了一次好的改写，而一份由会误判的度量挑出来的语料会继承它的错误。每一个阈值都是流水线的一个参数，记录在其清单（manifest）中，而不是关于什么构成一次好改写的主张。
 
 ```{.python .input #synthetic-data-live-120}
 %%tab pytorch
@@ -681,45 +541,14 @@ for name, i in pick.items():
 say(ATTRIBUTION)
 ```
 
-The two styles behave differently. The encyclopedia style is well behaved:
-all but about one of the 60 replies are kept, and the rewrites are about as
-long as their sources. The conversations are longer than their sources.
-About a quarter of them ran out of the 512 new tokens before they ended, and
-with those that fell outside the length range, only a little over half
-survive. These counts come from one sampled run, and on other hardware they
-move by a few. A style that expands its source needs a
-larger budget than one that restates it, and no prompt can change that.
+两种风格表现不同。百科全书风格表现良好：60 条回复中除大约一条外全部留下，改写的长度大约与来源相当。对话比来源更长。大约四分之一在结束之前就用尽了 512 个新词元，再加上那些落在长度范围之外的，只有略多于一半幸存。这些计数来自一次抽样运行，在其他硬件上它们会移动几个。一种扩展其来源的风格，需要比一种复述其来源的风格更大的预算，而没有任何提示能改变这一点。
 
-The histograms show what the flags see. Copy rates spread from about 0.2
-to 1. The near-copies above 0.8 include chunks with little to rewrite, such as
-the one-sentence medical disclaimer printed above. Number fidelity is 1 for
-about three in five of the encyclopedia rewrites and for about half of the
-conversations.
-The rewrite with the lowest copy rate turns a blog post about ghee into an
-encyclopedia entry and drops its notice about affiliate links, which is what
-we want from a rewrite. It also scores 0 on number fidelity, and only
-reading it can tell whether a fact was lost. Cheap checks are alarms, not
-verdicts.
+直方图（histogram）显示旗标所看到的东西。复制率从大约 0.2 铺到 1。高于 0.8 的近重复（near-duplicate）包括几乎没有可改写内容的块，例如上面打印的那句医学免责声明。大约五分之三的百科全书改写、以及大约一半的对话，数字保真度为 1。复制率最低的那次改写把一篇关于酥油的博文变成一条百科全书条目，并丢掉了其中关于联盟链接的说明，这正是我们希望一次改写做到的。它在数字保真度上也得了 0，只有阅读它才能判断是否丢失了一条事实。便宜的检查是警报，不是结论。
 
-### Generating from Seeds
+### 从种子生成（Generating from Seeds）
 :label:`subsec_lm_synth_seeds`
 
-Rewriting is bound to its source. Generation from a seed is its freer
-relative: the source only supplies a topic, and the model writes a new text
-about it. Cosmopedia, over 25 billion tokens written by Mixtral-8x7B-Instruct
-and released under Apache-2.0, is the best-documented example. Its prompts
-turn three knobs: a seed text (a web page, a course outline, a textbook
-passage), a format (a textbook, a blog post, a story) and an audience (young
-children, college students, researchers). Its dataset card states the
-reason: varying the audience and the style of the prompt raises the
-diversity of the output. We print three of its rows and then test the claim
-on a small scale. From the opening's chunk as seed we generate nine texts with
-one plain prompt and nine with three formats times three audiences, and
-compare both with the nine rephrasings of the opening. Each output is cut to
-the length of the shortest, because the share of distinct n-grams falls as
-texts grow longer. Diversity is measured twice, by distinct 4-grams and by
-the mean Jaccard similarity of the word 5-gram sets of all pairs, which is
-the measure of near-duplication of :numref:`sec_lm_dedup`.
+改写受其来源约束。从种子生成是它更自由的亲戚：来源只提供一个主题，模型则写出一篇关于它的新文本。Cosmopedia，超过 250 亿词元、由 Mixtral-8x7B-Instruct 写出并按 Apache-2.0 发布，是记录最完整的例子。它的提示转动三个旋钮：一段种子文本（一个网页、一份课程提纲、一段教科书文字）、一种格式（一本教科书、一篇博文、一个故事）以及一类受众（幼童、大学生、研究者）。其数据集卡片陈述了理由：改变提示的受众与风格会提高输出的多样性。我们打印其中三行，然后在小规模上检验这一主张。以开篇的块为种子，我们用一条朴素提示生成九篇文本，再用三种格式乘三类受众生成九篇，并把二者都与开篇的九次改写比较。每个输出都被截到最短者的长度，因为互异 $n$ 元语法的份额随文本变长而下降。多样性测量两次：一次用互异 4 元语法，一次用所有成对的词 5 元语法集合的平均 Jaccard 相似度，后者就是 :numref:`sec_lm_dedup` 的近重复度量。
 
 ```{.python .input #synthetic-data-seeds}
 %%tab pytorch
@@ -788,36 +617,12 @@ for k in ('one plain prompt', '3 formats x 3 audiences'):
     say(f'{k}, first output:', textwrap.shorten(outs[k][0], 160))
 ```
 
-The prompt knobs work. Cut to 70 words each, the nine conditioned texts
-share almost no 4-gram (0.995 distinct, against about 0.76 for the plain
-prompt), and the mean Jaccard similarity of their pairs is zero to three
-decimals. All three settings sample at the same temperature, so the gain
-comes from the prompt alone. The plain prompt already varies more than the
-rephrasings (about 0.44), because a request to write about a topic leaves
-the model room that a request to rewrite does not. That room is the point of
-generation and also its risk. The first conditioned output is a textbook
-section for young children about "the magic of mouthwash for stomach pain";
-the mouthwash of the source treated pain in the mouth. Diversity from the
-prompt is diversity of form. Whether the content stays true is a separate
-question, and the generator answers it from its own memory.
+提示旋钮起作用了。各截到 70 个词之后，九篇条件化文本几乎不共享任何 4 元语法（互异份额 0.995，朴素提示则大约 0.76），并且它们成对的平均 Jaccard 相似度到小数点后三位为零。三种设置都以同一温度采样，因此增益只来自提示。朴素提示已经比改写变化得更多（大约 0.44），因为要求就一个主题写作给模型留下了要求改写所不给的余地。那份余地既是生成的要点，也是它的风险。第一条条件化输出是一篇写给幼童的教科书章节，关于 “the magic of mouthwash for stomach pain”；来源中的漱口水治疗的是口腔疼痛。来自提示的多样性是形式的多样性。内容是否保持真实是另一个问题，而生成器从它自己的记忆中回答这个问题。
 
-### Checking Generated Text
+### 检查生成文本（Checking Generated Text）
 :label:`subsec_lm_synth_checks`
 
-Sixty live rewrites are too few to train on. The registered corpus holds the
-encyclopedia-style rewrites of every chunk of S1, S2 and the validation
-split, generated once with the same prompt, model and sampling settings (the
-next cell shows how). We load it, verify that its files are what this
-notebook would write, and ask it the questions that matter at scale. How many
-rewrites were dropped, and why? How often are numbers kept? Do the rewrites
-repeat each other more than their sources do? Generators are known to fall
-back on the same phrasings, and the MinHash of :numref:`sec_lm_dedup` finds
-pairs of chunks whose shingle sets have Jaccard similarity above 0.8; we use
-the bands and rows that suit that threshold for 128 hash values,
-$(b, r) = (9, 13)$. And did the generator reproduce benchmark items it saw in
-its own training? A rewrite could bring in contamination that its source
-never had, so we search sources and rewrites alike for 13-gram hits in the
-index of GSM8K, ARC-Challenge and MMLU built in the same section.
+六十条现场改写太少，不足以用来训练。登记的语料持有 S1、S2 与验证划分每一个块的百科全书风格改写，用同一条提示、同一个模型和同样的采样设置生成一次（下一个单元展示如何生成）。我们加载它，核验其文件正是本笔记本（notebook）会写出的那些，并向它提出在规模上要紧的问题。丢掉了多少改写，又为什么丢掉？数字被保留的频率如何？改写是否比其来源更互相重复？生成器已知会退回到同样的措辞，而 :numref:`sec_lm_dedup` 的 MinHash 找出瓦片（shingle）集合的 Jaccard 相似度高于 0.8 的块对；我们对 128 个哈希（hash）值使用适合该阈值的带与行，$(b, r) = (9, 13)$。生成器是否复现了它在自己训练中见过的基准题目？一次改写可能带进来源从未有过的污染（contamination），因此我们在同一节所建的 GSM8K、ARC-Challenge 与 MMLU 索引中，对来源与改写同样搜索 13 元语法命中。
 
 ```{.python .input #synthetic-data-corpus-checks}
 %%tab pytorch
@@ -937,29 +742,11 @@ else:
         'it')
 ```
 
-Of the 14,305 chunks, 13,809 rewrites are kept: 77 ran out of tokens and 419
-fell outside the length range. In characters the median rewrite is as long
-as its source, yet the rewrites take about 9% fewer tokens. A token
-of a rewrite covers about 4.8 bytes against 4.5 for the source, a sign of
-plainer, more common words, which the tokenizer encodes in larger pieces.
-About 70% of the kept rewrites keep every number, in all three splits alike,
-and about a quarter have a copy rate above 0.8.
+在 14,305 个块中，留下了 13,809 条改写：77 条词元用尽，419 条落在长度范围之外。按字符计，中位改写与其来源一样长，然而改写所用词元大约少 9%。改写的一个词元大约覆盖 4.8 字节，来源则是 4.5，这是更平实、更常见的词的迹象，分词器（tokenizer）把它们编码成更大的片段。大约 70% 留下的改写保留了每一个数字，三个划分都一样，大约四分之一的复制率高于 0.8。
 
-The generator does not repeat itself across chunks. Two pairs of sources are
-near-duplicates and no pair of rewrites is: at temperature 0.7 with a
-different source each time, the rewrites stay as distinct as their sources.
-The repetition of the opening came from nine samples of one prompt, not from
-one sample each of many prompts. One source chunk hits a benchmark 13-gram
-and no rewrite does, so the generator added no contamination to this corpus.
-That has to be checked for every corpus, not assumed.
+生成器并不在块与块之间重复自己。有两对来源是近重复，而没有一对改写是：在温度 0.7、每次来源不同的情况下，改写保持得与其来源一样互异。开篇的重复来自同一条提示的九个样本，而不是许多提示各一个样本。有一个来源块命中一条基准 13 元语法，而没有任何改写命中，因此生成器没有给这份语料添加污染。这一点必须对每一份语料检查，而不能假定。
 
-The corpus was generated by setting `D2L_RERUN` to `reph-s1`, `reph-s2` and
-`reph-val`, at batch 96 on one RTX 4090: about twenty minutes for each
-training split and six for validation. S1 holds the chunks of the first
-documents of the pool up to $2^{21}$ tokens, S2 the next $2^{21}$, and the
-validation chunks come from the pool's validation documents. Each part
-writes its own rows, and the last one assembles token files, rows and
-dataset card into one archive.
+语料是通过把 `D2L_RERUN` 设为 `reph-s1`、`reph-s2` 与 `reph-val` 生成的，在一块 RTX 4090 上批量大小为 96：每个训练划分大约二十分钟，验证大约六分钟。S1 持有该池前若干文档的块，直到 $2^{21}$ 个词元，S2 持有接下来的 $2^{21}$ 个，验证块来自该池的验证文档。每一部分写出自己的行，最后一部分把词元文件、行与数据集卡片组装成一个归档（archive）。
 
 ```{.python .input #synthetic-data-regen-rephrase}
 %%tab pytorch
@@ -1061,22 +848,9 @@ elif RERUN & set(PARTS):
     say('the archive is assembled once all three parts are written')
 ```
 
-Number fidelity catches lost numbers and nothing else. A rewrite can keep
-every digit and still change a name or add a claim that its source never
-made, and no string check sees that. A second model can, at a price. Our
-judge is Qwen3.8-27B, the model that labelled documents in
-:numref:`sec_lm_quality_filtering`, in a 4-bit build served by vLLM, one
-server per GPU. It is a much larger model than the rephraser and a
-different one, so it does not grade its own writing; it is of the same
-family, though, which is worth keeping in mind. For sixty pairs of S1 it
-reads source and rewrite and answers one question: does the rewrite state a
-claim that the source does not support? The answer is a line of JSON that
-also quotes the first such claim, so that a reader can check every verdict.
+数字保真度抓住丢失的数字，此外什么也不抓。一次改写可以保留每一个数位，却仍然改掉一个名称，或加上一条其来源从未作出的主张，而没有任何字符串检查能看见这一点。第二个模型可以，但有代价。我们的评判模型是 Qwen3.8-27B，也就是在 :numref:`sec_lm_quality_filtering` 中给文档打标签的那个模型，以 4 比特构建、由 vLLM 服务，每块 GPU 一个服务器。它比改写器大得多，并且是另一个模型，因此它并不给自己的写作打分；不过它属于同一家族，这一点值得记住。对 S1 的六十对，它阅读来源与改写，并回答一个问题：改写是否陈述了一条来源并不支持的主张？回答是一行 JSON，其中还引用第一条这样的主张，以便读者能够核验每一个结论（verdict）。
 
-The judge reasons before it answers, and we let it. Its replies are greedy,
-limited to 12,000 new tokens within a context of 16,384, with no separate
-budget for the reasoning. The verdicts are registered; setting `D2L_RERUN`
-to `reph-judge` regenerates them, with one judge server per GPU.
+评判模型在回答之前先思考，我们也让它这样做。它的回复是贪心（greedy）的，限制在 16,384 的上下文（context）内最多 12,000 个新词元，并且没有单独的思考预算。结论已经登记；把 `D2L_RERUN` 设为 `reph-judge` 会重新生成它们，每块 GPU 一个评判服务器。
 
 ```{.python .input #synthetic-data-judge}
 %%tab pytorch
@@ -1217,75 +991,39 @@ else:
         say(f'  {r.chunk_id}:', textwrap.shorten(r.claim, 150))
 ```
 
-The judge needs that room. Its median reply is about 2,800 tokens, most of
-them reasoning, so a budget of a thousand reasoning tokens would have
-stopped most of them part way through the argument. Even at 12,000 tokens, 4 of the 60
-replies ended without a verdict. They are left out, and the rate is computed on
-the other 56.
+评判模型需要那份余地。它的回复中位数大约 2,800 个词元，其中大部分是思考，因此一千个思考词元的预算会让其中大多数停在论证半途。即便在 12,000 个词元处，60 条回复中仍有 4 条在没有结论的情况下结束。它们被排除在外，比率在另外 56 条上计算。
 
-By the judge, the rewrite adds a claim in 39 of 56 pairs: 70%, with a 95%
-interval from 57% to 80%. Many of the added claims are small. One rewrite
-calls the CMS Web Guide "an article", another says that something "had been
-known for years". Others are not small, such as a sentence about the United
-States supporting a revolt in Syria and another in Bahrain. The judge reads
-strictly, and no person has checked its verdicts, so 70% is the rate that one
-strict reader with one prompt reports, not a measured error rate. By that
-reading, a rephraser of two billion parameters, told to add nothing, adds
-something most of the time.
+按评判模型的阅读，改写在 56 对中的 39 对里添加了一条主张：70%，95% 区间从 57% 到 80%。许多被添加的主张很小。一条改写把 CMS Web Guide 称作 “an article”，另一条说某事 “had been known for years”。另一些并不小，例如一句关于美国支持叙利亚一场叛乱、以及另一场在巴林的句子。评判模型读得很严，并且没有人核验过它的结论，因此 70% 是一位严格读者用一条提示所报告的比率，而不是测得的错误率（error rate）。按那种阅读，一个二十亿参数的改写器，被告知不要添加任何东西，大多数时候仍会添加一点什么。
 
-The judge and the number check agree on only half of the pairs. In 25 pairs
-every number was kept and the judge still found an added claim; in 3, a
-number was lost and the judge found nothing to object to. These are not
-contradictions. The number check asks what was lost, the judge what was
-added, and the lost numbers include harmless rewritings such as "thirty".
-Neither check is the truth. A pipeline at scale would run the cheap one on
-every row and the expensive one on a sample, and publish both rates with the
-data.
+评判模型与数字检查只在一半的对上一致。在 25 对中，每一个数字都被保留，评判模型仍然发现了一条被添加的主张；在 3 对中，一个数字丢失了，评判模型却没有发现可反对之处。这些并不是矛盾。数字检查问的是丢失了什么，评判模型问的是添加了什么，而丢失的数字包括诸如 “thirty” 这样无害的改写。两种检查都不是真相。一条规模化的流水线会对每一行运行便宜的那一种，对一个样本运行昂贵的那一种，并把两个比率与数据一起公布。
 
-## Equal Budgets and Fair Accounting
+## 同等预算与公平计账（Equal Budgets and Fair Accounting）
 :label:`subsec_lm_synth_arms`
 
-Now the question of the opening: what does rephrased text do to a model
-trained on it? To answer it we fix the budget and vary only the data. Every
-run trains the same proxy model for $2^{24}$ tokens, and five arms fill those
-tokens differently:
+现在回到开篇的问题：改写文本对一个在其上训练的模型做了什么？为了公平计账（fair accounting），我们固定预算，只改变数据。每一次运行都把同一个代理模型训练 $2^{24}$ 个词元，五个实验臂（five arms）以不同方式填满那些词元：
 
-- **A**, real text repeated: S1 read eight times;
-- **B**, S1 and its rewrites, each read about four times, which is the WRAP
-  recipe applied to a fixed source;
-- **C**, the rewrites of S1 alone, read for the whole budget (they are
-  shorter than S1, so almost nine times);
-- **D**, fresh real text: $2^{24}$ tokens of the pool read once, the
-  reference for what more real data would give;
-- **E**, S1 and the rewrites of the other split S2, each read about four
-  times: new information, but in rephrased form.
+- **A**，重复的真实文本：S1 读八遍；
+- **B**，S1 及其改写，各读大约四遍，这是把 WRAP 配方用到一个固定来源上；
+- **C**，单独的 S1 改写，读满整个预算（它们比 S1 短，因此几乎九遍）；
+- **D**，新鲜的真实文本：该池的 $2^{24}$ 个词元读一遍，作为更多真实数据会给出什么的参照；
+- **E**，S1 与另一个划分 S2 的改写，各读大约四遍：新的信息，但是以改写形式出现。
 
-Every pool, D's included, consists of chunks with an end-of-text token after
-each, so all arms see text cut the same way.
+每一个池，包括 D 的池，都由块组成，每一块后面跟着一个文本结束词元，因此所有实验臂看到的文本都以同样方式切开。
 
-Before any run, the law of repeated data of
-:numref:`subsec_lm_mix_temperature` limits what B can gain over A. For $U$
-unique tokens read for $E$ epochs it counts
+在任何运行之前，:numref:`subsec_lm_mix_temperature` 的重复数据定律限制了 B 相对 A 能获得的增益。对读 $E$ 轮（epoch）的 $U$ 个唯一词元，它计数
 
 $$
 D'(U, E) = U + U R^* \bigl(1 - e^{-(E - 1)/R^*}\bigr), \qquad R^* \approx 15.4,
 $$
 
-effective tokens: repeats count almost fully for a few epochs and less and
-less after that. If the rewrites teach nothing beyond their source, B is
-worth A's eight epochs of $U$. If they were as good as fresh text, B would be
-worth two sources of size $U$ read four times each. So
+有效词元（effective tokens）：重复在最初几轮几乎被完全计入，此后计入得越来越少。如果改写在其来源之外什么也没教，B 就值 A 对 $U$ 的八轮。如果它们与新鲜文本一样好，B 就值两个大小为 $U$ 的来源各读四遍。因此
 
 $$
 D'(U, 8) \le D'_B \le D'(2U, 4).
 $$
 :eqlabel:`eq_lm_synth_bounds`
 
-The lower bound assumes that a varied surface never hurts. The upper bound
-says that a rewrite can be no better than a new document of the same size,
-since it adds no facts. Both use a constant that Muennighoff and colleagues
-fitted in another setting :cite:`Muennighoff.Rush.Barak.ea.2023`, so they
-are a reference line, not a prediction.
+下界假定变化的表面从不造成伤害。上界说，一次改写不可能好过一份同样大小的新文档，因为它并不添加事实。二者都使用 Muennighoff 及其同事在另一设定中拟合的一个常数 :cite:`Muennighoff.Rush.Barak.ea.2023`，因此它们是一条参照线，而不是一个预测。
 
 ```{.python .input #synthetic-data-bounds}
 %%tab pytorch
@@ -1306,26 +1044,12 @@ if CORPUS is not None:
         f'{hi_m / u_s:.2f} ({hi_m / lo_m - 1:.1%})')
 ```
 
-Eight epochs of $U$ are worth $6.62\,U$ and the upper bound is $7.45\,U$, so
-B can gain at most 12.5% in effective tokens over A; with the measured size
-of the rewrites, 8% shorter than S1, the margin is 11.9%. How large a
-difference in loss is that? Arm D will give a scale. It holds about a fifth
-more effective tokens than A, and B's best case is a little over half of
-that. Three seeds per arm may well not resolve a gain of this size, and we
-say so before training rather than after. A design with a smaller source
-read more often leaves B far more room at the same cost, and exercise
-:exref:`ex_lm_synth-room` works it out.
+$U$ 的八轮值 $6.62\,U$，上界是 $7.45\,U$，因此 B 相对 A 最多能在有效词元上获得 12.5%；用改写的实测大小——比 S1 短 8%——裕度是 11.9%。那在损失（loss）上是多大的差别？实验臂 D 会给出一个尺度。它持有的有效词元比 A 大约多五分之一，而 B 的最佳情形略多于那一点的一半。每个实验臂三个随机种子（seed）很可能分辨不出这么大的增益，我们在训练之前而不是之后就这样说。一个来源更小、读得更勤的设计，在同等代价下给 B 留下多得多的余地，练习 :exref:`ex_lm_synth-room` 把它算出来。
 
-### The Five Arms
+### 五个实验臂（The Five Arms）
 :label:`subsec_lm_synth_build`
 
-The arms become inputs of `train_proxy_lm`: a dictionary of pools and their
-weights. The training stream reads each pool's windows in epochs, one after
-another, each a fresh permutation (:numref:`sec_lm_data_mixtures`), which is
-the reading that the law assumes. Rewriting changes length, so arms with
-equal tokens differ slightly in epochs. The table prints for each pool its
-unique tokens, its windows per epoch, the epochs read and the effective
-tokens.
+这些实验臂成为 `train_proxy_lm` 的输入：一个池及其权重的字典。训练流按轮读取每个池的窗口（window），一个接一个，每一轮是一次新的置换（permutation）（:numref:`sec_lm_data_mixtures`），这正是该定律所假定的读法。改写改变长度，因此词元相等的实验臂在轮数上略有不同。表格为每个池打印其互异词元、每轮窗口数、所读轮数以及有效词元。
 
 ```{.python .input #synthetic-data-arms-build}
 %%tab pytorch
@@ -1379,27 +1103,9 @@ print(ARM_BUILD.round(3).to_string(index=False))
 assert abs(ARM_BUILD.epochs[0] - EPOCHS) < 0.01  # A reads S1 eight times
 ```
 
-All arms train on 16,777,216 tokens. A reads S1 exactly eight times, C reads
-the shorter rewrites 8.7 times, and B and E read rewrites 4.4 times beside
-four passes over S1. Counted by the law, B and E hold about 15.5 million
-effective tokens against A's 13.9 million. That is the upper bound of
-:eqref:`eq_lm_synth_bounds`, since the table counts rewrites as if they were
-fresh text.
+所有实验臂都在 16,777,216 个词元上训练。A 恰好把 S1 读八遍，C 把更短的改写读 8.7 遍，B 与 E 在对 S1 的四遍旁边把改写读 4.4 遍。按该定律计数，B 与 E 持有大约 1550 万有效词元，A 为 1390 万。那就是 :eqref:`eq_lm_synth_bounds` 的上界，因为表格把改写当作新鲜文本来计数。
 
-Each arm trains with three data-order seeds. The recipe is that of
-:numref:`sec_lm_data_mixtures`, with its peak learning rate and a cosine
-schedule, and with two changes. The model is the wider proxy of 8.1 million
-parameters, 6.3 million of them in its embedding table. And the warmup lasts
-10% of the steps instead of 2%, because at the learning rate chosen in that
-section the wider model trains less steadily with only five warmup steps.
-The warmup was fixed before any arm was compared, all five arms share it,
-and exercise :exref:`ex_lm_synth-warmup` measures what it changes. Each run is
-evaluated in bits per byte on two sets, the held-out real documents of the
-pool and the rewrites of the same documents, at a quarter, half, three
-quarters and the end of training. A normal build reads the registered runs
-and retrains the first million tokens of arm A as a live check; training all
-fifteen runs (`D2L_RERUN=synth-arms`) takes ten to fifteen minutes on one
-GPU.
+每个实验臂用三个数据顺序随机种子训练。配方是 :numref:`sec_lm_data_mixtures` 的配方，用它的峰值学习率（learning rate）与余弦调度（cosine schedule），并有两处改动。模型是 8.1M 参数的更宽代理，其中 6.3M 在其嵌入（embedding）表中。预热（warmup）持续步数的 10% 而不是 2%，因为在该节所选的学习率下，更宽的模型在只有五步预热时训练得不够稳。预热在任何实验臂被比较之前就已固定，五个实验臂共享它，练习 :exref:`ex_lm_synth-warmup` 测量它改变了什么。每次运行在两个集合上以每字节比特（bits per byte）评估：该池留出的真实文档，以及同一批文档的改写，分别在训练的四分之一、一半、四分之三以及结束时。正常构建读取已登记的运行，并把实验臂 A 的前一百万个词元重新训练作为现场核验；训练全部十五次运行（`D2L_RERUN=synth-arms`）在一块 GPU 上需要十到十五分钟。
 
 ```{.python .input #synthetic-data-arms-run}
 %%tab pytorch
@@ -1468,18 +1174,10 @@ else:
         'this run regenerates')
 ```
 
-### Real and Rephrased Validation
+### 真实与改写验证（Real and Rephrased Validation）
 :label:`subsec_lm_synth_results`
 
-The live check matches the registered losses to within 0.001 nats. A
-difference between two arms counts only if all three seed-paired
-differences have the same sign and their mean exceeds twice the pooled
-standard deviation of the seeds, estimated from all fifteen runs with ten
-degrees of freedom. Otherwise we write "no difference detected at this
-scale". The plot below shows the three runs of each arm and their mean on
-both validation sets, with a band of two standard deviations around arm A,
-and in its third panel the real-validation curves of A, B and D with the
-boundaries of A's epochs.
+现场核验与已登记损失的匹配在 0.001 奈特（nat）以内。两个实验臂之间的差别只有在三个按随机种子配对的差值符号相同、并且它们的均值超过随机种子合并标准差（standard deviation）的两倍时才算数，该标准差从全部十五次运行、十个自由度（degrees of freedom）估计。否则我们写“在这一规模上未检测到差别”。下面的图在两个验证集上展示每个实验臂的三次运行及其均值，实验臂 A 周围有一条两个标准差的带，并在第三幅中画出 A、B 与 D 的真实验证曲线以及 A 各轮的边界。
 
 ```{.python .input #synthetic-data-arms-analysis}
 %%tab pytorch
@@ -1552,71 +1250,20 @@ say(TAG, 'bits per byte (mean and the three seeds; arms as above):')
 print(ARM_TABLE.round(4).to_string(index=False))
 ```
 
-The seeds agree closely, to about 0.007 bits per byte on both sets, so
-differences above 0.014 are resolved. Read the first panel first. At T1
-scale (8.1M-parameter proxies, $2^{24}$ tokens), fresh text is best, as it
-must be: arm D is lower than A by about 0.03. Arm B is not lower than A at
-all. The mean difference is 0.002, and the seeds disagree on its sign: no
-difference detected at this scale. The rewrites of the same chunks added
-nothing measurable. A null result was what the bound made likely, but even
-its best case, a little over half of D's gain, would have been near the edge
-of what three seeds resolve, and we did not see it.
+随机种子彼此吻合得很紧，在两个集合上都大约到每字节比特 0.007，因此高于 0.014 的差别能够分辨。先读第一幅。在 T1 规模（8.1M 参数的代理，$2^{24}$ 个词元），新鲜文本最好，正如它必须如此：实验臂 D 比 A 低大约 0.03。实验臂 B 根本不比 A 低。均值差是 0.002，并且随机种子对其符号意见不一：在这一规模上未检测到差别。同一批块的改写没有添加任何可测量的东西。一个零结果（null result）正是该界使之成为可能的，但即便是它的最佳情形——略多于 D 的增益的一半——也会接近三个随机种子所能分辨的边缘，而我们并没有看到它。
 
-The rewrites alone are a different matter. At T1 scale (8.1M-parameter
-proxies, $2^{24}$ tokens), arm C loses to A on real validation by about 0.07
-bits per byte, and on rephrased validation it wins by about 0.06. The second
-panel shows the reversal: on rewrites every arm beats A, those that read
-rewrites (B, C and E) by more than fresh text does, and C most of all. Recall from
-:numref:`sec_environment-and-distribution-shift` that a model trained on
-samples of one distribution and tested on another is subject to
-distribution shift. Training on a generator's output moves the training
-distribution toward the generator's: a model that has read the rephraser's
-style finds that style easy, and a model that has read nothing else is worse
-at the web. Had we evaluated only on rewrites, C would be the best arm in
-the table. This is the second half of WRAP's explanation at work: style
-that matches the evaluation helps the evaluation, whatever it does for
-other text.
+仅用改写则是另一回事。在 T1 规模（8.1M 参数的代理，$2^{24}$ 个词元），实验臂 C 在真实验证上比 A 差大约每字节比特 0.07，而在改写验证上它赢大约 0.06。第二幅显示了这一反转：在改写上每个实验臂都胜过 A，那些读过改写的（B、C 与 E）胜过新鲜文本，而 C 最甚。回想 :numref:`sec_environment-and-distribution-shift`：一个在一种分布（distribution）的样本上训练、在另一种分布上测试的模型，会受到分布偏移（distribution shift）的影响。在生成器的输出上训练，把训练分布推向生成器的分布：一个读过改写器风格的模型觉得那种风格容易，而一个除此之外什么也没读过的模型在网页上更差。假如我们只在改写上评估，C 会是表中最好的实验臂。这就是 WRAP 解释的后半段在起作用：与评估匹配的风格帮助评估，无论它对其他文本做什么。
 
-Mixing repairs most of the damage. At T1 scale (8.1M-parameter proxies,
-$2^{24}$ tokens), B beats C on real validation by about 0.06, in every seed.
-Arm E, new information in rephrased form, ends below B in the table but by
-less than the threshold: no difference detected at this scale.
+混合修复了大部分损害。在 T1 规模（8.1M 参数的代理，$2^{24}$ 个词元），B 在真实验证上比 C 好大约 0.06，每一个随机种子都如此。实验臂 E，以改写形式出现的新信息，在表中结束时低于 B，但低于的幅度小于阈值：在这一规模上未检测到差别。
 
-Did rephrasing behave as WRAP reports? On the kind of text where WRAP
-measured, it did. Arm B gains on rephrased validation, text in a style other
-than the source's, where it beats A by about 0.05 bits per byte, more than
-fresh text does. WRAP's perplexity result is likewise reported on text other
-than its C4 source, subsets of the Pile, and its own explanation, that the
-rewrites' styles are closer to the evaluation text, predicts this pattern.
-On held-out text of the source distribution, where WRAP made no claim, the
-rewrites of the same chunks added nothing measurable. There was also little
-to gain at our scale: the bound allows 12% more effective tokens, and the
-curves of A and B in the third panel lie on top of each other from the first
-evaluation to the last, while D pulls away. Whether rewrites help more on a
-noisier source than FineWeb-Edu, the first half of WRAP's explanation, this
-comparison does not test. What carries over to any scale is the protocol: equal tokens, both
-validation sets, a noise threshold fixed in advance and a bound computed
-before the runs. A claim that synthetic data helps should come with all
-four.
+改写是否表现得如 WRAP 所报告？在 WRAP 所测量的那种文本上，是的。实验臂 B 在改写验证上获得增益，那是一种不同于来源风格的文本，它在那里比 A 好大约每字节比特 0.05，多于新鲜文本。WRAP 的困惑度结果同样是在不同于其 C4 来源的文本上报告的，即 Pile 的子集，而它自己的解释——改写的风格更接近评估文本——预测了这一模式。在来源分布的留出文本上，WRAP 并未做出主张，同一批块的改写没有添加任何可测量的东西。在我们的规模上也几乎没有可获得的：该界允许 12% 更多的有效词元，而第三幅中 A 与 B 的曲线从第一次评估到最后一次都叠在一起，D 则拉开。改写是否在比 FineWeb-Edu 更嘈杂的来源上帮助更多——WRAP 解释的前半段——这次比较并不检验。能够带到任何规模的是规程（protocol）：同等词元、两个验证集、事先固定的噪声阈值，以及在运行之前算好的界。一条说合成数据有帮助的主张，应当带着这四样一起来。
 
-## Recursive Training and Collapse
+## 递归训练与崩塌（Recursive Training and Collapse）
 :label:`subsec_lm_synth_collapse`
 
-So far a generator trained on human text wrote data for a model that also
-read human text. As generated text spreads over the web, future crawls will
-contain the output of earlier models, and future models will learn from it.
-Shumailov and colleagues (2023) asked what happens when this repeats, each
-model trained on the output of its predecessor, and called the result the
-curse of recursion. The rare events of the original distribution vanish
-first, and the models converge to something narrower than the data they
-started from.
+到目前为止，一个在人类文本上训练的生成器，为一个同样读人类文本的模型写出数据。随着生成文本在网页上扩散，未来的爬取将包含更早模型的输出，未来的模型将从中学习。Shumailov 及其同事（2023）追问当这种递归训练（recursive training）重复发生、每个模型都在其前任的输出上训练时会发生什么，并把结果称为递归的诅咒（curse of recursion）。原始分布的稀有事件最先消失，模型收敛到比它们出发时的数据更窄的某种东西。
 
-The smallest model of the process is a Gaussian. Generation 0 is the true
-distribution $\mathcal{N}(\mu, \sigma^2)$. Fit $t$ draws $n$ points from fit
-$t - 1$ and estimates their mean $\hat\mu_t$ and variance $\hat\sigma_t^2$
-by maximum likelihood. In *replace* mode it uses only those $n$ points; in
-*accumulate* mode it uses all points drawn so far. With $q = (n - 1)/n$, the
-two modes give
+这一过程的最小模型是一个高斯（Gaussian）。第 0 代是真实分布 $\mathcal{N}(\mu, \sigma^2)$。拟合（fit）$t$ 从拟合 $t - 1$ 抽取 $n$ 个点，并用最大似然（maximum likelihood）估计它们的均值 $\hat\mu_t$ 与方差（variance）$\hat\sigma_t^2$。在*替换*（replace）模式下它只用那 $n$ 个点；在*累积*（accumulate）模式下它使用迄今抽出的全部点。令 $q = (n - 1)/n$，两种模式给出
 
 $$
 \begin{aligned}
@@ -1626,25 +1273,16 @@ $$
 $$
 :eqlabel:`eq_lm_synth_collapse`
 
-The derivation takes three steps. First, the maximum-likelihood variance of
-$n$ points is biased low by the factor $q$,
-$\mathbb{E}[\hat\sigma_t^2 \mid \hat\sigma_{t-1}^2] = q\, \hat\sigma_{t-1}^2$,
-and the factors multiply over the generations. Second, the mean takes a
-random step at each generation,
-$\hat\mu_t = \hat\mu_{t-1} + \hat\sigma_{t-1} z_t / \sqrt{n}$ with $z_t$
-standard normal and independent of the past, so its variance is the sum of
-the step variances, $\sum_{t=1}^{T} q^{t-1} \sigma^2 / n = \sigma^2 (1 - q^T)$.
-Third, under accumulation the $n$ new points are only a share $1/t$ of the
-$nt$ points behind fit $t$, so the step shrinks to
-$\hat\sigma_{t-1} z_t / (t \sqrt{n})$; with $\hat\sigma_{t-1} \approx \sigma$
-the step variances $\sigma^2 / (n t^2)$ have a finite sum.
+推导分三步。第一，$n$ 个点的最大似然方差被因子 $q$ 偏低，
+$\mathbb{E}[\hat\sigma_t^2 \mid \hat\sigma_{t-1}^2] = q\, \hat\sigma_{t-1}^2$，
+并且这些因子在各代上相乘。第二，均值在每一代走一步随机步，
+$\hat\mu_t = \hat\mu_{t-1} + \hat\sigma_{t-1} z_t / \sqrt{n}$，其中 $z_t$
+为标准正态且与过去独立，因此其方差是各步方差之和，$\sum_{t=1}^{T} q^{t-1} \sigma^2 / n = \sigma^2 (1 - q^T)$。
+第三，在累积下，$n$ 个新点只占拟合 $t$ 背后 $nt$ 个点的份额 $1/t$，因此这一步缩小为
+$\hat\sigma_{t-1} z_t / (t \sqrt{n})$；当 $\hat\sigma_{t-1} \approx \sigma$
+时，步方差 $\sigma^2 / (n t^2)$ 有有限和。
 
-The formulas describe two different fates. Under replacement the fitted
-spread shrinks by 1% per generation for $n = 100$ while the mean wanders, so
-after many generations the model is a narrow distribution around a point
-drawn at random from the original one. Under accumulation the mean stays
-within the error of the first fit, and the spread stays near the truth. The
-simulator below fits by maximum likelihood exactly as described.
+这些公式描述两种不同的命运。在替换下，对 $n = 100$，拟合的散布每一代缩小 1%，而均值四处游荡，因此经过许多代之后，模型是围绕从原始分布随机抽出的一个点的狭窄分布。在累积下，均值停留在第一次拟合的误差之内，散布停留在真相附近。下面的模拟器（simulator）按所述方式用最大似然拟合。
 
 ```{.python .input #synthetic-data-collapse-def}
 %%tab pytorch
@@ -1681,14 +1319,7 @@ def collapse_sim(n, generations, mode='replace', reps=1000, seed=0, mu=0.0,
                 se_sigma2=S.std(1, ddof=1) / math.sqrt(reps))
 ```
 
-We check the closed forms at $n = 100$ over 20 generations and 1,000
-repetitions, and then move to text. The discrete toy takes 200,000 words of
-the web pool and fits a bigram model over the 20,000 most frequent words
-plus a token for all others. Each generation samples a corpus of the same
-size from the fitted model and refits, on that corpus alone (replace) or on
-all corpora so far (accumulate). We track the word types that the fitted
-model can still emit, and what happens to the rarest tenth of the original
-types: how many survive and how much probability they hold.
+我们在 $n = 100$、20 代、1,000 次重复上核验闭式（closed form），然后转向文本。离散玩具取网页池的 200,000 个词，并在 20,000 个最频繁的词加上一个代表所有其他词的词元上拟合一个二元语法（bigram）模型。每一代从拟合模型采样一份同样大小的语料并重新拟合，或只在那份语料上（替换），或在迄今全部语料上（累积）。我们跟踪拟合模型仍能发出的词类型（type），以及原始类型中最稀有的十分之一发生了什么：有多少幸存，它们持有多少概率质量（probability mass）。
 
 ```{.python .input #synthetic-data-collapse}
 %%tab pytorch
@@ -1787,60 +1418,18 @@ d2l.plot(TOY['replace'].generation, [TOY[m].types for m in TOY],
 fig.tight_layout()
 ```
 
-The closed forms hold. After 20 generations of replacement the mean fitted
-variance is 0.80 against $q^{20} = 0.82$, and the variance of the mean is
-0.17 against 0.18, both within two Monte-Carlo standard errors. Under
-accumulation the variance of the mean is 0.0157, below the bound
-$\pi^2/(6n) \approx 0.0164$, and the fitted variance stays at 0.99.
+闭式成立。经过 20 代替换之后，平均拟合方差是 0.80，对照 $q^{20} = 0.82$，均值的方差是 0.17，对照 0.18，二者都在两个蒙特卡洛（Monte Carlo）标准误（standard error）之内。在累积下，均值的方差是 0.0157，低于界 $\pi^2/(6n) \approx 0.0164$，拟合方差停留在 0.99。
 
-The bigram model loses words. Under replacement it can emit 16,001 of its
-20,000 types after one generation, 10,238 after five and 7,655 after ten;
-under accumulation all 20,000 remain. The rarest tenth are 2,000 words that
-occur exactly once, 1% of the 200,000. A word seen once appears in a
-resampled corpus of the same size about once on average, and with
-probability about $e^{-1}$ not at all. A type that is not drawn gets count
-zero, and the refitted model can never emit it again. The survival after one
-generation, 62%, is close to $1 - e^{-1} \approx 0.63$, and after ten
-generations 17% of these words remain. Curiously, their total probability
-does not shrink: it stays near 1%, because the survivors inherit the counts
-of the lost. The tail is lost type by type, not as a falling share.
+二元语法模型丢失词语。在替换下，一代之后它能发出 20,000 个类型中的 16,001 个，五代之后 10,238 个，十代之后 7,655 个；在累积下全部 20,000 个都留下。最稀有的十分之一是恰好出现一次的 2,000 个词，占 200,000 的 1%。一个只见过一次的词，在同样大小的重采样语料中平均大约出现一次，并且以大约 $e^{-1}$ 的概率完全不出现。一个未被抽到的类型得到计数零，重新拟合的模型再也发不出它。一代之后的幸存率 62%，接近 $1 - e^{-1} \approx 0.63$，十代之后这些词中还剩 17%。奇怪的是，它们的总概率并不缩小：它停留在 1% 附近，因为幸存者继承了丢失者的计数。尾巴是按类型丢失的，而不是作为下降的份额。
 
-The toy shows a mechanism under a stated protocol, in which every
-generation learns only from the previous model's output, with no fresh data
-and no filter. Real pipelines keep real data, as accumulation does, and they
-filter what they generate. Gerstgrasser and colleagues (2024) prove for
-linear models that accumulating data keeps the test error bounded however
-many generations pass, and find the same in experiments with language
-models. The collapse is therefore not a forecast for the field. It is a
-forecast for one practice, replacing real data with generated data again
-and again, which nobody should follow.
+玩具在一个陈述清楚的规程下展示一种机制：每一代只从前一个模型的输出学习，没有新鲜数据，也没有过滤器。真实流水线保留真实数据，正如累积所做的那样，并且它们过滤自己生成的东西。Gerstgrasser 及其同事（2024）对线性模型证明，累积数据使测试误差无论经过多少代都保持有界，并在语言模型实验中发现同样的事。因此模型崩塌（model collapse）不是对该领域的预报。它是对一种做法的预报：一次又一次用生成数据替换真实数据，而这是谁也不该遵循的。
 
-## Licences and Disclosure
+## 许可与披露（Licences and Disclosure）
 :label:`subsec_lm_synth_rights`
 
-Who may train on generated text? The question has two halves. A rewrite does
-not shed the licence of its source. Our rewrites of FineWeb-Edu remain
-FineWeb-Edu text under ODC-By and, as the FineWeb-Edu card says, also subject
-to Common Crawl's terms of use. And the generator has terms of its own.
-Qwen3.5-2B is released under Apache-2.0, which places no condition on its
-outputs, so our corpus carries the source's attribution and the generator's
-name. Other licences do set conditions. The Llama 3 licence, for example,
-asks that a model trained with the help of Llama outputs carry "Llama" at
-the start of its name, and the card of Nemotron-CC-v2 warns that models
-trained on it may be subject to the terms of the Qwen and DeepSeek models
-that wrote parts of it. Hosted models add a second document. As
-:numref:`sec_lm_api` found, the licence of the weights can permit training
-on outputs while the terms of the service that ran them forbid it, so both
-are read before an API model writes a single training example. These
-statements describe licences and are not legal advice; the legal status of
-model outputs is unsettled in several jurisdictions.
+谁可以在生成文本上训练？这个问题有两半。一次改写并不甩掉其来源的许可（licence）。我们对 FineWeb-Edu 的改写仍然是 ODC-By 下的 FineWeb-Edu 文本，并且如 FineWeb-Edu 卡片所说，也受 Common Crawl 使用条款约束。生成器也有它自己的条款。Qwen3.5-2B 按 Apache-2.0 发布，该许可对其输出不设条件，因此我们的语料带着来源的署名以及生成器的名字。其他许可确实设条件。例如 Llama 3 许可要求，借助 Llama 输出训练的模型在其名称开头带上 “Llama”，而 Nemotron-CC-v2 的卡片警告，在其上训练的模型可能受写出其中部分内容的 Qwen 与 DeepSeek 模型的条款约束。托管模型还加上第二份文件。如 :numref:`sec_lm_api` 所发现的，权重的许可可以允许在输出上训练，而运行它们的服务的条款却禁止这样做，因此在一个 API 模型写出哪怕一条训练例子之前，二者都要阅读。这些陈述描述许可，并不是法律意见；模型输出的法律地位在若干司法管辖区尚未确定。
 
-The practical rule is to record everything needed to answer the question
-later. The manifest stage `rephrase` holds the generator and its revision,
-the hash of the prompt, the sampling settings and seed, the documents and
-chunks of each split, the flags and the drops with their reasons, and hashes
-of the input and output texts. The dataset card states the synthetic share
-in one line.
+实际规则是记录日后回答该问题所需的一切，以便披露（disclosure）。清单阶段 `rephrase` 持有生成器及其修订、提示的哈希、采样设置与随机种子、每个划分的文档与块、旗标与丢掉及其理由，以及输入与输出文本的哈希。数据集卡片用一行陈述合成份额。
 
 ```{.python .input #synthetic-data-manifest}
 %%tab pytorch
@@ -1880,139 +1469,53 @@ say(f'Contains synthetic text: {share:.0%} of its tokens were written by '
   f'{REPHRASER} from the FineWeb-Edu sources above.')
 ```
 
-Of the archive's tokens, 48% were written by the model, the rewrites of the
-three splits beside their sources. The card carries that number so that
-anyone who trains on the data knows it. The same checks return in
-:numref:`sec_lm_instruction_data`, where a model writes the instructions and
-answers for post-training and generated text becomes the main ingredient
-rather than a supplement. For pretraining one question stays open at our
-scale: whether a stronger rephraser, or a style that adds structure rather
-than polish, turns the null result of arm B on real text into a gain.
+归档的词元中，48% 由模型写出，即三个划分的改写与其来源并列。卡片带着那个数字，好让任何在该数据上训练的人知道它。同样的检查在 :numref:`sec_lm_instruction_data` 中再次出现，那里一个模型为后训练写出指令与回答，生成文本成为主要原料而不是补充。对预训练，在我们的规模上仍有一个问题未决：一个更强的改写器，或一种添加结构而不是润色的风格，能否把实验臂 B 在真实文本上的零结果变成增益。
 
-## Summary
+## 小结
 
-Language models can rewrite existing documents or write new ones from a
-seed, and both kinds of text now enter pretraining at the scale of whole
-crawls. Rewrites have to be checked. Cheap string measures catch lost
-numbers and near-copies. A strict judge model finds the added claims they
-miss, and by its reading about 70% of the rewrites of a
-two-billion-parameter model add one. The two checks see different failures,
-losses and additions. At one temperature, conditioning the prompt on format
-and audience raised distinct 4-grams from about 0.76 to 0.995. At T1 scale
-(8.1M-parameter proxies, $2^{24}$ tokens), rewrites mixed with their own
-source changed nothing measurable on real text, within the 12% that the law
-of repeated data allowed, and helped on rewritten text. Rewrites alone made
-the model better on rewrites and worse on real text, so a claim about
-synthetic data needs both validation sets. Training each generation only on
-the previous model's output loses variance and rare words, and accumulating
-real data prevents it. The rights to generated text follow both its source
-and its generator.
+语言模型可以改写已有文档，或从种子写出新文档，而这两类文本现在都以整份爬取的规模进入预训练。改写必须被检查。便宜的字符串度量抓住丢失的数字与近副本。一个严格的评判模型找出它们漏掉的被添加主张，按它的读法，一个二十亿参数模型的改写中大约 70% 添加了一条。两种检查看到不同的失败：丢失与添加。在一个温度下，把提示按格式与受众条件化，把互异 4 元语法从大约 0.76 提高到 0.995。在 T1 规模（8.1M 参数的代理，$2^{24}$ 个词元），与其自身来源混合的改写在真实文本上没有改变任何可测量的东西，落在重复数据定律所允许的 12% 之内，并在改写文本上有帮助。仅用改写使模型在改写上更好、在真实文本上更差，因此一条关于合成数据的主张需要两个验证集。每一代只在前一个模型的输出上训练会丢失方差与稀有词，而累积真实数据能防止这一点。生成文本的权利既跟随其来源，也跟随其生成器。
 
-## Exercises
+## 练习
 
-1. **Two flagged rewrites.** One rewrite has copy rate 0.95 and number
-   fidelity 1.0; another has copy rate 0.05 and number fidelity 0.5.
-    1. Is either of them good training data? What would you check before
-       deciding?
-    1. Write a rewrite of the opening's chunk that scores copy rate below
-       0.3 and number fidelity 1.0 and is still wrong. Which of this
-       section's checks would catch it?
+1. **两条被打旗标的改写。** 一条改写的复制率为 0.95、数字保真度为 1.0；另一条的复制率为 0.05、数字保真度为 0.5。
+    1. 其中任何一条是好的训练数据吗？在决定之前你会检查什么？
+    1. 写出开篇那个块的一次改写，使其复制率低于 0.3、数字保真度为 1.0，却仍然是错的。本节的哪一项检查会抓住它？
    :exlabel:`ex_lm_synth-flags`
 
-1. [code] **The corpus keeps its promises.** Using only the registered
-   archive, check that no rewrite contains a thinking tag, that every row
-   whose `finish` is `length` or whose length ratio lies outside
-   $[0.5, 1.5]$ is marked as dropped and is absent from the token files, and
-   that the token files decode to the kept texts. Which of these properties
-   would a change of chat template break first?
+1. [code] **语料信守其承诺。** 只用已登记的归档，检查没有任何改写含有思考标记，每一行其 `finish` 为 `length` 或其长度比落在 $[0.5, 1.5]$ 之外的都被标为丢掉并且不出现在词元文件中，以及词元文件解码为留下的文本。这些性质中，哪一项会最先被聊天模板的一次改动破坏？
    :exlabel:`ex_lm_synth-corpus`
 
-1. **The rephrasing budget.** A generator of $N_g$ parameters rewrites a
-   chunk of $L$ tokens into about $L$ tokens, and a student of $N_s$
-   parameters trains on the rewrite.
-    1. Count the forward FLOPs of the generation (the prefill of the prompt
-       and the decoding of the reply, at about $2N_g$ per token each) and the
-       training FLOPs of one pass over the rewrite (about $6N_s$ per token).
-       At which ratio $N_g / N_s$ do the two costs match?
-    1. Evaluate the ratio for this section (Qwen3.5-2B, about 1.9 billion
-       parameters in its language model, and the 8.1-million-parameter
-       proxy) and for a 1.7-billion-parameter generator writing data for a
-       student of 8 billion parameters trained for several epochs.
-    1. Decoding is limited by memory bandwidth, not arithmetic
-       (:numref:`sec_kv-cache`). Does that make FLOPs an underestimate or an
-       overestimate of the generation's cost in GPU time?
+1. **改写预算。** 一个 $N_g$ 参数的生成器把一个 $L$ 个词元的块改写成大约 $L$ 个词元，一个 $N_s$ 参数的学生在该改写上训练。
+    1. 计数生成的前向浮点运算次数（FLOPs）（提示的预填充（prefill）与回复的解码（decode），每个词元大约各 $2N_g$），以及对改写一遍的训练浮点运算次数（每个词元大约 $6N_s$）。在哪个比率 $N_g / N_s$ 下两种代价相等？
+    1. 对本节（Qwen3.5-2B，其语言模型中大约 19 亿参数，以及 8.1M 参数的代理）以及一个为 80 亿参数、训练若干轮的学生写数据的 17 亿参数生成器，评估该比率。
+    1. 解码受内存带宽限制，而不是算术（:numref:`sec_kv-cache`）。这使浮点运算次数成为生成在 GPU 时间上的代价的低估还是高估？
    :exlabel:`ex_lm_synth-budget`
 
-1. **How fast replacement collapses.** In replace mode with $n$ points per
-   generation:
-    1. Show that $\log \hat\sigma_t^2$ is a random walk whose steps have
-       negative mean, and conclude that
-       $P(\hat\sigma_T^2 < \epsilon \sigma^2) \to 1$ as $T \to \infty$ for
-       every $\epsilon > 0$.
-    1. Find the number of generations after which
-       $\mathbb{E}[\hat\sigma_T^2] = \sigma^2/2$ for $n = 100$, and compare
-       it with the median of $\hat\sigma_T^2$ in a simulation (extend
-       `collapse_sim` to return it). Why do the two differ?
-    1. Show that $\operatorname{Var}(\hat\mu_T) \to \sigma^2$. What is the
-       limiting model, and how much does it know about the original
-       distribution?
+1. **替换崩塌有多快。** 在替换模式下，每代 $n$ 个点：
+    1. 证明 $\log \hat\sigma_t^2$ 是一步随机游走，其步长均值为负，并由此得出对每一个 $\epsilon > 0$，当 $T \to \infty$ 时 $P(\hat\sigma_T^2 < \epsilon \sigma^2) \to 1$。
+    1. 对 $n = 100$，找出使 $\mathbb{E}[\hat\sigma_T^2] = \sigma^2/2$ 的代数，并把它与一次模拟中 $\hat\sigma_T^2$ 的中位数比较（扩展 `collapse_sim` 以返回它）。二者为何不同？
+    1. 证明 $\operatorname{Var}(\hat\mu_T) \to \sigma^2$。极限模型是什么，它对原始分布知道多少？
    :exlabel:`ex_lm_synth-collapse-rate`
 
-1. [code] **Temperature and diversity.** Rewrite the 60 live chunks in the
-   encyclopedia style at temperatures 0.3, 0.7 and 1.0. Before running,
-   predict how distinct 4-grams across the rewrites, the near-duplicate rate
-   among them and number fidelity will move. Measure all three. Is there a
-   temperature that raises diversity without lowering fidelity, and how does
-   the gain compare with the prompt conditioning of
-   :numref:`subsec_lm_synth_seeds`?
+1. [code] **温度与多样性。** 在温度 0.3、0.7 与 1.0 下，以百科全书风格改写 60 个现场块。在运行之前，预测改写之间的互异 4 元语法、它们之中的近重复率以及数字保真度将如何移动。测量这三者。是否存在一个温度能提高多样性而不降低保真度，并且该增益与 :numref:`subsec_lm_synth_seeds` 的提示条件化相比如何？
    :exlabel:`ex_lm_synth-temperature`
 
-1. [code] **Omissions.** The judge asks only whether a rewrite adds a claim.
-   Write a second prompt that asks whether the rewrite leaves out a fact of
-   the source, run it on the same 60 pairs, and tabulate it against the
-   number check and against the first verdict. Do omissions or additions
-   explain more of the lost numbers?
+1. [code] **遗漏。** 评判模型只问改写是否添加了一条主张。写第二条提示，询问改写是否漏掉了来源的一条事实，在同样的 60 对上运行它，并把它对照数字检查以及对照第一个结论列表。遗漏还是添加解释了更多丢失的数字？
    :exlabel:`ex_lm_synth-omissions`
 
-1. [code] **A stronger rephraser.** Rewrite S1 with `Qwen/Qwen3.5-4B` instead
-   of Qwen3.5-2B, keeping prompt, sampling and filters. Before running,
-   predict whether the copy rate, the number fidelity and the difference
-   between arms B and A will change. Then measure the fidelity statistics and
-   train arm B on the new rewrites with the three seeds. Compare with the
-   original B by the section's rule and say what a null result would mean
-   here.
+1. [code] **一个更强的改写器。** 用 `Qwen/Qwen3.5-4B` 而不是 Qwen3.5-2B 改写 S1，保持提示、采样与过滤器不变。在运行之前，预测复制率、数字保真度以及实验臂 B 与 A 之间的差别是否会改变。然后测量保真度统计量，并用三个随机种子在新改写上训练实验臂 B。按本节的规则与原来的 B 比较，并说明在这里一个零结果意味着什么。
    :exlabel:`ex_lm_synth-stronger`
 
-1. [code] **Room to gain.** Arm B of this section could gain at most 11.9% in
-   effective tokens over A. Keep the budget of $2^{24}$ tokens, but let A read
-   a source of $U = 2^{19}$ tokens 32 times and B read that source and its
-   rewrites 16 times each.
-    1. Compute both sides of :eqref:`eq_lm_synth_bounds` for this design. How
-       much more room does B have?
-    1. Run A, B and D at this size with three seeds each, and apply
-       the section's rule on both validation sets. Before running, predict
-       which of the differences it will resolve.
-    1. A smaller source read more often also costs A more. Which of the two
-       designs answers the question of the opening better, and why?
+1. [code] **获得增益的余地。** 本节的实验臂 B 相对 A 最多能在有效词元上获得 11.9%。保持 $2^{24}$ 个词元的预算，但让 A 把一个 $U = 2^{19}$ 个词元的来源读 32 遍，让 B 把该来源及其改写各读 16 遍。
+    1. 对该设计计算 :eqref:`eq_lm_synth_bounds` 的两边。B 多出多少余地？
+    1. 在这一大小上用三个随机种子各运行 A、B 与 D，并在两个验证集上应用本节的规则。在运行之前，预测它将分辨哪些差别。
+    1. 一个更小、读得更勤的来源也让 A 付出更多。两种设计中哪一种更好地回答开篇的问题，为什么？
    :exlabel:`ex_lm_synth-room`
 
-1. [code] **Warmup and seed spread.** The arms warm up over 10% of their
-   steps; the proxies of :numref:`sec_lm_data_mixtures` warm up over 2%.
-   Train arm A with both warmups at the same peak learning rate, three seeds
-   each, and compare the standard deviation of the final real-validation
-   bits per byte. Plot the training losses of the first 40 steps. Where does
-   the difference come from, and how small a difference between two arms
-   could the section's rule resolve under each warmup?
+1. [code] **预热与随机种子散布。** 这些实验臂在其步数的 10% 上预热；:numref:`sec_lm_data_mixtures` 的代理在 2% 上预热。在同一峰值学习率下用两种预热训练实验臂 A，各三个随机种子，并比较最终真实验证每字节比特的标准差。画出前 40 步的训练损失。差别从何而来，在每一种预热下，本节的规则能够分辨两个实验臂之间多小的差别？
    :exlabel:`ex_lm_synth-warmup`
 
-1. [code] **Fresh data against collapse.** Extend `collapse_sim` so that a
-   fraction $\phi$ of the $n$ points of each generation is drawn from the
-   true distribution and the rest from the previous fit, in replace mode.
-   Find the smallest $\phi$ for which $\mathbb{E}[\hat\sigma_T^2]$ stays
-   above $0.9\,\sigma^2$ for all $T$, first by simulation and then from the
-   recursion for the expected variance. Do the same for the bigram toy, and
-   find the fraction at which the rarest tenth of the types stops
-   disappearing. Are the two fractions alike, and should they be?
+1. [code] **新鲜数据对抗崩塌。** 扩展 `collapse_sim`，使每一代 $n$ 个点中有份额 $\phi$ 从真实分布抽出，其余从前一次拟合抽出，处于替换模式。找出使 $\mathbb{E}[\hat\sigma_T^2]$ 对所有 $T$ 都保持在 $0.9\,\sigma^2$ 以上的最小 $\phi$，先用模拟，再从期望方差的递归求出。对二元语法玩具做同样的事，并找出最稀有十分之一的类型停止消失的份额。这两个份额是否相近，它们应当相近吗？
    :exlabel:`ex_lm_synth-fresh`
 
 <!-- slides -->
@@ -2021,274 +1524,253 @@ and its generator.
 ::: {.cover}
 [Dive into Deep Learning · §20.5]{.kicker}
 
-Synthetic and Rephrased Data<br>**rewriting · checking · generating from seeds · equal budgets · collapse · licences**
+合成与改写数据（Synthetic and Rephrased Data）<br>**改写 · 检查 · 从种子生成 · 同等预算 · 崩塌 · 许可**
 :::
 :::
 
-::: {.slide title="A 2B Model Rewrites a Page in Seconds. Train on a Million?"}
-[The problem]{.kicker}
+::: {.slide title="一个 20 亿参数的模型几秒就能改写一页。要在一百万页上训练吗？（A 2B Model Rewrites a Page in Seconds. Train on a Million?）"}
+[问题]{.kicker}
 
-| source (FineWeb-Edu) | rewrite (Qwen3.5-2B) |
+| 来源（FineWeb-Edu） | 改写（Qwen3.5-2B） |
 |---|---|
 | ... approximately 30 minutes before and after meals ... | ... approximately thirty minutes before and after each meal ... |
 | Relief of oral pain was reported in 48 of the 50 patients. | Reports of relief of oral pain were recorded in 48 out of the 50 patients. |
 
-- Every fact kept, yet number fidelity 0.67: "30" became "thirty".
-- Nine samples of the same prompt: fewer than half of their 4-grams distinct.
+- 每一条事实都保留了，然而数字保真度为 0.67：“30” 变成了 “thirty”。
+- 同一条提示的九个样本：它们的 4 元语法中互异的不到一半。
 
 ::: {.d2l-note .warn}
-Fluent is not faithful, and many samples are not many documents.
+流畅不等于忠实，许多样本也不等于许多文档。
 :::
 :::
 
-::: {.slide title="By the End of This Deck You Can"}
-[Goals]{.kicker}
+::: {.slide title="学完本幻灯片你将能够（By the End of This Deck You Can）"}
+[目标]{.kicker}
 
-- build a rephrasing pipeline: chunk, prompt, generate, filter;
-- check rewrites cheaply (copy rate, numbers, length) and with a judge;
-- compare training data at equal tokens and bound the gain in advance;
-- derive model collapse in a Gaussian refit;
-- say who may train on generated text.
+- 构建一条改写流水线：分块、提示、生成、过滤；
+- 便宜地检查改写（复制率、数字、长度），并用评判模型检查；
+- 在同等词元下比较训练数据，并事先给增益定界；
+- 在高斯重新拟合中推导模型崩塌（model collapse）；
+- 说出谁可以在生成文本上训练。
 
-**Running example:** FineWeb-Edu chunks (S1, S2: $2^{21}$ tokens each),
-Qwen3.5-2B as rephraser, 8.1M-parameter proxies trained on $2^{24}$ tokens.
+**贯穿示例：** FineWeb-Edu 块（S1、S2：各 $2^{21}$ 个词元），Qwen3.5-2B 作为改写器，在 $2^{24}$ 个词元上训练的 8.1M 参数代理。
 :::
 
-::: {.slide title="Synthesis Comes After Mixing and Before Cutting"}
-[Where this fits]{.kicker}
+::: {.slide title="合成发生在混合之后、切分之前（Synthesis Comes After Mixing and Before Cutting）"}
+[本节位置]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-| step | section |
+| 步骤 | 节 |
 |---|---|
-| get text | Document Extraction from Web Crawls |
-| choose text | Quality Filtering |
-| | Deduplication and Decontamination |
-| mix text | Data Mixtures |
-| | **Synthetic and Rephrased Data** |
-| cut text | Tokenizers at Scale |
+| 取得文本 | 从网页爬取中抽取文档 |
+| 选择文本 | 质量过滤 |
+| | 去重与去污染 |
+| 混合文本 | 数据混合 |
+| | **合成与改写数据** |
+| 切分文本 | 大规模分词器 |
 :::
 
 ::: {.col .narrow}
-- **Here:** generated and rewritten documents as pretraining data.
-- **Skips:** post-training data written by models.
+- **此处：** 生成与改写的文档作为预训练数据。
+- **跳过：** 由模型写出的后训练数据。
 :::
 :::
 :::
 
-::: {.slide title="A Rewrite Changes the Form; a Generation Can Change the Content"}
-[Four kinds]{.kicker}
+::: {.slide title="改写改变形式；生成可以改变内容（A Rewrite Changes the Form; a Generation Can Change the Content）"}
+[四种]{.kicker}
 
-| kind | adds | example |
+| 种类 | 添加 | 例子 |
 |---|---|---|
-| generate from a seed | new content, from the generator's memory | Cosmopedia, phi-1 |
-| rewrite a document | form, not facts | WRAP, Nemotron-CC, FinePhrase |
-| demonstrations | instruction following | post-training sets |
-| labels | a signal to train on | educational scores |
+| 从种子生成 | 新内容，来自生成器的记忆 | Cosmopedia、phi-1 |
+| 改写一份文档 | 形式，不是事实 | WRAP、Nemotron-CC、FinePhrase |
+| 示范 | 遵循指令 | 后训练集 |
+| 标签 | 可供训练的信号 | 教育得分 |
 
 ::: {.d2l-note}
-Judge generated data by its effect on held-out data at equal cost, never by
-fluency.
+按生成数据在同等代价下对留出数据的效果来评判，绝不要按流畅来评判。
 :::
 :::
 
-::: {.slide title="Rephrasing Has Reached the Scale of Whole Crawls"}
-[Rephrased corpora]{.kicker}
+::: {.slide title="改写已经达到整份爬取的规模（Rephrasing Has Reached the Scale of Whole Crawls）"}
+[改写语料]{.kicker}
 
-| corpus | generator | generated tokens | licence |
+| 语料 | 生成器 | 生成词元 | 许可 |
 |---|---|---|---|
-| Nemotron-CC-v2 (rewrites, QA) | Mistral-NeMo-12B, Qwen3-30B-A3B | about 2.5T | NVIDIA Data Agreement |
-| FinePhrase (rewrites of FineWeb-Edu) | SmolLM2-1.7B-Instruct | 486B | ODC-By |
-| Cosmopedia (from seeds) | Mixtral-8x7B-Instruct | 25B | Apache-2.0 |
+| Nemotron-CC-v2（改写、问答） | Mistral-NeMo-12B、Qwen3-30B-A3B | 大约 2.5T | NVIDIA Data Agreement |
+| FinePhrase（FineWeb-Edu 的改写） | SmolLM2-1.7B-Instruct | 486B | ODC-By |
+| Cosmopedia（从种子） | Mixtral-8x7B-Instruct | 25B | Apache-2.0 |
 
-- WRAP: about 3× faster pretraining on C4; perplexity over 10% lower at equal compute.
-- FinePhrase: generators above about 1B parameters add nothing.
+- WRAP：在 C4 上预训练大约快 3 倍；同等算力下困惑度低 10% 以上。
+- FinePhrase：大于大约 10 亿参数的生成器并不带来额外收益。
 :::
 
-::: {.slide title="Four Steps, Two Drop Rules, Two Flags"}
-[The pipeline]{.kicker}
+::: {.slide title="四步、两条丢掉规则、两个旗标（Four Steps, Two Drop Rules, Two Flags）"}
+[流水线]{.kicker}
 
-chunk (≤ 400 tokens, at sentence ends) → prompt → generate → filter
+分块（≤ 400 个词元，在句子结束处）→ 提示 → 生成 → 过滤
 
-| rule | effect |
+| 规则 | 效果 |
 |---|---|
-| reply ran out of tokens | dropped |
-| length ratio outside $[0.5, 1.5]$ | dropped |
-| copy rate > 0.8 (5-gram Jaccard) | flagged, kept |
-| a digit string lost | flagged, kept |
+| 回复词元用尽 | 丢掉 |
+| 长度比在 $[0.5, 1.5]$ 之外 | 丢掉 |
+| 复制率 > 0.8（5 元语法 Jaccard） | 打旗标，留下 |
+| 丢失一个数字串 | 打旗标，留下 |
 
 ::: {.d2l-note}
-Prompt: "Preserve every fact, name and number; add nothing." Chat template
-with thinking off; any `<think>` in a reply fails an assertion.
+提示：“Preserve every fact, name and number; add nothing.” 聊天模板关闭思考；回复中任何 `<think>` 都会使断言失败。
 :::
 :::
 
-::: {.slide title="Style Sets the Length: Conversations Run Out of Tokens"}
-[Live rewrites, 60 chunks per style, one sampled run]{.kicker}
+::: {.slide title="风格决定长度：对话会用尽词元（Style Sets the Length: Conversations Run Out of Tokens）"}
+[现场改写，每种风格 60 个块，一次抽样运行]{.kicker}
 
-| | encyclopedia | questions and answers |
+| | 百科全书 | 问答 |
 |---|---|---|
-| kept | 59 | 34 |
-| ran out of 512 tokens | 0 | 16 |
-| length ratio outside range | 1 | 10 |
-| every number kept | 63% | 50% |
-| mean copy rate | 0.53 | 0.47 |
+| 留下 | 59 | 34 |
+| 用尽 512 个词元 | 0 | 16 |
+| 长度比超出范围 | 1 | 10 |
+| 每个数字都保留 | 63% | 50% |
+| 平均复制率 | 0.53 | 0.47 |
 
-Live counts move by a few on other hardware. Registered corpus, 14,305
-chunks: 13,809 kept, about 70% keep every number, 9% fewer tokens for the
-same characters.
+现场计数在其他硬件上会移动几个。登记语料，14,305 个块：留下 13,809，大约 70% 保留每一个数字，同样字符少大约 9% 的词元。
 :::
 
-::: {.slide title="Check: Which of These Rewrites Is Good Data?"}
-[Check]{.kicker}
+::: {.slide title="检查：这些改写中哪一条是好数据？（Check: Which of These Rewrites Is Good Data?）"}
+[检查]{.kicker}
 
-Rewrite 1: copy rate 0.95, number fidelity 1.0.<br>
-Rewrite 2: copy rate 0.05, number fidelity 0.5.
+改写 1：复制率 0.95，数字保真度 1.0。<br>
+改写 2：复制率 0.05，数字保真度 0.5。
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answer.** Neither, as far as the numbers say. The first is nearly a copy
-and adds nothing; the second shares no phrasing and lost half its numbers,
-or only rewrote them as words. The flags raise questions; reading answers
-them.
+**答案。** 就这些数字所能说明的而言，都不是。第一条几乎是一份副本，什么也没添加；第二条不共享措辞，并且丢失了一半数字，或者只是把它们改写成了文字。旗标提出问题；阅读回答它们。
 :::
 :::
 :::
 
-::: {.slide title="A Strict 27B Judge Finds an Added Claim in 70% of Rewrites"}
-[The judge]{.kicker}
+::: {.slide title="一个严格的 270 亿参数评判模型在 70% 的改写中发现被添加的主张（A Strict 27B Judge Finds an Added Claim in 70% of Rewrites）"}
+[评判模型]{.kicker}
 
-Qwen3.8-27B (4-bit), thinking on, no thinking budget, 12,000 new tokens;
-median reply about 2,800 tokens; 56 verdicts of 60.
+Qwen3.8-27B（4 比特），开启思考，没有思考预算，12,000 个新词元；中位回复大约 2,800 个词元；60 条中有 56 条结论。
 
-| | number lost | every number kept |
+| | 丢失数字 | 每个数字都保留 |
 |---|---|---|
-| judge: adds a claim | 14 | 25 |
-| judge: no added claim | 3 | 14 |
+| 评判模型：添加了主张 | 14 | 25 |
+| 评判模型：没有添加主张 | 3 | 14 |
 
-39 of 56 add a claim (95% interval 57% to 80%); agreement with the number
-check: 50%.
+56 条中有 39 条添加了主张（95% 区间 57% 到 80%）；与数字检查的一致率：50%。
 
 ::: {.d2l-note}
-The number check sees losses, the judge sees additions. Run both. No
-person has checked the verdicts: 70% is one strict reader's rate.
+数字检查看到丢失，评判模型看到添加。二者都运行。没有人核验过结论：70% 是一位严格读者的比率。
 :::
 :::
 
-::: {.slide title="At One Temperature, Format and Audience Raise Diversity"}
-[Generating from seeds]{.kicker}
+::: {.slide title="在一个温度下，格式与受众提高多样性（At One Temperature, Format and Audience Raise Diversity）"}
+[从种子生成]{.kicker}
 
-Nine outputs from one seed, temperature 0.7, each cut to 70 words:
+从一个种子得到九个输出，温度 0.7，各截到 70 个词：
 
-| prompt | distinct 4-grams | mean 5-gram Jaccard |
+| 提示 | 互异 4 元语法 | 平均 5 元语法 Jaccard |
 |---|---|---|
-| rewrite, same prompt | 0.44 | 0.19 |
-| "write about the topic" | 0.76 | 0.05 |
-| 3 formats × 3 audiences | 0.995 | 0.00 |
+| 改写，同一条提示 | 0.44 | 0.19 |
+| “write about the topic” | 0.76 | 0.05 |
+| 3 种格式 × 3 类受众 | 0.995 | 0.00 |
 
 ::: {.d2l-note .warn}
-Diversity of form, not of truth: the children's version moved the pain from
-the mouth to the stomach.
+形式的多样性，不是真相的多样性：儿童版本把疼痛从口腔移到了胃。
 :::
 :::
 
-::: {.slide title="Five Arms Fill the Same 2²⁴ Tokens Differently"}
-[Equal budgets]{.kicker}
+::: {.slide title="五个实验臂以不同方式填满同样的 2²⁴ 个词元（Five Arms Fill the Same 2²⁴ Tokens Differently）"}
+[同等预算]{.kicker}
 
-| arm | data | epochs |
+| 实验臂 | 数据 | 轮 |
 |---|---|---|
-| A | real S1 | 8 |
-| B | S1 + rewrites of S1 | 4 + 4.4 |
-| C | rewrites of S1 | 8.7 |
-| D | fresh real text | 1 |
-| E | S1 + rewrites of S2 | 4 + 4.4 |
+| A | 真实 S1 | 8 |
+| B | S1 + S1 的改写 | 4 + 4.4 |
+| C | S1 的改写 | 8.7 |
+| D | 新鲜真实文本 | 1 |
+| E | S1 + S2 的改写 | 4 + 4.4 |
 
-Three data-order seeds per arm; bits per byte on real and on rephrased
-validation text.
+每个实验臂三个数据顺序随机种子；在真实与改写验证文本上的每字节比特。
 :::
 
-::: {.slide title="The Repeated-Data Law Caps B's Gain at 12.5%"}
-[Bound before running]{.kicker}
+::: {.slide title="重复数据定律把 B 的增益封顶在 12.5%（The Repeated-Data Law Caps B's Gain at 12.5%）"}
+[运行之前定界]{.kicker}
 
-Effective tokens of $U$ unique tokens read $E$ times:
+$U$ 个互异词元读 $E$ 遍的有效词元：
 
 $$D'(U, E) = U + U R^* \bigl(1 - e^{-(E-1)/R^*}\bigr), \quad R^* \approx 15.4$$
 
 $$D'(U, 8) \le D'_B \le D'(2U, 4)$$
 
-- Lower: rewrites teach nothing new. Upper: rewrites as good as fresh text.
-- $6.62\,U \le D'_B \le 7.45\,U$; with the measured rewrite size, 11.9%.
+- 下界：改写什么新东西也没教。上界：改写与新鲜文本一样好。
+- $6.62\,U \le D'_B \le 7.45\,U$；用实测改写大小，11.9%。
 :::
 
-::: {.slide title="Check: What Should Arm B Gain over A?"}
-[Check]{.kicker}
+::: {.slide title="检查：实验臂 B 相对 A 应当获得什么？（Check: What Should Arm B Gain over A?）"}
+[检查]{.kicker}
 
-Fresh text (D) holds about 21% more effective tokens than A and is lower by
-about 0.03 bits per byte. Seed noise: $2\sigma \approx 0.014$. What do you
-expect for B?
+新鲜文本（D）持有的有效词元比 A 大约多 21%，并且低大约每字节比特 0.03。随机种子噪声：$2\sigma \approx 0.014$。你对 B 预期什么？
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answer.** At most a little over half of D's gain, near the edge of what
-three seeds resolve; a null result is likely. Measured: $+0.002$, seeds
-disagree on the sign.
+**答案。** 最多略多于 D 的增益的一半，接近三个随机种子所能分辨的边缘；零结果是可能的。测得：$+0.002$，随机种子对符号意见不一。
 :::
 :::
 :::
 
-::: {.slide title="Rewrites Alone Win on Rewrites and Lose on the Web"}
-[Results at T1 scale: 8.1M parameters, 2²⁴ tokens]{.kicker}
+::: {.slide title="仅用改写在改写上赢、在网页上输（Rewrites Alone Win on Rewrites and Lose on the Web）"}
+[T1 规模的结果：8.1M 参数，2²⁴ 个词元]{.kicker}
 
-Bits per byte; arm A, then each arm's difference from A:
+每字节比特；先是实验臂 A，然后是每个实验臂相对 A 的差：
 
-| arm | real validation | rephrased validation |
+| 实验臂 | 真实验证 | 改写验证 |
 |---|---|---|
-| A real S1, repeated | 1.92 | 1.80 |
-| B + rewrites of S1 | 0.00 | −0.05 |
-| C rewrites only | **+0.07** | **−0.06** |
-| D fresh real text | −0.03 | −0.03 |
-| E + rewrites of S2 | −0.01 | −0.05 |
+| A 真实 S1，重复 | 1.92 | 1.80 |
+| B + S1 的改写 | 0.00 | −0.05 |
+| C 仅改写 | **+0.07** | **−0.06** |
+| D 新鲜真实文本 | −0.03 | −0.03 |
+| E + S2 的改写 | −0.01 | −0.05 |
 
-Resolved: $2\sigma \approx 0.014$, all three seeds one sign. B − A and
-E − B: no difference detected. B − C on real: −0.06.
+已分辨：$2\sigma \approx 0.014$，三个随机种子同一符号。B − A 与 E − B：未检测到差别。B − C 在真实上：−0.06。
 :::
 
-::: {.slide title="Training on a Generator's Output Shifts the Distribution"}
-[Reading the result]{.kicker}
+::: {.slide title="在生成器的输出上训练会移动分布（Training on a Generator's Output Shifts the Distribution）"}
+[解读结果]{.kicker}
 
-- A model that read the rephraser's style finds that style easy.
-- Evaluating only on rewrites would make C the best arm.
-- B gains on rewritten text (−0.05) and nothing on real text; WRAP, too,
-  measured its gain on text other than its source.
-- That is the pattern WRAP's "style matches the evaluation" predicts.
+- 一个读过改写器风格的模型觉得那种风格容易。
+- 只在改写上评估会使 C 成为最好的实验臂。
+- B 在改写文本上获得增益（−0.05），在真实文本上什么也没有；WRAP 同样是在不同于其来源的文本上测量其增益。
+- 那正是 WRAP 的“风格匹配评估”所预测的模式。
 
 ::: {.d2l-note}
-Report: equal tokens, both validation sets, a noise threshold fixed in
-advance, a bound computed before the runs.
+报告：同等词元、两个验证集、事先固定的噪声阈值、在运行之前算好的界。
 :::
 :::
 
-::: {.slide title="Replacing Data with Samples Shrinks the Variance Geometrically"}
-[Gaussian refit]{.kicker}
+::: {.slide title="用样本替换数据使方差按几何级数缩小（Replacing Data with Samples Shrinks the Variance Geometrically）"}
+[高斯重新拟合]{.kicker}
 
-Fit $t$ draws $n$ points from fit $t-1$; maximum likelihood; $q = (n-1)/n$.
+拟合 $t$ 从拟合 $t-1$ 抽取 $n$ 个点；最大似然；$q = (n-1)/n$。
 
-| | replace | accumulate |
+| | 替换 | 累积 |
 |---|---|---|
 | $\mathbb{E}[\hat\sigma_T^2]$ | $q^T\sigma^2$ | $\approx \sigma^2$ |
 | $\operatorname{Var}(\hat\mu_T)$ | $\sigma^2(1 - q^T)$ | $< \frac{\pi^2}{6}\frac{\sigma^2}{n}$ |
-| $n = 100$, $T = 20$, simulated | 0.80 and 0.17 | 0.99 and 0.0157 |
+| $n = 100$，$T = 20$，模拟 | 0.80 与 0.17 | 0.99 与 0.0157 |
 
 ::: {.d2l-note}
-Replace: a narrow distribution around a random point. Accumulate: the
-mean's steps shrink as $1/t$.
+替换：围绕一个随机点的狭窄分布。累积：均值的步长按 $1/t$ 缩小。
 :::
 :::
 
-::: {.slide title="A Bigram Model Loses Its Rare Words Type by Type"}
-[Discrete toy: 200,000 words, 20,000 types]{.kicker}
+::: {.slide title="二元语法模型按类型丢失其稀有词（A Bigram Model Loses Its Rare Words Type by Type）"}
+[离散玩具：200,000 个词，20,000 个类型]{.kicker}
 
-| generation | types (replace) | rarest 10% alive | their mass | types (accumulate) |
+| 代 | 类型（替换） | 最稀有 10% 仍存活 | 它们的质量 | 类型（累积） |
 |---|---|---|---|---|
 | 0 | 20,000 | 100% | 1.0% | 20,000 |
 | 1 | 16,001 | 62% | 1.0% | 20,000 |
@@ -2296,48 +1778,41 @@ mean's steps shrink as $1/t$.
 | 10 | 7,655 | 17% | 1.1% | 20,000 |
 
 ::: {.d2l-note}
-The rarest words occur once; a singleton misses a resample with probability
-about $e^{-1}$, and a type with count 0 never returns.
+最稀有的词只出现一次；一个单例以大约 $e^{-1}$ 的概率错过一次重采样，计数为 0 的类型永不返回。
 :::
 :::
 
-::: {.slide title="Check: How Many Generations Halve the Variance?"}
-[Check]{.kicker}
+::: {.slide title="检查：多少代使方差减半？（Check: How Many Generations Halve the Variance?）"}
+[检查]{.kicker}
 
-Replace mode, $n = 100$. After how many generations is
-$\mathbb{E}[\hat\sigma_T^2] = \sigma^2/2$?
+替换模式，$n = 100$。经过多少代之后 $\mathbb{E}[\hat\sigma_T^2] = \sigma^2/2$？
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answer.** $q^T = 1/2$, so $T = \ln 2 / \ln(100/99) \approx 69$. Slow per
-step, certain in the end: $\hat\sigma_T^2 \to 0$ almost surely.
+**答案。** $q^T = 1/2$，因此 $T = \ln 2 / \ln(100/99) \approx 69$。每一步很慢，最终却是确定的：$\hat\sigma_T^2 \to 0$ 几乎必然。
 :::
 :::
 :::
 
-::: {.slide title="Rights Follow Both the Source and the Generator"}
-[Licences and disclosure]{.kicker}
+::: {.slide title="权利既跟随来源，也跟随生成器（Rights Follow Both the Source and the Generator）"}
+[许可与披露]{.kicker}
 
-- Source: a rewrite keeps the source's licence (FineWeb-Edu: ODC-By, plus
-  Common Crawl's terms).
-- Generator: Qwen3.5 is Apache-2.0; Llama 3's licence asks for "Llama" in
-  the name of a model trained with its outputs.
-- Hosted models: read the weights' licence and the service's terms.
-- Record generator, revision, prompt hash, seed, drops; state the synthetic
-  share (here 48%).
+- 来源：改写保留来源的许可（FineWeb-Edu：ODC-By，加上 Common Crawl 的条款）。
+- 生成器：Qwen3.5 是 Apache-2.0；Llama 3 的许可要求借助其输出训练的模型名称中带有 “Llama”。
+- 托管模型：阅读权重的许可与服务的条款。
+- 记录生成器、修订、提示哈希、随机种子、丢掉；陈述合成份额（此处 48%）。
 
-Descriptive, not legal advice.
+描述性说明，不是法律意见。
 :::
 
-::: {.slide title="Recap"}
-[Recap]{.kicker}
+::: {.slide title="回顾（Recap）"}
+[回顾]{.kicker}
 
-- Cheap checks: 70% of rewrites keep every number; "thirty" counts as lost.
-- A strict 27B judge: 70% of rewrites add a claim; agreement with numbers 50%.
-- Prompt conditioning at one temperature: distinct 4-grams 0.76 → 0.995.
-- At T1 scale: B = A within noise (bound 12.5%); C loses 0.07 on real, wins
-  0.06 on rewrites.
-- Replace collapses ($q^T$), accumulate stays bounded; rare words go first.
+- 便宜的检查：70% 的改写保留每一个数字；“thirty” 被算作丢失。
+- 一个严格的 270 亿参数评判模型：70% 的改写添加一条主张；与数字的一致率 50%。
+- 一个温度下的提示条件化：互异 4 元语法 0.76 → 0.995。
+- 在 T1 规模：B = A 落在噪声之内（界 12.5%）；C 在真实上差 0.07，在改写上赢 0.06。
+- 替换会崩塌（$q^T$），累积保持有界；稀有词最先消失。
 
-**Next:** cutting text into tokens at scale.
+**下一步：** 大规模把文本切成词元。
 :::

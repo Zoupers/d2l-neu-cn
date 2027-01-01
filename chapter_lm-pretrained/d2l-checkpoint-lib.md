@@ -1,29 +1,29 @@
 # 已发布检查点：Hub 文件与采样器脚手架（仅构建，不列入目录）（A Released Checkpoint: Hub Files and Sampler Plumbing (build-only, unlisted)）
 
 <!--
-本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为
-笔记本（notebook）来渲染或执行。`make lib`（`tools/build_lib.py`）
-只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由
-`LIB_ONLY_FILES` 把它排除在外（追加在编号章节之后，而不是更早：
-导入时没有任何东西用到这些符号）。它保存
-:numref:`sec_lm_d2l_checkpoint` 使用、但并不展示的库代码：
+This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
+rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
+scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
+`LIB_ONLY_FILES` (appended after the numbered chapters, not early: nothing
+uses these symbols at import time). It holds the library code that
+:numref:`sec_lm_d2l_checkpoint` uses and does not show:
 
-- `_qwen3_files`，`load_qwen3` 背后的 Hub 下载（配置、
-  生成配置、单个文件或索引中的分片）；
-- `generate` 的参数脚手架：`_lm_stopping`（`max_new_tokens`、
-  结束词元（token）与停止字符串的默认值）、`_lm_prompt_ids`
-  （聊天模板或 BOS，然后是词元编号）、`_lm_generators`（每次调用或每个提示（prompt）
-  一条随机流）、`_lm_bos_ids` 与 `_lm_unwrap`（位于
-  `torch.compile` 或 PEFT 包装器内部的模型（model）；也被
-  :numref:`sec_lm_scoring` 与 :numref:`sec_lm_eval_suites` 使用）；
-- 作业 A1 的 fp64 logit 参考的注册表条目
-  （`lm-qwen3-0p6b-logit-ref-v1`），本书没有任何笔记本读取它。
+- `_qwen3_files`, the Hub download behind `load_qwen3` (configuration,
+  generation configuration, one file or the shards of an index);
+- the argument plumbing of `generate`: `_lm_stopping` (defaults of
+  `max_new_tokens`, the end tokens and the stop strings), `_lm_prompt_ids`
+  (chat template or BOS, then token ids), `_lm_generators` (one random
+  stream per call or per prompt), `_lm_bos_ids` and `_lm_unwrap` (the model
+  inside a `torch.compile` or PEFT wrapper; also used by
+  :numref:`sec_lm_scoring` and :numref:`sec_lm_eval_suites`);
+- the registry entry of the fp64 logit reference of assignment A1
+  (`lm-qwen3-0p6b-logit-ref-v1`), which no notebook of the book reads.
 
-每个代码块都标有 `%%tab pytorch`，并在函数内部导入第三方模块
-（`huggingface_hub`）。
+Every block is tagged `%%tab pytorch` and imports third-party modules
+(`huggingface_hub`) inside its functions.
 -->
 
-<!-- 不渲染；它设置文档字符串的 “Defined in” 后缀。 -->
+<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
 :label:`sec_lm_d2l_checkpoint`
 
 ```{.python .input #d2l-checkpoint-lib-data-hub}

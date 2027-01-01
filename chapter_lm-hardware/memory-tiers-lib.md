@@ -1,10 +1,25 @@
 # 内存与存储的层：库内部（仅构建，不列入目录）（Memory and Storage Tiers: Library Internals (build-only, unlisted)）
 
 <!--
-本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib`（`tools/build_lib.py`）只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外（接在编号章之后，接在 `accelerator-design-lib.md` 之后，这些条目填满后者的空登记表）。它装着 :numref:`sec_lm_memory_tiers` 用一句话解释却不展示的库代码（docs/code-guide.md 7.1）：本节的登记表项，每项一句（层表、这台机器的存储扫描和活动日志 C-T3）、它的再生成作业和活动配置；`HW_OFFLOAD_CONFIG` 和其他扫描配置；机器事实（主机内存、GPU 数目、PCIe 链路状态、主机桥）；页面调用背后的扫描（主机链路、四张卡同时、主机 DRAM、fio、对象存储、CPU 优化器）、卸载的运行、分片读取；暂存文件处理和磁盘检查；拟合和显示；驱动 `regen_storage`。代码块标了 `%%tab pytorch`。
+This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
+rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
+scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
+`LIB_ONLY_FILES` (appended after the numbered chapters, after
+`accelerator-design-lib.md`, whose empty registries these entries fill). It
+holds the library code of :numref:`sec_lm_memory_tiers` that the section
+explains in a sentence but does not show (docs/code-guide.md 7.1): the
+section's registry entries, one statement each (the tier table, the box's
+storage sweeps and the campaign log C-T3), its regeneration job and the
+campaign configuration; `HW_OFFLOAD_CONFIG` and the other sweep
+configurations; the machine facts (host memory, GPU count, PCIe link state,
+host bridges); the sweeps behind the page's calls (host links, the four
+cards at once, host DRAM, fio, the object store, the CPU optimizer), the
+offloaded run, the shard read; scratch-file handling and the disk check;
+fits and displays; the driver `regen_storage`. Blocks are tagged
+`%%tab pytorch`.
 -->
 
-<!-- 不渲染；它设定文档字符串（docstring）的 “Defined in” 后缀。 -->
+<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
 :label:`sec_lm_memory_tiers`
 
 ## 登记表（Registries）

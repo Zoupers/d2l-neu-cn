@@ -1,15 +1,20 @@
 # 预算：库内部（仅构建，不列入目录）（Budgets: Library Internals (build-only, unlisted)）
 
 <!--
-本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib` 只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外。
-它收录 :numref:`sec_lm_budgets`
-各用一句话解释、但不展示的库代码
-（docs/code-guide.md 7.1）：21.6 的已提交结果及其重新生成
-作业、阶梯（ladder）的点（或在阶梯战役待定时带标签的模拟阶梯）、从一次运行的日志（log）读出的训练速率，以及
-`d2l.decode_rates` 背后的解码速率测量装置（连同批量 1 的一步的解剖：复制带宽、每个计算核（kernel）的固定成本、计算核清点、编译后的一步，以及一个专用解码器（decoder））。
+This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is
+never rendered or executed as a notebook: `make lib` only scans it for
+`#@save` blocks, and `gen_notebooks.py` excludes it via `LIB_ONLY_FILES`.
+It holds the library code of :numref:`sec_lm_budgets`
+that the section explains in a sentence but does not show
+(docs/code-guide.md 7.1): 21.6's committed result and its regeneration
+job, the ladder's points (or the labelled simulated ladder while the
+ladder campaign is pending), the training rate read from a run's log, and
+the decode-rate harness behind `d2l.decode_rates` (with the anatomy of a
+batch-1 step: copy bandwidth, per-kernel fixed cost, kernel census, the
+compiled step and a dedicated decoder).
 -->
 
-<!-- 不渲染；它设定文档字符串（docstring）的 "Defined in" 后缀。 -->
+<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
 :label:`sec_lm_budgets`
 
 ## 登记表（Registries）

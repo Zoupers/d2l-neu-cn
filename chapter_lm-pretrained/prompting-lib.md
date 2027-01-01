@@ -1,29 +1,33 @@
 # 提示：标签词元与任务数据（仅构建，不列入目录）（Prompting: Label Tokens and Task Data (build-only, unlisted)）
 
 <!--
-本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为
-笔记本（notebook）来渲染或执行。`make lib`（`tools/build_lib.py`）
-只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由
-`LIB_ONLY_FILES` 把它排除在外（追加在编号章节之后，而不是更早：
-导入时没有任何东西用到这些符号）。它保存
-:numref:`sec_lm_prompting` 使用并用一句话解释、但并不展示的库代码：
+This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
+rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
+scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
+`LIB_ONLY_FILES` (appended after the numbered chapters, not early: nothing
+uses these symbols at import time). It holds the library code that
+:numref:`sec_lm_prompting` uses and explains in a sentence but does not
+show:
 
-- `label_token_ids`（每个标签（label）词在提示（prompt）之后的第一个词元（token），
-  以及三项检查：提示末尾与某个词合并、两个词共享同一个
-  首词元、某个词由多个词元组成）及其分隔规则
-  `_label_sep`（一个空格；在空白之后或紧挨宽字符时不加）；
-- `label_logprobs` 中本节 1.7B 模型（model）从不走到的两个分支：
-  `_label_output_layer`（标签 logit 能否从输出层的行读出）以及
-  `_label_logprobs_logits`（带软上限的 Transformers 头，或一个 d2l GPT，
-  后者不接受注意力掩码（attention mask））；
-- `clean_ag_news`，清理 AG News 标题中残留的 HTML 与 Windows-1252 转义。
+- `label_token_ids` (each label word's first token after a prompt, with
+  the three checks: the prompt's end merges with a word, two words share a
+  first token, a word is several tokens) and its separator rule
+  `_label_sep` (a space, none after whitespace or next to a wide
+  character);
+- the two branches of `label_logprobs` that the section's 1.7B models never
+  take: `_label_output_layer` (whether the label logits can be read from
+  the output layer's rows) and `_label_logprobs_logits` (a soft-capped
+  Transformers head, or a d2l GPT, which takes no attention mask);
+- `clean_ag_news`, the cleanup of the HTML and Windows-1252 escapes left in
+  AG News titles.
 
-每个代码块都标有 `%%tab pytorch`，并在函数内部导入库前言之外所需的内容
-（`transformers`、`unicodedata`、`html`、`string`）：模块级导入会并入
-`_preamble` 分片，并改变全书每一个笔记本的新鲜度指纹。
+Every block is tagged `%%tab pytorch` and imports what it needs beyond the
+library preamble (`transformers`, `unicodedata`, `html`, `string`) inside
+its functions: a module-level import would join the `_preamble` shard and
+move the freshness fingerprint of every notebook in the book.
 -->
 
-<!-- 不渲染；它设置文档字符串的 “Defined in” 后缀。 -->
+<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
 :label:`sec_lm_prompting`
 
 ```{.python .input #prompting-lib-label-ids}

@@ -1,12 +1,41 @@
 # 检索增强生成：问题集管道（Retrieval-Augmented Generation: Question-Set Plumbing）（仅构建，不列入目录）
 
 <!--
-本文件未列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本渲染或执行：`make lib`（`tools/build_lib.py`）只扫描其中的 `#@save` 块，`gen_notebooks.py` 通过 `LIB_ONLY_FILES` 排除它（接在编号章之后，而不是提前：导入时没有任何东西使用这些符号）。它持有 :numref:`sec_lm_rag` 用一句话解释、但并不展示的库代码：问题集工件的读取器（`_book_qa_read`，同一进程里第二次加载 `test` 划分时带提示），条目列表 `BookQA`（`stats`、`subset`），评判模型冻结的提示 `RAG_JUDGE_V1` 及其消息构建器和 JSON 解析器（问题集的闭卷标志使用它们，因此它们在问题集建成之前就已固定），以及 2026-11-14 对照前沿模型标签选定的评判模型（`RAG_JUDGE_LOCAL`：Qwen3.8-27B，思考开启；自 2026-11-24 起为其 4 比特 W4A16 权重，每块 24 GB GPU 一份，由 vLLM 服务，协议与第 20 章的评判模型相同；其服务器 `rag_judge_servers`、客户端 `rag_judge_client` 和 `_rag_judge_replies`，后者在推理之后读取裁决，来自一个端点或一个 Transformers 模型），以及 `RAGPipeline` 的管道：查询改写、HyDE、分解和句子核验的提示，事先登记的修复的提示变体，以及运行文件的读取器（`_rag_records`）。它还持有 :numref:`sec_lm_rag` 与 :numref:`sec_lm_rag_fixes` 共用的东西，使得两个笔记本都不重复它：各次运行的模型、工件和配置（`RAG_ARTIFACTS`、`RAG_BASE`、`RAG_CONFIGS`、`RAG_STAGES`、`RAG_CONTROLS`、`RAG_FIXES`），核对过的运行次序（`_rag_rerun`），每次运行的设置和文件，只加载一次的生成器（`_rag_generator`），一种配置的运行器（`_rag_run_config`），答案记录和评判记录的读取器，以及逐问题得分及其按文档重采样的区间（`_rag_scores`、`_rag_boot`、`_rag_paired`、`_rag_ready`）。
+This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
+rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
+scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
+`LIB_ONLY_FILES` (appended after the numbered chapters, not early: nothing
+uses these symbols at import time). It holds the library code that
+:numref:`sec_lm_rag` explains in a sentence but does not show: the reader of
+the question-set artifact (`_book_qa_read`, with the notice on a second load
+of the `test` split in one process), the item list `BookQA` (`stats`,
+`subset`), the judge's frozen prompt `RAG_JUDGE_V1` with its message
+builder and JSON parser (the question set's closed-book flags use them, so
+they were fixed before the set was built), and the judge chosen on
+2026-11-14 against frontier-model labels (`RAG_JUDGE_LOCAL`: Qwen3.8-27B,
+thinking on; since 2026-11-24 its 4-bit W4A16 weights, one copy per 24 GB
+GPU served by vLLM, with the protocol of chapter 20's judge; its servers
+`rag_judge_servers`, its client `rag_judge_client` and `_rag_judge_replies`,
+which reads a verdict after the reasoning, from an endpoint or a
+Transformers model), and the plumbing of `RAGPipeline`: the prompts for
+query rewriting, HyDE, decomposition and sentence verification, the prompt
+variants of the pre-registered fixes, and the reader of the run files
+(`_rag_records`). It also holds what :numref:`sec_lm_rag` and
+:numref:`sec_lm_rag_fixes` share, so that neither notebook repeats it: the
+models, artifacts and configurations of the runs (`RAG_ARTIFACTS`,
+`RAG_BASE`, `RAG_CONFIGS`, `RAG_STAGES`, `RAG_CONTROLS`, `RAG_FIXES`), the
+checked run order (`_rag_rerun`), each run's settings and file, the
+generator loaded once (`_rag_generator`), the runner of a configuration
+(`_rag_run_config`), the readers of the answer and judgment records, and the
+per-question scores with their document-resampled intervals (`_rag_scores`,
+`_rag_boot`, `_rag_paired`, `_rag_ready`).
 
-每个块都标了 `%%tab pytorch`；模块级导入会加入 `_preamble` 分片，并移动书中每个笔记本的新鲜度指纹。
+Every block is tagged `%%tab pytorch`; a module-level import would join the
+`_preamble` shard and move the freshness fingerprint of every notebook in the
+book.
 -->
 
-<!-- 不渲染；它设置文档字符串的 “Defined in” 后缀。 -->
+<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
 :label:`sec_lm_rag`
 
 ```{.python .input #rag-lib-qa}

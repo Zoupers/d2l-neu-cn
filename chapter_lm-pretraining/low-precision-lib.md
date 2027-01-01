@@ -1,17 +1,31 @@
 # 低精度训练：库内部（仅构建，不列入目录）（Low-Precision Training: Library Internals (build-only, unlisted)）
 
 <!--
-本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib` 只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外。它收录 :numref:`sec_lm_low_precision` 各用一句话解释、但不展示的库代码（docs/code-guide.md 7.1）：
+This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is
+never rendered or executed as a notebook: `make lib` only scans it for
+`#@save` blocks, and `gen_notebooks.py` excludes it via `LIB_ONLY_FILES`.
+It holds the library code of :numref:`sec_lm_low_precision`
+that the section explains in a sentence but does not show
+(docs/code-guide.md 7.1):
 
-- 21.3 的登记表条目（`PRETRAIN_ARTIFACTS`、`PRETRAIN_JOBS`；`DATA_HUB` 条目跟随上传）；
-- `fp8_quant` 各粒度背后的瓦片（tile）布局、`Fp8Linear.stats()` 背后的操作数统计、`Fp8Linear` 与 `Fp4Linear` 的 GEMM 与布局辅助函数、阿达马矩阵；
-- Blackwell 上的原生 FP4 路径（`has_fp4_cores`、`fp4_backend`、E2M1 打包、分块缩放布局、探测 GEMM、`_fp4_mm`、原生对照模拟的 GEMM 检查）及其战役 `lowp-blackwell`（`lowp_blackwell`）；
-- 开篇的激活捕获（`mlp_input`）；
-- fp8 副本的 Inductor 变通（`_lowp_compile_settings`）；
-- GEMM 扫描（`fp8_gemm_sweep`）以及六实验臂驱动（`lowp_arms`：模型转换、守卫导入背后的 torchao float8 配方、剖析、操作数统计、每次运行一份文件以便重新生成恢复）及其图。
+- 21.3's registry entries (`PRETRAIN_ARTIFACTS`, `PRETRAIN_JOBS`; the
+  `DATA_HUB` entries follow the uploads);
+- the tile layouts behind `fp8_quant`'s granularities, the operand
+  statistics behind `Fp8Linear.stats()`, the GEMM and layout helpers of
+  `Fp8Linear` and `Fp4Linear`, the Hadamard matrix;
+- the native FP4 path on Blackwell (`has_fp4_cores`, `fp4_backend`, the
+  E2M1 packing, the blocked scale layout, the probe GEMM, `_fp4_mm`, the
+  native-against-simulated GEMM check) and its campaign `lowp-blackwell`
+  (`lowp_blackwell`);
+- the opening's activation capture (`mlp_input`);
+- the Inductor workaround for fp8 copies (`_lowp_compile_settings`);
+- the GEMM sweep (`fp8_gemm_sweep`) and the six-arm driver (`lowp_arms`:
+  model conversion, torchao's float8 recipes behind a guarded import,
+  profiling, operand statistics, one file per run so that a regeneration
+  resumes) with their plots.
 -->
 
-<!-- 不渲染；它设定文档字符串（docstring）的 "Defined in" 后缀。 -->
+<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
 :label:`sec_lm_low_precision`
 
 ## 登记表（Registries）

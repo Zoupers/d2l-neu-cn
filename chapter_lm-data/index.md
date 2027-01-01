@@ -1,11 +1,11 @@
 # 语言模型的数据（Data for Language Models）
 :label:`chap_lm_data`
 
-<!-- 给维护者。计划：docs/llm/language_models_part_plan.md，“Chapter 3
-Data for Language Models”；蓝图 docs/llm/blueprints/ch03_data.md。
-计划里本章的延伸阅读条目是 “none”，因此本章没有
-延伸阅读笔记本。权利：Common Crawl 文本从不提交或
-托管，只提交钉扎、清单与哈希。 -->
+<!-- For maintainers. Plan: docs/llm/language_models_part_plan.md, "Chapter 3
+Data for Language Models"; blueprint docs/llm/blueprints/ch03_data.md. The
+plan's Further Reading entry for this chapter is "none", so the chapter has
+no further-reading notebook. Rights: Common Crawl text is never committed or
+hosted, only pins, manifests and hashes. -->
 
 到现在，你已经能下载一个预训练（pretrained）模型（model），并测量它会做什么
 （:numref:`chap_lm_pretrained`）。它所学习的文本是别人准备的，而且对许多已发布的模型来说，从未公开；然而准备这些文本，是训练语言模型（language model）工作中很大的一部分。它从数十亿网页开始，而在第一个批量（batch）之前做出的每一个决定，都会改变模型究竟能学到什么：从页面里抽取什么、丢掉什么、把什么读两遍，以及如何把其余部分切成词元（token）。

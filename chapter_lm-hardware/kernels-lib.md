@@ -1,12 +1,34 @@
 # 计算核、瓦片与融合：库内部（仅构建，不列入目录）（Kernels, Tiles and Fusion: Library Internals (build-only, unlisted)）
 
 <!--
-本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib`（`tools/build_lib.py`）只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外。它在 `LIB_ONLY_EARLY_FILES` 里（在编号章之前发出）：:numref:`sec_lm_kernels` 的 Triton 计算核（kernel）在页面上原样展示，`@triton.jit` 和 `tl.constexpr` 在导入 `d2l.torch` 时求值，因此必须先绑定 `triton` 和 `tl`。在没有 Triton 的机器上（macOS），两者都绑定到一个不起作用的替身：计算核被定义，启动其中一个会引发 `RuntimeError('Triton is not installed')`。它不含登记表项：本节的测量是 22.1 的 `box-microbench` 结果里的条目。
+This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
+rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
+scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
+`LIB_ONLY_FILES`. It is in `LIB_ONLY_EARLY_FILES` (emitted before the
+numbered chapters): the Triton kernels of :numref:`sec_lm_kernels` are shown
+on the page unchanged, with `@triton.jit` and `tl.constexpr` evaluated when
+`d2l.torch` is imported, so `triton` and `tl` must be bound first. On a
+machine without Triton (macOS) both are bound to an inert stand-in: the
+kernels are defined, and launching one raises
+`RuntimeError('Triton is not installed')`. It holds no registry entry: the
+section's measurements are entries of 22.1's `box-microbench` result.
 
-它也装着 :numref:`sec_lm_kernels` 用一句话解释却不展示的东西（docs/code-guide.md 7.1）：SDPA 的 flash 包装（`sdpa_causal`）、页面调用的配置读取器（`arch_dims`，第 21 章的 `_arch_fields` 换了一个公开名字）、注意力的输入、形状和 FP32 参照（`attention_inputs`、`attention_shapes`、`attention_error`、`check_close`）、页面读取其已提交结果的计时扫描（`time_attention`、`time_fns`、`hw_shape_sweep`、`hw_wave_sweep`、`flash_sweep`；每一次都是一次 `_hw_result` 调用，条目为 `three-ways`、`rmsnorm`、`shape-sweep`、`wave` 或 `flash-sweep`）、编译后计算核的读取器（`triton_spills` 及其摘要行 `_spill_summary`、`inductor_kernels`）、显示与现场核对，以及 `_regen_kernels`，即本节在 `box-microbench` 再生成里的那一部分。代码块标了 `%%tab pytorch`；它们只在被调用时运行，因此可以使用稍后在 `d2l.torch` 里定义的名字。
+It also holds what :numref:`sec_lm_kernels` explains in a sentence but does
+not show (docs/code-guide.md 7.1): the SDPA flash wrapper (`sdpa_causal`), the
+configuration reader the page calls (`arch_dims`, chapter 21's `_arch_fields`
+under a public name), the attention inputs, shapes and FP32 reference
+(`attention_inputs`, `attention_shapes`, `attention_error`, `check_close`),
+the timed sweeps whose committed result the page reads (`time_attention`,
+`time_fns`, `hw_shape_sweep`, `hw_wave_sweep`, `flash_sweep`; each one
+`_hw_result` call with entry `three-ways`, `rmsnorm`, `shape-sweep`, `wave` or
+`flash-sweep`), the compiled-kernel readers (`triton_spills` with
+its summary line `_spill_summary`, `inductor_kernels`), the displays and live checks, and `_regen_kernels`, the
+section's part of the `box-microbench` regeneration. Blocks are tagged
+`%%tab pytorch`; they run only when called, so they may use names defined
+later in `d2l.torch`.
 -->
 
-<!-- 不渲染；它设定文档字符串（docstring）的 “Defined in” 后缀。 -->
+<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
 :label:`sec_lm_kernels`
 
 ## Triton 绑定（The Triton Binding）

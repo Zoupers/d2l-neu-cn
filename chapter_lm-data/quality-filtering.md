@@ -138,7 +138,7 @@ for m, rev in pins.items():
 不得再分发的文本算出，缓存在算出它们的机器上；审阅
 文件持有文档 id 和评判者（judge）的一句理由。
 
-<!-- 注册：审计流（2026-11-20）以及 2026-11-21 再生成的六个产物（四块 RTX 4090、vLLM 0.33.0、RedHatAI/Qwen3.8-27B-INT4，修订 71dface3）；新的再生成写出新版本（-v2），从不覆盖这些。 -->
+<!-- Registrations: the audit stream (2026-11-20) and the six artifacts of the 2026-11-21 regeneration (four RTX 4090s, vLLM 0.33.0, RedHatAI/Qwen3.8-27B-INT4 at 71dface3); a new regeneration writes new versions (-v2) and never overwrites these. -->
 
 ```{.python .input #quality-filtering-data-hub}
 %%tab pytorch

@@ -1,18 +1,32 @@
 # 检索：本书语料库构建器与嵌入缓存（Retrieval: the Book Corpus Builder and Embedding Cache）（仅构建，不列入目录）
 
 <!--
-本文件未列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本渲染或执行：`make lib`（`tools/build_lib.py`）只扫描其中的 `#@save` 块，`gen_notebooks.py` 通过 `LIB_ONLY_FILES` 排除它（接在编号章之后，而不是提前：导入时没有任何东西使用这些符号）。它持有 :numref:`sec_lm_retrieval` 各用一句话解释、但并不展示的库代码：
+This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
+rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
+scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
+`LIB_ONLY_FILES` (appended after the numbered chapters, not early: nothing
+uses these symbols at import time). It holds the library code that
+:numref:`sec_lm_retrieval` explains in a sentence each but does not show:
 
-- 一份书源的清理（`clean_d2l_markdown`），以及其引用改写所读的标签表（`_r3_label_titles`）；
-- 块解析器、句子切分器和两个分块器（`_r3_parse_blocks`、`_r3_sentences`、`chunk_sections`、`chunk_fixed`）；
-- 从一次 git 提交构建语料库（`_r3_quarto_files`、`_r3_build`），`tools/build_r3.py` 把它写入工件 `lm-book-r3-v1`，而 `book_corpus(source='local')` 在内存里运行它；
-- 语料库对象（`BookCorpus`）及其视图；
-- 块向量的嵌入缓存（`_emb_cache_key`、`_emb_cache_load`、`_emb_cache_save`），以及两个已发布嵌入器的设置（`_EMBEDDERS`、`_R3_EMB_KEYS`）。
+- the cleaning of one book source (`clean_d2l_markdown`) and the label table
+  its reference rewriting reads (`_r3_label_titles`);
+- the block parser, the sentence splitter and the two chunkers
+  (`_r3_parse_blocks`, `_r3_sentences`, `chunk_sections`, `chunk_fixed`);
+- the corpus build from a git commit (`_r3_quarto_files`, `_r3_build`) that
+  `tools/build_r3.py` writes into the artifact `lm-book-r3-v1`, and that
+  `book_corpus(source='local')` runs in memory;
+- the corpus object (`BookCorpus`) and its views;
+- the embedding cache of chunk vectors (`_emb_cache_key`, `_emb_cache_load`,
+  `_emb_cache_save`) and the settings of the two released embedders
+  (`_EMBEDDERS`, `_R3_EMB_KEYS`).
 
-每个块都标了 `%%tab pytorch`，并在其函数内部导入库前言之外所需的东西（`subprocess`、`warnings`、`bisect`、`transformers`）：模块级导入会加入 `_preamble` 分片，并移动书中每个笔记本的新鲜度指纹。
+Every block is tagged `%%tab pytorch` and imports what it needs beyond the
+library preamble (`subprocess`, `warnings`, `bisect`, `transformers`) inside
+its functions: a module-level import would join the `_preamble` shard and move
+the freshness fingerprint of every notebook in the book.
 -->
 
-<!-- 不渲染；它设置文档字符串的 “Defined in” 后缀。 -->
+<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
 :label:`sec_lm_retrieval`
 
 ```{.python .input #retrieval-lib-clean}

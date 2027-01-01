@@ -1,10 +1,19 @@
 # 预训练：导入时的库代码（仅构建，不列入目录）（Pretraining: Import-Time Library Code (build-only, unlisted)）
 
 <!--
-本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib`（`tools/build_lib.py`）只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外。它位于 `LIB_ONLY_EARLY_FILES`，因此它的代码块会在编号章节之前发出：`d2l.PretrainConfig`（:numref:`sec_lm_reference_model`）是一个 `dataclasses.dataclass`，所以库必须在定义该类之前导入 `dataclasses`。页面在自己的导入单元格里导入该模块，不带 `#@save`：一个不定义任何名字的已保存导入会落入 `_preamble` 新鲜度分片（freshness shard），而全书每一个笔记本都依赖它，从而把它们全部标成过期（stale）。
+This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
+rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
+scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
+`LIB_ONLY_FILES`. It is in `LIB_ONLY_EARLY_FILES`, so its blocks are emitted
+before the numbered chapters: `d2l.PretrainConfig`
+(:numref:`sec_lm_reference_model`) is a `dataclasses.dataclass`, so the
+library must import `dataclasses` before that class is defined. The page
+imports the module in its own imports cell, without `#@save`: a saved
+import that defines no name would land in the `_preamble` freshness shard,
+which every notebook of the book depends on, and stale all of them.
 -->
 
-<!-- 不渲染；它设定文档字符串（docstring）的 "Defined in" 后缀。 -->
+<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
 :label:`sec_lm_data_path`
 
 ## 普通 JSON 值（Plain JSON Values）

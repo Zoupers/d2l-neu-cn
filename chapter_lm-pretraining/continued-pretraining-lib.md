@@ -1,21 +1,44 @@
 # 继续预训练：库内部（仅构建，不列入目录）（Continued Pretraining: Library Internals (build-only, unlisted)）
 
 <!--
-本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib` 只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外。它收录 :numref:`sec_lm_continued_pretraining` 各用一句话解释、但不展示的库代码（docs/code-guide.md 7.1）：
+This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is
+never rendered or executed as a notebook: `make lib` only scans it for
+`#@save` blocks, and `gen_notebooks.py` excludes it via `LIB_ONLY_FILES`.
+It holds the library code of :numref:`sec_lm_continued_pretraining`
+that the section explains in a sentence but does not show
+(docs/code-guide.md 7.1):
 
-- 本节的登记表：已提交结果（`PRETRAIN_ARTIFACTS`）以及长时间重新生成作业（`PRETRAIN_JOBS`），每一项都是页面调用再写一遍；
-- `MixStream` 的簿记（它的状态、迭代和窗口读取）；
-- 数据：书的训练章节与留出章节（`book_split`）、两个层级的词元分片（`cpt_data`；T1：托管的 R2 分词分片；T2：本地的 Qwen 分词分片，其摘要是托管的清单）；
-- 按文档的损失（`_doc_nll`）、评测集和套件；
-- 两种格式下的 GSM8K（`score_gsm8k`：8-shot 补全，以及带思考的一轮 ChatML），在一个实验臂权重的 Transformers 副本上；
-- 实验臂驱动 `cpt_arms`（每个实验臂一个可恢复的作业文件夹、重新预热的调度、新鲜或恢复的 AdamW 矩、评测网格、等领域词元评测、把实验臂与基座数字合并），D2 探测以及实验臂的图；
-- 回放主张背后的前沿测试（`frontier_excess`：回放实验臂对照两个无回放实验臂之间的弦），以及冷重启主张背后的早期通用损失间隙（`early_gaps`）；
-- SmolLM3 轨迹（`smollm3_trajectory`：完形填空套件、四个领域上无前缀词元的每字节比特、每个检查点的校准以及两种格式下的 GSM8K；有条件的 MATH-500 和 GSM-Symbolic 梯级）、页面的现场 GSM8K 检查（`smollm3_gsm8k`）、阶段之间的变化（`stage_deltas`、`answer_deltas`）、校准表、MATH-500 表（`answer_table`）以及两张图。
+- the section's registries: committed results (`PRETRAIN_ARTIFACTS`) and
+  the long regeneration jobs (`PRETRAIN_JOBS`), each the page's call
+  written a second time;
+- the bookkeeping of `MixStream` (its state, iteration and window reads);
+- the data: the book's train and held-out sections (`book_split`), the
+  token shards of the two tiers (`cpt_data`; T1: the hosted R2-tokenized
+  shards; T2: the local Qwen-tokenized shards, whose summary is the hosted
+  manifest);
+- per-document losses (`_doc_nll`), the evaluation sets and the suite;
+- GSM8K in two formats (`score_gsm8k`: 8-shot completion and a ChatML
+  turn with thinking) on a Transformers copy of an arm's weights;
+- the arm driver `cpt_arms` (one resumable job folder per arm, the
+  re-warmed schedule, fresh or restored AdamW moments, the evaluation
+  grid, the equal-domain-token evaluation, the merge of the arms with the
+  base's numbers), the D2 probe and the arms' plots;
+- the frontier test behind the replay claim (`frontier_excess`: the
+  replay arm against the chord between two no-replay arms) and the
+  early general-loss gaps behind the cold-restart claims (`early_gaps`);
+- the SmolLM3 trajectory (`smollm3_trajectory`: the cloze suite, bits per
+  byte with no prefix token on four domains, calibration and GSM8K in two
+  formats per checkpoint; the conditional MATH-500 and GSM-Symbolic
+  rungs), the page's live GSM8K check (`smollm3_gsm8k`), the changes
+  between stages (`stage_deltas`, `answer_deltas`), the calibration table,
+  the MATH-500 table (`answer_table`) and the two plots.
 
-每个代码块都标注 `%%tab pytorch`，并在其函数内部导入库前言之外所需的东西（`transformers`、`huggingface_hub`、`fcntl`、`subprocess`、`unicodedata`）。
+Every block is tagged `%%tab pytorch` and imports what it needs beyond the
+library preamble inside its functions (`transformers`, `huggingface_hub`,
+`fcntl`, `subprocess`, `unicodedata`).
 -->
 
-<!-- 不渲染；它设定文档字符串（docstring）的 "Defined in" 后缀。 -->
+<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
 :label:`sec_lm_continued_pretraining`
 
 ## 登记表（Registries）

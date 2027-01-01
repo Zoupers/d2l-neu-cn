@@ -81,7 +81,10 @@ $$
 
 第三份预算是边缘。内存和链路沿着封装的周长接上。每一叠 HBM 都需要裸片旁边的一段边缘，每一组 *SerDes* 通道也一样——那是 NVLink、PCIe 和以太网背后的高速串行发送器。边缘给内存堆叠的数目和通道的数目封了顶，也就给通往内存和其他芯片的带宽封了顶。在三份预算里，它是改进得最慢的一份，因为把裸片接到封装上的焊球，缩小得远比晶体管慢。设计者靠把几块裸片放进同一个封装来把它加大：B200 接起两块光刻场大小的裸片，它的八叠 HBM 坐在加倍后的边缘上。
 
-<!-- 图位：fig_lm_hw_chip_budget：一张风格化的平面布置，标注三份预算（面积在矩阵单元、SRAM、PHY 和控制之间划分；功率；带 HBM 堆叠和 SerDes 通道的封装边缘）；比例仅为示意。 -->
+<!-- Figure slot: fig_lm_hw_chip_budget: a stylized floorplan with the three
+budgets annotated (area split among matrix units, SRAM, PHYs and control;
+power; package edge with HBM stacks and SerDes lanes); fractions
+illustrative. -->
 
 ### HBM、GDDR、LPDDR 与 SRAM（HBM, GDDR, LPDDR and SRAM）
 :label:`subsec_lm_hw_memmenu`

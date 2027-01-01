@@ -1,10 +1,26 @@
 # 训练、预填充与解码工作负载：库内部（仅构建，不列入目录）（Training, Prefill and Decode Workloads: Library Internals (build-only, unlisted)）
 
 <!--
-本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib`（`tools/build_lib.py`）只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外（接在编号章之后，接在 `accelerator-design-lib.md` 之后，这些条目填满后者的空登记表）。它装着 :numref:`sec_lm_workload_hardware` 用一句话解释却不展示的库代码（docs/code-guide.md 7.1）：本节的登记表项，每项一句（这台机器的工作负载网格和混合专家覆盖、InferenceX 快照，以及活动日志 C-T2 和 C-T2pair；`DATA_HUB` 条目跟在上传之后）及其再生成作业；`HW_WORKLOAD_CONFIGS`；基准模型（来自钉住配置的随机权重、真实权重对照、静态缓存，以及测试台绑定的注意力函数）；校准辅助函数；带容量切掉、现场核对和显示的网格运行器；模型拟合（M0–M3）和前沿图；混合专家路由器记录、它的输入和覆盖图；InferenceX 读取器和排序；两个再生成驱动。代码块标了 `%%tab pytorch`。
+This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
+rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
+scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
+`LIB_ONLY_FILES` (appended after the numbered chapters, after
+`accelerator-design-lib.md`, whose empty registries these entries fill). It
+holds the library code of :numref:`sec_lm_workload_hardware` that the section
+explains in a sentence but does not show (docs/code-guide.md 7.1): the
+section's registry entries, one statement each (the box's workload grid and
+MoE coverage, the InferenceX snapshot and the campaign logs C-T2 and
+C-T2pair; the `DATA_HUB` entries follow the uploads) and its regeneration
+jobs; `HW_WORKLOAD_CONFIGS`; the benchmark models (random weights from a
+pinned configuration, the real-weights control, the static cache and the
+attention function the harness binds); the calibration helpers; the grid
+runner with its capacity cut, live checks and displays; the model fits
+(M0-M3) and the frontier plot; the MoE router recording, its inputs and
+the coverage plot; the InferenceX reader and the ranking; the two
+regeneration drivers. Blocks are tagged `%%tab pytorch`.
 -->
 
-<!-- 不渲染；它设定文档字符串（docstring）的 “Defined in” 后缀。 -->
+<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
 :label:`sec_lm_workload_hardware`
 
 ## 登记表（Registries）
@@ -1200,7 +1216,7 @@ OSL；交互性点是表里各芯片上的中位数。
 （假），带着那时预测所用的设定：稠密 70B 形状、FP8、
 每位用户每秒 50 个词元、2,048 个词元的上下文。
 
-<!-- 占位（正文）：修正 F8 第 (ii) 项：快照是 DeepSeek-R1-0528（InferenceX 的官方扫描，FP8 无推测解码，ISL/OSL 8192/1024，H200 和 MI355X）；已构建并打包，上传后登记（见 workload-hardware.md 的 W6 占位）。 -->
+<!-- Placeholder (prose): fix F8 item (ii): the snapshot is DeepSeek-R1-0528 (InferenceX's official sweeps, FP8 without speculative decoding, ISL/OSL 8192/1024, H200 and MI355X); built and packed, registered once uploaded (see the W6 placeholder of workload-hardware.md). -->
 
 ```{.python .input #workload-hardware-lib-inferencex}
 %%tab pytorch

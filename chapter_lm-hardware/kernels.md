@@ -184,7 +184,9 @@ d2l.show_table(d2l.tile_roof(specs.loc[['RTX 4090', 'A100 PCIe 40 GB']]),
 
 因此一个快的计算核活在两级复用上。寄存器必须持有一块对 L2 的速率来说足够大的瓦片，L2 必须持有一起跑的那些瓦片所共享的东西。在这块芯片上，第一个条件容易满足。第二个取决于操作数的大小和程序的顺序，对每一个新计算核都要核对。下面我们用一个瓦片由我们控制的计算核来检验这个论证。在 128 × 128 时，单靠 DRAM 可以按 64 FLOP/字节乘以上一节为这张卡内存测得的 0.95 TB/s 来喂它，也就是 61 TFLOP/s。
 
-<!-- 图位：fig_lm_hw_tile_reuse：矩阵乘积的一块输出瓦片、它在沿 K 的每一步装入的两块操作数板，以及装入的字节对所做的浮点运算。 -->
+<!-- Figure slot: fig_lm_hw_tile_reuse: one output tile of a matrix
+product, the two operand slabs it loads at each step along K, and the bytes
+loaded against the FLOPs performed. -->
 
 ### Transformer 所乘的形状（The Shapes a Transformer Multiplies）
 :label:`subsec_lm_hw_gemm_shapes`
@@ -337,7 +339,9 @@ norms = d2l.time_fns({
 
 下一个单元格很长。一个计算核要当作整体来读，就像读一个证明，把它切成三个单元格会藏起作为它要点的那两个循环。对照本节开头的循环来读 `_attend`：`m`、`s` 和 `acc` 就是 $m$、$s$ 和 $\mathbf{o}$。
 
-<!-- 图位：fig_lm_hw_flash_tiles：一块查询瓦片扫过键和值的瓦片，运行中的最大值、和与累加器在寄存器里；对角线以外、因果跳过从不装入的那些瓦片加了阴影。 -->
+<!-- Figure slot: fig_lm_hw_flash_tiles: a query tile sweeping the tiles of
+keys and values with the running maximum, sum and accumulator in registers;
+the tiles beyond the diagonal, which the causal skip never loads, shaded. -->
 
 ```{.python .input #kernels-flash-kernel}
 %%tab pytorch

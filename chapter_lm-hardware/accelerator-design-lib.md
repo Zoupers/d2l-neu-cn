@@ -1,18 +1,42 @@
 # 加速器设计：库内部（仅构建，不列入目录）（Accelerator Design: Library Internals (build-only, unlisted)）
 
 <!--
-本文件没有列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本（notebook）来渲染或执行：`make lib`（`tools/build_lib.py`）只扫描它里面的 `#@save` 代码块，`gen_notebooks.py` 则经由 `LIB_ONLY_FILES` 把它排除在外（接在编号章之后，并且列在第 22 章库文件的第一个，好让它的空登记表在其他库文件往里添加之前就存在）。它装着全章的测量管道，以及 :numref:`sec_lm_accelerator_design` 用一句话解释却不展示的那些部分（docs/code-guide.md 7.1）：
+This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
+rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
+scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
+`LIB_ONLY_FILES` (appended after the numbered chapters, and listed first of
+chapter 22's lib files so its empty registries exist before the other lib
+files add to them). It holds the measurement plumbing of the whole chapter
+and the parts of :numref:`sec_lm_accelerator_design` that the section explains
+in a sentence but does not show (docs/code-guide.md 7.1):
 
-- 本章的登记表，每一项由拥有该项的那一节用一条语句填入：这台机器的再生成（`HW_ARTIFACTS`，带键）、别处产生的战役日志（`HW_CAMPAIGNS`，带键）、静态表（`HW_STATIC`，带键）、再生成作业（`HW_JOBS`，一个分片（shard），只由 `tools/hw_regen.py` 读取）、一次再生成的战役配置（`HW_CONFIG_LOGS`，`--config` 运行所写的日志）、作者宣布为待定的结果（`HW_PENDING`）、本章新的 Hub 钉扎（`HW_REVISIONS`），以及在代码里构造的配置（`HW_SHAPES`）；
-- 决定测量还是加载一个结果的那一处（`_hw_result`），已提交结果的读取器（`hw_box_log`、`hw_campaign_log`、`hw_registered`、`hw_status_line`、`_hw_static`）以及它们的存储格式；
-- 测量环境（`_hw_env`：版本、哈希过的主机名、GPU UUID 前缀、卡上的外来进程）；
-- 工具运行器（`hw_bin`、`hw_run`，带每次调用的超时）、钉扎处的模型配置（`hw_config`）以及表格显示（`show_table`）；
-- 加速器设计一节的登记表项。
+- the chapter's registries, each filled one statement per entry by the
+  section that owns the entry: box regenerations (`HW_ARTIFACTS`, keyed),
+  campaign logs produced elsewhere (`HW_CAMPAIGNS`, keyed), static tables
+  (`HW_STATIC`, keyed), the regeneration jobs (`HW_JOBS`, one shard, read
+  only by `tools/hw_regen.py`), the campaign configurations of a
+  regeneration (`HW_CONFIG_LOGS`, the log a `--config` run writes), the
+  results the author declared pending
+  (`HW_PENDING`), the chapter's new Hub pins (`HW_REVISIONS`) and the
+  configurations built in code (`HW_SHAPES`);
+- the one place that decides between measuring and loading a result
+  (`_hw_result`), the readers of committed results (`hw_box_log`,
+  `hw_campaign_log`, `hw_registered`, `hw_status_line`, `_hw_static`) and
+  their storage format;
+- the measurement environment (`_hw_env`: versions, a hashed host name,
+  GPU UUID prefixes, foreign processes on the cards);
+- the tool runner (`hw_bin`, `hw_run`, with per-call timeouts), the model
+  configurations at their pins (`hw_config`) and the table display
+  (`show_table`);
+- the accelerator-design section's registry entries.
 
-每个代码块都标了 `%%tab pytorch`，并在函数内部导入库前言之外所需的东西。没有哪个函数体点名它自己并不读取的工件键或短名（新鲜度扫描顺着字符串字面量找到登记表项）。
+Every block is tagged `%%tab pytorch` and imports what it needs beyond the
+library preamble inside its functions. No function body names an artifact
+key or a short name it does not itself read (the freshness scan follows
+string literals to registry entries).
 -->
 
-<!-- 不渲染；它设定文档字符串（docstring）的 “Defined in” 后缀。 -->
+<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
 :label:`sec_lm_accelerator_design`
 
 ## 登记表（Registries）

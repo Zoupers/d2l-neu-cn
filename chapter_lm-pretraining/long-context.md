@@ -1,40 +1,13 @@
-# Long-Context Training
+# 长上下文训练（Long-Context Training）
 :label:`sec_lm_long_context`
 
-The reference model of :numref:`sec_lm_reference_model` has read three
-billion tokens and never more than 4,096 of them at a time, a window that
-we abbreviate as 4K. Most of what the model read was shorter still: the
-median document of its corpus is a web page of some six hundred tokens. A
-novel has eighty thousand or more. Suppose that we want the model to read
-a few chapters of a novel at once, say 16K tokens, four times its window.
-What has to change?
+:numref:`sec_lm_reference_model` 的参考模型（reference model）已经读过三十亿个词元（token），并且一次从不超过 4,096 个，我们把这个窗口（window）缩写为 4K。模型读过的大多数东西还更短：其语料（corpus）的中位文档（document）是一页大约六百个词元的网页。一部小说有八万个或更多。假定我们希望模型一次读一部小说的几章，比如说 16K 个词元，是其窗口的四倍。必须改变什么？
 
-In the code, almost nothing. The model encodes positions by rotations, and
-:numref:`subsec_pos-context-extension` showed that rescaling the rotation
-angles lets a trained model accept inputs longer than any it was trained
-on. That takes one line, and the model then *accepts* 16K tokens. Whether
-it *uses* them is another question, and this section is about telling the
-two apart.
+在代码里，几乎什么都不用改。模型用旋转来编码位置，而 :numref:`subsec_pos-context-extension` 表明，重新缩放旋转角可以让一个训练完毕的模型接受比它训练时所见更长的输入。那只要一行，模型于是*接受* 16K 个词元。它是否*用上*它们是另一个问题，本节就是要把这两者分开。
 
-Three numbers are easily confused here: the window that a model accepts,
-the window on which it was trained, and the distance across which it can
-find something that it has read. Model cards state the first. A reader who
-hands the model a long document cares about the third. The usual evidence
-for a successful extension is a loss that stays low at the new positions,
-and the idea of this section is that such a loss speaks only to the first
-number. It shows that the model tolerates the positions. Whether the model
-draws on distant tokens has to be asked directly, with a task that cannot
-be solved without them.
+这里有三个数容易混淆：模型接受的窗口、它训练时所在的窗口，以及它能找回自己读过的东西的距离。模型卡（model card）陈述第一个。把一篇长文档交给模型的读者关心第三个。一次成功扩展的通常证据，是在新位置上保持很低的损失（loss），而本节的想法是，这样的损失只对第一个数说话。它表明模型容忍这些位置。模型是否动用远处的词元，必须直接去问，用一项没有它们就解不开的任务。
 
-:numref:`sec_lm_continued_pretraining` continued a finished model on new
-data, and it read the long-context stages of a released model for
-everything except the use of their length. Here we continue a model at a
-new length ourselves, and we go from the cheapest experiment to the most
-expensive. First we rescale the positions and train
-nothing. Then we ask what training at 16K costs and what data it needs,
-and we build three measurements of context, each with a test of the
-measurement itself. Finally we train the reference model at 16K in three
-ways and read the outcome with all three.
+:numref:`sec_lm_continued_pretraining` 在新数据上继续训练了一个完毕的模型，并且读取了一个已发布模型的长上下文（long-context）阶段，除了它们对长度的使用之外的一切。这里我们自己在一个新长度上继续训练一个模型，并且从最便宜的实验走到最贵的。首先我们重新缩放位置，并且什么都不训练。然后我们问在 16K 上训练付出什么、需要什么数据，并搭起上下文（context）的三项测量，每一项都带有对该测量本身的测试。最后我们以三种方式在 16K 上训练参考模型，并用全部三项来读结果。
 
 ```{.python .input #long-context-imports}
 %%tab pytorch
@@ -51,20 +24,9 @@ from d2l import torch as d2l
 import pandas as pd
 ```
 
-Let us look at the model before we explain anything. The probe in the next
-cell is built later in the section, and for now it is enough to know what
-it asks. We hide eight lines of the form `key value` in a stretch of a
-book, and after the stretch we name one of the keys. The model is right if,
-among the eight values, it gives the highest score to the one that stood
-next to this key. A guess is right one time in eight.
+在解释任何东西之前，让我们先看模型。下一个单元格里的探针（probe）在本节稍后构建，眼下知道它问什么就够了。我们在一本书的一段里藏起八行形如 `key value` 的内容，并在这段之后点名其中一个键（key）。若在八个值（value）之中，模型把最高得分（score）给了站在这个键旁边的那一个，它就是对的。一次猜测八次里对一次。
 
-The cell asks twice. First it takes the model as it was trained and looks
-for values that lie 128 to 256 tokens back and for values 2K to 4K back,
-both inside the trained window. Then it applies the simplest rescaling,
-position interpolation (PI), which divides every rotation angle by four,
-so that the positions of a 16K window produce the angles of a 4K window.
-For this model the cell prints the loss in each quarter of a 16K window
-and the share of values found 128 to 256 tokens back and 8K to 16K back.
+单元格问两次。首先它取训练时的那个模型，寻找落在 128 到 256 个词元之前的值，以及 2K 到 4K 个词元之前的值，二者都在训练窗口之内。然后它施加最简单的重新缩放，位置插值（position interpolation, PI），它把每一个旋转角除以四，使得一个 16K 窗口的位置产生一个 4K 窗口的角。对这个模型，单元格打印一个 16K 窗口每一四分之一里的损失，以及在 128 到 256 个词元之前和 8K 到 16K 个词元之前找到的值所占的份额。
 
 ```{.python .input #long-context-opening}
 %%tab pytorch
@@ -93,94 +55,38 @@ print(f'reading: loss {"rising" if rising else "flat"} beyond 4K; recall '
       f'{side(near)} chance 128-256 back, {side(far)} chance 8-16K back')
 ```
 
-The first line is about the model as it was trained. Its brackets are 95%
-Wilson intervals, the confidence intervals for a proportion that we used
-in :numref:`chap_lm_data`. A value a few hundred tokens back is found
-about four times in five. A value in the far half of the window is found
-less than once in five, not far above the one in eight of a guess. The
-model does not retrieve across the window on which it was trained, so the
-second of our three numbers already exceeds the third.
+第一行说的是训练时的那个模型。它的括号是 95% Wilson 区间，即我们在 :numref:`chap_lm_data` 里用过的、关于一个比例的置信区间（confidence interval）。几百个词元之前的一个值，大约五次里找到四次。窗口远半边里的一个值，五次里找到不到一次，并不比一次猜测的八分之一高出多少。模型并不能跨越它训练时所在的窗口去检索（retrieve），因此我们三个数里的第二个已经超过了第三个。
 
-The other lines are about the rescaled model. Its loss is the same in all
-four quarters of the window, about 4.9 nats, and by the usual reading the
-extension has worked, since nothing gets worse beyond 4K. But two things
-are wrong. Inside its own window the unchanged model predicts these books
-at about 3.5 nats per token, a number that the table of all schemes prints
-further down, so the curve is flat at a level 1.4 nats worse than before.
-And where the unchanged model found four values in five at the short gap,
-the rescaled one finds about one in five. The failure 8K to 16K back
-therefore says nothing about distance. Interpolation without training has
-broken copying at every distance, and a loss curve can be flat at whatever
-level the model has been reduced to.
+其余各行说的是重新缩放后的模型。它的损失在窗口的四个四分之一里相同，大约 4.9 奈特（nat），按通常的读法扩展已经成功，因为 4K 之外没有任何东西变差。但有两件事不对。在它自己的窗口里，未改动的模型以每个词元大约 3.5 奈特预测这些书，这个数由下面全部方案的表打印出来，因此曲线是平的，却处在比先前差 1.4 奈特的水平上。并且在未改动的模型于短间隔上五次里找到四个值的地方，重新缩放后的那个大约五次里找到一次。因此 8K 到 16K 之前的失败对距离什么都不说。不训练的插值已经在每一个距离上毁掉了复制，而一条损失曲线可以在模型被降到的任何水平上保持平坦。
 
-## Extension without Training
+## 不训练的扩展（Extension without Training）
 
-Rotary position embeddings (RoPE, :numref:`subsec_pos-rope`) split the
-queries and keys of a head of width $d_h$ into $d_h/2$ pairs of
-coordinates and rotate pair $m$ at position $i$ by the angle $i\omega_m$.
-The frequencies $\omega_m = 10000^{-2m/d_h}$ fall geometrically from one
-radian per token to about $10^{-4}$. An attention score then depends on
-the positions $i$ and $j$ only through the angles $(i - j)\,\omega_m$.
+旋转位置编码（rotary position embedding, RoPE，:numref:`subsec_pos-rope`）把宽度为 $d_h$ 的一个注意力头（attention head）的查询（query）和键拆成 $d_h/2$ 对坐标，并在位置 $i$ 把第 $m$ 对旋转角 $i\omega_m$。频率 $\omega_m = 10000^{-2m/d_h}$ 从每个词元一弧度（radian）几何地下降到大约 $10^{-4}$。于是一个注意力得分（attention score）只通过角 $(i - j)\,\omega_m$ 依赖于位置 $i$ 和 $j$。
 
-Let $T_0$ be the trained window, $T$ the window we want and $s = T/T_0$
-the *scale*; here $T_0 = 4{,}096$ and $s = 4$. The trouble with a longer
-window is confined to the slow pairs. Pair $m$ turns
-$r_m = T_0\omega_m/2\pi$ times within the trained window. A fast pair has
-been round the circle many times, and no gap can show it an angle that it
-has not seen. A pair with $r_m < 1$ has seen only an arc, and a gap longer
-than $T_0$ takes it beyond that arc. The three schemes of
-:numref:`subsec_pos-context-extension` differ in which pairs they slow
-down.
+令 $T_0$ 为训练窗口，$T$ 为我们想要的窗口，$s = T/T_0$ 为*缩放*（scale）；这里 $T_0 = 4{,}096$ 且 $s = 4$。更长窗口的麻烦局限于慢的那些对。第 $m$ 对在训练窗口内转 $r_m = T_0\omega_m/2\pi$ 圈。一个快的对已经绕圆许多次，没有任何间隔能向它出示一个它没见过的角。一个 $r_m < 1$ 的对只见过一段弧，而长于 $T_0$ 的间隔把它带到那段弧之外。:numref:`subsec_pos-context-extension` 的三种方案，差别在于它们把哪些对放慢。
 
-- *Position interpolation* :cite:`Chen.Wong.Chen.ea.2023` divides every
-  frequency by $s$. All gaps up to $T$ then produce angles that occurred
-  in training. The fast pairs are slowed with the rest, however, and they
-  are the ones that tell neighbouring tokens apart.
-- *NTK-aware scaling* raises the base from $10000$ to
-  $10000\,s^{d_h/(d_h-2)}$, which multiplies $\omega_m$ by
-  $s^{-2m/(d_h-2)}$. The fastest pair is unchanged, the slowest is divided
-  by $s$, and the others lie on a geometric curve between the two.
-- *YaRN* :cite:`Peng.Quesnelle.Fan.ea.2024` decides pair by pair from the
-  number of turns. Pairs that turn more than 32 times within $T_0$ keep
-  their frequency, and pairs that turn less than once are divided by $s$.
-  For the pairs between, a weight $\gamma_m$ rises from 0 to 1, linearly
-  in the pair index in the common implementations and in ours.
+- *位置插值* :cite:`Chen.Wong.Chen.ea.2023` 把每一个频率除以 $s$。于是直到 $T$ 的所有间隔都产生训练中出现过的角。然而快的那些对也随其余一起被放慢，而它们正是把相邻词元区分开的那些。
+- *NTK 感知缩放*（NTK-aware scaling）把底数从 $10000$ 抬到 $10000\,s^{d_h/(d_h-2)}$，这把 $\omega_m$ 乘以 $s^{-2m/(d_h-2)}$。最快的对不变，最慢的被除以 $s$，其余落在二者之间的一条几何曲线上。
+- *YaRN* :cite:`Peng.Quesnelle.Fan.ea.2024` 按圈数逐对决定。在 $T_0$ 内转超过 32 圈的对保持其频率，转不到一圈的对被除以 $s$。对介于其间的那些对，一个权重 $\gamma_m$ 从 0 升到 1，在常见实现以及我们的实现里，对对下标（pair index）线性。
 
-In a formula, YaRN replaces the frequencies by
+写成公式，YaRN 把频率换成
 
 $$
 \omega_m' = \omega_m \Bigl(1 - \gamma_m + \frac{\gamma_m}{s}\Bigr).
 $$
 :eqlabel:`eq_lm_lc_yarn`
 
-A pair with $\gamma_m = 0$ is left alone, and a pair with $\gamma_m = 1$
-is interpolated. YaRN has a second part. It multiplies queries and keys by
-$0.1\ln s + 1$, so every attention logit grows by the square of this
-factor, about 1.3 for $s = 4$, and the softmax becomes sharper. We call
-this factor the *scale on queries and keys*. Its authors found the formula
-by fitting it on models without fine-tuning, and they relate it to the
-entropy of attention. Presumably a query in a longer window faces more
-keys, its weights spread, and a sharper softmax gathers them again. This
-gloss is ours and not theirs, and
-Exercise :exref:`ex_lm_long_context-temperature` asks how far it carries.
+$\gamma_m = 0$ 的对保持不动，$\gamma_m = 1$ 的对被插值。YaRN 还有第二部分。它把查询和键乘以 $0.1\ln s + 1$，因此每一个注意力 logit 按这个因子的平方增长，对 $s = 4$ 大约是 1.3，而 softmax 变得更尖。我们把这个因子称为*查询和键上的缩放*。它的作者通过在未经微调（fine-tuning）的模型上拟合得到这个公式，并把它与注意力的熵（entropy）联系起来。大概更长窗口里的一个查询面对更多的键，它的权重铺开，而更尖的 softmax 把它们重新收拢。这一解说是我们的，不是他们的，练习 :exref:`ex_lm_long_context-temperature` 问它能走多远。
 
-For the reference model the pairs can be counted by hand. Its heads have
-width $d_h = 64$, hence 32 pairs with $\omega_m = 10000^{-m/32}$. Solving
-$T_0\omega_m/2\pi = r$ for the pair index gives
+对参考模型，这些对可以手算。它的头宽度为 $d_h = 64$，因此有 32 对，且 $\omega_m = 10000^{-m/32}$。对对下标求解 $T_0\omega_m/2\pi = r$ 得到
 
 $$
 m(r) = \frac{d_h}{2} \cdot \frac{\ln\bigl(T_0/(2\pi r)\bigr)}{\ln 10000},
 $$
 
-that is, $m(32) = 10.5$ and $m(1) = 22.5$. Pairs 0 to 10 turn more than 32
-times and are untouched, pairs 23 to 31 turn less than once and are
-interpolated, and the twelve pairs between them are blended. Note what
-$m(1)$ says about the model before any scaling: 23 of its 32 pairs
-complete a turn inside 4K, and only nine can ever meet a new angle.
+也就是 $m(32) = 10.5$ 且 $m(1) = 22.5$。第 0 到 10 对转超过 32 圈，保持不动；第 23 到 31 对转不到一圈，被插值；介于其间的十二对被混合。注意 $m(1)$ 在任何缩放之前对模型说了什么：它的 32 对里有 23 对在 4K 之内完成一圈，只有九对有可能遇到一个新角。
 
-The function below returns the frequencies under each scheme. Its argument
-`L` is the trained window $T_0$ (in the text, $L$ counts blocks), and
-`alpha` and `beta` are the turn counts 1 and 32 that bound the ramp.
+下面的函数返回每一种方案下的频率。它的参数 `L` 是训练窗口 $T_0$（在正文里，$L$ 计数块），`alpha` 和 `beta` 是界定斜坡（ramp）的圈数 1 和 32。
 
 ```{.python .input #long-context-rope-inv-freq}
 %%tab pytorch
@@ -215,13 +121,7 @@ def yarn_mscale(s):
     return 0.1 * math.log(s) + 1.0 if s > 1 else 1.0
 ```
 
-The next cell checks the function against what we have just derived. At
-scale 1 every scheme must return the base frequencies, interpolation must
-be a plain division, and YaRN must give 9 interpolated, 12 blended and 11
-untouched pairs. The last check compares our frequencies with the YaRN
-initialization of the Transformers library, which rounds the two ends of
-the ramp to whole pairs unless it is told otherwise. The plot shows
-$\omega_m'/\omega_m$ for each pair; the code writes $\theta$ for $\omega$.
+下一个单元格对照我们刚刚导出的内容检查这个函数。在缩放 1 下，每一种方案都必须返回底数频率，插值必须是一次普通的除法，而 YaRN 必须给出 9 对被插值、12 对混合、11 对不动。最后一项检查把我们的频率与 Transformers 库的 YaRN 初始化相比较，后者除非被告知否则会把斜坡的两端舍入到整对。图显示每一对的 $\omega_m'/\omega_m$；代码把 $\omega$ 写成 $\theta$。
 
 ```{.python .input #long-context-scheme-checks}
 %%tab pytorch
@@ -250,42 +150,23 @@ d2l.plot(torch.arange(d_head // 2), [pi / theta, ntk / theta, ratio],
          ylim=(0, 1.05), figsize=(4, 2.5))
 ```
 
-All checks pass, and the scale on queries and keys is 1.14. The plot shows
-the three schemes side by side. PI is the horizontal line at a quarter,
-and YaRN is the ramp from one down to a quarter. NTK-aware scaling runs
-between them and is mildly wrong at both ends. It slows fast pairs that
-needed no change, and it compresses pairs 23 to 30 by less than $s$, so
-that they still leave their trained arc, pair 23 by 43% (Exercise
-:exref:`ex_lm_long_context-pairs`).
+全部检查通过，查询和键上的缩放是 1.14。图把三种方案并排显示。PI 是四分之一处的水平线，YaRN 是从一降到四分之一的斜坡。NTK 感知缩放走在它们之间，并且在两端都略有不对。它放慢了本不需要改变的快对，并且把第 23 到 30 对压缩得少于 $s$，使得它们仍离开其训练弧，第 23 对离开 43%（练习 :exref:`ex_lm_long_context-pairs`）。
 
-Two warnings for practice. The scheme and the scale are part of the model.
-A checkpoint that was extended with one scheme and is served with another
-computes angles on which it was never trained, which is why the
-checkpoints of this section store both in their configuration. And the
-scale on queries and keys must enter once: an implementation that also
-lowers the temperature of the softmax sharpens twice.
+实践中有两条警告。方案和缩放是模型的一部分。一个用一种方案扩展、却用另一种方案服务的检查点（checkpoint），会计算它从未训练过的角，这就是本节的检查点把二者都存进其配置的原因。并且查询和键上的缩放必须进入一次：一个同时还降低 softmax 温度（temperature）的实现会锐化两次。
 
-So far we have only changed which angles the model sees. What the model
-does with them is a matter of training and of measurement, and both need
-some preparation.
+到目前为止我们只改变了模型看见哪些角。模型用它们做什么，是训练和测量的事，二者都需要一些准备。
 
-## Schedule and Data
+## 调度与数据（Schedule and Data）
 
-### The Cost of Length
+### 长度的代价（The Cost of Length）
 
-A longer window costs more per token. :numref:`sec_lm_reference_model`
-counted the training FLOPs per token as
+更长的窗口每个词元代价更高。:numref:`sec_lm_reference_model` 把每个词元的训练浮点运算（FLOP）计为
 
 $$
 F(T) = 6N_{\textrm{mm}} + 12LHd_hT,
 $$
 
-where $N_{\textrm{mm}}$ is the number of weights in matrices that
-multiply, and the second term counts the attention scores of $L$ blocks
-with $H$ heads of width $d_h$. The first term does not depend on the
-window and the second grows in proportion to it. We write
-$a(T) = 12LHd_hT/F(T)$ for the *attention share* of the cost. The next
-cell evaluates $F$ and $a$ for the reference model at 4K, 8K and 16K.
+其中 $N_{\textrm{mm}}$ 是做乘法的矩阵里的权重数目，第二项计数 $L$ 个块、每个块 $H$ 个宽度 $d_h$ 的头的注意力得分。第一项不依赖于窗口，第二项与它成比例增长。我们把 $a(T) = 12LHd_hT/F(T)$ 写成代价的*注意力份额*（attention share）。下一个单元格对参考模型在 4K、8K 和 16K 上求值 $F$ 和 $a$。
 
 ```{.python .input #long-context-attention-share}
 %%tab pytorch
@@ -309,96 +190,29 @@ print('16K windows, no document mask: '
       f'×{cost[16_384] / cost[4096]:.2f} the FLOPs of 4K windows')
 ```
 
-A token in a window of 4K costs 1.51 GFLOP, a little under half of it for
-attention scores. In a window of 16K it costs 3.55 GFLOP, which is 2.35
-times as much, and three quarters of that are scores. The figures in
-parentheses are the shares for a kernel that skips the masked upper half
-of the score matrix. We keep the convention of the full matrix, and the
-profiler agrees with the formula because it counts the same products.
+4K 窗口里的一个词元花费 1.51 GFLOP，其中略不到一半用于注意力得分。在 16K 窗口里它花费 3.55 GFLOP，是前者的 2.35 倍，其中四分之三是得分。括号里的数字是一个跳过得分矩阵被掩码上半部分的计算核（kernel）的份额。我们保持完整矩阵的约定，剖析器（profiler）与公式一致，因为它计数同样的乘积。
 
-The first consequence is a schedule. A token at 8K costs 2.19 GFLOP, so a
-run that spends 40 of its 100 million tokens at 8K before it moves to 16K
-saves $0.4\,(1 - 2.19/3.55) = 15\%$ of its compute. Production recipes
-lengthen the window in such stages. The largest Llama 3 model went from 8K
-to 128K in six of them and moved on whenever short-context evaluations had
-recovered and a needle test was solved at the new length
-:cite:`Grattafiori.Dubey.Jauhri.ea.2024`. Whether a stage at 8K also
-changes the result, and not only the cost, is one of the things we
-measure below.
+第一个后果是一种调度（schedule）。8K 处的一个词元花费 2.19 GFLOP，因此一次在移到 16K 之前把其一亿个词元中的四千万个花在 8K 上的运行，节省其计算（compute）的 $0.4\,(1 - 2.19/3.55) = 15\%$。生产配方以这样的阶段加长窗口。最大的 Llama 3 模型用六个这样的阶段从 8K 走到 128K，并且每当短上下文评测已经恢复、并且一项针测试在新长度上被解开时就往前走 :cite:`Grattafiori.Dubey.Jauhri.ea.2024`。8K 上的一个阶段是否也改变结果、而不只是代价，是我们在下面测量的事情之一。
 
-### Data with Long-Range Dependencies
+### 带长程依赖的数据（Data with Long-Range Dependencies）
 
-The second consequence concerns what fills the window. A kernel that
-computes the whole score matrix, as our count assumes, charges the factor
-of 2.35 for every token of a 16K window, whatever the window contains.
-Consider what it would contain if we packed it from the reference corpus.
-The mean document there has about a thousand tokens
-(:numref:`sec_lm_data_path`; the median of six hundred is smaller because
-a few pages are very long). A window therefore holds some sixteen
-documents, and under the document mask none of them sees another. Such a
-window is sixteen short examples laid end to end. It contains no
-dependency longer than a document and teaches nothing about distance, at
-more than twice the cost per token. Without the mask the tokens do attend
-across documents, and what they find there is unrelated text.
+第二个后果关乎什么填满窗口。一个计算整张得分矩阵的计算核，正如我们的计数所假定的，对 16K 窗口的每一个词元都收取 2.35 这个因子，无论窗口里装着什么。考虑若我们从参考语料打包（pack）它，它会装着什么。那里的平均文档大约有一千个词元（:numref:`sec_lm_data_path`；六百的中位数更小，因为有几页非常长）。因此一个窗口持有大约十六篇文档，并且在文档掩码（document mask）之下它们谁也看不见谁。这样一个窗口是首尾相接铺开的十六个短例子。它不含比一篇文档更长的依赖，并且对距离什么都不教，而每个词元的代价超过两倍。没有掩码时，词元确实跨文档注意，而它们在那里找到的是无关文本。
 
-A long window needs long documents, then, and we take books and long
-scientific papers. Long documents alone are not the answer either.
-:citet:`Gao.Wettig.Yen.ea.2025` extended a model of 8 billion parameters
-to long windows and found that training on long documents only hurt its
-scores on long-context tasks. A mixture with about 40% short data was
-best, and masking attention between the documents of a window helped as
-well. Our runs mix half long documents with half replay, the share of old
-text that :numref:`sec_lm_continued_pretraining` put into a continued run.
-Here it consists of short documents, fresh pages of the kind on which the
-model was trained, packed under document masks. The two halves are drawn
-by the seeded mixture of that section, so the share of a single batch
-fluctuates around one half and a resumed run reads what it would have
-read. The replay keeps the short-context skills in training while the
-long half teaches the new length.
+于是一个长窗口需要长文档，我们取书和长科学论文。单有长文档也不是答案。:citet:`Gao.Wettig.Yen.ea.2025` 把一个 80 亿参数的模型扩展到长窗口，发现只在长文档上训练伤害了它在长上下文任务上的得分。大约 40% 短数据的混合最好，并且掩码一个窗口内文档之间的注意力也有帮助。我们的运行把一半长文档与一半回放（replay）混合，回放就是 :numref:`sec_lm_continued_pretraining` 放进一次继续运行的那份旧文本份额。这里它由短文档组成，是模型训练时所见那类的新鲜页面，在文档掩码下打包。两半由该节带随机种子（seed）的混合抽取，因此单个批量（batch）的份额在一半附近波动，而一次恢复的运行读到它本会读到的东西。回放让短上下文技能留在训练里，同时长的那一半教新的长度。
 
-## Three Measurements of Context
+## 上下文的三项测量（Three Measurements of Context）
 
-Why should one measurement not suffice? The loss is an average over all
-tokens, and most tokens of a text can be predicted from their immediate
-surroundings. :citet:`Sun.Krishna.Mattarella-Micke.ea.2021` gave
-long-range language models more than 2,000 tokens of context and found
-that this improved the prediction of a small set of tokens only, chiefly
-tokens that could be copied from the distant text. An average over all
-tokens is therefore a blunt instrument for the use of distance. The study
-of data mixtures cited above makes the same point from the other side: as
-its authors raised the share of long documents, perplexity on books kept
-improving, while with long documents alone the scores on long-context
-tasks fell. So we add two sharper measurements to the loss. One isolates
-the tokens for which distant text matters. The other plants the distant
-dependency itself, and we begin with it, since the opening has already
-used it.
+为什么一项测量不够？损失是对全部词元的平均，而一段文本的大多数词元可以从其紧邻的周围预测出来。:citet:`Sun.Krishna.Mattarella-Micke.ea.2021` 给长程语言模型超过 2,000 个词元的上下文，发现这只改善了一小部分词元的预测，主要是那些可以从远处文本复制的词元。因此对全部词元的平均，对距离的使用是一件钝器。上面引用的数据混合研究从另一侧说出同一点：当其作者抬高长文档的份额时，书上的困惑度（perplexity）持续改善，而只用长文档时，长上下文任务上的得分下降。因此我们给损失加上两项更锋利的测量。一项分离出远处文本对其要紧的那些词元。另一项植入远处的依赖本身，我们从它开始，因为开篇已经用过它。
 
-### Needle Recall by Gap
+### 按间隔的针回忆（Needle Recall by Gap）
 
-A *needle* is a line `key value` of two common words, each a single
-token, inserted at a line break of a held-out book. A window receives
-eight needles. After the window comes the query, a line break followed by
-one of the keys, and the answer is the next token.
+一根*针*（needle）是一行 `key value`，由两个常见词组成，每个都是单个词元，插入一本留出（held-out）的书的一处换行。一个窗口接收八根针。窗口之后是查询，一处换行后跟其中一个键，答案是下一个词元。
 
-We compare the model's scores for the eight values of the window and call
-the share of queries on which the right value wins the *recall*. A guess
-is right with probability 1/8. No key or value of a window occurs in its
-text, so each query has one right answer.
+我们比较模型对窗口里八个值的得分，并把正确的值胜出的查询份额称为*回忆*（recall）。一次猜测以概率 1/8 为对。一个窗口的任何键或值都不出现在其文本里，因此每个查询有一个正确答案。
 
-The quantity of interest is the *gap*, the number of tokens from the query
-back to the value. Gaps are drawn log-uniformly between 32 tokens and
-nearly the whole window, and we report recall in octave bins of the gap:
-32 to 64 tokens, 64 to 128, and so on up to the window.
+关心的量是*间隔*（gap），从查询回到值的词元数。间隔在 32 个词元与几乎整个窗口之间按对数均匀抽取，我们按间隔的倍频程箱（octave bin）报告回忆：32 到 64 个词元、64 到 128，如此直到窗口。
 
-Why index by gap, when needle tests usually report the length of the
-window and the depth of the needle in it? Because the gap is what
-attention has to bridge. A value 200 tokens before the query poses the
-same task in a window of 4K as in one of 16K, and bins of gap put models
-with different windows on one axis. The task is the easiest member of the
-family of synthetic tasks that RULER :cite:`Hsieh.Sun.Kriman.ea.2024`
-assembled for measuring context: one step of literal copying. A model that
-fails it at some gap has no claim to that distance. A model that passes
-has shown that it can copy, and no more.
+为什么按间隔索引，而针测试通常报告窗口长度以及针在其中的深度？因为间隔是注意力必须跨越的东西。查询之前 200 个词元的一个值，在 4K 窗口里与在 16K 窗口里提出同一项任务，而间隔的箱把不同窗口的模型放在同一条轴上。这项任务是 RULER :cite:`Hsieh.Sun.Kriman.ea.2024` 为测量上下文而汇集的合成任务家族里最容易的成员：一步字面复制。一个在某个间隔上失败的模型，对那个距离没有主张。一个通过的模型表明它能复制，仅此而已。
 
 ```{.python .input #long-context-recall-task}
 %%tab pytorch
@@ -432,14 +246,7 @@ def needle_windows(tokenizer, L, n, seed=0, n_needles=8):
     return d2l.Needles(*map(torch.stack, out), nl)
 ```
 
-Before any model is measured, the probe itself is tested. An *oracle*
-that looks up the last earlier occurrence of the queried key and copies
-the token after it must score 100% at every length. Every word of the two
-pools must be a single token in the form in which a window uses it. No key
-or value may occur in the text of its window, and every needle must sit
-where its gap says and be the only one of its kind in the window. These
-four are what the output calls the pilot checks. Finally, the octave bins
-must partition the queries.
+在测量任何模型之前，先测试探针本身。一个查找被查询键的最近一次更早出现、并复制其后词元的*神谕*（oracle），必须在每一个长度上都得 100%。两个池里的每一个词，在窗口使用它的形式下都必须是单个词元。任何键或值都不得出现在其窗口的文本里，并且每一根针都必须坐在其间隔所说的地方，并且是窗口里同类中唯一的一根。这四项就是输出所称的试点检查。最后，倍频程箱必须划分这些查询。
 
 ```{.python .input #long-context-task-checks}
 %%tab pytorch
@@ -459,22 +266,9 @@ print('oracle copier: ' + ', '.join(f'{h:.0%}' for h in oracle.values())
       + ' at 4K, 16K; the pilot checks hold at both')
 ```
 
-Over twenty windows of 16K the gaps range from 34 to 16,000 tokens, the
-needles are drawn from 359 keys and 1,829 values, and the oracle is never
-wrong.
+在二十个 16K 窗口上，间隔从 34 到 16,000 个词元，针从 359 个键和 1,829 个值中抽取，神谕从未出错。
 
-A probe can still fail for a reason that has nothing to do with context.
-Suppose that we had written each needle as a sentence, "The value of amber
-anchor is 48213.", and asked with "The value of amber anchor is". This
-looks more natural, but it asks for two things: to find a key of two
-words, and then to reproduce a number that is several tokens long. The
-next table compares this template with our one-step needle (the column
-`one-hop`) on the same 200 book windows of 1K tokens, short enough to lie
-inside the trained window of every model in it. The rows are the oracle,
-the 25M-parameter model of the small preset (`t1`), the reference model
-(`r2`) and Qwen3-0.6B-Base, the released base model that
-:numref:`sec_lm_continued_pretraining` continued. The last column is the
-difference between the formats, paired by item.
+一个探针仍可能因与上下文无关的原因失败。假定我们把每一根针写成一个句子，“The value of amber anchor is 48213.”，并用 “The value of amber anchor is” 来问。这看起来更自然，但它问两件事：找到一个由两个词组成的键，然后复现一个长达若干词元的数。下一张表在同样的 200 个 1K 词元的书窗口上，把这个模板与我们的一步针对照（列 `one-hop`），这些窗口短到落在其中每一个模型的训练窗口之内。各行是神谕、小型预设（small preset）的 2,500 万参数模型（`t1`）、参考模型（`r2`），以及 Qwen3-0.6B-Base，即 :numref:`sec_lm_continued_pretraining` 继续训练过的那个已发布基座模型。最后一列是两种格式之间的差，按题目配对。
 
 ```{.python .input #long-context-format-table}
 %%tab pytorch
@@ -483,79 +277,26 @@ probe = d2l.lc_probe_runs(t1_steps=(509, 1017, 1526),
 d2l.show_lc_format(probe)
 ```
 
-The two models of this chapter fail the template: the reference model
-answers at the guessing rate and the small model below it. (Below is
-possible: the queried line sits in the middle of the window, so a model
-that returns the value of the latest line, as the small one presumably
-does, is almost always wrong.) On the one-step needle the same models, on
-the same windows, are right in about seven and about four cases of ten.
-Qwen3-0.6B-Base solves both formats almost always, so the template is
-solvable. It is too hard for models of our size for reasons of format. Had
-we used it, we would have reported that the reference model retrieves
-nothing 500 tokens back, which is false. A probe measures a skill of
-format and a skill of distance together, and the format should be so easy
-that only the distance is left.
+本章的两个模型在模板上失败：参考模型以猜测率作答，小模型低于它。（低于是可能的：被查询的那一行坐在窗口中间，因此一个返回最近一行的值的模型，正如小模型大概所做的，几乎总是错的。）在一步针上，同样的模型、在同样的窗口上，大约十次里对七次和大约十次里对四次。Qwen3-0.6B-Base 几乎总是解开两种格式，因此模板是可解的。它对我们这种大小的模型太难，原因在格式。若我们用了它，我们会报告参考模型在 500 个词元之前什么都检索不到，而这是假的。一个探针同时测量格式的技能和距离的技能，而格式应当容易到只剩下距离。
 
-We now ask how far a model copies. The plot below shows recall against the
-gap for checkpoints of the two runs of :numref:`sec_lm_reference_model`,
-each at its trained length: the small preset at 1K and the reference model
-at 4K. To summarize such a curve in one number, we define the *reach* of a
-model as the upper edge of the largest octave bin up to which every bin
-has a lower 95% Wilson bound of at least 0.5. A weaker threshold gives a
-second number: recall is *detectable to* the largest bin up to which every
-lower bound exceeds 0.25, twice the guessing rate. Both thresholds are
-conventions of this section, fixed before the runs. The dotted lines of
-the plot mark them, and the dashed line marks the guessing rate.
+我们现在问一个模型复制到多远。下面的图显示 :numref:`sec_lm_reference_model` 两次运行的检查点上回忆对照间隔，各自在其训练长度上：小型预设在 1K，参考模型在 4K。为了用一个数概括这样一条曲线，我们把一个模型的*触及距离*（reach）定义为最大的那个倍频程箱的上沿，直到该箱每一个箱的 95% Wilson 下界都至少为 0.5。一个更弱的阈值给出第二个数：回忆*可检测到*（detectable to）最大的那个箱，直到该箱每一个下界都超过 0.25，即猜测率的两倍。两个阈值都是本节的约定，在运行之前固定。图的点线标出它们，虚线标出猜测率。
 
 ```{.python .input #long-context-reach-train}
 %%tab pytorch
 d2l.show_reach_train(probe)
 ```
 
-Copying appears early and abruptly. At step 509 the small model is at the
-guessing rate for every gap, and at step 1,017 it finds six values in ten
-at the shortest gaps. The reference model finds one value in five at step
-500, already above chance, and seven in ten by step 1,000. This is
-presumably the formation of induction heads, the two-layer circuit of
-:numref:`sec_what-attention-computes` that finds an earlier occurrence of
-the current token and copies what followed it. We have not opened the
-checkpoints to look for the circuit, but
-:citet:`Olsson.Elhage.Nanda.ea.2022` observed the same sudden onset early
-in training. Two runs are no basis for a law in steps or in tokens, and we
-claim none.
+复制出现得早而且突然。在第 509 步，小模型对每一个间隔都处在猜测率，在第 1,017 步它在最短间隔上十次里找到六个值。参考模型在第 500 步五次里找到一个值，已经高于随机，到第 1,000 步十次里找到七个。这大概是归纳头（induction head）的形成，即 :numref:`sec_what-attention-computes` 的两层回路，它找到当前词元的一次更早出现，并复制其后跟随的东西。我们没有打开检查点去寻找这条回路，但 :citet:`Olsson.Elhage.Nanda.ea.2022` 在训练早期观察到同样的突然起始。两次运行不足以成为关于步数或词元数的一条定律，我们也不主张任何一条。
 
-Reach is another matter. Once copying exists, it extends to longer gaps
-slowly. Between step 1,000 and step 6,000 the reference model's recall 256
-to 1K tokens back rises by 0.1, and its reach, 1,024 tokens at four
-checkpoints in a row, is 2,048 only at the last. Even then the far half of
-its own window is out of reach, as the opening showed. A likely reason is
-the data: under the document mask a token can copy only from its own
-document, and few documents of the reference corpus offer anything 2K
-tokens back.
+触及距离是另一回事。一旦复制存在，它向更长间隔延伸得很慢。在第 1,000 步与第 6,000 步之间，参考模型在 256 到 1K 个词元之前的回忆上升 0.1，而其触及距离在连续四个检查点上是 1,024 个词元，只在最后一个才是 2,048。即便那时，它自己窗口的远半边也够不着，正如开篇所示。一个可能的原因是数据：在文档掩码之下，一个词元只能从它自己的文档复制，而参考语料里很少有文档在 2K 个词元之前提供任何东西。
 
-The number itself is fragile. The reference model's recall 1K to 2K back
-is close to one half, which is where the threshold sits. Its reach
-therefore reads 2,048 on the 500 windows used here and 1,024 on the 250
-windows of a later table. Reach summarizes a curve. When two models must
-be compared, we compare their recall on the same queries.
+这个数本身是脆弱的。参考模型在 1K 到 2K 之前的回忆接近一半，而阈值就坐在那里。因此它的触及距离在这里所用的 500 个窗口上读出 2,048，在后面一张表的 250 个窗口上读出 1,024。触及距离概括一条曲线。当必须比较两个模型时，我们比较它们在同一批查询上的回忆。
 
-### Loss by Position and the Long-Context Gain
+### 按位置的损失与长上下文增益（Loss by Position and the Long-Context Gain）
 
-The other two measurements use natural text. The *loss by position* is the
-mean next-token loss over the positions of a bucket, here the four
-quarters of a 16K window. Positions within one book are not independent,
-so its intervals resample whole windows.
+另外两项测量使用自然文本。*按位置的损失*（loss by position）是一个桶（bucket）的各位置上平均的下一词元损失，这里是一个 16K 窗口的四个四分之一。一本书之内的位置并不独立，因此它的区间重采样整个窗口。
 
-The *long-context gain* isolates the tokens to which Sun et al. pointed.
-Take a rare word, by which we mean a token outside the 2,000 most frequent
-that spells a word of three or more letters, and suppose that it has
-occurred before in the window, more than 256 tokens back. Score it twice:
-once given the whole window before it, and once given a short context that
-does not contain the earlier occurrence. For the short context we slide a
-window of 256 tokens in steps of 128, so that every token sees its last
-128 to 256 tokens. The gain is the second loss minus the first, averaged
-over such tokens in bins of the gap. It is positive when the model
-predicts the repeated word better for having the whole window.
+*长上下文增益*（long-context gain）分离出 Sun 等人所指的那些词元。取一个稀有词，我们指的是落在最频繁的 2,000 个之外、并且拼出一个三个或更多字母的词的词元，并假定它先前在窗口里出现过，在 256 个词元之前更远处。给它打两次分：一次给它之前的整个窗口，一次给一段不含更早出现的短上下文。对短上下文，我们以 128 为步长滑动一个 256 个词元的窗口，使得每个词元看见它最后的 128 到 256 个词元。增益是第二个损失减去第一个，在这样的词元上按间隔的箱取平均。当模型因为拥有整个窗口而把重复的词预测得更好时，它为正。
 
 ```{.python .input #long-context-measures}
 %%tab pytorch
@@ -591,13 +332,7 @@ def long_context_gain(model, windows, short_len, long_len, min_gap,
     return pd.DataFrame(rows, columns=['bucket', 'gain', 'lo', 'hi', 'n'])
 ```
 
-Both functions are checked on cases with known answers. The bucket means
-must average to the loss over the whole window. For the gain we build a
-sequence of 1,024 distinct random tokens from a vocabulary of
-$V = 2{,}048$, followed by the same tokens again. A model that copies, the
-induction head as an oracle, should gain $\ln V = 7.62$ nats on the second
-half, because without the first half every token there is one of $V$
-equally likely ones. A model that ignores its context should gain nothing.
+两个函数都在已知答案的情形上检查。桶均值必须平均到整个窗口上的损失。对增益，我们构建一个来自词表（vocabulary）$V = 2{,}048$ 的 1,024 个互不相同的随机词元的序列（sequence），后面再跟同样的词元。一个会复制的模型，作为神谕的归纳头，应当在后一半上获得 $\ln V = 7.62$ 奈特，因为没有前一半时，那里的每一个词元都是 $V$ 个等可能之一。一个忽略其上下文的模型应当什么都得不到。
 
 ```{.python .input #long-context-measure-checks}
 %%tab pytorch
@@ -621,19 +356,9 @@ print(f'long-context gain: oracle {gain["oracle"]:+.2f} nats, '
 assert gain['oracle'] > 0.99 * math.log(V) and abs(gain['unigram']) < 1e-3
 ```
 
-### The Baseline without Training
+### 不训练的基线（The Baseline without Training）
 
-Before we can measure anything we need text, and the next table lists it.
-The first three rows are the training mixture that we asked for above.
-Its long half consists of 456 books of the PG-19 collection
-:cite:`Rae.Potapenko.Jayakumar.ea.2019`, public-domain texts with a median
-length of 80,000 tokens, and of 858 scientific papers of at least 8K
-tokens from the peS2o corpus. The short replay consists of web pages from
-the same source as the reference corpus, none of which the reference run
-has read. The last row holds a hundred further books of PG-19 that no run
-reads. Every loss and every needle measurement on books in this section
-cuts its windows from them at seeded random offsets, the same for every
-model that shares the reference tokenizer.
+在我们能测量任何东西之前，我们需要文本，下一张表列出它。前三行是我们上面要求的训练混合。它的长的一半由 PG-19 文集 :cite:`Rae.Potapenko.Jayakumar.ea.2019` 的 456 本书组成，公有领域文本，中位长度 80,000 个词元，以及 peS2o 语料中至少 8K 个词元的 858 篇科学论文。短回放由与参考语料同一来源的网页组成，参考运行一本都没有读过。最后一行持有 PG-19 的另外一百本书，没有任何运行读取它们。本节里书上的每一次损失和每一次针测量，都从它们以带随机种子的随机偏移切出窗口，对共享参考分词器（tokenizer）的每一个模型都相同。
 
 ```{.python .input #long-context-data}
 %%tab pytorch
@@ -643,14 +368,7 @@ print(long.table.to_string(index=False, formatters={
     'median length': '{:,.0f}'.format}))
 ```
 
-We can now complete the experiment of the opening: every scheme at scale
-4, without training, on 64 loss windows and 250 needle windows of 16K
-tokens. The table asks two things of each scheme. Does the loss stay level
-from the first quarter of the window to the last? And does the model still
-copy across a short gap, 128 to 256 tokens? The row `none` runs the model
-beyond its window with no scaling at all, and the last row is YaRN without
-its scale on queries and keys. The entries after `±` are the half-widths
-of 95% intervals.
+我们现在可以完成开篇的实验：每一种方案在缩放 4 下、不训练，在 64 个损失窗口和 250 个 16K 词元的针窗口上。表向每一种方案问两件事。损失是否从窗口的第一个四分之一到最后一个保持水平？模型是否仍跨越一个短间隔复制，128 到 256 个词元？行 `none` 在完全没有缩放的情况下让模型跑出其窗口，最后一行是没有其查询和键上缩放的 YaRN。`±` 之后的条目是 95% 区间的半宽。
 
 ```{.python .input #long-context-zeroshot}
 %%tab pytorch
@@ -661,73 +379,23 @@ zs = d2l.lc_zeroshot('r2', schemes=SCHEMES, lengths=(4096, 16_384))
 d2l.show_lc_zeroshot(zs)
 ```
 
-Without scaling, the model loses 2.6 nats by the last quarter of the
-window. It no longer copies across a short gap either, although RoPE is
-relative and a gap of 200 tokens looks the same at position 16K as at
-position 300. What has changed is presumably the 12K tokens further back,
-whose keys now compete for attention at angles that the slow pairs have
-never seen. PI makes the loss flat, at 4.9 nats where the model had 3.55,
-and retrieves nothing, as in the opening. NTK-aware scaling keeps the loss
-of the first quarter and loses a third of a nat by the last, as one would
-expect of a scheme that lets some pairs leave their arc, and it does not
-copy either.
+没有缩放时，模型到窗口的最后一个四分之一丢掉 2.6 奈特。它也不再跨越一个短间隔复制，尽管 RoPE 是相对的，并且 200 个词元的间隔在位置 16K 看起来与在位置 300 相同。改变了的大概是更远处的 12K 个词元，它们的键现在以慢对从未见过的角竞争注意力。PI 使损失变平，在模型曾有 3.55 的地方是 4.9 奈特，并且什么都检索不到，正如开篇。NTK 感知缩放保持第一个四分之一的损失，到最后一个丢掉三分之一奈特，正如人们对一种让某些对离开其弧的方案所预期的，并且它也不复制。
 
-YaRN is in another class. Its loss is flat at 3.59, within 0.04 nats of
-the unscaled model in its own window, and it finds four values in five at
-short gaps. So does the unscaled model at 4K, which is the control in the
-line under the table. The last two lines compare YaRN with the other
-schemes on the same windows and queries. Their recall is taken over all
-gaps of 32 to 512 tokens, which we call *near recall* from here on. They
-confirm the order: on near recall by a wide margin, on the loss by more
-than a nat against PI and by a resolved 0.03 nats against NTK-aware
-scaling. And the scale on queries and keys is no detail: without it recall
-at the short gap falls from 0.81 to 0.55 and the reach to zero.
+YaRN 属于另一类。它的损失平坦在 3.59，与未缩放模型在其自己窗口里相差不到 0.04 奈特，并且它在短间隔上五次里找到四个值。4K 上的未缩放模型也如此，这是表下那一行里的对照。最后两行在同样的窗口和查询上把 YaRN 与其他方案相比较。它们的回忆取自 32 到 512 个词元的全部间隔，从这里起我们称之为*近回忆*（near recall）。它们确认了次序：在近回忆上以很大差距，在损失上对照 PI 超过一奈特，对照 NTK 感知缩放以已分辨的 0.03 奈特。并且查询和键上的缩放不是细节：没有它，短间隔上的回忆从 0.81 降到 0.55，触及距离降到零。
 
-The last column holds the surprise of the table. The reach of YaRN is
-8,192 tokens, and the same model without scaling reaches 1,024 inside its
-window. How can a rescaling that trains nothing lengthen the distance
-across which a model copies?
+最后一列装着这张表的意外。YaRN 的触及距离是 8,192 个词元，而同一模型在没有缩放时在其窗口之内触及 1,024。一次什么都不训练的重新缩放，怎么能加长一个模型复制所跨越的距离？
 
-Here is a reading that fits the numbers. YaRN divides the angles of the
-nine slowest pairs by four, so a gap of 6K tokens presents them with the
-angles that a gap of 1.5K presented in training. The fast pairs have
-turned many times at either gap and tell the two apart no better than they
-did before. To the slow pairs, the text has moved four times closer. The
-unscaled model finds about half of the values 1K to 2K back and fails 2K
-to 4K back. YaRN without training finds two in three 4K to 8K back, an
-octave that the table omits, and fails 8K to 16K back. Its curve looks
-like the original stretched by four and, if anything, a little raised.
+这里有一种与数字相符的解读。YaRN 把九个最慢对的角除以四，因此 6K 个词元的间隔向它们出示训练中 1.5K 的间隔所出示的角。快对在任一间隔上都已经转了许多次，并不比先前更好地区分二者。对慢对来说，文本已经移近了四倍。未缩放模型大约找到 1K 到 2K 之前一半的值，并在 2K 到 4K 之前失败。不训练的 YaRN 在 4K 到 8K 之前找到三个里的两个，这是表省略的一个倍频程，并在 8K 到 16K 之前失败。它的曲线看起来像原来的被拉伸了四倍，并且若有什么不同，还略微抬高。
 
-The frequencies are not the whole explanation. The last row of the table
-has the same frequencies without the scale on queries and keys, and its
-reach is zero. We therefore hold the reading loosely. If it is right,
-scaling moves the range that a model has to longer gaps and creates none.
-It also joins what we said about the data: the slow pairs never learned
-to copy at large angles because few documents asked them to, and YaRN
-lends them angles at which they did learn.
-Exercise :exref:`ex_lm_long_context-scale-reach` tests the reading at
-other scales.
+频率不是全部解释。表的最后一行有同样的频率而没有查询和键上的缩放，其触及距离为零。因此我们松松地持有这一解读。若它是对的，缩放把一个模型已有的范围移到更长的间隔，并且不创造任何范围。它也与我们关于数据所说的相接：慢对从未学会在大角上复制，因为很少有文档要求它们这样做，而 YaRN 借给它们它们确实学会了的那些角。练习 :exref:`ex_lm_long_context-scale-reach` 在其他缩放上测试这一解读。
 
-## The Trained Arms
+## 训练过的实验臂（The Trained Arms）
 
-### The Length Schedule
+### 长度调度（The Length Schedule）
 
-We now train. There are three arms, runs that differ only in how the window
-is extended. Each starts from the final checkpoint of the reference run and
-reads 100M tokens, about 3% of what the model had read before. Two arms
-train at 16K from the first step, one with PI and one with YaRN. The third
-is a progressive YaRN arm that reads its first 40M tokens at 8K with scale
-2 and the rest at 16K with scale 4.
+我们现在训练。有三个实验臂（arm），只在窗口如何被扩展上不同的运行。每一个都从参考运行的最终检查点出发，并读取 1 亿个词元，大约是模型先前读过的 3%。两个实验臂从第一步起就在 16K 上训练，一个用 PI，一个用 YaRN。第三个是渐进 YaRN 实验臂，它在缩放 2 下于 8K 读取其最初的 4,000 万个词元，其余在缩放 4 下于 16K。
 
-The recipe follows from the situation. The model is trained already, so
-the learning rate is low: $10^{-4}$, a sixth of the peak of the reference
-run, held constant after 20 steps of warmup and decayed linearly to zero
-over the last 15% of the steps. The optimizer starts with fresh moments,
-since a checkpoint holds weights and no optimizer state, and the warmup is
-what such a cold start needs (:numref:`sec_lm_continued_pretraining`). A
-batch holds 262,144 tokens, sixteen windows of 16K, on average half of
-them from long documents and half replay. PI and YaRN are run with three
-seeds of the data order, and the progressive arm with one.
+配方从情形得出。模型已经训练过，因此学习率（learning rate）很低：$10^{-4}$，参考运行峰值的六分之一，在 20 步预热（warmup）之后保持恒定，并在最后 15% 的步上线性衰减到零。优化器（optimizer）以新的矩出发，因为一个检查点持有权重而没有优化器状态，而预热正是这样一种冷启动所需要的（:numref:`sec_lm_continued_pretraining`）。一个批量持有 262,144 个词元，十六个 16K 窗口，平均一半来自长文档、一半来自回放。PI 和 YaRN 用数据顺序的三个随机种子运行，渐进实验臂用一个。
 
 ```{.python .input #long-context-schedule}
 %%tab pytorch
@@ -745,23 +413,11 @@ for arm, a in ARMS.items():
           f'{TOKENS / 1e6:<7.0f} {len(a["seeds"])}')
 ```
 
-### Three Arms at 16K
+### 16K 上的三个实验臂（Three Arms at 16K）
 
-The next table has one row per arm, averaged over its seeds. It is wide,
-so let us say first where the question of this section sits in it: in the
-middle column, `16K − 4K ctx`. Do the tokens beyond 4K help? The column
-takes the targets in the second half of each window and scores them
-twice, once given the whole window and once given less. The lesser
-context is a window of 4K that slides in steps of 2K, so that each target
-sees only its last 2K to 4K tokens. The column prints the first loss
-minus the second, and a negative value means that the context further
-back helps. We explain the other columns as we read them.
+下一张表每个实验臂一行，对其随机种子取平均。它很宽，因此让我们先说本节的问题坐在它的哪里：在中间那一列，`16K − 4K ctx`。4K 之外的词元有帮助吗？这一列取每个窗口后一半里的目标，并给它们打两次分，一次给整个窗口，一次给更少。较短的上下文是一个以 2K 为步长滑动的 4K 窗口，使得每个目标只看见它最后的 2K 到 4K 个词元。这一列打印第一个损失减去第二个，负值意味着更远处的上下文有帮助。其余各列我们边读边解释。
 
-Two rows serve as references. The row `base` is the reference model scaled
-by PI without training, with the validation loss of the unscaled model.
-Qwen3-0.6B-Base, whose authors trained it on windows of 32K
-:cite:`Yang.Li.Yang.ea.2025`, has recall only, since its losses are in the
-tokens of another tokenizer.
+有两行充当参照。行 `base` 是用 PI 在不训练的情况下缩放的参考模型，带有未缩放模型的验证损失（validation loss）。Qwen3-0.6B-Base，其作者在 32K 的窗口上训练它 :cite:`Yang.Li.Yang.ea.2025`，只有回忆，因为它的损失是在另一个分词器的词元里。
 
 ```{.python .input #long-context-arms}
 %%tab pytorch
@@ -772,99 +428,30 @@ d2l.show_lc_table(lc)
 d2l.plot_lc_train(lc.logs)
 ```
 
-Let us take the measurements in turn, beginning with the loss. We pass
-over the first column, the validation loss inside the old window, until
-we ask what the extension cost. The column `NLL 12-16K` is the loss in
-the last quarter of 16K windows of the test books. All three arms end
-between 3.15 and 3.17 nats there, where PI had begun at 4.9 and YaRN at
-3.6. This is below the 3.55 of the unscaled model in its own window, and
-we should not credit the length with the difference. The arms have read
-fifty million tokens of long documents in the meantime, most of them
-books. Their loss in the first quarter of the window, which needs no long
-context at all, has fallen to about 3.2 as well.
+让我们依次取这些测量，从损失开始。我们先跳过第一列，即旧窗口之内的验证损失，直到我们问扩展付出了什么。列 `NLL 12-16K` 是测试书的 16K 窗口最后一个四分之一里的负对数似然（negative log-likelihood, NLL）。三个实验臂都在那里结束于 3.15 与 3.17 奈特之间，而 PI 曾从 4.9 开始，YaRN 从 3.6。这低于未缩放模型在其自己窗口里的 3.55，我们不应当把这个差别记在长度头上。实验臂在此期间已经读过五千万个长文档词元，其中大多数是书。它们在窗口第一个四分之一里的损失——那里完全不需要长上下文——也已经降到大约 3.2。
 
-The column that isolates the length is the one we singled out. Context
-beyond the last 2K to 4K tokens now lowers the loss by 0.02 nats, where
-in the row of the model without training it raises the loss by about as
-much. The sign has turned and the interval is far from zero. The effect
-is small.
+分离出长度的那一列，就是我们单独指出的那一列。最后 2K 到 4K 个词元之外的上下文现在把损失降低 0.02 奈特，而在不训练的模型那一行里，它把损失抬高大约同样多。符号已经翻转，区间远离零。效应很小。
 
-Recall separates the schemes. The column `near` is near recall, and YaRN
-keeps the recall of about 0.8 at short gaps that it had before training,
-while PI has come most of the way back from chance, to 0.67. The column
-`far` is *far recall*, the recall over all gaps of 4K to 16K, and there
-every arm finds about one value in four, twice the guessing rate. This
-average covers two octaves that differ, as the curves below will show: the
-arms find about two values in five 4K to 8K back and are at the guessing
-rate beyond 8K.
+回忆把方案分开。列 `near` 是近回忆，YaRN 保持它训练之前在短间隔上大约 0.8 的回忆，而 PI 已经从随机走回了大部分路程，到 0.67。列 `far` 是*远回忆*（far recall），即 4K 到 16K 全部间隔上的回忆，那里每一个实验臂大约四次里找到一个值，是猜测率的两倍。这个平均覆盖两个并不相同的倍频程，如下面的曲线将显示：实验臂在 4K 到 8K 之前大约五次里找到两个值，并且在 8K 之外处在猜测率。
 
-The last two columns say the same in thresholds. The reach is 512 tokens
-for PI and 4,096 for YaRN, and recall is detectable to 8,192 tokens for
-every arm and no further. Qwen3-0.6B-Base finds three values in four
-beyond 4K, and its reach is the whole window. The probe can be solved at
-16K, then. Our extended model does not solve it.
+最后两列用阈值说出同样的事。PI 的触及距离是 512 个词元，YaRN 是 4,096，并且每一个实验臂的回忆都可检测到 8,192 个词元，再远就没有了。Qwen3-0.6B-Base 在 4K 之外四次里找到三个值，其触及距离是整个窗口。于是探针在 16K 上是可解的。我们扩展后的模型并不解开它。
 
-The line under the table compares the progressive arm with one-shot YaRN
-at seed 0 of each, and the two cannot be told apart. On the loss, on near
-recall and on far recall the paired differences are at most 0.01, with
-intervals that include zero. The plot shows the training loss of each
-arm's first seed, with a dotted line where the progressive arm switches to
-16K. Its curve coincides with that of one-shot YaRN from the first step,
-and there is nothing to see at the switch. The stage at 8K saved 15% of
-the compute at no cost that we can measure, with one seed of each arm. The
-two reaches, 2,048 and 4,096, look like a difference and are none: they
-are thresholded readings of two curves that the paired comparison cannot
-separate.
+表下那一行把渐进实验臂与一次到位的 YaRN 在各自的随机种子 0 上相比较，二者无法区分。在损失上、在近回忆上和在远回忆上，配对差至多为 0.01，区间包含零。图显示每个实验臂第一个随机种子的训练损失，并在渐进实验臂切换到 16K 的地方有一条点线。它的曲线从第一步起就与一次到位 YaRN 的曲线重合，切换处没有什么可看。8K 上的阶段节省了 15% 的计算，而我们测不到任何代价，每个实验臂一个随机种子。两个触及距离，2,048 和 4,096，看起来像一个差别，其实不是：它们是两条曲线的阈值化读数，而配对比较无法把它们分开。
 
-The training curves also show what PI costs. It starts well over a nat
-above YaRN and needs about 30M tokens to come down to it, and even then a
-sliver stays between the curves. At the end of the run the table shows PI
-0.02 nats behind on the test books.
+训练曲线也显示 PI 付出什么。它开始时高出 YaRN 远超过一奈特，需要大约 3,000 万个词元才降到它，即便那时曲线之间仍留着一条细缝。在运行结束时，表显示 PI 在测试书上落后 0.02 奈特。
 
-The next two panels show the two loss measurements. On the left is the
-loss by position for the three trained arms and for the two schemes
-without training. On the right is the loss of the targets in the second
-half of each window as a function of the context they are given. A
-context of $c$ tokens is again a window that slides by half its length, so
-that each target sees its last $c/2$ to $c$ tokens, and the curve is drawn
-relative to its value at $c = 256$. Its unit is bits per byte
-(:numref:`subsec_lm_bpb`), so that Qwen3-0.6B-Base with its own tokenizer
-can be drawn in the same panel. A model that accepts context without using
-it gives a flat line on the right. The legend, in which *zero-shot* means
-without training, has the colours of the right panel. In the left panel
-the models are best told apart by their level: the trained arms lie near
-3.2 nats, YaRN without training near 3.6 and PI without training near
-4.9.
+接下来的两个面板显示两项损失测量。左边是三个训练过的实验臂以及两种不训练方案的按位置的损失。右边是每个窗口后一半里的目标的损失，作为它们被给予的上下文的函数。$c$ 个词元的上下文仍是一个以其长度一半滑动的窗口，使得每个目标看见它最后的 $c/2$ 到 $c$ 个词元，曲线相对于它在 $c = 256$ 处的值画出。它的单位是每字节比特（bits per byte）（:numref:`subsec_lm_bpb`），使得带有自己分词器的 Qwen3-0.6B-Base 可以画在同一面板里。一个接受上下文却不用它的模型，在右边给出一条平线。图例里*零样本*（zero-shot）意味着不训练，它有右边面板的颜色。在左边面板里，模型最好按其水平区分：训练过的实验臂位于 3.2 奈特附近，不训练的 YaRN 在 3.6 附近，不训练的 PI 在 4.9 附近。
 
 ```{.python .input #long-context-position}
 %%tab pytorch
 d2l.show_lc_loss(lc)
 ```
 
-On the left, every curve is level or falls slightly with the position.
-None of these models, trained or not, has trouble at the new positions as
-such, and they differ in their level. On the right, PI without training is
-the only model for which more context is worse. YaRN without training
-profits from the first 4K tokens of context at least as much as the
-trained arms and then turns up slightly, whereas the curves of the trained
-arms keep falling to the full window. That last step, from 4K to the whole
-window, is what training at 16K added. Most of what context gives, it
-gives within the first thousand tokens. Qwen3-0.6B-Base gains more at
-every length, with one reservation: the books of PG-19 are public and are
-probably among its training data, which flatters its loss. Its needle
-recall is not affected, since the needles are random.
+在左边，每一条曲线都水平，或随位置略微下降。这些模型无论训练与否，在新位置本身上都没有麻烦，它们在水平上不同。在右边，不训练的 PI 是唯一一个更多上下文反而更差的模型。不训练的 YaRN 至少与训练过的实验臂一样多地从上下文的最初 4K 个词元获利，然后略微上翘，而训练过的实验臂的曲线一直下降到完整窗口。最后那一步，从 4K 到整个窗口，是在 16K 上训练所加上的。上下文所给的大部分，它在最初一千个词元之内就给出。Qwen3-0.6B-Base 在每一个长度上都获得更多，带一点保留：PG-19 的书是公开的，并且大概在它的训练数据之中，这美化了它的损失。它的针回忆不受影响，因为针是随机的。
 
-### Retrieval before and after Training
+### 训练前后的检索（Retrieval before and after Training）
 
-We turn to recall against the gap, and we bring one question to it. The
-unscaled model lost its recall in the last octave of its window, 2K to 4K
-back. Has the extension removed that collapse, or only moved it to the
-last octave of the new window? The left panel shows the arms at 16K and
-the right panel the same models inside the old window at 4K, with Wilson
-bands. The curve named `base` is PI without training on the left and the
-unscaled model on the right, and the grey curve is Qwen3-0.6B-Base. The
-cell also contains the definition of reach as a function, and it prints
-the reach of each arm at seed 0.
+我们转向回忆对照间隔，并带着一个问题。未缩放模型在其窗口的最后一个倍频程、2K 到 4K 之前，丢掉了它的回忆。扩展是去掉了那次坍塌，还是只把它移到了新窗口的最后一个倍频程？左边面板显示 16K 上的实验臂，右边面板显示同样的模型在 4K 的旧窗口之内，带 Wilson 带。名为 `base` 的曲线在左边是不训练的 PI，在右边是未缩放模型，灰色曲线是 Qwen3-0.6B-Base。单元格还包含作为函数的触及距离定义，并打印每个实验臂在随机种子 0 上的触及距离。
 
 ```{.python .input #long-context-recall-grid}
 %%tab pytorch
@@ -881,134 +468,47 @@ def reach(bins, lo=0.5, strict=False):
 d2l.show_lc_recall(lc, reach)
 ```
 
-At 16K the two YaRN arms lie on top of each other. They find more than
-four values in five at gaps up to 256 tokens, about three in five between
-512 and 2K and about two in five between 4K and 8K. Beyond 8K they are
-back at the guessing rate. PI runs about a tenth below them until the
-curves nearly meet between 4K and 8K. The answer to our question is
-therefore that the collapse has moved. It sat in the last octave of the
-4K window, and it now sits in the last octave of the 16K window.
-Qwen3-0.6B-Base shows that it need not be there at all. This model falls
-from 0.99 at the shortest gaps to three in four at the longest, so a
-model four times the size of ours, given a long-context stage by its
-authors, bridges the whole window.
+在 16K 上，两个 YaRN 实验臂彼此叠在一起。它们在直到 256 个词元的间隔上五次里找到四个以上的值，在 512 到 2K 之间大约五次里三个，在 4K 到 8K 之间大约五次里两个。8K 之外它们回到猜测率。PI 大约低十分之一，直到曲线在 4K 与 8K 之间几乎相遇。因此对我们问题的回答是，坍塌已经移动。它曾坐在 4K 窗口的最后一个倍频程，现在坐在 16K 窗口的最后一个倍频程。Qwen3-0.6B-Base 表明它根本不必在那里。这个模型从最短间隔上的 0.99 降到最长间隔上的四分之三，因此一个比我们大四倍、由其作者给予一个长上下文阶段的模型，跨越整个窗口。
 
-The right panel shows what the extension did inside the old window. At
-4K the unscaled model collapses in its last octave and the extended
-models do not. The printed differences, `far − base top octave`, put a
-number on this. They compare unlike things: an arm's far recall, which is
-the mean of its last two octaves at 16K, is set against the unscaled
-model's recall in the one last octave of its window at 4K. Each arm finds
-7 to 9 points more beyond 4K than the unscaled model found 2K to 4K back.
+右边面板显示扩展在旧窗口之内做了什么。在 4K 上，未缩放模型在其最后一个倍频程坍塌，扩展后的模型则不然。打印出的差，`far − base top octave`，给这一点一个数。它们比较不同类的东西：一个实验臂的远回忆，即它在 16K 上最后两个倍频程的均值，被对照未缩放模型在其 4K 窗口唯一一个最后倍频程里的回忆。每个实验臂在 4K 之外找到的，比未缩放模型在 2K 到 4K 之前找到的多 7 到 9 个百分点。
 
-We should not credit the training with this improvement. YaRN without
-training already found about seven values in ten 2K to 4K back in a window
-of 4K, and the trained arms' curves in the right panel end below that. So
-the comparison that matters is one that the table of arms cannot make,
-since its `base` row is the weakest baseline, PI without training. Let us
-set the trained YaRN arm against YaRN without training.
+我们不应当把这项改善记在训练头上。不训练的 YaRN 已经在 4K 窗口里于 2K 到 4K 之前找到大约十个值里的七个，而训练过的实验臂在右边面板里的曲线结束在那之下。因此要紧的比较是实验臂表做不到的那一个，因为它的 `base` 行是最弱的基线（baseline），不训练的 PI。让我们把训练过的 YaRN 实验臂对照不训练的 YaRN。
 
-Before training, YaRN found about two values in three 4K to 8K back, and
-its reach was 8,192 tokens. After 100M tokens of training the curve above
-shows about two in five in that octave, and the reach is 4,096. Training
-improved every loss in the table, and it took away part of the retrieval
-at a distance that the rescaled model had before. Of our own models, the
-one that retrieved furthest is the one that we did not train.
+训练之前，YaRN 在 4K 到 8K 之前大约找到三个值里的两个，其触及距离是 8,192 个词元。经过 1 亿个词元的训练之后，上面的曲线在那个倍频程里显示大约五次里两个，触及距离是 4,096。训练改善了表里的每一个损失，并且它拿走了重新缩放后的模型先前在一个距离上的一部分检索。在我们自己的模型里，检索得最远的那个，是我们没有训练的那个。
 
-We warned against comparing two reaches, so let us make sure of this
-pair. The 250 windows of the model without training are the first 250 of
-the 500 on which each trained seed is scored, so every query that it
-answered was also put to the trained arm. The larger sample favours the
-trained arm: more queries narrow the intervals, which makes a threshold
-easier to pass, and the trained arm fails the threshold that the model
-without training passed. And with some two hundred queries in the octave
-even in the smaller sample, two in three and two in five are far apart.
-What no cell prints yet is the difference paired by query, and
-Exercise :exref:`ex_lm_long_context-reach-lost` begins with it.
+我们警告过不要比较两个触及距离，因此让我们把这一对弄确实。不训练的模型的 250 个窗口，是每个训练过的随机种子被打分的 500 个里的前 250 个，因此它回答过的每一个查询，也都交给了训练过的实验臂。更大的样本偏向训练过的实验臂：更多查询使区间变窄，这使一个阈值更容易通过，而训练过的实验臂没有通过不训练的模型通过了的那个阈值。并且即便在较小的样本里，那个倍频程里也有大约两百个查询，三个里的两个与五个里的两个相距很远。还没有任何单元格打印的，是按查询配对的差，练习 :exref:`ex_lm_long_context-reach-lost` 从它开始。
 
-We did not expect this, and we have not established its cause. The
-evaluations made during training, which the next subsection reads in
-full, give one clue. They are coarse, with 50 needle windows each. But in
-all three seeds far recall is already lower at the first evaluation,
-after 17M tokens, than it was before the first step, and it stays at that
-level to the end. Whatever was lost was lost within the first sixth of
-the run.
+我们没有预期这一点，并且我们没有确立其原因。训练期间所做的评测——下一小节会完整地读它们——给出一条线索。它们很粗，每次 50 个针窗口。但在全部三个随机种子上，远回忆在第一次评测时、在 1,700 万个词元之后，已经低于第一步之前，并且一直保持在那个水平直到结束。无论丢掉了什么，都是在运行的最初六分之一之内丢掉的。
 
-That ranks the candidate explanations. The first is the start of the run.
-A learning rate of $10^{-4}$, reached within 20 steps by an optimizer
-with fresh moments, may disturb the heads that copy before the loss has
-anything to say about it. :numref:`sec_lm_continued_pretraining` watched
-such a start on another model at this rate: without replay the loss on old
-text had made most of its rise after six steps, and a quarter of replay
-cut that early rise to a quarter. The authors of YaRN fine-tuned at
-$2 \times 10^{-5}$, a fifth of our rate.
+这给候选解释排了次序。第一个是运行的起点。一个 $10^{-4}$ 的学习率，由一个带新矩的优化器在 20 步之内到达，可能在损失对它有任何话说之前就扰动那些复制的头。:numref:`sec_lm_continued_pretraining` 在另一个模型上、以这个速率观察过这样一种起点：没有回放时，旧文本上的损失在六步之后已经完成其上升的大部分，而四分之一的回放把那次早期上升削减到四分之一。YaRN 的作者以 $2 \times 10^{-5}$ 微调，是我们速率的五分之一。
 
-The second is the data. Books may offer too little reward for literal
-copying across thousands of tokens, and replay offers none. The third is
-the length of the run. The recipes cited above train at the new length
-until retrieval at that length succeeds, and they spend far more tokens
-on it than we did. Qwen3 had hundreds of billions, SmolLM3 a hundred
-billion (:numref:`sec_lm_continued_pretraining`) and the largest Llama 3
-model about 800 billion, against our hundred million. A hundred million
-may simply be too few, with the loss of reach a passing stage, although a
-loss that is complete after a sixth of the run and level afterwards does
-not look like one. Each of these can be tested
-(Exercise :exref:`ex_lm_long_context-reach-lost`).
+第二个是数据。书可能对跨越数千个词元的字面复制提供太少回报，而回放什么都不提供。第三个是运行的长度。上面引用的配方在新长度上训练，直到该长度上的检索成功，并且它们在这上面花费的词元远多于我们。Qwen3 有数千亿，SmolLM3 有一千亿（:numref:`sec_lm_continued_pretraining`），最大的 Llama 3 模型大约 8,000 亿，对照我们的一亿。一亿可能只是太少，触及距离的丢失是一个过渡阶段，尽管一次在运行六分之一之后就完成、此后保持水平的丢失并不像那样。这些每一个都可以被测试（练习 :exref:`ex_lm_long_context-reach-lost`）。
 
-Until then the result stands as measured: under this recipe, training at
-16K improved what the loss measures and did not improve retrieval beyond
-4K. The practical consequence does not wait for the cause. Measure recall
-by gap before training and after it, because no loss in the table would
-have shown what was lost.
+在那之前，结果按测量成立：在这套配方下，在 16K 上训练改善了损失所测量的东西，并且没有改善 4K 之外的检索。实际后果不等原因。在训练之前和之后按间隔测量回忆，因为表里没有任何损失会显示出丢掉了什么。
 
-### The Gain on Repeated Words
+### 重复词上的增益（The Gain on Repeated Words）
 
-The third measurement is the long-context gain, per octave of the gap
-between a rare word and its previous occurrence.
+第三项测量是长上下文增益，按一个稀有词与其先前出现之间间隔的每一个倍频程。
 
 ```{.python .input #long-context-gain}
 %%tab pytorch
 d2l.show_lc_gain(lc)
 ```
 
-The gain is positive at every gap and for every arm, and the arms do not
-differ. A rare word that last occurred some 300 tokens ago is predicted
-1.5 nats better with the whole window than with the short context alone.
-One that last occurred 10K tokens ago is predicted 0.1 nats better. This
-fits the 0.02 nats that the far context gives on average over all tokens:
-rare words that return after such a gap are few, and each gains little.
+增益在每一个间隔上、对每一个实验臂都为正，并且实验臂之间没有差别。一个大约 300 个词元之前最后出现的稀有词，用整个窗口比只用短上下文预测得好 1.5 奈特。一个 10K 个词元之前最后出现的，预测得好 0.1 奈特。这与远处上下文在全部词元上平均给出的 0.02 奈特相符：在这样一个间隔之后回来的稀有词很少，并且每一个获得的都很少。
 
-The gain has a limit that the needle does not have. It compares the whole
-window with the last 128 to 256 tokens, so everything between
-contributes, and not only the previous occurrence. A word last seen 10K
-tokens ago may be easier to predict because the last 2K tokens are about
-the same subject. The gain at a large gap is therefore an upper bound on
-what the model takes from that distance
-(Exercise :exref:`ex_lm_long_context-gain`). It is positive 8K to 16K
-back, where needle recall is at the guessing rate, and by itself that
-proves little. The column `16K − 4K ctx` is the better witness, because
-its comparison already contains the last 2K to 4K tokens. Together the
-two say that the trained model takes a little from text several thousand
-tokens back. Whether any of it comes from beyond 8K, where the needle
-finds nothing, neither of them can tell.
+增益有一个针所没有的限度。它把整个窗口与最后的 128 到 256 个词元相比较，因此其间的一切都有贡献，而不只是先前那次出现。一个 10K 个词元之前最后见到的词，可能更容易预测，因为最后的 2K 个词元讲的是同一主题。因此大间隔上的增益，是模型从那个距离取走什么的一个上界（练习 :exref:`ex_lm_long_context-gain`）。它在 8K 到 16K 之前为正，那里针回忆处在猜测率，单凭这一点证明不了多少。列 `16K − 4K ctx` 是更好的见证，因为它的比较已经包含最后的 2K 到 4K 个词元。二者合在一起说，训练过的模型从几千个词元之前的文本取走一点。其中是否有任何来自 8K 之外——那里针什么都找不到——二者都不能告诉。
 
-### Order of Recovery
+### 恢复的次序（Order of Recovery）
 
-In which order do the three measurements come back? During training, each
-arm was evaluated before its first step and then every 64 steps, about
-17M tokens, on 50 needle windows and 16 test windows of 16K. The table
-gives the number of tokens after which each of four criteria is first
-met:
+三项测量以什么次序回来？训练期间，每个实验臂在其第一步之前被评测，然后每 64 步、大约 1,700 万个词元，在 50 个针窗口和 16 个 16K 测试窗口上。表给出四项判据各自首次被满足之后的词元数：
 
-- **loss:** the loss in the last quarter of the window is within 0.05
-  nats of the unscaled model's loss in its own window, on the same books;
-- **near recall:** its lower Wilson bound is at least 0.5;
-- **far recall:** its lower Wilson bound is above 0.25;
-- **gain:** the long-context gain beyond 4K has a lower bound above zero.
+- **损失：** 窗口最后一个四分之一里的损失，在同样的书上，落在未缩放模型在其自己窗口里的损失的 0.05 奈特之内；
+- **近回忆：** 其 Wilson 下界至少为 0.5；
+- **远回忆：** 其 Wilson 下界高于 0.25；
+- **增益：** 4K 之外的长上下文增益有一个高于零的下界。
 
-An entry `at start` means that the criterion held before the first step.
-The first stage of the progressive arm is evaluated at 8K and is not
-counted.
+条目 `at start` 意味着判据在第一步之前就成立。渐进实验臂的第一阶段在 8K 上评测，不被计入。
 
 ```{.python .input #long-context-first-steps}
 %%tab pytorch
@@ -1016,64 +516,26 @@ MARGIN = 0.05  # nats above the base's loss on its trained window
 d2l.show_lc_first_steps(lc, margin=MARGIN)
 ```
 
-Only PI has an order to read, and it is the same in all three seeds. The
-loss and the gain meet their criteria at the first evaluation, after 17M
-tokens. Near recall follows after 50M to 67M tokens, and far recall is not
-reached within the 100M. Somebody who watched the loss alone would have
-declared the extension complete after a sixth of the run, two or three
-evaluations before the model could again copy across a few hundred
-tokens. The loss criterion is also the most lenient of the four, because
-the arms are learning the books while they learn the length.
+只有 PI 有一个可读写的次序，并且在全部三个随机种子上相同。损失和增益在第一次评测时、在 1,700 万个词元之后满足其判据。近回忆在 5,000 万到 6,700 万个词元之后跟上，远回忆在 1 亿之内没有达到。一个只盯着损失的人，会在运行的六分之一之后宣布扩展完成，比模型能够再次跨越几百个词元复制早两三次评测。损失判据也是四项里最宽松的，因为实验臂在学习长度的同时也在学习这些书。
 
-YaRN meets all four criteria before the first step and so gives no order,
-and the progressive arm meets all four at its first evaluation at 16K. A
-table of first crossings has a blind spot, however. It cannot show a
-measure that falls, and YaRN's far recall, as we saw, was lower at every
-later evaluation than at the start.
+YaRN 在第一步之前就满足全部四项判据，因此给不出次序，渐进实验臂在其第一次 16K 评测时满足全部四项。然而一张首次跨越的表有一个盲点。它不能显示一项下降的测量，而 YaRN 的远回忆，正如我们所见，在此后每一次评测上都低于开始时。
 
-Where the measurements can be ordered, then, the loss recovers first and
-retrieval last. A loss that has recovered overstates what the model can do
-with its length.
+于是在测量可以被排序的地方，损失最先恢复，检索最后。一个已经恢复的损失，高估了模型用其长度能做什么。
 
-### The Cost at Short Context
+### 短上下文上的代价（The Cost at Short Context）
 
-An extension should not damage what the model could do before. The next
-table gives, for each arm, the change from the base in three quantities.
-The first is the validation loss on the reference corpus at 4K, which was
-the first column of the table of arms. The second is the mean accuracy on
-the five multiple-choice tasks of :numref:`sec_lm_reference_model`, with
-at most 2,000 items of each. The third is near recall at 4K. The
-intervals are paired by window, by item and by query.
+一次扩展不应当损害模型先前能做的事。下一张表对每个实验臂给出三个量相对基线的变化。第一个是参考语料上 4K 处的验证损失，它曾是实验臂表的第一列。第二个是 :numref:`sec_lm_reference_model` 五项多项选择任务上的平均准确率（accuracy），每项至多 2,000 道题。第三个是 4K 上的近回忆。区间按窗口、按题目和按查询配对。
 
 ```{.python .input #long-context-short-cost}
 %%tab pytorch
 d2l.show_lc_short(lc)
 ```
 
-There is a cost, and for YaRN it is small. Its validation loss at 4K is
-0.01 nats above the base and that of PI 0.03 nats, both resolved, which
-is to say that their intervals exclude zero. On the tasks PI loses about
-0.8 points. YaRN loses about half a point, which is at the edge of what
-this suite resolves, since its interval reaches zero, and the progressive
-arm's loss of similar size is not resolved. PI also loses 8 points of
-near recall inside the old window, and YaRN none. The cost has a
-counterpart at full scale. The two long-context stages of SmolLM3, which
-:numref:`sec_lm_continued_pretraining` read from its public checkpoints,
-raised its bits per byte on web text by about half a percent together,
-which is also the order of YaRN's 0.01 nats on a loss of 3.03. Llama 3
-left a stage when its short-context evaluations had recovered completely.
-By that standard 100M tokens were not quite enough for either scheme.
+有代价，并且对 YaRN 它很小。它在 4K 上的验证损失高出基线 0.01 奈特，PI 的高出 0.03 奈特，二者都已分辨，也就是说它们的区间排除零。在任务上 PI 丢掉大约 0.8 个百分点。YaRN 丢掉大约半个百分点，这处在这个套件（suite）所能分辨的边缘，因为它的区间到达零，而渐进实验臂大小相近的损失没有被分辨。PI 还在旧窗口之内丢掉 8 个百分点的近回忆，YaRN 一点都不丢。这项代价在全规模上有一个对应物。SmolLM3 的两个长上下文阶段——:numref:`sec_lm_continued_pretraining` 从其公开检查点读取——合在一起把它在网页文本上的每字节比特抬高大约百分之零点五，这也是 YaRN 在 3.03 的损失上 0.01 奈特的量级。Llama 3 在其短上下文评测完全恢复时离开一个阶段。按那个标准，1 亿个词元对两种方案都还不太够。
 
-### Seeds at Small Scale
+### 小规模上的随机种子（Seeds at Small Scale）
 
-Three seeds bound the difference between two schemes only loosely. We
-therefore repeat the comparison where seeds are cheap: on the model of the
-small preset, trained at 1K, extended to 4K with 16M tokens per arm and
-five seeds of the data order. The rule for reading the differences is
-fixed beforehand. Every seed is scored on the same evaluation windows, so
-each difference between YaRN and PI gets two intervals, one over the seeds
-and one from resampling the windows, and we claim a direction only where
-both exclude zero. The output prints the wider of the two and names it.
+三个随机种子只松松地界定两种方案之间的差别。因此我们在随机种子便宜的地方重复比较：在小型预设的模型上，在 1K 上训练，用每个实验臂 1,600 万个词元和数据顺序的五个随机种子扩展到 4K。阅读差别的规则事先固定。每个随机种子都在同样的评测窗口上打分，因此 YaRN 与 PI 之间的每一个差得到两个区间，一个跨随机种子，一个来自重采样窗口，并且我们只在二者都排除零的地方主张一个方向。输出打印二者中较宽的那个，并点名它。
 
 ```{.python .input #long-context-t1}
 %%tab pytorch
@@ -1088,195 +550,65 @@ t1 = d2l.lc_arms(ARMS_T1, base='t1', tokens=16_000_000, seq_len=4096,
 d2l.show_lc_seeds(t1, lc, 'YaRN', 'PI')  # T2 never uses the stand-in
 ```
 
-The table has the columns of the table of arms, with the small model
-scaled by PI without training as its `base` row, and one more: recall 32
-to 64 tokens back inside the old window of 1K. The small scale repeats
-the reference scale in miniature. Training brings the loss at the new
-positions from 5.3 to about 4.0 nats, YaRN ends with a reach of 512
-tokens and PI with none, and recall beyond the old window is again about
-twice the guessing rate. Here the extension has also cost some copying
-inside the old window: the small model found 0.76 of the values 32 to 64
-tokens back before, and finds 0.69 after YaRN and 0.60 after PI.
+表有实验臂表的那些列，以用 PI 在不训练的情况下缩放的小模型作为其 `base` 行，并且多一列：旧的 1K 窗口之内 32 到 64 个词元之前的回忆。小规模以缩小版重复参考规模。训练把新位置上的损失从 5.3 带到大约 4.0 奈特，YaRN 以 512 个词元的触及距离结束，PI 以没有结束，旧窗口之外的回忆再次大约是猜测率的两倍。这里扩展也付出了旧窗口之内的一些复制：小模型先前在 32 到 64 个词元之前找到 0.76 的值，在 YaRN 之后找到 0.69，在 PI 之后找到 0.60。
 
-The lines under the table carry the comparison, with T1 for the small
-scale and T2 for the reference scale. With five seeds YaRN is ahead of PI
-on all three measures, by 0.05 nats of loss, 0.10 of near recall and 0.05
-of far recall. At the reference scale it is ahead by 0.02 nats and by
-0.13 of near recall, and the far recalls differ by less than 0.03.
+表下的那些行承载比较，T1 表示小规模，T2 表示参考规模。用五个随机种子，YaRN 在全部三项测量上领先 PI，损失 0.05 奈特、近回忆 0.10、远回忆 0.05。在参考规模上它领先 0.02 奈特和近回忆的 0.13，远回忆相差不到 0.03。
 
-Between the two schemes, then, the choice is easy. YaRN is better before
-training, better after it on the loss and on near recall at both scales,
-less costly at short context, and worse on no measure. Use it with its
-scale on queries and keys.
+于是在两种方案之间，选择很容易。YaRN 在训练之前更好，在训练之后于损失和近回忆上在两种规模上都更好，在短上下文上代价更小，并且在任何测量上都不更差。用它，并带上它在查询和键上的缩放。
 
-## Toward a Million Tokens
+## 朝向一百万个词元（Toward a Million Tokens）
 
-Released models advertise windows of a hundred thousand tokens and of a
-million. What separates them from our 16K? In part it is effort, three to
-four orders of magnitude more tokens in the long-context stage, as we
-have seen. Whether more tokens, a gentler start, a larger model or other
-data would close our gap, these runs cannot say. They offer three
-observations: reach grew slowly while the model was pretrained at 4K, it
-shrank when we continued the training at 16K, and a model four times
-larger, with a long-context stage of its authors, reaches 16K.
+已发布的模型宣称十万个词元和一百万个词元的窗口。什么把它们与我们的 16K 分开？一部分是投入，长上下文阶段里多三到四个数量级的词元，正如我们所见。更多词元、更温和的起点、更大的模型或其他数据能否合上我们的差距，这些运行说不出来。它们提供三项观察：触及距离在模型于 4K 上预训练（pretraining）时增长得很慢，当我们在 16K 上继续训练时它缩小了，以及一个大四倍、带有其作者的长上下文阶段的模型触及 16K。
 
-In part it is arithmetic. By the formula for $F(T)$, a token in a window
-of a million costs about 170 GFLOP, more than a hundred times a token at
-4K, and nearly all of it is attention scores. The keys and values that
-the reference model caches for one sequence (:numref:`sec_kv-cache`) take
-18,432 bytes per token, which makes about 18 GB at that length. Models
-with such windows do not compute dense attention over all of it, and
-sparse and linear forms of attention are a subject of
-:numref:`chap_lm_architectures`.
+一部分是算术。按 $F(T)$ 的公式，一百万个词元的窗口里一个词元花费大约 170 GFLOP，是 4K 处一个词元的一百多倍，并且几乎全部是注意力得分。参考模型为一个序列缓存在键值缓存（key–value cache, KV cache）里的键和值（:numref:`sec_kv-cache`）每个词元占用 18,432 字节，在那个长度上大约是 18 GB。带有这样窗口的模型并不对全部内容计算稠密注意力（dense attention），稀疏与线性形式的注意力是 :numref:`chap_lm_architectures` 的一个主题。
 
-The measurement has to grow as well. A needle is the easiest long-context
-task there is. Suites such as HELMET :cite:`Yen.Gao.Hou.ea.2025` test
-question answering, summarization and retrieval-augmented generation over
-long inputs, and their authors report that synthetic tests do not reliably
-predict those scores. Whether a model that finds a needle a million tokens
-back can also follow an argument across a book is a question that none of
-our three measurements answers.
+测量也必须增长。一根针是现有最容易的长上下文任务。诸如 HELMET :cite:`Yen.Gao.Hou.ea.2025` 的套件在长输入上测试问答（question answering）、摘要（summarization）和检索增强生成（retrieval-augmented generation），其作者报告合成测试并不能可靠地预言那些得分。一个能在一百万个词元之前找到一根针的模型，是否也能跟随贯穿一本书的论证，是我们三项测量中没有一项回答的问题。
 
-## Summary
+## 小结
 
-A model has three lengths: the window it accepts, the window on which it
-was trained, and the distance across which it retrieves. Rescaling RoPE
-changes the first in one line, and of the three schemes YaRN alone left
-the reference model intact at 16K without any training. Training at 16K
-costs 2.35 times as much per token as at 4K and, by published experience,
-needs long documents mixed with short ones; a first stage at 8K saved 15%
-of the compute with no measurable difference. We measured context by the
-loss at each position, by the gain on rare repeated words and by the
-recall of planted needles as a function of their gap. After
-100M tokens the loss had recovered first and context beyond the last few
-thousand tokens lowered it by 0.02 nats, but retrieval reached 4K at
-best, and for YaRN it reached less far than before training. A loss that
-is flat across a window shows that the model tolerates the window, and
-only a task that needs distant tokens shows whether the model uses them.
+一个模型有三个长度：它接受的窗口、它训练时所在的窗口，以及它检索所跨越的距离。重新缩放 RoPE 用一行改变第一个，三种方案里只有 YaRN 在没有任何训练的情况下让参考模型在 16K 上保持完好。在 16K 上训练每个词元的代价是 4K 的 2.35 倍，并且按已发表的经验，需要与短文档混合的长文档；8K 上的第一个阶段节省了 15% 的计算，而没有可测的差别。我们用每个位置上的损失、用稀有重复词上的增益、以及用植入的针作为其间隔的函数的回忆来测量上下文。经过 1 亿个词元之后，损失最先恢复，最后几千个词元之外的上下文把它降低 0.02 奈特，但检索最好只到 4K，并且对 YaRN 它比训练之前触及得更近。一条在窗口上平坦的损失表明模型容忍这个窗口，只有一项需要远处词元的任务才表明模型是否用上它们。
 
-## Exercises
+## 练习
 
-1. **Pairs and turns.** Let $r_m = T_0\omega_m/2\pi$ be the number of
-   turns of RoPE pair $m$ within the trained window.
-    1. Derive the pair index $m(r)$ at which a pair turns $r$ times, and
-       verify the counts 9, 12 and 11 for $d_h = 64$ and
-       $T_0 = 4{,}096$. What are the three counts for heads of width 128,
-       for which YaRN's bounds of 1 and 32 turns were chosen?
-    1. Show that NTK-aware scaling multiplies $\omega_m$ by
-       $s^{-2m/(d_h-2)}$. For $s = 4$ and $d_h = 64$, by which factor
-       does the largest angle that pair $m$ meets in a window of $sT_0$
-       exceed the largest it met in training? Which pairs leave their
-       trained arc, and which pair leaves it furthest?
-    1. Which pairs meet a new angle under YaRN, and which under PI? Use
-       your answers to explain the order of the last-quarter losses of the
-       four schemes in the table of models without training.
+1. **对与圈数。** 令 $r_m = T_0\omega_m/2\pi$ 为 RoPE 第 $m$ 对在训练窗口内的圈数。
+    1. 导出一对转 $r$ 圈时的对下标 $m(r)$，并核对 $d_h = 64$ 且 $T_0 = 4{,}096$ 时的计数 9、12 和 11。对宽度 128 的头，YaRN 的 1 圈和 32 圈界限是为之选取的，这三个计数是什么？
+    1. 证明 NTK 感知缩放把 $\omega_m$ 乘以 $s^{-2m/(d_h-2)}$。对 $s = 4$ 且 $d_h = 64$，第 $m$ 对在 $sT_0$ 的窗口里遇到的最大角，超过它在训练中遇到的最大角多少倍？哪些对离开其训练弧，哪一对离开得最远？
+    1. 在 YaRN 下哪些对遇到一个新角，在 PI 下哪些？用你的答案解释不训练的模型表里四种方案最后一个四分之一损失的次序。
    :exlabel:`ex_lm_long_context-pairs`
 
-1. **Temperature and entropy.** A query attends to $n$ keys with weights
-   $p_j \propto \exp(\lambda z_j)$.
-    1. Show that the entropy $H$ of the weights satisfies
-       $\mathrm{d}H/\mathrm{d}\lambda = -\lambda\,\textrm{Var}_p(z)$, so
-       that sharpening always lowers it.
-    1. For scores of small variance $\sigma^2$ show that
-       $H \approx \ln n - \lambda^2\sigma^2/2$. YaRN at $s = 4$ raises
-       $\lambda$ by a factor of 1.30. How much entropy does this remove,
-       and how does that compare with the $\ln 4$ nats that four times as
-       many keys add to a uniform distribution?
-    1. In the light of the second part, can the scale on queries and keys
-       be meant to hold the entropy of attention constant? Name another
-       effect of a longer window on the weights that a sharper softmax
-       would offset.
+1. **温度与熵。** 一个查询以权重 $p_j \propto \exp(\lambda z_j)$ 注意 $n$ 个键。
+    1. 证明权重的熵 $H$ 满足 $\mathrm{d}H/\mathrm{d}\lambda = -\lambda\,\textrm{Var}_p(z)$，因此锐化总是降低它。
+    1. 对小方差 $\sigma^2$ 的得分，证明 $H \approx \ln n - \lambda^2\sigma^2/2$。YaRN 在 $s = 4$ 时把 $\lambda$ 抬高 1.30 倍。这去掉多少熵，它与四倍多的键给均匀分布加上的 $\ln 4$ 奈特如何比较？
+    1. 鉴于第二部分，查询和键上的缩放能否意在保持注意力的熵不变？点名更长窗口对权重的另一个效应，而更尖的 softmax 会抵消它。
    :exlabel:`ex_lm_long_context-temperature`
 
-1. **The cost of a schedule.** For the reference model,
-   $F(T) = 0.83 + 0.166\,T/1{,}000$ GFLOP per token.
-    1. A schedule reads 20% of its tokens at 4K, 30% at 8K and 50% at 16K.
-       How much compute does it save against a run at 16K throughout?
-    1. At which window does the attention share reach 0.9, and at which
-       0.99? What does a token cost in a window of a million tokens?
-    1. A kernel that skips the masked half of the score matrix halves the
-       second term. Recompute the saving of the two-stage schedule of this
-       section under this count. Does the case for a progressive schedule
-       become stronger or weaker with a better kernel?
+1. **一种调度的代价。** 对参考模型，$F(T) = 0.83 + 0.166\,T/1{,}000$ GFLOP 每个词元。
+    1. 一种调度在 4K 上读取其词元的 20%，在 8K 上 30%，在 16K 上 50%。对照全程在 16K 上的一次运行，它节省多少计算？
+    1. 注意力份额在哪个窗口到达 0.9，在哪个到达 0.99？一百万个词元的窗口里一个词元花费多少？
+    1. 一个跳过得分矩阵被掩码那一半的计算核把第二项减半。在这个计数下重新计算本节两阶段调度的节省。有了更好的计算核，渐进调度的理由变强还是变弱？
 
-1. [code] **Scale and reach.** The section read the reach of YaRN without
-   training as the reach of the base moved to gaps $s$ times as long.
-    1. Before running anything, predict from the base's recall by gap at
-       which gap YaRN without training falls below one half at $s = 2$ in
-       a window of 8K, and at $s = 8$ in a window of 32K.
-    1. Test the prediction on 100 needle windows each. Follow the opening
-       cell, with `d2l.rope_inv_freq(..., scheme='yarn', s=s)` and with
-       `d2l.yarn_mscale(s)` as the `mscale` argument of `model.set_rope`.
-    1. Repeat the experiment at $s = 8$ and 32K from the trained YaRN
-       arm, `d2l.load_reference_model(preset='r2-16k-yarn')`. Does a
-       model that was trained at scale 4 tolerate scale 8 better than the
-       base did?
+1. [code] **缩放与触及距离。** 本节把不训练的 YaRN 的触及距离，读作基线的触及距离移到长 $s$ 倍的间隔。
+    1. 在运行任何东西之前，从基线按间隔的回忆预言：不训练的 YaRN 在 $s = 2$、8K 窗口里，以及在 $s = 8$、32K 窗口里，在哪个间隔降到一半以下。
+    1. 各在 100 个针窗口上测试这一预言。跟随开篇单元格，用 `d2l.rope_inv_freq(..., scheme='yarn', s=s)`，并用 `d2l.yarn_mscale(s)` 作为 `model.set_rope` 的 `mscale` 参数。
+    1. 从训练过的 YaRN 实验臂 `d2l.load_reference_model(preset='r2-16k-yarn')` 出发，在 $s = 8$ 和 32K 上重复实验。一个在缩放 4 上训练过的模型，是否比基线更好地容忍缩放 8？
    :exlabel:`ex_lm_long_context-scale-reach`
 
-1. [code] **Recall and depth.** Needle tests usually report recall by the
-   depth of the needle in the window, and :citet:`Liu.Lin.Hewitt.ea.2024`
-   found that models answer best when the relevant text is at the start or
-   at the end of the context and worst when it is in the middle. With the
-   query at the end of the window, the depth of a needle is one minus its
-   gap divided by the window length. The tables `lc.needles` and
-   `lc.ref_needles` hold one row per query (model, seed, window length,
-   window, needle, gap, correct). Bin the queries at 16K into ten equal
-   bins of depth for Qwen3-0.6B-Base and for the YaRN arm. Is there any
-   sign of an advantage
-   for needles at the very start of the window? Why do equal bins of depth
-   hide most of what the bins of gap showed?
+1. [code] **回忆与深度。** 针测试通常按针在窗口中的深度报告回忆，并且 :citet:`Liu.Lin.Hewitt.ea.2024` 发现，当相关文本在上下文的开头或结尾时模型答得最好，在中间时最差。查询在窗口末尾时，一根针的深度是一减去其间隔除以窗口长度。表 `lc.needles` 和 `lc.ref_needles` 每个查询一行（模型、随机种子、窗口长度、窗口、针、间隔、是否正确）。把 16K 上的查询对 Qwen3-0.6B-Base 和 YaRN 实验臂分成十个相等的深度箱。窗口最开头的针有没有任何优势的迹象？为什么相等的深度箱藏起了间隔箱所显示的大部分？
 
-1. [code] **The gain of the distant occurrence alone.** The long-context
-   gain compares the whole window with a context of at most 256 tokens,
-   so text between the two occurrences of a rare token contributes to it.
-    1. Define a variant in which the short context of a token with gap $g$
-       consists of its last $g - 1$ tokens, which is everything after the
-       earlier occurrence. What does the difference between the two
-       variants measure?
-    1. Implement the variant for a few hundred rare tokens with gaps of 4K
-       to 8K in the test books, one forward pass per token, for the
-       trained YaRN arm. How much of the 0.2 nats reported for this bin is
-       left?
+1. [code] **仅远处那次出现的增益。** 长上下文增益把整个窗口与至多 256 个词元的上下文相比较，因此一个稀有词元两次出现之间的文本对它有贡献。
+    1. 定义一个变体，其中间隔为 $g$ 的一个词元的短上下文由其最后 $g - 1$ 个词元组成，即更早那次出现之后的一切。两个变体之间的差测量什么？
+    1. 对训练过的 YaRN 实验臂，在测试书里间隔为 4K 到 8K 的几百个稀有词元上实现该变体，每个词元一次前向传播。为这个箱报告的 0.2 奈特还剩下多少？
    :exlabel:`ex_lm_long_context-gain`
 
-1. [code] **Data and scheme at small scale.** The small preset's model
-   extends from 1K to 4K with 16M tokens per arm, a short run on one GPU.
-   The call of the last code cell trains instead of loading stored results
-   when the environment variable `D2L_RERUN` is set to `lc-t1`, and it
-   then trains every arm and seed of `ARMS_T1`, so reduce the dictionary
-   to what you need. Each run keeps a folder
-   `../data/lm/rerun/ch21/lc/t1-<arm>-s<seed>` that records its
-   configuration, and the library refuses to train another configuration
-   into it: move the folder away between variants.
-    1. Train one seed of the YaRN arm with `long_share` at 0, 0.5 and 1.
-       Which of the columns of the table respond to the share of long
-       documents, and which do not? Compare with the finding that long
-       documents alone hurt.
-    1. Add an arm with `scheme='ntk'` and compare it with PI and YaRN
-       after training. Does the order of the schemes without training
-       survive it?
+1. [code] **小规模上的数据与方案。** 小型预设的模型用每个实验臂 1,600 万个词元从 1K 扩展到 4K，是一块 GPU 上的一次短运行。当环境变量 `D2L_RERUN` 被设为 `lc-t1` 时，最后一个代码单元格的调用改为训练而不是加载存储的结果，并且它随后训练 `ARMS_T1` 的每一个实验臂和随机种子，因此把字典缩减到你需要的。每次运行保留一个文件夹 `../data/lm/rerun/ch21/lc/t1-<arm>-s<seed>`，它记录其配置，并且库拒绝把另一种配置训练进去：在变体之间把文件夹移走。
+    1. 用 `long_share` 为 0、0.5 和 1 训练 YaRN 实验臂的一个随机种子。表的哪些列对长文档的份额有响应，哪些没有？与长文档单独有害这一发现相比较。
+    1. 加上一个 `scheme='ntk'` 的实验臂，并在训练之后把它与 PI 和 YaRN 相比较。不训练时方案的次序是否在训练后存活？
 
-1. **Why did training shorten the reach?** After 100M tokens the YaRN arm
-   retrieved less far than YaRN without training. The section named three
-   candidate causes: the start of the run with its learning rate, the
-   data, and the length of the run.
-    1. [code] The section compared the two models by their recall 4K to
-       8K back without a paired interval. The tables `lc.zs_needles` and
-       `lc.needles` hold one row per query (model, seed, window length,
-       window, needle, gap, correct), and the first 250 windows are the
-       same in both. Compute the difference with `d2l.recall_paired`, for
-       each seed, 4K to 8K back and 2K to 4K back. Then read the counts
-       `far_k` and `far_n` of the YaRN arms in `lc.timeline`. When was
-       the retrieval lost?
-    1. For each cause, describe a run that would test it, and say which
-       outcome would count for the cause and which against it. How short
-       can each run be, given your answer to the first part?
-    1. A fourth proposal is to add needles to the training windows. Would
-       a rise in needle recall after such training show that the model
-       uses long context better? What would you measure in addition?
-    1. [code] Carry out the cheapest of your tests on the small preset's
-       model, after checking whether YaRN without training outreaches the
-       trained arm there as well.
+1. **为什么训练缩短了触及距离？** 经过 1 亿个词元之后，YaRN 实验臂检索得比不训练的 YaRN 更近。本节点名了三个候选原因：带有其学习率的运行起点、数据，以及运行的长度。
+    1. [code] 本节用它们在 4K 到 8K 之前的回忆比较两个模型，没有配对区间。表 `lc.zs_needles` 和 `lc.needles` 每个查询一行（模型、随机种子、窗口长度、窗口、针、间隔、是否正确），并且前 250 个窗口在二者中相同。用 `d2l.recall_paired` 计算差，对每个随机种子，4K 到 8K 之前以及 2K 到 4K 之前。然后读 `lc.timeline` 里 YaRN 实验臂的计数 `far_k` 和 `far_n`。检索是何时丢掉的？
+    1. 对每一个原因，描述一次会测试它的运行，并说出哪种结果算支持该原因、哪种算反对。鉴于你对第一部分的回答，每次运行可以有多短？
+    1. 第四个提议是把针加进训练窗口。这样训练之后针回忆的上升，是否表明模型更好地使用长上下文？你还会额外测量什么？
+    1. [code] 在小型预设的模型上执行你最便宜的测试，先检查不训练的 YaRN 在那里是否也比训练过的实验臂触及得更远。
    :exlabel:`ex_lm_long_context-reach-lost`
 
 <!-- slides -->
@@ -1285,76 +617,58 @@ only a task that needs distant tokens shows whether the model uses them.
 ::: {.cover}
 [Dive into Deep Learning · §21.5]{.kicker}
 
-Accepting a longer window is not the same as using it<br>**RoPE rescaling · cost of length · needle recall by gap · long-context gain · three trained arms**
+接受更长的窗口并不等于用上它<br>**RoPE 重新缩放 · 长度的代价 · 按间隔的针回忆 · 长上下文增益 · 三个训练过的实验臂**
 :::
 :::
 
-::: {.slide title="Three Lengths of One Model"}
-[The question]{.kicker}
+::: {.slide title="一个模型的三个长度"}
+[问题]{.kicker}
 
-The reference model read 3.15B tokens and never more than 4,096 (4K) at a
-time. We want it to read 16K.
+参考模型读过 31.5 亿个词元，并且一次从不超过 4,096（4K）个。我们希望它读 16K。
 
 ::: {.d2l-note .rule}
-A loss that stays low at new positions shows that the model tolerates them.
-Whether it draws on distant tokens has to be asked directly, with a task
-that cannot be solved without them.
+在新位置上保持很低的损失表明模型容忍它们。它是否动用远处的词元，必须直接去问，用一项没有它们就解不开的任务。
 :::
 
-| length | set by | reference model |
+| 长度 | 由什么设定 | 参考模型 |
 |---|---|---|
-| window accepted | the position encoding: one line of rescaling | 16K after rescaling |
-| window trained | the training run | 4K |
-| distance of retrieval | what training taught the model to copy across | 1K to 2K tokens |
+| 接受的窗口 | 位置编码（positional encoding）：一行重新缩放 | 重新缩放后 16K |
+| 训练的窗口 | 训练运行 | 4K |
+| 检索的距离 | 训练教会模型跨越去复制的东西 | 1K 到 2K 个词元 |
 :::
 
-::: {.slide title="A Flat Loss and Broken Copying"}
-[Opening experiment]{.kicker}
+::: {.slide title="平坦的损失与毁掉的复制"}
+[开篇实验]{.kicker}
 
-Eight lines `key value` are hidden in book text; a query names one key, and
-a guess among the eight values is right one time in eight. First the
-unchanged model, then position interpolation (PI), which divides every
-rotation angle by four, at 16K without training.
+八行 `key value` 藏在书的文本里；一个查询点名一个键，在八个值中猜测八次里对一次。先是未改动的模型，然后是位置插值（PI），它把每一个旋转角除以四，在 16K 上不训练。
 
 @!long-context-opening
 
 ::: {.d2l-note .warn}
-The loss is flat across 16K at about 4.9 nats, 1.4 nats above the model's
-level in its own window, and recall at the short gap falls from four in
-five to about one in five. The far failure says nothing about distance: a
-loss curve can be flat at whatever level the model has been reduced to.
+损失在 16K 上平坦在大约 4.9 奈特，高出模型在其自己窗口里的水平 1.4 奈特，短间隔上的回忆从五次里四次降到大约五次里一次。远处的失败对距离什么都不说：一条损失曲线可以在模型被降到的任何水平上保持平坦。
 :::
 :::
 
-::: {.slide title="Fast Pairs Turn Many Times, Slow Pairs See an Arc"}
-[Extension without training]{.kicker}
+::: {.slide title="快对转许多圈，慢对只见一段弧"}
+[不训练的扩展]{.kicker}
 
-- **RoPE** rotates pair $m$ of a head at position $i$ by $i\omega_m$ with
-  $\omega_m = 10000^{-2m/d_h}$; a score sees only $(i - j)\,\omega_m$.
-- **Turns in the trained window** $T_0$: $r_m = T_0\omega_m/2\pi$. A pair
-  with $r_m \ge 1$ has met every angle. A pair with $r_m < 1$ has met an
-  arc, and a gap beyond $T_0$ leaves the arc.
-- **Pair index for $r$ turns:**
+- **RoPE** 在位置 $i$ 把一个头的第 $m$ 对旋转 $i\omega_m$，其中 $\omega_m = 10000^{-2m/d_h}$；一个得分只看见 $(i - j)\,\omega_m$。
+- **训练窗口 $T_0$ 内的圈数：** $r_m = T_0\omega_m/2\pi$。$r_m \ge 1$ 的对已经遇到每一个角。$r_m < 1$ 的对遇到一段弧，超出 $T_0$ 的间隔离开这段弧。
+- **转 $r$ 圈的对下标：**
 
 $$m(r) = \frac{d_h}{2} \cdot \frac{\ln\bigl(T_0/(2\pi r)\bigr)}{\ln 10000}$$
 
-- **Reference model** ($d_h = 64$, 32 pairs, $T_0 = 4{,}096$):
-  $m(32) = 10.5$ and $m(1) = 22.5$, so 23 pairs complete a turn inside 4K
-  and only 9 can meet a new angle.
+- **参考模型**（$d_h = 64$，32 对，$T_0 = 4{,}096$）：$m(32) = 10.5$ 且 $m(1) = 22.5$，因此 23 对在 4K 之内完成一圈，只有 9 对能遇到一个新角。
 :::
 
-::: {.slide title="Three Schemes for a Window s Times as Long"}
-[Extension without training]{.kicker}
+::: {.slide title="窗口长 $s$ 倍的三种方案"}
+[不训练的扩展]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **PI** divides every frequency by $s$. No angle is new, but the fast
-  pairs, which tell neighbours apart, are slowed as well.
-- **NTK-aware scaling** raises the base, so pair $m$ is multiplied by
-  $s^{-2m/(d_h-2)}$: fast pairs change although they need not, and pairs
-  23 to 30 still leave their arc, by up to 43%.
-- **YaRN** keeps pairs with more than 32 turns, divides pairs with less
-  than one turn by $s$, and blends linearly in the pair index between.
+- **PI** 把每一个频率除以 $s$。没有角是新的，但把邻居区分开的快对也被放慢。
+- **NTK 感知缩放** 抬高底数，因此第 $m$ 对被乘以 $s^{-2m/(d_h-2)}$：快对改变尽管它们不必改变，第 23 到 30 对仍离开其弧，最多 43%。
+- **YaRN** 保持转超过 32 圈的对，把转不到一圈的对除以 $s$，并在其间对对下标线性混合。
 :::
 
 ::: {.col .fig}
@@ -1363,234 +677,176 @@ $$m(r) = \frac{d_h}{2} \cdot \frac{\ln\bigl(T_0/(2\pi r)\bigr)}{\ln 10000}$$
 :::
 :::
 
-::: {.slide title="YaRN: a Ramp and a Sharper Softmax"}
-[Extension without training]{.kicker}
+::: {.slide title="YaRN：一条斜坡与更尖的 softmax"}
+[不训练的扩展]{.kicker}
 
 $$\omega_m' = \omega_m \Bigl(1 - \gamma_m + \frac{\gamma_m}{s}\Bigr)$$
 
-The weight $\gamma_m$ rises linearly in $m$ from 0 at $m(32)$ to 1 at
-$m(1)$. Queries and keys are also multiplied by $0.1\ln s + 1$, so every
-attention logit grows by its square (1.3 at $s = 4$).
+权重 $\gamma_m$ 对 $m$ 线性上升，从 $m(32)$ 处的 0 到 $m(1)$ 处的 1。查询和键还被乘以 $0.1\ln s + 1$，因此每一个注意力 logit 按其平方增长（$s = 4$ 时为 1.3）。
 
 @!long-context-scheme-checks[out=1]
 
 ::: {.d2l-note .warn}
-Scheme and scale are part of the model and belong in the checkpoint. The
-scale on queries and keys must enter once: lowering the softmax temperature
-as well sharpens twice.
+方案和缩放是模型的一部分，属于检查点。查询和键上的缩放必须进入一次：同时还降低 softmax 温度会锐化两次。
 :::
 :::
 
-::: {.slide title="The Cost of a Longer Window"}
-[Schedule]{.kicker}
+::: {.slide title="更长窗口的代价"}
+[调度]{.kicker}
 
-Training FLOPs per token: weights that multiply, plus the attention scores
-of $L$ blocks with $H$ heads of width $d_h$, which grow with the window.
+每个词元的训练浮点运算：做乘法的权重，加上 $L$ 个块、每个块 $H$ 个宽度 $d_h$ 的头的注意力得分，后者随窗口增长。
 
 $$F(T) = 6N_{\textrm{mm}} + 12LHd_hT, \qquad a(T) = \frac{12LHd_hT}{F(T)}$$
 
 @!long-context-attention-share
 
 ::: {.d2l-note}
-A token at 16K costs 2.35 times a token at 4K. Spending 40M of 100M tokens
-at 8K first saves $0.4\,(1 - 2.19/3.55) = 15\%$. Production recipes lengthen
-the window in stages and move on when short-context scores have recovered
-and a needle test is solved.
+16K 处的一个词元花费 4K 处一个词元的 2.35 倍。先把 1 亿个词元中的 4,000 万个花在 8K 上，节省 $0.4\,(1 - 2.19/3.55) = 15\%$。生产配方分阶段加长窗口，并在短上下文得分已经恢复、并且一项针测试被解开时往前走。
 :::
 :::
 
-::: {.slide title="What Fills a Window of 16K"}
-[Data]{.kicker}
+::: {.slide title="什么填满一个 16K 窗口"}
+[数据]{.kicker}
 
-The mean web page of the reference corpus has about 1,000 tokens. Sixteen
-of them fill a window, and under the document mask none sees another: no
-dependency is longer than a document.
+参考语料的平均网页大约有 1,000 个词元。十六页填满一个窗口，并且在文档掩码之下谁也看不见谁：没有依赖比一篇文档更长。
 
 @!long-context-data
 
 ::: {.d2l-note}
-The arms read half long documents (books, long papers) and half short
-replay under document masks. Published experience: long documents alone
-hurt long-context tasks, and a mixture with about 40% short data was best.
+实验臂读取一半长文档（书、长论文）和一半短回放，在文档掩码之下。已发表的经验：单有长文档伤害长上下文任务，大约 40% 短数据的混合最好。
 :::
 :::
 
-::: {.slide title="Three Measurements, Three Questions"}
-[Measuring context]{.kicker}
+::: {.slide title="三项测量，三个问题"}
+[测量上下文]{.kicker}
 
-Most tokens are predicted from nearby text, so a loss averaged over all
-tokens is a blunt instrument for the use of distance.
+大多数词元从附近文本预测出来，因此对全部词元平均的损失，对距离的使用是一件钝器。
 
-| measurement | question | text |
+| 测量 | 问题 | 文本 |
 |---|---|---|
-| loss by position | does the model predict as well at the new positions? | natural, all tokens |
-| long-context gain | does the whole window help where a rare token repeats? | natural, rare repeated tokens |
-| needle recall by gap | can the model copy one token across a given distance? | planted `key value` lines |
+| 按位置的损失 | 模型在新位置上是否预测得一样好？ | 自然文本，全部词元 |
+| 长上下文增益 | 在稀有词元重复的地方，整个窗口是否有帮助？ | 自然文本，稀有重复词元 |
+| 按间隔的针回忆 | 模型能否跨越给定距离复制一个词元？ | 植入的 `key value` 行 |
 :::
 
-::: {.slide title="The Needle Probe: One Step of Literal Copying"}
-[Needle recall]{.kicker}
+::: {.slide title="针探针：一步字面复制"}
+[针回忆]{.kicker}
 
-- **Needle:** a line `key value` of two single-token words at a line break
-  of a held-out book; eight per window; no key or value occurs in the text.
-- **Query:** a line break and one key. The eight values are scored, so
-  chance is 1/8.
-- **Gap:** tokens from the query back to the value, log-uniform from 32 to
-  the window. Recall is reported in octave bins of the gap, which is what
-  attention has to bridge.
+- **针：** 一行 `key value`，两个单词元的词，在一本留出的书的一处换行；每个窗口八根；任何键或值都不出现在文本里。
+- **查询：** 一处换行和一个键。八个值被打分，因此随机水平是 1/8。
+- **间隔：** 从查询回到值的词元，从 32 到窗口按对数均匀。回忆按间隔的倍频程箱报告，间隔是注意力必须跨越的东西。
 
 @!long-context-task-checks
 
 ::: {.d2l-note}
-An oracle that copies the token after the last earlier occurrence of the
-key must be right every time, at every length.
+一个复制键的最近一次更早出现之后那个词元的神谕，必须在每一个长度上每次都对。
 :::
 :::
 
-::: {.slide title="A Probe Can Fail for the Wrong Reason"}
-[Needle recall]{.kicker}
+::: {.slide title="探针可能因错误的原因失败"}
+[针回忆]{.kicker}
 
-A template, "The value of amber anchor is 48213.", asks for two things: to
-match a key of two words and to reproduce a number of several tokens. Same
-200 windows of 1K tokens for both formats (`one-hop` is our one-step
-needle); `t1` is the 25M-parameter model, `r2` the reference model.
+一个模板，“The value of amber anchor is 48213.”，问两件事：匹配一个由两个词组成的键，并复现一个长达若干词元的数。两种格式用同样的 200 个 1K 词元窗口（`one-hop` 是我们的一步针）；`t1` 是 2,500 万参数模型，`r2` 是参考模型。
 
 @!long-context-format-table
 
 ::: {.d2l-note .warn}
-Our models fail the template and solve the one-step needle; a released
-model of 0.6B parameters solves both. A probe measures format and distance
-together, so the format must be easy enough to leave only the distance.
+我们的模型在模板上失败并解开一步针；一个 6 亿参数的已发布模型两种都解开。一个探针同时测量格式和距离，因此格式必须容易到只剩下距离。
 :::
 :::
 
-::: {.slide title="Reach: a Thresholded Summary of the Curve"}
-[Needle recall]{.kicker}
+::: {.slide title="触及距离：曲线的阈值化概括"}
+[针回忆]{.kicker}
 
-- **Reach:** one number for a curve of recall against the gap: the upper
-  edge of the largest octave bin up to which every bin has a lower 95%
-  Wilson bound of at least 0.5.
-- **Detectable to:** the same with a bound above 0.25, twice chance.
-- Both thresholds are conventions, fixed before the runs.
+- **触及距离：** 回忆对照间隔的一条曲线的一个数：最大的那个倍频程箱的上沿，直到该箱每一个箱的 95% Wilson 下界都至少为 0.5。
+- **可检测到：** 同样的做法，下界高于 0.25，即随机水平的两倍。
+- 两个阈值都是约定，在运行之前固定。
 
 @!long-context-reach-train[out=1]
 
 ::: {.d2l-note .warn}
-The reference model's recall 1K to 2K back is close to 0.5, so its reach
-reads 2,048 on 500 windows and 1,024 on 250. To compare two models,
-compare their recall on the same queries.
+参考模型在 1K 到 2K 之前的回忆接近 0.5，因此其触及距离在 500 个窗口上读出 2,048，在 250 个上读出 1,024。要比较两个模型，比较它们在同一批查询上的回忆。
 :::
 :::
 
-::: {.slide title="Copying Appears Early; Reach Grows Slowly"}
-[Needle recall during pretraining]{.kicker}
+::: {.slide title="复制出现得早；触及距离增长得慢"}
+[预训练期间的针回忆]{.kicker}
 
-Recall by gap at checkpoints of the small preset (trained at 1K) and of the
-reference run (trained at 4K); dashed line: chance; dotted lines: the two
-thresholds.
+小型预设（在 1K 上训练）和参考运行（在 4K 上训练）的检查点上按间隔的回忆；虚线：随机水平；点线：两个阈值。
 
 @!long-context-reach-train[out=2]
 
 ::: {.d2l-note}
-Onset: at or barely above chance near step 500, six to seven values in ten
-at short gaps by step 1,000, presumably the formation of induction heads.
-Growth: recall 256 to 1K back rises by 0.1 over the next 5,000 steps. The
-far half of the model's own window stays out of reach, likely because
-under the document mask few documents offer anything 2K back.
+起始：在第 500 步附近处于或略高于随机，到第 1,000 步在短间隔上十次里六到七个值，大概是归纳头的形成。增长：256 到 1K 之前的回忆在接下来的 5,000 步上升 0.1。模型自己窗口的远半边仍够不着，很可能因为在文档掩码之下很少有文档在 2K 之前提供任何东西。
 :::
 :::
 
-::: {.slide title="Loss by Position and the Long-Context Gain"}
-[Two measurements on natural text]{.kicker}
+::: {.slide title="按位置的损失与长上下文增益"}
+[自然文本上的两项测量]{.kicker}
 
-- **Loss by position:** mean loss per quarter of a 16K window; intervals
-  resample whole windows, since positions in a book are not independent.
-- **Long-context gain:** for a rare word whose previous occurrence lies
-  more than 256 tokens back, the loss given a short context (a window of
-  256 tokens sliding by 128, so the last 128 to 256 tokens) minus the loss
-  given the whole window.
-- **Check:** 1,024 random tokens of a vocabulary of $V = 2{,}048$, then
-  the same again. A copier should gain $\ln V = 7.62$ nats, a model that
-  ignores context nothing.
+- **按位置的损失：** 一个 16K 窗口每个四分之一的平均损失；区间重采样整个窗口，因为一本书里的位置并不独立。
+- **长上下文增益：** 对一个先前出现落在 256 个词元之前更远处的稀有词，给定短上下文（一个以 128 滑动的 256 个词元窗口，因此是最后的 128 到 256 个词元）的损失，减去给定整个窗口的损失。
+- **检查：** 词表 $V = 2{,}048$ 的 1,024 个随机词元，然后再来一遍同样的。一个复制者应当获得 $\ln V = 7.62$ 奈特，一个忽略上下文的模型什么都得不到。
 
 @!long-context-measure-checks
 :::
 
-::: {.slide title="Four Schemes at 16K without Training" layout="tall-output"}
-[Baseline]{.kicker}
+::: {.slide title="16K 上不训练的四种方案" layout="tall-output"}
+[基线]{.kicker}
 
-Scale 4, no training; 64 loss windows and 250 needle windows.
+缩放 4，不训练；64 个损失窗口和 250 个针窗口。
 
 @!long-context-zeroshot
 
 ::: {.d2l-note}
-Unscaled, the loss rises by 2.6 nats. PI is flat but 1.4 nats too high, and
-NTK-aware scaling loses a third of a nat; neither copies. YaRN keeps the
-loss and four values in five at short gaps, and needs its scale on queries
-and keys to do so.
+未缩放时，损失上升 2.6 奈特。PI 平坦但高出 1.4 奈特，NTK 感知缩放丢掉三分之一奈特；二者都不复制。YaRN 保持损失以及短间隔上五次里四个值，并且需要其查询和键上的缩放才能做到。
 :::
 :::
 
-::: {.slide title="A Reading: Rescaling Moves the Range"}
-[Baseline]{.kicker}
+::: {.slide title="一种解读：重新缩放移动范围"}
+[基线]{.kicker}
 
-YaRN divides the angles of the nine slowest pairs by four. To them a gap of
-6K looks like a gap of 1.5K in training; the fast pairs have turned many
-times at either gap. The frequencies are not the whole explanation: with
-the same frequencies and no scale on queries and keys, the reach is 0.
+YaRN 把九个最慢对的角除以四。对它们来说，6K 的间隔看起来像训练中 1.5K 的间隔；快对在任一间隔上都已经转了许多次。频率不是全部解释：用同样的频率而没有查询和键上的缩放，触及距离是 0。
 
-| | unscaled model in its 4K window | YaRN at 16K, no training |
+| | 未缩放模型在其 4K 窗口里 | 16K 上的 YaRN，不训练 |
 |---|---|---|
-| recall about one half or better | up to 1K to 2K back | up to 4K to 8K back (two in three) |
-| recall far below one half | 2K to 4K back (under one in five) | 8K to 16K back (one in eight) |
-| reach | 1,024 | 8,192 |
+| 回忆大约一半或更好 | 直到 1K 到 2K 之前 | 直到 4K 到 8K 之前（三个里两个） |
+| 回忆远低于一半 | 2K 到 4K 之前（不到五次里一次） | 8K 到 16K 之前（八次里一次） |
+| 触及距离 | 1,024 | 8,192 |
 :::
 
-::: {.slide title="Three Arms of 100M Tokens Each"}
-[Training]{.kicker}
+::: {.slide title="每个 1 亿个词元的三个实验臂"}
+[训练]{.kicker}
 
-Each arm starts from the final checkpoint of the reference run and reads 3%
-of what the model had read before.
+每个实验臂从参考运行的最终检查点出发，并读取模型先前读过的 3%。
 
 @!long-context-schedule
 
 ::: {.d2l-note}
-Learning rate $10^{-4}$, a sixth of the reference peak: 20 warmup steps,
-constant, linear decay over the last 15%. Fresh optimizer moments. Batches
-of sixteen 16K windows, on average half long documents and half replay.
-Three seeds of the data order for PI and YaRN, one for the progressive arm.
+学习率 $10^{-4}$，参考峰值的六分之一：20 步预热、恒定、最后 15% 上线性衰减。新的优化器矩。十六个 16K 窗口的批量，平均一半长文档、一半回放。PI 和 YaRN 用数据顺序的三个随机种子，渐进实验臂用一个。
 :::
 :::
 
-::: {.slide title="After Training: Loss, Recall and Reach" layout="tall-output"}
-[Trained arms]{.kicker}
+::: {.slide title="训练之后：损失、回忆与触及距离" layout="tall-output"}
+[训练过的实验臂]{.kicker}
 
-`16K − 4K ctx`: loss given the whole window minus loss given only the last
-2K to 4K tokens; `near` covers gaps of 32 to 512, `far` gaps of 4K to 16K;
-`base` is PI without training.
+`16K − 4K ctx`：给定整个窗口的损失减去只给定最后 2K 到 4K 个词元的损失；`near` 覆盖 32 到 512 的间隔，`far` 覆盖 4K 到 16K 的间隔；`base` 是不训练的 PI。
 
 @!long-context-arms[out=1]
 
 ::: {.d2l-note}
-The loss at the new positions is at the level of the old ones, and the far
-context now helps, by 0.02 nats. YaRN keeps near recall at 0.8. Beyond 4K
-every arm finds one value in four (two in five 4K to 8K back, chance beyond
-8K); a 0.6B model trained to 32K by its authors finds three in four.
+新位置上的损失处在旧位置的水平，远处上下文现在有帮助，降低 0.02 奈特。YaRN 保持近回忆在 0.8。4K 之外每一个实验臂四次里找到一个值（4K 到 8K 之前五次里两个，8K 之外随机）；一个由其作者训练到 32K 的 6 亿参数模型四次里找到三个。
 :::
 :::
 
-::: {.slide title="One-Shot and Progressive Training Coincide"}
-[Trained arms]{.kicker}
+::: {.slide title="一次到位与渐进训练重合"}
+[训练过的实验臂]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- **PI** starts well over a nat above YaRN and needs about 30M tokens to
-  come down to it; 0.02 nats remain at the end.
-- **Progressive YaRN** (dotted line: switch from 8K to 16K) cannot be told
-  from one-shot YaRN on loss, near recall or far recall, at 15% less
-  compute. One seed each.
-- Their reaches, 2,048 and 4,096, are thresholded readings of curves that
-  the paired comparison cannot separate.
+- **PI** 开始时高出 YaRN 远超过一奈特，需要大约 3,000 万个词元才降到它；结束时仍剩 0.02 奈特。
+- **渐进 YaRN**（点线：从 8K 切换到 16K）在损失、近回忆或远回忆上都无法与一次到位 YaRN 区分，计算少 15%。各一个随机种子。
+- 它们的触及距离，2,048 和 4,096，是配对比较无法分开的曲线的阈值化读数。
 :::
 
 ::: {.col .fig}
@@ -1599,64 +855,50 @@ every arm finds one value in four (two in five 4K to 8K back, chance beyond
 :::
 :::
 
-::: {.slide title="Loss by Position and by Context Given"}
-[Trained arms]{.kicker}
+::: {.slide title="按位置以及按所给上下文的损失"}
+[训练过的实验臂]{.kicker}
 
 @!long-context-position
 
 ::: {.d2l-note}
-Left, by level (the legend's colours are those of the right panel): trained
-arms near 3.2 nats, YaRN without training near 3.6, PI without training
-near 4.9; all level. Right: only PI without training gets worse with more
-context; the trained arms keep gaining up to the full window, most of it
-within the first 1K.
+左边，按水平（图例的颜色是右边面板的颜色）：训练过的实验臂在 3.2 奈特附近，不训练的 YaRN 在 3.6 附近，不训练的 PI 在 4.9 附近；全都水平。右边：只有不训练的 PI 随更多上下文变差；训练过的实验臂一直获益到完整窗口，其中大部分在最初 1K 之内。
 :::
 :::
 
-::: {.slide title="Recall by Gap after Training"}
-[Trained arms]{.kicker}
+::: {.slide title="训练之后按间隔的回忆"}
+[训练过的实验臂]{.kicker}
 
 @!long-context-recall-grid[out=2]
 
 ::: {.d2l-note}
-At 16K the YaRN arms find over four values in five up to 256 tokens back,
-two in five 4K to 8K back, and are at chance beyond 8K; PI lies about a
-tenth lower. The grey curve, a 0.6B model with a long-context stage,
-bridges the whole window.
+在 16K 上，YaRN 实验臂在直到 256 个词元之前五次里找到四个以上的值，4K 到 8K 之前五次里两个，并且在 8K 之外处在随机水平；PI 大约低十分之一。灰色曲线，一个带长上下文阶段的 6 亿参数模型，跨越整个窗口。
 :::
 :::
 
-::: {.slide title="Training Shortened the Reach of YaRN"}
-[Trained arms]{.kicker}
+::: {.slide title="训练缩短了 YaRN 的触及距离"}
+[训练过的实验臂]{.kicker}
 
 ::: {.d2l-note .warn}
-Training improved every loss and took away part of the retrieval at a
-distance, by the first evaluation at 17M tokens in all three seeds. The
-cause is not established. Candidates: a learning rate five times that of
-the YaRN authors after 20 warmup steps, data with little reward for
-literal copying, a run too short.
+训练改善了每一个损失，并拿走了一个距离上的一部分检索，在全部三个随机种子上于 1,700 万个词元的第一次评测时已经如此。原因尚未确立。候选：在 20 步预热之后、五倍于 YaRN 作者的学习率，对字面复制回报很少的数据，一次太短的运行。
 :::
 
-| YaRN at 16K | without training | after 100M tokens |
+| 16K 上的 YaRN | 不训练 | 1 亿个词元之后 |
 |---|---|---|
-| loss, last quarter of the window | 3.58 | 3.15 |
-| loss from context beyond the last 2K to 4K | a small rise | 0.02 nats lower |
-| recall 4K to 8K back, same windows | two in three | two in five |
-| reach | 8,192 | 4,096 |
+| 损失，窗口最后一个四分之一 | 3.58 | 3.15 |
+| 来自最后 2K 到 4K 之外上下文的损失 | 小幅上升 | 低 0.02 奈特 |
+| 4K 到 8K 之前的回忆，同样的窗口 | 三个里两个 | 五个里两个 |
+| 触及距离 | 8,192 | 4,096 |
 :::
 
-::: {.slide title="The Long-Context Gain by Gap"}
-[Trained arms]{.kicker}
+::: {.slide title="按间隔的长上下文增益"}
+[训练过的实验臂]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-- A rare word last seen about 300 tokens ago is predicted **1.5 nats**
-  better with the whole window than with the last 128 to 256 tokens.
-- One last seen 10K tokens ago gains **0.1 nats**. The arms do not differ.
-- **Limit:** text between the two occurrences contributes too, so the gain
-  at a large gap is an upper bound on what comes from that distance.
-- It is positive 8K to 16K back, where needle recall is at chance; alone,
-  that proves little.
+- 一个大约 300 个词元之前最后见到的稀有词，用整个窗口比用最后的 128 到 256 个词元预测得好 **1.5 奈特**。
+- 一个 10K 个词元之前最后见到的获得 **0.1 奈特**。实验臂之间没有差别。
+- **限度：** 两次出现之间的文本也有贡献，因此大间隔上的增益是来自那个距离的东西的上界。
+- 它在 8K 到 16K 之前为正，那里针回忆处在随机水平；单凭这一点证明不了多少。
 :::
 
 ::: {.col .fig}
@@ -1665,102 +907,77 @@ literal copying, a run too short.
 :::
 :::
 
-::: {.slide title="Order of Recovery: Loss First, Retrieval Last"}
-[Trained arms]{.kicker}
+::: {.slide title="恢复的次序：损失最先，检索最后"}
+[训练过的实验臂]{.kicker}
 
-Tokens until each criterion first holds, from evaluations every 17M tokens:
-loss within 0.05 nats of the base in its window; near recall bound at least
-0.5; far recall bound above 0.25; lower bound of the gain beyond 4K above
-zero.
+每项判据首次成立之前的词元数，来自每 1,700 万个词元的评测：损失落在基线在其窗口里的 0.05 奈特之内；近回忆下界至少 0.5；远回忆下界高于 0.25；4K 之外增益的下界高于零。
 
 @!long-context-first-steps
 
 ::: {.d2l-note}
-PI: loss and gain after 17M tokens, near recall after 50M to 67M, far
-recall not within 100M. YaRN meets everything before the first step and
-gives no order; first crossings cannot show that its far recall then fell.
-A recovered loss overstates what the model can do with its length.
+PI：损失和增益在 1,700 万个词元之后，近回忆在 5,000 万到 6,700 万之后，远回忆在 1 亿之内没有。YaRN 在第一步之前满足一切，给不出次序；首次跨越不能显示其远回忆随后下降。一个已经恢复的损失高估了模型用其长度能做什么。
 :::
 :::
 
-::: {.slide title="The Cost at Short Context"}
-[Trained arms]{.kicker}
+::: {.slide title="短上下文上的代价"}
+[训练过的实验臂]{.kicker}
 
-Change from the base: validation loss at 4K, mean accuracy on five
-multiple-choice tasks, near recall at 4K; paired 95% intervals.
+相对基线的变化：4K 上的验证损失、五项多项选择任务上的平均准确率、4K 上的近回忆；配对的 95% 区间。
 
 @!long-context-short-cost
 
 ::: {.d2l-note}
-YaRN costs 0.01 nats and about half a point, the latter at the edge of
-what the tasks resolve. PI costs 0.03 nats, 0.8 points and 8 points of near
-recall. By the standard of complete recovery, 100M tokens were not quite
-enough for either scheme.
+YaRN 付出 0.01 奈特和大约半个百分点，后者处在任务所能分辨的边缘。PI 付出 0.03 奈特、0.8 个百分点和近回忆的 8 个百分点。按完全恢复的标准，1 亿个词元对两种方案都还不太够。
 :::
 :::
 
-::: {.slide title="YaRN against PI over Seeds and Scales" layout="tall-output"}
-[Seeds]{.kicker}
+::: {.slide title="跨随机种子与规模的 YaRN 对照 PI" layout="tall-output"}
+[随机种子]{.kicker}
 
-Small scale (T1): the 25M-parameter model, trained at 1K, extended to 4K
-with five seeds. Reference scale (T2): three seeds.
+小规模（T1）：2,500 万参数模型，在 1K 上训练，用五个随机种子扩展到 4K。参考规模（T2）：三个随机种子。
 
 @!long-context-t1
 
 ::: {.d2l-note}
-YaRN is ahead on loss and near recall at both scales and on far recall at
-the small one, and worse on no measure. Use YaRN with its scale on queries
-and keys.
+YaRN 在两种规模上都在损失和近回忆上领先，在小规模上在远回忆上领先，并且在任何测量上都不更差。用 YaRN，并带上它在查询和键上的缩放。
 :::
 :::
 
-::: {.slide title="From 16K toward a Million Tokens"}
-[Outlook]{.kicker}
+::: {.slide title="从 16K 朝向一百万个词元"}
+[展望]{.kicker}
 
-- **Effort:** our long-context stage had 100M tokens; released recipes
-  report hundreds of billions.
-- **Arithmetic:** the same formula $F(T)$, and a cache of keys and values
-  of 18,432 bytes per token. Models with such windows do not compute dense
-  attention over all of it; sparse and linear attention take over.
-- **Measurement:** a needle is the easiest long-context task. Natural tasks
-  over long inputs are the next tier, and synthetic tests do not reliably
-  predict them.
+- **投入：** 我们的长上下文阶段有 1 亿个词元；已发布的配方报告数千亿。
+- **算术：** 同样的公式 $F(T)$，以及每个词元 18,432 字节的键和值缓存。带有这样窗口的模型并不对全部内容计算稠密注意力；稀疏与线性注意力接手。
+- **测量：** 一根针是最容易的长上下文任务。长输入上的自然任务是下一层，合成测试并不能可靠地预言它们。
 
-| window | GFLOP per token | attention share | cache, one sequence |
+| 窗口 | 每个词元的 GFLOP | 注意力份额 | 缓存，一个序列 |
 |---|---|---|---|
 | 4K | 1.51 | 0.45 | 75 MB |
 | 16K | 3.55 | 0.77 | 0.3 GB |
-| 1M | about 170 | above 0.99 | about 18 GB |
+| 1M | 大约 170 | 高于 0.99 | 大约 18 GB |
 :::
 
-::: {.slide title="Check: Three Quick Questions"}
-[Check]{.kicker}
+::: {.slide title="检查：三个快问"}
+[检查]{.kicker}
 
-1. For $d_h = 64$ and $T_0 = 4{,}096$, how often does pair 16 turn within
-   the trained window? What does YaRN do with it?
-2. A run reads 60M tokens at 8K and then 40M at 16K. How much compute does
-   it save against 100M tokens at 16K?
-3. A rescaled model has a flat loss up to 16K, and its needle recall 100
-   tokens back is at chance. What does its failure 10K back say about
-   distance?
+1. 对 $d_h = 64$ 且 $T_0 = 4{,}096$，第 16 对在训练窗口内转多少圈？YaRN 对它做什么？
+2. 一次运行在 8K 上读取 6,000 万个词元，然后在 16K 上读取 4,000 万个。对照 16K 上的 1 亿个词元，它节省多少计算？
+3. 一个重新缩放后的模型直到 16K 有平坦的损失，其 100 个词元之前的针回忆处在随机水平。它在 10K 之前的失败对距离说什么？
 
 ::: {.d2l-note .fragment .fade-up}
-**Answers.** (1) $\omega_{16} = 0.01$, so $r = 40.96/2\pi \approx 6.5$
-turns: between 1 and 32, hence blended. (2) $0.6\,(1 - 2.19/3.55) = 23\%$.
-(3) Nothing. Copying is broken at every gap, so the far failure is not a
-failure of distance.
+**答案。** (1) $\omega_{16} = 0.01$，因此 $r = 40.96/2\pi \approx 6.5$ 圈：介于 1 与 32 之间，因此被混合。(2) $0.6\,(1 - 2.19/3.55) = 23\%$。(3) 什么都不说。复制在每一个间隔上都毁掉了，因此远处的失败不是距离的失败。
 :::
 :::
 
-::: {.slide title="Summary: What Each Measurement Said"}
-[Takeaways]{.kicker}
+::: {.slide title="小结：每一项测量说了什么"}
+[要点]{.kicker}
 
-| measurement | without training (YaRN) | after 100M tokens | verdict |
+| 测量 | 不训练（YaRN） | 1 亿个词元之后 | 判定 |
 |---|---|---|---|
-| loss by position | flat at the old level | flat, lower after reading books | the positions are tolerated |
-| loss from the far context | a small rise | 0.02 nats lower | a small use of length, learned |
-| long-context gain | positive beyond 4K | 1.5 nats at 300 tokens, 0.1 at 10K | an upper bound per distance |
-| needle recall at short gaps | 0.8 | 0.8 (PI 0.67) | intact with YaRN |
-| needle recall, 4K to 8K back | two in three | two in five | worse after training |
-| reach | 8,192 | 4,096 (PI 512) | retrieval needs its own test |
+| 按位置的损失 | 平坦在旧水平上 | 平坦，读过书之后更低 | 这些位置被容忍 |
+| 来自远处上下文的损失 | 小幅上升 | 低 0.02 奈特 | 对长度的一点使用，学会了 |
+| 长上下文增益 | 4K 之外为正 | 300 个词元处 1.5 奈特，10K 处 0.1 | 每个距离一个上界 |
+| 短间隔上的针回忆 | 0.8 | 0.8（PI 0.67） | 用 YaRN 保持完好 |
+| 针回忆，4K 到 8K 之前 | 三个里两个 | 五个里两个 | 训练之后更差 |
+| 触及距离 | 8,192 | 4,096（PI 512） | 检索需要它自己的测试 |
 :::

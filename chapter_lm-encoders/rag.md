@@ -1,44 +1,13 @@
-# Retrieval-Augmented Generation
+# 检索增强生成（Retrieval-Augmented Generation）
 :label:`sec_lm_rag`
 
-<!-- Judge calibration (resolved 2026-11-24, per Alex): the 4-bit judge is reported on
-both sets. labels-v2 (100 Qwen3.5-9B answers, about $1.83 of OpenRouter calls) fails
-the acceptance rule only through κ (3 consensus-wrong answers, all passed), and the
-text reports it as measured; on the earlier set (labels-v1, its calibration half)
-the judge passes the rule. Details: ch19/AUTHOR_DECISIONS.md. -->
+<!-- 评判模型校准（2026-11-24 已解决，按 Alex）：4 比特评判模型在两套集合上都报告。labels-v2（100 个 Qwen3.5-9B 答案，约 $1.83 的 OpenRouter 调用）只因 κ 未通过接受规则（3 个共识判错的答案，全部被放过），正文按测得结果报告；在更早的集合上（labels-v1，其校准一半）评判模型通过该规则。细节：ch19/AUTHOR_DECISIONS.md。 -->
 
-In :numref:`sec_lm_retrieval` we built a retriever that finds, for nearly
-every question about this book, a passage that answers it. Nobody asks a
-question in order to receive a ranked list, however. The obvious next step
-is to hand the passages to a language model and read its answer. So let us
-wire the retriever to a generator, Qwen3.5-9B, and ask it what happens to
-PyTorch modules kept in a plain Python list instead of `nn.Sequential`. The
-passage that answers comes back first, and its last sentence reads "Modules
-in a plain list stay unregistered, without any warning." The model writes
-four fluent sentences about registration, cites the second and third
-passages, and leaves out the one fact that the first passage adds: no
-warning is raised. So the passage was there, at the top. Did the model skip
-it, or did the passages it cited lead it elsewhere? Had the passage been
-ranked tenth and left out of the prompt, the answer might read just the
-same. How are we to tell these cases apart?
+在 :numref:`sec_lm_retrieval` 里，我们建了一个检索器，它对关于本书的几乎每个问题都能找到回答它的段落。然而没有人提问是为了收到一份排序列表。显而易见的下一步是把段落交给一个语言模型，并读它的答案。因此让我们把检索器接到一个生成器 Qwen3.5-9B 上，并问它：放在普通 Python 列表里、而不是 `nn.Sequential` 里的 PyTorch 模块会怎样。回答的段落排在第一回来，它的最后一句写着 “Modules in a plain list stay unregistered, without any warning.” 模型写出四句流畅的关于注册的话，引用第二和第三个段落，并漏掉第一个段落所加上的那一个事实：不会发出任何警告。因此段落就在那里，在顶部。是模型跳过了它，还是它所引用的段落把它引向别处？若该段落排在第十并被排除在提示之外，答案读起来可能完全一样。我们如何区分这些情形？
 
-Systems of this kind are called *retrieval-augmented generation* (RAG),
-after a 2020 paper that trained a retriever's query encoder together with a
-generator :cite:`Lewis.Perez.Piktus.ea.2020`. Today the name covers any
-pipeline that retrieves passages and places them in a prompt. Such a
-pipeline is a chain of stages: a query is formed, passages are retrieved,
-reordered, packed into a context and read by the generator. When the answer
-is wrong, any stage may be at fault, and each stage needs a different
-repair. One accuracy number cannot say which. The idea of this section and
-the next is to locate a failure by measuring each stage on its own.
+这类系统称为*检索增强生成*（retrieval-augmented generation，RAG），得名于 2020 年一篇把检索器的查询编码器与生成器一起训练的论文 :cite:`Lewis.Perez.Piktus.ea.2020`。今天这个名字覆盖任何检索段落并把它们放进提示的流水线。这样一条流水线是一串阶段：形成一个查询，检索段落，重排序，装进上下文，并由生成器阅读。当答案是错的时，任何阶段都可能有过错，并且每个阶段需要不同的修补。一个准确率数字说不出是哪一个。本节和下一节的想法，是通过单独测量每个阶段来定位一次失败。
 
-The pipeline itself is quickly built. Most of the work, and most of this
-section, goes into the instruments: questions whose answers and source
-passages we know, and a grader we have reason to trust. With both in hand we
-measure a baseline between two bounds, a floor without passages and a
-ceiling with only the passages that answer. :numref:`sec_lm_rag_fixes` then
-changes one stage at a time and sorts the failures by the stage that caused
-them.
+流水线本身很快就能建成。大部分工作，以及本节的大部分，花在仪器上：我们知道其答案和来源段落的问题，以及一个我们有理由信任的评分器。两者在手之后，我们在两个界之间测量一条基线：没有段落的下限，以及只有回答段落的上限。:numref:`sec_lm_rag_fixes` 然后一次改变一个阶段，并按造成失败的阶段给失败分类。
 
 ```{.python .input #rag-imports}
 %%tab pytorch
@@ -66,13 +35,7 @@ import transformers
 import zipfile
 ```
 
-The two cells that follow are setup, and a reader can pass over them. They
-pin the models: Qwen3.5-9B generates, the embedder and reranker of
-:numref:`sec_lm_retrieval` retrieve, and a larger Qwen model, introduced
-with the judge below, grades. Generating and judging every answer takes GPU
-hours, so the answers and verdicts were recorded once. A normal run replays
-them and generates a few again as a live check; the environment variable
-`D2L_RERUN` regenerates them.
+随后的两个单元是设置，读者可以跳过。它们钉住模型：Qwen3.5-9B 生成，:numref:`sec_lm_retrieval` 的嵌入器和重排序器检索，以及一个更大的 Qwen 模型评分，它在下面与评判模型一起引入。生成并评判每个答案需要数小时 GPU，因此答案和裁决只记录了一次。一次正常运行回放它们，并再生成少数几个作为现场核对；环境变量 `D2L_RERUN` 重新生成它们。
 
 ```{.python .input #rag-revisions}
 %%tab pytorch
@@ -114,20 +77,10 @@ print(f'judge: thinking {"on" if JUDGE["thinking"] else "off"}, greedy, at '
 print(f'GPU: {GPU}; regenerating: {", ".join(sorted(RERUN)) or "none"}')
 ```
 
-## A Question Set over the Book
+## 本书上的一套问题（A Question Set over the Book）
 :label:`subsec_lm_book_qa`
 
-To measure a RAG system we need questions whose answers we know, and we need
-to know where in the corpus each answer is written. Public benchmarks give
-the first but not the second for our corpus, and any of them may have been
-in the training data of every model we use. So we build a set over the
-book: we know its content, every answerable question has a gold span, the
-stretch of book text that answers it, and we decide how it is split. The
-recorded model responses the set was built from are published with it
-(`lm-book-qa-api-cache-v1`), so its construction can be checked without any
-API call. The next cell registers the set and, with it, every recorded
-artifact of this section and the next; for now only the question set
-matters.
+要测量一个 RAG 系统，我们需要知道其答案的问题，并且需要知道每个答案写在语料库的何处。公开基准给我们前者，但不给我们语料库上的后者，并且它们当中任何一个都可能出现在我们所用每个模型的训练数据里。因此我们在本书上建一套：我们知道它的内容，每个可回答问题有一个金标准片段，即回答它的那段书文，并且我们决定它如何划分。该套所依据的记录下的模型回复随它一起发布（`lm-book-qa-api-cache-v1`），因此其构建可以在没有任何 API 调用的情况下核对。下一个单元注册该套，并随之注册本节和下一节的每一个记录下的工件；眼下只有问题集要紧。
 
 ```{.python .input #rag-data-hub}
 %%tab pytorch
@@ -230,19 +183,15 @@ d2l.DATA_HUB['lm-rag-judge-v1cal-v1'] = (  # the 4-bit judge on the 198
     'dd6f34de4b95b45e43bea58a03b769a30badd6d3')
 ```
 
-Each item holds
+每个条目持有
 
-- a question and a reference answer;
-- its *key facts*, the short statements a correct answer must contain;
-- gold spans, as character ranges in the cleaned documents of
-  :numref:`sec_lm_retrieval`;
-- *alternative spans*, other passages of the book that answer it too;
-- flags such as `identifier` (the question or reference names a function
-  or variable of the book's code) or `general_knowledge` (answerable
-  without the book).
+- 一个问题和一个参考答案；
+- 它的*关键事实*（key facts），正确回答必须包含的短陈述；
+- 金标准片段，作为 :numref:`sec_lm_retrieval` 清理后文档里的字符范围；
+- *替代片段*（alternative spans），书中也回答它的其他段落；
+- 诸如 `identifier`（问题或参考点名书中代码的一个函数或变量）或 `general_knowledge`（不看书也能回答）的标志。
 
-Which chunks are relevant depends on how the corpus is cut, so items store
-spans, and `gold_chunk_ids` computes the chunks for any chunking.
+哪些块相关取决于语料库如何切开，因此条目存储片段，而 `gold_chunk_ids` 对任何分块计算块。
 
 ```{.python .input #rag-qa-def}
 %%tab pytorch
@@ -272,35 +221,14 @@ def gold_chunk_ids(item, corpus, min_overlap=0.5, include_alt=True):
         s['doc_id'], s['char_start'], s['char_end'], min_overlap)}
 ```
 
-The set was written and checked by models, in four steps:
+该套由模型写出并核对，分四步：
 
-1. A drafter, DeepSeek-V4.1-Flash, wrote two candidate questions per
-   *anchor chunk*, a passage drawn from the book, each with a reference, key
-   facts and verbatim evidence. It comes from outside the Qwen family of our
-   generator and judge.
-2. Rules removed a candidate whose evidence is not a substring of the book,
-   whose wording assumes a context the reader lacks ("in the passage
-   above"), that copies a run of the anchor's words (word overlap alone
-   would then find the answer and make retrieval look easy), or that nearly
-   repeats another.
-3. A checker, Qwen3.8-27B, tested that each question stands alone and that
-   its reference is supported, complete and unique. A search of neighboring
-   passages collected other passages that answer it.
-4. A frontier model, Claude Opus 5.5, verified every `dev` and `test` item
-   in a fresh context.
+1. 一个起草者 DeepSeek-V4.1-Flash，对每个*锚块*（anchor chunk），即从书中抽出的一段，写出两个候选问题，每个带参考、关键事实和逐字证据。它来自我们的生成器和评判模型所属的 Qwen 家族之外。
+2. 规则去掉这样的候选：其证据不是书的子串；其措辞假定读者没有的上下文（“in the passage above”）；它抄写锚的一串词（仅词重叠就会找到答案，并使检索看起来容易）；或它几乎重复另一个。
+3. 一个核对者 Qwen3.8-27B，测试每个问题是否独立成立，以及其参考是否得到支持、完整且唯一。对邻近段落的一次搜索收集也回答它的其他段落。
+4. 一个前沿模型 Claude Opus 5.5，在新的上下文里核验每一个 `dev` 和 `test` 条目。
 
-The items were checked by models, not by people, and the choice is
-deliberate. Model checks are fast, cheap and recorded, so anyone can replay
-them. The verifier's 620 calls cost about \$7, and the whole set, drafts
-and checks included, about \$15; a person checking 480 items against their
-passages would need many hours. What the checks can miss is what the models
-share. A reference that drafter, checker and verifier misread in the same
-way passes every check, and the verifier may have read this public book and
-accept a question it can answer from memory. The checker is also the judge
-we use below, so a wrong reference that it passes is later used to grade
-answers. The protection against shared blind spots is agreement with models
-of other families, and Exercise :exref:`ex_lm_rag-hand-labels` compares
-hand labels with the verifier's.
+条目由模型核对，不是由人，并且这个选择是有意的。模型核对快、便宜并且被记录，因此任何人都可以回放它们。核验者的 620 次调用花费约 \$7，整套包括起草和核对约 \$15；一个人对照其段落核对 480 个条目需要许多小时。核对可能漏掉的是模型所共有的东西。一个被起草者、核对者和核验者以同样方式误读的参考会通过每一次核对，并且核验者可能读过这本公开的书，并接受一个它能凭记忆回答的问题。核对者也是我们下面所用的评判模型，因此一个它放过的错误参考后来被用来给答案评分。对抗共有盲点的保护，是与其他家族的模型一致，而练习 :exref:`ex_lm_rag-hand-labels` 把人工标签与核验者的比较。
 
 ```{.python .input #rag-qa-stats}
 %%tab pytorch
@@ -352,49 +280,17 @@ print('API spend in US$ per model:\n' + pd.Series(spend['per_model']).round(2)
       f'{spend["per_stage"]["s8-verify"]["usd"]:.2f}')
 ```
 
-In `dev` and `test` the quotas are 120 questions answered by one passage,
-40 that ask for an explanation, and 20 each of numeric, code, multi-passage
-(`multihop`) and unanswerable questions. `train` passed only the rules and
-the checker, and it carries no alternative spans, which are kept only where
-answers are scored. The column `closed-book correct` records whether
-Qwen3-4B, a smaller model than our generator, answered correctly without
-passages, as graded by the judge introduced below; for our own generator we
-measure this later.
+在 `dev` 和 `test` 里，配额是 120 个由一个段落回答的问题，40 个要求解释的，以及数值、代码、多段落（`multihop`）和不可回答问题各 20 个。`train` 只通过了规则和核对者，并且它不带替代片段，替代片段只保留在给答案打分的地方。列 `closed-book correct` 记录 Qwen3-4B，一个比我们的生成器更小的模型，在没有段落时是否答对，由下面引入的评判模型评分；对我们自己的生成器，我们稍后测量这一点。
 
-Copying the anchor's words was the most common reason for rejection, more
-common than all the others together. The checker rejected 165 unanswerable
-and 133 code candidates but only 146 single-passage ones, although `dev`
-and `test` hold six times as many single-passage questions as either: a
-question the book does not answer, or one about its code, is the hardest
-kind to write well.
-Another 42 candidates meant to be unanswerable were answered by a
-neighboring passage.
+抄写锚的词是最常见的拒绝理由，比其他所有理由加起来还多。核对者拒绝了 165 个不可回答候选和 133 个代码候选，但只有 146 个单段落候选，尽管 `dev` 和 `test` 持有的单段落问题是二者任一的六倍：一个书不回答的问题，或一个关于其代码的问题，是最难写好的一类。另有 42 个本意不可回答的候选被邻近段落回答了。
 
-On whether an item passes, verifier and checker agree on 84% of the 536
-`dev` and `test` candidates that both of them checked. That sounds like
-agreement, but both pass most items, so they agree by default. *Cohen's κ*
-corrects for this. It compares the observed agreement $p_o$ with the
-agreement $p_e$ that two raters with the same pass rates would reach by
-chance:
+在一个条目是否通过上，核验者和核对者在二者都核对过的 536 个 `dev` 和 `test` 候选的 84% 上一致。这听起来像一致，但二者都放过大多数条目，因此它们默认一致。*Cohen 的 κ*（Cohen's κ）对此作出校正。它把观察到的一致 $p_o$ 与两个具有相同通过率的评分者凭偶然会达到的一致 $p_e$ 比较：
 
 $$\kappa = \frac{p_o - p_e}{1 - p_e}.$$
 
-It is 1 for perfect agreement and 0 for agreement at chance level. Two
-raters who each pass about nine items in ten, independently of each other,
-agree on $p_e = 0.9^2 + 0.1^2 = 0.82$ of them. Two coins that each land
-heads nine times in ten would do as well. Against that, 84% is barely
-better, and κ is $(0.84 - 0.82)/0.18 \approx 0.1$; the measured value is
-0.12. The per-check table shows the extreme case. On whether the answer is
-unique, the two agree on 96% of the items, and κ is 0.00: both call almost
-every answer unique, and the few that one of them doubts are not the ones
-the other doubts. So the items each model rejects are mostly different
-ones, and the set very likely still holds items that a third check would
-reject: the verifier alone rejected 67 items after every earlier step had
-passed them. Here or anywhere else, an agreement rate means little until it
-is set against the rate that chance alone would give, and we will hold the
-judge of our answers to the same test.
+完美一致时它为 1，偶然水平的一致时为 0。两个各自大约十个里放过九个、并且彼此独立的评分者，会在 $p_e = 0.9^2 + 0.1^2 = 0.82$ 的条目上一致。两枚各自十次里九次正面朝上的硬币也会做得一样好。对照这一点，84% 几乎没有更好，而 κ 是 $(0.84 - 0.82)/0.18 \approx 0.1$；测得的值是 0.12。逐项核对表显示极端情形。在答案是否唯一上，二者在 96% 的条目上一致，而 κ 是 0.00：二者几乎把每个答案都称为唯一，并且其中一个怀疑的少数并不是另一个所怀疑的那些。因此每个模型拒绝的条目大多是不同的，并且该套很可能仍持有第三次核对会拒绝的条目：仅核验者就在每一个更早步骤都放过之后拒绝了 67 个条目。在这里或任何别处，一个一致率在对照仅偶然会给出的比率之前几乎没有意义，而我们将用同样的检验来要求我们答案的评判模型。
 
-Here is the first `dev` item of each type with its gold span.
+这里是每一类的第一个 `dev` 条目及其金标准片段。
 
 ```{.python .input #rag-qa-examples}
 %%tab pytorch
@@ -416,21 +312,9 @@ for t in MANIFEST['quota']:
         print(textwrap.fill(line, 96, subsequent_indent='    '))
 ```
 
-The questions name what they ask about ("the book's `training_memory_gib`
-helper"), and most need the book: the 1000 W that NVIDIA specifies for an
-RTX 5090 system is not common knowledge. The unanswerable question is a
-plausible question about attention that the book does not answer. The rule
-against copying is narrower than it may sound. It rejects a question that
-repeats a run of five words of its passage, or whose vocabulary mostly
-coincides with the passage's; the first item reuses the passage's words in
-another order and passes. We will meet the consequence when we measure
-retrieval.
+问题点名它们所问的东西（“the book's `training_memory_gib` helper”），并且大多数需要本书：NVIDIA 为一个 RTX 5090 系统规定的 1000 W 不是常识。不可回答的问题是一个关于注意力、而书并不回答的看似合理的问题。反对抄写的规则比它听起来更窄。它拒绝一个重复其段落五个词的一串、或其词汇大多与段落重合的问题；第一个条目以另一种次序复用段落的词并通过。当我们测量检索时，我们会遇见其后果。
 
-The split is made over documents, not questions: if two questions drafted
-from one passage landed in `train` and `dev`, a system tuned on `train`
-would have seen the passage of a `dev` answer. The cell checks on every item
-that its anchors and spans lie in documents of its own split and that each
-anchor chunk serves at most one answerable evaluation item.
+划分按文档而不是按问题进行：若从同一段落起草的两个问题分别落在 `train` 和 `dev`，一个在 `train` 上调过的系统就会见过一个 `dev` 答案的段落。该单元对每个条目核对，其锚和片段落在它自己划分的文档里，并且每个锚块至多服务于一个可回答的评估条目。
 
 ```{.python .input #rag-qa-leakage}
 %%tab pytorch
@@ -460,18 +344,9 @@ print(pd.DataFrame({s: {
 print('every anchor and span lies in a document of its split; quotas met')
 ```
 
-Whether a question has a relevant chunk depends on how the book is cut.
-`gold_chunk_ids` calls a chunk relevant if it overlaps a gold or
-alternative span by at least half of the span's characters or half of the
-chunk's, the rule of :numref:`sec_lm_retrieval`. We need it for two ways of
-cutting, since the next section compares them: the section chunks of
-:numref:`sec_lm_retrieval` (`sec512`: at most 512 tokens, cut at headings),
-and fixed windows of 256 tokens, cut without regard to the text, either
-without overlap (`fix256o0`) or overlapping by 64 tokens (`fix256o64`), so
-that a sentence cut at one boundary appears whole in the next.
+一个问题是否有相关块取决于书如何切开。`gold_chunk_ids` 在一个块与金标准或替代片段重叠至少该片段字符的一半、或该块的一半时，称该块相关，即 :numref:`sec_lm_retrieval` 的规则。我们需要它对两种切法成立，因为下一节比较它们：:numref:`sec_lm_retrieval` 的节块（`sec512`：至多 512 个词元，在标题处切开），以及 256 个词元的固定窗口，不顾文本切开，或者没有重叠（`fix256o0`），或者重叠 64 个词元（`fix256o64`），使得在一个边界被切开的句子在下一个里完整出现。
 
-The next cell checks that every answerable item has a relevant chunk under
-each chunking, and shows how differently two chunkings cut one gold span.
+下一个单元核对每个可回答条目在每种分块下都有一个相关块，并显示两种分块如何非常不同地切开一个金标准片段。
 
 ```{.python .input #rag-qa-gold}
 %%tab pytorch
@@ -499,43 +374,21 @@ for tag in ('sec512', 'fix256o64'):
         width=96)
 ```
 
-Every answerable item has a relevant chunk under all three chunkings, as the
-rules demanded. The gold span of `dev-0001`, the `load_array` question of
-the chapter's introduction, lies in two section chunks but in five
-overlapping windows, so "a relevant chunk among the first five" means very
-different amounts of text under the two chunkings.
+每个可回答条目在三种分块下都有一个相关块，如规则所要求。`dev-0001` 的金标准片段，即本章引言的 `load_array` 问题，落在两个节块里，但落在五个重叠窗口里，因此“前五个里有一个相关块”在两种分块下意味着非常不同的文本量。
 
-## The Pipeline and Its Measurements
+## 流水线及其测量（The Pipeline and Its Measurements）
 :label:`subsec_lm_rag_pipeline`
 
-A pipeline over this set has five stages (:numref:`fig_lm_rag_stages`).
-The query is the question, or a rewrite of it. First-stage retrieval and
-the optional reranking come from :numref:`sec_lm_retrieval`: BM25 and dense
-rankings fused by reciprocal ranks, then perhaps reordered by a
-cross-encoder. Context assembly decides which chunks enter the prompt, in
-what order, within a token budget, and the generator writes an answer with
-numbered citations or declines. Every stage but the first can be measured
-without the stages after it; the query shows itself only in what retrieval
-does with it. That property is what will let us locate a failure.
+这套问题上的一条流水线有五个阶段（:numref:`fig_lm_rag_stages`）。查询是问题，或它的一次改写。第一阶段检索和可选的重排序来自 :numref:`sec_lm_retrieval`：BM25 和稠密排序由倒数排名融合，然后也许由一个交叉编码器重排。上下文组装决定哪些块进入提示、以什么次序、在一个词元预算之内，而生成器写出带编号引用的答案，或拒绝作答。除第一个之外的每个阶段都可以在没有其后阶段的情况下测量；查询只通过检索对它做什么来显示自己。正是这一性质将让我们定位一次失败。
 
-![The five stages of the retrieval-augmented generator, top to bottom, with the measurement that sees each one on its own. The judge below them is not a stage but the instrument that grades the answers, giving accuracy and faithfulness. The failure classes on the right blame a wrong answer on the first stage that lost it; they are defined and counted in the next section.](../img/mdl-lm-encoders-rag-stages.svg)
+![检索增强生成器的五个阶段，从上到下，以及单独看见每一个的测量。它们下面的评判模型不是一个阶段，而是给答案评分的仪器，给出准确率和忠实性。右侧的失败类别把一个错误答案归咎于丢掉它的第一个阶段；它们在下一节定义并计数。](../img/mdl-lm-encoders-rag-stages.svg)
 :label:`fig_lm_rag_stages`
 
-### Context Assembly and the Prompt
+### 上下文组装与提示（Context Assembly and the Prompt）
 
-Recall@$k$, the share of questions with a relevant chunk among the first
-$k$, cannot compare chunkings, since five section chunks hold more text than
-five windows. *Coverage at a budget* of $T$ tokens, `cov@T`, fixes the
-amount of text instead: take chunks in rank order until the next would pass
-$T$ tokens, and ask whether they hold at least half of one gold span.
+Recall@$k$，即前 $k$ 个里有相关块的问题份额，不能比较分块方式，因为五个节块持有的文本多于五个窗口。*预算下的覆盖*（coverage at a budget）为 $T$ 个词元，`cov@T`，改为固定文本量：按排名次序取块，直到下一个会超过 $T$ 个词元，并问它们是否持有至少一个金标准片段的一半。
 
-`assemble_context` builds the real context the same way. It skips a chunk
-whose embedding has a cosine above 0.95 with one already taken, since a near
-duplicate adds tokens and no information. It then orders the chunks by rank,
-in reverse (the best next to the question), or with the best at both ends
-(`edges`). The last order is there because language models use the start
-and the end of a long context better than its middle
-:cite:`Liu.Lin.Hewitt.ea.2024`.
+`assemble_context` 以同样方式构建真实上下文。它跳过一个其嵌入与已经取到的某一个余弦高于 0.95 的块，因为一个近重复加上词元而不加信息。然后它按排名给块排序，按相反次序（最好的挨着问题），或把最好的放在两端（`edges`）。最后一种次序在那里，是因为语言模型使用长上下文的开头和结尾好于其中间 :cite:`Liu.Lin.Hewitt.ea.2024`。
 
 ```{.python .input #rag-stage-defs}
 %%tab pytorch
@@ -591,14 +444,7 @@ def assemble_context(hits, budget_tokens=3000, order='rank', dedup_cos=0.95,
     return out, used
 ```
 
-The prompt is fixed. It asks for an answer from the numbered passages, each
-shown under its heading path, a citation after each statement, and, if the
-passages lack the answer, exactly the sentence "I cannot answer this from
-the provided passages." Without passages it becomes the closed-book prompt.
-The stage changes of the next section alter the context or the query and
-leave this prompt alone. Of all the details in this subsection, the
-abstention sentence matters most for the scores: it alone decides every
-unanswerable question.
+提示是固定的。它要求根据编号段落作答，每个段落显示在其标题路径之下，每条陈述之后一个引用，并且若段落缺少答案，则恰好是句子 “I cannot answer this from the provided passages.” 没有段落时它变成闭卷提示。下一节的阶段改动改变上下文或查询，并让这个提示不动。本小节所有细节里，弃答句对得分最要紧：仅它就决定每一个不可回答问题。
 
 ```{.python .input #rag-prompt-defs}
 %%tab pytorch
@@ -642,16 +488,7 @@ def parse_citations(answer, n_chunks):
     return out
 ```
 
-`RAGPipeline` puts the pieces together. It is long because it carries
-every option that the next section switches on, and a first reading needs
-only `prepare` and `answer`. They run in three phases, so that the
-generator never generates while the embedder and reranker share its GPU.
-The generator writes a rewritten query if one is asked for. The retriever
-searches, reranks and assembles while the generator waits. Then the
-retriever's models leave the GPU, and the generator answers greedily, in
-left-padded batches of eight. Two query options, `hyde` and `decompose`,
-are never switched on in this chapter and can be skipped;
-:numref:`sec_lm_encoders_fr` describes both.
+`RAGPipeline` 把各块拼在一起。它很长，因为它携带下一节打开的每一个选项，而第一次阅读只需要 `prepare` 和 `answer`。它们分三个阶段运行，使得生成器从不在嵌入器和重排序器共享其 GPU 时生成。若被要求，生成器写出一个改写后的查询。检索器在生成器等待时搜索、重排序并组装。然后检索器的模型离开 GPU，生成器以贪心方式作答，在左填充的八个一批里。两个查询选项 `hyde` 和 `decompose` 在本章从不打开，可以跳过；:numref:`sec_lm_encoders_fr` 描述二者。
 
 ```{.python .input #rag-pipeline-def}
 %%tab pytorch
@@ -870,35 +707,13 @@ class RAGPipeline:
                 for j, a in answers.items()}
 ```
 
-### A Judge for Free-Text Answers
+### 自由文本答案的评判模型（A Judge for Free-Text Answers）
 
-Answers in free text cannot be graded by string match: "`is_train` is
-passed as `shuffle`" and "the data are shuffled exactly when `is_train` is
-true" give the same answer in different words. They need a grader that
-reads. `rag_judge` shows a second model, Qwen3.8-27B with thinking on, the
-question, the reference, the key facts, the passages and which of them the
-answer cites, and asks for verdicts. The first is the one accuracy rests
-on: an answer is *correct* if it states every key fact and nothing that
-contradicts the reference.
+自由文本里的答案不能靠字符串匹配评分：“`is_train` is passed as `shuffle`” 和 “the data are shuffled exactly when `is_train` is true” 用不同的话给出同一个答案。它们需要一个会读的评分器。`rag_judge` 把问题、参考、关键事实、段落以及答案引用了其中哪些，给第二个模型看，即思考开启的 Qwen3.8-27B，并要求裁决。第一个是准确率所依赖的那个：若一个答案陈述每一个关键事实，并且没有任何与参考矛盾的东西，它就是*正确*（correct）的。
 
-Two more verdicts ask where the answer came from, which is what a user who
-wants to check it relies on. An answer is *faithful* if every factual
-statement in it is supported by the passages in its context, whatever the
-reference says, and *supported* if the passages it cites suffice on their
-own. The three can disagree in every direction. An answer from memory can
-be correct and unfaithful; one that faithfully repeats an incomplete
-passage, faithful and wrong. The subtle case is the third: an answer that
-draws on passage [1] but cites only [2] is faithful and unsupported, since
-the support is in the context but the citation points elsewhere.
+另两个裁决问答案从何而来，而这正是想核对它的用户所依赖的。若答案里的每一条事实陈述都得到其上下文里段落的支持，无论参考说什么，它就是*忠实*（faithful）的；若它所引用的段落本身就足够，它就是*得到支持*（supported）的。三者可以在每个方向上不一致。一个凭记忆的答案可以正确而不忠实；一个忠实重复不完整段落的答案，忠实而错误。微妙的情形是第三个：一个依据段落 [1] 却只引用 [2] 的答案是忠实而未得到支持的，因为支持在上下文里，但引用指向别处。
 
-Some scores need no judge. Answers to unanswerable questions are decided by
-string match: a reply that contains the abstention sentence is correct,
-alone or after an explanation, and any reply without it, however politely
-it declines, counts as an answer and is incorrect. A reply with the
-abstention sentence to an answerable question is incorrect too. *Citation
-precision* is the share of cited passages that are relevant, and *citation
-recall* the share of relevant passages in the context that the answer
-cites.
+有些得分不需要评判模型。对不可回答问题的答案由字符串匹配决定：包含弃答句的回复是正确的，单独或在一段解释之后，而任何没有它的回复，无论多么礼貌地拒绝，都算作一个答案并且不正确。对一个可回答问题带弃答句的回复也不正确。*引用精确率*（citation precision）是被引用段落中相关的份额，*引用召回率*（citation recall）是上下文里相关段落中答案所引用的份额。
 
 ```{.python .input #rag-judge-defs}
 %%tab pytorch
@@ -996,25 +811,11 @@ def citation_metrics(results, items, corpus):
     return pd.DataFrame(rows)
 ```
 
-## Baseline Answers
+## 基线答案（Baseline Answers）
 
-The baseline uses section chunks, hybrid retrieval, the first five chunks in
-rank order within 3,000 tokens, and the fixed prompt. We answer the 240
-`dev` questions with it and with three other configurations. We call each
-such run an *arm*, borrowing the word for the groups of a clinical trial.
-The *closed-book* arm gives no passages: a floor. The *oracle* arm gives
-only the chunks of the gold spans, as a perfect retriever would: a ceiling
-for retrieval. (An unanswerable question has no gold span, so there the
-oracle keeps the retrieved passages.) And `base-repeat` answers the same
-questions with the same settings in other batches, which will tell us how
-large a difference noise alone produces.
+基线使用节块、混合检索、在 3,000 个词元之内按排名次序的前五个块，以及固定提示。我们用它以及另外三种配置回答 240 个 `dev` 问题。我们把每一次这样的运行称为一个*臂*（arm），借用临床试验各组的词。*闭卷*（closed-book）臂不给段落：一个下限。*神谕*（oracle）臂只给金标准片段的块，正如一个完美检索器会做的：检索的一个上限。（不可回答问题没有金标准片段，因此在那里神谕保留检索到的段落。）而 `base-repeat` 用同样设置在其他批次里回答同样的问题，这将告诉我们仅噪声会产生多大的差别。
 
-Generator and judge each need whole GPUs. Before loading anything we
-estimate what fits with `d2l.config_memory` of
-:numref:`subsec_lm_hf_memory`: generation at eight prompts of 3,300 tokens,
-and at four of 6,300 tokens, about the length of the largest context of the
-next section; the retrieval phase, with the generator idle on its GPU; and
-the judge.
+生成器和评判模型各自需要整块 GPU。在加载任何东西之前，我们用 :numref:`subsec_lm_hf_memory` 的 `d2l.config_memory` 估计什么装得下：八个 3,300 个词元的提示的生成，以及四个 6,300 个词元的提示，大约是下一节最大上下文的长度；检索阶段，生成器在其 GPU 上空闲；以及评判模型。
 
 ```{.python .input #rag-memory}
 %%tab pytorch
@@ -1058,26 +859,9 @@ print('retrieval phase: the generator stays on the card' if KEEP_GEN else
       'retrieval phase: the generator leaves the card and comes back')
 ```
 
-The generator's weights take 16.7 GiB, so it gets a whole 24 GB GPU. Its
-cache is small. Qwen3.5-9B is a hybrid of the kind described in
-:numref:`subsec_lm_hf_config`: only 8 of its 32 layers store keys and
-values, and the others carry a state of fixed size, so eight prompts of
-3,300 tokens need 1.2 GiB for cache and state together. The estimate of
-21.3 GiB leaves out the allocator's slack. The peaks measured in the full
-runs, 21.7 GiB for these batches and 22.4 GiB for the four long prompts,
-still fit, so the batch stays at eight. The judge, a 27B model, fits on
-one card because its checkpoint stores four bits per weight, with a bf16
-scale for every 128 weights (W4A16: 4-bit weights, 16-bit activations),
-except the input embeddings and the output matrix, which stay in bf16.
-Those two matrices, each a vocabulary wide, take 4.7 GiB of the judge's
-16.4, more than a quarter. With the cache for eight requests in flight the
-estimate reaches 18.8 GiB. Each 24 GB GPU therefore holds a copy of its
-own, and the answers are split among the copies.
+生成器的权重占 16.7 GiB，因此它得到一整块 24 GB GPU。它的缓存很小。Qwen3.5-9B 是 :numref:`subsec_lm_hf_config` 所描述的那种混合：它的 32 层里只有 8 层存储键和值，其他层携带一个固定大小的状态，因此八个 3,300 个词元的提示对缓存和状态一共需要 1.2 GiB。21.3 GiB 的估计留下了分配器的余量。完整运行里测得的峰值，这些批次 21.7 GiB，四个长提示 22.4 GiB，仍然装得下，因此批量保持为八。评判模型，一个 27B 模型，装进一块卡，因为它的检查点每个权重存储四比特，每 128 个权重一个 bf16 尺度（W4A16：4 比特权重，16 比特激活），输入嵌入和输出矩阵除外，它们保持 bf16。那两个矩阵，各自有词表那么宽，占评判模型 16.4 中的 4.7 GiB，超过四分之一。加上八个在途请求的缓存，估计达到 18.8 GiB。因此每块 24 GB GPU 持有它自己的一份，答案在各份之间分开。
 
-The next cell loads the recorded answers and lists the four arms of this
-section. A normal run also generates the first recorded batch again and
-compares the pipeline's batched generation with the plain decoding loop
-`d2l.generate` of :numref:`sec_lm_d2l_checkpoint`; a difference would mean a padding bug.
+下一个单元加载记录下的答案，并列出本节的四个臂。一次正常运行还再次生成第一个记录下的批次，并把流水线的成批生成与 :numref:`sec_lm_d2l_checkpoint` 的普通解码循环 `d2l.generate` 比较；差别意味着一个填充错误。
 
 ```{.python .input #rag-baseline}
 %%tab pytorch
@@ -1133,28 +917,13 @@ assert agree, 'batched generation differs from the plain decoding loop'
 d2l._rag_free_generator()  # the card goes to the retriever and the judge
 ```
 
-Five section chunks hold about 1,700 tokens and never reach the budget,
-since five chunks of at most 512 tokens hold at most 2,560. The limit of
-five chunks, not the budget, bounds the baseline's context. (Budgets count
-tokens of the corpus's tokenizer, which differ from the generator's prompt
-tokens.) Answers run to about 110 tokens. The live batch reproduces the
-recorded answers, and the two decoding loops agree token for token.
+五个节块持有约 1,700 个词元，并且从不达到预算，因为五个至多 512 个词元的块至多持有 2,560。五个块的限制，而不是预算，界住基线的上下文。（预算计数语料库分词器的词元，它们与生成器的提示词元不同。）答案大约到 110 个词元。现场批次再现记录下的答案，并且两个解码循环逐词元相符。
 
-### Checking the Judge
+### 核对评判模型（Checking the Judge）
 
-Every accuracy from here on rests on a model's verdicts. Why should we
-believe them? We answer in two steps: first we look at the verdicts
-themselves, then we check them against labels made without the judge.
+从此以后每一个准确率都依赖一个模型的裁决。我们为何应当相信它们？我们分两步回答：先看裁决本身，然后对照在没有评判模型的情况下做出的标签核对它们。
 
-The next cell loads the recorded verdicts on every answer of this section
-and the next, and judges twelve of them again from the judge's recorded
-replies, which needs neither a GPU nor a key. Thinking has a drawback here:
-a judge that reasons at length can run out of tokens before it gives a
-verdict. We therefore allow up to 12,000 new tokens, reasoning included,
-and ask once more, showing the reply, when a verdict comes back malformed.
-An answer still without a verdict is *unjudged*. It is
-left out of accuracy and of the failure counts, rather than blamed on the
-generator.
+下一个单元加载本节和下一节每个答案的记录下的裁决，并从评判模型记录下的回复再次评判其中十二个，这既不需要 GPU 也不需要密钥。思考在这里有一个缺点：一个长时间推理的评判模型可能在给出裁决之前用完词元。因此我们允许至多 12,000 个新词元，包括推理，并在裁决回来格式不对时再问一次，并展示该回复。仍然没有裁决的答案是*未评判*（unjudged）的。它被排除在准确率和失败计数之外，而不是归咎于生成器。
 
 ```{.python .input #rag-judge}
 %%tab pytorch
@@ -1328,26 +1097,9 @@ print('unjudged: no verdict on correctness after the one retry (left out '
       'of accuracy)')
 ```
 
-The replayed verdicts match the recorded ones, and every answer of the
-four arms has a verdict.
+回放的裁决与记录下的相符，并且四个臂的每个答案都有裁决。
 
-The judge itself was chosen by measurement. Two frontier models from other
-families, Claude Opus 5.5 and Gemini 4 Argon, labeled 200 answers of an
-earlier, smaller generator, Qwen3-4B, and nine Qwen candidates of three
-sizes judged the same answers, with thinking on and off. With thinking off
-every candidate was lenient, passing many answers that both labelers call
-wrong. With thinking on, a judge works through the key facts before it
-decides, which is what catches a missing fact; the smaller candidates,
-however, often reasoned until their replies were cut off, and agreed less
-with the labelers. Half of the 200 answers served this choice, and the
-other 100 tested it. The chosen judge then ran with 8-bit weights; with
-4-bit weights it must pass the test again. That set has a second flaw: our
-generator is stronger than Qwen3-4B, and its mistakes may be subtler. The
-same two labelers therefore also labeled 100 base answers of Qwen3.5-9B on
-`dev`, the *calibration set*. The next cell compares the judge, on both
-sets, with each labeler and with their *consensus*, the answers on which
-both agree. On `correct`, ten of the hundred verdicts of the calibration
-set are the rule's rather than the judge's, because the answers abstain.
+评判模型本身由测量选定。来自其他家族的两个前沿模型，Claude Opus 5.5 和 Gemini 4 Argon，给一个更早、更小的生成器 Qwen3-4B 的 200 个答案打了标签，而三个大小的九个 Qwen 候选评判同样的答案，思考开启和关闭。思考关闭时每个候选都宽松，放过许多两个标注者都称为错的答案。思考开启时，评判模型在决定之前走完关键事实，而这正是抓住缺失事实的东西；然而较小的候选常常推理到它们的回复被截断，并且与标注者一致得更少。200 个答案的一半服务于这次选择，另外 100 个测试它。选定的评判模型然后以 8 比特权重运行；以 4 比特权重它必须再次通过测试。那套集合有第二个缺陷：我们的生成器强于 Qwen3-4B，它的错误可能更微妙。因此同样两个标注者还给 `dev` 上 Qwen3.5-9B 的 100 个基线答案打了标签，即*校准集*（calibration set）。下一个单元在两套集合上，把评判模型与每个标注者以及与他们的*共识*（consensus），即二者一致的那些答案，比较。在 `correct` 上，校准集一百个裁决里有十个是规则的而不是评判模型的，因为答案弃答。
 
 ```{.python .input #rag-judge-validation}
 %%tab pytorch
@@ -1469,56 +1221,15 @@ if len(JUD) and 2 * CONCURRENCY in JUD.concurrency.values:
           f'{N_REPEAT - n16} abstentions are decided by rule)')
 ```
 
-We accept a judge whose agreement with the consensus is at least 0.8 and
-whose κ interval stays above 0.4, well clear of chance. On the earlier set
-the judge passes easily. It agrees with the consensus on 97% of the
-`correct` verdicts and on 94% of the `faithful` ones, with κ of 0.91 and
-0.80, and it passes none of the 21 answers that both labelers call wrong.
-These numbers flatter, because the consensus leaves out the hard answers
-on which the labelers disagree. The fair comparison is with each labeler
-alone. There the judge reaches κ 0.89 and 0.77 on `correct`, and the
-labelers reach 0.81 with each other: the judge is about as reliable as a
-third labeler. The judge it replaced, a 4B model with thinking off, passed
-14 of those 21 wrong answers, which is the leniency the selection was meant
-to remove.
+我们接受一个与共识的一致至少为 0.8、并且其 κ 区间保持在 0.4 之上、远离偶然的评判模型。在更早的集合上评判模型轻松通过。它在 `correct` 裁决的 97% 上与共识一致，在 `faithful` 的 94% 上一致，κ 为 0.91 和 0.80，并且它放过两个标注者都称为错的 21 个答案中的零个。这些数字讨好，因为共识留下标注者不一致的那些难答案。公平的比较是与每个标注者单独比较。在那里评判模型在 `correct` 上达到 κ 0.89 和 0.77，而标注者彼此达到 0.81：评判模型大约与第三个标注者一样可靠。它所取代的评判模型，一个思考关闭的 4B 模型，放过了那 21 个错误答案中的 14 个，而这正是选择本意要去掉的宽松。
 
-On the answers of our own generator the same rule rejects the judge, and κ
-tells us little about why. The judge agrees with the consensus on 97% of
-the `correct` verdicts and on 98% of the `faithful` ones, yet κ on
-`correct` is 0.00, with an interval from 0.00 to 1.00. This is the effect
-we met with the checker and the verifier: Qwen3.5-9B answers well, and of
-the 93 answers on which the labelers agree they call only 3 wrong. With so
-few wrong answers, nearly all of the agreement is the agreement that the
-shares alone predict, and the interval says that κ could be anything. The
-three answers do tell us something, though. Each leaves out one key fact,
-and the judge passes all three: it is lenient about an omitted fact, the
-generator's most common mistake. The labelers agree with each other less
-than on the earlier set, with κ 0.47 on `correct` and 0.64 on `faithful`.
-As the rule prescribes, claims that rest on the judge carry its agreement
-rather than κ. The leniency also sets a direction. On these answers the
-judge errs toward passing, so the accuracies it reports are, if anything,
-too high. A last limit no calibration on these labels removes: the labels
-come from models, not from people.
+在我们自己生成器的答案上，同样的规则拒绝评判模型，而 κ 几乎不告诉我们原因。评判模型在 `correct` 裁决的 97% 上与共识一致，在 `faithful` 的 98% 上一致，然而 `correct` 上的 κ 是 0.00，区间从 0.00 到 1.00。这就是我们在核对者和核验者那里遇见的效应：Qwen3.5-9B 答得好，并且在标注者一致的 93 个答案里，他们只称 3 个为错。错误答案如此之少，几乎全部一致都是仅份额所预测的一致，而区间说 κ 可以是任何值。不过这三个答案确实告诉我们一些事。每一个都漏掉一个关键事实，而评判模型放过全部三个：它对一个被省略的事实是宽松的，而这是生成器最常见的错误。标注者彼此一致得比在更早的集合上更少，`correct` 上 κ 0.47，`faithful` 上 0.64。如规则所规定，依赖评判模型的主张携带它的一致而不是 κ。宽松也设定一个方向。在这些答案上评判模型偏向放过，因此它所报告的准确率，若有偏向，是偏高的。这些标签上的任何校准都去不掉的最后一个限度：标签来自模型，不是来自人。
 
-A practical note for readers who want to regenerate the verdicts. This
-takes vLLM, an inference server that batches many requests on the GPU,
-here one copy of the judge's 4-bit weights on each 24 GB GPU. vLLM pins
-its own PyTorch, so it lives in an environment of its own (`uv venv`, then
-`uv pip install vllm==0.33.0`), whose `vllm` executable the variable
-`D2L_VLLM` names. Without such a GPU the same model, in bf16, can be
-called on OpenRouter for about \$3 per 1,000 judgments. Other weights
-give other verdicts on some answers, however: on the 198 labeled answers
-of Qwen3-4B, the judge's 8-bit and 4-bit builds disagree on `correct` for
-about one answer in fifteen.
+给想重新生成裁决的读者一个实用说明。这需要 vLLM，一个在 GPU 上成批处理许多请求的推理服务器，这里是每块 24 GB GPU 上评判模型 4 比特权重的一份。vLLM 钉住它自己的 PyTorch，因此它住在自己的环境里（`uv venv`，然后 `uv pip install vllm==0.33.0`），其 `vllm` 可执行文件由变量 `D2L_VLLM` 点名。没有这样一块 GPU 时，同一个模型，以 bf16，可以在 OpenRouter 上调用，每 1,000 次评判约 \$3。然而其他权重在某些答案上给出其他裁决：在 Qwen3-4B 的 198 个带标签答案上，评判模型的 8 比特和 4 比特构建在 `correct` 上大约十五个答案里有一个不一致。
 
-### The Baseline Report
+### 基线报告（The Baseline Report）
 
-Before the averages, one answer. The chapter began by asking how the book's
-old `load_array` helper decides whether to shuffle its data, and the
-retriever of :numref:`sec_lm_retrieval` ranks the passage that says so
-first. The next cell prints what the generator replies to that question
-without passages and with the baseline's five, each with the judge's
-verdicts.
+在平均之前，一个答案。本章以询问书里旧的 `load_array` 辅助函数如何决定要不要打乱其数据开始，而 :numref:`sec_lm_retrieval` 的检索器把写出此事的段落排在第一。下一个单元打印生成器对该问题在没有段落时、以及带基线的五个段落时的回复，每个带评判模型的裁决。
 
 ```{.python .input #rag-load-array}
 %%tab pytorch
@@ -1539,23 +1250,11 @@ for c in ('closed', 'base'):
     print(wrap(rec['answer'], '    '))
 ```
 
-Without passages the generator invents a plausible mechanism, a `shuffle`
-argument that the caller sets, and never mentions `is_train`; the judge
-marks the answer wrong. With the five retrieved chunks it says that
-`is_train` is passed to the `DataLoader` as `shuffle`, which is the book's
-answer, and it cites the passage it took this from. This is the system
-doing what it was built for: the judge calls the answer correct, faithful
-and supported.
+没有段落时，生成器发明一个看似合理的机制，一个由调用者设置的 `shuffle` 参数，并且从不提及 `is_train`；评判模型把答案标为错。带五个检索到的块时，它说 `is_train` 作为 `shuffle` 传给 `DataLoader`，这是书的答案，并且它引用它从中取出这一点的段落。这是系统在做它被建成要做的事：评判模型称该答案正确、忠实并且得到支持。
 
-In the report each rate carries a 95% interval that resamples documents,
-since questions drafted from one document share its difficulty, and each
-difference between arms is paired over the same questions
-(:numref:`sec_lm_eval_suites`, :numref:`subsec_mdl-paired-comparisons`).
+在报告里每个比率都带一个重采样文档的 95% 区间，因为从同一文档起草的问题共享其难度，并且臂之间的每个差都在同样问题上成对（:numref:`sec_lm_eval_suites`，:numref:`subsec_mdl-paired-comparisons`）。
 
-One row of the report is worth predicting before it is read.
-`base-repeat` sends the same 240 prompts to the same model with greedy
-decoding, and only the neighbors in each batch of eight differ. How many of
-its answers will change?
+报告有一行值得在读之前预测。`base-repeat` 把同样的 240 个提示以贪心解码送给同一个模型，只有每批八个里的邻居不同。它的答案会有多少改变？
 
 ```{.python .input #rag-baseline-report}
 %%tab pytorch
@@ -1627,176 +1326,57 @@ print('* fewer than 100 questions (documents resampled)\n+ fewer than 30 '
       'narrow')
 ```
 
-Not one of the 240 contexts changed, yet 95 of the 240 answers did: 40%.
-Accuracy moved by less than its noise: the difference is $-0.017$, with an
-interval from $-0.04$ to +0.01 that includes zero. Nothing is broken. When the padding of a prompt's batch
-changes, so does the shape of every matrix product, and the GPU may add the
-same bf16 numbers in another order; the logits move by a few rounding steps.
-Wherever the two likeliest tokens are nearly tied, that flips the greedy
-choice, and from that token on the answer takes another path.
-:numref:`subsec_lm_hf_kernels` met the same near-ties when it changed a
-batch from one prompt to two.
+240 个上下文里没有一个改变，然而 240 个答案里有 95 个改变了：40%。准确率的移动小于其噪声：差是 $-0.017$，区间从 $-0.04$ 到 +0.01，包含零。没有任何东西坏了。当一个提示批次的填充改变时，每个矩阵乘积的形状也改变，并且 GPU 可能以另一种次序加上同样的 bf16 数；logit 移动几个舍入步。凡是两个最可能的词元近乎平局之处，这就翻转贪心选择，并且从那个词元起答案走上另一条路。:numref:`subsec_lm_hf_kernels` 在把一批从一个提示改成两个时遇见了同样的近乎平局。
 
-Greedy decoding is therefore deterministic only for a fixed batch,
-precision and kernel. An evaluation must batch the configurations it
-compares alike, or count re-batching as noise (:numref:`sec_lm_scoring`).
-Here re-batching moves accuracy by up to about 0.04, and a change to the
-pipeline has to do better than that before we believe it. The judge's
-server batches its requests too, so the same effect reaches the verdicts:
-judged again with twice as many requests in flight, 5 of 54 answers changed
-a verdict. Every arm was judged at the same concurrency, so this noise
-widens the paired intervals rather than favoring one arm.
+因此贪心解码只对固定的批量、精度和核是确定的。一次评估必须把它所比较的配置以同样方式成批，或者把重新成批计为噪声（:numref:`sec_lm_scoring`）。这里重新成批使准确率移动至多约 0.04，并且对流水线的一处改动必须做得比那更好，我们才相信它。评判模型的服务器也成批处理其请求，因此同样的效应到达裁决：以两倍在途请求再次评判时，54 个答案里有 5 个改变了裁决。每个臂都以同样的并发评判，因此这种噪声加宽成对区间，而不是偏爱某一个臂。
 
-With the size of the noise known, the rest of the report reads quickly. A
-relevant chunk is among the first five for 97% of the answerable
-questions: retrieval is nearly solved here. That should not surprise us.
-The questions were drafted from the book's passages and, like the first
-example, often reuse their words, and :citet:`Lee.Chang.Toutanova.2019`
-observed that when the people asking already know the answer, BM25 alone
-retrieves well. With those chunks the generator answers 0.91 of all `dev`
-questions correctly, and without them 0.32, a gain of about 0.6. The
-closed-book score is not zero, nor should it be: the book is public, and
-some questions ask for general knowledge. On the 145 answerable questions
-that the checker marked as specific to the book, closed-book accuracy falls
-to 0.15, against 0.91 with retrieval. That pair of numbers is the case for
-retrieval. Nor do the passages merely jog the generator's memory: the
-baseline answers about nine in ten answerable questions correctly, both
-where the closed-book arm was right and where it was wrong.
+知道噪声的大小之后，报告的其余部分读起来很快。对 97% 的可回答问题，前五个里有一个相关块：检索在这里几乎已经解决。这不应当使我们惊讶。问题从书的段落起草，并且像第一个例子一样常常复用它们的词，而 :citet:`Lee.Chang.Toutanova.2019` 观察到，当提问的人已经知道答案时，仅 BM25 就检索得很好。有那些块时，生成器正确回答全部 `dev` 问题的 0.91，没有它们时 0.32，增益约 0.6。闭卷得分不是零，也不应当是：书是公开的，并且有些问题问的是常识。在核对者标为本书特有的 145 个可回答问题上，闭卷准确率降到 0.15，对照有检索时的 0.91。那一对数字就是支持检索的理由。段落也并不只是唤起生成器的记忆：基线大约十个可回答问题里正确回答九个，无论闭卷臂在那里是对还是错。
 
-The answers mostly come from their passages. The judge calls 0.93 of them
-faithful and finds the cited passages sufficient for 0.87. Citation
-precision is 0.72 and recall 0.88; precision from gold spans is strict,
-since a citation of a supporting passage that is not gold counts against
-it. The baseline abstains on 19 of the 20 unanswerable questions and on 1%
-of the answerable ones.
+答案大多来自它们的段落。评判模型称其中 0.93 忠实，并发现被引用段落对 0.87 足够。引用精确率是 0.72，召回率 0.88；从金标准片段算的精确率是严格的，因为引用一个不是金标准的支持段落会计为不利于它。基线在 20 个不可回答问题中的 19 个上弃答，并在 1% 的可回答问题上弃答。
 
-The oracle arm answers 0.93 of all questions. Its context holds a relevant
-chunk for every answerable question, which is why its citation precision
-is 1.00 by construction, and its Recall@5 and coverage are `n/a`: it
-bypasses the retriever. Nor are its answers more faithful: 0.94 against
-the baseline's 0.93, a difference whose interval runs from $-0.03$ to
-+0.04. On the answerable questions its gain over the baseline is +0.02,
-with an interval from $-0.03$ to +0.07, and cannot be told from zero. Why
-so little? Call a question a *hit*
-when its context holds a relevant chunk. Let $h$ be the share of hits among
-the answerable questions, and $a_1$ and $a_0$ the accuracy on hits and on
-misses. Then the accuracy on the answerable questions is
+神谕臂正确回答全部问题的 0.93。它的上下文对每个可回答问题都持有一个相关块，这就是为何其引用精确率按构造为 1.00，并且其 Recall@5 和覆盖是 `n/a`：它绕过检索器。它的答案也不更忠实：0.94 对照基线的 0.93，一个区间从 $-0.03$ 到 +0.04 的差。在可回答问题上它相对基线的增益是 +0.02，区间从 $-0.03$ 到 +0.07，并且无法与零区分。为何这么少？当一个问题的上下文持有一个相关块时，称该问题为一次*命中*（hit）。令 $h$ 为可回答问题中命中的份额，$a_1$ 和 $a_0$ 为命中上和未命中上的准确率。那么可回答问题上的准确率是
 
 $$\textrm{accuracy} = h\, a_1 + (1 - h)\, a_0.$$
 :eqlabel:`eq_lm_rag_hit`
 
-Accuracy is a mixture of how often retrieval succeeds and how well the
-generator does in each case. Here 213 of 220 contexts hold a relevant chunk,
-$h = 213/220$, with $a_1 = 0.93$, and $a_0 = 0.29$ on the seven misses. A
-perfect retriever can only turn those seven misses into hits. If the
-accuracy on hits stayed at $a_1$, it would add
-$(1 - h)(a_1 - a_0) \approx 0.032 \times 0.64 \approx 0.02$: there is no
-room left for retrieval to show a gain, and the oracle's +0.02 matches that
-estimate. The bold step is the assumption that $a_1$ stays
-put. The oracle passes only the gold chunks, about 480 context tokens
-against the baseline's 1,700, and so also removes passages that might
-distract the generator. Whether that raises the accuracy on hits, 240
-questions cannot tell.
+准确率是检索成功有多经常、以及生成器在每种情形下做得有多好的混合。这里 220 个上下文里有 213 个持有一个相关块，$h = 213/220$，$a_1 = 0.93$，并且在七次未命中上 $a_0 = 0.29$。一个完美检索器只能把那七次未命中变成命中。若命中上的准确率保持在 $a_1$，它会加上 $(1 - h)(a_1 - a_0) \approx 0.032 \times 0.64 \approx 0.02$：检索已经没有空间显示增益，而神谕的 +0.02 与那个估计相符。大胆的一步是假定 $a_1$ 不动。神谕只传递金标准块，约 480 个上下文词元对照基线的 1,700，因此也去掉可能分散生成器的段落。那是否抬高命中上的准确率，240 个问题说不出。
 
-Of everything in this section, the decomposition :eqref:`eq_lm_rag_hit` is
-the result to remember. Before a single change has been tried, it says
-which stage to improve first, and here it points at the generator: of the
-20 errors on answerable questions, 15 were made with a relevant passage in
-the context.
+本节所有东西里，分解 :eqref:`eq_lm_rag_hit` 是要记住的结果。在尝试任何一处改动之前，它说先改进哪个阶段，而这里它指向生成器：可回答问题上的 20 个错误里，15 个是在上下文里有相关段落时做出的。
 
-The wrong answer that opened this section is one of those fifteen: its
-passage was in the context, ranked first. Which stage lost each of them,
-and would another chunking, query or context have saved some?
-:numref:`sec_lm_rag_fixes` changes one stage at a time and sorts the
-failures by stage.
+本节开篇的那个错误答案是那十五个之一：它的段落在上下文里，排在第一。哪一阶段丢掉了它们每一个，并且另一种分块、查询或上下文是否会救回一些？:numref:`sec_lm_rag_fixes` 一次改变一个阶段，并按阶段给失败分类。
 
-## Summary
+## 小结
 
-When a retrieval-augmented generator answers wrongly, one accuracy number
-cannot say which of its stages failed, although each stage needs a
-different repair. Locating the failure takes instruments: questions over
-the corpus with known answers and gold spans, here drafted and checked by
-models rather than people; a judge checked against independent labels
-before any accuracy is read; and a measurement of each stage on its own,
-between a floor without passages and a ceiling with only the right ones. On
-this book the baseline answers 0.91 of the `dev` questions against 0.32
-without passages. Retrieval is nearly solved, the decomposition
-$h\,a_1 + (1-h)\,a_0$ leaves a perfect retriever almost nothing to add, and
-most wrong answers had a relevant passage in the context: the generator
-limits accuracy. Greedy decoding in bf16 also depends on the batch, which
-changed 40% of the answers and not accuracy.
+当一个检索增强生成器答错时，一个准确率数字说不出它的哪一阶段失败了，尽管每个阶段需要不同的修补。定位失败需要仪器：语料库上带已知答案和金标准片段的问题，这里由模型而不是人起草并核对；一个在读任何准确率之前对照独立标签核对过的评判模型；以及对每个阶段的单独测量，在没有段落的下限与只有正确段落的上限之间。在本书上，基线正确回答 `dev` 问题的 0.91，对照没有段落时的 0.32。检索几乎已经解决，分解 $h\,a_1 + (1-h)\,a_0$ 几乎不给完美检索器留下可加的，并且大多数错误答案在上下文里有相关段落：生成器限制准确率。bf16 下的贪心解码也依赖批量，它改变了 40% 的答案，而没有改变准确率。
 
-## Exercises
+## 练习
 
-1. [code] **The position of the answering passage.** Take the answerable
-   `dev` questions whose baseline context holds exactly one relevant chunk.
-   Build contexts of five chunks with the relevant chunk at positions 1 to 5
-   and the other four in rank order.
-    1. Predict how accuracy depends on the position, then measure it, with
-       paired intervals against position 1. Judging needs the judge server
-       on a 24 GB GPU of its own. With one GPU, measure instead how often the
-       answer cites the relevant passage at each position, which needs no
-       judge.
-    1. Does the result show the dip in the middle that
-       :citet:`Liu.Lin.Hewitt.ea.2024` found in long contexts? Build longer
-       contexts from more chunks of the book until it does, or until 6,000
-       tokens, and report the length at which the middle positions fall
-       behind, if any. With one GPU, again count citations of the relevant
-       passage instead of judging.
+1. [code] **回答段落的位置。** 取基线上下文恰好持有一个相关块的可回答 `dev` 问题。构建五个块的上下文，相关块放在位置 1 到 5，另外四个按排名次序。
+    1. 预测准确率如何依赖位置，然后测量它，带对照位置 1 的成对区间。评判需要评判模型服务器独占一块 24 GB GPU。只有一块 GPU 时，改为测量答案在每个位置引用相关段落有多经常，这不需要评判模型。
+    1. 结果是否显示 :citet:`Liu.Lin.Hewitt.ea.2024` 在长上下文里发现的中间下陷？从书的更多块构建更长的上下文，直到它显示，或直到 6,000 个词元，并报告中间位置落后的长度，如果有的话。只有一块 GPU 时，再次计数对相关段落的引用，而不是评判。
    :exlabel:`ex_lm_rag-position`
 
-1. [code] **Citation precision against support.** Citation precision from
-   gold spans counts every cited passage that is not gold as a mistake.
-    1. Collect the baseline answers that cite at least one passage outside
-       the gold chunks. Read 20 of them with their passages and count the
-       citations that do support their sentence.
-    1. Compare citation precision with the judge's `supported` verdict per
-       answer. On how many answers do they disagree, and on your 20, which
-       of the two is right more often?
+1. [code] **引用精确率对照支持。** 从金标准片段算的引用精确率把每一个不是金标准的被引用段落计为错误。
+    1. 收集至少引用一个金标准块之外段落的基线答案。带着它们的段落读其中 20 个，并计数确实支持其句子的引用。
+    1. 把引用精确率与评判模型对每个答案的 `supported` 裁决比较。它们在多少个答案上不一致，并且在你的 20 个上，二者中哪一个更经常是对的？
    :exlabel:`ex_lm_rag-citations`
 
-1. **Which stage to improve first.** A colleague's pipeline puts a
-   relevant chunk in the context for 90% of the questions, and its
-   accuracy is 0.7 with one and 0.2 without.
-    1. Use :eqref:`eq_lm_rag_hit` to compute its accuracy, and its accuracy
-       with an oracle context, assuming that the accuracy given a hit stays
-       at 0.7. Which gains more: a perfect retriever, or raising the
-       accuracy given a hit to 0.8?
-    1. Why is "the accuracy given a hit stays at 0.7" an assumption? Name a
-       way in which a perfect retriever would also change the accuracy
-       given a hit, and say why the oracle arm of this section cannot tell
-       whether it does.
-    1. Suppose two configurations disagree on 10% of 240 questions. Estimate
-       the standard error of the paired difference in accuracy, and the
-       smallest gain a 95% interval would separate from zero. Which of the
-       two improvements could 240 questions detect?
+1. **先改进哪个阶段。** 一位同事的流水线对 90% 的问题把一个相关块放进上下文，并且其准确率在有相关块时为 0.7，没有时为 0.2。
+    1. 用 :eqref:`eq_lm_rag_hit` 计算它的准确率，以及带神谕上下文时的准确率，假定给定命中时的准确率保持在 0.7。哪一个增益更多：一个完美检索器，还是把给定命中时的准确率抬到 0.8？
+    1. 为何“给定命中时的准确率保持在 0.7”是一个假定？说出一种完美检索器也会改变给定命中时准确率的方式，并说明为何本节的神谕臂说不出它是否如此。
+    1. 假定两种配置在 240 个问题的 10% 上不一致。估计准确率成对差的标准误，以及一个 95% 区间会与零分开的最小增益。240 个问题能检测两种改进中的哪一种？
    :exlabel:`ex_lm_rag-invest`
 
-1. **Agreement without information.** On whether an item's answer is
-   unique, the verifier and the checker agree on 96% of 536 items, with
-   κ = 0.00.
-    1. Write down a table of counts over the 536 items (both pass, only the
-       verifier passes, only the checker passes, both reject) with
-       agreement 0.96 and κ = 0. What must one of the two raters do?
-    1. Show that κ = 0 exactly when the share of items that both reject
-       equals the product of the two raters' rejection rates.
-    1. A judge passes 95% of the answers, and a labeler 90%. What is the
-       largest κ the two can reach, whatever the answers? What does this
-       mean for comparing κ across sets of answers that a generator gets
-       right at different rates?
+1. **没有信息的一致。** 在一个条目的答案是否唯一上，核验者和核对者在 536 个条目的 96% 上一致，κ = 0.00。
+    1. 写下 536 个条目上的一张计数表（二者都通过，只有核验者通过，只有核对者通过，二者都拒绝），一致为 0.96 且 κ = 0。两个评分者之一必须做什么？
+    1. 证明 κ = 0 恰好当二者都拒绝的条目份额等于两个评分者拒绝率的乘积。
+    1. 一个评判模型放过 95% 的答案，一个标注者放过 90%。无论答案如何，二者能达到的最大 κ 是多少？这对比较生成器以不同比率答对的各套答案上的 κ 意味着什么？
    :exlabel:`ex_lm_rag-kappa`
 
-1. [code] **Hand labels against the verifier.** Draw 20 `dev` items and 10
-   candidates that the frontier verifier rejected (from the recorded
-   responses of `lm-book-qa-api-cache-v1`), with seed 0, and hide which is
-   which.
-    1. For each, read the question, the reference and the gold span, and
-       decide yourself whether it stands alone, whether the reference is
-       supported and complete, and whether the answer is unique.
-    1. Compute your agreement with the verifier and Cohen's κ, with a
-       bootstrap interval. What can 30 items show, and what can they not?
-    1. Read the items on which you disagree. Are they errors of the model,
-       or of yours?
+1. [code] **人工标签对照核验者。** 抽出 20 个 `dev` 条目和 10 个被前沿核验者拒绝的候选（来自 `lm-book-qa-api-cache-v1` 的记录下的回复），种子 0，并隐藏哪个是哪个。
+    1. 对每一个，读问题、参考和金标准片段，并自己决定它是否独立成立，参考是否得到支持且完整，以及答案是否唯一。
+    1. 计算你与核验者的一致以及 Cohen 的 κ，带自助法区间。30 个条目能显示什么，不能显示什么？
+    1. 读你不一致的那些条目。它们是模型的错误，还是你的？
    :exlabel:`ex_lm_rag-hand-labels`
 
 <!-- slides -->
@@ -1805,290 +1385,250 @@ changed 40% of the answers and not accuracy.
 ::: {.cover}
 [Dive into Deep Learning · §19.5]{.kicker}
 
-Retrieval-Augmented Generation<br>**a question set over the book · stages and their measurements · a checked judge · floor, baseline and ceiling**
+检索增强生成<br>**本书上的一套问题 · 阶段及其测量 · 一个核对过的评判模型 · 下限、基线与上限**
 :::
 :::
 
-::: {.slide title="The Answering Passage Was First, and the Answer Still Missed Its Fact"}
-[The problem]{.kicker}
+::: {.slide title="回答段落排在第一，答案仍然漏掉它的事实（The Answering Passage Was First, and the Answer Still Missed Its Fact）"}
+[问题]{.kicker}
 
-**Question:** in PyTorch, what happens to modules kept in a plain Python
-list instead of `nn.Sequential`?
+**问题：** 在 PyTorch 里，放在普通 Python 列表里、而不是 `nn.Sequential` 里的模块会怎样？
 
-- Passage [1], ranked first: "... Modules in a plain list stay
-  unregistered, without any warning."
-- Answer: four sentences on registration, citing [2] and [3]. Nothing
-  about the warning.
-- Judge: wrong; faithful; supported.
+- 段落 [1]，排在第一：“... Modules in a plain list stay unregistered, without any warning.”
+- 答案：四句关于注册的话，引用 [2] 和 [3]。没有任何关于警告的内容。
+- 评判模型：错；忠实；得到支持。
 
 ::: {.d2l-note .warn}
-The baseline answers 0.91 of 240 questions. Passage skipped? Misled by
-its neighbors? For other questions, ranked too low? One accuracy number
-cannot tell.
+基线正确回答 240 个问题的 0.91。段落被跳过了？被邻居误导了？对其他问题，排得太低？一个准确率数字说不出。
 :::
 :::
 
-::: {.slide title="By the End of This Deck You Can"}
-[Goals]{.kicker}
+::: {.slide title="到本幻灯片结束时你能够（By the End of This Deck You Can）"}
+[目标]{.kicker}
 
-- build a question set with gold passages and no leakage between splits;
-- measure each stage: recall, coverage at a token budget, accuracy,
-  faithfulness, citations;
-- check a model judge before trusting its accuracy;
-- bound what a better retriever can add, between a floor without passages
-  and an oracle ceiling.
+- 构建一套带金标准段落、并且划分之间没有泄漏的问题；
+- 测量每个阶段：召回率、词元预算下的覆盖、准确率、忠实性、引用；
+- 在信任其准确率之前核对一个模型评判者；
+- 界住一个更好的检索器能加上什么，在没有段落的下限与神谕上限之间。
 
-**Running example:** this book in 5,324 section chunks; 240 `dev`
-questions about 32 documents, among them the chapter's `load_array`
-question; Qwen3.5-9B answers, Qwen3.8-27B judges.
+**贯穿例子：** 本书作为 5,324 个节块；关于 32 份文档的 240 个 `dev` 问题，其中包括本章的 `load_array` 问题；Qwen3.5-9B 作答，Qwen3.8-27B 评判。
 :::
 
-::: {.slide title="A Retriever Finds Passages; This Deck Measures What Is Done with Them"}
-[Where this fits]{.kicker}
+::: {.slide title="检索器找到段落；本幻灯片测量用它们做了什么（A Retriever Finds Passages; This Deck Measures What Is Done with Them）"}
+[此处何在]{.kicker}
 
 ::: {.cols .vc}
 ::: {.col}
-| movement | section |
+| 推进 | 节 |
 |---|---|
-| vectors | Word Embeddings |
-| | Pretrained Encoders |
-| | Text Embeddings from Contrastive Training |
-| finding | Sparse, Dense and Approximate Retrieval |
-| using | **Retrieval-Augmented Generation** |
-| | Failures and Fixes in RAG |
+| 向量 | 词嵌入 |
+| | 预训练编码器 |
+| | 来自对比训练的文本嵌入 |
+| 寻找 | 稀疏、稠密与近似检索 |
+| 使用 | **检索增强生成** |
+| | RAG 中的失败与修复 |
 :::
 
 ::: {.col .narrow}
-- **Uses:** BM25 + dense search fused by reciprocal ranks, a reranker,
-  paired bootstrap intervals.
-- **Skips:** changing stages, sorting failures and testing fixes (next
-  section); retrieval inside agent loops.
+- **用到：** 由倒数排名融合的 BM25 + 稠密搜索、一个重排序器、成对自助法区间。
+- **略过：** 改变阶段、给失败分类并测试修复（下一节）；智能体循环内部的检索。
 :::
 :::
 :::
 
-::: {.slide title="A Question Set over Your Own Corpus Comes with Gold Passages"}
-[The question set]{.kicker}
+::: {.slide title="你自己语料库上的一套问题带来金标准段落（A Question Set over Your Own Corpus Comes with Gold Passages）"}
+[问题集]{.kicker}
 
-| type | single | explain | numeric | code | multihop | unanswerable |
+| 类型 | 单段落 | 解释 | 数值 | 代码 | 多跳 | 不可回答 |
 |---|---|---|---|---|---|---|
-| `dev`, `test` each | 120 | 40 | 20 | 20 | 20 | 20 |
+| `dev`、`test` 各 | 120 | 40 | 20 | 20 | 20 | 20 |
 
-- Item: question, reference, **key facts**, **gold spans** (character
-  ranges), alternative spans, flags.
-- Split by **document**: 166 `train`, 32 `dev`, 32 `test`, so a system
-  tuned on `train` never saw the passage of a `dev` answer.
-- A chunk is relevant if it overlaps half a span, or half of itself.
+- 条目：问题、参考、**关键事实**、**金标准片段**（字符范围）、替代片段、标志。
+- 按**文档**划分：166 `train`，32 `dev`，32 `test`，使得一个在 `train` 上调过的系统从未见过一个 `dev` 答案的段落。
+- 若一个块重叠一个片段的一半，或它自己的一半，该块就相关。
 
 ::: {.d2l-note}
-Spans, not chunk ids: relevance is recomputed for any chunking.
+片段，不是块 id：相关性对任何分块重新计算。
 :::
 :::
 
-::: {.slide title="Models Drafted, Checked and Verified Every Question, with Rules Between"}
-[How the set was made]{.kicker}
+::: {.slide title="模型起草、核对并核验每一个问题，中间有规则（Models Drafted, Checked and Verified Every Question, with Rules Between）"}
+[该套如何做成]{.kicker}
 
-| step | by |
+| 步骤 | 由 |
 |---|---|
-| draft two questions per passage | DeepSeek-V4.1-Flash |
-| verbatim evidence, no "the passage above", no copied words, no near duplicates | rules |
-| stands alone? supported? complete? unique? | Qwen3.8-27B |
-| verify every `dev` and `test` item | Claude Opus 5.5 |
+| 每个段落起草两个问题 | DeepSeek-V4.1-Flash |
+| 逐字证据，没有 “the passage above”，没有抄写的词，没有近重复 | 规则 |
+| 独立成立？得到支持？完整？唯一？ | Qwen3.8-27B |
+| 核验每一个 `dev` 和 `test` 条目 | Claude Opus 5.5 |
 
-Verifier: 620 calls, about \$7; the whole set about \$15.
+核验者：620 次调用，约 \$7；整套约 \$15。
 
 ::: {.d2l-note .warn}
-Blind spots the models share pass every check. The verifier may have read
-the book. The checker is also the judge.
+模型共有的盲点通过每一次核对。核验者可能读过本书。核对者也是评判模型。
 :::
 :::
 
-::: {.slide title="Check: Verifier and Checker Agree on 84% of Items. Is That Agreement?"}
-[Check]{.kicker}
+::: {.slide title="核对：核验者与核对者在 84% 的条目上一致。那是一致吗？（Check: Verifier and Checker Agree on 84% of Items. Is That Agreement?）"}
+[核对]{.kicker}
 
-Both pass about 9 items in 10. Cohen's kappa corrects observed agreement
-$p_o$ for chance agreement $p_e$ at the raters' own pass rates:
+二者大约十个里放过 9 个。Cohen 的 kappa 用评分者自己的通过率下的偶然一致 $p_e$ 校正观察到的一致 $p_o$：
 
 $$\kappa = \frac{p_o - p_e}{1 - p_e}$$
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answer.** $p_e \approx 0.9^2 + 0.1^2 = 0.82$, so
-$\kappa \approx (0.84 - 0.82)/0.18 \approx 0.1$ (measured: 0.12). Barely
-above chance: the few items each rejects are mostly different ones.
+**答案。** $p_e \approx 0.9^2 + 0.1^2 = 0.82$，因此 $\kappa \approx (0.84 - 0.82)/0.18 \approx 0.1$（测得：0.12）。几乎不高于偶然：各自拒绝的少数条目大多是不同的。
 :::
 :::
 
 ::: {.fragment .fade-up}
-Extreme case, "is the answer unique?": 96% agreement, κ = 0.00.
+极端情形，“答案是否唯一？”：96% 一致，κ = 0.00。
 :::
 :::
 
-::: {.slide title="Five Stages, Each with Its Own Measurement"}
-[The pipeline]{.kicker}
+::: {.slide title="五个阶段，各有自己的测量（Five Stages, Each with Its Own Measurement）"}
+[流水线]{.kicker}
 
-| stage | decides | measured by |
+| 阶段 | 决定 | 由什么测量 |
 |---|---|---|
-| query | question or rewrite | the stages after it |
-| retrieval | BM25 + dense, fused | Recall@$k$ |
-| reranking | order of the top candidates | Recall@$k$ |
-| assembly | chunks, order, token budget | coverage `cov@T` |
-| generation | cited answer or abstention | accuracy, faithfulness, citations |
+| 查询 | 问题或改写 | 其后的阶段 |
+| 检索 | BM25 + 稠密，融合 | Recall@$k$ |
+| 重排序 | 顶部候选的次序 | Recall@$k$ |
+| 组装 | 块、次序、词元预算 | 覆盖 `cov@T` |
+| 生成 | 带引用的答案或弃答 | 准确率、忠实性、引用 |
 
 ::: {.d2l-note}
-`cov@T`: does the context, filled in rank order up to $T$ tokens, hold half
-of a gold span? Equal text, not equal chunk counts.
+`cov@T`：按排名次序填到 $T$ 个词元的上下文，是否持有一个金标准片段的一半？相等的文本，不是相等的块数。
 :::
 :::
 
-::: {.slide title="One Fixed Prompt; Every Stage Change Alters Only the Context or the Query"}
-[Grounded generation]{.kicker}
+::: {.slide title="一个固定提示；每一处阶段改动只改变上下文或查询（One Fixed Prompt; Every Stage Change Alters Only the Context or the Query）"}
+[有依据的生成]{.kicker}
 
-> **System:** answer about *Dive into Deep Learning* using only the
-> numbered passages; cite after each statement, e.g. [2]; else reply
-> exactly: *I cannot answer this from the provided passages.*
+> **系统：** 只用编号段落回答关于 *Dive into Deep Learning* 的问题；每条陈述之后引用，例如 [2]；否则恰好回复：*I cannot answer this from the provided passages.*
 >
-> **User:** Passages: [1] heading path, text ... Question: ... Answer in at
-> most four sentences.
+> **用户：** 段落：[1] 标题路径，文本 ... 问题：... 至多用四句作答。
 
-- Qwen3.5-9B: thinking off, greedy, bf16, batches of 8, left padding.
-- Closed book: the same, without passages.
-- Unanswerable question: a reply containing the abstention sentence is
-  correct; any other reply is a false answer (string match, no judge).
+- Qwen3.5-9B：思考关闭，贪心，bf16，批量 8，左填充。
+- 闭卷：同样，没有段落。
+- 不可回答问题：包含弃答句的回复是正确的；任何其他回复是一个错误答案（字符串匹配，没有评判模型）。
 :::
 
-::: {.slide title="Correct, Faithful and Supported Are Three Different Verdicts"}
-[What the judge decides]{.kicker}
+::: {.slide title="正确、忠实与得到支持是三个不同的裁决（Correct, Faithful and Supported Are Three Different Verdicts）"}
+[评判模型决定什么]{.kicker}
 
-| the answer | correct | faithful | supported |
+| 答案 | 正确 | 忠实 | 得到支持 |
 |---|---|---|---|
-| right, from memory, not from the passages | yes | no | no |
-| repeats an incomplete passage, citing it | no | yes | yes |
-| draws on [1], cites only [2] | either | yes | no |
+| 对，凭记忆，不是来自段落 | 是 | 否 | 否 |
+| 重复一个不完整段落，并引用它 | 否 | 是 | 是 |
+| 依据 [1]，只引用 [2] | 任一 | 是 | 否 |
 
-- **correct:** every key fact, nothing contradicting the reference.
-- **faithful:** every statement backed by the passages in the context.
-- **supported:** the cited passages suffice on their own.
+- **正确：** 每一个关键事实，没有任何与参考矛盾的东西。
+- **忠实：** 每一条陈述都得到上下文里段落的支持。
+- **得到支持：** 被引用的段落本身就足够。
 
 ::: {.d2l-note}
-Accuracy rests on *correct*; the other two say whether a reader can check
-the answer against its sources.
+准确率依赖*正确*；另外两个说明读者能否对照其来源核对答案。
 :::
 :::
 
-::: {.slide title="On Qwen3-4B's Answers the Judge Is a Third Labeler; on Ours κ Says Little"}
-[A judge, checked first]{.kicker}
+::: {.slide title="在 Qwen3-4B 的答案上评判模型是第三个标注者；在我们的答案上 κ 几乎说明不了什么（On Qwen3-4B's Answers the Judge Is a Third Labeler; on Ours κ Says Little）"}
+[一个先核对过的评判模型]{.kicker}
 
-Qwen3.8-27B, thinking on, 4-bit weights, one copy per 24 GB GPU; answers
-labeled by two frontier models. κ on `correct`:
+Qwen3.8-27B，思考开启，4 比特权重，每块 24 GB GPU 一份；答案由两个前沿模型标注。`correct` 上的 κ：
 
-| | Qwen3-4B answers | Qwen3.5-9B answers (ours) |
+| | Qwen3-4B 答案 | Qwen3.5-9B 答案（我们的） |
 |---|---|---|
-| judge vs Claude Opus 5.5 | 0.89 | −0.04 |
-| judge vs Gemini 4 Argon | 0.77 | 0.52 |
-| the two labelers | 0.81 | 0.47 |
-| judge vs their consensus | 0.91 [0.80, 1.00] | 0.00 [0.00, 1.00] |
-| agreement with the consensus | 0.97 | 0.97 |
-| wrong by both labelers: judge passes | 0 of 21 | 3 of 3 |
+| 评判模型对照 Claude Opus 5.5 | 0.89 | −0.04 |
+| 评判模型对照 Gemini 4 Argon | 0.77 | 0.52 |
+| 两个标注者 | 0.81 | 0.47 |
+| 评判模型对照他们的共识 | 0.91 [0.80, 1.00] | 0.00 [0.00, 1.00] |
+| 与共识的一致 | 0.97 | 0.97 |
+| 两个标注者都判错：评判模型放过 | 21 个中的 0 个 | 3 个中的 3 个 |
 
 ::: {.fragment .fade-up}
-Ours are right 9 times in 10: with 3 wrong answers, chance explains nearly
-all agreement, so κ is uninformative. The three each omit a key fact.
+我们的十次里对九次：只有 3 个错误答案时，偶然解释几乎全部一致，因此 κ 没有信息。三个各自漏掉一个关键事实。
 :::
 
 ::: {.d2l-note .warn}
-On our answers the judge leans lenient: accuracy, if anything, too high.
-Labels by models, not people.
+在我们的答案上评判模型偏向宽松：准确率，若有偏向，偏高。标签由模型给出，不是由人。
 :::
 :::
 
-::: {.slide title="Without Passages the Generator Invents; with Them It Finds `is_train`"}
-[One answer]{.kicker}
+::: {.slide title="没有段落时生成器发明；有段落时它找到 `is_train`（Without Passages the Generator Invents; with Them It Finds `is_train`）"}
+[一个答案]{.kicker}
 
-**Question:** how does the book's legacy `load_array` decide whether its
-`DataLoader` shuffles? **Reference:** it passes `shuffle=is_train`.
+**问题：** 书里旧的 `load_array` 如何决定其 `DataLoader` 是否打乱？**参考：** 它传递 `shuffle=is_train`。
 
-| context | answer, abridged | judge |
+| 上下文 | 答案，节略 | 评判模型 |
 |---|---|---|
-| none | "relies on the `shuffle` argument passed to the `DataLoader` constructor" | wrong |
-| five chunks, the right one first | "passes this `is_train` value directly to the `DataLoader` constructor as the `shuffle` parameter ... [1]" | correct, faithful, supported |
+| 无 | “relies on the `shuffle` argument passed to the `DataLoader` constructor” | 错 |
+| 五个块，正确的那个第一 | “passes this `is_train` value directly to the `DataLoader` constructor as the `shuffle` parameter ... [1]” | 正确、忠实、得到支持 |
 
 ::: {.d2l-note}
-Retrieval turns a plausible invention into the book's answer, and the
-answer cites the passage it came from.
+检索把一个看似合理的发明变成书的答案，并且答案引用它从中而来的段落。
 :::
 :::
 
-::: {.slide title="Check: The Same 240 Prompts in Other Batches. How Many Answers Change?"}
-[Check]{.kicker}
+::: {.slide title="核对：同样的 240 个提示在其他批次里。多少答案改变？（Check: The Same 240 Prompts in Other Batches. How Many Answers Change?）"}
+[核对]{.kicker}
 
-`base-repeat`: same model, same contexts, greedy decoding; only the
-neighbors in each batch of 8 differ.
+`base-repeat`：同一模型，同一上下文，贪心解码；只有每批 8 个里的邻居不同。
 
 ::: {.fragment .fade-up}
-- 0 of 240 contexts differ; 95 of 240 answers differ.
-- Accuracy: $-0.017$, interval [$-0.04$, +0.01]: within noise.
-- bf16: another padding changes the order of the sums; the logits move by
-  a few rounding steps and flip near-ties.
-- The judge's server batches too: 5 of 54 answers changed a verdict.
+- 240 个上下文里 0 个不同；240 个答案里 95 个不同。
+- 准确率：$-0.017$，区间 [$-0.04$，+0.01]：在噪声之内。
+- bf16：另一种填充改变求和的次序；logit 移动几个舍入步并翻转近乎平局。
+- 评判模型的服务器也成批：54 个答案里 5 个改变了裁决。
 :::
 
 ::: {.d2l-note .rule}
-Greedy decoding is deterministic only for a fixed batch, precision and
-kernel. Batch alike, or count re-batching as noise.
+贪心解码只对固定的批量、精度和核是确定的。以同样方式成批，或者把重新成批计为噪声。
 :::
 :::
 
-::: {.slide title="Retrieval Lifts Accuracy from 0.32 to 0.91; an Oracle Adds Nothing Measurable"}
-[Floor, baseline, ceiling]{.kicker}
+::: {.slide title="检索把准确率从 0.32 抬到 0.91；神谕没有加上可测的东西（Retrieval Lifts Accuracy from 0.32 to 0.91; an Oracle Adds Nothing Measurable）"}
+[下限、基线、上限]{.kicker}
 
-| 240 `dev` questions | closed book | baseline | oracle |
+| 240 个 `dev` 问题 | 闭卷 | 基线 | 神谕 |
 |---|---|---|---|
-| accuracy | 0.32 | 0.91 | 0.93 |
-| citation precision | | 0.72 | 1.00 (by construction) |
-| abstains, unanswerable | 10 of 20 | 19 of 20 | 18 of 20 |
+| 准确率 | 0.32 | 0.91 | 0.93 |
+| 引用精确率 | | 0.72 | 1.00（按构造） |
+| 弃答，不可回答 | 20 个中的 10 个 | 20 个中的 19 个 | 20 个中的 18 个 |
 
-- Baseline − closed: +0.60 [+0.53, +0.66]; book-specific: 0.15 → 0.91.
-- Oracle − baseline, all questions: +0.01 [$-0.03$, +0.06]. Retrieval
-  has no room left to show a gain.
+- 基线 − 闭卷：+0.60 [+0.53, +0.66]；本书特有：0.15 → 0.91。
+- 神谕 − 基线，全部问题：+0.01 [$-0.03$, +0.06]。检索已经没有空间显示增益。
 :::
 
-::: {.slide title="Check: 213 of 220 Hits. What Can a Perfect Retriever Add?"}
-[Check]{.kicker}
+::: {.slide title="核对：220 次里 213 次命中。完美检索器能加上什么？（Check: 213 of 220 Hits. What Can a Perfect Retriever Add?）"}
+[核对]{.kicker}
 
-Accuracy on answerable questions:
+可回答问题上的准确率：
 $$\textrm{accuracy} = h\, a_1 + (1 - h)\, a_0$$
 
-$h = 213/220$: share of answerable questions whose context holds a relevant
-chunk (a *hit*); accuracy $a_1 = 0.93$ on hits, $a_0 = 0.29$ on the seven
-misses.
+$h = 213/220$：上下文持有一个相关块（一次*命中*）的可回答问题份额；命中上准确率 $a_1 = 0.93$，七次未命中上 $a_0 = 0.29$。
 
 ::: {.fragment .fade-up}
 ::: {.d2l-note}
-**Answer.** If $a_1$ stays put, $(1 - h)(a_1 - a_0) \approx 0.032 \times
-0.64 \approx 0.02$. The oracle measures +0.02 [$-0.03$, +0.07], as
-predicted. 15 of 20 errors had a relevant passage in the context.
+**答案。** 若 $a_1$ 不动，$(1 - h)(a_1 - a_0) \approx 0.032 \times 0.64 \approx 0.02$。神谕测得 +0.02 [$-0.03$, +0.07]，如所预测。20 个错误里有 15 个在上下文里有相关段落。
 :::
 :::
 :::
 
-::: {.slide title="Recap"}
-[Recap]{.kicker}
+::: {.slide title="收束（Recap）"}
+[收束]{.kicker}
 
-- 240 `dev` questions with gold spans, made and checked by models.
-- Five stages, each with its own measurement; `cov@T` compares chunkings.
-- `load_array`: a `shuffle` argument invented without passages, `is_train`
-  found with them.
-- Judge vs each labeler on Qwen3-4B's answers: κ 0.89 and 0.77; the
-  labelers vs each other: 0.81. On ours, 3 wrong answers: κ uninformative.
-- Re-batching changed 40% of answers in bf16; accuracy moved within noise.
-- Closed 0.32, baseline 0.91, oracle 0.93: the generator limits accuracy.
+- 240 个带金标准片段的 `dev` 问题，由模型做成并核对。
+- 五个阶段，各有自己的测量；`cov@T` 比较分块方式。
+- `load_array`：没有段落时发明一个 `shuffle` 参数，有段落时找到 `is_train`。
+- 评判模型对照每个标注者，在 Qwen3-4B 的答案上：κ 0.89 和 0.77；标注者彼此：0.81。在我们的答案上，3 个错误答案：κ 没有信息。
+- 重新成批在 bf16 下改变了 40% 的答案；准确率在噪声之内移动。
+- 闭卷 0.32，基线 0.91，神谕 0.93：生成器限制准确率。
 :::
 
-::: {.slide title="Next: Which Stage Lost Each Wrong Answer?"}
-[Next]{.kicker}
+::: {.slide title="下一节：哪一阶段丢掉了每个错误答案？（Next: Which Stage Lost Each Wrong Answer?）"}
+[下一节]{.kicker}
 
-The baseline leaves 21 `dev` answers wrong, 15 of the 20 answerable ones
-with a relevant passage in the context. The next section changes one stage
-at a time, sorts the failures by stage and tests a fix chosen in advance.
+基线留下 21 个错误的 `dev` 答案，20 个可回答的里有 15 个在上下文里有相关段落。下一节一次改变一个阶段，按阶段给失败分类，并测试一个事先选定的修复。
 :::

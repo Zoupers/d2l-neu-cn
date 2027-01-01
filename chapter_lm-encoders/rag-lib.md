@@ -1,41 +1,12 @@
-# Retrieval-Augmented Generation: Question-Set Plumbing (build-only, unlisted)
+# 检索增强生成：问题集管道（Retrieval-Augmented Generation: Question-Set Plumbing）（仅构建，不列入目录）
 
 <!--
-This file is not listed in `_quarto.yml`/`CHAPTER_NUMBERING` and is never
-rendered or executed as a notebook: `make lib` (`tools/build_lib.py`) only
-scans it for `#@save` blocks, and `gen_notebooks.py` excludes it via
-`LIB_ONLY_FILES` (appended after the numbered chapters, not early: nothing
-uses these symbols at import time). It holds the library code that
-:numref:`sec_lm_rag` explains in a sentence but does not show: the reader of
-the question-set artifact (`_book_qa_read`, with the notice on a second load
-of the `test` split in one process), the item list `BookQA` (`stats`,
-`subset`), the judge's frozen prompt `RAG_JUDGE_V1` with its message
-builder and JSON parser (the question set's closed-book flags use them, so
-they were fixed before the set was built), and the judge chosen on
-2026-11-14 against frontier-model labels (`RAG_JUDGE_LOCAL`: Qwen3.8-27B,
-thinking on; since 2026-11-24 its 4-bit W4A16 weights, one copy per 24 GB
-GPU served by vLLM, with the protocol of chapter 20's judge; its servers
-`rag_judge_servers`, its client `rag_judge_client` and `_rag_judge_replies`,
-which reads a verdict after the reasoning, from an endpoint or a
-Transformers model), and the plumbing of `RAGPipeline`: the prompts for
-query rewriting, HyDE, decomposition and sentence verification, the prompt
-variants of the pre-registered fixes, and the reader of the run files
-(`_rag_records`). It also holds what :numref:`sec_lm_rag` and
-:numref:`sec_lm_rag_fixes` share, so that neither notebook repeats it: the
-models, artifacts and configurations of the runs (`RAG_ARTIFACTS`,
-`RAG_BASE`, `RAG_CONFIGS`, `RAG_STAGES`, `RAG_CONTROLS`, `RAG_FIXES`), the
-checked run order (`_rag_rerun`), each run's settings and file, the
-generator loaded once (`_rag_generator`), the runner of a configuration
-(`_rag_run_config`), the readers of the answer and judgment records, and the
-per-question scores with their document-resampled intervals (`_rag_scores`,
-`_rag_boot`, `_rag_paired`, `_rag_ready`).
+本文件未列入 `_quarto.yml`/`CHAPTER_NUMBERING`，也从不作为笔记本渲染或执行：`make lib`（`tools/build_lib.py`）只扫描其中的 `#@save` 块，`gen_notebooks.py` 通过 `LIB_ONLY_FILES` 排除它（接在编号章之后，而不是提前：导入时没有任何东西使用这些符号）。它持有 :numref:`sec_lm_rag` 用一句话解释、但并不展示的库代码：问题集工件的读取器（`_book_qa_read`，同一进程里第二次加载 `test` 划分时带提示），条目列表 `BookQA`（`stats`、`subset`），评判模型冻结的提示 `RAG_JUDGE_V1` 及其消息构建器和 JSON 解析器（问题集的闭卷标志使用它们，因此它们在问题集建成之前就已固定），以及 2026-11-14 对照前沿模型标签选定的评判模型（`RAG_JUDGE_LOCAL`：Qwen3.8-27B，思考开启；自 2026-11-24 起为其 4 比特 W4A16 权重，每块 24 GB GPU 一份，由 vLLM 服务，协议与第 20 章的评判模型相同；其服务器 `rag_judge_servers`、客户端 `rag_judge_client` 和 `_rag_judge_replies`，后者在推理之后读取裁决，来自一个端点或一个 Transformers 模型），以及 `RAGPipeline` 的管道：查询改写、HyDE、分解和句子核验的提示，事先登记的修复的提示变体，以及运行文件的读取器（`_rag_records`）。它还持有 :numref:`sec_lm_rag` 与 :numref:`sec_lm_rag_fixes` 共用的东西，使得两个笔记本都不重复它：各次运行的模型、工件和配置（`RAG_ARTIFACTS`、`RAG_BASE`、`RAG_CONFIGS`、`RAG_STAGES`、`RAG_CONTROLS`、`RAG_FIXES`），核对过的运行次序（`_rag_rerun`），每次运行的设置和文件，只加载一次的生成器（`_rag_generator`），一种配置的运行器（`_rag_run_config`），答案记录和评判记录的读取器，以及逐问题得分及其按文档重采样的区间（`_rag_scores`、`_rag_boot`、`_rag_paired`、`_rag_ready`）。
 
-Every block is tagged `%%tab pytorch`; a module-level import would join the
-`_preamble` shard and move the freshness fingerprint of every notebook in the
-book.
+每个块都标了 `%%tab pytorch`；模块级导入会加入 `_preamble` 分片，并移动书中每个笔记本的新鲜度指纹。
 -->
 
-<!-- Not rendered; it sets the "Defined in" suffix of the docstrings. -->
+<!-- 不渲染；它设置文档字符串的 “Defined in” 后缀。 -->
 :label:`sec_lm_rag`
 
 ```{.python .input #rag-lib-qa}
@@ -271,11 +242,7 @@ def _rag_parse_json(text, keys):
     return None
 ```
 
-The prompts with which `RAGPipeline` asks the generator for a search query
-(`rewrite`), a hypothetical passage (`hyde`) or sub-questions
-(`decompose`), the yes/no check of one cited sentence (`verify`), and the two
-prompt variants among the pre-registered fixes of :numref:`sec_lm_rag`:
-"quote, then answer" and the abstention rule placed after the passages.
+`RAGPipeline` 用来向生成器索取搜索查询（`rewrite`）、假想段落（`hyde`）或子问题（`decompose`）的提示，对一句被引用句子的是/否核对（`verify`），以及 :numref:`sec_lm_rag` 事先登记的修复中的两种提示变体：“先引用，再作答”，以及放在段落之后的弃答规则。
 
 ```{.python .input #rag-lib-pipeline}
 %%tab pytorch
@@ -359,12 +326,7 @@ def _rag_records(paths, on=('config', 'qid')):
     return df
 ```
 
-The configurations and run files that :numref:`sec_lm_rag` and
-:numref:`sec_lm_rag_fixes` share: the models, the recorded artifacts, the
-baseline and every configuration that changes one stage of it, with the fix
-written down for each failure class before any class was counted; the
-settings that each run's records are checked against, where a run file is
-read from, and the generator, loaded once per process.
+:numref:`sec_lm_rag` 与 :numref:`sec_lm_rag_fixes` 共用的配置和运行文件：模型、记录下的工件、基线，以及改变其某一阶段的每一种配置，并附上在任何类别被计数之前为每个失败类别写下的修复；每次运行的记录所对照核对的设置、运行文件从何处读取，以及每个进程只加载一次的生成器。
 
 ```{.python .input #rag-lib-runs}
 %%tab pytorch
@@ -534,9 +496,7 @@ def _rag_run_configs(names, items, *args, **kwargs):
     return recs
 ```
 
-The recorded answers and verdicts: an answer's key (what its verdict
-depends on), the answer records of all runs with their settings checked,
-and the judgment records.
+记录下的答案和裁决：一个答案的键（其裁决所依赖的东西）、全部运行的答案记录及其设置核对，以及评判记录。
 
 ```{.python .input #rag-lib-records}
 %%tab pytorch
@@ -584,10 +544,7 @@ def _rag_load_judgments(path):
     return df
 ```
 
-Per-question scores of a configuration and their means with 95% intervals.
-Questions drafted from one document share its difficulty, so the bootstrap
-resamples documents (`_rag_clusters`); differences between configurations
-are paired by question.
+一种配置的逐问题得分，及其带 95% 区间的均值。从同一文档起草的问题共享其难度，因此自助法重采样文档（`_rag_clusters`）；配置之间的差按问题成对。
 
 ```{.python .input #rag-lib-scores}
 %%tab pytorch
@@ -720,3 +677,4 @@ def _rag_ready(configs, split, gens, jud, rerun, concurrency=8):
             'registered answers without verdicts: register the judge run')
     return not missing
 ```
+
